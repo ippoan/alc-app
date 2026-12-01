@@ -1,5 +1,5 @@
 // 管理者の画面「拠点カメラの録画」の自動切り出しの一覧 (Refs ippoan/alc-cam#2)。
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import CamClipEvents from '~/components/CamClipEvents.vue'
@@ -356,6 +356,145 @@ describe('CamClipEvents', () => {
       await flushPromises()
       expect(w.find(t('run-result')).text()).toBe('実行できませんでした: カメラに届きません')
     })
+  })
+})
+
+// 切り出し中に一覧を引き直し、切れた行から順に結果を出す (Refs ippoan/alc-cam#35)
+describe('CamClipEvents 切り出し中の引き直し', () => {
+  const run = { camera_id: 'c1', ok: true, events: 1, groups: 1, ready: 1, failed: 0, deferred: 0, fetched: 1, listing_failed: false, error: null }
+  const NONE = [ev({ source_id: 'a' }), ev({ source_id: 'b' })]
+  const HALF = [ev({ source_id: 'a', clip: { clip_id: 'k', key: 'clips/a.mp4', status: 'ready', error: null } }), ev({ source_id: 'b' })]
+  const ALL = [
+    ev({ source_id: 'a', clip: { clip_id: 'k', key: 'clips/a.mp4', status: 'ready', error: null } }),
+    ev({ source_id: 'b', clip: { clip_id: 'k2', key: 'clips/b.mp4', status: 'failed', error: null } }),
+  ]
+  let done!: (v: unknown) => void
+  let fail!: (e: unknown) => void
+
+  beforeEach(() => {
+    // flushPromises は setImmediate を使うので、偽にするのは setTimeout だけ
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    api.listCamClipsEvents.mockResolvedValue(NONE)
+    api.runCamClipsAuto.mockReturnValue(new Promise((r, j) => { done = r; fail = j }))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function start() {
+    const w = await mountIt()
+    await w.find(t('run')).trigger('click')
+    api.listCamClipsEvents.mockClear()
+    return w
+  }
+
+  it('切り出し中は案内を出し、5 秒ごとに引き直して切れた行から変わる', async () => {
+    const w = await start()
+    expect(w.find(t('progress')).text()).toBe('切り出した行から順に変わります')
+    api.listCamClipsEvents.mockResolvedValue(HALF)
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(api.listCamClipsEvents).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(api.listCamClipsEvents).toHaveBeenCalledWith('c1', jstTodayDate(), 'admin')
+    expect(w.findAll(t('none'))).toHaveLength(1)
+    expect(w.findAll(t('play'))).toHaveLength(1)
+    api.listCamClipsEvents.mockResolvedValue(ALL)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(api.listCamClipsEvents).toHaveBeenCalledTimes(2)
+    expect(w.find(t('none')).exists()).toBe(false)
+    expect(w.find(t('failed')).exists()).toBe(true)
+  })
+
+  it('本体が終わると引き直しを止め、最後に一覧を取り直して結果を出す', async () => {
+    const w = await start()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(api.listCamClipsEvents).toHaveBeenCalledTimes(1)
+    done({ cameras: [run] })
+    await flushPromises()
+    expect(api.listCamClipsEvents).toHaveBeenCalledTimes(2)
+    expect(w.find(t('progress')).exists()).toBe(false)
+    expect(w.find(t('run-result')).text()).toBe('切り出し 1 本 / 失敗 0 / 次回へ 0')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(api.listCamClipsEvents).toHaveBeenCalledTimes(2)
+  })
+
+  it('本体が失敗しても引き直しを止める', async () => {
+    const w = await start()
+    fail(new Error('API エラー (500): {"error":"だめ"}'))
+    await flushPromises()
+    expect(w.find(t('error')).text()).toBe('だめ')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(api.listCamClipsEvents).not.toHaveBeenCalled()
+  })
+
+  it('前の引き直しが終わる前に次を出さず、終わってから 5 秒後に次を出す', async () => {
+    let answer!: (v: CamClipsEvent[]) => void
+    const w = await start()
+    api.listCamClipsEvents.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(api.listCamClipsEvents).toHaveBeenCalledTimes(1)
+    answer(HALF)
+    await flushPromises()
+    expect(w.findAll(t('play'))).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(api.listCamClipsEvents).toHaveBeenCalledTimes(2)
+  })
+
+  it('本体が終わった後に届いた途中の引き直しは捨て、次も出さない', async () => {
+    let answer!: (v: CamClipsEvent[]) => void
+    const w = await start()
+    api.listCamClipsEvents.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+    await vi.advanceTimersByTimeAsync(5000)
+    api.listCamClipsEvents.mockResolvedValue(ALL)
+    done({ cameras: [run] })
+    await flushPromises()
+    answer(NONE)
+    await flushPromises()
+    expect(w.find(t('none')).exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(api.listCamClipsEvents).toHaveBeenCalledTimes(2)
+  })
+
+  it('途中の引き直しが失敗してもエラーを出さず、次の回で反映する', async () => {
+    const w = await start()
+    api.listCamClipsEvents.mockRejectedValueOnce(new Error('API エラー (500): {"error":"一時的"}'))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(w.find(t('error')).exists()).toBe(false)
+    expect(w.findAll(t('none'))).toHaveLength(2)
+    api.listCamClipsEvents.mockResolvedValue(HALF)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(w.findAll(t('none'))).toHaveLength(1)
+  })
+
+  it('途中の引き直しで再生中の動画を閉じない', async () => {
+    api.listCamClipsEvents.mockResolvedValue(HALF)
+    const w = await mountIt()
+    await w.find(t('run')).trigger('click')
+    await w.find(t('play')).trigger('click')
+    expect(w.find(t('video')).exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(api.listCamClipsEvents).toHaveBeenCalledTimes(2)
+    expect(w.find(t('video')).attributes('src')).toBe(clipSrc('clips/a.mp4'))
+  })
+
+  it('押した後に日付を変えても押した日付を引き、その結果は今の表示に反映しない', async () => {
+    const w = await start()
+    const other = jstTodayDate(new Date(Date.now() - 24 * 60 * 60 * 1000))
+    await w.find(t('date')).setValue(other)
+    await flushPromises()
+    api.listCamClipsEvents.mockClear()
+    api.listCamClipsEvents.mockResolvedValue(ALL)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(api.listCamClipsEvents).toHaveBeenCalledTimes(1)
+    expect(api.listCamClipsEvents).toHaveBeenCalledWith('c1', jstTodayDate(), 'admin')
+    expect(w.findAll(t('none'))).toHaveLength(2)
+  })
+
+  it('unmount で引き直しを止める', async () => {
+    const w = await start()
+    w.unmount()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(api.listCamClipsEvents).not.toHaveBeenCalled()
   })
 })
 
