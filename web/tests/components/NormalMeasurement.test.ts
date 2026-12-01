@@ -1858,4 +1858,28 @@ describe('NormalMeasurement — 医療データ入力元の札 (Refs ippoan/alc-
     expect(wrapper.find('[data-testid="medical-source-badge"]').text()).toBe('手動入力')
     wrapper.unmount()
   })
+
+  // 体温の段の入力タブも「CoreS3」決め打ちだった。今つながっている機体の名前を出す (札と同じ言葉)
+  async function tabLabel(label: string | null) {
+    getEmployeeByNfcIdMock.mockResolvedValue(APPROVED_EMPLOYEE)
+    thermoLabelRef.value = label
+    const wrapper = await mountWithStubs()
+    await touchToVehicle(wrapper, '2601012901010')
+    await chooseVehicle(wrapper, 'vehicle-skip')
+    const text = wrapper.find('[data-testid="medical-tab-ble"]').text()
+    wrapper.unmount()
+    return text
+  }
+
+  it('★ 体温の段のタブ名: Vein Station がつながっていれば「Vein Station」', async () => {
+    expect(await tabLabel('Vein Station')).toBe('Vein Station')
+  })
+
+  it('体温の段のタブ名: CoreS3 がつながっていれば「CoreS3」', async () => {
+    expect(await tabLabel('CoreS3')).toBe('CoreS3')
+  })
+
+  it('体温の段のタブ名: 機体がつながっていなければ「機器から」', async () => {
+    expect(await tabLabel(null)).toBe('機器から')
+  })
 })
