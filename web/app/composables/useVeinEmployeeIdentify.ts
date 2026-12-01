@@ -35,6 +35,12 @@ export interface VeinEmployeeIdentifyOptions {
    * (`FP` = 指紋互換の層だけ → 撮り直しの提案に使う。古いファーム・モジュールを使わない構成は null)
    */
   onEmployee: (employee: ApiEmployee, via: 'FV' | 'FP' | null) => Promise<string | null> | string | null
+  /**
+   * 一致したのが承認待ちの記録だったときに、`pendingMessage` の代わりに呼ぶ (省略時は `pendingMessage`)。
+   * 返した文を理由として出す (`null` なら理由なし)。指静脈の登録の直後に試す画面だけが使う — 試しの結果を出すだけで、
+   * 承認待ちの人を本人確認に通すことはしない (Refs ippoan/alc-app#738)
+   */
+  onPending?: (employeeId: string, name: string | null, via: 'FV' | 'FP' | null) => Promise<string | null> | string | null
   /** 指が置かれた合図で照合を始めてよいか (待機中か) */
   isIdle: () => boolean
   /** 照合を始める直前に呼ぶ (画面の前の結果を片付ける) */
@@ -178,10 +184,11 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
 
   /** 特定の結果を `onEmployee` へ渡すか、理由にする */
   async function deliver(outcome: VeinIdentifyOutcome, viaModule: boolean): Promise<string | null> {
+    const via = viaModule ? vein.lastMatch.value?.via ?? null : null
     switch (outcome.kind) {
-      case 'hit': return await opts.onEmployee(outcome.employee, viaModule ? vein.lastMatch.value?.via ?? null : null)
+      case 'hit': return await opts.onEmployee(outcome.employee, via)
       case 'miss': return opts.missMessage
-      case 'pending': return opts.pendingMessage(outcome.name)
+      case 'pending': return opts.onPending ? await opts.onPending(outcome.employeeId, outcome.name, via) : opts.pendingMessage(outcome.name)
       case 'error': return outcome.message
     }
   }

@@ -26,11 +26,62 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ close: [] }>()
 
 const vein = useVeinEnroll({ scope: props.scope })
-// 登録の読み取りの間は「機体を使用中」と申告する — 指静脈端末のファームの更新をその間は始めない
-// (運行管理者席の 1 台指定の更新。Refs ippoan/alc-app-s3#352)
-useKioskScreen().declareDeviceBusy(() => vein.registering.value)
 const employeeId = ref(props.employee?.id ?? '')
 const employeeName = ref(props.employee?.name ?? '')
+
+/** 登録の直後に試した照合の結果 (`ok` = 登録した本人と一致)。打刻・点呼には使わない */
+const tryResult = ref<{ ok: boolean; text: string } | null>(null)
+/** 「照合を試す」を押してから終わるまで (同期を待つ間も含む) */
+const trying = ref(false)
+
+/**
+ * 登録の直後に、点呼と同じ照合をその場で 1 回試す (Refs ippoan/alc-app#738)。カード無しの 1:N で、
+ * 指だけで当たるかを見る。結果を出すだけで、打刻・点呼・画面の遷移はしない (`onEmployee` は常に null)。
+ * 指を置いただけでは始めない (`isIdle` は常に偽。ボタンを押したときだけ)
+ */
+const tryVein = useVeinEmployeeIdentify({
+  scope: props.scope,
+  label: 'enroll-try',
+  isIdle: () => false,
+  missMessage: '一致する人がいませんでした。指を置き直してもう一度試してください',
+  pendingMessage: tryPendingMessage,
+  onStart: () => { tryResult.value = null },
+  onEmployee: (emp, via) => showTry(emp.id, emp.name, via, false),
+  // 承認待ちの記録で当たったとき: 今登録した本人なら試しの結果として出す (点呼・打刻の判定は承認待ちのまま変えない)。
+  // モジュールの記録は消さない — 登録の場で撮った記録は消すと戻せず、承認後もそのまま使う (Refs ippoan/alc-app#738)
+  // 別の人の承認待ちは今までどおり理由として出す
+  onPending: (id, name, via) => id === employeeId.value ? showTry(id, name ?? 'この人', via, true) : tryPendingMessage(name),
+})
+
+function tryPendingMessage(name: string | null): string {
+  return `${name ?? 'この人'}さんの記録は、まだ承認待ちです。承認されると照合に使えます`
+}
+
+function showTry(id: string, name: string, via: 'FV' | 'FP' | null, pending: boolean): null {
+  const layer = via === 'FV' ? '(静脈)' : via === 'FP' ? '(指紋互換)' : ''
+  const note = pending ? '(承認待ちのまま試しました。点呼で使えるのは承認の後です)' : ''
+  tryResult.value = id === employeeId.value
+    ? { ok: true, text: `${name}さんとして照合できました${layer}${note}` }
+    : { ok: false, text: `別の人(${name}さん)と一致しました` }
+  return null
+}
+
+async function tryIdentify() {
+  trying.value = true
+  // 今登録した記録を照合の写しに入れてから試す
+  await tryVein.sync()
+  await tryVein.identify()
+  trying.value = false
+}
+
+function clearTry() {
+  tryResult.value = null
+  tryVein.error.value = null
+}
+
+// 登録・照合の読み取りの間は「機体を使用中」と申告する — 指静脈端末のファームの更新をその間は始めない
+// (運行管理者席の 1 台指定の更新。Refs ippoan/alc-app-s3#352)
+useKioskScreen().declareDeviceBusy(() => vein.registering.value || trying.value)
 const lookupError = ref<string | null>(null)
 
 async function lookup(find: () => Promise<{ id: string; name: string }>, notFound: string) {
@@ -62,6 +113,7 @@ function next() {
   lookupError.value = null
   code.value = ''
   vein.reset()
+  clearTry()
 }
 </script>
 
@@ -91,7 +143,19 @@ function next() {
       </p>
       <p v-else class="mt-1 text-sm text-gray-500">管理者の承認後に使えます</p>
       <button
-        class="w-full mt-6 px-4 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors"
+        data-testid="vein-try"
+        class="w-full mt-6 px-4 py-3 bg-white border border-blue-600 text-blue-700 rounded-xl font-medium hover:bg-blue-50 transition-colors disabled:border-gray-300 disabled:text-gray-400 disabled:cursor-not-allowed"
+        :disabled="trying"
+        @click="tryIdentify"
+      >
+        {{ trying ? (tryVein.again.value ? 'もう一度置いてください' : '指を置いてください…') : '照合を試す' }}
+      </button>
+      <p v-if="tryResult" data-testid="vein-try-result" class="mt-2 text-sm font-medium" :class="tryResult.ok ? 'text-green-700' : 'text-red-600'">
+        {{ tryResult.text }}
+      </p>
+      <p v-if="tryVein.error.value" data-testid="vein-try-error" class="mt-2 text-sm text-red-600">{{ tryVein.error.value }}</p>
+      <button
+        class="w-full mt-3 px-4 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors"
         @click="next"
       >
         次の人へ

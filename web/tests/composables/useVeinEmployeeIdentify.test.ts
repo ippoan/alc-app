@@ -216,6 +216,28 @@ describe('useVeinEmployeeIdentify', () => {
     app.unmount()
   })
 
+  it('承認待ちで当たったとき onPending があれば pendingMessage の代わりに呼び、層を渡す。null なら理由を出さない (Refs ippoan/alc-app#738)', async () => {
+    mod.identifyVeinModuleEmployee.mockResolvedValueOnce({ kind: 'pending', employeeId: 'emp-test-2', name: 'テスト花子' })
+    vein.identify.mockImplementationOnce(async () => { lastMatch.value = { via: 'FV' }; return 12 })
+    const onPending = vi.fn((): string | null => null)
+    const { api, app, opts } = setup({ onPending })
+    await api.identify()
+    expect(onPending).toHaveBeenCalledWith('emp-test-2', 'テスト花子', 'FV')
+    expect(api.error.value).toBeNull()
+    expect(opts.onEmployee).not.toHaveBeenCalled()
+    expect(vein.say).not.toHaveBeenCalledWith('FAILED')
+    app.unmount()
+  })
+
+  it('onPending が理由を返せば、それを出して失敗の案内を鳴らす', async () => {
+    mod.identifyVeinModuleEmployee.mockResolvedValueOnce({ kind: 'pending', employeeId: 'emp-test-2', name: null })
+    const { api, app } = setup({ onPending: async () => '別の人の承認待ち' })
+    await api.identify()
+    expect(api.error.value).toBe('別の人の承認待ち')
+    expect(vein.say).toHaveBeenLastCalledWith('FAILED')
+    app.unmount()
+  })
+
   it('読み取りの失敗は理由を出す。失敗の案内が鳴らせなくても落ちない', async () => {
     vein.identify.mockRejectedValueOnce(new Error('NO_MODULE'))
     vein.say.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('NO_SPEAKER'))

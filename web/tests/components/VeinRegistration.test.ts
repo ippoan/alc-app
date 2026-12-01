@@ -17,6 +17,7 @@ const veinIsConnected = ref(true)
 const veinCapture = vi.fn(async () => 'AABBCC')
 const veinSay = vi.fn(async () => {})
 const veinConnect = vi.fn(async () => true)
+const veinSyncClear = vi.fn(async () => {})
 
 mockNuxtImport('useVeinSerial', () => () => ({
   isSupported: true,
@@ -25,7 +26,21 @@ mockNuxtImport('useVeinSerial', () => () => ({
   disconnect: vi.fn(async () => {}),
   capture: veinCapture,
   say: veinSay,
+  syncClear: veinSyncClear,
 }))
+
+// 登録の直後の「照合を試す」(Refs ippoan/alc-app#738)。照合の手順は useVeinEmployeeIdentify.test.ts の領分で、
+// ここは渡す設定と配線だけ。部品が渡した設定を控え、特定した人を渡すのはテストが行う
+type VeinIdentifyOpts = Parameters<typeof import('~/composables/useVeinEmployeeIdentify').useVeinEmployeeIdentify>[0]
+let identifyOpts: VeinIdentifyOpts | null = null
+const identifyState = { ready: ref(true), busy: ref(false), again: ref(false), error: ref<string | null>(null) }
+const identifyCalls: string[] = []
+const identifySync = vi.fn(async () => { identifyCalls.push('sync'); return true })
+const identifyRun = vi.fn(async () => { identifyCalls.push('identify') })
+mockNuxtImport('useVeinEmployeeIdentify', () => (opts: VeinIdentifyOpts) => {
+  identifyOpts = opts
+  return { ...identifyState, identify: identifyRun, sync: identifySync, prewrite: vi.fn() }
+})
 
 const { putVeinTemplateMock, getEmployeeByNfcIdMock, getEmployeeByCodeMock } = vi.hoisted(() => ({
   putVeinTemplateMock: vi.fn(),
@@ -38,6 +53,17 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   getEmployeeByNfcId: getEmployeeByNfcIdMock,
   getEmployeeByCode: getEmployeeByCodeMock,
   putVeinTemplate: putVeinTemplateMock,
+}))
+
+// 試しの照合は手元の対応表 (承認の印) を書き換えない (Refs ippoan/alc-app#738)
+const { putVeinModuleEntryMock, deleteVeinModuleEntryMock } = vi.hoisted(() => ({
+  putVeinModuleEntryMock: vi.fn(),
+  deleteVeinModuleEntryMock: vi.fn(),
+}))
+vi.mock('~/utils/vein-db', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/utils/vein-db')>()),
+  putVeinModuleEntry: putVeinModuleEntryMock,
+  deleteVeinModuleEntry: deleteVeinModuleEntryMock,
 }))
 
 // サーバー形式 (2 回読んで PUT) の登録を確かめる。今の本番はすべてモジュール経路
@@ -87,6 +113,12 @@ describe('VeinRegistration (Refs ippoan/vein-match#20)', () => {
     putVeinTemplateMock.mockReset().mockResolvedValue({ employee_id: 'emp-test-1', updated_at: '2026-10-18T00:00:00Z' })
     getEmployeeByNfcIdMock.mockReset().mockResolvedValue({ id: 'emp-test-1', name: 'テスト太郎' })
     getEmployeeByCodeMock.mockReset().mockResolvedValue({ id: 'emp-test-2', name: 'テスト花子' })
+    identifyOpts = null
+    identifyState.again.value = false
+    identifyState.error.value = null
+    identifyCalls.length = 0
+    identifySync.mockClear()
+    identifyRun.mockReset().mockImplementation(async () => { identifyCalls.push('identify') })
   })
 
   it('マウント時に接続し、最初はカード待ち', async () => {
@@ -259,6 +291,178 @@ describe('VeinRegistration (Refs ippoan/vein-match#20)', () => {
       await flushPromises()
       await button(wrapper, '別の人にする').trigger('click')
       expect(display(wrapper)).toBe('')
+    })
+  })
+
+  describe('登録の直後に照合を試す (Refs ippoan/alc-app#738)', () => {
+    const EMP = (id: string, name: string) => ({ id, name }) as never
+
+    async function registered(props: Record<string, unknown> = {}) {
+      const wrapper = await mountVein(props)
+      await tapCard(wrapper)
+      await button(wrapper, '指静脈を登録').trigger('click')
+      await flushPromises()
+      return wrapper
+    }
+
+    it('点呼と同じ照合を、ボタンだけで動く 1:N として設定する (scope はそのまま)', async () => {
+      await mountVein({ scope: 'manager-device' })
+      const opts = identifyOpts!
+      expect(opts.scope).toBe('manager-device')
+      expect(opts.label).toBe('enroll-try')
+      expect(opts.isIdle()).toBe(false)
+      expect(opts.expectedEmployeeId).toBeUndefined()
+      expect(opts.missMessage).toBe('一致する人がいませんでした。指を置き直してもう一度試してください')
+      expect(opts.pendingMessage('テスト太郎')).toBe('テスト太郎さんの記録は、まだ承認待ちです。承認されると照合に使えます')
+      expect(opts.pendingMessage(null)).toBe('この人さんの記録は、まだ承認待ちです。承認されると照合に使えます')
+    })
+
+    it('登録できた段にボタンが出て、押すと sync (すぐ) → identify の順に呼ぶ', async () => {
+      const wrapper = await mountVein()
+      expect(wrapper.find('[data-testid="vein-try"]').exists()).toBe(false)
+      await tapCard(wrapper)
+      expect(wrapper.find('[data-testid="vein-try"]').exists()).toBe(false)
+      await button(wrapper, '指静脈を登録').trigger('click')
+      await flushPromises()
+      await wrapper.find('[data-testid="vein-try"]').trigger('click')
+      await flushPromises()
+      expect(identifySync).toHaveBeenCalledWith()
+      expect(identifyCalls).toEqual(['sync', 'identify'])
+    })
+
+    it('登録した本人と一致したら緑で層を添えて出し、onEmployee は null を返して API を呼ばない', async () => {
+      const wrapper = await registered()
+      getEmployeeByNfcIdMock.mockClear()
+      putVeinTemplateMock.mockClear()
+      identifyRun.mockImplementationOnce(async () => {
+        expect(await identifyOpts!.onEmployee(EMP('emp-test-1', 'テスト太郎'), 'FV')).toBeNull()
+      })
+      await wrapper.find('[data-testid="vein-try"]').trigger('click')
+      await flushPromises()
+      const result = wrapper.find('[data-testid="vein-try-result"]')
+      expect(result.text()).toBe('テスト太郎さんとして照合できました(静脈)')
+      expect(result.classes()).toContain('text-green-700')
+      expect(getEmployeeByNfcIdMock).not.toHaveBeenCalled()
+      expect(getEmployeeByCodeMock).not.toHaveBeenCalled()
+      expect(putVeinTemplateMock).not.toHaveBeenCalled()
+      expect(wrapper.emitted('close')).toBeUndefined()
+      // 画面は登録できた段のまま
+      expect(wrapper.text()).toContain('指静脈を登録しました')
+    })
+
+    it('層は FP なら「指紋互換」、null なら付けない', async () => {
+      const wrapper = await registered()
+      identifyOpts!.onEmployee(EMP('emp-test-1', 'テスト太郎'), 'FP')
+      await nextTick()
+      expect(wrapper.find('[data-testid="vein-try-result"]').text()).toBe('テスト太郎さんとして照合できました(指紋互換)')
+      identifyOpts!.onEmployee(EMP('emp-test-1', 'テスト太郎'), null)
+      await nextTick()
+      expect(wrapper.find('[data-testid="vein-try-result"]').text()).toBe('テスト太郎さんとして照合できました')
+    })
+
+    it('★ 承認待ちの本人で当たったら、承認待ちのまま試したと添えて緑で出す。モジュールの記録は消さない (Refs ippoan/alc-app#738)', async () => {
+      veinSyncClear.mockClear()
+      const wrapper = await registered()
+      expect(await identifyOpts!.onPending!('emp-test-1', 'テスト太郎', 'FV')).toBeNull()
+      await nextTick()
+      const result = wrapper.find('[data-testid="vein-try-result"]')
+      expect(result.text()).toBe('テスト太郎さんとして照合できました(静脈)(承認待ちのまま試しました。点呼で使えるのは承認の後です)')
+      expect(result.classes()).toContain('text-green-700')
+      // 試しは表示だけ: 承認・削除・打刻などの API もモジュールの消去も呼ばない
+      expect(veinSyncClear).not.toHaveBeenCalled()
+      // 対応表は承認待ち (approved:false) のまま: 書き換えも削除もしない
+      expect(putVeinModuleEntryMock).not.toHaveBeenCalled()
+      expect(deleteVeinModuleEntryMock).not.toHaveBeenCalled()
+      expect(putVeinTemplateMock).toHaveBeenCalledTimes(1)
+      expect(wrapper.emitted('close')).toBeUndefined()
+      // 名前が引けなくても出す
+      identifyOpts!.onPending!('emp-test-1', null, null)
+      await nextTick()
+      expect(wrapper.find('[data-testid="vein-try-result"]').text()).toBe('この人さんとして照合できました(承認待ちのまま試しました。点呼で使えるのは承認の後です)')
+    })
+
+    it('別の人の承認待ちで当たったら、今までどおり承認待ちの理由を返す (結果は出さない)', async () => {
+      const wrapper = await registered()
+      expect(identifyOpts!.onPending!('emp-test-other', '別人 次郎', 'FV')).toBe('別人 次郎さんの記録は、まだ承認待ちです。承認されると照合に使えます')
+      expect(identifyOpts!.onPending!('emp-test-other', null, 'FV')).toBe('この人さんの記録は、まだ承認待ちです。承認されると照合に使えます')
+      await nextTick()
+      expect(wrapper.find('[data-testid="vein-try-result"]').exists()).toBe(false)
+    })
+
+    it('別の人と一致したら赤で出す', async () => {
+      const wrapper = await registered()
+      expect(identifyOpts!.onEmployee(EMP('emp-test-other', '別人 次郎'), 'FV')).toBeNull()
+      await nextTick()
+      const result = wrapper.find('[data-testid="vein-try-result"]')
+      expect(result.text()).toBe('別の人(別人 次郎さん)と一致しました')
+      expect(result.classes()).toContain('text-red-600')
+    })
+
+    it('照合を始めるときに前の結果を消す (onStart)', async () => {
+      const wrapper = await registered()
+      identifyOpts!.onEmployee(EMP('emp-test-1', 'テスト太郎'), 'FV')
+      await nextTick()
+      identifyOpts!.onStart!()
+      await nextTick()
+      expect(wrapper.find('[data-testid="vein-try-result"]').exists()).toBe(false)
+    })
+
+    it('照合の失敗 (error) は赤で出す', async () => {
+      const wrapper = await registered()
+      identifyState.error.value = '一致する人がいませんでした。指を置き直してもう一度試してください'
+      await nextTick()
+      const err = wrapper.find('[data-testid="vein-try-error"]')
+      expect(err.text()).toBe('一致する人がいませんでした。指を置き直してもう一度試してください')
+      expect(err.classes()).toContain('text-red-600')
+    })
+
+    it('照合中はボタンが押せず「指を置いてください…」、撮り直しで「もう一度置いてください」。終われば戻る', async () => {
+      resetReloadContext()
+      const wrapper = await registered()
+      let finish!: () => void
+      identifyRun.mockImplementationOnce(() => new Promise<void>((r) => { finish = r }))
+      const { isDeviceBusy } = useKioskScreen()
+      await wrapper.find('[data-testid="vein-try"]').trigger('click')
+      await flushPromises()
+      const btn = () => wrapper.find('[data-testid="vein-try"]')
+      expect(btn().attributes('disabled')).toBeDefined()
+      expect(btn().text()).toBe('指を置いてください…')
+      expect(isDeviceBusy.value).toBe(true)
+      identifyState.again.value = true
+      await nextTick()
+      expect(btn().text()).toBe('もう一度置いてください')
+      finish()
+      await flushPromises()
+      expect(btn().attributes('disabled')).toBeUndefined()
+      expect(btn().text()).toBe('照合を試す')
+      expect(isDeviceBusy.value).toBe(false)
+    })
+
+    it('次の人へ で結果も失敗の理由も消える', async () => {
+      const wrapper = await registered()
+      identifyOpts!.onEmployee(EMP('emp-test-1', 'テスト太郎'), 'FV')
+      identifyState.error.value = '理由'
+      await nextTick()
+      await button(wrapper, '次の人へ').trigger('click')
+      expect(identifyState.error.value).toBeNull()
+      await tapCard(wrapper)
+      await button(wrapper, '指静脈を登録').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="vein-try-result"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="vein-try-error"]').exists()).toBe(false)
+    })
+
+    it('別の人にする でも結果が消える', async () => {
+      const wrapper = await mountVein()
+      await tapCard(wrapper)
+      identifyOpts!.onEmployee(EMP('emp-test-1', 'テスト太郎'), 'FV')
+      identifyState.error.value = '理由'
+      await button(wrapper, '別の人にする').trigger('click')
+      expect(identifyState.error.value).toBeNull()
+      await tapCard(wrapper)
+      await button(wrapper, '指静脈を登録').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="vein-try-result"]').exists()).toBe(false)
     })
   })
 })
