@@ -5,6 +5,7 @@ import { deviceSendsPunch } from '~/utils/device-line'
 import { usesAdminToken } from '~/utils/token-selection'
 import { failureStatus } from '~/utils/employee-lookup-messages'
 import { evtArg } from '~/composables/useCoreS3Serial'
+import { punchCardKindOf, type PunchCardKind } from '~/utils/card-kind'
 
 /**
  * USB でつないだ機体 (CoreS3・Vein Station・血圧測定台の ATOM S3) が読んだ IC カードを、
@@ -78,6 +79,8 @@ const LOOKUP_TIMEOUT_MS = 6_000
 /** USB で受けた 1 回の読み取り。 */
 interface CardRead {
   cardId: string
+  /** 機体の `card_kind=` (知らない値・欠落は undefined)。画面が書く打刻に載せる */
+  cardKind: PunchCardKind | undefined
   /** 読み取りを受けた時刻 (ISO8601) */
   readAt: string
   /** 機体が自分で打刻を送る構成か (`deviceSendsPunch`)。false なら画面が書く */
@@ -85,7 +88,7 @@ interface CardRead {
 }
 
 /** 持ち主が引けたカードで測定を始める口。`punchCardId` を渡したら測定に載せて打刻する。始められたかを返す */
-export type StartIcMeasurement = (employeeId: string, name: string, punchCardId: string | null) => Promise<boolean>
+export type StartIcMeasurement = (employeeId: string, name: string, punchCardId: string | null, punchCardKind?: PunchCardKind) => Promise<boolean>
 
 /** サーバーへの照会の結果。`reason` は警告に出す語 (番号・社員の ID・氏名を含めない)。 */
 type LookupOutcome
@@ -132,10 +135,10 @@ export function useHubTimecardPunch(
    * 打刻だけを書く (測定と結ばない)。オフラインなら見送る (今の免許証と同じくキューは無い)。
    * 失敗は投げない — 理由だけを warn に残す (番号は出さない)
    */
-  async function punchOnly(cardId: string): Promise<void> {
+  async function punchOnly(read: CardRead): Promise<void> {
     if (!navigator.onLine) return
     try {
-      await punchTimecard(cardId)
+      await punchTimecard(read.cardId, null, read.cardKind)
     }
     catch (e) {
       const status = failureStatus(e)
@@ -147,13 +150,13 @@ export function useHubTimecardPunch(
   async function startFor(read: CardRead, employeeId: string, name: string): Promise<void> {
     fromSerial = { employeeId, punchedAt: read.readAt }
     const punchCardId = read.deviceSends ? null : read.cardId
-    const started = await startIc(employeeId, name, punchCardId)
-    if (!started && punchCardId !== null) await punchOnly(punchCardId)
+    const started = await startIc(employeeId, name, punchCardId, read.cardKind)
+    if (!started && punchCardId !== null) await punchOnly(read)
   }
 
   /** 持ち主が引けない: 画面が書く構成なら打刻だけ書く (機体が送る構成でも未登録のカードは打刻に残る) */
   async function punchUnresolved(read: CardRead): Promise<void> {
-    if (!read.deviceSends) await punchOnly(read.cardId)
+    if (!read.deviceSends) await punchOnly(read)
   }
 
   /** 手元の写し (カード台帳 + 社員の一覧) で引く。オフライン・照会の失敗のときの倒れ先 */
@@ -238,6 +241,7 @@ export function useHubTimecardPunch(
     const gen = ++generation
     const read: CardRead = {
       cardId,
+      cardKind: punchCardKindOf(evtArg(args, 'card_kind')),
       readAt: new Date().toISOString(),
       deviceSends: deviceSendsPunch(source, vein.deviceInfo.value?.flavor),
     }

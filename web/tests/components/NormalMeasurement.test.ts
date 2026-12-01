@@ -17,6 +17,8 @@ const getEmployeeByNfcIdMock = vi.fn()
 const getEmployeeByCodeMock = vi.fn()
 // 免許証タッチの打刻 (Refs ippoan/alc-app-s3#135)。既定は成功
 const punchTimecardMock = vi.fn(async (_cardId: string, _measurementId?: string | null) => {})
+// 打刻に載せたカードの種別 (打刻履歴の免許証/IC の印)。既存の期待値を崩さないよう別の mock で受ける
+const punchCardKindMock = vi.fn()
 const checkFaceApprovalMock = vi.fn(() => null)
 // vehicle 段の照合 (Refs ippoan/alc-app-s3#110)。既定は null (未登録扱い) — 個別のテストで差し替える
 const lookupCarInspectionMock = vi.fn(async () => null as import('~/types').CarInspectionLookupResponse | null)
@@ -24,7 +26,10 @@ const lookupCarInspectionMock = vi.fn(async () => null as import('~/types').CarI
 vi.mock('~/utils/api', () => ({
   getEmployeeByNfcId: (nfcId: string) => getEmployeeByNfcIdMock(nfcId),
   getEmployeeByCode: (code: string) => getEmployeeByCodeMock(code),
-  punchTimecard: (cardId: string, measurementId?: string | null) => punchTimecardMock(cardId, measurementId),
+  punchTimecard: (cardId: string, measurementId?: string | null, cardKind?: string) => {
+    punchCardKindMock(cardKind)
+    return punchTimecardMock(cardId, measurementId)
+  },
   startMeasurement: vi.fn(async () => ({ id: 'measurement-1' })),
   updateMeasurement: vi.fn(async () => ({})),
   uploadBlowVideo: vi.fn(async () => 'https://example.com/blow.webm'),
@@ -1078,6 +1083,28 @@ describe('NormalMeasurement — 打刻と種別の選択 (Refs ippoan/alc-app-s3
     wrapper.unmount()
   })
 
+  it('★ 免許証の読み取り (card_type=driver_license) は種別 license を載せて打刻する', async () => {
+    punchCardKindMock.mockClear()
+    const wrapper = await mountNfcStep()
+
+    wrapper.findComponent(NfcStatusStub).vm.$emit('read', '2601012901010', undefined, 'bridge', 'driver_license')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await wrapper.vm.$nextTick()
+
+    expect(punchCardKindMock).toHaveBeenCalledWith('license')
+    wrapper.unmount()
+  })
+
+  it('種別の分からない素の読み取りは種別を載せずに打刻する', async () => {
+    punchCardKindMock.mockClear()
+    const wrapper = await mountNfcStep()
+
+    await touch(wrapper, '2601012901010')
+
+    expect(punchCardKindMock).toHaveBeenCalledWith(undefined)
+    wrapper.unmount()
+  })
+
   it('測定の開始に失敗した回は、測定の id を添えずに打刻する', async () => {
     vi.mocked(startMeasurement).mockRejectedValueOnce(new Error('boom'))
     const wrapper = await mountNfcStep()
@@ -1271,9 +1298,19 @@ describe('NormalMeasurement — 社員を指定して測定へ入る (IC カー�
   function exposed(wrapper: Awaited<ReturnType<typeof mountNfcStep>>) {
     return wrapper.vm as unknown as {
       isIdle: boolean
-      startForEmployee: (id: string, name: string, readOnThisDevice?: boolean, punchCardId?: string | null) => Promise<boolean>
+      startForEmployee: (id: string, name: string, readOnThisDevice?: boolean, punchCardId?: string | null, punchCardKind?: string) => Promise<boolean>
     }
   }
+
+  it('★ 打刻するカードの種別を渡されたら、打刻に載せる (打刻履歴の IC の印)', async () => {
+    punchCardKindMock.mockClear()
+    const wrapper = await mountNfcStep()
+
+    await exposed(wrapper).startForEmployee('emp-9', '佐藤花子', true, 'CARD-1', 'felica_idm')
+
+    expect(punchCardKindMock).toHaveBeenCalledWith('felica_idm')
+    wrapper.unmount()
+  })
 
   // 画面が打刻を書く構成の IC カード (Refs ippoan/alc-app#436)。打刻と測定を 1 対 1 で結ぶ
   it('★★ 打刻するカードを渡されたら、測定の開始の後に測定の id を載せて打刻する', async () => {

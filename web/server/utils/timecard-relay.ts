@@ -15,8 +15,8 @@
  * `Authorization` ヘッダーの preflight が通らない。
  *
  * ★ tenant_id / device_id は auth-worker introspect の結果だけを使う —
- * ブラウザからの body は `card_id` と `measurement_id` (下の `normalizeMeasurementId`)
- * しか読まない。
+ * ブラウザからの body は `card_id` と `measurement_id` (下の `normalizeMeasurementId`)、
+ * `card_kind` (下の `normalizeCardKind`) しか読まない。
  */
 import type { Forward, IntrospectClaims } from './print-relay'
 import { RECORDER_BASE } from './print-relay'
@@ -94,11 +94,23 @@ export function normalizeMeasurementId(value: unknown): string | undefined {
   return typeof value === 'string' && MEASUREMENT_ID_RE.test(value) ? value.toLowerCase() : undefined
 }
 
+/** 打刻に載せてよいカードの種別 (機体が送る `card_kind` と同じ語)。 */
+const PUNCH_CARD_KINDS: ReadonlySet<string> = new Set(['license', 'felica_idm', 'nfca_uid'])
+
+/**
+ * 打刻に添えるカードの種別を正規化する (pure)。打刻履歴の免許証/IC の印になる。
+ * **知っている語のときだけ**返し、それ以外は `undefined` (= 載せない)。打刻そのものは止めない。
+ */
+export function normalizeCardKind(value: unknown): string | undefined {
+  return typeof value === 'string' && PUNCH_CARD_KINDS.has(value) ? value : undefined
+}
+
 /**
  * recorder `POST /tenants/:t/devices/:d/timecard-punch` への forward request を組む。
  * 認証は `Authorization: <INTERNAL_SHARED_SECRET>` (生の値、recorder が定数時間比較)。
  *
- * body は `card_id` (と、UUID の形のときだけ `measurement_id`)。**`kind` も `seq` も
+ * body は `card_id` (と、UUID の形のときだけ `measurement_id`、知っている語のときだけ
+ * `card_kind`)。**`kind` も `seq` も
  * 送らない** — recorder 側が `timecard` を立てて採番する (クライアントに kind を選ばせない)。
  */
 export function buildRecorderTimecardPunchForward(input: {
@@ -107,8 +119,10 @@ export function buildRecorderTimecardPunchForward(input: {
   deviceId: string
   cardId: string
   measurementId?: unknown
+  cardKind?: unknown
 }): Forward {
   const measurementId = normalizeMeasurementId(input.measurementId)
+  const cardKind = normalizeCardKind(input.cardKind)
   const url = `${RECORDER_BASE}/tenants/${encodeURIComponent(input.tenantId)}/devices/${encodeURIComponent(
     input.deviceId,
   )}/timecard-punch`
@@ -117,7 +131,11 @@ export function buildRecorderTimecardPunchForward(input: {
     init: {
       method: 'POST',
       headers: { Authorization: input.sharedSecret, 'Content-Type': 'application/json' },
-      body: JSON.stringify(measurementId ? { card_id: input.cardId, measurement_id: measurementId } : { card_id: input.cardId }),
+      body: JSON.stringify({
+        card_id: input.cardId,
+        ...(measurementId ? { measurement_id: measurementId } : {}),
+        ...(cardKind ? { card_kind: cardKind } : {}),
+      }),
     },
   }
 }

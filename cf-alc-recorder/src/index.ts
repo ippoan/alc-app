@@ -511,7 +511,7 @@ export default {
     // ── 内部 HTTP API (shared secret 認証) ──────────────────────────────────
     // ブラウザ打刻 (Refs ippoan/alc-app-s3#134)。alc-app の server route が
     // browser/kiosk JWT を introspect して tenant_id / device_id を決めた後に
-    // 呼ぶ。**body は `{ card_id }` だけ** — kind も seq も DO 側が立てる。
+    // 呼ぶ。**body は `{ card_id, measurement_id?, card_kind? }`** — kind も seq も DO 側が立てる。
     // dev端末の打刻かどうかは caller が introspect の結果から `X-Device-Dev: 1` で
     // 伝える (Refs ippoan/alc-app#387)。**ちょうど "1" のときだけ** dev として扱う。
     const punchMatch = url.pathname.match(

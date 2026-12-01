@@ -7,6 +7,7 @@ import {
   PUNCH_DEVICE_ROLES,
   buildRecorderTimecardPunchForward,
   decideTimecardPunchAccess,
+  normalizeCardKind,
 } from '../../server/utils/timecard-relay'
 
 const SECRET = 'test-internal-shared-secret-32!!'
@@ -122,6 +123,27 @@ describe('buildRecorderTimecardPunchForward', () => {
       })
       expect(JSON.parse(init.body as string)).toEqual({ card_id: 'X' })
     }
+  })
+
+  it('★ cardKind が知っている語なら body に card_kind を載せる (打刻履歴の免許証/IC の印)', () => {
+    const { init } = buildRecorderTimecardPunchForward({
+      sharedSecret: SECRET,
+      tenantId: 't',
+      deviceId: 'd',
+      cardId: 'X',
+      measurementId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+      cardKind: 'license',
+    })
+    expect(JSON.parse(init.body as string)).toEqual({
+      card_id: 'X',
+      measurement_id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+      card_kind: 'license',
+    })
+  })
+
+  it('normalizeCardKind は 3 語だけ通し、それ以外は載せない (打刻は止めない)', () => {
+    for (const k of ['license', 'felica_idm', 'nfca_uid']) expect(normalizeCardKind(k)).toBe(k)
+    for (const k of [undefined, null, 42, '', 'LICENSE', 'other']) expect(normalizeCardKind(k)).toBeUndefined()
   })
 })
 
