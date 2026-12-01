@@ -26,8 +26,8 @@ const emit = defineEmits<{
 const config = useRuntimeConfig()
 const { authenticatedManagerId, setManagerId, loadFromDevice } = useManagerAuth()
 
-// 管理者側 WebRTC
-const webRtc = useWebRtc('admin')
+// 管理者側 WebRTC。自分のカメラを待たずに繋ぎ、相手の映像を先に受ける (sendLater)
+const webRtc = useWebRtc('admin', { sendLater: true })
 const adminCamera = useCamera()
 let adminAudioStream: MediaStream | null = null  // マイク音声 (WebRTC用)
 const adminCombinedStream = ref<MediaStream | null>(null)  // 映像+音声 (TenkoVideoCall用)
@@ -211,48 +211,55 @@ async function loadActiveRooms() {
   isLoading.value = false
 }
 
-async function startCall(roomId: string) {
-  if (isCallActive.value) {
-    webRtc.disconnect()
-    adminCamera.stop()
-    adminAudioStream?.getTracks().forEach(t => t.stop())
-    adminAudioStream = null
-    isCallActive.value = false
-    setJoined(null)
+/** 通話の世代。カメラを待つあいだに通話終了・別の通話が来たら、遅れて開いたカメラは閉じる */
+let callGeneration = 0
+
+/** 自分のカメラとマイクを同時に開く。マイクを拒否されたら映像だけ */
+async function openLocalMedia(): Promise<MediaStream | null> {
+  const openMic = async () => {
+    try { return await navigator.mediaDevices.getUserMedia({ audio: true, video: false }) }
+    catch { return null }
   }
+  const [, audio] = await Promise.all([adminCamera.start('user'), openMic()])
+  adminAudioStream = audio
+  const video = adminCamera.stream.value
+  if (!video || !audio) return video
+  return new MediaStream([...video.getVideoTracks(), ...audio.getAudioTracks()])
+}
+
+/**
+ * 相手の映像を先に出す: 全画面を開いて signaling に繋ぐのと、自分のカメラ・マイクを開くのを並べて走らせる。
+ * 以前はカメラ → マイク → 接続の順に待っていたので、相手の映像が出るまでが長かった (2026-12-01 ユーザー指摘)
+ */
+async function startCall(roomId: string) {
+  if (isCallActive.value) endCall()
+  const generation = ++callGeneration
 
   selectedRoomId.value = roomId
+  isCallActive.value = true
+  setJoined(roomId)
+  startSessionPolling(roomId)
+  const media = openLocalMedia()
+  media.catch(() => {})  // 接続が先に失敗したときの未処理の拒否を出さない
   try {
-    await adminCamera.start('user')
-    // カメラ映像 + マイク音声を合成して送信
-    let streamToSend = adminCamera.stream.value
-    try {
-      adminAudioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-      if (streamToSend) {
-        streamToSend = new MediaStream([
-          ...streamToSend.getVideoTracks(),
-          ...adminAudioStream.getAudioTracks(),
-        ])
-      }
-    }
-    catch {
-      // マイク拒否時はビデオのみで続行
-    }
-    adminCombinedStream.value = streamToSend
     await webRtc.connect(signalingWsUrl, roomId)
-    if (streamToSend) {
-      await webRtc.startStreaming(streamToSend)
+    const stream = await media
+    if (generation !== callGeneration) {
+      stream?.getTracks().forEach(t => t.stop())
+      return
     }
-    isCallActive.value = true
-    setJoined(roomId)
-    startSessionPolling(roomId)
+    adminCombinedStream.value = stream
+    if (stream) await webRtc.startStreaming(stream)
   }
   catch {
+    if (generation !== callGeneration) return
+    endCall()
     loadError.value = 'ビデオ通話の開始に失敗しました'
   }
 }
 
 function endCall() {
+  callGeneration += 1
   stopSessionPolling()
   webRtc.disconnect()
   adminCamera.stop()
@@ -417,13 +424,16 @@ onUnmounted(() => {
 
   </div>
 
-  <!-- 通話中全画面オーバーレイ -->
+  <!--
+    通話中全画面オーバーレイ。横長の画面では左に映像・右に点呼データと判定を並べ、映像を縦に潰さない。
+    縦長の画面では映像の下に積み、データは画面の半分までにしてスクロールさせる
+  -->
   <div
     v-if="isCallActive && selectedRoomId"
-    class="fixed inset-0 z-40 bg-gray-900 flex flex-col"
+    class="fixed inset-0 z-40 bg-gray-900 flex flex-col lg:flex-row"
   >
-    <!-- 上: ビデオエリア (PiP・ボタン含む) -->
-    <div class="flex-1 relative min-h-0">
+    <!-- 映像エリア (PiP・ボタン含む) -->
+    <div class="flex-1 relative min-h-0 min-w-0">
       <TenkoVideoCall
         :local-stream="adminCombinedStream"
         :remote-stream="webRtc.remoteStream.value"
@@ -459,113 +469,120 @@ onUnmounted(() => {
       />
     </div>
 
-    <!-- 乗務員の端末が申告した端末 ID に紐づく拠点カメラ。通話を終えるとオーバーレイごと外れて切れる -->
-    <div v-if="webRtc.peerDeviceId.value" class="shrink-0 bg-gray-800 px-3 py-2">
-      <TenkoSiteCameras :device-id="webRtc.peerDeviceId.value" />
-    </div>
-
-    <!-- 下: 点呼データテーブル -->
-    <div v-if="liveSession" class="shrink-0 bg-white">
-      <!-- ヘッダー -->
-      <div class="px-3 py-1 border-b border-gray-200 flex items-center gap-2">
-        <span class="font-bold text-sm text-gray-800">{{ liveEmployeeName || liveSession.employee_id.slice(0, 8) }}</span>
-        <span class="text-xs px-1.5 py-0.5 rounded-full" :class="liveSession.tenko_type === 'pre_operation' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'">
-          {{ tenkoTypeLabel(liveSession.tenko_type) }}
-        </span>
-        <span class="text-xs px-1.5 py-0.5 rounded-full" :class="statusColor(liveSession.status)">
-          {{ statusLabel(liveSession.status) }}
-        </span>
-        <!--
-          自動点呼から切り替わってきた点呼の印 (Refs ippoan/alc-app-s3#135)。
-          血圧が測れず遠隔へ移ってきた点呼は、最初から遠隔の点呼と扱いが違う
-          (運行管理者が血圧を口頭で確認する) ので、一目で分かるようにする。
-          値を埋めるのはサーバ側の別 PR。
-        -->
-        <span
-          v-if="liveSession.escalated_to_remote_at"
-          class="text-xs px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold"
-        >
-          自動点呼から切替
-        </span>
-      </div>
-      <!-- データ項目 -->
-      <div class="divide-y divide-gray-100">
-        <div class="px-3 py-1 flex justify-between items-center">
-          <span class="text-xs text-gray-500">アルコール</span>
-          <div class="text-right">
-            <span class="text-sm font-semibold" :class="alcoholColor(liveSession.alcohol_result, liveSession.alcohol_value)">{{ alcoholLabel(liveSession.alcohol_result, liveSession.alcohol_value) }}</span>
-            <span v-if="liveSession.alcohol_value != null" class="text-xs text-gray-500 ml-1">{{ liveSession.alcohol_value }} mg/L</span>
-          </div>
-        </div>
-        <div class="px-3 py-1 flex justify-between items-center">
-          <span class="text-xs text-gray-500">体温</span>
-          <span class="text-sm font-semibold text-gray-800">{{ liveSession.temperature != null ? `${liveSession.temperature}°C` : '-' }}</span>
-        </div>
-        <div class="px-3 py-1 flex justify-between items-center">
-          <span class="text-xs text-gray-500">血圧</span>
-          <span class="text-sm font-semibold text-gray-800">{{ liveSession.systolic != null && liveSession.diastolic != null ? `${liveSession.systolic}/${liveSession.diastolic} mmHg` : '-' }}</span>
-        </div>
-        <div class="px-3 py-1 flex justify-between items-center">
-          <span class="text-xs text-gray-500">脈拍</span>
-          <span class="text-sm font-semibold text-gray-800">{{ liveSession.pulse != null ? `${liveSession.pulse} bpm` : '-' }}</span>
-        </div>
-        <div class="px-3 py-1 flex justify-between items-center">
-          <span class="text-xs text-gray-500">自己申告</span>
-          <div v-if="liveSession.self_declaration" class="text-right">
-            <template v-for="(val, key) in { illness: liveSession.self_declaration.illness, fatigue: liveSession.self_declaration.fatigue, sleep_deprivation: liveSession.self_declaration.sleep_deprivation }" :key="key">
-              <span v-if="val" class="inline-block ml-1 text-xs px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">{{ selfDeclLabel(key) }}</span>
-            </template>
-            <span v-if="!liveSession.self_declaration.illness && !liveSession.self_declaration.fatigue && !liveSession.self_declaration.sleep_deprivation" class="text-sm text-green-700 font-semibold">異常なし</span>
-          </div>
-          <span v-else class="text-sm text-gray-400">-</span>
-        </div>
-        <div class="px-3 py-1 flex justify-between items-center">
-          <span class="text-xs text-gray-500">安全判定</span>
-          <div class="text-right">
-            <span class="text-sm font-semibold" :class="safetyColor(liveSession.safety_judgment)">{{ safetyLabel(liveSession.safety_judgment) }}</span>
-            <span v-if="liveSession.safety_judgment?.failed_items?.length" class="text-xs text-red-600 ml-1">{{ liveSession.safety_judgment.failed_items.join(', ') }}</span>
-          </div>
-        </div>
-        <div class="px-3 py-1 flex justify-between items-center">
-          <span class="text-xs text-gray-500">日常点検</span>
-          <div v-if="liveSession.daily_inspection">
-            <span v-if="['brakes','tires','lights','steering','wipers','mirrors','horn','seatbelts'].every(k => (liveSession!.daily_inspection as any)[k] === 'ok')" class="text-sm text-green-700 font-semibold">全項目OK</span>
-            <span v-else class="text-sm text-red-700 font-semibold">NG あり</span>
-          </div>
-          <span v-else class="text-sm text-gray-400">-</span>
-        </div>
-        <!-- 直近労働時間 -->
-        <div v-if="liveDriverInfo?.working_hours?.length" class="px-3 py-1">
-          <span class="text-xs text-gray-500">直近労働時間</span>
-          <div class="mt-0.5 grid grid-cols-5 gap-x-2 text-xs">
-            <span class="text-gray-400">日付</span>
-            <span class="text-gray-400 text-right">拘束</span>
-            <span class="text-gray-400 text-right">運転</span>
-            <span class="text-gray-400 text-right">荷役</span>
-            <span class="text-gray-400 text-right">深夜</span>
-            <template v-for="wh in liveDriverInfo.working_hours.slice(0, 3)" :key="wh.id">
-              <span>{{ new Date(wh.work_date).toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' }) }}</span>
-              <span class="text-right font-mono">{{ wh.total_work_minutes != null ? `${Math.floor(wh.total_work_minutes / 60)}:${String(wh.total_work_minutes % 60).padStart(2, '0')}` : '-' }}</span>
-              <span class="text-right font-mono">{{ `${Math.floor(wh.drive_minutes / 60)}:${String(wh.drive_minutes % 60).padStart(2, '0')}` }}</span>
-              <span class="text-right font-mono">{{ `${Math.floor(wh.cargo_minutes / 60)}:${String(wh.cargo_minutes % 60).padStart(2, '0')}` }}</span>
-              <span class="text-right font-mono" :class="wh.late_night_minutes > 0 ? 'text-purple-600' : ''">{{ `${Math.floor(wh.late_night_minutes / 60)}:${String(wh.late_night_minutes % 60).padStart(2, '0')}` }}</span>
-            </template>
-          </div>
-        </div>
-        <div class="px-3 py-1 flex justify-between items-center">
-          <span class="text-xs text-gray-500">担当管理者</span>
-          <span class="text-sm text-gray-800">{{ liveSession.responsible_manager_name || '-' }}</span>
-        </div>
+    <!-- 横: 拠点カメラ・点呼データ・判定 -->
+    <div
+      v-if="webRtc.peerDeviceId.value || liveSession"
+      data-testid="remote-call-side"
+      class="shrink-0 flex flex-col max-h-[50vh] lg:max-h-none lg:w-[28rem] overflow-y-auto bg-white"
+    >
+      <!-- 乗務員の端末が申告した端末 ID に紐づく拠点カメラ。通話を終えるとオーバーレイごと外れて切れる -->
+      <div v-if="webRtc.peerDeviceId.value" class="shrink-0 bg-gray-800 px-3 py-2">
+        <TenkoSiteCameras :device-id="webRtc.peerDeviceId.value" />
       </div>
 
-      <!-- 運行管理者の判定 (Refs ippoan/alc-app#315。safety_judgment とは別物) -->
-      <div class="px-3 py-2 border-t border-gray-100">
-        <TenkoManagerJudgmentPanel
-          :session="liveSession"
-          :manager-id="authenticatedManagerId"
-          wait-for-driver
-          @judged="onJudged"
-        />
+      <!-- 点呼データテーブル -->
+      <div v-if="liveSession" class="shrink-0 bg-white">
+        <!-- ヘッダー -->
+        <div class="px-3 py-1 border-b border-gray-200 flex items-center gap-2">
+          <span class="font-bold text-sm text-gray-800">{{ liveEmployeeName || liveSession.employee_id.slice(0, 8) }}</span>
+          <span class="text-xs px-1.5 py-0.5 rounded-full" :class="liveSession.tenko_type === 'pre_operation' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'">
+            {{ tenkoTypeLabel(liveSession.tenko_type) }}
+          </span>
+          <span class="text-xs px-1.5 py-0.5 rounded-full" :class="statusColor(liveSession.status)">
+            {{ statusLabel(liveSession.status) }}
+          </span>
+          <!--
+            自動点呼から切り替わってきた点呼の印 (Refs ippoan/alc-app-s3#135)。
+            血圧が測れず遠隔へ移ってきた点呼は、最初から遠隔の点呼と扱いが違う
+            (運行管理者が血圧を口頭で確認する) ので、一目で分かるようにする。
+            値を埋めるのはサーバ側の別 PR。
+          -->
+          <span
+            v-if="liveSession.escalated_to_remote_at"
+            class="text-xs px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold"
+          >
+            自動点呼から切替
+          </span>
+        </div>
+        <!-- データ項目 -->
+        <div class="divide-y divide-gray-100">
+          <div class="px-3 py-1 flex justify-between items-center">
+            <span class="text-xs text-gray-500">アルコール</span>
+            <div class="text-right">
+              <span class="text-sm font-semibold" :class="alcoholColor(liveSession.alcohol_result, liveSession.alcohol_value)">{{ alcoholLabel(liveSession.alcohol_result, liveSession.alcohol_value) }}</span>
+              <span v-if="liveSession.alcohol_value != null" class="text-xs text-gray-500 ml-1">{{ liveSession.alcohol_value }} mg/L</span>
+            </div>
+          </div>
+          <div class="px-3 py-1 flex justify-between items-center">
+            <span class="text-xs text-gray-500">体温</span>
+            <span class="text-sm font-semibold text-gray-800">{{ liveSession.temperature != null ? `${liveSession.temperature}°C` : '-' }}</span>
+          </div>
+          <div class="px-3 py-1 flex justify-between items-center">
+            <span class="text-xs text-gray-500">血圧</span>
+            <span class="text-sm font-semibold text-gray-800">{{ liveSession.systolic != null && liveSession.diastolic != null ? `${liveSession.systolic}/${liveSession.diastolic} mmHg` : '-' }}</span>
+          </div>
+          <div class="px-3 py-1 flex justify-between items-center">
+            <span class="text-xs text-gray-500">脈拍</span>
+            <span class="text-sm font-semibold text-gray-800">{{ liveSession.pulse != null ? `${liveSession.pulse} bpm` : '-' }}</span>
+          </div>
+          <div class="px-3 py-1 flex justify-between items-center">
+            <span class="text-xs text-gray-500">自己申告</span>
+            <div v-if="liveSession.self_declaration" class="text-right">
+              <template v-for="(val, key) in { illness: liveSession.self_declaration.illness, fatigue: liveSession.self_declaration.fatigue, sleep_deprivation: liveSession.self_declaration.sleep_deprivation }" :key="key">
+                <span v-if="val" class="inline-block ml-1 text-xs px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">{{ selfDeclLabel(key) }}</span>
+              </template>
+              <span v-if="!liveSession.self_declaration.illness && !liveSession.self_declaration.fatigue && !liveSession.self_declaration.sleep_deprivation" class="text-sm text-green-700 font-semibold">異常なし</span>
+            </div>
+            <span v-else class="text-sm text-gray-400">-</span>
+          </div>
+          <div class="px-3 py-1 flex justify-between items-center">
+            <span class="text-xs text-gray-500">安全判定</span>
+            <div class="text-right">
+              <span class="text-sm font-semibold" :class="safetyColor(liveSession.safety_judgment)">{{ safetyLabel(liveSession.safety_judgment) }}</span>
+              <span v-if="liveSession.safety_judgment?.failed_items?.length" class="text-xs text-red-600 ml-1">{{ liveSession.safety_judgment.failed_items.join(', ') }}</span>
+            </div>
+          </div>
+          <div class="px-3 py-1 flex justify-between items-center">
+            <span class="text-xs text-gray-500">日常点検</span>
+            <div v-if="liveSession.daily_inspection">
+              <span v-if="['brakes','tires','lights','steering','wipers','mirrors','horn','seatbelts'].every(k => (liveSession!.daily_inspection as any)[k] === 'ok')" class="text-sm text-green-700 font-semibold">全項目OK</span>
+              <span v-else class="text-sm text-red-700 font-semibold">NG あり</span>
+            </div>
+            <span v-else class="text-sm text-gray-400">-</span>
+          </div>
+          <!-- 直近労働時間 -->
+          <div v-if="liveDriverInfo?.working_hours?.length" class="px-3 py-1">
+            <span class="text-xs text-gray-500">直近労働時間</span>
+            <div class="mt-0.5 grid grid-cols-5 gap-x-2 text-xs">
+              <span class="text-gray-400">日付</span>
+              <span class="text-gray-400 text-right">拘束</span>
+              <span class="text-gray-400 text-right">運転</span>
+              <span class="text-gray-400 text-right">荷役</span>
+              <span class="text-gray-400 text-right">深夜</span>
+              <template v-for="wh in liveDriverInfo.working_hours.slice(0, 3)" :key="wh.id">
+                <span>{{ new Date(wh.work_date).toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' }) }}</span>
+                <span class="text-right font-mono">{{ wh.total_work_minutes != null ? `${Math.floor(wh.total_work_minutes / 60)}:${String(wh.total_work_minutes % 60).padStart(2, '0')}` : '-' }}</span>
+                <span class="text-right font-mono">{{ `${Math.floor(wh.drive_minutes / 60)}:${String(wh.drive_minutes % 60).padStart(2, '0')}` }}</span>
+                <span class="text-right font-mono">{{ `${Math.floor(wh.cargo_minutes / 60)}:${String(wh.cargo_minutes % 60).padStart(2, '0')}` }}</span>
+                <span class="text-right font-mono" :class="wh.late_night_minutes > 0 ? 'text-purple-600' : ''">{{ `${Math.floor(wh.late_night_minutes / 60)}:${String(wh.late_night_minutes % 60).padStart(2, '0')}` }}</span>
+              </template>
+            </div>
+          </div>
+          <div class="px-3 py-1 flex justify-between items-center">
+            <span class="text-xs text-gray-500">担当管理者</span>
+            <span class="text-sm text-gray-800">{{ liveSession.responsible_manager_name || '-' }}</span>
+          </div>
+        </div>
+
+        <!-- 運行管理者の判定 (Refs ippoan/alc-app#315。safety_judgment とは別物) -->
+        <div class="px-3 py-2 border-t border-gray-100">
+          <TenkoManagerJudgmentPanel
+            :session="liveSession"
+            :manager-id="authenticatedManagerId"
+            wait-for-driver
+            @judged="onJudged"
+          />
+        </div>
       </div>
     </div>
   </div>
