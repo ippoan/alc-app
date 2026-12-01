@@ -2784,11 +2784,14 @@ export async function createCamClipsClip(body: { camera_id: string, from: string
   }, 'admin')
 }
 
-/** 自動切り出し (cron と同じもの) を手動で回す。SD から取り込むので上限は手動の切り出しと同じ 120 秒 */
-export async function runCamClipsAuto(cameraId: string): Promise<CamClipsAutoRun> {
+/**
+ * 自動切り出し (cron と同じもの) を手動で回す。SD から取り込むので上限は手動の切り出しと同じ 120 秒。
+ * `date` (JST の `YYYY-MM-DD`) を渡すとその 1 日を切る。省くと直近 24 時間 (Refs ippoan/alc-cam#35)
+ */
+export async function runCamClipsAuto(cameraId: string, date?: string): Promise<CamClipsAutoRun> {
   return request<CamClipsAutoRun>('/api/cam-clips/auto-run', {
     method: 'POST',
-    body: JSON.stringify({ camera_id: cameraId }),
+    body: JSON.stringify(date ? { camera_id: cameraId, date } : { camera_id: cameraId }),
     signal: AbortSignal.timeout(UPLOAD_FETCH_TIMEOUT_MS),
   }, 'admin')
 }

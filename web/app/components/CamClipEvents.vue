@@ -69,12 +69,21 @@ onMounted(async () => {
 
 watch([cameraId, date], loadEvents)
 
-/** cron (毎時 0 分) と同じ自動切り出しを、選んだカメラで今すぐ回す */
+/**
+ * 今日以外を選んでいるときの、切り出す日。今日なら undefined で、今までどおり直近 24 時間を切る
+ * (前日の夜の分も拾える)。止まっていた間の日を後から取り返すため (Refs ippoan/alc-cam#35)
+ */
+const pastDate = computed(() => (date.value && date.value !== jstTodayDate() ? date.value : undefined))
+
+/** cron (毎時 0 分) と同じ自動切り出しを、選んだカメラで回す。今日以外を選んでいればその日を切る */
 async function runNow() {
   running.value = true
   runResult.value = ''
+  const day = pastDate.value
   try {
-    runResult.value = summarizeAutoRun((await runCamClipsAuto(cameraId.value)).cameras[0]!)
+    const r = (await (day ? runCamClipsAuto(cameraId.value, day) : runCamClipsAuto(cameraId.value))).cameras[0]!
+    // 1 回で切り切れなかった分は「次回へ」。日付を渡したときは cron が拾わないので、押し直しを促す
+    runResult.value = summarizeAutoRun(r) + (day && r.ok && r.deferred > 0 ? '。もう一度押すと続きを切ります' : '')
     await loadEvents()
   }
   catch (e) {
@@ -147,7 +156,7 @@ onUnmounted(() => {
         data-testid="cam-clips-events-run"
         @click="runNow"
       >
-        {{ running ? '切り出し中…' : '今すぐ切り出す' }}
+        {{ running ? '切り出し中…' : pastDate ? 'この日を切り出す' : '今すぐ切り出す' }}
       </button>
       <label>
         日付 (JST)
