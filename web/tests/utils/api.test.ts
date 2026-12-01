@@ -3810,6 +3810,13 @@ describe.skipIf(isLive)('拠点カメラの録画 (alc-cam#2)', () => {
     expect(JSON.parse(init.body)).toEqual({ camera_id: 'c1' })
     expect(init.signal).toBeInstanceOf(AbortSignal)
   })
+  it('自動切り出しの手動実行は date を渡すと本文に載せる (Refs ippoan/alc-cam#35)', async () => {
+    const res = { cameras: [{ camera_id: 'c1', ok: true }] }
+    mockFetch.mockResolvedValueOnce(okJson(res))
+    await expect(runCamClipsAuto('c1', '2026-11-28')).resolves.toEqual(res)
+    const [, init] = mockFetch.mock.calls[0]
+    expect(JSON.parse(init.body)).toEqual({ camera_id: 'c1', date: '2026-11-28' })
+  })
 })
 
 // 全端末の指静脈の一覧 (Refs ippoan/alc-app#436)。same-origin の server route なので mock 専用

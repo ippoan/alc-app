@@ -309,6 +309,54 @@ describe('CamClipEvents', () => {
       expect(w.find(t('error')).text()).toBe('時間がかかっています。裏で続いている可能性があるので、少し後に一覧を更新してください')
     })
   })
+
+  // 止まっていた間の日を後から取り返す (Refs ippoan/alc-cam#35)
+  describe('日付を選んで切り出す', () => {
+    const run = (over = {}) => ({
+      camera_id: 'c1', ok: true, events: 4, groups: 2, ready: 2, failed: 0, deferred: 0,
+      fetched: 2, listing_failed: false, error: null, ...over,
+    })
+    const yesterday = () => jstTodayDate(new Date(Date.now() - 24 * 60 * 60 * 1000))
+    it('今日なら「今すぐ切り出す」のまま、date を渡さない (直近 24 時間)', async () => {
+      api.runCamClipsAuto.mockResolvedValue({ cameras: [run({ deferred: 1 })] })
+      const w = await mountIt()
+      expect(w.find(t('run')).text()).toBe('今すぐ切り出す')
+      await w.find(t('run')).trigger('click')
+      await flushPromises()
+      expect(api.runCamClipsAuto.mock.calls[0]).toEqual(['c1'])
+      expect(w.find(t('run-result')).text()).toBe('切り出し 2 本 / 失敗 0 / 次回へ 1')
+    })
+    it('昨日を選ぶと「この日を切り出す」になり、その日を渡して一覧を取り直す', async () => {
+      api.runCamClipsAuto.mockResolvedValue({ cameras: [run()] })
+      const w = await mountIt()
+      const day = yesterday()
+      await w.find(t('date')).setValue(day)
+      await flushPromises()
+      expect(w.find(t('run')).text()).toBe('この日を切り出す')
+      api.listCamClipsEvents.mockClear()
+      await w.find(t('run')).trigger('click')
+      await flushPromises()
+      expect(api.runCamClipsAuto).toHaveBeenCalledWith('c1', day)
+      expect(w.find(t('run-result')).text()).toBe('切り出し 2 本 / 失敗 0 / 次回へ 0')
+      expect(api.listCamClipsEvents).toHaveBeenCalledWith('c1', day, 'admin')
+    })
+    it('日付を渡して「次回へ」が残ったら、押し直しを促す', async () => {
+      api.runCamClipsAuto.mockResolvedValue({ cameras: [run({ deferred: 3 })] })
+      const w = await mountIt()
+      await w.find(t('date')).setValue(yesterday())
+      await w.find(t('run')).trigger('click')
+      await flushPromises()
+      expect(w.find(t('run-result')).text()).toBe('切り出し 2 本 / 失敗 0 / 次回へ 3。もう一度押すと続きを切ります')
+    })
+    it('日付を渡して実行できなかったときは押し直しを添えない', async () => {
+      api.runCamClipsAuto.mockResolvedValue({ cameras: [run({ ok: false, deferred: 3, error: 'カメラに届きません' })] })
+      const w = await mountIt()
+      await w.find(t('date')).setValue(yesterday())
+      await w.find(t('run')).trigger('click')
+      await flushPromises()
+      expect(w.find(t('run-result')).text()).toBe('実行できませんでした: カメラに届きません')
+    })
+  })
 })
 
 describe('CamClipEvents 端末の表示名', () => {
