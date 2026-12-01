@@ -63,6 +63,7 @@ class MockRTCPeerConnection {
   iceConnectionState = 'new'
   signalingState = 'stable'
   localDescription: any = null
+  remoteDescription: any = null
 
   private gatheringListeners: Array<() => void> = []
 
@@ -1045,6 +1046,73 @@ describe('useWebRtc', () => {
     await rtc.startStreaming(stream)
 
     expect(pc.createOffer).not.toHaveBeenCalled()
+  })
+
+  // --- sendLater (遠隔点呼の運行管理者: 自分のカメラを待たずに繋ぐ) ---
+
+  describe('sendLater', () => {
+    async function connectAdmin() {
+      const rtc = useWebRtc('admin', { sendLater: true })
+      await rtc.connect('wss://sig.example.com', 'room-1')
+      const ws = getWs()
+      ws.onopen?.()
+      ws.onmessage?.({ data: JSON.stringify({ type: 'peer_joined', role: 'device' }) } as any)
+      await vi.advanceTimersByTimeAsync(0)
+      return { rtc, ws, pc: getPc() }
+    }
+
+    it('★ 届いた offer には、自分のトラックが無くても音声・映像とも送受信で答える', async () => {
+      const { ws, pc } = await connectAdmin()
+      const video = { receiver: { track: { kind: 'video' } }, direction: 'recvonly', sender: { track: null } }
+      const audio = { receiver: { track: { kind: 'audio' } }, direction: 'recvonly', sender: { track: null } }
+      pc.getTransceivers.mockReturnValue([video, audio])
+
+      ws.onmessage?.({ data: JSON.stringify({ type: 'sdp_offer', sdp: 'offer' }) } as any)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(video.direction).toBe('sendrecv')
+      expect(audio.direction).toBe('sendrecv')
+      expect(pc.getTransceivers.mock.invocationCallOrder[0]).toBeLessThan(pc.createAnswer.mock.invocationCallOrder[0])
+    })
+
+    it('★ 答えた後に開いたカメラは空いた送り口に載せ替え、offer を出し直さない', async () => {
+      const { rtc, pc } = await connectAdmin()
+      const replaceVideo = vi.fn()
+      pc.getTransceivers.mockReturnValue([
+        { receiver: { track: { kind: 'video' } }, direction: 'sendrecv', sender: { track: { kind: 'video' }, replaceTrack: vi.fn() } },
+        { receiver: { track: { kind: 'audio' } }, direction: 'sendrecv', sender: { track: null, replaceTrack: vi.fn() } },
+        { receiver: { track: { kind: 'video' } }, direction: 'recvonly', sender: { track: null, replaceTrack: vi.fn() } },
+        { receiver: { track: { kind: 'video' } }, direction: 'sendrecv', sender: { track: null, replaceTrack: replaceVideo } },
+      ])
+      pc.remoteDescription = { type: 'offer', sdp: 'offer' }
+      const track = { kind: 'video' }
+
+      await rtc.startStreaming({ getTracks: () => [track] } as any)
+
+      expect(replaceVideo).toHaveBeenCalledWith(track)
+      expect(pc.addTrack).not.toHaveBeenCalled()
+      expect(pc.createOffer).not.toHaveBeenCalled()
+    })
+
+    it('★ offer を受ける前に揃ったトラックは足すだけで、相手の offer と衝突させない (こちらから offer しない)', async () => {
+      const { rtc, pc } = await connectAdmin()
+
+      await rtc.startStreaming({ getTracks: () => [{ kind: 'video' }] } as any)
+
+      expect(pc.addTrack).toHaveBeenCalled()
+      expect(pc.createOffer).not.toHaveBeenCalled()
+    })
+
+    it('答えた後に送り口が無いトラックを足したときは offer を出し直す', async () => {
+      const { rtc, ws, pc } = await connectAdmin()
+      pc.remoteDescription = { type: 'offer', sdp: 'offer' }
+      ws.send.mockClear()
+
+      await rtc.startStreaming({ getTracks: () => [{ kind: 'video' }] } as any)
+
+      expect(pc.addTrack).toHaveBeenCalled()
+      expect(ws.send).toHaveBeenCalledWith(expect.stringContaining('sdp_offer'))
+    })
   })
 
   // --- sendSignaling when ws is not OPEN ---

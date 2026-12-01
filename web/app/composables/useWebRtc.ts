@@ -30,7 +30,17 @@ const DEV_TOKEN_GETTERS: Record<DeviceTokenKind, () => () => Promise<string | nu
   'manager-device': () => useManagerDeviceToken().getManagerJwt,
 }
 
-export function useWebRtc(role: 'device' | 'admin') {
+export interface UseWebRtcOptions {
+  /**
+   * 自分のカメラ・マイクを繋いだ後から付ける (遠隔点呼の運行管理者)。相手の映像を先に受けるため、
+   * 自分の映像を待たずに繋ぐ。届いた offer には音声・映像とも送受信で答えておき、後から来たトラックは
+   * `replaceTrack` で載せる (載せ替えに再ネゴシエーションは要らない)。offer を受ける前に揃ったトラックは
+   * 届く offer に答えるときに載るので、こちらから offer を出し直さない (相手の offer と衝突させない)
+   */
+  sendLater?: boolean
+}
+
+export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = {}) {
   const isConnected = ref(false)
   const isPeerConnected = ref(false)
   const remoteStream = ref<MediaStream | null>(null)
@@ -213,6 +223,9 @@ export function useWebRtc(role: 'device' | 'admin') {
         camAudioSender.value = audio.sender
       }
     }
+    else if (options.sendLater) {
+      for (const t of pc!.getTransceivers()) t.direction = 'sendrecv'
+    }
     const answer = await pc!.createAnswer()
     await pc!.setLocalDescription(answer)
     log('handleOffer: answer created, length=', answer.sdp?.length)
@@ -390,17 +403,24 @@ export function useWebRtc(role: 'device' | 'admin') {
 
     if (pc) {
       // 既存トラックを置換 or 追加
+      let added = false
       for (const track of stream.getTracks()) {
         const sender = pc.getSenders().find(s => s.track?.kind === track.kind)
+          // sendLater: 送受信で答えたまま空いている送り口
+          ?? (options.sendLater
+            ? pc.getTransceivers().find(t => !t.sender.track && t.receiver.track.kind === track.kind && t.direction === 'sendrecv')?.sender
+            : undefined)
         if (sender) {
           sender.replaceTrack(track)
         } else {
           pc.addTrack(track, stream)
+          added = true
         }
       }
 
-      // Peer が既に接続中なら offer を再送 (device/admin 両方)
-      if (isPeerConnected.value) {
+      // Peer が既に接続中なら offer を再送 (device/admin 両方)。
+      // sendLater は置き換えだけなら要らず、相手の offer をまだ受けていなければそちらに答えるときに載る
+      if (isPeerConnected.value && (!options.sendLater || (added && pc.remoteDescription))) {
         await createAndSendOffer()
       }
     }
