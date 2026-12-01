@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * Vein Station の版の帯 (Refs ippoan/alc-app#436)。運行者の区画の中にだけ置く。
+ * Vein Station の版の帯 (Refs ippoan/alc-app#436)。運行者の区画と、運行管理者・IT点呼・点呼受付の席に置く
+ * (席の Vein Base は警告デバイスの帯には出ない)。
  *
  * `DeviceFirmwareNotice.vue` に Vein Station の接続・名乗り・始め方を渡すだけの部品
  * (`CoreS3DeviceFirmwareNotice.vue` と同じ形)。station 版も vein 版も target は
