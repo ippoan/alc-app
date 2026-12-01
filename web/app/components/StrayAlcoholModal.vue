@@ -60,6 +60,16 @@
  * **ボタンを押した瞬間 (`choice` → `vehicle`/`medical`) に消えて**
  * 「押した段階から出し続ける」という要望が成立しない。
  *
+ * # mount し直しでは開かない (Refs ippoan/alc-app#736)
+ *
+ * `useStrayAlcohol` の台帳 (`reading`) は **clear されない** — 前の測定が残ったまま。
+ * ほかのタブから通常点呼に戻ると、このモーダルは `NormalMeasurement` ごと mount し直される。
+ * mount した瞬間に今の `reading` を評価すると、**新しい測定が無いのに前の測定で開く**。
+ * そこで mount 時点の `seq` を基準 (`baselineSeq`) に控え、**それより新しい `seq` が
+ * 届いたときだけ**開く (`AlcMeasurement` の `strayBaselineSeq` と同じ考え方)。
+ * 進み (`stage`) の側は mount 時にも評価する — チェッカーが動いている途中に開き直したら
+ * 進みを出すのは正しく、値は出さない (`showValue = false`) ので前の測定は見えない。
+ *
  * `NormalMeasurement` の状態機械 (段の代入) には一切触らない。
  */
 import type { StrayAlcoholReading, NormalMeasurementStep, Fc1200State } from '~/types'
@@ -118,15 +128,22 @@ function open() {
   closeTimer = setTimeout(close, AUTO_CLOSE_MS)
 }
 
+/**
+ * mount 時点の `seq`。台帳は clear されないので、これ以下の `seq` は「前の測定」として
+ * 開かない (上の doc「mount し直しでは開かない」)。
+ */
+const baselineSeq = props.reading?.seq ?? 0
+
 // 新しい測定が届くたびに一度評価する。前の測定が表示中でも close() で必ず畳む
 // (張る場所 1 か所・消す場所 1 か所・閉じる道 1 本)。
+// **`immediate` は付けない** — mount 時に評価すると前の測定で開いてしまう (#736)。
 watch(() => props.reading?.seq, (seq) => {
   close()
-  if (seq === undefined) return
+  if (seq === undefined || seq <= baselineSeq) return
   if (!SHOW_STEPS.includes(props.step)) return
   showValue.value = true
   open()
-}, { immediate: true })
+})
 
 // 進みが変わるたびに評価する。**同じ進みが 2 回続けて届いても 1 回しか効かない**
 // (watch は値が変わったときだけ走る) — firmware は CONNECTED/WARMING を繰り返し流す
