@@ -900,12 +900,12 @@ describe('pages/index — IC カードの打刻からアルコールチェック
   it('★★ 機体で読んだ IC カードは、この端末で読んだ印と打刻するカードを付けて測定を始める (Refs ippoan/alc-app#436)', async () => {
     wrapper = await mountIndex('/?role=driver', NormalMeasurementExposeStub)
 
-    expect(await hubPunch.startIc!('emp-1', '山田太郎', 'CARD-1')).toBe(true)
-    expect(startForEmployeeMock).toHaveBeenCalledWith('emp-1', '山田太郎', true, 'CARD-1')
+    expect(await hubPunch.startIc!('emp-1', '山田太郎', 'CARD-1', 'felica_idm')).toBe(true)
+    expect(startForEmployeeMock).toHaveBeenCalledWith('emp-1', '山田太郎', true, 'CARD-1', 'felica_idm')
 
     startForEmployeeMock.mockResolvedValueOnce(false)
     expect(await hubPunch.startIc!('emp-1', '山田太郎', null)).toBe(false)
-    expect(startForEmployeeMock).toHaveBeenLastCalledWith('emp-1', '山田太郎', true, null)
+    expect(startForEmployeeMock).toHaveBeenLastCalledWith('emp-1', '山田太郎', true, null, undefined)
   })
 
   it('★ 通常点呼のタブが無いとき (点呼) は、IC カードで測定を始められない (false)', async () => {

@@ -151,6 +151,14 @@ describe('useHubTimecardPunch (オフライン: 手元の写しで引く)', () =
     vi.restoreAllMocks()
   })
 
+  it('機体の card_kind が知らない値なら、種別を渡さずに測定を始める', () => {
+    setup()
+
+    emitEvent('TIMECARD', ['card_id=AAAA', 'card_kind=mystery'])
+
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', 'AAAA', undefined)
+  })
+
   it('★ オフラインでは照会を呼ばない (端末の鍵も取りに行かない)', () => {
     const [, app] = setup()
 
@@ -158,7 +166,7 @@ describe('useHubTimecardPunch (オフライン: 手元の写しで引く)', () =
 
     expect(lookupMock).not.toHaveBeenCalled()
     expect(getDeviceJwtMock).not.toHaveBeenCalled()
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', 'AAAA')
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', 'AAAA', 'felica_idm')
     // 照会しない回は、自動リロードを止める申告も出さない
     expect(readReloadContext().blocked).toBe(0)
     app.unmount()
@@ -401,7 +409,7 @@ describe('useHubTimecardPunch (打刻を画面が書くか)', () => {
     emitEvent('TIMECARD', EVT)
     await settle()
 
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD, 'felica_idm')
     // 打刻は NormalMeasurement が測定の id 付きで書く。ここでは書かない
     expect(punchMock).not.toHaveBeenCalled()
     app.unmount()
@@ -417,7 +425,7 @@ describe('useHubTimecardPunch (打刻を画面が書くか)', () => {
     emitFrom(source, 'TIMECARD', EVT)
     await settle()
 
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', null)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', null, 'felica_idm')
     expect(punchMock).not.toHaveBeenCalled()
     app.unmount()
   })
@@ -432,7 +440,7 @@ describe('useHubTimecardPunch (打刻を画面が書くか)', () => {
     emitFrom(source, 'TIMECARD', EVT)
     await settle()
 
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD, 'felica_idm')
     app.unmount()
   })
 
@@ -444,7 +452,7 @@ describe('useHubTimecardPunch (打刻を画面が書くか)', () => {
     await settle()
 
     expect(punchMock).toHaveBeenCalledTimes(1)
-    expect(punchMock).toHaveBeenCalledWith(CARD)
+    expect(punchMock).toHaveBeenCalledWith(CARD, null, 'felica_idm')
     app.unmount()
   })
 
@@ -485,7 +493,7 @@ describe('useHubTimecardPunch (打刻を画面が書くか)', () => {
     await settle()
 
     expect(startIcMock).not.toHaveBeenCalled()
-    expect(punchMock).toHaveBeenCalledWith(CARD)
+    expect(punchMock).toHaveBeenCalledWith(CARD, null, 'felica_idm')
     app.unmount()
   })
 
@@ -511,7 +519,7 @@ describe('useHubTimecardPunch (打刻を画面が書くか)', () => {
     await settle()
 
     expect(startIcMock).not.toHaveBeenCalled()
-    expect(punchMock).toHaveBeenCalledWith(CARD)
+    expect(punchMock).toHaveBeenCalledWith(CARD, null, 'felica_idm')
     app.unmount()
   })
 
@@ -525,7 +533,7 @@ describe('useHubTimecardPunch (打刻を画面が書くか)', () => {
     await settle()
 
     expect(startIcMock).not.toHaveBeenCalled()
-    expect(punchMock).toHaveBeenCalledWith(CARD)
+    expect(punchMock).toHaveBeenCalledWith(CARD, null, 'felica_idm')
     app.unmount()
   })
 })
@@ -576,7 +584,7 @@ describe('useHubTimecardPunch (オンライン: まずサーバーに照会す�
     expect(startIcMock).not.toHaveBeenCalled()
     await settle()
 
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD, 'felica_idm')
     // 番号は照会の引数にだけ渡る。口はキオスクの既定 (`'default'`)
     expect(lookupMock).toHaveBeenCalledTimes(1)
     expect(lookupMock).toHaveBeenCalledWith(CARD, 'default')
@@ -640,7 +648,7 @@ describe('useHubTimecardPunch (オンライン: まずサーバーに照会す�
     await settle()
 
     expect(resolveMock).toHaveBeenCalledWith(CARD)
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD, 'felica_idm')
     expect(c.warn).toHaveBeenCalledTimes(1)
     expect(c.text()).toContain(`サーバーに照会できない (${reason}`)
     expectNoLeak(c.text())
@@ -684,7 +692,7 @@ describe('useHubTimecardPunch (オンライン: まずサーバーに照会す�
     emitEvent('TIMECARD', EVT)
     await settle()
 
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD, 'felica_idm')
     expect(c.warn).toHaveBeenCalledTimes(1)
     expect(c.text()).toContain(`サーバーに照会できない (${reason}`)
     app.unmount()
@@ -718,7 +726,7 @@ describe('useHubTimecardPunch (オンライン: まずサーバーに照会す�
     await settle()
 
     expect(lookupMock).not.toHaveBeenCalled()
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD, 'felica_idm')
     expect(c.text()).toContain('端末の鍵が無い')
     app.unmount()
   })
@@ -745,7 +753,7 @@ describe('useHubTimecardPunch (オンライン: まずサーバーに照会す�
     await settle()
 
     expect(lookupMock).not.toHaveBeenCalled()
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD, 'felica_idm')
     app.unmount()
   })
 
@@ -759,7 +767,7 @@ describe('useHubTimecardPunch (オンライン: まずサーバーに照会す�
 
     expect(getDeviceJwtMock).not.toHaveBeenCalled()
     expect(lookupMock).toHaveBeenCalledTimes(1)
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD, 'felica_idm')
     app.unmount()
   })
 
@@ -780,7 +788,7 @@ describe('useHubTimecardPunch (オンライン: まずサーバーに照会す�
     expect(startIcMock).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
 
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD, 'felica_idm')
     expect(c.text()).toContain('上限切れ')
 
     finish(d)
@@ -844,7 +852,7 @@ describe('useHubTimecardPunch (オンライン: まずサーバーに照会す�
     emitEvent('TIMECARD', ['card_id=FFFF000011112222', 'card_kind=nfca_uid'])
     second.resolve(EMP_2)
     await settle()
-    expect(startIcMock).toHaveBeenCalledWith('emp-2', '佐藤花子', 'FFFF000011112222')
+    expect(startIcMock).toHaveBeenCalledWith('emp-2', '佐藤花子', 'FFFF000011112222', 'nfca_uid')
 
     first.resolve(EMP_1)
     await settle()
@@ -864,7 +872,7 @@ describe('useHubTimecardPunch (オンライン: まずサーバーに照会す�
     expect(readReloadContext().blocked).toBe(1)
     setOnline(false)
     emitEvent('TIMECARD', EVT)
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', CARD, 'felica_idm')
     // 世代が替わり、新しい読み取りは照会しない → 申告を下ろす
     expect(readReloadContext().blocked).toBe(0)
 

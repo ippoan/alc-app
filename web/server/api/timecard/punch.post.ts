@@ -16,7 +16,8 @@
  * その打刻だけ合図が鳴らない (経路依存の挙動になる)。
  *
  * ★ tenant_id / device_id は introspect の結果だけを使う。body は `card_id` と
- *   `measurement_id` (UUID の形のときだけ素通し、Refs ippoan/alc-app#436) のみ。
+ *   `measurement_id` (UUID の形のときだけ素通し、Refs ippoan/alc-app#436)、
+ *   `card_kind` (知っている語のときだけ素通し) のみ。
  * ★ INTERNAL_SHARED_SECRET はこの route の中だけ (ブラウザに返さない・ログしない)。
  *
  * 純粋ロジック (認可判定・forward 構築) は server/utils/timecard-relay.ts。
@@ -57,7 +58,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 503, statusMessage: 'binding が未設定です' })
   }
 
-  const body = (await readBody(event).catch(() => undefined)) as { card_id?: unknown, measurement_id?: unknown } | undefined
+  const body = (await readBody(event).catch(() => undefined)) as { card_id?: unknown, measurement_id?: unknown, card_kind?: unknown } | undefined
   const cardId = typeof body?.card_id === 'string' ? body.card_id : ''
   if (!cardId) {
     throw createError({ statusCode: 400, statusMessage: 'card_id がありません' })
@@ -100,6 +101,8 @@ export default defineEventHandler(async (event) => {
     cardId,
     // 形の検査 (UUID のときだけ・小文字化) は buildRecorderTimecardPunchForward が持つ
     measurementId: body?.measurement_id,
+    // 種別も同じく、知っている語のときだけ載せる (normalizeCardKind)
+    cardKind: body?.card_kind,
   })
   // dev端末の打刻は recorder に `X-Device-Dev: 1` で伝える。recorder はこれを backend への
   // 転送と `/watch-timecard` の合図の両方に使う。**dev でなければヘッダー自体を付けない**

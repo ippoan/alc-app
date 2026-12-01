@@ -12,6 +12,18 @@
  */
 export type CardKind = 'license' | 'other' | 'unknown'
 
+/**
+ * 打刻に載せるカードの種別 (サーバの `card_kind` と同じ語)。機体が自分で送る打刻は
+ * 既に載せている。**画面が書く打刻もこれを載せる** — 載せないと `null` になり、
+ * 打刻履歴で免許証/IC のどちらの印も出ない。
+ */
+export type PunchCardKind = 'license' | 'felica_idm' | 'nfca_uid'
+
+/** 機体の `card_kind=` の値を打刻の種別として受ける (知らない値は `undefined` = 載せない) */
+export function punchCardKindOf(k: string | null | undefined): PunchCardKind | undefined {
+  return k === 'license' || k === 'felica_idm' || k === 'nfca_uid' ? k : undefined
+}
+
 export function cardKindOf(k: string | null | undefined): CardKind {
   if (k === 'license') return 'license'
   if (k === 'felica_idm' || k === 'nfca_uid') return 'other'

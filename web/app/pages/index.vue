@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { LatestPunch } from '~/types'
+import type { PunchCardKind } from '~/utils/card-kind'
 import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 
@@ -424,7 +425,7 @@ function reloadPage() {
  */
 const normalMeasurement = ref<{
   isIdle: boolean
-  startForEmployee: (id: string, name: string, readOnThisDevice?: boolean, punchCardId?: string | null) => Promise<boolean>
+  startForEmployee: (id: string, name: string, readOnThisDevice?: boolean, punchCardId?: string | null, punchCardKind?: PunchCardKind) => Promise<boolean>
 } | null>(null)
 /**
  * 社員 ID → 表示名。`TodayPunchHistory` が取った一覧を受け取る
@@ -437,7 +438,7 @@ const employeeNames = ref<Record<string, string>>({})
  */
 const { latest: latestPunch, setFromServer: setLatestPunchFromServer } = useHubTimecardPunch(
   id => employeeNames.value[id] ?? null,
-  async (id, name, punchCardId) => (await normalMeasurement.value?.startForEmployee(id, name, true, punchCardId)) ?? false,
+  async (id, name, punchCardId, punchCardKind) => (await normalMeasurement.value?.startForEmployee(id, name, true, punchCardId, punchCardKind)) ?? false,
 )
 /** 通常点呼が待機中か (まだ mount されていなければ false = ボタンを出さない) */
 const measurementIdle = computed(() => normalMeasurement.value?.isIdle === true)

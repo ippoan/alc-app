@@ -5,6 +5,7 @@ import { checkLicenseExpiry, checkLicenseExpiryFromString, daysUntilExpiry, form
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage, deviceUnregisteredMessage } from '~/utils/employee-lookup-messages'
 import { evtArg } from '~/composables/useCoreS3Serial'
 import { deviceSendsPunch } from '~/utils/device-line'
+import type { PunchCardKind } from '~/utils/card-kind'
 import { IDENTITY_METHOD, IT_TENKO_ALLOW_IC_CARD, IT_TENKO_METHOD, type IdentityMethod } from '~/utils/it-tenko'
 
 const { isDemoMode: isDemoModeFromUrl } = useDemoMode()
@@ -287,8 +288,9 @@ const veinSerial = useVeinSerial()
  * (未送信の測定結果キューに打刻を混ぜると flush の経路が濁る)。 *
  * 測定の開始レコードがあれば (`activeMeasurementId`) その id を打刻に載せ、打刻と点呼を
  * 1 対 1 で結ぶ (Refs ippoan/alc-app#436)。無い回 (開始の失敗) は今どおり打刻だけ。
+ * `cardKind` (分かるときだけ) も載せる — 打刻履歴の免許証/IC の印になる。
  */
-async function tryPunch(cardId: string) {
+async function tryPunch(cardId: string, cardKind?: PunchCardKind) {
   if (!isOnline.value) {
     punchSkipReason.value = 'offline'
     return
@@ -300,7 +302,7 @@ async function tryPunch(cardId: string) {
   lastPunchedCardId = cardId
   lastPunchedAt = now
   try {
-    await punchTimecard(cardId, activeMeasurementId.value)
+    await punchTimecard(cardId, activeMeasurementId.value, cardKind)
     punchedAt.value = new Date()
   }
   catch (e) {
@@ -538,7 +540,7 @@ async function onNfcRead(nfcId: string, expiryDate?: Date, source?: NfcReadSourc
     await prepareMeasurementFor(emp)
     identityMethod.value = cardType === 'driver_license' ? IDENTITY_METHOD.LICENSE : IDENTITY_METHOD.NFC_CARD
     // 打刻は best-effort。**失敗しても種別の選択へ必ず進む**
-    if (!deviceSendsPunch(source, veinSerial.deviceInfo.value?.flavor)) await tryPunch(nfcId)
+    if (!deviceSendsPunch(source, veinSerial.deviceInfo.value?.flavor)) await tryPunch(nfcId, cardType === 'driver_license' ? 'license' : undefined)
     step.value = 'choice'
   } catch (e) {
     const msg = employeeLookupFailureMessage(e, employeeNotFoundByNfc(nfcId))
@@ -577,6 +579,7 @@ useKioskScreen().declareSafeToReload(reloadSafe)
  * `punchCardId` = 画面が打刻を書く構成のときだけ渡されるカード (Refs ippoan/alc-app#436)。
  * 渡されたら測定の開始の後に `tryPunch` で打刻し、測定の id を載せる (打刻と点呼が 1 対 1)。
  * **機体が自分で送る構成では渡されない** (ここで打つと同じタップで打刻が 2 行入る)。
+ * `punchCardKind` = そのカードの種別 (機体の `card_kind=`)。打刻に載せ、打刻履歴の IC の印にする。
  *
  * 呼び出し元が段を知らずに呼んでも巻き戻らないよう、`onNfcRead` と**同じガード**を
  * 置く (Refs ippoan/alc-app-s3#135)。始められたかを返す。
@@ -585,7 +588,7 @@ useKioskScreen().declareSafeToReload(reloadSafe)
  * 打刻の案内は別の端末の打刻でも出るので、渡されなければ「この端末では読んでいない」
  * (`remote_punch`) として扱う — カードを読んでいない人の名義で IT点呼 まで進めない。
  */
-async function startForEmployee(id: string, name: string, readOnThisDevice = false, punchCardId: string | null = null): Promise<boolean> {
+async function startForEmployee(id: string, name: string, readOnThisDevice = false, punchCardId: string | null = null, punchCardKind?: PunchCardKind): Promise<boolean> {
   // IT点呼 の本人確認は免許証だけ (IC カードの打刻からは始めない)
   if (props.itMode) return false
   if (step.value !== 'nfc') return false
@@ -595,7 +598,7 @@ async function startForEmployee(id: string, name: string, readOnThisDevice = fal
   try {
     await prepareMeasurementFor({ id, name })
     // 打刻は best-effort (失敗しても測定へ進む)。測定の開始の後なので測定の id が載る
-    if (punchCardId !== null) await tryPunch(punchCardId)
+    if (punchCardId !== null) await tryPunch(punchCardId, punchCardKind)
   } finally {
     identityLookups.value -= 1
   }

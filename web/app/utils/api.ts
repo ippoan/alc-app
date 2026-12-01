@@ -35,6 +35,7 @@ import type {
 import type { KnownDeviceName } from '~/utils/device-name'
 import type { DeviceKeyStatus } from '~/utils/device-key-status'
 import type { FilingKind, FilingSettings } from '~/utils/tenko-forms'
+import type { PunchCardKind } from '~/utils/card-kind'
 import { createAuthFetch } from '@ippoan/auth-client'
 import {
   withTimeout, asTimeoutError, fetchWithTimeout, UPLOAD_FETCH_TIMEOUT_MS,
@@ -2237,9 +2238,12 @@ function punchError(failure: PunchFailure, message: string, status?: number): Er
  * `measurementId` は、この打刻の時点で画面が始めている測定の id。渡せば打刻と点呼が
  * 1 対 1 で結ばれる (Refs ippoan/alc-app#436)。無ければ body に載せない (今どおり)。
  *
+ * `cardKind` はかざしたカードの種別。渡せば打刻履歴に免許証/IC の印が出る。
+ * 分からない (素の読み取り) ときは渡さない — body に載せない。
+ *
  * 失敗は `punchFailure` を載せて投げる (上の型を参照)。
  */
-export async function punchTimecard(cardId: string, measurementId?: string | null): Promise<void> {
+export async function punchTimecard(cardId: string, measurementId?: string | null, cardKind?: PunchCardKind): Promise<void> {
   // 付けるトークンは `request()` と同じ規則で選ぶ (dev端末なら端末の鍵が先、
   // Refs ippoan/alc-app#387)
   const jwt = await selectSendToken(getAccessToken?.(), 'kiosk', getKioskDeviceJwt)
@@ -2250,7 +2254,11 @@ export async function punchTimecard(cardId: string, measurementId?: string | nul
     await bearerRequest<unknown>('/api/timecard/punch', jwt, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(measurementId ? { card_id: cardId, measurement_id: measurementId } : { card_id: cardId }),
+      body: JSON.stringify({
+        card_id: cardId,
+        ...(measurementId ? { measurement_id: measurementId } : {}),
+        ...(cardKind ? { card_kind: cardKind } : {}),
+      }),
     })
   }
   catch (e) {

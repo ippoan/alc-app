@@ -118,10 +118,14 @@ const MAX_CARD_ID_LEN = 256;
 export interface TimecardPunchInput {
   card_id?: unknown;
   measurement_id?: unknown;
+  card_kind?: unknown;
 }
 
 /** 測定の id (UUID) の形。大文字小文字どちらも受け、残すときは小文字にする。 */
 const MEASUREMENT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** 打刻に残してよいカードの種別 (端末が WS の打刻に載せる `card_kind` と同じ語)。 */
+const PUNCH_CARD_KINDS: ReadonlySet<string> = new Set(["license", "felica_idm", "nfca_uid"]);
 
 export type BuildTimecardPunchResult =
   | { ok: true; item: ParsedMeasurement }
@@ -144,6 +148,9 @@ export type BuildTimecardPunchResult =
  * 例外は `measurement_id` — 画面がこの打刻の時点で始めている測定の id で、
  * 打刻と点呼を 1 対 1 で結ぶ (Refs ippoan/alc-app#436)。**UUID の形のときだけ**
  * 小文字にして残し、形が違えば捨てる (打刻自体は通す)。
+ *
+ * `card_kind` も同じく、**知っている語のときだけ**残す。端末の打刻は既に載せており、
+ * 打刻一覧は `payload->>'card_kind'` で免許証/IC の印を出す — 画面の打刻だけ無いと印が消える。
  */
 export function buildTimecardPunch(
   input: TimecardPunchInput,
@@ -157,6 +164,8 @@ export function buildTimecardPunch(
     typeof input.measurement_id === "string" && MEASUREMENT_ID_RE.test(input.measurement_id)
       ? input.measurement_id.toLowerCase()
       : null;
+  const cardKind =
+    typeof input.card_kind === "string" && PUNCH_CARD_KINDS.has(input.card_kind) ? input.card_kind : null;
   return {
     ok: true,
     item: {
@@ -164,7 +173,11 @@ export function buildTimecardPunch(
       kind: TIMECARD_KIND,
       recorded_at_ms: null,
       session_id: null,
-      payload: measurementId ? { card_id: raw, measurement_id: measurementId } : { card_id: raw },
+      payload: {
+        card_id: raw,
+        ...(measurementId ? { measurement_id: measurementId } : {}),
+        ...(cardKind ? { card_kind: cardKind } : {}),
+      },
     },
   };
 }

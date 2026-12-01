@@ -89,7 +89,7 @@ describe('IcPunchAlcoholPrompt — 機体で読んだカードはボタンに出
     emitEvent('TIMECARD', ['card_id=AAAA', 'card_kind=felica_idm'])
     await wrapper.vm.$nextTick()
 
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', null)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', null, 'felica_idm')
     expect(wrapper.find(BUTTON).exists()).toBe(false)
     wrapper.unmount()
   })
@@ -124,7 +124,7 @@ describe('IcPunchAlcoholPrompt — 機体で読んだカードはボタンに出
     await vi.advanceTimersByTimeAsync(0)
     await wrapper.vm.$nextTick()
     expect(lookupMock).toHaveBeenCalledWith('AAAA', 'default')
-    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', null)
+    expect(startIcMock).toHaveBeenCalledWith('emp-1', '山田太郎', null, 'felica_idm')
     expect(wrapper.find(BUTTON).exists()).toBe(false)
     wrapper.unmount()
   })

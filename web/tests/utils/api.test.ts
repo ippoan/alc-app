@@ -2613,6 +2613,16 @@ describe.skipIf(isLive)('punchTimecard (#134 worker 経由)', () => {
     expect(JSON.parse(init.body)).toEqual({ card_id: 'CARD-1', measurement_id: 'measurement-1' })
   })
 
+  it('★ カードの種別を渡せば body に card_kind を載せる (打刻履歴の免許証/IC の印)', async () => {
+    initApi(API_BASE, () => 'admin-jwt', () => 'tid')
+    mockFetch.mockResolvedValueOnce(okJson({ seq: 1 }))
+
+    await punchTimecard('CARD-1', null, 'license')
+
+    const [, init] = mockFetch.mock.calls[0]
+    expect(JSON.parse(init.body)).toEqual({ card_id: 'CARD-1', card_kind: 'license' })
+  })
+
   it('測定の id が null なら body に measurement_id を載せない', async () => {
     initApi(API_BASE, () => 'admin-jwt', () => 'tid')
     mockFetch.mockResolvedValueOnce(okJson({ seq: 1 }))
