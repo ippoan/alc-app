@@ -21,6 +21,7 @@ import VeinTestPanel from '~/components/VeinTestPanel.vue'
 import VeinRegistration from '~/components/VeinRegistration.vue'
 import VeinDeviceProfilePanel from '~/components/VeinDeviceProfilePanel.vue'
 import TenkoItAdminView from '~/components/TenkoItAdminView.vue'
+import TenkoRemoteTrial from '~/components/TenkoRemoteTrial.vue'
 import TenkoDeskView from '~/components/TenkoDeskView.vue'
 import RoleAuthGate from '~/components/RoleAuthGate.vue'
 import ManagerAlarmBar from '~/components/ManagerAlarmBar.vue'
@@ -1649,6 +1650,49 @@ describe('pages/index — 役割タブ「IT点呼」(運行管理者側の受け
       await nextTick()
       expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(false)
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
+    })
+
+    it('運行管理者タブのハンバーガーには「遠隔点呼の試験」は出ない', async () => {
+      wrapper = await mountIndex('/?role=manager')
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      expect(wrapper.find('[data-testid="manager-menu-dashboard"]').text()).toBe('運行管理者の画面')
+      expect(wrapper.find('[data-testid="manager-menu-remote-trial"]').exists()).toBe(false)
+    })
+
+    it('★ IT点呼の受け画面にも運行管理者のハンバーガーが出て、遠隔点呼の試験を開ける。戻ると IT点呼の画面', async () => {
+      wrapper = await mountIndex('/?role=it_tenko')
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      expect(wrapper.find('[data-testid="manager-menu-dashboard"]').text()).toBe('IT点呼の画面')
+      await wrapper.find('[data-testid="manager-menu-remote-trial"]').trigger('click')
+      await nextTick()
+      expect(wrapper.findComponent(TenkoRemoteTrial).exists()).toBe(true)
+      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(false)
+
+      wrapper.findComponent(TenkoRemoteTrial).vm.$emit('close')
+      await nextTick()
+      expect(wrapper.findComponent(TenkoRemoteTrial).exists()).toBe(false)
+      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(true)
+    })
+
+    it('★ IT点呼の受け画面のハンバーガーからデバイス設定を開ける。役割を切り替えると開いていた画面は閉じる', async () => {
+      wrapper = await mountIndex('/?role=it_tenko')
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await wrapper.find('[data-testid="manager-menu-device"]').trigger('click')
+      await nextTick()
+      expect(wrapper.findComponent(DeviceSettings).exists()).toBe(true)
+      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(false)
+
+      await clickRole(wrapper, '運行管理者')
+      expect(wrapper.findComponent(DeviceSettings).exists()).toBe(false)
+      expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
+    })
+
+    it('IT点呼の受け画面のハンバーガーから開いた指静脈の登録は「IT点呼の画面に戻る」で閉じる', async () => {
+      wrapper = await mountIndex('/?role=it_tenko')
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await wrapper.find('[data-testid="manager-menu-vein-register"]').trigger('click')
+      await nextTick()
+      expect(wrapper.findComponent(VeinRegistration).props('closeLabel')).toBe('IT点呼の画面に戻る')
     })
   })
 

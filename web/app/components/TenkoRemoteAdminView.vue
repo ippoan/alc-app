@@ -195,7 +195,7 @@ async function onManagerVein(emp: ApiEmployee): Promise<string | null> {
 
 watch(() => isCallActive.value || veinConfirmActive.value, b => emit('busy', b), { immediate: true })
 // 点呼受付 (embedded) は一覧を IT点呼 の画面が出すので、「通話する」をここへ渡す
-defineExpose({ requestCall })
+defineExpose({ requestCall, startTrial })
 
 function cancelVeinConfirm() {
   veinConfirmActive.value = false
@@ -258,8 +258,38 @@ async function startCall(roomId: string) {
   }
 }
 
+/**
+ * 遠隔点呼の試験 (IT点呼の画面のハンバーガーから)。乗務員の端末とは繋がず、通話と同じ全画面を開いて
+ * 自分のカメラ・マイクと、選んだ営業所の点呼端末に紐づく拠点カメラを映す。点呼のデータと判定は出ない
+ */
+const trial = ref<{ label: string, deviceIds: string[] } | null>(null)
+async function startTrial(label: string, deviceIds: string[]) {
+  if (isCallActive.value) endCall()
+  const generation = ++callGeneration
+  trial.value = { label, deviceIds }
+  selectedRoomId.value = 'trial'
+  isCallActive.value = true
+  try {
+    const stream = await openLocalMedia()
+    if (generation !== callGeneration) {
+      stream?.getTracks().forEach(t => t.stop())
+      return
+    }
+    adminCombinedStream.value = stream
+  }
+  catch {
+    // カメラが無くても拠点カメラは試せるので、全画面は閉じない
+  }
+}
+
+/** 拠点カメラを引く端末。試験なら選んだ営業所の端末、通話なら乗務員の端末が申告した ID */
+const siteDeviceIds = computed(() =>
+  trial.value?.deviceIds ?? (webRtc.peerDeviceId.value ? [webRtc.peerDeviceId.value] : []),
+)
+
 function endCall() {
   callGeneration += 1
+  trial.value = null
   stopSessionPolling()
   webRtc.disconnect()
   adminCamera.stop()
@@ -442,6 +472,14 @@ onUnmounted(() => {
         :fullscreen="true"
         class="w-full h-full"
       />
+      <!-- 試験の印 (上中央)。乗務員の映像は来ないので、そう書いておく -->
+      <div
+        v-if="trial"
+        data-testid="remote-trial-banner"
+        class="absolute top-3 left-1/2 -translate-x-1/2 z-10 rounded-full bg-amber-500 px-4 py-1 text-sm font-bold text-white shadow-lg"
+      >
+        遠隔点呼の試験 — {{ trial.label }} (乗務員の映像は出ません)
+      </div>
       <!-- 通話終了ボタン + 運転者情報ボタン (右上) -->
       <div class="absolute top-3 right-3 flex gap-2 z-10">
         <button
@@ -471,13 +509,13 @@ onUnmounted(() => {
 
     <!-- 横: 拠点カメラ・点呼データ・判定 -->
     <div
-      v-if="webRtc.peerDeviceId.value || liveSession"
+      v-if="siteDeviceIds.length || liveSession"
       data-testid="remote-call-side"
       class="shrink-0 flex flex-col max-h-[50vh] lg:max-h-none lg:w-[28rem] overflow-y-auto bg-white"
     >
       <!-- 乗務員の端末が申告した端末 ID に紐づく拠点カメラ。通話を終えるとオーバーレイごと外れて切れる -->
-      <div v-if="webRtc.peerDeviceId.value" class="shrink-0 bg-gray-800 px-3 py-2">
-        <TenkoSiteCameras :device-id="webRtc.peerDeviceId.value" />
+      <div v-for="id in siteDeviceIds" :key="id" class="shrink-0 bg-gray-800 px-3 py-2">
+        <TenkoSiteCameras :device-id="id" />
       </div>
 
       <!-- 点呼データテーブル -->
