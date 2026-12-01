@@ -75,13 +75,48 @@ watch([cameraId, date], loadEvents)
  */
 const pastDate = computed(() => (date.value && date.value !== jstTodayDate() ? date.value : undefined))
 
+/**
+ * 切り出し中に一覧を引き直す間隔。ingest はまとまりを 1 つ切るたびに結果を書くので、途中で引けば切れた行から順に
+ * 「未切り出し」→「切り出し済み / 失敗」に変わる (1 回の呼び出しは 1〜2 分かかる)
+ */
+const PROGRESS_INTERVAL_MS = 5000
+/** 引き直しの世代。止めた・次の切り出しを始めたら上がり、古い回の結果と次の予約を捨てる */
+let progressSeq = 0
+let progressTimer: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * 押した時点のカメラと日付で、前の回が終わってから 5 秒おきに引き直す (重ならない)。再生中の動画は閉じない。
+ * 失敗しても error は出さず次の回を待つ (本体の呼び出しの結果が主)。画面の日付・カメラが変わっていたら反映しない
+ */
+function startProgress(cam: string, day: string) {
+  const seq = ++progressSeq
+  const tick = async () => {
+    try {
+      const list = await listCamClipsEvents(cam, day, 'admin')
+      if (seq === progressSeq && `${cameraId.value}|${date.value}` === `${cam}|${day}`) events.value = list
+    }
+    catch {
+      // 次の回を待つ
+    }
+    if (seq === progressSeq) progressTimer = setTimeout(tick, PROGRESS_INTERVAL_MS)
+  }
+  progressTimer = setTimeout(tick, PROGRESS_INTERVAL_MS)
+}
+
+function stopProgress() {
+  progressSeq += 1
+  clearTimeout(progressTimer)
+}
+
 /** cron (毎時 0 分) と同じ自動切り出しを、選んだカメラで回す。今日以外を選んでいればその日を切る */
 async function runNow() {
   running.value = true
   runResult.value = ''
   const day = pastDate.value
+  startProgress(cameraId.value, date.value)
   try {
     const r = (await (day ? runCamClipsAuto(cameraId.value, day) : runCamClipsAuto(cameraId.value))).cameras[0]!
+    stopProgress()
     // 1 回で切り切れなかった分は「次回へ」。日付を渡したときは cron が拾わないので、押し直しを促す
     runResult.value = summarizeAutoRun(r) + (day && r.ok && r.deferred > 0 ? '。もう一度押すと続きを切ります' : '')
     await loadEvents()
@@ -93,6 +128,7 @@ async function runNow() {
       : msg
   }
   finally {
+    stopProgress()
     running.value = false
   }
 }
@@ -133,6 +169,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  stopProgress()
   document.removeEventListener('keydown', onKeydown)
   closePlayer()
 })
@@ -163,6 +200,7 @@ onUnmounted(() => {
         <input v-model="date" type="date" class="block border rounded px-2 py-1" data-testid="cam-clips-events-date">
       </label>
     </div>
+    <p v-if="running" class="text-xs text-gray-500" data-testid="cam-clips-events-progress">切り出した行から順に変わります</p>
     <p v-if="runResult" class="text-sm text-gray-700" data-testid="cam-clips-events-run-result">{{ runResult }}</p>
     <p v-if="error" class="text-sm text-red-600" data-testid="cam-clips-events-error">{{ error }}</p>
     <p v-else-if="loaded && events.length === 0" class="text-sm text-gray-500" data-testid="cam-clips-events-empty">
