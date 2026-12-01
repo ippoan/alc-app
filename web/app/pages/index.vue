@@ -759,6 +759,9 @@ function onRoleTabClick(role: RoleTab) {
     <ManagerAlarmBar v-if="activeRole === 'manager' || activeRole === 'it_tenko' || activeRole === 'tenko_desk'" />
     <!-- 警告デバイスの版が配布中のものと違うときの帯 (Refs ippoan/alc-app#425) -->
     <AlarmDeviceFirmwareNotice v-if="activeRole === 'manager' || activeRole === 'it_tenko' || activeRole === 'tenko_desk'" />
+    <!-- 席の Vein Station (Vein Base) の版の帯。VoiceS3R の無い席では Vein Base が警告デバイスと指静脈を兼ねるので、
+         警告デバイスの帯だけでは席の機体の更新が出ない -->
+    <VeinStationFirmwareNotice v-if="activeRole === 'manager' || activeRole === 'it_tenko' || activeRole === 'tenko_desk'" />
     <!-- 開発用の遠隔操作と 1 台指定の更新の受け答え (運行管理者席の鍵。描くものは無い。Refs ippoan/alc-app-s3#352)。
          席の PC が IT点呼・点呼受付の画面にいる間も受ける (合図は recorder に残らず、受け手がいないと消える)。
          3 つの役割の間の切り替えでは式が真のままなので作り直されず、購読は張ったまま続く -->

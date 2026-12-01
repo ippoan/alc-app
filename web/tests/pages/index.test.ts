@@ -1991,9 +1991,17 @@ describe('pages/index — この端末に血圧計が無くても自動点呼は
       expect(noticeOf()).toHaveLength(1)
     })
 
-    it('運行者以外の役割では mount しない', async () => {
+    it('運行者と席 (運行管理者・IT点呼・点呼受付) 以外の役割では mount しない', async () => {
       wrapper = await mountIndex('/?role=general')
       expect(noticeOf()).toHaveLength(0)
+    })
+
+    it('★ 運行管理者・IT点呼・点呼受付の席にも 1 つだけ出す (席の Vein Base の更新)', async () => {
+      for (const role of ['it_tenko', 'manager', 'tenko_desk']) {
+        wrapper?.unmount()
+        wrapper = await mountIndex(`/?role=${role}`)
+        expect(noticeOf()).toHaveLength(1)
+      }
     })
   })
 
