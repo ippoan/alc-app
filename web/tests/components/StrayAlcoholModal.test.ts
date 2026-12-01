@@ -24,7 +24,23 @@ const VALUE = '[data-testid="stray-alcohol-modal-value"]'
 const RESULT = '[data-testid="stray-alcohol-modal-result"]'
 const CLOSE = '[data-testid="stray-alcohol-modal-close"]'
 
-function mountModal(
+/**
+ * mount したあとに `reading` を届ける (= mount 後に新しい測定が届いた形)。
+ * mount の時点で既にある `reading` は「前の測定」として開かない (#736) ので、
+ * 値の表示を確かめるテストはこの形で届ける。mount 時点で既にある形は `mountWithExisting`。
+ */
+async function mountModal(
+  reading: StrayAlcoholReading | null,
+  step: NormalMeasurementStep = 'nfc',
+  stage: Fc1200State | null = null,
+) {
+  const wrapper = await mountSuspended(StrayAlcoholModal, { props: { reading: null, step, stage } })
+  if (reading) await wrapper.setProps({ reading })
+  return wrapper
+}
+
+/** mount の時点で `reading` が既にある (台帳に前の測定が残っている) 形 */
+function mountWithExisting(
   reading: StrayAlcoholReading | null,
   step: NormalMeasurementStep = 'nfc',
   stage: Fc1200State | null = null,
@@ -234,6 +250,54 @@ describe('StrayAlcoholModal — 本人確認前のアルコール測定通知', 
     expect(vi.getTimerCount()).toBe(1)
     wrapper.unmount()
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  // -------------------------------------------------------------------------
+  // mount し直しでは開かない (Refs ippoan/alc-app#736)
+  //
+  // 台帳 (useStrayAlcohol.latest) は clear されない。ほかのタブから通常点呼に戻ると
+  // NormalMeasurement ごと mount し直され、前の測定でモーダルが開いていた
+  // (ユーザー報告:「指紋等から 通常点呼にもどると 毎回これがでる」)。
+  // -------------------------------------------------------------------------
+
+  describe('mount し直しでは開かない (#736)', () => {
+    it('★★ reading が既にある状態で mount しても開かない (前の測定を出さない)', async () => {
+      const wrapper = await mountWithExisting(readingOf({ seq: 7, value: 0 }), 'nfc')
+      expect(wrapper.find(MODAL).exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('★ mount のあとに seq が増えた reading が届けば開いて値を出す', async () => {
+      const wrapper = await mountWithExisting(readingOf({ seq: 7, value: 0 }), 'nfc')
+      await wrapper.setProps({ reading: readingOf({ seq: 8, value: 0.05 }) })
+      expect(wrapper.find(MODAL).exists()).toBe(true)
+      expect(wrapper.find(VALUE).text()).toBe('0.050 mg/L')
+      wrapper.unmount()
+    })
+
+    it('★ 同じ seq のまま props が変わっても開かない', async () => {
+      const wrapper = await mountWithExisting(readingOf({ seq: 7 }), 'nfc')
+      await wrapper.setProps({ reading: readingOf({ seq: 7, value: 0.3 }) })
+      await wrapper.setProps({ step: 'choice' })
+      expect(wrapper.find(MODAL).exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('reading が null に戻っても開かない', async () => {
+      const wrapper = await mountModal(readingOf({ seq: 1 }), 'nfc')
+      await wrapper.find(CLOSE).trigger('click')
+      await wrapper.setProps({ reading: null })
+      expect(wrapper.find(MODAL).exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('★ stage が warming_up の状態で mount すれば開くが、前の測定値は出さない', async () => {
+      const wrapper = await mountWithExisting(readingOf({ seq: 7, value: 0.42 }), 'nfc', 'warming_up')
+      expect(wrapper.find(MODAL).exists()).toBe(true)
+      expect(wrapper.find(VALUE).exists()).toBe(false)
+      expect(wrapper.find(STAGE_TEXT).text()).toBe('ウォームアップ中...')
+      wrapper.unmount()
+    })
   })
 
   // -------------------------------------------------------------------------
