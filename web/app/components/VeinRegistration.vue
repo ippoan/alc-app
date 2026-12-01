@@ -133,7 +133,7 @@ function next() {
 
     <!-- 3: 登録できた -->
     <div v-else-if="vein.registered.value" class="text-center">
-      <p class="text-sm text-gray-500 mb-2">{{ employeeName }}さん</p>
+      <p class="text-lg font-bold text-gray-900 mb-2">{{ employeeName }}さん</p>
       <p class="text-green-700 font-medium">指静脈を登録しました</p>
       <p v-if="vein.outcome.value === 'auto_approved'" data-testid="vein-registered-auto" class="mt-1 text-sm text-green-700">
         登録済みの指と合ったので、この端末の分は自動で承認しました。すぐに使えます
@@ -164,7 +164,7 @@ function next() {
 
     <!-- 2: 指を読ませる -->
     <template v-else>
-      <p class="text-sm text-gray-500 mb-4">{{ employeeName }}さん</p>
+      <p class="text-lg font-bold text-gray-900 mb-4">{{ employeeName }}さん</p>
       <button
         class="w-full px-4 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors disabled:bg-gray-300 disabled:cursor-not-allowed"
         :disabled="!!vein.disabledReason.value || vein.registering.value"
