@@ -604,6 +604,7 @@ async function onMeasurementResult(result: MeasurementResult) {
 // --- BLE 医療データ → 送信 ---
 function onMedicalNext() {
   medicalInputSource.value = 'ble'
+  medicalSourceLabel.value = thermoHub.label.value
   const data: SubmitMedicalData = {}
   if (bleTemperature.value) {
     data.temperature = bleTemperature.value.value
@@ -622,6 +623,10 @@ function onMedicalNext() {
 
 // 医療データ入力元トラッキング
 const medicalInputSource = ref<'ble' | 'manual' | null>(null)
+// 体温計がつながっていた機体の名前 (CoreS3 / Vein Station)。「次へ」の時点で控え、結果の札に出す。
+// 機体によらず「CoreS3」と出ていた (Refs ippoan/alc-app#735)
+const { thermo: thermoHub } = useUsbHub()
+const medicalSourceLabel = ref<string | null>(null)
 
 // --- 遠隔点呼への切り替え (Refs ippoan/alc-app-s3#135) ---
 // 理由は自由入力にせず選択肢から選ばせる (サーバが `reason` を必須で受け、後で集計する)
@@ -635,6 +640,7 @@ function chooseEscalationReason(reason: TenkoRemoteEscalationReason) {
 // 手動入力からの医療データ送信
 function onManualMedicalSubmit(data: SubmitMedicalData) {
   medicalInputSource.value = 'manual'
+  medicalSourceLabel.value = null
   onMedicalSubmit(data)
 }
 
@@ -657,6 +663,7 @@ function handleReset() {
   useManualInput.value = false
   vein.error.value = null
   medicalInputSource.value = null
+  medicalSourceLabel.value = null
   isChoosingEscalationReason.value = false
   alcoholMeasurementId.value = null
   sessionMeasurementUsed.value = false
@@ -1108,10 +1115,11 @@ onUnmounted(() => {
             class="mt-3 text-center text-xs"
           >
             <span
+              data-testid="medical-source-badge"
               class="inline-flex items-center gap-1 px-2 py-1 rounded-full"
               :class="medicalInputSource === 'manual' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'"
             >
-              {{ showBpUi ? '体温・血圧' : '体温' }}: {{ medicalInputSource === 'manual' ? '手動入力' : 'CoreS3' }}
+              {{ showBpUi ? '体温・血圧' : '体温' }}: {{ medicalInputSource === 'manual' ? '手動入力' : (medicalSourceLabel ?? '機器から') }}
             </span>
           </div>
           <!-- 吹きかけ録画のアップロード状態 (Refs ippoan/alc-app#349) -->
