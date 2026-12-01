@@ -664,6 +664,10 @@ watch(isDemoMode, (v) => {
 // 手動入力の医療データ (BLE未接続フォールバック用)
 const manualMedicalData = ref<import('~/types').SubmitMedicalData | null>(null)
 const medicalInputSource = ref<'ble' | 'manual' | null>(null)
+// 体温計がつながっていた機体の名前 (CoreS3 / Vein Station)。「次へ」の時点で控え、結果の札に出す。
+// 機体によらず「CoreS3」と出ていた (Refs ippoan/alc-app#735)
+const { thermo: thermoHub } = useUsbHub()
+const medicalSourceLabel = ref<string | null>(null)
 
 onMounted(() => {
   // 録画: 7日超のローカル録画を削除 + 未アップロード分をリトライ
@@ -700,10 +704,12 @@ watch(bleBloodPressure, (bp) => {
 // BLE ステップ → 次へ or スキップ
 function onMedicalNext() {
   medicalInputSource.value = 'ble'
+  medicalSourceLabel.value = thermoHub.label.value
   step.value = 'measuring'
 }
 function onMedicalSkip() {
   medicalInputSource.value = null
+  medicalSourceLabel.value = null
   step.value = 'measuring'
 }
 
@@ -711,6 +717,7 @@ function onMedicalSkip() {
 function onManualMedicalSubmit(data: import('~/types').SubmitMedicalData) {
   manualMedicalData.value = data
   medicalInputSource.value = 'manual'
+  medicalSourceLabel.value = null
   step.value = 'measuring'
 }
 
@@ -974,6 +981,7 @@ function reset(by: ResetBy) {
   activeMeasurementId.value = null
   manualMedicalData.value = null
   medicalInputSource.value = null
+  medicalSourceLabel.value = null
   resetVideoRecording()
 }
 
@@ -1482,10 +1490,11 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
           class="text-center text-xs"
         >
           <span
+            data-testid="medical-source-badge"
             class="inline-flex items-center gap-1 px-2 py-1 rounded-full"
             :class="medicalInputSource === 'manual' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'"
           >
-            {{ medicalInputSource === 'manual' ? '手動入力' : 'CoreS3' }}
+            {{ medicalInputSource === 'manual' ? '手動入力' : (medicalSourceLabel ?? '機器から') }}
           </span>
         </div>
         <!-- API 保存状態 -->

@@ -116,6 +116,13 @@ const sendResultMock = vi.fn()
 const veinInfo = vi.hoisted(() => ({ value: null as { ver: string | null, board: string | null, flavor: string | null } | null }))
 mockNuxtImport('useVeinSerial', original => () => ({ ...original(), deviceInfo: veinInfo }))
 
+// 体温計がつながっている機体の名前 (結果の入力元の札に出す。Refs ippoan/alc-app#735)。他の口は実物のまま
+const thermoLabelRef = ref<string | null>(null)
+mockNuxtImport('useUsbHub', original => () => {
+  const hub = original()
+  return { ...hub, thermo: { ...hub.thermo, label: thermoLabelRef } }
+})
+
 const sendMeasurementIdMock = vi.fn()
 mockNuxtImport('useCoreS3Stage', () => () => ({
   syncStep: syncStepMock,
@@ -1768,6 +1775,87 @@ describe('NormalMeasurement — 体温の段のキャンセル', () => {
 
     // 結果の段: **キャンセルは消える**。退路は ResultCard の「次の測定へ」が持つ
     expect(wrapper.findAll('button').some(b => b.text() === 'キャンセル')).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+// 結果の札は体温の入力元。機体によらず「CoreS3」と出ていた (Vein Station の構成でも)。
+// 「次へ」の時点で体温計がつながっていた機体の名前を出す (Refs ippoan/alc-app#735)
+describe('NormalMeasurement — 医療データ入力元の札 (Refs ippoan/alc-app#735)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    bleTemperatureRef.value = null
+    thermoLabelRef.value = null
+  })
+
+  async function mountWithStubs() {
+    return await mountSuspended(NormalMeasurement, {
+      global: {
+        stubs: {
+          NfcStatus: NfcStatusStub,
+          BleStatus: BleStatusStub,
+          AlcMeasurement: AlcMeasurementStub,
+          ClientOnly: false,
+          Teleport: true,
+        },
+      },
+    })
+  }
+
+  async function finishAlcohol(wrapper: Awaited<ReturnType<typeof mountWithStubs>>) {
+    wrapper.findComponent(AlcMeasurementStub).vm.$emit('result', {
+      employeeId: 'emp-1',
+      alcoholValue: 0,
+      resultType: 'normal',
+      deviceUseCount: 1,
+      measuredAt: new Date('2026-01-01'),
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await wrapper.vm.$nextTick()
+  }
+
+  async function badgeAfterNext(label: string | null) {
+    getEmployeeByNfcIdMock.mockResolvedValue(APPROVED_EMPLOYEE)
+    thermoLabelRef.value = label
+    const wrapper = await mountWithStubs()
+    await touchToVehicle(wrapper, '2601012901010')
+    await chooseVehicle(wrapper, 'vehicle-skip')
+    bleTemperatureRef.value = { value: 36.5, unit: 'celsius', measuredAt: new Date('2026-01-01') }
+    wrapper.findComponent(BleStatusStub).vm.$emit('next')
+    await wrapper.vm.$nextTick()
+    // 「次へ」の後に機体が抜けても、札は控えた名前のまま
+    thermoLabelRef.value = null
+    await finishAlcohol(wrapper)
+    const text = wrapper.find('[data-testid="medical-source-badge"]').text()
+    wrapper.unmount()
+    bleTemperatureRef.value = null
+    return text
+  }
+
+  it('★ Vein Station から体温を受けたら「Vein Station」', async () => {
+    expect(await badgeAfterNext('Vein Station')).toBe('Vein Station')
+  })
+
+  it('CoreS3 から体温を受けたら「CoreS3」(今までどおり)', async () => {
+    expect(await badgeAfterNext('CoreS3')).toBe('CoreS3')
+  })
+
+  it('体温計の機体がつながっていなければ「機器から」', async () => {
+    expect(await badgeAfterNext(null)).toBe('機器から')
+  })
+
+  it('手動入力なら「手動入力」(機体がつながっていても)', async () => {
+    getEmployeeByNfcIdMock.mockResolvedValue(APPROVED_EMPLOYEE)
+    thermoLabelRef.value = 'Vein Station'
+    const wrapper = await mountWithStubs()
+    await touchToVehicle(wrapper, '2601012901010')
+    await chooseVehicle(wrapper, 'vehicle-skip')
+    await wrapper.findAll('button').find(b => b.text() === '手動入力')!.trigger('click')
+    await wrapper.vm.$nextTick()
+    wrapper.findComponent({ name: 'ManualMedicalInput' }).vm.$emit('submit', { temperature: 36.4 })
+    await wrapper.vm.$nextTick()
+    await finishAlcohol(wrapper)
+    expect(wrapper.find('[data-testid="medical-source-badge"]').text()).toBe('手動入力')
     wrapper.unmount()
   })
 })

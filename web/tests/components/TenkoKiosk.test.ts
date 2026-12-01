@@ -172,6 +172,13 @@ mockNuxtImport('useCoreS3Stage', () => () => ({
   sendMeasurementId: sendMeasurementIdMock,
 }))
 
+// 体温計がつながっている機体の名前 (結果の入力元の札に出す。Refs ippoan/alc-app#735)。他の口は実物のまま
+const thermoLabelRef = ref<string | null>(null)
+mockNuxtImport('useUsbHub', original => () => {
+  const hub = original()
+  return { ...hub, thermo: { ...hub.thermo, label: thermoLabelRef } }
+})
+
 async function mountKiosk() {
   return await mountSuspended(TenkoKiosk, {
     shallow: true,
@@ -1059,5 +1066,58 @@ describe('TenkoKiosk — 故障の自動記録の配線', () => {
     await flushPromises()
     expect(failureReport.reportApiFailure).toHaveBeenCalledWith(down, '乗務員の照会')
     wrapper.unmount()
+  })
+})
+
+// 結果の札は体温の入力元。機体によらず「CoreS3」と出ていた (Vein Station の構成でも)。
+// 「次へ」の時点で体温計がつながっていた機体の名前を出す (Refs ippoan/alc-app#735)
+describe('TenkoKiosk — 医療データ入力元の札 (Refs ippoan/alc-app#735)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    step.value = 'medical'
+    demoMode.value = false
+    session.value = null
+    thermoLabelRef.value = null
+    showBpUiRef.value = false
+  })
+
+  async function badgeAfter(submit: (wrapper: Awaited<ReturnType<typeof mountKiosk>>) => void) {
+    const wrapper = await mountKiosk()
+    submit(wrapper)
+    await wrapper.vm.$nextTick()
+    // 「次へ」の後に機体が抜けても、札は控えた名前のまま
+    thermoLabelRef.value = null
+    session.value = { id: 'sess-1', status: 'completed', temperature: 36.5 } as never
+    step.value = 'completed'
+    await wrapper.vm.$nextTick()
+    const text = wrapper.find('[data-testid="medical-source-badge"]').text()
+    wrapper.unmount()
+    session.value = null
+    demoMode.value = false
+    return text
+  }
+
+  const viaNext = (label: string | null) => {
+    thermoLabelRef.value = label
+    return badgeAfter(w => w.findComponent({ name: 'BleStatus' }).vm.$emit('next'))
+  }
+
+  it('★ Vein Station から体温を受けたら「Vein Station」', async () => {
+    expect(await viaNext('Vein Station')).toBe('体温: Vein Station')
+  })
+
+  it('CoreS3 から体温を受けたら「CoreS3」(今までどおり)', async () => {
+    expect(await viaNext('CoreS3')).toBe('体温: CoreS3')
+  })
+
+  it('体温計の機体がつながっていなければ「機器から」', async () => {
+    expect(await viaNext(null)).toBe('体温: 機器から')
+  })
+
+  it('手動入力 (デモの端末) なら「手動入力」(機体がつながっていても)', async () => {
+    demoMode.value = true
+    thermoLabelRef.value = 'Vein Station'
+    expect(await badgeAfter(w => w.findComponent({ name: 'ManualMedicalInput' }).vm.$emit('submit', { temperature: 36.4 })))
+      .toBe('体温: 手動入力')
   })
 })
