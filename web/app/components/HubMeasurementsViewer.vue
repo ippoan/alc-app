@@ -13,7 +13,7 @@
 import { getEmployees, getMeasurements, getTenkoOffices, listHubMeasurements, type RequestTokenScope } from '~/utils/api'
 import { toCsv, saveCsv } from '~/utils/csv'
 import { readAlcohol, alcoholResultLabel, alcoholResultClass, type AlcoholPayload } from '~/utils/alcohol'
-import { HUB_MEASUREMENT_KINDS, type ApiEmployee, type ApiMeasurement, type HubMeasurement, type TenkoOffice } from '~/types'
+import { HUB_MEASUREMENT_KINDS, type ApiEmployee, type ApiMeasurement, type HubMeasurement, type HubMeasurementsResponse, type TenkoOffice } from '~/types'
 import { isKeyDeviceId } from '~/utils/device-name'
 import { tenkoMethodLabel } from '~/utils/tenko-type'
 
@@ -79,6 +79,8 @@ const offset = ref(0)
 
 const items = ref<HubMeasurement[]>([])
 const hasMore = ref(false)
+/** 同じ絞り込みの全体の件数と点呼の数。API が古くて返さない間は null (ページの範囲だけ出す) */
+const total = ref<{ items: number, sessions: number } | null>(null)
 const isLoading = ref(false)
 const error = ref<string | null>(null)
 /** payload を展開している行のキー。JSONB は 1 行が長いので既定は畳んでおく。 */
@@ -240,20 +242,19 @@ function toIso(local: string): string | undefined {
 
 /** 今の絞り込みで 1 ページ引く。scope=timecard は kind を API 側で固定できる。scope=tenko は
  * 「timecard 以外」= 否定条件で API に無いので取得後に落とす (props の doc 参照) */
-async function fetchPage(at: number, limit: number): Promise<{ items: HubMeasurement[], has_more: boolean }> {
+async function fetchPage(at: number, limit: number): Promise<HubMeasurementsResponse> {
   const res = await listHubMeasurements({
     device_id: deviceId.value || undefined,
     office_id: officeId.value || undefined,
     kind: kind.value || (props.scope === 'timecard' ? KIND_TIMECARD : undefined),
+    exclude_kind: props.scope === 'tenko' ? KIND_TIMECARD : undefined,
     from: toIso(from.value),
     to: toIso(to.value),
     limit,
     offset: at,
   }, apiScope.value)
-  return {
-    items: props.scope === 'tenko' ? res.items.filter(i => i.kind !== KIND_TIMECARD) : res.items,
-    has_more: res.has_more,
-  }
+  // API が古くて exclude_kind を効かせない間のために、取得後にも落とす
+  return { ...res, items: props.scope === 'tenko' ? res.items.filter(i => i.kind !== KIND_TIMECARD) : res.items }
 }
 
 async function load() {
@@ -263,12 +264,16 @@ async function load() {
     const res = await fetchPage(offset.value, PAGE_SIZE)
     items.value = res.items
     hasMore.value = res.has_more
+    total.value = res.total != null && res.total_sessions != null
+      ? { items: res.total, sessions: res.total_sessions }
+      : null
     expanded.value = new Set()
   }
   catch (e) {
     error.value = e instanceof Error ? e.message : '測定値の取得に失敗しました'
     items.value = []
     hasMore.value = false
+    total.value = null
   }
   finally {
     isLoading.value = false
@@ -380,9 +385,10 @@ async function openMeasurementForRow(row: SessionRow) {
 // ★ 畳むのは**このページに載っている測定だけ**。点呼がページ境界をまたぐと
 // 前後のページに分かれて出る (API は測定単位で offset を切るため)。件数表示に
 // 測定と点呼の両方を出して、行数と件数が合わないのを迷わせない。
-const pageLabel = computed(
-  () => `${offset.value + 1}〜${offset.value + items.value.length} 件目 (${sessions.value.length} 点呼)`,
-)
+const pageLabel = computed(() => {
+  const range = `${offset.value + 1}〜${offset.value + items.value.length} 件目 (${sessions.value.length} 点呼)`
+  return total.value ? `${range} / 全 ${total.value.items} 件 (${total.value.sessions} 点呼)` : range
+})
 
 // --- CSV 出力 (今の絞り込みの全ページ。画面と同じく 1 回の点呼を 1 行に畳む) ---
 

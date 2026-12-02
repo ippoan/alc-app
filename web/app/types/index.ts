@@ -1562,6 +1562,10 @@ export interface HubMeasurementsResponse {
   limit: number
   offset: number
   has_more: boolean
+  /** 同じ絞り込みの全体の件数 (ページを問わない)。API が古い間は無い */
+  total?: number
+  /** 同じ絞り込みを 1 回の点呼 (session_id) に畳んだ数 */
+  total_sessions?: number
 }
 
 /**

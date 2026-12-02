@@ -463,6 +463,30 @@ describe('HubMeasurementsViewer — 営業所の絞り込み・CSV・運行管�
     wrapper.unmount()
   })
 
+  it('全体の件数と点呼の数を出す (API が返さない間はページの範囲だけ)。点呼の範囲は打刻を API 側で除く', async () => {
+    listHubMeasurementsMock.mockResolvedValue({ items: TENKO_ROWS, limit: 50, offset: 0, has_more: true, total: 135, total_sessions: 42 })
+    const wrapper = await mountTenko()
+    expect(listHubMeasurementsMock).toHaveBeenLastCalledWith(expect.objectContaining({ exclude_kind: 'timecard' }), 'default')
+    expect(wrapper.text()).toContain('1〜4 件目 (3 点呼) / 全 135 件 (42 点呼)')
+    // 取得に失敗したら件数も消す
+    listHubMeasurementsMock.mockRejectedValueOnce(new Error('x'))
+    await wrapper.findAll('button').find(b => b.text() === '検索')!.trigger('click')
+    await flush()
+    expect(wrapper.text()).not.toContain('全 135 件')
+    // 古い API (total 無し) はページの範囲だけ
+    listHubMeasurementsMock.mockResolvedValueOnce({ items: TENKO_ROWS, limit: 50, offset: 0, has_more: false })
+    await wrapper.findAll('button').find(b => b.text() === '検索')!.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('1〜4 件目 (3 点呼)')
+    expect(wrapper.text()).not.toContain('全 ')
+    wrapper.unmount()
+    // 打刻の範囲は除かない
+    const tc = await mountSuspended(HubMeasurementsViewer, { props: { scope: 'timecard' } })
+    await flush()
+    expect(listHubMeasurementsMock).toHaveBeenLastCalledWith(expect.objectContaining({ exclude_kind: undefined }), 'default')
+    tc.unmount()
+  })
+
   it('CSV の取得に失敗したら一覧の上に出す', async () => {
     const wrapper = await mountTenko()
     listHubMeasurementsMock.mockRejectedValueOnce(new Error('CSV 取得失敗'))
