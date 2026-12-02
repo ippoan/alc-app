@@ -451,10 +451,10 @@ describe('DeviceSettings — CoreS3 で動く端末に合わせた表示 (Refs #
   })
 
   describe('指静脈の照合の厳しさ (Refs ippoan/alc-app-s3#352)', () => {
-    it('既定は「変えない」。選ぶとこの端末に保存し、つながっていればモジュールに書く', async () => {
+    it('既定は「登録のときだけ 2・認証は 1」。選ぶとこの端末に保存し、つながっていればモジュールに書く', async () => {
       const wrapper = await mountDeviceSettings()
       const select = wrapper.find<HTMLSelectElement>('[data-testid="vein-security-level"]')
-      expect(select.element.value).toBe('keep')
+      expect(select.element.value).toBe('enroll2')
       veinConnected.value = true
       veinSecurityMock.mockClear()
       await select.setValue('0')

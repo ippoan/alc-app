@@ -6,7 +6,7 @@
  * `0`〜`2` で今の値と違えば書く。設定を変えたときも、つながっていればその場で書く。
  * 古いファーム (`VEIN SECURITY` が無い) や失敗は黙って次の接続に回す (点呼の画面を止めない)。
  */
-import { readVeinSecuritySetting, writeVeinSecuritySetting } from '~/utils/vein-security-level'
+import { readVeinSecuritySetting, veinAuthLevel, veinEnrollLevel, writeVeinSecuritySetting } from '~/utils/vein-security-level'
 import type { VeinSecuritySetting } from '~/utils/vein-security-level'
 
 // シングルトン: 1 台の PC につながる Vein は 1 台。画面をまたいで同じ値を見せる
@@ -24,8 +24,8 @@ export function useVeinSecurityLevel() {
     if (!vein.isConnected.value) return null
     try {
       let level = await vein.security()
-      const want = setting.value
-      if (want !== 'keep' && level !== want) {
+      const want = veinAuthLevel(setting.value)
+      if (want !== null && level !== want) {
         level = await vein.security(want)
         console.info(`[vein] 照合の厳しさを ${want} にしました (モジュールの値 ${level})`)
       }
@@ -44,6 +44,27 @@ export function useVeinSecurityLevel() {
     void apply()
   }
 
+  /**
+   * 登録の間だけモジュールを登録の値にする (設定が `'enroll2'` のとき 2。Refs ippoan/alc-app#745)。`run` が
+   * 終わったら (失敗しても) ふだんの値に戻す ({@link apply})。書けない古いファームは今の値のまま登録する
+   */
+  async function duringEnroll<T>(run: () => Promise<T>): Promise<T> {
+    const level = veinEnrollLevel(setting.value)
+    if (level === null || !vein.isConnected.value) return run()
+    try {
+      moduleLevel.value = await vein.security(level)
+    }
+    catch (e) {
+      console.warn('[vein] 登録の間の厳しさを書けませんでした (今の値のまま登録します):', e)
+    }
+    try {
+      return await run()
+    }
+    finally {
+      await apply()
+    }
+  }
+
   /** 起動から 1 回だけ配線する (画面をまたいで 1 本) */
   function start(): void {
     if (started || !import.meta.client) return
@@ -59,6 +80,7 @@ export function useVeinSecurityLevel() {
     moduleLevel: readonly(moduleLevel),
     setSetting,
     apply,
+    duringEnroll,
     start,
   }
 }
