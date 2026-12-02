@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { DRIVER_MANIFEST, MANAGER_MANIFEST, BP_MANIFEST, IT_TENKO_MANIFEST } from '~/composables/useRoleManifest'
+import { DRIVER_MANIFEST, MANAGER_MANIFEST, BP_MANIFEST, TENKO_DESK_MANIFEST } from '~/composables/useRoleManifest'
 
 const publicDir = resolve(import.meta.dirname!, '../../public')
 
@@ -58,11 +58,12 @@ describe('public/manifest-*.webmanifest', () => {
     // 選んでリロードしたときにも同じ形になり誤爆する (Refs ippoan/alc-app#353、裏取りで発覚)
     expect(bp.id).toBe('/?role=driver&tab=bp&station=bp')
     expect(bp.start_url).toBe('/?role=driver&tab=bp&station=bp')
-    // IT点呼 は役割タブ (`?role=it_tenko`) を直接開く
+    // 点呼受付は役割タブ (`?role=tenko_desk`) を直接開く。id は旧「IT点呼」のまま —
+    // 変えると Chrome が別アプリと見なし、席にインストール済みの IT点呼 の PWA が点呼受付へ更新されない
     expect(itTenko.id).toBe('/?role=it_tenko')
-    expect(itTenko.start_url).toBe('/?role=it_tenko')
-    expect(itTenko.name).toBe('IT点呼')
-    expect(itTenko.short_name).toBe('IT点呼')
+    expect(itTenko.start_url).toBe('/?role=tenko_desk')
+    expect(itTenko.name).toBe('点呼受付')
+    expect(itTenko.short_name).toBe('点呼受付')
   })
 
   it('start_url は相対パス (public repo に実ホスト名を書かない)', () => {
@@ -82,7 +83,7 @@ describe('public/manifest-*.webmanifest', () => {
     expect(driver.theme_color).toBe(DRIVER_MANIFEST.themeColor)
     expect(manager.theme_color).toBe(MANAGER_MANIFEST.themeColor)
     expect(bp.theme_color).toBe(BP_MANIFEST.themeColor)
-    expect(itTenko.theme_color).toBe(IT_TENKO_MANIFEST.themeColor)
+    expect(itTenko.theme_color).toBe(TENKO_DESK_MANIFEST.themeColor)
   })
 
   it('theme_color は 4 つとも別 (タスクバーとタイトルバーで見分ける)', () => {
@@ -95,7 +96,7 @@ describe('public/manifest-*.webmanifest', () => {
   const roleIcons = [
     ['運行管理者', manager, 'manager', MANAGER_MANIFEST.themeColor],
     ['血圧端末', bp, 'bp', BP_MANIFEST.themeColor],
-    ['IT点呼', itTenko, 'it-tenko', IT_TENKO_MANIFEST.themeColor],
+    ['点呼受付', itTenko, 'it-tenko', TENKO_DESK_MANIFEST.themeColor],
   ] as const
   const sharedPngs = ['icon-192.png', 'icon-512.png'].map(f => readFileSync(resolve(publicDir, f)))
 
@@ -149,7 +150,7 @@ describe('public/manifest-*.webmanifest', () => {
     expect(() => readManifest(DRIVER_MANIFEST.href.slice(1))).not.toThrow()
     expect(() => readManifest(MANAGER_MANIFEST.href.slice(1))).not.toThrow()
     expect(() => readManifest(BP_MANIFEST.href.slice(1))).not.toThrow()
-    expect(IT_TENKO_MANIFEST.href).toBe('/manifest-it-tenko.webmanifest')
-    expect(() => readManifest(IT_TENKO_MANIFEST.href.slice(1))).not.toThrow()
+    expect(TENKO_DESK_MANIFEST.href).toBe('/manifest-it-tenko.webmanifest')
+    expect(() => readManifest(TENKO_DESK_MANIFEST.href.slice(1))).not.toThrow()
   })
 })

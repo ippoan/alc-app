@@ -7,7 +7,7 @@ import {
   DRIVER_MANIFEST,
   MANAGER_MANIFEST,
   BP_MANIFEST,
-  IT_TENKO_MANIFEST,
+  TENKO_DESK_MANIFEST,
   type ManifestRole,
 } from '~/composables/useRoleManifest'
 
@@ -42,12 +42,12 @@ describe('useRoleManifest', () => {
     app.unmount()
   })
 
-  it('it_tenko は IT点呼 の manifest と violet の theme-color (別アプリとしてインストールさせる。Refs ippoan/alc-app#387)', () => {
-    const role = ref<ManifestRole>('it_tenko')
+  it('tenko_desk は点呼受付の manifest と violet の theme-color (別アプリとしてインストールさせる。Refs ippoan/alc-app#387)', () => {
+    const role = ref<ManifestRole>('tenko_desk')
     const [result, app] = withSetup(() => useRoleManifest(role))
     expect(result.manifestHref.value).toBe('/manifest-it-tenko.webmanifest')
     expect(result.themeColor.value).toBe('#6d28d9')
-    expect(result.manifest.value).toEqual(IT_TENKO_MANIFEST)
+    expect(result.manifest.value).toEqual(TENKO_DESK_MANIFEST)
     app.unmount()
   })
 
@@ -64,7 +64,7 @@ describe('useRoleManifest', () => {
     expect(result.manifestHref.value).toBe('/manifest-bp.webmanifest')
     expect(result.themeColor.value).toBe('#0f766e')
 
-    role.value = 'it_tenko'
+    role.value = 'tenko_desk'
     expect(result.manifestHref.value).toBe('/manifest-it-tenko.webmanifest')
     expect(result.themeColor.value).toBe('#6d28d9')
 
@@ -74,7 +74,7 @@ describe('useRoleManifest', () => {
   })
 
   it('4 つの manifest は href も theme-color も別 (同じだと Chrome が区別できない)', () => {
-    const all = [DRIVER_MANIFEST, MANAGER_MANIFEST, BP_MANIFEST, IT_TENKO_MANIFEST]
+    const all = [DRIVER_MANIFEST, MANAGER_MANIFEST, BP_MANIFEST, TENKO_DESK_MANIFEST]
     const hrefs = all.map(m => m.href)
     const colors = all.map(m => m.themeColor)
     expect(new Set(hrefs).size).toBe(hrefs.length)
@@ -90,9 +90,12 @@ describe('manifestRoleFromQuery', () => {
     ['?role=general', { role: 'general' }, 'general'],
     ['クエリなし', {}, 'driver'],
     ['未知のロール', { role: 'nope' }, 'driver'],
-    // 運行管理者側の IT点呼 の役割タブ (Refs ippoan/alc-app#387)。別の PWA として入れられる
-    ['?role=it_tenko', { role: 'it_tenko' }, 'it_tenko'],
-    ['IT点呼 の ?tab=bp は素通し', { role: 'it_tenko', tab: 'bp' }, 'it_tenko'],
+    // 運行管理者側の受け画面「点呼受付」(Refs ippoan/alc-app#387)。別の PWA として入れられる
+    ['?role=tenko_desk', { role: 'tenko_desk' }, 'tenko_desk'],
+    ['点呼受付 の ?tab=bp は素通し', { role: 'tenko_desk', tab: 'bp' }, 'tenko_desk'],
+    // 旧「IT点呼」の役割タブ。インストール済みの IT点呼 の PWA が start_url で開く値なので点呼受付として扱う
+    ['旧 ?role=it_tenko は点呼受付', { role: 'it_tenko' }, 'tenko_desk'],
+    ['旧 ?role=it_tenko の ?tab=bp も点呼受付', { role: 'it_tenko', tab: 'bp' }, 'tenko_desk'],
     ['着信通知は ?role=it_tenko より優先', { mode: 'incoming_call', role: 'it_tenko' }, 'manager'],
     ['role が空', { role: '' }, 'driver'],
     ['role が null (?role)', { role: null }, 'driver'],

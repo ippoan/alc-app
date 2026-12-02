@@ -2,14 +2,20 @@ import type { Ref, ComputedRef } from 'vue'
 
 /**
  * インストールの単位。`index.vue` の RoleTab 5 つ (運行者 / 運行管理者 / システム管理者 /
- * 汎用管理 / IT点呼) に、運行者タブの中の血圧測定タブ (`?tab=bp`) を別アプリとして
+ * 汎用管理 / 点呼受付) に、運行者タブの中の血圧測定タブ (`?tab=bp`) を別アプリとして
  * 切り出した `'bp'` を足したもの (Refs ippoan/alc-app-s3#135)。`?role=` に書けるのは
- * RoleTab の 5 つだけで、`'bp'` は `?tab=` から決まる。
+ * RoleTab の 5 つ (と旧 `it_tenko`) だけで、`'bp'` は `?tab=` から決まる。
  */
-export type ManifestRole = 'driver' | 'manager' | 'admin' | 'general' | 'it_tenko' | 'bp'
+export type ManifestRole = 'driver' | 'manager' | 'admin' | 'general' | 'tenko_desk' | 'bp'
 
 /** `?role=` として受け付ける値 (= index.vue の RoleTab) */
-const ROLES: ManifestRole[] = ['driver', 'manager', 'admin', 'general', 'it_tenko']
+const ROLES: ManifestRole[] = ['driver', 'manager', 'admin', 'general', 'tenko_desk']
+
+/**
+ * 旧「IT点呼」の役割タブの `?role=`。点呼受付へ一本化したので、この値は点呼受付として開く。
+ * インストール済みの IT点呼 の PWA は start_url と manifest の id がこの値なので受け続ける
+ */
+export const LEGACY_IT_TENKO_ROLE = 'it_tenko'
 
 /** 血圧測定タブの `?tab=` (index.vue の DriverSubTab と同じ値) */
 export const BP_TAB = 'bp'
@@ -45,13 +51,16 @@ export const BP_MANIFEST: RoleManifest = {
 }
 
 /**
- * 運行管理者側の IT点呼 の受け画面用 (Refs ippoan/alc-app#387)。役割タブ「IT点呼」
- * (`?role=it_tenko`) を別アイコンでインストールできるようにする。
+ * 運行管理者側の受け画面「点呼受付」用 (Refs ippoan/alc-app#387)。役割タブ「点呼受付」
+ * (`?role=tenko_desk`) を別アイコンでインストールできるようにする。
+ *
+ * **ファイルと manifest の `id` は旧「IT点呼」のまま** (`/?role=it_tenko`)。id が同じなので、
+ * 席にインストール済みの IT点呼 の PWA は作り直さずに名前と start_url だけが点呼受付へ更新される。
  *
  * **manifest は URL の `?role=` だけで決まる** (SSR の HTML に出すため)。受け画面はどの端末でも
- * `?role=it_tenko` で開くので (`index.vue`)、画面と manifest は常に揃う。
+ * `?role=tenko_desk` (旧 `?role=it_tenko`) で開くので (`index.vue`)、画面と manifest は常に揃う。
  */
-export const IT_TENKO_MANIFEST: RoleManifest = {
+export const TENKO_DESK_MANIFEST: RoleManifest = {
   href: '/manifest-it-tenko.webmanifest',
   themeColor: '#6d28d9',
 }
@@ -59,7 +68,7 @@ export const IT_TENKO_MANIFEST: RoleManifest = {
 /** 運行者以外の manifest。ここに無いロールは運行者と同じ扱い (別アプリにしない) */
 const MANIFEST_BY_ROLE: Partial<Record<ManifestRole, RoleManifest>> = {
   manager: MANAGER_MANIFEST,
-  it_tenko: IT_TENKO_MANIFEST,
+  tenko_desk: TENKO_DESK_MANIFEST,
   bp: BP_MANIFEST,
 }
 
@@ -77,18 +86,19 @@ function first(v: unknown): string | undefined {
  * ただし運行者のうち血圧測定タブ (`?tab=bp`) だけは別アプリ (`'bp'`) として扱う —
  * 血圧しか測らない端末を別アイコンで入れるため。`?tab=` は運行者のときしか
  * サブタブの意味を持たないので (index.vue の onAdminTabChange 参照)、
- * 運行管理者・システム管理者・IT点呼 の `?tab=bp` は素通しする。
+ * 運行管理者・システム管理者・点呼受付 の `?tab=bp` は素通しする。
  */
 export function manifestRoleFromQuery(query: Record<string, unknown>): ManifestRole {
   if (first(query.mode) === 'incoming_call') return 'manager'
-  const role = first(query.role) as ManifestRole | undefined
+  const raw = first(query.role)
+  const role = (raw === LEGACY_IT_TENKO_ROLE ? 'tenko_desk' : raw) as ManifestRole | undefined
   const resolved = role && ROLES.includes(role) ? role : 'driver'
   if (resolved === 'driver' && first(query.tab) === BP_TAB) return 'bp'
   return resolved
 }
 
 /**
- * 運行者・運行管理者・血圧測定端末・IT点呼 を別々の PWA としてインストールできるように、
+ * 運行者・運行管理者・血圧測定端末・点呼受付 を別々の PWA としてインストールできるように、
  * manifest を出し分ける (Refs #179, ippoan/alc-app-s3#135, ippoan/alc-app#387)。実体は
  * `web/public/manifest-{driver,manager,bp,it-tenko}.webmanifest`。
  *

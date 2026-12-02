@@ -19,7 +19,6 @@ import DevDeviceRecords from '~/components/DevDeviceRecords.vue'
 import VeinTestPanel from '~/components/VeinTestPanel.vue'
 import VeinRegistration from '~/components/VeinRegistration.vue'
 import VeinDeviceProfilePanel from '~/components/VeinDeviceProfilePanel.vue'
-import TenkoItAdminView from '~/components/TenkoItAdminView.vue'
 import TenkoRemoteTrial from '~/components/TenkoRemoteTrial.vue'
 import TenkoSiteCameras from '~/components/TenkoSiteCameras.vue'
 import TenkoDeskView from '~/components/TenkoDeskView.vue'
@@ -1333,13 +1332,14 @@ describe('pages/index — IT点呼タブ (Refs ippoan/alc-app#387)', () => {
   })
 })
 
-describe('pages/index — 役割タブ「IT点呼」(運行管理者側の受け画面。Refs ippoan/alc-app#387)', () => {
-  // 運行管理者側の IT点呼 の受け画面 (`TenkoItAdminView`) を、画面最上段の役割タブとして出す。
-  // **どの端末にも**出し (開発用の印は見ない)、運行管理者の認証 (RoleAuthGate) は通さない
+describe('pages/index — 役割タブ「点呼受付」(運行管理者側の受け画面。Refs ippoan/alc-app#387)', () => {
+  // 運行管理者側の受け画面 (`TenkoDeskView` = IT点呼 の受け画面 `TenkoItAdminView` + 遠隔点呼) を、画面最上段の
+  // 役割タブとして出す。**どの端末にも**出し (開発用の印は見ない)、運行管理者の認証 (RoleAuthGate) は通さない。
+  // 旧「IT点呼」の役割タブはここへ一本化した (`?role=it_tenko` は点呼受付で開く)
 
   let wrapper: VueWrapper | null = null
   const HAMBURGER = 'M4 6h16M4 12h16M4 18h16'
-  const LABEL = 'IT点呼'
+  const LABEL = '点呼受付'
   const NORMAL = '.normal-measurement-stub:not([it-mode])'
   const PC_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
   const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14)'
@@ -1386,13 +1386,13 @@ describe('pages/index — 役割タブ「IT点呼」(運行管理者側の受け
   describe('(a) どの端末にも出る', () => {
     it('★ 開発用の印が無い端末でも「汎用管理」の右 (最後) に出る', async () => {
       wrapper = await mountIndex('/?role=driver')
-      expect(roleTabLabels(wrapper)).toEqual(['運行者', '運行管理者', 'システム管理者', '汎用管理', LABEL, '点呼受付'])
+      expect(roleTabLabels(wrapper)).toEqual(['運行者', '運行管理者', 'システム管理者', '汎用管理', LABEL])
     })
 
     it('★ PC のみ、の制約は掛けない — PC でない端末でも出る (汎用管理は出ない)', async () => {
       setDevice(ANDROID_UA)
       wrapper = await mountIndex('/?role=driver')
-      expect(roleTabLabels(wrapper)).toEqual(['運行者', '運行管理者', 'システム管理者', LABEL, '点呼受付'])
+      expect(roleTabLabels(wrapper)).toEqual(['運行者', '運行管理者', 'システム管理者', LABEL])
     })
 
     it.each([
@@ -1402,42 +1402,33 @@ describe('pages/index — 役割タブ「IT点呼」(運行管理者側の受け
     ])('%s でも並びは同じ', async (_name, arrange) => {
       arrange()
       wrapper = await mountIndex('/?role=driver')
-      expect(roleTabLabels(wrapper)).toEqual(['運行者', '運行管理者', 'システム管理者', '汎用管理', LABEL, '点呼受付'])
+      expect(roleTabLabels(wrapper)).toEqual(['運行者', '運行管理者', 'システム管理者', '汎用管理', LABEL])
     })
   })
 
   describe('(b) 選ぶと受け画面が RoleAuthGate なしで出る', () => {
-    it('★ 印が無い端末でタブを押すと TenkoItAdminView が出る。RoleAuthGate も ManagerDashboard も運行者の画面も出ない', async () => {
+    it('★ 印が無い端末でタブを押すと点呼受付 (中に TenkoDeskView) が出る。RoleAuthGate も ManagerDashboard も運行者の画面も出ない', async () => {
       const replaceState = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {})
       try {
         wrapper = await mountIndex('/?role=driver')
-        expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(false)
+        expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(false)
 
         await clickRole(wrapper, LABEL)
 
-        expect(wrapper.findAllComponents(TenkoItAdminView)).toHaveLength(1)
+        expect(wrapper.findAllComponents(TenkoDeskView)).toHaveLength(1)
         expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(false)
         expect(wrapper.findComponent(ManagerDashboard).exists()).toBe(false)
         expect(wrapper.find(NORMAL).exists()).toBe(false)
         expect(roleButton(wrapper, LABEL).classes()).toContain('bg-white')
         // URL にも役割が載る (リロードで同じ画面に戻る)
-        expect(String(replaceState.mock.calls.at(-1)![2])).toBe('/?role=it_tenko')
+        expect(String(replaceState.mock.calls.at(-1)![2])).toBe('/?role=tenko_desk')
       }
       finally {
         replaceState.mockRestore()
       }
     })
 
-    it('★ 「点呼受付」(遠隔点呼と IT点呼 を並べる) も RoleAuthGate なしで出て、警告デバイスのバーも出る', async () => {
-      wrapper = await mountIndex('/?role=driver')
-      await clickRole(wrapper, '点呼受付')
-      expect(wrapper.findAllComponents(TenkoDeskView)).toHaveLength(1)
-      expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(false)
-      expect(wrapper.findComponent(ManagerDashboard).exists()).toBe(false)
-      expect(wrapper.findAllComponents(ManagerAlarmBar)).toHaveLength(1)
-    })
-
-    it('警告デバイスのバー (ManagerAlarmBar) は IT点呼 の役割タブでも出る', async () => {
+    it('警告デバイスのバー (ManagerAlarmBar) は点呼受付の役割タブでも出る', async () => {
       wrapper = await mountIndex('/?role=driver')
       expect(wrapper.findComponent(ManagerAlarmBar).exists()).toBe(false)
 
@@ -1446,10 +1437,10 @@ describe('pages/index — 役割タブ「IT点呼」(運行管理者側の受け
 
       await clickRole(wrapper, 'システム管理者')
       expect(wrapper.findComponent(ManagerAlarmBar).exists()).toBe(false)
-      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(false)
+      expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(false)
     })
 
-    it('★ 警告デバイスの版の帯は、運行管理者と IT点呼 の役割タブにだけ 1 つ出る (Refs ippoan/alc-app#425)', async () => {
+    it('★ 警告デバイスの版の帯は、運行管理者と点呼受付の役割タブにだけ 1 つ出る (Refs ippoan/alc-app#425)', async () => {
       wrapper = await mountIndex('/?role=driver')
       expect(wrapper.findComponent(AlarmDeviceFirmwareNotice).exists()).toBe(false)
 
@@ -1463,7 +1454,7 @@ describe('pages/index — 役割タブ「IT点呼」(運行管理者側の受け
       expect(wrapper.findComponent(AlarmDeviceFirmwareNotice).exists()).toBe(false)
     })
 
-    it('★ 席の遠隔操作・1 台指定の更新の受け手は、運行管理者・IT点呼・点呼受付の画面に 1 つ在り、その間の切り替えで作り直されない (Refs ippoan/alc-app-s3#352)', async () => {
+    it('★ 席の遠隔操作・1 台指定の更新の受け手は、運行管理者・点呼受付の画面に 1 つ在り、その間の切り替えで作り直されない (Refs ippoan/alc-app-s3#352)', async () => {
       wrapper = await mountIndex('/?role=driver')
       expect(wrapper.findComponent(ManagerSeatRemoteHost).exists()).toBe(false)
 
@@ -1472,7 +1463,7 @@ describe('pages/index — 役割タブ「IT点呼」(運行管理者側の受け
       // 同じインスタンスのまま残る = 購読を張り直さない (二重にも切れっぱなしにもならない)
       const uid = wrapper.findComponent(ManagerSeatRemoteHost).vm.$.uid
 
-      for (const role of [LABEL, '点呼受付', '運行管理者']) {
+      for (const role of [LABEL, '運行管理者', LABEL]) {
         await clickRole(wrapper, role)
         expect(wrapper.findAllComponents(ManagerSeatRemoteHost)).toHaveLength(1)
         expect(wrapper.findComponent(ManagerSeatRemoteHost).vm.$.uid).toBe(uid)
@@ -1510,19 +1501,28 @@ describe('pages/index — 役割タブ「IT点呼」(運行管理者側の受け
       ['開発用の印が無い端末', () => {}],
       ['dev でない運行管理者席のトークンが取れている端末', () => noteDeviceToken('manager-device', plainDeviceJwt())],
       ['運行管理者席の鍵に dev の印がある端末', () => noteDeviceToken('manager-device', devDeviceJwt())],
-    ])('★ %s は ?role=it_tenko で直接開ける (運行者に倒さない。RoleAuthGate なし)', async (_name, arrange) => {
+    ])('★ %s は ?role=tenko_desk で直接開ける (運行者に倒さない。RoleAuthGate なし)', async (_name, arrange) => {
       arrange()
-      wrapper = await mountIndex('/?role=it_tenko')
-      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(true)
+      wrapper = await mountIndex('/?role=tenko_desk')
+      expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(true)
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(false)
       expect(wrapper.find(NORMAL).exists()).toBe(false)
       expect(roleButton(wrapper, LABEL).classes()).toContain('bg-white')
     })
 
+    it('★ 旧 ?role=it_tenko (インストール済みの IT点呼 の PWA の start_url) は点呼受付で開く', async () => {
+      wrapper = await mountIndex('/?role=it_tenko')
+      expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(true)
+      expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(false)
+      expect(wrapper.find(NORMAL).exists()).toBe(false)
+      expect(roleButton(wrapper, LABEL).classes()).toContain('bg-white')
+      expect(roleTabLabels(wrapper)).not.toContain('IT点呼')
+    })
+
     it('運行管理者タブは今までどおり RoleAuthGate を通り、そこに受け画面は出ない', async () => {
       wrapper = await mountIndex('/?role=manager')
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
-      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(false)
+      expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(false)
     })
 
     it('★ 運行管理者タブのハンバーガーからデバイス設定を開け、戻ると RoleAuthGate に戻る (Refs ippoan/alc-app-s3#352)', async () => {
@@ -1596,40 +1596,40 @@ describe('pages/index — 役割タブ「IT点呼」(運行管理者側の受け
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
     })
 
-    it('★ IT点呼の受け画面にも運行管理者のハンバーガーが出て、遠隔点呼の試験を開ける。戻ると IT点呼の画面', async () => {
-      wrapper = await mountIndex('/?role=it_tenko')
+    it('★ 点呼受付の画面にも運行管理者のハンバーガーが出て、遠隔点呼の試験を開ける。戻ると点呼受付の画面', async () => {
+      wrapper = await mountIndex('/?role=tenko_desk')
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
-      expect(wrapper.find('[data-testid="manager-menu-dashboard"]').text()).toBe('IT点呼の画面')
+      expect(wrapper.find('[data-testid="manager-menu-dashboard"]').text()).toBe('点呼受付の画面')
       await wrapper.find('[data-testid="manager-menu-remote-trial"]').trigger('click')
       await nextTick()
       expect(wrapper.findComponent(TenkoRemoteTrial).exists()).toBe(true)
-      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(false)
+      expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(false)
 
       wrapper.findComponent(TenkoRemoteTrial).vm.$emit('close')
       await nextTick()
       expect(wrapper.findComponent(TenkoRemoteTrial).exists()).toBe(false)
-      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(true)
+      expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(true)
     })
 
-    it('★ IT点呼の受け画面のハンバーガーからデバイス設定を開ける。役割を切り替えると開いていた画面は閉じる', async () => {
-      wrapper = await mountIndex('/?role=it_tenko')
+    it('★ 点呼受付の画面のハンバーガーからデバイス設定を開ける。役割を切り替えると開いていた画面は閉じる', async () => {
+      wrapper = await mountIndex('/?role=tenko_desk')
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
       await wrapper.find('[data-testid="manager-menu-device"]').trigger('click')
       await nextTick()
       expect(wrapper.findComponent(DeviceSettings).exists()).toBe(true)
-      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(false)
+      expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(false)
 
       await clickRole(wrapper, '運行管理者')
       expect(wrapper.findComponent(DeviceSettings).exists()).toBe(false)
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
     })
 
-    it('IT点呼の受け画面のハンバーガーから開いた指静脈の登録は「IT点呼の画面に戻る」で閉じる', async () => {
-      wrapper = await mountIndex('/?role=it_tenko')
+    it('点呼受付の画面のハンバーガーから開いた指静脈の登録は「点呼受付の画面に戻る」で閉じる', async () => {
+      wrapper = await mountIndex('/?role=tenko_desk')
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
       await wrapper.find('[data-testid="manager-menu-vein-register"]').trigger('click')
       await nextTick()
-      expect(wrapper.findComponent(VeinRegistration).props('closeLabel')).toBe('IT点呼の画面に戻る')
+      expect(wrapper.findComponent(VeinRegistration).props('closeLabel')).toBe('点呼受付の画面に戻る')
     })
   })
 
@@ -1645,7 +1645,7 @@ describe('pages/index — 役割タブ「IT点呼」(運行管理者側の受け
       await item!.trigger('click')
       await nextTick()
 
-      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(true)
+      expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(true)
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(false)
       // 横画面の「運行者に戻る」のバーに、いまの役割の名前が出る
       expect(wrapper.text()).toContain('運行者に戻る')
@@ -1656,33 +1656,33 @@ describe('pages/index — 役割タブ「IT点呼」(運行管理者側の受け
   describe('(d) 途中で印が変わっても受け画面は閉じない', () => {
     it('★ 受け画面を開いているときに運行管理者席の印が外れても、受け画面のまま (タブも残る)', async () => {
       noteDeviceToken('manager-device', devDeviceJwt())
-      wrapper = await mountIndex('/?role=it_tenko')
-      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(true)
+      wrapper = await mountIndex('/?role=tenko_desk')
+      expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(true)
 
       clearDevDeviceMark('manager-device')
       await nextTick()
       await nextTick()
 
-      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(true)
+      expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(true)
       expect(roleTabLabels(wrapper)).toContain(LABEL)
     })
 
     it('dev でないトークンに替わったときも同じ', async () => {
       noteDeviceToken('manager-device', devDeviceJwt())
-      wrapper = await mountIndex('/?role=it_tenko')
+      wrapper = await mountIndex('/?role=tenko_desk')
 
       noteDeviceToken('manager-device', plainDeviceJwt())
       await nextTick()
       await nextTick()
 
-      expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(true)
+      expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(true)
     })
   })
 
-  it('着信通知からの直行 (?mode=incoming_call) は今までどおり運行管理者タブ — IT点呼 へは行かない', async () => {
+  it('着信通知からの直行 (?mode=incoming_call) は今までどおり運行管理者タブ — 旧 ?role=it_tenko でも点呼受付へは行かない', async () => {
     wrapper = await mountIndex('/?mode=incoming_call&role=it_tenko&room=r1')
     expect(wrapper.findComponent(ManagerDashboard).exists()).toBe(true)
-    expect(wrapper.findComponent(TenkoItAdminView).exists()).toBe(false)
+    expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(false)
   })
 })
 
@@ -1949,7 +1949,7 @@ describe('pages/index — この端末に血圧計が無くても自動点呼は
     })
 
     it('★ 運行者以外の役割では mount しない (更新の composable を生成しない)', async () => {
-      for (const role of ['it_tenko', 'general']) {
+      for (const role of ['tenko_desk', 'general']) {
         wrapper = await mountIndex(`/?role=${role}`)
         expect(noticeOf()).toHaveLength(0)
         wrapper.unmount()
@@ -1972,13 +1972,13 @@ describe('pages/index — この端末に血圧計が無くても自動点呼は
       expect(noticeOf()).toHaveLength(1)
     })
 
-    it('運行者と席 (運行管理者・IT点呼・点呼受付) 以外の役割では mount しない', async () => {
+    it('運行者と席 (運行管理者・点呼受付) 以外の役割では mount しない', async () => {
       wrapper = await mountIndex('/?role=general')
       expect(noticeOf()).toHaveLength(0)
     })
 
-    it('★ 運行管理者・IT点呼・点呼受付の席にも 1 つだけ出す (席の Vein Base の更新)', async () => {
-      for (const role of ['it_tenko', 'manager', 'tenko_desk']) {
+    it('★ 運行管理者・点呼受付の席にも 1 つだけ出す (席の Vein Base の更新)', async () => {
+      for (const role of ['manager', 'tenko_desk']) {
         wrapper?.unmount()
         wrapper = await mountIndex(`/?role=${role}`)
         expect(noticeOf()).toHaveLength(1)
