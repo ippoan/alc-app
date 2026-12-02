@@ -10,6 +10,7 @@ import { getTenkoOfficesForSeat } from '~/utils/api'
 const emit = defineEmits<{ close: [] }>()
 
 const offices = ref<TenkoOffice[]>([])
+const companies = ref<{ id: string, name: string }[]>([])
 const loading = ref(true)
 const error = ref('')
 const selectedId = ref('')
@@ -19,7 +20,9 @@ const remote = ref<{ startTrial: (label: string, deviceIds: string[]) => Promise
 
 onMounted(async () => {
   try {
-    offices.value = (await getTenkoOfficesForSeat()).offices
+    const res = await getTenkoOfficesForSeat()
+    offices.value = res.offices
+    companies.value = res.companies ?? []
     if (offices.value.length === 1) selectedId.value = offices.value[0]!.id
   }
   catch {
@@ -28,9 +31,15 @@ onMounted(async () => {
   loading.value = false
 })
 
+/** 別の事業者に同じ名称の営業所 (本社営業所 等) があるので、事業者名を前に付ける */
+function officeLabel(o: TenkoOffice): string {
+  const company = (o.company_id && companies.value.find(c => c.id === o.company_id)?.name) || o.company_name
+  return company ? `${company} ${o.name}` : o.name
+}
+
 function start() {
   if (!selected.value) return
-  void remote.value?.startTrial(selected.value.name, selected.value.device_ids)
+  void remote.value?.startTrial(officeLabel(selected.value), selected.value.device_ids)
 }
 </script>
 
@@ -57,7 +66,7 @@ function start() {
           class="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-base text-gray-900"
         >
           <option value="" disabled>選んでください</option>
-          <option v-for="o in offices" :key="o.id" :value="o.id">{{ o.name }}</option>
+          <option v-for="o in offices" :key="o.id" :value="o.id">{{ officeLabel(o) }}</option>
         </select>
       </label>
       <p v-if="selected && selected.device_ids.length === 0" class="text-sm text-amber-700" data-testid="remote-trial-no-device">
