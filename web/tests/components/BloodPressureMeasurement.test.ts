@@ -1447,6 +1447,19 @@ describe('BloodPressureMeasurement — カード・社員番号で人を選ん�
       expect(wrapper.findComponent(VeinRegistrationStub).props('employee')).toBeNull()
       wrapper.unmount()
     })
+
+    it('★ この端末で管理者に外されていたら、登録し直しの案内とその人の登録への入口を出す (Refs ippoan/alc-app#745)', async () => {
+      const { VeinModuleExcludedError } = await import('~/utils/vein-module')
+      veinModule.prepareVeinModuleRecord.mockRejectedValue(new VeinModuleExcludedError('emp-vein-1'))
+      const wrapper = await mountBp()
+      await wrapper.findComponent(NfcStatusStub).vm.$emit('read', 'nfc-test-6')
+      await flush(wrapper)
+      expect(wrapper.find('[data-testid="vein-error"]').text()).toBe('指静脈を登録し直してください (この端末の登録は管理者が外しました)')
+      expect(wrapper.findComponent(BleStatusStub).exists()).toBe(false)
+      await wrapper.find('[data-testid="bp-register-expected"]').trigger('click')
+      expect(wrapper.findComponent(VeinRegistrationStub).props('employee')).toEqual(HANAKO)
+      wrapper.unmount()
+    })
   })
 })
 

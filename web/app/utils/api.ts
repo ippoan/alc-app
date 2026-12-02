@@ -886,6 +886,22 @@ export async function putVeinModuleRecord(
 }
 
 /**
+ * 端末の口へ送る鍵の JWT を scope で選んで取る: `'manager-device'` = 運行管理者席、`'bp-station'` = 測定台、
+ * それ以外 = キオスク。取れなければ、その scope の `*_DEVICE_AUTH_FAILED_MESSAGE` を投げる
+ * (サーバーは端末を token の `X-Device-Id` から取るので、管理者の token や無認証には落とさない)
+ */
+async function requireDeviceJwt(scope: RequestTokenScope): Promise<string> {
+  const [getter, failed] = scope === 'manager-device'
+    ? [getManagerDeviceJwt, MANAGER_DEVICE_AUTH_FAILED_MESSAGE] as const
+    : scope === 'bp-station'
+      ? [getBpStationDeviceJwt, BP_STATION_DEVICE_AUTH_FAILED_MESSAGE] as const
+      : [getKioskDeviceJwt, KIOSK_DEVICE_AUTH_FAILED_MESSAGE] as const
+  const jwt = await getter?.()
+  if (!jwt) throw new Error(failed)
+  return jwt
+}
+
+/**
  * この端末の指を足す: 端末のモジュールで今撮った記録を、**この端末の分として**サーバーへ預ける
  * (`PUT /api/vein/templates/{id}/module/devices`、Refs ippoan/alc-app#558)。承認は挟まない。
  *
@@ -902,13 +918,7 @@ export async function putVeinModuleDeviceRecord(
   record: Uint8Array,
   scope: RequestTokenScope = 'default',
 ): Promise<{ employee_id: string; updated_at: string; near?: VeinEnrollNear[] }> {
-  const [getter, failed] = scope === 'manager-device'
-    ? [getManagerDeviceJwt, MANAGER_DEVICE_AUTH_FAILED_MESSAGE] as const
-    : scope === 'bp-station'
-      ? [getBpStationDeviceJwt, BP_STATION_DEVICE_AUTH_FAILED_MESSAGE] as const
-      : [getKioskDeviceJwt, KIOSK_DEVICE_AUTH_FAILED_MESSAGE] as const
-  const jwt = await getter?.()
-  if (!jwt) throw new Error(failed)
+  const jwt = await requireDeviceJwt(scope)
   return proxyRequest<{ employee_id: string; updated_at: string; near?: VeinEnrollNear[] }>(
     `/api/vein/templates/${encodeURIComponent(employeeId)}/module/devices`,
     jwt,
@@ -928,13 +938,7 @@ export async function rotateVeinModuleDeviceRecord(
   pick: 'own' | undefined,
   scope: RequestTokenScope = 'default',
 ): Promise<{ employee_id: string; record: string; updated_at: string }> {
-  const [getter, failed] = scope === 'manager-device'
-    ? [getManagerDeviceJwt, MANAGER_DEVICE_AUTH_FAILED_MESSAGE] as const
-    : scope === 'bp-station'
-      ? [getBpStationDeviceJwt, BP_STATION_DEVICE_AUTH_FAILED_MESSAGE] as const
-      : [getKioskDeviceJwt, KIOSK_DEVICE_AUTH_FAILED_MESSAGE] as const
-  const jwt = await getter?.()
-  if (!jwt) throw new Error(failed)
+  const jwt = await requireDeviceJwt(scope)
   return proxyRequest<{ employee_id: string; record: string; updated_at: string }>(
     `/api/vein/templates/${encodeURIComponent(employeeId)}/module/devices/rotate`,
     jwt,
@@ -1058,9 +1062,9 @@ export interface ApiVeinModuleRecord {
  * 承認済みのモジュールの記録を全件取る (端末のモジュールへ書き戻す元、Refs ippoan/alc-app#436)。
  * `pick: 'own'` なら混ぜずに選んだ記録 (その端末で撮った記録、無ければ他の端末の最新。Refs ippoan/alc-app-s3#352)
  */
-export async function getVeinModuleTemplates(scope: RequestTokenScope = 'default', pick?: 'own'): Promise<{ templates: ApiVeinModuleRecord[] }> {
+export async function getVeinModuleTemplates(scope: RequestTokenScope = 'default', pick?: 'own'): Promise<{ templates: ApiVeinModuleRecord[]; excluded_employee_ids?: string[] }> {
   const query = pick ? `?pick=${pick}` : ''
-  return request<{ templates: ApiVeinModuleRecord[] }>(`/api/vein/module-templates${query}`, {}, scope)
+  return request<{ templates: ApiVeinModuleRecord[]; excluded_employee_ids?: string[] }>(`/api/vein/module-templates${query}`, {}, scope)
 }
 
 /**
@@ -1069,10 +1073,78 @@ export async function getVeinModuleTemplates(scope: RequestTokenScope = 'default
  * 承認済みの記録が無ければ undefined
  */
 export async function getVeinModuleTemplate(employeeId: string, opts: { pick?: 'own'; scope?: RequestTokenScope } = {}): Promise<ApiVeinModuleRecord | undefined> {
+  return (await getVeinModuleTemplateOrExclusion(employeeId, opts)).template
+}
+
+/**
+ * {@link getVeinModuleTemplate} と同じ 1 人の記録に、**この端末でその人が一時除外中か** (`excluded`) を添えて返す
+ * (Refs ippoan/alc-app#745)。管理者が重複の相手をこの端末だけ外すと、端末の鍵で取ったときサーバーは記録を返さず
+ * `excluded: true` を付ける。古いサーバー・端末の鍵でない取り方は `excluded` を付けないので false
+ */
+export async function getVeinModuleTemplateOrExclusion(employeeId: string, opts: { pick?: 'own'; scope?: RequestTokenScope } = {}): Promise<{ template: ApiVeinModuleRecord | undefined; excluded: boolean }> {
   const query = new URLSearchParams({ employee_id: employeeId })
   if (opts.pick) query.set('pick', opts.pick)
-  const { templates } = await request<{ templates: ApiVeinModuleRecord[] }>(`/api/vein/module-templates?${query}`, {}, opts.scope ?? 'default')
-  return templates.find(t => t.employee_id === employeeId)
+  const res = await request<{ templates: ApiVeinModuleRecord[]; excluded?: boolean }>(`/api/vein/module-templates?${query}`, {}, opts.scope ?? 'default')
+  return { template: res.templates.find(t => t.employee_id === employeeId), excluded: res.excluded === true }
+}
+
+/** 指静脈の登録の重複 (モジュールの `RC=0A`) を知らせた結果。`reason` は送らなかった理由 (`no_recipients` / `throttled`) */
+export interface VeinEnrollCollisionSent {
+  sent: boolean
+  delivered?: number
+  failed?: number
+  reason?: string
+}
+
+/**
+ * 指静脈の登録がモジュールの重複検査 (`RC=0A`) で止まったとき、照合で当たった相手 (B) を管理者へ知らせる
+ * (`POST /api/vein/enroll-collisions`、Refs ippoan/alc-app#745)。サーバーは端末を token の `X-Device-Id` から取るので
+ * 端末の鍵で送る (鍵の選び方は {@link putVeinModuleDeviceRecord} と同じ)。`moduleId` は照合で当たったモジュールの ID
+ */
+export async function postVeinEnrollCollision(
+  enrollingEmployeeId: string,
+  collidingEmployeeId: string,
+  moduleId: number | null,
+  scope: RequestTokenScope = 'default',
+): Promise<VeinEnrollCollisionSent> {
+  const jwt = await requireDeviceJwt(scope)
+  return proxyRequest<VeinEnrollCollisionSent>('/api/vein/enroll-collisions', jwt, {
+    method: 'POST',
+    body: JSON.stringify({
+      enrolling_employee_id: enrollingEmployeeId,
+      colliding_employee_id: collidingEmployeeId,
+      ...(moduleId === null ? {} : { module_id: moduleId }),
+    }),
+  })
+}
+
+/** 指静脈の端末ごとの一時除外 1 件 (管理者が重複の相手をその端末だけ外したもの)。一覧では `name` (社員の氏名) が付く */
+export interface ApiVeinDeviceExclusion {
+  id: string
+  employee_id: string
+  name?: string
+  device_id: string
+  excluded_at: string
+  excluded_by_user_id: string | null
+  reason: string | null
+}
+
+/** 社員をその端末だけ一時除外する (管理者だけ、`POST /api/vein/device-exclusions`。Refs ippoan/alc-app#745) */
+export async function createVeinDeviceExclusion(employeeId: string, deviceId: string, reason?: string): Promise<ApiVeinDeviceExclusion> {
+  return request<ApiVeinDeviceExclusion>('/api/vein/device-exclusions', {
+    method: 'POST',
+    body: JSON.stringify({ employee_id: employeeId, device_id: deviceId, ...(reason ? { reason } : {}) }),
+  }, 'admin')
+}
+
+/** 除外中の一覧 (管理者だけ、`GET /api/vein/device-exclusions`) */
+export async function listVeinDeviceExclusions(): Promise<ApiVeinDeviceExclusion[]> {
+  return (await request<{ exclusions: ApiVeinDeviceExclusion[] }>('/api/vein/device-exclusions', {}, 'admin')).exclusions
+}
+
+/** 一時除外を取り消す (管理者だけ、`DELETE /api/vein/device-exclusions/{id}`) */
+export async function deleteVeinDeviceExclusion(id: string): Promise<void> {
+  await request<void>(`/api/vein/device-exclusions/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'admin')
 }
 
 /** 指静脈の登録 (1 件分、承認待ち・承認済みの一覧で共通)。`updated_at` は承認するときの版 */

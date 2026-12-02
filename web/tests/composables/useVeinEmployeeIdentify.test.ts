@@ -36,9 +36,10 @@ const mod = vi.hoisted(() => ({
 }))
 // 不一致のやり直し (retryOnVeinMiss) は本物を使う
 vi.mock('~/utils/vein-module', async (importOriginal) => {
-  const { retryOnVeinMiss } = await importOriginal<typeof import('~/utils/vein-module')>()
+  const { retryOnVeinMiss, VeinModuleExcludedError } = await importOriginal<typeof import('~/utils/vein-module')>()
   return {
     retryOnVeinMiss,
+    VeinModuleExcludedError,
     // 1:N の照合は、認証ログを送らないテナントの形 (普通の照合を、不一致なら 1 回やり直す)。送る形は utils/vein-module.test.ts
     identifyVeinModuleAnyone: (port: { identify: (onAgain?: () => void) => Promise<number | null> }, onAgain?: () => void, onRetry?: () => void | Promise<void>) =>
       retryOnVeinMiss(() => port.identify(onAgain), id => id === null, onRetry),
@@ -408,6 +409,20 @@ describe('useVeinEmployeeIdentify', () => {
       finish()
       app.unmount()
       localStorage.removeItem('alc-vein-rotate')
+    })
+
+    it('★ この端末で管理者に外されていたら「登録し直してください」。照合せず、機器の失敗として知らせない (Refs ippoan/alc-app#745)', async () => {
+      const { VeinModuleExcludedError } = await import('~/utils/vein-module')
+      const { VEIN_EXCLUDED_MESSAGE } = await import('~/composables/useVeinEmployeeIdentify')
+      const onDeviceError = vi.fn()
+      const { api, app } = setup({ expectedEmployeeId: () => 'emp-test-1', onDeviceError })
+      mod.prepareVeinModuleRecord.mockRejectedValueOnce(new VeinModuleExcludedError('emp-test-1'))
+      await api.identify()
+      expect(api.error.value).toBe(VEIN_EXCLUDED_MESSAGE)
+      expect(VEIN_EXCLUDED_MESSAGE).toBe('指静脈を登録し直してください (この端末の登録は管理者が外しました)')
+      expect(mod.matchVeinModuleEmployee).not.toHaveBeenCalled()
+      expect(onDeviceError).not.toHaveBeenCalled()
+      app.unmount()
     })
 
     it('用意・照合の失敗は理由を出す。本人の枠に当たっても乗務員を引けなければ、その理由を出して入れ替えない', async () => {

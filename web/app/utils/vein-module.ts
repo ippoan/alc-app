@@ -26,7 +26,7 @@
 import type { Ref } from 'vue'
 import type { ApiEmployee } from '~/types'
 import { noteVeinShotView } from '~/utils/vein-shot-view'
-import { getEmployeeById, getEmployees, getPendingVeinModuleTemplates, getVeinAuthLogEnabled, getVeinModuleTemplate, getVeinModuleTemplates, postVeinAuthShot, postVeinVerifyShot, rotateVeinModuleDeviceRecord } from '~/utils/api'
+import { getEmployeeById, getEmployees, getPendingVeinModuleTemplates, getVeinAuthLogEnabled, getVeinModuleTemplateOrExclusion, getVeinModuleTemplates, postVeinAuthShot, postVeinVerifyShot, rotateVeinModuleDeviceRecord } from '~/utils/api'
 import type { ApiVeinModuleRecord, RequestTokenScope, VeinEnrollNear, VeinModuleRegistered } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry } from '~/utils/vein-db'
 import type { VeinModuleEntry } from '~/utils/vein-db'
@@ -522,6 +522,23 @@ async function fetchEmployee(employeeId: string, scope: RequestTokenScope): Prom
 }
 
 /**
+ * 本人が決まった人が、この端末で管理者に一時除外されている (Refs ippoan/alc-app#745)。前に登録した記録が別の人の指と
+ * 合ってしまい、その人の登録を止めたため。登録し直すと除外は外れる。{@link prepareVeinModuleRecord} が投げる
+ */
+export class VeinModuleExcludedError extends Error {
+  constructor(readonly employeeId: string) {
+    super('VEIN_EXCLUDED')
+    this.name = 'VeinModuleExcludedError'
+  }
+}
+
+/** 対応表の 1 人をモジュールの枠ごと消す (枠を消してから表を消す。枠が消せなければ投げ、表は残す) */
+async function clearVeinModuleEntry(port: VeinModulePort, entry: VeinModuleEntry): Promise<void> {
+  await port.syncClear(entry.moduleId)
+  await deleteVeinModuleEntry(entry.employeeId)
+}
+
+/**
  * 免許証・社員番号で本人が決まった乗務員の記録を、この端末のモジュールに用意して ID を返す
  * (Refs ippoan/alc-app#436: 端末に無ければ DB から取ってきて書く)。その 1 人の記録だけをサーバーから取って版を
  * 確かめ (Refs ippoan/alc-app-s3#352)、手元の対応表と版が同じならそのまま、違えば (無ければ) 書き直す。
@@ -534,7 +551,14 @@ export async function prepareVeinModuleRecord(port: VeinModulePort, employeeId: 
   const own = entries.find(e => e.employeeId === employeeId)
   let template: ApiVeinModuleRecord | undefined
   try {
-    template = await getVeinModuleTemplate(employeeId, { pick: recordPick(), scope })
+    const got = await getVeinModuleTemplateOrExclusion(employeeId, { pick: recordPick(), scope })
+    if (got.excluded) {
+      // 管理者がこの端末でこの人を外した: 手元の枠を消して、登録し直しを促す (呼び手が理由を出す)
+      // 消せなくても (次の同期が消す) 除外は伝える
+      if (own) await clearVeinModuleEntry(port, own).catch(err => console.warn('[vein] 除外された人をモジュールから消せませんでした:', err))
+      throw new VeinModuleExcludedError(employeeId)
+    }
+    template = got.template
   }
   catch (e) {
     if (!(e instanceof TypeError)) throw e
@@ -586,9 +610,25 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
   moduleSyncing = true
   const stat = { written: 0, cleared: 0, unchanged: 0, full: 0, failed: 0 }
   try {
-    const { templates } = await getVeinModuleTemplates(opts.scope, recordPick())
+    const { templates, excluded_employee_ids: excludedIds = [] } = await getVeinModuleTemplates(opts.scope, recordPick())
     const entries = new Map((await loadVeinModuleEntries()).map(e => [e.employeeId, e]))
     const listed = new Set(templates.map(t => t.employee_id))
+
+    // 管理者がこの端末で外した人 (Refs ippoan/alc-app#745): 承認状態・その場の記録かに関係なく枠を消す。
+    // 記録が別の人の指と合ってしまうので、残すとその人の登録が止まり続ける
+    for (const employeeId of excludedIds) {
+      const entry = entries.get(employeeId)
+      if (!entry) continue
+      try {
+        await clearVeinModuleEntry(port, entry)
+        entries.delete(employeeId)
+        stat.cleared += 1
+      }
+      catch (e) {
+        stat.failed += 1
+        console.warn('[vein] 除外された人をモジュールから消せませんでした (次の同期で取り直す):', e)
+      }
+    }
 
     // 一覧から消えた (承認の取り消し・削除・退職) 乗務員をモジュールから消す。承認待ちは一覧に
     // 載らないので残す (この端末で登録して承認を待っている人)
@@ -611,8 +651,7 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
         }
       }
       try {
-        await port.syncClear(entry.moduleId)
-        await deleteVeinModuleEntry(entry.employeeId)
+        await clearVeinModuleEntry(port, entry)
         entries.delete(entry.employeeId)
         stat.cleared += 1
       }

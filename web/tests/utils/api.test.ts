@@ -70,6 +70,11 @@ import {
   updateFirmware,
   listVeinFleet,
   getPendingVeinModuleTemplates,
+  getVeinModuleTemplateOrExclusion,
+  postVeinEnrollCollision,
+  createVeinDeviceExclusion,
+  listVeinDeviceExclusions,
+  deleteVeinDeviceExclusion,
   approveVeinByEmployee,
   requestVeinFleet,
   reportVeinFleet,
@@ -3435,6 +3440,79 @@ describe.skipIf(isLive)('指静脈の承認 (Refs ippoan/alc-app#436)', () => {
     await deleteVeinTemplate('emp/1')
     const [url, init] = mockFetch.mock.calls[0]
     expect(url).toMatch(/\/vein\/templates\/emp%2F1$/)
+    expect(init.method).toBe('DELETE')
+  })
+})
+
+// --- 指静脈の登録の重複と、端末ごとの一時除外 (Refs ippoan/alc-app#745)。口は alc-vein-worker で、live の rust-alc-api には無いので mock だけ ---
+describe.skipIf(isLive)('指静脈の重複の通知と端末ごとの一時除外 (Refs ippoan/alc-app#745)', () => {
+  const OTHER_ID = '44444444-4444-4444-4444-444444444444'
+  beforeEach(() => {
+    vi.stubGlobal('fetch', mockFetch)
+    mockFetch.mockReset()
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('★ postVeinEnrollCollision は端末の鍵で A・B・モジュールの ID を送り、結果を返す (管理者のログインがあっても)', async () => {
+    initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => 'kiosk-jwt')
+    mockFetch.mockResolvedValueOnce(okJson({ sent: true, delivered: 2, failed: 0 }))
+    await expect(postVeinEnrollCollision(TEST_EMPLOYEE_ID, OTHER_ID, 12)).resolves.toEqual({ sent: true, delivered: 2, failed: 0 })
+    const [url, init] = mockFetch.mock.calls[0]
+    expect(url).toContain('/vein/enroll-collisions')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body)).toEqual({ enrolling_employee_id: TEST_EMPLOYEE_ID, colliding_employee_id: OTHER_ID, module_id: 12 })
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer kiosk-jwt')
+  })
+
+  it('postVeinEnrollCollision: モジュールの ID が無ければ送らない。scope で鍵を選び、取れなければ送らずに投げる', async () => {
+    initApi(API_BASE, undefined, () => 'tid', undefined, async () => 'kiosk-jwt', async () => 'manager-jwt', async () => 'bp-jwt')
+    mockFetch.mockResolvedValueOnce(okJson({ sent: false, reason: 'throttled' }))
+    await postVeinEnrollCollision(TEST_EMPLOYEE_ID, OTHER_ID, null, 'bp-station')
+    const [, init] = mockFetch.mock.calls[0]
+    expect(JSON.parse(init.body)).toEqual({ enrolling_employee_id: TEST_EMPLOYEE_ID, colliding_employee_id: OTHER_ID })
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer bp-jwt')
+    initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => null)
+    await expect(postVeinEnrollCollision(TEST_EMPLOYEE_ID, OTHER_ID, 12)).rejects.toThrow(KIOSK_DEVICE_AUTH_FAILED_MESSAGE)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('★ getVeinModuleTemplateOrExclusion は excluded を読み、無ければ (古いサーバー) false', async () => {
+    initApi(API_BASE, undefined, () => 'tid')
+    mockFetch.mockResolvedValueOnce(okJson({ templates: [], excluded: true }))
+    await expect(getVeinModuleTemplateOrExclusion('emp-1')).resolves.toEqual({ template: undefined, excluded: true })
+    expect(mockFetch.mock.calls[0][0]).toMatch(/\/vein\/module-templates\?employee_id=emp-1$/)
+    const own = { employee_id: 'emp-1', record: 'AA==', updated_at: 'v1' }
+    mockFetch.mockResolvedValueOnce(okJson({ templates: [own] }))
+    await expect(getVeinModuleTemplateOrExclusion('emp-1', { pick: 'own' })).resolves.toEqual({ template: own, excluded: false })
+  })
+
+  it('createVeinDeviceExclusion は管理者の token で社員・端末・理由を POST する (理由が無ければ送らない)', async () => {
+    initApi(API_BASE, () => 'admin-jwt')
+    const row = { id: 'x1', employee_id: OTHER_ID, device_id: 'alarm:00', excluded_at: '2026-12-01T00:00:00Z', excluded_by_user_id: '22222222-2222-2222-2222-222222222222', reason: 'r' }
+    mockFetch.mockResolvedValueOnce(okJson(row))
+    await expect(createVeinDeviceExclusion(OTHER_ID, 'alarm:00', 'r')).resolves.toEqual(row)
+    const [url, init] = mockFetch.mock.calls[0]
+    expect(url).toMatch(/\/vein\/device-exclusions$/)
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body)).toEqual({ employee_id: OTHER_ID, device_id: 'alarm:00', reason: 'r' })
+    mockFetch.mockResolvedValueOnce(okJson(row))
+    await createVeinDeviceExclusion(OTHER_ID, 'alarm:00')
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body)).toEqual({ employee_id: OTHER_ID, device_id: 'alarm:00' })
+  })
+
+  it('listVeinDeviceExclusions は exclusions を返し、deleteVeinDeviceExclusion は id で DELETE する', async () => {
+    initApi(API_BASE, () => 'admin-jwt')
+    const rows = [{ id: 'x/1', employee_id: OTHER_ID, name: '乙', device_id: 'alarm:00', excluded_at: '2026-12-01T00:00:00Z', excluded_by_user_id: null, reason: null }]
+    mockFetch.mockResolvedValueOnce(okJson({ exclusions: rows }))
+    await expect(listVeinDeviceExclusions()).resolves.toEqual(rows)
+    expect(mockFetch.mock.calls[0][0]).toMatch(/\/vein\/device-exclusions$/)
+    mockFetch.mockResolvedValueOnce(ok204())
+    await deleteVeinDeviceExclusion('x/1')
+    const [url, init] = mockFetch.mock.calls[1]
+    expect(url).toMatch(/\/vein\/device-exclusions\/x%2F1$/)
     expect(init.method).toBe('DELETE')
   })
 })

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, readonly, defineComponent, h } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { useVeinEnroll, veinErrorMessage, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE } from '~/composables/useVeinEnroll'
+import { useVeinEnroll, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE } from '~/composables/useVeinEnroll'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 
 /**
@@ -17,6 +17,7 @@ const veinSay = vi.fn(async () => {})
 
 const veinEnroll = vi.fn()
 const veinSyncClear = vi.fn()
+const veinIdentify = vi.fn()
 
 mockNuxtImport('useVeinSerial', () => () => ({
   isSupported: true,
@@ -26,16 +27,21 @@ mockNuxtImport('useVeinSerial', () => () => ({
   say: veinSay,
   enroll: veinEnroll,
   syncClear: veinSyncClear,
+  identify: veinIdentify,
 }))
 
-const { putVeinTemplateMock, putVeinModuleRecordMock } = vi.hoisted(() => ({
+const { putVeinTemplateMock, putVeinModuleRecordMock, getEmployeeByIdMock, postVeinEnrollCollisionMock } = vi.hoisted(() => ({
   putVeinTemplateMock: vi.fn(),
   putVeinModuleRecordMock: vi.fn(),
+  getEmployeeByIdMock: vi.fn(),
+  postVeinEnrollCollisionMock: vi.fn(),
 }))
 vi.mock('~/utils/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
   putVeinTemplate: putVeinTemplateMock,
   putVeinModuleRecord: putVeinModuleRecordMock,
+  getEmployeeById: getEmployeeByIdMock,
+  postVeinEnrollCollision: postVeinEnrollCollisionMock,
 }))
 
 // モジュール経路の判定 (usesVeinModule) と手元の対応表 (Refs ippoan/alc-app#436)。ID の割り振りは本物 (vein-module.test.ts)
@@ -226,6 +232,90 @@ describe('useVeinEnroll', () => {
       expect(diag.appendDiag).toHaveBeenCalledWith('[vein] 登録に失敗: RC=11')
       expect(warn).toHaveBeenCalledWith('[vein] 登録に失敗: RC=11')
       warn.mockRestore()
+    })
+
+    describe('重複 (RC=0A) で止まったら相手を確かめて管理者へ知らせる (Refs ippoan/alc-app#745)', () => {
+      const ZERO_A = 'この指は、この端末にすでに別の登録があります。別の人として登録されていないか、指を確かめてください (RC=0A)'
+      beforeEach(() => {
+        veinEnroll.mockRejectedValue(new Error('RC=0A'))
+        veinIdentify.mockReset().mockResolvedValue(10)
+        getEmployeeByIdMock.mockReset().mockResolvedValue({ id: 'emp-other', name: '試験 二郎' })
+        postVeinEnrollCollisionMock.mockReset().mockResolvedValue({ sent: true, delivered: 1, failed: 0 })
+        diag.appendDiag.mockClear()
+      })
+
+      it('★ 同じ指を 1 回読み直し、当たった人 (B) を知らせて「B さんの登録と一致…管理者に知らせました」', async () => {
+        const vein = await setup()
+        let seen: string | null = null
+        veinIdentify.mockImplementation(async () => { seen = vein.notice.value; return 10 })
+        await vein.enroll('emp-test-1')
+        expect(seen).toBe(VEIN_ENROLL_COLLISION_RETRY_NOTICE)
+        // 素の照合を 1 回だけ (自動のやり直しや認証ログは付けない)
+        expect(veinIdentify).toHaveBeenCalledTimes(1)
+        expect(veinIdentify).toHaveBeenCalledWith()
+        expect(postVeinEnrollCollisionMock).toHaveBeenCalledWith('emp-test-1', 'emp-other', 10, 'default')
+        expect(getEmployeeByIdMock).toHaveBeenCalledWith('emp-other', 'default')
+        expect(vein.error.value).toBe('試験 二郎 さんの登録と一致したため登録できませんでした。管理者に知らせました。管理者が対応したら、もう一度登録してください')
+        expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 10 SENT')
+        expect(veinSay.mock.calls.map(c => c[0])).toEqual(['PLACE', 'AGAIN', 'FAILED'])
+        expect(vein.notice.value).toBeNull()
+      })
+
+      it('知らせる管理者が居なければ「管理者に連絡してください」。氏名が引けなければ「別の人」', async () => {
+        postVeinEnrollCollisionMock.mockResolvedValue({ sent: false, reason: 'no_recipients' })
+        getEmployeeByIdMock.mockRejectedValue(new Error('API エラー (404)'))
+        const vein = await setup()
+        await vein.enroll('emp-test-1')
+        expect(vein.error.value).toBe('別の人の登録と一致したため登録できませんでした。管理者に連絡してください。管理者が対応したら、もう一度登録してください')
+        expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 10 no_recipients')
+      })
+
+      it('送れない (口が無い 404 等)・throttled でも文言は「管理者に知らせました」', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        postVeinEnrollCollisionMock.mockRejectedValueOnce(new Error('API エラー (404): not_found'))
+        getEmployeeByIdMock.mockResolvedValue({ id: 'emp-other', name: '' })
+        const vein = await setup()
+        await vein.enroll('emp-test-1')
+        expect(vein.error.value).toContain('別の人の登録と一致したため登録できませんでした。管理者に知らせました。')
+        expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 10 ERR')
+        postVeinEnrollCollisionMock.mockResolvedValueOnce({ sent: false, reason: 'throttled' })
+        await vein.enroll('emp-test-1')
+        expect(vein.error.value).toContain('管理者に知らせました。')
+        expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 10 throttled')
+        postVeinEnrollCollisionMock.mockResolvedValueOnce({ sent: false })
+        await vein.enroll('emp-test-1')
+        expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 10 NOT_SENT')
+        warn.mockRestore()
+      })
+
+      it('照合が外れる・読めない・対応表に無い ID・本人なら知らせず、今までの 0A の文言', async () => {
+        const vein = await setup()
+        veinIdentify.mockResolvedValueOnce(null)
+        await vein.enroll('emp-test-1')
+        expect(vein.error.value).toBe(ZERO_A)
+        expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION NOMATCH UNKNOWN')
+        veinIdentify.mockRejectedValueOnce(new Error('TIMEOUT'))
+        await vein.enroll('emp-test-1')
+        expect(vein.error.value).toBe(ZERO_A)
+        veinIdentify.mockResolvedValueOnce(42)
+        await vein.enroll('emp-test-1')
+        expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 42 UNKNOWN')
+        // 本人の前の枠 (登録し直し) に当たった
+        db.loadVeinModuleEntries.mockResolvedValue([{ employeeId: 'emp-test-1', moduleId: 15, updatedAt: 'v1', approved: true }])
+        veinIdentify.mockResolvedValueOnce(15)
+        await vein.enroll('emp-test-1')
+        expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 15 UNKNOWN')
+        expect(vein.error.value).toBe(ZERO_A)
+        expect(postVeinEnrollCollisionMock).not.toHaveBeenCalled()
+      })
+
+      it('案内 AGAIN が鳴らせなくても読み直す', async () => {
+        veinSay.mockImplementation(async (x: string) => { if (x === 'AGAIN') throw new Error('NO_PORT') })
+        const vein = await setup()
+        await vein.enroll('emp-test-1')
+        expect(veinIdentify).toHaveBeenCalledTimes(1)
+        expect(postVeinEnrollCollisionMock).toHaveBeenCalled()
+      })
     })
 
     it('上限の 409 は「これ以上登録できません」。預からなかった記録はモジュールから消す', async () => {
