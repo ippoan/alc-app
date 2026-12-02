@@ -119,8 +119,8 @@ const SIGNALING_ERROR_HINT = '接続できませんでした。他の人が視�
  */
 const RECONNECT_FIRST_MS = 3_000
 const RECONNECT_MAX_MS = 60_000
-/** 見ていたい (接続を押した・autoConnect)。切る・unmount で false */
-let wanted = false
+/** 見ていたい (接続を押した・autoConnect)。切る・unmount で false。true の間は映像の枠を畳まない (切れても周りが動かない) */
+const wanted = ref(false)
 let retryTimer: ReturnType<typeof setTimeout> | null = null
 let retryDelay = RECONNECT_FIRST_MS
 const reconnecting = ref(false)
@@ -132,7 +132,7 @@ function cancelRetry() {
 }
 
 function scheduleRetry() {
-  if (!wanted || retryTimer) return
+  if (!wanted.value || retryTimer) return
   reconnecting.value = true
   retryTimer = setTimeout(() => {
     retryTimer = null
@@ -144,7 +144,7 @@ function scheduleRetry() {
 
 /** 接続ボタン・autoConnect から。待っている繋ぎ直しは今すぐにする */
 function connect() {
-  wanted = true
+  wanted.value = true
   cancelRetry()
   retryDelay = RECONNECT_FIRST_MS
   return open()
@@ -194,7 +194,7 @@ async function open() {
 
 /** 切るボタン・unmount・autoConnect が false。繋ぎ直さない */
 function disconnect() {
-  wanted = false
+  wanted.value = false
   cancelRetry()
   webRtc.disconnect()
   if (isActive.value) emit('update:active', false)
@@ -252,7 +252,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('fullscreenchange', onFullscreenChange)
-  wanted = false
+  wanted.value = false
   cancelRetry()
   webRtc.disconnect()
 })
@@ -291,12 +291,13 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <div v-if="connectError" class="rounded-lg bg-red-50 border border-red-200 px-2 py-1 text-xs text-red-700" data-testid="cam-tile-error">
+    <!-- 見ていたい間は理由を枠の中に出す (枠の上に出し入れすると高さが変わる) -->
+    <div v-if="connectError && !wanted" class="rounded-lg bg-red-50 border border-red-200 px-2 py-1 text-xs text-red-700" data-testid="cam-tile-error">
       {{ connectError }}
     </div>
 
     <div
-      v-if="isActive && hostUpdate.caps.value"
+      v-if="wanted && hostUpdate.caps.value"
       class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500"
       data-testid="cam-tile-update"
     >
@@ -320,20 +321,28 @@ onUnmounted(() => {
       </span>
     </div>
 
-    <div v-if="isActive" ref="videoContainer" class="relative group bg-black rounded-lg overflow-hidden">
+    <!-- 映像の枠は 16:9 で固定し、切れて繋ぎ直す間も畳まない (映像が来る・切れるたびに周りが動かないように) -->
+    <div
+      v-if="isActive || wanted"
+      ref="videoContainer"
+      class="relative group bg-black rounded-lg overflow-hidden aspect-video max-h-[70vh]"
+      data-testid="cam-tile-frame"
+    >
       <video
-        v-show="webRtc.remoteStream.value"
+        v-show="isActive && webRtc.remoteStream.value"
         ref="videoRef"
         autoplay
         playsinline
         :muted="!soundOn"
-        class="w-full max-h-[70vh] object-contain mx-auto"
+        class="w-full h-full object-contain"
       />
       <div
-        v-if="!webRtc.remoteStream.value"
-        class="flex items-center justify-center h-40 text-gray-400 text-sm"
+        v-if="!isActive || !webRtc.remoteStream.value"
+        class="absolute inset-0 flex flex-col items-center justify-center gap-1 px-3 text-center text-gray-400 text-sm"
+        data-testid="cam-tile-waiting"
       >
-        カメラ接続待ち...
+        <span>{{ !isActive && reconnecting ? '再接続待ち...' : !isActive && !isConnecting ? '停止中' : 'カメラ接続待ち...' }}</span>
+        <span v-if="connectError" class="text-xs text-red-300" data-testid="cam-tile-error">{{ connectError }}</span>
       </div>
       <div
         v-if="ptz.caps.value && webRtc.remoteStream.value"
