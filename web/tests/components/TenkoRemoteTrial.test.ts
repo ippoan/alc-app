@@ -46,6 +46,25 @@ describe('TenkoRemoteTrial', () => {
     expect(w.findComponent(RemoteStub).props('embedded')).toBe(true)
   })
 
+  it('★ 同じ名称の営業所は事業者名を付けて見分ける (事業者の表の名称 → 古い会社名の欄 → 名称だけ)', async () => {
+    getTenkoOfficesForSeat.mockResolvedValue({
+      offices: [
+        { ...office('o1', '本社営業所', ['kiosk-1']), company_id: 'c1', company_name: '旧い名前' },
+        { ...office('o2', '本社営業所', []), company_id: 'gone', company_name: '大石運輸倉庫' },
+        office('o3', '本社営業所', []),
+      ],
+      vehicles: [],
+      carins_bases: [],
+      companies: [{ id: 'c1', name: '佐賀大石運輸株式会社' }],
+    })
+    const w = await mount()
+    expect(w.findAll('[data-testid="remote-trial-office"] option').map(o => o.text()).slice(1))
+      .toEqual(['佐賀大石運輸株式会社 本社営業所', '大石運輸倉庫 本社営業所', '本社営業所'])
+    await w.find('[data-testid="remote-trial-office"]').setValue('o1')
+    await w.find('[data-testid="remote-trial-start"]').trigger('click')
+    expect(startTrial).toHaveBeenCalledWith('佐賀大石運輸株式会社 本社営業所', ['kiosk-1'])
+  })
+
   it('営業所が 1 つだけなら最初から選んである', async () => {
     getTenkoOfficesForSeat.mockResolvedValue({ offices: [office('o1', '本社営業所', [])], vehicles: [], carins_bases: [] })
     const w = await mount()

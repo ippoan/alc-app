@@ -716,6 +716,8 @@ export interface TenkoOfficesResponse {
   vehicles: TenkoOfficeVehicle[]
   /** 車検証に出てくる組 (carins の無いテナントは空) */
   carins_bases: TenkoOfficeCarinsBase[]
+  /** 事業者の名称 (席の鍵でも同じ名称の営業所を見分けるため。古い worker は返さない) */
+  companies?: { id: string, name: string }[]
 }
 
 /** 営業所の作成・置き換えの本文 (所属も全部置き換える) */
