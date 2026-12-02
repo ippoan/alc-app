@@ -164,6 +164,8 @@ useHead({
       </span>
       <!-- このページがつかんでいる機体の名前 (全端末。Refs ippoan/alc-app-s3#352) -->
       <ClientOnly><BadgeDeviceName /></ClientOnly>
+      <!-- 診断のログを今すぐ送る (1 分ごとの送りを待たない。送った時刻と端末を出す) -->
+      <ClientOnly><BadgeDiagUpload /></ClientOnly>
     </VersionBadge>
   </div>
 </template>

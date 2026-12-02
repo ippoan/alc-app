@@ -36,10 +36,20 @@ async function deviceIdOf(): Promise<string> {
   }
 }
 
+/** 1 回送った結果 (右下の「ログ送信」が、ログを探す手がかりとして出す) */
+export interface DiagFlushResult {
+  /** 名乗った端末 (`(none)` なら名乗れなかった) */
+  deviceId: string
+  /** 送れた行の数 */
+  sent: number
+  /** 送れなかった (残りは送り待ちへ戻した) */
+  failed: boolean
+}
+
 /** 送り待ちを 1 回送る。送れなかった分は戻す */
-export async function flushDiagOutbox(signalingUrl: string): Promise<void> {
+export async function flushDiagOutbox(signalingUrl: string): Promise<DiagFlushResult | null> {
   const lines = takeDiagOutbox()
-  if (lines.length === 0) return
+  if (lines.length === 0) return null
   const url = `${signalingUrl.replace(/^wss/, 'https').replace(/^ws:/, 'http:').replace(/\/$/, '')}/device-log`
   const deviceId = await deviceIdOf()
   for (let i = 0; i < lines.length; i += MAX_LINES_PER_POST) {
@@ -54,9 +64,10 @@ export async function flushDiagOutbox(signalingUrl: string): Promise<void> {
     }
     catch {
       returnDiagOutbox(lines.slice(i))
-      return
+      return { deviceId, sent: i, failed: true }
     }
   }
+  return { deviceId, sent: lines.length, failed: false }
 }
 
 /** 送る周期を始める (app.vue から 1 回。2 回目以降は何もしない) */
