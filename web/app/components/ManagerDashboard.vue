@@ -57,8 +57,7 @@ const tabs: { key: TabKey, label: string }[] = [
 
       <div v-if="activeTab === 'tenko'" class="space-y-4">
         <TenkoDashboardSummary ref="tenkoDashboardSummaryRef" />
-        <h2 class="text-sm font-medium text-gray-700">進行中セッション</h2>
-        <TenkoSessionMonitor @changed="tenkoDashboardSummaryRef?.refresh()" />
+        <HubMeasurementsViewer scope="tenko" manager @changed="tenkoDashboardSummaryRef?.refresh()" />
       </div>
 
       <div v-if="activeTab === 'remote_tenko'">

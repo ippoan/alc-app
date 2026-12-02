@@ -684,6 +684,26 @@ describe('RoleAuthGate — 運行管理者は LINE WORKS ログインでも入�
     }
   })
 
+  it('前回ログインに使ったドメイン/メールを欄に出し、押したときの値を次回のために残す', async () => {
+    localStorage.setItem('alc:lineworks-address', 'saved.example.test')
+    const original = window.location
+    const loc = { href: '', origin: 'https://alc.example.test' }
+    Object.defineProperty(window, 'location', { configurable: true, value: loc })
+    try {
+      const wrapper = await mountGate('manager')
+      const input = wrapper.find('[data-testid="lineworks-address"]')
+      expect((input.element as HTMLInputElement).value).toBe('saved.example.test')
+      await input.setValue(' other.example.test ')
+      await wrapper.find('[data-testid="lineworks-login-button"]').trigger('click')
+      expect(localStorage.getItem('alc:lineworks-address')).toBe('other.example.test')
+      wrapper.unmount()
+    }
+    finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original })
+      localStorage.removeItem('alc:lineworks-address')
+    }
+  })
+
   it('システム管理者の入口には LINE WORKS の欄を出さず、ログイン中でも結び付けを引かない', async () => {
     auth.loggedIn.value = true
     const wrapper = await mountGate('admin')

@@ -3,7 +3,7 @@ import type { LatestPunch } from '~/types'
 import type { PunchCardKind } from '~/utils/card-kind'
 import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
-import { lineworksLoginUrl } from '~/utils/lineworks-login'
+import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 
 const config = useRuntimeConfig()
 const route = useRoute()
@@ -15,10 +15,13 @@ const { accessToken, isAuthenticated, deviceTenantId, refreshAccessToken, handle
 onMounted(() => { handleLineworksHash() })
 
 // LINE WORKS ログイン (auth-worker 経由)
+// 前回入れた値を出しておく (localStorage はブラウザでしか読めないので mount 後)
 const lwDomain = ref('')
+onMounted(() => { lwDomain.value = loadLineworksAddress() })
 function loginWithLineworks() {
   const input = lwDomain.value.trim()
   if (!input) return
+  saveLineworksAddress(input)
   window.location.href = lineworksLoginUrl(config.public.authWorkerUrl as string, window.location.origin, input, 'general')
 }
 /**

@@ -1631,8 +1631,8 @@ export async function logoutEgov(): Promise<void> {
 }
 
 /** 点呼の営業所と、車両の選択肢 (管理者だけ) */
-export async function getTenkoOffices(): Promise<TenkoOfficesResponse> {
-  return request<TenkoOfficesResponse>('/api/tenko/offices', {}, 'admin')
+export async function getTenkoOffices(scope: RequestTokenScope = 'admin'): Promise<TenkoOfficesResponse> {
+  return request<TenkoOfficesResponse>('/api/tenko/offices', {}, scope)
 }
 
 /**
@@ -2886,10 +2886,12 @@ export async function listHubMeasurements(filter: {
   kind?: string
   from?: string
   to?: string
+  /** 点呼の営業所に所属する機体の鍵の行だけにする */
+  office_id?: string
   limit?: number
   offset?: number
-} = {}): Promise<HubMeasurementsResponse> {
-  return request<HubMeasurementsResponse>(`/api/hub/measurements${toParams(filter)}`)
+} = {}, scope: RequestTokenScope = 'default'): Promise<HubMeasurementsResponse> {
+  return request<HubMeasurementsResponse>(`/api/hub/measurements${toParams(filter)}`, {}, scope)
 }
 
 // --- 拠点カメラの録画 (Refs ippoan/alc-cam#2) ---

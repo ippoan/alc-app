@@ -61,7 +61,7 @@ const ROLES: Record<string, Row | 'driver-tabs' | 'manager-tabs'> = {
 const MANAGER_TABS: Record<string, Row> = {
   employees: { components: ['EmployeeList'], declares: null, reason: '編集' },
   license: { components: ['LicenseRegistration'], declares: null, reason: '登録' },
-  tenko: { components: ['TenkoDashboardSummary', 'TenkoSessionMonitor'], declares: null, reason: '判定' },
+  tenko: { components: ['TenkoDashboardSummary', 'HubMeasurementsViewer'], declares: null, reason: '判定' },
   remote_tenko: { components: ['TenkoRemoteAdminView'], declares: 'safe', by: 'TenkoRemoteAdminView' },
   screen_share: { components: ['ScreenShareAdminView'], declares: null, reason: '視聴' },
   schedules: { components: ['TenkoScheduleManager'], declares: null, reason: '編集' },

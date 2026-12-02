@@ -10,9 +10,10 @@
 //
 // 並びは backend 固定で `created_at DESC`。総件数は返らない (ingest テーブルが
 // 伸び続けるため) ので、ページャは has_more と offset だけで組む。
-import { getEmployees, getMeasurements, listHubMeasurements } from '~/utils/api'
+import { getEmployees, getMeasurements, getTenkoOffices, listHubMeasurements, type RequestTokenScope } from '~/utils/api'
+import { toCsv, saveCsv } from '~/utils/csv'
 import { readAlcohol, alcoholResultLabel, alcoholResultClass, type AlcoholPayload } from '~/utils/alcohol'
-import { HUB_MEASUREMENT_KINDS, type ApiEmployee, type ApiMeasurement, type HubMeasurement } from '~/types'
+import { HUB_MEASUREMENT_KINDS, type ApiEmployee, type ApiMeasurement, type HubMeasurement, type TenkoOffice } from '~/types'
 import { isKeyDeviceId } from '~/utils/device-name'
 import { tenkoMethodLabel } from '~/utils/tenko-type'
 
@@ -35,7 +36,20 @@ const props = withDefaults(defineProps<{
    * 表示件数が PAGE_SIZE より少なくなることがある (次ページは has_more で辿れる)。
    */
   scope?: 'all' | 'tenko' | 'timecard'
-}>(), { scope: 'all' })
+  /**
+   * 運行管理者の画面 (点呼タブ)。行に点呼の中断・再開・取消を出し、API は運行管理者席の鍵でも通る口
+   * (`'tenko-monitor'`) で送る。システム管理者の画面は false (見るだけ)
+   */
+  manager?: boolean
+}>(), { scope: 'all', manager: false })
+
+/** 行の操作で点呼が変わった (運行管理者の画面の集計を引き直す) */
+const emit = defineEmits<{ changed: [] }>()
+
+/** API の送り方。運行管理者の画面は席の鍵でも通す */
+const apiScope = computed<RequestTokenScope>(() => (props.manager ? 'tenko-monitor' : 'default'))
+/** 行に点呼の操作を出すか (運行管理者の点呼タブだけ) */
+const showActions = computed(() => props.manager && props.scope === 'tenko')
 
 /** 種別プルダウンに出す選択肢。範囲外の kind は選ばせない。 */
 const kindOptions = computed(() => {
@@ -54,6 +68,10 @@ const deviceOptions = computed(() =>
 )
 
 const deviceId = ref('')
+/** 点呼の営業所 (所属する機体の鍵の行だけにする) */
+const officeId = ref('')
+/** 営業所の選択肢。取れなければ空 (絞り込みが出ないだけ) */
+const offices = ref<TenkoOffice[]>([])
 const kind = ref('')
 const from = ref('')
 const to = ref('')
@@ -96,6 +114,9 @@ interface SessionRow {
   tenkoLocation: string | null
   /** 結ばれた測定の状態 (`started` / `completed` …)。測定に結ばれていなければ null。 */
   measurementStatus: string | null
+  /** 結ばれた点呼の id と状態 (行の操作に使う)。点呼に結ばれていなければ null。 */
+  tenkoSessionId: string | null
+  tenkoSessionStatus: string | null
 }
 
 /**
@@ -164,10 +185,10 @@ function formatLicenseDate(raw: string | null): string {
  * session_id を送っていなかった頃の行)。まとめてしまうと別々の測定が
  * 同じ点呼に見える。並び順は API の `created_at DESC` をそのまま保つ。
  */
-const sessions = computed<SessionRow[]>(() => {
+function foldSessions(list: HubMeasurement[]): SessionRow[] {
   const rows: SessionRow[] = []
   const byKey = new Map<string, SessionRow>()
-  for (const item of items.value) {
+  for (const item of list) {
     const key = item.session_id ? `s:${item.session_id}` : `i:${item.id}`
     let row = byKey.get(key)
     if (!row) {
@@ -184,6 +205,8 @@ const sessions = computed<SessionRow[]>(() => {
         tenkoMethod: null,
         tenkoLocation: null,
         measurementStatus: null,
+        tenkoSessionId: null,
+        tenkoSessionStatus: null,
       }
       byKey.set(key, row)
       rows.push(row)
@@ -198,9 +221,15 @@ const sessions = computed<SessionRow[]>(() => {
     if (item.tenko_method && !row.tenkoMethod) row.tenkoMethod = tenkoMethodLabel(item.tenko_method, item.manager_judgment_method)
     if (item.tenko_location && !row.tenkoLocation) row.tenkoLocation = item.tenko_location
     if (item.measurement_status && !row.measurementStatus) row.measurementStatus = item.measurement_status
+    if (item.tenko_session_id && !row.tenkoSessionId) {
+      row.tenkoSessionId = item.tenko_session_id
+      row.tenkoSessionStatus = item.tenko_session_status ?? null
+    }
   }
   return rows
-})
+}
+
+const sessions = computed<SessionRow[]>(() => foldSessions(items.value))
 
 /** `datetime-local` の値 (ローカル時刻、TZ 無し) を API に渡す ISO 文字列にする。 */
 function toIso(local: string): string | undefined {
@@ -209,23 +238,30 @@ function toIso(local: string): string | undefined {
   return Number.isNaN(d.getTime()) ? undefined : d.toISOString()
 }
 
+/** 今の絞り込みで 1 ページ引く。scope=timecard は kind を API 側で固定できる。scope=tenko は
+ * 「timecard 以外」= 否定条件で API に無いので取得後に落とす (props の doc 参照) */
+async function fetchPage(at: number, limit: number): Promise<{ items: HubMeasurement[], has_more: boolean }> {
+  const res = await listHubMeasurements({
+    device_id: deviceId.value || undefined,
+    office_id: officeId.value || undefined,
+    kind: kind.value || (props.scope === 'timecard' ? KIND_TIMECARD : undefined),
+    from: toIso(from.value),
+    to: toIso(to.value),
+    limit,
+    offset: at,
+  }, apiScope.value)
+  return {
+    items: props.scope === 'tenko' ? res.items.filter(i => i.kind !== KIND_TIMECARD) : res.items,
+    has_more: res.has_more,
+  }
+}
+
 async function load() {
   isLoading.value = true
   error.value = null
   try {
-    // scope=timecard は kind を API 側で固定できる。scope=tenko は
-    // 「timecard 以外」= 否定条件で API に無いので取得後に落とす (props の doc 参照)
-    const res = await listHubMeasurements({
-      device_id: deviceId.value || undefined,
-      kind: kind.value || (props.scope === 'timecard' ? KIND_TIMECARD : undefined),
-      from: toIso(from.value),
-      to: toIso(to.value),
-      limit: PAGE_SIZE,
-      offset: offset.value,
-    })
-    items.value = props.scope === 'tenko'
-      ? res.items.filter(i => i.kind !== KIND_TIMECARD)
-      : res.items
+    const res = await fetchPage(offset.value, PAGE_SIZE)
+    items.value = res.items
     hasMore.value = res.has_more
     expanded.value = new Set()
   }
@@ -257,6 +293,7 @@ async function prevPage() {
 
 async function reset() {
   deviceId.value = ''
+  officeId.value = ''
   kind.value = ''
   from.value = ''
   to.value = ''
@@ -347,11 +384,81 @@ const pageLabel = computed(
   () => `${offset.value + 1}〜${offset.value + items.value.length} 件目 (${sessions.value.length} 点呼)`,
 )
 
+// --- CSV 出力 (今の絞り込みの全ページ。画面と同じく 1 回の点呼を 1 行に畳む) ---
+
+/** 1 回に引く件数 (API の上限) と、引くページ数の上限 (止まらない取得を防ぐ) */
+const CSV_PAGE_SIZE = 200
+const CSV_MAX_PAGES = 50
+const isDownloading = ref(false)
+
+/** CSV の 1 行 (見出しと同じ並び) */
+function csvRow(row: SessionRow): (string | number | null)[] {
+  const emp = employeeOf(row)
+  const alcohol = row.alcohol
+  return [
+    formatDateTime(row.createdAt),
+    nameOf(row.machineId),
+    emp?.name ?? (row.license ? '未登録' : ''),
+    emp?.code ?? '',
+    incompleteReason(row) ? `未完了 (${incompleteReason(row)})` : row.tenkoMethod,
+    row.tenkoLocation,
+    row.license ? formatLicenseDate(row.license.expiry) : '',
+    alcohol?.value != null && alcohol.result !== 'error' ? alcohol.value.toFixed(3) : '',
+    alcohol?.result ? alcoholResultLabel(alcohol.result, alcohol.value ?? 0) : '',
+    row.temperature !== null ? row.temperature.toFixed(1) : '',
+  ]
+}
+
+const CSV_HEADER = ['受信日時', '端末', '乗務員', '社員番号', '区分', '実施場所', '免許 有効期限', 'アルコール (mg/L)', '判定', '体温 (℃)']
+
+async function downloadCsv() {
+  isDownloading.value = true
+  error.value = null
+  try {
+    const all: HubMeasurement[] = []
+    for (let page = 0; page < CSV_MAX_PAGES; page++) {
+      const res = await fetchPage(page * CSV_PAGE_SIZE, CSV_PAGE_SIZE)
+      all.push(...res.items)
+      if (!res.has_more) break
+    }
+    const stamp = new Date().toISOString().slice(0, 10)
+    saveCsv(toCsv([CSV_HEADER, ...foldSessions(all).map(csvRow)]), `点呼_${stamp}.csv`)
+  }
+  catch (e) {
+    error.value = e instanceof Error ? e.message : 'CSV の出力に失敗しました'
+  }
+  finally {
+    isDownloading.value = false
+  }
+}
+
+/** 営業所の選択肢 (点呼の範囲だけ)。取れなくても一覧は出す */
+async function loadOffices() {
+  if (props.scope === 'timecard') return
+  try {
+    offices.value = (await getTenkoOffices(props.manager ? 'tenko-monitor' : 'admin')).offices
+  }
+  catch {
+    offices.value = []
+  }
+}
+
+/** 行の操作 (中断・再開・取消) が終わったら同じページを引き直す */
+async function onActionDone() {
+  await load()
+  emit('changed')
+}
+
+/** 行の操作が失敗したら一覧の上に出す */
+function onActionError(message: string) {
+  error.value = message
+}
+
 /** 乗務員は一覧を 1 回だけ引いて nfc_id で索く。**失敗しても一覧は出す** —
  * 名前が出ないことと測定が読めないことは別なので、ここでエラーにしない。 */
 async function loadEmployees() {
   try {
-    const list = await getEmployees()
+    const list = await getEmployees(apiScope.value)
     const map = new Map<string, ApiEmployee>()
     for (const e of list) {
       if (e.nfc_id) map.set(e.nfc_id, e)
@@ -365,6 +472,7 @@ async function loadEmployees() {
 
 onMounted(() => {
   void loadEmployees()
+  void loadOffices()
   void load()
 })
 </script>
@@ -383,6 +491,17 @@ onMounted(() => {
           >
             <option value="">すべて</option>
             <option v-for="o in deviceOptions" :key="o.id" :value="o.id">{{ o.name }}</option>
+          </select>
+        </label>
+        <label v-if="scope !== 'timecard'" class="flex flex-col gap-1">
+          <span class="text-sm text-gray-500">営業所</span>
+          <select
+            v-model="officeId"
+            data-testid="hub-office-filter"
+            class="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="">すべて</option>
+            <option v-for="o in offices" :key="o.id" :value="o.id">{{ o.company_name ? `${o.company_name} ${o.name}` : o.name }}</option>
           </select>
         </label>
         <label v-if="scope !== 'timecard'" class="flex flex-col gap-1">
@@ -427,6 +546,14 @@ onMounted(() => {
         >
           条件クリア
         </button>
+        <button
+          data-testid="hub-csv"
+          class="px-4 py-2 bg-gray-600 text-white rounded-lg text-sm hover:bg-gray-700 transition-colors disabled:opacity-50"
+          :disabled="isLoading || isDownloading"
+          @click="downloadCsv"
+        >
+          {{ isDownloading ? 'ダウンロード中...' : 'CSV出力' }}
+        </button>
       </div>
     </div>
 
@@ -455,6 +582,7 @@ onMounted(() => {
               <th v-if="scope !== 'tenko'" class="px-2 py-2 text-left text-gray-500">カード</th>
               <th class="px-2 py-2 text-left text-gray-500">種別</th>
               <th class="px-2 py-2 text-left text-gray-500">内容</th>
+              <th v-if="showActions" class="px-2 py-2 text-left text-gray-500">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -542,9 +670,19 @@ onMounted(() => {
                     >{{ measurementLookup.get(row.key)?.error }}</span>
                   </div>
                 </td>
+                <td v-if="showActions" class="px-2 py-2" data-testid="hub-tenko-actions">
+                  <TenkoSessionActions
+                    v-if="row.tenkoSessionId && row.tenkoSessionStatus"
+                    :session-id="row.tenkoSessionId"
+                    :status="row.tenkoSessionStatus"
+                    @done="onActionDone"
+                    @error="onActionError"
+                  />
+                  <span v-else class="text-gray-400 text-xs">-</span>
+                </td>
               </tr>
               <tr v-if="expanded.has(row.key)" class="bg-gray-50">
-                <td :colspan="scope === 'tenko' ? 10 : scope === 'timecard' ? 9 : 11" class="px-2 py-2">
+                <td :colspan="(scope === 'tenko' ? 10 : scope === 'timecard' ? 9 : 11) + (showActions ? 1 : 0)" class="px-2 py-2">
                   <div v-for="item in row.items" :key="item.id" class="mb-2 last:mb-0">
                     <div class="text-xs text-gray-500">
                       {{ item.kind }} / seq {{ item.seq }} / 端末計時 {{ formatDateTime(item.recorded_at) }}

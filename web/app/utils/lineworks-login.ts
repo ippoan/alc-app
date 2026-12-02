@@ -8,3 +8,24 @@ export function lineworksLoginUrl(authWorkerUrl: string, origin: string, address
   const base = (authWorkerUrl || 'https://auth.ippoan.org').replace(/\/$/, '')
   return `${base}/oauth/lineworks/redirect?address=${encodeURIComponent(address)}&redirect_uri=${redirectUri}`
 }
+
+/** 前回入れた LINE WORKS のドメイン/メールを置く場所 (この端末のブラウザだけ。運行管理者と汎用管理で共有) */
+const ADDRESS_KEY = 'alc:lineworks-address'
+
+/** 前回ログインに使ったドメイン/メール。保存が無い・localStorage が使えなければ空文字 */
+export function loadLineworksAddress(): string {
+  try {
+    return localStorage.getItem(ADDRESS_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** ログインに使ったドメイン/メールを次回の入力欄に出すため残す。使えない環境では何もしない */
+export function saveLineworksAddress(address: string): void {
+  try {
+    localStorage.setItem(ADDRESS_KEY, address)
+  } catch {
+    // private mode・容量超過: 次回また入れてもらうだけ
+  }
+}

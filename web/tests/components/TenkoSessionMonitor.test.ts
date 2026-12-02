@@ -424,7 +424,7 @@ describe('TenkoSessionMonitor — 再開の氏名・代替措置・車両番号'
     expect((name.element as HTMLInputElement).value).toBe('')
     await w.find('input[placeholder="再開理由"]').setValue(' 復帰 ')
     expect(btn(w, '再開')!.attributes('disabled')).toBeDefined()
-    await (w.vm as any).handleResume('s-int')
+    await (w.findComponent({ name: 'TenkoSessionActions' }).vm as any).handleResume()
     expect(resumeTenkoSessionMock).not.toHaveBeenCalled()
     await name.setValue(' 鈴木一郎 ')
     await btn(w, '再開')!.trigger('click')
