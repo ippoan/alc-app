@@ -333,6 +333,15 @@ let startupJwtPromise: Promise<string | null> | null = null
 // startupJwtPromise が未解決、かつ起動から STARTUP_TIMEOUT_MS 以内の間だけ true
 const isStartupJwtPending = ref(false)
 
+/**
+ * このブラウザが運行者端末 (キオスク) か: キオスクの鍵の資格情報を持つ、またはキオスクの鍵の JWT を cache に
+ * 持ったことがある。module の状態を読むだけで、`useDeviceToken()` と違って受け口の登録などの副作用が無い
+ * (着信の見張り `useAlarmWatch` が運行者端末で鳴らさないために読む)
+ */
+export function isKioskTerminal(): boolean {
+  return (!!kioskDeviceId.value && !!kioskDeviceSecret.value) || !!cachedJwt.value
+}
+
 export function useDeviceToken() {
   const config = useRuntimeConfig()
   const authWorkerUrl = (config.public.authWorkerUrl as string) || 'https://auth.ippoan.org'

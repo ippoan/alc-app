@@ -1,3 +1,4 @@
+import { isKioskTerminal } from '~/composables/useDeviceToken'
 /**
  * 据置警告デバイス (Atom VoiceS3R / USB) の見張りを、ロールタブに関わらずアプリで 1 本だけ動かす。
  *
@@ -10,6 +11,11 @@
  * 警告デバイスが未接続のままになる (Refs #231)。ManagerAlarmBar は表示と「接続」ボタンだけ。
  *
  * 動かすのは「この端末で使う」(useAlarmDeviceSetting が true) かつ Web Serial が使えるときだけ。
+ * **運行者端末 (キオスク) では設定が on でも動かさない** — 着信で鳴るのは運行管理者席だけ。キオスクの鍵の
+ * 資格情報を持つ、またはキオスクの鍵の JWT が取れた (Vein Station・CoreS3 の署名) ブラウザを運行者端末とし、
+ * 一度そう分かったら見張りを止めてこのセッションのあいだは始め直さない。運行管理者の PC には
+ * キオスクの資格情報を保存せず、席の鍵の機体はキオスクの鍵として署名しないので、席では立たない
+ * (2026-12-02 実機: 本社の運行者端末の Vein Base が IT点呼の着信で鳴った)。
  * 止めるのは設定を off にしたときだけ — ロールタブ切替やトップ画面の unmount では止めない (#205)。
  *
  * ## 運行管理者の鍵のトークンの先取り (Refs ippoan/alc-app#387)
@@ -126,6 +132,8 @@ let stopPrefetchWatch!: () => void
 let prefetchRetryTimer: ReturnType<typeof setTimeout> | null = null
 /** 接続の世代。切断・見張りの停止で進め、古い接続の先取りの結果から試し直しを始めない */
 let connectionGeneration = 0
+/** このブラウザが運行者端末 (キオスク) だと分かった。立ったら戻さない */
+let kioskTerminal = false
 
 /** 先取りの試し直しをやめる (待っている分を取り消し、まだ返っていない先取りの結果も捨てる) */
 function cancelPrefetchRetry(): void {
@@ -146,7 +154,7 @@ export function useAlarmWatch(): void {
   const seat = useManagerDeviceToken()
 
   function start(): void {
-    if (started) return
+    if (started || kioskTerminal) return
     started = true
     rooms.start()
     // BLE ゲートウェイと同居しない PC なので、ポートの取り合いを待つ必要が無い
@@ -215,4 +223,10 @@ export function useAlarmWatch(): void {
     // 設定を off にしたときだけ止める (unmount では止めない = ロールタブ切替で鳴らさない)
     else if (v === false) stop()
   })
+  // 運行者端末と分かったら止める (冒頭の「運行者端末では動かさない」)。stop は Vein Base へ HB OFF を送って解く
+  watch(isKioskTerminal, (isKiosk) => {
+    if (!isKiosk) return
+    kioskTerminal = true
+    stop()
+  }, { immediate: true })
 }
