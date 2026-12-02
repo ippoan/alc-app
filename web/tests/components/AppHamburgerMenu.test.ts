@@ -1,0 +1,69 @@
+// ハンバーガーメニューの共通部品 (運行者の画面の縦・横と、運行管理者・点呼受付の席の画面)
+import { describe, it, expect } from 'vitest'
+import { nextTick } from 'vue'
+import { mountSuspended } from '@nuxt/test-utils/runtime'
+import AppHamburgerMenu from '~/components/AppHamburgerMenu.vue'
+import { DEVICE_SETTINGS_ITEM, VEIN_TOOL_ITEMS } from '~/utils/menu-items'
+
+const ITEMS = [DEVICE_SETTINGS_ITEM, ...VEIN_TOOL_ITEMS]
+
+async function mountMenu(props: Record<string, unknown> = {}, slots: Record<string, string> = {}) {
+  return mountSuspended(AppHamburgerMenu, { props: { items: ITEMS, ...props }, slots, attachTo: document.body })
+}
+
+describe('AppHamburgerMenu', () => {
+  it('★ 共通の項目表: 指静脈の道具は登録・個体値の計測・未承認の順', () => {
+    expect(VEIN_TOOL_ITEMS.map(i => i.label)).toEqual(['指静脈の登録', '指静脈の個体値の計測', '未承認の指静脈'])
+    expect(DEVICE_SETTINGS_ITEM).toEqual({ key: 'device', label: 'デバイス設定' })
+  })
+
+  it('★ 押すと開き、項目を選ぶと select を出して閉じる', async () => {
+    const w = await mountMenu({ testidPrefix: 'm' })
+    expect(w.find('.absolute.right-0').exists()).toBe(false)
+    await w.find('[data-testid="m-button"]').trigger('click')
+    const labels = w.find('.absolute.right-0').findAll('button').map(b => b.text())
+    expect(labels).toEqual(['デバイス設定', '指静脈の登録', '指静脈の個体値の計測', '未承認の指静脈'])
+    await w.find('[data-testid="m-vein-pending"]').trigger('click')
+    expect(w.emitted('select')).toEqual([['vein_pending']])
+    expect(w.emitted('update:open')!.at(-1)).toEqual([false])
+    w.unmount()
+  })
+
+  it('選んでいる項目を強調し、highlighted でアイコンを点灯する', async () => {
+    const w = await mountMenu({ open: true, activeKey: 'device', highlighted: true, testidPrefix: 'm' })
+    expect(w.find('[data-testid="m-device"]').classes()).toContain('bg-blue-50')
+    expect(w.find('[data-testid="m-vein-register"]').classes()).not.toContain('bg-blue-50')
+    expect(w.find('[data-testid="m-button"]').classes()).toContain('bg-blue-600')
+    w.unmount()
+  })
+
+  it('compact は小さめのアイコン、panelClass は一覧の箱に付く。testidPrefix が無ければ data-testid を付けない', async () => {
+    const w = await mountMenu({ open: true, compact: true, panelClass: 'w-52' })
+    expect(w.find('svg').classes()).toContain('w-5')
+    expect(w.find('.absolute.right-0').classes()).toContain('w-52')
+    expect(w.find('[data-testid]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('before / after の slot を項目の前後に描く', async () => {
+    const w = await mountMenu({ open: true }, { before: '<p class="b">前</p>', after: '<p class="a">後</p>' })
+    const html = w.find('.absolute.right-0').html()
+    expect(html.indexOf('前')).toBeLessThan(html.indexOf('デバイス設定'))
+    expect(html.indexOf('後')).toBeGreaterThan(html.indexOf('未承認の指静脈'))
+    w.unmount()
+  })
+
+  it('外側をクリックすると閉じ、内側のクリックでは閉じない。閉じているときは何もしない', async () => {
+    const w = await mountMenu({ open: true, 'onUpdate:open': (v: boolean) => w.setProps({ open: v }) })
+    w.find('.absolute.right-0').element.dispatchEvent(new Event('click', { bubbles: true }))
+    await nextTick()
+    expect(w.emitted('update:open')).toBeUndefined()
+    document.body.dispatchEvent(new Event('click', { bubbles: true }))
+    await nextTick()
+    expect(w.emitted('update:open')).toEqual([[false]])
+    document.body.dispatchEvent(new Event('click', { bubbles: true }))
+    await nextTick()
+    expect(w.emitted('update:open')).toHaveLength(1)
+    w.unmount()
+  })
+})

@@ -450,3 +450,9 @@ branches = true
 [[files]]
 path = "app/utils/lineworks-login.ts"
 branches = true
+
+# --- ハンバーガーメニューの共通の項目表 ---
+
+[[files]]
+path = "app/utils/menu-items.ts"
+branches = true
