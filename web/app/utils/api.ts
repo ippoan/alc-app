@@ -2890,6 +2890,8 @@ export async function listHubMeasurements(filter: {
   office_id?: string
   /** この kind を除く (点呼の画面が打刻を外す。除いた後の件数が total に入る) */
   exclude_kind?: string
+  /** true なら limit・offset を 1 回の点呼の数で数え、その点呼の測定を全部返す */
+  per_session?: boolean
   limit?: number
   offset?: number
 } = {}, scope: RequestTokenScope = 'default'): Promise<HubMeasurementsResponse> {
