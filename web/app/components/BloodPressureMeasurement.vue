@@ -4,6 +4,7 @@ import { cardEventLookupId } from '~/composables/useAlarmDevice'
 import { devTiming } from '~/utils/dev-timing'
 import { employeeNotFoundByCode, employeeNotFoundByNfc, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 import { VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
+import { VEIN_EXCLUDED_MESSAGE } from '~/composables/useVeinEmployeeIdentify'
 import { restartVeinAndReload } from '~/utils/vein-restart'
 
 /**
@@ -182,8 +183,12 @@ function onCodeSubmit(c: string) {
   return lookupEmployee(() => getEmployeeByCode(c, 'bp-station'), employeeNotFoundByCode(c))
 }
 
-/** カード・社員番号で選んだ人に、承認済みの指静脈が無かった (登録へ促す) */
-const needsRegistration = computed(() => expected.value !== null && vein.error.value === NO_RECORD_MESSAGE)
+/**
+ * カード・社員番号で選んだ人に、承認済みの指静脈が無かった・この端末で管理者に外されていた (登録へ促す。
+ * 登録し直すと除外は外れる。Refs ippoan/alc-app#745)
+ */
+const needsRegistration = computed(() => expected.value !== null
+  && (vein.error.value === NO_RECORD_MESSAGE || vein.error.value === VEIN_EXCLUDED_MESSAGE))
 /** 登録画面を開く相手 (選んだ人。最初の段の入口から開くときは null = 登録画面で人を選ぶ) */
 const registrationEmployee = ref<{ id: string; name: string } | null>(null)
 

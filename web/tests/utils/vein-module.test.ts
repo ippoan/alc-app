@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   getEmployeeById: vi.fn(),
   getEmployees: vi.fn(),
   getVeinModuleTemplate: vi.fn(),
+  getVeinModuleTemplateOrExclusion: vi.fn(),
   getVeinModuleTemplates: vi.fn(),
   getPendingVeinModuleTemplates: vi.fn(),
   rotateVeinModuleDeviceRecord: vi.fn(),
@@ -51,6 +52,9 @@ beforeEach(async () => {
   db.loadVeinModuleEntries.mockResolvedValue([])
   db.putVeinModuleEntry.mockResolvedValue(undefined)
   db.deleteVeinModuleEntry.mockResolvedValue(undefined)
+  // 1 人の記録は既定で除外なし。中身は getVeinModuleTemplate の差し替えで決める (除外の試験だけ上書き)
+  api.getVeinModuleTemplateOrExclusion.mockReset().mockImplementation(async (...a: unknown[]) =>
+    ({ template: await api.getVeinModuleTemplate(...a), excluded: false }))
   // 承認待ちは既定で誰もいない (native の人を消すかの確認に使う)
   api.getPendingVeinModuleTemplates.mockReset().mockResolvedValue([])
   // サーバーの 1:1 は既定で外れ (前の試験の実装を持ち越さない)
@@ -276,6 +280,34 @@ describe('prepareVeinModuleRecord', () => {
     expect(await mod.prepareVeinModuleRecord(port(), 'emp-1')).toBeNull()
   })
 
+  it('★ この端末で除外中なら、手元の枠を消して VeinModuleExcludedError (Refs ippoan/alc-app#745)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 15, { native: true })])
+    api.getVeinModuleTemplateOrExclusion.mockResolvedValue({ template: undefined, excluded: true })
+    const p = port()
+    const err = await mod.prepareVeinModuleRecord(p, 'emp-1').catch(e => e)
+    expect(err).toBeInstanceOf(mod.VeinModuleExcludedError)
+    expect(err.employeeId).toBe('emp-1')
+    expect(p.syncClear).toHaveBeenCalledWith(15)
+    expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('emp-1')
+    expect(p.syncWrite).not.toHaveBeenCalled()
+  })
+
+  it('除外中で手元に枠が無ければ、消さずに VeinModuleExcludedError', async () => {
+    api.getVeinModuleTemplateOrExclusion.mockResolvedValue({ template: undefined, excluded: true })
+    const p = port()
+    await expect(mod.prepareVeinModuleRecord(p, 'emp-1')).rejects.toBeInstanceOf(mod.VeinModuleExcludedError)
+    expect(p.syncClear).not.toHaveBeenCalled()
+  })
+
+  it('除外中で枠が消せなくても VeinModuleExcludedError (対応表は残し、次の同期で消す)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 15)])
+    api.getVeinModuleTemplateOrExclusion.mockResolvedValue({ template: undefined, excluded: true })
+    const p = port()
+    p.syncClear.mockRejectedValue(new Error('CLEAR_FAIL'))
+    await expect(mod.prepareVeinModuleRecord(p, 'emp-1')).rejects.toBeInstanceOf(mod.VeinModuleExcludedError)
+    expect(db.deleteVeinModuleEntry).not.toHaveBeenCalled()
+  })
+
   it('ほかの失敗・ID の空き無し・書き込みの失敗は投げる', async () => {
     api.getVeinModuleTemplate.mockRejectedValueOnce(new Error('HTTP 500'))
     await expect(mod.prepareVeinModuleRecord(port(), 'emp-1')).rejects.toThrow('HTTP 500')
@@ -306,6 +338,34 @@ describe('syncVeinModule', () => {
     const lines = snapshotVeinLines().split('\n').map(l => l.replace(/^\S+ /, ''))
     expect(lines).toEqual(['PC VEIN RECORD 10 KIND=composed MODE=native', 'PC VEIN RECORD 11 KIND=server MODE=native'])
     expect(snapshotVeinLines()).not.toContain('emp-')
+  })
+
+  it('★ excluded_employee_ids の人は、承認待ち・その場の記録でも枠を消して書かない (Refs ippoan/alc-app#745)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([
+      entry('ex-native', 11, { native: true }),
+      entry('ex-pending', 12, { approved: false }),
+      entry('keep', 13),
+    ])
+    api.getVeinModuleTemplates.mockResolvedValue({
+      templates: [{ employee_id: 'keep', record: B64, updated_at: 'v1' }],
+      excluded_employee_ids: ['ex-native', 'ex-pending', 'not-here'],
+    })
+    const p = port()
+    expect(await mod.syncVeinModule(p)).toBe(true)
+    expect(p.syncClear.mock.calls.map(c => c[0])).toEqual([11, 12])
+    expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('ex-native')
+    expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('ex-pending')
+    expect(db.deleteVeinModuleEntry).not.toHaveBeenCalledWith('keep')
+  })
+
+  it('除外された人の枠が消せなければ、その人を飛ばして続ける', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('ex', 11), entry('ex2', 12)])
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [], excluded_employee_ids: ['ex', 'ex2'] })
+    const p = port()
+    p.syncClear.mockRejectedValueOnce(new Error('CLEAR_FAIL'))
+    expect(await mod.syncVeinModule(p)).toBe(true)
+    // 1 人目は除外の段で失敗し、一覧から消えた人の段で取り直す。2 人目は除外の段で消える
+    expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('ex2')
   })
 
   it('つながっていないときは何もしない', async () => {

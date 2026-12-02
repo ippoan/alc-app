@@ -17,8 +17,8 @@
  * 「承認待ち」で入れる → 案内 ENROLLED。
  */
 
-import { putVeinModuleRecord, putVeinTemplate, apiErrorCode, apiErrorMessage, type RequestTokenScope, type VeinModuleRegistered } from '~/utils/api'
-import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry } from '~/utils/vein-db'
+import { getEmployeeById, postVeinEnrollCollision, putVeinModuleRecord, putVeinTemplate, apiErrorCode, apiErrorMessage, type RequestTokenScope, type VeinEnrollCollisionSent, type VeinModuleRegistered } from '~/utils/api'
+import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry, type VeinModuleEntry } from '~/utils/vein-db'
 import { allocateOrEvictVeinModuleId, noteVeinEnrollApproval, noteVeinEnrollNear, noteVeinModuleRecord, usesVeinModule } from '~/utils/vein-module'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { appendDiag } from '~/utils/serialDiagLog'
@@ -27,6 +27,18 @@ import { appendDiag } from '~/utils/serialDiagLog'
 export const VEIN_ENROLL_FULL_MESSAGE = 'これ以上登録できません'
 /** 置き直しの照合が外れた (`ERR VEIN RETAKE`)。自動では繰り返さない */
 export const VEIN_ENROLL_RETAKE_MESSAGE = 'もう一度、最初から登録してください'
+/** 重複 (`RC=0A`) で止まった後、相手を確かめるために同じ指を読み直す案内 */
+export const VEIN_ENROLL_COLLISION_RETRY_NOTICE = '同じ指をもう一度置いてください'
+
+/**
+ * 重複の相手が分かったときの文言 (Refs ippoan/alc-app#745)。`name` は相手の氏名 (引けなければ null)、
+ * `noRecipients` は知らせる管理者が居なかった (`reason: no_recipients`)
+ */
+export function veinEnrollCollisionMessage(name: string | null, noRecipients: boolean): string {
+  const who = name ? `${name} さん` : '別の人'
+  const told = noRecipients ? '管理者に連絡してください' : '管理者に知らせました'
+  return `${who}の登録と一致したため登録できませんでした。${told}。管理者が対応したら、もう一度登録してください`
+}
 
 /**
  * モジュールが返した理由のコード (`RC=<hex2>`) のうち、意味が分かっているもの → 画面の文言。
@@ -110,7 +122,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   /** モジュールの経路: モジュールに登録し、記録をサーバーへ預け、対応表に承認待ちで入れる */
   async function enrollToModule(employeeId: string): Promise<void> {
     // 枠が埋まっていたら一番長く使っていない人の枠を譲らせる (その人は次に来たときに書き直す)
-    const slot = allocateOrEvictVeinModuleId(await loadVeinModuleEntries(), employeeId)
+    const entries = await loadVeinModuleEntries()
+    const slot = allocateOrEvictVeinModuleId(entries, employeeId)
     if (slot === null) throw new Error(VEIN_ENROLL_FULL_MESSAGE)
     const id = slot.id
     // 登録し直しはモジュールの記録が置き換わる。承認前の記録を承認済みとして引かないよう先に外す
@@ -132,6 +145,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
         await veinSerial.syncClear(id).catch(() => {})
         throw new Error(VEIN_ENROLL_RETAKE_MESSAGE)
       }
+      // モジュールの重複検査: 前に登録された別の人の記録と合った。相手を確かめて管理者へ知らせる
+      if (/^RC=0A$/i.test(reason)) throw await reportCollision(employeeId, entries, e as Error)
       throw e
     }
     let saved: VeinModuleRegistered
@@ -152,6 +167,31 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     void noteVeinEnrollNear(id, saved.near)
     noteVeinEnrollApproval(id, saved)
     outcome.value = !saved.device_record ? 'pending' : approved ? 'auto_approved' : 'device_pending'
+  }
+
+  /**
+   * 重複 (`RC=0A`) で止まった登録の相手 (B) を確かめ、管理者へ知らせる (Refs ippoan/alc-app#745)。同じ指をもう一度
+   * 読み (素の `VEIN IDENTIFY` を 1 回。自動のやり直しや認証ログは付けない)、当たった ID を登録前の対応表で引く。
+   * 画面に出す Error を返す。相手が分からない (外れ・対応表に無い・本人) ときは知らせず、元の 0A の Error のまま
+   */
+  async function reportCollision(employeeId: string, entries: readonly VeinModuleEntry[], original: Error): Promise<Error> {
+    notice.value = VEIN_ENROLL_COLLISION_RETRY_NOTICE
+    await veinSerial.say('AGAIN').catch(() => {})
+    const hit = await veinSerial.identify().catch(() => null)
+    const other = hit === null ? undefined : entries.find(e => e.moduleId === hit)
+    if (!other || other.employeeId === employeeId) {
+      appendDiag(`PC VEIN COLLISION ${hit ?? 'NOMATCH'} UNKNOWN`)
+      return original
+    }
+    const [name, sent] = await Promise.all([
+      getEmployeeById(other.employeeId, scope).then(emp => emp.name || null, () => null),
+      postVeinEnrollCollision(employeeId, other.employeeId, hit, scope).catch((err: unknown): VeinEnrollCollisionSent | null => {
+        console.warn('[vein] 重複を管理者へ知らせられませんでした:', err)
+        return null
+      }),
+    ])
+    appendDiag(`PC VEIN COLLISION ${hit} ${sent === null ? 'ERR' : sent.sent ? 'SENT' : sent.reason ?? 'NOT_SENT'}`)
+    return new Error(veinEnrollCollisionMessage(name, sent?.reason === 'no_recipients'))
   }
 
   function reset(): void {

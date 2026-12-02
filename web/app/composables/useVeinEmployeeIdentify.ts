@@ -19,10 +19,16 @@ import type { ApiEmployee } from '~/types'
 import type { RequestTokenScope } from '~/utils/api'
 import type { VeinIdentifyOutcome } from '~/utils/vein-identify'
 import type { VeinMatch } from '~/utils/vein-module'
-import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, matchVeinModuleEmployee, prepareVeinModuleRecord, rotateVeinModuleRecord, usesVeinModule } from '~/utils/vein-module'
+import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, matchVeinModuleEmployee, prepareVeinModuleRecord, rotateVeinModuleRecord, usesVeinModule, VeinModuleExcludedError } from '~/utils/vein-module'
 import { readVeinRotateEnabled } from '~/utils/vein-rotate-setting'
 import { recordVeinLine } from '~/utils/vein-line-log'
 import { identifyVeinEmployee, syncVeinTemplates, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
+
+/**
+ * 本人が決まった人が、この端末で管理者に一時除外されていたときの理由 (Refs ippoan/alc-app#745)。前の登録が別の人の指と
+ * 合ってしまったため。登録し直すと除外は外れる (血圧測定台はこの文言のとき登録への入口を出す)
+ */
+export const VEIN_EXCLUDED_MESSAGE = '指静脈を登録し直してください (この端末の登録は管理者が外しました)'
 
 export interface VeinEmployeeIdentifyOptions {
   /** 一致する人がいなかったときに出す理由 */
@@ -144,6 +150,8 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
       moduleId = await prepare(employeeId)
     }
     catch (e) {
+      // 管理者がこの端末で外した人: 機器の失敗ではない
+      if (e instanceof VeinModuleExcludedError) return VEIN_EXCLUDED_MESSAGE
       deviceError((e as Error).message)
       return `指静脈の記録をこの端末に用意できませんでした (${(e as Error).message})`
     }
