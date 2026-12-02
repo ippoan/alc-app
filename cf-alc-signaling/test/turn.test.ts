@@ -14,7 +14,8 @@ describe("fetchTurnIceServers", () => {
         ],
       }),
     );
-    const servers = await fetchTurnIceServers("key-1", { get: async () => "api-token" }, fetcher as unknown as typeof fetch);
+    // GCP に手で入れた値の末尾の改行は落とす
+    const servers = await fetchTurnIceServers("key-1\n", { get: async () => " api-token\n" }, fetcher as unknown as typeof fetch);
     expect(servers).toEqual([
       { urls: ["stun:stun.cloudflare.com:3478"] },
       { urls: ["turn:turn.cloudflare.com:3478?transport=udp"], username: "u", credential: "c" },
@@ -25,7 +26,8 @@ describe("fetchTurnIceServers", () => {
     expect(JSON.parse(init.body as string)).toEqual({ ttl: TURN_CREDENTIAL_TTL_SECONDS });
   });
 
-  it("キーが無い・発行に失敗・応答が読めない・iceServers が無いときは空", async () => {
+  it("キーが無い・発行に失敗・応答が読めない・iceServers が無いときは空 (値は出さず理由だけ warn)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const never = vi.fn();
     expect(await fetchTurnIceServers(undefined, "t", never as unknown as typeof fetch)).toEqual([]);
     expect(await fetchTurnIceServers("k", undefined, never as unknown as typeof fetch)).toEqual([]);
@@ -38,6 +40,17 @@ describe("fetchTurnIceServers", () => {
     expect(await fetchTurnIceServers("k", "t", missing as unknown as typeof fetch)).toEqual([]);
     const throws = { get: async () => { throw new Error("no such secret"); } };
     expect(await fetchTurnIceServers(throws, "t", never as unknown as typeof fetch)).toEqual([]);
+    expect(await fetchTurnIceServers("k", "  \n", never as unknown as typeof fetch)).toEqual([]);
+    expect(warn.mock.calls.map((c) => c[0])).toEqual([
+      "[turn] TURN key not configured",
+      "[turn] TURN key not configured",
+      "[turn] generate-ice-servers failed status=401",
+      "[turn] generate-ice-servers error SyntaxError",
+      "[turn] generate-ice-servers: no iceServers in response",
+      "[turn] generate-ice-servers error Error",
+      "[turn] TURN key not configured",
+    ]);
+    warn.mockRestore();
   });
 
   it("dropPort53: 文字列の urls も扱い、URL が残らない行は落とす", () => {

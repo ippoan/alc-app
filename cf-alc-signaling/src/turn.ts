@@ -38,18 +38,31 @@ export async function fetchTurnIceServers(
   fetcher: typeof fetch = fetch,
 ): Promise<IceServer[]> {
   try {
-    const keyId = await resolveSecret(keyIdBinding);
-    const apiToken = await resolveSecret(apiTokenBinding);
-    if (!keyId || !apiToken) return [];
+    // 正本 (GCP SM) に手で入れた値は末尾に改行が付いていることがある。URL とヘッダーが壊れるので落とす
+    const keyId = (await resolveSecret(keyIdBinding))?.trim();
+    const apiToken = (await resolveSecret(apiTokenBinding))?.trim();
+    if (!keyId || !apiToken) {
+      console.warn('[turn] TURN key not configured');
+      return [];
+    }
     const res = await fetcher(TURN_GENERATE_URL(keyId), {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ ttl: TURN_CREDENTIAL_TTL_SECONDS }),
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      // 値は出さない (状態コードだけ)
+      console.warn(`[turn] generate-ice-servers failed status=${res.status}`);
+      return [];
+    }
     const body = (await res.json()) as { iceServers?: unknown };
-    return Array.isArray(body.iceServers) ? dropPort53(body.iceServers as IceServer[]) : [];
-  } catch {
+    if (!Array.isArray(body.iceServers)) {
+      console.warn('[turn] generate-ice-servers: no iceServers in response');
+      return [];
+    }
+    return dropPort53(body.iceServers as IceServer[]);
+  } catch (e) {
+    console.warn(`[turn] generate-ice-servers error ${e instanceof Error ? e.name : typeof e}`);
     return [];
   }
 }
