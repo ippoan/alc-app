@@ -131,7 +131,7 @@ onMounted(() => {
 })
 
 // --- 運行者サブタブ ---
-type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'it' | 'vein_register' | 'vein_profile'
+type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'it' | 'vein_register' | 'vein_profile' | 'cam_mine'
 const driverSubTab = ref<DriverSubTab>(
   route.query.tab === 'tenko' ? 'tenko'
   : route.query.tab === 'demo' ? 'demo'
@@ -178,6 +178,11 @@ const IT_TENKO_TAB: SubTabDef = { key: 'it', label: 'IT点呼' }
 const VEIN_REGISTER_TAB: SubTabDef = { key: 'vein_register', label: '指静脈の登録' }
 // 指静脈の個体値の計測 (端末ごとの癖を測る。Refs ippoan/alc-app-s3#352)。登録と同じく、どの端末にも出す
 const VEIN_PROFILE_TAB: SubTabDef = { key: 'vein_profile', label: '指静脈の個体値の計測' }
+// この拠点のカメラ (この PC のカメラ配信の拡張が受け持つカメラを、管理者ログインなしで見る)。
+// 拡張に担当カメラがある PC にだけ出す。選んでもハンバーガーに留まる
+const CAM_MINE_TAB: SubTabDef = { key: 'cam_mine', label: 'この拠点のカメラ' }
+const { status: camExtStatus } = useCamExtension()
+const hasOwnCamera = computed(() => !!camExtStatus.value?.assigned)
 
 // dev端末 (開発用の鍵。本番環境でのテスト用) の記録を見る項目 (Refs ippoan/alc-app#387)。
 // **キオスクの鍵に dev の印がある端末にだけ**ハンバーガーへ足す。選んでもハンバーガーに
@@ -228,6 +233,7 @@ const menuTabs = computed(() => [
   IT_TENKO_TAB,
   VEIN_REGISTER_TAB,
   VEIN_PROFILE_TAB,
+  ...(hasOwnCamera.value ? [CAM_MINE_TAB] : []),
   ...(devKioskMark.value ? [DEV_RECORDS_TAB, VEIN_TEST_TAB] : []),
 ])
 // ハンバーガーのアイコンを点灯するか (= 今選んでいるタブがメニュー側にあるか)。
@@ -731,6 +737,8 @@ function onRoleTabClick(role: RoleTab) {
           <div v-if="driverSubTab === 'vein_profile'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
             <VeinDeviceProfilePanel close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
           </div>
+          <!-- この拠点のカメラ。拡張に担当カメラがある PC のハンバーガーからだけ入る -->
+          <KioskCamView v-if="driverSubTab === 'cam_mine'" class="flex-1 min-h-0 overflow-y-auto" />
           <!-- dev端末の記録 (Refs ippoan/alc-app#387)。dev の印がある端末のハンバーガーからだけ入る -->
           <DevDeviceRecords v-if="driverSubTab === 'dev_records'" class="flex-1 min-h-0" @cleared="onDevMarkCleared" />
           <!-- 指静脈の確認 (Refs ippoan/alc-app#436)。自動照合の画面を置かない専用タブ。dev の印がある端末だけ -->

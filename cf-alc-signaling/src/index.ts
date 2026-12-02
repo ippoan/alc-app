@@ -5,6 +5,8 @@ import {
   decideCamDeviceAuth,
   decideCamDeviceWithoutToken,
   decideDevDevice,
+  camHostStreamsRoom,
+  CAM_DEVICE_ROLE,
   headersWithDev,
   DEVICE_SUB_HEADER,
 } from './auth';
@@ -257,7 +259,8 @@ export default {
         });
       }
 
-      // admin (ブラウザ) は JWT の role が CAM_ADMIN_ROLES のどれかを要求する。
+      // admin (ブラウザ) は JWT の role が CAM_ADMIN_ROLES のどれかを要求する。拠点 PC の鍵 (device-cam-host) は
+      // その拠点 PC の担当カメラの部屋に限って admin (見る側) にも入れる。
       // device (拠点 PC の拡張) は token を付けて来たら role=device-cam-host を要求し、
       // token 無しは CAM_DEVICE_TOKEN_REQUIRED が false の間 (拡張の入れ替えまで) だけ通す。
       const token = url.searchParams.get('token');
@@ -275,7 +278,12 @@ export default {
           return new Response('Server misconfigured', { status: 503 });
         }
         const result = token ? await introspectToken(env.AUTH_WORKER, sharedSecret, token, url.origin) : null;
-        const status = role === 'admin' ? decideCamAdminAuth(result) : decideCamDeviceAuth(result);
+        let status = role === 'admin' ? decideCamAdminAuth(result) : decideCamDeviceAuth(result);
+        // 見る側に拠点 PC の鍵で来たら、その拠点 PC の担当カメラの部屋にだけ入れる (キオスクの「この拠点のカメラ」)
+        if (role === 'admin' && status === 403 && result?.role === CAM_DEVICE_ROLE
+          && await camHostStreamsRoom(env.AUTH_WORKER, token, roomId)) {
+          status = 101;
+        }
         if (status !== 101) {
           return new Response('Unauthorized', { status });
         }

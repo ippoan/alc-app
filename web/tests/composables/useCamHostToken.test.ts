@@ -100,6 +100,26 @@ describe('useCamHostToken', () => {
     expect(msg).toEqual({ type: 'cam_host_token', token: 'a.b.c', exp: Date.parse('2026-10-24T00:00:00Z') / 1000 + 900 })
   })
 
+  it('getCamHostToken: 取れた鍵を期限まで返し、期限切れ・機体が抜けた後は null', async () => {
+    stubFetch(2)
+    const { useCamHostToken, getCamHostToken } = await load()
+    expect(getCamHostToken()).toBeNull()
+    useCamHostToken()
+    connect()
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1))
+    expect(getCamHostToken()).toBe('a.b.c')
+    // 機体が抜けたら捨てる
+    disconnect()
+    expect(getCamHostToken()).toBeNull()
+    // 挿し直して取り直した鍵も、期限を過ぎたら返さない (取り直しのタイマーは止めて期限切れだけを見る)
+    connect()
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2))
+    expect(getCamHostToken()).toBe('a.b.c')
+    vi.clearAllTimers()
+    vi.setSystemTime(Date.now() + 900_000)
+    expect(getCamHostToken()).toBeNull()
+  })
+
   it('期限の 60 秒前に取り直して渡し直す / 2 回呼んでも登録は 1 回', async () => {
     stubFetch(2, { access_token: 'a.b.c' }) // expires_in 欠落 → 900 秒
     const { useCamHostToken, REFRESH_BEFORE_MS } = await load()

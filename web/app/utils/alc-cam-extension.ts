@@ -57,3 +57,6 @@ export function requestExtension(message: unknown, timeoutMs = EXTENSION_REPLY_T
     }
   })
 }
+
+/** 点呼の画面の「この拠点のカメラ」で、拠点 PC の鍵 (cam-host) がまだ取れていないときにタイルへ出す文言 */
+export const CAM_HOST_TOKEN_MISSING_MESSAGE = 'この PC の鍵がまだありません。CoreS3 などの機体が繋がっているか確かめてください'

@@ -105,6 +105,18 @@ describe("cam-room device の鍵", () => {
     expect((await camAdmin(room, "")).res.status).toBe(401);
     expect((await camAdmin(room, "cam-host-token")).res.status).toBe(403);
   });
+
+  it("拠点 PC の鍵は、その拠点 PC の担当カメラの部屋にだけ見る側として入れる", async () => {
+    const mine = await camAdmin("cam-mine-1", "cam-host-token");
+    expect(mine.res.status).toBe(101);
+    // 担当でない部屋・担当の無い鍵・担当が読めない鍵は 403
+    expect((await camAdmin(newRoom("cam-not-mine"), "cam-host-token")).res.status).toBe(403);
+    expect((await camAdmin("cam-mine-1", "cam-host-token-2")).res.status).toBe(403);
+    expect((await camAdmin("cam-mine-1", "cam-host-badjson")).res.status).toBe(403);
+    expect((await camAdmin("cam-mine-1", "cam-host-nocams")).res.status).toBe(403);
+    // キオスクの鍵は担当を引きにも行かず 403
+    expect((await camAdmin("cam-mine-1", "kiosk-token")).res.status).toBe(403);
+  });
 });
 
 describe("cam-room proto=2 (複数 viewer)", () => {

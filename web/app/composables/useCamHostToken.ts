@@ -26,6 +26,9 @@
  *
  * 動かすのは点呼の画面 (`pages/index.vue`。ロールタブに関わらず) で、上の機体のどれかが繋がっている間だけ。
  * storage には書かない (メモリと拡張への受け渡しだけ)。トークンはログに出さない。
+ *
+ * 同じ鍵を、点呼の画面の ≡「この拠点のカメラ」(`KioskCamView`) が担当カメラの cam-room に見る側として入るのにも使う
+ * ({@link getCamHostToken}。signaling は拠点 PC の鍵なら担当カメラの部屋にだけ入れる)。
  */
 import { watch, type Ref } from 'vue'
 import { signAlarmDeviceNonce } from '~/utils/alarm-sign'
@@ -52,6 +55,13 @@ let timer: ReturnType<typeof setTimeout> | null = null
 let generation = 0
 /** いま署名を頼んでいる機体 (どれも繋がっていなければ null) */
 let current: CamHostSignerName | null = null
+/** 最後に取れた鍵 (機体が抜けたら捨てる) */
+let latest: { token: string, expMs: number } | null = null
+
+/** いま使える cam-host の鍵 (期限切れ・未取得・機体が抜けた後は null)。見る側として担当カメラに入るとき用 */
+export function getCamHostToken(): string | null {
+  return latest && latest.expMs > Date.now() ? latest.token : null
+}
 
 /** 署名を頼む機体の名前 (優先順は {@link CAM_HOST_SIGNERS}) */
 export type CamHostSignerName = 'coreS3' | 'vein' | 'atom'
@@ -145,6 +155,7 @@ export function useCamHostToken(): void {
       timer = setTimeout(() => start(gen, name, send), RETRY_MS)
       return
     }
+    latest = minted
     try {
       send(ALC_CAM_EXTENSION_ID, { type: 'cam_host_token', token: minted.token, exp: Math.floor(minted.expMs / 1000) }, swallowLastError)
     }
@@ -163,6 +174,7 @@ export function useCamHostToken(): void {
     if (next === current) return
     current = next
     generation += 1
+    latest = null
     clearTimer()
     if (!next) return
     // 拡張に渡す口が無い端末では鍵を取りにも行かない

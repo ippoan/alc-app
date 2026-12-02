@@ -31,6 +31,7 @@ import FirmwareOtaOverlay from '~/components/FirmwareOtaOverlay.vue'
 import VeinFleetHost from '~/components/VeinFleetHost.vue'
 import ManagerDashboard from '~/components/ManagerDashboard.vue'
 import TenkoKiosk from '~/components/TenkoKiosk.vue'
+import KioskCamView from '~/components/KioskCamView.vue'
 import { clearDevDeviceMark, isDevDevice, noteDeviceToken, DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
 import { devDeviceJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
 import type { LatestPunch } from '~/types'
@@ -194,6 +195,10 @@ mockNuxtImport('useCoreS3Serial', () => () => ({
 
 // 拡張への鍵の受け渡しは本体のテスト (useCamHostToken.test.ts) で見る
 mockNuxtImport('useCamHostToken', () => () => {})
+
+// この PC のカメラ配信の拡張の状態 (≡「この拠点のカメラ」を出すか)。既定は担当カメラなし (拡張が無い端末と同じ)
+const camExt = { status: ref<{ assigned: { id: string, name: string } | null } | null>(null) }
+mockNuxtImport('useCamExtension', () => () => ({ status: camExt.status }))
 
 // IC カードで測定を始める口 (`useHubTimecardPunch` の 2 つ目の引数) を捕まえる。実物はそのまま動かす
 // (Refs ippoan/alc-app#436)
@@ -1263,6 +1268,19 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
   it('?tab=vein_profile で開ける', async () => {
     wrapper = await mountIndex('/?role=driver&tab=vein_profile')
     expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(true)
+  })
+
+  it('★ この拠点のカメラは、拡張に担当カメラがある PC のメニューにだけ出て、選ぶと KioskCamView', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    await toggleMenu(wrapper)
+    expect(menuLabels(wrapper)).not.toContain('この拠点のカメラ')
+    camExt.status.value = { assigned: { id: 'cam-1', name: '北九州' } }
+    await nextTick()
+    expect(menuLabels(wrapper)).toContain('この拠点のカメラ')
+    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === 'この拠点のカメラ')!.trigger('click')
+    await nextTick()
+    expect(wrapper.findComponent(KioskCamView).exists()).toBe(true)
+    camExt.status.value = null
   })
 })
 
