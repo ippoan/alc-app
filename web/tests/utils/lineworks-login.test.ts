@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { lineworksLoginUrl } from '~/utils/lineworks-login'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 
 describe('lineworksLoginUrl', () => {
   it('auth-worker の LINE WORKS ログインへ、戻り先を同じ origin の役割の画面にして送る', () => {
@@ -13,5 +13,25 @@ describe('lineworksLoginUrl', () => {
   it('auth-worker の URL が未設定なら本番の auth-worker を使う', () => {
     expect(lineworksLoginUrl('', 'https://alc.example.test', 'example.test', 'general'))
       .toMatch(/^https:\/\/auth\.ippoan\.org\/oauth\/lineworks\/redirect\?address=example\.test&redirect_uri=/)
+  })
+})
+
+describe('LINE WORKS のドメイン/メールの保存', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('保存した値を次に読める。保存が無ければ空', () => {
+    expect(loadLineworksAddress()).toBe('')
+    saveLineworksAddress('user@example.test')
+    expect(loadLineworksAddress()).toBe('user@example.test')
+  })
+
+  it('localStorage が使えない環境では読みは空・保存は何もしない (投げない)', () => {
+    const broken = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('quota') } }
+    vi.stubGlobal('localStorage', broken)
+    expect(loadLineworksAddress()).toBe('')
+    expect(() => saveLineworksAddress('example.test')).not.toThrow()
   })
 })

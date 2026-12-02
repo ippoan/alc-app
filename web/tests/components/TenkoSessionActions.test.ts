@@ -1,0 +1,132 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ref } from 'vue'
+import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
+import TenkoSessionActions from '~/components/TenkoSessionActions.vue'
+
+// 点呼 1 件の中断・再開・取消 (運行管理者の点呼タブと点呼の一覧の行に置く部品)
+
+const interruptMock = vi.fn(async (..._a: any[]) => ({}))
+const resumeMock = vi.fn(async (..._a: any[]) => ({}))
+const cancelMock = vi.fn(async (..._a: any[]) => ({}))
+vi.mock('~/utils/api', () => ({
+  interruptTenkoSession: (...a: any[]) => interruptMock(...a),
+  resumeTenkoSession: (...a: any[]) => resumeMock(...a),
+  cancelTenkoSession: (...a: any[]) => cancelMock(...a),
+}))
+const authUser = ref<{ name: string } | null>(null)
+mockNuxtImport('useAuth', () => () => ({ user: authUser }))
+
+const flush = () => new Promise(resolve => setTimeout(resolve, 0))
+const btn = (w: any, text: string) => w.findAll('button').find((b: any) => b.text() === text)
+
+describe('TenkoSessionActions', () => {
+  beforeEach(() => {
+    interruptMock.mockReset()
+    resumeMock.mockReset()
+    cancelMock.mockReset()
+  })
+
+  it('終わった点呼 (完了・取消) は何も出さない', async () => {
+    for (const status of ['completed', 'cancelled']) {
+      const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status } })
+      expect(w.text()).toBe('-')
+      expect(w.find('[data-testid="tenko-session-actions"]').exists()).toBe(false)
+      w.unmount()
+    }
+  })
+
+  it('進行中は中断を理由つきで送り、済んだら閉じて done を出す。取消で入力欄を閉じる', async () => {
+    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'identity_verified' } })
+    expect(btn(w, '再開')).toBeUndefined()
+    await btn(w, '中断').trigger('click')
+    await btn(w, '取消').trigger('click')
+    expect(w.find('input').exists()).toBe(false)
+    await btn(w, '中断').trigger('click')
+    await w.find('input[placeholder="理由 (任意)"]').setValue('体調不良')
+    await btn(w, '中断').trigger('click')
+    await flush()
+    expect(interruptMock).toHaveBeenCalledWith('s1', { reason: '体調不良' }, 'tenko-monitor')
+    expect(w.emitted('done')).toHaveLength(1)
+    expect(w.find('input').exists()).toBe(false)
+    // 理由が空なら reason を載せない
+    await btn(w, '中断').trigger('click')
+    await btn(w, '中断').trigger('click')
+    await flush()
+    expect(interruptMock).toHaveBeenLastCalledWith('s1', { reason: undefined }, 'tenko-monitor')
+    w.unmount()
+  })
+
+  it('失敗は error で返し、入力欄は開いたまま (Error でなければ既定の文)', async () => {
+    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted' } })
+    resumeMock.mockRejectedValueOnce(new Error('再開できません'))
+    await btn(w, '再開').trigger('click')
+    await w.find('input[placeholder="再開理由"]').setValue('復帰')
+    await w.find('[data-testid="resume-by-name"]').setValue('鈴木')
+    await btn(w, '再開').trigger('click')
+    await flush()
+    expect(w.emitted('error')).toEqual([['再開できません']])
+    expect(w.find('[data-testid="resume-by-name"]').exists()).toBe(true)
+    await btn(w, '取消').trigger('click')
+
+    cancelMock.mockRejectedValueOnce('x')
+    await btn(w, 'キャンセル').trigger('click')
+    await w.find('input[placeholder="理由 (任意)"]').setValue('二重')
+    await w.find('[data-testid="cancel-alternative"]').setValue(' 別便 ')
+    await btn(w, '確定').trigger('click')
+    await flush()
+    expect(w.emitted('error')![1]).toEqual(['キャンセルエラー'])
+    expect(cancelMock).toHaveBeenCalledWith('s1', { reason: '二重', alternative_measure: '別便' }, 'tenko-monitor')
+    await btn(w, '取消').trigger('click')
+    expect(w.find('textarea').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('中断の失敗も既定の文で返す', async () => {
+    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'pending' } })
+    interruptMock.mockRejectedValueOnce(null)
+    await btn(w, '中断').trigger('click')
+    await btn(w, '中断').trigger('click')
+    await flush()
+    expect(w.emitted('error')).toEqual([['中断エラー']])
+    w.unmount()
+  })
+
+  it('再開の失敗も既定の文で返す', async () => {
+    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted' } })
+    resumeMock.mockRejectedValueOnce(null)
+    await btn(w, '再開').trigger('click')
+    await w.find('input[placeholder="再開理由"]').setValue('復帰')
+    await w.find('[data-testid="resume-by-name"]').setValue('鈴木')
+    await btn(w, '再開').trigger('click')
+    await flush()
+    expect(w.emitted('error')).toEqual([['再開エラー']])
+    w.unmount()
+  })
+})
+
+describe('TenkoSessionActions — 再開の氏名', () => {
+  it('ログイン中の利用者名を初期値にし、理由か氏名が空なら送らない', async () => {
+    resumeMock.mockReset()
+    authUser.value = { name: '田中花子' }
+    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted' } })
+    await btn(w, '再開').trigger('click')
+    expect((w.find('[data-testid="resume-by-name"]').element as HTMLInputElement).value).toBe('田中花子')
+    await (w.vm as any).handleResume()
+    expect(resumeMock).not.toHaveBeenCalled()
+    authUser.value = null
+    w.unmount()
+  })
+})
+
+describe('TenkoSessionActions — キャンセル', () => {
+  it('理由も代替措置も空なら reason は空文字で、代替措置は載せない', async () => {
+    cancelMock.mockReset()
+    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's2', status: 'in_progress' } })
+    await btn(w, 'キャンセル').trigger('click')
+    await btn(w, '確定').trigger('click')
+    await flush()
+    expect(cancelMock).toHaveBeenCalledWith('s2', { reason: '' }, 'tenko-monitor')
+    expect(w.emitted('done')).toHaveLength(1)
+    w.unmount()
+  })
+})

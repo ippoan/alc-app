@@ -1567,6 +1567,10 @@ export interface HubMeasurement {
   tenko_location?: string | null
   /** 結ばれた測定の状態 (`started` / `completed` …)。測定に結ばれていない・API が古い間は無い */
   measurement_status?: string | null
+  /** 結ばれた点呼の id (運行管理者の画面が行から中断・再開・取消する)。結ばれていない・API が古い間は無い */
+  tenko_session_id?: string | null
+  /** 結ばれた点呼の状態 (`in_progress` / `interrupted` / `completed` …) */
+  tenko_session_status?: string | null
 }
 
 /**

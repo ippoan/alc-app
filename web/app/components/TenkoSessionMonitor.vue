@@ -1,16 +1,13 @@
 <script setup lang="ts">
-import type { TenkoSession, CancelTenkoSession, TenkoSessionFilter, TenkoRecordFilter, TenkoType, ApiEmployee, ApiMeasurement } from '~/types'
+import type { TenkoSession, TenkoSessionFilter, TenkoRecordFilter, TenkoType, ApiEmployee, ApiMeasurement } from '~/types'
 import { tenkoStatusLabel } from '~/utils/tenko-status'
 import { medicalDiffRows as toMedicalDiffRows } from '~/utils/medical-diffs'
-import { listTenkoSessions, interruptTenkoSession, resumeTenkoSession, cancelTenkoSession, getEmployees, downloadTenkoRecordsCsv, getMeasurement } from '~/utils/api'
+import { listTenkoSessions, cancelTenkoSession, getEmployees, downloadTenkoRecordsCsv, getMeasurement } from '~/utils/api'
 import { tenkoMethodLabel, tenkoTypeLabel } from '~/utils/tenko-type'
 import { alcoholResultClass, alcoholResultLabel } from '~/utils/alcohol'
 import { expiryTone, EXPIRY_TONE_CLASS, checkLicenseExpiryFromString, type ExpiryTone } from '~/utils/license'
 
 const emit = defineEmits<{ changed: [] }>()
-
-// 再開の判断を行った運行管理者の氏名の初期値 (ログイン中の利用者名)。席の鍵だけのときは空
-const { user } = useAuth()
 
 const sessions = ref<TenkoSession[]>([])
 const total = ref(0)
@@ -85,78 +82,15 @@ async function handleCsvDownload() {
   }
 }
 
-// 中断操作
-const interruptingId = ref<string | null>(null)
-const interruptReason = ref('')
-
-async function handleInterrupt(id: string) {
+/** 行の操作 (中断・再開・取消。`TenkoSessionActions`) が終わったら引き直す */
+async function onActionDone() {
   error.value = null
-  try {
-    await interruptTenkoSession(id, { reason: interruptReason.value || undefined }, 'tenko-monitor')
-    interruptingId.value = null
-    interruptReason.value = ''
-    await fetchData()
-    emit('changed')
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '中断エラー'
-  }
+  await fetchData()
+  emit('changed')
 }
 
-// 再開操作
-const resumingId = ref<string | null>(null)
-const resumeReason = ref('')
-const resumeByName = ref('')
-
-function startResume(id: string) {
-  resumingId.value = id
-  resumeReason.value = ''
-  resumeByName.value = user.value?.name ?? ''
-}
-
-async function handleResume(id: string) {
-  if (!resumeReason.value.trim() || !resumeByName.value.trim()) return
-  error.value = null
-  try {
-    await resumeTenkoSession(id, {
-      reason: resumeReason.value.trim(),
-      resumed_by_name: resumeByName.value.trim(),
-    }, 'tenko-monitor')
-    resumingId.value = null
-    resumeReason.value = ''
-    resumeByName.value = ''
-    await fetchData()
-    emit('changed')
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '再開エラー'
-  }
-}
-
-// キャンセル操作
-const cancellingId = ref<string | null>(null)
-const cancelReason = ref('')
-const cancelAlternative = ref('')
-
-function startCancel(id: string) {
-  cancellingId.value = id
-  cancelReason.value = ''
-  cancelAlternative.value = ''
-}
-
-async function handleCancel(id: string) {
-  error.value = null
-  try {
-    const body: CancelTenkoSession = { reason: cancelReason.value || '' }
-    const alt = cancelAlternative.value.trim()
-    if (alt) body.alternative_measure = alt
-    await cancelTenkoSession(id, body, 'tenko-monitor')
-    cancellingId.value = null
-    cancelReason.value = ''
-    cancelAlternative.value = ''
-    await fetchData()
-    emit('changed')
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'キャンセルエラー'
-  }
+function onActionError(message: string) {
+  error.value = message
 }
 
 // 一括キャンセル
@@ -257,10 +191,6 @@ function statusColor(s: string) {
   if (s === 'cancelled') return 'bg-red-100 text-red-800'
   if (s === 'interrupted') return 'bg-orange-100 text-orange-800'
   return 'bg-yellow-100 text-yellow-800'
-}
-
-function isActive(s: TenkoSession) {
-  return !['completed', 'cancelled', 'interrupted'].includes(s.status)
 }
 
 function alcoholLabel(r: string | null, v: number | null) {
@@ -443,46 +373,7 @@ onMounted(() => { loadEmployees(); fetchData() })
               </td>
               <td class="px-4 py-3 text-gray-700">{{ s.responsible_manager_name }}</td>
               <td class="px-4 py-3 text-center" @click.stop>
-                <!-- 中断/キャンセルボタン (進行中セッションのみ) -->
-                <template v-if="isActive(s)">
-                  <div v-if="interruptingId === s.id" class="flex items-center gap-1">
-                    <input v-model="interruptReason" type="text" placeholder="理由 (任意)" class="px-2 py-1 border border-gray-300 rounded text-xs w-24">
-                    <button class="px-2 py-1 bg-orange-600 text-white rounded text-xs" @click="handleInterrupt(s.id)">中断</button>
-                    <button class="px-2 py-1 bg-gray-200 text-gray-700 rounded text-xs" @click="interruptingId = null">取消</button>
-                  </div>
-                  <div v-else-if="cancellingId === s.id" class="flex items-center gap-1">
-                    <input v-model="cancelReason" type="text" placeholder="理由 (任意)" class="px-2 py-1 border border-gray-300 rounded text-xs w-24">
-                    <textarea v-model="cancelAlternative" rows="1" placeholder="代替措置の内容 (任意)" data-testid="cancel-alternative" class="px-2 py-1 border border-gray-300 rounded text-xs w-36" />
-                    <button class="px-2 py-1 bg-red-600 text-white rounded text-xs" @click="handleCancel(s.id)">確定</button>
-                    <button class="px-2 py-1 bg-gray-200 text-gray-700 rounded text-xs" @click="cancellingId = null">取消</button>
-                  </div>
-                  <div v-else class="flex items-center gap-1">
-                    <button class="px-2 py-1 text-orange-600 hover:bg-orange-50 rounded text-xs" @click="interruptingId = s.id">中断</button>
-                    <button class="px-2 py-1 text-red-600 hover:bg-red-50 rounded text-xs" @click="startCancel(s.id)">キャンセル</button>
-                  </div>
-                </template>
-
-                <!-- 再開/キャンセルボタン (中断セッションのみ) -->
-                <template v-else-if="s.status === 'interrupted'">
-                  <div v-if="resumingId === s.id" class="flex items-center gap-1">
-                    <input v-model="resumeReason" type="text" placeholder="再開理由" class="px-2 py-1 border border-gray-300 rounded text-xs w-24">
-                    <input v-model="resumeByName" type="text" placeholder="再開の判断を行った運行管理者の氏名" data-testid="resume-by-name" class="px-2 py-1 border border-gray-300 rounded text-xs w-40">
-                    <button :disabled="!resumeReason.trim() || !resumeByName.trim()" class="px-2 py-1 bg-green-600 text-white rounded text-xs disabled:opacity-50" @click="handleResume(s.id)">再開</button>
-                    <button class="px-2 py-1 bg-gray-200 text-gray-700 rounded text-xs" @click="resumingId = null">取消</button>
-                  </div>
-                  <div v-else-if="cancellingId === s.id" class="flex items-center gap-1">
-                    <input v-model="cancelReason" type="text" placeholder="理由 (任意)" class="px-2 py-1 border border-gray-300 rounded text-xs w-24">
-                    <textarea v-model="cancelAlternative" rows="1" placeholder="代替措置の内容 (任意)" data-testid="cancel-alternative" class="px-2 py-1 border border-gray-300 rounded text-xs w-36" />
-                    <button class="px-2 py-1 bg-red-600 text-white rounded text-xs" @click="handleCancel(s.id)">確定</button>
-                    <button class="px-2 py-1 bg-gray-200 text-gray-700 rounded text-xs" @click="cancellingId = null">取消</button>
-                  </div>
-                  <div v-else class="flex items-center gap-1">
-                    <button class="px-2 py-1 text-green-600 hover:bg-green-50 rounded text-xs" @click="startResume(s.id)">再開</button>
-                    <button class="px-2 py-1 text-red-600 hover:bg-red-50 rounded text-xs" @click="startCancel(s.id)">キャンセル</button>
-                  </div>
-                </template>
-
-                <span v-else class="text-gray-400 text-xs">-</span>
+                <TenkoSessionActions :session-id="s.id" :status="s.status" @done="onActionDone" @error="onActionError" />
               </td>
             </tr>
           </tbody>

@@ -440,3 +440,13 @@ branches = true
 [[files]]
 path = "app/utils/equipment-failure-report.ts"
 branches = true
+
+# --- 点呼の表の CSV、LINE WORKS のドメインの保存 ---
+
+[[files]]
+path = "app/utils/csv.ts"
+branches = true
+
+[[files]]
+path = "app/utils/lineworks-login.ts"
+branches = true

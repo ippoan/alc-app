@@ -22,7 +22,7 @@
  */
 import type { FaceAuthResult } from '~/types'
 import { getEmployeeByNfcId, getEmployeeByCode, getEmployeeById, getMyLinkedEmployee, lookupEmployeeByCard, updateDeviceLastLogin } from '~/utils/api'
-import { lineworksLoginUrl } from '~/utils/lineworks-login'
+import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 import { MANAGER_NFC_FACE_AUTH } from '~/utils/manager-nfc-face-auth'
 import { checkFaceApproval } from '~/utils/face-approval'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
@@ -180,8 +180,10 @@ function grantByVein(emp: { id: string; name: string; role: string[] }, via: 'FV
 
 // --- LINE WORKS ログイン (運行管理者の入口だけ) ---
 const config = useRuntimeConfig()
-/** LINE WORKS のドメインまたはメール (ログインの開始に使う) */
+/** LINE WORKS のドメインまたはメール (ログインの開始に使う)。前回入れた値を出しておく */
 const lwAddress = ref('')
+// localStorage はブラウザでしか読めない (SSR の描画と食い違わせない)
+onMounted(() => { lwAddress.value = loadLineworksAddress() })
 /** LINE WORKS ログインで通した (ログアウトでセッションごと切る) */
 const grantedByLineworks = ref(false)
 const isCheckingLineworks = ref(false)
@@ -190,6 +192,7 @@ const LINEWORKS_NOT_LINKED = 'ログイン中のアカウントに結び付い�
 function loginWithLineworks() {
   const address = lwAddress.value.trim()
   if (!address) return
+  saveLineworksAddress(address)
   window.location.href = lineworksLoginUrl(config.public.authWorkerUrl as string, window.location.origin, address, 'manager')
 }
 
