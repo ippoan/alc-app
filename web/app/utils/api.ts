@@ -1636,7 +1636,7 @@ export async function getTenkoOffices(scope: RequestTokenScope = 'admin'): Promi
 }
 
 /**
- * 同じ一覧を運行管理者席の鍵で読む (管理者ログインがあればその JWT)。IT点呼の画面の「遠隔点呼の試験」が
+ * 同じ一覧を運行管理者席の鍵で読む (管理者ログインがあればその JWT)。点呼受付の画面の「遠隔点呼の試験」が
  * 相手の営業所を選び、その営業所の端末の拠点カメラを出すのに使う。書き込みの口は席の鍵に開いていない
  */
 export async function getTenkoOfficesForSeat(): Promise<TenkoOfficesResponse> {

@@ -1,9 +1,9 @@
 {
   "id": "/?role=it_tenko",
-  "start_url": "/?role=it_tenko",
+  "start_url": "/?role=tenko_desk",
   "scope": "/",
-  "name": "IT点呼",
-  "short_name": "IT点呼",
+  "name": "点呼受付",
+  "short_name": "点呼受付",
   "lang": "ja",
   "display": "standalone",
   "launch_handler": { "client_mode": "focus-existing" },

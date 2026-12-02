@@ -3,7 +3,7 @@ import type { TenkoOffice } from '~/types'
 import { getTenkoOfficesForSeat } from '~/utils/api'
 
 /**
- * 遠隔点呼の試験 (IT点呼の画面のハンバーガーから開く)。相手の営業所を選び、遠隔点呼と同じ全画面を開いて、
+ * 遠隔点呼の試験 (点呼受付の画面のハンバーガーから開く)。相手の営業所を選び、遠隔点呼と同じ全画面を開いて、
  * その営業所の点呼端末に紐づく拠点カメラと自分のカメラ・マイクを確かめる。乗務員の端末とは繋がない。
  * 全画面と拠点カメラは `TenkoRemoteAdminView` (遠隔点呼の受け画面) のものをそのまま使う
  */
@@ -83,7 +83,7 @@ function start() {
     </template>
 
     <button class="w-full text-sm text-gray-500 hover:text-gray-700 underline" @click="emit('close')">
-      IT点呼の画面に戻る
+      点呼受付の画面に戻る
     </button>
 
     <!-- 全画面と拠点カメラ (自前の一覧は出さない) -->

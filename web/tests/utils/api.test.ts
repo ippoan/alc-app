@@ -3780,7 +3780,7 @@ describe.skipIf(isLive)('点呼の営業所', () => {
     mockFetch.mockResolvedValueOnce(new Response(null, { status: 204 }))
     await deleteTenkoOffice('o1')
     expect(mockFetch.mock.calls[3][0]).toMatch(/\/tenko\/offices\/o1$/)
-    // 運行管理者席の鍵でも同じ一覧を読む (IT点呼の画面の遠隔点呼の試験)
+    // 運行管理者席の鍵でも同じ一覧を読む (点呼受付の画面の遠隔点呼の試験)
     mockFetch.mockResolvedValueOnce(okJson({ offices: [office], vehicles: [] }))
     await expect(getTenkoOfficesForSeat()).resolves.toEqual({ offices: [office], vehicles: [] })
     expect(mockFetch.mock.calls[4][0]).toMatch(/\/tenko\/offices$/)

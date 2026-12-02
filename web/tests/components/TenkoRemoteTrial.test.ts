@@ -93,10 +93,10 @@ describe('TenkoRemoteTrial', () => {
     expect(w.find('[data-testid="remote-trial-error"]').text()).toBe('営業所の一覧を読めませんでした')
   })
 
-  it('「IT点呼の画面に戻る」で close を出す', async () => {
+  it('「点呼受付の画面に戻る」で close を出す', async () => {
     getTenkoOfficesForSeat.mockResolvedValue({ offices: [], vehicles: [], carins_bases: [] })
     const w = await mount()
-    await w.findAll('button').find(b => b.text() === 'IT点呼の画面に戻る')!.trigger('click')
+    await w.findAll('button').find(b => b.text() === '点呼受付の画面に戻る')!.trigger('click')
     expect(w.emitted('close')).toHaveLength(1)
   })
 })

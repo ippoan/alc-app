@@ -52,9 +52,16 @@ const ROLES: Record<string, Row | 'driver-tabs' | 'manager-tabs'> = {
   manager: 'manager-tabs',
   admin: { components: ['AdminDashboard'], declares: null, reason: '編集' },
   general: { components: ['GeneralDashboard'], declares: null, reason: '編集' },
-  it_tenko: { components: ['TenkoItAdminView'], declares: 'safe', by: 'TenkoItAdminView' },
-  // 点呼受付は並べるだけ。申告は中の TenkoRemoteAdminView と TenkoItAdminView がそれぞれ出す (上の 2 行)
+  // 点呼受付は並べるだけ。申告は中の TenkoRemoteAdminView (運行管理者のタブの行) と TenkoItAdminView (下の NESTED) がそれぞれ出す
   tenko_desk: { components: ['TenkoDeskView'], declares: null, reason: '中の遠隔点呼と IT点呼 が申告する' },
+}
+
+/**
+ * 役割の画面の中に入れ子で載る画面 (`pages/index.vue` には直接出ない)。key は `親 > 子`。
+ * 点呼受付 (`TenkoDeskView`) は IT点呼 の受け画面を中に載せる (旧「IT点呼」の役割タブを一本化した)
+ */
+const NESTED: Record<string, Row & { parent: string }> = {
+  'TenkoDeskView > TenkoItAdminView': { parent: 'TenkoDeskView', components: ['TenkoItAdminView'], declares: 'safe', by: 'TenkoItAdminView' },
 }
 
 /** 運行管理者のタブ (`ManagerDashboard.vue` の `TabKey`) */
@@ -130,6 +137,7 @@ const allRows = [
   ...Object.values(DRIVER_TABS),
   ...Object.values(MANAGER_TABS),
   ...Object.values(ROLES).filter((r): r is Row => typeof r !== 'string'),
+  ...Object.values(NESTED),
 ]
 
 describe('新版への載せ替えの申告の配線 (Refs ippoan/alc-app#387)', () => {
@@ -160,6 +168,12 @@ describe('新版への載せ替えの申告の配線 (Refs ippoan/alc-app#387)',
     for (const row of Object.values(ROLES)) {
       if (typeof row === 'string') continue
       for (const name of row.components) expect(indexSrc, name).toMatch(new RegExp(`<${name}[\\s/>]`))
+    }
+  })
+
+  it('★ 入れ子の画面は親の component のソースに在る', () => {
+    for (const row of Object.values(NESTED)) {
+      for (const name of row.components) expect(read(`components/${row.parent}.vue`), name).toMatch(new RegExp(`<${name}[\\s/>]`))
     }
   })
 

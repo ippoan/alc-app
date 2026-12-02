@@ -3,6 +3,7 @@ import type { PunchCardKind } from '~/utils/card-kind'
 import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
+import { LEGACY_IT_TENKO_ROLE } from '~/composables/useRoleManifest'
 
 const config = useRuntimeConfig()
 const route = useRoute()
@@ -117,10 +118,13 @@ const incomingCallMode = ref(route.query.mode === 'incoming_call')
 const incomingCallRoom = ref<string | null>((route.query.room as string) || null)
 
 // --- ロールタブ ---
-type RoleTab = 'driver' | 'manager' | 'admin' | 'general' | 'it_tenko' | 'tenko_desk'
-const roleTabOptions: RoleTab[] = ['driver', 'manager', 'admin', 'general', 'it_tenko', 'tenko_desk']
+type RoleTab = 'driver' | 'manager' | 'admin' | 'general' | 'tenko_desk'
+const roleTabOptions: RoleTab[] = ['driver', 'manager', 'admin', 'general', 'tenko_desk']
 const activeRole = ref<RoleTab>(
   incomingCallMode.value ? 'manager'
+  // 旧「IT点呼」の役割タブ (`?role=it_tenko`) は点呼受付へ一本化した。インストール済みの IT点呼 の PWA
+  // (start_url が `?role=it_tenko`) とブックマークは点呼受付で開く
+  : route.query.role === LEGACY_IT_TENKO_ROLE ? 'tenko_desk'
   : roleTabOptions.includes(route.query.role as RoleTab)
     ? (route.query.role as RoleTab)
     : 'driver',
@@ -294,15 +298,14 @@ const roleLabels: Record<RoleTab, string> = {
   manager: '運行管理者',
   admin: 'システム管理者',
   general: '汎用管理',
-  it_tenko: 'IT点呼',
   tenko_desk: '点呼受付',
 }
 
-// 汎用管理は PC だけ。IT点呼 (運行管理者側の受け画面) はどの端末にも出す (PC に限らない)
+// 汎用管理は PC だけ。点呼受付 (運行管理者側の受け画面) はどの端末にも出す (PC に限らない)
 const visibleRoleTabs = computed(() => roleTabOptions.filter(r => r !== 'general' || isPC.value))
 // Android 横画面のハンバーガーの「ロール切替」。運行者以外を並べる (汎用管理は今までどおり
-// PC でなくても出す)。IT点呼 は最後
-const menuRoleTabs: readonly RoleTab[] = ['manager', 'admin', 'general', 'it_tenko', 'tenko_desk']
+// PC でなくても出す)。点呼受付 は最後
+const menuRoleTabs: readonly RoleTab[] = ['manager', 'admin', 'general', 'tenko_desk']
 
 // ハンバーガーメニュー
 const menuOpen = ref(false)
@@ -310,7 +313,7 @@ const menuRef = ref<HTMLElement | null>(null)
 
 // 運行管理者の画面のハンバーガーメニュー (デバイス設定・指静脈の登録を開く。Refs ippoan/alc-app-s3#352)。
 // 開いている間は運行管理者の画面 (認証ゲート) の代わりにそれを出す
-// IT点呼 (受ける側) の画面にも同じメニューを出す。そこでは 'dashboard' が IT点呼の画面で、
+// 点呼受付 (受ける側) の画面にも同じメニューを出す。そこでは 'dashboard' が点呼受付の画面で、
 // 「遠隔点呼の試験」('remote_trial') が足される。「拠点カメラ」('cameras') は両方の画面に出す (席の鍵で見られるカメラの一覧)
 type ManagerView = 'dashboard' | 'device' | 'vein_register' | 'vein_profile' | 'remote_trial' | 'cameras'
 const managerMenuOpen = ref(false)
@@ -320,9 +323,9 @@ function onManagerMenuSelect(view: ManagerView) {
   managerView.value = view
   managerMenuOpen.value = false
 }
-/** 運行管理者のメニューを出す画面 (運行管理者の画面と IT点呼の受け画面) */
-const showSeatMenu = computed(() => (activeRole.value === 'manager' && !incomingCallMode.value) || activeRole.value === 'it_tenko')
-const seatMenuHomeLabel = computed(() => activeRole.value === 'it_tenko' ? 'IT点呼の画面' : '運行管理者の画面')
+/** 運行管理者のメニューを出す画面 (運行管理者の画面と点呼受付の画面) */
+const showSeatMenu = computed(() => (activeRole.value === 'manager' && !incomingCallMode.value) || activeRole.value === 'tenko_desk')
+const seatMenuHomeLabel = computed(() => activeRole.value === 'tenko_desk' ? '点呼受付の画面' : '運行管理者の画面')
 // 役割を切り替えたら、開いていたメニューの画面は閉じて各役割の画面に戻す
 watch(activeRole, () => {
   managerView.value = 'dashboard'
@@ -748,20 +751,20 @@ function onRoleTabClick(role: RoleTab) {
     <!-- 運行管理者タブ -->
     <!-- 警告デバイスの heartbeat と着信購読は認証ゲートの外 (タブに入った時点) で動かす。
          RoleAuthGate の :key 再マウントや着信通知モードの分岐に巻き込まれない位置に 1 つだけ置く -->
-    <!-- IT点呼 の役割タブでも出す (受け画面の席で、警告デバイスの接続ボタンと状態が見えるように) -->
-    <ManagerAlarmBar v-if="activeRole === 'manager' || activeRole === 'it_tenko' || activeRole === 'tenko_desk'" />
+    <!-- 点呼受付の役割タブでも出す (受け画面の席で、警告デバイスの接続ボタンと状態が見えるように) -->
+    <ManagerAlarmBar v-if="activeRole === 'manager' || activeRole === 'tenko_desk'" />
     <!-- 警告デバイスの版が配布中のものと違うときの帯 (Refs ippoan/alc-app#425) -->
-    <AlarmDeviceFirmwareNotice v-if="activeRole === 'manager' || activeRole === 'it_tenko' || activeRole === 'tenko_desk'" />
+    <AlarmDeviceFirmwareNotice v-if="activeRole === 'manager' || activeRole === 'tenko_desk'" />
     <!-- 席の Vein Station (Vein Base) の版の帯。VoiceS3R の無い席では Vein Base が警告デバイスと指静脈を兼ねるので、
          警告デバイスの帯だけでは席の機体の更新が出ない -->
-    <VeinStationFirmwareNotice v-if="activeRole === 'manager' || activeRole === 'it_tenko' || activeRole === 'tenko_desk'" />
+    <VeinStationFirmwareNotice v-if="activeRole === 'manager' || activeRole === 'tenko_desk'" />
     <!-- 開発用の遠隔操作と 1 台指定の更新の受け答え (運行管理者席の鍵。描くものは無い。Refs ippoan/alc-app-s3#352)。
-         席の PC が IT点呼・点呼受付の画面にいる間も受ける (合図は recorder に残らず、受け手がいないと消える)。
-         3 つの役割の間の切り替えでは式が真のままなので作り直されず、購読は張ったまま続く -->
-    <ManagerSeatRemoteHost v-if="activeRole === 'manager' || activeRole === 'it_tenko' || activeRole === 'tenko_desk'" />
+         席の PC が点呼受付の画面にいる間も受ける (合図は recorder に残らず、受け手がいないと消える)。
+         2 つの役割の間の切り替えでは式が真のままなので作り直されず、購読は張ったまま続く -->
+    <ManagerSeatRemoteHost v-if="activeRole === 'manager' || activeRole === 'tenko_desk'" />
     <!-- 運行管理者の画面の間は席の Vein Base に体温計へつながせない (キオスクに体温を譲る)。
          それ以外の画面ではつながるたびに体温計を探させる (再読み込みで OFF が残らないように)。描くものは無い -->
-    <ManagerSeatThermoPause :pause="activeRole === 'manager' || activeRole === 'it_tenko' || activeRole === 'tenko_desk'" />
+    <ManagerSeatThermoPause :pause="activeRole === 'manager' || activeRole === 'tenko_desk'" />
     <!-- ハンバーガーメニュー (デバイス設定。運行者の画面と同じ置き方) -->
     <div v-if="showSeatMenu" class="w-full max-w-lg mx-auto px-4 mt-2 flex justify-end">
       <div ref="managerMenuRef" class="relative">
@@ -785,7 +788,7 @@ function onRoleTabClick(role: RoleTab) {
             {{ seatMenuHomeLabel }}
           </button>
           <button
-            v-if="activeRole === 'it_tenko'"
+            v-if="activeRole === 'tenko_desk'"
             class="w-full text-left px-4 py-2 text-sm transition-colors"
             :class="managerView === 'remote_trial' ? 'bg-blue-50 text-blue-800 font-medium' : 'text-gray-700 hover:bg-gray-100'"
             data-testid="manager-menu-remote-trial"
@@ -896,20 +899,15 @@ function onRoleTabClick(role: RoleTab) {
       </div>
     </template>
 
-    <!-- IT点呼 タブ (運行管理者側の受け画面。Refs ippoan/alc-app#387)。どの端末にもタブが出る
-         (開発用の印は見ない)。**RoleAuthGate は通さない** — 運行管理者の特定 (社員番号) は
-         受け画面が通話・判定の手前で自分で聞く -->
-    <div v-if="activeRole === 'it_tenko' && managerView === 'dashboard'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
-      <TenkoItAdminView />
-    </div>
-    <!-- 遠隔点呼の試験 (IT点呼の画面のハンバーガーから)。相手の営業所の監視カメラと自分のカメラを確かめる -->
-    <div v-if="activeRole === 'it_tenko' && managerView === 'remote_trial'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
-      <TenkoRemoteTrial @close="managerView = 'dashboard'" />
-    </div>
-
-    <!-- 点呼受付: 遠隔点呼と IT点呼 を並べて受ける (ログインなし。将来 IT点呼 のタブはこちらへ寄せる) -->
-    <div v-if="activeRole === 'tenko_desk'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
+    <!-- 点呼受付: 遠隔点呼と IT点呼 を 1 つの一覧で受ける (運行管理者側の受け画面。Refs ippoan/alc-app#387)。
+         どの端末にもタブが出る (開発用の印は見ない)。**RoleAuthGate は通さない** — 判定する運行管理者は
+         受け画面が通話・判定の手前で自分で決める。旧「IT点呼」の役割タブはここへ一本化した -->
+    <div v-if="activeRole === 'tenko_desk' && managerView === 'dashboard'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
       <TenkoDeskView />
+    </div>
+    <!-- 遠隔点呼の試験 (点呼受付の画面のハンバーガーから)。相手の営業所の監視カメラと自分のカメラを確かめる -->
+    <div v-if="activeRole === 'tenko_desk' && managerView === 'remote_trial'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
+      <TenkoRemoteTrial @close="managerView = 'dashboard'" />
     </div>
 
     <!-- 「更新中」の幕。役割に依らず 1 つだけ (運行者の機体にも、席の警告デバイスにも出す) -->
