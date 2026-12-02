@@ -1301,6 +1301,15 @@ describe.skipIf(isLive)('api', () => {
       })
     })
 
+    it.skipIf(isLive)('approveVeinByEmployee は席の鍵 (manager-device) でも送れる (運行管理者の画面のハンバーガー)', async () => {
+      stub204()
+      await callApi(() => approveVeinByEmployee(TEST_EMPLOYEE_ID, 'emp-mgr', 'v1', undefined, 'manager-device'))
+      assertMock(() => {
+        expect(mockFetch.mock.calls[0][1].method).toBe('POST')
+        expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ approver_employee_id: 'emp-mgr', updated_at: 'v1' })
+      })
+    })
+
     it.skipIf(isLive)('getVeinModuleTemplates は GET /api/vein/module-templates', async () => {
       stubOk({ templates: [] })
       await callApi(() => getVeinModuleTemplates())
@@ -3438,6 +3447,12 @@ describe.skipIf(isLive)('指静脈の承認 (Refs ippoan/alc-app#436)', () => {
     expect(url).toMatch(/\/vein\/templates\/emp%2F1\/approve$/)
     expect(init.method).toBe('POST')
     expect(JSON.parse(init.body)).toEqual({ updated_at: '2026-10-20T00:00:00Z' })
+  })
+
+  it('端末を指した承認は device_id も body に載せる (端末ごとの記録の承認待ち)', async () => {
+    mockFetch.mockResolvedValueOnce(ok204())
+    await approveVeinTemplate('emp-1', 'v-dev', 'alarm:bp')
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ updated_at: 'v-dev', device_id: 'alarm:bp' })
   })
 
   it('却下は登録を DELETE で消す', async () => {

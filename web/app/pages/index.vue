@@ -320,7 +320,8 @@ const menuRef = ref<HTMLElement | null>(null)
 // 開いている間は運行管理者の画面 (認証ゲート) の代わりにそれを出す
 // 点呼受付 (受ける側) の画面にも同じメニューを出す。そこでは 'dashboard' が点呼受付の画面で、
 // 「遠隔点呼の試験」('remote_trial') が足される。「拠点カメラ」('cameras') は両方の画面に出す (席の鍵で見られるカメラの一覧)
-type ManagerView = 'dashboard' | 'device' | 'vein_register' | 'vein_profile' | 'remote_trial' | 'cameras'
+// 「未承認の指静脈」('vein_pending') は運行管理者が席の機体で指を置いて承認する (血圧の画面と同じ画面)
+type ManagerView = 'dashboard' | 'device' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'remote_trial' | 'cameras'
 const managerMenuOpen = ref(false)
 const managerMenuRef = ref<HTMLElement | null>(null)
 const managerView = ref<ManagerView>('dashboard')
@@ -833,6 +834,14 @@ function onRoleTabClick(role: RoleTab) {
           >
             指静脈の個体値の計測
           </button>
+          <button
+            class="w-full text-left px-4 py-2 text-sm transition-colors"
+            :class="managerView === 'vein_pending' ? 'bg-blue-50 text-blue-800 font-medium' : 'text-gray-700 hover:bg-gray-100'"
+            data-testid="manager-menu-vein-pending"
+            @click="onManagerMenuSelect('vein_pending')"
+          >
+            未承認の指静脈
+          </button>
         </div>
       </div>
     </div>
@@ -844,6 +853,10 @@ function onRoleTabClick(role: RoleTab) {
     <!-- 指静脈の個体値の計測 (運行者の画面の ≡ と同じ画面)。閉じたら運行管理者の画面へ -->
     <div v-if="showSeatMenu && managerView === 'vein_profile'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
       <VeinDeviceProfilePanel scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
+    </div>
+    <!-- 未承認の指静脈 (血圧の画面と同じ画面。運行管理者が席の機体で指を置いて承認)。閉じたら運行管理者の画面へ -->
+    <div v-if="showSeatMenu && managerView === 'vein_pending'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
+      <VeinPendingApproval scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
     </div>
     <!-- 拠点カメラ (席の鍵で見られるカメラの一覧。管理者ログインの無い席の PC でも映るかを確かめる) -->
     <div v-if="showSeatMenu && managerView === 'cameras'" class="flex-1 min-h-0 w-full max-w-5xl mx-auto px-4 py-4 overflow-y-auto space-y-3" data-testid="seat-cameras">

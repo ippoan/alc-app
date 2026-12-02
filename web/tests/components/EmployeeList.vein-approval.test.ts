@@ -20,6 +20,9 @@ const api = vi.hoisted(() => ({
   getApprovedVeinTemplates: vi.fn(),
   approveVeinTemplate: vi.fn(),
   deleteVeinTemplate: vi.fn(),
+  getPendingVeinModuleTemplates: vi.fn(),
+  listCamHostKeys: vi.fn(),
+  listDeviceLabels: vi.fn(),
 }))
 
 vi.mock('~/utils/api', async (importOriginal) => ({
@@ -57,6 +60,50 @@ describe('EmployeeList の指静脈の承認 (Refs ippoan/alc-app#436)', () => {
     api.getApprovedVeinTemplates.mockReset().mockResolvedValue([])
     api.approveVeinTemplate.mockReset().mockResolvedValue(undefined)
     api.deleteVeinTemplate.mockReset().mockResolvedValue(undefined)
+    api.getPendingVeinModuleTemplates.mockReset().mockResolvedValue([])
+    api.listCamHostKeys.mockReset().mockRejectedValue(new Error('403'))
+    api.listDeviceLabels.mockReset().mockRejectedValue(new Error('403'))
+  })
+
+  it('★ 端末ごとの記録の承認待ちは、承認済みの乗務員の行に「その端末の分」を承認するボタンで出し、端末を指して承認する', async () => {
+    api.getPendingVeinTemplates.mockResolvedValue([])
+    api.getApprovedVeinTemplates.mockResolvedValue([{ employee_id: EMP.id, updated_at: VERSION }])
+    api.getPendingVeinModuleTemplates.mockResolvedValue([
+      // 乗務員の記録の承認待ち (device_id 無し) は既存の「指静脈を承認」の側で扱うので、ここには出さない
+      { employee_id: 'emp-other', name: '別人', updated_at: 'v0' },
+      { employee_id: EMP.id, name: EMP.name, updated_at: 'v-dev', registered_device_id: 'alarm:0123456789abcdef', device_id: 'alarm:0123456789abcdef' },
+    ])
+    const wrapper = await mountList()
+    expect(api.getPendingVeinModuleTemplates).toHaveBeenCalledWith('admin')
+    expect(wrapper.text()).toContain('端末の分の指静脈の承認待ち: 1')
+    const buttons = wrapper.findAll('[data-testid="vein-device-approve"]')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]!.text()).toBe('指静脈を承認 (Vein Station 01234567 の分)')
+    await buttons[0]!.trigger('click')
+    await flushPromises()
+    expect(api.approveVeinTemplate).toHaveBeenCalledWith(EMP.id, 'v-dev', 'alarm:0123456789abcdef')
+  })
+
+  it('端末ごとの記録の承認待ちが取れなくても、乗務員の一覧は出す', async () => {
+    api.getPendingVeinModuleTemplates.mockRejectedValue(new Error('500'))
+    const wrapper = await mountList()
+    expect(wrapper.text()).toContain('テスト太郎')
+    expect(wrapper.findAll('[data-testid="vein-device-approve"]')).toHaveLength(0)
+  })
+
+  it('管理者でなければ端末ごとの承認待ちは読まない', async () => {
+    user.value = { role: 'manager' }
+    await mountList()
+    expect(api.getPendingVeinModuleTemplates).not.toHaveBeenCalled()
+  })
+
+  it('乗務員の一覧は既定で管理画面の口、scope を渡せばその鍵で読む (運行管理者の画面は席の鍵)', async () => {
+    await mountList()
+    expect(api.getEmployees).toHaveBeenCalledWith('admin')
+    api.getEmployees.mockClear()
+    await mountSuspended(EmployeeList, { shallow: true, props: { scope: 'manager-device' } })
+    await flushPromises()
+    expect(api.getEmployees).toHaveBeenCalledWith('manager-device')
   })
 
   it('承認待ちの乗務員の行に承認・却下を出し、件数を出す', async () => {

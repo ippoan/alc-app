@@ -20,6 +20,7 @@ import DevDeviceRecords from '~/components/DevDeviceRecords.vue'
 import VeinTestPanel from '~/components/VeinTestPanel.vue'
 import VeinRegistration from '~/components/VeinRegistration.vue'
 import VeinDeviceProfilePanel from '~/components/VeinDeviceProfilePanel.vue'
+import VeinPendingApproval from '~/components/VeinPendingApproval.vue'
 import TenkoRemoteTrial from '~/components/TenkoRemoteTrial.vue'
 import TenkoSiteCameras from '~/components/TenkoSiteCameras.vue'
 import TenkoDeskView from '~/components/TenkoDeskView.vue'
@@ -1577,6 +1578,23 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
       panel.vm.$emit('close')
       await nextTick()
       expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(false)
+      expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
+    })
+
+    it('★ 運行管理者タブのハンバーガーから未承認の指静脈を開け (運行管理者席の鍵)、閉じると RoleAuthGate に戻る', async () => {
+      wrapper = await mountIndex('/?role=manager')
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      expect(wrapper.find('[data-testid="manager-menu-vein-pending"]').text()).toBe('未承認の指静脈')
+      await wrapper.find('[data-testid="manager-menu-vein-pending"]').trigger('click')
+      await nextTick()
+      const panel = wrapper.findComponent(VeinPendingApproval)
+      expect(panel.exists()).toBe(true)
+      expect(panel.props('scope')).toBe('manager-device')
+      expect(panel.props('closeLabel')).toBe('運行管理者の画面に戻る')
+      expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(false)
+      panel.vm.$emit('close')
+      await nextTick()
+      expect(wrapper.findComponent(VeinPendingApproval).exists()).toBe(false)
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
     })
 
