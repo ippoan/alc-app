@@ -37,6 +37,18 @@ binding = "INTERNAL_SHARED_SECRET"
 store_id = "bd7bc91a3e5f4111add4acf6cb4b8733"
 secret_name = "INTERNAL_SHARED_SECRET"
 
+# 拠点カメラ (cam-room) の見る側に渡す TURN の中継 (Cloudflare Realtime TURN、src/turn.ts)。
+# 正本は GCP Secret Manager、secrets-inventory の sync_from_gcp で Secrets Store へ写す
+[[secrets_store_secrets]]
+binding = "TURN_KEY_ID"
+store_id = "bd7bc91a3e5f4111add4acf6cb4b8733"
+secret_name = "CF_TURN_KEY_ID"
+
+[[secrets_store_secrets]]
+binding = "TURN_KEY_API_TOKEN"
+store_id = "bd7bc91a3e5f4111add4acf6cb4b8733"
+secret_name = "CF_TURN_KEY_API_TOKEN"
+
 [durable_objects]
 bindings = [
   { name = "SIGNALING_ROOM", class_name = "SignalingRoom" },

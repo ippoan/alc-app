@@ -95,10 +95,16 @@ class MockRTCPeerConnection {
     for (const listener of [...this.gatheringListeners]) listener()
   }
 
-  constructor(_config?: any) {
+  config: any
+  constructor(config?: any) {
+    this.config = config
     pcInstances.push(this)
   }
 }
+
+// cam-room の見る側が受け取る TURN の中継 (本体は tests/utils/cam-ice-servers.test.ts)。既定は空 (STUN だけ)
+const camIce = vi.hoisted(() => ({ fetch: vi.fn() }))
+vi.mock('~/utils/cam-ice-servers', () => ({ fetchCamIceServers: camIce.fetch }))
 
 vi.stubGlobal('WebSocket', MockWebSocket)
 vi.stubGlobal('RTCPeerConnection', MockRTCPeerConnection)
@@ -138,6 +144,7 @@ describe('useWebRtc', () => {
     tokenMocks.useDeviceToken.mockReturnValue({ getDeviceJwt: tokenMocks.getDeviceJwt })
     tokenMocks.useBpStationDeviceToken.mockReturnValue({ getBpStationJwt: tokenMocks.getBpStationJwt })
     tokenMocks.useManagerDeviceToken.mockReturnValue({ getManagerJwt: tokenMocks.getManagerJwt })
+    camIce.fetch.mockResolvedValue([])
   })
 
   afterEach(() => {
@@ -180,6 +187,40 @@ describe('useWebRtc', () => {
     await rtc.connect('wss://sig.example.com', 'site-1', 'cam-room', 'jwt.abc def')
     const ws = getWs()
     expect(ws.url).toBe('wss://sig.example.com/cam-room/site-1?role=admin&token=jwt.abc%20def')
+  })
+
+  it('connect: cam-room の見る側は TURN の中継を受け取り、STUN に足して PeerConnection を作る', async () => {
+    const turn = { urls: ['turn:turn.example.com:3478?transport=udp'], username: 'u', credential: 'c' }
+    camIce.fetch.mockResolvedValueOnce([turn])
+    const rtc = useWebRtc('admin')
+    await rtc.connect('wss://sig.example.com', 'site-1', 'cam-room', 'jwt.x')
+    expect(camIce.fetch).toHaveBeenCalledWith('wss://sig.example.com', 'site-1', 'jwt.x')
+    const servers = pcInstances[0]!.config.iceServers
+    expect(servers[servers.length - 1]).toEqual(turn)
+    expect(servers.length).toBeGreaterThan(1)
+  })
+
+  it('connect: 受け取れなかったら STUN だけ。/room・token 無し・device 側は受け取りに行かない', async () => {
+    const rtc = useWebRtc('admin')
+    await rtc.connect('wss://sig.example.com', 'site-1', 'cam-room', 'jwt.x')
+    expect(pcInstances[0]!.config.iceServers.every((s: { urls: string }) => String(s.urls).startsWith('stun:'))).toBe(true)
+    camIce.fetch.mockClear()
+    await rtc.connect('wss://sig.example.com', 'room-1', 'room', 'jwt.x')
+    await rtc.connect('wss://sig.example.com', 'site-1', 'cam-room')
+    await useWebRtc('device').connect('wss://sig.example.com', 'site-1', 'cam-room', 'jwt.x')
+    expect(camIce.fetch).not.toHaveBeenCalled()
+  })
+
+  it('connect: TURN を待つあいだに次の connect が来たら、古い方は何も作らない', async () => {
+    let release!: (v: RTCIceServer[]) => void
+    camIce.fetch.mockImplementationOnce(() => new Promise((r) => { release = r }))
+    const rtc = useWebRtc('admin')
+    const first = rtc.connect('wss://sig.example.com', 'site-1', 'cam-room', 'jwt.x')
+    await rtc.connect('wss://sig.example.com', 'site-2', 'cam-room', 'jwt.x')
+    release([])
+    await first
+    expect(wsInstances).toHaveLength(1)
+    expect(wsInstances[0]!.url).toContain('/cam-room/site-2')
   })
 
   it('connect: onopen で ping timer が開始される', async () => {
@@ -1404,11 +1445,12 @@ describe('useWebRtc', () => {
       ['cam-room', ['wss://sig.example.com', 'site-1', 'cam-room'], 'wss://sig.example.com/cam-room/site-1?role=admin'],
       ['cam-room + token', ['wss://sig.example.com', 'site-1', 'cam-room', 'cam.jwt'], 'wss://sig.example.com/cam-room/site-1?role=admin&token=cam.jwt'],
       ['room + 明示した token', ['wss://sig.example.com', 'room-1', 'room', 'given.jwt'], 'wss://sig.example.com/room/room-1?role=admin&token=given.jwt'],
-    ] as const)('%s は印があっても変更前と同じ URL (端末の鍵を取りに行かない)', (_name, args, url) => {
+    ] as const)('%s は印があっても変更前と同じ URL (端末の鍵を取りに行かない)', async (_name, args, url) => {
       markDev('kiosk', 'bp-station', 'manager-device')
       const rtc = useWebRtc('admin')
 
-      void (rtc.connect as (...a: readonly unknown[]) => Promise<void>)(...args)
+      // cam-room + token は TURN の中継を受け取ってから繋ぐので、繋ぎ終わるまで待つ
+      await (rtc.connect as (...a: readonly unknown[]) => Promise<void>)(...args)
 
       expect(wsInstances).toHaveLength(1)
       expect(getWs().url).toBe(url)

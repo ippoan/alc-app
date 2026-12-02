@@ -1,5 +1,6 @@
 import type { SignalingInMessage, SignalingOutMessage } from '~/types'
 import type { DeviceTokenKind } from '~/utils/token-selection'
+import { fetchCamIceServers } from '~/utils/cam-ice-servers'
 import {
   DEV_SIGNALING_TOKEN_UNAVAILABLE_MESSAGE,
   devSignalingToken,
@@ -135,8 +136,11 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     lastStatsBytes = -1
   }
 
-  function createPeerConnection() {
-    pc = new RTCPeerConnection(rtcConfig)
+  /** extraIceServers = cam-room の見る側が signaling から受け取った TURN の中継 (無ければ STUN だけ) */
+  function createPeerConnection(extraIceServers: RTCIceServer[] = []) {
+    pc = new RTCPeerConnection(extraIceServers.length
+      ? { ...rtcConfig, iceServers: [...rtcConfig.iceServers!, ...extraIceServers] }
+      : rtcConfig)
 
     pc.onicecandidate = (event) => {
       log('onicecandidate:', event.candidate ? event.candidate.candidate : '(gathering complete)')
@@ -341,11 +345,20 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
       if (generation !== connectGeneration) return
     }
 
+    // 拠点カメラを見る側は、拠点の NAT を越えられるよう TURN の中継を受け取ってから PeerConnection を作る
+    // (受け取れなければ STUN だけ。cf-alc-signaling の turn.ts)
+    let extraIceServers: RTCIceServer[] = []
+    if (path === 'cam-room' && role === 'admin' && token) {
+      extraIceServers = await fetchCamIceServers(signalingUrl, roomId, token)
+      log('cam-room ice servers: TURN', extraIceServers.length ? 'あり' : 'なし')
+      if (generation !== connectGeneration) return
+    }
+
     disconnect()
 
     camRoom = path === 'cam-room'
     waitForGatheringBeforeAnswer = camRoom
-    createPeerConnection()
+    createPeerConnection(extraIceServers)
 
     const tokenParam = token ? `&token=${encodeURIComponent(token)}` : ''
     const url = `${signalingUrl}/${path}/${roomId}?role=${role}${tokenParam}`
