@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { decideCamAdminAuth, decideCamDeviceAuth, decideCamDeviceWithoutToken, CAM_DEVICE_TOKEN_REQUIRED } from "../src/auth";
 import {
@@ -138,8 +138,11 @@ describe("cam-room proto=2 (複数 viewer)", () => {
     expect(a2.all).toContainEqual({ type: "peer_joined", role: "device" });
 
     a1.ws.close(1000, "bye");
-    await sleep(50);
-    expect(device.all).toContainEqual({ type: "peer_left", role: "admin", viewer_id: v1 });
+    // close が DO の webSocketClose に届くまでの時間は CI の負荷で揺れる (50ms 固定で落ちた)。届くまで待つ
+    await vi.waitFor(
+      () => expect(device.all).toContainEqual({ type: "peer_left", role: "admin", viewer_id: v1 }),
+      { timeout: 3000, interval: 50 },
+    );
   });
 
   it("device → admin は viewer_id の相手だけに届き、viewer_id は外される。未知・無しは捨てる", async () => {

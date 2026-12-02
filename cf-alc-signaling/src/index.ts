@@ -11,6 +11,8 @@ import {
   DEVICE_SUB_HEADER,
 } from './auth';
 
+import { fetchTurnIceServers } from './turn';
+
 export { SignalingRoom } from './signaling-room';
 export { RoomRegistry } from './room-registry';
 export { CameraSignalingRoom } from './camera-signaling-room';
@@ -27,6 +29,9 @@ export interface Env {
   ALC_DEVICES?: Fetcher;
   AUTH_WORKER: Fetcher;
   INTERNAL_SHARED_SECRET: unknown;
+  /** Cloudflare Realtime TURN のキー (Secrets Store)。無ければ cam-room の見る側は STUN だけ (`turn.ts`) */
+  TURN_KEY_ID?: unknown;
+  TURN_KEY_API_TOKEN?: unknown;
 }
 
 // 拒否の応答をブラウザの fetch (GET /active-rooms) からも status ごと読めるようにする。
@@ -56,6 +61,21 @@ async function resolveToken(url: URL, env: Env): Promise<{ dev: boolean; sub?: s
 async function resolveDev(url: URL, env: Env): Promise<boolean | Response> {
   const resolved = await resolveToken(url, env);
   return resolved instanceof Response ? resolved : resolved.dev;
+}
+
+/**
+ * cam-room の見る側 (admin) に入れる鍵か。JWT の role が CAM_ADMIN_ROLES なら通す。拠点 PC の鍵 (device-cam-host) は
+ * その拠点 PC の担当カメラの部屋に限って通す (キオスクの「この拠点のカメラ」)。WebSocket と ice-servers の両方で使う
+ */
+async function authorizeCamViewer(env: Env, token: string, roomId: string, origin: string): Promise<101 | 401 | 403 | 503> {
+  const sharedSecret = await resolveSecret(env.INTERNAL_SHARED_SECRET);
+  if (!sharedSecret) return 503;
+  const result = token ? await introspectToken(env.AUTH_WORKER, sharedSecret, token, origin) : null;
+  const status = decideCamAdminAuth(result);
+  if (status === 403 && result?.role === CAM_DEVICE_ROLE && await camHostStreamsRoom(env.AUTH_WORKER, token, roomId)) {
+    return 101;
+  }
+  return status;
 }
 
 export default {
@@ -247,6 +267,19 @@ export default {
       }));
     }
 
+    // GET /cam-room/:siteId/ice-servers?token= → 見る側 (admin) に TURN の中継を渡す (`turn.ts`)。
+    // 入れる鍵は WebSocket の見る側と同じ (authorizeCamViewer)。キーが無ければ空 (STUN だけで繋ぐ)
+    const iceMatch = url.pathname.match(/^\/cam-room\/([a-zA-Z0-9_-]+)\/ice-servers$/);
+    if (iceMatch && request.method === 'GET') {
+      const token = url.searchParams.get('token');
+      const status = token ? await authorizeCamViewer(env, token, iceMatch[1], url.origin) : 401;
+      if (status !== 101) {
+        return new Response(status === 503 ? 'Server misconfigured' : 'Unauthorized', { status, headers: CORS_ORIGIN });
+      }
+      const iceServers = await fetchTurnIceServers(env.TURN_KEY_ID, env.TURN_KEY_API_TOKEN);
+      return Response.json({ iceServers }, { headers: { ...CORS_ORIGIN, 'Cache-Control': 'no-store' } });
+    }
+
     // WebSocket endpoint: /cam-room/:siteId → 拠点カメラ中継 (RoomRegistryを
     // 経由しない独立系統、ippoan/alc-app#129)
     const camMatch = url.pathname.match(/^\/cam-room\/([a-zA-Z0-9_-]+)$/);
@@ -272,22 +305,21 @@ export default {
         if (decideCamDeviceWithoutToken() !== 101) {
           return new Response('Missing token query param for role=device', { status: 401 });
         }
+      } else if (role === 'admin') {
+        const status = await authorizeCamViewer(env, token, roomId, url.origin);
+        if (status === 503) return new Response('Server misconfigured', { status: 503 });
+        if (status !== 101) return new Response('Unauthorized', { status });
       } else {
         const sharedSecret = await resolveSecret(env.INTERNAL_SHARED_SECRET);
         if (!sharedSecret) {
           return new Response('Server misconfigured', { status: 503 });
         }
         const result = token ? await introspectToken(env.AUTH_WORKER, sharedSecret, token, url.origin) : null;
-        let status = role === 'admin' ? decideCamAdminAuth(result) : decideCamDeviceAuth(result);
-        // 見る側に拠点 PC の鍵で来たら、その拠点 PC の担当カメラの部屋にだけ入れる (キオスクの「この拠点のカメラ」)
-        if (role === 'admin' && status === 403 && result?.role === CAM_DEVICE_ROLE
-          && await camHostStreamsRoom(env.AUTH_WORKER, token, roomId)) {
-          status = 101;
-        }
+        const status = decideCamDeviceAuth(result);
         if (status !== 101) {
           return new Response('Unauthorized', { status });
         }
-        if (role === 'device') deviceSub = result?.sub;
+        deviceSub = result?.sub;
       }
 
       const id = env.CAMERA_SIGNALING_ROOM.idFromName(roomId);
