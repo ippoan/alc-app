@@ -242,18 +242,13 @@ function nextButton(wrapper: Wrapper) {
 function exposed(wrapper: Wrapper) {
   return wrapper.vm as unknown as {
     isIdle: boolean
-    startForEmployee: (id: string, name: string, readOnThisDevice?: boolean) => Promise<boolean>
+    startForEmployee: (id: string, name: string) => Promise<boolean>
   }
 }
 
-/**
- * 打刻の案内 (startForEmployee) から測定結果が届くところまで進める。
- * `readOnThisDevice` = 元の打刻をこの端末に繋いだ機体が読んだか (undefined = 渡さない)
- */
-async function runFromPunch(wrapper: Wrapper, readOnThisDevice?: boolean) {
-  const started = readOnThisDevice === undefined
-    ? await exposed(wrapper).startForEmployee('emp-9', '佐藤花子')
-    : await exposed(wrapper).startForEmployee('emp-9', '佐藤花子', readOnThisDevice)
+/** この端末に繋いだ機体で読んだ社員証 (startForEmployee) から測定結果が届くところまで進める */
+async function runFromPunch(wrapper: Wrapper) {
+  const started = await exposed(wrapper).startForEmployee('emp-9', '佐藤花子')
   expect(started).toBe(true)
   await wrapper.vm.$nextTick()
   wrapper.findComponent(BleStatusStub).vm.$emit('skip')
@@ -493,7 +488,7 @@ describe('NormalMeasurement — itSelectable: 即保存と、IT点呼 を選べ�
 
   it('★ 社員証 (この端末に繋いだ機体で読んだ打刻からの直行) は、定数が true なら確定待ちにし、IT点呼 で確定できる', async () => {
     const wrapper = await mountNm({ itSelectable: true })
-    await runFromPunch(wrapper, true)
+    await runFromPunch(wrapper)
 
     expect(Object.keys(completedBodies()[0]!)).toEqual(DEFERRED_BODY_KEYS)
     expect(completedBodies()[0]!.identity_method).toBe('ic_card')
@@ -507,26 +502,10 @@ describe('NormalMeasurement — itSelectable: 即保存と、IT点呼 を選べ�
     wrapper.unmount()
   })
 
-  it.each([
-    ['false を渡す', false],
-    ['由来を渡さない', undefined],
-  ] as const)(
-    '★ 別の端末の打刻からの直行 (%s) は、定数が true でも確定待ちにせず remote_punch で保存する',
-    async (_label, readOnThisDevice) => {
-      const wrapper = await mountNm({ itSelectable: true })
-      await runFromPunch(wrapper, readOnThisDevice)
-
-      expect(itButton(wrapper).exists()).toBe(false)
-      expect(Object.keys(completedBodies()[0]!)).toEqual(SAVED_BODY_KEYS)
-      expect(completedBodies()[0]!.identity_method).toBe('remote_punch')
-      wrapper.unmount()
-    },
-  )
-
   it('★ 定数が false なら、社員証の回は確定待ちにしない (記録は ic_card のまま)', async () => {
     flags.allowIcCard = false
     const wrapper = await mountNm({ itSelectable: true })
-    await runFromPunch(wrapper, true)
+    await runFromPunch(wrapper)
 
     expect(itButton(wrapper).exists()).toBe(false)
     expect(Object.keys(completedBodies()[0]!)).toEqual(SAVED_BODY_KEYS)

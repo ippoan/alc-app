@@ -234,8 +234,7 @@ describe('NfcStatus — 血圧測定台の未接続案内 (Refs #353)', () => {
   })
 })
 
-// IC カードの打刻案内ボタンをタッチ枠の中に出す (Refs ippoan/rust-alc-api#644)
-describe('NfcStatus — promptActive (タッチ枠の中身の差し替え、Refs #644)', () => {
+describe('NfcStatus — タッチ枠', () => {
   beforeEach(() => {
     isConnected.value = false
     coreS3Connected.value = false
@@ -246,17 +245,9 @@ describe('NfcStatus — promptActive (タッチ枠の中身の差し替え、Ref
     isCheckingKioskAccess.value = false
   })
 
-  it('promptActive が false なら「NFC カードをタッチしてください」を出す', async () => {
-    const wrapper = await mountSuspended(NfcStatus, {
-      props: { promptActive: false },
-      slots: { 'punch-prompt': '<div data-testid="slot-content">案内ボタン</div>' },
-    })
+  it('「NFC カードをタッチしてください」を出す', async () => {
+    const wrapper = await mountSuspended(NfcStatus)
     expect(wrapper.text()).toContain('NFC カードをタッチしてください')
-    // punch-prompt スロットは promptActive に関係なく**常に**描画する。中身
-    // (IcPunchAlcoholPrompt) が自分で出す/出さないを決め、出しているあいだだけ
-    // 呼び出し元が promptActive を true にする。ここを v-if で包むと、マウントされない
-    // → emit されない → 永久に false のままの鶏と卵になる (実機で再現、Refs #644)
-    expect(wrapper.find('[data-testid="slot-content"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -274,23 +265,9 @@ describe('NfcStatus — promptActive (タッチ枠の中身の差し替え、Ref
     compact.unmount()
   })
 
-  it('promptActive が true ならタッチの案内を出さず、スロットの中身を出す', async () => {
-    const wrapper = await mountSuspended(NfcStatus, {
-      props: { promptActive: true },
-      slots: { 'punch-prompt': '<div data-testid="slot-content">案内ボタン</div>' },
-    })
-    expect(wrapper.text()).not.toContain('NFC カードをタッチしてください')
-    expect(wrapper.find('[data-testid="slot-content"]').exists()).toBe(true)
-    wrapper.unmount()
-  })
-
-  it('promptActive が true でも NFC 位置ガイド / 読み取り ID / 免許証有効期限は今までどおり出す', async () => {
+  it('Kyocera の端末では NFC 位置ガイドを出す', async () => {
     deviceModelForFingerprint.value = 'KC-T305CN'
-    const wrapper = await mountSuspended(NfcStatus, {
-      props: { promptActive: true },
-      slots: { 'punch-prompt': '<div data-testid="slot-content">案内ボタン</div>' },
-    })
-    // NFC 位置ガイドボタン (Kyocera 端末判定) は promptActive に関係なく出る
+    const wrapper = await mountSuspended(NfcStatus)
     expect(findButtonByText(wrapper, 'NFC 位置ガイド')).toBeTruthy()
     deviceModelForFingerprint.value = null
     wrapper.unmount()

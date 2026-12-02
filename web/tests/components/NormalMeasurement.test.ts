@@ -1305,7 +1305,7 @@ describe('NormalMeasurement — 社員を指定して測定へ入る (IC カー�
   function exposed(wrapper: Awaited<ReturnType<typeof mountNfcStep>>) {
     return wrapper.vm as unknown as {
       isIdle: boolean
-      startForEmployee: (id: string, name: string, readOnThisDevice?: boolean, punchCardId?: string | null, punchCardKind?: string) => Promise<boolean>
+      startForEmployee: (id: string, name: string, punchCardId?: string | null, punchCardKind?: string) => Promise<boolean>
     }
   }
 
@@ -1313,7 +1313,7 @@ describe('NormalMeasurement — 社員を指定して測定へ入る (IC カー�
     punchCardKindMock.mockClear()
     const wrapper = await mountNfcStep()
 
-    await exposed(wrapper).startForEmployee('emp-9', '佐藤花子', true, 'CARD-1', 'felica_idm')
+    await exposed(wrapper).startForEmployee('emp-9', '佐藤花子', 'CARD-1', 'felica_idm')
 
     expect(punchCardKindMock).toHaveBeenCalledWith('felica_idm')
     wrapper.unmount()
@@ -1323,7 +1323,7 @@ describe('NormalMeasurement — 社員を指定して測定へ入る (IC カー�
   it('★★ 打刻するカードを渡されたら、測定の開始の後に測定の id を載せて打刻する', async () => {
     const wrapper = await mountNfcStep()
 
-    const started = await exposed(wrapper).startForEmployee('emp-9', '佐藤花子', true, 'CARD-1')
+    const started = await exposed(wrapper).startForEmployee('emp-9', '佐藤花子', 'CARD-1')
     await wrapper.vm.$nextTick()
 
     expect(started).toBe(true)
@@ -1337,7 +1337,7 @@ describe('NormalMeasurement — 社員を指定して測定へ入る (IC カー�
     isOnlineRef.value = false
     const wrapper = await mountNfcStep()
 
-    const started = await exposed(wrapper).startForEmployee('emp-9', '佐藤花子', true, 'CARD-1')
+    const started = await exposed(wrapper).startForEmployee('emp-9', '佐藤花子', 'CARD-1')
     await wrapper.vm.$nextTick()
 
     expect(started).toBe(true)
@@ -1350,7 +1350,7 @@ describe('NormalMeasurement — 社員を指定して測定へ入る (IC カー�
     punchTimecardMock.mockRejectedValueOnce(Object.assign(new Error('boom'), { status: 500 }))
     const wrapper = await mountNfcStep()
 
-    const started = await exposed(wrapper).startForEmployee('emp-9', '佐藤花子', true, 'CARD-1')
+    const started = await exposed(wrapper).startForEmployee('emp-9', '佐藤花子', 'CARD-1')
     await wrapper.vm.$nextTick()
 
     expect(started).toBe(true)

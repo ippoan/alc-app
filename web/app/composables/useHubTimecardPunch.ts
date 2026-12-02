@@ -1,4 +1,3 @@
-import type { LatestPunch } from '~/types'
 import type { UsbHubKind } from '~/composables/useUsbHub'
 import { lookupEmployeeByCard, punchTimecard } from '~/utils/api'
 import { deviceSendsPunch } from '~/utils/device-line'
@@ -29,12 +28,12 @@ import { punchCardKindOf, type PunchCardKind } from '~/utils/card-kind'
  * 測定を始められなかった (測定中・IT点呼・別のタブ) ときと、持ち主が引けないカードは、
  * ここが打刻だけを書く (オフラインなら見送る。今の免許証と同じくキューは無い)。
  *
- * # 案内のボタンは出さない
+ * # 別の端末の打刻には反応しない
  *
- * 機体で読んだカードは即測定へ進むので、`latest` (IcPunchAlcoholPrompt のボタン) には載せない。
- * ボタンは**別の端末の打刻** (`setFromServer` = 打刻の一覧から来た行) のときだけ。
- * ただし機体が自分で送った同じタップも一覧から遅れて届くので、**同じ社員・近い時刻の
- * サーバ由来の行は捨てる** (`fromSerial` の印で見分ける)。
+ * 測定へ進めるのは**この端末に USB でつないだ機体が読んだカードだけ**。他の端末 (他の営業所の
+ * キオスクや打刻端末) の打刻は打刻の一覧に出るだけで、この端末の測定の案内には繋がない
+ * (以前は打刻の一覧の最新行から「アルコールチェックへ」のボタンを出しており、テナント内の
+ * 全端末 = 他の営業所の端末でも反応していた)。
  *
  * # 持ち主は、まずサーバーに照会して引く (Refs ippoan/alc-app#387)
  *
@@ -56,18 +55,6 @@ import { punchCardKindOf, type PunchCardKind } from '~/utils/card-kind'
  */
 
 /**
- * この端末の機体で読んだタップとサーバ由来の行を「同じタップ」と見なす時間差。
- *
- * **ボタンの寿命 (`IcPunchAlcoholPrompt` の `FRESH_WINDOW_MS` = 10 秒) より
- * 長くしてある。** WS が切れているとサーバ由来の行は数分遅れて届くので、
- * 短くすると**同じタップが「別の端末の打刻」として通り、ボタンに出てしまう**。
- *
- * 窓の外で届いたぶんは通すが、その行の `punchedAt` はタップ時刻なので
- * `FRESH_WINDOW_MS` を既に過ぎており、**ボタンは出ない** (寿命は延びない)。
- */
-const MERGE_WINDOW_MS = 60_000
-
-/**
  * サーバーへの照会を待つ上限。**端末の鍵の取得待ちを含む。**
  *
  * カードをかざした人は画面が測定へ進むのを待っている。リロードの直後は端末の鍵の取得に
@@ -81,8 +68,6 @@ interface CardRead {
   cardId: string
   /** 機体の `card_kind=` (知らない値・欠落は undefined)。画面が書く打刻に載せる */
   cardKind: PunchCardKind | undefined
-  /** 読み取りを受けた時刻 (ISO8601) */
-  readAt: string
   /** 機体が自分で打刻を送る構成か (`deviceSendsPunch`)。false なら画面が書く */
   deviceSends: boolean
 }
@@ -114,10 +99,6 @@ export function useHubTimecardPunch(
   const cards = useTimecardCardIndex()
   const { accessToken } = useAuth()
 
-  /** 案内のボタンに出す行。**サーバ由来 (別の端末の打刻) だけ** */
-  const latest = ref<LatestPunch | null>(null)
-  /** 直近にこの端末の機体で読んだタップ (サーバ由来の同じタップを捨てる判定に使う) */
-  let fromSerial: { employeeId: string, punchedAt: string } | null = null
   /** 読み取りの世代。新しい読み取り・unmount で進め、古い照会の結果を捨てる */
   let generation = 0
   /**
@@ -148,7 +129,6 @@ export function useHubTimecardPunch(
 
   /** 持ち主が引けた: 測定を始める。画面が書く構成では打刻も (始められなければ打刻だけ) */
   async function startFor(read: CardRead, employeeId: string, name: string): Promise<void> {
-    fromSerial = { employeeId, punchedAt: read.readAt }
     const punchCardId = read.deviceSends ? null : read.cardId
     const started = await startIc(employeeId, name, punchCardId, read.cardKind)
     if (!started && punchCardId !== null) await punchOnly(read)
@@ -242,7 +222,6 @@ export function useHubTimecardPunch(
     const read: CardRead = {
       cardId,
       cardKind: punchCardKindOf(evtArg(args, 'card_kind')),
-      readAt: new Date().toISOString(),
       deviceSends: deviceSendsPunch(source, vein.deviceInfo.value?.flavor),
     }
     // オフラインなら照会しない (`navigator.onLine` は疎通の保証ではないが、false なら確実に届かない)
@@ -254,23 +233,6 @@ export function useHubTimecardPunch(
     }
     lookingUp.value = true
     void resolveFromServer(read, gen)
-  }
-
-  /**
-   * サーバ由来 (`TodayPunchHistory` が一覧を引き直したぶん) の最新行を受ける。
-   * **この端末の機体で読んだ同じタップなら捨てる** — 機体が自分で送った打刻が遅れて届いたもので、
-   * その人は既に測定へ進んでいる。ボタンに出すのは別の端末の打刻だけ。
-   */
-  function setFromServer(punch: LatestPunch | null): void {
-    if (
-      punch
-      && fromSerial
-      && punch.employeeId === fromSerial.employeeId
-      && Math.abs(Date.parse(punch.punchedAt) - Date.parse(fromSerial.punchedAt)) < MERGE_WINDOW_MS
-    ) {
-      return
-    }
-    latest.value = punch
   }
 
   onMounted(() => {
@@ -287,6 +249,4 @@ export function useHubTimecardPunch(
     unsubscribe?.()
     unsubscribe = null
   })
-
-  return { latest: readonly(latest), setFromServer }
 }

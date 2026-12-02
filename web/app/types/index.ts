@@ -1086,28 +1086,6 @@ export interface TimePunchesResponse {
   per_page: number
 }
 
-/**
- * 打刻一覧の**最新の 1 行**を「次の操作」へ渡すための最小形
- * (Refs ippoan/rust-alc-api#644)。
- *
- * **別の端末**で打たれた IC カードの打刻は、タブレットに `useTimecardWatch` の合図しか
- * 届かないので、**誰がかざしたか**は一覧を引き直して最新行から知る (この端末の機体で
- * 読んだカードは `useHubTimecardPunch` が直接測定へ進めるので、この形を通らない)。`card_kind` の畳み込みは `~/utils/card-kind` の 1 箇所で
- * 済ませてから渡す (2 実装目を作らない)。
- */
-export interface LatestPunch {
-  /** 打刻 ID。**行が入れ替わったか**の判定に使う */
-  id: string
-  /** 解決済みの社員。未登録カードのタップでは null (測定は始められない) */
-  employeeId: string | null
-  /** 画面に出す名前 (社員名 / 未登録カードの表示) */
-  name: string
-  /** 畳み込み済みのカード種別 */
-  cardKind: CardKind
-  /** 打刻時刻 (ISO8601)。**古い打刻で操作を始めない**ための鮮度判定に使う */
-  punchedAt: string
-}
-
 // --- 車両分類 ---
 
 export interface VehicleCategories {

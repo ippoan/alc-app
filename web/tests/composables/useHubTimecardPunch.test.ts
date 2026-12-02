@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { withSetup } from '../helpers/with-setup'
-import type { LatestPunch } from '~/types'
 import type { UsbHubKind } from '~/composables/useUsbHub'
 
 // --- useUsbHub のモック (NFC を読める機体の EVT を、どの機体から来たか付きで流す口だけ) ---
@@ -72,17 +71,6 @@ const startIcMock = vi.fn<(employeeId: string, name: string, punchCardId: string
 /** 測定を始める口を渡して composable を立てる */
 function setup(names: (id: string) => string | null = resolveName) {
   return withSetup(() => useHubTimecardPunch(names, startIcMock))
-}
-
-function serverPunch(over: Partial<LatestPunch> = {}): LatestPunch {
-  return {
-    id: 'row-1',
-    employeeId: 'emp-1',
-    name: '山田太郎',
-    cardKind: 'other',
-    punchedAt: new Date().toISOString(),
-    ...over,
-  }
 }
 
 /** `navigator.onLine` を差し替える (test ごとに戻す) */
@@ -172,13 +160,12 @@ describe('useHubTimecardPunch (オフライン: 手元の写しで引く)', () =
     app.unmount()
   })
 
-  it('★★ 機体で読んだカードはボタンに出さず、すぐ測定へ進める (クラウドを待たない)', () => {
-    const [hub, app] = setup()
+  it('★★ 機体で読んだカードはすぐ測定へ進める (クラウドを待たない)', () => {
+    const [, app] = setup()
 
     emitEvent('TIMECARD', ['card_id=AAAA', 'card_kind=nfca_uid'])
 
     expect(startIcMock).toHaveBeenCalledTimes(1)
-    expect(hub.latest.value).toBeNull()
     app.unmount()
   })
 
@@ -196,14 +183,13 @@ describe('useHubTimecardPunch (オフライン: 手元の写しで引く)', () =
   it('★ 台帳に無いカードでは測定を始めない (打刻もオフラインなので見送る)', async () => {
     captureWarn()
     resolveMock.mockReturnValue(null)
-    const [hub, app] = setup()
+    const [, app] = setup()
 
     emitEvent('TIMECARD', ['card_id=UNKNOWN', 'card_kind=felica_idm'])
     await settle()
 
     expect(startIcMock).not.toHaveBeenCalled()
     expect(punchMock).not.toHaveBeenCalled()
-    expect(hub.latest.value).toBeNull()
     app.unmount()
   })
 
@@ -313,77 +299,18 @@ describe('useHubTimecardPunch (オフライン: 手元の写しで引く)', () =
     expect(unsubscribeMock).toHaveBeenCalledTimes(1)
   })
 
+  it('★ 別の端末の打刻を受ける口を持たない (他の営業所の端末で反応させない)', () => {
+    const [hub, app] = setup()
+    expect(hub).toBeUndefined()
+    app.unmount()
+  })
+
   it('★ 定期同期を start / stop する (取り消されたカードを消す経路)', () => {
     const [, app] = setup()
     expect(startPeriodicRefreshMock).toHaveBeenCalledTimes(1)
     expect(stopPeriodicRefreshMock).not.toHaveBeenCalled()
     app.unmount()
     expect(stopPeriodicRefreshMock).toHaveBeenCalledTimes(1)
-  })
-
-  // -------------------------------------------------------------------------
-  // ボタンは別の端末の打刻だけ。機体で読んだ同じタップのサーバ由来の行は捨てる
-  // -------------------------------------------------------------------------
-
-  it('★★ 同じ社員・近い時刻のサーバ由来は捨てる (機体が送った同じタップをボタンに出さない)', () => {
-    const [hub, app] = setup()
-    emitEvent('TIMECARD', ['card_id=AAAA', 'card_kind=felica_idm'])
-
-    // 数秒後にサーバ由来の行が届く = 同じタップ
-    hub.setFromServer(serverPunch({ id: 'row-1', employeeId: 'emp-1' }))
-
-    expect(hub.latest.value).toBeNull()
-    app.unmount()
-  })
-
-  it('★ 別の社員のサーバ由来 (別の端末の打刻) は素通しする', () => {
-    const [hub, app] = setup()
-    emitEvent('TIMECARD', ['card_id=AAAA', 'card_kind=felica_idm'])
-
-    hub.setFromServer(serverPunch({ id: 'row-2', employeeId: 'emp-2', name: '佐藤花子' }))
-
-    expect(hub.latest.value?.id).toBe('row-2')
-    app.unmount()
-  })
-
-  it('★ 同じ社員でも時刻が離れていれば素通しする (別のタップ)', () => {
-    const [hub, app] = setup()
-    emitEvent('TIMECARD', ['card_id=AAAA', 'card_kind=felica_idm'])
-
-    hub.setFromServer(serverPunch({
-      id: 'row-9',
-      employeeId: 'emp-1',
-      punchedAt: new Date(Date.now() + 120_000).toISOString(),
-    }))
-
-    expect(hub.latest.value?.id).toBe('row-9')
-    app.unmount()
-  })
-
-  it('★ 持ち主が引けなかったタップは印を立てない (サーバ由来の行はボタンに出る)', () => {
-    captureWarn()
-    resolveMock.mockReturnValue(null)
-    const [hub, app] = setup()
-    emitEvent('TIMECARD', ['card_id=AAAA', 'card_kind=felica_idm'])
-
-    hub.setFromServer(serverPunch({ id: 'row-1', employeeId: 'emp-1' }))
-
-    expect(hub.latest.value?.id).toBe('row-1')
-    app.unmount()
-  })
-
-  it('機体で読んだタップがまだ無ければサーバ由来をそのまま使う (従来の挙動)', () => {
-    const [hub, app] = setup()
-    hub.setFromServer(serverPunch({ id: 'row-1' }))
-    expect(hub.latest.value?.id).toBe('row-1')
-    app.unmount()
-  })
-
-  it('サーバ由来が null でもそのまま反映する (打刻がまだ 1 件も無い)', () => {
-    const [hub, app] = setup()
-    hub.setFromServer(null)
-    expect(hub.latest.value).toBeNull()
-    app.unmount()
   })
 })
 
@@ -592,24 +519,6 @@ describe('useHubTimecardPunch (オンライン: まずサーバーに照会す�
     expect(resolveMock).not.toHaveBeenCalled()
     expect(c.warn).not.toHaveBeenCalled()
     expectNoLeak(c.text())
-    app.unmount()
-  })
-
-  it('★ 同じタップを見分ける時刻は読み取りを受けた時刻 (照会の決着時刻にしない)', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-10-02T00:00:00.000Z'))
-    const d = deferred<typeof EMP_1>()
-    lookupMock.mockReturnValue(d.promise)
-    const [hub, app] = setup()
-
-    emitEvent('TIMECARD', EVT)
-    await vi.advanceTimersByTimeAsync(59_000)
-    d.resolve(EMP_1)
-    await vi.advanceTimersByTimeAsync(0)
-
-    // 読み取りから 61 秒後 (決着からは 2 秒後) の同じ社員の行は別のタップ
-    hub.setFromServer(serverPunch({ id: 'row-x', employeeId: 'emp-1', punchedAt: '2026-10-02T00:01:01.000Z' }))
-    expect(hub.latest.value?.id).toBe('row-x')
     app.unmount()
   })
 
