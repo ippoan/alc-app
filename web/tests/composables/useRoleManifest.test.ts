@@ -4,6 +4,8 @@ import { withSetup } from '../helpers/with-setup'
 import {
   useRoleManifest,
   manifestRoleFromQuery,
+  manifestRoleFromSearch,
+  useManifestRoleOverride,
   DRIVER_MANIFEST,
   MANAGER_MANIFEST,
   BP_MANIFEST,
@@ -115,5 +117,28 @@ describe('manifestRoleFromQuery', () => {
     ['着信通知は ?tab=bp より優先', { mode: 'incoming_call', tab: 'bp' }, 'manager'],
   ])('%s → %s', (_label, query, expected) => {
     expect(manifestRoleFromQuery(query)).toBe(expected)
+  })
+})
+
+describe('manifestRoleFromSearch (index.vue が書き換えた URL から)', () => {
+  it.each<[string, ManifestRole]>([
+    ['role=tenko_desk', 'tenko_desk'],
+    ['?role=manager', 'manager'],
+    ['', 'driver'],
+    ['tab=bp&station=bp', 'bp'],
+    ['role=admin&tab=devices', 'admin'],
+  ])('%s → %s', (search, expected) => {
+    expect(manifestRoleFromSearch(search)).toBe(expected)
+  })
+})
+
+describe('useManifestRoleOverride', () => {
+  it('★ 既定は null (= URL のまま)。書いた値はアプリ全体で共有される', () => {
+    const a = useManifestRoleOverride()
+    a.value = null
+    expect(a.value).toBeNull()
+    a.value = 'tenko_desk'
+    expect(useManifestRoleOverride().value).toBe('tenko_desk')
+    a.value = null
   })
 })

@@ -112,3 +112,22 @@ export function useRoleManifest(role: Ref<ManifestRole> | ComputedRef<ManifestRo
   const themeColor = computed(() => manifest.value.themeColor)
   return { manifest, manifestHref, themeColor }
 }
+
+/**
+ * 画面の中で役割を切り替えたときの manifest の役割。`index.vue` は役割タブを押すと URL を
+ * `history.replaceState` で書き換えるだけで、ルーター (`route.query`) には伝わらない。そのままだと
+ * `/` で開いて「点呼受付」を押した画面が運行者の manifest (点呼キオスク) を指し続け、
+ * その状態でインストールすると「点呼キオスク」として入る。`index.vue` が URL を書き換えるたびに
+ * ここへ書き、`app.vue` は値があれば URL より優先する (null = まだ切り替えていない = URL のまま)。
+ *
+ * 二重起動の検知 (`useSingleInstance`) は起動時の URL のままにする — 切り替えのたびにロックを
+ * 取り直すと、同じ窓の中で自分自身と衝突する。
+ */
+export function useManifestRoleOverride() {
+  return useState<ManifestRole | null>('alc-manifest-role-override', () => null)
+}
+
+/** `history.replaceState` に渡す検索文字列 (先頭の `?` は有っても無くてもよい) から役割を決める */
+export function manifestRoleFromSearch(search: string): ManifestRole {
+  return manifestRoleFromQuery(Object.fromEntries(new URLSearchParams(search)))
+}

@@ -3,7 +3,7 @@ import type { PunchCardKind } from '~/utils/card-kind'
 import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
-import { LEGACY_IT_TENKO_ROLE } from '~/composables/useRoleManifest'
+import { LEGACY_IT_TENKO_ROLE, manifestRoleFromSearch, useManifestRoleOverride } from '~/composables/useRoleManifest'
 
 const config = useRuntimeConfig()
 const route = useRoute()
@@ -254,12 +254,18 @@ const isMenuTabActive = computed(() => menuTabs.value.some(t => t.key === driver
 // (Refs ippoan/alc-app#368) — 名乗りで決まった印を URL へ焼き付けると、ATOM S3 を抜いた
 // あとにリロードした画面が「測定台として開いた」と名乗り続け、ATOM S3 の無い端末で
 // 点呼と共用の 4 本が落ちる。名乗りは毎回 probe し直せるので URL に残す必要も無い
+// URL を書き換え、manifest もその役割に合わせる (`useManifestRoleOverride`。ルーターには伝わらないため)
+const manifestRoleOverride = useManifestRoleOverride()
+function replaceUrl(search: string) {
+  window.history.replaceState({}, '', search ? `/?${search}` : '/')
+  manifestRoleOverride.value = manifestRoleFromSearch(search)
+}
+
 watch(activeRole, (role) => {
   const params = new URLSearchParams()
   if (role !== 'driver') params.set('role', role)
   if (isBpStationUrl) params.set('station', 'bp')
-  const qs = params.toString()
-  window.history.replaceState({}, '', qs ? `/?${qs}` : '/')
+  replaceUrl(params.toString())
 })
 
 watch(driverSubTab, (tab) => {
@@ -267,8 +273,7 @@ watch(driverSubTab, (tab) => {
   const params = new URLSearchParams()
   if (tab !== 'normal') params.set('tab', tab)
   if (isBpStationUrl) params.set('station', 'bp')
-  const qs = params.toString()
-  window.history.replaceState({}, '', qs ? `/?${qs}` : '/')
+  replaceUrl(params.toString())
 })
 
 /** `?tab=` の生値。vue-router は同名クエリが複数あると配列で返すので先頭だけ見る */
@@ -290,7 +295,7 @@ function onAdminTabChange(tab: string) {
   const params = new URLSearchParams()
   params.set('role', 'admin')
   if (tab !== 'employees') params.set('tab', tab)
-  window.history.replaceState({}, '', `/?${params.toString()}`)
+  replaceUrl(params.toString())
 }
 
 const roleLabels: Record<RoleTab, string> = {
@@ -903,6 +908,8 @@ function onRoleTabClick(role: RoleTab) {
          どの端末にもタブが出る (開発用の印は見ない)。**RoleAuthGate は通さない** — 判定する運行管理者は
          受け画面が通話・判定の手前で自分で決める。旧「IT点呼」の役割タブはここへ一本化した -->
     <div v-if="activeRole === 'tenko_desk' && managerView === 'dashboard'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
+      <!-- アプリとして入れるボタンと、旧名「IT点呼」で入っているアプリの入れ直しの案内 -->
+      <TenkoDeskInstall />
       <TenkoDeskView />
     </div>
     <!-- 遠隔点呼の試験 (点呼受付の画面のハンバーガーから)。相手の営業所の監視カメラと自分のカメラを確かめる -->

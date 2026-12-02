@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { ref, readonly, computed, nextTick, defineComponent } from 'vue'
 import type { VueWrapper } from '@vue/test-utils'
+import { useManifestRoleOverride } from '~/composables/useRoleManifest'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import IndexPage from '~/pages/index.vue'
 import NormalMeasurement from '~/components/NormalMeasurement.vue'
@@ -1422,6 +1423,11 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
         expect(roleButton(wrapper, LABEL).classes()).toContain('bg-white')
         // URL にも役割が載る (リロードで同じ画面に戻る)
         expect(String(replaceState.mock.calls.at(-1)![2])).toBe('/?role=tenko_desk')
+        // manifest も点呼受付を指す (`/` で開いてから押しても「点呼キオスク」として入らない)
+        expect(useManifestRoleOverride().value).toBe('tenko_desk')
+        await clickRole(wrapper, '運行者')
+        expect(String(replaceState.mock.calls.at(-1)![2])).toBe('/')
+        expect(useManifestRoleOverride().value).toBe('driver')
       }
       finally {
         replaceState.mockRestore()
