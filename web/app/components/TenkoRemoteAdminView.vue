@@ -263,10 +263,39 @@ async function startCall(roomId: string) {
  * 自分のカメラ・マイクと、選んだ営業所の点呼端末に紐づく拠点カメラを映す。点呼のデータと判定は出ない
  */
 const trial = ref<{ label: string, deviceIds: string[] } | null>(null)
+
+/**
+ * 試験で点呼の欄に出す見本 (乗務員と繋がないので本物の点呼は無い)。画面には「見本」と出し、
+ * 判定・運転者情報 (本物の社員を引く口) は出さない
+ */
+function sampleSession(): TenkoSession {
+  const now = new Date().toISOString()
+  const ok = 'ok'
+  return {
+    id: 'trial', tenant_id: '', employee_id: 'trial', schedule_id: null,
+    tenko_type: 'pre_operation', status: 'judgment_pending',
+    identity_verified_at: now, identity_face_photo_url: null, measurement_id: null,
+    alcohol_result: 'pass', alcohol_value: 0, alcohol_tested_at: now, alcohol_face_photo_url: null,
+    temperature: 36.5, systolic: 124, diastolic: 78, pulse: 72, medical_measured_at: now, medical_manual_input: false,
+    instruction_confirmed_at: null, report_vehicle_road_status: null, report_driver_alternation: null,
+    report_no_report: null, report_submitted_at: null, location: trial.value?.label ?? null,
+    responsible_manager_name: null, cancel_reason: null, interrupted_at: null, resumed_at: null,
+    resume_reason: null, resumed_by_user_id: null,
+    self_declaration: { illness: false, fatigue: false, sleep_deprivation: false, declared_at: now },
+    safety_judgment: { status: 'pass', failed_items: [], judged_at: now, medical_diffs: null },
+    daily_inspection: { brakes: ok, tires: ok, lights: ok, steering: ok, wipers: ok, mirrors: ok, horn: ok, seatbelts: ok, inspected_at: now },
+    carrying_items_checked: null, started_at: now, completed_at: null, created_at: now, updated_at: now,
+    manager_judgment: null, manager_judgment_reason: null, manager_judgment_by: null,
+    carins_cert_no: null, carins_vehicle_id: null, carins_expires_on: null, carins_matched_by: null,
+  }
+}
+
 async function startTrial(label: string, deviceIds: string[]) {
   if (isCallActive.value) endCall()
   const generation = ++callGeneration
   trial.value = { label, deviceIds }
+  liveSession.value = sampleSession()
+  liveEmployeeName.value = '見本 運転者'
   selectedRoomId.value = 'trial'
   isCallActive.value = true
   try {
@@ -483,7 +512,7 @@ onUnmounted(() => {
       <!-- 通話終了ボタン + 運転者情報ボタン (右上) -->
       <div class="absolute top-3 right-3 flex gap-2 z-10">
         <button
-          v-if="liveSession?.employee_id"
+          v-if="liveSession?.employee_id && !trial"
           class="px-4 py-2 text-sm rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium shadow-lg transition-colors"
           @click="showDriverInfoPanel = !showDriverInfoPanel"
         >
@@ -499,7 +528,7 @@ onUnmounted(() => {
 
       <!-- 運転者情報パネル -->
       <TenkoDriverInfoPanel
-        v-if="showDriverInfoPanel && liveSession?.employee_id"
+        v-if="showDriverInfoPanel && liveSession?.employee_id && !trial"
         :employee-id="liveSession.employee_id"
         :session-id="liveSession.id"
         scope="tenko-monitor"
@@ -523,6 +552,7 @@ onUnmounted(() => {
         <!-- ヘッダー -->
         <div class="px-3 py-1 border-b border-gray-200 flex items-center gap-2">
           <span class="font-bold text-sm text-gray-800">{{ liveEmployeeName || liveSession.employee_id.slice(0, 8) }}</span>
+          <span v-if="trial" class="text-xs px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-700 font-bold" data-testid="remote-trial-sample">見本</span>
           <span class="text-xs px-1.5 py-0.5 rounded-full" :class="liveSession.tenko_type === 'pre_operation' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'">
             {{ tenkoTypeLabel(liveSession.tenko_type) }}
           </span>
@@ -613,7 +643,10 @@ onUnmounted(() => {
         </div>
 
         <!-- 運行管理者の判定 (Refs ippoan/alc-app#315。safety_judgment とは別物) -->
-        <div class="px-3 py-2 border-t border-gray-100">
+        <p v-if="trial" class="px-3 py-2 border-t border-gray-100 text-xs text-gray-500" data-testid="remote-trial-no-judgment">
+          試験では判定を付けられません (本当の遠隔点呼ではここで判定します)
+        </p>
+        <div v-else class="px-3 py-2 border-t border-gray-100">
           <TenkoManagerJudgmentPanel
             :session="liveSession"
             :manager-id="authenticatedManagerId"

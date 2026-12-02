@@ -116,6 +116,14 @@ describe('TenkoRemoteAdminView — 遠隔点呼の試験', () => {
     expect(w.findAll('[data-testid="site-cameras-stub"]').map(e => e.text())).toEqual(['kiosk-1', 'kiosk-2'])
     expect(rtc.connect).not.toHaveBeenCalled()
     expect(cam.start).toHaveBeenCalled()
+    // 点呼の欄は見本で出す (判定と運転者情報は出さない)
+    expect(w.find('[data-testid="remote-trial-sample"]').exists()).toBe(true)
+    expect(w.text()).toContain('見本 運転者')
+    expect(w.text()).toContain('36.5°C')
+    expect(w.text()).toContain('124/78 mmHg')
+    expect(w.text()).toContain('全項目OK')
+    expect(w.find('[data-testid="remote-trial-no-judgment"]').exists()).toBe(true)
+    expect(w.findAll('button').some(b => b.text() === '運転者情報')).toBe(false)
 
     await w.findAll('button').find(b => b.text() === '通話終了')!.trigger('click')
     expect(w.find('[data-testid="remote-trial-banner"]').exists()).toBe(false)
@@ -123,14 +131,15 @@ describe('TenkoRemoteAdminView — 遠隔点呼の試験', () => {
     w.unmount()
   })
 
-  it('端末の無い営業所なら拠点カメラの列は出ない', async () => {
+  it('端末の無い営業所なら拠点カメラは出ない (点呼の見本だけ出す)', async () => {
     cam.start.mockResolvedValue(undefined)
     getUserMedia.mockResolvedValue(null)
     const { w, vm } = await mountEmbedded()
     await vm.startTrial('支店', [])
     await flushPromises()
     expect(w.find('[data-testid="remote-trial-banner"]').exists()).toBe(true)
-    expect(w.find('[data-testid="remote-call-side"]').exists()).toBe(false)
+    expect(w.find('[data-testid="site-cameras-stub"]').exists()).toBe(false)
+    expect(w.find('[data-testid="remote-trial-sample"]').exists()).toBe(true)
     w.unmount()
   })
 
