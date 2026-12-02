@@ -40,14 +40,14 @@ describe('useDiagUpload', () => {
 
   it('送り待ちが空なら何も送らない', async () => {
     const { flushDiagOutbox } = await load()
-    await flushDiagOutbox('https://signal.example')
+    expect(await flushDiagOutbox('https://signal.example')).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('端末の sub で名乗って /device-log へ送り、送り待ちを空にする (ws の URL は https に直す)', async () => {
     localStorage.setItem(OUTBOX, JSON.stringify(['09:00:00.000 dev EVT THERMO_CONN try']))
     const { flushDiagOutbox } = await load()
-    await flushDiagOutbox('wss://signal.example/')
+    expect(await flushDiagOutbox('wss://signal.example/')).toEqual({ deviceId: 'alarm:0123456789abcdef', sent: 1, failed: false })
 
     expect(fetchMock).toHaveBeenCalledWith('https://signal.example/device-log', expect.objectContaining({ method: 'POST' }))
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({
@@ -73,7 +73,7 @@ describe('useDiagUpload', () => {
     localStorage.setItem(OUTBOX, JSON.stringify(Array.from({ length: 250 }, (_, i) => `dev ${i}`)))
     fetchMock.mockResolvedValueOnce({ ok: true, status: 204 }).mockResolvedValueOnce({ ok: false, status: 500 })
     const { flushDiagOutbox } = await load()
-    await flushDiagOutbox('https://signal.example')
+    expect(await flushDiagOutbox('https://signal.example')).toEqual({ deviceId: 'alarm:0123456789abcdef', sent: 200, failed: true })
     expect(JSON.parse(localStorage.getItem(OUTBOX)!)).toHaveLength(50)
 
     fetchMock.mockRejectedValueOnce(new TypeError('offline'))
