@@ -131,6 +131,8 @@ const veinModule = vi.hoisted(() => ({
   matchVeinModuleEmployee: vi.fn(),
   // 通った後の記録の入れ替えは裏で走る。中身は vein-module.test.ts
   rotateVeinModuleRecord: vi.fn(async (..._args: unknown[]) => {}),
+  // 管理者がこの端末で記録の一部を外した人か (Refs ippoan/alc-app#745)。既定は誰もいない
+  isVeinRecordTrimmed: vi.fn((_id: string) => false),
 }))
 vi.mock('~/utils/vein-module', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/vein-module')>()),
@@ -1445,6 +1447,37 @@ describe('BloodPressureMeasurement — カード・社員番号で人を選ん�
       // 最初の段の入口から開くときは人を決めない
       await wrapper.findAll('button').find(b => b.text() === '指静脈を登録する')!.trigger('click')
       expect(wrapper.findComponent(VeinRegistrationStub).props('employee')).toBeNull()
+      wrapper.unmount()
+    })
+
+    it('★ 記録の一部を管理者がこの端末で外した人は、測定へ進めたうえで登録し直しの案内と入口を出す (Refs ippoan/alc-app#745)', async () => {
+      veinModule.isVeinRecordTrimmed.mockImplementation(id => id === 'emp-vein-1')
+      const wrapper = await mountBp()
+      await wrapper.findComponent(NfcStatusStub).vm.$emit('read', 'nfc-test-5')
+      await flush(wrapper)
+      veinModule.isVeinRecordTrimmed.mockReset().mockReturnValue(false)
+      expect(wrapper.findComponent(BleStatusStub).exists()).toBe(true)
+      expect(wrapper.find('[data-testid="bp-re-register"]').text()).toContain('指静脈を登録し直してください (この端末の登録の一部を管理者が外しました)')
+      const open = wrapper.find('[data-testid="bp-re-register-open"]')
+      expect(open.text()).toBe('テスト花子さんの指静脈を登録し直す')
+      await open.trigger('click')
+      expect(wrapper.findComponent(VeinRegistrationStub).props('employee')).toEqual({ id: 'emp-vein-1', name: 'テスト花子' })
+      await wrapper.findComponent(VeinRegistrationStub).vm.$emit('close')
+      await flush(wrapper)
+      expect(wrapper.find('[data-testid="bp-re-register"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('記録の一部を外した人でも、測定をやめる (やり直し) と案内は消える', async () => {
+      veinModule.isVeinRecordTrimmed.mockReturnValue(true)
+      const wrapper = await mountBp()
+      await wrapper.findComponent(NfcStatusStub).vm.$emit('read', 'nfc-test-5')
+      await flush(wrapper)
+      veinModule.isVeinRecordTrimmed.mockReturnValue(false)
+      expect(wrapper.find('[data-testid="bp-re-register"]').exists()).toBe(true)
+      await wrapper.findComponent(BleStatusStub).vm.$emit('skip')
+      await flush(wrapper)
+      expect(wrapper.find('[data-testid="bp-re-register"]').exists()).toBe(false)
       wrapper.unmount()
     })
 

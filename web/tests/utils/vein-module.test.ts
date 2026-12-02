@@ -637,6 +637,94 @@ describe('その場で撮った記録 (native) の扱い', () => {
 
 // 免許証・社員番号で決まった人の照合: 置いた 1 回の指を撮ってから 1:N (`VEIN IDENTIFY KEEP`) で照合し、当たった ID が
 // その人の枠のときだけ通す (VEIN VERIFY <id> は指定と違う ID に当たっても成功を返すため。2026-11-03 実測)
+describe('管理者が本を抜いた記録 (record_kind: trimmed、Refs ippoan/alc-app#745)', () => {
+  const B64 = btoa(String.fromCharCode(0xDE, 0xED))
+  const TRIMMED = btoa(String.fromCharCode(0xAB))
+  const MODE_KEY = 'alc-vein-added-finger'
+
+  async function lines(): Promise<string[]> {
+    const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+    return snapshotVeinLines().split('\n').filter(Boolean).map(l => l.replace(/^\S+ /, ''))
+  }
+
+  it('★ 同期: その場の記録を残す設定でも、抜いた記録は書き直す (承認済みと同じく機体へ)。trimmed_employee_ids を覚える', async () => {
+    localStorage.setItem(MODE_KEY, 'native')
+    db.loadVeinModuleEntries.mockResolvedValue([
+      entry('b-native', 10, { updatedAt: 'v1', native: true }),
+      entry('b-mixed', 11, { updatedAt: 'v1' }),
+      entry('other-native', 12, { updatedAt: 'v1', native: true }),
+    ])
+    api.getVeinModuleTemplates.mockResolvedValue({
+      templates: [
+        { employee_id: 'b-native', record: TRIMMED, updated_at: 't1', composed: false, record_kind: 'trimmed' },
+        { employee_id: 'b-mixed', record: TRIMMED, updated_at: 't2', composed: false, record_kind: 'trimmed' },
+        { employee_id: 'other-native', record: B64, updated_at: 'v2', source: 'own' },
+      ],
+      trimmed_employee_ids: ['b-native', 'b-mixed'],
+    })
+    const p = port()
+    expect(await mod.syncVeinModule(p)).toBe(true)
+    // 抜いた記録の 2 人は書き直し、ほかの native の人は今までどおり残す
+    expect(p.syncWrite.mock.calls.map(c => c[0])).toEqual([10, 11])
+    expect(p.syncWrite).toHaveBeenCalledWith(10, new Uint8Array([0xAB]))
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ employeeId: 'b-native', moduleId: 10, updatedAt: 't1', approved: true, source: 'trimmed' }))
+    expect(db.putVeinModuleEntry.mock.calls.find(c => c[0].employeeId === 'b-native')![0].native).toBeUndefined()
+    expect(await lines()).toEqual(['PC VEIN RECORD 10 KIND=trimmed MODE=native', 'PC VEIN RECORD 11 KIND=trimmed MODE=native'])
+    expect(mod.isVeinRecordTrimmed('b-native')).toBe(true)
+    expect(mod.isVeinRecordTrimmed('other-native')).toBe(false)
+    // 書き直した後の同期は、版が同じなので書かない
+    db.loadVeinModuleEntries.mockResolvedValue([entry('b-native', 10, { updatedAt: 't1', source: 'trimmed' })])
+    api.getVeinModuleTemplates.mockResolvedValue({
+      templates: [{ employee_id: 'b-native', record: TRIMMED, updated_at: 't1', composed: false, record_kind: 'trimmed' }],
+      trimmed_employee_ids: ['b-native'],
+    })
+    const p2 = port()
+    await mod.syncVeinModule(p2)
+    expect(p2.syncWrite).not.toHaveBeenCalled()
+  })
+
+  it('同期: trimmed_employee_ids が無い (古いサーバー・抜いた人がいなくなった) と覚えた人を空にする', async () => {
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [], trimmed_employee_ids: ['b'] })
+    await mod.syncVeinModule(port())
+    expect(mod.isVeinRecordTrimmed('b')).toBe(true)
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [] })
+    await mod.syncVeinModule(port())
+    expect(mod.isVeinRecordTrimmed('b')).toBe(false)
+  })
+
+  it('★ 用意: その場の記録を残す設定でも抜いた記録で書き直し、trimmed でその人を覚える・外す', async () => {
+    localStorage.setItem(MODE_KEY, 'native')
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 15, { native: true })])
+    const trimmed = { employee_id: 'emp-1', record: TRIMMED, updated_at: 't1', composed: false, record_kind: 'trimmed' }
+    api.getVeinModuleTemplateOrExclusion.mockResolvedValue({ template: trimmed, excluded: false, trimmed: true })
+    const p = port()
+    expect(await mod.prepareVeinModuleRecord(p, 'emp-1')).toBe(15)
+    expect(p.syncWrite).toHaveBeenCalledWith(15, new Uint8Array([0xAB]))
+    expect(db.putVeinModuleEntry).toHaveBeenLastCalledWith(expect.objectContaining({ employeeId: 'emp-1', updatedAt: 't1', source: 'trimmed' }))
+    expect(mod.isVeinRecordTrimmed('emp-1')).toBe(true)
+    // この端末で登録し直したら外す
+    mod.forgetVeinRecordTrimmed('emp-1')
+    expect(mod.isVeinRecordTrimmed('emp-1')).toBe(false)
+    // 用意で trimmed が外れていれば (元に戻した) 覚えた人も外す
+    await mod.prepareVeinModuleRecord(port(), 'emp-1')
+    expect(mod.isVeinRecordTrimmed('emp-1')).toBe(true)
+    api.getVeinModuleTemplateOrExclusion.mockResolvedValue({ template: undefined, excluded: false, trimmed: false })
+    expect(await mod.prepareVeinModuleRecord(port(), 'emp-1')).toBeNull()
+    expect(mod.isVeinRecordTrimmed('emp-1')).toBe(false)
+  })
+
+  it('★ 入れ替え: 抜いた記録の間はサーバーが同じ記録を返す。書き戻して壊れず、診断は KIND=trimmed', async () => {
+    localStorage.setItem(MODE_KEY, 'native')
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12, { updatedAt: 't1', source: 'trimmed' })])
+    api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: TRIMMED, updated_at: 't1', record_kind: 'trimmed' })
+    const p = port()
+    await mod.rotateVeinModuleRecord(p, { id: 12, record: new Uint8Array([7]) }, 'emp-1')
+    expect(p.syncWrite).toHaveBeenCalledWith(12, new Uint8Array([0xAB]))
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ employeeId: 'emp-1', moduleId: 12, updatedAt: 't1', approved: true, source: 'trimmed' }))
+    expect(await lines()).toEqual(['PC VEIN RECORD 12 KIND=trimmed MODE=native'])
+  })
+})
+
 describe('matchVeinModuleEmployee', () => {
   const REC = new Uint8Array([0xDE, 0xED, 1])
 

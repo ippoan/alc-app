@@ -33,7 +33,7 @@ mockNuxtImport('useVeinSerial', () => () => ({
 // ここは渡す設定と配線だけ。部品が渡した設定を控え、特定した人を渡すのはテストが行う
 type VeinIdentifyOpts = Parameters<typeof import('~/composables/useVeinEmployeeIdentify').useVeinEmployeeIdentify>[0]
 let identifyOpts: VeinIdentifyOpts | null = null
-const identifyState = { ready: ref(true), busy: ref(false), again: ref(false), error: ref<string | null>(null) }
+const identifyState = { ready: ref(true), busy: ref(false), again: ref(false), error: ref<string | null>(null), reRegister: ref<string | null>(null) }
 const identifyCalls: string[] = []
 const identifySync = vi.fn(async () => { identifyCalls.push('sync'); return true })
 const identifyRun = vi.fn(async () => { identifyCalls.push('identify') })

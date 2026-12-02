@@ -33,6 +33,8 @@ const mod = vi.hoisted(() => ({
   // 本人が決まった人の照合 (撮ってから 1:N、当たった ID がその人の枠か) と、通った後の入れ替え。中身は utils/vein-module.test.ts
   matchVeinModuleEmployee: vi.fn(async (..._args: unknown[]) => ({ id: 12, record: RECORD }) as { id: number; record: Uint8Array | null } | null),
   rotateVeinModuleRecord: vi.fn(async (..._args: unknown[]) => {}),
+  // 管理者がこの端末で記録の一部を外した人か (既定は誰もいない)
+  isVeinRecordTrimmed: vi.fn((_id: string) => false),
 }))
 // 不一致のやり直し (retryOnVeinMiss) は本物を使う
 vi.mock('~/utils/vein-module', async (importOriginal) => {
@@ -77,6 +79,7 @@ describe('useVeinEmployeeIdentify', () => {
     fingerCb = null
     vein.isSupported = true
     mod.usesVeinModule.mockReturnValue(true)
+    mod.isVeinRecordTrimmed.mockReturnValue(false)
     mod.identifyVeinModuleEmployee.mockResolvedValue({ kind: 'hit', employee: EMP })
     ident.identifyVeinEmployee.mockResolvedValue({ kind: 'hit', employee: EMP })
     vein.identify.mockResolvedValue(12)
@@ -422,6 +425,25 @@ describe('useVeinEmployeeIdentify', () => {
       expect(VEIN_EXCLUDED_MESSAGE).toBe('指静脈を登録し直してください (この端末の登録は管理者が外しました)')
       expect(mod.matchVeinModuleEmployee).not.toHaveBeenCalled()
       expect(onDeviceError).not.toHaveBeenCalled()
+      app.unmount()
+    })
+
+    it('★ 記録の一部を管理者が外した人は、照合を通したうえで登録し直しを添える (onEmployee の前に立てる。Refs ippoan/alc-app#745)', async () => {
+      const { VEIN_TRIMMED_MESSAGE } = await import('~/composables/useVeinEmployeeIdentify')
+      mod.isVeinRecordTrimmed.mockImplementation(id => id === 'emp-test-1')
+      let seen: string | null = null
+      const { api, app, opts } = setup({ expectedEmployeeId: () => 'emp-test-1', onEmployee: vi.fn((): string | null => { seen = api.reRegister.value; return null }) })
+      await api.identify()
+      expect(opts.onEmployee).toHaveBeenCalledWith(EMP, null)
+      expect(api.error.value).toBeNull()
+      expect(seen).toBe(VEIN_TRIMMED_MESSAGE)
+      expect(api.reRegister.value).toBe('指静脈を登録し直してください (この端末の登録の一部を管理者が外しました)')
+      expect(mod.isVeinRecordTrimmed).toHaveBeenCalledWith('emp-test-1')
+      // 次の照合を始めたら下ろす。先へ進めなかった (別の人等) ときも下ろす
+      ;(opts.onEmployee as ReturnType<typeof vi.fn>).mockReturnValue('別の人です')
+      await api.identify()
+      expect(api.reRegister.value).toBeNull()
+      expect(api.error.value).toBe('別の人です')
       app.unmount()
     })
 

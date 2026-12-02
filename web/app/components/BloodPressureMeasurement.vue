@@ -192,6 +192,16 @@ const needsRegistration = computed(() => expected.value !== null
 /** 登録画面を開く相手 (選んだ人。最初の段の入口から開くときは null = 登録画面で人を選ぶ) */
 const registrationEmployee = ref<{ id: string; name: string } | null>(null)
 
+/**
+ * 指静脈で通った人の記録の一部を、管理者がこの端末で外していた (Refs ippoan/alc-app#745)。測定はそのまま進め、
+ * その人で登録画面を開く入口を添える (登録し直すと案内は消える)
+ */
+function openReRegistration() {
+  registrationEmployee.value = { id: employeeId.value, name: employeeName.value }
+  vein.reRegister.value = null
+  step.value = 'vein'
+}
+
 /** 選んだ人で登録画面を開く (カード・社員番号を打ち直させない) */
 function openRegistrationForExpected() {
   registrationEmployee.value = expected.value
@@ -350,6 +360,7 @@ function reset() {
   employeeId.value = ''
   employeeName.value = ''
   vein.error.value = null
+  vein.reRegister.value = null
   measureNotice.value = null
   saveError.value = null
   saveLimited.value = false
@@ -442,6 +453,17 @@ function reset() {
         <p v-if="measureNotice" class="mt-3 text-sm text-amber-700 text-center">{{ measureNotice }}</p>
         <!-- 指静脈が FP の層でだけ当たった人: この端末で撮り直す提案 (測定はそのまま進められる) -->
         <VeinRefreshSuggest v-if="refresh.target.value !== null" :suggest="refresh" class="mt-3" />
+        <!-- 記録の一部を管理者がこの端末で外した人: 測定は進め、登録し直しの入口を添える (Refs ippoan/alc-app#745) -->
+        <div v-if="vein.reRegister.value" data-testid="bp-re-register" class="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+          <p class="text-sm text-amber-800">{{ vein.reRegister.value }}</p>
+          <button
+            data-testid="bp-re-register-open"
+            class="mt-2 w-full px-4 py-3 bg-white border border-emerald-600 text-emerald-700 rounded-xl font-medium hover:bg-emerald-50 transition-colors"
+            @click="openReRegistration"
+          >
+            {{ employeeName }}さんの指静脈を登録し直す
+          </button>
+        </div>
         <div v-if="bleWatch.state.value !== 'ok'" data-testid="ble-watch-warning" class="mt-3 text-sm text-red-600 text-center">
           <p>血圧計との通信が止まっています。Vein Station を再起動してください</p>
           <button

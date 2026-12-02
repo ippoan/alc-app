@@ -85,6 +85,7 @@ const veinState = {
   busy: ref(false),
   again: ref(false),
   error: ref<string | null>(null),
+  reRegister: ref<string | null>(null),
 }
 const veinIdentifyMock = vi.fn(async () => {})
 mockNuxtImport('useVeinEmployeeIdentify', () => (opts: VeinOpts) => {
@@ -188,6 +189,19 @@ describe('RoleAuthGate — 指静脈が FP のときの撮り直しの提案', (
     await settle(wrapper)
     expect(wrapper.text()).not.toContain('としてログイン中')
     expect(suggest(wrapper).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('★ 登録し直しの案内 (reRegister) があればログインしたうえで帯の下に出し、ログアウトで消す (Refs ippoan/alc-app#745)', async () => {
+    const wrapper = await mountGate('manager')
+    veinState.reRegister.value = '指静脈を登録し直してください (この端末の登録の一部を管理者が外しました)'
+    await veinOpts!.onEmployee(employee.value as never, 'FV')
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="vein-re-register"]').text()).toBe('指静脈を登録し直してください (この端末の登録の一部を管理者が外しました)')
+    await wrapper.findAll('button').find(b => b.text() === 'ログアウト')!.trigger('click')
+    await settle(wrapper)
+    expect(veinState.reRegister.value).toBeNull()
+    expect(wrapper.find('[data-testid="vein-re-register"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

@@ -108,7 +108,7 @@ mockNuxtImport('useCamera', () => () => ({
 // 作られた回数を数える = 本番の席で「同期も自動照合も走らない」ことの確認
 type VeinOpts = Parameters<typeof import('~/composables/useVeinEmployeeIdentify').useVeinEmployeeIdentify>[0]
 const veinInstances: VeinOpts[] = []
-const veinState = { ready: ref(true), busy: ref(false), again: ref(false), error: ref<string | null>(null) }
+const veinState = { ready: ref(true), busy: ref(false), again: ref(false), error: ref<string | null>(null), reRegister: ref<string | null>(null) }
 const veinIdentifyMock = vi.fn(async () => {})
 const veinSyncMock = vi.fn()
 mockNuxtImport('useVeinEmployeeIdentify', () => (opts: VeinOpts) => {

@@ -65,7 +65,7 @@ mockNuxtImport('useDemoMode', () => () => ({ isDemoMode: ref(false) }))
 const veinIdentify = vi.hoisted(() => ({ onEmployee: null as null | ((emp: { id: string, name: string }) => unknown) }))
 mockNuxtImport('useVeinEmployeeIdentify', () => (opts: { onEmployee: (emp: { id: string, name: string }) => unknown }) => {
   veinIdentify.onEmployee = opts.onEmployee
-  return { busy: ref(false), again: ref(false), error: ref(null), identify: vi.fn(), sync: vi.fn() }
+  return { busy: ref(false), again: ref(false), error: ref(null), reRegister: ref(null), identify: vi.fn(), sync: vi.fn() }
 })
 mockNuxtImport('useBleGateway', () => () => ({ latestTemperature: ref(null), latestBloodPressure: ref(null) }))
 mockNuxtImport('useFingerprint', () => () => ({

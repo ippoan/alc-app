@@ -59,5 +59,7 @@ const vein = useVeinEmployeeIdentify({
     </button>
     <p v-if="vein.error.value" data-testid="it-vein-register-error" class="mt-2 text-sm text-red-600">{{ vein.error.value }}</p>
     <VeinRefreshSuggest v-if="refresh.target.value !== null" :suggest="refresh" class="mt-2" />
+    <!-- 記録の一部を管理者がこの端末で外した人: 通したうえで登録し直しを勧める (Refs ippoan/alc-app#745) -->
+    <p v-if="vein.reRegister.value" data-testid="it-vein-re-register" class="mt-2 text-sm text-amber-700">{{ vein.reRegister.value }}</p>
   </div>
 </template>

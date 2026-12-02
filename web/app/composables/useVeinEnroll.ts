@@ -19,7 +19,7 @@
 
 import { getEmployeeById, postVeinEnrollCollision, putVeinModuleRecord, putVeinTemplate, apiErrorCode, apiErrorMessage, type RequestTokenScope, type VeinEnrollCollisionSent, type VeinModuleRegistered } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry, type VeinModuleEntry } from '~/utils/vein-db'
-import { allocateOrEvictVeinModuleId, noteVeinEnrollApproval, noteVeinEnrollNear, noteVeinModuleRecord, usesVeinModule } from '~/utils/vein-module'
+import { allocateOrEvictVeinModuleId, forgetVeinRecordTrimmed, noteVeinEnrollApproval, noteVeinEnrollNear, noteVeinModuleRecord, usesVeinModule, VEIN_IDENTIFY_KEEP_UNSUPPORTED } from '~/utils/vein-module'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { appendDiag } from '~/utils/serialDiagLog'
 
@@ -164,6 +164,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     const approved = saved.approved === true
     await putVeinModuleEntry({ employeeId, moduleId: id, updatedAt: saved.updated_at, approved, native: true })
     noteVeinModuleRecord(id, 'native')
+    // 登録し直したので、管理者が本を抜いた記録はサーバーでも外れる。登録し直しの案内も止める (Refs ippoan/alc-app#745)
+    forgetVeinRecordTrimmed(employeeId)
     void noteVeinEnrollNear(id, saved.near)
     noteVeinEnrollApproval(id, saved)
     outcome.value = !saved.device_record ? 'pending' : approved ? 'auto_approved' : 'device_pending'
@@ -171,13 +173,15 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
 
   /**
    * 重複 (`RC=0A`) で止まった登録の相手 (B) を確かめ、管理者へ知らせる (Refs ippoan/alc-app#745)。同じ指をもう一度
-   * 読み (素の `VEIN IDENTIFY` を 1 回。自動のやり直しや認証ログは付けない)、当たった ID を登録前の対応表で引く。
+   * 読み (`VEIN IDENTIFY KEEP` を 1 回。自動のやり直しや認証ログは付けない)、当たった ID を登録前の対応表で引く。
+   * KEEP で撮った 1 本 (A の指) も添えて送り、管理者が B の記録のどの本が A と合うかを見られるようにする
+   * (KEEP を知らない古いファームは素の `VEIN IDENTIFY` に戻し、1 本無しで知らせる)。
    * 画面に出す Error を返す。相手が分からない (外れ・対応表に無い・本人) ときは知らせず、元の 0A の Error のまま
    */
   async function reportCollision(employeeId: string, entries: readonly VeinModuleEntry[], original: Error): Promise<Error> {
     notice.value = VEIN_ENROLL_COLLISION_RETRY_NOTICE
     await veinSerial.say('AGAIN').catch(() => {})
-    const hit = await veinSerial.identify().catch(() => null)
+    const { hit, capture } = await identifyCollision()
     const other = hit === null ? undefined : entries.find(e => e.moduleId === hit)
     if (!other || other.employeeId === employeeId) {
       appendDiag(`PC VEIN COLLISION ${hit ?? 'NOMATCH'} UNKNOWN`)
@@ -185,13 +189,25 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     }
     const [name, sent] = await Promise.all([
       getEmployeeById(other.employeeId, scope).then(emp => emp.name || null, () => null),
-      postVeinEnrollCollision(employeeId, other.employeeId, hit, scope).catch((err: unknown): VeinEnrollCollisionSent | null => {
+      postVeinEnrollCollision(employeeId, other.employeeId, hit, scope, capture).catch((err: unknown): VeinEnrollCollisionSent | null => {
         console.warn('[vein] 重複を管理者へ知らせられませんでした:', err)
         return null
       }),
     ])
     appendDiag(`PC VEIN COLLISION ${hit} ${sent === null ? 'ERR' : sent.sent ? 'SENT' : sent.reason ?? 'NOT_SENT'}`)
     return new Error(veinEnrollCollisionMessage(name, sent?.reason === 'no_recipients'))
+  }
+
+  /** 重複の相手を照合で確かめる。撮れた 1 本 (無ければ null) も返す。照合の失敗は外れ (null) として扱う */
+  async function identifyCollision(): Promise<{ hit: number | null; capture: Uint8Array | null }> {
+    try {
+      const got = await veinSerial.identifyKeep()
+      return { hit: got.id, capture: got.record }
+    }
+    catch (e) {
+      if ((e as Error).message !== VEIN_IDENTIFY_KEEP_UNSUPPORTED) return { hit: null, capture: null }
+      return { hit: await veinSerial.identify().catch(() => null), capture: null }
+    }
   }
 
   function reset(): void {

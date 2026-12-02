@@ -53,10 +53,10 @@ export interface VeinModuleEntry {
   native?: boolean
   /**
    * サーバーから取って置いた記録の出どころ (`own` = この端末で撮った記録 / `other` = ほかの端末の記録 /
-   * `composed` = 混ぜた記録 / `server` = 出どころを名乗らない古いサーバー)。照合に置いた指で入れ替えた後は `own`。
-   * どの端末の記録を置いているかの診断用 (MCP の `vein_entries`)。無ければ分からない
+   * `composed` = 混ぜた記録 / `server` = 出どころを名乗らない古いサーバー / `trimmed` = 管理者が本を抜いた記録)。
+   * 照合に置いた指で入れ替えた後は `own`。どの端末の記録を置いているかの診断用 (MCP の `vein_entries`)。無ければ分からない
    */
-  source?: 'own' | 'other' | 'composed' | 'server'
+  source?: 'own' | 'other' | 'composed' | 'server' | 'trimmed'
   /**
    * 最後に照合に使った時刻 (ms)。枠 (10〜100) が埋まったら、これが一番古い人の枠を譲らせる
    * (`allocateOrEvictVeinModuleId`)。無ければ 0 と見る
