@@ -21,6 +21,7 @@ import { getEmployeeById, postVeinEnrollCollision, putVeinModuleRecord, putVeinT
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry, type VeinModuleEntry } from '~/utils/vein-db'
 import { allocateOrEvictVeinModuleId, forgetVeinRecordTrimmed, noteVeinEnrollApproval, noteVeinEnrollNear, noteVeinModuleRecord, usesVeinModule, VEIN_IDENTIFY_KEEP_UNSUPPORTED } from '~/utils/vein-module'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
+import { veinEnrollLevel } from '~/utils/vein-security-level'
 import { appendDiag } from '~/utils/serialDiagLog'
 
 /** モジュールの ID が空いていない / サーバーの上限 (409) */
@@ -65,6 +66,7 @@ export function veinErrorMessage(e: unknown): string {
 export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   const scope = opts.scope ?? 'default'
   const veinSerial = useVeinSerial()
+  const securityLevel = useVeinSecurityLevel()
   const registering = ref(false)
   const error = ref<string | null>(null)
   const registered = ref(false)
@@ -86,13 +88,21 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     return null
   })
 
-  async function enroll(employeeId: string): Promise<void> {
+  /**
+   * 登録の間だけモジュールを厳しくする設定か (「登録のときだけ 2」。Refs ippoan/alc-app#745)。真のとき画面は
+   * ふだんの厳しさ (1) で登録する口も出す (2 で登録できない人のため)
+   */
+  const strictEnroll = computed(() => usesVeinModule() && veinEnrollLevel(securityLevel.setting.value) !== null)
+
+  /** `opts.loose`: 登録の間も厳しくせず、ふだんの厳しさのまま登録する */
+  async function enroll(employeeId: string, opts: { loose?: boolean } = {}): Promise<void> {
     if (disabledReason.value || registering.value) return
     registering.value = true
     error.value = null
     outcome.value = null
     try {
-      if (usesVeinModule()) await enrollToModule(employeeId)
+      // 登録の間だけモジュールを厳しくする (設定が「登録のときだけ 2」のとき。Refs ippoan/alc-app#745)
+      if (usesVeinModule()) await (opts.loose ? enrollToModule(employeeId) : securityLevel.duringEnroll(() => enrollToModule(employeeId)))
       else await enrollChara(employeeId)
       await veinSerial.say('ENROLLED')
       registered.value = true
@@ -224,6 +234,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     outcome: readonly(outcome),
     notice: readonly(notice),
     disabledReason,
+    strictEnroll,
     enroll,
     reset,
   }

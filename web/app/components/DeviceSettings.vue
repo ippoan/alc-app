@@ -776,6 +776,7 @@ async function syncFc1200Date() {
             :value="String(veinSecuritySetting)"
             @change="setVeinSecuritySetting(parseVeinSecuritySetting(($event.target as HTMLSelectElement).value))"
           >
+            <option value="enroll2">登録のときだけ 2・認証は 1 (既定)</option>
             <option value="keep">変えない</option>
             <option value="0">0 (緩い)</option>
             <option value="1">1 (工場の既定)</option>

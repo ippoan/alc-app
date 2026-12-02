@@ -172,6 +172,15 @@ function next() {
       >
         {{ vein.registering.value ? '指静脈を読み取り中... (端末の案内に従ってください)' : '指静脈を登録' }}
       </button>
+      <button
+        v-if="vein.strictEnroll.value && !vein.registering.value"
+        data-testid="vein-enroll-loose"
+        class="w-full mt-2 px-4 py-2 text-sm text-blue-700 hover:underline disabled:text-gray-400"
+        :disabled="!!vein.disabledReason.value"
+        @click="vein.enroll(employeeId, { loose: true })"
+      >
+        登録できないときは、照合の厳しさ 1 で登録する
+      </button>
       <p v-if="vein.disabledReason.value && !vein.registering.value" class="mt-2 text-sm text-gray-500 text-center">
         {{ vein.disabledReason.value }}
       </p>

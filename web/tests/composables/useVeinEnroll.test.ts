@@ -20,6 +20,7 @@ const veinEnroll = vi.fn()
 const veinSyncClear = vi.fn()
 const veinIdentify = vi.fn()
 const veinIdentifyKeep = vi.fn()
+const veinSecurity = vi.fn(async (level?: number) => level ?? 1)
 
 mockNuxtImport('useVeinSerial', () => () => ({
   isSupported: true,
@@ -31,6 +32,7 @@ mockNuxtImport('useVeinSerial', () => () => ({
   syncClear: veinSyncClear,
   identify: veinIdentify,
   identifyKeep: veinIdentifyKeep,
+  security: veinSecurity,
 }))
 
 const { putVeinTemplateMock, putVeinModuleRecordMock, getEmployeeByIdMock, postVeinEnrollCollisionMock } = vi.hoisted(() => ({
@@ -84,6 +86,8 @@ describe('useVeinEnroll', () => {
     veinSay.mockReset().mockResolvedValue(undefined)
     putVeinTemplateMock.mockReset().mockResolvedValue({ employee_id: 'emp-test-1', updated_at: '2026-10-18T00:00:00Z' })
     viaModule.on = false
+    veinSecurity.mockClear()
+    localStorage.removeItem('alc-vein-security-level')
   })
 
   it('未接続なら何もしない', async () => {
@@ -127,6 +131,31 @@ describe('useVeinEnroll', () => {
       ])
       db.putVeinModuleEntry.mockReset().mockResolvedValue(undefined)
       db.deleteVeinModuleEntry.mockReset().mockResolvedValue(undefined)
+    })
+
+    it('★ 既定 (登録のときだけ 2) は、登録の間だけモジュールを 2 にして終わったら 1 に戻す (Refs ippoan/alc-app#745)', async () => {
+      const vein = await setup()
+      expect(vein.strictEnroll.value).toBe(true)
+      const order: string[] = []
+      veinSecurity.mockImplementation(async (level?: number) => { order.push(`security ${level ?? 'read'}`); return level ?? 2 })
+      veinEnroll.mockImplementation(async () => { order.push('enroll'); return RECORD })
+      await vein.enroll('emp-test-1')
+      expect(order).toEqual(['security 2', 'enroll', 'security read', 'security 1'])
+      expect(vein.registered.value).toBe(true)
+    })
+
+    it('★ loose ならモジュールを厳しくせず、ふだんの厳しさのまま登録する', async () => {
+      const vein = await setup()
+      await vein.enroll('emp-test-1', { loose: true })
+      expect(veinSecurity).not.toHaveBeenCalledWith(2)
+      expect(veinEnroll).toHaveBeenCalled()
+      expect(vein.registered.value).toBe(true)
+    })
+
+    it('厳しさを「変えない」にした端末は strictEnroll が偽', async () => {
+      localStorage.setItem('alc-vein-security-level', 'keep')
+      const vein = await setup()
+      expect(vein.strictEnroll.value).toBe(false)
     })
 
     it('空いている ID に VEIN ENROLL → 記録を預ける → 対応表に承認待ちで入れる。置き直しの案内を出す', async () => {

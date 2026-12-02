@@ -89,6 +89,7 @@ const veinError = vein.error
 const veinNotice = vein.notice
 const veinRegistered = vein.registered
 const veinDisabledReason = vein.disabledReason
+const veinStrictEnroll = vein.strictEnroll
 </script>
 
 <template>
@@ -157,6 +158,15 @@ const veinDisabledReason = vein.disabledReason
                 @click="vein.enroll(selectedEmployee.id)"
               >
                 {{ veinRegistering ? '指静脈を読み取り中... (端末の案内に従ってください)' : '指静脈を登録' }}
+              </button>
+              <button
+                v-if="veinStrictEnroll && !veinRegistering"
+                data-testid="vein-enroll-loose"
+                class="w-full mt-2 px-4 py-2 text-sm text-blue-700 hover:underline disabled:text-gray-400"
+                :disabled="!!veinDisabledReason"
+                @click="vein.enroll(selectedEmployee.id, { loose: true })"
+              >
+                登録できないときは、照合の厳しさ 1 で登録する
               </button>
               <p v-if="veinDisabledReason && !veinRegistering" class="mt-2 text-sm text-gray-500 text-center">
                 {{ veinDisabledReason }}

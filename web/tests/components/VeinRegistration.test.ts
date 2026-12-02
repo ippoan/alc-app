@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref, readonly, nextTick } from 'vue'
 import type { VueWrapper } from '@vue/test-utils'
 import { flushPromises } from '@vue/test-utils'
@@ -16,6 +16,8 @@ import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen
 const veinIsConnected = ref(true)
 const veinCapture = vi.fn(async () => 'AABBCC')
 const veinSay = vi.fn(async () => {})
+const veinSecurity = vi.fn(async (level?: number) => level ?? 1)
+const veinModuleEnroll = vi.fn(async () => { throw new Error('NO_FINGER') })
 const veinConnect = vi.fn(async () => true)
 const veinSyncClear = vi.fn(async () => {})
 
@@ -26,6 +28,8 @@ mockNuxtImport('useVeinSerial', () => () => ({
   disconnect: vi.fn(async () => {}),
   capture: veinCapture,
   say: veinSay,
+  security: veinSecurity,
+  enroll: veinModuleEnroll,
   syncClear: veinSyncClear,
 }))
 
@@ -68,9 +72,10 @@ vi.mock('~/utils/vein-db', async (importOriginal) => ({
 
 // サーバー形式 (2 回読んで PUT) の登録を確かめる。今の本番はすべてモジュール経路
 // (`usesVeinModule` が真) で、そちらは useVeinEnroll.test.ts で見る (Refs ippoan/alc-app#436)
+const viaModule = vi.hoisted(() => ({ on: false }))
 vi.mock('~/utils/vein-module', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/vein-module')>()),
-  usesVeinModule: () => false,
+  usesVeinModule: () => viaModule.on,
 }))
 
 const NfcStatusStub = { name: 'NfcStatus', template: '<div class="nfc-stub" />', emits: ['read'] }
@@ -463,6 +468,30 @@ describe('VeinRegistration (Refs ippoan/vein-match#20)', () => {
       await button(wrapper, '指静脈を登録').trigger('click')
       await flushPromises()
       expect(wrapper.find('[data-testid="vein-try-result"]').exists()).toBe(false)
+    })
+  })
+
+  describe('★ 照合の厳しさ 1 で登録する口 (Refs ippoan/alc-app#745)', () => {
+    afterEach(() => { viaModule.on = false })
+
+    it('モジュール経路で「登録のときだけ 2」なら出し、押すと厳しくせずに登録する', async () => {
+      viaModule.on = true
+      veinSecurity.mockClear()
+      const wrapper = await mountVein()
+      await tapCard(wrapper)
+      const loose = wrapper.find('[data-testid="vein-enroll-loose"]')
+      expect(loose.exists()).toBe(true)
+      await loose.trigger('click')
+      await flushPromises()
+      await vi.waitFor(() => expect(wrapper.text()).toContain('NO_FINGER'))
+      expect(veinModuleEnroll).toHaveBeenCalled()
+      expect(veinSecurity).not.toHaveBeenCalledWith(2)
+    })
+
+    it('モジュール経路でなければ出さない', async () => {
+      const wrapper = await mountVein()
+      await tapCard(wrapper)
+      expect(wrapper.find('[data-testid="vein-enroll-loose"]').exists()).toBe(false)
     })
   })
 })

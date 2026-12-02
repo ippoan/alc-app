@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
 import type { EffectScope } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { parseVeinSecuritySetting } from '~/utils/vein-security-level'
+import { parseVeinSecuritySetting, readVeinSecuritySetting, veinAuthLevel, veinEnrollLevel } from '~/utils/vein-security-level'
 
 // 指静脈モジュールの照合の厳しさを端末設定に合わせる (Refs ippoan/alc-app-s3#352)
 const connected = ref(false)
@@ -12,10 +12,26 @@ mockNuxtImport('useVeinSerial', () => () => ({ isConnected: connected, security 
 const KEY = 'alc-vein-security-level'
 
 describe('parseVeinSecuritySetting', () => {
-  it('0〜2 は数、それ以外は keep', () => {
+  it('0〜2 は数、keep / enroll2 はそのまま、それ以外は既定の enroll2', () => {
     expect(parseVeinSecuritySetting('0')).toBe(0)
     expect(parseVeinSecuritySetting('2')).toBe(2)
-    for (const v of ['keep', '3', '', null, undefined, '01']) expect(parseVeinSecuritySetting(v)).toBe('keep')
+    expect(parseVeinSecuritySetting('keep')).toBe('keep')
+    expect(parseVeinSecuritySetting('enroll2')).toBe('enroll2')
+    for (const v of ['3', '', null, undefined, '01']) expect(parseVeinSecuritySetting(v)).toBe('enroll2')
+  })
+
+  it('localStorage が使えなければ既定の enroll2', () => {
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    expect(readVeinSecuritySetting()).toBe('enroll2')
+    get.mockRestore()
+  })
+
+  it('★ 認証のときの値と、登録の間だけの値 (Refs ippoan/alc-app#745)', () => {
+    expect(veinAuthLevel('enroll2')).toBe(1)
+    expect(veinAuthLevel('keep')).toBeNull()
+    expect(veinAuthLevel(0)).toBe(0)
+    expect(veinEnrollLevel('enroll2')).toBe(2)
+    for (const v of ['keep', 0, 1, 2] as const) expect(veinEnrollLevel(v)).toBeNull()
   })
 })
 
@@ -35,7 +51,19 @@ describe('useVeinSecurityLevel', () => {
     useVeinSecurityLevel = (await import('~/composables/useVeinSecurityLevel')).useVeinSecurityLevel
   })
 
-  it('未設定は keep: つながったら読むだけで書かない', async () => {
+  it('★ 未設定は enroll2: つながったら 1 に合わせる (モジュールが 2 なら 1 を書く)', async () => {
+    security.mockImplementation(async (level?: number) => level ?? 2)
+    const s = useVeinSecurityLevel()
+    start(s)
+    expect(s.setting.value).toBe('enroll2')
+    connected.value = true
+    await nextTick()
+    await vi.waitFor(() => expect(s.moduleLevel.value).toBe(1))
+    expect(security.mock.calls).toEqual([[], [1]])
+  })
+
+  it('keep: つながったら読むだけで書かない', async () => {
+    localStorage.setItem(KEY, 'keep')
     const s = useVeinSecurityLevel()
     start(s)
     expect(s.setting.value).toBe('keep')
@@ -79,5 +107,44 @@ describe('useVeinSecurityLevel', () => {
     security.mockRejectedValue(new Error('VEIN: CAPTURE|SAY が必要です'))
     connected.value = true
     expect(await useVeinSecurityLevel().apply()).toBeNull()
+  })
+
+  describe('★ 登録の間だけ厳しくする (duringEnroll、Refs ippoan/alc-app#745)', () => {
+    it('enroll2 でつながっていれば、2 を書いてから登録し、終わったら 1 に戻す', async () => {
+      connected.value = true
+      const s = useVeinSecurityLevel()
+      const order: string[] = []
+      security.mockImplementation(async (level?: number) => { order.push(`security ${level ?? 'read'}`); return level ?? 2 })
+      expect(await s.duringEnroll(async () => { order.push('run'); return 'ok' })).toBe('ok')
+      expect(order).toEqual(['security 2', 'run', 'security read', 'security 1'])
+      expect(s.moduleLevel.value).toBe(1)
+    })
+
+    it('登録が失敗しても 1 に戻し、失敗はそのまま投げる', async () => {
+      connected.value = true
+      security.mockImplementation(async (level?: number) => level ?? 2)
+      const s = useVeinSecurityLevel()
+      await expect(s.duringEnroll(async () => { throw new Error('RC=0A') })).rejects.toThrow('RC=0A')
+      expect(security.mock.calls).toEqual([[2], [], [1]])
+    })
+
+    it('2 を書けない (古いファーム) ときは今の値のまま登録する', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      connected.value = true
+      security.mockRejectedValueOnce(new Error('ERR VEIN'))
+      const run = vi.fn(async () => 'ok')
+      expect(await useVeinSecurityLevel().duringEnroll(run)).toBe('ok')
+      expect(run).toHaveBeenCalledTimes(1)
+    })
+
+    it('keep・数の設定・つながっていないときは書かずにそのまま登録する', async () => {
+      const run = vi.fn(async () => 'ok')
+      expect(await useVeinSecurityLevel().duringEnroll(run)).toBe('ok')
+      localStorage.setItem(KEY, '1')
+      connected.value = true
+      expect(await useVeinSecurityLevel().duringEnroll(run)).toBe('ok')
+      expect(run).toHaveBeenCalledTimes(2)
+      expect(security).not.toHaveBeenCalled()
+    })
   })
 })
