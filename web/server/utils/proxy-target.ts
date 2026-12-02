@@ -56,9 +56,27 @@ export function selectProxyPrefix(input: ProxyTokens): ProxyPrefix {
 }
 
 /**
- * handler に渡す `cookieName`。dev端末の Bearer のときだけ {@link BEARER_ONLY_COOKIE_NAME}
- * (= cookie を読ませない)、それ以外は従来どおり既定の cookie。
+ * Bearer が、cookie とは**別のユーザー**の期限内の browser JWT (`aud` 無し) か。
+ *
+ * 前のログイン (Google 等) の cookie が残ったブラウザで LINE WORKS ログインすると、画面は
+ * 戻ってきたトークンを Bearer で送るのに、handler は cookie を優先して送るので、照会が前の
+ * ユーザーで行われる (運行管理者の LINE WORKS ログインが「結び付いた社員がいません」に
+ * なった)。画面が今そのユーザーとして動いているのだから、画面が送った方を使う。
+ * 期限切れの Bearer は使わない (cookie の方が新しいログインのことがある)。
+ */
+export function isNewerBrowserBearer(input: ProxyTokens, nowSec = Date.now() / 1000): boolean {
+  if (!input.bearerToken || !input.cookieToken) return false
+  const bearer = decodeJwtPayloadFromToken(input.bearerToken) as { aud?: unknown, sub?: unknown, exp?: unknown } | null
+  if (!bearer || bearer.aud !== undefined || typeof bearer.sub !== 'string' || typeof bearer.exp !== 'number') return false
+  if (bearer.exp <= nowSec) return false
+  const cookie = decodeJwtPayloadFromToken(input.cookieToken) as { sub?: unknown } | null
+  return cookie?.sub !== bearer.sub
+}
+
+/**
+ * handler に渡す `cookieName`。dev端末の Bearer と、cookie と別ユーザーの期限内の browser JWT の
+ * Bearer のときは {@link BEARER_ONLY_COOKIE_NAME} (= cookie を読ませない)、それ以外は従来どおり既定の cookie。
  */
 export function selectProxyCookieName(input: ProxyTokens): string {
-  return isDevDeviceBearer(input.bearerToken) ? BEARER_ONLY_COOKIE_NAME : AUTH_COOKIE_NAME
+  return isDevDeviceBearer(input.bearerToken) || isNewerBrowserBearer(input) ? BEARER_ONLY_COOKIE_NAME : AUTH_COOKIE_NAME
 }

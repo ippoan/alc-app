@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  AUTH_COOKIE_NAME, BEARER_ONLY_COOKIE_NAME, isDevDeviceBearer, selectProxyCookieName, selectProxyPrefix,
+  AUTH_COOKIE_NAME, BEARER_ONLY_COOKIE_NAME, isDevDeviceBearer, isNewerBrowserBearer, selectProxyCookieName, selectProxyPrefix,
 } from '../../server/utils/proxy-target'
 
 /** 署名はダミー (振り分けは署名を見ない)。 */
@@ -95,5 +95,32 @@ describe('dev端末の device JWT (claim dev_device、Refs #387)', () => {
   it('BEARER_ONLY_COOKIE_NAME は cookie の名前になり得ない (`=` は名前と値の区切り)', () => {
     expect(BEARER_ONLY_COOKIE_NAME).toBe('=')
     expect(AUTH_COOKIE_NAME).toBe('logi_auth_token')
+  })
+})
+
+// --- 前のログインの cookie が残ったブラウザ (運行管理者の LINE WORKS ログイン) ---
+describe('cookie と別ユーザーの browser JWT の Bearer は Bearer を送る', () => {
+  const NOW = 1_700_000_000 // 今より前 (既定の現在時刻では LW_BEARER は期限切れ)
+  const GOOGLE_COOKIE = jwt({ sub: 'u-google', tenant_id: 't1', role: 'admin', idp: 'google', exp: NOW + 600 })
+  const LW_BEARER = jwt({ sub: 'u-lineworks', tenant_id: 't1', role: 'admin', exp: NOW + 600 })
+
+  it('cookie と別ユーザーで期限内なら Bearer を使う', () => {
+    expect(isNewerBrowserBearer({ cookieToken: GOOGLE_COOKIE, bearerToken: LW_BEARER }, NOW)).toBe(true)
+    expect(isNewerBrowserBearer({ cookieToken: 'not-a-jwt', bearerToken: LW_BEARER }, NOW)).toBe(true)
+    expect(selectProxyCookieName({ cookieToken: GOOGLE_COOKIE, bearerToken: LW_BEARER })).toBe(AUTH_COOKIE_NAME)
+    expect(selectProxyCookieName({ cookieToken: GOOGLE_COOKIE, bearerToken: jwt({ sub: 'u-lineworks', exp: Date.now() / 1000 + 600 }) })).toBe(BEARER_ONLY_COOKIE_NAME)
+    expect(selectProxyPrefix({ cookieToken: GOOGLE_COOKIE, bearerToken: LW_BEARER })).toBe('/alc-proxy')
+  })
+
+  it('同じユーザー・期限切れ・device JWT・cookie か Bearer が無いときは今までどおり cookie', () => {
+    expect(isNewerBrowserBearer({ cookieToken: jwt({ sub: 'u-lineworks' }), bearerToken: LW_BEARER }, NOW)).toBe(false)
+    expect(isNewerBrowserBearer({ cookieToken: GOOGLE_COOKIE, bearerToken: LW_BEARER }, NOW + 600)).toBe(false)
+    expect(isNewerBrowserBearer({ cookieToken: GOOGLE_COOKIE, bearerToken: jwt({ sub: 'd1', aud: 'device', exp: NOW + 600 }) }, NOW)).toBe(false)
+    expect(isNewerBrowserBearer({ cookieToken: GOOGLE_COOKIE, bearerToken: jwt({ exp: NOW + 600 }) }, NOW)).toBe(false)
+    expect(isNewerBrowserBearer({ cookieToken: GOOGLE_COOKIE, bearerToken: jwt({ sub: 'u-lineworks' }) }, NOW)).toBe(false)
+    expect(isNewerBrowserBearer({ cookieToken: GOOGLE_COOKIE, bearerToken: 'not-a-jwt' }, NOW)).toBe(false)
+    expect(isNewerBrowserBearer({ bearerToken: LW_BEARER }, NOW)).toBe(false)
+    expect(isNewerBrowserBearer({ cookieToken: GOOGLE_COOKIE }, NOW)).toBe(false)
+    expect(isNewerBrowserBearer({ cookieToken: GOOGLE_COOKIE, bearerToken: LW_BEARER })).toBe(false)
   })
 })
