@@ -19,6 +19,9 @@ import { reportApiFailure } from '~/utils/equipment-failure-report'
 import type { KioskFailureType } from '~/utils/equipment-failure-report'
 import { isInPersonTenkoMethod, isResumableInAutoTab } from '~/utils/tenko-type'
 import { currentLocation } from '~/composables/useGpsFix'
+import {
+  PREVIEW_EMPLOYEE_ID, PREVIEW_EMPLOYEE_NAME, previewCarryingItems, previewSchedule, previewSession,
+} from '~/utils/tenko-preview'
 
 /** 自動点呼 (業務前) に要る血圧の記録の日数 */
 const BP_HISTORY_REQUIRED_DAYS = 10
@@ -126,13 +129,15 @@ export const RESUMABLE_TENKO_STATUSES: readonly TenkoSessionStatus[] = [
   'carrying_items_pending',
 ]
 
-export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: boolean }) {
+export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: boolean, preview?: boolean }) {
   /**
    * 最初から遠隔点呼として始めたか。**setup の 1 回だけで決まる定数**で、
    * 途中では変わらない。段の一覧 (`stepLabels` / `stepKeys`) はこの値だけを見るので、
    * 遠隔へ切り替えても**段の数が変わらず現在地がずれない**。
    */
   const remoteMode = options?.remoteMode ?? false
+  /** 画面確認 (開発用の端末のハンバーガーから開く)。実際の点呼は作らない (下の「画面確認」の節) */
+  const preview = options?.preview ?? false
   /**
    * 本人特定のときに未完了セッションも引くか (Refs ippoan/alc-app#343)。
    * **既定は `false` = 今までどおり** — この composable は通常点呼・遠隔点呼と共有なので、
@@ -209,7 +214,7 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
     session.value?.tenko_type
       ?? selectedTenkoType.value
       ?? selectedSchedule.value?.tenko_type
-      ?? (remoteMode ? 'pre_operation' : null),
+      ?? (remoteMode || preview ? 'pre_operation' : null),
   )
   const isPreOperation = computed(() => tenkoType.value === 'pre_operation')
 
@@ -874,6 +879,97 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
     medicalSentBack.value = false
   }
 
+  // --- 画面確認 (開発用の端末のハンバーガーから開く。実際の点呼は作らない) ---
+  /**
+   * 画面確認のあいだは、段を進める操作をすべて**サーバーに送らずに次の段へ移るだけ**の版に差し替える。
+   * 段の画面そのもの (`TenkoKiosk.vue` のテンプレート) は本物と同じものを出す。
+   * 段の画面が読む値 (乗務員・予定・セッション) は見本で埋める
+   */
+  /** 段の画面が読む値 (乗務員・予定・セッション) を見本で埋める */
+  function _fillPreview(next: TenkoStep) {
+    employeeId.value = PREVIEW_EMPLOYEE_ID
+    employeeName.value = PREVIEW_EMPLOYEE_NAME
+    // 画面確認では点呼種別が空にならない (既定は業務前。上の `tenkoType`)
+    const type = tenkoType.value!
+    if (!remoteMode) {
+      pendingSchedules.value = [previewSchedule(type)]
+      selectedSchedule.value = previewSchedule(type)
+    }
+    const status = next === 'cancelled' ? 'cancelled'
+      : next === 'completed' && isRemote.value ? 'judgment_pending'
+        : 'completed'
+    session.value = previewSession(type, status, isRemote.value)
+    if (next === 'carrying_items') carryingItems.value = previewCarryingItems()
+  }
+  /** 段を移る (最初の段へ戻すときは何も残さない) */
+  function previewGoTo(next: TenkoStep) {
+    error.value = null
+    startNotice.value = null
+    if (next === 'nfc') {
+      // 最初の段へ戻っても、操作帯で選んだ点呼種別は残す
+      previewSetType(selectedTenkoType.value)
+      return
+    }
+    _fillPreview(next)
+    step.value = next
+  }
+  /** 今の段の次へ (段の一覧に無い段・最後の段からは完了へ) */
+  function previewNext() {
+    const keys = stepKeys.value
+    const i = keys.indexOf(step.value)
+    previewGoTo(i >= 0 && i < keys.length - 1 ? keys[i + 1]! : 'completed')
+  }
+  /** 点呼種別を変える (遠隔点呼の最初の画面のボタンと同じ値)。段の一覧が変わるので最初の段へ戻す */
+  function previewSetType(type: TenkoType | null) {
+    reset()
+    selectedTenkoType.value = type
+  }
+  const previewActions: {
+    identifyEmployee: typeof identifyEmployee
+    selectSchedule: typeof selectSchedule
+    resumeSession: typeof resumeSession
+    proceedWithoutSchedule: typeof proceedWithoutSchedule
+    onFaceAuthComplete: typeof onFaceAuthComplete
+    onVehicleSubmit: typeof onVehicleSubmit
+    onAlcoholMeasured: typeof onAlcoholMeasured
+    onMedicalSubmit: typeof onMedicalSubmit
+    onSelfDeclarationSubmit: typeof onSelfDeclarationSubmit
+    onDailyInspectionSubmit: typeof onDailyInspectionSubmit
+    loadCarryingItems: typeof loadCarryingItems
+    onCarryingItemsSubmit: typeof onCarryingItemsSubmit
+    onInstructionConfirm: typeof onInstructionConfirm
+    onReportSubmit: typeof onReportSubmit
+    escalateToRemote: typeof escalateToRemote
+    cancel: typeof cancel
+    interrupt: typeof interrupt
+  } = {
+    identifyEmployee: async () => previewNext(),
+    selectSchedule: async () => previewNext(),
+    resumeSession: async () => previewNext(),
+    proceedWithoutSchedule: () => previewNext(),
+    onFaceAuthComplete: async () => previewNext(),
+    onVehicleSubmit: async () => previewNext(),
+    onAlcoholMeasured: async () => {
+      previewNext()
+      return false
+    },
+    onMedicalSubmit: async () => previewNext(),
+    onSelfDeclarationSubmit: async () => previewNext(),
+    onDailyInspectionSubmit: async () => previewNext(),
+    loadCarryingItems: async () => {
+      carryingItems.value = previewCarryingItems()
+    },
+    onCarryingItemsSubmit: async () => previewNext(),
+    onInstructionConfirm: async () => previewNext(),
+    onReportSubmit: async () => previewNext(),
+    escalateToRemote: async (reason: TenkoRemoteEscalationReason) => {
+      escalatedToRemote.value = true
+      escalationReason.value = reason
+    },
+    cancel: async () => previewGoTo('cancelled'),
+    interrupt: async () => previewGoTo('interrupted'),
+  }
+
   return {
     // State
     step,
@@ -924,5 +1020,11 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
     cancel,
     interrupt,
     reset,
+
+    // 画面確認
+    previewGoTo,
+    previewNext,
+    previewSetType,
+    ...(preview ? previewActions : {}),
   }
 }

@@ -138,7 +138,7 @@ onMounted(() => {
 })
 
 // --- 運行者サブタブ ---
-type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'it' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'cam_mine'
+type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'cam_mine'
 const driverSubTab = ref<DriverSubTab>(
   route.query.tab === 'tenko' ? 'tenko'
   : route.query.tab === 'demo' ? 'demo'
@@ -151,6 +151,9 @@ const driverSubTab = ref<DriverSubTab>(
   : route.query.tab === 'dev_records' && isDevDevice('kiosk') ? 'dev_records'
   // 指静脈の確認 (Refs ippoan/alc-app#436)。dev_records と同じく dev の印がある端末でだけ開く
   : route.query.tab === 'vein_test' && isDevDevice('kiosk') ? 'vein_test'
+  // 自動点呼・遠隔点呼の画面確認 (実際の点呼を作らず画面だけ移る)。dev_records と同じく dev の印がある端末でだけ開く
+  : route.query.tab === 'tenko_preview' && isDevDevice('kiosk') ? 'tenko_preview'
+  : route.query.tab === 'remote_preview' && isDevDevice('kiosk') ? 'remote_preview'
   // IT点呼 は印に関係なくどの端末でも開ける
   : route.query.tab === 'it' ? 'it'
   // 指静脈の登録 (Vein Station がつながっていなければ画面がそう案内する)
@@ -200,7 +203,10 @@ const DEV_RECORDS_TAB: SubTabDef = { key: 'dev_records', label: '開発用の記
 // 指静脈の確認 (Refs ippoan/alc-app#436): 普段の画面の自動照合と取り合わずに、ファームの試験コマンドを
 // 打つ専用タブ。出す条件・印が下りたときの戻し方は「開発用の記録」と同じ
 const VEIN_TEST_TAB: SubTabDef = { key: 'vein_test', label: '指静脈の確認' }
-const DEV_ONLY_TABS: readonly DriverSubTab[] = ['dev_records', 'vein_test']
+// 自動点呼・遠隔点呼の画面確認: 実際の点呼を作らず、段の画面だけを順に見る。出す条件・戻し方は「開発用の記録」と同じ
+const TENKO_PREVIEW_TAB: SubTabDef = { key: 'tenko_preview', label: '自動点呼の画面確認' }
+const REMOTE_PREVIEW_TAB: SubTabDef = { key: 'remote_preview', label: '遠隔点呼の画面確認' }
+const DEV_ONLY_TABS: readonly DriverSubTab[] = ['dev_records', 'vein_test', 'tenko_preview', 'remote_preview']
 const devKioskMark = ref(isDevDevice('kiosk'))
 function refreshDevKioskMark() {
   devKioskMark.value = isDevDevice('kiosk')
@@ -240,7 +246,7 @@ const menuTabs = computed(() => [
   IT_TENKO_TAB,
   ...VEIN_TOOL_ITEMS,
   ...(hasOwnCamera.value ? [CAM_MINE_TAB] : []),
-  ...(devKioskMark.value ? [DEV_RECORDS_TAB, VEIN_TEST_TAB] : []),
+  ...(devKioskMark.value ? [DEV_RECORDS_TAB, VEIN_TEST_TAB, TENKO_PREVIEW_TAB, REMOTE_PREVIEW_TAB] : []),
 ])
 // ハンバーガーのアイコンを点灯するか (= 今選んでいるタブがメニュー側にあるか)。
 // 配列から導出するので、可視側へ移った `bp` を選んでもアイコンは点かない
@@ -663,6 +669,8 @@ function onRoleTabClick(role: RoleTab) {
           <TenkoKiosk v-if="driverSubTab === 'remote'" :remote-mode="true" :landscape="isAndroidLandscape" class="flex-1 min-h-0" />
           <TenkoKiosk v-if="driverSubTab === 'remote_demo'" :remote-mode="true" :demo-mode="true" :landscape="isAndroidLandscape" class="flex-1 min-h-0" />
           <TenkoKiosk v-if="driverSubTab === 'demo'" :demo-mode="true" :landscape="isAndroidLandscape" class="flex-1 min-h-0" />
+          <TenkoKiosk v-if="driverSubTab === 'tenko_preview'" :preview-mode="true" :landscape="isAndroidLandscape" class="flex-1 min-h-0" />
+          <TenkoKiosk v-if="driverSubTab === 'remote_preview'" :remote-mode="true" :preview-mode="true" :landscape="isAndroidLandscape" class="flex-1 min-h-0" />
           <DeviceSettings v-if="driverSubTab === 'device'" class="flex-1 min-h-0" />
           <!-- 血圧測定タブ。血圧だけを測る端末はこのタブを start_url に持つ manifest で
                インストールする (Refs ippoan/alc-app-s3#135) -->

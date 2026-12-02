@@ -1112,6 +1112,89 @@ describe('pages/index — 指静脈の確認タブ (Refs ippoan/alc-app#436)', (
   })
 })
 
+describe('pages/index — 自動点呼・遠隔点呼の画面確認 (dev の印がある端末だけ)', () => {
+  // 実際の点呼を作らず、段の画面だけを順に見る。出す条件・戻し方は「開発用の記録」と同じ
+  let wrapper: VueWrapper | null = null
+  const HAMBURGER = 'M4 6h16M4 12h16M4 18h16'
+  const LABELS = ['自動点呼の画面確認', '遠隔点呼の画面確認']
+
+  beforeEach(() => {
+    bpUi.state.value = 'unused'
+    landscape.on.value = false
+  })
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    clearDevDeviceMark('kiosk')
+    localStorage.clear()
+  })
+
+  async function toggleMenu(w: VueWrapper) {
+    const b = w.findAll('button').find(x => x.html().includes(HAMBURGER))
+    if (!b) throw new Error('hamburger not found')
+    await b.trigger('click')
+    await nextTick()
+  }
+
+  function menuLabels(w: VueWrapper) {
+    return w.find('.absolute.right-0').findAll('button').map(b => b.text())
+  }
+
+  function previewKiosk(w: VueWrapper) {
+    return w.findAllComponents(TenkoKiosk).find(c => !!c.props('previewMode'))
+  }
+
+  it('dev の印が無い端末ではメニューに出ない', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    await toggleMenu(wrapper)
+    for (const l of LABELS) expect(menuLabels(wrapper)).not.toContain(l)
+  })
+
+  it('★ dev の印がある端末ではメニューに出て、自動点呼の画面確認を選ぶと画面確認のキオスクが開く', async () => {
+    noteDeviceToken('kiosk', devDeviceJwt())
+    wrapper = await mountIndex('/?role=driver')
+    await toggleMenu(wrapper)
+    for (const l of LABELS) expect(menuLabels(wrapper)).toContain(l)
+    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === LABELS[0])!.trigger('click')
+    await nextTick()
+    const k = previewKiosk(wrapper)
+    expect(k?.props('remoteMode')).toBeFalsy()
+  })
+
+  it('★ ?tab=remote_preview で遠隔点呼の画面確認が開く', async () => {
+    noteDeviceToken('kiosk', devDeviceJwt())
+    wrapper = await mountIndex('/?role=driver&tab=remote_preview')
+    expect(previewKiosk(wrapper)?.props('remoteMode')).toBe(true)
+  })
+
+  it('★ ?tab=tenko_preview で自動点呼の画面確認が開く', async () => {
+    noteDeviceToken('kiosk', devDeviceJwt())
+    wrapper = await mountIndex('/?role=driver&tab=tenko_preview')
+    expect(previewKiosk(wrapper)?.props('remoteMode')).toBeFalsy()
+  })
+
+  it('dev の印が無い端末が ?tab=tenko_preview / remote_preview で開いても通常点呼になる', async () => {
+    for (const tab of ['tenko_preview', 'remote_preview']) {
+      wrapper = await mountIndex(`/?role=driver&tab=${tab}`)
+      expect(previewKiosk(wrapper)).toBeUndefined()
+      expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
+      wrapper.unmount()
+      wrapper = null
+    }
+  })
+
+  it('★ 機体を抜いて印が下りたら、画面確認から通常点呼へ戻る', async () => {
+    noteDeviceToken('kiosk', devDeviceJwt())
+    wrapper = await mountIndex('/?role=driver&tab=remote_preview')
+    expect(previewKiosk(wrapper)).toBeTruthy()
+    noteDeviceToken('kiosk', null)
+    await nextTick()
+    expect(previewKiosk(wrapper)).toBeUndefined()
+    expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
+  })
+})
+
 describe('pages/index — 指静脈の登録 (メニュー)', () => {
   // 血圧計を使わない端末では血圧測定がハンバーガーの奥にあり、その下の登録の入口が見つけにくい。
   // ハンバーガーに直接出す (Vein Station がつながっていなければ登録の画面がそう案内する)
