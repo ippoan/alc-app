@@ -55,10 +55,14 @@ mockNuxtImport('useFaceSync', () => () => ({
 }))
 
 // ログイン中か (LINE WORKS ログインで運行管理者を通す流れはテストが立てる)。テストごとに false へ戻す
-const auth = vi.hoisted(() => ({ loggedIn: null as unknown as import('vue').Ref<boolean> }))
+const auth = vi.hoisted(() => ({
+  loggedIn: null as unknown as import('vue').Ref<boolean>,
+  user: null as unknown as import('vue').Ref<{ id: string } | null>,
+}))
 const logoutInPlaceMock = vi.fn(async () => {})
 mockNuxtImport('useAuth', () => () => ({
   isAuthenticated: auth.loggedIn,
+  user: auth.user,
   deviceId: ref('device-test-1'),
   logoutInPlace: logoutInPlaceMock,
 }))
@@ -136,6 +140,7 @@ function mountGate(requiredRole: 'manager' | 'admin') {
 
 beforeEach(() => {
   auth.loggedIn = ref(false)
+  auth.user = ref(null)
   getMyLinkedEmployeeMock.mockClear()
   logoutInPlaceMock.mockClear()
   veinOpts = null
@@ -744,6 +749,38 @@ describe('RoleAuthGate — 運行管理者は LINE WORKS ログインでも入�
     expect(failed.text()).toContain(AUTH_FAILED)
     expect(setManagerIdMock).not.toHaveBeenCalled()
     failed.unmount()
+  })
+
+  it('前のログイン (Google) で引いている途中に LINE WORKS のトークンへ替わったら、前の結果を捨てて引き直す', async () => {
+    let resolveFirst!: (v: { employee: null }) => void
+    getMyLinkedEmployeeMock
+      .mockImplementationOnce(() => new Promise(r => { resolveFirst = r }))
+      .mockResolvedValueOnce({ employee: linked })
+    auth.user.value = { id: 'user-google' }
+    auth.loggedIn.value = true
+    const wrapper = await mountGate('manager')
+    await wrapper.vm.$nextTick()
+    auth.user.value = { id: 'user-lineworks' }
+    await wrapper.vm.$nextTick()
+    resolveFirst({ employee: null })
+    await settle(wrapper)
+    expect(getMyLinkedEmployeeMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).not.toContain('ログイン中のアカウントに結び付いた社員がいません')
+    expect(wrapper.text()).toContain('テスト管理 (運行管理者) としてログイン中')
+    wrapper.unmount()
+  })
+
+  it('結び付けが無いと出た後でも、ログインが替われば引き直す', async () => {
+    auth.user.value = { id: 'user-google' }
+    auth.loggedIn.value = true
+    const wrapper = await mountGate('manager')
+    await settle(wrapper)
+    expect(wrapper.text()).toContain('ログイン中のアカウントに結び付いた社員がいません')
+    getMyLinkedEmployeeMock.mockResolvedValueOnce({ employee: linked })
+    auth.user.value = { id: 'user-lineworks' }
+    await settle(wrapper)
+    expect(wrapper.text()).toContain('テスト管理 (運行管理者) としてログイン中')
+    wrapper.unmount()
   })
 
   it('確かめている間は欄の代わりに「確認中」を出し、二重に引かない', async () => {
