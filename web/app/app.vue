@@ -118,7 +118,9 @@ onMounted(async () => {
 // アプリから起動したときもロールが保たれる。
 const route = useRoute()
 const manifestRole = computed(() => manifestRoleFromQuery(route.query))
-const { manifestHref, themeColor } = useRoleManifest(manifestRole)
+// 画面の中で役割を切り替えたら、その役割の manifest を指す (`useManifestRoleOverride` 参照)
+const manifestRoleOverride = useManifestRoleOverride()
+const { manifestHref, themeColor } = useRoleManifest(computed(() => manifestRoleOverride.value ?? manifestRole.value))
 
 // --- 二重起動の検知 (Refs #204) ---
 // 同じ role の PWA / タブが既に開いていれば案内を出して本体を描かない。

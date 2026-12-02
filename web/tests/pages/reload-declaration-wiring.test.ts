@@ -53,7 +53,7 @@ const ROLES: Record<string, Row | 'driver-tabs' | 'manager-tabs'> = {
   admin: { components: ['AdminDashboard'], declares: null, reason: '編集' },
   general: { components: ['GeneralDashboard'], declares: null, reason: '編集' },
   // 点呼受付は並べるだけ。申告は中の TenkoRemoteAdminView (運行管理者のタブの行) と TenkoItAdminView (下の NESTED) がそれぞれ出す
-  tenko_desk: { components: ['TenkoDeskView'], declares: null, reason: '中の遠隔点呼と IT点呼 が申告する' },
+  tenko_desk: { components: ['TenkoDeskInstall', 'TenkoDeskView'], declares: null, reason: '中の遠隔点呼と IT点呼 が申告する' },
 }
 
 /**
