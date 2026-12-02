@@ -8,8 +8,8 @@
 // admin browser JWT があれば api.ts の request() が same-origin proxy
 // (/api/proxy → auth-worker /alc-proxy) 経由にするので、ここは素直に呼ぶだけでよい。
 //
-// 並びは backend 固定で `created_at DESC`。総件数は返らない (ingest テーブルが
-// 伸び続けるため) ので、ページャは has_more と offset だけで組む。
+// ページは 1 回の点呼単位で区切る (`per_session`。1 行 = 1 点呼に揃える)。点呼は最後の受信が
+// 新しい順で、その点呼の測定が全部届く。全体の件数 (測定・点呼) は API の total・total_sessions。
 import { getEmployees, getMeasurements, getTenkoOffices, listHubMeasurements, type RequestTokenScope } from '~/utils/api'
 import { toCsv, saveCsv } from '~/utils/csv'
 import { readAlcohol, alcoholResultLabel, alcoholResultClass, type AlcoholPayload } from '~/utils/alcohol'
@@ -31,9 +31,7 @@ const props = withDefaults(defineProps<{
    * - `timecard`… 打刻だけ
    * - `all`     … 両方 (既定。従来の「ハブ測定値」タブ)
    *
-   * `timecard` は API の kind 絞り込みに載せられるが、`tenko` は「timecard 以外」
-   * という否定条件で API 側に無いので**取得後に落とす**。そのため 1 ページの
-   * 表示件数が PAGE_SIZE より少なくなることがある (次ページは has_more で辿れる)。
+   * `timecard` は API の kind 絞り込みに、`tenko` は除く kind (`exclude_kind`) に載せる。
    */
   scope?: 'all' | 'tenko' | 'timecard'
   /**
@@ -248,6 +246,7 @@ async function fetchPage(at: number, limit: number): Promise<HubMeasurementsResp
     office_id: officeId.value || undefined,
     kind: kind.value || (props.scope === 'timecard' ? KIND_TIMECARD : undefined),
     exclude_kind: props.scope === 'tenko' ? KIND_TIMECARD : undefined,
+    per_session: true,
     from: toIso(from.value),
     to: toIso(to.value),
     limit,
@@ -386,13 +385,14 @@ async function openMeasurementForRow(row: SessionRow) {
 // 前後のページに分かれて出る (API は測定単位で offset を切るため)。件数表示に
 // 測定と点呼の両方を出して、行数と件数が合わないのを迷わせない。
 const pageLabel = computed(() => {
-  const range = `${offset.value + 1}〜${offset.value + items.value.length} 件目 (${sessions.value.length} 点呼)`
-  return total.value ? `${range} / 全 ${total.value.items} 件 (${total.value.sessions} 点呼)` : range
+  // offset は点呼の数 (per_session)。API が古くて件数を返さない間は測定単位のままなので従来の出し方
+  if (!total.value) return `${offset.value + 1}〜${offset.value + items.value.length} 件目 (${sessions.value.length} 点呼)`
+  return `${offset.value + 1}〜${offset.value + sessions.value.length} 点呼目 / 全 ${total.value.sessions} 点呼 (測定 ${total.value.items} 件)`
 })
 
 // --- CSV 出力 (今の絞り込みの全ページ。画面と同じく 1 回の点呼を 1 行に畳む) ---
 
-/** 1 回に引く件数 (API の上限) と、引くページ数の上限 (止まらない取得を防ぐ) */
+/** 1 回に引く点呼の数 (API の上限) と、引くページ数の上限 (止まらない取得を防ぐ) */
 const CSV_PAGE_SIZE = 200
 const CSV_MAX_PAGES = 50
 const isDownloading = ref(false)
@@ -702,7 +702,7 @@ onMounted(() => {
         </table>
       </div>
 
-      <!-- ページャ: 総件数は API が返さないので has_more と offset だけで組む -->
+      <!-- ページャ: 点呼単位 (offset・PAGE_SIZE は点呼の数)。次のページの有無は has_more -->
       <div v-if="items.length > 0" class="flex items-center justify-between mt-4">
         <span class="text-sm text-gray-500">{{ pageLabel }}</span>
         <div class="flex gap-2">
