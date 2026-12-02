@@ -129,6 +129,7 @@ import {
   getInPersonScope,
   getVehicleCandidates,
   getLineworksUsers,
+  getMyLinkedEmployee,
   linkBpNotifyByName,
   listCamClipsCameras,
   listCamClipsCamerasForTenko,
@@ -3784,6 +3785,12 @@ describe.skipIf(isLive)('血圧の通知の設定 (#436)', () => {
     mockFetch.mockResolvedValueOnce(okJson({ users: [] }))
     await expect(getLineworksUsers()).resolves.toEqual({ users: [] })
     expect(mockFetch.mock.calls[0][0]).toMatch(/\/bp-notify\/lineworks-users$/)
+  })
+
+  it('ログイン中の人に結び付いた社員を GET で取る', async () => {
+    mockFetch.mockResolvedValueOnce(okJson({ employee: null }))
+    await expect(getMyLinkedEmployee()).resolves.toEqual({ employee: null })
+    expect(mockFetch.mock.calls[0][0]).toMatch(/\/bp-notify\/me$/)
   })
 
   it('氏名での結び付けは dry_run を body に載せて POST する', async () => {
