@@ -1,0 +1,197 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ref } from 'vue'
+import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
+import { flushPromises } from '@vue/test-utils'
+import TenkoKiosk from '~/components/TenkoKiosk.vue'
+
+// 画面確認 (previewMode) は**実際の点呼を作らない**: サーバー・機器・カメラ・通話のどれにも触れないことを見る。
+// 段の状態は本物の useTenkoKiosk (preview) が持つ
+
+const api = vi.hoisted(() => ({
+  startMeasurement: vi.fn(),
+  updateMeasurement: vi.fn(),
+  getTenkoSession: vi.fn(),
+  cancelTenkoSession: vi.fn(),
+  getEmployeeByNfcId: vi.fn(),
+  getEmployeeByCode: vi.fn(),
+  getPendingSchedules: vi.fn(),
+  startTenkoSession: vi.fn(),
+  submitMedical: vi.fn(),
+  getCarryingItems: vi.fn(),
+}))
+vi.mock('~/utils/api', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/api')>()),
+  ...api,
+}))
+
+const failureReport = vi.hoisted(() => ({ reportFailure: vi.fn(), reportApiFailure: vi.fn() }))
+vi.mock('~/utils/equipment-failure-report', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/equipment-failure-report')>()),
+  ...failureReport,
+}))
+
+const webRtc = { connect: vi.fn(async () => {}), disconnect: vi.fn(), startStreaming: vi.fn(async () => {}) }
+mockNuxtImport('useWebRtc', () => () => ({
+  isConnected: ref(false),
+  isPeerConnected: ref(false),
+  remoteStream: ref(null),
+  error: ref(null),
+  ...webRtc,
+}))
+
+const cameraStart = vi.fn(async () => {})
+mockNuxtImport('useCamera', () => () => ({
+  stream: ref(null),
+  videoRef: ref(null),
+  isActive: ref(false),
+  start: cameraStart,
+  stop: vi.fn(),
+  takeSnapshotAsync: vi.fn(),
+}))
+
+const blow = {
+  retryPendingUploads: vi.fn(async () => {}),
+  startCamera: vi.fn(async () => true),
+  finishRecording: vi.fn(async () => {}),
+  uploadRecording: vi.fn(),
+}
+mockNuxtImport('useBlowVideoRecording', () => () => ({
+  videoRef: ref(null),
+  isCameraActive: ref(false),
+  isRecording: ref(false),
+  uploadStatus: ref(null),
+  onAlcStateChange: vi.fn(),
+  reset: vi.fn(),
+  ...blow,
+}))
+
+const stage = { syncStep: vi.fn(), sendResult: vi.fn(), sendMeasurementId: vi.fn() }
+mockNuxtImport('useCoreS3Stage', () => () => stage)
+
+const otaConnect = vi.fn(async () => {})
+mockNuxtImport('useTimecardWatch', () => () => ({ connect: otaConnect, disconnect: vi.fn() }))
+
+const vein = {
+  busy: ref(false),
+  again: ref(false),
+  error: ref<string | null>(null),
+  reRegister: ref<string | null>(null),
+  identify: vi.fn(async () => {}),
+  prewrite: vi.fn(),
+  sync: vi.fn(async () => {}),
+}
+mockNuxtImport('useVeinEmployeeIdentify', () => () => vein)
+
+mockNuxtImport('useFaceSync', () => () => ({ isSyncing: ref(false), sync: vi.fn(async () => {}) }))
+mockNuxtImport('useDemoMode', () => () => ({ isDemoMode: ref(false) }))
+mockNuxtImport('useBleGateway', () => () => ({
+  latestTemperature: ref(null),
+  latestBloodPressure: ref(null),
+  error: ref(null),
+}))
+mockNuxtImport('useBpUiEnabled', () => () => ({ bpUiState: ref('unused'), showBpUi: ref(true) }))
+
+async function mountPreview(remoteMode = false) {
+  return await mountSuspended(TenkoKiosk, { shallow: true, props: { previewMode: true, remoteMode } })
+}
+
+function expectUntouched() {
+  for (const [name, fn] of Object.entries(api)) expect(fn, name).not.toHaveBeenCalled()
+  expect(webRtc.connect).not.toHaveBeenCalled()
+  expect(cameraStart).not.toHaveBeenCalled()
+  expect(blow.retryPendingUploads).not.toHaveBeenCalled()
+  expect(blow.startCamera).not.toHaveBeenCalled()
+  expect(stage.syncStep).not.toHaveBeenCalled()
+  expect(otaConnect).not.toHaveBeenCalled()
+  expect(vein.identify).not.toHaveBeenCalled()
+  expect(vein.prewrite).not.toHaveBeenCalled()
+  expect(vein.sync).not.toHaveBeenCalled()
+}
+
+describe('TenkoKiosk 画面確認 (previewMode)', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('操作帯で全部の段・中断・中止へ移れて、どこにも触れない', async () => {
+    const w = await mountPreview()
+    expect(w.find('[data-testid="preview-bar"]').text()).toContain('点呼は記録されません')
+    const keys = ['schedule_select', 'face_auth', 'vehicle', 'medical', 'self_declaration', 'daily_inspection',
+      'carrying_items', 'alcohol', 'instruction', 'completed', 'interrupted', 'cancelled', 'nfc']
+    for (const key of keys) {
+      await w.find(`[data-testid="preview-step-${key}"]`).trigger('click')
+      await flushPromises()
+      expect(w.find(`[data-testid="preview-step-${key}"]`).classes()).toContain('bg-amber-600')
+    }
+    // 本人確認の段は Vein Station が無くても止めずに案内とボタンを出す
+    await w.find('[data-testid="preview-step-face_auth"]').trigger('click')
+    expect(w.find('[data-testid="vein-missing"]').exists()).toBe(false)
+    await w.find('[data-testid="vein-identify"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="preview-step-vehicle"]').classes()).toContain('bg-amber-600')
+    // 次へ
+    await w.find('[data-testid="preview-next"]').trigger('click')
+    expect(w.find('[data-testid="preview-step-medical"]').classes()).toContain('bg-amber-600')
+    expectUntouched()
+  })
+
+  it('業務後に切り替えると運行報告の段が出る', async () => {
+    const w = await mountPreview()
+    expect(w.find('[data-testid="preview-step-report"]').exists()).toBe(false)
+    await w.find('[data-testid="preview-type-post_operation"]').trigger('click')
+    expect(w.find('[data-testid="preview-step-report"]').exists()).toBe(true)
+    expect(w.find('[data-testid="preview-type-post_operation"]').classes()).toContain('bg-amber-600')
+    await w.find('[data-testid="preview-type-pre_operation"]').trigger('click')
+    expect(w.find('[data-testid="preview-step-report"]').exists()).toBe(false)
+  })
+
+  it('NFC の読み取り・社員番号の入力は照会せずに次の段へ', async () => {
+    const w = await mountPreview()
+    w.findComponent({ name: 'NfcStatus' }).vm.$emit('read', 'nfc-1')
+    await flushPromises()
+    expect(w.find('[data-testid="preview-step-schedule_select"]').classes()).toContain('bg-amber-600')
+
+    await w.find('[data-testid="preview-step-nfc"]').trigger('click')
+    const manual = w.findAll('button').find(b => b.text() === '手動でIDを入力する')!
+    await manual.trigger('click')
+    await w.find('input[type="text"]').setValue('001')
+    await w.findAll('button').find(b => b.text() === '次へ')!.trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="preview-step-schedule_select"]').classes()).toContain('bg-amber-600')
+    expectUntouched()
+  })
+
+  it('アルコールの段は測定器を使わず (デモ表示)、結果で次の段へ。測定の記録は作らない', async () => {
+    const w = await mountPreview()
+    await w.find('[data-testid="preview-step-alcohol"]').trigger('click')
+    await flushPromises()
+    const alc = w.findComponent({ name: 'AlcMeasurement' })
+    expect(alc.props('demoMode')).toBe(true)
+    alc.vm.$emit('result', { alcoholValue: 0, resultType: 'normal', measuredAt: new Date() })
+    await flushPromises()
+    expect(w.find('[data-testid="preview-step-instruction"]').classes()).toContain('bg-amber-600')
+    expect(stage.sendResult).not.toHaveBeenCalled()
+    expect(blow.finishRecording).not.toHaveBeenCalled()
+    expectUntouched()
+  })
+
+  it('遠隔点呼の判定待ちは通話をつながず、「点呼をやめる」は最初の画面へ戻るだけ', async () => {
+    const w = await mountPreview(true)
+    await w.find('[data-testid="preview-step-completed"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="calling-manager"]').exists()).toBe(true)
+    await w.find('[data-testid="cancel-no-manager"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="preview-step-nfc"]').classes()).toContain('bg-amber-600')
+    expectUntouched()
+  })
+
+  it('体温・血圧の段で遠隔点呼に切り替えても通話はつながない', async () => {
+    const w = await mountPreview()
+    await w.find('[data-testid="preview-step-medical"]').trigger('click')
+    await w.findAll('button').find(b => b.text() === '遠隔点呼に切り替える')!.trigger('click')
+    await w.findAll('button').find(b => b.text() === '血圧計の故障')!.trigger('click')
+    await flushPromises()
+    // 見出しが遠隔点呼に変わる (切り替えの帯は ClientOnly の中なので shallow では出ない)
+    expect(w.find('h1').text()).toBe('遠隔点呼')
+    expectUntouched()
+  })
+})

@@ -14,7 +14,21 @@ const props = defineProps<{
   demoMode?: boolean
   remoteMode?: boolean
   landscape?: boolean
+  /**
+   * 画面確認 (開発用の端末のハンバーガーから開く)。実際の点呼を作らず、段の画面だけを順に見せる —
+   * サーバー・機器 (CoreS3・Vein Station・カメラ・マイク)・通話には一切触れない
+   */
+  previewMode?: boolean
 }>()
+/** 画面確認か (setup の 1 回で決まる) */
+const isPreview = props.previewMode === true
+/** 画面確認の操作帯の点呼種別 */
+const PREVIEW_TYPES = ['pre_operation', 'post_operation'] as const
+/** 画面確認の操作帯で、段の一覧に無い画面 (途中で止まったときの画面) */
+const PREVIEW_EXTRA_STEPS: { key: TenkoStep, label: string }[] = [
+  { key: 'interrupted', label: '中断' },
+  { key: 'cancelled', label: '中止' },
+]
 
 // シングルトン再呼出で共有状態取得
 const { isSyncing: isFaceSyncing } = useFaceSync()
@@ -56,8 +70,8 @@ const {
   onAlcoholMeasured, onMedicalSubmit, onSelfDeclarationSubmit,
   onDailyInspectionSubmit, carryingItems, loadCarryingItems, onCarryingItemsSubmit,
   onInstructionConfirm, onReportSubmit,
-  interrupt, reset,
-} = useTenkoKiosk({ remoteMode: props.remoteMode, allowResume: true })
+  interrupt, reset, previewGoTo, previewNext, previewSetType, stepKeys,
+} = useTenkoKiosk({ remoteMode: props.remoteMode, allowResume: true, preview: isPreview })
 
 // carrying_items ステップに入ったら携行品マスタをロード
 watch(() => step.value, (s) => {
@@ -82,6 +96,7 @@ const {
 } = useBlowVideoRecording()
 
 onMounted(() => {
+  if (isPreview) return
   // 7 日超のローカル録画を削除 + 未アップロード分をリトライ
   void retryPendingVideoUploads()
 })
@@ -151,7 +166,7 @@ function completedMeasurementFields(result: MeasurementResult): Record<string, u
 // **カメラを先に** — プレビューはローカルなので即出せる。逆順にすると
 // `startMeasurement` が詰まっている間プレビューが出ない
 watch(step, async (s) => {
-  if (s !== 'alcohol') return
+  if (s !== 'alcohol' || isPreview) return
   // デモモードは FC-1200 の state 変化が来ないので即録画
   if (!(await openBlowCamera())) return
   await startAlcoholMeasurement()
@@ -202,7 +217,7 @@ function onAlcDeviceError() {
 
 // PC の今の段を CoreS3 に送り、画面を連動させる (Refs ippoan/alc-app-s3#135)
 const { syncStep, sendResult, sendMeasurementId } = useCoreS3Stage()
-watch(step, syncStep, { immediate: true })
+if (!isPreview) watch(step, syncStep, { immediate: true })
 
 // セッションの測定を開始の時点で CoreS3 に渡す — 体温・血圧の記録にも載る (段に入ってから作る測定では間に合わない)
 watch(() => session.value?.measurement_id, (id) => {
@@ -295,6 +310,10 @@ const canCancelForNoManager = computed(() => isRemote.value && awaitingJudgment.
 const NO_MANAGER_CANCEL_REASON = '運行管理者が通話に出なかったため乗務員が中止'
 const cancellingNoManager = ref(false)
 async function cancelForNoManager(): Promise<void> {
+  if (isPreview) {
+    handleReset()
+    return
+  }
   const id = session.value?.id
   if (!id || cancellingNoManager.value) return
   cancellingNoManager.value = true
@@ -320,7 +339,7 @@ function stopJudgmentPoll(): void {
 }
 watch(awaitingJudgment, (waiting) => {
   stopJudgmentPoll()
-  if (!waiting) return
+  if (!waiting || isPreview) return
   judgmentTimer = setInterval(async () => {
     const id = session.value?.id
     if (!id) return
@@ -337,7 +356,7 @@ onUnmounted(stopJudgmentPoll)
 
 // 遠隔点呼: 繋ぐべき状態になったら WebRTC 接続
 watch(shouldConnectRemote, async (connectNow) => {
-  if (!connectNow || !session.value?.id) return
+  if (!connectNow || !session.value?.id || isPreview) return
   try {
     await camera.start('user')
     // カメラ映像 + マイク音声を合成して送信
@@ -422,6 +441,10 @@ const useManualInput = ref(false)
 const manualError = ref<string | null>(null)
 
 async function onNfcRead(nfcId: string) {
+  if (isPreview) {
+    await identifyEmployee('', '')
+    return
+  }
   try {
     const emp = await getEmployeeByNfcId(nfcId)
     await identifyEmployee(emp.id, emp.name)
@@ -435,6 +458,10 @@ async function onManualSubmit() {
   const input = manualIdInput.value.trim()
   if (!input) return
   manualError.value = null
+  if (isPreview) {
+    await identifyEmployee('', '')
+    return
+  }
   try {
     const emp = await getEmployeeByCode(input)
     await identifyEmployee(emp.id, emp.name)
@@ -482,12 +509,12 @@ const vein = useVeinEmployeeIdentify({
 
 /** 指静脈の照合を始めてよいか (本人確認の段・Vein Station がつながっている) */
 const useVeinForIdentity = computed(() =>
-  step.value === 'face_auth' && !isDemoMode.value
+  step.value === 'face_auth' && !isDemoMode.value && !isPreview
   && veinSerial.isSupported && veinSerial.isConnected.value,
 )
 /** 本人確認の段で止めている理由 (Vein Station が無い)。`null` なら止めていない */
 const veinMissingReason = computed<string | null>(() => {
-  if (isDemoMode.value) return null
+  if (isDemoMode.value || isPreview) return null
   if (!veinSerial.isSupported) return 'この端末では指静脈を読めません (Chrome の Web Serial が要ります)。遠隔点呼・自動点呼は Vein Station をつないだ PC で行ってください'
   if (!veinSerial.isConnected.value) return 'Vein Station (指静脈読み取り端末) が接続されていません。USB でつないでください'
   return null
@@ -500,7 +527,7 @@ watch(useVeinForIdentity, (use) => {
 
 // 点呼の開始時 (最初の画面に戻ったとき): 前回の同期から時間がたっていれば取り直す
 watch(step, (s) => {
-  if (s === 'nfc') void vein.sync({ ifOlderThanMs: VEIN_TEMPLATE_SYNC_INTERVAL_MS })
+  if (s === 'nfc' && !isPreview) void vein.sync({ ifOlderThanMs: VEIN_TEMPLATE_SYNC_INTERVAL_MS })
 })
 
 // --- 端末のシリアル OTA (Refs ippoan/alc-app-s3#279) ---
@@ -533,8 +560,8 @@ watch(isKioskIdle, (idle) => {
   if (idle) void serialOta.runQueued()
 })
 onMounted(() => {
-  // デモは実機が無いので購読しない
-  if (!isDemoMode.value) void otaWatch.connect()
+  // デモ・画面確認は実機を使わないので購読しない
+  if (!isDemoMode.value && !isPreview) void otaWatch.connect()
 })
 // 「更新中」の幕は FirmwareOtaHost.vue が描く (タブに関係なく常に在る。Refs ippoan/alc-app#403)。
 // 更新を始めてよいかの材料として、この画面が機体を使っている間を申告する
@@ -547,7 +574,7 @@ function onFaceAuthResult(result: FaceAuthResult) {
 
 // --- 本人確認のときの顔 (自己点検表 ト①「生体認証をする時の顔の画像」。Refs ippoan/alc-app#720) ---
 /** この端末のカメラで撮るか (端末の設定。デモは顔認証の画面なので撮らない) */
-const identityFaceByKiosk = computed(() => !isDemoMode.value && readIdentityFaceSource() === 'kiosk')
+const identityFaceByKiosk = computed(() => !isDemoMode.value && !isPreview && readIdentityFaceSource() === 'kiosk')
 /** 撮れなかったときの案内 (撮れなければ点呼を始めない) */
 const identityFaceError = ref<string | null>(null)
 const IDENTITY_FACE_FAILED_MESSAGE = 'カメラで顔を撮れなかったため点呼を始められません。運行管理者に連絡してください'
@@ -564,6 +591,12 @@ watch(step, async (s, prev) => {
     // 起きなくても照合は続けられる (撮る時点で撮れなければ止める)。故障は撮れなかったときに残す
   }
 })
+
+/** 指静脈で本人確認のボタン。画面確認では照合せずに次の段へ */
+function onVeinIdentifyClick() {
+  if (isPreview) onFaceAuthResult({ verified: true, similarity: 0, skipped: true, method: 'vein' })
+  else void vein.identify()
+}
 
 /** 照合が一致した瞬間の顔を撮り、本人確認として渡す。撮れなければ故障として残して止める */
 async function captureIdentityFaceAndAuth() {
@@ -583,6 +616,10 @@ async function captureIdentityFaceAndAuth() {
 
 // --- アルコール測定結果 ---
 async function onMeasurementResult(result: MeasurementResult) {
+  if (isPreview) {
+    await onAlcoholMeasured('', {})
+    return
+  }
   // 段に入ったときの測定の作成が失敗していたら、ここでもう一度作る (段は測定の保存でしか進まない)
   if (!alcoholMeasurementId.value) await startAlcoholMeasurement()
   const measurementId = alcoholMeasurementId.value
@@ -732,6 +769,56 @@ onUnmounted(() => {
           デモモード — 実機不要で点呼フローを体験できます
         </div>
       </ClientOnly>
+
+      <!-- 画面確認の操作帯: 段へ直接移る / 次へ / 業務前・業務後 (実際の点呼は作らない) -->
+      <div
+        v-if="isPreview"
+        data-testid="preview-bar"
+        :class="['w-full bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 mb-2 text-sm text-amber-900', landscape ? '' : 'max-w-md']"
+      >
+        <p class="font-medium text-center">画面確認 — 点呼は記録されません。ボタンで画面を移れます</p>
+        <div class="flex gap-2 mt-2">
+          <button
+            v-for="t in PREVIEW_TYPES"
+            :key="t"
+            :data-testid="`preview-type-${t}`"
+            class="flex-1 py-1 rounded-lg border text-xs font-bold"
+            :class="tenkoType === t ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
+            @click="previewSetType(t)"
+          >
+            {{ tenkoTypeLabel(t) }}
+          </button>
+        </div>
+        <div class="flex flex-wrap gap-1 mt-2">
+          <button
+            v-for="(key, i) in stepKeys"
+            :key="key"
+            :data-testid="`preview-step-${key}`"
+            class="px-2 py-1 rounded-full text-xs border"
+            :class="step === key ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
+            @click="previewGoTo(key)"
+          >
+            {{ stepLabels[i] }}
+          </button>
+          <button
+            v-for="extra in PREVIEW_EXTRA_STEPS"
+            :key="extra.key"
+            :data-testid="`preview-step-${extra.key}`"
+            class="px-2 py-1 rounded-full text-xs border"
+            :class="step === extra.key ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
+            @click="previewGoTo(extra.key)"
+          >
+            {{ extra.label }}
+          </button>
+        </div>
+        <button
+          data-testid="preview-next"
+          class="w-full mt-2 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold"
+          @click="previewNext"
+        >
+          次の画面へ
+        </button>
+      </div>
 
       <!-- デモ用点呼予定作成 (NFCステップのみ表示) -->
       <ClientOnly>
@@ -915,7 +1002,7 @@ onUnmounted(() => {
                 data-testid="vein-identify"
                 :disabled="vein.busy.value"
                 class="w-full px-6 py-3 bg-emerald-600 text-white rounded-xl font-medium disabled:opacity-50 hover:bg-emerald-700 transition-colors"
-                @click="vein.identify()"
+                @click="onVeinIdentifyClick"
               >
                 {{ vein.busy.value ? (vein.again.value ? 'もう一度置いてください…' : '指を置いてください…') : '指静脈で本人確認' }}
               </button>
@@ -974,7 +1061,7 @@ onUnmounted(() => {
 
           <AlcMeasurement
             :employee-id="employeeId"
-            :demo-mode="isDemoMode"
+            :demo-mode="isDemoMode || isPreview"
             @result="onMeasurementResult"
             @error="onAlcDeviceError"
             @state-change="onAlcStateChange"
