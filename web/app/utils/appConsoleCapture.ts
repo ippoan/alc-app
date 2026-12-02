@@ -22,6 +22,8 @@ export const APP_LOG_TAGS = [
   '[SERIAL]',
   // 点呼の段の移り変わりと保存の成否。点呼が未完了で止まった回の原因を後から追う (Refs #676)
   '[Measurement]',
+  // 拠点カメラ・遠隔点呼を見る側の WebRTC (offer/answer・ICE・接続の状態)。席の PC で映らない原因を後から追う
+  '[useWebRtc:admin]',
 ] as const
 
 const LEVELS = ['log', 'info', 'warn', 'error'] as const
