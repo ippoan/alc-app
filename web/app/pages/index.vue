@@ -304,7 +304,9 @@ const menuRef = ref<HTMLElement | null>(null)
 
 // 運行管理者の画面のハンバーガーメニュー (デバイス設定・指静脈の登録を開く。Refs ippoan/alc-app-s3#352)。
 // 開いている間は運行管理者の画面 (認証ゲート) の代わりにそれを出す
-type ManagerView = 'dashboard' | 'device' | 'vein_register' | 'vein_profile'
+// IT点呼 (受ける側) の画面にも同じメニューを出す。そこでは 'dashboard' が IT点呼の画面で、
+// 「遠隔点呼の試験」('remote_trial') が足される
+type ManagerView = 'dashboard' | 'device' | 'vein_register' | 'vein_profile' | 'remote_trial'
 const managerMenuOpen = ref(false)
 const managerMenuRef = ref<HTMLElement | null>(null)
 const managerView = ref<ManagerView>('dashboard')
@@ -312,6 +314,14 @@ function onManagerMenuSelect(view: ManagerView) {
   managerView.value = view
   managerMenuOpen.value = false
 }
+/** 運行管理者のメニューを出す画面 (運行管理者の画面と IT点呼の受け画面) */
+const showSeatMenu = computed(() => (activeRole.value === 'manager' && !incomingCallMode.value) || activeRole.value === 'it_tenko')
+const seatMenuHomeLabel = computed(() => activeRole.value === 'it_tenko' ? 'IT点呼の画面' : '運行管理者の画面')
+// 役割を切り替えたら、開いていたメニューの画面は閉じて各役割の画面に戻す
+watch(activeRole, () => {
+  managerView.value = 'dashboard'
+  managerMenuOpen.value = false
+})
 
 // WatchdogService ステータス (Android端末のみ)
 const { isAndroidApp } = useFingerprint()
@@ -770,7 +780,7 @@ function onRoleTabClick(role: RoleTab) {
          それ以外の画面ではつながるたびに体温計を探させる (再読み込みで OFF が残らないように)。描くものは無い -->
     <ManagerSeatThermoPause :pause="activeRole === 'manager' || activeRole === 'it_tenko' || activeRole === 'tenko_desk'" />
     <!-- ハンバーガーメニュー (デバイス設定。運行者の画面と同じ置き方) -->
-    <div v-if="activeRole === 'manager' && !incomingCallMode" class="w-full max-w-lg mx-auto px-4 mt-2 flex justify-end">
+    <div v-if="showSeatMenu" class="w-full max-w-lg mx-auto px-4 mt-2 flex justify-end">
       <div ref="managerMenuRef" class="relative">
         <button
           class="p-2 rounded-md transition-colors"
@@ -789,7 +799,16 @@ function onRoleTabClick(role: RoleTab) {
             data-testid="manager-menu-dashboard"
             @click="onManagerMenuSelect('dashboard')"
           >
-            運行管理者の画面
+            {{ seatMenuHomeLabel }}
+          </button>
+          <button
+            v-if="activeRole === 'it_tenko'"
+            class="w-full text-left px-4 py-2 text-sm transition-colors"
+            :class="managerView === 'remote_trial' ? 'bg-blue-50 text-blue-800 font-medium' : 'text-gray-700 hover:bg-gray-100'"
+            data-testid="manager-menu-remote-trial"
+            @click="onManagerMenuSelect('remote_trial')"
+          >
+            遠隔点呼の試験
           </button>
           <button
             class="w-full text-left px-4 py-2 text-sm transition-colors"
@@ -818,14 +837,14 @@ function onRoleTabClick(role: RoleTab) {
         </div>
       </div>
     </div>
-    <DeviceSettings v-if="activeRole === 'manager' && !incomingCallMode && managerView === 'device'" manager-seat class="flex-1 min-h-0" />
+    <DeviceSettings v-if="showSeatMenu && managerView === 'device'" manager-seat class="flex-1 min-h-0" />
     <!-- 指静脈の登録 (運行者の画面の ≡ と同じ画面)。閉じたら運行管理者の画面へ -->
-    <div v-if="activeRole === 'manager' && !incomingCallMode && managerView === 'vein_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4">
-      <VeinRegistration scope="manager-device" close-label="運行管理者の画面に戻る" @close="managerView = 'dashboard'" />
+    <div v-if="showSeatMenu && managerView === 'vein_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4">
+      <VeinRegistration scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
     </div>
     <!-- 指静脈の個体値の計測 (運行者の画面の ≡ と同じ画面)。閉じたら運行管理者の画面へ -->
-    <div v-if="activeRole === 'manager' && !incomingCallMode && managerView === 'vein_profile'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
-      <VeinDeviceProfilePanel scope="manager-device" close-label="運行管理者の画面に戻る" @close="managerView = 'dashboard'" />
+    <div v-if="showSeatMenu && managerView === 'vein_profile'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
+      <VeinDeviceProfilePanel scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
     </div>
     <!-- 着信通知モード: RoleAuthGate スキップ → 直接 ManagerDashboard 表示 -->
     <ManagerDashboard
@@ -880,8 +899,12 @@ function onRoleTabClick(role: RoleTab) {
     <!-- IT点呼 タブ (運行管理者側の受け画面。Refs ippoan/alc-app#387)。どの端末にもタブが出る
          (開発用の印は見ない)。**RoleAuthGate は通さない** — 運行管理者の特定 (社員番号) は
          受け画面が通話・判定の手前で自分で聞く -->
-    <div v-if="activeRole === 'it_tenko'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
+    <div v-if="activeRole === 'it_tenko' && managerView === 'dashboard'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
       <TenkoItAdminView />
+    </div>
+    <!-- 遠隔点呼の試験 (IT点呼の画面のハンバーガーから)。相手の営業所の監視カメラと自分のカメラを確かめる -->
+    <div v-if="activeRole === 'it_tenko' && managerView === 'remote_trial'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
+      <TenkoRemoteTrial @close="managerView = 'dashboard'" />
     </div>
 
     <!-- 点呼受付: 遠隔点呼と IT点呼 を並べて受ける (ログインなし。将来 IT点呼 のタブはこちらへ寄せる) -->
