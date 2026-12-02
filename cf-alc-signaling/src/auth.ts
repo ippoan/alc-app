@@ -133,6 +133,30 @@ export function decideCamDeviceAuth(result: IntrospectResult | null | undefined)
   return 101;
 }
 
+/** 拠点 PC の担当カメラ (auth-worker の端末用 proxy 経由で alc-cam ingest の `GET /cameras/mine`) */
+export const CAM_MINE_PATH = "/device-data-proxy/api/cam-clips/cameras/mine";
+
+/**
+ * 拠点 PC の鍵 (`device-cam-host`) で**見る側** (role=admin) として来たとき、その部屋がその拠点 PC の
+ * 担当カメラ (配信担当に入っているカメラ) かを確かめる。点呼の画面 (キオスク) の ≡「この拠点のカメラ」が、
+ * 管理者ログインなしで自分の拠点のカメラだけを見るための口。他の拠点のカメラ・一覧には入れない。
+ *
+ * 担当は拡張と同じ `/cameras/mine` を同じ鍵で引いて決める (鍵の sub = `alarm:<fp>` が配信担当に入っているカメラ)。
+ * 応答には RTSP の資格情報も載るが、ここでは id だけを見て捨てる。引けない・読めないときは入れない。
+ */
+export async function camHostStreamsRoom(authWorker: Fetcher, token: string, roomId: string): Promise<boolean> {
+  try {
+    const res = await authWorker.fetch(`https://auth-worker.internal${CAM_MINE_PATH}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.status !== 200) return false;
+    const body = (await res.json()) as { cameras?: Array<{ id?: unknown }> };
+    return (body.cameras ?? []).some((c) => c.id === roomId);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * worker が `/room` と `/cam-room` の device の鍵から取り出した sub を DO へ渡すヘッダ。DEV_HEADER と同じく
  * client が付けてきた同名のヘッダは worker が必ず消す / 上書きするので、DO はこの値だけを信じてよい。
