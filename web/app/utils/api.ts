@@ -2888,6 +2888,8 @@ export async function listHubMeasurements(filter: {
   to?: string
   /** 点呼の営業所に所属する機体の鍵の行だけにする */
   office_id?: string
+  /** この kind を除く (点呼の画面が打刻を外す。除いた後の件数が total に入る) */
+  exclude_kind?: string
   limit?: number
   offset?: number
 } = {}, scope: RequestTokenScope = 'default'): Promise<HubMeasurementsResponse> {
