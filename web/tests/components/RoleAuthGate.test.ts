@@ -26,6 +26,7 @@ const getEmployeeByCodeMock = vi.fn(async () => employee.value)
 const getEmployeeByNfcIdMock = vi.fn(async () => employee.value)
 const updateDeviceLastLoginMock = vi.fn(async () => {})
 const lookupEmployeeByCardMock = vi.fn(async (..._args: unknown[]) => employee.value)
+const getMyLinkedEmployeeMock = vi.fn(async (): Promise<{ employee: { id: string, name: string, role: string[] } | null }> => ({ employee: null }))
 
 vi.mock('~/utils/api', () => ({
   getEmployeeByNfcId: (...args: unknown[]) => getEmployeeByNfcIdMock(...args as []),
@@ -33,6 +34,7 @@ vi.mock('~/utils/api', () => ({
   getEmployeeById: vi.fn(async () => { throw new Error('not registered') }),
   updateDeviceLastLogin: (...args: unknown[]) => updateDeviceLastLoginMock(...args as []),
   lookupEmployeeByCard: (...args: unknown[]) => lookupEmployeeByCardMock(...args),
+  getMyLinkedEmployee: () => getMyLinkedEmployeeMock(),
 }))
 
 // 運行管理者席のカード: 警告デバイスの合図 (連番 + 照会に送る id) と、USB の機体の行の受け口
@@ -52,9 +54,13 @@ mockNuxtImport('useFaceSync', () => () => ({
   isSyncing: ref(false),
 }))
 
+// ログイン中か (LINE WORKS ログインで運行管理者を通す流れはテストが立てる)。テストごとに false へ戻す
+const auth = vi.hoisted(() => ({ loggedIn: null as unknown as import('vue').Ref<boolean> }))
+const logoutInPlaceMock = vi.fn(async () => {})
 mockNuxtImport('useAuth', () => () => ({
-  isAuthenticated: ref(false),
+  isAuthenticated: auth.loggedIn,
   deviceId: ref('device-test-1'),
+  logoutInPlace: logoutInPlaceMock,
 }))
 
 const setManagerIdMock = vi.fn()
@@ -128,6 +134,9 @@ function mountGate(requiredRole: 'manager' | 'admin') {
 }
 
 beforeEach(() => {
+  auth.loggedIn = ref(false)
+  getMyLinkedEmployeeMock.mockClear()
+  logoutInPlaceMock.mockClear()
   veinOpts = null
   veinState.ready.value = false
   veinState.busy.value = false
@@ -314,10 +323,10 @@ describe('RoleAuthGate — 運行管理者は社員番号を打てない・指�
 
   it('運行管理者の入口は社員番号の手入力を出さない (切り替えのリンクも無い)', async () => {
     const wrapper = await mountGate('manager')
-    expect(wrapper.find('input[type="text"]').exists()).toBe(false)
+    expect(wrapper.find('input[placeholder^="社員番号"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('手動でIDを入力する')
     expect(wrapper.find('[data-testid="nfc-status"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('NFC + 顔認証、または指静脈が必要です')
+    expect(wrapper.text()).toContain('NFC + 顔認証、指静脈、または LINE WORKS ログインが必要です')
     wrapper.unmount()
   })
 
@@ -624,6 +633,120 @@ describe('RoleAuthGate — 照合・指の追加の間は「機体を使用中�
     expect(isDeviceBusy.value).toBe(true)
     addState.adding.value = false
     expect(isDeviceBusy.value).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('RoleAuthGate — 運行管理者は LINE WORKS ログインでも入れる', () => {
+  const linked = { id: 'emp-test-lw', name: 'テスト管理', role: ['manager'] }
+
+  beforeEach(() => {
+    setManagerIdMock.mockClear()
+    updateDeviceLastLoginMock.mockClear()
+  })
+
+  it('ログイン前は入口に LINE WORKS の欄を出し、ドメインを入れて押すと運行管理者の画面へ戻るログインへ進む', async () => {
+    const original = window.location
+    const loc = { href: '', origin: 'https://alc.example.test' }
+    Object.defineProperty(window, 'location', { configurable: true, value: loc })
+    try {
+      const wrapper = await mountGate('manager')
+      expect(getMyLinkedEmployeeMock).not.toHaveBeenCalled()
+      const button = wrapper.find('[data-testid="lineworks-login-button"]')
+      expect(button.attributes('disabled')).toBeDefined()
+      await wrapper.find('[data-testid="lineworks-address"]').setValue(' example.test ')
+      await button.trigger('click')
+      expect(loc.href).toContain('/oauth/lineworks/redirect?address=example.test&redirect_uri=')
+      expect(decodeURIComponent(loc.href)).toContain('redirect_uri=https://alc.example.test/?role=manager')
+      wrapper.unmount()
+    }
+    finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original })
+    }
+  })
+
+  it('システム管理者の入口には LINE WORKS の欄を出さず、ログイン中でも結び付けを引かない', async () => {
+    auth.loggedIn.value = true
+    const wrapper = await mountGate('admin')
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="lineworks-login"]').exists()).toBe(false)
+    expect(getMyLinkedEmployeeMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('結び付いた社員が運行管理者なら、指静脈なしで通して端末に控える', async () => {
+    getMyLinkedEmployeeMock.mockResolvedValueOnce({ employee: linked })
+    auth.loggedIn.value = true
+    const wrapper = await mountGate('manager')
+    await settle(wrapper)
+    expect(wrapper.text()).toContain('テスト管理 (運行管理者) としてログイン中')
+    expect(setManagerIdMock).toHaveBeenCalledWith('emp-test-lw')
+    expect(updateDeviceLastLoginMock).toHaveBeenCalledWith('device-test-1', 'emp-test-lw', 'テスト管理', ['manager'])
+    wrapper.unmount()
+  })
+
+  it('ログアウトは LINE WORKS のセッションごと切る。セッションが切れたら画面も閉じる', async () => {
+    getMyLinkedEmployeeMock.mockResolvedValue({ employee: linked })
+    auth.loggedIn.value = true
+    const wrapper = await mountGate('manager')
+    await settle(wrapper)
+    const logout = wrapper.findAll('button').find(b => b.text() === 'ログアウト')!
+    await logout.trigger('click')
+    expect(logoutInPlaceMock).toHaveBeenCalledTimes(1)
+    expect(setManagerIdMock).toHaveBeenLastCalledWith(null)
+    expect(wrapper.text()).toContain('運行管理者認証')
+    wrapper.unmount()
+
+    // 無操作のログアウトなどでセッションが切れた
+    const again = await mountGate('manager')
+    await settle(again)
+    expect(again.text()).toContain('としてログイン中')
+    auth.loggedIn.value = false
+    await settle(again)
+    expect(again.text()).toContain('運行管理者認証')
+    expect(logoutInPlaceMock).toHaveBeenCalledTimes(2)
+    again.unmount()
+    getMyLinkedEmployeeMock.mockReset()
+    getMyLinkedEmployeeMock.mockResolvedValue({ employee: null })
+  })
+
+  it('結び付けが無い・権限が無い・引けないときは通さず理由を出す', async () => {
+    auth.loggedIn.value = true
+    const none = await mountGate('manager')
+    await settle(none)
+    expect(none.text()).toContain('ログイン中のアカウントに結び付いた社員がいません')
+    expect(setManagerIdMock).not.toHaveBeenCalled()
+    none.unmount()
+
+    getMyLinkedEmployeeMock.mockResolvedValueOnce({ employee: { ...linked, role: ['driver'] } })
+    const driver = await mountGate('manager')
+    await settle(driver)
+    expect(driver.text()).toContain('テスト管理さんには運行管理者の権限がありません (現在のロール: driver)')
+    driver.unmount()
+
+    getMyLinkedEmployeeMock.mockRejectedValueOnce(new Error(AUTH_FAILED))
+    const failed = await mountGate('manager')
+    await settle(failed)
+    expect(failed.text()).toContain(AUTH_FAILED)
+    expect(setManagerIdMock).not.toHaveBeenCalled()
+    failed.unmount()
+  })
+
+  it('確かめている間は欄の代わりに「確認中」を出し、二重に引かない', async () => {
+    let resolve!: (v: { employee: null }) => void
+    getMyLinkedEmployeeMock.mockImplementationOnce(() => new Promise(r => { resolve = r }))
+    auth.loggedIn.value = true
+    const wrapper = await mountGate('manager')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="lineworks-login"]').text()).toContain('確認中...')
+    auth.loggedIn.value = false
+    await wrapper.vm.$nextTick()
+    auth.loggedIn.value = true
+    await wrapper.vm.$nextTick()
+    expect(getMyLinkedEmployeeMock).toHaveBeenCalledTimes(1)
+    resolve({ employee: null })
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="lineworks-address"]').exists()).toBe(true)
     wrapper.unmount()
   })
 })

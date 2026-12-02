@@ -459,6 +459,7 @@ export function useAuth() {
     handleLineworksHash,
     refreshAccessToken,
     logout,
+    logoutInPlace,
     activateDevice,
     activateFromRegistration,
     deactivateDevice,

@@ -1289,6 +1289,21 @@ export async function getLineworksUsers(): Promise<{ users: ApiLineworksUser[] }
   return request<{ users: ApiLineworksUser[] }>('/api/bp-notify/lineworks-users', {}, 'admin')
 }
 
+/** ログイン中の LINE WORKS のユーザーに結び付いた社員 (血圧の通知の設定で結び付けた人)。無ければ null */
+export interface ApiLinkedEmployee {
+  id: string
+  name: string
+  role: string[]
+}
+
+/**
+ * ログイン中のユーザーに結び付いた社員を引く (運行管理者の入口の LINE WORKS ログイン)。
+ * 権限は問わない口 (ログインしていれば引ける)。Google のログインなど結び付けの無い人は null
+ */
+export async function getMyLinkedEmployee(): Promise<{ employee: ApiLinkedEmployee | null }> {
+  return request<{ employee: ApiLinkedEmployee | null }>('/api/bp-notify/me', {}, 'admin')
+}
+
 /** 社員の氏名と LINE WORKS のユーザーの名前で結び付ける (管理者だけ)。`dryRun` なら候補を見るだけ */
 export async function linkBpNotifyByName(dryRun: boolean): Promise<ApiBpNotifyLinkResult> {
   return request<ApiBpNotifyLinkResult>('/api/bp-notify/link-by-name', {

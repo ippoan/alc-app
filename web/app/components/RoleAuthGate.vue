@@ -1,7 +1,11 @@
 <script setup lang="ts">
 /**
  * 【セキュリティ要件】
- * - manager: 指静脈 (NFC は本人を決めて「この端末の指を足す」まで。NFC + 顔認証は MANAGER_NFC_FACE_AUTH で止めている)。Google ログイン単独では通過不可。
+ * - manager: 指静脈 (NFC は本人を決めて「この端末の指を足す」まで。NFC + 顔認証は MANAGER_NFC_FACE_AUTH で止めている)、
+ *   または **LINE WORKS ログイン** — 血圧の通知の設定で LINE WORKS のユーザーに結び付けた社員の role に
+ *   manager / admin があれば通す (`GET /api/bp-notify/me`)。指静脈は遠隔点呼の通話を始めるときに
+ *   TenkoRemoteAdminView が改めて求める (LINE WORKS で入った人も、遠隔点呼だけは指静脈で本人確認する)。
+ *   Google ログイン単独では通過不可 (Google の users の行には LINE WORKS の id が無く、結び付く社員が引けない)。
  *   **社員番号の手入力は出さない** (番号を知っていれば誰でも顔認証の段まで進めるため)。
  *   **指静脈で特定できたら顔認証は挟まない** — 指静脈が本人確認そのもの (血圧測定台と同じ扱い。
  *   照合の手順は useVeinEmployeeIdentify でキオスク・血圧測定台と共通)。権限は変わらず見る
@@ -17,7 +21,8 @@
  * (/login 後は /dashboard にリダイレクトされ顔認証が完全にスキップされるため)
  */
 import type { FaceAuthResult } from '~/types'
-import { getEmployeeByNfcId, getEmployeeByCode, getEmployeeById, lookupEmployeeByCard, updateDeviceLastLogin } from '~/utils/api'
+import { getEmployeeByNfcId, getEmployeeByCode, getEmployeeById, getMyLinkedEmployee, lookupEmployeeByCard, updateDeviceLastLogin } from '~/utils/api'
+import { lineworksLoginUrl } from '~/utils/lineworks-login'
 import { MANAGER_NFC_FACE_AUTH } from '~/utils/manager-nfc-face-auth'
 import { checkFaceApproval } from '~/utils/face-approval'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
@@ -26,7 +31,7 @@ const props = defineProps<{
   requiredRole: 'manager' | 'admin'
 }>()
 
-const { isAuthenticated, deviceId } = useAuth()
+const { isAuthenticated, deviceId, logoutInPlace } = useAuth()
 const { setManagerId, loadFromDevice, authenticatedManagerId } = useManagerAuth()
 
 // デバイスに保存された管理者情報を表示用に取得
@@ -173,6 +178,56 @@ function grantByVein(emp: { id: string; name: string; role: string[] }, via: 'FV
   return null
 }
 
+// --- LINE WORKS ログイン (運行管理者の入口だけ) ---
+const config = useRuntimeConfig()
+/** LINE WORKS のドメインまたはメール (ログインの開始に使う) */
+const lwAddress = ref('')
+/** LINE WORKS ログインで通した (ログアウトでセッションごと切る) */
+const grantedByLineworks = ref(false)
+const isCheckingLineworks = ref(false)
+const LINEWORKS_NOT_LINKED = 'ログイン中のアカウントに結び付いた社員がいません。LINE WORKS のアカウントを管理者画面の「血圧の通知」で社員に結び付けてください'
+
+function loginWithLineworks() {
+  const address = lwAddress.value.trim()
+  if (!address) return
+  window.location.href = lineworksLoginUrl(config.public.authWorkerUrl as string, window.location.origin, address, 'manager')
+}
+
+/** ログイン中のユーザーに結び付いた社員を引き、運行管理者なら通す */
+async function checkLineworksLogin() {
+  if (isGranted.value || isCheckingLineworks.value) return
+  isCheckingLineworks.value = true
+  errorMessage.value = null
+  try {
+    const { employee } = await getMyLinkedEmployee()
+    if (!employee) {
+      errorMessage.value = LINEWORKS_NOT_LINKED
+      return
+    }
+    employeeId.value = employee.id
+    employeeName.value = employee.name
+    if (!hasRole(employee.role)) {
+      errorMessage.value = `${employee.name}さんには${roleLabel[props.requiredRole]}の権限がありません (現在のロール: ${employee.role.join(', ')})`
+      return
+    }
+    authenticatedEmployee.value = { id: employee.id, name: employee.name, role: employee.role }
+    grantedByLineworks.value = true
+    grantAccess()
+  } catch (e) {
+    errorMessage.value = employeeLookupFailureMessage(e, LINEWORKS_NOT_LINKED)
+  } finally {
+    isCheckingLineworks.value = false
+  }
+}
+
+if (props.requiredRole === 'manager') {
+  watch(isAuthenticated, (loggedIn) => {
+    if (loggedIn) void checkLineworksLogin()
+    // 無操作のログアウトなどでセッションが切れたら、LINE WORKS で通した分も閉じる
+    else if (grantedByLineworks.value) resetAuth()
+  }, { immediate: true })
+}
+
 // 指静脈 (照合の手順はキオスク・血圧測定台と共通)
 const vein = useVeinEmployeeIdentify({
   label: 'manager',
@@ -268,6 +323,11 @@ onMounted(() => {
 
 // リセット
 function resetAuth() {
+  // LINE WORKS で通した人はセッションごと切る (残すとログイン中のまま、次の表示でまた通ってしまう)
+  if (grantedByLineworks.value) {
+    grantedByLineworks.value = false
+    void logoutInPlace()
+  }
   refresh.clear()
   addFingerTarget.value = null
   fingerAdd.reset()
@@ -304,7 +364,7 @@ function resetAuth() {
       <div class="bg-white rounded-2xl p-6 shadow-sm">
         <h2 class="text-lg font-semibold text-gray-700 mb-2">{{ roleLabel[requiredRole] }}認証</h2>
         <p class="text-sm text-gray-500 mb-4">
-          {{ roleLabel[requiredRole] }}機能にアクセスするには、{{ allowManualInput ? 'ID + 顔認証' : (MANAGER_NFC_FACE_AUTH ? 'NFC + 顔認証、または指静脈' : '指静脈') }}が必要です。
+          {{ roleLabel[requiredRole] }}機能にアクセスするには、{{ allowManualInput ? 'ID + 顔認証' : (MANAGER_NFC_FACE_AUTH ? 'NFC + 顔認証、指静脈、または LINE WORKS ログイン' : '指静脈か LINE WORKS ログイン') }}が必要です。
         </p>
 
         <!-- デバイスに保存された管理者情報 -->
@@ -377,6 +437,30 @@ function resetAuth() {
             >
               NFC で読み取る
             </button>
+          </div>
+
+          <!-- LINE WORKS ログイン (運行管理者の入口だけ)。結び付いた社員が運行管理者なら通す -->
+          <div v-if="requiredRole === 'manager'" data-testid="lineworks-login" class="mt-4 pt-4 border-t border-gray-100">
+            <p class="text-xs text-gray-400 mb-2">LINE WORKS でログイン</p>
+            <p v-if="isCheckingLineworks" class="text-sm text-gray-500">確認中...</p>
+            <div v-else class="flex gap-2">
+              <input
+                v-model="lwAddress"
+                data-testid="lineworks-address"
+                type="text"
+                placeholder="ドメインまたはメール"
+                class="flex-1 border rounded px-3 py-2 text-sm"
+                @keyup.enter="loginWithLineworks"
+              >
+              <button
+                data-testid="lineworks-login-button"
+                class="px-4 py-2 bg-green-600 text-white rounded-xl font-medium hover:bg-green-700 transition-colors disabled:opacity-50"
+                :disabled="!lwAddress.trim()"
+                @click="loginWithLineworks"
+              >
+                ログイン
+              </button>
+            </div>
           </div>
 
           <!-- 指静脈 (Vein Station / Vein Base が繋がっている端末だけ)。特定できたら顔認証を挟まず通す -->

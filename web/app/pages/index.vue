@@ -3,6 +3,7 @@ import type { LatestPunch } from '~/types'
 import type { PunchCardKind } from '~/utils/card-kind'
 import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
+import { lineworksLoginUrl } from '~/utils/lineworks-login'
 
 const config = useRuntimeConfig()
 const route = useRoute()
@@ -18,10 +19,7 @@ const lwDomain = ref('')
 function loginWithLineworks() {
   const input = lwDomain.value.trim()
   if (!input) return
-  const redirectUri = encodeURIComponent(window.location.origin + '/?role=general')
-  const address = encodeURIComponent(input)
-  const authWorkerUrl = (config.public.authWorkerUrl as string) || 'https://auth.ippoan.org'
-  window.location.href = `${authWorkerUrl}/oauth/lineworks/redirect?address=${address}&redirect_uri=${redirectUri}`
+  window.location.href = lineworksLoginUrl(config.public.authWorkerUrl as string, window.location.origin, input, 'general')
 }
 /**
  * この画面を測定台として扱うか — **URL の印 (`?station=bp`) と端末の名乗り
