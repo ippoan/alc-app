@@ -8,7 +8,7 @@
  * `useTimecardWatch` のコメントが 2 実装目を禁じているのと同じ理由で、
  * この一覧も 2 実装目を作らない。
  */
-import type { ApiEmployee, LatestPunch, TimePunchWithDevice } from '~/types'
+import type { ApiEmployee, TimePunchWithDevice } from '~/types'
 import { listTimePunches, getEmployees } from '~/utils/api'
 import { jstTodayStartIso } from '~/utils/jst'
 import { selectSendToken } from '~/utils/token-selection'
@@ -18,21 +18,13 @@ import { punchTenkoOf, punchTimeSourceOf, type PunchTenko, type PunchTimeSource 
 const { accessToken } = useAuth()
 const { getDeviceJwt, hasDeviceJwt } = useDeviceToken()
 
-/**
- * 引き直すたびに**最新の 1 行**を上げる (Refs ippoan/rust-alc-api#644)。
- *
- * 打刻の合図 (`useTimecardWatch`) は**この部品が既に購読している**。IC カードの
- * 打刻から次の操作へ進む導線もその合図が要るが、**購読を 2 本張らない** —
- * 張ると同じ合図で一覧の引き直しが二重に走る。ここから結果を上げて共有する。
- */
 const emit = defineEmits<{
-  latest: [LatestPunch | null]
   /**
    * 社員 ID → 表示名 (Refs ippoan/rust-alc-api#644)。
    *
-   * **この部品が社員一覧の唯一の取得元**なので、`latest` と同じ理由で**ここから上げて共有する** —
+   * **この部品が社員一覧の唯一の取得元**なので、**ここから上げて共有する** —
    * 呼び出し元が `getEmployees()` を 2 本目として叩かないため。
-   * シリアル由来の IC 打刻 (`useHubTimecardPunch`) がボタンに出す氏名に使う。
+   * シリアル由来の IC 打刻 (`useHubTimecardPunch`) が測定に載せる氏名に使う。
    */
   employees: [Record<string, string>]
 }>()
@@ -78,18 +70,6 @@ function displayName(p: TimePunchWithDevice): string {
     || (p.card_id ? `未登録カード ${p.card_id}` : '不明')
 }
 
-/** 最新行を呼び出し元へ渡す形に直す (0 件なら null)。 */
-function toLatestPunch(p: TimePunchWithDevice | undefined): LatestPunch | null {
-  if (!p) return null
-  return {
-    id: p.id,
-    employeeId: p.employee_id,
-    name: displayName(p),
-    cardKind: cardKindOf(p.card_kind),
-    punchedAt: p.punched_at,
-  }
-}
-
 /**
  * 本日の打刻を引き直す。
  *
@@ -115,7 +95,6 @@ async function loadTodayPunches() {
       tenko: punchTenkoOf(p),
     }))
     loadStatus.value = 'loaded'
-    emit('latest', toLatestPunch(res.punches[0]))
   }
   catch (e) {
     console.error('[TodayPunchHistory] Failed to load today punches:', e)

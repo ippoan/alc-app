@@ -8,7 +8,6 @@ import IndexPage from '~/pages/index.vue'
 import NormalMeasurement from '~/components/NormalMeasurement.vue'
 import TodayPunchHistory from '~/components/TodayPunchHistory.vue'
 import BloodPressureMeasurement from '~/components/BloodPressureMeasurement.vue'
-import IcPunchAlcoholPrompt from '~/components/IcPunchAlcoholPrompt.vue'
 import DeviceUnregisteredBanner from '~/components/DeviceUnregisteredBanner.vue'
 import DeviceSettings from '~/components/DeviceSettings.vue'
 import ScreenShareSender from '~/components/ScreenShareSender.vue'
@@ -34,7 +33,6 @@ import TenkoKiosk from '~/components/TenkoKiosk.vue'
 import KioskCamView from '~/components/KioskCamView.vue'
 import { clearDevDeviceMark, isDevDevice, noteDeviceToken, DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
 import { devDeviceJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
-import type { LatestPunch } from '~/types'
 
 // トップ画面のうち「警告デバイスの見張りをロールタブに関わらず始める」部分だけを見る (Refs #231)。
 // useAlarmWatch は本物、その下の singleton (デバイス / 着信購読 / 設定) だけをモックして
@@ -92,7 +90,7 @@ mockNuxtImport('useAuth', () => () => ({
   activateFromRegistration: vi.fn(),
 }))
 
-// --- 以下は NormalMeasurement / NfcStatus / IcPunchAlcoholPrompt を実物のまま繋ぐ
+// --- 以下は NormalMeasurement / NfcStatus を実物のまま繋ぐ
 // 回帰テスト用のモック (Refs ippoan/rust-alc-api#644)。他の describe は引き続き
 // shallow stub (below-card slot だけを描く手書きの stub) を使うので、実物を要求する
 // 依存だけをここでまとめてモックする (NormalMeasurement.test.ts / NfcStatus.test.ts と同じ形)
@@ -178,7 +176,7 @@ mockNuxtImport('useCoreS3Stage', () => () => ({
 }))
 
 // 本人確認前のアルコール測定の通知 (Refs ippoan/rust-alc-api#644、#287)。この回帰テストの
-// 関心は IC 打刻のボタンだけなので、モーダルが出ない (latest: null) ようにしておく
+// 関心はタッチ枠だけなので、モーダルが出ない (latest: null) ようにしておく
 mockNuxtImport('useStrayAlcohol', () => () => ({
   latest: ref(null),
 }))
@@ -796,44 +794,22 @@ describe('pages/index — 測定台かどうかを端末の名乗りで決める
   })
 })
 
-describe('pages/index — IC カードの打刻からアルコールチェックへ (Refs ippoan/rust-alc-api#644)', () => {
+describe('pages/index — IC カードからアルコールチェックへ (Refs ippoan/rust-alc-api#644)', () => {
   let wrapper: VueWrapper | null = null
 
   // NormalMeasurement は「待機中か」と「社員を指定して始める入口」を defineExpose する。
-  // index はその 2 つだけを使うので、stub も同じ 2 つを expose する。
-  // below-card slot と nfc-punch-prompt slot (NFC のタッチ枠の中) を見分けられるよう、
-  // それぞれ別の要素に描く
+  // index はその 2 つだけを使うので、stub も同じ 2 つを expose する
   const startForEmployeeMock = vi.fn(async () => true)
-  const stubIsIdle = ref(true)
   const NormalMeasurementExposeStub = defineComponent({
     name: 'NormalMeasurement',
-    props: { icPromptActive: { type: Boolean, default: false } },
     setup(_props, { expose }) {
-      expose({ isIdle: stubIsIdle, startForEmployee: startForEmployeeMock })
+      expose({ isIdle: true, startForEmployee: startForEmployeeMock })
     },
-    template: '<div class="normal-measurement-stub"><div class="nfc-touch-area"><slot name="nfc-punch-prompt" /></div><div class="below-card-area"><slot name="below-card" /></div></div>',
+    template: '<div class="normal-measurement-stub"><slot name="below-card" /></div>',
   })
-
-  function punchOf(over: Partial<LatestPunch> = {}): LatestPunch {
-    return {
-      id: 'punch-1',
-      employeeId: 'emp-1',
-      name: '山田太郎',
-      cardKind: 'other',
-      punchedAt: new Date().toISOString(),
-      ...over,
-    }
-  }
-
-  /** TodayPunchHistory (自動 stub) が引き直しで上げてくる最新行を流す */
-  async function emitLatest(w: VueWrapper, punch: LatestPunch | null) {
-    w.findComponent(TodayPunchHistory).vm.$emit('latest', punch)
-    await nextTick()
-  }
 
   beforeEach(() => {
     startForEmployeeMock.mockClear()
-    stubIsIdle.value = true
   })
 
   afterEach(() => {
@@ -841,77 +817,15 @@ describe('pages/index — IC カードの打刻からアルコールチェック
     wrapper = null
   })
 
-  it('IcPunchAlcoholPrompt は NFC のタッチ枠の中に出る（below-card ではない）', async () => {
-    wrapper = await mountIndex('/?role=driver', NormalMeasurementExposeStub)
-    const touchArea = wrapper.find('.nfc-touch-area')
-    const belowCard = wrapper.find('.below-card-area')
-    const prompt = wrapper.findComponent(IcPunchAlcoholPrompt)
-    // NormalMeasurement の状態機械の中ではなく、NFC のタッチ枠 (nfc-punch-prompt slot) に置く。
-    // below-card (打刻履歴) には出ない
-    expect(touchArea.findComponent(IcPunchAlcoholPrompt).exists()).toBe(true)
-    expect(belowCard.findComponent(IcPunchAlcoholPrompt).exists()).toBe(false)
-    expect(prompt.props('punch')).toBeNull()
-
-    const punch = punchOf()
-    await emitLatest(wrapper, punch)
-    expect(wrapper.findComponent(IcPunchAlcoholPrompt).props('punch')).toEqual(punch)
-  })
-
-  it('IcPunchAlcoholPrompt の active emit を icPromptActive として NormalMeasurement へ渡す', async () => {
-    wrapper = await mountIndex('/?role=driver', NormalMeasurementExposeStub)
-    const normalMeasurement = wrapper.findComponent(NormalMeasurementExposeStub)
-    expect(normalMeasurement.props('icPromptActive')).toBe(false)
-
-    wrapper.findComponent(IcPunchAlcoholPrompt).vm.$emit('active', true)
-    await nextTick()
-    expect(wrapper.findComponent(NormalMeasurementExposeStub).props('icPromptActive')).toBe(true)
-
-    wrapper.findComponent(IcPunchAlcoholPrompt).vm.$emit('active', false)
-    await nextTick()
-    expect(wrapper.findComponent(NormalMeasurementExposeStub).props('icPromptActive')).toBe(false)
-  })
-
-  it('通常点呼が待機中かどうかをそのまま渡す (測定中は出させない)', async () => {
-    wrapper = await mountIndex('/?role=driver', NormalMeasurementExposeStub)
-    expect(wrapper.findComponent(IcPunchAlcoholPrompt).props('idle')).toBe(true)
-
-    stubIsIdle.value = false
-    await nextTick()
-    expect(wrapper.findComponent(IcPunchAlcoholPrompt).props('idle')).toBe(false)
-  })
-
-  it('押されたら (start) その社員で測定を始める — 打刻はしない入口を使う', async () => {
-    wrapper = await mountIndex('/?role=driver', NormalMeasurementExposeStub)
-    await emitLatest(wrapper, punchOf())
-
-    wrapper.findComponent(IcPunchAlcoholPrompt).vm.$emit('start', punchOf())
-    await nextTick()
-
-    expect(startForEmployeeMock).toHaveBeenCalledTimes(1)
-    // ボタンに出るのは別の端末の打刻だけ (この端末では読んでいない = 3 つ目を渡さない)
-    expect(startForEmployeeMock).toHaveBeenCalledWith('emp-1', '山田太郎')
-  })
-
-  it('社員が解決できていない打刻では測定を始めない', async () => {
-    wrapper = await mountIndex('/?role=driver', NormalMeasurementExposeStub)
-    const punch = punchOf({ employeeId: null, name: '未登録カード 0123' })
-    await emitLatest(wrapper, punch)
-
-    wrapper.findComponent(IcPunchAlcoholPrompt).vm.$emit('start', punch)
-    await nextTick()
-
-    expect(startForEmployeeMock).not.toHaveBeenCalled()
-  })
-
-  it('★★ 機体で読んだ IC カードは、この端末で読んだ印と打刻するカードを付けて測定を始める (Refs ippoan/alc-app#436)', async () => {
+  it('★★ 機体で読んだ IC カードは、打刻するカードを付けて測定を始める (Refs ippoan/alc-app#436)', async () => {
     wrapper = await mountIndex('/?role=driver', NormalMeasurementExposeStub)
 
     expect(await hubPunch.startIc!('emp-1', '山田太郎', 'CARD-1', 'felica_idm')).toBe(true)
-    expect(startForEmployeeMock).toHaveBeenCalledWith('emp-1', '山田太郎', true, 'CARD-1', 'felica_idm')
+    expect(startForEmployeeMock).toHaveBeenCalledWith('emp-1', '山田太郎', 'CARD-1', 'felica_idm')
 
     startForEmployeeMock.mockResolvedValueOnce(false)
     expect(await hubPunch.startIc!('emp-1', '山田太郎', null)).toBe(false)
-    expect(startForEmployeeMock).toHaveBeenLastCalledWith('emp-1', '山田太郎', true, null, undefined)
+    expect(startForEmployeeMock).toHaveBeenLastCalledWith('emp-1', '山田太郎', null, undefined)
   })
 
   it('★ 通常点呼のタブが無いとき (点呼) は、IC カードで測定を始められない (false)', async () => {
@@ -920,14 +834,9 @@ describe('pages/index — IC カードの打刻からアルコールチェック
     expect(await hubPunch.startIc!('emp-1', '山田太郎', 'CARD-1')).toBe(false)
     expect(startForEmployeeMock).not.toHaveBeenCalled()
   })
-
-  it('通常点呼タブ以外 (点呼) では導線も出さない', async () => {
-    wrapper = await mountIndex('/?role=driver&tab=tenko', NormalMeasurementExposeStub)
-    expect(wrapper.findComponent(IcPunchAlcoholPrompt).exists()).toBe(false)
-  })
 })
 
-describe('pages/index — IC カードの打刻でタッチ枠にボタンが実際に出る (実物を繋いだ回帰テスト、Refs ippoan/rust-alc-api#644)', () => {
+describe('pages/index — 別の端末の打刻には反応しない (他の営業所の端末でボタンが出ていた)', () => {
   let wrapper: VueWrapper | null = null
 
   afterEach(() => {
@@ -935,25 +844,12 @@ describe('pages/index — IC カードの打刻でタッチ枠にボタンが実
     wrapper = null
   })
 
-  function icPunch(): LatestPunch {
-    return {
-      id: 'punch-1',
-      employeeId: 'emp-1',
-      name: '山田太郎',
-      cardKind: 'other',
-      punchedAt: new Date().toISOString(),
-    }
-  }
-
   /**
-   * `NormalMeasurement` / `NfcStatus` / `IcPunchAlcoholPrompt` を stub に差し替えず実物のまま繋ぐ。
-   * **`promptActive` を手で立てない** — スロットの中身 (`IcPunchAlcoholPrompt`) が自分で
-   * `active` を emit し、それが `NfcStatus` の `promptActive` に届いて初めてボタンが描画される、
-   * という実際の経路をここで踏む。`NfcStatus` 側で `punch-prompt` スロットを `v-if="promptActive"`
-   * で包むと、マウントされない → emit されない → 永久に `false` のままの鶏と卵になり、
-   * 本番で実際にこの不具合が起きた (Refs ippoan/rust-alc-api#644)
+   * 打刻の一覧はテナント全体なので、そこから案内を出すと他の営業所の端末でかざしたカードでも
+   * この端末が反応する。`NormalMeasurement` / `NfcStatus` を実物のまま繋ぎ、一覧が引き直されても
+   * タッチ枠は「NFC カードをタッチしてください」のままであることを踏む
    */
-  it('IC カードの打刻があるとき、タッチ枠にボタンが出る (スロットが v-if で包まれていない)', async () => {
+  it('★ 打刻の一覧に別の端末の IC 打刻が載っても、タッチ枠に案内のボタンを出さない', async () => {
     wrapper = await mountSuspended(IndexPage, {
       route: '/?role=driver',
       shallow: true,
@@ -963,16 +859,23 @@ describe('pages/index — IC カードの打刻でタッチ枠にボタンが実
           ClientOnly: false,
           NormalMeasurement: false,
           NfcStatus: false,
-          IcPunchAlcoholPrompt: false,
         },
       },
     })
 
-    wrapper.findComponent(TodayPunchHistory).vm.$emit('latest', icPunch())
+    wrapper.findComponent(TodayPunchHistory).vm.$emit('latest', {
+      id: 'punch-1',
+      employeeId: 'emp-1',
+      name: '山田太郎',
+      cardKind: 'other',
+      punchedAt: new Date().toISOString(),
+    })
     await nextTick()
     await nextTick()
 
-    expect(wrapper.find('[data-testid="ic-punch-alcohol"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ic-punch-alcohol"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('山田太郎')
+    expect(wrapper.findComponent({ name: 'NfcStatus' }).text()).toContain('NFC カードをタッチしてください')
   })
 })
 

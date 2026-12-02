@@ -6,7 +6,7 @@ import { readReloadContext, resetReloadContext } from '~/composables/useKioskScr
 
 // 本番 flip 後の新版への載せ替え (Refs ippoan/alc-app#387)。通常点呼・IT点呼 のタブはカードの
 // タッチを待って開いたままになるので、待機中は「いまリロードして失うものが無い」と申告する。
-// 段が `nfc` でも失うものがある間 (本人確認の照会中・手入力の途中・IC カードの打刻の案内・同期中)
+// 段が `nfc` でも失うものがある間 (本人確認の照会中・手入力の途中・同期中)
 // は申告を下ろす。読むのは plugin と同じ口 (`readReloadContext`)。
 // 従業員・カードはすべて合成値
 
@@ -117,7 +117,7 @@ function defer(mock: ReturnType<typeof vi.fn>) {
 
 const nfcShown = (wrapper: Wrapper) => wrapper.findComponent(NfcStatusStub).exists()
 const exposed = (wrapper: Wrapper) => wrapper.vm as unknown as {
-  startForEmployee: (id: string, name: string, readOnThisDevice?: boolean) => Promise<boolean>
+  startForEmployee: (id: string, name: string) => Promise<boolean>
 }
 
 async function openManualInput(wrapper: Wrapper) {
@@ -281,24 +281,13 @@ describe('NormalMeasurement — 新版への載せ替えの申告 (Refs ippoan/a
     })
   })
 
-  describe('IC カードの打刻の案内 (startForEmployee・icPromptActive)', () => {
-    it('★ 案内が出ている間は外れ、消えたら戻る', async () => {
-      const wrapper = await mountView({ icPromptActive: true })
-      expect(safe()).toBe(0)
-
-      await wrapper.setProps({ icPromptActive: false })
-      expect(safe()).toBe(1)
-      await wrapper.setProps({ icPromptActive: true })
-      expect(safe()).toBe(0)
-      wrapper.unmount()
-    })
-
-    it('★ 案内のボタンから始めた回は、測定の開始を待っている間も外れる', async () => {
+  describe('機体で読んだ社員証からの開始 (startForEmployee)', () => {
+    it('★ 社員証から始めた回は、測定の開始を待っている間も外れる', async () => {
       const starts = defer(startMeasurementMock)
       const wrapper = await mountView()
       expect(safe()).toBe(1)
 
-      const started = exposed(wrapper).startForEmployee('emp-9', 'テスト花子', true)
+      const started = exposed(wrapper).startForEmployee('emp-9', 'テスト花子')
       expect(starts).toHaveLength(1)
       expect(nfcShown(wrapper)).toBe(true)
       expect(safe()).toBe(0)
@@ -315,7 +304,7 @@ describe('NormalMeasurement — 新版への載せ替えの申告 (Refs ippoan/a
       faceSyncMock.mockImplementation(() => { throw new Error('sync broken') })
       const wrapper = await mountView()
 
-      await expect(exposed(wrapper).startForEmployee('emp-9', 'テスト花子', true)).rejects.toThrow('sync broken')
+      await expect(exposed(wrapper).startForEmployee('emp-9', 'テスト花子')).rejects.toThrow('sync broken')
       expect(nfcShown(wrapper)).toBe(true)
       expect(safe()).toBe(1)
       wrapper.unmount()

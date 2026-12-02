@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { LatestPunch } from '~/types'
 import type { PunchCardKind } from '~/utils/card-kind'
 import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
@@ -430,10 +429,10 @@ function reloadPage() {
 /**
  * IC カードの打刻から アルコールチェックへ進む導線 (Refs ippoan/rust-alc-api#644)。
  *
- * - **この端末に USB でつないだ機体が読んだカード** → `useHubTimecardPunch` が持ち主を引き、
- *   `startIc` で即測定へ進める (免許証と同じ。Refs ippoan/alc-app#436)
- * - **別の端末の打刻** → 打刻の合図で引き直した最新の行を `TodayPunchHistory` から受け取り、
- *   `IcPunchAlcoholPrompt` がその人ぶんのボタンを出す
+ * **この端末に USB でつないだ機体が読んだカード**だけ、`useHubTimecardPunch` が持ち主を引き、
+ * `startIc` で即測定へ進める (免許証と同じ。Refs ippoan/alc-app#436)。
+ * **別の端末の打刻には反応しない** — 打刻の一覧はテナント全体なので、拾うと他の営業所の
+ * 端末でかざしたカードでもこの端末に測定の案内が出てしまう。
  *
  * **判定も測定の開始も `NormalMeasurement` の状態機械の外に置く** —
  * `onNfcRead` の「測定中のタップで段が巻き戻らない」ガード
@@ -442,31 +441,18 @@ function reloadPage() {
  */
 const normalMeasurement = ref<{
   isIdle: boolean
-  startForEmployee: (id: string, name: string, readOnThisDevice?: boolean, punchCardId?: string | null, punchCardKind?: PunchCardKind) => Promise<boolean>
+  startForEmployee: (id: string, name: string, punchCardId?: string | null, punchCardKind?: PunchCardKind) => Promise<boolean>
 } | null>(null)
 /**
  * 社員 ID → 表示名。`TodayPunchHistory` が取った一覧を受け取る
  * (2 本目の `getEmployees()` を叩かない)。
  */
 const employeeNames = ref<Record<string, string>>({})
-/**
- * IC 打刻。機体で読んだカードは即測定へ (通常点呼のタブが待機中でなければ始めない)。
- * `latestPunch` はボタンに出す別の端末の打刻 (Refs ippoan/rust-alc-api#644、`useHubTimecardPunch` の doc)。
- */
-const { latest: latestPunch, setFromServer: setLatestPunchFromServer } = useHubTimecardPunch(
+/** IC 打刻。機体で読んだカードは即測定へ (通常点呼のタブが待機中でなければ始めない) */
+useHubTimecardPunch(
   id => employeeNames.value[id] ?? null,
-  async (id, name, punchCardId, punchCardKind) => (await normalMeasurement.value?.startForEmployee(id, name, true, punchCardId, punchCardKind)) ?? false,
+  async (id, name, punchCardId, punchCardKind) => (await normalMeasurement.value?.startForEmployee(id, name, punchCardId, punchCardKind)) ?? false,
 )
-/** 通常点呼が待機中か (まだ mount されていなければ false = ボタンを出さない) */
-const measurementIdle = computed(() => normalMeasurement.value?.isIdle === true)
-/** IC 打刻の案内ボタンが表示中か (`NfcStatus` のタッチ枠をボタンに差し替える) */
-const icPromptActive = ref(false)
-
-async function startAlcoholForPunch(punch: LatestPunch) {
-  if (!punch.employeeId) return
-  // ボタンに出るのは別の端末の打刻だけ (この端末では読んでいない = remote_punch)
-  await normalMeasurement.value?.startForEmployee(punch.employeeId, punch.name)
-}
 
 function onRoleTabClick(role: RoleTab) {
   if (activeRole.value === role) {
@@ -698,25 +684,13 @@ function onRoleTabClick(role: RoleTab) {
                リンクより上 (= 画面最下部はリンクのまま) に置かれ、NormalMeasurement 自身が
                持つ flex-1 + overflow-y-auto で一緒にスクロールする。ラッパーの特別な class 分岐は
                不要 (#248 の overflow-y-auto トリックは NormalMeasurement 側に既にあるため) -->
-          <NormalMeasurement v-if="driverSubTab === 'normal'" ref="normalMeasurement" :landscape="isAndroidLandscape" :ic-prompt-active="icPromptActive" :it-selectable="true" class="flex-1 min-h-0">
-            <template #nfc-punch-prompt>
-              <!-- IC カードでかざした人をアルコールチェックへ案内する (Refs ippoan/rust-alc-api#644)。
-                   人が見ている NFC のタッチ枠の中に出す (below-card = カードの下は見られない) -->
-              <IcPunchAlcoholPrompt
-                class="w-full"
-                :punch="latestPunch"
-                :idle="measurementIdle"
-                @start="startAlcoholForPunch"
-                @active="icPromptActive = $event"
-              />
-            </template>
+          <NormalMeasurement v-if="driverSubTab === 'normal'" ref="normalMeasurement" :landscape="isAndroidLandscape" :it-selectable="true" class="flex-1 min-h-0">
             <template #below-card>
               <!-- 縦画面では NormalMeasurement 側の tenko-below-card-area に乗る (縦の余裕が無いときだけ
                    横並び2列、幅は CSS 側で上書きされる)。横画面 (isAndroidLandscape) は既存の3カラム flex
                    の見た目を変えないため mt-4/mx-auto のまま -->
               <TodayPunchHistory
                 :class="isAndroidLandscape ? 'w-full max-w-md mx-auto mt-4' : 'w-full max-w-md'"
-                @latest="setLatestPunchFromServer"
                 @employees="employeeNames = $event"
               />
             </template>

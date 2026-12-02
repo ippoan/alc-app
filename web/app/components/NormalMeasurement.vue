@@ -13,9 +13,6 @@ const { isDemoMode: isDemoModeFromUrl } = useDemoMode()
 const props = defineProps<{
   demoMode?: boolean
   landscape?: boolean
-  /** IC カード打刻のアルコールチェック案内ボタンが表示中か。`NfcStatus` へ素通しする
-   * だけで、ここで判定は持たない (Refs ippoan/rust-alc-api#644) */
-  icPromptActive?: boolean
   /**
    * IT点呼 として動かす (Refs ippoan/alc-app#387)。通常点呼との違いは 3 つだけ:
    *
@@ -61,7 +58,7 @@ const IT_LICENSE_ONLY_MESSAGE = 'IT点呼は免許証で本人確認してくだ
 /** 何も押されないまま通常点呼として確定するまでの秒数 */
 const IT_OFFER_TIMEOUT_S = 30
 /**
- * 今回の本人確認の方法。入口 (免許証 / 免許証でないカード / 打刻の案内 / 手入力) が 1 つ入れ、
+ * 今回の本人確認の方法。入口 (免許証 / 免許証でないカード / 機体で読んだ社員証 / 手入力) が 1 つ入れ、
  * `reset` で消す。読むのは IT点呼 を選べるかの判定と、測定の保存の `identity_method`
  */
 const identityMethod = ref<IdentityMethod | null>(null)
@@ -473,7 +470,7 @@ const approvalError = ref<string | null>(null)
 
 /**
  * 段が `nfc` のまま本人確認の照会 (社員の照合 → 測定の開始 → 打刻) を待っている件数
- * (Refs ippoan/alc-app#387)。入口は 3 つ — カードのタッチ・手入力・打刻の案内のボタン。
+ * (Refs ippoan/alc-app#387)。入口は 3 つ — カードのタッチ・手入力・機体で読んだ社員証。
  * どれも応答が返るまで `step` は `nfc` のままなので、「待機中」の判定には段だけでなくこれも要る。
  * 数で持つのは、1 回目の応答を待つあいだに 2 回目のタッチが届きうるため (`tryPunch` の doc)
  */
@@ -559,12 +556,11 @@ useKioskScreen().declareDeviceBusy(() => !isIdle.value)
 // 本番 flip 後の新版への載せ替えを、待機中のこの画面でも許す (Refs ippoan/alc-app#387)。
 // 通常点呼・IT点呼 のタブはカードのタッチを待って開いたままになるので、申告しないと古い版を
 // 永久に掴み続ける。**`isIdle` より狭い** — 段が `nfc` でも、リロードで失うものがある間は下ろす:
-// 本人確認の照会中 / 手入力の欄に文字が在る / IC カードの打刻の案内が出ている /
+// 本人確認の照会中 / 手入力の欄に文字が在る /
 // 未送信の測定や顔データを同期している
 const reloadSafe = computed(() => step.value === 'nfc'
   && identityLookups.value === 0
   && manualIdInput.value === ''
-  && !props.icPromptActive
   && !isSyncing.value
   && !isFaceSyncing.value)
 useKioskScreen().declareSafeToReload(reloadSafe)
@@ -584,11 +580,10 @@ useKioskScreen().declareSafeToReload(reloadSafe)
  * 呼び出し元が段を知らずに呼んでも巻き戻らないよう、`onNfcRead` と**同じガード**を
  * 置く (Refs ippoan/alc-app-s3#135)。始められたかを返す。
  *
- * `readOnThisDevice` = 元の打刻を**この端末に繋いだ機体が読んだ**か (Refs ippoan/alc-app#387)。
- * 打刻の案内は別の端末の打刻でも出るので、渡されなければ「この端末では読んでいない」
- * (`remote_punch`) として扱う — カードを読んでいない人の名義で IT点呼 まで進めない。
+ * 呼び出し元はこの端末に繋いだ機体が読んだカードだけ (別の端末の打刻からは始めない) ので、
+ * 本人確認の方法は常に `ic_card`。
  */
-async function startForEmployee(id: string, name: string, readOnThisDevice = false, punchCardId: string | null = null, punchCardKind?: PunchCardKind): Promise<boolean> {
+async function startForEmployee(id: string, name: string, punchCardId: string | null = null, punchCardKind?: PunchCardKind): Promise<boolean> {
   // IT点呼 の本人確認は免許証だけ (IC カードの打刻からは始めない)
   if (props.itMode) return false
   if (step.value !== 'nfc') return false
@@ -602,7 +597,7 @@ async function startForEmployee(id: string, name: string, readOnThisDevice = fal
   } finally {
     identityLookups.value -= 1
   }
-  identityMethod.value = readOnThisDevice ? IDENTITY_METHOD.IC_CARD : IDENTITY_METHOD.REMOTE_PUNCH
+  identityMethod.value = IDENTITY_METHOD.IC_CARD
   // IC カードの打刻は免許証の確認を経ていないので、点呼 (始業/終業) には入れない。
   // 「〈名前〉さんのアルコールチェックへ」の文言どおり、種別なしの測定へ直行する
   // (Refs ippoan/rust-alc-api#644)
@@ -1134,11 +1129,7 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
 
           <!-- NFC モード -->
           <div v-else-if="!useManualInput && !isDemoMode">
-            <NfcStatus :prompt-active="icPromptActive" @read="onNfcRead">
-              <template #punch-prompt>
-                <slot name="nfc-punch-prompt" />
-              </template>
-            </NfcStatus>
+            <NfcStatus @read="onNfcRead" />
             <!-- IT点呼 の本人確認は免許証だけ。手入力の入口は出さない -->
             <button
               v-if="!itMode"

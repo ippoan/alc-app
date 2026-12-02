@@ -77,10 +77,7 @@ import { alcoholResultLabel, alcoholResultClass } from '~/utils/alcohol'
 
 /**
  * 出しておく時間。これを過ぎたら黙って消える (ユーザー決定)。
- *
- * **`IcPunchAlcoholPrompt` の `FRESH_WINDOW_MS` (10 秒) とは別物。**
- * あちらは**押させるボタン**なので、立ち去った人のぶんが残らないよう短い。
- * こちらは**知らせるだけ**なので長くてよい。揃える理由は無い。
+ * **知らせるだけ**なので長くてよい。
  */
 const AUTO_CLOSE_MS = 60_000
 
