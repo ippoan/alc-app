@@ -31,7 +31,7 @@ const props = defineProps<{
   requiredRole: 'manager' | 'admin'
 }>()
 
-const { isAuthenticated, deviceId, logoutInPlace } = useAuth()
+const { isAuthenticated, user, deviceId, logoutInPlace } = useAuth()
 const { setManagerId, loadFromDevice, authenticatedManagerId } = useManagerAuth()
 
 // デバイスに保存された管理者情報を表示用に取得
@@ -198,8 +198,11 @@ async function checkLineworksLogin() {
   if (isGranted.value || isCheckingLineworks.value) return
   isCheckingLineworks.value = true
   errorMessage.value = null
+  const checkedUser = user.value?.id
   try {
     const { employee } = await getMyLinkedEmployee()
+    // 照会の途中でログインが替わった (cookie の前のログイン → LINE WORKS から戻ったトークン): 結果を捨てて引き直す
+    if (user.value?.id !== checkedUser) return
     if (!employee) {
       errorMessage.value = LINEWORKS_NOT_LINKED
       return
@@ -217,12 +220,15 @@ async function checkLineworksLogin() {
     errorMessage.value = employeeLookupFailureMessage(e, LINEWORKS_NOT_LINKED)
   } finally {
     isCheckingLineworks.value = false
+    if (user.value?.id !== checkedUser && isAuthenticated.value) void checkLineworksLogin()
   }
 }
 
 if (props.requiredRole === 'manager') {
-  watch(isAuthenticated, (loggedIn) => {
-    if (loggedIn) void checkLineworksLogin()
+  // ログイン中かだけでなく「誰か」も見る: 前のログイン (Google 等) が cookie から先に戻り、
+  // LINE WORKS から戻ったトークンが後から入っても、ログイン中のままなので isAuthenticated だけでは引き直さない
+  watch(() => (isAuthenticated.value ? (user.value?.id ?? '') : null), (loggedInAs) => {
+    if (loggedInAs !== null) void checkLineworksLogin()
     // 無操作のログアウトなどでセッションが切れたら、LINE WORKS で通した分も閉じる
     else if (grantedByLineworks.value) resetAuth()
   }, { immediate: true })
