@@ -46,4 +46,28 @@ describe('KioskCamView', () => {
     token.get.mockReturnValue(null)
     await expect(getToken()).rejects.toThrow(CAM_HOST_TOKEN_MISSING_MESSAGE)
   })
+
+  it('拡張の返事が抜けても (状態が null・担当なし) タイルを外さず、担当が替わったときだけ差し替える', async () => {
+    ext.status = ref({ assigned: { id: 'cam-1', name: '北九州' } })
+    const w = await mountView()
+    const first = w.findComponent(TileStub)
+    expect(first.text()).toBe('cam-1 北九州')
+
+    ext.status.value = null
+    await nextTick()
+    ext.status.value = { assigned: null }
+    await nextTick()
+    // 同じ担当が戻ってきても作り直さない
+    ext.status.value = { assigned: { id: 'cam-1', name: '北九州' } }
+    await nextTick()
+    expect(w.findComponent(TileStub).vm).toBe(first.vm)
+
+    // 名前だけ変わったら載せ替え、別のカメラになったら差し替える
+    ext.status.value = { assigned: { id: 'cam-1', name: '北九州 本社' } }
+    await nextTick()
+    expect(w.findComponent(TileStub).text()).toBe('cam-1 北九州 本社')
+    ext.status.value = { assigned: { id: 'cam-2', name: '大阪' } }
+    await nextTick()
+    expect(w.findComponent(TileStub).text()).toBe('cam-2 大阪')
+  })
 })

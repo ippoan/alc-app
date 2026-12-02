@@ -5,14 +5,21 @@
  * 担当カメラの部屋にだけ見る側として入れる (他の拠点のカメラは見られない)。
  *
  * 担当カメラは拡張の状態 (`useCamExtension` の `assigned`) から取る。メニューに出すのも担当があるときだけ
- * (pages/index.vue)。拡張が担当を手放した (取り直し中など) ときは案内だけを出す。
+ * (pages/index.vue)。まだ一度も担当が分かっていないときは案内だけを出す。
+ *
+ * **一度分かった担当は、拡張の返事が抜けても手放さない** — 状態は 5 秒ごとに聞き直していて、配信中の拡張は
+ * 返事が時間切れ (null) になることがある。そのたびにタイルを外すと、映っている接続が切れて繋ぎ直しを繰り返した
+ * (北九州で約 10 秒ごとに切れた)。担当が別のカメラに替わったときだけ差し替える。
  */
 import { useCamExtension } from '~/composables/useCamExtension'
 import { getCamHostToken } from '~/composables/useCamHostToken'
 import { CAM_HOST_TOKEN_MISSING_MESSAGE } from '~/utils/alc-cam-extension'
 
 const { status } = useCamExtension()
-const assigned = computed(() => status.value?.assigned ?? null)
+const assigned = ref<{ id: string, name: string } | null>(null)
+watch(() => status.value?.assigned, (next) => {
+  if (next && (next.id !== assigned.value?.id || next.name !== assigned.value?.name)) assigned.value = { id: next.id, name: next.name }
+}, { immediate: true })
 
 async function getToken(): Promise<string> {
   const token = getCamHostToken()
