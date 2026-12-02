@@ -8,8 +8,9 @@ import { errorText } from '~/utils/cam-clips'
  * 遠隔点呼の通話中に、乗務員の端末 (kiosk) が置かれた拠点のカメラを映す。
  * kiosk の端末 ID (signaling が kiosk の鍵の sub = `alarm:<fingerprint>` を渡す) を `device_ids` に含むカメラを全部 `CamLiveTile` (roomId = camera.id) で出す。
  * 通話を終えて外される (unmount) と、タイルごと切れる。端末 ID が変わったら引き直す。
+ * `deviceId` を渡さなければ、席の鍵で見られるカメラを全部並べる (運行管理者の ≡ の「拠点カメラ」)。そのときは自動では繋がず、「接続」で繋ぐ
  */
-const props = defineProps<{ deviceId: string }>()
+const props = defineProps<{ deviceId?: string }>()
 
 const { accessToken } = useAuth()
 const { getManagerJwt } = useManagerDeviceToken()
@@ -28,14 +29,14 @@ const cameras = ref<CamClipsCameraSummary[]>([])
 const loading = ref(true)
 const error = ref('')
 
-async function load(deviceId: string) {
+async function load(deviceId: string | undefined) {
   loading.value = true
   error.value = ''
   try {
     const { cameras: all } = await listCamClipsCamerasForTenko()
     // 待つあいだに別の端末に変わっていたら、古い結果は捨てる
     if (deviceId !== props.deviceId) return
-    cameras.value = all.filter(c => c.device_ids.includes(deviceId))
+    cameras.value = deviceId ? all.filter(c => c.device_ids.includes(deviceId)) : all
   }
   catch (e) {
     if (deviceId !== props.deviceId) return
@@ -56,17 +57,17 @@ watch(() => props.deviceId, id => load(id), { immediate: true })
       {{ error }}
     </div>
     <p v-else-if="cameras.length === 0" class="text-xs text-gray-400" data-testid="site-cameras-empty">
-      この端末に紐づくカメラはありません
+      {{ deviceId ? 'この端末に紐づくカメラはありません' : '見られるカメラはありません' }}
     </p>
-    <div v-else class="flex gap-2 overflow-x-auto">
+    <div v-else :class="deviceId ? 'flex gap-2 overflow-x-auto' : 'grid gap-3 sm:grid-cols-2'">
       <CamLiveTile
         v-for="c in cameras"
         :key="c.id"
         :room-id="c.id"
         :label="c.name"
-        :auto-connect="true"
+        :auto-connect="!!deviceId"
         :get-token="getSeatToken"
-        class="w-80 shrink-0"
+        :class="deviceId ? 'w-80 shrink-0' : ''"
       />
     </div>
   </div>

@@ -21,6 +21,7 @@ import VeinRegistration from '~/components/VeinRegistration.vue'
 import VeinDeviceProfilePanel from '~/components/VeinDeviceProfilePanel.vue'
 import TenkoItAdminView from '~/components/TenkoItAdminView.vue'
 import TenkoRemoteTrial from '~/components/TenkoRemoteTrial.vue'
+import TenkoSiteCameras from '~/components/TenkoSiteCameras.vue'
 import TenkoDeskView from '~/components/TenkoDeskView.vue'
 import RoleAuthGate from '~/components/RoleAuthGate.vue'
 import ManagerAlarmBar from '~/components/ManagerAlarmBar.vue'
@@ -1578,6 +1579,21 @@ describe('pages/index — 役割タブ「IT点呼」(運行管理者側の受け
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
       expect(wrapper.find('[data-testid="manager-menu-dashboard"]').text()).toBe('運行管理者の画面')
       expect(wrapper.find('[data-testid="manager-menu-remote-trial"]').exists()).toBe(false)
+    })
+
+    it('★ 運行管理者のハンバーガーから拠点カメラの一覧を開ける (席の鍵で全部のカメラ)。戻ると運行管理者の画面', async () => {
+      wrapper = await mountIndex('/?role=manager')
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await wrapper.find('[data-testid="manager-menu-cameras"]').trigger('click')
+      await nextTick()
+      expect(wrapper.find('[data-testid="seat-cameras"]').exists()).toBe(true)
+      expect(wrapper.findComponent(TenkoSiteCameras).props('deviceId')).toBeUndefined()
+      expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(false)
+
+      await wrapper.find('[data-testid="seat-cameras"]').findAll('button').find(b => b.text() === '運行管理者の画面に戻る')!.trigger('click')
+      await nextTick()
+      expect(wrapper.find('[data-testid="seat-cameras"]').exists()).toBe(false)
+      expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
     })
 
     it('★ IT点呼の受け画面にも運行管理者のハンバーガーが出て、遠隔点呼の試験を開ける。戻ると IT点呼の画面', async () => {

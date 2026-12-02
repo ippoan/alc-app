@@ -52,6 +52,21 @@ describe('TenkoSiteCameras', () => {
     expect(w.find(t('empty')).exists()).toBe(false)
   })
 
+  it('★ 端末 ID を渡さなければ、見られるカメラを全部並べ、自動では繋がない (運行管理者の ≡ の「拠点カメラ」)', async () => {
+    const w = await mountSuspended(TenkoSiteCameras, { global: { stubs } })
+    await flushPromises()
+    const tiles = w.findAll('[data-testid="tile"]')
+    expect(tiles.map(x => x.attributes('data-room'))).toEqual(['cam-1', 'cam-2', 'cam-3'])
+    expect(tiles[0]!.attributes('data-auto')).toBe('false')
+  })
+
+  it('端末 ID を渡さず、カメラが 0 台なら「見られるカメラはありません」', async () => {
+    api.listCamClipsCamerasForTenko.mockResolvedValueOnce({ cameras: [] })
+    const w = await mountSuspended(TenkoSiteCameras, { global: { stubs } })
+    await flushPromises()
+    expect(w.find(t('empty')).text()).toBe('見られるカメラはありません')
+  })
+
   it('取得中は「読み込み中」', async () => {
     const d = deferred<{ cameras: typeof CAMERAS }>()
     api.listCamClipsCamerasForTenko.mockReturnValueOnce(d.promise)
