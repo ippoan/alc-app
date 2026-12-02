@@ -1,9 +1,19 @@
 <script setup lang="ts">
 import type { ApiEmployee } from '~/types'
-import { getEmployees, createEmployee, updateEmployee, deleteEmployee, uploadFacePhoto, updateEmployeeFace, approveFace, rejectFace, getTenkoCallDrivers, getPendingVeinTemplates, getApprovedVeinTemplates, approveVeinTemplate, deleteVeinTemplate, type TenkoCallDriver } from '~/utils/api'
+import type { RequestTokenScope } from '~/utils/api'
+import { getEmployees, createEmployee, updateEmployee, deleteEmployee, uploadFacePhoto, updateEmployeeFace, approveFace, rejectFace, getTenkoCallDrivers, getPendingVeinTemplates, getApprovedVeinTemplates, getPendingVeinModuleTemplates, approveVeinTemplate, deleteVeinTemplate, type ApiVeinPendingModule, type TenkoCallDriver } from '~/utils/api'
 import { failureStatus } from '~/utils/employee-lookup-messages'
+import { veinDeviceLabel } from '~/utils/vein-device-label'
 import { getRawFaceDescriptor, getAllDescriptorsWithTimestamp } from '~/utils/face-db'
 import { FACE_MODEL_VERSION } from '~/composables/useFaceDetection'
+
+const props = withDefaults(defineProps<{
+  /**
+   * 乗務員の一覧を読む鍵。既定は管理画面の口 (`'admin'`)。運行管理者の画面は席の鍵 (`'manager-device'`) —
+   * 管理者ログインの無い席の PC で `'admin'` はキオスクの鍵へ落ち、席の機体ではキオスクの鍵が取れずに失敗するため
+   */
+  scope?: RequestTokenScope
+}>(), { scope: 'admin' })
 
 const employees = ref<ApiEmployee[]>([])
 const tenkoDrivers = ref<TenkoCallDriver[]>([])
@@ -215,6 +225,10 @@ const isAdmin = computed(() => user.value?.role === 'admin')
 const pendingVein = ref(new Map<string, string>())
 // 承認済みの指静脈がある employee_id。削除は乗務員の削除と同じ 2 段で確かめる (確認中の行は別に持つ)
 const approvedVein = ref(new Set<string>())
+// 端末ごとの記録の承認待ち (employee_id → その人の端末の分)。乗務員の記録は承認済みで、その端末で撮った分だけ待っている。
+// 運行管理者が席で承認できない人 (本人が唯一の運行管理者だと自己承認になる) の分もここから承認する
+const pendingVeinDevices = ref(new Map<string, ApiVeinPendingModule[]>())
+const { keyLabelOf } = useDeviceNames()
 const veinDeletingId = ref<string | null>(null)
 
 async function handleVeinDecision(id: string, decide: () => Promise<void>) {
@@ -235,6 +249,10 @@ async function handleVeinDecision(id: string, decide: () => Promise<void>) {
 
 function handleVeinApprove(id: string) {
   return handleVeinDecision(id, () => approveVeinTemplate(id, pendingVein.value.get(id)!))
+}
+
+function handleVeinDeviceApprove(p: ApiVeinPendingModule) {
+  return handleVeinDecision(p.employee_id, () => approveVeinTemplate(p.employee_id, p.updated_at, p.device_id))
 }
 
 function handleVeinReject(id: string) {
@@ -264,17 +282,24 @@ async function fetchData() {
   isLoading.value = true
   error.value = null
   try {
-    const [emps, drivers, veins, approved] = await Promise.all([
-      getEmployees('admin'),
+    const [emps, drivers, veins, approved, modules] = await Promise.all([
+      getEmployees(props.scope),
       getTenkoCallDrivers().catch(() => [] as TenkoCallDriver[]),
       // 取れなくても乗務員の一覧は出す (承認待ち・承認済みが出ないだけ)
       isAdmin.value ? getPendingVeinTemplates().catch(() => []) : [],
       isAdmin.value ? getApprovedVeinTemplates().catch(() => []) : [],
+      isAdmin.value ? getPendingVeinModuleTemplates('admin').catch(() => [] as ApiVeinPendingModule[]) : [],
     ])
     employees.value = emps
     tenkoDrivers.value = drivers
     pendingVein.value = new Map(veins.map(v => [v.employee_id, v.updated_at]))
     approvedVein.value = new Set(approved.map(v => v.employee_id))
+    const devices = new Map<string, ApiVeinPendingModule[]>()
+    for (const m of modules) {
+      if (!m.device_id) continue
+      devices.set(m.employee_id, [...(devices.get(m.employee_id) ?? []), m])
+    }
+    pendingVeinDevices.value = devices
   } catch (e) {
     error.value = e instanceof Error ? e.message : '取得エラー'
   } finally {
@@ -349,6 +374,7 @@ onMounted(() => fetchData())
         <span>顔承認済: <strong class="text-green-700">{{ faceRegisteredCount }}</strong></span>
         <span v-if="facePendingCount > 0" class="text-yellow-700">承認待ち: <strong>{{ facePendingCount }}</strong></span>
         <span v-if="pendingVein.size > 0" class="text-yellow-700">指静脈の承認待ち: <strong>{{ pendingVein.size }}</strong></span>
+        <span v-if="pendingVeinDevices.size > 0" class="text-yellow-700">端末の分の指静脈の承認待ち: <strong>{{ pendingVeinDevices.size }}</strong></span>
         <span v-if="localOnlyCount > 0" class="text-yellow-700">ローカルのみ: <strong>{{ localOnlyCount }}</strong></span>
         <span>NFC紐付: <strong class="text-blue-700">{{ nfcLinkedCount }}</strong></span>
         <div class="ml-auto flex gap-2">
@@ -612,6 +638,16 @@ onMounted(() => fetchData())
                       </button>
                     </template>
                     <template v-else-if="approvedVein.has(emp.id)">
+                      <button
+                        v-for="p in pendingVeinDevices.get(emp.id) ?? []"
+                        :key="p.device_id"
+                        :disabled="approvingId === emp.id"
+                        data-testid="vein-device-approve"
+                        class="px-2 py-1 text-green-700 hover:bg-green-50 rounded text-xs font-medium"
+                        @click="handleVeinDeviceApprove(p)"
+                      >
+                        指静脈を承認 ({{ veinDeviceLabel(p.device_id, keyLabelOf(p.device_id)) }} の分)
+                      </button>
                       <button
                         v-if="veinDeletingId === emp.id"
                         :disabled="approvingId === emp.id"

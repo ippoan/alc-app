@@ -1289,11 +1289,12 @@ export async function getApprovedVeinTemplates(): Promise<ApiVeinTemplateVersion
 /**
  * 指静脈の登録を承認する (管理者だけ、Refs ippoan/alc-app#436)。`updatedAt` は一覧で見た版で、
  * そのあいだに登録し直されていたら 409 になる (見ていない版を承認しないため)。
+ * `deviceId` があれば、その端末の記録 (端末ごとの記録の承認待ち) を承認する
  */
-export async function approveVeinTemplate(employeeId: string, updatedAt: string): Promise<void> {
+export async function approveVeinTemplate(employeeId: string, updatedAt: string, deviceId?: string): Promise<void> {
   await request<void>(`/api/vein/templates/${encodeURIComponent(employeeId)}/approve`, {
     method: 'POST',
-    body: JSON.stringify({ updated_at: updatedAt }),
+    body: JSON.stringify({ updated_at: updatedAt, ...(deviceId ? { device_id: deviceId } : {}) }),
   }, 'admin')
 }
 
@@ -1320,11 +1321,11 @@ export async function getPendingVeinModuleTemplates(scope: RequestTokenScope = '
  * サーバーは承認者が運行管理者 (役割 manager / admin) で、自分の記録が承認済みで、自分自身でないことを確かめる。
  * `updatedAt` は一覧で見た版 (登録し直されていたら 409)
  */
-export async function approveVeinByEmployee(employeeId: string, approverEmployeeId: string, updatedAt: string, deviceId?: string): Promise<void> {
+export async function approveVeinByEmployee(employeeId: string, approverEmployeeId: string, updatedAt: string, deviceId?: string, scope: RequestTokenScope = 'default'): Promise<void> {
   await request<void>(`/api/vein/templates/${encodeURIComponent(employeeId)}/approve-by-employee`, {
     method: 'POST',
     body: JSON.stringify({ approver_employee_id: approverEmployeeId, updated_at: updatedAt, ...(deviceId ? { device_id: deviceId } : {}) }),
-  })
+  }, scope)
 }
 
 /** 指静脈の登録を消す (管理者の却下・承認済みの削除、Refs ippoan/alc-app#436) */

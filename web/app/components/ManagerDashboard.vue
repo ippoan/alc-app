@@ -48,7 +48,8 @@ const tabs: { key: TabKey, label: string }[] = [
 
     <div class="flex-1 overflow-y-auto px-4 py-4">
       <div v-if="activeTab === 'employees'">
-        <EmployeeList />
+        <!-- 席の PC (管理者ログインなし) でも読めるよう席の鍵で読む。管理者ログインがあれば管理者の経路 -->
+        <EmployeeList scope="manager-device" />
       </div>
 
       <div v-if="activeTab === 'license'">

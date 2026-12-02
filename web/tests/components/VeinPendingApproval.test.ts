@@ -107,18 +107,29 @@ describe('VeinPendingApproval', () => {
     expect(rows[0]!.find('[data-testid="vein-pending-device"]').text()).toBe('その端末の分だけ')
     expect(rows[1]!.find('[data-testid="vein-pending-device"]').exists()).toBe(false)
     await selectFirstAndApprove(w)
-    expect(api.approveVeinByEmployee).toHaveBeenCalledWith('emp-new', 'emp-mgr', 'v-dev', 'alarm:bp')
+    expect(api.approveVeinByEmployee).toHaveBeenCalledWith('emp-new', 'emp-mgr', 'v-dev', 'alarm:bp', 'default')
   })
 
   it('★ 選んで運行管理者が指を置くと、照合で決まった承認者で承認を頼み、一覧を読み直して同期する', async () => {
     const w = await mountPanel()
     await selectFirstAndApprove(w)
     expect(vein.say).toHaveBeenCalledWith('PLACE')
-    expect(api.approveVeinByEmployee).toHaveBeenCalledWith('emp-new', 'emp-mgr', '2026-10-23T00:00:00Z', undefined)
+    expect(api.approveVeinByEmployee).toHaveBeenCalledWith('emp-new', 'emp-mgr', '2026-10-23T00:00:00Z', undefined, 'default')
     expect(find(w, 'vein-pending-message').text()).toBe('試験 新人さんの指静脈を承認しました')
     expect(sync.syncVeinModule).toHaveBeenCalledTimes(1)
     expect(api.getPendingVeinModuleTemplates).toHaveBeenCalledTimes(2)
     expect(find(w, 'vein-pending-approve').exists()).toBe(false)
+  })
+
+  it('★ 運行管理者の画面のハンバーガーから開くと、一覧・承認・同期を席の鍵で送り、閉じるボタンの文言を変えられる', async () => {
+    const w = await mountSuspended(VeinPendingApproval, { props: { scope: 'manager-device', closeLabel: '運行管理者の画面に戻る' } })
+    await flushPromises()
+    expect(api.getPendingVeinModuleTemplates).toHaveBeenCalledWith('manager-device')
+    await selectFirstAndApprove(w)
+    expect(api.approveVeinByEmployee).toHaveBeenCalledWith('emp-new', 'emp-mgr', '2026-10-23T00:00:00Z', undefined, 'manager-device')
+    expect(sync.syncVeinModule).toHaveBeenCalledWith(vein, { scope: 'manager-device' })
+    await w.findAll('button').find(b => b.text() === '運行管理者の画面に戻る')!.trigger('click')
+    expect(w.emitted('close')).toHaveLength(1)
   })
 
   it('照合が不一致・対応表に無い ID・承認待ちの ID なら承認を頼まない', async () => {

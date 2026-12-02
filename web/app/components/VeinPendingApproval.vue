@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ApiVeinPendingModule } from '~/utils/api'
+import type { ApiVeinPendingModule, RequestTokenScope } from '~/utils/api'
 import { apiErrorCode, approveVeinByEmployee, getPendingVeinModuleTemplates } from '~/utils/api'
 import { loadVeinModuleEntries } from '~/utils/vein-db'
 import { failureStatus } from '~/utils/employee-lookup-messages'
@@ -14,6 +14,12 @@ import { veinDeviceLabel } from '~/utils/vein-device-label'
  * 承認者は**この端末のモジュールに承認済みで入っている人**だけ (照合が承認待ちの ID に当たったら断る)
  */
 
+const props = withDefaults(defineProps<{
+  /** 送る鍵。運行管理者の画面のハンバーガーから開くときは席の鍵 (`'manager-device'`) */
+  scope?: RequestTokenScope
+  /** 閉じるボタンの文言 */
+  closeLabel?: string
+}>(), { scope: 'default', closeLabel: '閉じる' })
 const emit = defineEmits<{ close: [] }>()
 
 const veinSerial = useVeinSerial()
@@ -39,7 +45,7 @@ async function load() {
   loading.value = true
   listError.value = null
   try {
-    pending.value = await getPendingVeinModuleTemplates()
+    pending.value = await getPendingVeinModuleTemplates(props.scope)
   }
   catch (e) {
     listError.value = `未承認の一覧を取得できませんでした (${e instanceof Error ? e.message : String(e)})`
@@ -79,11 +85,11 @@ async function approve() {
       await veinSerial.say('FAILED').catch(() => {})
       return
     }
-    await approveVeinByEmployee(target.employee_id, approver.employeeId, target.updated_at, target.device_id)
+    await approveVeinByEmployee(target.employee_id, approver.employeeId, target.updated_at, target.device_id, props.scope)
     message.value = `${target.name}さんの指静脈を承認しました`
     selected.value = null
     // 承認した人をこの端末の対応表でも承認済みにする (次の照合から本人確認に使える)
-    void syncVeinModule(veinSerial)
+    void syncVeinModule(veinSerial, { scope: props.scope })
     await load()
   }
   catch (e) {
@@ -143,7 +149,7 @@ function versionOf(p: ApiVeinPendingModule): string {
     <p v-if="error" data-testid="vein-pending-error" class="mt-3 text-sm text-red-600">{{ error }}</p>
     <div class="mt-4 grid grid-cols-2 gap-3">
       <button class="px-4 py-3 rounded-xl border border-gray-300 text-gray-700 font-medium" @click="load">読み直す</button>
-      <button class="px-4 py-3 rounded-xl bg-blue-600 text-white font-medium" @click="emit('close')">閉じる</button>
+      <button class="px-4 py-3 rounded-xl bg-blue-600 text-white font-medium" @click="emit('close')">{{ closeLabel }}</button>
     </div>
   </div>
 </template>
