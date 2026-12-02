@@ -47,6 +47,13 @@ mockNuxtImport('useAlarmDeviceSetting', () => () => ({
   setEnabled: vi.fn(),
 }))
 
+// この端末が運行者端末 (キオスク) か: キオスクの鍵の資格情報 / キオスクの鍵の JWT
+const kioskCredential = ref(false)
+const kioskJwt = ref(false)
+vi.mock('~/composables/useDeviceToken', () => ({
+  isKioskTerminal: () => kioskCredential.value || kioskJwt.value,
+}))
+
 // 「始めたか」は module スコープ (アプリ全体で 1 つ) なので、テストごとに読み直す
 let useAlarmWatch: typeof import('~/composables/useAlarmWatch').useAlarmWatch
 
@@ -57,6 +64,8 @@ describe('useAlarmWatch', () => {
     alarmConnected = ref(false)
     alarmState.isSupported = true
     enabled.value = true
+    kioskCredential.value = false
+    kioskJwt.value = false
     vi.resetModules()
     useAlarmWatch = (await import('~/composables/useAlarmWatch')).useAlarmWatch
   })
@@ -68,6 +77,33 @@ describe('useAlarmWatch', () => {
     // トップ画面を離れても singleton は動いたまま (ロールタブ切替で鳴らさない #205)
     app.unmount()
     expect(calls).toEqual(['start', 'connect(0)', 'vein.connect'])
+  })
+
+  it('★ キオスクの鍵の資格情報を持つ運行者端末では、設定が on でも見張らない (着信で鳴らさない)', () => {
+    kioskCredential.value = true
+    const [, app] = withSetup(() => useAlarmWatch())
+    expect(calls).toEqual([])
+    expect(veinAlarmCalls).toEqual([])
+    app.unmount()
+  })
+
+  it('★ 見張りの途中でキオスクの鍵の JWT が取れたら止め (Vein Base は HB OFF)、設定を on にし直しても始めない', async () => {
+    const [, app] = withSetup(() => useAlarmWatch())
+    expect(calls).toEqual(['start', 'connect(0)', 'vein.connect'])
+
+    kioskJwt.value = true
+    await nextTick()
+    expect(calls).toEqual(['start', 'connect(0)', 'vein.connect', 'disconnect', 'stop'])
+    expect(veinAlarmCalls.at(-1)).toBe('stop(true)')
+
+    // JWT の期限が切れても、設定を切り替えても始め直さない (一度運行者端末と分かったら戻さない)
+    kioskJwt.value = false
+    enabled.value = false
+    await nextTick()
+    enabled.value = true
+    await nextTick()
+    expect(calls).toEqual(['start', 'connect(0)', 'vein.connect', 'disconnect', 'stop'])
+    app.unmount()
   })
 
   it('設定を off にしたときだけ切断 → 購読停止を対で行い、on に戻せば対で始め直す', async () => {

@@ -116,6 +116,26 @@ describe('useDeviceToken (#434 step 3c)', () => {
     expect(localStorage.getItem('alc_kiosk_device_secret')).toBe(SECRET)
   })
 
+  it('isKioskTerminal: 資格情報も JWT も無ければ false。資格情報か、取れた JWT があれば true (着信の見張りが読む)', async () => {
+    const mod = await import('~/composables/useDeviceToken')
+    expect(mod.isKioskTerminal()).toBe(false)
+    mod.useDeviceToken().storeKioskCredential(ID, SECRET)
+    expect(mod.isKioskTerminal()).toBe(true)
+  })
+
+  it('isKioskTerminal: 資格情報が無くても、署名で取れたキオスクの鍵の JWT を持っていれば true', async () => {
+    coreS3Mock.isConnected.value = true
+    signAlarmDeviceNonceMock.mockResolvedValue({ pubkey: 'pub-1', sig: 'sig-1' })
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.endsWith('/device/alarm-nonce')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ nonce: 'n1' }) })
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ access_token: 's3r-jwt', expires_in: 900 }) })
+    }))
+    const mod = await import('~/composables/useDeviceToken')
+    expect(mod.isKioskTerminal()).toBe(false)
+    expect(await mod.useDeviceToken().getDeviceJwt()).toBe('s3r-jwt')
+    expect(mod.isKioskTerminal()).toBe(true)
+  })
+
   it('起動時に localStorage から credential を復元する', async () => {
     localStorage.setItem('alc_kiosk_device_id', ID)
     localStorage.setItem('alc_kiosk_device_secret', SECRET)
