@@ -352,6 +352,20 @@ describe('useWebRtc', () => {
     expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'sdp_answer', sdp: 'mock-answer-sdp' }))
   })
 
+  it('sdp_offer: 相手の経路の候補と ice-lite の行だけをログに出す (繋がらない回の切り分け)', async () => {
+    const logSpy = vi.spyOn(console, 'log')
+    const rtc = useWebRtc('admin')
+    await rtc.connect('wss://sig.example.com', 'room-1')
+    const ws = getWs()
+    ws.onopen?.()
+    const sdp = 'v=0\r\na=ice-lite\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=candidate:1 1 udp 2130706431 192.0.2.1 5000 typ host\r\na=rtpmap:96 H264/90000'
+    ws.onmessage?.({ data: JSON.stringify({ type: 'sdp_offer', sdp }) } as any)
+    await vi.advanceTimersByTimeAsync(0)
+    const lines = logSpy.mock.calls.filter(c => c[1] === 'handleOffer: remote').map(c => c[2])
+    expect(lines).toEqual(['a=ice-lite', 'a=candidate:1 1 udp 2130706431 192.0.2.1 5000 typ host'])
+    logSpy.mockRestore()
+  })
+
   // --- non-trickle peer (path='cam-room') 向け: ICE gathering 完了を待ってから answer 送信 ---
 
   it('cam-room 接続時: ICE gathering 完了を待ってから answer を送信する (候補embed済みのlocalDescriptionを使う)', async () => {

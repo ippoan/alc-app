@@ -217,6 +217,10 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
 
   async function handleOffer(sdp: string) {
     log('handleOffer: sdp received, length=', sdp.length)
+    // 相手 (拠点 PC 等) が出した経路の候補と ICE の方式。繋がらない回の切り分けに使う (SDP 全体は長いので候補の行だけ)
+    for (const line of sdp.split(/\r?\n/)) {
+      if (line.startsWith('a=candidate:') || line === 'a=ice-lite') log('handleOffer: remote', line)
+    }
     // 今の socket から届く間は pc が在る (connect() が socket より先に作り、切ると socket ごと替わる)
     await pc!.setRemoteDescription({ type: 'offer', sdp })
     if (camRoom) {
