@@ -8,7 +8,7 @@ import ItTenkoVeinRegister from '~/components/ItTenkoVeinRegister.vue'
 
 type VeinOpts = Parameters<typeof import('~/composables/useVeinEmployeeIdentify').useVeinEmployeeIdentify>[0]
 let veinOpts: VeinOpts | null = null
-const veinState = { ready: ref(true), busy: ref(false), again: ref(false), error: ref<string | null>(null) }
+const veinState = { ready: ref(true), busy: ref(false), again: ref(false), error: ref<string | null>(null), reRegister: ref<string | null>(null) }
 mockNuxtImport('useVeinEmployeeIdentify', () => (opts: VeinOpts) => {
   veinOpts = opts
   return { ...veinState, identify: vi.fn(), sync: vi.fn() }
@@ -58,6 +58,16 @@ describe('ItTenkoVeinRegister — 指静脈が FP のときの撮り直しの提
     expect(console.info).toHaveBeenCalledWith('[vein] 撮り直しの提案 shown screen=it-tenko')
     await wrapper.find('[data-testid="vein-refresh-suggest-accept"]').trigger('click')
     expect(addDevice.add).toHaveBeenCalledWith('emp-test-1')
+    wrapper.unmount()
+  })
+
+  it('★ 登録し直しの案内 (reRegister) があれば文言を出す (Refs ippoan/alc-app#745)', async () => {
+    const wrapper = await mountRegister()
+    expect(wrapper.find('[data-testid="it-vein-re-register"]').exists()).toBe(false)
+    veinState.reRegister.value = '指静脈を登録し直してください (この端末の登録の一部を管理者が外しました)'
+    await settle()
+    expect(wrapper.find('[data-testid="it-vein-re-register"]').text()).toBe('指静脈を登録し直してください (この端末の登録の一部を管理者が外しました)')
+    veinState.reRegister.value = null
     wrapper.unmount()
   })
 

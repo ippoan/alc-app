@@ -19,7 +19,7 @@ import type { ApiEmployee } from '~/types'
 import type { RequestTokenScope } from '~/utils/api'
 import type { VeinIdentifyOutcome } from '~/utils/vein-identify'
 import type { VeinMatch } from '~/utils/vein-module'
-import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, matchVeinModuleEmployee, prepareVeinModuleRecord, rotateVeinModuleRecord, usesVeinModule, VeinModuleExcludedError } from '~/utils/vein-module'
+import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, isVeinRecordTrimmed, matchVeinModuleEmployee, prepareVeinModuleRecord, rotateVeinModuleRecord, usesVeinModule, VeinModuleExcludedError } from '~/utils/vein-module'
 import { readVeinRotateEnabled } from '~/utils/vein-rotate-setting'
 import { recordVeinLine } from '~/utils/vein-line-log'
 import { identifyVeinEmployee, syncVeinTemplates, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
@@ -29,6 +29,12 @@ import { identifyVeinEmployee, syncVeinTemplates, VEIN_TEMPLATE_SYNC_INTERVAL_MS
  * 合ってしまったため。登録し直すと除外は外れる (血圧測定台はこの文言のとき登録への入口を出す)
  */
 export const VEIN_EXCLUDED_MESSAGE = '指静脈を登録し直してください (この端末の登録は管理者が外しました)'
+
+/**
+ * 本人確認が通った人の記録が、この端末で管理者に一部を外されていたときの案内 (Refs ippoan/alc-app#745)。前の登録に
+ * 別の人の指が紛れていたため。照合は外した残りで通すので止めない (`reRegister` に出す)。登録し直すと案内は消える
+ */
+export const VEIN_TRIMMED_MESSAGE = '指静脈を登録し直してください (この端末の登録の一部を管理者が外しました)'
 
 export interface VeinEmployeeIdentifyOptions {
   /** 一致する人がいなかったときに出す理由 */
@@ -88,6 +94,11 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
   const again = ref(false)
   /** 直前の照合が先へ進めなかった理由 */
   const error = ref<string | null>(null)
+  /**
+   * 直前の照合で通った人に、指静脈の登録し直しを勧める案内 ({@link VEIN_TRIMMED_MESSAGE})。照合は通しているので
+   * 先へ進んだ画面で添えて出す。`onEmployee` を呼ぶ前に立てる (先へ進めなかったら下ろす)。案内が無ければ null
+   */
+  const reRegister = ref<string | null>(null)
   /** Vein Station / Vein Base が繋がっていて照合できる */
   const ready = computed(() => vein.isSupported && vein.isConnected.value)
 
@@ -194,7 +205,13 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
   async function deliver(outcome: VeinIdentifyOutcome, viaModule: boolean): Promise<string | null> {
     const via = viaModule ? vein.lastMatch.value?.via ?? null : null
     switch (outcome.kind) {
-      case 'hit': return await opts.onEmployee(outcome.employee, via)
+      case 'hit': {
+        // 管理者がこの端末で記録の一部を外した人: 通すが、登録し直しを添える
+        reRegister.value = isVeinRecordTrimmed(outcome.employee.id) ? VEIN_TRIMMED_MESSAGE : null
+        const failure = await opts.onEmployee(outcome.employee, via)
+        if (failure !== null) reRegister.value = null
+        return failure
+      }
       case 'miss': return opts.missMessage
       case 'pending': return opts.onPending ? await opts.onPending(outcome.employeeId, outcome.name, via) : opts.pendingMessage(outcome.name)
       case 'error': return outcome.message
@@ -240,6 +257,7 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     busy.value = true
     again.value = false
     error.value = null
+    reRegister.value = null
     const failure = await readAndIdentify(prompt)
     if (failure) {
       error.value = failure
@@ -261,6 +279,7 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     busy,
     again,
     error,
+    reRegister,
     identify,
     prewrite,
     sync,

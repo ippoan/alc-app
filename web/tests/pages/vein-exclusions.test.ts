@@ -30,6 +30,10 @@ const api = vi.hoisted(() => ({
   createVeinDeviceExclusion: vi.fn(),
   deleteVeinDeviceExclusion: vi.fn(),
   getEmployeeById: vi.fn(),
+  getVeinTrimCandidates: vi.fn(),
+  createVeinRecordTrim: vi.fn(),
+  revertVeinRecordTrim: vi.fn(),
+  listVeinRecordTrims: vi.fn(),
 }))
 vi.mock('~/utils/api', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
@@ -56,6 +60,163 @@ beforeEach(() => {
   api.createVeinDeviceExclusion.mockReset().mockResolvedValue({ ...ROW, id: 'x2', employee_id: B, device_id: DEV })
   api.deleteVeinDeviceExclusion.mockReset().mockResolvedValue(undefined)
   api.getEmployeeById.mockReset().mockImplementation(async (id: string) => ({ id, name: NAMES[id] }))
+  // 既定は本を抜く口が無い古いサーバー (候補は null・一覧は空)
+  api.getVeinTrimCandidates.mockReset().mockResolvedValue(null)
+  api.createVeinRecordTrim.mockReset().mockResolvedValue({ id: 't-new', employee_id: B, device_id: DEV, removed_indexes: [1], created_at: '2026-12-02T00:00:00Z', created_by_user_id: null })
+  api.revertVeinRecordTrim.mockReset().mockResolvedValue(undefined)
+  api.listVeinRecordTrims.mockReset().mockResolvedValue([])
+})
+
+/** B の記録の本 3 本。本 2 (index 1) が A と一致して勧められている */
+const CANDIDATES = {
+  employee_id: B,
+  device_id: DEV,
+  record_kind: 'composed',
+  templates: [
+    { index: 0, self: { scores: [80, 120], pass: true }, partner: { scores: [10], pass: false }, suggested: false },
+    { index: 1, self: { scores: [30, 40], pass: false }, partner: { scores: [150, 90], pass: true }, suggested: true },
+    { index: 2, self: { scores: [100], pass: true }, partner: null, suggested: false },
+  ],
+  partner_source: 'capture',
+  active_trim: null,
+}
+const TRIM_ROW = { id: 't1', employee_id: 'emp-c', name: '試験 三郎', device_id: 'alarm:ffff', removed_indexes: [0, 2], created_at: '2026-12-01T00:00:00Z', created_by_user_id: null }
+
+describe('pages/admin/vein-exclusions — 紛れている本を抜く (Refs ippoan/alc-app#745)', () => {
+  const checks = (w: VueWrapper) => w.findAll<HTMLInputElement>('[data-testid="vt-check"]')
+
+  it('★ 本ごとに本人の点数と A との点数を並べ、勧める本に初めからチェック。「選んだ本を抜く」で抜いて案内を出す', async () => {
+    api.getVeinTrimCandidates.mockResolvedValue(CANDIDATES)
+    const wrapper = await mountPage()
+    expect(api.getVeinTrimCandidates).toHaveBeenCalledWith(B, DEV, A, undefined)
+    const section = wrapper.find('[data-testid="vt-trim"]')
+    expect(section.text()).toContain('紛れている本を抜く')
+    expect(section.text()).toContain(`試験 一郎 さんの指と一致する本を選んで、この端末 (${DEV}) の 試験 二郎 さんの記録から抜きます`)
+    expect(section.text()).toContain('試験 一郎 さんとの点数')
+    // 除外の節より上に出す。除外は逃げ道として残す
+    const html = wrapper.html()
+    expect(html.indexOf('data-testid="vt-trim"')).toBeLessThan(html.indexOf('data-testid="vx-target"'))
+    expect(wrapper.find('[data-testid="vx-fallback"]').text()).toBe('本を抜いても登録できないときは、この端末で一時除外できます')
+    expect(wrapper.find('[data-testid="vx-exclude"]').exists()).toBe(true)
+
+    const rows = wrapper.findAll('[data-testid="vt-row"]')
+    expect(rows.map(r => r.findAll('td').map(td => td.text()).join('|'))).toEqual([
+      '|本 1|120 (一致)|10 (不一致)',
+      '|本 2|40 (不一致)|150 (一致)',
+      '|本 3|100 (一致)|-',
+    ])
+    expect(checks(wrapper).map(c => c.element.checked)).toEqual([false, true, false])
+    expect(wrapper.find('[data-testid="vt-no-partner"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="vt-active"]').exists()).toBe(false)
+
+    // 本 1 も足してから 本 1 を外す (並べ替えて送る)
+    await checks(wrapper)[2]!.setValue(true)
+    await checks(wrapper)[2]!.setValue(false)
+    await checks(wrapper)[0]!.setValue(true)
+    api.getVeinTrimCandidates.mockResolvedValue({ ...CANDIDATES, active_trim: { id: 't-new', removed_indexes: [0, 1], created_at: '2026-12-02T00:00:00Z' } })
+    api.listVeinRecordTrims.mockResolvedValue([{ ...TRIM_ROW, id: 't-new', employee_id: B, name: '試験 二郎', device_id: DEV, removed_indexes: [0, 1] }])
+    await wrapper.findAll('button').find(b => b.text() === '選んだ本を抜く')!.trigger('click')
+    await flushPromises()
+    expect(api.createVeinRecordTrim).toHaveBeenCalledWith(B, DEV, [0, 1], undefined)
+    expect(wrapper.find('[data-testid="vt-done"]').text()).toBe('試験 一郎 さんにもう一度登録してもらってください。通らなければ別の本を選ぶか元に戻してください')
+    expect(wrapper.find('[data-testid="vt-active"]').text()).toContain('抜いています: 本 1, 本 2 (')
+    expect(wrapper.find('[data-testid="vt-list-row"]').text()).toContain('試験 二郎')
+  })
+
+  it('★ リンクに pick=own があれば候補と抜くの両方に渡す', async () => {
+    api.getVeinTrimCandidates.mockResolvedValue(CANDIDATES)
+    const wrapper = await mountPage(`?employee_id=${B}&device_id=${encodeURIComponent(DEV)}&from=${A}&pick=own`)
+    expect(api.getVeinTrimCandidates).toHaveBeenCalledWith(B, DEV, A, 'own')
+    await wrapper.findAll('button').find(b => b.text() === '選んだ本を抜く')!.trigger('click')
+    await flushPromises()
+    expect(api.createVeinRecordTrim).toHaveBeenCalledWith(B, DEV, [1], 'own')
+  })
+
+  it('全部の本を選ぶと抜けない (案内を出してボタンを押せなくする)。何も選ばなくても押せない', async () => {
+    api.getVeinTrimCandidates.mockResolvedValue(CANDIDATES)
+    const wrapper = await mountPage()
+    const button = () => wrapper.findAll('button').find(b => b.text() === '選んだ本を抜く')!
+    expect(button().attributes('disabled')).toBeUndefined()
+    await checks(wrapper)[0]!.setValue(true)
+    await checks(wrapper)[2]!.setValue(true)
+    expect(wrapper.find('[data-testid="vt-all"]').text()).toBe('全部の本は抜けません。残す本を選んでください')
+    expect(button().attributes('disabled')).toBeDefined()
+    for (const c of checks(wrapper)) await c.setValue(false)
+    expect(wrapper.find('[data-testid="vt-all"]').exists()).toBe(false)
+    expect(button().attributes('disabled')).toBeDefined()
+  })
+
+  it('A の指の記録が無ければそう出す。氏名が引けなければ「別の人」', async () => {
+    api.getEmployeeById.mockRejectedValue(new Error('API エラー (404)'))
+    api.getVeinTrimCandidates.mockResolvedValue({ ...CANDIDATES, partner_source: null, templates: CANDIDATES.templates.map(t => ({ ...t, partner: null, self: t.index === 0 ? { scores: [], pass: false } : t.self })) })
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="vt-no-partner"]').text()).toBe('別の人の指の記録が無いため、点数は本人の分だけです')
+    expect(wrapper.findAll('[data-testid="vt-self"]')[0]!.text()).toBe('-')
+  })
+
+  it('★ 抜いている本があれば出し、「元に戻す」で戻して取り直す。戻せなければ理由を出す', async () => {
+    api.getVeinTrimCandidates.mockResolvedValue({ ...CANDIDATES, active_trim: { id: 't9', removed_indexes: [1], created_at: '2026-12-01T09:00:00Z' } })
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="vt-active"]').text()).toContain('抜いています: 本 2 (')
+    api.getVeinTrimCandidates.mockResolvedValue(CANDIDATES)
+    await wrapper.find('[data-testid="vt-revert-active"]').trigger('click')
+    await flushPromises()
+    expect(api.revertVeinRecordTrim).toHaveBeenCalledWith('t9')
+    expect(wrapper.find('[data-testid="vt-active"]').exists()).toBe(false)
+
+    api.getVeinTrimCandidates.mockResolvedValue({ ...CANDIDATES, active_trim: { id: 't9', removed_indexes: [1], created_at: 'not-a-date' } })
+    const again = await mountPage()
+    expect(again.find('[data-testid="vt-active"]').text()).toContain('(not-a-date)')
+    api.revertVeinRecordTrim.mockRejectedValue(new Error('API エラー (404): record_trim_not_found'))
+    await again.find('[data-testid="vt-revert-active"]').trigger('click')
+    await flushPromises()
+    expect(again.find('[data-testid="vx-action-error"]').text()).toBe('元に戻せませんでした: API エラー (404): record_trim_not_found')
+  })
+
+  it('抜けなければ理由を出す。候補が読めなければ節の中に理由を出す', async () => {
+    api.getVeinTrimCandidates.mockResolvedValue(CANDIDATES)
+    api.createVeinRecordTrim.mockRejectedValue(new Error('API エラー (400): cannot_remove_all'))
+    const wrapper = await mountPage()
+    await wrapper.findAll('button').find(b => b.text() === '選んだ本を抜く')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="vx-action-error"]').text()).toBe('本を抜けませんでした: API エラー (400): cannot_remove_all')
+    expect(wrapper.find('[data-testid="vt-done"]').exists()).toBe(false)
+
+    api.getVeinTrimCandidates.mockRejectedValue(new Error('API エラー (422): unreadable_record'))
+    const broken = await mountPage()
+    expect(broken.find('[data-testid="vt-load-error"]').text()).toBe('記録の本を読み込めませんでした: API エラー (422): unreadable_record')
+    expect(broken.find('[data-testid="vt-row"]').exists()).toBe(false)
+    expect(broken.find('[data-testid="vx-fallback"]').exists()).toBe(false)
+  })
+
+  it('古いサーバー (候補が null) では節を出さず、一時除外は今までどおり', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="vt-trim"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="vx-fallback"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="vx-exclude"]').exists()).toBe(true)
+  })
+
+  it('★ ページ下の一覧に本を抜いている記録を出し、行の「元に戻す」で戻す (リンク無しで開いても)。読めなければ理由', async () => {
+    api.listVeinRecordTrims.mockResolvedValue([TRIM_ROW, { ...TRIM_ROW, id: 't2', name: undefined }])
+    const wrapper = await mountPage('')
+    expect(api.getVeinTrimCandidates).not.toHaveBeenCalled()
+    const rows = wrapper.findAll('[data-testid="vt-list-row"]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.text()).toContain('試験 三郎')
+    expect(rows[0]!.text()).toContain('alarm:ffff')
+    expect(rows[0]!.text()).toContain('本 1, 本 3')
+    expect(rows[1]!.text()).toContain('-')
+    api.listVeinRecordTrims.mockResolvedValue([])
+    await wrapper.find('[data-testid="vt-list-revert"]').trigger('click')
+    await flushPromises()
+    expect(api.revertVeinRecordTrim).toHaveBeenCalledWith('t1')
+    expect(api.getVeinTrimCandidates).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="vt-empty"]').text()).toBe('本を抜いている記録はありません')
+
+    api.listVeinRecordTrims.mockRejectedValue(new Error('API エラー (500)'))
+    const broken = await mountPage('')
+    expect(broken.find('[data-testid="vt-list-error"]').text()).toBe('本を抜いている記録の一覧を読み込めませんでした: API エラー (500)')
+  })
 })
 
 describe('pages/admin/vein-exclusions', () => {

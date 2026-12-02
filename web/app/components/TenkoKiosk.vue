@@ -662,6 +662,7 @@ function handleReset() {
   manualError.value = null
   useManualInput.value = false
   vein.error.value = null
+  vein.reRegister.value = null
   medicalInputSource.value = null
   medicalSourceLabel.value = null
   isChoosingEscalationReason.value = false
@@ -804,6 +805,8 @@ onUnmounted(() => {
             </svg>
           </template>
         </div>
+        <!-- 記録の一部を管理者がこの端末で外した人: 本人確認は通したうえで登録し直しを勧める (Refs ippoan/alc-app#745) -->
+        <p v-if="vein.reRegister.value" data-testid="vein-re-register" class="mt-2 text-center text-sm text-amber-700">{{ vein.reRegister.value }}</p>
       </header>
 
       <!-- リセットリンク (横画面時は左列に配置) -->

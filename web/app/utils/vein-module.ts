@@ -105,14 +105,39 @@ function keepsOnSpotRecord(entry: VeinModuleEntry | undefined): boolean {
 }
 
 /**
+ * この端末で管理者に記録から本を抜かれている人 (Refs ippoan/alc-app#745)。照合は抜いた記録で通すが、本人には登録し直しを
+ * 案内する ({@link isVeinRecordTrimmed})。同期 (`trimmed_employee_ids`) で丸ごと置き換え、1 人分の用意 (`trimmed`) で
+ * その人だけ直す。この端末で登録し直すと外れる ({@link forgetVeinRecordTrimmed})。古いサーバーは何も付けないので空のまま
+ */
+const trimmedEmployeeIds = new Set<string>()
+
+/** `employeeId` の記録が、この端末で管理者に本を抜かれた記録か (登録し直しを案内する) */
+export function isVeinRecordTrimmed(employeeId: string): boolean {
+  return trimmedEmployeeIds.has(employeeId)
+}
+
+/** この端末で登録し直した人を、本を抜かれた人から外す (サーバーも登録し直しで抜いた記録をやめる) */
+export function forgetVeinRecordTrimmed(employeeId: string): void {
+  trimmedEmployeeIds.delete(employeeId)
+}
+
+/**
+ * 同期・用意が、この端末の記録を置いたままにせずサーバーの記録で書き直すか。本を抜いた記録 (`trimmed`) は、
+ * その場で撮った記録を残す設定でも書き直す (残すと紛れた本が端末に残り、抜いた意味が無い)
+ */
+function keepsOwnRecordOver(entry: VeinModuleEntry | undefined, t: ApiVeinModuleRecord): boolean {
+  return t.record_kind !== 'trimmed' && keepsOnSpotRecord(entry)
+}
+
+/**
  * モジュールのどの ID にどの記録を書いたかを、Vein Station の行と同じ溜め場所に残す
  * (`PC VEIN RECORD <id> KIND=<種類> MODE=<端末の設定>`。recorder へ上がる診断ログ、`useVeinLogUpload`)。
  * 続く `VEIN IDENTIFIED <id> SCORE=…` / `VEIN NOMATCH` と並べ、記録の種類ごとの点数を後から集計する。
  * 種類は `composed` (この端末向けに組んだ混ぜた記録) / `server` (組んでいない記録) / `native` (その場で撮った記録) /
  * `own`・`other` (混ぜずに選んだ、この端末の記録・他の端末の最新) / `rotated` (照合に置いた 1 回の指で一番古い 1 本を
- * 入れ替えた記録、{@link rotateVeinModuleRecord})。乗務員の ID は載せない
+ * 入れ替えた記録、{@link rotateVeinModuleRecord}) / `trimmed` (管理者が本を抜いた記録)。乗務員の ID は載せない
  */
-export function noteVeinModuleRecord(id: number, kind: 'composed' | 'server' | 'native' | 'own' | 'other' | 'rotated'): void {
+export function noteVeinModuleRecord(id: number, kind: 'composed' | 'server' | 'native' | 'own' | 'other' | 'rotated' | 'trimmed'): void {
   recordVeinLine(`PC VEIN RECORD ${id} KIND=${kind} MODE=${readVeinAddedFingerMode()}`)
 }
 
@@ -162,8 +187,8 @@ export async function retryOnVeinMiss<T>(read: () => Promise<T>, missed: (r: T) 
 }
 
 /** サーバーの記録の種類 (`composed` も `source` も無い古いサーバー・管理者の鍵は `server`) */
-function serverRecordKind(t: ApiVeinModuleRecord): 'composed' | 'server' | 'own' | 'other' {
-  return t.source ?? (t.composed ? 'composed' : 'server')
+function serverRecordKind(t: ApiVeinModuleRecord): 'composed' | 'server' | 'own' | 'other' | 'trimmed' {
+  return t.record_kind ?? t.source ?? (t.composed ? 'composed' : 'server')
 }
 
 /** base64 をバイト列に */
@@ -429,7 +454,7 @@ export async function rotateVeinModuleRecord(
 ): Promise<void> {
   if (!match.record) return
   const id = match.id
-  let saved: { record: string; updated_at: string }
+  let saved: { record: string; updated_at: string; record_kind?: 'trimmed' }
   try {
     saved = await rotateVeinModuleDeviceRecord(employeeId, match.record, recordPick(), scope)
   }
@@ -447,14 +472,16 @@ export async function rotateVeinModuleRecord(
     recordVeinLine(`PC VEIN ROTATE ${id} FAILED ${messageOf(e)}`)
     return
   }
-  noteVeinModuleRecord(id, 'rotated')
+  // 管理者が本を抜いた記録の間、サーバーは入れ替えずに抜いた記録をそのまま返す (Refs ippoan/alc-app#745)
+  const trimmed = saved.record_kind === 'trimmed'
+  noteVeinModuleRecord(id, trimmed ? 'trimmed' : 'rotated')
   await putVeinModuleEntry({
     employeeId,
     moduleId: id,
     updatedAt: saved.updated_at,
     approved: true,
     registeredDeviceId: entry?.registeredDeviceId ?? null,
-    source: 'own',
+    source: trimmed ? 'trimmed' : 'own',
     lastUsedAt: Date.now(),
   })
 }
@@ -558,6 +585,8 @@ export async function prepareVeinModuleRecord(port: VeinModulePort, employeeId: 
       if (own) await clearVeinModuleEntry(port, own).catch(err => console.warn('[vein] 除外された人をモジュールから消せませんでした:', err))
       throw new VeinModuleExcludedError(employeeId)
     }
+    if (got.trimmed) trimmedEmployeeIds.add(employeeId)
+    else trimmedEmployeeIds.delete(employeeId)
     template = got.template
   }
   catch (e) {
@@ -568,7 +597,7 @@ export async function prepareVeinModuleRecord(port: VeinModulePort, employeeId: 
   }
   if (!template) return null
   // その場の記録 (native) は、同じ版でも混ぜた記録とは中身が違う: 設定が native なら残し、mixed なら書き直す
-  if (own?.approved && (keepsOnSpotRecord(own) || (own.updatedAt === template.updated_at && !own.native))) {
+  if (own?.approved && (keepsOwnRecordOver(own, template) || (own.updatedAt === template.updated_at && !own.native))) {
     // 出どころを持たない古い対応表にも残す (どの端末の記録を置いているかの診断用)
     await touchVeinModuleEntry(own.native ? own : { ...own, source: serverRecordKind(template) })
     return own.moduleId
@@ -610,7 +639,9 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
   moduleSyncing = true
   const stat = { written: 0, cleared: 0, unchanged: 0, full: 0, failed: 0 }
   try {
-    const { templates, excluded_employee_ids: excludedIds = [] } = await getVeinModuleTemplates(opts.scope, recordPick())
+    const { templates, excluded_employee_ids: excludedIds = [], trimmed_employee_ids: trimmedIds = [] } = await getVeinModuleTemplates(opts.scope, recordPick())
+    trimmedEmployeeIds.clear()
+    for (const id of trimmedIds) trimmedEmployeeIds.add(id)
     const entries = new Map((await loadVeinModuleEntries()).map(e => [e.employeeId, e]))
     const listed = new Set(templates.map(t => t.employee_id))
 
@@ -664,7 +695,8 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
     for (const t of templates) {
       const current = entries.get(t.employee_id)
       // この端末で足した指を「その場で撮った記録」のまま使う設定: サーバーの版が変わっても書き換えない
-      if (current && keepsOnSpotRecord(current)) {
+      // (管理者が本を抜いた記録は除く — 書き直して紛れた本を端末から消す)
+      if (current && keepsOwnRecordOver(current, t)) {
         // この端末で登録した記録が承認された (サーバーが配る版が、この端末で登録した版と同じ): 対応表も承認済みにする。
         // 版が違う (この端末の分は承認待ちで、サーバーは別の承認済みの記録を配っている) なら承認待ちのまま
         if (!current.approved && current.updatedAt === t.updated_at) {

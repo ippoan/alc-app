@@ -50,10 +50,13 @@ vi.mock('~/utils/vein-match', () => match)
 // 本人が決まった人の記録の用意 (prepareVeinModuleRecord) は prep.fn に差し替える (中身は utils/vein-module.test.ts)
 const viaModule = vi.hoisted(() => ({ on: false }))
 const prep = vi.hoisted(() => ({ fn: vi.fn() }))
+// 管理者がこの端末で記録の一部を外した人 (Refs ippoan/alc-app#745)。既定は誰もいない
+const trimmed = vi.hoisted(() => ({ ids: new Set<string>() }))
 vi.mock('~/utils/vein-module', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/vein-module')>()),
   usesVeinModule: () => viaModule.on,
   prepareVeinModuleRecord: (...args: unknown[]) => prep.fn(...args),
+  isVeinRecordTrimmed: (id: string) => trimmed.ids.has(id),
 }))
 
 // 指が置かれた合図 (EVT VEIN FINGER) の購読は、受けた cb を finger.cb で呼べるようにしておく
@@ -508,6 +511,17 @@ describe('TenkoKiosk — 指静脈で本人確認 (Refs ippoan/vein-match#20)', 
       // 用意は 1 回の照合で使い切る (次の照合はもう一度確かめる)
       await pressVein(wrapper)
       expect(prep.fn).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+    })
+
+    it('★ 記録の一部を管理者がこの端末で外した人は、本人確認を通したうえで登録し直しを出す (Refs ippoan/alc-app#745)', async () => {
+      prep.fn.mockResolvedValue(12)
+      trimmed.ids.add('emp-1')
+      const wrapper = await mountKiosk()
+      await pressVein(wrapper)
+      trimmed.ids.clear()
+      expect(onFaceAuthCompleteMock).toHaveBeenCalledWith(VEIN_OK)
+      expect(wrapper.find('[data-testid="vein-re-register"]').text()).toBe('指静脈を登録し直してください (この端末の登録の一部を管理者が外しました)')
       wrapper.unmount()
     })
 

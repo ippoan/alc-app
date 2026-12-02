@@ -342,6 +342,7 @@ function resetAuth() {
   useManualInput.value = allowManualInput.value
   isSubmitting.value = false
   vein.error.value = null
+  vein.reRegister.value = null
   step.value = 'nfc'
 }
 </script>
@@ -355,6 +356,8 @@ function resetAuth() {
       <button class="ml-2 underline hover:text-green-900" @click="resetAuth">ログアウト</button>
     </div>
     <VeinRefreshSuggest v-if="refresh.target.value !== null" :suggest="refresh" class="mx-4 mt-2" />
+    <!-- 記録の一部を管理者がこの端末で外した人: 通したうえで登録し直しを勧める (Refs ippoan/alc-app#745) -->
+    <p v-if="vein.reRegister.value" data-testid="vein-re-register" class="mx-4 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{{ vein.reRegister.value }}</p>
     <slot />
   </div>
 

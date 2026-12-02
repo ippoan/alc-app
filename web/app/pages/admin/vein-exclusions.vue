@@ -7,15 +7,27 @@
  * 一時除外する。端末は次の同期で B の記録をモジュールから消し、B がその端末で本人確認すると登録し直しを案内する。
  * 登録し直すと除外は外れる。ここでは除外中の一覧と取り消しもできる。
  *
+ * 除外より先に「紛れている本を抜く」を出す (Refs ippoan/alc-app#745): B の記録の本ごとに、本人の他の本との点数と A の指との
+ * 点数を並べ、A と合う本だけをその端末の分から抜く。B は抜いた残りで本人確認が通り、次の本人確認で登録し直しを案内される。
+ * 元に戻せる。B がその端末で登録し直すと抜いた記録は外れる。口が無い古いサーバー (404) ではこの節を出さない。
+ * その端末が混ぜない記録を使う設定なら、リンクの `pick=own` をそのまま渡す (この画面には切り替えを作らない)。
+ *
  * ログインの守り方は `device-approve.vue` と同じ (未ログインはログインへ送り、戻り先にこのページを渡す)。
  */
 import {
   initApi,
   createVeinDeviceExclusion,
+  createVeinRecordTrim,
   deleteVeinDeviceExclusion,
   getEmployeeById,
+  getVeinTrimCandidates,
   listVeinDeviceExclusions,
+  listVeinRecordTrims,
+  revertVeinRecordTrim,
   type ApiVeinDeviceExclusion,
+  type ApiVeinRecordTrim,
+  type ApiVeinTrimCandidates,
+  type ApiVeinTrimScore,
 } from '~/utils/api'
 
 const config = useRuntimeConfig()
@@ -39,6 +51,8 @@ const targetEmployeeId = queryText('employee_id')
 const targetDeviceId = queryText('device_id')
 const fromEmployeeId = queryText('from')
 const hasTarget = targetEmployeeId !== '' && targetDeviceId !== ''
+/** その端末が混ぜない記録を使う設定なら `own` (候補と抜くの両方に渡す。無ければ混ぜた記録) */
+const pick = queryText('pick') === 'own' ? 'own' as const : undefined
 
 const isAdmin = computed(() => user.value?.role === 'admin')
 
@@ -51,6 +65,16 @@ const excludedNow = ref(false)
 /** 社員の氏名 (引けなければ null) */
 const targetName = ref<string | null>(null)
 const fromName = ref<string | null>(null)
+
+/** 本を抜く候補 (null = 読み込み前・口が無い・B に承認済みの記録が無い → 節を出さない) */
+const candidates = ref<ApiVeinTrimCandidates | null>(null)
+const candidatesError = ref<string | null>(null)
+/** 抜くと選んだ本 (`index`) */
+const selected = ref<number[]>([])
+const trimmedNow = ref(false)
+/** 効いている、本を抜いた記録の一覧 */
+const trims = ref<ApiVeinRecordTrim[]>([])
+const trimsError = ref<string | null>(null)
 
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -87,12 +111,84 @@ async function loadList(): Promise<void> {
   }
 }
 
+async function loadTrims(): Promise<void> {
+  trimsError.value = null
+  try {
+    trims.value = await listVeinRecordTrims()
+  }
+  catch (e) {
+    trimsError.value = `本を抜いている記録の一覧を読み込めませんでした: ${messageOf(e)}`
+  }
+}
+
+/** 本ごとの見立てを取り、選んだ本を勧められた本に戻す */
+async function loadCandidates(): Promise<void> {
+  candidatesError.value = null
+  try {
+    candidates.value = await getVeinTrimCandidates(targetEmployeeId, targetDeviceId, fromEmployeeId, pick)
+    selected.value = (candidates.value?.templates ?? []).filter(t => t.suggested).map(t => t.index)
+  }
+  catch (e) {
+    candidatesError.value = `記録の本を読み込めませんでした: ${messageOf(e)}`
+  }
+}
+
 async function load(): Promise<void> {
   const names = hasTarget
     ? Promise.all([nameOf(targetEmployeeId), nameOf(fromEmployeeId)])
     : Promise.resolve([null, null] as const)
-  await loadList()
+  await Promise.all([loadList(), loadTrims(), hasTarget ? loadCandidates() : undefined])
   ;[targetName.value, fromName.value] = await names
+}
+
+/** 点数の見せ方: 一番高い点数と、一致したか。比べる相手が無ければ「-」 */
+function scoreText(s: ApiVeinTrimScore | null): string {
+  if (!s || s.scores.length === 0) return '-'
+  return `${Math.max(...s.scores)} (${s.pass ? '一致' : '不一致'})`
+}
+
+/** 本の番号 (画面は 1 から数える) */
+function bookLabel(index: number): string {
+  return `本 ${index + 1}`
+}
+
+/** 全部の本を選ぶと記録が空になるので抜けない */
+const selectedAll = computed(() => candidates.value !== null && selected.value.length >= candidates.value.templates.length)
+
+function toggle(index: number, on: boolean): void {
+  selected.value = on ? [...selected.value, index] : selected.value.filter(i => i !== index)
+}
+
+async function trim(): Promise<void> {
+  busy.value = true
+  actionError.value = null
+  try {
+    await createVeinRecordTrim(targetEmployeeId, targetDeviceId, [...selected.value].sort((a, b) => a - b), pick)
+    trimmedNow.value = true
+    await Promise.all([loadCandidates(), loadTrims()])
+  }
+  catch (e) {
+    actionError.value = `本を抜けませんでした: ${messageOf(e)}`
+  }
+  finally {
+    busy.value = false
+  }
+}
+
+async function revertTrim(id: string): Promise<void> {
+  busy.value = true
+  actionError.value = null
+  try {
+    await revertVeinRecordTrim(id)
+    trimmedNow.value = false
+    await Promise.all([hasTarget ? loadCandidates() : undefined, loadTrims()])
+  }
+  catch (e) {
+    actionError.value = `元に戻せませんでした: ${messageOf(e)}`
+  }
+  finally {
+    busy.value = false
+  }
 }
 
 async function exclude(): Promise<void> {
@@ -151,7 +247,7 @@ onMounted(() => {
 <template>
   <div class="min-h-screen bg-gray-100 p-4">
     <div class="mx-auto w-full max-w-2xl space-y-4">
-      <h1 class="text-lg font-bold text-gray-800">指静脈の端末ごとの一時除外</h1>
+      <h1 class="text-lg font-bold text-gray-800">指静脈の登録の重複の対応</h1>
 
       <div v-if="!isAuthenticated" data-testid="vx-login" class="rounded-2xl bg-white p-6 text-sm text-gray-600 shadow-sm">
         ログイン確認中...
@@ -162,7 +258,70 @@ onMounted(() => {
       </div>
 
       <template v-else>
+        <section v-if="hasTarget && (candidates || candidatesError)" data-testid="vt-trim" class="space-y-3 rounded-2xl bg-white p-6 shadow-sm">
+          <h2 class="text-base font-semibold text-gray-700">紛れている本を抜く</h2>
+          <p v-if="candidatesError" data-testid="vt-load-error" class="text-sm text-red-600">{{ candidatesError }}</p>
+          <template v-if="candidates">
+            <p class="text-sm text-gray-800">
+              {{ fromLabel }}の指と一致する本を選んで、この端末 ({{ targetDeviceId }}) の {{ targetLabel }}の記録から抜きます。{{ targetLabel }}は残りの本で本人確認ができ、次の本人確認で登録し直しを案内します
+            </p>
+            <p v-if="candidates.partner_source === null" data-testid="vt-no-partner" class="text-sm text-amber-700">
+              {{ fromLabel }}の指の記録が無いため、点数は本人の分だけです
+            </p>
+            <p v-if="candidates.active_trim" data-testid="vt-active" class="flex flex-wrap items-center gap-2 text-sm text-gray-700">
+              <span>抜いています: {{ candidates.active_trim.removed_indexes.map(bookLabel).join(', ') }} ({{ formatAt(candidates.active_trim.created_at) }})</span>
+              <button
+                data-testid="vt-revert-active"
+                :disabled="busy"
+                class="rounded-lg border border-gray-300 px-3 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                @click="revertTrim(candidates.active_trim.id)"
+              >
+                元に戻す
+              </button>
+            </p>
+            <table class="w-full text-left text-sm">
+              <thead class="text-gray-500">
+                <tr>
+                  <th class="py-1 pr-2 font-medium">抜く</th>
+                  <th class="py-1 pr-2 font-medium">本</th>
+                  <th class="py-1 pr-2 font-medium">本人の他の本との点数</th>
+                  <th class="py-1 font-medium">{{ fromLabel }}との点数</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="t in candidates.templates" :key="t.index" data-testid="vt-row" class="border-t border-gray-100">
+                  <td class="py-2 pr-2">
+                    <input
+                      type="checkbox"
+                      data-testid="vt-check"
+                      :checked="selected.includes(t.index)"
+                      :disabled="busy"
+                      @change="toggle(t.index, ($event.target as HTMLInputElement).checked)"
+                    >
+                  </td>
+                  <td class="py-2 pr-2">{{ bookLabel(t.index) }}</td>
+                  <td class="py-2 pr-2" data-testid="vt-self">{{ scoreText(t.self) }}</td>
+                  <td class="py-2" data-testid="vt-partner">{{ scoreText(t.partner) }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-if="selectedAll" data-testid="vt-all" class="text-sm text-amber-700">全部の本は抜けません。残す本を選んでください</p>
+            <button
+              data-testid="vt-trim-submit"
+              :disabled="busy || loading || selected.length === 0 || selectedAll"
+              class="rounded-lg bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-700 disabled:opacity-50"
+              @click="trim"
+            >
+              選んだ本を抜く
+            </button>
+            <p v-if="trimmedNow" data-testid="vt-done" class="text-sm text-green-700">
+              {{ fromLabel }}にもう一度登録してもらってください。通らなければ別の本を選ぶか元に戻してください
+            </p>
+          </template>
+        </section>
+
         <section v-if="hasTarget" data-testid="vx-target" class="space-y-3 rounded-2xl bg-white p-6 shadow-sm">
+          <p v-if="candidates" data-testid="vx-fallback" class="text-xs text-gray-500">本を抜いても登録できないときは、この端末で一時除外できます</p>
           <p class="text-sm text-gray-800">
             {{ fromLabel }}の登録が {{ targetLabel }}の登録と一致しました。この端末 ({{ targetDeviceId }}) で {{ targetLabel }}を一時除外しますか
           </p>
@@ -212,6 +371,41 @@ onMounted(() => {
                     @click="cancel(row)"
                   >
                     取り消す
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section class="rounded-2xl bg-white p-6 shadow-sm">
+          <h2 class="mb-3 text-base font-semibold text-gray-700">本を抜いている記録</h2>
+          <p v-if="trimsError" data-testid="vt-list-error" class="text-sm text-red-600">{{ trimsError }}</p>
+          <p v-else-if="trims.length === 0" data-testid="vt-empty" class="text-sm text-gray-500">本を抜いている記録はありません</p>
+          <table v-else class="w-full text-left text-sm">
+            <thead class="text-gray-500">
+              <tr>
+                <th class="py-1 pr-2 font-medium">氏名</th>
+                <th class="py-1 pr-2 font-medium">端末</th>
+                <th class="py-1 pr-2 font-medium">抜いた本</th>
+                <th class="py-1 pr-2 font-medium">日時</th>
+                <th class="py-1" />
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in trims" :key="row.id" data-testid="vt-list-row" class="border-t border-gray-100">
+                <td class="py-2 pr-2">{{ row.name || '-' }}</td>
+                <td class="break-all py-2 pr-2 font-mono text-xs">{{ row.device_id }}</td>
+                <td class="py-2 pr-2">{{ row.removed_indexes.map(bookLabel).join(', ') }}</td>
+                <td class="py-2 pr-2">{{ formatAt(row.created_at) }}</td>
+                <td class="py-2 text-right">
+                  <button
+                    data-testid="vt-list-revert"
+                    :disabled="busy"
+                    class="rounded-lg border border-gray-300 px-3 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                    @click="revertTrim(row.id)"
+                  >
+                    元に戻す
                   </button>
                 </td>
               </tr>

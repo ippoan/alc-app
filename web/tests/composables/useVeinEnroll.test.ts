@@ -4,6 +4,7 @@ import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { useVeinEnroll, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE } from '~/composables/useVeinEnroll'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
+import { VEIN_IDENTIFY_KEEP_UNSUPPORTED } from '~/utils/vein-module'
 
 /**
  * 指静脈の登録手順 (Refs ippoan/vein-match#20)。画面からは押せない呼び方
@@ -18,6 +19,7 @@ const veinSay = vi.fn(async () => {})
 const veinEnroll = vi.fn()
 const veinSyncClear = vi.fn()
 const veinIdentify = vi.fn()
+const veinIdentifyKeep = vi.fn()
 
 mockNuxtImport('useVeinSerial', () => () => ({
   isSupported: true,
@@ -28,6 +30,7 @@ mockNuxtImport('useVeinSerial', () => () => ({
   enroll: veinEnroll,
   syncClear: veinSyncClear,
   identify: veinIdentify,
+  identifyKeep: veinIdentifyKeep,
 }))
 
 const { putVeinTemplateMock, putVeinModuleRecordMock, getEmployeeByIdMock, postVeinEnrollCollisionMock } = vi.hoisted(() => ({
@@ -239,6 +242,8 @@ describe('useVeinEnroll', () => {
       beforeEach(() => {
         veinEnroll.mockRejectedValue(new Error('RC=0A'))
         veinIdentify.mockReset().mockResolvedValue(10)
+        // 既定は KEEP を知らない古いファーム (素の照合に戻る)。KEEP の経路は下の describe
+        veinIdentifyKeep.mockReset().mockRejectedValue(new Error(VEIN_IDENTIFY_KEEP_UNSUPPORTED))
         getEmployeeByIdMock.mockReset().mockResolvedValue({ id: 'emp-other', name: '試験 二郎' })
         postVeinEnrollCollisionMock.mockReset().mockResolvedValue({ sent: true, delivered: 1, failed: 0 })
         diag.appendDiag.mockClear()
@@ -250,10 +255,11 @@ describe('useVeinEnroll', () => {
         veinIdentify.mockImplementation(async () => { seen = vein.notice.value; return 10 })
         await vein.enroll('emp-test-1')
         expect(seen).toBe(VEIN_ENROLL_COLLISION_RETRY_NOTICE)
-        // 素の照合を 1 回だけ (自動のやり直しや認証ログは付けない)
+        // KEEP を知らないファームは素の照合を 1 回だけ (自動のやり直しや認証ログは付けない)。1 本は送らない
+        expect(veinIdentifyKeep).toHaveBeenCalledTimes(1)
         expect(veinIdentify).toHaveBeenCalledTimes(1)
         expect(veinIdentify).toHaveBeenCalledWith()
-        expect(postVeinEnrollCollisionMock).toHaveBeenCalledWith('emp-test-1', 'emp-other', 10, 'default')
+        expect(postVeinEnrollCollisionMock).toHaveBeenCalledWith('emp-test-1', 'emp-other', 10, 'default', null)
         expect(getEmployeeByIdMock).toHaveBeenCalledWith('emp-other', 'default')
         expect(vein.error.value).toBe('試験 二郎 さんの登録と一致したため登録できませんでした。管理者に知らせました。管理者が対応したら、もう一度登録してください')
         expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 10 SENT')
@@ -307,6 +313,40 @@ describe('useVeinEnroll', () => {
         expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 15 UNKNOWN')
         expect(vein.error.value).toBe(ZERO_A)
         expect(postVeinEnrollCollisionMock).not.toHaveBeenCalled()
+      })
+
+      describe('KEEP を知るファームは撮った A の 1 本を添える', () => {
+        const RECORD = new Uint8Array([1, 2, 3])
+        beforeEach(() => {
+          veinIdentifyKeep.mockReset().mockResolvedValue({ id: 10, record: RECORD })
+        })
+
+        it('★ KEEP で 1 回読み、当たった人と撮った 1 本を送る (素の照合はしない)', async () => {
+          const vein = await setup()
+          await vein.enroll('emp-test-1')
+          expect(veinIdentifyKeep).toHaveBeenCalledTimes(1)
+          expect(veinIdentifyKeep).toHaveBeenCalledWith()
+          expect(veinIdentify).not.toHaveBeenCalled()
+          expect(postVeinEnrollCollisionMock).toHaveBeenCalledWith('emp-test-1', 'emp-other', 10, 'default', RECORD)
+          expect(vein.error.value).toContain('試験 二郎 さんの登録と一致したため登録できませんでした。')
+        })
+
+        it('記録が撮れなくても (null) 1 本無しで知らせる', async () => {
+          veinIdentifyKeep.mockResolvedValue({ id: 10, record: null })
+          const vein = await setup()
+          await vein.enroll('emp-test-1')
+          expect(postVeinEnrollCollisionMock).toHaveBeenCalledWith('emp-test-1', 'emp-other', 10, 'default', null)
+        })
+
+        it('KEEP がほかの理由で失敗したら外れとして扱い、素の照合に戻さず知らせない', async () => {
+          veinIdentifyKeep.mockRejectedValue(new Error('TIMEOUT'))
+          const vein = await setup()
+          await vein.enroll('emp-test-1')
+          expect(veinIdentify).not.toHaveBeenCalled()
+          expect(postVeinEnrollCollisionMock).not.toHaveBeenCalled()
+          expect(vein.error.value).toBe(ZERO_A)
+          expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION NOMATCH UNKNOWN')
+        })
       })
 
       it('案内 AGAIN が鳴らせなくても読み直す', async () => {

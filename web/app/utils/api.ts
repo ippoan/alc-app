@@ -937,9 +937,9 @@ export async function rotateVeinModuleDeviceRecord(
   record: Uint8Array,
   pick: 'own' | undefined,
   scope: RequestTokenScope = 'default',
-): Promise<{ employee_id: string; record: string; updated_at: string }> {
+): Promise<{ employee_id: string; record: string; updated_at: string; record_kind?: 'trimmed' }> {
   const jwt = await requireDeviceJwt(scope)
-  return proxyRequest<{ employee_id: string; record: string; updated_at: string }>(
+  return proxyRequest<{ employee_id: string; record: string; updated_at: string; record_kind?: 'trimmed' }>(
     `/api/vein/templates/${encodeURIComponent(employeeId)}/module/devices/rotate`,
     jwt,
     { method: 'POST', body: JSON.stringify({ record: bytesToBase64(record), ...(pick ? { pick } : {}) }) },
@@ -1056,15 +1056,29 @@ export interface ApiVeinModuleRecord {
    * `pick` を付けない・古いサーバーでは無し
    */
   source?: 'own' | 'other'
+  /**
+   * `trimmed` = この端末で管理者が本を抜いた記録 (混ぜ直していない。Refs ippoan/alc-app#745)。
+   * 抜いていない・古いサーバーでは無し
+   */
+  record_kind?: 'trimmed'
 }
 
 /**
  * 承認済みのモジュールの記録を全件取る (端末のモジュールへ書き戻す元、Refs ippoan/alc-app#436)。
- * `pick: 'own'` なら混ぜずに選んだ記録 (その端末で撮った記録、無ければ他の端末の最新。Refs ippoan/alc-app-s3#352)
+ * `pick: 'own'` なら混ぜずに選んだ記録 (その端末で撮った記録、無ければ他の端末の最新。Refs ippoan/alc-app-s3#352)。
+ * 端末の鍵で取ると、その端末で外している人 (`excluded_employee_ids`) と本を抜いた記録にしている人
+ * (`trimmed_employee_ids`) が付く (Refs ippoan/alc-app#745。古いサーバーは付けない)
  */
-export async function getVeinModuleTemplates(scope: RequestTokenScope = 'default', pick?: 'own'): Promise<{ templates: ApiVeinModuleRecord[]; excluded_employee_ids?: string[] }> {
+export async function getVeinModuleTemplates(scope: RequestTokenScope = 'default', pick?: 'own'): Promise<VeinModuleTemplatesResponse> {
   const query = pick ? `?pick=${pick}` : ''
-  return request<{ templates: ApiVeinModuleRecord[]; excluded_employee_ids?: string[] }>(`/api/vein/module-templates${query}`, {}, scope)
+  return request<VeinModuleTemplatesResponse>(`/api/vein/module-templates${query}`, {}, scope)
+}
+
+/** {@link getVeinModuleTemplates} の応答 */
+export interface VeinModuleTemplatesResponse {
+  templates: ApiVeinModuleRecord[]
+  excluded_employee_ids?: string[]
+  trimmed_employee_ids?: string[]
 }
 
 /**
@@ -1079,13 +1093,15 @@ export async function getVeinModuleTemplate(employeeId: string, opts: { pick?: '
 /**
  * {@link getVeinModuleTemplate} と同じ 1 人の記録に、**この端末でその人が一時除外中か** (`excluded`) を添えて返す
  * (Refs ippoan/alc-app#745)。管理者が重複の相手をこの端末だけ外すと、端末の鍵で取ったときサーバーは記録を返さず
- * `excluded: true` を付ける。古いサーバー・端末の鍵でない取り方は `excluded` を付けないので false
+ * `excluded: true` を付ける。古いサーバー・端末の鍵でない取り方は `excluded` を付けないので false。
+ * `trimmed` は、この端末でその人の記録から管理者が本を抜いているか (照合は抜いた記録で通す。登録し直しを案内する)。
+ * 付けないサーバーでは false
  */
-export async function getVeinModuleTemplateOrExclusion(employeeId: string, opts: { pick?: 'own'; scope?: RequestTokenScope } = {}): Promise<{ template: ApiVeinModuleRecord | undefined; excluded: boolean }> {
+export async function getVeinModuleTemplateOrExclusion(employeeId: string, opts: { pick?: 'own'; scope?: RequestTokenScope } = {}): Promise<{ template: ApiVeinModuleRecord | undefined; excluded: boolean; trimmed: boolean }> {
   const query = new URLSearchParams({ employee_id: employeeId })
   if (opts.pick) query.set('pick', opts.pick)
-  const res = await request<{ templates: ApiVeinModuleRecord[]; excluded?: boolean }>(`/api/vein/module-templates?${query}`, {}, opts.scope ?? 'default')
-  return { template: res.templates.find(t => t.employee_id === employeeId), excluded: res.excluded === true }
+  const res = await request<{ templates: ApiVeinModuleRecord[]; excluded?: boolean; trimmed?: boolean }>(`/api/vein/module-templates?${query}`, {}, opts.scope ?? 'default')
+  return { template: res.templates.find(t => t.employee_id === employeeId), excluded: res.excluded === true, trimmed: res.trimmed === true }
 }
 
 /** 指静脈の登録の重複 (モジュールの `RC=0A`) を知らせた結果。`reason` は送らなかった理由 (`no_recipients` / `throttled`) */
@@ -1099,13 +1115,16 @@ export interface VeinEnrollCollisionSent {
 /**
  * 指静脈の登録がモジュールの重複検査 (`RC=0A`) で止まったとき、照合で当たった相手 (B) を管理者へ知らせる
  * (`POST /api/vein/enroll-collisions`、Refs ippoan/alc-app#745)。サーバーは端末を token の `X-Device-Id` から取るので
- * 端末の鍵で送る (鍵の選び方は {@link putVeinModuleDeviceRecord} と同じ)。`moduleId` は照合で当たったモジュールの ID
+ * 端末の鍵で送る (鍵の選び方は {@link putVeinModuleDeviceRecord} と同じ)。`moduleId` は照合で当たったモジュールの ID。
+ * `capture` は相手を確かめるときに撮った登録しようとした人 (A) の 1 本 (`VEIN RECORD 1` の中身)。管理者が B の記録の
+ * どの本が A と合うかを見るのに使う (撮れなければ null で、送らない)
  */
 export async function postVeinEnrollCollision(
   enrollingEmployeeId: string,
   collidingEmployeeId: string,
   moduleId: number | null,
   scope: RequestTokenScope = 'default',
+  capture: Uint8Array | null = null,
 ): Promise<VeinEnrollCollisionSent> {
   const jwt = await requireDeviceJwt(scope)
   return proxyRequest<VeinEnrollCollisionSent>('/api/vein/enroll-collisions', jwt, {
@@ -1114,6 +1133,7 @@ export async function postVeinEnrollCollision(
       enrolling_employee_id: enrollingEmployeeId,
       colliding_employee_id: collidingEmployeeId,
       ...(moduleId === null ? {} : { module_id: moduleId }),
+      ...(capture === null ? {} : { enrolling_capture: bytesToBase64(capture) }),
     }),
   })
 }
@@ -1145,6 +1165,93 @@ export async function listVeinDeviceExclusions(): Promise<ApiVeinDeviceExclusion
 /** 一時除外を取り消す (管理者だけ、`DELETE /api/vein/device-exclusions/{id}`) */
 export async function deleteVeinDeviceExclusion(id: string): Promise<void> {
   await request<void>(`/api/vein/device-exclusions/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'admin')
+}
+
+/** 本 1 本と、ある人の指との点数 (`scores` は照合の点数、`pass` は合格したか) */
+export interface ApiVeinTrimScore {
+  scores: number[]
+  pass: boolean
+}
+
+/**
+ * 記録の本 1 本の見立て (Refs ippoan/alc-app#745)。`self` = 本人の他の本との点数、`partner` = 登録しようとした人 (A) の
+ * 指との点数 (比べる相手が無ければ null)、`suggested` = 抜くことを勧める本か
+ */
+export interface ApiVeinTrimTemplate {
+  index: number
+  self: ApiVeinTrimScore | null
+  partner: ApiVeinTrimScore | null
+  suggested: boolean
+}
+
+/** その端末で効いている、本を抜いた記録 (元に戻すまで端末へ配る) */
+export interface ApiVeinActiveTrim {
+  id: string
+  removed_indexes: number[]
+  created_at: string
+}
+
+/**
+ * B の記録のどの本を抜くかの候補 (`GET /api/vein/record-trims/candidates`)。`partner_source` は A の指をどこから取ったか
+ * (`record` = A の登録 / `capture` = 重複のときに撮った 1 本 / null = 無い)
+ */
+export interface ApiVeinTrimCandidates {
+  employee_id: string
+  device_id: string
+  record_kind: 'composed' | 'own' | 'other' | 'stored'
+  templates: ApiVeinTrimTemplate[]
+  partner_source: 'record' | 'capture' | null
+  active_trim: ApiVeinActiveTrim | null
+}
+
+/**
+ * 重複の相手 (B) の、その端末へ配っている記録の本ごとの見立てを取る (管理者だけ。Refs ippoan/alc-app#745)。
+ * `partnerId` は登録しようとした人 (A)、`pick: 'own'` はその端末が混ぜない記録を使うとき (抜くときにも同じものを渡す)。
+ * 口が無い古いサーバー・B に承認済みの記録が無い (どちらも 404) ときは null (画面は節を出さない)
+ */
+export async function getVeinTrimCandidates(employeeId: string, deviceId: string, partnerId: string, pick?: 'own'): Promise<ApiVeinTrimCandidates | null> {
+  const query = new URLSearchParams({ employee_id: employeeId, device_id: deviceId })
+  if (partnerId) query.set('partner_id', partnerId)
+  if (pick) query.set('pick', pick)
+  try {
+    return await request<ApiVeinTrimCandidates>(`/api/vein/record-trims/candidates?${query}`, {}, 'admin')
+  }
+  catch (e) {
+    if (failureStatus(e) === 404) return null
+    throw e
+  }
+}
+
+/** 本を抜いた記録 1 件 (一覧では `name` = 社員の氏名が付く) */
+export interface ApiVeinRecordTrim {
+  id: string
+  employee_id: string
+  name?: string
+  device_id: string
+  removed_indexes: number[]
+  created_at: string
+  created_by_user_id: string | null
+}
+
+/**
+ * B の記録からその端末の分だけ本を抜く (管理者だけ、`POST /api/vein/record-trims`。Refs ippoan/alc-app#745)。
+ * 端末は次の同期で抜いた記録に書き直す。元に戻すまで、または B がその端末で登録し直すまで効く
+ */
+export async function createVeinRecordTrim(employeeId: string, deviceId: string, removeIndexes: number[], pick?: 'own'): Promise<ApiVeinRecordTrim> {
+  return request<ApiVeinRecordTrim>('/api/vein/record-trims', {
+    method: 'POST',
+    body: JSON.stringify({ employee_id: employeeId, device_id: deviceId, remove_indexes: removeIndexes, ...(pick ? { pick } : {}) }),
+  }, 'admin')
+}
+
+/** 本を抜いた記録を元に戻す (管理者だけ、`POST /api/vein/record-trims/{id}/revert`) */
+export async function revertVeinRecordTrim(id: string): Promise<void> {
+  await request<void>(`/api/vein/record-trims/${encodeURIComponent(id)}/revert`, { method: 'POST' }, 'admin')
+}
+
+/** 効いている本を抜いた記録の一覧 (管理者だけ、`GET /api/vein/record-trims`。新しい順) */
+export async function listVeinRecordTrims(): Promise<ApiVeinRecordTrim[]> {
+  return (await request<{ trims: ApiVeinRecordTrim[] }>('/api/vein/record-trims', {}, 'admin')).trims
 }
 
 /** 指静脈の登録 (1 件分、承認待ち・承認済みの一覧で共通)。`updated_at` は承認するときの版 */
