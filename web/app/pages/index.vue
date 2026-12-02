@@ -4,6 +4,7 @@ import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 import { LEGACY_IT_TENKO_ROLE, manifestRoleFromSearch, useManifestRoleOverride } from '~/composables/useRoleManifest'
+import { DEVICE_SETTINGS_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
 
 const config = useRuntimeConfig()
 const route = useRoute()
@@ -137,7 +138,7 @@ onMounted(() => {
 })
 
 // --- 運行者サブタブ ---
-type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'it' | 'vein_register' | 'vein_profile' | 'cam_mine'
+type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'it' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'cam_mine'
 const driverSubTab = ref<DriverSubTab>(
   route.query.tab === 'tenko' ? 'tenko'
   : route.query.tab === 'demo' ? 'demo'
@@ -156,6 +157,8 @@ const driverSubTab = ref<DriverSubTab>(
   : route.query.tab === 'vein_register' ? 'vein_register'
   // 指静脈の個体値の計測 (開発用・本番用どちらの端末でも開く)
   : route.query.tab === 'vein_profile' ? 'vein_profile'
+  // 未承認の指静脈 (運行管理者がこの端末で指を置いて承認する)
+  : route.query.tab === 'vein_pending' ? 'vein_pending'
   : 'normal',
 )
 
@@ -172,18 +175,16 @@ const VISIBLE_TABS: readonly SubTabDef[] = [
 const MENU_TABS: readonly SubTabDef[] = [
   { key: 'demo', label: '自動点呼デモ' },
   { key: 'remote_demo', label: '遠隔点呼デモ' },
-  { key: 'device', label: 'デバイス設定' },
+  DEVICE_SETTINGS_ITEM,
 ]
 
 // IT点呼 (通常点呼の最後に運行管理者と通話し、判定が付いたら完了)。**どの端末にも**ハンバーガーへ
 // 出す (開発用の印は見ない。Refs ippoan/alc-app#387)
 const IT_TENKO_TAB: SubTabDef = { key: 'it', label: 'IT点呼' }
 
-// 指静脈の登録。血圧計を使わない端末では血圧測定がハンバーガーの奥にあり、その画面の下の入口を
-// 見つけにくいので、ハンバーガーに直接出す (Vein Station がつながっていなければ登録の画面がそう案内する)
-const VEIN_REGISTER_TAB: SubTabDef = { key: 'vein_register', label: '指静脈の登録' }
-// 指静脈の個体値の計測 (端末ごとの癖を測る。Refs ippoan/alc-app-s3#352)。登録と同じく、どの端末にも出す
-const VEIN_PROFILE_TAB: SubTabDef = { key: 'vein_profile', label: '指静脈の個体値の計測' }
+// 指静脈の道具 (登録・個体値の計測・未承認の承認) は席の画面と共通の表 (`VEIN_TOOL_ITEMS`) から出す。
+// 血圧計を使わない端末では血圧測定の画面の下の入口を見つけにくいので、どの端末にもハンバーガーに直接出す
+// (Vein Station がつながっていなければ各画面がそう案内する)
 // この拠点のカメラ (この PC のカメラ配信の拡張が受け持つカメラを、管理者ログインなしで見る)。
 // 拡張に担当カメラがある PC にだけ出す。選んでもハンバーガーに留まる
 const CAM_MINE_TAB: SubTabDef = { key: 'cam_mine', label: 'この拠点のカメラ' }
@@ -237,8 +238,7 @@ const menuTabs = computed(() => [
   ...MENU_TABS,
   ...(bpInVisible.value ? [] : [BP_TAB]),
   IT_TENKO_TAB,
-  VEIN_REGISTER_TAB,
-  VEIN_PROFILE_TAB,
+  ...VEIN_TOOL_ITEMS,
   ...(hasOwnCamera.value ? [CAM_MINE_TAB] : []),
   ...(devKioskMark.value ? [DEV_RECORDS_TAB, VEIN_TEST_TAB] : []),
 ])
@@ -312,9 +312,8 @@ const visibleRoleTabs = computed(() => roleTabOptions.filter(r => r !== 'general
 // PC でなくても出す)。点呼受付 は最後
 const menuRoleTabs: readonly RoleTab[] = ['manager', 'admin', 'general', 'tenko_desk']
 
-// ハンバーガーメニュー
+// ハンバーガーメニュー (運行者の画面。縦・横のどちらか一方だけ描く)
 const menuOpen = ref(false)
-const menuRef = ref<HTMLElement | null>(null)
 
 // 運行管理者の画面のハンバーガーメニュー (デバイス設定・指静脈の登録を開く。Refs ippoan/alc-app-s3#352)。
 // 開いている間は運行管理者の画面 (認証ゲート) の代わりにそれを出す
@@ -323,12 +322,15 @@ const menuRef = ref<HTMLElement | null>(null)
 // 「未承認の指静脈」('vein_pending') は運行管理者が席の機体で指を置いて承認する (血圧の画面と同じ画面)
 type ManagerView = 'dashboard' | 'device' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'remote_trial' | 'cameras'
 const managerMenuOpen = ref(false)
-const managerMenuRef = ref<HTMLElement | null>(null)
 const managerView = ref<ManagerView>('dashboard')
-function onManagerMenuSelect(view: ManagerView) {
-  managerView.value = view
-  managerMenuOpen.value = false
-}
+/** 席の画面のメニューの項目。指静脈の道具とデバイス設定は運行者の画面と共通の表から */
+const seatMenuItems = computed<MenuItem<ManagerView>[]>(() => [
+  { key: 'dashboard', label: seatMenuHomeLabel.value },
+  ...(activeRole.value === 'tenko_desk' ? [{ key: 'remote_trial' as const, label: '遠隔点呼の試験' }] : []),
+  { key: 'cameras', label: '拠点カメラ' },
+  DEVICE_SETTINGS_ITEM,
+  ...VEIN_TOOL_ITEMS,
+])
 /** 運行管理者のメニューを出す画面 (運行管理者の画面と点呼受付の画面) */
 const showSeatMenu = computed(() => (activeRole.value === 'manager' && !incomingCallMode.value) || activeRole.value === 'tenko_desk')
 const seatMenuHomeLabel = computed(() => activeRole.value === 'tenko_desk' ? '点呼受付の画面' : '運行管理者の画面')
@@ -408,22 +410,6 @@ onMounted(() => {
   }
 })
 
-function onMenuSelect(tab: DriverSubTab) {
-  driverSubTab.value = tab
-  menuOpen.value = false
-}
-
-function onClickOutside(e: Event) {
-  if (menuRef.value && !menuRef.value.contains(e.target as Node)) {
-    menuOpen.value = false
-  }
-  if (managerMenuRef.value && !managerMenuRef.value.contains(e.target as Node)) {
-    managerMenuOpen.value = false
-  }
-}
-
-onMounted(() => document.addEventListener('click', onClickOutside))
-onUnmounted(() => document.removeEventListener('click', onClickOutside))
 
 // 同タブ再クリックで再認証させるためのキー
 const managerAuthKey = ref(0)
@@ -531,33 +517,14 @@ function onRoleTabClick(role: RoleTab) {
           </button>
         </div>
         <!-- ハンバーガーメニュー -->
-        <div ref="menuRef" class="relative">
-          <button
-            class="p-2 rounded-md transition-colors"
-            :class="isMenuTabActive
-              ? 'bg-blue-600 text-white'
-              : 'text-gray-600 hover:text-gray-800 hover:bg-gray-200'"
-            @click.stop="menuOpen = !menuOpen"
-          >
-            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
-            </svg>
-          </button>
-          <div
-            v-if="menuOpen"
-            class="absolute right-0 top-full mt-1 w-48 bg-white rounded-lg shadow-lg border py-1 z-50"
-          >
-            <button
-              v-for="item in menuTabs"
-              :key="item.key"
-              class="w-full text-left px-4 py-2 text-sm transition-colors"
-              :class="driverSubTab === item.key
-                ? 'bg-blue-50 text-blue-800 font-medium'
-                : 'text-gray-700 hover:bg-gray-100'"
-              @click="onMenuSelect(item.key)"
-            >
-              {{ item.label }}
-            </button>
+        <AppHamburgerMenu
+          v-model:open="menuOpen"
+          :items="menuTabs"
+          :active-key="driverSubTab"
+          :highlighted="isMenuTabActive"
+          @select="driverSubTab = $event"
+        >
+          <template #after>
             <!-- QRスキャンでデバイス登録 (Android のみ) -->
             <template v-if="isAndroidApp">
               <div class="border-t my-1" />
@@ -579,8 +546,8 @@ function onRoleTabClick(role: RoleTab) {
                 :class="watchdogStatus === '稼働中' ? 'text-green-600 font-medium' : 'text-red-500 font-medium'"
               >{{ watchdogStatus }}</span>
             </div>
-          </div>
-        </div>
+          </template>
+        </AppHamburgerMenu>
       </div>
 
       <!-- メインコンテンツラッパー: 横画面=flex-col(タブバー+コンテンツ), 縦画面=contents(透過) -->
@@ -601,22 +568,16 @@ function onRoleTabClick(role: RoleTab) {
           </button>
           <div class="flex-1" />
           <!-- ハンバーガーメニュー -->
-          <div ref="menuRef" class="relative">
-            <button
-              class="p-1.5 rounded-md transition-colors"
-              :class="isMenuTabActive
-                ? 'bg-blue-600 text-white'
-                : 'text-gray-600 hover:text-gray-800 hover:bg-gray-200'"
-              @click.stop="menuOpen = !menuOpen"
-            >
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            </button>
-            <div
-              v-if="menuOpen"
-              class="absolute right-0 top-full mt-1 w-52 bg-white rounded-lg shadow-lg border py-1 z-50 max-h-[70vh] overflow-y-auto"
-            >
+          <AppHamburgerMenu
+            v-model:open="menuOpen"
+            :items="menuTabs"
+            :active-key="driverSubTab"
+            :highlighted="isMenuTabActive"
+            compact
+            panel-class="w-52 max-h-[70vh] overflow-y-auto"
+            @select="driverSubTab = $event"
+          >
+            <template #before>
               <!-- ロール切替 -->
               <div class="px-3 py-1 text-xs text-gray-400 font-medium">ロール切替</div>
               <button
@@ -631,18 +592,9 @@ function onRoleTabClick(role: RoleTab) {
                 {{ roleLabels[role] }}
               </button>
               <div class="border-t my-1" />
-              <!-- その他タブ -->
-              <button
-                v-for="item in menuTabs"
-                :key="item.key"
-                class="w-full text-left px-4 py-2 text-sm transition-colors"
-                :class="driverSubTab === item.key
-                  ? 'bg-blue-50 text-blue-800 font-medium'
-                  : 'text-gray-700 hover:bg-gray-100'"
-                @click="onMenuSelect(item.key)"
-              >
-                {{ item.label }}
-              </button>
+            </template>
+            <!-- その他タブ (items) -->
+            <template #after>
               <div class="border-t my-1" />
               <!-- 測定ログ -->
               <div class="px-2">
@@ -680,8 +632,8 @@ function onRoleTabClick(role: RoleTab) {
                 </svg>
                 ページ更新
               </button>
-            </div>
-          </div>
+            </template>
+          </AppHamburgerMenu>
         </div>
 
         <!-- コンテンツ (1箇所のみ: 横画面=flex子要素, 縦画面=contents透過でルート直下) -->
@@ -722,6 +674,10 @@ function onRoleTabClick(role: RoleTab) {
           <!-- 指静脈の個体値の計測 (端末の癖)。閉じたら通常点呼へ -->
           <div v-if="driverSubTab === 'vein_profile'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
             <VeinDeviceProfilePanel close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
+          </div>
+          <!-- 未承認の指静脈 (血圧測定の画面の入口と同じ画面)。閉じたら通常点呼へ -->
+          <div v-if="driverSubTab === 'vein_pending'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
+            <VeinPendingApproval close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
           </div>
           <!-- この拠点のカメラ。拡張に担当カメラがある PC のハンバーガーからだけ入る -->
           <KioskCamView v-if="driverSubTab === 'cam_mine'" class="flex-1 min-h-0 overflow-y-auto" />
@@ -773,77 +729,14 @@ function onRoleTabClick(role: RoleTab) {
     <ManagerSeatThermoPause :pause="activeRole === 'manager' || activeRole === 'tenko_desk'" />
     <!-- ハンバーガーメニュー (デバイス設定。運行者の画面と同じ置き方) -->
     <div v-if="showSeatMenu" class="w-full max-w-lg mx-auto px-4 mt-2 flex justify-end">
-      <div ref="managerMenuRef" class="relative">
-        <button
-          class="p-2 rounded-md transition-colors"
-          :class="managerView !== 'dashboard' ? 'bg-blue-600 text-white' : 'text-gray-600 hover:text-gray-800 hover:bg-gray-200'"
-          data-testid="manager-menu-button"
-          @click.stop="managerMenuOpen = !managerMenuOpen"
-        >
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
-          </svg>
-        </button>
-        <div v-if="managerMenuOpen" class="absolute right-0 top-full mt-1 w-48 bg-white rounded-lg shadow-lg border py-1 z-50">
-          <button
-            class="w-full text-left px-4 py-2 text-sm transition-colors"
-            :class="managerView === 'dashboard' ? 'bg-blue-50 text-blue-800 font-medium' : 'text-gray-700 hover:bg-gray-100'"
-            data-testid="manager-menu-dashboard"
-            @click="onManagerMenuSelect('dashboard')"
-          >
-            {{ seatMenuHomeLabel }}
-          </button>
-          <button
-            v-if="activeRole === 'tenko_desk'"
-            class="w-full text-left px-4 py-2 text-sm transition-colors"
-            :class="managerView === 'remote_trial' ? 'bg-blue-50 text-blue-800 font-medium' : 'text-gray-700 hover:bg-gray-100'"
-            data-testid="manager-menu-remote-trial"
-            @click="onManagerMenuSelect('remote_trial')"
-          >
-            遠隔点呼の試験
-          </button>
-          <button
-            class="w-full text-left px-4 py-2 text-sm transition-colors"
-            :class="managerView === 'cameras' ? 'bg-blue-50 text-blue-800 font-medium' : 'text-gray-700 hover:bg-gray-100'"
-            data-testid="manager-menu-cameras"
-            @click="onManagerMenuSelect('cameras')"
-          >
-            拠点カメラ
-          </button>
-          <button
-            class="w-full text-left px-4 py-2 text-sm transition-colors"
-            :class="managerView === 'device' ? 'bg-blue-50 text-blue-800 font-medium' : 'text-gray-700 hover:bg-gray-100'"
-            data-testid="manager-menu-device"
-            @click="onManagerMenuSelect('device')"
-          >
-            デバイス設定
-          </button>
-          <button
-            class="w-full text-left px-4 py-2 text-sm transition-colors"
-            :class="managerView === 'vein_register' ? 'bg-blue-50 text-blue-800 font-medium' : 'text-gray-700 hover:bg-gray-100'"
-            data-testid="manager-menu-vein-register"
-            @click="onManagerMenuSelect('vein_register')"
-          >
-            指静脈の登録
-          </button>
-          <button
-            class="w-full text-left px-4 py-2 text-sm transition-colors"
-            :class="managerView === 'vein_profile' ? 'bg-blue-50 text-blue-800 font-medium' : 'text-gray-700 hover:bg-gray-100'"
-            data-testid="manager-menu-vein-profile"
-            @click="onManagerMenuSelect('vein_profile')"
-          >
-            指静脈の個体値の計測
-          </button>
-          <button
-            class="w-full text-left px-4 py-2 text-sm transition-colors"
-            :class="managerView === 'vein_pending' ? 'bg-blue-50 text-blue-800 font-medium' : 'text-gray-700 hover:bg-gray-100'"
-            data-testid="manager-menu-vein-pending"
-            @click="onManagerMenuSelect('vein_pending')"
-          >
-            未承認の指静脈
-          </button>
-        </div>
-      </div>
+      <AppHamburgerMenu
+        v-model:open="managerMenuOpen"
+        :items="seatMenuItems"
+        :active-key="managerView"
+        :highlighted="managerView !== 'dashboard'"
+        testid-prefix="manager-menu"
+        @select="managerView = $event"
+      />
     </div>
     <DeviceSettings v-if="showSeatMenu && managerView === 'device'" manager-seat class="flex-1 min-h-0" />
     <!-- 指静脈の登録 (運行者の画面の ≡ と同じ画面)。閉じたら運行管理者の画面へ -->

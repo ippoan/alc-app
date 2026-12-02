@@ -295,7 +295,7 @@ function mountIndex(route: string, normalMeasurementStub: unknown = NormalMeasur
   return mountSuspended(IndexPage, {
     route,
     shallow: true,
-    global: { stubs: { ManagerAlarmBar: false, ClientOnly: false, NormalMeasurement: normalMeasurementStub } },
+    global: { stubs: { ManagerAlarmBar: false, AppHamburgerMenu: false, ClientOnly: false, NormalMeasurement: normalMeasurementStub } },
   })
 }
 
@@ -858,6 +858,7 @@ describe('pages/index — 別の端末の打刻には反応しない (他の営�
       global: {
         stubs: {
           ManagerAlarmBar: false,
+          AppHamburgerMenu: false,
           ClientOnly: false,
           NormalMeasurement: false,
           NfcStatus: false,
@@ -1173,6 +1174,26 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
   it('?tab=vein_profile で開ける', async () => {
     wrapper = await mountIndex('/?role=driver&tab=vein_profile')
     expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(true)
+  })
+
+  it('★ 未承認の指静脈もメニューに出て (dev の印が無い端末でも)、閉じると通常点呼へ戻る', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    await toggleMenu(wrapper)
+    expect(menuLabels(wrapper)).toContain('未承認の指静脈')
+    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '未承認の指静脈')!.trigger('click')
+    await nextTick()
+    const panel = wrapper.findComponent(VeinPendingApproval)
+    expect(panel.exists()).toBe(true)
+    expect(panel.props('closeLabel')).toBe('通常点呼に戻る')
+    panel.vm.$emit('close')
+    await nextTick()
+    expect(wrapper.findComponent(VeinPendingApproval).exists()).toBe(false)
+    expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
+  })
+
+  it('?tab=vein_pending で開ける', async () => {
+    wrapper = await mountIndex('/?role=driver&tab=vein_pending')
+    expect(wrapper.findComponent(VeinPendingApproval).exists()).toBe(true)
   })
 
   it('★ この拠点のカメラは、拡張に担当カメラがある PC のメニューにだけ出て、選ぶと KioskCamView', async () => {
@@ -1768,7 +1789,7 @@ describe('pages/index — 開発用の端末であることの帯 (Refs ippoan/a
       route,
       shallow: true,
       global: {
-        stubs: { ManagerAlarmBar: false, ClientOnly: false, NormalMeasurement: NormalMeasurementStub, DevDeviceBanner: false },
+        stubs: { ManagerAlarmBar: false, AppHamburgerMenu: false, ClientOnly: false, NormalMeasurement: NormalMeasurementStub, DevDeviceBanner: false },
       },
     })
   }
