@@ -1,0 +1,94 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ref } from 'vue'
+import type { VueWrapper } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
+import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
+import BiometricConsentsPage from '~/pages/admin/biometric-consents.vue'
+import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
+
+/** 同意の記録の一覧 (管理者だけ)。社員はすべて合成値 */
+
+const auth = vi.hoisted(() => ({
+  isAuthenticated: { value: true },
+  user: { value: { role: 'admin' } as { role: string } | null },
+  loginWithGoogleRedirect: vi.fn(),
+}))
+mockNuxtImport('useAuth', () => () => ({
+  isAuthenticated: ref(auth.isAuthenticated.value),
+  user: ref(auth.user.value),
+  accessToken: ref('admin-jwt'),
+  deviceTenantId: ref('tenant-1'),
+  refreshAccessToken: vi.fn(async () => {}),
+  loginWithGoogleRedirect: auth.loginWithGoogleRedirect,
+}))
+
+const api = vi.hoisted(() => ({
+  initApi: vi.fn(),
+  listBiometricConsents: vi.fn(),
+}))
+vi.mock('~/utils/api', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/api')>()),
+  ...api,
+}))
+
+const ROWS = [
+  { id: 'c2', employee_id: 'emp-a', code: 'D001', name: '試験 一郎', consent_version: '2026-12-03', agreed_at: '2026-12-03T03:22:57Z', device_id: 'alarm:0123' },
+  { id: 'c1', employee_id: 'emp-b', code: null, name: '', consent_version: '2026-12-03', agreed_at: 'not-a-date', device_id: null },
+]
+
+async function mountPage(query = ''): Promise<VueWrapper> {
+  const wrapper = await mountSuspended(BiometricConsentsPage, { route: `/admin/biometric-consents${query}` })
+  await flushPromises()
+  return wrapper as VueWrapper
+}
+
+beforeEach(() => {
+  auth.isAuthenticated.value = true
+  auth.user.value = { role: 'admin' }
+  auth.loginWithGoogleRedirect.mockReset()
+  api.listBiometricConsents.mockReset().mockResolvedValue(ROWS)
+})
+
+describe('pages/admin/biometric-consents', () => {
+  it('管理者には新しい順の表を出す (社員番号・氏名・端末が無ければ「-」、日時が読めなければそのまま)', async () => {
+    const wrapper = await mountPage()
+    expect(api.listBiometricConsents).toHaveBeenCalledWith({ employeeId: undefined, limit: 1000 })
+    expect(wrapper.text()).toContain(BIOMETRIC_CONSENT_VERSION)
+    expect(wrapper.find('[data-testid="bc-filtered"]').exists()).toBe(false)
+    const rows = wrapper.findAll('[data-testid="bc-row"]')
+    expect(rows).toHaveLength(2)
+    const first = rows[0]!.findAll('td').map(td => td.text())
+    expect(first.slice(1)).toEqual(['D001', '試験 一郎', '2026-12-03', 'alarm:0123'])
+    expect(first[0]).toBe(new Date('2026-12-03T03:22:57Z').toLocaleString('ja-JP'))
+    expect(rows[1]!.findAll('td').map(td => td.text())).toEqual(['not-a-date', '-', '-', '2026-12-03', '-'])
+  })
+
+  it('?employee_id= ならその人だけを読む', async () => {
+    const wrapper = await mountPage('?employee_id=emp-a')
+    expect(api.listBiometricConsents).toHaveBeenCalledWith({ employeeId: 'emp-a', limit: 1000 })
+    expect(wrapper.find('[data-testid="bc-filtered"]').exists()).toBe(true)
+  })
+
+  it('記録が無ければその旨、読めなければ理由を出す', async () => {
+    api.listBiometricConsents.mockResolvedValueOnce([])
+    let wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="bc-empty"]').exists()).toBe(true)
+    api.listBiometricConsents.mockRejectedValueOnce(new Error('API エラー (403)'))
+    wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="bc-load-error"]').text()).toBe('同意の記録を読み込めませんでした: API エラー (403)')
+    api.listBiometricConsents.mockRejectedValueOnce('boom')
+    wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="bc-load-error"]').text()).toBe('同意の記録を読み込めませんでした: boom')
+  })
+
+  it('管理者でなければ読まずに断り、未ログインならログインへ送る', async () => {
+    auth.user.value = { role: 'viewer' }
+    let wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="bc-not-admin"]').text()).toBe('管理者でログインしてください')
+    expect(api.listBiometricConsents).not.toHaveBeenCalled()
+    auth.isAuthenticated.value = false
+    wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="bc-login"]').exists()).toBe(true)
+    expect(auth.loginWithGoogleRedirect).toHaveBeenCalledWith('/admin/biometric-consents')
+  })
+})

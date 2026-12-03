@@ -1144,6 +1144,28 @@ export async function postVeinEnrollCollision(
 }
 
 /** 指静脈の端末ごとの一時除外 1 件 (管理者が重複の相手をその端末だけ外したもの)。一覧では `name` (社員の氏名) が付く */
+/** 同意の記録 1 件 (`GET /api/vein/consents`)。生体認証符号・体温・血圧の取扱いへの同意を、登録のたびに 1 行残したもの */
+export interface ApiBiometricConsent {
+  id: string
+  employee_id: string
+  code: string | null
+  name: string
+  /** 同意した文面の版 (`utils/biometric-consent` の `BIOMETRIC_CONSENT_VERSION`) */
+  consent_version: string
+  agreed_at: string
+  /** 同意した端末 (端末の鍵でない登録は null) */
+  device_id: string | null
+}
+
+/** 同意の記録の一覧 (管理者だけ。新しい順。`limit` はサーバーが 1〜1000 に丸める、既定 200) */
+export async function listBiometricConsents(opts: { employeeId?: string; limit?: number } = {}): Promise<ApiBiometricConsent[]> {
+  const q = new URLSearchParams()
+  if (opts.employeeId) q.set('employee_id', opts.employeeId)
+  if (opts.limit !== undefined) q.set('limit', String(opts.limit))
+  const qs = q.toString()
+  return (await request<{ consents: ApiBiometricConsent[] }>(`/api/vein/consents${qs ? `?${qs}` : ''}`, {}, 'admin')).consents
+}
+
 export interface ApiVeinDeviceExclusion {
   id: string
   employee_id: string
