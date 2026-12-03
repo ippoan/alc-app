@@ -25,8 +25,9 @@ describe('useGpsFix', () => {
   })
 
   it('受信から 120 秒までは保持した値、超えたら NOFIX stale', () => {
-    onGpsLine(FIX)
+    // 受信の時刻より先に取る (後に取ると、間で時計が進んだ回だけ 120 秒を越えて落ちる)
     const now = Date.now()
+    onGpsLine(FIX)
     expect(currentLocation(now + 120_000)).toMatch(/^FIX /)
     expect(currentLocation(now + 120_001 + 1000)).toBe('NOFIX stale')
   })
