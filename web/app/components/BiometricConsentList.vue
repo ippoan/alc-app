@@ -6,8 +6,12 @@
  * 「誰がいつどの文面に同意したか」を示すため、新しい順に表で並べる (`GET /api/vein/consents`)。
  * 読めるのは管理者でログインしたときだけ (席の鍵では読めない)。`/admin/biometric-consents` と
  * 運行管理者の画面の「同意の記録」タブの両方から使う。API の初期化 (`initApi`) は置き場の側でする。
+ *
+ * 絞り込んでいないときは、同意の行が 1 つも無い社員 (= 同意がまだの人) も並べる。同意は静脈登録のたびに取るので、
+ * 同意の画面ができる前に登録した人と、まだ登録していない人がここに出る。
  */
-import { listBiometricConsents, type ApiBiometricConsent } from '~/utils/api'
+import { getEmployees, listBiometricConsents, type ApiBiometricConsent } from '~/utils/api'
+import type { ApiEmployee } from '~/types'
 import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
 
 const props = defineProps<{
@@ -23,6 +27,15 @@ const LIMIT = 1000
 const isAdmin = computed(() => isAuthenticated.value && user.value?.role === 'admin')
 
 const consents = ref<ApiBiometricConsent[]>([])
+const employees = ref<ApiEmployee[]>([])
+
+/** 同意の行が 1 つも無い社員 (社員番号の順) */
+const notConsented = computed(() => {
+  const agreed = new Set(consents.value.map(c => c.employee_id))
+  return employees.value
+    .filter(e => !agreed.has(e.id))
+    .sort((a, b) => (a.code ?? '').localeCompare(b.code ?? '', 'ja', { numeric: true }))
+})
 const loading = ref(false)
 const loadError = ref<string | null>(null)
 
@@ -30,7 +43,12 @@ async function load(): Promise<void> {
   loading.value = true
   loadError.value = null
   try {
-    consents.value = await listBiometricConsents({ employeeId: props.employeeId || undefined, limit: LIMIT })
+    const [rows, emps] = await Promise.all([
+      listBiometricConsents({ employeeId: props.employeeId || undefined, limit: LIMIT }),
+      props.employeeId ? Promise.resolve([]) : getEmployees(),
+    ])
+    consents.value = rows
+    employees.value = emps
   }
   catch (e) {
     loadError.value = `同意の記録を読み込めませんでした: ${e instanceof Error ? e.message : String(e)}`
@@ -56,7 +74,30 @@ watch(isAdmin, (ok) => {
     管理者でログインしてください
   </div>
 
-  <section v-else class="rounded-2xl bg-white p-6 shadow-sm">
+  <div v-else class="space-y-4">
+  <section v-if="!loading && !loadError && !employeeId" data-testid="bc-pending" class="rounded-2xl bg-white p-6 shadow-sm">
+    <h2 class="mb-2 text-sm font-semibold text-gray-700">同意がまだの人 ({{ notConsented.length }} 人)</h2>
+    <p v-if="notConsented.length === 0" data-testid="bc-pending-none" class="text-sm text-gray-500">全員が同意しています</p>
+    <template v-else>
+      <p class="mb-2 text-xs text-gray-500">指静脈を登録し直すと、その場で同意の画面が出ます。</p>
+      <table class="w-full text-left text-sm">
+        <thead class="text-gray-500">
+          <tr>
+            <th class="py-1 pr-2 font-medium">社員番号</th>
+            <th class="py-1 font-medium">氏名</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="e in notConsented" :key="e.id" data-testid="bc-pending-row" class="border-t border-gray-100">
+            <td class="py-2 pr-2">{{ e.code || '-' }}</td>
+            <td class="py-2">{{ e.name }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
+  </section>
+
+  <section class="rounded-2xl bg-white p-6 shadow-sm">
     <p class="mb-3 text-sm text-gray-600">
       指静脈の登録のたびに取った同意です (新しい順)。いまの同意の文面は「{{ BIOMETRIC_CONSENT_VERSION }}」です。
       <span v-if="employeeId" data-testid="bc-filtered">1 人に絞って表示しています。</span>
@@ -85,4 +126,5 @@ watch(isAdmin, (ok) => {
       </tbody>
     </table>
   </section>
+  </div>
 </template>
