@@ -38,13 +38,15 @@ const ROWS = [
   { id: 'c1', employee_id: 'emp-b', code: null, name: '', consent_version: '2026-12-03', agreed_at: 'not-a-date', device_id: null },
 ]
 
-/** emp-a・emp-b は同意済み。残る 3 人は同意がまだ (社員番号の順に並ぶ。番号の無い人は先頭) */
+/** emp-a・emp-b は同意済み。残る 3 人は同意がまだ (社員番号の順に並ぶ。番号の無い人は先頭)。emp-f・emp-g は退職 */
 const EMPLOYEES = [
   { id: 'emp-c', code: 'D010', name: '試験 三郎' },
   { id: 'emp-a', code: 'D001', name: '試験 一郎' },
   { id: 'emp-d', code: 'D002', name: '試験 四郎' },
   { id: 'emp-b', code: null, name: '' },
   { id: 'emp-e', code: null, name: '試験 五郎' },
+  { id: 'emp-f', code: 'D003', name: '試験 六郎(2023.2.27退職)' },
+  { id: 'emp-g', code: 'D004', name: '試験 七郎2022.10.2退職' },
 ]
 
 async function mountPage(query = ''): Promise<VueWrapper> {
@@ -124,7 +126,7 @@ describe('BiometricConsentList (運行管理者の画面の「同意の記録」
 })
 
 describe('同意がまだの人', () => {
-  it('★ 同意の行が 1 つも無い社員を社員番号の順に並べる (番号が無ければ「-」)', async () => {
+  it('★ 同意の行が 1 つも無い社員を社員番号の順に並べる (番号が無ければ「-」。名前に「退職」とある人は出さない)', async () => {
     const wrapper = await mountPage()
     expect(api.getEmployees).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-testid="bc-pending"] h2').text()).toBe('同意がまだの人 (3 人)')
