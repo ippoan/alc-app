@@ -83,6 +83,7 @@ const MANAGER_TABS: Record<string, Row> = {
   devices: { components: ['DeviceRegistrationManager'], declares: null, reason: '設定' },
   cam_live: { components: ['CamLiveGrid'], declares: null, reason: '視聴' },
   cam_clips: { components: ['CamClipEvents'], declares: null, reason: '視聴' },
+  consents: { components: ['BiometricConsentList'], declares: null, reason: '閲覧' },
   it_guide: { components: ['ItTenkoGuide'], declares: null, reason: '印刷' },
 }
 
