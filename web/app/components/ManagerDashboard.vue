@@ -1,5 +1,5 @@
 <script setup lang="ts">
-type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'it_guide'
+type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'consents' | 'it_guide'
 
 const props = defineProps<{
   initialTab?: string
@@ -25,6 +25,8 @@ const tabs: { key: TabKey, label: string }[] = [
   // 拠点カメラ (管理者の画面と同じ 2 タブ)。カメラの登録・切り出しは管理者の画面だけ
   { key: 'cam_live', label: 'カメラ一覧' },
   { key: 'cam_clips', label: '拠点カメラの録画' },
+  // 生体認証符号・体温・血圧の取扱いへの同意の記録 (第九号)。読めるのは管理者でログインしたときだけ
+  { key: 'consents', label: '同意の記録' },
   // IT点呼 の手順書 (印刷用)。常に出す
   { key: 'it_guide', label: 'IT点呼 の手順' },
 ]
@@ -101,6 +103,8 @@ const tabs: { key: TabKey, label: string }[] = [
 
       <!-- 録画は見るだけ (一覧と再生)。管理者ログインの無い席は席の鍵で取る。切り出しは管理者の画面だけ -->
       <CamClipEvents v-if="activeTab === 'cam_clips'" seat />
+
+      <BiometricConsentList v-if="activeTab === 'consents'" />
 
       <ItTenkoGuide v-if="activeTab === 'it_guide'" />
     </div>
