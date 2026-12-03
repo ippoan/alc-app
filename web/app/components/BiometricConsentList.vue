@@ -9,8 +9,8 @@
  *
  * 絞り込んでいないときは、同意の行が 1 つも無い社員 (= 同意がまだの人) も並べる。同意は静脈登録のたびに取るので、
  * 同意の画面ができる前に登録した人と、まだ登録していない人がここに出る。
- * 退職した人は除く。社員の表に退職の印は無く (削除した人は一覧に来ない)、名前に「退職」と書いて残す運用なので、
- * 名前に「退職」を含む人を除く。
+ * 退職した人は除く。退職日 (`retire_date`、大石は一番星から同期) が今日以前の人と、退職日が入る前から
+ * 名前に「退職」と書いて残している人の両方を除く。
  */
 import { getEmployees, listBiometricConsents, type ApiBiometricConsent } from '~/utils/api'
 import type { ApiEmployee } from '~/types'
@@ -34,11 +34,17 @@ const employees = ref<ApiEmployee[]>([])
 /** 名前に退職と書いて残している社員 (例: 「山田 太郎(2023.2.27退職)」) */
 const RETIRED_MARK = '退職'
 
+/** 退職日が今日以前か、名前に退職と書いてあるか */
+function isRetired(e: ApiEmployee, today: string): boolean {
+  return (!!e.retire_date && e.retire_date <= today) || e.name.includes(RETIRED_MARK)
+}
+
 /** 同意の行が 1 つも無い社員 (退職した人を除く。社員番号の順) */
 const notConsented = computed(() => {
   const agreed = new Set(consents.value.map(c => c.employee_id))
+  const today = new Date().toLocaleDateString('sv-SE')
   return employees.value
-    .filter(e => !agreed.has(e.id) && !e.name.includes(RETIRED_MARK))
+    .filter(e => !agreed.has(e.id) && !isRetired(e, today))
     .sort((a, b) => (a.code ?? '').localeCompare(b.code ?? '', 'ja', { numeric: true }))
 })
 const loading = ref(false)

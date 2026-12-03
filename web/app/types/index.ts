@@ -221,6 +221,8 @@ export interface ApiEmployee {
   role: Array<'driver' | 'manager' | 'admin'>
   created_at: string
   updated_at: string
+  /** 退職日 `YYYY-MM-DD` (在籍は null)。大石は乗務員マスタの同期が一番星から埋める */
+  retire_date?: string | null
 }
 
 /** 顔特徴量同期用データ */
