@@ -665,8 +665,8 @@ describe('useTenkoKiosk', () => {
     it('(c) 業務後を選ぶと stepKeys / stepLabels も業務後の並びになる', () => {
       const k = useTenkoKiosk({ remoteMode: true })
       k.selectedTenkoType.value = 'post_operation'
-      expect(k.stepKeys.value).toEqual(['nfc', 'face_auth', 'alcohol', 'instruction', 'report', 'completed'])
-      expect(k.stepLabels.value).toEqual(['NFC', '本人確認', 'アルコール', '指示確認', '運行報告', '完了'])
+      expect(k.stepKeys.value).toEqual(['nfc', 'face_auth', 'vehicle', 'alcohol', 'instruction', 'report', 'completed'])
+      expect(k.stepLabels.value).toEqual(['NFC', '本人確認', '車両番号', 'アルコール', '指示確認', '運行報告', '完了'])
     })
 
     it('(d) 回帰: 予定がある枝は従来どおり schedule_id を送り、選んだ種別があっても tenko_type は送らない', async () => {
@@ -2132,10 +2132,14 @@ describe('useTenkoKiosk', () => {
       expect(post.stepLabels.value).toHaveLength(post.stepKeys.value.length)
     })
 
-    it('遠隔点呼 (最初から) には車両番号の段が無い', () => {
+    it('★ 遠隔点呼 (最初から) にも車両番号の段が本人確認の直後に入る (遠隔点呼の記録の (3))', () => {
       const k = useTenkoKiosk({ remoteMode: true })
-      expect(k.stepKeys.value).not.toContain('vehicle')
-      expect(k.stepLabels.value).not.toContain('車両番号')
+      expect(k.stepKeys.value).toEqual([
+        'nfc', 'face_auth', 'vehicle', 'medical', 'self_declaration',
+        'daily_inspection', 'carrying_items', 'alcohol', 'instruction', 'completed',
+      ])
+      expect(k.stepLabels.value).toHaveLength(k.stepKeys.value.length)
+      expect(k.stepLabels.value[k.stepKeys.value.indexOf('vehicle')]).toBe('車両番号')
     })
 
     it('★ 点呼の開始の直後に車両番号の段へ入る (車検証由来でなければ。予定の車両番号が初期値)', async () => {
@@ -2293,8 +2297,20 @@ describe('useTenkoKiosk', () => {
       expect(k.error.value).toBe(MEDICAL_EXPIRED_MESSAGE)
     })
 
-    it('遠隔点呼(最初から)の開始では車両番号の段を通らない', async () => {
+    it('★ 遠隔点呼(最初から)の開始でも車両番号の段を通り、登録すると体温・血圧の段へ', async () => {
       vi.mocked(startTenkoSession).mockResolvedValue(makeSession({ status: 'medical_pending', ...noVehicle }))
+      const k = useTenkoKiosk({ remoteMode: true })
+      k.employeeId.value = 'emp-1'
+      await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
+      expect(k.step.value).toBe('vehicle')
+      expect(k.vehicleInput.value).toBe('')
+      vi.mocked(updateTenkoSessionVehicle).mockResolvedValue(makeSession({ status: 'medical_pending', vehicle_number: 'V', vehicle_number_source: 'manual' }))
+      await k.onVehicleSubmit({ vehicle_number: 'V' })
+      expect(k.step.value).toBe('medical')
+    })
+
+    it('遠隔点呼でも車検証から取れた車両番号 (carins) があれば段を飛ばす', async () => {
+      vi.mocked(startTenkoSession).mockResolvedValue(makeSession({ status: 'medical_pending', vehicle_number: '品川 100 あ 1234', vehicle_number_source: 'carins' }))
       const k = useTenkoKiosk({ remoteMode: true })
       k.employeeId.value = 'emp-1'
       await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })

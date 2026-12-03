@@ -222,20 +222,18 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
   // stepLabels と stepKeys は同じ並び・同じ長さ (ずれると今の段と違う段が光る。2026-11-02 に「携行品」が抜けていた)
   const stepLabels = computed(() => {
     const scheduleLabel = remoteMode ? [] : ['予定選択']
-    // 車両番号の段は自動点呼だけ (遠隔点呼は運行管理者が通話の中で確かめる)
-    const vehicleLabel = remoteMode ? [] : ['車両番号']
+    // 車両番号の段は自動点呼にも遠隔点呼にも入る (遠隔点呼の記録にも車両を識別できる表示が要る)
     if (isPreOperation.value) {
-      return ['NFC', ...scheduleLabel, '本人確認', ...vehicleLabel, '体温・血圧', '自己申告', '日常点検', '携行品', 'アルコール', '指示確認', '完了']
+      return ['NFC', ...scheduleLabel, '本人確認', '車両番号', '体温・血圧', '自己申告', '日常点検', '携行品', 'アルコール', '指示確認', '完了']
     }
-    return ['NFC', ...scheduleLabel, '本人確認', ...vehicleLabel, 'アルコール', '指示確認', '運行報告', '完了']
+    return ['NFC', ...scheduleLabel, '本人確認', '車両番号', 'アルコール', '指示確認', '運行報告', '完了']
   })
   const stepKeys = computed<TenkoStep[]>(() => {
     const scheduleKey: TenkoStep[] = remoteMode ? [] : ['schedule_select']
-    const vehicleKey: TenkoStep[] = remoteMode ? [] : ['vehicle']
     if (isPreOperation.value) {
-      return ['nfc', ...scheduleKey, 'face_auth', ...vehicleKey, 'medical', 'self_declaration', 'daily_inspection', 'carrying_items', 'alcohol', 'instruction', 'completed']
+      return ['nfc', ...scheduleKey, 'face_auth', 'vehicle', 'medical', 'self_declaration', 'daily_inspection', 'carrying_items', 'alcohol', 'instruction', 'completed']
     }
-    return ['nfc', ...scheduleKey, 'face_auth', ...vehicleKey, 'alcohol', 'instruction', 'report', 'completed']
+    return ['nfc', ...scheduleKey, 'face_auth', 'vehicle', 'alcohol', 'instruction', 'report', 'completed']
   })
   const currentStepIndex = computed(() => {
     const idx = stepKeys.value.indexOf(step.value)
@@ -440,14 +438,13 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
 
   /**
    * 開始・再開の直後の行き先を決める。**車両番号の段 (業務前 二十 ハ) を先に挟む**:
-   * 自動点呼だけ。車検証から取れた車両番号 (`carins`) があれば飛ばす。再開では、車両番号が
+   * 自動点呼も遠隔点呼も。車検証から取れた車両番号 (`carins`) があれば飛ばす。再開では、車両番号が
    * まだ無い点呼だけ通す (予定や手入力で入っていれば、前に確認済み)。
    * 段を終えたら `onVehicleSubmit` が同じ status で `_advanceByStatus` へ渡す。
    */
   function _enterAfterStart(s: TenkoSession, resumed: boolean) {
     session.value = s
-    const needsVehicle = !remoteMode
-      && s.vehicle_number_source !== 'carins'
+    const needsVehicle = s.vehicle_number_source !== 'carins'
       && (!resumed || !s.vehicle_number)
     if (!needsVehicle) {
       _advanceByStatus(s.status)
