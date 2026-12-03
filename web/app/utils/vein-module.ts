@@ -254,6 +254,7 @@ async function sendVeinAuthShot(employeeId: string, shot: Uint8Array, got: Omit<
   try {
     if (!await isAuthLogEnabled(scope)) return
     const started = performance.now()
+    const owners = await slotOwners(got.fvSlot ?? null, got.fpSlot ?? null)
     const shift = await postVeinAuthShot({
       employee_id: employeeId,
       shot,
@@ -268,6 +269,8 @@ async function sendVeinAuthShot(employeeId: string, shot: Uint8Array, got: Omit<
         fv_slot: got.fvSlot ?? null,
         fp_slot: got.fpSlot ?? null,
         fv_score: got.fvScore ?? null,
+        fv_employee_id: owners.fv,
+        fp_employee_id: owners.fp,
       },
       firmware: got.firmware ?? null,
       captured_at: capturedAt,
@@ -282,6 +285,17 @@ async function sendVeinAuthShot(employeeId: string, shot: Uint8Array, got: Omit<
   catch (e) {
     recordVeinLine(`PC VEIN AUTHLOG FAILED ${messageOf(e)}`)
   }
+}
+
+/**
+ * 静脈の層・指紋互換の層が当てた枠の持ち主の乗務員を、この端末の対応表で引く (日報が誰の登録と似ているかを名前で書くため)。
+ * 対応表に無い枠・対応表が読めないときは null
+ */
+async function slotOwners(fvSlot: number | null, fpSlot: number | null): Promise<{ fv: string | null, fp: string | null }> {
+  if (fvSlot === null && fpSlot === null) return { fv: null, fp: null }
+  const entries = await loadVeinModuleEntries().catch(() => [])
+  const owner = (slot: number | null) => slot === null ? null : entries.find(e => e.moduleId === slot)?.employeeId ?? null
+  return { fv: owner(fvSlot), fp: owner(fpSlot) }
 }
 
 /** 本人が決まった人の照合が使うモジュールの口 (`useVeinSerial` の一部) */

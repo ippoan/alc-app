@@ -970,6 +970,9 @@ export interface VeinAuthShot {
     fv_slot?: number | null
     fp_slot?: number | null
     fv_score?: number | null
+    /** 静脈の層・指紋互換の層が当てた枠の持ち主 (この端末の対応表で引いた乗務員。無い枠は null) */
+    fv_employee_id?: string | null
+    fp_employee_id?: string | null
   }
   firmware: string | null
   captured_at: string

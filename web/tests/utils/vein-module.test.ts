@@ -947,6 +947,25 @@ describe('認証ログ (POST /api/vein/auth-shots)', () => {
     expect(api.postVeinAuthShot.mock.calls[0]![0].module).toMatchObject({ via: 'FP', rule: null, fv_slot: 10, fp_slot: 12, fv_score: 77 })
   })
 
+  it('各層が当てた枠の持ち主を対応表で引いて送る (無い枠は null)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-2', 10)])
+    await mod.matchVeinModuleEmployee(keep(12, SHOT, { fvSlot: 12, fpSlot: 10 }), 'emp-1')
+    await vi.waitFor(() => expect(api.postVeinAuthShot).toHaveBeenCalledTimes(1))
+    expect(api.postVeinAuthShot.mock.calls[0]![0].module).toMatchObject({ fv_employee_id: 'emp-1', fp_employee_id: 'emp-2' })
+
+    api.postVeinAuthShot.mockClear()
+    await mod.matchVeinModuleEmployee(keep(12, SHOT, { fvSlot: 99, fpSlot: null }), 'emp-1')
+    await vi.waitFor(() => expect(api.postVeinAuthShot).toHaveBeenCalledTimes(1))
+    expect(api.postVeinAuthShot.mock.calls[0]![0].module).toMatchObject({ fv_employee_id: null, fp_employee_id: null })
+  })
+
+  it('対応表が読めないときも持ち主を null にして認証ログは送る', async () => {
+    db.loadVeinModuleEntries.mockResolvedValueOnce([entry('emp-1', 12)]).mockRejectedValueOnce(new Error('idb'))
+    await mod.matchVeinModuleEmployee(keep(12, SHOT, { fvSlot: 12, fpSlot: 10 }), 'emp-1')
+    await vi.waitFor(() => expect(api.postVeinAuthShot).toHaveBeenCalledTimes(1))
+    expect(api.postVeinAuthShot.mock.calls[0]![0].module).toMatchObject({ fv_employee_id: null, fp_employee_id: null })
+  })
+
   it('★ 他人の枠: hit=other、本番は不一致のまま。不一致: result=NOMATCH・slot=null・hit=none。点数・閾値・ファームが無ければ null', async () => {
     expect(await mod.matchVeinModuleEmployee(keep(13), 'emp-1', undefined, () => {}, 'manager-device')).toBeNull()
     await vi.waitFor(() => expect(api.postVeinAuthShot).toHaveBeenCalledTimes(2)) // 1 回やり直すので 2 回
@@ -958,7 +977,7 @@ describe('認証ログ (POST /api/vein/auth-shots)', () => {
     expect(await mod.matchVeinModuleEmployee(miss, 'emp-1', undefined, () => {})).toBeNull()
     await vi.waitFor(() => expect(api.postVeinAuthShot).toHaveBeenCalledTimes(2))
     const body = api.postVeinAuthShot.mock.calls[0]![0]
-    expect(body.module).toEqual({ result: 'NOMATCH', slot: null, hit: 'none', score: null, thresholds: null, via: null, rule: null, fv_slot: null, fp_slot: null, fv_score: null })
+    expect(body.module).toEqual({ result: 'NOMATCH', slot: null, hit: 'none', score: null, thresholds: null, via: null, rule: null, fv_slot: null, fp_slot: null, fv_score: null, fv_employee_id: null, fp_employee_id: null })
     expect(body.firmware).toBeNull()
   })
 
