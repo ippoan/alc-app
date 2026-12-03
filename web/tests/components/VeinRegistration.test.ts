@@ -7,6 +7,7 @@ import VeinRegistration from '~/components/VeinRegistration.vue'
 import { BP_STATION_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 import { employeeNotFoundByCode, employeeNotFoundByNfc } from '~/utils/employee-lookup-messages'
 import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
+import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
 
 /**
  * 血圧測定タブの指静脈登録 (Refs ippoan/vein-match#20)。
@@ -90,13 +91,32 @@ async function mountVein(props: Record<string, unknown> = {}): Promise<VueWrappe
   return wrapper as VueWrapper
 }
 
-async function tapCard(wrapper: VueWrapper, nfcId = 'test-card-0001') {
-  await wrapper.findComponent(NfcStatusStub).vm.$emit('read', nfcId)
+function consentScreen(wrapper: VueWrapper) {
+  return wrapper.findComponent({ name: 'BiometricConsent' })
+}
+
+/** 同意の画面が出ていれば同意する (人が見つからなかったときは出ていない) */
+async function agree(wrapper: VueWrapper) {
+  const consent = consentScreen(wrapper)
+  if (!consent.exists()) return
+  consent.vm.$emit('agree')
   await flushPromises()
 }
 
+/** カードをかざす。既定で続けて同意の画面で同意する (`consent: false` で同意の画面のまま) */
+async function tapCard(wrapper: VueWrapper, nfcId = 'test-card-0001', opts: { consent?: boolean } = {}) {
+  await wrapper.findComponent(NfcStatusStub).vm.$emit('read', nfcId)
+  await flushPromises()
+  if (opts.consent !== false) await agree(wrapper)
+}
+
+/** キーパッドを押す。`submit` の後は同意の画面で同意する */
 async function press(wrapper: VueWrapper, ...keys: string[]) {
   for (const k of keys) await wrapper.find(`[data-key="${k}"]`).trigger('click')
+  if (keys.includes('submit')) {
+    await flushPromises()
+    await agree(wrapper)
+  }
 }
 
 function display(wrapper: VueWrapper) {
@@ -135,6 +155,9 @@ describe('VeinRegistration (Refs ippoan/vein-match#20)', () => {
   it('本人が先に決まっていれば (employee)、特定の段を飛ばしてその人の登録から始める', async () => {
     const wrapper = await mountVein({ employee: { id: 'emp-test-9', name: '先決 太郎' } })
     expect(wrapper.findComponent(NfcStatusStub).exists()).toBe(false)
+    // 指を読ませる前に、その人の同意の画面
+    expect(consentScreen(wrapper).props('name')).toBe('先決 太郎')
+    await agree(wrapper)
     expect(wrapper.text()).toContain('先決 太郎')
   })
 
@@ -161,7 +184,7 @@ describe('VeinRegistration (Refs ippoan/vein-match#20)', () => {
     expect(wrapper.text()).toContain('テスト太郎さん')
     await button(wrapper, '指静脈を登録').trigger('click')
     await flushPromises()
-    expect(putVeinTemplateMock).toHaveBeenCalledWith('emp-test-1', ['HEX-FIRST', 'HEX-SECOND'], 'default')
+    expect(putVeinTemplateMock).toHaveBeenCalledWith('emp-test-1', ['HEX-FIRST', 'HEX-SECOND'], BIOMETRIC_CONSENT_VERSION, 'default')
     expect(veinSay.mock.calls.map(c => c[0])).toEqual(['PLACE', 'AGAIN', 'ENROLLED'])
     expect(wrapper.text()).toContain('指静脈を登録しました')
     expect(wrapper.text()).toContain('管理者の承認後に使えます')
@@ -218,6 +241,24 @@ describe('VeinRegistration (Refs ippoan/vein-match#20)', () => {
     expect(wrapper.text()).toContain('Vein Station (指静脈読み取り端末) が接続されていません')
   })
 
+  it('人が決まると、指を読ませる前に毎回同意の画面を出す。同意しなければ登録せずカード待ちに戻る', async () => {
+    const wrapper = await mountVein()
+    await tapCard(wrapper, 'test-card-0001', { consent: false })
+    expect(consentScreen(wrapper).props('name')).toBe('テスト太郎')
+    expect(wrapper.text()).not.toContain('指静脈を登録')
+    consentScreen(wrapper).vm.$emit('decline')
+    await flushPromises()
+    expect(wrapper.findComponent(NfcStatusStub).exists()).toBe(true)
+    expect(putVeinTemplateMock).not.toHaveBeenCalled()
+    // 同意して登録 → 次の人へ → 同じ人でもまた同意の画面から
+    await tapCard(wrapper)
+    await button(wrapper, '指静脈を登録').trigger('click')
+    await flushPromises()
+    await button(wrapper, '次の人へ').trigger('click')
+    await tapCard(wrapper, 'test-card-0001', { consent: false })
+    expect(consentScreen(wrapper).exists()).toBe(true)
+  })
+
   it('別の人にする でカード待ちに戻る', async () => {
     const wrapper = await mountVein()
     await tapCard(wrapper)
@@ -258,7 +299,7 @@ describe('VeinRegistration (Refs ippoan/vein-match#20)', () => {
       expect(wrapper.text()).toContain('テスト花子さん')
       await button(wrapper, '指静脈を登録').trigger('click')
       await flushPromises()
-      expect(putVeinTemplateMock).toHaveBeenCalledWith('emp-test-2', ['AABBCC', 'AABBCC'], 'default')
+      expect(putVeinTemplateMock).toHaveBeenCalledWith('emp-test-2', ['AABBCC', 'AABBCC'], BIOMETRIC_CONSENT_VERSION, 'default')
     })
 
     it('運行管理者の画面から開いたとき (scope) は、社員番号と保存を席の鍵の口で送り、閉じる文言を替えられる', async () => {
@@ -270,7 +311,7 @@ describe('VeinRegistration (Refs ippoan/vein-match#20)', () => {
       expect(getEmployeeByCodeMock).toHaveBeenCalledWith('042', 'manager-device')
       await button(wrapper, '指静脈を登録').trigger('click')
       await flushPromises()
-      expect(putVeinTemplateMock).toHaveBeenCalledWith('emp-test-2', ['AABBCC', 'AABBCC'], 'manager-device')
+      expect(putVeinTemplateMock).toHaveBeenCalledWith('emp-test-2', ['AABBCC', 'AABBCC'], BIOMETRIC_CONSENT_VERSION, 'manager-device')
     })
 
     it('見つからない (404) ときは番号の未登録を出し、入力は残す', async () => {

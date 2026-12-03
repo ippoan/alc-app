@@ -777,11 +777,12 @@ export async function clearEmployeeLicense(id: string): Promise<ApiEmployee> {
 export async function putVeinTemplate(
   employeeId: string,
   charas: string[],
+  consentVersion: string,
   scope: RequestTokenScope = 'default',
 ): Promise<{ employee_id: string; updated_at: string }> {
   return request<{ employee_id: string; updated_at: string }>(`/api/vein/templates/${encodeURIComponent(employeeId)}`, {
     method: 'PUT',
-    body: JSON.stringify({ charas }),
+    body: JSON.stringify({ charas, consent_version: consentVersion }),
   }, scope)
 }
 
@@ -867,10 +868,11 @@ export interface VeinEnrollNear {
 export async function putVeinModuleRecord(
   employeeId: string,
   record: Uint8Array,
+  consentVersion: string,
   scope: RequestTokenScope = 'default',
 ): Promise<VeinModuleRegistered> {
   const path = `/api/vein/templates/${encodeURIComponent(employeeId)}/module`
-  const options: RequestInit = { method: 'PUT', body: JSON.stringify({ record: bytesToBase64(record) }) }
+  const options: RequestInit = { method: 'PUT', body: JSON.stringify({ record: bytesToBase64(record), consent_version: consentVersion }) }
   // 運行管理者席 (Vein Base) は席の鍵だけで送る (キオスクの鍵も管理者ログインも無い。取れなければ投げる)
   if (scope === 'manager-device') {
     const seatJwt = await getManagerDeviceJwt?.()

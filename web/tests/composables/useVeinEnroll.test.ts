@@ -5,6 +5,7 @@ import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { useVeinEnroll, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE } from '~/composables/useVeinEnroll'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { VEIN_IDENTIFY_KEEP_UNSUPPORTED } from '~/utils/vein-module'
+import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
 
 /**
  * 指静脈の登録手順 (Refs ippoan/vein-match#20)。画面からは押せない呼び方
@@ -71,11 +72,13 @@ vi.mock('~/utils/vein-db', async (importOriginal) => ({
   ...db,
 }))
 
-async function setup() {
+/** 既定で同意の画面で同意した状態にする (`consent: false` で同意前のまま) */
+async function setup(opts: { consent?: boolean } = {}) {
   let vein!: ReturnType<typeof useVeinEnroll>
   await mountSuspended(defineComponent({
     setup() { vein = useVeinEnroll(); return () => h('div') },
   }))
+  if (opts.consent !== false) vein.agreeConsent()
   return vein
 }
 
@@ -88,6 +91,20 @@ describe('useVeinEnroll', () => {
     viaModule.on = false
     veinSecurity.mockClear()
     localStorage.removeItem('alc-vein-security-level')
+  })
+
+  it('同意の前は何もせず、同意した版を登録の要求に載せる。reset で同意も外す', async () => {
+    const vein = await setup({ consent: false })
+    expect(vein.consented.value).toBe(false)
+    await vein.enroll('emp-test-1')
+    expect(veinSay).not.toHaveBeenCalled()
+    expect(putVeinTemplateMock).not.toHaveBeenCalled()
+    vein.agreeConsent()
+    expect(vein.consented.value).toBe(true)
+    await vein.enroll('emp-test-1')
+    expect(putVeinTemplateMock).toHaveBeenCalledWith('emp-test-1', ['AABBCC', 'AABBCC'], BIOMETRIC_CONSENT_VERSION, 'default')
+    vein.reset()
+    expect(vein.consented.value).toBe(false)
   })
 
   it('未接続なら何もしない', async () => {
@@ -176,7 +193,7 @@ describe('useVeinEnroll', () => {
       expect(seenNotice).toBe('もう一度置いてください (3/6)')
       expect(oldFirmwareNotice).toBe('もう一度置いてください (2 回目)')
       expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('emp-test-1')
-      expect(putVeinModuleRecordMock).toHaveBeenCalledWith('emp-test-1', RECORD, 'default')
+      expect(putVeinModuleRecordMock).toHaveBeenCalledWith('emp-test-1', RECORD, BIOMETRIC_CONSENT_VERSION, 'default')
       // モジュールの中で登録した記録なので native (同期が書き直して指紋互換の部分を消さないため)
       expect(db.putVeinModuleEntry).toHaveBeenCalledWith({
         employeeId: 'emp-test-1', moduleId: 11, updatedAt: '2026-10-21T00:00:00Z', approved: false, native: true,

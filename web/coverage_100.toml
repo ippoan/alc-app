@@ -388,6 +388,10 @@ path = "app/composables/useVeinEnroll.ts"
 branches = true
 
 [[files]]
+path = "app/utils/biometric-consent.ts"
+branches = true
+
+[[files]]
 path = "app/composables/useVeinAddDevice.ts"
 branches = true
 

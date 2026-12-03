@@ -1134,7 +1134,7 @@ describe.skipIf(isLive)('api', () => {
       ['updateCommunicationItem', () => updateCommunicationItem(SEED_COMM_ITEM_ID, { title: 'Updated' }), `/api/communication-items/${SEED_COMM_ITEM_ID}`],
       ['updateDeviceCallSettings', () => updateDeviceCallSettings(SEED_DEVICE_ID, true), `/api/devices/${SEED_DEVICE_ID}/call-settings`],
       ['updateDeviceLastLogin', () => updateDeviceLastLogin(SEED_DEVICE_ID, TEST_EMPLOYEE_ID, 'name', []), '/api/devices/update-last-login'],
-      ['putVeinTemplate', () => putVeinTemplate(TEST_EMPLOYEE_ID, ['AA', 'BB']), `/api/vein/templates/${TEST_EMPLOYEE_ID}`],
+      ['putVeinTemplate', () => putVeinTemplate(TEST_EMPLOYEE_ID, ['AA', 'BB'], 'v-test'), `/api/vein/templates/${TEST_EMPLOYEE_ID}`],
     ] as [string, () => Promise<unknown>, string][]))(
       '%s → PUT %s',
       async (_name, fn, expectedPath) => {
@@ -1169,28 +1169,30 @@ describe.skipIf(isLive)('api', () => {
 
     it('putVeinTemplate sends charas array in body', async () => {
       stubOk({ employee_id: TEST_EMPLOYEE_ID, updated_at: '2026-09-25T00:00:00Z' })
-      await callApi(() => putVeinTemplate(TEST_EMPLOYEE_ID, ['AABBCC', 'DDEEFF']))
+      await callApi(() => putVeinTemplate(TEST_EMPLOYEE_ID, ['AABBCC', 'DDEEFF'], 'v-test'))
       assertMock(() => {
         const body = JSON.parse(mockFetch.mock.calls[0][1].body)
         expect(body.charas).toEqual(['AABBCC', 'DDEEFF'])
+        // 同意の文面の版も載せる (サーバーは版の無い登録を断る)
+        expect(body.consent_version).toBe('v-test')
       })
     })
 
     // モジュールの記録の口 (Refs ippoan/alc-app#436)。live では書き込まない (送り方だけ mock で見る)
     it.skipIf(isLive)('putVeinModuleRecord は記録を base64 にして PUT …/module へ送る', async () => {
       stubOk({ employee_id: TEST_EMPLOYEE_ID, updated_at: '2026-10-21T00:00:00Z' })
-      await callApi(() => putVeinModuleRecord(TEST_EMPLOYEE_ID, new Uint8Array([0xDE, 0xED, 0xDE, 0xED])))
+      await callApi(() => putVeinModuleRecord(TEST_EMPLOYEE_ID, new Uint8Array([0xDE, 0xED, 0xDE, 0xED]), 'v-test'))
       assertMock(() => {
         expect(mockFetch.mock.calls[0][0]).toBe(`https://api.example.com/api/vein/templates/${TEST_EMPLOYEE_ID}/module`)
         expect(mockFetch.mock.calls[0][1].method).toBe('PUT')
-        expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ record: '3u3e7Q==' })
+        expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ record: '3u3e7Q==', consent_version: 'v-test' })
       })
     })
 
     it.skipIf(isLive)('★ putVeinModuleRecord は端末の token があればそれで送る (管理者のログインがあっても。登録した端末を残すため)', async () => {
       initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => 'kiosk-jwt')
       mockFetch.mockResolvedValueOnce(okJson({ employee_id: TEST_EMPLOYEE_ID, updated_at: '2026-10-21T00:00:00Z' }))
-      await putVeinModuleRecord(TEST_EMPLOYEE_ID, new Uint8Array([0xDE, 0xED]))
+      await putVeinModuleRecord(TEST_EMPLOYEE_ID, new Uint8Array([0xDE, 0xED]), 'v-test')
       const [url, init] = mockFetch.mock.calls.at(-1)!
       expect(url).toContain(`/vein/templates/${TEST_EMPLOYEE_ID}/module`)
       expect(init.method).toBe('PUT')
@@ -1200,14 +1202,14 @@ describe.skipIf(isLive)('api', () => {
     it.skipIf(isLive)('★ putVeinModuleRecord の manager-device は運行管理者席の鍵だけで送り、取れなければ投げる', async () => {
       initApi(API_BASE, () => null, () => 'tid', undefined, async () => 'kiosk-jwt', async () => 'seat-jwt')
       mockFetch.mockResolvedValueOnce(okJson({ employee_id: TEST_EMPLOYEE_ID, updated_at: 'v1' }))
-      await putVeinModuleRecord(TEST_EMPLOYEE_ID, new Uint8Array([0xDE, 0xED]), 'manager-device')
+      await putVeinModuleRecord(TEST_EMPLOYEE_ID, new Uint8Array([0xDE, 0xED]), 'v-test', 'manager-device')
       const [url, init] = mockFetch.mock.calls.at(-1)!
       expect(url).toContain(`/vein/templates/${TEST_EMPLOYEE_ID}/module`)
       expect(new Headers(init.headers).get('Authorization')).toBe('Bearer seat-jwt')
 
       initApi(API_BASE, () => null, () => 'tid', undefined, async () => 'kiosk-jwt', async () => null)
       const calls = mockFetch.mock.calls.length
-      await expect(putVeinModuleRecord(TEST_EMPLOYEE_ID, new Uint8Array([1]), 'manager-device')).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+      await expect(putVeinModuleRecord(TEST_EMPLOYEE_ID, new Uint8Array([1]), 'v-test', 'manager-device')).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
       expect(mockFetch.mock.calls.length).toBe(calls)
     })
 
@@ -3375,7 +3377,7 @@ describe.skipIf(isLive)('apiErrorMessage (Refs ippoan/rust-alc-api#678)', () => 
     mockFetch.mockResolvedValueOnce(
       errResponse(422, '{"error":"too_many_templates","message":"登録できる指静脈テンプレートの上限に達しています"}'),
     )
-    const err = await putVeinTemplate(TEST_EMPLOYEE_ID, ['AA', 'BB']).catch((e: Error) => e)
+    const err = await putVeinTemplate(TEST_EMPLOYEE_ID, ['AA', 'BB'], 'v-test').catch((e: Error) => e)
     expect(apiErrorCode(err)).toBe('too_many_templates')
     expect(apiErrorMessage(err)).toBe('登録できる指静脈テンプレートの上限に達しています')
   })

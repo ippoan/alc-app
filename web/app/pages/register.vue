@@ -90,6 +90,9 @@ const veinNotice = vein.notice
 const veinRegistered = vein.registered
 const veinDisabledReason = vein.disabledReason
 const veinStrictEnroll = vein.strictEnroll
+// 登録の前に、人ごとに同意の画面を出す (顔・指静脈の両方の前。人を選び直したら同意も取り直す)
+const consented = vein.consented
+watch(() => selectedEmployee.value?.id, () => vein.reset())
 </script>
 
 <template>
@@ -130,8 +133,17 @@ const veinStrictEnroll = vein.strictEnroll
             </p>
           </div>
 
+          <!-- 同意の画面 (顔・指静脈の登録の前に、登録のたびに) -->
+          <BiometricConsent
+            v-if="selectedEmployee && !consented"
+            class="mt-4"
+            :name="selectedEmployee.name"
+            @agree="vein.agreeConsent()"
+            @decline="reset"
+          />
+
           <!-- 顔登録 -->
-          <div v-if="selectedEmployee" class="mt-4">
+          <div v-if="selectedEmployee && consented" class="mt-4">
             <FaceAuth
               :employee-id="selectedEmployee.id"
               mode="register"
@@ -146,7 +158,7 @@ const veinStrictEnroll = vein.strictEnroll
           </div>
 
           <!-- 指静脈登録 -->
-          <div v-if="selectedEmployee" class="mt-4 border-t border-gray-200 pt-4">
+          <div v-if="selectedEmployee && consented" class="mt-4 border-t border-gray-200 pt-4">
             <label class="block text-sm font-medium text-gray-700 mb-2">指静脈の登録</label>
             <p v-if="veinRegistered" class="text-sm text-green-700 text-center">
               指静脈を登録しました
