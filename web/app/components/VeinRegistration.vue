@@ -13,6 +13,8 @@ import { employeeNotFoundByCode, employeeNotFoundByNfc, employeeLookupFailureMes
  *
  * 入口は BloodPressureMeasurement が Vein Station の接続中だけ出す。カード・社員番号で決まった人に
  * 指静脈の記録が無かったときも、その人 (`employee`) でここを開く。
+ *
+ * 人が決まったら、指を読ませる前に毎回同意の画面 (`BiometricConsent`) を出す。同意しなければ登録せず人の特定に戻る。
  */
 
 const props = withDefaults(defineProps<{
@@ -131,7 +133,7 @@ function next() {
       <p v-if="lookupError" class="mt-3 text-sm text-red-600">{{ lookupError }}</p>
     </template>
 
-    <!-- 3: 登録できた -->
+    <!-- 4: 登録できた -->
     <div v-else-if="vein.registered.value" class="text-center">
       <p class="text-lg font-bold text-gray-900 mb-2">{{ employeeName }}さん</p>
       <p class="text-green-700 font-medium">指静脈を登録しました</p>
@@ -162,7 +164,15 @@ function next() {
       </button>
     </div>
 
-    <!-- 2: 指を読ませる -->
+    <!-- 2: 同意の画面 (登録のたびに) -->
+    <BiometricConsent
+      v-else-if="!vein.consented.value"
+      :name="employeeName"
+      @agree="vein.agreeConsent()"
+      @decline="next"
+    />
+
+    <!-- 3: 指を読ませる -->
     <template v-else>
       <p class="text-lg font-bold text-gray-900 mb-4">{{ employeeName }}さん</p>
       <button

@@ -4,6 +4,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import RegisterPage from '~/pages/register.vue'
+import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
 
 /**
  * register.vue の指静脈登録手順 (Refs ippoan/vein-match#20)。
@@ -64,8 +65,16 @@ async function mountRegister(): Promise<VueWrapper> {
   return wrapper as VueWrapper
 }
 
-async function selectEmployee(wrapper: VueWrapper) {
+function consentScreen(wrapper: VueWrapper) {
+  return wrapper.findComponent({ name: 'BiometricConsent' })
+}
+
+/** 一覧から選ぶ。既定で続けて同意の画面で同意する (`consent: false` で同意の画面のまま) */
+async function selectEmployee(wrapper: VueWrapper, opts: { consent?: boolean } = {}) {
   await wrapper.find('select').setValue('emp-1')
+  await nextTick()
+  if (opts.consent === false) return
+  consentScreen(wrapper).vm.$emit('agree')
   await nextTick()
 }
 
@@ -89,6 +98,28 @@ describe('pages/register — 指静脈登録', () => {
   it('マウント時に veinSerial.connect() を呼ぶ', async () => {
     await mountRegister()
     expect(veinConnect).toHaveBeenCalled()
+  })
+
+  it('人を選ぶと、顔・指静脈の登録の前に同意の画面を出す。同意しなければ選び直しに戻り、選び直すと同意も取り直す', async () => {
+    const wrapper = await mountRegister()
+    await selectEmployee(wrapper, { consent: false })
+    expect(consentScreen(wrapper).props('name')).toBe('山田太郎')
+    expect(wrapper.findComponent({ name: 'FaceAuth' }).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('指静脈の登録')
+    // 同意しない → 選択を外す
+    consentScreen(wrapper).vm.$emit('decline')
+    await nextTick()
+    expect(consentScreen(wrapper).exists()).toBe(false)
+    expect((wrapper.find('select').element as HTMLSelectElement).value).toBe('')
+    // 同意すると顔と指静脈の登録が出る
+    await selectEmployee(wrapper)
+    expect(wrapper.findComponent({ name: 'FaceAuth' }).exists()).toBe(true)
+    expect(wrapper.text()).toContain('指静脈の登録')
+    // 選び直すと同意の画面に戻る
+    await wrapper.find('select').setValue('')
+    await nextTick()
+    await selectEmployee(wrapper, { consent: false })
+    expect(consentScreen(wrapper).exists()).toBe(true)
   })
 
   it('端末が未接続だとボタンが押せず、理由が出る', async () => {
@@ -123,7 +154,7 @@ describe('pages/register — 指静脈登録', () => {
     await flushPromises()
 
     expect(veinCapture).toHaveBeenCalledTimes(2)
-    expect(putVeinTemplateMock).toHaveBeenCalledWith('emp-1', ['HEX-FIRST', 'HEX-SECOND'], 'default')
+    expect(putVeinTemplateMock).toHaveBeenCalledWith('emp-1', ['HEX-FIRST', 'HEX-SECOND'], BIOMETRIC_CONSENT_VERSION, 'default')
     expect(veinSay.mock.calls.map(c => c[0])).toEqual(['PLACE', 'AGAIN', 'ENROLLED'])
     expect(wrapper.text()).toContain('指静脈を登録しました')
   })

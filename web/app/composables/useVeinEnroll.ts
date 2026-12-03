@@ -15,6 +15,10 @@
  * Refs ippoan/alc-app#436): 案内 PLACE → モジュールの ID (その人の ID、無ければ 10〜100 の空き) に
  * `VEIN ENROLL` (置き直しの案内は `notice` に出す) → 記録をサーバーへ預ける → 手元の対応表に
  * 「承認待ち」で入れる → 案内 ENROLLED。
+ *
+ * **登録のたびに、読み取りの前に同意を取る** (点呼の告示が求める事前の同意。`utils/biometric-consent`)。画面は
+ * `consented` が偽の間は同意の画面 (`BiometricConsent`) を出し、同意したら `agreeConsent` を呼ぶ。`enroll` は
+ * 同意していなければ何もしない。同意した版は登録の要求に載せ、サーバーが登録ごとに記録する。`reset` で同意も外す。
  */
 
 import { getEmployeeById, postVeinEnrollCollision, putVeinModuleRecord, putVeinTemplate, apiErrorCode, apiErrorMessage, type RequestTokenScope, type VeinEnrollCollisionSent, type VeinModuleRegistered } from '~/utils/api'
@@ -23,6 +27,7 @@ import { allocateOrEvictVeinModuleId, forgetVeinRecordTrimmed, noteVeinEnrollApp
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { veinEnrollLevel } from '~/utils/vein-security-level'
 import { appendDiag } from '~/utils/serialDiagLog'
+import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
 
 /** モジュールの ID が空いていない / サーバーの上限 (409) */
 export const VEIN_ENROLL_FULL_MESSAGE = 'これ以上登録できません'
@@ -78,6 +83,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   const outcome = ref<'pending' | 'auto_approved' | 'device_pending' | null>(null)
   /** 登録の途中の案内 (置き直し)。終わったら null */
   const notice = ref<string | null>(null)
+  /** 今の人が同意の画面で同意したか (`reset` で外す) */
+  const consented = ref(false)
 
   onMounted(() => veinSerial.connect())
 
@@ -96,7 +103,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
 
   /** `opts.loose`: 登録の間も厳しくせず、ふだんの厳しさのまま登録する */
   async function enroll(employeeId: string, opts: { loose?: boolean } = {}): Promise<void> {
-    if (disabledReason.value || registering.value) return
+    if (!consented.value || disabledReason.value || registering.value) return
     registering.value = true
     error.value = null
     outcome.value = null
@@ -126,7 +133,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     const first = await veinSerial.capture()
     await veinSerial.say('AGAIN')
     const second = await veinSerial.capture()
-    await putVeinTemplate(employeeId, [first, second], scope)
+    await putVeinTemplate(employeeId, [first, second], BIOMETRIC_CONSENT_VERSION, scope)
   }
 
   /** モジュールの経路: モジュールに登録し、記録をサーバーへ預け、対応表に承認待ちで入れる */
@@ -161,7 +168,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     }
     let saved: VeinModuleRegistered
     try {
-      saved = await putVeinModuleRecord(employeeId, record, scope)
+      saved = await putVeinModuleRecord(employeeId, record, BIOMETRIC_CONSENT_VERSION, scope)
     }
     catch (e) {
       // サーバーが預からなかった記録はモジュールに残さない (消せなくても照合は対応表で外れる)
@@ -220,10 +227,16 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     }
   }
 
+  /** 同意の画面で同意した */
+  function agreeConsent(): void {
+    consented.value = true
+  }
+
   function reset(): void {
     error.value = null
     registered.value = false
     outcome.value = null
+    consented.value = false
   }
 
   return {
@@ -233,9 +246,11 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     registered: readonly(registered),
     outcome: readonly(outcome),
     notice: readonly(notice),
+    consented: readonly(consented),
     disabledReason,
     strictEnroll,
     enroll,
+    agreeConsent,
     reset,
   }
 }
