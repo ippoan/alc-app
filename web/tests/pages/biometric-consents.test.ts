@@ -4,6 +4,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import BiometricConsentsPage from '~/pages/admin/biometric-consents.vue'
+import BiometricConsentList from '~/components/BiometricConsentList.vue'
 import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
 
 /** 同意の記録の一覧 (管理者だけ)。社員はすべて合成値 */
@@ -90,5 +91,23 @@ describe('pages/admin/biometric-consents', () => {
     wrapper = await mountPage()
     expect(wrapper.find('[data-testid="bc-login"]').exists()).toBe(true)
     expect(auth.loginWithGoogleRedirect).toHaveBeenCalledWith('/admin/biometric-consents')
+  })
+})
+
+describe('BiometricConsentList (運行管理者の画面の「同意の記録」タブ)', () => {
+  it('★ 管理者でログインしていない席 (席の鍵だけ) では読まずに断る。ログインへは送らない', async () => {
+    auth.isAuthenticated.value = false
+    const wrapper = await mountSuspended(BiometricConsentList)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="bc-not-admin"]').text()).toBe('管理者でログインしてください')
+    expect(api.listBiometricConsents).not.toHaveBeenCalled()
+    expect(auth.loginWithGoogleRedirect).not.toHaveBeenCalled()
+  })
+
+  it('管理者なら絞らずに読んで表を出す', async () => {
+    const wrapper = await mountSuspended(BiometricConsentList)
+    await flushPromises()
+    expect(api.listBiometricConsents).toHaveBeenCalledWith({ employeeId: undefined, limit: 1000 })
+    expect(wrapper.findAll('[data-testid="bc-row"]')).toHaveLength(2)
   })
 })
