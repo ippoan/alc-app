@@ -78,6 +78,7 @@ import {
   listVeinRecordTrims,
   createVeinDeviceExclusion,
   listVeinDeviceExclusions,
+  listBiometricConsents,
   deleteVeinDeviceExclusion,
   approveVeinByEmployee,
   requestVeinFleet,
@@ -3571,6 +3572,17 @@ describe.skipIf(isLive)('指静脈の重複の通知と端末ごとの一時除�
     mockFetch.mockResolvedValueOnce(okJson(row))
     await createVeinDeviceExclusion(OTHER_ID, 'alarm:00')
     expect(JSON.parse(mockFetch.mock.calls[1][1].body)).toEqual({ employee_id: OTHER_ID, device_id: 'alarm:00' })
+  })
+
+  it('listBiometricConsents は consents を返し、社員と件数をクエリに載せる (無ければ付けない)', async () => {
+    initApi(API_BASE, () => 'admin-jwt')
+    const rows = [{ id: 'c1', employee_id: OTHER_ID, code: 'D1', name: '乙', consent_version: 'v1', agreed_at: '2026-12-03T00:00:00Z', device_id: null }]
+    mockFetch.mockResolvedValueOnce(okJson({ consents: rows }))
+    await expect(listBiometricConsents()).resolves.toEqual(rows)
+    expect(mockFetch.mock.calls[0][0]).toMatch(/\/vein\/consents$/)
+    mockFetch.mockResolvedValueOnce(okJson({ consents: [] }))
+    await listBiometricConsents({ employeeId: OTHER_ID, limit: 50 })
+    expect(mockFetch.mock.calls[1][0]).toMatch(new RegExp(`/vein/consents\\?employee_id=${OTHER_ID}&limit=50$`))
   })
 
   it('listVeinDeviceExclusions は exclusions を返し、deleteVeinDeviceExclusion は id で DELETE する', async () => {
