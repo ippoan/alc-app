@@ -1,5 +1,7 @@
-// 期限超過スケジュールの表から予定を消す (Refs ippoan/alc-app#785)。
-// 予定管理と同じ deleteSchedule (運行管理者席の鍵で送る口) を使い、消したら表を読み直す。
+// 期限超過スケジュールの表から予定を片付ける (Refs ippoan/alc-app#785)。
+// まだ始めていない予定は予定管理と同じ deleteSchedule、点呼を始めた予定は削除できない
+// (worker が 404) ので cancelTenkoSession でその点呼を取り消す。どちらも運行管理者席の鍵で送り、
+// 済んだら表を読み直す。失敗は押した表のすぐ上に出す (一番上は取得の失敗用)。
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 
@@ -27,6 +29,7 @@ const m = vi.hoisted(() => ({
   getEmployees: vi.fn(),
   getTenkoDashboard: vi.fn(),
   deleteSchedule: vi.fn(),
+  cancelTenkoSession: vi.fn(),
 }))
 
 vi.mock('~/utils/api', async (orig) => ({ ...(await orig<object>()), ...m }))
@@ -95,7 +98,7 @@ describe('TenkoDashboardSummary 期限超過の予定の削除', () => {
     const w = await mountWithOverdue()
     await w.get('[data-testid="overdue-delete"]').trigger('click')
     await flush()
-    expect(w.text()).toContain('この席の端末を確認できませんでした')
+    expect(w.get('[data-testid="overdue-error"]').text()).toBe('この席の端末を確認できませんでした')
     expect(w.get('[data-testid="overdue-delete"]').text()).toBe('削除')
     w.unmount()
   })
@@ -105,7 +108,7 @@ describe('TenkoDashboardSummary 期限超過の予定の削除', () => {
     const w = await mountWithOverdue()
     await w.get('[data-testid="overdue-delete"]').trigger('click')
     await flush()
-    expect(w.text()).toContain('削除エラー')
+    expect(w.get('[data-testid="overdue-error"]').text()).toBe('削除エラー')
     w.unmount()
   })
 
@@ -113,6 +116,7 @@ describe('TenkoDashboardSummary 期限超過の予定の削除', () => {
     m.getTenkoDashboard.mockRejectedValueOnce(new Error('通信エラー'))
     const w = await mountWithOverdue()
     expect(w.text()).toContain('通信エラー')
+    expect(w.find('[data-testid="overdue-error"]').exists()).toBe(false)
     w.unmount()
     m.getTenkoDashboard.mockRejectedValueOnce('x')
     const w2 = await mountWithOverdue()
@@ -124,6 +128,102 @@ describe('TenkoDashboardSummary 期限超過の予定の削除', () => {
     m.getTenkoDashboard.mockResolvedValue(dash([{ ...overdue, employee_id: 'abcdef0123456789' }]))
     const w = await mountWithOverdue()
     expect(w.text()).toContain('abcdef01')
+    w.unmount()
+  })
+})
+
+describe('TenkoDashboardSummary 期限超過の始めた予定は点呼を取り消す', () => {
+  const started = { ...overdue, consumed: true, consumed_by_session_id: 'sess-1' }
+  let confirmSpy: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    m.getEmployees.mockResolvedValue([{ id: 'e1', name: '山田' }])
+    m.getTenkoDashboard.mockResolvedValue(dash([started]))
+    m.cancelTenkoSession.mockResolvedValue({})
+    confirmSpy = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirmSpy)
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('ボタンは「取消」', async () => {
+    const w = await mountWithOverdue()
+    expect(w.get('[data-testid="overdue-delete"]').text()).toBe('取消')
+    w.unmount()
+  })
+
+  it('確認でやめたら取り消さない', async () => {
+    confirmSpy.mockReturnValue(false)
+    const w = await mountWithOverdue()
+    await w.get('[data-testid="overdue-delete"]').trigger('click')
+    await flush()
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringMatching(/^この点呼を取り消しますか？\n山田 /))
+    expect(m.cancelTenkoSession).not.toHaveBeenCalled()
+    expect(m.deleteSchedule).not.toHaveBeenCalled()
+    expect(m.getTenkoDashboard).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('確認で OK なら点呼を取り消して表を読み直す (予定は消さない)', async () => {
+    const w = await mountWithOverdue()
+    m.getTenkoDashboard.mockResolvedValue(dash([]))
+    await w.get('[data-testid="overdue-delete"]').trigger('click')
+    await flush()
+    expect(m.cancelTenkoSession).toHaveBeenCalledWith('sess-1', { reason: '期限超過のため取消' }, 'tenko-monitor')
+    expect(m.deleteSchedule).not.toHaveBeenCalled()
+    expect(m.getTenkoDashboard).toHaveBeenCalledTimes(2)
+    expect(w.find('[data-testid="overdue-delete"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('取消中は「取消中...」で押せない', async () => {
+    let resolve!: () => void
+    m.cancelTenkoSession.mockImplementation(() => new Promise<void>((r) => { resolve = r }))
+    const w = await mountWithOverdue()
+    const btn = w.get('[data-testid="overdue-delete"]')
+    await btn.trigger('click')
+    await w.vm.$nextTick()
+    expect(btn.text()).toBe('取消中...')
+    expect(btn.attributes('disabled')).toBeDefined()
+    resolve()
+    await flush()
+    w.unmount()
+  })
+
+  it('取り消せなかったら理由を表のすぐ上に出し、一番上には出さない', async () => {
+    m.cancelTenkoSession.mockRejectedValue(new Error('この点呼は既に終わっています'))
+    const w = await mountWithOverdue()
+    await w.get('[data-testid="overdue-delete"]').trigger('click')
+    await flush()
+    expect(w.get('[data-testid="overdue-error"]').text()).toBe('この点呼は既に終わっています')
+    expect(w.findAll('.bg-red-50.text-red-700')).toHaveLength(0)
+    expect(w.get('[data-testid="overdue-delete"]').text()).toBe('取消')
+    w.unmount()
+  })
+
+  it('Error でない失敗は「取消エラー」、次に押したら前の失敗は消える', async () => {
+    m.cancelTenkoSession.mockRejectedValueOnce('x')
+    const w = await mountWithOverdue()
+    await w.get('[data-testid="overdue-delete"]').trigger('click')
+    await flush()
+    expect(w.get('[data-testid="overdue-error"]').text()).toBe('取消エラー')
+    await w.get('[data-testid="overdue-delete"]').trigger('click')
+    await flush()
+    expect(w.find('[data-testid="overdue-error"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('始めた印があっても点呼の id が無ければ「削除」のまま', async () => {
+    m.getTenkoDashboard.mockResolvedValue(dash([{ ...started, consumed_by_session_id: null }]))
+    m.deleteSchedule.mockResolvedValue(undefined)
+    const w = await mountWithOverdue()
+    const btn = w.get('[data-testid="overdue-delete"]')
+    expect(btn.text()).toBe('削除')
+    await btn.trigger('click')
+    await flush()
+    expect(m.deleteSchedule).toHaveBeenCalledWith('s1')
+    expect(m.cancelTenkoSession).not.toHaveBeenCalled()
     w.unmount()
   })
 })
