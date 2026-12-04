@@ -556,6 +556,8 @@ export interface TenkoSession {
   remote_escalation_reason?: string | null
   /** 点呼の方法 (`IT_TENKO_METHOD` なら IT点呼。Refs ippoan/alc-app#387) */
   tenko_method?: string
+  /** 測定の端末 (`alarm:<指紋>`)。一覧 (`GET /api/tenko/sessions`) だけが返す。端末の無い記録は null (Refs #793) */
+  device_id?: string | null
   /**
    * IT点呼 の判定を、通話で確認して付けたか対面で確認して付けたか。null = まだ確定していない
    * (IT点呼 の記録は、これが付くまで未完了)。IT点呼 でない記録では常に null
@@ -789,6 +791,10 @@ export interface TenkoSessionFilter {
   tenko_method?: string
   /** true のときだけ意味を持つ: 運行管理者の判定がまだ確定していない記録に絞る */
   judgment_pending?: boolean
+  /** 点呼の営業所 (UUID) で絞る (Refs #793) */
+  office_id?: string
+  /** 測定の端末 (`alarm:<指紋>`) で絞る (Refs #793) */
+  device_id?: string
 }
 
 export interface TenkoSessionsResponse {
