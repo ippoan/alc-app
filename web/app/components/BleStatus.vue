@@ -255,14 +255,18 @@ function handleRescan() {
         <!-- エラー -->
         <p v-if="error" class="text-sm text-red-600 text-center">{{ error }}</p>
 
-        <!-- アクションボタン -->
+        <!--
+          アクションボタン。「次へ」は体温が届くまで押せない — 体温は毎回測る (業務前 七)。血圧だけでは進めない
+          (サーバーも体温の無い送信を 400 `temperature_required` で断る。要件 18。Refs ippoan/alc-app#724)
+        -->
         <div class="flex gap-3">
           <button
             class="flex-1 px-4 py-3 rounded-xl font-medium text-sm transition-colors"
-            :class="hasMedicalData
+            :class="latestTemperature
               ? 'bg-blue-600 text-white hover:bg-blue-700'
               : 'bg-gray-200 text-gray-500 cursor-not-allowed'"
-            :disabled="!hasMedicalData"
+            :disabled="!latestTemperature"
+            data-testid="medical-next"
             @click="handleNext"
           >
             次へ
