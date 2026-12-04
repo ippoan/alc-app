@@ -139,7 +139,7 @@ describe('同意がまだの人', () => {
     const wrapper = await mountPage()
     expect(api.getEmployees).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-testid="bc-pending"] h2').text()).toBe('同意がまだの人 (4 人)')
-    const rows = wrapper.findAll('[data-testid="bc-pending-row"]').map(r => r.findAll('td').map(td => td.text()))
+    const rows = wrapper.findAll('[data-testid="bc-pending-row"]').map(r => r.findAll('td').slice(0, 2).map(td => td.text()))
     // 退職日が過ぎた人 (D005) は出さない。退職日がまだ先の人 (D006) は在籍なので出す
     expect(rows).toEqual([['-', '試験 五郎'], ['D002', '試験 四郎'], ['D006', '試験 九郎'], ['D010', '試験 三郎']])
   })
