@@ -190,6 +190,28 @@ describe('BleStatus — allowSkip prop (既定 true。自動点呼の体温・�
 
     wrapper.unmount()
   })
+
+  it('★ 血圧だけ届いて体温が無ければ「次へ」は押せず、体温が届くと押せる (体温は毎回測る。Refs ippoan/alc-app#724)', async () => {
+    isConnected.value = true
+    hasMedicalData.value = true
+    latestBloodPressure.value = { systolic: 120, diastolic: 80, pulse: 70 }
+    const { default: BleStatus } = await import('~/components/BleStatus.vue')
+    const wrapper = await mountSuspended(BleStatus, { props: { allowSkip: false } })
+    await wrapper.vm.$nextTick()
+
+    const next = wrapper.get('[data-testid="medical-next"]')
+    expect(next.attributes('disabled')).toBeDefined()
+    expect(next.classes()).toContain('cursor-not-allowed')
+    await next.trigger('click')
+    expect(wrapper.emitted('next')).toBeUndefined()
+
+    latestTemperature.value = { value: 36.5 }
+    await wrapper.vm.$nextTick()
+    expect(next.attributes('disabled')).toBeUndefined()
+    expect(next.classes()).toContain('bg-blue-600')
+
+    wrapper.unmount()
+  })
 })
 
 describe('BleStatus — 血圧の 5 分岐を bpUiState で描き分ける (Refs ippoan/alc-app#322 / #347)', () => {

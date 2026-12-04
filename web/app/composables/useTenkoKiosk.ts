@@ -77,6 +77,12 @@ export const MEDICAL_EXPIRED_MESSAGE
   = '体温・血圧の測定から有効時間を過ぎました。もう一度測定してください'
 
 /**
+ * 体温の無い送信をサーバーが 400 `temperature_required` で断ったときの案内。体温は毎回測る (業務前 七。
+ * 要件 18 — 体温を測らないまま点呼を進めない。Refs ippoan/alc-app#724)。体温・血圧の段に留まって測らせる
+ */
+export const TEMPERATURE_REQUIRED_MESSAGE = '体温を測ってから次へ進んでください'
+
+/**
  * 終わっている (completed / cancelled) か管理者が中断した点呼を再開しようとしたときの文言
  * (Refs ippoan/alc-app#351、サーバの 400 `session_not_resumable`)。
  *
@@ -594,6 +600,12 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
   // --- 医療データ送信 (業務前のみ) ---
   async function onMedicalSubmit(data: SubmitMedicalData) {
     if (!session.value) return
+    // 体温は毎回測る (業務前 七。要件 18。Refs ippoan/alc-app#724)。体温が無い (デモ端末の手入力で欄を空にした
+    // `''` を含む) ときは送らずに同じ段で測らせる — サーバーも 400 `temperature_required` で断る
+    if (typeof data.temperature !== 'number' || Number.isNaN(data.temperature)) {
+      error.value = TEMPERATURE_REQUIRED_MESSAGE
+      return
+    }
     error.value = null
 
     isLoading.value = true
@@ -615,10 +627,14 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
       }
       _advanceByStatus(s.status)
     } catch (e) {
-      if (apiErrorCode(e) === 'measurement_expired') {
+      const code = apiErrorCode(e)
+      if (code === 'measurement_expired') {
         // 測定から有効時間を過ぎている (業務前 八)。体温・血圧の段に留まって測り直させる
         // (読み込み表示が終われば段が作り直され、前の測定値は消えている)
         error.value = apiErrorMessage(e) ?? MEDICAL_EXPIRED_MESSAGE
+      } else if (code === 'temperature_required') {
+        // 体温が無い (要件 18)。機器の故障ではないので故障に残さず、同じ段で体温を測らせる
+        error.value = apiErrorMessage(e) ?? TEMPERATURE_REQUIRED_MESSAGE
       } else {
         _fail(e, '医療データ送信に失敗しました', '体温・血圧の記録', 'measurement_recording_failed')
       }

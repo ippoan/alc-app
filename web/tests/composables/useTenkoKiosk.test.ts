@@ -40,7 +40,7 @@ vi.mock('~/utils/equipment-failure-report', async () => ({
 
 import {
   useTenkoKiosk, RESUMABLE_TENKO_STATUSES,
-  KIOSK_SELF_RESUME_REASON, MANAGER_RESUME_REQUIRED_MESSAGE, MEDICAL_EXPIRED_MESSAGE, SESSION_NOT_RESUMABLE_MESSAGE, STAND_BP_MISSING_REASON,
+  KIOSK_SELF_RESUME_REASON, MANAGER_RESUME_REQUIRED_MESSAGE, MEDICAL_EXPIRED_MESSAGE, TEMPERATURE_REQUIRED_MESSAGE, SESSION_NOT_RESUMABLE_MESSAGE, STAND_BP_MISSING_REASON,
 } from '~/composables/useTenkoKiosk'
 import {
   getPendingSchedules,
@@ -2366,6 +2366,53 @@ describe('useTenkoKiosk', () => {
       await k.onMedicalSubmit({ temperature: 36.5, ...BP })
 
       expect(k.error.value).toBe(MEDICAL_EXPIRED_MESSAGE)
+    })
+
+    it('★ 体温が無い送信が temperature_required → サーバーの文言を出し、体温・血圧の段に留まる(故障にしない。Refs ippoan/alc-app#724)', async () => {
+      vi.mocked(submitMedical).mockRejectedValue(
+        badRequest('temperature_required', '体温を測ってから次へ進んでください (サーバー)'),
+      )
+      const k = useTenkoKiosk()
+      k.session.value = makeSession({ status: 'medical_pending' })
+      k.step.value = 'medical'
+
+      await k.onMedicalSubmit({ temperature: 36.5, ...BP })
+
+      expect(k.step.value).toBe('medical')
+      expect(k.error.value).toBe('体温を測ってから次へ進んでください (サーバー)')
+      expect(k.isLoading.value).toBe(false)
+      expect(reportApiFailure).not.toHaveBeenCalled()
+    })
+
+    it('temperature_required で文言が読めなければ既定の案内', async () => {
+      vi.mocked(submitMedical).mockRejectedValue(
+        new Error(`API エラー (400): ${JSON.stringify({ error: 'temperature_required' })}`),
+      )
+      const k = useTenkoKiosk()
+      k.session.value = makeSession({ status: 'medical_pending' })
+
+      await k.onMedicalSubmit({ temperature: 36.5, ...BP })
+
+      expect(k.error.value).toBe(TEMPERATURE_REQUIRED_MESSAGE)
+      expect(reportApiFailure).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['体温なし', {}],
+      ['手入力の欄を空にした (v-model.number の空文字)', { temperature: '' as unknown as number }],
+      ['NaN', { temperature: Number.NaN }],
+    ])('★ 体温が無い (%s) なら送らずに体温・血圧の段で案内を出す (Refs ippoan/alc-app#724)', async (_label, temp) => {
+      const k = useTenkoKiosk()
+      k.session.value = makeSession({ status: 'medical_pending' })
+      k.step.value = 'medical'
+
+      await k.onMedicalSubmit({ ...temp, ...BP })
+
+      expect(submitMedical).not.toHaveBeenCalled()
+      expect(k.step.value).toBe('medical')
+      expect(k.error.value).toBe(TEMPERATURE_REQUIRED_MESSAGE)
+      expect(k.isLoading.value).toBe(false)
+      expect(reportApiFailure).not.toHaveBeenCalled()
     })
 
     it('★ 携行品の後に medical_pending へ戻されたら、体温・血圧の段で理由を出す', async () => {
