@@ -11,8 +11,19 @@
  * 同意の画面ができる前に登録した人と、まだ登録していない人がここに出る。
  * 退職した人は除く。退職日 (`retire_date`、大石は一番星から同期) が今日以前の人と、退職日が入る前から
  * 名前に「退職」と書いて残している人の両方を除く。
+ *
+ * 同意を取らなくてよい人 (社員番号の無い行など) は、管理者が行ごとに「除外」で外せる (DB に残り、全管理者で共有。
+ * `/api/vein/consent-exclusions`)。外した人は表の下の「除外した人」に畳んで並べ、「戻す」で元に戻せる。
  */
-import { getEmployees, listBiometricConsents, type ApiBiometricConsent } from '~/utils/api'
+import {
+  excludeFromBiometricConsent,
+  getEmployees,
+  listBiometricConsentExclusions,
+  listBiometricConsents,
+  unexcludeFromBiometricConsent,
+  type ApiBiometricConsent,
+  type ApiBiometricConsentExclusion,
+} from '~/utils/api'
 import type { ApiEmployee } from '~/types'
 import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
 
@@ -30,6 +41,7 @@ const isAdmin = computed(() => isAuthenticated.value && user.value?.role === 'ad
 
 const consents = ref<ApiBiometricConsent[]>([])
 const employees = ref<ApiEmployee[]>([])
+const exclusions = ref<ApiBiometricConsentExclusion[]>([])
 
 /** 名前に退職と書いて残している社員 (例: 「山田 太郎(2023.2.27退職)」) */
 const RETIRED_MARK = '退職'
@@ -39,13 +51,21 @@ function isRetired(e: ApiEmployee, today: string): boolean {
   return (!!e.retire_date && e.retire_date <= today) || e.name.includes(RETIRED_MARK)
 }
 
-/** 同意の行が 1 つも無い社員 (退職した人を除く。社員番号の順) */
+const excludedIds = computed(() => new Set(exclusions.value.map(x => x.employee_id)))
+
+/** 同意の行が 1 つも無い社員 (退職した人・除外した人を除く。社員番号の順) */
 const notConsented = computed(() => {
   const agreed = new Set(consents.value.map(c => c.employee_id))
   const today = new Date().toLocaleDateString('sv-SE')
   return employees.value
-    .filter(e => !agreed.has(e.id) && !isRetired(e, today))
+    .filter(e => !agreed.has(e.id) && !excludedIds.value.has(e.id) && !isRetired(e, today))
     .sort((a, b) => (a.code ?? '').localeCompare(b.code ?? '', 'ja', { numeric: true }))
+})
+
+/** 除外した人 (新しく除外した順。社員の一覧に居ない人は社員番号・氏名が「-」) */
+const excluded = computed(() => {
+  const byId = new Map(employees.value.map(e => [e.id, e]))
+  return exclusions.value.map(x => ({ ...x, employee: byId.get(x.employee_id) }))
 })
 const loading = ref(false)
 const loadError = ref<string | null>(null)
@@ -54,12 +74,14 @@ async function load(): Promise<void> {
   loading.value = true
   loadError.value = null
   try {
-    const [rows, emps] = await Promise.all([
+    const [rows, emps, excl] = await Promise.all([
       listBiometricConsents({ employeeId: props.employeeId || undefined, limit: LIMIT }),
       props.employeeId ? Promise.resolve([]) : getEmployees(),
+      props.employeeId ? Promise.resolve([]) : listBiometricConsentExclusions(),
     ])
     consents.value = rows
     employees.value = emps
+    exclusions.value = excl
   }
   catch (e) {
     loadError.value = `同意の記録を読み込めませんでした: ${e instanceof Error ? e.message : String(e)}`
@@ -67,6 +89,34 @@ async function load(): Promise<void> {
   finally {
     loading.value = false
   }
+}
+
+const busy = ref(false)
+const actionError = ref<string | null>(null)
+
+/** 除外する・戻す (押したら読み直す) */
+async function act(run: () => Promise<void>, failed: string): Promise<void> {
+  busy.value = true
+  actionError.value = null
+  try {
+    await run()
+    await load()
+  }
+  catch (e) {
+    actionError.value = `${failed}: ${e instanceof Error ? e.message : String(e)}`
+  }
+  finally {
+    busy.value = false
+  }
+}
+
+async function exclude(e: ApiEmployee): Promise<void> {
+  if (!confirm(`${e.name || e.code || 'この人'} を「同意がまだの人」から除外しますか？`)) return
+  await act(() => excludeFromBiometricConsent(e.id), '除外できませんでした')
+}
+
+async function restore(employeeId: string): Promise<void> {
+  await act(() => unexcludeFromBiometricConsent(employeeId), '戻せませんでした')
 }
 
 function formatAt(iso: string): string {
@@ -88,6 +138,7 @@ watch(isAdmin, (ok) => {
   <div v-else class="space-y-4">
   <section v-if="!loading && !loadError && !employeeId" data-testid="bc-pending" class="rounded-2xl bg-white p-6 shadow-sm">
     <h2 class="mb-2 text-sm font-semibold text-gray-700">同意がまだの人 ({{ notConsented.length }} 人)</h2>
+    <p v-if="actionError" data-testid="bc-action-error" class="mb-2 text-sm text-red-600">{{ actionError }}</p>
     <p v-if="notConsented.length === 0" data-testid="bc-pending-none" class="text-sm text-gray-500">全員が同意しています</p>
     <template v-else>
       <p class="mb-2 text-xs text-gray-500">指静脈を登録し直すと、その場で同意の画面が出ます。</p>
@@ -95,17 +146,51 @@ watch(isAdmin, (ok) => {
         <thead class="text-gray-500">
           <tr>
             <th class="py-1 pr-2 font-medium">社員番号</th>
-            <th class="py-1 font-medium">氏名</th>
+            <th class="py-1 pr-2 font-medium">氏名</th>
+            <th class="py-1 font-medium" />
           </tr>
         </thead>
         <tbody>
           <tr v-for="e in notConsented" :key="e.id" data-testid="bc-pending-row" class="border-t border-gray-100">
             <td class="py-2 pr-2">{{ e.code || '-' }}</td>
-            <td class="py-2">{{ e.name }}</td>
+            <td class="py-2 pr-2">{{ e.name }}</td>
+            <td class="py-2 text-right">
+              <button
+                type="button"
+                data-testid="bc-exclude"
+                class="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                :disabled="busy"
+                @click="exclude(e)"
+              >
+                除外
+              </button>
+            </td>
           </tr>
         </tbody>
       </table>
     </template>
+    <details v-if="excluded.length > 0" data-testid="bc-excluded" class="mt-4">
+      <summary class="cursor-pointer text-sm text-gray-600">除外した人 ({{ excluded.length }} 人)</summary>
+      <table class="mt-2 w-full text-left text-sm">
+        <tbody>
+          <tr v-for="x in excluded" :key="x.employee_id" data-testid="bc-excluded-row" class="border-t border-gray-100">
+            <td class="py-2 pr-2">{{ x.employee?.code || '-' }}</td>
+            <td class="py-2 pr-2">{{ x.employee?.name || '-' }}</td>
+            <td class="py-2 text-right">
+              <button
+                type="button"
+                data-testid="bc-restore"
+                class="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                :disabled="busy"
+                @click="restore(x.employee_id)"
+              >
+                戻す
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
   </section>
 
   <section class="rounded-2xl bg-white p-6 shadow-sm">
