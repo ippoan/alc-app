@@ -7,6 +7,8 @@ import { LEGACY_IT_TENKO_ROLE, manifestRoleFromSearch, useManifestRoleOverride }
 import { DEVICE_SETTINGS_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
 
 const config = useRuntimeConfig()
+/** staging (alc-staging) か。staging だけ `stagingTenantId` が入っている */
+const isStaging = !!config.public.stagingTenantId
 const route = useRoute()
 
 // Auth + API init (全タブ共通)
@@ -151,9 +153,9 @@ const driverSubTab = ref<DriverSubTab>(
   : route.query.tab === 'dev_records' && isDevDevice('kiosk') ? 'dev_records'
   // 指静脈の確認 (Refs ippoan/alc-app#436)。dev_records と同じく dev の印がある端末でだけ開く
   : route.query.tab === 'vein_test' && isDevDevice('kiosk') ? 'vein_test'
-  // 自動点呼・遠隔点呼の画面確認 (実際の点呼を作らず画面だけ移る)。dev_records と同じく dev の印がある端末でだけ開く
-  : route.query.tab === 'tenko_preview' && isDevDevice('kiosk') ? 'tenko_preview'
-  : route.query.tab === 'remote_preview' && isDevDevice('kiosk') ? 'remote_preview'
+  // 自動点呼・遠隔点呼の画面確認 (実際の点呼を作らず画面だけ移る)。dev の印がある端末か、staging でだけ開く
+  : route.query.tab === 'tenko_preview' && (isDevDevice('kiosk') || isStaging) ? 'tenko_preview'
+  : route.query.tab === 'remote_preview' && (isDevDevice('kiosk') || isStaging) ? 'remote_preview'
   // IT点呼 は印に関係なくどの端末でも開ける
   : route.query.tab === 'it' ? 'it'
   // 指静脈の登録 (Vein Station がつながっていなければ画面がそう案内する)
@@ -207,11 +209,16 @@ const VEIN_TEST_TAB: SubTabDef = { key: 'vein_test', label: '指静脈の確認'
 const TENKO_PREVIEW_TAB: SubTabDef = { key: 'tenko_preview', label: '自動点呼の画面確認' }
 const REMOTE_PREVIEW_TAB: SubTabDef = { key: 'remote_preview', label: '遠隔点呼の画面確認' }
 const DEV_ONLY_TABS: readonly DriverSubTab[] = ['dev_records', 'vein_test', 'tenko_preview', 'remote_preview']
+// 画面確認の 2 つは staging (alc-staging) なら印が無くても出す — 手元のブランチを staging に上げて、
+// 開発用の端末を使わずにすぐ見られるように。staging はログインなしでキオスクが開く (`stagingTenantId`)
+const PREVIEW_TABS: readonly DriverSubTab[] = ['tenko_preview', 'remote_preview']
 const devKioskMark = ref(isDevDevice('kiosk'))
 function refreshDevKioskMark() {
   devKioskMark.value = isDevDevice('kiosk')
   // 機体を抜いて印が下りたとき、「開発用の記録」「指静脈の確認」の画面にいたら通常点呼へ戻す
-  if (!devKioskMark.value && DEV_ONLY_TABS.includes(driverSubTab.value)) driverSubTab.value = 'normal'
+  if (!devKioskMark.value && DEV_ONLY_TABS.includes(driverSubTab.value) && !(isStaging && PREVIEW_TABS.includes(driverSubTab.value))) {
+    driverSubTab.value = 'normal'
+  }
 }
 /** 画面から印を外したあと: 項目を消し、行き場の無くなった画面を通常点呼へ戻す */
 function onDevMarkCleared() {
@@ -246,7 +253,8 @@ const menuTabs = computed(() => [
   IT_TENKO_TAB,
   ...VEIN_TOOL_ITEMS,
   ...(hasOwnCamera.value ? [CAM_MINE_TAB] : []),
-  ...(devKioskMark.value ? [DEV_RECORDS_TAB, VEIN_TEST_TAB, TENKO_PREVIEW_TAB, REMOTE_PREVIEW_TAB] : []),
+  ...(devKioskMark.value ? [DEV_RECORDS_TAB, VEIN_TEST_TAB] : []),
+  ...(devKioskMark.value || isStaging ? [TENKO_PREVIEW_TAB, REMOTE_PREVIEW_TAB] : []),
 ])
 // ハンバーガーのアイコンを点灯するか (= 今選んでいるタブがメニュー側にあるか)。
 // 配列から導出するので、可視側へ移った `bp` を選んでもアイコンは点かない
