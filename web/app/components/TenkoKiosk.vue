@@ -24,6 +24,8 @@ const props = defineProps<{
 const isPreview = props.previewMode === true
 /** 画面確認の操作帯の点呼種別 */
 const PREVIEW_TYPES = ['pre_operation', 'post_operation'] as const
+/** 画面確認の操作帯を開いているか (たたむと右下の小さなボタンだけ残る) */
+const previewBarOpen = ref(true)
 /** 画面確認の操作帯で、段の一覧に無い画面 (途中で止まったときの画面) */
 const PREVIEW_EXTRA_STEPS: { key: TenkoStep, label: string }[] = [
   { key: 'interrupted', label: '中断' },
@@ -770,55 +772,70 @@ onUnmounted(() => {
         </div>
       </ClientOnly>
 
-      <!-- 画面確認の操作帯: 段へ直接移る / 次へ / 業務前・業務後 (実際の点呼は作らない) -->
+      <!-- 画面確認の操作帯: 画面の右端に縦 1 列で重ねる (本物の画面の配置を押し下げない)。たためる。
+           段へ直接移る / 次へ / 業務前・業務後 (実際の点呼は作らない) -->
       <div
-        v-if="isPreview"
+        v-if="isPreview && previewBarOpen"
         data-testid="preview-bar"
-        :class="['w-full bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 mb-2 text-sm text-amber-900', landscape ? '' : 'max-w-md']"
+        title="画面確認 — 点呼は記録されません"
+        class="fixed right-0 top-1/2 -translate-y-1/2 z-50 flex flex-col items-stretch gap-1 p-1 max-h-[95vh] overflow-y-auto bg-amber-50/95 border border-r-0 border-amber-300 rounded-l-lg text-amber-900 text-xs whitespace-nowrap shadow"
       >
-        <p class="font-medium text-center">画面確認 — 点呼は記録されません。ボタンで画面を移れます</p>
-        <div class="flex gap-2 mt-2">
-          <button
-            v-for="t in PREVIEW_TYPES"
-            :key="t"
-            :data-testid="`preview-type-${t}`"
-            class="flex-1 py-1 rounded-lg border text-xs font-bold"
-            :class="tenkoType === t ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
-            @click="previewSetType(t)"
-          >
-            {{ tenkoTypeLabel(t) }}
-          </button>
-        </div>
-        <div class="flex flex-wrap gap-1 mt-2">
-          <button
-            v-for="(key, i) in stepKeys"
-            :key="key"
-            :data-testid="`preview-step-${key}`"
-            class="px-2 py-1 rounded-full text-xs border"
-            :class="step === key ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
-            @click="previewGoTo(key)"
-          >
-            {{ stepLabels[i] }}
-          </button>
-          <button
-            v-for="extra in PREVIEW_EXTRA_STEPS"
-            :key="extra.key"
-            :data-testid="`preview-step-${extra.key}`"
-            class="px-2 py-1 rounded-full text-xs border"
-            :class="step === extra.key ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
-            @click="previewGoTo(extra.key)"
-          >
-            {{ extra.label }}
-          </button>
-        </div>
+        <span class="font-bold shrink-0 text-center">画面確認<span class="sr-only"> — 点呼は記録されません</span></span>
+        <button
+          v-for="t in PREVIEW_TYPES"
+          :key="t"
+          :data-testid="`preview-type-${t}`"
+          class="shrink-0 px-2 py-0.5 rounded border font-bold"
+          :class="tenkoType === t ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
+          @click="previewSetType(t)"
+        >
+          {{ tenkoTypeLabel(t) }}
+        </button>
+        <hr class="shrink-0 border-amber-300">
+        <button
+          v-for="(key, i) in stepKeys"
+          :key="key"
+          :data-testid="`preview-step-${key}`"
+          class="shrink-0 px-2 py-0.5 rounded-full border"
+          :class="step === key ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
+          @click="previewGoTo(key)"
+        >
+          {{ stepLabels[i] }}
+        </button>
+        <button
+          v-for="extra in PREVIEW_EXTRA_STEPS"
+          :key="extra.key"
+          :data-testid="`preview-step-${extra.key}`"
+          class="shrink-0 px-2 py-0.5 rounded-full border"
+          :class="step === extra.key ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
+          @click="previewGoTo(extra.key)"
+        >
+          {{ extra.label }}
+        </button>
         <button
           data-testid="preview-next"
-          class="w-full mt-2 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold"
+          class="shrink-0 px-2 py-1 rounded bg-amber-600 text-white font-bold"
           @click="previewNext"
         >
-          次の画面へ
+          次へ ›
+        </button>
+        <button
+          data-testid="preview-fold"
+          class="shrink-0 px-2 py-0.5 rounded border border-amber-300 bg-white"
+          aria-label="画面確認の操作帯をたたむ"
+          @click="previewBarOpen = false"
+        >
+          ×
         </button>
       </div>
+      <button
+        v-if="isPreview && !previewBarOpen"
+        data-testid="preview-unfold"
+        class="fixed right-0 top-1/2 -translate-y-1/2 z-50 px-1 py-2 rounded-l-lg bg-amber-600/80 text-white text-xs font-bold [writing-mode:vertical-rl]"
+        @click="previewBarOpen = true"
+      >
+        画面確認
+      </button>
 
       <!-- デモ用点呼予定作成 (NFCステップのみ表示) -->
       <ClientOnly>

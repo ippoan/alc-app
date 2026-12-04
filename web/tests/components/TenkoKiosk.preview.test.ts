@@ -111,6 +111,16 @@ function expectUntouched() {
 describe('TenkoKiosk 画面確認 (previewMode)', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('操作帯は右端に重なり、たたむと小さなボタンだけ残って、押すと戻る', async () => {
+    const w = await mountPreview()
+    expect(w.find('[data-testid="preview-bar"]').classes()).toEqual(expect.arrayContaining(['fixed', 'right-0']))
+    await w.find('[data-testid="preview-fold"]').trigger('click')
+    expect(w.find('[data-testid="preview-bar"]').exists()).toBe(false)
+    await w.find('[data-testid="preview-unfold"]').trigger('click')
+    expect(w.find('[data-testid="preview-bar"]').exists()).toBe(true)
+    expect(w.find('[data-testid="preview-unfold"]').exists()).toBe(false)
+  })
+
   it('操作帯で全部の段・中断・中止へ移れて、どこにも触れない', async () => {
     const w = await mountPreview()
     expect(w.find('[data-testid="preview-bar"]').text()).toContain('点呼は記録されません')
