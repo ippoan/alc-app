@@ -1166,6 +1166,27 @@ export async function listBiometricConsents(opts: { employeeId?: string; limit?:
   return (await request<{ consents: ApiBiometricConsent[] }>(`/api/vein/consents${qs ? `?${qs}` : ''}`, {}, 'admin')).consents
 }
 
+/** 「同意がまだの人」から外した社員 1 人 */
+export interface ApiBiometricConsentExclusion {
+  employee_id: string
+  excluded_at: string
+}
+
+/** 「同意がまだの人」から外した社員の一覧 (管理者だけ。新しい順。全管理者で共有。Refs ippoan/alc-app#785) */
+export async function listBiometricConsentExclusions(): Promise<ApiBiometricConsentExclusion[]> {
+  return (await request<{ exclusions: ApiBiometricConsentExclusion[] }>('/api/vein/consent-exclusions', {}, 'admin')).exclusions
+}
+
+/** 社員を「同意がまだの人」から外す (管理者だけ。既に外していれば何もしない) */
+export async function excludeFromBiometricConsent(employeeId: string): Promise<void> {
+  await request<void>(`/api/vein/consent-exclusions/${encodeURIComponent(employeeId)}`, { method: 'PUT' }, 'admin')
+}
+
+/** 外した社員を「同意がまだの人」に戻す (管理者だけ) */
+export async function unexcludeFromBiometricConsent(employeeId: string): Promise<void> {
+  await request<void>(`/api/vein/consent-exclusions/${encodeURIComponent(employeeId)}`, { method: 'DELETE' }, 'admin')
+}
+
 export interface ApiVeinDeviceExclusion {
   id: string
   employee_id: string

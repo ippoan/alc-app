@@ -79,6 +79,9 @@ import {
   createVeinDeviceExclusion,
   listVeinDeviceExclusions,
   listBiometricConsents,
+  listBiometricConsentExclusions,
+  excludeFromBiometricConsent,
+  unexcludeFromBiometricConsent,
   deleteVeinDeviceExclusion,
   approveVeinByEmployee,
   requestVeinFleet,
@@ -3596,6 +3599,22 @@ describe.skipIf(isLive)('指静脈の重複の通知と端末ごとの一時除�
     const [url, init] = mockFetch.mock.calls[1]
     expect(url).toMatch(/\/vein\/device-exclusions\/x%2F1$/)
     expect(init.method).toBe('DELETE')
+  })
+
+  it('同意がまだの人から外す: 一覧は exclusions を返し、外すは PUT・戻すは DELETE (社員の id は符号化する)', async () => {
+    initApi(API_BASE, () => 'admin-jwt')
+    const rows = [{ employee_id: OTHER_ID, excluded_at: '2026-12-04T00:00:00Z' }]
+    mockFetch.mockResolvedValueOnce(okJson({ exclusions: rows }))
+    await expect(listBiometricConsentExclusions()).resolves.toEqual(rows)
+    expect(mockFetch.mock.calls[0][0]).toMatch(/\/vein\/consent-exclusions$/)
+    mockFetch.mockResolvedValueOnce(ok204())
+    await excludeFromBiometricConsent('e/1')
+    expect(mockFetch.mock.calls[1][0]).toMatch(/\/vein\/consent-exclusions\/e%2F1$/)
+    expect(mockFetch.mock.calls[1][1].method).toBe('PUT')
+    mockFetch.mockResolvedValueOnce(ok204())
+    await unexcludeFromBiometricConsent('e/1')
+    expect(mockFetch.mock.calls[2][0]).toMatch(/\/vein\/consent-exclusions\/e%2F1$/)
+    expect(mockFetch.mock.calls[2][1].method).toBe('DELETE')
   })
 })
 

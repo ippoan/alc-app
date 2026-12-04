@@ -27,6 +27,9 @@ const api = vi.hoisted(() => ({
   initApi: vi.fn(),
   listBiometricConsents: vi.fn(),
   getEmployees: vi.fn(),
+  listBiometricConsentExclusions: vi.fn(),
+  excludeFromBiometricConsent: vi.fn(),
+  unexcludeFromBiometricConsent: vi.fn(),
 }))
 vi.mock('~/utils/api', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
@@ -63,6 +66,10 @@ beforeEach(() => {
   auth.loginWithGoogleRedirect.mockReset()
   api.listBiometricConsents.mockReset().mockResolvedValue(ROWS)
   api.getEmployees.mockReset().mockResolvedValue(EMPLOYEES)
+  api.listBiometricConsentExclusions.mockReset().mockResolvedValue([])
+  api.excludeFromBiometricConsent.mockReset().mockResolvedValue(undefined)
+  api.unexcludeFromBiometricConsent.mockReset().mockResolvedValue(undefined)
+  vi.unstubAllGlobals()
 })
 
 describe('pages/admin/biometric-consents', () => {
@@ -132,7 +139,7 @@ describe('同意がまだの人', () => {
     const wrapper = await mountPage()
     expect(api.getEmployees).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-testid="bc-pending"] h2').text()).toBe('同意がまだの人 (4 人)')
-    const rows = wrapper.findAll('[data-testid="bc-pending-row"]').map(r => r.findAll('td').map(td => td.text()))
+    const rows = wrapper.findAll('[data-testid="bc-pending-row"]').map(r => r.findAll('td').slice(0, 2).map(td => td.text()))
     // 退職日が過ぎた人 (D005) は出さない。退職日がまだ先の人 (D006) は在籍なので出す
     expect(rows).toEqual([['-', '試験 五郎'], ['D002', '試験 四郎'], ['D006', '試験 九郎'], ['D010', '試験 三郎']])
   })
@@ -154,5 +161,94 @@ describe('同意がまだの人', () => {
     const wrapper = await mountPage()
     expect(wrapper.find('[data-testid="bc-load-error"]').text()).toBe('同意の記録を読み込めませんでした: API エラー (500)')
     expect(wrapper.find('[data-testid="bc-pending"]').exists()).toBe(false)
+  })
+})
+
+describe('同意がまだの人の除外', () => {
+  const pendingRows = (wrapper: VueWrapper) =>
+    wrapper.findAll('[data-testid="bc-pending-row"]').map(r => r.findAll('td').slice(0, 2).map(td => td.text()))
+
+  it('★ 除外した人は「同意がまだの人」に出さず、「除外した人」に並べる (社員の一覧に居ない人は「-」)', async () => {
+    api.listBiometricConsentExclusions.mockResolvedValue([
+      { employee_id: 'emp-e', excluded_at: '2026-12-04T01:00:00Z' },
+      { employee_id: 'emp-gone', excluded_at: '2026-12-04T00:00:00Z' },
+    ])
+    const wrapper = await mountPage()
+    expect(api.listBiometricConsentExclusions).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="bc-pending"] h2').text()).toBe('同意がまだの人 (3 人)')
+    expect(pendingRows(wrapper)).toEqual([['D002', '試験 四郎'], ['D006', '試験 九郎'], ['D010', '試験 三郎']])
+    expect(wrapper.find('[data-testid="bc-excluded"] summary').text()).toBe('除外した人 (2 人)')
+    const excluded = wrapper.findAll('[data-testid="bc-excluded-row"]').map(r => r.findAll('td').slice(0, 2).map(td => td.text()))
+    expect(excluded).toEqual([['-', '試験 五郎'], ['-', '-']])
+  })
+
+  it('除外した人が居なければ「除外した人」は出さない', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="bc-excluded"]').exists()).toBe(false)
+  })
+
+  it('「除外」は確かめてから外し、読み直す。確かめで止めれば何もしない', async () => {
+    const confirmMock = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirmMock)
+    const wrapper = await mountPage()
+    // 先頭は社員番号の無い「試験 五郎」
+    await wrapper.findAll('[data-testid="bc-exclude"]')[0]!.trigger('click')
+    await flushPromises()
+    expect(confirmMock).toHaveBeenCalledWith('試験 五郎 を「同意がまだの人」から除外しますか？')
+    expect(api.excludeFromBiometricConsent).not.toHaveBeenCalled()
+    confirmMock.mockReturnValue(true)
+    api.listBiometricConsentExclusions.mockResolvedValue([{ employee_id: 'emp-e', excluded_at: '2026-12-04T01:00:00Z' }])
+    await wrapper.findAll('[data-testid="bc-exclude"]')[0]!.trigger('click')
+    await flushPromises()
+    expect(api.excludeFromBiometricConsent).toHaveBeenCalledWith('emp-e')
+    expect(api.listBiometricConsents).toHaveBeenCalledTimes(2)
+    expect(pendingRows(wrapper)).not.toContainEqual(['-', '試験 五郎'])
+    expect(wrapper.findAll('[data-testid="bc-excluded-row"]')).toHaveLength(1)
+  })
+
+  it('名前が無い人は社員番号で、どちらも無ければ「この人」で確かめる', async () => {
+    const confirmMock = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirmMock)
+    api.getEmployees.mockResolvedValue([
+      { id: 'emp-x', code: 'D100', name: '' },
+      { id: 'emp-y', code: null, name: '' },
+    ])
+    const wrapper = await mountPage()
+    const buttons = wrapper.findAll('[data-testid="bc-exclude"]')
+    await buttons[0]!.trigger('click')
+    await buttons[1]!.trigger('click')
+    expect(confirmMock.mock.calls.map(c => (c as unknown[])[0])).toEqual([
+      'この人 を「同意がまだの人」から除外しますか？',
+      'D100 を「同意がまだの人」から除外しますか？',
+    ])
+  })
+
+  it('「戻す」で戻して読み直す', async () => {
+    api.listBiometricConsentExclusions.mockResolvedValueOnce([{ employee_id: 'emp-e', excluded_at: '2026-12-04T01:00:00Z' }])
+    const wrapper = await mountPage()
+    await wrapper.find('[data-testid="bc-restore"]').trigger('click')
+    await flushPromises()
+    expect(api.unexcludeFromBiometricConsent).toHaveBeenCalledWith('emp-e')
+    expect(wrapper.find('[data-testid="bc-excluded"]').exists()).toBe(false)
+    expect(pendingRows(wrapper)).toContainEqual(['-', '試験 五郎'])
+  })
+
+  it('外せない・戻せないときは理由を出す', async () => {
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    api.listBiometricConsentExclusions.mockResolvedValue([{ employee_id: 'emp-e', excluded_at: '2026-12-04T01:00:00Z' }])
+    api.excludeFromBiometricConsent.mockRejectedValueOnce(new Error('API エラー (404)'))
+    const wrapper = await mountPage()
+    await wrapper.find('[data-testid="bc-exclude"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="bc-action-error"]').text()).toBe('除外できませんでした: API エラー (404)')
+    api.unexcludeFromBiometricConsent.mockRejectedValueOnce('boom')
+    await wrapper.find('[data-testid="bc-restore"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="bc-action-error"]').text()).toBe('戻せませんでした: boom')
+  })
+
+  it('1 人に絞っているときは除外の一覧を読まない', async () => {
+    await mountPage('?employee_id=emp-a')
+    expect(api.listBiometricConsentExclusions).not.toHaveBeenCalled()
   })
 })
