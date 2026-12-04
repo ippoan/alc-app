@@ -2802,3 +2802,74 @@ describe("firmware-published の合図", () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe("POST /device-screenshot (開発用の端末の画面の写し)", () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  async function postShot(
+    token?: string,
+    opts: { type?: string; path?: string; body?: BodyInit; origin?: string } = {},
+  ): Promise<Response> {
+    const headers: Record<string, string> = { "Content-Type": opts.type ?? "image/png" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (opts.origin) headers.Origin = opts.origin;
+    const q = opts.path === undefined ? "" : `?path=${encodeURIComponent(opts.path)}`;
+    return SELF.fetch(`${BASE}/device-screenshot${q}`, { method: "POST", headers, body: opts.body ?? PNG });
+  }
+
+  it("認証: Bearer なし 401 / active:false 401 / 許していない role 403", async () => {
+    expect((await postShot()).status).toBe(401);
+    expect((await postShot("expired-token")).status).toBe(401);
+    const res = await postShot("hub-record-token-1");
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "forbidden_role" });
+  });
+
+  it("★ 本番の鍵 (開発用でない) は 403 dev_device_only (本番の画面には氏名が映る)", async () => {
+    const res = await postShot("kiosk-token");
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "dev_device_only" });
+  });
+
+  it("★ 開発用の鍵なら R2 の device-screenshot/ に画像のまま保存する (tenant・端末は JWT から)", async () => {
+    const res = await postShot("kiosk-token-dev", { path: "/?role=driver&tab=remote", origin: "https://alc.ippoan.org" });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://alc.ippoan.org");
+    const { stored } = (await res.json()) as { stored: string };
+    expect(stored).toMatch(/^device-screenshot\/tenant-dev\/device-kiosk-dev\/\d{13}\.png$/);
+    const obj = await env.CRASH_LOGS.get(stored);
+    expect(new Uint8Array(await obj!.arrayBuffer())).toEqual(PNG);
+    expect(obj!.httpMetadata?.contentType).toBe("image/png");
+    expect(obj!.customMetadata).toMatchObject({ tenant_id: "tenant-dev", device_id: "device-kiosk-dev", path: "/?role=driver&tab=remote" });
+    expect(await spyIngest()).toEqual([]);
+  });
+
+  it("JPEG・WebP も受ける (拡張子は形式から。charset 付きの Content-Type も読む)", async () => {
+    const jpg = (await (await postShot("kiosk-token-dev", { type: "image/jpeg" })).json()) as { stored: string };
+    expect(jpg.stored).toMatch(/\.jpg$/);
+    const webp = (await (await postShot("kiosk-token-dev", { type: "Image/WebP; q=1" })).json()) as { stored: string };
+    expect(webp.stored).toMatch(/\.webp$/);
+  });
+
+  it("形が違えば 400 / 大きすぎれば 413", async () => {
+    const cases: Array<[Parameters<typeof postShot>[1], number, string]> = [
+      [{ type: "text/plain" }, 400, "invalid_content_type"],
+      [{ path: "no-slash" }, 400, "invalid_path"],
+      [{ path: `/${"x".repeat(300)}` }, 400, "invalid_path"],
+      [{ body: new Uint8Array(0) }, 400, "empty_image"],
+      [{ body: new Uint8Array(8 * 1024 * 1024 + 1) }, 413, "image_too_large"],
+    ];
+    for (const [opts, status, error] of cases) {
+      const res = await postShot("kiosk-token-dev", opts);
+      expect(res.status, error).toBe(status);
+      expect(await res.json()).toEqual({ error });
+    }
+  });
+
+  it("preflight は ippoan.org の画面にだけ許可を返す", async () => {
+    const ok = await SELF.fetch(`${BASE}/device-screenshot`, { method: "OPTIONS", headers: { Origin: "https://alc-staging.ippoan.org" } });
+    expect(ok.status).toBe(204);
+    expect(ok.headers.get("Access-Control-Allow-Origin")).toBe("https://alc-staging.ippoan.org");
+    const ng = await SELF.fetch(`${BASE}/device-screenshot`, { method: "OPTIONS", headers: { Origin: "https://evil.example" } });
+    expect(ng.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  });
+});

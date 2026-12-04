@@ -87,6 +87,7 @@ import {
 } from "./measurements";
 import { runBatterySnapshotCron } from "./battery-snapshot";
 import { DEVICE_LOG_ROLES, deviceLogCorsHeaders, parseDeviceLogBody, storeDeviceLog } from "./device-log";
+import { DEVICE_SCREENSHOT_MAX_BYTES, parseScreenshotRequest, storeDeviceScreenshot } from "./device-screenshot";
 import { hubStub } from "./hub-stub";
 
 export { RecorderHub } from "./recorder-hub";
@@ -385,6 +386,37 @@ async function handleDeviceLogPost(request: Request, env: Env, url: URL): Promis
   }
 }
 
+/**
+ * POST /device-screenshot — 開発用の端末の画面の写しを R2 へ保存する (`device-screenshot.ts`)。
+ * 認証は `/device-log` と同じ introspect と role。**開発用の鍵でなければ 403** (本番の画面には氏名が映る)。
+ * 本文は画像そのもの (Content-Type で形式)、`?path=` にどの画面か
+ */
+async function handleDeviceScreenshotPost(request: Request, env: Env, url: URL): Promise<Response> {
+  const token = bearerToken(request.headers.get("Authorization"));
+  if (!token) return json({ error: "missing_bearer_token" }, 401);
+  const sharedSecret = await resolveSecret(env.INTERNAL_SHARED_SECRET);
+  if (!sharedSecret) return json({ error: "server_error" }, 503);
+  const result = await introspectToken(env.AUTH_WORKER, sharedSecret, token, url.origin);
+  if (result === null) return json({ error: "server_error" }, 503);
+  if (result.active !== true || !result.tenant_id || !result.sub) return json({ error: "invalid_token" }, 401);
+  if (typeof result.role !== "string" || !DEVICE_LOG_ROLES.has(result.role)) {
+    return json({ error: "forbidden_role" }, 403);
+  }
+  if (!isDevIntrospect(result)) return json({ error: "dev_device_only" }, 403);
+  const parsed = parseScreenshotRequest(request.headers.get("Content-Type"), url);
+  if (!parsed.ok) return json({ error: parsed.error }, 400);
+  const image = await request.arrayBuffer();
+  if (image.byteLength === 0) return json({ error: "empty_image" }, 400);
+  if (image.byteLength > DEVICE_SCREENSHOT_MAX_BYTES) return json({ error: "image_too_large" }, 413);
+  try {
+    const key = await storeDeviceScreenshot(env.CRASH_LOGS, result.tenant_id, result.sub, image, parsed, Date.now());
+    return json({ stored: key });
+  } catch (e) {
+    console.log(`[device_screenshot] R2 put failed tenant=${result.tenant_id}`, e);
+    return json({ error: "storage_error" }, 502);
+  }
+}
+
 /** POST /measurements 1 リクエストの item 数上限 (WS の 64KB message 上限に相当する暴走ガード)。 */
 const MAX_BATCH_ITEMS = 100;
 
@@ -497,6 +529,15 @@ export default {
 
     if (url.pathname === "/measurements" && request.method === "POST") {
       return handleMeasurementsPost(request, env, url);
+    }
+    if (url.pathname === "/device-screenshot") {
+      const cors = deviceLogCorsHeaders(request.headers.get("Origin"));
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+      if (request.method === "POST") {
+        const res = await handleDeviceScreenshotPost(request, env, url);
+        for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+        return res;
+      }
     }
     if (url.pathname === "/device-log") {
       const cors = deviceLogCorsHeaders(request.headers.get("Origin"));

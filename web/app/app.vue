@@ -168,6 +168,8 @@ useHead({
       <ClientOnly><BadgeDeviceName /></ClientOnly>
       <!-- 診断のログを今すぐ送る (1 分ごとの送りを待たない。送った時刻と端末を出す) -->
       <ClientOnly><BadgeDiagUpload /></ClientOnly>
+      <!-- 開発用の端末だけ: いまの画面を画像にして送る (開発の側が R2 から読んで指示する) -->
+      <ClientOnly><BadgeScreenshot /></ClientOnly>
     </VersionBadge>
   </div>
 </template>
