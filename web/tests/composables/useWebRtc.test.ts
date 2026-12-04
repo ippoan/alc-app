@@ -430,6 +430,36 @@ describe('useWebRtc', () => {
     expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'sdp_answer', sdp: 'mock-answer-sdp' }))
   })
 
+  it('cam-room 接続時: offer が trickle を受ける (alc-cam の host) なら gathering を待たず即座に answer を送信する', async () => {
+    const rtc = useWebRtc('admin')
+    await rtc.connect('wss://sig.example.com', 'site-1', 'cam-room')
+    const ws = getWs()
+    ws.onopen?.()
+    ws.send.mockClear()
+
+    // str0m の offer はセッション行に a=ice-options:trickle を出す
+    const sdp = 'v=0\r\no=str0m-0.24.1 1 2 IN IP4 0.0.0.0\r\ns=-\r\na=ice-options:trickle\r\nm=video 9 UDP/TLS/RTP/SAVPF 96'
+    ws.onmessage?.({ data: JSON.stringify({ type: 'sdp_offer', sdp }) } as any)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'sdp_answer', sdp: 'mock-answer-sdp' }))
+  })
+
+  it('cam-room 接続時: ice-options に trickle が無ければ (P4) gathering を待つ', async () => {
+    const rtc = useWebRtc('admin')
+    await rtc.connect('wss://sig.example.com', 'site-1', 'cam-room')
+    const ws = getWs()
+    ws.onopen?.()
+    ws.send.mockClear()
+
+    ws.onmessage?.({ data: JSON.stringify({ type: 'sdp_offer', sdp: 'v=0\r\na=ice-options:ice2\r\nm=video 9 UDP/TLS/RTP/SAVPF 96' }) } as any)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ws.send).not.toHaveBeenCalledWith(expect.stringContaining('sdp_answer'))
+
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'sdp_answer', sdp: 'mock-answer-sdp' }))
+  })
+
   it('room (通常) 接続時: gathering を待たず即座に answer を送信する', async () => {
     const rtc = useWebRtc('admin')
     await rtc.connect('wss://sig.example.com', 'room-1') // path='room' (既定)

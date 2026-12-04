@@ -79,6 +79,8 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   // ice_candidate メッセージを受信しても無視する (alc-gw-p4/main/signaling_client.c)。
   // そのため admin 側は answer を即送信せず、ICE gathering 完了を待って全候補を
   // answer SDP 本体に埋め込んでから送る必要がある (path='cam-room' の時のみ)。
+  // ただし offer に `a=ice-options:trickle` がある相手 (alc-cam の host = str0m) は候補を後から受けるので
+  // 待たずに答える (待つと TURN の割り当てまで最大 ICE_GATHERING_TIMEOUT_MS、映り始めがそのぶん遅れる)
   let waitForGatheringBeforeAnswer = false
   // cam-room (拠点カメラ) に繋いでいる。音声を送受信で答えるのはこのときだけ
   let camRoom = false
@@ -215,6 +217,11 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     })
   }
 
+  /** 相手が trickle ICE を受ける (RFC 8840 の `a=ice-options:trickle`。セッション行でもメディア行でもよい) */
+  function offersTrickle(sdp: string) {
+    return sdp.split(/\r?\n/).some(line => line.startsWith('a=ice-options:') && line.slice(14).split(' ').includes('trickle'))
+  }
+
   async function handleOffer(sdp: string) {
     log('handleOffer: sdp received, length=', sdp.length)
     // 相手 (拠点 PC 等) が出した経路の候補と ICE の方式。繋がらない回の切り分けに使う (SDP 全体は長いので候補の行だけ)
@@ -238,7 +245,8 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     await pc!.setLocalDescription(answer)
     log('handleOffer: answer created, length=', answer.sdp?.length)
 
-    if (waitForGatheringBeforeAnswer) {
+    const trickle = offersTrickle(sdp)
+    if (waitForGatheringBeforeAnswer && !trickle) {
       // non-trickle peer (P4) は ice_candidate メッセージを無視するため、
       // 全候補が embed された localDescription を待ってから送る。
       log('handleOffer: non-trickle peer, waiting for ICE gathering to complete before sending answer')
@@ -248,7 +256,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     // gathering を待った場合は候補が追記された最新の localDescription を使う
     // (createAnswer() が返した answer オブジェクトは候補を含まない静的スナップショット)。
     const sdpToSend = pc!.localDescription!.sdp
-    log('handleOffer: sending answer, length=', sdpToSend.length, waitForGatheringBeforeAnswer ? '(候補embed済み)' : '(trickle)')
+    log('handleOffer: sending answer, length=', sdpToSend.length, waitForGatheringBeforeAnswer && !trickle ? '(候補embed済み)' : '(trickle)')
     sendSignaling({ type: 'sdp_answer', sdp: sdpToSend })
   }
 
