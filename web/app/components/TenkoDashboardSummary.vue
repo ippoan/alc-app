@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { TenkoDashboard, TenkoSchedule, ApiEmployee } from '~/types'
-import { getTenkoDashboard, getEmployees, deleteSchedule } from '~/utils/api'
+import { getTenkoDashboard, getEmployees, deleteSchedule, cancelTenkoSession } from '~/utils/api'
 import { tenkoTypeLabel } from '~/utils/tenko-type'
 
 const dashboard = ref<TenkoDashboard | null>(null)
@@ -43,18 +43,32 @@ function overdueMinutes(schedule: TenkoSchedule) {
   return Math.floor(diff / 60000)
 }
 
-// 期限超過の予定を消す。予定管理の削除と同じ口 (運行管理者席の鍵で送る)
+// 期限超過の予定を片付ける。まだ始めていない予定は削除 (予定管理の削除と同じ口)、
+// 点呼を始めた予定は削除できないので、その点呼を取り消す。どちらも運行管理者席の鍵で送る
 const deletingId = ref<string | null>(null)
+// 削除・取消の失敗。押した表のすぐ上に出す (一番上の error は取得の失敗用)
+const actionError = ref<string | null>(null)
 
-async function handleDelete(s: TenkoSchedule) {
+function isStarted(s: TenkoSchedule) {
+  return s.consumed && !!s.consumed_by_session_id
+}
+
+async function handleOverdueAction(s: TenkoSchedule) {
   const label = `${employeeName(s.employee_id)} ${tenkoTypeLabel(s.tenko_type)} ${formatDate(s.scheduled_at)}`
-  if (!confirm(`この予定を削除しますか？\n${label}`)) return
+  const started = isStarted(s)
+  const question = started ? 'この点呼を取り消しますか？' : 'この予定を削除しますか？'
+  if (!confirm(`${question}\n${label}`)) return
   deletingId.value = s.id
+  actionError.value = null
   try {
-    await deleteSchedule(s.id)
+    if (started) {
+      await cancelTenkoSession(s.consumed_by_session_id!, { reason: '期限超過のため取消' }, 'tenko-monitor')
+    } else {
+      await deleteSchedule(s.id)
+    }
     await refresh()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '削除エラー'
+    actionError.value = e instanceof Error ? e.message : (started ? '取消エラー' : '削除エラー')
   } finally {
     deletingId.value = null
   }
@@ -112,6 +126,9 @@ onMounted(() => {
             期限超過スケジュール ({{ dashboard.overdue_schedules.length }}件)
           </h3>
         </div>
+        <div v-if="actionError" data-testid="overdue-error" class="bg-red-100 text-red-700 px-4 py-2 text-sm">
+          {{ actionError }}
+        </div>
         <div class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead class="bg-red-100/50 text-red-700">
@@ -136,8 +153,10 @@ onMounted(() => {
                     data-testid="overdue-delete"
                     :disabled="deletingId !== null"
                     class="px-2 py-1 text-red-600 hover:bg-red-100 rounded text-xs disabled:opacity-50"
-                    @click="handleDelete(s)"
-                  >{{ deletingId === s.id ? '削除中...' : '削除' }}</button>
+                    @click="handleOverdueAction(s)"
+                  >{{ isStarted(s)
+                    ? (deletingId === s.id ? '取消中...' : '取消')
+                    : (deletingId === s.id ? '削除中...' : '削除') }}</button>
                 </td>
               </tr>
             </tbody>
