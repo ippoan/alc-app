@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { TenkoDashboard, TenkoSchedule, ApiEmployee } from '~/types'
-import { getTenkoDashboard, getEmployees } from '~/utils/api'
+import { getTenkoDashboard, getEmployees, deleteSchedule } from '~/utils/api'
 import { tenkoTypeLabel } from '~/utils/tenko-type'
 
 const dashboard = ref<TenkoDashboard | null>(null)
@@ -41,6 +41,23 @@ function formatDate(iso: string) {
 function overdueMinutes(schedule: TenkoSchedule) {
   const diff = Date.now() - new Date(schedule.scheduled_at).getTime()
   return Math.floor(diff / 60000)
+}
+
+// 期限超過の予定を消す。予定管理の削除と同じ口 (運行管理者席の鍵で送る)
+const deletingId = ref<string | null>(null)
+
+async function handleDelete(s: TenkoSchedule) {
+  const label = `${employeeName(s.employee_id)} ${tenkoTypeLabel(s.tenko_type)} ${formatDate(s.scheduled_at)}`
+  if (!confirm(`この予定を削除しますか？\n${label}`)) return
+  deletingId.value = s.id
+  try {
+    await deleteSchedule(s.id)
+    await refresh()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '削除エラー'
+  } finally {
+    deletingId.value = null
+  }
 }
 
 defineExpose({ refresh })
@@ -104,6 +121,7 @@ onMounted(() => {
                 <th class="px-4 py-2 text-left font-medium">予定日時</th>
                 <th class="px-4 py-2 text-left font-medium">管理者</th>
                 <th class="px-4 py-2 text-right font-medium">超過</th>
+                <th class="px-4 py-2" />
               </tr>
             </thead>
             <tbody class="divide-y divide-red-100">
@@ -113,6 +131,14 @@ onMounted(() => {
                 <td class="px-4 py-2 text-red-800">{{ formatDate(s.scheduled_at) }}</td>
                 <td class="px-4 py-2 text-red-800">{{ s.responsible_manager_name }}</td>
                 <td class="px-4 py-2 text-right text-red-800 font-medium">{{ overdueMinutes(s) }}分</td>
+                <td class="px-4 py-2 text-right">
+                  <button
+                    data-testid="overdue-delete"
+                    :disabled="deletingId !== null"
+                    class="px-2 py-1 text-red-600 hover:bg-red-100 rounded text-xs disabled:opacity-50"
+                    @click="handleDelete(s)"
+                  >{{ deletingId === s.id ? '削除中...' : '削除' }}</button>
+                </td>
               </tr>
             </tbody>
           </table>
