@@ -1184,6 +1184,30 @@ describe('pages/index — 自動点呼・遠隔点呼の画面確認 (dev の印
     }
   })
 
+  it('★ staging では dev の印が無くても画面確認がメニューに出て ?tab= で開き、印が動いても戻されない', async () => {
+    const pub = useRuntimeConfig().public as { stagingTenantId: string }
+    const before = pub.stagingTenantId
+    pub.stagingTenantId = '11111111-1111-1111-1111-111111111111'
+    try {
+      wrapper = await mountIndex('/?role=driver&tab=remote_preview')
+      expect(previewKiosk(wrapper)?.props('remoteMode')).toBe(true)
+      await toggleMenu(wrapper)
+      for (const l of LABELS) expect(menuLabels(wrapper)).toContain(l)
+      expect(menuLabels(wrapper)).not.toContain('開発用の記録')
+      // 印のイベントが来ても (印は無いまま) 画面確認に留まる
+      noteDeviceToken('kiosk', devDeviceJwt())
+      noteDeviceToken('kiosk', null)
+      await nextTick()
+      expect(previewKiosk(wrapper)).toBeTruthy()
+      wrapper.unmount()
+      wrapper = await mountIndex('/?role=driver&tab=tenko_preview')
+      expect(previewKiosk(wrapper)?.props('remoteMode')).toBeFalsy()
+    }
+    finally {
+      pub.stagingTenantId = before
+    }
+  })
+
   it('★ 機体を抜いて印が下りたら、画面確認から通常点呼へ戻る', async () => {
     noteDeviceToken('kiosk', devDeviceJwt())
     wrapper = await mountIndex('/?role=driver&tab=remote_preview')

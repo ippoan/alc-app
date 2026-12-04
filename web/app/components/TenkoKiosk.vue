@@ -754,7 +754,7 @@ onUnmounted(() => {
       <ClientOnly>
         <div
           v-if="isRemote"
-          :class="['w-full bg-blue-50 border border-blue-200 rounded-xl px-4 py-2 mb-2 text-center text-sm text-blue-700 font-medium', landscape ? '' : 'max-w-md']"
+          :class="['w-full bg-blue-50 border border-blue-200 rounded-lg px-3 py-1 mb-1 text-center text-xs text-blue-700 font-medium', landscape ? '' : 'max-w-md']"
         >
           {{ escalatedToRemote
             ? `遠隔点呼に切り替えました${escalationReason ? ` (${escalationReason})` : ''} — 運行管理者がビデオ通話で確認しています`
@@ -850,12 +850,12 @@ onUnmounted(() => {
         顔データ同期中...
       </div>
 
-      <header :class="['w-full text-center', landscape ? 'py-2' : 'max-w-md py-6']">
+      <header :class="['w-full text-center', landscape ? 'py-1' : 'max-w-md py-2']">
         <h1 :class="['font-bold text-gray-800', landscape ? 'text-lg' : 'text-2xl']">{{ isRemote ? '遠隔点呼' : '自動点呼' }}</h1>
         <!-- 点呼種別 (遠隔点呼かつ乗務員未特定のみトグル。予定に依存せず画面で選ぶ。Refs #310) -->
-        <div v-if="remoteMode && step === 'nfc'" class="flex gap-3 mt-3 w-full max-w-md mx-auto">
+        <div v-if="remoteMode && step === 'nfc'" class="flex gap-3 mt-2 w-full max-w-md mx-auto">
           <button
-            class="flex-1 py-4 rounded-xl text-xl font-bold border-2 transition-colors"
+            class="flex-1 py-2.5 rounded-xl text-lg font-bold border-2 transition-colors"
             :class="tenkoType === 'pre_operation'
               ? 'bg-blue-600 text-white border-blue-600'
               : 'bg-white text-blue-600 border-blue-300 hover:bg-blue-50'"
@@ -864,7 +864,7 @@ onUnmounted(() => {
             {{ tenkoTypeLabel('pre_operation') }}
           </button>
           <button
-            class="flex-1 py-4 rounded-xl text-xl font-bold border-2 transition-colors"
+            class="flex-1 py-2.5 rounded-xl text-lg font-bold border-2 transition-colors"
             :class="tenkoType === 'post_operation'
               ? 'bg-orange-500 text-white border-orange-500'
               : 'bg-white text-orange-500 border-orange-300 hover:bg-orange-50'"
