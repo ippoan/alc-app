@@ -674,6 +674,14 @@ export async function getEmployeeByCode(code: string, scope: RequestTokenScope =
   return request<ApiEmployee>(`/api/employees/by-code/${encodeURIComponent(code)}`, {}, scope)
 }
 
+/**
+ * アルコール検知器の点検で測定の名義にする乗務員 (社員番号 99999「点検用」)。テナントに居なければ
+ * サーバー (alc-people-worker) がその場で作って返す。キオスクの鍵で呼べるのはこの 1 人の作成だけ
+ */
+export async function ensureInspectionEmployee(): Promise<ApiEmployee> {
+  return request<ApiEmployee>('/api/employees/inspection', { method: 'POST' })
+}
+
 /** 乗務員をIDで取得 */
 export async function getEmployeeById(id: string, scope: RequestTokenScope = 'default'): Promise<ApiEmployee> {
   return request<ApiEmployee>(`/api/employees/${encodeURIComponent(id)}`, {}, scope)

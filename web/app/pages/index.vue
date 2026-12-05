@@ -140,7 +140,7 @@ onMounted(() => {
 })
 
 // --- 運行者サブタブ ---
-type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'cam_mine'
+type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'cam_mine' | 'inspection'
 const driverSubTab = ref<DriverSubTab>(
   route.query.tab === 'tenko' ? 'tenko'
   : route.query.tab === 'demo' ? 'demo'
@@ -158,6 +158,8 @@ const driverSubTab = ref<DriverSubTab>(
   : route.query.tab === 'remote_preview' && (isDevDevice('kiosk') || isStaging) ? 'remote_preview'
   // IT点呼 は印に関係なくどの端末でも開ける
   : route.query.tab === 'it' ? 'it'
+  // 検知器の点検 (点検用の乗務員でアルコールだけ測る)。どの端末でも開ける
+  : route.query.tab === 'inspection' ? 'inspection'
   // 指静脈の登録 (Vein Station がつながっていなければ画面がそう案内する)
   : route.query.tab === 'vein_register' ? 'vein_register'
   // 指静脈の個体値の計測 (開発用・本番用どちらの端末でも開く)
@@ -186,6 +188,10 @@ const MENU_TABS: readonly SubTabDef[] = [
 // IT点呼 (通常点呼の最後に運行管理者と通話し、判定が付いたら完了)。**どの端末にも**ハンバーガーへ
 // 出す (開発用の印は見ない。Refs ippoan/alc-app#387)
 const IT_TENKO_TAB: SubTabDef = { key: 'it', label: 'IT点呼' }
+
+// 検知器の点検 (点検用の乗務員 99999 の名義でアルコールだけを測り、実際に検知させる。検知すると既存の
+// アルコール検知メールが飛ぶ)。**どの端末にも**ハンバーガーへ出す (開発用の端末でも本番の端末でも同じ)。選んでもハンバーガーに留まる
+const INSPECTION_TAB: SubTabDef = { key: 'inspection', label: '点検' }
 
 // 指静脈の道具 (登録・個体値の計測・未承認の承認) は席の画面と共通の表 (`VEIN_TOOL_ITEMS`) から出す。
 // 血圧計を使わない端末では血圧測定の画面の下の入口を見つけにくいので、どの端末にもハンバーガーに直接出す
@@ -251,6 +257,7 @@ const menuTabs = computed(() => [
   ...MENU_TABS,
   ...(bpInVisible.value ? [] : [BP_TAB]),
   IT_TENKO_TAB,
+  INSPECTION_TAB,
   ...VEIN_TOOL_ITEMS,
   ...(hasOwnCamera.value ? [CAM_MINE_TAB] : []),
   ...(devKioskMark.value ? [DEV_RECORDS_TAB, VEIN_TEST_TAB] : []),
@@ -672,6 +679,7 @@ function onRoleTabClick(role: RoleTab) {
           </NormalMeasurement>
           <!-- IT点呼 (Refs ippoan/alc-app#387)。運行者のメニューのハンバーガーから入る (どの端末にも出る)。
                IC カードからの開始 (ref) と打刻履歴 (slot) は通常点呼タブのものなので付けない -->
+          <AlcoholInspection v-if="driverSubTab === 'inspection'" class="flex-1 min-h-0 overflow-y-auto" />
           <NormalMeasurement v-if="driverSubTab === 'it'" it-mode :landscape="isAndroidLandscape" class="flex-1 min-h-0" />
           <TenkoKiosk v-if="driverSubTab === 'tenko'" :landscape="isAndroidLandscape" class="flex-1 min-h-0" />
           <TenkoKiosk v-if="driverSubTab === 'remote'" :remote-mode="true" :landscape="isAndroidLandscape" class="flex-1 min-h-0" />

@@ -47,6 +47,7 @@ const DRIVER_TABS: Record<string, Row> = {
   vein_profile: { components: ['VeinDeviceProfilePanel'], declares: null, reason: '個体値の計測の途中の回' },
   vein_pending: { components: ['VeinPendingApproval'], declares: null, reason: '承認の途中' },
   cam_mine: { components: ['KioskCamView'], declares: null, reason: '見ているカメラの映像' },
+  inspection: { components: ['AlcoholInspection'], declares: null, reason: '点検の測定の途中' },
 }
 
 /** 運行者以外の役割 (`pages/index.vue` の `RoleTab`)。運行管理者はタブごと (下の表) */

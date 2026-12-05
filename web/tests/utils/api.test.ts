@@ -5,7 +5,7 @@ import {
   // Measurements
   saveMeasurement, startMeasurement, updateMeasurement, confirmMeasurementTenko, excludeMeasurementBp, getMeasurements, getMeasurement,
   // Employees
-  getEmployees, getEmployeeByNfcId, getEmployeeByCode, getEmployeeById,
+  getEmployees, getEmployeeByNfcId, getEmployeeByCode, getEmployeeById, ensureInspectionEmployee,
   createEmployee, updateEmployee, deleteEmployee,
   updateEmployeeFace, approveFace, rejectFace, getFaceData,
   updateEmployeeNfcId, updateEmployeeLicense, clearEmployeeLicense,
@@ -933,6 +933,7 @@ describe.skipIf(isLive)('api', () => {
     it.each(withoutMovedWhenLive([
       ['startMeasurement', () => startMeasurement(TEST_EMPLOYEE_ID), '/api/measurements/start'],
       ['createEmployee', () => createEmployee({ name: 'POST Test', code: `E-POST-${Date.now()}` }), '/api/employees'],
+      ['ensureInspectionEmployee', () => ensureInspectionEmployee(), '/api/employees/inspection'],
       ['createSchedule', () => createSchedule(createScheduleBody as any), '/api/tenko/schedules'],
       ['batchCreateSchedules', () => batchCreateSchedules([createScheduleBody] as any), '/api/tenko/schedules/batch'],
       ['startTenkoSession', () => startTenkoSession(startTenkoSessionBody as any), '/api/tenko/sessions/start'],
