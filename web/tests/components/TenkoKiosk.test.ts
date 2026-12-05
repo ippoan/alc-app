@@ -1121,3 +1121,31 @@ describe('TenkoKiosk — 医療データ入力元の札 (Refs ippoan/alc-app#735
       .toBe('体温: 手動入力')
   })
 })
+
+describe('TenkoKiosk — PC の幅 (1200px 以上) なら Android アプリでなくても 2 列', () => {
+  const before = window.innerWidth
+  beforeEach(() => {
+    vi.clearAllMocks()
+    step.value = 'nfc'
+  })
+  afterEach(() => {
+    window.innerWidth = before
+  })
+
+  it('1200px 以上で開くと 2 列、ウィンドウを狭めると 1 列に戻る', async () => {
+    window.innerWidth = 1920
+    const w = await mountKiosk()
+    expect(w.find('div').classes()).toContain('max-w-6xl')
+    window.innerWidth = 1000
+    window.dispatchEvent(new Event('resize'))
+    await flushPromises()
+    expect(w.find('div').classes()).toContain('flex-col')
+    w.unmount()
+  })
+
+  it('1200px 未満で開くと 1 列', async () => {
+    window.innerWidth = 1199
+    const w = await mountKiosk()
+    expect(w.find('div').classes()).not.toContain('max-w-6xl')
+  })
+})
