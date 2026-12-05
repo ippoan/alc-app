@@ -110,6 +110,12 @@ interface SessionRow {
   employeeId: string | null
   /** 免許証の測定。点呼を免許証から始めていなければ null。 */
   license: { nfcId: string, issue: string | null, expiry: string | null } | null
+  /**
+   * 点呼の本人確認が免許証だったか (点呼タブの行だけ。`identity_method === 'license'`)。
+   * Vein Station・警告デバイスの拠点は免許証を PC 側で読むのでハブの測定に免許証が無い —
+   * そのときは乗務員の nfc_id (交付日 + 有効期限) から免許証の欄を出す ({@link licenseOf})
+   */
+  licenseIdentity: boolean
   /** アルコール測定 (吹込不良は result のみで value は信用しない)。 */
   alcohol: AlcoholPayload | null
   /** 体温 (℃)。測っていなければ null。 */
@@ -208,6 +214,7 @@ function foldSessions(list: HubMeasurement[]): SessionRow[] {
         machineId: item.machine_id || item.device_id,
         employeeId: null,
         license: null,
+        licenseIdentity: false,
         alcohol: null,
         temperature: null,
         card: null,
@@ -258,6 +265,7 @@ function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
     machineId: deviceId,
     employeeId: s.employee_id,
     license: null,
+    licenseIdentity: s.identity_method === 'license',
     alcohol: s.alcohol_result ? { value: s.alcohol_value, result: s.alcohol_result, useCount: null } : null,
     temperature: s.temperature ?? null,
     card: null,
@@ -271,7 +279,10 @@ function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
   return row
 }
 
-const sessions = computed<SessionRow[]>(() => (props.scope === 'tenko' ? tenkoRows.value : foldSessions(items.value)))
+// 点呼タブの免許証は乗務員の一覧が届いてから埋まる (licenseOf) ので、表示の度に当て直す
+const sessions = computed<SessionRow[]>(() => (props.scope === 'tenko'
+  ? tenkoRows.value.map(r => ({ ...r, license: licenseOf(r) }))
+  : foldSessions(items.value)))
 
 /** `datetime-local` の値 (ローカル時刻、TZ 無し) を API に渡す ISO 文字列にする。 */
 function toIso(local: string): string | undefined {
@@ -449,6 +460,18 @@ function employeeOf(row: SessionRow): ApiEmployee | null {
   return row.license ? (employeeByNfc.value.get(row.license.nfcId) ?? null) : null
 }
 
+/**
+ * 行に出す免許証。ハブの測定に免許証があればそれ。無くても点呼の本人確認が免許証なら、
+ * その乗務員の nfc_id (= 読んだ免許証の交付日 8 桁 + 有効期限 8 桁) から出す。
+ * nfc_id がその形でなければ (IC カード等) 出さない
+ */
+function licenseOf(row: SessionRow): SessionRow['license'] {
+  if (row.license || !row.licenseIdentity) return row.license
+  const nfcId = employeeOf(row)?.nfc_id
+  if (!nfcId || !/^\d{16}$/.test(nfcId)) return null
+  return { nfcId, issue: nfcId.slice(0, 8), expiry: nfcId.slice(8) }
+}
+
 /** 端末の表示名。端末の無い点呼 (古い記録) は「—」 */
 function deviceLabel(row: SessionRow): string {
   return row.machineId ? nameOf(row.machineId) : '—'
@@ -522,6 +545,7 @@ const isDownloading = ref(false)
 function csvRow(row: SessionRow): (string | number | null)[] {
   const emp = employeeOf(row)
   const alcohol = row.alcohol
+  const license = licenseOf(row)
   return [
     formatDateTime(row.createdAt),
     deviceLabel(row),
@@ -529,7 +553,7 @@ function csvRow(row: SessionRow): (string | number | null)[] {
     emp?.code ?? '',
     incompleteReason(row) ? `未完了 (${incompleteReason(row)})` : row.tenkoMethod,
     row.tenkoLocation,
-    row.license ? formatLicenseDate(row.license.expiry) : '',
+    license ? formatLicenseDate(license.expiry) : '',
     alcohol?.value != null && alcohol.result !== 'error' ? alcohol.value.toFixed(3) : '',
     alcohol?.result ? alcoholResultLabel(alcohol.result, alcohol.value ?? 0) : '',
     row.temperature !== null ? row.temperature.toFixed(1) : '',

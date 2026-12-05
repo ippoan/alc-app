@@ -581,6 +581,42 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     wrapper.unmount()
   })
 
+  it('★ ハブに免許証の無い点呼 (Vein Station) でも、本人確認が免許証なら乗務員の nfc_id (交付 + 有効期限) から免許証の欄を出す', async () => {
+    const vein = { ...S_KITAKYUSHU, identity_method: 'license' }
+    listTenkoSessionsMock.mockResolvedValue(sessionsRes([
+      vein,
+      // 免許証でない本人確認・nfc_id が免許証の形でない乗務員・乗務員が引けない点呼は出さない
+      { ...S_KITAKYUSHU, id: 'ts-ic', identity_method: 'ic_card' },
+      { ...vein, id: 'ts-card', employee_id: 'emp-2' },
+      { ...vein, id: 'ts-x', employee_id: 'emp-x' },
+      // ハブに免許証があればそちらを採る
+      { ...S_KUSHIRO, identity_method: 'license' },
+    ]))
+    getEmployeesMock.mockResolvedValue([{ ...EMPLOYEE, nfc_id: '2023092620281116' }, EMP2])
+    const wrapper = await mountTenko()
+    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[5].text())
+    expect(lic).toEqual(['2028-11-16 交付 2023-09-26', '—', '—', '—', '2030-01-01 交付 2020-01-01'])
+
+    const saved: string[] = []
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((b: Blob | MediaSource) => {
+      void (b as Blob).text().then(t => saved.push(t))
+      return 'blob:csv'
+    })
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    await wrapper.find('[data-testid="hub-csv"]').trigger('click')
+    await flush()
+    await flush()
+    await flush()
+    const lines = saved[0]!.replace(/^\uFEFF/, '').trim().split('\r\n')
+    expect(lines[1]).toContain('"北九州営業所","2028-11-16","0.000"')
+    expect(lines[2]).toContain('"北九州営業所","","0.000"')
+    createUrl.mockRestore()
+    revoke.mockRestore()
+    click.mockRestore()
+    wrapper.unmount()
+  })
+
   it('★ (c) 端末・営業所・受信日時の絞り込みを点呼の一覧のクエリに載せる。ページは点呼の数で送る', async () => {
     listTenkoSessionsMock.mockResolvedValue(sessionsRes([S_KITAKYUSHU, S_KUSHIRO], { total: 120 }))
     const wrapper = await mountTenko()
