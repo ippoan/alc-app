@@ -460,3 +460,9 @@ branches = true
 [[files]]
 path = "app/utils/menu-items.ts"
 branches = true
+
+# --- アルコール検知メールの「開発用」を扱える人 ---
+
+[[files]]
+path = "app/utils/alert-mail-developers.ts"
+branches = true

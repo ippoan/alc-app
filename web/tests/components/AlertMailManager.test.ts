@@ -1,7 +1,8 @@
 // アルコール検知メールの宛先 (システム管理者・運行管理者の画面のタブ)
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { mountSuspended } from '@nuxt/test-utils/runtime'
+import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
+import { ref } from 'vue'
 import type { ApiAlertMailRecipient } from '~/utils/api'
 import AlertMailManager from '~/components/AlertMailManager.vue'
 
@@ -15,6 +16,10 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
   ...api,
 }))
+
+// ログイン中の人。「開発用」の切り替えは開発に関わる人のときだけ出る
+const authUser = ref<{ email: string } | null>({ email: 'm.tama.ramu@gmail.com' })
+mockNuxtImport('useAuth', () => () => ({ user: authUser }))
 
 function rec(over: Partial<ApiAlertMailRecipient> = {}): ApiAlertMailRecipient {
   return { id: 'r1', name: '本多', email: 'honda@example.test', member: true, enabled: true, ...over }
@@ -34,6 +39,7 @@ const $ = (w: Awaited<ReturnType<typeof mountIt>>, id: string) => w.find(`[data-
 describe('AlertMailManager', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    authUser.value = { email: 'm.tama.ramu@gmail.com' }
     api.setAlertMailMember.mockResolvedValue(undefined)
     api.addAlertMailRecipient.mockResolvedValue(rec({ id: 'r9' }))
     api.sendAlertMailTest.mockResolvedValue({ sent: 2, failed: 0 })
@@ -187,6 +193,30 @@ describe('AlertMailManager', () => {
     // 本番へ戻すと結果の表示を消して本番の組を引き直す
     await $(w, 'alert-mail-prod').trigger('click')
     expect($(w, 'alert-mail-test-result').exists()).toBe(false)
+    expect(api.getAlertMailRecipients).toHaveBeenLastCalledWith('admin', false)
+  })
+
+  it('開発に関わる人でなければ「本番 / 開発用」は出さず、本番の組だけを扱う', async () => {
+    authUser.value = { email: 'someone@example.test' }
+    const w = await mountIt()
+    expect($(w, 'alert-mail-env').exists()).toBe(false)
+    expect(api.getAlertMailRecipients).toHaveBeenCalledWith('admin', false)
+  })
+
+  it('ログインの無い画面 (席の鍵だけ) でも出さない', async () => {
+    authUser.value = null
+    const w = await mountIt([rec()], 'manager-device')
+    expect($(w, 'alert-mail-env').exists()).toBe(false)
+  })
+
+  it('開発用を見ている途中でログインが外れたら本番の組へ戻す', async () => {
+    const w = await mountIt()
+    await $(w, 'alert-mail-dev').trigger('click')
+    await flushPromises()
+    expect(api.getAlertMailRecipients).toHaveBeenLastCalledWith('admin', true)
+    authUser.value = null
+    await flushPromises()
+    expect($(w, 'alert-mail-env').exists()).toBe(false)
     expect(api.getAlertMailRecipients).toHaveBeenLastCalledWith('admin', false)
   })
 })
