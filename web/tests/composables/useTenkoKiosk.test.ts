@@ -424,6 +424,47 @@ describe('useTenkoKiosk', () => {
       expect(k.tenkoType.value).toBe('post_operation')
       expect(k.isPreOperation.value).toBe(false)
     })
+
+    describe('開発用の端末 (予定なしでも自動点呼で始める。ippoan/alc-measurements-worker#53)', () => {
+      const jwt = (payload: object) => `h.${btoa(JSON.stringify(payload))}.s`
+      beforeEach(() => { noteDeviceToken('kiosk', null); vi.mocked(getMeasurements).mockReset() })
+      afterEach(() => { noteDeviceToken('kiosk', null) })
+
+      it('本番の端末は業務前を選べない (予定必須のまま)。業務後は tenko_method を付けない', async () => {
+        const k = useTenkoKiosk()
+        k.proceedWithoutSchedule('pre_operation')
+        expect(k.step.value).toBe('nfc')
+        expect(k.selectedTenkoType.value).toBeNull()
+        vi.mocked(startTenkoSession).mockResolvedValue(makeSession({ tenko_type: 'post_operation', status: 'identity_verified' }))
+        k.employeeId.value = 'emp-1'
+        k.proceedWithoutSchedule()
+        await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
+        expect(vi.mocked(startTenkoSession).mock.calls.at(-1)![0]).not.toHaveProperty('tenko_method')
+      })
+
+      it('開発用の端末は業務前も予定なしで始め、tenko_method: 自動点呼 を付ける (血圧の記録の警告も数える)。reset で戻る', async () => {
+        noteDeviceToken('kiosk', jwt({ dev_device: true }))
+        vi.mocked(getMeasurements).mockResolvedValue({ measurements: [], total: 0, page: 1, per_page: 100 } as never)
+        vi.mocked(startTenkoSession).mockResolvedValue(makeSession({ tenko_type: 'pre_operation', status: 'medical_pending' }))
+        const k = useTenkoKiosk()
+        k.employeeId.value = 'emp-1'
+        k.proceedWithoutSchedule('pre_operation')
+        expect(k.tenkoType.value).toBe('pre_operation')
+        await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
+        expect(startTenkoSession).toHaveBeenLastCalledWith(expect.objectContaining({
+          tenko_type: 'pre_operation',
+          tenko_method: '自動点呼',
+          employee_id: 'emp-1',
+        }))
+        expect(getMeasurements).toHaveBeenCalled()
+        k.reset()
+        noteDeviceToken('kiosk', null)
+        k.employeeId.value = 'emp-1'
+        k.proceedWithoutSchedule()
+        await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
+        expect(vi.mocked(startTenkoSession).mock.calls.at(-1)![0]).not.toHaveProperty('tenko_method')
+      })
+    })
   })
 
   // ---------- onFaceAuthComplete ----------

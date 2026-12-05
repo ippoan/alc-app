@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { flushPromises } from '@vue/test-utils'
 import TenkoKiosk from '~/components/TenkoKiosk.vue'
+import { noteDeviceToken } from '~/utils/token-selection'
 import type { TenkoStep } from '~/composables/useTenkoKiosk'
 import type { TenkoSession, TenkoType } from '~/types'
 
@@ -354,6 +355,25 @@ describe('TenkoKiosk — TenkoScheduleSelect の no-schedule を proceedWithoutS
   })
 })
 // 途中で止まった点呼を、本人特定後の選択画面から再開する (Refs ippoan/alc-app#343)
+describe('TenkoKiosk — 予定選択に開発用の端末かを渡す', () => {
+  const devJwt = () => `h.${btoa(JSON.stringify({ dev_device: true }))}.s`
+  beforeEach(() => {
+    vi.clearAllMocks()
+    step.value = 'schedule_select'
+  })
+  afterEach(() => noteDeviceToken('kiosk', null))
+
+  it('開発用のキオスクの鍵なら devDevice を渡し、印が変わったら追う', async () => {
+    const w = await mountKiosk()
+    const sel = () => w.findComponent({ name: 'TenkoScheduleSelect' })
+    expect(sel().props('devDevice')).toBe(false)
+    noteDeviceToken('kiosk', devJwt())
+    await flushPromises()
+    expect(sel().props('devDevice')).toBe(true)
+    w.unmount()
+  })
+})
+
 describe('TenkoKiosk — schedule_select の再開の導線', () => {
   beforeEach(() => {
     vi.clearAllMocks()
