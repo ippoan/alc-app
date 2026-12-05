@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import TenkoKiosk from '~/components/TenkoKiosk.vue'
@@ -137,5 +137,27 @@ describe('TenkoKiosk — 遠隔点呼で点呼種別を選ぶ (Refs #310)', () =
     expect(post).toBeUndefined()
     expect(badge(wrapper)!.text()).toBe('業務後')
     wrapper.unmount()
+  })
+})
+
+describe('TenkoKiosk — 2 列のときは業務前・業務後を縦に並べる', () => {
+  const before = window.innerWidth
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getPendingSchedules.mockResolvedValue([])
+  })
+  afterEach(() => {
+    window.innerWidth = before
+  })
+
+  it('PC の幅 (2 列) では縦、狭い画面 (1 列) では横', async () => {
+    window.innerWidth = 1920
+    const wide = await mountSuspended(TenkoKiosk, { shallow: true, props: { remoteMode: true } })
+    expect(wide.find('[data-testid="remote-tenko-type"]').classes()).toContain('flex-col')
+    wide.unmount()
+    window.innerWidth = 800
+    const narrow = await mountSuspended(TenkoKiosk, { shallow: true, props: { remoteMode: true } })
+    expect(narrow.find('[data-testid="remote-tenko-type"]').classes()).not.toContain('flex-col')
+    narrow.unmount()
   })
 })
