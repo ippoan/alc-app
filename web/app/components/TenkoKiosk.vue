@@ -90,6 +90,46 @@ const PREVIEW_EXTRA_STEPS: { key: TenkoStep, label: string }[] = [
   { key: 'cancelled', label: '中止' },
 ]
 
+/**
+ * 画面確認の操作帯の項目を上から順に並べたもの (段・NFC を読んだ直後・本人確認の表示・中断/中止)。
+ * ▲▼ (と キーボードの ↑↓) で 1 つずつ移るのに使う
+ */
+const previewItems = computed(() => {
+  const items: { id: string, go: () => void }[] = []
+  for (const key of stepKeys.value) {
+    items.push({ id: key, go: () => previewGoToStep(key) })
+    if (key === 'nfc') for (const r of PREVIEW_NFC_READS) items.push({ id: `nfc-read-${r.key}`, go: () => previewShowNfcRead(r.key) })
+    if (key === 'face_auth') for (const v of PREVIEW_VEIN_VIEWS) items.push({ id: `vein-${v.key}`, go: () => previewShowVein(v.key) })
+  }
+  for (const extra of PREVIEW_EXTRA_STEPS) items.push({ id: extra.key, go: () => previewGoToStep(extra.key) })
+  return items
+})
+/** 今どの項目を出しているか (段の中の見本の表示を出しているときはその項目) */
+const previewItemId = computed(() => {
+  if (step.value === 'nfc' && previewNfcRead.value) return `nfc-read-${previewNfcRead.value}`
+  if (step.value === 'face_auth' && previewVein.value) return `vein-${previewVein.value}`
+  return step.value
+})
+/** 操作帯の 1 つ上 (-1) / 下 (+1) の項目へ移る。端では止まる */
+function previewMove(delta: -1 | 1) {
+  const items = previewItems.value
+  const i = items.findIndex(it => it.id === previewItemId.value)
+  const next = items[Math.min(Math.max(i + delta, 0), items.length - 1)]
+  next?.go()
+}
+/** キーボードの ↑↓ で操作帯を移る (入力欄にいるときは邪魔しない) */
+function onPreviewKey(e: KeyboardEvent) {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+  const el = e.target as HTMLElement | null
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+  e.preventDefault()
+  previewMove(e.key === 'ArrowUp' ? -1 : 1)
+}
+onMounted(() => {
+  if (isPreview) window.addEventListener('keydown', onPreviewKey)
+})
+onUnmounted(() => window.removeEventListener('keydown', onPreviewKey))
+
 // シングルトン再呼出で共有状態取得
 const { isSyncing: isFaceSyncing } = useFaceSync()
 
@@ -929,6 +969,25 @@ onUnmounted(() => {
         >
           2 列
         </button>
+        <!-- 1 つ上 / 下の項目へ (キーボードの ↑↓ でも) -->
+        <div class="shrink-0 flex gap-0.5">
+          <button
+            data-testid="preview-up"
+            class="flex-1 px-2 py-0.5 rounded bg-amber-600 text-white font-bold"
+            aria-label="1 つ上の項目へ"
+            @click="previewMove(-1)"
+          >
+            ▲
+          </button>
+          <button
+            data-testid="preview-down"
+            class="flex-1 px-2 py-0.5 rounded bg-amber-600 text-white font-bold"
+            aria-label="1 つ下の項目へ"
+            @click="previewMove(1)"
+          >
+            ▼
+          </button>
+        </div>
         <hr class="shrink-0 border-amber-300">
         <template v-for="(key, i) in stepKeys" :key="key">
           <button
@@ -1042,7 +1101,9 @@ onUnmounted(() => {
             {{ tenkoTypeLabel('post_operation') }}
           </button>
         </div>
-        <p v-else-if="tenkoType" class="mt-1 text-sm">
+        <!-- 自動点呼は予定を選ぶまで種別が決まらないので、NFC・予定選択の段では出さない
+             (画面確認は操作帯で選んだ種別が最初から入っているため、本物と揃える) -->
+        <p v-else-if="tenkoType && (remoteMode || (step !== 'nfc' && step !== 'schedule_select'))" data-testid="tenko-type-badge" class="mt-1 text-sm">
           <span
             class="px-2 py-0.5 rounded text-xs font-bold"
             :class="isPreOperation ? 'bg-blue-100 text-blue-700' : 'bg-orange-100 text-orange-700'"
