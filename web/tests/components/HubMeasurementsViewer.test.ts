@@ -617,6 +617,21 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     wrapper.unmount()
   })
 
+  it('★ 点呼キオスクの点呼 (遠隔点呼・自動点呼) は免許証から始めるので、本人確認の方法が空でも乗務員の nfc_id から免許証の欄を出す', async () => {
+    const kiosk = { ...S_KITAKYUSHU, identity_method: null }
+    listTenkoSessionsMock.mockResolvedValue(sessionsRes([
+      { ...kiosk, id: 'ts-remote', tenko_method: '遠隔点呼' },
+      { ...kiosk, id: 'ts-auto', tenko_method: '自動点呼' },
+      // 通常点呼・IT点呼で本人確認の方法が空のものは出さない (免許証から始めたか分からない)
+      { ...kiosk, id: 'ts-normal', tenko_method: '通常点呼' },
+      { ...kiosk, id: 'ts-it', tenko_method: 'IT点呼' },
+    ]))
+    getEmployeesMock.mockResolvedValue([{ ...EMPLOYEE, nfc_id: '2023092620281116' }, EMP2])
+    const wrapper = await mountTenko()
+    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[5].text())
+    expect(lic).toEqual(['2028-11-16 交付 2023-09-26', '2028-11-16 交付 2023-09-26', '—', '—'])
+  })
+
   it('★ (c) 端末・営業所・受信日時の絞り込みを点呼の一覧のクエリに載せる。ページは点呼の数で送る', async () => {
     listTenkoSessionsMock.mockResolvedValue(sessionsRes([S_KITAKYUSHU, S_KUSHIRO], { total: 120 }))
     const wrapper = await mountTenko()

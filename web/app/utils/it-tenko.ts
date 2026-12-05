@@ -58,6 +58,9 @@ export type ManagerJudgmentMethod = (typeof MANAGER_JUDGMENT_METHOD)[keyof typeo
 /** 点呼の記録の `tenko_method` に入る IT点呼 の値 (端末が保存時に送り、運行管理者側が一覧を絞る) */
 export const IT_TENKO_METHOD = 'IT点呼'
 
+/** 点呼の記録の `tenko_method` に入る通常点呼 (運行者端末の測定) の値 */
+export const NORMAL_TENKO_METHOD = '通常点呼'
+
 /**
  * 運転者の今回の本人確認の方法 (Refs ippoan/alc-app#387)。端末が測定の保存 (PUT) に
  * `identity_method` として送り、点呼の記録に残る。**backend はこの 5 つに完全一致しない値を
