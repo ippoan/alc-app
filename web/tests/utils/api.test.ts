@@ -5,7 +5,7 @@ import {
   // Measurements
   saveMeasurement, startMeasurement, updateMeasurement, confirmMeasurementTenko, excludeMeasurementBp, getMeasurements, getMeasurement,
   // Employees
-  getEmployees, getEmployeeByNfcId, getEmployeeByCode, getEmployeeById, ensureInspectionEmployee,
+  getEmployees, getEmployeeByNfcId, getEmployeeByCode, getEmployeeById, ensureInspectionEmployee, getAlertMailRecipients, addAlertMailRecipient, setAlertMailMember, sendAlertMailTest,
   createEmployee, updateEmployee, deleteEmployee,
   updateEmployeeFace, approveFace, rejectFace, getFaceData,
   updateEmployeeNfcId, updateEmployeeLicense, clearEmployeeLicense,
@@ -820,6 +820,7 @@ describe.skipIf(isLive)('api', () => {
       ['getDtakoDrivers', () => getDtakoDrivers(), '/api/drivers'],
       ['getVehicleCategories', () => getVehicleCategories(), '/api/car-inspections/vehicle-categories'],
       ['getVeinTemplates', () => getVeinTemplates(), '/api/vein/templates'],
+      ['getAlertMailRecipients', () => getAlertMailRecipients('admin'), '/api/notify/alert-mail'],
     ] as [string, () => Promise<unknown>, string][]))(
       '%s → GET %s',
       async (_name, fn, expectedPath) => {
@@ -934,6 +935,8 @@ describe.skipIf(isLive)('api', () => {
       ['startMeasurement', () => startMeasurement(TEST_EMPLOYEE_ID), '/api/measurements/start'],
       ['createEmployee', () => createEmployee({ name: 'POST Test', code: `E-POST-${Date.now()}` }), '/api/employees'],
       ['ensureInspectionEmployee', () => ensureInspectionEmployee(), '/api/employees/inspection'],
+      ['addAlertMailRecipient', () => addAlertMailRecipient('admin', { name: 'a', email: 'a@example.test' }), '/api/notify/alert-mail'],
+      ['sendAlertMailTest', () => sendAlertMailTest('admin'), '/api/measurements/alert-test'],
       ['createSchedule', () => createSchedule(createScheduleBody as any), '/api/tenko/schedules'],
       ['batchCreateSchedules', () => batchCreateSchedules([createScheduleBody] as any), '/api/tenko/schedules/batch'],
       ['startTenkoSession', () => startTenkoSession(startTenkoSessionBody as any), '/api/tenko/sessions/start'],
@@ -1119,6 +1122,7 @@ describe.skipIf(isLive)('api', () => {
   describe('PUT functions', () => {
     it.each(withoutMovedWhenLive([
       ['updateMeasurement', () => updateMeasurement(SEED_MEASUREMENT_ID, { alcohol_value: 0.1 }), `/api/measurements/${SEED_MEASUREMENT_ID}`],
+      ['setAlertMailMember', () => setAlertMailMember('admin', UUID1, true), `/api/notify/alert-mail/${UUID1}`],
       ['updateEmployee', () => updateEmployee(TEST_EMPLOYEE_ID, { name: 'B' }), `/api/employees/${TEST_EMPLOYEE_ID}`],
       ['updateEmployeeFace', () => updateEmployeeFace(TEST_EMPLOYEE_ID, 'url', [1, 2], 'v1'), `/api/employees/${TEST_EMPLOYEE_ID}/face`],
       ['approveFace', () => approveFace(TEST_EMPLOYEE_ID), `/api/employees/${TEST_EMPLOYEE_ID}/face/approve`],
