@@ -807,8 +807,12 @@ onUnmounted(() => {
     'w-full flex-1 overflow-y-auto px-4 pb-4 pt-1',
     twoColumn ? 'flex gap-4 max-w-6xl mx-auto' : 'flex flex-col items-center'
   ]">
-    <!-- 左列 (横画面) / 上部 (縦画面): バナー + ステップ -->
-    <div :class="twoColumn ? 'w-2/5 flex flex-col shrink-0' : 'w-full flex flex-col items-center'">
+    <!-- 左列 (横画面) / 上部 (縦画面): バナー + ステップ。
+         2 列の左の列は見出しと段だけなら細く (中身との間を空けすぎない)、ビデオ通話を出すときは映像のぶん広く -->
+    <div
+      data-testid="kiosk-left-column"
+      :class="twoColumn ? ['flex flex-col shrink-0', showVideoCall ? 'w-2/5' : 'w-72'] : 'w-full flex flex-col items-center'"
+    >
       <!-- 遠隔点呼 ビデオ通話 -->
       <ClientOnly>
         <div v-if="showVideoCall" :class="['w-full mb-4', twoColumn ? '' : 'max-w-md']">
@@ -974,7 +978,12 @@ onUnmounted(() => {
       <header :class="['w-full text-center', twoColumn ? 'py-1' : 'max-w-md pt-0 pb-2']">
         <h1 :class="['font-bold text-gray-800', twoColumn ? 'text-lg' : 'text-2xl']">{{ isRemote ? '遠隔点呼' : '自動点呼' }}</h1>
         <!-- 点呼種別 (遠隔点呼かつ乗務員未特定のみトグル。予定に依存せず画面で選ぶ。Refs #310) -->
-        <div v-if="remoteMode && step === 'nfc'" class="flex gap-3 mt-2 w-full max-w-md mx-auto">
+        <!-- 2 列のときは左の列が細いので縦に並べる -->
+        <div
+          v-if="remoteMode && step === 'nfc'"
+          data-testid="remote-tenko-type"
+          :class="['flex gap-3 mt-2 w-full max-w-md mx-auto', twoColumn ? 'flex-col' : '']"
+        >
           <button
             class="flex-1 py-2.5 rounded-xl text-lg font-bold border-2 transition-colors"
             :class="tenkoType === 'pre_operation'

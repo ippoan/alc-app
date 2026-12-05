@@ -1143,6 +1143,21 @@ describe('TenkoKiosk — PC の幅 (1200px 以上) なら Android アプリで�
     w.unmount()
   })
 
+  it('2 列の左の列は、見出しと段だけなら細く、ビデオ通話を出すときは広い', async () => {
+    window.innerWidth = 1920
+    const w = await mountKiosk()
+    const left = () => w.find('[data-testid="kiosk-left-column"]').classes()
+    expect(left()).toContain('w-72')
+    isRemote.value = true
+    session.value = { status: 'judgment_pending' }
+    step.value = 'completed'
+    await flushPromises()
+    expect(left()).toContain('w-2/5')
+    w.unmount()
+    isRemote.value = false
+    session.value = null
+  })
+
   it('1200px 未満で開くと 1 列', async () => {
     window.innerWidth = 1199
     const w = await mountKiosk()
