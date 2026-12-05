@@ -914,6 +914,8 @@ describe('NormalMeasurement — vehicle 段の NFC_CARINS 受け口 (番号を�
     )
     expect((completedCall![1] as Record<string, unknown>).carins_cert_no).toBe('000000000001')
     expect((completedCall![1] as Record<string, unknown>).carins_vehicle_id).toBe('TESTCARID00001')
+    // 体温の段をスキップしたので、スキップの印も送る (点呼の一覧に「スキップ」と出す)
+    expect((completedCall![1] as Record<string, unknown>).medical_skipped).toBe(true)
     wrapper.unmount()
   })
 

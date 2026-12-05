@@ -121,6 +121,8 @@ interface SessionRow {
   alcohol: AlcoholPayload | null
   /** 体温 (℃)。測っていなければ null。 */
   temperature: number | null
+  /** 体温の段をスキップした点呼か (点呼タブの行だけ。体温が無ければ欄に「スキップ」と出す) */
+  medicalSkipped: boolean
   /** 打刻 (kind=timecard)。かざしたカードの生値と種別。打刻でなければ null。 */
   card: { cardId: string, cardKind: string | null } | null
   /** 点呼の区分 (IT点呼 等)。束ねた測定のどれかが点呼に結ばれていれば入る。無ければ null。 */
@@ -218,6 +220,7 @@ function foldSessions(list: HubMeasurement[]): SessionRow[] {
         licenseIdentity: false,
         alcohol: null,
         temperature: null,
+        medicalSkipped: false,
         card: null,
         tenkoMethod: null,
         tenkoLocation: null,
@@ -280,6 +283,7 @@ function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
     licenseIdentity: startsFromLicense(s),
     alcohol: s.alcohol_result ? { value: s.alcohol_value, result: s.alcohol_result, useCount: null } : null,
     temperature: s.temperature ?? null,
+    medicalSkipped: s.medical_skipped === true,
     card: null,
     tenkoMethod: tenkoMethodLabel(s.tenko_method, s.manager_judgment_method),
     tenkoLocation: s.location ?? null,
@@ -484,6 +488,12 @@ function licenseOf(row: SessionRow): SessionRow['license'] {
   return { nfcId, issue: nfcId.slice(0, 8), expiry: nfcId.slice(8) }
 }
 
+/** CSV の体温の欄。測っていれば値、体温の段をスキップした点呼は「スキップ」、どちらでもなければ空 */
+function temperatureText(row: SessionRow): string {
+  if (row.temperature !== null) return row.temperature.toFixed(1)
+  return row.medicalSkipped ? 'スキップ' : ''
+}
+
 /** 端末の表示名。端末の無い点呼 (古い記録) は「—」 */
 function deviceLabel(row: SessionRow): string {
   return row.machineId ? nameOf(row.machineId) : '—'
@@ -568,7 +578,7 @@ function csvRow(row: SessionRow): (string | number | null)[] {
     license ? formatLicenseDate(license.expiry) : '',
     alcohol?.value != null && alcohol.result !== 'error' ? alcohol.value.toFixed(3) : '',
     alcohol?.result ? alcoholResultLabel(alcohol.result, alcohol.value ?? 0) : '',
-    row.temperature !== null ? row.temperature.toFixed(1) : '',
+    temperatureText(row),
   ]
 }
 
@@ -810,6 +820,7 @@ onMounted(() => {
                 </td>
                 <td class="px-2 py-2 whitespace-nowrap text-gray-700">
                   <template v-if="row.temperature !== null">{{ row.temperature.toFixed(1) }} &#8451;</template>
+                  <span v-else-if="row.medicalSkipped" data-testid="temperature-skipped" class="text-amber-700">スキップ</span>
                   <span v-else class="text-gray-400">—</span>
                 </td>
                 <!-- 打刻 (kind=timecard) の中身。これが無いと「—」だらけの

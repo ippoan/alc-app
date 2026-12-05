@@ -632,6 +632,40 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     expect(lic).toEqual(['2028-11-16 交付 2023-09-26', '2028-11-16 交付 2023-09-26', '—', '—'])
   })
 
+  it('★ 体温の段をスキップした点呼は、体温の欄と CSV に「スキップ」と出す (測っていれば値を出す)', async () => {
+    listTenkoSessionsMock.mockResolvedValue(sessionsRes([
+      { ...S_KITAKYUSHU, id: 'ts-skip', temperature: null, medical_skipped: true },
+      { ...S_KITAKYUSHU, id: 'ts-none', temperature: null, medical_skipped: null },
+      { ...S_KITAKYUSHU, id: 'ts-both', temperature: 36.6, medical_skipped: true },
+    ]))
+    const wrapper = await mountTenko()
+    const rows = mainRows(wrapper)
+    expect(rows[0].find('[data-testid="temperature-skipped"]').text()).toBe('スキップ')
+    expect(rows[1].find('[data-testid="temperature-skipped"]').exists()).toBe(false)
+    expect(rows[2].find('[data-testid="temperature-skipped"]').exists()).toBe(false)
+    expect(rows[2].text()).toContain('36.6')
+
+    const saved: string[] = []
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((b: Blob | MediaSource) => {
+      void (b as Blob).text().then(t => saved.push(t))
+      return 'blob:csv'
+    })
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    await wrapper.find('[data-testid="hub-csv"]').trigger('click')
+    await flush()
+    await flush()
+    await flush()
+    const lines = saved[0]!.replace(/^\uFEFF/, '').trim().split('\r\n')
+    expect(lines[1]!.endsWith('"スキップ"')).toBe(true)
+    expect(lines[2]!.endsWith('""')).toBe(true)
+    expect(lines[3]!.endsWith('"36.6"')).toBe(true)
+    createUrl.mockRestore()
+    revoke.mockRestore()
+    click.mockRestore()
+    wrapper.unmount()
+  })
+
   it('★ (c) 端末・営業所・受信日時の絞り込みを点呼の一覧のクエリに載せる。ページは点呼の数で送る', async () => {
     listTenkoSessionsMock.mockResolvedValue(sessionsRes([S_KITAKYUSHU, S_KUSHIRO], { total: 120 }))
     const wrapper = await mountTenko()
