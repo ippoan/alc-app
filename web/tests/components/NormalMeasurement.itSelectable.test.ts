@@ -278,10 +278,11 @@ const COMPLETED_BODY_KEYS = [
   'carins_vehicle_id',
 ]
 /** 本人確認を通った回の完了の PUT の key (今までの key の後ろに `identity_method` が 1 つ) */
-const SAVED_BODY_KEYS = [...COMPLETED_BODY_KEYS, 'identity_method']
+// どの経路も体温の段を [スキップ] で抜けるので、最後にスキップの印 (medical_skipped) が乗る
+const SAVED_BODY_KEYS = [...COMPLETED_BODY_KEYS, 'identity_method', 'medical_skipped']
 
 /** IT点呼 を選べる回の完了の PUT の key (今までの key の後ろに `defer_tenko` と `identity_method`) */
-const DEFERRED_BODY_KEYS = [...COMPLETED_BODY_KEYS, 'defer_tenko', 'identity_method']
+const DEFERRED_BODY_KEYS = [...COMPLETED_BODY_KEYS, 'defer_tenko', 'identity_method', 'medical_skipped']
 const ALREADY_NORMAL = '通常点呼として記録済みのため、IT点呼 は選べません'
 const CONFIRM_FAILED = '通信に失敗したため、通常点呼として記録されます'
 

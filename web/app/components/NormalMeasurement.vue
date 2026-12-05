@@ -659,6 +659,8 @@ watch(isDemoMode, (v) => {
 // 手動入力の医療データ (BLE未接続フォールバック用)
 const manualMedicalData = ref<import('~/types').SubmitMedicalData | null>(null)
 const medicalInputSource = ref<'ble' | 'manual' | null>(null)
+/** 体温の段を「スキップ」したか。完了の保存で `medical_skipped` を送り、点呼の一覧に「スキップ」と出す */
+const medicalSkipped = ref(false)
 // 体温計がつながっていた機体の名前 (CoreS3 / Vein Station)。「次へ」の時点で控え、結果の札に出す。
 // 機体によらず「CoreS3」と出ていた (Refs ippoan/alc-app#735)
 const { thermo: thermoHub } = useUsbHub()
@@ -703,6 +705,7 @@ function onMedicalNext() {
   step.value = 'measuring'
 }
 function onMedicalSkip() {
+  medicalSkipped.value = true
   medicalInputSource.value = null
   medicalSourceLabel.value = null
   step.value = 'measuring'
@@ -824,6 +827,8 @@ async function onMeasurementResult(result: MeasurementResult) {
       if (canOfferItChoice()) updateData.defer_tenko = true
       // 本人確認の方法は IT点呼 に限らず送る。**値が無い回は key ごと足さない**
       if (identityMethod.value) updateData.identity_method = identityMethod.value
+      // 体温の段をスキップした回だけ送る。**スキップしていない回は key ごと足さない**
+      if (medicalSkipped.value) updateData.medical_skipped = true
       // carins の番号は console に出さない (simplify-reviewer の検査点、Refs ippoan/alc-app-s3#110)
       const loggableUpdateData: Record<string, unknown> = { ...updateData }
       delete loggableUpdateData.carins_cert_no
@@ -975,6 +980,7 @@ function reset(by: ResetBy) {
   lastPunchedAt = 0
   activeMeasurementId.value = null
   manualMedicalData.value = null
+  medicalSkipped.value = false
   medicalInputSource.value = null
   medicalSourceLabel.value = null
   resetVideoRecording()

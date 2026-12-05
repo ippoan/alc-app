@@ -500,6 +500,8 @@ export interface TenkoSession {
   pulse: number | null
   medical_measured_at: string | null
   medical_manual_input: boolean | null
+  /** 測定で体温・血圧の段をスキップした (通常点呼の「スキップ」。alc-migrations 229)。古い backend では undefined */
+  medical_skipped?: boolean | null
   instruction_confirmed_at: string | null
   report_vehicle_road_status: string | null
   report_driver_alternation: string | null
