@@ -2,6 +2,7 @@
 import type { AlertMailScope, ApiAlertMailRecipient } from '~/utils/api'
 import { addAlertMailRecipient, getAlertMailRecipients, sendAlertMailTest, setAlertMailMember } from '~/utils/api'
 import { failureStatus } from '~/utils/employee-lookup-messages'
+import { canEditDevAlertMail } from '~/utils/alert-mail-developers'
 
 /**
  * アルコール検知メールの宛先 (通知のグループ「アルコール検知」)。測定でアルコールを検知すると、
@@ -13,11 +14,17 @@ import { failureStatus } from '~/utils/employee-lookup-messages'
  *
  * 「本番 / 開発用」で宛先の組を切り替える。開発用の端末 (開発用の鍵) で検知したメールは開発用の組
  * (グループ「アルコール検知 (開発用)」、件名に【開発用】) にだけ届き、本番の組には届かない。
+ * 切り替えは開発に関わる人のログインのときだけ出す ([`canEditDevAlertMail`])。それ以外は本番の組だけ
  */
 const props = defineProps<{ scope: AlertMailScope }>()
 
+const { user } = useAuth()
+/** 「本番 / 開発用」の切り替えを出すか (開発に関わる人のログインのときだけ) */
+const showDevToggle = computed(() => canEditDevAlertMail(user.value?.email))
 /** 開発用の宛先の組を扱っているか */
 const dev = ref(false)
+// ログインが外れて切り替えが消えたら本番の組へ戻す
+watch(showDevToggle, (show) => { if (!show) selectDev(false) })
 const recipients = ref<ApiAlertMailRecipient[]>([])
 const loaded = ref(false)
 const listError = ref('')
@@ -134,7 +141,7 @@ async function sendTest() {
 
 <template>
   <div class="space-y-4" data-testid="alert-mail">
-    <div class="flex gap-1 bg-blue-100 rounded-lg p-1 w-fit">
+    <div v-if="showDevToggle" class="flex gap-1 bg-blue-100 rounded-lg p-1 w-fit" data-testid="alert-mail-env">
       <button
         v-for="opt in [{ dev: false, label: '本番' }, { dev: true, label: '開発用' }]"
         :key="opt.label"
