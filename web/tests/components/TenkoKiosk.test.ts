@@ -1135,7 +1135,7 @@ describe('TenkoKiosk — PC の幅 (1200px 以上) なら Android アプリで�
   it('1200px 以上で開くと 2 列、ウィンドウを狭めると 1 列に戻る', async () => {
     window.innerWidth = 1920
     const w = await mountKiosk()
-    expect(w.find('div').classes()).toContain('max-w-6xl')
+    expect(w.find('div').classes()).toContain('max-w-[66.667%]')
     window.innerWidth = 1000
     window.dispatchEvent(new Event('resize'))
     await flushPromises()
@@ -1143,16 +1143,54 @@ describe('TenkoKiosk — PC の幅 (1200px 以上) なら Android アプリで�
     w.unmount()
   })
 
-  it('2 列の左の列は、見出しと段だけなら細く、ビデオ通話を出すときは広い', async () => {
+  it('2 列では左の列は細いまま、ビデオ通話は画面の上に重ね (modal)、閉じても「通話を表示」で開き直せる', async () => {
     window.innerWidth = 1920
-    const w = await mountKiosk()
+    const w = await mountSuspended(TenkoKiosk, {
+      shallow: true,
+      global: { stubs: { ClientOnly: { template: '<div><slot /></div>' } } },
+    })
     const left = () => w.find('[data-testid="kiosk-left-column"]').classes()
-    expect(left()).toContain('w-72')
+    expect(left()).toContain('w-36')
+    expect(w.find('[data-testid="kiosk-video-call"]').exists()).toBe(false)
     isRemote.value = true
     session.value = { status: 'judgment_pending' }
     step.value = 'completed'
     await flushPromises()
-    expect(left()).toContain('w-2/5')
+    expect(left()).toContain('w-36')
+    const call = () => w.find('[data-testid="kiosk-video-call"]')
+    expect(call().classes()).toContain('fixed')
+    expect(call().attributes('style') ?? '').not.toContain('display: none')
+    expect(w.find('[data-testid="kiosk-video-open"]').exists()).toBe(false)
+    // 閉じても通話の部品は残す (音声を止めない)。2 列の上に開き直すボタンが出る
+    await w.find('[data-testid="kiosk-video-close"]').trigger('click')
+    expect(call().exists()).toBe(true)
+    expect(call().attributes('style')).toContain('display: none')
+    await w.find('[data-testid="kiosk-video-open"]').trigger('click')
+    expect(call().attributes('style') ?? '').not.toContain('display: none')
+    // 通話が終わって次に始まったら、開いた状態から
+    await w.find('[data-testid="kiosk-video-close"]').trigger('click')
+    step.value = 'nfc'
+    await flushPromises()
+    step.value = 'completed'
+    await flushPromises()
+    expect(call().attributes('style') ?? '').not.toContain('display: none')
+    w.unmount()
+    isRemote.value = false
+    session.value = null
+  })
+
+  it('1 列ではビデオ通話は重ねず、閉じるボタンも出さない', async () => {
+    window.innerWidth = 1000
+    isRemote.value = true
+    session.value = { status: 'judgment_pending' }
+    step.value = 'completed'
+    const w = await mountSuspended(TenkoKiosk, {
+      shallow: true,
+      global: { stubs: { ClientOnly: { template: '<div><slot /></div>' } } },
+    })
+    await flushPromises()
+    expect(w.find('[data-testid="kiosk-video-call"]').classes()).not.toContain('fixed')
+    expect(w.find('[data-testid="kiosk-video-close"]').exists()).toBe(false)
     w.unmount()
     isRemote.value = false
     session.value = null
@@ -1161,6 +1199,6 @@ describe('TenkoKiosk — PC の幅 (1200px 以上) なら Android アプリで�
   it('1200px 未満で開くと 1 列', async () => {
     window.innerWidth = 1199
     const w = await mountKiosk()
-    expect(w.find('div').classes()).not.toContain('max-w-6xl')
+    expect(w.find('div').classes()).not.toContain('max-w-[66.667%]')
   })
 })

@@ -258,7 +258,7 @@ describe('TenkoKiosk 画面確認 (previewMode)', () => {
     window.innerWidth = 1600
     try {
       const w = await mountPreview()
-      expect(w.find('div').classes()).toContain('max-w-6xl')
+      expect(w.find('div').classes()).toContain('max-w-[66.667%]')
     }
     finally {
       window.innerWidth = before
@@ -273,7 +273,7 @@ describe('TenkoKiosk 画面確認 (previewMode)', () => {
     const arrows = () => w.find('[data-testid="step-indicator"]').findAll('svg path[d="M9 5l7 7-7 7"]').length
     expect(arrows()).toBeGreaterThan(0)
     await w.find('[data-testid="preview-two-column"]').trigger('click')
-    expect(root()).toContain('max-w-6xl')
+    expect(root()).toContain('max-w-[66.667%]')
     // 段の並びは縦 1 列、矢印は出さない
     expect(w.find('[data-testid="step-indicator"]').classes()).toContain('flex-col')
     expect(arrows()).toBe(0)
