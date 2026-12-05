@@ -94,7 +94,7 @@ describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
   const TABS_BEFORE = [
     '乗務員', '免許証', '点呼', '遠隔点呼', '画面共有', '予定管理',
     '健康基準', '故障記録', '携行品', '労働時間', 'タイムカード', 'デバイス管理',
-    'カメラ一覧', '拠点カメラの録画', '同意の記録',
+    'カメラ一覧', '拠点カメラの録画', '同意の記録', 'アルコール検知メール',
   ]
   const GUIDE_LABEL = 'IT点呼 の手順'
   const GuideStub = { name: 'ItTenkoGuide', template: '<div data-testid="it-guide" />' }
@@ -126,7 +126,7 @@ describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
   it.each([
     ['印なし', false],
     ['印あり', true],
-  ])('★ %s: 全部のタブは既存の 15 個 (最後が「同意の記録」) のあとに「IT点呼 の手順」が 1 つ (計 16、IT点呼 は無い)', async (_name, marked) => {
+  ])('★ %s: 全部のタブは既存の 16 個 (最後が「アルコール検知メール」) のあとに「IT点呼 の手順」が 1 つ (計 17、IT点呼 は無い)', async (_name, marked) => {
     if (marked) noteDeviceToken('manager-device', devDeviceJwt('dev-manager'))
     const wrapper = await mountDashboard()
     expect(allTabLabels(wrapper)).toEqual([...TABS_BEFORE, GUIDE_LABEL])

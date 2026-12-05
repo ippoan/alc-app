@@ -45,6 +45,7 @@ const TABS = [
   { key: 'hub_measurements', label: 'ハブ測定値' },
   { key: 'vein_fleet', label: '端末の指静脈' },
   { key: 'bp_notify', label: '血圧の通知' },
+  { key: 'alert_mail', label: 'アルコール検知メール' },
   { key: 'tenko_filing', label: '点呼の届出' },
   { key: 'tenko_offices', label: '点呼の営業所' },
   { key: 'firmware', label: '端末のファーム' },
@@ -155,6 +156,10 @@ const cameraActive = computed(() => activeTab.value === 'camera')
 
       <div v-if="activeTab === 'bp_notify'">
         <BpNotifyManager />
+      </div>
+
+      <div v-if="activeTab === 'alert_mail'">
+        <AlertMailManager scope="admin" />
       </div>
 
       <div v-if="activeTab === 'tenko_filing'">

@@ -1435,6 +1435,44 @@ export interface ApiBpNotifyLinkResult {
   linked: number
 }
 
+/** アルコール検知メールの宛先 1 件 (メールのある宛先だけ。`member` = グループ「アルコール検知」に入っているか) */
+export interface ApiAlertMailRecipient {
+  id: string
+  name: string
+  email: string
+  member: boolean
+  enabled: boolean
+}
+
+/** アルコール検知メールの宛先の口の鍵。システム管理者の画面は管理者、運行管理者の画面は席の鍵 (管理者でログインしていればそちら) */
+export type AlertMailScope = 'admin' | 'manager-device'
+
+/** アルコール検知メールの宛先の一覧 (alc-notify-worker の `GET /api/notify/alert-mail`) */
+export async function getAlertMailRecipients(scope: AlertMailScope): Promise<{ group_exists: boolean, recipients: ApiAlertMailRecipient[] }> {
+  return request<{ group_exists: boolean, recipients: ApiAlertMailRecipient[] }>('/api/notify/alert-mail', {}, scope)
+}
+
+/** メールの宛先を足して「アルコール検知」に入れる (同じメールの宛先が居ればそれを入れる) */
+export async function addAlertMailRecipient(scope: AlertMailScope, body: { name: string, email: string }): Promise<ApiAlertMailRecipient> {
+  return request<ApiAlertMailRecipient>('/api/notify/alert-mail', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }, scope)
+}
+
+/** 宛先を「アルコール検知」に入れる / 外す */
+export async function setAlertMailMember(scope: AlertMailScope, recipientId: string, member: boolean): Promise<void> {
+  await request<void>(`/api/notify/alert-mail/${encodeURIComponent(recipientId)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ member }),
+  }, scope)
+}
+
+/** アルコール検知メールのテストを宛先全員に送る (alc-measurements-worker の `POST /api/measurements/alert-test`) */
+export async function sendAlertMailTest(scope: AlertMailScope): Promise<{ sent: number, failed: number }> {
+  return request<{ sent: number, failed: number }>('/api/measurements/alert-test', { method: 'POST' }, scope)
+}
+
 /** 血圧の通知の設定を全社員分取る (管理者だけ) */
 export async function getBpNotifySettings(): Promise<{ employees: ApiBpNotifyEmployee[] }> {
   return request<{ employees: ApiBpNotifyEmployee[] }>('/api/bp-notify/settings', {}, 'admin')

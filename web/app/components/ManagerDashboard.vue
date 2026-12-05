@@ -1,5 +1,5 @@
 <script setup lang="ts">
-type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'consents' | 'it_guide'
+type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'consents' | 'it_guide' | 'alert_mail'
 
 const props = defineProps<{
   initialTab?: string
@@ -27,6 +27,8 @@ const tabs: { key: TabKey, label: string }[] = [
   { key: 'cam_clips', label: '拠点カメラの録画' },
   // 生体認証符号・体温・血圧の取扱いへの同意の記録 (第九号)。読めるのは管理者でログインしたときだけ
   { key: 'consents', label: '同意の記録' },
+  // アルコール検知メールの宛先 (席の鍵で編集できる。管理者でログインしていればその鍵)
+  { key: 'alert_mail', label: 'アルコール検知メール' },
   // IT点呼 の手順書 (印刷用)。常に出す
   { key: 'it_guide', label: 'IT点呼 の手順' },
 ]
@@ -107,6 +109,8 @@ const tabs: { key: TabKey, label: string }[] = [
       <BiometricConsentList v-if="activeTab === 'consents'" />
 
       <ItTenkoGuide v-if="activeTab === 'it_guide'" />
+
+      <AlertMailManager v-if="activeTab === 'alert_mail'" scope="manager-device" class="w-full max-w-3xl mx-auto" />
     </div>
   </div>
 </template>
