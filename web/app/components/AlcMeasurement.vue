@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import type { MeasurementResult } from '~/types'
+import type { Fc1200State, MeasurementResult } from '~/types'
 
 const props = defineProps<{
   employeeId: string
   demoMode?: boolean
+  /**
+   * 画面確認: 機体 (CoreS3 等) につないだ測定の見た目を、この進みで出す (`null` は測定前の案内だけ)。
+   * 渡さない (undefined) ときは今までどおり
+   */
+  previewHubStage?: Fc1200State | null
 }>()
 
 const emit = defineEmits<{
@@ -35,6 +40,12 @@ const {
 const { alcohol: alcoholHub } = useUsbHub()
 const veinConnected = computed(() => alcoholHub.connected.value.some(d => d.kind === 'vein-station'))
 const ble = useBleGateway()
+/** 画面確認で機体につないだ測定の見た目を出しているか */
+const previewHub = computed(() => props.previewHubStage !== undefined)
+/** 機体につないだ測定の進み (画面確認では見本の進み) */
+const hubStage = computed(() => previewHub.value ? props.previewHubStage ?? null : ble.alcoholStage.value)
+/** 機体の名 (画面確認でつないでいなければ CoreS3) */
+const hubLabel = computed(() => alcoholHub.label.value ?? 'CoreS3')
 
 // 業務後は `medical` ステップを通らないため、`useBleGateway.wire()` が一度も呼ばれず
 // `ble.latestAlcohol` に alcohol JSON が届かない (#320)。`useStrayAlcohol` は
@@ -175,7 +186,7 @@ function emitDemoResult() {
 <template>
   <div class="flex flex-col items-center gap-4">
     <!-- デモモード -->
-    <div v-if="demoMode" class="w-full flex flex-col gap-4">
+    <div v-if="demoMode && !previewHub" class="w-full flex flex-col gap-4">
       <div class="flex flex-col gap-2">
         <label class="text-sm font-medium text-gray-700">アルコール値 (mg/L)</label>
         <input
@@ -214,15 +225,20 @@ function emitDemoResult() {
     <!-- CoreS3 / Vein Station につないだ FC-1200: firmware が流す EVT FC1200 を PC 直結と
          同じ語彙で出す (Refs ippoan/alc-app-s3#135, ippoan/alc-app#436) -->
     <div
-      v-else-if="alcoholHub.isConnected.value"
+      v-else-if="previewHub || alcoholHub.isConnected.value"
       class="flex flex-col items-center gap-4 w-full"
     >
-      <div class="bg-blue-50 border-2 border-blue-300 rounded-2xl p-6 text-center w-full">
-        <p class="text-blue-800 font-medium">{{ alcoholHub.label.value }} につないだアルコールチェッカーで測定してください</p>
+      <!-- 吹きかけを待つ間は下の吹きかけプロンプト (同じ青枠) だけにする。2 つ並ぶと画面に収まらない -->
+      <div
+        v-if="hubStage !== 'blow_waiting'"
+        data-testid="alc-hub-guide"
+        class="bg-blue-50 border-2 border-blue-300 rounded-2xl p-6 text-center w-full"
+      >
+        <p class="text-blue-800 font-medium">{{ hubLabel }} につないだアルコールチェッカーで測定してください</p>
       </div>
 
       <!-- 状態インジケーター + 吹きかけプロンプト (PC 直結と同じ部品) -->
-      <AlcoholStageIndicator :state="ble.alcoholStage.value" />
+      <AlcoholStageIndicator :state="hubStage" />
     </div>
 
     <!-- 通常モード (FC-1200 PC 直結) -->

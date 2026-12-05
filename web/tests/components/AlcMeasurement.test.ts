@@ -118,7 +118,8 @@ describe('AlcMeasurement', () => {
       alcoholStage.value = 'blow_waiting'
       const wrapper = await mountAlc()
       expect(fc1200AutoConnect).not.toHaveBeenCalled()
-      expect(wrapper.text()).toContain('Vein Station につないだアルコールチェッカーで測定してください')
+      // 吹きかけを待つ間は吹きかけプロンプトだけ (青枠を 2 つ並べない)
+      expect(wrapper.text()).not.toContain('につないだアルコールチェッカーで測定してください')
       expect(wrapper.text()).toContain('FC-1200 のセンサー部に向かって約5秒間')
       expect(wrapper.text()).not.toContain('FC-1200 が見つかりません')
       wrapper.unmount()
@@ -146,6 +147,44 @@ describe('AlcMeasurement', () => {
     })
   })
 
+  describe('画面確認 (previewHubStage)', () => {
+    const mountPreview = (stage: Fc1200State | null) => mountSuspended(AlcMeasurement, {
+      props: { employeeId: 'emp-1', demoMode: true, previewHubStage: stage },
+    })
+
+    it('機体につないでいなくても、手入力ではなく CoreS3 の案内と見本の進みを出す', async () => {
+      const wrapper = await mountPreview('warming_up')
+      expect(wrapper.text()).toContain('CoreS3 につないだアルコールチェッカーで測定してください')
+      expect(wrapper.text()).toContain('ウォームアップ中')
+      expect(wrapper.text()).not.toContain('アルコール値 (mg/L)')
+      wrapper.unmount()
+    })
+
+    it('null は案内だけ、blow_waiting は吹きかけの青枠だけ', async () => {
+      const guide = await mountPreview(null)
+      expect(guide.find('[data-testid="alc-hub-guide"]').exists()).toBe(true)
+      expect(guide.text()).not.toContain('息を吹きかけてください')
+      guide.unmount()
+      const blow = await mountPreview('blow_waiting')
+      expect(blow.find('[data-testid="alc-hub-guide"]').exists()).toBe(false)
+      expect(blow.text()).toContain('FC-1200 のセンサー部に向かって約5秒間')
+      blow.unmount()
+    })
+
+    it('機体につないでいればその名で出す', async () => {
+      veinConnected.value = true
+      const wrapper = await mountPreview(null)
+      expect(wrapper.text()).toContain('Vein Station につないだアルコールチェッカーで測定してください')
+      wrapper.unmount()
+    })
+
+    it('previewHubStage を渡さなければ今までどおり手入力', async () => {
+      const wrapper = await mountSuspended(AlcMeasurement, { props: { employeeId: 'emp-1', demoMode: true } })
+      expect(wrapper.text()).toContain('アルコール値 (mg/L)')
+      wrapper.unmount()
+    })
+  })
+
   // =============================================
   // CoreS3 の進み (alcoholStage) を PC 直結と同じ語彙で出す (#238)
   // =============================================
@@ -157,14 +196,16 @@ describe('AlcMeasurement', () => {
       const wrapper = await mountAlc()
       expect(wrapper.text()).toContain('息を吹きかけてください')
       expect(wrapper.text()).not.toContain('進み具合')
+      expect(wrapper.find('[data-testid="alc-hub-guide"]').exists()).toBe(false)
       wrapper.unmount()
     })
 
-    it('alcoholStage が warming_up → 「ウォームアップ中」', async () => {
+    it('alcoholStage が warming_up → 「ウォームアップ中」と案内の青枠', async () => {
       coreS3Connected.value = true
       alcoholStage.value = 'warming_up'
       const wrapper = await mountAlc()
       expect(wrapper.text()).toContain('ウォームアップ中')
+      expect(wrapper.find('[data-testid="alc-hub-guide"]').exists()).toBe(true)
       wrapper.unmount()
     })
 
