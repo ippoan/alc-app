@@ -46,13 +46,29 @@ const PREVIEW_VEIN_VIEWS = [
   { key: 'camera', label: 'カメラ不可' },
 ] as const
 type PreviewVeinView = typeof PREVIEW_VEIN_VIEWS[number]['key']
+/** 画面確認の操作帯の、アルコール測定の段の表示 4 種 (機体につないだ測定の見た目。本物の端末と同じ) */
+const PREVIEW_ALC_VIEWS = [
+  { key: 'guide', label: '測定の案内', stage: null },
+  { key: 'warming_up', label: 'ウォームアップ', stage: 'warming_up' },
+  { key: 'blow_waiting', label: '吹きかけ', stage: 'blow_waiting' },
+  { key: 'measuring', label: '測定中', stage: 'measuring' },
+] as const
+type PreviewAlcView = typeof PREVIEW_ALC_VIEWS[number]
+/** 画面確認: アルコール測定の段で出している表示 */
+const previewAlc = ref<PreviewAlcView | null>(null)
 /** 画面確認: 本人確認の段で出している表示 */
 const previewVein = ref<PreviewVeinView | null>(null)
 /** 画面確認の操作帯で段へ移る (段の中の見本の表示は外す) */
 function previewGoToStep(key: TenkoStep) {
   previewNfcRead.value = null
   previewVein.value = null
+  previewAlc.value = null
   previewGoTo(key)
+}
+/** 画面確認の操作帯で、アルコール測定の段の見本の表示へ移る */
+function previewShowAlc(view: PreviewAlcView) {
+  previewGoTo('alcohol')
+  previewAlc.value = view
 }
 /** 画面確認の操作帯で、本人確認の段の見本の表示へ移る */
 function previewShowVein(view: PreviewVeinView) {
@@ -113,6 +129,7 @@ const previewItems = computed(() => {
     items.push({ id: key, go: () => previewGoToStep(key) })
     if (key === 'nfc') for (const r of PREVIEW_NFC_READS) items.push({ id: `nfc-read-${r.key}`, go: () => previewShowNfcRead(r.key) })
     if (key === 'face_auth') for (const v of PREVIEW_VEIN_VIEWS) items.push({ id: `vein-${v.key}`, go: () => previewShowVein(v.key) })
+    if (key === 'alcohol') for (const a of PREVIEW_ALC_VIEWS) items.push({ id: `alc-${a.key}`, go: () => previewShowAlc(a) })
   }
   for (const extra of PREVIEW_EXTRA_STEPS) items.push({ id: extra.key, go: () => previewGoToStep(extra.key) })
   return items
@@ -121,6 +138,7 @@ const previewItems = computed(() => {
 const previewItemId = computed(() => {
   if (step.value === 'nfc' && previewNfcRead.value) return `nfc-read-${previewNfcRead.value}`
   if (step.value === 'face_auth' && previewVein.value) return `vein-${previewVein.value}`
+  if (step.value === 'alcohol' && previewAlc.value) return `alc-${previewAlc.value.key}`
   return step.value
 })
 /** 操作帯の 1 つ上 (-1) / 下 (+1) の項目へ移る。端では止まる */
@@ -190,6 +208,7 @@ const {
 watch(step, (s) => {
   if (s !== 'nfc') previewNfcRead.value = null
   if (s !== 'face_auth') previewVein.value = null
+  if (s !== 'alcohol') previewAlc.value = null
 }, { flush: 'sync' })
 
 // carrying_items ステップに入ったら携行品マスタをロード
@@ -1006,7 +1025,7 @@ onUnmounted(() => {
           <button
             :data-testid="`preview-step-${key}`"
             class="shrink-0 px-2 py-0 rounded-full border"
-            :class="step === key && !(key === 'nfc' && previewNfcRead) && !(key === 'face_auth' && previewVein) ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
+            :class="step === key && !(key === 'nfc' && previewNfcRead) && !(key === 'face_auth' && previewVein) && !(key === 'alcohol' && previewAlc) ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
             @click="previewGoToStep(key)"
           >
             {{ stepLabels[i] }}
@@ -1035,6 +1054,19 @@ onUnmounted(() => {
               @click="previewShowVein(v.key)"
             >
               {{ v.label }}
+            </button>
+          </template>
+          <!-- アルコール測定の段の表示 (機体につないだ測定の見た目) -->
+          <template v-if="key === 'alcohol'">
+            <button
+              v-for="a in PREVIEW_ALC_VIEWS"
+              :key="a.key"
+              :data-testid="`preview-alc-${a.key}`"
+              class="shrink-0 ml-3 px-2 py-0 rounded-full border"
+              :class="step === 'alcohol' && previewAlc?.key === a.key ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
+              @click="previewShowAlc(a)"
+            >
+              {{ a.label }}
             </button>
           </template>
         </template>
@@ -1335,6 +1367,7 @@ onUnmounted(() => {
           <AlcMeasurement
             :employee-id="employeeId"
             :demo-mode="isDemoMode || isPreview"
+            :preview-hub-stage="previewAlc ? previewAlc.stage : undefined"
             @result="onMeasurementResult"
             @error="onAlcDeviceError"
             @state-change="onAlcStateChange"

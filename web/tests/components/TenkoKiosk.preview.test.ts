@@ -301,6 +301,33 @@ describe('TenkoKiosk 画面確認 (previewMode)', () => {
     expectUntouched()
   })
 
+  it('アルコール測定の段の表示 4 種 (機体につないだ測定の見た目) を出せて、段を移ると外れる', async () => {
+    const w = await mountPreview()
+    const alc = () => w.findComponent({ name: 'AlcMeasurement' })
+    const on = (id: string) => w.find(`[data-testid="${id}"]`).classes().includes('bg-amber-600')
+    await w.find('[data-testid="preview-step-alcohol"]').trigger('click')
+    expect(alc().props('previewHubStage')).toBeUndefined()
+    await w.find('[data-testid="preview-alc-guide"]').trigger('click')
+    expect(alc().props('previewHubStage')).toBeNull()
+    expect(on('preview-alc-guide')).toBe(true)
+    expect(on('preview-step-alcohol')).toBe(false)
+    for (const key of ['warming_up', 'blow_waiting', 'measuring']) {
+      await w.find(`[data-testid="preview-alc-${key}"]`).trigger('click')
+      expect(alc().props('previewHubStage')).toBe(key)
+    }
+    // ▲▼ でも段の中の表示を移る
+    await w.find('[data-testid="preview-up"]').trigger('click')
+    expect(on('preview-alc-blow_waiting')).toBe(true)
+    // 段を移ると外れる
+    await w.find('[data-testid="preview-next"]').trigger('click')
+    await flushPromises()
+    expect(on('preview-alc-blow_waiting')).toBe(false)
+    await w.find('[data-testid="preview-alc-measuring"]').trigger('click')
+    await w.find('[data-testid="preview-step-nfc"]').trigger('click')
+    expect(on('preview-alc-measuring')).toBe(false)
+    expectUntouched()
+  })
+
   it('PC の幅 (1200px 以上) で開くと最初から 2 列', async () => {
     const before = window.innerWidth
     window.innerWidth = 1600
