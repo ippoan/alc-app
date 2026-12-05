@@ -821,6 +821,7 @@ describe.skipIf(isLive)('api', () => {
       ['getVehicleCategories', () => getVehicleCategories(), '/api/car-inspections/vehicle-categories'],
       ['getVeinTemplates', () => getVeinTemplates(), '/api/vein/templates'],
       ['getAlertMailRecipients', () => getAlertMailRecipients('admin'), '/api/notify/alert-mail'],
+      ['getAlertMailRecipients (dev)', () => getAlertMailRecipients('admin', true), '/api/notify/alert-mail?dev=1'],
     ] as [string, () => Promise<unknown>, string][]))(
       '%s → GET %s',
       async (_name, fn, expectedPath) => {
@@ -937,6 +938,8 @@ describe.skipIf(isLive)('api', () => {
       ['ensureInspectionEmployee', () => ensureInspectionEmployee(), '/api/employees/inspection'],
       ['addAlertMailRecipient', () => addAlertMailRecipient('admin', { name: 'a', email: 'a@example.test' }), '/api/notify/alert-mail'],
       ['sendAlertMailTest', () => sendAlertMailTest('admin'), '/api/measurements/alert-test'],
+      ['sendAlertMailTest (dev)', () => sendAlertMailTest('admin', true), '/api/measurements/alert-test?dev=1'],
+      ['addAlertMailRecipient (dev)', () => addAlertMailRecipient('admin', { name: 'a', email: 'a@example.test' }, true), '/api/notify/alert-mail?dev=1'],
       ['createSchedule', () => createSchedule(createScheduleBody as any), '/api/tenko/schedules'],
       ['batchCreateSchedules', () => batchCreateSchedules([createScheduleBody] as any), '/api/tenko/schedules/batch'],
       ['startTenkoSession', () => startTenkoSession(startTenkoSessionBody as any), '/api/tenko/sessions/start'],
@@ -1123,6 +1126,7 @@ describe.skipIf(isLive)('api', () => {
     it.each(withoutMovedWhenLive([
       ['updateMeasurement', () => updateMeasurement(SEED_MEASUREMENT_ID, { alcohol_value: 0.1 }), `/api/measurements/${SEED_MEASUREMENT_ID}`],
       ['setAlertMailMember', () => setAlertMailMember('admin', UUID1, true), `/api/notify/alert-mail/${UUID1}`],
+      ['setAlertMailMember (dev)', () => setAlertMailMember('admin', UUID1, false, true), `/api/notify/alert-mail/${UUID1}?dev=1`],
       ['updateEmployee', () => updateEmployee(TEST_EMPLOYEE_ID, { name: 'B' }), `/api/employees/${TEST_EMPLOYEE_ID}`],
       ['updateEmployeeFace', () => updateEmployeeFace(TEST_EMPLOYEE_ID, 'url', [1, 2], 'v1'), `/api/employees/${TEST_EMPLOYEE_ID}/face`],
       ['approveFace', () => approveFace(TEST_EMPLOYEE_ID), `/api/employees/${TEST_EMPLOYEE_ID}/face/approve`],

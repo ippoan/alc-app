@@ -10,9 +10,14 @@ import { failureStatus } from '~/utils/employee-lookup-messages'
  *
  * システム管理者の画面は管理者の鍵、運行管理者の画面は席の鍵で開く (`scope`)。
  * 見えるのはメールのある宛先の名前とメールだけ (LINE の ID・電話番号は出ない口)。
+ *
+ * 「本番 / 開発用」で宛先の組を切り替える。開発用の端末 (開発用の鍵) で検知したメールは開発用の組
+ * (グループ「アルコール検知 (開発用)」、件名に【開発用】) にだけ届き、本番の組には届かない。
  */
 const props = defineProps<{ scope: AlertMailScope }>()
 
+/** 開発用の宛先の組を扱っているか */
+const dev = ref(false)
 const recipients = ref<ApiAlertMailRecipient[]>([])
 const loaded = ref(false)
 const listError = ref('')
@@ -43,7 +48,7 @@ function reasonOf(e: unknown, fallback: string): string {
 
 async function load() {
   try {
-    recipients.value = (await getAlertMailRecipients(props.scope)).recipients
+    recipients.value = (await getAlertMailRecipients(props.scope, dev.value)).recipients
     listError.value = ''
   }
   catch (e) {
@@ -56,13 +61,24 @@ async function load() {
 
 onMounted(load)
 
+/** 本番 / 開発用を切り替える (結果の表示と入力中の値は残さない) */
+function selectDev(next: boolean) {
+  if (dev.value === next) return
+  dev.value = next
+  recipients.value = []
+  loaded.value = false
+  saveError.value = ''
+  testResult.value = null
+  void load()
+}
+
 async function toggle(r: ApiAlertMailRecipient, ev: Event) {
   const el = ev.target as HTMLInputElement
   const member = el.checked
   busy.value = new Set(busy.value).add(r.id)
   saveError.value = ''
   try {
-    await setAlertMailMember(props.scope, r.id, member)
+    await setAlertMailMember(props.scope, r.id, member, dev.value)
     r.member = member
   }
   catch (e) {
@@ -81,7 +97,7 @@ async function add() {
   adding.value = true
   saveError.value = ''
   try {
-    await addAlertMailRecipient(props.scope, { name: newName.value.trim(), email: newEmail.value.trim() })
+    await addAlertMailRecipient(props.scope, { name: newName.value.trim(), email: newEmail.value.trim() }, dev.value)
     newName.value = ''
     newEmail.value = ''
     await load()
@@ -98,7 +114,7 @@ async function sendTest() {
   testing.value = true
   testResult.value = null
   try {
-    const r = await sendAlertMailTest(props.scope)
+    const r = await sendAlertMailTest(props.scope, dev.value)
     testResult.value = r.failed > 0
       ? { ok: false, message: `${r.sent} 通送りました (${r.failed} 通は送れませんでした)` }
       : { ok: true, message: `${r.sent} 通送りました` }
@@ -118,9 +134,25 @@ async function sendTest() {
 
 <template>
   <div class="space-y-4" data-testid="alert-mail">
+    <div class="flex gap-1 bg-blue-100 rounded-lg p-1 w-fit">
+      <button
+        v-for="opt in [{ dev: false, label: '本番' }, { dev: true, label: '開発用' }]"
+        :key="opt.label"
+        :data-testid="opt.dev ? 'alert-mail-dev' : 'alert-mail-prod'"
+        class="px-4 py-1.5 rounded-md text-sm font-medium"
+        :class="dev === opt.dev ? 'bg-white text-blue-800 shadow-sm' : 'text-blue-700 hover:text-blue-900'"
+        @click="selectDev(opt.dev)"
+      >
+        {{ opt.label }}
+      </button>
+    </div>
+
     <div class="bg-white rounded-xl p-4 shadow-sm space-y-2">
-      <p class="text-sm text-gray-600">
+      <p v-if="!dev" class="text-sm text-gray-600">
         測定でアルコールを検知すると、チェックを入れた宛先にメールが届きます (吹き込みの写真付き)。
+      </p>
+      <p v-else class="text-sm text-gray-600" data-testid="alert-mail-dev-note">
+        開発用の端末で検知したときだけ、チェックを入れた宛先にメールが届きます (件名に【開発用】)。本番の宛先には届きません。
       </p>
       <div class="flex items-center gap-3 flex-wrap">
         <button
