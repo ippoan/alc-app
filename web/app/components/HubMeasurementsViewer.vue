@@ -20,6 +20,7 @@ import { readAlcohol, alcoholResultLabel, alcoholResultClass, type AlcoholPayloa
 import { HUB_MEASUREMENT_KINDS, type ApiEmployee, type ApiMeasurement, type HubMeasurement, type HubMeasurementsResponse, type TenkoOffice, type TenkoSession } from '~/types'
 import { isKeyDeviceId } from '~/utils/device-name'
 import { tenkoMethodLabel } from '~/utils/tenko-type'
+import { IDENTITY_METHOD, IT_TENKO_METHOD, NORMAL_TENKO_METHOD } from '~/utils/it-tenko'
 
 const PAGE_SIZE = 50
 
@@ -111,7 +112,7 @@ interface SessionRow {
   /** 免許証の測定。点呼を免許証から始めていなければ null。 */
   license: { nfcId: string, issue: string | null, expiry: string | null } | null
   /**
-   * 点呼の本人確認が免許証だったか (点呼タブの行だけ。`identity_method === 'license'`)。
+   * 点呼を免許証から始めたか (点呼タブの行だけ。{@link startsFromLicense})。
    * Vein Station・警告デバイスの拠点は免許証を PC 側で読むのでハブの測定に免許証が無い —
    * そのときは乗務員の nfc_id (交付日 + 有効期限) から免許証の欄を出す ({@link licenseOf})
    */
@@ -255,6 +256,17 @@ function addItem(row: SessionRow, item: HubMeasurement) {
  * ハブを使わない拠点 (北九州・本社) の点呼は明細が空のまま出る。
  * 営業所の名前は点呼の `location` をそのまま出す (端末から営業所を 1 つに決めない。1 台が複数の営業所に所属する)
  */
+/**
+ * 点呼を免許証から始めたか。
+ * - 通常点呼・IT点呼 (運行者端末の測定): 本人確認の方法が免許証のとき
+ * - 点呼キオスクの点呼 (自動点呼・遠隔点呼など): いつも免許証を読んで始める。本人確認 (指静脈) は
+ *   点呼の行ではなく本人確認の記録に残るので、点呼の行の `identity_method` は空
+ */
+function startsFromLicense(s: TenkoSession): boolean {
+  if (s.identity_method === IDENTITY_METHOD.LICENSE) return true
+  return !s.identity_method && s.tenko_method !== NORMAL_TENKO_METHOD && s.tenko_method !== IT_TENKO_METHOD
+}
+
 function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
   const deviceId = s.device_id ?? ''
   const row: SessionRow = {
@@ -265,7 +277,7 @@ function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
     machineId: deviceId,
     employeeId: s.employee_id,
     license: null,
-    licenseIdentity: s.identity_method === 'license',
+    licenseIdentity: startsFromLicense(s),
     alcohol: s.alcohol_result ? { value: s.alcohol_value, result: s.alcohol_result, useCount: null } : null,
     temperature: s.temperature ?? null,
     card: null,
