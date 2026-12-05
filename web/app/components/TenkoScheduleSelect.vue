@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TenkoSchedule, TenkoSession } from '~/types'
+import type { TenkoSchedule, TenkoSession, TenkoType } from '~/types'
 import { tenkoTypeLabel } from '~/utils/tenko-type'
 import { tenkoStatusLabel } from '~/utils/tenko-status'
 import { noPendingSchedule } from '~/utils/employee-lookup-messages'
@@ -12,8 +12,11 @@ withDefaults(defineProps<{
    * **既定は空 = 今までどおり** — 再開の導線を出す側 (`TenkoKiosk.vue`) が明示的に渡す。
    */
   resumableSessions?: TenkoSession[]
+  /** 開発用の端末。予定なしで業務前としても進め、予定なしでも自動点呼として始める (サーバーがその場で予定を作る) */
+  devDevice?: boolean
 }>(), {
   resumableSessions: () => [],
+  devDevice: false,
 })
 
 const emit = defineEmits<{
@@ -23,7 +26,7 @@ const emit = defineEmits<{
   /** 予定を選ばず業務後として進む (Refs ippoan/alc-app#322)。業務後は法令上「設定することが
    * できる」= 任意なので、予定が無い/この場に無い場合でも進められる。業務前のセッションには
    * ならない (呼び出し側が selectedTenkoType='post_operation' を立てるため) */
-  'no-schedule': []
+  'no-schedule': [type?: TenkoType]
 }>()
 
 /**
@@ -130,6 +133,15 @@ function formatScheduledAt(iso: string): string {
       @click="emit('no-schedule')"
     >
       予定なしで業務後として進む
+    </button>
+    <!-- 開発用の端末だけ: 予定なしで業務前としても進める (本番は業務前は予定必須のまま) -->
+    <button
+      v-if="devDevice"
+      data-testid="no-schedule-pre-operation"
+      class="w-full text-left p-4 rounded-xl border border-dashed border-gray-300 hover:border-blue-400 hover:bg-blue-50 transition-colors text-sm text-gray-600"
+      @click="emit('no-schedule', 'pre_operation')"
+    >
+      予定なしで業務前として進む (開発用)
     </button>
   </div>
 </template>

@@ -11,6 +11,7 @@ import { VEIN_NO_MATCH_MESSAGE, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/v
 import { reportApiFailure, reportFailure } from '~/utils/equipment-failure-report'
 import { kioskDeviceIdFromJwt } from '~/utils/kiosk-remote'
 import { readIdentityFaceSource } from '~/utils/identity-face-setting'
+import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 
 const props = defineProps<{
   demoMode?: boolean
@@ -82,6 +83,18 @@ onMounted(() => {
 })
 /** 2 列の並びにするか (横画面の Android アプリ・PC の幅・画面確認で 2 列を選んだとき) */
 const twoColumn = computed(() => props.landscape === true || (isPreview ? previewTwoColumn.value : wideScreen.value))
+/**
+ * 予定選択に開発用の端末の「予定なしで業務前として進む」を出すか (開発用のキオスクの鍵のとき。印が変わったら追う)
+ */
+const scheduleDevDevice = ref(false)
+function refreshScheduleDevDevice() {
+  scheduleDevDevice.value = isDevDevice('kiosk')
+}
+onMounted(() => {
+  refreshScheduleDevDevice()
+  window.addEventListener(DEV_DEVICE_MARK_EVENT, refreshScheduleDevDevice)
+})
+onUnmounted(() => window.removeEventListener(DEV_DEVICE_MARK_EVENT, refreshScheduleDevDevice))
 /** 画面確認の操作帯を開いているか (たたむと右下の小さなボタンだけ残る) */
 const previewBarOpen = ref(true)
 /** 画面確認の操作帯で、段の一覧に無い画面 (途中で止まったときの画面) */
@@ -1232,6 +1245,7 @@ onUnmounted(() => {
             :schedules="pendingSchedules"
             :employee-name="employeeName"
             :resumable-sessions="resumableSessions"
+            :dev-device="scheduleDevDevice"
             @select="selectSchedule"
             @resume="resumeSession"
             @no-schedule="proceedWithoutSchedule"

@@ -573,6 +573,11 @@ export interface TenkoSession {
 export interface StartTenkoSession {
   schedule_id?: string          // remote mode では省略
   tenko_type?: TenkoType        // schedule なしの場合に使用
+  /**
+   * 予定なしで始めるときの方法。**開発用の端末だけ** `自動点呼` を付け、サーバーがその場で開発用の予定を作って
+   * 自動点呼で始める (ippoan/alc-measurements-worker#53)。本番の端末では付けない (付けても無視され遠隔点呼)
+   */
+  tenko_method?: '自動点呼'
   employee_id: string
   identity_face_photo_url?: string
   location?: string

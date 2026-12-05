@@ -197,6 +197,11 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
   const selectedSchedule = ref<TenkoSchedule | null>(null)
   /** 画面で選んだ点呼種別 (遠隔点呼で使う)。未選択は null で、既定 (業務前) に委ねる */
   const selectedTenkoType = ref<TenkoType | null>(null)
+  /**
+   * 開発用の端末が予定なしで進んだか。サーバーへ `tenko_method: 自動点呼` を付けて、その場で開発用の予定を
+   * 作らせ自動点呼で始める (業務前も進める)。本番の端末では立たない
+   */
+  const devAutoWithoutSchedule = ref(false)
   const session = ref<TenkoSession | null>(null)
   const carryingItems = ref<CarryingItem[]>([])
   const error = ref<string | null>(null)
@@ -496,9 +501,16 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
   // --- 予定を選ばず業務後として進む (Refs ippoan/alc-app#322) ---
   // 業務前のセッションには絶対にならない — selectedTenkoType を必ず post_operation に
   // 固定するため。業務前は下の onFaceAuthComplete のガードで引き続き予定必須
-  function proceedWithoutSchedule() {
+  /**
+   * 予定を選ばずに進む。本番の端末は業務後だけ (業務前は予定必須)。開発用の端末は業務前も選べ、
+   * 予定なしでも自動点呼として始める ({@link devAutoWithoutSchedule})
+   */
+  function proceedWithoutSchedule(type: TenkoType = 'post_operation') {
     error.value = null
-    selectedTenkoType.value = 'post_operation'
+    const dev = isDevDevice('kiosk')
+    if (type === 'pre_operation' && !dev) return
+    selectedTenkoType.value = type
+    devAutoWithoutSchedule.value = dev
     step.value = 'face_auth'
   }
 
@@ -512,7 +524,7 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
     }
     // 業務後は予定が無くても進められる (selectedTenkoType='post_operation' が
     // proceedWithoutSchedule でセットされる)。業務前は引き続き予定必須
-    if (!remoteMode && !selectedSchedule.value && tenkoType.value !== 'post_operation') return
+    if (!remoteMode && !selectedSchedule.value && tenkoType.value !== 'post_operation' && !devAutoWithoutSchedule.value) return
     error.value = null
     isLoading.value = true
 
@@ -537,6 +549,8 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
       const body: StartTenkoSession = selectedSchedule.value
         ? { schedule_id: selectedSchedule.value.id, employee_id: employeeId.value, identity_face_photo_url: photoUrl }
         : { tenko_type: selectedTenkoType.value ?? 'pre_operation', employee_id: employeeId.value, identity_face_photo_url: photoUrl }
+      // 開発用の端末の予定なしは自動点呼として始める (サーバーがその場で開発用の予定を作る)
+      if (!remoteMode && !selectedSchedule.value && devAutoWithoutSchedule.value) body.tenko_method = '自動点呼'
       // 本人確認の方法 (サーバーが本人確認の記録に残す。自己点検表 ト①)
       if (result.method) body.identity_method = result.method
       // GPS 版の機体をつないでいれば位置を付ける (NOFIX でも止めない。Refs ippoan/alc-app#514)
@@ -544,7 +558,7 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
       if (location !== undefined) body.location = location
       // 開発用の端末だけ、血圧の記録が 10 日分そろっているかを先に数えて警告する (止めない)
       startNotice.value = null
-      if (!remoteMode && selectedSchedule.value && tenkoType.value !== 'post_operation' && isDevDevice('kiosk')) {
+      if (!remoteMode && (selectedSchedule.value || devAutoWithoutSchedule.value) && tenkoType.value !== 'post_operation' && isDevDevice('kiosk')) {
         startNotice.value = await _devBpHistoryWarning(employeeId.value)
       }
       const s = await startTenkoSession(body)
@@ -870,6 +884,7 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
   // --- リセット ---
   function reset() {
     step.value = 'nfc'
+    devAutoWithoutSchedule.value = false
     employeeId.value = ''
     employeeName.value = ''
     pendingSchedules.value = []

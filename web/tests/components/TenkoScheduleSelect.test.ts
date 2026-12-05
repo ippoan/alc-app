@@ -106,6 +106,16 @@ describe('TenkoScheduleSelect', () => {
     wrapper.unmount()
   })
 
+  it('開発用の端末だけ「予定なしで業務前として進む」が出て、押すと no-schedule に業務前が付く', async () => {
+    const prod = await mountSuspended(TenkoScheduleSelect, { props: { schedules: [], employeeName: '田中' } })
+    expect(prod.find('[data-testid="no-schedule-pre-operation"]').exists()).toBe(false)
+    prod.unmount()
+    const dev = await mountSuspended(TenkoScheduleSelect, { props: { schedules: [], employeeName: '田中', devDevice: true } })
+    await dev.find('[data-testid="no-schedule-pre-operation"]').trigger('click')
+    expect(dev.emitted('no-schedule')).toEqual([['pre_operation']])
+    dev.unmount()
+  })
+
   it('予定 0 件でも「予定なしで業務後として進む」ボタンが出る', async () => {
     const wrapper = await mountSuspended(TenkoScheduleSelect, {
       props: { schedules: [], employeeName: '田中' },
