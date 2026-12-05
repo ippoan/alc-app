@@ -180,7 +180,8 @@ async function handleSubmit() {
     <div class="border border-gray-200 rounded-xl p-4">
       <label class="block text-sm font-medium text-gray-700 mb-2">1. 自動車・道路・運行の状況</label>
 
-      <div class="flex gap-2 mb-3">
+      <!-- 「報告なし」を左に (多い方を先に押せるように)。並びだけ逆にする -->
+      <div class="flex flex-row-reverse gap-2 mb-3">
         <button
           class="flex-1 py-2 rounded-lg text-sm font-medium transition-colors"
           :class="vehicleRoadHasReport === true
@@ -268,7 +269,8 @@ async function handleSubmit() {
     <div class="border border-gray-200 rounded-xl p-4">
       <label class="block text-sm font-medium text-gray-700 mb-2">2. 交替運転者への通告</label>
 
-      <div class="flex gap-2 mb-3">
+      <!-- 「報告なし」を左に (多い方を先に押せるように)。並びだけ逆にする -->
+      <div class="flex flex-row-reverse gap-2 mb-3">
         <button
           class="flex-1 py-2 rounded-lg text-sm font-medium transition-colors"
           :class="driverAlternationHasReport === true
