@@ -41,7 +41,7 @@ describe('AlertMailManager', () => {
 
   it('宛先を名前・メール・チェックで並べ、受け取る人数をテスト送信に出す', async () => {
     const w = await mountIt([rec(), rec({ id: 'r2', name: '佐藤', email: 's@example.test', member: false }), rec({ id: 'r3', enabled: false })])
-    expect(api.getAlertMailRecipients).toHaveBeenCalledWith('admin')
+    expect(api.getAlertMailRecipients).toHaveBeenCalledWith('admin', false)
     expect(w.findAll('[data-testid="alert-mail-row"]')).toHaveLength(3)
     expect(w.text()).toContain('honda@example.test')
     expect(w.text()).toContain('(無効)')
@@ -52,7 +52,7 @@ describe('AlertMailManager', () => {
 
   it('運行管理者の画面は席の鍵で引く', async () => {
     await mountIt([rec()], 'manager-device')
-    expect(api.getAlertMailRecipients).toHaveBeenCalledWith('manager-device')
+    expect(api.getAlertMailRecipients).toHaveBeenCalledWith('manager-device', false)
   })
 
   it('宛先が 0 なら空の案内を出し、テスト送信は押せない', async () => {
@@ -80,7 +80,7 @@ describe('AlertMailManager', () => {
     const w = await mountIt([rec({ member: false })])
     await $(w, 'alert-mail-member-r1').setValue(true)
     await flushPromises()
-    expect(api.setAlertMailMember).toHaveBeenCalledWith('admin', 'r1', true)
+    expect(api.setAlertMailMember).toHaveBeenCalledWith('admin', 'r1', true, false)
     expect($(w, 'alert-mail-test').text()).toBe('テスト送信 (1 人)')
   })
 
@@ -102,7 +102,7 @@ describe('AlertMailManager', () => {
     await $(w, 'alert-mail-new-email').setValue(' sato@example.test ')
     await $(w, 'alert-mail-add').trigger('click')
     await flushPromises()
-    expect(api.addAlertMailRecipient).toHaveBeenCalledWith('admin', { name: '佐藤', email: 'sato@example.test' })
+    expect(api.addAlertMailRecipient).toHaveBeenCalledWith('admin', { name: '佐藤', email: 'sato@example.test' }, false)
     expect(api.getAlertMailRecipients).toHaveBeenCalledTimes(2)
     expect(($(w, 'alert-mail-new-name').element as HTMLInputElement).value).toBe('')
   })
@@ -136,7 +136,7 @@ describe('AlertMailManager', () => {
     const w = await mountIt()
     await $(w, 'alert-mail-test').trigger('click')
     await flushPromises()
-    expect(api.sendAlertMailTest).toHaveBeenCalledWith('admin')
+    expect(api.sendAlertMailTest).toHaveBeenCalledWith('admin', false)
     expect($(w, 'alert-mail-test-result').text()).toBe('2 通送りました')
     api.sendAlertMailTest.mockResolvedValueOnce({ sent: 1, failed: 1 })
     await $(w, 'alert-mail-test').trigger('click')
@@ -155,5 +155,38 @@ describe('AlertMailManager', () => {
     await $(w, 'alert-mail-test').trigger('click')
     await flushPromises()
     expect($(w, 'alert-mail-test-result').text()).toBe(message)
+  })
+
+  it('「開発用」に切り替えると開発用の組を引き直し、出し入れ・追加・テスト送信も開発用へ送る', async () => {
+    const w = await mountIt([rec({ member: false })])
+    // 同じ側を押しても引き直さない
+    await $(w, 'alert-mail-prod').trigger('click')
+    expect(api.getAlertMailRecipients).toHaveBeenCalledTimes(1)
+    expect($(w, 'alert-mail-dev-note').exists()).toBe(false)
+
+    api.getAlertMailRecipients.mockResolvedValue({ group_exists: false, recipients: [rec({ id: 'd1', member: false })] })
+    await $(w, 'alert-mail-dev').trigger('click')
+    await flushPromises()
+    expect(api.getAlertMailRecipients).toHaveBeenLastCalledWith('admin', true)
+    expect($(w, 'alert-mail-dev-note').text()).toContain('開発用の端末')
+
+    await $(w, 'alert-mail-member-d1').setValue(true)
+    await flushPromises()
+    expect(api.setAlertMailMember).toHaveBeenCalledWith('admin', 'd1', true, true)
+
+    await $(w, 'alert-mail-new-name').setValue('開発')
+    await $(w, 'alert-mail-new-email').setValue('dev@example.test')
+    await $(w, 'alert-mail-add').trigger('click')
+    await flushPromises()
+    expect(api.addAlertMailRecipient).toHaveBeenCalledWith('admin', { name: '開発', email: 'dev@example.test' }, true)
+
+    await $(w, 'alert-mail-test').trigger('click')
+    await flushPromises()
+    expect(api.sendAlertMailTest).toHaveBeenCalledWith('admin', true)
+
+    // 本番へ戻すと結果の表示を消して本番の組を引き直す
+    await $(w, 'alert-mail-prod').trigger('click')
+    expect($(w, 'alert-mail-test-result').exists()).toBe(false)
+    expect(api.getAlertMailRecipients).toHaveBeenLastCalledWith('admin', false)
   })
 })
