@@ -63,15 +63,25 @@ function previewShowNfcRead(status: LicenseExpiryStatus) {
   previewGoTo('nfc')
   previewNfcRead.value = status
 }
-/** 画面確認を開いたとき最初から 2 列にする画面幅 (PC の幅) */
-const PREVIEW_TWO_COLUMN_MIN_WIDTH = 1200
-/** 画面確認: 2 列の並び (横画面と同じ。左に見出し・段、右に中身) で見るか。PC の幅なら最初から 2 列 */
+/** 2 列にする画面幅 (PC の幅)。Android アプリでなくても、これ以上なら 2 列 */
+const TWO_COLUMN_MIN_WIDTH = 1200
+/** 画面の幅が 2 列にする幅以上か (ウィンドウの大きさを変えたら追う) */
+const wideScreen = ref(false)
+function measureWideScreen() {
+  wideScreen.value = window.innerWidth >= TWO_COLUMN_MIN_WIDTH
+}
+onMounted(() => {
+  measureWideScreen()
+  window.addEventListener('resize', measureWideScreen)
+})
+onUnmounted(() => window.removeEventListener('resize', measureWideScreen))
+/** 画面確認: 2 列の並び (左に見出し・段、右に中身) で見るか。最初は画面の幅で決め、操作帯の「2 列」で切り替える */
 const previewTwoColumn = ref(false)
 onMounted(() => {
-  if (isPreview && window.innerWidth >= PREVIEW_TWO_COLUMN_MIN_WIDTH) previewTwoColumn.value = true
+  previewTwoColumn.value = wideScreen.value
 })
-/** 2 列の並びにするか (横画面の端末か、画面確認で 2 列を選んだとき) */
-const twoColumn = computed(() => props.landscape === true || previewTwoColumn.value)
+/** 2 列の並びにするか (横画面の Android アプリ・PC の幅・画面確認で 2 列を選んだとき) */
+const twoColumn = computed(() => props.landscape === true || (isPreview ? previewTwoColumn.value : wideScreen.value))
 /** 画面確認の操作帯を開いているか (たたむと右下の小さなボタンだけ残る) */
 const previewBarOpen = ref(true)
 /** 画面確認の操作帯で、段の一覧に無い画面 (途中で止まったときの画面) */
