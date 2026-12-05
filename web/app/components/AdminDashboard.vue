@@ -119,7 +119,8 @@ const cameraActive = computed(() => activeTab.value === 'camera')
         <CamLiveGrid />
       </div>
 
-      <div v-if="activeTab === 'cam_clips'">
+      <div v-if="activeTab === 'cam_clips'" class="space-y-4">
+        <CamSetupGuide />
         <CamClipsManager />
         <CamClipEvents />
       </div>
