@@ -4,7 +4,7 @@
  * 画面確認は**実際の点呼を作らない** — サーバーにも機器にも触れず、段の画面だけを順に見せる。
  * ここの値は画面に出すためだけのもので、どこにも送らない。
  */
-import type { CarryingItem, TenkoSchedule, TenkoSession, TenkoSessionStatus, TenkoType } from '~/types'
+import type { CarryingItem, TenkoSchedule, TenkoSession, TenkoSessionStatus, TenkoType, VehicleCandidate } from '~/types'
 
 export const PREVIEW_EMPLOYEE_ID = 'preview-employee'
 export const PREVIEW_EMPLOYEE_NAME = '見本 太郎'
@@ -94,3 +94,23 @@ export function previewSession(tenkoType: TenkoType, status: TenkoSessionStatus,
     tenko_method: remote ? '遠隔点呼' : '自動点呼',
   }
 }
+
+/** 車両番号の段の候補 (見本)。テンキーで打った数字を含むものだけ出す (絞り込みを試せるよう番号を散らす) */
+export function previewVehicleCandidates(digits: string): VehicleCandidate[] {
+  const v = (vehicle_number: string, office_name: string | null, linked = true): VehicleCandidate =>
+    ({ vehicle_number, carins_cert_no: null, office_name, company_name: null, linked, device_office: linked })
+  const all: VehicleCandidate[] = [
+    v('見本 100 あ 7601', '見本営業所'),
+    v('見本 100 い 7602', '見本営業所'),
+    v('見本 130 う 7610', '見本営業所'),
+    v('見本 800 え 1760', '見本第二営業所'),
+    v('見本 100 か 2345', '見本営業所'),
+    v('見本 100 き 2346', '見本第二営業所'),
+    v('見本 400 く 9012', null, false),
+    v('見本 100 け 3456', '見本営業所', false),
+  ]
+  return all.filter(c => c.vehicle_number.split(' ').at(-1)!.includes(digits))
+}
+
+/** 体温・血圧の段の見本の値 */
+export const PREVIEW_MEDICAL = { temperature: 36.5, systolic: 120, diastolic: 80, pulse: 70 } as const

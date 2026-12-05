@@ -245,6 +245,22 @@ describe('NfcStatus — タッチ枠', () => {
     isCheckingKioskAccess.value = false
   })
 
+  it('画面確認: previewRead で読んだ直後の表示 (緑の枠・読み取り・有効期限と警告) を見本で出し、外すと戻る', async () => {
+    const wrapper = await mountSuspended(NfcStatus, { props: { previewRead: 'valid' } })
+    expect(wrapper.find('.border-dashed').classes()).toContain('border-green-400')
+    expect(wrapper.text()).toContain('読み取り: 見本-0123456789')
+    expect(wrapper.text()).toContain('免許証有効期限')
+    expect(wrapper.text()).not.toContain('有効期限が')
+    await wrapper.setProps({ previewRead: 'expiring_soon' })
+    expect(wrapper.text()).toContain('免許証の有効期限が近づいています')
+    await wrapper.setProps({ previewRead: 'expired' })
+    expect(wrapper.text()).toContain('免許証の有効期限が切れています')
+    await wrapper.setProps({ previewRead: null })
+    expect(wrapper.text()).not.toContain('読み取り:')
+    expect(wrapper.find('.border-dashed').classes()).not.toContain('border-green-400')
+    wrapper.unmount()
+  })
+
   it('「NFC カードをタッチしてください」を出す', async () => {
     const wrapper = await mountSuspended(NfcStatus)
     expect(wrapper.text()).toContain('NFC カードをタッチしてください')

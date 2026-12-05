@@ -315,6 +315,8 @@ describe('TenkoKiosk — 血圧が測れないとき遠隔点呼に切り替え�
     expect(getPendingSchedules).toHaveBeenCalledWith(EMPLOYEE.id)
     // 従来の遠隔点呼バナー (切替の文言ではない)
     expect(wrapper.text()).toContain('遠隔点呼モード — 運行管理者がビデオ通話で確認しています')
+    // 右上に重ね、スマホ幅では出さない
+    expect(wrapper.find('[data-testid="remote-banner"]').classes()).toEqual(expect.arrayContaining(['hidden', 'md:block', 'fixed', 'right-2']))
     // 切り替えボタンは出ない
     expect(escalateButton(wrapper)).toBeUndefined()
     // ★ 最初から遠隔点呼なら、運行管理者が要る最後の段 (指示確認・運行報告) まで部屋に入らない

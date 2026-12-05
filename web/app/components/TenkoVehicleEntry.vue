@@ -2,6 +2,7 @@
 import type { UpdateTenkoSessionVehicle, VehicleCandidate } from '~/types'
 import { evtArg } from '~/composables/useCoreS3Serial'
 import { getVehicleCandidates } from '~/utils/api'
+import { previewVehicleCandidates } from '~/utils/tenko-preview'
 
 /**
  * 車両番号の段 (自己点検表 業務前 二十 ハ)。点呼の開始 (再開) の直後に出る。
@@ -24,6 +25,10 @@ const props = defineProps<{
   manualRequired?: boolean
   /** 点呼セッション。渡したときだけテンキーと候補を出す */
   sessionId?: string
+  /** 画面確認: 候補をサーバーに聞かず見本から出す (テンキーで打って絞り込みを試せる) */
+  preview?: boolean
+  /** 横に広い置き場 (2 列の並び): テンキーと候補を左右に並べ、縦に伸ばさない */
+  sideBySide?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -56,10 +61,11 @@ function submitManual() {
   emit('submit', { vehicle_number: trimmed.value })
 }
 
-// テンキーで打った数字と候補。打つたびに引き直し、古い応答は捨てる。1 桁では候補が多すぎるので
+// 入力欄 (テンキーでも手でも打てる 1 つの欄) の最後の数字のかたまりで候補を引く — 「7601」でも
+// 「品川 100 あ 7601」でも 7601。打つたびに引き直し、古い応答は捨てる。1 桁では候補が多すぎるので
 // MIN_DIGITS 桁から引く
 const MIN_DIGITS = 2
-const digits = ref('')
+const digits = computed(() => props.modelValue.match(/(\d+)\D*$/)?.[1] ?? '')
 const candidates = ref<VehicleCandidate[]>([])
 const candidatesError = ref(false)
 let latestRequest = 0
@@ -68,6 +74,10 @@ watch(digits, async (q) => {
   candidatesError.value = false
   if (q.length < MIN_DIGITS || !props.sessionId) {
     candidates.value = []
+    return
+  }
+  if (props.preview) {
+    candidates.value = previewVehicleCandidates(q)
     return
   }
   try {
@@ -87,6 +97,9 @@ function pick(c: VehicleCandidate) {
   emit('submit', c.carins_cert_no ? { carins_cert_no: c.carins_cert_no } : { vehicle_number: c.vehicle_number })
 }
 
+/** 2 列の並びで、テンキーと候補を左右に置くか (テンキーを出すときだけ) */
+const wide = computed(() => props.sideBySide === true && !!props.sessionId)
+
 function officeLabel(c: VehicleCandidate): string {
   if (!c.office_name) return '営業所が未設定'
   return c.company_name ? `${c.company_name} ${c.office_name}` : c.office_name
@@ -94,8 +107,12 @@ function officeLabel(c: VehicleCandidate): string {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4" data-testid="vehicle-entry">
-    <template v-if="carinsAvailable">
+  <!--
+    入力欄は 1 つ: テンキーでも手でも打て、最後の数字で候補を絞る。候補に無ければその値で登録する。
+    wide (2 列の並び): 左に入力欄とテンキー、右に候補と「登録して次へ」(縦に伸ばさない)
+  -->
+  <div :class="wide ? 'grid grid-cols-2 gap-x-3 gap-y-2 items-start' : 'flex flex-col gap-4'" data-testid="vehicle-entry">
+    <div v-if="carinsAvailable" class="flex flex-col gap-2 col-span-2">
       <p class="text-sm text-gray-600">
         電子車検証を {{ readerLabel }} にかざすか、下で車両番号を選んでください
       </p>
@@ -105,28 +122,60 @@ function officeLabel(c: VehicleCandidate): string {
       <p v-else-if="manualRequired" data-testid="carins-not-matched" class="text-sm text-red-600">
         車検証に一致する車両が見つかりませんでした。車両番号を入力してください
       </p>
-    </template>
+    </div>
 
-    <div v-if="sessionId" class="flex flex-col gap-2" data-testid="vehicle-keypad">
-      <p class="text-sm text-gray-600">ナンバーの右側の数字 (例: 7601) を打って、候補から選んでください</p>
-      <EmployeeCodeKeypad v-model="digits" :show-submit="false" />
-      <p v-if="candidatesError" data-testid="vehicle-candidates-error" class="text-sm text-red-600">
-        候補を読み込めませんでした。下の欄に車両番号を入力してください
-      </p>
-      <p v-else-if="digits && digits.length < MIN_DIGITS" data-testid="vehicle-candidates-more" class="text-sm text-gray-500">
-        {{ MIN_DIGITS }} 桁以上打つと候補が出ます
-      </p>
-      <p v-else-if="digits && !candidates.length" data-testid="vehicle-candidates-empty" class="text-sm text-gray-500">
-        候補がありません。下の欄に車両番号を入力してください
-      </p>
-      <div class="flex flex-col gap-2">
+    <div :class="['flex flex-col gap-2', wide ? 'col-start-1 row-start-2' : '']">
+      <label class="text-sm text-gray-600" for="vehicle-number-input">
+        {{ sessionId ? 'ナンバーの右側の数字 (例: 7601) を打って候補から選ぶか、車両番号を入力' : '車両番号' }}
+      </label>
+      <input
+        id="vehicle-number-input"
+        data-testid="vehicle-number-input"
+        :value="modelValue"
+        type="text"
+        placeholder="車両番号"
+        class="w-full px-4 py-3 border border-gray-300 rounded-xl text-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+        @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
+        @keyup.enter="submitManual"
+      >
+      <EmployeeCodeKeypad
+        v-if="sessionId"
+        data-testid="vehicle-keypad"
+        :model-value="modelValue"
+        :show-submit="false"
+        hide-display
+        @update:model-value="(v: string) => emit('update:modelValue', v)"
+      />
+    </div>
+
+    <!--
+      候補の枠は高さを決めておき、その下の登録のボタンを動かさない (候補が多ければ枠の中だけ流れる)。
+      wide では左 (入力欄とテンキー) と同じ高さに揃える
+    -->
+    <div :class="wide ? 'col-start-2 row-start-2 self-stretch relative' : ''">
+      <div :class="['flex flex-col gap-2', wide ? 'absolute inset-0' : '']">
+      <div
+        v-if="sessionId"
+        data-testid="vehicle-candidates"
+        :class="['flex flex-col gap-2 overflow-y-auto rounded-xl border border-dashed border-gray-200 p-2', wide ? 'flex-1 min-h-0' : 'h-56']"
+      >
+        <p v-if="candidatesError" data-testid="vehicle-candidates-error" class="text-sm text-red-600">
+          候補を読み込めませんでした。車両番号を入力して登録してください
+        </p>
+        <p v-else-if="digits && digits.length < MIN_DIGITS" data-testid="vehicle-candidates-more" class="text-sm text-gray-500">
+          {{ MIN_DIGITS }} 桁以上打つと候補が出ます
+        </p>
+        <p v-else-if="digits && !candidates.length" data-testid="vehicle-candidates-empty" class="text-sm text-gray-500">
+          候補がありません。車両番号を入力して登録してください
+        </p>
         <button
           v-for="c in candidates"
           :key="`${c.vehicle_number}\n${c.carins_cert_no ?? ''}`"
           data-testid="vehicle-candidate"
           :data-linked="c.linked"
           :class="[
-            'w-full px-4 py-3 rounded-xl border text-left flex items-center justify-between gap-2',
+            'shrink-0 w-full px-4 rounded-xl border text-left flex items-center justify-between gap-2',
+            wide ? 'py-2' : 'py-3',
             c.linked ? 'bg-white border-gray-300 hover:bg-gray-50' : 'bg-amber-50 border-amber-300 hover:bg-amber-100',
           ]"
           @click="pick(c)"
@@ -135,28 +184,15 @@ function officeLabel(c: VehicleCandidate): string {
           <span :class="['text-xs', c.linked ? 'text-gray-500' : 'text-amber-800 font-medium']">{{ officeLabel(c) }}</span>
         </button>
       </div>
-    </div>
-
-    <div class="flex flex-col gap-2">
-      <label class="text-sm text-gray-600" for="vehicle-number-input">{{ sessionId ? '候補に無いときは車両番号を入力' : '車両番号' }}</label>
-      <input
-        id="vehicle-number-input"
-        data-testid="vehicle-number-input"
-        :value="modelValue"
-        type="text"
-        placeholder="車両番号"
-        class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
-        @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
-        @keyup.enter="submitManual"
-      >
       <button
         data-testid="submit-vehicle-number"
         :disabled="!trimmed"
         class="w-full px-6 py-3 bg-blue-600 text-white rounded-xl font-medium disabled:opacity-50 hover:bg-blue-700 transition-colors"
         @click="submitManual"
       >
-        登録して次へ
+        {{ sessionId ? 'この番号で登録して次へ' : '登録して次へ' }}
       </button>
+      </div>
     </div>
   </div>
 </template>
