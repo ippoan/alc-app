@@ -15,6 +15,11 @@ const props = defineProps<{
    * 運行管理者の入口) は付けない
    */
   licenseOnly?: boolean
+  /**
+   * 画面確認: 免許証を読んだ直後の表示 (緑の枠・読み取り・有効期限) を見本の値で出す。
+   * 値は有効期限の状態。機器からは何も受けない
+   */
+  previewRead?: LicenseExpiryStatus | null
 }>()
 
 const emit = defineEmits<{
@@ -60,6 +65,24 @@ const lastReadId = ref<string | null>(null)
 const readAnimation = ref(false)
 const licenseExpiryDate = ref<Date | null>(null)
 const licenseExpiryStatus = ref<LicenseExpiryStatus | null>(null)
+
+/** 画面確認の見本の有効期限 (今日からの日数) */
+const PREVIEW_EXPIRY_DAYS: Record<LicenseExpiryStatus, number> = { valid: 1000, expiring_soon: 20, expired: -10 }
+watch(() => props.previewRead, (status) => {
+  if (!status) {
+    lastReadId.value = null
+    readAnimation.value = false
+    licenseExpiryDate.value = null
+    licenseExpiryStatus.value = null
+    return
+  }
+  const expiry = new Date()
+  expiry.setDate(expiry.getDate() + PREVIEW_EXPIRY_DAYS[status])
+  lastReadId.value = '見本-0123456789'
+  readAnimation.value = true
+  licenseExpiryDate.value = expiry
+  licenseExpiryStatus.value = status
+}, { immediate: true })
 
 const showUpdateBanner = computed(() => {
   if (isAndroidApp.value) return false
@@ -180,8 +203,9 @@ const showNfcGuide = ref(false)
 
 <template>
   <div class="flex flex-col gap-3">
-    <!-- 接続ステータス -->
+    <!-- 接続ステータス (title: 見出しを同じ行の左に置く。状態は右に寄る) -->
     <div class="flex items-center gap-2 text-sm">
+      <slot name="title" />
       <span
         class="w-3 h-3 rounded-full"
         :class="{

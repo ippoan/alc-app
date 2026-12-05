@@ -5,6 +5,8 @@ import { TENKO_REMOTE_ESCALATION_REASONS } from '~/types'
 import { cancelTenkoSession, getEmployeeByNfcId, getEmployeeByCode, getTenkoSession, startMeasurement } from '~/utils/api'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 import { tenkoTypeLabel, isBpInPersonSession } from '~/utils/tenko-type'
+import { PREVIEW_MEDICAL } from '~/utils/tenko-preview'
+import type { LicenseExpiryStatus } from '~/utils/license'
 import { VEIN_NO_MATCH_MESSAGE, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
 import { reportApiFailure, reportFailure } from '~/utils/equipment-failure-report'
 import { kioskDeviceIdFromJwt } from '~/utils/kiosk-remote'
@@ -24,6 +26,52 @@ const props = defineProps<{
 const isPreview = props.previewMode === true
 /** 画面確認の操作帯の点呼種別 */
 const PREVIEW_TYPES = ['pre_operation', 'post_operation'] as const
+/** 画面確認: NFC の段で、免許証を読んだ直後の表示を出しているか (値は有効期限の状態) */
+const previewNfcRead = ref<LicenseExpiryStatus | null>(null)
+/** 画面確認の操作帯の、NFC を読んだ直後の表示 3 種 */
+const PREVIEW_NFC_READS: { key: LicenseExpiryStatus, label: string }[] = [
+  { key: 'valid', label: '読取後' },
+  { key: 'expiring_soon', label: '期限間近' },
+  { key: 'expired', label: '期限切れ' },
+]
+/** 画面確認の操作帯の、本人確認の段の表示 7 種 */
+const PREVIEW_VEIN_VIEWS = [
+  { key: 'waiting', label: '置いて待ち' },
+  { key: 'again', label: 'もう一度' },
+  { key: 'no_match', label: '不一致' },
+  { key: 'other_person', label: '別の人' },
+  { key: 'no_record', label: '記録なし' },
+  { key: 'missing', label: '未接続' },
+  { key: 'camera', label: 'カメラ不可' },
+] as const
+type PreviewVeinView = typeof PREVIEW_VEIN_VIEWS[number]['key']
+/** 画面確認: 本人確認の段で出している表示 */
+const previewVein = ref<PreviewVeinView | null>(null)
+/** 画面確認の操作帯で段へ移る (段の中の見本の表示は外す) */
+function previewGoToStep(key: TenkoStep) {
+  previewNfcRead.value = null
+  previewVein.value = null
+  previewGoTo(key)
+}
+/** 画面確認の操作帯で、本人確認の段の見本の表示へ移る */
+function previewShowVein(view: PreviewVeinView) {
+  previewGoTo('face_auth')
+  previewVein.value = view
+}
+/** 画面確認の操作帯で、NFC の段の読んだ直後の表示へ移る */
+function previewShowNfcRead(status: LicenseExpiryStatus) {
+  previewGoTo('nfc')
+  previewNfcRead.value = status
+}
+/** 画面確認を開いたとき最初から 2 列にする画面幅 (PC の幅) */
+const PREVIEW_TWO_COLUMN_MIN_WIDTH = 1200
+/** 画面確認: 2 列の並び (横画面と同じ。左に見出し・段、右に中身) で見るか。PC の幅なら最初から 2 列 */
+const previewTwoColumn = ref(false)
+onMounted(() => {
+  if (isPreview && window.innerWidth >= PREVIEW_TWO_COLUMN_MIN_WIDTH) previewTwoColumn.value = true
+})
+/** 2 列の並びにするか (横画面の端末か、画面確認で 2 列を選んだとき) */
+const twoColumn = computed(() => props.landscape === true || previewTwoColumn.value)
 /** 画面確認の操作帯を開いているか (たたむと右下の小さなボタンだけ残る) */
 const previewBarOpen = ref(true)
 /** 画面確認の操作帯で、段の一覧に無い画面 (途中で止まったときの画面) */
@@ -74,6 +122,12 @@ const {
   onInstructionConfirm, onReportSubmit,
   interrupt, reset, previewGoTo, previewNext, previewSetType, stepKeys,
 } = useTenkoKiosk({ remoteMode: props.remoteMode, allowResume: true, preview: isPreview })
+// NFC の段を離れたら (次へ・NFC を読んだ等)、読んだ直後の表示は外す
+// (sync: 操作帯で別の段から移って見本の表示を立てたとき、後から消さないように)
+watch(step, (s) => {
+  if (s !== 'nfc') previewNfcRead.value = null
+  if (s !== 'face_auth') previewVein.value = null
+}, { flush: 'sync' })
 
 // carrying_items ステップに入ったら携行品マスタをロード
 watch(() => step.value, (s) => {
@@ -480,6 +534,11 @@ async function onManualSubmit() {
 // (2026-11-01 決定) — つながっていない端末は顔認証に逃がさず、この段で止める (デモだけは顔認証の画面)。
 const veinSerial = useVeinSerial()
 // 照合の手順・接続・写しの同期・指の合図は 3 つの入口で共通 (useVeinEmployeeIdentify)
+/** 最初の段で特定した人と別の人の指だったとき */
+function otherPersonVeinMessage() {
+  return `${employeeName.value || '最初に確認した人'}さんの指静脈と一致しません。本人の指を置いてください`
+}
+const VEIN_NO_RECORD_MESSAGE = 'この人の承認済みの指静脈の記録がありません。登録して運行管理者の承認を受けてください'
 const vein = useVeinEmployeeIdentify({
   label: 'kiosk',
   missMessage: VEIN_NO_MATCH_MESSAGE,
@@ -488,7 +547,7 @@ const vein = useVeinEmployeeIdentify({
   // 別の人なら理由を出して置き直させる
   onEmployee: (emp) => {
     if (emp.id !== employeeId.value) {
-      return `${employeeName.value || '最初に確認した人'}さんの指静脈と一致しません。本人の指を置いてください`
+      return otherPersonVeinMessage()
     }
     if (identityFaceByKiosk.value) void captureIdentityFaceAndAuth()
     else onFaceAuthResult({ verified: true, similarity: 0, skipped: true, method: 'vein' })
@@ -498,7 +557,7 @@ const vein = useVeinEmployeeIdentify({
   isIdle: () => useVeinForIdentity.value && !vein.busy.value,
   // 本人は最初の段で決まっている: その人の記録だけをモジュールに用意して 1:1 で照合する (Refs ippoan/alc-app-s3#352)
   expectedEmployeeId: () => employeeId.value || null,
-  noRecordMessage: 'この人の承認済みの指静脈の記録がありません。登録して運行管理者の承認を受けてください',
+  noRecordMessage: VEIN_NO_RECORD_MESSAGE,
   // 指静脈リーダー (Vein Station) の読み取り・記録の用意の失敗だけを故障として残す。
   // 不一致・別人・未承認・指を置かなかった、は利用者側のことなので残さない
   onDeviceError: () => reportFailure({
@@ -515,10 +574,11 @@ const useVeinForIdentity = computed(() =>
   && veinSerial.isSupported && veinSerial.isConnected.value,
 )
 /** 本人確認の段で止めている理由 (Vein Station が無い)。`null` なら止めていない */
+const VEIN_STATION_MISSING_MESSAGE = 'Vein Station (指静脈読み取り端末) が接続されていません。USB でつないでください'
 const veinMissingReason = computed<string | null>(() => {
   if (isDemoMode.value || isPreview) return null
   if (!veinSerial.isSupported) return 'この端末では指静脈を読めません (Chrome の Web Serial が要ります)。遠隔点呼・自動点呼は Vein Station をつないだ PC で行ってください'
-  if (!veinSerial.isConnected.value) return 'Vein Station (指静脈読み取り端末) が接続されていません。USB でつないでください'
+  if (!veinSerial.isConnected.value) return VEIN_STATION_MISSING_MESSAGE
   return null
 })
 
@@ -580,6 +640,22 @@ const identityFaceByKiosk = computed(() => !isDemoMode.value && !isPreview && re
 /** 撮れなかったときの案内 (撮れなければ点呼を始めない) */
 const identityFaceError = ref<string | null>(null)
 const IDENTITY_FACE_FAILED_MESSAGE = 'カメラで顔を撮れなかったため点呼を始められません。運行管理者に連絡してください'
+
+// 画面確認: 本人確認の段の表示 (指を置く前後・失敗) を見本で出す。機器には触れず、表示だけを差し替える
+const previewVeinMessages: Record<PreviewVeinView, () => string | null> = {
+  waiting: () => null,
+  again: () => null,
+  no_match: () => VEIN_NO_MATCH_MESSAGE,
+  other_person: otherPersonVeinMessage,
+  no_record: () => VEIN_NO_RECORD_MESSAGE,
+  missing: () => null,
+  camera: () => null,
+}
+const veinBusyShown = computed(() => previewVein.value === 'waiting' || previewVein.value === 'again' || vein.busy.value)
+const veinAgainShown = computed(() => previewVein.value === 'again' || vein.again.value)
+const veinErrorShown = computed(() => (previewVein.value && previewVeinMessages[previewVein.value]()) || vein.error.value)
+const veinMissingShown = computed(() => previewVein.value === 'missing' ? VEIN_STATION_MISSING_MESSAGE : veinMissingReason.value)
+const identityFaceErrorShown = computed(() => previewVein.value === 'camera' ? IDENTITY_FACE_FAILED_MESSAGE : identityFaceError.value)
 
 // 本人確認の段に入ったらカメラを起こし、出たら止める
 watch(step, async (s, prev) => {
@@ -718,14 +794,14 @@ onUnmounted(() => {
 
 <template>
   <div :class="[
-    'w-full flex-1 overflow-y-auto p-4',
-    landscape ? 'flex gap-4 max-w-4xl mx-auto' : 'flex flex-col items-center'
+    'w-full flex-1 overflow-y-auto px-4 pb-4 pt-1',
+    twoColumn ? 'flex gap-4 max-w-6xl mx-auto' : 'flex flex-col items-center'
   ]">
     <!-- 左列 (横画面) / 上部 (縦画面): バナー + ステップ -->
-    <div :class="landscape ? 'w-2/5 flex flex-col shrink-0' : 'w-full flex flex-col items-center'">
+    <div :class="twoColumn ? 'w-2/5 flex flex-col shrink-0' : 'w-full flex flex-col items-center'">
       <!-- 遠隔点呼 ビデオ通話 -->
       <ClientOnly>
-        <div v-if="showVideoCall" :class="['w-full mb-4', landscape ? '' : 'max-w-md']">
+        <div v-if="showVideoCall" :class="['w-full mb-4', twoColumn ? '' : 'max-w-md']">
           <TenkoVideoCall
             :local-stream="combinedStream"
             :remote-stream="webRtc.remoteStream.value"
@@ -750,11 +826,12 @@ onUnmounted(() => {
         </div>
       </ClientOnly>
 
-      <!-- 遠隔点呼バナー -->
+      <!-- 遠隔点呼バナー: 点呼の画面を押し下げないよう右上に重ねる。スマホ幅では出さない -->
       <ClientOnly>
         <div
           v-if="isRemote"
-          :class="['w-full bg-blue-50 border border-blue-200 rounded-lg px-3 py-1 mb-1 text-center text-xs text-blue-700 font-medium', landscape ? '' : 'max-w-md']"
+          data-testid="remote-banner"
+          class="hidden md:block fixed top-2 right-2 z-40 max-w-xs bg-blue-50/95 border border-blue-200 rounded-lg px-3 py-1 text-xs text-blue-700 font-medium shadow-sm"
         >
           {{ escalatedToRemote
             ? `遠隔点呼に切り替えました${escalationReason ? ` (${escalationReason})` : ''} — 運行管理者がビデオ通話で確認しています`
@@ -766,7 +843,7 @@ onUnmounted(() => {
       <ClientOnly>
         <div
           v-if="isDemoMode"
-          :class="['w-full bg-purple-50 border border-purple-200 rounded-xl px-4 py-2 mb-2 text-center text-sm text-purple-700 font-medium', landscape ? '' : 'max-w-md']"
+          :class="['w-full bg-purple-50 border border-purple-200 rounded-xl px-4 py-2 mb-2 text-center text-sm text-purple-700 font-medium', twoColumn ? '' : 'max-w-md']"
         >
           デモモード — 実機不要で点呼フローを体験できます
         </div>
@@ -778,7 +855,7 @@ onUnmounted(() => {
         v-if="isPreview && previewBarOpen"
         data-testid="preview-bar"
         title="画面確認 — 点呼は記録されません"
-        class="fixed right-0 top-1/2 -translate-y-1/2 z-50 flex flex-col items-stretch gap-1 p-1 max-h-[95vh] overflow-y-auto bg-amber-50/95 border border-r-0 border-amber-300 rounded-l-lg text-amber-900 text-xs whitespace-nowrap shadow"
+        class="fixed right-0 top-14 z-50 flex flex-col items-stretch gap-0.5 p-1 max-h-[calc(100vh-12rem)] overflow-y-auto bg-amber-50/95 border border-r-0 border-amber-300 rounded-l-lg text-amber-900 text-xs whitespace-nowrap shadow"
       >
         <span class="font-bold shrink-0 text-center">画面確認<span class="sr-only"> — 点呼は記録されません</span></span>
         <button
@@ -791,24 +868,58 @@ onUnmounted(() => {
         >
           {{ tenkoTypeLabel(t) }}
         </button>
-        <hr class="shrink-0 border-amber-300">
         <button
-          v-for="(key, i) in stepKeys"
-          :key="key"
-          :data-testid="`preview-step-${key}`"
-          class="shrink-0 px-2 py-0.5 rounded-full border"
-          :class="step === key ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
-          @click="previewGoTo(key)"
+          data-testid="preview-two-column"
+          class="shrink-0 px-2 py-0.5 rounded border font-bold"
+          :class="previewTwoColumn ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
+          @click="previewTwoColumn = !previewTwoColumn"
         >
-          {{ stepLabels[i] }}
+          2 列
         </button>
+        <hr class="shrink-0 border-amber-300">
+        <template v-for="(key, i) in stepKeys" :key="key">
+          <button
+            :data-testid="`preview-step-${key}`"
+            class="shrink-0 px-2 py-0 rounded-full border"
+            :class="step === key && !(key === 'nfc' && previewNfcRead) && !(key === 'face_auth' && previewVein) ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
+            @click="previewGoToStep(key)"
+          >
+            {{ stepLabels[i] }}
+          </button>
+          <!-- NFC を読んだ直後の表示 (緑の枠・読み取り・免許証の有効期限) -->
+          <template v-if="key === 'nfc'">
+            <button
+              v-for="r in PREVIEW_NFC_READS"
+              :key="r.key"
+              :data-testid="`preview-nfc-read-${r.key}`"
+              class="shrink-0 ml-3 px-2 py-0 rounded-full border"
+              :class="step === 'nfc' && previewNfcRead === r.key ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
+              @click="previewShowNfcRead(r.key)"
+            >
+              {{ r.label }}
+            </button>
+          </template>
+          <!-- 本人確認の段の表示 (指を置く前後・失敗) -->
+          <template v-if="key === 'face_auth'">
+            <button
+              v-for="v in PREVIEW_VEIN_VIEWS"
+              :key="v.key"
+              :data-testid="`preview-vein-${v.key}`"
+              class="shrink-0 ml-3 px-2 py-0 rounded-full border"
+              :class="step === 'face_auth' && previewVein === v.key ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
+              @click="previewShowVein(v.key)"
+            >
+              {{ v.label }}
+            </button>
+          </template>
+        </template>
         <button
           v-for="extra in PREVIEW_EXTRA_STEPS"
           :key="extra.key"
           :data-testid="`preview-step-${extra.key}`"
-          class="shrink-0 px-2 py-0.5 rounded-full border"
+          class="shrink-0 px-2 py-0 rounded-full border"
           :class="step === extra.key ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-300'"
-          @click="previewGoTo(extra.key)"
+          @click="previewGoToStep(extra.key)"
         >
           {{ extra.label }}
         </button>
@@ -839,19 +950,19 @@ onUnmounted(() => {
 
       <!-- デモ用点呼予定作成 (NFCステップのみ表示) -->
       <ClientOnly>
-        <DemoScheduleCreator v-if="isDemoMode && !isRemote && step === 'nfc'" :class="['w-full mb-4', landscape ? '' : 'max-w-md']" />
+        <DemoScheduleCreator v-if="isDemoMode && !isRemote && step === 'nfc'" :class="['w-full mb-4', twoColumn ? '' : 'max-w-md']" />
       </ClientOnly>
 
       <!-- 顔データ同期中 -->
       <div
         v-if="isFaceSyncing"
-        :class="['w-full bg-green-50 border border-green-200 rounded-xl px-4 py-2 mb-2 text-center text-sm text-green-700', landscape ? '' : 'max-w-md']"
+        :class="['w-full bg-green-50 border border-green-200 rounded-xl px-4 py-2 mb-2 text-center text-sm text-green-700', twoColumn ? '' : 'max-w-md']"
       >
         顔データ同期中...
       </div>
 
-      <header :class="['w-full text-center', landscape ? 'py-1' : 'max-w-md py-2']">
-        <h1 :class="['font-bold text-gray-800', landscape ? 'text-lg' : 'text-2xl']">{{ isRemote ? '遠隔点呼' : '自動点呼' }}</h1>
+      <header :class="['w-full text-center', twoColumn ? 'py-1' : 'max-w-md pt-0 pb-2']">
+        <h1 :class="['font-bold text-gray-800', twoColumn ? 'text-lg' : 'text-2xl']">{{ isRemote ? '遠隔点呼' : '自動点呼' }}</h1>
         <!-- 点呼種別 (遠隔点呼かつ乗務員未特定のみトグル。予定に依存せず画面で選ぶ。Refs #310) -->
         <div v-if="remoteMode && step === 'nfc'" class="flex gap-3 mt-2 w-full max-w-md mx-auto">
           <button
@@ -883,12 +994,18 @@ onUnmounted(() => {
         </p>
         <p v-if="employeeName && step !== 'nfc'" class="mt-1 text-sm font-medium text-gray-600">{{ employeeName }}</p>
 
-        <!-- ステップインジケーター -->
-        <div v-if="step !== 'nfc'" :class="['flex items-center mt-3 flex-wrap gap-y-1', landscape ? 'justify-center gap-x-0.5' : 'justify-center']">
+        <!-- ステップインジケーター (2 列のときは左の列に縦 1 列で並べ、矢印は出さない) -->
+        <div
+          v-if="step !== 'nfc'"
+          data-testid="step-indicator"
+          :class="['flex items-center mt-3', twoColumn ? 'flex-col gap-1' : 'flex-wrap gap-y-1 justify-center']"
+        >
           <template v-for="(s, i) in stepLabels" :key="i">
             <div
-              class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap"
+              class="flex items-center gap-1.5 px-3 rounded-full text-xs font-bold whitespace-nowrap"
               :class="{
+                'w-36 justify-center py-1': twoColumn,
+                'py-1.5': !twoColumn,
                 'bg-blue-600 text-white': i === currentStepIndex,
                 'bg-green-500 text-white': i < currentStepIndex,
                 'bg-gray-200 text-gray-400': i > currentStepIndex,
@@ -900,7 +1017,7 @@ onUnmounted(() => {
               {{ s }}
             </div>
             <svg
-              v-if="i < stepLabels.length - 1"
+              v-if="!twoColumn && i < stepLabels.length - 1"
               class="w-4 h-4 mx-1 shrink-0"
               :class="i < currentStepIndex ? 'text-green-400' : 'text-gray-300'"
               fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"
@@ -914,7 +1031,7 @@ onUnmounted(() => {
       </header>
 
       <!-- リセットリンク (横画面時は左列に配置) -->
-      <div v-if="landscape && step !== 'nfc'" class="mt-auto pt-2">
+      <div v-if="twoColumn && step !== 'nfc'" class="mt-auto pt-2">
         <div class="flex justify-center">
           <button class="text-gray-500 hover:text-gray-700 text-sm" @click="handleReset">
             最初からやり直す
@@ -924,7 +1041,7 @@ onUnmounted(() => {
     </div>
 
     <!-- 右列 (横画面) / メインコンテンツ (縦画面) -->
-    <main :class="['w-full flex-1', landscape ? 'min-h-0 overflow-y-auto' : 'max-w-md']">
+    <main :class="['w-full flex-1', twoColumn ? 'min-h-0 overflow-y-auto' : 'max-w-md']">
       <!-- グローバルエラー -->
       <div v-if="startNotice" data-testid="start-notice" class="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4 text-sm text-amber-800">
         {{ startNotice }}
@@ -941,10 +1058,13 @@ onUnmounted(() => {
       <!-- Step 1: NFC / 手動入力 -->
       <div v-else-if="step === 'nfc'" class="flex flex-col gap-4">
         <div class="bg-white rounded-2xl p-4 shadow-sm">
-          <h2 class="text-lg font-semibold text-gray-700 mb-4">乗務員ID</h2>
-
           <div v-if="!useManualInput && !isDemoMode">
-            <NfcStatus license-only @read="onNfcRead" />
+            <NfcStatus license-only :preview-read="previewNfcRead" @read="onNfcRead">
+              <!-- 見出しと NFC の状態を 1 行に -->
+              <template #title>
+                <h2 class="text-lg font-semibold text-gray-700 mr-auto">乗務員ID</h2>
+              </template>
+            </NfcStatus>
             <button
               class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"
               @click="useManualInput = true"
@@ -954,6 +1074,7 @@ onUnmounted(() => {
           </div>
 
           <div v-else>
+            <h2 class="text-lg font-semibold text-gray-700 mb-4">乗務員ID</h2>
             <p class="text-sm text-gray-500 mb-4">
               {{ isDemoMode ? 'デモ: 社員番号を入力してください' : '社員番号を入力してください' }}
             </p>
@@ -1012,19 +1133,19 @@ onUnmounted(() => {
           />
           <template v-else>
             <h2 class="text-lg font-semibold text-gray-700 mb-4">指静脈で本人確認</h2>
-            <p v-if="veinMissingReason" data-testid="vein-missing" class="text-sm text-red-600">{{ veinMissingReason }}</p>
+            <p v-if="veinMissingShown" data-testid="vein-missing" class="text-sm text-red-600">{{ veinMissingShown }}</p>
             <template v-else>
               <p class="text-sm text-gray-600 mb-4">{{ employeeName }}さん、Vein Station に指を置いてください</p>
               <button
                 data-testid="vein-identify"
-                :disabled="vein.busy.value"
+                :disabled="veinBusyShown"
                 class="w-full px-6 py-3 bg-emerald-600 text-white rounded-xl font-medium disabled:opacity-50 hover:bg-emerald-700 transition-colors"
                 @click="onVeinIdentifyClick"
               >
-                {{ vein.busy.value ? (vein.again.value ? 'もう一度置いてください…' : '指を置いてください…') : '指静脈で本人確認' }}
+                {{ veinBusyShown ? (veinAgainShown ? 'もう一度置いてください…' : '指を置いてください…') : '指静脈で本人確認' }}
               </button>
-              <p v-if="vein.error.value" data-testid="vein-error" class="mt-2 text-sm text-red-600">{{ vein.error.value }}</p>
-              <p v-if="identityFaceError" data-testid="identity-face-error" class="mt-2 text-sm text-red-600">{{ identityFaceError }}</p>
+              <p v-if="veinErrorShown" data-testid="vein-error" class="mt-2 text-sm text-red-600">{{ veinErrorShown }}</p>
+              <p v-if="identityFaceErrorShown" data-testid="identity-face-error" class="mt-2 text-sm text-red-600">{{ identityFaceErrorShown }}</p>
               <!-- 本人確認のときの顔を撮るカメラのプレビュー (v-show: start の時点で video が在る必要がある) -->
               <video
                 v-show="identityFaceByKiosk"
@@ -1048,6 +1169,8 @@ onUnmounted(() => {
             v-model="vehicleInput"
             :manual-required="vehicleManualRequired"
             :session-id="session?.id"
+            :preview="isPreview"
+            :side-by-side="twoColumn"
             @submit="onVehicleSubmit"
           />
         </div>
@@ -1099,8 +1222,29 @@ onUnmounted(() => {
             血圧は測定台で測った値を使います。測っていないときは遠隔点呼に切り替わります。
           </p>
 
+          <!-- 画面確認: 機器につながず、見本の値を出す -->
+          <div v-if="isPreview" data-testid="preview-medical" class="flex flex-col gap-3">
+            <div class="grid grid-cols-2 gap-2 text-center">
+              <div class="rounded-xl bg-gray-50 p-3">
+                <p class="text-xs text-gray-500">体温</p>
+                <p class="text-2xl font-bold text-gray-800">{{ PREVIEW_MEDICAL.temperature }} ℃</p>
+              </div>
+              <div v-if="showBpUi" class="rounded-xl bg-gray-50 p-3">
+                <p class="text-xs text-gray-500">血圧 (脈拍)</p>
+                <p class="text-2xl font-bold text-gray-800">{{ PREVIEW_MEDICAL.systolic }}/{{ PREVIEW_MEDICAL.diastolic }}</p>
+                <p class="text-xs text-gray-500">{{ PREVIEW_MEDICAL.pulse }} 拍/分</p>
+              </div>
+            </div>
+            <button
+              data-testid="preview-medical-next"
+              class="w-full py-3 rounded-xl bg-blue-600 text-white font-medium"
+              @click="onManualMedicalSubmit({ ...PREVIEW_MEDICAL })"
+            >
+              次へ
+            </button>
+          </div>
           <BleStatus
-            v-if="!isDemoMode"
+            v-else-if="!isDemoMode"
             :allow-skip="false"
             :hide-bp-status="!showBpUi"
             @next="onMedicalNext"
@@ -1283,7 +1427,7 @@ onUnmounted(() => {
     </main>
 
     <!-- ナビゲーション (縦画面時のみ。横画面時は左列に配置) -->
-    <footer v-if="!landscape" class="w-full max-w-md py-4">
+    <footer v-if="!twoColumn" class="w-full max-w-md py-4">
       <div class="flex justify-center gap-4">
         <button
           v-if="step !== 'nfc'"

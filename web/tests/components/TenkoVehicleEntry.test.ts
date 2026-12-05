@@ -27,8 +27,13 @@ vi.mock('~/utils/api', () => ({
   getVehicleCandidates: (...args: unknown[]) => getVehicleCandidates(...args),
 }))
 
-async function mountEntry(props: { modelValue?: string, manualRequired?: boolean, sessionId?: string } = {}) {
-  return await mountSuspended(TenkoVehicleEntry, { props: { modelValue: '', ...props } })
+/** 親の v-model と同じく、update:modelValue を props に戻す (入力欄とテンキーが同じ値を打つため) */
+async function mountEntry(props: { modelValue?: string, manualRequired?: boolean, sessionId?: string, preview?: boolean, sideBySide?: boolean } = {}) {
+  let w: Awaited<ReturnType<typeof mountSuspended>>
+  w = await mountSuspended(TenkoVehicleEntry, {
+    props: { modelValue: '', ...props, 'onUpdate:modelValue': (v: string) => w.setProps({ modelValue: v }) },
+  })
+  return w
 }
 
 const input = (w: Awaited<ReturnType<typeof mountEntry>>) => w.find('[data-testid="vehicle-number-input"]')
@@ -170,7 +175,9 @@ describe('TenkoVehicleEntry', () => {
       ])
       expect(cards(w)[2]!.classes()).toContain('bg-amber-50')
       expect(cards(w)[0]!.classes()).not.toContain('bg-amber-50')
-      expect(w.text()).toContain('候補に無いときは車両番号を入力')
+      expect(w.text()).toContain('候補から選ぶか、車両番号を入力')
+      // 入力欄にも同じ値が出る (テンキーと入力欄は 1 つ)
+      expect((input(w).element as HTMLInputElement).value).toBe('76')
       w.unmount()
     })
 
@@ -231,5 +238,42 @@ describe('TenkoVehicleEntry', () => {
       expect(w.text()).toContain('車両番号')
       w.unmount()
     })
+  })
+})
+
+describe('TenkoVehicleEntry 画面確認 (preview)', () => {
+  it('打った数字で見本の候補を絞り込み、サーバーには聞かない', async () => {
+    getVehicleCandidates.mockReset()
+    const w = await mountEntry({ sessionId: 'preview-session', preview: true })
+    const labels = () => w.findAll('[data-testid="vehicle-candidate"]').map(b => b.find('span').text())
+    expect(labels()).toEqual([])
+    await input(w).setValue('76')
+    await flushPromises()
+    expect(labels()).toEqual(['見本 100 あ 7601', '見本 100 い 7602', '見本 130 う 7610', '見本 800 え 1760'])
+    // 手で車両番号まで打っても、最後の数字で絞る
+    await input(w).setValue('見本 100 あ 7601')
+    await flushPromises()
+    expect(labels()).toEqual(['見本 100 あ 7601'])
+    await input(w).setValue('99')
+    await flushPromises()
+    expect(w.find('[data-testid="vehicle-candidates-empty"]').exists()).toBe(true)
+    expect(getVehicleCandidates).not.toHaveBeenCalled()
+  })
+
+  it('sideBySide なら入力欄とテンキーを左、候補と登録を右に並べる (既定は縦)', async () => {
+    const col = await mountEntry({ sessionId: 's' })
+    expect(col.find('[data-testid="vehicle-entry"]').classes()).toContain('flex-col')
+    getVehicleCandidates.mockResolvedValue([{ vehicle_number: '品川 1', carins_cert_no: null, office_name: null, company_name: null, linked: true, device_office: true }])
+    const side = await mountEntry({ sessionId: 's', sideBySide: true })
+    expect(side.find('[data-testid="vehicle-entry"]').classes()).toContain('grid-cols-2')
+    await input(side).setValue('12')
+    await flushPromises()
+    expect(side.find('[data-testid="vehicle-candidate"]').classes()).toContain('py-2')
+    // 候補の枠は左と同じ高さに伸ばし (中だけ流れる)、縦並びでは高さを決めておく。どちらも登録のボタンは枠の下
+    expect(side.find('[data-testid="vehicle-candidates"]').classes()).toContain('flex-1')
+    expect(col.find('[data-testid="vehicle-candidates"]').classes()).toContain('h-56')
+    // テンキーを出さない (セッションが無い) ときは並べない
+    const noKeypad = await mountEntry({ sideBySide: true })
+    expect(noKeypad.find('[data-testid="vehicle-entry"]').classes()).toContain('flex-col')
   })
 })

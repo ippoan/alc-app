@@ -6,14 +6,18 @@
  * 点呼の車両番号の段 (`TenkoVehicleEntry`) は候補を選んで決めるので、`showSubmit` を false にして決定を出さない
  */
 const code = defineModel<string>({ default: '' })
-withDefaults(defineProps<{ showSubmit?: boolean }>(), { showSubmit: true })
+withDefaults(defineProps<{
+  showSubmit?: boolean
+  /** 打った値の表示を出さない (親が自分の入力欄に出すとき。点呼の車両番号の段) */
+  hideDisplay?: boolean
+}>(), { showSubmit: true, hideDisplay: false })
 const emit = defineEmits<{ submit: [code: string] }>()
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
 </script>
 
 <template>
   <div>
-    <div data-testid="code-display" class="h-12 mb-2 px-4 flex items-center justify-center border border-gray-300 rounded-xl text-2xl font-mono tracking-widest text-gray-800">
+    <div v-if="!hideDisplay" data-testid="code-display" class="h-12 mb-2 px-4 flex items-center justify-center border border-gray-300 rounded-xl text-2xl font-mono tracking-widest text-gray-800">
       {{ code }}
     </div>
     <div class="grid grid-cols-3 gap-2">

@@ -194,6 +194,105 @@ describe('TenkoKiosk 画面確認 (previewMode)', () => {
     expectUntouched()
   })
 
+  it('NFC を読んだ直後の表示 (読取後・期限間近・期限切れ) を NFC の段に出し、段を移ると外れる', async () => {
+    const w = await mountPreview()
+    const nfc = () => w.findComponent({ name: 'NfcStatus' })
+    expect(nfc().props('previewRead')).toBeNull()
+    for (const key of ['valid', 'expiring_soon', 'expired']) {
+      await w.find(`[data-testid="preview-nfc-read-${key}"]`).trigger('click')
+      expect(nfc().props('previewRead')).toBe(key)
+      expect(w.find(`[data-testid="preview-nfc-read-${key}"]`).classes()).toContain('bg-amber-600')
+      expect(w.find('[data-testid="preview-step-nfc"]').classes()).not.toContain('bg-amber-600')
+    }
+    // NFC の段のボタンで読む前の表示に戻る
+    await w.find('[data-testid="preview-step-nfc"]').trigger('click')
+    expect(nfc().props('previewRead')).toBeNull()
+    // 読んだ直後の表示から「次へ」で段を移ると外れる
+    await w.find('[data-testid="preview-nfc-read-valid"]').trigger('click')
+    await w.find('[data-testid="preview-next"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-testid="preview-step-nfc"]').trigger('click')
+    expect(nfc().props('previewRead')).toBeNull()
+    expectUntouched()
+  })
+
+  it('本人確認の段の表示 7 種を別の段からでも出せて、段を移ると外れる', async () => {
+    const w = await mountPreview()
+    const btn = () => w.find('[data-testid="vein-identify"]')
+    const show = async (key: string) => {
+      await w.find(`[data-testid="preview-step-vehicle"]`).trigger('click')
+      await w.find(`[data-testid="preview-vein-${key}"]`).trigger('click')
+      expect(w.find(`[data-testid="preview-vein-${key}"]`).classes()).toContain('bg-amber-600')
+      expect(w.find('[data-testid="preview-step-face_auth"]').classes()).not.toContain('bg-amber-600')
+    }
+    await show('waiting')
+    expect(btn().text()).toBe('指を置いてください…')
+    expect(btn().attributes('disabled')).toBeDefined()
+    await show('again')
+    expect(btn().text()).toBe('もう一度置いてください…')
+    await show('no_match')
+    expect(w.find('[data-testid="vein-error"]').text()).toContain('一致する乗務員が見つかりません')
+    await show('other_person')
+    expect(w.find('[data-testid="vein-error"]').text()).toContain('見本 太郎さんの指静脈と一致しません')
+    await show('no_record')
+    expect(w.find('[data-testid="vein-error"]').text()).toContain('承認済みの指静脈の記録がありません')
+    await show('missing')
+    expect(w.find('[data-testid="vein-missing"]').text()).toContain('Vein Station')
+    await show('camera')
+    expect(w.find('[data-testid="identity-face-error"]').text()).toContain('カメラで顔を撮れなかった')
+    // 本人確認のボタンで元の表示に戻る
+    await w.find('[data-testid="preview-step-face_auth"]').trigger('click')
+    expect(btn().text()).toBe('指静脈で本人確認')
+    expect(w.find('[data-testid="vein-error"]').exists()).toBe(false)
+    expect(w.find('[data-testid="identity-face-error"]').exists()).toBe(false)
+    // 表示を出したまま次へで段を移ると外れる
+    await show('no_match')
+    await w.find('[data-testid="preview-next"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="preview-vein-no_match"]').classes()).not.toContain('bg-amber-600')
+    expectUntouched()
+  })
+
+  it('PC の幅 (1200px 以上) で開くと最初から 2 列', async () => {
+    const before = window.innerWidth
+    window.innerWidth = 1600
+    try {
+      const w = await mountPreview()
+      expect(w.find('div').classes()).toContain('max-w-6xl')
+    }
+    finally {
+      window.innerWidth = before
+    }
+  })
+
+  it('「2 列」で横画面と同じ 2 列の並びに切り替わり、もう一度押すと戻る', async () => {
+    const w = await mountPreview()
+    const root = () => w.find('div').classes()
+    expect(root()).toContain('flex-col')
+    await w.find('[data-testid="preview-step-vehicle"]').trigger('click')
+    const arrows = () => w.find('[data-testid="step-indicator"]').findAll('svg path[d="M9 5l7 7-7 7"]').length
+    expect(arrows()).toBeGreaterThan(0)
+    await w.find('[data-testid="preview-two-column"]').trigger('click')
+    expect(root()).toContain('max-w-6xl')
+    // 段の並びは縦 1 列、矢印は出さない
+    expect(w.find('[data-testid="step-indicator"]').classes()).toContain('flex-col')
+    expect(arrows()).toBe(0)
+    expect(w.find('[data-testid="preview-two-column"]').classes()).toContain('bg-amber-600')
+    await w.find('[data-testid="preview-two-column"]').trigger('click')
+    expect(root()).toContain('flex-col')
+  })
+
+  it('体温・血圧の段は機器につながず見本の値を出し、次へで自己申告へ', async () => {
+    const w = await mountPreview()
+    await w.find('[data-testid="preview-step-medical"]').trigger('click')
+    expect(w.find('[data-testid="preview-medical"]').text()).toContain('36.5')
+    expect(w.findComponent({ name: 'BleStatus' }).exists()).toBe(false)
+    await w.find('[data-testid="preview-medical-next"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="preview-step-self_declaration"]').classes()).toContain('bg-amber-600')
+    expectUntouched()
+  })
+
   it('体温・血圧の段で遠隔点呼に切り替えても通話はつながない', async () => {
     const w = await mountPreview()
     await w.find('[data-testid="preview-step-medical"]').trigger('click')
