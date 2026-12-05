@@ -327,6 +327,14 @@ const shouldConnectRemote = computed(
 const showVideoCall = computed(
   () => isRemote.value && isRemoteCallStep.value,
 )
+/**
+ * 2 列で画面の上に重ねた通話 (modal) を開いているか。閉じても通話は続く (音声を止めないよう表示を隠すだけ)。
+ * 通話が始まるたびに開き直す
+ */
+const videoModalOpen = ref(true)
+watch(showVideoCall, (shown) => {
+  if (shown) videoModalOpen.value = true
+})
 
 // 点呼が閉じたら (完了・中止) 通話の部屋から出る。残ると運行管理者の画面の「接続待ちデバイス」に
 // 終わった点呼が出続ける (2026-11-01 実機)。**判定待ちの間は出ない**。最初の画面に戻るときの
@@ -805,17 +813,47 @@ onUnmounted(() => {
 <template>
   <div :class="[
     'w-full flex-1 overflow-y-auto px-4 pb-4 pt-1',
-    twoColumn ? 'flex gap-4 max-w-6xl mx-auto' : 'flex flex-col items-center'
+    twoColumn ? 'flex flex-wrap content-start justify-center gap-4 max-w-[66.667%] mx-auto' : 'flex flex-col items-center'
   ]">
+    <!-- 2 列で通話を閉じたあと、もう一度開く (2 列の上に横いっぱいで出す) -->
+    <ClientOnly>
+      <!-- 横いっぱいの入れ物で包んで 1 段を占め、ボタンは 2 列の幅 (左 144 + 間 16 + 右 448px) に合わせる -->
+      <div v-if="showVideoCall && twoColumn && !videoModalOpen" class="basis-full flex justify-center">
+        <button
+          type="button"
+          data-testid="kiosk-video-open"
+          class="w-full max-w-[38rem] py-2 rounded-xl bg-gray-900 text-white text-sm font-bold"
+          @click="videoModalOpen = true"
+        >
+          通話を表示
+        </button>
+      </div>
+    </ClientOnly>
     <!-- 左列 (横画面) / 上部 (縦画面): バナー + ステップ。
-         2 列の左の列は見出しと段だけなら細く (中身との間を空けすぎない)、ビデオ通話を出すときは映像のぶん広く -->
+         2 列の左の列は見出しと段だけなので細く (中身との間を空けすぎない)。ビデオ通話は 2 列では画面の上に重ねて出す -->
     <div
       data-testid="kiosk-left-column"
-      :class="twoColumn ? ['flex flex-col shrink-0', showVideoCall ? 'w-2/5' : 'w-72'] : 'w-full flex flex-col items-center'"
+      :class="twoColumn ? ['flex flex-col shrink-0', 'w-36'] : 'w-full flex flex-col items-center'"
     >
-      <!-- 遠隔点呼 ビデオ通話 -->
+      <!-- 遠隔点呼 ビデオ通話。2 列では左の列が細いので、画面の上に重ねて (modal) 大きく出す -->
       <ClientOnly>
-        <div v-if="showVideoCall" :class="['w-full mb-4', twoColumn ? '' : 'max-w-md']">
+        <div
+          v-if="showVideoCall"
+          v-show="!twoColumn || videoModalOpen"
+          data-testid="kiosk-video-call"
+          :class="twoColumn ? 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6' : 'w-full mb-4 max-w-md'"
+        >
+          <div :class="twoColumn ? 'w-[min(48rem,62vh)]' : ''">
+            <div v-if="twoColumn" class="flex justify-end mb-2">
+              <button
+                type="button"
+                data-testid="kiosk-video-close"
+                class="px-3 py-1 rounded-lg bg-white/90 hover:bg-white text-gray-700 text-sm font-medium"
+                @click="videoModalOpen = false"
+              >
+                閉じる
+              </button>
+            </div>
           <TenkoVideoCall
             :local-stream="combinedStream"
             :remote-stream="webRtc.remoteStream.value"
@@ -836,6 +874,7 @@ onUnmounted(() => {
             >
               終了
             </button>
+          </div>
           </div>
         </div>
       </ClientOnly>
@@ -982,7 +1021,7 @@ onUnmounted(() => {
         <div
           v-if="remoteMode && step === 'nfc'"
           data-testid="remote-tenko-type"
-          :class="['flex gap-3 mt-2 w-full max-w-md mx-auto', twoColumn ? 'flex-col' : '']"
+          :class="['flex gap-3 mt-2 mx-auto', twoColumn ? 'flex-col w-full' : 'w-full max-w-md']"
         >
           <button
             class="flex-1 py-2.5 rounded-xl text-lg font-bold border-2 transition-colors"
@@ -1060,7 +1099,7 @@ onUnmounted(() => {
     </div>
 
     <!-- 右列 (横画面) / メインコンテンツ (縦画面) -->
-    <main :class="['w-full flex-1', twoColumn ? 'min-h-0 overflow-y-auto' : 'max-w-md']">
+    <main :class="['w-full flex-1', twoColumn ? 'min-h-0 overflow-y-auto max-w-md' : 'max-w-md']">
       <!-- グローバルエラー -->
       <div v-if="startNotice" data-testid="start-notice" class="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4 text-sm text-amber-800">
         {{ startNotice }}
@@ -1368,12 +1407,12 @@ onUnmounted(() => {
             @reset="handleReset"
           />
           <!-- 運行管理者を呼んでいる間 (遠隔点呼の判定待ち)。出ないときは乗務員がやめられる -->
-          <div v-if="canCancelForNoManager" data-testid="calling-manager" class="mt-3 rounded-xl bg-amber-50 text-amber-800 text-sm px-4 py-2">
+          <div v-if="canCancelForNoManager" data-testid="calling-manager" class="mt-2 rounded-xl bg-amber-50 text-amber-800 text-xs px-3 py-2">
             <p>運行管理者を呼んでいます。通話がつながると、運行管理者が判定して点呼が終わります</p>
             <button
               data-testid="cancel-no-manager"
               :disabled="cancellingNoManager"
-              class="mt-2 w-full px-4 py-2 rounded-lg border border-amber-300 bg-white text-amber-800 disabled:opacity-50"
+              class="mt-1.5 w-full px-3 py-1 rounded-lg border border-amber-300 bg-white text-amber-800 text-sm disabled:opacity-50"
               @click="cancelForNoManager"
             >
               運行管理者が出ないので点呼をやめる
