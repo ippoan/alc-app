@@ -62,6 +62,21 @@ describe('CamLiveTile', () => {
     expect(w.emitted('update:active')).toEqual([[true], [false]])
   })
 
+  it('settingsUrl があれば名前の右に設定画面への歯車リンクを出し、無ければ出さない (Refs ippoan/alc-app#836)', async () => {
+    const w = await mountSuspended(CamLiveTile, { props: { roomId: 'cam-1', label: '正門', settingsUrl: 'https://cam-kitakyu.mtamaramu.com/' } })
+    const a = w.find(t('settings'))
+    expect(a.attributes('href')).toBe('https://cam-kitakyu.mtamaramu.com/')
+    expect(a.attributes('target')).toBe('_blank')
+    expect(a.attributes('rel')).toBe('noopener')
+    expect(a.attributes('title')).toBe('カメラの設定画面')
+    expect(a.attributes('aria-label')).toBe('カメラの設定画面')
+    expect(a.find('svg').exists()).toBe(true)
+    // 名前のすぐ右
+    expect(w.find(t('label')).element.nextElementSibling).toBe(a.element)
+    const none = await mountSuspended(CamLiveTile, { props: { roomId: 'cam-1', label: '正門' } })
+    expect(none.find(t('settings')).exists()).toBe(false)
+  })
+
   it('label が無ければ roomId を出し、接続ボタンで繋ぐ', async () => {
     const w = await mountSuspended(CamLiveTile, { props: { roomId: 'cam-9' } })
     expect(w.find(t('label')).text()).toBe('cam-9')
@@ -615,6 +630,33 @@ describe('CamLiveGrid', () => {
     expect(btn().text()).toBe('一斉に更新を確認 (1 台)')
   })
 
+  it('宛先を書ける管理者なら、設定画面の入口があるカメラのタイルにだけ設定画面の URL を渡す (Refs ippoan/alc-app#836)', async () => {
+    api.listCamClipsCameras.mockResolvedValueOnce({
+      can_edit_destination: true,
+      cameras: [
+        { id: 'cam-1', name: '北九州', vpc_binding: 'CAM_KITAKYU' },
+        { id: 'cam-2', name: '未知', vpc_binding: 'CAM_UNKNOWN' },
+        { id: 'cam-3', name: '宛先なし', vpc_binding: null },
+      ],
+    })
+    const w = await mountSuspended(CamLiveGrid)
+    await flushPromises()
+    const links = w.findAll(t('settings'))
+    expect(links.map(l => l.attributes('href'))).toEqual(['https://cam-kitakyu.mtamaramu.com/'])
+    expect(w.findAll(t('label'))[0]!.element.nextElementSibling).toBe(links[0]!.element)
+  })
+
+  it('宛先を書けない管理者には設定画面のリンクを出さない', async () => {
+    api.listCamClipsCameras.mockResolvedValueOnce({
+      can_edit_destination: false,
+      cameras: [{ id: 'cam-1', name: '北九州', vpc_binding: 'CAM_KITAKYU' }],
+    })
+    const w = await mountSuspended(CamLiveGrid)
+    await flushPromises()
+    expect(w.findAll(t('label'))).toHaveLength(1)
+    expect(w.find(t('settings')).exists()).toBe(false)
+  })
+
   it('0 件・失敗の文言', async () => {
     api.listCamClipsCameras.mockResolvedValueOnce({ can_edit_destination: false, cameras: [] })
     let w = await mountSuspended(CamLiveGrid)
@@ -642,6 +684,8 @@ describe('CamLiveGrid (運行管理者の画面: seat)', () => {
     expect(w.findAll(t('label')).map(l => l.text())).toEqual(['正門'])
     expect(rtc.instances[0]!.connect.mock.calls[0][3]).toBe('seat-jwt')
     expect(w.find('[data-testid="cam-grid-update-all"]').exists()).toBe(false)
+    // 運行管理者席には設定画面のリンクを出さない
+    expect(w.find(t('settings')).exists()).toBe(false)
   })
 
   it('席の鍵が取れなければ繋がず、0 件の文言に追加の案内を出さない', async () => {
