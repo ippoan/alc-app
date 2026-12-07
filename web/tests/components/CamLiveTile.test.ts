@@ -255,6 +255,8 @@ describe('CamLiveTile', () => {
     document.dispatchEvent(new Event('fullscreenchange'))
     await nextTick()
     expect(w.find(t('fullscreen')).attributes('title')).toBe('全画面解除')
+    // 全画面解除のマークは 4 つの角が内向きにそろう形 (#823)
+    expect(w.find(t('fullscreen')).find('path').attributes('d')).toBe('M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5')
     await w.find(t('fullscreen')).trigger('click')
     expect(document.exitFullscreen).toHaveBeenCalled()
     Object.defineProperty(document, 'fullscreenElement', { value: null, configurable: true })
