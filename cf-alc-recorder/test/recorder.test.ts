@@ -1902,6 +1902,7 @@ describe("ota-report / ota-status", () => {
         version: "1.2.4",
         phase: "done",
         reported_at_ms: expect.any(Number),
+        last_outcome: { phase: "done", at_ms: expect.any(Number) },
       },
     ]);
   });
@@ -1951,10 +1952,65 @@ describe("ota-report / ota-status", () => {
         phase: "failed",
         reason: "timeout",
         reported_at_ms: expect.any(Number),
+        last_outcome: { phase: "failed", reason: "timeout", at_ms: expect.any(Number) },
       });
       // 呼び手が名乗った時刻ではなく、受けた時刻
       expect(stored!.reported_at_ms).not.toBe(1);
     });
+  });
+
+  it("★ 結果 (done / failed / skipped) は次の idle・更新中の報告で消えず last_outcome に残り、次の結果で入れ替わる (Refs ippoan/alc-app#813)", async () => {
+    const t = "tenant-otarep-outcome";
+    const report = (body: Record<string, unknown>) =>
+      otaReportViaHttp(t, { device_id: "hub-1", kind: "cores3", ...body });
+    const stored = async () => (await otaDevices(t))[0];
+
+    expect((await report({ phase: "idle", version: "1.0.0" })).status).toBe(200);
+    expect("last_outcome" in (await stored())).toBe(false);
+
+    const before = Date.now();
+    await report({ phase: "failed", reason: "timeout", target_version: "1.1.0" });
+    const failed = { phase: "failed", reason: "timeout", target_version: "1.1.0", at_ms: expect.any(Number) };
+    expect((await stored()).last_outcome).toStrictEqual(failed);
+    expect(((await stored()).last_outcome as { at_ms: number }).at_ms).toBeGreaterThanOrEqual(before);
+
+    await report({ phase: "idle", version: "1.0.0" });
+    expect((await stored()).phase).toBe("idle");
+    expect((await stored()).last_outcome).toStrictEqual(failed);
+    await report({ phase: "writing", pct: 50 });
+    expect((await stored()).last_outcome).toStrictEqual(failed);
+
+    await report({ phase: "skipped", reason: "reflash_needed" });
+    expect((await stored()).last_outcome).toStrictEqual({ phase: "skipped", reason: "reflash_needed", at_ms: expect.any(Number) });
+    await report({ phase: "done", version: "1.1.0" });
+    await report({ phase: "idle", version: "1.1.0" });
+    expect((await stored()).last_outcome).toStrictEqual({ phase: "done", at_ms: expect.any(Number) });
+  });
+
+  it("★ 1 台指定の合図はその端末の保存行に requested_at_ms を残し、次の報告でも引き継ぐ。行が無い・device_id 無しは何も書かない (Refs ippoan/alc-app#813)", async () => {
+    const t = "tenant-otarep-requested";
+    await otaReportViaHttp(t, { device_id: "hub-1", kind: "cores3", phase: "idle" });
+    const reportedAt = (await otaDevices(t))[0].reported_at_ms;
+
+    // device_id 無しの一斉の合図は、どの行にも書かない
+    expect((await serialOtaViaHttp(t, { target: "cores3" })).status).toBe(200);
+    expect("requested_at_ms" in (await otaDevices(t))[0]).toBe(false);
+
+    const before = Date.now();
+    expect((await serialOtaViaHttp(t, { target: "cores3", device_id: "hub-1" })).status).toBe(200);
+    const after = Date.now();
+    const [row] = await otaDevices(t);
+    expect(row.requested_at_ms).toBeGreaterThanOrEqual(before);
+    expect(row.requested_at_ms).toBeLessThanOrEqual(after);
+    // 報告の時刻は動かさない
+    expect(row.reported_at_ms).toBe(reportedAt);
+
+    await otaReportViaHttp(t, { device_id: "hub-1", kind: "cores3", phase: "idle" });
+    expect((await otaDevices(t))[0].requested_at_ms).toBe(row.requested_at_ms);
+
+    // 行が無い端末への合図は行を作らない
+    expect((await serialOtaViaHttp(t, { target: "cores3", device_id: "hub-none" })).status).toBe(200);
+    expect((await otaDevices(t)).map((d) => d.device_id)).toEqual(["hub-1"]);
   });
 
   it("★ 201 件目の書き込みで、いちばん古い報告が消える (上書きでは消えない)", async () => {

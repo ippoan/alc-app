@@ -264,8 +264,51 @@ export interface OtaReport {
   reason?: string;
 }
 
-/** DO storage に置く形 (`GET /ota-status` はこれをそのまま返す)。 */
-type OtaState = OtaReport & { reported_at_ms: number };
+/** 更新の結果の phase (次の idle の報告で消さずに `last_outcome` に残す)。 */
+const OTA_OUTCOME_PHASES: readonly OtaPhase[] = ["done", "failed", "skipped"];
+
+/** 最後に届いた更新の結果 (Refs ippoan/alc-app#813)。 */
+export interface OtaOutcome {
+  phase: OtaPhase;
+  reason?: string;
+  target_version?: string;
+  at_ms: number;
+}
+
+/**
+ * DO storage に置く形 (`GET /ota-status` はこれをそのまま返す)。
+ * `last_outcome` は最後の done / failed / skipped、`requested_at_ms` は管理者が最後に
+ * この端末へ合図を出した時刻。どちらも報告が上書きされても引き継ぐ (Refs ippoan/alc-app#813)。
+ */
+type OtaState = OtaReport & {
+  reported_at_ms: number;
+  last_outcome?: OtaOutcome;
+  requested_at_ms?: number;
+};
+
+/**
+ * 新しい報告に、前の保存行の `last_outcome` / `requested_at_ms` を引き継いで足す。
+ * 新しい報告が結果 (done / failed / skipped) ならそれで `last_outcome` を作り直す。
+ */
+export function carryOtaState(
+  report: OtaReport,
+  prev: Partial<OtaState> | undefined,
+  now: number,
+): OtaReport & Pick<OtaState, "last_outcome" | "requested_at_ms"> {
+  const next: OtaReport & Pick<OtaState, "last_outcome" | "requested_at_ms"> = { ...report };
+  if (OTA_OUTCOME_PHASES.includes(report.phase)) {
+    next.last_outcome = {
+      phase: report.phase,
+      ...(report.reason !== undefined ? { reason: report.reason } : {}),
+      ...(report.target_version !== undefined ? { target_version: report.target_version } : {}),
+      at_ms: now,
+    };
+  } else if (prev?.last_outcome) {
+    next.last_outcome = prev.last_outcome;
+  }
+  if (typeof prev?.requested_at_ms === "number") next.requested_at_ms = prev.requested_at_ms;
+  return next;
+}
 
 export type ParseOtaReportResult =
   | { ok: true; report: OtaReport }
@@ -680,6 +723,13 @@ export class RecorderHub extends DurableObject<Env> {
         ...(isOtaDeviceId(deviceId) ? { device_id: deviceId } : {}),
       });
     }
+    // 1 台指定の合図は、その端末の保存行に合図の時刻を残す (管理画面の「合図待ち」。
+    // 行が無ければ何もしない。Refs ippoan/alc-app#813)
+    if (isOtaDeviceId(deviceId)) {
+      const key = OTA_STATE_PREFIX + deviceId;
+      const state = await this.ctx.storage.get<OtaState>(key);
+      if (state) await this.ctx.storage.put(key, { ...state, requested_at_ms: Date.now() });
+    }
     return json({ sent: sockets.length });
   }
 
@@ -1026,7 +1076,13 @@ export class RecorderHub extends DurableObject<Env> {
     if (!parsed.ok) {
       return json({ error: parsed.error }, 400);
     }
-    await this.putDeviceReport(OTA_STATE_PREFIX, OTA_STATE_TTL_MS, OTA_STATE_MAX, parsed.report);
+    const prev = await this.ctx.storage.get<OtaState>(OTA_STATE_PREFIX + parsed.report.device_id);
+    await this.putDeviceReport(
+      OTA_STATE_PREFIX,
+      OTA_STATE_TTL_MS,
+      OTA_STATE_MAX,
+      carryOtaState(parsed.report, prev, Date.now()),
+    );
     return json({ ok: true });
   }
 
