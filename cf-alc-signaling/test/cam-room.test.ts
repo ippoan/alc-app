@@ -7,7 +7,9 @@ import {
   DEVICE_STALE_MS,
   MAX_VIEWERS,
   decideDeviceEntry,
+  formatCamLog,
   isStaleDevice,
+  tail6,
   parseRank,
   type CameraSignalingRoom,
 } from "../src/camera-signaling-room";
@@ -536,5 +538,126 @@ describe("遠隔点呼 /room の device_id", () => {
     await sleep(50);
     expect(admin.all).toContainEqual({ type: "peer_joined", role: "device" });
     expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" });
+  });
+});
+
+describe("cam-room のログ (#830)", () => {
+  /** console.log のうち `[cam-room] <event> room=<末尾 6 桁>` で始まる行 */
+  const spyLogs = () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    return {
+      lines: (room: string, event: string) =>
+        spy.mock.calls
+          .map((c) => String(c[0]))
+          .filter((l) => l.startsWith(`[cam-room] ${event} room=${tail6(room)} `)),
+      all: () => spy.mock.calls.map((c) => String(c[0])),
+      restore: () => spy.mockRestore(),
+    };
+  };
+
+  it("formatCamLog: 無い項目は出さず、sub は末尾 6 桁、reason は 60 文字まで", () => {
+    expect(formatCamLog("join", { room: "abc123", role: "admin", admins: 1, devices: 0 })).toBe(
+      "[cam-room] join room=abc123 role=admin admins=1 devices=0",
+    );
+    expect(
+      formatCamLog("preempt", {
+        room: "abc123",
+        role: "device",
+        rank: 1,
+        prevRank: 2,
+        proto: 2,
+        code: CLOSE_PREEMPTED,
+        admins: 1,
+        devices: 1,
+        sub: "alarm:0123456789abcdef",
+        reason: "x".repeat(80),
+      }),
+    ).toBe(
+      `[cam-room] preempt room=abc123 role=device rank=1 prev_rank=2 proto=2 code=4010 admins=1 devices=1 sub=abcdef reason=${"x".repeat(60)}`,
+    );
+  });
+
+  it("入室・入れ替え・待機・退室をそれぞれ 1 行出す (token は出さない)", async () => {
+    const log = spyLogs();
+    try {
+      const room = newRoom("cam-log-rank");
+      const backup = (await rankedDevice(room, 2, "cam-host-token-2")).q!;
+      const backupClosed = closedCode(backup);
+      expect(log.lines(room, "join")).toEqual([
+        expect.stringMatching(/ role=device rank=2 proto=2 admins=0 devices=1( sub=\S{1,6})?$/),
+      ]);
+
+      const primary = (await rankedDevice(room, 1)).q!;
+      expect(await backupClosed).toBe(CLOSE_PREEMPTED);
+      expect(log.lines(room, "preempt")).toEqual([
+        expect.stringMatching(/ role=device rank=1 prev_rank=2 code=4010 admins=0 devices=0( sub=\S{1,6})? reason=higher_rank$/),
+      ]);
+
+      const standby = (await rankedDevice(room, 2, "cam-host-token-2")).q!;
+      expect(await closedCode(standby)).toBe(CLOSE_STANDBY);
+      expect(log.lines(room, "standby")).toEqual([
+        expect.stringMatching(/ role=device rank=2 prev_rank=1 code=4011 admins=0 devices=1 reason=higher_or_same_rank_streaming$/),
+      ]);
+
+      // ブラウザと同じく、外された側は受けた close を返す
+      backup.ws.close(CLOSE_PREEMPTED, "preempted by higher rank");
+      primary.ws.close(1000, "bye");
+      await sleep(100);
+      // 入れ替えで外した device の close は kicked と分かる
+      expect(log.lines(room, "close").filter((l) => l.includes(" rank=2 proto=2 code=4010 "))).toEqual([
+        expect.stringMatching(/ reason=kicked clean=(true|false) preempted by higher rank$/),
+      ]);
+      expect(log.lines(room, "close").filter((l) => l.includes(" rank=1 "))).toEqual([
+        expect.stringMatching(/ role=device rank=1 proto=2 code=1000 .* reason=clean=(true|false) bye$/),
+      ]);
+      expect(log.all().some((l) => l.includes("token"))).toBe(false);
+    } finally {
+      log.restore();
+    }
+  });
+
+  it("admin の上限超え (409 viewer limit) と、rank の無い device の 409 を 1 行ずつ出す", async () => {
+    const log = spyLogs();
+    try {
+      const room = newRoom("cam-log-409");
+      await camDevice(room);
+      for (let i = 0; i < MAX_VIEWERS; i++) await camAdmin(room);
+      expect((await camAdmin(room)).res.status).toBe(409);
+      expect(log.lines(room, "reject")).toEqual([
+        `[cam-room] reject room=${tail6(room)} role=admin code=409 admins=${MAX_VIEWERS} devices=1 reason=viewer_limit`,
+      ]);
+      expect((await camDevice(room)).res.status).toBe(409);
+      expect(log.lines(room, "reject")[1]).toBe(
+        `[cam-room] reject room=${tail6(room)} role=device code=409 admins=${MAX_VIEWERS} devices=1 reason=device_no_rank`,
+      );
+      expect(log.lines(room, "join").filter((l) => l.includes(" role=admin "))).toHaveLength(MAX_VIEWERS);
+    } finally {
+      log.restore();
+    }
+  });
+
+  it("v1 device が入って admin を 4009 で外すと 1 本ごとに 1 行", async () => {
+    const log = spyLogs();
+    try {
+      const room = newRoom("cam-log-v1");
+      const admins: Queue[] = [];
+      for (let i = 0; i < 3; i++) admins.push((await camAdmin(room)).q!);
+      await camDevice(room, "");
+      // 外された admin がまだ送ってくるメッセージは捨て、ログは 1 本につき 1 回だけ
+      for (let i = 0; i < 3; i++) send(admins[1], { type: "sdp_answer", sdp: "late" });
+      await sleep(50);
+      expect(log.lines(room, "drop_kicked")).toEqual([
+        `[cam-room] drop_kicked room=${tail6(room)} role=admin admins=1 devices=1 reason=sdp_answer`,
+      ]);
+      expect(log.lines(room, "kick_viewer")).toEqual([
+        `[cam-room] kick_viewer room=${tail6(room)} role=admin proto=1 code=4009 admins=2 devices=1 reason=v1_device_single_viewer`,
+        `[cam-room] kick_viewer room=${tail6(room)} role=admin proto=1 code=4009 admins=1 devices=1 reason=v1_device_single_viewer`,
+      ]);
+      expect(log.lines(room, "join").at(-1)).toBe(
+        `[cam-room] join room=${tail6(room)} role=device proto=1 admins=1 devices=1`,
+      );
+    } finally {
+      log.restore();
+    }
   });
 });

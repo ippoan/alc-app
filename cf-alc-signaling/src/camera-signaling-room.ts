@@ -50,6 +50,44 @@ interface PeerAttachment {
   sub?: string;
   /** device: 入った時刻 (ms)。応答の無い device の判定に使う */
   joinedAt?: number;
+  /** 部屋 ID の末尾 6 桁 (ログ用。close / error のときは URL が無いので入室時に控える) */
+  room?: string;
+}
+
+/** ログに出す値の末尾 6 桁 (部屋 ID・sub の全体を出さない)。 */
+export function tail6(value: string): string {
+  return value.slice(-6);
+}
+
+/** ログの 1 行に載せる項目。無いものは出さない。 */
+export interface CamLogFields {
+  room: string;
+  role?: ClientRole;
+  rank?: number;
+  prevRank?: number;
+  proto?: number;
+  code?: number;
+  admins: number;
+  devices: number;
+  sub?: string;
+  reason?: string;
+}
+
+/**
+ * `[cam-room] <出来事> room=… role=… rank=… proto=… code=… admins=… devices=… reason=…` の 1 行 (純粋関数)。
+ * 鍵・JWT・IP・SDP・ICE は受け取らない。sub は末尾 6 桁にし、reason は 60 文字で切る。
+ */
+export function formatCamLog(event: string, f: CamLogFields): string {
+  const parts = [`[cam-room] ${event}`, `room=${f.room}`];
+  if (f.role) parts.push(`role=${f.role}`);
+  if (f.rank !== undefined) parts.push(`rank=${f.rank}`);
+  if (f.prevRank !== undefined) parts.push(`prev_rank=${f.prevRank}`);
+  if (f.proto !== undefined) parts.push(`proto=${f.proto}`);
+  if (f.code !== undefined) parts.push(`code=${f.code}`);
+  parts.push(`admins=${f.admins}`, `devices=${f.devices}`);
+  if (f.sub) parts.push(`sub=${tail6(f.sub)}`);
+  if (f.reason) parts.push(`reason=${f.reason.slice(0, 60)}`);
+  return parts.join(' ');
 }
 
 /** proto=2 の部屋で同時に受け入れる admin (viewer) の上限。上り帯域 = 人数 × stream2 のため。 */
@@ -105,6 +143,9 @@ interface ServerMessage {
 }
 
 export class CameraSignalingRoom extends DurableObject {
+  /** 切ったソケットから来たメッセージを捨てたことをログに出した印 (1 本につき 1 回。hibernation で忘れてよい) */
+  private readonly droppedLogged = new WeakSet<WebSocket>();
+
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
     // 拠点カメラは常時接続 + 20 秒ごとの ping。ping で DO を起こさない
@@ -114,6 +155,8 @@ export class CameraSignalingRoom extends DurableObject {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const role = url.searchParams.get('role') as ClientRole;
+    // URL には token が付くので、ログには部屋 ID の末尾だけを使う
+    const room = tail6(url.pathname.split('/').pop() ?? '');
 
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('Expected WebSocket', { status: 426 });
@@ -138,15 +181,21 @@ export class CameraSignalingRoom extends DurableObject {
     const current = role === 'device' ? this.liveSockets('device')[0] : undefined;
     if (current) {
       const att = this.getAttachment(current);
-      const decision = decideDeviceEntry(rank, att.rank, this.isStale(current, att));
+      const stale = this.isStale(current, att);
+      const decision = decideDeviceEntry(rank, att.rank, stale);
       if (decision === 'standby') {
+        this.log('standby', { room, role, rank, prevRank: att.rank, code: CLOSE_STANDBY, reason: 'higher_or_same_rank_streaming' });
         // tag を device にしないので、部屋の device に数えず close の通知も出ない
         const pair = new WebSocketPair();
         this.ctx.acceptWebSocket(pair[1], ['standby']);
+        pair[1].serializeAttachment({ room } satisfies PeerAttachment);
         pair[1].close(CLOSE_STANDBY, 'standby: higher rank streaming');
         return new Response(null, { status: 101, webSocket: pair[0] });
       }
-      if (decision === 'preempt') this.preempt(current, att);
+      if (decision === 'preempt') {
+        const reason = stale ? 'current_stale' : att.rank === undefined ? 'current_no_rank' : 'higher_rank';
+        this.preempt(current, att, { room, rank, reason });
+      }
     }
 
     // device が居ない部屋と proto=2 の device の部屋は admin 複数 (上限 MAX_VIEWERS)。
@@ -155,13 +204,15 @@ export class CameraSignalingRoom extends DurableObject {
     const existing = this.liveSockets(role);
     if (role === 'admin' && !v1Device) {
       if (existing.length >= MAX_VIEWERS) {
+        this.log('reject', { room, role, code: 409, reason: 'viewer_limit' });
         return new Response('viewer limit', { status: 409 });
       }
     } else if (existing.length > 0) {
+      this.log('reject', { room, role, rank, code: 409, reason: role === 'device' ? 'device_no_rank' : 'v1_single_viewer' });
       return new Response(`Role "${role}" is already connected to this room`, { status: 409 });
     }
 
-    const attachment: PeerAttachment = {};
+    const attachment: PeerAttachment = { room };
     if (role === 'device') {
       if (url.searchParams.get('proto') === '2') attachment.proto = 2;
       if (rank !== undefined) attachment.rank = rank;
@@ -182,6 +233,7 @@ export class CameraSignalingRoom extends DurableObject {
         // v1 の device は viewer を 1 人しか扱えない。最初に入った 1 本だけ残して他は切る
         for (const extra of admins.slice(1)) {
           extra.serializeAttachment({ ...this.getAttachment(extra), kicked: true } satisfies PeerAttachment);
+          this.log('kick_viewer', { room, role: 'admin', proto: 1, code: CLOSE_V1_SINGLE_VIEWER, reason: 'v1_device_single_viewer' });
           try {
             extra.close(CLOSE_V1_SINGLE_VIEWER, 'v1 device: single viewer');
           } catch {
@@ -210,6 +262,13 @@ export class CameraSignalingRoom extends DurableObject {
       }
     }
 
+    this.log('join', {
+      room,
+      role,
+      rank: attachment.rank,
+      proto: role === 'device' ? (attachment.proto ?? 1) : undefined,
+      sub: attachment.sub,
+    });
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -224,7 +283,14 @@ export class CameraSignalingRoom extends DurableObject {
       return;
     }
 
-    if (this.getAttachment(ws).kicked) return;
+    const att = this.getAttachment(ws);
+    if (att.kicked) {
+      if (!this.droppedLogged.has(ws)) {
+        this.droppedLogged.add(ws);
+        this.log('drop_kicked', this.socketFields(ws, att, { reason: data.type }));
+      }
+      return;
+    }
 
     const senderRole = this.getRole(ws);
     if (!senderRole) {
@@ -273,7 +339,11 @@ export class CameraSignalingRoom extends DurableObject {
     }
   }
 
-  async webSocketClose(ws: WebSocket, _code: number, _reason: string): Promise<void> {
+  async webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean): Promise<void> {
+    // 外した (kicked) 接続の close は入れ替え・4009 の後始末。reason の頭で見分ける
+    const att = this.getAttachment(ws);
+    const kicked = att.kicked ? 'kicked ' : '';
+    this.log('close', this.socketFields(ws, att, { code, reason: `${kicked}clean=${wasClean} ${reason}` }));
     // ws は runtime 側で既に close 済み (このハンドラが呼ばれる契機そのもの)。
     // 再度 ws.close() を呼ぶと、abrupt disconnect (ページリロード等) で
     // client 側が返す予約コード (1005 "No Status Received" 等) をそのまま
@@ -284,6 +354,7 @@ export class CameraSignalingRoom extends DurableObject {
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
+    this.log('error', this.socketFields(ws, this.getAttachment(ws), {}));
     this.notifyLeft(ws);
   }
 
@@ -302,8 +373,17 @@ export class CameraSignalingRoom extends DurableObject {
    * 居る device を上位の device に入れ替える。切った device の close では peer_left を出さない (kicked) ので、
    * ここで見る人全員に peer_left を出す。この後の device の参加で peer_joined が届き、新しい device が offer する。
    */
-  private preempt(device: WebSocket, att: PeerAttachment): void {
+  private preempt(device: WebSocket, att: PeerAttachment, by: { room: string; rank?: number; reason: string }): void {
     device.serializeAttachment({ ...att, kicked: true } satisfies PeerAttachment);
+    this.log('preempt', {
+      room: by.room,
+      role: 'device',
+      rank: by.rank,
+      prevRank: att.rank,
+      code: CLOSE_PREEMPTED,
+      sub: att.sub,
+      reason: by.reason,
+    });
     try {
       device.close(CLOSE_PREEMPTED, 'preempted by higher rank');
     } catch {
@@ -329,6 +409,32 @@ export class CameraSignalingRoom extends DurableObject {
       const v2 = this.getAttachment(device).proto === 2 && viewerId;
       this.send(device, v2 ? { ...message, viewer_id: viewerId } : message);
     }
+  }
+
+  /** 1 行のログを出す。admins / devices はその時点の切られていない接続の数。 */
+  private log(event: string, f: Omit<CamLogFields, 'admins' | 'devices'>): void {
+    console.log(formatCamLog(event, {
+      ...f,
+      admins: this.liveSockets('admin').length,
+      devices: this.liveSockets('device').length,
+    }));
+  }
+
+  /** 既に部屋に居るソケットのログ項目 (role・rank・proto・sub は attachment から)。 */
+  private socketFields(
+    ws: WebSocket,
+    att: PeerAttachment,
+    extra: { code?: number; reason?: string },
+  ): Omit<CamLogFields, 'admins' | 'devices'> {
+    const role = this.getRole(ws) ?? undefined;
+    return {
+      room: att.room ?? tail6(this.ctx.id.toString()),
+      role,
+      rank: att.rank,
+      proto: role === 'device' ? (att.proto ?? 1) : undefined,
+      sub: att.sub,
+      ...extra,
+    };
   }
 
   private getAttachment(ws: WebSocket): PeerAttachment {
