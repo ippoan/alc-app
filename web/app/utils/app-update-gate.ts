@@ -40,6 +40,14 @@
  * 申告したときだけ安全とし、「いまは困る」が 1 件でもあれば止める (キオスクが載っている
  * ときも同じ)。**誰も申告しなければ従来どおり安全ではない** (fail-closed)。
  *
+ * ## 告知の後にもう一度確かめる (Refs ippoan/alc-app#813)
+ *
+ * 安全と判定した瞬間に告知を出し、{@link APP_UPDATE_NOTICE_MS} 後に入れ替える。その猶予の間に
+ * 免許証・指静脈など機体からの読み取りで点呼が始まることがある (画面は告知で覆われていても
+ * 機体の読み取りは通る)。運行管理者席なら着信が来る。なので**猶予が明けたらもう一度
+ * {@link isSafeToReload} を見て**、まだ安全なときだけ入れ替える。安全でなくなっていたら
+ * 告知を消して待ちに戻り、次に安全になったときにまた告知から始める。
+ *
  * DOM / Nuxt に触る wiring は `~/plugins/app-update.client.ts` 側。ここは副作用を
  * すべて {@link AppUpdateGateDeps} で受け取る純ロジックに保つ。
  */
@@ -122,6 +130,8 @@ export interface AppUpdateGateDeps {
   noticeMs: number
   /** 新版がある旨を画面に出す。 */
   notice: (message: string) => void
+  /** 告知を消す。猶予の間に安全でなくなって入れ替えを取り消したときに呼ぶ。 */
+  clearNotice: () => void
   /** 入れ替え (= リロード) の直前にやること。grace 送信とリロード理由の記録。 */
   beforeApply: () => void
   /** 待機中の Service Worker を実際に有効化する (これがページをリロードする)。 */
@@ -143,24 +153,25 @@ export type AppUpdateTickResult =
   | 'no-update'
   /** 新版はあるが、いま飛ばすと失うものがある (点呼の途中 / 誰も安全と申告していない画面)。 */
   | 'not-safe'
-  /** 告知を出して入れ替えを予約した (この tick で 1 回だけ)。 */
+  /** 告知を出して、猶予後の確かめ直しを予約した。 */
   | 'applying'
-  /** 既に予約済み。 */
+  /** 既に予約済み (告知の猶予中)。 */
   | 'already-applying'
 
 export interface AppUpdateGate {
   /** 新しい Service Worker が waiting になった。 */
   markUpdateAvailable: () => void
-  /** 条件が揃っていれば告知 → 入れ替えを予約する。 */
+  /** 条件が揃っていれば告知 → 猶予後の確かめ直しを予約する。 */
   tick: () => AppUpdateTickResult
 }
 
 /**
- * 「新版があり、かつ {@link isSafeToReload} が許す」ときだけ入れ替えを予約するゲートを作る。
+ * 「新版があり、かつ {@link isSafeToReload} が許す」ときだけ入れ替えるゲートを作る。
  *
- * 一度 `applying` に入ったら二度と戻らない — 予約の直後に人が触り始めても入れ替えは
- * 取り消さない。告知から {@link AppUpdateGateDeps.noticeMs} 待つのは
- * 「**無言で飛ばさない**」ためで、操作を受け付けるためではない。
+ * 安全なら告知を出し、{@link AppUpdateGateDeps.noticeMs} 後に**もう一度確かめる**。
+ * そのときも安全なら入れ替え、安全でなくなっていれば (猶予の間に点呼が始まった・着信が来た)
+ * 告知を消して `applying` から待ちに戻る。新版ありの状態は保つので、次の tick で安全に
+ * なればまた告知から始まる。
  */
 export function createAppUpdateGate(deps: AppUpdateGateDeps): AppUpdateGate {
   let updateAvailable = false
@@ -179,8 +190,8 @@ export function createAppUpdateGate(deps: AppUpdateGateDeps): AppUpdateGate {
       if (!updateAvailable) return 'no-update'
       const verdict = isSafeToReload(deps.context())
       if (!verdict.safe) {
-        // 一度でも安全と判定すれば applying に入って戻らないので、ここに居る間は
-        // 「新版が出てからずっと入れ替えられない」が続いている
+        // 新版が出てから初めて入れ替えられないと判定した時刻を測る起点
+        // (告知の後に取り消して戻ってきた場合も、最初の起点のまま数える)
         const now = deps.now()
         notSafeSince ??= now
         if (!warnedStuck && now - notSafeSince >= APP_UPDATE_STUCK_WARN_MS) {
@@ -192,8 +203,16 @@ export function createAppUpdateGate(deps: AppUpdateGateDeps): AppUpdateGate {
 
       applying = true
       deps.notice(APP_UPDATE_NOTICE_MESSAGE)
-      deps.beforeApply()
-      deps.schedule(() => deps.apply(), deps.noticeMs)
+      deps.schedule(() => {
+        // 猶予の間に機体の読み取りで点呼が始まる・着信が来ることがあるので、もう一度見る
+        if (!isSafeToReload(deps.context()).safe) {
+          deps.clearNotice()
+          applying = false
+          return
+        }
+        deps.beforeApply()
+        deps.apply()
+      }, deps.noticeMs)
       return 'applying'
     },
   }

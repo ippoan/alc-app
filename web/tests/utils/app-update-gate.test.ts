@@ -26,6 +26,7 @@ function offKiosk(safe: number, blocked: number): ReloadContext {
 describe('utils/app-update-gate', () => {
   let context: ReloadContext
   let notice: ReturnType<typeof vi.fn>
+  let clearNotice: ReturnType<typeof vi.fn>
   let beforeApply: ReturnType<typeof vi.fn>
   let apply: ReturnType<typeof vi.fn>
   let scheduled: Array<{ fn: () => void, ms: number }>
@@ -37,6 +38,7 @@ describe('utils/app-update-gate', () => {
       context: () => context,
       noticeMs: APP_UPDATE_NOTICE_MS,
       notice,
+      clearNotice,
       beforeApply,
       apply,
       schedule: (fn, ms) => { scheduled.push({ fn, ms }) },
@@ -49,6 +51,7 @@ describe('utils/app-update-gate', () => {
   beforeEach(() => {
     context = onKiosk({ step: KIOSK_FIRST_STEP, busy: false })
     notice = vi.fn()
+    clearNotice = vi.fn()
     beforeApply = vi.fn()
     apply = vi.fn()
     scheduled = []
@@ -165,7 +168,7 @@ describe('utils/app-update-gate', () => {
     expect(scheduled).toHaveLength(0)
   })
 
-  it('新版があり最初の画面へ戻ってきたら、告知 → grace → 猶予後に入れ替える', () => {
+  it('新版があり最初の画面へ戻ってきたら、告知 → 猶予後に確かめ直して grace → 入れ替える', () => {
     const gate = makeGate()
     gate.markUpdateAvailable()
 
@@ -175,27 +178,66 @@ describe('utils/app-update-gate', () => {
     context = onKiosk({ step: KIOSK_FIRST_STEP, busy: false })
     expect(gate.tick()).toBe('applying')
     expect(notice).toHaveBeenCalledWith(APP_UPDATE_NOTICE_MESSAGE)
-    expect(beforeApply).toHaveBeenCalledTimes(1)
     expect(scheduled).toEqual([{ fn: expect.any(Function), ms: APP_UPDATE_NOTICE_MS }])
 
-    // 告知だけでは入れ替わらない — 猶予が明けて初めて apply
+    // 告知だけでは grace も入れ替えもしない — 猶予が明けて確かめ直してから
+    expect(beforeApply).not.toHaveBeenCalled()
     expect(apply).not.toHaveBeenCalled()
     scheduled[0]!.fn()
+    expect(beforeApply).toHaveBeenCalledTimes(1)
     expect(apply).toHaveBeenCalledTimes(1)
+    expect(clearNotice).not.toHaveBeenCalled()
   })
 
-  it('一度予約したら、以後の tick は二重に告知も予約もしない', () => {
+  it('予約中の tick は二重に告知も予約もしない', () => {
     const gate = makeGate()
     gate.markUpdateAvailable()
     expect(gate.tick()).toBe('applying')
 
-    // 予約の直後に点呼が始まっても取り消さない (猶予は告知のためで、操作のためではない)
     context = onKiosk({ step: 'face_auth', busy: false })
     expect(gate.tick()).toBe('already-applying')
     expect(gate.tick()).toBe('already-applying')
     expect(notice).toHaveBeenCalledTimes(1)
-    expect(beforeApply).toHaveBeenCalledTimes(1)
     expect(scheduled).toHaveLength(1)
+  })
+
+  it('告知の猶予の間に点呼が始まったら、入れ替えを取り消して告知を消し、次に安全になったらやり直す', () => {
+    const gate = makeGate()
+    gate.markUpdateAvailable()
+    expect(gate.tick()).toBe('applying')
+
+    // 告知で画面が覆われていても、機体の読み取りで点呼は始まる
+    context = onKiosk({ step: 'face_auth', busy: false })
+    scheduled[0]!.fn()
+    expect(beforeApply).not.toHaveBeenCalled()
+    expect(apply).not.toHaveBeenCalled()
+    expect(clearNotice).toHaveBeenCalledTimes(1)
+
+    // 待ちに戻る (新版ありは保ったまま)
+    expect(gate.tick()).toBe('not-safe')
+    expect(notice).toHaveBeenCalledTimes(1)
+
+    // 最初の画面に戻れば、告知からやり直す
+    context = onKiosk({ step: KIOSK_FIRST_STEP, busy: false })
+    expect(gate.tick()).toBe('applying')
+    expect(notice).toHaveBeenCalledTimes(2)
+    expect(scheduled).toHaveLength(2)
+    scheduled[1]!.fn()
+    expect(beforeApply).toHaveBeenCalledTimes(1)
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(clearNotice).toHaveBeenCalledTimes(1)
+  })
+
+  it('運行管理者席で猶予の間に着信が来たら (拒否の申告)、入れ替えを取り消す', () => {
+    const gate = makeGate()
+    gate.markUpdateAvailable()
+    context = offKiosk(1, 0)
+    expect(gate.tick()).toBe('applying')
+
+    context = offKiosk(1, 1)
+    scheduled[0]!.fn()
+    expect(apply).not.toHaveBeenCalled()
+    expect(clearNotice).toHaveBeenCalledTimes(1)
   })
 
   it('猶予は deps で差し替えられる', () => {
