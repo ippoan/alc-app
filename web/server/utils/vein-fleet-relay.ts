@@ -84,8 +84,18 @@ export function parseVeinStudyCheckBody(
   return { ok: true, deviceId: b.device_id, id }
 }
 
-/** recorder `POST /tenants/:t/kiosk-command` への forward request (op は {@link VEIN_STUDY_CHECK_OP} 固定) */
-export function buildVeinStudyCheckForward(input: {
+/**
+ * 管理者の「覚えを消す」(Refs ippoan/alc-app#813) で端末へ送る命令。**この 1 種類に固定する** —
+ * 端末は本番の鍵でもこの op は遠隔操作の設定に関係なく受ける (`utils/kiosk-remote.ts`)。枠の持ち主の記録を
+ * サーバーから取り直して**同じ枠に**書き直す (覚えが 0 に戻る)。対応表は変えず、記録の中身は返らない
+ */
+export const VEIN_RELEARN_RESET_OP = 'vein_relearn_reset'
+
+/** 枠 1 つを指す管理者の命令の op (body から op を読まないため、route ごとにどちらかを固定で渡す) */
+type VeinFleetSlotOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP
+
+/** recorder `POST /tenants/:t/kiosk-command` への forward request (`{device_id, op, args: {id}}`) */
+function buildVeinSlotCommandForward(op: VeinFleetSlotOp, input: {
   sharedSecret: string
   tenantId: string
   deviceId: string
@@ -96,9 +106,32 @@ export function buildVeinStudyCheckForward(input: {
     init: {
       method: 'POST',
       headers: { 'Authorization': input.sharedSecret, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ device_id: input.deviceId, op: VEIN_STUDY_CHECK_OP, args: { id: input.id } }),
+      body: JSON.stringify({ device_id: input.deviceId, op, args: { id: input.id } }),
     },
   }
+}
+
+/** recorder `POST /tenants/:t/kiosk-command` への forward request (op は {@link VEIN_STUDY_CHECK_OP} 固定) */
+export function buildVeinStudyCheckForward(input: {
+  sharedSecret: string
+  tenantId: string
+  deviceId: string
+  id: number
+}): Forward {
+  return buildVeinSlotCommandForward(VEIN_STUDY_CHECK_OP, input)
+}
+
+/**
+ * recorder `POST /tenants/:t/kiosk-command` への forward request (op は {@link VEIN_RELEARN_RESET_OP} 固定)。
+ * body の形と検査は覚えの確かめと同じ ({@link parseVeinStudyCheckBody})。返事は同じ `study-check/:commandId` で読む
+ */
+export function buildVeinRelearnResetForward(input: {
+  sharedSecret: string
+  tenantId: string
+  deviceId: string
+  id: number
+}): Forward {
+  return buildVeinSlotCommandForward(VEIN_RELEARN_RESET_OP, input)
 }
 
 /** recorder `GET /tenants/:t/commands/:id/result` への forward request。命令の id の形が外れていれば null */

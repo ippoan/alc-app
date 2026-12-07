@@ -1992,7 +1992,9 @@ export interface VeinStudyCheckDeviceResult {
   employee_id?: string
   learned?: number
   entries?: VeinStudyCheckResult['entries']
-  /** `no_owner` / `study_unsupported` / `device_busy` */
+  /** 覚えを消した (`vein_relearn_reset` で同じ枠に書き直した) */
+  rewritten?: true
+  /** `no_owner` / `study_unsupported` / `device_busy` / `no_record` */
   error?: string
 }
 
@@ -2015,7 +2017,20 @@ export async function requestVeinStudyCheck(deviceId: string, id: number): Promi
   })
 }
 
-/** {@link requestVeinStudyCheck} の返事を読む。admin の token が要る */
+/**
+ * 1 台の端末へ「枠 `id` の覚えを消して」(持ち主の記録で同じ枠を書き直す) の命令を出す (Refs ippoan/alc-app#813)。
+ * admin の token が要る。返事は覚えの確かめと同じ口 ({@link getVeinStudyCheck}) で読む
+ */
+export async function requestVeinRelearnReset(deviceId: string, id: number): Promise<{ id: string }> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return bearerRequest<{ id: string }>('/api/vein-fleet/relearn-reset', jwt, {
+    method: 'POST',
+    body: JSON.stringify({ device_id: deviceId, id }),
+  })
+}
+
+/** {@link requestVeinStudyCheck} / {@link requestVeinRelearnReset} の返事を読む。admin の token が要る */
 export async function getVeinStudyCheck(commandId: string): Promise<VeinStudyCheckReply> {
   const jwt = getAccessToken?.()
   if (!jwt) throw new Error('ログインが必要です')

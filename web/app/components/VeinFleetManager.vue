@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { VeinFleetDevice, VeinStudyCheckReply } from '~/utils/api'
-import { getEmployees, getVeinStudyCheck, listVeinFleet, requestVeinFleet, requestVeinStudyCheck } from '~/utils/api'
+import { getEmployees, getVeinStudyCheck, listVeinFleet, requestVeinFleet, requestVeinRelearnReset, requestVeinStudyCheck } from '~/utils/api'
 import type { VeinFleetEntry } from '~/utils/api'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
 
@@ -13,6 +13,10 @@ import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
  *
  * 行ごとの「覚えを確かめる」(Refs ippoan/alc-app#813) は、その端末 1 台へ枠の覚えを読ませ、覚えの各件が
  * 持ち主の指か・他の誰に合うかだけを出す。**記録の中身・点数は出さない。枠は書き換えない**
+ *
+ * 端末ごとの「全部の枠の覚えを確かめる」は、その端末の枠を 1 つずつ順に確かめる (前の枠の返事が出てから次。
+ * 同時に送らない)。確かめた行の「覚えを消す」は、持ち主の記録で同じ枠を書き直させて覚えを 0 に戻し、
+ * 続けて確かめ直す (`vein_relearn_reset`。対応表の持ち主・番号は変えない)
  */
 
 /** モジュールの ID の数 (10〜100) */
@@ -29,14 +33,37 @@ const notice = ref('')
 const STUDY_POLL_MS = 2_000
 const STUDY_POLL_MAX = 30
 
+/** 「全部の枠」で端末が使用中だったときに待ってからやり直すまでの時間 (1 回だけ) */
+const BUSY_RETRY_MS = 5_000
+
 /** 行ごとの覚えの確かめの表示 (key は `端末:枠`) */
 interface StudyView {
   running: boolean
   message?: string
   learned?: number
   items?: string[]
+  /** 端末が返した理由 (`device_busy` 等)。やり直しと集計に使う */
+  error?: string
+  /** 覚えのうち他の人と合う件の数 */
+  others?: number
 }
 const studies = ref<Record<string, StudyView>>({})
+
+/** 行ごとの「覚えを消す」の表示 (key は `端末:枠`) */
+interface ResetView {
+  running: boolean
+  message: string
+  ok?: boolean
+}
+const resets = ref<Record<string, ResetView>>({})
+
+/** 端末ごとの「全部の枠の覚えを確かめる」の表示 (key は端末の id) */
+interface BulkView {
+  running: boolean
+  /** 進み具合 (`3 / 12 枠目を確かめています…`) か、終わったら集計 */
+  message: string
+}
+const bulks = ref<Record<string, BulkView>>({})
 
 /** 端末が返す理由 → 画面の文言 */
 const STUDY_ERROR_TEXT: Record<string, string> = {
@@ -45,43 +72,122 @@ const STUDY_ERROR_TEXT: Record<string, string> = {
   no_owner: 'この枠には持ち主がいません',
 }
 
+/** 覚えを消すで端末が返す理由 → 画面の文言 */
+const RESET_ERROR_TEXT: Record<string, string> = {
+  device_busy: '端末が使用中です。少し待ってからもう一度',
+  no_owner: 'この枠には持ち主がいません',
+  no_record: 'この人の承認済みの記録をサーバーから取れませんでした',
+}
+
 function studyKey(d: VeinFleetDevice, e: VeinFleetEntry): string {
   return `${d.device_id}:${e.module_id}`
 }
 
 /** 端末の返事を画面の表示に直す (記録の中身・点数は持っていない) */
 function studyView(payload: NonNullable<VeinStudyCheckReply['payload']>): StudyView {
-  if (payload.ok === false) return { running: false, message: `端末で読めませんでした (${payload.error ?? '理由不明'})` }
+  if (payload.ok === false) return { running: false, message: `端末で読めませんでした (${payload.error ?? '理由不明'})`, error: 'failed' }
   const r = payload.result
-  if (r?.error) return { running: false, message: STUDY_ERROR_TEXT[r.error] ?? `端末で読めませんでした (${r.error})` }
-  const items = (r?.entries ?? []).map((x) => {
+  if (r?.error) return { running: false, message: STUDY_ERROR_TEXT[r.error] ?? `端末で読めませんでした (${r.error})`, error: r.error }
+  const entries = r?.entries ?? []
+  const items = entries.map((x) => {
     const others = x.others.map(nameOf).join('、')
     if (x.owner_pass) return others ? `持ち主の指 (他の人とも合う: ${others})` : '持ち主の指'
     return others ? `他の人と合う: ${others}` : 'どちらとも合わない'
   })
-  return { running: false, learned: r?.learned ?? items.length, items }
+  return { running: false, learned: r?.learned ?? items.length, items, others: entries.filter(x => x.others.length > 0).length }
 }
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
-async function checkStudy(d: VeinFleetDevice, e: VeinFleetEntry): Promise<void> {
+type DevicePayload = NonNullable<VeinStudyCheckReply['payload']>
+
+/** 命令の返事を 2 秒おきに最大 60 秒待つ。返事が来なければ null */
+async function awaitCommand(commandId: string): Promise<DevicePayload | null> {
+  for (let i = 0; i < STUDY_POLL_MAX; i++) {
+    await sleep(STUDY_POLL_MS)
+    const reply = await getVeinStudyCheck(commandId)
+    if (!reply.pending && reply.payload?.done) return reply.payload
+  }
+  return null
+}
+
+const NO_REPLY = '端末から返事がありません (画面が開いていない可能性)'
+
+/** 1 つの枠の覚えを確かめて行に出す。出した表示を返す (やり直し・集計に使う) */
+async function checkStudy(d: VeinFleetDevice, e: VeinFleetEntry): Promise<StudyView> {
   const key = studyKey(d, e)
   studies.value[key] = { running: true, message: '端末に問い合わせています…' }
+  let view: StudyView
   try {
     const { id } = await requestVeinStudyCheck(d.device_id, e.module_id)
-    for (let i = 0; i < STUDY_POLL_MAX; i++) {
-      await sleep(STUDY_POLL_MS)
-      const reply = await getVeinStudyCheck(id)
-      if (!reply.pending && reply.payload?.done) {
-        studies.value[key] = studyView(reply.payload)
-        return
-      }
-    }
-    studies.value[key] = { running: false, message: '端末から返事がありません (画面が開いていない可能性)' }
+    const payload = await awaitCommand(id)
+    view = payload ? studyView(payload) : { running: false, message: NO_REPLY, error: 'no_reply' }
   }
   catch (err) {
-    studies.value[key] = { running: false, message: err instanceof Error ? err.message : '問い合わせに失敗しました' }
+    view = { running: false, message: err instanceof Error ? err.message : '問い合わせに失敗しました', error: 'failed' }
   }
+  studies.value[key] = view
+  return view
+}
+
+/**
+ * 端末の枠を 1 つずつ順に確かめる (前の枠の返事が出てから次。同時に送らない)。端末が使用中なら
+ * {@link BUSY_RETRY_MS} 待って 1 回だけやり直し、だめならその枠はエラーのまま次へ。終わったら集計を出す
+ */
+async function checkAllStudies(d: VeinFleetDevice): Promise<void> {
+  const rows = sortedEntries(d)
+  let learnedSlots = 0
+  let othersSlots = 0
+  let failedSlots = 0
+  for (const [i, e] of rows.entries()) {
+    bulks.value[d.device_id] = { running: true, message: `${i + 1} / ${rows.length} 枠目を確かめています…` }
+    let view = await checkStudy(d, e)
+    if (view.error === 'device_busy') {
+      await sleep(BUSY_RETRY_MS)
+      view = await checkStudy(d, e)
+    }
+    if (view.error) failedSlots += 1
+    else if (view.learned) learnedSlots += 1
+    if (view.others) othersSlots += 1
+  }
+  const failed = failedSlots ? `・確かめられなかった枠 ${failedSlots}` : ''
+  bulks.value[d.device_id] = {
+    running: false,
+    message: `覚えのある枠 ${learnedSlots} / ${rows.length}・他の人の指が入っている枠 ${othersSlots}${failed}`,
+  }
+}
+
+/** 確かめた結果が出ていて、覚えを消せる行か */
+function canReset(d: VeinFleetDevice, e: VeinFleetEntry): boolean {
+  const view = studies.value[studyKey(d, e)]
+  return !!view && !view.running && view.learned !== undefined && !resets.value[studyKey(d, e)]?.running
+}
+
+/** 端末の返事を「覚えを消す」の表示に直す */
+function resetView(payload: DevicePayload): ResetView {
+  if (payload.ok === false) return { running: false, message: `端末で書き直せませんでした (${payload.error ?? '理由不明'})` }
+  const r = payload.result
+  if (r?.rewritten) return { running: false, ok: true, message: '覚えを消しました' }
+  const reason = r?.error ?? '理由不明'
+  return { running: false, message: RESET_ERROR_TEXT[reason] ?? `端末で書き直せませんでした (${reason})` }
+}
+
+/** 枠の覚えを消す (持ち主の記録で同じ枠を書き直す)。確かめてから送り、消せたら確かめ直して 0 件を見せる */
+async function resetStudy(d: VeinFleetDevice, e: VeinFleetEntry): Promise<void> {
+  if (!confirm(`この枠の覚えを消して、${nameOf(e.employee_id)} さんの記録で書き直します。よろしいですか？`)) return
+  const key = studyKey(d, e)
+  resets.value[key] = { running: true, message: '覚えを消しています…' }
+  let view: ResetView
+  try {
+    const { id } = await requestVeinRelearnReset(d.device_id, e.module_id)
+    const payload = await awaitCommand(id)
+    view = payload ? resetView(payload) : { running: false, message: NO_REPLY }
+  }
+  catch (err) {
+    view = { running: false, message: err instanceof Error ? err.message : '覚えを消せませんでした' }
+  }
+  resets.value[key] = view
+  if (view.ok) await checkStudy(d, e)
 }
 
 async function loadList() {
@@ -200,7 +306,19 @@ function mismatch(d: VeinFleetDevice): boolean {
         <span class="text-sm text-gray-600">モジュール {{ d.module_users !== undefined ? `${d.module_users} 人` : '-' }}</span>
         <span class="text-sm text-gray-600" data-testid="vein-fleet-latest">最終の記録の版 {{ latestVersion(d) ?? '-' }}</span>
         <span class="text-xs text-gray-400">{{ new Date(d.reported_at_ms).toLocaleString('ja-JP') }} の報告</span>
+        <button
+          v-if="d.entries.length"
+          class="px-2 py-0.5 rounded border border-blue-600 text-blue-700 text-xs disabled:opacity-50"
+          data-testid="vein-fleet-study-all"
+          :disabled="bulks[d.device_id]?.running"
+          @click="checkAllStudies(d)"
+        >
+          全部の枠の覚えを確かめる
+        </button>
       </div>
+      <p v-if="bulks[d.device_id]" class="mb-2 text-sm text-gray-700" data-testid="vein-fleet-study-all-message">
+        {{ bulks[d.device_id]!.message }}
+      </p>
       <p v-if="mismatch(d)" class="mb-2 text-sm text-amber-700" data-testid="vein-fleet-mismatch">
         モジュールと対応表の人数が食い違っています
       </p>
@@ -211,7 +329,7 @@ function mismatch(d: VeinFleetDevice): boolean {
             <th class="px-2 py-1 text-left">乗務員</th>
             <th class="px-2 py-1 text-left w-24">状態</th>
             <th class="px-2 py-1 text-left">登録した端末</th>
-            <th class="px-2 py-1 text-left w-32">覚え</th>
+            <th class="px-2 py-1 text-left w-48">覚え</th>
           </tr>
         </thead>
         <tbody>
@@ -230,15 +348,30 @@ function mismatch(d: VeinFleetDevice): boolean {
                 >
                   覚えを確かめる
                 </button>
+                <button
+                  v-if="canReset(d, e)"
+                  class="ml-1 px-2 py-0.5 rounded border border-red-600 text-red-700 text-xs"
+                  data-testid="vein-fleet-relearn-reset"
+                  @click="resetStudy(d, e)"
+                >
+                  覚えを消す
+                </button>
               </td>
             </tr>
-            <tr v-if="studies[studyKey(d, e)]" data-testid="vein-fleet-study">
+            <tr v-if="studies[studyKey(d, e)] || resets[studyKey(d, e)]" data-testid="vein-fleet-study">
               <td />
               <td colspan="4" class="px-2 pb-2 text-sm">
-                <p v-if="studies[studyKey(d, e)]!.message" class="text-gray-700" data-testid="vein-fleet-study-message">
+                <p
+                  v-if="resets[studyKey(d, e)]"
+                  :class="resets[studyKey(d, e)]!.ok ? 'text-green-700' : 'text-red-700'"
+                  data-testid="vein-fleet-relearn-message"
+                >
+                  {{ resets[studyKey(d, e)]!.message }}
+                </p>
+                <p v-if="studies[studyKey(d, e)]?.message" class="text-gray-700" data-testid="vein-fleet-study-message">
                   {{ studies[studyKey(d, e)]!.message }}
                 </p>
-                <template v-else>
+                <template v-else-if="studies[studyKey(d, e)]">
                   <p class="text-gray-700" data-testid="vein-fleet-study-learned">覚え {{ studies[studyKey(d, e)]!.learned }} 件</p>
                   <ul class="list-disc pl-5">
                     <li v-for="(item, i) in studies[studyKey(d, e)]!.items" :key="i" data-testid="vein-fleet-study-item">
