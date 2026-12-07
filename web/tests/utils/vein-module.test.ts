@@ -842,7 +842,7 @@ describe('rotateVeinModuleRecord', () => {
     api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v9' })
     const p = port()
     await mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1', 'manager-device')
-    expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-1', REC, 'own', 'manager-device')
+    expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-1', REC, 'own', 'manager-device', undefined)
     expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('emp-1')
     expect(p.syncWrite).toHaveBeenCalledWith(12, new Uint8Array([0xDE, 0xED, 0x01]))
     expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({
@@ -856,7 +856,7 @@ describe('rotateVeinModuleRecord', () => {
     localStorage.setItem('alc-vein-added-finger', 'mixed')
     api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v9' })
     await mod.rotateVeinModuleRecord(port(), { id: 12, record: REC }, 'emp-1')
-    expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-1', REC, undefined, 'default')
+    expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-1', REC, undefined, 'default', undefined)
     const p = port()
     await mod.rotateVeinModuleRecord(p, { id: 12, record: null }, 'emp-1')
     expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledTimes(1)
@@ -877,6 +877,79 @@ describe('rotateVeinModuleRecord', () => {
     expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('emp-1')
     expect(db.putVeinModuleEntry).not.toHaveBeenCalled()
     expect(await lines()).toEqual(['PC VEIN ROTATE 12 FAILED 409', 'PC VEIN ROTATE 12 FAILED WRITE_SEQ'])
+  })
+
+  // 覚えごと読んで送る (Refs ippoan/alc-app#817)
+  describe('覚え込みの記録 (VEIN SYNC READ <id> STUDY)', () => {
+    const STUDY = new Uint8Array([0x5A, 0x5A, 0x5A])
+
+    function studyPort(read: (id: number) => Promise<Uint8Array | null>) {
+      return { ...port(), syncReadStudy: vi.fn(read) }
+    }
+
+    it('★ 覚えが読めたら study_record 付きで送り、入れ替えなかった (replaced が空) なら枠を書き直さない', async () => {
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+      api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v8', refine: { learned: 6, accepted: 0, replaced: [], before_pairs: 20, after_pairs: 20 } })
+      const p = studyPort(async () => STUDY)
+      await mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1')
+      expect(p.syncReadStudy).toHaveBeenCalledWith(12)
+      expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-1', REC, 'own', 'default', STUDY)
+      expect(p.syncWrite).not.toHaveBeenCalled()
+      expect(db.deleteVeinModuleEntry).not.toHaveBeenCalled()
+      expect(db.putVeinModuleEntry).not.toHaveBeenCalled()
+      expect(await lines()).toEqual(['PC VEIN REFINE 12 LEARNED=6 ACCEPTED=0 REPLACED=- PAIRS=20->20'])
+    })
+
+    it('★ 入れ替えた (replaced が空でない) なら返った記録で枠を書き直し、対応表を新しい版にする', async () => {
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12, { registeredDeviceId: 'dev-a' })])
+      api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v9', refine: { learned: 6, accepted: 5, replaced: [3], before_pairs: 20, after_pairs: 24 } })
+      const p = studyPort(async () => STUDY)
+      await mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1')
+      expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('emp-1')
+      expect(p.syncWrite).toHaveBeenCalledWith(12, new Uint8Array([0xDE, 0xED, 0x01]))
+      expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ employeeId: 'emp-1', moduleId: 12, updatedAt: 'v9', approved: true, registeredDeviceId: 'dev-a', source: 'own' }))
+      expect(await lines()).toEqual(['PC VEIN REFINE 12 LEARNED=6 ACCEPTED=5 REPLACED=3 PAIRS=20->24'])
+    })
+
+    it('組の数が無い応答は PAIRS=-->-。複数の位置は , でつなぐ', async () => {
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+      api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v9', refine: { learned: 2, accepted: 2, replaced: [0, 4] } })
+      await mod.rotateVeinModuleRecord(studyPort(async () => STUDY), { id: 12, record: REC }, 'emp-1')
+      expect(await lines()).toEqual(['PC VEIN REFINE 12 LEARNED=2 ACCEPTED=2 REPLACED=0,4 PAIRS=-->-'])
+    })
+
+    it('★ 古いファーム (null) は今までどおり撮った 1 本だけで送り、書き直す', async () => {
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+      api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v9' })
+      const p = studyPort(async () => null)
+      await mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1')
+      expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-1', REC, 'own', 'default', undefined)
+      expect(p.syncWrite).toHaveBeenCalledWith(12, new Uint8Array([0xDE, 0xED, 0x01]))
+      expect(await lines()).toEqual(['PC VEIN RECORD 12 KIND=rotated MODE=native'])
+    })
+
+    it('読めなかった回は理由を残し、撮った 1 本だけで送る', async () => {
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+      api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v9' })
+      const p = studyPort(async () => { throw new Error('RECORD_BROKEN') })
+      await mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1')
+      expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-1', REC, 'own', 'default', undefined)
+      expect(await lines()).toEqual(['PC VEIN STUDY 12 FAILED RECORD_BROKEN', 'PC VEIN RECORD 12 KIND=rotated MODE=native'])
+    })
+
+    it('覚えを送っても、refine の無い応答 (古いサーバー) と本を抜いた記録は今までどおり書き直す', async () => {
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+      api.rotateVeinModuleDeviceRecord.mockResolvedValueOnce({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v9' })
+      let p = studyPort(async () => STUDY)
+      await mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1')
+      expect(p.syncWrite).toHaveBeenCalledTimes(1)
+      api.rotateVeinModuleDeviceRecord.mockResolvedValueOnce({ employee_id: 'emp-1', record: ROTATED, updated_at: 't1', record_kind: 'trimmed', refine: { learned: 6, accepted: 0, replaced: [] } })
+      p = studyPort(async () => STUDY)
+      await mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1')
+      expect(p.syncWrite).toHaveBeenCalledTimes(1)
+      expect(db.putVeinModuleEntry).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'trimmed' }))
+      expect(await lines()).toEqual(['PC VEIN RECORD 12 KIND=rotated MODE=native', 'PC VEIN RECORD 12 KIND=trimmed MODE=native'])
+    })
   })
 })
 

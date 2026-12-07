@@ -1411,6 +1411,49 @@ describe('useVeinSerial', () => {
     })
   })
 
+  describe('syncReadStudy (VEIN SYNC READ <id> STUDY)', () => {
+    it('★ VEIN SYNC READ <id> STUDY を送り、VEIN RECORD の行を END まで集めて 1 つの記録にする', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const p = vein.syncReadStudy(12)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.at(-1)).toBe('VEIN SYNC READ 12 STUDY\n')
+      await reply(dev, 'VEIN RECORD 13 0 FFFF\nVEIN RECORD 12 2 dead\nEVT NFC_READY VEIN RECORD 12 0 DEED\nVEIN RECORD 12 END 4\n')
+      await expect(p).resolves.toEqual(new Uint8Array([0xDE, 0xED, 0xDE, 0xAD]))
+    })
+
+    it('★ 口を持たない古いファーム (ERR VEIN: SYNC …) は null。このページの間は以後送らない', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const p = vein.syncReadStudy(12)
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, 'ERR VEIN: SYNC は WRITE / CLEAR / INFO です\n')
+      await expect(p).resolves.toBeNull()
+      const before = dev.writes.length
+      await expect(vein.syncReadStudy(12)).resolves.toBeNull()
+      expect(dev.writes.length).toBe(before)
+    })
+
+    it('ほかの失敗は reason のまま投げ、壊れた行は RECORD_BROKEN', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const ng = vein.syncReadStudy(12)
+      const a1 = expect(ng).rejects.toThrow(/^RC=01$/)
+      await reply(dev, 'ERR VEIN RC=01\n')
+      await a1
+      const broken = vein.syncReadStudy(12)
+      const a2 = expect(broken).rejects.toThrow(mod.VEIN_RECORD_BROKEN)
+      await reply(dev, 'VEIN RECORD 12 0 ZZ\nVEIN RECORD 12 END 1\n')
+      await a2
+      // 失敗の後も口は持っているとみなし、次も送る
+      const again = vein.syncReadStudy(12)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.at(-1)).toBe('VEIN SYNC READ 12 STUDY\n')
+      await reply(dev, 'VEIN RECORD 12 0 01\nVEIN RECORD 12 END 1\n')
+      await expect(again).resolves.toEqual(new Uint8Array([1]))
+    })
+  })
+
   describe('syncWrite / syncClear', () => {
     it('192 バイトずつ送って応答を待ち、END で書かせる', async () => {
       const dev = createMockPort()

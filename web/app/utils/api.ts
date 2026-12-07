@@ -939,6 +939,8 @@ export async function putVeinModuleDeviceRecord(
 /**
  * 照合が通った 1 回の置き方で撮った 1 本で、この端末へ配っている記録の一番古い 1 本を入れ替え、この端末の記録として
  * 預ける (`POST /api/vein/templates/{employee_id}/module/devices/rotate`)。返すのは入れ替えた記録 (base64) と版。
+ * `studyRecord` (枠を覚えごと読んだ記録) を渡すと `study_record` で載せ、サーバーは撮った 1 本の入れ替えをせず、覚えから
+ * 本人の件を選んで良くなるときだけ 1 本入れ替える (結果は `refine`。Refs ippoan/alc-app#817)。
  * `pick` は端末の設定どおり (`own` = 混ぜずに選んだ記録が元、無し = 混ぜた記録が元)。鍵の選び方は
  * {@link putVeinModuleDeviceRecord} と同じ
  */
@@ -947,13 +949,43 @@ export async function rotateVeinModuleDeviceRecord(
   record: Uint8Array,
   pick: 'own' | undefined,
   scope: RequestTokenScope = 'default',
-): Promise<{ employee_id: string; record: string; updated_at: string; record_kind?: 'trimmed' }> {
+  studyRecord?: Uint8Array,
+): Promise<VeinRotateResult> {
   const jwt = await requireDeviceJwt(scope)
-  return proxyRequest<{ employee_id: string; record: string; updated_at: string; record_kind?: 'trimmed' }>(
+  return proxyRequest<VeinRotateResult>(
     `/api/vein/templates/${encodeURIComponent(employeeId)}/module/devices/rotate`,
     jwt,
-    { method: 'POST', body: JSON.stringify({ record: bytesToBase64(record), ...(pick ? { pick } : {}) }) },
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        record: bytesToBase64(record),
+        ...(pick ? { pick } : {}),
+        ...(studyRecord ? { study_record: bytesToBase64(studyRecord) } : {}),
+      }),
+    },
   )
+}
+
+/**
+ * 覚え込みの記録 (`study_record`) を送った回の選び方の結果。`learned` = 覚えの件数、`accepted` = 本人と確かめた件数、
+ * `replaced` = 入れ替えた登録の本の位置 (入れ替えなければ空。そのとき `record` は配っている記録そのまま)、
+ * `before_pairs` / `after_pairs` = 登録の本の総当たりで厳しい線に合格した組の数 (入れ替えの前と後)
+ */
+export interface VeinRotateRefine {
+  learned: number
+  accepted: number
+  replaced: number[]
+  before_pairs?: number
+  after_pairs?: number
+}
+
+/** `…/module/devices/rotate` の応答 */
+export interface VeinRotateResult {
+  employee_id: string
+  record: string
+  updated_at: string
+  record_kind?: 'trimmed'
+  refine?: VeinRotateRefine
 }
 
 /**

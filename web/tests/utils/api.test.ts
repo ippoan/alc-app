@@ -1261,6 +1261,16 @@ describe.skipIf(isLive)('api', () => {
       }
     })
 
+    it.skipIf(isLive)('★ rotateVeinModuleDeviceRecord は覚え込みの記録を渡すと study_record に載せ、選び方の結果 (refine) を返す', async () => {
+      initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => 'kiosk-jwt')
+      const saved = { employee_id: TEST_EMPLOYEE_ID, record: 'AAEC', updated_at: 'v3', refine: { learned: 6, accepted: 5, replaced: [2], before_pairs: 20, after_pairs: 24 } }
+      mockFetch.mockResolvedValueOnce(okJson(saved))
+      const got = await rotateVeinModuleDeviceRecord(TEST_EMPLOYEE_ID, new Uint8Array([1]), 'own', 'default', new Uint8Array([0xDE, 0xED, 0xDE, 0xED]))
+      const [, init] = mockFetch.mock.calls.at(-1)!
+      expect(JSON.parse(init.body)).toEqual({ record: 'AQ==', pick: 'own', study_record: '3u3e7Q==' })
+      expect(got).toEqual(saved)
+    })
+
     it.skipIf(isLive)('rotateVeinModuleDeviceRecord: 鍵が取れなければ送らずに投げる', async () => {
       initApi(API_BASE, undefined, () => 'tid', undefined, async () => null)
       const before = mockFetch.mock.calls.length
