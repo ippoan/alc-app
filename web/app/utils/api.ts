@@ -1890,6 +1890,10 @@ export interface FirmwareDevice {
   pct?: number
   reason?: string
   reported_at_ms: number
+  /** 最後に届いた更新の結果 (後の idle の報告でも消えない。Refs ippoan/alc-app#813) */
+  last_outcome?: { phase: FirmwarePhase, reason?: string, target_version?: string, at_ms: number }
+  /** 管理者がこの端末へ最後に更新の合図を出した時刻 (Refs ippoan/alc-app#813) */
+  requested_at_ms?: number
 }
 
 /** 管理者の一覧 (報告の新しい順)。admin の token が要る。 */
