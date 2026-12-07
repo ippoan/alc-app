@@ -73,6 +73,13 @@ export interface KioskScreen {
   busy: boolean
 }
 
+/**
+ * 新版があるのに入れ替えられない状態がこれだけ続いたら、理由を 1 回だけログに出す (ms)。
+ * 何日も古い版のまま動いていた端末で、どの条件が止めていたのかを後から読めるようにする
+ * (Refs ippoan/alc-app#813)。
+ */
+export const APP_UPDATE_STUCK_WARN_MS = 30 * 60 * 1000
+
 /** {@link isSafeToReload} が見る材料をひとまとめにしたもの。 */
 export interface ReloadContext {
   /** いま載っているキオスク画面。載っていなければ `null`。 */
@@ -84,6 +91,12 @@ export interface ReloadContext {
 }
 
 /**
+ * {@link isSafeToReload} の答え。安全でないときは**どの条件で止めたか**を持つ
+ * (`blocked` / `screen=<step>` (+ ` busy`) / `no-safe`)。理由はログにだけ使う。
+ */
+export type ReloadVerdict = { safe: true } | { safe: false, reason: string }
+
+/**
  * いまリロードして失うものが無いか。
  *
  * - キオスクが載っている → 「最初の画面かつ手が離せる」ときだけ
@@ -92,12 +105,14 @@ export interface ReloadContext {
  * - **どちらでも、拒否が 1 件でもあれば止める** — 拒否はキオスクの外からも立つ
  *   (待機中のキオスクの端末が画面共有をしている、など。Refs ippoan/alc-app#387)
  */
-export function isSafeToReload(context: ReloadContext): boolean {
-  if (context.blocked > 0) return false
-  if (context.screen !== null) {
-    return context.screen.step === KIOSK_FIRST_STEP && !context.screen.busy
+export function isSafeToReload(context: ReloadContext): ReloadVerdict {
+  if (context.blocked > 0) return { safe: false, reason: 'blocked' }
+  const screen = context.screen
+  if (screen !== null) {
+    if (screen.step === KIOSK_FIRST_STEP && !screen.busy) return { safe: true }
+    return { safe: false, reason: `screen=${screen.step}${screen.busy ? ' busy' : ''}` }
   }
-  return context.safe > 0
+  return context.safe > 0 ? { safe: true } : { safe: false, reason: 'no-safe' }
 }
 
 export interface AppUpdateGateDeps {
@@ -113,6 +128,13 @@ export interface AppUpdateGateDeps {
   apply: () => void
   /** `noticeMs` 後に呼び出す予約。 */
   schedule: (fn: () => void, ms: number) => void
+  /** いまの時刻 (ms)。入れ替えられない状態が続いた長さを測る。 */
+  now: () => number
+  /**
+   * 新版があるのに {@link APP_UPDATE_STUCK_WARN_MS} 以上入れ替えられないときに、
+   * 止めている理由を渡して **1 回だけ**呼ぶ。
+   */
+  warnStuck: (reason: string) => void
 }
 
 /** {@link AppUpdateGate.tick} の判定結果。ログとテストのために返す。 */
@@ -143,6 +165,9 @@ export interface AppUpdateGate {
 export function createAppUpdateGate(deps: AppUpdateGateDeps): AppUpdateGate {
   let updateAvailable = false
   let applying = false
+  /** 新版を初めて「入れ替えられない」と判定した時刻。新版が出るまでは `null`。 */
+  let notSafeSince: number | null = null
+  let warnedStuck = false
 
   return {
     markUpdateAvailable: () => {
@@ -152,7 +177,18 @@ export function createAppUpdateGate(deps: AppUpdateGateDeps): AppUpdateGate {
     tick: () => {
       if (applying) return 'already-applying'
       if (!updateAvailable) return 'no-update'
-      if (!isSafeToReload(deps.context())) return 'not-safe'
+      const verdict = isSafeToReload(deps.context())
+      if (!verdict.safe) {
+        // 一度でも安全と判定すれば applying に入って戻らないので、ここに居る間は
+        // 「新版が出てからずっと入れ替えられない」が続いている
+        const now = deps.now()
+        notSafeSince ??= now
+        if (!warnedStuck && now - notSafeSince >= APP_UPDATE_STUCK_WARN_MS) {
+          warnedStuck = true
+          deps.warnStuck(verdict.reason)
+        }
+        return 'not-safe'
+      }
 
       applying = true
       deps.notice(APP_UPDATE_NOTICE_MESSAGE)

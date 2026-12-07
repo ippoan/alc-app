@@ -33,9 +33,16 @@ const NOTICE_STYLE =
   + 'padding:1.5rem;text-align:center;background:rgba(255,255,255,0.95);color:#111111;'
   + 'font-size:1.25rem;line-height:1.6'
 
-/** `$pwa` のうちここが使う部分だけ。型は @vite-pwa/nuxt 側に依存させない。 */
+/**
+ * `$pwa` のうちここが使う部分だけ。型は @vite-pwa/nuxt 側に依存させない。
+ *
+ * **`needRefresh` は ref ではなく真偽値そのもの** — @vite-pwa/nuxt は `$pwa` を
+ * `reactive({ needRefresh, … })` で provide するので、中の ref は剥がれて見える。
+ * `.value` を読むと常に `undefined` になり、新版を 1 度も検知できない
+ * (本番のどの端末でも入れ替えが 1 回も走っていなかった。Refs ippoan/alc-app#813)。
+ */
 interface PwaLike {
-  needRefresh: { value: boolean }
+  needRefresh: boolean
   updateServiceWorker: (reloadPage?: boolean) => void
 }
 
@@ -72,10 +79,13 @@ export default defineNuxtPlugin({
       // `updateServiceWorker()` が skipWaiting を送り、controlling でページがリロードされる
       apply: () => pwaOf()?.updateServiceWorker(),
       schedule: (fn, ms) => { window.setTimeout(fn, ms) },
+      now: () => Date.now(),
+      // `[RELOAD-DETECT]` の行は appConsoleCapture が signaling の /device-log へ上げる
+      warnStuck: (reason) => { console.warn(`[RELOAD-DETECT] pwa-update waiting not-safe ${reason}`) },
     })
 
     window.setInterval(() => {
-      if (pwaOf()?.needRefresh.value === true) gate.markUpdateAvailable()
+      if (pwaOf()?.needRefresh === true) gate.markUpdateAvailable()
       gate.tick()
     }, APP_UPDATE_TICK_MS)
   },
