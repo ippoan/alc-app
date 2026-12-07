@@ -16,18 +16,26 @@
  *
  * **ファームの版の報告もここ** (Refs ippoan/alc-app-s3#352)。繋がったときと 5 分ごとに管理者の一覧
  * 「端末のファーム」へ版を報告する (`useVeinFirmwareReport`。更新中の遷移は `useSerialOta` が送る)。
- * 1 台指定の更新の合図の受けは `TenkoKiosk.vue` (自分の端末の id と照合してから預かる)。
+ *
+ * **Vein Station の更新の合図 (`serial_ota` の `timecard-station`) の受けもここ** (Refs ippoan/alc-app#813)。
+ * 以前は自動点呼・遠隔点呼の画面 (`TenkoKiosk.vue`) だけが受けていたので、既定の通常点呼のタブに
+ * いる Vein Station には合図が届いても捨てられていた。1 台指定の合図 (管理者の「端末のファーム」) は
+ * 自分の端末の id と一致したときだけ、`device_id` の無い一斉配信 (/device/setup の「最新にする」・
+ * CI の配信) は全台で預かる。どのタブかは問わず、画面が機体を使っている間 (`useKioskScreen` の
+ * 「機体を使用中」の申告) は預けるだけにし、空いたら走らせる。デモ・画面確認のタブでは受けない。
  *
  * **開発用の遠隔操作もここで受ける** (Refs ippoan/alc-app-s3#352)。端末設定でオンにしたキオスクだけが、
  * 自分宛て (か全キオスク宛て) の `kiosk_command` を実行して返事を送る (`utils/kiosk-remote`)。
  */
 import { reportKioskCommandResult, reportVeinFleet } from '~/utils/api'
 import { loadVeinModuleEntries } from '~/utils/vein-db'
-import { kioskAppVersion, respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
+import { kioskAppVersion, kioskDeviceIdFromJwt, respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
 
 const props = defineProps<{
   /** いまのタブがデモか。デモの間は合図を受けても報告しない */
   demo?: boolean
+  /** いまのタブが画面確認 (自動点呼・遠隔点呼の見本) か。その間は更新の合図を受けない */
+  preview?: boolean
 }>()
 
 const veinSerial = useVeinSerial()
@@ -69,12 +77,31 @@ function onKioskCommand(data: unknown): void {
   })
 }
 
+const { isDeviceBusy } = useKioskScreen()
+
+/** Vein Station の更新の合図。自分宛て (か一斉配信) なら預け、機体が空いていれば走らせる */
+async function onSerialOta(target: string, deviceId?: string): Promise<void> {
+  // CoreS3 の合図は FirmwareOtaHost の側 (Refs ippoan/alc-app#403)。デモ・画面確認は実機を使わない
+  if (target !== VEIN_FIRMWARE_TARGET || props.demo || props.preview) return
+  // 1 台指定の合図は全キオスクへ届くので、自分の端末の id (端末の token の sub) と一致するときだけ預かる
+  if (deviceId !== undefined) {
+    const own = kioskDeviceIdFromJwt(await useDeviceToken().getDeviceJwt().catch(() => null))
+    if (own !== deviceId) return
+  }
+  serialOta.enqueue(target, { isBusy: () => isDeviceBusy.value })
+  if (!isDeviceBusy.value) void serialOta.runQueued()
+}
+watch(isDeviceBusy, (busy) => {
+  if (!busy) void serialOta.runQueued()
+})
+
 const fleetWatch = useTimecardWatch({
   getToken: () => useDeviceToken().getDeviceJwt(),
   onVeinListRequest: () => {
     if (!props.demo) void report()
   },
   onKioskCommand,
+  onSerialOta: (target, deviceId) => { void onSerialOta(target, deviceId) },
 })
 
 const veinFirmwareReport = useVeinFirmwareReport()

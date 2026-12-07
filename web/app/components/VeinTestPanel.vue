@@ -11,6 +11,8 @@ const veinSerial = useVeinSerial()
 onMounted(() => veinSerial.connect())
 
 const test = useVeinTest({ request: veinSerial.request })
+// 読み取りの間は「機体を使用中」と申告する — 指静脈端末のファームの更新をその間は始めない (Refs ippoan/alc-app#813)
+useKioskScreen().declareDeviceBusy(test.busy)
 onUnmounted(() => test.dispose())
 
 const disabledReason = computed<string | null>(() => {

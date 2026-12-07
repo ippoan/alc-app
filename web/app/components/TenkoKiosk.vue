@@ -11,7 +11,6 @@ import { PREVIEW_MEDICAL } from '~/utils/tenko-preview'
 import type { LicenseExpiryStatus } from '~/utils/license'
 import { VEIN_NO_MATCH_MESSAGE, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
 import { reportApiFailure, reportFailure } from '~/utils/equipment-failure-report'
-import { kioskDeviceIdFromJwt } from '~/utils/kiosk-remote'
 import { readIdentityFaceSource } from '~/utils/identity-face-setting'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 
@@ -707,40 +706,10 @@ watch(step, (s) => {
 })
 
 // --- 端末のシリアル OTA (Refs ippoan/alc-app-s3#279) ---
-// 管理者が /device/setup で「最新にする」を押すと、recorder が購読 WS に合図を送る。
-// 点呼の途中では走らせず、待機画面 (NFC 待ち・指静脈の読み取り中でない) のときだけ走らせる。
-// 途中で受けた合図は預けておき、待機画面へ戻ったときに走らせる。
-// 購読 WS は打刻一覧の画面 (TodayPunchHistory) と同じもの — 両者は driverSubTab の v-if で
-// 同時に出ない。CoreS3 を繋いだキオスクでは FirmwareOtaHost の購読 (CoreS3 の合図用) が別に
-// 1 本在るので、合わせて 2 本になる (`serialOta` は上の `track` の前で定義)
+// 合図の受けは VeinFleetHost.vue (タブに関係なく常に在る。Refs ippoan/alc-app#813)。
+// この画面は、点呼の途中 (待機画面 = NFC 待ちで指静脈の読み取り中でない、以外) を「機体を使用中」と申告するだけ
 const isKioskIdle = computed(() => step.value === 'nfc' && !vein.busy.value)
-const otaWatch = useTimecardWatch({
-  getToken: () => useDeviceToken().getDeviceJwt(),
-  onSerialOta: (target, deviceId) => {
-    // この画面が預かるのは Vein Station の合図だけ (CoreS3 の合図は FirmwareOtaHost の側。Refs ippoan/alc-app#403)
-    if (target !== 'timecard-station') return
-    void (async () => {
-      // 1 台指定の合図 (管理者の「端末のファーム」の「更新する」。Refs ippoan/alc-app-s3#352) は全キオスクへ
-      // 届くので、自分の端末の id (端末の token の sub) と一致するときだけ預かる。
-      // device_id の無い合図 (/device/setup の「最新にする」・CI の配信) は今までどおり全台で預かる
-      if (deviceId !== undefined) {
-        const own = kioskDeviceIdFromJwt(await useDeviceToken().getDeviceJwt().catch(() => null))
-        if (own !== deviceId) return
-      }
-      serialOta.enqueue(target)
-      if (isKioskIdle.value) void serialOta.runQueued()
-    })()
-  },
-})
-watch(isKioskIdle, (idle) => {
-  if (idle) void serialOta.runQueued()
-})
-onMounted(() => {
-  // デモ・画面確認は実機を使わないので購読しない
-  if (!isDemoMode.value && !isPreview) void otaWatch.connect()
-})
-// 「更新中」の幕は FirmwareOtaHost.vue が描く (タブに関係なく常に在る。Refs ippoan/alc-app#403)。
-// 更新を始めてよいかの材料として、この画面が機体を使っている間を申告する
+// 「更新中」の幕は FirmwareOtaHost.vue が描く (タブに関係なく常に在る。Refs ippoan/alc-app#403)
 useKioskScreen().declareDeviceBusy(() => !isKioskIdle.value)
 
 // --- 顔認証結果 ---

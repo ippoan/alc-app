@@ -6,7 +6,7 @@
  * 動かし、**CoreS3 の更新の合図を受ける**。描くものは無い — 「更新中」の幕は、役割に依らない
  * 位置に置いた `FirmwareOtaOverlay.vue` が出す (Refs ippoan/alc-app#425)。
  *
- * Vein Station (target `timecard-station`) の合図の受けは `TenkoKiosk.vue` — ここは
+ * Vein Station (target `timecard-station`) の合図の受けは `VeinFleetHost.vue` — ここは
  * `cores3` 以外の合図では何もしない。
  */
 const props = defineProps<{

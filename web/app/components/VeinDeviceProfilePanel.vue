@@ -24,6 +24,8 @@ onMounted(() => veinSerial.connect())
 
 const measure = useVeinDeviceProfile({ port: veinSerial, scope: props.scope })
 onUnmounted(() => measure.stop())
+// 読み取りの間は「機体を使用中」と申告する — 指静脈端末のファームの更新をその間は始めない (Refs ippoan/alc-app#813)
+useKioskScreen().declareDeviceBusy(measure.busy)
 
 const entries = ref<VeinModuleEntry[]>([])
 const names = ref(new Map<string, string>())
