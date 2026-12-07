@@ -1,7 +1,7 @@
 // 開発用の遠隔操作 (Refs ippoan/alc-app-s3#352): 設定・宛先の見分け・命令の実行
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { effectScope, ref } from 'vue'
-import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
+import { readReloadContext, resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
 const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn(), relearn: vi.fn() }))
 vi.mock('~/utils/vein-module', () => ({
@@ -174,7 +174,7 @@ describe('runKioskCommand', () => {
       db.remove.mockClear()
       db.load.mockResolvedValue([{ ...owner, employeeId: 'other', moduleId: 13 }, owner])
       const study = new Uint8Array([0xDE, 0xAD])
-      prep.study.mockResolvedValue(study)
+      prep.study.mockResolvedValue({ kind: 'ok', study })
       const entries = [{ index: 0, owner_pass: true, others: [] }, { index: 1, owner_pass: false, others: ['e2'] }]
       api.check.mockResolvedValue({ learned: 2, entries })
       const r = await runKioskCommand(cmd('vein_study_check', { id: 12 }), { port: p.port, deviceId: 'k', progress: vi.fn(), scope: 'manager-device' })
@@ -196,9 +196,17 @@ describe('runKioskCommand', () => {
 
     it('覚えを読めない (古いファーム) なら study_unsupported (照らさない)', async () => {
       db.load.mockResolvedValue([owner])
-      prep.study.mockResolvedValue(null)
+      prep.study.mockResolvedValue({ kind: 'unsupported' })
       const r = await runKioskCommand(cmd('vein_study_check', { id: 12 }), { port: makePort().port, deviceId: 'k', progress: vi.fn() })
       expect(r).toMatchObject({ ok: true, result: { id: 12, employee_id: EMP, error: 'study_unsupported' } })
+      expect(api.check).not.toHaveBeenCalled()
+    })
+
+    it('★ 読み取りに失敗した (TIMEOUT 等) なら study_unsupported ではなく study_failed と理由 (照らさない、Refs ippoan/alc-app#813)', async () => {
+      db.load.mockResolvedValue([owner])
+      prep.study.mockResolvedValue({ kind: 'failed', reason: 'TIMEOUT' })
+      const r = await runKioskCommand(cmd('vein_study_check', { id: 12 }), { port: makePort().port, deviceId: 'k', progress: vi.fn() })
+      expect(r).toEqual({ done: true, ok: true, op: 'vein_study_check', result: { id: 12, employee_id: EMP, error: 'study_failed', reason: 'TIMEOUT' } })
       expect(api.check).not.toHaveBeenCalled()
     })
 
@@ -212,7 +220,7 @@ describe('runKioskCommand', () => {
 
     it('照らす API が失敗したら ok: false と理由。id が範囲外も ok: false', async () => {
       db.load.mockResolvedValue([owner])
-      prep.study.mockResolvedValue(new Uint8Array([1]))
+      prep.study.mockResolvedValue({ kind: 'ok', study: new Uint8Array([1]) })
       api.check.mockRejectedValue(new Error('invalid_study_record'))
       const deps = { port: makePort().port, deviceId: 'k', progress: vi.fn() }
       expect(await runKioskCommand(cmd('vein_study_check', { id: 12 }), deps)).toEqual({ done: true, ok: false, op: 'vein_study_check', error: 'invalid_study_record' })
@@ -458,6 +466,65 @@ describe('respondToKioskCommand', () => {
     expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'log_upload', result: { uploaded: true } })
   })
 
+  it('★ 実行してから返事を送り終えるまで、新しい版への載せ替えを止める (Refs ippoan/alc-app#813)', async () => {
+    resetReloadContext()
+    writeKioskRemoteEnabled(true)
+    const seen: number[] = []
+    const d = deps({ report: vi.fn(async () => { seen.push(readReloadContext().blocked) }) })
+    await respondToKioskCommand(frame('*'), d)
+    expect(seen).toEqual([1])
+    expect(readReloadContext().blocked).toBe(0)
+    // 返事に失敗しても下ろす
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await respondToKioskCommand(frame('*'), deps({ report: vi.fn(async () => { throw new Error('net') }) }))
+    expect(readReloadContext().blocked).toBe(0)
+    warn.mockRestore()
+  })
+
+  it('受信・見送り・実行・返事を [kiosk-remote] で 1 行ずつ残す (記録の中身は載せない)', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const logged = () => log.mock.calls.map(c => String(c[0]))
+    // 端末設定がオフ
+    await respondToKioskCommand(frame('*'), deps())
+    expect(logged()).toEqual([
+      '[kiosk-remote] 受信 id=c1 op=hello to=* busy=false',
+      '[kiosk-remote] 見送り id=c1 端末設定がオフ',
+    ])
+    writeKioskRemoteEnabled(true)
+    log.mockClear()
+    await respondToKioskCommand(frame('*'), deps({ jwt: vi.fn(async () => jwt({ sub: 'alarm:0123456789abcdef' })) }))
+    expect(logged()).toContain('[kiosk-remote] 見送り id=c1 開発用の鍵でない')
+    log.mockClear()
+    await respondToKioskCommand(frame('*', 'vein_study_check'), deps({ jwt: vi.fn(async () => null) }))
+    expect(logged()).toContain('[kiosk-remote] 見送り id=c1 端末の token が無い')
+    log.mockClear()
+    await respondToKioskCommand(frame('alarm-ffffffffffffffff'), deps())
+    expect(logged()).toContain('[kiosk-remote] 宛先 id=c1 self=alarm-0123456789abcdef mine=false')
+    log.mockClear()
+    await respondToKioskCommand(frame('*'), deps())
+    expect(logged()).toEqual([
+      '[kiosk-remote] 受信 id=c1 op=hello to=* busy=false',
+      '[kiosk-remote] 宛先 id=c1 self=alarm-0123456789abcdef mine=true',
+      '[kiosk-remote] 実行開始 id=c1 op=hello',
+      '[kiosk-remote] 実行終了 id=c1 op=hello ok=true',
+      '[kiosk-remote] 返事 id=c1 op=hello sent=true',
+    ])
+    log.mockClear()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await respondToKioskCommand(frame('*', 'nope'), deps({ report: vi.fn(async () => { throw new Error('net') }) }))
+    expect(logged()).toContain('[kiosk-remote] 実行終了 id=c1 op=nope ok=false error=知らない op です: nope')
+    expect(logged()).toContain('[kiosk-remote] 返事 id=c1 op=nope sent=false')
+    warn.mockRestore()
+    log.mockRestore()
+  })
+
+  it('実行終了のログに結果の error (device_busy 等) を添える', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    await runKioskCommand(cmd('vein_study_check', { id: 12 }), { port: makePort().port, deviceId: 'k', progress: vi.fn(), isBusy: () => true })
+    expect(log.mock.calls.map(c => String(c[0]))).toContain('[kiosk-remote] 実行終了 id=c1 op=vein_study_check ok=true error=device_busy')
+    log.mockRestore()
+  })
+
   it('返事の失敗は握る', async () => {
     writeKioskRemoteEnabled(true)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -474,7 +541,7 @@ describe('respondToKioskCommand', () => {
     beforeEach(() => {
       resetReloadContext()
       db.load.mockResolvedValue([owner])
-      prep.study.mockResolvedValue(new Uint8Array([1]))
+      prep.study.mockResolvedValue({ kind: 'ok', study: new Uint8Array([1]) })
       api.check.mockResolvedValue({ learned: 1, entries: [{ index: 0, owner_pass: true, others: [] }] })
     })
 

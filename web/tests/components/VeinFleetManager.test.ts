@@ -351,6 +351,18 @@ describe('VeinFleetManager', () => {
       expect(message(wrapper)).toBe(text)
     })
 
+    it('★ 読み取りの失敗 (study_failed) は「未対応」と分けて、理由と「もう一度」を出す (Refs ippoan/alc-app#813)', async () => {
+      requestVeinStudyCheck.mockResolvedValue({ id: 'cmd-1' })
+      getVeinStudyCheck.mockResolvedValue({ payload: { done: true, ok: true, result: { id: 10, error: 'study_failed', reason: 'TIMEOUT' } } })
+      const wrapper = await mountManager()
+      await clickAndPoll(wrapper, 1)
+      expect(message(wrapper)).toBe('覚えを読めませんでした (TIMEOUT)。もう一度試してください')
+      getVeinStudyCheck.mockResolvedValue({ payload: { done: true, ok: true, result: { id: 10, error: 'study_failed' } } })
+      const again = await mountManager()
+      await clickAndPoll(again, 1)
+      expect(message(again)).toBe('覚えを読めませんでした (理由不明)。もう一度試してください')
+    })
+
     it('端末で失敗した (ok: false) なら理由を出す', async () => {
       requestVeinStudyCheck.mockResolvedValue({ id: 'cmd-1' })
       getVeinStudyCheck.mockResolvedValueOnce({ payload: { done: true, ok: false, error: 'invalid_study_record' } })

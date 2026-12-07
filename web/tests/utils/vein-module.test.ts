@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   getVeinModuleTemplates: vi.fn(),
   getPendingVeinModuleTemplates: vi.fn(),
   rotateVeinModuleDeviceRecord: vi.fn(),
+  checkVeinModuleStudy: vi.fn(),
   getVeinAuthLogEnabled: vi.fn(),
   postVeinAuthShot: vi.fn(),
   postVeinVerifyShot: vi.fn(),
@@ -830,6 +831,13 @@ describe('matchVeinModuleEmployee', () => {
     expect(await mod.matchVeinModuleEmployee(keepPort(13, 12), 'emp-1')).toEqual({ id: 12, record: REC })
   })
 
+  it('★ 他人の枠に当たるたび、その枠を onOther に渡す (覚えを書き直すため、Refs ippoan/alc-app#813)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-2', 13)])
+    const onOther = vi.fn()
+    expect(await mod.matchVeinModuleEmployee(keepPort(13, 12), 'emp-1', undefined, undefined, 'default', onOther)).toEqual({ id: 12, record: REC })
+    expect(onOther.mock.calls).toEqual([[13]])
+  })
+
   it('承認待ちの枠・対応表に無い ID は本人にしない', async () => {
     db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12, { approved: false })])
     expect(await mod.matchVeinModuleEmployee(keepPort(12, 12), 'emp-1')).toBeNull()
@@ -915,7 +923,7 @@ describe('rotateVeinModuleRecord', () => {
     db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12, { registeredDeviceId: 'dev-a', source: 'other' })])
     api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v9' })
     const p = port()
-    await mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1', 'manager-device')
+    expect(await mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1', 'manager-device')).toBe(true)
     expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-1', REC, 'own', 'manager-device', undefined)
     expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('emp-1')
     expect(p.syncWrite).toHaveBeenCalledWith(12, new Uint8Array([0xDE, 0xED, 0x01]))
@@ -932,7 +940,7 @@ describe('rotateVeinModuleRecord', () => {
     await mod.rotateVeinModuleRecord(port(), { id: 12, record: REC }, 'emp-1')
     expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-1', REC, undefined, 'default', undefined)
     const p = port()
-    await mod.rotateVeinModuleRecord(p, { id: 12, record: null }, 'emp-1')
+    expect(await mod.rotateVeinModuleRecord(p, { id: 12, record: null }, 'emp-1')).toBe(false)
     expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledTimes(1)
     expect(p.syncWrite).not.toHaveBeenCalled()
   })
@@ -941,13 +949,14 @@ describe('rotateVeinModuleRecord', () => {
     db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
     api.rotateVeinModuleDeviceRecord.mockRejectedValueOnce(new Error('409'))
     let p = port()
-    await expect(mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1')).resolves.toBeUndefined()
+    await expect(mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1')).resolves.toBe(false)
     expect(p.syncWrite).not.toHaveBeenCalled()
     expect(db.deleteVeinModuleEntry).not.toHaveBeenCalled()
     api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v9' })
     p = port()
     p.syncWrite.mockRejectedValueOnce(new Error('WRITE_SEQ'))
-    await expect(mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1')).resolves.toBeUndefined()
+    // 書きかけで止まった枠は「書き直した」扱い (覚えの確かめを飛ばす)
+    await expect(mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1')).resolves.toBe(true)
     expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('emp-1')
     expect(db.putVeinModuleEntry).not.toHaveBeenCalled()
     expect(await lines()).toEqual(['PC VEIN ROTATE 12 FAILED 409', 'PC VEIN ROTATE 12 FAILED WRITE_SEQ'])
@@ -965,7 +974,7 @@ describe('rotateVeinModuleRecord', () => {
       db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
       api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v8', refine: { learned: 6, accepted: 0, replaced: [], before_pairs: 20, after_pairs: 20 } })
       const p = studyPort(async () => STUDY)
-      await mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1')
+      expect(await mod.rotateVeinModuleRecord(p, { id: 12, record: REC }, 'emp-1')).toBe(false)
       expect(p.syncReadStudy).toHaveBeenCalledWith(12)
       expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-1', REC, 'own', 'default', STUDY)
       expect(p.syncWrite).not.toHaveBeenCalled()
@@ -1328,5 +1337,112 @@ describe('noteVeinEnrollNear', () => {
     db.loadVeinModuleEntries.mockRejectedValue(new Error('idb'))
     await mod.noteVeinEnrollNear(12, [{ employee_id: 'emp-x', rule: 'C', scores: [1, 2, 3], coarse: 9 }])
     expect(snapshotVeinLines()).toContain('PC VEIN ENROLL NEAR 12 OTHER=? RULE=C SCORES=1,2,3 COARSE=9')
+  })
+})
+
+describe('readVeinModuleStudy (未対応と失敗を分ける、Refs ippoan/alc-app#813)', () => {
+  it('口を持たない port・ファームが null を返したら unsupported', async () => {
+    expect(await mod.readVeinModuleStudy(port(), 12)).toEqual({ kind: 'unsupported' })
+    expect(await mod.readVeinModuleStudy({ ...port(), syncReadStudy: vi.fn(async () => null) }, 12)).toEqual({ kind: 'unsupported' })
+  })
+
+  it('読めたら ok と記録', async () => {
+    const study = new Uint8Array([1, 2])
+    expect(await mod.readVeinModuleStudy({ ...port(), syncReadStudy: vi.fn(async () => study) }, 12)).toEqual({ kind: 'ok', study })
+  })
+
+  it('★ 読み取りの失敗は failed と短い理由 (長い理由は 60 文字で切る)。機体ログには全文', async () => {
+    const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+    const fail = (msg: string) => ({ ...port(), syncReadStudy: vi.fn(async () => { throw new Error(msg) }) })
+    expect(await mod.readVeinModuleStudy(fail('TIMEOUT'), 12)).toEqual({ kind: 'failed', reason: 'TIMEOUT' })
+    const long = 'X'.repeat(80)
+    expect(await mod.readVeinModuleStudy(fail(long), 12)).toEqual({ kind: 'failed', reason: 'X'.repeat(60) })
+    expect(snapshotVeinLines()).toContain(`PC VEIN STUDY 12 FAILED ${long}`)
+  })
+})
+
+describe('relearnOnHit (照合のときに当たった枠の覚えを確かめて書き直す、Refs ippoan/alc-app#813)', () => {
+  const B64 = btoa(String.fromCharCode(0xDE, 0xED))
+  const STUDY = new Uint8Array([0x5A])
+
+  async function lines(): Promise<string[]> {
+    const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+    return snapshotVeinLines().split('\n').filter(Boolean).map(l => l.replace(/^\S+ /, '')).filter(l => l.includes('RELEARN_ON_HIT'))
+  }
+
+  function studyPort(read: () => Promise<Uint8Array | null> = async () => STUDY) {
+    return { ...port(), syncReadStudy: vi.fn(read) }
+  }
+
+  beforeEach(async () => {
+    const { clearVeinLines } = await import('~/utils/vein-line-log')
+    clearVeinLines()
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-2', 13)])
+    api.getVeinModuleTemplate.mockResolvedValue({ employee_id: 'emp-1', record: B64, updated_at: 'v2', source: 'own' })
+  })
+
+  it('★ 本人の枠で覚えが全部持ち主の指なら何もしない (clean)', async () => {
+    api.checkVeinModuleStudy.mockResolvedValue({ learned: 3, entries: [0, 1, 2].map(index => ({ index, owner_pass: true, others: [] })) })
+    const p = studyPort()
+    await mod.relearnOnHit(p, 12, 'emp-1', 'manager-device')
+    expect(api.checkVeinModuleStudy).toHaveBeenCalledWith('emp-1', STUDY, 'manager-device')
+    expect(p.syncWrite).not.toHaveBeenCalled()
+    expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 12 clean learned=3'])
+  })
+
+  it('★ 本人の枠に持ち主と合わない件 (owner_pass が false・others が空でない) があれば同じ枠を書き直す', async () => {
+    api.checkVeinModuleStudy.mockResolvedValue({ learned: 6, entries: [
+      { index: 0, owner_pass: true, others: [] },
+      { index: 1, owner_pass: false, others: [] },
+      { index: 2, owner_pass: true, others: ['emp-2'] },
+    ] })
+    const p = studyPort()
+    await mod.relearnOnHit(p, 12, 'emp-1')
+    expect(p.syncWrite).toHaveBeenCalledWith(12, new Uint8Array([0xDE, 0xED]))
+    expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 12 reason=mismatch learned=6 bad=2'])
+  })
+
+  it('★ 他人の枠に当たったら、読まずに書き直す (古いファームでも)', async () => {
+    api.getVeinModuleTemplate.mockResolvedValue({ employee_id: 'emp-2', record: B64, updated_at: 'v2', source: 'own' })
+    const p = port()
+    await mod.relearnOnHit(p, 13, 'emp-1')
+    expect(api.checkVeinModuleStudy).not.toHaveBeenCalled()
+    expect(api.getVeinModuleTemplate).toHaveBeenCalledWith('emp-2', expect.anything())
+    expect(p.syncWrite).toHaveBeenCalledWith(13, new Uint8Array([0xDE, 0xED]))
+    expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 13 reason=other learned=- bad=-'])
+  })
+
+  it('★ 古いファーム (覚えを読めない) の本人の枠は何もしない。読み取りの失敗も書き直さない', async () => {
+    let p = studyPort(async () => null)
+    await mod.relearnOnHit(p, 12, 'emp-1')
+    p = { ...studyPort(async () => { throw new Error('TIMEOUT') }) }
+    await mod.relearnOnHit(p, 12, 'emp-1')
+    await mod.relearnOnHit(port(), 12, 'emp-1')
+    expect(api.checkVeinModuleStudy).not.toHaveBeenCalled()
+    expect(p.syncWrite).not.toHaveBeenCalled()
+    expect(await lines()).toEqual([
+      'PC VEIN RELEARN_ON_HIT 12 skip=unsupported',
+      'PC VEIN RELEARN_ON_HIT 12 skip=failed',
+      'PC VEIN RELEARN_ON_HIT 12 skip=unsupported',
+    ])
+  })
+
+  it('持ち主の居ない枠は何もしない。書き直せなかった (no_record) は理由を残す', async () => {
+    const p = port()
+    await mod.relearnOnHit(p, 40, 'emp-1')
+    expect(p.syncWrite).not.toHaveBeenCalled()
+    api.getVeinModuleTemplate.mockResolvedValue(undefined)
+    await mod.relearnOnHit(p, 13, 'emp-1')
+    expect(p.syncWrite).not.toHaveBeenCalled()
+    expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 13 reason=other learned=- bad=- FAILED no_record'])
+  })
+
+  it('★ 投げない: 照らす API・書き込みの失敗は FAILED を残すだけ', async () => {
+    api.checkVeinModuleStudy.mockRejectedValue(new Error('500'))
+    await expect(mod.relearnOnHit(studyPort(), 12, 'emp-1')).resolves.toBeUndefined()
+    const p = port()
+    p.syncWrite.mockRejectedValue(new Error('WRITE_SEQ'))
+    await expect(mod.relearnOnHit(p, 13, 'emp-1')).resolves.toBeUndefined()
+    expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 12 FAILED 500', 'PC VEIN RELEARN_ON_HIT 13 FAILED WRITE_SEQ'])
   })
 })

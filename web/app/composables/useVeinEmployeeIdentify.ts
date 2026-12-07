@@ -9,7 +9,9 @@
  * - 本人が先に決まっている画面 (`expectedEmployeeId`) では、その 1 人をモジュールに用意して照合する
  *   (Refs ippoan/alc-app-s3#352: モジュールの 91 人の上限を超えても照合できる)。照合は 1:N で、当たった ID が
  *   その人の枠のときだけ通す (`matchVeinModuleEmployee`)。照合は置いた 1 回の指を撮ってから行い (`VEIN IDENTIFY KEEP`)、
- *   通ったら、その 1 本で記録の一番古い 1 本を入れ替える (`rotateVeinModuleRecord`、画面を先へ進めた後に裏で)
+ *   通ったら、その 1 本で記録の一番古い 1 本を入れ替える (`rotateVeinModuleRecord`、画面を先へ進めた後に裏で)。
+ *   続けて当たった枠の覚えを確かめ、持ち主以外の指が入っていれば書き直す。他人の枠に当たった回は、その枠を読まずに書き直す
+ *   (`relearnOnHit`、Refs ippoan/alc-app#813。入れ替えの設定に関係なく全部の端末で)
  * - 指が置かれた合図 (`EVT VEIN FINGER`) で、待機中なら照合を始めること
  * - 読み取り中・撮り直し・失敗の理由の状態と、失敗の案内の音声 (`VEIN SAY FAILED`)
  *
@@ -19,7 +21,8 @@ import type { ApiEmployee } from '~/types'
 import type { RequestTokenScope } from '~/utils/api'
 import type { VeinIdentifyOutcome } from '~/utils/vein-identify'
 import type { VeinMatch } from '~/utils/vein-module'
-import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, isVeinRecordTrimmed, matchVeinModuleEmployee, prepareVeinModuleRecord, rotateVeinModuleRecord, usesVeinModule, VeinModuleExcludedError } from '~/utils/vein-module'
+import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, isVeinRecordTrimmed, matchVeinModuleEmployee, prepareVeinModuleRecord, relearnOnHit, rotateVeinModuleRecord, usesVeinModule, VeinModuleExcludedError } from '~/utils/vein-module'
+import { holdReloadWhile } from '~/composables/useKioskScreen'
 import { readVeinRotateEnabled } from '~/utils/vein-rotate-setting'
 import { recordVeinLine } from '~/utils/vein-line-log'
 import { identifyVeinEmployee, syncVeinTemplates, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
@@ -153,6 +156,28 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     if (usesVeinModule()) prepare(employeeId).catch(() => {})
   }
 
+  /**
+   * 1:1 の照合の後に裏で、当たった枠を手入れする (画面は待たない。失敗しても照合の結果は変えない)。順番は
+   * 入れ替え (`rotate` が真のとき) → 本人の枠の覚えの確かめ → 他人の枠の書き直し。シリアルを同時に使わないよう 1 つずつ。
+   * 入れ替えが枠を書き直したら覚えは 0 なので確かめは飛ばす。走っている間は新しい版への載せ替えを止める (`holdReloadWhile`)
+   */
+  function tendAfterMatch(employeeId: string, match: VeinMatch | null, rotate: boolean, others: ReadonlySet<number>): void {
+    if (match === null && others.size === 0) return
+    const scope = opts.scope
+    void holdReloadWhile(async () => {
+      if (match) await tendHitSlot(employeeId, match, rotate)
+      for (const id of others) {
+        if (id !== match?.id) await relearnOnHit(vein, id, employeeId, scope)
+      }
+    }).catch(e => console.warn('[vein] 照合の後の枠の手入れに失敗しました:', e))
+  }
+
+  /** 本人の枠の手入れ: 入れ替え (`rotate` が真のとき) が枠を書き直したら覚えは 0 なので、確かめは飛ばす */
+  async function tendHitSlot(employeeId: string, match: VeinMatch, rotate: boolean): Promise<void> {
+    if (rotate && await rotateVeinModuleRecord(vein, match, employeeId, opts.scope)) return
+    await relearnOnHit(vein, match.id, employeeId, opts.scope)
+  }
+
   /** 本人が決まっている人を 1:1 で照合し、当たれば `onEmployee` へ渡す。先へ進めなかった理由を返す */
   async function verifyExpected(employeeId: string, prompt: boolean): Promise<string | null> {
     const t0 = performance.now()
@@ -173,18 +198,22 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     if (moduleId === null) return opts.noRecordMessage ?? opts.missMessage
     const t1 = performance.now()
     let match: VeinMatch | null
+    // 他人の枠に当たった回の枠 (その枠の覚えにこの指が入ったので、後で書き直す)
+    const others = new Set<number>()
     try {
       if (prompt) await vein.say('PLACE')
       // 他人・不一致は 1 回だけ自動でやり直す (matchVeinModuleEmployee)
       const onAgain = () => { again.value = true }
-      match = await matchVeinModuleEmployee(vein, employeeId, onAgain, sayAgain, opts.scope)
+      match = await matchVeinModuleEmployee(vein, employeeId, onAgain, sayAgain, opts.scope, id => others.add(id))
     }
     catch (e) {
+      tendAfterMatch(employeeId, null, false, others)
       deviceError((e as Error).message)
       return `指静脈を読み取れませんでした (${(e as Error).message})`
     }
     const t2 = performance.now()
     if (match === null) {
+      tendAfterMatch(employeeId, null, false, others)
       noteVeinTimes('expected', [['prep', t0, t1], ['read', t1, t2]])
       return opts.missMessage
     }
@@ -193,11 +222,11 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     const failure = await deliver(outcome, true)
     noteVeinTimes('expected', [['prep', t0, t1], ['read', t1, t2], ['lookup', t2, t3], ['next', t3, performance.now()]])
     // 通った: 同じ置き方で撮った 1 本で一番古い 1 本を入れ替える (先へ進めた後に裏で。失敗しても照合の結果は変えない)。
-    // 端末設定で止めていれば入れ替えない (vein-rotate-setting)
-    if (outcome.kind === 'hit') {
-      if (readVeinRotateEnabled()) void rotateVeinModuleRecord(vein, match, employeeId, opts.scope)
-      else recordVeinLine(`PC VEIN ROTATE OFF ${match.id}`)
-    }
+    // 端末設定で止めていれば入れ替えない (vein-rotate-setting)。当たった枠の覚えの確かめは設定に関係なく行う
+    const hit = outcome.kind === 'hit'
+    const rotate = hit && readVeinRotateEnabled()
+    if (hit && !rotate) recordVeinLine(`PC VEIN ROTATE OFF ${match.id}`)
+    tendAfterMatch(employeeId, match, rotate, others)
     return failure
   }
 

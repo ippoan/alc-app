@@ -26,7 +26,7 @@
 import type { Ref } from 'vue'
 import type { ApiEmployee } from '~/types'
 import { noteVeinShotView } from '~/utils/vein-shot-view'
-import { getEmployeeById, getEmployees, getPendingVeinModuleTemplates, getVeinAuthLogEnabled, getVeinModuleTemplateOrExclusion, getVeinModuleTemplates, postVeinAuthShot, postVeinVerifyShot, rotateVeinModuleDeviceRecord } from '~/utils/api'
+import { checkVeinModuleStudy, getEmployeeById, getEmployees, getPendingVeinModuleTemplates, getVeinAuthLogEnabled, getVeinModuleTemplateOrExclusion, getVeinModuleTemplates, postVeinAuthShot, postVeinVerifyShot, rotateVeinModuleDeviceRecord } from '~/utils/api'
 import type { ApiVeinModuleRecord, RequestTokenScope, VeinEnrollNear, VeinModuleRegistered, VeinRotateRefine, VeinRotateResult } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry } from '~/utils/vein-db'
 import type { VeinModuleEntry } from '~/utils/vein-db'
@@ -351,7 +351,8 @@ let identifyKeepUnsupported = false
  * 照合は `VEIN IDENTIFY KEEP` (置いた 1 回の指を撮ってから照合) で行い、通れば撮った記録も返す
  * ({@link rotateVeinModuleRecord} で一番古い 1 本と入れ替える)。他人・誰にも当たらないときは
  * {@link VEIN_NOMATCH_RETRIES} 回までやり直す (やり直す前に `onRetry`)。読み取りの失敗は投げる。
- * 結果が出るたび (本人・他人・不一致) に、撮った記録を裏で認証ログとして送る (`scope` はその鍵。{@link scheduleVeinAuthShot})
+ * 結果が出るたび (本人・他人・不一致) に、撮った記録を裏で認証ログとして送る (`scope` はその鍵。{@link scheduleVeinAuthShot})。
+ * 他人の枠に当たるたび `onOther` にその枠を渡す (モジュールがその枠の覚えにこの指を足したので、{@link relearnOnHit} で書き直すため)
  */
 export async function matchVeinModuleEmployee(
   port: VeinMatchPort,
@@ -359,6 +360,7 @@ export async function matchVeinModuleEmployee(
   onAgain?: () => void,
   onRetry: () => void | Promise<void> = () => {},
   scope: RequestTokenScope = 'default',
+  onOther: (slotId: number) => void = () => {},
 ): Promise<VeinMatch | null> {
   // 最後の回が「誰にも当たらなかった」ときの撮影 (他人の枠に当たった回はサーバーで確かめない)
   let lastMissShot: Uint8Array | null = null
@@ -376,6 +378,7 @@ export async function matchVeinModuleEmployee(
     if (self) return { id: got.id, record: got.record }
     // 他人の枠に当たった: 本人ではない (乗務員の ID は残さない。撮った記録も捨てる)
     recordVeinLine(`PC VEIN OTHER ${got.id}`)
+    onOther(got.id)
     return null
   }
   const hit = await retryOnVeinMiss(read, hit => hit === null, onRetry)
@@ -466,24 +469,26 @@ async function keepingOr<T>(keepRead: (() => Promise<T>) | undefined, plain: () 
  * 読めない古いファームは今までどおり撮った 1 本だけで送る。
  *
  * 投げない: 撮った記録が無ければ何もしない。預けられなければ枠はそのまま。書き戻しに失敗したら対応表から外す
- * (次の用意がサーバーの記録を書き直す)。結果は診断ログ (`PC VEIN RECORD <id> KIND=rotated` / `PC VEIN ROTATE <id> FAILED <理由>`)
+ * (次の用意がサーバーの記録を書き直す)。枠を書き直した (書きかけで止まった回を含む = 覚えが残っていない・当てにならない) なら
+ * true を返す ({@link relearnOnHit} を飛ばす材料)。結果は診断ログ (`PC VEIN RECORD <id> KIND=rotated` / `PC VEIN ROTATE <id> FAILED <理由>`)
  */
 export async function rotateVeinModuleRecord(
   port: VeinModulePort,
   match: VeinMatch,
   employeeId: string,
   scope: RequestTokenScope = 'default',
-): Promise<void> {
-  if (!match.record) return
+): Promise<boolean> {
+  if (!match.record) return false
   const id = match.id
-  const study = await readVeinModuleStudy(port, id)
+  const read = await readVeinModuleStudy(port, id)
+  const study = read.kind === 'ok' ? read.study : null
   let saved: VeinRotateResult
   try {
     saved = await rotateVeinModuleDeviceRecord(employeeId, match.record, recordPick(), scope, study ?? undefined)
   }
   catch (e) {
     recordVeinLine(`PC VEIN ROTATE ${id} FAILED ${messageOf(e)}`)
-    return
+    return false
   }
   // 管理者が本を抜いた記録の間、サーバーは入れ替えずに抜いた記録をそのまま返す (Refs ippoan/alc-app#745)
   const trimmed = saved.record_kind === 'trimmed'
@@ -491,7 +496,7 @@ export async function rotateVeinModuleRecord(
   // 覚えから選んで入れ替えなかった: 配っている記録のままなので書き直さない (覚えを残す)
   if (refine && refine.replaced.length === 0) {
     recordVeinLine(refineLine(id, refine))
-    return
+    return false
   }
   const entry = (await loadVeinModuleEntries()).find(e => e.employeeId === employeeId)
   // 書き込みが途中で落ちても、古い版を承認済みとして引かないよう先に外す
@@ -501,7 +506,8 @@ export async function rotateVeinModuleRecord(
   }
   catch (e) {
     recordVeinLine(`PC VEIN ROTATE ${id} FAILED ${messageOf(e)}`)
-    return
+    // 書きかけで止まった: 枠の中身は分からないが、覚えの確かめはしない (次の用意が書き直す)
+    return true
   }
   if (refine) recordVeinLine(refineLine(id, refine))
   else noteVeinModuleRecord(id, trimmed ? 'trimmed' : 'rotated')
@@ -514,20 +520,80 @@ export async function rotateVeinModuleRecord(
     source: trimmed ? 'trimmed' : 'own',
     lastUsedAt: Date.now(),
   })
+  return true
 }
 
 /**
- * 枠 `id` を覚えごと読む。口を持たない port・ファーム (null) と、読めなかった回は null (撮った 1 本だけで送る)。
- * 読めなかった回は `PC VEIN STUDY <id> FAILED <理由>` を残す。遠隔命令 `vein_study_check` (kiosk-remote) も使う
+ * {@link readVeinModuleStudy} の結果。`ok` = 覚えごと読めた、`unsupported` = 口を持たない port・ファーム
+ * (`VEIN SYNC READ … STUDY` を知らない)、`failed` = 読み取りの失敗 (RC・READ_FAIL・TIMEOUT・行の崩れ等。`reason` は短い理由)
  */
-export async function readVeinModuleStudy(port: VeinModulePort, id: number): Promise<Uint8Array | null> {
-  if (!port.syncReadStudy) return null
+export type VeinStudyRead =
+  | { kind: 'ok', study: Uint8Array }
+  | { kind: 'unsupported' }
+  | { kind: 'failed', reason: string }
+
+/** 読み取りの失敗の理由を画面・返事に載せる長さに縮める */
+const STUDY_FAIL_REASON_MAX = 60
+
+/**
+ * 枠 `id` を覚えごと読む。口を持たない port・ファームは `unsupported`、読めなかった回は `failed` (理由付き)。
+ * 読めなかった回は `PC VEIN STUDY <id> FAILED <理由>` を残す。遠隔命令 `vein_study_check` (kiosk-remote) と
+ * 照合のときの覚えの確かめ ({@link relearnOnHit}) も使う
+ */
+export async function readVeinModuleStudy(port: VeinModulePort, id: number): Promise<VeinStudyRead> {
+  if (!port.syncReadStudy) return { kind: 'unsupported' }
   try {
-    return await port.syncReadStudy(id)
+    const study = await port.syncReadStudy(id)
+    return study ? { kind: 'ok', study } : { kind: 'unsupported' }
   }
   catch (e) {
-    recordVeinLine(`PC VEIN STUDY ${id} FAILED ${messageOf(e)}`)
-    return null
+    const reason = messageOf(e)
+    recordVeinLine(`PC VEIN STUDY ${id} FAILED ${reason}`)
+    return { kind: 'failed', reason: reason.slice(0, STUDY_FAIL_REASON_MAX) }
+  }
+}
+
+/**
+ * 照合で当たった枠 `slotId` の覚えを、本人 (`employeeId`。免許証などで決まった人) の照合のたびに確かめ、持ち主以外の指が
+ * 覚えに入っていれば枠を書き直す (Refs ippoan/alc-app#813)。モジュールは当たるたびに当たった枠の覚えに撮影を足し、覚えだけで
+ * 本人として当たる — 合わない件を残しても害しかない。
+ *
+ * - 枠の持ち主が `employeeId` (本人の枠に当たった): 覚えを読み ({@link readVeinModuleStudy})、サーバーに照らさせ
+ *   (`checkVeinModuleStudy`)、持ち主と合わない件 (`owner_pass` が false か `others` が空でない) が 1 件でもあれば
+ *   {@link relearnVeinModuleSlot} で同じ枠を書き直す。全部持ち主の件なら何もしない。覚えを読めない古いファームも何もしない
+ * - 枠の持ち主が別の人 (他人の枠に当たった): この照合で他人の指が覚えに入ったので、読まずに書き直す
+ *
+ * **照合の後に裏で走らせる** (画面は待たない)。投げない — 失敗は診断ログ (`PC VEIN RELEARN_ON_HIT <id> FAILED <理由>`) だけ。
+ * 結果は `PC VEIN RELEARN_ON_HIT <id> reason=<mismatch|other> learned=<n> bad=<n>` / `… clean learned=<n>` (記録の中身・乗務員の ID は載せない)
+ */
+export async function relearnOnHit(port: VeinModulePort, slotId: number, employeeId: string, scope: RequestTokenScope = 'default'): Promise<void> {
+  const tag = `PC VEIN RELEARN_ON_HIT ${slotId}`
+  try {
+    const owner = (await loadVeinModuleEntries()).find(e => e.moduleId === slotId)
+    if (!owner) return
+    let reason: string
+    if (owner.employeeId === employeeId) {
+      const read = await readVeinModuleStudy(port, slotId)
+      if (read.kind !== 'ok') {
+        recordVeinLine(`${tag} skip=${read.kind}`)
+        return
+      }
+      const checked = await checkVeinModuleStudy(employeeId, read.study, scope)
+      const bad = checked.entries.filter(x => !x.owner_pass || x.others.length > 0).length
+      if (bad === 0) {
+        recordVeinLine(`${tag} clean learned=${checked.learned}`)
+        return
+      }
+      reason = `reason=mismatch learned=${checked.learned} bad=${bad}`
+    }
+    else {
+      reason = 'reason=other learned=- bad=-'
+    }
+    const outcome = await relearnVeinModuleSlot(port, slotId, scope)
+    recordVeinLine(outcome.rewritten ? `${tag} ${reason}` : `${tag} ${reason} FAILED ${outcome.error}`)
+  }
+  catch (e) {
+    recordVeinLine(`${tag} FAILED ${messageOf(e)}`)
   }
 }
 

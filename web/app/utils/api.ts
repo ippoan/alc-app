@@ -1994,8 +1994,10 @@ export interface VeinStudyCheckDeviceResult {
   entries?: VeinStudyCheckResult['entries']
   /** 覚えを消した (`vein_relearn_reset` で同じ枠に書き直した) */
   rewritten?: true
-  /** `no_owner` / `study_unsupported` / `device_busy` / `no_record` */
+  /** `no_owner` / `study_unsupported` / `study_failed` / `device_busy` / `no_record` */
   error?: string
+  /** `study_failed` のときの短い理由 (`TIMEOUT`・`READ_FAIL` 等) */
+  reason?: string
 }
 
 /** 端末の返事 (`{done, ok, result}` か `{done, ok: false, error}`)。まだ返事が無ければ `pending: true` */

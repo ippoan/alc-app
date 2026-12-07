@@ -25,7 +25,7 @@ import type { VeinModulePort } from '~/utils/vein-module'
 import { deleteVeinModuleEntry, loadVeinModuleEntries } from '~/utils/vein-db'
 import { redactVeinLine, snapshotVeinLines } from '~/utils/vein-line-log'
 import type { VeinMatchResult } from '~/composables/useVeinSerial'
-import { useKioskScreen } from '~/composables/useKioskScreen'
+import { holdReloadWhile, useKioskScreen } from '~/composables/useKioskScreen'
 
 /** 本番の端末でも (端末設定に関係なく) 受ける、読むだけの op (Refs ippoan/alc-app#813) */
 export const KIOSK_STUDY_CHECK_OP = 'vein_study_check'
@@ -197,12 +197,13 @@ function matchOf(port: KioskRemotePort): Record<string, unknown> | null {
  * | `firmware_update` | | 指静脈の端末のファームを最新にする (数分かかる。書き終えると画面を読み込み直す) |
  * | `vein_add_finger` | `employee_id` | 「この端末の指を足す」と同じ手順で、その人の指をこの端末で撮り直して預け、モジュールに置く (置くたびに途中経過) |
  * | `log_upload` | | 溜めた行を今すぐ R2 の device-log へ上げる (10 分ごと・不一致のときを待たずに読むため) |
- * | `vein_study_check` | `id` | 枠を書き換えずに覚えごと読み、覚えの各件が持ち主本人か・他の誰に合うかをサーバーに照らさせる (記録の中身は返さない)。機体が使用中なら `error: 'device_busy'`、持ち主が居なければ `error: 'no_owner'`、覚えを読めなければ `error: 'study_unsupported'` |
+ * | `vein_study_check` | `id` | 枠を書き換えずに覚えごと読み、覚えの各件が持ち主本人か・他の誰に合うかをサーバーに照らさせる (記録の中身は返さない)。機体が使用中なら `error: 'device_busy'`、持ち主が居なければ `error: 'no_owner'`、ファームが覚えの読み出しを知らなければ `error: 'study_unsupported'`、読み取りに失敗したら `error: 'study_failed'` と `reason` (短い理由) |
  * | `vein_relearn_reset` | `id` | 枠の持ち主の記録をサーバーから取り直して同じ枠に書き直す (覚えが 0 に戻る。対応表の持ち主・番号は変えない。記録の中身は返さない)。機体が使用中なら `error: 'device_busy'`、持ち主が居なければ `error: 'no_owner'`、記録が取れなければ `error: 'no_record'` |
  */
 export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps): Promise<Record<string, unknown>> {
   const { port, scope = 'default' } = deps
   const a = cmd.args
+  console.log(`[kiosk-remote] 実行開始 id=${cmd.id} op=${cmd.op}`)
   try {
     let result: unknown
     switch (cmd.op) {
@@ -317,12 +318,16 @@ export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps):
           result = { id, error: 'no_owner' }
           break
         }
-        const study = await readVeinModuleStudy(port, id)
-        if (!study) {
+        const read = await readVeinModuleStudy(port, id)
+        if (read.kind === 'unsupported') {
           result = { id, employee_id: owner.employeeId, error: 'study_unsupported' }
           break
         }
-        const checked = await checkVeinModuleStudy(owner.employeeId, study, scope)
+        if (read.kind === 'failed') {
+          result = { id, employee_id: owner.employeeId, error: 'study_failed', reason: read.reason }
+          break
+        }
+        const checked = await checkVeinModuleStudy(owner.employeeId, read.study, scope)
         result = { id, employee_id: owner.employeeId, learned: checked.learned, entries: checked.entries }
         break
       }
@@ -341,17 +346,28 @@ export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps):
       default:
         throw new Error(`知らない op です: ${cmd.op}`)
     }
+    console.log(`[kiosk-remote] 実行終了 id=${cmd.id} op=${cmd.op} ok=true${resultError(result)}`)
     return { done: true, ok: true, op: cmd.op, result }
   }
   catch (e) {
+    console.log(`[kiosk-remote] 実行終了 id=${cmd.id} op=${cmd.op} ok=false error=${(e as Error).message}`)
     return { done: true, ok: false, op: cmd.op, error: (e as Error).message }
   }
+}
+
+/** 実行終了のログに添える、結果の `error` (`device_busy` 等。記録の中身は載せない)。無ければ空 */
+function resultError(result: unknown): string {
+  // どの op の結果もオブジェクト (配列を含む)
+  const error = (result as { error?: unknown }).error
+  return typeof error === 'string' ? ` error=${error}` : ''
 }
 
 /**
  * 購読 WS で受けた `kiosk_command` に答える (キオスクの VeinFleetHost と運行管理者席の ManagerSeatRemoteHost で共通)。
  * 端末設定がオフ・形が外れた命令・自分宛てでない命令・端末の token が無い・開発用の鍵でないときは何もしない。返事の失敗は握る。
- * ただし `vein_study_check` と `vein_relearn_reset` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)
+ * ただし `vein_study_check` と `vein_relearn_reset` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
+ * 実行してから返事を送り終えるまで、新しい版への載せ替えを止める (`holdReloadWhile`)。受信・見送り・実行の始まりと終わり・返事の成否を
+ * `[kiosk-remote] …` で 1 行ずつ残す (生体データ・記録の中身は載せない)
  */
 export async function respondToKioskCommand(data: unknown, deps: {
   /** この端末の token (宛先の見分けに使う) */
@@ -368,28 +384,46 @@ export async function respondToKioskCommand(data: unknown, deps: {
 }): Promise<void> {
   const cmd = parseKioskCommand(data)
   if (!cmd) return
+  const busy = useKioskScreen().isDeviceBusy.value
+  console.log(`[kiosk-remote] 受信 id=${cmd.id} op=${cmd.op} to=${cmd.device_id} busy=${busy}`)
   // システム管理者の覚えの確かめ・消すは、本番の端末でも端末設定に関係なく受ける (宛先は自分 1 台だけ)
   const adminSlot = ADMIN_SLOT_OPS.has(cmd.op)
-  if (!adminSlot && !readKioskRemoteEnabled()) return
+  if (!adminSlot && !readKioskRemoteEnabled()) {
+    console.log(`[kiosk-remote] 見送り id=${cmd.id} 端末設定がオフ`)
+    return
+  }
   const token = await deps.jwt().catch(() => null)
   // それ以外は開発用の端末の鍵だけ (本番の端末は設定がオンでも受けない)
-  if (!adminSlot && !isDevDeviceToken(token)) return
+  if (!adminSlot && !isDevDeviceToken(token)) {
+    console.log(`[kiosk-remote] 見送り id=${cmd.id} 開発用の鍵でない`)
+    return
+  }
   const deviceId = kioskDeviceIdFromJwt(token)
-  if (!deviceId) return
-  if (cmd.device_id !== deviceId && (adminSlot || cmd.device_id !== '*')) return
+  if (!deviceId) {
+    console.log(`[kiosk-remote] 見送り id=${cmd.id} 端末の token が無い`)
+    return
+  }
+  const mine = cmd.device_id === deviceId || (!adminSlot && cmd.device_id === '*')
+  console.log(`[kiosk-remote] 宛先 id=${cmd.id} self=${deviceId} mine=${mine}`)
+  if (!mine) return
   const send = (payload: Record<string, unknown>) => deps.report(cmd.id, payload)
-  try {
-    await send(await runKioskCommand(cmd, {
-      port: deps.port,
-      deviceId,
-      progress: send,
-      scope: deps.scope,
-      firmwareUpdate: deps.firmwareUpdate,
-      logUpload: deps.logUpload,
-      isBusy: () => useKioskScreen().isDeviceBusy.value,
-    }))
-  }
-  catch (e) {
-    console.warn('[kiosk-remote] 返事を送れませんでした:', e)
-  }
+  // 結果を返し終わるまで、新しい版への載せ替え (画面の読み込み直し) を止める。読み込み直すと命令ごと消える (Refs ippoan/alc-app#813)
+  await holdReloadWhile(async () => {
+    try {
+      await send(await runKioskCommand(cmd, {
+        port: deps.port,
+        deviceId,
+        progress: send,
+        scope: deps.scope,
+        firmwareUpdate: deps.firmwareUpdate,
+        logUpload: deps.logUpload,
+        isBusy: () => useKioskScreen().isDeviceBusy.value,
+      }))
+      console.log(`[kiosk-remote] 返事 id=${cmd.id} op=${cmd.op} sent=true`)
+    }
+    catch (e) {
+      console.log(`[kiosk-remote] 返事 id=${cmd.id} op=${cmd.op} sent=false`)
+      console.warn('[kiosk-remote] 返事を送れませんでした:', e)
+    }
+  })
 }

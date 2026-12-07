@@ -186,7 +186,10 @@ const SYNC_END_TIMEOUT_MS = 15_000
  */
 const SYNC_READ_STUDY_TIMEOUT_MS = SYNC_END_TIMEOUT_MS * 2
 
-/** `VEIN SYNC READ <id> STUDY` を知らないファームだった (このページの間は呼ばない) */
+/**
+ * `VEIN SYNC READ <id> STUDY` を知らないファームだった (つながっている間は呼ばない)。機体をつなぎ直したら下ろす —
+ * ファームを書き換えた後もページを開いたままだと永久に読めない、を防ぐ (Refs ippoan/alc-app#813)
+ */
 let syncReadStudyUnsupported = false
 
 /** `VEIN SYNC WRITE` の 1 行に載せるバイト数の上限 (ファームの console の 1 行 512 バイトに収める) */
@@ -407,6 +410,8 @@ export function useVeinSerial() {
       held = writer
       // 利用側が配られた行の cb から読めるように、配る前に入れる (useCoreS3Serial と同じ)
       deviceInfo.value = findDeviceLine(lines)
+      // つなぎ直した機体はファームが替わっているかもしれない: 覚えの読み出しをもう一度試す
+      syncReadStudyUnsupported = false
       isConnected.value = true
       // プローブ中に来ていた行も配る (useAtomS3Serial と同じ)
       for (const line of lines) {
@@ -906,8 +911,8 @@ export function useVeinSerial() {
   /**
    * モジュールの `id` (10〜100) の記録を覚え (学習記録) ごと読む (`VEIN SYNC READ <id> STUDY`、ファームは
    * ippoan/alc-app-s3#381)。返りは `enroll` と同じ `VEIN RECORD <id> <offset> <hex>` … `VEIN RECORD <id> END <総バイト数>`
-   * (覚え込みなら 16252、覚え無しなら 8156)。口を持たない古いファーム (`ERR VEIN: SYNC …`) は null を返し、このページの間は
-   * 以後送らない。ほかの失敗は reason の Error、行が壊れていれば {@link VEIN_RECORD_BROKEN}
+   * (覚え込みなら 16252、覚え無しなら 8156)。口を持たない古いファーム (`ERR VEIN: SYNC …`) は null を返し、機体を
+   * つなぎ直すまで以後送らない。ほかの失敗は reason の Error、行が壊れていれば {@link VEIN_RECORD_BROKEN}
    */
   async function syncReadStudy(id: number): Promise<Uint8Array | null> {
     if (syncReadStudyUnsupported) return null
