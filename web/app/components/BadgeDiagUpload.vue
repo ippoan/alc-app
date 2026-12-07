@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { flushDiagOutbox } from '~/composables/useDiagUpload'
+import { flushDiagOutbox, sendDiagHistory } from '~/composables/useDiagUpload'
 
 /**
- * 右下の版の表示 (`VersionBadge` の slot) の「ログ送信」。診断の送り待ち (1 分ごとに送るもの) を今すぐ送り、
- * 送った時刻と名乗った端末を出す (Cloudflare のログをその時刻と端末で探す手がかり)。
- * 中身は 1 分ごとの送りと同じ (`useDiagUpload` の `flushDiagOutbox`)
+ * 右下の版の表示 (`VersionBadge` の slot) の「ログ送信」。診断の送り待ち (1 分ごとに送るもの) を今すぐ送り
+ * (`flushDiagOutbox`)、続けて端末の中の診断ログの履歴 (最大 200 行) も送る (`sendDiagHistory`、tag `pwa-diag-history`)。
+ * 送った時刻・行数と名乗った端末を出す (Cloudflare のログをその時刻と端末で探す手がかり)
  */
 const sending = ref(false)
 const result = ref('')
@@ -15,12 +15,16 @@ function hhmm(): string {
 
 async function send() {
   sending.value = true
-  const r = await flushDiagOutbox(String(useRuntimeConfig().public.signalingUrl))
-  result.value = !r
+  const signalingUrl = String(useRuntimeConfig().public.signalingUrl)
+  const outbox = await flushDiagOutbox(signalingUrl)
+  const history = await sendDiagHistory(signalingUrl)
+  const counts = `${outbox?.sent ?? 0} 行 + 履歴 ${history?.sent ?? 0} 行`
+  const deviceId = (outbox ?? history)?.deviceId
+  result.value = !deviceId
     ? `${hhmm()} 送るログなし`
-    : r.failed
-      ? `${hhmm()} 送れませんでした (${r.sent} 行は送信済み)`
-      : `${hhmm()} ${r.sent} 行 送信 (${r.deviceId})`
+    : outbox?.failed || history?.failed
+      ? `${hhmm()} 送れませんでした (${counts}は送信済み)`
+      : `${hhmm()} ${counts} 送信 (${deviceId})`
   sending.value = false
 }
 </script>

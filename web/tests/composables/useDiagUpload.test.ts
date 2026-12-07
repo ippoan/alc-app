@@ -9,6 +9,7 @@ const managerToken = vi.hoisted(() => ({ getManagerJwt: vi.fn() }))
 mockNuxtImport('useManagerDeviceToken', () => () => managerToken)
 
 const OUTBOX = 'alc_serial_diag_outbox'
+const HISTORY = 'alc_serial_diag'
 
 /** 署名はダミー (sub を読むだけ) */
 function jwtWithSub(sub: unknown): string {
@@ -26,6 +27,7 @@ describe('useDiagUpload', () => {
 
   beforeEach(() => {
     localStorage.removeItem(OUTBOX)
+    localStorage.removeItem(HISTORY)
     fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204 })
     vi.stubGlobal('fetch', fetchMock)
     deviceToken.getDeviceJwt.mockReset().mockResolvedValue(jwtWithSub('alarm:0123456789abcdef'))
@@ -36,6 +38,7 @@ describe('useDiagUpload', () => {
     vi.unstubAllGlobals()
     vi.useRealTimers()
     localStorage.removeItem(OUTBOX)
+    localStorage.removeItem(HISTORY)
   })
 
   it('送り待ちが空なら何も送らない', async () => {
@@ -104,6 +107,41 @@ describe('useDiagUpload', () => {
     localStorage.setItem(OUTBOX, JSON.stringify(['app y']))
     await flushDiagOutbox('https://signal.example')
     expect(fetchMock.mock.calls.map(c => JSON.parse(c[1].body).device_id)).toEqual(['alarm:fedcba9876543210', 'alarm:0123456789abcdef'])
+  })
+
+  it('履歴が空なら sendDiagHistory は何も送らない', async () => {
+    const { sendDiagHistory } = await load()
+    expect(await sendDiagHistory('https://signal.example')).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('★ sendDiagHistory は履歴の全行を古い順に tag pwa-diag-history で送り、履歴も送り待ちも消さない', async () => {
+    const history = ['09:00:00.000 [ota] 開発端末の自動更新を始めます', '09:00:05.000 [ota] → 結果 ok']
+    localStorage.setItem(HISTORY, JSON.stringify(history))
+    localStorage.setItem(OUTBOX, JSON.stringify(['dev a', 'dev b']))
+    const { sendDiagHistory } = await load()
+    expect(await sendDiagHistory('wss://signal.example/')).toEqual({ deviceId: 'alarm:0123456789abcdef', sent: 2, failed: false })
+    expect(fetchMock).toHaveBeenCalledWith('https://signal.example/device-log', expect.objectContaining({ method: 'POST' }))
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({
+      device_id: 'alarm:0123456789abcdef',
+      tag: 'pwa-diag-history',
+      lines: history,
+    })
+    expect(JSON.parse(localStorage.getItem(HISTORY)!)).toEqual(history)
+    expect(JSON.parse(localStorage.getItem(OUTBOX)!)).toEqual(['dev a', 'dev b'])
+  })
+
+  it('sendDiagHistory も 200 行ずつに分け、送れなければそこで止めて何も戻さない', async () => {
+    // 置き場は 200 行で切るので、201 行以上は古い形 (文字列) を直に置いて作る
+    localStorage.setItem(HISTORY, JSON.stringify(Array.from({ length: 201 }, (_, i) => `h ${i}`)))
+    const { sendDiagHistory } = await load()
+    expect(await sendDiagHistory('https://signal.example')).toEqual({ deviceId: 'alarm:0123456789abcdef', sent: 201, failed: false })
+    expect(fetchMock.mock.calls.map(c => JSON.parse(c[1].body).lines.length)).toEqual([200, 1])
+
+    fetchMock.mockClear().mockResolvedValueOnce({ ok: true, status: 204 }).mockRejectedValueOnce(new TypeError('offline'))
+    expect(await sendDiagHistory('https://signal.example')).toEqual({ deviceId: 'alarm:0123456789abcdef', sent: 200, failed: true })
+    expect(JSON.parse(localStorage.getItem(HISTORY)!)).toHaveLength(201)
+    expect(localStorage.getItem(OUTBOX)).toBeNull()
   })
 
   it('useDiagUpload は 1 分ごとに送り、2 回呼んでも周期は 1 つ', async () => {

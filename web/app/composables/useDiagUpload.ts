@@ -11,13 +11,15 @@
  * 送れなかった行は送り待ちへ戻し、次の周期で送り直す。
  */
 import { decodeJwtPayloadFromToken } from '@ippoan/auth-client'
-import { returnDiagOutbox, takeDiagOutbox } from '~/utils/serialDiagLog'
+import { readDiag, returnDiagOutbox, takeDiagOutbox } from '~/utils/serialDiagLog'
 
 /** 送る周期 */
 export const DIAG_UPLOAD_INTERVAL_MS = 60_000
 /** `/device-log` の 1 回の上限 (signaling が 200 行で切る) */
 const MAX_LINES_PER_POST = 200
 const TAG = 'pwa-diag'
+/** 端末の中の履歴 (`readDiag`) を送るときの tag。1 分ごとの送り待ち (`pwa-diag`) と見分ける */
+const HISTORY_TAG = 'pwa-diag-history'
 
 let started = false
 
@@ -46,10 +48,8 @@ export interface DiagFlushResult {
   failed: boolean
 }
 
-/** 送り待ちを 1 回送る。送れなかった分は戻す */
-export async function flushDiagOutbox(signalingUrl: string): Promise<DiagFlushResult | null> {
-  const lines = takeDiagOutbox()
-  if (lines.length === 0) return null
+/** 行を 200 行ずつ `/device-log` へ送る。失敗した塊で止め、それまでに送れた行数を返す */
+async function postDiagLines(signalingUrl: string, tag: string, lines: string[]): Promise<DiagFlushResult> {
   const url = `${signalingUrl.replace(/^wss/, 'https').replace(/^ws:/, 'http:').replace(/\/$/, '')}/device-log`
   const deviceId = await deviceIdOf()
   for (let i = 0; i < lines.length; i += MAX_LINES_PER_POST) {
@@ -58,16 +58,35 @@ export async function flushDiagOutbox(signalingUrl: string): Promise<DiagFlushRe
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ device_id: deviceId, tag: TAG, lines: chunk }),
+        body: JSON.stringify({ device_id: deviceId, tag, lines: chunk }),
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
     }
     catch {
-      returnDiagOutbox(lines.slice(i))
       return { deviceId, sent: i, failed: true }
     }
   }
   return { deviceId, sent: lines.length, failed: false }
+}
+
+/** 送り待ちを 1 回送る。送れなかった分は戻す */
+export async function flushDiagOutbox(signalingUrl: string): Promise<DiagFlushResult | null> {
+  const lines = takeDiagOutbox()
+  if (lines.length === 0) return null
+  const r = await postDiagLines(signalingUrl, TAG, lines)
+  if (r.failed) returnDiagOutbox(lines.slice(r.sent))
+  return r
+}
+
+/**
+ * 端末の中の診断ログの履歴 (`readDiag` の全行、古い順) を tag `pwa-diag-history` で送る。
+ * 右下の「ログ送信」用。送り待ちと違い、履歴は消さず、送れなくても何も戻さない
+ * (開発端末のファームの自動更新の記録など、履歴にしか無い行を遠隔で読むため)
+ */
+export async function sendDiagHistory(signalingUrl: string): Promise<DiagFlushResult | null> {
+  const lines = readDiag()
+  if (lines.length === 0) return null
+  return await postDiagLines(signalingUrl, HISTORY_TAG, lines)
 }
 
 /** 送る周期を始める (app.vue から 1 回。2 回目以降は何もしない) */
