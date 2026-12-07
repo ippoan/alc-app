@@ -1,6 +1,7 @@
 // 管理者の画面のタブ「端末の指静脈」(Refs ippoan/alc-app#436)。
 // 開いたら一覧を引き、全キオスクへ合図を出す。`vein_list_updated` の合図で引き直す。
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { ref, type Ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import type { VeinFleetDevice } from '~/utils/api'
@@ -31,7 +32,7 @@ vi.mock('~/utils/api', async (importOriginal) => ({
 
 const timecardWatch = vi.hoisted(() => vi.fn())
 mockNuxtImport('useTimecardWatch', () => timecardWatch)
-const auth = vi.hoisted(() => ({ accessToken: { value: 'admin-jwt' } }))
+const auth = vi.hoisted(() => ({ accessToken: null as unknown as Ref<string | null> }))
 mockNuxtImport('useAuth', () => () => auth)
 
 const watchHandle = vi.hoisted(() => ({ connect: vi.fn(async () => {}), stop: vi.fn() }))
@@ -63,6 +64,7 @@ describe('VeinFleetManager', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetDeviceNames()
+    auth.accessToken = ref('admin-jwt')
     // 名前の表は既定で取れない (今の短い表記)
     listCamHostKeys.mockRejectedValue(new Error('403'))
     listDeviceLabels.mockRejectedValue(new Error('403'))
@@ -71,6 +73,7 @@ describe('VeinFleetManager', () => {
     requestVeinFleet.mockResolvedValue({ sent: 2 })
     getEmployees.mockResolvedValue([{ id: 'e1', name: '山田' }])
   })
+  afterEach(() => { vi.restoreAllMocks() })
 
   it('★ 開いたら管理者の token で購読し、一覧を引いて全キオスクへ合図を出す', async () => {
     const wrapper = await mountManager()
@@ -224,12 +227,14 @@ describe('VeinFleetManager', () => {
   })
 
   it('失敗を出す (名前が引けなくても一覧は出す)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
     getEmployees.mockRejectedValue(new Error('x'))
     listVeinFleet.mockRejectedValue(new Error('API エラー (403): 指静脈の一覧は管理者のみ見られます'))
     requestVeinFleet.mockRejectedValue(new Error('ログインが必要です'))
     const wrapper = await mountManager()
     expect(wrapper.find('[data-testid="vein-fleet-error"]').text()).toContain('403')
     expect(wrapper.find('[data-testid="vein-fleet-notice"]').text()).toBe('ログインが必要です')
+    expect(wrapper.find('[data-testid="vein-fleet-names-error"]').exists()).toBe(true)
 
     listVeinFleet.mockRejectedValue('x')
     requestVeinFleet.mockRejectedValue('x')
@@ -238,6 +243,45 @@ describe('VeinFleetManager', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="vein-fleet-error"]').text()).toBe('一覧を取得できませんでした')
     expect(wrapper.find('[data-testid="vein-fleet-notice"]').text()).toBe('問い合わせに失敗しました')
+  })
+
+  describe('乗務員の名前 (Refs ippoan/alc-app#813)', () => {
+    it('★ token が最初からあれば名前を 1 回だけ引く', async () => {
+      const wrapper = await mountManager()
+      expect(getEmployees).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('[data-testid="vein-fleet-names-error"]').exists()).toBe(false)
+      // token が入れ替わっても、名前が引けていれば引き直さない
+      auth.accessToken.value = 'admin-jwt-2'
+      await flushPromises()
+      expect(getEmployees).toHaveBeenCalledTimes(1)
+    })
+
+    it('★ 直接開いて token がまだ空なら引かず、token が入ってから引いて名前を出す', async () => {
+      auth.accessToken = ref(null)
+      const wrapper = await mountManager()
+      expect(getEmployees).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-testid="vein-fleet-row"]').text()).toContain('(名前不明 e1)')
+
+      auth.accessToken.value = 'admin-jwt'
+      await flushPromises()
+      expect(getEmployees).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('[data-testid="vein-fleet-row"]').text()).toContain('山田')
+    })
+
+    it('★ 引けなければ文言と「もう一度」を出し、押して引けたら名前を出す (ログに理由を 1 行)', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      getEmployees.mockRejectedValueOnce(new Error('API エラー (401)'))
+      const wrapper = await mountManager()
+      expect(wrapper.find('[data-testid="vein-fleet-names-error"]').text()).toContain('乗務員の名前を取得できませんでした')
+      expect(warn).toHaveBeenCalledWith('[vein-fleet] 名前の取得に失敗', 'Error: API エラー (401)')
+      expect(wrapper.find('[data-testid="vein-fleet-row"]').text()).toContain('(名前不明 e1)')
+
+      await wrapper.find('[data-testid="vein-fleet-names-retry"]').trigger('click')
+      await flushPromises()
+      expect(getEmployees).toHaveBeenCalledTimes(2)
+      expect(wrapper.find('[data-testid="vein-fleet-names-error"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="vein-fleet-row"]').text()).toContain('山田')
+    })
   })
 
   describe('覚えを確かめる (Refs ippoan/alc-app#813)', () => {
