@@ -967,6 +967,32 @@ export async function rotateVeinModuleDeviceRecord(
 }
 
 /**
+ * 枠を覚えごと読んだ記録 (`study_record`) を、書き換えずにサーバーに照らさせる
+ * (`POST /api/vein/templates/{employee_id}/module/devices/study-check`)。覚えの各件が持ち主本人に合うか
+ * (`owner_pass`) と、合った他の人 (`others`、employee_id) を返す。遠隔命令 `vein_study_check` から使う
+ * (Refs ippoan/alc-app#817)。読めない記録は 422 (`invalid_study_record`)。鍵の選び方は
+ * {@link putVeinModuleDeviceRecord} と同じ
+ */
+export async function checkVeinModuleStudy(
+  employeeId: string,
+  studyRecord: Uint8Array,
+  scope: RequestTokenScope = 'default',
+): Promise<VeinStudyCheckResult> {
+  const jwt = await requireDeviceJwt(scope)
+  return proxyRequest<VeinStudyCheckResult>(
+    `/api/vein/templates/${encodeURIComponent(employeeId)}/module/devices/study-check`,
+    jwt,
+    { method: 'POST', body: JSON.stringify({ study_record: bytesToBase64(studyRecord) }) },
+  )
+}
+
+/** `…/module/devices/study-check` の応答。`learned` = 覚えの件数、`entries` = 覚えの 1 件ごとの照らし合わせ */
+export interface VeinStudyCheckResult {
+  learned: number
+  entries: { index: number; owner_pass: boolean; others: string[] }[]
+}
+
+/**
  * 覚え込みの記録 (`study_record`) を送った回の選び方の結果。`learned` = 覚えの件数、`accepted` = 本人と確かめた件数、
  * `replaced` = 入れ替えた登録の本の位置 (入れ替えなければ空。そのとき `record` は配っている記録そのまま)、
  * `before_pairs` / `after_pairs` = 登録の本の総当たりで厳しい線に合格した組の数 (入れ替えの前と後)
