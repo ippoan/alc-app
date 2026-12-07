@@ -9,12 +9,18 @@
  *   false なら取りにも行かない。
  * - 拡張が無い・応答しない・古い拡張 (v0.4.1 まで。`{ ok: false }` を返す) は `found = false` (「拡張が見つかりません」)。
  * - 状態には鍵の中身・パスワードは入っていない (拡張が伏せて返す)。
+ * - 拡張が「鍵なし」(`tokenExp` が 0) と答えたら、点呼の画面が持っている cam-host の鍵をすぐ渡し直す
+ *   (`resendCamHostToken`。拡張は自己更新の reload で鍵をなくし、次の取り直し (最長 14 分後) まで配信が止まるため)。
+ *   受け取れない状態の拡張に毎回送らないよう `RESEND_TOKEN_MIN_MS` に 1 回まで。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { extensionSendMessage, requestExtension } from '~/utils/alc-cam-extension'
+import { resendCamHostToken } from '~/composables/useCamHostToken'
 
 /** 状態を取り直す間隔 (ms) */
 export const POLL_MS = 5_000
+/** 拡張が「鍵なし」のとき鍵を渡し直す最短の間隔 (ms) */
+export const RESEND_TOKEN_MIN_MS = 30_000
 
 export type CamControlAction = 'stop' | 'start' | 'update_check' | 'refetch'
 /** [文言, class ('ok' | 'warn' | '')] (拡張のパネルの表示そのまま) */
@@ -108,12 +114,19 @@ export function useCamExtension() {
   /** 最後の操作の結果 */
   const result = ref<{ ok: boolean, message: string } | null>(null)
   let timer: ReturnType<typeof setInterval> | null = null
+  /** 最後に鍵を渡し直した時刻 (ms) */
+  let resentAt = -Infinity
 
   async function refresh(): Promise<void> {
     if (!supported) return
     const st = parseStatusReply(await requestExtension({ type: 'cam_status' }))
     found.value = st !== null
     status.value = st
+    // 拡張が鍵をなくしている (reload 直後など) → 持っている鍵をすぐ渡し直す
+    if (st && !st.tokenExp && Date.now() - resentAt >= RESEND_TOKEN_MIN_MS) {
+      resentAt = Date.now()
+      resendCamHostToken()
+    }
   }
 
   async function control(action: CamControlAction): Promise<void> {
