@@ -557,6 +557,62 @@ describe('CamLiveTile の自己更新 (拠点 PC の host と拡張)', () => {
     expect(w.find(t('update-message')).classes()).toContain('text-gray-600')
   })
 
+  describe('強制で切り替える (拡張の入れ替えが後回し・版がずれている)', () => {
+    afterEach(() => { vi.unstubAllGlobals() })
+
+    async function mountWithCaps(host: string, extension: string | null) {
+      const w = await mountSuspended(CamLiveTile, { props: { roomId: 'cam-1', autoConnect: true } })
+      await flushPromises()
+      const ch = new FakeChannel()
+      rtc.instances[0]!.ptzChannel.value = ch
+      await nextTick()
+      ch.emit({ type: 'update', event: 'caps', host, extension })
+      await nextTick()
+      return { w, ch }
+    }
+
+    it('揃っている・拡張が不明なら出さない。後回し (deferred) になったら出す (文言が消えても残る)', async () => {
+      vi.useFakeTimers()
+      try {
+        const { w, ch } = await mountWithCaps('0.4.8', '0.4.8')
+        expect(w.find(t('update-force')).exists()).toBe(false)
+        ch.emit({ type: 'update', event: 'caps', host: '0.4.8', extension: null })
+        await nextTick()
+        expect(w.find(t('update-force')).exists()).toBe(false)
+        ch.emit({ type: 'update', event: 'caps', host: '0.4.8', extension: '0.4.8' })
+        ch.emit({ type: 'update', event: 'state', state: 'deferred' })
+        await nextTick()
+        expect(w.find(t('update-force')).exists()).toBe(true)
+        expect(w.find(t('update-force')).classes()).toEqual(expect.arrayContaining(['text-red-700', 'shrink-0']))
+        vi.advanceTimersByTime(5_000)
+        await nextTick()
+        expect(w.find(t('update-message')).exists()).toBe(false)
+        expect(w.find(t('update-force')).exists()).toBe(true)
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('host と拡張の版が違えば出す。confirm で OK なら force:true を送り、確認中は押せない', async () => {
+      const confirmFn = vi.fn(() => true)
+      vi.stubGlobal('confirm', confirmFn)
+      const { w, ch } = await mountWithCaps('0.4.9', '0.4.8')
+      await w.find(t('update-force')).trigger('click')
+      expect(confirmFn).toHaveBeenCalledWith('見ている人の映像が一度切れます。強制で切り替えますか？')
+      expect(ch.send).toHaveBeenCalledWith(JSON.stringify({ type: 'update', action: 'check', force: true }))
+      await nextTick()
+      expect(w.find(t('update-force')).attributes('disabled')).toBeDefined()
+    })
+
+    it('confirm でキャンセルしたら送らない', async () => {
+      vi.stubGlobal('confirm', vi.fn(() => false))
+      const { w, ch } = await mountWithCaps('0.4.9', '0.4.8')
+      await w.find(t('update-force')).trigger('click')
+      expect(ch.send).not.toHaveBeenCalled()
+    })
+  })
+
   it('版と「更新を確認」は見出し (名前・状態・切る) と同じ 1 行に並び、折り返さない', async () => {
     const w = await mountSuspended(CamLiveTile, { props: { roomId: 'cam-1', autoConnect: true } })
     await flushPromises()

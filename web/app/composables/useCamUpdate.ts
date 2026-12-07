@@ -8,6 +8,8 @@ import type { Ref } from 'vue'
  * - host はチャネルが開くと `caps` (host と拡張の版) を送ってくる。届くまで (0.4.4 までの host なら永久に) `caps` は null
  * - `check()` で確認を頼む。経過・結果 (`state`) は見ている人全員に届くので、他の人が押した結果もここに出る
  * - host は次の起動から新しい版になる。拡張は見ている人が居なくなってから入れ替わる (文言は host が返す)
+ * - `forceCheck()` は見ている人が居ても拡張を入れ替えさせる (`force: true`。見ている人の映像は一度切れる)。
+ *   0.4.8 までの host は `force` を無視して普通の確認になる (結果は `state` で分かる)
  */
 export interface CamUpdateCaps {
   host: string
@@ -97,13 +99,15 @@ export function useCamUpdate(channel: Readonly<Ref<RTCDataChannel | null>>) {
     ch?.addEventListener('close', reset)
   }, { immediate: true, flush: 'sync' })
 
-  /** 確認を頼む (確認中は重ねない) */
-  function check() {
+  /** 確認を頼む (確認中は重ねない)。force なら見ている人が居ても入れ替えさせる */
+  function send(force: boolean) {
     const ch = channel.value
     if (state.value === 'checking' || ch?.readyState !== 'open') return
-    ch.send(JSON.stringify({ type: 'update', action: 'check' }))
+    ch.send(JSON.stringify(force ? { type: 'update', action: 'check', force: true } : { type: 'update', action: 'check' }))
     setState('checking', STATE_LABEL.checking)
   }
+  const check = () => send(false)
+  const forceCheck = () => send(true)
 
   onUnmounted(() => {
     stopClearTimer()
@@ -116,5 +120,6 @@ export function useCamUpdate(channel: Readonly<Ref<RTCDataChannel | null>>) {
     state: readonly(state),
     message: readonly(message),
     check,
+    forceCheck,
   }
 }
