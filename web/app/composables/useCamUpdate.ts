@@ -35,12 +35,36 @@ const STATE_LABEL: Record<CamUpdateState, string> = {
   unsupported: 'この拠点 PC は自己更新に対応していません',
 }
 
+/** 済んだ結果 (失敗以外) の文言は見出しの場所を取り続けないよう、この時間で消す */
+export const CAM_UPDATE_MESSAGE_CLEAR_MS = 5_000
+const TRANSIENT_STATES: ReadonlySet<CamUpdateState> = new Set(['latest', 'installed', 'deferred', 'unsupported'])
+
 export function useCamUpdate(channel: Readonly<Ref<RTCDataChannel | null>>) {
   const caps = ref<CamUpdateCaps | null>(null)
   const state = ref<CamUpdateState | null>(null)
   const message = ref<string | null>(null)
+  let clearTimer: ReturnType<typeof setTimeout> | null = null
+
+  function stopClearTimer() {
+    if (clearTimer) clearTimeout(clearTimer)
+    clearTimer = null
+  }
+
+  /** 状態と文言を置く。前の状態の消去タイマーは止め、済んだ結果なら 5 秒で文言だけ消す */
+  function setState(next: CamUpdateState, text: string) {
+    stopClearTimer()
+    state.value = next
+    message.value = text
+    if (TRANSIENT_STATES.has(next)) {
+      clearTimer = setTimeout(() => {
+        clearTimer = null
+        message.value = null
+      }, CAM_UPDATE_MESSAGE_CLEAR_MS)
+    }
+  }
 
   function reset() {
+    stopClearTimer()
     caps.value = null
     state.value = null
     message.value = null
@@ -60,9 +84,8 @@ export function useCamUpdate(channel: Readonly<Ref<RTCDataChannel | null>>) {
       return
     }
     if (msg.event !== 'state' || !msg.state || !(msg.state in STATE_LABEL)) return
-    state.value = msg.state
     // host の文言 (何を入れたか・なぜ失敗したか) を優先し、無ければ状態の名前
-    message.value = msg.message || STATE_LABEL[msg.state]
+    setState(msg.state, msg.message || STATE_LABEL[msg.state])
   }
 
   // チャネルの付け替えと同じ流れで受け始める (host が開いてすぐ送る caps を取りこぼさない)
@@ -79,11 +102,11 @@ export function useCamUpdate(channel: Readonly<Ref<RTCDataChannel | null>>) {
     const ch = channel.value
     if (state.value === 'checking' || ch?.readyState !== 'open') return
     ch.send(JSON.stringify({ type: 'update', action: 'check' }))
-    state.value = 'checking'
-    message.value = STATE_LABEL.checking
+    setState('checking', STATE_LABEL.checking)
   }
 
   onUnmounted(() => {
+    stopClearTimer()
     channel.value?.removeEventListener('message', onMessage)
     channel.value?.removeEventListener('close', reset)
   })

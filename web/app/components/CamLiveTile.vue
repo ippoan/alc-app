@@ -43,6 +43,16 @@ const talk = useCamTalk(webRtc.ptzChannel, webRtc.camAudioSender)
 const hostUpdate = useCamUpdate(webRtc.ptzChannel)
 
 watch(() => !!hostUpdate.caps.value, v => emit('update:updatable', v))
+// 見出しは 1 行なので版は短い形で出し、全文はホバー (title) で見せる
+const versions = computed(() => {
+  const caps = hostUpdate.caps.value
+  if (!caps) return null
+  const ext = caps.extension ? `v${caps.extension}` : '(不明)'
+  return {
+    short: caps.extension === caps.host ? `拠点 PC v${caps.host}` : `host v${caps.host}・拡張 ${ext}`,
+    full: `拠点 PC: host v${caps.host}・拡張 ${ext}`,
+  }
+})
 watch(() => props.updateAllCount, () => {
   if (hostUpdate.caps.value) hostUpdate.check()
 })
@@ -267,17 +277,17 @@ onUnmounted(() => {
           class="w-2 h-2 rounded-full shrink-0"
           :class="!isActive ? 'bg-gray-300' : webRtc.isPeerConnected.value ? 'bg-green-500 animate-pulse' : 'bg-yellow-400 animate-pulse'"
         />
-        <span class="font-medium text-gray-700 truncate" data-testid="cam-tile-label">{{ label ?? roomId }}</span>
+        <span class="font-medium text-gray-700 shrink-0 whitespace-nowrap" :title="label ?? roomId" data-testid="cam-tile-label">{{ label ?? roomId }}</span>
         <span class="text-xs text-gray-500 shrink-0" data-testid="cam-tile-status">
           {{ isConnecting ? '接続中...' : reconnecting ? '再接続待ち...' : !isActive ? '停止中' : webRtc.isPeerConnected.value ? '受信中' : 'カメラ接続待ち...' }}
         </span>
         <div
-          v-if="wanted && hostUpdate.caps.value"
+          v-if="wanted && versions"
           class="flex flex-nowrap items-center gap-2 text-xs text-gray-500 min-w-0"
           data-testid="cam-tile-update"
         >
-          <span class="truncate min-w-0" data-testid="cam-tile-update-versions">
-            拠点 PC: host v{{ hostUpdate.caps.value.host }}・拡張 {{ hostUpdate.caps.value.extension ? `v${hostUpdate.caps.value.extension}` : '(不明)' }}
+          <span class="truncate min-w-0" :title="versions.full" data-testid="cam-tile-update-versions">
+            {{ versions.short }}
           </span>
           <button
             class="shrink-0 px-2 py-0.5 rounded border border-gray-300 hover:bg-gray-50 disabled:opacity-50"
@@ -291,6 +301,7 @@ onUnmounted(() => {
             v-if="hostUpdate.message.value"
             class="truncate min-w-0"
             :class="hostUpdate.state.value === 'failed' ? 'text-red-600' : 'text-gray-600'"
+            :title="hostUpdate.message.value"
             data-testid="cam-tile-update-message"
           >
             {{ hostUpdate.message.value }}
