@@ -260,8 +260,9 @@ onUnmounted(() => {
 
 <template>
   <div class="bg-white rounded-xl p-3 shadow-sm space-y-2" data-testid="cam-tile">
-    <div class="flex items-center justify-between gap-2">
-      <div class="flex items-center gap-2 text-sm min-w-0">
+    <!-- 点・名前・状態・版・更新を確認・結果を 1 行に並べ、右端に接続/切る (折り返さず、名前と版の文字が縮む) -->
+    <div class="flex flex-nowrap items-center justify-between gap-2" data-testid="cam-tile-header">
+      <div class="flex flex-nowrap items-center gap-2 text-sm min-w-0">
         <span
           class="w-2 h-2 rounded-full shrink-0"
           :class="!isActive ? 'bg-gray-300' : webRtc.isPeerConnected.value ? 'bg-green-500 animate-pulse' : 'bg-yellow-400 animate-pulse'"
@@ -270,11 +271,36 @@ onUnmounted(() => {
         <span class="text-xs text-gray-500 shrink-0" data-testid="cam-tile-status">
           {{ isConnecting ? '接続中...' : reconnecting ? '再接続待ち...' : !isActive ? '停止中' : webRtc.isPeerConnected.value ? '受信中' : 'カメラ接続待ち...' }}
         </span>
+        <div
+          v-if="wanted && hostUpdate.caps.value"
+          class="flex flex-nowrap items-center gap-2 text-xs text-gray-500 min-w-0"
+          data-testid="cam-tile-update"
+        >
+          <span class="truncate min-w-0" data-testid="cam-tile-update-versions">
+            拠点 PC: host v{{ hostUpdate.caps.value.host }}・拡張 {{ hostUpdate.caps.value.extension ? `v${hostUpdate.caps.value.extension}` : '(不明)' }}
+          </span>
+          <button
+            class="shrink-0 px-2 py-0.5 rounded border border-gray-300 hover:bg-gray-50 disabled:opacity-50"
+            :disabled="hostUpdate.state.value === 'checking'"
+            data-testid="cam-tile-update-check"
+            @click="hostUpdate.check()"
+          >
+            更新を確認
+          </button>
+          <span
+            v-if="hostUpdate.message.value"
+            class="truncate min-w-0"
+            :class="hostUpdate.state.value === 'failed' ? 'text-red-600' : 'text-gray-600'"
+            data-testid="cam-tile-update-message"
+          >
+            {{ hostUpdate.message.value }}
+          </span>
+        </div>
       </div>
       <!-- 繋ぎ直しを待つ間は「切る」で止められる -->
       <button
         v-if="!isActive && !reconnecting"
-        class="px-3 py-1 text-xs rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
+        class="shrink-0 px-3 py-1 text-xs rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
         :disabled="isConnecting"
         data-testid="cam-tile-connect"
         @click="connect"
@@ -283,7 +309,7 @@ onUnmounted(() => {
       </button>
       <button
         v-else
-        class="px-3 py-1 text-xs rounded-lg bg-red-100 hover:bg-red-200 text-red-700"
+        class="shrink-0 px-3 py-1 text-xs rounded-lg bg-red-100 hover:bg-red-200 text-red-700"
         data-testid="cam-tile-disconnect"
         @click="disconnect"
       >
@@ -294,31 +320,6 @@ onUnmounted(() => {
     <!-- 見ていたい間は理由を枠の中に出す (枠の上に出し入れすると高さが変わる) -->
     <div v-if="connectError && !wanted" class="rounded-lg bg-red-50 border border-red-200 px-2 py-1 text-xs text-red-700" data-testid="cam-tile-error">
       {{ connectError }}
-    </div>
-
-    <div
-      v-if="wanted && hostUpdate.caps.value"
-      class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500"
-      data-testid="cam-tile-update"
-    >
-      <span data-testid="cam-tile-update-versions">
-        拠点 PC: host v{{ hostUpdate.caps.value.host }}・拡張 {{ hostUpdate.caps.value.extension ? `v${hostUpdate.caps.value.extension}` : '(不明)' }}
-      </span>
-      <button
-        class="px-2 py-0.5 rounded border border-gray-300 hover:bg-gray-50 disabled:opacity-50"
-        :disabled="hostUpdate.state.value === 'checking'"
-        data-testid="cam-tile-update-check"
-        @click="hostUpdate.check()"
-      >
-        更新を確認
-      </button>
-      <span
-        v-if="hostUpdate.message.value"
-        :class="hostUpdate.state.value === 'failed' ? 'text-red-600' : 'text-gray-600'"
-        data-testid="cam-tile-update-message"
-      >
-        {{ hostUpdate.message.value }}
-      </span>
     </div>
 
     <!-- 映像の枠は 16:9 で固定し、切れて繋ぎ直す間も畳まない (映像が来る・切れるたびに周りが動かないように) -->

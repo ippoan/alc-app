@@ -503,6 +503,28 @@ describe('CamLiveTile の自己更新 (拠点 PC の host と拡張)', () => {
     await nextTick()
     expect(w.find(t('update-message')).classes()).toContain('text-gray-600')
   })
+
+  it('版と「更新を確認」は見出し (名前・状態・切る) と同じ 1 行に並び、折り返さない', async () => {
+    const w = await mountSuspended(CamLiveTile, { props: { roomId: 'cam-1', autoConnect: true } })
+    await flushPromises()
+    const ch = new FakeChannel()
+    rtc.instances[0]!.ptzChannel.value = ch
+    await nextTick()
+    ch.emit({ type: 'update', event: 'caps', host: '0.4.6', extension: '0.4.6' })
+    await nextTick()
+    const header = w.find(t('header'))
+    expect(header.classes()).toContain('flex-nowrap')
+    for (const id of ['label', 'status', 'update-versions', 'update-check', 'disconnect']) {
+      expect(header.find(t(id)).exists()).toBe(true)
+    }
+    // 名前と版の文字が縮む側、ボタンは縮まない
+    expect(w.find(t('label')).classes()).toContain('truncate')
+    expect(w.find(t('update-versions')).classes()).toContain('truncate')
+    expect(w.find(t('update-check')).classes()).toContain('shrink-0')
+    expect(w.find(t('disconnect')).classes()).toContain('shrink-0')
+    // 版は名前・状態と同じ左側の塊の中
+    expect(w.find(t('label')).element.parentElement!.contains(w.find(t('update-check')).element)).toBe(true)
+  })
 })
 
 describe('CamLiveGrid', () => {
