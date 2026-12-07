@@ -126,11 +126,22 @@ onMounted(async () => {
   await requestLatest()
 })
 
+/**
+ * 見出しの端末の名前。登録簿のラベル → 機体の鍵のラベル (`alarm-` / `alarm:` のどちらの形でも引く。
+ * 「登録した端末」の欄と同じ出し方) → どちらも無ければ短い表記 (`Vein Station <指紋 8 字>` / id の先頭 8 字)
+ */
 function deviceName(d: VeinFleetDevice): string {
-  if (d.label) return d.label
-  // 鍵で端末になった機 (Vein Station など) は登録簿に行が無くラベルも無い。鍵の指紋の頭で見分ける
-  if (d.device_id.startsWith('alarm-')) return `Vein Station ${d.device_id.slice(6, 14)}`
-  return d.device_id.slice(0, 8)
+  return d.label || veinDeviceLabel(d.device_id, keyLabelOf(d.device_id))
+}
+
+/** 見分け用の短い ID (鍵の指紋の頭 8 字 / id の先頭 8 字) */
+function shortDeviceId(id: string): string {
+  return /^alarm[:-]([0-9a-f]{8})/.exec(id)?.[1] ?? id.slice(0, 8)
+}
+
+/** 名前が付いていて、名前に短い ID が入っていない (= 添えると見分けの足しになる) */
+function showShortId(d: VeinFleetDevice): boolean {
+  return !deviceName(d).includes(shortDeviceId(d.device_id))
 }
 
 function nameOf(employeeId: string): string {
@@ -179,6 +190,12 @@ function mismatch(d: VeinFleetDevice): boolean {
     <section v-for="d in devices" :key="d.device_id" class="border rounded-lg p-3 bg-white" data-testid="vein-fleet-device">
       <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-2">
         <h3 class="font-semibold text-gray-800">{{ deviceName(d) }}</h3>
+        <span
+          v-if="showShortId(d)"
+          class="text-xs text-gray-400 font-mono"
+          :title="d.device_id"
+          data-testid="vein-fleet-device-id"
+        >{{ shortDeviceId(d.device_id) }}</span>
         <span class="text-sm text-gray-600">{{ d.entries.length }} 人 (空き {{ CAPACITY - d.entries.length }} / {{ CAPACITY }})</span>
         <span class="text-sm text-gray-600">モジュール {{ d.module_users !== undefined ? `${d.module_users} 人` : '-' }}</span>
         <span class="text-sm text-gray-600" data-testid="vein-fleet-latest">最終の記録の版 {{ latestVersion(d) ?? '-' }}</span>

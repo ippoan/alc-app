@@ -152,6 +152,34 @@ describe('VeinFleetManager', () => {
     expect(wrapper.find('[data-testid="vein-fleet-device"] h3').text()).toBe('Vein Station 01234567')
   })
 
+  it('★ 見出しは機体の鍵のラベル (alarm- / alarm: どちらの形でも) で出し、横に短い ID を添える (全文はホバー)', async () => {
+    listCamHostKeys.mockResolvedValue({ keys: [], names: [
+      { device_id: 'alarm:1895d1af00000000', label: '北九州の Vein Station', revoked: false },
+      { device_id: 'alarm-0123456789abcdef', label: '帯広の Vein Station', revoked: false },
+    ] })
+    listVeinFleet.mockResolvedValue({ devices: [
+      dev({ device_id: 'alarm-1895d1af00000000', label: null }),
+      dev({ device_id: 'alarm:0123456789abcdef', label: null }),
+      dev({ device_id: 'alarm-fedcba9876543210', label: null }),
+    ] })
+    const wrapper = await mountManager()
+    const devices = wrapper.findAll('[data-testid="vein-fleet-device"]')
+    expect(devices.map(d => d.find('h3').text())).toEqual(['北九州の Vein Station', '帯広の Vein Station', 'Vein Station fedcba98'])
+    const id0 = devices[0]!.find('[data-testid="vein-fleet-device-id"]')
+    expect(id0.text()).toBe('1895d1af')
+    expect(id0.attributes('title')).toBe('alarm-1895d1af00000000')
+    expect(devices[1]!.find('[data-testid="vein-fleet-device-id"]').text()).toBe('01234567')
+    // 名前が引けない端末は見出しに短い ID が入っているので、重ねて添えない
+    expect(devices[2]!.find('[data-testid="vein-fleet-device-id"]').exists()).toBe(false)
+  })
+
+  it('登録簿のラベルがある端末は見出しにラベル、横に id の頭を添える', async () => {
+    const wrapper = await mountManager()
+    const device = wrapper.find('[data-testid="vein-fleet-device"]')
+    expect(device.find('h3').text()).toBe('事務所')
+    expect(device.find('[data-testid="vein-fleet-device-id"]').text()).toBe('devaaaaa')
+  })
+
   it('端末ごとに最終の記録の版 (いちばん新しい版) を出す。版が無い端末は -、読めない版はそのまま', async () => {
     listVeinFleet.mockResolvedValue({
       devices: [
