@@ -256,7 +256,8 @@ describe('FirmwareManager', () => {
   describe('状態', () => {
     const status = async (over: Partial<FirmwareDevice>) => {
       const wrapper = await mountManager([dev(over)])
-      const text = col(rows(wrapper)[0], 'status')
+      // 状態の文言だけ (前回の結果の行は別の test で見る)
+      const text = rows(wrapper)[0]!.find('[data-testid="firmware-status"]').text()
       wrapper.unmount()
       return text
     }
@@ -267,12 +268,47 @@ describe('FirmwareManager', () => {
       expect(await status({ phase: 'idle', reported_at_ms: NOW - 10 * MIN + 1 })).toBe('待機中')
     })
 
-    it('idle / 更新中 4 種 / done', async () => {
+    it('idle / 更新中は段ごと (進み具合の数があれば %) / done (Refs ippoan/alc-app#813)', async () => {
       expect(await status({ phase: 'idle' })).toBe('待機中')
-      for (const phase of ['downloading', 'writing', 'rebooting', 'confirming'] as const) {
-        expect(await status({ phase })).toBe('更新中')
-      }
+      expect(await status({ phase: 'downloading' })).toBe('取得中')
+      expect(await status({ phase: 'writing' })).toBe('書き込み中')
+      expect(await status({ phase: 'rebooting' })).toBe('再起動中')
+      expect(await status({ phase: 'confirming' })).toBe('確かめ中')
+      expect(await status({ phase: 'writing', pct: 42 })).toBe('書き込み中 42%')
+      expect(await status({ phase: 'downloading', pct: 0 })).toBe('取得中 0%')
       expect(await status({ phase: 'done' })).toBe('更新しました')
+    })
+
+    it('★ 合図待ち: 待機中で、前回の結果より後に合図が出ていて 15 分以内 (Refs ippoan/alc-app#813)', async () => {
+      const WAIT = '合図待ち (キオスクが待機画面になると始まります)'
+      expect(await status({ phase: 'idle', requested_at_ms: NOW - MIN })).toBe(WAIT)
+      expect(await status({ phase: 'idle', requested_at_ms: NOW - 15 * MIN + 1 })).toBe(WAIT)
+      // 15 分を過ぎたら待機中に戻す
+      expect(await status({ phase: 'idle', requested_at_ms: NOW - 15 * MIN })).toBe('待機中')
+      // 前回の結果が合図より新しければ (もう終わった) 待機中
+      expect(await status({ phase: 'idle', requested_at_ms: NOW - 3 * MIN, last_outcome: { phase: 'done', at_ms: NOW - 2 * MIN } })).toBe('待機中')
+      expect(await status({ phase: 'idle', requested_at_ms: NOW - 2 * MIN, last_outcome: { phase: 'done', at_ms: NOW - 3 * MIN } })).toBe(WAIT)
+      // 更新中・結果の行は合図があっても段・結果を出す。応答なしが最優先
+      expect(await status({ phase: 'writing', requested_at_ms: NOW - MIN })).toBe('書き込み中')
+      expect(await status({ phase: 'idle', requested_at_ms: NOW - MIN, reported_at_ms: NOW - 11 * MIN })).toBe('応答なし')
+    })
+
+    it('★ 前回の結果を状態の下に出す。今の状態が結果のとき・前回が無いときは出さない (Refs ippoan/alc-app#813)', async () => {
+      const at = NOW - 5 * MIN
+      const time = new Date(at).toLocaleString('ja-JP', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      const lastOf = async (over: Partial<FirmwareDevice>) => {
+        const wrapper = await mountManager([dev(over)])
+        const p = rows(wrapper)[0]!.find('[data-testid="firmware-last-outcome"]')
+        const text = p.exists() ? p.text() : null
+        const st = rows(wrapper)[0]!.find('[data-testid="firmware-status"]').text()
+        wrapper.unmount()
+        return [st, text]
+      }
+      expect(await lastOf({ phase: 'idle', last_outcome: { phase: 'done', at_ms: at } })).toEqual(['待機中', `前回: 更新しました — ${time}`])
+      expect(await lastOf({ phase: 'idle', last_outcome: { phase: 'failed', reason: 'crc', at_ms: at } })).toEqual(['待機中', `前回: 失敗 (crc) — ${time}`])
+      expect(await lastOf({ phase: 'writing', last_outcome: { phase: 'skipped', reason: 'busy', at_ms: at } })).toEqual(['書き込み中', `前回: 更新しませんでした: 使用中でした — ${time}`])
+      expect(await lastOf({ phase: 'failed', reason: 'crc', last_outcome: { phase: 'failed', reason: 'crc', at_ms: at } })).toEqual(['失敗 (crc)', null])
+      expect(await lastOf({ phase: 'idle' })).toEqual(['待機中', null])
     })
 
     it('failed: reason が在れば括弧で添える', async () => {
@@ -368,6 +404,95 @@ describe('FirmwareManager', () => {
       await flush()
       await wrapper.vm.$nextTick()
       expect(button(rows(wrapper)[0]).attributes('disabled')).toBeUndefined()
+      wrapper.unmount()
+    })
+  })
+
+  describe('押した直後の合図待ち (Refs ippoan/alc-app#813)', () => {
+    it('★ 届いた (sent > 0) ら次の読み込みを待たずに合図待ち。届かなかった (sent: 0) ら待機中のまま', async () => {
+      const wrapper = await mountManager([dev({ device_id: 'a1', label: 'A' }), dev({ device_id: 'a2', label: 'B' })])
+      updateFirmware.mockResolvedValueOnce({ sent: 1 }).mockResolvedValueOnce({ sent: 0 })
+      await button(rows(wrapper)[0]).trigger('click')
+      await flush()
+      await button(rows(wrapper)[1]).trigger('click')
+      await flush()
+      await wrapper.vm.$nextTick()
+      const st = rows(wrapper).map(r => r.find('[data-testid="firmware-status"]').text())
+      expect(st).toEqual(['合図待ち (キオスクが待機画面になると始まります)', '待機中'])
+      wrapper.unmount()
+    })
+  })
+
+  describe('Vein Station をまとめて更新 (Refs ippoan/alc-app#813)', () => {
+    const bulk = (w: Awaited<ReturnType<typeof mountManager>>) => w.find('[data-testid="firmware-update-all-vein"]')
+    const notice = (w: Awaited<ReturnType<typeof mountManager>>) => w.find('[data-testid="firmware-notice"]')
+    const vein = (device_id: string, label: string, over: Partial<FirmwareDevice> = {}) =>
+      dev({ device_id, label, kind: 'timecard', board: undefined, flavor: 'timecard-station', ...over })
+
+    it('★ 対象は指静脈端末で更新できる行だけ (CoreS3・応答なし・更新中・最新は除く)。名前を並べて確かめ、1 台ずつ device_id で呼ぶ', async () => {
+      updateFirmware.mockResolvedValue({ sent: 1 })
+      const wrapper = await mountManager([
+        vein('alarm-b', 'B'),
+        vein('alarm-a', 'A'),
+        dev({ device_id: 'cores3-1', label: 'CoreS3' }),
+        vein('alarm-stale', '応答なし', { reported_at_ms: NOW - 11 * MIN }),
+        vein('alarm-busy', '更新中', { phase: 'writing' }),
+        vein('alarm-latest', '最新', { version: '0.5.0' }),
+      ])
+      expect(bulk(wrapper).text()).toBe('Vein Station をまとめて更新 (2 台)')
+      await bulk(wrapper).trigger('click')
+      await flush()
+      await wrapper.vm.$nextTick()
+      expect(confirm).toHaveBeenCalledWith('次の Vein Station 2 台を最新の版に更新します。よろしいですか?\nA\nB')
+      expect(updateFirmware.mock.calls).toEqual([['alarm-a'], ['alarm-b']])
+      // device_id 無しの合図は出さない
+      expect(updateFirmware.mock.calls.every(c => typeof c[0] === 'string' && c[0])).toBe(true)
+      expect(notice(wrapper).text()).toBe('2 台に合図を送りました')
+      // 送った行は合図待ちになり、対象から外れない (版はまだ古い) が、状態で分かる
+      const st = rows(wrapper).filter(r => ['A', 'B'].includes(col(r, 'name'))).map(r => r.find('[data-testid="firmware-status"]').text())
+      expect(st).toEqual(['合図待ち (キオスクが待機画面になると始まります)', '合図待ち (キオスクが待機画面になると始まります)'])
+      wrapper.unmount()
+    })
+
+    it('対象 0 台なら押せず、押されても (属性を外しても) 何も呼ばない', async () => {
+      const wrapper = await mountManager([dev(), vein('alarm-latest', '最新', { version: '0.5.0' })])
+      expect(bulk(wrapper).text()).toBe('Vein Station をまとめて更新 (0 台)')
+      expect(bulk(wrapper).attributes('disabled')).toBeDefined()
+      ;(bulk(wrapper).element as HTMLButtonElement).disabled = false
+      await bulk(wrapper).trigger('click')
+      expect(confirm).not.toHaveBeenCalled()
+      expect(updateFirmware).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('confirm をキャンセルしたら呼ばない', async () => {
+      vi.mocked(confirm).mockReturnValue(false)
+      const wrapper = await mountManager([vein('alarm-a', 'A')])
+      await bulk(wrapper).trigger('click')
+      expect(updateFirmware).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('★ 一部失敗 (例外 / 開いているキオスク無し) は名前を添え、残りは続ける。送っている間はボタンを押せない', async () => {
+      let resolveFirst!: (v: { sent: number }) => void
+      updateFirmware
+        .mockReturnValueOnce(new Promise((r) => { resolveFirst = r }))
+        .mockRejectedValueOnce(new Error('boom'))
+        .mockResolvedValueOnce({ sent: 0 })
+      const wrapper = await mountManager([vein('alarm-a', 'A'), vein('alarm-b', 'B'), vein('alarm-c', 'C')])
+      await bulk(wrapper).trigger('click')
+      await wrapper.vm.$nextTick()
+      expect(bulk(wrapper).attributes('disabled')).toBeDefined()
+      // 送っている最中にもう一度押されても重ねない
+      ;(bulk(wrapper).element as HTMLButtonElement).disabled = false
+      await bulk(wrapper).trigger('click')
+      expect(updateFirmware).toHaveBeenCalledTimes(1)
+      resolveFirst({ sent: 1 })
+      await flush()
+      await flush()
+      await wrapper.vm.$nextTick()
+      expect(updateFirmware.mock.calls).toEqual([['alarm-a'], ['alarm-b'], ['alarm-c']])
+      expect(notice(wrapper).text()).toBe('1 台に合図を送りました (失敗 2 台: B、C)')
       wrapper.unmount()
     })
   })

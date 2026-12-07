@@ -13,6 +13,8 @@ const LATEST_INTERVAL_MS = 5 * 60_000
 const STALE_MS = 10 * 60_000
 /** 更新の結果の 1 行を消すまでの時間 */
 const NOTICE_MS = 10_000
+/** 合図を出してからこの時間までは、待機中の行を「合図待ち」と出す */
+const REQUEST_WAIT_MS = 15 * 60_000
 
 const devices = ref<FirmwareDevice[]>([])
 const listError = ref('')
@@ -23,6 +25,10 @@ const notice = ref('')
 const busy = ref<Set<string>>(new Set())
 /** 画面の「現在時刻」。応答なしの判定用に、一覧を引くたびに進める */
 const now = ref(Date.now())
+/** この画面で合図を送った時刻 (device_id → ms)。次の読み込みで recorder の値が届くまでを埋める */
+const requestedHere = ref<Record<string, number>>({})
+/** まとめて更新している最中か */
+const bulkBusy = ref(false)
 
 let listTimer: ReturnType<typeof setInterval> | undefined
 let latestTimer: ReturnType<typeof setInterval> | undefined
@@ -144,6 +150,13 @@ function isUpdating(d: FirmwareDevice): boolean {
   return ['downloading', 'writing', 'rebooting', 'confirming'].includes(d.phase)
 }
 
+const PHASE_LABELS: Record<string, string> = {
+  downloading: '取得中',
+  writing: '書き込み中',
+  rebooting: '再起動中',
+  confirming: '確かめ中',
+}
+
 const SKIP_REASONS: Record<string, string> = {
   up_to_date: '最新です',
   busy: '使用中でした',
@@ -152,15 +165,38 @@ const SKIP_REASONS: Record<string, string> = {
   flavor_mismatch: '対象外の種類です',
 }
 
+/** 結果 (done / failed / skipped) の文言。今の状態と「前回」の行で共用 */
+function outcomeLabel(phase: string, reason?: string): string {
+  switch (phase) {
+    case 'done': return '更新しました'
+    case 'failed': return reason ? `失敗 (${reason})` : '失敗'
+    default: return `更新しませんでした: ${(reason && SKIP_REASONS[reason]) ?? reason ?? '理由なし'}`
+  }
+}
+
+/** 合図を出した時刻 (recorder の値とこの画面で押した時刻の新しい方)。無ければ 0 */
+function requestedAt(d: FirmwareDevice): number {
+  return Math.max(d.requested_at_ms ?? 0, requestedHere.value[d.device_id] ?? 0)
+}
+
+/** 待機中で、前回の結果より後に合図が出ていて、15 分以内か (キオスクが待機画面になるのを待っている) */
+function isWaiting(d: FirmwareDevice): boolean {
+  const at = requestedAt(d)
+  return d.phase === 'idle' && at > (d.last_outcome?.at_ms ?? 0) && now.value - at < REQUEST_WAIT_MS
+}
+
 function statusLabel(d: FirmwareDevice): string {
   if (isStale(d)) return '応答なし'
-  switch (d.phase) {
-    case 'idle': return '待機中'
-    case 'done': return '更新しました'
-    case 'failed': return d.reason ? `失敗 (${d.reason})` : '失敗'
-    case 'skipped': return `更新しませんでした: ${(d.reason && SKIP_REASONS[d.reason]) ?? d.reason ?? '理由なし'}`
-    default: return '更新中'
-  }
+  if (d.phase === 'idle') return isWaiting(d) ? '合図待ち (キオスクが待機画面になると始まります)' : '待機中'
+  if (isUpdating(d)) return d.pct === undefined ? PHASE_LABELS[d.phase]! : `${PHASE_LABELS[d.phase]} ${d.pct}%`
+  return outcomeLabel(d.phase, d.reason)
+}
+
+/** 状態の下に出す前回の結果。今の状態そのものが結果のときは出さない */
+function lastOutcomeLabel(d: FirmwareDevice): string | null {
+  const o = d.last_outcome
+  if (!o || ['done', 'failed', 'skipped'].includes(d.phase)) return null
+  return `前回: ${outcomeLabel(o.phase, o.reason)} — ${formatTime(o.at_ms)}`
 }
 
 function canUpdate(d: FirmwareDevice): boolean {
@@ -178,6 +214,7 @@ async function update(d: FirmwareDevice) {
   busy.value = new Set(busy.value).add(d.device_id)
   try {
     const { sent } = await updateFirmware(d.device_id)
+    if (sent > 0) markRequested(d.device_id)
     // `sent` は購読の接続の数でキオスクの台数ではないので、数は画面に出さない
     showNotice(sent === 0
       ? '開いているキオスクがありません。キオスクの画面を開いてから、もう一度押してください。'
@@ -193,6 +230,44 @@ async function update(d: FirmwareDevice) {
     busy.value = next
   }
 }
+
+function markRequested(deviceId: string) {
+  requestedHere.value = { ...requestedHere.value, [deviceId]: Date.now() }
+}
+
+/** まとめて更新の対象: 指静脈端末で、更新できる行 (応答なし・更新中・最新・送っている最中は除く) */
+const veinTargets = computed(() =>
+  sortedDevices.value.filter(d => d.kind === 'timecard' && canUpdate(d) && !busy.value.has(d.device_id)))
+
+/**
+ * Vein Station をまとめて更新する。1 台ずつ updateFirmware(device_id) を順に呼ぶだけ
+ * (実行は各キオスクが空いたとき)。**device_id 無しの合図は出さない** — recorder は全キオスクへ出すため
+ */
+async function updateAllVein() {
+  const targets = veinTargets.value
+  if (bulkBusy.value || targets.length === 0) return
+  const names = targets.map(deviceName)
+  if (!confirm(`次の Vein Station ${targets.length} 台を最新の版に更新します。よろしいですか?\n${names.join('\n')}`)) return
+  bulkBusy.value = true
+  const failed: string[] = []
+  for (const d of targets) {
+    busy.value = new Set(busy.value).add(d.device_id)
+    try {
+      // sent: 0 は開いているキオスクが無く、誰にも届いていない
+      if ((await updateFirmware(d.device_id)).sent > 0) markRequested(d.device_id)
+      else failed.push(deviceName(d))
+    } catch {
+      failed.push(deviceName(d))
+    } finally {
+      const next = new Set(busy.value)
+      next.delete(d.device_id)
+      busy.value = next
+    }
+  }
+  bulkBusy.value = false
+  const sentCount = targets.length - failed.length
+  showNotice(`${sentCount} 台に合図を送りました${failed.length ? ` (失敗 ${failed.length} 台: ${failed.join('、')})` : ''}`)
+}
 </script>
 
 <template>
@@ -201,6 +276,18 @@ async function update(d: FirmwareDevice) {
 
     <p v-if="listError" class="text-sm text-red-600" data-testid="firmware-list-error">{{ listError }}</p>
     <p v-if="notice" class="text-sm text-blue-700" data-testid="firmware-notice">{{ notice }}</p>
+
+    <div class="flex justify-end">
+      <button
+        type="button"
+        class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors disabled:opacity-50"
+        data-testid="firmware-update-all-vein"
+        :disabled="bulkBusy || veinTargets.length === 0"
+        @click="updateAllVein"
+      >
+        Vein Station をまとめて更新 ({{ veinTargets.length }} 台)
+      </button>
+    </div>
 
     <p v-if="devices.length === 0" class="text-center py-8 text-gray-400" data-testid="firmware-empty">
       報告している端末がありません。キオスクに CoreS3 / 指静脈端末を USB で繋ぎ、キオスクの画面を開いたままにしてください。
@@ -275,7 +362,12 @@ async function update(d: FirmwareDevice) {
             <td class="px-3 py-2 whitespace-nowrap" data-col="kind">{{ d.kind }} / {{ d.flavor ?? '-' }}</td>
             <td class="px-3 py-2 whitespace-nowrap" data-col="version">{{ d.version ?? '不明 (古い版)' }}</td>
             <td class="px-3 py-2 whitespace-nowrap" data-col="latest">{{ latestOf(d) ?? '-' }}</td>
-            <td class="px-3 py-2 whitespace-nowrap" data-col="status">{{ statusLabel(d) }}</td>
+            <td class="px-3 py-2 whitespace-nowrap" data-col="status">
+              <span data-testid="firmware-status">{{ statusLabel(d) }}</span>
+              <p v-if="lastOutcomeLabel(d)" class="text-xs text-gray-500 mt-0.5" data-testid="firmware-last-outcome">
+                {{ lastOutcomeLabel(d) }}
+              </p>
+            </td>
             <td class="px-3 py-2 whitespace-nowrap text-xs" data-col="reported">{{ formatTime(d.reported_at_ms) }}</td>
             <td class="px-3 py-2 text-center">
               <button
