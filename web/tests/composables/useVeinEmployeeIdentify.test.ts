@@ -56,6 +56,9 @@ const ident = vi.hoisted(() => ({
   VEIN_TEMPLATE_SYNC_INTERVAL_MS: 600_000,
 }))
 vi.mock('~/utils/vein-identify', () => ident)
+// 手入れの預け先 (中身は utils/vein-tend-queue.test.ts)
+const tend = vi.hoisted(() => ({ enqueueVeinTend: vi.fn() }))
+vi.mock('~/utils/vein-tend-queue', () => tend)
 
 const EMP = { id: 'emp-test-1', name: 'テスト太郎', role: ['driver'] }
 
@@ -393,30 +396,27 @@ describe('useVeinEmployeeIdentify', () => {
       app.unmount()
     })
 
-    it('★ 端末設定で入れ替えを選んでいれば、通ったら人を渡してから、同じ置き方で撮った記録で入れ替える (画面は待たない)', async () => {
+    it('★ 端末設定で入れ替えを選んでいれば、通ったら人を渡してから、入れ替えを含む手入れを預ける (画面は待たない。回すのは VeinFleetHost)', async () => {
       localStorage.setItem('alc-vein-rotate', '1')
       const order: string[] = []
-      let finish: () => void = () => {}
-      mod.rotateVeinModuleRecord.mockImplementationOnce(() => new Promise<boolean>((resolve) => {
-        order.push('rotate')
-        finish = () => resolve(true)
-      }))
+      tend.enqueueVeinTend.mockImplementationOnce(() => { order.push('enqueue') })
       lastMatch.value = { via: 'FP' }
       const { api, app, opts } = setup({ expectedEmployeeId: () => 'emp-test-1', scope: 'manager-device' })
       opts.onEmployee.mockImplementationOnce(() => { order.push('onEmployee'); return null })
-      // 入れ替えが終わらなくても照合は終わる
       await api.identify()
       expect(opts.onEmployee).toHaveBeenCalledWith(EMP, 'FP')
-      expect(mod.rotateVeinModuleRecord).toHaveBeenCalledWith(vein, { id: 12, record: RECORD }, 'emp-test-1', 'manager-device')
-      expect(order).toEqual(['onEmployee', 'rotate'])
+      expect(tend.enqueueVeinTend).toHaveBeenCalledWith({ employeeId: 'emp-test-1', match: { id: 12, record: RECORD }, rotate: true, others: new Set(), scope: 'manager-device' })
+      expect(order).toEqual(['onEmployee', 'enqueue'])
+      // 照合の中では手入れを走らせない
+      expect(mod.rotateVeinModuleRecord).not.toHaveBeenCalled()
+      expect(mod.relearnOnHit).not.toHaveBeenCalled()
       expect(api.busy.value).toBe(false)
       expect(api.error.value).toBeNull()
-      finish()
       app.unmount()
       localStorage.removeItem('alc-vein-rotate')
     })
 
-    describe('照合のときの覚えの上書き (relearnOnHit、Refs ippoan/alc-app#813)', () => {
+    describe('照合のときの覚えの手入れを預ける (Refs ippoan/alc-app#813)', () => {
       /** matchVeinModuleEmployee の onOther に他人の枠を渡してから結果を返す */
       function matchWithOthers(others: number[], result: { id: number; record: Uint8Array | null } | null | Error) {
         mod.matchVeinModuleEmployee.mockImplementationOnce(async (...args: unknown[]) => {
@@ -427,85 +427,28 @@ describe('useVeinEmployeeIdentify', () => {
         })
       }
 
-      it('★ 入れ替えの設定に関係なく、通ったら画面を先へ進めた後に当たった枠を確かめる。その間は載せ替えを止める', async () => {
-        const { readReloadContext, resetReloadContext } = await import('~/composables/useKioskScreen')
-        resetReloadContext()
-        const order: string[] = []
-        let finish: () => void = () => {}
-        mod.relearnOnHit.mockImplementationOnce(() => new Promise<void>((resolve) => {
-          order.push('relearn')
-          finish = resolve
-        }))
-        const { api, app, opts } = setup({ expectedEmployeeId: () => 'emp-test-1', scope: 'manager-device' })
-        opts.onEmployee.mockImplementationOnce(() => { order.push('onEmployee'); return null })
+      it('★ 入れ替えの設定に関係なく、通ったら当たった枠の手入れを預ける (入れ替えなし)', async () => {
+        const { api, app } = setup({ expectedEmployeeId: () => 'emp-test-1', scope: 'manager-device' })
         await api.identify()
-        await vi.waitFor(() => expect(mod.relearnOnHit).toHaveBeenCalledWith(vein, 12, 'emp-test-1', 'manager-device'))
-        expect(order).toEqual(['onEmployee', 'relearn'])
-        expect(mod.rotateVeinModuleRecord).not.toHaveBeenCalled()
-        expect(api.busy.value).toBe(false)
-        expect(readReloadContext().blocked).toBe(1)
-        finish()
-        await vi.waitFor(() => expect(readReloadContext().blocked).toBe(0))
+        expect(tend.enqueueVeinTend).toHaveBeenCalledWith({ employeeId: 'emp-test-1', match: { id: 12, record: RECORD }, rotate: false, others: new Set(), scope: 'manager-device' })
         app.unmount()
       })
 
-      it('★ 入れ替えが枠を書き直したら確かめを飛ばす。書き直さなかったら入れ替えの後に確かめる', async () => {
-        localStorage.setItem('alc-vein-rotate', '1')
-        const { readReloadContext, resetReloadContext } = await import('~/composables/useKioskScreen')
-        resetReloadContext()
-        const { api, app } = setup({ expectedEmployeeId: () => 'emp-test-1' })
-        mod.rotateVeinModuleRecord.mockResolvedValueOnce(true)
-        await api.identify()
-        await vi.waitFor(() => expect(mod.rotateVeinModuleRecord).toHaveBeenCalledTimes(1))
-        // 手入れが最後まで走り終える (載せ替えの拒否が下りる) のを待ってから確かめる
-        await vi.waitFor(() => expect(readReloadContext().blocked).toBe(0))
-        expect(mod.relearnOnHit).not.toHaveBeenCalled()
-        const order: string[] = []
-        mod.rotateVeinModuleRecord.mockImplementationOnce(async () => { order.push('rotate'); return false })
-        mod.relearnOnHit.mockImplementationOnce(async () => { order.push('relearn') })
-        await api.identify()
-        await vi.waitFor(() => expect(order).toEqual(['rotate', 'relearn']))
-        expect(mod.relearnOnHit).toHaveBeenCalledWith(vein, 12, 'emp-test-1', undefined)
-        app.unmount()
-        localStorage.removeItem('alc-vein-rotate')
-      })
-
-      it('★ 他人の枠に当たった回は、通らなくてもその枠を書き直しに回す (本人の枠と同じ枠は 2 度やらない)', async () => {
+      it('★ 他人の枠に当たった回は、通らなくてもその枠を預ける', async () => {
         const { api, app } = setup({ expectedEmployeeId: () => 'emp-test-1' })
         matchWithOthers([13], null)
         await api.identify()
         expect(api.error.value).toBe('一致しません')
-        await vi.waitFor(() => expect(mod.relearnOnHit.mock.calls).toEqual([[vein, 13, 'emp-test-1', undefined]]))
-        mod.relearnOnHit.mockClear()
-        matchWithOthers([13, 12], { id: 12, record: RECORD })
-        await api.identify()
-        await vi.waitFor(() => expect(mod.relearnOnHit.mock.calls.map(c => c[1])).toEqual([12, 13]))
+        expect(tend.enqueueVeinTend).toHaveBeenCalledWith({ employeeId: 'emp-test-1', match: null, rotate: false, others: new Set([13]), scope: undefined })
         app.unmount()
       })
 
-      it('読み取りに失敗しても、それまでに当たった他人の枠は書き直しに回す。何にも当たらなければ何もしない', async () => {
+      it('読み取りに失敗しても、それまでに当たった他人の枠は預ける', async () => {
         const { api, app } = setup({ expectedEmployeeId: () => 'emp-test-1' })
         matchWithOthers([14], new Error('TIMEOUT'))
         await api.identify()
         expect(api.error.value).toBe('指静脈を読み取れませんでした (TIMEOUT)')
-        await vi.waitFor(() => expect(mod.relearnOnHit).toHaveBeenCalledWith(vein, 14, 'emp-test-1', undefined))
-        mod.relearnOnHit.mockClear()
-        matchWithOthers([], null)
-        await api.identify()
-        await nextTick()
-        expect(mod.relearnOnHit).not.toHaveBeenCalled()
-        app.unmount()
-      })
-
-      it('★ 手入れの失敗は照合に響かない (警告だけ)', async () => {
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-        mod.relearnOnHit.mockRejectedValueOnce(new Error('boom'))
-        const { api, app, opts } = setup({ expectedEmployeeId: () => 'emp-test-1' })
-        await api.identify()
-        expect(opts.onEmployee).toHaveBeenCalledWith(EMP, null)
-        expect(api.error.value).toBeNull()
-        await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[vein] 照合の後の枠の手入れに失敗しました:', expect.any(Error)))
-        warn.mockRestore()
+        expect(tend.enqueueVeinTend).toHaveBeenCalledWith({ employeeId: 'emp-test-1', match: null, rotate: false, others: new Set([14]), scope: undefined })
         app.unmount()
       })
     })

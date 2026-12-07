@@ -282,6 +282,24 @@ function stopAlarmTimer(): void {
   }
 }
 
+/** 静脈のシリアルに出して応答を待っている要求の数 (照合の後の手入れを空いたときに回すため。utils/vein-tend-queue) */
+let requestsInFlight = 0
+/** 最後の要求・応答・指の合図 (`EVT VEIN FINGER`) の時刻 (Date.now)。まだ無ければ 0 */
+let lastActivityAt = 0
+
+/** 要求の始まりと終わりを {@link requestsInFlight} と {@link lastActivityAt} に付ける */
+async function tracked<T>(p: Promise<T>): Promise<T> {
+  requestsInFlight++
+  lastActivityAt = Date.now()
+  try {
+    return await p
+  }
+  finally {
+    requestsInFlight--
+    lastActivityAt = Date.now()
+  }
+}
+
 /** claim を待っている connect() */
 const waiters = new Set<() => void>()
 
@@ -439,6 +457,7 @@ export function useVeinSerial() {
       recordVeinLine(line)
       if (line.startsWith('EVT NFC_ALIVE')) nfcAliveAt.value = Date.now()
       else if (line.startsWith('EVT NFC_INIT_NG')) nfcInitNgAt.value = Date.now()
+      if (line.includes('EVT VEIN FINGER')) lastActivityAt = Date.now()
       rawLineTap?.(line)
       for (const tap of [...lateRecordTaps]) tap(line)
       tapTiming(line)
@@ -574,7 +593,7 @@ export function useVeinSerial() {
     if (otaLocked) throw new Error(OTA_LOCKED_MESSAGE)
     let line: string
     try {
-      line = await arbiter.request(CLAIMANT_NAME, 'VEIN CAPTURE', 'VEIN CHARA', CAPTURE_TIMEOUT_MS)
+      line = await tracked(arbiter.request(CLAIMANT_NAME, 'VEIN CAPTURE', 'VEIN CHARA', CAPTURE_TIMEOUT_MS))
     } catch (e) {
       throw new Error(extractVeinErrReason((e as Error).message))
     }
@@ -590,7 +609,7 @@ export function useVeinSerial() {
   async function say(x: 'PLACE' | 'AGAIN' | 'ENROLLED' | 'FAILED'): Promise<void> {
     if (otaLocked) throw new Error(OTA_LOCKED_MESSAGE)
     try {
-      await arbiter.request(CLAIMANT_NAME, `VEIN SAY ${x}`, 'OK VEIN SAY', SAY_TIMEOUT_MS)
+      await tracked(arbiter.request(CLAIMANT_NAME, `VEIN SAY ${x}`, 'OK VEIN SAY', SAY_TIMEOUT_MS))
     } catch (e) {
       if (extractVeinErrReason((e as Error).message) === 'NO_SPEAKER') return
       throw e
@@ -606,7 +625,7 @@ export function useVeinSerial() {
       return await requestWhenFree(() => {
         // 待つ間に錠が掛かることがあるので、送るたびに確かめる
         if (otaLocked) return Promise.reject(new Error(OTA_LOCKED_MESSAGE))
-        return arbiter.request(CLAIMANT_NAME, line, matchPrefix, timeoutMs)
+        return tracked(arbiter.request(CLAIMANT_NAME, line, matchPrefix, timeoutMs))
       }, BUSY_RETRY)
     }
     catch (e) {
@@ -999,7 +1018,7 @@ export function useVeinSerial() {
    */
   function request(line: string, matchPrefix: string, timeoutMs: number, errPrefix?: string): Promise<string> {
     if (otaLocked) return Promise.reject(new Error(OTA_LOCKED_MESSAGE))
-    return arbiter.request(CLAIMANT_NAME, line, matchPrefix, timeoutMs, errPrefix)
+    return tracked(arbiter.request(CLAIMANT_NAME, line, matchPrefix, timeoutMs, errPrefix))
   }
 
   // --- ファームの書き込みだけが使う口 (Refs ippoan/alc-app-s3#279, ippoan/alc-app#436) ---
@@ -1059,7 +1078,7 @@ export function useVeinSerial() {
   function otaRequest(payload: string | Uint8Array, matchPrefix: string, timeoutMs: number, errPrefix?: string): Promise<string> {
     // 実装側の引数は union なので、arbiter のどちらの overload にも当てはまるよう
     // バイト列 overload (errPrefix 必須) の形に寄せて渡す
-    return arbiter.request(CLAIMANT_NAME, payload as Uint8Array, matchPrefix, timeoutMs, errPrefix as string)
+    return tracked(arbiter.request(CLAIMANT_NAME, payload as Uint8Array, matchPrefix, timeoutMs, errPrefix as string))
   }
 
   /**
@@ -1076,6 +1095,8 @@ export function useVeinSerial() {
   return {
     isSupported,
     isConnected: readonly(isConnected),
+    hasPendingRequest: () => requestsInFlight > 0,
+    msSinceActivity: () => Date.now() - lastActivityAt,
     deviceInfo: readonly(deviceInfo),
     connect,
     disconnect,

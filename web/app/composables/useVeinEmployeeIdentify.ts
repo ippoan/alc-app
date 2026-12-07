@@ -10,7 +10,7 @@
  *   (Refs ippoan/alc-app-s3#352: モジュールの 91 人の上限を超えても照合できる)。照合は 1:N で、当たった ID が
  *   その人の枠のときだけ通す (`matchVeinModuleEmployee`)。照合は置いた 1 回の指を撮ってから行い (`VEIN IDENTIFY KEEP`)、
  *   通ったら、その 1 本で記録の一番古い 1 本を入れ替える (`rotateVeinModuleRecord`、画面を先へ進めた後に裏で)。
- *   続けて当たった枠の覚えを確かめ、持ち主以外の指が入っていれば書き直す。他人の枠に当たった回は、その枠を読まずに書き直す
+ *   続けて当たった枠の覚えを確かめ (この 2 つはシリアルが空いてから。utils/vein-tend-queue)、持ち主以外の指が入っていれば書き直す。他人の枠に当たった回は、その枠を読まずに書き直す
  *   (`relearnOnHit`、Refs ippoan/alc-app#813。入れ替えの設定に関係なく全部の端末で)
  * - 指が置かれた合図 (`EVT VEIN FINGER`) で、待機中なら照合を始めること
  * - 読み取り中・撮り直し・失敗の理由の状態と、失敗の案内の音声 (`VEIN SAY FAILED`)
@@ -21,8 +21,8 @@ import type { ApiEmployee } from '~/types'
 import type { RequestTokenScope } from '~/utils/api'
 import type { VeinIdentifyOutcome } from '~/utils/vein-identify'
 import type { VeinMatch } from '~/utils/vein-module'
-import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, isVeinRecordTrimmed, matchVeinModuleEmployee, prepareVeinModuleRecord, relearnOnHit, rotateVeinModuleRecord, usesVeinModule, VeinModuleExcludedError } from '~/utils/vein-module'
-import { holdReloadWhile } from '~/composables/useKioskScreen'
+import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, isVeinRecordTrimmed, matchVeinModuleEmployee, prepareVeinModuleRecord, usesVeinModule, VeinModuleExcludedError } from '~/utils/vein-module'
+import { enqueueVeinTend } from '~/utils/vein-tend-queue'
 import { readVeinRotateEnabled } from '~/utils/vein-rotate-setting'
 import { recordVeinLine } from '~/utils/vein-line-log'
 import { identifyVeinEmployee, syncVeinTemplates, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
@@ -157,25 +157,11 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
   }
 
   /**
-   * 1:1 の照合の後に裏で、当たった枠を手入れする (画面は待たない。失敗しても照合の結果は変えない)。順番は
-   * 入れ替え (`rotate` が真のとき) → 本人の枠の覚えの確かめ → 他人の枠の書き直し。シリアルを同時に使わないよう 1 つずつ。
-   * 入れ替えが枠を書き直したら覚えは 0 なので確かめは飛ばす。走っている間は新しい版への載せ替えを止める (`holdReloadWhile`)
+   * 1:1 の照合の後の、当たった枠の手入れを預ける (画面は待たない。失敗しても照合の結果は変えない)。
+   * 照合の直後はシリアルを使う用事 (音・次の人) が続くので、空いてから `VeinFleetHost` が回す (utils/vein-tend-queue)
    */
   function tendAfterMatch(employeeId: string, match: VeinMatch | null, rotate: boolean, others: ReadonlySet<number>): void {
-    if (match === null && others.size === 0) return
-    const scope = opts.scope
-    void holdReloadWhile(async () => {
-      if (match) await tendHitSlot(employeeId, match, rotate)
-      for (const id of others) {
-        if (id !== match?.id) await relearnOnHit(vein, id, employeeId, scope)
-      }
-    }).catch(e => console.warn('[vein] 照合の後の枠の手入れに失敗しました:', e))
-  }
-
-  /** 本人の枠の手入れ: 入れ替え (`rotate` が真のとき) が枠を書き直したら覚えは 0 なので、確かめは飛ばす */
-  async function tendHitSlot(employeeId: string, match: VeinMatch, rotate: boolean): Promise<void> {
-    if (rotate && await rotateVeinModuleRecord(vein, match, employeeId, opts.scope)) return
-    await relearnOnHit(vein, match.id, employeeId, opts.scope)
+    enqueueVeinTend({ employeeId, match, rotate, others, scope: opts.scope })
   }
 
   /** 本人が決まっている人を 1:1 で照合し、当たれば `onEmployee` へ渡す。先へ進めなかった理由を返す */

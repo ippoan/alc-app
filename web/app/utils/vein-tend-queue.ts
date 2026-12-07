@@ -1,0 +1,130 @@
+/**
+ * 照合の後の枠の手入れ (入れ替え・覚えの確かめ・他人の枠の書き直し) を預かり、静脈のシリアルが空いたときに回す
+ * (Refs ippoan/alc-app#813)。手入れは 1 件で約 4 秒シリアルを占めるので、照合の直後に走らせると音・次の人の照合・
+ * 待機中の同期が待たされる。預けるのは照合した画面 (`useVeinEmployeeIdentify`)、回すのはタブに関係なく常に在る
+ * `VeinFleetHost` ({@link startVeinTendRunner})。
+ *
+ * 回す条件は「静脈のシリアルに出している要求が無い」かつ「最後の要求・応答・指の合図から {@link VEIN_TEND_IDLE_MS}」。
+ * 1 件ずつ回し、走っている 1 件は書きかけにしないため最後まで走らせる (その間に置かれた指の照合は待つ)。
+ * 走っている間だけ新しい版への載せ替えを止める (`holdReloadWhile`)。
+ */
+import type { RequestTokenScope } from '~/utils/api'
+import type { VeinMatch, VeinModulePort } from '~/utils/vein-module'
+import { relearnOnHit, rotateVeinModuleRecord } from '~/utils/vein-module'
+import { recordVeinLine } from '~/utils/vein-line-log'
+import { holdReloadWhile } from '~/composables/useKioskScreen'
+
+/** 預かる件数の上限。溢れたら古い方を捨てる */
+export const VEIN_TEND_QUEUE_MAX = 8
+/** シリアルの最後の活動からこれだけ空いたら回す */
+export const VEIN_TEND_IDLE_MS = 10_000
+
+/** 手入れ 1 件。`scope` は預けた画面の鍵 (回す側で変えない) */
+export interface VeinTendJob {
+  employeeId: string
+  /** 本人の枠に当たった照合 (当たらなかった回は null) */
+  match: VeinMatch | null
+  /** 本人の枠を入れ替えるか (端末設定) */
+  rotate: boolean
+  /** 照合の途中で当たった他人の枠 */
+  others: ReadonlySet<number>
+  scope?: RequestTokenScope
+}
+
+interface Queued { key: string; job: VeinTendJob; at: number }
+
+const queue: Queued[] = []
+const wakers = new Set<() => void>()
+
+/** 同じ枠の仕事を見分ける鍵 (ログの `<id>` にも使う): 本人の枠に当たればその枠、外れたら当たった他人の枠の並び */
+function tendKey(job: VeinTendJob): string {
+  return job.match ? String(job.match.id) : [...job.others].sort((a, b) => a - b).join(',')
+}
+
+/** 手入れを預ける。手入れするものが無ければ何もしない。同じ枠の仕事は新しい方で置き換える */
+export function enqueueVeinTend(job: VeinTendJob): void {
+  if (job.match === null && job.others.size === 0) return
+  const key = tendKey(job)
+  const same = queue.findIndex(q => q.key === key)
+  if (same >= 0) queue.splice(same, 1)
+  queue.push({ key, job, at: Date.now() })
+  recordVeinLine(`PC VEIN TEND QUEUED ${key}`)
+  while (queue.length > VEIN_TEND_QUEUE_MAX) recordVeinLine(`PC VEIN TEND DROPPED ${queue.shift()!.key}`)
+  for (const wake of [...wakers]) wake()
+}
+
+/** 預かっている件数 */
+export function pendingVeinTendCount(): number {
+  return queue.length
+}
+
+/** テスト用の後始末 (本番の経路からは呼ばない) */
+export function resetVeinTendQueue(): void {
+  queue.length = 0
+  wakers.clear()
+}
+
+/**
+ * 手入れ 1 件を走らせる。順番は入れ替え (`rotate` が真のとき) → 本人の枠の覚えの確かめ → 他人の枠の書き直し。
+ * 入れ替えが枠を書き直したら覚えは 0 なので確かめは飛ばす
+ */
+export async function runVeinTendJob(port: VeinModulePort, job: VeinTendJob): Promise<void> {
+  const { employeeId, match, rotate, others, scope } = job
+  if (match && !(rotate && await rotateVeinModuleRecord(port, match, employeeId, scope))) {
+    await relearnOnHit(port, match.id, employeeId, scope)
+  }
+  for (const id of others) {
+    if (id !== match?.id) await relearnOnHit(port, id, employeeId, scope)
+  }
+}
+
+export interface VeinTendRunnerOptions {
+  /** 手入れに使うポート (useVeinSerial のシングルトン) */
+  port: VeinModulePort
+  /** 静脈のシリアルに応答待ちの要求があるか */
+  hasPendingRequest: () => boolean
+  /** 静脈のシリアルの最後の活動 (要求・応答・指の合図) からのミリ秒 */
+  msSinceActivity: () => number
+}
+
+/**
+ * 預かった手入れを、シリアルが空いたときに 1 件ずつ回し始める。返り値で止める (走っている 1 件は最後まで走る)
+ */
+export function startVeinTendRunner(o: VeinTendRunnerOptions): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let running = false
+  let stopped = false
+
+  function schedule(): void {
+    if (stopped || running || timer !== null || queue.length === 0) return
+    const wait = o.hasPendingRequest() ? VEIN_TEND_IDLE_MS : Math.max(0, VEIN_TEND_IDLE_MS - o.msSinceActivity())
+    timer = setTimeout(() => { void tick() }, wait)
+  }
+
+  async function tick(): Promise<void> {
+    timer = null
+    // 別の回し手が先に取った
+    if (queue.length === 0) return
+    if (o.hasPendingRequest() || o.msSinceActivity() < VEIN_TEND_IDLE_MS) return schedule()
+    const { key, job, at } = queue.shift()!
+    running = true
+    recordVeinLine(`PC VEIN TEND RUN ${key} waited=${Date.now() - at}`)
+    try {
+      await holdReloadWhile(() => runVeinTendJob(o.port, job))
+    }
+    catch (e) {
+      console.warn('[vein] 照合の後の枠の手入れに失敗しました:', e)
+    }
+    running = false
+    schedule()
+  }
+
+  wakers.add(schedule)
+  schedule()
+  return () => {
+    stopped = true
+    wakers.delete(schedule)
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+  }
+}

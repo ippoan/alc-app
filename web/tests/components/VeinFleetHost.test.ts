@@ -29,8 +29,14 @@ const vein = vi.hoisted(() => ({
   isConnected: null as unknown as { value: boolean },
   syncInfo: vi.fn(),
   connect: vi.fn(async () => true),
+  hasPendingRequest: vi.fn(() => false),
+  msSinceActivity: vi.fn(() => 0),
 }))
 mockNuxtImport('useVeinSerial', () => () => vein)
+
+/** 照合の後の手入れの回し手 (中身は tests/utils/vein-tend-queue.test.ts) */
+const tend = vi.hoisted(() => ({ stop: vi.fn(), startVeinTendRunner: vi.fn() }))
+vi.mock('~/utils/vein-tend-queue', () => ({ startVeinTendRunner: tend.startVeinTendRunner }))
 
 const serialOta = vi.hoisted(() => ({ run: vi.fn(async () => 'updated'), enqueue: vi.fn(), runQueued: vi.fn(async () => {}) }))
 mockNuxtImport('useSerialOta', () => () => serialOta)
@@ -61,6 +67,28 @@ describe('VeinFleetHost', () => {
     loadVeinModuleEntries.mockResolvedValue([ENTRY])
     vein.syncInfo.mockResolvedValue({ users: 1, max: 100 })
     reportVeinFleet.mockResolvedValue(undefined)
+    tend.startVeinTendRunner.mockReturnValue(tend.stop)
+  })
+
+  describe('照合の後の手入れ (Refs ippoan/alc-app#813)', () => {
+    it('★ 静脈のシリアルの空きを見る回し手を、mount で始めて unmount で止める', async () => {
+      const wrapper = await mountSuspended(VeinFleetHost)
+      expect(tend.startVeinTendRunner).toHaveBeenCalledWith({ port: vein, hasPendingRequest: vein.hasPendingRequest, msSinceActivity: vein.msSinceActivity })
+      expect(tend.stop).not.toHaveBeenCalled()
+      wrapper.unmount()
+      expect(tend.stop).toHaveBeenCalledTimes(1)
+    })
+
+    it('★ デモ・画面確認のタブでは回さず、外れたら回し始める。また入ったら止める', async () => {
+      const wrapper = await mountSuspended(VeinFleetHost, { props: { demo: true } })
+      expect(tend.startVeinTendRunner).not.toHaveBeenCalled()
+      await wrapper.setProps({ demo: false })
+      expect(tend.startVeinTendRunner).toHaveBeenCalledTimes(1)
+      await wrapper.setProps({ preview: true })
+      expect(tend.stop).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+      expect(tend.stop).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('★ mount で Vein Station を掴みに行く (管理者の画面に切り替えても Station の鍵で端末の token を取れるように)', async () => {
