@@ -67,6 +67,12 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
    * 音声を出さない古い host では null のまま。読む側は `useCamTalk`
    */
   const camAudioSender = shallowRef<RTCRtpSender | null>(null)
+  /**
+   * 拠点カメラ (cam-room) に繋いでいて、ptz の `caps` をまだ受けていて、hello を送り尽くしていない間 true。
+   * チャネル `ptz` がまだ来ていない間も true (遅れる・来ないことがあるため)。見る側はこの間「準備中」を出す
+   * (Refs ippoan/alc-app#827)。caps を受けた・送り尽くした・切断したら false。遠隔点呼 (room) では常に false
+   */
+  const capsWaiting = ref(false)
 
   let ws: WebSocket | null = null
   let pc: RTCPeerConnection | null = null
@@ -158,7 +164,12 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
       ch.removeEventListener('message', onMessage)
     }
     function hello() {
-      if (ch.readyState !== 'open' || sent >= CAPS_HELLO_MAX) return stop()
+      if (ch.readyState !== 'open') return stop()
+      if (sent >= CAPS_HELLO_MAX) {
+        // 古い host・首振りの無いカメラ。「準備中」を出しっぱなしにしない
+        capsWaiting.value = false
+        return stop()
+      }
       sent += 1
       ch.send(JSON.stringify({ type: 'hello' }))
     }
@@ -177,6 +188,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
       }
       if (msg?.type !== 'ptz' || msg.event !== 'caps') return
       log('ptz caps received', now())
+      capsWaiting.value = false
       stop()
     }
     // close はログのために caps の後も・チャネルが替わった後も聞く (一時的な disconnected で
@@ -194,8 +206,10 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   }
 
   // チャネルが替わった・null になったら前のチャネルへの求めを止める
+  // チャネルが替わったら (つなぎ直し) また待つところから
   watch(ptzChannel, (ch) => {
     stopCapsHello?.()
+    if (ch && camRoom) capsWaiting.value = true
     stopCapsHello = ch ? startCapsHello(ch) : null
   }, { flush: 'sync' })
 
@@ -431,6 +445,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
 
     camRoom = path === 'cam-room'
     waitForGatheringBeforeAnswer = camRoom
+    capsWaiting.value = camRoom
     createPeerConnection(extraIceServers)
 
     const tokenParam = token ? `&token=${encodeURIComponent(token)}` : ''
@@ -543,6 +558,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     peerDeviceId.value = null
     ptzChannel.value = null
     camAudioSender.value = null
+    capsWaiting.value = false
   }
 
   onUnmounted(() => disconnect())
@@ -557,6 +573,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     // readonly() は中身まで Proxy にして RTCDataChannel の send が呼べなくなるので computed で読み取り専用にする
     ptzChannel: computed(() => ptzChannel.value),
     camAudioSender: computed(() => camAudioSender.value),
+    capsWaiting: readonly(capsWaiting),
     connect,
     startStreaming,
     sendEndShare,

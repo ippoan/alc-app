@@ -757,6 +757,68 @@ describe('useWebRtc', () => {
     })
   })
 
+  describe('capsWaiting (操作ボタンを準備中。Refs ippoan/alc-app#827)', () => {
+    const CAPS = JSON.stringify({ type: 'ptz', event: 'caps', dirs: ['up'], home: true, presets: [], zoom: false })
+
+    it('cam-room に繋いだら (チャネルが来る前から) true、ptz の caps で false', async () => {
+      const rtc = useWebRtc('admin')
+      expect(rtc.capsWaiting.value).toBe(false)
+      await rtc.connect('wss://sig.example.com', 'cam-1', 'cam-room')
+      expect(rtc.capsWaiting.value).toBe(true)
+      const ch = new FakeChannel('open')
+      ;(getPc() as any).ondatachannel({ channel: ch })
+      expect(rtc.capsWaiting.value).toBe(true)
+      ch.emit('message', { data: JSON.stringify({ type: 'talk', event: 'caps' }) })
+      expect(rtc.capsWaiting.value).toBe(true)
+      ch.emit('message', { data: CAPS })
+      expect(rtc.capsWaiting.value).toBe(false)
+    })
+
+    it('hello を 5 回送っても caps が来なければ false (出しっぱなしにしない)', async () => {
+      const rtc = useWebRtc('admin')
+      await rtc.connect('wss://sig.example.com', 'cam-1', 'cam-room')
+      const ch = new FakeChannel('open')
+      ;(getPc() as any).ondatachannel({ channel: ch })
+      vi.advanceTimersByTime(2000 * 4)
+      expect(ch.send).toHaveBeenCalledTimes(5)
+      expect(rtc.capsWaiting.value).toBe(true)
+      vi.advanceTimersByTime(2000)
+      expect(rtc.capsWaiting.value).toBe(false)
+    })
+
+    it('チャネルが閉じただけでは諦めない。チャネルが替わったら (つなぎ直し) また true から', async () => {
+      const rtc = useWebRtc('admin')
+      await rtc.connect('wss://sig.example.com', 'cam-1', 'cam-room')
+      const pc = getPc() as any
+      const ch = new FakeChannel('open')
+      pc.ondatachannel({ channel: ch })
+      ch.emit('message', { data: CAPS })
+      expect(rtc.capsWaiting.value).toBe(false)
+      const next = new FakeChannel('open')
+      pc.ondatachannel({ channel: next })
+      expect(rtc.capsWaiting.value).toBe(true)
+      next.readyState = 'closing'
+      vi.advanceTimersByTime(20000)
+      expect(rtc.capsWaiting.value).toBe(true)
+    })
+
+    it('切断で false', async () => {
+      const rtc = useWebRtc('admin')
+      await rtc.connect('wss://sig.example.com', 'cam-1', 'cam-room')
+      expect(rtc.capsWaiting.value).toBe(true)
+      rtc.disconnect()
+      expect(rtc.capsWaiting.value).toBe(false)
+    })
+
+    it('遠隔点呼 (room) では常に false (ptz チャネルが来ても)', async () => {
+      const rtc = useWebRtc('admin')
+      await rtc.connect('wss://sig.example.com', 'room-1')
+      expect(rtc.capsWaiting.value).toBe(false)
+      ;(getPc() as any).ondatachannel({ channel: new FakeChannel('open') })
+      expect(rtc.capsWaiting.value).toBe(false)
+    })
+  })
+
   it('cam-room の offer に音声があれば sendrecv で答えて camAudioSender に出す。peer_left・failed・disconnect で null に戻る', async () => {
     const rtc = useWebRtc('admin')
     expect(rtc.camAudioSender.value).toBeNull()
