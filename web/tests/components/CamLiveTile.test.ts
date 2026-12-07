@@ -26,6 +26,7 @@ mockNuxtImport('useWebRtc', () => () => {
     error: ref<string | null>(null),
     ptzChannel: ref<unknown>(null),
     camAudioSender: ref<unknown>(null),
+    capsWaiting: ref(false),
     connect: vi.fn(async () => { inst.isConnected.value = true }),
     disconnect: vi.fn(),
   }
@@ -290,6 +291,35 @@ describe('CamLiveTile の首振り (データチャネル ptz)', () => {
     rtc.instances[0]!.ptzChannel.value = new FakeChannel()
     await nextTick()
     expect(w.find(t('ptz')).exists()).toBe(false)
+  })
+
+  it('caps を待っている間だけ「操作ボタンを準備中…」を出し、caps が来たら方向キーに置き換わる (Refs ippoan/alc-app#827)', async () => {
+    const w = await mountSuspended(CamLiveTile, { props: { roomId: 'cam-1', autoConnect: true } })
+    await flushPromises()
+    const inst = rtc.instances[0]!
+    inst.capsWaiting.value = true
+    await nextTick()
+    // 映像が出るまでは出さない
+    expect(w.find(t('caps-waiting')).exists()).toBe(false)
+    inst.remoteStream.value = new MediaStream()
+    await nextTick()
+    expect(w.find(t('caps-waiting')).text()).toBe('操作ボタンを準備中…')
+    expect(w.find(t('ptz')).exists()).toBe(false)
+    // 諦めたら (古い host・首振りの無いカメラ) 消す
+    inst.capsWaiting.value = false
+    await nextTick()
+    expect(w.find(t('caps-waiting')).exists()).toBe(false)
+
+    inst.capsWaiting.value = true
+    const ch = new FakeChannel()
+    inst.ptzChannel.value = ch
+    await nextTick()
+    expect(w.find(t('caps-waiting')).exists()).toBe(true)
+    // caps が来たら (capsWaiting が先に落ちなくても) 方向キーに置き換わる
+    ch.emit(CAPS)
+    await nextTick()
+    expect(w.find(t('caps-waiting')).exists()).toBe(false)
+    expect(w.find(t('ptz')).exists()).toBe(true)
   })
 
   it('caps が来たら方向・ホーム・プリセットを出し、押している間 move・離したら stop', async () => {

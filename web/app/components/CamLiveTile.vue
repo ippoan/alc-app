@@ -346,6 +346,13 @@ onUnmounted(() => {
         <span v-if="connectError" class="text-xs text-red-300" data-testid="cam-tile-error">{{ connectError }}</span>
       </div>
       <div
+        v-if="!ptz.caps.value && webRtc.remoteStream.value && webRtc.capsWaiting.value"
+        class="absolute bottom-2 left-2 rounded-lg bg-black/40 px-2 py-1 text-xs text-white select-none"
+        data-testid="cam-tile-caps-waiting"
+      >
+        操作ボタンを準備中…
+      </div>
+      <div
         v-if="ptz.caps.value && webRtc.remoteStream.value"
         class="absolute bottom-2 left-2 flex items-end gap-2 select-none touch-none"
         data-testid="cam-tile-ptz"
