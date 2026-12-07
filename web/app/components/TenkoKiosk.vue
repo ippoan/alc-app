@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import type { FaceAuthResult, MeasurementResult, SubmitMedicalData, TenkoRemoteEscalationReason } from '~/types'
+import type { FaceAuthResult, MeasurementResult, NfcReadEvent, NfcReadSource, SubmitMedicalData, TenkoRemoteEscalationReason, TenkoSession } from '~/types'
 import type { TenkoStep } from '~/composables/useTenkoKiosk'
 import { TENKO_REMOTE_ESCALATION_REASONS } from '~/types'
-import { cancelTenkoSession, getEmployeeByNfcId, getEmployeeByCode, getTenkoSession, startMeasurement } from '~/utils/api'
+import { cancelTenkoSession, getEmployeeByNfcId, getEmployeeByCode, getTenkoSession, punchTimecard, startMeasurement } from '~/utils/api'
+import { deviceSendsPunch } from '~/utils/device-line'
+import type { PunchCardKind } from '~/utils/card-kind'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 import { tenkoTypeLabel, isBpInPersonSession } from '~/utils/tenko-type'
 import { PREVIEW_MEDICAL } from '~/utils/tenko-preview'
@@ -202,7 +204,7 @@ const {
   onDailyInspectionSubmit, carryingItems, loadCarryingItems, onCarryingItemsSubmit,
   onInstructionConfirm, onReportSubmit,
   interrupt, reset, previewGoTo, previewNext, previewSetType, stepKeys,
-} = useTenkoKiosk({ remoteMode: props.remoteMode, allowResume: true, preview: isPreview })
+} = useTenkoKiosk({ remoteMode: props.remoteMode, allowResume: true, preview: isPreview, onSessionStarted: punchForSession })
 // NFC の段を離れたら (次へ・NFC を読んだ等)、読んだ直後の表示は外す
 // (sync: 操作帯で別の段から移って見本の表示を立てたとき、後から消さないように)
 watch(step, (s) => {
@@ -586,11 +588,31 @@ const manualIdInput = ref('')
 const useManualInput = ref(false)
 const manualError = ref<string | null>(null)
 
-async function onNfcRead(nfcId: string) {
+// --- 打刻 ---
+// 遠隔点呼・自動点呼でも、かざしたカードの打刻を書く (通常点呼の `NormalMeasurement` と同じ)。
+// 読んだ時点ではカードを預かるだけで、**点呼が始まったとき** (`onSessionStarted`) にセッションの測定へ結んで
+// 打つ — 打刻履歴に「遠隔点呼」「自動点呼」の区分とアルコールの値が出る。再開した点呼では打たない
+// (最初の開始で打ってある)。機体が自分で打刻を送る構成 (CoreS3・LAN 版) では重ねて打たない (`deviceSendsPunch`)
+let pendingPunch: { cardId: string, cardKind?: PunchCardKind } | null = null
+
+/** 預かったカードの打刻を、始まった点呼の測定に結んで書く (best-effort: 失敗しても点呼は止めない) */
+function punchForSession(s: TenkoSession) {
+  const p = pendingPunch
+  pendingPunch = null
+  if (!p) return
+  punchTimecard(p.cardId, s.measurement_id, p.cardKind).catch((e) => {
+    console.warn('[TenkoKiosk] punchTimecard failed:', e)
+  })
+}
+
+async function onNfcRead(nfcId: string, _expiry?: Date, source?: NfcReadSource, cardType?: NfcReadEvent['card_type']) {
   if (isPreview) {
     await identifyEmployee('', '')
     return
   }
+  pendingPunch = deviceSendsPunch(source, veinSerial.deviceInfo.value?.flavor)
+    ? null
+    : { cardId: nfcId, cardKind: cardType === 'driver_license' ? 'license' : undefined }
   try {
     const emp = await getEmployeeByNfcId(nfcId)
     await identifyEmployee(emp.id, emp.name)
@@ -604,6 +626,8 @@ async function onManualSubmit() {
   const input = manualIdInput.value.trim()
   if (!input) return
   manualError.value = null
+  // 手入力はカードが無いので打刻しない (通常点呼と同じ)
+  pendingPunch = null
   if (isPreview) {
     await identifyEmployee('', '')
     return
