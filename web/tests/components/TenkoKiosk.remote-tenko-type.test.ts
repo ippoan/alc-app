@@ -30,6 +30,8 @@ vi.mock('~/utils/api', () => ({
   submitReport: vi.fn(),
   cancelTenkoSession: vi.fn(),
   uploadFacePhoto: vi.fn(),
+  // 点呼の開始で免許証の打刻を書く (中身は TenkoKiosk.test.ts の「打刻」)
+  punchTimecard: vi.fn(async () => {}),
   getCarryingItems: vi.fn(async () => []),
   getMeasurements: vi.fn(async () => ({ measurements: [], total: 0, page: 1, per_page: 50 })),
   submitCarryingItemChecks: vi.fn(),
