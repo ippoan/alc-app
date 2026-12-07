@@ -62,6 +62,23 @@ export function readReloadContext(): ReloadContext {
   return { screen: current, safe: safeDeclarations.size, blocked: blockedDeclarations.size }
 }
 
+/**
+ * component の外 (遠隔命令の受け口・照合の後に裏で走る処理) から「いまリロードされると困る」を立てる
+ * (Refs ippoan/alc-app#813: 遠隔命令の実行中に新しい版への載せ替えで画面が読み込み直され、命令ごと消えた)。
+ * `fn` が終わる (投げても) まで {@link useKioskScreen.declareReloadBlocked} と同じ拒否の集合に載る。setup の外から使えるよう
+ * watch も scope も使わない
+ */
+export async function holdReloadWhile<T>(fn: () => Promise<T>): Promise<T> {
+  const token = {}
+  blockedDeclarations.add(token)
+  try {
+    return await fn()
+  }
+  finally {
+    blockedDeclarations.delete(token)
+  }
+}
+
 /** テスト用の後始末 (本番の経路からは呼ばない)。 */
 export function resetReloadContext(): void {
   current = null

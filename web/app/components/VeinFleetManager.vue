@@ -87,6 +87,7 @@ function studyKey(d: VeinFleetDevice, e: VeinFleetEntry): string {
 function studyView(payload: NonNullable<VeinStudyCheckReply['payload']>): StudyView {
   if (payload.ok === false) return { running: false, message: `端末で読めませんでした (${payload.error ?? '理由不明'})`, error: 'failed' }
   const r = payload.result
+  if (r?.error === 'study_failed') return { running: false, message: `覚えを読めませんでした (${r.reason ?? '理由不明'})。もう一度試してください`, error: r.error }
   if (r?.error) return { running: false, message: STUDY_ERROR_TEXT[r.error] ?? `端末で読めませんでした (${r.error})`, error: r.error }
   const entries = r?.entries ?? []
   const items = entries.map((x) => {

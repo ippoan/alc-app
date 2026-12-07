@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { effectScope, ref, type EffectScope } from 'vue'
-import { readReloadContext, resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
+import { holdReloadWhile, readReloadContext, resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 import { KIOSK_FIRST_STEP, isSafeToReload, type KioskScreen } from '~/utils/app-update-gate'
 
 /** いま「新版へ載せ替えてよい」と読めるか (plugin と同じ経路で見る)。 */
@@ -171,6 +171,28 @@ describe('composables/useKioskScreen', () => {
 
       nextTabScope.stop()
       shareScope.stop()
+    })
+  })
+
+  describe('holdReloadWhile (component の外からの拒否、Refs ippoan/alc-app#813)', () => {
+    it('★ 走っている間だけ拒否が立ち、終われば (投げても) 下りる。値はそのまま返す', async () => {
+      let seen = -1
+      await expect(holdReloadWhile(async () => { seen = readReloadContext().blocked; return 7 })).resolves.toBe(7)
+      expect(seen).toBe(1)
+      expect(readReloadContext().blocked).toBe(0)
+      await expect(holdReloadWhile(async () => { throw new Error('boom') })).rejects.toThrow('boom')
+      expect(readReloadContext().blocked).toBe(0)
+    })
+
+    it('重なっても自分の分だけ下ろす', async () => {
+      let release: () => void = () => {}
+      const first = holdReloadWhile(() => new Promise<void>((r) => { release = r }))
+      await holdReloadWhile(async () => { expect(readReloadContext().blocked).toBe(2) })
+      expect(readReloadContext().blocked).toBe(1)
+      expect(safeNow()).toBe(false)
+      release()
+      await first
+      expect(readReloadContext().blocked).toBe(0)
     })
   })
 

@@ -1434,6 +1434,26 @@ describe('useVeinSerial', () => {
       expect(dev.writes.length).toBe(before)
     })
 
+    it('★ 機体をつなぎ直したら (ファームを書き換えたかもしれない) もう一度送る (Refs ippoan/alc-app#813)', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const p = vein.syncReadStudy(12)
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, 'ERR VEIN: SYNC は WRITE / CLEAR / INFO です\n')
+      await expect(p).resolves.toBeNull()
+      await vein.disconnect()
+      dev.emit('DEVICE timecard VER=0.2.0\n')
+      expect(await connect()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      dev.emit('OMRON BP=0\n')
+      await vi.advanceTimersByTimeAsync(0)
+      const again = vein.syncReadStudy(12)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.at(-1)).toBe('VEIN SYNC READ 12 STUDY\n')
+      await reply(dev, 'VEIN RECORD 12 0 01\nVEIN RECORD 12 END 1\n')
+      await expect(again).resolves.toEqual(new Uint8Array([1]))
+    })
+
     it('ほかの失敗は reason のまま投げ、壊れた行は RECORD_BROKEN', async () => {
       const dev = createMockPort()
       await connectDevice(dev)
