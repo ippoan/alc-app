@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import BadgeDiagUpload from '~/components/BadgeDiagUpload.vue'
 
-// 右下の「ログ送信」: 診断の送り待ちを今すぐ送り、時刻と端末を出す
+// 右下の「ログ送信」: 診断の送り待ちを端末の中の履歴付きで今すぐ送り、時刻と端末を出す
 const { flushDiagOutbox } = vi.hoisted(() => ({ flushDiagOutbox: vi.fn() }))
 vi.mock('~/composables/useDiagUpload', () => ({ flushDiagOutbox }))
 
@@ -22,7 +22,7 @@ describe('BadgeDiagUpload', () => {
   it('★ 押すと今すぐ送り、行数と名乗った端末を出す', async () => {
     flushDiagOutbox.mockResolvedValue({ deviceId: 'alarm:0123', sent: 12, failed: false })
     const w = await press()
-    expect(flushDiagOutbox).toHaveBeenCalledWith(String(useRuntimeConfig().public.signalingUrl))
+    expect(flushDiagOutbox).toHaveBeenCalledWith(String(useRuntimeConfig().public.signalingUrl), { withHistory: true })
     expect(w.find('[data-testid="badge-diag-upload-result"]').text()).toMatch(/12 行 送信 \(alarm:0123\)$/)
     expect(w.find('[data-testid="badge-diag-upload-button"]').text()).toBe('ログ送信')
   })

@@ -2,9 +2,9 @@
 import { flushDiagOutbox } from '~/composables/useDiagUpload'
 
 /**
- * 右下の版の表示 (`VersionBadge` の slot) の「ログ送信」。診断の送り待ち (1 分ごとに送るもの) を今すぐ送り、
- * 送った時刻と名乗った端末を出す (Cloudflare のログをその時刻と端末で探す手がかり)。
- * 中身は 1 分ごとの送りと同じ (`useDiagUpload` の `flushDiagOutbox`)
+ * 右下の版の表示 (`VersionBadge` の slot) の「ログ送信」。診断の送り待ち (1 分ごとに送るもの) に、
+ * 端末の中の診断ログの履歴を前に足して今すぐ送り (`flushDiagOutbox` の `withHistory`)、
+ * 送った時刻と名乗った端末を出す (Cloudflare のログをその時刻と端末で探す手がかり)
  */
 const sending = ref(false)
 const result = ref('')
@@ -15,7 +15,7 @@ function hhmm(): string {
 
 async function send() {
   sending.value = true
-  const r = await flushDiagOutbox(String(useRuntimeConfig().public.signalingUrl))
+  const r = await flushDiagOutbox(String(useRuntimeConfig().public.signalingUrl), { withHistory: true })
   result.value = !r
     ? `${hhmm()} 送るログなし`
     : r.failed

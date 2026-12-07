@@ -11,7 +11,7 @@
  * 送れなかった行は送り待ちへ戻し、次の周期で送り直す。
  */
 import { decodeJwtPayloadFromToken } from '@ippoan/auth-client'
-import { returnDiagOutbox, takeDiagOutbox } from '~/utils/serialDiagLog'
+import { readDiag, returnDiagOutbox, takeDiagOutbox } from '~/utils/serialDiagLog'
 
 /** 送る周期 */
 export const DIAG_UPLOAD_INTERVAL_MS = 60_000
@@ -46,9 +46,16 @@ export interface DiagFlushResult {
   failed: boolean
 }
 
-/** 送り待ちを 1 回送る。送れなかった分は戻す */
-export async function flushDiagOutbox(signalingUrl: string): Promise<DiagFlushResult | null> {
-  const lines = takeDiagOutbox()
+/**
+ * 送り待ちを 1 回送る。送れなかった分は戻す。
+ * `withHistory` なら端末の中の診断ログの履歴 (`readDiag`、最大 200 行) を前に足して一緒に送る
+ * (右下の「ログ送信」用。履歴にしか無い開発端末のファーム自動更新の記録などを遠隔で読むため)。
+ * 戻すのは送り待ちの行だけで、履歴は消さない・戻さない
+ */
+export async function flushDiagOutbox(signalingUrl: string, { withHistory = false } = {}): Promise<DiagFlushResult | null> {
+  const outbox = takeDiagOutbox()
+  const history = withHistory ? readDiag() : []
+  const lines = [...history, ...outbox]
   if (lines.length === 0) return null
   const url = `${signalingUrl.replace(/^wss/, 'https').replace(/^ws:/, 'http:').replace(/\/$/, '')}/device-log`
   const deviceId = await deviceIdOf()
@@ -63,7 +70,7 @@ export async function flushDiagOutbox(signalingUrl: string): Promise<DiagFlushRe
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
     }
     catch {
-      returnDiagOutbox(lines.slice(i))
+      returnDiagOutbox(outbox.slice(Math.max(0, i - history.length)))
       return { deviceId, sent: i, failed: true }
     }
   }
