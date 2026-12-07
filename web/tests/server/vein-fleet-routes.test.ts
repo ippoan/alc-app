@@ -38,6 +38,9 @@ type Handler = (event: H3Event) => Promise<unknown>
 let report: Handler
 let list: Handler
 let request: Handler
+let studyCheck: Handler
+let studyResult: Handler
+let routerParams: Record<string, string>
 
 let authWorkerFetch: ReturnType<typeof vi.fn>
 let recorderFetch: ReturnType<typeof vi.fn>
@@ -64,6 +67,8 @@ beforeAll(async () => {
   report = (await import('../../server/api/vein-fleet/report.post')).default as unknown as Handler
   list = (await import('../../server/api/vein-fleet/index.get')).default as unknown as Handler
   request = (await import('../../server/api/vein-fleet/request.post')).default as unknown as Handler
+  studyCheck = (await import('../../server/api/vein-fleet/study-check.post')).default as unknown as Handler
+  studyResult = (await import('../../server/api/vein-fleet/study-check/[commandId].get')).default as unknown as Handler
 })
 
 afterAll(() => {
@@ -73,6 +78,7 @@ afterAll(() => {
 beforeEach(() => {
   body = undefined
   readBodyFails = false
+  routerParams = {}
   introspect = { claims: KIOSK_CLAIMS, status: 200 }
   labels = { json: { devices: [{ device_id: 'k1', label: '事務所' }, { device_id: 'd2', label: null }] }, status: 200 }
   authWorkerFetch = vi.fn(async (url: string) => {
@@ -98,6 +104,7 @@ function makeEvent(
   if (bearer) req.headers.authorization = `Bearer ${bearer}`
   Object.assign(req.headers, opts.headers)
   const event = createEvent(req, new ServerResponse(req))
+  event.context.params = routerParams
   event.context.cloudflare = {
     env: opts.env ?? {
       INTERNAL_SHARED_SECRET: SECRET,
@@ -247,5 +254,102 @@ describe('キオスクの口 (report)', () => {
     const event = reportEvent()
     expect(await report(event)).toBe('{"error":"invalid_entries"}')
     expect(getResponseStatus(event)).toBe(400)
+  })
+})
+
+describe('覚えを確かめる (study-check。Refs ippoan/alc-app#813)', () => {
+  const DEV = 'alarm-0123456789abcdef'
+  const checkEvent = (opts?: Opts) => makeEvent('POST', '/api/vein-fleet/study-check', { bearer: ADMIN_JWT, ...opts })
+  const resultEvent = (commandId: string, opts?: Opts) => {
+    routerParams = { commandId }
+    return makeEvent('GET', `/api/vein-fleet/study-check/${commandId}`, { bearer: ADMIN_JWT, ...opts })
+  }
+
+  it('admin 以外は 403 (POST・GET とも recorder へ送らない)', async () => {
+    introspect = { claims: KIOSK_CLAIMS, status: 200 }
+    body = { device_id: DEV, id: 12 }
+    await expect(studyCheck(checkEvent())).rejects.toMatchObject({ statusCode: 403 })
+    await expect(studyResult(resultEvent('c1'))).rejects.toMatchObject({ statusCode: 403 })
+    introspect = { claims: { active: true, role: 'admin' }, status: 200 }
+    await expect(studyCheck(checkEvent())).rejects.toMatchObject({ statusCode: 401 })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+
+  it('★ op は vein_study_check に固定、tenant は introspect から (body の op・tenant_id は読まない)', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    body = { device_id: DEV, id: 12, op: 'vein_clear', tenant_id: 'evil', args: { id: 99 } }
+    recorderFetch.mockResolvedValueOnce(new Response('{"id":"cmd-1","sent":2}', { status: 202 }))
+    const event = checkEvent()
+    expect(await studyCheck(event)).toBe('{"id":"cmd-1","sent":2}')
+    const f = forwarded()
+    expect(f.method).toBe('POST')
+    expect(f.pathname).toBe('/tenants/t1/kiosk-command')
+    expect(f.headers.Authorization).toBe(SECRET)
+    expect(JSON.parse(f.body!)).toEqual({ device_id: DEV, op: 'vein_study_check', args: { id: 12 } })
+    expect(getResponseStatus(event)).toBe(202)
+    expectNoStore(event)
+  })
+
+  it('端末が繋がっていない (recorder 404) はそのまま返す', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    body = { device_id: DEV, id: 12 }
+    recorderFetch.mockResolvedValueOnce(new Response('{"error":"kiosk_not_connected"}', { status: 404 }))
+    const event = checkEvent()
+    expect(await studyCheck(event)).toBe('{"error":"kiosk_not_connected"}')
+    expect(getResponseStatus(event)).toBe(404)
+  })
+
+  it('★ device_id は 1 台だけ (* と空は不可)、id は整数 10〜100、body が無ければ 400', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    for (const device_id of ['*', '', undefined, 'a b']) {
+      body = { device_id, id: 12 }
+      await expect(studyCheck(checkEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: '端末を 1 台選んでください' })
+    }
+    for (const id of [9, 101, 12.5, '12', undefined]) {
+      body = { device_id: DEV, id }
+      await expect(studyCheck(checkEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: 'id は 10〜100 で指定してください' })
+    }
+    for (const b of [undefined, [], 'x']) {
+      body = b
+      await expect(studyCheck(checkEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: 'body がありません' })
+    }
+    readBodyFails = true
+    await expect(studyCheck(checkEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: 'body がありません' })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+
+  it('GET: 返事があれば中身をそのまま返す (tenant は introspect から)', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    const stored = '{"device_id":"' + DEV + '","received_at_ms":1,"payload":{"done":true}}'
+    recorderFetch.mockResolvedValueOnce(new Response(stored))
+    const event = resultEvent('cmd-abc-1')
+    expect(await studyResult(event)).toBe(stored)
+    const f = forwarded()
+    expect(f.method).toBe('GET')
+    expect(f.pathname).toBe('/tenants/t1/commands/cmd-abc-1/result')
+    expect(f.headers.Authorization).toBe(SECRET)
+    expect(getResponseStatus(event)).toBe(200)
+    expectNoStore(event)
+  })
+
+  it('GET: recorder が 404 (まだ返事が無い) なら { pending: true } を 200 で返す。それ以外の失敗はそのまま', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    recorderFetch.mockResolvedValueOnce(new Response('{"error":"not_found"}', { status: 404 }))
+    const event = resultEvent('c1')
+    expect(await studyResult(event)).toBe('{"pending":true}')
+    expect(getResponseStatus(event)).toBe(200)
+    expectNoStore(event)
+    recorderFetch.mockResolvedValueOnce(new Response('x', { status: 500 }))
+    const failed = resultEvent('c2')
+    expect(await studyResult(failed)).toBe('x')
+    expect(getResponseStatus(failed)).toBe(500)
+  })
+
+  it('GET: 命令の id の形が外れていれば 400 (recorder へ送らない)', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    for (const id of ['a.b', '../x', '']) {
+      await expect(studyResult(resultEvent(id))).rejects.toMatchObject({ statusCode: 400, statusMessage: '命令の id がありません' })
+    }
+    expect(recorderFetch).not.toHaveBeenCalled()
   })
 })

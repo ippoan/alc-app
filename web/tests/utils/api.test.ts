@@ -85,6 +85,8 @@ import {
   deleteVeinDeviceExclusion,
   approveVeinByEmployee,
   requestVeinFleet,
+  requestVeinStudyCheck,
+  getVeinStudyCheck,
   reportVeinFleet,
   reportKioskCommandResult,
   reportFirmware,
@@ -4076,6 +4078,31 @@ describe.skipIf(isLive)('端末の指静脈の一覧 (#436)', () => {
     expect(url2).toBe('/api/vein-fleet/request')
     expect(init2.method).toBe('POST')
     expect(new Headers(init2.headers).get('Authorization')).toBe('Bearer admin-jwt')
+  })
+
+  it('requestVeinStudyCheck / getVeinStudyCheck: admin JWT を Bearer に載せ、端末と枠を送る (Refs ippoan/alc-app#813)', async () => {
+    initApi(API_BASE, () => 'admin-jwt', () => 'tid')
+    mockFetch.mockResolvedValueOnce(okJson({ id: 'cmd-1' }))
+    expect(await requestVeinStudyCheck('alarm-0123456789abcdef', 12)).toEqual({ id: 'cmd-1' })
+    mockFetch.mockResolvedValueOnce(okJson({ pending: true }))
+    expect(await getVeinStudyCheck('cmd/1')).toEqual({ pending: true })
+    const [[url1, init1], [url2, init2]] = mockFetch.mock.calls
+    expect(url1).toBe('/api/vein-fleet/study-check')
+    expect(init1.method).toBe('POST')
+    expect(JSON.parse(init1.body)).toEqual({ device_id: 'alarm-0123456789abcdef', id: 12 })
+    expect(new Headers(init1.headers).get('Authorization')).toBe('Bearer admin-jwt')
+    expect(url2).toBe('/api/vein-fleet/study-check/cmd%2F1')
+    expect(init2.method).toBe('GET')
+  })
+
+  it('requestVeinStudyCheck / getVeinStudyCheck: admin JWT が無ければ fetch せずに throw', async () => {
+    initApi(API_BASE, () => null, () => 'tid')
+    await expect(requestVeinStudyCheck('d1', 12)).rejects.toThrow('ログインが必要です')
+    await expect(getVeinStudyCheck('c1')).rejects.toThrow('ログインが必要です')
+    initApi(API_BASE)
+    await expect(requestVeinStudyCheck('d1', 12)).rejects.toThrow('ログインが必要です')
+    await expect(getVeinStudyCheck('c1')).rejects.toThrow('ログインが必要です')
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 
   it('listVeinFleet / requestVeinFleet: admin JWT が無ければ fetch せずに throw', async () => {
