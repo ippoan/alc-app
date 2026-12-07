@@ -135,7 +135,16 @@ export const RESUMABLE_TENKO_STATUSES: readonly TenkoSessionStatus[] = [
   'carrying_items_pending',
 ]
 
-export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: boolean, preview?: boolean }) {
+export function useTenkoKiosk(options?: {
+  remoteMode?: boolean
+  allowResume?: boolean
+  preview?: boolean
+  /**
+   * 新しい点呼のセッションが始まった直後に呼ぶ (再開では呼ばない)。画面はここで打刻を書き、
+   * セッションの測定 (`measurement_id`) に結ぶ — 打刻履歴に点呼の区分が出る
+   */
+  onSessionStarted?: (s: TenkoSession) => void
+}) {
   /**
    * 最初から遠隔点呼として始めたか。**setup の 1 回だけで決まる定数**で、
    * 途中では変わらない。段の一覧 (`stepLabels` / `stepKeys`) はこの値だけを見るので、
@@ -563,6 +572,7 @@ export function useTenkoKiosk(options?: { remoteMode?: boolean, allowResume?: bo
       }
       const s = await startTenkoSession(body)
       _enterAfterStart(s, false)
+      options?.onSessionStarted?.(s)
       // サーバが血圧の記録不足で対面点呼に切り替えて返しても、画面は通常の自動点呼の段のまま進める
       // (通話はしない。最後に運行管理者に会って確認を受ける)。知らせだけ出す
       if (!remoteMode && selectedSchedule.value && isInPersonTenkoMethod(s.tenko_method)) startNotice.value = BP_HISTORY_IN_PERSON_NOTICE

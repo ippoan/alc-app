@@ -343,6 +343,17 @@ describe('useTenkoKiosk', () => {
         expect(k.startNotice.value).toBeNull()
       })
 
+      it('新しい点呼が始まったら onSessionStarted に始まったセッションを渡す (画面が打刻を結ぶ)', async () => {
+        const started = makeSession()
+        vi.mocked(startTenkoSession).mockResolvedValue(started)
+        const onSessionStarted = vi.fn()
+        const k = useTenkoKiosk({ onSessionStarted })
+        k.employeeId.value = 'emp-1'
+        k.selectedSchedule.value = makeSchedule()
+        await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
+        expect(onSessionStarted).toHaveBeenCalledWith(started)
+      })
+
       it('通常端末は日数を数えに行かない', async () => {
         vi.mocked(startTenkoSession).mockResolvedValue(makeSession())
         const k = setup()

@@ -16,6 +16,7 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   cancelTenkoSession: vi.fn(),
   getEmployeeByNfcId: vi.fn(),
   getEmployeeByCode: vi.fn(),
+  punchTimecard: vi.fn(),
 }))
 
 // 故障の自動記録 (記録の中身は tests/utils/equipment-failure-report.test.ts)。ここでは「どこで何を記録するか」の配線だけを見る
@@ -55,7 +56,9 @@ const vehicleManualRequired = ref(false)
 const onVehicleSubmitMock = vi.fn()
 // 機器が使えず続けられないときの中断 (Refs ippoan/alc-app#724)
 const interruptMock = vi.fn(async () => {})
-mockNuxtImport('useTenkoKiosk', () => () => ({
+// 画面が useTenkoKiosk に渡した options (点呼の開始で呼ぶ onSessionStarted を外から呼ぶため)
+const kioskOptions: { current: { onSessionStarted?: (s: TenkoSession) => void } | undefined } = { current: undefined }
+mockNuxtImport('useTenkoKiosk', () => (opts?: { onSessionStarted?: (s: TenkoSession) => void }) => (kioskOptions.current = opts, {
   step,
   employeeId,
   employeeName: ref(''),
@@ -1220,5 +1223,77 @@ describe('TenkoKiosk — PC の幅 (1200px 以上) なら Android アプリで�
     window.innerWidth = 1199
     const w = await mountKiosk()
     expect(w.find('div').classes()).not.toContain('max-w-[66.667%]')
+  })
+})
+
+// 遠隔点呼・自動点呼でも打刻を書く。読んだカードを預かり、点呼が始まったらセッションの測定に結んで打つ
+describe('TenkoKiosk — 打刻 (遠隔点呼・自動点呼)', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    step.value = 'nfc'
+    demoMode.value = false
+    const { getEmployeeByNfcId, getEmployeeByCode, punchTimecard } = await import('~/utils/api')
+    vi.mocked(getEmployeeByNfcId).mockResolvedValue({ id: 'emp-1', name: '山田 太郎' } as never)
+    vi.mocked(getEmployeeByCode).mockResolvedValue({ id: 'emp-1', name: '山田 太郎' } as never)
+    vi.mocked(punchTimecard).mockResolvedValue()
+  })
+
+  function started(measurementId: string | null = 'm-1') {
+    kioskOptions.current!.onSessionStarted!({ id: 'sess-1', measurement_id: measurementId } as TenkoSession)
+  }
+
+  it('免許証を読んだだけでは打たず、点呼が始まったらセッションの測定に結んで打つ (1 回だけ)', async () => {
+    const { punchTimecard } = await import('~/utils/api')
+    const wrapper = await mountKiosk()
+    wrapper.findComponent({ name: 'NfcStatus' }).vm.$emit('read', 'nfc-1', undefined, 'vein-station', 'driver_license')
+    await flushPromises()
+    expect(punchTimecard).not.toHaveBeenCalled()
+    started()
+    started()
+    await flushPromises()
+    expect(punchTimecard).toHaveBeenCalledTimes(1)
+    expect(punchTimecard).toHaveBeenCalledWith('nfc-1', 'm-1', 'license')
+    wrapper.unmount()
+  })
+
+  it('種別の分からない読み取りはカードの種別を載せない。打刻の失敗で点呼は止めない', async () => {
+    const { punchTimecard } = await import('~/utils/api')
+    vi.mocked(punchTimecard).mockRejectedValue(new Error('down'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const wrapper = await mountKiosk()
+    wrapper.findComponent({ name: 'NfcStatus' }).vm.$emit('read', 'nfc-2', undefined, 'vein-station')
+    await flushPromises()
+    started(null)
+    await flushPromises()
+    expect(punchTimecard).toHaveBeenCalledWith('nfc-2', null, undefined)
+    expect(warn).toHaveBeenCalledWith('[TenkoKiosk] punchTimecard failed:', expect.any(Error))
+    warn.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('機体が自分で打刻を送る構成 (CoreS3) では重ねて打たない', async () => {
+    const { punchTimecard } = await import('~/utils/api')
+    const wrapper = await mountKiosk()
+    wrapper.findComponent({ name: 'NfcStatus' }).vm.$emit('read', 'nfc-3', undefined, 'cores3', 'driver_license')
+    await flushPromises()
+    started()
+    await flushPromises()
+    expect(punchTimecard).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('手入力はカードが無いので打たない (先に読んだカードも捨てる)', async () => {
+    const { punchTimecard } = await import('~/utils/api')
+    const wrapper = await mountKiosk()
+    wrapper.findComponent({ name: 'NfcStatus' }).vm.$emit('read', 'nfc-4', undefined, 'vein-station', 'driver_license')
+    await flushPromises()
+    await wrapper.find('button.underline').trigger('click')
+    await wrapper.find('input[type="text"]').setValue('001')
+    await wrapper.findAll('button').find(b => b.text() === '次へ')!.trigger('click')
+    await flushPromises()
+    started()
+    await flushPromises()
+    expect(punchTimecard).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 })
