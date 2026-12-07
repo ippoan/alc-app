@@ -1966,6 +1966,8 @@ export interface VeinFleetDevice {
   /** モジュールが答えた登録人数・上限。読めなかったキオスクは送らない */
   module_users?: number
   module_max?: number
+  /** 報告したキオスクの画面の版 (`v0.0.639` 等)。この項目より古い画面は送らない (= 版が無い。Refs ippoan/alc-app#813) */
+  app_version?: string
   reported_at_ms: number
 }
 
@@ -2003,7 +2005,15 @@ export interface VeinStudyCheckDeviceResult {
 /** 端末の返事 (`{done, ok, result}` か `{done, ok: false, error}`)。まだ返事が無ければ `pending: true` */
 export interface VeinStudyCheckReply {
   pending?: true
-  payload?: { done?: boolean, ok?: boolean, result?: VeinStudyCheckDeviceResult, error?: string } | null
+  payload?: {
+    done?: boolean
+    ok?: boolean
+    result?: VeinStudyCheckDeviceResult
+    /** `not_accepted` は端末が自分宛ての命令を受けなかった (画面が古い・本番の端末に来た開発用の命令) */
+    error?: string
+    /** `not_accepted` のときの端末の画面の版 */
+    app_version?: string
+  } | null
 }
 
 /**
@@ -2047,6 +2057,8 @@ export async function reportVeinFleet(report: {
   entries: VeinFleetEntry[]
   module_users?: number
   module_max?: number
+  /** この画面の版 (`kioskAppVersion()`) */
+  app_version?: string
 }): Promise<void> {
   const jwt = await getKioskDeviceJwt?.()
   if (!jwt) throw new Error('端末の登録が必要です')

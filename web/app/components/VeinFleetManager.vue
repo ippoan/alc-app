@@ -3,6 +3,7 @@ import type { VeinFleetDevice, VeinStudyCheckReply } from '~/utils/api'
 import { getEmployees, getVeinStudyCheck, listVeinFleet, requestVeinFleet, requestVeinRelearnReset, requestVeinStudyCheck } from '~/utils/api'
 import type { VeinFleetEntry } from '~/utils/api'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
+import { KIOSK_OP_MIN_VERSION, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_CHECK_OP, kioskVersionAtLeast } from '~/utils/kiosk-remote'
 
 /**
  * 全端末の指静脈の一覧 (Refs ippoan/alc-app#436)。各キオスクのモジュールの ID ↔ 乗務員の対応表を並べる。
@@ -17,6 +18,10 @@ import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
  * 端末ごとの「全部の枠の覚えを確かめる」は、その端末の枠を 1 つずつ順に確かめる (前の枠の返事が出てから次。
  * 同時に送らない)。確かめた行の「覚えを消す」は、持ち主の記録で同じ枠を書き直させて覚えを 0 に戻し、
  * 続けて確かめ直す (`vein_relearn_reset`。対応表の持ち主・番号は変えない)
+ *
+ * 端末の見出しに、端末が報告した画面の版を出す。命令を知らない古い画面は命令を黙って捨てる (60 秒待って
+ * 「返事がありません」になる) ので、版が足りない端末 (版が無い = 報告に載らない古い画面も含む) では
+ * ボタンを押させない (Refs ippoan/alc-app#813)
  */
 
 /** モジュールの ID の数 (10〜100) */
@@ -81,12 +86,38 @@ const RESET_ERROR_TEXT: Record<string, string> = {
   no_record: 'この人の承認済みの記録をサーバーから取れませんでした',
 }
 
+/** 端末の命令の返事 */
+type DevicePayload = NonNullable<VeinStudyCheckReply['payload']>
+
+/** 覚えを確かめられる画面の版か */
+function canStudy(d: VeinFleetDevice): boolean {
+  return kioskVersionAtLeast(d.app_version, KIOSK_OP_MIN_VERSION[KIOSK_STUDY_CHECK_OP])
+}
+
+/** 覚えを消す・全部の枠の覚えを確かめるが使える画面の版か */
+function canRelearn(d: VeinFleetDevice): boolean {
+  return kioskVersionAtLeast(d.app_version, KIOSK_OP_MIN_VERSION[KIOSK_RELEARN_RESET_OP])
+}
+
+/** 見出しに出す画面の版 (staging の commit SHA は頭 7 字)。報告に版が無ければ「不明」 */
+function appVersionText(d: VeinFleetDevice): string {
+  const v = d.app_version
+  if (!v) return '不明'
+  return /^[0-9a-f]{40}$/.test(v) ? v.slice(0, 7) : v
+}
+
+/** 端末が自分宛ての命令を受けなかった (`not_accepted`) ときの文言 */
+function notAcceptedText(payload: DevicePayload): string {
+  return `この端末は受けませんでした (画面 ${payload.app_version ?? '不明'})`
+}
+
 function studyKey(d: VeinFleetDevice, e: VeinFleetEntry): string {
   return `${d.device_id}:${e.module_id}`
 }
 
 /** 端末の返事を画面の表示に直す (記録の中身・点数は持っていない) */
-function studyView(payload: NonNullable<VeinStudyCheckReply['payload']>): StudyView {
+function studyView(payload: DevicePayload): StudyView {
+  if (payload.error === 'not_accepted') return { running: false, message: notAcceptedText(payload), error: 'not_accepted' }
   if (payload.ok === false) return { running: false, message: `端末で読めませんでした (${payload.error ?? '理由不明'})`, error: 'failed' }
   const r = payload.result
   if (r?.error === 'study_failed') return { running: false, message: `覚えを読めませんでした (${r.reason ?? '理由不明'})。もう一度試してください`, error: r.error }
@@ -101,8 +132,6 @@ function studyView(payload: NonNullable<VeinStudyCheckReply['payload']>): StudyV
 }
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
-
-type DevicePayload = NonNullable<VeinStudyCheckReply['payload']>
 
 /** 命令の返事を 2 秒おきに最大 60 秒待つ。返事が来なければ null */
 async function awaitCommand(commandId: string): Promise<DevicePayload | null> {
@@ -168,6 +197,7 @@ function canReset(d: VeinFleetDevice, e: VeinFleetEntry): boolean {
 
 /** 端末の返事を「覚えを消す」の表示に直す */
 function resetView(payload: DevicePayload): ResetView {
+  if (payload.error === 'not_accepted') return { running: false, message: notAcceptedText(payload) }
   if (payload.ok === false) return { running: false, message: `端末で書き直せませんでした (${payload.error ?? '理由不明'})` }
   const r = payload.result
   if (r?.rewritten) return { running: false, ok: true, message: '覚えを消しました' }
@@ -327,17 +357,21 @@ function mismatch(d: VeinFleetDevice): boolean {
         <span class="text-sm text-gray-600">{{ d.entries.length }} 人 (空き {{ CAPACITY - d.entries.length }} / {{ CAPACITY }})</span>
         <span class="text-sm text-gray-600">モジュール {{ d.module_users !== undefined ? `${d.module_users} 人` : '-' }}</span>
         <span class="text-sm text-gray-600" data-testid="vein-fleet-latest">最終の記録の版 {{ latestVersion(d) ?? '-' }}</span>
+        <span class="text-sm text-gray-600" data-testid="vein-fleet-app-version">画面 {{ appVersionText(d) }}</span>
         <span class="text-xs text-gray-400">{{ new Date(d.reported_at_ms).toLocaleString('ja-JP') }} の報告</span>
         <button
           v-if="d.entries.length"
           class="px-2 py-0.5 rounded border border-blue-600 text-blue-700 text-xs disabled:opacity-50"
           data-testid="vein-fleet-study-all"
-          :disabled="bulks[d.device_id]?.running"
+          :disabled="bulks[d.device_id]?.running || !canRelearn(d)"
           @click="checkAllStudies(d)"
         >
           全部の枠の覚えを確かめる
         </button>
       </div>
+      <p v-if="d.entries.length && !canRelearn(d)" class="mb-2 text-sm text-amber-700" data-testid="vein-fleet-version-old">
+        端末の画面の版が古い ({{ appVersionText(d) }})。端末の画面を読み込み直すと使えます
+      </p>
       <p v-if="bulks[d.device_id]" class="mb-2 text-sm text-gray-700" data-testid="vein-fleet-study-all-message">
         {{ bulks[d.device_id]!.message }}
       </p>
@@ -365,15 +399,16 @@ function mismatch(d: VeinFleetDevice): boolean {
                 <button
                   class="px-2 py-0.5 rounded border border-blue-600 text-blue-700 text-xs disabled:opacity-50"
                   data-testid="vein-fleet-study-check"
-                  :disabled="studies[studyKey(d, e)]?.running"
+                  :disabled="studies[studyKey(d, e)]?.running || !canStudy(d)"
                   @click="checkStudy(d, e)"
                 >
                   覚えを確かめる
                 </button>
                 <button
                   v-if="canReset(d, e)"
-                  class="ml-1 px-2 py-0.5 rounded border border-red-600 text-red-700 text-xs"
+                  class="ml-1 px-2 py-0.5 rounded border border-red-600 text-red-700 text-xs disabled:opacity-50"
                   data-testid="vein-fleet-relearn-reset"
+                  :disabled="!canRelearn(d)"
                   @click="resetStudy(d, e)"
                 >
                   覚えを消す

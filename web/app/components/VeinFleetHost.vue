@@ -23,7 +23,7 @@
  */
 import { reportKioskCommandResult, reportVeinFleet } from '~/utils/api'
 import { loadVeinModuleEntries } from '~/utils/vein-db'
-import { respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
+import { kioskAppVersion, respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
 
 const props = defineProps<{
   /** いまのタブがデモか。デモの間は合図を受けても報告しない */
@@ -48,6 +48,8 @@ async function report(): Promise<void> {
         ...(e.registeredDeviceId ? { registered_device_id: e.registeredDeviceId } : {}),
       })),
       ...(info ? { module_users: info.users, module_max: info.max } : {}),
+      // 管理画面が古い画面へ命令を送らないように、画面の版も載せる (Refs ippoan/alc-app#813)
+      app_version: kioskAppVersion(),
     })
   }
   catch (e) {
