@@ -126,6 +126,12 @@ function deviceName(d: FirmwareDevice): string {
   return d.kind === 'timecard' ? d.device_id : d.device_id.slice(0, 8)
 }
 
+/** 表示の順: 名前 (数字は数として) → 同じ名前なら device_id。devices そのものは並べ替えない */
+const sortedDevices = computed(() =>
+  [...devices.value].sort((a, b) =>
+    deviceName(a).localeCompare(deviceName(b), 'ja', { numeric: true })
+    || a.device_id.localeCompare(b.device_id)))
+
 function latestOf(d: FirmwareDevice): string | undefined {
   return d.flavor ? latest.value[d.flavor] : undefined
 }
@@ -214,7 +220,7 @@ async function update(d: FirmwareDevice) {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="d in devices" :key="d.device_id" class="border-t" data-testid="firmware-row">
+          <tr v-for="d in sortedDevices" :key="d.device_id" class="border-t" data-testid="firmware-row">
             <td class="px-3 py-2 whitespace-nowrap" data-col="name" :title="d.device_id">
               <form
                 v-if="editingId === d.device_id"

@@ -145,8 +145,21 @@ describe('FirmwareManager', () => {
         dev({ device_id: 'aaaaaaaa-1', label: 'ロビー' }),
         dev({ device_id: 'bbbbbbbb-2', label: null }),
       ])
-      expect(col(rows(wrapper)[0], 'name')).toBe('ロビー')
-      expect(col(rows(wrapper)[1], 'name')).toBe('bbbbbbbb')
+      // 名前順なので英字の行が先
+      expect(col(rows(wrapper)[0], 'name')).toBe('bbbbbbbb')
+      expect(col(rows(wrapper)[1], 'name')).toBe('ロビー')
+      wrapper.unmount()
+    })
+
+    it('★ 行は名前順 (数字は数として比べる)。名前が同じなら device_id の順 (Refs ippoan/alc-app#813)', async () => {
+      const wrapper = await mountManager([
+        dev({ device_id: 'c', label: '北九州 10' }),
+        dev({ device_id: 'b2', label: '北九州 2' }),
+        dev({ device_id: 'b1', label: '北九州 2' }),
+        dev({ device_id: 'a', label: '長崎' }),
+      ])
+      expect(rows(wrapper).map(r => col(r, 'name'))).toEqual(['長崎', '北九州 2', '北九州 2', '北九州 10'])
+      expect(rows(wrapper).map(r => r.find('[data-testid="firmware-device-id"]').text())).toEqual(['a', 'b1', 'b2', 'c'])
       wrapper.unmount()
     })
 
@@ -198,7 +211,7 @@ describe('FirmwareManager', () => {
         dev({ device_id: 'timecard-no-key', label: null, kind: 'timecard' }),
       ])
       expect(rows(wrapper).map(r => col(r, 'name'))).toEqual([
-        '登録簿のラベル', '2 階の指静脈', '旧事務所 (失効)', 'Vein Station 44444444', 'timecard-no-key',
+        '2 階の指静脈', 'timecard-no-key', 'Vein Station 44444444', '旧事務所 (失効)', '登録簿のラベル',
       ])
       wrapper.unmount()
     })
@@ -449,25 +462,27 @@ describe('FirmwareManager', () => {
       expect(listFirmwareDevices.mock.calls.length).toBe(listCalls + 1)
       expect(listDeviceLabels.mock.calls.length).toBe(labelCalls + 1)
       await wrapper.vm.$nextTick()
-      expect(q(rows(wrapper)[0], 'firmware-rename-form').exists()).toBe(false)
-      expect(col(rows(wrapper)[0], 'name')).toBe('倉庫')
+      expect(wrapper.find('[data-testid="firmware-rename-form"]').exists()).toBe(false)
+      // 名前が変わると並びも変わる (事務所 → 倉庫)
+      expect(rows(wrapper).map(r => col(r, 'name'))).toEqual(['事務所', '倉庫'])
       wrapper.unmount()
     })
 
     it('鍵の端末 (alarm-) は鍵のラベルを「(失効)」抜きで入れる。名前が無ければ空', async () => {
       listCamHostKeys.mockResolvedValue({ keys: [], names: [{ device_id: 'alarm:0123456789abcdef', label: '事務所の指静脈', revoked: true }] })
+      // 名前順で zzzzzzzz の行が先、鍵の端末が後
       const wrapper = await mountManager([
-        dev({ device_id: 'alarm-0123456789abcdef', label: null, kind: 'timecard' }),
         dev({ device_id: 'zzzzzzzz-1', label: null }),
+        dev({ device_id: 'alarm-0123456789abcdef', label: null, kind: 'timecard' }),
       ])
-      await q(rows(wrapper)[0], 'firmware-rename').trigger('click')
-      expect((q(rows(wrapper)[0], 'firmware-rename-input').element as HTMLInputElement).value).toBe('事務所の指静脈')
-      await q(rows(wrapper)[0], 'firmware-rename-cancel').trigger('click')
       await q(rows(wrapper)[1], 'firmware-rename').trigger('click')
-      expect((q(rows(wrapper)[1], 'firmware-rename-input').element as HTMLInputElement).value).toBe('')
+      expect((q(rows(wrapper)[1], 'firmware-rename-input').element as HTMLInputElement).value).toBe('事務所の指静脈')
+      await q(rows(wrapper)[1], 'firmware-rename-cancel').trigger('click')
+      await q(rows(wrapper)[0], 'firmware-rename').trigger('click')
+      expect((q(rows(wrapper)[0], 'firmware-rename-input').element as HTMLInputElement).value).toBe('')
       // 空のままでは保存できない (押しても送らない)
-      expect(q(rows(wrapper)[1], 'firmware-rename-save').attributes('disabled')).toBeDefined()
-      await q(rows(wrapper)[1], 'firmware-rename-form').trigger('submit')
+      expect(q(rows(wrapper)[0], 'firmware-rename-save').attributes('disabled')).toBeDefined()
+      await q(rows(wrapper)[0], 'firmware-rename-form').trigger('submit')
       expect(renameDevice).not.toHaveBeenCalled()
       wrapper.unmount()
     })
@@ -578,14 +593,15 @@ describe('FirmwareManager', () => {
     })
 
     it('12 字を超える id は先頭 12 字 + 「…」、title に全文。12 字以下はそのまま', async () => {
+      // 名前 (label) が同じなので device_id の順: 短い方が先
       const wrapper = await mountManager([
         dev({ device_id: 'cores3-dummy-0123456789' }),
         dev({ device_id: 'cores3-dummy' }),
       ])
-      const long = idOf(rows(wrapper).at(0))
+      const long = idOf(rows(wrapper).at(1))
       expect(long.text()).toBe('cores3-dummy…')
       expect(long.attributes('title')).toBe('cores3-dummy-0123456789')
-      const short = idOf(rows(wrapper).at(1))
+      const short = idOf(rows(wrapper).at(0))
       expect(short.text()).toBe('cores3-dummy')
       expect(short.attributes('title')).toBe('cores3-dummy')
       wrapper.unmount()
