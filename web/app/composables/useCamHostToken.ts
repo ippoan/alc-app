@@ -21,6 +21,8 @@
  * - **キオスクの鍵 (`useDeviceToken`) は拡張に渡さない** — 拡張に渡すのはこの用途の鍵だけ。
  * - `usage` は nonce (query) と token (body) の両方に要る (`useManagerDeviceToken` と同じ作法)。
  * - 期限の `REFRESH_BEFORE_MS` 前に取り直して渡し直す。失敗したら `RETRY_MS` 後に試し直す。
+ * - 拡張が鍵をなくした (自己更新の `chrome.runtime.reload()` 等) と分かったら、持っている有効な鍵を
+ *   {@link resendCamHostToken} ですぐ渡し直す (`useCamExtension` が `cam_status` の「鍵なし」を見て呼ぶ)。
  * - `chrome.runtime.sendMessage` が無いブラウザ (拡張が入っていない・Chrome 以外) では、
  *   鍵を取りにも行かず静かに何もしない。拡張が無いときの送信の失敗も握りつぶす。
  *
@@ -67,6 +69,25 @@ export function getCamHostToken(): string | null {
 export type CamHostSignerName = 'coreS3' | 'vein' | 'atom'
 /** 繋がっている機体を探す順 (同時には挿さない前提なので、見つかった 1 台に頼む) */
 export const CAM_HOST_SIGNERS: ReadonlyArray<CamHostSignerName> = ['vein', 'coreS3', 'atom']
+
+/** 拡張へ鍵を渡す (拡張が無いときの失敗は握りつぶす) */
+function sendToken(send: SendMessage, token: { token: string, expMs: number }): void {
+  try {
+    send(ALC_CAM_EXTENSION_ID, { type: 'cam_host_token', token: token.token, exp: Math.floor(token.expMs / 1000) }, swallowLastError)
+  }
+  catch { /* 拡張が無い */ }
+}
+
+/**
+ * 持っている有効な鍵を、拡張へ今すぐ渡し直す (新しく取りには行かない = 署名を頼まない)。
+ * 有効な鍵が無い・拡張へ渡す口が無いときは何もしない。
+ */
+export function resendCamHostToken(): void {
+  if (!getCamHostToken()) return
+  const send = extensionSendMessage()
+  if (!send) return
+  sendToken(send, latest!)
+}
 
 function clearTimer(): void {
   if (timer !== null) clearTimeout(timer)
@@ -156,10 +177,7 @@ export function useCamHostToken(): void {
       return
     }
     latest = minted
-    try {
-      send(ALC_CAM_EXTENSION_ID, { type: 'cam_host_token', token: minted.token, exp: Math.floor(minted.expMs / 1000) }, swallowLastError)
-    }
-    catch { /* 拡張が無い */ }
+    sendToken(send, minted)
     timer = setTimeout(() => start(gen, name, send), Math.max(minted.expMs - REFRESH_BEFORE_MS - Date.now(), 0))
   }
 

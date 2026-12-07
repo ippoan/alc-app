@@ -294,4 +294,56 @@ describe('useCamHostToken', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(fetchMock).not.toHaveBeenCalled()
   })
+
+  describe('resendCamHostToken', () => {
+    it('持っている有効な鍵を、取り直さずにそのまま拡張へ渡し直す', async () => {
+      const fetchMock = stubFetch()
+      const { useCamHostToken, resendCamHostToken } = await load()
+      useCamHostToken()
+      connect()
+      await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1))
+      const fetched = fetchMock.mock.calls.length
+      const signed = signMock.mock.calls.length
+
+      resendCamHostToken()
+      expect(sendMessage).toHaveBeenCalledTimes(2)
+      const [id, msg] = sendMessage.mock.calls[1]!
+      expect(id).toBe(EXT_ID)
+      expect(msg).toEqual(sendMessage.mock.calls[0]![1])
+      // 署名も鍵の取得も頼まない
+      expect(fetchMock.mock.calls.length).toBe(fetched)
+      expect(signMock.mock.calls.length).toBe(signed)
+    })
+
+    it('有効な鍵が無ければ送らない (未取得・期限切れ)', async () => {
+      stubFetch()
+      const { useCamHostToken, resendCamHostToken } = await load()
+      resendCamHostToken()
+      expect(sendMessage).not.toHaveBeenCalled()
+
+      useCamHostToken()
+      connect()
+      await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1))
+      vi.clearAllTimers()
+      vi.setSystemTime(Date.now() + 900_000)
+      resendCamHostToken()
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it('拡張へ渡す口が無くなっていれば送らない・送信の失敗は握りつぶす', async () => {
+      stubFetch()
+      const { useCamHostToken, resendCamHostToken } = await load()
+      useCamHostToken()
+      connect()
+      await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1))
+
+      sendMessage.mockImplementation(() => { throw new Error('no extension') })
+      expect(() => resendCamHostToken()).not.toThrow()
+      expect(sendMessage).toHaveBeenCalledTimes(2)
+
+      vi.stubGlobal('chrome', undefined)
+      resendCamHostToken()
+      expect(sendMessage).toHaveBeenCalledTimes(2)
+    })
+  })
 })
