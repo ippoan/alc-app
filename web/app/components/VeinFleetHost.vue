@@ -24,11 +24,16 @@
  * CI の配信) は全台で預かる。どのタブかは問わず、画面が機体を使っている間 (`useKioskScreen` の
  * 「機体を使用中」の申告) は預けるだけにし、空いたら走らせる。デモ・画面確認のタブでは受けない。
  *
+ * **照合の後の枠の手入れを回すのもここ** (Refs ippoan/alc-app#813)。照合した画面が預けた手入れ (utils/vein-tend-queue) を、
+ * 静脈のシリアルが空いて 10 秒たったら 1 件ずつ走らせる。画面共有中や、機体の使用を申告しない画面でも
+ * 照合とぶつからないよう、画面の申告ではなくシリアルそのものの空きを見る。デモ・画面確認のタブでは回さない。
+ *
  * **開発用の遠隔操作もここで受ける** (Refs ippoan/alc-app-s3#352)。端末設定でオンにしたキオスクだけが、
  * 自分宛て (か全キオスク宛て) の `kiosk_command` を実行して返事を送る (`utils/kiosk-remote`)。
  */
 import { reportKioskCommandResult, reportVeinFleet } from '~/utils/api'
 import { loadVeinModuleEntries } from '~/utils/vein-db'
+import { startVeinTendRunner } from '~/utils/vein-tend-queue'
 import { kioskAppVersion, kioskDeviceIdFromJwt, respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
 
 const props = defineProps<{
@@ -109,12 +114,24 @@ const fleetWatch = useTimecardWatch({
 
 const veinFirmwareReport = useVeinFirmwareReport()
 
+/** 照合の後の手入れの回し手を止める関数。デモ・画面確認の間は回さない (null) */
+let stopTend: (() => void) | null = null
+watch(() => !props.demo && !props.preview, (live) => {
+  stopTend?.()
+  stopTend = live
+    ? startVeinTendRunner({ port: veinSerial, hasPendingRequest: veinSerial.hasPendingRequest, msSinceActivity: veinSerial.msSinceActivity })
+    : null
+}, { immediate: true })
+
 onMounted(() => {
   void veinSerial.connect()
   // デモのタブでも機体は本物なので報告する (版の報告は合図への応答ではない)
   veinFirmwareReport.start()
 })
-onBeforeUnmount(() => { veinFirmwareReport.stop() })
+onBeforeUnmount(() => {
+  veinFirmwareReport.stop()
+  stopTend?.()
+})
 
 let subscribed = false
 watch(veinSerial.isConnected, (connected) => {

@@ -384,6 +384,10 @@ path = "app/utils/vein-module.ts"
 branches = true
 
 [[files]]
+path = "app/utils/vein-tend-queue.ts"
+branches = true
+
+[[files]]
 path = "app/composables/useVeinEnroll.ts"
 branches = true
 

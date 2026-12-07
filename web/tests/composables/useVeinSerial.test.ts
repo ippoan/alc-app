@@ -680,6 +680,41 @@ describe('useVeinSerial', () => {
     })
   })
 
+  describe('シリアルの空き (hasPendingRequest / msSinceActivity、照合の後の手入れを回すため。Refs ippoan/alc-app#813)', () => {
+    it('★ 要求の応答待ちの間は使用中。要求の始まり・終わりと指の合図から時間を数え、他の行では数え直さない', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      expect(vein.hasPendingRequest()).toBe(false)
+
+      const ok = vein.request('AUTH SIGN abc', 'AUTH SIG', 5_000)
+      expect(vein.hasPendingRequest()).toBe(true)
+      expect(vein.msSinceActivity()).toBe(0)
+      await vi.advanceTimersByTimeAsync(3_000)
+      dev.emit('AUTH SIG pub sig\n')
+      await vi.advanceTimersByTimeAsync(0)
+      await ok
+      expect(vein.hasPendingRequest()).toBe(false)
+      expect(vein.msSinceActivity()).toBe(0)
+
+      await vi.advanceTimersByTimeAsync(4_000)
+      dev.emit('EVT NFC_ALIVE\n')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vein.msSinceActivity()).toBe(4_000)
+      dev.emit('EVT VEIN FINGER\n')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vein.msSinceActivity()).toBe(0)
+
+      // 失敗した要求も終わりに数える
+      const ng = vein.request('DEVICE', 'DEVICE ', 5_000)
+      const assertion = expect(ng).rejects.toThrow('ERR DEVICE busy')
+      expect(vein.hasPendingRequest()).toBe(true)
+      dev.emit('ERR DEVICE busy\n')
+      await vi.advanceTimersByTimeAsync(0)
+      await assertion
+      expect(vein.hasPendingRequest()).toBe(false)
+    })
+  })
+
   // ---------- ota (書き込み中の錠、Refs ippoan/alc-app-s3#279, ippoan/alc-app#436) ----------
 
   describe('ota', () => {
