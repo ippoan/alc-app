@@ -5,6 +5,7 @@ import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import VeinPendingApproval from '~/components/VeinPendingApproval.vue'
 import { resetDeviceNames } from '~/composables/useDeviceNames'
+import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
 const api = vi.hoisted(() => ({
   listCamHostKeys: vi.fn(),
@@ -177,6 +178,21 @@ describe('VeinPendingApproval', () => {
     expect(find(w, 'vein-pending-approve').text()).toBe('もう一度置いてください…')
     finish(null)
     await flushPromises()
+  })
+
+  it('★ 承認の照合の間だけ「機体を使用中」と申告する (指静脈端末の更新をその間は始めない。Refs ippoan/alc-app#813)', async () => {
+    resetReloadContext()
+    const { isDeviceBusy } = useKioskScreen()
+    let finish: (id: number | null) => void = () => {}
+    vein.identify.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const w = await mountPanel()
+    expect(isDeviceBusy.value).toBe(false)
+    await selectFirstAndApprove(w)
+    expect(isDeviceBusy.value).toBe(true)
+    finish(null)
+    await flushPromises()
+    expect(isDeviceBusy.value).toBe(false)
+    w.unmount()
   })
 
   it('読み直すで取り直し、閉じるで close', async () => {

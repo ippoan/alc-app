@@ -8,9 +8,9 @@ import type { SerialOtaState } from '~/composables/useSerialOta'
 import type { TimecardWatchOptions } from '~/composables/useTimecardWatch'
 import { readReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
-// キオスクが購読 WS の合図で USB の端末をシリアル OTA する (Refs ippoan/alc-app-s3#279)。
-// 実行は待機画面 (NFC 待ち) のときだけ。途中で受けた合図は預け、待機画面へ戻ったときに走らせる。
-// OTA の中身 (契約・allowlist) は useSerialOta のテストで見るので、ここは配線だけを見る
+// キオスクと端末のシリアル OTA の関わり (Refs ippoan/alc-app-s3#279)。
+// 合図の受けは VeinFleetHost (Refs ippoan/alc-app#813) — この画面は待機画面を離れている間の
+// 「機体を使用中」の申告と、更新中の現在地 (busy) だけを持つ
 
 vi.mock('~/utils/vein-identify', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/vein-identify')>()),
@@ -129,101 +129,10 @@ describe('TenkoKiosk — 端末のシリアル OTA (Refs ippoan/alc-app-s3#279)'
     watchMock.options = null
   })
 
-  it('購読 WS を 1 本張る (打刻の引き直しは渡さない / トークンは device JWT)', async () => {
+  it('★ 更新の合図はもう受けない (受けはタブに関係なく在る VeinFleetHost。Refs ippoan/alc-app#813)', async () => {
     const wrapper = await mountKiosk()
-    expect(watchMock.connect).toHaveBeenCalledTimes(1)
-    expect(watchMock.options!.onChange).toBeUndefined()
-    expect(watchMock.options!.onSerialOta).toBeTypeOf('function')
-    await expect(Promise.resolve(watchMock.options!.getToken())).resolves.toBe('device-jwt')
-    expect(getDeviceJwt).toHaveBeenCalled()
-    wrapper.unmount()
-  })
-
-  it('デモモードでは購読しない (実機が無い)', async () => {
-    const wrapper = await mountKiosk({ demoMode: true })
+    expect(watchMock.options).toBeNull()
     expect(watchMock.connect).not.toHaveBeenCalled()
-    wrapper.unmount()
-  })
-
-  it('待機画面で合図を受けたら、その場で走らせる', async () => {
-    const wrapper = await mountKiosk()
-    watchMock.options!.onSerialOta!('timecard-station')
-    expect(ota.enqueue).toHaveBeenCalledWith('timecard-station')
-    expect(ota.runQueued).toHaveBeenCalledTimes(1)
-    wrapper.unmount()
-  })
-
-  it('点呼の途中で受けた合図は預け、待機画面へ戻ったときに走らせる', async () => {
-    step.value = 'alcohol'
-    const wrapper = await mountKiosk()
-    watchMock.options!.onSerialOta!('timecard-station')
-    expect(ota.enqueue).toHaveBeenCalledWith('timecard-station')
-    expect(ota.runQueued).not.toHaveBeenCalled()
-
-    step.value = 'medical'
-    await flushPromises()
-    expect(ota.runQueued).not.toHaveBeenCalled()
-
-    step.value = 'nfc'
-    await flushPromises()
-    expect(ota.runQueued).toHaveBeenCalledTimes(1)
-    wrapper.unmount()
-  })
-
-  describe('1 台指定の合図 (管理者の「端末のファーム」。Refs ippoan/alc-app-s3#352)', () => {
-    /** sub だけ持つ JWT (署名は見ない。宛先の見分けにだけ使う) */
-    const jwtWithSub = (sub: string) => `h.${btoa(JSON.stringify({ sub })).replace(/=+$/, '')}.s`
-
-    it('★ device_id が自分の端末の id (鍵の token は alarm-<指紋>) と一致すれば預かって走らせる', async () => {
-      getDeviceJwt.mockResolvedValue(jwtWithSub('alarm:0123456789abcdef'))
-      const wrapper = await mountKiosk()
-      watchMock.options!.onSerialOta!('timecard-station', 'alarm-0123456789abcdef')
-      await flushPromises()
-      expect(ota.enqueue).toHaveBeenCalledWith('timecard-station')
-      expect(ota.runQueued).toHaveBeenCalledTimes(1)
-      wrapper.unmount()
-    })
-
-    it('★ ほかの端末宛て・自分の id が取れない (token が無い / 取得の例外) なら預からない', async () => {
-      const wrapper = await mountKiosk()
-      getDeviceJwt.mockResolvedValue(jwtWithSub('alarm:fedcba9876543210'))
-      watchMock.options!.onSerialOta!('timecard-station', 'alarm-0123456789abcdef')
-      await flushPromises()
-      getDeviceJwt.mockResolvedValue(null as unknown as string)
-      watchMock.options!.onSerialOta!('timecard-station', 'alarm-0123456789abcdef')
-      await flushPromises()
-      getDeviceJwt.mockRejectedValue(new Error('no key'))
-      watchMock.options!.onSerialOta!('timecard-station', 'alarm-0123456789abcdef')
-      await flushPromises()
-      expect(ota.enqueue).not.toHaveBeenCalled()
-      expect(ota.runQueued).not.toHaveBeenCalled()
-      wrapper.unmount()
-      getDeviceJwt.mockResolvedValue('device-jwt')
-    })
-
-    it('device_id の無い合図 (/device/setup・CI の配信) は今までどおり、id を聞かずに全台で預かる', async () => {
-      const wrapper = await mountKiosk()
-      getDeviceJwt.mockClear()
-      watchMock.options!.onSerialOta!('timecard-station')
-      expect(ota.enqueue).toHaveBeenCalledWith('timecard-station')
-      expect(getDeviceJwt).not.toHaveBeenCalled()
-      wrapper.unmount()
-    })
-
-    it('device_id 付きでも cores3 の合図は預からない (FirmwareOtaHost の側)', async () => {
-      getDeviceJwt.mockResolvedValue(jwtWithSub('alarm:0123456789abcdef'))
-      const wrapper = await mountKiosk()
-      watchMock.options!.onSerialOta!('cores3', 'alarm-0123456789abcdef')
-      await flushPromises()
-      expect(ota.enqueue).not.toHaveBeenCalled()
-      wrapper.unmount()
-      getDeviceJwt.mockResolvedValue('device-jwt')
-    })
-  })
-
-  it.each(['cores3', 'unknown-target'])('Vein Station 以外の合図 (%s) は預からない (Refs ippoan/alc-app#403)', async (target) => {
-    const wrapper = await mountKiosk()
-    watchMock.options!.onSerialOta!(target, 'test-device-1')
     expect(ota.enqueue).not.toHaveBeenCalled()
     expect(ota.runQueued).not.toHaveBeenCalled()
     wrapper.unmount()

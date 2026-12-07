@@ -853,6 +853,9 @@ function onRoleTabClick(role: RoleTab) {
     <DevFirmwareAutoUpdate />
     <!-- 全端末の指静脈の一覧のキオスク側の受け答え (Refs ippoan/alc-app#436)。役割に依らず 1 つだけ —
          同じブラウザでシステム管理者の一覧を開いている間も、このキオスクの対応表を答えられるように -->
-    <VeinFleetHost :demo="driverSubTab === 'demo' || driverSubTab === 'remote_demo'" />
+    <VeinFleetHost
+      :demo="driverSubTab === 'demo' || driverSubTab === 'remote_demo'"
+      :preview="driverSubTab === 'tenko_preview' || driverSubTab === 'remote_preview'"
+    />
   </div>
 </template>

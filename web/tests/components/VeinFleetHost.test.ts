@@ -5,6 +5,7 @@ import { ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import VeinFleetHost from '~/components/VeinFleetHost.vue'
+import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
 const { reportVeinFleet, reportKioskCommandResult, loadVeinModuleEntries } = vi.hoisted(() => ({
   reportVeinFleet: vi.fn(),
@@ -31,7 +32,7 @@ const vein = vi.hoisted(() => ({
 }))
 mockNuxtImport('useVeinSerial', () => () => vein)
 
-const serialOta = vi.hoisted(() => ({ run: vi.fn(async () => 'updated') }))
+const serialOta = vi.hoisted(() => ({ run: vi.fn(async () => 'updated'), enqueue: vi.fn(), runQueued: vi.fn(async () => {}) }))
 mockNuxtImport('useSerialOta', () => () => serialOta)
 
 const deviceToken = vi.hoisted(() => ({ getDeviceJwt: vi.fn(async (): Promise<string> => 'kiosk-jwt') }))
@@ -42,7 +43,12 @@ const veinFirmwareReport = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }))
 mockNuxtImport('useVeinFirmwareReport', () => () => veinFirmwareReport)
 
 const watchHandle = vi.hoisted(() => ({ connect: vi.fn(async () => {}), stop: vi.fn() }))
-interface WatchOptions { getToken: () => unknown, onVeinListRequest: () => void, onKioskCommand: (data: unknown) => void }
+interface WatchOptions {
+  getToken: () => unknown
+  onVeinListRequest: () => void
+  onKioskCommand: (data: unknown) => void
+  onSerialOta: (target: string, deviceId?: string) => void
+}
 const watchOptions = (): WatchOptions => timecardWatch.mock.calls[0]![0] as WatchOptions
 
 const ENTRY = { employeeId: 'e1', moduleId: 10, updatedAt: '2026-10-22T00:00:00Z', approved: true }
@@ -200,6 +206,82 @@ describe('VeinFleetHost', () => {
       await flushPromises()
       expect(warn).toHaveBeenCalled()
       warn.mockRestore()
+    })
+  })
+
+  describe('Vein Station の更新の合図 (どのタブでも受ける。Refs ippoan/alc-app#813)', () => {
+    /** sub だけ持つ JWT (署名は見ない。宛先の見分けにだけ使う) */
+    const jwtWithSub = (sub: string) => `h.${btoa(JSON.stringify({ sub })).replace(/=+$/, '')}.s`
+    const OWN = 'alarm-0123456789abcdef'
+
+    beforeEach(() => {
+      resetReloadContext()
+      deviceToken.getDeviceJwt.mockResolvedValue(jwtWithSub('alarm:0123456789abcdef'))
+    })
+
+    it('★ 自分 (端末の鍵の id) 宛ての合図は預け、機体が空いていればその場で走らせる', async () => {
+      await mountSuspended(VeinFleetHost)
+      watchOptions().onSerialOta('timecard-station', OWN)
+      await flushPromises()
+      expect(serialOta.enqueue).toHaveBeenCalledTimes(1)
+      expect(serialOta.enqueue.mock.calls[0]![0]).toBe('timecard-station')
+      // 始める直前にも聞き直せるよう、使用中の判定を渡す
+      expect((serialOta.enqueue.mock.calls[0]![1] as { isBusy: () => boolean }).isBusy()).toBe(false)
+      expect(serialOta.runQueued).toHaveBeenCalledTimes(1)
+    })
+
+    it('★ device_id の無い一斉配信 (/device/setup・CI の配信) は id を聞かずに預かる', async () => {
+      await mountSuspended(VeinFleetHost)
+      deviceToken.getDeviceJwt.mockClear()
+      watchOptions().onSerialOta('timecard-station')
+      await flushPromises()
+      expect(deviceToken.getDeviceJwt).not.toHaveBeenCalled()
+      expect(serialOta.enqueue).toHaveBeenCalledTimes(1)
+      expect(serialOta.runQueued).toHaveBeenCalledTimes(1)
+    })
+
+    it('★ 画面が機体を使っている間 (使用中の申告あり) は預けるだけ。空いたら走らせる', async () => {
+      const busy = ref(true)
+      const wrapper = await mountSuspended(VeinFleetHost)
+      // 点呼・登録などの画面の申告の代わり
+      const declarer = await mountSuspended({ setup() { useKioskScreen().declareDeviceBusy(busy); return () => null } })
+      watchOptions().onSerialOta('timecard-station', OWN)
+      await flushPromises()
+      expect(serialOta.enqueue).toHaveBeenCalledTimes(1)
+      expect((serialOta.enqueue.mock.calls[0]![1] as { isBusy: () => boolean }).isBusy()).toBe(true)
+      expect(serialOta.runQueued).not.toHaveBeenCalled()
+      busy.value = false
+      await flushPromises()
+      // 空いたら走らせる (前の回で mount した host の watch も同じ偽物を呼ぶので回数は数えない)
+      expect(serialOta.runQueued).toHaveBeenCalled()
+      declarer.unmount()
+      wrapper.unmount()
+    })
+
+    it('★ ほかの端末宛て・自分の id が取れない (token が無い / 取得の例外)・Vein 以外の target は預からない', async () => {
+      await mountSuspended(VeinFleetHost)
+      watchOptions().onSerialOta('timecard-station', 'alarm-fedcba9876543210')
+      watchOptions().onSerialOta('cores3', OWN)
+      watchOptions().onSerialOta('cores3')
+      watchOptions().onSerialOta('unknown-target')
+      await flushPromises()
+      deviceToken.getDeviceJwt.mockResolvedValue(null as unknown as string)
+      watchOptions().onSerialOta('timecard-station', OWN)
+      await flushPromises()
+      deviceToken.getDeviceJwt.mockRejectedValue(new Error('no key'))
+      watchOptions().onSerialOta('timecard-station', OWN)
+      await flushPromises()
+      expect(serialOta.enqueue).not.toHaveBeenCalled()
+      expect(serialOta.runQueued).not.toHaveBeenCalled()
+    })
+
+    it.each([{ demo: true }, { preview: true }])('★ デモ・画面確認のタブ (%o) では受けない', async (props) => {
+      await mountSuspended(VeinFleetHost, { props })
+      watchOptions().onSerialOta('timecard-station', OWN)
+      watchOptions().onSerialOta('timecard-station')
+      await flushPromises()
+      expect(serialOta.enqueue).not.toHaveBeenCalled()
+      expect(serialOta.runQueued).not.toHaveBeenCalled()
     })
   })
 })

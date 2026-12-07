@@ -3,6 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import VeinDeviceProfilePanel from '~/components/VeinDeviceProfilePanel.vue'
+import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
 // 指静脈の個体値の計測の画面。乗務員はすべて合成値
 
@@ -96,6 +97,24 @@ describe('VeinDeviceProfilePanel', () => {
     const summary = w.find('[data-testid="vein-profile-summary"]').text()
     expect(summary).toContain('この端末の個体値 (1 回)')
     expect(summary).toContain('dx: -3.0 ± 0.0 (1)')
+  })
+
+  it('★ 計測の間だけ「機体を使用中」と申告する (指静脈端末の更新をその間は始めない。Refs ippoan/alc-app#813)', async () => {
+    resetReloadContext()
+    const { isDeviceBusy } = useKioskScreen()
+    let finish: (v: unknown) => void = () => {}
+    vein.identifyKeep.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const w = await mountPanel()
+    expect(isDeviceBusy.value).toBe(false)
+    await w.find('[data-testid="vein-profile-employee"]').setValue('emp-a')
+    await w.find('[data-testid="vein-profile-count"]').setValue('1')
+    await w.find('[data-testid="vein-profile-start"]').trigger('click')
+    await flushPromises()
+    expect(isDeviceBusy.value).toBe(true)
+    finish({ id: 10, record: new Uint8Array([1]), score: 70, thresholds: null, firmware: null })
+    await flushPromises()
+    expect(isDeviceBusy.value).toBe(false)
+    w.unmount()
   })
 
   it('Vein Station がつながっていなければ理由を出して始められない。閉じるで close', async () => {
