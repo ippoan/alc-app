@@ -27,7 +27,7 @@ import type { Ref } from 'vue'
 import type { ApiEmployee } from '~/types'
 import { noteVeinShotView } from '~/utils/vein-shot-view'
 import { getEmployeeById, getEmployees, getPendingVeinModuleTemplates, getVeinAuthLogEnabled, getVeinModuleTemplateOrExclusion, getVeinModuleTemplates, postVeinAuthShot, postVeinVerifyShot, rotateVeinModuleDeviceRecord } from '~/utils/api'
-import type { ApiVeinModuleRecord, RequestTokenScope, VeinEnrollNear, VeinModuleRegistered } from '~/utils/api'
+import type { ApiVeinModuleRecord, RequestTokenScope, VeinEnrollNear, VeinModuleRegistered, VeinRotateRefine, VeinRotateResult } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry } from '~/utils/vein-db'
 import type { VeinModuleEntry } from '~/utils/vein-db'
 import type { VeinIdentifyOutcome } from '~/utils/vein-identify'
@@ -42,6 +42,8 @@ export interface VeinModulePort {
   isConnected: Readonly<Ref<boolean>>
   syncWrite: (id: number, record: Uint8Array) => Promise<void>
   syncClear: (id: number) => Promise<void>
+  /** 枠を覚えごと読む (`VEIN SYNC READ <id> STUDY`)。口を持たないファームは null ({@link rotateVeinModuleRecord} が使う) */
+  syncReadStudy?: (id: number) => Promise<Uint8Array | null>
 }
 
 /**
@@ -457,6 +459,12 @@ async function keepingOr<T>(keepRead: (() => Promise<T>) | undefined, plain: () 
  * 照合が通った人 (`employeeId`) の枠 (`match.id`) を、同じ置き方で撮った 1 本で入れ替える: サーバーで一番古い 1 本と
  * 入れ替えてこの端末の記録として預け (`…/module/devices/rotate`)、返った記録をその枠に書き戻し、対応表を新しい版にする。
  * 通るたびに入れ替わり、この端末の記録はだんだんこの端末で撮った件になる。**照合の後に裏で走らせる** (約 3 秒。画面は待たない)。
+ *
+ * 機体が枠を覚えごと読めれば (`VEIN SYNC READ <id> STUDY`)、覚え込みの記録も `study_record` で送る。サーバーは覚えから本人の件を
+ * 選び、良くなるときだけ 1 本入れ替える (Refs ippoan/alc-app#817)。入れ替えなかった回 (`refine.replaced` が空) は枠を書き直さない
+ * (覚えを残す)。どちらも `PC VEIN REFINE <id> LEARNED=<n> ACCEPTED=<n> REPLACED=<位置|-> PAIRS=<前>-><後>` を残す。
+ * 読めない古いファームは今までどおり撮った 1 本だけで送る。
+ *
  * 投げない: 撮った記録が無ければ何もしない。預けられなければ枠はそのまま。書き戻しに失敗したら対応表から外す
  * (次の用意がサーバーの記録を書き直す)。結果は診断ログ (`PC VEIN RECORD <id> KIND=rotated` / `PC VEIN ROTATE <id> FAILED <理由>`)
  */
@@ -468,12 +476,21 @@ export async function rotateVeinModuleRecord(
 ): Promise<void> {
   if (!match.record) return
   const id = match.id
-  let saved: { record: string; updated_at: string; record_kind?: 'trimmed' }
+  const study = await readVeinModuleStudy(port, id)
+  let saved: VeinRotateResult
   try {
-    saved = await rotateVeinModuleDeviceRecord(employeeId, match.record, recordPick(), scope)
+    saved = await rotateVeinModuleDeviceRecord(employeeId, match.record, recordPick(), scope, study ?? undefined)
   }
   catch (e) {
     recordVeinLine(`PC VEIN ROTATE ${id} FAILED ${messageOf(e)}`)
+    return
+  }
+  // 管理者が本を抜いた記録の間、サーバーは入れ替えずに抜いた記録をそのまま返す (Refs ippoan/alc-app#745)
+  const trimmed = saved.record_kind === 'trimmed'
+  const refine = study && !trimmed ? saved.refine : undefined
+  // 覚えから選んで入れ替えなかった: 配っている記録のままなので書き直さない (覚えを残す)
+  if (refine && refine.replaced.length === 0) {
+    recordVeinLine(refineLine(id, refine))
     return
   }
   const entry = (await loadVeinModuleEntries()).find(e => e.employeeId === employeeId)
@@ -486,9 +503,8 @@ export async function rotateVeinModuleRecord(
     recordVeinLine(`PC VEIN ROTATE ${id} FAILED ${messageOf(e)}`)
     return
   }
-  // 管理者が本を抜いた記録の間、サーバーは入れ替えずに抜いた記録をそのまま返す (Refs ippoan/alc-app#745)
-  const trimmed = saved.record_kind === 'trimmed'
-  noteVeinModuleRecord(id, trimmed ? 'trimmed' : 'rotated')
+  if (refine) recordVeinLine(refineLine(id, refine))
+  else noteVeinModuleRecord(id, trimmed ? 'trimmed' : 'rotated')
   await putVeinModuleEntry({
     employeeId,
     moduleId: id,
@@ -498,6 +514,27 @@ export async function rotateVeinModuleRecord(
     source: trimmed ? 'trimmed' : 'own',
     lastUsedAt: Date.now(),
   })
+}
+
+/**
+ * 枠 `id` を覚えごと読む。口を持たない port・ファーム (null) と、読めなかった回は null (撮った 1 本だけで送る)。
+ * 読めなかった回は `PC VEIN STUDY <id> FAILED <理由>` を残す
+ */
+async function readVeinModuleStudy(port: VeinModulePort, id: number): Promise<Uint8Array | null> {
+  if (!port.syncReadStudy) return null
+  try {
+    return await port.syncReadStudy(id)
+  }
+  catch (e) {
+    recordVeinLine(`PC VEIN STUDY ${id} FAILED ${messageOf(e)}`)
+    return null
+  }
+}
+
+/** 覚えから選んだ結果の診断の 1 行 (`PC VEIN REFINE <id> LEARNED=<n> ACCEPTED=<n> REPLACED=<位置|-> PAIRS=<前>-><後>`) */
+function refineLine(id: number, r: VeinRotateRefine): string {
+  const replaced = r.replaced.length ? r.replaced.join(',') : '-'
+  return `PC VEIN REFINE ${id} LEARNED=${r.learned} ACCEPTED=${r.accepted} REPLACED=${replaced} PAIRS=${r.before_pairs ?? '-'}->${r.after_pairs ?? '-'}`
 }
 
 /**

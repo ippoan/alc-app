@@ -180,6 +180,15 @@ const SYNC_STEP_TIMEOUT_MS = 5000
 /** `VEIN SYNC WRITE <id> END` はフラッシュに書くので長め */
 const SYNC_END_TIMEOUT_MS = 15_000
 
+/**
+ * `VEIN SYNC READ <id> STUDY` の応答上限。覚え込みの記録 (16252 バイト = 16 進で約 32 KB) を 115200bps で
+ * 読むのに約 3 秒。READ_ENROLL の待ちも足して、書き込みの END ({@link SYNC_END_TIMEOUT_MS}) の倍にする
+ */
+const SYNC_READ_STUDY_TIMEOUT_MS = SYNC_END_TIMEOUT_MS * 2
+
+/** `VEIN SYNC READ <id> STUDY` を知らないファームだった (このページの間は呼ばない) */
+let syncReadStudyUnsupported = false
+
 /** `VEIN SYNC WRITE` の 1 行に載せるバイト数の上限 (ファームの console の 1 行 512 バイトに収める) */
 export const VEIN_SYNC_CHUNK_BYTES = 192
 
@@ -309,6 +318,35 @@ function assembleRecord(chunks: Array<{ offset: number; bytes: Uint8Array }>, to
   }
   if (next !== total || total === 0) throw new Error(VEIN_RECORD_BROKEN)
   return record
+}
+
+/**
+ * `VEIN RECORD <id> <offset> <hex>` の行を {@link rawLineTap} で集め始める (`enroll` / `syncReadStudy`)。
+ * 外すのは呼び手 (`rawLineTap = null`)。`finish(end)` は `VEIN RECORD <id> END <総バイト数>` の行から 1 つのバイト列にし、
+ * 壊れていれば {@link VEIN_RECORD_BROKEN} を投げる
+ */
+function collectRecord(id: number): { endPrefix: string; finish: (end: string) => Uint8Array } {
+  const prefix = `VEIN RECORD ${id} `
+  const endPrefix = `${prefix}END `
+  const chunks: Array<{ offset: number; bytes: Uint8Array }> = []
+  let broken = false
+  rawLineTap = (line) => {
+    // 行は途中に連結されて届くことがあるので、行の中から探す (arbiter の照合と同じ)
+    const at = line.indexOf(prefix)
+    if (at < 0 || line.includes(endPrefix)) return
+    const [offset, hex] = line.slice(at + prefix.length).split(' ')
+    const bytes = hexToBytes(hex ?? '')
+    if (!/^\d+$/.test(offset!) || !bytes) broken = true
+    else chunks.push({ offset: Number(offset), bytes })
+  }
+  return {
+    endPrefix,
+    finish: (end) => {
+      const total = Number(end.slice(endPrefix.length).trim())
+      if (broken || !Number.isInteger(total)) throw new Error(VEIN_RECORD_BROKEN)
+      return assembleRecord(chunks, total)
+    },
+  }
 }
 
 /**
@@ -573,19 +611,8 @@ export function useVeinSerial() {
    * END まで arbiter の枠を握るので、その間ほかの say / capture は「既に応答待ち」で弾かれる
    */
   async function enroll(id: number, onPlace?: (n: number, total?: number) => void): Promise<Uint8Array> {
-    const prefix = `VEIN RECORD ${id} `
-    const endPrefix = `${prefix}END `
-    const chunks: Array<{ offset: number; bytes: Uint8Array }> = []
-    let broken = false
-    rawLineTap = (line) => {
-      // 行は途中に連結されて届くことがあるので、行の中から探す (arbiter の照合と同じ)
-      const at = line.indexOf(prefix)
-      if (at < 0 || line.includes(endPrefix)) return
-      const [offset, hex] = line.slice(at + prefix.length).split(' ')
-      const bytes = hexToBytes(hex ?? '')
-      if (!/^\d+$/.test(offset!) || !bytes) broken = true
-      else chunks.push({ offset: Number(offset), bytes })
-    }
+    const collected = collectRecord(id)
+    const { endPrefix } = collected
     const offPlace = lineDispatch.onEvent((name, args) => {
       if (name !== 'VEIN' || args[0] !== 'PLACE' || (args.length !== 2 && args.length !== 3)) return
       if (!args.slice(1).every(a => /^\d+$/.test(a))) return
@@ -607,9 +634,7 @@ export function useVeinSerial() {
       rawLineTap = null
       offPlace()
     }
-    const total = Number(end.slice(endPrefix.length).trim())
-    if (broken || !Number.isInteger(total)) throw new Error(VEIN_RECORD_BROKEN)
-    return assembleRecord(chunks, total)
+    return collected.finish(end)
   }
 
   /**
@@ -878,6 +903,30 @@ export function useVeinSerial() {
     await veinRequest(`VEIN SYNC WRITE ${id} END`, `VEIN SYNC WRITTEN ${id} `, SYNC_END_TIMEOUT_MS)
   }
 
+  /**
+   * モジュールの `id` (10〜100) の記録を覚え (学習記録) ごと読む (`VEIN SYNC READ <id> STUDY`、ファームは
+   * ippoan/alc-app-s3#381)。返りは `enroll` と同じ `VEIN RECORD <id> <offset> <hex>` … `VEIN RECORD <id> END <総バイト数>`
+   * (覚え込みなら 16252、覚え無しなら 8156)。口を持たない古いファーム (`ERR VEIN: SYNC …`) は null を返し、このページの間は
+   * 以後送らない。ほかの失敗は reason の Error、行が壊れていれば {@link VEIN_RECORD_BROKEN}
+   */
+  async function syncReadStudy(id: number): Promise<Uint8Array | null> {
+    if (syncReadStudyUnsupported) return null
+    const collected = collectRecord(id)
+    let end: string
+    try {
+      end = await veinRequest(`VEIN SYNC READ ${id} STUDY`, collected.endPrefix, SYNC_READ_STUDY_TIMEOUT_MS)
+    }
+    catch (e) {
+      if (!(e as Error).message.startsWith('SYNC ')) throw e
+      syncReadStudyUnsupported = true
+      return null
+    }
+    finally {
+      rawLineTap = null
+    }
+    return collected.finish(end)
+  }
+
   /** モジュールの `id` (10〜100) の登録を消す。失敗は reason の Error */
   async function syncClear(id: number): Promise<void> {
     await veinRequest(`VEIN SYNC CLEAR ${id}`, `VEIN SYNC CLEARED ${id}`, SYNC_STEP_TIMEOUT_MS)
@@ -1003,6 +1052,7 @@ export function useVeinSerial() {
     lastMatch: readonly(lastMatch),
     syncWrite,
     syncClear,
+    syncReadStudy,
     syncInfo,
     security,
     request,
