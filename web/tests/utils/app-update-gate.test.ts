@@ -3,6 +3,7 @@ import {
   APP_UPDATE_NOTICE_MESSAGE,
   APP_UPDATE_NOTICE_MS,
   APP_UPDATE_RELOAD_REASON,
+  APP_UPDATE_STUCK_WARN_MS,
   APP_UPDATE_TICK_MS,
   KIOSK_FIRST_STEP,
   createAppUpdateGate,
@@ -28,6 +29,8 @@ describe('utils/app-update-gate', () => {
   let beforeApply: ReturnType<typeof vi.fn>
   let apply: ReturnType<typeof vi.fn>
   let scheduled: Array<{ fn: () => void, ms: number }>
+  let now: number
+  let warnStuck: ReturnType<typeof vi.fn>
 
   function makeGate(overrides: Partial<AppUpdateGateDeps> = {}) {
     return createAppUpdateGate({
@@ -37,6 +40,8 @@ describe('utils/app-update-gate', () => {
       beforeApply,
       apply,
       schedule: (fn, ms) => { scheduled.push({ fn, ms }) },
+      now: () => now,
+      warnStuck,
       ...overrides,
     })
   }
@@ -47,6 +52,8 @@ describe('utils/app-update-gate', () => {
     beforeApply = vi.fn()
     apply = vi.fn()
     scheduled = []
+    now = 1_000_000
+    warnStuck = vi.fn()
   })
 
   it('定数は仕様どおり', () => {
@@ -55,24 +62,25 @@ describe('utils/app-update-gate', () => {
     expect(APP_UPDATE_NOTICE_MS).toBe(4_000)
     expect(APP_UPDATE_NOTICE_MESSAGE).toBe('新しいバージョンがあります。読み込み直します')
     expect(APP_UPDATE_RELOAD_REASON).toBe('pwa-update')
+    expect(APP_UPDATE_STUCK_WARN_MS).toBe(30 * 60 * 1000)
   })
 
   describe('isSafeToReload', () => {
     it('最初の画面に居て、手が離せる状態なら安全', () => {
-      expect(isSafeToReload(onKiosk({ step: KIOSK_FIRST_STEP, busy: false }))).toBe(true)
+      expect(isSafeToReload(onKiosk({ step: KIOSK_FIRST_STEP, busy: false })).safe).toBe(true)
     })
 
     it('キオスクが載っていれば、安全の申告の有無に関わらず段と busy で決める', () => {
       // キオスク画面は自分で安全を申告しない。万一混ざっても判定が変わらないことを固定する
-      expect(isSafeToReload({ screen: { step: KIOSK_FIRST_STEP, busy: false }, safe: 9, blocked: 0 })).toBe(true)
-      expect(isSafeToReload({ screen: { step: 'medical', busy: false }, safe: 9, blocked: 0 })).toBe(false)
+      expect(isSafeToReload({ screen: { step: KIOSK_FIRST_STEP, busy: false }, safe: 9, blocked: 0 }).safe).toBe(true)
+      expect(isSafeToReload({ screen: { step: 'medical', busy: false }, safe: 9, blocked: 0 }).safe).toBe(false)
     })
 
     it('キオスクが最初の画面で手が離せても、拒否が 1 件でもあれば飛ばさない (待機中の端末が画面共有をしている)', () => {
-      expect(isSafeToReload({ screen: { step: KIOSK_FIRST_STEP, busy: false }, safe: 0, blocked: 1 })).toBe(false)
-      expect(isSafeToReload({ screen: { step: KIOSK_FIRST_STEP, busy: false }, safe: 1, blocked: 2 })).toBe(false)
+      expect(isSafeToReload({ screen: { step: KIOSK_FIRST_STEP, busy: false }, safe: 0, blocked: 1 }).safe).toBe(false)
+      expect(isSafeToReload({ screen: { step: KIOSK_FIRST_STEP, busy: false }, safe: 1, blocked: 2 }).safe).toBe(false)
       // 拒否が外れれば、今までどおり安全
-      expect(isSafeToReload({ screen: { step: KIOSK_FIRST_STEP, busy: false }, safe: 0, blocked: 0 })).toBe(true)
+      expect(isSafeToReload({ screen: { step: KIOSK_FIRST_STEP, busy: false }, safe: 0, blocked: 0 }).safe).toBe(true)
     })
 
     it.each([
@@ -80,30 +88,39 @@ describe('utils/app-update-gate', () => {
       'daily_inspection', 'carrying_items', 'instruction', 'report',
       'completed', 'interrupted', 'cancelled', 'schedule_select',
     ])('点呼が始まっている段 (%s) では飛ばさない', (step) => {
-      expect(isSafeToReload(onKiosk({ step, busy: false }))).toBe(false)
+      expect(isSafeToReload(onKiosk({ step, busy: false })).safe).toBe(false)
     })
 
     it('最初の画面でも busy なら飛ばさない (入口で止まっている / 照会中)', () => {
-      expect(isSafeToReload(onKiosk({ step: KIOSK_FIRST_STEP, busy: true }))).toBe(false)
+      expect(isSafeToReload(onKiosk({ step: KIOSK_FIRST_STEP, busy: true })).safe).toBe(false)
     })
 
     it('キオスクが載っていない画面は、誰も申告しなければ従来どおり対象外 (fail-closed)', () => {
       // システム管理画面はここに落ちる — 未配線の component を巻き込まない
-      expect(isSafeToReload(offKiosk(0, 0))).toBe(false)
+      expect(isSafeToReload(offKiosk(0, 0)).safe).toBe(false)
     })
 
     it('キオスクが載っていない画面は、安全の申告が 1 件以上あり拒否が 0 件なら安全', () => {
-      expect(isSafeToReload(offKiosk(1, 0))).toBe(true)
-      expect(isSafeToReload(offKiosk(2, 0))).toBe(true)
+      expect(isSafeToReload(offKiosk(1, 0)).safe).toBe(true)
+      expect(isSafeToReload(offKiosk(2, 0)).safe).toBe(true)
     })
 
     it('拒否が 1 件でもあれば、安全の申告があっても飛ばさない', () => {
-      expect(isSafeToReload(offKiosk(1, 1))).toBe(false)
-      expect(isSafeToReload(offKiosk(2, 1))).toBe(false)
+      expect(isSafeToReload(offKiosk(1, 1)).safe).toBe(false)
+      expect(isSafeToReload(offKiosk(2, 1)).safe).toBe(false)
     })
 
     it('拒否だけの画面も飛ばさない', () => {
-      expect(isSafeToReload(offKiosk(0, 1))).toBe(false)
+      expect(isSafeToReload(offKiosk(0, 1)).safe).toBe(false)
+    })
+
+    it('安全でないときは、どの条件で止めたかを返す (Refs ippoan/alc-app#813)', () => {
+      expect(isSafeToReload(offKiosk(1, 1))).toEqual({ safe: false, reason: 'blocked' })
+      expect(isSafeToReload({ screen: { step: KIOSK_FIRST_STEP, busy: false }, safe: 0, blocked: 1 })).toEqual({ safe: false, reason: 'blocked' })
+      expect(isSafeToReload(onKiosk({ step: 'medical', busy: false }))).toEqual({ safe: false, reason: 'screen=medical' })
+      expect(isSafeToReload(onKiosk({ step: KIOSK_FIRST_STEP, busy: true }))).toEqual({ safe: false, reason: 'screen=nfc busy' })
+      expect(isSafeToReload(offKiosk(0, 0))).toEqual({ safe: false, reason: 'no-safe' })
+      expect(isSafeToReload(offKiosk(1, 0))).toEqual({ safe: true })
     })
   })
 
@@ -187,5 +204,52 @@ describe('utils/app-update-gate', () => {
 
     expect(gate.tick()).toBe('applying')
     expect(scheduled[0]!.ms).toBe(5)
+  })
+
+  describe('入れ替えられない状態が続いたときの診断 (Refs ippoan/alc-app#813)', () => {
+    it('新版があるのに入れ替えられない状態が 30 分続いたら、理由を 1 回だけ渡す', () => {
+      const gate = makeGate()
+      gate.markUpdateAvailable()
+      context = offKiosk(0, 0)
+
+      expect(gate.tick()).toBe('not-safe')
+      now += APP_UPDATE_STUCK_WARN_MS - 1
+      expect(gate.tick()).toBe('not-safe')
+      expect(warnStuck).not.toHaveBeenCalled()
+
+      // 理由は「いま」止めている条件
+      context = offKiosk(1, 1)
+      now += 1
+      expect(gate.tick()).toBe('not-safe')
+      expect(warnStuck).toHaveBeenCalledTimes(1)
+      expect(warnStuck).toHaveBeenCalledWith('blocked')
+
+      // 以後は何時間続いても二度と出さない
+      now += APP_UPDATE_STUCK_WARN_MS * 10
+      expect(gate.tick()).toBe('not-safe')
+      expect(warnStuck).toHaveBeenCalledTimes(1)
+    })
+
+    it('新版が無いあいだは、どれだけ経っても出さない', () => {
+      const gate = makeGate()
+      context = offKiosk(0, 0)
+
+      expect(gate.tick()).toBe('no-update')
+      now += APP_UPDATE_STUCK_WARN_MS * 2
+      expect(gate.tick()).toBe('no-update')
+      expect(warnStuck).not.toHaveBeenCalled()
+    })
+
+    it('30 分経つ前に入れ替えられれば出さない', () => {
+      const gate = makeGate()
+      gate.markUpdateAvailable()
+      context = onKiosk({ step: 'medical', busy: false })
+      expect(gate.tick()).toBe('not-safe')
+
+      context = onKiosk({ step: KIOSK_FIRST_STEP, busy: false })
+      now += APP_UPDATE_STUCK_WARN_MS
+      expect(gate.tick()).toBe('applying')
+      expect(warnStuck).not.toHaveBeenCalled()
+    })
   })
 })

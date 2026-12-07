@@ -5,7 +5,7 @@ import { KIOSK_FIRST_STEP, isSafeToReload, type KioskScreen } from '~/utils/app-
 
 /** いま「新版へ載せ替えてよい」と読めるか (plugin と同じ経路で見る)。 */
 function safeNow(): boolean {
-  return isSafeToReload(readReloadContext())
+  return isSafeToReload(readReloadContext()).safe
 }
 
 describe('composables/useKioskScreen', () => {

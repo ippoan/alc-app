@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import { reactive, ref, type Ref } from 'vue'
 import plugin from '~/plugins/app-update.client'
-import { APP_UPDATE_NOTICE_MESSAGE, APP_UPDATE_NOTICE_MS, APP_UPDATE_TICK_MS, KIOSK_FIRST_STEP, type KioskScreen, type ReloadContext } from '~/utils/app-update-gate'
+import { APP_UPDATE_NOTICE_MESSAGE, APP_UPDATE_NOTICE_MS, APP_UPDATE_STUCK_WARN_MS, APP_UPDATE_TICK_MS, KIOSK_FIRST_STEP, type KioskScreen, type ReloadContext } from '~/utils/app-update-gate'
 import { RELOAD_REASON_KEY } from '~/utils/reload-reason'
 
 const notifyIntentionalReload = vi.fn()
@@ -24,7 +25,7 @@ describe('plugins/app-update.client', () => {
   let timers: Array<{ fn: () => void, ms: number }>
   let nuxtApp: { $pwa?: unknown, runWithContext: (fn: () => unknown) => unknown }
   let updateServiceWorker: ReturnType<typeof vi.fn>
-  let needRefresh: { value: boolean }
+  let needRefresh: Ref<boolean>
   let warn: ReturnType<typeof vi.spyOn>
 
   beforeEach(() => {
@@ -47,9 +48,11 @@ describe('plugins/app-update.client', () => {
     }) as unknown as typeof window.setTimeout)
 
     updateServiceWorker = vi.fn()
-    needRefresh = { value: false }
+    needRefresh = ref(false)
+    // @vite-pwa/nuxt と同じ形で渡す — `$pwa` は `reactive({ needRefresh, … })` なので、
+    // 読む側には ref が剥がれた真偽値に見える (Refs ippoan/alc-app#813)
     nuxtApp = {
-      $pwa: { needRefresh, updateServiceWorker },
+      $pwa: reactive({ needRefresh, updateServiceWorker }),
       runWithContext: (fn: () => unknown) => fn(),
     }
     ;(plugin as unknown as (app: typeof nuxtApp) => void)(nuxtApp)
@@ -154,6 +157,29 @@ describe('plugins/app-update.client', () => {
     tick()
 
     expect(document.getElementById('app-update-notice')).toBeNull()
+    expect(timers).toHaveLength(0)
+  })
+
+  it('$pwa.needRefresh は ref ではなく真偽値として読む (reactive が ref を剥がす。Refs ippoan/alc-app#813)', () => {
+    expect((nuxtApp.$pwa as { needRefresh: unknown }).needRefresh).toBe(false)
+    needRefresh.value = true
+    expect((nuxtApp.$pwa as { needRefresh: unknown }).needRefresh).toBe(true)
+    tick()
+
+    expect(timers).toHaveLength(1)
+  })
+
+  it('新版があるのに入れ替えられない状態が 30 分続いたら、理由を 1 回だけ [RELOAD-DETECT] で出す', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(0)
+    needRefresh.value = true
+    context.mockReturnValue({ screen: null, safe: 0, blocked: 0 })
+    tick()
+    now.mockReturnValue(APP_UPDATE_STUCK_WARN_MS)
+    tick()
+    tick()
+
+    const stuck = warn.mock.calls.filter(c => String(c[0]).includes('waiting not-safe'))
+    expect(stuck).toEqual([['[RELOAD-DETECT] pwa-update waiting not-safe no-safe']])
     expect(timers).toHaveLength(0)
   })
 
