@@ -1986,6 +1986,42 @@ export async function requestVeinFleet(): Promise<{ sent: number }> {
   return bearerRequest<{ sent: number }>('/api/vein-fleet/request', jwt, { method: 'POST', body: '{}' })
 }
 
+/** 端末が返す覚えの確かめの結果 (`vein_study_check` の `result`。記録の中身・点数は無い。Refs ippoan/alc-app#813) */
+export interface VeinStudyCheckDeviceResult {
+  id: number
+  employee_id?: string
+  learned?: number
+  entries?: VeinStudyCheckResult['entries']
+  /** `no_owner` / `study_unsupported` / `device_busy` */
+  error?: string
+}
+
+/** 端末の返事 (`{done, ok, result}` か `{done, ok: false, error}`)。まだ返事が無ければ `pending: true` */
+export interface VeinStudyCheckReply {
+  pending?: true
+  payload?: { done?: boolean, ok?: boolean, result?: VeinStudyCheckDeviceResult, error?: string } | null
+}
+
+/**
+ * 1 台の端末へ「枠 `id` の覚えを確かめて」の命令を出す (Refs ippoan/alc-app#813)。admin の token が要る。
+ * 返り値の `id` は命令の id ({@link getVeinStudyCheck} で返事を読む)
+ */
+export async function requestVeinStudyCheck(deviceId: string, id: number): Promise<{ id: string }> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return bearerRequest<{ id: string }>('/api/vein-fleet/study-check', jwt, {
+    method: 'POST',
+    body: JSON.stringify({ device_id: deviceId, id }),
+  })
+}
+
+/** {@link requestVeinStudyCheck} の返事を読む。admin の token が要る */
+export async function getVeinStudyCheck(commandId: string): Promise<VeinStudyCheckReply> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return bearerRequest<VeinStudyCheckReply>(`/api/vein-fleet/study-check/${encodeURIComponent(commandId)}`, jwt, { method: 'GET' })
+}
+
 /**
  * キオスクが自分の対応表を報告する。**キオスクの端末の token だけで送る** (`reportFirmware` と同じ)。
  * どの端末の表かは server が token から決める。

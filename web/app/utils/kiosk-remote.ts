@@ -9,6 +9,10 @@
  *   本番の端末は設定をオンにしても実行しない (印は端末の localStorage ではなく、サーバーが発行した鍵の中身で見る)
  * ★ 宛先 (`device_id`) が自分でない命令は実行しない (`*` は全キオスク)。購読の合図は全キオスクに届くため
  * ★ 指静脈の記録の中身 (16 進) は返さない。シリアルの行は `redactVeinLine` で伏せてから返す
+ * ★ **例外は `vein_study_check` の 1 種類だけ** (Refs ippoan/alc-app#813)。システム管理者の画面
+ *   (`VeinFleetManager`) から本番の端末の枠の覚えを確かめるため、**本番の鍵でも・端末設定がオフでも**受ける。
+ *   読むだけで枠を書き換えず、記録の中身も点数も返さない。宛先は自分 1 台だけ (`*` は受けない)。
+ *   機体が使用中 (照合中・登録中) なら読まずに `error: 'device_busy'` を返す
  */
 import type { DeepReadonly, Ref } from 'vue'
 import type { RequestTokenScope } from '~/utils/api'
@@ -20,6 +24,10 @@ import type { VeinModulePort } from '~/utils/vein-module'
 import { deleteVeinModuleEntry, loadVeinModuleEntries } from '~/utils/vein-db'
 import { redactVeinLine, snapshotVeinLines } from '~/utils/vein-line-log'
 import type { VeinMatchResult } from '~/composables/useVeinSerial'
+import { useKioskScreen } from '~/composables/useKioskScreen'
+
+/** 本番の端末でも (端末設定に関係なく) 受ける、読むだけの op (Refs ippoan/alc-app#813) */
+export const KIOSK_STUDY_CHECK_OP = 'vein_study_check'
 
 /** 端末設定の key (localStorage)。`'1'` でオン */
 export const KIOSK_REMOTE_KEY = 'alc-kiosk-remote'
@@ -119,6 +127,8 @@ export interface KioskRemoteDeps {
    * (`useVeinLogUpload().upload`)。送れたら true。渡さない画面では `log_upload` を断る
    */
   logUpload?: (reason: string) => Promise<boolean>
+  /** 機体が使用中 (照合中・登録中など) か。真なら `vein_study_check` は読まずに `device_busy` を返す */
+  isBusy?: () => boolean
 }
 
 /** `log_upload` で上げるときの理由 (R2 の記録の `reason`) */
@@ -180,7 +190,7 @@ function matchOf(port: KioskRemotePort): Record<string, unknown> | null {
  * | `firmware_update` | | 指静脈の端末のファームを最新にする (数分かかる。書き終えると画面を読み込み直す) |
  * | `vein_add_finger` | `employee_id` | 「この端末の指を足す」と同じ手順で、その人の指をこの端末で撮り直して預け、モジュールに置く (置くたびに途中経過) |
  * | `log_upload` | | 溜めた行を今すぐ R2 の device-log へ上げる (10 分ごと・不一致のときを待たずに読むため) |
- * | `vein_study_check` | `id` | 枠を書き換えずに覚えごと読み、覚えの各件が持ち主本人か・他の誰に合うかをサーバーに照らさせる (記録の中身は返さない)。持ち主が居なければ `error: 'no_owner'`、覚えを読めなければ `error: 'study_unsupported'` |
+ * | `vein_study_check` | `id` | 枠を書き換えずに覚えごと読み、覚えの各件が持ち主本人か・他の誰に合うかをサーバーに照らさせる (記録の中身は返さない)。機体が使用中なら `error: 'device_busy'`、持ち主が居なければ `error: 'no_owner'`、覚えを読めなければ `error: 'study_unsupported'` |
  */
 export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps): Promise<Record<string, unknown>> {
   const { port, scope = 'default' } = deps
@@ -290,6 +300,10 @@ export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps):
       }
       case 'vein_study_check': {
         const id = moduleId(a.id)
+        if (deps.isBusy?.()) {
+          result = { id, error: 'device_busy' }
+          break
+        }
         const owner = (await loadVeinModuleEntries()).find(e => e.moduleId === id)
         if (!owner) {
           result = { id, error: 'no_owner' }
@@ -316,7 +330,8 @@ export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps):
 
 /**
  * 購読 WS で受けた `kiosk_command` に答える (キオスクの VeinFleetHost と運行管理者席の ManagerSeatRemoteHost で共通)。
- * 端末設定がオフ・形が外れた命令・自分宛てでない命令・端末の token が無い・開発用の鍵でないときは何もしない。返事の失敗は握る
+ * 端末設定がオフ・形が外れた命令・自分宛てでない命令・端末の token が無い・開発用の鍵でないときは何もしない。返事の失敗は握る。
+ * ただし `vein_study_check` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)
  */
 export async function respondToKioskCommand(data: unknown, deps: {
   /** この端末の token (宛先の見分けに使う) */
@@ -332,12 +347,16 @@ export async function respondToKioskCommand(data: unknown, deps: {
   logUpload?: (reason: string) => Promise<boolean>
 }): Promise<void> {
   const cmd = parseKioskCommand(data)
-  if (!cmd || !readKioskRemoteEnabled()) return
+  if (!cmd) return
+  // 読むだけの覚えの確かめは、本番の端末でも端末設定に関係なく受ける (宛先は自分 1 台だけ)
+  const studyCheck = cmd.op === KIOSK_STUDY_CHECK_OP
+  if (!studyCheck && !readKioskRemoteEnabled()) return
   const token = await deps.jwt().catch(() => null)
-  // 開発用の端末の鍵だけ (本番の端末は設定がオンでも受けない)
-  if (!isDevDeviceToken(token)) return
+  // それ以外は開発用の端末の鍵だけ (本番の端末は設定がオンでも受けない)
+  if (!studyCheck && !isDevDeviceToken(token)) return
   const deviceId = kioskDeviceIdFromJwt(token)
-  if (!deviceId || (cmd.device_id !== '*' && cmd.device_id !== deviceId)) return
+  if (!deviceId) return
+  if (cmd.device_id !== deviceId && (studyCheck || cmd.device_id !== '*')) return
   const send = (payload: Record<string, unknown>) => deps.report(cmd.id, payload)
   try {
     await send(await runKioskCommand(cmd, {
@@ -347,6 +366,7 @@ export async function respondToKioskCommand(data: unknown, deps: {
       scope: deps.scope,
       firmwareUpdate: deps.firmwareUpdate,
       logUpload: deps.logUpload,
+      isBusy: () => useKioskScreen().isDeviceBusy.value,
     }))
   }
   catch (e) {

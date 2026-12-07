@@ -17,6 +17,7 @@
 import type { Forward, IntrospectClaims } from './print-relay'
 import { RECORDER_BASE } from './print-relay'
 import type { FirmwareAccess } from './firmware-relay'
+import { isFirmwareDeviceId } from './firmware-relay'
 
 /** 一覧を見る・合図を出してよい利用者の role。 */
 const VEIN_FLEET_ADMIN_ROLE = 'admin'
@@ -53,5 +54,62 @@ export function buildVeinListForward(input: {
       headers: { Authorization: input.sharedSecret, 'Content-Type': 'application/json' },
       body: JSON.stringify(input.report ?? {}),
     },
+  }
+}
+
+/**
+ * 管理者の「覚えを確かめる」(Refs ippoan/alc-app#813) で端末へ送る命令。**この 1 種類に固定する** —
+ * 端末は本番の鍵でもこの op だけは遠隔操作の設定に関係なく受ける (`utils/kiosk-remote.ts`) ので、
+ * ここで他の op を通せる形にしない。枠を読むだけで書き換えず、記録の中身は返らない
+ */
+export const VEIN_STUDY_CHECK_OP = 'vein_study_check'
+
+/** 命令の id の形 (recorder が振る UUID。path に載せるので字種を絞る) */
+const COMMAND_ID_RE = /^[A-Za-z0-9-]{1,128}$/
+
+/**
+ * `POST /api/vein-fleet/study-check` の body を読む (pure)。`device_id` は 1 台だけ (`*` = 全端末は不可)、
+ * `id` はモジュールの枠 (整数 10〜100)
+ */
+export function parseVeinStudyCheckBody(
+  body: unknown,
+): { ok: true, deviceId: string, id: number } | { ok: false, message: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, message: 'body がありません' }
+  const b = body as Record<string, unknown>
+  if (!isFirmwareDeviceId(b.device_id)) return { ok: false, message: '端末を 1 台選んでください' }
+  const id = b.id
+  if (typeof id !== 'number' || !Number.isInteger(id) || id < 10 || id > 100) {
+    return { ok: false, message: 'id は 10〜100 で指定してください' }
+  }
+  return { ok: true, deviceId: b.device_id, id }
+}
+
+/** recorder `POST /tenants/:t/kiosk-command` への forward request (op は {@link VEIN_STUDY_CHECK_OP} 固定) */
+export function buildVeinStudyCheckForward(input: {
+  sharedSecret: string
+  tenantId: string
+  deviceId: string
+  id: number
+}): Forward {
+  return {
+    url: `${RECORDER_BASE}/tenants/${encodeURIComponent(input.tenantId)}/kiosk-command`,
+    init: {
+      method: 'POST',
+      headers: { 'Authorization': input.sharedSecret, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_id: input.deviceId, op: VEIN_STUDY_CHECK_OP, args: { id: input.id } }),
+    },
+  }
+}
+
+/** recorder `GET /tenants/:t/commands/:id/result` への forward request。命令の id の形が外れていれば null */
+export function buildVeinStudyCheckResultForward(input: {
+  sharedSecret: string
+  tenantId: string
+  commandId: unknown
+}): Forward | null {
+  if (typeof input.commandId !== 'string' || !COMMAND_ID_RE.test(input.commandId)) return null
+  return {
+    url: `${RECORDER_BASE}/tenants/${encodeURIComponent(input.tenantId)}/commands/${input.commandId}/result`,
+    init: { method: 'GET', headers: { Authorization: input.sharedSecret } },
   }
 }

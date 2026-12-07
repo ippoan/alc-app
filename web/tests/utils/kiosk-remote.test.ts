@@ -1,6 +1,7 @@
 // 開発用の遠隔操作 (Refs ippoan/alc-app-s3#352): 設定・宛先の見分け・命令の実行
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { ref } from 'vue'
+import { effectScope, ref } from 'vue'
+import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
 const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn() }))
 vi.mock('~/utils/vein-module', () => ({
@@ -197,6 +198,14 @@ describe('runKioskCommand', () => {
       prep.study.mockResolvedValue(null)
       const r = await runKioskCommand(cmd('vein_study_check', { id: 12 }), { port: makePort().port, deviceId: 'k', progress: vi.fn() })
       expect(r).toMatchObject({ ok: true, result: { id: 12, employee_id: EMP, error: 'study_unsupported' } })
+      expect(api.check).not.toHaveBeenCalled()
+    })
+
+    it('機体が使用中なら device_busy (読まない・照らさない)', async () => {
+      db.load.mockResolvedValue([owner])
+      const r = await runKioskCommand(cmd('vein_study_check', { id: 12 }), { port: makePort().port, deviceId: 'k', progress: vi.fn(), isBusy: () => true })
+      expect(r).toEqual({ done: true, ok: true, op: 'vein_study_check', result: { id: 12, error: 'device_busy' } })
+      expect(prep.study).not.toHaveBeenCalled()
       expect(api.check).not.toHaveBeenCalled()
     })
 
@@ -419,5 +428,63 @@ describe('respondToKioskCommand', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     await expect(respondToKioskCommand(frame('*'), deps({ report: vi.fn(async () => { throw new Error('net') }) }))).resolves.toBeUndefined()
     expect(warn).toHaveBeenCalled()
+  })
+
+  describe('★ vein_study_check は本番の端末でも受ける (Refs ippoan/alc-app#813)', () => {
+    const PROD_JWT = jwt({ sub: 'alarm:0123456789abcdef' })
+    const OWN = 'alarm-0123456789abcdef'
+    const owner = { employeeId: EMP, moduleId: 12, updatedAt: 'v1', approved: true }
+    const study = (deviceId: string) => ({ ...frame(deviceId, 'vein_study_check'), args: { id: 12 } })
+
+    beforeEach(() => {
+      resetReloadContext()
+      db.load.mockResolvedValue([owner])
+      prep.study.mockResolvedValue(new Uint8Array([1]))
+      api.check.mockResolvedValue({ learned: 1, entries: [{ index: 0, owner_pass: true, others: [] }] })
+    })
+
+    it('端末設定がオフ・開発用の鍵でなくても、自分宛てなら答える', async () => {
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(study(OWN), d)
+      expect(d.report).toHaveBeenCalledWith('c1', {
+        done: true, ok: true, op: 'vein_study_check',
+        result: { id: 12, employee_id: EMP, learned: 1, entries: [{ index: 0, owner_pass: true, others: [] }] },
+      })
+    })
+
+    it('全端末宛て (*)・他の端末宛て・token が無いときは答えない', async () => {
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(study('*'), d)
+      await respondToKioskCommand(study('alarm-ffffffffffffffff'), d)
+      await respondToKioskCommand(study(OWN), deps({ jwt: vi.fn(async () => null), report: d.report }))
+      // 開発用の端末でも、オンでも、* は受けない
+      writeKioskRemoteEnabled(true)
+      await respondToKioskCommand(study('*'), deps({ report: d.report }))
+      expect(d.report).not.toHaveBeenCalled()
+    })
+
+    it('ほかの op は本番の端末では今までどおり答えない', async () => {
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      for (const op of ['hello', 'vein_clear', 'vein_prepare', 'serial']) {
+        await respondToKioskCommand({ ...frame(OWN, op), args: { id: 12 } }, d)
+      }
+      writeKioskRemoteEnabled(true)
+      await respondToKioskCommand(frame(OWN), d)
+      expect(d.report).not.toHaveBeenCalled()
+    })
+
+    it('機体が使用中 (画面が申告中) なら device_busy を返し、読まない', async () => {
+      const busy = ref(true)
+      const scope = effectScope()
+      scope.run(() => useKioskScreen().declareDeviceBusy(busy))
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(study(OWN), d)
+      expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'vein_study_check', result: { id: 12, error: 'device_busy' } })
+      expect(prep.study).not.toHaveBeenCalled()
+      busy.value = false
+      await respondToKioskCommand(study(OWN), d)
+      expect(prep.study).toHaveBeenCalledTimes(1)
+      scope.stop()
+    })
   })
 })
