@@ -1875,6 +1875,8 @@ export interface FirmwareReport {
   pct?: number
   reason?: string
   target_version?: string
+  /** 報告したキオスクの画面の版 (`kioskAppVersion()`。`timecard` だけ。Refs ippoan/alc-app#813) */
+  app_version?: string
 }
 
 /** 管理者の一覧の 1 行。報告に無かった値は key ごと無い。`label` は登録簿に無ければ null。 */
@@ -1894,6 +1896,8 @@ export interface FirmwareDevice {
   last_outcome?: { phase: FirmwarePhase, reason?: string, target_version?: string, at_ms: number }
   /** 管理者がこの端末へ最後に更新の合図を出した時刻 (Refs ippoan/alc-app#813) */
   requested_at_ms?: number
+  /** その端末 (Vein Station) を開いているキオスクの画面の版 (Refs ippoan/alc-app#813)。古い画面は送らない */
+  app_version?: string
 }
 
 /** 管理者の一覧 (報告の新しい順)。admin の token が要る。 */
@@ -2062,7 +2066,20 @@ export async function requestVeinRelearnReset(deviceId: string, id: number): Pro
   })
 }
 
-/** {@link requestVeinStudyCheck} / {@link requestVeinRelearnReset} の返事を読む。admin の token が要る */
+/**
+ * 1 台の端末へ「画面を新しい版へ読み込み直して」の命令を出す (Refs ippoan/alc-app#813)。admin の token が要る。
+ * 返事は覚えの確かめと同じ口 ({@link getVeinStudyCheck}) で読む (`result.from_version` か `error: no_update | device_busy`)
+ */
+export async function requestPageUpdate(deviceId: string): Promise<{ id: string }> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return bearerRequest<{ id: string }>('/api/vein-fleet/page-update', jwt, {
+    method: 'POST',
+    body: JSON.stringify({ device_id: deviceId }),
+  })
+}
+
+/** {@link requestVeinStudyCheck} / {@link requestVeinRelearnReset} / {@link requestPageUpdate} の返事を読む。admin の token が要る */
 export async function getVeinStudyCheck(commandId: string): Promise<VeinStudyCheckReply> {
   const jwt = getAccessToken?.()
   if (!jwt) throw new Error('ログインが必要です')

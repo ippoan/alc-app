@@ -20,6 +20,8 @@ const veinSerial = useVeinSerial()
 const managerToken = useManagerDeviceToken()
 /** 遠隔操作の `firmware_update` で使う (画面の更新と同じ手順・同じ「更新中」の印) */
 const serialOta = useSerialOta()
+/** 管理者の「画面を更新」(`page_update`) の入口 (`~/plugins/app-update.client` の gate。命令は Nuxt の外で届くので setup で取る) */
+const { $appUpdate } = useNuxtApp()
 const { isDeviceBusy } = useKioskScreen()
 
 /** 1 台指定の更新の合図。自分宛てなら預け、機体が空いていれば走らせる */
@@ -45,6 +47,7 @@ const seatWatch = useTimecardWatch({
       scope: 'manager-device',
       firmwareUpdate: () => serialOta.run(VEIN_FIRMWARE_TARGET),
       logUpload: reason => useVeinLogUpload().upload(reason),
+      pageUpdate: $appUpdate.applyNow,
       report: (id, payload) => reportKioskCommandResult(id, payload, 'manager-device'),
     })
   },

@@ -21,6 +21,7 @@ import {
   APP_UPDATE_RELOAD_REASON,
   APP_UPDATE_TICK_MS,
   createAppUpdateGate,
+  type AppUpdateApplyNowResult,
 } from '~/utils/app-update-gate'
 import { readReloadContext } from '~/composables/useKioskScreen'
 import { RELOAD_REASON_KEY } from '~/utils/reload-reason'
@@ -90,9 +91,26 @@ export default defineNuxtPlugin({
       warnStuck: (reason) => { console.warn(`[RELOAD-DETECT] pwa-update waiting not-safe ${reason}`) },
     })
 
-    window.setInterval(() => {
+    /** 新しい版が waiting になっていれば gate に伝える (SW の update 確認はしない。定期の確認に任せる) */
+    const syncUpdateAvailable = () => {
       if (pwaOf()?.needRefresh === true) gate.markUpdateAvailable()
+    }
+
+    window.setInterval(() => {
+      syncUpdateAvailable()
       gate.tick()
     }, APP_UPDATE_TICK_MS)
+
+    return {
+      provide: {
+        /** 管理者の「画面を更新」(遠隔命令 `page_update`) の入口 (Refs ippoan/alc-app#813)。`~/utils/kiosk-remote` が使う */
+        appUpdate: {
+          applyNow: (dry: boolean): AppUpdateApplyNowResult => {
+            syncUpdateAvailable()
+            return gate.applyNow(dry)
+          },
+        },
+      },
+    }
   },
 })

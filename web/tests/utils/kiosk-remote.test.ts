@@ -38,6 +38,7 @@ import {
   type KioskRemotePort,
 } from '~/utils/kiosk-remote'
 import type { VeinMatchResult } from '~/composables/useVeinSerial'
+import type { AppUpdateApplyNowResult } from '~/utils/app-update-gate'
 
 const EMP = '0f8fad5b-d9cb-469f-a165-70867728950e'
 
@@ -135,7 +136,7 @@ describe('画面の版 (Refs ippoan/alc-app#813)', () => {
   })
 
   it('命令ごとに要る版を持つ', () => {
-    expect(KIOSK_OP_MIN_VERSION).toEqual({ vein_study_check: 'v0.0.637', vein_relearn_reset: 'v0.0.639' })
+    expect(KIOSK_OP_MIN_VERSION).toEqual({ vein_study_check: 'v0.0.637', vein_relearn_reset: 'v0.0.639', page_update: 'v0.0.646' })
   })
 
   it('★ タグの形の版を数で比べる (版が無い・形の外れた版は足りない扱い)', () => {
@@ -443,6 +444,7 @@ describe('respondToKioskCommand', () => {
     port: makePort().port,
     scope: 'manager-device' as const,
     report: vi.fn(async () => {}),
+    pageUpdate: vi.fn((_dry: boolean): AppUpdateApplyNowResult => 'no_update'),
     ...over,
   })
 
@@ -567,6 +569,54 @@ describe('respondToKioskCommand', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     await expect(respondToKioskCommand(frame('*'), deps({ report: vi.fn(async () => { throw new Error('net') }) }))).resolves.toBeUndefined()
     expect(warn).toHaveBeenCalled()
+  })
+
+  describe('★ page_update (管理者の「画面を更新」) は本番の端末でも受ける (Refs ippoan/alc-app#813)', () => {
+    const PROD_JWT = jwt({ sub: 'alarm:0123456789abcdef' })
+    const OWN = 'alarm-0123456789abcdef'
+    const pageUpdate = (deviceId: string) => frame(deviceId, 'page_update')
+
+    beforeEach(() => resetReloadContext())
+
+    it('★ 入れ替えられるなら from_version の返事を送り終えてから 1 回だけ入れ替える', async () => {
+      const order: string[] = []
+      const gate = vi.fn((dry: boolean): AppUpdateApplyNowResult => {
+        order.push(dry ? 'dry' : 'apply')
+        return dry ? 'ready' : 'applied'
+      })
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT), pageUpdate: gate, report: vi.fn(async () => { order.push('report') }) })
+      await respondToKioskCommand(pageUpdate(OWN), d)
+      expect(order).toEqual(['dry', 'report', 'apply'])
+      expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: true, op: 'page_update', result: { from_version: 'dev' } })
+    })
+
+    it('★ 判定は載せ替えの止め (holdReloadWhile) の外で行う (自分の止めを数えない)', async () => {
+      const seen: number[] = []
+      const gate = vi.fn((_dry: boolean): AppUpdateApplyNowResult => {
+        seen.push(readReloadContext().blocked)
+        return 'ready'
+      })
+      await respondToKioskCommand(pageUpdate(OWN), deps({ jwt: vi.fn(async () => PROD_JWT), pageUpdate: gate }))
+      expect(seen).toEqual([0, 0])
+    })
+
+    it('新しい版が waiting でなければ no_update、使用中なら device_busy で断り、入れ替えない', async () => {
+      for (const [verdict, error] of [['no_update', 'no_update'], ['not_safe', 'device_busy']] as const) {
+        const gate = vi.fn((_dry: boolean): AppUpdateApplyNowResult => verdict)
+        const d = deps({ jwt: vi.fn(async () => PROD_JWT), pageUpdate: gate })
+        await respondToKioskCommand(pageUpdate(OWN), d)
+        expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: false, op: 'page_update', error })
+        expect(gate.mock.calls).toEqual([[true]])
+      }
+    })
+
+    it('全端末宛て (*)・他の端末宛ては受けない', async () => {
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(pageUpdate('*'), d)
+      await respondToKioskCommand(pageUpdate('alarm-ffffffffffffffff'), d)
+      expect(d.report).not.toHaveBeenCalled()
+      expect(d.pageUpdate).not.toHaveBeenCalled()
+    })
   })
 
   describe('★ vein_study_check は本番の端末でも受ける (Refs ippoan/alc-app#813)', () => {

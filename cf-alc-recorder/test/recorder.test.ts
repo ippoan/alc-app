@@ -1821,6 +1821,18 @@ describe("parseOtaReport", () => {
     }
   });
 
+  it("画面の版 (app_version) は形が合うものだけ残す (Refs ippoan/alc-app#813)", () => {
+    for (const app_version of ["v0.0.646", "a".repeat(40), "1.0.0+build-1"]) {
+      expect(parseOtaReport({ ...base, app_version })).toStrictEqual({
+        ok: true,
+        report: { ...base, app_version },
+      });
+    }
+    for (const app_version of ["", "v".repeat(65), "v 1", "<x>", 1, null]) {
+      expect(parseOtaReport({ ...base, app_version })).toStrictEqual({ ok: true, report: base });
+    }
+  });
+
   it("未知の key は取り出さない", () => {
     expect(
       parseOtaReport({ ...base, tenant_id: "other", reported_at_ms: 1, extra: { nested: true } }),
