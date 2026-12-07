@@ -62,6 +62,21 @@ describe('useCamUpdate', () => {
     expect(update.state.value).toBe('latest')
   })
 
+  it('forceCheck は force:true を送って確認中に。確認中・閉じたチャネルでは送らない', () => {
+    const { update, ch } = setup()
+    update.forceCheck()
+    expect(ch!.send).toHaveBeenCalledWith(JSON.stringify({ type: 'update', action: 'check', force: true }))
+    expect(update.state.value).toBe('checking')
+    update.forceCheck()
+    update.check()
+    expect(ch!.send).toHaveBeenCalledTimes(1)
+    ch!.emit('message', { type: 'update', event: 'state', state: 'deferred' })
+    ch!.readyState = 'closed'
+    update.forceCheck()
+    expect(ch!.send).toHaveBeenCalledTimes(1)
+    expect(update.state.value).toBe('deferred')
+  })
+
   it('結果は host の文言を優先し、無ければ状態の名前を出す (他の人が押した結果も出る)', () => {
     const { update, ch } = setup()
     ch!.emit('message', { type: 'update', event: 'state', state: 'installed', message: 'host を v0.4.6 にしました (次の起動から)' })

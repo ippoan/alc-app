@@ -58,6 +58,16 @@ const versions = computed(() => {
     full: `拠点 PC: host v${caps.host}・拡張 ${ext}`,
   }
 })
+// 拡張の入れ替えが後回しになった / host と拡張の版がずれている (後回しの後に繋ぎ直した等) ときは強制で切り替えられる
+const canForceUpdate = computed(() => {
+  if (hostUpdate.state.value === 'deferred') return true
+  const caps = hostUpdate.caps.value
+  return !!caps?.extension && caps.extension !== caps.host
+})
+function forceUpdate() {
+  if (!confirm('見ている人の映像が一度切れます。強制で切り替えますか？')) return
+  hostUpdate.forceCheck()
+}
 watch(() => props.updateAllCount, () => {
   if (hostUpdate.caps.value) hostUpdate.check()
 })
@@ -316,6 +326,15 @@ onUnmounted(() => {
             @click="hostUpdate.check()"
           >
             更新を確認
+          </button>
+          <button
+            v-if="canForceUpdate"
+            class="shrink-0 px-2 py-0.5 rounded border border-red-300 text-red-700 hover:bg-red-50 disabled:opacity-50"
+            :disabled="hostUpdate.state.value === 'checking'"
+            data-testid="cam-tile-update-force"
+            @click="forceUpdate"
+          >
+            強制で切り替える
           </button>
           <span
             v-if="hostUpdate.message.value"
