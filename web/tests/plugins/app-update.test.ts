@@ -110,7 +110,7 @@ describe('plugins/app-update.client', () => {
     expect(timers).toHaveLength(0)
   })
 
-  it('最初の画面へ戻ってきたら告知を出し、grace と理由を残してから入れ替える', () => {
+  it('最初の画面へ戻ってきたら告知を出し、猶予後に grace と理由を残してから入れ替える', () => {
     needRefresh.value = true
     context.mockReturnValue(onKiosk({ step: 'report', busy: false }))
     tick()
@@ -120,15 +120,47 @@ describe('plugins/app-update.client', () => {
     tick()
 
     expect(document.getElementById('app-update-notice')?.textContent).toBe(APP_UPDATE_NOTICE_MESSAGE)
-    expect(sessionStorage.getItem(RELOAD_REASON_KEY)).toMatch(/^pwa-update at \d/)
-    expect(notifyIntentionalReload).toHaveBeenCalledTimes(1)
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[RELOAD-DETECT]'))
 
-    // 告知だけでは飛ばない — 猶予が明けて初めて skipWaiting を送る
+    // 告知だけでは飛ばない — 猶予が明けて確かめ直してから grace と skipWaiting
+    expect(sessionStorage.getItem(RELOAD_REASON_KEY)).toBeNull()
+    expect(notifyIntentionalReload).not.toHaveBeenCalled()
     expect(updateServiceWorker).not.toHaveBeenCalled()
     expect(timers).toEqual([{ fn: expect.any(Function), ms: APP_UPDATE_NOTICE_MS }])
     timers[0]!.fn()
+    expect(sessionStorage.getItem(RELOAD_REASON_KEY)).toMatch(/^pwa-update at \d/)
+    expect(notifyIntentionalReload).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[RELOAD-DETECT]'))
     expect(updateServiceWorker).toHaveBeenCalledTimes(1)
+  })
+
+  it('告知の猶予の間に点呼が始まったら、告知を消して入れ替えない', () => {
+    needRefresh.value = true
+    tick()
+    expect(document.getElementById('app-update-notice')).not.toBeNull()
+
+    context.mockReturnValue(onKiosk({ step: 'face_auth', busy: false }))
+    timers[0]!.fn()
+
+    expect(document.getElementById('app-update-notice')).toBeNull()
+    expect(sessionStorage.getItem(RELOAD_REASON_KEY)).toBeNull()
+    expect(notifyIntentionalReload).not.toHaveBeenCalled()
+    expect(updateServiceWorker).not.toHaveBeenCalled()
+
+    // 最初の画面に戻れば、また告知から始まる
+    context.mockReturnValue(onKiosk({ step: KIOSK_FIRST_STEP, busy: false }))
+    tick()
+    expect(document.getElementById('app-update-notice')?.textContent).toBe(APP_UPDATE_NOTICE_MESSAGE)
+    expect(timers).toHaveLength(2)
+  })
+
+  it('取り消すときに告知が既に無くても落ちない', () => {
+    needRefresh.value = true
+    tick()
+    document.getElementById('app-update-notice')?.remove()
+
+    context.mockReturnValue(onKiosk({ step: 'face_auth', busy: false }))
+    expect(() => timers[0]!.fn()).not.toThrow()
+    expect(updateServiceWorker).not.toHaveBeenCalled()
   })
 
   it('告知は二重に挿さず、以後の tick でも予約は増えない', () => {

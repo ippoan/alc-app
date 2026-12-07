@@ -57,6 +57,11 @@ function renderNotice(message: string): void {
   document.body.appendChild(el)
 }
 
+/** 告知を消す (猶予の間に安全でなくなって入れ替えを取り消したとき)。 */
+function clearNotice(): void {
+  document.getElementById(NOTICE_ID)?.remove()
+}
+
 export default defineNuxtPlugin({
   name: 'app-update',
   enforce: 'post',
@@ -68,6 +73,7 @@ export default defineNuxtPlugin({
       context: readReloadContext,
       noticeMs: APP_UPDATE_NOTICE_MS,
       notice: renderNotice,
+      clearNotice,
       beforeApply: () => {
         const at = new Date().toLocaleTimeString('ja-JP')
         sessionStorage.setItem(RELOAD_REASON_KEY, `${APP_UPDATE_RELOAD_REASON} at ${at}`)
