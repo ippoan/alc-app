@@ -85,6 +85,9 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   // cam-room (拠点カメラ) に繋いでいる。音声を送受信で答えるのはこのときだけ
   let camRoom = false
   const ICE_GATHERING_TIMEOUT_MS = 5000
+  // ptz の caps を求める hello の間隔と回数 (初回を含む)
+  const CAPS_HELLO_INTERVAL_MS = 2000
+  const CAPS_HELLO_MAX = 5
 
   const rtcConfig: RTCConfiguration = {
     iceServers: [
@@ -137,6 +140,64 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     }
     lastStatsBytes = -1
   }
+
+  // 拠点カメラの host は `ptz` が開いた直後に 1 回だけ `caps` (ptz / talk / update の 3 通) を送る。
+  // 取りこぼすと方向キー・版の行・押して話すが出ないまま戻らないので、こちらから `hello` で求め、
+  // ptz の `caps` が届くまで送り直す (Refs ippoan/alc-app#824)。`hello` を知らない古い host は黙って捨てる
+  // ので、返事が無くても何も表示しない。読む側 (useCamPtz 等) は caps の受け方を変えない
+  let stopCapsHello: (() => void) | null = null
+
+  function startCapsHello(ch: RTCDataChannel) {
+    let sent = 0
+    let timer: ReturnType<typeof setInterval> | null = null
+    const now = () => new Date().toISOString()
+    function stop() {
+      if (timer) clearInterval(timer)
+      timer = null
+      ch.removeEventListener('open', onOpen)
+      ch.removeEventListener('message', onMessage)
+    }
+    function hello() {
+      if (ch.readyState !== 'open' || sent >= CAPS_HELLO_MAX) return stop()
+      sent += 1
+      ch.send(JSON.stringify({ type: 'hello' }))
+    }
+    function onOpen() {
+      log('ptz channel open', now())
+      hello()
+      timer = setInterval(hello, CAPS_HELLO_INTERVAL_MS)
+    }
+    function onMessage(ev: MessageEvent) {
+      let msg: { type?: unknown, event?: unknown }
+      try {
+        msg = JSON.parse(String(ev.data))
+      }
+      catch {
+        return
+      }
+      if (msg?.type !== 'ptz' || msg.event !== 'caps') return
+      log('ptz caps received', now())
+      stop()
+    }
+    // close はログのために caps の後も・チャネルが替わった後も聞く (一時的な disconnected で
+    // ptzChannel が null になった後に本当に閉じたかを切り分けるため)
+    function onClose() {
+      log('ptz channel close', now())
+      stop()
+      ch.removeEventListener('close', onClose)
+    }
+    ch.addEventListener('message', onMessage)
+    ch.addEventListener('close', onClose)
+    if (ch.readyState === 'open') onOpen()
+    else ch.addEventListener('open', onOpen)
+    return stop
+  }
+
+  // チャネルが替わった・null になったら前のチャネルへの求めを止める
+  watch(ptzChannel, (ch) => {
+    stopCapsHello?.()
+    stopCapsHello = ch ? startCapsHello(ch) : null
+  }, { flush: 'sync' })
 
   /** extraIceServers = cam-room の見る側が signaling から受け取った TURN の中継 (無ければ STUN だけ) */
   function createPeerConnection(extraIceServers: RTCIceServer[] = []) {

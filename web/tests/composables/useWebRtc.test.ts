@@ -48,6 +48,31 @@ class MockWebSocket {
   }
 }
 
+// --- Fake RTCDataChannel (ptz) ---
+class FakeChannel {
+  label = 'ptz'
+  send = vi.fn()
+  private listeners: Record<string, Set<(ev?: any) => void>> = {}
+  constructor(public readyState: RTCDataChannelState = 'connecting') {}
+  addEventListener(type: string, fn: (ev?: any) => void) {
+    (this.listeners[type] ??= new Set()).add(fn)
+  }
+  removeEventListener(type: string, fn: (ev?: any) => void) {
+    this.listeners[type]?.delete(fn)
+  }
+  emit(type: string, ev?: any) {
+    for (const fn of [...(this.listeners[type] ?? [])]) fn(ev)
+  }
+  open() {
+    this.readyState = 'open'
+    this.emit('open')
+  }
+  close() {
+    this.readyState = 'closed'
+    this.emit('close')
+  }
+}
+
 // --- Mock RTCPeerConnection ---
 let pcInstances: MockRTCPeerConnection[] = []
 
@@ -633,7 +658,7 @@ describe('useWebRtc', () => {
     await rtc.connect('wss://sig.example.com', 'cam-1', 'cam-room')
     const ws = getWs()
     const pc = getPc() as any
-    const ch = { label: 'ptz' }
+    const ch = new FakeChannel()
     pc.ondatachannel({ channel: { label: 'other' } })
     expect(rtc.ptzChannel.value).toBeNull()
     pc.ondatachannel({ channel: ch })
@@ -650,6 +675,86 @@ describe('useWebRtc', () => {
     pc.ondatachannel({ channel: ch })
     rtc.disconnect()
     expect(rtc.ptzChannel.value).toBeNull()
+  })
+
+  describe('ptz の caps を hello で求める (Refs ippoan/alc-app#824)', () => {
+    const HELLO = JSON.stringify({ type: 'hello' })
+    const CAPS = JSON.stringify({ type: 'ptz', event: 'caps', dirs: ['up'], home: true, presets: [], zoom: false })
+
+    async function openPtz(readyState: RTCDataChannelState = 'connecting') {
+      const rtc = useWebRtc('admin')
+      await rtc.connect('wss://sig.example.com', 'cam-1', 'cam-room')
+      const ws = getWs()
+      const pc = getPc() as any
+      const ch = new FakeChannel(readyState)
+      pc.ondatachannel({ channel: ch })
+      return { rtc, ws, pc, ch }
+    }
+
+    it('open で hello を送り、caps が来たら送り直しを止める', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const { ch } = await openPtz()
+      expect(ch.send).not.toHaveBeenCalled()
+      ch.open()
+      expect(ch.send).toHaveBeenCalledTimes(1)
+      expect(ch.send).toHaveBeenLastCalledWith(HELLO)
+      vi.advanceTimersByTime(2000)
+      expect(ch.send).toHaveBeenCalledTimes(2)
+      // ptz の caps 以外・壊れた JSON・null は無視して送り直しを続ける
+      ch.emit('message', { data: 'not json' })
+      ch.emit('message', { data: 'null' })
+      ch.emit('message', { data: JSON.stringify({ type: 'talk', event: 'caps' }) })
+      ch.emit('message', { data: JSON.stringify({ type: 'ptz', event: 'result', ok: true }) })
+      vi.advanceTimersByTime(2000)
+      expect(ch.send).toHaveBeenCalledTimes(3)
+      ch.emit('message', { data: CAPS })
+      vi.advanceTimersByTime(20000)
+      expect(ch.send).toHaveBeenCalledTimes(3)
+      const lines = logSpy.mock.calls.map(c => c.join(' '))
+      expect(lines.some(l => l.startsWith('[useWebRtc:admin] ptz channel open '))).toBe(true)
+      expect(lines.some(l => l.startsWith('[useWebRtc:admin] ptz caps received '))).toBe(true)
+      // caps の後も close はログに出す
+      ch.close()
+      expect(logSpy.mock.calls.map(c => c.join(' ')).some(l => l.startsWith('[useWebRtc:admin] ptz channel close '))).toBe(true)
+    })
+
+    it('既に open のチャネルが来たらすぐ求める。返事が無ければ 5 回で止まり、何も表示しない', async () => {
+      const { rtc, ch } = await openPtz('open')
+      expect(ch.send).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(2000 * 10)
+      expect(ch.send).toHaveBeenCalledTimes(5)
+      expect(ch.send.mock.calls.every(c => c[0] === HELLO)).toBe(true)
+      expect(rtc.error.value).toBeNull()
+    })
+
+    it('チャネルが閉じたら止まる (close の合図が来なくても、送るときに open でなければ止まる)', async () => {
+      const { ch } = await openPtz('open')
+      ch.close()
+      vi.advanceTimersByTime(20000)
+      expect(ch.send).toHaveBeenCalledTimes(1)
+
+      const b = await openPtz('open')
+      b.ch.readyState = 'closing'
+      vi.advanceTimersByTime(20000)
+      expect(b.ch.send).toHaveBeenCalledTimes(1)
+    })
+
+    it('チャネルが替わった・null になったら前のチャネルへは送らない。開く前に外れたら open でも送らない', async () => {
+      const { pc, ch } = await openPtz('open')
+      const next = new FakeChannel('open')
+      pc.ondatachannel({ channel: next })
+      vi.advanceTimersByTime(20000)
+      expect(ch.send).toHaveBeenCalledTimes(1)
+      expect(next.send).toHaveBeenCalledTimes(5)
+
+      const c = await openPtz()
+      c.pc.connectionState = 'disconnected'
+      c.pc.onconnectionstatechange?.()
+      expect(c.rtc.ptzChannel.value).toBeNull()
+      c.ch.open()
+      vi.advanceTimersByTime(20000)
+      expect(c.ch.send).not.toHaveBeenCalled()
+    })
   })
 
   it('cam-room の offer に音声があれば sendrecv で答えて camAudioSender に出す。peer_left・failed・disconnect で null に戻る', async () => {
