@@ -70,6 +70,14 @@ describe('CamClipsManager 一覧', () => {
     expect(w.find(t('row-device-pending')).exists()).toBe(false)
     expect(row).toContain('2026-10-23 12:58:00')
   })
+  it('設定画面のリンクは宛先を書ける人の、入口のあるカメラだけ', async () => {
+    const kushiro = { ...CAM, vpc_binding: 'CAM_KUSHIRO' }
+    const link = (await mountIt(true, [kushiro])).find(t('settings-link'))
+    expect(link.attributes('href')).toBe('https://cam-kushiro.mtamaramu.com/')
+    expect(link.attributes('target')).toBe('_blank')
+    expect((await mountIt(false, [kushiro])).find(t('settings-link')).exists()).toBe(false)
+    expect((await mountIt(true, [CAM])).find(t('settings-link')).exists()).toBe(false)
+  })
   it('カメラが無い・取り込みを止めている・端末なし・パスワード未設定', async () => {
     expect((await mountIt(true, [])).find(t('empty')).exists()).toBe(true)
     const w = await mountIt(true, [{ ...CAM, vpc_binding: null, recording: false, has_password: false, device_ids: [], rec_username: null, rec_scanned_until: null }])

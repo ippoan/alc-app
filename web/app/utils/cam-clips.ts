@@ -216,6 +216,22 @@ export function rtspPortError(port: string): string | null {
   return /^\d+$/.test(p) && Number(p) >= 1 && Number(p) <= 65535 ? null : 'RTSP のポートは 1〜65535 にしてください'
 }
 
+/**
+ * カメラの設定画面 (カメラ自身の Web 画面) への入口。拠点の Tunnel の公開ホスト名で、Cloudflare Access が
+ * 開発者 1 人だけを通す。宛先を書ける (= 開発者の Google ログイン) ときだけ一覧に出す。binding を足したらここにも足す
+ */
+const CAM_SETTINGS_URLS: Record<string, string> = {
+  CAM_KUSHIRO: 'https://cam-kushiro.mtamaramu.com/',
+  CAM_KITAKYU: 'https://cam-kitakyu.mtamaramu.com/',
+  CAM_OHSAKA: 'https://cam-ohsaka.mtamaramu.com/',
+  CAM_TS_NS320W_55: 'https://cam-honsha.mtamaramu.com/',
+}
+
+/** カメラの設定画面の URL。入口の無いカメラは null */
+export function camSettingsUrl(c: Pick<CamClipsCamera, 'vpc_binding'>): string | null {
+  return (c.vpc_binding && CAM_SETTINGS_URLS[c.vpc_binding]) || null
+}
+
 /** 一覧に出す RTSP の接続先。IP とパスが揃っていなければ「未設定」 */
 export function rtspLabel(c: Pick<CamClipsCamera, 'lan_ip' | 'rtsp_port' | 'rtsp_path'>): string {
   if (!c.lan_ip || !c.rtsp_path) return '未設定'
