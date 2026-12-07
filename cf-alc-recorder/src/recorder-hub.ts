@@ -353,7 +353,12 @@ export interface VeinListReport {
   entries: VeinListEntry[];
   module_users?: number;
   module_max?: number;
+  /** 報告したキオスクの画面 (web) の版 (本番はタグ `v0.0.639`、staging は commit SHA。Refs ippoan/alc-app#813)。古い画面は送らない */
+  app_version?: string;
 }
+
+/** 画面の版の形 (字種 `[0-9A-Za-z.+-]`・長さ 64 まで。staging の commit SHA 40 字も入る)。外れたら捨てる */
+const APP_VERSION_RE = /^[0-9A-Za-z.+-]{1,64}$/;
 
 type VeinListState = VeinListReport & { reported_at_ms: number };
 
@@ -426,6 +431,9 @@ export function parseVeinListReport(body: unknown): ParseVeinListReportResult {
   const report: VeinListReport = { device_id: src.device_id, entries };
   if (isVeinModuleCount(src.module_users)) report.module_users = src.module_users;
   if (isVeinModuleCount(src.module_max)) report.module_max = src.module_max;
+  if (typeof src.app_version === "string" && APP_VERSION_RE.test(src.app_version)) {
+    report.app_version = src.app_version;
+  }
   return { ok: true, report };
 }
 

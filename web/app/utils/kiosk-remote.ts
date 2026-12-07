@@ -36,6 +36,36 @@ export const KIOSK_RELEARN_RESET_OP = 'vein_relearn_reset'
 /** システム管理者の画面から本番の端末へ送る op (自分 1 台宛てなら端末設定・開発用の鍵に関係なく受ける) */
 const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP])
 
+/**
+ * 管理者の命令を受けられる最初の画面の版 (Refs ippoan/alc-app#813)。これより古い画面は命令を知らずに黙って捨てる
+ * ので、管理画面 (`VeinFleetManager`) はボタンを押させない
+ */
+export const KIOSK_OP_MIN_VERSION: Readonly<Record<typeof KIOSK_STUDY_CHECK_OP | typeof KIOSK_RELEARN_RESET_OP, string>> = {
+  [KIOSK_STUDY_CHECK_OP]: 'v0.0.637',
+  [KIOSK_RELEARN_RESET_OP]: 'v0.0.639',
+}
+
+/** この画面の版 (`runtimeConfig.public.appVersion`。画面の右下の版の表示と同じ値。本番はタグ、staging は commit SHA、手元は `dev`) */
+export function kioskAppVersion(): string {
+  return String(useRuntimeConfig().public.appVersion)
+}
+
+/**
+ * 画面の版 `version` が `min` (`v0.0.637` の形) 以上か。版が無い (報告に載らない古い画面) は false。
+ * タグの形でない版 (`dev`・staging の commit SHA) は main から作った開発中の画面なので比べずに true
+ */
+export function kioskVersionAtLeast(version: string | null | undefined, min: string): boolean {
+  if (!version) return false
+  const parse = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number)
+  const have = parse(version)
+  if (!have) return version === 'dev' || /^[0-9a-f]{40}$/.test(version)
+  const want = parse(min)!
+  for (let i = 0; i < 3; i++) {
+    if (have[i] !== want[i]) return have[i]! > want[i]!
+  }
+  return true
+}
+
 /** 端末設定の key (localStorage)。`'1'` でオン */
 export const KIOSK_REMOTE_KEY = 'alc-kiosk-remote'
 
@@ -364,10 +394,12 @@ function resultError(result: unknown): string {
 
 /**
  * 購読 WS で受けた `kiosk_command` に答える (キオスクの VeinFleetHost と運行管理者席の ManagerSeatRemoteHost で共通)。
- * 端末設定がオフ・形が外れた命令・自分宛てでない命令・端末の token が無い・開発用の鍵でないときは何もしない。返事の失敗は握る。
+ * 形が外れた命令・自分宛てでない命令・端末の token が無いときは何もしない。自分宛てでも端末設定がオフ・開発用の鍵でない
+ * (本番の端末に来た開発用の命令・知らない op) ときは実行せず `{error: 'not_accepted', app_version}` で断る (`*` 宛ては黙って捨てる)。
+ * 返事の失敗は握る。
  * ただし `vein_study_check` と `vein_relearn_reset` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
- * 実行してから返事を送り終えるまで、新しい版への載せ替えを止める (`holdReloadWhile`)。受信・見送り・実行の始まりと終わり・返事の成否を
- * `[kiosk-remote] …` で 1 行ずつ残す (生体データ・記録の中身は載せない)
+ * 実行してから返事を送り終えるまで (断るときも返事を送り終えるまで)、新しい版への載せ替えを止める (`holdReloadWhile`)。
+ * 受信・見送り・実行の始まりと終わり・返事の成否を `[kiosk-remote] …` で 1 行ずつ残す (生体データ・記録の中身は載せない)
  */
 export async function respondToKioskCommand(data: unknown, deps: {
   /** この端末の token (宛先の見分けに使う) */
@@ -386,39 +418,18 @@ export async function respondToKioskCommand(data: unknown, deps: {
   if (!cmd) return
   const busy = useKioskScreen().isDeviceBusy.value
   console.log(`[kiosk-remote] 受信 id=${cmd.id} op=${cmd.op} to=${cmd.device_id} busy=${busy}`)
-  // システム管理者の覚えの確かめ・消すは、本番の端末でも端末設定に関係なく受ける (宛先は自分 1 台だけ)
-  const adminSlot = ADMIN_SLOT_OPS.has(cmd.op)
-  if (!adminSlot && !readKioskRemoteEnabled()) {
-    console.log(`[kiosk-remote] 見送り id=${cmd.id} 端末設定がオフ`)
-    return
-  }
   const token = await deps.jwt().catch(() => null)
-  // それ以外は開発用の端末の鍵だけ (本番の端末は設定がオンでも受けない)
-  if (!adminSlot && !isDevDeviceToken(token)) {
-    console.log(`[kiosk-remote] 見送り id=${cmd.id} 開発用の鍵でない`)
-    return
-  }
   const deviceId = kioskDeviceIdFromJwt(token)
   if (!deviceId) {
     console.log(`[kiosk-remote] 見送り id=${cmd.id} 端末の token が無い`)
     return
   }
-  const mine = cmd.device_id === deviceId || (!adminSlot && cmd.device_id === '*')
-  console.log(`[kiosk-remote] 宛先 id=${cmd.id} self=${deviceId} mine=${mine}`)
-  if (!mine) return
+  const toMe = cmd.device_id === deviceId
   const send = (payload: Record<string, unknown>) => deps.report(cmd.id, payload)
-  // 結果を返し終わるまで、新しい版への載せ替え (画面の読み込み直し) を止める。読み込み直すと命令ごと消える (Refs ippoan/alc-app#813)
-  await holdReloadWhile(async () => {
+  /** 返事を送る。送り終えるまで新しい版への載せ替え (画面の読み込み直し) を止める。読み込み直すと命令ごと消える (Refs ippoan/alc-app#813) */
+  const reply = (produce: () => Promise<Record<string, unknown>>) => holdReloadWhile(async () => {
     try {
-      await send(await runKioskCommand(cmd, {
-        port: deps.port,
-        deviceId,
-        progress: send,
-        scope: deps.scope,
-        firmwareUpdate: deps.firmwareUpdate,
-        logUpload: deps.logUpload,
-        isBusy: () => useKioskScreen().isDeviceBusy.value,
-      }))
+      await send(await produce())
       console.log(`[kiosk-remote] 返事 id=${cmd.id} op=${cmd.op} sent=true`)
     }
     catch (e) {
@@ -426,4 +437,27 @@ export async function respondToKioskCommand(data: unknown, deps: {
       console.warn('[kiosk-remote] 返事を送れませんでした:', e)
     }
   })
+  // システム管理者の覚えの確かめ・消すは、本番の端末でも端末設定に関係なく受ける (宛先は自分 1 台だけ)。
+  // それ以外は端末設定がオンの開発用の端末の鍵だけ (本番の端末は設定がオンでも受けない)
+  const adminSlot = ADMIN_SLOT_OPS.has(cmd.op)
+  const refusal = adminSlot ? null : !readKioskRemoteEnabled() ? '端末設定がオフ' : !isDevDeviceToken(token) ? '開発用の鍵でない' : null
+  if (refusal) {
+    console.log(`[kiosk-remote] 見送り id=${cmd.id} ${refusal}`)
+    // 自分宛てなのに受けない命令は、黙って捨てずに断る (管理画面が 60 秒待って「返事がありません」にならないように)。
+    // * 宛て・他の端末宛ては今までどおり黙って捨てる
+    if (toMe) await reply(async () => ({ done: true, ok: false, op: cmd.op, error: 'not_accepted', app_version: kioskAppVersion() }))
+    return
+  }
+  const mine = toMe || (!adminSlot && cmd.device_id === '*')
+  console.log(`[kiosk-remote] 宛先 id=${cmd.id} self=${deviceId} mine=${mine}`)
+  if (!mine) return
+  await reply(() => runKioskCommand(cmd, {
+    port: deps.port,
+    deviceId,
+    progress: send,
+    scope: deps.scope,
+    firmwareUpdate: deps.firmwareUpdate,
+    logUpload: deps.logUpload,
+    isBusy: () => useKioskScreen().isDeviceBusy.value,
+  }))
 }

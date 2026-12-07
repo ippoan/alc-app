@@ -2198,6 +2198,21 @@ describe("parseVeinListReport", () => {
     });
   });
 
+  it("画面の版 (app_version) は形が合えば残し、外れたら捨てる (Refs ippoan/alc-app#813)", () => {
+    const versionOf = (app_version: unknown) => {
+      const parsed = parseVeinListReport({ device_id: "kiosk-1", entries: [], app_version });
+      return parsed.ok ? parsed.report.app_version : "rejected";
+    };
+    expect(versionOf("v0.0.639")).toBe("v0.0.639");
+    expect(versionOf("a".repeat(40))).toBe("a".repeat(40));
+    expect(versionOf("dev")).toBe("dev");
+    expect(versionOf("x".repeat(65))).toBeUndefined();
+    expect(versionOf("v0.0.639 <b>")).toBeUndefined();
+    expect(versionOf("")).toBeUndefined();
+    expect(versionOf(639)).toBeUndefined();
+    expect(versionOf(undefined)).toBeUndefined();
+  });
+
   it("body・device_id が外れたら弾く", () => {
     expect(parseVeinListReport(null)).toEqual({ ok: false, error: "invalid_body" });
     expect(parseVeinListReport([])).toEqual({ ok: false, error: "invalid_body" });

@@ -49,6 +49,8 @@ function dev(over: Partial<VeinFleetDevice> = {}): VeinFleetDevice {
     ],
     module_users: 2,
     module_max: 100,
+    // 命令を全部受けられる画面の版 (古い版の扱いは「画面の版」の describe)
+    app_version: 'v0.0.639',
     reported_at_ms: Date.UTC(2026, 9, 22, 3),
     ...over,
   }
@@ -377,6 +379,20 @@ describe('VeinFleetManager', () => {
       expect(message(wrapper)).toBe('端末で読めませんでした (理由不明)')
     })
 
+    it('★ 端末が受けなかった (not_accepted) なら画面の版を添えて出す', async () => {
+      requestVeinStudyCheck.mockResolvedValue({ id: 'cmd-1' })
+      getVeinStudyCheck.mockResolvedValueOnce({ payload: { done: true, ok: false, op: 'vein_study_check', error: 'not_accepted', app_version: 'v0.0.640' } })
+      const wrapper = await mountManager()
+      await clickAndPoll(wrapper, 1)
+      expect(message(wrapper)).toBe('この端末は受けませんでした (画面 v0.0.640)')
+      getVeinStudyCheck.mockResolvedValueOnce({ payload: { done: true, ok: false, error: 'not_accepted' } })
+      await wrapper.find('[data-testid="vein-fleet-study-check"]').trigger('click')
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      expect(message(wrapper)).toBe('この端末は受けませんでした (画面 不明)')
+    })
+
     it('60 秒で返事が無ければ時間切れの文言', async () => {
       requestVeinStudyCheck.mockResolvedValue({ id: 'cmd-1' })
       getVeinStudyCheck.mockResolvedValue({ pending: true })
@@ -495,6 +511,18 @@ describe('VeinFleetManager', () => {
       await flushPromises()
       expect(resetMessage(wrapper)).toBe('覚えを消せませんでした')
     })
+
+    it('★ 端末が受けなかった (not_accepted) なら画面の版を添えて出し、確かめ直さない', async () => {
+      vi.stubGlobal('confirm', vi.fn(() => true))
+      const wrapper = await checked()
+      requestVeinRelearnReset.mockResolvedValueOnce({ id: 'cmd-r' })
+      getVeinStudyCheck.mockResolvedValueOnce({ payload: { done: true, ok: false, op: 'vein_relearn_reset', error: 'not_accepted', app_version: 'v0.0.638' } })
+      await wrapper.find('[data-testid="vein-fleet-relearn-reset"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      expect(resetMessage(wrapper)).toBe('この端末は受けませんでした (画面 v0.0.638)')
+      expect(requestVeinStudyCheck).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe('全部の枠の覚えを確かめる (Refs ippoan/alc-app#813)', () => {
@@ -570,6 +598,68 @@ describe('VeinFleetManager', () => {
       listVeinFleet.mockResolvedValue({ devices: [dev({ entries: [] })] })
       const wrapper = await mountManager()
       expect(wrapper.find('[data-testid="vein-fleet-study-all"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="vein-fleet-version-old"]').exists()).toBe(false)
+    })
+  })
+
+  describe('画面の版 (Refs ippoan/alc-app#813)', () => {
+    afterEach(() => { vi.useRealTimers() })
+    const OLD = '端末の画面の版が古い'
+
+    it('★ 見出しに端末が報告した画面の版を出す (staging の commit SHA は頭 7 字)', async () => {
+      listVeinFleet.mockResolvedValue({ devices: [
+        dev({ device_id: 'd1', app_version: 'v0.0.640' }),
+        dev({ device_id: 'd2', app_version: '027fa94f956cfae4b333a4c9fb22a7f44e6bdb14' }),
+        dev({ device_id: 'd3', app_version: undefined }),
+      ] })
+      const wrapper = await mountManager()
+      expect(wrapper.findAll('[data-testid="vein-fleet-app-version"]').map(s => s.text())).toEqual([
+        '画面 v0.0.640', '画面 027fa94', '画面 不明',
+      ])
+    })
+
+    it('★ 版が無い (報告に載らない古い画面) 端末はどのボタンも押せず、読み込み直しの文言', async () => {
+      listVeinFleet.mockResolvedValue({ devices: [dev({ app_version: undefined })] })
+      const wrapper = await mountManager()
+      expect(wrapper.find('[data-testid="vein-fleet-version-old"]').text()).toBe(`${OLD} (不明)。端末の画面を読み込み直すと使えます`)
+      expect(wrapper.find('[data-testid="vein-fleet-study-all"]').attributes('disabled')).toBeDefined()
+      for (const b of wrapper.findAll('[data-testid="vein-fleet-study-check"]')) expect(b.attributes('disabled')).toBeDefined()
+      await wrapper.find('[data-testid="vein-fleet-study-check"]').trigger('click')
+      await wrapper.find('[data-testid="vein-fleet-study-all"]').trigger('click')
+      await flushPromises()
+      expect(requestVeinStudyCheck).not.toHaveBeenCalled()
+    })
+
+    it('★ v0.0.636 は確かめも押せない。v0.0.637・638 は 1 枠の確かめだけ押せ、全部の枠と覚えを消すは押せない', async () => {
+      listVeinFleet.mockResolvedValue({ devices: [dev({ app_version: 'v0.0.636' })] })
+      let wrapper = await mountManager()
+      expect(wrapper.find('[data-testid="vein-fleet-study-check"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.find('[data-testid="vein-fleet-version-old"]').text()).toBe(`${OLD} (v0.0.636)。端末の画面を読み込み直すと使えます`)
+      wrapper.unmount()
+
+      listVeinFleet.mockResolvedValue({ devices: [dev({ app_version: 'v0.0.638' })] })
+      requestVeinStudyCheck.mockResolvedValue({ id: 'cmd-s' })
+      getVeinStudyCheck.mockResolvedValue({ payload: { done: true, ok: true, result: { id: 10, employee_id: 'e1', learned: 0, entries: [] } } })
+      wrapper = await mountManager()
+      expect(wrapper.find('[data-testid="vein-fleet-version-old"]').text()).toBe(`${OLD} (v0.0.638)。端末の画面を読み込み直すと使えます`)
+      expect(wrapper.find('[data-testid="vein-fleet-study-all"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.find('[data-testid="vein-fleet-study-check"]').attributes('disabled')).toBeUndefined()
+      vi.useFakeTimers()
+      await wrapper.find('[data-testid="vein-fleet-study-check"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      expect(requestVeinStudyCheck).toHaveBeenCalledWith('devaaaaa-bbbb', 10)
+      // 確かめた後に出る「覚えを消す」も押せない
+      expect(wrapper.find('[data-testid="vein-fleet-relearn-reset"]').attributes('disabled')).toBeDefined()
+    })
+
+    it('★ v0.0.639 以上 (と開発中の dev) なら全部押せて、古い版の文言は出ない', async () => {
+      listVeinFleet.mockResolvedValue({ devices: [dev({ device_id: 'd1', app_version: 'v0.0.639' }), dev({ device_id: 'd2', app_version: 'dev' })] })
+      const wrapper = await mountManager()
+      expect(wrapper.find('[data-testid="vein-fleet-version-old"]').exists()).toBe(false)
+      for (const b of wrapper.findAll('[data-testid="vein-fleet-study-all"], [data-testid="vein-fleet-study-check"]')) {
+        expect(b.attributes('disabled')).toBeUndefined()
+      }
     })
   })
 })

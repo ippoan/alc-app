@@ -84,7 +84,7 @@ describe('VeinFleetHost', () => {
     expect(await watchOptions().getToken()).toBe('kiosk-jwt')
   })
 
-  it('★ 合図を受けたら対応表とモジュールの登録人数を報告する (生体データは送らない)', async () => {
+  it('★ 合図を受けたら対応表とモジュールの登録人数と画面の版を報告する (生体データは送らない)', async () => {
     vein.isConnected.value = true
     await mountSuspended(VeinFleetHost)
     watchOptions().onVeinListRequest()
@@ -93,6 +93,8 @@ describe('VeinFleetHost', () => {
       entries: [{ module_id: 10, employee_id: 'e1', approved: true, version: '2026-10-22T00:00:00Z' }],
       module_users: 1,
       module_max: 100,
+      // 画面の版 (runtimeConfig.public.appVersion。テストでは既定の dev。Refs ippoan/alc-app#813)
+      app_version: 'dev',
     })
   })
 
@@ -115,7 +117,7 @@ describe('VeinFleetHost', () => {
     watchOptions().onVeinListRequest()
     await flushPromises()
     expect(vein.syncInfo).toHaveBeenCalledTimes(1)
-    expect(reportVeinFleet.mock.calls.map(c => Object.keys(c[0]))).toEqual([['entries'], ['entries']])
+    expect(reportVeinFleet.mock.calls.map(c => Object.keys(c[0]))).toEqual([['entries', 'app_version'], ['entries', 'app_version']])
   })
 
   it('報告の失敗は握る', async () => {

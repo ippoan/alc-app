@@ -23,7 +23,10 @@ vi.mock('~/utils/vein-line-log', () => ({
 }))
 
 import {
+  KIOSK_OP_MIN_VERSION,
   KIOSK_REMOTE_KEY,
+  kioskAppVersion,
+  kioskVersionAtLeast,
   kioskDeviceIdFromJwt,
   kioskDeviceIdFromSub,
   parseKioskCommand,
@@ -123,6 +126,34 @@ describe('端末の id', () => {
     expect(kioskDeviceIdFromJwt(null)).toBeNull()
     expect(kioskDeviceIdFromJwt('nodot')).toBeNull()
     expect(kioskDeviceIdFromJwt('a.!!!.c')).toBeNull()
+  })
+})
+
+describe('画面の版 (Refs ippoan/alc-app#813)', () => {
+  it('この画面の版は runtimeConfig の appVersion (テストでは dev)', () => {
+    expect(kioskAppVersion()).toBe('dev')
+  })
+
+  it('命令ごとに要る版を持つ', () => {
+    expect(KIOSK_OP_MIN_VERSION).toEqual({ vein_study_check: 'v0.0.637', vein_relearn_reset: 'v0.0.639' })
+  })
+
+  it('★ タグの形の版を数で比べる (版が無い・形の外れた版は足りない扱い)', () => {
+    expect(kioskVersionAtLeast('v0.0.639', 'v0.0.639')).toBe(true)
+    expect(kioskVersionAtLeast('v0.0.640', 'v0.0.639')).toBe(true)
+    expect(kioskVersionAtLeast('v0.1.0', 'v0.0.639')).toBe(true)
+    expect(kioskVersionAtLeast('0.0.1000', 'v0.0.639')).toBe(true)
+    expect(kioskVersionAtLeast('v0.0.638', 'v0.0.639')).toBe(false)
+    expect(kioskVersionAtLeast('v0.0.99', 'v0.0.637')).toBe(false)
+    expect(kioskVersionAtLeast(undefined, 'v0.0.637')).toBe(false)
+    expect(kioskVersionAtLeast(null, 'v0.0.637')).toBe(false)
+    expect(kioskVersionAtLeast('', 'v0.0.637')).toBe(false)
+    expect(kioskVersionAtLeast('nightly', 'v0.0.637')).toBe(false)
+  })
+
+  it('開発中の画面 (dev・staging の commit SHA) は比べずに足りる扱い', () => {
+    expect(kioskVersionAtLeast('dev', 'v0.0.639')).toBe(true)
+    expect(kioskVersionAtLeast('027fa94f956cfae4b333a4c9fb22a7f44e6bdb14', 'v0.0.639')).toBe(true)
   })
 })
 
@@ -428,6 +459,12 @@ describe('respondToKioskCommand', () => {
     expect(prep.prepare).toHaveBeenCalledWith(d.port, EMP, 'manager-device')
   })
 
+  it('開発用の端末でも端末設定がオフなら、自分宛ての命令は実行せず not_accepted で断る', async () => {
+    const d = deps()
+    await respondToKioskCommand(frame('alarm-0123456789abcdef'), d)
+    expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: false, op: 'hello', error: 'not_accepted', app_version: 'dev' })
+  })
+
   it('オフ・他の端末宛て・形が外れた命令・token が無いときは答えない', async () => {
     const d = deps()
     await respondToKioskCommand(frame('*'), d)
@@ -565,13 +602,43 @@ describe('respondToKioskCommand', () => {
       expect(d.report).not.toHaveBeenCalled()
     })
 
-    it('ほかの op は本番の端末では今までどおり答えない', async () => {
+    it('★ ほかの op・知らない op は本番の端末では実行せず、自分宛てなら not_accepted と画面の版で断る', async () => {
       const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
-      for (const op of ['hello', 'vein_clear', 'vein_prepare', 'serial']) {
+      const ops = ['hello', 'vein_clear', 'vein_prepare', 'serial', 'vein_future_op']
+      for (const op of ops) {
         await respondToKioskCommand({ ...frame(OWN, op), args: { id: 12 } }, d)
       }
       writeKioskRemoteEnabled(true)
       await respondToKioskCommand(frame(OWN), d)
+      expect(d.report.mock.calls).toEqual([...ops, 'hello'].map(op => (
+        ['c1', { done: true, ok: false, op, error: 'not_accepted', app_version: 'dev' }]
+      )))
+      expect(prep.prepare).not.toHaveBeenCalled()
+      expect(d.port.syncClear).not.toHaveBeenCalled()
+      expect(d.port.request).not.toHaveBeenCalled()
+    })
+
+    it('断るときも見送りと返事のログを残し、返事を送り終えるまで載せ替えを止める', async () => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const seen: number[] = []
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT), report: vi.fn(async () => { seen.push(readReloadContext().blocked) }) })
+      await respondToKioskCommand(frame(OWN), d)
+      expect(seen).toEqual([1])
+      expect(readReloadContext().blocked).toBe(0)
+      expect(log.mock.calls.map(c => String(c[0]))).toEqual([
+        '[kiosk-remote] 受信 id=c1 op=hello to=alarm-0123456789abcdef busy=false',
+        '[kiosk-remote] 見送り id=c1 端末設定がオフ',
+        '[kiosk-remote] 返事 id=c1 op=hello sent=true',
+      ])
+      log.mockRestore()
+    })
+
+    it('全端末宛て (*)・他の端末宛ての受けない命令は今までどおり黙って捨てる', async () => {
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      writeKioskRemoteEnabled(true)
+      await respondToKioskCommand(frame('*'), d)
+      await respondToKioskCommand(frame('*', 'vein_future_op'), d)
+      await respondToKioskCommand(frame('alarm-ffffffffffffffff'), d)
       expect(d.report).not.toHaveBeenCalled()
     })
 
