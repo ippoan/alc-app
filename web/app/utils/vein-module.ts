@@ -672,6 +672,46 @@ export async function prepareVeinModuleRecord(port: VeinModulePort, employeeId: 
   return slot.id
 }
 
+/** {@link relearnVeinModuleSlot} の結果。書けなかった理由は `error` (`no_owner` / `no_record`) */
+export type VeinRelearnResetOutcome =
+  | { rewritten: true, employeeId: string }
+  | { rewritten: false, error: 'no_owner' | 'no_record', employeeId?: string }
+
+/**
+ * 枠 `id` の覚えを消す (Refs ippoan/alc-app#813)。モジュールは照合で当たるたびに当たった枠の覚えに撮影を足し、
+ * 覚えだけで本人として当たる。枠を書き直すと覚えは 0 に戻るので、**対応表のその枠の持ち主の記録**を
+ * {@link prepareVeinModuleRecord} と同じ取り方 (`getVeinModuleTemplateOrExclusion`・端末の設定の `pick`) で
+ * サーバーから取り、`syncWrite` で**同じ枠**に書き直す。枠の番号も持ち主も変えない (対応表は版・出どころだけ新しくする)。
+ * 持ち主がいなければ `no_owner`、承認済みの記録が取れない (この端末で除外中を含む) なら `no_record` で何も書かない。
+ * 書き込み・取得の失敗は投げる。診断ログに `PC VEIN RELEARN_RESET <id>` を 1 行 (記録の中身・乗務員の ID は載せない)
+ */
+export async function relearnVeinModuleSlot(port: VeinModulePort, id: number, scope: RequestTokenScope = 'default'): Promise<VeinRelearnResetOutcome> {
+  const owner = (await loadVeinModuleEntries()).find(e => e.moduleId === id)
+  if (!owner) return { rewritten: false, error: 'no_owner' }
+  const got = await getVeinModuleTemplateOrExclusion(owner.employeeId, { pick: recordPick(), scope })
+  const template = got.excluded ? undefined : got.template
+  if (!template) return { rewritten: false, error: 'no_record', employeeId: owner.employeeId }
+  recordVeinLine(`PC VEIN RELEARN_RESET ${id}`)
+  const { native: _native, ...rest } = owner
+  try {
+    await port.syncWrite(id, base64ToBytes(template.record))
+  }
+  catch (e) {
+    // 書きかけの枠を「版が同じ」で残さない: 版を空にして、次の同期・用意が同じ枠に書き直すようにする
+    await putVeinModuleEntry({ ...rest, updatedAt: '' }).catch(() => {})
+    throw e
+  }
+  noteVeinModuleRecord(id, serverRecordKind(template))
+  // 書き直した記録はサーバーの記録 (その場で撮った記録ではない)。持ち主・枠・承認・最後に使った時刻はそのまま
+  await putVeinModuleEntry({
+    ...rest,
+    updatedAt: template.updated_at,
+    registeredDeviceId: template.registered_device_id ?? null,
+    source: serverRecordKind(template),
+  })
+  return { rewritten: true, employeeId: owner.employeeId }
+}
+
 let lastModuleSyncedAt: number | null = null
 let moduleSyncing = false
 

@@ -3,11 +3,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
-const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn() }))
+const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn(), relearn: vi.fn() }))
 vi.mock('~/utils/vein-module', () => ({
   prepareVeinModuleRecord: prep.prepare,
   identifyVeinModuleEmployee: prep.identify,
   readVeinModuleStudy: prep.study,
+  relearnVeinModuleSlot: prep.relearn,
 }))
 const api = vi.hoisted(() => ({ check: vi.fn() }))
 vi.mock('~/utils/api', () => ({ checkVeinModuleStudy: api.check }))
@@ -216,6 +217,40 @@ describe('runKioskCommand', () => {
       const deps = { port: makePort().port, deviceId: 'k', progress: vi.fn() }
       expect(await runKioskCommand(cmd('vein_study_check', { id: 12 }), deps)).toEqual({ done: true, ok: false, op: 'vein_study_check', error: 'invalid_study_record' })
       expect(await runKioskCommand(cmd('vein_study_check', { id: 5 }), deps)).toMatchObject({ ok: false, error: 'id は 10〜100 で指定してください' })
+    })
+  })
+
+  describe('vein_relearn_reset (覚えを消す、Refs ippoan/alc-app#813)', () => {
+    it('★ 枠の番号と鍵をそのまま渡して同じ枠に書き直させ、記録の中身を返さない (prepare・clear は呼ばない)', async () => {
+      const p = makePort()
+      db.remove.mockClear()
+      prep.relearn.mockResolvedValue({ rewritten: true, employeeId: EMP })
+      const r = await runKioskCommand(cmd('vein_relearn_reset', { id: 11 }), { port: p.port, deviceId: 'k', progress: vi.fn(), scope: 'manager-device' })
+      expect(r).toEqual({ done: true, ok: true, op: 'vein_relearn_reset', result: { id: 11, employee_id: EMP, rewritten: true } })
+      expect(prep.relearn).toHaveBeenCalledWith(p.port, 11, 'manager-device')
+      expect(prep.prepare).not.toHaveBeenCalled()
+      expect(p.port.syncClear).not.toHaveBeenCalled()
+      expect(db.remove).not.toHaveBeenCalled()
+    })
+
+    it('持ち主なし no_owner・記録なし no_record をそのまま返す', async () => {
+      const deps = { port: makePort().port, deviceId: 'k', progress: vi.fn() }
+      prep.relearn.mockResolvedValueOnce({ rewritten: false, error: 'no_owner' })
+      expect((await runKioskCommand(cmd('vein_relearn_reset', { id: 11 }), deps)).result).toEqual({ id: 11, error: 'no_owner' })
+      prep.relearn.mockResolvedValueOnce({ rewritten: false, error: 'no_record', employeeId: EMP })
+      expect((await runKioskCommand(cmd('vein_relearn_reset', { id: 11 }), deps)).result).toEqual({ id: 11, employee_id: EMP, error: 'no_record' })
+      expect(prep.relearn).toHaveBeenLastCalledWith(deps.port, 11, 'default')
+    })
+
+    it('機体が使用中なら device_busy (書かない)。書き込みの失敗・範囲外の id は ok: false', async () => {
+      const deps = { port: makePort().port, deviceId: 'k', progress: vi.fn() }
+      prep.relearn.mockClear()
+      expect(await runKioskCommand(cmd('vein_relearn_reset', { id: 11 }), { ...deps, isBusy: () => true }))
+        .toEqual({ done: true, ok: true, op: 'vein_relearn_reset', result: { id: 11, error: 'device_busy' } })
+      expect(prep.relearn).not.toHaveBeenCalled()
+      prep.relearn.mockRejectedValueOnce(new Error('WRITE_SEQ'))
+      expect(await runKioskCommand(cmd('vein_relearn_reset', { id: 11 }), deps)).toEqual({ done: true, ok: false, op: 'vein_relearn_reset', error: 'WRITE_SEQ' })
+      expect(await runKioskCommand(cmd('vein_relearn_reset', { id: 101 }), deps)).toMatchObject({ ok: false, error: 'id は 10〜100 で指定してください' })
     })
   })
 
@@ -471,6 +506,18 @@ describe('respondToKioskCommand', () => {
       writeKioskRemoteEnabled(true)
       await respondToKioskCommand(frame(OWN), d)
       expect(d.report).not.toHaveBeenCalled()
+    })
+
+    it('★ vein_relearn_reset も本番の端末・設定オフで自分宛てなら答える (* と他の端末宛ては答えない)', async () => {
+      prep.relearn.mockResolvedValue({ rewritten: true, employeeId: EMP })
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      const reset = (deviceId: string) => ({ ...frame(deviceId, 'vein_relearn_reset'), args: { id: 12 } })
+      await respondToKioskCommand(reset('*'), d)
+      await respondToKioskCommand(reset('alarm-ffffffffffffffff'), d)
+      expect(d.report).not.toHaveBeenCalled()
+      await respondToKioskCommand(reset(OWN), d)
+      expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: true, op: 'vein_relearn_reset', result: { id: 12, employee_id: EMP, rewritten: true } })
+      expect(prep.relearn).toHaveBeenCalledWith(d.port, 12, 'manager-device')
     })
 
     it('機体が使用中 (画面が申告中) なら device_busy を返し、読まない', async () => {

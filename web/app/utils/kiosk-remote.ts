@@ -9,15 +9,16 @@
  *   本番の端末は設定をオンにしても実行しない (印は端末の localStorage ではなく、サーバーが発行した鍵の中身で見る)
  * ★ 宛先 (`device_id`) が自分でない命令は実行しない (`*` は全キオスク)。購読の合図は全キオスクに届くため
  * ★ 指静脈の記録の中身 (16 進) は返さない。シリアルの行は `redactVeinLine` で伏せてから返す
- * ★ **例外は `vein_study_check` の 1 種類だけ** (Refs ippoan/alc-app#813)。システム管理者の画面
- *   (`VeinFleetManager`) から本番の端末の枠の覚えを確かめるため、**本番の鍵でも・端末設定がオフでも**受ける。
- *   読むだけで枠を書き換えず、記録の中身も点数も返さない。宛先は自分 1 台だけ (`*` は受けない)。
- *   機体が使用中 (照合中・登録中) なら読まずに `error: 'device_busy'` を返す
+ * ★ **例外は `vein_study_check` と `vein_relearn_reset` の 2 種類だけ** (Refs ippoan/alc-app#813)。システム管理者の画面
+ *   (`VeinFleetManager`) から本番の端末の枠の覚えを確かめる・消すため、**本番の鍵でも・端末設定がオフでも**受ける。
+ *   確かめは読むだけで枠を書き換えない。消すは枠の持ち主の記録をサーバーから取り直して**同じ枠に**書き直すだけ
+ *   (対応表の持ち主・番号は変えない)。どちらも記録の中身も点数も返さない。宛先は自分 1 台だけ (`*` は受けない)。
+ *   機体が使用中 (照合中・登録中) なら触らずに `error: 'device_busy'` を返す
  */
 import type { DeepReadonly, Ref } from 'vue'
 import type { RequestTokenScope } from '~/utils/api'
 import { isDevDeviceToken } from '~/utils/token-selection'
-import { identifyVeinModuleEmployee, prepareVeinModuleRecord, readVeinModuleStudy } from '~/utils/vein-module'
+import { identifyVeinModuleEmployee, prepareVeinModuleRecord, readVeinModuleStudy, relearnVeinModuleSlot } from '~/utils/vein-module'
 import { checkVeinModuleStudy } from '~/utils/api'
 import { addThisDeviceFinger } from '~/composables/useVeinAddDevice'
 import type { VeinModulePort } from '~/utils/vein-module'
@@ -28,6 +29,12 @@ import { useKioskScreen } from '~/composables/useKioskScreen'
 
 /** 本番の端末でも (端末設定に関係なく) 受ける、読むだけの op (Refs ippoan/alc-app#813) */
 export const KIOSK_STUDY_CHECK_OP = 'vein_study_check'
+
+/** 本番の端末でも (端末設定に関係なく) 受ける、枠の覚えを消す op (持ち主の記録で同じ枠を書き直す。Refs ippoan/alc-app#813) */
+export const KIOSK_RELEARN_RESET_OP = 'vein_relearn_reset'
+
+/** システム管理者の画面から本番の端末へ送る op (自分 1 台宛てなら端末設定・開発用の鍵に関係なく受ける) */
+const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP])
 
 /** 端末設定の key (localStorage)。`'1'` でオン */
 export const KIOSK_REMOTE_KEY = 'alc-kiosk-remote'
@@ -127,7 +134,7 @@ export interface KioskRemoteDeps {
    * (`useVeinLogUpload().upload`)。送れたら true。渡さない画面では `log_upload` を断る
    */
   logUpload?: (reason: string) => Promise<boolean>
-  /** 機体が使用中 (照合中・登録中など) か。真なら `vein_study_check` は読まずに `device_busy` を返す */
+  /** 機体が使用中 (照合中・登録中など) か。真なら `vein_study_check` / `vein_relearn_reset` は触らずに `device_busy` を返す */
   isBusy?: () => boolean
 }
 
@@ -191,6 +198,7 @@ function matchOf(port: KioskRemotePort): Record<string, unknown> | null {
  * | `vein_add_finger` | `employee_id` | 「この端末の指を足す」と同じ手順で、その人の指をこの端末で撮り直して預け、モジュールに置く (置くたびに途中経過) |
  * | `log_upload` | | 溜めた行を今すぐ R2 の device-log へ上げる (10 分ごと・不一致のときを待たずに読むため) |
  * | `vein_study_check` | `id` | 枠を書き換えずに覚えごと読み、覚えの各件が持ち主本人か・他の誰に合うかをサーバーに照らさせる (記録の中身は返さない)。機体が使用中なら `error: 'device_busy'`、持ち主が居なければ `error: 'no_owner'`、覚えを読めなければ `error: 'study_unsupported'` |
+ * | `vein_relearn_reset` | `id` | 枠の持ち主の記録をサーバーから取り直して同じ枠に書き直す (覚えが 0 に戻る。対応表の持ち主・番号は変えない。記録の中身は返さない)。機体が使用中なら `error: 'device_busy'`、持ち主が居なければ `error: 'no_owner'`、記録が取れなければ `error: 'no_record'` |
  */
 export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps): Promise<Record<string, unknown>> {
   const { port, scope = 'default' } = deps
@@ -318,6 +326,18 @@ export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps):
         result = { id, employee_id: owner.employeeId, learned: checked.learned, entries: checked.entries }
         break
       }
+      case 'vein_relearn_reset': {
+        const id = moduleId(a.id)
+        if (deps.isBusy?.()) {
+          result = { id, error: 'device_busy' }
+          break
+        }
+        const outcome = await relearnVeinModuleSlot(port, id, scope)
+        result = outcome.rewritten
+          ? { id, employee_id: outcome.employeeId, rewritten: true }
+          : { id, ...(outcome.employeeId ? { employee_id: outcome.employeeId } : {}), error: outcome.error }
+        break
+      }
       default:
         throw new Error(`知らない op です: ${cmd.op}`)
     }
@@ -331,7 +351,7 @@ export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps):
 /**
  * 購読 WS で受けた `kiosk_command` に答える (キオスクの VeinFleetHost と運行管理者席の ManagerSeatRemoteHost で共通)。
  * 端末設定がオフ・形が外れた命令・自分宛てでない命令・端末の token が無い・開発用の鍵でないときは何もしない。返事の失敗は握る。
- * ただし `vein_study_check` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)
+ * ただし `vein_study_check` と `vein_relearn_reset` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)
  */
 export async function respondToKioskCommand(data: unknown, deps: {
   /** この端末の token (宛先の見分けに使う) */
@@ -348,15 +368,15 @@ export async function respondToKioskCommand(data: unknown, deps: {
 }): Promise<void> {
   const cmd = parseKioskCommand(data)
   if (!cmd) return
-  // 読むだけの覚えの確かめは、本番の端末でも端末設定に関係なく受ける (宛先は自分 1 台だけ)
-  const studyCheck = cmd.op === KIOSK_STUDY_CHECK_OP
-  if (!studyCheck && !readKioskRemoteEnabled()) return
+  // システム管理者の覚えの確かめ・消すは、本番の端末でも端末設定に関係なく受ける (宛先は自分 1 台だけ)
+  const adminSlot = ADMIN_SLOT_OPS.has(cmd.op)
+  if (!adminSlot && !readKioskRemoteEnabled()) return
   const token = await deps.jwt().catch(() => null)
   // それ以外は開発用の端末の鍵だけ (本番の端末は設定がオンでも受けない)
-  if (!studyCheck && !isDevDeviceToken(token)) return
+  if (!adminSlot && !isDevDeviceToken(token)) return
   const deviceId = kioskDeviceIdFromJwt(token)
   if (!deviceId) return
-  if (cmd.device_id !== deviceId && (studyCheck || cmd.device_id !== '*')) return
+  if (cmd.device_id !== deviceId && (adminSlot || cmd.device_id !== '*')) return
   const send = (payload: Record<string, unknown>) => deps.report(cmd.id, payload)
   try {
     await send(await runKioskCommand(cmd, {

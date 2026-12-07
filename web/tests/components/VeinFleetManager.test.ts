@@ -7,8 +7,9 @@ import type { VeinFleetDevice } from '~/utils/api'
 import VeinFleetManager from '~/components/VeinFleetManager.vue'
 import { resetDeviceNames } from '~/composables/useDeviceNames'
 
-const { listVeinFleet, requestVeinFleet, getEmployees, listCamHostKeys, listDeviceLabels, requestVeinStudyCheck, getVeinStudyCheck } = vi.hoisted(() => ({
+const { listVeinFleet, requestVeinFleet, getEmployees, listCamHostKeys, listDeviceLabels, requestVeinStudyCheck, getVeinStudyCheck, requestVeinRelearnReset } = vi.hoisted(() => ({
   requestVeinStudyCheck: vi.fn(),
+  requestVeinRelearnReset: vi.fn(),
   getVeinStudyCheck: vi.fn(),
   listCamHostKeys: vi.fn(),
   listDeviceLabels: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   listDeviceLabels,
   requestVeinStudyCheck,
   getVeinStudyCheck,
+  requestVeinRelearnReset,
 }))
 
 const timecardWatch = vi.hoisted(() => vi.fn())
@@ -87,6 +89,8 @@ describe('VeinFleetManager', () => {
     expect(device.text()).toContain('モジュール 2 人')
     const rows = wrapper.findAll('[data-testid="vein-fleet-row"]').map(r => r.text())
     expect(rows).toEqual(['10山田承認済み不明 覚えを確かめる', '12(名前不明 e2)承認待ち不明 覚えを確かめる'])
+    // 確かめる前は「覚えを消す」を出さない
+    expect(wrapper.find('[data-testid="vein-fleet-relearn-reset"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="vein-fleet-mismatch"]').exists()).toBe(false)
   })
 
@@ -336,6 +340,180 @@ describe('VeinFleetManager', () => {
       await flushPromises()
       expect(message(wrapper)).toBe('問い合わせに失敗しました')
       expect(getVeinStudyCheck).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('覚えを消す (Refs ippoan/alc-app#813)', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    })
+    const learned = (n: number, others: string[][] = []) => ({ payload: { done: true, ok: true, result: { id: 10, employee_id: 'e1', learned: n, entries: Array.from({ length: n }, (_, i) => ({ index: i, owner_pass: !others[i]?.length, others: others[i] ?? [] })) } } })
+    const resetMessage = (w: Awaited<ReturnType<typeof mountManager>>) => w.find('[data-testid="vein-fleet-relearn-message"]').text()
+
+    /** 1 行目 (ID 10) を確かめ終えた画面 */
+    async function checked() {
+      requestVeinStudyCheck.mockResolvedValue({ id: 'cmd-s' })
+      getVeinStudyCheck.mockResolvedValueOnce(learned(3, [[], ['e2']]))
+      const wrapper = await mountManager()
+      vi.useFakeTimers()
+      await wrapper.find('[data-testid="vein-fleet-study-check"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      return wrapper
+    }
+
+    it('★ 確かめでキャンセルしたら送らない', async () => {
+      const confirm = vi.fn(() => false)
+      vi.stubGlobal('confirm', confirm)
+      const wrapper = await checked()
+      const btn = wrapper.find('[data-testid="vein-fleet-relearn-reset"]')
+      expect(btn.text()).toBe('覚えを消す')
+      await btn.trigger('click')
+      await flushPromises()
+      expect(confirm).toHaveBeenCalledWith('この枠の覚えを消して、山田 さんの記録で書き直します。よろしいですか？')
+      expect(requestVeinRelearnReset).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-testid="vein-fleet-relearn-message"]').exists()).toBe(false)
+    })
+
+    it('★ OK で送り、返事を待ち、消せたら「覚えを消しました」を出して自動で確かめ直す (覚え 0 件)', async () => {
+      vi.stubGlobal('confirm', vi.fn(() => true))
+      const wrapper = await checked()
+      requestVeinRelearnReset.mockResolvedValue({ id: 'cmd-r' })
+      getVeinStudyCheck
+        .mockResolvedValueOnce({ pending: true })
+        .mockResolvedValueOnce({ payload: { done: true, ok: true, result: { id: 10, employee_id: 'e1', rewritten: true } } })
+        .mockResolvedValueOnce(learned(0))
+      await wrapper.find('[data-testid="vein-fleet-relearn-reset"]').trigger('click')
+      await flushPromises()
+      expect(resetMessage(wrapper)).toBe('覚えを消しています…')
+      // 消している間はボタンを出さない
+      expect(wrapper.find('[data-testid="vein-fleet-relearn-reset"]').exists()).toBe(false)
+      await vi.advanceTimersByTimeAsync(4_000)
+      await flushPromises()
+      expect(requestVeinRelearnReset).toHaveBeenCalledWith('devaaaaa-bbbb', 10)
+      expect(getVeinStudyCheck).toHaveBeenCalledWith('cmd-r')
+      expect(resetMessage(wrapper)).toBe('覚えを消しました')
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      expect(requestVeinStudyCheck).toHaveBeenCalledTimes(2)
+      expect(wrapper.find('[data-testid="vein-fleet-study-learned"]').text()).toBe('覚え 0 件')
+      expect(resetMessage(wrapper)).toBe('覚えを消しました')
+    })
+
+    it.each([
+      [{ done: true, ok: true, result: { id: 10, error: 'device_busy' } }, '端末が使用中です。少し待ってからもう一度'],
+      [{ done: true, ok: true, result: { id: 10, error: 'no_owner' } }, 'この枠には持ち主がいません'],
+      [{ done: true, ok: true, result: { id: 10, error: 'no_record' } }, 'この人の承認済みの記録をサーバーから取れませんでした'],
+      [{ done: true, ok: true, result: { id: 10, error: 'zzz' } }, '端末で書き直せませんでした (zzz)'],
+      [{ done: true, ok: true, result: { id: 10 } }, '端末で書き直せませんでした (理由不明)'],
+      [{ done: true, ok: false, error: 'WRITE_SEQ' }, '端末で書き直せませんでした (WRITE_SEQ)'],
+      [{ done: true, ok: false }, '端末で書き直せませんでした (理由不明)'],
+    ])('端末の返事 %j を文言で出し、確かめ直さない', async (payload, text) => {
+      vi.stubGlobal('confirm', vi.fn(() => true))
+      const wrapper = await checked()
+      requestVeinRelearnReset.mockResolvedValue({ id: 'cmd-r' })
+      getVeinStudyCheck.mockResolvedValueOnce({ payload })
+      await wrapper.find('[data-testid="vein-fleet-relearn-reset"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      expect(resetMessage(wrapper)).toBe(text)
+      expect(requestVeinStudyCheck).toHaveBeenCalledTimes(1)
+    })
+
+    it('返事が無い・命令を出せないときの文言', async () => {
+      vi.stubGlobal('confirm', vi.fn(() => true))
+      const wrapper = await checked()
+      requestVeinRelearnReset.mockResolvedValueOnce({ id: 'cmd-r' })
+      getVeinStudyCheck.mockResolvedValue({ pending: true })
+      await wrapper.find('[data-testid="vein-fleet-relearn-reset"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(60_000)
+      await flushPromises()
+      expect(resetMessage(wrapper)).toBe('端末から返事がありません (画面が開いていない可能性)')
+      requestVeinRelearnReset.mockRejectedValueOnce(new Error('API エラー (404): kiosk_not_connected'))
+      await wrapper.find('[data-testid="vein-fleet-relearn-reset"]').trigger('click')
+      await flushPromises()
+      expect(resetMessage(wrapper)).toBe('API エラー (404): kiosk_not_connected')
+      requestVeinRelearnReset.mockRejectedValueOnce('x')
+      await wrapper.find('[data-testid="vein-fleet-relearn-reset"]').trigger('click')
+      await flushPromises()
+      expect(resetMessage(wrapper)).toBe('覚えを消せませんでした')
+    })
+  })
+
+  describe('全部の枠の覚えを確かめる (Refs ippoan/alc-app#813)', () => {
+    afterEach(() => { vi.useRealTimers() })
+    const ok = (id: number, entries: { owner_pass: boolean, others: string[] }[]) =>
+      ({ payload: { done: true, ok: true, result: { id, employee_id: 'e', learned: entries.length, entries: entries.map((x, index) => ({ index, ...x })) } } })
+    const three = () => dev({ entries: [
+      { module_id: 12, employee_id: 'e2', approved: true },
+      { module_id: 10, employee_id: 'e1', approved: true },
+      { module_id: 11, employee_id: 'e3', approved: true },
+    ] })
+    const summary = (w: Awaited<ReturnType<typeof mountManager>>) => w.find('[data-testid="vein-fleet-study-all-message"]').text()
+
+    it('★ 枠を ID 順に 1 つずつ送り (前の返事が出てから次)、各行に出し、見出しに集計を出す', async () => {
+      listVeinFleet.mockResolvedValue({ devices: [three()] })
+      let n = 0
+      requestVeinStudyCheck.mockImplementation(async () => ({ id: `cmd-${++n}` }))
+      const replies: Record<string, unknown> = {
+        'cmd-1': ok(10, [{ owner_pass: true, others: [] }, { owner_pass: false, others: ['e9'] }]),
+        'cmd-2': ok(11, []),
+        'cmd-3': ok(12, [{ owner_pass: false, others: [] }]),
+      }
+      getVeinStudyCheck.mockImplementation(async (id: string) => replies[id])
+      const wrapper = await mountManager()
+      vi.useFakeTimers()
+      await wrapper.find('[data-testid="vein-fleet-study-all"]').trigger('click')
+      await flushPromises()
+      expect(summary(wrapper)).toBe('1 / 3 枠目を確かめています…')
+      expect(wrapper.find('[data-testid="vein-fleet-study-all"]').attributes('disabled')).toBeDefined()
+      // 1 つ目の返事が出るまでは 2 つ目を送らない
+      expect(requestVeinStudyCheck).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      expect(requestVeinStudyCheck).toHaveBeenCalledTimes(2)
+      expect(summary(wrapper)).toBe('2 / 3 枠目を確かめています…')
+      await vi.advanceTimersByTimeAsync(4_000)
+      await flushPromises()
+      expect(requestVeinStudyCheck.mock.calls).toEqual([['devaaaaa-bbbb', 10], ['devaaaaa-bbbb', 11], ['devaaaaa-bbbb', 12]])
+      expect(wrapper.findAll('[data-testid="vein-fleet-study-learned"]').map(x => x.text())).toEqual(['覚え 2 件', '覚え 0 件', '覚え 1 件'])
+      expect(summary(wrapper)).toBe('覚えのある枠 2 / 3・他の人の指が入っている枠 1')
+      expect(wrapper.find('[data-testid="vein-fleet-study-all"]').attributes('disabled')).toBeUndefined()
+    })
+
+    it('★ 使用中なら 5 秒待って 1 回だけやり直す。だめならその枠はエラーのまま次へ', async () => {
+      listVeinFleet.mockResolvedValue({ devices: [three()] })
+      requestVeinStudyCheck.mockResolvedValue({ id: 'c' })
+      const busy = { payload: { done: true, ok: true, result: { id: 10, error: 'device_busy' } } }
+      getVeinStudyCheck
+        .mockResolvedValueOnce(busy) // 10: 使用中
+        .mockResolvedValueOnce(ok(10, [{ owner_pass: true, others: [] }])) // 10: やり直しで読めた
+        .mockResolvedValueOnce(busy) // 11: 使用中
+        .mockResolvedValueOnce(busy) // 11: やり直しも使用中 → エラーで次へ
+        .mockResolvedValueOnce({ payload: { done: true, ok: false, error: 'x' } }) // 12: 失敗 (やり直さない)
+      const wrapper = await mountManager()
+      vi.useFakeTimers()
+      await wrapper.find('[data-testid="vein-fleet-study-all"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      // 5 秒待つ間は送らない
+      await vi.advanceTimersByTimeAsync(4_900)
+      expect(requestVeinStudyCheck).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(100 + 2_000 + 2_000 + 5_000 + 2_000 + 2_000)
+      await flushPromises()
+      expect(requestVeinStudyCheck.mock.calls.map(c => c[1])).toEqual([10, 10, 11, 11, 12])
+      expect(wrapper.findAll('[data-testid="vein-fleet-study-message"]').map(x => x.text())).toEqual([
+        '端末が使用中です。少し待ってからもう一度',
+        '端末で読めませんでした (x)',
+      ])
+      expect(summary(wrapper)).toBe('覚えのある枠 1 / 3・他の人の指が入っている枠 0・確かめられなかった枠 2')
+    })
+
+    it('誰も入っていない端末にはボタンを出さない', async () => {
+      listVeinFleet.mockResolvedValue({ devices: [dev({ entries: [] })] })
+      const wrapper = await mountManager()
+      expect(wrapper.find('[data-testid="vein-fleet-study-all"]').exists()).toBe(false)
     })
   })
 })

@@ -518,6 +518,80 @@ describe('syncVeinModule', () => {
 
 // 「この端末の指を足す」で足した指 (native)。設定が native なら同期・用意が書き換えず、mixed なら書き直す
 // (Refs ippoan/alc-app#558)
+describe('relearnVeinModuleSlot (覚えを消す、Refs ippoan/alc-app#813)', () => {
+  const B64 = btoa(String.fromCharCode(0xDE, 0xED))
+  async function lines() {
+    const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+    return snapshotVeinLines().split('\n').filter(Boolean).map(l => l.replace(/^\S+ /, ''))
+  }
+
+  it('★ 持ち主の記録を、端末の設定の取り方で取り、同じ枠に書き直す (対応表の持ち主・枠・承認・最後に使った時刻は変えない)', async () => {
+    const { clearVeinLines } = await import('~/utils/vein-line-log')
+    clearVeinLines()
+    db.loadVeinModuleEntries.mockResolvedValue([entry('other', 10), entry('emp-1', 11, { native: true, lastUsedAt: 5, updatedAt: 'v1' })])
+    api.getVeinModuleTemplate.mockResolvedValue({ employee_id: 'emp-1', record: B64, updated_at: 'v2', source: 'own', registered_device_id: 'alarm:0123456789abcdef' })
+    const p = port()
+    expect(await mod.relearnVeinModuleSlot(p, 11, 'manager-device')).toEqual({ rewritten: true, employeeId: 'emp-1' })
+    expect(api.getVeinModuleTemplate).toHaveBeenCalledWith('emp-1', { pick: 'own', scope: 'manager-device' })
+    expect(p.syncWrite).toHaveBeenCalledTimes(1)
+    expect(p.syncWrite).toHaveBeenCalledWith(11, new Uint8Array([0xDE, 0xED]))
+    expect(p.syncClear).not.toHaveBeenCalled()
+    expect(db.deleteVeinModuleEntry).not.toHaveBeenCalled()
+    expect(db.putVeinModuleEntry).toHaveBeenCalledTimes(1)
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith({
+      employeeId: 'emp-1', moduleId: 11, approved: true, lastUsedAt: 5,
+      updatedAt: 'v2', registeredDeviceId: 'alarm:0123456789abcdef', source: 'own',
+    })
+    // 機体ログには枠の番号だけ (乗務員の ID・記録の中身は出さない)
+    expect(await lines()).toEqual(['PC VEIN RELEARN_RESET 11', 'PC VEIN RECORD 11 KIND=own MODE=native'])
+  })
+
+  it('mixed の設定なら混ぜた記録を頼む。鍵の既定は default、登録した端末が無ければ null', async () => {
+    localStorage.setItem('alc-vein-added-finger', 'mixed')
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+    api.getVeinModuleTemplate.mockResolvedValue({ employee_id: 'emp-1', record: B64, updated_at: 'v1' })
+    expect(await mod.relearnVeinModuleSlot(port(), 12)).toEqual({ rewritten: true, employeeId: 'emp-1' })
+    expect(api.getVeinModuleTemplate).toHaveBeenCalledWith('emp-1', { pick: undefined, scope: 'default' })
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ moduleId: 12, registeredDeviceId: null, source: 'server' }))
+  })
+
+  it('持ち主がいなければ no_owner (取りに行かない・書かない)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('other', 10)])
+    const p = port()
+    expect(await mod.relearnVeinModuleSlot(p, 11)).toEqual({ rewritten: false, error: 'no_owner' })
+    expect(api.getVeinModuleTemplateOrExclusion).not.toHaveBeenCalled()
+    expect(p.syncWrite).not.toHaveBeenCalled()
+  })
+
+  it('記録が取れない・この端末で除外中なら no_record (書かない・対応表も触らない)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 11)])
+    const p = port()
+    api.getVeinModuleTemplate.mockResolvedValue(undefined)
+    expect(await mod.relearnVeinModuleSlot(p, 11)).toEqual({ rewritten: false, error: 'no_record', employeeId: 'emp-1' })
+    api.getVeinModuleTemplateOrExclusion.mockResolvedValue({ template: { employee_id: 'emp-1', record: B64, updated_at: 'v1' }, excluded: true })
+    expect(await mod.relearnVeinModuleSlot(p, 11)).toEqual({ rewritten: false, error: 'no_record', employeeId: 'emp-1' })
+    expect(p.syncWrite).not.toHaveBeenCalled()
+    expect(db.putVeinModuleEntry).not.toHaveBeenCalled()
+  })
+
+  it('★ 書き込みが落ちたら投げ、対応表の版を空にして次の同期・用意が同じ枠に書き直すようにする', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 11, { native: true })])
+    api.getVeinModuleTemplate.mockResolvedValue({ employee_id: 'emp-1', record: B64, updated_at: 'v1' })
+    const p = port()
+    p.syncWrite.mockRejectedValue(new Error('WRITE_SEQ'))
+    db.putVeinModuleEntry.mockRejectedValueOnce(new Error('IDB'))
+    await expect(mod.relearnVeinModuleSlot(p, 11)).rejects.toThrow('WRITE_SEQ')
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith({ employeeId: 'emp-1', moduleId: 11, approved: true, updatedAt: '' })
+    expect(db.deleteVeinModuleEntry).not.toHaveBeenCalled()
+  })
+
+  it('記録の取得の失敗 (ネットワーク含む) は投げる', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 11)])
+    api.getVeinModuleTemplate.mockRejectedValue(new TypeError('Failed to fetch'))
+    await expect(mod.relearnVeinModuleSlot(port(), 11)).rejects.toThrow('Failed to fetch')
+  })
+})
+
 describe('その場で撮った記録 (native) の扱い', () => {
   const B64 = btoa(String.fromCharCode(0xDE, 0xED))
   const MODE_KEY = 'alc-vein-added-finger'
