@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { listCamClipsCameras, listCamClipsCamerasForTenko, MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 import type { CamClipsCameraSummary } from '~/utils/cam-clips'
-import { errorText } from '~/utils/cam-clips'
+import { camSettingsUrl, errorText } from '~/utils/cam-clips'
 import { selectSendToken } from '~/utils/token-selection'
 
 /**
@@ -30,6 +30,8 @@ async function getSeatToken(): Promise<string> {
 }
 
 const cameras = ref<CamClipsCameraSummary[]>([])
+/** カメラの設定画面の URL (camera.id → URL)。宛先を書ける管理者の一覧のときだけ埋める (運行管理者席では空) */
+const settingsUrls = ref<Record<string, string>>({})
 const loading = ref(true)
 const error = ref('')
 
@@ -55,7 +57,21 @@ function updateAll() {
 
 onMounted(async () => {
   try {
-    cameras.value = (await (props.seat ? listCamClipsCamerasForTenko() : listCamClipsCameras())).cameras
+    if (props.seat) {
+      cameras.value = (await listCamClipsCamerasForTenko()).cameras
+    }
+    else {
+      const list = await listCamClipsCameras()
+      cameras.value = list.cameras
+      if (list.can_edit_destination) {
+        const urls: Record<string, string> = {}
+        for (const c of list.cameras) {
+          const url = camSettingsUrl(c)
+          if (url) urls[c.id] = url
+        }
+        settingsUrls.value = urls
+      }
+    }
   }
   catch (e) {
     error.value = errorText(e, 'カメラの一覧を取得できませんでした')
@@ -97,6 +113,7 @@ onMounted(async () => {
           auto-connect
           :get-token="seat ? getSeatToken : undefined"
           :update-all-count="updateAllCount"
+          :settings-url="settingsUrls[c.id]"
           @update:updatable="setUpdatable(c.id, $event)"
         />
       </div>

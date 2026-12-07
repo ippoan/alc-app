@@ -27,7 +27,12 @@ const props = withDefaults(defineProps<{
    * カメラ一覧 (`CamLiveGrid`) の「一斉に更新を確認」が渡す
    */
   updateAllCount?: number
-}>(), { label: undefined, autoConnect: false, getToken: undefined, updateAllCount: 0 })
+  /**
+   * カメラの設定画面 (カメラ自身の Web 画面) の URL。あれば見出しのカメラ名の右に歯車のリンクを出す。
+   * カメラ一覧 (`CamLiveGrid`) が宛先を書ける管理者のときだけ渡す (`camSettingsUrl`)
+   */
+  settingsUrl?: string
+}>(), { label: undefined, autoConnect: false, getToken: undefined, updateAllCount: 0, settingsUrl: undefined })
 
 const emit = defineEmits<{
   'update:active': [boolean]
@@ -278,6 +283,21 @@ onUnmounted(() => {
           :class="!isActive ? 'bg-gray-300' : webRtc.isPeerConnected.value ? 'bg-green-500 animate-pulse' : 'bg-yellow-400 animate-pulse'"
         />
         <span class="font-medium text-gray-700 shrink-0 whitespace-nowrap" :title="label ?? roomId" data-testid="cam-tile-label">{{ label ?? roomId }}</span>
+        <a
+          v-if="settingsUrl"
+          :href="settingsUrl"
+          target="_blank"
+          rel="noopener"
+          title="カメラの設定画面"
+          aria-label="カメラの設定画面"
+          class="shrink-0 text-gray-400 hover:text-gray-700"
+          data-testid="cam-tile-settings"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </a>
         <span class="text-xs text-gray-500 shrink-0" data-testid="cam-tile-status">
           {{ isConnecting ? '接続中...' : reconnecting ? '再接続待ち...' : !isActive ? '停止中' : webRtc.isPeerConnected.value ? '受信中' : 'カメラ接続待ち...' }}
         </span>
