@@ -27,6 +27,8 @@ const { keyLabelOf } = useDeviceNames()
 const devices = ref<VeinFleetDevice[]>([])
 const names = ref(new Map<string, string>())
 const listError = ref('')
+/** 乗務員の名前が引けなかった (画面に出して「もう一度」を出す) */
+const namesError = ref(false)
 const notice = ref('')
 
 /** 覚えの確かめの返事を見に行く間隔と回数 (2 秒おきに最大 60 秒) */
@@ -220,14 +222,29 @@ const fleetWatch = useTimecardWatch({
   onVeinListUpdated: () => { void loadList() },
 })
 
-onMounted(async () => {
-  void fleetWatch.connect()
+/**
+ * 乗務員の名前を引く。名前が引けなくても ID と対応は出す。失敗は画面に出し「もう一度」で引き直せる
+ * (氏名はログに出さない)
+ */
+async function loadNames() {
   try {
     names.value = new Map((await getEmployees()).map(e => [e.id, e.name]))
+    namesError.value = false
   }
-  catch {
-    // 名前が引けなくても ID と対応は出す
+  catch (e) {
+    namesError.value = true
+    console.warn('[vein-fleet] 名前の取得に失敗', String(e))
   }
+}
+
+// 直接開く (読み込み直す) と、ログインの token は cookie から後で入る。token が入る前に引くと無認証の
+// 経路に落ちて全員「名前不明」になるので、token が入ってから引く (Refs ippoan/alc-app#813)
+watch(accessToken, (t) => {
+  if (t && names.value.size === 0) void loadNames()
+}, { immediate: true })
+
+onMounted(async () => {
+  void fleetWatch.connect()
   await loadList()
   await requestLatest()
 })
@@ -288,6 +305,10 @@ function mismatch(d: VeinFleetDevice): boolean {
       </button>
     </div>
     <p v-if="listError" class="text-sm text-red-600" data-testid="vein-fleet-error">{{ listError }}</p>
+    <p v-if="namesError" class="text-xs text-red-600" data-testid="vein-fleet-names-error">
+      乗務員の名前を取得できませんでした
+      <button class="ml-2 underline" data-testid="vein-fleet-names-retry" @click="loadNames">もう一度</button>
+    </p>
     <p v-if="notice" class="text-sm text-blue-700" data-testid="vein-fleet-notice">{{ notice }}</p>
 
     <p v-if="devices.length === 0" class="text-center py-8 text-gray-400" data-testid="vein-fleet-empty">
