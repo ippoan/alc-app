@@ -2,11 +2,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 
-const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn() }))
+const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn() }))
 vi.mock('~/utils/vein-module', () => ({
   prepareVeinModuleRecord: prep.prepare,
   identifyVeinModuleEmployee: prep.identify,
+  readVeinModuleStudy: prep.study,
 }))
+const api = vi.hoisted(() => ({ check: vi.fn() }))
+vi.mock('~/utils/api', () => ({ checkVeinModuleStudy: api.check }))
 const db = vi.hoisted(() => ({ load: vi.fn(), remove: vi.fn(async (_employeeId: string) => {}) }))
 vi.mock('~/utils/vein-db', () => ({ loadVeinModuleEntries: db.load, deleteVeinModuleEntry: db.remove }))
 const add = vi.hoisted(() => ({ fn: vi.fn() }))
@@ -75,6 +78,8 @@ beforeEach(() => {
   localStorage.clear()
   prep.prepare.mockReset()
   prep.identify.mockReset()
+  prep.study.mockReset()
+  api.check.mockReset()
   db.load.mockReset()
 })
 
@@ -157,6 +162,52 @@ describe('runKioskCommand', () => {
     expect((await runKioskCommand(cmd('vein_clear', { id: 10 }), deps)).result).toEqual({ cleared: 10, module: 'RC=07', entries_removed: 1 })
     expect(db.remove).toHaveBeenCalledTimes(2)
     expect(await runKioskCommand(cmd('vein_clear', { id: 9 }), deps)).toMatchObject({ ok: false, error: 'id は 10〜100 で指定してください' })
+  })
+
+  describe('vein_study_check (Refs ippoan/alc-app#817)', () => {
+    const owner = { employeeId: EMP, moduleId: 12, updatedAt: 'v1', approved: true }
+
+    it('持ち主の覚えを読んでサーバーに照らし、結果だけ返す (記録の中身・枠の書き換えは無い)', async () => {
+      const p = makePort()
+      db.remove.mockClear()
+      db.load.mockResolvedValue([{ ...owner, employeeId: 'other', moduleId: 13 }, owner])
+      const study = new Uint8Array([0xDE, 0xAD])
+      prep.study.mockResolvedValue(study)
+      const entries = [{ index: 0, owner_pass: true, others: [] }, { index: 1, owner_pass: false, others: ['e2'] }]
+      api.check.mockResolvedValue({ learned: 2, entries })
+      const r = await runKioskCommand(cmd('vein_study_check', { id: 12 }), { port: p.port, deviceId: 'k', progress: vi.fn(), scope: 'manager-device' })
+      expect(r).toEqual({ done: true, ok: true, op: 'vein_study_check', result: { id: 12, employee_id: EMP, learned: 2, entries } })
+      expect(prep.study).toHaveBeenCalledWith(p.port, 12)
+      expect(api.check).toHaveBeenCalledWith(EMP, study, 'manager-device')
+      expect(p.port.syncWrite).not.toHaveBeenCalled()
+      expect(p.port.syncClear).not.toHaveBeenCalled()
+      expect(db.remove).not.toHaveBeenCalled()
+    })
+
+    it('持ち主が居なければ no_owner (読まない)', async () => {
+      db.load.mockResolvedValue([{ ...owner, moduleId: 13 }])
+      const r = await runKioskCommand(cmd('vein_study_check', { id: 12 }), { port: makePort().port, deviceId: 'k', progress: vi.fn() })
+      expect(r).toMatchObject({ ok: true, result: { id: 12, error: 'no_owner' } })
+      expect(prep.study).not.toHaveBeenCalled()
+      expect(api.check).not.toHaveBeenCalled()
+    })
+
+    it('覚えを読めない (古いファーム) なら study_unsupported (照らさない)', async () => {
+      db.load.mockResolvedValue([owner])
+      prep.study.mockResolvedValue(null)
+      const r = await runKioskCommand(cmd('vein_study_check', { id: 12 }), { port: makePort().port, deviceId: 'k', progress: vi.fn() })
+      expect(r).toMatchObject({ ok: true, result: { id: 12, employee_id: EMP, error: 'study_unsupported' } })
+      expect(api.check).not.toHaveBeenCalled()
+    })
+
+    it('照らす API が失敗したら ok: false と理由。id が範囲外も ok: false', async () => {
+      db.load.mockResolvedValue([owner])
+      prep.study.mockResolvedValue(new Uint8Array([1]))
+      api.check.mockRejectedValue(new Error('invalid_study_record'))
+      const deps = { port: makePort().port, deviceId: 'k', progress: vi.fn() }
+      expect(await runKioskCommand(cmd('vein_study_check', { id: 12 }), deps)).toEqual({ done: true, ok: false, op: 'vein_study_check', error: 'invalid_study_record' })
+      expect(await runKioskCommand(cmd('vein_study_check', { id: 5 }), deps)).toMatchObject({ ok: false, error: 'id は 10〜100 で指定してください' })
+    })
   })
 
   it('vein_entries は対応表だけ (記録の中身は無い)', async () => {

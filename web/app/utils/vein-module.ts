@@ -518,9 +518,9 @@ export async function rotateVeinModuleRecord(
 
 /**
  * 枠 `id` を覚えごと読む。口を持たない port・ファーム (null) と、読めなかった回は null (撮った 1 本だけで送る)。
- * 読めなかった回は `PC VEIN STUDY <id> FAILED <理由>` を残す
+ * 読めなかった回は `PC VEIN STUDY <id> FAILED <理由>` を残す。遠隔命令 `vein_study_check` (kiosk-remote) も使う
  */
-async function readVeinModuleStudy(port: VeinModulePort, id: number): Promise<Uint8Array | null> {
+export async function readVeinModuleStudy(port: VeinModulePort, id: number): Promise<Uint8Array | null> {
   if (!port.syncReadStudy) return null
   try {
     return await port.syncReadStudy(id)

@@ -94,6 +94,7 @@ import {
   putVeinModuleRecord,
   putVeinModuleDeviceRecord,
   rotateVeinModuleDeviceRecord,
+  checkVeinModuleStudy,
   getVeinModuleTemplates,
   getVeinAuthLogEnabled,
   postVeinAuthShot,
@@ -1269,6 +1270,30 @@ describe.skipIf(isLive)('api', () => {
       const [, init] = mockFetch.mock.calls.at(-1)!
       expect(JSON.parse(init.body)).toEqual({ record: 'AQ==', pick: 'own', study_record: '3u3e7Q==' })
       expect(got).toEqual(saved)
+    })
+
+    // 覚えを書き換えずに照らす (Refs ippoan/alc-app#817)。live では送らない
+    it.skipIf(isLive)('★ checkVeinModuleStudy は端末の token で POST …/module/devices/study-check へ study_record を送り、照らした結果を返す', async () => {
+      initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => 'kiosk-jwt', async () => 'manager-jwt')
+      const checked = { learned: 2, entries: [{ index: 0, owner_pass: true, others: [] }, { index: 1, owner_pass: false, others: ['e2'] }] }
+      mockFetch.mockResolvedValueOnce(okJson(checked))
+      const got = await checkVeinModuleStudy(TEST_EMPLOYEE_ID, new Uint8Array([0xDE, 0xED, 0xDE, 0xED]))
+      const [url, init] = mockFetch.mock.calls.at(-1)!
+      expect(url).toContain(`/vein/templates/${TEST_EMPLOYEE_ID}/module/devices/study-check`)
+      expect(init.method).toBe('POST')
+      expect(JSON.parse(init.body)).toEqual({ study_record: '3u3e7Q==' })
+      expect(new Headers(init.headers).get('Authorization')).toBe('Bearer kiosk-jwt')
+      expect(got).toEqual(checked)
+      mockFetch.mockResolvedValueOnce(okJson(checked))
+      await checkVeinModuleStudy(TEST_EMPLOYEE_ID, new Uint8Array([1]), 'manager-device')
+      expect(new Headers(mockFetch.mock.calls.at(-1)![1].headers).get('Authorization')).toBe('Bearer manager-jwt')
+    })
+
+    it.skipIf(isLive)('checkVeinModuleStudy: 鍵が取れなければ送らずに投げる', async () => {
+      initApi(API_BASE, undefined, () => 'tid', undefined, async () => null)
+      const before = mockFetch.mock.calls.length
+      await expect(checkVeinModuleStudy(TEST_EMPLOYEE_ID, new Uint8Array([1]))).rejects.toThrow()
+      expect(mockFetch.mock.calls.length).toBe(before)
     })
 
     it.skipIf(isLive)('rotateVeinModuleDeviceRecord: 鍵が取れなければ送らずに投げる', async () => {

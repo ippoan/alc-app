@@ -13,7 +13,8 @@
 import type { DeepReadonly, Ref } from 'vue'
 import type { RequestTokenScope } from '~/utils/api'
 import { isDevDeviceToken } from '~/utils/token-selection'
-import { identifyVeinModuleEmployee, prepareVeinModuleRecord } from '~/utils/vein-module'
+import { identifyVeinModuleEmployee, prepareVeinModuleRecord, readVeinModuleStudy } from '~/utils/vein-module'
+import { checkVeinModuleStudy } from '~/utils/api'
 import { addThisDeviceFinger } from '~/composables/useVeinAddDevice'
 import type { VeinModulePort } from '~/utils/vein-module'
 import { deleteVeinModuleEntry, loadVeinModuleEntries } from '~/utils/vein-db'
@@ -179,6 +180,7 @@ function matchOf(port: KioskRemotePort): Record<string, unknown> | null {
  * | `firmware_update` | | 指静脈の端末のファームを最新にする (数分かかる。書き終えると画面を読み込み直す) |
  * | `vein_add_finger` | `employee_id` | 「この端末の指を足す」と同じ手順で、その人の指をこの端末で撮り直して預け、モジュールに置く (置くたびに途中経過) |
  * | `log_upload` | | 溜めた行を今すぐ R2 の device-log へ上げる (10 分ごと・不一致のときを待たずに読むため) |
+ * | `vein_study_check` | `id` | 枠を書き換えずに覚えごと読み、覚えの各件が持ち主本人か・他の誰に合うかをサーバーに照らさせる (記録の中身は返さない)。持ち主が居なければ `error: 'no_owner'`、覚えを読めなければ `error: 'study_unsupported'` |
  */
 export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps): Promise<Record<string, unknown>> {
   const { port, scope = 'default' } = deps
@@ -284,6 +286,22 @@ export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps):
       case 'log_upload': {
         if (!deps.logUpload) throw new Error('この画面ではログを上げられません')
         result = { uploaded: await deps.logUpload(KIOSK_REMOTE_LOG_REASON) }
+        break
+      }
+      case 'vein_study_check': {
+        const id = moduleId(a.id)
+        const owner = (await loadVeinModuleEntries()).find(e => e.moduleId === id)
+        if (!owner) {
+          result = { id, error: 'no_owner' }
+          break
+        }
+        const study = await readVeinModuleStudy(port, id)
+        if (!study) {
+          result = { id, employee_id: owner.employeeId, error: 'study_unsupported' }
+          break
+        }
+        const checked = await checkVeinModuleStudy(owner.employeeId, study, scope)
+        result = { id, employee_id: owner.employeeId, learned: checked.learned, entries: checked.entries }
         break
       }
       default:
