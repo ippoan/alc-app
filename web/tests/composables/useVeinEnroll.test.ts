@@ -279,7 +279,26 @@ describe('useVeinEnroll', () => {
       await vein.enroll('emp-test-1')
       expect(vein.error.value).toBe('静脈が写りませんでした。指を奥までまっすぐ置き、動かさずに、もう一度登録してください (RC=11)')
       expect(diag.appendDiag).toHaveBeenCalledWith('[vein] 登録に失敗: RC=11')
-      expect(warn).toHaveBeenCalledWith('[vein] 登録に失敗: RC=11')
+      expect(warn).toHaveBeenCalledWith('[vein] 登録に失敗: RC=11 (status=- code=-)')
+      warn.mockRestore()
+    })
+
+    it('★ サーバーが断った理由 (状態・コード) を機体ログ (R2) とコンソールに揃えて残す (Refs ippoan/alc-app#813)', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      putVeinModuleRecordMock.mockRejectedValueOnce(
+        new Error('API エラー (422): {"error":"consent_required",\n"message":"同意が要ります"}'),
+      )
+      const vein = await setup()
+      await vein.enroll('emp-test-1')
+      const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+      const line = snapshotVeinLines().split('\n').filter(l => l.includes('PC VEIN ENROLL FAILED')).at(-1)!
+      expect(line.slice(line.indexOf('PC VEIN'))).toBe('PC VEIN ENROLL FAILED STATUS=422 CODE=consent_required API エラー (422): {"error":"consent_required", "message":"同意が要ります"}')
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[vein\] 登録に失敗: .* \(status=422 code=consent_required\)$/s))
+      // 長い文言は 160 文字で切る
+      putVeinModuleRecordMock.mockRejectedValueOnce(new Error('x'.repeat(300)))
+      await vein.enroll('emp-test-1')
+      const long = snapshotVeinLines().split('\n').at(-1)!
+      expect(long.endsWith(`PC VEIN ENROLL FAILED STATUS=- CODE=- ${'x'.repeat(160)}`)).toBe(true)
       warn.mockRestore()
     })
 
@@ -309,6 +328,11 @@ describe('useVeinEnroll', () => {
         expect(getEmployeeByIdMock).toHaveBeenCalledWith('emp-other', 'default')
         expect(vein.error.value).toBe('試験 二郎 さんの登録と一致したため登録できませんでした。管理者に知らせました。管理者が対応したら、もう一度登録してください')
         expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 10 SENT')
+        // 機体ログには相手の氏名を書かず、RC=0A とだけ残す (Refs ippoan/alc-app#813)
+        const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+        const failed = snapshotVeinLines().split('\n').filter(l => l.includes('PC VEIN ENROLL FAILED')).at(-1)!
+        expect(failed.endsWith('PC VEIN ENROLL FAILED STATUS=- CODE=- RC=0A')).toBe(true)
+        expect(snapshotVeinLines()).not.toContain('試験 二郎')
         expect(veinSay.mock.calls.map(c => c[0])).toEqual(['PLACE', 'AGAIN', 'FAILED'])
         expect(vein.notice.value).toBeNull()
       })

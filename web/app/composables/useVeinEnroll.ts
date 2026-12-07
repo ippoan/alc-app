@@ -27,6 +27,8 @@ import { allocateOrEvictVeinModuleId, forgetVeinRecordTrimmed, noteVeinEnrollApp
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { veinEnrollLevel } from '~/utils/vein-security-level'
 import { appendDiag } from '~/utils/serialDiagLog'
+import { recordVeinLine } from '~/utils/vein-line-log'
+import { failureStatus } from '~/utils/employee-lookup-messages'
 import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
 
 /** モジュールの ID が空いていない / サーバーの上限 (409) */
@@ -85,6 +87,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   const notice = ref<string | null>(null)
   /** 今の人が同意の画面で同意したか (`reset` で外す) */
   const consented = ref(false)
+  /** 重複 (`RC=0A`) で止まった登録の Error。文言に相手の氏名が入るので、機体ログには文言を書かない */
+  const collisions = new WeakSet<Error>()
 
   onMounted(() => veinSerial.connect())
 
@@ -117,9 +121,15 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       error.value = veinErrorMessage(e)
       // 画面の文言は次の操作で消えるので、調べられるよう残す (氏名・社員 id・記録の中身は出さない)。
       // 診断ログ (`alc_serial_diag`) は現場の PC の localStorage で、後から読める
+      const status = failureStatus(e) ?? '-'
+      const code = apiErrorCode(e) ?? '-'
       const msg = `[vein] 登録に失敗: ${e instanceof Error ? e.message : String(e)}`
-      console.warn(msg)
+      console.warn(`${msg} (status=${status} code=${code})`)
       appendDiag(msg)
+      // 機体ログ (R2 の device-log) にも理由を残す (Refs ippoan/alc-app#813)。重複 (0A) の文言は相手の氏名を含むので
+      // 文言の代わりに `RC=0A` とだけ書く
+      const detail = collisions.has(e as Error) ? 'RC=0A' : (e instanceof Error ? e.message : String(e)).replace(/\s*[\r\n]+\s*/g, ' ').slice(0, 160)
+      recordVeinLine(`PC VEIN ENROLL FAILED STATUS=${status} CODE=${code} ${detail}`)
       try { await veinSerial.say('FAILED') } catch { /* 案内の失敗は握り潰す (登録失敗の表示が主) */ }
     } finally {
       notice.value = null
@@ -163,7 +173,11 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
         throw new Error(VEIN_ENROLL_RETAKE_MESSAGE)
       }
       // モジュールの重複検査: 前に登録された別の人の記録と合った。相手を確かめて管理者へ知らせる
-      if (/^RC=0A$/i.test(reason)) throw await reportCollision(employeeId, entries, e as Error)
+      if (/^RC=0A$/i.test(reason)) {
+        const collision = await reportCollision(employeeId, entries, e as Error)
+        collisions.add(collision)
+        throw collision
+      }
       throw e
     }
     let saved: VeinModuleRegistered
