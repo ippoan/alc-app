@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import type { FirmwareDevice } from '~/utils/api'
-import { listFirmwareDevices, renameDevice, updateFirmware } from '~/utils/api'
+import type { FirmwareDevice, VeinStudyCheckReply } from '~/utils/api'
+import { getVeinStudyCheck, listFirmwareDevices, renameDevice, requestPageUpdate, updateFirmware } from '~/utils/api'
+import { KIOSK_OP_MIN_VERSION, KIOSK_PAGE_UPDATE_OP, kioskAppVersion, kioskVersionAtLeast } from '~/utils/kiosk-remote'
 import { fetchAdminLatestFirmwareVersions, hasFirmwareUpdate } from '~/utils/firmware-updates'
 import { shortDeviceId } from '~/utils/short-device-id'
 import { veinDeviceLabel } from '~/utils/vein-device-label'
@@ -15,6 +16,9 @@ const STALE_MS = 10 * 60_000
 const NOTICE_MS = 10_000
 /** 合図を出してからこの時間までは、待機中の行を「合図待ち」と出す */
 const REQUEST_WAIT_MS = 15 * 60_000
+/** 「画面を更新」の返事を待つ間隔と回数 (覚えの確かめと同じ 2 秒おき最大 60 秒) */
+const PAGE_UPDATE_POLL_MS = 2_000
+const PAGE_UPDATE_POLL_MAX = 30
 
 const devices = ref<FirmwareDevice[]>([])
 const listError = ref('')
@@ -231,6 +235,61 @@ async function update(d: FirmwareDevice) {
   }
 }
 
+/** この管理画面の版。端末の画面の版がこれと同じなら「画面を更新」は押せない */
+const ownAppVersion = kioskAppVersion()
+
+/** 行ごとの「画面を更新」の表示 (device_id → 表示) */
+const pageUpdates = ref<Record<string, { running: boolean, message: string }>>({})
+
+/** 端末の画面の版の表示 (staging の commit SHA は頭 7 字)。報告に無ければ「不明」 */
+function pageVersionText(d: FirmwareDevice): string {
+  const v = d.app_version
+  if (!v) return '不明'
+  return /^[0-9a-f]{40}$/.test(v) ? v.slice(0, 7) : v
+}
+
+/** 「画面を更新」を押せる行か: 応答のある Vein Station で、命令を知っている画面の版で、この画面の版と違う */
+function canPageUpdate(d: FirmwareDevice): boolean {
+  return d.kind === 'timecard'
+    && !isStale(d)
+    && kioskVersionAtLeast(d.app_version, KIOSK_OP_MIN_VERSION[KIOSK_PAGE_UPDATE_OP])
+    && d.app_version !== ownAppVersion
+    && !pageUpdates.value[d.device_id]?.running
+}
+
+/** 端末の返事を「画面を更新」の文言に直す */
+function pageUpdateText(payload: NonNullable<VeinStudyCheckReply['payload']>): string {
+  if (payload.ok) return `更新を始めました (${(payload.result as { from_version?: string } | undefined)?.from_version ?? '不明'} から)`
+  switch (payload.error) {
+    case 'device_busy': return '使用中でした。空いてからもう一度'
+    case 'no_update': return '新しい版がまだ届いていません。少し待ってもう一度'
+    case 'not_accepted': return `この端末は受けませんでした (画面 ${payload.app_version ?? '不明'})`
+    default: return `画面を更新できませんでした (${payload.error ?? '理由不明'})`
+  }
+}
+
+/** 1 台の端末の画面を新しい版へ読み込み直させる (端末が空いていて新しい版が届いているときだけ端末が応じる) */
+async function pageUpdate(d: FirmwareDevice) {
+  // disabled の属性だけに頼らない
+  if (!canPageUpdate(d)) return
+  pageUpdates.value = { ...pageUpdates.value, [d.device_id]: { running: true, message: '端末に問い合わせています…' } }
+  let message = '端末から返事がありません (画面が開いていない可能性)'
+  try {
+    const { id } = await requestPageUpdate(d.device_id)
+    for (let i = 0; i < PAGE_UPDATE_POLL_MAX; i++) {
+      await new Promise<void>(resolve => setTimeout(resolve, PAGE_UPDATE_POLL_MS))
+      const reply = await getVeinStudyCheck(id)
+      if (!reply.pending && reply.payload?.done) {
+        message = pageUpdateText(reply.payload)
+        break
+      }
+    }
+  } catch (e) {
+    message = e instanceof Error ? e.message : '画面を更新できませんでした'
+  }
+  pageUpdates.value = { ...pageUpdates.value, [d.device_id]: { running: false, message } }
+}
+
 function markRequested(deviceId: string) {
   requestedHere.value = { ...requestedHere.value, [deviceId]: Date.now() }
 }
@@ -301,6 +360,7 @@ async function updateAllVein() {
             <th class="px-3 py-2 text-left whitespace-nowrap">種類</th>
             <th class="px-3 py-2 text-left whitespace-nowrap">現在の版</th>
             <th class="px-3 py-2 text-left whitespace-nowrap">最新の版</th>
+            <th class="px-3 py-2 text-left whitespace-nowrap">画面</th>
             <th class="px-3 py-2 text-left whitespace-nowrap">状態</th>
             <th class="px-3 py-2 text-left whitespace-nowrap">最終報告</th>
             <th class="px-3 py-2 text-center whitespace-nowrap">操作</th>
@@ -362,6 +422,24 @@ async function updateAllVein() {
             <td class="px-3 py-2 whitespace-nowrap" data-col="kind">{{ d.kind }} / {{ d.flavor ?? '-' }}</td>
             <td class="px-3 py-2 whitespace-nowrap" data-col="version">{{ d.version ?? '不明 (古い版)' }}</td>
             <td class="px-3 py-2 whitespace-nowrap" data-col="latest">{{ latestOf(d) ?? '-' }}</td>
+            <td class="px-3 py-2 whitespace-nowrap" data-col="page">
+              <template v-if="d.kind === 'timecard'">
+                <span data-testid="firmware-page-version">{{ pageVersionText(d) }}</span>
+                <button
+                  type="button"
+                  class="ml-2 px-2 py-0.5 text-xs text-blue-700 border border-blue-300 rounded hover:bg-blue-50 disabled:opacity-50"
+                  data-testid="firmware-page-update"
+                  :disabled="!canPageUpdate(d)"
+                  @click="pageUpdate(d)"
+                >
+                  画面を更新
+                </button>
+                <p v-if="pageUpdates[d.device_id]" class="text-xs text-gray-600 mt-0.5" data-testid="firmware-page-update-message">
+                  {{ pageUpdates[d.device_id]!.message }}
+                </p>
+              </template>
+              <template v-else>-</template>
+            </td>
             <td class="px-3 py-2 whitespace-nowrap" data-col="status">
               <span data-testid="firmware-status">{{ statusLabel(d) }}</span>
               <p v-if="lastOutcomeLabel(d)" class="text-xs text-gray-500 mt-0.5" data-testid="firmware-last-outcome">
@@ -387,6 +465,7 @@ async function updateAllVein() {
     <div class="text-xs text-gray-500 space-y-1">
       <p>更新は、その端末を USB で繋いでいるキオスクの画面が開いているときだけ始まります。点呼や測定の途中では始まらず、待機画面に戻ったときに始まります。</p>
       <p>更新中 (1〜2 分) は、キオスクの画面に「端末を更新しています」と表示され、操作できません。</p>
+      <p>「画面を更新」は、キオスクの画面を新しい版に読み込み直します。点呼や測定の途中では読み込み直さず「使用中でした」と出ます。</p>
     </div>
   </div>
 </template>

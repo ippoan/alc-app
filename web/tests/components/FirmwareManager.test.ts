@@ -11,7 +11,9 @@ import { resetDeviceNames } from '~/composables/useDeviceNames'
 // 管理者の画面のタブ「端末のファーム」(Refs ippoan/alc-app#403)。
 // api の 2 関数は mock、manifest の fetch と confirm は stubGlobal。
 
-const { listFirmwareDevices, updateFirmware, renameDevice, listCamHostKeys, listDeviceLabels } = vi.hoisted(() => ({
+const { listFirmwareDevices, updateFirmware, renameDevice, listCamHostKeys, listDeviceLabels, requestPageUpdate, getVeinStudyCheck } = vi.hoisted(() => ({
+  requestPageUpdate: vi.fn(),
+  getVeinStudyCheck: vi.fn(),
   listFirmwareDevices: vi.fn(),
   updateFirmware: vi.fn(),
   renameDevice: vi.fn(),
@@ -23,6 +25,8 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   listFirmwareDevices,
   updateFirmware,
   renameDevice,
+  requestPageUpdate,
+  getVeinStudyCheck,
   listCamHostKeys,
   listDeviceLabels,
   getBpNotifySettings: vi.fn(async () => ({ employees: [] })),
@@ -738,6 +742,105 @@ describe('FirmwareManager', () => {
       expect(col(row, 'name')).toBe('devaaaaa')
       expect(idOf(row).text()).toBe('devaaaaa-bbb…')
       wrapper.unmount()
+    })
+  })
+
+  describe('画面の版と「画面を更新」(Refs ippoan/alc-app#813)', () => {
+    const VEIN = (over: Partial<FirmwareDevice> = {}) => dev({
+      device_id: 'alarm-0123456789abcdef', label: '大阪', kind: 'timecard', flavor: 'timecard-station', version: '0.5.0', ...over,
+    })
+    const pageCol = (w: Awaited<ReturnType<typeof mountManager>>) => rows(w).at(0)!.find('[data-col="page"]')
+    const pageButton = (w: Awaited<ReturnType<typeof mountManager>>) => pageCol(w).find('[data-testid="firmware-page-update"]')
+    const pageMessage = (w: Awaited<ReturnType<typeof mountManager>>) => pageCol(w).find('[data-testid="firmware-page-update-message"]').text()
+
+    it('Vein Station の行に画面の版を出し、CoreS3 の行は「-」(ボタンも無い)', async () => {
+      const w = await mountManager([dev({ label: 'A' }), VEIN({ label: 'B', app_version: 'a'.repeat(40) }), VEIN({ label: 'C', device_id: 'alarm-1111111111111111' })])
+      const r = rows(w)
+      expect(r.at(0)!.find('[data-col="page"]').text()).toBe('-')
+      expect(r.at(0)!.find('[data-testid="firmware-page-update"]').exists()).toBe(false)
+      expect(r.at(1)!.find('[data-testid="firmware-page-version"]').text()).toBe('aaaaaaa')
+      expect(r.at(2)!.find('[data-testid="firmware-page-version"]').text()).toBe('不明')
+    })
+
+    it('★ 押せるのは、応答のある・命令を知っている・この画面と違う版の行だけ (押せない行は押しても送らない)', async () => {
+      const cases: Array<[Partial<FirmwareDevice>, boolean]> = [
+        [{ app_version: 'v0.0.646' }, true],
+        [{ app_version: 'dev' }, false], // この画面と同じ版
+        [{ app_version: 'v0.0.645' }, false], // 命令を知らない
+        [{}, false], // 版の報告が無い
+        [{ app_version: 'v0.0.646', reported_at_ms: NOW - 11 * MIN }, false], // 応答なし
+      ]
+      for (const [over, enabled] of cases) {
+        const w = await mountManager([VEIN(over)])
+        expect(pageButton(w).attributes('disabled') === undefined).toBe(enabled)
+        if (!enabled) {
+          // disabled を外して押されても送らない
+          pageButton(w).element.removeAttribute('disabled')
+          await pageButton(w).trigger('click')
+          await flush()
+        }
+        w.unmount()
+      }
+      expect(requestPageUpdate).not.toHaveBeenCalled()
+    })
+
+    it('★ 押すと 1 台宛てに命令を出し、返事を 2 秒おきに待って結果を出す (待つ間は押せない)', async () => {
+      requestPageUpdate.mockResolvedValue({ id: 'cmd-1' })
+      getVeinStudyCheck
+        .mockResolvedValueOnce({ pending: true })
+        .mockResolvedValueOnce({ payload: { done: true, ok: true, result: { from_version: 'v0.0.646' } } })
+      const w = await mountManager([VEIN({ app_version: 'v0.0.646' })])
+      await pageButton(w).trigger('click')
+      await flush()
+      expect(requestPageUpdate).toHaveBeenCalledWith('alarm-0123456789abcdef')
+      expect(pageMessage(w)).toBe('端末に問い合わせています…')
+      expect(pageButton(w).attributes('disabled')).toBeDefined()
+      await vi.advanceTimersByTimeAsync(4_000)
+      await flush()
+      expect(getVeinStudyCheck).toHaveBeenCalledWith('cmd-1')
+      expect(requestPageUpdate).toHaveBeenCalledTimes(1)
+      expect(pageMessage(w)).toBe('更新を始めました (v0.0.646 から)')
+    })
+
+    it('端末の返事ごとの文言 (使用中・まだ届いていない・受けなかった・それ以外・返事なし・送れない)', async () => {
+      const payloads: Array<[unknown, string]> = [
+        [{ done: true, ok: false, error: 'device_busy' }, '使用中でした。空いてからもう一度'],
+        [{ done: true, ok: false, error: 'no_update' }, '新しい版がまだ届いていません。少し待ってもう一度'],
+        [{ done: true, ok: false, error: 'not_accepted', app_version: 'v0.0.645' }, 'この端末は受けませんでした (画面 v0.0.645)'],
+        [{ done: true, ok: false, error: 'not_accepted' }, 'この端末は受けませんでした (画面 不明)'],
+        [{ done: true, ok: false, error: 'boom' }, '画面を更新できませんでした (boom)'],
+        [{ done: true, ok: false }, '画面を更新できませんでした (理由不明)'],
+        [{ done: true, ok: true }, '更新を始めました (不明 から)'],
+      ]
+      requestPageUpdate.mockResolvedValue({ id: 'cmd-1' })
+      for (const [payload, text] of payloads) {
+        getVeinStudyCheck.mockResolvedValueOnce({ payload })
+        const w = await mountManager([VEIN({ app_version: 'v0.0.646' })])
+        await pageButton(w).trigger('click')
+        await vi.advanceTimersByTimeAsync(2_000)
+        await flush()
+        expect(pageMessage(w)).toBe(text)
+        w.unmount()
+      }
+
+      // 60 秒返事が無い
+      getVeinStudyCheck.mockResolvedValue({ pending: true })
+      let w = await mountManager([VEIN({ app_version: 'v0.0.646' })])
+      await pageButton(w).trigger('click')
+      await vi.advanceTimersByTimeAsync(60_000)
+      await flush()
+      expect(pageMessage(w)).toBe('端末から返事がありません (画面が開いていない可能性)')
+      w.unmount()
+
+      // 命令を出せない (Error とそれ以外)
+      for (const [err, text] of [[new Error('ログインが必要です'), 'ログインが必要です'], ['x', '画面を更新できませんでした']] as const) {
+        requestPageUpdate.mockRejectedValueOnce(err)
+        w = await mountManager([VEIN({ app_version: 'v0.0.646' })])
+        await pageButton(w).trigger('click')
+        await flush()
+        expect(pageMessage(w)).toBe(text)
+        w.unmount()
+      }
     })
   })
 })

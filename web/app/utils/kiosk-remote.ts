@@ -14,6 +14,8 @@
  *   確かめは読むだけで枠を書き換えない。消すは枠の持ち主の記録をサーバーから取り直して**同じ枠に**書き直すだけ
  *   (対応表の持ち主・番号は変えない)。どちらも記録の中身も点数も返さない。宛先は自分 1 台だけ (`*` は受けない)。
  *   機体が使用中 (照合中・登録中) なら触らずに `error: 'device_busy'` を返す
+ * ★ `page_update` (管理者の「画面を更新」) も同じ扱いで本番の端末でも受ける。生体データは扱わず、画面を新しい版へ
+ *   読み込み直すだけ (判定と入れ替えは `~/plugins/app-update.client` の gate。新しい reload の経路は作らない)
  */
 import type { DeepReadonly, Ref } from 'vue'
 import type { RequestTokenScope } from '~/utils/api'
@@ -26,6 +28,7 @@ import { deleteVeinModuleEntry, loadVeinModuleEntries } from '~/utils/vein-db'
 import { redactVeinLine, snapshotVeinLines } from '~/utils/vein-line-log'
 import type { VeinMatchResult } from '~/composables/useVeinSerial'
 import { holdReloadWhile, useKioskScreen } from '~/composables/useKioskScreen'
+import type { AppUpdateApplyNowResult } from '~/utils/app-update-gate'
 
 /** 本番の端末でも (端末設定に関係なく) 受ける、読むだけの op (Refs ippoan/alc-app#813) */
 export const KIOSK_STUDY_CHECK_OP = 'vein_study_check'
@@ -33,16 +36,20 @@ export const KIOSK_STUDY_CHECK_OP = 'vein_study_check'
 /** 本番の端末でも (端末設定に関係なく) 受ける、枠の覚えを消す op (持ち主の記録で同じ枠を書き直す。Refs ippoan/alc-app#813) */
 export const KIOSK_RELEARN_RESET_OP = 'vein_relearn_reset'
 
+/** 本番の端末でも (端末設定に関係なく) 受ける、画面を新しい版へ読み込み直す op (Refs ippoan/alc-app#813) */
+export const KIOSK_PAGE_UPDATE_OP = 'page_update'
+
 /** システム管理者の画面から本番の端末へ送る op (自分 1 台宛てなら端末設定・開発用の鍵に関係なく受ける) */
-const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP])
+const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP, KIOSK_PAGE_UPDATE_OP])
 
 /**
  * 管理者の命令を受けられる最初の画面の版 (Refs ippoan/alc-app#813)。これより古い画面は命令を知らずに黙って捨てる
  * ので、管理画面 (`VeinFleetManager`) はボタンを押させない
  */
-export const KIOSK_OP_MIN_VERSION: Readonly<Record<typeof KIOSK_STUDY_CHECK_OP | typeof KIOSK_RELEARN_RESET_OP, string>> = {
+export const KIOSK_OP_MIN_VERSION: Readonly<Record<typeof KIOSK_STUDY_CHECK_OP | typeof KIOSK_RELEARN_RESET_OP | typeof KIOSK_PAGE_UPDATE_OP, string>> = {
   [KIOSK_STUDY_CHECK_OP]: 'v0.0.637',
   [KIOSK_RELEARN_RESET_OP]: 'v0.0.639',
+  [KIOSK_PAGE_UPDATE_OP]: 'v0.0.646',
 }
 
 /** この画面の版 (`runtimeConfig.public.appVersion`。画面の右下の版の表示と同じ値。本番はタグ、staging は commit SHA、手元は `dev`) */
@@ -397,8 +404,11 @@ function resultError(result: unknown): string {
  * 形が外れた命令・自分宛てでない命令・端末の token が無いときは何もしない。自分宛てでも端末設定がオフ・開発用の鍵でない
  * (本番の端末に来た開発用の命令・知らない op) ときは実行せず `{error: 'not_accepted', app_version}` で断る (`*` 宛ては黙って捨てる)。
  * 返事の失敗は握る。
- * ただし `vein_study_check` と `vein_relearn_reset` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
+ * ただし `vein_study_check` と `vein_relearn_reset` と `page_update` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
  * 実行してから返事を送り終えるまで (断るときも返事を送り終えるまで)、新しい版への載せ替えを止める (`holdReloadWhile`)。
+ * `page_update` だけは、その止める前に gate で判定する (自分の止めを数えないため): 新しい版が waiting でなければ
+ * `{ok: false, error: 'no_update'}`、いま入れ替えると失うものがあれば `{ok: false, error: 'device_busy'}`、入れ替えられるなら
+ * `{ok: true, result: {from_version}}` の返事を送り終えてから gate で 1 回だけ入れ替える (告知と猶予は飛ばす)。
  * 受信・見送り・実行の始まりと終わり・返事の成否を `[kiosk-remote] …` で 1 行ずつ残す (生体データ・記録の中身は載せない)
  */
 export async function respondToKioskCommand(data: unknown, deps: {
@@ -413,6 +423,8 @@ export async function respondToKioskCommand(data: unknown, deps: {
   firmwareUpdate?: () => Promise<string>
   /** 溜めた行を今すぐ上げる ({@link KioskRemoteDeps.logUpload}) */
   logUpload?: (reason: string) => Promise<boolean>
+  /** 画面を新しい版へ入れ替える gate の入口 (`$appUpdate.applyNow`。`dry` は判定だけ) */
+  pageUpdate: (dry: boolean) => AppUpdateApplyNowResult
 }): Promise<void> {
   const cmd = parseKioskCommand(data)
   if (!cmd) return
@@ -451,6 +463,19 @@ export async function respondToKioskCommand(data: unknown, deps: {
   const mine = toMe || (!adminSlot && cmd.device_id === '*')
   console.log(`[kiosk-remote] 宛先 id=${cmd.id} self=${deviceId} mine=${mine}`)
   if (!mine) return
+  if (cmd.op === KIOSK_PAGE_UPDATE_OP) {
+    // holdReloadWhile (reply) に入る前に判定する。入ってからだと自分の止めで必ず「使用中」になる
+    const verdict = deps.pageUpdate(true)
+    console.log(`[kiosk-remote] 画面の更新 id=${cmd.id} verdict=${verdict}`)
+    if (verdict !== 'ready') {
+      await reply(async () => ({ done: true, ok: false, op: cmd.op, error: verdict === 'no_update' ? 'no_update' : 'device_busy' }))
+      return
+    }
+    await reply(async () => ({ done: true, ok: true, op: cmd.op, result: { from_version: kioskAppVersion() } }))
+    // 返事を送り終えてから 1 回だけ (読み込み直すと返事ごと消えるため)。送れなかったときも管理者が押した操作なので入れ替える
+    console.log(`[kiosk-remote] 画面の更新 id=${cmd.id} apply=${deps.pageUpdate(false)}`)
+    return
+  }
   await reply(() => runKioskCommand(cmd, {
     port: deps.port,
     deviceId,

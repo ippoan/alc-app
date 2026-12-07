@@ -74,14 +74,13 @@ const COMMAND_ID_RE = /^[A-Za-z0-9-]{1,128}$/
 export function parseVeinStudyCheckBody(
   body: unknown,
 ): { ok: true, deviceId: string, id: number } | { ok: false, message: string } {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, message: 'body がありません' }
-  const b = body as Record<string, unknown>
-  if (!isFirmwareDeviceId(b.device_id)) return { ok: false, message: '端末を 1 台選んでください' }
-  const id = b.id
+  const device = parseVeinDeviceBody(body)
+  if (!device.ok) return device
+  const id = (body as Record<string, unknown>).id
   if (typeof id !== 'number' || !Number.isInteger(id) || id < 10 || id > 100) {
     return { ok: false, message: 'id は 10〜100 で指定してください' }
   }
-  return { ok: true, deviceId: b.device_id, id }
+  return { ok: true, deviceId: device.deviceId, id }
 }
 
 /**
@@ -91,24 +90,46 @@ export function parseVeinStudyCheckBody(
  */
 export const VEIN_RELEARN_RESET_OP = 'vein_relearn_reset'
 
-/** 枠 1 つを指す管理者の命令の op (body から op を読まないため、route ごとにどちらかを固定で渡す) */
-type VeinFleetSlotOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP
+/**
+ * 管理者の「画面を更新」(Refs ippoan/alc-app#813) で端末へ送る命令。**この 1 種類に固定する** — 端末は本番の鍵でも
+ * この op は遠隔操作の設定に関係なく受ける (`utils/kiosk-remote.ts`)。画面を新しい版へ読み込み直すだけで生体データは扱わない
+ */
+export const VEIN_PAGE_UPDATE_OP = 'page_update'
 
-/** recorder `POST /tenants/:t/kiosk-command` への forward request (`{device_id, op, args: {id}}`) */
-function buildVeinSlotCommandForward(op: VeinFleetSlotOp, input: {
+/** 管理者の命令の op (body から op を読まないため、route ごとにどれかを固定で渡す) */
+type VeinFleetAdminOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP | typeof VEIN_PAGE_UPDATE_OP
+
+/** recorder `POST /tenants/:t/kiosk-command` への forward request (`{device_id, op, args}`) */
+function buildVeinAdminCommandForward(op: VeinFleetAdminOp, input: {
   sharedSecret: string
   tenantId: string
   deviceId: string
-  id: number
-}): Forward {
+}, args: Record<string, unknown>): Forward {
   return {
     url: `${RECORDER_BASE}/tenants/${encodeURIComponent(input.tenantId)}/kiosk-command`,
     init: {
       method: 'POST',
       headers: { 'Authorization': input.sharedSecret, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ device_id: input.deviceId, op, args: { id: input.id } }),
+      body: JSON.stringify({ device_id: input.deviceId, op, args }),
     },
   }
+}
+
+/** `POST /api/vein-fleet/page-update` の body を読む (pure)。`device_id` は 1 台だけ (`*` = 全端末は不可) */
+export function parseVeinDeviceBody(body: unknown): { ok: true, deviceId: string } | { ok: false, message: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, message: 'body がありません' }
+  const deviceId = (body as Record<string, unknown>).device_id
+  if (!isFirmwareDeviceId(deviceId)) return { ok: false, message: '端末を 1 台選んでください' }
+  return { ok: true, deviceId }
+}
+
+/** recorder `POST /tenants/:t/kiosk-command` への forward request (op は {@link VEIN_PAGE_UPDATE_OP} 固定、args は空) */
+export function buildVeinPageUpdateForward(input: {
+  sharedSecret: string
+  tenantId: string
+  deviceId: string
+}): Forward {
+  return buildVeinAdminCommandForward(VEIN_PAGE_UPDATE_OP, input, {})
 }
 
 /** recorder `POST /tenants/:t/kiosk-command` への forward request (op は {@link VEIN_STUDY_CHECK_OP} 固定) */
@@ -118,7 +139,7 @@ export function buildVeinStudyCheckForward(input: {
   deviceId: string
   id: number
 }): Forward {
-  return buildVeinSlotCommandForward(VEIN_STUDY_CHECK_OP, input)
+  return buildVeinAdminCommandForward(VEIN_STUDY_CHECK_OP, input, { id: input.id })
 }
 
 /**
@@ -131,7 +152,7 @@ export function buildVeinRelearnResetForward(input: {
   deviceId: string
   id: number
 }): Forward {
-  return buildVeinSlotCommandForward(VEIN_RELEARN_RESET_OP, input)
+  return buildVeinAdminCommandForward(VEIN_RELEARN_RESET_OP, input, { id: input.id })
 }
 
 /** recorder `GET /tenants/:t/commands/:id/result` への forward request。命令の id の形が外れていれば null */

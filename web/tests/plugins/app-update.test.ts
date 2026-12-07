@@ -27,6 +27,7 @@ describe('plugins/app-update.client', () => {
   let updateServiceWorker: ReturnType<typeof vi.fn>
   let needRefresh: Ref<boolean>
   let warn: ReturnType<typeof vi.spyOn>
+  let provided: { provide: { appUpdate: { applyNow: (dry: boolean) => string } } }
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -55,7 +56,7 @@ describe('plugins/app-update.client', () => {
       $pwa: reactive({ needRefresh, updateServiceWorker }),
       runWithContext: (fn: () => unknown) => fn(),
     }
-    ;(plugin as unknown as (app: typeof nuxtApp) => void)(nuxtApp)
+    provided = (plugin as unknown as (app: typeof nuxtApp) => typeof provided)(nuxtApp)
   })
 
   afterEach(() => {
@@ -222,5 +223,32 @@ describe('plugins/app-update.client', () => {
 
     expect(() => timers[0]!.fn()).not.toThrow()
     expect(updateServiceWorker).not.toHaveBeenCalled()
+  })
+
+  describe('applyNow — 管理者の「画面を更新」(Refs ippoan/alc-app#813)', () => {
+    const applyNow = (dry: boolean) => provided.provide.appUpdate.applyNow(dry)
+
+    it('waiting の新版が無ければ no_update (SW の update 確認はしない)', () => {
+      expect(applyNow(true)).toBe('no_update')
+      expect(updateServiceWorker).not.toHaveBeenCalled()
+    })
+
+    it('tick を待たずに $pwa.needRefresh を読み、安全でなければ not_safe', () => {
+      needRefresh.value = true
+      context.mockReturnValue(onKiosk({ step: 'medical', busy: false }))
+      expect(applyNow(true)).toBe('not_safe')
+    })
+
+    it('★ dry は判定だけ。dry でなければ告知なしで grace を残して updateServiceWorker を 1 回', () => {
+      needRefresh.value = true
+      expect(applyNow(true)).toBe('ready')
+      expect(updateServiceWorker).not.toHaveBeenCalled()
+      expect(applyNow(false)).toBe('applied')
+      expect(updateServiceWorker).toHaveBeenCalledTimes(1)
+      expect(notifyIntentionalReload).toHaveBeenCalledTimes(1)
+      expect(sessionStorage.getItem(RELOAD_REASON_KEY)).toMatch(/^pwa-update at /)
+      expect(document.getElementById('app-update-notice')).toBeNull()
+      expect(timers).toHaveLength(0)
+    })
   })
 })

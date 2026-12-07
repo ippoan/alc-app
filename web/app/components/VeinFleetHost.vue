@@ -41,6 +41,8 @@ const props = defineProps<{
 const veinSerial = useVeinSerial()
 /** 遠隔操作の `firmware_update` で使う (画面の更新と同じ手順・同じ「更新中」の印) */
 const serialOta = useSerialOta()
+/** 管理者の「画面を更新」(`page_update`) の入口 (`~/plugins/app-update.client` の gate。命令は Nuxt の外で届くので setup で取る) */
+const { $appUpdate } = useNuxtApp()
 
 async function report(): Promise<void> {
   try {
@@ -73,6 +75,7 @@ function onKioskCommand(data: unknown): void {
     scope: 'default',
     firmwareUpdate: () => serialOta.run(VEIN_FIRMWARE_TARGET),
     logUpload: reason => useVeinLogUpload().upload(reason),
+    pageUpdate: $appUpdate.applyNow,
     report: (id, payload) => reportKioskCommandResult(id, payload),
   })
 }

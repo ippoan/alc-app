@@ -98,6 +98,7 @@ describe('useVeinFirmwareReport', () => {
       kind: 'timecard',
       flavor: 'timecard-vein',
       version: '0.6.0+abc1234',
+      app_version: 'dev',
       phase: 'idle',
     }, 'default')
     expect(fw.deviceId.value).toBe('alarm-0123456789abcdef')
@@ -133,7 +134,7 @@ describe('useVeinFirmwareReport', () => {
       expect(vein.request).toHaveBeenCalledWith('DEVICE', 'DEVICE ', 5_000)
       expect(reportFirmware).toHaveBeenCalledTimes(1)
       expect(reportFirmware.mock.calls[0]![0]).toEqual({
-        device_id: 'alarm-0123456789abcdef', kind: 'timecard', flavor: 'timecard-vein-gps', version: '0.6.1', phase: 'idle',
+        device_id: 'alarm-0123456789abcdef', kind: 'timecard', flavor: 'timecard-vein-gps', version: '0.6.1', app_version: 'dev', phase: 'idle',
       })
       // 周期の送り直しも問い合わせた名乗りを使い、もう聞かない
       await vi.advanceTimersByTimeAsync(INTERVAL_MS)
@@ -157,7 +158,7 @@ describe('useVeinFirmwareReport', () => {
       fw.start()
       await open(null)
       expect(vein.request).toHaveBeenCalledTimes(1)
-      expect(reportFirmware).toHaveBeenCalledWith({ device_id: 'alarm-0123456789abcdef', kind: 'timecard', phase: 'idle' }, 'default')
+      expect(reportFirmware).toHaveBeenCalledWith({ device_id: 'alarm-0123456789abcdef', kind: 'timecard', app_version: 'dev', phase: 'idle' }, 'default')
     })
 
     it('書き込みの間は名乗りを問い合わせない (版不明で送る)', async () => {
@@ -302,6 +303,7 @@ describe('useVeinFirmwareReport', () => {
       kind: 'timecard',
       flavor: 'timecard-vein',
       version: '0.6.0+abc1234',
+      app_version: 'dev',
       phase: 'idle',
     }, 'manager-device')
     expect(fw.deviceId.value).toBe('alarm-fedcba9876543210')
@@ -335,7 +337,7 @@ describe('useVeinFirmwareReport', () => {
     vein.deviceInfo.value = { ver: '0.6.0', board: 'atoms3r', flavor: 'timecard-station' }
     await fw.report('idle')
     expect(reportFirmware).toHaveBeenCalledWith({
-      device_id: 'alarm-0123456789abcdef', kind: 'timecard', board: 'atoms3r', flavor: 'timecard-station', version: '0.6.0', phase: 'idle',
+      device_id: 'alarm-0123456789abcdef', kind: 'timecard', board: 'atoms3r', flavor: 'timecard-station', version: '0.6.0', app_version: 'dev', phase: 'idle',
     }, 'default')
   })
 
@@ -343,7 +345,7 @@ describe('useVeinFirmwareReport', () => {
     vein.isConnected.value = true
     vein.deviceInfo.value = { ver: null, board: null, flavor: null }
     await fw.report('idle')
-    expect(reportFirmware).toHaveBeenCalledWith({ device_id: 'alarm-0123456789abcdef', kind: 'timecard', phase: 'idle' }, 'default')
+    expect(reportFirmware).toHaveBeenCalledWith({ device_id: 'alarm-0123456789abcdef', kind: 'timecard', app_version: 'dev', phase: 'idle' }, 'default')
   })
 
   it('送信の失敗・token の取得の例外は握る (外へ出さない)', async () => {

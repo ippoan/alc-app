@@ -262,6 +262,8 @@ export interface OtaReport {
   phase: OtaPhase;
   pct?: number;
   reason?: string;
+  /** 報告したキオスクの画面 (web) の版 (Vein Station の行だけ。Refs ippoan/alc-app#813)。形は {@link APP_VERSION_RE} */
+  app_version?: string;
 }
 
 /** 更新の結果の phase (次の idle の報告で消さずに `last_outcome` に残す)。 */
@@ -347,6 +349,9 @@ export function parseOtaReport(body: unknown): ParseOtaReportResult {
   const pct = src.pct;
   if (typeof pct === "number" && Number.isInteger(pct) && pct >= 0 && pct <= 100) {
     report.pct = pct;
+  }
+  if (typeof src.app_version === "string" && APP_VERSION_RE.test(src.app_version)) {
+    report.app_version = src.app_version;
   }
   return { ok: true, report };
 }

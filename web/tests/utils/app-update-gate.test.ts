@@ -248,6 +248,37 @@ describe('utils/app-update-gate', () => {
     expect(scheduled[0]!.ms).toBe(5)
   })
 
+  describe('applyNow — 管理者の「画面を更新」(Refs ippoan/alc-app#813)', () => {
+    it('新版が無ければ no_update、安全でなければ not_safe を返して入れ替えない', () => {
+      const gate = makeGate()
+      expect(gate.applyNow(false)).toBe('no_update')
+      gate.markUpdateAvailable()
+      context = onKiosk({ step: 'medical', busy: false })
+      expect(gate.applyNow(false)).toBe('not_safe')
+      expect(beforeApply).not.toHaveBeenCalled()
+      expect(apply).not.toHaveBeenCalled()
+    })
+
+    it('判定だけ (dry) なら ready を返して入れ替えない', () => {
+      const gate = makeGate()
+      gate.markUpdateAvailable()
+      expect(gate.applyNow(true)).toBe('ready')
+      expect(apply).not.toHaveBeenCalled()
+      expect(notice).not.toHaveBeenCalled()
+    })
+
+    it('★ 入れ替えられるなら告知と猶予を飛ばして grace → 入れ替えを 1 回。以後の tick は告知を重ねない', () => {
+      const gate = makeGate()
+      gate.markUpdateAvailable()
+      expect(gate.applyNow(false)).toBe('applied')
+      expect(beforeApply).toHaveBeenCalledTimes(1)
+      expect(apply).toHaveBeenCalledTimes(1)
+      expect(notice).not.toHaveBeenCalled()
+      expect(scheduled).toHaveLength(0)
+      expect(gate.tick()).toBe('already-applying')
+    })
+  })
+
   describe('入れ替えられない状態が続いたときの診断 (Refs ippoan/alc-app#813)', () => {
     it('新版があるのに入れ替えられない状態が 30 分続いたら、理由を 1 回だけ渡す', () => {
       const gate = makeGate()

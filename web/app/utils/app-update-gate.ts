@@ -158,11 +158,23 @@ export type AppUpdateTickResult =
   /** 既に予約済み (告知の猶予中)。 */
   | 'already-applying'
 
+/**
+ * {@link AppUpdateGate.applyNow} の答え。`no_update` = waiting の新しい版が無い /
+ * `not_safe` = いま入れ替えると失うものがある / `ready` = 入れ替えられる (判定だけのとき) / `applied` = 入れ替えた
+ */
+export type AppUpdateApplyNowResult = 'no_update' | 'not_safe' | 'ready' | 'applied'
+
 export interface AppUpdateGate {
   /** 新しい Service Worker が waiting になった。 */
   markUpdateAvailable: () => void
   /** 条件が揃っていれば告知 → 猶予後の確かめ直しを予約する。 */
   tick: () => AppUpdateTickResult
+  /**
+   * 管理者が「画面を更新」を押したときの入口 (Refs ippoan/alc-app#813)。判定は {@link tick} と同じ
+   * (新版があり、かつ {@link isSafeToReload} が許す) だが、**告知と猶予を飛ばして**その場で 1 回だけ入れ替える
+   * (明示的に押した操作なので)。`dry` なら判定だけして入れ替えない (返事を送り終えてから入れ替えるため)
+   */
+  applyNow: (dry: boolean) => AppUpdateApplyNowResult
 }
 
 /**
@@ -214,6 +226,17 @@ export function createAppUpdateGate(deps: AppUpdateGateDeps): AppUpdateGate {
         deps.apply()
       }, deps.noticeMs)
       return 'applying'
+    },
+
+    applyNow: (dry) => {
+      if (!updateAvailable) return 'no_update'
+      if (!isSafeToReload(deps.context()).safe) return 'not_safe'
+      if (dry) return 'ready'
+      // 以後の tick が告知を重ねないように
+      applying = true
+      deps.beforeApply()
+      deps.apply()
+      return 'applied'
     },
   }
 }

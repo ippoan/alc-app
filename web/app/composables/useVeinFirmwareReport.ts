@@ -35,7 +35,7 @@
 import type { FirmwarePhase } from '~/utils/api'
 import { reportFirmware } from '~/utils/api'
 import { reportedVeinDeviceId } from '~/utils/reported-device-id'
-import { kioskDeviceIdFromJwt } from '~/utils/kiosk-remote'
+import { kioskAppVersion, kioskDeviceIdFromJwt } from '~/utils/kiosk-remote'
 import type { FirmwareReportExtra } from '~/composables/useFirmwareReport'
 import { FIRMWARE_REPORT_INTERVAL_MS } from '~/composables/useFirmwareReport'
 import { isSerialOtaRunning } from '~/composables/useSerialOta'
@@ -96,6 +96,8 @@ export function useVeinFirmwareReport() {
         ...(info?.board ? { board: info.board } : {}),
         ...(info?.flavor ? { flavor: info.flavor } : {}),
         ...(info?.ver ? { version: info.ver } : {}),
+        // 管理者の一覧「端末のファーム」に画面の版を出し、古い画面だけ「画面を更新」を押させる (Refs ippoan/alc-app#813)
+        app_version: kioskAppVersion(),
         phase,
         ...extra,
       }, kioskId ? 'default' : 'manager-device')
