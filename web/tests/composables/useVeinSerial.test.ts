@@ -1474,6 +1474,64 @@ describe('useVeinSerial', () => {
     })
   })
 
+  describe('syncWriteStudy (VEIN SYNC WRITE <id> STUDY、ippoan/alc-app-s3#382)', () => {
+    it('★ ID の直後に STUDY を挟んで syncWrite と同じ送り方で書き、STUDY END で書かせて true', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const study = new Uint8Array(200).map((_, i) => i)
+      const p = vein.syncWriteStudy(10, study)
+      await vi.advanceTimersByTimeAsync(0)
+      const first = dev.writes.at(-1)!
+      expect(first.startsWith('VEIN SYNC WRITE 10 STUDY 0 000102')).toBe(true)
+      expect(first.length).toBe('VEIN SYNC WRITE 10 STUDY 0 '.length + 192 * 2 + 1)
+      await reply(dev, 'VEIN SYNC WRITE 10 192\n')
+      expect(dev.writes.at(-1)).toBe('VEIN SYNC WRITE 10 STUDY 192 C0C1C2C3C4C5C6C7\n')
+      await reply(dev, 'VEIN SYNC WRITE 10 200\n')
+      expect(dev.writes.at(-1)).toBe('VEIN SYNC WRITE 10 STUDY END\n')
+      await reply(dev, 'VEIN SYNC WRITTEN 10 200\n')
+      await expect(p).resolves.toBe(true)
+    })
+
+    it('★ 口を持たない古いファーム (ERR VEIN: SYNC …) は false。つなぎ直すまで以後送らず、つなぎ直したら送る', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const p = vein.syncWriteStudy(12, new Uint8Array([1]))
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, 'ERR VEIN: SYNC は WRITE / CLEAR / INFO です\n')
+      await expect(p).resolves.toBe(false)
+      const before = dev.writes.length
+      await expect(vein.syncWriteStudy(12, new Uint8Array([1]))).resolves.toBe(false)
+      expect(dev.writes.length).toBe(before)
+      await vein.disconnect()
+      dev.emit('DEVICE timecard VER=0.2.0\n')
+      expect(await connect()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      dev.emit('OMRON BP=0\n')
+      await vi.advanceTimersByTimeAsync(0)
+      const again = vein.syncWriteStudy(12, new Uint8Array([1]))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.at(-1)).toBe('VEIN SYNC WRITE 12 STUDY 0 01\n')
+      await reply(dev, 'VEIN SYNC WRITE 12 1\n')
+      await reply(dev, 'VEIN SYNC WRITTEN 12 1\n')
+      await expect(again).resolves.toBe(true)
+    })
+
+    it('ほかの失敗 (WRITE_TOO_BIG・offset の食い違い) は reason のまま投げ、口は持っているとみなす', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const p1 = vein.syncWriteStudy(10, new Uint8Array([1, 2]))
+      const a1 = expect(p1).rejects.toThrow(/^WRITE_TOO_BIG$/)
+      await reply(dev, 'ERR VEIN WRITE_TOO_BIG\n')
+      await a1
+      const p2 = vein.syncWriteStudy(10, new Uint8Array([1, 2]))
+      const a2 = expect(p2).rejects.toThrow('WRITE_SEQ')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.at(-1)).toBe('VEIN SYNC WRITE 10 STUDY 0 0102\n')
+      await reply(dev, 'VEIN SYNC WRITE 10 1\n')
+      await a2
+    })
+  })
+
   describe('syncWrite / syncClear', () => {
     it('192 バイトずつ送って応答を待ち、END で書かせる', async () => {
       const dev = createMockPort()

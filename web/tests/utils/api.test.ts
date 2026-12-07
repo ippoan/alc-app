@@ -1292,6 +1292,15 @@ describe.skipIf(isLive)('api', () => {
       expect(new Headers(mockFetch.mock.calls.at(-1)![1].headers).get('Authorization')).toBe('Bearer manager-jwt')
     })
 
+    it.skipIf(isLive)('★ checkVeinModuleStudy: keep・pick を渡すと body に載せ、kept_study・kept を返す (ippoan/alc-vein-worker#58)', async () => {
+      initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => 'kiosk-jwt')
+      const checked = { learned: 1, entries: [{ index: 0, owner_pass: true, others: [] }], kept_study: 'S2s=', kept: 1 }
+      mockFetch.mockResolvedValueOnce(okJson(checked))
+      const got = await checkVeinModuleStudy(TEST_EMPLOYEE_ID, new Uint8Array([0xDE, 0xED, 0xDE, 0xED]), 'default', { keep: true, pick: 'own' })
+      expect(JSON.parse(mockFetch.mock.calls.at(-1)![1].body)).toEqual({ study_record: '3u3e7Q==', keep: true, pick: 'own' })
+      expect(got).toEqual(checked)
+    })
+
     it.skipIf(isLive)('checkVeinModuleStudy: 鍵が取れなければ送らずに投げる', async () => {
       initApi(API_BASE, undefined, () => 'tid', undefined, async () => null)
       const before = mockFetch.mock.calls.length

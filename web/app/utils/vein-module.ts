@@ -44,6 +44,8 @@ export interface VeinModulePort {
   syncClear: (id: number) => Promise<void>
   /** 枠を覚えごと読む (`VEIN SYNC READ <id> STUDY`)。口を持たないファームは null ({@link rotateVeinModuleRecord} が使う) */
   syncReadStudy?: (id: number) => Promise<Uint8Array | null>
+  /** 枠を覚えごと書く (`VEIN SYNC WRITE <id> STUDY …`)。口を持たないファームは false ({@link relearnOnHit} が使う) */
+  syncWriteStudy?: (id: number, study: Uint8Array) => Promise<boolean>
 }
 
 /**
@@ -558,39 +560,64 @@ export async function readVeinModuleStudy(port: VeinModulePort, id: number): Pro
  * 覚えに入っていれば枠を書き直す (Refs ippoan/alc-app#813)。モジュールは当たるたびに当たった枠の覚えに撮影を足し、覚えだけで
  * 本人として当たる — 合わない件を残しても害しかない。
  *
- * - 枠の持ち主が `employeeId` (本人の枠に当たった): 覚えを読み ({@link readVeinModuleStudy})、サーバーに照らさせ
- *   (`checkVeinModuleStudy`)、持ち主と合わない件 (`owner_pass` が false か `others` が空でない) が 1 件でもあれば
- *   {@link relearnVeinModuleSlot} で同じ枠を書き直す。全部持ち主の件なら何もしない。覚えを読めない古いファームも何もしない
- * - 枠の持ち主が別の人 (他人の枠に当たった): この照合で他人の指が覚えに入ったので、読まずに書き直す
+ * - 枠の持ち主が `employeeId` (本人の枠に当たった): 覚えを読み ({@link readVeinModuleStudy})、サーバーに照らさせる
+ *   (`checkVeinModuleStudy`、`keep` 付き)。サーバーは越えた件 (持ち主と厳しい線で合格し、他人と合わない件) を**この端末の履歴**に
+ *   足し、この端末で越えた件の新しい 6 件で組んだ覚え込みの記録 (`kept_study`) を返す。書くのは、越えない件があるか
+ *   (`mismatch`)、履歴の件数が今の覚えの越えた件数より多い (書き直しで消えた件を戻せる、`restore`) とき:
+ *   `kept_study` を覚えごと書ければそれで ({@link relearnVeinModuleSlot} に記録と書く口を渡す)、書けない (0 件・口が無い・
+ *   書き込みの失敗) なら `mismatch` だけ覚えを全部消す ({@link relearnVeinModuleSlot})。覚えを読めない古いファームは何もしない
+ * - 枠の持ち主が別の人 (他人の枠に当たった): この照合で他人の指が覚えに入ったので、読まずに書き直す (覚えを全部消す)
  *
  * **照合の後に裏で走らせる** (画面は待たない)。投げない — 失敗は診断ログ (`PC VEIN RELEARN_ON_HIT <id> FAILED <理由>`) だけ。
- * 結果は `PC VEIN RELEARN_ON_HIT <id> reason=<mismatch|other> learned=<n> bad=<n>` / `… clean learned=<n>` (記録の中身・乗務員の ID は載せない)
+ * 結果は `PC VEIN RELEARN_ON_HIT <id> reason=<mismatch|restore> kept=<n> wrote=<study|relearn|none>` /
+ * `… reason=other learned=- bad=-` / `… clean learned=<n>` (記録の中身・乗務員の ID は載せない)
  */
 export async function relearnOnHit(port: VeinModulePort, slotId: number, employeeId: string, scope: RequestTokenScope = 'default'): Promise<void> {
   const tag = `PC VEIN RELEARN_ON_HIT ${slotId}`
   try {
     const owner = (await loadVeinModuleEntries()).find(e => e.moduleId === slotId)
     if (!owner) return
-    let reason: string
-    if (owner.employeeId === employeeId) {
-      const read = await readVeinModuleStudy(port, slotId)
-      if (read.kind !== 'ok') {
-        recordVeinLine(`${tag} skip=${read.kind}`)
-        return
-      }
-      const checked = await checkVeinModuleStudy(employeeId, read.study, scope)
-      const bad = checked.entries.filter(x => !x.owner_pass || x.others.length > 0).length
-      if (bad === 0) {
-        recordVeinLine(`${tag} clean learned=${checked.learned}`)
-        return
-      }
-      reason = `reason=mismatch learned=${checked.learned} bad=${bad}`
+    if (owner.employeeId !== employeeId) {
+      const outcome = await relearnVeinModuleSlot(port, slotId, scope)
+      const reason = 'reason=other learned=- bad=-'
+      recordVeinLine(outcome.rewritten ? `${tag} ${reason}` : `${tag} ${reason} FAILED ${outcome.error}`)
+      return
     }
-    else {
-      reason = 'reason=other learned=- bad=-'
+    const read = await readVeinModuleStudy(port, slotId)
+    if (read.kind !== 'ok') {
+      recordVeinLine(`${tag} skip=${read.kind}`)
+      return
+    }
+    const checked = await checkVeinModuleStudy(employeeId, read.study, scope, { keep: true, pick: recordPick() })
+    const passed = checked.entries.filter(x => x.owner_pass && x.others.length === 0).length
+    const bad = checked.entries.length - passed
+    const kept = checked.kept ?? 0
+    if (bad === 0 && kept <= passed) {
+      recordVeinLine(`${tag} clean learned=${checked.learned}`)
+      return
+    }
+    const head = `${tag} reason=${bad > 0 ? 'mismatch' : 'restore'} kept=${kept}`
+    let studyError = ''
+    if (checked.kept_study) {
+      try {
+        const outcome = await relearnVeinModuleSlot(port, slotId, scope, base64ToBytes(checked.kept_study))
+        if (outcome.rewritten) {
+          recordVeinLine(`${head} wrote=study`)
+          return
+        }
+        studyError = outcome.error
+      }
+      catch (e) {
+        studyError = messageOf(e)
+      }
+    }
+    const note = studyError ? ` study=${studyError}` : ''
+    if (bad === 0) {
+      recordVeinLine(`${head} wrote=none${note}`)
+      return
     }
     const outcome = await relearnVeinModuleSlot(port, slotId, scope)
-    recordVeinLine(outcome.rewritten ? `${tag} ${reason}` : `${tag} ${reason} FAILED ${outcome.error}`)
+    recordVeinLine(outcome.rewritten ? `${head} wrote=relearn${note}` : `${head} wrote=none${note} FAILED ${outcome.error}`)
   }
   catch (e) {
     recordVeinLine(`${tag} FAILED ${messageOf(e)}`)
@@ -738,10 +765,10 @@ export async function prepareVeinModuleRecord(port: VeinModulePort, employeeId: 
   return slot.id
 }
 
-/** {@link relearnVeinModuleSlot} の結果。書けなかった理由は `error` (`no_owner` / `no_record`) */
+/** {@link relearnVeinModuleSlot} の結果。書けなかった理由は `error` (`no_owner` / `no_record` / 覚えごと書く口を持たない `unsupported`) */
 export type VeinRelearnResetOutcome =
   | { rewritten: true, employeeId: string }
-  | { rewritten: false, error: 'no_owner' | 'no_record', employeeId?: string }
+  | { rewritten: false, error: 'no_owner' | 'no_record' | 'unsupported', employeeId?: string }
 
 /**
  * 枠 `id` の覚えを消す (Refs ippoan/alc-app#813)。モジュールは照合で当たるたびに当たった枠の覚えに撮影を足し、
@@ -749,18 +776,37 @@ export type VeinRelearnResetOutcome =
  * {@link prepareVeinModuleRecord} と同じ取り方 (`getVeinModuleTemplateOrExclusion`・端末の設定の `pick`) で
  * サーバーから取り、`syncWrite` で**同じ枠**に書き直す。枠の番号も持ち主も変えない (対応表は版・出どころだけ新しくする)。
  * 持ち主がいなければ `no_owner`、承認済みの記録が取れない (この端末で除外中を含む) なら `no_record` で何も書かない。
- * 書き込み・取得の失敗は投げる。診断ログに `PC VEIN RELEARN_RESET <id>` を 1 行 (記録の中身・乗務員の ID は載せない)
+ * 書き込み・取得の失敗は投げる。診断ログに `PC VEIN RELEARN_RESET <id>` を 1 行 (記録の中身・乗務員の ID は載せない)。
+ *
+ * `study` (覚え込みの記録。登録部は配っている記録と同じ) を渡すと、配っている記録の代わりに `syncWriteStudy` で覚えごと書く
+ * ({@link relearnOnHit})。対応表の扱い (書きかけ対策・書き終えた後の版) は同じで、版は配っている記録の版のまま。口を持たない
+ * port・ファームは `unsupported` で何も書かない (`PC VEIN RELEARN_RESET` は全部消すときだけ)
  */
-export async function relearnVeinModuleSlot(port: VeinModulePort, id: number, scope: RequestTokenScope = 'default'): Promise<VeinRelearnResetOutcome> {
+export async function relearnVeinModuleSlot(port: VeinModulePort, id: number, scope: RequestTokenScope = 'default', study?: Uint8Array): Promise<VeinRelearnResetOutcome> {
   const owner = (await loadVeinModuleEntries()).find(e => e.moduleId === id)
   if (!owner) return { rewritten: false, error: 'no_owner' }
   const got = await getVeinModuleTemplateOrExclusion(owner.employeeId, { pick: recordPick(), scope })
   const template = got.excluded ? undefined : got.template
   if (!template) return { rewritten: false, error: 'no_record', employeeId: owner.employeeId }
-  recordVeinLine(`PC VEIN RELEARN_RESET ${id}`)
+  const unsupported = { rewritten: false, error: 'unsupported', employeeId: owner.employeeId } as const
+  let write: () => Promise<boolean>
+  if (!study) {
+    recordVeinLine(`PC VEIN RELEARN_RESET ${id}`)
+    write = async () => {
+      await port.syncWrite(id, base64ToBytes(template.record))
+      return true
+    }
+  }
+  else if (port.syncWriteStudy) {
+    const writeStudy = port.syncWriteStudy
+    write = () => writeStudy(id, study)
+  }
+  else {
+    return unsupported
+  }
   const { native: _native, ...rest } = owner
   try {
-    await port.syncWrite(id, base64ToBytes(template.record))
+    if (!await write()) return unsupported
   }
   catch (e) {
     // 書きかけの枠を「版が同じ」で残さない: 版を空にして、次の同期・用意が同じ枠に書き直すようにする

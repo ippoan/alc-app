@@ -977,19 +977,35 @@ export async function checkVeinModuleStudy(
   employeeId: string,
   studyRecord: Uint8Array,
   scope: RequestTokenScope = 'default',
+  opts: VeinStudyCheckOptions = {},
 ): Promise<VeinStudyCheckResult> {
   const jwt = await requireDeviceJwt(scope)
   return proxyRequest<VeinStudyCheckResult>(
     `/api/vein/templates/${encodeURIComponent(employeeId)}/module/devices/study-check`,
     jwt,
-    { method: 'POST', body: JSON.stringify({ study_record: bytesToBase64(studyRecord) }) },
+    { method: 'POST', body: JSON.stringify({ study_record: bytesToBase64(studyRecord), keep: opts.keep, pick: opts.pick }) },
   )
 }
 
-/** `…/module/devices/study-check` の応答。`learned` = 覚えの件数、`entries` = 覚えの 1 件ごとの照らし合わせ */
+/**
+ * {@link checkVeinModuleStudy} の任意の指定 (ippoan/alc-vein-worker#58)。`keep` = 越えた件をこの端末の履歴に足し、
+ * 覚え込みの記録 (`kept_study`) を組んで返させる (既定 false)。`pick` は rotate と同じ (`'own'` = その場で撮った記録)
+ */
+export interface VeinStudyCheckOptions {
+  keep?: boolean
+  pick?: 'own'
+}
+
+/**
+ * `…/module/devices/study-check` の応答。`learned` = 覚えの件数、`entries` = 覚えの 1 件ごとの照らし合わせ。
+ * `keep` を送った回だけ `kept_study` (この端末で越えた件の新しい 6 件と登録部で組んだ覚え込みの記録、base64。0 件なら null) と
+ * `kept` (その件数) が付く
+ */
 export interface VeinStudyCheckResult {
   learned: number
   entries: { index: number; owner_pass: boolean; others: string[] }[]
+  kept_study?: string | null
+  kept?: number
 }
 
 /**
