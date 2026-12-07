@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   buildClipBody, buildCreateBody, buildPatchBody, clipRangeError, clipSrc, defaultClipRange,
-  allDeviceIds, DEFAULT_RTSP_PORT, EMPTY_FORM, eventSourceLabel, pendingDeviceIds, isCamHostKeyId, moveStreamDevice, streamPrimary, rtspLabel, rtspPortError, errorText, eventKindLabel, formatJst, formFromCamera, jstInputToIso, summarizeCounts, summarizeAutoRun,
+  allDeviceIds, camSettingsUrl, DEFAULT_RTSP_PORT, EMPTY_FORM, eventSourceLabel, pendingDeviceIds, isCamHostKeyId, moveStreamDevice, streamPrimary, rtspLabel, rtspPortError, errorText, eventKindLabel, formatJst, formFromCamera, jstInputToIso, summarizeCounts, summarizeAutoRun,
   type CamClipsCamera, type CamClipsForm,
 } from '~/utils/cam-clips'
 
@@ -264,5 +264,14 @@ describe('summarizeAutoRun', () => {
   })
   it('ok でなければ error を出す', () => {
     expect(summarizeAutoRun({ ...base, ok: false, error: 'カメラに届きません' })).toBe('実行できませんでした: カメラに届きません')
+  })
+})
+
+describe('camSettingsUrl', () => {
+  it('入口のある binding だけ URL を返す', () => {
+    expect(camSettingsUrl({ vpc_binding: 'CAM_KUSHIRO' })).toBe('https://cam-kushiro.mtamaramu.com/')
+    expect(camSettingsUrl({ vpc_binding: 'CAM_TS_NS320W_55' })).toBe('https://cam-honsha.mtamaramu.com/')
+    expect(camSettingsUrl({ vpc_binding: 'CAM_A' })).toBeNull()
+    expect(camSettingsUrl({ vpc_binding: null })).toBeNull()
   })
 })

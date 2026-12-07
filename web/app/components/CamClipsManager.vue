@@ -7,7 +7,7 @@ import type { CamClipsCamera, CamClipsClip, CamClipsDeviceCandidate, CamClipsFor
 import {
   buildClipBody, buildCreateBody, buildPatchBody, clipRangeError, clipSrc, defaultClipRange,
   DEFAULT_RTSP_PORT, EMPTY_FORM, errorText, formatJst, formFromCamera, MAX_STREAM_DEVICES,
-  isCamHostKeyId, moveStreamDevice, pendingDeviceIds, rtspLabel, rtspPortError, streamPrimary, summarizeCounts,
+  camSettingsUrl, isCamHostKeyId, moveStreamDevice, pendingDeviceIds, rtspLabel, rtspPortError, streamPrimary, summarizeCounts,
 } from '~/utils/cam-clips'
 
 /**
@@ -252,7 +252,17 @@ async function makeClip() {
                 </span>
               </td>
               <td class="py-2 pr-3" data-testid="cam-clips-recording">{{ c.recording ? '取り込み中' : '止めている' }}</td>
-              <td class="py-2 pr-3">{{ c.vpc_binding ?? '—' }}</td>
+              <td class="py-2 pr-3">
+                {{ c.vpc_binding ?? '—' }}
+                <a
+                  v-if="canEditDestination && camSettingsUrl(c)"
+                  :href="camSettingsUrl(c)!"
+                  target="_blank"
+                  rel="noopener"
+                  class="block text-xs text-blue-700 underline"
+                  data-testid="cam-clips-settings-link"
+                >設定画面</a>
+              </td>
               <td class="py-2 pr-3">{{ c.rec_username ?? '—' }}</td>
               <td class="py-2 pr-3">{{ c.has_password ? '設定済み' : '未設定' }}</td>
               <td class="py-2 pr-3 font-mono text-xs" data-testid="cam-clips-row-rtsp">{{ rtspLabel(c) }}</td>
