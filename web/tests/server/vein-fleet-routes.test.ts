@@ -322,11 +322,11 @@ describe('覚えを確かめる (study-check。Refs ippoan/alc-app#813)', () => 
     introspect = { claims: ADMIN_CLAIMS, status: 200 }
     const stored = '{"device_id":"' + DEV + '","received_at_ms":1,"payload":{"done":true}}'
     recorderFetch.mockResolvedValueOnce(new Response(stored))
-    const event = resultEvent('0f8fad5b-d9cb-469f-a165-70867728950e')
+    const event = resultEvent('cmd-abc-1')
     expect(await studyResult(event)).toBe(stored)
     const f = forwarded()
     expect(f.method).toBe('GET')
-    expect(f.pathname).toBe('/tenants/t1/commands/0f8fad5b-d9cb-469f-a165-70867728950e/result')
+    expect(f.pathname).toBe('/tenants/t1/commands/cmd-abc-1/result')
     expect(f.headers.Authorization).toBe(SECRET)
     expect(getResponseStatus(event)).toBe(200)
     expectNoStore(event)
