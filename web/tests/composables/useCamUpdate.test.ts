@@ -1,8 +1,8 @@
 // 拠点 PC の自己更新を管理者の画面から確認させる。メッセージの形は alc-cam の docs/host-protocol.md
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { shallowRef } from 'vue'
 import { withSetup } from '../helpers/with-setup'
-import { useCamUpdate } from '~/composables/useCamUpdate'
+import { useCamUpdate, CAM_UPDATE_MESSAGE_CLEAR_MS } from '~/composables/useCamUpdate'
 
 class FakeChannel {
   readyState = 'open'
@@ -95,5 +95,69 @@ describe('useCamUpdate', () => {
     expect(update.caps.value?.host).toBe('0.4.5')
     app.unmount()
     expect(next.listeners.message).toEqual([])
+  })
+
+  describe('結果の文言を消す (見出しの場所を取り続けない)', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('latest・installed・deferred・unsupported の文言は 5 秒で消える (状態は残す)', () => {
+      vi.useFakeTimers()
+      expect(CAM_UPDATE_MESSAGE_CLEAR_MS).toBe(5_000)
+      const { update, ch } = setup()
+      for (const state of ['latest', 'installed', 'deferred', 'unsupported']) {
+        ch!.emit('message', { type: 'update', event: 'state', state })
+        vi.advanceTimersByTime(4_999)
+        expect(update.message.value).not.toBeNull()
+        vi.advanceTimersByTime(1)
+        expect([update.state.value, update.message.value]).toEqual([state, null])
+      }
+    })
+
+    it('failed と checking の文言は消えない', () => {
+      vi.useFakeTimers()
+      const { update, ch } = setup()
+      update.check()
+      vi.advanceTimersByTime(60_000)
+      expect(update.message.value).toBe('確認中...')
+      ch!.emit('message', { type: 'update', event: 'state', state: 'failed', message: 'SHA256 が合いません' })
+      vi.advanceTimersByTime(60_000)
+      expect(update.message.value).toBe('SHA256 が合いません')
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('新しい状態が来たら前のタイマーは止める', () => {
+      vi.useFakeTimers()
+      const { update, ch } = setup()
+      ch!.emit('message', { type: 'update', event: 'state', state: 'latest' })
+      vi.advanceTimersByTime(3_000)
+      ch!.emit('message', { type: 'update', event: 'state', state: 'failed' })
+      vi.advanceTimersByTime(10_000)
+      expect(update.message.value).toBe('更新に失敗しました')
+      // 済んだ結果が続いたら、最後の結果から 5 秒
+      ch!.emit('message', { type: 'update', event: 'state', state: 'deferred' })
+      vi.advanceTimersByTime(3_000)
+      ch!.emit('message', { type: 'update', event: 'state', state: 'installed' })
+      expect(vi.getTimerCount()).toBe(1)
+      vi.advanceTimersByTime(3_000)
+      expect(update.message.value).toBe('更新しました')
+      vi.advanceTimersByTime(2_000)
+      expect(update.message.value).toBeNull()
+    })
+
+    it('チャネルが閉じた・unmount したらタイマーを止める', () => {
+      vi.useFakeTimers()
+      const { ch, app } = setup()
+      ch!.emit('message', { type: 'update', event: 'state', state: 'latest' })
+      ch!.emit('close')
+      expect(vi.getTimerCount()).toBe(0)
+      const other = setup()
+      other.ch!.emit('message', { type: 'update', event: 'state', state: 'latest' })
+      expect(vi.getTimerCount()).toBe(1)
+      other.app.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+      app.unmount()
+    })
   })
 })
