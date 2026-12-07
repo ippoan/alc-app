@@ -21,7 +21,8 @@
  *     何行か → `VEIN RECORD <id> END <総バイト数>`。置き直しの照合が外れたら `ERR VEIN RETAKE`。最長 1 分弱
  *   `VEIN IDENTIFY` → `VEIN IDENTIFIED <id>` / `VEIN NOMATCH`
  *   `VEIN SYNC WRITE <id> <offset> <hex>` (192 バイトまで) → `VEIN SYNC WRITE <id> <次の offset>`、
- *     `VEIN SYNC WRITE <id> END` → `VEIN SYNC WRITTEN <id> <バイト数>`
+ *     `VEIN SYNC WRITE <id> END` → `VEIN SYNC WRITTEN <id> <バイト数>`。覚えごと書くときは ID の直後に `STUDY`
+ *     (`VEIN SYNC WRITE <id> STUDY <offset> <hex>` … `VEIN SYNC WRITE <id> STUDY END`、ippoan/alc-app-s3#382)
  *   `VEIN SYNC CLEAR <id>` → `VEIN SYNC CLEARED <id>`
  *
  * `useSerialArbiter.request()` は同時に 1 件しか待てない — capture の応答を待っている
@@ -191,6 +192,12 @@ const SYNC_READ_STUDY_TIMEOUT_MS = SYNC_END_TIMEOUT_MS * 2
  * ファームを書き換えた後もページを開いたままだと永久に読めない、を防ぐ (Refs ippoan/alc-app#813)
  */
 let syncReadStudyUnsupported = false
+
+/**
+ * `VEIN SYNC WRITE <id> STUDY …` (覚えごと書く口、ファームは ippoan/alc-app-s3#382) を知らないファームだった。
+ * {@link syncReadStudyUnsupported} と同じく、機体をつなぎ直したら下ろす
+ */
+let syncWriteStudyUnsupported = false
 
 /** `VEIN SYNC WRITE` の 1 行に載せるバイト数の上限 (ファームの console の 1 行 512 バイトに収める) */
 export const VEIN_SYNC_CHUNK_BYTES = 192
@@ -412,6 +419,7 @@ export function useVeinSerial() {
       deviceInfo.value = findDeviceLine(lines)
       // つなぎ直した機体はファームが替わっているかもしれない: 覚えの読み出しをもう一度試す
       syncReadStudyUnsupported = false
+      syncWriteStudyUnsupported = false
       isConnected.value = true
       // プローブ中に来ていた行も配る (useAtomS3Serial と同じ)
       for (const line of lines) {
@@ -899,13 +907,37 @@ export function useVeinSerial() {
    * 最後に END でフラッシュへ書かせる。失敗は reason の Error (`WRITE_SEQ` 等)
    */
   async function syncWrite(id: number, record: Uint8Array): Promise<void> {
+    await writeRecordLines(id, record, false)
+  }
+
+  /**
+   * 覚え込みの記録 `study` (登録部 + 覚え) をモジュールの `id` (10〜100) へ覚えごと書く (`VEIN SYNC WRITE <id> STUDY …`、
+   * ファームは ippoan/alc-app-s3#382)。送り方は {@link syncWrite} と同じ。書けたら true。口を持たない古いファーム
+   * (最初の行に `ERR VEIN: SYNC …`) は false を返し、機体をつなぎ直すまで以後送らない。ほかの失敗は reason の Error
+   */
+  async function syncWriteStudy(id: number, study: Uint8Array): Promise<boolean> {
+    if (syncWriteStudyUnsupported) return false
+    try {
+      await writeRecordLines(id, study, true)
+    }
+    catch (e) {
+      if (!(e as Error).message.startsWith('SYNC ')) throw e
+      syncWriteStudyUnsupported = true
+      return false
+    }
+    return true
+  }
+
+  /** {@link syncWrite} / {@link syncWriteStudy} の送り方。`study` なら各行の ID の直後に `STUDY` を挟む */
+  async function writeRecordLines(id: number, record: Uint8Array, study: boolean): Promise<void> {
+    const head = study ? `VEIN SYNC WRITE ${id} STUDY` : `VEIN SYNC WRITE ${id}`
+    const ackPrefix = `VEIN SYNC WRITE ${id} `
     for (let offset = 0; offset < record.length; offset += VEIN_SYNC_CHUNK_BYTES) {
       const chunk = record.subarray(offset, offset + VEIN_SYNC_CHUNK_BYTES)
-      const ackPrefix = `VEIN SYNC WRITE ${id} `
-      const ack = await veinRequest(`${ackPrefix}${offset} ${bytesToHex(chunk)}`, ackPrefix, SYNC_STEP_TIMEOUT_MS)
+      const ack = await veinRequest(`${head} ${offset} ${bytesToHex(chunk)}`, ackPrefix, SYNC_STEP_TIMEOUT_MS)
       if (Number(ack.slice(ackPrefix.length).trim()) !== offset + chunk.length) throw new Error('WRITE_SEQ')
     }
-    await veinRequest(`VEIN SYNC WRITE ${id} END`, `VEIN SYNC WRITTEN ${id} `, SYNC_END_TIMEOUT_MS)
+    await veinRequest(`${head} END`, `VEIN SYNC WRITTEN ${id} `, SYNC_END_TIMEOUT_MS)
   }
 
   /**
@@ -1056,6 +1088,7 @@ export function useVeinSerial() {
     verify,
     lastMatch: readonly(lastMatch),
     syncWrite,
+    syncWriteStudy,
     syncClear,
     syncReadStudy,
     syncInfo,
