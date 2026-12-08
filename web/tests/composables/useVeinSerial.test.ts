@@ -994,7 +994,7 @@ describe('useVeinSerial', () => {
       const dev = createMockPort()
       await connectDevice(dev)
       await expect(identifyWith(dev, 'VEIN IDENTIFIED 10 SCORE=72 TH=60 VIA=FV\n')).resolves.toBe(10)
-      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 10, score: 72, threshold: 60, via: 'FV', thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null })
+      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 10, score: 72, threshold: 60, via: 'FV', thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, studyIndex: null })
       expect(info).toHaveBeenLastCalledWith('[vein] 照合 IDENTIFIED id=10 score=72 th=60 via=FV')
       await expect(identifyWith(dev, 'VEIN IDENTIFIED 11 SCORE=5 TH=60 VIA=FP THS=60,70,80\n')).resolves.toBe(11)
       expect(info).toHaveBeenLastCalledWith('[vein] 照合 IDENTIFIED id=11 score=5 th=60 via=FP ths=60,70,80')
@@ -1021,10 +1021,10 @@ describe('useVeinSerial', () => {
       const dev = createMockPort()
       await connectDevice(dev)
       await expect(identifyWith(dev, 'VEIN IDENTIFIED 12\n')).resolves.toBe(12)
-      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 12, score: null, threshold: null, via: null, thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null })
+      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 12, score: null, threshold: null, via: null, thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, studyIndex: null })
       expect(info).toHaveBeenLastCalledWith('[vein] 照合 IDENTIFIED id=12')
       await expect(identifyWith(dev, 'VEIN IDENTIFIED 13 SCORE=x TH= VIA=ZZ THS=1,a FOO=1 BAR\n')).resolves.toBe(13)
-      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 13, score: null, threshold: null, via: null, thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null })
+      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 13, score: null, threshold: null, via: null, thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, studyIndex: null })
     })
 
     it('identify: NOMATCH は null で記録。ID が読めない・ERR は失敗の行を残して投げる', async () => {
@@ -1209,142 +1209,75 @@ describe('useVeinSerial', () => {
     })
   })
 
-  describe('identifyKeepLate (VEIN IDENTIFY KEEP LATE)', () => {
-    const FIELDS = { score: null, thresholds: null, via: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, firmware: '0.1.0' }
-
-    it('★ 当たり: IDENTIFIED の行ですぐ結果を返し、後から来る RECORD → DONE を late で渡す', async () => {
-      const dev = createMockPort()
-      await connectDevice(dev)
-      let again = 0
-      const hit = vein.identifyKeepLate(() => { again += 1 })
-      await vi.advanceTimersByTimeAsync(0)
-      expect(dev.writes.at(-1)).toBe('VEIN IDENTIFY KEEP LATE\n')
-      // 結果の前の行 (CAPLOG・前の命令の RECORD) は拾わない
-      await reply(dev, 'EVT VEIN AGAIN 11\nVEIN RECORD 1 0 FFFF\nVEIN CAPLOG x\nVEIN IDENTIFIED 12 SCORE=71 TH=60 VIA=FV THS=65,60,78\n')
-      const got = await hit
-      expect(got).toMatchObject({ id: 12, score: 71, thresholds: [65, 60, 78], via: 'FV', firmware: '0.1.0' })
-      expect(again).toBe(1)
-      let settled = false
-      void got.late.then(() => { settled = true })
-      // ほかの ID の行は混ぜない。後ろの塊が先に来ても・前の行に連結されても拾う
-      await reply(dev, 'VEIN RECORD 2 0 FFFF\nVEIN RECORD 1 2 dead\nEVT NFC_READY VEIN RECORD 1 0 DEED\nVEIN RECORD 1 END 4\n')
-      expect(settled).toBe(false)
-      await reply(dev, 'VEIN KEEP DONE\n')
-      await expect(got.late).resolves.toEqual({ record: new Uint8Array([0xDE, 0xED, 0xDE, 0xAD]), reason: null })
-    })
-
-    it('結果の行と撮影の行が同じ塊で届いても拾う', async () => {
-      const dev = createMockPort()
-      await connectDevice(dev)
-      const hit = vein.identifyKeepLate()
-      await vi.advanceTimersByTimeAsync(0)
-      await reply(dev, 'VEIN IDENTIFIED 12\nVEIN RECORD 1 0 DEED\nVEIN RECORD 1 END 2\nVEIN KEEP DONE\n')
-      const got = await hit
-      expect(got).toEqual({ id: 12, ...FIELDS, late: expect.any(Promise) })
-      await expect(got.late).resolves.toEqual({ record: new Uint8Array([0xDE, 0xED]), reason: null })
-    })
-
-    it('★ 当たり + SKIP: 照合の結果はそのまま、late は記録なしで理由を渡す', async () => {
-      const dev = createMockPort()
-      await connectDevice(dev)
-      const hit = vein.identifyKeepLate()
-      await vi.advanceTimersByTimeAsync(0)
-      await reply(dev, 'VEIN IDENTIFIED 12\n')
-      const got = await hit
-      expect(got.id).toBe(12)
-      await reply(dev, 'VEIN KEEP SKIP NO_FINGER\n')
-      await expect(got.late).resolves.toEqual({ record: null, reason: 'NO_FINGER' })
-    })
-
-    it('SKIP に理由が無ければ -、記録が壊れていたら BROKEN、終端が 20 秒来なければ TIMEOUT', async () => {
-      const dev = createMockPort()
-      await connectDevice(dev)
-      for (const [lines, reason] of [
-        ['VEIN KEEP SKIP\n', '-'],
-        ['VEIN RECORD 1 0 DE\nVEIN RECORD 1 END 4\nVEIN KEEP DONE\n', 'BROKEN'],
-        ['VEIN RECORD 1 X DEED\nVEIN RECORD 1 END 2\nVEIN KEEP DONE\n', 'BROKEN'],
-        ['VEIN RECORD 1 0\nVEIN RECORD 1 END 2\nVEIN KEEP DONE\n', 'BROKEN'],
-        ['VEIN RECORD 1 0 DEED\nVEIN KEEP DONE\n', 'BROKEN'],
-      ] as const) {
-        const p = vein.identifyKeepLate()
-        await vi.advanceTimersByTimeAsync(0)
-        await reply(dev, `VEIN IDENTIFIED 12\n${lines}`)
-        await expect((await p).late).resolves.toEqual({ record: null, reason })
-      }
-      const p = vein.identifyKeepLate()
-      await vi.advanceTimersByTimeAsync(0)
-      await reply(dev, 'VEIN IDENTIFIED 12\n')
-      const got = await p
-      await vi.advanceTimersByTimeAsync(19_999)
-      let settled = false
-      void got.late.then(() => { settled = true })
-      await vi.advanceTimersByTimeAsync(0)
-      expect(settled).toBe(false)
-      await vi.advanceTimersByTimeAsync(1)
-      await expect(got.late).resolves.toEqual({ record: null, reason: 'TIMEOUT' })
-      // 時間切れの後に来た終端は捨てる
-      await reply(dev, 'VEIN KEEP DONE\n')
-    })
-
-    it('★ NOMATCH: null を返し、late は NOMATCH (撮影は来ない)', async () => {
-      const dev = createMockPort()
-      await connectDevice(dev)
-      const miss = vein.identifyKeepLate()
-      await vi.advanceTimersByTimeAsync(0)
-      await reply(dev, 'VEIN CAPLOG x\nVEIN NOMATCH SCORE=0\n')
-      const got = await miss
-      expect(got).toEqual({ id: null, ...FIELDS, late: expect.any(Promise) })
-      await expect(got.late).resolves.toEqual({ record: null, reason: 'NOMATCH' })
-    })
-
-    it('★ ERR VEIN は照合の失敗として reason のまま投げる', async () => {
-      vi.spyOn(console, 'info').mockImplementation(() => {})
-      const dev = createMockPort()
-      await connectDevice(dev)
-      const fail = vein.identifyKeepLate().catch(e => e)
-      await vi.advanceTimersByTimeAsync(0)
-      await reply(dev, 'ERR VEIN NO_FINGER\n')
-      expect(((await fail) as Error).message).toBe('NO_FINGER')
-    })
-
-    it('★ LATE を知らない古いファームは KEEP ALL に戻し (記録はすぐ late に)、以後は KEEP ALL だけを送る', async () => {
-      vi.spyOn(console, 'info').mockImplementation(() => {})
-      const dev = createMockPort()
-      await connectDevice(dev)
-      const first = vein.identifyKeepLate()
-      await vi.advanceTimersByTimeAsync(0)
-      expect(dev.writes.at(-1)).toBe('VEIN IDENTIFY KEEP LATE\n')
-      await reply(dev, 'ERR VEIN: IDENTIFY は引数なしか KEEP [ALL] です\n')
-      await vi.advanceTimersByTimeAsync(0)
-      expect(dev.writes.at(-1)).toBe('VEIN IDENTIFY KEEP ALL\n')
-      await reply(dev, 'VEIN RECORD 1 0 DEED\nVEIN RECORD 1 END 2\nVEIN IDENTIFIED 12\n')
-      const got = await first
-      expect(got).toEqual({ id: 12, ...FIELDS, late: expect.any(Promise) })
-      await expect(got.late).resolves.toEqual({ record: new Uint8Array([0xDE, 0xED]), reason: null })
-
-      const second = vein.identifyKeepLate()
-      await vi.advanceTimersByTimeAsync(0)
-      expect(dev.writes.at(-1)).toBe('VEIN IDENTIFY KEEP ALL\n')
-      await reply(dev, 'VEIN NOMATCH\n')
-      await expect((await second).late).resolves.toEqual({ record: null, reason: 'NO_RECORD' })
-    })
-
-    it('KEEP を知らないファーム (IDENTIFY に引数は要りません) も KEEP ALL を経て VEIN_IDENTIFY_KEEP_UNSUPPORTED', async () => {
-      const { VEIN_IDENTIFY_KEEP_UNSUPPORTED } = await import('~/utils/vein-module')
-      vi.spyOn(console, 'info').mockImplementation(() => {})
-      const dev = createMockPort()
-      await connectDevice(dev)
-      const old = vein.identifyKeepLate().catch(e => e)
-      await vi.advanceTimersByTimeAsync(0)
-      await reply(dev, 'ERR VEIN: IDENTIFY に引数は要りません\n')
-      await vi.advanceTimersByTimeAsync(0)
-      expect(dev.writes.at(-1)).toBe('VEIN IDENTIFY KEEP ALL\n')
-      await reply(dev, 'ERR VEIN: IDENTIFY に引数は要りません\n')
-      expect(((await old) as Error).message).toBe(VEIN_IDENTIFY_KEEP_UNSUPPORTED)
-    })
-  })
-
   describe('identify', () => {
+    // 2026-12-08 の実機の行 (Refs ippoan/alc-app#813)
+    const MATCHLOG = 'VEIN MATCHLOG posEnd:9 | 1:N->C:10, 1,70,57,78, 69 | Ident3:219 | time: 3,6,6 | 1-NO:3 | WriteUpdate: 3, 6 6 | PS_Search FAIL | USER:10, 1,70,57,78'
+
+    it('★ 当たった回は、結果の直前の VEIN MATCHLOG の <n>-NO:<k> の k を覚えの位置として lastMatch に載せる', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const hit = vein.identify()
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, `${MATCHLOG}\nVEIN IDENTIFIED 10 SCORE=70\n`)
+      await expect(hit).resolves.toBe(10)
+      expect(vein.lastMatch.value).toMatchObject({ kind: 'IDENTIFIED', id: 10, studyIndex: 3 })
+    })
+
+    it('★ 結果の行が MATCHLOG の行に連結されて届いても k を拾う。行が途中に挟まっても行の中を探す', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const hit = vein.identify()
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, `${MATCHLOG.replace('1-NO:3', '2-NO:5')}VEIN IDENTIFIED 11\n`)
+      await expect(hit).resolves.toBe(11)
+      expect(vein.lastMatch.value).toMatchObject({ id: 11, studyIndex: 5 })
+
+      const again = vein.identify()
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, `EVT NFC_ALIVE${MATCHLOG}\nVEIN IDENTIFIED 12\n`)
+      await expect(again).resolves.toBe(12)
+      expect(vein.lastMatch.value).toMatchObject({ id: 12, studyIndex: 3 })
+    })
+
+    it('★ MATCHLOG が無い・NO: が読めない回は null。前の照合の k を持ち越さない。不一致・KEEP ALL の結果も null', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectDevice(dev)
+      let p = vein.identify()
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, `${MATCHLOG}\nVEIN IDENTIFIED 10\n`)
+      await p
+      p = vein.identify()
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, 'VEIN IDENTIFIED 10\n')
+      await p
+      expect(vein.lastMatch.value).toMatchObject({ id: 10, studyIndex: null })
+      p = vein.identify()
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, 'VEIN MATCHLOG posEnd:9 | WriteUpdate: 3\nVEIN IDENTIFIED 10\n')
+      await p
+      expect(vein.lastMatch.value).toMatchObject({ id: 10, studyIndex: null })
+      p = vein.identify()
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, `${MATCHLOG}\nVEIN NOMATCH\n`)
+      await p
+      expect(vein.lastMatch.value).toMatchObject({ kind: 'NOMATCH', studyIndex: null })
+      const keep = vein.identifyKeep()
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, `${MATCHLOG}\nVEIN IDENTIFIED 10\n`)
+      await keep
+      expect(vein.lastMatch.value).toMatchObject({ id: 10, studyIndex: null })
+    })
+
+    it('parseMatchLogStudyIndex: MATCHLOG の後ろの <n>-NO:<k> だけを読む', async () => {
+      await load()
+      expect(mod.parseMatchLogStudyIndex(MATCHLOG)).toBe(3)
+      expect(mod.parseMatchLogStudyIndex('x 1-NO:3 VEIN MATCHLOG posEnd:9')).toBeNull()
+      expect(mod.parseMatchLogStudyIndex('VEIN IDENTIFIED 10')).toBeNull()
+    })
+
     it('VEIN IDENTIFIED <id> は ID、VEIN NOMATCH は null', async () => {
       const dev = createMockPort()
       await connectDevice(dev)

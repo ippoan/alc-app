@@ -803,39 +803,51 @@ describe('管理者が本を抜いた記録 (record_kind: trimmed、Refs ippoan/
 describe('matchVeinModuleEmployee', () => {
   const REC = new Uint8Array([0xDE, 0xED, 1])
 
-  function keepPort(...hits: Array<number | null>) {
+  /** 1 回目は素の identify (`first`)、やり直しは KEEP ALL (`kept` の順) */
+  function keepPort(first: number | null, ...kept: Array<number | null>) {
+    const lastMatch = ref<{ studyIndex: number | null } | null>(null)
+    const identify = vi.fn(async (_onAgain?: () => void) => {
+      lastMatch.value = { studyIndex: first === null ? null : 3 }
+      return first
+    })
     const identifyKeep = vi.fn(async (_onAgain?: () => void) => ({ id: null as number | null, record: null as Uint8Array | null }))
-    for (const h of hits) identifyKeep.mockResolvedValueOnce({ id: h, record: h === null ? null : REC })
-    return { identify: vi.fn(async () => null as number | null), identifyKeep }
+    for (const h of kept) identifyKeep.mockResolvedValueOnce({ id: h, record: h === null ? null : REC })
+    return { identify, identifyKeep, lastMatch }
   }
 
-  it('★ 当たった ID がその人の承認済みの枠なら、その ID と同じ置き方で撮った記録', async () => {
+  it('★ 1 回目は素の照合 (撮影 1 回): 本人の承認済みの枠なら { id, record: null, studyIndex } で、撮らない (Refs ippoan/alc-app#813)', async () => {
     db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-2', 13)])
     const p = keepPort(12)
     const onAgain = vi.fn()
-    expect(await mod.matchVeinModuleEmployee(p, 'emp-1', onAgain)).toEqual({ id: 12, record: REC })
-    expect(p.identifyKeep).toHaveBeenCalledTimes(1)
-    expect(p.identifyKeep).toHaveBeenCalledWith(onAgain)
-    expect(p.identify).not.toHaveBeenCalled()
+    expect(await mod.matchVeinModuleEmployee(p, 'emp-1', onAgain)).toEqual({ id: 12, record: null, studyIndex: 3, authLog: null })
+    expect(p.identify).toHaveBeenCalledTimes(1)
+    expect(p.identify).toHaveBeenCalledWith(onAgain)
+    expect(p.identifyKeep).not.toHaveBeenCalled()
   })
 
-  it('★ 他人の枠に当たったら通さない (1 回やり直し、2 回とも他人・不一致なら null)。乗務員の ID は残さない', async () => {
+  it('★ 1 回目が他人の枠・不一致なら認証ログを送らず (PLAIN_OTHER / PLAIN_MISS)、やり直しは KEEP ALL。2 回とも外れたら null。乗務員の ID は残さない', async () => {
     const { snapshotVeinLines } = await import('~/utils/vein-line-log')
     db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-2', 13)])
     const onRetry = vi.fn()
-    expect(await mod.matchVeinModuleEmployee(keepPort(13, null), 'emp-1', undefined, onRetry)).toBeNull()
+    const p = keepPort(13, null)
+    expect(await mod.matchVeinModuleEmployee(p, 'emp-1', undefined, onRetry)).toBeNull()
     expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(p.identify).toHaveBeenCalledTimes(1)
+    expect(p.identifyKeep).toHaveBeenCalledTimes(1)
+    expect(snapshotVeinLines()).toContain('PC VEIN AUTHLOG SKIP PLAIN_OTHER')
     expect(snapshotVeinLines()).toContain('PC VEIN OTHER 13')
     expect(snapshotVeinLines()).not.toContain('emp-')
-    // やり直しで本人に当たれば通す
+    // やり直し (KEEP ALL) で本人に当たれば、撮った記録ごと通す
     expect(await mod.matchVeinModuleEmployee(keepPort(13, 12), 'emp-1')).toEqual({ id: 12, record: REC })
+    expect(await mod.matchVeinModuleEmployee(keepPort(null, 12), 'emp-1')).toEqual({ id: 12, record: REC })
+    expect(snapshotVeinLines()).toContain('PC VEIN AUTHLOG SKIP PLAIN_MISS')
   })
 
-  it('★ 他人の枠に当たるたび、その枠を onOther に渡す (覚えを書き直すため、Refs ippoan/alc-app#813)', async () => {
-    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-2', 13)])
+  it('★ 他人の枠に当たるたび (素の回も KEEP ALL の回も)、その枠を onOther に渡す (覚えを書き直すため、Refs ippoan/alc-app#813)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-2', 13), entry('emp-3', 14)])
     const onOther = vi.fn()
-    expect(await mod.matchVeinModuleEmployee(keepPort(13, 12), 'emp-1', undefined, undefined, 'default', onOther)).toEqual({ id: 12, record: REC })
-    expect(onOther.mock.calls).toEqual([[13]])
+    expect(await mod.matchVeinModuleEmployee(keepPort(13, 14), 'emp-1', undefined, undefined, 'default', onOther)).toBeNull()
+    expect(onOther.mock.calls).toEqual([[13], [14]])
   })
 
   it('承認待ちの枠・対応表に無い ID は本人にしない', async () => {
@@ -844,33 +856,45 @@ describe('matchVeinModuleEmployee', () => {
     expect(await mod.matchVeinModuleEmployee(keepPort(40, 40), 'emp-1')).toBeNull()
   })
 
-  it('★ KEEP を知らない古いファームは、このページの間は普通の照合 (記録なし) に戻す。KEEP の口が無い port も同じ', async () => {
-    const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+  it('覚えの位置を名乗らない port (lastMatch が無い) は studyIndex を null にする', async () => {
     db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
-    const p = keepPort()
-    p.identifyKeep.mockRejectedValue(new Error(mod.VEIN_IDENTIFY_KEEP_UNSUPPORTED))
-    p.identify.mockResolvedValue(12)
-    expect(await mod.matchVeinModuleEmployee(p, 'emp-1')).toEqual({ id: 12, record: null })
-    expect(snapshotVeinLines()).toContain('PC VEIN KEEP UNSUPPORTED')
-    expect(await mod.matchVeinModuleEmployee(p, 'emp-1')).toEqual({ id: 12, record: null })
-    expect(p.identifyKeep).toHaveBeenCalledTimes(1)
-    expect(await mod.matchVeinModuleEmployee({ identify: vi.fn(async () => 12) }, 'emp-1')).toEqual({ id: 12, record: null })
+    expect(await mod.matchVeinModuleEmployee({ identify: vi.fn(async () => 12) }, 'emp-1')).toEqual({ id: 12, record: null, studyIndex: null, authLog: null })
   })
 
-  it('読み取りの失敗は投げる', async () => {
-    const p = keepPort()
+  it('★ KEEP を知らない古いファームは、このページの間はやり直しも普通の照合 (記録なし) に戻す。KEEP の口が無い port も同じ', async () => {
+    const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+    const p = keepPort(null)
+    p.identifyKeep.mockRejectedValue(new Error(mod.VEIN_IDENTIFY_KEEP_UNSUPPORTED))
+    p.identify.mockResolvedValueOnce(null).mockResolvedValueOnce(12)
+    expect(await mod.matchVeinModuleEmployee(p, 'emp-1')).toEqual({ id: 12, record: null })
+    expect(snapshotVeinLines()).toContain('PC VEIN KEEP UNSUPPORTED')
+    p.identify.mockResolvedValueOnce(null).mockResolvedValueOnce(12)
+    expect(await mod.matchVeinModuleEmployee(p, 'emp-1')).toEqual({ id: 12, record: null })
+    expect(p.identifyKeep).toHaveBeenCalledTimes(1)
+    const plainOnly = { identify: vi.fn(async () => null as number | null) }
+    plainOnly.identify.mockResolvedValueOnce(null).mockResolvedValueOnce(12)
+    expect(await mod.matchVeinModuleEmployee(plainOnly, 'emp-1')).toEqual({ id: 12, record: null })
+  })
+
+  it('読み取りの失敗は投げる (素の回も KEEP ALL の回も)', async () => {
+    const p = keepPort(null)
+    p.identify.mockRejectedValueOnce(new Error('NO_FINGER'))
+    await expect(mod.matchVeinModuleEmployee(p, 'emp-1')).rejects.toThrow('NO_FINGER')
     p.identifyKeep.mockRejectedValue(new Error('TIMEOUT'))
     await expect(mod.matchVeinModuleEmployee(p, 'emp-1')).rejects.toThrow('TIMEOUT')
   })
 })
 
-// 通ったら、同じ置き方で撮った 1 本で一番古い 1 本を入れ替え、その枠に書き戻す
+// 2 回目 (KEEP ALL) も誰にも当たらなかったら、その撮影をサーバーで本人とだけ比べる
 describe('matchVeinModuleEmployee のサーバーの 1:1 (モジュールが誰にも当てなかったとき)', () => {
   const MISS = new Uint8Array([1, 2, 3])
-  function missPort(...hits: Array<number | null>) {
-    const identifyKeep = vi.fn(async () => ({ id: null as number | null, record: MISS as Uint8Array | null }))
-    for (const h of hits) identifyKeep.mockResolvedValueOnce({ id: h, record: MISS })
-    return { identify: vi.fn(async () => null as number | null), identifyKeep }
+  /** 1 回目は素の照合で不一致、やり直しの KEEP ALL は `kept` (撮影は MISS) */
+  function missPort(kept: number | null = null) {
+    return {
+      identify: vi.fn(async () => null as number | null),
+      identifyKeep: vi.fn(async () => ({ id: kept, record: MISS as Uint8Array | null })),
+    }
   }
   async function lines(): Promise<string[]> {
     const { snapshotVeinLines } = await import('~/utils/vein-line-log')
@@ -883,16 +907,16 @@ describe('matchVeinModuleEmployee のサーバーの 1:1 (モジュールが誰�
 
   it('★ 2 回とも不一致で、サーバーの 1:1 が通れば本人の枠で通す (撮影は入れ替えに使わない)', async () => {
     api.postVeinVerifyShot.mockResolvedValue({ matched: true, rule: 'A', scores: [60, 62, 77] })
-    expect(await mod.matchVeinModuleEmployee(missPort(null, null), 'emp-1')).toEqual({ id: 12, record: null })
+    expect(await mod.matchVeinModuleEmployee(missPort(), 'emp-1')).toEqual({ id: 12, record: null })
     expect(api.postVeinVerifyShot).toHaveBeenCalledWith('emp-1', MISS, 'default')
     expect(await lines()).toContain('PC VEIN SERVER11 OK 12 RULE=A SCORES=60,62,77')
   })
 
   it('サーバーの 1:1 も外れ・失敗なら不一致。理由を残す', async () => {
     api.postVeinVerifyShot.mockResolvedValueOnce({ matched: false, rule: null, scores: null })
-    expect(await mod.matchVeinModuleEmployee(missPort(null, null), 'emp-1')).toBeNull()
+    expect(await mod.matchVeinModuleEmployee(missPort(), 'emp-1')).toBeNull()
     api.postVeinVerifyShot.mockRejectedValueOnce(new Error('API エラー (404)'))
-    expect(await mod.matchVeinModuleEmployee(missPort(null, null), 'emp-1')).toBeNull()
+    expect(await mod.matchVeinModuleEmployee(missPort(), 'emp-1')).toBeNull()
     const got = await lines()
     expect(got).toContain('PC VEIN SERVER11 NG 12 RULE=- SCORES=-')
     expect(got).toContain('PC VEIN SERVER11 FAILED 12 API エラー (404)')
@@ -900,11 +924,11 @@ describe('matchVeinModuleEmployee のサーバーの 1:1 (モジュールが誰�
 
   it('★ 最後の回が他人の枠に当たったとき・撮影が無いとき・本人の承認済みの枠が無いときはサーバーに聞かない', async () => {
     db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-2', 13)])
-    expect(await mod.matchVeinModuleEmployee(missPort(null, 13), 'emp-1')).toBeNull()
+    expect(await mod.matchVeinModuleEmployee(missPort(13), 'emp-1')).toBeNull()
     const noShot = { identify: vi.fn(async () => null), identifyKeep: vi.fn(async () => ({ id: null, record: null })) }
     expect(await mod.matchVeinModuleEmployee(noShot, 'emp-1')).toBeNull()
     db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12, { approved: false })])
-    expect(await mod.matchVeinModuleEmployee(missPort(null, null), 'emp-1')).toBeNull()
+    expect(await mod.matchVeinModuleEmployee(missPort(), 'emp-1')).toBeNull()
     expect(api.postVeinVerifyShot).not.toHaveBeenCalled()
   })
 })
@@ -1020,6 +1044,28 @@ describe('rotateVeinModuleRecord', () => {
       expect(await lines()).toEqual(['PC VEIN STUDY 12 FAILED RECORD_BROKEN', 'PC VEIN RECORD 12 KIND=rotated MODE=native'])
     })
 
+    it('★ 撮った 1 本が無い (素の照合で通った) 回は覚えだけで送る (record は null)。覚えも読めなければ何もしない (Refs ippoan/alc-app#813)', async () => {
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+      api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v9', refine: { learned: 6, accepted: 5, replaced: [3] } })
+      const p = studyPort(async () => STUDY)
+      expect(await mod.rotateVeinModuleRecord(p, { id: 12, record: null, studyIndex: 3 }, 'emp-1')).toBe(true)
+      expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-1', null, 'own', 'default', STUDY)
+      expect(p.syncWrite).toHaveBeenCalledTimes(1)
+      api.rotateVeinModuleDeviceRecord.mockClear()
+      expect(await mod.rotateVeinModuleRecord(studyPort(async () => null), { id: 12, record: null }, 'emp-1')).toBe(false)
+      expect(await mod.rotateVeinModuleRecord(studyPort(async () => { throw new Error('TIMEOUT') }), { id: 12, record: null }, 'emp-1')).toBe(false)
+      expect(api.rotateVeinModuleDeviceRecord).not.toHaveBeenCalled()
+    })
+
+    it('手入れが先に読んだ覚えを渡されたら読み直さない', async () => {
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+      api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v8', refine: { learned: 6, accepted: 0, replaced: [] } })
+      const p = studyPort(async () => STUDY)
+      expect(await mod.rotateVeinModuleRecord(p, { id: 12, record: null }, 'emp-1', 'default', { kind: 'ok', study: STUDY })).toBe(false)
+      expect(p.syncReadStudy).not.toHaveBeenCalled()
+      expect(api.rotateVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-1', null, 'own', 'default', STUDY)
+    })
+
     it('覚えを送っても、refine の無い応答 (古いサーバー) と本を抜いた記録は今までどおり書き直す', async () => {
       db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
       api.rotateVeinModuleDeviceRecord.mockResolvedValueOnce({ employee_id: 'emp-1', record: ROTATED, updated_at: 'v9' })
@@ -1054,6 +1100,7 @@ describe('用意のときの出どころ', () => {
 describe('認証ログ (POST /api/vein/auth-shots)', () => {
   const SHOT = new Uint8Array([0xDE, 0xED, 9])
 
+  /** 1 回目の素の照合は不一致 (撮影が無いので送らない)、やり直しの KEEP ALL が `id` */
   function keep(id: number | null, record: Uint8Array | null = SHOT, extra: Record<string, unknown> = {}) {
     return {
       identify: vi.fn(async () => null as number | null),
@@ -1075,7 +1122,7 @@ describe('認証ログ (POST /api/vein/auth-shots)', () => {
     db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-9', 13)])
   })
 
-  it('★ 本人: body は employee_id・撮影・モジュールの結果 (slot・hit=self・点数・閾値)・ファームの版・captured_at。結果は変えない', async () => {
+  it('★ やり直し (KEEP ALL) の本人: body は employee_id・撮影・モジュールの結果 (slot・hit=self・点数・閾値)・ファームの版・captured_at。結果は変えない', async () => {
     expect(await mod.matchVeinModuleEmployee(keep(12), 'emp-1')).toEqual({ id: 12, record: SHOT })
     await vi.waitFor(() => expect(api.postVeinAuthShot).toHaveBeenCalledTimes(1))
     const [body, scope] = api.postVeinAuthShot.mock.calls[0]!
@@ -1124,14 +1171,15 @@ describe('認証ログ (POST /api/vein/auth-shots)', () => {
 
   it('★ 他人の枠: hit=other、本番は不一致のまま。不一致: result=NOMATCH・slot=null・hit=none。点数・閾値・ファームが無ければ null', async () => {
     expect(await mod.matchVeinModuleEmployee(keep(13), 'emp-1', undefined, () => {}, 'manager-device')).toBeNull()
-    await vi.waitFor(() => expect(api.postVeinAuthShot).toHaveBeenCalledTimes(2)) // 1 回やり直すので 2 回
+    // 1 回目の素の照合は撮影が無いので送らない: やり直しの 1 回だけ
+    await vi.waitFor(() => expect(api.postVeinAuthShot).toHaveBeenCalledTimes(1))
     expect(api.postVeinAuthShot.mock.calls[0]![0].module).toMatchObject({ result: 'IDENTIFIED', slot: 13, hit: 'other' })
     expect(api.postVeinAuthShot.mock.calls[0]![1]).toBe('manager-device')
 
     api.postVeinAuthShot.mockClear()
     const miss = keep(null, SHOT, { score: undefined, thresholds: undefined, firmware: undefined })
     expect(await mod.matchVeinModuleEmployee(miss, 'emp-1', undefined, () => {})).toBeNull()
-    await vi.waitFor(() => expect(api.postVeinAuthShot).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(api.postVeinAuthShot).toHaveBeenCalledTimes(1))
     const body = api.postVeinAuthShot.mock.calls[0]![0]
     expect(body.module).toEqual({ result: 'NOMATCH', slot: null, hit: 'none', score: null, thresholds: null, via: null, rule: null, fv_slot: null, fp_slot: null, fv_score: null, fv_employee_id: null, fp_employee_id: null })
     expect(body.firmware).toBeNull()
@@ -1156,38 +1204,6 @@ describe('認証ログ (POST /api/vein/auth-shots)', () => {
   it('撮った記録が無い (古いファーム) ときは送らない', async () => {
     expect(await mod.matchVeinModuleEmployee(keep(12, null), 'emp-1')).toEqual({ id: 12, record: null })
     await new Promise(r => setTimeout(r, 20))
-    expect(api.getVeinAuthLogEnabled).not.toHaveBeenCalled()
-    expect(api.postVeinAuthShot).not.toHaveBeenCalled()
-  })
-
-  it('★ 1:N (本人が決まっていない): 撮ってから照合し、承認済みの枠に当たった回を当たった人の撮影として送る (hit=self)', async () => {
-    const port = keep(13)
-    expect(await mod.identifyVeinModuleAnyone(port, undefined, () => {}, 'manager-device')).toBe(13)
-    expect(port.identify).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(api.postVeinAuthShot).toHaveBeenCalledTimes(1))
-    const [body, scope] = api.postVeinAuthShot.mock.calls[0]!
-    expect(body).toMatchObject({ employee_id: 'emp-9', shot: SHOT, module: { result: 'IDENTIFIED', slot: 13, hit: 'self', score: 71 } })
-    expect(scope).toBe('manager-device')
-  })
-
-  it('★ 1:N: 不一致は 1 回やり直して null・送らない (乗務員が決まらない)。対応表に無い・未承認の枠に当たっても送らない', async () => {
-    const miss = keep(null)
-    expect(await mod.identifyVeinModuleAnyone(miss)).toBeNull()
-    expect(miss.identifyKeep).toHaveBeenCalledTimes(2)
-    db.loadVeinModuleEntries.mockResolvedValue([{ ...entry('emp-1', 12), approved: false }])
-    expect(await mod.identifyVeinModuleAnyone(keep(12))).toBe(12)
-    expect(await mod.identifyVeinModuleAnyone(keep(14))).toBe(14)
-    await new Promise(r => setTimeout(r, 20))
-    expect(api.postVeinAuthShot).not.toHaveBeenCalled()
-  })
-
-  it('★ 1:N: 送らないテナントは今までどおりの照合 (撮らない)', async () => {
-    api.getVeinAuthLogEnabled.mockResolvedValue({ enabled: false })
-    const port = keep(12)
-    port.identify.mockResolvedValue(12)
-    expect(await mod.identifyVeinModuleAnyone(port)).toBe(12)
-    expect(port.identifyKeep).not.toHaveBeenCalled()
-    await new Promise(r => setTimeout(r, 20))
     expect(api.postVeinAuthShot).not.toHaveBeenCalled()
   })
 
@@ -1199,90 +1215,230 @@ describe('認証ログ (POST /api/vein/auth-shots)', () => {
   })
 })
 
-describe('認証ログを送るテナントの 1:N は端末を問わず照合の後に撮る (VEIN IDENTIFY KEEP LATE)', () => {
-  const SHOT = new Uint8Array([0xDE, 0xED, 9])
+// 素の照合で当たった回は、モジュールが照合の撮影を当たった枠の覚えの位置 k に書く。照合の直後には読まず、
+// 手入れ (utils/vein-tend-queue) が覚えを読んで study_record + study_index で送る (Refs ippoan/alc-app#813)
+describe('素の照合の認証ログ (覚えから送る、Refs ippoan/alc-app#813)', () => {
+  const STUDY = new Uint8Array([0x5A, 0x5A])
+  const FIELDS = { score: 71, thresholds: [65, 60, 78], via: 'FV' as const, rule: 'A', fvSlot: 13, fpSlot: 12, fvScore: null }
 
-  function latePort(id: number | null, late: Promise<unknown> = Promise.resolve({ record: SHOT, reason: null })) {
-    return {
-      identify: vi.fn(async () => null as number | null),
-      identifyKeep: vi.fn(async () => ({ id, record: SHOT, score: 71 })),
-      identifyKeepLate: vi.fn(async () => ({ id, score: 71, thresholds: [65, 60, 78], firmware: '1.2.3', late: late as Promise<any> })),
+  function plainPort(...hits: Array<number | null>) {
+    const lastMatch = ref<(typeof FIELDS & { studyIndex: number | null }) | null>(null)
+    const identify = vi.fn(async (_onAgain?: () => void) => null as number | null)
+    for (const h of hits) {
+      identify.mockImplementationOnce(async () => {
+        lastMatch.value = { ...FIELDS, studyIndex: h === null ? null : 3 }
+        return h
+      })
     }
+    return { identify, identifyKeep: vi.fn(), lastMatch, deviceInfo: ref({ ver: '1.2.3' }) }
+  }
+
+  function item(overrides: Partial<import('~/utils/vein-module').VeinAuthLogItem> = {}): import('~/utils/vein-module').VeinAuthLogItem {
+    return { studyIndex: 3, module: { result: 'IDENTIFIED', slot: 13, hit: 'self', score: 71, thresholds: null }, captured_at: '2026-12-08T00:00:00.000Z', firmware: '1.2.3', pick: 'own', generation: 0, ...overrides }
   }
 
   async function lines(): Promise<string[]> {
     const { snapshotVeinLines } = await import('~/utils/vein-line-log')
-    return snapshotVeinLines().split('\n').map(l => l.replace(/^\S+ /, ''))
+    return snapshotVeinLines().split('\n').filter(Boolean).map(l => l.replace(/^\S+ /, ''))
   }
 
-  beforeEach(async () => {
-    await new Promise(r => setTimeout(r, 10))
+  beforeEach(() => {
     mod.resetVeinAuthLogEnabled()
     api.getVeinAuthLogEnabled.mockReset().mockResolvedValue({ enabled: true })
     api.postVeinAuthShot.mockReset().mockResolvedValue(undefined)
-    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-9', 13)])
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-9', 13)])
   })
 
-  it('★ KEEP LATE で照合し、結果は記録を待たずに返す。記録が届いてから認証ログを送る', async () => {
-    let deliver!: (r: unknown) => void
-    const port = latePort(13, new Promise((r) => { deliver = r }))
-    expect(await mod.identifyVeinModuleAnyone(port, undefined, () => {}, 'manager-device')).toBe(13)
-    expect(port.identifyKeepLate).toHaveBeenCalledTimes(1)
-    expect(port.identifyKeep).not.toHaveBeenCalled()
+  it('★ 1:1 の 1 回目で本人に当たったら、その場では送らず認証ログの件 (覚えの位置・結果・ファーム・世代) を付けて返す', async () => {
+    const p = plainPort(12)
+    const got = await mod.matchVeinModuleEmployee(p, 'emp-1')
+    expect(got).toEqual({
+      id: 12,
+      record: null,
+      studyIndex: 3,
+      authLog: {
+        studyIndex: 3,
+        module: { result: 'IDENTIFIED', slot: 12, hit: 'self', score: 71, thresholds: [65, 60, 78], via: 'FV', rule: 'A', fv_slot: 13, fp_slot: 12, fv_score: null, fv_employee_id: 'emp-9', fp_employee_id: 'emp-1' },
+        captured_at: expect.any(String),
+        firmware: '1.2.3',
+        pick: 'own',
+        generation: 0,
+      },
+    })
+    expect(Number.isNaN(Date.parse(got!.authLog!.captured_at))).toBe(false)
     await new Promise(r => setTimeout(r, 20))
     expect(api.postVeinAuthShot).not.toHaveBeenCalled()
-    deliver({ record: SHOT, reason: null })
-    await vi.waitFor(() => expect(api.postVeinAuthShot).toHaveBeenCalledTimes(1))
-    const [body, scope] = api.postVeinAuthShot.mock.calls[0]!
-    expect(body).toMatchObject({ employee_id: 'emp-9', shot: SHOT, module: { result: 'IDENTIFIED', slot: 13, hit: 'self', score: 71, thresholds: [65, 60, 78] }, firmware: '1.2.3' })
-    expect(scope).toBe('manager-device')
+    expect(p.identifyKeep).not.toHaveBeenCalled()
   })
 
-  it('★ 撮れなかった (SKIP) ら送らず、診断ログに AUTHLOG SKIP <理由> を 1 行', async () => {
-    const port = latePort(13, Promise.resolve({ record: null, reason: 'NO_FINGER' }))
-    expect(await mod.identifyVeinModuleAnyone(port)).toBe(13)
-    await vi.waitFor(async () => expect((await lines()).filter(l => l === 'PC VEIN AUTHLOG SKIP NO_FINGER')).toHaveLength(1))
-    expect(api.postVeinAuthShot).not.toHaveBeenCalled()
-  })
-
-  it('★ 不一致は 1 回やり直して null・送らない', async () => {
-    const port = latePort(null, Promise.resolve({ record: null, reason: 'NOMATCH' }))
-    expect(await mod.identifyVeinModuleAnyone(port)).toBeNull()
-    expect(port.identifyKeepLate).toHaveBeenCalledTimes(2)
-    await new Promise(r => setTimeout(r, 20))
-    expect(api.postVeinAuthShot).not.toHaveBeenCalled()
-  })
-
-  it('認証ログを送らないテナントは普通の照合 (撮らない)', async () => {
+  it('覚えの位置が読めない回は件を作らない (NO_INDEX)。送らないテナントは何も残さない。名乗りの無い port はファームを null に', async () => {
+    const p = plainPort(12)
+    p.identify.mockReset().mockImplementationOnce(async () => {
+      p.lastMatch.value = { ...FIELDS, studyIndex: null }
+      return 12
+    })
+    expect(await mod.matchVeinModuleEmployee(p, 'emp-1')).toEqual({ id: 12, record: null, studyIndex: null, authLog: null })
+    expect(await lines()).toEqual(['PC VEIN AUTHLOG SKIP NO_INDEX'])
+    const { deviceInfo: _, ...noDevice } = plainPort(12)
+    expect((await mod.matchVeinModuleEmployee(noDevice, 'emp-1'))!.authLog!.firmware).toBeNull()
+    mod.resetVeinAuthLogEnabled()
     api.getVeinAuthLogEnabled.mockResolvedValue({ enabled: false })
-    const port = latePort(13)
-    port.identify.mockResolvedValue(13)
-    expect(await mod.identifyVeinModuleAnyone(port)).toBe(13)
-    expect(port.identifyKeepLate).not.toHaveBeenCalled()
+    expect((await mod.matchVeinModuleEmployee(plainPort(12), 'emp-1'))!.authLog).toBeNull()
+    expect(await lines()).toEqual(['PC VEIN AUTHLOG SKIP NO_INDEX'])
   })
 
-  it('口が KEEP LATE を持たなければ KEEP ALL', async () => {
-    const { identifyKeepLate: _, ...port } = latePort(13)
-    expect(await mod.identifyVeinModuleAnyone(port)).toBe(13)
-    expect(port.identifyKeep).toHaveBeenCalledTimes(1)
+  it('★ 1:N は素の照合だけ。承認済みの枠に当たった回を、当たった人の認証ログの件として onAuthLog に渡す (送るのは手入れ)', async () => {
+    const p = plainPort(13)
+    const onAuthLog = vi.fn()
+    const onAgain = vi.fn()
+    expect(await mod.identifyVeinModuleAnyone(p, onAgain, () => {}, 'manager-device', onAuthLog)).toBe(13)
+    expect(p.identify).toHaveBeenCalledWith(onAgain)
+    expect(p.identifyKeep).not.toHaveBeenCalled()
+    expect(onAuthLog).toHaveBeenCalledWith('emp-9', { id: 13, record: null, studyIndex: 3, authLog: expect.objectContaining({ studyIndex: 3, module: expect.objectContaining({ slot: 13, hit: 'self' }) }) })
+    expect(api.postVeinAuthShot).not.toHaveBeenCalled()
   })
 
-  it('★ KEEP を知らない古いファームは普通の照合に戻し (KEEP UNSUPPORTED)、記録が無いので AUTHLOG SKIP NO_RECORD', async () => {
-    const port = latePort(13)
-    port.identifyKeepLate.mockRejectedValue(new Error(mod.VEIN_IDENTIFY_KEEP_UNSUPPORTED))
-    port.identify.mockResolvedValue(13)
-    expect(await mod.identifyVeinModuleAnyone(port)).toBe(13)
-    expect(await mod.identifyVeinModuleAnyone(port)).toBe(13)
-    expect(port.identifyKeepLate).toHaveBeenCalledTimes(1)
-    expect(port.identify).toHaveBeenCalledTimes(2)
-    await vi.waitFor(async () => expect((await lines()).filter(l => l === 'PC VEIN AUTHLOG SKIP NO_RECORD')).toHaveLength(2))
-    expect((await lines())).toContain('PC VEIN KEEP UNSUPPORTED')
+  it('★ 1:N: 不一致は 1 回やり直して null。対応表に無い・未承認の枠・位置が読めない回・送らないテナントは渡さない', async () => {
+    const onAuthLog = vi.fn()
+    const miss = plainPort(null, null)
+    expect(await mod.identifyVeinModuleAnyone(miss, undefined, () => {}, 'default', onAuthLog)).toBeNull()
+    expect(miss.identify).toHaveBeenCalledTimes(2)
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12, { approved: false })])
+    expect(await mod.identifyVeinModuleAnyone(plainPort(12), undefined, () => {}, 'default', onAuthLog)).toBe(12)
+    expect(await mod.identifyVeinModuleAnyone(plainPort(14), undefined, () => {}, 'default', onAuthLog)).toBe(14)
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+    expect(await mod.identifyVeinModuleAnyone({ identify: vi.fn(async () => 12) }, undefined, () => {}, 'default', onAuthLog)).toBe(12)
+    expect(await mod.identifyVeinModuleAnyone({ identify: vi.fn(async () => 12) })).toBe(12)
+    mod.resetVeinAuthLogEnabled()
+    api.getVeinAuthLogEnabled.mockResolvedValue({ enabled: false })
+    expect(await mod.identifyVeinModuleAnyone(plainPort(12), undefined, () => {}, 'default', onAuthLog)).toBe(12)
+    expect(onAuthLog).not.toHaveBeenCalled()
   })
 
-  it('ほかの照合の失敗はそのまま投げる', async () => {
-    const port = latePort(13)
-    port.identifyKeepLate.mockRejectedValue(new Error('NO_FINGER'))
-    await expect(mod.identifyVeinModuleAnyone(port)).rejects.toThrow('NO_FINGER')
+  it('★ 預けた枠に別の人の 1:1 が他人当たりしたら、その枠の認証ログの件は送らない (モジュールが覚えに別の指を書いたため。REWRITTEN)', async () => {
+    // A (emp-9) が 1:N で枠 13 に当たり、覚えの位置 3 の件を預けた
+    const onAuthLog = vi.fn()
+    expect(await mod.identifyVeinModuleAnyone(plainPort(13), undefined, () => {}, 'default', onAuthLog)).toBe(13)
+    const item = onAuthLog.mock.calls[0]![1].authLog as import('~/utils/vein-module').VeinAuthLogItem
+    // B (emp-1) の 1:1: 1 回目は A の枠 13 に他人当たり、やり直しで自分の枠 12
+    const b = plainPort(13)
+    b.identifyKeep.mockResolvedValueOnce({ id: 12, record: new Uint8Array([1]) })
+    expect(await mod.matchVeinModuleEmployee(b, 'emp-1')).toEqual({ id: 12, record: new Uint8Array([1]) })
+    expect(mod.veinSlotGeneration(13)).toBe(item.generation + 1)
+    const p = { ...port(), syncReadStudy: vi.fn(async () => STUDY) }
+    expect(await mod.sendVeinStudyAuthShots(p, 13, 'emp-9', [item])).toBeUndefined()
+    expect(p.syncReadStudy).not.toHaveBeenCalled()
+    expect(api.postVeinAuthShot.mock.calls.filter(c => 'study_record' in c[0])).toHaveLength(0)
+    expect(await lines()).toContain('PC VEIN AUTHLOG SKIP REWRITTEN 13')
+  })
+
+  it('1:N: やり直しの合図・認証ログの受け手を渡さなくても動く (既定は何もしない)', async () => {
+    expect(await mod.identifyVeinModuleAnyone(plainPort(null, 13))).toBe(13)
+    expect(await mod.identifyVeinModuleAnyone(plainPort(null, null))).toBeNull()
+  })
+
+  describe('sendVeinStudyAuthShots (手入れが覚えを 1 回読んで送る)', () => {
+    function studyPort(read: (id: number) => Promise<Uint8Array | null> = async () => STUDY) {
+      return { ...port(), syncReadStudy: vi.fn(read) }
+    }
+
+    it('★ 覚えを 1 回だけ読み、件ごとに study_record + study_index で送る (撮影の shot は載せない)。読んだ覚えを返す', async () => {
+      const p = studyPort()
+      const read = await mod.sendVeinStudyAuthShots(p, 13, 'emp-9', [item(), item({ studyIndex: 5, pick: undefined })], 'manager-device')
+      expect(read).toEqual({ kind: 'ok', study: STUDY })
+      expect(p.syncReadStudy).toHaveBeenCalledTimes(1)
+      expect(p.syncReadStudy).toHaveBeenCalledWith(13)
+      expect(api.postVeinAuthShot).toHaveBeenCalledTimes(2)
+      const [body, scope] = api.postVeinAuthShot.mock.calls[0]!
+      expect(body).toEqual({ employee_id: 'emp-9', study_record: STUDY, study_index: 3, module: item().module, firmware: '1.2.3', captured_at: '2026-12-08T00:00:00.000Z', pick: 'own' })
+      expect(body).not.toHaveProperty('shot')
+      expect(scope).toBe('manager-device')
+      expect(api.postVeinAuthShot.mock.calls[1]![0]).toMatchObject({ study_index: 5, pick: undefined })
+      const got = await lines()
+      expect(got.filter(l => /^PC VEIN AUTHLOG OK \d+ STUDY 3$/.test(l))).toHaveLength(1)
+      expect(got.filter(l => /^PC VEIN AUTHLOG OK \d+ STUDY 5$/.test(l))).toHaveLength(1)
+    })
+
+    it('★ 預けた後に枠が書き直された件は送らない (REWRITTEN)。全部捨てたら覚えも読まない', async () => {
+      const p = studyPort()
+      mod.noteVeinModuleRecord(13, 'rotated')
+      expect(mod.veinSlotGeneration(13)).toBe(1)
+      expect(await mod.sendVeinStudyAuthShots(p, 13, 'emp-9', [item({ generation: 0 })])).toBeUndefined()
+      expect(p.syncReadStudy).not.toHaveBeenCalled()
+      expect(api.postVeinAuthShot).not.toHaveBeenCalled()
+      await mod.sendVeinStudyAuthShots(p, 13, 'emp-9', [item({ generation: 0, studyIndex: 2 }), item({ generation: 1 })])
+      expect(api.postVeinAuthShot).toHaveBeenCalledTimes(1)
+      expect(api.postVeinAuthShot.mock.calls[0]![0]).toMatchObject({ study_index: 3 })
+      expect((await lines()).filter(l => l === 'PC VEIN AUTHLOG SKIP REWRITTEN 13')).toHaveLength(2)
+    })
+
+    it('覚えが読めなければ送らない (NO_STUDY)。読んだ結果は返す', async () => {
+      expect(await mod.sendVeinStudyAuthShots(port(), 13, 'emp-9', [item()])).toEqual({ kind: 'unsupported' })
+      expect(await mod.sendVeinStudyAuthShots(studyPort(async () => { throw new Error('TIMEOUT') }), 13, 'emp-9', [item()])).toEqual({ kind: 'failed', reason: 'TIMEOUT' })
+      expect(api.postVeinAuthShot).not.toHaveBeenCalled()
+      expect((await lines()).filter(l => l === 'PC VEIN AUTHLOG SKIP NO_STUDY')).toHaveLength(2)
+    })
+
+    it('送らないテナントは読まずに何もしない。送信の失敗は FAILED を残して次の件へ (投げない・生体データは載せない)', async () => {
+      api.getVeinAuthLogEnabled.mockResolvedValue({ enabled: false })
+      const p = studyPort()
+      expect(await mod.sendVeinStudyAuthShots(p, 13, 'emp-9', [item()])).toBeUndefined()
+      expect(p.syncReadStudy).not.toHaveBeenCalled()
+      mod.resetVeinAuthLogEnabled()
+      api.getVeinAuthLogEnabled.mockResolvedValue({ enabled: true })
+      api.postVeinAuthShot.mockRejectedValueOnce(new Error('API エラー (500)'))
+      await mod.sendVeinStudyAuthShots(p, 13, 'emp-9', [item(), item({ studyIndex: 4 })])
+      expect(api.postVeinAuthShot).toHaveBeenCalledTimes(2)
+      const got = await lines()
+      expect(got).toContain('PC VEIN AUTHLOG FAILED API エラー (500)')
+      expect(got.join('\n')).not.toContain(btoa(String.fromCharCode(...STUDY)))
+    })
+  })
+
+  it('★ 枠の書き込みの世代は、用意・同期・入れ替え・消去・覚えの書き直しのたびに進む (枠ごと)', async () => {
+    const B64 = btoa(String.fromCharCode(0xDE, 0xED))
+    expect(mod.veinSlotGeneration(10)).toBe(0)
+    // 用意 (書く)
+    db.loadVeinModuleEntries.mockResolvedValue([])
+    api.getVeinModuleTemplate.mockResolvedValue({ employee_id: 'emp-1', record: B64, updated_at: 'v2' })
+    expect(await mod.prepareVeinModuleRecord(port(), 'emp-1')).toBe(10)
+    const g1 = mod.veinSlotGeneration(10)
+    expect(g1).toBeGreaterThan(0)
+    // 覚えの書き直し
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 10)])
+    await mod.relearnVeinModuleSlot(port(), 10)
+    const g2 = mod.veinSlotGeneration(10)
+    expect(g2).toBeGreaterThan(g1)
+    // 入れ替え (書きかけで落ちても進む)
+    api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: B64, updated_at: 'v9' })
+    const p = port()
+    p.syncWrite.mockRejectedValueOnce(new Error('WRITE_SEQ'))
+    await mod.rotateVeinModuleRecord(p, { id: 10, record: new Uint8Array([1]) }, 'emp-1')
+    const g3 = mod.veinSlotGeneration(10)
+    expect(g3).toBeGreaterThan(g2)
+    // 消去 (除外された人)
+    api.getVeinModuleTemplateOrExclusion.mockResolvedValueOnce({ excluded: true })
+    await expect(mod.prepareVeinModuleRecord(port(), 'emp-1')).rejects.toBeInstanceOf(mod.VeinModuleExcludedError)
+    expect(mod.veinSlotGeneration(10)).toBeGreaterThan(g3)
+    // ほかの枠は進まない
+    expect(mod.veinSlotGeneration(11)).toBe(0)
+  })
+})
+
+describe('warmVeinEmployee (免許証を読んだ時点で社員を引いておく、Refs ippoan/alc-app#813)', () => {
+  it('★ 先に引いた人は、照合の後に待たずに返す。引けなくても投げない', async () => {
+    api.getEmployeeById.mockResolvedValueOnce(EMP)
+    mod.warmVeinEmployee('emp-1', 'manager-device')
+    expect(api.getEmployeeById).toHaveBeenCalledWith('emp-1', 'manager-device')
+    await new Promise(r => setTimeout(r, 0))
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+    let resolveRefresh!: (e: ApiEmployee) => void
+    api.getEmployeeById.mockReturnValueOnce(new Promise((r) => { resolveRefresh = r }))
+    expect(await mod.identifyVeinModuleEmployee(12)).toEqual({ kind: 'hit', employee: EMP })
+    resolveRefresh(EMP)
+    api.getEmployeeById.mockRejectedValueOnce(new Error('API エラー (500)'))
+    expect(() => mod.warmVeinEmployee('emp-2')).not.toThrow()
+    await new Promise(r => setTimeout(r, 0))
   })
 })
 
@@ -1393,6 +1549,18 @@ describe('relearnOnHit (照合のときに当たった枠の覚えを確かめ�
     clearVeinLines()
     db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-2', 13)])
     api.getVeinModuleTemplate.mockResolvedValue({ employee_id: 'emp-1', record: B64, updated_at: 'v2', source: 'own' })
+  })
+
+  it('手入れが先に読んだ覚えを渡されたら読み直さない (読めなかった結果も使い回す)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+    api.checkVeinModuleStudy.mockResolvedValue({ learned: 1, entries: [{ index: 0, owner_pass: true, others: [] }], kept: 1 })
+    const p = { ...port(), syncReadStudy: vi.fn(async () => new Uint8Array([1])) }
+    await mod.relearnOnHit(p, 12, 'emp-1', 'default', { kind: 'ok', study: new Uint8Array([7]) })
+    expect(p.syncReadStudy).not.toHaveBeenCalled()
+    expect(api.checkVeinModuleStudy).toHaveBeenCalledWith('emp-1', new Uint8Array([7]), 'default', expect.anything())
+    await mod.relearnOnHit(p, 12, 'emp-1', 'default', { kind: 'failed', reason: 'TIMEOUT' })
+    expect(p.syncReadStudy).not.toHaveBeenCalled()
+    expect(api.checkVeinModuleStudy).toHaveBeenCalledTimes(1)
   })
 
   it('★ 本人の枠で覚えが全部持ち主の指なら何もしない (clean)', async () => {

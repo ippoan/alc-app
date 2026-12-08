@@ -27,7 +27,7 @@ import type { Ref } from 'vue'
 import type { ApiEmployee } from '~/types'
 import { noteVeinShotView } from '~/utils/vein-shot-view'
 import { checkVeinModuleStudy, getEmployeeById, getEmployees, getPendingVeinModuleTemplates, getVeinAuthLogEnabled, getVeinModuleTemplateOrExclusion, getVeinModuleTemplates, postVeinAuthShot, postVeinVerifyShot, rotateVeinModuleDeviceRecord } from '~/utils/api'
-import type { ApiVeinModuleRecord, RequestTokenScope, VeinEnrollNear, VeinModuleRegistered, VeinRotateRefine, VeinRotateResult } from '~/utils/api'
+import type { ApiVeinModuleRecord, RequestTokenScope, VeinAuthShot, VeinEnrollNear, VeinModuleRegistered, VeinRotateRefine, VeinRotateResult } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry } from '~/utils/vein-db'
 import type { VeinModuleEntry } from '~/utils/vein-db'
 import type { VeinIdentifyOutcome } from '~/utils/vein-identify'
@@ -142,7 +142,25 @@ function keepsOwnRecordOver(entry: VeinModuleEntry | undefined, t: ApiVeinModule
  * 入れ替えた記録、{@link rotateVeinModuleRecord}) / `trimmed` (管理者が本を抜いた記録)。乗務員の ID は載せない
  */
 export function noteVeinModuleRecord(id: number, kind: 'composed' | 'server' | 'native' | 'own' | 'other' | 'rotated' | 'trimmed'): void {
+  noteVeinSlotWrite(id)
   recordVeinLine(`PC VEIN RECORD ${id} KIND=${kind} MODE=${readVeinAddedFingerMode()}`)
+}
+
+/**
+ * 枠ごとの書き込みの世代 (書き込むたびに 1 つ進む)。照合の後に預けた認証ログの件 ({@link VeinAuthLogItem}) が指す覚えの位置は、
+ * その後に枠が書き直される (用意・同期・入れ替え・消去・覚えの書き直し) と別の中身になるので、預けたときと回すときの世代を比べて
+ * 捨てる ({@link sendVeinStudyAuthShots}。Refs ippoan/alc-app#813)。ページの間だけ持つ
+ */
+const slotGenerations = new Map<number, number>()
+
+/** 枠 `id` の今の書き込みの世代 (一度も書いていなければ 0) */
+export function veinSlotGeneration(id: number): number {
+  return slotGenerations.get(id) ?? 0
+}
+
+/** 枠 `id` を書いた (書きかけを含む) 印。世代を進める */
+function noteVeinSlotWrite(id: number): void {
+  slotGenerations.set(id, veinSlotGeneration(id) + 1)
 }
 
 /**
@@ -206,8 +224,12 @@ function messageOf(e: unknown): string {
 
 // ---- 認証ログ (Refs ippoan/alc-app-s3#352) ----
 //
-// 本番の判定はモジュールのまま。認証のたびに、その場の撮影 (`VEIN IDENTIFY KEEP ALL` が出す 1 本撮りの記録) と
-// モジュールの結果をサーバー (`POST /api/vein/auth-shots`) へ送って保存し、判定はサーバー側で何度でもやり直せるようにする。
+// 本番の判定はモジュールのまま。認証のたびに、その場の撮影とモジュールの結果をサーバー (`POST /api/vein/auth-shots`) へ送って
+// 保存し、判定はサーバー側で何度でもやり直せるようにする。撮影の出どころは 2 つ (Refs ippoan/alc-app#813):
+// - 素の `VEIN IDENTIFY` で当たった回: モジュールは照合の撮影を当たった枠の覚えの位置 k に書く。照合の直後には読まず
+//   (シリアルを 4 秒占める)、照合の後の手入れ (utils/vein-tend-queue) が覚えを 1 回読んで `study_record` + `study_index` で送る
+//   ({@link VeinAuthLogItem} / {@link sendVeinStudyAuthShots})。組むのはサーバー
+// - 自動のやり直しの `VEIN IDENTIFY KEEP ALL`: その場の 1 本撮りの記録を `shot` で送る ({@link scheduleVeinAuthShot})
 // 送るのは照合の後に裏で (画面・待ち時間に触らない)。対象は検証用のテナントだけ: `GET /api/vein/auth-log/enabled` を
 // ページの間に 1 度だけ引き、false・失敗なら以後送らない。送信の失敗は投げず、診断ログに 1 行だけ残す (生体データは載せない)。
 
@@ -233,19 +255,9 @@ function isAuthLogEnabled(scope: RequestTokenScope): Promise<boolean> {
 
 /**
  * 照合の後に裏で認証ログを送る (次のタスクへ回す)。撮った記録が無ければ何もしない。
- * `hit` はモジュールが当たった枠: `self` = 本人 / `other` = 他人 / `none` = 不一致。
- * 照合の後に撮る形 (`VEIN IDENTIFY KEEP LATE`、{@link KeepLateResult}) は記録が届くのを待ってから送り、撮れなかった回は
- * 送らずに診断ログへ `PC VEIN AUTHLOG SKIP <理由>` を 1 行残す (照合の結果には触らない)
+ * `hit` はモジュールが当たった枠: `self` = 本人 / `other` = 他人 / `none` = 不一致
  */
-function scheduleVeinAuthShot(employeeId: string, got: KeepResult | KeepLateResult, hit: 'self' | 'other' | 'none', scope: RequestTokenScope): void {
-  if ('late' in got) {
-    const capturedAt = new Date().toISOString()
-    void got.late.then((r) => {
-      if (r.record) return sendVeinAuthShot(employeeId, r.record, got, hit, capturedAt, scope)
-      recordVeinLine(`PC VEIN AUTHLOG SKIP ${r.reason}`)
-    })
-    return
-  }
+function scheduleVeinAuthShot(employeeId: string, got: KeepResult, hit: 'self' | 'other' | 'none', scope: RequestTokenScope): void {
   if (!got.record) return
   const shot = got.record
   const capturedAt = new Date().toISOString()
@@ -254,28 +266,33 @@ function scheduleVeinAuthShot(employeeId: string, got: KeepResult | KeepLateResu
   }, 0)
 }
 
+/** 認証ログの `module` (モジュールの結果と、各層が当てた枠の持ち主) */
+async function authShotModule(got: Omit<KeepResult, 'record'>, hit: 'self' | 'other' | 'none'): Promise<VeinAuthShot['module']> {
+  const owners = await slotOwners(got.fvSlot ?? null, got.fpSlot ?? null)
+  return {
+    result: got.id === null ? 'NOMATCH' : 'IDENTIFIED',
+    slot: got.id,
+    hit,
+    score: got.score ?? null,
+    thresholds: got.thresholds ?? null,
+    via: got.via ?? null,
+    rule: got.rule ?? null,
+    fv_slot: got.fvSlot ?? null,
+    fp_slot: got.fpSlot ?? null,
+    fv_score: got.fvScore ?? null,
+    fv_employee_id: owners.fv,
+    fp_employee_id: owners.fp,
+  }
+}
+
 async function sendVeinAuthShot(employeeId: string, shot: Uint8Array, got: Omit<KeepResult, 'record'>, hit: 'self' | 'other' | 'none', capturedAt: string, scope: RequestTokenScope): Promise<void> {
   try {
     if (!await isAuthLogEnabled(scope)) return
     const started = performance.now()
-    const owners = await slotOwners(got.fvSlot ?? null, got.fpSlot ?? null)
     const shift = await postVeinAuthShot({
       employee_id: employeeId,
       shot,
-      module: {
-        result: got.id === null ? 'NOMATCH' : 'IDENTIFIED',
-        slot: got.id,
-        hit,
-        score: got.score ?? null,
-        thresholds: got.thresholds ?? null,
-        via: got.via ?? null,
-        rule: got.rule ?? null,
-        fv_slot: got.fvSlot ?? null,
-        fp_slot: got.fpSlot ?? null,
-        fv_score: got.fvScore ?? null,
-        fv_employee_id: owners.fv,
-        fp_employee_id: owners.fp,
-      },
+      module: await authShotModule(got, hit),
       firmware: got.firmware ?? null,
       captured_at: capturedAt,
       pick: recordPick(),
@@ -307,8 +324,25 @@ export interface VeinMatchPort {
   identify: (onAgain?: () => void) => Promise<number | null>
   /** 置いた 1 回の指を撮ってから照合する (`VEIN IDENTIFY KEEP`)。無い・古いファームは `identify` に戻す */
   identifyKeep?: (onAgain?: () => void) => Promise<KeepResult>
-  /** 照合してから乗ったままの指を撮る (`VEIN IDENTIFY KEEP LATE`)。開発用の端末の 1:N だけが使う ({@link identifyVeinModuleAnyone}) */
-  identifyKeepLate?: (onAgain?: () => void) => Promise<KeepLateResult>
+  /**
+   * 直前の照合の結果 (`useVeinSerial.lastMatch`)。素の `identify` で当たった回の覚えの位置 (`studyIndex`) と点数・層を、
+   * 認証ログの件 ({@link VeinAuthLogItem}) に使う。持たない port は認証ログを預けない
+   */
+  lastMatch?: Readonly<Ref<VeinMatchFields | null>>
+  /** 機体の名乗り (`DEVICE … VER=`)。認証ログのファームの版に使う */
+  deviceInfo?: Readonly<Ref<{ ver: string | null } | null>>
+}
+
+/** 照合の結果の行の項目 (`useVeinSerial.VeinMatchResult` のうち、ここが読むもの) */
+export interface VeinMatchFields {
+  score: number | null
+  thresholds: number[] | null
+  via: 'FV' | 'FP' | null
+  rule: string | null
+  fvSlot: number | null
+  fpSlot: number | null
+  fvScore: number | null
+  studyIndex?: number | null
 }
 
 /** `VEIN IDENTIFY KEEP` の結果: 当たった ID (不一致は null)・撮った記録 (撮れなかった・当たらなかった古いファームは null)・モジュールの点数 (無ければ null) */
@@ -328,16 +362,30 @@ export interface KeepResult {
   firmware?: string | null
 }
 
-/** `VEIN IDENTIFY KEEP LATE` の後から届く撮影: 撮れた記録、または撮れなかった理由 (`SKIP` の理由・`NOMATCH`・`TIMEOUT` 等) */
-export type LateRecord = { record: Uint8Array; reason: null } | { record: null; reason: string }
+/**
+ * 照合の後の手入れに預ける認証ログの件 (Refs ippoan/alc-app#813)。素の `VEIN IDENTIFY` で当たった回、モジュールは照合の撮影を
+ * 当たった枠の覚えの位置 `studyIndex` に書いている。手入れが覚えを読み、この位置を指して送る ({@link sendVeinStudyAuthShots})。
+ * `generation` は預けたときの枠の書き込みの世代 ({@link veinSlotGeneration}。違えば書き直された = 送らない)
+ */
+export interface VeinAuthLogItem {
+  studyIndex: number
+  module: VeinAuthShot['module']
+  captured_at: string
+  firmware: string | null
+  pick?: 'own'
+  generation: number
+}
 
-/** `VEIN IDENTIFY KEEP LATE` の結果: 照合の結果はすぐ、撮った記録は `late` で後から (照合の後に撮るので) */
-export type KeepLateResult = Omit<KeepResult, 'record'> & { late: Promise<LateRecord> }
-
-/** 本人が決まった人の照合の結果: 当たった ID と、同じ置き方で撮った記録 (撮れなかった・古いファームは null) */
+/**
+ * 本人が決まった人の照合の結果: 当たった ID と、同じ置き方で撮った記録 (撮れなかった・素の照合・古いファームは null)。
+ * `studyIndex` は素の照合で当たった回の覚えの位置 (読めなければ null。撮ってから照合した回は無い)、`authLog` は
+ * その回の認証ログの件 (送らないテナント・位置が読めない回は無い)
+ */
 export interface VeinMatch {
   id: number
   record: Uint8Array | null
+  studyIndex?: number | null
+  authLog?: VeinAuthLogItem | null
 }
 
 /** `VEIN IDENTIFY KEEP` を知らない古いファームの印 (`useVeinSerial.identifyKeep` が投げる Error の message) */
@@ -347,14 +395,40 @@ export const VEIN_IDENTIFY_KEEP_UNSUPPORTED = 'IDENTIFY_KEEP_UNSUPPORTED'
 let identifyKeepUnsupported = false
 
 /**
+ * 素の `VEIN IDENTIFY` で `slotId` (持ち主 `employeeId`) に当たった回の、認証ログの件を作る。送らないテナント・覚えの位置が
+ * 読めない回は null (読めない回は `PC VEIN AUTHLOG SKIP NO_INDEX`)。点数・層は直前の照合の結果 (`port.lastMatch`) から
+ */
+async function plainAuthLogItem(port: VeinMatchPort, slotId: number, enabled: Promise<boolean>): Promise<VeinAuthLogItem | null> {
+  if (!await enabled) return null
+  const m = port.lastMatch?.value
+  if (typeof m?.studyIndex !== 'number') {
+    recordVeinLine('PC VEIN AUTHLOG SKIP NO_INDEX')
+    return null
+  }
+  return {
+    studyIndex: m.studyIndex,
+    module: await authShotModule({ id: slotId, ...m }, 'self'),
+    captured_at: new Date().toISOString(),
+    firmware: port.deviceInfo?.value?.ver ?? null,
+    pick: recordPick(),
+    generation: veinSlotGeneration(slotId),
+  }
+}
+
+/**
  * 免許証・社員番号で決まった `employeeId` を、モジュールの 1:N で照合し、当たった ID がその人の承認済みの枠のときだけ
  * 結果を返す (それ以外は null)。`VEIN VERIFY <id>` は、モジュールが指定と違う ID に当たっても成功を返し、ファームも
  * 当たった ID を見ていない (2026-11-03 実測) — 他人の指で通さないため、1:N で当たった ID を対応表で引いて確かめる。
- * 照合は `VEIN IDENTIFY KEEP` (置いた 1 回の指を撮ってから照合) で行い、通れば撮った記録も返す
- * ({@link rotateVeinModuleRecord} で一番古い 1 本と入れ替える)。他人・誰にも当たらないときは
- * {@link VEIN_NOMATCH_RETRIES} 回までやり直す (やり直す前に `onRetry`)。読み取りの失敗は投げる。
- * 結果が出るたび (本人・他人・不一致) に、撮った記録を裏で認証ログとして送る (`scope` はその鍵。{@link scheduleVeinAuthShot})。
- * 他人の枠に当たるたび `onOther` にその枠を渡す (モジュールがその枠の覚えにこの指を足したので、{@link relearnOnHit} で書き直すため)
+ *
+ * 1 回目は素の `VEIN IDENTIFY` (撮影 1 回で約 1.2 秒。「離して」はモジュールが撮れた時点で鳴る。Refs ippoan/alc-app#813)。
+ * 本人に当たれば `{ id, record: null, studyIndex }` を返し、認証ログを送るテナントは `authLog` も付ける (照合の後の手入れが
+ * 覚えから送る)。1 回目の不一致・他人は撮影が無いので認証ログを送らない (`PC VEIN AUTHLOG SKIP PLAIN_MISS|PLAIN_OTHER`)。
+ * 他人・誰にも当たらないときは {@link VEIN_NOMATCH_RETRIES} 回までやり直し (やり直す前に `onRetry`)、やり直しは
+ * `VEIN IDENTIFY KEEP ALL` (置いた 1 回の指を撮ってから照合) で行う: 外れた回をサーバーの 1:1 で救い ({@link verifyOnServer})、
+ * 結果のたびに撮った記録を裏で認証ログとして送る ({@link scheduleVeinAuthShot})。通れば撮った記録も返す
+ * ({@link rotateVeinModuleRecord} で一番古い 1 本と入れ替える)。読み取りの失敗は投げる。`scope` は鍵。
+ * 他人の枠に当たるたび `onOther` にその枠を渡す (モジュールがその枠の覚えにこの指を足したので、{@link relearnOnHit} で書き直すため)。
+ * その枠の書き込みの世代も進める (預かり中のその枠の認証ログの件を、回すときに REWRITTEN で捨てさせる)
  */
 export async function matchVeinModuleEmployee(
   port: VeinMatchPort,
@@ -364,9 +438,34 @@ export async function matchVeinModuleEmployee(
   scope: RequestTokenScope = 'default',
   onOther: (slotId: number) => void = () => {},
 ): Promise<VeinMatch | null> {
+  // 照合と並べて引く (2 回目からは覚えている)
+  const enabled = isAuthLogEnabled(scope)
   // 最後の回が「誰にも当たらなかった」ときの撮影 (他人の枠に当たった回はサーバーで確かめない)
   let lastMissShot: Uint8Array | null = null
-  const read = async (): Promise<VeinMatch | null> => {
+  let plain = true
+  const other = (id: number): null => {
+    // モジュールはその枠の覚えにこの指を書いた: 預かり中のその枠の認証ログの件は別の中身を指すので、世代を進めて捨てさせる
+    noteVeinSlotWrite(id)
+    recordVeinLine(`PC VEIN OTHER ${id}`)
+    onOther(id)
+    return null
+  }
+  const readPlain = async (): Promise<VeinMatch | null> => {
+    const id = await port.identify(onAgain)
+    if (id === null) {
+      recordVeinLine('PC VEIN AUTHLOG SKIP PLAIN_MISS')
+      return null
+    }
+    const entry = (await loadVeinModuleEntries()).find(e => e.moduleId === id)
+    if (entry?.employeeId === employeeId && entry.approved) {
+      const studyIndex = port.lastMatch?.value?.studyIndex ?? null
+      return { id, record: null, studyIndex, authLog: await plainAuthLogItem(port, id, enabled) }
+    }
+    // 他人の枠に当たった: 本人ではない (乗務員の ID は残さない)
+    recordVeinLine('PC VEIN AUTHLOG SKIP PLAIN_OTHER')
+    return other(id)
+  }
+  const readKept = async (): Promise<VeinMatch | null> => {
     const got = await readKeeping(port, onAgain)
     lastMissShot = null
     if (got.id === null) {
@@ -378,10 +477,13 @@ export async function matchVeinModuleEmployee(
     const self = entry?.employeeId === employeeId && entry.approved
     scheduleVeinAuthShot(employeeId, got, self ? 'self' : 'other', scope)
     if (self) return { id: got.id, record: got.record }
-    // 他人の枠に当たった: 本人ではない (乗務員の ID は残さない。撮った記録も捨てる)
-    recordVeinLine(`PC VEIN OTHER ${got.id}`)
-    onOther(got.id)
-    return null
+    // 他人の枠に当たった: 撮った記録も捨てる
+    return other(got.id)
+  }
+  const read = async (): Promise<VeinMatch | null> => {
+    const first = plain
+    plain = false
+    return first ? await readPlain() : await readKept()
   }
   const hit = await retryOnVeinMiss(read, hit => hit === null, onRetry)
   if (hit !== null || lastMissShot === null) return hit
@@ -409,25 +511,26 @@ async function verifyOnServer(employeeId: string, shot: Uint8Array, scope: Reque
 
 /**
  * 本人が決まっていない 1:N の照合 (血圧測定台・キオスクの指だけの入口・運行管理者の入口)。当たった ID (不一致は null) を返し、
- * 不一致は {@link VEIN_NOMATCH_RETRIES} 回までやり直す (やり直す前に `onRetry`)。認証ログを送るテナントだけ、置いた 1 回の指を
- * 照合の後に撮り (`VEIN IDENTIFY KEEP LATE`。結果はすぐ返り、撮影は届いてから)、承認済みの枠に当たった回を、当たった人の撮影として
- * 裏で送る ({@link scheduleVeinAuthShot})。KEEP LATE を知らない古いファームは撮ってから照合する形 (`KEEP ALL`) に戻る。
- * 不一致の回は乗務員が決まらないので送らない。送らないテナントは今までどおりの照合 (`VEIN IDENTIFY`、記録の読み出しで遅くしない)。
+ * 不一致は {@link VEIN_NOMATCH_RETRIES} 回までやり直す (やり直す前に `onRetry`)。照合はいつも素の `VEIN IDENTIFY`。
+ * 認証ログを送るテナントだけ、承認済みの枠に当たった回を、当たった人の認証ログの件として `onAuthLog` に渡す
+ * (照合の後の手入れに「認証ログだけ」の仕事として預ける。覚えから送る。Refs ippoan/alc-app#813)。不一致の回は乗務員が決まらないので送らない
  */
 export async function identifyVeinModuleAnyone(
   port: VeinMatchPort,
   onAgain?: () => void,
   onRetry: () => void | Promise<void> = () => {},
   scope: RequestTokenScope = 'default',
+  onAuthLog: (employeeId: string, match: VeinMatch & { authLog: VeinAuthLogItem }) => void = () => {},
 ): Promise<number | null> {
-  const keep = await isAuthLogEnabled(scope)
+  const enabled = isAuthLogEnabled(scope)
   const read = async (): Promise<number | null> => {
-    if (!keep) return await port.identify(onAgain)
-    const got = await readKeepingLate(port, onAgain)
-    if (got.id === null) return null
-    const entry = (await loadVeinModuleEntries()).find(e => e.moduleId === got.id)
-    if (entry?.approved) scheduleVeinAuthShot(entry.employeeId, got, 'self', scope)
-    return got.id
+    const id = await port.identify(onAgain)
+    if (id === null || !await enabled) return id
+    const entry = (await loadVeinModuleEntries()).find(e => e.moduleId === id)
+    if (!entry?.approved) return id
+    const authLog = await plainAuthLogItem(port, id, enabled)
+    if (authLog) onAuthLog(entry.employeeId, { id, record: null, studyIndex: authLog.studyIndex, authLog })
+    return id
   }
   return await retryOnVeinMiss(read, id => id === null, onRetry)
 }
@@ -436,13 +539,6 @@ export async function identifyVeinModuleAnyone(
 async function readKeeping(port: VeinMatchPort, onAgain?: () => void): Promise<KeepResult> {
   const identifyKeep = port.identifyKeep
   return await keepingOr(identifyKeep && (() => identifyKeep(onAgain)), async () => ({ id: await port.identify(onAgain), record: null }))
-}
-
-/** 照合してから撮る (`KEEP LATE`)。口が持たなければ撮ってから照合する形 ({@link readKeeping}) のまま */
-async function readKeepingLate(port: VeinMatchPort, onAgain?: () => void): Promise<KeepResult | KeepLateResult> {
-  const identifyKeepLate = port.identifyKeepLate
-  if (!identifyKeepLate) return await readKeeping(port, onAgain)
-  return await keepingOr(() => identifyKeepLate(onAgain), async () => ({ id: await port.identify(onAgain), late: Promise.resolve<LateRecord>({ record: null, reason: 'NO_RECORD' }) }))
 }
 
 /** `keepRead` (撮る照合) を使い、`KEEP` を知らないファームなら、このページの間は `plain` (普通の照合) に戻す */
@@ -470,7 +566,10 @@ async function keepingOr<T>(keepRead: (() => Promise<T>) | undefined, plain: () 
  * (覚えを残す)。どちらも `PC VEIN REFINE <id> LEARNED=<n> ACCEPTED=<n> REPLACED=<位置|-> PAIRS=<前>-><後>` を残す。
  * 読めない古いファームは今までどおり撮った 1 本だけで送る。
  *
- * 投げない: 撮った記録が無ければ何もしない。預けられなければ枠はそのまま。書き戻しに失敗したら対応表から外す
+ * 撮った記録が無い回 (素の照合で当たった回) は覚えだけで送る (`record` を省き、サーバーは覚えから選ぶだけ)。覚えも読めなければ何もしない。
+ * `read` は手入れが先に読んだ覚え ({@link sendVeinStudyAuthShots}。読み直さない)。
+ *
+ * 投げない: 預けられなければ枠はそのまま。書き戻しに失敗したら対応表から外す
  * (次の用意がサーバーの記録を書き直す)。枠を書き直した (書きかけで止まった回を含む = 覚えが残っていない・当てにならない) なら
  * true を返す ({@link relearnOnHit} を飛ばす材料)。結果は診断ログ (`PC VEIN RECORD <id> KIND=rotated` / `PC VEIN ROTATE <id> FAILED <理由>`)
  */
@@ -479,11 +578,12 @@ export async function rotateVeinModuleRecord(
   match: VeinMatch,
   employeeId: string,
   scope: RequestTokenScope = 'default',
+  read?: VeinStudyRead,
 ): Promise<boolean> {
-  if (!match.record) return false
   const id = match.id
-  const read = await readVeinModuleStudy(port, id)
+  read ??= await readVeinModuleStudy(port, id)
   const study = read.kind === 'ok' ? read.study : null
+  if (!match.record && !study) return false
   let saved: VeinRotateResult
   try {
     saved = await rotateVeinModuleDeviceRecord(employeeId, match.record, recordPick(), scope, study ?? undefined)
@@ -503,6 +603,7 @@ export async function rotateVeinModuleRecord(
   const entry = (await loadVeinModuleEntries()).find(e => e.employeeId === employeeId)
   // 書き込みが途中で落ちても、古い版を承認済みとして引かないよう先に外す
   await deleteVeinModuleEntry(employeeId)
+  noteVeinSlotWrite(id)
   try {
     await port.syncWrite(id, base64ToBytes(saved.record))
   }
@@ -568,11 +669,12 @@ export async function readVeinModuleStudy(port: VeinModulePort, id: number): Pro
  *   書き込みの失敗) なら `mismatch` だけ覚えを全部消す ({@link relearnVeinModuleSlot})。覚えを読めない古いファームは何もしない
  * - 枠の持ち主が別の人 (他人の枠に当たった): この照合で他人の指が覚えに入ったので、読まずに書き直す (覚えを全部消す)
  *
- * **照合の後に裏で走らせる** (画面は待たない)。投げない — 失敗は診断ログ (`PC VEIN RELEARN_ON_HIT <id> FAILED <理由>`) だけ。
+ * **照合の後に裏で走らせる** (画面は待たない)。`read` は手入れが先に読んだ覚え (読み直さない)。
+ * 投げない — 失敗は診断ログ (`PC VEIN RELEARN_ON_HIT <id> FAILED <理由>`) だけ。
  * 結果は `PC VEIN RELEARN_ON_HIT <id> reason=<mismatch|restore> kept=<n> wrote=<study|relearn|none>` /
  * `… reason=other learned=- bad=-` / `… clean learned=<n>` (記録の中身・乗務員の ID は載せない)
  */
-export async function relearnOnHit(port: VeinModulePort, slotId: number, employeeId: string, scope: RequestTokenScope = 'default'): Promise<void> {
+export async function relearnOnHit(port: VeinModulePort, slotId: number, employeeId: string, scope: RequestTokenScope = 'default', preRead?: VeinStudyRead): Promise<void> {
   const tag = `PC VEIN RELEARN_ON_HIT ${slotId}`
   try {
     const owner = (await loadVeinModuleEntries()).find(e => e.moduleId === slotId)
@@ -583,7 +685,7 @@ export async function relearnOnHit(port: VeinModulePort, slotId: number, employe
       recordVeinLine(outcome.rewritten ? `${tag} ${reason}` : `${tag} ${reason} FAILED ${outcome.error}`)
       return
     }
-    const read = await readVeinModuleStudy(port, slotId)
+    const read = preRead ?? await readVeinModuleStudy(port, slotId)
     if (read.kind !== 'ok') {
       recordVeinLine(`${tag} skip=${read.kind}`)
       return
@@ -622,6 +724,53 @@ export async function relearnOnHit(port: VeinModulePort, slotId: number, employe
   catch (e) {
     recordVeinLine(`${tag} FAILED ${messageOf(e)}`)
   }
+}
+
+/**
+ * 照合の後の手入れで、枠 `slotId` (持ち主 `employeeId`) に預けた認証ログの件を送る (Refs ippoan/alc-app#813)。
+ * 預けた後に枠が書き直された件は送らない (`PC VEIN AUTHLOG SKIP REWRITTEN <id>`。{@link veinSlotGeneration})。
+ * 残りがあれば覚えを 1 回読み ({@link readVeinModuleStudy})、件ごとに `study_record` + `study_index` で送る
+ * (`PC VEIN AUTHLOG OK <ms> STUDY <k>` / `PC VEIN AUTHLOG FAILED <理由>`)。読めなければ `PC VEIN AUTHLOG SKIP NO_STUDY`。
+ * 送らないテナントは何もしない。返すのは読んだ覚え (入れ替え・覚えの確かめが読み直さないため。読んでいなければ undefined)。投げない
+ */
+export async function sendVeinStudyAuthShots(
+  port: VeinModulePort,
+  slotId: number,
+  employeeId: string,
+  items: readonly VeinAuthLogItem[],
+  scope: RequestTokenScope = 'default',
+): Promise<VeinStudyRead | undefined> {
+  if (!await isAuthLogEnabled(scope)) return undefined
+  const live = items.filter((item) => {
+    if (item.generation === veinSlotGeneration(slotId)) return true
+    recordVeinLine(`PC VEIN AUTHLOG SKIP REWRITTEN ${slotId}`)
+    return false
+  })
+  if (live.length === 0) return undefined
+  const read = await readVeinModuleStudy(port, slotId)
+  if (read.kind !== 'ok') {
+    recordVeinLine('PC VEIN AUTHLOG SKIP NO_STUDY')
+    return read
+  }
+  for (const item of live) {
+    const started = performance.now()
+    try {
+      await postVeinAuthShot({
+        employee_id: employeeId,
+        study_record: read.study,
+        study_index: item.studyIndex,
+        module: item.module,
+        firmware: item.firmware,
+        captured_at: item.captured_at,
+        pick: item.pick,
+      }, scope)
+      recordVeinLine(`PC VEIN AUTHLOG OK ${Math.round(performance.now() - started)} STUDY ${item.studyIndex}`)
+    }
+    catch (e) {
+      recordVeinLine(`PC VEIN AUTHLOG FAILED ${messageOf(e)}`)
+    }
+  }
+  return read
 }
 
 /** 覚えから選んだ結果の診断の 1 行 (`PC VEIN REFINE <id> LEARNED=<n> ACCEPTED=<n> REPLACED=<位置|-> PAIRS=<前>-><後>`) */
@@ -682,6 +831,14 @@ async function findEmployee(employeeId: string, scope: RequestTokenScope): Promi
   return found
 }
 
+/**
+ * 免許証・社員番号で本人が決まった時点で、照合の後に引く社員 ({@link identifyVeinModuleEmployee}) を先に引いておく
+ * (照合の後にサーバーを待たないため。Refs ippoan/alc-app#813)。投げない
+ */
+export function warmVeinEmployee(employeeId: string, scope: RequestTokenScope = 'default'): void {
+  findEmployee(employeeId, scope).catch(() => {})
+}
+
 async function fetchEmployee(employeeId: string, scope: RequestTokenScope): Promise<ApiEmployee | undefined> {
   try {
     return await getEmployeeById(employeeId, scope)
@@ -705,6 +862,7 @@ export class VeinModuleExcludedError extends Error {
 
 /** 対応表の 1 人をモジュールの枠ごと消す (枠を消してから表を消す。枠が消せなければ投げ、表は残す) */
 async function clearVeinModuleEntry(port: VeinModulePort, entry: VeinModuleEntry): Promise<void> {
+  noteVeinSlotWrite(entry.moduleId)
   await port.syncClear(entry.moduleId)
   await deleteVeinModuleEntry(entry.employeeId)
 }
@@ -805,6 +963,7 @@ export async function relearnVeinModuleSlot(port: VeinModulePort, id: number, sc
     return unsupported
   }
   const { native: _native, ...rest } = owner
+  noteVeinSlotWrite(id)
   try {
     if (!await write()) return unsupported
   }

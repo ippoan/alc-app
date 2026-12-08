@@ -8,8 +8,9 @@
  * - 読み取り (`VEIN IDENTIFY` か、古い構成の `VEIN CAPTURE`) と、乗務員の特定
  * - 本人が先に決まっている画面 (`expectedEmployeeId`) では、その 1 人をモジュールに用意して照合する
  *   (Refs ippoan/alc-app-s3#352: モジュールの 91 人の上限を超えても照合できる)。照合は 1:N で、当たった ID が
- *   その人の枠のときだけ通す (`matchVeinModuleEmployee`)。照合は置いた 1 回の指を撮ってから行い (`VEIN IDENTIFY KEEP`)、
- *   通ったら、その 1 本で記録の一番古い 1 本を入れ替える (`rotateVeinModuleRecord`、画面を先へ進めた後に裏で)。
+ *   その人の枠のときだけ通す (`matchVeinModuleEmployee`)。1 回目は素の `VEIN IDENTIFY` (撮影 1 回)、自動のやり直しは
+ *   置いた 1 回の指を撮ってから行う (`VEIN IDENTIFY KEEP ALL`)。通ったら、記録の一番古い 1 本を入れ替える
+ *   (`rotateVeinModuleRecord`、画面を先へ進めた後に裏で。素の照合で通った回は覚えから選ぶ)。認証ログもここから送る (覚えから)。
  *   続けて当たった枠の覚えを確かめ (この 2 つはシリアルが空いてから。utils/vein-tend-queue)、持ち主以外の指が入っていれば書き直す。他人の枠に当たった回は、その枠を読まずに書き直す
  *   (`relearnOnHit`、Refs ippoan/alc-app#813。入れ替えの設定に関係なく全部の端末で)
  * - 指が置かれた合図 (`EVT VEIN FINGER`) で、待機中なら照合を始めること
@@ -20,8 +21,8 @@
 import type { ApiEmployee } from '~/types'
 import type { RequestTokenScope } from '~/utils/api'
 import type { VeinIdentifyOutcome } from '~/utils/vein-identify'
-import type { VeinMatch } from '~/utils/vein-module'
-import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, isVeinRecordTrimmed, matchVeinModuleEmployee, prepareVeinModuleRecord, usesVeinModule, VeinModuleExcludedError } from '~/utils/vein-module'
+import type { VeinAuthLogItem, VeinMatch } from '~/utils/vein-module'
+import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, isVeinRecordTrimmed, matchVeinModuleEmployee, prepareVeinModuleRecord, usesVeinModule, VeinModuleExcludedError, warmVeinEmployee } from '~/utils/vein-module'
 import { enqueueVeinTend } from '~/utils/vein-tend-queue'
 import { readVeinRotateEnabled } from '~/utils/vein-rotate-setting'
 import { recordVeinLine } from '~/utils/vein-line-log'
@@ -151,17 +152,29 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     return prepared.promise
   }
 
-  /** 免許証・社員番号で本人が決まった時点で、その人の記録を書き始める (モジュールを使う構成だけ。失敗は照合の時に出す) */
+  /**
+   * 免許証・社員番号で本人が決まった時点で、その人の記録を書き始め、照合の後に引く社員も先に引いておく
+   * (モジュールを使う構成だけ。失敗は照合の時に出す)
+   */
   function prewrite(employeeId: string): void {
-    if (usesVeinModule()) prepare(employeeId).catch(() => {})
+    if (!usesVeinModule()) return
+    prepare(employeeId).catch(() => {})
+    warmVeinEmployee(employeeId, opts.scope)
   }
 
   /**
    * 1:1 の照合の後の、当たった枠の手入れを預ける (画面は待たない。失敗しても照合の結果は変えない)。
-   * 照合の直後はシリアルを使う用事 (音・次の人) が続くので、空いてから `VeinFleetHost` が回す (utils/vein-tend-queue)
+   * 照合の直後はシリアルを使う用事 (音・次の人) が続くので、空いてから `VeinFleetHost` が回す (utils/vein-tend-queue)。
+   * 素の照合で当たった回の認証ログ (`match.authLog`) も預ける (覚えから送る)
    */
   function tendAfterMatch(employeeId: string, match: VeinMatch | null, rotate: boolean, others: ReadonlySet<number>): void {
-    enqueueVeinTend({ employeeId, match, rotate, others, scope: opts.scope })
+    const authLogs = match?.authLog ? [match.authLog] : []
+    enqueueVeinTend({ employeeId, match, rotate, others, authLogs, scope: opts.scope })
+  }
+
+  /** 1:N の照合で承認済みの枠に当たった回の認証ログを、「認証ログだけ」の仕事として預ける */
+  function tendAuthLog(employeeId: string, match: VeinMatch & { authLog: VeinAuthLogItem }): void {
+    enqueueVeinTend({ employeeId, match, rotate: false, others: new Set(), authLogs: [match.authLog], authLogOnly: true, scope: opts.scope })
   }
 
   /** 本人が決まっている人を 1:1 で照合し、当たれば `onEmployee` へ渡す。先へ進めなかった理由を返す */
@@ -244,10 +257,10 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
       // 指の合図から始めたときは、もう置かれているので「指を置いて」は鳴らさない
       if (prompt) await vein.say('PLACE')
       // モジュール自身が照合して ID を返す (Refs ippoan/alc-app#436)
-      // モジュールの不一致は 1 回だけ自動でやり直す。認証ログを送るテナントは撮影も送る (identifyVeinModuleAnyone)
+      // モジュールの不一致は 1 回だけ自動でやり直す。認証ログを送るテナントは当たった回を手入れに預ける (identifyVeinModuleAnyone)
       const onAgain = () => { again.value = true }
       read = viaModule
-        ? await identifyVeinModuleAnyone(vein, onAgain, sayAgain, opts.scope)
+        ? await identifyVeinModuleAnyone(vein, onAgain, sayAgain, opts.scope, tendAuthLog)
         : await vein.capture()
     }
     catch (e) {

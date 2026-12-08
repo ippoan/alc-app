@@ -1274,6 +1274,10 @@ describe.skipIf(isLive)('api', () => {
       const [, init] = mockFetch.mock.calls.at(-1)!
       expect(JSON.parse(init.body)).toEqual({ record: 'AQ==', pick: 'own', study_record: '3u3e7Q==' })
       expect(got).toEqual(saved)
+      // 素の照合で通った回は撮った 1 本が無い: record を省いて覚えだけ送る (Refs ippoan/alc-app#813)
+      mockFetch.mockResolvedValueOnce(okJson(saved))
+      await rotateVeinModuleDeviceRecord(TEST_EMPLOYEE_ID, null, undefined, 'default', new Uint8Array([1]))
+      expect(JSON.parse(mockFetch.mock.calls.at(-1)![1].body)).toEqual({ study_record: 'AQ==' })
     })
 
     // 覚えを書き換えずに照らす (Refs ippoan/alc-app#817)。live では送らない
@@ -1416,6 +1420,24 @@ describe.skipIf(isLive)('api', () => {
         const init = mockFetch.mock.calls[0][1] as RequestInit
         expect(init.method).toBe('POST')
         expect(JSON.parse(init.body as string)).toMatchObject({ employee_id: 'e1', shot: '3q0=', module: { hit: 'none' } })
+      })
+    })
+
+    it.skipIf(isLive)('★ postVeinAuthShot は覚えごと読んだ記録を study_record (base64) と study_index で送り、shot を載せない (Refs ippoan/alc-app#813)', async () => {
+      stubOk({})
+      await callApi(() => postVeinAuthShot({
+        employee_id: 'e1',
+        study_record: new Uint8Array([0xDE, 0xAD]),
+        study_index: 3,
+        module: { result: 'IDENTIFIED', slot: 12, hit: 'self', score: 70, thresholds: null },
+        firmware: '1.2.3',
+        captured_at: '2026-12-08T00:00:00.000Z',
+        pick: 'own',
+      }))
+      assertMock(() => {
+        const sent = JSON.parse((mockFetch.mock.calls[0][1] as RequestInit).body as string)
+        expect(sent).toMatchObject({ employee_id: 'e1', study_record: '3q0=', study_index: 3, pick: 'own', module: { slot: 12, hit: 'self' } })
+        expect(sent).not.toHaveProperty('shot')
       })
     })
 
