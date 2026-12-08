@@ -31,6 +31,7 @@ import { enqueueVeinTend } from '~/utils/vein-tend-queue'
 import { readVeinRotateEnabled } from '~/utils/vein-rotate-setting'
 import { recordVeinLine } from '~/utils/vein-line-log'
 import { identifyVeinEmployee, syncVeinTemplates, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
+import { VEIN_AUTO_NO_RESULT } from '~/composables/useVeinSerial'
 
 /**
  * 本人が決まった人が、この端末で管理者に一時除外されていたときの理由 (Refs ippoan/alc-app#745)。前の登録が別の人の指と
@@ -335,8 +336,22 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
   // AUTO が有効なら、ファームが照合しているので命令を送らずに結果を待つ
   const stopFingerWatch = vein.onFingerPlaced(() => {
     if (!idleForMatch()) return
-    void identify(vein.auto.remainingMs() > 0 ? { prompt: false, first: onAgain => vein.auto.waitResult(onAgain) } : { prompt: false })
+    void identify(vein.auto.remainingMs() > 0 ? { prompt: false, first: readAutoOrPlain } : { prompt: false })
   })
+
+  /**
+   * AUTO の結果を待つ。短い上限の間に来なければ (ファームの AUTO が切れていた)、今の経路 (画面から `VEIN IDENTIFY`) で読む
+   */
+  async function readAutoOrPlain(onAgain?: () => void): Promise<number | null> {
+    try {
+      return await vein.auto.waitResult(onAgain)
+    }
+    catch (e) {
+      if ((e as Error).message !== VEIN_AUTO_NO_RESULT) throw e
+      recordVeinLine('PC VEIN AUTO NO_RESULT')
+      return await vein.identify(onAgain)
+    }
+  }
   // 合図が届かずに AUTO の結果だけが来た回 (行の取りこぼし): その結果で照合を始める
   const stopAutoResult = vein.auto.onResult((r) => {
     if (!idleForMatch()) return
@@ -348,8 +363,22 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
 
   /** この画面が AUTO を有効にした (離れるとき・待機を抜けたときに切る) */
   let armedByMe = false
-  /** AUTO の ON/OFF を送っている途中 */
+  /** AUTO の ON を送っている途中 */
   let autoSending = false
+
+  /** AUTO を今すぐ切る (同期。以後に届く走りかけの結果は useVeinSerial が捨てる) */
+  function stopAuto(): void {
+    armedByMe = false
+    vein.auto.stop()
+  }
+
+  // 本人が決まった瞬間 (免許証・社員番号) に AUTO を切る。次の見直し (1 秒) まで待つと、その間に走りかけの AUTO の結果が
+  // 1:1 の照合と混ざる。見張るのは mount の後 (画面は expectedEmployeeId が読む値をこの composable の後で作ることがある)
+  onMounted(() => {
+    watch(() => opts.expectedEmployeeId?.() ?? null, (id) => {
+      if (id) stopAuto()
+    }, { flush: 'sync' })
+  })
 
   /** 待機中の 1:N を照合できる画面か (本人が決まっている照合・モジュールを使わない構成・読み取り中は任せない) */
   function wantsAuto(): boolean {
@@ -363,9 +392,7 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     if (!wantsAuto()) {
       // 照合の途中はその照合の命令がファームの AUTO を切るので、送らない
       if (!armedByMe || busy.value) return
-      autoSending = true
-      await vein.auto.off().then(() => { armedByMe = false }, () => {})
-      autoSending = false
+      stopAuto()
       return
     }
     if (vein.auto.remainingMs() > VEIN_AUTO_SECONDS * 500) return
@@ -385,7 +412,7 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     stopFingerWatch()
     stopAutoResult()
     clearInterval(autoTimer)
-    if (armedByMe) void vein.auto.off().catch(() => {})
+    if (armedByMe) stopAuto()
   })
 
   return {

@@ -28,7 +28,7 @@ const vein = {
   // 待機中の照合をファームに任せる口 (Refs ippoan/alc-app#813)
   auto: {
     on: vi.fn(async (_seconds: number) => true),
-    off: vi.fn(async () => {}),
+    stop: vi.fn(),
     remainingMs: vi.fn(() => 0),
     supported: vi.fn(() => true),
     held: vi.fn(() => false),
@@ -110,7 +110,6 @@ describe('useVeinEmployeeIdentify', () => {
     vein.hasPendingRequest.mockReturnValue(false)
     vein.msSinceActivity.mockReturnValue(60_000)
     vein.auto.on.mockResolvedValue(true)
-    vein.auto.off.mockResolvedValue(undefined)
     vein.auto.remainingMs.mockReturnValue(0)
     vein.auto.supported.mockReturnValue(true)
     vein.auto.held.mockReturnValue(false)
@@ -419,9 +418,9 @@ describe('useVeinEmployeeIdentify', () => {
       // 待機を抜けたら 1 回だけ切る
       isIdle.mockReturnValue(false)
       await vi.advanceTimersByTimeAsync(2000)
-      expect(vein.auto.off).toHaveBeenCalledTimes(1)
+      expect(vein.auto.stop).toHaveBeenCalledTimes(1)
       app.unmount()
-      expect(vein.auto.off).toHaveBeenCalledTimes(1)
+      expect(vein.auto.stop).toHaveBeenCalledTimes(1)
     })
 
     it('送り直しは、ほかの要求の応答待ちと、要求・応答・指の合図の直後は待つ。送れなければ次の見直しで送る', async () => {
@@ -442,10 +441,9 @@ describe('useVeinEmployeeIdentify', () => {
       expect(vein.auto.on).toHaveBeenCalledTimes(2)
       answer(true)
       await nextTick()
-      // 送れた回の後に離れたので切る (切れなくても落ちない)
-      vein.auto.off.mockRejectedValueOnce(new Error('既に応答待ち'))
+      // 送れた回の後に離れたので切る
       app.unmount()
-      expect(vein.auto.off).toHaveBeenCalledTimes(1)
+      expect(vein.auto.stop).toHaveBeenCalledTimes(1)
     })
 
     it('★ 古いファーム (AUTO に ERR) は有効にしたことにせず、このページの間は送らない', async () => {
@@ -459,7 +457,7 @@ describe('useVeinEmployeeIdentify', () => {
       isIdle.mockReturnValue(false)
       await vi.advanceTimersByTimeAsync(1000)
       app.unmount()
-      expect(vein.auto.off).not.toHaveBeenCalled()
+      expect(vein.auto.stop).not.toHaveBeenCalled()
       // 指の合図は今までどおり画面から照合する
       isIdle.mockReturnValue(true)
       const b = setup()
@@ -481,26 +479,44 @@ describe('useVeinEmployeeIdentify', () => {
       app.unmount()
     })
 
-    it('切るのに失敗したら次の見直しで切り直す。切断の後は切らない', async () => {
+    it('切断の後は切らない (ファームの AUTO は切断で切れている)', async () => {
       const isIdle = vi.fn(() => true)
-      const a = setup({ isIdle })
-      await vi.advanceTimersByTimeAsync(1000)
-      isIdle.mockReturnValue(false)
-      vein.auto.off.mockRejectedValueOnce(new Error('既に応答待ち'))
-      await vi.advanceTimersByTimeAsync(1000)
-      await vi.advanceTimersByTimeAsync(1000)
-      expect(vein.auto.off).toHaveBeenCalledTimes(2)
-      a.app.unmount()
-
-      vein.auto.off.mockClear()
-      isIdle.mockReturnValue(true)
-      const b = setup({ isIdle })
+      const { app } = setup({ isIdle })
       await vi.advanceTimersByTimeAsync(1000)
       connected.value = false
       await nextTick()
       await vi.advanceTimersByTimeAsync(1000)
-      b.app.unmount()
-      expect(vein.auto.off).not.toHaveBeenCalled()
+      app.unmount()
+      expect(vein.auto.stop).not.toHaveBeenCalled()
+    })
+
+    it('★ 本人が決まった瞬間 (免許証・社員番号) に、次の見直しを待たずに AUTO を切る', async () => {
+      const expected = ref<string | null>(null)
+      const { app } = setup({ expectedEmployeeId: () => expected.value })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(vein.auto.on).toHaveBeenCalledTimes(1)
+      expected.value = 'emp-test-1'
+      expect(vein.auto.stop).toHaveBeenCalledTimes(1)
+      // 1:1 の間は送り直さない。切ったので離れるときにも切らない
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(vein.auto.on).toHaveBeenCalledTimes(1)
+      expected.value = null
+      app.unmount()
+      expect(vein.auto.stop).toHaveBeenCalledTimes(1)
+    })
+
+    it('★ AUTO の結果が短い上限の間に来なければ (ファームの AUTO が切れていた)、画面から照合する今の経路へ落とす', async () => {
+      const { VEIN_AUTO_NO_RESULT } = await import('~/composables/useVeinSerial')
+      vein.auto.remainingMs.mockReturnValue(100_000)
+      vein.auto.waitResult.mockRejectedValueOnce(new Error(VEIN_AUTO_NO_RESULT))
+      const { app, opts } = setup()
+      fingerCb!()
+      await vi.waitFor(() => expect(opts.onEmployee).toHaveBeenCalledWith(EMP, null))
+      expect(vein.identify).toHaveBeenCalledTimes(1)
+      expect(mod.identifyVeinModuleEmployee).toHaveBeenCalledWith(12, undefined)
+      const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+      expect(snapshotVeinLines()).toContain('PC VEIN AUTO NO_RESULT')
+      app.unmount()
     })
 
     it('★ AUTO が有効なら、指の合図では命令を送らずにファームの結果を待ち、それを 1 回目として人を特定する', async () => {
@@ -520,7 +536,7 @@ describe('useVeinEmployeeIdentify', () => {
       vein.auto.remainingMs.mockReturnValue(0)
       await vi.advanceTimersByTimeAsync(2000)
       expect(vein.auto.on).not.toHaveBeenCalled()
-      expect(vein.auto.off).not.toHaveBeenCalled()
+      expect(vein.auto.stop).not.toHaveBeenCalled()
       resolve(13)
       await vi.waitFor(() => expect(opts.onEmployee).toHaveBeenCalledWith(EMP, null))
       expect(mod.identifyVeinModuleEmployee).toHaveBeenCalledWith(13, undefined)

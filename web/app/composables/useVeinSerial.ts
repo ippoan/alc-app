@@ -253,6 +253,15 @@ const AUTO_TIMEOUT_MS = 3000
 let autoUnsupported = false
 /** ファームの AUTO が有効のはずの期限 (Date.now)。無効なら 0 */
 let autoUntil = 0
+/**
+ * AUTO の世代。ファームの AUTO が切れた (と見なした) たびに進める。`VEIN AUTO ON` の応答を待つ間に進んだら、
+ * 応答の後に {@link autoUntil} を入れない (間に挟まった命令でファームは切っている)
+ */
+let autoGeneration = 0
+/** 指の合図から AUTO の結果を待つ上限の既定。撮り直しの合図 (`EVT VEIN AGAIN`) のたびに数え直す */
+const AUTO_RESULT_WAIT_MS = 5000
+/** AUTO の結果が {@link AUTO_RESULT_WAIT_MS} の間に来なかった (呼び手は画面から照合する今の経路へ落とす) */
+export const VEIN_AUTO_NO_RESULT = 'AUTO_NO_RESULT'
 /** AUTO の照合の間に届いた `EVT VEIN AUTO MATCHLOG` の覚えの位置。AUTO の結果を受けたら null に戻す */
 let autoStudyIndex: number | null = null
 
@@ -279,9 +288,15 @@ export async function holdVeinAuto<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** ファームの AUTO が切れたと見なす (世代を進める) */
+function dropAuto(): void {
+  autoUntil = 0
+  autoGeneration++
+}
+
 /** 照合のスレッドを通る `VEIN …` の命令を送るとき: ファームは AUTO を切る (`VEIN SAY` と `VEIN AUTO` は切らない) */
 function noteVeinSent(line: string): void {
-  if (line.startsWith('VEIN ') && !line.startsWith('VEIN SAY ') && !line.startsWith('VEIN AUTO ')) autoUntil = 0
+  if (line.startsWith('VEIN ') && !line.startsWith('VEIN SAY ') && !line.startsWith('VEIN AUTO ')) dropAuto()
 }
 
 /** 掴んでいるポート (機体の再起動 {@link restart} に使う)。未接続は null */
@@ -523,7 +538,7 @@ export function useVeinSerial() {
       held = null
       stopAlarmTimer()
       connectionEpoch++
-      autoUntil = 0
+      dropAuto()
       omronBp.value = null
       deviceInfo.value = null
       nfcAliveAt.value = null
@@ -1066,11 +1081,18 @@ export function useVeinSerial() {
     }
     let result: VeinAutoResult
     if (line.startsWith('VEIN ERR')) {
+      if (autoUntil <= Date.now()) return
       const reason = line.slice('VEIN ERR'.length).trim()
       console.info(`[vein] 照合 失敗 ${reason}`)
       result = { kind: 'error', reason }
     }
     else if (line.startsWith('VEIN IDENTIFIED ') || line.startsWith('VEIN NOMATCH')) {
+      // AUTO を切った後 (本人が決まった 1:1 に入った等) に届いた走りかけの結果と、使う呼び手の居ない結果は捨てる。
+      // 共有の lastMatch を上書きしない (1:1 の結果・認証ログの点数を取り違えない)
+      if (autoUntil <= Date.now() || (autoWaiters.size === 0 && autoListeners.size === 0)) {
+        autoStudyIndex = null
+        return
+      }
       const studyIndex = autoStudyIndex
       autoStudyIndex = null
       try {
@@ -1094,6 +1116,7 @@ export function useVeinSerial() {
   async function autoOn(seconds: number): Promise<boolean> {
     if (autoUnsupported) return false
     if (otaLocked) throw new Error(OTA_LOCKED_MESSAGE)
+    const generation = autoGeneration
     try {
       await arbiter.request(CLAIMANT_NAME, `VEIN AUTO ON ${seconds}`, 'OK VEIN AUTO ON', AUTO_TIMEOUT_MS)
     }
@@ -1103,23 +1126,31 @@ export function useVeinSerial() {
       console.info('[vein] ファームが VEIN AUTO を知らないので、指の合図から照合します')
       return false
     }
+    // 応答を待つ間にほかの命令が挟まった: ファームは切っているので、有効と思い込まない
+    if (generation !== autoGeneration) return false
     autoUntil = Date.now() + seconds * 1000
     return true
   }
 
-  /** 任せるのをやめる (`VEIN AUTO OFF`)。失敗は投げる (ファームは期限で切る) */
-  async function autoOff(): Promise<void> {
-    autoUntil = 0
-    if (autoUnsupported || otaLocked) return
-    await arbiter.request(CLAIMANT_NAME, 'VEIN AUTO OFF', 'OK VEIN AUTO OFF', AUTO_TIMEOUT_MS)
+  /**
+   * 任せるのを今すぐやめる (同期)。有効のはずなら `VEIN AUTO OFF` を 1 行書く — 応答は待たない (枠を取らないので、
+   * 直後の `VEIN SAY` 等を弾かない。有効と分かっている = AUTO を知っているファームなので `ERR` は返らない)。
+   * 以後に届く走りかけの AUTO の結果は捨てる ({@link onAutoLine})
+   */
+  function autoStop(): void {
+    const wasOn = autoUntil > 0
+    dropAuto()
+    if (wasOn && held && !otaLocked) void writeLine(held, 'VEIN AUTO OFF')
   }
 
   /**
-   * AUTO の照合の結果を 1 つ待つ (指の合図から)。モジュールの撮り直しの合図のたびに `onAgain`。当たった ID (不一致は null) を返し、
-   * 失敗 (`EVT VEIN AUTO ERR`・`timeoutMs` の間に結果が来ない) は reason の Error
+   * AUTO の照合の結果を 1 つ待つ (指の合図から)。モジュールの撮り直しの合図のたびに `onAgain` を呼び、待ちを数え直す。
+   * 当たった ID (不一致は null) を返し、ファームの失敗 (`EVT VEIN AUTO ERR`) は reason の Error。`timeoutMs` の間に結果が
+   * 来なければ {@link VEIN_AUTO_NO_RESULT} の Error (ファームの AUTO が切れていた。呼び手は画面から照合する)
    */
-  function waitAutoResult(onAgain?: () => void, timeoutMs = IDENTIFY_TIMEOUT_MS): Promise<number | null> {
-    const offAgain = watchAgain(onAgain)
+  function waitAutoResult(onAgain?: () => void, timeoutMs = AUTO_RESULT_WAIT_MS): Promise<number | null> {
+    let timer: ReturnType<typeof setTimeout>
+    let offAgain = (): void => {}
     return new Promise<number | null>((resolve, reject) => {
       const done = (r: VeinAutoResult): void => {
         clearTimeout(timer)
@@ -1128,7 +1159,15 @@ export function useVeinSerial() {
         if (r.kind === 'result') resolve(r.id)
         else reject(new Error(r.reason))
       }
-      const timer = setTimeout(() => done({ kind: 'error', reason: 'TIMEOUT' }), timeoutMs)
+      const arm = (): void => {
+        clearTimeout(timer)
+        timer = setTimeout(() => done({ kind: 'error', reason: VEIN_AUTO_NO_RESULT }), timeoutMs)
+      }
+      offAgain = watchAgain(() => {
+        arm()
+        onAgain?.()
+      })
+      arm()
       autoWaiters.add(done)
     })
   }
@@ -1187,7 +1226,7 @@ export function useVeinSerial() {
     onJson: lineDispatch.onJson,
     auto: {
       on: autoOn,
-      off: autoOff,
+      stop: autoStop,
       /** ファームの AUTO が有効のはずの残り (ms)。無効なら 0 以下 */
       remainingMs: () => autoUntil - Date.now(),
       /** このページで AUTO を使えるか (古いファームと分かれば false) */

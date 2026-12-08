@@ -26,7 +26,7 @@ const vein = vi.hoisted(() => ({
   request: vi.fn(),
   onFingerPlaced: vi.fn(() => () => {}),
   // 待機中の照合をファームに任せる口 (Refs ippoan/alc-app#813)。ここは AUTO を知らないファームの形 (指の合図から照合する)
-  auto: { on: vi.fn(async () => false), off: vi.fn(async () => {}), remainingMs: () => 0, supported: () => false, held: () => false, waitResult: vi.fn(), onResult: vi.fn(() => () => {}) },
+  auto: { on: vi.fn(async () => false), stop: vi.fn(), remainingMs: () => 0, supported: () => false, held: () => false, waitResult: vi.fn(), onResult: vi.fn(() => () => {}) },
 }))
 mockNuxtImport('useVeinSerial', () => () => vein)
 
