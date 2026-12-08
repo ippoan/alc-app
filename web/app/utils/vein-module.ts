@@ -427,7 +427,8 @@ async function plainAuthLogItem(port: VeinMatchPort, slotId: number, enabled: Pr
  * `VEIN IDENTIFY KEEP ALL` (置いた 1 回の指を撮ってから照合) で行う: 外れた回をサーバーの 1:1 で救い ({@link verifyOnServer})、
  * 結果のたびに撮った記録を裏で認証ログとして送る ({@link scheduleVeinAuthShot})。通れば撮った記録も返す
  * ({@link rotateVeinModuleRecord} で一番古い 1 本と入れ替える)。読み取りの失敗は投げる。`scope` は鍵。
- * 他人の枠に当たるたび `onOther` にその枠を渡す (モジュールがその枠の覚えにこの指を足したので、{@link relearnOnHit} で書き直すため)
+ * 他人の枠に当たるたび `onOther` にその枠を渡す (モジュールがその枠の覚えにこの指を足したので、{@link relearnOnHit} で書き直すため)。
+ * その枠の書き込みの世代も進める (預かり中のその枠の認証ログの件を、回すときに REWRITTEN で捨てさせる)
  */
 export async function matchVeinModuleEmployee(
   port: VeinMatchPort,
@@ -443,6 +444,8 @@ export async function matchVeinModuleEmployee(
   let lastMissShot: Uint8Array | null = null
   let plain = true
   const other = (id: number): null => {
+    // モジュールはその枠の覚えにこの指を書いた: 預かり中のその枠の認証ログの件は別の中身を指すので、世代を進めて捨てさせる
+    noteVeinSlotWrite(id)
     recordVeinLine(`PC VEIN OTHER ${id}`)
     onOther(id)
     return null

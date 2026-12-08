@@ -1315,6 +1315,23 @@ describe('素の照合の認証ログ (覚えから送る、Refs ippoan/alc-app#
     expect(onAuthLog).not.toHaveBeenCalled()
   })
 
+  it('★ 預けた枠に別の人の 1:1 が他人当たりしたら、その枠の認証ログの件は送らない (モジュールが覚えに別の指を書いたため。REWRITTEN)', async () => {
+    // A (emp-9) が 1:N で枠 13 に当たり、覚えの位置 3 の件を預けた
+    const onAuthLog = vi.fn()
+    expect(await mod.identifyVeinModuleAnyone(plainPort(13), undefined, () => {}, 'default', onAuthLog)).toBe(13)
+    const item = onAuthLog.mock.calls[0]![1].authLog as import('~/utils/vein-module').VeinAuthLogItem
+    // B (emp-1) の 1:1: 1 回目は A の枠 13 に他人当たり、やり直しで自分の枠 12
+    const b = plainPort(13)
+    b.identifyKeep.mockResolvedValueOnce({ id: 12, record: new Uint8Array([1]) })
+    expect(await mod.matchVeinModuleEmployee(b, 'emp-1')).toEqual({ id: 12, record: new Uint8Array([1]) })
+    expect(mod.veinSlotGeneration(13)).toBe(item.generation + 1)
+    const p = { ...port(), syncReadStudy: vi.fn(async () => STUDY) }
+    expect(await mod.sendVeinStudyAuthShots(p, 13, 'emp-9', [item])).toBeUndefined()
+    expect(p.syncReadStudy).not.toHaveBeenCalled()
+    expect(api.postVeinAuthShot.mock.calls.filter(c => 'study_record' in c[0])).toHaveLength(0)
+    expect(await lines()).toContain('PC VEIN AUTHLOG SKIP REWRITTEN 13')
+  })
+
   it('1:N: やり直しの合図・認証ログの受け手を渡さなくても動く (既定は何もしない)', async () => {
     expect(await mod.identifyVeinModuleAnyone(plainPort(null, 13))).toBe(13)
     expect(await mod.identifyVeinModuleAnyone(plainPort(null, null))).toBeNull()
