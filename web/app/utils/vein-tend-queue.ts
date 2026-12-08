@@ -10,6 +10,10 @@
  *
  * 素の `VEIN IDENTIFY` で当たった回の認証ログ (`authLogs`) もここから送る: 照合の撮影はモジュールが当たった枠の覚えに
  * 書いているので、覚えを 1 回読んでから送り、その後で入れ替える (入れ替えると覚えが 0 になる)。
+ *
+ * 預かった件は画面を読み込み直しても消さない: 積む・捨てる・取り出すたびに sessionStorage へ全体を書き、この module を読み込んだ
+ * 時点で 1 回読み戻す ({@link VEIN_TEND_RESTORE_MAX_AGE_MS} を越えた件は捨てる)。撮影そのもの (`match.record`) は保存しない。
+ * 取り出した時点で保存から消すので、走りかけで読み込み直された 1 件は回さない (書きかけの手入れを 2 回走らせない)。
  */
 import type { RequestTokenScope } from '~/utils/api'
 import type { VeinAuthLogItem, VeinMatch, VeinModulePort, VeinStudyRead } from '~/utils/vein-module'
@@ -38,10 +42,59 @@ export interface VeinTendJob {
   scope?: RequestTokenScope
 }
 
+/** 読み戻した件のうち、積んでからこれを越えた件は捨てる */
+export const VEIN_TEND_RESTORE_MAX_AGE_MS = 30 * 60_000
+
 interface Queued { key: string; job: VeinTendJob; at: number }
 
-const queue: Queued[] = []
+/** 退避先 (sessionStorage) の key */
+const PERSIST_KEY = 'alc-vein-tend-queue'
+
+const queue: Queued[] = restoreQueue()
 const wakers = new Set<() => void>()
+
+/** 預かっている件全体を sessionStorage へ書く。撮影そのもの (`record`) は落とし、`others` は配列にする。書けなければ黙る */
+function persistQueue(): void {
+  try {
+    sessionStorage.setItem(PERSIST_KEY, JSON.stringify(queue.map(({ key, job, at }) => ({
+      key,
+      at,
+      job: { ...job, match: job.match && { ...job.match, record: null }, others: [...job.others] },
+    }))))
+  }
+  catch {
+    // 容量超え・使えない環境 — 失っても照合は止めない
+  }
+}
+
+/** 保存の形 (`others` が配列) か */
+function isStoredItem(q: unknown): q is { key: string; at: number; job: Omit<VeinTendJob, 'others'> & { others: number[] } } {
+  const v = q as { key?: unknown; at?: unknown; job?: { employeeId?: unknown; others?: unknown } } | null
+  return typeof v?.key === 'string' && typeof v.at === 'number' && typeof v.job?.employeeId === 'string' && Array.isArray(v.job.others)
+}
+
+/**
+ * 退避した件を読み戻す (この module を読み込んだ時点で 1 回)。積んでから {@link VEIN_TEND_RESTORE_MAX_AGE_MS} を越えた件は
+ * 捨てる (`PC VEIN TEND EXPIRED <key>`)。壊れた値・使えない環境は何も読まず空で始める
+ */
+function restoreQueue(): Queued[] {
+  let raw: unknown
+  try {
+    raw = JSON.parse(sessionStorage.getItem(PERSIST_KEY) ?? '[]')
+  }
+  catch {
+    return []
+  }
+  if (!Array.isArray(raw) || !raw.every(isStoredItem)) return []
+  const now = Date.now()
+  const restored: Queued[] = []
+  for (const { key, at, job } of raw) {
+    if (now - at > VEIN_TEND_RESTORE_MAX_AGE_MS) recordVeinLine(`PC VEIN TEND EXPIRED ${key}`)
+    else restored.push({ key, at, job: { ...job, others: new Set(job.others) } })
+  }
+  if (restored.length > 0) recordVeinLine(`PC VEIN TEND RESTORED ${restored.length}`)
+  return restored
+}
 
 /** 同じ枠の仕事を見分ける鍵 (ログの `<id>` にも使う): 本人の枠に当たればその枠、外れたら当たった他人の枠の並び */
 function tendKey(job: VeinTendJob): string {
@@ -73,6 +126,7 @@ export function enqueueVeinTend(job: VeinTendJob): void {
   queue.push({ key, job, at: Date.now() })
   recordVeinLine(`PC VEIN TEND QUEUED ${key}`)
   while (queue.length > VEIN_TEND_QUEUE_MAX) recordVeinLine(`PC VEIN TEND DROPPED ${queue.shift()!.key}`)
+  persistQueue()
   for (const wake of [...wakers]) wake()
 }
 
@@ -85,6 +139,7 @@ export function pendingVeinTendCount(): number {
 export function resetVeinTendQueue(): void {
   queue.length = 0
   wakers.clear()
+  sessionStorage.removeItem(PERSIST_KEY)
 }
 
 /**
@@ -134,6 +189,7 @@ export function startVeinTendRunner(o: VeinTendRunnerOptions): () => void {
     if (queue.length === 0) return
     if (o.hasPendingRequest() || o.msSinceActivity() < VEIN_TEND_IDLE_MS) return schedule()
     const { key, job, at } = queue.shift()!
+    persistQueue()
     running = true
     recordVeinLine(`PC VEIN TEND RUN ${key} waited=${Date.now() - at}`)
     try {

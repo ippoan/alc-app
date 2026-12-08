@@ -146,12 +146,30 @@ export function noteVeinModuleRecord(id: number, kind: 'composed' | 'server' | '
   recordVeinLine(`PC VEIN RECORD ${id} KIND=${kind} MODE=${readVeinAddedFingerMode()}`)
 }
 
+/** 枠の世代の退避先 (sessionStorage) の key */
+const SLOT_GENERATIONS_KEY = 'alc-vein-slot-generations'
+
 /**
  * 枠ごとの書き込みの世代 (書き込むたびに 1 つ進む)。照合の後に預けた認証ログの件 ({@link VeinAuthLogItem}) が指す覚えの位置は、
  * その後に枠が書き直される (用意・同期・入れ替え・消去・覚えの書き直し) と別の中身になるので、預けたときと回すときの世代を比べて
- * 捨てる ({@link sendVeinStudyAuthShots}。Refs ippoan/alc-app#813)。ページの間だけ持つ
+ * 捨てる ({@link sendVeinStudyAuthShots}。Refs ippoan/alc-app#813)。照合の後の手入れの予約は画面を読み込み直しても残るので
+ * (`vein-tend-queue`)、世代も sessionStorage に持ち、読み込み直したら戻す (タブを閉じたら消える)
  */
-const slotGenerations = new Map<number, number>()
+const slotGenerations = restoreSlotGenerations()
+
+/** 退避した枠の世代を読み戻す (この module を読み込んだ時点で 1 回)。壊れた値・使えない環境は空で始める */
+function restoreSlotGenerations(): Map<number, number> {
+  try {
+    const raw: unknown = JSON.parse(sessionStorage.getItem(SLOT_GENERATIONS_KEY) ?? '[]')
+    if (Array.isArray(raw) && raw.every(e => Array.isArray(e) && e.length === 2 && e.every(n => typeof n === 'number'))) {
+      return new Map(raw as [number, number][])
+    }
+  }
+  catch {
+    // 使えない環境 (SSR 等)・壊れた値 — 空で始める
+  }
+  return new Map()
+}
 
 /** 枠 `id` の今の書き込みの世代 (一度も書いていなければ 0) */
 export function veinSlotGeneration(id: number): number {
@@ -161,6 +179,12 @@ export function veinSlotGeneration(id: number): number {
 /** 枠 `id` を書いた (書きかけを含む) 印。世代を進める */
 function noteVeinSlotWrite(id: number): void {
   slotGenerations.set(id, veinSlotGeneration(id) + 1)
+  try {
+    sessionStorage.setItem(SLOT_GENERATIONS_KEY, JSON.stringify([...slotGenerations]))
+  }
+  catch {
+    // 容量超え・使えない環境 — 失っても照合は止めない
+  }
 }
 
 /**
