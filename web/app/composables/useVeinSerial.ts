@@ -159,6 +159,8 @@ export function formatVeinMatch(r: VeinMatchResult): string {
 
 /** `VEIN SAY` は読み取り中でもすぐ鳴るので capture より短くてよい */
 const SAY_TIMEOUT_MS = 5000
+/** `VEIN SAY` がほかの要求の応答待ちで弾かれたときの呼び直し。`VEIN AUTO ON` の応答上限 (3 秒) より長く待つ */
+const SAY_BUSY_RETRY = { intervalMs: 100, maxRetries: 40 }
 
 /**
  * `VEIN ENROLL` は 4 回置き、ファーム (ippoan/alc-app-s3#330) は 1 回置くごとに撮り直しを 5 回まで許す
@@ -239,6 +241,65 @@ const nfcInitNgAt = ref<number | null>(null)
 const lastMatch = ref<VeinMatchResult | null>(null)
 /** 素の照合 (`identify`) の間に届いた `VEIN MATCHLOG` の覚えの位置 ({@link parseMatchLogStudyIndex})。照合を送る前に null に戻す */
 let matchLogStudyIndex: number | null = null
+
+/**
+ * 待機中の照合をファームに任せる口 (`VEIN AUTO ON <秒>` / `VEIN AUTO OFF`、ファームは ippoan/alc-app-s3 の同名の口。
+ * Refs ippoan/alc-app#813)。有効の間に指を見つけると、ファームが自分で素の `VEIN IDENTIFY` を走らせ、結果を
+ * `EVT VEIN AUTO MATCHLOG …` / `EVT VEIN AUTO IDENTIFIED <id> …` / `EVT VEIN AUTO NOMATCH` / `EVT VEIN AUTO ERR <reason>` で出す
+ * (普通の応答の先頭 `VEIN ` を `EVT VEIN AUTO ` に替えた形。ほかの要求の応答の接頭辞を含まないので取り違えない)。
+ * ファームが切る契機は、期限切れ・照合のスレッドを通る `VEIN …` の命令 (`VEIN SAY` は通らないので切れない)・再起動
+ */
+const AUTO_EVT = 'EVT VEIN AUTO '
+const AUTO_TIMEOUT_MS = 3000
+/** `VEIN AUTO` を知らないファームだった (このページの間は使わない。今の「指の合図 → 照合」のまま) */
+let autoUnsupported = false
+/** ファームの AUTO が有効のはずの期限 (Date.now)。無効なら 0 */
+let autoUntil = 0
+/**
+ * AUTO の世代。ファームの AUTO が切れた (と見なした) たびに進める。`VEIN AUTO ON` の応答を待つ間に進んだら、
+ * 応答の後に {@link autoUntil} を入れない (間に挟まった命令でファームは切っている)
+ */
+let autoGeneration = 0
+/** 指の合図から AUTO の結果を待つ上限の既定。撮り直しの合図 (`EVT VEIN AGAIN`) のたびに数え直す */
+const AUTO_RESULT_WAIT_MS = 5000
+/** AUTO の結果が {@link AUTO_RESULT_WAIT_MS} の間に来なかった (呼び手は画面から照合する今の経路へ落とす) */
+export const VEIN_AUTO_NO_RESULT = 'AUTO_NO_RESULT'
+/** AUTO の照合の間に届いた `EVT VEIN AUTO MATCHLOG` の覚えの位置。AUTO の結果を受けたら null に戻す */
+let autoStudyIndex: number | null = null
+
+/** AUTO の照合の結果。当たった ID (不一致は null) か、失敗の理由 */
+export type VeinAutoResult = { kind: 'result'; id: number | null } | { kind: 'error'; reason: string }
+/** AUTO の結果を待っている呼び手 (指の合図から待ち始めた照合) */
+const autoWaiters = new Set<(r: VeinAutoResult) => void>()
+/** 待っている呼び手が居ないときに AUTO の結果を受ける側 (指の合図が届かなかった回) */
+const autoListeners = new Set<(r: VeinAutoResult) => void>()
+/** AUTO を止めておく区間の数 ({@link holdVeinAuto}。遠隔の試験の照合中) */
+let autoHolds = 0
+
+/**
+ * `fn` が終わるまで、画面が待機中の照合をファームに任せない (`VEIN AUTO` を送らない・AUTO の結果で照合を始めない)。
+ * 遠隔の試験 (utils/kiosk-remote) の照合が、画面の照合と取り合わないようにする
+ */
+export async function holdVeinAuto<T>(fn: () => Promise<T>): Promise<T> {
+  autoHolds++
+  try {
+    return await fn()
+  }
+  finally {
+    autoHolds--
+  }
+}
+
+/** ファームの AUTO が切れたと見なす (世代を進める) */
+function dropAuto(): void {
+  autoUntil = 0
+  autoGeneration++
+}
+
+/** 照合のスレッドを通る `VEIN …` の命令を送るとき: ファームは AUTO を切る (`VEIN SAY` と `VEIN AUTO` は切らない) */
+function noteVeinSent(line: string): void {
+  if (line.startsWith('VEIN ') && !line.startsWith('VEIN SAY ') && !line.startsWith('VEIN AUTO ')) dropAuto()
+}
 
 /** 掴んでいるポート (機体の再起動 {@link restart} に使う)。未接続は null */
 let openPort: SerialPort | null = null
@@ -465,6 +526,9 @@ export function useVeinSerial() {
       // 結果の行と同じ行に連結されて届いても、照合の続きより先にここを通る (arbiter は応答を解いてから同じ行を配る)
       const studyIndex = parseMatchLogStudyIndex(line)
       if (studyIndex !== null) matchLogStudyIndex = studyIndex
+      // AUTO の行は、ログ行の途中に連結されて届いても拾う
+      const autoAt = line.indexOf(AUTO_EVT)
+      if (autoAt >= 0) onAutoLine(`VEIN ${line.slice(autoAt + AUTO_EVT.length)}`)
       rawLineTap?.(line)
       tapTiming(line)
       tapDiag(line)
@@ -476,6 +540,7 @@ export function useVeinSerial() {
       held = null
       stopAlarmTimer()
       connectionEpoch++
+      dropAuto()
       omronBp.value = null
       deviceInfo.value = null
       nfcAliveAt.value = null
@@ -599,6 +664,7 @@ export function useVeinSerial() {
     if (otaLocked) throw new Error(OTA_LOCKED_MESSAGE)
     let line: string
     try {
+      noteVeinSent('VEIN CAPTURE')
       line = await tracked(arbiter.request(CLAIMANT_NAME, 'VEIN CAPTURE', 'VEIN CHARA', CAPTURE_TIMEOUT_MS))
     } catch (e) {
       throw new Error(extractVeinErrReason((e as Error).message))
@@ -615,7 +681,12 @@ export function useVeinSerial() {
   async function say(x: 'PLACE' | 'AGAIN' | 'ENROLLED' | 'FAILED'): Promise<void> {
     if (otaLocked) throw new Error(OTA_LOCKED_MESSAGE)
     try {
-      await tracked(arbiter.request(CLAIMANT_NAME, `VEIN SAY ${x}`, 'OK VEIN SAY', SAY_TIMEOUT_MS))
+      // 待機中の `VEIN AUTO ON` (応答まで数 ms) と重なっても弾かれないよう、空くまで待って送る
+      // (弾かれると照合の入口が「読み取れませんでした」になる。Refs ippoan/alc-app#813)
+      await requestWhenFree(() => {
+        if (otaLocked) return Promise.reject(new Error(OTA_LOCKED_MESSAGE))
+        return tracked(arbiter.request(CLAIMANT_NAME, `VEIN SAY ${x}`, 'OK VEIN SAY', SAY_TIMEOUT_MS))
+      }, SAY_BUSY_RETRY)
     } catch (e) {
       if (extractVeinErrReason((e as Error).message) === 'NO_SPEAKER') return
       throw e
@@ -631,6 +702,7 @@ export function useVeinSerial() {
       return await requestWhenFree(() => {
         // 待つ間に錠が掛かることがあるので、送るたびに確かめる
         if (otaLocked) return Promise.reject(new Error(OTA_LOCKED_MESSAGE))
+        noteVeinSent(line)
         return tracked(arbiter.request(CLAIMANT_NAME, line, matchPrefix, timeoutMs))
       }, BUSY_RETRY)
     }
@@ -941,6 +1013,7 @@ export function useVeinSerial() {
    */
   function request(line: string, matchPrefix: string, timeoutMs: number, errPrefix?: string): Promise<string> {
     if (otaLocked) return Promise.reject(new Error(OTA_LOCKED_MESSAGE))
+    noteVeinSent(line)
     return tracked(arbiter.request(CLAIMANT_NAME, line, matchPrefix, timeoutMs, errPrefix))
   }
 
@@ -1005,6 +1078,114 @@ export function useVeinSerial() {
   }
 
   /**
+   * `EVT VEIN AUTO …` の行 (先頭を `VEIN ` に替えたもの) を読む。結果の解釈は {@link identify} と同じ ({@link identifiedId})。
+   * 覚えの位置は AUTO の `MATCHLOG` からだけ取り、結果を受けたら null に戻す
+   */
+  function onAutoLine(line: string): void {
+    if (line.startsWith('VEIN MATCHLOG')) {
+      autoStudyIndex = parseMatchLogStudyIndex(line)
+      return
+    }
+    let result: VeinAutoResult
+    if (line.startsWith('VEIN ERR')) {
+      if (autoUntil <= Date.now()) return
+      const reason = line.slice('VEIN ERR'.length).trim()
+      console.info(`[vein] 照合 失敗 ${reason}`)
+      result = { kind: 'error', reason }
+    }
+    else if (line.startsWith('VEIN IDENTIFIED ') || line.startsWith('VEIN NOMATCH')) {
+      // AUTO を切った後 (本人が決まった 1:1 に入った等) に届いた走りかけの結果と、使う呼び手の居ない結果は捨てる。
+      // 共有の lastMatch を上書きしない (1:1 の結果・認証ログの点数を取り違えない)
+      if (autoUntil <= Date.now() || (autoWaiters.size === 0 && autoListeners.size === 0)) {
+        autoStudyIndex = null
+        return
+      }
+      const studyIndex = autoStudyIndex
+      autoStudyIndex = null
+      try {
+        result = { kind: 'result', id: identifiedId(line, studyIndex) }
+      }
+      catch (e) {
+        result = { kind: 'error', reason: (e as Error).message }
+      }
+    }
+    else return
+    autoStudyIndex = null
+    const to = autoWaiters.size > 0 ? autoWaiters : autoListeners
+    for (const cb of [...to]) cb(result)
+  }
+
+  /**
+   * 待機中の照合をファームに任せる (`VEIN AUTO ON <秒>`)。通れば true。古いファーム (`ERR VEIN …`) は false を返し、
+   * このページの間は以後送らない。時間切れ・ほかの要求の応答待ちは投げる (呼び手が後で送り直す)。
+   * 送り直しは手入れの起動条件の数え ({@link lastActivityAt}・{@link requestsInFlight}) に入れない
+   */
+  async function autoOn(seconds: number): Promise<boolean> {
+    if (autoUnsupported) return false
+    if (otaLocked) throw new Error(OTA_LOCKED_MESSAGE)
+    const generation = autoGeneration
+    try {
+      await arbiter.request(CLAIMANT_NAME, `VEIN AUTO ON ${seconds}`, 'OK VEIN AUTO ON', AUTO_TIMEOUT_MS)
+    }
+    catch (e) {
+      if (!(e as Error).message.startsWith('ERR VEIN')) throw e
+      autoUnsupported = true
+      console.info('[vein] ファームが VEIN AUTO を知らないので、指の合図から照合します')
+      return false
+    }
+    // 応答を待つ間にほかの命令が挟まった: ファームは切っているので、有効と思い込まない
+    if (generation !== autoGeneration) return false
+    autoUntil = Date.now() + seconds * 1000
+    return true
+  }
+
+  /**
+   * 任せるのを今すぐやめる (同期)。有効のはずなら `VEIN AUTO OFF` を 1 行書く — 応答は待たない (枠を取らないので、
+   * 直後の `VEIN SAY` 等を弾かない。有効と分かっている = AUTO を知っているファームなので `ERR` は返らない)。
+   * 以後に届く走りかけの AUTO の結果は捨てる ({@link onAutoLine})
+   */
+  function autoStop(): void {
+    const wasOn = autoUntil > 0
+    dropAuto()
+    if (wasOn && held && !otaLocked) void writeLine(held, 'VEIN AUTO OFF')
+  }
+
+  /**
+   * AUTO の照合の結果を 1 つ待つ (指の合図から)。モジュールの撮り直しの合図のたびに `onAgain` を呼び、待ちを数え直す。
+   * 当たった ID (不一致は null) を返し、ファームの失敗 (`EVT VEIN AUTO ERR`) は reason の Error。`timeoutMs` の間に結果が
+   * 来なければ {@link VEIN_AUTO_NO_RESULT} の Error (ファームの AUTO が切れていた。呼び手は画面から照合する)
+   */
+  function waitAutoResult(onAgain?: () => void, timeoutMs = AUTO_RESULT_WAIT_MS): Promise<number | null> {
+    let timer: ReturnType<typeof setTimeout>
+    let offAgain = (): void => {}
+    return new Promise<number | null>((resolve, reject) => {
+      const done = (r: VeinAutoResult): void => {
+        clearTimeout(timer)
+        autoWaiters.delete(done)
+        offAgain()
+        if (r.kind === 'result') resolve(r.id)
+        else reject(new Error(r.reason))
+      }
+      const arm = (): void => {
+        clearTimeout(timer)
+        timer = setTimeout(() => done({ kind: 'error', reason: VEIN_AUTO_NO_RESULT }), timeoutMs)
+      }
+      offAgain = watchAgain(() => {
+        arm()
+        onAgain?.()
+      })
+      arm()
+      autoWaiters.add(done)
+    })
+  }
+
+  /** 待っている呼び手が居ないときの AUTO の結果を受け取る (指の合図が届かなかった回)。返り値で解除 */
+  function onAutoResult(cb: (r: VeinAutoResult) => void): () => void {
+    autoListeners.add(cb)
+    return () => { autoListeners.delete(cb) }
+  }
+
+  /**
    * 指が置かれた合図 (`EVT VEIN FINGER`) を受け取る。返り値を呼ぶと解除できる。
    * ファームが「無い → 有る」のときだけ 1 行出す。非対応のファームは `EVT VEIN FINGER UNSUPPORTED`
    * と名乗るので、引数が `FINGER` 1 つだけのときに限って cb を呼ぶ (Refs ippoan/alc-app#436)
@@ -1050,5 +1231,17 @@ export function useVeinSerial() {
     onEvent: lineDispatch.onEvent,
     onFingerPlaced,
     onJson: lineDispatch.onJson,
+    auto: {
+      on: autoOn,
+      stop: autoStop,
+      /** ファームの AUTO が有効のはずの残り (ms)。無効なら 0 以下 */
+      remainingMs: () => autoUntil - Date.now(),
+      /** このページで AUTO を使えるか (古いファームと分かれば false) */
+      supported: () => !autoUnsupported,
+      /** 遠隔の試験の照合中 ({@link holdVeinAuto}) */
+      held: () => autoHolds > 0,
+      waitResult: waitAutoResult,
+      onResult: onAutoResult,
+    },
   }
 }

@@ -14,6 +14,10 @@
  *   続けて当たった枠の覚えを確かめ (この 2 つはシリアルが空いてから。utils/vein-tend-queue)、持ち主以外の指が入っていれば書き直す。他人の枠に当たった回は、その枠を読まずに書き直す
  *   (`relearnOnHit`、Refs ippoan/alc-app#813。入れ替えの設定に関係なく全部の端末で)
  * - 指が置かれた合図 (`EVT VEIN FINGER`) で、待機中なら照合を始めること
+ * - 待機中の 1:N の照合をファームに任せること (`VEIN AUTO ON <秒>`、Refs ippoan/alc-app#813)。画面までの往復
+ *   (合図 → `VEIN IDENTIFY`) を省く。待機中だけ有効にし、期限の半分ごとと、ほかの命令で切れた後に送り直す。
+ *   AUTO の結果は 1:N の照合の 1 回目として扱う (外れたら 2 回目は画面から命令する)。古いファーム (AUTO に ERR) は
+ *   このページの間、今の「合図 → 照合」のまま
  * - 読み取り中・撮り直し・失敗の理由の状態と、失敗の案内の音声 (`VEIN SAY FAILED`)
  *
  * 特定できた後に何をするか (顔認証へ進む・測定へ進む・権限を見る) は画面が `onEmployee` で決める。
@@ -21,12 +25,13 @@
 import type { ApiEmployee } from '~/types'
 import type { RequestTokenScope } from '~/utils/api'
 import type { VeinIdentifyOutcome } from '~/utils/vein-identify'
-import type { VeinAuthLogItem, VeinMatch } from '~/utils/vein-module'
+import type { VeinAuthLogItem, VeinMatch, VeinMatchPort } from '~/utils/vein-module'
 import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, isVeinRecordTrimmed, matchVeinModuleEmployee, prepareVeinModuleRecord, usesVeinModule, VeinModuleExcludedError, warmVeinEmployee } from '~/utils/vein-module'
 import { enqueueVeinTend } from '~/utils/vein-tend-queue'
 import { readVeinRotateEnabled } from '~/utils/vein-rotate-setting'
 import { recordVeinLine } from '~/utils/vein-line-log'
 import { identifyVeinEmployee, syncVeinTemplates, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
+import { VEIN_AUTO_NO_RESULT } from '~/composables/useVeinSerial'
 
 /**
  * 本人が決まった人が、この端末で管理者に一時除外されていたときの理由 (Refs ippoan/alc-app#745)。前の登録が別の人の指と
@@ -39,6 +44,16 @@ export const VEIN_EXCLUDED_MESSAGE = '指静脈を登録し直してください
  * 別の人の指が紛れていたため。照合は外した残りで通すので止めない (`reRegister` に出す)。登録し直すと案内は消える
  */
 export const VEIN_TRIMMED_MESSAGE = '指静脈を登録し直してください (この端末の登録の一部を管理者が外しました)'
+
+/** 待機中の照合をファームに任せる期限 (秒)。半分ごとに送り直す */
+export const VEIN_AUTO_SECONDS = 120
+/** AUTO を有効にするか・送り直すかを見直す間隔 */
+export const VEIN_AUTO_TICK_MS = 1000
+/** ほかの要求・応答・指の合図の後、AUTO を送り直すまで空ける時間 (命令の合間ごとに送らない) */
+export const VEIN_AUTO_QUIET_MS = 1500
+
+/** 照合の 1 回目の読み方 (AUTO の結果を待つ・受けた結果を使う)。無ければ画面から `VEIN IDENTIFY` を送る */
+type FirstRead = (onAgain?: () => void) => Promise<number | null>
 
 export interface VeinEmployeeIdentifyOptions {
   /** 一致する人がいなかったときに出す理由 */
@@ -246,8 +261,22 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     }
   }
 
+  /** 1 回目だけ `first` で読み、2 回目 (自動のやり直し) からは画面から `VEIN IDENTIFY` を送る照合の口 */
+  function firstThen(first: FirstRead): VeinMatchPort {
+    let used = false
+    return {
+      identify: (onAgain) => {
+        if (used) return vein.identify(onAgain)
+        used = true
+        return first(onAgain)
+      },
+      lastMatch: vein.lastMatch,
+      deviceInfo: vein.deviceInfo,
+    }
+  }
+
   /** 読み取って人を特定し、`onEmployee` へ渡す。先へ進めなかった理由を返す */
-  async function readAndIdentify(prompt: boolean): Promise<string | null> {
+  async function readAndIdentify(prompt: boolean, first?: FirstRead): Promise<string | null> {
     const viaModule = usesVeinModule()
     const expected = viaModule ? opts.expectedEmployeeId?.() ?? null : null
     if (expected) return await verifyExpected(expected, prompt)
@@ -260,7 +289,7 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
       // モジュールの不一致は 1 回だけ自動でやり直す。認証ログを送るテナントは当たった回を手入れに預ける (identifyVeinModuleAnyone)
       const onAgain = () => { again.value = true }
       read = viaModule
-        ? await identifyVeinModuleAnyone(vein, onAgain, sayAgain, opts.scope, tendAuthLog)
+        ? await identifyVeinModuleAnyone(first ? firstThen(first) : vein, onAgain, sayAgain, opts.scope, tendAuthLog)
         : await vein.capture()
     }
     catch (e) {
@@ -277,8 +306,11 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     return failure
   }
 
-  /** 照合を 1 回走らせる。繋がっていない・読み取り中なら何もしない */
-  async function identify({ prompt = true }: { prompt?: boolean } = {}): Promise<void> {
+  /**
+   * 照合を 1 回走らせる。繋がっていない・読み取り中なら何もしない。`first` は 1:N の照合の 1 回目の読み方
+   * (AUTO の結果。本人が決まっている照合・モジュールを使わない構成では使わない)
+   */
+  async function identify({ prompt = true, first }: { prompt?: boolean; first?: FirstRead } = {}): Promise<void> {
     if (!ready.value || busy.value) return
     console.info(`[vein] 照合開始 screen=${opts.label ?? '-'} prompt=${prompt}`)
     opts.onStart?.()
@@ -286,7 +318,7 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     again.value = false
     error.value = null
     reRegister.value = null
-    const failure = await readAndIdentify(prompt)
+    const failure = await readAndIdentify(prompt, first)
     if (failure) {
       error.value = failure
       // 案内の失敗は握り潰す (画面の理由が主)
@@ -295,11 +327,93 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     busy.value = false
   }
 
-  // 指が置かれた合図 (EVT VEIN FINGER) で照合を始める。待機中のときだけ。ボタンは古いファーム向けに残す
+  /** 待機中に、遠隔の試験の照合中でなく、照合を始めてよいか */
+  function idleForMatch(): boolean {
+    return opts.isIdle() && !vein.auto.held()
+  }
+
+  // 指が置かれた合図 (EVT VEIN FINGER) で照合を始める。待機中のときだけ。ボタンは古いファーム向けに残す。
+  // AUTO が有効なら、ファームが照合しているので命令を送らずに結果を待つ
   const stopFingerWatch = vein.onFingerPlaced(() => {
-    if (opts.isIdle()) void identify({ prompt: false })
+    if (!idleForMatch()) return
+    void identify(vein.auto.remainingMs() > 0 ? { prompt: false, first: readAutoOrPlain } : { prompt: false })
   })
-  onUnmounted(stopFingerWatch)
+
+  /**
+   * AUTO の結果を待つ。短い上限の間に来なければ (ファームの AUTO が切れていた)、今の経路 (画面から `VEIN IDENTIFY`) で読む
+   */
+  async function readAutoOrPlain(onAgain?: () => void): Promise<number | null> {
+    try {
+      return await vein.auto.waitResult(onAgain)
+    }
+    catch (e) {
+      if ((e as Error).message !== VEIN_AUTO_NO_RESULT) throw e
+      recordVeinLine('PC VEIN AUTO NO_RESULT')
+      return await vein.identify(onAgain)
+    }
+  }
+  // 合図が届かずに AUTO の結果だけが来た回 (行の取りこぼし): その結果で照合を始める
+  const stopAutoResult = vein.auto.onResult((r) => {
+    if (!idleForMatch()) return
+    void identify({ prompt: false, first: async () => {
+      if (r.kind === 'error') throw new Error(r.reason)
+      return r.id
+    } })
+  })
+
+  /** この画面が AUTO を有効にした (離れるとき・待機を抜けたときに切る) */
+  let armedByMe = false
+  /** AUTO の ON を送っている途中 */
+  let autoSending = false
+
+  /** AUTO を今すぐ切る (同期。以後に届く走りかけの結果は useVeinSerial が捨てる) */
+  function stopAuto(): void {
+    armedByMe = false
+    vein.auto.stop()
+  }
+
+  // 本人が決まった瞬間 (免許証・社員番号) に AUTO を切る。次の見直し (1 秒) まで待つと、その間に走りかけの AUTO の結果が
+  // 1:1 の照合と混ざる。見張るのは mount の後 (画面は expectedEmployeeId が読む値をこの composable の後で作ることがある)
+  onMounted(() => {
+    watch(() => opts.expectedEmployeeId?.() ?? null, (id) => {
+      if (id) stopAuto()
+    }, { flush: 'sync' })
+  })
+
+  /** 待機中の 1:N を照合できる画面か (本人が決まっている照合・モジュールを使わない構成・読み取り中は任せない) */
+  function wantsAuto(): boolean {
+    return ready.value && usesVeinModule() && vein.auto.supported() && !busy.value && idleForMatch()
+      && !opts.expectedEmployeeId?.()
+  }
+
+  /** AUTO を有効にする・送り直す・切る (VEIN_AUTO_TICK_MS ごと) */
+  async function tickAuto(): Promise<void> {
+    if (autoSending) return
+    if (!wantsAuto()) {
+      // 照合の途中はその照合の命令がファームの AUTO を切るので、送らない
+      if (!armedByMe || busy.value) return
+      stopAuto()
+      return
+    }
+    if (vein.auto.remainingMs() > VEIN_AUTO_SECONDS * 500) return
+    if (vein.hasPendingRequest() || vein.msSinceActivity() < VEIN_AUTO_QUIET_MS) return
+    autoSending = true
+    // 送れなかった (ほかの要求の応答待ち・時間切れ) ときは次の見直しで送り直す
+    await vein.auto.on(VEIN_AUTO_SECONDS).then((on) => { armedByMe = on }, () => {})
+    autoSending = false
+  }
+  const autoTimer = setInterval(() => { void tickAuto() }, VEIN_AUTO_TICK_MS)
+  // 切断でファームの AUTO は切れる (つながり直したら次の見直しで送る)
+  watch(vein.isConnected, (c) => {
+    if (!c) armedByMe = false
+  })
+
+  onUnmounted(() => {
+    stopFingerWatch()
+    stopAutoResult()
+    clearInterval(autoTimer)
+    if (armedByMe) stopAuto()
+  })
 
   return {
     ready,

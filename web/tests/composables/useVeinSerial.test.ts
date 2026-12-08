@@ -1379,6 +1379,278 @@ describe('useVeinSerial', () => {
     })
   })
 
+  describe('待機中の照合をファームに任せる (VEIN AUTO、Refs ippoan/alc-app#813)', () => {
+    const MATCHLOG = 'EVT VEIN AUTO MATCHLOG posEnd:9 | 1:N->C:10, 1,70,57,78, 69 | 1-NO:4 | USER:10'
+
+    async function arm(dev: MockPortHandle): Promise<void> {
+      const on = vein.auto.on(120)
+      await reply(dev, 'OK VEIN AUTO ON 120\n')
+      await expect(on).resolves.toBe(true)
+    }
+
+    it('★ AUTO ON は期限を覚え、送り直しは手入れの起動条件の数え (要求の応答待ち・最後の活動) に入れない', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(vein.auto.remainingMs()).toBeLessThanOrEqual(0)
+      const on = vein.auto.on(120)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.at(-1)).toBe('VEIN AUTO ON 120\n')
+      expect(vein.hasPendingRequest()).toBe(false)
+      await reply(dev, 'OK VEIN AUTO ON 120\n')
+      await expect(on).resolves.toBe(true)
+      expect(vein.msSinceActivity()).toBe(5_000)
+      expect(vein.auto.remainingMs()).toBe(120_000)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(vein.auto.remainingMs()).toBe(119_000)
+      expect(vein.auto.supported()).toBe(true)
+    })
+
+    it('★ stop は同期で切る: 有効なら VEIN AUTO OFF を 1 行書くだけで枠を取らない (直後の SAY を弾かない)。無効なら書かない', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      await arm(dev)
+      vein.auto.stop()
+      expect(vein.auto.remainingMs()).toBeLessThanOrEqual(0)
+      expect(vein.hasPendingRequest()).toBe(false)
+      const say = vein.say('PLACE')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.slice(-2)).toEqual(['VEIN AUTO OFF\n', 'VEIN SAY PLACE\n'])
+      await reply(dev, 'OK VEIN AUTO OFF\nOK VEIN SAY PLACE\n')
+      await expect(say).resolves.toBeUndefined()
+      const writes = dev.writes.length
+      vein.auto.stop()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.length).toBe(writes)
+    })
+
+    it('★ 照合のスレッドを通る VEIN の命令を送ると切れたものとする (VEIN SAY・VEIN 以外の命令では切れない)。切断でも切れる', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      await arm(dev)
+      const say = vein.say('PLACE')
+      await reply(dev, 'OK VEIN SAY PLACE\n')
+      await say
+      const sign = vein.request('AUTH SIGN abc', 'AUTH SIG', 5_000)
+      await reply(dev, 'AUTH SIG pub sig\n')
+      await sign
+      expect(vein.auto.remainingMs()).toBeGreaterThan(0)
+
+      const id = vein.identify()
+      expect(vein.auto.remainingMs()).toBeLessThanOrEqual(0)
+      await reply(dev, 'VEIN NOMATCH\n')
+      await id
+
+      await arm(dev)
+      const cap = vein.capture()
+      expect(vein.auto.remainingMs()).toBeLessThanOrEqual(0)
+      await reply(dev, 'VEIN CHARA ab\n')
+      await cap
+
+      await arm(dev)
+      const raw = vein.request('VEIN SYNC INFO', 'VEIN SYNC INFO ', 5_000)
+      expect(vein.auto.remainingMs()).toBeLessThanOrEqual(0)
+      await reply(dev, 'VEIN SYNC INFO USERS=1 MAX=100\n')
+      await raw
+
+      await arm(dev)
+      await vein.disconnect()
+      expect(vein.auto.remainingMs()).toBeLessThanOrEqual(0)
+    })
+
+    it('★ ON の応答を待つ間にほかの命令が挟まったら、ファームは切っているので有効と思い込まない', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const on = vein.auto.on(120)
+      await vi.advanceTimersByTimeAsync(0)
+      // 応答待ちの間に照合を頼む (枠が空くまで呼び直される)
+      const id = vein.identify()
+      await reply(dev, 'OK VEIN AUTO ON 120\n')
+      await expect(on).resolves.toBe(false)
+      expect(vein.auto.remainingMs()).toBeLessThanOrEqual(0)
+      expect(vein.auto.supported()).toBe(true)
+      await vi.advanceTimersByTimeAsync(200)
+      await reply(dev, 'VEIN NOMATCH\n')
+      await expect(id).resolves.toBeNull()
+    })
+
+    it('★ 古いファーム (ERR VEIN) は false を返し、このページの間は送らない', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const on = vein.auto.on(120)
+      await reply(dev, 'ERR VEIN: unsupported\n')
+      await expect(on).resolves.toBe(false)
+      expect(vein.auto.supported()).toBe(false)
+      const writes = dev.writes.length
+      await expect(vein.auto.on(120)).resolves.toBe(false)
+      vein.auto.stop()
+      expect(dev.writes.length).toBe(writes)
+    })
+
+    it('ERR VEIN でない失敗 (時間切れ・書き込みの錠) は投げ、古いファームとはみなさない。錠の間は OFF も書かない', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const on = vein.auto.on(120)
+      const assertion = expect(on).rejects.toThrow()
+      await vi.advanceTimersByTimeAsync(3_000)
+      await assertion
+      expect(vein.auto.supported()).toBe(true)
+      expect(vein.auto.remainingMs()).toBeLessThanOrEqual(0)
+
+      await arm(dev)
+      vein.ota.begin()
+      await expect(vein.auto.on(120)).rejects.toThrow()
+      const writes = dev.writes.length
+      vein.auto.stop()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.length).toBe(writes)
+      vein.ota.end()
+    })
+
+    it('★ 指の合図から待つ照合は AUTO の結果を受ける。覚えの位置は AUTO の MATCHLOG から取り、撮り直しの合図を渡す', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectDevice(dev)
+      await arm(dev)
+      const listener = vi.fn()
+      vein.auto.onResult(listener)
+      const onAgain = vi.fn()
+      const hit = vein.auto.waitResult(onAgain)
+      await reply(dev, `EVT VEIN FINGER\nEVT VEIN AGAIN 11\n${MATCHLOG}\nEVT VEIN AUTO IDENTIFIED 13 SCORE=70 TH=55 VIA=FV THS=62,55,79 RULE=A\n`)
+      await expect(hit).resolves.toBe(13)
+      expect(onAgain).toHaveBeenCalledTimes(1)
+      expect(listener).not.toHaveBeenCalled()
+      expect(vein.lastMatch.value).toMatchObject({ kind: 'IDENTIFIED', id: 13, score: 70, via: 'FV', rule: 'A', studyIndex: 4 })
+
+      // 待っている呼び手が居なければ、受ける側へ。前の k は持ち越さない
+      await reply(dev, 'EVT VEIN AUTO IDENTIFIED 14\n')
+      expect(listener).toHaveBeenLastCalledWith({ kind: 'result', id: 14 })
+      expect(vein.lastMatch.value).toMatchObject({ id: 14, studyIndex: null })
+      // 前の AUTO の MATCHLOG の k は、不一致の結果で捨てる
+      await reply(dev, `${MATCHLOG}\nEVT VEIN AUTO NOMATCH\nEVT VEIN AUTO IDENTIFIED 15\n`)
+      expect(listener).toHaveBeenCalledWith({ kind: 'result', id: null })
+      expect(vein.lastMatch.value).toMatchObject({ id: 15, studyIndex: null })
+    })
+
+    it('★ AUTO を切った後 (1:1 に入った) と、使う呼び手の居ない AUTO の結果は捨て、lastMatch を上書きしない', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectDevice(dev)
+      await arm(dev)
+      // 呼び手が居ない
+      await reply(dev, `${MATCHLOG}\nEVT VEIN AUTO IDENTIFIED 13\n`)
+      expect(vein.lastMatch.value).toBeNull()
+
+      const listener = vi.fn()
+      vein.auto.onResult(listener)
+      // 本人が決まって切った後に、走りかけの AUTO の結果が 1:1 の照合と混ざって届く
+      vein.auto.stop()
+      const verify = vein.verify(10)
+      await reply(dev, `${MATCHLOG}\nEVT VEIN AUTO IDENTIFIED 13\nEVT VEIN AUTO ERR NO_FINGER\n`)
+      expect(vein.lastMatch.value).toBeNull()
+      expect(listener).not.toHaveBeenCalled()
+      await reply(dev, 'VEIN VERIFIED 10 SCORE=80\n')
+      await expect(verify).resolves.toBe(true)
+      await reply(dev, 'EVT VEIN AUTO IDENTIFIED 13\n')
+      expect(vein.lastMatch.value).toMatchObject({ kind: 'VERIFIED', id: 10, score: 80 })
+      expect(listener).not.toHaveBeenCalled()
+    })
+
+    it('AUTO の失敗 (ERR・読めない結果) は reason の Error。知らない AUTO の行は捨てる', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectDevice(dev)
+      await arm(dev)
+      const listener = vi.fn()
+      const off = vein.auto.onResult(listener)
+      const err = vein.auto.waitResult()
+      const assertErr = expect(err).rejects.toThrow('NO_MODULE')
+      await reply(dev, 'EVT VEIN AUTO BUSY\nEVT VEIN AUTO ERR NO_MODULE\n')
+      await assertErr
+      await reply(dev, 'EVT VEIN AUTO IDENTIFIED x\n')
+      expect(listener).toHaveBeenCalledWith({ kind: 'error', reason: 'IDENTIFY の応答が読めません' })
+      off()
+      await reply(dev, 'EVT VEIN AUTO NOMATCH\n')
+      expect(listener).toHaveBeenCalledTimes(1)
+    })
+
+    it('★ 結果が短い上限 (5 秒) の間に来なければ AUTO_NO_RESULT。撮り直しの合図のたびに数え直す', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      await arm(dev)
+      const p = vein.auto.waitResult()
+      const assertion = expect(p).rejects.toThrow(mod.VEIN_AUTO_NO_RESULT)
+      await vi.advanceTimersByTimeAsync(4_000)
+      await reply(dev, 'EVT VEIN AGAIN 11\n')
+      await vi.advanceTimersByTimeAsync(4_000)
+      let settled = false
+      void p.catch(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1_000)
+      await assertion
+    })
+
+    it('★ AUTO の行はほかの要求の応答に取られない。ログ行に連結されて届いても拾い、普通の照合の k にもならない', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectDevice(dev)
+      await arm(dev)
+      const listener = vi.fn()
+      vein.auto.onResult(listener)
+      const say = vein.say('FAILED')
+      let settled = false
+      void say.then(() => { settled = true })
+      await reply(dev, `${MATCHLOG}\nEVT NFC_ALIVEEVT VEIN AUTO IDENTIFIED 10\n`)
+      expect(settled).toBe(false)
+      expect(listener).toHaveBeenCalledWith({ kind: 'result', id: 10 })
+      await reply(dev, 'OK VEIN SAY FAILED\n')
+      await say
+      const id = vein.identify()
+      await reply(dev, `${MATCHLOG}\nVEIN IDENTIFIED 12\n`)
+      await expect(id).resolves.toBe(12)
+      expect(vein.lastMatch.value).toMatchObject({ id: 12, studyIndex: null })
+    })
+
+    it('★ AUTO ON の応答待ちの間に say しても弾かれず、ON の応答の後に鳴らす。待つ間に書き込みの錠が掛かれば送らない', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const on = vein.auto.on(120)
+      await vi.advanceTimersByTimeAsync(0)
+      const say = vein.say('PLACE')
+      await vi.advanceTimersByTimeAsync(100)
+      expect(dev.writes.at(-1)).toBe('VEIN AUTO ON 120\n')
+      await reply(dev, 'OK VEIN AUTO ON 120\n')
+      await expect(on).resolves.toBe(true)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(dev.writes.at(-1)).toBe('VEIN SAY PLACE\n')
+      await reply(dev, 'OK VEIN SAY PLACE\n')
+      await expect(say).resolves.toBeUndefined()
+
+      const on2 = vein.auto.on(120)
+      await vi.advanceTimersByTimeAsync(0)
+      const locked = vein.say('AGAIN')
+      const assertion = expect(locked).rejects.toThrow()
+      vein.ota.begin()
+      await vi.advanceTimersByTimeAsync(100)
+      await assertion
+      expect(dev.writes.at(-1)).toBe('VEIN AUTO ON 120\n')
+      vein.ota.end()
+      await reply(dev, 'OK VEIN AUTO ON 120\n')
+      await on2
+    })
+
+    it('holdVeinAuto の間は held (投げても戻す)', async () => {
+      await load()
+      expect(vein.auto.held()).toBe(false)
+      await mod.holdVeinAuto(async () => { expect(vein.auto.held()).toBe(true) })
+      await expect(mod.holdVeinAuto(async () => { throw new Error('x') })).rejects.toThrow('x')
+      expect(vein.auto.held()).toBe(false)
+    })
+  })
+
   describe('syncReadStudy (VEIN SYNC READ <id> STUDY)', () => {
     it('★ VEIN SYNC READ <id> STUDY を送り、VEIN RECORD の行を END まで集めて 1 つの記録にする', async () => {
       const dev = createMockPort()

@@ -3,9 +3,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { readReloadContext, resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
-const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn(), relearn: vi.fn() }))
+const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn(), relearn: vi.fn(), match: vi.fn() }))
 vi.mock('~/utils/vein-module', () => ({
   prepareVeinModuleRecord: prep.prepare,
+  matchVeinModuleEmployee: prep.match,
   identifyVeinModuleEmployee: prep.identify,
   readVeinModuleStudy: prep.study,
   relearnVeinModuleSlot: prep.relearn,
@@ -48,7 +49,6 @@ function jwt(payload: Record<string, unknown>): string {
 }
 
 function makePort(over: Partial<KioskRemotePort> = {}) {
-  let fingerCb: (() => void) | null = null
   const lastMatch = ref<VeinMatchResult | null>(null)
   const port = {
     isConnected: ref(true),
@@ -60,24 +60,26 @@ function makePort(over: Partial<KioskRemotePort> = {}) {
     identify: vi.fn(async () => 12),
     syncInfo: vi.fn(async () => ({ users: 1, max: 100 })),
     request: vi.fn(async () => 'VEIN RECORD 10 0 ' + 'AB'.repeat(20)),
-    onFingerPlaced: vi.fn((cb: () => void) => {
-      fingerCb = cb
-      return () => { fingerCb = null }
-    }),
     lastMatch,
     ...over,
   }
-  return { port, place: () => fingerCb?.(), lastMatch }
+  return { port, lastMatch }
 }
 
 function cmd(op: string, args: Record<string, unknown> = {}): KioskCommand {
   return { id: 'c1', device_id: 'alarm-k1', op, args }
 }
 
-/** 指を待つ命令: 案内 (say) の後に置く */
-async function runWithFinger(c: KioskCommand, p: ReturnType<typeof makePort>, progress = vi.fn(async () => {})) {
-  p.port.say.mockImplementation(async () => { queueMicrotask(p.place) })
-  return runKioskCommand(c, { port: p.port, deviceId: 'alarm-k1', progress })
+/** 照合の命令を実行する (遠隔の試験の照合中は画面の AUTO を止める: その間の held を記録する) */
+async function runMatch(c: KioskCommand, p: ReturnType<typeof makePort>, progress = vi.fn(async () => {})) {
+  const vein = (await import('~/composables/useVeinSerial')).useVeinSerial()
+  const held: boolean[] = []
+  p.port.say.mockImplementation(async () => { held.push(vein.auto.held()) })
+  const r = await runKioskCommand(c, { port: p.port, deviceId: 'alarm-k1', progress })
+  expect(held.length).toBeGreaterThan(0)
+  expect(held.every(Boolean)).toBe(true)
+  expect(vein.auto.held()).toBe(false)
+  return r
 }
 
 beforeEach(() => {
@@ -316,47 +318,54 @@ describe('runKioskCommand', () => {
       .toMatchObject({ ok: false, error: 'employee_id (UUID) が要ります' })
   })
 
-  it('vein_verify は指を待ってから 1:1 (点数も返す)、id が無ければ 1:N', async () => {
+  it('★ vein_verify は指を待たずに「指を置いて」の後すぐ 1:1 (点数も返す)、id が無ければ 1:N', async () => {
     const p = makePort()
     p.lastMatch.value = { kind: 'VERIFIED', id: 10, score: 73, threshold: 55, via: 'FV', thresholds: [62, 55, 79] }
     const progress = vi.fn(async () => {})
-    const r = await runWithFinger(cmd('vein_verify', { id: 10 }), p, progress)
+    const r = await runMatch(cmd('vein_verify', { id: 10 }), p, progress)
     expect(progress).toHaveBeenCalledWith({ done: false, stage: 'waiting_finger' })
     expect(p.port.say).toHaveBeenCalledWith('PLACE')
+    expect(p.port.say.mock.invocationCallOrder[0]).toBeLessThan(p.port.verify.mock.invocationCallOrder[0]!)
     expect(p.port.verify).toHaveBeenCalledWith(10)
     expect(r.result).toEqual({ module_id: 10, match: { kind: 'VERIFIED', id: 10, score: 73, threshold: 55, via: 'FV', thresholds: [62, 55, 79] } })
 
     p.port.verify.mockResolvedValueOnce(false)
     p.lastMatch.value = null
-    expect((await runWithFinger(cmd('vein_verify', { id: 10 }), p)).result).toEqual({ module_id: null, match: null })
-    expect((await runWithFinger(cmd('vein_verify'), p)).result).toMatchObject({ module_id: 12 })
+    expect((await runMatch(cmd('vein_verify', { id: 10 }), p)).result).toEqual({ module_id: null, match: null })
+    expect((await runMatch(cmd('vein_verify'), p)).result).toMatchObject({ module_id: 12 })
     expect(p.port.identify).toHaveBeenCalled()
   })
 
-  it('指が置かれなければ finger_timeout (案内の失敗と途中経過の失敗は無視)', async () => {
-    vi.useFakeTimers()
-    const p = makePort({ say: vi.fn(async () => { throw new Error('busy') }) })
-    const pending = runKioskCommand(cmd('vein_verify', { id: 10, wait_finger_ms: 1000 }), {
-      port: p.port, deviceId: 'k', progress: vi.fn(async () => { throw new Error('net') }),
-    })
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(await pending).toMatchObject({ ok: false, error: 'finger_timeout' })
-    expect(p.port.verify).not.toHaveBeenCalled()
+  it('照合の失敗は ok: false (案内の失敗と途中経過の失敗は無視)。失敗しても画面の AUTO の止めは戻す', async () => {
+    const p = makePort({ say: vi.fn(async () => { throw new Error('busy') }), verify: vi.fn(async () => { throw new Error('TIMEOUT') }) })
+    expect(await runKioskCommand(cmd('vein_verify', { id: 10 }), { port: p.port, deviceId: 'k', progress: vi.fn(async () => { throw new Error('net') }) }))
+      .toMatchObject({ ok: false, error: 'TIMEOUT' })
+    const vein = (await import('~/composables/useVeinSerial')).useVeinSerial()
+    expect(vein.auto.held()).toBe(false)
   })
 
-  it('kiosk_flow: 用意 → 指 → 1:1 → 乗務員の照会 (本人か)', async () => {
+  it('★ kiosk_flow: 用意 → 「指を置いて」→ 本番と同じ matchVeinModuleEmployee → 乗務員の照会 (本人か)', async () => {
     prep.prepare.mockResolvedValue(10)
+    prep.match.mockResolvedValue({ id: 10, record: null })
     prep.identify.mockResolvedValue({ kind: 'hit', employee: { id: EMP } })
     const p = makePort()
-    const r = await runWithFinger(cmd('kiosk_flow', { employee_id: EMP }), p)
+    const r = await runMatch(cmd('kiosk_flow', { employee_id: EMP }), p)
     expect(r.result).toEqual({ module_id: 10, verified: true, match: null, outcome: 'hit', expected: true })
+    expect(prep.match).toHaveBeenCalledWith(p.port, EMP, undefined, expect.any(Function), 'default')
+    expect(p.port.verify).not.toHaveBeenCalled()
     expect(prep.identify).toHaveBeenCalledWith(10, 'default')
+    // やり直しの前は「もう一度」を鳴らす (鳴らせなくても続ける)
+    const onRetry = prep.match.mock.calls[0]![3] as () => Promise<void>
+    p.port.say.mockRejectedValueOnce(new Error('busy'))
+    await onRetry()
+    expect(p.port.say).toHaveBeenLastCalledWith('AGAIN')
   })
 
-  it('kiosk_flow: 不一致は照会しない・承認済みの記録が無ければ指を待たない', async () => {
+  it('kiosk_flow: 不一致は照会しない・承認済みの記録が無ければ照合しない', async () => {
     prep.prepare.mockResolvedValue(10)
-    const p = makePort({ verify: vi.fn(async () => false) })
-    expect((await runWithFinger(cmd('kiosk_flow', { employee_id: EMP }), p)).result)
+    prep.match.mockResolvedValue(null)
+    const p = makePort()
+    expect((await runMatch(cmd('kiosk_flow', { employee_id: EMP }), p)).result)
       .toEqual({ module_id: 10, verified: false, match: null, outcome: 'miss' })
     expect(prep.identify).not.toHaveBeenCalled()
 
@@ -364,7 +373,7 @@ describe('runKioskCommand', () => {
     const q = makePort()
     expect((await runKioskCommand(cmd('kiosk_flow', { employee_id: EMP }), { port: q.port, deviceId: 'k', progress: vi.fn() })).result)
       .toEqual({ module_id: null, reason: 'no_approved_record' })
-    expect(q.port.onFingerPlaced).not.toHaveBeenCalled()
+    expect(q.port.say).not.toHaveBeenCalled()
   })
 
   it('serial は応答を伏せて返す。line と prefix が要る', async () => {
