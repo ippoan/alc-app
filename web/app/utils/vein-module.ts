@@ -336,7 +336,7 @@ export interface VeinMatchPort {
 /** 照合の結果の行の項目 (`useVeinSerial.VeinMatchResult` のうち、ここが読むもの) */
 export interface VeinMatchFields {
   score: number | null
-  thresholds: number[] | null
+  thresholds: readonly number[] | null
   via: 'FV' | 'FP' | null
   rule: string | null
   fvSlot: number | null
@@ -351,7 +351,7 @@ export interface KeepResult {
   record: Uint8Array | null
   score?: number | null
   /** モジュールの閾値 (`THS=`、無ければ null) */
-  thresholds?: number[] | null
+  thresholds?: readonly number[] | null
   /** どの層で当たったか (`VIA=`)・静脈の行の規則 (`RULE=`)・各層が当てた枠 (`FV=` / `FP=`)・違う枠の静脈の点数 (`FVSCORE=`)。古いファームは null */
   via?: 'FV' | 'FP' | null
   rule?: string | null
