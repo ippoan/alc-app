@@ -706,6 +706,20 @@ describe('NormalMeasurement — itSelectable: 「終了」と 30 秒', () => {
   })
 })
 
+describe('NormalMeasurement — itSelectable: 確定待ちでは「中断」を送らない (Refs ippoan/alc-app#857)', () => {
+  it('確定待ち (IT点呼 / 終了) のまま画面を離れても、PUT は保存の 1 回だけ', async () => {
+    const wrapper = await mountNm({ itSelectable: true })
+    await runToResult(wrapper)
+    expect(finishButton(wrapper).exists()).toBe(true)
+
+    window.dispatchEvent(new Event('pagehide'))
+    wrapper.unmount()
+
+    expect(updateMeasurementMock).toHaveBeenCalledTimes(1)
+    expect(completedBodies()).toHaveLength(1)
+  })
+})
+
 describe('NormalMeasurement — itSelectable: 「IT点呼」', () => {
   it('★ IT点呼 で確定し、返った tenko_session_id で通話を始めて判定待ちの画面に入る', async () => {
     const wrapper = await mountNm({ itSelectable: true })

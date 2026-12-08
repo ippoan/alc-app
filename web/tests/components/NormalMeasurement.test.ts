@@ -1744,13 +1744,17 @@ describe('NormalMeasurement — 体温の段のキャンセル', () => {
     await toMedical(wrapper)
     // 免許証のタッチで 1 回打っている
     expect(punchTimecardMock).toHaveBeenCalledTimes(1)
+    // 前のテストの unmount が送った「中断」(画面を離れた) を数えない
+    vi.mocked(updateMeasurement).mockClear()
 
     await wrapper.find(CANCEL).trigger('click')
     await wrapper.vm.$nextTick()
 
-    // **打刻を取り消す API は存在せず、呼んでもいない**
+    // **打刻を取り消す API は存在せず、呼んでもいない**。測定は「中断」として送るだけ (Refs ippoan/alc-app#857)
     expect(punchTimecardMock).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(updateMeasurement)).not.toHaveBeenCalled()
+    expect(vi.mocked(updateMeasurement).mock.calls).toEqual([
+      ['measurement-1', { status: 'interrupted', interrupt_reason: 'cancel' }],
+    ])
     wrapper.unmount()
   })
 
@@ -1883,5 +1887,165 @@ describe('NormalMeasurement — 医療データ入力元の札 (Refs ippoan/alc-
 
   it('体温の段のタブ名: 機体がつながっていなければ「機器から」', async () => {
     expect(await tabLabel(null)).toBe('機器から')
+  })
+})
+
+describe('NormalMeasurement — 途中でやめた測定を「中断」として送る (Refs ippoan/alc-app#857)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    bleTemperatureRef.value = null
+    isOnlineRef.value = true
+    getEmployeeByNfcIdMock.mockResolvedValue(APPROVED_EMPLOYEE)
+  })
+
+  async function mountWithStubs() {
+    return await mountSuspended(NormalMeasurement, {
+      global: {
+        stubs: {
+          NfcStatus: NfcStatusStub,
+          BleStatus: BleStatusStub,
+          AlcMeasurement: AlcMeasurementStub,
+          ClientOnly: false,
+          Teleport: true,
+        },
+      },
+    })
+  }
+
+  /** 中断の PUT だけを抜き出す (id, body, 3 番目の引数) */
+  function interruptedCalls() {
+    return vi.mocked(updateMeasurement).mock.calls
+      .filter(call => (call[1] as Record<string, unknown>).status === 'interrupted')
+  }
+
+  /** 測定 (measuring) の段まで進める */
+  async function toMeasuring(wrapper: Awaited<ReturnType<typeof mountWithStubs>>) {
+    await touch(wrapper, '2601012901010')
+    await chooseType(wrapper, 'choice-alcohol')
+    wrapper.findComponent(BleStatusStub).vm.$emit('skip')
+    await wrapper.vm.$nextTick()
+  }
+
+  function cancelButton(wrapper: Awaited<ReturnType<typeof mountWithStubs>>) {
+    return wrapper.findAll('button').find(b => b.text() === 'キャンセル')
+  }
+
+  it('車検証の段の「キャンセル」で cancel を 1 回送る (keepalive は付けない)。戻った後の unmount では送らない', async () => {
+    const wrapper = await mountWithStubs()
+    await touchToVehicle(wrapper, '2601012901010')
+
+    await cancelButton(wrapper)!.trigger('click')
+    await wrapper.vm.$nextTick()
+    wrapper.unmount()
+
+    expect(interruptedCalls()).toEqual([
+      ['measurement-1', { status: 'interrupted', interrupt_reason: 'cancel' }],
+    ])
+  })
+
+  it('choice の段の「キャンセル」でも送る', async () => {
+    const wrapper = await mountWithStubs()
+    await touch(wrapper, '2601012901010')
+
+    await cancelButton(wrapper)!.trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(interruptedCalls()).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('測定の段で unmount (画面を離れた) → left を keepalive 付きで 1 回送る', async () => {
+    const wrapper = await mountWithStubs()
+    await toMeasuring(wrapper)
+
+    wrapper.unmount()
+
+    expect(interruptedCalls()).toEqual([
+      ['measurement-1', { status: 'interrupted', interrupt_reason: 'left' }, { keepalive: true }],
+    ])
+  })
+
+  it('pagehide → left を keepalive 付きで送り、その後の unmount では 2 回目を送らない', async () => {
+    const wrapper = await mountWithStubs()
+    await toMeasuring(wrapper)
+
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(new Event('pagehide'))
+    wrapper.unmount()
+
+    expect(interruptedCalls()).toEqual([
+      ['measurement-1', { status: 'interrupted', interrupt_reason: 'left' }, { keepalive: true }],
+    ])
+  })
+
+  it('unmount した後の pagehide では送らない (listener を外している)', async () => {
+    const wrapper = await mountWithStubs()
+    wrapper.unmount()
+
+    window.dispatchEvent(new Event('pagehide'))
+
+    expect(interruptedCalls()).toEqual([])
+  })
+
+  it('NFC の段 (測定がまだ無い) では送らない', async () => {
+    const wrapper = await mountWithStubs()
+    wrapper.unmount()
+    expect(interruptedCalls()).toEqual([])
+  })
+
+  it('測定の開始レコードが作れなかった回 (id が無い) は送らない', async () => {
+    vi.mocked(startMeasurement).mockRejectedValueOnce(new Error('offline'))
+    const wrapper = await mountWithStubs()
+    await toMeasuring(wrapper)
+    wrapper.unmount()
+    expect(interruptedCalls()).toEqual([])
+  })
+
+  it('送信の失敗は捨てる (画面は待機へ戻る)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.mocked(updateMeasurement).mockRejectedValueOnce(Object.assign(new Error('API エラー (404)'), { status: 404 }))
+    const wrapper = await mountWithStubs()
+    await touchToVehicle(wrapper, '2601012901010')
+
+    await cancelButton(wrapper)!.trigger('click')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await wrapper.vm.$nextTick()
+
+    expect(interruptedCalls()).toHaveLength(1)
+    expect(warn).toHaveBeenCalledWith('[Measurement] interrupted PUT failed:', expect.any(Error))
+    expect(wrapper.findComponent(NfcStatusStub).exists()).toBe(true)
+    warn.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('結果の段 (保存済み) で unmount しても送らない', async () => {
+    const wrapper = await mountWithStubs()
+    await toMeasuring(wrapper)
+    wrapper.findComponent(AlcMeasurementStub).vm.$emit('result', {
+      employeeId: 'emp-1', alcoholValue: 0, resultType: 'normal', deviceUseCount: 1, measuredAt: new Date('2026-01-01'),
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await wrapper.vm.$nextTick()
+
+    window.dispatchEvent(new Event('pagehide'))
+    wrapper.unmount()
+
+    expect(interruptedCalls()).toEqual([])
+  })
+
+  it('保存中 (完了の PUT が返らない) に画面を離れても送らない', async () => {
+    vi.mocked(updateMeasurement).mockReturnValueOnce(new Promise(() => {}))
+    const wrapper = await mountWithStubs()
+    await toMeasuring(wrapper)
+    wrapper.findComponent(AlcMeasurementStub).vm.$emit('result', {
+      employeeId: 'emp-1', alcoholValue: 0, resultType: 'normal', deviceUseCount: 1, measuredAt: new Date('2026-01-01'),
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('保存中...')
+
+    wrapper.unmount()
+
+    expect(interruptedCalls()).toEqual([])
   })
 })

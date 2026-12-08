@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { readAlcohol, toAlcoholReading, alcoholResultLabel, alcoholResultClass, alcoholTone, punchTenkoOf, punchTimeSourceOf } from '~/utils/alcohol'
+import { readAlcohol, toAlcoholReading, alcoholResultLabel, alcoholResultClass, alcoholTone, punchTenkoOf, punchTimeSourceOf, MEASUREMENT_STALE_AFTER_MS } from '~/utils/alcohol'
 
 describe('readAlcohol', () => {
   it('CoreS3 の payload (正常) を読む', () => {
@@ -194,5 +194,46 @@ describe('punchTenkoOf (打刻に結ばれた点呼、Refs ippoan/alc-app#436)',
       cls: 'bg-red-100 text-red-800',
       value: null,
     })
+  })
+})
+
+describe('punchTenkoOf の測定の中断 (Refs ippoan/alc-app#857)', () => {
+  const MID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+  const PUNCHED = '2026-01-01T00:00:00Z'
+  const T0 = new Date(PUNCHED).getTime()
+  const label = (p: Parameters<typeof punchTenkoOf>[0], now = T0) => punchTenkoOf({ measurement_id: MID, ...p }, now)?.statusLabel
+
+  it('点呼のセッションの状態が先 (測定が中断でも tenko_status の表示のまま。点呼の interrupted は「中止」)', () => {
+    expect(label({ tenko_status: 'interrupted', measurement_status: 'interrupted', measurement_interrupt_reason: 'cancel' })).toBe('中止')
+    expect(label({ tenko_status: 'completed', measurement_status: 'started', punched_at: PUNCHED }, T0 + MEASUREMENT_STALE_AFTER_MS * 2)).toBeNull()
+  })
+
+  it('測定が中断ならやめ方を添える (やめ方が無ければ「中断」だけ)', () => {
+    expect(label({ measurement_status: 'interrupted', measurement_interrupt_reason: 'cancel', tenko_recorded: false })).toBe('中断 (キャンセル)')
+    expect(label({ measurement_status: 'interrupted', measurement_interrupt_reason: 'left', tenko_recorded: false })).toBe('中断 (画面を離れた)')
+    expect(label({ measurement_status: 'interrupted', measurement_interrupt_reason: null })).toBe('中断')
+    expect(label({ measurement_status: 'interrupted' })).toBe('中断')
+  })
+
+  it('測定が始まったままなら、打刻から 10 分以内は「測定中」、過ぎたら「中断」', () => {
+    const started = { measurement_status: 'started' as const, punched_at: PUNCHED, tenko_recorded: false }
+    expect(label(started, T0)).toBe('測定中')
+    expect(label(started, T0 + MEASUREMENT_STALE_AFTER_MS)).toBe('測定中')
+    expect(label(started, T0 + MEASUREMENT_STALE_AFTER_MS + 1)).toBe('中断')
+  })
+
+  it('打刻の時刻が無い行は経過が測れないので「測定中」', () => {
+    expect(label({ measurement_status: 'started' }, T0 + MEASUREMENT_STALE_AFTER_MS * 10)).toBe('測定中')
+  })
+
+  it('測定が完了・欄が欠落 (古い backend) なら今どおり (tenko_recorded が false のときだけ確定待ち)', () => {
+    expect(label({ measurement_status: 'completed', tenko_recorded: false })).toBe('確定待ち')
+    expect(label({ measurement_status: null, tenko_recorded: false })).toBe('確定待ち')
+    expect(label({ tenko_recorded: false, punched_at: PUNCHED }, T0 + MEASUREMENT_STALE_AFTER_MS * 10)).toBe('確定待ち')
+    expect(label({ measurement_status: 'completed', tenko_recorded: true })).toBeNull()
+  })
+
+  it('「今」を渡さなければ現在時刻で測る', () => {
+    expect(punchTenkoOf({ measurement_id: MID, measurement_status: 'started', punched_at: new Date().toISOString() })?.statusLabel).toBe('測定中')
   })
 })

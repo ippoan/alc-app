@@ -3180,6 +3180,21 @@ describe.skipIf(isLive)('device JWT proxy 経路 (#434 3b)', () => {
     expect(new Headers(init.headers).get('Content-Type')).toBe('application/json')
   })
 
+  it('測定の中断を画面を離れる瞬間に送る (Refs ippoan/alc-app#857) → keepalive を fetch まで通す。既定は付けない', async () => {
+    initApi(API_BASE, undefined, undefined, undefined, () => Promise.resolve('dev-jwt'))
+    mockFetch.mockResolvedValueOnce(okJson({ id: UUID1 }))
+    await updateMeasurement(UUID1, { status: 'interrupted', interrupt_reason: 'left' }, { keepalive: true })
+    const [url, init] = mockFetch.mock.calls[0]
+    expect(url).toBe(`/api/proxy/measurements/${UUID1}`)
+    expect(init.method).toBe('PUT')
+    expect(init.keepalive).toBe(true)
+    expect(JSON.parse(init.body)).toEqual({ status: 'interrupted', interrupt_reason: 'left' })
+
+    mockFetch.mockResolvedValueOnce(okJson({ id: UUID1 }))
+    await updateMeasurement(UUID1, { status: 'completed' })
+    expect(mockFetch.mock.calls[1][1].keepalive).toBeUndefined()
+  })
+
   it('血圧を外す (Refs ippoan/alc-app#676) → 測定の proxy の /exclude-bp に POST し、理由と氏名を body に載せる', async () => {
     initApi(API_BASE, undefined, undefined, undefined, () => Promise.resolve('dev-jwt'))
     mockFetch.mockResolvedValueOnce(okJson({ id: UUID1, bp_excluded_reason: 'テレコ' }))
