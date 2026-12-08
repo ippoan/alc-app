@@ -47,7 +47,7 @@
 import { bleDiagJson, isBleDiagEvent } from '~/utils/ble-diag'
 import { recordVeinLine } from '~/utils/vein-line-log'
 import { VEIN_IDENTIFY_KEEP_UNSUPPORTED } from '~/utils/vein-module'
-import type { KeepLateResult, KeepResult, LateRecord } from '~/utils/vein-module'
+import type { KeepResult } from '~/utils/vein-module'
 import type { SerialClaimant } from '~/composables/useSerialArbiter'
 import { OTA_LOCKED_MESSAGE } from '~/composables/useCoreS3Serial'
 import { TIMECARD_DEVICE_KIND, writeLine } from '~/composables/useSerialArbiter'
@@ -82,21 +82,6 @@ const IDENTIFY_TIMEOUT_MS = 55_000
 /** `VEIN IDENTIFY KEEP ALL` を知らないファームだった (このページの間は `KEEP` だけにする) */
 let keepAllUnsupported = false
 
-/** `VEIN IDENTIFY KEEP LATE` を知らないファームだった (このページの間は `KEEP ALL` に戻す) */
-let keepLateUnsupported = false
-
-/**
- * `VEIN IDENTIFY KEEP LATE` の結果の行の後に来る撮影 (`VEIN RECORD 1 …` → `VEIN KEEP DONE` / `VEIN KEEP SKIP <理由>`) が
- * 来なかったときに、記録を諦めるまでの時間
- */
-const KEEP_LATE_RECORD_TIMEOUT_MS = 20_000
-
-/**
- * `VEIN IDENTIFY KEEP LATE` の撮影を待っている受け口。照合の結果の行で arbiter の枠は空くが、撮影の行は後から来るので、
- * 終端 (`VEIN KEEP DONE` / `VEIN KEEP SKIP`) まで {@link rawLineTap} とは別にここで拾う
- */
-const lateRecordTaps = new Set<(line: string) => void>()
-
 /** モジュールの照合結果。`SCORE=`・`TH=`・`VIA=`・`THS=` は新しいファームだけが付ける (無ければ null) */
 export interface VeinMatchResult {
   kind: 'IDENTIFIED' | 'VERIFIED' | 'NOMATCH'
@@ -113,6 +98,23 @@ export interface VeinMatchResult {
   fpSlot: number | null
   /** 静脈の層が返した枠と違う枠を当てたときの、その枠の静脈の点数 (`FVSCORE=`) */
   fvScore: number | null
+  /**
+   * 素の `VEIN IDENTIFY` で当たったとき、モジュールが照合の撮影を書いた覚え (STUDY) の位置 (結果の直前の
+   * `VEIN MATCHLOG … | <n>-NO:<k> | …` の k)。行が無い・読めない・素の照合でない回は null (Refs ippoan/alc-app#813)
+   */
+  studyIndex?: number | null
+}
+
+/**
+ * 機体の行 `VEIN MATCHLOG … | <n>-NO:<k> | …` から k (照合の撮影を書いた覚えの位置) を読む。行の中を探す
+ * (シリアルの行は原子的でなく、ログ行の途中に応答が連結されることがある)。`VEIN MATCHLOG` が無い・読めなければ null。
+ * `WriteUpdate:` は出ない回があるので使わない
+ */
+export function parseMatchLogStudyIndex(line: string): number | null {
+  const at = line.indexOf('VEIN MATCHLOG')
+  if (at < 0) return null
+  const m = /(\d+)-NO:(\d+)/.exec(line.slice(at))
+  return m ? Number(m[2]) : null
 }
 
 function toInt(v: string | undefined): number | null {
@@ -235,6 +237,8 @@ const nfcAliveAt = ref<number | null>(null)
 const nfcInitNgAt = ref<number | null>(null)
 /** 直近の指静脈の照合結果 (成功は SCORE 等つき)。画面の挙動には使わない、記録用 */
 const lastMatch = ref<VeinMatchResult | null>(null)
+/** 素の照合 (`identify`) の間に届いた `VEIN MATCHLOG` の覚えの位置 ({@link parseMatchLogStudyIndex})。照合を送る前に null に戻す */
+let matchLogStudyIndex: number | null = null
 
 /** 掴んでいるポート (機体の再起動 {@link restart} に使う)。未接続は null */
 let openPort: SerialPort | null = null
@@ -458,8 +462,10 @@ export function useVeinSerial() {
       if (line.startsWith('EVT NFC_ALIVE')) nfcAliveAt.value = Date.now()
       else if (line.startsWith('EVT NFC_INIT_NG')) nfcInitNgAt.value = Date.now()
       if (line.includes('EVT VEIN FINGER')) lastActivityAt = Date.now()
+      // 結果の行と同じ行に連結されて届いても、照合の続きより先にここを通る (arbiter は応答を解いてから同じ行を配る)
+      const studyIndex = parseMatchLogStudyIndex(line)
+      if (studyIndex !== null) matchLogStudyIndex = studyIndex
       rawLineTap?.(line)
-      for (const tap of [...lateRecordTaps]) tap(line)
       tapTiming(line)
       tapDiag(line)
       lineDispatch.dispatchLine(line)
@@ -706,6 +712,7 @@ export function useVeinSerial() {
   async function identify(onAgain?: () => void): Promise<number | null> {
     const offAgain = watchAgain(onAgain)
     let line: string
+    matchLogStudyIndex = null
     try {
       line = await veinRequest('VEIN IDENTIFY', ['VEIN IDENTIFIED ', 'VEIN NOMATCH'], IDENTIFY_TIMEOUT_MS)
     }
@@ -715,19 +722,22 @@ export function useVeinSerial() {
     finally {
       offAgain()
     }
-    return identifiedId(line)
+    return identifiedId(line, matchLogStudyIndex)
   }
 
-  /** `VEIN IDENTIFIED <id> …` / `VEIN NOMATCH …` の行から当たった ID (不一致は null) を読み、照合の結果として残す */
-  function identifiedId(line: string): number | null {
+  /**
+   * `VEIN IDENTIFIED <id> …` / `VEIN NOMATCH …` の行から当たった ID (不一致は null) を読み、照合の結果として残す。
+   * `studyIndex` は素の照合で読めた覚えの位置 (当たった回だけ残す。それ以外は null)
+   */
+  function identifiedId(line: string, studyIndex: number | null = null): number | null {
     if (line.startsWith('VEIN NOMATCH')) {
-      recordMatch({ kind: 'NOMATCH', id: null, ...parseVeinMatchFields([]) })
+      recordMatch({ kind: 'NOMATCH', id: null, ...parseVeinMatchFields([]), studyIndex: null })
       return null
     }
     const [idToken = '', ...rest] = line.slice('VEIN IDENTIFIED '.length).trim().split(/\s+/)
     if (!/^\d+$/.test(idToken)) return failMatch(new Error('IDENTIFY の応答が読めません'))
     const id = Number(idToken)
-    recordMatch({ kind: 'IDENTIFIED', id, ...parseVeinMatchFields(rest) })
+    recordMatch({ kind: 'IDENTIFIED', id, ...parseVeinMatchFields(rest), studyIndex })
     return id
   }
 
@@ -798,93 +808,6 @@ export function useVeinSerial() {
       fvScore: m?.fvScore ?? null,
       firmware: deviceInfo.value?.ver ?? null,
     }
-  }
-
-  /**
-   * 照合してから、乗ったままの指を撮る (`VEIN IDENTIFY KEEP LATE`、ファームは ippoan/alc-app-s3#368)。`KEEP ALL` は撮ってから
-   * 照合するので結果が遅い (撮影のぶん 1〜2 秒)。こちらは `VEIN IDENTIFIED` / `VEIN NOMATCH` の行ですぐ結果を返し、撮った記録は
-   * `late` で後から渡す: 当たりの後に `VEIN RECORD 1 …` → `VEIN KEEP DONE`、撮れなければ `VEIN KEEP SKIP <理由>`。
-   * 記録が無い回の `late` は `{ record: null, reason }` (`NOMATCH` / `SKIP` の理由 / 壊れた記録は `BROKEN` /
-   * {@link KEEP_LATE_RECORD_TIMEOUT_MS} 待っても終端が来なければ `TIMEOUT`)。`late` は投げない。
-   * `LATE` を知らないファーム (`ERR VEIN: IDENTIFY は引数なしか KEEP …`) は、このページの間 {@link identifyKeep} に戻す
-   */
-  async function identifyKeepLate(onAgain?: () => void): Promise<KeepLateResult> {
-    if (keepLateUnsupported) return withLateRecord(await identifyKeep(onAgain))
-    const prefix = 'VEIN RECORD 1 '
-    const endPrefix = `${prefix}END `
-    const chunks: Array<{ offset: number; bytes: Uint8Array }> = []
-    let total = -1
-    let broken = false
-    /** 結果の行 (`VEIN IDENTIFIED`) を見るまでは撮影の行を拾わない (前の命令の行を混ぜない) */
-    let collecting = false
-    let settled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let resolveLate!: (r: LateRecord) => void
-    const late = new Promise<LateRecord>((resolve) => { resolveLate = resolve })
-    const settle = (r: LateRecord): void => {
-      if (settled) return
-      settled = true
-      lateRecordTaps.delete(tap)
-      clearTimeout(timer)
-      resolveLate(r)
-    }
-    const tap = (line: string): void => {
-      if (!collecting) {
-        collecting = line.includes('VEIN IDENTIFIED ')
-        return
-      }
-      // 行は途中に連結されて届くことがあるので、行の中から探す (identifyKeep と同じ)
-      if (line.includes('VEIN KEEP DONE')) {
-        const record = broken || !Number.isInteger(total) || total < 0 ? null : assembleRecordOrNull(chunks, total)
-        settle(record ? { record, reason: null } : { record: null, reason: 'BROKEN' })
-        return
-      }
-      const skipAt = line.indexOf('VEIN KEEP SKIP')
-      if (skipAt >= 0) {
-        settle({ record: null, reason: line.slice(skipAt + 'VEIN KEEP SKIP'.length).trim() || '-' })
-        return
-      }
-      const at = line.indexOf(prefix)
-      if (at < 0) return
-      if (line.includes(endPrefix)) {
-        total = Number(line.slice(line.indexOf(endPrefix) + endPrefix.length).trim())
-        return
-      }
-      const [offset, hex] = line.slice(at + prefix.length).split(' ')
-      const bytes = hexToBytes(hex ?? '')
-      if (!/^\d+$/.test(offset!) || !bytes) broken = true
-      else chunks.push({ offset: Number(offset), bytes })
-    }
-    // 結果の行と撮影の行が同じ塊で届いても取りこぼさないよう、送る前に受け口を置く
-    lateRecordTaps.add(tap)
-    const offAgain = watchAgain(onAgain)
-    let line: string | null = null
-    try {
-      line = await veinRequest('VEIN IDENTIFY KEEP LATE', ['VEIN IDENTIFIED ', 'VEIN NOMATCH'], IDENTIFY_TIMEOUT_MS)
-    }
-    catch (e) {
-      settle({ record: null, reason: 'FAILED' })
-      const message = (e as Error).message
-      if (!message.includes('IDENTIFY は引数なしか KEEP') && !message.includes('IDENTIFY に引数は要りません')) return failMatch(e)
-    }
-    finally {
-      offAgain()
-    }
-    if (line === null) {
-      // LATE を知らないファーム: このページの間は KEEP ALL に戻す (撮ってから照合する今までの順)
-      keepLateUnsupported = true
-      console.info('[vein] ファームが KEEP LATE を受け付けないので、KEEP ALL で照合します')
-      return withLateRecord(await identifyKeep(onAgain))
-    }
-    if (line.startsWith('VEIN NOMATCH')) settle({ record: null, reason: 'NOMATCH' })
-    else timer = setTimeout(() => settle({ record: null, reason: 'TIMEOUT' }), KEEP_LATE_RECORD_TIMEOUT_MS)
-    const id = identifiedId(line)
-    return { id, ...keepFields(), late }
-  }
-
-  /** {@link identifyKeep} の結果を {@link identifyKeepLate} の形に (記録は手元に在るのですぐ渡す) */
-  function withLateRecord({ record, ...rest }: Awaited<ReturnType<typeof identifyKeep>>): KeepLateResult {
-    return { ...rest, late: Promise.resolve(record ? { record, reason: null } : { record: null, reason: 'NO_RECORD' }) }
   }
 
   /** {@link assembleRecord} の、壊れていれば null を返す版 */
@@ -1105,7 +1028,6 @@ export function useVeinSerial() {
     enroll,
     identify,
     identifyKeep,
-    identifyKeepLate,
     verify,
     lastMatch: readonly(lastMatch),
     syncWrite,

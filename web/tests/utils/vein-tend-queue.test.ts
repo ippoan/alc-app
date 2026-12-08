@@ -1,7 +1,7 @@
 // 照合の後の枠の手入れを預かり、静脈のシリアルが空いたときに 1 件ずつ回す (Refs ippoan/alc-app#813)
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
-import type { VeinModulePort } from '~/utils/vein-module'
+import type { VeinAuthLogItem, VeinModulePort } from '~/utils/vein-module'
 import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
 import { snapshotVeinLines } from '~/utils/vein-line-log'
 import {
@@ -17,6 +17,8 @@ import {
 const mod = vi.hoisted(() => ({
   rotateVeinModuleRecord: vi.fn(async (..._args: unknown[]) => false),
   relearnOnHit: vi.fn(async (..._args: unknown[]) => {}),
+  // 認証ログを覚えから送る (中身は utils/vein-module.test.ts)。返すのは読んだ覚え
+  sendVeinStudyAuthShots: vi.fn(async (..._args: unknown[]) => ({ kind: 'ok', study: new Uint8Array([9]) }) as unknown),
 }))
 vi.mock('~/utils/vein-module', () => mod)
 
@@ -29,6 +31,17 @@ const runnerOpts = () => ({ port, hasPendingRequest: () => serial.pending, msSin
 
 /** 本人の枠 `id` に当たった仕事 */
 const hit = (id: number, rotate = false) => ({ employeeId: 'emp-1', match: { id, record: RECORD }, rotate, others: new Set<number>(), scope: 'default' as const })
+
+/** 覚えの位置 `k` の認証ログの件 */
+const log = (k: number, generation = 0): VeinAuthLogItem => ({ studyIndex: k, module: { result: 'IDENTIFIED', slot: 12, hit: 'self', score: null, thresholds: null }, captured_at: 't', firmware: null, generation })
+
+/** 素の照合で本人の枠 `id` に当たり、覚えの位置 `k` に書いた仕事 (認証ログの件つき) */
+const plainHit = (id: number, k: number | null, extra: Partial<ReturnType<typeof hit>> & { authLogOnly?: boolean } = {}) => ({
+  ...hit(id),
+  match: { id, record: null, studyIndex: k },
+  authLogs: k === null ? [] : [log(k)],
+  ...extra,
+})
 
 /** 診断ログのうち手入れの行 (時刻を落とす) */
 const tendLines = () => snapshotVeinLines().split('\n').filter(l => l.includes('PC VEIN TEND')).map(l => l.replace(/^.*?PC VEIN TEND/, 'TEND').replace(/waited=\d+/, 'waited'))
@@ -69,18 +82,94 @@ describe('vein-tend-queue', () => {
     })
   })
 
+  describe('認証ログの件の置き換え (Refs ippoan/alc-app#813)', () => {
+    /** 預かっている 1 件を回して、送った認証ログの件の覚えの位置を返す */
+    async function sentIndexes(): Promise<number[][]> {
+      vi.useFakeTimers()
+      const stop = startVeinTendRunner(runnerOpts())
+      await vi.advanceTimersByTimeAsync(0)
+      stop()
+      return mod.sendVeinStudyAuthShots.mock.calls.map(c => (c[3] as VeinAuthLogItem[]).map(i => i.studyIndex))
+    }
+    const authLines = () => snapshotVeinLines().split('\n').filter(l => l.includes('PC VEIN AUTHLOG SKIP OVERWRITTEN')).length
+
+    it('★ 同じ枠の新しい照合が違う位置に書いたら、古い件は引き継ぐ。同じ位置の古い件は上書きされたので捨てる (OVERWRITTEN)', async () => {
+      const skipped = authLines()
+      enqueueVeinTend(plainHit(12, 3))
+      enqueueVeinTend(plainHit(12, 5))
+      enqueueVeinTend(plainHit(12, 3))
+      expect(pendingVeinTendCount()).toBe(1)
+      expect(await sentIndexes()).toEqual([[5, 3]])
+      expect(authLines() - skipped).toBe(1)
+    })
+
+    it('★ 新しい照合の位置が分からない (KEEP ALL で通った・他人の枠の仕事) なら古い件は全部捨てる', async () => {
+      const skipped = authLines()
+      enqueueVeinTend(plainHit(12, 3))
+      enqueueVeinTend(hit(12))
+      enqueueVeinTend(plainHit(13, 4))
+      enqueueVeinTend({ employeeId: 'emp-1', match: null, rotate: false, others: new Set([13]) })
+      expect(pendingVeinTendCount()).toBe(2)
+      expect(await sentIndexes()).toEqual([])
+      expect(authLines() - skipped).toBe(2)
+    })
+
+    it('★ 新しい方が「認証ログだけ」なら古い方の手入れ (入れ替え・確かめ) を残す。逆なら新しい方の手入れにする', async () => {
+      enqueueVeinTend(plainHit(12, 3, { rotate: true }))
+      enqueueVeinTend(plainHit(12, 5, { authLogOnly: true }))
+      vi.useFakeTimers()
+      let stop = startVeinTendRunner(runnerOpts())
+      await vi.advanceTimersByTimeAsync(0)
+      stop()
+      expect(mod.sendVeinStudyAuthShots.mock.calls[0]![3]).toEqual([log(3), log(5)])
+      expect(mod.rotateVeinModuleRecord).toHaveBeenCalledTimes(1)
+      vi.clearAllMocks()
+      enqueueVeinTend(plainHit(13, 3, { authLogOnly: true }))
+      enqueueVeinTend(plainHit(13, 5))
+      stop = startVeinTendRunner(runnerOpts())
+      await vi.advanceTimersByTimeAsync(0)
+      stop()
+      expect(mod.sendVeinStudyAuthShots.mock.calls[0]![3]).toEqual([log(3), log(5)])
+      expect(mod.relearnOnHit).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe('runVeinTendJob', () => {
+    it('★ 認証ログの件があれば、覚えを読んで送ってから入れ替える (入れ替えると覚えが 0 になる)。読んだ覚えを入れ替え・確かめに渡す', async () => {
+      const order: string[] = []
+      const READ = { kind: 'ok', study: new Uint8Array([9]) }
+      mod.sendVeinStudyAuthShots.mockImplementationOnce(async () => { order.push('send'); return READ })
+      mod.rotateVeinModuleRecord.mockImplementationOnce(async () => { order.push('rotate'); return false })
+      mod.relearnOnHit.mockImplementationOnce(async () => { order.push('relearn') })
+      const job = plainHit(12, 3, { rotate: true })
+      await runVeinTendJob(port, job)
+      expect(order).toEqual(['send', 'rotate', 'relearn'])
+      expect(mod.sendVeinStudyAuthShots).toHaveBeenCalledWith(port, 12, 'emp-1', [log(3)], 'default')
+      expect(mod.rotateVeinModuleRecord).toHaveBeenCalledWith(port, job.match, 'emp-1', 'default', READ)
+      expect(mod.relearnOnHit).toHaveBeenCalledWith(port, 12, 'emp-1', 'default', READ)
+    })
+
+    it('★ 認証ログだけの仕事は送って終わる (入れ替え・確かめ・他人の枠はしない)。件が無ければ送らない', async () => {
+      await runVeinTendJob(port, plainHit(13, 3, { authLogOnly: true, others: new Set([14]) }))
+      expect(mod.sendVeinStudyAuthShots).toHaveBeenCalledTimes(1)
+      expect(mod.rotateVeinModuleRecord).not.toHaveBeenCalled()
+      expect(mod.relearnOnHit).not.toHaveBeenCalled()
+      await runVeinTendJob(port, plainHit(12, null))
+      expect(mod.sendVeinStudyAuthShots).toHaveBeenCalledTimes(1)
+      expect(mod.relearnOnHit).toHaveBeenCalledWith(port, 12, 'emp-1', 'default', undefined)
+    })
+
     it('入れ替えが枠を書き直したら確かめを飛ばし、他人の枠を書き直す (本人の枠と同じ枠は 2 度やらない)', async () => {
       mod.rotateVeinModuleRecord.mockResolvedValueOnce(true)
       await runVeinTendJob(port, { ...hit(12, true), others: new Set([12, 13]) })
-      expect(mod.rotateVeinModuleRecord).toHaveBeenCalledWith(port, { id: 12, record: RECORD }, 'emp-1', 'default')
+      expect(mod.rotateVeinModuleRecord).toHaveBeenCalledWith(port, { id: 12, record: RECORD }, 'emp-1', 'default', undefined)
       expect(mod.relearnOnHit.mock.calls).toEqual([[port, 13, 'emp-1', 'default']])
     })
 
     it('入れ替えが書き直さなかったら、入れ替えの後に確かめる', async () => {
       await runVeinTendJob(port, hit(12, true))
       expect(mod.rotateVeinModuleRecord).toHaveBeenCalledTimes(1)
-      expect(mod.relearnOnHit).toHaveBeenCalledWith(port, 12, 'emp-1', 'default')
+      expect(mod.relearnOnHit).toHaveBeenCalledWith(port, 12, 'emp-1', 'default', undefined)
     })
 
     it('入れ替えない設定なら確かめだけ。本人の枠に当たらなかった回は他人の枠だけ', async () => {

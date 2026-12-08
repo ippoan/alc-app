@@ -7,10 +7,13 @@
  * 回す条件は「静脈のシリアルに出している要求が無い」かつ「最後の要求・応答・指の合図から {@link VEIN_TEND_IDLE_MS}」。
  * 1 件ずつ回し、走っている 1 件は書きかけにしないため最後まで走らせる (その間に置かれた指の照合は待つ)。
  * 走っている間だけ新しい版への載せ替えを止める (`holdReloadWhile`)。
+ *
+ * 素の `VEIN IDENTIFY` で当たった回の認証ログ (`authLogs`) もここから送る: 照合の撮影はモジュールが当たった枠の覚えに
+ * 書いているので、覚えを 1 回読んでから送り、その後で入れ替える (入れ替えると覚えが 0 になる)。
  */
 import type { RequestTokenScope } from '~/utils/api'
-import type { VeinMatch, VeinModulePort } from '~/utils/vein-module'
-import { relearnOnHit, rotateVeinModuleRecord } from '~/utils/vein-module'
+import type { VeinAuthLogItem, VeinMatch, VeinModulePort, VeinStudyRead } from '~/utils/vein-module'
+import { relearnOnHit, rotateVeinModuleRecord, sendVeinStudyAuthShots } from '~/utils/vein-module'
 import { recordVeinLine } from '~/utils/vein-line-log'
 import { holdReloadWhile } from '~/composables/useKioskScreen'
 
@@ -28,6 +31,10 @@ export interface VeinTendJob {
   rotate: boolean
   /** 照合の途中で当たった他人の枠 */
   others: ReadonlySet<number>
+  /** `match` の枠の覚えから送る認証ログの件 (素の照合で当たった回。無ければ送らない) */
+  authLogs?: readonly VeinAuthLogItem[]
+  /** 認証ログだけの仕事 (1:N の照合で当たった回): 入れ替え・覚えの確かめはしない */
+  authLogOnly?: boolean
   scope?: RequestTokenScope
 }
 
@@ -41,12 +48,28 @@ function tendKey(job: VeinTendJob): string {
   return job.match ? String(job.match.id) : [...job.others].sort((a, b) => a - b).join(',')
 }
 
-/** 手入れを預ける。手入れするものが無ければ何もしない。同じ枠の仕事は新しい方で置き換える */
+/**
+ * 同じ枠の古い仕事を新しい仕事で置き換える。古い方の認証ログの件は、新しい照合が書いた覚えの位置 (`match.studyIndex`) と違えば
+ * 引き継ぐ。同じ位置・位置が分からない (撮ってから照合した回・他人の枠の仕事) の件は新しい撮影で上書きされたので捨てる
+ * (`PC VEIN AUTHLOG SKIP OVERWRITTEN <id>`)。新しい方が認証ログだけの仕事なら、古い方の手入れ (入れ替え・確かめ) は残す
+ */
+function replaceJob(key: string, old: VeinTendJob, job: VeinTendJob): VeinTendJob {
+  const written = job.match?.studyIndex
+  const kept = (old.authLogs ?? []).filter((item) => {
+    if (typeof written === 'number' && item.studyIndex !== written) return true
+    recordVeinLine(`PC VEIN AUTHLOG SKIP OVERWRITTEN ${key}`)
+    return false
+  })
+  const authLogs = [...kept, ...job.authLogs ?? []]
+  return job.authLogOnly && !old.authLogOnly ? { ...old, authLogs } : { ...job, authLogs }
+}
+
+/** 手入れを預ける。手入れするものが無ければ何もしない。同じ枠の仕事は新しい方で置き換える ({@link replaceJob}) */
 export function enqueueVeinTend(job: VeinTendJob): void {
   if (job.match === null && job.others.size === 0) return
   const key = tendKey(job)
   const same = queue.findIndex(q => q.key === key)
-  if (same >= 0) queue.splice(same, 1)
+  if (same >= 0) job = replaceJob(key, queue.splice(same, 1)[0]!.job, job)
   queue.push({ key, job, at: Date.now() })
   recordVeinLine(`PC VEIN TEND QUEUED ${key}`)
   while (queue.length > VEIN_TEND_QUEUE_MAX) recordVeinLine(`PC VEIN TEND DROPPED ${queue.shift()!.key}`)
@@ -65,13 +88,17 @@ export function resetVeinTendQueue(): void {
 }
 
 /**
- * 手入れ 1 件を走らせる。順番は入れ替え (`rotate` が真のとき) → 本人の枠の覚えの確かめ → 他人の枠の書き直し。
- * 入れ替えが枠を書き直したら覚えは 0 なので確かめは飛ばす
+ * 手入れ 1 件を走らせる。順番は認証ログ (覚えを 1 回読んで送る) → 入れ替え (`rotate` が真のとき) → 本人の枠の覚えの確かめ →
+ * 他人の枠の書き直し。認証ログは入れ替えより必ず先 (入れ替えると覚えが 0 になる)。読んだ覚えは入れ替え・確かめに使い回す。
+ * 入れ替えが枠を書き直したら覚えは 0 なので確かめは飛ばす。認証ログだけの仕事は送って終わる
  */
 export async function runVeinTendJob(port: VeinModulePort, job: VeinTendJob): Promise<void> {
-  const { employeeId, match, rotate, others, scope } = job
-  if (match && !(rotate && await rotateVeinModuleRecord(port, match, employeeId, scope))) {
-    await relearnOnHit(port, match.id, employeeId, scope)
+  const { employeeId, match, rotate, others, scope, authLogs = [] } = job
+  let read: VeinStudyRead | undefined
+  if (match && authLogs.length > 0) read = await sendVeinStudyAuthShots(port, match.id, employeeId, authLogs, scope)
+  if (job.authLogOnly) return
+  if (match && !(rotate && await rotateVeinModuleRecord(port, match, employeeId, scope, read))) {
+    await relearnOnHit(port, match.id, employeeId, scope, read)
   }
   for (const id of others) {
     if (id !== match?.id) await relearnOnHit(port, id, employeeId, scope)

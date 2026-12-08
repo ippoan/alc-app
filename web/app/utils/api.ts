@@ -940,13 +940,14 @@ export async function putVeinModuleDeviceRecord(
  * 照合が通った 1 回の置き方で撮った 1 本で、この端末へ配っている記録の一番古い 1 本を入れ替え、この端末の記録として
  * 預ける (`POST /api/vein/templates/{employee_id}/module/devices/rotate`)。返すのは入れ替えた記録 (base64) と版。
  * `studyRecord` (枠を覚えごと読んだ記録) を渡すと `study_record` で載せ、サーバーは撮った 1 本の入れ替えをせず、覚えから
- * 本人の件を選んで良くなるときだけ 1 本入れ替える (結果は `refine`。Refs ippoan/alc-app#817)。
+ * 本人の件を選んで良くなるときだけ 1 本入れ替える (結果は `refine`。Refs ippoan/alc-app#817)。`record` が null (素の照合で
+ * 当たった回は撮った 1 本が無い) なら body に入れず、覚えから選ぶだけになる (Refs ippoan/alc-app#813)。
  * `pick` は端末の設定どおり (`own` = 混ぜずに選んだ記録が元、無し = 混ぜた記録が元)。鍵の選び方は
  * {@link putVeinModuleDeviceRecord} と同じ
  */
 export async function rotateVeinModuleDeviceRecord(
   employeeId: string,
-  record: Uint8Array,
+  record: Uint8Array | null,
   pick: 'own' | undefined,
   scope: RequestTokenScope = 'default',
   studyRecord?: Uint8Array,
@@ -958,7 +959,7 @@ export async function rotateVeinModuleDeviceRecord(
     {
       method: 'POST',
       body: JSON.stringify({
-        record: bytesToBase64(record),
+        ...(record ? { record: bytesToBase64(record) } : {}),
         ...(pick ? { pick } : {}),
         ...(studyRecord ? { study_record: bytesToBase64(studyRecord) } : {}),
       }),
@@ -1038,10 +1039,19 @@ export async function getVeinAuthLogEnabled(scope: RequestTokenScope = 'default'
   return request<{ enabled: boolean }>('/api/vein/auth-log/enabled', {}, scope)
 }
 
-/** 認証ログ 1 件 (`POST /api/vein/auth-shots`)。`shot` は `VEIN IDENTIFY KEEP ALL` で撮った生の記録 (送るとき base64 にする) */
-export interface VeinAuthShot {
+/**
+ * 認証ログ 1 件 (`POST /api/vein/auth-shots`)。撮影はちょうど片方: `shot` は `VEIN IDENTIFY KEEP ALL` で撮った生の記録、
+ * `study_record` + `study_index` は素の `VEIN IDENTIFY` で当たった枠を覚えごと読んだ記録 (`VEIN SYNC READ <id> STUDY`) と、
+ * 照合の撮影を書いた覚えの位置 (1 本撮りの記録に組むのはサーバー。Refs ippoan/alc-app#813)。送るとき base64 にする
+ */
+export type VeinAuthShot = VeinAuthShotFields & (
+  | { shot: Uint8Array; study_record?: never; study_index?: never }
+  | { shot?: never; study_record: Uint8Array; study_index: number }
+)
+
+/** {@link VeinAuthShot} の撮影以外の項目 */
+export interface VeinAuthShotFields {
   employee_id: string
-  shot: Uint8Array
   module: {
     result: 'IDENTIFIED' | 'NOMATCH'
     slot: number | null
@@ -1081,8 +1091,14 @@ export interface VeinShotShift {
  * (無い・古いサーバー・204 は null)
  */
 export async function postVeinAuthShot(shot: VeinAuthShot, scope: RequestTokenScope = 'default'): Promise<VeinShotShift | null> {
-  const res = await request<{ judgment?: { candidates?: { shift?: VeinShotShift }[] } } | undefined>('/api/vein/auth-shots', { method: 'POST', body: JSON.stringify({ ...shot, shot: bytesToBase64(shot.shot) }) }, scope)
+  const res = await request<{ judgment?: { candidates?: { shift?: VeinShotShift }[] } } | undefined>('/api/vein/auth-shots', { method: 'POST', body: authShotBody(shot) }, scope)
   return res?.judgment?.candidates?.[0]?.shift ?? null
+}
+
+/** 認証ログの body (撮影を base64 に。持っている方だけ載せる) */
+function authShotBody(shot: VeinAuthShot): string {
+  if (shot.study_record) return JSON.stringify({ ...shot, study_record: bytesToBase64(shot.study_record) })
+  return JSON.stringify({ ...shot, shot: bytesToBase64(shot.shot) })
 }
 
 /** 認証ログを送ったときにサーバーが返す本人との判定 (先頭の候補の点数・規則・位置のずれ) */
@@ -1104,7 +1120,7 @@ export interface VeinAuthJudgment {
  */
 export async function postVeinAuthShotJudged(shot: VeinAuthShot, scope: RequestTokenScope = 'default'): Promise<VeinAuthJudgment | null> {
   type Candidate = { scores?: [number, number, number]; rule?: string; shift?: VeinShotShift }
-  const res = await request<{ judgment?: { result?: string; candidates?: Candidate[]; error?: string | null } } | undefined>('/api/vein/auth-shots', { method: 'POST', body: JSON.stringify({ ...shot, shot: bytesToBase64(shot.shot) }) }, scope)
+  const res = await request<{ judgment?: { result?: string; candidates?: Candidate[]; error?: string | null } } | undefined>('/api/vein/auth-shots', { method: 'POST', body: authShotBody(shot) }, scope)
   const j = res?.judgment
   if (!j?.result) return null
   const c = j.candidates?.[0]
