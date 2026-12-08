@@ -47,6 +47,8 @@ function port(connected = true) {
 
 beforeEach(async () => {
   localStorage.clear()
+  // 枠の世代は sessionStorage に持つ (読み込み直しで戻る) ので、前の試験の世代を持ち越さない
+  sessionStorage.clear()
   vi.clearAllMocks()
   vi.resetModules()
   mod = await import('~/utils/vein-module')
@@ -1330,6 +1332,43 @@ describe('素の照合の認証ログ (覚えから送る、Refs ippoan/alc-app#
     expect(p.syncReadStudy).not.toHaveBeenCalled()
     expect(api.postVeinAuthShot.mock.calls.filter(c => 'study_record' in c[0])).toHaveLength(0)
     expect(await lines()).toContain('PC VEIN AUTHLOG SKIP REWRITTEN 13')
+  })
+
+  it('★ 預けた後に枠が書き直され、画面を読み込み直しても、世代は戻るので REWRITTEN で送らない (sessionStorage)', async () => {
+    const onAuthLog = vi.fn()
+    expect(await mod.identifyVeinModuleAnyone(plainPort(13), undefined, () => {}, 'default', onAuthLog)).toBe(13)
+    const item = onAuthLog.mock.calls[0]![1].authLog as import('~/utils/vein-module').VeinAuthLogItem
+    mod.noteVeinModuleRecord(13, 'rotated')
+    expect(JSON.parse(sessionStorage.getItem('alc-vein-slot-generations')!)).toEqual([[13, item.generation + 1]])
+    // 読み込み直し
+    vi.resetModules()
+    mod = await import('~/utils/vein-module')
+    expect(mod.veinSlotGeneration(13)).toBe(item.generation + 1)
+    expect(mod.veinSlotGeneration(12)).toBe(0)
+    const p = { ...port(), syncReadStudy: vi.fn(async () => STUDY) }
+    expect(await mod.sendVeinStudyAuthShots(p, 13, 'emp-9', [item])).toBeUndefined()
+    expect(p.syncReadStudy).not.toHaveBeenCalled()
+    expect(await lines()).toContain('PC VEIN AUTHLOG SKIP REWRITTEN 13')
+  })
+
+  it('枠の世代の読み戻し: 壊れた値・形の違う値・sessionStorage が無い (SSR) ときは 0 から始め、書けなくても投げない', async () => {
+    for (const bad of ['{', '{"13":1}', '[[13]]', '[[13,"1"]]', '[13]']) {
+      sessionStorage.setItem('alc-vein-slot-generations', bad)
+      vi.resetModules()
+      mod = await import('~/utils/vein-module')
+      expect(mod.veinSlotGeneration(13)).toBe(0)
+    }
+    vi.stubGlobal('sessionStorage', undefined)
+    try {
+      vi.resetModules()
+      mod = await import('~/utils/vein-module')
+      expect(mod.veinSlotGeneration(13)).toBe(0)
+      mod.noteVeinModuleRecord(13, 'rotated')
+      expect(mod.veinSlotGeneration(13)).toBe(1)
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('1:N: やり直しの合図・認証ログの受け手を渡さなくても動く (既定は何もしない)', async () => {

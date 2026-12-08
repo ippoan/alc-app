@@ -12,6 +12,7 @@ import {
   startVeinTendRunner,
   VEIN_TEND_IDLE_MS,
   VEIN_TEND_QUEUE_MAX,
+  VEIN_TEND_RESTORE_MAX_AGE_MS,
 } from '~/utils/vein-tend-queue'
 
 const mod = vi.hoisted(() => ({
@@ -262,6 +263,141 @@ describe('vein-tend-queue', () => {
       expect(mod.relearnOnHit).toHaveBeenCalledTimes(1)
       stopA()
       stopB()
+    })
+  })
+
+  describe('画面を読み込み直しても預かった件を残す (sessionStorage)', () => {
+    const KEY = 'alc-vein-tend-queue'
+    const stored = () => JSON.parse(sessionStorage.getItem(KEY)!) as { key: string; at: number; job: Record<string, unknown> }[]
+
+    /** module を読み込み直す (画面の読み込み直し)。診断ログも読み込み直した側のものを返す */
+    async function reload() {
+      vi.resetModules()
+      const q = await import('~/utils/vein-tend-queue')
+      const { snapshotVeinLines: snap } = await import('~/utils/vein-line-log')
+      const lines = () => snap().split('\n').filter(l => l.includes('PC VEIN TEND')).map(l => l.replace(/^.*?PC VEIN TEND/, 'TEND'))
+      return { q, lines }
+    }
+
+    it('★ 積むと全体を保存する。撮影そのもの (record) は保存せず、others は配列、認証ログの件はそのまま', () => {
+      const authLog = log(4, 2)
+      enqueueVeinTend({ ...hit(12, true), match: { id: 12, record: RECORD, studyIndex: 4, authLog }, authLogs: [authLog] })
+      enqueueVeinTend({ employeeId: 'emp-2', match: null, rotate: false, others: new Set([14, 13]) })
+      const s = stored()
+      expect(s.map(q => q.key)).toEqual(['12', '13,14'])
+      expect(s[0]!.job).toEqual({ employeeId: 'emp-1', match: { id: 12, record: null, studyIndex: 4, authLog }, rotate: true, others: [], authLogs: [authLog], scope: 'default' })
+      expect(s[1]!.job).toMatchObject({ match: null, others: [14, 13] })
+      expect(typeof s[0]!.at).toBe('number')
+      expect(sessionStorage.getItem(KEY)).not.toContain('"record":{')
+    })
+
+    it(`★ ${VEIN_TEND_QUEUE_MAX} 件を超えて捨てた後も、保存は残した件と合う`, () => {
+      for (let id = 1; id <= VEIN_TEND_QUEUE_MAX + 1; id++) enqueueVeinTend(hit(id))
+      expect(stored().map(q => q.key)).toEqual(Array.from({ length: VEIN_TEND_QUEUE_MAX }, (_, i) => String(i + 2)))
+    })
+
+    it('★ 取り出した時点 (走らせる前) で保存から消す: 走りかけで読み込み直された 1 件は回さない', async () => {
+      vi.useFakeTimers()
+      let release!: () => void
+      mod.relearnOnHit.mockImplementationOnce(() => new Promise<void>((r) => { release = r }))
+      enqueueVeinTend(hit(12))
+      enqueueVeinTend(hit(13))
+      const stop = startVeinTendRunner(runnerOpts())
+      await vi.advanceTimersByTimeAsync(0)
+      // 12 が走っている最中: 保存には 13 だけ
+      expect(mod.relearnOnHit).toHaveBeenCalledTimes(1)
+      expect(stored().map(q => q.key)).toEqual(['13'])
+      const { q } = await reload()
+      expect(q.pendingVeinTendCount()).toBe(1)
+      release()
+      stop()
+    })
+
+    it('★ 読み戻しで件が戻り、others は Set に直る。回すと record は null のまま本人の枠・他人の枠を手入れする', async () => {
+      enqueueVeinTend({ ...hit(12, true), others: new Set([13, 12]) })
+      enqueueVeinTend({ employeeId: 'emp-2', match: null, rotate: false, others: new Set([15]) })
+      const { q, lines } = await reload()
+      expect(q.pendingVeinTendCount()).toBe(2)
+      expect(lines()).toContain('TEND RESTORED 2')
+      // 読み戻しの後も保存は同じ件を指す (次の取り出しで消える)
+      expect(stored().map(x => x.key)).toEqual(['12', '15'])
+      vi.useFakeTimers()
+      const stop = q.startVeinTendRunner(runnerOpts())
+      await vi.advanceTimersByTimeAsync(VEIN_TEND_IDLE_MS * 3)
+      stop()
+      expect(mod.rotateVeinModuleRecord).toHaveBeenCalledWith(port, { id: 12, record: null }, 'emp-1', 'default', undefined)
+      expect(mod.relearnOnHit.mock.calls.map(c => c[1])).toEqual([12, 13, 15])
+      expect(q.pendingVeinTendCount()).toBe(0)
+      expect(stored()).toEqual([])
+    })
+
+    it(`★ 積んでから ${VEIN_TEND_RESTORE_MAX_AGE_MS / 60_000} 分を越えた件は読み戻さず捨てる (EXPIRED)`, async () => {
+      enqueueVeinTend(hit(12))
+      enqueueVeinTend(hit(13))
+      const s = stored()
+      s[0]!.at = Date.now() - VEIN_TEND_RESTORE_MAX_AGE_MS - 1
+      sessionStorage.setItem(KEY, JSON.stringify(s))
+      const { q, lines } = await reload()
+      expect(q.pendingVeinTendCount()).toBe(1)
+      expect(lines()).toEqual(expect.arrayContaining(['TEND EXPIRED 12', 'TEND RESTORED 1']))
+    })
+
+    it('全部が古ければ RESTORED は出さない。保存が無ければ何も出さず空で始める', async () => {
+      sessionStorage.setItem(KEY, JSON.stringify([{ key: '12', at: 0, job: { employeeId: 'e', match: null, rotate: false, others: [12] } }]))
+      let r = await reload()
+      expect(r.q.pendingVeinTendCount()).toBe(0)
+      expect(r.lines()).toEqual(['TEND EXPIRED 12'])
+      sessionStorage.removeItem(KEY)
+      r = await reload()
+      expect(r.q.pendingVeinTendCount()).toBe(0)
+      expect(r.lines()).toEqual([])
+    })
+
+    it('壊れた値は何も読まず黙って空で始める (投げない)', async () => {
+      const job = { employeeId: 'e', match: null, rotate: false, others: [12] }
+      const bad = [
+        '{',
+        '{}',
+        '[null]',
+        JSON.stringify([{ key: 12, at: 1, job }]),
+        JSON.stringify([{ key: '12', at: '1', job }]),
+        JSON.stringify([{ key: '12', at: 1 }]),
+        JSON.stringify([{ key: '12', at: 1, job: { ...job, employeeId: 1 } }]),
+        JSON.stringify([{ key: '12', at: 1, job: { ...job, others: {} } }]),
+        // 1 件でも壊れていれば全部読まない
+        JSON.stringify([{ key: '12', at: Date.now(), job }, null]),
+      ]
+      for (const v of bad) {
+        sessionStorage.setItem(KEY, v)
+        const { q, lines } = await reload()
+        expect(q.pendingVeinTendCount(), v).toBe(0)
+        expect(lines()).toEqual([])
+      }
+    })
+
+    it('sessionStorage が無い環境 (SSR 等) でも投げず、空で始まり、積んで回せる', async () => {
+      vi.stubGlobal('sessionStorage', undefined)
+      try {
+        expect(typeof sessionStorage).toBe('undefined')
+        const { q } = await reload()
+        expect(q.pendingVeinTendCount()).toBe(0)
+        q.enqueueVeinTend(hit(12))
+        expect(q.pendingVeinTendCount()).toBe(1)
+        vi.useFakeTimers()
+        const stop = q.startVeinTendRunner(runnerOpts())
+        await vi.advanceTimersByTimeAsync(0)
+        stop()
+        expect(q.pendingVeinTendCount()).toBe(0)
+      }
+      finally {
+        vi.unstubAllGlobals()
+      }
+    })
+
+    it('resetVeinTendQueue は保存も消す', () => {
+      enqueueVeinTend(hit(12))
+      resetVeinTendQueue()
+      expect(sessionStorage.getItem(KEY)).toBeNull()
     })
   })
 })
