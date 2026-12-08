@@ -64,6 +64,8 @@ const finger = vi.hoisted(() => ({ cb: null as (() => void) | null, off: vi.fn()
 const vein = vi.hoisted(() => ({
   isSupported: true,
   onFingerPlaced: vi.fn((cb: () => void) => { finger.cb = cb; return finger.off }),
+  // 待機中の照合をファームに任せる口 (Refs ippoan/alc-app#813)。ここは AUTO を知らないファームの形 (指の合図から照合する)
+  auto: { on: vi.fn(async () => false), off: vi.fn(async () => {}), remainingMs: () => 0, supported: () => false, held: () => false, waitResult: vi.fn(), onResult: vi.fn(() => () => {}) },
   isConnected: null as unknown as { value: boolean },
   connect: vi.fn(),
   // 直近の照合結果 (キオスクは撮り直しの提案を出さないが、共通の照合手順が via を読む)

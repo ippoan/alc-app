@@ -20,13 +20,14 @@
 import type { DeepReadonly, Ref } from 'vue'
 import type { RequestTokenScope } from '~/utils/api'
 import { isDevDeviceToken } from '~/utils/token-selection'
-import { identifyVeinModuleEmployee, prepareVeinModuleRecord, readVeinModuleStudy, relearnVeinModuleSlot } from '~/utils/vein-module'
+import { identifyVeinModuleEmployee, matchVeinModuleEmployee, prepareVeinModuleRecord, readVeinModuleStudy, relearnVeinModuleSlot } from '~/utils/vein-module'
 import { checkVeinModuleStudy } from '~/utils/api'
 import { addThisDeviceFinger } from '~/composables/useVeinAddDevice'
 import type { VeinModulePort } from '~/utils/vein-module'
 import { deleteVeinModuleEntry, loadVeinModuleEntries } from '~/utils/vein-db'
 import { redactVeinLine, snapshotVeinLines } from '~/utils/vein-line-log'
 import type { VeinMatchResult } from '~/composables/useVeinSerial'
+import { holdVeinAuto } from '~/composables/useVeinSerial'
 import { holdReloadWhile, useKioskScreen } from '~/composables/useKioskScreen'
 import type { AppUpdateApplyNowResult } from '~/utils/app-update-gate'
 
@@ -79,10 +80,8 @@ export const KIOSK_REMOTE_KEY = 'alc-kiosk-remote'
 /** 指静脈の端末 (Vein Station / Vein Base) のファームの更新の target (機体の FLAVOR で中身を引き分ける) */
 export const VEIN_FIRMWARE_TARGET = 'timecard-station'
 
-/** 指が置かれるのを待つ既定の時間 (人が端末の前に来るまで) */
-export const KIOSK_REMOTE_FINGER_WAIT_MS = 60_000
-/** 指を待てる上限 (MCP 側の待ちより短く) */
-const FINGER_WAIT_MAX_MS = 100_000
+/** `serial` の応答を待てる上限 (MCP 側の待ちより短く) */
+const SERIAL_WAIT_MAX_MS = 100_000
 
 export function readKioskRemoteEnabled(): boolean {
   try {
@@ -144,13 +143,12 @@ export function parseKioskCommand(data: unknown): KioskCommand | null {
 
 /** 遠隔操作に使う Vein Station の口 (`useVeinSerial` の一部) */
 export interface KioskRemotePort extends VeinModulePort {
-  say: (x: 'PLACE' | 'FAILED' | 'ENROLLED') => Promise<void>
+  say: (x: 'PLACE' | 'AGAIN' | 'FAILED' | 'ENROLLED') => Promise<void>
   enroll: (id: number, onPlace?: (n: number, total?: number) => void) => Promise<Uint8Array>
   verify: (id: number) => Promise<boolean>
-  identify: () => Promise<number | null>
+  identify: (onAgain?: () => void) => Promise<number | null>
   syncInfo: () => Promise<{ users: number, max: number }>
   request: (line: string, matchPrefix: string, timeoutMs: number) => Promise<string>
-  onFingerPlaced: (cb: () => void) => () => void
   lastMatch: Readonly<Ref<DeepReadonly<VeinMatchResult> | null>>
 }
 
@@ -189,26 +187,13 @@ function employeeId(v: unknown): string {
   return v
 }
 
-/** 指が置かれるまで待つ (`VEIN SAY PLACE` で案内してから)。時間切れは Error('finger_timeout') */
-async function waitFinger(deps: KioskRemoteDeps, ms: unknown): Promise<void> {
-  const limit = Math.min(Number(ms) > 0 ? Number(ms) : KIOSK_REMOTE_FINGER_WAIT_MS, FINGER_WAIT_MAX_MS)
+/**
+ * 「指を置いて」を案内する (`VEIN SAY PLACE`)。本番の照合と同じく指を待たずに、この後すぐ照合の命令を送る
+ * (指の待ちはファームの照合がする。Refs ippoan/alc-app#813)。案内・途中経過の失敗は無視する
+ */
+async function promptFinger(deps: KioskRemoteDeps): Promise<void> {
   await deps.progress({ done: false, stage: 'waiting_finger' }).catch(() => {})
-  let off: (() => void) | undefined
-  const placed = new Promise<void>((resolve) => {
-    off = deps.port.onFingerPlaced(resolve)
-  })
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('finger_timeout')), limit)
-  })
-  try {
-    await deps.port.say('PLACE').catch(() => {})
-    await Promise.race([placed, timeout])
-  }
-  finally {
-    off?.()
-    clearTimeout(timer)
-  }
+  await deps.port.say('PLACE').catch(() => {})
 }
 
 /** 照合の結果 (点数まで)。モジュールが返した最後の結果 */
@@ -218,7 +203,8 @@ function matchOf(port: KioskRemotePort): Record<string, unknown> | null {
 }
 
 /**
- * 命令を 1 つ実行して返事の中身を返す (`done: true`)。失敗は `ok: false` と理由。投げない
+ * 命令を 1 つ実行して返事の中身を返す (`done: true`)。失敗は `ok: false` と理由。投げない。
+ * 照合の op (`vein_verify` / `kiosk_flow`) の間は、画面が待機中の照合をファームに任せない ({@link holdVeinAuto})
  *
  * | op | args | 中身 |
  * |---|---|---|
@@ -227,8 +213,8 @@ function matchOf(port: KioskRemotePort): Record<string, unknown> | null {
  * | `vein_entries` | | 対応表 (誰をどの ID に置いたか。記録の中身は無い) |
  * | `vein_clear` | `id` | モジュールの ID の登録と、対応表のその ID の行を消す (モジュールが既に空でも対応表は消す。次の用意が書き直す) |
  * | `vein_prepare` | `employee_id` | キオスクと同じ手順でその人の記録をモジュールに用意する |
- * | `vein_verify` | `id?`, `wait_finger_ms?` | 指を待って照合 (id で 1:1、無ければ 1:N) |
- * | `kiosk_flow` | `employee_id`, `wait_finger_ms?` | 免許証で決まった後のキオスクの照合 (用意 → 指 → 1:1 → 乗務員の照会) |
+ * | `vein_verify` | `id?` | 「指を置いて」の後すぐ照合 (id で 1:1、無ければ 1:N) |
+ * | `kiosk_flow` | `employee_id` | 免許証で決まった後のキオスクの照合 (用意 → 「指を置いて」→ 本番と同じ `matchVeinModuleEmployee` → 乗務員の照会) |
  * | `serial` | `line`, `prefix`, `timeout_ms?` | 1 行送って応答 1 行 (伏せて返す) |
  * | `lines` | `n?` | 直近のシリアルの行 (伏せた写し) |
  * | `firmware_update` | | 指静脈の端末のファームを最新にする (数分かかる。書き終えると画面を読み込み直す) |
@@ -282,9 +268,11 @@ export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps):
         break
       case 'vein_verify': {
         const id = a.id === undefined || a.id === 0 ? null : moduleId(a.id)
-        await waitFinger(deps, a.wait_finger_ms)
-        const hit = id === null ? await port.identify() : (await port.verify(id) ? id : null)
-        result = { module_id: hit, match: matchOf(port) }
+        result = await holdVeinAuto(async () => {
+          await promptFinger(deps)
+          const hit = id === null ? await port.identify() : (await port.verify(id) ? id : null)
+          return { module_id: hit, match: matchOf(port) }
+        })
         break
       }
       case 'kiosk_flow': {
@@ -294,21 +282,25 @@ export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps):
           result = { module_id: null, reason: 'no_approved_record' }
           break
         }
-        await waitFinger(deps, a.wait_finger_ms)
-        const verified = await port.verify(id)
-        const outcome = verified ? await identifyVeinModuleEmployee(id, scope) : { kind: 'miss' as const }
-        result = {
-          module_id: id,
-          verified,
-          match: matchOf(port),
-          outcome: outcome.kind,
-          ...(outcome.kind === 'hit' ? { expected: outcome.employee.id === emp } : {}),
-        }
+        result = await holdVeinAuto(async () => {
+          await promptFinger(deps)
+          // 本番のキオスク (useVeinEmployeeIdentify の 1:1) と同じ照合: 1:N で当たった枠がその人のときだけ通し、外れたら
+          // 「もう一度」を鳴らして 1 回だけやり直す
+          const match = await matchVeinModuleEmployee(port, emp, undefined, () => port.say('AGAIN').catch(() => {}), scope)
+          const outcome = match ? await identifyVeinModuleEmployee(match.id, scope) : { kind: 'miss' as const }
+          return {
+            module_id: id,
+            verified: match !== null,
+            match: matchOf(port),
+            outcome: outcome.kind,
+            ...(outcome.kind === 'hit' ? { expected: outcome.employee.id === emp } : {}),
+          }
+        })
         break
       }
       case 'serial': {
         if (typeof a.line !== 'string' || typeof a.prefix !== 'string') throw new Error('line と prefix が要ります')
-        const timeout = Math.min(Number(a.timeout_ms) > 0 ? Number(a.timeout_ms) : 10_000, FINGER_WAIT_MAX_MS)
+        const timeout = Math.min(Number(a.timeout_ms) > 0 ? Number(a.timeout_ms) : 10_000, SERIAL_WAIT_MAX_MS)
         result = { line: redactVeinLine(await port.request(a.line, a.prefix, timeout)) }
         break
       }
