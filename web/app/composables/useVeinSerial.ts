@@ -159,6 +159,8 @@ export function formatVeinMatch(r: VeinMatchResult): string {
 
 /** `VEIN SAY` は読み取り中でもすぐ鳴るので capture より短くてよい */
 const SAY_TIMEOUT_MS = 5000
+/** `VEIN SAY` がほかの要求の応答待ちで弾かれたときの呼び直し。`VEIN AUTO ON` の応答上限 (3 秒) より長く待つ */
+const SAY_BUSY_RETRY = { intervalMs: 100, maxRetries: 40 }
 
 /**
  * `VEIN ENROLL` は 4 回置き、ファーム (ippoan/alc-app-s3#330) は 1 回置くごとに撮り直しを 5 回まで許す
@@ -679,7 +681,12 @@ export function useVeinSerial() {
   async function say(x: 'PLACE' | 'AGAIN' | 'ENROLLED' | 'FAILED'): Promise<void> {
     if (otaLocked) throw new Error(OTA_LOCKED_MESSAGE)
     try {
-      await tracked(arbiter.request(CLAIMANT_NAME, `VEIN SAY ${x}`, 'OK VEIN SAY', SAY_TIMEOUT_MS))
+      // 待機中の `VEIN AUTO ON` (応答まで数 ms) と重なっても弾かれないよう、空くまで待って送る
+      // (弾かれると照合の入口が「読み取れませんでした」になる。Refs ippoan/alc-app#813)
+      await requestWhenFree(() => {
+        if (otaLocked) return Promise.reject(new Error(OTA_LOCKED_MESSAGE))
+        return tracked(arbiter.request(CLAIMANT_NAME, `VEIN SAY ${x}`, 'OK VEIN SAY', SAY_TIMEOUT_MS))
+      }, SAY_BUSY_RETRY)
     } catch (e) {
       if (extractVeinErrReason((e as Error).message) === 'NO_SPEAKER') return
       throw e

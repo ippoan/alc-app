@@ -1614,6 +1614,34 @@ describe('useVeinSerial', () => {
       expect(vein.lastMatch.value).toMatchObject({ id: 12, studyIndex: null })
     })
 
+    it('★ AUTO ON の応答待ちの間に say しても弾かれず、ON の応答の後に鳴らす。待つ間に書き込みの錠が掛かれば送らない', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const on = vein.auto.on(120)
+      await vi.advanceTimersByTimeAsync(0)
+      const say = vein.say('PLACE')
+      await vi.advanceTimersByTimeAsync(100)
+      expect(dev.writes.at(-1)).toBe('VEIN AUTO ON 120\n')
+      await reply(dev, 'OK VEIN AUTO ON 120\n')
+      await expect(on).resolves.toBe(true)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(dev.writes.at(-1)).toBe('VEIN SAY PLACE\n')
+      await reply(dev, 'OK VEIN SAY PLACE\n')
+      await expect(say).resolves.toBeUndefined()
+
+      const on2 = vein.auto.on(120)
+      await vi.advanceTimersByTimeAsync(0)
+      const locked = vein.say('AGAIN')
+      const assertion = expect(locked).rejects.toThrow()
+      vein.ota.begin()
+      await vi.advanceTimersByTimeAsync(100)
+      await assertion
+      expect(dev.writes.at(-1)).toBe('VEIN AUTO ON 120\n')
+      vein.ota.end()
+      await reply(dev, 'OK VEIN AUTO ON 120\n')
+      await on2
+    })
+
     it('holdVeinAuto の間は held (投げても戻す)', async () => {
       await load()
       expect(vein.auto.held()).toBe(false)
