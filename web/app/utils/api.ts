@@ -1057,7 +1057,7 @@ export interface VeinAuthShotFields {
     slot: number | null
     hit: 'self' | 'other' | 'none'
     score: number | null
-    thresholds: number[] | null
+    thresholds: readonly number[] | null
     /** どの層で当たったか・静脈の行の規則・各層が当てた枠・違う枠の静脈の点数 (ファームの `VIA= RULE= FV= FP= FVSCORE=`。古いファームは null) */
     via?: 'FV' | 'FP' | null
     rule?: string | null

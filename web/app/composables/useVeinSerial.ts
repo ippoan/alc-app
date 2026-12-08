@@ -748,7 +748,7 @@ export function useVeinSerial() {
    * 不一致は `record: null`)。`score`・`thresholds` はモジュールの点数・閾値、`firmware` はファームの版 (無ければ null)。途中の「離して」はファームが鳴らさず、当たったときだけ最後に鳴らす。
    * 古いファーム (`KEEP` を知らない) は {@link VEIN_IDENTIFY_KEEP_UNSUPPORTED} の Error。ほかの失敗は reason の Error
    */
-  async function identifyKeep(onAgain?: () => void): Promise<{ id: number | null; record: Uint8Array | null; score: number | null; thresholds: number[] | null; via: 'FV' | 'FP' | null; rule: string | null; fvSlot: number | null; fpSlot: number | null; fvScore: number | null; firmware: string | null }> {
+  async function identifyKeep(onAgain?: () => void): Promise<{ id: number | null; record: Uint8Array | null; score: number | null; thresholds: readonly number[] | null; via: 'FV' | 'FP' | null; rule: string | null; fvSlot: number | null; fpSlot: number | null; fvScore: number | null; firmware: string | null }> {
     const prefix = 'VEIN RECORD 1 '
     const endPrefix = `${prefix}END `
     const chunks: Array<{ offset: number; bytes: Uint8Array }> = []
