@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { readAlcohol, toAlcoholReading, alcoholResultLabel, alcoholResultClass, alcoholTone, punchTenkoOf, punchTimeSourceOf, MEASUREMENT_STALE_AFTER_MS } from '~/utils/alcohol'
+import { readAlcohol, toAlcoholReading, alcoholResultLabel, alcoholResultClass, alcoholTone, punchTenkoOf, punchTimeSourceOf, MEASUREMENT_STALE_AFTER_MS, measurementInterruptedLabel } from '~/utils/alcohol'
 
 describe('readAlcohol', () => {
   it('CoreS3 の payload (正常) を読む', () => {
@@ -235,5 +235,15 @@ describe('punchTenkoOf の測定の中断 (Refs ippoan/alc-app#857)', () => {
 
   it('「今」を渡さなければ現在時刻で測る', () => {
     expect(punchTenkoOf({ measurement_id: MID, measurement_status: 'started', punched_at: new Date().toISOString() })?.statusLabel).toBe('測定中')
+  })
+})
+
+describe('measurementInterruptedLabel (Refs ippoan/alc-app#857)', () => {
+  it('やめ方ごとの語。無い・知らない値は「中断」だけ', () => {
+    expect(measurementInterruptedLabel('cancel')).toBe('中断 (キャンセル)')
+    expect(measurementInterruptedLabel('left')).toBe('中断 (画面を離れた)')
+    expect(measurementInterruptedLabel(null)).toBe('中断')
+    expect(measurementInterruptedLabel(undefined)).toBe('中断')
+    expect(measurementInterruptedLabel('unknown')).toBe('中断')
   })
 })

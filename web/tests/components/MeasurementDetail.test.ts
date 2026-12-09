@@ -186,3 +186,32 @@ describe('MeasurementDetail — 血圧を外す (Refs ippoan/alc-app#676)', () =
     wrapper.unmount()
   })
 })
+
+describe('MeasurementDetail — 中断した測定の状態 (Refs ippoan/alc-app#857)', () => {
+  /** 「状態」の札 (文言と class) */
+  function statusBadge(wrapper: Awaited<ReturnType<typeof mountDetail>>) {
+    return wrapper.findAll('span.rounded-full').find(s => s.element.previousElementSibling?.textContent === '状態')!
+  }
+
+  it.each([
+    ['cancel', '中断 (キャンセル)'],
+    ['left', '中断 (画面を離れた)'],
+    [null, '中断'],
+    [undefined, '中断'],
+  ] as const)('interrupt_reason が %s なら「%s」を灰で出す (顔写真があっても「顔認証済」にしない)', async (interrupt_reason, label) => {
+    const wrapper = await mountDetail({ status: 'interrupted', interrupt_reason, face_photo_url: 'https://example.com/f.jpg' })
+    const badge = statusBadge(wrapper)
+    expect(badge.text()).toBe(label)
+    expect(badge.classes()).toEqual(expect.arrayContaining(['bg-gray-100', 'text-gray-600']))
+    wrapper.unmount()
+  })
+
+  it('完了・開始は今どおり', async () => {
+    const done = await mountDetail()
+    expect(statusBadge(done).text()).toBe('完了')
+    done.unmount()
+    const started = await mountDetail({ status: 'started' })
+    expect(statusBadge(started).text()).toBe('開始')
+    started.unmount()
+  })
+})

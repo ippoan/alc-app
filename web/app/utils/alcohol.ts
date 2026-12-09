@@ -152,6 +152,14 @@ const INTERRUPT_REASON_LABEL: Record<string, string> = {
 }
 
 /**
+ * 中断した測定の添え書き (打刻履歴・測定の詳細で同じ語)。やめ方が無い・知らない値なら「中断」だけ
+ * (Refs ippoan/alc-app#857)
+ */
+export function measurementInterruptedLabel(reason: string | null | undefined): string {
+  return INTERRUPT_REASON_LABEL[reason ?? ''] ?? '中断'
+}
+
+/**
  * 点呼の状態の添え書き (`punchTenkoOf` の `statusLabel`)。backend の CSV の「点呼記録」(済・判定待ち・中止・未) と同じ切り方で、
  * 済は出さない。サーバが欄を返さない間 (null / 欠落) は確定待ちと言わない — 分からないものを待ちと見せない。
  * 点呼のセッションが無い行は、測定の状態で「中断」「測定中」を出し分ける (Refs ippoan/alc-app#857)。
@@ -168,7 +176,7 @@ function punchTenkoStatusLabel(
   if (status === 'cancelled' || status === 'interrupted') return '中止'
   if (status) return '点呼中'
   if (p.measurement_status === 'interrupted') {
-    return INTERRUPT_REASON_LABEL[p.measurement_interrupt_reason ?? ''] ?? '中断'
+    return measurementInterruptedLabel(p.measurement_interrupt_reason)
   }
   if (p.measurement_status === 'started') {
     // 打刻の時刻が無い・読めない行は経過が測れないので「測定中」のまま (NaN の比較は false)
