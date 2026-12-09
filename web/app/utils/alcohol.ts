@@ -84,7 +84,8 @@ export interface PunchTenko {
   methodLabel: string
   /**
    * 状態の添え書き。記録まで済んだ回は null。`判定待ち` (運行管理者の判定待ち) / `中止` / `点呼中` (セッションが途中) /
-   * `確定待ち` (測定に点呼のセッションがまだ無い)
+   * `中断` (`中断 (キャンセル)` / `中断 (画面を離れた)`。測定を途中でやめた、または始まったまま 10 分を過ぎた) /
+   * `測定中` (測定が始まって 10 分以内) / `確定待ち` (測定に点呼のセッションがまだ無い)
    */
   statusLabel: string | null
   /** アルコールの結果。測定がまだ結果を持たない (測定中・取り止め) ときは null */
@@ -99,8 +100,10 @@ export interface PunchTenko {
 export function punchTenkoOf(
   p: Pick<
     TimePunchWithDevice,
-    'measurement_id' | 'alcohol_level' | 'result' | 'tenko_recorded' | 'tenko_status' | 'tenko_method' | 'manager_judgment_method'
-  >,
+    | 'measurement_id' | 'alcohol_level' | 'result' | 'tenko_recorded' | 'tenko_status' | 'tenko_method' | 'manager_judgment_method'
+    | 'measurement_status' | 'measurement_interrupt_reason'
+  > & Partial<Pick<TimePunchWithDevice, 'punched_at'>>,
+  now: number = Date.now(),
 ): PunchTenko | null {
   if (!p.measurement_id) return null
   const value = typeof p.alcohol_level === 'number' ? p.alcohol_level : null
@@ -113,7 +116,7 @@ export function punchTenkoOf(
     : null
   return {
     methodLabel: p.tenko_method ? tenkoMethodLabel(p.tenko_method, p.manager_judgment_method) : '点呼',
-    statusLabel: punchTenkoStatusLabel(p.tenko_status, p.tenko_recorded),
+    statusLabel: punchTenkoStatusLabel(p, now),
     alcohol,
   }
 }
@@ -137,13 +140,47 @@ export function punchTimeSourceOf(p: Pick<TimePunchWithDevice, 'punched_at_sourc
 }
 
 /**
- * 点呼の状態の添え書き (`punchTenkoOf` の `statusLabel`)。backend の CSV の「点呼記録」(済・判定待ち・中止・未) と同じ切り方で、
- * 済は出さない。サーバが欄を返さない間 (null / 欠落) は確定待ちと言わない — 分からないものを待ちと見せない
+ * 測定が始まったまま (`measurement_status === 'started'`) の行を「中断」と見なすまでの時間 (打刻からの経過)。
+ * 画面からの「中断」の送信が届かなかった回 (電源断・通信断) の受け皿 (Refs ippoan/alc-app#857)
  */
-function punchTenkoStatusLabel(status: string | null | undefined, recorded: boolean | null | undefined): string | null {
+export const MEASUREMENT_STALE_AFTER_MS = 10 * 60 * 1000
+
+/** 測定の中断のやめ方ごとの添え書き */
+const INTERRUPT_REASON_LABEL: Record<string, string> = {
+  cancel: '中断 (キャンセル)',
+  left: '中断 (画面を離れた)',
+}
+
+/**
+ * 中断した測定の添え書き (打刻履歴・測定の詳細で同じ語)。やめ方が無い・知らない値なら「中断」だけ
+ * (Refs ippoan/alc-app#857)
+ */
+export function measurementInterruptedLabel(reason: string | null | undefined): string {
+  return INTERRUPT_REASON_LABEL[reason ?? ''] ?? '中断'
+}
+
+/**
+ * 点呼の状態の添え書き (`punchTenkoOf` の `statusLabel`)。backend の CSV の「点呼記録」(済・判定待ち・中止・未) と同じ切り方で、
+ * 済は出さない。サーバが欄を返さない間 (null / 欠落) は確定待ちと言わない — 分からないものを待ちと見せない。
+ * 点呼のセッションが無い行は、測定の状態で「中断」「測定中」を出し分ける (Refs ippoan/alc-app#857)。
+ * 測定の状態を返さない古い backend では今どおり
+ */
+function punchTenkoStatusLabel(
+  p: Pick<TimePunchWithDevice, 'tenko_status' | 'tenko_recorded' | 'measurement_status' | 'measurement_interrupt_reason'>
+    & Partial<Pick<TimePunchWithDevice, 'punched_at'>>,
+  now: number,
+): string | null {
+  const status = p.tenko_status
   if (status === 'completed') return null
   if (status === 'judgment_pending') return '判定待ち'
   if (status === 'cancelled' || status === 'interrupted') return '中止'
   if (status) return '点呼中'
-  return recorded === false ? '確定待ち' : null
+  if (p.measurement_status === 'interrupted') {
+    return measurementInterruptedLabel(p.measurement_interrupt_reason)
+  }
+  if (p.measurement_status === 'started') {
+    // 打刻の時刻が無い・読めない行は経過が測れないので「測定中」のまま (NaN の比較は false)
+    return now - new Date(p.punched_at ?? '').getTime() > MEASUREMENT_STALE_AFTER_MS ? '中断' : '測定中'
+  }
+  return p.tenko_recorded === false ? '確定待ち' : null
 }

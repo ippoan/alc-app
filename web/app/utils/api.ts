@@ -562,11 +562,19 @@ export async function getBpCount(employeeId: string): Promise<BpCount> {
   return request<BpCount>(`/api/measurements/bp-count?employee_id=${encodeURIComponent(employeeId)}`, {}, 'measurement-bp')
 }
 
-/** 測定レコードを更新 (血圧測定台の 4 本のうちの 1 本、Refs #353) */
-export async function updateMeasurement(id: string, data: Record<string, unknown>): Promise<UpdatedMeasurement> {
+/**
+ * 測定レコードを更新 (血圧測定台の 4 本のうちの 1 本、Refs #353)。
+ * `keepalive` = 画面を離れる瞬間 (pagehide / unmount) の送信。ページが消えても送り切る (Refs ippoan/alc-app#857)
+ */
+export async function updateMeasurement(
+  id: string,
+  data: Record<string, unknown>,
+  opts: { keepalive?: boolean } = {},
+): Promise<UpdatedMeasurement> {
   return request<UpdatedMeasurement>(`/api/measurements/${id}`, {
     method: 'PUT',
     body: JSON.stringify(data),
+    ...opts,
   }, 'measurement-bp')
 }
 

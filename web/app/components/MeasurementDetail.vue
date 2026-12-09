@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ApiMeasurement } from '~/types'
-import { alcoholResultClass, alcoholResultLabel } from '~/utils/alcohol'
+import { alcoholResultClass, alcoholResultLabel, measurementInterruptedLabel } from '~/utils/alcohol'
 import { excludeMeasurementBp } from '~/utils/api'
 
 const props = defineProps<{
@@ -75,12 +75,15 @@ function formatDate(iso: string) {
 
 function statusLabel(m: ApiMeasurement) {
   if (m.status === 'completed') return '完了'
+  // 結果を持たない段でやめた測定 (Refs ippoan/alc-app#857)
+  if (m.status === 'interrupted') return measurementInterruptedLabel(m.interrupt_reason)
   if (m.face_photo_url) return '顔認証済'
   return '開始'
 }
 
 function statusColor(m: ApiMeasurement) {
   if (m.status === 'completed') return 'bg-green-100 text-green-800'
+  if (m.status === 'interrupted') return 'bg-gray-100 text-gray-600'
   if (m.face_photo_url) return 'bg-blue-100 text-blue-800'
   return 'bg-gray-100 text-gray-600'
 }

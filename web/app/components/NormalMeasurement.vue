@@ -938,6 +938,44 @@ const showCancel = computed(() => step.value !== 'nfc' && step.value !== 'result
 type ResetBy = 'next' | 'finish' | 'cancel' | 'it-call-end' | 'it-judged-timeout'
 const RESET_BLOCKED_DURING_IT_CALL: ReadonlySet<ResetBy> = new Set(['next', 'finish', 'cancel'])
 
+/**
+ * 結果を持たない段 (この段でやめた測定は「中断」として送る。Refs ippoan/alc-app#857)。
+ * 結果の段・保存中・確定待ち・IT点呼 は送らない — 結果を持つ回は完了の PUT が記録する
+ */
+const INTERRUPTIBLE_STEPS: ReadonlySet<NormalMeasurementStep> = new Set(['choice', 'vehicle', 'medical', 'measuring'])
+/** 「中断」を送った測定の id。同じ id に 2 回送らない (pagehide の後の unmount 等) */
+const interruptSentIds = new Set<string>()
+
+/**
+ * 途中でやめた測定を「中断」としてサーバへ送る (Refs ippoan/alc-app#857)。打刻履歴が「確定待ち」の
+ * まま続きがあるように見えないため。`cancel` = 「キャンセル」ボタン / `left` = 画面を離れた
+ * (keepalive 付き — ページが消えても送り切る)。結果は待たず、失敗は捨てる (届かなかった回は
+ * 打刻履歴の側が測定の開始からの経過時間で「中断」と見なす)
+ */
+function sendInterrupted(reason: 'cancel' | 'left') {
+  const id = activeMeasurementId.value
+  if (!id || interruptSentIds.has(id)) return
+  if (!INTERRUPTIBLE_STEPS.has(step.value) || isSaving.value || measurementResult.value) return
+  if (tenkoPending.value || itActive.value) return
+  interruptSentIds.add(id)
+  const body = { status: 'interrupted', interrupt_reason: reason }
+  void (async () => {
+    try {
+      await (reason === 'left' ? updateMeasurement(id, body, { keepalive: true }) : updateMeasurement(id, body))
+    }
+    catch (e) {
+      console.warn('[Measurement] interrupted PUT failed:', e)
+    }
+  })()
+}
+
+const onPageHide = () => sendInterrupted('left')
+onMounted(() => window.addEventListener('pagehide', onPageHide))
+onUnmounted(() => {
+  window.removeEventListener('pagehide', onPageHide)
+  sendInterrupted('left')
+})
+
 // リセット
 function reset(by: ResetBy) {
   // IT点呼 の判定待ちで戻る回は 1 行残す (端末のログは R2 に上がるので、判定待ちのまま残った
@@ -945,6 +983,8 @@ function reset(by: ResetBy) {
   if (itAwaitingJudgment.value) console.warn(`[Measurement] reset during IT call by ${by}`)
   // 通話中に「次の測定へ」等が届いても切らない (判定待ちの画面には出していない口。念のための守り)
   if (itCallLive.value && RESET_BLOCKED_DURING_IT_CALL.has(by)) return
+  // 結果を持たない段の「キャンセル」は「中断」として送る (下で id が null に戻る前に)
+  if (by === 'cancel') sendInterrupted('cancel')
   stopItJudgedReset()
   itCallEndConfirming.value = false
   itCall?.stop()

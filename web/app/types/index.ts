@@ -180,7 +180,10 @@ export interface ApiMeasurement {
   measured_at: string
   created_at: string
   updated_at: string
-  status: 'started' | 'completed'
+  /** `interrupted` = 結果を持たない段でやめた測定 (Refs ippoan/alc-app#857) */
+  status: 'started' | 'completed' | 'interrupted'
+  /** やめ方 (`cancel` = キャンセルのボタン / `left` = 画面を離れた)。中断でない・古い backend では null / 欠落 */
+  interrupt_reason?: 'cancel' | 'left' | null
   face_verified?: boolean | null
   // Medical data (BLE Medical Gateway)
   temperature?: number | null
@@ -1088,6 +1091,10 @@ export interface TimePunchWithDevice {
   tenko_method?: string | null
   /** IT点呼 を運行管理者が通話 (`it`) と対面 (`in_person`) のどちらで確定したか */
   manager_judgment_method?: string | null
+  /** 結ばれた測定の状態 (Refs ippoan/alc-app#857)。古い backend・結ばれていない行では null / 欠落 */
+  measurement_status?: 'started' | 'completed' | 'interrupted' | null
+  /** 結ばれた測定を中断したやめ方 (`cancel` / `left`)。中断でない・古い backend では null / 欠落 */
+  measurement_interrupt_reason?: 'cancel' | 'left' | null
   punched_at: string
   /** `punched_at` が端末の時計 (`device`) か受信の時刻 (`received`。画面からの打刻・端末の時計が合う前) か。古い backend は返さない */
   punched_at_source?: 'device' | 'received' | null

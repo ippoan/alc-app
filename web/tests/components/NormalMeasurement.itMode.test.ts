@@ -714,3 +714,23 @@ describe('NormalMeasurement — itMode: 保存と通話', () => {
     wrapper.unmount()
   })
 })
+
+describe('NormalMeasurement — IT点呼 の測定中は「中断」を送らない (Refs ippoan/alc-app#857)', () => {
+  it('itMode で測定の段まで進んで画面を離れても送らない (itMode なしなら送る)', async () => {
+    for (const itMode of [true, false]) {
+      updateMeasurementMock.mockClear()
+      const wrapper = await mountIt(itMode)
+      await touch(wrapper, 'driver_license')
+      await wrapper.find('[data-testid="choice-alcohol"]').trigger('click')
+      await wrapper.vm.$nextTick()
+      wrapper.findComponent(BleStatusStub).vm.$emit('skip')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findComponent(AlcMeasurementStub).exists()).toBe(true)
+
+      wrapper.unmount()
+
+      const interrupted = updateMeasurementMock.mock.calls.filter(c => (c[1] as Record<string, unknown>).status === 'interrupted')
+      expect(interrupted).toHaveLength(itMode ? 0 : 1)
+    }
+  })
+})
