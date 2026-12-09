@@ -2,6 +2,7 @@
 import type { ApiEmployee, TenkoCompany, TenkoOffice, TenkoOfficeCarinsBase, TenkoOfficeCarinsBaseKey, TenkoOfficeInput, TenkoOfficeVehicle } from '~/types'
 import { createTenkoOffice, deleteTenkoOffice, getEmployees, getTenkoOffices, listCamHostKeys, listTenkoCompanies, updateTenkoOffice } from '~/utils/api'
 import { lastDeviceId } from '~/utils/token-selection'
+import { filterChecklist } from '~/utils/checklist-filter'
 
 /** 保存・削除が通ったら出す (「点呼の届出」の画面で事業者の表を読み直すため) */
 const emit = defineEmits<{ saved: [] }>()
@@ -111,6 +112,26 @@ function deviceAlsoIn(deviceId: string, row: Row): string {
   return rows.value.filter(r => r.id !== row.id && r.device_ids.includes(deviceId)).map(r => companyLabel(r) ? `${companyLabel(r)} ${r.name}` : r.name).join('、')
 }
 
+/** 営業所の行の中のチェックボックスの一覧の種類 (検索欄と「選択中だけ」を一覧ごとに持つ) */
+type ListKind = 'manager' | 'carins-base' | 'vehicle' | 'device'
+/** 検索欄の文字と「選択中だけ」。鍵は `<行の鍵>:<一覧の種類>` */
+const queries = reactive<Record<string, string>>({})
+const selectedOnly = reactive<Record<string, boolean>>({})
+function filterKey(row: Row, i: number, kind: ListKind): string {
+  return `${keyOf(row, i)}:${kind}`
+}
+
+/** 一覧に出す項目。判定は `filterChecklist` (選んである項目は隠さない) */
+function shown<T>(row: Row, i: number, kind: ListKind, items: readonly T[], isSelected: (item: T) => boolean, texts: (item: T) => (string | null)[]): T[] {
+  const k = filterKey(row, i, kind)
+  return filterChecklist(items, { query: queries[k] ?? '', selectedOnly: !!selectedOnly[k], isSelected, texts })
+}
+const shownManagers = (row: Row, i: number) => shown(row, i, 'manager', managers.value, m => row.manager_ids.includes(m.id), m => [m.name])
+const shownBases = (row: Row, i: number) => shown(row, i, 'carins-base', carinsBases.value,
+  b => row.carins_bases.some(s => s.use_base === b.use_base && s.user_name === b.user_name), b => [b.use_base, b.user_name])
+const shownVehicles = (row: Row, i: number) => shown(row, i, 'vehicle', vehicles.value, v => row.vehicle_ids.includes(v.id), v => [v.registration_number, v.display_name])
+const shownDevices = (row: Row, i: number) => shown(row, i, 'device', devices.value, d => row.device_ids.includes(d.device_id), d => [deviceName(d), d.device_id])
+
 /** チェックボックスの値 (組の 2 項目だけ。v-model の配列と形をそろえる) */
 function baseKey(b: TenkoOfficeCarinsBase): TenkoOfficeCarinsBaseKey {
   return { use_base: b.use_base, user_name: b.user_name }
@@ -213,8 +234,15 @@ const inputClass = 'w-full border rounded-lg px-2 py-1.5 text-sm'
       <fieldset class="space-y-1">
         <legend class="text-sm text-gray-500">所属する運行管理者</legend>
         <p v-if="!managers.length" class="text-xs text-gray-500">運行管理者がまだいません</p>
+        <div v-else class="flex flex-wrap items-center gap-3">
+          <input v-model="queries[filterKey(row, i, 'manager')]" type="search" placeholder="検索" class="border rounded-lg px-2 py-1 text-sm w-48" data-testid="tenko-office-manager-search">
+          <label class="flex items-center gap-1 text-xs text-gray-600">
+            <input v-model="selectedOnly[filterKey(row, i, 'manager')]" type="checkbox" data-testid="tenko-office-manager-selected-only">
+            選択中だけ
+          </label>
+        </div>
         <div class="flex flex-wrap gap-x-4 gap-y-1">
-          <label v-for="m in managers" :key="m.id" class="flex items-center gap-1 text-sm text-gray-800">
+          <label v-for="m in shownManagers(row, i)" :key="m.id" class="flex items-center gap-1 text-sm text-gray-800">
             <input v-model="row.manager_ids" type="checkbox" :value="m.id" data-testid="tenko-office-manager">
             {{ m.name }}
           </label>
@@ -224,8 +252,15 @@ const inputClass = 'w-full border rounded-lg px-2 py-1.5 text-sm'
       <fieldset class="space-y-1">
         <legend class="text-sm text-gray-500">車検証の使用の本拠・使用者</legend>
         <p v-if="!carinsBases.length" class="text-xs text-gray-500">車検証が取り込まれていません</p>
+        <div v-else class="flex flex-wrap items-center gap-3">
+          <input v-model="queries[filterKey(row, i, 'carins-base')]" type="search" placeholder="検索" class="border rounded-lg px-2 py-1 text-sm w-48" data-testid="tenko-office-carins-base-search">
+          <label class="flex items-center gap-1 text-xs text-gray-600">
+            <input v-model="selectedOnly[filterKey(row, i, 'carins-base')]" type="checkbox" data-testid="tenko-office-carins-base-selected-only">
+            選択中だけ
+          </label>
+        </div>
         <div class="flex flex-col gap-1">
-          <label v-for="b in carinsBases" :key="`${b.use_base}\n${b.user_name}`" class="flex items-center gap-1 text-sm text-gray-800">
+          <label v-for="b in shownBases(row, i)" :key="`${b.use_base}\n${b.user_name}`" class="flex items-center gap-1 text-sm text-gray-800">
             <input v-model="row.carins_bases" type="checkbox" :value="baseKey(b)" data-testid="tenko-office-carins-base">
             {{ b.use_base }} / {{ b.user_name }}
             <span class="text-xs text-gray-500">({{ b.vehicle_count }} 台)</span>
@@ -237,8 +272,15 @@ const inputClass = 'w-full border rounded-lg px-2 py-1.5 text-sm'
       <fieldset class="space-y-1">
         <legend class="text-sm text-gray-500">手で選ぶ車両 (車検証と違うとき・車検証の無い車両)</legend>
         <p v-if="!vehicles.length" class="text-xs text-gray-500">車両マスタに車両がありません</p>
+        <div v-else class="flex flex-wrap items-center gap-3">
+          <input v-model="queries[filterKey(row, i, 'vehicle')]" type="search" placeholder="検索" class="border rounded-lg px-2 py-1 text-sm w-48" data-testid="tenko-office-vehicle-search">
+          <label class="flex items-center gap-1 text-xs text-gray-600">
+            <input v-model="selectedOnly[filterKey(row, i, 'vehicle')]" type="checkbox" data-testid="tenko-office-vehicle-selected-only">
+            選択中だけ
+          </label>
+        </div>
         <div class="flex flex-wrap gap-x-4 gap-y-1">
-          <label v-for="v in vehicles" :key="v.id" class="flex items-center gap-1 text-sm text-gray-800">
+          <label v-for="v in shownVehicles(row, i)" :key="v.id" class="flex items-center gap-1 text-sm text-gray-800">
             <input v-model="row.vehicle_ids" type="checkbox" :value="v.id" data-testid="tenko-office-vehicle">
             {{ v.registration_number }}<template v-if="v.display_name"> ({{ v.display_name }})</template>
             <span v-if="otherOfficeName(v, row)" class="text-xs text-gray-500" data-testid="tenko-office-vehicle-elsewhere">— いまは {{ otherOfficeName(v, row) }}</span>
@@ -249,8 +291,15 @@ const inputClass = 'w-full border rounded-lg px-2 py-1.5 text-sm'
       <fieldset class="space-y-1">
         <legend class="text-sm text-gray-500">置いてある点呼端末 (車両番号の候補でこの営業所の車両を先に出す。1 台を複数の営業所で共用できる)</legend>
         <p v-if="!devices.length" class="text-xs text-gray-500">点呼端末がありません</p>
+        <div v-else class="flex flex-wrap items-center gap-3">
+          <input v-model="queries[filterKey(row, i, 'device')]" type="search" placeholder="検索" class="border rounded-lg px-2 py-1 text-sm w-48" data-testid="tenko-office-device-search">
+          <label class="flex items-center gap-1 text-xs text-gray-600">
+            <input v-model="selectedOnly[filterKey(row, i, 'device')]" type="checkbox" data-testid="tenko-office-device-selected-only">
+            選択中だけ
+          </label>
+        </div>
         <div class="flex flex-wrap gap-x-4 gap-y-1">
-          <label v-for="d in devices" :key="d.device_id" class="flex items-center gap-1 text-sm text-gray-800">
+          <label v-for="d in shownDevices(row, i)" :key="d.device_id" class="flex items-center gap-1 text-sm text-gray-800">
             <input v-model="row.device_ids" type="checkbox" :value="d.device_id" data-testid="tenko-office-device">
             {{ deviceName(d) }}
             <span v-if="d.device_id === thisDeviceId" class="text-xs font-medium text-blue-700" data-testid="tenko-office-this-device">(この端末)</span>

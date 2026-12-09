@@ -113,6 +113,54 @@ describe('TenkoOfficeManager', () => {
     expect(api.updateTenkoOffice.mock.calls[0][1].device_ids).toEqual(['alarm:aa11bb22cc33dd44'])
   })
 
+  it('一覧ごとの検索欄で絞る。全角半角・大文字小文字・空白を区別せず、選んである項目は隠さない', async () => {
+    const w = await mountIt()
+    const labels = (i: number, id: string) => cards(w)[i]!.findAll(`[data-testid="${id}"]`).map(e => e.element.parentElement!.textContent!.replace(/\s+/g, ' ').trim())
+    // 車両: 帯広営業所 (何も選んでいない) で登録番号を絞る
+    await btn(w, 1, 'tenko-office-vehicle-search').setValue('帯広１００')
+    expect(labels(1, 'tenko-office-vehicle')).toEqual(['帯広100か5678'])
+    // 本社営業所は v1 を選んでいるので、一致しなくても残す
+    await btn(w, 0, 'tenko-office-vehicle-search').setValue('帯広')
+    expect(labels(0, 'tenko-office-vehicle').map(t => t.split(' ')[0])).toEqual(['品川100あ1234', '帯広100か5678'])
+    // 端末: 名前でも ID でも絞れる
+    await btn(w, 1, 'tenko-office-device-search').setValue('5DE9 5ff4')
+    expect(labels(1, 'tenko-office-device')).toEqual(['名前の無い機体 5de95ff4'])
+    await btn(w, 1, 'tenko-office-device-search').setValue('長崎')
+    expect(labels(1, 'tenko-office-device')).toEqual(['長崎の点呼端末 aa11bb22 — ほかに 架空運輸 本社営業所'])
+    // 運行管理者・車検証の組
+    await btn(w, 1, 'tenko-office-manager-search').setValue('管理')
+    expect(labels(1, 'tenko-office-manager')).toEqual(['管理 次郎'])
+    await btn(w, 1, 'tenko-office-carins-base-search').setValue('佐賀')
+    expect(labels(1, 'tenko-office-carins-base')[0]).toContain('佐賀県佐賀市 / 一歩運輸')
+    expect(labels(1, 'tenko-office-carins-base')).toHaveLength(1)
+    // 絞り込みは営業所の行ごと (帯広の検索は本社の端末一覧に効かない)
+    expect(labels(0, 'tenko-office-device')).toHaveLength(2)
+  })
+
+  it('「選択中だけ」で選んである項目だけを出す。絞った後に選んだ項目は外すまで残る', async () => {
+    api.updateTenkoOffice.mockResolvedValue(OFFICES.offices[0])
+    const w = await mountIt()
+    await btn(w, 0, 'tenko-office-vehicle-selected-only').setValue(true)
+    expect(cards(w)[0]!.findAll('[data-testid="tenko-office-vehicle"]')).toHaveLength(1)
+    await btn(w, 0, 'tenko-office-carins-base-selected-only').setValue(true)
+    expect(cards(w)[0]!.findAll('[data-testid="tenko-office-carins-base"]')).toHaveLength(1)
+    await btn(w, 0, 'tenko-office-manager-selected-only').setValue(true)
+    expect(cards(w)[0]!.findAll('[data-testid="tenko-office-manager"]')).toHaveLength(1)
+    await btn(w, 0, 'tenko-office-device-selected-only').setValue(true)
+    expect(cards(w)[0]!.findAll('[data-testid="tenko-office-device"]')).toHaveLength(1)
+    // 帯広営業所は何も選んでいないので空になる
+    await btn(w, 1, 'tenko-office-device-selected-only').setValue(true)
+    expect(cards(w)[1]!.findAll('[data-testid="tenko-office-device"]')).toHaveLength(0)
+    await btn(w, 1, 'tenko-office-device-selected-only').setValue(false)
+    await btn(w, 1, 'tenko-office-device-search').setValue('5de95ff4')
+    await cards(w)[1]!.findAll('[data-testid="tenko-office-device"]')[0]!.setValue(true)
+    await btn(w, 1, 'tenko-office-device-search').setValue('該当なし')
+    expect(cards(w)[1]!.findAll('[data-testid="tenko-office-device"]')).toHaveLength(1)
+    await btn(w, 1, 'tenko-office-save').trigger('click')
+    await flushPromises()
+    expect(api.updateTenkoOffice.mock.calls[0][1].device_ids).toEqual(['alarm:5de95ff4aabbccdd'])
+  })
+
   it('このブラウザで最後にキオスクの鍵を取った機体は「(この端末)」と出し、一覧の先頭に置く', async () => {
     localStorage.setItem('alc_device_id_kiosk', 'alarm:5de95ff4aabbccdd')
     const w = await mountIt()
