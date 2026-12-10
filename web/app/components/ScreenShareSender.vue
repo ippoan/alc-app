@@ -2,7 +2,15 @@
 const config = useRuntimeConfig()
 const signalingUrl = config.public.signalingUrl as string
 
-const { isSharing, roomId, error, isPeerConnected, isConnected, isMuted, endedByAdmin, remoteStream, startSharing, stopSharing, toggleMute } = useScreenShare()
+import { playChime } from '~/utils/chime'
+import { formatShareTextTime } from '~/utils/it-tenko'
+
+const { isSharing, roomId, error, isPeerConnected, isConnected, isMuted, endedByAdmin, remoteStream, receivedTexts, startSharing, stopSharing, toggleMute } = useScreenShare()
+
+// 管理者から文字が届いたら音で知らせる (中身はパネルに出す)
+watch(() => receivedTexts.value.length, (now, before) => {
+  if (now > before) playChime()
+})
 
 // 画面共有の最中は、端末 (CoreS3) の更新を始めさせない (Refs ippoan/alc-app#425)。
 // `useScreenShare()` は呼ぶごとに別の状態を持つので、持ち主のここで申告する
@@ -46,6 +54,14 @@ const statusLabel = computed(() => {
       <div class="px-3 py-2 text-center">
         <div class="text-xs text-gray-400 mb-0.5">共有 ID</div>
         <div class="font-mono text-lg font-bold tracking-widest text-gray-800">{{ shortRoomId }}</div>
+      </div>
+
+      <!-- 管理者から届いた文字 (新しいものが下) -->
+      <div v-if="receivedTexts.length > 0" class="mx-3 mb-2 max-h-40 overflow-y-auto rounded-lg bg-blue-50 border border-blue-200 px-2 py-1.5 space-y-1" data-testid="screen-share-received-texts">
+        <div class="text-[10px] font-semibold text-blue-700">管理者からのメッセージ</div>
+        <div v-for="(m, i) in receivedTexts" :key="i" class="text-sm text-gray-800 whitespace-pre-wrap break-words">
+          <span class="text-[10px] text-gray-400 mr-1">{{ formatShareTextTime(m.at) }}</span>{{ m.text }}
+        </div>
       </div>
 
       <!-- エラー -->

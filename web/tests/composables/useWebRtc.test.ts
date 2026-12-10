@@ -102,6 +102,13 @@ class MockRTCPeerConnection {
   getTransceivers = vi.fn().mockReturnValue([])
   getStats = vi.fn().mockResolvedValue(new Map())
   close = vi.fn()
+  /** 画面共有の文字の口 (`chat`)。作られたチャネルは chatChannels に残る */
+  chatChannels: Array<{ label: string, init: any, send: ReturnType<typeof vi.fn>, onopen: any, onclose: any, onmessage: any }> = []
+  createDataChannel = vi.fn((label: string, init: any) => {
+    const ch = { label, init, send: vi.fn(), onopen: null, onclose: null, onmessage: null }
+    this.chatChannels.push(ch)
+    return ch
+  })
 
   addEventListener = vi.fn((type: string, listener: () => void) => {
     if (type === 'icegatheringstatechange') this.gatheringListeners.push(listener)
@@ -675,6 +682,82 @@ describe('useWebRtc', () => {
     pc.ondatachannel({ channel: ch })
     rtc.disconnect()
     expect(rtc.ptzChannel.value).toBeNull()
+  })
+
+  // 画面共有で、見る側 (管理者) が打った文字を共有している側に出す口
+  describe('画面共有の文字の口 (chat)', () => {
+    it('★ chat を付けたときだけ、両端で同じ id の negotiated チャネルを作る', async () => {
+      const plain = useWebRtc('admin')
+      await plain.connect('wss://sig.example.com', 'screen-a')
+      expect(getPc().createDataChannel).not.toHaveBeenCalled()
+
+      for (const role of ['device', 'admin'] as const) {
+        const rtc = useWebRtc(role, { chat: true })
+        await rtc.connect('wss://sig.example.com', 'screen-a')
+        expect(getPc().createDataChannel).toHaveBeenCalledWith('chat', { negotiated: true, id: 1 })
+      }
+    })
+
+    it('★ 口が開いてから送れる。空文字・開く前・閉じた後は送らずに false', async () => {
+      const rtc = useWebRtc('admin', { chat: true })
+      await rtc.connect('wss://sig.example.com', 'screen-a')
+      const ch = getPc().chatChannels[0]!
+      expect(rtc.sendText('こんにちは')).toBe(false)
+      expect(rtc.isChatOpen.value).toBe(false)
+
+      ch.onopen()
+      expect(rtc.isChatOpen.value).toBe(true)
+      expect(rtc.sendText('   ')).toBe(false)
+      expect(rtc.sendText('  設定を押してください ')).toBe(true)
+      expect(ch.send).toHaveBeenCalledWith(JSON.stringify({ type: 'text', text: '設定を押してください' }))
+
+      ch.onclose()
+      expect(rtc.isChatOpen.value).toBe(false)
+      expect(rtc.sendText('もう一度')).toBe(false)
+      expect(ch.send).toHaveBeenCalledTimes(1)
+    })
+
+    it('chat を付けていなければ sendText は false', () => {
+      expect(useWebRtc('admin').sendText('x')).toBe(false)
+    })
+
+    it('★ 届いた文字を古い順に並べ、壊れた frame・text 以外・空は捨てる。切断で空にする', async () => {
+      vi.setSystemTime(new Date('2026-12-10T10:00:00Z'))
+      const rtc = useWebRtc('device', { chat: true })
+      await rtc.connect('wss://sig.example.com', 'screen-a')
+      const ch = getPc().chatChannels[0]!
+      ch.onmessage({ data: JSON.stringify({ type: 'text', text: '1 通目' }) })
+      ch.onmessage({ data: 'not json' })
+      ch.onmessage({ data: JSON.stringify({ type: 'other', text: 'x' }) })
+      ch.onmessage({ data: JSON.stringify({ type: 'text', text: '' }) })
+      ch.onmessage({ data: JSON.stringify({ type: 'text', text: 3 }) })
+      ch.onmessage({ data: JSON.stringify({ type: 'text', text: '2 通目' }) })
+      expect(rtc.receivedTexts.value).toEqual([
+        { text: '1 通目', at: Date.parse('2026-12-10T10:00:00Z') },
+        { text: '2 通目', at: Date.parse('2026-12-10T10:00:00Z') },
+      ])
+
+      rtc.disconnect()
+      expect(rtc.receivedTexts.value).toEqual([])
+      expect(rtc.isChatOpen.value).toBe(false)
+    })
+
+    it('つなぎ直した後は、前の口の open・close・届いた文字を無視する', async () => {
+      const rtc = useWebRtc('device', { chat: true })
+      await rtc.connect('wss://sig.example.com', 'screen-a')
+      const old = getPc().chatChannels[0]!
+      await rtc.connect('wss://sig.example.com', 'screen-b')
+      const cur = getPc().chatChannels[0]!
+      cur.onopen()
+
+      old.onclose()
+      expect(rtc.isChatOpen.value).toBe(true)
+      old.onmessage({ data: JSON.stringify({ type: 'text', text: '古い' }) })
+      expect(rtc.receivedTexts.value).toEqual([])
+      cur.onclose()
+      old.onopen()
+      expect(rtc.isChatOpen.value).toBe(false)
+    })
   })
 
   describe('ptz の caps を hello で求める (Refs ippoan/alc-app#824)', () => {

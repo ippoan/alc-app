@@ -3,7 +3,7 @@ import {
   IDENTITY_METHOD, IT_TENKO_ALLOW_IC_CARD, IT_TENKO_METHOD, IT_TENKO_ROOM_PREFIX, MANAGER_JUDGMENT_METHOD,
   SCREEN_SHARE_ROOM_PREFIX,
   defaultJudgmentMethod, identityMethodLabel, isItTenkoRoom, isScreenShareRoom, itTenkoRoomId, itTenkoRoomOf,
-  itTenkoSessionId, screenShareRoomId, splitRooms,
+  itTenkoSessionId, screenShareRoomId, splitRooms, isSysAdminScreenShareRoom,
 } from '~/utils/it-tenko'
 
 // IT点呼 の通話の部屋の id = `it-<点呼の記録の id>` (Refs ippoan/alc-app#387)。
@@ -59,6 +59,18 @@ describe('utils/it-tenko', () => {
       expect(SCREEN_SHARE_ROOM_PREFIX).toBe('screen-')
     })
 
+    it('screenShareRoomId: システム管理者向けは screen-sys- (signaling は screen- で画面共有と見分けるので、その下に置く)', () => {
+      expect(screenShareRoomId('abc', 'sysadmin')).toBe('screen-sys-abc')
+      expect(screenShareRoomId('abc', 'manager')).toBe('screen-abc')
+      expect(isScreenShareRoom(screenShareRoomId('abc', 'sysadmin'))).toBe(true)
+    })
+
+    it('isSysAdminScreenShareRoom: screen-sys- で始まる id だけ', () => {
+      expect(isSysAdminScreenShareRoom('screen-sys-abc')).toBe(true)
+      expect(isSysAdminScreenShareRoom('screen-abc')).toBe(false)
+      expect(isSysAdminScreenShareRoom('it-screen-sys-abc')).toBe(false)
+    })
+
     it('screenShareRoomId: 接頭辞を付ける', () => {
       expect(screenShareRoomId('abc')).toBe('screen-abc')
     })
@@ -76,7 +88,19 @@ describe('utils/it-tenko', () => {
       expect(splitRooms(['it-session-2', 'session-1', 'screen-abc', 'it-session-1', 'session-3', 'screen-def'])).toEqual({
         it: ['it-session-2', 'it-session-1'],
         screen: ['screen-abc', 'screen-def'],
+        sysScreen: [],
         remote: ['session-1', 'session-3'],
+      })
+    })
+
+    // ★ システム管理者に見せる画面共有 (`screen-sys-`) は運行管理者席の画面共有 (`screen`) に混ぜない。
+    // 混ざると席の画面共有モニターに出て、警告デバイスの着信にも数えられる
+    it('★ screen-sys- はシステム管理者向けに分け、screen にも remote にも入れない', () => {
+      expect(splitRooms(['screen-sys-a', 'screen-b', 'session-1', 'screen-sys-c'])).toEqual({
+        it: [],
+        screen: ['screen-b'],
+        sysScreen: ['screen-sys-a', 'screen-sys-c'],
+        remote: ['session-1'],
       })
     })
 
@@ -95,11 +119,11 @@ describe('utils/it-tenko', () => {
     })
 
     it('空の一覧', () => {
-      expect(splitRooms([])).toEqual({ it: [], screen: [], remote: [] })
+      expect(splitRooms([])).toEqual({ it: [], screen: [], sysScreen: [], remote: [] })
     })
 
     it('接頭辞だけの部屋 (it-) は IT点呼 の部屋ではないので remote 側', () => {
-      expect(splitRooms(['it-'])).toEqual({ it: [], screen: [], remote: ['it-'] })
+      expect(splitRooms(['it-'])).toEqual({ it: [], screen: [], sysScreen: [], remote: ['it-'] })
     })
   })
 

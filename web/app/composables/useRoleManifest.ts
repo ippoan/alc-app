@@ -6,7 +6,7 @@ import type { Ref, ComputedRef } from 'vue'
  * 切り出した `'bp'` を足したもの (Refs ippoan/alc-app-s3#135)。`?role=` に書けるのは
  * RoleTab の 5 つ (と旧 `it_tenko`) だけで、`'bp'` は `?tab=` から決まる。
  */
-export type ManifestRole = 'driver' | 'manager' | 'admin' | 'general' | 'tenko_desk' | 'bp'
+export type ManifestRole = 'driver' | 'manager' | 'admin' | 'general' | 'tenko_desk' | 'bp' | 'share'
 
 /** `?role=` として受け付ける値 (= index.vue の RoleTab) */
 const ROLES: ManifestRole[] = ['driver', 'manager', 'admin', 'general', 'tenko_desk']
@@ -65,11 +65,24 @@ export const TENKO_DESK_MANIFEST: RoleManifest = {
   themeColor: '#6d28d9',
 }
 
+/**
+ * 画面共有のアプリ用。システム管理者にパソコンの画面を見せる専用ページ (`/share`) を別アイコンで入れる。
+ * 点呼の画面と別のウィンドウに置けるので、どの画面を操作していても共有が切れない
+ */
+export const SHARE_MANIFEST: RoleManifest = {
+  href: '/manifest-share.webmanifest',
+  themeColor: '#0369a1',
+}
+
+/** 画面共有のアプリのページ。manifest の役割は `?role=` ではなくこのパスで決まる */
+export const SHARE_PATH = '/share'
+
 /** 運行者以外の manifest。ここに無いロールは運行者と同じ扱い (別アプリにしない) */
 const MANIFEST_BY_ROLE: Partial<Record<ManifestRole, RoleManifest>> = {
   manager: MANAGER_MANIFEST,
   tenko_desk: TENKO_DESK_MANIFEST,
   bp: BP_MANIFEST,
+  share: SHARE_MANIFEST,
 }
 
 /** vue-router は同名クエリが複数あると配列で返すので先頭だけ見る (index.vue の queryTab と同じ) */
@@ -95,6 +108,12 @@ export function manifestRoleFromQuery(query: Record<string, unknown>): ManifestR
   const resolved = role && ROLES.includes(role) ? role : 'driver'
   if (resolved === 'driver' && first(query.tab) === BP_TAB) return 'bp'
   return resolved
+}
+
+/** パスと URL クエリからインストールの単位を決める。画面共有のページ (`/share`) だけはパスで決まる */
+export function manifestRoleFromRoute(path: string, query: Record<string, unknown>): ManifestRole {
+  if (path === SHARE_PATH || path.startsWith(`${SHARE_PATH}/`)) return 'share'
+  return manifestRoleFromQuery(query)
 }
 
 /**

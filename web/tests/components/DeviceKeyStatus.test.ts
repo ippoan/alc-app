@@ -1,11 +1,21 @@
 // 管理者の画面のタブ「端末の鍵の状態」(Refs ippoan/alc-cam#2、設計書 §7.2)。
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { mountSuspended } from '@nuxt/test-utils/runtime'
+import { ref } from 'vue'
+import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import DeviceKeyStatus from '~/components/DeviceKeyStatus.vue'
 import AdminDashboard from '~/components/AdminDashboard.vue'
 import { resetDeviceNames } from '~/composables/useDeviceNames'
 import type { DeviceKeyStatus as Status } from '~/utils/device-key-status'
+
+// AdminDashboard は画面共有の知らせのために部屋の一覧を購読する。ここでは張らない
+mockNuxtImport('useActiveRooms', () => () => ({
+  activeRooms: ref<string[]>([]),
+  start: () => {},
+  stop: () => {},
+  reload: async () => true,
+}))
+
 
 const api = vi.hoisted(() => ({
   getDeviceKeyStatus: vi.fn(),

@@ -30,10 +30,14 @@
  *   (その席ではもう鳴らない)。画面共有を見ている間も、点呼の着信は今までどおり数える
  *   (`setJoined` は使わない — 立てると全種別の着信が黙る)。
  *
+ * - **システム管理者に見せる画面共有の部屋** (`screen-sys-`) = 最初から数えない。見るのはシステム管理者
+ *   タブ (`SysAdminScreenShareNotice`) で、席の警告デバイスを鳴らす相手ではない。
+ *
  * どちらも、相手が画面を閉じて部屋が消えるまで一覧に残るが、もう着信ではない。一覧から消えたら
  * 印も消えるので、同じ id の部屋が後で再び現れたら新しい着信として数える。
  */
 import { DEV_DEVICE_MARK_EVENT, devSignalingToken, isDevDevice } from '~/utils/token-selection'
+import { isSysAdminScreenShareRoom } from '~/utils/it-tenko'
 
 /** 生存確認。signaling 側のアイドルタイムアウトより短く */
 const PING_INTERVAL = 30000
@@ -65,7 +69,7 @@ export function useActiveRooms() {
   const handledRooms = useState<string[]>('active-rooms-handled', () => [])
   const callingRooms = computed(() => joinedRoomId.value !== null
     ? []
-    : activeRooms.value.filter(id => !handledRooms.value.includes(id)))
+    : activeRooms.value.filter(id => !handledRooms.value.includes(id) && !isSysAdminScreenShareRoom(id)))
 
   const signalingHttpUrl = (config.public.signalingUrl as string).replace(/^wss/, 'https').replace(/^ws:/, 'http:')
   const signalingWsUrl = (config.public.signalingUrl as string).replace(/^https/, 'wss').replace(/^http:/, 'ws:')

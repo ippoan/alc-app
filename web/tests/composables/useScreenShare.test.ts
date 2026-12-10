@@ -116,6 +116,29 @@ describe('useScreenShare', () => {
     expect(ss.roomId.value).toBe('screen-test-uuid-1234')
   })
 
+  it('★ startSharing(…, sysadmin): システム管理者向けの部屋 (screen-sys-) で共有し、見せる先を覚える', async () => {
+    const ss = useScreenShare()
+    expect(ss.target.value).toBe('manager')
+    await ss.startSharing('https://sig.example.com', 'sysadmin')
+
+    expect(mockConnect).toHaveBeenCalledWith('wss://sig.example.com', 'screen-sys-test-uuid-1234')
+    expect(ss.roomId.value).toBe('screen-sys-test-uuid-1234')
+    expect(ss.target.value).toBe('sysadmin')
+  })
+
+  it('★ startSharing: 共有中・始めている途中に呼んでも 2 本目を始めない', async () => {
+    const ss = useScreenShare()
+    const first = ss.startSharing('https://sig.example.com')
+    expect(ss.isStarting.value).toBe(true)
+    await ss.startSharing('https://sig.example.com', 'sysadmin')
+    await first
+    expect(ss.isStarting.value).toBe(false)
+    await ss.startSharing('https://sig.example.com', 'sysadmin')
+
+    expect(mockGetDisplayMedia).toHaveBeenCalledTimes(1)
+    expect(ss.target.value).toBe('manager')
+  })
+
   it('startSharing: http → ws に変換', async () => {
     const ss = useScreenShare()
     await ss.startSharing('http://localhost:8787')
