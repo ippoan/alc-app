@@ -139,6 +139,8 @@ describe('CamExtensionStatus', () => {
       expect(install.text()).toContain('拡張 alc-cam が入っていません')
       expect(install.text()).toContain('chrome://extensions')
       expect(text(w, 'cam-ext-msi').attributes('href')).toBe('https://github.com/ippoan/alc-cam/releases/latest/download/alc-cam.msi')
+      // 32 ビットの Windows (Windows 7 の PC 等) は別の MSI
+      expect(text(w, 'cam-ext-msi-x86').attributes('href')).toBe('https://github.com/ippoan/alc-cam/releases/latest/download/alc-cam-x86.msi')
       await text(w, 'cam-ext-install-close').trigger('click')
       expect(text(w, 'cam-ext-install').exists()).toBe(false)
       w.unmount()

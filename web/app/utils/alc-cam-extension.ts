@@ -13,6 +13,8 @@
 
 /** 拡張 alc-cam の最新の MSI (初回だけ手で入れる。以後は拡張と host が自己更新する) */
 export const ALC_CAM_MSI_URL = 'https://github.com/ippoan/alc-cam/releases/latest/download/alc-cam.msi'
+/** 同じく 32 ビットの Windows (Windows 7 の PC 等) 向け (alc-cam 0.5.5〜) */
+export const ALC_CAM_MSI_X86_URL = 'https://github.com/ippoan/alc-cam/releases/latest/download/alc-cam-x86.msi'
 
 type NavigatorLike = { userAgent: string, userAgentData?: { mobile?: boolean, brands?: { brand: string }[] } }
 
