@@ -45,6 +45,11 @@ const sendEndShareMock = vi.fn()
 const remoteStreamRef = ref<unknown>(null)
 const isChatOpenRef = ref(true)
 const sendTextMock = vi.fn((_text: string) => true)
+const sendImageMock = vi.fn((_src: string) => true)
+const peerCapsRef = ref<{ canRestore: boolean } | null>(null)
+// 画像の縮小 (canvas) は差し替える
+const shrink = vi.hoisted(() => ({ fn: vi.fn(async (_b: Blob): Promise<string | null> => 'data:image/jpeg;base64,SMALL') }))
+vi.mock('~/utils/share-image', () => ({ shrinkImage: shrink.fn }))
 const webRtcRoles: string[] = []
 const webRtcOptions: unknown[] = []
 mockNuxtImport('useWebRtc', () => (role: string, options?: unknown) => {
@@ -60,6 +65,8 @@ mockNuxtImport('useWebRtc', () => (role: string, options?: unknown) => {
     sendEndShare: sendEndShareMock,
     isChatOpen: isChatOpenRef,
     sendText: sendTextMock,
+    sendImage: sendImageMock,
+    peerCaps: peerCapsRef,
     disconnect: disconnectMock,
   }
 })
@@ -98,6 +105,9 @@ beforeEach(() => {
   webRtcOptions.length = 0
   isChatOpenRef.value = true
   sendTextMock.mockImplementation(() => true)
+  sendImageMock.mockImplementation(() => true)
+  shrink.fn.mockImplementation(async () => 'data:image/jpeg;base64,SMALL')
+  peerCapsRef.value = null
   activeRoomsRef.value = []
   sysRoomsRef.value = []
   sysToken.value = 'admin-jwt'
@@ -605,6 +615,113 @@ describe('ScreenShareAdminView — 相手の音声を止める', () => {
     await click(rooms(w)[0]!, w)
     expect(btn().text()).toBe('相手の音声: ON')
     expect(video().muted).toBe(false)
+    w.unmount()
+  })
+})
+
+// 見ている管理者から、共有している側へ画像を送る (選ぶ・貼り付ける)
+describe('ScreenShareAdminView — 画像を送る', () => {
+  const sent = (w: Wrapper) => w.find('[data-testid="screen-sent-texts"]')
+  const error = (w: Wrapper) => w.find('[data-testid="screen-text-error"]')
+
+  async function viewing() {
+    sysRoomsRef.value = ['screen-sys-a']
+    const w = await mountView({ target: 'sysadmin' })
+    await click(rooms(w)[0]!, w)
+    return w
+  }
+
+  async function pick(w: Wrapper, file: File | null) {
+    const input = w.find('[data-testid="screen-image-input"]')
+    Object.defineProperty(input.element, 'files', { value: file ? [file] : [], configurable: true })
+    await input.trigger('change')
+    await flush()
+    await w.vm.$nextTick()
+  }
+
+  const png = () => new File(['x'], 'shot.png', { type: 'image/png' })
+
+  it('★ 選んだ画像を縮めて送り、送った画像を手元に並べる', async () => {
+    const w = await viewing()
+    await pick(w, png())
+    expect(shrink.fn).toHaveBeenCalledTimes(1)
+    expect(sendImageMock).toHaveBeenCalledWith('data:image/jpeg;base64,SMALL')
+    expect(sent(w).find('[data-testid="screen-sent-image"]').attributes('src')).toBe('data:image/jpeg;base64,SMALL')
+    expect(error(w).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('何も選ばなければ何もしない', async () => {
+    const w = await viewing()
+    await pick(w, null)
+    expect(shrink.fn).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('縮めている途中は「送信中...」で押せない', async () => {
+    let resolve!: (v: string | null) => void
+    shrink.fn.mockImplementation(() => new Promise((r) => { resolve = r }))
+    const w = await viewing()
+    await pick(w, png())
+    const label = w.find('[data-testid="screen-image-pick"]')
+    expect(label.text()).toContain('送信中...')
+    expect(label.classes()).toContain('pointer-events-none')
+    resolve('data:image/jpeg;base64,SMALL')
+    await flush()
+    await w.vm.$nextTick()
+    expect(w.find('[data-testid="screen-image-pick"]').text()).toContain('画像')
+    w.unmount()
+  })
+
+  it('★ 縮められない画像・送れなかったときは案内を出し、手元には並べない', async () => {
+    const w = await viewing()
+    shrink.fn.mockImplementation(async () => null)
+    await pick(w, png())
+    expect(error(w).text()).toContain('この画像は送れませんでした')
+    expect(sendImageMock).not.toHaveBeenCalled()
+
+    shrink.fn.mockImplementation(async () => 'data:image/jpeg;base64,SMALL')
+    sendImageMock.mockImplementation(() => false)
+    await pick(w, png())
+    expect(error(w).text()).toContain('送れませんでした')
+    expect(sent(w).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 文字の欄にスクリーンショットを貼り付けると画像として送る。文字の貼り付けはそのまま', async () => {
+    const w = await viewing()
+    const input = w.find('[data-testid="screen-text-input"]')
+    const textPaste = new Event('paste') as ClipboardEvent
+    Object.defineProperty(textPaste, 'clipboardData', { value: { items: [{ type: 'text/plain', getAsFile: () => null }] } })
+    input.element.dispatchEvent(textPaste)
+    await flush()
+    expect(shrink.fn).not.toHaveBeenCalled()
+
+    // clipboardData の無い貼り付け
+    input.element.dispatchEvent(new Event('paste'))
+    await flush()
+    expect(shrink.fn).not.toHaveBeenCalled()
+
+    const imagePaste = new Event('paste', { cancelable: true }) as ClipboardEvent
+    Object.defineProperty(imagePaste, 'clipboardData', { value: { items: [{ type: 'image/png', getAsFile: () => png() }] } })
+    input.element.dispatchEvent(imagePaste)
+    await flush()
+    await w.vm.$nextTick()
+    expect(imagePaste.defaultPrevented).toBe(true)
+    expect(sendImageMock).toHaveBeenCalledWith('data:image/jpeg;base64,SMALL')
+    w.unmount()
+  })
+
+  it('★ 相手が「自動で前に出せない」と知らせてきたら、その旨を出す。できる・未連絡なら出さない', async () => {
+    const w = await viewing()
+    const notice = () => w.find('[data-testid="screen-peer-no-restore"]')
+    expect(notice().exists()).toBe(false)
+    peerCapsRef.value = { canRestore: true }
+    await w.vm.$nextTick()
+    expect(notice().exists()).toBe(false)
+    peerCapsRef.value = { canRestore: false }
+    await w.vm.$nextTick()
+    expect(notice().text()).toContain('自動で前に出せません')
     w.unmount()
   })
 })

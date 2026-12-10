@@ -9,6 +9,7 @@ import ScreenShareSender from '~/components/ScreenShareSender.vue'
 const state = {
   isSharing: ref(false),
   receivedTexts: ref<{ text: string, at: number }[]>([]),
+  receivedImages: ref<{ src: string, at: number }[]>([]),
   endedByAdmin: ref(false),
   error: ref<string | null>(null),
 }
@@ -23,6 +24,7 @@ mockNuxtImport('useScreenShare', () => () => ({
   endedByAdmin: state.endedByAdmin,
   remoteStream: ref(null),
   receivedTexts: state.receivedTexts,
+  receivedImages: state.receivedImages,
   startSharing: startSharingMock,
   stopSharing: vi.fn(),
   toggleMute: vi.fn(),
@@ -41,6 +43,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   state.isSharing.value = false
   state.receivedTexts.value = []
+  state.receivedImages.value = []
   state.endedByAdmin.value = false
   state.error.value = null
 })
@@ -116,6 +119,19 @@ describe('ScreenShareSender — 管理者からのメッセージ', () => {
     state.receivedTexts.value = []
     await w.vm.$nextTick()
     expect(chime.play).toHaveBeenCalledTimes(2)
+    w.unmount()
+  })
+})
+
+describe('ScreenShareSender — 管理者からの画像', () => {
+  it('★ 届いた画像もパネルに出し、届いたら音を鳴らす', async () => {
+    state.isSharing.value = true
+    const w = await mountSuspended(ScreenShareSender)
+    state.receivedImages.value = [{ src: 'data:image/jpeg;base64,AAA', at: 1 }]
+    await w.vm.$nextTick()
+    expect(w.find('[data-testid="screen-share-received-texts"]').exists()).toBe(true)
+    expect(w.find('[data-testid="screen-share-received-image"]').attributes('src')).toBe('data:image/jpeg;base64,AAA')
+    expect(chime.play).toHaveBeenCalledTimes(1)
     w.unmount()
   })
 })

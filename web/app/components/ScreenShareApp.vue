@@ -15,6 +15,7 @@
 import { playChime } from '~/utils/chime'
 import { formatShareTextTime } from '~/utils/it-tenko'
 import { alcOriginFor, requestShareKey } from '~/utils/share-app'
+import { minimizeWindow, restoreWindow } from '~/utils/window-controls'
 
 useHead({ title: '画面共有' })
 
@@ -42,9 +43,18 @@ async function start() {
     return
   }
   await startSharing(signalingUrl, 'sysadmin', token)
+  if (!isSharing.value) return
+  // 共有が始まったら最小化する (インストールした PWA で、ウィンドウの管理が使える端末だけ)。
+  // できたかを見る側へ知らせる — できない端末は、管理者の画面に「自動で前に出せません」と出る
+  const minimized = await minimizeWindow()
+  manualMinimize.value = !minimized
+  setCaps({ canRestore: minimized })
 }
 
-const { isSharing, isStarting, error, isPeerConnected, isConnected, isMuted, endedByAdmin, receivedTexts, remoteStream, startSharing, stopSharing, toggleMute } = useScreenShare()
+/** 自動で最小化できなかった (手で最小化してもらう案内を出す) */
+const manualMinimize = ref(false)
+
+const { isSharing, isStarting, error, isPeerConnected, isConnected, isMuted, endedByAdmin, receivedTexts, receivedImages, remoteStream, setCaps, startSharing, stopSharing, toggleMute } = useScreenShare()
 
 /** この端末のブラウザが画面共有を出せるか (スマホ・タブレットの多くは出せない) */
 const canShare = ref(true)
@@ -65,13 +75,18 @@ watch(remoteStream, (stream) => {
   if (audioRef.value) audioRef.value.srcObject = stream
 })
 
-// 管理者から文字が届いたら音で知らせる
-watch(() => receivedTexts.value.length, (now, before) => {
-  if (now > before) playChime()
+// 管理者から文字・画像が届いたら音で知らせ、最小化していれば前に出す
+watch(() => receivedTexts.value.length + receivedImages.value.length, (now, before) => {
+  if (now <= before) return
+  playChime()
+  void restoreWindow()
 })
 
-/** 新しいメッセージを先頭に (いちばん目に入る所に最新を出す) */
-const textsNewestFirst = computed(() => [...receivedTexts.value].reverse())
+/** 届いた文字と画像を 1 つの並びに。新しいものを先頭に (いちばん目に入る所に最新を出す) */
+const messagesNewestFirst = computed(() => [
+  ...receivedTexts.value.map((m, i) => ({ key: `t${i}`, at: m.at, text: m.text, src: null as string | null })),
+  ...receivedImages.value.map((m, i) => ({ key: `i${i}`, at: m.at, text: null as string | null, src: m.src })),
+].sort((a, b) => b.at - a.at || b.key.localeCompare(a.key)))
 </script>
 
 <template>
@@ -121,19 +136,24 @@ const textsNewestFirst = computed(() => [...receivedTexts.value].reverse())
           <span class="text-lg font-bold flex-1">{{ statusLabel }}</span>
         </div>
 
-        <!-- 管理者からのメッセージ (最新が上) -->
+        <div v-if="manualMinimize" class="rounded-xl bg-amber-50 border border-amber-200 px-5 py-3 text-amber-800 text-sm" data-testid="share-manual-minimize">
+          この画面は最小化してかまいません。システム管理者からメッセージが届いたら、タスクバーの「画面共有」を開いて確かめてください。
+        </div>
+
+        <!-- 管理者からのメッセージと画像 (最新が上) -->
         <div class="rounded-2xl bg-white border border-gray-200 p-5 space-y-3" data-testid="share-texts">
           <h2 class="text-sm font-semibold text-gray-600">システム管理者からのメッセージ</h2>
-          <p v-if="textsNewestFirst.length === 0" class="text-gray-400">まだありません</p>
+          <p v-if="messagesNewestFirst.length === 0" class="text-gray-400">まだありません</p>
           <div
-            v-for="(m, i) in textsNewestFirst"
-            :key="receivedTexts.length - i"
+            v-for="(m, i) in messagesNewestFirst"
+            :key="m.key"
             class="rounded-xl px-4 py-3 whitespace-pre-wrap break-words"
             :class="i === 0 ? 'bg-blue-50 border border-blue-200 text-xl text-gray-900' : 'text-base text-gray-600'"
-            data-testid="share-text"
+            :data-testid="m.src ? 'share-image' : 'share-text'"
           >
             <div class="text-xs text-gray-400 mb-1">{{ formatShareTextTime(m.at) }}</div>
-            {{ m.text }}
+            <img v-if="m.src" :src="m.src" alt="システム管理者から届いた画像" class="max-w-full rounded-lg border border-gray-200" :class="i === 0 ? 'max-h-[60vh]' : 'max-h-40'">
+            <template v-else>{{ m.text }}</template>
           </div>
         </div>
 
