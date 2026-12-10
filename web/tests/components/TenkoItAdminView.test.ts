@@ -2401,3 +2401,69 @@ describe('TenkoItAdminView — 未登録の席に IT点呼 の着信が来たら
     expect(connectMock).not.toHaveBeenCalled()
   })
 })
+
+describe('TenkoItAdminView — 名前を引けていない登録は着信の時点で確かめ直す', () => {
+  const MGR = { id: 'mgr-9', name: '指 管理', role: ['manager'] }
+  const lastOpts = () => veinInstances[veinInstances.length - 1]!
+
+  beforeEach(() => {
+    veinState.ready.value = true
+    // 画面を開いたときは席の鍵が取れず、覚えている mgr-1 の名前を引けない
+    getEmployeeByIdMock.mockRejectedValueOnce(new Error('席の鍵が取れない'))
+  })
+
+  async function ring(w: Wrapper, rooms: string[]) {
+    activeRoomsRef.value = rooms
+    callingRoomsRef.value = rooms
+    await flush()
+    await w.vm.$nextTick()
+  }
+
+  it('着信で取り直して引けたら、確認を出さない (今までどおり「通話する」で直接つなぐ)', async () => {
+    const w = await mountView()
+    expect(card(w).find('[data-testid="it-manager-name"]').text()).toBe('(名前を取得できません)')
+    await ring(w, ['it-session-1'])
+    expect(getEmployeeByIdMock).toHaveBeenCalledTimes(2)
+    expect(idModal(w).exists()).toBe(false)
+    expect(card(w).find('[data-testid="it-manager-name"]').text()).toBe('運行 管理')
+    await click(incoming(w).find('button'), w)
+    expect(connectMock).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('着信で取り直しても引けなければ確認を出し、指静脈で当たった人でつなぐ。同じ着信で取り直すのは 1 回', async () => {
+    getEmployeeByIdMock.mockRejectedValueOnce(new Error('まだ取れない'))
+    const w = await mountView()
+    await ring(w, ['it-session-1'])
+    expect(getEmployeeByIdMock).toHaveBeenCalledTimes(2)
+    expect(idModal(w).exists()).toBe(true)
+    expect(connectMock).not.toHaveBeenCalled()
+    await ring(w, ['it-session-1'])
+    expect(getEmployeeByIdMock).toHaveBeenCalledTimes(2)
+
+    expect(await lastOpts().onEmployee(MGR as never)).toBeNull()
+    await flush()
+    expect(connectMock).toHaveBeenCalledTimes(1)
+    expect(panel(w).props('managerId')).toBe('mgr-9')
+    w.unmount()
+  })
+
+  it('覚えていた人が居なくなっていたら (404) 未登録に戻して確認を出す', async () => {
+    getEmployeeByIdMock.mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
+    const w = await mountView()
+    await ring(w, ['it-session-1'])
+    expect(idModal(w).exists()).toBe(true)
+    expect(localStorage.getItem(MANAGER_KEY)).toBeNull()
+    w.unmount()
+  })
+
+  it('名前を引けていない登録のまま「通話する」を押しても確認を出す (直接つながない)', async () => {
+    getEmployeeByIdMock.mockRejectedValue(new Error('まだ取れない'))
+    activeRoomsRef.value = ['it-session-1']
+    const w = await mountView()
+    await click(incoming(w).find('button'), w)
+    expect(idModal(w).exists()).toBe(true)
+    expect(connectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})
