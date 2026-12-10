@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import type { FirmwareDevice, VeinStudyCheckReply } from '~/utils/api'
-import { getVeinStudyCheck, listFirmwareDevices, renameDevice, requestPageUpdate, updateFirmware } from '~/utils/api'
+import type { FirmwareDevice } from '~/utils/api'
+import { listFirmwareDevices, renameDevice, updateFirmware } from '~/utils/api'
+import { runPageUpdate } from '~/utils/page-update'
 import { KIOSK_OP_MIN_VERSION, KIOSK_PAGE_UPDATE_OP, kioskAppVersion, kioskVersionAtLeast } from '~/utils/kiosk-remote'
 import { fetchAdminLatestFirmwareVersions, hasFirmwareUpdate } from '~/utils/firmware-updates'
 import { shortDeviceId } from '~/utils/short-device-id'
@@ -16,9 +17,6 @@ const STALE_MS = 10 * 60_000
 const NOTICE_MS = 10_000
 /** 合図を出してからこの時間までは、待機中の行を「合図待ち」と出す */
 const REQUEST_WAIT_MS = 15 * 60_000
-/** 「画面を更新」の返事を待つ間隔と回数 (覚えの確かめと同じ 2 秒おき最大 60 秒) */
-const PAGE_UPDATE_POLL_MS = 2_000
-const PAGE_UPDATE_POLL_MAX = 30
 
 const devices = ref<FirmwareDevice[]>([])
 const listError = ref('')
@@ -257,37 +255,12 @@ function canPageUpdate(d: FirmwareDevice): boolean {
     && !pageUpdates.value[d.device_id]?.running
 }
 
-/** 端末の返事を「画面を更新」の文言に直す */
-function pageUpdateText(payload: NonNullable<VeinStudyCheckReply['payload']>): string {
-  if (payload.ok) return `更新を始めました (${(payload.result as { from_version?: string } | undefined)?.from_version ?? '不明'} から)`
-  switch (payload.error) {
-    case 'device_busy': return '使用中でした。空いてからもう一度'
-    case 'wrong_screen': return 'この画面では更新できません。点呼受付か運行者の画面に切り替えてからもう一度'
-    case 'no_update': return '新しい版が見つかりませんでした。少し待ってもう一度'
-    case 'not_accepted': return `この端末は受けませんでした (画面 ${payload.app_version ?? '不明'})`
-    default: return `画面を更新できませんでした (${payload.error ?? '理由不明'})`
-  }
-}
-
 /** 1 台の端末の画面を新しい版へ読み込み直させる (端末が空いていて新しい版が届いているときだけ端末が応じる) */
 async function pageUpdate(d: FirmwareDevice) {
   // disabled の属性だけに頼らない
   if (!canPageUpdate(d)) return
   pageUpdates.value = { ...pageUpdates.value, [d.device_id]: { running: true, message: '端末に問い合わせています…' } }
-  let message = '端末から返事がありません (画面が開いていない可能性)'
-  try {
-    const { id } = await requestPageUpdate(d.device_id)
-    for (let i = 0; i < PAGE_UPDATE_POLL_MAX; i++) {
-      await new Promise<void>(resolve => setTimeout(resolve, PAGE_UPDATE_POLL_MS))
-      const reply = await getVeinStudyCheck(id)
-      if (!reply.pending && reply.payload?.done) {
-        message = pageUpdateText(reply.payload)
-        break
-      }
-    }
-  } catch (e) {
-    message = e instanceof Error ? e.message : '画面を更新できませんでした'
-  }
+  const message = await runPageUpdate(d.device_id)
   pageUpdates.value = { ...pageUpdates.value, [d.device_id]: { running: false, message } }
 }
 
