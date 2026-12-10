@@ -38,7 +38,7 @@ const pageUpdateMessage = ref<string | null>(null)
 async function pageUpdate() {
   pageUpdating.value = true
   pageUpdateMessage.value = '相手の席に問い合わせています…'
-  pageUpdateMessage.value = await runPageUpdate(seatId.value)
+  pageUpdateMessage.value = await runPageUpdate(seatId.value, (m) => { pageUpdateMessage.value = m })
   pageUpdating.value = false
 }
 

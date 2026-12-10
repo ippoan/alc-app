@@ -615,7 +615,7 @@ describe('respondToKioskCommand', () => {
         const gate = vi.fn((_dry: boolean): AppUpdateApplyNowResult => verdict)
         const d = deps({ jwt: vi.fn(async () => PROD_JWT), pageUpdate: gate })
         await respondToKioskCommand(pageUpdate(OWN), d)
-        expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: false, op: 'page_update', error })
+        expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: false, op: 'page_update', error, app_version: 'dev' })
         // 新しい版が無いときだけ、その場で見に行って判定し直す
         expect(gate.mock.calls).toEqual(verdict === 'no_update' ? [[true], [true]] : [[true]])
         expect(d.checkUpdate).toHaveBeenCalledTimes(verdict === 'no_update' ? 1 : 0)

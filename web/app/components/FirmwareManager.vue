@@ -260,7 +260,9 @@ async function pageUpdate(d: FirmwareDevice) {
   // disabled の属性だけに頼らない
   if (!canPageUpdate(d)) return
   pageUpdates.value = { ...pageUpdates.value, [d.device_id]: { running: true, message: '端末に問い合わせています…' } }
-  const message = await runPageUpdate(d.device_id)
+  const message = await runPageUpdate(d.device_id, (m) => {
+    pageUpdates.value = { ...pageUpdates.value, [d.device_id]: { running: true, message: m } }
+  })
   pageUpdates.value = { ...pageUpdates.value, [d.device_id]: { running: false, message } }
 }
 

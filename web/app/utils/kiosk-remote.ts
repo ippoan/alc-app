@@ -470,7 +470,8 @@ export async function respondToKioskCommand(data: unknown, deps: {
     console.log(`[kiosk-remote] 画面の更新 id=${cmd.id} verdict=${verdict}`)
     if (verdict !== 'ready') {
       const error = verdict === 'no_update' ? 'no_update' : verdict === 'unsupported_screen' ? 'wrong_screen' : 'device_busy'
-      await reply(async () => ({ done: true, ok: false, op: cmd.op, error }))
+      // 画面の版も添える。管理画面は「更新を始めました」のあと同じ命令で問い直し、no_update + 新しい版で完了を知る
+      await reply(async () => ({ done: true, ok: false, op: cmd.op, error, app_version: kioskAppVersion() }))
       return
     }
     await reply(async () => ({ done: true, ok: true, op: cmd.op, result: { from_version: kioskAppVersion() } }))
