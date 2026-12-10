@@ -8,7 +8,7 @@
  * 一覧の失敗は status をそのまま返す (画面は候補が出ないだけで、カメラの登録はできる)。
  */
 import { setResponseStatus } from 'h3'
-import { buildAlarmKeysForward, parseAlarmKeyNames, parseCamHostKeys } from '../utils/cam-host-keys'
+import { buildAlarmKeysForward, parseAlarmKeyNames, parseCamHostKeys, parseSeatKeys } from '../utils/cam-host-keys'
 import { decideFirmwareAdminAccess } from '../utils/firmware-relay'
 import { introspectCaller } from '../utils/introspect-route'
 
@@ -29,5 +29,6 @@ export default defineEventHandler(async (event) => {
   }
   const json = await res.json()
   // keys = カメラの担当付けの候補 (kiosk だけ) / names = 名前付け用 (全用途・失効済み)
-  return { keys: parseCamHostKeys(json), names: parseAlarmKeyNames(json) }
+  // seats = テスト着信の宛先 (運行管理者席の鍵・失効を除く)
+  return { keys: parseCamHostKeys(json), names: parseAlarmKeyNames(json), seats: parseSeatKeys(json) }
 })

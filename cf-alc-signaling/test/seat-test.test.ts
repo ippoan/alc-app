@@ -164,6 +164,17 @@ describe("seat-test- の部屋の見え方", () => {
     expect(seenRoomIds(w.q!)).not.toContain(room);
   });
 
+  it("★ dev の席 (dev の鍵で購読) にも、dev でない発信のテスト着信が届く", async () => {
+    const room = newRoom(`seat-test-${SEAT}_`);
+    const dev = await ws(`/watch-rooms?seat=${SEAT}`, "dev-token");
+    await sleep(50);
+    await joinRoom(room, "device");
+    await sleep(100);
+    expect(seenRoomIds(dev.q!)).toContain(room);
+    const res = await SELF.fetch(`${BASE}/active-rooms?seat=${SEAT}&token=dev-token`);
+    expect((await res.json<{ rooms: string[] }>()).rooms).toContain(room);
+  });
+
   it("名乗った席にも、ふつうの点呼の部屋は今までどおり出る", async () => {
     const room = newRoom("tenko-");
     await joinRoom(room, "device");

@@ -33,6 +33,7 @@ import type {
   TenkoIdentityClips,
 } from '~/utils/cam-clips'
 import type { KnownDeviceName } from '~/utils/device-name'
+import type { TestCallSeat } from '~/utils/test-call-stream'
 import type { DeviceKeyStatus } from '~/utils/device-key-status'
 import type { FilingKind, FilingSettings } from '~/utils/tenko-forms'
 import type { PunchCardKind } from '~/utils/card-kind'
@@ -3271,10 +3272,10 @@ export async function getDeviceKeyStatus(days = 7): Promise<DeviceKeyStatus> {
  * 中身は auth-worker の鍵の一覧 (`server/api/cam-host-keys.get.ts` が中継する)。
  * `keys` = 担当付けの候補 (kiosk だけ) / `names` = 名前付け用 (全用途・失効済み)
  */
-export async function listCamHostKeys(): Promise<{ keys: CamHostKey[], names?: KnownDeviceName[] }> {
+export async function listCamHostKeys(): Promise<{ keys: CamHostKey[], names?: KnownDeviceName[], seats?: TestCallSeat[] }> {
   const jwt = getAccessToken?.()
   if (!jwt) throw new Error('ログインが必要です')
-  return bearerRequest<{ keys: CamHostKey[], names?: KnownDeviceName[] }>('/api/cam-host-keys', jwt, { method: 'GET' })
+  return bearerRequest<{ keys: CamHostKey[], names?: KnownDeviceName[], seats?: TestCallSeat[] }>('/api/cam-host-keys', jwt, { method: 'GET' })
 }
 
 /**

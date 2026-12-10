@@ -43,6 +43,14 @@ function visibleToViewer(roomId: string, entry: RoomEntry | undefined, viewer: V
   return !!roomTenant && roomTenant === viewer.tenant;
 }
 
+/**
+ * dev の軸が見る側と合うか。テスト着信の部屋 (`seat-test-`) は宛先の席だけに出るので軸を見ない —
+ * 発信するシステム管理者の画面は dev の鍵を持たないことが多く、dev の席にも届かせるため
+ */
+function sameDevAxis(roomId: string, entry: RoomEntry, viewerDev: boolean): boolean {
+  return isSeatTestRoom(roomId) || isDevRoom(entry) === viewerDev;
+}
+
 /** 鍵も席の名乗りも無い見る側 (FCM・テスト着信の端末向け) */
 const NO_VIEWER: Viewer = { tenant: null, seat: null };
 
@@ -453,7 +461,7 @@ export class RoomRegistry extends DurableObject<Env> {
     const roomDev = entry === undefined ? fallbackDev : isDevRoom(entry);
     const msg = JSON.stringify({ type: 'room_answered', roomId });
     for (const ws of this.ctx.getWebSockets()) {
-      if (this.isDevWatcher(ws) !== roomDev) continue;
+      if (!isSeatTestRoom(roomId) && this.isDevWatcher(ws) !== roomDev) continue;
       if (!visibleToViewer(roomId, entry, this.watcherViewer(ws))) continue;
       try {
         ws.send(msg);
@@ -617,7 +625,7 @@ export class RoomRegistry extends DurableObject<Env> {
     const entries = await this.ctx.storage.list<RoomEntry>({ prefix: 'room:' });
     return [...entries]
       .map(([k, entry]) => [k.replace('room:', ''), entry] as const)
-      .filter(([roomId, entry]) => isDevRoom(entry) === viewerDev && visibleToViewer(roomId, entry, viewer))
+      .filter(([roomId, entry]) => sameDevAxis(roomId, entry, viewerDev) && visibleToViewer(roomId, entry, viewer))
       .map(([roomId]) => roomId);
   }
 }

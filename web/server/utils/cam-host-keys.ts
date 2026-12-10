@@ -30,6 +30,16 @@ export interface AlarmKeyName extends CamHostKey {
 
 interface AlarmKey extends AlarmKeyName {
   usage: string
+  dev: boolean
+}
+
+/** 運行管理者席の鍵の用途 (`useManagerDeviceToken` の MANAGER_KEY_USAGE と揃える) */
+export const MANAGER_SEAT_USAGE = 'tenko-manager'
+
+/** テスト着信の宛先にする運行管理者席の鍵 (失効していないもの) */
+export interface SeatKey extends CamHostKey {
+  /** 開発用の鍵 (`dev_device`) */
+  dev: boolean
 }
 
 /** auth-worker `/device/setup/alarm-keys` への forward request を組む。 */
@@ -45,13 +55,14 @@ function parseAlarmKeys(json: unknown): AlarmKey[] {
   const keys = (json as { keys?: unknown } | null | undefined)?.keys
   if (!Array.isArray(keys)) return []
   const out: AlarmKey[] = []
-  for (const k of keys as Array<{ sub?: unknown, label?: unknown, usage?: unknown, revoked_at?: unknown } | null>) {
+  for (const k of keys as Array<{ sub?: unknown, label?: unknown, usage?: unknown, revoked_at?: unknown, dev_device?: unknown } | null>) {
     if (typeof k?.sub !== 'string' || !k.sub) continue
     out.push({
       device_id: k.sub,
       label: typeof k.label === 'string' && k.label ? k.label : null,
       usage: typeof k.usage === 'string' ? k.usage : '',
       revoked: k.revoked_at != null,
+      dev: k.dev_device === true,
     })
   }
   return out
@@ -60,6 +71,13 @@ function parseAlarmKeys(json: unknown): AlarmKey[] {
 /** 名前付け用: 全用途・失効済みの鍵 (`alarm:<fp>` の名前と失効の印) */
 export function parseAlarmKeyNames(json: unknown): AlarmKeyName[] {
   return parseAlarmKeys(json).map(({ device_id, label, revoked }) => ({ device_id, label, revoked }))
+}
+
+/** テスト着信の宛先用: 運行管理者席の用途の、失効していない鍵だけ (開発用の印つき) */
+export function parseSeatKeys(json: unknown): SeatKey[] {
+  return parseAlarmKeys(json)
+    .filter(k => k.usage === MANAGER_SEAT_USAGE && !k.revoked)
+    .map(({ device_id, label, dev }) => ({ device_id, label, dev }))
 }
 
 /** 担当付け用: cam-host の鍵を出せる用途 (kiosk / bp-station) の鍵だけ。 */

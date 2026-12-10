@@ -5,6 +5,14 @@
  */
 export const SEAT_TEST_ROOM_PREFIX = 'seat-test-'
 
+/** テスト着信の宛先 (`/api/cam-host-keys` の seats。運行管理者席の鍵・失効を除く)。device_id は `alarm:<指紋>` */
+export interface TestCallSeat {
+  device_id: string
+  label: string | null
+  /** 開発用の鍵 */
+  dev: boolean
+}
+
 /** 宛先の席へのテスト着信の部屋 id (乱数は `_` を含まない) */
 export function seatTestRoomId(seatId: string): string {
   return `${SEAT_TEST_ROOM_PREFIX}${seatId}_${crypto.randomUUID().replaceAll('-', '')}`

@@ -36,7 +36,8 @@
  * どちらも、相手が画面を閉じて部屋が消えるまで一覧に残るが、もう着信ではない。一覧から消えたら
  * 印も消えるので、同じ id の部屋が後で再び現れたら新しい着信として数える。
  */
-import { DEV_DEVICE_MARK_EVENT, devSignalingToken, isDevDevice } from '~/utils/token-selection'
+import { DEV_DEVICE_MARK_EVENT, devSignalingToken, isDevDevice, lastDeviceId } from '~/utils/token-selection'
+import { kioskDeviceIdFromSub } from '~/utils/kiosk-remote'
 import { isSysAdminScreenShareRoom } from '~/utils/it-tenko'
 
 /** 生存確認。signaling 側のアイドルタイムアウトより短く */
@@ -75,13 +76,15 @@ export function useActiveRooms() {
   const signalingWsUrl = (config.public.signalingUrl as string).replace(/^https/, 'wss').replace(/^http:/, 'ws:')
 
   /**
-   * この席の端末 ID を `seat=` で名乗る (登録した端末だけ)。signaling は、システム管理者の「テスト着信」が
-   * この席を宛先にした部屋 (`seat-test-`) を、名乗った席の一覧にだけ出す
+   * この席の運行管理者席の鍵の ID (`alarm-<指紋>`) を `seat=` で名乗る。signaling は、システム管理者の
+   * 「テスト着信」がこの席を宛先にした部屋 (`seat-test-`) を、名乗った席の一覧にだけ出す。
+   * 鍵の ID はこのブラウザで最後に取れた運行管理者席のトークンの sub (新しくは取りに行かない)。
+   * 一度も取れていない席は名乗らない
    */
-  const { deviceId } = useAuth()
   function withSeat(query: string): string {
-    if (!deviceId.value) return query
-    return `${query}${query ? '&' : '?'}seat=${encodeURIComponent(deviceId.value)}`
+    const seat = kioskDeviceIdFromSub(lastDeviceId('manager-device'))
+    if (!seat) return query
+    return `${query}${query ? '&' : '?'}seat=${encodeURIComponent(seat)}`
   }
 
   /** dev端末だけが呼ぶ。運行管理者席の鍵のトークンを query にする (取れなければ throw) */
