@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { installShareKeyResponder } from '~/composables/useShareKeyResponder'
+import { installShareKeyResponder, SHARE_POINTER_LOCK } from '~/composables/useShareKeyResponder'
 import { SHARE_KEY_CHANNEL } from '~/utils/share-app'
 
 // 開いている alc のウィンドウが、画面共有のアプリ (の中継の iframe) に端末の鍵を出す
@@ -103,6 +103,47 @@ describe('installShareKeyResponder', () => {
     // 形の違うポインタは渡さない
     await ask({ type: 'pointer', pointer: { t: 'move', x: 'a', y: 0 } })
     expect(ext.request).toHaveBeenCalledTimes(1)
+  })
+
+  describe('拡張へ渡す alc のウィンドウを 1 つに絞る (Web Lock)', () => {
+    type Grant = () => Promise<void>
+    let queue: Grant[] = []
+    const locks = {
+      request: vi.fn((_name: string, cb: Grant) => {
+        queue.push(cb)
+        return Promise.resolve()
+      }),
+    }
+    beforeEach(() => {
+      queue = []
+      Object.defineProperty(navigator, 'locks', { value: locks, configurable: true })
+    })
+    afterEach(() => {
+      Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true })
+    })
+    const move = { type: 'pointer', pointer: { t: 'click', x: 0.5, y: 0.5 } }
+
+    it('★ 錠を持つまでは渡さない (他の alc のウィンドウが渡している)。持ったら渡し、止めたら錠を返す', async () => {
+      const stop = installShareKeyResponder()
+      expect(locks.request).toHaveBeenCalledWith(SHARE_POINTER_LOCK, expect.any(Function))
+      await ask(move)
+      expect(ext.request).not.toHaveBeenCalled()
+
+      let released = false
+      void queue[0]!().then(() => { released = true })
+      await ask(move)
+      expect(ext.request).toHaveBeenCalledTimes(1)
+
+      stop()
+      await Promise.resolve()
+      expect(released).toBe(true)
+    })
+
+    it('止めた後に錠が回ってきたら、すぐ次へ返す', async () => {
+      const stop = installShareKeyResponder()
+      stop()
+      await expect(queue[0]!()).resolves.toBeUndefined()
+    })
   })
 
   it('止めるとチャネルを閉じる', () => {

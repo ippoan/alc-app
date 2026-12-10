@@ -12,8 +12,8 @@
  * screen-sys- の部屋に鍵とテナントを求める)。別ドメインなので、見えない iframe (alc の `/share-key.html`) 経由で、
  * この PC で開いている alc のウィンドウに出してもらう (`utils/share-app.ts`)。alc の画面が開いていなければ共有できない
  *
- * **リモートポインタ**: 管理者が共有の映像の上で動かしたマウスが届くので、同じ iframe に渡す。alc のウィンドウが
- * 拡張 alc-cam に渡し、この PC の画面に色の丸が出る (`utils/remote-pointer.ts`。拡張が無い PC では何も出ない)
+ * **管理者のマウス**: 管理者が共有の映像の上で動かした・押したマウスが届くので、同じ iframe に渡す。alc のウィンドウが
+ * 拡張 alc-cam に渡し、この PC のカーソルが動き・クリックされる (`utils/remote-pointer.ts`。拡張が無い PC では何も起きない)
  */
 import { playChime } from '~/utils/chime'
 import { formatShareTextTime } from '~/utils/it-tenko'

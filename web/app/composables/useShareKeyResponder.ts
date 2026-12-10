@@ -6,6 +6,12 @@ import { requestExtension } from '~/utils/alc-cam-extension'
 const POINTER_REPLY_TIMEOUT_MS = 1000
 
 /**
+ * 管理者のマウスを拡張へ渡す alc のウィンドウを 1 つに絞る Web Lock の名前。持っているウィンドウだけが渡し、
+ * 閉じたら待っている次のウィンドウが引き継ぐ (click が開いているウィンドウの数だけ押されないように)
+ */
+export const SHARE_POINTER_LOCK = 'alc-share-pointer-forwarder'
+
+/**
  * 画面共有のアプリ (`alc-share.…`) に、この alc のウィンドウの端末の鍵を出す (取り決めは `utils/share-app.ts`)。
  *
  * 画面共有のアプリの iframe (`/share-key.html`) が BroadcastChannel で頼んでくるので、この PC の端末の鍵を
@@ -16,8 +22,9 @@ const POINTER_REPLY_TIMEOUT_MS = 1000
  * iframe は返事を画面共有のアプリのオリジンにだけ渡す。鍵はどこにも保存しない。
  *
  * 同じチャネルで、画面共有を見ている管理者のリモートポインタ (`{type:'pointer', pointer}`、`utils/remote-pointer.ts`) も来る。
- * この PC の拡張 alc-cam に `cam_pointer` で渡す (拡張が host に渡し、host が画面に丸を描く)。拡張が無ければ何も起きない。
- * alc のウィンドウが複数開いていればそれぞれが渡す (同じ送り手の同じ位置なので、丸は 1 つのまま)。
+ * この PC の拡張 alc-cam に `cam_pointer` で渡す (拡張が host に渡し、host がこの PC のカーソルを動かし押す)。拡張が無ければ何も起きない。
+ * alc のウィンドウが複数開いていても、渡すのは Web Lock {@link SHARE_POINTER_LOCK} を持つ 1 つだけ (click が 2 回押されない)。
+ * Web Lock の無いブラウザでは自分が渡す。
  *
  * `app.vue` が 1 回だけ呼ぶ (画面共有のアプリのドメインでは呼ばない)。呼ぶと止める関数を返す。
  */
@@ -29,9 +36,20 @@ export function installShareKeyResponder(): () => void {
     () => useBpStationDeviceToken().getBpStationJwt(),
   ]
   const channel = new BroadcastChannel(SHARE_KEY_CHANNEL)
+  // 拡張へ渡す役: Web Lock を取れたら (前の持ち主が閉じたら) 自分。止めるまで持ち続ける
+  let forwarder = !navigator.locks
+  let stopped = false
+  let releaseLock = () => {}
+  void navigator.locks?.request(SHARE_POINTER_LOCK, () => new Promise<void>((resolve) => {
+    // 止めた後に回ってきたらすぐ返す (次のウィンドウへ)
+    if (stopped) return resolve()
+    forwarder = true
+    releaseLock = resolve
+  }))
   channel.onmessage = async (event: MessageEvent) => {
     const data = event.data as { type?: unknown, id?: unknown, pointer?: unknown } | null
-    if (data?.type === 'pointer' && isRemotePointer(data.pointer)) {
+    if (data?.type === 'pointer') {
+      if (!forwarder || !isRemotePointer(data.pointer)) return
       void requestExtension({ type: 'cam_pointer', viewer_id: 'screen-share', pointer: data.pointer }, POINTER_REPLY_TIMEOUT_MS)
       return
     }
@@ -48,5 +66,9 @@ export function installShareKeyResponder(): () => void {
       }
     }
   }
-  return () => channel.close()
+  return () => {
+    stopped = true
+    channel.close()
+    releaseLock()
+  }
 }
