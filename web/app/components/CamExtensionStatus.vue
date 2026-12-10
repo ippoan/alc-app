@@ -5,7 +5,7 @@
 // (画面共有のマウス操作・拠点カメラの配信に使う)。Chrome 以外・スマホ・タブレットでは何も出さない。
 // 乗務員も触れる画面なので「停止」は確かめてから送る。詳細は外側のクリック・Esc・× でも閉じる (≡ メニューと同じ作法)。
 import { rankLabel, summaryLabel, tokenLabel, updateLabel, useCamExtension, viewersLabel, type CamLabel } from '~/composables/useCamExtension'
-import { ALC_CAM_MSI_URL, isDesktopChrome } from '~/utils/alc-cam-extension'
+import { ALC_CAM_MSI_URL, ALC_CAM_MSI_X86_URL, isDesktopChrome } from '~/utils/alc-cam-extension'
 
 const { supported, found, status, busy, result, control } = useCamExtension()
 
@@ -227,7 +227,9 @@ async function run(action: 'start' | 'stop' | 'update_check' | 'refetch') {
         <li>
           Chrome を閉じて
           <a class="text-blue-700 underline" :href="ALC_CAM_MSI_URL" target="_blank" rel="noopener" data-testid="cam-ext-msi">alc-cam.msi (最新)</a>
-          を入れる。最後の画面は「フォルダを開く」のまま [完了] を押す (管理者権限は要りません)
+          を入れる。最後の画面は「フォルダを開く」のまま [完了] を押す (管理者権限は要りません)。
+          「この種類のプロセッサではサポートされていません」と出る 32 ビットの Windows (Windows 7 の PC 等) は
+          <a class="text-blue-700 underline" :href="ALC_CAM_MSI_X86_URL" target="_blank" rel="noopener" data-testid="cam-ext-msi-x86">alc-cam-x86.msi (32 ビット版)</a>
         </li>
         <li>Chrome のアドレス欄に <code>chrome://extensions</code> と入れて開き、右上の「デベロッパー モード」を ON にする</li>
         <li>開いたフォルダ (<code>extension</code>) を、その画面へドラッグ&amp;ドロップする</li>
