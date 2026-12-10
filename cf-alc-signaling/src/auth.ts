@@ -145,10 +145,51 @@ export const CAM_MINE_PATH = "/device-data-proxy/api/cam-clips/cameras/mine";
  * 応答には RTSP の資格情報も載るが、ここでは id だけを見て捨てる。引けない・読めないときは入れない。
  */
 export async function camHostStreamsRoom(authWorker: Fetcher, token: string, roomId: string): Promise<boolean> {
+  return cameraListHasRoom(authWorker, CAM_MINE_PATH, { Authorization: `Bearer ${token}` }, roomId);
+}
+
+/** 見る側の鍵で引くカメラの一覧 (alc-cam ingest の `GET /cameras`)。管理者ログインの JWT は画面用の proxy、席の鍵は端末用の proxy */
+export const CAM_LIST_BROWSER_PATH = "/alc-proxy/api/cam-clips/cameras";
+export const CAM_LIST_DEVICE_PATH = "/device-data-proxy/api/cam-clips/cameras";
+
+/**
+ * 見る側 (admin・運行管理者席の鍵) が入ろうとしている部屋が、**その鍵のテナントのカメラ**かを確かめる。
+ * role だけでは、他のテナントの admin でもカメラの id (= 部屋の名前) を知っていれば入れてしまうため。
+ *
+ * 一覧は見る人の鍵そのもので引く。テナントは auth-worker が鍵から付け直し、ingest の RLS が絞るので、
+ * ここにテナントの id を書かずに済む (拠点 PC の鍵の `camHostStreamsRoom` と同じ形)。
+ * 管理者ログインの JWT は `/alc-proxy` (consumer の証明に INTERNAL_SHARED_SECRET を `X-Alc-Proxy-Secret` に載せ、
+ * ACL 用の origin を `X-Alc-Proxy-Origin` で渡す)、device の鍵 (`device-` で始まる role) は `/device-data-proxy` で引く。
+ * 引けない・読めないときは入れない。
+ */
+export async function viewerSeesRoom(
+  authWorker: Fetcher,
+  sharedSecret: string,
+  token: string,
+  role: string,
+  roomId: string,
+  origin: string,
+): Promise<boolean> {
+  if (role.startsWith("device-")) {
+    return cameraListHasRoom(authWorker, CAM_LIST_DEVICE_PATH, { Authorization: `Bearer ${token}` }, roomId);
+  }
+  return cameraListHasRoom(
+    authWorker,
+    CAM_LIST_BROWSER_PATH,
+    { Authorization: `Bearer ${token}`, "X-Alc-Proxy-Secret": sharedSecret, "X-Alc-Proxy-Origin": origin },
+    roomId,
+  );
+}
+
+/** auth-worker 経由でカメラの一覧 (`{ cameras: [{ id }] }`) を引き、`roomId` が含まれるか。資格情報などは id 以外読まずに捨てる */
+async function cameraListHasRoom(
+  authWorker: Fetcher,
+  path: string,
+  headers: Record<string, string>,
+  roomId: string,
+): Promise<boolean> {
   try {
-    const res = await authWorker.fetch(`https://auth-worker.internal${CAM_MINE_PATH}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await authWorker.fetch(`https://auth-worker.internal${path}`, { headers });
     if (res.status !== 200) return false;
     const body = (await res.json()) as { cameras?: Array<{ id?: unknown }> };
     return (body.cameras ?? []).some((c) => c.id === roomId);
