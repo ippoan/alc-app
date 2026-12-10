@@ -22,6 +22,8 @@ const lines = vi.hoisted(() => ({ snapshot: vi.fn(() => '') }))
 vi.mock('~/utils/vein-line-log', () => ({
   redactVeinLine: (l: string) => l.replace(/[0-9A-F]{32,}/g, '<hex>'),
   snapshotVeinLines: lines.snapshot,
+  // plugins/page-log.client.ts (テストの Nuxt app にも載る) が PC PAGE を書く
+  recordVeinLine: () => {},
 }))
 
 import {

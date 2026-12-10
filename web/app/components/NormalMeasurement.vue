@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { MeasurementResult, TenkoType, CarInspectionLookupResponse, NormalMeasurementStep, NfcReadEvent, NfcReadSource } from '~/types'
 import { getEmployeeByNfcId, getEmployeeByCode, startMeasurement, updateMeasurement, confirmMeasurementTenko, lookupCarInspection, punchTimecard, uploadFacePhoto } from '~/utils/api'
+import { useStepLog } from '~/utils/page-log'
 import { checkLicenseExpiry, checkLicenseExpiryFromString, daysUntilExpiry, formatExpiryDate, expiryTone, EXPIRY_TONE_CLASS, type LicenseExpiryStatus, type ExpiryTone } from '~/utils/license'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage, deviceUnregisteredMessage } from '~/utils/employee-lookup-messages'
 import { evtArg } from '~/composables/useCoreS3Serial'
@@ -187,6 +188,8 @@ watch(() => itCall?.state.value === 'judged', (judged) => {
 onUnmounted(stopItJudgedReset)
 
 const step = ref<NormalMeasurementStep>('nfc')
+// 段が変わるたびに `PC STEP normal.<段>` を端末ログへ (Refs ippoan/alc-app#813)
+useStepLog('normal', step)
 const employeeId = ref('')
 const measurementResult = ref<MeasurementResult | null>(null)
 /**

@@ -15,6 +15,7 @@ import {
   getMeasurements,
 } from '~/utils/api'
 import { isDevDevice } from '~/utils/token-selection'
+import { useStepLog } from '~/utils/page-log'
 import { reportApiFailure } from '~/utils/equipment-failure-report'
 import type { KioskFailureType } from '~/utils/equipment-failure-report'
 import { isInPersonTenkoMethod, isResumableInAutoTab } from '~/utils/tenko-type'
@@ -183,6 +184,8 @@ export function useTenkoKiosk(options?: {
    */
   const { deviceId } = useAuth()
   const step = ref<TenkoStep>('nfc')
+  // 段が変わるたびに `PC STEP tenko.<段>` を端末ログへ (Refs ippoan/alc-app#813)
+  useStepLog('tenko', step)
   const employeeId = ref('')
   const employeeName = ref('')
   const pendingSchedules = ref<TenkoSchedule[]>([])
