@@ -1364,6 +1364,12 @@ export async function deleteVeinDeviceExclusion(id: string): Promise<void> {
 export interface ApiVeinTrimScore {
   scores: number[]
   pass: boolean
+  /** 日報の厳しい線の粗い比較 (小さいほど近い。古いサーバーは無い) */
+  coarse?: number | null
+  /** 端末のモジュールと同じ規則 (A/B/C) で本人の他の本のどれかと合うか (古いサーバーは無い) */
+  verified?: boolean
+  /** 合った規則 (`A`/`B`/`C`。合わなければ null) */
+  rule?: string | null
 }
 
 /**

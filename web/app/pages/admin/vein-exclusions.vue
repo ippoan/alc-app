@@ -13,7 +13,8 @@
  * その端末が混ぜない記録を使う設定なら、リンクの `pick=own` をそのまま渡す (この画面には切り替えを作らない)。
  *
  * 重複の相手 (`from`) が無くても開ける「相手なしモード」(管理画面の端末の枠一覧の「本を見る」から): 本ごとに本人の他の本との
- * 点数と記号 (○ 合格 / × 合格線に届かない / − 点数 0 でまったく似ていない) を並べ、他の本と似ていない本をその端末だけ抜く。
+ * 点数 (s0 / s1 / s2) と記号 (○ 端末の照合と同じ規則 A/B/C で本人の他の本と合う / × 合わない / − 点数 0 でまったく似ていない) を
+ * 並べ、× と − を初めから選んでおく (「合わない本を選ぶ」で選び直せる)。日報の厳しい線は補助の列。古いサーバー (`verified` 無し) は日報の線で判定。
  * 一時除外の節は出さない (重複の相手がいないため)。
  *
  * ログインの守り方は `device-approve.vue` と同じ (未ログインはログインへ送り、戻り先にこのページを渡す)。
@@ -33,6 +34,7 @@ import {
   type ApiVeinRecordTrim,
   type ApiVeinTrimCandidates,
   type ApiVeinTrimScore,
+  type ApiVeinTrimTemplate,
 } from '~/utils/api'
 
 const config = useRuntimeConfig()
@@ -133,7 +135,7 @@ async function loadCandidates(): Promise<void> {
   candidatesError.value = null
   try {
     candidates.value = await getVeinTrimCandidates(targetEmployeeId, targetDeviceId, fromEmployeeId || undefined, pick)
-    selected.value = (candidates.value?.templates ?? []).filter(t => t.suggested).map(t => t.index)
+    selected.value = initialSelection(candidates.value?.templates ?? [])
   }
   catch (e) {
     const status = failureStatus(e)
@@ -152,17 +154,64 @@ async function load(): Promise<void> {
   ;[targetName.value, fromName.value] = await names
 }
 
+/** 相手なしの判定が合わない本 (× か −) か。`verified` が無い古い応答は日報の線で見る */
+function isMismatch(t: ApiVeinTrimTemplate): boolean {
+  return selfMark(t.self) === '×' || selfMark(t.self) === '−'
+}
+
+/** 相手なしで一度に抜ける本の数の上限 */
+const MAX_TRIM = 2
+
+/** 合わない本 (× と −) を悪い順に並べる: − が先、次に × の s2 が低い順、同点は粗い比較の大きい順 */
+function mismatchedWorstFirst(templates: ApiVeinTrimTemplate[]): ApiVeinTrimTemplate[] {
+  const rank = (t: ApiVeinTrimTemplate) => selfMark(t.self) === '−' ? 0 : 1
+  const s2 = (t: ApiVeinTrimTemplate) => t.self?.scores[2] ?? t.self?.scores.at(-1) ?? 0
+  const coarse = (t: ApiVeinTrimTemplate) => t.self?.coarse ?? -1
+  return templates.filter(isMismatch).sort((a, b) => rank(a) - rank(b) || s2(a) - s2(b) || coarse(b) - coarse(a))
+}
+
+/** 最初に選んでおく本: 相手ありは勧める本、相手なしは合わない本の悪い順に最大 2 本 (`verified` が返っているときだけ) */
+function initialSelection(templates: ApiVeinTrimTemplate[]): number[] {
+  if (!noPartner) return templates.filter(t => t.suggested).map(t => t.index)
+  if (!templates.some(t => t.self?.verified !== undefined)) return []
+  return mismatchedWorstFirst(templates).slice(0, MAX_TRIM).map(t => t.index)
+}
+
+/** 「合わない本を選ぶ」: 合わない本の悪い順に最大 2 本を選び直す (手で外した後に戻せる) */
+function selectMismatched(): void {
+  selected.value = mismatchedWorstFirst(candidates.value?.templates ?? []).slice(0, MAX_TRIM).map(t => t.index)
+}
+
+/** 合わない本の数 (3 本以上なら上限の案内を出す) */
+const mismatchCount = computed(() => (candidates.value?.templates ?? []).filter(isMismatch).length)
+
+/** 相手なしは 2 本まで: 上限に達したら選んでいない本のチェックを無効にする */
+function checkDisabled(index: number): boolean {
+  return busy.value || (noPartner && selected.value.length >= MAX_TRIM && !selected.value.includes(index))
+}
+
 /** 点数の見せ方: 一番高い点数と、一致したか。比べる相手が無ければ「-」 */
 function scoreText(s: ApiVeinTrimScore | null): string {
   if (!s || s.scores.length === 0) return '-'
   return `${Math.max(...s.scores)} (${s.pass ? '一致' : '不一致'})`
 }
 
-/** 相手なしモードの記号: − = 点数 0 でまったく似ていない / ○ = 合格 / × = 合格線に届かない (比べる他の本が無ければ空) */
+/** 相手なしの点数: `s0 / s1 / s2` (比べる他の本が無ければ「-」) */
+function selfScoreText(s: ApiVeinTrimScore | null): string {
+  return !s || s.scores.length === 0 ? '-' : s.scores.join(' / ')
+}
+
+/** 日報の厳しい線の補助表示: `合格 / 粗い比較 28` */
+function strictText(s: ApiVeinTrimScore | null): string {
+  if (!s || s.scores.length === 0) return ''
+  return `${s.pass ? '合格' : '—'}${s.coarse == null ? '' : ` / 粗い比較 ${s.coarse}`}`
+}
+
+/** 相手なしモードの記号: − = 点数 0 でまったく似ていない / ○ = 端末の規則で合う / × = 合わない (比べる他の本が無ければ空。`verified` が無い古い応答は日報の線) */
 function selfMark(s: ApiVeinTrimScore | null): string {
   if (!s || s.scores.length === 0) return ''
   if (Math.max(...s.scores) === 0) return '−'
-  return s.pass ? '○' : '×'
+  return (s.verified ?? s.pass) ? '○' : '×'
 }
 
 /** 本の番号 (画面は 1 から数える) */
@@ -284,10 +333,20 @@ onMounted(() => {
           </p>
           <template v-if="candidates">
             <template v-if="noPartner">
-              <p class="text-sm text-gray-800">
-              この端末 ({{ targetDeviceId }}) の {{ targetLabel }}の記録の本ごとに、本人の他の本との点数を並べます。
-              ○ は合格、× は合格線に届かない、− は点数 0 でまったく似ていない本です。他の本と似ていない本を選んで、この端末の分だけ抜けます
-            </p>
+              <p data-testid="vt-explain" class="text-sm text-gray-800">
+                この端末 ({{ targetDeviceId }}) の {{ targetLabel }}の記録の本ごとの点数です。○ は端末の照合と同じ規則で本人の他の本と合う本、× は合わない本、− はまったく似ていない本です。× と − を抜く候補として選んであります
+              </p>
+              <button
+                data-testid="vt-select-mismatch"
+                :disabled="busy"
+                class="rounded-lg border border-gray-300 px-3 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                @click="selectMismatched"
+              >
+                合わない本を選ぶ
+              </button>
+              <p v-if="mismatchCount > MAX_TRIM" data-testid="vt-limit" class="text-sm text-amber-700">
+                合わない本が {{ mismatchCount }} 本あります。抜くのは {{ MAX_TRIM }} 本までです
+              </p>
               <p data-testid="vt-note" class="text-xs text-gray-500">
                 抜いた記録はこの端末にだけ配られ、元に戻すかこの端末で登録し直すと外れます
               </p>
@@ -314,8 +373,9 @@ onMounted(() => {
                 <tr>
                   <th class="py-1 pr-2 font-medium">抜く</th>
                   <th class="py-1 pr-2 font-medium">本</th>
-                  <th class="py-1 pr-2 font-medium">本人の他の本との点数</th>
-                  <th v-if="noPartner" class="py-1 font-medium">判定</th>
+                  <th class="py-1 pr-2 font-medium">{{ noPartner ? '本人の他の本との点数 (s0 / s1 / s2)' : '本人の他の本との点数' }}</th>
+                  <th v-if="noPartner" class="py-1 pr-2 font-medium">判定</th>
+                  <th v-if="noPartner" class="py-1 font-medium">日報の線</th>
                   <th v-else class="py-1 font-medium">{{ fromLabel }}との点数</th>
                 </tr>
               </thead>
@@ -326,15 +386,16 @@ onMounted(() => {
                       type="checkbox"
                       data-testid="vt-check"
                       :checked="selected.includes(t.index)"
-                      :disabled="busy"
+                      :disabled="checkDisabled(t.index)"
                       @change="toggle(t.index, ($event.target as HTMLInputElement).checked)"
                     >
                   </td>
                   <td class="py-2 pr-2">{{ bookLabel(t.index) }}</td>
-                  <td class="py-2 pr-2" data-testid="vt-self">{{ scoreText(t.self) }}</td>
-                  <td v-if="noPartner" class="py-2" data-testid="vt-mark" :class="selfMark(t.self) === '−' ? 'font-bold text-red-600' : ''">
-                    {{ selfMark(t.self) }}<span v-if="selfMark(t.self) === '−'" class="ml-1 rounded bg-red-100 px-1 text-xs">まったく似ていない</span>
+                  <td class="py-2 pr-2" data-testid="vt-self">{{ noPartner ? selfScoreText(t.self) : scoreText(t.self) }}</td>
+                  <td v-if="noPartner" class="py-2 pr-2" data-testid="vt-mark" :class="selfMark(t.self) === '−' ? 'font-bold text-red-600' : ''">
+                    {{ selfMark(t.self) }}<span v-if="t.self?.verified && t.self.rule" class="ml-1 text-xs text-gray-500">規則 {{ t.self.rule }}</span><span v-if="selfMark(t.self) === '−'" class="ml-1 rounded bg-red-100 px-1 text-xs">まったく似ていない</span>
                   </td>
+                  <td v-if="noPartner" class="py-2 text-xs text-gray-500" data-testid="vt-strict">{{ strictText(t.self) }}</td>
                   <td v-else class="py-2" data-testid="vt-partner">{{ scoreText(t.partner) }}</td>
                 </tr>
               </tbody>

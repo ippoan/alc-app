@@ -288,6 +288,15 @@ describe('pages/admin/vein-exclusions', () => {
         { index: 2, self: { scores: [0, 0], pass: false }, partner: null, suggested: false },
       ],
     }
+    const VERIFIED = {
+      ...NO_PARTNER,
+      templates: [
+        { index: 0, self: { scores: [62, 58, 78], pass: false, coarse: 41, verified: true, rule: 'B' }, partner: null, suggested: false },
+        { index: 1, self: { scores: [40, 30, 50], pass: false, coarse: 60, verified: false, rule: null }, partner: null, suggested: false },
+        { index: 2, self: { scores: [0, 0, 0], pass: false, coarse: 99, verified: false, rule: null }, partner: null, suggested: false },
+        { index: 3, self: { scores: [70, 70, 80], pass: true, coarse: 20, verified: true, rule: 'A' }, partner: null, suggested: false },
+      ],
+    }
     const checks = (w: VueWrapper) => w.findAll<HTMLInputElement>('[data-testid="vt-check"]')
 
     it('★ partner 無しで候補を取り、本ごとの点数と記号 (○ × −) を出す。− は目立つ印。一時除外の節は出さない', async () => {
@@ -301,14 +310,48 @@ describe('pages/admin/vein-exclusions', () => {
       expect(wrapper.find('[data-testid="vx-exclude"]').exists()).toBe(false)
       const rows = wrapper.findAll('[data-testid="vt-row"]')
       expect(rows.map(r => r.findAll('td').slice(1).map(td => td.text()).join('|'))).toEqual([
-        '本 1|120 (一致)|○',
-        '本 2|40 (不一致)|×',
-        '本 3|0 (不一致)|−まったく似ていない',
+        '本 1|80 / 120|○|合格',
+        '本 2|30 / 40|×|—',
+        '本 3|0 / 0|−まったく似ていない|—',
       ])
       expect(rows[2]!.find('[data-testid="vt-mark"]').classes()).toContain('text-red-600')
       expect(rows[0]!.find('[data-testid="vt-mark"]').classes()).not.toContain('text-red-600')
-      // 勧めは無いので初めからチェックは無い
+      // verified の無い古い応答は初めからチェックしない
       expect(checks(wrapper).map(c => c.element.checked)).toEqual([false, false, false])
+    })
+
+    it('★ verified: 規則名つきの ○、合わない × と − は初めからチェック。「合わない本を選ぶ」で手で外した後も戻せる。日報の線は補助列', async () => {
+      api.getVeinTrimCandidates.mockResolvedValue(VERIFIED)
+      const wrapper = await mountPage(query)
+      const rows = wrapper.findAll('[data-testid="vt-row"]')
+      expect(rows.map(r => r.findAll('td').slice(1).map(td => td.text()).join('|'))).toEqual([
+        '本 1|62 / 58 / 78|○規則 B|— / 粗い比較 41',
+        '本 2|40 / 30 / 50|×|— / 粗い比較 60',
+        '本 3|0 / 0 / 0|−まったく似ていない|— / 粗い比較 99',
+        '本 4|70 / 70 / 80|○規則 A|合格 / 粗い比較 20',
+      ])
+      expect(wrapper.text()).not.toContain('不一致')
+      expect(checks(wrapper).map(c => c.element.checked)).toEqual([false, true, true, false])
+      await checks(wrapper)[1]!.setValue(false)
+      await checks(wrapper)[0]!.setValue(true)
+      expect(checks(wrapper).map(c => c.element.checked)).toEqual([true, false, true, false])
+      await wrapper.find('[data-testid="vt-select-mismatch"]').trigger('click')
+      expect(checks(wrapper).map(c => c.element.checked)).toEqual([false, true, true, false])
+      expect(wrapper.find('[data-testid="vt-explain"]').text()).toContain('× と − を抜く候補として選んであります')
+    })
+
+    it('★ 合わない本が 3 本以上: 悪い順 (− → s2 の低い × → 同点は粗い比較の大きい順) に 2 本だけ選び、案内を出し、3 本目のチェックは無効', async () => {
+      const t = (index: number, scores: number[], coarse: number) => ({ index, self: { scores, pass: false, coarse, verified: false, rule: null }, partner: null, suggested: false })
+      api.getVeinTrimCandidates.mockResolvedValue({ ...NO_PARTNER, templates: [t(0, [40, 40, 60], 50), t(1, [40, 40, 50], 30), t(2, [40, 40, 50], 70), t(3, [0, 0, 0], 99)] })
+      const wrapper = await mountPage(query)
+      // − (本 4) → s2 同点 50 のうち粗い比較が大きい 本 3
+      expect(checks(wrapper).map(c => c.element.checked)).toEqual([false, false, true, true])
+      expect(wrapper.find('[data-testid="vt-limit"]').text()).toBe('合わない本が 4 本あります。抜くのは 2 本までです')
+      expect(checks(wrapper).map(c => c.element.disabled)).toEqual([true, true, false, false])
+      await checks(wrapper)[3]!.setValue(false)
+      expect(checks(wrapper).map(c => c.element.disabled)).toEqual([false, false, false, false])
+      await wrapper.find('[data-testid="vt-select-mismatch"]').trigger('click')
+      expect(checks(wrapper).map(c => c.element.checked)).toEqual([false, false, true, true])
     })
 
     it('★ チェックした本を「選んだ本を抜く」で抜き、効いている抜きは「元に戻す」で戻す', async () => {
