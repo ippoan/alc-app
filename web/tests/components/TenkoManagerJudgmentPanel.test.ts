@@ -62,6 +62,21 @@ describe('TenkoManagerJudgmentPanel — OK/NG 判定', () => {
     wrapper.unmount()
   })
 
+  it('large (遠隔点呼の全画面の下) は見出しを出さず、OK / NG を大きく横いっぱいに並べる', async () => {
+    const wrapper = await mountSuspended(TenkoManagerJudgmentPanel, {
+      props: { session: SESSION_UNJUDGED, managerId: MANAGER_ID, large: true },
+    })
+    await flush()
+    expect(wrapper.text()).not.toContain('運行管理者の判定')
+    expect(wrapper.find('[data-testid="judgment-ok"]').classes()).toContain('flex-1')
+    expect(wrapper.find('[data-testid="judgment-ng"]').classes()).toContain('text-2xl')
+    wrapper.unmount()
+    const small = await mountPanel()
+    expect(small.text()).toContain('運行管理者の判定')
+    expect(small.find('[data-testid="judgment-ok"]').classes()).not.toContain('flex-1')
+    small.unmount()
+  })
+
   it('★ dryRun (テスト着信) は送らずに、判定を付けたことにして judged を出す', async () => {
     const wrapper = await mountSuspended(TenkoManagerJudgmentPanel, {
       props: { session: SESSION_UNJUDGED, managerId: MANAGER_ID, dryRun: true },

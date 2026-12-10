@@ -40,10 +40,13 @@ const props = withDefaults(defineProps<{
    * テスト着信 (見本の点呼データ)。判定を送らず、送ったことにして閉じる (部屋は着信から外す)
    */
   dryRun?: boolean
+  /** 遠隔点呼の全画面の下に出すとき。OK / NG を大きく横いっぱいに並べる */
+  large?: boolean
 }>(), {
   scope: 'tenko-monitor',
   waitForDriver: false,
   dryRun: false,
+  large: false,
 })
 
 /** 乗務員の確定を待っているあいだ (判定を押させない) */
@@ -160,7 +163,7 @@ async function submit(judgment: 'ok' | 'ng') {
 
 <template>
   <div class="text-sm">
-    <div class="font-semibold text-gray-600 mb-1">運行管理者の判定</div>
+    <div v-if="!large" class="font-semibold text-gray-600 mb-1">運行管理者の判定</div>
 
     <!-- 現在の判定 (判定済みなら表示。押し直しは下のボタンで可能) -->
     <div v-if="session.manager_judgment" class="mb-2">
@@ -216,9 +219,11 @@ async function submit(judgment: 'ok' | 'ng') {
     </p>
 
     <!-- OK/NG ボタン (判定済みでも押し直せる) -->
-    <div class="flex gap-2">
+    <div class="flex gap-2" :class="large ? 'gap-4' : ''">
       <button
-        class="px-4 py-1.5 text-sm rounded-lg bg-green-100 hover:bg-green-200 text-green-800 font-medium transition-colors disabled:opacity-50"
+        class="rounded-lg bg-green-100 hover:bg-green-200 text-green-800 font-medium transition-colors disabled:opacity-50"
+        :class="large ? 'flex-1 py-4 text-2xl font-bold' : 'px-4 py-1.5 text-sm'"
+        data-testid="judgment-ok"
         :disabled="submitting || waitingForDriver"
         @click="submit('ok')"
       >
@@ -226,7 +231,9 @@ async function submit(judgment: 'ok' | 'ng') {
       </button>
       <button
         v-if="!ngMode"
-        class="px-4 py-1.5 text-sm rounded-lg bg-red-100 hover:bg-red-200 text-red-800 font-medium transition-colors disabled:opacity-50"
+        class="rounded-lg bg-red-100 hover:bg-red-200 text-red-800 font-medium transition-colors disabled:opacity-50"
+        :class="large ? 'flex-1 py-4 text-2xl font-bold' : 'px-4 py-1.5 text-sm'"
+        data-testid="judgment-ng"
         :disabled="submitting || waitingForDriver"
         @click="clickNg"
       >

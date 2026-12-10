@@ -5,6 +5,7 @@ import { getEmployeeById, getEmployees, getTenkoSession, getDeviceSettings, getD
 import { tenkoTypeLabel } from '~/utils/tenko-type'
 import { alcoholResultLabel, alcoholTone } from '~/utils/alcohol'
 import { isSeatTestRoom } from '~/utils/test-call-stream'
+import { isWindows7 } from '~/utils/legacy-browser'
 
 const props = defineProps<{
   initialRoomId?: string | null
@@ -331,10 +332,17 @@ async function startTrial(label: string, deviceIds: string[]) {
 /** テスト着信の通話中か (見本の点呼データ・判定は保存しない) */
 const testCall = computed(() => isCallActive.value && !!selectedRoomId.value && isSeatTestRoom(selectedRoomId.value))
 
-/** 拠点カメラを引く端末。試験なら選んだ営業所の端末、通話なら乗務員の端末が申告した ID */
+/** Win7 の席 (Chrome 109) は拠点カメラと ICE が通らないので、着信の通話では拠点カメラを出さない (試験は今までどおり) */
+const win7 = isWindows7()
+
+/** 拠点カメラを引く端末。試験なら選んだ営業所の端末、通話なら乗務員の端末が申告した ID (Win7 の席は出さない) */
 const siteDeviceIds = computed(() =>
-  trial.value?.deviceIds ?? (webRtc.peerDeviceId.value ? [webRtc.peerDeviceId.value] : []),
+  trial.value?.deviceIds ?? (webRtc.peerDeviceId.value && !win7 ? [webRtc.peerDeviceId.value] : []),
 )
+
+/** 映像に重ねた点呼の情報を最小化しているか (通話ごとに開いた状態から始める) */
+const infoCollapsed = ref(false)
+watch(isCallActive, (active) => { if (active) infoCollapsed.value = false })
 
 function endCall() {
   // 最後の区切りを上げる (通話を切る前に止める)
@@ -508,12 +516,13 @@ onUnmounted(() => {
   </div>
 
   <!--
-    通話中全画面オーバーレイ。横長の画面では左に映像・右に点呼データと判定を並べ、映像を縦に潰さない。
-    縦長の画面では映像の下に積み、データは画面の半分までにしてスクロールさせる
+    通話中全画面オーバーレイ。相手の映像を画面いっぱいに出し、点呼データ (拠点カメラを含む) は映像の左に重ねて
+    最小化できる。下には判定 (OK / NG) だけを大きく出す — 横に並べていたときは判定までスクロールが要った
+    (2026-12-10 ユーザー指摘「今スクロール必要なのがいや」)
   -->
   <div
     v-if="isCallActive && selectedRoomId"
-    class="fixed inset-0 z-40 bg-gray-900 flex flex-col lg:flex-row"
+    class="fixed inset-0 z-40 bg-gray-900 flex flex-col"
   >
     <!-- 映像エリア (PiP・ボタン含む) -->
     <div class="flex-1 relative min-h-0 min-w-0">
@@ -566,14 +575,27 @@ onUnmounted(() => {
         scope="tenko-monitor"
         @close="showDriverInfoPanel = false"
       />
-    </div>
 
-    <!-- 横: 拠点カメラ・点呼データ・判定 -->
+    <!--
+      映像の左に重ねる点呼データ (拠点カメラを含む)。「最小化」で見出しだけにして相手の映像を広く見せる。
+      上は接続状態のバッジ、下は自分の映像とマイク・カメラのボタンを避ける
+    -->
     <div
       v-if="siteDeviceIds.length || liveSession"
       data-testid="remote-call-side"
-      class="shrink-0 flex flex-col max-h-[50vh] lg:max-h-none lg:w-[28rem] overflow-y-auto bg-white"
+      class="absolute top-12 left-3 z-10 w-[26rem] max-w-[calc(100%-1.5rem)] max-h-[calc(100%-7rem)] flex flex-col rounded-xl bg-white/95 shadow-lg overflow-hidden"
     >
+      <div class="shrink-0 flex items-center justify-between px-3 py-1.5 bg-gray-800 text-white">
+        <span class="text-sm font-semibold">点呼の情報</span>
+        <button
+          class="px-2 py-0.5 text-xs rounded bg-white/20 hover:bg-white/30"
+          data-testid="remote-call-side-toggle"
+          @click="infoCollapsed = !infoCollapsed"
+        >
+          {{ infoCollapsed ? '開く' : '最小化' }}
+        </button>
+      </div>
+      <div v-show="!infoCollapsed" class="min-h-0 overflow-y-auto" data-testid="remote-call-side-body">
       <!-- 乗務員の端末が申告した端末 ID に紐づく拠点カメラ。通話を終えるとオーバーレイごと外れて切れる -->
       <div v-for="id in siteDeviceIds" :key="id" class="shrink-0 bg-gray-800 px-3 py-2">
         <TenkoSiteCameras :device-id="id" />
@@ -673,13 +695,19 @@ onUnmounted(() => {
             <span class="text-sm text-gray-800">{{ liveSession.responsible_manager_name || '-' }}</span>
           </div>
         </div>
+      </div>
+      </div>
+    </div>
+    </div>
 
-        <!-- 運行管理者の判定 (Refs ippoan/alc-app#315。safety_judgment とは別物) -->
-        <p v-if="trial" class="px-3 py-2 border-t border-gray-100 text-xs text-gray-500" data-testid="remote-trial-no-judgment">
+    <!-- 運行管理者の判定 (Refs ippoan/alc-app#315。safety_judgment とは別物)。映像の下に大きく出す -->
+    <div v-if="liveSession" class="shrink-0 bg-white px-4 py-3" data-testid="remote-call-judgment">
+        <p v-if="trial" class="text-sm text-gray-500" data-testid="remote-trial-no-judgment">
           試験では判定を付けられません (本当の遠隔点呼ではここで判定します)
         </p>
-        <div v-else class="px-3 py-2 border-t border-gray-100">
+        <div v-else>
           <TenkoManagerJudgmentPanel
+            large
             :session="liveSession"
             :manager-id="authenticatedManagerId"
             wait-for-driver
@@ -687,7 +715,6 @@ onUnmounted(() => {
             @judged="onJudged"
           />
         </div>
-      </div>
     </div>
   </div>
 
