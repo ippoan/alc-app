@@ -31,6 +31,8 @@ const webRtc = useWebRtc('admin', { sendLater: true })
 const adminCamera = useCamera()
 let adminAudioStream: MediaStream | null = null  // マイク音声 (WebRTC用)
 const adminCombinedStream = ref<MediaStream | null>(null)  // 映像+音声 (TenkoVideoCall用)
+// 通話を録る (運転者の顔と声が届いたかを後から確かめる。試験では録らない。Refs ippoan/alc-app#870)
+const callRecording = useCallRecording()
 
 // シグナリングサーバーからアクティブなルーム(device接続中)一覧を購読 (アプリ全体で 1 本)
 const {
@@ -250,6 +252,12 @@ async function startCall(roomId: string) {
     }
     adminCombinedStream.value = stream
     if (stream) await webRtc.startStreaming(stream)
+    // 終わった通話の録画は始めない。roomId = 点呼の記録の id。scope は getTenkoSession と同じ
+    if (generation === callGeneration) {
+      callRecording.start({
+        sessionId: roomId, side: 'manager', localAudio: adminAudioStream, remoteStream: webRtc.remoteStream, scope: 'tenko-monitor',
+      })
+    }
   }
   catch {
     if (generation !== callGeneration) return
@@ -317,6 +325,8 @@ const siteDeviceIds = computed(() =>
 )
 
 function endCall() {
+  // 最後の区切りを上げる (通話を切る前に止める)
+  void callRecording.stop()
   callGeneration += 1
   trial.value = null
   stopSessionPolling()
@@ -366,6 +376,7 @@ watch(activeRooms, (rooms) => {
 })
 
 onUnmounted(() => {
+  void callRecording.stop()
   stopSessionPolling()
   stopWatchingRooms()
   webRtc.disconnect()

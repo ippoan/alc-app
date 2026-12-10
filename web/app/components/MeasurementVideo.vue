@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ApiMeasurement } from '~/types'
 import { fetchMeasurementVideo, type RequestTokenScope } from '~/utils/api'
+import { onWebmLoadedMetadata, onWebmTimeUpdate } from '~/utils/webm-duration'
 
 const props = withDefaults(defineProps<{
   measurement: ApiMeasurement
@@ -28,22 +29,6 @@ async function loadVideo() {
   }
 }
 
-/** MediaRecorder で録った webm は長さの情報を持たず `duration === Infinity` になり、
- * シークバーが効かない。既知の回避: 一度末尾近くまで seek すると duration が確定する。 */
-function onVideoLoadedMetadata(e: Event) {
-  const video = e.target as HTMLVideoElement
-  if (video.duration === Infinity) {
-    video.currentTime = 1e101
-  }
-}
-
-function onVideoTimeUpdate(e: Event) {
-  const video = e.target as HTMLVideoElement
-  if (video.currentTime > 1e100) {
-    video.currentTime = 0
-  }
-}
-
 onMounted(() => {
   loadVideo()
 })
@@ -67,8 +52,8 @@ onUnmounted(() => {
       playsinline
       preload="metadata"
       class="w-full aspect-video rounded-lg bg-black"
-      @loadedmetadata="onVideoLoadedMetadata"
-      @timeupdate="onVideoTimeUpdate"
+      @loadedmetadata="onWebmLoadedMetadata"
+      @timeupdate="onWebmTimeUpdate"
     />
     <div v-else class="text-sm text-gray-400">録画を読み込めませんでした</div>
   </div>

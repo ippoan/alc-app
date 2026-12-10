@@ -77,6 +77,12 @@ mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount:
 const seatExpiredRef = ref(false)
 mockNuxtImport('useSeatDisconnectGrace', () => () => ({ remainingSeconds: ref(null), expired: seatExpiredRef }))
 
+// 通話の録画 (中身は useCallRecording.test.ts。Refs ippoan/alc-app#870)
+const callRecStart = vi.fn()
+const callRecStop = vi.fn(async () => {})
+mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: callRecStop }))
+
+const remoteStreamRef = ref<MediaStream | null>(null)
 const connectMock = vi.fn(async (..._args: unknown[]) => {})
 const startStreamingMock = vi.fn(async () => {})
 const disconnectMock = vi.fn()
@@ -85,7 +91,7 @@ mockNuxtImport('useWebRtc', () => (role: string) => {
   return {
     isConnected: ref(false),
     isPeerConnected: ref(false),
-    remoteStream: ref(null),
+    remoteStream: remoteStreamRef,
     error: ref(null),
     connect: connectMock,
     startStreaming: startStreamingMock,
@@ -649,6 +655,11 @@ describe('TenkoItAdminView — 通話', () => {
     // token なしの迂回も path の指定もしない (開発用の印の扱いは useWebRtc の中)
     expect(connectMock.mock.calls[0]).toHaveLength(2)
     expect(setJoinedMock).toHaveBeenLastCalledWith('it-session-1')
+    // ★ 録画は点呼の記録の id (接頭辞なし) と席の鍵で、送り始めた後に始める (#870)
+    expect(callRecStart).toHaveBeenCalledTimes(1)
+    expect(callRecStart).toHaveBeenCalledWith({
+      sessionId: 'session-1', side: 'manager', localAudio: null, remoteStream: remoteStreamRef, scope: 'manager-device',
+    })
 
     // 点呼の記録は接頭辞を剥がした id で、席の鍵の口から引く
     expect(getTenkoSessionMock).toHaveBeenCalledWith('session-1', 'manager-device')
@@ -768,8 +779,12 @@ describe('TenkoItAdminView — 通話', () => {
     await click(incoming(w).find('button'), w)
     disconnectMock.mockClear()
     setJoinedMock.mockClear()
+    callRecStop.mockClear()
     w.unmount()
     expect(disconnectMock).toHaveBeenCalled()
+    // ★ 録画は通話を切る前に止める (#870)
+    expect(callRecStop).toHaveBeenCalled()
+    expect(callRecStop.mock.invocationCallOrder[0]!).toBeLessThan(disconnectMock.mock.invocationCallOrder[0]!)
     expect(cameraStopMock).toHaveBeenCalled()
     expect(setJoinedMock).toHaveBeenLastCalledWith(null)
     expect(stopWatchingMock).toHaveBeenCalledTimes(1)
@@ -790,6 +805,8 @@ describe('TenkoItAdminView — 通話', () => {
     await flush()
     expect(disconnectMock).toHaveBeenCalled()
     expect(setJoinedMock).not.toHaveBeenCalled()
+    // ★ 世代が変わった通話の録画は始めない (#870)
+    expect(callRecStart).not.toHaveBeenCalled()
     expect(getTenkoSessionMock).not.toHaveBeenCalled()
   })
 })
@@ -854,6 +871,7 @@ describe('TenkoItAdminView — 判定', () => {
 
     expect(connectMock).not.toHaveBeenCalled()
     expect(cameraStartMock).not.toHaveBeenCalled()
+    expect(callRecStart).not.toHaveBeenCalled()
     expect(setJoinedMock).not.toHaveBeenCalledWith('it-session-2')
     expect(getTenkoSessionMock).toHaveBeenCalledWith('session-2', 'manager-device')
     expect(panel(w).props('scope')).toBe('manager-device')

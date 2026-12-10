@@ -444,6 +444,9 @@ onMounted(() => { loadEmployees(); fetchData() })
             </template>
           </div>
 
+          <!-- 通話の録画 (遠隔点呼・IT点呼。測定が無い点呼でも出す。Refs ippoan/alc-app#870) -->
+          <TenkoCallRecordings :key="`call-${selectedSession.id}`" :session-id="selectedSession.id" scope="tenko-monitor" />
+
           <!-- 医療データ -->
           <div v-if="selectedSession.temperature != null || selectedSession.systolic != null" class="bg-gray-50 rounded-lg p-3">
             <h4 class="font-medium text-gray-700 mb-1">医療データ</h4>

@@ -42,7 +42,7 @@ const SESSION_WITH_MEASUREMENT = {
 
 async function mountMonitor() {
   const wrapper = await mountSuspended(TenkoSessionMonitor, {
-    global: { stubs: { MeasurementFacePhoto: true, MeasurementVideo: true } },
+    global: { stubs: { MeasurementFacePhoto: true, MeasurementVideo: true, TenkoCallRecordings: true } },
   })
   await flush()
   await wrapper.vm.$nextTick()
@@ -120,6 +120,20 @@ describe('TenkoSessionMonitor — 行クリックのセッション詳細に動�
     expect(wrapper.text()).toContain('セッション詳細')
     expect(wrapper.findComponent({ name: 'MeasurementFacePhoto' }).exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'MeasurementVideo' }).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('★ 通話の録画は measurement_id が無い点呼でも、選んだ点呼の id と tenko-monitor で出す (#870)', async () => {
+    listTenkoSessionsMock.mockResolvedValue({ sessions: [SESSION_NORMAL], total: 1, page: 1, per_page: 20 })
+    const wrapper = await mountMonitor()
+
+    await wrapper.find('tbody > tr').trigger('click')
+    await flush()
+    await wrapper.vm.$nextTick()
+
+    const rec = wrapper.findComponent({ name: 'TenkoCallRecordings' })
+    expect(rec.exists()).toBe(true)
+    expect(rec.props()).toMatchObject({ sessionId: SESSION_NORMAL.id, scope: 'tenko-monitor' })
     wrapper.unmount()
   })
 

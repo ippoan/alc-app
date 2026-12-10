@@ -66,6 +66,12 @@ mockNuxtImport('useWebRtc', () => (role: string) => {
   }
 })
 
+// --- 通話の録画 (中身は useCallRecording.test.ts。Refs ippoan/alc-app#870) ---
+
+const callRecStart = vi.fn()
+const callRecStop = vi.fn(async () => {})
+mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: callRecStop }))
+
 // --- マイク ---
 
 const getUserMedia = vi.fn()
@@ -155,6 +161,13 @@ describe('useItTenkoCall', () => {
     expect(sent.getTracks().map(t => t.kind)).toEqual(['video', 'audio'])
     expect(toRaw(call.localStream.value)).toBe(sent)
     expect(call.state.value).toBe('calling')
+    // ★ 録画は部屋の id ではなく点呼の記録の id で、送り始めた後に始める (#870)
+    expect(callRecStart).toHaveBeenCalledTimes(1)
+    const opts = callRecStart.mock.calls[0]![0]
+    expect(opts).toMatchObject({ sessionId: 'session-1', side: 'driver', scope: 'default' })
+    expect((opts.localAudio as FakeMediaStream).getTracks().map(t => t.kind)).toEqual(['audio'])
+    expect(opts.remoteStream.value).toBeNull()
+    expect(callRecStart.mock.invocationCallOrder[0]!).toBeGreaterThan(rtcStartStreaming.mock.invocationCallOrder[0]!)
   })
 
   it('マイクを断られたら映像だけで続ける', async () => {
@@ -276,10 +289,14 @@ describe('useItTenkoCall', () => {
     await call.start('session-1')
     rtcDisconnect.mockClear()
 
+    callRecStop.mockClear()
     call.stop()
 
     expect(call.state.value).toBe('idle')
     expect(rtcDisconnect).toHaveBeenCalledTimes(1)
+    // ★ 録画は通話を切る前に止める (#870)
+    expect(callRecStop).toHaveBeenCalledTimes(1)
+    expect(callRecStop.mock.invocationCallOrder[0]!).toBeLessThan(rtcDisconnect.mock.invocationCallOrder.at(-1)!)
     expect(cameraStop).toHaveBeenCalled()
     expect(call.localStream.value).toBeNull()
     await tick()
@@ -341,6 +358,8 @@ describe('useItTenkoCall', () => {
     await starting
 
     expect(call.state.value).toBe('idle')
+    // ★ 世代が変わった通話の録画は始めない (#870)
+    expect(callRecStart).not.toHaveBeenCalled()
     await tick()
     expect(getTenkoSessionMock).not.toHaveBeenCalled()
   })

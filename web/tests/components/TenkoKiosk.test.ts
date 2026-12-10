@@ -112,15 +112,21 @@ const webRtcConnectMock = vi.fn(async () => {})
 const webRtcDisconnectMock = vi.fn()
 // 運行管理者と通話がつながっているか
 const isPeerConnected = ref(false)
+const remoteStreamRef = ref<MediaStream | null>(null)
 mockNuxtImport('useWebRtc', () => () => ({
   isConnected: ref(false),
   isPeerConnected,
-  remoteStream: ref(null),
+  remoteStream: remoteStreamRef,
   error: ref(null),
   connect: webRtcConnectMock,
   startStreaming: vi.fn(async () => {}),
   disconnect: webRtcDisconnectMock,
 }))
+
+// 通話の録画 (Refs ippoan/alc-app#870)。中身は tests/composables/useCallRecording.test.ts
+const callRecStart = vi.fn()
+const callRecStop = vi.fn(async () => {})
+mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: callRecStop }))
 
 // 録画のプレビュー用カメラと WebRTC の送信用カメラで同じものを返す (どちらも useCamera)
 const cameraStream = ref<MediaStream | null>(null)
@@ -883,6 +889,7 @@ describe('TenkoKiosk — 最初から遠隔点呼は確定の後に部屋に入�
   afterEach(() => {
     isRemote.value = false
     session.value = null
+    step.value = 'nfc'
   })
 
   it('★ 自己申告・指示確認・運行報告の間は入らず、判定待ちになったら入る', async () => {
@@ -898,6 +905,40 @@ describe('TenkoKiosk — 最初から遠隔点呼は確定の後に部屋に入�
     await flushPromises()
     expect(webRtcConnectMock).toHaveBeenCalledWith(expect.any(String), 'sess-1', 'room', undefined)
     expect(webRtcDisconnectMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('★ 通話が始まったら運転者側の録画を始め、点呼が閉じたら部屋を出る前に止める (#870)', async () => {
+    step.value = 'report'
+    const wrapper = await mountKiosk()
+    session.value = { id: 'sess-1', status: 'judgment_pending' }
+    step.value = 'completed'
+    await flushPromises()
+
+    expect(callRecStart).toHaveBeenCalledTimes(1)
+    expect(callRecStart).toHaveBeenCalledWith({
+      sessionId: 'sess-1', side: 'driver', localAudio: null, remoteStream: remoteStreamRef, scope: 'default',
+    })
+    expect(callRecStop).not.toHaveBeenCalled()
+
+    session.value = { id: 'sess-1', status: 'completed' }
+    await flushPromises()
+    expect(callRecStop).toHaveBeenCalled()
+    expect(callRecStop.mock.invocationCallOrder[0]!).toBeLessThan(webRtcDisconnectMock.mock.invocationCallOrder[0]!)
+    wrapper.unmount()
+  })
+
+  it('★ デモでは録らない', async () => {
+    demoMode.value = true
+    step.value = 'report'
+    const wrapper = await mountKiosk()
+    session.value = { id: 'sess-1', status: 'judgment_pending' }
+    step.value = 'completed'
+    await flushPromises()
+
+    expect(webRtcConnectMock).toHaveBeenCalled()
+    expect(callRecStart).not.toHaveBeenCalled()
+    demoMode.value = false
     wrapper.unmount()
   })
 })

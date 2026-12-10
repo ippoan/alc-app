@@ -190,6 +190,8 @@ const identityCamera = useCamera()
 const identityVideoRef = identityCamera.videoRef
 let audioStream: MediaStream | null = null  // マイク音声 (WebRTC用)
 const combinedStream = ref<MediaStream | null>(null)  // 映像+音声 (TenkoVideoCall用)
+// 遠隔点呼の通話を録る (運行管理者の顔と声が届いたかを後から確かめる。Refs ippoan/alc-app#870)
+const callRecording = useCallRecording()
 
 // 点呼キオスク状態管理
 const {
@@ -525,6 +527,12 @@ watch(shouldConnectRemote, async (connectNow) => {
     if (streamToSend) {
       await webRtc.startStreaming(streamToSend)
     }
+    // デモでは録らない (プレビューは上で抜けている)。再接続 (reconnect) では止めない (相手のストリームの差し替えで区切られる)
+    if (!isDemoMode.value) {
+      callRecording.start({
+        sessionId: session.value.id, side: 'driver', localAudio: audioStream, remoteStream: webRtc.remoteStream, scope: 'default',
+      })
+    }
   }
   catch {
     // カメラ/WebRTC 失敗は点呼フローをブロックしない
@@ -844,6 +852,8 @@ function onManualMedicalSubmit(data: SubmitMedicalData) {
 
 /** 映像・音声を止める。遠隔だったときだけ呼ぶ */
 function stopRemoteStreams() {
+  // 最後の区切りを上げる (通話を切る前に止める)
+  void callRecording.stop()
   webRtc.disconnect()
   camera.stop()
   audioStream?.getTracks().forEach(t => t.stop())
