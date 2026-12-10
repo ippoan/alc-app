@@ -760,8 +760,8 @@ describe('useWebRtc', () => {
     })
   })
 
-  // 見る側 (管理者) が送る画像と、共有している側が知らせる「その端末でできること」
-  describe('画面共有の文字の口: 画像と、できることの連絡', () => {
+  // 見る側 (管理者) が送る画像
+  describe('画面共有の文字の口: 画像', () => {
     async function opened(role: 'device' | 'admin') {
       const rtc = useWebRtc(role, { chat: true })
       await rtc.connect('wss://sig.example.com', 'screen-sys-a')
@@ -801,19 +801,6 @@ describe('useWebRtc', () => {
       expect(rtc.sendImage('data:image/jpeg;base64,AAA')).toBe(false)
     })
 
-    it('★ できること (前に出せるか) を送り、届いたら peerCaps に持つ。切断で null に戻す', async () => {
-      const { rtc, ch } = await opened('device')
-      expect(rtc.sendCaps({ canRestore: false })).toBe(true)
-      expect(ch.send).toHaveBeenCalledWith(JSON.stringify({ type: 'caps', canRestore: false }))
-
-      expect(rtc.peerCaps.value).toBeNull()
-      ch.onmessage({ data: JSON.stringify({ type: 'caps', canRestore: 'yes' }) })
-      expect(rtc.peerCaps.value).toBeNull()
-      ch.onmessage({ data: JSON.stringify({ type: 'caps', canRestore: true }) })
-      expect(rtc.peerCaps.value).toEqual({ canRestore: true })
-      rtc.disconnect()
-      expect(rtc.peerCaps.value).toBeNull()
-    })
   })
 
   describe('ptz の caps を hello で求める (Refs ippoan/alc-app#824)', () => {

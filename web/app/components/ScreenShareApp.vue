@@ -15,7 +15,6 @@
 import { playChime } from '~/utils/chime'
 import { formatShareTextTime } from '~/utils/it-tenko'
 import { alcOriginFor, requestShareKey } from '~/utils/share-app'
-import { minimizeWindow, restoreWindow } from '~/utils/window-controls'
 
 useHead({ title: '画面共有' })
 
@@ -43,18 +42,18 @@ async function start() {
     return
   }
   await startSharing(signalingUrl, 'sysadmin', token)
-  if (!isSharing.value) return
-  // 共有が始まったら最小化する (インストールした PWA で、ウィンドウの管理が使える端末だけ)。
-  // できたかを見る側へ知らせる — できない端末は、管理者の画面に「自動で前に出せません」と出る
-  const minimized = await minimizeWindow()
-  manualMinimize.value = !minimized
-  setCaps({ canRestore: minimized })
 }
 
-/** 自動で最小化できなかった (手で最小化してもらう案内を出す) */
-const manualMinimize = ref(false)
+/** つなぎ方の手順 (図は public/share-guide/。共有を始めたら出さない) */
+const GUIDE_STEPS = [
+  { text: 'このパソコンで alc の画面 (点呼受付・運行管理者・キオスクなど) を開いたままにします。', image: '/share-guide/step1-alc.svg' },
+  { text: '「システム管理者に画面を見せる」を押します。', image: '/share-guide/step2-button.svg' },
+  { text: '出てきた画面で「画面全体」を選び、画面の絵を押します。', image: '/share-guide/step3-entire-screen.svg' },
+  { text: '「共有」を押します。マイクの使用を聞かれたら「許可」を押します。', image: '/share-guide/step4-share.svg' },
+] as const
 
-const { isSharing, isStarting, error, isPeerConnected, isConnected, isMuted, endedByAdmin, receivedTexts, receivedImages, remoteStream, setCaps, startSharing, stopSharing, toggleMute } = useScreenShare()
+
+const { isSharing, isStarting, error, isPeerConnected, isConnected, isMuted, endedByAdmin, receivedTexts, receivedImages, remoteStream, startSharing, stopSharing, toggleMute } = useScreenShare()
 
 /** この端末のブラウザが画面共有を出せるか (スマホ・タブレットの多くは出せない) */
 const canShare = ref(true)
@@ -75,11 +74,9 @@ watch(remoteStream, (stream) => {
   if (audioRef.value) audioRef.value.srcObject = stream
 })
 
-// 管理者から文字・画像が届いたら音で知らせ、最小化していれば前に出す
+// 管理者から文字・画像が届いたら音で知らせる
 watch(() => receivedTexts.value.length + receivedImages.value.length, (now, before) => {
-  if (now <= before) return
-  playChime()
-  void restoreWindow()
+  if (now > before) playChime()
 })
 
 /** 届いた文字と画像を 1 つの並びに。新しいものを先頭に (いちばん目に入る所に最新を出す) */
@@ -120,9 +117,19 @@ const messagesNewestFirst = computed(() => [
         >
           {{ isStarting || isFetchingKey ? '準備しています...' : 'システム管理者に画面を見せる' }}
         </button>
-        <p class="text-sm text-gray-500 text-center">
-          押したあと、出てきた画面で「画面全体」を選んで「共有」を押してください。
-        </p>
+        <!-- つなぎ方 (共有を始めたら出さない) -->
+        <section class="rounded-2xl bg-white border border-gray-200 p-5 space-y-4" data-testid="share-guide">
+          <h2 class="text-base font-bold text-gray-800">つなぎ方</h2>
+          <ol class="space-y-5">
+            <li v-for="(step, i) in GUIDE_STEPS" :key="step.image" class="space-y-2" data-testid="share-guide-step">
+              <p class="text-gray-800">
+                <span class="inline-flex items-center justify-center w-6 h-6 mr-1 rounded-full bg-sky-700 text-white text-sm font-bold">{{ i + 1 }}</span>
+                {{ step.text }}
+              </p>
+              <img :src="step.image" :alt="step.text" class="w-full rounded-xl border border-gray-200">
+            </li>
+          </ol>
+        </section>
       </template>
 
       <!-- 共有中 -->
@@ -134,10 +141,6 @@ const messagesNewestFirst = computed(() => [
         >
           <span class="w-3 h-3 rounded-full bg-white animate-pulse" />
           <span class="text-lg font-bold flex-1">{{ statusLabel }}</span>
-        </div>
-
-        <div v-if="manualMinimize" class="rounded-xl bg-amber-50 border border-amber-200 px-5 py-3 text-amber-800 text-sm" data-testid="share-manual-minimize">
-          この画面は最小化してかまいません。システム管理者からメッセージが届いたら、タスクバーの「画面共有」を開いて確かめてください。
         </div>
 
         <!-- 管理者からのメッセージと画像 (最新が上) -->
