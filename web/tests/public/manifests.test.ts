@@ -15,7 +15,7 @@ const manager = readManifest('manifest-manager.webmanifest')
 const bp = readManifest('manifest-bp.webmanifest')
 // 運行管理者側の IT点呼 の受け画面を別アイコンで入れるための 4 本目 (Refs ippoan/alc-app#387)
 const itTenko = readManifest('manifest-it-tenko.webmanifest')
-// システム管理者に画面を見せる専用ページ (`/share`) を別アイコンで入れるための 5 本目
+// システム管理者に画面を見せる専用のドメイン (alc-share.ippoan.org) を別アイコンで入れるための 5 本目
 const share = readManifest('manifest-share.webmanifest')
 
 describe('public/manifest-*.webmanifest', () => {
@@ -67,9 +67,9 @@ describe('public/manifest-*.webmanifest', () => {
     expect(itTenko.start_url).toBe('/?role=tenko_desk')
     expect(itTenko.name).toBe('点呼受付')
     expect(itTenko.short_name).toBe('点呼受付')
-    // 画面共有のアプリは専用ページを開く (manifest の役割もパスで決まる)
-    expect(share.id).toBe('/share')
-    expect(share.start_url).toBe('/share')
+    // 画面共有のアプリは別ドメインのトップを開く (manifest の役割もドメインで決まる)
+    expect(share.id).toBe('/')
+    expect(share.start_url).toBe('/')
     expect(share.name).toBe('画面共有')
   })
 

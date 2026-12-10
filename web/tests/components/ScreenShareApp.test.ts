@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
-import SharePage from '~/pages/share.vue'
+import SharePage from '~/components/ScreenShareApp.vue'
 
-// 画面共有のアプリ (/share)。システム管理者に画面全体を見せ、管理者から届いた文字を大きく出す
+// 画面共有のアプリ (alc-share.ippoan.org のトップ)。システム管理者に画面全体を見せ、管理者から届いた文字を大きく出す
 
 const state = {
   isSharing: ref(false),
@@ -53,7 +53,7 @@ beforeEach(() => {
   setDisplayMedia(true)
 })
 
-describe('/share — 共有を始める', () => {
+describe('ScreenShareApp — 共有を始める', () => {
   it('★ ボタンでシステム管理者向けの共有を始める', async () => {
     const w = await mountSuspended(SharePage)
     expect(byId(w, 'share-unsupported').exists()).toBe(false)
@@ -97,7 +97,7 @@ describe('/share — 共有を始める', () => {
   })
 })
 
-describe('/share — 共有中', () => {
+describe('ScreenShareApp — 共有中', () => {
   it.each([
     [false, false, '接続中...'],
     [true, false, 'システム管理者を待っています'],

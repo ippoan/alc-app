@@ -66,16 +66,27 @@ export const TENKO_DESK_MANIFEST: RoleManifest = {
 }
 
 /**
- * 画面共有のアプリ用。システム管理者にパソコンの画面を見せる専用ページ (`/share`) を別アイコンで入れる。
- * 点呼の画面と別のウィンドウに置けるので、どの画面を操作していても共有が切れない
+ * 画面共有のアプリ用。システム管理者にパソコンの画面を見せる専用のドメイン (`SHARE_APP_ORIGIN`) を別アイコンで入れる。
+ * 点呼の画面と別のウィンドウに置けるので、どの画面を操作していても共有が切れない。
+ *
+ * **別ドメインにしているのは Chrome のため** — alc.ippoan.org の各アプリは scope が `/` なので、同じドメインの
+ * ページは入れてあるアプリ (点呼受付など) の範囲に入り、Chrome がインストールの代わりに「点呼受付で開く」を出す
  */
 export const SHARE_MANIFEST: RoleManifest = {
   href: '/manifest-share.webmanifest',
   themeColor: '#0369a1',
 }
 
-/** 画面共有のアプリのページ。manifest の役割は `?role=` ではなくこのパスで決まる */
-export const SHARE_PATH = '/share'
+/** 画面共有のアプリのドメイン (本番)。worker の custom domain (`web/wrangler.jsonc`) と同じ値 */
+export const SHARE_APP_ORIGIN = 'https://alc-share.ippoan.org'
+
+/**
+ * 画面共有のアプリのドメインか。先頭のラベルが `alc-share` で始まるもの (本番 `alc-share.ippoan.org`、
+ * 名前を揃えた staging など)。このドメインではトップ (`/`) がそのまま画面共有の画面になる
+ */
+export function isShareAppHost(hostname: string): boolean {
+  return hostname.split('.')[0]!.startsWith('alc-share')
+}
 
 /** 運行者以外の manifest。ここに無いロールは運行者と同じ扱い (別アプリにしない) */
 const MANIFEST_BY_ROLE: Partial<Record<ManifestRole, RoleManifest>> = {
@@ -110,9 +121,9 @@ export function manifestRoleFromQuery(query: Record<string, unknown>): ManifestR
   return resolved
 }
 
-/** パスと URL クエリからインストールの単位を決める。画面共有のページ (`/share`) だけはパスで決まる */
-export function manifestRoleFromRoute(path: string, query: Record<string, unknown>): ManifestRole {
-  if (path === SHARE_PATH || path.startsWith(`${SHARE_PATH}/`)) return 'share'
+/** ホスト名と URL クエリからインストールの単位を決める。画面共有のアプリのドメインだけはホスト名で決まる */
+export function manifestRoleFromRoute(hostname: string, query: Record<string, unknown>): ManifestRole {
+  if (isShareAppHost(hostname)) return 'share'
   return manifestRoleFromQuery(query)
 }
 

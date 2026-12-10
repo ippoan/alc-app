@@ -117,7 +117,10 @@ onMounted(async () => {
 // `start_url` の `?role=manager` はトップ画面の activeRole が読むので、インストールした
 // アプリから起動したときもロールが保たれる。
 const route = useRoute()
-const manifestRole = computed(() => manifestRoleFromRoute(route.path, route.query))
+// 画面共有のアプリのドメイン (`alc-share.…`) では、トップがそのまま画面共有の画面になる (`ScreenShareApp`)
+const hostname = useRequestURL().hostname
+const isShareApp = isShareAppHost(hostname)
+const manifestRole = computed(() => manifestRoleFromRoute(hostname, route.query))
 // 画面の中で役割を切り替えたら、その役割の manifest を指す (`useManifestRoleOverride` 参照)
 const manifestRoleOverride = useManifestRoleOverride()
 const { manifestHref, themeColor } = useRoleManifest(computed(() => manifestRoleOverride.value ?? manifestRole.value))
@@ -152,6 +155,8 @@ useHead({
         </button>
       </div>
     </div>
+    <!-- 画面共有のアプリのドメイン: ログインを待たずに画面共有の画面だけを出す -->
+    <ScreenShareApp v-else-if="isShareApp" />
     <div v-else-if="isLoading" class="flex-1 flex items-center justify-center">
       <div class="animate-spin h-8 w-8 border-4 border-blue-500 border-t-transparent rounded-full" />
     </div>

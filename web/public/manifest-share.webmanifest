@@ -1,6 +1,6 @@
 {
-  "id": "/share",
-  "start_url": "/share",
+  "id": "/",
+  "start_url": "/",
   "scope": "/",
   "name": "画面共有",
   "short_name": "画面共有",

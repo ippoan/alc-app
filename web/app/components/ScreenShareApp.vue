@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * 画面共有のアプリ (`/share`。manifest は `manifest-share.webmanifest`)。
+ * 画面共有のアプリ (`alc-share.ippoan.org` のトップ。manifest は `manifest-share.webmanifest`)。
+ * `app.vue` がこのドメインのときだけ、ページの代わりにこれを出す。
  *
  * パソコンの画面全体をシステム管理者に見せる。見る側はシステム管理者タブの「画面共有」
  * (`AdminDashboard` → `ScreenShareAdminView target="sysadmin"`)。共有が届くとそこにバッジと音が出る。

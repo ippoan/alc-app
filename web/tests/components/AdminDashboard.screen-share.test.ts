@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import AdminDashboard from '~/components/AdminDashboard.vue'
 
-// システム管理者タブに、画面共有のアプリ (/share) から届いた画面共有を知らせる:
+// システム管理者タブに、画面共有のアプリ (alc-share.ippoan.org) から届いた画面共有を知らせる:
 // どのタブを開いていても、タブのバッジ・上の帯・新しく届いたときの音で出す
 
 mockNuxtImport('useAuth', () => () => ({ user: ref({ email: 'admin@example.com' }), logout: vi.fn() }))
