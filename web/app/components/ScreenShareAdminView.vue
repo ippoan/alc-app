@@ -107,6 +107,8 @@ const videoContainer = ref<HTMLElement | null>(null)
 const videoRef = ref<HTMLVideoElement | null>(null)
 const isFullscreen = ref(false)
 const isMuted = ref(false)
+/** 視聴中のモーダルを一時的に閉じている (視聴はつながったまま。視聴をやめると戻る) */
+const modalHidden = ref(false)
 /** 相手 (共有している側) の声をこちらで鳴らさない。映像の要素の muted で止める (相手のマイクはそのまま) */
 const isPeerAudioMuted = ref(false)
 function togglePeerAudio() {
@@ -146,6 +148,7 @@ function clearEnding() {
 /** 自分の接続とマイクを手放す (共有している側は止めない) */
 function releaseView() {
   clearEnding()
+  modalHidden.value = false
   isPeerAudioMuted.value = false
   sentTexts.value = []
   textDraft.value = ''
@@ -296,7 +299,39 @@ onUnmounted(() => {
       <div class="space-y-3">
         <h3 class="text-sm font-semibold text-gray-600">共有画面</h3>
 
-        <div v-if="selectedRoomId && isViewActive" class="space-y-2">
+        <template v-if="selectedRoomId && isViewActive">
+        <!-- モーダルを一時的に閉じている間 (視聴・声はつながったまま) -->
+        <div
+          v-if="modalHidden"
+          class="flex items-center justify-between gap-3 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800"
+          data-testid="screen-modal-reopen-bar"
+        >
+          <span>視聴中です (画面は閉じています)</span>
+          <button
+            class="px-3 py-1.5 rounded-lg bg-green-600 text-white text-sm font-semibold hover:bg-green-700"
+            data-testid="screen-modal-reopen"
+            @click="modalHidden = false"
+          >
+            画面を開く
+          </button>
+        </div>
+        <!-- 視聴中はモーダルで大きく出す。v-show で隠すので映像の要素は残る (閉じても声は聞こえる) -->
+        <div
+          v-show="!modalHidden"
+          class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          data-testid="screen-modal"
+        >
+        <div class="w-full max-w-6xl max-h-[95vh] overflow-y-auto rounded-2xl bg-white p-4 space-y-2">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-bold text-gray-800">共有画面</h3>
+            <button
+              class="px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-sm"
+              data-testid="screen-modal-hide"
+              @click="modalHidden = true"
+            >
+              一時的に閉じる ✕
+            </button>
+          </div>
           <!-- 接続ステータス + マイク -->
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2 text-sm">
@@ -379,9 +414,6 @@ onUnmounted(() => {
           <!-- 共有している側へ文字を送る (相手の画面の共有パネルに出る) -->
           <div class="rounded-lg border border-gray-200 bg-white p-3 space-y-2" data-testid="screen-text">
             <div class="text-xs font-semibold text-gray-600">相手の画面にメッセージ・画像を送る</div>
-            <div v-if="webRtc.peerCaps.value?.canRestore === false" class="rounded bg-amber-50 border border-amber-200 px-2 py-1 text-xs text-amber-800" data-testid="screen-peer-no-restore">
-              この端末は、メッセージが届いても画面共有のアプリを自動で前に出せません。相手が画面共有のアプリを開くまで見えないことがあります。声でも伝えてください
-            </div>
             <div v-if="sentTexts.length > 0" class="max-h-48 overflow-y-auto space-y-1" data-testid="screen-sent-texts">
               <div v-for="(m, i) in sentTexts" :key="i" class="text-sm text-gray-800 whitespace-pre-wrap break-words">
                 <span class="text-xs text-gray-400 mr-1">{{ formatShareTextTime(m.at) }}</span>
@@ -442,6 +474,8 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
+        </div>
+        </template>
 
         <div
           v-else

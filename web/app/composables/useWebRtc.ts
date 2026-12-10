@@ -70,13 +70,6 @@ export interface ShareImage {
  */
 export const SHARE_IMAGE_MAX_CHARS = 200_000
 
-/**
- * 共有している側 (device) が見る側へ知らせる、その端末でできること。
- * `canRestore`: 管理者からメッセージが届いたときに、画面共有のアプリを自動で前に出せるか
- */
-export interface ShareCaps {
-  canRestore: boolean
-}
 
 /** 画像の data URL か (大きさの上限も見る) */
 function isImageDataUrl(src: unknown): src is string {
@@ -122,8 +115,6 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   const receivedTexts = ref<ShareText[]>([])
   /** 相手から届いた画像 (古い順)。切断で空にする */
   const receivedImages = ref<ShareImage[]>([])
-  /** 相手 (共有している側) が知らせてきた、その端末でできること。届くまで null */
-  const peerCaps = ref<ShareCaps | null>(null)
 
   let ws: WebSocket | null = null
   let pc: RTCPeerConnection | null = null
@@ -272,15 +263,12 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     ch.onmessage = (event) => {
       if (chatChannel.value !== ch) return
       try {
-        const data = JSON.parse(String(event.data)) as { type?: unknown, text?: unknown, src?: unknown, canRestore?: unknown }
+        const data = JSON.parse(String(event.data)) as { type?: unknown, text?: unknown, src?: unknown }
         if (data.type === 'text' && typeof data.text === 'string' && data.text) {
           receivedTexts.value = [...receivedTexts.value, { text: data.text, at: Date.now() }]
         }
         else if (data.type === 'image' && isImageDataUrl(data.src)) {
           receivedImages.value = [...receivedImages.value, { src: data.src, at: Date.now() }]
-        }
-        else if (data.type === 'caps' && typeof data.canRestore === 'boolean') {
-          peerCaps.value = { canRestore: data.canRestore }
         }
       }
       catch { /* 壊れた frame は捨てる */ }
@@ -306,10 +294,6 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     return isImageDataUrl(src) && sendChat({ type: 'image', src })
   }
 
-  /** その端末でできることを相手へ知らせる (共有している側だけが使う) */
-  function sendCaps(caps: ShareCaps): boolean {
-    return sendChat({ type: 'caps', canRestore: caps.canRestore })
-  }
 
   /** extraIceServers = cam-room の見る側が signaling から受け取った TURN の中継 (無ければ STUN だけ) */
   function createPeerConnection(extraIceServers: RTCIceServer[] = []) {
@@ -669,7 +653,6 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     isChatOpen.value = false
     receivedTexts.value = []
     receivedImages.value = []
-    peerCaps.value = null
   }
 
   onUnmounted(() => disconnect())
@@ -688,10 +671,8 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     isChatOpen: readonly(isChatOpen),
     receivedTexts: readonly(receivedTexts),
     receivedImages: readonly(receivedImages),
-    peerCaps: readonly(peerCaps),
     sendText,
     sendImage,
-    sendCaps,
     connect,
     startStreaming,
     sendEndShare,

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270" role="img" aria-label="alc の画面と画面共有のアプリを両方開いた様子">
+  <title>alc の画面と画面共有のアプリを両方開く</title>
+  <rect width="480" height="270" rx="12" fill="#e2e8f0"/>
+  <!-- alc の画面 (点呼受付など) -->
+  <rect x="24" y="28" width="250" height="190" rx="8" fill="#ffffff" stroke="#94a3b8"/>
+  <rect x="24" y="28" width="250" height="26" rx="8" fill="#6d28d9"/>
+  <text x="38" y="46" font-size="13" fill="#ffffff" font-family="sans-serif">点呼受付 (alc)</text>
+  <rect x="40" y="70" width="210" height="14" rx="4" fill="#e2e8f0"/>
+  <rect x="40" y="92" width="170" height="14" rx="4" fill="#e2e8f0"/>
+  <rect x="40" y="114" width="190" height="14" rx="4" fill="#e2e8f0"/>
+  <text x="40" y="200" font-size="13" fill="#16a34a" font-family="sans-serif" font-weight="bold">① 開いたままにする</text>
+  <!-- 画面共有のアプリ -->
+  <rect x="250" y="90" width="206" height="160" rx="8" fill="#ffffff" stroke="#0369a1" stroke-width="2"/>
+  <rect x="250" y="90" width="206" height="26" rx="8" fill="#0369a1"/>
+  <text x="264" y="108" font-size="13" fill="#ffffff" font-family="sans-serif">画面共有</text>
+  <rect x="268" y="150" width="170" height="40" rx="10" fill="#0369a1"/>
+  <text x="353" y="175" font-size="12" fill="#ffffff" font-family="sans-serif" text-anchor="middle">システム管理者に画面を見せる</text>
+</svg>

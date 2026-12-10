@@ -46,7 +46,6 @@ const remoteStreamRef = ref<unknown>(null)
 const isChatOpenRef = ref(true)
 const sendTextMock = vi.fn((_text: string) => true)
 const sendImageMock = vi.fn((_src: string) => true)
-const peerCapsRef = ref<{ canRestore: boolean } | null>(null)
 // 画像の縮小 (canvas) は差し替える
 const shrink = vi.hoisted(() => ({ fn: vi.fn(async (_b: Blob): Promise<string | null> => 'data:image/jpeg;base64,SMALL') }))
 vi.mock('~/utils/share-image', () => ({ shrinkImage: shrink.fn }))
@@ -66,7 +65,6 @@ mockNuxtImport('useWebRtc', () => (role: string, options?: unknown) => {
     isChatOpen: isChatOpenRef,
     sendText: sendTextMock,
     sendImage: sendImageMock,
-    peerCaps: peerCapsRef,
     disconnect: disconnectMock,
   }
 })
@@ -107,7 +105,6 @@ beforeEach(() => {
   sendTextMock.mockImplementation(() => true)
   sendImageMock.mockImplementation(() => true)
   shrink.fn.mockImplementation(async () => 'data:image/jpeg;base64,SMALL')
-  peerCapsRef.value = null
   activeRoomsRef.value = []
   sysRoomsRef.value = []
   sysToken.value = 'admin-jwt'
@@ -712,16 +709,55 @@ describe('ScreenShareAdminView — 画像を送る', () => {
     w.unmount()
   })
 
-  it('★ 相手が「自動で前に出せない」と知らせてきたら、その旨を出す。できる・未連絡なら出さない', async () => {
-    const w = await viewing()
-    const notice = () => w.find('[data-testid="screen-peer-no-restore"]')
-    expect(notice().exists()).toBe(false)
-    peerCapsRef.value = { canRestore: true }
-    await w.vm.$nextTick()
-    expect(notice().exists()).toBe(false)
-    peerCapsRef.value = { canRestore: false }
-    await w.vm.$nextTick()
-    expect(notice().text()).toContain('自動で前に出せません')
+})
+
+// 視聴中はモーダルで大きく出す。一時的に閉じても視聴 (映像・声) はつながったまま
+describe('ScreenShareAdminView — 視聴中のモーダル', () => {
+  const modal = (w: Wrapper) => w.find('[data-testid="screen-modal"]')
+  const bar = (w: Wrapper) => w.find('[data-testid="screen-modal-reopen-bar"]')
+
+  it('★ 見始めるとモーダルで出す。見ていない間は出さない', async () => {
+    activeRoomsRef.value = ['screen-a']
+    const w = await mountView()
+    expect(modal(w).exists()).toBe(false)
+    await click(rooms(w)[0]!, w)
+    expect(modal(w).exists()).toBe(true)
+    expect((modal(w).element as HTMLElement).style.display).toBe('')
+    expect(modal(w).find('video').exists()).toBe(true)
+    expect(bar(w).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 一時的に閉じても視聴は続き (映像の要素は残る)、「画面を開く」で戻る', async () => {
+    activeRoomsRef.value = ['screen-a']
+    const w = await mountView()
+    await click(rooms(w)[0]!, w)
+
+    const disconnects = disconnectMock.mock.calls.length
+    await click(w.find('[data-testid="screen-modal-hide"]'), w)
+    expect((modal(w).element as HTMLElement).style.display).toBe('none')
+    expect(modal(w).find('video').exists()).toBe(true)
+    expect(bar(w).text()).toContain('視聴中です')
+    // 閉じても接続は手放さない
+    expect(disconnectMock).toHaveBeenCalledTimes(disconnects)
+    expect(viewingEvents(w)).toEqual([true])
+
+    await click(w.find('[data-testid="screen-modal-reopen"]'), w)
+    expect((modal(w).element as HTMLElement).style.display).toBe('')
+    expect(bar(w).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('閉じたまま視聴をやめ、また見始めるとモーダルが開いた状態に戻る', async () => {
+    activeRoomsRef.value = ['screen-a']
+    const w = await mountView()
+    await click(rooms(w)[0]!, w)
+    await click(w.find('[data-testid="screen-modal-hide"]'), w)
+    // 閉じている間はモーダルの中の「視聴をやめる」は見えないが、要素は在る
+    await click(stopButton(w), w)
+    expect(bar(w).exists()).toBe(false)
+    await click(rooms(w)[0]!, w)
+    expect((modal(w).element as HTMLElement).style.display).toBe('')
     w.unmount()
   })
 })
