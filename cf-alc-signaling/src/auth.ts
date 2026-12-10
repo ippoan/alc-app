@@ -255,6 +255,37 @@ export function viewerTenantOf(result: IntrospectResult | null | undefined): str
   return result?.active && result.role === SYSADMIN_ROLE && result.tenant_id ? result.tenant_id : null;
 }
 
+/**
+ * 運行管理者席へのテスト着信の部屋 (`seat-test-<席の端末 ID>_<乱数>`)。システム管理者のタブ「テスト着信」が
+ * 乗務員の端末の代わりに入る。部屋の一覧には、その端末 ID を名乗った見る側 (`?seat=`) にだけ出す —
+ * ほかの席 (古い版も) を鳴らさないため。名乗りは鍵で確かめない (出るのはテスト着信だけ)。
+ */
+export const SEAT_TEST_ROOM_PREFIX = "seat-test-";
+
+/** テスト着信の部屋か (宛先の形が崩れていても true。そういう部屋は誰にも見せない) */
+export function isSeatTestRoom(roomId: string): boolean {
+  return roomId.startsWith(SEAT_TEST_ROOM_PREFIX);
+}
+
+/** テスト着信の部屋の宛先の席の端末 ID。テスト着信の部屋でない・形が崩れていれば null */
+export function seatOfTestRoom(roomId: string): string | null {
+  if (!isSeatTestRoom(roomId)) return null;
+  const rest = roomId.slice(SEAT_TEST_ROOM_PREFIX.length);
+  const i = rest.lastIndexOf("_");
+  return i > 0 ? rest.slice(0, i) : null;
+}
+
+/**
+ * worker が `?seat=` から写す、見る側の席の端末 ID。client が同名のヘッダを付けてきても worker が消す /
+ * 上書きするので、DO はこの値だけを読む。
+ */
+export const SEAT_HEADER = "X-Alc-Signaling-Seat";
+
+/** DO 側: worker が写した SEAT_HEADER を読む (無ければ null)。 */
+export function seatOf(request: Request): string | null {
+  return request.headers.get(SEAT_HEADER) || null;
+}
+
 /** client のヘッダを写したうえで DEV_HEADER と TENANT_HEADER を worker の決めた値で上書きする。 */
 export function headersFor(request: Request, dev: boolean, tenant: string | null): Headers {
   const headers = headersWithDev(request, dev);

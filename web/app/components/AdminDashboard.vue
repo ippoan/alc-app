@@ -34,6 +34,7 @@ function disconnectRtc() {
 const TABS = [
   { key: 'employees', label: '乗務員' },
   { key: 'screen_share', label: '画面共有' },
+  { key: 'test_call', label: 'テスト着信' },
   { key: 'license', label: '免許証' },
   { key: 'queue', label: '送信キュー' },
   { key: 'webhooks', label: 'Webhook' },
@@ -128,6 +129,10 @@ onUnmounted(() => stopWatchingRooms())
     <div class="flex-1 overflow-y-auto px-4 py-4">
       <div v-if="activeTab === 'screen_share'">
         <ScreenShareAdminView target="sysadmin" />
+      </div>
+
+      <div v-if="activeTab === 'test_call'">
+        <RemoteTenkoTestCall />
       </div>
 
       <div v-if="activeTab === 'employees'">

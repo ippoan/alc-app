@@ -314,6 +314,10 @@ path = "app/utils/tenko-type.ts"
 branches = true
 
 [[files]]
+path = "app/utils/test-call-stream.ts"
+branches = true
+
+[[files]]
 path = "app/utils/tenko-status.ts"
 branches = true
 
