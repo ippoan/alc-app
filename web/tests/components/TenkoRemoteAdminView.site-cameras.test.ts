@@ -55,7 +55,7 @@ const VeinConfirmStub = defineComponent({
 })
 const stubs = {
   ItTenkoVeinRegister: VeinConfirmStub,
-  TenkoVideoCall: { template: '<div />' },
+  TenkoVideoCall: { template: '<div><slot name="below-pip" /></div>' },
   TenkoSiteCameras: { props: ['deviceId'], template: '<div data-testid="site-cameras-stub">{{ deviceId }}</div>' },
 }
 

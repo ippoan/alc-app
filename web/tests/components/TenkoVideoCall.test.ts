@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { h } from 'vue'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import TenkoVideoCall from '~/components/TenkoVideoCall.vue'
 
@@ -100,5 +101,31 @@ describe('TenkoVideoCall — 音量', () => {
     await vi.advanceTimersByTimeAsync(10_000)
     expect(warning(w).exists()).toBe(true)
     w.unmount()
+  })
+})
+
+describe('TenkoVideoCall — 自分の映像の小窓と below-pip', () => {
+  it('差し込みが無ければ、小窓は今までどおり右下の小さい窓', async () => {
+    const w = await mountCall()
+    const pip = w.find('[data-testid="video-call-pip"]')
+    expect(pip.classes()).toEqual(expect.arrayContaining(['absolute', 'bottom-3', 'right-3', 'w-32']))
+    expect(w.find('[data-testid="video-call-pip-stack"]').classes()).toContain('contents')
+  })
+
+  it('★ below-pip を差し込むと右下に縦に積み、小窓を上・差し込みを下にして同じ幅にそろえる', async () => {
+    const w = await mountSuspended(TenkoVideoCall, {
+      props: { localStream: null, remoteStream: null, isPeerConnected: true, isConnected: true },
+      slots: { 'below-pip': () => h('div', { 'data-testid': 'info' }, '点呼の情報') },
+      global: { stubs: { RemoteCamera: true } },
+    })
+    const stack = w.find('[data-testid="video-call-pip-stack"]')
+    expect(stack.classes()).toEqual(expect.arrayContaining(['absolute', 'right-3', 'w-72', 'flex-col', 'justify-end']))
+    const pip = stack.find('[data-testid="video-call-pip"]')
+    expect(pip.classes()).toContain('w-full')
+    expect(pip.classes()).not.toContain('absolute')
+    // 小窓が先 (上)、差し込みが後 (下)
+    const children = stack.element.children
+    expect(children[0]!.getAttribute('data-testid')).toBe('video-call-pip')
+    expect(children[1]!.getAttribute('data-testid')).toBe('info')
   })
 })

@@ -67,7 +67,7 @@ const VeinConfirmStub = defineComponent({
   setup(props) { onMounted(() => { void props.onEmployee({ id: 'mgr-1', name: '運行 管理者', role: ['manager'] }) }) },
   render: () => null,
 })
-const stubs = { ItTenkoVeinRegister: VeinConfirmStub, TenkoVideoCall: { name: 'TenkoVideoCall', props: ['audioLevels'], template: '<div />' }, TenkoSiteCameras: true }
+const stubs = { ItTenkoVeinRegister: VeinConfirmStub, TenkoVideoCall: { name: 'TenkoVideoCall', props: ['audioLevels'], template: '<div><slot name="below-pip" /></div>' }, TenkoSiteCameras: true }
 
 function track(kind: string) { return { kind, stop: vi.fn() } }
 class FakeStream {

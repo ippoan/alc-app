@@ -120,8 +120,23 @@ const statusColor = computed(() => {
     <!-- 相手映像 (大) -->
     <RemoteCamera :stream="remoteStream" :fullscreen="fullscreen" />
 
-    <!-- 自分映像 (小・右下 PiP) -->
-    <div class="absolute bottom-3 right-3 w-32 rounded-lg overflow-hidden shadow-lg border border-gray-600 bg-gray-800" style="aspect-ratio: 4/3;">
+    <!--
+      自分映像 (右下 PiP)。`below-pip` の差し込みがあれば (遠隔点呼の全画面の「点呼の情報」)、右下に縦に積む:
+      小窓を上・差し込みを下にし、同じ幅にそろえる。下中央のマイク・カメラのボタンの上から始め、上は接続状態の高さまで
+      (2026-12-10 ユーザー指摘「点呼の情報と自分カメラの位置を逆に」「自分カメラの横幅を増やして」)
+    -->
+    <div
+      :class="$slots['below-pip']
+        ? 'absolute top-14 bottom-16 right-3 w-72 max-w-[55%] flex flex-col justify-end gap-2 pointer-events-none'
+        : 'contents'"
+      data-testid="video-call-pip-stack"
+    >
+    <div
+      class="rounded-lg overflow-hidden shadow-lg border border-gray-600 bg-gray-800 pointer-events-auto"
+      :class="$slots['below-pip'] ? 'relative shrink-0 w-full' : 'absolute bottom-3 right-3 w-32'"
+      style="aspect-ratio: 4/3;"
+      data-testid="video-call-pip"
+    >
       <video
         ref="localVideoRef"
         autoplay
@@ -134,6 +149,8 @@ const statusColor = computed(() => {
       <div v-if="isCameraOff" class="absolute inset-0 flex items-center justify-center text-gray-400 text-xs">
         カメラOFF
       </div>
+    </div>
+    <slot name="below-pip" />
     </div>
 
     <!-- 接続状態バッジ -->
