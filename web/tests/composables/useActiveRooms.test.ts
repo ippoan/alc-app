@@ -314,6 +314,41 @@ describe('useActiveRooms', () => {
     })
   })
 
+  describe('登録した席はテスト着信の宛先として seat= を名乗る', () => {
+    const SEAT_QUERY = '?seat=seat-1'
+    /** 端末 ID を保存した状態で module を読み直す (useAuth が起動時に同期で読む) */
+    async function loadWithSeat(dev = false) {
+      localStorage.setItem('alc_device_id', 'seat-1')
+      if (dev) localStorage.setItem(MANAGER_MARK_KEY, '1')
+      vi.resetModules()
+      return (await import('~/composables/useActiveRooms')).useActiveRooms()
+    }
+
+    it('/watch-rooms と /active-rooms に ?seat= を付ける', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ rooms: [] }) })
+      vi.stubGlobal('fetch', fetchMock)
+      const { start, reload } = await loadWithSeat()
+
+      start()
+      expect(lastWs().url).toBe(`ws://localhost:8787/watch-rooms${SEAT_QUERY}`)
+      await reload()
+      expect(fetchMock.mock.calls).toEqual([[`http://localhost:8787/active-rooms${SEAT_QUERY}`]])
+    })
+
+    it('dev端末は ?token= の後ろに &seat= を付ける', async () => {
+      tokenMocks.getManagerJwt.mockResolvedValue(MANAGER_TOKEN)
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ rooms: [] }) })
+      vi.stubGlobal('fetch', fetchMock)
+      const { start, reload } = await loadWithSeat(true)
+
+      start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(lastWs().url).toBe(`ws://localhost:8787/watch-rooms${TOKEN_QUERY}&seat=seat-1`)
+      await reload()
+      expect(fetchMock.mock.calls).toEqual([[`http://localhost:8787/active-rooms${TOKEN_QUERY}&seat=seat-1`]])
+    })
+  })
+
   describe('運行管理者席の鍵に dev の印がある席', () => {
     /** 印を保存した状態で module を読み直す (起動時に同期で読まれる) */
     async function loadAsDev() {

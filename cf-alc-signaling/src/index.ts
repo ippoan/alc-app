@@ -13,6 +13,7 @@ import {
   isSysAdminScreenRoom,
   decideSysScreenAuth,
   viewerTenantOf,
+  SEAT_HEADER,
   type IntrospectResult,
 } from './auth';
 
@@ -72,7 +73,12 @@ async function resolveToken(
 async function viewerHeaders(request: Request, url: URL, env: Env): Promise<Headers | Response> {
   const resolved = await resolveToken(url, env);
   if (resolved instanceof Response) return resolved;
-  return headersFor(request, resolved.dev, viewerTenantOf(resolved.result));
+  const headers = headersFor(request, resolved.dev, viewerTenantOf(resolved.result));
+  // テスト着信 (seat-test-) の宛先を見るための席の名乗り。client のヘッダは信じず、query からだけ写す
+  headers.delete(SEAT_HEADER);
+  const seat = url.searchParams.get('seat');
+  if (seat) headers.set(SEAT_HEADER, seat);
+  return headers;
 }
 
 /**

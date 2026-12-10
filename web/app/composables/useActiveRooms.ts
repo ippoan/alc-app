@@ -74,6 +74,16 @@ export function useActiveRooms() {
   const signalingHttpUrl = (config.public.signalingUrl as string).replace(/^wss/, 'https').replace(/^ws:/, 'http:')
   const signalingWsUrl = (config.public.signalingUrl as string).replace(/^https/, 'wss').replace(/^http:/, 'ws:')
 
+  /**
+   * この席の端末 ID を `seat=` で名乗る (登録した端末だけ)。signaling は、システム管理者の「テスト着信」が
+   * この席を宛先にした部屋 (`seat-test-`) を、名乗った席の一覧にだけ出す
+   */
+  const { deviceId } = useAuth()
+  function withSeat(query: string): string {
+    if (!deviceId.value) return query
+    return `${query}${query ? '&' : '?'}seat=${encodeURIComponent(deviceId.value)}`
+  }
+
   /** dev端末だけが呼ぶ。運行管理者席の鍵のトークンを query にする (取れなければ throw) */
   async function devTokenQuery(): Promise<string> {
     return `?token=${encodeURIComponent(await devSignalingToken(useManagerDeviceToken().getManagerJwt))}`
@@ -89,10 +99,9 @@ export function useActiveRooms() {
   async function reload(): Promise<boolean> {
     const asDev = isDevDevice('manager-device')
     try {
-      let url = `${signalingHttpUrl}/active-rooms`
       // dev端末: トークンが取れなければ throw → 下の catch で false (fetch を出さない)
-      if (asDev) url += await devTokenQuery()
-      const res = await fetch(url)
+      const query = asDev ? await devTokenQuery() : ''
+      const res = await fetch(`${signalingHttpUrl}/active-rooms${withSeat(query)}`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = await res.json() as { rooms: string[] }
       // 待つあいだに印が変わった = 古い軸の一覧。捨てる (張り直しの側が取り直す)
@@ -112,7 +121,7 @@ export function useActiveRooms() {
       void connectAsDev()
       return
     }
-    openSocket(`${signalingWsUrl}/watch-rooms`)
+    openSocket(`${signalingWsUrl}/watch-rooms${withSeat('')}`)
   }
 
   /** dev端末の接続。トークンが取れなければ WebSocket を作らず、いつもの間隔で試し直す */
@@ -129,7 +138,7 @@ export function useActiveRooms() {
       reconnectTimer = setTimeout(connect, RECONNECT_DELAY)
       return
     }
-    openSocket(`${signalingWsUrl}/watch-rooms${query}`)
+    openSocket(`${signalingWsUrl}/watch-rooms${withSeat(query)}`)
   }
 
   function openSocket(url: string) {
