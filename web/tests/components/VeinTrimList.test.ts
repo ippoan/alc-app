@@ -1,0 +1,114 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { mountSuspended } from '@nuxt/test-utils/runtime'
+import VeinTrimList from '~/components/VeinTrimList.vue'
+
+// 端末ごとの記録の本の確認の一覧 (Refs ippoan/alc-app#745)。乗務員はすべて合成値
+const api = vi.hoisted(() => ({
+  getVeinTrimCandidates: vi.fn(),
+  createVeinRecordTrim: vi.fn(),
+  revertVeinRecordTrim: vi.fn(),
+}))
+vi.mock('~/utils/api', async importOriginal => ({ ...(await importOriginal<typeof import('~/utils/api')>()), ...api }))
+
+const DEV = 'dev-1'
+const PEOPLE = ['p1', 'p2', 'p3', 'p4', 'p5'].map(id => ({ employeeId: id, name: `名前 ${id}` }))
+const sc = (scores: number[], verified: boolean, rule: string | null = null, coarse = 10) => ({ scores, pass: false, coarse, verified, rule })
+const t = (index: number, self: ReturnType<typeof sc>) => ({ index, self, partner: null, suggested: false })
+const cand = (templates: unknown[], active_trim: unknown = null) => ({ employee_id: 'x', device_id: DEV, record_kind: 'composed', templates, partner_source: null, active_trim })
+
+const BY: Record<string, unknown> = {
+  // 合わない本が無い → 選ばない
+  p1: cand([t(0, sc([70, 70, 80], true, 'A')), t(1, sc([60, 60, 78], true, 'B'))]),
+  // 合わない本が 1 本
+  p2: cand([t(0, sc([70, 70, 80], true, 'A')), t(1, sc([40, 30, 50], false)), t(2, sc([60, 60, 78], true, 'C'))]),
+  // 合わない本が 3 本 → 悪い順に 2 本 (− の本 3 → s2 低い本 2)
+  p3: cand([t(0, sc([40, 40, 60], false)), t(1, sc([40, 40, 50], false)), t(2, sc([0, 0, 0], false)), t(3, sc([70, 70, 80], true, 'A'))]),
+  // 抜いている記録がある
+  p4: cand([t(0, sc([70, 70, 80], true, 'A')), t(1, sc([70, 70, 80], true, 'B'))], { id: 'tr-1', removed_indexes: [2], created_at: '2026-12-01T00:00:00Z' }),
+  // 全部合わない (2 本中 2 本) → 全部は抜けないので実行の対象外
+  p5: cand([t(0, sc([10, 10, 10], false)), t(1, sc([10, 10, 20], false))]),
+}
+
+async function mountList() {
+  const w = await mountSuspended(VeinTrimList, { props: { deviceId: DEV, people: PEOPLE } })
+  await flushPromises()
+  return w
+}
+
+beforeEach(() => {
+  api.getVeinTrimCandidates.mockReset().mockImplementation(async (id: string) => BY[id])
+  api.createVeinRecordTrim.mockReset().mockResolvedValue({})
+  api.revertVeinRecordTrim.mockReset().mockResolvedValue(undefined)
+})
+
+describe('VeinTrimList', () => {
+  it('★ 人ごとに partner なしで候補を取り、合わない本が無い人は未選択、ある人は悪い順に最大 2 本を自動選択', async () => {
+    const w = await mountList()
+    expect(api.getVeinTrimCandidates).toHaveBeenCalledTimes(5)
+    expect(api.getVeinTrimCandidates).toHaveBeenCalledWith('p1', DEV, undefined)
+    const rows = w.findAll('[data-testid="vtl-row"]')
+    expect(rows.map(r => r.find('[data-testid="vtl-check"]').element).map(e => (e as HTMLInputElement).checked)).toEqual([false, true, true, false, true])
+    expect(rows.map(r => r.find('[data-testid="vtl-mismatch"]').text())).toEqual(['0', '1', '3', '0', '2'])
+    // 判定の表示 (規則名つき)
+    expect(rows[1]!.findAll('[data-testid="vtl-book"]').map(b => b.text().replace(/\s+/g, ''))).toEqual(['1○A', '2×', '3○C'])
+    const books = (i: number) => rows[i]!.findAll<HTMLInputElement>('[data-testid="vtl-book-check"]').map(c => c.element.checked)
+    expect(books(1)).toEqual([false, true, false])
+    expect(books(2)).toEqual([false, true, true, false])
+    // 抜いている記録は表示と「元に戻す」
+    expect(rows[3]!.find('[data-testid="vtl-active"]').text()).toBe('本 3')
+  })
+
+  it('★ 一括: 確認 (人数・本数) を画面内に出し、人ごとに順に抜く。失敗した人は行に出して続け、終わったら読み直す。全部合わない人は対象外', async () => {
+    api.createVeinRecordTrim.mockImplementation(async (id: string) => { if (id === 'p2') throw new Error('API エラー (500)'); return {} })
+    const w = await mountList()
+    await w.find('[data-testid="vtl-bulk"]').trigger('click')
+    // p2 (1 本) + p3 (2 本)。p5 は全部の本なので対象外
+    expect(w.find('[data-testid="vtl-confirm"]').text()).toContain('2 人・合計 3 本')
+    expect(api.createVeinRecordTrim).not.toHaveBeenCalled()
+    api.getVeinTrimCandidates.mockClear()
+    await w.find('[data-testid="vtl-confirm-ok"]').trigger('click')
+    await flushPromises()
+    expect(api.createVeinRecordTrim.mock.calls).toEqual([['p2', DEV, [1]], ['p3', DEV, [1, 2]]])
+    expect(api.getVeinTrimCandidates).toHaveBeenCalledTimes(5)
+    const rows = w.findAll('[data-testid="vtl-row"]')
+    expect(rows[1]!.find('[data-testid="vtl-error"]').text()).toContain('抜けませんでした')
+    expect(w.find('[data-testid="vtl-message"]').text()).toBe('1 人の本を抜きました。1 人は失敗しました')
+  })
+
+  it('「やめる」で何も抜かない。人のチェックを外すと対象から外れ、本は 2 本までしか選べない', async () => {
+    const w = await mountList()
+    await w.find('[data-testid="vtl-bulk"]').trigger('click')
+    await w.find('[data-testid="vtl-confirm-cancel"]').trigger('click')
+    expect(w.find('[data-testid="vtl-confirm"]').exists()).toBe(false)
+    expect(api.createVeinRecordTrim).not.toHaveBeenCalled()
+    const rows = w.findAll('[data-testid="vtl-row"]')
+    // p3: 2 本選択済みなので選んでいない本は無効
+    expect(rows[2]!.findAll<HTMLInputElement>('[data-testid="vtl-book-check"]').map(c => c.element.disabled)).toEqual([true, false, false, true])
+    await rows[2]!.find('[data-testid="vtl-reselect"]').trigger('click')
+    await rows[1]!.find('[data-testid="vtl-check"]').setValue(false)
+    await rows[2]!.find('[data-testid="vtl-check"]').setValue(false)
+    expect(w.find<HTMLButtonElement>('[data-testid="vtl-bulk"]').element.disabled).toBe(true)
+  })
+
+  it('抜いている記録は「元に戻す」で戻して読み直す。1 人用の表への導線を残す。読み込み失敗は行に出す', async () => {
+    api.getVeinTrimCandidates.mockImplementation(async (id: string) => { if (id === 'p5') throw new Error('API エラー (500)'); return BY[id] })
+    const w = await mountList()
+    const rows = w.findAll('[data-testid="vtl-row"]')
+    expect(rows[4]!.find('[data-testid="vtl-error"]').text()).toContain('読み込めませんでした')
+    const href = rows[0]!.find('[data-testid="vtl-detail"]').attributes('href')!
+    expect(new URL(href, 'https://x').searchParams.get('device_id')).toBe(DEV)
+    api.getVeinTrimCandidates.mockClear()
+    await rows[3]!.find('[data-testid="vtl-revert"]').trigger('click')
+    await flushPromises()
+    expect(api.revertVeinRecordTrim).toHaveBeenCalledWith('tr-1')
+    expect(api.getVeinTrimCandidates).toHaveBeenCalledTimes(5)
+  })
+
+  it('記録が無い (候補が null) 人は出さず、誰も居なければ空の案内', async () => {
+    api.getVeinTrimCandidates.mockResolvedValue(null)
+    const w = await mountList()
+    expect(w.find('[data-testid="vtl-empty"]').exists()).toBe(true)
+    expect(w.find('[data-testid="vtl-row"]').exists()).toBe(false)
+  })
+})

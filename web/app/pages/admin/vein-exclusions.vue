@@ -36,6 +36,7 @@ import {
   type ApiVeinTrimScore,
   type ApiVeinTrimTemplate,
 } from '~/utils/api'
+import { MAX_TRIM, autoSelectBooks, bookLabel, isMismatch, mismatchedWorstFirst, selfMark, selfScoreText, strictText } from '~/utils/vein-trim-view'
 
 const config = useRuntimeConfig()
 const route = useRoute()
@@ -154,27 +155,10 @@ async function load(): Promise<void> {
   ;[targetName.value, fromName.value] = await names
 }
 
-/** 相手なしの判定が合わない本 (× か −) か。`verified` が無い古い応答は日報の線で見る */
-function isMismatch(t: ApiVeinTrimTemplate): boolean {
-  return selfMark(t.self) === '×' || selfMark(t.self) === '−'
-}
-
-/** 相手なしで一度に抜ける本の数の上限 */
-const MAX_TRIM = 2
-
-/** 合わない本 (× と −) を悪い順に並べる: − が先、次に × の s2 が低い順、同点は粗い比較の大きい順 */
-function mismatchedWorstFirst(templates: ApiVeinTrimTemplate[]): ApiVeinTrimTemplate[] {
-  const rank = (t: ApiVeinTrimTemplate) => selfMark(t.self) === '−' ? 0 : 1
-  const s2 = (t: ApiVeinTrimTemplate) => t.self?.scores[2] ?? t.self?.scores.at(-1) ?? 0
-  const coarse = (t: ApiVeinTrimTemplate) => t.self?.coarse ?? -1
-  return templates.filter(isMismatch).sort((a, b) => rank(a) - rank(b) || s2(a) - s2(b) || coarse(b) - coarse(a))
-}
-
 /** 最初に選んでおく本: 相手ありは勧める本、相手なしは合わない本の悪い順に最大 2 本 (`verified` が返っているときだけ) */
 function initialSelection(templates: ApiVeinTrimTemplate[]): number[] {
   if (!noPartner) return templates.filter(t => t.suggested).map(t => t.index)
-  if (!templates.some(t => t.self?.verified !== undefined)) return []
-  return mismatchedWorstFirst(templates).slice(0, MAX_TRIM).map(t => t.index)
+  return autoSelectBooks(templates)
 }
 
 /** 「合わない本を選ぶ」: 合わない本の悪い順に最大 2 本を選び直す (手で外した後に戻せる) */
@@ -194,29 +178,6 @@ function checkDisabled(index: number): boolean {
 function scoreText(s: ApiVeinTrimScore | null): string {
   if (!s || s.scores.length === 0) return '-'
   return `${Math.max(...s.scores)} (${s.pass ? '一致' : '不一致'})`
-}
-
-/** 相手なしの点数: `s0 / s1 / s2` (比べる他の本が無ければ「-」) */
-function selfScoreText(s: ApiVeinTrimScore | null): string {
-  return !s || s.scores.length === 0 ? '-' : s.scores.join(' / ')
-}
-
-/** 日報の厳しい線の補助表示: `合格 / 粗い比較 28` */
-function strictText(s: ApiVeinTrimScore | null): string {
-  if (!s || s.scores.length === 0) return ''
-  return `${s.pass ? '合格' : '—'}${s.coarse == null ? '' : ` / 粗い比較 ${s.coarse}`}`
-}
-
-/** 相手なしモードの記号: − = 点数 0 でまったく似ていない / ○ = 端末の規則で合う / × = 合わない (比べる他の本が無ければ空。`verified` が無い古い応答は日報の線) */
-function selfMark(s: ApiVeinTrimScore | null): string {
-  if (!s || s.scores.length === 0) return ''
-  if (Math.max(...s.scores) === 0) return '−'
-  return (s.verified ?? s.pass) ? '○' : '×'
-}
-
-/** 本の番号 (画面は 1 から数える) */
-function bookLabel(index: number): string {
-  return `本 ${index + 1}`
 }
 
 /** 全部の本を選ぶと記録が空になるので抜けない */

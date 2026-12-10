@@ -1,0 +1,58 @@
+import type { ApiVeinTrimScore, ApiVeinTrimTemplate } from '~/utils/api'
+
+/**
+ * 記録の本の見せ方と自動選択 (Refs ippoan/alc-app#745)。1 人用の表 (`/admin/vein-exclusions`) と
+ * 端末ごとの一覧 (`VeinTrimList.vue`) で同じ判定を使う
+ */
+
+/** 相手なしで一度に抜ける本の数の上限 */
+export const MAX_TRIM = 2
+
+/** 本の番号 (画面は 1 から数える) */
+export function bookLabel(index: number): string {
+  return `本 ${index + 1}`
+}
+
+/** 相手なしの点数: `s0 / s1 / s2` (比べる他の本が無ければ「-」) */
+export function selfScoreText(s: ApiVeinTrimScore | null): string {
+  return !s || s.scores.length === 0 ? '-' : s.scores.join(' / ')
+}
+
+/** 日報の厳しい線の補助表示: `合格 / 粗い比較 28` */
+export function strictText(s: ApiVeinTrimScore | null): string {
+  if (!s || s.scores.length === 0) return ''
+  return `${s.pass ? '合格' : '—'}${s.coarse == null ? '' : ` / 粗い比較 ${s.coarse}`}`
+}
+
+/** 記号: − = 点数 0 でまったく似ていない / ○ = 端末の規則で合う / × = 合わない (比べる他の本が無ければ空。`verified` が無い古い応答は日報の線) */
+export function selfMark(s: ApiVeinTrimScore | null): string {
+  if (!s || s.scores.length === 0) return ''
+  if (Math.max(...s.scores) === 0) return '−'
+  return (s.verified ?? s.pass) ? '○' : '×'
+}
+
+/** 記号に規則名を添える (`○ 規則 B`) */
+export function markWithRule(s: ApiVeinTrimScore | null): string {
+  const mark = selfMark(s)
+  return mark === '○' && s?.verified && s.rule ? `○ ${s.rule}` : mark
+}
+
+/** 合わない本 (× か −) か */
+export function isMismatch(t: ApiVeinTrimTemplate): boolean {
+  const m = selfMark(t.self)
+  return m === '×' || m === '−'
+}
+
+/** 合わない本を悪い順に並べる: − が先、次に × の s2 が低い順、同点は粗い比較の大きい順 */
+export function mismatchedWorstFirst(templates: ApiVeinTrimTemplate[]): ApiVeinTrimTemplate[] {
+  const rank = (t: ApiVeinTrimTemplate) => selfMark(t.self) === '−' ? 0 : 1
+  const s2 = (t: ApiVeinTrimTemplate) => t.self?.scores[2] ?? t.self?.scores.at(-1) ?? 0
+  const coarse = (t: ApiVeinTrimTemplate) => t.self?.coarse ?? -1
+  return templates.filter(isMismatch).sort((a, b) => rank(a) - rank(b) || s2(a) - s2(b) || coarse(b) - coarse(a))
+}
+
+/** 最初に選んでおく本: 合わない本の悪い順に最大 2 本。`verified` が返っていない古い応答は選ばない */
+export function autoSelectBooks(templates: ApiVeinTrimTemplate[]): number[] {
+  if (!templates.some(t => t.self?.verified !== undefined)) return []
+  return mismatchedWorstFirst(templates).slice(0, MAX_TRIM).map(t => t.index)
+}
