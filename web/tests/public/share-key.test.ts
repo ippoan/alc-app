@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { SHARE_KEY_CHANNEL, SHARE_KEY_REQUEST, SHARE_KEY_RESPONSE, shareAppOriginFor } from '~/utils/share-app'
+import { SHARE_KEY_CHANNEL, SHARE_KEY_REQUEST, SHARE_KEY_RESPONSE, SHARE_POINTER, shareAppOriginFor } from '~/utils/share-app'
 
 /**
  * 画面共有のアプリが見えない iframe で開く中継 (`public/share-key.html` + `share-key.js`)。
@@ -80,6 +80,7 @@ describe('public/share-key.html', () => {
     expect(source).toContain(`'${SHARE_KEY_CHANNEL}'`)
     expect(source).toContain(`'${SHARE_KEY_REQUEST}'`)
     expect(source).toContain(`'${SHARE_KEY_RESPONSE}'`)
+    expect(source).toContain(`'${SHARE_POINTER}'`)
   })
 })
 
@@ -141,6 +142,33 @@ describe('share-key.js', () => {
     vi.advanceTimersByTime(relay.WAIT_MS)
     expect(parent.postMessage).toHaveBeenCalledWith({ type: SHARE_KEY_RESPONSE, id: 'r2', token: null }, 'https://alc-share.ippoan.org')
     expect(FakeChannel.instances[0]!.closed).toBe(true)
+  })
+
+  it('★ 画面共有のアプリからのリモートポインタを、開いている alc のウィンドウへ流す (チャネルは 1 本を使い回す)', () => {
+    const { win, parent, send } = fakeWindow()
+    load(win)
+    const share = 'https://alc-share.ippoan.org'
+    // 他のオリジン・中身の無いものは流さない
+    send('https://evil.example', { type: SHARE_POINTER, pointer: { t: 'hide' } })
+    send(share, { type: SHARE_POINTER })
+    send(share, { type: SHARE_POINTER, pointer: 'move' })
+    expect(FakeChannel.instances).toHaveLength(0)
+
+    send(share, { type: SHARE_POINTER, pointer: { t: 'move', x: 0.5, y: 0.5 } })
+    send(share, { type: SHARE_POINTER, pointer: { t: 'hide' } })
+    expect(FakeChannel.instances).toHaveLength(1)
+    const ch = FakeChannel.instances[0]!
+    expect(ch.name).toBe(SHARE_KEY_CHANNEL)
+    expect(ch.posted).toEqual([{ type: 'pointer', pointer: { t: 'move', x: 0.5, y: 0.5 } }, { type: 'pointer', pointer: { t: 'hide' } }])
+    // 返事はしない
+    expect(parent.postMessage).not.toHaveBeenCalled()
+  })
+
+  it('BroadcastChannel が無いブラウザではリモートポインタを捨てる', () => {
+    const { win, parent, send } = fakeWindow(undefined, false)
+    load(win)
+    send('https://alc-share.ippoan.org', { type: SHARE_POINTER, pointer: { t: 'hide' } })
+    expect(parent.postMessage).not.toHaveBeenCalled()
   })
 
   it('BroadcastChannel が無いブラウザでは、すぐ null を返す', () => {

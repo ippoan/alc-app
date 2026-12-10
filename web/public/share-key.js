@@ -13,6 +13,8 @@
   var CHANNEL = 'alc-share-key'
   var REQUEST = 'alc-share-key-request'
   var RESPONSE = 'alc-share-key-response'
+  /** 画面共有のアプリ → この中継: 管理者のリモートポインタ。alc の画面へ流すだけ (返事は無い) */
+  var POINTER = 'alc-share-pointer'
   /** 開いている alc のウィンドウの返事を待つ時間 (機体の署名を待つことがあるので長め) */
   var WAIT_MS = 10000
 
@@ -27,10 +29,18 @@
   function install(win) {
     var target = shareAppOrigin(win.location)
     var Channel = win.BroadcastChannel
+    /** ポインタを流すチャネル (move は最大 30Hz なので 1 本を使い回す) */
+    var pointerChannel = null
 
     win.addEventListener('message', function (event) {
       if (event.origin !== target) return
       var data = event.data
+      if (data && data.type === POINTER && data.pointer && typeof data.pointer === 'object') {
+        if (!Channel) return
+        pointerChannel = pointerChannel || new Channel(CHANNEL)
+        pointerChannel.postMessage({ type: 'pointer', pointer: data.pointer })
+        return
+      }
       if (!data || data.type !== REQUEST || typeof data.id !== 'string') return
       var id = data.id
       var done = false

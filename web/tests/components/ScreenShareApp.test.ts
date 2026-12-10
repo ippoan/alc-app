@@ -21,8 +21,14 @@ const state = {
 const startSharingMock = vi.fn()
 const stopSharingMock = vi.fn()
 const toggleMuteMock = vi.fn()
+// 管理者のリモートポインタの受け手 (onPointer に渡された関数)
+const pointer = vi.hoisted(() => ({ listener: null as ((p: unknown) => void) | null, stop: vi.fn() }))
 mockNuxtImport('useScreenShare', () => () => ({
   ...state,
+  onPointer: (fn: (p: unknown) => void) => {
+    pointer.listener = fn
+    return pointer.stop
+  },
   startSharing: startSharingMock,
   stopSharing: stopSharingMock,
   toggleMute: toggleMuteMock,
@@ -217,6 +223,24 @@ describe('ScreenShareApp — 共有中', () => {
     state.remoteStream.value = stream
     await w.vm.$nextTick()
     expect((w.find('audio').element as HTMLAudioElement & { srcObject: unknown }).srcObject).toBe(stream)
+    w.unmount()
+  })
+})
+
+describe('ScreenShareApp — リモートポインタ', () => {
+  it('★ 管理者のポインタを中継の iframe (alc のオリジン) に渡す。閉じたら受けるのをやめる', async () => {
+    const w = await mountSuspended(SharePage)
+    pointer.listener!({ t: 'move', x: 0.5, y: 0.25 })
+    expect(fakeFrameWindow.postMessage).toHaveBeenCalledWith({ type: 'alc-share-pointer', pointer: { t: 'move', x: 0.5, y: 0.25 } }, window.location.origin)
+    w.unmount()
+    expect(pointer.stop).toHaveBeenCalled()
+  })
+
+  it('iframe の窓が無ければ渡さない', async () => {
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { get: () => null, configurable: true })
+    const w = await mountSuspended(SharePage)
+    pointer.listener!({ t: 'hide' })
+    expect(fakeFrameWindow.postMessage).not.toHaveBeenCalled()
     w.unmount()
   })
 })

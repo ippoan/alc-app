@@ -150,6 +150,8 @@ export function useScreenShare() {
     receivedTexts: webRtc.receivedTexts,
     /** 管理者から届いた画像 (古い順。共有をやめると空になる) */
     receivedImages: webRtc.receivedImages,
+    /** 管理者のリモートポインタを受ける (`utils/remote-pointer.ts`)。止める関数を返す */
+    onPointer: webRtc.onPointer,
     startSharing,
     stopSharing,
     toggleMute,

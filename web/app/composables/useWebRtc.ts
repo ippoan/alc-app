@@ -1,6 +1,7 @@
 import type { SignalingInMessage, SignalingOutMessage } from '~/types'
 import type { DeviceTokenKind } from '~/utils/token-selection'
 import { fetchCamIceServers } from '~/utils/cam-ice-servers'
+import { isRemotePointer, type RemotePointer } from '~/utils/remote-pointer'
 import {
   DEV_SIGNALING_TOKEN_UNAVAILABLE_MESSAGE,
   devSignalingToken,
@@ -115,6 +116,8 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   const receivedTexts = ref<ShareText[]>([])
   /** 相手から届いた画像 (古い順)。切断で空にする */
   const receivedImages = ref<ShareImage[]>([])
+  /** 相手から届いたリモートポインタを受ける関数 (最大 30Hz で来るので ref に溜めない) */
+  const pointerListeners = new Set<(p: RemotePointer) => void>()
 
   let ws: WebSocket | null = null
   let pc: RTCPeerConnection | null = null
@@ -267,6 +270,9 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
         if (data.type === 'text' && typeof data.text === 'string' && data.text) {
           receivedTexts.value = [...receivedTexts.value, { text: data.text, at: Date.now() }]
         }
+        else if (data.type === 'pointer' && isRemotePointer((data as { pointer?: unknown }).pointer)) {
+          for (const fn of pointerListeners) fn((data as { pointer: RemotePointer }).pointer)
+        }
         else if (data.type === 'image' && isImageDataUrl(data.src)) {
           receivedImages.value = [...receivedImages.value, { src: data.src, at: Date.now() }]
         }
@@ -292,6 +298,17 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   /** 画像 (data URL。縮めたもの) を相手へ送る。画像でない・大きすぎる・口が開いていなければ false */
   function sendImage(src: string): boolean {
     return isImageDataUrl(src) && sendChat({ type: 'image', src })
+  }
+
+  /** 画面共有の見る側 → 共有している側へリモートポインタを 1 通 (`utils/remote-pointer.ts`)。口が開いていなければ false */
+  function sendPointer(pointer: RemotePointer): boolean {
+    return sendChat({ type: 'pointer', pointer })
+  }
+
+  /** 相手から届くリモートポインタを受ける。止める関数を返す */
+  function onPointer(fn: (p: RemotePointer) => void): () => void {
+    pointerListeners.add(fn)
+    return () => pointerListeners.delete(fn)
   }
 
 
@@ -673,6 +690,8 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     receivedImages: readonly(receivedImages),
     sendText,
     sendImage,
+    sendPointer,
+    onPointer,
     connect,
     startStreaming,
     sendEndShare,
