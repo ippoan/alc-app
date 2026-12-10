@@ -160,9 +160,10 @@ export type AppUpdateTickResult =
 
 /**
  * {@link AppUpdateGate.applyNow} の答え。`no_update` = waiting の新しい版が無い /
- * `not_safe` = いま入れ替えると失うものがある / `ready` = 入れ替えられる (判定だけのとき) / `applied` = 入れ替えた
+ * `not_safe` = いま入れ替えると失うものがある / `unsupported_screen` = 入れ替えを許す画面でない
+ * (どの画面も「安全」を申告していない。{@link isSafeToReload} の `no-safe`) / `ready` = 入れ替えられる (判定だけのとき) / `applied` = 入れ替えた
  */
-export type AppUpdateApplyNowResult = 'no_update' | 'not_safe' | 'ready' | 'applied'
+export type AppUpdateApplyNowResult = 'no_update' | 'not_safe' | 'unsupported_screen' | 'ready' | 'applied'
 
 export interface AppUpdateGate {
   /** 新しい Service Worker が waiting になった。 */
@@ -230,7 +231,10 @@ export function createAppUpdateGate(deps: AppUpdateGateDeps): AppUpdateGate {
 
     applyNow: (dry) => {
       if (!updateAvailable) return 'no_update'
-      if (!isSafeToReload(deps.context()).safe) return 'not_safe'
+      const verdict = isSafeToReload(deps.context())
+      // 誰も「安全」を申告していない画面 (運行管理者の点呼タブ・管理者の画面など) は、空いていても入れ替えない。
+      // 使用中 (点呼の途中・入力の途中) と分けて返し、管理画面に「画面が違う」と出させる
+      if (!verdict.safe) return verdict.reason === 'no-safe' ? 'unsupported_screen' : 'not_safe'
       if (dry) return 'ready'
       // 以後の tick が告知を重ねないように
       applying = true

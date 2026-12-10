@@ -262,6 +262,7 @@ function pageUpdateText(payload: NonNullable<VeinStudyCheckReply['payload']>): s
   if (payload.ok) return `更新を始めました (${(payload.result as { from_version?: string } | undefined)?.from_version ?? '不明'} から)`
   switch (payload.error) {
     case 'device_busy': return '使用中でした。空いてからもう一度'
+    case 'wrong_screen': return 'この画面では更新できません。点呼受付か運行者の画面に切り替えてからもう一度'
     case 'no_update': return '新しい版がまだ届いていません。少し待ってもう一度'
     case 'not_accepted': return `この端末は受けませんでした (画面 ${payload.app_version ?? '不明'})`
     default: return `画面を更新できませんでした (${payload.error ?? '理由不明'})`
@@ -465,7 +466,7 @@ async function updateAllVein() {
     <div class="text-xs text-gray-500 space-y-1">
       <p>更新は、その端末を USB で繋いでいるキオスクの画面が開いているときだけ始まります。点呼や測定の途中では始まらず、待機画面に戻ったときに始まります。</p>
       <p>更新中 (1〜2 分) は、キオスクの画面に「端末を更新しています」と表示され、操作できません。</p>
-      <p>「画面を更新」は、キオスクの画面を新しい版に読み込み直します。点呼や測定の途中では読み込み直さず「使用中でした」と出ます。</p>
+      <p>「画面を更新」は、キオスクの画面を新しい版に読み込み直します。点呼や測定の途中では読み込み直さず「使用中でした」と出ます。運行管理者の画面など、更新に対応していない画面を開いているときは「この画面では更新できません」と出ます。</p>
     </div>
   </div>
 </template>
