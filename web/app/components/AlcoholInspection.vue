@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { MeasurementResult } from '~/types'
+import { useStepLog } from '~/utils/page-log'
 import { ensureInspectionEmployee, startMeasurement, updateMeasurement, uploadFacePhoto } from '~/utils/api'
 
 // アルコール検知器の点検 (通常点呼のハンバーガーの「点検」)。点検用の乗務員 (社員番号 99999「点検用」。
@@ -13,6 +14,8 @@ import { ensureInspectionEmployee, startMeasurement, updateMeasurement, uploadFa
 type Step = 'ready' | 'measuring' | 'result'
 
 const step = ref<Step>('ready')
+// 段が変わるたびに `PC STEP inspection.<段>` を端末ログへ (Refs ippoan/alc-app#813)
+useStepLog('inspection', step)
 const employeeId = ref('')
 const employeeName = ref('')
 const measurementId = ref<string | null>(null)

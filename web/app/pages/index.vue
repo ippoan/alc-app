@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { PunchCardKind } from '~/utils/card-kind'
 import { initApi, setBpStationJwtGetter } from '~/utils/api'
+import { useStepLog } from '~/utils/page-log'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 import { LEGACY_IT_TENKO_ROLE, manifestRoleFromSearch, useManifestRoleOverride } from '~/composables/useRoleManifest'
@@ -291,6 +292,10 @@ watch(activeRole, (role) => {
   if (isBpStationUrl) params.set('station', 'bp')
   replaceUrl(params.toString())
 })
+
+// 運行者のどの画面 (タブ) を開いているかを `PC STEP tab.<タブ>` で端末ログへ (Refs ippoan/alc-app#813)。
+// ルートは `/` のまま ?tab= を履歴置換で変えるだけで router を通らないので、PAGE では拾えない
+useStepLog('tab', driverSubTab)
 
 watch(driverSubTab, (tab) => {
   if (activeRole.value !== 'driver') return

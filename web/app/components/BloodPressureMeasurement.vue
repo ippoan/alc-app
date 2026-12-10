@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { getBpCount, getEmployeeByCode, getEmployeeByNfcId, lookupEmployeeByCard } from '~/utils/api'
 import { cardEventLookupId } from '~/composables/useAlarmDevice'
+import { useStepLog } from '~/utils/page-log'
 import { devTiming } from '~/utils/dev-timing'
 import { employeeNotFoundByCode, employeeNotFoundByNfc, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 import { VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
@@ -79,6 +80,8 @@ const vein = useVeinEmployeeIdentify({
 const veinReady = vein.ready
 
 const step = ref<BpStep>('nfc')
+// 段が変わるたびに `PC STEP bp.<段>` を端末ログへ (Refs ippoan/alc-app#813)
+useStepLog('bp', step)
 /** カード・社員番号で先に決めた人 (指静脈を 1:1 で照合する相手)。指だけの入口・次の人・やり直しで null */
 const expected = ref<{ id: string; name: string } | null>(null)
 /** カード・社員番号の照会の応答待ちの件数 (応答が返るまで `step` は動かない) */
