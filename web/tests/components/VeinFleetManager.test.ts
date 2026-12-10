@@ -8,7 +8,8 @@ import type { VeinFleetDevice } from '~/utils/api'
 import VeinFleetManager from '~/components/VeinFleetManager.vue'
 import { resetDeviceNames } from '~/composables/useDeviceNames'
 
-const { listVeinFleet, requestVeinFleet, getEmployees, listCamHostKeys, listDeviceLabels, requestVeinStudyCheck, getVeinStudyCheck, requestVeinRelearnReset, requestVeinStudyPrune } = vi.hoisted(() => ({
+const { getVeinTrimCandidates, listVeinFleet, requestVeinFleet, getEmployees, listCamHostKeys, listDeviceLabels, requestVeinStudyCheck, getVeinStudyCheck, requestVeinRelearnReset, requestVeinStudyPrune } = vi.hoisted(() => ({
+  getVeinTrimCandidates: vi.fn(),
   requestVeinStudyCheck: vi.fn(),
   requestVeinRelearnReset: vi.fn(),
   requestVeinStudyPrune: vi.fn(),
@@ -22,6 +23,7 @@ const { listVeinFleet, requestVeinFleet, getEmployees, listCamHostKeys, listDevi
 vi.mock('~/utils/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
   listVeinFleet,
+  getVeinTrimCandidates,
   requestVeinFleet,
   getEmployees,
   listCamHostKeys,
@@ -815,5 +817,20 @@ describe('VeinFleetManager', () => {
       { employee_id: 'e2', device_id: 'devaaaaa-bbbb' },
     ])
     expect(links[0]!.text()).toBe('本を見る')
+  })
+
+  it('★ 端末ごとの「本の確認 (まとめて抜く)」で、承認済みの人の一覧を開き閉じできる', async () => {
+    getVeinTrimCandidates.mockResolvedValue(null)
+    const wrapper = await mountManager()
+    expect(wrapper.find('[data-testid="vtl-root"]').exists()).toBe(false)
+    const toggle = wrapper.find('[data-testid="vein-fleet-trim-list-toggle"]')
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="vtl-root"]').exists()).toBe(true)
+    // 承認済みの e1 だけ (承認待ちの e2 は取らない)
+    expect(getVeinTrimCandidates.mock.calls.map(c => c[0])).toEqual(['e1'])
+    expect(toggle.text()).toBe('本の確認を閉じる')
+    await toggle.trigger('click')
+    expect(wrapper.find('[data-testid="vtl-root"]').exists()).toBe(false)
   })
 })

@@ -79,6 +79,13 @@ interface BulkView {
   message: string
 }
 const bulks = ref<Record<string, BulkView>>({})
+/** 本の確認 (まとめて抜く) の一覧を開いている端末 (Refs ippoan/alc-app#745) */
+const trimOpen = ref<Record<string, boolean>>({})
+
+/** 端末の承認済みの乗務員 (重複は 1 人にまとめる) */
+function approvedPeople(d: VeinFleetDevice): { employeeId: string, name: string }[] {
+  return [...new Set(d.entries.filter(e => e.approved).map(e => e.employee_id))].map(id => ({ employeeId: id, name: nameOf(id) }))
+}
 
 /** 端末が返す理由 → 画面の文言 */
 const STUDY_ERROR_TEXT: Record<string, string> = {
@@ -471,6 +478,14 @@ function mismatch(d: VeinFleetDevice): boolean {
         >
           全部の枠の合わない覚えを消す
         </button>
+        <button
+          v-if="d.entries.some(e => e.approved)"
+          class="px-2 py-0.5 rounded border border-gray-500 text-gray-700 text-xs"
+          data-testid="vein-fleet-trim-list-toggle"
+          @click="trimOpen[d.device_id] = !trimOpen[d.device_id]"
+        >
+          {{ trimOpen[d.device_id] ? '本の確認を閉じる' : '本の確認 (まとめて抜く)' }}
+        </button>
       </div>
       <p v-if="d.entries.length && !canRelearn(d)" class="mb-2 text-sm text-amber-700" data-testid="vein-fleet-version-old">
         端末の画面の版が古い ({{ appVersionText(d) }})。端末の画面を読み込み直すと使えます
@@ -478,6 +493,7 @@ function mismatch(d: VeinFleetDevice): boolean {
       <p v-if="bulks[d.device_id]" class="mb-2 text-sm text-gray-700" data-testid="vein-fleet-study-all-message">
         {{ bulks[d.device_id]!.message }}
       </p>
+      <VeinTrimList v-if="trimOpen[d.device_id]" :device-id="d.device_id" :people="approvedPeople(d)" />
       <p v-if="mismatch(d)" class="mb-2 text-sm text-amber-700" data-testid="vein-fleet-mismatch">
         モジュールと対応表の人数が食い違っています
       </p>
