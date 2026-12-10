@@ -9,8 +9,8 @@
  * 止め方は 2 つ: 「視聴をやめる」は自分が抜けるだけで共有は続く。「画面共有を終了」は
  * 共有している側に合図を送って共有そのものを止めさせる (部屋が一覧から消えたら終わり)。
  *
- * **リモートポインタ**: 映像の上でマウスを動かす・押すと、共有している PC の画面に色の丸 (押すと波紋) が出る
- * (`utils/remote-pointer.ts`。相手の PC に拡張 alc-cam 0.5.2〜が入っているときだけ。無ければ何も出ない)。
+ * **相手のマウスを操作できる**: 映像の上でマウスを動かす・押すと、共有している PC の本物のカーソルが動き、左クリックされる
+ * (押した所に波紋。`utils/remote-pointer.ts`。相手の PC に拡張 alc-cam 0.5.3〜が入っているときだけ。無ければ何も起きない)。
  */
 import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils/it-tenko'
 import { shrinkImage } from '~/utils/share-image'
@@ -40,7 +40,7 @@ const config = useRuntimeConfig()
 // 共有している側へ文字を送る口も開く (`chat`)
 const webRtc = useWebRtc('admin', { chat: true })
 
-// --- リモートポインタ: 映像の上のマウスを、共有している PC の画面に色の丸で出す (`utils/remote-pointer.ts`) ---
+// --- 相手のマウスの操作: 映像の上のマウスで、共有している PC のカーソルを動かし押す (`utils/remote-pointer.ts`) ---
 const pointer = createPointerSender(p => webRtc.sendPointer(p))
 function pointerAt(event: MouseEvent) {
   // 映像の要素の上でだけ呼ばれる
@@ -403,7 +403,7 @@ onUnmounted(() => {
               autoplay
               playsinline
               class="w-full max-h-[80vh] object-contain mx-auto cursor-crosshair"
-              title="動かすと相手の画面に丸が出ます"
+              title="動かすと相手のカーソルが動き、押すと相手の画面でクリックされます"
               data-testid="screen-video"
               @mousemove="onVideoMouseMove"
               @click="onVideoClick"

@@ -1,12 +1,14 @@
 /**
- * 画面共有のリモートポインタ。管理者が画面共有の映像の上でマウスを動かすと、拠点 PC の画面に色の丸を出す。
+ * 画面共有のマウス。管理者が画面共有の映像の上でマウスを動かす・押すと、共有している PC の本物のカーソルが動き、
+ * 左クリックされる (押した所に波紋)。
  *
  * 道筋: 管理者の画面 (`ScreenShareAdminView`) → 画面共有のデータチャネル `chat` の `{type:'pointer', pointer}` →
  * 拠点 PC の画面共有のアプリ (`ScreenShareApp`) → 見えない iframe (`/share-key.html`。鍵と同じ道) →
- * BroadcastChannel → 同じ PC の alc の画面 (`useShareKeyResponder`) → 拡張 alc-cam の `cam_pointer` → host が丸を描く (Windows)。
+ * BroadcastChannel → 同じ PC の alc の画面 (`useShareKeyResponder`) → 拡張 alc-cam の `cam_pointer` → host がカーソルを動かし押す
+ * (Windows。alc-cam 0.5.3〜)。
  *
- * `pointer` の形は alc-cam の host のデータチャネル `pointer` と同じ (alc-cam の `docs/host-protocol.md`「リモートポインタ」):
- * `{t:'move'|'click', x, y}` (共有画面に対する割合 0..1) / `{t:'hide'}`。host は 3 秒 move が無ければ消す。
+ * `pointer` の形は alc-cam の `docs/host-protocol.md`「画面共有のマウス」:
+ * `{t:'move'|'click', x, y}` (共有画面に対する割合 0..1) / `{t:'hide'}` (host はカーソルに何もしない)。
  */
 
 export type RemotePointer = { t: 'move' | 'click', x: number, y: number } | { t: 'hide' }
