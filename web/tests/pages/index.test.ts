@@ -33,6 +33,7 @@ import VeinFleetHost from '~/components/VeinFleetHost.vue'
 import ManagerDashboard from '~/components/ManagerDashboard.vue'
 import TenkoKiosk from '~/components/TenkoKiosk.vue'
 import KioskCamView from '~/components/KioskCamView.vue'
+import MediaDeviceTest from '~/components/MediaDeviceTest.vue'
 import { clearDevDeviceMark, isDevDevice, noteDeviceToken, DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
 import { devDeviceJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
 
@@ -1303,6 +1304,25 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     expect(wrapper.findComponent(VeinPendingApproval).exists()).toBe(true)
   })
 
+  it('★ 運行者のハンバーガーからマイク・カメラのテストを開け、閉じると通常点呼に戻る', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    await toggleMenu(wrapper)
+    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === 'マイク・カメラのテスト')!.trigger('click')
+    await nextTick()
+    const panel = wrapper.findComponent(MediaDeviceTest)
+    expect(panel.exists()).toBe(true)
+    expect(panel.props('closeLabel')).toBe('通常点呼に戻る')
+    panel.vm.$emit('close')
+    await nextTick()
+    expect(wrapper.findComponent(MediaDeviceTest).exists()).toBe(false)
+    expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
+  })
+
+  it('?tab=media_test で開ける', async () => {
+    wrapper = await mountIndex('/?role=driver&tab=media_test')
+    expect(wrapper.findComponent(MediaDeviceTest).exists()).toBe(true)
+  })
+
   it('★ この拠点のカメラは、拡張に担当カメラがある PC のメニューにだけ出て、選ぶと KioskCamView', async () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
@@ -1724,6 +1744,26 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
       await nextTick()
       expect(wrapper.findComponent(VeinPendingApproval).exists()).toBe(false)
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
+    })
+
+    it.each([
+      ['manager', '運行管理者の画面', RoleAuthGate],
+      ['tenko_desk', '点呼受付の画面', TenkoDeskView],
+    ] as const)('★ %s の席のハンバーガーからマイク・カメラのテストを開け、戻ると%s', async (role, home, homeComponent) => {
+      wrapper = await mountIndex(`/?role=${role}`)
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      expect(wrapper.find('[data-testid="manager-menu-media-test"]').text()).toBe('マイク・カメラのテスト')
+      await wrapper.find('[data-testid="manager-menu-media-test"]').trigger('click')
+      await nextTick()
+      const panel = wrapper.findComponent(MediaDeviceTest)
+      expect(panel.exists()).toBe(true)
+      expect(panel.props('closeLabel')).toBe(`${home}に戻る`)
+      expect(wrapper.findComponent(homeComponent).exists()).toBe(false)
+
+      panel.vm.$emit('close')
+      await nextTick()
+      expect(wrapper.findComponent(MediaDeviceTest).exists()).toBe(false)
+      expect(wrapper.findComponent(homeComponent).exists()).toBe(true)
     })
 
     it('運行管理者タブのハンバーガーには「遠隔点呼の試験」は出ない', async () => {

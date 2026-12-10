@@ -14,6 +14,9 @@ export interface MenuItem<K extends string = string> {
 /** デバイス設定 (どの画面のメニューにも出す) */
 export const DEVICE_SETTINGS_ITEM = { key: 'device', label: 'デバイス設定' } as const satisfies MenuItem
 
+/** マイク・カメラのテスト (運転者の画面と席の画面の両方に出す。通話と同じ機器を開いて確かめる) */
+export const MEDIA_TEST_ITEM = { key: 'media_test', label: 'マイク・カメラのテスト' } as const satisfies MenuItem
+
 /**
  * 指静脈の道具 (登録・個体値の計測・未承認の承認)。運行者の画面と席の画面の両方に、この順で出す。
  * 足すときはここに 1 行足し、各画面でその項目の中身 (開く画面) を置く

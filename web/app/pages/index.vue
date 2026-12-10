@@ -4,7 +4,7 @@ import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 import { LEGACY_IT_TENKO_ROLE, manifestRoleFromSearch, useManifestRoleOverride } from '~/composables/useRoleManifest'
-import { DEVICE_SETTINGS_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
+import { DEVICE_SETTINGS_ITEM, MEDIA_TEST_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
 
 const config = useRuntimeConfig()
 /** staging (alc-staging) か。staging だけ `stagingTenantId` が入っている */
@@ -140,7 +140,7 @@ onMounted(() => {
 })
 
 // --- 運行者サブタブ ---
-type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'cam_mine' | 'inspection'
+type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'cam_mine' | 'inspection' | 'media_test'
 const driverSubTab = ref<DriverSubTab>(
   route.query.tab === 'tenko' ? 'tenko'
   : route.query.tab === 'demo' ? 'demo'
@@ -166,6 +166,8 @@ const driverSubTab = ref<DriverSubTab>(
   : route.query.tab === 'vein_profile' ? 'vein_profile'
   // 未承認の指静脈 (運行管理者がこの端末で指を置いて承認する)
   : route.query.tab === 'vein_pending' ? 'vein_pending'
+  // マイク・カメラのテスト (どの端末でも開ける)
+  : route.query.tab === 'media_test' ? 'media_test'
   : 'normal',
 )
 
@@ -183,6 +185,7 @@ const MENU_TABS: readonly SubTabDef[] = [
   { key: 'demo', label: '自動点呼デモ' },
   { key: 'remote_demo', label: '遠隔点呼デモ' },
   DEVICE_SETTINGS_ITEM,
+  MEDIA_TEST_ITEM,
 ]
 
 // IT点呼 (通常点呼の最後に運行管理者と通話し、判定が付いたら完了)。**どの端末にも**ハンバーガーへ
@@ -341,7 +344,7 @@ const menuOpen = ref(false)
 // 点呼受付 (受ける側) の画面にも同じメニューを出す。そこでは 'dashboard' が点呼受付の画面で、
 // 「遠隔点呼の試験」('remote_trial') が足される。「拠点カメラ」('cameras') は両方の画面に出す (席の鍵で見られるカメラの一覧)
 // 「未承認の指静脈」('vein_pending') は運行管理者が席の機体で指を置いて承認する (血圧の画面と同じ画面)
-type ManagerView = 'dashboard' | 'device' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'remote_trial' | 'cameras'
+type ManagerView = 'dashboard' | 'device' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'remote_trial' | 'cameras' | 'media_test'
 const managerMenuOpen = ref(false)
 const managerView = ref<ManagerView>('dashboard')
 /** 席の画面のメニューの項目。指静脈の道具とデバイス設定は運行者の画面と共通の表から */
@@ -350,6 +353,7 @@ const seatMenuItems = computed<MenuItem<ManagerView>[]>(() => [
   ...(activeRole.value === 'tenko_desk' ? [{ key: 'remote_trial' as const, label: '遠隔点呼の試験' }] : []),
   { key: 'cameras', label: '拠点カメラ' },
   DEVICE_SETTINGS_ITEM,
+  MEDIA_TEST_ITEM,
   ...VEIN_TOOL_ITEMS,
 ])
 /** 運行管理者のメニューを出す画面 (運行管理者の画面と点呼受付の画面) */
@@ -703,6 +707,10 @@ function onRoleTabClick(role: RoleTab) {
           <div v-if="driverSubTab === 'vein_pending'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
             <VeinPendingApproval close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
           </div>
+          <!-- マイク・カメラのテスト (通話と同じ機器を開いて確かめる)。閉じたら通常点呼へ -->
+          <div v-if="driverSubTab === 'media_test'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
+            <MediaDeviceTest close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
+          </div>
           <!-- この拠点のカメラ。拡張に担当カメラがある PC のハンバーガーからだけ入る -->
           <KioskCamView v-if="driverSubTab === 'cam_mine'" class="flex-1 min-h-0 overflow-y-auto" />
           <!-- dev端末の記録 (Refs ippoan/alc-app#387)。dev の印がある端末のハンバーガーからだけ入る -->
@@ -774,6 +782,10 @@ function onRoleTabClick(role: RoleTab) {
     <!-- 未承認の指静脈 (血圧の画面と同じ画面。運行管理者が席の機体で指を置いて承認)。閉じたら運行管理者の画面へ -->
     <div v-if="showSeatMenu && managerView === 'vein_pending'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
       <VeinPendingApproval scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
+    </div>
+    <!-- マイク・カメラのテスト (通話と同じ機器を開いて確かめる)。閉じたら席の画面へ -->
+    <div v-if="showSeatMenu && managerView === 'media_test'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
+      <MediaDeviceTest :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
     </div>
     <!-- 拠点カメラ (席の鍵で見られるカメラの一覧。管理者ログインの無い席の PC でも映るかを確かめる) -->
     <div v-if="showSeatMenu && managerView === 'cameras'" class="flex-1 min-h-0 w-full max-w-5xl mx-auto px-4 py-4 overflow-y-auto space-y-3" data-testid="seat-cameras">
