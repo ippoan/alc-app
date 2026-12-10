@@ -90,7 +90,8 @@ export function rankLabel(st: CamExtensionStatus): CamLabel | null {
 /** 点呼画面の 1 行: 「配信中・担当カメラ・見る人 N」。待機は正常 (ok)。止まっている・繋がらないときは warn */
 export function summaryLabel(st: CamExtensionStatus): CamLabel {
   if (!st.enabled) return ['停止中', 'warn']
-  if (!st.assigned) return [st.config[0], 'warn']
+  // 担当カメラが無い: 色は拡張の判定のまま (カメラが 1 台も無い PC は 0.5.4〜 普通の色。取得の失敗・パスワード待ちは警告)
+  if (!st.assigned) return [st.config[0], st.config[1]]
   if (st.standby) return [`待機中 (${st.rank} 位)・${st.assigned.name}`, 'ok']
   if (st.signal[1] !== 'ok') return [`${st.assigned.name}・${st.signal[0]}`, 'warn']
   // host が落ちた・カメラ (RTSP) に繋がらない

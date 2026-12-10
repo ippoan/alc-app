@@ -3,6 +3,7 @@ import {
   ALC_CAM_EXTENSION_ID,
   EXTENSION_REPLY_TIMEOUT_MS,
   extensionSendMessage,
+  isDesktopChrome,
   requestExtension,
   swallowLastError,
 } from '~/utils/alc-cam-extension'
@@ -64,5 +65,26 @@ describe('alc-cam-extension', () => {
     expect(() => swallowLastError()).not.toThrow()
     vi.stubGlobal('chrome', undefined)
     expect(() => swallowLastError()).not.toThrow()
+  })
+})
+
+describe('isDesktopChrome', () => {
+  const WIN_CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'
+  it('★ User-Agent Client Hints があればそれで見る (パソコンの Google Chrome だけ)', () => {
+    expect(isDesktopChrome({ userAgent: '', userAgentData: { mobile: false, brands: [{ brand: 'Chromium' }, { brand: 'Google Chrome' }] } })).toBe(true)
+    expect(isDesktopChrome({ userAgent: '', userAgentData: { mobile: true, brands: [{ brand: 'Google Chrome' }] } })).toBe(false)
+    expect(isDesktopChrome({ userAgent: '', userAgentData: { mobile: false, brands: [{ brand: 'Microsoft Edge' }, { brand: 'Chromium' }] } })).toBe(false)
+  })
+
+  it('無ければ User-Agent の文字列で見る (スマホ・Android・Edge・Opera は false)', () => {
+    expect(isDesktopChrome({ userAgent: WIN_CHROME })).toBe(true)
+    expect(isDesktopChrome({ userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/143.0 Mobile Safari/537.36' })).toBe(false)
+    expect(isDesktopChrome({ userAgent: `${WIN_CHROME} Edg/143.0.0.0` })).toBe(false)
+    expect(isDesktopChrome({ userAgent: `${WIN_CHROME} OPR/110.0` })).toBe(false)
+    expect(isDesktopChrome({ userAgent: 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15' })).toBe(false)
+  })
+
+  it('引数を省けば navigator を見る (テストの happy-dom は Chrome ではない)', () => {
+    expect(isDesktopChrome()).toBe(false)
   })
 })
