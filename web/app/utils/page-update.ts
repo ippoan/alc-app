@@ -16,7 +16,8 @@ export function pageUpdateText(payload: NonNullable<VeinStudyCheckReply['payload
   switch (payload.error) {
     case 'device_busy': return '使用中でした。空いてからもう一度'
     case 'wrong_screen': return 'この画面では更新できません。点呼受付か運行者の画面に切り替えてからもう一度'
-    case 'no_update': return '新しい版が見つかりませんでした。少し待ってもう一度'
+    // 版を添えて返す端末 (v0.0.680 から) は、すでに最新で立ち上がっている
+    case 'no_update': return payload.app_version ? `すでに最新の版です (${payload.app_version})` : '新しい版が見つかりませんでした。少し待ってもう一度'
     case 'not_accepted': return `この端末は受けませんでした (画面 ${payload.app_version ?? '不明'})`
     default: return `画面を更新できませんでした (${payload.error ?? '理由不明'})`
   }

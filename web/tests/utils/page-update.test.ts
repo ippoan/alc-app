@@ -29,6 +29,8 @@ describe('pageUpdateText', () => {
     expect(pageUpdateText({ done: true, ok: false, error: 'device_busy' } as never)).toBe('使用中でした。空いてからもう一度')
     expect(pageUpdateText({ done: true, ok: false, error: 'wrong_screen' } as never)).toContain('この画面では更新できません')
     expect(pageUpdateText({ done: true, ok: false, error: 'no_update' } as never)).toContain('新しい版が見つかりませんでした')
+    // 版を添える端末は、すでに最新で立ち上がっている
+    expect(pageUpdateText({ done: true, ok: false, error: 'no_update', app_version: 'v0.0.680' } as never)).toBe('すでに最新の版です (v0.0.680)')
     expect(pageUpdateText({ done: true, ok: false, error: 'not_accepted', app_version: 'v2' } as never)).toBe('この端末は受けませんでした (画面 v2)')
     expect(pageUpdateText({ done: true, ok: false, error: 'not_accepted' } as never)).toBe('この端末は受けませんでした (画面 不明)')
     expect(pageUpdateText({ done: true, ok: false, error: 'x' } as never)).toBe('画面を更新できませんでした (x)')
