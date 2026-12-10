@@ -43,7 +43,19 @@ async function connect(path: string): Promise<{ res: Response; q: Queue | null }
 }
 
 const camDevice = (room: string, query = "&proto=2") => connect(`/cam-room/${room}?role=device${query}`);
-const camAdmin = (room: string, token = "prod-token") => connect(`/cam-room/${room}?role=admin&token=${token}`);
+/** 偽の auth-worker のカメラの一覧に、そのテナントのカメラとして部屋を足す (見る側はテナントのカメラの部屋にしか入れない) */
+async function addCamera(room: string, tenant = "tenant-1"): Promise<void> {
+  await env.AUTH_WORKER.fetch("https://auth-worker.test/__test/cameras", {
+    method: "POST",
+    body: JSON.stringify({ tenant_id: tenant, id: room }),
+  });
+}
+const camAdmin = async (room: string, token = "prod-token") => {
+  await addCamera(room);
+  return connect(`/cam-room/${room}?role=admin&token=${token}`);
+};
+/** 一覧に足さずに見る側として入る (テナントの照合のテスト用) */
+const camAdminRaw = (room: string, token: string) => connect(`/cam-room/${room}?role=admin&token=${token}`);
 const send = (q: Queue, msg: unknown) => q.ws.send(JSON.stringify(msg));
 
 afterEach(() => {
@@ -73,6 +85,52 @@ describe("decideCamAdminAuth", () => {
     expect((await camAdmin(room, "seat-token")).res.status).toBe(101);
     expect((await camAdmin(room, "viewer-token")).res.status).toBe(403);
     expect((await camAdmin(room, "kiosk-token")).res.status).toBe(403);
+  });
+});
+
+describe("見る側はその鍵のテナントのカメラの部屋にだけ入れる", () => {
+  it("別のテナントの管理者・席の鍵は、カメラの id を知っていても 403", async () => {
+    const room = newRoom("cam-tenant");
+    await addCamera(room, "tenant-1");
+    expect((await camAdminRaw(room, "other-tenant-token")).res.status).toBe(403);
+    expect((await camAdminRaw(room, "other-seat-token")).res.status).toBe(403);
+    expect((await camAdminRaw(room, "prod-token")).res.status).toBe(101);
+    expect((await camAdminRaw(room, "seat-token")).res.status).toBe(101);
+  });
+
+  it("どのテナントの一覧にも無い部屋は、管理者でも 403", async () => {
+    const room = newRoom("cam-unknown");
+    expect((await camAdminRaw(room, "prod-token")).res.status).toBe(403);
+    expect((await camAdminRaw(room, "seat-token")).res.status).toBe(403);
+  });
+
+  it("一覧が引けない (500) ときは入れない", async () => {
+    const room = newRoom("cam-listboom");
+    await addCamera(room, "tenant-1");
+    expect((await camAdminRaw(room, "list-boom-token")).res.status).toBe(403);
+  });
+
+  it("管理者ログインの JWT は画面用の proxy へ証明と origin を付けて、席の鍵は端末用の proxy へ引く", async () => {
+    const room = newRoom("cam-paths");
+    await addCamera(room, "tenant-1");
+    expect((await camAdminRaw(room, "prod-token")).res.status).toBe(101);
+    expect((await camAdminRaw(room, "seat-token")).res.status).toBe(101);
+    const calls = (await (await env.AUTH_WORKER.fetch("https://auth-worker.test/__test/camera-list-calls")).json()) as Array<{
+      path: string;
+      token: string;
+      proxySecret: string | null;
+      proxyOrigin: string | null;
+    }>;
+    const admin = calls.filter((c) => c.token === "prod-token").at(-1);
+    const seat = calls.filter((c) => c.token === "seat-token").at(-1);
+    expect(admin).toEqual({
+      path: "/alc-proxy/api/cam-clips/cameras",
+      token: "prod-token",
+      proxySecret: "test-shared-secret",
+      proxyOrigin: BASE,
+    });
+    expect(seat?.path).toBe("/device-data-proxy/api/cam-clips/cameras");
+    expect(seat?.proxySecret).toBeNull();
   });
 });
 

@@ -8,6 +8,12 @@
  *
  * `GET /device-data-proxy/api/cam-clips/cameras/mine` … 拠点 PC の鍵 (Bearer) の担当カメラ。
  * 見る側に拠点 PC の鍵で来たときの「担当カメラの部屋か」の判定用 (表は MINE)。
+ *
+ * `GET /alc-proxy/api/cam-clips/cameras` (管理者ログインの JWT) と `GET /device-data-proxy/api/cam-clips/cameras`
+ * (運行管理者席の鍵) … 鍵のテナントのカメラの一覧。見る側の「その鍵のテナントのカメラの部屋か」の判定用。
+ * 実物と同じく `/alc-proxy` は `X-Alc-Proxy-Secret` (= shared secret) と `X-Alc-Proxy-Origin` を要求し、device の鍵を受けない。
+ * 一覧の中身はテストが `POST /__test/cameras` (`{ tenant_id, id }`) で足す (テナントごと)。`cam-any` は最初から tenant-1 に在る。
+ * 一覧を引いた要求は `GET /__test/camera-list-calls` で読める (どの口へ・どのヘッダで来たか)。
  */
 
 const SHARED_SECRET = "test-shared-secret";
@@ -30,6 +36,11 @@ const TOKENS = {
   // kiosk の鍵 (遠隔点呼 /room の device_id 用。sub は CoreS3 の鍵と同じ形)
   "kiosk-alarm-token": { active: true, tenant_id: "tenant-1", role: "device-kiosk", sub: "alarm:fp-2" },
   "viewer-token": { active: true, tenant_id: "tenant-1", role: "viewer", sub: "view-1" },
+  // 別のテナントの管理者 / 運行管理者席の鍵 (テナントの違うカメラの部屋に入れないことの確認用)
+  "other-tenant-token": { active: true, tenant_id: "tenant-2", role: "admin", sub: "other-1" },
+  "other-seat-token": { active: true, tenant_id: "tenant-2", role: "device-tenko-manager", sub: "other-seat-1" },
+  // introspect は通るが、カメラの一覧が 500 になる管理者 (一覧が引けないときは入れない)
+  "list-boom-token": { active: true, tenant_id: "tenant-1", role: "admin", sub: "boom-1" },
   // dev_device が true 以外の値 (文字列) — dev として扱ってはいけない
   "truthy-token": { active: true, tenant_id: "tenant-1", role: "admin", sub: "t-1", dev_device: "true" },
 };
@@ -40,6 +51,30 @@ const MINE = {
   "cam-host-badjson": () => new Response("not json", { status: 200 }),
   "cam-host-nocams": () => Response.json({}),
 };
+
+/** テナントごとのカメラの id (見る側の一覧)。テストが `/__test/cameras` で足す */
+const CAMERAS = new Map([["tenant-1", new Set(["cam-any"])]]);
+/** 一覧を引いた要求の記録 */
+const LIST_CALLS = [];
+
+function cameraList(request, url) {
+  const token = (request.headers.get("Authorization") ?? "").replace(/^Bearer /, "");
+  const claims = TOKENS[token];
+  const browser = url.pathname.startsWith("/alc-proxy/");
+  LIST_CALLS.push({
+    path: url.pathname,
+    token,
+    proxySecret: request.headers.get("X-Alc-Proxy-Secret"),
+    proxyOrigin: request.headers.get("X-Alc-Proxy-Origin"),
+  });
+  if (browser && request.headers.get("X-Alc-Proxy-Secret") !== SHARED_SECRET) return new Response("unauthorized", { status: 401 });
+  if (browser && !request.headers.get("X-Alc-Proxy-Origin")) return new Response("unauthorized", { status: 401 });
+  if (!claims) return new Response("unauthorized", { status: 401 });
+  if (token === "list-boom-token") return new Response("boom", { status: 500 });
+  if (browser === claims.role.startsWith("device-")) return new Response("unauthorized", { status: 401 });
+  const ids = [...(CAMERAS.get(claims.tenant_id) ?? [])];
+  return Response.json({ cameras: ids.map((id) => ({ id, name: id, device_ids: [] })) });
+}
 
 export default {
   async fetch(request) {
@@ -56,6 +91,21 @@ export default {
       const token = (request.headers.get("Authorization") ?? "").replace(/^Bearer /, "");
       const reply = MINE[token];
       return reply ? reply() : new Response("forbidden", { status: 403 });
+    }
+    if (
+      request.method === "GET" &&
+      (url.pathname === "/alc-proxy/api/cam-clips/cameras" || url.pathname === "/device-data-proxy/api/cam-clips/cameras")
+    ) {
+      return cameraList(request, url);
+    }
+    if (request.method === "POST" && url.pathname === "/__test/cameras") {
+      const { tenant_id, id } = await request.json();
+      if (!CAMERAS.has(tenant_id)) CAMERAS.set(tenant_id, new Set());
+      CAMERAS.get(tenant_id).add(id);
+      return new Response(null, { status: 204 });
+    }
+    if (request.method === "GET" && url.pathname === "/__test/camera-list-calls") {
+      return Response.json(LIST_CALLS);
     }
     return new Response("not found", { status: 404 });
   },

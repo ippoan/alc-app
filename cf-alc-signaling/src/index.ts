@@ -6,6 +6,7 @@ import {
   decideCamDeviceWithoutToken,
   decideDevDevice,
   camHostStreamsRoom,
+  viewerSeesRoom,
   CAM_DEVICE_ROLE,
   headersWithDev,
   DEVICE_SUB_HEADER,
@@ -64,7 +65,8 @@ async function resolveDev(url: URL, env: Env): Promise<boolean | Response> {
 }
 
 /**
- * cam-room の見る側 (admin) に入れる鍵か。JWT の role が CAM_ADMIN_ROLES なら通す。拠点 PC の鍵 (device-cam-host) は
+ * cam-room の見る側 (admin) に入れる鍵か。JWT の role が CAM_ADMIN_ROLES で、かつ部屋がその鍵のテナントのカメラなら通す
+ * (`viewerSeesRoom`)。拠点 PC の鍵 (device-cam-host) は
  * その拠点 PC の担当カメラの部屋に限って通す (キオスクの「この拠点のカメラ」)。WebSocket と ice-servers の両方で使う
  */
 async function authorizeCamViewer(env: Env, token: string, roomId: string, origin: string): Promise<101 | 401 | 403 | 503> {
@@ -72,6 +74,9 @@ async function authorizeCamViewer(env: Env, token: string, roomId: string, origi
   if (!sharedSecret) return 503;
   const result = token ? await introspectToken(env.AUTH_WORKER, sharedSecret, token, origin) : null;
   const status = decideCamAdminAuth(result);
+  if (status === 101) {
+    return (await viewerSeesRoom(env.AUTH_WORKER, sharedSecret, token, result?.role ?? "", roomId, origin)) ? 101 : 403;
+  }
   if (status === 403 && result?.role === CAM_DEVICE_ROLE && await camHostStreamsRoom(env.AUTH_WORKER, token, roomId)) {
     return 101;
   }
