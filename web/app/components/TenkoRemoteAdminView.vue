@@ -577,13 +577,13 @@ onUnmounted(() => {
       />
 
     <!--
-      映像の右下 (自分の映像の小窓の上) に細長く重ねる点呼データ (拠点カメラを含む。幅は 13rem・画面の 4 割まで)。「最小化」で見出しだけにできる。
+      映像の右下 (自分の映像の小窓の上) に細長く重ねる点呼データ (拠点カメラを含む。2 列で背を低くし、幅は 18rem・画面の 5.5 割まで)。「最小化」で見出しだけにできる。
       上は音量の表示と「通話終了」、下は自分の映像の小窓を避ける。中身が増えると上へ伸びる (2026-12-10 ユーザー指摘「右下にできる？」)
     -->
     <div
       v-if="siteDeviceIds.length || liveSession"
       data-testid="remote-call-side"
-      class="absolute bottom-[7.5rem] right-2 z-10 w-52 max-w-[40%] max-h-[calc(100%-11rem)] flex flex-col rounded-lg bg-white/90 shadow-lg overflow-hidden text-xs"
+      class="absolute bottom-[7.5rem] right-2 z-10 w-72 max-w-[55%] max-h-[calc(100%-11rem)] flex flex-col rounded-lg bg-white/90 shadow-lg overflow-hidden text-xs"
     >
       <div class="shrink-0 flex items-center justify-between px-3 py-1.5 bg-gray-800 text-white">
         <span class="text-xs font-semibold">点呼の情報</span>
@@ -626,45 +626,45 @@ onUnmounted(() => {
             自動点呼から切替
           </span>
         </div>
-        <!-- データ項目 -->
-        <div class="divide-y divide-gray-100">
-          <div class="px-3 py-1 flex justify-between items-center">
+        <!-- データ項目 (2 列。各項目は見出しの下に値。2026-12-10 ユーザー指摘「右下に 2 列で出せばいいかも」) -->
+        <div class="grid grid-cols-2 gap-px bg-gray-100" data-testid="remote-call-side-grid">
+          <div class="px-2 py-1 flex flex-col bg-white">
             <span class="text-xs text-gray-500">アルコール</span>
-            <div class="text-right">
+            <div>
               <span class="text-sm font-semibold" :class="alcoholColor(liveSession.alcohol_result, liveSession.alcohol_value)">{{ alcoholLabel(liveSession.alcohol_result, liveSession.alcohol_value) }}</span>
               <span v-if="liveSession.alcohol_value != null" class="text-xs text-gray-500 ml-1">{{ liveSession.alcohol_value }} mg/L</span>
             </div>
           </div>
-          <div class="px-3 py-1 flex justify-between items-center">
+          <div class="px-2 py-1 flex flex-col bg-white">
             <span class="text-xs text-gray-500">体温</span>
             <span class="text-sm font-semibold text-gray-800">{{ liveSession.temperature != null ? `${liveSession.temperature}°C` : '-' }}</span>
           </div>
-          <div class="px-3 py-1 flex justify-between items-center">
+          <div class="px-2 py-1 flex flex-col bg-white">
             <span class="text-xs text-gray-500">血圧</span>
             <span class="text-sm font-semibold text-gray-800">{{ liveSession.systolic != null && liveSession.diastolic != null ? `${liveSession.systolic}/${liveSession.diastolic} mmHg` : '-' }}</span>
           </div>
-          <div class="px-3 py-1 flex justify-between items-center">
+          <div class="px-2 py-1 flex flex-col bg-white">
             <span class="text-xs text-gray-500">脈拍</span>
             <span class="text-sm font-semibold text-gray-800">{{ liveSession.pulse != null ? `${liveSession.pulse} bpm` : '-' }}</span>
           </div>
-          <div class="px-3 py-1 flex justify-between items-center">
+          <div class="px-2 py-1 flex flex-col bg-white">
             <span class="text-xs text-gray-500">自己申告</span>
-            <div v-if="liveSession.self_declaration" class="text-right">
+            <div v-if="liveSession.self_declaration">
               <template v-for="(val, key) in { illness: liveSession.self_declaration.illness, fatigue: liveSession.self_declaration.fatigue, sleep_deprivation: liveSession.self_declaration.sleep_deprivation }" :key="key">
-                <span v-if="val" class="inline-block ml-1 text-xs px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">{{ selfDeclLabel(key) }}</span>
+                <span v-if="val" class="inline-block mr-1 text-xs px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">{{ selfDeclLabel(key) }}</span>
               </template>
               <span v-if="!liveSession.self_declaration.illness && !liveSession.self_declaration.fatigue && !liveSession.self_declaration.sleep_deprivation" class="text-sm text-green-700 font-semibold">異常なし</span>
             </div>
             <span v-else class="text-sm text-gray-400">-</span>
           </div>
-          <div class="px-3 py-1 flex justify-between items-center">
+          <div class="px-2 py-1 flex flex-col bg-white">
             <span class="text-xs text-gray-500">安全判定</span>
-            <div class="text-right">
+            <div>
               <span class="text-sm font-semibold" :class="safetyColor(liveSession.safety_judgment)">{{ safetyLabel(liveSession.safety_judgment) }}</span>
               <span v-if="liveSession.safety_judgment?.failed_items?.length" class="text-xs text-red-600 ml-1">{{ liveSession.safety_judgment.failed_items.join(', ') }}</span>
             </div>
           </div>
-          <div class="px-3 py-1 flex justify-between items-center">
+          <div class="px-2 py-1 flex flex-col bg-white">
             <span class="text-xs text-gray-500">日常点検</span>
             <div v-if="liveSession.daily_inspection">
               <span v-if="['brakes','tires','lights','steering','wipers','mirrors','horn','seatbelts'].every(k => (liveSession!.daily_inspection as any)[k] === 'ok')" class="text-sm text-green-700 font-semibold">全項目OK</span>
@@ -673,7 +673,7 @@ onUnmounted(() => {
             <span v-else class="text-sm text-gray-400">-</span>
           </div>
           <!-- 直近労働時間 -->
-          <div v-if="liveDriverInfo?.working_hours?.length" class="px-3 py-1">
+          <div v-if="liveDriverInfo?.working_hours?.length" class="col-span-2 px-2 py-1 bg-white">
             <span class="text-xs text-gray-500">直近労働時間</span>
             <div class="mt-0.5 grid grid-cols-5 gap-x-2 text-xs">
               <span class="text-gray-400">日付</span>
@@ -690,7 +690,7 @@ onUnmounted(() => {
               </template>
             </div>
           </div>
-          <div class="px-3 py-1 flex justify-between items-center">
+          <div class="px-2 py-1 flex flex-col bg-white">
             <span class="text-xs text-gray-500">担当管理者</span>
             <span class="text-sm text-gray-800">{{ liveSession.responsible_manager_name || '-' }}</span>
           </div>
