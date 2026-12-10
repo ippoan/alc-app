@@ -586,7 +586,7 @@ describe('ScreenShareAdminView — 相手の画面にメッセージを送る', 
 // 共有している側の声を、見ている管理者の側で止める (相手のマイクは止めない)
 describe('ScreenShareAdminView — 相手の音声を止める', () => {
   it('★ 押すたびに映像の音を止める・戻す。視聴をやめたら ON に戻る', async () => {
-    activeRoomsRef.value = ['screen-sys-a']
+    sysRoomsRef.value = ['screen-sys-a']
     const w = await mountView({ target: 'sysadmin' })
     await click(rooms(w)[0]!, w)
     const btn = () => w.find('[data-testid="screen-peer-audio"]')
