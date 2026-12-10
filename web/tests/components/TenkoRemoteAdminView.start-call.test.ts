@@ -37,7 +37,7 @@ const { rtc, cam } = vi.hoisted(() => ({
     stream: { value: null as MediaStream | null },
   },
 }))
-const { callRec } = vi.hoisted(() => ({ callRec: { start: vi.fn(), stop: vi.fn(async () => {}) } }))
+const { callRec } = vi.hoisted(() => ({ callRec: { start: vi.fn(), stop: vi.fn(async () => {}), levels: { value: null as { mic: number | null, remote: number | null } | null } } }))
 mockNuxtImport('useCallRecording', () => () => callRec)
 const remoteStream = ref<MediaStream | null>(null)
 mockNuxtImport('useWebRtc', () => (_role: string, options: unknown) => {
@@ -67,7 +67,7 @@ const VeinConfirmStub = defineComponent({
   setup(props) { onMounted(() => { void props.onEmployee({ id: 'mgr-1', name: '運行 管理者', role: ['manager'] }) }) },
   render: () => null,
 })
-const stubs = { ItTenkoVeinRegister: VeinConfirmStub, TenkoVideoCall: { template: '<div />' }, TenkoSiteCameras: true }
+const stubs = { ItTenkoVeinRegister: VeinConfirmStub, TenkoVideoCall: { name: 'TenkoVideoCall', props: ['audioLevels'], template: '<div />' }, TenkoSiteCameras: true }
 
 function track(kind: string) { return { kind, stop: vi.fn() } }
 class FakeStream {
@@ -231,6 +231,7 @@ describe('TenkoRemoteAdminView — 通話の録画 (Refs ippoan/alc-app#870)', (
     cam.start.mockImplementation(async () => { cam.stream.value = new FakeStream([track('video')]) as unknown as MediaStream })
     const micStream = new FakeStream([track('audio')])
     getUserMedia.mockResolvedValue(micStream)
+    callRec.levels.value = { mic: -20, remote: -35 }
 
     const w = await clickRoom()
     await flushPromises()
@@ -238,6 +239,9 @@ describe('TenkoRemoteAdminView — 通話の録画 (Refs ippoan/alc-app#870)', (
       sessionId: 'session-1', side: 'manager', localAudio: micStream, remoteStream, scope: 'tenko-monitor',
     })
     expect(callRec.start.mock.invocationCallOrder[0]!).toBeGreaterThan(rtc.startStreaming.mock.invocationCallOrder[0]!)
+    // 通話画面に音量を渡す (録画の部品の levels をそのまま)
+    expect(w.findComponent({ name: 'TenkoVideoCall' }).props('audioLevels')).toEqual({ mic: -20, remote: -35 })
+    callRec.levels.value = null
 
     await w.findAll('button').find(b => b.text() === '通話終了')!.trigger('click')
     expect(callRec.stop).toHaveBeenCalled()

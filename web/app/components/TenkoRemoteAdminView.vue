@@ -426,6 +426,7 @@ onUnmounted(() => {
             :remote-stream="webRtc.remoteStream.value"
             :is-peer-connected="webRtc.isPeerConnected.value"
             :is-connected="webRtc.isConnected.value"
+            :audio-levels="callRecording.levels.value"
           />
 
           <div class="mt-2 rounded-lg bg-blue-50 border border-blue-200 px-4 py-3 text-sm">
@@ -510,6 +511,7 @@ onUnmounted(() => {
         :is-peer-connected="webRtc.isPeerConnected.value"
         :is-connected="webRtc.isConnected.value"
         :fullscreen="true"
+        :audio-levels="callRecording.levels.value"
         class="w-full h-full"
       />
       <!-- 試験の印 (上中央)。乗務員の映像は来ないので、そう書いておく -->

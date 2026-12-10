@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { withSetup } from '../helpers/with-setup'
-import { CALL_RECORDING_RETRY_MS, CALL_RECORDING_SEGMENT_MS, useCallRecording } from '~/composables/useCallRecording'
+import { CALL_LEVEL_INTERVAL_MS, CALL_LEVEL_LOG_MS, CALL_RECORDING_RETRY_MS, CALL_RECORDING_SEGMENT_MS, rmsToDb, useCallRecording } from '~/composables/useCallRecording'
 
 // 通話の録画 (Refs ippoan/alc-app#870)。MediaRecorder・AudioContext・MediaStream を差し替え、
 // 区切り・差し替え・上げる・止めるの順番を確かめる。
@@ -64,8 +64,15 @@ class FakeSource {
   disconnect = vi.fn()
   constructor(public stream: MediaStream) {}
 }
+/** 波形をすべて amp で埋める (RMS = |amp|。0.1 → -20dB) */
+class FakeAnalyser {
+  fftSize = 0
+  amp = 0
+  getFloatTimeDomainData(buf: Float32Array) { buf.fill(this.amp) }
+}
 class FakeAudioContext {
   sources: FakeSource[] = []
+  analysers: FakeAnalyser[] = []
   dest = { stream: new FakeMediaStream([MIXED]) }
   resume = vi.fn(() => (resumeRejects ? Promise.reject(new Error('x')) : Promise.resolve()))
   close = vi.fn(() => (closeRejects ? Promise.reject(new Error('x')) : Promise.resolve()))
@@ -75,6 +82,11 @@ class FakeAudioContext {
   }
 
   createMediaStreamDestination() { return this.dest }
+  createAnalyser() {
+    const a = new FakeAnalyser()
+    this.analysers.push(a)
+    return a
+  }
   createMediaStreamSource(s: MediaStream) {
     const src = new FakeSource(s)
     this.sources.push(src)
@@ -121,6 +133,8 @@ describe('useCallRecording', () => {
     const ctx = contexts[0]!
     expect(ctx.sources.map(s => s.stream)).toEqual([local, remote.value])
     expect(ctx.sources.every(s => s.connect.mock.calls[0]![0] === ctx.dest)).toBe(true)
+    // 録画に混ぜる経路とは別に、自分の声と相手の声にそれぞれ音量計をつなぐ
+    expect(ctx.sources.map(s => s.connect.mock.calls[1]![0])).toEqual(ctx.analysers)
     expect(recorders).toHaveLength(1)
     expect(trackIds(recorders[0]!)).toEqual(['rv', 'mixed'])
 
@@ -307,5 +321,108 @@ describe('useCallRecording', () => {
     await rec.stop()
 
     expect(uploadMock.mock.calls.map(c => [c[0], c[2]])).toEqual([['s1', 0], ['s1', 1], ['s2', 0]])
+  })
+
+  // --- 音量 (自分のマイクと相手の音を別々に。Refs ippoan/alc-app#870) ---
+
+  it('rmsToDb: RMS を dB の整数に。無音は -100 に丸める', () => {
+    expect(rmsToDb(new Float32Array(8).fill(0.1))).toBe(-20)
+    expect(rmsToDb(new Float32Array(8).fill(-0.5))).toBe(-6)
+    expect(rmsToDb(new Float32Array(8).fill(1))).toBe(0)
+    expect(rmsToDb(new Float32Array(8).fill(1e-6))).toBe(-100)
+    expect(rmsToDb(new Float32Array(8))).toBe(-100)
+  })
+
+  it('★ 250ms ごとに自分のマイクと相手の音を別々に dB で出す (始める前と止めた後は null)', async () => {
+    const remote = ref<MediaStream | null>(stream(new FakeTrack('video', 'rv'), new FakeTrack('audio', 'ra')))
+    const [rec] = withSetup(() => useCallRecording())
+    expect(rec.levels.value).toBeNull()
+    rec.start({ ...OPTS, localAudio: stream(new FakeTrack('audio', 'mic')), remoteStream: remote })
+    await flush()
+    const [mic, peer] = contexts[0]!.analysers
+    expect(mic!.fftSize).toBe(2048)
+    mic!.amp = 0.1
+    peer!.amp = 0.01
+
+    expect(rec.levels.value).toBeNull()
+    await vi.advanceTimersByTimeAsync(CALL_LEVEL_INTERVAL_MS)
+    expect(rec.levels.value).toEqual({ mic: -20, remote: -40 })
+
+    peer!.amp = 0
+    await vi.advanceTimersByTimeAsync(CALL_LEVEL_INTERVAL_MS)
+    expect(rec.levels.value).toEqual({ mic: -20, remote: -100 })
+
+    await rec.stop()
+    expect(rec.levels.value).toBeNull()
+    await vi.advanceTimersByTimeAsync(CALL_LEVEL_INTERVAL_MS * 4)
+    expect(rec.levels.value).toBeNull()
+  })
+
+  it('★ マイクが無い・相手の音声トラックが無いときは null', async () => {
+    const remote = ref<MediaStream | null>(stream(new FakeTrack('video', 'rv')))
+    const [rec] = withSetup(() => useCallRecording())
+    rec.start({ ...OPTS, localAudio: null, remoteStream: remote })
+    await flush()
+    expect(contexts[0]!.analysers).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(CALL_LEVEL_INTERVAL_MS)
+    expect(rec.levels.value).toEqual({ mic: null, remote: null })
+  })
+
+  it('★ 相手のストリームが差し替わったら、相手の音量計を新しい声につなぎ直す (相手が居なくなれば null)', async () => {
+    const remote = ref<MediaStream | null>(stream(new FakeTrack('audio', 'a1')))
+    const [rec] = withSetup(() => useCallRecording())
+    rec.start({ ...OPTS, localAudio: null, remoteStream: remote })
+    await flush()
+    const ctx = contexts[0]!
+    ctx.analysers[0]!.amp = 0.1
+    await vi.advanceTimersByTimeAsync(CALL_LEVEL_INTERVAL_MS)
+    expect(rec.levels.value).toEqual({ mic: null, remote: -20 })
+
+    remote.value = stream(new FakeTrack('audio', 'a2'))
+    await nextTick()
+    await flush()
+    expect(ctx.sources[0]!.disconnect).toHaveBeenCalled()
+    expect(ctx.analysers).toHaveLength(2)
+    expect(ctx.sources[1]!.connect.mock.calls[1]![0]).toBe(ctx.analysers[1])
+    ctx.analysers[1]!.amp = 0.5
+    await vi.advanceTimersByTimeAsync(CALL_LEVEL_INTERVAL_MS)
+    expect(rec.levels.value).toEqual({ mic: null, remote: -6 })
+
+    remote.value = null
+    await nextTick()
+    await flush()
+    await vi.advanceTimersByTimeAsync(CALL_LEVEL_INTERVAL_MS)
+    expect(rec.levels.value).toEqual({ mic: null, remote: null })
+  })
+
+  it('★ 5 秒ごとに [call-rec] level を 1 行出す (remoteMax5s は直近 5 秒の相手の音の最大)', async () => {
+    const log = vi.mocked(console.log)
+    const remote = ref<MediaStream | null>(stream(new FakeTrack('audio', 'ra')))
+    const [rec] = withSetup(() => useCallRecording())
+    rec.start({ ...OPTS, side: 'manager', localAudio: stream(new FakeTrack('audio', 'mic')), remoteStream: remote })
+    await flush()
+    const [mic, peer] = contexts[0]!.analysers
+    const levelLines = () => log.mock.calls.map(c => c[0] as string).filter(l => l.startsWith('[call-rec] level'))
+    mic!.amp = 0.1
+
+    // 声が出ていたのは一瞬だけ。その瞬間を remoteMax5s が拾う
+    peer!.amp = 0.5
+    await vi.advanceTimersByTimeAsync(CALL_LEVEL_INTERVAL_MS)
+    peer!.amp = 0.001
+    await vi.advanceTimersByTimeAsync(CALL_LEVEL_LOG_MS - CALL_LEVEL_INTERVAL_MS - 1)
+    expect(levelLines()).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(levelLines()).toEqual(['[call-rec] level side=manager mic=-20 remote=-60 remoteMax5s=-6'])
+
+    // 次の 5 秒は前の最大を持ち越さない。相手の声が無くなれば none
+    await vi.advanceTimersByTimeAsync(CALL_LEVEL_LOG_MS - CALL_LEVEL_INTERVAL_MS)
+    remote.value = null
+    await nextTick()
+    await flush()
+    await vi.advanceTimersByTimeAsync(CALL_LEVEL_INTERVAL_MS)
+    expect(levelLines()[1]).toBe('[call-rec] level side=manager mic=-20 remote=none remoteMax5s=-60')
+    await vi.advanceTimersByTimeAsync(CALL_LEVEL_LOG_MS)
+    expect(levelLines()[2]).toBe('[call-rec] level side=manager mic=-20 remote=none remoteMax5s=none')
+    await rec.stop()
   })
 })

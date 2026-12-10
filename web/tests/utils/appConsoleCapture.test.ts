@@ -16,6 +16,9 @@ describe('appConsoleCapture', () => {
   it('タグで始まる行だけを写し、段の名前を頭に付ける', () => {
     for (const tag of APP_LOG_TAGS) expect(appLogLine('warn', [`${tag} x`])).toBe(`warn ${tag} x`)
     expect(appLogLine('log', ['[FaceSync] x'])).toBeNull()
+    // 通話の音量 (Refs #870)。運転者の端末からも device-log に上がる
+    expect(appLogLine('log', ['[call-rec] level side=driver mic=-30 remote=none remoteMax5s=none']))
+      .toBe('log [call-rec] level side=driver mic=-30 remote=none remoteMax5s=none')
     expect(appLogLine('log', [{ a: 1 }])).toBeNull()
     expect(appLogLine('log', [])).toBeNull()
   })

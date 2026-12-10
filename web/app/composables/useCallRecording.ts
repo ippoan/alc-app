@@ -5,6 +5,26 @@ import { uploadCallRecording, type CallRecordingSide, type RequestTokenScope } f
 export const CALL_RECORDING_SEGMENT_MS = 60_000
 /** 上げるのに失敗したとき、やり直すまでの待ち (やり直しは 1 回だけ) */
 export const CALL_RECORDING_RETRY_MS = 5_000
+/** 音量を測り直す間隔。requestAnimationFrame は背景タブで止まるので setInterval で回す */
+export const CALL_LEVEL_INTERVAL_MS = 250
+/** 音量をログに 1 行出す間隔 */
+export const CALL_LEVEL_LOG_MS = 5_000
+/** 無音はこの値に丸める */
+export const CALL_LEVEL_FLOOR_DB = -100
+
+/** 自分のマイクと相手から届いた音の音量 (dB の整数。その音が無ければ null) */
+export interface CallAudioLevels {
+  mic: number | null
+  remote: number | null
+}
+
+/** 時間領域の波形 (-1〜1) の RMS を dB の整数に。無音は {@link CALL_LEVEL_FLOOR_DB} に丸める */
+export function rmsToDb(samples: Float32Array): number {
+  let sum = 0
+  for (const v of samples) sum += v * v
+  const rms = Math.sqrt(sum / samples.length)
+  return Math.max(CALL_LEVEL_FLOOR_DB, Math.round(20 * Math.log10(rms)))
+}
 
 export interface CallRecordingStartOptions {
   /** 点呼の記録の id (IT点呼でも部屋の id ではなく記録の id) */
@@ -37,6 +57,9 @@ export function useCallRecording() {
     dest: MediaStreamAudioDestinationNode
     hasLocal: boolean
     remoteSource: MediaStreamAudioSourceNode | null
+    micAnalyser: AnalyserNode | null
+    remoteAnalyser: AnalyserNode | null
+    meter: ReturnType<typeof setInterval> | undefined
     seq: number
     recording: boolean
     timer: ReturnType<typeof setTimeout> | undefined
@@ -50,6 +73,42 @@ export function useCallRecording() {
   const nextSeq = new Map<string, number>()
   /** 区切り・差し替え・停止を 1 本の列で順に処理する (録画の止めと始めが重ならないように) */
   let chain: Promise<void> = Promise.resolve()
+  /**
+   * 通話中の音量 (250ms ごと)。録っていないときは null。録画の音声は 2 人の声を 1 本に混ぜているので、
+   * 「相手の声が届いたか」はこちらで別々に測る (Refs ippoan/alc-app#870)
+   */
+  const levels = shallowRef<CallAudioLevels | null>(null)
+
+  function analyse(ctx: AudioContext, source: MediaStreamAudioSourceNode): AnalyserNode {
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 2048
+    source.connect(analyser)
+    return analyser
+  }
+
+  function measure(analyser: AnalyserNode | null): number | null {
+    if (!analyser) return null
+    const buf = new Float32Array(analyser.fftSize)
+    analyser.getFloatTimeDomainData(buf)
+    return rmsToDb(buf)
+  }
+
+  /** 250ms ごとに測り、5 秒ごとに `[call-rec] level` を 1 行出す (remoteMax5s は直近 5 秒の相手の音の最大) */
+  function startMeter(r: NonNullable<typeof run>) {
+    const ticksPerLog = CALL_LEVEL_LOG_MS / CALL_LEVEL_INTERVAL_MS
+    let ticks = 0
+    let remoteMax: number | null = null
+    const show = (v: number | null) => (v === null ? 'none' : String(v))
+    r.meter = setInterval(() => {
+      const now: CallAudioLevels = { mic: measure(r.micAnalyser), remote: measure(r.remoteAnalyser) }
+      levels.value = now
+      if (now.remote !== null) remoteMax = Math.max(remoteMax ?? CALL_LEVEL_FLOOR_DB, now.remote)
+      if (++ticks < ticksPerLog) return
+      console.log(`[call-rec] level side=${r.opts.side} mic=${show(now.mic)} remote=${show(now.remote)} remoteMax5s=${show(remoteMax)}`)
+      ticks = 0
+      remoteMax = null
+    }, CALL_LEVEL_INTERVAL_MS)
+  }
 
   async function upload(r: NonNullable<typeof run>, seq: number, blob: Blob): Promise<void> {
     const { sessionId, side, scope } = r.opts
@@ -71,9 +130,11 @@ export function useCallRecording() {
   function attachRemote(r: NonNullable<typeof run>, stream: MediaStream | null) {
     r.remoteSource?.disconnect()
     r.remoteSource = null
+    r.remoteAnalyser = null
     if (stream && stream.getAudioTracks().length > 0) {
       r.remoteSource = r.ctx.createMediaStreamSource(stream)
       r.remoteSource.connect(r.dest)
+      r.remoteAnalyser = analyse(r.ctx, r.remoteSource)
     }
   }
 
@@ -122,15 +183,21 @@ export function useCallRecording() {
       void ctx.resume().catch(() => {})
       const dest = ctx.createMediaStreamDestination()
       const hasLocal = !!opts.localAudio && opts.localAudio.getAudioTracks().length > 0
-      if (hasLocal) ctx.createMediaStreamSource(opts.localAudio!).connect(dest)
+      let micAnalyser: AnalyserNode | null = null
+      if (hasLocal) {
+        const local = ctx.createMediaStreamSource(opts.localAudio!)
+        local.connect(dest)
+        micAnalyser = analyse(ctx, local)
+      }
       const r: NonNullable<typeof run> = {
-        opts, ctx, dest, hasLocal, remoteSource: null, seq: nextSeq.get(seqKey(opts)) ?? 0, recording: false, timer: undefined, uploads: [],
+        opts, ctx, dest, hasLocal, remoteSource: null, micAnalyser, remoteAnalyser: null, meter: undefined, seq: nextSeq.get(seqKey(opts)) ?? 0, recording: false, timer: undefined, uploads: [],
         stopWatch: watch(opts.remoteStream, (stream) => {
           enqueue(r, () => split(r, () => attachRemote(r, stream)))
         }),
       }
       run = r
       attachRemote(r, opts.remoteStream.value)
+      startMeter(r)
       enqueue(r, async () => beginSegment(r))
     }
     catch (e) {
@@ -145,6 +212,8 @@ export function useCallRecording() {
     run = null
     r.stopWatch()
     clearTimeout(r.timer)
+    clearInterval(r.meter)
+    levels.value = null
     chain = chain.then(async () => {
       await endSegment(r)
       await Promise.all(r.uploads)
@@ -157,5 +226,5 @@ export function useCallRecording() {
     void stop()
   })
 
-  return { start, stop }
+  return { start, stop, levels: readonly(levels) as Readonly<Ref<CallAudioLevels | null>> }
 }

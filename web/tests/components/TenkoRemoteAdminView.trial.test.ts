@@ -38,7 +38,7 @@ const { rtc, cam } = vi.hoisted(() => ({
 }))
 // 試験では通話を録らない (Refs ippoan/alc-app#870)
 const callRecStart = vi.fn()
-mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: vi.fn(async () => {}) }))
+mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: vi.fn(async () => {}), levels: ref(null) }))
 mockNuxtImport('useWebRtc', () => (_role: string, options: unknown) => {
   rtc.options = options
   return {

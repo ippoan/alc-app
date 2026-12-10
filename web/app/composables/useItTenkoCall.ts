@@ -192,6 +192,8 @@ export function useItTenkoCall() {
     isDisconnected,
     /** signaling が返した失敗の文言 (開発用の部屋から切られた、等)。無ければ null */
     error: webRtc.error,
+    /** 通話中の自分のマイクと相手の音の音量 (`TenkoVideoCall` に渡す。録っていないときは null) */
+    audioLevels: callRecording.levels,
     start,
     reconnect,
     stop,

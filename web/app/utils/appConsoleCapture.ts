@@ -24,6 +24,8 @@ export const APP_LOG_TAGS = [
   '[Measurement]',
   // 拠点カメラ・遠隔点呼を見る側の WebRTC (offer/answer・ICE・接続の状態)。席の PC で映らない原因を後から追う
   '[useWebRtc:admin]',
+  // 通話の自分と相手の音量。相手の声が届いていたかを後から追う (Refs #870)
+  '[call-rec]',
 ] as const
 
 const LEVELS = ['log', 'info', 'warn', 'error'] as const

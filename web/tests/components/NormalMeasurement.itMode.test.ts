@@ -90,6 +90,7 @@ const itCall = {
   }),
 }
 const useItTenkoCallSpy = vi.fn()
+const itCallLevels = ref<{ mic: number | null, remote: number | null } | null>(null)
 mockNuxtImport('useItTenkoCall', () => () => {
   useItTenkoCallSpy()
   return {
@@ -101,6 +102,7 @@ mockNuxtImport('useItTenkoCall', () => () => {
     isPeerConnected: ref(false),
     isDisconnected: itCall.isDisconnected,
     error: itCall.error,
+    audioLevels: itCallLevels,
     start: itCall.start,
     reconnect: itCall.reconnect,
     stop: itCall.stop,
@@ -474,6 +476,11 @@ describe('NormalMeasurement — itMode: 保存と通話', () => {
     expect(itCall.start).toHaveBeenCalledWith('session-1')
     expect(wrapper.find('[data-testid="it-call-panel"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="video-call-stub"]').exists()).toBe(true)
+    // 通話画面に音量を渡す (#870)
+    itCallLevels.value = { mic: -20, remote: -35 }
+    await flush(wrapper)
+    expect(wrapper.findComponent(TenkoVideoCallStub).vm.$attrs['audio-levels']).toEqual({ mic: -20, remote: -35 })
+    itCallLevels.value = null
     expect(nextButton(wrapper)).toBeUndefined()
     expect(wrapper.find('[data-testid="it-call-not-started"]').exists()).toBe(false)
     // 切れていなければ再接続のボタンは無い
