@@ -32,6 +32,11 @@ const saveError = ref('')
 const notice = ref('')
 
 const range = defaultClipRange()
+/**
+ * 切り出せるカメラ = 録画を取り込んでいるカメラ (`recording` = VPC binding がある)。RTSP だけのカメラ (NVR のチャンネル等) は
+ * SD の元ファイルを取れないので選ばせない (ingest も 409 で断る。自動の切り出しの対象も binding のあるカメラだけ)
+ */
+const clipCameras = computed(() => cameras.value.filter(c => c.recording))
 const clipCameraId = ref('')
 const clipFrom = ref(range.from)
 const clipTo = ref(range.to)
@@ -493,7 +498,7 @@ async function makeClip() {
           カメラ
           <select v-model="clipCameraId" class="block border rounded px-2 py-1" data-testid="cam-clips-clip-camera">
             <option value="">(選んでください)</option>
-            <option v-for="c in cameras" :key="c.id" :value="c.id">{{ c.name }}</option>
+            <option v-for="c in clipCameras" :key="c.id" :value="c.id">{{ c.name }}</option>
           </select>
         </label>
         <label>
