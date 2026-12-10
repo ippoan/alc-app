@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { decideSysScreenAuth, viewerTenantOf, isSysAdminScreenRoom, TENANT_HEADER } from "../src/auth";
+import type { SignalingRoom } from "../src/signaling-room";
 
 /**
  * システム管理者に見せる画面共有の部屋 (`screen-sys-`) の鍵とテナント。
@@ -201,7 +202,7 @@ describe("screen-sys- の部屋を見る (見る側)", () => {
     });
     // 運行管理者席向けの部屋と同じ道 (鍵なし) では screen-sys- に入れないので、DO を直に叩いて確かめる
     await runInDurableObject(stub, async (instance) => {
-      const res = await instance.fetch(new Request(`${BASE}/room/${room}?role=device`, { headers: { Upgrade: "websocket" } }));
+      const res = await (instance as unknown as SignalingRoom).fetch(new Request(`${BASE}/room/${room}?role=device`, { headers: { Upgrade: "websocket" } }));
       expect(res.status).toBe(101);
       res.webSocket?.accept();
       res.webSocket?.close();
