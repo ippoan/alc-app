@@ -237,6 +237,18 @@ branches = false
 # --- utils ---
 
 [[files]]
+path = "app/utils/remote-pointer.ts"
+branches = true
+
+[[files]]
+path = "app/utils/share-app.ts"
+branches = true
+
+[[files]]
+path = "app/composables/useShareKeyResponder.ts"
+branches = true
+
+[[files]]
 path = "app/utils/alc-cam-extension.ts"
 branches = true
 

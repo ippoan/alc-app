@@ -2,7 +2,9 @@ import { describe, it, expect, vi } from 'vitest'
 import {
   alcOriginFor,
   requestShareKey,
+  sendSharePointer,
   shareAppOriginFor,
+  SHARE_POINTER,
   SHARE_KEY_REQUEST,
   SHARE_KEY_RESPONSE,
   SHARE_KEY_TIMEOUT_MS,
@@ -82,5 +84,13 @@ describe('requestShareKey', () => {
     const id = frame.postMessage.mock.calls[0]![0].id as string
     window.dispatchEvent(new MessageEvent('message', { origin: ALC, data: { type: SHARE_KEY_RESPONSE, id, token: 'k' } }))
     await expect(p).resolves.toBe('k')
+  })
+})
+
+describe('sendSharePointer', () => {
+  it('★ リモートポインタを alc のオリジンの iframe にだけ渡す', () => {
+    const frame = { postMessage: vi.fn() }
+    sendSharePointer(frame as unknown as Window, 'https://alc.ippoan.org', { t: 'click', x: 0.5, y: 0.5 })
+    expect(frame.postMessage).toHaveBeenCalledWith({ type: SHARE_POINTER, pointer: { t: 'click', x: 0.5, y: 0.5 } }, 'https://alc.ippoan.org')
   })
 })

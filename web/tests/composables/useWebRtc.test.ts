@@ -801,6 +801,32 @@ describe('useWebRtc', () => {
       expect(rtc.sendImage('data:image/jpeg;base64,AAA')).toBe(false)
     })
 
+    it('★ リモートポインタを chat の口で送る (開いていなければ false)', async () => {
+      const rtc = useWebRtc('admin', { chat: true })
+      await rtc.connect('wss://sig.example.com', 'screen-sys-a')
+      const ch = getPc().chatChannels[0]!
+      expect(rtc.sendPointer({ t: 'move', x: 0.5, y: 0.25 })).toBe(false)
+      ch.onopen()
+      expect(rtc.sendPointer({ t: 'move', x: 0.5, y: 0.25 })).toBe(true)
+      expect(ch.send).toHaveBeenCalledWith(JSON.stringify({ type: 'pointer', pointer: { t: 'move', x: 0.5, y: 0.25 } }))
+    })
+
+    it('★ 届いたリモートポインタを受け手に渡す (溜めない)。形の違うものは捨て、止めたら渡さない', async () => {
+      const rtc = useWebRtc('device', { chat: true })
+      await rtc.connect('wss://sig.example.com', 'screen-sys-a')
+      const ch = getPc().chatChannels[0]!
+      const got: unknown[] = []
+      const stop = rtc.onPointer(p => got.push(p))
+      ch.onmessage({ data: JSON.stringify({ type: 'pointer', pointer: { t: 'click', x: 0.1, y: 0.9 } }) })
+      ch.onmessage({ data: JSON.stringify({ type: 'pointer', pointer: { t: 'move', x: 'a', y: 0 } }) })
+      ch.onmessage({ data: JSON.stringify({ type: 'pointer' }) })
+      expect(got).toEqual([{ t: 'click', x: 0.1, y: 0.9 }])
+      expect(rtc.receivedTexts.value).toEqual([])
+      stop()
+      ch.onmessage({ data: JSON.stringify({ type: 'pointer', pointer: { t: 'hide' } }) })
+      expect(got).toHaveLength(1)
+    })
+
   })
 
   describe('ptz の caps を hello で求める (Refs ippoan/alc-app#824)', () => {

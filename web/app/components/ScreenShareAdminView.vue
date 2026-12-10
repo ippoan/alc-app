@@ -8,9 +8,13 @@
  *
  * 止め方は 2 つ: 「視聴をやめる」は自分が抜けるだけで共有は続く。「画面共有を終了」は
  * 共有している側に合図を送って共有そのものを止めさせる (部屋が一覧から消えたら終わり)。
+ *
+ * **リモートポインタ**: 映像の上でマウスを動かす・押すと、共有している PC の画面に色の丸 (押すと波紋) が出る
+ * (`utils/remote-pointer.ts`。相手の PC に拡張 alc-cam 0.5.2〜が入っているときだけ。無ければ何も出ない)。
  */
 import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils/it-tenko'
 import { shrinkImage } from '~/utils/share-image'
+import { containPos, createPointerSender } from '~/utils/remote-pointer'
 import { SHARE_APP_ORIGIN } from '~/composables/useRoleManifest'
 
 /** 「画面共有を終了」を押してから、部屋が消えるのを待つ時間。過ぎたら失敗の文を出す */
@@ -35,6 +39,20 @@ const config = useRuntimeConfig()
 
 // 共有している側へ文字を送る口も開く (`chat`)
 const webRtc = useWebRtc('admin', { chat: true })
+
+// --- リモートポインタ: 映像の上のマウスを、共有している PC の画面に色の丸で出す (`utils/remote-pointer.ts`) ---
+const pointer = createPointerSender(p => webRtc.sendPointer(p))
+function pointerAt(event: MouseEvent) {
+  // 映像の要素の上でだけ呼ばれる
+  const video = event.currentTarget as HTMLVideoElement
+  return containPos(video, video.getBoundingClientRect(), event.clientX, event.clientY)
+}
+function onVideoMouseMove(event: MouseEvent) {
+  pointer.move(pointerAt(event))
+}
+function onVideoClick(event: MouseEvent) {
+  pointer.click(pointerAt(event))
+}
 
 // --- 共有している側へ送る文字・画像 ---
 const SEND_FAILED = '送れませんでした。相手の画面がつながってからもう一度お試しください'
@@ -153,6 +171,7 @@ function releaseView() {
   sentTexts.value = []
   textDraft.value = ''
   textError.value = null
+  pointer.hide()
   webRtc.disconnect()
   adminMicStream?.getTracks().forEach(t => t.stop())
   adminMicStream = null
@@ -383,7 +402,12 @@ onUnmounted(() => {
               :muted="isPeerAudioMuted"
               autoplay
               playsinline
-              class="w-full max-h-[80vh] object-contain mx-auto"
+              class="w-full max-h-[80vh] object-contain mx-auto cursor-crosshair"
+              title="動かすと相手の画面に丸が出ます"
+              data-testid="screen-video"
+              @mousemove="onVideoMouseMove"
+              @click="onVideoClick"
+              @mouseleave="pointer.hide()"
             />
             <div
               v-if="!webRtc.remoteStream.value"

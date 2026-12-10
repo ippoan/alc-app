@@ -13,6 +13,8 @@ const getters = vi.hoisted(() => ({
 mockNuxtImport('useManagerDeviceToken', () => () => ({ getManagerJwt: getters.manager }))
 mockNuxtImport('useDeviceToken', () => () => ({ getDeviceJwt: getters.kiosk }))
 mockNuxtImport('useBpStationDeviceToken', () => () => ({ getBpStationJwt: getters.bp }))
+const ext = vi.hoisted(() => ({ request: vi.fn(async () => ({ ok: true })) }))
+vi.mock('~/utils/alc-cam-extension', () => ({ requestExtension: ext.request }))
 
 class FakeChannel {
   static instances: FakeChannel[] = []
@@ -89,6 +91,18 @@ describe('installShareKeyResponder', () => {
     const ch = await ask(null)
     expect(ch.posted).toEqual([])
     expect(getters.manager).not.toHaveBeenCalled()
+  })
+
+  it('★ 画面共有の管理者のリモートポインタは、この PC の拡張 alc-cam に cam_pointer で渡す (返事は待たない)', async () => {
+    installShareKeyResponder()
+    const ch = await ask({ type: 'pointer', pointer: { t: 'move', x: 0.5, y: 0.25 } })
+    expect(ext.request).toHaveBeenCalledWith({ type: 'cam_pointer', viewer_id: 'screen-share', pointer: { t: 'move', x: 0.5, y: 0.25 } }, 1000)
+    // 鍵は取らない・チャネルにも返さない
+    expect(getters.manager).not.toHaveBeenCalled()
+    expect(ch.posted).toEqual([])
+    // 形の違うポインタは渡さない
+    await ask({ type: 'pointer', pointer: { t: 'move', x: 'a', y: 0 } })
+    expect(ext.request).toHaveBeenCalledTimes(1)
   })
 
   it('止めるとチャネルを閉じる', () => {

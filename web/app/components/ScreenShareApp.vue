@@ -11,10 +11,13 @@
  * **鍵**: 共有には、この PC の alc の端末の鍵 (運行管理者席・キオスク・測定台) が要る (signaling が
  * screen-sys- の部屋に鍵とテナントを求める)。別ドメインなので、見えない iframe (alc の `/share-key.html`) 経由で、
  * この PC で開いている alc のウィンドウに出してもらう (`utils/share-app.ts`)。alc の画面が開いていなければ共有できない
+ *
+ * **リモートポインタ**: 管理者が共有の映像の上で動かしたマウスが届くので、同じ iframe に渡す。alc のウィンドウが
+ * 拡張 alc-cam に渡し、この PC の画面に色の丸が出る (`utils/remote-pointer.ts`。拡張が無い PC では何も出ない)
  */
 import { playChime } from '~/utils/chime'
 import { formatShareTextTime } from '~/utils/it-tenko'
-import { alcOriginFor, requestShareKey } from '~/utils/share-app'
+import { alcOriginFor, requestShareKey, sendSharePointer } from '~/utils/share-app'
 
 useHead({ title: '画面共有' })
 
@@ -53,7 +56,15 @@ const GUIDE_STEPS = [
 ] as const
 
 
-const { isSharing, isStarting, error, isPeerConnected, isConnected, isMuted, endedByAdmin, receivedTexts, receivedImages, remoteStream, startSharing, stopSharing, toggleMute } = useScreenShare()
+const { isSharing, isStarting, error, isPeerConnected, isConnected, isMuted, endedByAdmin, receivedTexts, receivedImages, remoteStream, onPointer, startSharing, stopSharing, toggleMute } = useScreenShare()
+
+// 管理者のリモートポインタ → iframe (alc のオリジン) → alc のウィンドウ → 拡張
+const stopPointer = onPointer((pointer) => {
+  // iframe は alc のオリジンが決まってから出す (v-if) ので、窓があればオリジンもある
+  const frame = keyFrame.value?.contentWindow
+  if (frame) sendSharePointer(frame, alcOrigin.value, pointer)
+})
+onBeforeUnmount(stopPointer)
 
 /** この端末のブラウザが画面共有を出せるか (スマホ・タブレットの多くは出せない) */
 const canShare = ref(true)

@@ -46,6 +46,7 @@ const remoteStreamRef = ref<unknown>(null)
 const isChatOpenRef = ref(true)
 const sendTextMock = vi.fn((_text: string) => true)
 const sendImageMock = vi.fn((_src: string) => true)
+const sendPointerMock = vi.fn((_p: unknown) => true)
 // 画像の縮小 (canvas) は差し替える
 const shrink = vi.hoisted(() => ({ fn: vi.fn(async (_b: Blob): Promise<string | null> => 'data:image/jpeg;base64,SMALL') }))
 vi.mock('~/utils/share-image', () => ({ shrinkImage: shrink.fn }))
@@ -65,6 +66,7 @@ mockNuxtImport('useWebRtc', () => (role: string, options?: unknown) => {
     isChatOpen: isChatOpenRef,
     sendText: sendTextMock,
     sendImage: sendImageMock,
+    sendPointer: sendPointerMock,
     disconnect: disconnectMock,
   }
 })
@@ -758,6 +760,44 @@ describe('ScreenShareAdminView — 視聴中のモーダル', () => {
     expect(bar(w).exists()).toBe(false)
     await click(rooms(w)[0]!, w)
     expect((modal(w).element as HTMLElement).style.display).toBe('')
+    w.unmount()
+  })
+})
+
+// 映像の上のマウスを、共有している PC の画面に色の丸で出す (リモートポインタ)
+describe('ScreenShareAdminView — リモートポインタ', () => {
+  async function viewingVideo() {
+    sysRoomsRef.value = ['screen-sys-a']
+    const w = await mountView({ target: 'sysadmin' })
+    await click(rooms(w)[0]!, w)
+    const video = w.find('[data-testid="screen-video"]')
+    const el = video.element as HTMLVideoElement
+    // 1920x1080 の画面を 640x480 の枠に (上下に 60px の黒帯)
+    Object.defineProperty(el, 'videoWidth', { value: 1920, configurable: true })
+    Object.defineProperty(el, 'videoHeight', { value: 1080, configurable: true })
+    el.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 480 }) as DOMRect
+    return { w, video }
+  }
+
+  it('★ 映像の上の動き・押した位置を、黒帯を除いた割合で送る。外へ出たら hide', async () => {
+    const { w, video } = await viewingVideo()
+    await video.trigger('mousemove', { clientX: 320, clientY: 240 })
+    expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'move', x: 0.5, y: 0.5 })
+    await video.trigger('click', { clientX: 160, clientY: 60 })
+    expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'click', x: 0.25, y: 0 })
+    await video.trigger('mouseleave')
+    expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'hide' })
+    w.unmount()
+  })
+
+  it('黒帯の上へ動いたら hide、視聴をやめると出していた丸を消す', async () => {
+    const { w, video } = await viewingVideo()
+    await video.trigger('mousemove', { clientX: 320, clientY: 240 })
+    await video.trigger('mousemove', { clientX: 320, clientY: 10 })
+    expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'hide' })
+    await video.trigger('click', { clientX: 320, clientY: 240 })
+    await click(stopButton(w), w)
+    expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'hide' })
     w.unmount()
   })
 })

@@ -1,3 +1,5 @@
+import type { RemotePointer } from '~/utils/remote-pointer'
+
 /**
  * 画面共有のアプリ (`alc-share.…`) と alc (`alc.…`) の間で、端末の鍵を受け渡す取り決め。
  *
@@ -49,6 +51,18 @@ export function alcOriginFor(shareOrigin: string): string {
   const url = new URL(shareOrigin)
   url.hostname = swapHost(url.hostname, false)
   return url.origin
+}
+
+/**
+ * 画面共有のアプリ → iframe: 管理者のリモートポインタ (`utils/remote-pointer.ts`) を同じ PC の alc の画面へ。
+ * iframe は BroadcastChannel {@link SHARE_KEY_CHANNEL} に `{type:'pointer', pointer}` で流し、alc の画面
+ * (`useShareKeyResponder`) が拡張 alc-cam に渡す。返事は無い
+ */
+export const SHARE_POINTER = 'alc-share-pointer'
+
+/** iframe へポインタを 1 通渡す (alc のオリジンにだけ) */
+export function sendSharePointer(frame: Window, alcOrigin: string, pointer: RemotePointer): void {
+  frame.postMessage({ type: SHARE_POINTER, pointer }, alcOrigin)
 }
 
 /** iframe の返事を待つ時間 (中継の待ち 10 秒より少し長く) */
