@@ -519,6 +519,11 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     roomId: string,
     path: 'room' | 'cam-room' = 'room',
     token?: string,
+    /**
+     * 鍵を持たない送る側が名乗る端末 ID (`&device_id=`)。signaling は admin への peer_joined に載せ、
+     * 受け画面はその端末の拠点カメラを引く。システム管理者のテスト着信だけが渡す (鍵の sub があればそちらが勝つ)
+     */
+    deviceId?: string,
   ) {
     error.value = null
     const generation = ++connectGeneration
@@ -556,7 +561,8 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     createPeerConnection(extraIceServers)
 
     const tokenParam = token ? `&token=${encodeURIComponent(token)}` : ''
-    const url = `${signalingUrl}/${path}/${roomId}?role=${role}${tokenParam}`
+    const deviceParam = deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : ''
+    const url = `${signalingUrl}/${path}/${roomId}?role=${role}${tokenParam}${deviceParam}`
     log('connect:', `${signalingUrl}/${path}/${roomId}?role=${role}`, token ? '(token付き)' : '(token無し)')
     const socket = new WebSocket(url)
     ws = socket

@@ -36,9 +36,14 @@ const props = withDefaults(defineProps<{
    * (2026-11-01 実機)
    */
   waitForDriver?: boolean
+  /**
+   * テスト着信 (見本の点呼データ)。判定を送らず、送ったことにして閉じる (部屋は着信から外す)
+   */
+  dryRun?: boolean
 }>(), {
   scope: 'tenko-monitor',
   waitForDriver: false,
+  dryRun: false,
 })
 
 /** 乗務員の確定を待っているあいだ (判定を押させない) */
@@ -134,7 +139,9 @@ async function submit(judgment: 'ok' | 'ng') {
       body.alternative_measure = alternativeMeasure.value.trim()
     }
     if (method.value) body.method = method.value
-    const updated = await submitManagerJudgment(props.session.id, body, props.scope)
+    const updated = props.dryRun
+      ? { ...props.session, manager_judgment: judgment }
+      : await submitManagerJudgment(props.session.id, body, props.scope)
     // 判定が付いた点呼の部屋は、相手が閉じて消えるまで着信として数えない (警告デバイスを
     // 鳴らさない)。部屋の id は遠隔点呼なら記録の id そのまま、IT点呼 なら `it-<id>` —
     // 一覧に在る方だけが印になる

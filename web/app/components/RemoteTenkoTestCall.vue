@@ -6,8 +6,11 @@
  * - 部屋は `seat-test-<席の端末 ID>_<乱数>`。signaling は宛先の席を名乗った一覧にだけ出すので、ほかの席は鳴らない
  * - 送る映像は「テスト着信」と時刻を描いた見本。「このパソコンのカメラ・マイクを使う」を入れると本物を送る
  * - 受け画面が応答すると、運行管理者の映像がここに出る
+ * - 「拠点カメラ」で営業所を選ぶと、その営業所の点呼端末を名乗って入る (`&device_id=`)。受け画面は
+ *   乗務員の端末から来た着信と同じく、その端末の監視カメラを横に出す
  */
-import { listCamHostKeys } from '~/utils/api'
+import type { TenkoOffice } from '~/types'
+import { getTenkoOffices, listCamHostKeys } from '~/utils/api'
 import { kioskDeviceIdFromSub } from '~/utils/kiosk-remote'
 import { createTestCallStream, seatTestRoomId, type TestCallSeat } from '~/utils/test-call-stream'
 
@@ -21,6 +24,9 @@ const useCamera = ref(false)
 const roomId = ref<string | null>(null)
 const starting = ref(false)
 const error = ref<string | null>(null)
+/** 拠点カメラを出す営業所 (点呼端末の登録がある営業所だけ)。空 = 出さない */
+const offices = ref<TenkoOffice[]>([])
+const officeId = ref('')
 /** 発信した席の名前 (状態の文言に使う) */
 const seatName = ref('')
 let stopStream: (() => void) | null = null
@@ -38,12 +44,23 @@ function seatLabel(s: TestCallSeat): string {
   return [s.label ?? '名前なし', ...(s.dev ? ['[開発用]'] : []), `ID ${seatIdOf(s)}`].join(' / ')
 }
 
+/** 同じ名前の営業所 (本社営業所 等) が別の事業者にあるので、事業者名を前に付ける */
+function officeLabel(o: TenkoOffice): string {
+  return o.company_name ? `${o.company_name} ${o.name}` : o.name
+}
+
 onMounted(async () => {
   try {
     seats.value = (await listCamHostKeys()).seats ?? []
   }
   catch {
     error.value = '運行管理者席の一覧を読めませんでした'
+  }
+  try {
+    offices.value = (await getTenkoOffices()).offices.filter(o => o.device_ids.length > 0)
+  }
+  catch {
+    // 営業所が読めなくても発信はできる (拠点カメラが出ないだけ)
   }
 })
 
@@ -67,7 +84,9 @@ async function start() {
   const id = seatTestRoomId(seatId.value)
   const wsUrl = (config.public.signalingUrl as string).replace(/^https/, 'wss').replace(/^http:/, 'ws:')
   try {
-    await webRtc.connect(wsUrl, id, 'room')
+    // 営業所の点呼端末 (先頭の 1 台) を名乗る。受け画面はその端末に結び付いた監視カメラを出す
+    const siteDeviceId = offices.value.find(o => o.id === officeId.value)?.device_ids[0]
+    await webRtc.connect(wsUrl, id, 'room', undefined, siteDeviceId)
     await webRtc.startStreaming(opened.stream)
     stopStream = opened.stop
     seatName.value = seats.value.find(s => seatIdOf(s) === seatId.value)!.label ?? '名前なし'
@@ -112,6 +131,13 @@ onUnmounted(stop)
         <select v-model="seatId" class="mt-1 block w-full max-w-md rounded-lg border border-gray-300 px-3 py-2" data-testid="test-call-seat">
           <option value="" disabled>選んでください</option>
           <option v-for="s in seats" :key="s.device_id" :value="seatIdOf(s)">{{ seatLabel(s) }}</option>
+        </select>
+      </label>
+      <label class="block text-sm text-gray-700">
+        拠点カメラ (受け画面の横に出す監視カメラ)
+        <select v-model="officeId" class="mt-1 block w-full max-w-md rounded-lg border border-gray-300 px-3 py-2" data-testid="test-call-office">
+          <option value="">出さない</option>
+          <option v-for="o in offices" :key="o.id" :value="o.id">{{ officeLabel(o) }}</option>
         </select>
       </label>
       <label class="flex items-center gap-2 text-sm text-gray-700">
