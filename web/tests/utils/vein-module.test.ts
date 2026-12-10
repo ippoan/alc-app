@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   getVeinAuthLogEnabled: vi.fn(),
   postVeinAuthShot: vi.fn(),
   postVeinVerifyShot: vi.fn(),
+  postVeinMatchEvent: vi.fn(async () => {}),
 }))
 vi.mock('~/utils/api', () => api)
 
@@ -1414,6 +1415,60 @@ describe('素の照合の認証ログ (覚えから送る、Refs ippoan/alc-app#
     expect(onStudyTouched).not.toHaveBeenCalled()
   })
 
+  describe('reportVeinMatchEvent (照合 1 回の結果を日報のために預ける、Refs ippoan/alc-app#813)', () => {
+    const flush = () => new Promise(r => setTimeout(r, 0))
+    const FULL = { ...FIELDS, threshold: 68, studyIndex: 3, learnedSlot: 13, gray: 61, ir: 62, frames: 1, xg: 1018, identMs: 186 }
+
+    it('★ 1:N の照合のたびに、結果の項目と当たった枠の持ち主を送る (値の無い項目は送らない)。不一致も送る', async () => {
+      api.postVeinMatchEvent.mockClear()
+      const p = learnPort({ id: null, learned: null }, { id: 13, learned: 13 })
+      p.identify.mockReset()
+        .mockImplementationOnce(async () => { p.lastMatch.value = { ...FIELDS, score: 0, via: 'FP', rule: null, fvSlot: 0, fpSlot: 18, fvScore: null, studyIndex: null, learnedSlot: null }; return null })
+        .mockImplementationOnce(async () => { p.lastMatch.value = FULL; return 13 })
+      expect(await mod.identifyVeinModuleAnyone(p, undefined, () => {}, 'manager-device')).toBe(13)
+      await flush()
+      const sent = api.postVeinMatchEvent.mock.calls.map(c => c[0])
+      expect(sent).toEqual([
+        { mode: 'identify', result: 'NOMATCH', captured_at: expect.any(String), via: 'FP', score: 0, thresholds: [65, 60, 78], fv_slot: 0, fp_slot: 18, firmware: '1.2.3' },
+        { mode: 'identify', result: 'IDENTIFIED', captured_at: expect.any(String), slot: 13, slot_employee_id: 'emp-9', via: 'FV', rule: 'A', score: 71, threshold: 68, thresholds: [65, 60, 78], fv_slot: 13, fp_slot: 12, learned_slot: 13, gray: 61, ir: 62, frames: 1, xg: 1018, ident_ms: 186, firmware: '1.2.3' },
+      ])
+      expect(api.postVeinMatchEvent.mock.calls[0]![1]).toBe('manager-device')
+    })
+
+    it('★ 1:1 は本人を expected_employee_id に載せる (撮って照合する回も)', async () => {
+      api.postVeinMatchEvent.mockClear()
+      const p = plainPort(null)
+      p.identifyKeep.mockResolvedValueOnce({ id: 12, record: new Uint8Array([1]) })
+      expect(await mod.matchVeinModuleEmployee(p, 'emp-1')).toEqual({ id: 12, record: new Uint8Array([1]) })
+      await flush()
+      expect(api.postVeinMatchEvent.mock.calls.map(c => [c[0].mode, c[0].expected_employee_id, c[0].result, c[0].slot])).toEqual([
+        ['verify', 'emp-1', 'NOMATCH', undefined],
+        ['verify', 'emp-1', 'IDENTIFIED', 12],
+      ])
+    })
+
+    it('投げない: 送れなければ診断ログ 1 行。lastMatch を持たない port は送らない', async () => {
+      api.postVeinMatchEvent.mockClear().mockRejectedValueOnce(new Error('503'))
+      mod.reportVeinMatchEvent(learnPort(), 'identify', null, null)
+      expect(api.postVeinMatchEvent).not.toHaveBeenCalled()
+      const p = learnPort()
+      p.lastMatch.value = { ...FULL }
+      mod.reportVeinMatchEvent(p, 'identify', null, 40)
+      await flush()
+      expect(api.postVeinMatchEvent.mock.calls[0]![0]).toMatchObject({ slot: 40 })
+      expect(api.postVeinMatchEvent.mock.calls[0]![0]).not.toHaveProperty('slot_employee_id')
+      expect(await lines()).toContain('PC VEIN MATCHEVENT FAILED 503')
+      mod.reportVeinMatchEvent({ identify: vi.fn() }, 'identify', null, null)
+      await flush()
+      expect(api.postVeinMatchEvent).toHaveBeenCalledTimes(1)
+      const { deviceInfo: _, ...noDevice } = learnPort()
+      noDevice.lastMatch.value = { ...FULL }
+      mod.reportVeinMatchEvent(noDevice, 'identify', null, null)
+      await flush()
+      expect(api.postVeinMatchEvent.mock.calls[1]![0]).not.toHaveProperty('firmware')
+    })
+  })
+
   it('1:N: やり直しの合図・認証ログの受け手を渡さなくても動く (既定は何もしない)', async () => {
     expect(await mod.identifyVeinModuleAnyone(learnPort({ id: null, learned: 13 }, { id: 13, learned: 13 }))).toBe(13)
     expect(await mod.identifyVeinModuleAnyone(plainPort(null, 13))).toBe(13)
@@ -1657,7 +1712,7 @@ describe('relearnOnHit (照合のときに当たった枠の覚えを確かめ�
     api.checkVeinModuleStudy.mockResolvedValue({ learned: 3, entries: [0, 1, 2].map(index => ({ index, owner_pass: true, others: [] })) })
     const p = studyPort()
     expect(await mod.relearnOnHit(p, 12, 'emp-1', 'manager-device')).toEqual({ kind: 'clean', learned: 3 })
-    expect(api.checkVeinModuleStudy).toHaveBeenCalledWith('emp-1', STUDY, 'manager-device', { keep: true, pick: 'own' })
+    expect(api.checkVeinModuleStudy).toHaveBeenCalledWith('emp-1', STUDY, 'manager-device', { keep: true, pick: 'own', slot: 12 })
     expect(p.syncWrite).not.toHaveBeenCalled()
     expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 12 clean learned=3'])
   })
@@ -1668,7 +1723,7 @@ describe('relearnOnHit (照合のときに当たった枠の覚えを確かめ�
     api.checkVeinModuleStudy.mockResolvedValue({ learned: 3, entries: [0, 1, 2].map(index => ({ index, owner_pass: true, others: [] })), ...kept })
     const p = writePort()
     await mod.relearnOnHit(p, 12, 'emp-1')
-    expect(api.checkVeinModuleStudy).toHaveBeenCalledWith('emp-1', STUDY, 'default', { keep: true, pick: undefined })
+    expect(api.checkVeinModuleStudy).toHaveBeenCalledWith('emp-1', STUDY, 'default', { keep: true, pick: undefined, slot: 12 })
     expect(p.syncWriteStudy).not.toHaveBeenCalled()
     expect(p.syncWrite).not.toHaveBeenCalled()
     expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 12 clean learned=3'])

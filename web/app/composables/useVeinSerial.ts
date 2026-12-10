@@ -109,6 +109,63 @@ export interface VeinMatchResult {
    * 不一致に判定し直すことがある (指紋互換の層だけの当たり等)。書いていない・読めない回は null
    */
   learnedSlot?: number | null
+  /**
+   * 撮影の明るさ (結果の直前の `VEIN CAPLOG`、{@link parseCapLog}) とモジュールの照合の時間 (`VEIN MATCHLOG` の `Ident3:`)。
+   * 行が無い・読めない回は null (Refs ippoan/alc-app#813)
+   */
+  gray?: number | null
+  ir?: number | null
+  frames?: number | null
+  xg?: number | null
+  identMs?: number | null
+}
+
+/** 照合の結果の直前の行から読んだ値 ({@link parseCapLog} と `Ident3:`) */
+export interface MatchDiag {
+  gray: number | null
+  ir: number | null
+  frames: number | null
+  xg: number | null
+  identMs: number | null
+}
+
+/** 何も読めていない {@link MatchDiag} */
+export const NO_DIAG: MatchDiag = { gray: null, ir: null, frames: null, xg: null, identMs: null }
+
+/**
+ * 機体の行 `VEIN CAPLOG 0-Gray:62 | 2-IrBright:62, 40 | [0]-Ir:62,40 Gray:10 | [1]-Ir:99,40 Gray:49 | XG_Create:0,1018,127` から、
+ * 最後の撮影の Gray と Ir (`[k]-Ir:<ir>,… Gray:<gray>` の最後の組。無ければ先頭の `0-Gray:`)、撮影の枚数 (`[k]-Ir:` の数)、
+ * 特徴データを作った値 (`XG_Create:` の 2 番目) を読む。`VEIN CAPLOG` が無ければ null (行の中を探す)
+ */
+export function parseCapLog(line: string): Pick<MatchDiag, 'gray' | 'ir' | 'frames' | 'xg'> | null {
+  const at = line.indexOf('VEIN CAPLOG')
+  if (at < 0) return null
+  const body = line.slice(at)
+  const shots = [...body.matchAll(/\[\d+\]-Ir:(\d+)[^|]*?Gray:(\d+)/g)]
+  const last = shots.at(-1)
+  const head = /0-Gray:(\d+)/.exec(body)
+  const xg = /XG_Create:\d+,(\d+)/.exec(body)
+  return {
+    gray: last ? Number(last[2]) : head ? Number(head[1]) : null,
+    ir: last ? Number(last[1]) : null,
+    frames: shots.length || null,
+    xg: xg ? Number(xg[1]) : null,
+  }
+}
+
+/** 機体の行 `VEIN MATCHLOG … | Ident3:<ms> | …` のモジュールの照合の時間 (ミリ秒)。無ければ null */
+export function parseMatchLogIdentMs(line: string): number | null {
+  const at = line.indexOf('VEIN MATCHLOG')
+  if (at < 0) return null
+  const m = /Ident3:(\d+)/.exec(line.slice(at))
+  return m ? Number(m[1]) : null
+}
+
+/** 行を {@link MatchDiag} に足す (読めた値だけ上書きする) */
+export function addDiag(diag: MatchDiag, line: string): MatchDiag {
+  const cap = parseCapLog(line)
+  const identMs = parseMatchLogIdentMs(line)
+  return { ...diag, ...(cap ?? {}), ...(identMs !== null ? { identMs } : {}) }
 }
 
 /**
@@ -263,6 +320,8 @@ const lastMatch = ref<VeinMatchResult | null>(null)
 let matchLogStudyIndex: number | null = null
 /** 素の照合の間に届いた `VEIN MATCHLOG` の覚えを書いた枠 ({@link parseMatchLogLearnedSlot})。照合を送る前に null に戻す */
 let matchLogLearnedSlot: number | null = null
+/** 素の照合の間に届いた撮影の明るさと照合の時間 ({@link addDiag})。照合を送る前に戻す */
+let matchDiag: MatchDiag = NO_DIAG
 
 /**
  * 待機中の照合をファームに任せる口 (`VEIN AUTO ON <秒>` / `VEIN AUTO OFF`、ファームは ippoan/alc-app-s3 の同名の口。
@@ -290,6 +349,8 @@ export const VEIN_AUTO_NO_RESULT = 'AUTO_NO_RESULT'
 let autoStudyIndex: number | null = null
 /** AUTO の照合の間に届いた `EVT VEIN AUTO MATCHLOG` の覚えを書いた枠。AUTO の結果を受けたら null に戻す */
 let autoLearnedSlot: number | null = null
+/** AUTO の照合の間に届いた撮影の明るさと照合の時間。AUTO の結果を受けたら戻す */
+let autoDiag: MatchDiag = NO_DIAG
 
 /** AUTO の照合の結果。当たった ID (不一致は null) か、失敗の理由 */
 export type VeinAutoResult = { kind: 'result'; id: number | null } | { kind: 'error'; reason: string }
@@ -552,6 +613,7 @@ export function useVeinSerial() {
       if (studyIndex !== null) matchLogStudyIndex = studyIndex
       const learnedSlot = parseMatchLogLearnedSlot(line)
       if (learnedSlot !== null) matchLogLearnedSlot = learnedSlot
+      if (line.includes('VEIN CAPLOG') || line.includes('VEIN MATCHLOG')) matchDiag = addDiag(matchDiag, line)
       // AUTO の行は、ログ行の途中に連結されて届いても拾う
       const autoAt = line.indexOf(AUTO_EVT)
       if (autoAt >= 0) onAutoLine(`VEIN ${line.slice(autoAt + AUTO_EVT.length)}`)
@@ -812,6 +874,7 @@ export function useVeinSerial() {
     let line: string
     matchLogStudyIndex = null
     matchLogLearnedSlot = null
+    matchDiag = NO_DIAG
     try {
       line = await veinRequest('VEIN IDENTIFY', ['VEIN IDENTIFIED ', 'VEIN NOMATCH'], IDENTIFY_TIMEOUT_MS)
     }
@@ -821,7 +884,7 @@ export function useVeinSerial() {
     finally {
       offAgain()
     }
-    return identifiedId(line, matchLogStudyIndex, matchLogLearnedSlot)
+    return identifiedId(line, matchLogStudyIndex, matchLogLearnedSlot, matchDiag)
   }
 
   /**
@@ -829,15 +892,17 @@ export function useVeinSerial() {
    * `studyIndex` は素の照合で読めた覚えの位置 (当たった回だけ残す。それ以外は null)。`learnedSlot` はモジュールが覚えに
    * 書いた枠 (不一致の回も残す)
    */
-  function identifiedId(line: string, studyIndex: number | null = null, learnedSlot: number | null = null): number | null {
+  function identifiedId(line: string, studyIndex: number | null = null, learnedSlot: number | null = null, diag: MatchDiag = NO_DIAG): number | null {
     if (line.startsWith('VEIN NOMATCH')) {
-      recordMatch({ kind: 'NOMATCH', id: null, ...parseVeinMatchFields([]), studyIndex: null, learnedSlot })
+      // 不一致の行にも項目 (FPHIT= SCORE= TH= VIA= THS= FV= FP=) が付く。FV=0 は静脈の層が候補を出さなかった回
+      const fields = parseVeinMatchFields(line.slice('VEIN NOMATCH'.length).trim().split(/\s+/))
+      recordMatch({ kind: 'NOMATCH', id: null, ...fields, studyIndex: null, learnedSlot, ...diag })
       return null
     }
     const [idToken = '', ...rest] = line.slice('VEIN IDENTIFIED '.length).trim().split(/\s+/)
     if (!/^\d+$/.test(idToken)) return failMatch(new Error('IDENTIFY の応答が読めません'))
     const id = Number(idToken)
-    recordMatch({ kind: 'IDENTIFIED', id, ...parseVeinMatchFields(rest), studyIndex, learnedSlot })
+    recordMatch({ kind: 'IDENTIFIED', id, ...parseVeinMatchFields(rest), studyIndex, learnedSlot, ...diag })
     return id
   }
 
@@ -895,9 +960,12 @@ export function useVeinSerial() {
     return { id, record, ...keepFields() }
   }
 
-  /** 直前の照合の点数・閾値・層 ({@link lastMatch}) とファームの版。無い項目は null */
+  /**
+   * 直前の照合の点数・閾値・層 ({@link lastMatch}) とファームの版。無い項目は null。不一致の回は今までどおり項目を載せない
+   * (lastMatch は不一致の行の項目も持つ (日報の照合の結果用) が、認証ログの module の値は変えない)
+   */
   function keepFields(): Required<Omit<KeepResult, 'id' | 'record'>> {
-    const m = lastMatch.value
+    const m = lastMatch.value?.kind === 'NOMATCH' ? null : lastMatch.value
     return {
       score: m?.score ?? null,
       thresholds: m?.thresholds ?? null,
@@ -1113,6 +1181,11 @@ export function useVeinSerial() {
     if (line.startsWith('VEIN MATCHLOG')) {
       autoStudyIndex = parseMatchLogStudyIndex(line)
       autoLearnedSlot = parseMatchLogLearnedSlot(line)
+      autoDiag = addDiag(autoDiag, line)
+      return
+    }
+    if (line.startsWith('VEIN CAPLOG')) {
+      autoDiag = addDiag(autoDiag, line)
       return
     }
     let result: VeinAutoResult
@@ -1128,14 +1201,17 @@ export function useVeinSerial() {
       if (autoUntil <= Date.now() || (autoWaiters.size === 0 && autoListeners.size === 0)) {
         autoStudyIndex = null
         autoLearnedSlot = null
+        autoDiag = NO_DIAG
         return
       }
       const studyIndex = autoStudyIndex
       const learnedSlot = autoLearnedSlot
+      const diag = autoDiag
       autoStudyIndex = null
       autoLearnedSlot = null
+      autoDiag = NO_DIAG
       try {
-        result = { kind: 'result', id: identifiedId(line, studyIndex, learnedSlot) }
+        result = { kind: 'result', id: identifiedId(line, studyIndex, learnedSlot, diag) }
       }
       catch (e) {
         result = { kind: 'error', reason: (e as Error).message }
@@ -1144,6 +1220,7 @@ export function useVeinSerial() {
     else return
     autoStudyIndex = null
     autoLearnedSlot = null
+    autoDiag = NO_DIAG
     const to = autoWaiters.size > 0 ? autoWaiters : autoListeners
     for (const cb of [...to]) cb(result)
   }
