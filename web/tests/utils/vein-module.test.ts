@@ -853,6 +853,73 @@ describe('matchVeinModuleEmployee', () => {
     expect(onOther.mock.calls).toEqual([[13], [14]])
   })
 
+  describe('FP11: 1:1 の指紋互換だけの当たりの救済 (一時的、Refs ippoan/alc-app#861 / #813)', () => {
+    /** 素の照合 (`first`) の結果の行の項目 `fields` を lastMatch に載せる port */
+    function fpPort(fields: { fpHit?: number | null, fpSlot?: number | null, via?: string, fvSlot?: number } | null, ...kept: Array<{ id: number | null, fields: { fpHit?: number | null, fpSlot?: number | null, via?: string, fvSlot?: number } }>) {
+      const lastMatch = ref<Record<string, unknown> | null>(null)
+      const identify = vi.fn(async (_onAgain?: () => void) => {
+        lastMatch.value = { via: 'FP', fvSlot: 0, ...fields }
+        return null
+      })
+      const identifyKeep = vi.fn(async (_onAgain?: () => void) => ({ id: null as number | null, record: null as Uint8Array | null }))
+      for (const k of kept) {
+        identifyKeep.mockImplementationOnce(async () => {
+          lastMatch.value = { via: 'FP', fvSlot: 0, ...k.fields }
+          return { id: k.id, record: REC }
+        })
+      }
+      return { identify, identifyKeep, lastMatch }
+    }
+
+    it('★ 期待した本人の枠の FPHIT なら通し (record なし)、PC VEIN FP11 OK を残し、照合の記録は IDENTIFIED / via=FP で送る', async () => {
+      const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-2', 13)])
+      const p = fpPort({ fpHit: 12, fpSlot: 12 })
+      expect(await mod.matchVeinModuleEmployee(p, 'emp-1')).toEqual({ id: 12, record: null, studyIndex: null, authLog: null })
+      expect(p.identifyKeep).not.toHaveBeenCalled()
+      expect(snapshotVeinLines()).toContain('PC VEIN FP11 OK 12')
+      await vi.waitFor(() => expect(api.postVeinMatchEvent).toHaveBeenCalled())
+      expect(api.postVeinMatchEvent).toHaveBeenCalledWith(expect.objectContaining({ mode: 'verify', result: 'IDENTIFIED', slot: 12, via: 'FP', expected_employee_id: 'emp-1' }), expect.anything())
+    })
+
+    it('FPHIT が無ければ FP= で見る', async () => {
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+      expect(await mod.matchVeinModuleEmployee(fpPort({ fpSlot: 12 }), 'emp-1')).toMatchObject({ id: 12, record: null })
+      // VIA=FP でない行の FP= (静脈の層が当てた回の推測) は根拠にしない
+      const other = fpPort(null, { id: null, fields: { via: 'FV', fvSlot: 13, fpSlot: 12 } })
+      other.identify = vi.fn(async () => { other.lastMatch.value = { via: 'FV', fvSlot: 13, fpSlot: 12 }; return null })
+      expect(await mod.matchVeinModuleEmployee(other, 'emp-1')).toBeNull()
+    })
+
+    it('★ 別の枠の FPHIT・FPHIT も FP= も無い回は救わず不一致のまま (やり直しも同じ)', async () => {
+      const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12), entry('emp-2', 13)])
+      expect(await mod.matchVeinModuleEmployee(fpPort({ fpHit: 13, fpSlot: 13 }, { id: null, fields: { fpHit: 13 } }), 'emp-1')).toBeNull()
+      expect(await mod.matchVeinModuleEmployee(fpPort({}, { id: null, fields: {} }), 'emp-1')).toBeNull()
+      expect(await mod.matchVeinModuleEmployee(fpPort({ fpHit: 0, fpSlot: 0 }, { id: null, fields: { fpHit: 0 } }), 'emp-1')).toBeNull()
+      expect(snapshotVeinLines()).not.toContain('FP11')
+    })
+
+    it('承認待ちの枠 (本人の承認済みの枠が無い) は救わない', async () => {
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12, { approved: false })])
+      expect(await mod.matchVeinModuleEmployee(fpPort({ fpHit: 12 }, { id: null, fields: { fpHit: 12 } }), 'emp-1')).toBeNull()
+    })
+
+    it('★ やり直し (KEEP ALL) の回でも本人の枠の FPHIT なら通す。撮った記録は入れ替えに使わない (record なし)', async () => {
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+      const p = fpPort({ fpHit: 13 }, { id: null, fields: { fpHit: 12 } })
+      expect(await mod.matchVeinModuleEmployee(p, 'emp-1')).toEqual({ id: 12, record: null })
+      expect(p.identifyKeep).toHaveBeenCalledTimes(1)
+    })
+
+    it('★ 1:N (identifyVeinModuleAnyone) は救わない', async () => {
+      const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+      db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+      expect(await mod.identifyVeinModuleAnyone(fpPort({ fpHit: 12, fpSlot: 12 }, { id: null, fields: {} }))).toBeNull()
+      expect(snapshotVeinLines()).not.toContain('FP11')
+    })
+  })
+
   it('承認待ちの枠・対応表に無い ID は本人にしない', async () => {
     db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12, { approved: false })])
     expect(await mod.matchVeinModuleEmployee(keepPort(12, 12), 'emp-1')).toBeNull()

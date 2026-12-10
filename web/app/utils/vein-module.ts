@@ -366,6 +366,8 @@ export interface VeinMatchFields {
   fvSlot: number | null
   fpSlot: number | null
   fvScore: number | null
+  /** 不一致の行の `FPHIT=` (指紋互換の層だけが当てた枠) */
+  fpHit?: number | null
   studyIndex?: number | null
   /** モジュールが照合の撮影を覚えに書いた枠 (不一致の回にも入る。`useVeinSerial.VeinMatchResult.learnedSlot`) */
   learnedSlot?: number | null
@@ -383,7 +385,7 @@ export interface VeinMatchFields {
  * 当たった枠 `slot` (不一致は null)、その枠の対応表の持ち主から組む。**待たない・投げない** (照合を遅らせない。失敗は診断ログ
  * `PC VEIN MATCHEVENT FAILED <理由>` だけ)。`lastMatch` を持たない port は送らない
  */
-export function reportVeinMatchEvent(port: VeinMatchPort, mode: 'verify' | 'identify', expectedEmployeeId: string | null, slot: number | null, scope: RequestTokenScope = 'default'): void {
+export function reportVeinMatchEvent(port: VeinMatchPort, mode: 'verify' | 'identify', expectedEmployeeId: string | null, slot: number | null, scope: RequestTokenScope = 'default', fpRescued = false): void {
   const m = port.lastMatch?.value
   if (!m) return
   const capturedAt = new Date().toISOString()
@@ -398,7 +400,7 @@ export function reportVeinMatchEvent(port: VeinMatchPort, mode: 'verify' | 'iden
       put('expected_employee_id', expectedEmployeeId)
       put('slot', slot)
       put('slot_employee_id', owner?.employeeId)
-      put('via', m.via)
+      put('via', fpRescued ? 'FP' : m.via)
       put('rule', m.rule)
       put('score', m.score)
       put('threshold', m.threshold)
@@ -492,6 +494,23 @@ async function plainAuthLogItem(port: VeinMatchPort, slotId: number, enabled: Pr
 }
 
 /**
+ * 【一時的な措置 (Refs ippoan/alc-app#861 / #813)】1:1 で、モジュールが NOMATCH でも、指紋互換の層だけが当てた枠
+ * (`FPHIT=`、無ければ `FP=`) が期待している本人の枠 `slot` と一致したら通す。ファーム (alc-app-s3#385) が指紋互換の層だけの
+ * 当たりを不一致で返すようになり、静脈の層で当たらない乗務員が通れなくなったための救済。1:N と、別の枠・FPHIT なしは救わない。
+ * 通したら診断ログに `PC VEIN FP11 OK <枠>` を 1 行残す (救済で通った回数を数える)。**外すときはこの関数と呼び出し (FP11) を消す**
+ */
+async function acceptFpHit(port: VeinMatchPort, employeeId: string): Promise<number | null> {
+  const m = port.lastMatch?.value
+  // FPHIT が無い行は FP= を見る (VIA=FP の行だけ。静脈の層が当てた行の FP= は指紋互換の「推測」で、通す根拠にしない)
+  const hit = m?.fpHit ?? (m?.via === 'FP' ? m.fpSlot : null) ?? 0
+  if (hit === 0) return null
+  const own = (await loadVeinModuleEntries()).find(e => e.employeeId === employeeId && e.approved)
+  if (own?.moduleId !== hit) return null
+  recordVeinLine(`PC VEIN FP11 OK ${hit}`)
+  return hit
+}
+
+/**
  * 免許証・社員番号で決まった `employeeId` を、モジュールの 1:N で照合し、当たった ID がその人の承認済みの枠のときだけ
  * 結果を返す (それ以外は null)。`VEIN VERIFY <id>` は、モジュールが指定と違う ID に当たっても成功を返し、ファームも
  * 当たった ID を見ていない (2026-11-03 実測) — 他人の指で通さないため、1:N で当たった ID を対応表で引いて確かめる。
@@ -527,8 +546,13 @@ export async function matchVeinModuleEmployee(
     return null
   }
   const readPlain = async (): Promise<VeinMatch | null> => {
-    const id = await port.identify(onAgain)
-    reportVeinMatchEvent(port, 'verify', employeeId, id, scope)
+    let id = await port.identify(onAgain)
+    // FP11: 指紋互換の層だけが本人の枠に当たった回は通す (一時的、acceptFpHit)
+    const ownSlot = id === null ? await acceptFpHit(port, employeeId) : null
+    const rescued = ownSlot !== null
+    if (rescued) id = ownSlot
+    reportVeinMatchEvent(port, 'verify', employeeId, id, scope, rescued)
+    if (rescued) return { id: id!, record: null, studyIndex: null, authLog: null }
     if (id === null) {
       recordVeinLine('PC VEIN AUTHLOG SKIP PLAIN_MISS')
       return null
@@ -543,7 +567,16 @@ export async function matchVeinModuleEmployee(
     return other(id)
   }
   const readKept = async (): Promise<VeinMatch | null> => {
-    const got = await readKeeping(port, onAgain)
+    let got = await readKeeping(port, onAgain)
+    // FP11: 指紋互換の層だけが本人の枠に当たった回は通す (一時的、acceptFpHit)。撮った記録はモジュールが外したので入れ替えに使わない
+    const ownSlot = got.id === null ? await acceptFpHit(port, employeeId) : null
+    if (ownSlot !== null) {
+      got = { ...got, id: ownSlot, via: 'FP', fpSlot: ownSlot }
+      reportVeinMatchEvent(port, 'verify', employeeId, got.id, scope, true)
+      scheduleVeinAuthShot(employeeId, got, 'self', scope)
+      lastMissShot = null
+      return { id: got.id!, record: null }
+    }
     reportVeinMatchEvent(port, 'verify', employeeId, got.id, scope)
     lastMissShot = null
     if (got.id === null) {

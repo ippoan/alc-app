@@ -98,6 +98,8 @@ export interface VeinMatchResult {
   fpSlot: number | null
   /** 静脈の層が返した枠と違う枠を当てたときの、その枠の静脈の点数 (`FVSCORE=`) */
   fvScore: number | null
+  /** 不一致の行の `FPHIT=` (指紋互換の層だけが当てた枠。無ければ null) */
+  fpHit?: number | null
   /**
    * 素の `VEIN IDENTIFY` で当たったとき、モジュールが照合の撮影を書いた覚え (STUDY) の位置 (結果の直前の
    * `VEIN MATCHLOG … | <n>-NO:<k> | …` の k)。行が無い・読めない・素の照合でない回は null (Refs ippoan/alc-app#813)
@@ -199,7 +201,7 @@ function toInt(v: string | undefined): number | null {
 }
 
 /** 結果の ID の後ろの `KEY=VALUE` を読む。知らない項目・壊れた値は null のまま */
-export function parseVeinMatchFields(tokens: readonly string[]): Pick<VeinMatchResult, 'score' | 'threshold' | 'via' | 'thresholds' | 'rule' | 'fvSlot' | 'fpSlot' | 'fvScore'> {
+export function parseVeinMatchFields(tokens: readonly string[]): Pick<VeinMatchResult, 'score' | 'threshold' | 'via' | 'thresholds' | 'rule' | 'fvSlot' | 'fpSlot' | 'fvScore' | 'fpHit'> {
   const kv = new Map<string, string>()
   for (const t of tokens) {
     const i = t.indexOf('=')
@@ -217,6 +219,7 @@ export function parseVeinMatchFields(tokens: readonly string[]): Pick<VeinMatchR
     fvSlot: toInt(kv.get('FV')),
     fpSlot: toInt(kv.get('FP')),
     fvScore: toInt(kv.get('FVSCORE')),
+    fpHit: toInt(kv.get('FPHIT')),
   }
 }
 
