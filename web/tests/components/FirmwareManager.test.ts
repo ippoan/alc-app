@@ -10,11 +10,12 @@ import TenkoOfficeManager from '~/components/TenkoOfficeManager.vue'
 import { resetDeviceNames } from '~/composables/useDeviceNames'
 
 // AdminDashboard は画面共有の知らせのために部屋の一覧を購読する。ここでは張らない
-mockNuxtImport('useActiveRooms', () => () => ({
-  activeRooms: ref<string[]>([]),
+mockNuxtImport('useSysAdminScreenRooms', () => () => ({
+  rooms: ref<string[]>([]),
   start: () => {},
   stop: () => {},
   reload: async () => true,
+  token: () => null,
 }))
 
 

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { splitRooms } from '~/utils/it-tenko'
 import { playChime } from '~/utils/chime'
 
 const config = useRuntimeConfig()
@@ -76,9 +75,8 @@ const cameraActive = computed(() => activeTab.value === 'camera')
 
 // --- システム管理者に見せる画面共有の知らせ (運行者のハンバーガーの「システム管理者に画面を見せる」) ---
 // どのタブを開いていても、届いている数をタブのバッジと上の帯で出し、新しく届いたら音を鳴らす。
-// 部屋の一覧はアプリ全体で 1 本の購読 (`useActiveRooms`) を借りる
-const { activeRooms, start: startWatchingRooms, stop: stopWatchingRooms, reload: reloadActiveRooms } = useActiveRooms()
-const sysScreenRooms = computed(() => splitRooms(activeRooms.value).sysScreen)
+// 一覧はシステム管理者の鍵で購読する (`useSysAdminScreenRooms`。signaling は同じテナントの部屋だけ返す)
+const { rooms: sysScreenRooms, start: startWatchingRooms, stop: stopWatchingRooms, reload: reloadActiveRooms } = useSysAdminScreenRooms()
 watch(sysScreenRooms, (now, before) => {
   if (now.some(id => !before.includes(id))) playChime()
 })
@@ -121,7 +119,7 @@ onUnmounted(() => stopWatchingRooms())
       data-testid="admin-screen-share-banner"
     >
       <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-      <span class="flex-1">運行者から画面共有が届いています ({{ sysScreenRooms.length }} 件)</span>
+      <span class="flex-1">画面共有が届いています ({{ sysScreenRooms.length }} 件)</span>
       <button class="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700" @click="activeTab = 'screen_share'">
         見る
       </button>

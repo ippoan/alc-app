@@ -133,6 +133,12 @@
 		{
 			"pattern": "alc.ippoan.org",
 			"custom_domain": true
+		},
+		{
+			// 画面共有のアプリ (トップがそのまま画面共有の画面。`isShareAppHost`)。alc.ippoan.org の各アプリの
+			// scope (`/`) から外すために別ドメインにしている (同じドメインだと Chrome が「点呼受付で開く」を出す)
+			"pattern": "alc-share.ippoan.org",
+			"custom_domain": true
 		}
 	]
 }

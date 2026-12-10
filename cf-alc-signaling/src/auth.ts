@@ -203,3 +203,62 @@ async function cameraListHasRoom(
  * client が付けてきた同名のヘッダは worker が必ず消す / 上書きするので、DO はこの値だけを信じてよい。
  */
 export const DEVICE_SUB_HEADER = "X-Alc-Signaling-Device-Sub";
+
+/**
+ * システム管理者に見せる画面共有の部屋の id の接頭辞。web の `SYSADMIN_SCREEN_SHARE_ROOM_PREFIX`
+ * (`web/app/utils/it-tenko.ts`) と同じ値 — 別 package で import できないので、変えるときは両方。
+ *
+ * この部屋だけは鍵とテナントで絞る: 送る側 (device) は端末の鍵 (`device-` で始まる role)、
+ * 見る側 (admin・部屋の一覧) はシステム管理者の鍵 (`admin`) で、どちらもテナントが一致したときだけ。
+ * 運行管理者席向けの `screen-` の部屋・点呼の部屋は今までどおり (鍵を求めない)。
+ */
+export const SYSADMIN_SCREEN_ROOM_PREFIX = "screen-sys-";
+
+export function isSysAdminScreenRoom(roomId: string): boolean {
+  return roomId.startsWith(SYSADMIN_SCREEN_ROOM_PREFIX);
+}
+
+/**
+ * worker が introspect の結果から組み立てて DO へ渡すテナント。
+ * - `/room/screen-sys-…`: 入る鍵のテナント (device も admin も)
+ * - `/active-rooms` `/watch-rooms`: 見る側がシステム管理者の鍵のときだけ、そのテナント
+ * client が同名のヘッダを付けてきても worker が必ず消す / 上書きするので、DO はこの値だけを信じてよい。
+ */
+export const TENANT_HEADER = "X-Alc-Signaling-Tenant";
+
+/** DO 側: worker が組み立てた TENANT_HEADER を読む (無ければ null)。 */
+export function tenantOf(request: Request): string | null {
+  return request.headers.get(TENANT_HEADER) || null;
+}
+
+/** システム管理者に見せる画面共有を見る鍵の role */
+export const SYSADMIN_ROLE = "admin";
+
+/**
+ * システム管理者に見せる画面共有の部屋に入れる鍵か (純粋関数)。入れるならその鍵のテナントを返す。
+ * - introspect が落ちた / active でない → 401
+ * - テナントが無い・role が合わない → 403
+ *   (device = 端末の鍵 `device-…`、admin = システム管理者の鍵 `admin`)
+ */
+export function decideSysScreenAuth(
+  result: IntrospectResult | null | undefined,
+  role: "device" | "admin",
+): 401 | 403 | string {
+  if (!result || !result.active) return 401;
+  if (!result.tenant_id || !result.role) return 403;
+  const ok = role === "device" ? result.role.startsWith("device-") : result.role === SYSADMIN_ROLE;
+  return ok ? result.tenant_id : 403;
+}
+
+/** 部屋の一覧を見る側のテナント。システム管理者の鍵のときだけ (それ以外は null = screen-sys- の部屋を見せない) */
+export function viewerTenantOf(result: IntrospectResult | null | undefined): string | null {
+  return result?.active && result.role === SYSADMIN_ROLE && result.tenant_id ? result.tenant_id : null;
+}
+
+/** client のヘッダを写したうえで DEV_HEADER と TENANT_HEADER を worker の決めた値で上書きする。 */
+export function headersFor(request: Request, dev: boolean, tenant: string | null): Headers {
+  const headers = headersWithDev(request, dev);
+  headers.delete(TENANT_HEADER);
+  if (tenant) headers.set(TENANT_HEADER, tenant);
+  return headers;
+}

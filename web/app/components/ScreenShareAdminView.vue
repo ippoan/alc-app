@@ -10,6 +10,7 @@
  * 共有している側に合図を送って共有そのものを止めさせる (部屋が一覧から消えたら終わり)。
  */
 import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils/it-tenko'
+import { SHARE_APP_ORIGIN } from '~/composables/useRoleManifest'
 
 /** 「画面共有を終了」を押してから、部屋が消えるのを待つ時間。過ぎたら失敗の文を出す */
 const END_SHARE_TIMEOUT_MS = 5000
@@ -53,6 +54,8 @@ function sendText() {
 
 
 const { activeRooms, start: startWatchingRooms, stop: stopWatchingRooms, reload: reloadActiveRooms, markHandled } = useActiveRooms()
+// システム管理者向け (`screen-sys-`) は、signaling がシステム管理者の鍵にだけ返すので、鍵付きの一覧を見る
+const sysRooms = useSysAdminScreenRooms()
 const selectedRoomId = ref<string | null>(null)
 const isViewActive = ref(false)
 // 画面共有を見ている間は、席の警告デバイスの更新を始めさせない (Refs ippoan/alc-app#425)
@@ -89,10 +92,7 @@ function onFullscreenChange() {
   isFullscreen.value = !!document.fullscreenElement
 }
 
-const screenRooms = computed(() => {
-  const rooms = splitRooms(activeRooms.value)
-  return isSysAdmin.value ? rooms.sysScreen : rooms.screen
-})
+const screenRooms = computed(() => isSysAdmin.value ? sysRooms.rooms.value : splitRooms(activeRooms.value).screen)
 
 const signalingWsUrl = (config.public.signalingUrl as string).replace(/^https/, 'wss').replace(/^http:/, 'ws:')
 
@@ -125,7 +125,7 @@ function releaseView() {
 async function loadActiveRooms() {
   isLoading.value = true
   loadError.value = null
-  if (!await reloadActiveRooms()) {
+  if (!await (isSysAdmin.value ? sysRooms.reload() : reloadActiveRooms())) {
     loadError.value = '画面共有一覧の取得に失敗しました'
   }
   isLoading.value = false
@@ -147,7 +147,8 @@ async function startViewing(roomId: string) {
       // マイク拒否時は視聴のみで続行
     }
 
-    await webRtc.connect(signalingWsUrl, roomId)
+    // システム管理者向けの部屋は、システム管理者の鍵を付けて入る (signaling がテナントの一致を見る)
+    await webRtc.connect(signalingWsUrl, roomId, 'room', isSysAdmin.value ? sysRooms.token() ?? '' : undefined)
 
     // マイク音声をWebRTCで送信
     if (adminMicStream) {
@@ -192,7 +193,7 @@ function toggleMute() {
 }
 
 // 視聴中のルームが一覧から消えたら停止
-watch(activeRooms, (rooms) => {
+watch(screenRooms, (rooms) => {
   if (isViewActive.value && selectedRoomId.value && !rooms.includes(selectedRoomId.value)) {
     stopViewing()
   }
@@ -204,7 +205,8 @@ watch(() => webRtc.remoteStream.value, (stream) => {
 
 onMounted(() => {
   loadActiveRooms()
-  startWatchingRooms()
+  if (isSysAdmin.value) sysRooms.start()
+  else startWatchingRooms()
   document.addEventListener('fullscreenchange', onFullscreenChange)
 })
 
@@ -214,7 +216,8 @@ onBeforeUnmount(() => releaseView())
 
 onUnmounted(() => {
   document.removeEventListener('fullscreenchange', onFullscreenChange)
-  stopWatchingRooms()
+  if (isSysAdmin.value) sysRooms.stop()
+  else stopWatchingRooms()
 })
 </script>
 
@@ -235,7 +238,7 @@ onUnmounted(() => {
     <div class="rounded-lg bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-800">
       <div class="font-semibold mb-1">{{ isSysAdmin ? '画面を見せる側の操作手順' : '運行者側の操作手順' }}</div>
       <ol v-if="isSysAdmin" class="list-decimal list-inside space-y-0.5 text-blue-700" data-testid="screen-steps-sysadmin">
-        <li>画面共有のアプリ (このサイトの /share) を開く</li>
+        <li>画面共有のアプリ (<a :href="SHARE_APP_ORIGIN" target="_blank" rel="noopener" class="underline">{{ SHARE_APP_ORIGIN.replace('https://', '') }}</a>) を開く</li>
         <li>「システム管理者に画面を見せる」を押す</li>
         <li>ブラウザの画面選択ダイアログで「画面全体」を選択して共有</li>
         <li>このページの一覧に表示される (届くと音とバッジで知らせる)</li>

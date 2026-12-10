@@ -12,6 +12,8 @@ import {
   TENKO_DESK_MANIFEST,
   SHARE_MANIFEST,
   manifestRoleFromRoute,
+  isShareAppHost,
+  SHARE_APP_ORIGIN,
   type ManifestRole,
 } from '~/composables/useRoleManifest'
 
@@ -154,17 +156,22 @@ describe('useManifestRoleOverride', () => {
   })
 })
 
-describe('manifestRoleFromRoute (画面共有のアプリはパスで決まる)', () => {
+describe('manifestRoleFromRoute (画面共有のアプリはドメインで決まる)', () => {
   it.each<[string, Record<string, unknown>, ManifestRole]>([
-    ['/share', {}, 'share'],
-    ['/share/', {}, 'share'],
-    // `?role=` が付いていてもパスが優先する
-    ['/share', { role: 'manager' }, 'share'],
-    ['/', { role: 'manager' }, 'manager'],
-    ['/', {}, 'driver'],
-    // 似た名前のパスは画面共有ではない
-    ['/shared', {}, 'driver'],
-  ])('%s %o → %s', (path, query, expected) => {
-    expect(manifestRoleFromRoute(path, query)).toBe(expected)
+    ['alc-share.ippoan.org', {}, 'share'],
+    // `?role=` が付いていてもドメインが優先する
+    ['alc-share.ippoan.org', { role: 'manager' }, 'share'],
+    ['alc-share-staging.ippoan.org', {}, 'share'],
+    ['alc.ippoan.org', { role: 'manager' }, 'manager'],
+    ['alc.ippoan.org', {}, 'driver'],
+    ['localhost', {}, 'driver'],
+    // 先頭のラベル以外に alc-share が在っても画面共有ではない
+    ['x.alc-share.ippoan.org', {}, 'driver'],
+  ])('%s %o → %s', (hostname, query, expected) => {
+    expect(manifestRoleFromRoute(hostname, query)).toBe(expected)
+  })
+
+  it('SHARE_APP_ORIGIN は画面共有のアプリのドメイン', () => {
+    expect(isShareAppHost(new URL(SHARE_APP_ORIGIN).hostname)).toBe(true)
   })
 })

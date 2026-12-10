@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import AdminDashboard from '~/components/AdminDashboard.vue'
 
-// システム管理者タブに、画面共有のアプリ (/share) から届いた画面共有を知らせる:
+// システム管理者タブに、画面共有のアプリ (alc-share.ippoan.org) から届いた画面共有を知らせる:
 // どのタブを開いていても、タブのバッジ・上の帯・新しく届いたときの音で出す
 
 mockNuxtImport('useAuth', () => () => ({ user: ref({ email: 'admin@example.com' }), logout: vi.fn() }))
@@ -16,11 +16,12 @@ const activeRoomsRef = ref<string[]>([])
 const startMock = vi.fn()
 const stopMock = vi.fn()
 const reloadMock = vi.fn(async () => true)
-mockNuxtImport('useActiveRooms', () => () => ({
-  activeRooms: activeRoomsRef,
+mockNuxtImport('useSysAdminScreenRooms', () => () => ({
+  rooms: activeRoomsRef,
   start: startMock,
   stop: stopMock,
   reload: reloadMock,
+  token: () => 'admin-jwt',
 }))
 
 const chime = vi.hoisted(() => ({ play: vi.fn() }))
@@ -48,24 +49,19 @@ describe('AdminDashboard — 画面共有の知らせ', () => {
     expect(stopMock).toHaveBeenCalledTimes(1)
   })
 
-  it('★ システム管理者向け (screen-sys-) が届いたら、バッジと帯を出し音を鳴らす。運行管理者席向けでは出さない', async () => {
+  it('★ システム管理者向け (screen-sys-) が届いたら、バッジと帯を出し音を鳴らす', async () => {
     const w = await mountDashboard()
     expect(badge(w).exists()).toBe(false)
     expect(banner(w).exists()).toBe(false)
 
-    activeRoomsRef.value = ['screen-a', 'session-1']
-    await w.vm.$nextTick()
-    expect(badge(w).exists()).toBe(false)
-    expect(chime.play).not.toHaveBeenCalled()
-
-    activeRoomsRef.value = ['screen-a', 'screen-sys-1']
+    activeRoomsRef.value = ['screen-sys-1']
     await w.vm.$nextTick()
     expect(badge(w).text()).toBe('1')
     expect(banner(w).text()).toContain('(1 件)')
     expect(chime.play).toHaveBeenCalledTimes(1)
 
     // 同じ部屋のままの更新では鳴らさない。消えたら鳴らさない
-    activeRoomsRef.value = ['screen-sys-1', 'session-2']
+    activeRoomsRef.value = ['screen-sys-1']
     await w.vm.$nextTick()
     expect(chime.play).toHaveBeenCalledTimes(1)
     activeRoomsRef.value = []

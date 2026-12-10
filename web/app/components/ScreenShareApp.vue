@@ -1,27 +1,55 @@
 <script setup lang="ts">
 /**
- * 画面共有のアプリ (`/share`。manifest は `manifest-share.webmanifest`)。
+ * 画面共有のアプリ (`alc-share.ippoan.org` のトップ。manifest は `manifest-share.webmanifest`)。
+ * `app.vue` がこのドメインのときだけ、ページの代わりにこれを出す。
  *
  * パソコンの画面全体をシステム管理者に見せる。見る側はシステム管理者タブの「画面共有」
  * (`AdminDashboard` → `ScreenShareAdminView target="sysadmin"`)。共有が届くとそこにバッジと音が出る。
  * 管理者が打った文字はこの画面に大きく出す。
  *
  * 点呼の画面とは別のウィンドウに置けるので、alc-app のどの画面 (どの役割) を操作していても共有は切れない。
- * ログインは要らない (signaling の画面共有の部屋は鍵を求めない。開発用の印がある端末だけ鍵を付けて繋ぐ)
+ * **鍵**: 共有には、この PC の alc の端末の鍵 (運行管理者席・キオスク・測定台) が要る (signaling が
+ * screen-sys- の部屋に鍵とテナントを求める)。別ドメインなので、見えない iframe (alc の `/share-key.html`) 経由で、
+ * この PC で開いている alc のウィンドウに出してもらう (`utils/share-app.ts`)。alc の画面が開いていなければ共有できない
  */
 import { playChime } from '~/utils/chime'
 import { formatShareTextTime } from '~/utils/it-tenko'
+import { alcOriginFor, requestShareKey } from '~/utils/share-app'
 
 useHead({ title: '画面共有' })
 
 const config = useRuntimeConfig()
 const signalingUrl = config.public.signalingUrl as string
 
+/** この PC の alc のオリジン (表示後に決める。SSR では iframe を出さない) */
+const alcOrigin = ref('')
+/** 中継の iframe (alc の `/share-key.html`) */
+const keyFrame = ref<HTMLIFrameElement | null>(null)
+/** 鍵を頼んでいる途中 */
+const isFetchingKey = ref(false)
+/** 鍵が取れなかった (alc の画面が開いていない・端末登録が無い) */
+const keyMissing = ref(false)
+
+async function start() {
+  const frame = keyFrame.value?.contentWindow
+  if (!frame || isFetchingKey.value) return
+  keyMissing.value = false
+  isFetchingKey.value = true
+  const token = await requestShareKey(frame, alcOrigin.value)
+  isFetchingKey.value = false
+  if (!token) {
+    keyMissing.value = true
+    return
+  }
+  await startSharing(signalingUrl, 'sysadmin', token)
+}
+
 const { isSharing, isStarting, error, isPeerConnected, isConnected, isMuted, endedByAdmin, receivedTexts, remoteStream, startSharing, stopSharing, toggleMute } = useScreenShare()
 
 /** この端末のブラウザが画面共有を出せるか (スマホ・タブレットの多くは出せない) */
 const canShare = ref(true)
 onMounted(() => {
+  alcOrigin.value = alcOriginFor(window.location.origin)
   canShare.value = typeof navigator.mediaDevices?.getDisplayMedia === 'function'
 })
 
@@ -66,13 +94,16 @@ const textsNewestFirst = computed(() => [...receivedTexts.value].reverse())
         <div v-if="error" class="rounded-xl bg-red-50 border border-red-200 px-5 py-3 text-red-700 text-center" data-testid="share-error">
           {{ error }}
         </div>
+        <div v-if="keyMissing" class="rounded-xl bg-amber-50 border border-amber-200 px-5 py-3 text-amber-800 text-center" data-testid="share-key-missing">
+          このパソコンで alc の画面 (点呼受付・運行管理者・キオスクなど) を開いてから、もう一度押してください。
+        </div>
         <button
           class="w-full py-5 rounded-2xl bg-sky-700 hover:bg-sky-800 text-white text-xl font-bold shadow transition-colors disabled:opacity-50"
-          :disabled="isStarting"
+          :disabled="isStarting || isFetchingKey"
           data-testid="share-start"
-          @click="startSharing(signalingUrl, 'sysadmin')"
+          @click="start"
         >
-          {{ isStarting ? '準備しています...' : 'システム管理者に画面を見せる' }}
+          {{ isStarting || isFetchingKey ? '準備しています...' : 'システム管理者に画面を見せる' }}
         </button>
         <p class="text-sm text-gray-500 text-center">
           押したあと、出てきた画面で「画面全体」を選んで「共有」を押してください。
@@ -126,6 +157,15 @@ const textsNewestFirst = computed(() => [...receivedTexts.value].reverse())
       </template>
 
       <audio ref="audioRef" autoplay playsinline class="hidden" />
+      <!-- 端末の鍵の中継 (alc の静的ページ。Nuxt のアプリは読み込まない) -->
+      <iframe
+        v-if="alcOrigin"
+        ref="keyFrame"
+        :src="`${alcOrigin}/share-key.html`"
+        class="hidden"
+        title="share-key"
+        data-testid="share-key-frame"
+      />
     </div>
   </div>
 </template>
