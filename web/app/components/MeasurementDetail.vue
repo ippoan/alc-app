@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import type { ApiMeasurement } from '~/types'
+import type { RequestTokenScope } from '~/utils/api'
 import { alcoholResultClass, alcoholResultLabel, measurementInterruptedLabel } from '~/utils/alcohol'
 import { excludeMeasurementBp } from '~/utils/api'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   measurement: ApiMeasurement
   employeeName: string
-}>()
+  /** 顔写真・動画の取得に使う鍵の scope (運行管理者席の点呼タブは 'tenko-monitor') */
+  scope?: RequestTokenScope
+}>(), { scope: 'default' })
 
 const emit = defineEmits<{
   close: []
@@ -110,7 +113,7 @@ function statusColor(m: ApiMeasurement) {
 
       <div class="p-6 space-y-5">
         <!-- 顔写真 -->
-        <MeasurementFacePhoto :measurement="measurement" />
+        <MeasurementFacePhoto :measurement="measurement" :scope="scope" />
 
         <!-- 基本情報 -->
         <div class="space-y-3">
@@ -134,7 +137,7 @@ function statusColor(m: ApiMeasurement) {
         </div>
 
         <!-- 録画 -->
-        <MeasurementVideo :measurement="measurement" />
+        <MeasurementVideo :measurement="measurement" :scope="scope" />
 
         <!-- アルコール検査 -->
         <div class="bg-gray-50 rounded-xl p-4 space-y-3">

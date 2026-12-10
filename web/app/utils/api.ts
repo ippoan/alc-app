@@ -606,7 +606,7 @@ export async function confirmMeasurementTenko(id: string, tenkoMethod: TenkoConf
 }
 
 /** 測定履歴を取得 */
-export async function getMeasurements(filter: MeasurementFilter = {}): Promise<MeasurementsResponse> {
+export async function getMeasurements(filter: MeasurementFilter = {}, scope: RequestTokenScope = 'default'): Promise<MeasurementsResponse> {
   const params = new URLSearchParams()
   if (filter.employee_id) params.set('employee_id', filter.employee_id)
   if (filter.result_type) params.set('result_type', filter.result_type)
@@ -617,7 +617,7 @@ export async function getMeasurements(filter: MeasurementFilter = {}): Promise<M
   if (filter.status) params.set('status', filter.status)
 
   const qs = params.toString()
-  return request<MeasurementsResponse>(`/api/measurements${qs ? '?' + qs : ''}`)
+  return request<MeasurementsResponse>(`/api/measurements${qs ? '?' + qs : ''}`, {}, scope)
 }
 
 /** 測定結果詳細を取得 */

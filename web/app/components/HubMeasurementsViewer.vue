@@ -14,7 +14,7 @@
 // ★ 点呼タブ (`scope='tenko'`) だけは軸が違う (Refs #793): hub_measurements に書くのは CoreS3 ハブの
 // 拠点 (釧路) だけで、北九州・本社の点呼はそこに無い。だから 1 行 = 1 点呼を `GET /api/tenko/sessions`
 // から引き、ハブの測定はそのページの時間帯でまとめて引いて、結ばれた点呼の明細として付ける。
-import { getEmployees, getMeasurements, getTenkoOffices, listHubMeasurements, listTenkoSessions, type RequestTokenScope } from '~/utils/api'
+import { getEmployees, getMeasurement, getMeasurements, getTenkoOffices, listHubMeasurements, listTenkoSessions, type RequestTokenScope } from '~/utils/api'
 import { toCsv, saveCsv } from '~/utils/csv'
 import { readAlcohol, alcoholResultLabel, alcoholResultClass, type AlcoholPayload } from '~/utils/alcohol'
 import { HUB_MEASUREMENT_KINDS, type ApiEmployee, type ApiMeasurement, type HubMeasurement, type HubMeasurementsResponse, type TenkoOffice, type TenkoSession } from '~/types'
@@ -134,6 +134,8 @@ interface SessionRow {
   /** 結ばれた点呼の id と状態 (行の操作に使う)。点呼に結ばれていなければ null。 */
   tenkoSessionId: string | null
   tenkoSessionStatus: string | null
+  /** 点呼に結ばれた測定の id (点呼タブの行だけ。点呼の `measurement_id`)。無ければ null で、近い時刻の測定を探す */
+  measurementId?: string | null
 }
 
 /**
@@ -290,6 +292,7 @@ function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
     measurementStatus: null,
     tenkoSessionId: s.id,
     tenkoSessionStatus: s.status,
+    measurementId: s.measurement_id ?? null,
   }
   for (const item of hub) addItem(row, item)
   return row
@@ -500,7 +503,9 @@ function deviceLabel(row: SessionRow): string {
 }
 
 // --- 測定詳細を開く (点呼タブ → PC 側の測定、Refs #238, ippoan/alc-app-s3#135) ---
-// hub_measurements には PC 側の measurements への直接のキーが無いので、
+// 点呼タブの行は点呼の `measurement_id` で 1 件を引く (運行管理者席の鍵で読める口。
+// 一覧の口 `GET /api/measurements` は席の鍵に開いていないので、席では探す方は通らない)。
+// 結ばれていない行と hub_measurements の行は、PC 側の measurements への直接のキーが無いので
 // 「同じ乗務員・近い時刻」で探して当てる (厳密な 1 対 1 の紐づけではない)。
 
 /** 行ごとの取得状態。押した行だけ更新する。 */
@@ -522,12 +527,19 @@ async function openMeasurementForRow(row: SessionRow) {
 
   setLookupState(row.key, { loading: true, error: null })
   try {
+    if (row.measurementId) {
+      const m = await getMeasurement(row.measurementId, apiScope.value)
+      setLookupState(row.key, { loading: false, error: null })
+      selectedEmployeeName.value = employee.name
+      selectedMeasurement.value = m
+      return
+    }
     const center = new Date(row.createdAt).getTime()
     const res = await getMeasurements({
       employee_id: employee.id,
       date_from: new Date(center - MEASUREMENT_LOOKUP_WINDOW_MS).toISOString(),
       date_to: new Date(center + MEASUREMENT_LOOKUP_WINDOW_MS).toISOString(),
-    })
+    }, apiScope.value)
     if (res.measurements.length === 0) {
       setLookupState(row.key, { loading: false, error: 'この点呼に対応する測定が見つかりません' })
       return
@@ -912,6 +924,7 @@ onMounted(() => {
       v-if="selectedMeasurement"
       :measurement="selectedMeasurement"
       :employee-name="selectedEmployeeName"
+      :scope="apiScope"
       @close="selectedMeasurement = null"
       @updated="selectedMeasurement = $event"
     />
