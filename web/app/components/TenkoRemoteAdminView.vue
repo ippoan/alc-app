@@ -577,13 +577,13 @@ onUnmounted(() => {
       />
 
     <!--
-      映像の左端に細長く重ねる点呼データ (拠点カメラを含む。邪魔にならないよう幅は 13rem・画面の 4 割まで)。「最小化」で見出しだけにできる
-      上は接続状態のバッジ、下は自分の映像とマイク・カメラのボタンを避ける
+      映像の右下 (自分の映像の小窓の上) に細長く重ねる点呼データ (拠点カメラを含む。幅は 13rem・画面の 4 割まで)。「最小化」で見出しだけにできる。
+      上は音量の表示と「通話終了」、下は自分の映像の小窓を避ける。中身が増えると上へ伸びる (2026-12-10 ユーザー指摘「右下にできる？」)
     -->
     <div
       v-if="siteDeviceIds.length || liveSession"
       data-testid="remote-call-side"
-      class="absolute top-12 left-2 z-10 w-52 max-w-[40%] max-h-[calc(100%-7rem)] flex flex-col rounded-lg bg-white/90 shadow-lg overflow-hidden text-xs"
+      class="absolute bottom-[7.5rem] right-2 z-10 w-52 max-w-[40%] max-h-[calc(100%-11rem)] flex flex-col rounded-lg bg-white/90 shadow-lg overflow-hidden text-xs"
     >
       <div class="shrink-0 flex items-center justify-between px-3 py-1.5 bg-gray-800 text-white">
         <span class="text-xs font-semibold">点呼の情報</span>
