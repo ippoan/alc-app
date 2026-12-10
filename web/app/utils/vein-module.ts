@@ -26,8 +26,8 @@
 import type { Ref } from 'vue'
 import type { ApiEmployee } from '~/types'
 import { noteVeinShotView } from '~/utils/vein-shot-view'
-import { checkVeinModuleStudy, getEmployeeById, getEmployees, getPendingVeinModuleTemplates, getVeinAuthLogEnabled, getVeinModuleTemplateOrExclusion, getVeinModuleTemplates, postVeinAuthShot, postVeinVerifyShot, rotateVeinModuleDeviceRecord } from '~/utils/api'
-import type { ApiVeinModuleRecord, RequestTokenScope, VeinAuthShot, VeinEnrollNear, VeinModuleRegistered, VeinRotateRefine, VeinRotateResult } from '~/utils/api'
+import { checkVeinModuleStudy, getEmployeeById, getEmployees, getPendingVeinModuleTemplates, getVeinAuthLogEnabled, getVeinModuleTemplateOrExclusion, getVeinModuleTemplates, postVeinAuthShot, postVeinMatchEvent, postVeinVerifyShot, rotateVeinModuleDeviceRecord } from '~/utils/api'
+import type { ApiVeinModuleRecord, RequestTokenScope, VeinAuthShot, VeinMatchEvent, VeinEnrollNear, VeinModuleRegistered, VeinRotateRefine, VeinRotateResult } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry } from '~/utils/vein-db'
 import type { VeinModuleEntry } from '~/utils/vein-db'
 import type { VeinIdentifyOutcome } from '~/utils/vein-identify'
@@ -369,6 +369,56 @@ export interface VeinMatchFields {
   studyIndex?: number | null
   /** モジュールが照合の撮影を覚えに書いた枠 (不一致の回にも入る。`useVeinSerial.VeinMatchResult.learnedSlot`) */
   learnedSlot?: number | null
+  /** 結果の行の `TH=` と、撮影の明るさ・照合の時間 (`useVeinSerial.VeinMatchResult`。古い port は持たない) */
+  threshold?: number | null
+  gray?: number | null
+  ir?: number | null
+  frames?: number | null
+  xg?: number | null
+  identMs?: number | null
+}
+
+/**
+ * 照合 1 回の結果をサーバーへ預ける ({@link postVeinMatchEvent}、Refs ippoan/alc-app#813)。直前の照合の結果 (`port.lastMatch`) と
+ * 当たった枠 `slot` (不一致は null)、その枠の対応表の持ち主から組む。**待たない・投げない** (照合を遅らせない。失敗は診断ログ
+ * `PC VEIN MATCHEVENT FAILED <理由>` だけ)。`lastMatch` を持たない port は送らない
+ */
+export function reportVeinMatchEvent(port: VeinMatchPort, mode: 'verify' | 'identify', expectedEmployeeId: string | null, slot: number | null, scope: RequestTokenScope = 'default'): void {
+  const m = port.lastMatch?.value
+  if (!m) return
+  const capturedAt = new Date().toISOString()
+  const firmware = port.deviceInfo?.value?.ver ?? null
+  void (async () => {
+    try {
+      const owner = slot === null ? undefined : (await loadVeinModuleEntries()).find(e => e.moduleId === slot)
+      const event: VeinMatchEvent = { mode, result: slot === null ? 'NOMATCH' : 'IDENTIFIED', captured_at: capturedAt }
+      const put = <K extends keyof VeinMatchEvent>(key: K, value: VeinMatchEvent[K] | null | undefined) => {
+        if (value !== null && value !== undefined) event[key] = value
+      }
+      put('expected_employee_id', expectedEmployeeId)
+      put('slot', slot)
+      put('slot_employee_id', owner?.employeeId)
+      put('via', m.via)
+      put('rule', m.rule)
+      put('score', m.score)
+      put('threshold', m.threshold)
+      put('thresholds', m.thresholds ? [...m.thresholds] : null)
+      put('fv_slot', m.fvSlot)
+      put('fp_slot', m.fpSlot)
+      put('fv_score', m.fvScore)
+      put('learned_slot', m.learnedSlot)
+      put('gray', m.gray)
+      put('ir', m.ir)
+      put('frames', m.frames)
+      put('xg', m.xg)
+      put('ident_ms', m.identMs)
+      put('firmware', firmware)
+      await postVeinMatchEvent(event, scope)
+    }
+    catch (e) {
+      recordVeinLine(`PC VEIN MATCHEVENT FAILED ${messageOf(e)}`)
+    }
+  })()
 }
 
 /** `VEIN IDENTIFY KEEP` の結果: 当たった ID (不一致は null)・撮った記録 (撮れなかった・当たらなかった古いファームは null)・モジュールの点数 (無ければ null) */
@@ -478,6 +528,7 @@ export async function matchVeinModuleEmployee(
   }
   const readPlain = async (): Promise<VeinMatch | null> => {
     const id = await port.identify(onAgain)
+    reportVeinMatchEvent(port, 'verify', employeeId, id, scope)
     if (id === null) {
       recordVeinLine('PC VEIN AUTHLOG SKIP PLAIN_MISS')
       return null
@@ -493,6 +544,7 @@ export async function matchVeinModuleEmployee(
   }
   const readKept = async (): Promise<VeinMatch | null> => {
     const got = await readKeeping(port, onAgain)
+    reportVeinMatchEvent(port, 'verify', employeeId, got.id, scope)
     lastMissShot = null
     if (got.id === null) {
       scheduleVeinAuthShot(employeeId, got, 'none', scope)
@@ -556,6 +608,7 @@ export async function identifyVeinModuleAnyone(
   const enabled = isAuthLogEnabled(scope)
   const read = async (): Promise<number | null> => {
     const id = await port.identify(onAgain)
+    reportVeinMatchEvent(port, 'identify', null, id, scope)
     const learned = port.lastMatch?.value?.learnedSlot ?? null
     if (id !== null && await enabled) {
       const entry = (await loadVeinModuleEntries()).find(e => e.moduleId === id)
@@ -744,7 +797,7 @@ export async function relearnOnHit(port: VeinModulePort, slotId: number, employe
       recordVeinLine(`${tag} skip=${read.kind}`)
       return { kind: 'skip', reason: read.kind }
     }
-    const checked = await checkVeinModuleStudy(employeeId, read.study, scope, { keep: true, pick: recordPick() })
+    const checked = await checkVeinModuleStudy(employeeId, read.study, scope, { keep: true, pick: recordPick(), slot: slotId })
     const passed = checked.entries.filter(x => x.owner_pass && x.others.length === 0).length
     const bad = checked.entries.length - passed
     const kept = checked.kept ?? 0

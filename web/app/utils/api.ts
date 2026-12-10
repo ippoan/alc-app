@@ -993,17 +993,55 @@ export async function checkVeinModuleStudy(
   return proxyRequest<VeinStudyCheckResult>(
     `/api/vein/templates/${encodeURIComponent(employeeId)}/module/devices/study-check`,
     jwt,
-    { method: 'POST', body: JSON.stringify({ study_record: bytesToBase64(studyRecord), keep: opts.keep, pick: opts.pick }) },
+    { method: 'POST', body: JSON.stringify({ study_record: bytesToBase64(studyRecord), keep: opts.keep, pick: opts.pick, slot: opts.slot }) },
   )
 }
 
 /**
  * {@link checkVeinModuleStudy} の任意の指定 (ippoan/alc-vein-worker#58)。`keep` = 越えた件をこの端末の履歴に足し、
- * 覚え込みの記録 (`kept_study`) を組んで返させる (既定 false)。`pick` は rotate と同じ (`'own'` = その場で撮った記録)
+ * 覚え込みの記録 (`kept_study`) を組んで返させる (既定 false)。`pick` は rotate と同じ (`'own'` = その場で撮った記録)。
+ * `slot` = 確かめる枠 (日報の「覚えの確かめ」に載せる。Refs ippoan/alc-app#813)
  */
 export interface VeinStudyCheckOptions {
   keep?: boolean
   pick?: 'own'
+  slot?: number
+}
+
+/**
+ * 照合 1 回の結果 (`POST /api/vein/match-events`、Refs ippoan/alc-app#813)。毎朝の指静脈の日報で端末ごと・人ごとの成否と
+ * 不一致の型を分析するため、モジュールの判定の項目だけを預ける (生体データは含まない)。値の無い項目は送らない
+ */
+export interface VeinMatchEvent {
+  /** 本人が決まっている照合 (`verify`) か、決まっていない 1:N (`identify`) か */
+  mode: 'verify' | 'identify'
+  expected_employee_id?: string
+  result: 'IDENTIFIED' | 'NOMATCH' | 'ERROR'
+  slot?: number
+  slot_employee_id?: string
+  via?: 'FV' | 'FP'
+  rule?: string
+  score?: number
+  threshold?: number
+  thresholds?: number[]
+  fv_slot?: number
+  fp_slot?: number
+  fv_score?: number
+  learned_slot?: number
+  gray?: number
+  ir?: number
+  frames?: number
+  xg?: number
+  ident_ms?: number
+  error?: string
+  firmware?: string
+  captured_at: string
+}
+
+/** 照合 1 回の結果を alc-vein-worker へ預ける ({@link VeinMatchEvent})。端末の鍵が要る */
+export async function postVeinMatchEvent(event: VeinMatchEvent, scope: RequestTokenScope = 'default'): Promise<void> {
+  const jwt = await requireDeviceJwt(scope)
+  await proxyRequest<unknown>('/api/vein/match-events', jwt, { method: 'POST', body: JSON.stringify(event) })
 }
 
 /**

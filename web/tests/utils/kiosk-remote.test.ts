@@ -215,7 +215,7 @@ describe('runKioskCommand', () => {
       const r = await runKioskCommand(cmd('vein_study_check', { id: 12 }), { port: p.port, deviceId: 'k', progress: vi.fn(), scope: 'manager-device' })
       expect(r).toEqual({ done: true, ok: true, op: 'vein_study_check', result: { id: 12, employee_id: EMP, learned: 2, entries } })
       expect(prep.study).toHaveBeenCalledWith(p.port, 12)
-      expect(api.check).toHaveBeenCalledWith(EMP, study, 'manager-device')
+      expect(api.check).toHaveBeenCalledWith(EMP, study, 'manager-device', { slot: 12 })
       expect(p.port.syncWrite).not.toHaveBeenCalled()
       expect(p.port.syncClear).not.toHaveBeenCalled()
       expect(db.remove).not.toHaveBeenCalled()

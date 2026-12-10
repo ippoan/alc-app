@@ -100,6 +100,7 @@ import {
   putVeinModuleDeviceRecord,
   rotateVeinModuleDeviceRecord,
   checkVeinModuleStudy,
+  postVeinMatchEvent,
   getVeinModuleTemplates,
   getVeinAuthLogEnabled,
   postVeinAuthShot,
@@ -1302,9 +1303,24 @@ describe.skipIf(isLive)('api', () => {
       initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => 'kiosk-jwt')
       const checked = { learned: 1, entries: [{ index: 0, owner_pass: true, others: [] }], kept_study: 'S2s=', kept: 1 }
       mockFetch.mockResolvedValueOnce(okJson(checked))
-      const got = await checkVeinModuleStudy(TEST_EMPLOYEE_ID, new Uint8Array([0xDE, 0xED, 0xDE, 0xED]), 'default', { keep: true, pick: 'own' })
-      expect(JSON.parse(mockFetch.mock.calls.at(-1)![1].body)).toEqual({ study_record: '3u3e7Q==', keep: true, pick: 'own' })
+      const got = await checkVeinModuleStudy(TEST_EMPLOYEE_ID, new Uint8Array([0xDE, 0xED, 0xDE, 0xED]), 'default', { keep: true, pick: 'own', slot: 12 })
+      expect(JSON.parse(mockFetch.mock.calls.at(-1)![1].body)).toEqual({ study_record: '3u3e7Q==', keep: true, pick: 'own', slot: 12 })
       expect(got).toEqual(checked)
+    })
+
+    it.skipIf(isLive)('★ postVeinMatchEvent は端末の token で POST /api/vein/match-events へ照合の結果を送る (Refs ippoan/alc-app#813)', async () => {
+      initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => 'kiosk-jwt', async () => 'manager-jwt')
+      mockFetch.mockResolvedValueOnce(okJson({}))
+      const event = { mode: 'identify' as const, result: 'NOMATCH' as const, fv_slot: 0, captured_at: '2026-12-10T00:00:00.000Z' }
+      await postVeinMatchEvent(event)
+      const [url, init] = mockFetch.mock.calls.at(-1)!
+      expect(url).toContain('/vein/match-events')
+      expect(init.method).toBe('POST')
+      expect(JSON.parse(init.body)).toEqual(event)
+      expect(new Headers(init.headers).get('Authorization')).toBe('Bearer kiosk-jwt')
+      mockFetch.mockResolvedValueOnce(okJson({}))
+      await postVeinMatchEvent(event, 'manager-device')
+      expect(new Headers(mockFetch.mock.calls.at(-1)![1].headers).get('Authorization')).toBe('Bearer manager-jwt')
     })
 
     it.skipIf(isLive)('checkVeinModuleStudy: 鍵が取れなければ送らずに投げる', async () => {

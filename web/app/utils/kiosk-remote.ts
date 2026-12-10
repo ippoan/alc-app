@@ -364,7 +364,7 @@ export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps):
           result = { id, employee_id: owner.employeeId, error: 'study_failed', reason: read.reason }
           break
         }
-        const checked = await checkVeinModuleStudy(owner.employeeId, read.study, scope)
+        const checked = await checkVeinModuleStudy(owner.employeeId, read.study, scope, { slot: id })
         result = { id, employee_id: owner.employeeId, learned: checked.learned, entries: checked.entries }
         break
       }
