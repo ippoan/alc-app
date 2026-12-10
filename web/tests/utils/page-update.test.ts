@@ -3,7 +3,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 const api = vi.hoisted(() => ({ requestPageUpdate: vi.fn(), getVeinStudyCheck: vi.fn() }))
 vi.mock('~/utils/api', () => api)
 
-import { pageUpdateText, runPageUpdate, PAGE_UPDATE_POLL_MAX, PAGE_UPDATE_POLL_MS } from '~/utils/page-update'
+import {
+  pageUpdateText, runPageUpdate,
+  PAGE_UPDATE_POLL_MAX, PAGE_UPDATE_POLL_MS, PAGE_UPDATE_CONFIRM_DELAY_MS, PAGE_UPDATE_CONFIRM_TRIES,
+} from '~/utils/page-update'
+
+const done = (payload: Record<string, unknown>) => ({ pending: false, payload: { done: true, ...payload } })
+const STARTED = done({ ok: true, result: { from_version: 'v1' } })
+const LATEST = done({ ok: false, error: 'no_update', app_version: 'v2' })
+/** 1 回の問い合わせ (命令 → 2 秒後の返事) + その前の待ち */
+const ONE_ASK = PAGE_UPDATE_POLL_MS
+const CONFIRM = PAGE_UPDATE_CONFIRM_DELAY_MS + ONE_ASK
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -27,21 +37,51 @@ describe('pageUpdateText', () => {
 })
 
 describe('runPageUpdate', () => {
-  it('★ 宛先へ命令を出し、返事が来るまで待って文言で返す', async () => {
+  it('★ 始めたら待って問い直し、新しい版 (no_update) で立ち上がっていれば「更新が終わりました (版)」。途中経過を知らせる', async () => {
     api.getVeinStudyCheck
       .mockResolvedValueOnce({ pending: true })
-      .mockResolvedValueOnce({ pending: false, payload: { done: true, ok: true, result: { from_version: 'v1' } } })
-    const p = runPageUpdate('alarm-x')
-    await vi.advanceTimersByTimeAsync(PAGE_UPDATE_POLL_MS * 2)
-    await expect(p).resolves.toBe('更新を始めました (v1 から)')
+      .mockResolvedValueOnce(STARTED)
+      .mockResolvedValueOnce(LATEST)
+    const progress = vi.fn()
+    const p = runPageUpdate('alarm-x', progress)
+    await vi.advanceTimersByTimeAsync(ONE_ASK * 2 + CONFIRM)
+    await expect(p).resolves.toBe('更新が終わりました (v2)')
+    expect(progress).toHaveBeenCalledWith('更新を始めました (v1 から)。新しい版で立ち上がるのを待っています…')
+    expect(api.requestPageUpdate).toHaveBeenCalledTimes(2)
     expect(api.requestPageUpdate).toHaveBeenCalledWith('alarm-x')
-    expect(api.getVeinStudyCheck).toHaveBeenCalledWith('cmd-1')
   })
 
-  it('返事が無いまま回数が尽きたら「返事がありません」', async () => {
+  it('問い直しで返事が無い・まだ始めた返事なら問い直し続け、版の無い古い画面の no_update でも終わりにする', async () => {
+    api.getVeinStudyCheck.mockResolvedValueOnce(STARTED)
+    // 1 回目の問い直し: 返事が来ない (読み込み直しの最中)
+    for (let i = 0; i < PAGE_UPDATE_POLL_MAX; i++) api.getVeinStudyCheck.mockResolvedValueOnce({ pending: true })
+    // 2 回目: まだ始めた返事 / 3 回目: 古い画面は版を添えない
+    api.getVeinStudyCheck.mockResolvedValueOnce(STARTED).mockResolvedValueOnce(done({ ok: false, error: 'no_update' }))
+    const p = runPageUpdate('alarm-x')
+    await vi.advanceTimersByTimeAsync(ONE_ASK + (PAGE_UPDATE_CONFIRM_DELAY_MS + ONE_ASK * PAGE_UPDATE_POLL_MAX) + CONFIRM * 2)
+    await expect(p).resolves.toBe('更新が終わりました (新しい版)')
+  })
+
+  it('問い直しの回数が尽きたら「終わったかは確かめられませんでした」', async () => {
+    api.getVeinStudyCheck.mockResolvedValueOnce(STARTED)
+    api.getVeinStudyCheck.mockResolvedValue(done({ ok: false, error: 'device_busy' }))
+    const p = runPageUpdate('alarm-x')
+    await vi.advanceTimersByTimeAsync(ONE_ASK + CONFIRM * PAGE_UPDATE_CONFIRM_TRIES)
+    await expect(p).resolves.toBe('更新を始めました (v1 から)。終わったかは確かめられませんでした')
+  })
+
+  it('始められなければその理由を返し、問い直さない', async () => {
+    api.getVeinStudyCheck.mockResolvedValueOnce(done({ ok: false, error: 'device_busy' }))
+    const p = runPageUpdate('alarm-x')
+    await vi.advanceTimersByTimeAsync(ONE_ASK)
+    await expect(p).resolves.toBe('使用中でした。空いてからもう一度')
+    expect(api.requestPageUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('最初の返事が無いまま回数が尽きたら「返事がありません」', async () => {
     api.getVeinStudyCheck.mockResolvedValue({ pending: false, payload: { done: false } })
     const p = runPageUpdate('alarm-x')
-    await vi.advanceTimersByTimeAsync(PAGE_UPDATE_POLL_MS * PAGE_UPDATE_POLL_MAX)
+    await vi.advanceTimersByTimeAsync(ONE_ASK * PAGE_UPDATE_POLL_MAX)
     await expect(p).resolves.toContain('返事がありません')
   })
 

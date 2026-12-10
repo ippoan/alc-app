@@ -577,16 +577,16 @@ onUnmounted(() => {
       />
 
     <!--
-      映像の左に重ねる点呼データ (拠点カメラを含む)。「最小化」で見出しだけにして相手の映像を広く見せる。
+      映像の左端に細長く重ねる点呼データ (拠点カメラを含む。邪魔にならないよう幅は 13rem・画面の 4 割まで)。「最小化」で見出しだけにできる
       上は接続状態のバッジ、下は自分の映像とマイク・カメラのボタンを避ける
     -->
     <div
       v-if="siteDeviceIds.length || liveSession"
       data-testid="remote-call-side"
-      class="absolute top-12 left-3 z-10 w-[26rem] max-w-[calc(100%-1.5rem)] max-h-[calc(100%-7rem)] flex flex-col rounded-xl bg-white/95 shadow-lg overflow-hidden"
+      class="absolute top-12 left-2 z-10 w-52 max-w-[40%] max-h-[calc(100%-7rem)] flex flex-col rounded-lg bg-white/90 shadow-lg overflow-hidden text-xs"
     >
       <div class="shrink-0 flex items-center justify-between px-3 py-1.5 bg-gray-800 text-white">
-        <span class="text-sm font-semibold">点呼の情報</span>
+        <span class="text-xs font-semibold">点呼の情報</span>
         <button
           class="px-2 py-0.5 text-xs rounded bg-white/20 hover:bg-white/30"
           data-testid="remote-call-side-toggle"
@@ -603,8 +603,8 @@ onUnmounted(() => {
 
       <!-- 点呼データテーブル -->
       <div v-if="liveSession" class="shrink-0 bg-white">
-        <!-- ヘッダー -->
-        <div class="px-3 py-1 border-b border-gray-200 flex items-center gap-2">
+        <!-- ヘッダー (細長い欄なので折り返す) -->
+        <div class="px-3 py-1 border-b border-gray-200 flex flex-wrap items-center gap-1">
           <span class="font-bold text-sm text-gray-800">{{ liveEmployeeName || liveSession.employee_id.slice(0, 8) }}</span>
           <span v-if="trial || testCall" class="text-xs px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-700 font-bold" data-testid="remote-trial-sample">見本</span>
           <span class="text-xs px-1.5 py-0.5 rounded-full" :class="liveSession.tenko_type === 'pre_operation' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'">

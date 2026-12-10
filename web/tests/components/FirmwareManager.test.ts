@@ -800,6 +800,8 @@ describe('FirmwareManager', () => {
       getVeinStudyCheck
         .mockResolvedValueOnce({ pending: true })
         .mockResolvedValueOnce({ payload: { done: true, ok: true, result: { from_version: 'v0.0.646' } } })
+        // 読み込み直したあとの問い直し: 新しい版は無い (= 新しい版で立ち上がった)
+        .mockResolvedValueOnce({ payload: { done: true, ok: false, error: 'no_update', app_version: 'v0.0.647' } })
       const w = await mountManager([VEIN({ app_version: 'v0.0.646' })])
       await pageButton(w).trigger('click')
       await flush()
@@ -810,7 +812,13 @@ describe('FirmwareManager', () => {
       await flush()
       expect(getVeinStudyCheck).toHaveBeenCalledWith('cmd-1')
       expect(requestPageUpdate).toHaveBeenCalledTimes(1)
-      expect(pageMessage(w)).toBe('更新を始めました (v0.0.646 から)')
+      expect(pageMessage(w)).toBe('更新を始めました (v0.0.646 から)。新しい版で立ち上がるのを待っています…')
+      expect(pageButton(w).attributes('disabled')).toBeDefined()
+      // 少し待って同じ命令で問い直し、新しい版で立ち上がっていれば完了を出す
+      await vi.advanceTimersByTimeAsync(10_000)
+      await flush()
+      expect(requestPageUpdate).toHaveBeenCalledTimes(2)
+      expect(pageMessage(w)).toBe('更新が終わりました (v0.0.647)')
     })
 
     it('端末の返事ごとの文言 (使用中・まだ届いていない・受けなかった・それ以外・返事なし・送れない)', async () => {
@@ -822,7 +830,6 @@ describe('FirmwareManager', () => {
         [{ done: true, ok: false, error: 'not_accepted' }, 'この端末は受けませんでした (画面 不明)'],
         [{ done: true, ok: false, error: 'boom' }, '画面を更新できませんでした (boom)'],
         [{ done: true, ok: false }, '画面を更新できませんでした (理由不明)'],
-        [{ done: true, ok: true }, '更新を始めました (不明 から)'],
       ]
       requestPageUpdate.mockResolvedValue({ id: 'cmd-1' })
       for (const [payload, text] of payloads) {
@@ -863,9 +870,13 @@ describe('FirmwareManager', () => {
 
       it('★ 対象は「画面を更新」を押せる行だけ。名前を並べて確かめ、1 台ずつ同時に命令を出して結果を各行に出す', async () => {
         requestPageUpdate.mockImplementation(async (id: string) => ({ id: `cmd-${id}` }))
+        // A は始めたあと、問い直しで新しい版 (no_update) を返す。B は使用中
+        let askedA = 0
         getVeinStudyCheck.mockImplementation(async (id: string) => (id === 'cmd-alarm-b'
           ? { payload: { done: true, ok: false, error: 'device_busy' } }
-          : { payload: { done: true, ok: true, result: { from_version: 'v0.0.646' } } }))
+          : askedA++ === 0
+            ? { payload: { done: true, ok: true, result: { from_version: 'v0.0.646' } } }
+            : { payload: { done: true, ok: false, error: 'no_update', app_version: 'v0.0.647' } }))
         const w = await mountManager([
           VEIN({ device_id: 'alarm-b', label: 'B', app_version: 'v0.0.646' }),
           VEIN({ device_id: 'alarm-a', label: 'A', app_version: 'v0.0.646' }),
@@ -884,10 +895,10 @@ describe('FirmwareManager', () => {
         ;(bulkPage(w).element as HTMLButtonElement).disabled = false
         await bulkPage(w).trigger('click')
         expect(requestPageUpdate).toHaveBeenCalledTimes(2)
-        await vi.advanceTimersByTimeAsync(2_000)
+        await vi.advanceTimersByTimeAsync(12_000)
         await flush()
         await w.vm.$nextTick()
-        expect(messages(w)).toEqual(['更新を始めました (v0.0.646 から)', '使用中でした。空いてからもう一度', null, null, null])
+        expect(messages(w)).toEqual(['更新が終わりました (v0.0.647)', '使用中でした。空いてからもう一度', null, null, null])
         expect(notice(w).text()).toBe('2 台の画面の更新が終わりました。結果は各行の「画面」の欄に出ています')
         w.unmount()
       })

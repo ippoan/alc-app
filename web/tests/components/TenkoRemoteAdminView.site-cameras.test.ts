@@ -93,7 +93,7 @@ describe('TenkoRemoteAdminView — 拠点カメラ', () => {
 
 describe('TenkoRemoteAdminView — Win7 の席', () => {
   it('★ Win7 (Chrome 109) の席は、着信の通話で拠点カメラを出さない (ICE が通らない)', async () => {
-    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 6.1; Win64; x64) Chrome/109.0.0.0')
+    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/109.0.0.0 Safari/537.36')
     const w = await mountInCall()
     peerDeviceId.value = 'kiosk-1'
     await flushPromises()
