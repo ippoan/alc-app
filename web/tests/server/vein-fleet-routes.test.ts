@@ -209,9 +209,19 @@ describe('キオスクの口 (report)', () => {
     expectNoStore(event)
   })
 
-  it('キオスク以外は 403、sub の形が外れていたら 400', async () => {
-    introspect = { claims: ADMIN_CLAIMS, status: 200 }
-    await expect(report(reportEvent())).rejects.toMatchObject({ statusCode: 403 })
+  it('★ 運行管理者席の鍵 (device-tenko-manager) も通す (Refs ippoan/alc-app#862)', async () => {
+    introspect = { claims: { ...KIOSK_CLAIMS, role: 'device-tenko-manager', sub: 'alarm:0123456789abcdef' }, status: 200 }
+    body = { entries }
+    const event = reportEvent()
+    expect(await report(event)).toBe('{"ok":true}')
+    expect(JSON.parse(forwarded().body!)).toEqual({ device_id: 'alarm-0123456789abcdef', entries })
+  })
+
+  it('キオスク・運行管理者席以外は 403、sub の形が外れていたら 400', async () => {
+    for (const role of ['admin', 'member', 'viewer', 'device-tenko', 'device']) {
+      introspect = { claims: { ...ADMIN_CLAIMS, role }, status: 200 }
+      await expect(report(reportEvent())).rejects.toMatchObject({ statusCode: 403 })
+    }
     introspect = { claims: { ...KIOSK_CLAIMS, sub: 'a b' }, status: 200 }
     await expect(report(reportEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: '端末の id がありません' })
     expect(recorderFetch).not.toHaveBeenCalled()

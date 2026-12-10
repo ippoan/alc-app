@@ -2312,7 +2312,7 @@ describe("parseVeinListReport", () => {
 });
 
 describe("vein-list の合図・保存・一覧", () => {
-  it("★ 合図はキオスクの購読にだけ、更新の合図はキオスク以外の購読にだけ届く", async () => {
+  it("★ 合図は管理画面の購読に届かず、更新の合図はキオスク以外の購読にだけ届く", async () => {
     const { ws: kioskWs } = await connectWatcher("kiosk-token-vein");
     expect(kioskWs).not.toBeNull();
     openSockets.push(kioskWs!);
@@ -2339,6 +2339,32 @@ describe("vein-list の合図・保存・一覧", () => {
     expect(await report.json()).toEqual({ ok: true });
     expect(await admin.next()).toEqual({ type: "vein_list_updated" });
     await new Promise((r) => setTimeout(r, 300));
+    expect(kiosk.pending()).toBe(0);
+  });
+
+  it("★ 合図は運行管理者席の購読にも届く。更新の合図は席に届かない (Refs ippoan/alc-app#862)", async () => {
+    const { ws: kioskWs } = await connectWatcher("kiosk-token-vein");
+    expect(kioskWs).not.toBeNull();
+    openSockets.push(kioskWs!);
+    const kiosk = messageQueue(kioskWs!);
+    const { ws: seatWs } = await connectWatcher("manager-seat-token-vein");
+    expect(seatWs).not.toBeNull();
+    openSockets.push(seatWs!);
+    const seat = messageQueue(seatWs!);
+
+    const req = await veinListViaHttp("tenant-vein", "request");
+    expect(req.status).toBe(200);
+    expect(await req.json()).toEqual({ sent: 2 });
+    expect(await kiosk.next()).toEqual({ type: "vein_list_request" });
+    expect(await seat.next()).toEqual({ type: "vein_list_request" });
+
+    const report = await veinListViaHttp("tenant-vein", "report", {
+      device_id: "seat-vein-1",
+      entries: [VEIN_ENTRY],
+    });
+    expect(report.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(seat.pending()).toBe(0);
     expect(kiosk.pending()).toBe(0);
   });
 
@@ -2812,7 +2838,7 @@ describe("kiosk-command の命令・返事", () => {
     expect((await kioskCommandViaHttp("tenant-vein", { device_id: "k", op: "hello" }, null)).status).toBe(401);
   });
 
-  it("★ 運行管理者席の購読は命令だけを受け、対応表の合図は受けない (シリアル OTA は 1 台指定の指静脈端末だけ。下の serial-ota の describe)", async () => {
+  it("★ 運行管理者席の購読は命令と対応表の合図を受け、対応表の更新の合図は受けない (シリアル OTA は 1 台指定の指静脈端末だけ。下の serial-ota の describe。Refs ippoan/alc-app#862)", async () => {
     const { ws } = await connectWatcher("manager-seat-token");
     expect(ws).not.toBeNull();
     openSockets.push(ws!);
@@ -2821,6 +2847,8 @@ describe("kiosk-command の命令・返事", () => {
     expect(res.status).toBe(202);
     expect(await seat.next()).toEqual({ type: "kiosk_command", id: "seat-1", device_id: "alarm-seat-1", op: "hello", args: {} });
     await veinListViaHttp("tenant-1", "request");
+    expect(await seat.next()).toEqual({ type: "vein_list_request" });
+    await veinListViaHttp("tenant-1", "report", { device_id: "alarm-seat-1", entries: [] });
     await new Promise((r) => setTimeout(r, 300));
     expect(seat.pending()).toBe(0);
   });

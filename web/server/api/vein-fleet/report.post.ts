@@ -1,9 +1,10 @@
 /**
- * キオスクのブラウザが、自分の指静脈の対応表 (モジュールの ID ↔ 乗務員) を報告する
+ * キオスク・運行管理者席のブラウザが、自分の指静脈の対応表 (モジュールの ID ↔ 乗務員) を報告する
  * (Refs ippoan/alc-app#436)。
  *
  * 経路: キオスク (端末の token を Bearer + `{entries, module_users?, module_max?}`)
- *   → 本 route: introspect → **role が `device-kiosk` の token だけ**通す
+ *   → 本 route: introspect → **role が `device-kiosk` (キオスク) か `device-tenko-manager` (運行管理者席、
+ *     Refs ippoan/alc-app#862) の token だけ**通す (`VEIN_FIRMWARE_REPORT_ROLES`)
  *   → auth-worker の登録簿と照合 (token の端末がこのテナントの未失効の端末か)
  *   → cf-alc-recorder `POST /tenants/:t/vein-list-report` (DO storage に保存)
  *
@@ -17,13 +18,13 @@
  */
 // setResponseStatus は h3 から明示的に取る (firmware/report.post.ts と同じ理由)
 import { setResponseStatus } from 'h3'
-import { decideFirmwareReportAccess, deviceIdFromTokenSub, isFirmwareDeviceId, loadDeviceLabels } from '../../utils/firmware-relay'
+import { decideFirmwareReportAccess, deviceIdFromTokenSub, VEIN_FIRMWARE_REPORT_ROLES, isFirmwareDeviceId, loadDeviceLabels } from '../../utils/firmware-relay'
 import { introspectCaller } from '../../utils/introspect-route'
 import { buildVeinListForward } from '../../utils/vein-fleet-relay'
 
 export default defineEventHandler(async (event) => {
   const { claims, sharedSecret, authWorker, recorder } = await introspectCaller(event)
-  const access = decideFirmwareReportAccess(claims)
+  const access = decideFirmwareReportAccess(claims, VEIN_FIRMWARE_REPORT_ROLES)
   if (!access.ok) {
     throw createError({ statusCode: access.status, statusMessage: access.message })
   }

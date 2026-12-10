@@ -5,8 +5,11 @@
  * 運行管理者・IT点呼・点呼受付の役割のときに置く (認証ゲートの外。ログイン前でも受ける)。席の鍵が無い端末
  * (キオスクで IT点呼を開いた等) では鍵が取れず購読を張らないだけで、画面には何も出ない。Vein Base が最初に
  * つながった時点で、席の鍵 (`manager-device`) で購読を 1 回だけ張る。recorder は席の購読に
- * 遠隔操作の命令と、**指静脈端末を 1 台指定したシリアル OTA の合図**だけを配る (打刻・一斉配信の
- * シリアル OTA・対応表の合図は来ない)。遠隔操作を実行するのは端末設定で「開発用の遠隔操作を受ける」を
+ * 遠隔操作の命令と、**指静脈端末を 1 台指定したシリアル OTA の合図**と、**対応表の合図**
+ * (`vein_list_request`) だけを配る (打刻・一斉配信のシリアル OTA・対応表の更新の合図は来ない)。
+ *
+ * **対応表の合図には席の鍵で答える** (Refs ippoan/alc-app#862)。管理者の「指静脈の機体」一覧に席の
+ * Vein Base も出し、枠の覚えを画面から確かめる・消せるようにする (`utils/vein-fleet-report`。キオスクと同じ中身)。遠隔操作を実行するのは端末設定で「開発用の遠隔操作を受ける」を
  * オンにした PC だけ (`utils/kiosk-remote`)。描くものは無い。
  *
  * **管理者の一覧「端末のファーム」からの 1 台指定の更新もここで受ける** (Refs ippoan/alc-app-s3#352)。
@@ -14,6 +17,7 @@
  * 一致したときだけ預かり、席の画面が機体を使っていない (照合・登録の途中でない) ときに走らせる。
  */
 import { reportKioskCommandResult } from '~/utils/api'
+import { reportVeinFleetTable } from '~/utils/vein-fleet-report'
 import { kioskDeviceIdFromJwt, respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
 
 const veinSerial = useVeinSerial()
@@ -40,6 +44,7 @@ watch(isDeviceBusy, (busy) => {
 const seatWatch = useTimecardWatch({
   getToken: () => managerToken.getManagerJwt(),
   onSerialOta: (target, deviceId) => { void onSerialOta(target, deviceId) },
+  onVeinListRequest: () => { void reportVeinFleetTable(veinSerial, 'manager-device') },
   onKioskCommand: (data) => {
     void respondToKioskCommand(data, {
       jwt: () => managerToken.getManagerJwt(),

@@ -50,7 +50,8 @@ import {
  *   - `GET /ota-status` → 保存した報告の一覧。
  *
  * 指静脈の対応表 (Refs ippoan/alc-app#436):
- *   - `POST /vein-list-request` → キオスクの購読へ `{ type: "vein_list_request" }` の合図。
+ *   - `POST /vein-list-request` → キオスクと運行管理者席の購読へ `{ type: "vein_list_request" }` の合図
+ *     (席の Vein Base も対応表を報告する — Refs ippoan/alc-app#862)。
  *   - `POST /vein-list-report` → キオスクの対応表 (モジュールの ID ↔ 乗務員) を DO storage に
  *     保存 (端末ごとに 1 件、7 日 TTL、200 件まで) し、キオスク以外の購読へ
  *     `{ type: "vein_list_updated" }` の合図。
@@ -173,7 +174,8 @@ const KIOSK_TAG = "watch:kiosk";
 
 /**
  * 運行管理者席 (`device-tenko-manager`) の購読だけの tag。受けるのは開発用の遠隔操作の命令
- * (`kiosk_command`) だけ — 打刻・シリアル OTA・対応表の合図の tag は付けない (Refs ippoan/alc-app-s3#352)
+ * (`kiosk_command`) と対応表の合図 (`vein_list_request`、Refs ippoan/alc-app#862) — 打刻・
+ * 対応表の更新 (`vein_list_updated`) の合図の tag は付けない (Refs ippoan/alc-app-s3#352)
  */
 const MANAGER_SEAT_TAG = "watch:manager-seat";
 
@@ -1143,11 +1145,12 @@ export class RecorderHub extends DurableObject<Env> {
   // ── 指静脈の対応表 (内部 HTTP API、Refs ippoan/alc-app#436) ────────────────
 
   /**
-   * 「対応表を送って」の合図。**`KIOSK_TAG` の購読にだけ**送る (シリアル OTA の合図と同じ宛先)。
-   * どの端末の表かはキオスクが報告に載せる — 購読の attachment は端末を持たない。
+   * 「対応表を送って」の合図。**`KIOSK_TAG` と `MANAGER_SEAT_TAG` の購読にだけ**送る
+   * (席の Vein Base も一覧に出す — Refs ippoan/alc-app#862)。
+   * どの端末の表かは報告側が載せる — 購読の attachment は端末を持たない。
    */
   private handleVeinListRequest(): Response {
-    const sockets = this.ctx.getWebSockets(KIOSK_TAG);
+    const sockets = [...this.ctx.getWebSockets(KIOSK_TAG), ...this.ctx.getWebSockets(MANAGER_SEAT_TAG)];
     for (const ws of sockets) {
       this.send(ws, { type: "vein_list_request" });
     }

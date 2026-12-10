@@ -2111,7 +2111,8 @@ export async function getVeinStudyCheck(commandId: string): Promise<VeinStudyChe
 }
 
 /**
- * キオスクが自分の対応表を報告する。**キオスクの端末の token だけで送る** (`reportFirmware` と同じ)。
+ * キオスクが自分の対応表を報告する。**端末の token だけで送る** (`reportFirmware` と同じ) — キオスクの鍵、
+ * 運行管理者席は `scope: 'manager-device'` で席の鍵 (Refs ippoan/alc-app#862)。
  * どの端末の表かは server が token から決める。
  */
 export async function reportVeinFleet(report: {
@@ -2120,8 +2121,8 @@ export async function reportVeinFleet(report: {
   module_max?: number
   /** この画面の版 (`kioskAppVersion()`) */
   app_version?: string
-}): Promise<void> {
-  const jwt = await getKioskDeviceJwt?.()
+}, scope: 'default' | 'manager-device' = 'default'): Promise<void> {
+  const jwt = await (scope === 'manager-device' ? getManagerDeviceJwt : getKioskDeviceJwt)?.()
   if (!jwt) throw new Error('端末の登録が必要です')
   await bearerRequest<unknown>('/api/vein-fleet/report', jwt, {
     method: 'POST',

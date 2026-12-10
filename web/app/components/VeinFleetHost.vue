@@ -31,10 +31,10 @@
  * **開発用の遠隔操作もここで受ける** (Refs ippoan/alc-app-s3#352)。端末設定でオンにしたキオスクだけが、
  * 自分宛て (か全キオスク宛て) の `kiosk_command` を実行して返事を送る (`utils/kiosk-remote`)。
  */
-import { reportKioskCommandResult, reportVeinFleet } from '~/utils/api'
-import { loadVeinModuleEntries } from '~/utils/vein-db'
+import { reportKioskCommandResult } from '~/utils/api'
+import { reportVeinFleetTable } from '~/utils/vein-fleet-report'
 import { startVeinTendRunner } from '~/utils/vein-tend-queue'
-import { kioskAppVersion, kioskDeviceIdFromJwt, respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
+import { kioskDeviceIdFromJwt, respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
 
 const props = defineProps<{
   /** いまのタブがデモか。デモの間は合図を受けても報告しない */
@@ -48,29 +48,6 @@ const veinSerial = useVeinSerial()
 const serialOta = useSerialOta()
 /** 管理者の「画面を更新」(`page_update`) の入口 (`~/plugins/app-update.client` の gate。命令は Nuxt の外で届くので setup で取る) */
 const { $appUpdate } = useNuxtApp()
-
-async function report(): Promise<void> {
-  try {
-    const entries = await loadVeinModuleEntries()
-    // 登録人数は読めた回だけ載せる (外れていても対応表は送る)
-    const info = veinSerial.isConnected.value ? await veinSerial.syncInfo().catch(() => null) : null
-    await reportVeinFleet({
-      entries: entries.map(e => ({
-        module_id: e.moduleId,
-        employee_id: e.employeeId,
-        approved: e.approved,
-        version: e.updatedAt,
-        ...(e.registeredDeviceId ? { registered_device_id: e.registeredDeviceId } : {}),
-      })),
-      ...(info ? { module_users: info.users, module_max: info.max } : {}),
-      // 管理画面が古い画面へ命令を送らないように、画面の版も載せる (Refs ippoan/alc-app#813)
-      app_version: kioskAppVersion(),
-    })
-  }
-  catch (e) {
-    console.warn('[vein-fleet] 対応表を報告できませんでした:', e)
-  }
-}
 
 function onKioskCommand(data: unknown): void {
   if (props.demo) return
@@ -106,7 +83,7 @@ watch(isDeviceBusy, (busy) => {
 const fleetWatch = useTimecardWatch({
   getToken: () => useDeviceToken().getDeviceJwt(),
   onVeinListRequest: () => {
-    if (!props.demo) void report()
+    if (!props.demo) void reportVeinFleetTable(veinSerial)
   },
   onKioskCommand,
   onSerialOta: (target, deviceId) => { void onSerialOta(target, deviceId) },

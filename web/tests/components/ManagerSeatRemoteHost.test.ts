@@ -7,16 +7,25 @@ import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import ManagerSeatRemoteHost from '~/components/ManagerSeatRemoteHost.vue'
 import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
-const { reportKioskCommandResult } = vi.hoisted(() => ({ reportKioskCommandResult: vi.fn() }))
+const { reportKioskCommandResult, reportVeinFleet, loadVeinModuleEntries } = vi.hoisted(() => ({
+  reportKioskCommandResult: vi.fn(),
+  reportVeinFleet: vi.fn(),
+  loadVeinModuleEntries: vi.fn(),
+}))
 vi.mock('~/utils/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
   reportKioskCommandResult,
+  reportVeinFleet,
+}))
+vi.mock('~/utils/vein-db', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/utils/vein-db')>()),
+  loadVeinModuleEntries,
 }))
 
 const timecardWatch = vi.hoisted(() => vi.fn())
 mockNuxtImport('useTimecardWatch', () => timecardWatch)
 
-const vein = vi.hoisted(() => ({ isConnected: null as unknown as { value: boolean } }))
+const vein = vi.hoisted(() => ({ isConnected: null as unknown as { value: boolean }, syncInfo: vi.fn() }))
 mockNuxtImport('useVeinSerial', () => () => vein)
 
 const serialOta = vi.hoisted(() => ({ run: vi.fn(async () => 'updated'), enqueue: vi.fn(), runQueued: vi.fn(async () => {}) }))
@@ -31,6 +40,7 @@ interface WatchOptions {
   getToken: () => unknown
   onKioskCommand: (data: unknown) => void
   onSerialOta: (target: string, deviceId?: string) => void
+  onVeinListRequest: () => void
 }
 const watchOptions = (): WatchOptions => timecardWatch.mock.calls[0]![0] as WatchOptions
 
@@ -42,6 +52,22 @@ describe('ManagerSeatRemoteHost', () => {
     timecardWatch.mockReturnValue(watchHandle)
     managerToken.getManagerJwt.mockResolvedValue(SEAT_JWT)
     reportKioskCommandResult.mockResolvedValue(undefined)
+    reportVeinFleet.mockResolvedValue(undefined)
+    loadVeinModuleEntries.mockResolvedValue([{ employeeId: 'e1', moduleId: 10, updatedAt: '2026-12-10T00:00:00Z', approved: true }])
+    vein.syncInfo.mockResolvedValue({ users: 2, max: 100 })
+  })
+
+  it('★ 対応表の合図には席の鍵で答える (管理者の「指静脈の機体」一覧に席も出す。Refs ippoan/alc-app#862)', async () => {
+    vein.isConnected.value = true
+    await mountSuspended(ManagerSeatRemoteHost)
+    watchOptions().onVeinListRequest()
+    await flushPromises()
+    expect(reportVeinFleet).toHaveBeenCalledWith({
+      entries: [{ module_id: 10, employee_id: 'e1', approved: true, version: '2026-12-10T00:00:00Z' }],
+      module_users: 2,
+      module_max: 100,
+      app_version: 'dev',
+    }, 'manager-device')
   })
 
   it('描くものは無く、Vein Base が最初につながったときに席の鍵で 1 回だけ購読を張る。外したら止める', async () => {

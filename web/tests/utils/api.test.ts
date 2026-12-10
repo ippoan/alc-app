@@ -4206,6 +4206,15 @@ describe.skipIf(isLive)('端末の指静脈の一覧 (#436)', () => {
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer kiosk-jwt')
   })
 
+  it('★ reportVeinFleet: scope=manager-device は運行管理者席の鍵で送る (Refs ippoan/alc-app#862)', async () => {
+    initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => 'kiosk-jwt', async () => 'seat-jwt')
+    mockFetch.mockResolvedValueOnce(okJson({ ok: true }))
+    expect(await reportVeinFleet({ entries: [] }, 'manager-device')).toBeUndefined()
+    const [url, init] = mockFetch.mock.calls[0]
+    expect(url).toBe('/api/vein-fleet/report')
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer seat-jwt')
+  })
+
   it('reportVeinFleet: 端末の token が無ければ fetch せずに throw', async () => {
     initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => null)
     await expect(reportVeinFleet({ entries: [] })).rejects.toThrow('端末の登録が必要です')
