@@ -10,6 +10,8 @@ import {
   MANAGER_MANIFEST,
   BP_MANIFEST,
   TENKO_DESK_MANIFEST,
+  SHARE_MANIFEST,
+  manifestRoleFromRoute,
   type ManifestRole,
 } from '~/composables/useRoleManifest'
 
@@ -75,8 +77,17 @@ describe('useRoleManifest', () => {
     app.unmount()
   })
 
-  it('4 つの manifest は href も theme-color も別 (同じだと Chrome が区別できない)', () => {
-    const all = [DRIVER_MANIFEST, MANAGER_MANIFEST, BP_MANIFEST, TENKO_DESK_MANIFEST]
+  it('share は画面共有の manifest と sky の theme-color (別アプリとしてインストールさせる)', () => {
+    const role = ref<ManifestRole>('share')
+    const [result, app] = withSetup(() => useRoleManifest(role))
+    expect(result.manifestHref.value).toBe('/manifest-share.webmanifest')
+    expect(result.themeColor.value).toBe('#0369a1')
+    expect(result.manifest.value).toEqual(SHARE_MANIFEST)
+    app.unmount()
+  })
+
+  it('5 つの manifest は href も theme-color も別 (同じだと Chrome が区別できない)', () => {
+    const all = [DRIVER_MANIFEST, MANAGER_MANIFEST, BP_MANIFEST, TENKO_DESK_MANIFEST, SHARE_MANIFEST]
     const hrefs = all.map(m => m.href)
     const colors = all.map(m => m.themeColor)
     expect(new Set(hrefs).size).toBe(hrefs.length)
@@ -140,5 +151,20 @@ describe('useManifestRoleOverride', () => {
     a.value = 'tenko_desk'
     expect(useManifestRoleOverride().value).toBe('tenko_desk')
     a.value = null
+  })
+})
+
+describe('manifestRoleFromRoute (画面共有のアプリはパスで決まる)', () => {
+  it.each<[string, Record<string, unknown>, ManifestRole]>([
+    ['/share', {}, 'share'],
+    ['/share/', {}, 'share'],
+    // `?role=` が付いていてもパスが優先する
+    ['/share', { role: 'manager' }, 'share'],
+    ['/', { role: 'manager' }, 'manager'],
+    ['/', {}, 'driver'],
+    // 似た名前のパスは画面共有ではない
+    ['/shared', {}, 'driver'],
+  ])('%s %o → %s', (path, query, expected) => {
+    expect(manifestRoleFromRoute(path, query)).toBe(expected)
   })
 })

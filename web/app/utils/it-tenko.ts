@@ -18,14 +18,34 @@ export const IT_TENKO_ROOM_PREFIX = 'it-'
  */
 export const SCREEN_SHARE_ROOM_PREFIX = 'screen-'
 
+/**
+ * システム管理者に見せる画面共有の部屋の id の接頭辞。**`screen-` で始める** — signaling の DO は
+ * `screen-` で画面共有の部屋と見分けて「画面共有を終了」を中継するので、こちらも同じ扱いで通る。
+ * 振り分け (`splitRooms`) ではこちらを先に見て、運行管理者席の画面共有・着信から外す
+ */
+export const SYSADMIN_SCREEN_SHARE_ROOM_PREFIX = `${SCREEN_SHARE_ROOM_PREFIX}sys-`
+
+/** 画面共有の見せる先。運行管理者席 (`manager`) か、システム管理者タブ (`sysadmin`) */
+export type ScreenShareTarget = 'manager' | 'sysadmin'
+
 /** 画面共有の部屋の id を作る (`id` は共有のたびに振る一意な値) */
-export function screenShareRoomId(id: string): string {
-  return SCREEN_SHARE_ROOM_PREFIX + id
+export function screenShareRoomId(id: string, target: ScreenShareTarget = 'manager'): string {
+  return (target === 'sysadmin' ? SYSADMIN_SCREEN_SHARE_ROOM_PREFIX : SCREEN_SHARE_ROOM_PREFIX) + id
 }
 
-/** 画面共有の部屋か */
+/** 画面共有の部屋か (システム管理者に見せる部屋も含む) */
 export function isScreenShareRoom(roomId: string): boolean {
   return roomId.startsWith(SCREEN_SHARE_ROOM_PREFIX)
+}
+
+/** 画面共有で送り合う文字の時刻 (HH:MM) */
+export function formatShareTextTime(at: number): string {
+  return new Date(at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
+}
+
+/** システム管理者に見せる画面共有の部屋か */
+export function isSysAdminScreenShareRoom(roomId: string): boolean {
+  return roomId.startsWith(SYSADMIN_SCREEN_SHARE_ROOM_PREFIX)
 }
 
 /** 点呼の記録の id から、IT点呼 の通話の部屋の id を作る */
@@ -113,19 +133,22 @@ export function defaultJudgmentMethod(viaCall: boolean): ManagerJudgmentMethod {
 }
 
 /**
- * signaling の部屋の一覧を IT点呼 の部屋・画面共有の部屋・それ以外に分ける (順序は保つ)。
- * IT点呼 の受け画面は `it`、画面共有を見る部品は `screen`、遠隔点呼モニターは `remote` を使う
+ * signaling の部屋の一覧を IT点呼 の部屋・画面共有の部屋・システム管理者に見せる画面共有の部屋・
+ * それ以外に分ける (順序は保つ)。IT点呼 の受け画面は `it`、運行管理者席の画面共有は `screen`、
+ * システム管理者タブの画面共有は `sysScreen`、遠隔点呼モニターは `remote` を使う
  */
-export function splitRooms(rooms: readonly string[]): { it: string[], screen: string[], remote: string[] } {
+export function splitRooms(rooms: readonly string[]): { it: string[], screen: string[], sysScreen: string[], remote: string[] } {
   const it: string[] = []
   const screen: string[] = []
+  const sysScreen: string[] = []
   const remote: string[] = []
   for (const room of rooms) {
     if (isItTenkoRoom(room)) it.push(room)
+    else if (isSysAdminScreenShareRoom(room)) sysScreen.push(room)
     else if (isScreenShareRoom(room)) screen.push(room)
     else remote.push(room)
   }
-  return { it, screen, remote }
+  return { it, screen, sysScreen, remote }
 }
 
 /** その点呼の記録の IT点呼 の部屋が一覧に在ればその部屋の id、無ければ null (未完了の一覧の「通話中」) */

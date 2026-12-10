@@ -1,15 +1,18 @@
-import { screenShareRoomId } from '~/utils/it-tenko'
+import { screenShareRoomId, type ScreenShareTarget } from '~/utils/it-tenko'
 
 /** 「管理者が画面共有を終了しました」を出しておく時間 */
 export const SCREEN_SHARE_ENDED_NOTICE_MS = 5000
 
 export function useScreenShare() {
-  const webRtc = useWebRtc('device')
+  // 見る側 (管理者) が打った文字を受ける口も開く (`chat`)
+  const webRtc = useWebRtc('device', { chat: true })
 
   const isSharing = ref(false)
   /** 「画面共有」を押してから、共有が始まる (`isSharing`) か失敗して抜けるまで */
   const isStarting = ref(false)
   const roomId = ref<string | null>(null)
+  /** いまの共有の見せる先 (共有していない間は最後に選んだ先のまま) */
+  const target = ref<ScreenShareTarget>('manager')
   const error = ref<string | null>(null)
 
   const isMuted = ref(false)
@@ -25,7 +28,9 @@ export function useScreenShare() {
     endedByAdmin.value = false
   }
 
-  async function startSharing(signalingUrl: string) {
+  async function startSharing(signalingUrl: string, to: ScreenShareTarget = 'manager') {
+    if (isStarting.value || isSharing.value) return
+    target.value = to
     isStarting.value = true
     try {
       await beginSharing(signalingUrl)
@@ -62,7 +67,7 @@ export function useScreenShare() {
       console.warn('[ScreenShare] getUserMedia failed, continuing without mic:', e)
     }
 
-    const id = screenShareRoomId(crypto.randomUUID())
+    const id = screenShareRoomId(crypto.randomUUID(), target.value)
     roomId.value = id
 
     const wsUrl = signalingUrl.replace(/^https/, 'wss').replace(/^http:/, 'ws:')
@@ -129,12 +134,16 @@ export function useScreenShare() {
   return {
     isSharing: readonly(isSharing),
     roomId: readonly(roomId),
+    target: readonly(target),
+    isStarting: readonly(isStarting),
     error: readonly(error),
     isPeerConnected: webRtc.isPeerConnected,
     isConnected: webRtc.isConnected,
     isMuted: readonly(isMuted),
     endedByAdmin: readonly(endedByAdmin),
     remoteStream: webRtc.remoteStream,
+    /** 管理者から届いた文字 (古い順。共有をやめると空になる) */
+    receivedTexts: webRtc.receivedTexts,
     startSharing,
     stopSharing,
     toggleMute,

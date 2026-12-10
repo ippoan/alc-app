@@ -8,6 +8,7 @@ import ScreenShareSender from '~/components/ScreenShareSender.vue'
 
 const state = {
   isSharing: ref(false),
+  receivedTexts: ref<{ text: string, at: number }[]>([]),
   endedByAdmin: ref(false),
   error: ref<string | null>(null),
 }
@@ -21,10 +22,14 @@ mockNuxtImport('useScreenShare', () => () => ({
   isMuted: ref(false),
   endedByAdmin: state.endedByAdmin,
   remoteStream: ref(null),
+  receivedTexts: state.receivedTexts,
   startSharing: startSharingMock,
   stopSharing: vi.fn(),
   toggleMute: vi.fn(),
 }))
+
+const chime = vi.hoisted(() => ({ play: vi.fn() }))
+vi.mock('~/utils/chime', () => ({ playChime: chime.play }))
 
 // 「機体を使用中」の申告 (Refs ippoan/alc-app#425)。渡された source をそのまま取っておく
 const declareDeviceBusyMock = vi.fn()
@@ -35,6 +40,7 @@ const notice = (w: Awaited<ReturnType<typeof mountSuspended>>) => w.find('[data-
 beforeEach(() => {
   vi.clearAllMocks()
   state.isSharing.value = false
+  state.receivedTexts.value = []
   state.endedByAdmin.value = false
   state.error.value = null
 })
@@ -82,6 +88,34 @@ describe('ScreenShareSender — 画面共有の最中は端末の更新を始め
     expect(source()).toBe(true)
     state.isSharing.value = false
     expect(source()).toBe(false)
+    w.unmount()
+  })
+})
+
+// 見ている管理者が打った文字を、共有中のパネルに出す
+describe('ScreenShareSender — 管理者からのメッセージ', () => {
+  const box = (w: Awaited<ReturnType<typeof mountSuspended>>) => w.find('[data-testid="screen-share-received-texts"]')
+
+  it('★ 届くまでは出さず、届いたら時刻付きで古い順に並べ、届くたびに音を鳴らす', async () => {
+    state.isSharing.value = true
+    const w = await mountSuspended(ScreenShareSender)
+    expect(box(w).exists()).toBe(false)
+
+    state.receivedTexts.value = [{ text: '1 通目', at: new Date(2026, 11, 10, 9, 5).getTime() }]
+    await w.vm.$nextTick()
+    expect(box(w).text()).toContain('管理者からのメッセージ')
+    expect(box(w).text()).toContain('09:05')
+    expect(chime.play).toHaveBeenCalledTimes(1)
+
+    state.receivedTexts.value = [...state.receivedTexts.value, { text: '2 通目', at: Date.now() }]
+    await w.vm.$nextTick()
+    expect(box(w).text().indexOf('1 通目')).toBeLessThan(box(w).text().indexOf('2 通目'))
+    expect(chime.play).toHaveBeenCalledTimes(2)
+
+    // 共有をやめて空になったときは鳴らさない
+    state.receivedTexts.value = []
+    await w.vm.$nextTick()
+    expect(chime.play).toHaveBeenCalledTimes(2)
     w.unmount()
   })
 })

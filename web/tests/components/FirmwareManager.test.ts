@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mountSuspended } from '@nuxt/test-utils/runtime'
+import { ref } from 'vue'
+import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import type { FirmwareDevice } from '~/utils/api'
 import FirmwareManager from '~/components/FirmwareManager.vue'
 import AdminDashboard from '~/components/AdminDashboard.vue'
@@ -7,6 +8,15 @@ import BpNotifyManager from '~/components/BpNotifyManager.vue'
 import TenkoFilingManager from '~/components/TenkoFilingManager.vue'
 import TenkoOfficeManager from '~/components/TenkoOfficeManager.vue'
 import { resetDeviceNames } from '~/composables/useDeviceNames'
+
+// AdminDashboard は画面共有の知らせのために部屋の一覧を購読する。ここでは張らない
+mockNuxtImport('useActiveRooms', () => () => ({
+  activeRooms: ref<string[]>([]),
+  start: () => {},
+  stop: () => {},
+  reload: async () => true,
+}))
+
 
 // 管理者の画面のタブ「端末のファーム」(Refs ippoan/alc-app#403)。
 // api の 2 関数は mock、manifest の fetch と confirm は stubGlobal。
@@ -852,7 +862,7 @@ describe('AdminDashboard — 端末のファームのタブ', () => {
   // ファーム以外のタブの並び (17 個。端末の指静脈・血圧の通知は Refs ippoan/alc-app#436、点呼の届出は届出の様式のダウンロード、
   // 点呼の営業所は対面点呼の判定で使う所属)
   const TABS_BEFORE = [
-    '乗務員', '免許証', '送信キュー', 'Webhook', '中間点呼', 'リモートカメラ',
+    '乗務員', '画面共有', '免許証', '送信キュー', 'Webhook', '中間点呼', 'リモートカメラ',
     '拠点カメラ', 'カメラ一覧', '拠点カメラの録画', 'タイムカード', 'デバイス管理', '点呼', 'ハブ測定値', '端末の指静脈', '血圧の通知', 'アルコール検知メール',
     '点呼の届出', '点呼の営業所',
   ]

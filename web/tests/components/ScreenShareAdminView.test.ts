@@ -29,9 +29,13 @@ const startStreamingMock = vi.fn(async (..._args: unknown[]) => {})
 const disconnectMock = vi.fn()
 const sendEndShareMock = vi.fn()
 const remoteStreamRef = ref<unknown>(null)
+const isChatOpenRef = ref(true)
+const sendTextMock = vi.fn((_text: string) => true)
 const webRtcRoles: string[] = []
-mockNuxtImport('useWebRtc', () => (role: string) => {
+const webRtcOptions: unknown[] = []
+mockNuxtImport('useWebRtc', () => (role: string, options?: unknown) => {
   webRtcRoles.push(role)
+  webRtcOptions.push(options)
   return {
     isConnected: ref(false),
     isPeerConnected: ref(false),
@@ -40,6 +44,8 @@ mockNuxtImport('useWebRtc', () => (role: string) => {
     connect: connectMock,
     startStreaming: startStreamingMock,
     sendEndShare: sendEndShareMock,
+    isChatOpen: isChatOpenRef,
+    sendText: sendTextMock,
     disconnect: disconnectMock,
   }
 })
@@ -48,7 +54,7 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
 type Wrapper = Awaited<ReturnType<typeof mountView>>
 
-async function mountView(props: { 'disabled'?: boolean, 'onUpdate:viewing'?: (viewing: boolean) => void } = {}) {
+async function mountView(props: { 'disabled'?: boolean, 'target'?: 'manager' | 'sysadmin', 'onUpdate:viewing'?: (viewing: boolean) => void } = {}) {
   const wrapper = await mountSuspended(ScreenShareAdminView, { props })
   await flush()
   await wrapper.vm.$nextTick()
@@ -75,6 +81,9 @@ function makeMic() {
 beforeEach(() => {
   vi.clearAllMocks()
   webRtcRoles.length = 0
+  webRtcOptions.length = 0
+  isChatOpenRef.value = true
+  sendTextMock.mockImplementation(() => true)
   activeRoomsRef.value = []
   remoteStreamRef.value = null
   connectMock.mockImplementation(async () => {})
@@ -413,5 +422,107 @@ describe('ScreenShareAdminView — 「機体を使用中」の申告', () => {
     expect(isDeviceBusy.value).toBe(true)
     w.unmount()
     expect(isDeviceBusy.value).toBe(false)
+  })
+})
+
+// システム管理者タブ (`AdminDashboard`) が `target="sysadmin"` で置く
+describe('ScreenShareAdminView — システム管理者向け (target=sysadmin)', () => {
+  it('★ screen-sys- の部屋だけを並べ、手順は画面共有のアプリからの始め方を出す', async () => {
+    activeRoomsRef.value = ['screen-a', 'screen-sys-b', 'session-1']
+    const w = await mountView({ target: 'sysadmin' })
+    expect(rooms(w)).toHaveLength(1)
+    expect(rooms(w)[0]!.text()).toContain('screen-sys-b')
+    expect(w.find('[data-testid="screen-steps-sysadmin"]').text()).toContain('「システム管理者に画面を見せる」を押す')
+    expect(w.text()).not.toContain('画面右下の「画面共有」ボタンを押す')
+
+    await click(rooms(w)[0]!, w)
+    expect(connectMock).toHaveBeenCalledWith(expect.any(String), 'screen-sys-b')
+    w.unmount()
+  })
+
+  it('★ 既定 (運行管理者席) では screen-sys- の部屋を並べない', async () => {
+    activeRoomsRef.value = ['screen-a', 'screen-sys-b']
+    const w = await mountView()
+    expect(rooms(w)).toHaveLength(1)
+    expect(rooms(w)[0]!.text()).toContain('screen-a')
+    w.unmount()
+  })
+
+  it('部屋が無いときはシステム管理者向けの文を出す', async () => {
+    activeRoomsRef.value = ['screen-a']
+    const w = await mountView({ target: 'sysadmin' })
+    expect(w.text()).toContain('システム管理者への画面共有はありません')
+    w.unmount()
+  })
+})
+
+// 見ている管理者から、共有している側の画面へ文字を送る
+describe('ScreenShareAdminView — 相手の画面にメッセージを送る', () => {
+  const input = (w: Wrapper) => w.find('[data-testid="screen-text-input"]')
+  const send = (w: Wrapper) => w.find('[data-testid="screen-text-send"]')
+  const sent = (w: Wrapper) => w.find('[data-testid="screen-sent-texts"]')
+
+  async function viewing() {
+    activeRoomsRef.value = ['screen-sys-a']
+    const w = await mountView({ target: 'sysadmin' })
+    await click(rooms(w)[0]!, w)
+    return w
+  }
+
+  it('★ 文字の口 (chat) を開いて繋ぎ、送った文字を手元に並べて欄を空にする', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 10, 9, 5))
+    const w = await viewing()
+    expect(webRtcOptions).toEqual([{ chat: true }])
+    expect(sent(w).exists()).toBe(false)
+
+    await input(w).setValue('  右上の設定を押してください ')
+    await w.find('form').trigger('submit')
+    expect(sendTextMock).toHaveBeenCalledWith('右上の設定を押してください')
+    expect(sent(w).text()).toContain('09:05')
+    expect(sent(w).text()).toContain('右上の設定を押してください')
+    expect((input(w).element as HTMLInputElement).value).toBe('')
+    w.unmount()
+  })
+
+  it('空のときと口が開いていないときは送信を押せない。空で送っても何もしない', async () => {
+    const w = await viewing()
+    expect(send(w).attributes('disabled')).toBeDefined()
+    await w.find('form').trigger('submit')
+    expect(sendTextMock).not.toHaveBeenCalled()
+
+    await input(w).setValue('こんにちは')
+    expect(send(w).attributes('disabled')).toBeUndefined()
+    isChatOpenRef.value = false
+    await w.vm.$nextTick()
+    expect(send(w).attributes('disabled')).toBeDefined()
+    w.unmount()
+  })
+
+  it('★ 送れなかったら案内を出し、文字は欄に残す。次に送れたら案内は消える', async () => {
+    const w = await viewing()
+    sendTextMock.mockImplementation(() => false)
+    await input(w).setValue('こんにちは')
+    await w.find('form').trigger('submit')
+    expect(w.find('[data-testid="screen-text-error"]').text()).toContain('送れませんでした')
+    expect((input(w).element as HTMLInputElement).value).toBe('こんにちは')
+
+    sendTextMock.mockImplementation(() => true)
+    await w.find('form').trigger('submit')
+    expect(w.find('[data-testid="screen-text-error"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('視聴をやめたら、送った文字と書きかけを消す', async () => {
+    const w = await viewing()
+    await input(w).setValue('1 通目')
+    await w.find('form').trigger('submit')
+    await input(w).setValue('書きかけ')
+
+    await click(stopButton(w), w)
+    await click(rooms(w)[0]!, w)
+    expect(sent(w).exists()).toBe(false)
+    expect((input(w).element as HTMLInputElement).value).toBe('')
+    w.unmount()
   })
 })

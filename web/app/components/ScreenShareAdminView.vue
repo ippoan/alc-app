@@ -9,7 +9,7 @@
  * 止め方は 2 つ: 「視聴をやめる」は自分が抜けるだけで共有は続く。「画面共有を終了」は
  * 共有している側に合図を送って共有そのものを止めさせる (部屋が一覧から消えたら終わり)。
  */
-import { splitRooms } from '~/utils/it-tenko'
+import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils/it-tenko'
 
 /** 「画面共有を終了」を押してから、部屋が消えるのを待つ時間。過ぎたら失敗の文を出す */
 const END_SHARE_TIMEOUT_MS = 5000
@@ -17,7 +17,13 @@ const END_SHARE_TIMEOUT_MS = 5000
 const props = defineProps<{
   /** true の間は見始められない (IT点呼 の受け画面が、点呼を開いている間に渡す) */
   disabled?: boolean
+  /**
+   * どちら向けの画面共有を並べるか。既定は運行管理者席向け (`screen-`)。
+   * システム管理者タブは `sysadmin` (`screen-sys-`。運行者のハンバーガーの「システム管理者に画面を見せる」)
+   */
+  target?: ScreenShareTarget
 }>()
+const isSysAdmin = computed(() => props.target === 'sysadmin')
 const emit = defineEmits<{
   /** 視聴を始めた / やめた */
   'update:viewing': [viewing: boolean]
@@ -25,7 +31,26 @@ const emit = defineEmits<{
 
 const config = useRuntimeConfig()
 
-const webRtc = useWebRtc('admin')
+// 共有している側へ文字を送る口も開く (`chat`)
+const webRtc = useWebRtc('admin', { chat: true })
+
+// --- 共有している側へ送る文字 ---
+const textDraft = ref('')
+/** 自分が送った文字 (この視聴のあいだだけ。古い順) */
+const sentTexts = ref<{ text: string, at: number }[]>([])
+const textError = ref<string | null>(null)
+function sendText() {
+  const text = textDraft.value.trim()
+  if (!text) return
+  if (!webRtc.sendText(text)) {
+    textError.value = '送れませんでした。相手の画面がつながってからもう一度お試しください'
+    return
+  }
+  textError.value = null
+  sentTexts.value = [...sentTexts.value, { text, at: Date.now() }]
+  textDraft.value = ''
+}
+
 
 const { activeRooms, start: startWatchingRooms, stop: stopWatchingRooms, reload: reloadActiveRooms, markHandled } = useActiveRooms()
 const selectedRoomId = ref<string | null>(null)
@@ -59,7 +84,10 @@ function onFullscreenChange() {
   isFullscreen.value = !!document.fullscreenElement
 }
 
-const screenRooms = computed(() => splitRooms(activeRooms.value).screen)
+const screenRooms = computed(() => {
+  const rooms = splitRooms(activeRooms.value)
+  return isSysAdmin.value ? rooms.sysScreen : rooms.screen
+})
 
 const signalingWsUrl = (config.public.signalingUrl as string).replace(/^https/, 'wss').replace(/^http:/, 'ws:')
 
@@ -77,6 +105,9 @@ function clearEnding() {
 /** 自分の接続とマイクを手放す (共有している側は止めない) */
 function releaseView() {
   clearEnding()
+  sentTexts.value = []
+  textDraft.value = ''
+  textError.value = null
   webRtc.disconnect()
   adminMicStream?.getTracks().forEach(t => t.stop())
   adminMicStream = null
@@ -196,8 +227,14 @@ onUnmounted(() => {
 
     <!-- 運行者側の操作手順 -->
     <div class="rounded-lg bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-800">
-      <div class="font-semibold mb-1">運行者側の操作手順</div>
-      <ol class="list-decimal list-inside space-y-0.5 text-blue-700">
+      <div class="font-semibold mb-1">{{ isSysAdmin ? '画面を見せる側の操作手順' : '運行者側の操作手順' }}</div>
+      <ol v-if="isSysAdmin" class="list-decimal list-inside space-y-0.5 text-blue-700" data-testid="screen-steps-sysadmin">
+        <li>画面共有のアプリ (このサイトの /share) を開く</li>
+        <li>「システム管理者に画面を見せる」を押す</li>
+        <li>ブラウザの画面選択ダイアログで「画面全体」を選択して共有</li>
+        <li>このページの一覧に表示される (届くと音とバッジで知らせる)</li>
+      </ol>
+      <ol v-else class="list-decimal list-inside space-y-0.5 text-blue-700">
         <li>運行者タブを開く</li>
         <li>画面右下の「画面共有」ボタンを押す</li>
         <li>ブラウザの画面選択ダイアログで「画面全体」を選択して共有</li>
@@ -281,6 +318,35 @@ onUnmounted(() => {
             {{ selectedRoomId }}
           </div>
 
+          <!-- 共有している側へ文字を送る (相手の画面の共有パネルに出る) -->
+          <div class="rounded-lg border border-gray-200 bg-white p-3 space-y-2" data-testid="screen-text">
+            <div class="text-xs font-semibold text-gray-600">相手の画面にメッセージを送る</div>
+            <div v-if="sentTexts.length > 0" class="max-h-32 overflow-y-auto space-y-1" data-testid="screen-sent-texts">
+              <div v-for="(m, i) in sentTexts" :key="i" class="text-sm text-gray-800 whitespace-pre-wrap break-words">
+                <span class="text-xs text-gray-400 mr-1">{{ formatShareTextTime(m.at) }}</span>{{ m.text }}
+              </div>
+            </div>
+            <form class="flex gap-2" @submit.prevent="sendText">
+              <input
+                v-model="textDraft"
+                type="text"
+                maxlength="500"
+                placeholder="例: 右上の「デバイス設定」を押してください"
+                class="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                data-testid="screen-text-input"
+              >
+              <button
+                type="submit"
+                class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
+                :disabled="!textDraft.trim() || !webRtc.isChatOpen.value"
+                data-testid="screen-text-send"
+              >
+                送信
+              </button>
+            </form>
+            <div v-if="textError" class="text-xs text-red-600" data-testid="screen-text-error">{{ textError }}</div>
+          </div>
+
           <div v-if="endError" class="rounded-lg bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-700" data-testid="screen-end-error">
             {{ endError }}
           </div>
@@ -325,7 +391,7 @@ onUnmounted(() => {
         </div>
 
         <div v-else-if="screenRooms.length === 0" class="text-center py-8 text-gray-400 text-sm">
-          画面共有中の運行者はいません
+          {{ isSysAdmin ? 'システム管理者への画面共有はありません' : '画面共有中の運行者はいません' }}
         </div>
 
         <div

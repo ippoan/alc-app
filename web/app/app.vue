@@ -117,7 +117,7 @@ onMounted(async () => {
 // `start_url` の `?role=manager` はトップ画面の activeRole が読むので、インストールした
 // アプリから起動したときもロールが保たれる。
 const route = useRoute()
-const manifestRole = computed(() => manifestRoleFromQuery(route.query))
+const manifestRole = computed(() => manifestRoleFromRoute(route.path, route.query))
 // 画面の中で役割を切り替えたら、その役割の manifest を指す (`useManifestRoleOverride` 参照)
 const manifestRoleOverride = useManifestRoleOverride()
 const { manifestHref, themeColor } = useRoleManifest(computed(() => manifestRoleOverride.value ?? manifestRole.value))

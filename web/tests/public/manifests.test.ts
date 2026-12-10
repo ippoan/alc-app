@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { DRIVER_MANIFEST, MANAGER_MANIFEST, BP_MANIFEST, TENKO_DESK_MANIFEST } from '~/composables/useRoleManifest'
+import { DRIVER_MANIFEST, MANAGER_MANIFEST, BP_MANIFEST, TENKO_DESK_MANIFEST, SHARE_MANIFEST } from '~/composables/useRoleManifest'
 
 const publicDir = resolve(import.meta.dirname!, '../../public')
 
@@ -15,6 +15,8 @@ const manager = readManifest('manifest-manager.webmanifest')
 const bp = readManifest('manifest-bp.webmanifest')
 // 運行管理者側の IT点呼 の受け画面を別アイコンで入れるための 4 本目 (Refs ippoan/alc-app#387)
 const itTenko = readManifest('manifest-it-tenko.webmanifest')
+// システム管理者に画面を見せる専用ページ (`/share`) を別アイコンで入れるための 5 本目
+const share = readManifest('manifest-share.webmanifest')
 
 describe('public/manifest-*.webmanifest', () => {
   it.each([
@@ -22,6 +24,7 @@ describe('public/manifest-*.webmanifest', () => {
     ['manager', manager],
     ['bp', bp],
     ['it-tenko', itTenko],
+    ['share', share],
   ])('%s は Chrome のインストール要件のキーを持つ', (_name, m) => {
     for (const key of ['id', 'start_url', 'name', 'short_name', 'icons', 'display', 'scope']) {
       expect(m[key], key).toBeTruthy()
@@ -40,9 +43,9 @@ describe('public/manifest-*.webmanifest', () => {
   })
 
   it('id と start_url が互いに違う (同じだと Chrome が「インストール済み」と扱う)', () => {
-    const ids = [driver.id, manager.id, bp.id, itTenko.id]
-    const startUrls = [driver.start_url, manager.start_url, bp.start_url, itTenko.start_url]
-    const names = [driver.name, manager.name, bp.name, itTenko.name]
+    const ids = [driver.id, manager.id, bp.id, itTenko.id, share.id]
+    const startUrls = [driver.start_url, manager.start_url, bp.start_url, itTenko.start_url, share.start_url]
+    const names = [driver.name, manager.name, bp.name, itTenko.name, share.name]
     expect(new Set(ids).size).toBe(ids.length)
     expect(new Set(startUrls).size).toBe(startUrls.length)
     expect(new Set(names).size).toBe(names.length)
@@ -64,17 +67,21 @@ describe('public/manifest-*.webmanifest', () => {
     expect(itTenko.start_url).toBe('/?role=tenko_desk')
     expect(itTenko.name).toBe('点呼受付')
     expect(itTenko.short_name).toBe('点呼受付')
+    // 画面共有のアプリは専用ページを開く (manifest の役割もパスで決まる)
+    expect(share.id).toBe('/share')
+    expect(share.start_url).toBe('/share')
+    expect(share.name).toBe('画面共有')
   })
 
   it('start_url は相対パス (public repo に実ホスト名を書かない)', () => {
-    for (const m of [driver, manager, bp, itTenko]) {
+    for (const m of [driver, manager, bp, itTenko, share]) {
       expect(m.start_url.startsWith('/')).toBe(true)
       expect(m.id.startsWith('/')).toBe(true)
     }
   })
 
   it('launch_handler focus-existing — OS からの起動は既存ウィンドウにフォーカスし 2 つ目を開かない (Refs #204)', () => {
-    for (const m of [driver, manager, bp, itTenko]) {
+    for (const m of [driver, manager, bp, itTenko, share]) {
       expect(m.launch_handler).toEqual({ client_mode: 'focus-existing' })
     }
   })
@@ -84,10 +91,11 @@ describe('public/manifest-*.webmanifest', () => {
     expect(manager.theme_color).toBe(MANAGER_MANIFEST.themeColor)
     expect(bp.theme_color).toBe(BP_MANIFEST.themeColor)
     expect(itTenko.theme_color).toBe(TENKO_DESK_MANIFEST.themeColor)
+    expect(share.theme_color).toBe(SHARE_MANIFEST.themeColor)
   })
 
-  it('theme_color は 4 つとも別 (タスクバーとタイトルバーで見分ける)', () => {
-    const colors = [driver, manager, bp, itTenko].map(m => m.theme_color)
+  it('theme_color は 5 つとも別 (タスクバーとタイトルバーで見分ける)', () => {
+    const colors = [driver, manager, bp, itTenko, share].map(m => m.theme_color)
     expect(new Set(colors).size).toBe(colors.length)
   })
 
@@ -97,6 +105,7 @@ describe('public/manifest-*.webmanifest', () => {
     ['運行管理者', manager, 'manager', MANAGER_MANIFEST.themeColor],
     ['血圧端末', bp, 'bp', BP_MANIFEST.themeColor],
     ['点呼受付', itTenko, 'it-tenko', TENKO_DESK_MANIFEST.themeColor],
+    ['画面共有', share, 'share', SHARE_MANIFEST.themeColor],
   ] as const
   const sharedPngs = ['icon-192.png', 'icon-512.png'].map(f => readFileSync(resolve(publicDir, f)))
 
@@ -152,5 +161,7 @@ describe('public/manifest-*.webmanifest', () => {
     expect(() => readManifest(BP_MANIFEST.href.slice(1))).not.toThrow()
     expect(TENKO_DESK_MANIFEST.href).toBe('/manifest-it-tenko.webmanifest')
     expect(() => readManifest(TENKO_DESK_MANIFEST.href.slice(1))).not.toThrow()
+    expect(SHARE_MANIFEST.href).toBe('/manifest-share.webmanifest')
+    expect(() => readManifest(SHARE_MANIFEST.href.slice(1))).not.toThrow()
   })
 })

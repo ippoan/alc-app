@@ -1,0 +1,131 @@
+<script setup lang="ts">
+/**
+ * 画面共有のアプリ (`/share`。manifest は `manifest-share.webmanifest`)。
+ *
+ * パソコンの画面全体をシステム管理者に見せる。見る側はシステム管理者タブの「画面共有」
+ * (`AdminDashboard` → `ScreenShareAdminView target="sysadmin"`)。共有が届くとそこにバッジと音が出る。
+ * 管理者が打った文字はこの画面に大きく出す。
+ *
+ * 点呼の画面とは別のウィンドウに置けるので、alc-app のどの画面 (どの役割) を操作していても共有は切れない。
+ * ログインは要らない (signaling の画面共有の部屋は鍵を求めない。開発用の印がある端末だけ鍵を付けて繋ぐ)
+ */
+import { playChime } from '~/utils/chime'
+import { formatShareTextTime } from '~/utils/it-tenko'
+
+useHead({ title: '画面共有' })
+
+const config = useRuntimeConfig()
+const signalingUrl = config.public.signalingUrl as string
+
+const { isSharing, isStarting, error, isPeerConnected, isConnected, isMuted, endedByAdmin, receivedTexts, remoteStream, startSharing, stopSharing, toggleMute } = useScreenShare()
+
+/** この端末のブラウザが画面共有を出せるか (スマホ・タブレットの多くは出せない) */
+const canShare = ref(true)
+onMounted(() => {
+  canShare.value = typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+})
+
+const statusLabel = computed(() => {
+  if (isPeerConnected.value) return 'システム管理者が見ています'
+  if (isConnected.value) return 'システム管理者を待っています'
+  return '接続中...'
+})
+
+// 管理者の声 (視聴している側のマイク) を流す
+const audioRef = ref<HTMLAudioElement | null>(null)
+watch(remoteStream, (stream) => {
+  if (audioRef.value) audioRef.value.srcObject = stream
+})
+
+// 管理者から文字が届いたら音で知らせる
+watch(() => receivedTexts.value.length, (now, before) => {
+  if (now > before) playChime()
+})
+
+/** 新しいメッセージを先頭に (いちばん目に入る所に最新を出す) */
+const textsNewestFirst = computed(() => [...receivedTexts.value].reverse())
+</script>
+
+<template>
+  <div class="flex-1 flex flex-col items-center px-4 py-8">
+    <div class="w-full max-w-xl space-y-6">
+      <h1 class="text-2xl font-bold text-gray-800 text-center">画面共有</h1>
+
+      <div v-if="!canShare" class="rounded-xl bg-amber-50 border border-amber-200 px-5 py-4 text-amber-800" data-testid="share-unsupported">
+        この端末では画面共有できません。パソコンの Chrome か Edge で開いてください。
+      </div>
+
+      <!-- 共有していない -->
+      <template v-else-if="!isSharing">
+        <p class="text-gray-600 text-center">
+          困ったときは、このボタンでシステム管理者にパソコンの画面を見せられます。
+        </p>
+        <div v-if="endedByAdmin" class="rounded-xl bg-amber-50 border border-amber-200 px-5 py-3 text-amber-800 text-center" data-testid="share-ended-by-admin">
+          システム管理者が画面共有を終了しました
+        </div>
+        <div v-if="error" class="rounded-xl bg-red-50 border border-red-200 px-5 py-3 text-red-700 text-center" data-testid="share-error">
+          {{ error }}
+        </div>
+        <button
+          class="w-full py-5 rounded-2xl bg-sky-700 hover:bg-sky-800 text-white text-xl font-bold shadow transition-colors disabled:opacity-50"
+          :disabled="isStarting"
+          data-testid="share-start"
+          @click="startSharing(signalingUrl, 'sysadmin')"
+        >
+          {{ isStarting ? '準備しています...' : 'システム管理者に画面を見せる' }}
+        </button>
+        <p class="text-sm text-gray-500 text-center">
+          押したあと、出てきた画面で「画面全体」を選んで「共有」を押してください。
+        </p>
+      </template>
+
+      <!-- 共有中 -->
+      <template v-else>
+        <div
+          class="flex items-center gap-3 rounded-2xl px-5 py-4 text-white"
+          :class="isPeerConnected ? 'bg-green-600' : 'bg-amber-500'"
+          data-testid="share-status"
+        >
+          <span class="w-3 h-3 rounded-full bg-white animate-pulse" />
+          <span class="text-lg font-bold flex-1">{{ statusLabel }}</span>
+        </div>
+
+        <!-- 管理者からのメッセージ (最新が上) -->
+        <div class="rounded-2xl bg-white border border-gray-200 p-5 space-y-3" data-testid="share-texts">
+          <h2 class="text-sm font-semibold text-gray-600">システム管理者からのメッセージ</h2>
+          <p v-if="textsNewestFirst.length === 0" class="text-gray-400">まだありません</p>
+          <div
+            v-for="(m, i) in textsNewestFirst"
+            :key="receivedTexts.length - i"
+            class="rounded-xl px-4 py-3 whitespace-pre-wrap break-words"
+            :class="i === 0 ? 'bg-blue-50 border border-blue-200 text-xl text-gray-900' : 'text-base text-gray-600'"
+            data-testid="share-text"
+          >
+            <div class="text-xs text-gray-400 mb-1">{{ formatShareTextTime(m.at) }}</div>
+            {{ m.text }}
+          </div>
+        </div>
+
+        <div class="flex gap-3">
+          <button
+            class="flex-1 py-3 rounded-xl font-semibold transition-colors"
+            :class="isMuted ? 'bg-red-100 hover:bg-red-200 text-red-700' : 'bg-gray-100 hover:bg-gray-200 text-gray-700'"
+            data-testid="share-mute"
+            @click="toggleMute"
+          >
+            {{ isMuted ? 'マイク: ミュート中' : 'マイク: ON' }}
+          </button>
+          <button
+            class="flex-1 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold transition-colors"
+            data-testid="share-stop"
+            @click="stopSharing"
+          >
+            共有をやめる
+          </button>
+        </div>
+      </template>
+
+      <audio ref="audioRef" autoplay playsinline class="hidden" />
+    </div>
+  </div>
+</template>

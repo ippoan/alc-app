@@ -471,6 +471,13 @@ describe('useActiveRooms', () => {
       expect(callingRooms.value).toEqual([])
     })
 
+    // ★ システム管理者に見せる画面共有は席の着信ではない (見るのはシステム管理者タブ)。数えると警告デバイスが鳴る
+    it('★ システム管理者に見せる画面共有の部屋 (screen-sys-) は最初から数えない', () => {
+      const { callingRooms, activeRooms } = startWithRooms(['screen-sys-a', 'screen-b'])
+      expect(activeRooms.value).toEqual(['screen-sys-a', 'screen-b'])
+      expect(callingRooms.value).toEqual(['screen-b'])
+    })
+
     it.each([['遠隔点呼', 'room-a'], ['IT点呼', 'it-s1']])('★ 判定を保存した %s の部屋は、通話を抜けて一覧に残っていても数えない', (_label, roomId) => {
       const { callingRooms, setJoined, markHandled } = startWithRooms([roomId])
 

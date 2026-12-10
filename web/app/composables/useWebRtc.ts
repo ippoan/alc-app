@@ -39,6 +39,22 @@ export interface UseWebRtcOptions {
    * 届く offer に答えるときに載るので、こちらから offer を出し直さない (相手の offer と衝突させない)
    */
   sendLater?: boolean
+  /**
+   * 画面共有の文字の口 (データチャネル `chat`) を作る。見る側 (admin) が打った文字を、共有している側 (device) に出す。
+   * **両端で `negotiated` (id 固定) で作る** — ondatachannel を待たないので、どちらが先に作っても同じ口になり、
+   * signaling は何も中継しない。片方しか作らない (古い版の相手) と口は開かず、送れないだけ
+   */
+  chat?: boolean
+}
+
+/** 画面共有の文字の口のチャネル id (両端で同じ値) */
+const CHAT_CHANNEL_ID = 1
+
+/** 画面共有の文字の口に流す 1 通 */
+export interface ShareText {
+  text: string
+  /** 受けた (送った) 時刻 (ms) */
+  at: number
 }
 
 export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = {}) {
@@ -73,6 +89,11 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
    * (Refs ippoan/alc-app#827)。caps を受けた・送り尽くした・切断したら false。遠隔点呼 (room) では常に false
    */
   const capsWaiting = ref(false)
+  /** 画面共有の文字の口 (`options.chat` のときだけ。開いていなければ送れない) */
+  const chatChannel = shallowRef<RTCDataChannel | null>(null)
+  const isChatOpen = ref(false)
+  /** 相手から届いた文字 (古い順)。切断で空にする */
+  const receivedTexts = ref<ShareText[]>([])
 
   let ws: WebSocket | null = null
   let pc: RTCPeerConnection | null = null
@@ -213,11 +234,39 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     stopCapsHello = ch ? startCapsHello(ch) : null
   }, { flush: 'sync' })
 
+  function openChatChannel(conn: RTCPeerConnection) {
+    const ch = conn.createDataChannel('chat', { negotiated: true, id: CHAT_CHANNEL_ID })
+    chatChannel.value = ch
+    ch.onopen = () => { if (chatChannel.value === ch) isChatOpen.value = true }
+    ch.onclose = () => { if (chatChannel.value === ch) isChatOpen.value = false }
+    ch.onmessage = (event) => {
+      if (chatChannel.value !== ch) return
+      try {
+        const data = JSON.parse(String(event.data)) as { type?: unknown, text?: unknown }
+        if (data.type === 'text' && typeof data.text === 'string' && data.text) {
+          receivedTexts.value = [...receivedTexts.value, { text: data.text, at: Date.now() }]
+        }
+      }
+      catch { /* 壊れた frame は捨てる */ }
+    }
+  }
+
+  /** 画面共有の文字を相手へ送る。口が開いていない・空文字なら送らずに false */
+  function sendText(text: string): boolean {
+    const t = text.trim()
+    const ch = chatChannel.value
+    if (!t || !ch || !isChatOpen.value) return false
+    ch.send(JSON.stringify({ type: 'text', text: t }))
+    return true
+  }
+
   /** extraIceServers = cam-room の見る側が signaling から受け取った TURN の中継 (無ければ STUN だけ) */
   function createPeerConnection(extraIceServers: RTCIceServer[] = []) {
     pc = new RTCPeerConnection(extraIceServers.length
       ? { ...rtcConfig, iceServers: [...rtcConfig.iceServers!, ...extraIceServers] }
       : rtcConfig)
+
+    if (options.chat) openChatChannel(pc)
 
     pc.onicecandidate = (event) => {
       log('onicecandidate:', event.candidate ? event.candidate.candidate : '(gathering complete)')
@@ -565,6 +614,9 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     ptzChannel.value = null
     camAudioSender.value = null
     capsWaiting.value = false
+    chatChannel.value = null
+    isChatOpen.value = false
+    receivedTexts.value = []
   }
 
   onUnmounted(() => disconnect())
@@ -580,6 +632,9 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     ptzChannel: computed(() => ptzChannel.value),
     camAudioSender: computed(() => camAudioSender.value),
     capsWaiting: readonly(capsWaiting),
+    isChatOpen: readonly(isChatOpen),
+    receivedTexts: readonly(receivedTexts),
+    sendText,
     connect,
     startStreaming,
     sendEndShare,

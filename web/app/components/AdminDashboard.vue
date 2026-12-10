@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { splitRooms } from '~/utils/it-tenko'
+import { playChime } from '~/utils/chime'
+
 const config = useRuntimeConfig()
 const { user, logout } = useAuth()
 
@@ -31,6 +34,7 @@ function disconnectRtc() {
  */
 const TABS = [
   { key: 'employees', label: '乗務員' },
+  { key: 'screen_share', label: '画面共有' },
   { key: 'license', label: '免許証' },
   { key: 'queue', label: '送信キュー' },
   { key: 'webhooks', label: 'Webhook' },
@@ -69,6 +73,20 @@ function toTabKey(v: string | undefined): TabKey {
 const activeTab = ref<TabKey>(toTabKey(props.initialTab))
 watch(activeTab, tab => emit('update:tab', tab))
 const cameraActive = computed(() => activeTab.value === 'camera')
+
+// --- システム管理者に見せる画面共有の知らせ (運行者のハンバーガーの「システム管理者に画面を見せる」) ---
+// どのタブを開いていても、届いている数をタブのバッジと上の帯で出し、新しく届いたら音を鳴らす。
+// 部屋の一覧はアプリ全体で 1 本の購読 (`useActiveRooms`) を借りる
+const { activeRooms, start: startWatchingRooms, stop: stopWatchingRooms, reload: reloadActiveRooms } = useActiveRooms()
+const sysScreenRooms = computed(() => splitRooms(activeRooms.value).sysScreen)
+watch(sysScreenRooms, (now, before) => {
+  if (now.some(id => !before.includes(id))) playChime()
+})
+onMounted(() => {
+  startWatchingRooms()
+  void reloadActiveRooms()
+})
+onUnmounted(() => stopWatchingRooms())
 </script>
 
 <template>
@@ -83,6 +101,11 @@ const cameraActive = computed(() => activeTab.value === 'camera')
           @click="activeTab = tab.key"
         >
           {{ tab.label }}
+          <span
+            v-if="tab.key === 'screen_share' && sysScreenRooms.length > 0"
+            class="ml-1 inline-flex items-center justify-center min-w-5 h-5 px-1 rounded-full bg-red-500 text-white text-xs font-bold"
+            data-testid="admin-screen-share-badge"
+          >{{ sysScreenRooms.length }}</span>
         </button>
       </div>
       <div class="flex items-center gap-2 ml-auto text-sm">
@@ -91,7 +114,24 @@ const cameraActive = computed(() => activeTab.value === 'camera')
       </div>
     </div>
 
+    <!-- 画面共有が届いている (画面共有タブ以外を開いているときだけ) -->
+    <div
+      v-if="sysScreenRooms.length > 0 && activeTab !== 'screen_share'"
+      class="mx-4 mt-3 flex items-center gap-3 rounded-lg bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-800"
+      data-testid="admin-screen-share-banner"
+    >
+      <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+      <span class="flex-1">運行者から画面共有が届いています ({{ sysScreenRooms.length }} 件)</span>
+      <button class="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700" @click="activeTab = 'screen_share'">
+        見る
+      </button>
+    </div>
+
     <div class="flex-1 overflow-y-auto px-4 py-4">
+      <div v-if="activeTab === 'screen_share'">
+        <ScreenShareAdminView target="sysadmin" />
+      </div>
+
       <div v-if="activeTab === 'employees'">
         <EmployeeList />
       </div>
