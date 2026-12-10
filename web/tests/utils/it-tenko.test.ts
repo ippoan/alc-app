@@ -84,6 +84,12 @@ describe('utils/it-tenko', () => {
   })
 
   describe('splitRooms', () => {
+    it('★ IT点呼 のテスト着信 (seat-test-<席>_it…) は IT点呼 に、遠隔のテスト着信は遠隔に並べる', () => {
+      expect(splitRooms(['seat-test-alarm-a_itabc', 'seat-test-alarm-a_abc'])).toEqual({
+        it: ['seat-test-alarm-a_itabc'], screen: [], sysScreen: [], remote: ['seat-test-alarm-a_abc'],
+      })
+    })
+
     it('IT点呼・画面共有・それ以外の 3 つに分ける (順序は保つ)', () => {
       expect(splitRooms(['it-session-2', 'session-1', 'screen-abc', 'it-session-1', 'session-3', 'screen-def'])).toEqual({
         it: ['it-session-2', 'it-session-1'],

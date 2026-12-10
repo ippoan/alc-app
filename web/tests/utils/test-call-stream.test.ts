@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createTestCallStream, seatTestRoomId, SEAT_TEST_ROOM_PREFIX } from '~/utils/test-call-stream'
+import { createTestCallStream, isSeatTestItRoom, sampleTenkoSession, seatTestRoomId, SEAT_TEST_ROOM_PREFIX } from '~/utils/test-call-stream'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -14,6 +14,23 @@ describe('seatTestRoomId', () => {
     const rand = id.slice(id.lastIndexOf('_') + 1)
     expect(rand).toMatch(/^[0-9a-f]{32}$/)
     expect(id).toMatch(/^[a-zA-Z0-9_-]+$/)
+  })
+})
+
+describe('IT点呼 のテスト着信', () => {
+  it('★ IT点呼 は乱数の頭に it を付け、isSeatTestItRoom で見分ける (遠隔は付けない)', () => {
+    const it_ = seatTestRoomId('alarm-x', 'it')
+    expect(it_.slice(it_.lastIndexOf('_') + 1)).toMatch(/^it[0-9a-f]{32}$/)
+    expect(isSeatTestItRoom(it_)).toBe(true)
+    expect(isSeatTestItRoom(seatTestRoomId('alarm-x'))).toBe(false)
+    expect(isSeatTestItRoom('it-session-1')).toBe(false)
+  })
+})
+
+describe('sampleTenkoSession', () => {
+  it('判定待ちの見本 (id と場所を入れる)', () => {
+    const s = sampleTenkoSession('room-1', 'テスト着信')
+    expect(s).toMatchObject({ id: 'room-1', location: 'テスト着信', status: 'judgment_pending', alcohol_result: 'pass', systolic: 124 })
   })
 })
 

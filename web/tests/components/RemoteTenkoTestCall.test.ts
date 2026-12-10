@@ -30,7 +30,7 @@ const pageUpdate = vi.hoisted(() => ({ run: vi.fn() }))
 vi.mock('~/utils/page-update', () => ({ runPageUpdate: pageUpdate.run }))
 
 vi.mock('~/utils/test-call-stream', () => ({
-  seatTestRoomId: (seat: string) => `seat-test-${seat}_r`,
+  seatTestRoomId: (seat: string, kind = 'remote') => `seat-test-${seat}_${kind === 'it' ? 'it' : ''}r`,
   createTestCallStream: () => ({ stream: streamUtil.stream, stop: streamUtil.stop }),
 }))
 
@@ -182,6 +182,13 @@ describe('RemoteTenkoTestCall', () => {
     await flushPromises()
     expect(find(w, 'test-call-page-update-message').text()).toBe('更新が終わりました (v0.0.2)')
     expect(find(w, 'test-call-page-update').attributes('disabled')).toBeUndefined()
+  })
+
+  it('★ 着信の種類で IT点呼 を選ぶと、IT点呼 のテスト着信の部屋に入る', async () => {
+    const w = await mountReady()
+    await find(w, 'test-call-kind').find('input[value="it"]').setValue(true)
+    await startCall(w)
+    expect(rtc.connect.mock.calls[0]![1]).toBe('seat-test-alarm-0123456789abcdef_itr')
   })
 
   it('一覧を読めなければその旨を出す', async () => {

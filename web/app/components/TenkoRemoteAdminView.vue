@@ -4,7 +4,7 @@ import { tenkoStatusLabel } from '~/utils/tenko-status'
 import { getEmployeeById, getEmployees, getTenkoSession, getDeviceSettings, getDriverInfo } from '~/utils/api'
 import { tenkoTypeLabel } from '~/utils/tenko-type'
 import { alcoholResultLabel, alcoholTone } from '~/utils/alcohol'
-import { isSeatTestRoom } from '~/utils/test-call-stream'
+import { isSeatTestRoom, sampleTenkoSession } from '~/utils/test-call-stream'
 import { isWindows7 } from '~/utils/legacy-browser'
 
 const props = defineProps<{
@@ -244,7 +244,7 @@ async function startCall(roomId: string) {
   setJoined(roomId)
   // テスト着信 (システム管理者の「テスト着信」) には点呼の記録が無いので、見本の点呼データを出す
   if (isSeatTestRoom(roomId)) {
-    liveSession.value = sampleSession(roomId, 'テスト着信')
+    liveSession.value = sampleTenkoSession(roomId, 'テスト着信')
     liveEmployeeName.value = '見本 運転者'
   }
   else {
@@ -282,37 +282,11 @@ async function startCall(roomId: string) {
  */
 const trial = ref<{ label: string, deviceIds: string[] } | null>(null)
 
-/**
- * 試験で点呼の欄に出す見本 (乗務員と繋がないので本物の点呼は無い)。画面には「見本」と出し、
- * 判定・運転者情報 (本物の社員を引く口) は出さない
- */
-function sampleSession(id: string, location: string | null): TenkoSession {
-  const now = new Date().toISOString()
-  const ok = 'ok'
-  return {
-    id, tenant_id: '', employee_id: 'sample', schedule_id: null,
-    tenko_type: 'pre_operation', status: 'judgment_pending',
-    identity_verified_at: now, identity_face_photo_url: null, measurement_id: null,
-    alcohol_result: 'pass', alcohol_value: 0, alcohol_tested_at: now, alcohol_face_photo_url: null,
-    temperature: 36.5, systolic: 124, diastolic: 78, pulse: 72, medical_measured_at: now, medical_manual_input: false,
-    instruction_confirmed_at: null, report_vehicle_road_status: null, report_driver_alternation: null,
-    report_no_report: null, report_submitted_at: null, location,
-    responsible_manager_name: null, cancel_reason: null, interrupted_at: null, resumed_at: null,
-    resume_reason: null, resumed_by_user_id: null,
-    self_declaration: { illness: false, fatigue: false, sleep_deprivation: false, declared_at: now },
-    safety_judgment: { status: 'pass', failed_items: [], judged_at: now, medical_diffs: null },
-    daily_inspection: { brakes: ok, tires: ok, lights: ok, steering: ok, wipers: ok, mirrors: ok, horn: ok, seatbelts: ok, inspected_at: now },
-    carrying_items_checked: null, started_at: now, completed_at: null, created_at: now, updated_at: now,
-    manager_judgment: null, manager_judgment_reason: null, manager_judgment_by: null,
-    carins_cert_no: null, carins_vehicle_id: null, carins_expires_on: null, carins_matched_by: null,
-  }
-}
-
 async function startTrial(label: string, deviceIds: string[]) {
   if (isCallActive.value) endCall()
   const generation = ++callGeneration
   trial.value = { label, deviceIds }
-  liveSession.value = sampleSession('trial', label)
+  liveSession.value = sampleTenkoSession('trial', label)
   liveEmployeeName.value = '見本 運転者'
   selectedRoomId.value = 'trial'
   isCallActive.value = true

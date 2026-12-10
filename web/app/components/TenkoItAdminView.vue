@@ -38,6 +38,7 @@
 import type { TenkoSession } from '~/types'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, getEmployees, getTenkoSession, listTenkoSessions } from '~/utils/api'
 import { IT_TENKO_METHOD, defaultJudgmentMethod, identityMethodLabel, itTenkoRoomOf, itTenkoSessionId, splitRooms } from '~/utils/it-tenko'
+import { isSeatTestItRoom, sampleTenkoSession } from '~/utils/test-call-stream'
 import { IT_TENKO_POLL_INTERVAL_MS } from '~/composables/useItTenkoCall'
 import type { ApiEmployee } from '~/types'
 
@@ -177,6 +178,7 @@ function employeeName(employeeId: string) {
 
 /** 着信の行に出す名前。未完了の一覧に在る記録なら乗務員名、まだ無ければ部屋の id */
 function roomLabel(roomId: string) {
+  if (isSeatTestItRoom(roomId)) return 'テスト着信 (見本)'
   const s = pending.value.find(p => p.id === itTenkoSessionId(roomId))
   return s ? employeeName(s.employee_id) : roomId
 }
@@ -232,7 +234,8 @@ function request(target: Target) {
 
 /** 着信の行・未完了の行 (部屋が在る) の「通話する」 */
 function requestCall(roomId: string) {
-  const sessionId = itTenkoSessionId(roomId)
+  // IT点呼 のテスト着信は点呼の記録が無い (部屋の id を記録の代わりに持つ。開くときに見本を出す)
+  const sessionId = isSeatTestItRoom(roomId) ? roomId : itTenkoSessionId(roomId)
   if (sessionId) request({ sessionId, roomId })
 }
 
@@ -318,6 +321,9 @@ const opened = ref<Target | null>(null)
 const session = ref<TenkoSession | null>(null)
 /** 開いている点呼の運転者の本人確認の方法 (表示の文)。記録に無い・知らない値は null = 行を出さない */
 const identityLabel = computed(() => identityMethodLabel(session.value?.identity_method))
+
+/** IT点呼 のテスト着信を開いている (見本の点呼・判定は保存しない) */
+const testCall = computed(() => !!opened.value?.roomId && isSeatTestItRoom(opened.value.roomId))
 
 /** 通話の全画面で、映像に重ねた点呼の情報を最小化しているか (開くたびに開いた状態から始める) */
 const infoCollapsed = ref(false)
@@ -423,8 +429,10 @@ async function startCall(roomId: string, sessionId: string, gen: number): Promis
   connecting.value = false
   isCallActive.value = true
   setJoined(roomId)
-  // scope は点呼の記録を引く getTenkoSession と同じ席の鍵
-  callRecording.start({ sessionId, side: 'manager', localAudio: audioStream, remoteStream: webRtc.remoteStream, scope: 'manager-device' })
+  // scope は点呼の記録を引く getTenkoSession と同じ席の鍵。テスト着信は点呼の記録が無いので録画しない
+  if (!isSeatTestItRoom(roomId)) {
+    callRecording.start({ sessionId, side: 'manager', localAudio: audioStream, remoteStream: webRtc.remoteStream, scope: 'manager-device' })
+  }
   return true
 }
 
@@ -446,6 +454,11 @@ async function open(target: Target) {
   callError.value = null
   if (target.roomId && !await startCall(target.roomId, target.sessionId, gen)) return
   opened.value = target
+  // テスト着信は記録を引かず、見本の点呼を出す (判定は保存しない)
+  if (target.roomId && isSeatTestItRoom(target.roomId)) {
+    session.value = sampleTenkoSession(target.sessionId, 'テスト着信')
+    return
+  }
   await fetchSession(target.sessionId, gen)
   if (gen !== generation || !target.roomId) return
   // 通話中だけ引き直す (通話なしで開いたときは上の 1 回だけ)
@@ -682,7 +695,7 @@ onUnmounted(() => {
               <div v-show="!infoCollapsed" class="flex-1 min-h-0 overflow-y-auto" data-testid="it-call-side-body">
                 <ItTenkoSessionFacts
                   :session="session"
-                  :driver-name="employeeName(session.employee_id)"
+                  :driver-name="testCall ? '見本 運転者' : employeeName(session.employee_id)"
                   :identity-label="identityLabel"
                   :started-at="formatTime(session.started_at ?? session.created_at)"
                   layout="grid"
@@ -693,12 +706,16 @@ onUnmounted(() => {
         </TenkoVideoCall>
         <div v-else class="flex h-full items-center justify-center text-sm text-gray-400">通話をつないでいます…</div>
 
-        <div class="absolute top-3 left-1/2 -translate-x-1/2 z-10 rounded-full bg-black/60 px-4 py-1 text-sm font-bold text-white">
-          通話中の IT点呼
+        <div
+          class="absolute top-3 left-1/2 -translate-x-1/2 z-10 rounded-full px-4 py-1 text-sm font-bold text-white"
+          :class="testCall ? 'bg-amber-500' : 'bg-black/60'"
+          data-testid="it-call-title"
+        >
+          {{ testCall ? 'テスト着信 — 点呼データは見本です (判定は保存しません)' : '通話中の IT点呼' }}
         </div>
         <div class="absolute top-3 right-3 z-10 flex gap-2">
           <button
-            v-if="session"
+            v-if="session && !testCall"
             class="px-4 py-2 text-sm rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium shadow-lg transition-colors"
             @click="showDriverInfoPanel = !showDriverInfoPanel"
           >
@@ -731,6 +748,7 @@ onUnmounted(() => {
           :session="session"
           :manager-id="manager?.id ?? null"
           :default-method="defaultJudgmentMethod(true)"
+          :dry-run="testCall"
           scope="manager-device"
           @judged="onJudged"
         />

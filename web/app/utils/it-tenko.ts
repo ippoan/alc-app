@@ -10,6 +10,8 @@
  * 画面共有の部屋の接頭辞もここに置く (共有する側 `useScreenShare` と見る側が同じ関数を使う)。
  */
 
+import { isSeatTestItRoom } from './test-call-stream'
+
 export const IT_TENKO_ROOM_PREFIX = 'it-'
 
 /**
@@ -143,7 +145,8 @@ export function splitRooms(rooms: readonly string[]): { it: string[], screen: st
   const sysScreen: string[] = []
   const remote: string[] = []
   for (const room of rooms) {
-    if (isItTenkoRoom(room)) it.push(room)
+    // IT点呼 のテスト着信 (システム管理者の「テスト着信」) も IT点呼 に並べる
+    if (isItTenkoRoom(room) || isSeatTestItRoom(room)) it.push(room)
     else if (isSysAdminScreenShareRoom(room)) sysScreen.push(room)
     else if (isScreenShareRoom(room)) screen.push(room)
     else remote.push(room)
