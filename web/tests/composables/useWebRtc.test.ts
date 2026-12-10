@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { withSetup } from '../helpers/with-setup'
 import { devDeviceJwt } from '../helpers/dummy-jwt'
-import { useWebRtc, SIGNALING_REJECTED_MESSAGE } from '~/composables/useWebRtc'
+import { useWebRtc, SIGNALING_REJECTED_MESSAGE, SHARE_IMAGE_MAX_CHARS } from '~/composables/useWebRtc'
 import {
   DEV_SIGNALING_TOKEN_UNAVAILABLE_MESSAGE, noteDeviceToken, type DeviceTokenKind,
 } from '~/utils/token-selection'
@@ -757,6 +757,62 @@ describe('useWebRtc', () => {
       cur.onclose()
       old.onopen()
       expect(rtc.isChatOpen.value).toBe(false)
+    })
+  })
+
+  // 見る側 (管理者) が送る画像と、共有している側が知らせる「その端末でできること」
+  describe('画面共有の文字の口: 画像と、できることの連絡', () => {
+    async function opened(role: 'device' | 'admin') {
+      const rtc = useWebRtc(role, { chat: true })
+      await rtc.connect('wss://sig.example.com', 'screen-sys-a')
+      const ch = getPc().chatChannels[0]!
+      ch.onopen()
+      return { rtc, ch }
+    }
+
+    it('★ 画像の data URL を送り、届いた画像を古い順に並べる。切断で空にする', async () => {
+      vi.setSystemTime(new Date('2026-12-10T10:00:00Z'))
+      const { rtc, ch } = await opened('admin')
+      expect(rtc.sendImage('data:image/jpeg;base64,AAA')).toBe(true)
+      expect(ch.send).toHaveBeenCalledWith(JSON.stringify({ type: 'image', src: 'data:image/jpeg;base64,AAA' }))
+
+      ch.onmessage({ data: JSON.stringify({ type: 'image', src: 'data:image/png;base64,B' }) })
+      expect(rtc.receivedImages.value).toEqual([{ src: 'data:image/png;base64,B', at: Date.parse('2026-12-10T10:00:00Z') }])
+      rtc.disconnect()
+      expect(rtc.receivedImages.value).toEqual([])
+    })
+
+    it('★ 画像でない・大きすぎるものは送らず、届いても捨てる', async () => {
+      const { rtc, ch } = await opened('device')
+      const huge = `data:image/jpeg;base64,${'A'.repeat(SHARE_IMAGE_MAX_CHARS)}`
+      expect(rtc.sendImage('javascript:alert(1)')).toBe(false)
+      expect(rtc.sendImage(huge)).toBe(false)
+      expect(ch.send).not.toHaveBeenCalled()
+
+      ch.onmessage({ data: JSON.stringify({ type: 'image', src: 'https://evil.example/x.png' }) })
+      ch.onmessage({ data: JSON.stringify({ type: 'image', src: huge }) })
+      ch.onmessage({ data: JSON.stringify({ type: 'image', src: 3 }) })
+      expect(rtc.receivedImages.value).toEqual([])
+    })
+
+    it('口が開いていなければ画像も送れない', async () => {
+      const rtc = useWebRtc('admin', { chat: true })
+      await rtc.connect('wss://sig.example.com', 'screen-sys-a')
+      expect(rtc.sendImage('data:image/jpeg;base64,AAA')).toBe(false)
+    })
+
+    it('★ できること (前に出せるか) を送り、届いたら peerCaps に持つ。切断で null に戻す', async () => {
+      const { rtc, ch } = await opened('device')
+      expect(rtc.sendCaps({ canRestore: false })).toBe(true)
+      expect(ch.send).toHaveBeenCalledWith(JSON.stringify({ type: 'caps', canRestore: false }))
+
+      expect(rtc.peerCaps.value).toBeNull()
+      ch.onmessage({ data: JSON.stringify({ type: 'caps', canRestore: 'yes' }) })
+      expect(rtc.peerCaps.value).toBeNull()
+      ch.onmessage({ data: JSON.stringify({ type: 'caps', canRestore: true }) })
+      expect(rtc.peerCaps.value).toEqual({ canRestore: true })
+      rtc.disconnect()
+      expect(rtc.peerCaps.value).toBeNull()
     })
   })
 

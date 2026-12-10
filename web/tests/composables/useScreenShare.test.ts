@@ -52,6 +52,9 @@ describe('useScreenShare', () => {
   let mockGetUserMedia: ReturnType<typeof vi.fn>
   // useWebRtc が受けた「画面共有を終了」の合図の連番 / 相手 (見る側) が居るか
   let endShareCount: ReturnType<typeof ref<number>>
+  // 文字の口が開いているか / その端末でできることを送った記録
+  let isChatOpen: ReturnType<typeof ref<boolean>>
+  const mockSendCaps = vi.fn()
   let isPeerConnected: ReturnType<typeof ref<boolean>>
 
   afterEach(() => {
@@ -80,7 +83,12 @@ describe('useScreenShare', () => {
 
     endShareCount = ref(0)
     isPeerConnected = ref(false)
+    isChatOpen = ref(false)
     useWebRtcMock.mockReturnValue({
+      isChatOpen,
+      sendCaps: mockSendCaps,
+      receivedTexts: ref([]),
+      receivedImages: ref([]),
       isConnected: ref(false),
       isPeerConnected,
       remoteStream: ref(null),
@@ -560,5 +568,30 @@ describe('useScreenShare', () => {
       app.unmount()
       expect(blocked()).toBe(0)
     })
+  })
+})
+
+describe('useScreenShare — その端末でできることを見る側へ知らせる', () => {
+  it('★ 決まったら送り、文字の口が開くたび (つなぎ直しも) に送り直す。決まる前に開いても送らない', async () => {
+    const isChatOpen = ref(false)
+    const sendCaps = vi.fn()
+    useWebRtcMock.mockReturnValue({
+      isChatOpen, sendCaps, endShareCount: ref(0), isPeerConnected: ref(false), isConnected: ref(false),
+      remoteStream: ref(null), receivedTexts: ref([]), receivedImages: ref([]),
+      connect: vi.fn(), startStreaming: vi.fn(), disconnect: vi.fn(),
+    })
+    const [ss, app] = withSetup(() => useScreenShare())
+    isChatOpen.value = true
+    await nextTick()
+    expect(sendCaps).not.toHaveBeenCalled()
+
+    ss.setCaps({ canRestore: false })
+    expect(sendCaps).toHaveBeenLastCalledWith({ canRestore: false })
+    isChatOpen.value = false
+    await nextTick()
+    isChatOpen.value = true
+    await nextTick()
+    expect(sendCaps).toHaveBeenCalledTimes(2)
+    app.unmount()
   })
 })

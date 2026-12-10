@@ -15,13 +15,16 @@ const state = {
   isMuted: ref(false),
   endedByAdmin: ref(false),
   receivedTexts: ref<{ text: string, at: number }[]>([]),
+  receivedImages: ref<{ src: string, at: number }[]>([]),
   remoteStream: ref<unknown>(null),
 }
+const setCapsMock = vi.fn()
 const startSharingMock = vi.fn()
 const stopSharingMock = vi.fn()
 const toggleMuteMock = vi.fn()
 mockNuxtImport('useScreenShare', () => () => ({
   ...state,
+  setCaps: setCapsMock,
   startSharing: startSharingMock,
   stopSharing: stopSharingMock,
   toggleMute: toggleMuteMock,
@@ -32,6 +35,10 @@ vi.mock('~/utils/chime', () => ({ playChime: chime.play }))
 
 // 端末の鍵の受け渡し (中継の iframe)。頼んだ相手と結果だけ差し替える
 const key = vi.hoisted(() => ({ request: vi.fn(async (..._args: unknown[]): Promise<string | null> => 'device-jwt') }))
+// ウィンドウの最小化・元に戻す (Additional Windowing Controls)。結果だけ差し替える
+const win = vi.hoisted(() => ({ minimize: vi.fn(async () => true), restore: vi.fn(async () => true) }))
+vi.mock('~/utils/window-controls', () => ({ minimizeWindow: win.minimize, restoreWindow: win.restore }))
+
 vi.mock('~/utils/share-app', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/share-app')>()),
   requestShareKey: key.request,
@@ -57,7 +64,11 @@ beforeEach(() => {
   state.isMuted.value = false
   state.endedByAdmin.value = false
   state.receivedTexts.value = []
+  state.receivedImages.value = []
   state.remoteStream.value = null
+  win.minimize.mockImplementation(async () => true)
+  // 既定: 共有を始めると共有中になる
+  startSharingMock.mockImplementation(async () => { state.isSharing.value = true })
   setDisplayMedia(true)
   key.request.mockImplementation(async () => 'device-jwt')
   // happy-dom の iframe は窓を持たないので、中継の iframe の窓を差し替える
@@ -181,7 +192,8 @@ describe('ScreenShareApp — 共有中', () => {
     expect(chime.play).toHaveBeenCalledTimes(2)
 
     const items = w.findAll('[data-testid="share-text"]')
-    expect(items.map(i => i.text())).toEqual(['09:06 2 通目', '09:05 1 通目'])
+    expect(items.map(i => i.find('div').text())).toEqual(['09:06', '09:05'])
+    expect(items.map(i => i.text())).toEqual([expect.stringContaining('2 通目'), expect.stringContaining('1 通目')])
     expect(items[0]!.classes()).toContain('text-xl')
     expect(items[1]!.classes()).not.toContain('text-xl')
 
@@ -224,6 +236,82 @@ describe('ScreenShareApp — 中継の iframe が無いとき', () => {
     await flushPromises()
     expect(key.request).not.toHaveBeenCalled()
     expect(startSharingMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})
+
+describe('ScreenShareApp — 最小化と、届いたら前に出す', () => {
+  async function started() {
+    const w = await mountSuspended(SharePage)
+    await byId(w, 'share-start').trigger('click')
+    await flushPromises()
+    return w
+  }
+
+  it('★ 共有が始まったら最小化し、できたことを見る側へ知らせる (手で最小化の案内は出さない)', async () => {
+    const w = await started()
+    expect(win.minimize).toHaveBeenCalledTimes(1)
+    expect(setCapsMock).toHaveBeenCalledWith({ canRestore: true })
+    expect(byId(w, 'share-manual-minimize').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 最小化できない端末は、見る側へ「前に出せない」と知らせ、手で最小化してよい旨を出す', async () => {
+    win.minimize.mockImplementation(async () => false)
+    const w = await started()
+    expect(setCapsMock).toHaveBeenCalledWith({ canRestore: false })
+    expect(byId(w, 'share-manual-minimize').text()).toContain('最小化してかまいません')
+    w.unmount()
+  })
+
+  it('共有が始まらなかったら最小化しない', async () => {
+    startSharingMock.mockImplementation(async () => {})
+    const w = await started()
+    expect(win.minimize).not.toHaveBeenCalled()
+    expect(setCapsMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ 文字・画像が届くたびに前に出す (音も鳴らす)。消えたときは何もしない', async () => {
+    state.isSharing.value = true
+    const w = await mountSuspended(SharePage)
+    state.receivedImages.value = [{ src: 'data:image/jpeg;base64,AAA', at: 1 }]
+    await w.vm.$nextTick()
+    expect(win.restore).toHaveBeenCalledTimes(1)
+    expect(chime.play).toHaveBeenCalledTimes(1)
+    state.receivedTexts.value = [{ text: 'こんにちは', at: 2 }]
+    await w.vm.$nextTick()
+    expect(win.restore).toHaveBeenCalledTimes(2)
+    state.receivedTexts.value = []
+    state.receivedImages.value = []
+    await w.vm.$nextTick()
+    expect(win.restore).toHaveBeenCalledTimes(2)
+    w.unmount()
+  })
+
+  it('★ 文字と画像を届いた順に混ぜ、最新を上に大きく出す', async () => {
+    state.isSharing.value = true
+    state.receivedTexts.value = [{ text: '1 通目', at: new Date(2026, 11, 10, 9, 5).getTime() }]
+    state.receivedImages.value = [{ src: 'data:image/jpeg;base64,AAA', at: new Date(2026, 11, 10, 9, 6).getTime() }]
+    const w = await mountSuspended(SharePage)
+    const items = w.findAll('[data-testid="share-image"], [data-testid="share-text"]')
+    expect(items.map(i => i.attributes('data-testid'))).toEqual(['share-image', 'share-text'])
+    const img = items[0]!.find('img')
+    expect(img.attributes('src')).toBe('data:image/jpeg;base64,AAA')
+    expect(img.classes()).toContain('max-h-[60vh]')
+    expect(items[1]!.text()).toContain('1 通目')
+    w.unmount()
+  })
+
+  it('同じ時刻に届いたものも 2 つとも出す (2 つ目の画像は小さく)', async () => {
+    state.isSharing.value = true
+    state.receivedTexts.value = [{ text: 'a', at: 5 }]
+    state.receivedImages.value = [{ src: 'data:image/png;base64,B', at: 5 }]
+    const w = await mountSuspended(SharePage)
+    const items = w.findAll('[data-testid="share-image"], [data-testid="share-text"]')
+    expect(items).toHaveLength(2)
+    expect(items.map(i => i.attributes('data-testid'))).toEqual(['share-text', 'share-image'])
+    expect(items[1]!.find('img').classes()).toContain('max-h-40')
     w.unmount()
   })
 })

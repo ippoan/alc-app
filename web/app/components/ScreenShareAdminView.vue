@@ -10,6 +10,7 @@
  * 共有している側に合図を送って共有そのものを止めさせる (部屋が一覧から消えたら終わり)。
  */
 import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils/it-tenko'
+import { shrinkImage } from '~/utils/share-image'
 import { SHARE_APP_ORIGIN } from '~/composables/useRoleManifest'
 
 /** 「画面共有を終了」を押してから、部屋が消えるのを待つ時間。過ぎたら失敗の文を出す */
@@ -35,21 +36,56 @@ const config = useRuntimeConfig()
 // 共有している側へ文字を送る口も開く (`chat`)
 const webRtc = useWebRtc('admin', { chat: true })
 
-// --- 共有している側へ送る文字 ---
+// --- 共有している側へ送る文字・画像 ---
+const SEND_FAILED = '送れませんでした。相手の画面がつながってからもう一度お試しください'
 const textDraft = ref('')
-/** 自分が送った文字 (この視聴のあいだだけ。古い順) */
-const sentTexts = ref<{ text: string, at: number }[]>([])
+/** 自分が送った文字・画像 (この視聴のあいだだけ。古い順) */
+const sentTexts = ref<{ text: string | null, src: string | null, at: number }[]>([])
 const textError = ref<string | null>(null)
 function sendText() {
   const text = textDraft.value.trim()
   if (!text) return
   if (!webRtc.sendText(text)) {
-    textError.value = '送れませんでした。相手の画面がつながってからもう一度お試しください'
+    textError.value = SEND_FAILED
     return
   }
   textError.value = null
-  sentTexts.value = [...sentTexts.value, { text, at: Date.now() }]
+  sentTexts.value = [...sentTexts.value, { text, src: null, at: Date.now() }]
   textDraft.value = ''
+}
+
+/** 画像を縮めている途中 */
+const isSendingImage = ref(false)
+/** 画像を縮めて (データチャネルの 1 通に収まる大きさ) 送る */
+async function sendImageFile(file: Blob) {
+  isSendingImage.value = true
+  const src = await shrinkImage(file)
+  isSendingImage.value = false
+  if (!src) {
+    textError.value = 'この画像は送れませんでした (読めない・大きすぎる)'
+    return
+  }
+  if (!webRtc.sendImage(src)) {
+    textError.value = SEND_FAILED
+    return
+  }
+  textError.value = null
+  sentTexts.value = [...sentTexts.value, { text: null, src, at: Date.now() }]
+}
+/** 「画像」ボタンで選んだファイル */
+function onPickImage(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) void sendImageFile(file)
+}
+/** 文字の欄に画像を貼り付けた (スクリーンショットの Ctrl+V)。文字の貼り付けはそのまま */
+function onPaste(event: ClipboardEvent) {
+  const item = [...(event.clipboardData?.items ?? [])].find(i => i.type.startsWith('image/'))
+  const file = item?.getAsFile()
+  if (!file) return
+  event.preventDefault()
+  void sendImageFile(file)
 }
 
 
@@ -342,10 +378,15 @@ onUnmounted(() => {
 
           <!-- 共有している側へ文字を送る (相手の画面の共有パネルに出る) -->
           <div class="rounded-lg border border-gray-200 bg-white p-3 space-y-2" data-testid="screen-text">
-            <div class="text-xs font-semibold text-gray-600">相手の画面にメッセージを送る</div>
-            <div v-if="sentTexts.length > 0" class="max-h-32 overflow-y-auto space-y-1" data-testid="screen-sent-texts">
+            <div class="text-xs font-semibold text-gray-600">相手の画面にメッセージ・画像を送る</div>
+            <div v-if="webRtc.peerCaps.value?.canRestore === false" class="rounded bg-amber-50 border border-amber-200 px-2 py-1 text-xs text-amber-800" data-testid="screen-peer-no-restore">
+              この端末は、メッセージが届いても画面共有のアプリを自動で前に出せません。相手が画面共有のアプリを開くまで見えないことがあります。声でも伝えてください
+            </div>
+            <div v-if="sentTexts.length > 0" class="max-h-48 overflow-y-auto space-y-1" data-testid="screen-sent-texts">
               <div v-for="(m, i) in sentTexts" :key="i" class="text-sm text-gray-800 whitespace-pre-wrap break-words">
-                <span class="text-xs text-gray-400 mr-1">{{ formatShareTextTime(m.at) }}</span>{{ m.text }}
+                <span class="text-xs text-gray-400 mr-1">{{ formatShareTextTime(m.at) }}</span>
+                <img v-if="m.src" :src="m.src" alt="送った画像" class="inline-block max-h-24 rounded border border-gray-200 align-top" data-testid="screen-sent-image">
+                <template v-else>{{ m.text }}</template>
               </div>
             </div>
             <form class="flex gap-2" @submit.prevent="sendText">
@@ -353,10 +394,19 @@ onUnmounted(() => {
                 v-model="textDraft"
                 type="text"
                 maxlength="500"
-                placeholder="例: 右上の「デバイス設定」を押してください"
+                placeholder="例: 右上の「デバイス設定」を押してください (画像は貼り付けでも送れます)"
                 class="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 data-testid="screen-text-input"
+                @paste="onPaste"
               >
+              <label
+                class="px-3 py-2 rounded-lg border border-gray-300 text-sm text-gray-700 hover:bg-gray-50"
+                :class="!webRtc.isChatOpen.value || isSendingImage ? 'opacity-50 pointer-events-none' : 'cursor-pointer'"
+                data-testid="screen-image-pick"
+              >
+                {{ isSendingImage ? '送信中...' : '画像' }}
+                <input type="file" accept="image/*" class="hidden" data-testid="screen-image-input" @change="onPickImage">
+              </label>
               <button
                 type="submit"
                 class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50"

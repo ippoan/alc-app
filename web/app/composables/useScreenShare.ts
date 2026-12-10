@@ -1,4 +1,5 @@
 import { screenShareRoomId, type ScreenShareTarget } from '~/utils/it-tenko'
+import type { ShareCaps } from '~/composables/useWebRtc'
 
 /** 「管理者が画面共有を終了しました」を出しておく時間 */
 export const SCREEN_SHARE_ENDED_NOTICE_MS = 5000
@@ -117,6 +118,17 @@ export function useScreenShare() {
     isMuted.value = false
   }
 
+  // その端末でできること (自動で前に出せるか) を見る側へ知らせる。文字の口が開いたとき (つなぎ直しも) と、
+  // 決まったとき (`setCaps`) に送る。決まっていなければ送らない (見る側は何も出さない)
+  let caps: ShareCaps | null = null
+  function setCaps(next: ShareCaps) {
+    caps = next
+    webRtc.sendCaps(next)
+  }
+  watch(webRtc.isChatOpen, (open) => {
+    if (open && caps) webRtc.sendCaps(caps)
+  })
+
   // 運行管理者が「画面共有を終了」を押した: 共有を止め、その旨を数秒出す。
   // 見る側が抜けただけ (`peer_left`)・回線の瞬断では止めない
   watch(webRtc.endShareCount, () => {
@@ -148,6 +160,9 @@ export function useScreenShare() {
     remoteStream: webRtc.remoteStream,
     /** 管理者から届いた文字 (古い順。共有をやめると空になる) */
     receivedTexts: webRtc.receivedTexts,
+    /** 管理者から届いた画像 (古い順。共有をやめると空になる) */
+    receivedImages: webRtc.receivedImages,
+    setCaps,
     startSharing,
     stopSharing,
     toggleMute,
