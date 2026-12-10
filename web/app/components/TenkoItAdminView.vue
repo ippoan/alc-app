@@ -16,6 +16,10 @@
  * 登録すると席 (localStorage) が id を覚え、「変更」を押すまで残る。運行管理者タブ・遠隔点呼が
  * 共有する ID (`useManagerAuth`) は引き継がないし、そこへ書き込みもしない。
  *
+ * **未登録の席に IT点呼 の着信が来たら、「通話する」を待たずに確認を全画面で出す** (指静脈の機体が
+ * つながっていれば指を置くだけで照合し、当たればそのまま通話を開く。社員番号でもよい)。キャンセルした着信には
+ * 出し直さない。
+ *
  * 警告デバイスに社員証か運転免許証をタッチしても登録できる (打刻はしない)。登録済みの席では
  * 確認なしでその人に切り替わる。受けるのは、点呼を開いていないときだけ。
  *
@@ -288,10 +292,17 @@ function changeManager() {
   clearManager()
 }
 
-function cancelIdInput() {
+/** 確認を閉じる (着信は残る) */
+function closeIdInput() {
   waiting.value = null
   idInput.value = ''
   idError.value = null
+}
+
+/** 確認の「キャンセル」。閉じた着信には、自動では確認を出し直さない */
+function cancelIdInput() {
+  if (waiting.value?.roomId) dismissedRooms.add(waiting.value.roomId)
+  closeIdInput()
 }
 
 // --- 通話と点呼の記録 ---
@@ -451,6 +462,8 @@ onMounted(() => {
   void loadEmployeeNames()
   refresh()
   startWatchingRooms()
+  // 開いた時点で鳴っている着信にも出す (登録済みかは loadManager が保存から同期で決めている)
+  autoConfirm()
 })
 
 // 部屋が増減した = 新しい IT点呼 が始まった / 終わった
@@ -503,6 +516,33 @@ async function onCardTouch(lookupId: string): Promise<void> {
   if (waiting.value) await open(waiting.value)
 }
 useSeatCardRead(lookupId => void onCardTouch(lookupId))
+
+// --- 未登録の席に IT点呼 の着信が来たら、押されるのを待たずに確認を全画面で出す ---
+// 指静脈の機体がつながっていれば指を置くだけで照合し、当たればそのまま通話を開く (2026-12-10 ユーザー指示)。
+// 出すのは着信 (`callingRooms`) の IT点呼 だけ。キャンセルした着信には出し直さない
+
+/** 確認をキャンセルした着信の部屋 (部屋が消えたら忘れる) */
+const dismissedRooms = new Set<string>()
+
+function autoConfirm() {
+  if (unmounted || manager.value || waiting.value || opened.value || connecting.value || registering.value > 0) return
+  if (props.blocked || screenViewing.value || seatExpired.value) return
+  const roomId = splitRooms(callingRooms.value).it.find(r => !dismissedRooms.has(r))
+  if (roomId) requestCall(roomId)
+}
+
+watch(
+  () => [callingRooms.value, manager.value, waiting.value, opened.value, connecting.value, registering.value,
+    props.blocked, screenViewing.value, seatExpired.value],
+  autoConfirm,
+)
+
+// 確認を待っている間に着信の部屋が消えた (乗務員がやめた): 確認を閉じる。閉じた着信の印も、部屋が消えたら忘れる
+watch(activeRooms, (rooms) => {
+  for (const r of dismissedRooms) if (!rooms.includes(r)) dismissedRooms.delete(r)
+  const roomId = waiting.value?.roomId
+  if (roomId && !rooms.includes(roomId)) closeIdInput()
+})
 
 onUnmounted(() => {
   unmounted = true
@@ -763,15 +803,20 @@ onUnmounted(() => {
     </div>
   </div>
 
-  <!-- 未登録のまま開こうとしたとき: 社員番号で席に登録してから開く (顔認証はしない) -->
+  <!-- 未登録のまま開こうとしたとき・未登録の席に IT点呼 の着信が来たとき: 指静脈 (機体がつながっていれば
+       指を置くだけ) か社員番号で席に登録し、そのまま開く (顔認証はしない) -->
   <div
     v-if="waiting"
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
     data-testid="it-manager-id"
   >
-    <div class="bg-white rounded-2xl p-4 shadow-xl w-full max-w-lg mx-2">
-      <h3 class="text-lg font-semibold text-gray-800 mb-1">点呼開始前の確認</h3>
-      <p class="text-sm text-gray-500 mb-4">管理者の社員番号を入力してください</p>
+    <div class="bg-white rounded-2xl p-4 shadow-xl w-full max-w-lg mx-2 max-h-[95vh] overflow-y-auto">
+      <h3 class="text-lg font-semibold text-gray-800 mb-1">
+        {{ waiting.roomId ? 'IT点呼 の着信' : '点呼開始前の確認' }}
+      </h3>
+      <p class="text-sm text-gray-500">運行管理者の確認ができたら、そのまま{{ waiting.roomId ? '通話をつなぎます' : '開きます' }}</p>
+      <ItTenkoVeinRegister :on-employee="onVeinEmployee" :idle="veinIdle" auto />
+      <p class="mt-4 mb-2 text-sm text-gray-500">管理者の社員番号を入力してください</p>
       <div v-if="idError" class="mb-3 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
         {{ idError }}
       </div>
@@ -789,7 +834,6 @@ onUnmounted(() => {
       >
         次へ
       </button>
-      <ItTenkoVeinRegister :on-employee="onVeinEmployee" :idle="veinIdle" />
       <button
         class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"
         @click="cancelIdInput"

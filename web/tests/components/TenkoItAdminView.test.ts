@@ -2194,7 +2194,9 @@ describe('TenkoItAdminView — 指静脈での登録', () => {
     // 未登録で開こうとするとモーダル → モーダル側が自動照合を受け、上部の枠は受けない
     await click(incoming(w).find('button'), w)
     expect(idModal(w).exists()).toBe(true)
-    expect(veinButtons(w)).toHaveLength(2)
+    // モーダルはボタンを出さず「指を置いてください」だけ (上部の枠のボタンは残る)
+    expect(veinButtons(w)).toHaveLength(1)
+    expect(idModal(w).find('[data-testid="it-vein-register-prompt"]').text()).toBe('指を置いてください')
     const modalOpts = lastOpts()
     expect(opts.isIdle()).toBe(false)
     expect(modalOpts.isIdle()).toBe(true)
@@ -2216,7 +2218,8 @@ describe('TenkoItAdminView — 指静脈での登録', () => {
     const w = await mountView()
     await click(incoming(w).find('button'), w)
     expect(idModal(w).exists()).toBe(true)
-    expect(idModal(w).find('[data-testid="it-vein-register-button"]').text()).toBe('指静脈で登録')
+    expect(idModal(w).find('[data-testid="it-vein-register-prompt"]').text()).toBe('指を置いてください')
+    expect(idModal(w).find('[data-testid="it-vein-register-button"]').exists()).toBe(false)
     expect(await lastOpts().onEmployee(MGR as never)).toBeNull()
     await flush()
     expect(idModal(w).exists()).toBe(false)
@@ -2240,4 +2243,161 @@ describe('TenkoItAdminView — 指静脈での登録', () => {
     w.unmount()
   })
 
+})
+
+describe('TenkoItAdminView — 未登録の席に IT点呼 の着信が来たら確認を自動で出す', () => {
+  const MGR = { id: 'mgr-9', name: '指 管理', role: ['manager'] }
+  const lastOpts = () => veinInstances[veinInstances.length - 1]!
+  const prompt = (w: Wrapper) => idModal(w).find('[data-testid="it-vein-register-prompt"]')
+
+  beforeEach(() => {
+    localStorage.clear()
+    veinState.ready.value = true
+  })
+
+  async function ring(w: Wrapper, rooms: string[]) {
+    activeRoomsRef.value = rooms
+    callingRoomsRef.value = rooms
+    await flush()
+    await w.vm.$nextTick()
+  }
+
+  it('着信が来たら全画面で「指を置いてください」を出し、指静脈で当たればそのまま通話をつなぐ', async () => {
+    const w = await mountView()
+    expect(idModal(w).exists()).toBe(false)
+    await ring(w, ['it-session-1'])
+    expect(idModal(w).exists()).toBe(true)
+    expect(idModal(w).text()).toContain('IT点呼 の着信')
+    expect(idModal(w).text()).toContain('そのまま通話をつなぎます')
+    expect(prompt(w).text()).toBe('指を置いてください')
+    expect(lastOpts().isIdle()).toBe(true)
+    expect(connectMock).not.toHaveBeenCalled()
+
+    expect(await lastOpts().onEmployee(MGR as never)).toBeNull()
+    await flush()
+    expect(idModal(w).exists()).toBe(false)
+    expect(connectMock).toHaveBeenCalledTimes(1)
+    expect(connectMock.mock.calls[0]![1]).toBe('it-session-1')
+    expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-9')
+    w.unmount()
+  })
+
+  it('開いた時点で鳴っている着信にも出す。社員番号でもそのままつなぐ', async () => {
+    getEmployeeByCodeMock.mockResolvedValue(MGR)
+    activeRoomsRef.value = ['it-session-1']
+    callingRoomsRef.value = ['it-session-1']
+    const w = await mountView()
+    expect(idModal(w).exists()).toBe(true)
+    await submitManagerCode(w, '009')
+    expect(connectMock).toHaveBeenCalledTimes(1)
+    expect(connectMock.mock.calls[0]![1]).toBe('it-session-1')
+    w.unmount()
+  })
+
+  it('登録済みの席・遠隔点呼だけの着信・画面共有だけの着信では出さない', async () => {
+    const w = await mountView()
+    await ring(w, ['session-9', 'screen-abc'])
+    expect(idModal(w).exists()).toBe(false)
+    w.unmount()
+
+    localStorage.setItem(MANAGER_KEY, 'mgr-1')
+    callingRoomsRef.value = []
+    const w2 = await mountView()
+    await ring(w2, ['it-session-1'])
+    expect(idModal(w2).exists()).toBe(false)
+    expect(connectMock).not.toHaveBeenCalled()
+    w2.unmount()
+  })
+
+  it('キャンセルした着信には出し直さない。次の着信には出す。部屋が消えたら印も忘れる', async () => {
+    const w = await mountView()
+    await ring(w, ['it-session-1'])
+    await click(idModal(w).findAll('button').find(b => b.text() === 'キャンセル')!, w)
+    expect(idModal(w).exists()).toBe(false)
+    // 同じ着信が鳴り続けても出し直さない
+    await ring(w, ['it-session-1'])
+    expect(idModal(w).exists()).toBe(false)
+    // 次の着信には出す
+    await ring(w, ['it-session-1', 'it-session-2'])
+    expect(idModal(w).exists()).toBe(true)
+    await click(idModal(w).findAll('button').find(b => b.text() === 'キャンセル')!, w)
+    expect(idModal(w).exists()).toBe(false)
+    // 部屋が消えてから同じ id で鳴れば、また出す
+    await ring(w, [])
+    await ring(w, ['it-session-1'])
+    expect(idModal(w).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('確認を待っている間に着信の部屋が消えたら閉じる。通話なしの対象 (部屋なし) は閉じない', async () => {
+    const w = await mountView()
+    await ring(w, ['it-session-1'])
+    await idModal(w).find('input').setValue('001')
+    await ring(w, [])
+    expect(idModal(w).exists()).toBe(false)
+    expect(connectMock).not.toHaveBeenCalled()
+
+    listTenkoSessionsMock.mockResolvedValue({ sessions: [makeSession('session-2')], total: 1, page: 1, per_page: 50 })
+    await click(w.findAll('button').find(b => b.text() === '更新')!, w)
+    await click(pendingRows(w)[0]!.find('button'), w)
+    expect(idModal(w).text()).toContain('点呼開始前の確認')
+    expect(idModal(w).text()).toContain('そのまま開きます')
+    await ring(w, ['session-9'])
+    expect(idModal(w).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('遠隔点呼の通話中・画面共有を見ている間・席の切断中は出さず、終わったら出す', async () => {
+    const w = await mountView()
+    await w.setProps({ blocked: true })
+    await ring(w, ['it-session-1'])
+    expect(idModal(w).exists()).toBe(false)
+    expect(w.find('[data-testid="it-blocked-by-remote"]').exists()).toBe(false)
+    await w.setProps({ blocked: false })
+    await flush()
+    expect(idModal(w).exists()).toBe(true)
+    await click(idModal(w).findAll('button').find(b => b.text() === 'キャンセル')!, w)
+
+    seatExpiredRef.value = true
+    await ring(w, ['it-session-1', 'it-session-2'])
+    expect(idModal(w).exists()).toBe(false)
+    seatExpiredRef.value = false
+    await flush()
+    expect(idModal(w).exists()).toBe(true)
+    await click(idModal(w).findAll('button').find(b => b.text() === 'キャンセル')!, w)
+
+    alarmConnectedRef.value = true
+    await ring(w, ['it-session-1', 'it-session-2', 'screen-abc'])
+    w.findComponent('[data-testid="screen-share-view"]').vm.$emit('update:viewing', true)
+    await flush()
+    await ring(w, ['it-session-1', 'it-session-2', 'it-session-3', 'screen-abc'])
+    expect(idModal(w).exists()).toBe(false)
+    w.findComponent('[data-testid="screen-share-view"]').vm.$emit('update:viewing', false)
+    await flush()
+    expect(idModal(w).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('社員番号の照会中は出さない (照会が失敗したら出す)', async () => {
+    let rejectCode!: (e: unknown) => void
+    getEmployeeByCodeMock.mockReturnValue(new Promise((_, r) => { rejectCode = r }))
+    const w = await mountView()
+    await card(w).find('input').setValue('001')
+    await card(w).findAll('button').find(b => b.text() === '登録')!.trigger('click')
+    await flush()
+    await ring(w, ['it-session-1'])
+    expect(idModal(w).exists()).toBe(false)
+    rejectCode(new Error('API エラー (404)'))
+    await flush()
+    await w.vm.$nextTick()
+    expect(idModal(w).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('画面を閉じた後の着信では何もしない', async () => {
+    const w = await mountView()
+    w.unmount()
+    await ring(w, ['it-session-1'])
+    expect(connectMock).not.toHaveBeenCalled()
+  })
 })
