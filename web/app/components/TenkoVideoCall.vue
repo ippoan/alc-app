@@ -122,8 +122,8 @@ const statusColor = computed(() => {
 
     <!--
       自分映像 (PiP) とマイク・カメラのボタン。`below-pip` の差し込みがあれば (遠隔点呼の全画面の「点呼の情報」)、
-      画面の下の端に横一列で右に寄せて並べる: 左から 差し込み・自分の映像・ボタン (縦)。差し込みと映像は高さをそろえる
-      (2026-12-10 ユーザー指摘「そろえて横並びにして 画面下に 左から 点呼情報 自分カメラ カメラとかのアイコンは右にそろえて」)。
+      画面の下の端に横一列で右に寄せて並べる: 左から ボタン (横)・差し込み・自分の映像。差し込みと映像は高さをそろえる
+      (2026-12-10 ユーザー指摘「そろえて横並びにして 画面下に 左から 点呼情報 自分カメラ」「ミュートは点呼情報の左に横並びで」)。
       差し込みが無ければ今までどおり (映像は右下の小窓・ボタンは下中央。どちらも absolute なので並びの順は効かない)
     -->
     <div
@@ -132,30 +132,10 @@ const statusColor = computed(() => {
         : 'contents'"
       data-testid="video-call-pip-stack"
     >
-    <slot name="below-pip" />
-    <div
-      class="rounded-lg overflow-hidden shadow-lg border border-gray-600 bg-gray-800 pointer-events-auto"
-      :class="$slots['below-pip'] ? 'relative shrink-0 h-32 sm:h-40' : 'absolute bottom-3 right-3 w-32'"
-      style="aspect-ratio: 4/3;"
-      data-testid="video-call-pip"
-    >
-      <video
-        ref="localVideoRef"
-        autoplay
-        playsinline
-        muted
-        :class="['w-full h-full', isLocalPortrait ? 'object-contain' : 'object-cover', { 'opacity-0': isCameraOff }]"
-        @resize="onLocalResize"
-        @loadedmetadata="onLocalResize"
-      />
-      <div v-if="isCameraOff" class="absolute inset-0 flex items-center justify-center text-gray-400 text-xs">
-        カメラOFF
-      </div>
-    </div>
-    <!-- コントロールボタン (ふだんは下中央。下の列のときは右端に縦に並べる) -->
+    <!-- コントロールボタン (ふだんは下中央。下の列のときは左端に横に並べる) -->
     <div
       class="pointer-events-auto"
-      :class="$slots['below-pip'] ? 'shrink-0 flex flex-col gap-2' : 'absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-3'"
+      :class="$slots['below-pip'] ? 'shrink-0 self-end flex items-center gap-2' : 'absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-3'"
       data-testid="video-call-controls"
     >
       <!-- マイクミュート -->
@@ -187,6 +167,26 @@ const statusColor = computed(() => {
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
         </svg>
       </button>
+    </div>
+    <slot name="below-pip" />
+    <div
+      class="rounded-lg overflow-hidden shadow-lg border border-gray-600 bg-gray-800 pointer-events-auto"
+      :class="$slots['below-pip'] ? 'relative shrink-0 h-32 sm:h-40' : 'absolute bottom-3 right-3 w-32'"
+      style="aspect-ratio: 4/3;"
+      data-testid="video-call-pip"
+    >
+      <video
+        ref="localVideoRef"
+        autoplay
+        playsinline
+        muted
+        :class="['w-full h-full', isLocalPortrait ? 'object-contain' : 'object-cover', { 'opacity-0': isCameraOff }]"
+        @resize="onLocalResize"
+        @loadedmetadata="onLocalResize"
+      />
+      <div v-if="isCameraOff" class="absolute inset-0 flex items-center justify-center text-gray-400 text-xs">
+        カメラOFF
+      </div>
     </div>
     </div>
 
