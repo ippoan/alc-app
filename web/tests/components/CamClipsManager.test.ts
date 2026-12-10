@@ -490,6 +490,18 @@ describe('CamClipsManager 配信担当 (順位)', () => {
 })
 
 describe('CamClipsManager 切り出し', () => {
+  it('カメラの選択肢は録画を取り込んでいるカメラだけ (RTSP だけのカメラは出さない)', async () => {
+    const rtspOnly: CamClipsCamera = {
+      ...CAM, id: 'c2', name: 'honsha-1', vpc_binding: null, recording: false, has_password: true,
+      lan_ip: '172.18.21.250', rtsp_path: 'trackID=1', rec_scanned_until: null,
+    }
+    const w = await mountIt(true, [CAM, rtspOnly])
+    const options = w.find(t('clip-camera')).findAll('option').map(o => o.attributes('value'))
+    expect(options).toEqual(['', 'c1'])
+    // 一覧には 2 台とも出る (隠すのは切り出しの選択肢だけ)
+    expect(w.findAll(t('row'))).toHaveLength(2)
+  })
+
   async function fill(w: Awaited<ReturnType<typeof mountIt>>) {
     await w.find(t('clip-camera')).setValue('c1')
     await w.find(t('clip-from')).setValue('2026-10-23T12:58')
