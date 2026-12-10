@@ -3,6 +3,7 @@
  * 遠隔点呼のテスト着信 (システム管理者のタブ)。乗務員の端末の代わりに signaling の部屋へ入り、
  * 選んだ運行管理者席の受け画面 (`TenkoRemoteAdminView`) にだけ着信を出す。点呼の記録は作らない。
  *
+ * - 「着信の種類」で遠隔点呼か IT点呼 かを選ぶ (IT点呼 は乱数の頭に `it`。受け画面は IT点呼 の一覧に並べ、見本の点呼で全画面を開く)
  * - 部屋は `seat-test-<席の端末 ID>_<乱数>`。signaling は宛先の席を名乗った一覧にだけ出すので、ほかの席は鳴らない
  * - 送る映像は「テスト着信」と時刻を描いた見本。「このパソコンのカメラ・マイクを使う」を入れると本物を送る
  * - 受け画面が応答すると、運行管理者の映像がここに出る
@@ -15,7 +16,7 @@ import type { TenkoOffice } from '~/types'
 import { getTenkoOffices, listCamHostKeys } from '~/utils/api'
 import { kioskDeviceIdFromSub } from '~/utils/kiosk-remote'
 import { runPageUpdate } from '~/utils/page-update'
-import { createTestCallStream, seatTestRoomId, type TestCallSeat } from '~/utils/test-call-stream'
+import { createTestCallStream, seatTestRoomId, type TestCallKind, type TestCallSeat } from '~/utils/test-call-stream'
 
 const config = useRuntimeConfig()
 const webRtc = useWebRtc('device')
@@ -24,6 +25,8 @@ const webRtc = useWebRtc('device')
 const seats = ref<TestCallSeat[]>([])
 const seatId = ref('')
 const useCamera = ref(false)
+/** 着信の種類 (遠隔点呼の受け画面 / IT点呼 の受け画面のどちらに出すか) */
+const kind = ref<TestCallKind>('remote')
 const roomId = ref<string | null>(null)
 const starting = ref(false)
 const error = ref<string | null>(null)
@@ -97,7 +100,7 @@ async function start() {
   starting.value = true
   error.value = null
   const opened = await openStream()
-  const id = seatTestRoomId(seatId.value)
+  const id = seatTestRoomId(seatId.value, kind.value)
   const wsUrl = (config.public.signalingUrl as string).replace(/^https/, 'wss').replace(/^http:/, 'ws:')
   try {
     // 営業所の点呼端末 (先頭の 1 台) を名乗る。受け画面はその端末に結び付いた監視カメラを出す
@@ -149,6 +152,19 @@ onUnmounted(stop)
           <option v-for="s in seats" :key="s.device_id" :value="seatIdOf(s)">{{ seatLabel(s) }}</option>
         </select>
       </label>
+      <div class="text-sm text-gray-700">
+        着信の種類
+        <div class="mt-1 flex gap-4" data-testid="test-call-kind">
+          <label class="flex items-center gap-1">
+            <input v-model="kind" type="radio" name="test-call-kind" value="remote">
+            遠隔点呼
+          </label>
+          <label class="flex items-center gap-1">
+            <input v-model="kind" type="radio" name="test-call-kind" value="it">
+            IT点呼
+          </label>
+        </div>
+      </div>
       <label class="block text-sm text-gray-700">
         拠点カメラ (受け画面の横に出す監視カメラ)
         <select v-model="officeId" class="mt-1 block w-full max-w-md rounded-lg border border-gray-300 px-3 py-2" data-testid="test-call-office">

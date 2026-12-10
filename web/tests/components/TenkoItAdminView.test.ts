@@ -645,6 +645,22 @@ describe('TenkoItAdminView — 通話', () => {
     activeRoomsRef.value = ['it-session-1']
   })
 
+  it('★ IT点呼 のテスト着信: 記録を引かず見本で全画面を開き、判定は保存しない (dryRun)。録画しない', async () => {
+    activeRoomsRef.value = ['seat-test-alarm-0123456789abcdef_itabc']
+    const w = await mountView()
+    expect(incoming(w).text()).toContain('テスト着信 (見本)')
+    await click(incoming(w).find('button'), w)
+    expect(connectMock.mock.calls[0]![1]).toBe('seat-test-alarm-0123456789abcdef_itabc')
+    expect(getTenkoSessionMock).not.toHaveBeenCalled()
+    expect(callRecStart).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="it-call-title"]').text()).toContain('テスト着信')
+    expect(w.find('[data-testid="it-facts-grid"]').text()).toContain('見本 運転者')
+    expect(w.find('[data-testid="it-facts-grid"]').text()).toContain('124/78 mmHg')
+    expect(panel(w).props('dryRun')).toBe(true)
+    expect(w.findAll('button').some(b => b.text() === '運転者情報')).toBe(false)
+    w.unmount()
+  })
+
   it('「通話する」で部屋の id のまま繋ぎ、参加中の部屋を立てる。顔認証は出ない', async () => {
     const w = await mountView()
     expect(webRtcRoles).toEqual(['admin'])
