@@ -25,6 +25,8 @@ mockNuxtImport('useActiveRooms', () => () => ({
 }))
 
 const peerDeviceId = ref<string | null>(null)
+// 通話の録画は TenkoRemoteAdminView.start-call.test.ts で見る (Refs ippoan/alc-app#870)
+mockNuxtImport('useCallRecording', () => () => ({ start: vi.fn(), stop: vi.fn(async () => {}) }))
 mockNuxtImport('useWebRtc', () => () => ({
   isConnected: ref(true),
   isPeerConnected: ref(true),

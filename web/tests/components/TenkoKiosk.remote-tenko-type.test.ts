@@ -38,6 +38,8 @@ vi.mock('~/utils/api', () => ({
   listTenkoSessions: vi.fn(async () => ({ sessions: [], total: 0, page: 1, per_page: 50 })),
 }))
 
+// 通話の録画は TenkoKiosk.test.ts で見る (Refs ippoan/alc-app#870)
+mockNuxtImport('useCallRecording', () => () => ({ start: vi.fn(), stop: vi.fn(async () => {}) }))
 mockNuxtImport('useWebRtc', () => () => ({
   isConnected: ref(false),
   isPeerConnected: ref(false),

@@ -44,6 +44,8 @@ export function useItTenkoCall() {
   const config = useRuntimeConfig()
   const camera = useCamera()
   const webRtc = useWebRtc('device')
+  // 通話を録る (運行管理者の顔と声が届いたかを後から確かめる。Refs ippoan/alc-app#870)
+  const callRecording = useCallRecording()
 
   const state = ref<ItTenkoCallState>('idle')
   const judgment = ref<ItTenkoJudgment | null>(null)
@@ -74,6 +76,8 @@ export function useItTenkoCall() {
 
   /** 通話・カメラ・マイク・ポーリングを手放す (どの記録の通話だったかは残す) */
   function release() {
+    // 最後の区切りを上げる (通話を切る前に止める)
+    void callRecording.stop()
     if (pollTimer) {
       clearInterval(pollTimer)
       pollTimer = null
@@ -141,6 +145,8 @@ export function useItTenkoCall() {
       return
     }
     if (gen !== generation) return
+    // 録画は部屋の id (接頭辞つき) ではなく点呼の記録の id で上げる
+    callRecording.start({ sessionId: id, side: 'driver', localAudio: audioStream, remoteStream: webRtc.remoteStream, scope: 'default' })
     state.value = 'calling'
     pollTimer = setInterval(() => void poll(id, gen), IT_TENKO_POLL_INTERVAL_MS)
   }

@@ -2223,6 +2223,51 @@ export async function uploadBlowVideo(blob: Blob): Promise<string> {
   return data.url
 }
 
+/** 通話の録画を録った側。運転者の端末か、運行管理者の側か (Refs ippoan/alc-app#870) */
+export type CallRecordingSide = 'driver' | 'manager'
+
+/** 通話の録画 1 区切り (60 秒ごと)。7 日で R2 から消える */
+export interface CallRecording {
+  name: string
+  side: CallRecordingSide
+  seq: number
+  size: number
+  uploaded: string
+}
+
+/**
+ * 遠隔点呼・IT点呼の通話の録画を 1 区切り上げる (本文は生の webm)。
+ * 席 (運行管理者) から呼ぶので scope を取る (`uploadBlowVideo` は scope を取らず鍵を取り違えるため使わない)
+ */
+export async function uploadCallRecording(
+  sessionId: string,
+  side: CallRecordingSide,
+  seq: number,
+  blob: Blob,
+  scope: RequestTokenScope = 'default',
+): Promise<{ name: string }> {
+  const res = await proxyRawFetch(
+    `/api/tenko-call-recordings/${encodeURIComponent(sessionId)}?side=${side}&seq=${seq}`,
+    { method: 'POST', headers: { 'Content-Type': 'video/webm' }, body: blob },
+    UPLOAD_FETCH_TIMEOUT_MS,
+    scope,
+  )
+  if (!res.ok) throw new Error(`通話の録画のアップロード失敗 (${res.status})`)
+  return res.json()
+}
+
+/** 点呼 1 件の通話の録画の一覧 */
+export async function listCallRecordings(sessionId: string, scope: RequestTokenScope = 'tenko-monitor'): Promise<CallRecording[]> {
+  return request<CallRecording[]>(`/api/tenko-call-recordings/${encodeURIComponent(sessionId)}`, {}, scope)
+}
+
+/** 通話の録画 1 区切りを取り、object URL にする。取れなければ null。使い終えたら revokeObjectURL する */
+export async function fetchCallRecording(sessionId: string, name: string, scope: RequestTokenScope = 'tenko-monitor'): Promise<string | null> {
+  return fetchObjectUrl(
+    `/api/tenko-call-recordings/${encodeURIComponent(sessionId)}/${encodeURIComponent(name)}`, scope, UPLOAD_FETCH_TIMEOUT_MS,
+  )
+}
+
 // ============================================================
 // 自動点呼 (Tenko) API
 // ============================================================

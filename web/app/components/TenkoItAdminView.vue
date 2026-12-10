@@ -79,6 +79,8 @@ const { expired: seatExpired } = useSeatDisconnectGrace()
 // 席の鍵のトークンが、失敗の後に取れた回数 (読み直しの合図)
 const { managerJwtRecoveredCount } = useManagerDeviceToken()
 const webRtc = useWebRtc('admin')
+// IT点呼の通話を録る (運転者の顔と声が届いたかを後から確かめる。Refs ippoan/alc-app#870)
+const callRecording = useCallRecording()
 const camera = useCamera()
 
 // 部屋の一覧の購読はアプリ全体で 1 本。**start / stop は参照カウントで、警告デバイスの見張りが
@@ -331,6 +333,8 @@ useKioskScreen().declareSafeToReload(() => opened.value === null
   && callingRooms.value.length === 0)
 
 function releaseMedia() {
+  // 最後の区切りを上げる (通話を切る前に止める)
+  void callRecording.stop()
   webRtc.disconnect()
   camera.stop()
   audioStream?.getTracks().forEach(t => t.stop())
@@ -351,8 +355,11 @@ function close() {
   setJoined(null)
 }
 
-/** 通話を始める。始められたら true (世代が変わっていた・失敗したら false) */
-async function startCall(roomId: string, gen: number): Promise<boolean> {
+/**
+ * 通話を始める。始められたら true (世代が変わっていた・失敗したら false)。
+ * `sessionId` は点呼の記録の id (録画はこちらで上げる。部屋の id は接頭辞 `it-` 付き)
+ */
+async function startCall(roomId: string, sessionId: string, gen: number): Promise<boolean> {
   connecting.value = true
   try {
     await camera.start('user')
@@ -395,6 +402,8 @@ async function startCall(roomId: string, gen: number): Promise<boolean> {
   connecting.value = false
   isCallActive.value = true
   setJoined(roomId)
+  // scope は点呼の記録を引く getTenkoSession と同じ席の鍵
+  callRecording.start({ sessionId, side: 'manager', localAudio: audioStream, remoteStream: webRtc.remoteStream, scope: 'manager-device' })
   return true
 }
 
@@ -414,7 +423,7 @@ async function open(target: Target) {
   close()
   const gen = generation
   callError.value = null
-  if (target.roomId && !await startCall(target.roomId, gen)) return
+  if (target.roomId && !await startCall(target.roomId, target.sessionId, gen)) return
   opened.value = target
   await fetchSession(target.sessionId, gen)
   if (gen !== generation || !target.roomId) return

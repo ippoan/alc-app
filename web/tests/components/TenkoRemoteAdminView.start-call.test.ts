@@ -37,12 +37,15 @@ const { rtc, cam } = vi.hoisted(() => ({
     stream: { value: null as MediaStream | null },
   },
 }))
+const { callRec } = vi.hoisted(() => ({ callRec: { start: vi.fn(), stop: vi.fn(async () => {}) } }))
+mockNuxtImport('useCallRecording', () => () => callRec)
+const remoteStream = ref<MediaStream | null>(null)
 mockNuxtImport('useWebRtc', () => (_role: string, options: unknown) => {
   rtc.options = options
   return {
     isConnected: ref(true),
     isPeerConnected: ref(true),
-    remoteStream: ref(null),
+    remoteStream,
     error: ref(null),
     peerDeviceId: ref(null),
     ptzChannel: ref(null),
@@ -220,5 +223,48 @@ describe('TenkoRemoteAdminView — 通話の始め方', () => {
     await flushPromises()
     expect(w.text()).not.toContain('ビデオ通話の開始に失敗しました')
     w.unmount()
+  })
+})
+
+describe('TenkoRemoteAdminView — 通話の録画 (Refs ippoan/alc-app#870)', () => {
+  it('★ 送り始めたら運行管理者側の録画を始め (点呼の記録の id・自分のマイク・相手のストリーム)、通話終了で部屋を出る前に止める', async () => {
+    cam.start.mockImplementation(async () => { cam.stream.value = new FakeStream([track('video')]) as unknown as MediaStream })
+    const micStream = new FakeStream([track('audio')])
+    getUserMedia.mockResolvedValue(micStream)
+
+    const w = await clickRoom()
+    await flushPromises()
+    expect(callRec.start).toHaveBeenCalledWith({
+      sessionId: 'session-1', side: 'manager', localAudio: micStream, remoteStream, scope: 'tenko-monitor',
+    })
+    expect(callRec.start.mock.invocationCallOrder[0]!).toBeGreaterThan(rtc.startStreaming.mock.invocationCallOrder[0]!)
+
+    await w.findAll('button').find(b => b.text() === '通話終了')!.trigger('click')
+    expect(callRec.stop).toHaveBeenCalled()
+    expect(callRec.stop.mock.invocationCallOrder[0]!).toBeLessThan(rtc.disconnect.mock.invocationCallOrder[0]!)
+    w.unmount()
+  })
+
+  it('★ 送り始めるあいだに通話を終えたら、録画を始めない', async () => {
+    cam.start.mockImplementation(async () => { cam.stream.value = new FakeStream([track('video')]) as unknown as MediaStream })
+    getUserMedia.mockResolvedValue(new FakeStream([track('audio')]))
+    const streaming = deferred<void>()
+    rtc.startStreaming.mockReturnValueOnce(streaming.promise)
+
+    const w = await clickRoom()
+    await flushPromises()
+    await w.findAll('button').find(b => b.text() === '通話終了')!.trigger('click')
+    streaming.resolve()
+    await flushPromises()
+    expect(callRec.start).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('画面を閉じたら録画を止める', async () => {
+    const w = await clickRoom()
+    await flushPromises()
+    callRec.stop.mockClear()
+    w.unmount()
+    expect(callRec.stop).toHaveBeenCalled()
   })
 })

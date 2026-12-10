@@ -41,6 +41,8 @@ vi.mock('~/utils/api', () => ({
 
 const webRtcConnect = vi.fn(async () => {})
 const webRtcDisconnect = vi.fn()
+// 通話の録画は TenkoKiosk.test.ts で見る (Refs ippoan/alc-app#870)
+mockNuxtImport('useCallRecording', () => () => ({ start: vi.fn(), stop: vi.fn(async () => {}) }))
 mockNuxtImport('useWebRtc', () => () => ({
   isConnected: ref(false),
   isPeerConnected: ref(false),

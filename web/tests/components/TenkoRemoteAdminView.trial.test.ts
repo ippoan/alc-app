@@ -36,6 +36,9 @@ const { rtc, cam } = vi.hoisted(() => ({
     stream: { value: null as MediaStream | null },
   },
 }))
+// 試験では通話を録らない (Refs ippoan/alc-app#870)
+const callRecStart = vi.fn()
+mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: vi.fn(async () => {}) }))
 mockNuxtImport('useWebRtc', () => (_role: string, options: unknown) => {
   rtc.options = options
   return {
@@ -116,6 +119,7 @@ describe('TenkoRemoteAdminView — 遠隔点呼の試験', () => {
     expect(w.findAll('[data-testid="site-cameras-stub"]').map(e => e.text())).toEqual(['kiosk-1', 'kiosk-2'])
     expect(rtc.connect).not.toHaveBeenCalled()
     expect(cam.start).toHaveBeenCalled()
+    expect(callRecStart).not.toHaveBeenCalled()
     // 点呼の欄は見本で出す (判定と運転者情報は出さない)
     expect(w.find('[data-testid="remote-trial-sample"]').exists()).toBe(true)
     expect(w.text()).toContain('見本 運転者')

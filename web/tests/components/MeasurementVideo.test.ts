@@ -54,6 +54,21 @@ describe('MeasurementVideo — 録画の再生', () => {
     wrapper.unmount()
   })
 
+  it('webm の長さ (Infinity) の回避: 末尾へ飛ばして長さを確定させ、頭に戻す', async () => {
+    fetchMeasurementVideoMock.mockResolvedValueOnce('blob:http://localhost/video')
+    const wrapper = await mountSuspended(MeasurementVideo, {
+      props: { measurement: baseMeasurement({ video_url: 'https://example.com/video.webm' }) },
+    })
+    await flush()
+    const el = wrapper.find('video').element as HTMLVideoElement
+    Object.defineProperty(el, 'duration', { value: Infinity, configurable: true })
+    await wrapper.find('video').trigger('loadedmetadata')
+    expect(el.currentTime).toBe(1e101)
+    await wrapper.find('video').trigger('timeupdate')
+    expect(el.currentTime).toBe(0)
+    wrapper.unmount()
+  })
+
   it("scope prop を渡すとそのまま取得に使う ('tenko-monitor')", async () => {
     const wrapper = await mountSuspended(MeasurementVideo, {
       props: { measurement: baseMeasurement({ video_url: 'https://example.com/video.webm' }), scope: 'tenko-monitor' },
