@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { VeinFleetDevice, VeinStudyCheckReply } from '~/utils/api'
-import { getEmployees, getVeinStudyCheck, listVeinFleet, requestVeinFleet, requestVeinRelearnReset, requestVeinStudyCheck } from '~/utils/api'
+import { getEmployees, getVeinStudyCheck, listVeinFleet, requestVeinFleet, requestVeinRelearnReset, requestVeinStudyCheck, requestVeinStudyPrune } from '~/utils/api'
 import type { VeinFleetEntry } from '~/utils/api'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
-import { KIOSK_OP_MIN_VERSION, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_CHECK_OP, kioskVersionAtLeast } from '~/utils/kiosk-remote'
+import { KIOSK_OP_MIN_VERSION, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_CHECK_OP, KIOSK_STUDY_PRUNE_OP, kioskVersionAtLeast } from '~/utils/kiosk-remote'
 
 /**
  * 全端末の指静脈の一覧 (Refs ippoan/alc-app#436)。各キオスクのモジュールの ID ↔ 乗務員の対応表を並べる。
@@ -18,6 +18,10 @@ import { KIOSK_OP_MIN_VERSION, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_CHECK_OP, kio
  * 端末ごとの「全部の枠の覚えを確かめる」は、その端末の枠を 1 つずつ順に確かめる (前の枠の返事が出てから次。
  * 同時に送らない)。確かめた行の「覚えを消す」は、持ち主の記録で同じ枠を書き直させて覚えを 0 に戻し、
  * 続けて確かめ直す (`vein_relearn_reset`。対応表の持ち主・番号は変えない)
+ *
+ * 確かめた行の「合わない覚えを消す」と、端末ごとの「全部の枠の合わない覚えを消す」は、覚えのうち持ち主の指でない件
+ * (持ち主に合格しない・他の人とも合う) だけを消し、確かめに通った件は残す (`vein_study_prune`。照合の後の手入れと同じ処理)。
+ * 全部の枠は 1 つずつ順に送る (前の枠の返事が出てから次)
  *
  * 端末の見出しに、端末が報告した画面の版を出す。命令を知らない古い画面は命令を黙って捨てる (60 秒待って
  * 「返事がありません」になる) ので、版が足りない端末 (版が無い = 報告に載らない古い画面も含む) では
@@ -53,6 +57,8 @@ interface StudyView {
   error?: string
   /** 覚えのうち他の人と合う件の数 */
   others?: number
+  /** 覚えのうち持ち主の指でない件 (持ち主に合格しない・他の人とも合う) の数 */
+  bad?: number
 }
 const studies = ref<Record<string, StudyView>>({})
 
@@ -61,6 +67,8 @@ interface ResetView {
   running: boolean
   message: string
   ok?: boolean
+  /** 合わない覚えを消したとき、消した件の数 */
+  removed?: number
 }
 const resets = ref<Record<string, ResetView>>({})
 
@@ -99,6 +107,11 @@ function canRelearn(d: VeinFleetDevice): boolean {
   return kioskVersionAtLeast(d.app_version, KIOSK_OP_MIN_VERSION[KIOSK_RELEARN_RESET_OP])
 }
 
+/** 合わない覚えを消すが使える画面の版か */
+function canPrune(d: VeinFleetDevice): boolean {
+  return kioskVersionAtLeast(d.app_version, KIOSK_OP_MIN_VERSION[KIOSK_STUDY_PRUNE_OP])
+}
+
 /** 見出しに出す画面の版 (staging の commit SHA は頭 7 字)。報告に版が無ければ「不明」 */
 function appVersionText(d: VeinFleetDevice): string {
   const v = d.app_version
@@ -128,7 +141,13 @@ function studyView(payload: DevicePayload): StudyView {
     if (x.owner_pass) return others ? `持ち主の指 (他の人とも合う: ${others})` : '持ち主の指'
     return others ? `他の人と合う: ${others}` : 'どちらとも合わない'
   })
-  return { running: false, learned: r?.learned ?? items.length, items, others: entries.filter(x => x.others.length > 0).length }
+  return {
+    running: false,
+    learned: r?.learned ?? items.length,
+    items,
+    others: entries.filter(x => x.others.length > 0).length,
+    bad: entries.filter(x => !x.owner_pass || x.others.length > 0).length,
+  }
 }
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
@@ -221,6 +240,81 @@ async function resetStudy(d: VeinFleetDevice, e: VeinFleetEntry): Promise<void> 
   }
   resets.value[key] = view
   if (view.ok) await checkStudy(d, e)
+}
+
+/** 確かめた結果に持ち主の指でない件があり、合わない覚えを消せる行か */
+function canPruneRow(d: VeinFleetDevice, e: VeinFleetEntry): boolean {
+  return canReset(d, e) && (studies.value[studyKey(d, e)]?.bad ?? 0) > 0
+}
+
+/** 端末の返事を「合わない覚えを消す」の表示に直す */
+function pruneView(payload: DevicePayload): ResetView {
+  if (payload.error === 'not_accepted') return { running: false, message: notAcceptedText(payload) }
+  if (payload.ok === false) return { running: false, message: `端末で書き直せませんでした (${payload.error ?? '理由不明'})` }
+  const r = payload.result
+  if (r?.kind === 'clean') return { running: false, ok: true, message: '消す覚えはありませんでした' }
+  if (r?.kind === 'rewrote') {
+    const removed = r.bad ?? 0
+    if (r.wrote === 'relearn') return { running: false, ok: true, removed, message: `合わない覚え ${removed} 件を消しました (残せる件が無いので覚えは 0 件)` }
+    return { running: false, ok: true, removed, message: `合わない覚え ${removed} 件を消しました (残した覚え ${r.kept ?? 0} 件)` }
+  }
+  if (r?.kind === 'skip') return { running: false, message: `覚えを読めませんでした (${r.reason ?? '理由不明'})` }
+  const reason = r?.error ?? r?.reason ?? '理由不明'
+  return { running: false, message: RESET_ERROR_TEXT[reason] ?? `端末で書き直せませんでした (${reason})` }
+}
+
+/** 1 つの枠の合わない覚えを消して行に出す。出した表示を返す (やり直し・集計に使う) */
+async function pruneStudy(d: VeinFleetDevice, e: VeinFleetEntry): Promise<ResetView & { busy?: boolean }> {
+  const key = studyKey(d, e)
+  resets.value[key] = { running: true, message: '合わない覚えを消しています…' }
+  let view: ResetView & { busy?: boolean }
+  try {
+    const { id } = await requestVeinStudyPrune(d.device_id, e.module_id)
+    const payload = await awaitCommand(id)
+    view = payload ? { ...pruneView(payload), busy: payload.result?.error === 'device_busy' } : { running: false, message: NO_REPLY }
+  }
+  catch (err) {
+    view = { running: false, message: err instanceof Error ? err.message : '合わない覚えを消せませんでした' }
+  }
+  resets.value[key] = view
+  return view
+}
+
+/** 行の「合わない覚えを消す」。消したら確かめ直して残った覚えを見せる */
+async function pruneRow(d: VeinFleetDevice, e: VeinFleetEntry): Promise<void> {
+  if (!confirm(`この枠の覚えのうち、${nameOf(e.employee_id)} さんの指でない件を消します。よろしいですか？`)) return
+  const view = await pruneStudy(d, e)
+  if (view.ok) await checkStudy(d, e)
+}
+
+/**
+ * 端末の枠を 1 つずつ順に、合わない覚えを消す (前の枠の返事が出てから次。同時に送らない)。端末が使用中なら
+ * {@link BUSY_RETRY_MS} 待って 1 回だけやり直す。終わったら集計を出す
+ */
+async function pruneAllStudies(d: VeinFleetDevice): Promise<void> {
+  if (!confirm('この端末の全部の枠で、覚えのうち持ち主の指でない件を消します。よろしいですか？')) return
+  const rows = sortedEntries(d)
+  let prunedSlots = 0
+  let removed = 0
+  let failedSlots = 0
+  for (const [i, e] of rows.entries()) {
+    bulks.value[d.device_id] = { running: true, message: `${i + 1} / ${rows.length} 枠目の合わない覚えを消しています…` }
+    let view = await pruneStudy(d, e)
+    if (view.busy) {
+      await sleep(BUSY_RETRY_MS)
+      view = await pruneStudy(d, e)
+    }
+    if (!view.ok) failedSlots += 1
+    if (view.removed) {
+      prunedSlots += 1
+      removed += view.removed
+    }
+  }
+  const failed = failedSlots ? `・消せなかった枠 ${failedSlots}` : ''
+  bulks.value[d.device_id] = {
+    running: false,
+    message: `合わない覚えを消した枠 ${prunedSlots} / ${rows.length} (消した覚え ${removed} 件)${failed}`,
+  }
 }
 
 async function loadList() {
@@ -368,6 +462,15 @@ function mismatch(d: VeinFleetDevice): boolean {
         >
           全部の枠の覚えを確かめる
         </button>
+        <button
+          v-if="d.entries.length"
+          class="px-2 py-0.5 rounded border border-red-600 text-red-700 text-xs disabled:opacity-50"
+          data-testid="vein-fleet-prune-all"
+          :disabled="bulks[d.device_id]?.running || !canPrune(d)"
+          @click="pruneAllStudies(d)"
+        >
+          全部の枠の合わない覚えを消す
+        </button>
       </div>
       <p v-if="d.entries.length && !canRelearn(d)" class="mb-2 text-sm text-amber-700" data-testid="vein-fleet-version-old">
         端末の画面の版が古い ({{ appVersionText(d) }})。端末の画面を読み込み直すと使えます
@@ -412,6 +515,15 @@ function mismatch(d: VeinFleetDevice): boolean {
                   @click="resetStudy(d, e)"
                 >
                   覚えを消す
+                </button>
+                <button
+                  v-if="canPruneRow(d, e)"
+                  class="ml-1 px-2 py-0.5 rounded border border-red-600 text-red-700 text-xs disabled:opacity-50"
+                  data-testid="vein-fleet-study-prune"
+                  :disabled="!canPrune(d)"
+                  @click="pruneRow(d, e)"
+                >
+                  合わない覚えを消す
                 </button>
               </td>
             </tr>

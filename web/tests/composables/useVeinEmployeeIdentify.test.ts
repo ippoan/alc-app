@@ -57,7 +57,7 @@ const mod = vi.hoisted(() => ({
   warmVeinEmployee: vi.fn(),
 }))
 /** 1:N の照合が当たった回に onAuthLog へ渡す認証ログの件 (null なら渡さない = 送らないテナント) */
-const anyone = vi.hoisted(() => ({ authLog: null as null | { employeeId: string; match: unknown } }))
+const anyone = vi.hoisted(() => ({ authLog: null as null | { employeeId: string; match: unknown }, touched: null as null | { employeeId: string; slotId: number } }))
 // 不一致のやり直し (retryOnVeinMiss) は本物を使う
 vi.mock('~/utils/vein-module', async (importOriginal) => {
   const { retryOnVeinMiss, VeinModuleExcludedError } = await importOriginal<typeof import('~/utils/vein-module')>()
@@ -66,9 +66,11 @@ vi.mock('~/utils/vein-module', async (importOriginal) => {
     VeinModuleExcludedError,
     // 1:N の照合は、認証ログを送らないテナントの形 (普通の照合を、不一致なら 1 回やり直す)。送る形は utils/vein-module.test.ts
     // 送るテナントの形は、当たった回に anyone.authLog を onAuthLog へ渡すだけ
-    identifyVeinModuleAnyone: async (port: { identify: (onAgain?: () => void) => Promise<number | null> }, onAgain?: () => void, onRetry?: () => void | Promise<void>, _scope?: unknown, onAuthLog?: (employeeId: string, match: unknown) => void) => {
+    // 覚えに書いた回の形は、anyone.touched を onStudyTouched へ渡すだけ
+    identifyVeinModuleAnyone: async (port: { identify: (onAgain?: () => void) => Promise<number | null> }, onAgain?: () => void, onRetry?: () => void | Promise<void>, _scope?: unknown, onAuthLog?: (employeeId: string, match: unknown) => void, onStudyTouched?: (employeeId: string, slotId: number) => void) => {
       const id = await retryOnVeinMiss(() => port.identify(onAgain), id => id === null, onRetry)
       if (id !== null && anyone.authLog) onAuthLog?.(anyone.authLog.employeeId, anyone.authLog.match)
+      if (anyone.touched) onStudyTouched?.(anyone.touched.employeeId, anyone.touched.slotId)
       return id
     },
     ...mod,
@@ -122,6 +124,7 @@ describe('useVeinEmployeeIdentify', () => {
     vein.identify.mockResolvedValue(12)
     lastMatch.value = null
     anyone.authLog = null
+    anyone.touched = null
     vi.resetModules()
     useVeinEmployeeIdentify = (await import('~/composables/useVeinEmployeeIdentify')).useVeinEmployeeIdentify
   })
@@ -202,7 +205,16 @@ describe('useVeinEmployeeIdentify', () => {
     anyone.authLog = { employeeId: 'emp-9', match }
     const { api, app } = setup({ scope: 'manager-device' })
     await api.identify()
-    expect(tend.enqueueVeinTend).toHaveBeenCalledWith({ employeeId: 'emp-9', match, rotate: false, others: new Set(), authLogs: [match.authLog], authLogOnly: true, scope: 'manager-device' })
+    expect(tend.enqueueVeinTend).toHaveBeenCalledWith({ employeeId: 'emp-9', match, rotate: false, others: new Set(), authLogs: [match.authLog], authLogOnly: true, pruneStudy: true, scope: 'manager-device' })
+    app.unmount()
+  })
+
+  it('★ 1:N でモジュールが覚えに書いた枠 (不一致の回も) は、持ち主の指でない覚えを消す仕事として手入れに預ける', async () => {
+    anyone.touched = { employeeId: 'emp-9', slotId: 15 }
+    vein.identify.mockResolvedValue(null)
+    const { api, app } = setup({ scope: 'manager-device' })
+    await api.identify()
+    expect(tend.enqueueVeinTend).toHaveBeenCalledWith({ employeeId: 'emp-9', match: { id: 15, record: null }, rotate: false, others: new Set(), authLogOnly: true, pruneStudy: true, scope: 'manager-device' })
     app.unmount()
   })
 

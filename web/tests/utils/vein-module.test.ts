@@ -1371,7 +1371,51 @@ describe('素の照合の認証ログ (覚えから送る、Refs ippoan/alc-app#
     }
   })
 
+  /** 1:N の照合を 1 回ずつ返す port。`learned` はモジュールが覚えに書いた枠 (`lastMatch.learnedSlot`) */
+  function learnPort(...hits: Array<{ id: number | null, learned: number | null }>) {
+    const lastMatch = ref<(typeof FIELDS & { studyIndex: number | null, learnedSlot: number | null }) | null>(null)
+    const identify = vi.fn(async (_onAgain?: () => void) => null as number | null)
+    for (const h of hits) {
+      identify.mockImplementationOnce(async () => {
+        lastMatch.value = { ...FIELDS, studyIndex: h.id === null ? null : 3, learnedSlot: h.learned }
+        return h.id
+      })
+    }
+    return { identify, lastMatch, deviceInfo: ref({ ver: '1.2.3' }) }
+  }
+
+  it('★ 1:N: 不一致でもモジュールが覚えに書いた枠は、その枠の持ち主と枠を onStudyTouched に渡す (やり直しの回も)', async () => {
+    const onAuthLog = vi.fn()
+    const onStudyTouched = vi.fn()
+    const p = learnPort({ id: null, learned: 13 }, { id: null, learned: null })
+    expect(await mod.identifyVeinModuleAnyone(p, undefined, () => {}, 'default', onAuthLog, onStudyTouched)).toBeNull()
+    expect(onStudyTouched.mock.calls).toEqual([['emp-9', 13]])
+    expect(onAuthLog).not.toHaveBeenCalled()
+  })
+
+  it('★ 1:N: 当たった回は、認証ログを渡せればそちら (手入れが同じ仕事で覚えを確かめる)。渡せない回は onStudyTouched', async () => {
+    const onAuthLog = vi.fn()
+    const onStudyTouched = vi.fn()
+    expect(await mod.identifyVeinModuleAnyone(learnPort({ id: 13, learned: 13 }), undefined, () => {}, 'default', onAuthLog, onStudyTouched)).toBe(13)
+    expect(onAuthLog).toHaveBeenCalledTimes(1)
+    expect(onStudyTouched).not.toHaveBeenCalled()
+    mod.resetVeinAuthLogEnabled()
+    api.getVeinAuthLogEnabled.mockResolvedValue({ enabled: false })
+    expect(await mod.identifyVeinModuleAnyone(learnPort({ id: 13, learned: 13 }), undefined, () => {}, 'default', onAuthLog, onStudyTouched)).toBe(13)
+    expect(onAuthLog).toHaveBeenCalledTimes(1)
+    expect(onStudyTouched.mock.calls).toEqual([['emp-9', 13]])
+  })
+
+  it('1:N: 覚えに書かなかった回・持ち主のいない枠は onStudyTouched に渡さない', async () => {
+    const onStudyTouched = vi.fn()
+    expect(await mod.identifyVeinModuleAnyone(learnPort({ id: null, learned: 40 }, { id: null, learned: null }), undefined, () => {}, 'default', vi.fn(), onStudyTouched)).toBeNull()
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12, { approved: false })])
+    expect(await mod.identifyVeinModuleAnyone(learnPort({ id: 12, learned: null }), undefined, () => {}, 'default', vi.fn(), onStudyTouched)).toBe(12)
+    expect(onStudyTouched).not.toHaveBeenCalled()
+  })
+
   it('1:N: やり直しの合図・認証ログの受け手を渡さなくても動く (既定は何もしない)', async () => {
+    expect(await mod.identifyVeinModuleAnyone(learnPort({ id: null, learned: 13 }, { id: 13, learned: 13 }))).toBe(13)
     expect(await mod.identifyVeinModuleAnyone(plainPort(null, 13))).toBe(13)
     expect(await mod.identifyVeinModuleAnyone(plainPort(null, null))).toBeNull()
   })
@@ -1597,15 +1641,22 @@ describe('relearnOnHit (照合のときに当たった枠の覚えを確かめ�
     await mod.relearnOnHit(p, 12, 'emp-1', 'default', { kind: 'ok', study: new Uint8Array([7]) })
     expect(p.syncReadStudy).not.toHaveBeenCalled()
     expect(api.checkVeinModuleStudy).toHaveBeenCalledWith('emp-1', new Uint8Array([7]), 'default', expect.anything())
-    await mod.relearnOnHit(p, 12, 'emp-1', 'default', { kind: 'failed', reason: 'TIMEOUT' })
+    expect(await mod.relearnOnHit(p, 12, 'emp-1', 'default', { kind: 'failed', reason: 'TIMEOUT' })).toEqual({ kind: 'skip', reason: 'failed' })
     expect(p.syncReadStudy).not.toHaveBeenCalled()
     expect(api.checkVeinModuleStudy).toHaveBeenCalledTimes(1)
+  })
+
+  it('枠に持ち主がいなければ何もしない (no_owner)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([])
+    const p = studyPort()
+    expect(await mod.relearnOnHit(p, 12, 'emp-1')).toEqual({ kind: 'no_owner' })
+    expect(api.checkVeinModuleStudy).not.toHaveBeenCalled()
   })
 
   it('★ 本人の枠で覚えが全部持ち主の指なら何もしない (clean)', async () => {
     api.checkVeinModuleStudy.mockResolvedValue({ learned: 3, entries: [0, 1, 2].map(index => ({ index, owner_pass: true, others: [] })) })
     const p = studyPort()
-    await mod.relearnOnHit(p, 12, 'emp-1', 'manager-device')
+    expect(await mod.relearnOnHit(p, 12, 'emp-1', 'manager-device')).toEqual({ kind: 'clean', learned: 3 })
     expect(api.checkVeinModuleStudy).toHaveBeenCalledWith('emp-1', STUDY, 'manager-device', { keep: true, pick: 'own' })
     expect(p.syncWrite).not.toHaveBeenCalled()
     expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 12 clean learned=3'])
@@ -1626,7 +1677,7 @@ describe('relearnOnHit (照合のときに当たった枠の覚えを確かめ�
   it('★ 越えない件があり、履歴の覚えが返れば覚えごと書く (wrote=study)。版は配っている記録の版', async () => {
     api.checkVeinModuleStudy.mockResolvedValue({ learned: 4, entries: MIXED, kept: 2, kept_study: KEPT_B64 })
     const p = writePort()
-    await mod.relearnOnHit(p, 12, 'emp-1')
+    expect(await mod.relearnOnHit(p, 12, 'emp-1')).toMatchObject({ kind: 'rewrote', wrote: 'study', kept: 2 })
     expect(p.syncWriteStudy).toHaveBeenCalledWith(12, KEPT)
     expect(p.syncWrite).not.toHaveBeenCalled()
     expect(db.putVeinModuleEntry).toHaveBeenLastCalledWith(expect.objectContaining({ employeeId: 'emp-1', moduleId: 12, updatedAt: 'v2', source: 'own' }))
@@ -1636,7 +1687,7 @@ describe('relearnOnHit (照合のときに当たった枠の覚えを確かめ�
   it('★ 全部越えていても、履歴の件数が多ければ覚えごと書いて戻す (reason=restore)', async () => {
     api.checkVeinModuleStudy.mockResolvedValue({ learned: 1, entries: [{ index: 0, owner_pass: true, others: [] }], kept: 4, kept_study: KEPT_B64 })
     const p = writePort()
-    await mod.relearnOnHit(p, 12, 'emp-1')
+    expect(await mod.relearnOnHit(p, 12, 'emp-1')).toEqual({ kind: 'rewrote', wrote: 'study', bad: 0, kept: 4 })
     expect(p.syncWriteStudy).toHaveBeenCalledWith(12, KEPT)
     expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 12 reason=restore kept=4 wrote=study'])
   })
@@ -1654,7 +1705,7 @@ describe('relearnOnHit (照合のときに当たった枠の覚えを確かめ�
     expect(db.putVeinModuleEntry).not.toHaveBeenCalledWith(expect.objectContaining({ updatedAt: '' }))
     api.checkVeinModuleStudy.mockResolvedValue({ learned: 1, entries: [{ index: 0, owner_pass: true, others: [] }], kept: 4, kept_study: KEPT_B64 })
     const restore = writePort(async () => false)
-    await mod.relearnOnHit(restore, 12, 'emp-1')
+    expect(await mod.relearnOnHit(restore, 12, 'emp-1')).toEqual({ kind: 'rewrote', wrote: 'none', bad: 0, kept: 4 })
     expect(restore.syncWrite).not.toHaveBeenCalled()
     expect(await lines()).toEqual([
       'PC VEIN RELEARN_ON_HIT 12 reason=mismatch kept=2 wrote=relearn study=unsupported',
@@ -1686,11 +1737,11 @@ describe('relearnOnHit (照合のときに当たった枠の覚えを確かめ�
   it('★ 越えた件の履歴が 0 件 (kept_study が null) なら覚えごとは書かず全部消す。記録が取れなければ FAILED', async () => {
     api.checkVeinModuleStudy.mockResolvedValue({ learned: 2, entries: MIXED.slice(1), kept: 0, kept_study: null })
     const p = writePort()
-    await mod.relearnOnHit(p, 12, 'emp-1')
+    expect(await mod.relearnOnHit(p, 12, 'emp-1')).toMatchObject({ kind: 'rewrote', wrote: 'relearn', kept: 0 })
     expect(p.syncWriteStudy).not.toHaveBeenCalled()
     expect(p.syncWrite).toHaveBeenCalledWith(12, new Uint8Array([0xDE, 0xED]))
     api.getVeinModuleTemplate.mockResolvedValue(undefined)
-    await mod.relearnOnHit(p, 12, 'emp-1')
+    expect(await mod.relearnOnHit(p, 12, 'emp-1')).toEqual({ kind: 'failed', reason: 'no_record' })
     expect(await lines()).toEqual([
       'PC VEIN RELEARN_ON_HIT 12 reason=mismatch kept=0 wrote=relearn',
       'PC VEIN RELEARN_ON_HIT 12 reason=mismatch kept=0 wrote=none FAILED no_record',
@@ -1713,7 +1764,7 @@ describe('relearnOnHit (照合のときに当たった枠の覚えを確かめ�
   it('★ 他人の枠に当たったら、読まずに書き直す (古いファームでも)', async () => {
     api.getVeinModuleTemplate.mockResolvedValue({ employee_id: 'emp-2', record: B64, updated_at: 'v2', source: 'own' })
     const p = port()
-    await mod.relearnOnHit(p, 13, 'emp-1')
+    expect(await mod.relearnOnHit(p, 13, 'emp-1')).toEqual({ kind: 'other' })
     expect(api.checkVeinModuleStudy).not.toHaveBeenCalled()
     expect(api.getVeinModuleTemplate).toHaveBeenCalledWith('emp-2', expect.anything())
     expect(p.syncWrite).toHaveBeenCalledWith(13, new Uint8Array([0xDE, 0xED]))
@@ -1747,10 +1798,10 @@ describe('relearnOnHit (照合のときに当たった枠の覚えを確かめ�
 
   it('★ 投げない: 照らす API・書き込みの失敗は FAILED を残すだけ', async () => {
     api.checkVeinModuleStudy.mockRejectedValue(new Error('500'))
-    await expect(mod.relearnOnHit(studyPort(), 12, 'emp-1')).resolves.toBeUndefined()
+    await expect(mod.relearnOnHit(studyPort(), 12, 'emp-1')).resolves.toEqual({ kind: 'failed', reason: '500' })
     const p = port()
     p.syncWrite.mockRejectedValue(new Error('WRITE_SEQ'))
-    await expect(mod.relearnOnHit(p, 13, 'emp-1')).resolves.toBeUndefined()
+    await expect(mod.relearnOnHit(p, 13, 'emp-1')).resolves.toEqual({ kind: 'failed', reason: 'WRITE_SEQ' })
     expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 12 FAILED 500', 'PC VEIN RELEARN_ON_HIT 13 FAILED WRITE_SEQ'])
   })
 })

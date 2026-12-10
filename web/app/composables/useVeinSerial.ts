@@ -103,6 +103,26 @@ export interface VeinMatchResult {
    * `VEIN MATCHLOG … | <n>-NO:<k> | …` の k)。行が無い・読めない・素の照合でない回は null (Refs ippoan/alc-app#813)
    */
   studyIndex?: number | null
+  /**
+   * 素の `VEIN IDENTIFY` で、モジュールが照合の撮影を覚えに書いた枠 (結果の直前の `VEIN MATCHLOG` の `1:N-><規則>:<id>`。
+   * `<n>-NO:<k>` があるときだけ)。**不一致の回にも入る** — モジュールは自分で当てた枠の覚えに書いてから、ファームが
+   * 不一致に判定し直すことがある (指紋互換の層だけの当たり等)。書いていない・読めない回は null
+   */
+  learnedSlot?: number | null
+}
+
+/**
+ * 機体の行 `VEIN MATCHLOG … | 1:N-><規則>:<id>, … | <n>-NO:<k> | …` から、モジュールが照合の撮影を覚えに書いた枠
+ * (`<id>`) を読む。`<n>-NO:<k>` (覚えに書いた印) が無い・`1:N->` が無ければ null。行の中を探す
+ * (先頭の `EVT VEIN AUTO ` を落として `VEIN MATCHLOG` から始まる形でも読める)
+ */
+export function parseMatchLogLearnedSlot(line: string): number | null {
+  const at = line.indexOf('VEIN MATCHLOG')
+  if (at < 0) return null
+  const body = line.slice(at)
+  if (!/\d+-NO:\d+/.test(body)) return null
+  const m = /1:N->[A-Z]:(\d+)/.exec(body)
+  return m ? Number(m[1]) : null
 }
 
 /**
@@ -241,6 +261,8 @@ const nfcInitNgAt = ref<number | null>(null)
 const lastMatch = ref<VeinMatchResult | null>(null)
 /** 素の照合 (`identify`) の間に届いた `VEIN MATCHLOG` の覚えの位置 ({@link parseMatchLogStudyIndex})。照合を送る前に null に戻す */
 let matchLogStudyIndex: number | null = null
+/** 素の照合の間に届いた `VEIN MATCHLOG` の覚えを書いた枠 ({@link parseMatchLogLearnedSlot})。照合を送る前に null に戻す */
+let matchLogLearnedSlot: number | null = null
 
 /**
  * 待機中の照合をファームに任せる口 (`VEIN AUTO ON <秒>` / `VEIN AUTO OFF`、ファームは ippoan/alc-app-s3 の同名の口。
@@ -266,6 +288,8 @@ const AUTO_RESULT_WAIT_MS = 5000
 export const VEIN_AUTO_NO_RESULT = 'AUTO_NO_RESULT'
 /** AUTO の照合の間に届いた `EVT VEIN AUTO MATCHLOG` の覚えの位置。AUTO の結果を受けたら null に戻す */
 let autoStudyIndex: number | null = null
+/** AUTO の照合の間に届いた `EVT VEIN AUTO MATCHLOG` の覚えを書いた枠。AUTO の結果を受けたら null に戻す */
+let autoLearnedSlot: number | null = null
 
 /** AUTO の照合の結果。当たった ID (不一致は null) か、失敗の理由 */
 export type VeinAutoResult = { kind: 'result'; id: number | null } | { kind: 'error'; reason: string }
@@ -526,6 +550,8 @@ export function useVeinSerial() {
       // 結果の行と同じ行に連結されて届いても、照合の続きより先にここを通る (arbiter は応答を解いてから同じ行を配る)
       const studyIndex = parseMatchLogStudyIndex(line)
       if (studyIndex !== null) matchLogStudyIndex = studyIndex
+      const learnedSlot = parseMatchLogLearnedSlot(line)
+      if (learnedSlot !== null) matchLogLearnedSlot = learnedSlot
       // AUTO の行は、ログ行の途中に連結されて届いても拾う
       const autoAt = line.indexOf(AUTO_EVT)
       if (autoAt >= 0) onAutoLine(`VEIN ${line.slice(autoAt + AUTO_EVT.length)}`)
@@ -785,6 +811,7 @@ export function useVeinSerial() {
     const offAgain = watchAgain(onAgain)
     let line: string
     matchLogStudyIndex = null
+    matchLogLearnedSlot = null
     try {
       line = await veinRequest('VEIN IDENTIFY', ['VEIN IDENTIFIED ', 'VEIN NOMATCH'], IDENTIFY_TIMEOUT_MS)
     }
@@ -794,22 +821,23 @@ export function useVeinSerial() {
     finally {
       offAgain()
     }
-    return identifiedId(line, matchLogStudyIndex)
+    return identifiedId(line, matchLogStudyIndex, matchLogLearnedSlot)
   }
 
   /**
    * `VEIN IDENTIFIED <id> …` / `VEIN NOMATCH …` の行から当たった ID (不一致は null) を読み、照合の結果として残す。
-   * `studyIndex` は素の照合で読めた覚えの位置 (当たった回だけ残す。それ以外は null)
+   * `studyIndex` は素の照合で読めた覚えの位置 (当たった回だけ残す。それ以外は null)。`learnedSlot` はモジュールが覚えに
+   * 書いた枠 (不一致の回も残す)
    */
-  function identifiedId(line: string, studyIndex: number | null = null): number | null {
+  function identifiedId(line: string, studyIndex: number | null = null, learnedSlot: number | null = null): number | null {
     if (line.startsWith('VEIN NOMATCH')) {
-      recordMatch({ kind: 'NOMATCH', id: null, ...parseVeinMatchFields([]), studyIndex: null })
+      recordMatch({ kind: 'NOMATCH', id: null, ...parseVeinMatchFields([]), studyIndex: null, learnedSlot })
       return null
     }
     const [idToken = '', ...rest] = line.slice('VEIN IDENTIFIED '.length).trim().split(/\s+/)
     if (!/^\d+$/.test(idToken)) return failMatch(new Error('IDENTIFY の応答が読めません'))
     const id = Number(idToken)
-    recordMatch({ kind: 'IDENTIFIED', id, ...parseVeinMatchFields(rest), studyIndex })
+    recordMatch({ kind: 'IDENTIFIED', id, ...parseVeinMatchFields(rest), studyIndex, learnedSlot })
     return id
   }
 
@@ -1084,6 +1112,7 @@ export function useVeinSerial() {
   function onAutoLine(line: string): void {
     if (line.startsWith('VEIN MATCHLOG')) {
       autoStudyIndex = parseMatchLogStudyIndex(line)
+      autoLearnedSlot = parseMatchLogLearnedSlot(line)
       return
     }
     let result: VeinAutoResult
@@ -1098,12 +1127,15 @@ export function useVeinSerial() {
       // 共有の lastMatch を上書きしない (1:1 の結果・認証ログの点数を取り違えない)
       if (autoUntil <= Date.now() || (autoWaiters.size === 0 && autoListeners.size === 0)) {
         autoStudyIndex = null
+        autoLearnedSlot = null
         return
       }
       const studyIndex = autoStudyIndex
+      const learnedSlot = autoLearnedSlot
       autoStudyIndex = null
+      autoLearnedSlot = null
       try {
-        result = { kind: 'result', id: identifiedId(line, studyIndex) }
+        result = { kind: 'result', id: identifiedId(line, studyIndex, learnedSlot) }
       }
       catch (e) {
         result = { kind: 'error', reason: (e as Error).message }
@@ -1111,6 +1143,7 @@ export function useVeinSerial() {
     }
     else return
     autoStudyIndex = null
+    autoLearnedSlot = null
     const to = autoWaiters.size > 0 ? autoWaiters : autoListeners
     for (const cb of [...to]) cb(result)
   }

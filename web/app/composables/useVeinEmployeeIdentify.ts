@@ -187,9 +187,17 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     enqueueVeinTend({ employeeId, match, rotate, others, authLogs, scope: opts.scope })
   }
 
-  /** 1:N の照合で承認済みの枠に当たった回の認証ログを、「認証ログだけ」の仕事として預ける */
+  /**
+   * 1:N の照合で承認済みの枠に当たった回の認証ログを、「認証ログだけ」の仕事として預ける。
+   * 同じ仕事で、その枠の覚えのうち持ち主の指でない件を消す (`pruneStudy`)
+   */
   function tendAuthLog(employeeId: string, match: VeinMatch & { authLog: VeinAuthLogItem }): void {
-    enqueueVeinTend({ employeeId, match, rotate: false, others: new Set(), authLogs: [match.authLog], authLogOnly: true, scope: opts.scope })
+    enqueueVeinTend({ employeeId, match, rotate: false, others: new Set(), authLogs: [match.authLog], authLogOnly: true, pruneStudy: true, scope: opts.scope })
+  }
+
+  /** 1:N の照合でモジュールが枠 `slotId` (持ち主 `employeeId`) の覚えに書いた回 (不一致の回も)。持ち主の指でない件を消させる */
+  function tendStudy(employeeId: string, slotId: number): void {
+    enqueueVeinTend({ employeeId, match: { id: slotId, record: null }, rotate: false, others: new Set(), authLogOnly: true, pruneStudy: true, scope: opts.scope })
   }
 
   /** 本人が決まっている人を 1:1 で照合し、当たれば `onEmployee` へ渡す。先へ進めなかった理由を返す */
@@ -289,7 +297,7 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
       // モジュールの不一致は 1 回だけ自動でやり直す。認証ログを送るテナントは当たった回を手入れに預ける (identifyVeinModuleAnyone)
       const onAgain = () => { again.value = true }
       read = viaModule
-        ? await identifyVeinModuleAnyone(first ? firstThen(first) : vein, onAgain, sayAgain, opts.scope, tendAuthLog)
+        ? await identifyVeinModuleAnyone(first ? firstThen(first) : vein, onAgain, sayAgain, opts.scope, tendAuthLog, tendStudy)
         : await vein.capture()
     }
     catch (e) {
