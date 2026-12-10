@@ -75,7 +75,7 @@ const JudgmentStub = defineComponent({
   emits: ['judged'],
   template: '<button data-testid="judge" @click="$emit(\'judged\', session)">判定</button>',
 })
-const stubs = { TenkoManagerJudgmentPanel: JudgmentStub, ItTenkoVeinRegister: VeinConfirmStub, TenkoVideoCall: { name: 'TenkoVideoCall', props: ['audioLevels'], template: '<div />' }, TenkoSiteCameras: true }
+const stubs = { TenkoManagerJudgmentPanel: JudgmentStub, ItTenkoVeinRegister: VeinConfirmStub, TenkoVideoCall: { name: 'TenkoVideoCall', props: ['audioLevels'], template: '<div><slot name="below-pip" /></div>' }, TenkoSiteCameras: true }
 
 function track(kind: string) { return { kind, stop: vi.fn() } }
 class FakeStream {

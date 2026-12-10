@@ -120,8 +120,25 @@ const statusColor = computed(() => {
     <!-- 相手映像 (大) -->
     <RemoteCamera :stream="remoteStream" :fullscreen="fullscreen" />
 
-    <!-- 自分映像 (小・右下 PiP) -->
-    <div class="absolute bottom-3 right-3 w-32 rounded-lg overflow-hidden shadow-lg border border-gray-600 bg-gray-800" style="aspect-ratio: 4/3;">
+    <!--
+      自分映像 (PiP) とマイク・カメラのボタン。`below-pip` の差し込みがあれば (遠隔点呼の全画面の「点呼の情報」)、
+      画面の下の端に横一列で右に寄せて並べる: 左から 差し込み・自分の映像・ボタン (縦)。差し込みと映像は高さをそろえる
+      (2026-12-10 ユーザー指摘「そろえて横並びにして 画面下に 左から 点呼情報 自分カメラ カメラとかのアイコンは右にそろえて」)。
+      差し込みが無ければ今までどおり (映像は右下の小窓・ボタンは下中央。どちらも absolute なので並びの順は効かない)
+    -->
+    <div
+      :class="$slots['below-pip']
+        ? 'absolute bottom-3 left-3 right-3 flex items-end justify-end gap-2 pointer-events-none'
+        : 'contents'"
+      data-testid="video-call-pip-stack"
+    >
+    <slot name="below-pip" />
+    <div
+      class="rounded-lg overflow-hidden shadow-lg border border-gray-600 bg-gray-800 pointer-events-auto"
+      :class="$slots['below-pip'] ? 'relative shrink-0 h-32 sm:h-40' : 'absolute bottom-3 right-3 w-32'"
+      style="aspect-ratio: 4/3;"
+      data-testid="video-call-pip"
+    >
       <video
         ref="localVideoRef"
         autoplay
@@ -135,32 +152,12 @@ const statusColor = computed(() => {
         カメラOFF
       </div>
     </div>
-
-    <!-- 接続状態バッジ -->
-    <div class="absolute top-3 left-3 flex items-center gap-1.5 bg-black/60 rounded-full px-3 py-1">
-      <span class="inline-block w-2 h-2 rounded-full" :class="statusColor" />
-      <span class="text-white text-xs font-medium">{{ statusLabel }}</span>
-    </div>
-
-    <!-- 音量 (自分のマイク・相手の音) -->
-    <div v-if="audioLevels" data-testid="audio-levels" class="absolute top-3 right-3 w-44 bg-black/60 rounded-lg px-2 py-1.5 flex flex-col gap-1">
-      <div v-for="row in levelRows" :key="row.key" :data-testid="`audio-level-${row.key}`" class="text-[11px] leading-tight text-white">
-        <div class="flex items-center justify-between">
-          <span>{{ row.label }}</span>
-          <span v-if="row.db === null" class="text-gray-400">なし</span>
-          <span v-else class="tabular-nums">{{ row.db }} dB</span>
-        </div>
-        <div class="h-1.5 rounded-full bg-gray-600 overflow-hidden">
-          <div v-if="row.db !== null" data-testid="audio-level-bar" class="h-full bg-green-400" :style="{ width: levelWidth(row.db) }" />
-        </div>
-        <p v-if="row.key === 'remote' && remoteSilentWarning" data-testid="audio-remote-silent" class="mt-0.5 text-red-400 font-semibold">
-          相手の音が届いていません
-        </p>
-      </div>
-    </div>
-
-    <!-- コントロールボタン (下中央) -->
-    <div class="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-3">
+    <!-- コントロールボタン (ふだんは下中央。下の列のときは右端に縦に並べる) -->
+    <div
+      class="pointer-events-auto"
+      :class="$slots['below-pip'] ? 'shrink-0 flex flex-col gap-2' : 'absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-3'"
+      data-testid="video-call-controls"
+    >
       <!-- マイクミュート -->
       <button
         class="flex items-center justify-center w-10 h-10 rounded-full transition-colors"
@@ -191,5 +188,30 @@ const statusColor = computed(() => {
         </svg>
       </button>
     </div>
+    </div>
+
+    <!-- 接続状態バッジ -->
+    <div class="absolute top-3 left-3 flex items-center gap-1.5 bg-black/60 rounded-full px-3 py-1">
+      <span class="inline-block w-2 h-2 rounded-full" :class="statusColor" />
+      <span class="text-white text-xs font-medium">{{ statusLabel }}</span>
+    </div>
+
+    <!-- 音量 (自分のマイク・相手の音) -->
+    <div v-if="audioLevels" data-testid="audio-levels" class="absolute top-3 right-3 w-44 bg-black/60 rounded-lg px-2 py-1.5 flex flex-col gap-1">
+      <div v-for="row in levelRows" :key="row.key" :data-testid="`audio-level-${row.key}`" class="text-[11px] leading-tight text-white">
+        <div class="flex items-center justify-between">
+          <span>{{ row.label }}</span>
+          <span v-if="row.db === null" class="text-gray-400">なし</span>
+          <span v-else class="tabular-nums">{{ row.db }} dB</span>
+        </div>
+        <div class="h-1.5 rounded-full bg-gray-600 overflow-hidden">
+          <div v-if="row.db !== null" data-testid="audio-level-bar" class="h-full bg-green-400" :style="{ width: levelWidth(row.db) }" />
+        </div>
+        <p v-if="row.key === 'remote' && remoteSilentWarning" data-testid="audio-remote-silent" class="mt-0.5 text-red-400 font-semibold">
+          相手の音が届いていません
+        </p>
+      </div>
+    </div>
+
   </div>
 </template>

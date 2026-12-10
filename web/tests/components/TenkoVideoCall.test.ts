@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { h } from 'vue'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import TenkoVideoCall from '~/components/TenkoVideoCall.vue'
 
@@ -100,5 +101,27 @@ describe('TenkoVideoCall — 音量', () => {
     await vi.advanceTimersByTimeAsync(10_000)
     expect(warning(w).exists()).toBe(true)
     w.unmount()
+  })
+})
+
+describe('TenkoVideoCall — 自分の映像の小窓と below-pip', () => {
+  it('差し込みが無ければ今までどおり: 小窓は右下・ボタンは下中央', async () => {
+    const w = await mountCall()
+    expect(w.find('[data-testid="video-call-pip"]').classes()).toEqual(expect.arrayContaining(['absolute', 'bottom-3', 'right-3', 'w-32']))
+    expect(w.find('[data-testid="video-call-controls"]').classes()).toEqual(expect.arrayContaining(['absolute', 'left-1/2', 'flex', 'items-center']))
+    expect(w.find('[data-testid="video-call-pip-stack"]').classes()).toContain('contents')
+  })
+
+  it('★ below-pip を差し込むと画面の下に横一列で右に寄せる: 左から 差し込み・自分の映像・ボタン (縦)', async () => {
+    const w = await mountSuspended(TenkoVideoCall, {
+      props: { localStream: null, remoteStream: null, isPeerConnected: true, isConnected: true },
+      slots: { 'below-pip': () => h('div', { 'data-testid': 'info' }, '点呼の情報') },
+      global: { stubs: { RemoteCamera: true } },
+    })
+    const row = w.find('[data-testid="video-call-pip-stack"]')
+    expect(row.classes()).toEqual(expect.arrayContaining(['absolute', 'bottom-3', 'left-3', 'right-3', 'flex', 'items-end', 'justify-end']))
+    expect([...row.element.children].map(c => c.getAttribute('data-testid'))).toEqual(['info', 'video-call-pip', 'video-call-controls'])
+    expect(row.find('[data-testid="video-call-pip"]').classes()).not.toContain('absolute')
+    expect(row.find('[data-testid="video-call-controls"]').classes()).toEqual(expect.arrayContaining(['flex-col']))
   })
 })

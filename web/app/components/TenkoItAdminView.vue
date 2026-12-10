@@ -37,7 +37,6 @@
  */
 import type { TenkoSession } from '~/types'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, getEmployees, getTenkoSession, listTenkoSessions } from '~/utils/api'
-import { alcoholResultLabel } from '~/utils/alcohol'
 import { IT_TENKO_METHOD, defaultJudgmentMethod, identityMethodLabel, itTenkoRoomOf, itTenkoSessionId, splitRooms } from '~/utils/it-tenko'
 import { IT_TENKO_POLL_INTERVAL_MS } from '~/composables/useItTenkoCall'
 import type { ApiEmployee } from '~/types'
@@ -319,6 +318,10 @@ const opened = ref<Target | null>(null)
 const session = ref<TenkoSession | null>(null)
 /** 開いている点呼の運転者の本人確認の方法 (表示の文)。記録に無い・知らない値は null = 行を出さない */
 const identityLabel = computed(() => identityMethodLabel(session.value?.identity_method))
+
+/** 通話の全画面で、映像に重ねた点呼の情報を最小化しているか (開くたびに開いた状態から始める) */
+const infoCollapsed = ref(false)
+watch(opened, () => { infoCollapsed.value = false })
 const isCallActive = ref(false)
 /** カメラ・マイク・signaling を開いている途中 (このあいだは別の行を開かせない) */
 const connecting = ref(false)
@@ -642,11 +645,102 @@ onUnmounted(() => {
     </div>
 
     <!-- 開いている点呼 (通話して開いた / 通話なしで開いた) -->
-    <div v-if="opened" class="rounded-xl border border-blue-300 bg-white p-4 space-y-3" data-testid="it-opened">
+    <!--
+      通話中は遠隔点呼の受け画面 (`TenkoRemoteAdminView`) と同じ全画面: 相手の映像をいっぱいに出し、下の列に
+      左から 点呼の情報 (2 列・最小化できる)・自分の映像・ボタン、いちばん下に OK / NG を大きく出す
+      (2026-12-10 ユーザー指摘「IT点呼も同じ UI 使って」)。通話なしで確定するときは今までどおり枠の中に出す
+    -->
+    <div v-if="opened && opened.roomId" class="fixed inset-0 z-40 bg-gray-900 flex flex-col" data-testid="it-opened">
+      <div class="flex-1 relative min-h-0 min-w-0">
+        <TenkoVideoCall
+          v-if="isCallActive"
+          :local-stream="localStream"
+          :remote-stream="webRtc.remoteStream.value"
+          :is-peer-connected="webRtc.isPeerConnected.value"
+          :is-connected="webRtc.isConnected.value"
+          :audio-levels="callRecording.levels.value"
+          :fullscreen="true"
+          class="w-full h-full"
+        >
+          <template #below-pip>
+            <div
+              v-if="session"
+              data-testid="it-call-side"
+              class="min-w-0 w-72 flex flex-col rounded-lg bg-white/90 shadow-lg overflow-hidden text-xs pointer-events-auto"
+              :class="infoCollapsed ? '' : 'h-32 sm:h-40'"
+            >
+              <div class="shrink-0 flex items-center justify-between px-3 py-1.5 bg-gray-800 text-white">
+                <span class="text-xs font-semibold">点呼の情報</span>
+                <button
+                  class="px-2 py-0.5 text-xs rounded bg-white/20 hover:bg-white/30"
+                  data-testid="it-call-side-toggle"
+                  @click="infoCollapsed = !infoCollapsed"
+                >
+                  {{ infoCollapsed ? '開く' : '最小化' }}
+                </button>
+              </div>
+              <div v-show="!infoCollapsed" class="flex-1 min-h-0 overflow-y-auto" data-testid="it-call-side-body">
+                <ItTenkoSessionFacts
+                  :session="session"
+                  :driver-name="employeeName(session.employee_id)"
+                  :identity-label="identityLabel"
+                  :started-at="formatTime(session.started_at ?? session.created_at)"
+                  layout="grid"
+                />
+              </div>
+            </div>
+          </template>
+        </TenkoVideoCall>
+        <div v-else class="flex h-full items-center justify-center text-sm text-gray-400">通話をつないでいます…</div>
+
+        <div class="absolute top-3 left-1/2 -translate-x-1/2 z-10 rounded-full bg-black/60 px-4 py-1 text-sm font-bold text-white">
+          通話中の IT点呼
+        </div>
+        <div class="absolute top-3 right-3 z-10 flex gap-2">
+          <button
+            v-if="session"
+            class="px-4 py-2 text-sm rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium shadow-lg transition-colors"
+            @click="showDriverInfoPanel = !showDriverInfoPanel"
+          >
+            {{ showDriverInfoPanel ? '情報を閉じる' : '運転者情報' }}
+          </button>
+          <button
+            class="px-4 py-2 text-sm rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium shadow-lg transition-colors"
+            @click="close"
+          >
+            通話終了
+          </button>
+        </div>
+
+        <!-- 運転者情報。**測定時の顔写真は出さない** (本人確認はカードの読み取りで、本人は通話の映像で見る)。
+             顔写真はこのパネルが出す乗務員の登録写真だけ -->
+        <TenkoDriverInfoPanel
+          v-if="showDriverInfoPanel && session"
+          :employee-id="session.employee_id"
+          :session-id="session.id"
+          scope="manager-device"
+          @close="showDriverInfoPanel = false"
+        />
+      </div>
+
+      <!-- 運行管理者の判定。映像の下に大きく出す。確認の方法の初期値は、通話して開いたので IT -->
+      <div v-if="session" class="shrink-0 bg-white px-4 py-3" data-testid="it-call-judgment">
+        <TenkoManagerJudgmentPanel
+          :key="session.id"
+          large
+          :session="session"
+          :manager-id="manager?.id ?? null"
+          :default-method="defaultJudgmentMethod(true)"
+          scope="manager-device"
+          @judged="onJudged"
+        />
+      </div>
+      <div v-else-if="!callError" class="shrink-0 bg-white px-4 py-3 text-sm text-gray-400">点呼の記録を読み込み中...</div>
+    </div>
+
+    <div v-else-if="opened" class="rounded-xl border border-blue-300 bg-white p-4 space-y-3" data-testid="it-opened">
       <div class="flex items-center justify-between gap-2">
-        <h3 class="text-sm font-semibold text-gray-700">
-          {{ opened.roomId ? '通話中の IT点呼' : '通話なしで確定する IT点呼' }}
-        </h3>
+        <h3 class="text-sm font-semibold text-gray-700">通話なしで確定する IT点呼</h3>
         <div class="flex gap-2">
           <button
             v-if="session"
@@ -659,23 +753,11 @@ onUnmounted(() => {
             class="px-3 py-1.5 text-sm rounded-lg bg-red-100 hover:bg-red-200 text-red-700 font-medium transition-colors"
             @click="close"
           >
-            {{ opened.roomId ? '通話終了' : '閉じる' }}
+            閉じる
           </button>
         </div>
       </div>
 
-      <TenkoVideoCall
-        v-if="isCallActive"
-        :local-stream="localStream"
-        :remote-stream="webRtc.remoteStream.value"
-        :is-peer-connected="webRtc.isPeerConnected.value"
-        :is-connected="webRtc.isConnected.value"
-        :audio-levels="callRecording.levels.value"
-      />
-
-      <!-- 運転者情報。**測定時の顔写真は出さない** (本人確認はカードの読み取りで、本人は通話の映像で見る。
-           方法は下の「本人確認」の行)。
-           顔写真はこのパネルが出す乗務員の登録写真だけ -->
       <TenkoDriverInfoPanel
         v-if="showDriverInfoPanel && session"
         :employee-id="session.employee_id"
@@ -684,44 +766,23 @@ onUnmounted(() => {
         @close="showDriverInfoPanel = false"
       />
 
-      <div v-if="session" class="divide-y divide-gray-100 text-sm">
-        <div class="py-1 flex justify-between">
-          <span class="text-xs text-gray-500">乗務員</span>
-          <span class="font-semibold text-gray-800">{{ employeeName(session.employee_id) }}</span>
-        </div>
-        <div v-if="identityLabel" class="py-1 flex justify-between" data-testid="it-identity-method">
-          <span class="text-xs text-gray-500">本人確認</span>
-          <span class="text-gray-800">{{ identityLabel }}</span>
-        </div>
-        <div class="py-1 flex justify-between">
-          <span class="text-xs text-gray-500">開始時刻</span>
-          <span class="text-gray-800">{{ formatTime(session.started_at ?? session.created_at) }}</span>
-        </div>
-        <div class="py-1 flex justify-between">
-          <span class="text-xs text-gray-500">アルコール</span>
-          <span class="text-gray-800">
-            {{ session.alcohol_result ? alcoholResultLabel(session.alcohol_result, session.alcohol_value ?? 0) : '-' }}
-            <span v-if="session.alcohol_value != null" class="text-xs text-gray-500 ml-1">{{ session.alcohol_value }} mg/L</span>
-          </span>
-        </div>
-        <div class="py-1 flex justify-between">
-          <span class="text-xs text-gray-500">体温</span>
-          <span class="text-gray-800">{{ session.temperature != null ? `${session.temperature}°C` : '-' }}</span>
-        </div>
-        <div class="py-1 flex justify-between">
-          <span class="text-xs text-gray-500">血圧</span>
-          <span class="text-gray-800">{{ session.systolic != null && session.diastolic != null ? `${session.systolic}/${session.diastolic} mmHg` : '-' }}</span>
-        </div>
-      </div>
+      <ItTenkoSessionFacts
+        v-if="session"
+        :session="session"
+        :driver-name="employeeName(session.employee_id)"
+        :identity-label="identityLabel"
+        :started-at="formatTime(session.started_at ?? session.created_at)"
+        layout="list"
+      />
       <div v-else-if="!callError" class="text-sm text-gray-400">点呼の記録を読み込み中...</div>
 
-      <!-- 運行管理者の判定。確認の方法の初期値は、通話して開いたなら IT、通話なしなら対面 -->
+      <!-- 運行管理者の判定。通話なしなので確認の方法の初期値は対面 -->
       <TenkoManagerJudgmentPanel
         v-if="session"
         :key="session.id"
         :session="session"
         :manager-id="manager?.id ?? null"
-        :default-method="defaultJudgmentMethod(opened.roomId !== null)"
+        :default-method="defaultJudgmentMethod(false)"
         scope="manager-device"
         @judged="onJudged"
       />
