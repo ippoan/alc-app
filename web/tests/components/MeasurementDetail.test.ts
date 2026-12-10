@@ -59,6 +59,19 @@ describe('MeasurementDetail — 顔写真・録画の委譲と表示順', () => 
     expect(video.exists()).toBe(true)
     expect(facePhoto.props('measurement')).toEqual(measurement)
     expect(video.props('measurement')).toEqual(measurement)
+    // scope を渡さなければ既定の鍵
+    expect(facePhoto.props('scope')).toBe('default')
+    expect(video.props('scope')).toBe('default')
+    wrapper.unmount()
+  })
+
+  it('scope を渡すと顔写真・動画の取得にもその鍵を使う (運行管理者席は tenko-monitor)', async () => {
+    const wrapper = await mountSuspended(MeasurementDetail, {
+      props: { measurement: baseMeasurement(), employeeName: '山田太郎', scope: 'tenko-monitor' },
+      global: { stubs: { MeasurementFacePhoto: true, MeasurementVideo: true } },
+    })
+    expect(wrapper.findComponent({ name: 'MeasurementFacePhoto' }).props('scope')).toBe('tenko-monitor')
+    expect(wrapper.findComponent({ name: 'MeasurementVideo' }).props('scope')).toBe('tenko-monitor')
     wrapper.unmount()
   })
 

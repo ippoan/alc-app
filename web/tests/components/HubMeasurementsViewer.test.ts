@@ -10,6 +10,7 @@ import { resetDeviceNames } from '~/composables/useDeviceNames'
 const listHubMeasurementsMock = vi.fn(async () => ({ items: [] as any[], limit: 50, offset: 0, has_more: false }))
 const getEmployeesMock = vi.fn(async () => [] as any[])
 const getMeasurementsMock = vi.fn(async () => ({ measurements: [] as any[], total: 0, page: 1, per_page: 20 }))
+const getMeasurementMock = vi.fn(async (..._args: any[]) => ({}) as any)
 const fetchFacePhotoMock = vi.fn(async () => null as string | null)
 const fetchMeasurementVideoMock = vi.fn(async () => null as string | null)
 const listCamHostKeysMock = vi.fn(async () => ({ keys: [] as any[], names: [] as any[] }))
@@ -23,6 +24,7 @@ vi.mock('~/utils/api', () => ({
   listHubMeasurements: (...args: any[]) => listHubMeasurementsMock(...args),
   getEmployees: (...args: any[]) => getEmployeesMock(...args),
   getMeasurements: (...args: any[]) => getMeasurementsMock(...args),
+  getMeasurement: (...args: any[]) => getMeasurementMock(...args),
   fetchFacePhoto: (...args: any[]) => fetchFacePhotoMock(...args),
   fetchMeasurementVideo: (...args: any[]) => fetchMeasurementVideoMock(...args),
   listCamHostKeys: () => listCamHostKeysMock(),
@@ -115,7 +117,7 @@ describe('HubMeasurementsViewer — 点呼タブから測定詳細を開く', ()
       employee_id: 'emp-1',
       date_from: '2026-09-12T00:18:00.000Z',
       date_to: '2026-09-12T00:48:00.000Z',
-    })
+    }, 'default')
     // いちばん近い (誤差 3 分) 側の測定値が開く
     expect(wrapper.text()).toContain('0.111')
     expect(wrapper.text()).not.toContain('0.222')
@@ -769,7 +771,34 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     await flush()
     expect(getMeasurementsMock).toHaveBeenCalledWith({
       employee_id: 'emp-1', date_from: '2026-12-01T23:55:00.000Z', date_to: '2026-12-02T00:25:00.000Z',
-    })
+    }, 'default')
+    wrapper.unmount()
+  })
+
+  it('★ 運行管理者席: 点呼に結ばれた測定は measurement_id で 1 件を席の鍵で引き、詳細の写真・動画も席の鍵で取る (一覧の口は席の鍵に開いていない)', async () => {
+    listTenkoSessionsMock.mockResolvedValue(sessionsRes([{ ...S_KITAKYUSHU, measurement_id: 'm-linked' }, S_KUSHIRO]))
+    getMeasurementMock.mockReset()
+    getMeasurementMock.mockResolvedValueOnce(apiMeasurement({ id: 'm-linked', alcohol_value: 0.333 }))
+    const wrapper = await mountTenko({ manager: true })
+    await mainRows(wrapper)[0].findAll('button').find((b: any) => b.text() === '測定詳細')!.trigger('click')
+    await flush()
+    await wrapper.vm.$nextTick()
+    expect(getMeasurementMock).toHaveBeenCalledWith('m-linked', 'tenko-monitor')
+    expect(getMeasurementsMock).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('0.333')
+    expect(wrapper.findComponent({ name: 'MeasurementDetail' }).props('scope')).toBe('tenko-monitor')
+    wrapper.unmount()
+  })
+
+  it('運行管理者席: measurement_id で引けなければ行にエラーを出す', async () => {
+    listTenkoSessionsMock.mockResolvedValue(sessionsRes([{ ...S_KITAKYUSHU, measurement_id: 'm-linked' }, S_KUSHIRO]))
+    getMeasurementMock.mockReset()
+    getMeasurementMock.mockRejectedValueOnce(new Error('403'))
+    const wrapper = await mountTenko({ manager: true })
+    await mainRows(wrapper)[0].findAll('button').find((b: any) => b.text() === '測定詳細')!.trigger('click')
+    await flush()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('測定を取得できませんでした')
     wrapper.unmount()
   })
 
