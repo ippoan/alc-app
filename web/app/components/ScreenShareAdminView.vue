@@ -68,6 +68,11 @@ const videoContainer = ref<HTMLElement | null>(null)
 const videoRef = ref<HTMLVideoElement | null>(null)
 const isFullscreen = ref(false)
 const isMuted = ref(false)
+/** 相手 (共有している側) の声をこちらで鳴らさない。映像の要素の muted で止める (相手のマイクはそのまま) */
+const isPeerAudioMuted = ref(false)
+function togglePeerAudio() {
+  isPeerAudioMuted.value = !isPeerAudioMuted.value
+}
 const hasMic = ref(false)
 let adminMicStream: MediaStream | null = null
 
@@ -105,6 +110,7 @@ function clearEnding() {
 /** 自分の接続とマイクを手放す (共有している側は止めない) */
 function releaseView() {
   clearEnding()
+  isPeerAudioMuted.value = false
   sentTexts.value = []
   textDraft.value = ''
   textError.value = null
@@ -263,6 +269,17 @@ onUnmounted(() => {
                 {{ webRtc.isPeerConnected.value ? '画面受信中' : '接続待機中...' }}
               </span>
             </div>
+            <div class="flex items-center gap-2">
+            <!-- 相手 (共有している側) の声をこちらで止める -->
+            <button
+              class="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg transition-colors"
+              :class="isPeerAudioMuted ? 'bg-red-100 hover:bg-red-200 text-red-700' : 'bg-gray-100 hover:bg-gray-200 text-gray-700'"
+              data-testid="screen-peer-audio"
+              @click="togglePeerAudio"
+            >
+              {{ isPeerAudioMuted ? '相手の音声: 停止中' : '相手の音声: ON' }}
+            </button>
+            <!-- 自分のマイク -->
             <button
               class="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg transition-colors"
               :class="isMuted
@@ -281,6 +298,7 @@ onUnmounted(() => {
               </svg>
               {{ !hasMic ? 'マイク未接続' : isMuted ? 'ミュート中' : 'マイクON' }}
             </button>
+            </div>
           </div>
 
           <!-- 画面映像 -->
@@ -288,6 +306,7 @@ onUnmounted(() => {
             <video
               v-show="webRtc.remoteStream.value"
               ref="videoRef"
+              :muted="isPeerAudioMuted"
               autoplay
               playsinline
               class="w-full max-h-[80vh] object-contain mx-auto"

@@ -526,3 +526,29 @@ describe('ScreenShareAdminView — 相手の画面にメッセージを送る', 
     w.unmount()
   })
 })
+
+// 共有している側の声を、見ている管理者の側で止める (相手のマイクは止めない)
+describe('ScreenShareAdminView — 相手の音声を止める', () => {
+  it('★ 押すたびに映像の音を止める・戻す。視聴をやめたら ON に戻る', async () => {
+    activeRoomsRef.value = ['screen-sys-a']
+    const w = await mountView({ target: 'sysadmin' })
+    await click(rooms(w)[0]!, w)
+    const btn = () => w.find('[data-testid="screen-peer-audio"]')
+    const video = () => w.find('video').element as HTMLVideoElement
+    expect(btn().text()).toBe('相手の音声: ON')
+    expect(video().muted).toBe(false)
+
+    await click(btn(), w)
+    expect(btn().text()).toBe('相手の音声: 停止中')
+    expect(video().muted).toBe(true)
+    await click(btn(), w)
+    expect(video().muted).toBe(false)
+
+    await click(btn(), w)
+    await click(stopButton(w), w)
+    await click(rooms(w)[0]!, w)
+    expect(btn().text()).toBe('相手の音声: ON')
+    expect(video().muted).toBe(false)
+    w.unmount()
+  })
+})
