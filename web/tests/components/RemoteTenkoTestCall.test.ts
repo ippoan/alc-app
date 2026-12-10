@@ -26,6 +26,9 @@ const NO_DEVICE = { id: 'o-2', name: '端末なし', company_name: null, device_
 const NO_COMPANY = { id: 'o-3', name: '北九州', company_name: null, device_ids: ['alarm:cccc'] }
 
 const streamUtil = vi.hoisted(() => ({ stop: vi.fn(), stream: { id: 'sample' } }))
+const pageUpdate = vi.hoisted(() => ({ run: vi.fn() }))
+vi.mock('~/utils/page-update', () => ({ runPageUpdate: pageUpdate.run }))
+
 vi.mock('~/utils/test-call-stream', () => ({
   seatTestRoomId: (seat: string) => `seat-test-${seat}_r`,
   createTestCallStream: () => ({ stream: streamUtil.stream, stop: streamUtil.stop }),
@@ -159,6 +162,22 @@ describe('RemoteTenkoTestCall', () => {
     const w = await mountReady()
     expect(find(w, 'test-call-office').findAll('option')).toHaveLength(1)
     expect(find(w, 'test-call-error').exists()).toBe(false)
+  })
+
+  it('★ 相手の画面を更新: 宛先の席へ命令を出し、問い合わせ中は押せず、返事を出す。席を選ぶまで押せない', async () => {
+    let resolve!: (m: string) => void
+    pageUpdate.run.mockReturnValue(new Promise<string>((r) => { resolve = r }))
+    const w = await mountReady()
+    expect(find(w, 'test-call-page-update').attributes('disabled')).toBeDefined()
+    await find(w, 'test-call-seat').setValue('alarm-fedcba9876543210')
+    await find(w, 'test-call-page-update').trigger('click')
+    expect(pageUpdate.run).toHaveBeenCalledWith('alarm-fedcba9876543210')
+    expect(find(w, 'test-call-page-update').attributes('disabled')).toBeDefined()
+    expect(find(w, 'test-call-page-update-message').text()).toBe('相手の席に問い合わせています…')
+    resolve('更新を始めました (v0.0.1 から)')
+    await flushPromises()
+    expect(find(w, 'test-call-page-update-message').text()).toBe('更新を始めました (v0.0.1 から)')
+    expect(find(w, 'test-call-page-update').attributes('disabled')).toBeUndefined()
   })
 
   it('一覧を読めなければその旨を出す', async () => {

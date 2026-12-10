@@ -8,10 +8,13 @@
  * - 受け画面が応答すると、運行管理者の映像がここに出る
  * - 「拠点カメラ」で営業所を選ぶと、その営業所の点呼端末を名乗って入る (`&device_id=`)。受け画面は
  *   乗務員の端末から来た着信と同じく、その端末の監視カメラを横に出す
+ * - 「相手の画面を更新」で、宛先の席の画面を新しい版へ読み込み直させる (ファームのタブの「画面を更新」と同じ命令)。
+ *   直した受け画面を試す前に、相手の席へ行かずに更新できる
  */
 import type { TenkoOffice } from '~/types'
 import { getTenkoOffices, listCamHostKeys } from '~/utils/api'
 import { kioskDeviceIdFromSub } from '~/utils/kiosk-remote'
+import { runPageUpdate } from '~/utils/page-update'
 import { createTestCallStream, seatTestRoomId, type TestCallSeat } from '~/utils/test-call-stream'
 
 const config = useRuntimeConfig()
@@ -27,6 +30,18 @@ const error = ref<string | null>(null)
 /** 拠点カメラを出す営業所 (点呼端末の登録がある営業所だけ)。空 = 出さない */
 const offices = ref<TenkoOffice[]>([])
 const officeId = ref('')
+/** 「相手の画面を更新」の問い合わせ中か・結果の文言 */
+const pageUpdating = ref(false)
+const pageUpdateMessage = ref<string | null>(null)
+
+/** 宛先の席の画面を新しい版へ読み込み直させる (通話中でも出せる。席が使用中なら「使用中でした」と返る) */
+async function pageUpdate() {
+  pageUpdating.value = true
+  pageUpdateMessage.value = '相手の席に問い合わせています…'
+  pageUpdateMessage.value = await runPageUpdate(seatId.value)
+  pageUpdating.value = false
+}
+
 /** 発信した席の名前 (状態の文言に使う) */
 const seatName = ref('')
 let stopStream: (() => void) | null = null
@@ -167,6 +182,18 @@ onUnmounted(stop)
       >
         テスト着信を切る
       </button>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <button
+        class="px-3 py-1.5 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-50"
+        :disabled="!seatId || pageUpdating"
+        data-testid="test-call-page-update"
+        @click="pageUpdate"
+      >
+        相手の画面を更新
+      </button>
+      <span v-if="pageUpdateMessage" class="text-sm text-gray-600" data-testid="test-call-page-update-message">{{ pageUpdateMessage }}</span>
     </div>
 
     <div v-if="error" class="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800" data-testid="test-call-error">
