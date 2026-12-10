@@ -18,8 +18,12 @@ const rtcState = {
 }
 mockNuxtImport('useWebRtc', () => () => ({ ...rtc, ...rtcState }))
 
-const api = vi.hoisted(() => ({ listCamHostKeys: vi.fn() }))
-vi.mock('~/utils/api', () => ({ listCamHostKeys: api.listCamHostKeys }))
+const api = vi.hoisted(() => ({ listCamHostKeys: vi.fn(), getTenkoOffices: vi.fn() }))
+vi.mock('~/utils/api', () => ({ listCamHostKeys: api.listCamHostKeys, getTenkoOffices: api.getTenkoOffices }))
+
+const HONSHA = { id: 'o-1', name: '本社営業所', company_name: '大石運輸倉庫', device_ids: ['alarm:aaaa', 'alarm:bbbb'] }
+const NO_DEVICE = { id: 'o-2', name: '端末なし', company_name: null, device_ids: [] }
+const NO_COMPANY = { id: 'o-3', name: '北九州', company_name: null, device_ids: ['alarm:cccc'] }
 
 const streamUtil = vi.hoisted(() => ({ stop: vi.fn(), stream: { id: 'sample' } }))
 vi.mock('~/utils/test-call-stream', () => ({
@@ -49,6 +53,7 @@ async function startCall(w: Awaited<ReturnType<typeof mountSuspended>>, seat = '
 beforeEach(() => {
   vi.clearAllMocks()
   api.listCamHostKeys.mockResolvedValue({ keys: [], seats: [SEAT, DEV_SEAT, UNNAMED] })
+  api.getTenkoOffices.mockResolvedValue({ offices: [HONSHA, NO_DEVICE, NO_COMPANY] })
   rtc.connect.mockResolvedValue(undefined)
   rtc.startStreaming.mockResolvedValue(undefined)
   rtcState.isConnected.value = false
@@ -74,7 +79,7 @@ describe('RemoteTenkoTestCall', () => {
     const w = await mountReady()
     await startCall(w)
 
-    expect(rtc.connect).toHaveBeenCalledWith('ws://localhost:8787', 'seat-test-alarm-0123456789abcdef_r', 'room')
+    expect(rtc.connect).toHaveBeenCalledWith('ws://localhost:8787', 'seat-test-alarm-0123456789abcdef_r', 'room', undefined, undefined)
     expect(rtc.startStreaming).toHaveBeenCalledWith(streamUtil.stream)
     expect(w.text()).toContain('seat-test-alarm-0123456789abcdef_r')
     expect(find(w, 'test-call-status').text()).toBe('接続中...')
@@ -139,6 +144,21 @@ describe('RemoteTenkoTestCall', () => {
     api.listCamHostKeys.mockResolvedValue({ keys: [] })
     const w = await mountReady()
     expect(find(w, 'test-call-seat').findAll('option')).toHaveLength(1)
+  })
+
+  it('★ 拠点カメラの営業所を選ぶと、その営業所の点呼端末 (先頭) を名乗って入る。端末の無い営業所は並べない', async () => {
+    const w = await mountReady()
+    expect(find(w, 'test-call-office').findAll('option').map(o => o.text())).toEqual(['出さない', '大石運輸倉庫 本社営業所', '北九州'])
+    await find(w, 'test-call-office').setValue('o-1')
+    await startCall(w)
+    expect(rtc.connect).toHaveBeenCalledWith('ws://localhost:8787', 'seat-test-alarm-0123456789abcdef_r', 'room', undefined, 'alarm:aaaa')
+  })
+
+  it('営業所を読めなくても発信できる (拠点カメラの候補が無いだけ)', async () => {
+    api.getTenkoOffices.mockRejectedValue(new Error('403'))
+    const w = await mountReady()
+    expect(find(w, 'test-call-office').findAll('option')).toHaveLength(1)
+    expect(find(w, 'test-call-error').exists()).toBe(false)
   })
 
   it('一覧を読めなければその旨を出す', async () => {

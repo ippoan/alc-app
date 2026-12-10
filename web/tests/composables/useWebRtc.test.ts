@@ -641,6 +641,12 @@ describe('useWebRtc', () => {
     expect(getWs().url).toBe('wss://sig.example.com/room/room-1?role=device&token=tok')
   })
 
+  it('connect: 鍵を持たない送る側 (テスト着信) は &device_id= で端末 ID を名乗れる', async () => {
+    const rtc = useWebRtc('device')
+    await rtc.connect('wss://sig.example.com', 'room-1', 'room', undefined, 'alarm:abc')
+    expect(getWs().url).toBe('wss://sig.example.com/room/room-1?role=device&device_id=alarm%3Aabc')
+  })
+
   it('peer_joined (role=device, device_id) → peerDeviceId に出る。peer_left・disconnect で null に戻る', async () => {
     const rtc = useWebRtc('admin')
     expect(rtc.peerDeviceId.value).toBeNull()

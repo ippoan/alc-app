@@ -4,6 +4,7 @@ import { tenkoStatusLabel } from '~/utils/tenko-status'
 import { getEmployeeById, getEmployees, getTenkoSession, getDeviceSettings, getDriverInfo } from '~/utils/api'
 import { tenkoTypeLabel } from '~/utils/tenko-type'
 import { alcoholResultLabel, alcoholTone } from '~/utils/alcohol'
+import { isSeatTestRoom } from '~/utils/test-call-stream'
 
 const props = defineProps<{
   initialRoomId?: string | null
@@ -240,7 +241,14 @@ async function startCall(roomId: string) {
   selectedRoomId.value = roomId
   isCallActive.value = true
   setJoined(roomId)
-  startSessionPolling(roomId)
+  // テスト着信 (システム管理者の「テスト着信」) には点呼の記録が無いので、見本の点呼データを出す
+  if (isSeatTestRoom(roomId)) {
+    liveSession.value = sampleSession(roomId, 'テスト着信')
+    liveEmployeeName.value = '見本 運転者'
+  }
+  else {
+    startSessionPolling(roomId)
+  }
   const media = openLocalMedia()
   media.catch(() => {})  // 接続が先に失敗したときの未処理の拒否を出さない
   try {
@@ -252,8 +260,9 @@ async function startCall(roomId: string) {
     }
     adminCombinedStream.value = stream
     if (stream) await webRtc.startStreaming(stream)
-    // 終わった通話の録画は始めない。roomId = 点呼の記録の id。scope は getTenkoSession と同じ
-    if (generation === callGeneration) {
+    // 終わった通話の録画は始めない。roomId = 点呼の記録の id。scope は getTenkoSession と同じ。
+    // テスト着信は点呼の記録が無いので録画しない
+    if (generation === callGeneration && !isSeatTestRoom(roomId)) {
       callRecording.start({
         sessionId: roomId, side: 'manager', localAudio: adminAudioStream, remoteStream: webRtc.remoteStream, scope: 'tenko-monitor',
       })
@@ -276,17 +285,17 @@ const trial = ref<{ label: string, deviceIds: string[] } | null>(null)
  * 試験で点呼の欄に出す見本 (乗務員と繋がないので本物の点呼は無い)。画面には「見本」と出し、
  * 判定・運転者情報 (本物の社員を引く口) は出さない
  */
-function sampleSession(): TenkoSession {
+function sampleSession(id: string, location: string | null): TenkoSession {
   const now = new Date().toISOString()
   const ok = 'ok'
   return {
-    id: 'trial', tenant_id: '', employee_id: 'trial', schedule_id: null,
+    id, tenant_id: '', employee_id: 'sample', schedule_id: null,
     tenko_type: 'pre_operation', status: 'judgment_pending',
     identity_verified_at: now, identity_face_photo_url: null, measurement_id: null,
     alcohol_result: 'pass', alcohol_value: 0, alcohol_tested_at: now, alcohol_face_photo_url: null,
     temperature: 36.5, systolic: 124, diastolic: 78, pulse: 72, medical_measured_at: now, medical_manual_input: false,
     instruction_confirmed_at: null, report_vehicle_road_status: null, report_driver_alternation: null,
-    report_no_report: null, report_submitted_at: null, location: trial.value?.label ?? null,
+    report_no_report: null, report_submitted_at: null, location,
     responsible_manager_name: null, cancel_reason: null, interrupted_at: null, resumed_at: null,
     resume_reason: null, resumed_by_user_id: null,
     self_declaration: { illness: false, fatigue: false, sleep_deprivation: false, declared_at: now },
@@ -302,7 +311,7 @@ async function startTrial(label: string, deviceIds: string[]) {
   if (isCallActive.value) endCall()
   const generation = ++callGeneration
   trial.value = { label, deviceIds }
-  liveSession.value = sampleSession()
+  liveSession.value = sampleSession('trial', label)
   liveEmployeeName.value = '見本 運転者'
   selectedRoomId.value = 'trial'
   isCallActive.value = true
@@ -318,6 +327,9 @@ async function startTrial(label: string, deviceIds: string[]) {
     // カメラが無くても拠点カメラは試せるので、全画面は閉じない
   }
 }
+
+/** テスト着信の通話中か (見本の点呼データ・判定は保存しない) */
+const testCall = computed(() => isCallActive.value && !!selectedRoomId.value && isSeatTestRoom(selectedRoomId.value))
 
 /** 拠点カメラを引く端末。試験なら選んだ営業所の端末、通話なら乗務員の端末が申告した ID */
 const siteDeviceIds = computed(() =>
@@ -522,10 +534,17 @@ onUnmounted(() => {
       >
         遠隔点呼の試験 — {{ trial.label }} (乗務員の映像は出ません)
       </div>
+      <div
+        v-if="testCall"
+        data-testid="remote-test-call-banner"
+        class="absolute top-3 left-1/2 -translate-x-1/2 z-10 rounded-full bg-amber-500 px-4 py-1 text-sm font-bold text-white shadow-lg"
+      >
+        テスト着信 — 点呼データは見本です (判定は保存しません)
+      </div>
       <!-- 通話終了ボタン + 運転者情報ボタン (右上) -->
       <div class="absolute top-3 right-3 flex gap-2 z-10">
         <button
-          v-if="liveSession?.employee_id && !trial"
+          v-if="liveSession?.employee_id && !trial && !testCall"
           class="px-4 py-2 text-sm rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium shadow-lg transition-colors"
           @click="showDriverInfoPanel = !showDriverInfoPanel"
         >
@@ -541,7 +560,7 @@ onUnmounted(() => {
 
       <!-- 運転者情報パネル -->
       <TenkoDriverInfoPanel
-        v-if="showDriverInfoPanel && liveSession?.employee_id && !trial"
+        v-if="showDriverInfoPanel && liveSession?.employee_id && !trial && !testCall"
         :employee-id="liveSession.employee_id"
         :session-id="liveSession.id"
         scope="tenko-monitor"
@@ -565,7 +584,7 @@ onUnmounted(() => {
         <!-- ヘッダー -->
         <div class="px-3 py-1 border-b border-gray-200 flex items-center gap-2">
           <span class="font-bold text-sm text-gray-800">{{ liveEmployeeName || liveSession.employee_id.slice(0, 8) }}</span>
-          <span v-if="trial" class="text-xs px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-700 font-bold" data-testid="remote-trial-sample">見本</span>
+          <span v-if="trial || testCall" class="text-xs px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-700 font-bold" data-testid="remote-trial-sample">見本</span>
           <span class="text-xs px-1.5 py-0.5 rounded-full" :class="liveSession.tenko_type === 'pre_operation' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'">
             {{ tenkoTypeLabel(liveSession.tenko_type) }}
           </span>
@@ -664,6 +683,7 @@ onUnmounted(() => {
             :session="liveSession"
             :manager-id="authenticatedManagerId"
             wait-for-driver
+            :dry-run="testCall"
             @judged="onJudged"
           />
         </div>

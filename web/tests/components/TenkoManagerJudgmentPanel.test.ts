@@ -62,6 +62,18 @@ describe('TenkoManagerJudgmentPanel — OK/NG 判定', () => {
     wrapper.unmount()
   })
 
+  it('★ dryRun (テスト着信) は送らずに、判定を付けたことにして judged を出す', async () => {
+    const wrapper = await mountSuspended(TenkoManagerJudgmentPanel, {
+      props: { session: SESSION_UNJUDGED, managerId: MANAGER_ID, dryRun: true },
+    })
+    await flush()
+    await wrapper.findAll('button').find(b => b.text() === 'OK')!.trigger('click')
+    await flush()
+    expect(submitManagerJudgmentMock).not.toHaveBeenCalled()
+    expect(wrapper.emitted('judged')![0]![0]).toMatchObject({ id: SESSION_ID, manager_judgment: 'ok' })
+    wrapper.unmount()
+  })
+
   it('★ prop scope を渡さなければ、遠隔点呼モニターの口として送る (scope \'tenko-monitor\'。Refs ippoan/alc-app#387)', async () => {
     const wrapper = await mountPanel()
     const okButton = wrapper.findAll('button').find(b => b.text() === 'OK')

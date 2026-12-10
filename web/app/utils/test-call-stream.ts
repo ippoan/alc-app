@@ -5,6 +5,11 @@
  */
 export const SEAT_TEST_ROOM_PREFIX = 'seat-test-'
 
+/** テスト着信の部屋か (受け画面はこの部屋では点呼の記録を引かず、見本の点呼データを出す) */
+export function isSeatTestRoom(roomId: string): boolean {
+  return roomId.startsWith(SEAT_TEST_ROOM_PREFIX)
+}
+
 /** テスト着信の宛先 (`/api/cam-host-keys` の seats。運行管理者席の鍵・失効を除く)。device_id は `alarm:<指紋>` */
 export interface TestCallSeat {
   device_id: string
