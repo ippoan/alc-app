@@ -240,7 +240,13 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
 
     pc.ontrack = (event) => {
       log('ontrack:', event.track?.kind, event.track?.readyState, 'streams=', event.streams.length)
-      remoteStream.value = event.streams[0] || null
+      // 遠隔点呼の運行管理者 (sendLater) はトラックを付ける前に答えるので、届くトラックに送り元のストリームが無い
+      // (streams が空)。捨てると相手の声も映像も出ない (2026-12-10 北九州との遠隔点呼で声が届かなかった)。
+      // そのときはトラックを手元の束に入れて渡す (同じ種類のトラックは新しい方に替える)
+      remoteStream.value = event.streams[0] ?? new MediaStream([
+        ...(remoteStream.value?.getTracks() ?? []).filter(t => t.kind !== event.track.kind),
+        event.track,
+      ])
       startStatsLogging()
     }
 

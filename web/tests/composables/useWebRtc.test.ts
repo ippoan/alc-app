@@ -1059,13 +1059,25 @@ describe('useWebRtc', () => {
     expect(rtc.remoteStream.value).toStrictEqual(mockStream)
   })
 
-  it('pc.ontrack: streams が空なら remoteStream=null', async () => {
+  it('pc.ontrack: streams が空 (送り元がトラックを後から付けた) でも、届いたトラックを束ねて remoteStream にする', async () => {
+    vi.stubGlobal('MediaStream', class {
+      constructor(private tracks: MediaStreamTrack[]) {}
+      getTracks() { return this.tracks }
+    })
     const rtc = useWebRtc('device')
     await rtc.connect('wss://sig.example.com', 'room-1')
     const pc = getPc()
 
-    pc.ontrack?.({ streams: [] } as any)
-    expect(rtc.remoteStream.value).toBeNull()
+    const audio = { kind: 'audio', id: 'a1' } as any as MediaStreamTrack
+    const video = { kind: 'video', id: 'v1' } as any as MediaStreamTrack
+    const audio2 = { kind: 'audio', id: 'a2' } as any as MediaStreamTrack
+    pc.ontrack?.({ streams: [], track: audio } as any)
+    expect(rtc.remoteStream.value?.getTracks()).toEqual([audio])
+    pc.ontrack?.({ streams: [], track: video } as any)
+    expect(rtc.remoteStream.value?.getTracks()).toEqual([audio, video])
+    // 同じ種類が届き直したら古い方と替える (重ねない)
+    pc.ontrack?.({ streams: [], track: audio2 } as any)
+    expect(rtc.remoteStream.value?.getTracks()).toEqual([video, audio2])
   })
 
   // --- pc.onicegatheringstatechange / oniceconnectionstatechange / onsignalingstatechange ---
