@@ -105,27 +105,23 @@ describe('TenkoVideoCall — 音量', () => {
 })
 
 describe('TenkoVideoCall — 自分の映像の小窓と below-pip', () => {
-  it('差し込みが無ければ、小窓は今までどおり右下の小さい窓', async () => {
+  it('差し込みが無ければ今までどおり: 小窓は右下・ボタンは下中央', async () => {
     const w = await mountCall()
-    const pip = w.find('[data-testid="video-call-pip"]')
-    expect(pip.classes()).toEqual(expect.arrayContaining(['absolute', 'bottom-3', 'right-3', 'w-32']))
+    expect(w.find('[data-testid="video-call-pip"]').classes()).toEqual(expect.arrayContaining(['absolute', 'bottom-3', 'right-3', 'w-32']))
+    expect(w.find('[data-testid="video-call-controls"]').classes()).toEqual(expect.arrayContaining(['absolute', 'left-1/2', 'flex', 'items-center']))
     expect(w.find('[data-testid="video-call-pip-stack"]').classes()).toContain('contents')
   })
 
-  it('★ below-pip を差し込むと右下に縦に積み、小窓を上・差し込みを下にして同じ幅にそろえる', async () => {
+  it('★ below-pip を差し込むと画面の下に横一列で右に寄せる: 左から 差し込み・自分の映像・ボタン (縦)', async () => {
     const w = await mountSuspended(TenkoVideoCall, {
       props: { localStream: null, remoteStream: null, isPeerConnected: true, isConnected: true },
       slots: { 'below-pip': () => h('div', { 'data-testid': 'info' }, '点呼の情報') },
       global: { stubs: { RemoteCamera: true } },
     })
-    const stack = w.find('[data-testid="video-call-pip-stack"]')
-    expect(stack.classes()).toEqual(expect.arrayContaining(['absolute', 'right-3', 'w-72', 'flex-col', 'justify-end']))
-    const pip = stack.find('[data-testid="video-call-pip"]')
-    expect(pip.classes()).toContain('w-full')
-    expect(pip.classes()).not.toContain('absolute')
-    // 小窓が先 (上)、差し込みが後 (下)
-    const children = stack.element.children
-    expect(children[0]!.getAttribute('data-testid')).toBe('video-call-pip')
-    expect(children[1]!.getAttribute('data-testid')).toBe('info')
+    const row = w.find('[data-testid="video-call-pip-stack"]')
+    expect(row.classes()).toEqual(expect.arrayContaining(['absolute', 'bottom-3', 'left-3', 'right-3', 'flex', 'items-end', 'justify-end']))
+    expect([...row.element.children].map(c => c.getAttribute('data-testid'))).toEqual(['info', 'video-call-pip', 'video-call-controls'])
+    expect(row.find('[data-testid="video-call-pip"]').classes()).not.toContain('absolute')
+    expect(row.find('[data-testid="video-call-controls"]').classes()).toEqual(expect.arrayContaining(['flex-col']))
   })
 })

@@ -537,14 +537,15 @@ onUnmounted(() => {
       >
         <template #below-pip>
         <!--
-          映像の右下に重ねる点呼データ (拠点カメラを含む。2 列で背を低くする)。`TenkoVideoCall` の `below-pip` に差し込み、
-          自分の映像の小窓の下に同じ幅で置く。「最小化」で見出しだけにできる。中身が多いときは欄の中でスクロールする
-          (2026-12-10 ユーザー指摘「右下に 2 列で」「点呼の情報と自分カメラの位置を逆に」)
+          画面の下の列に出す点呼データ (拠点カメラを含む。2 列で背を低くする)。`TenkoVideoCall` の `below-pip` に差し込み、
+          左から 点呼の情報・自分の映像・ボタン の順で右に寄せ、自分の映像と高さをそろえる (あふれた分は欄の中でスクロール)。
+          「最小化」で見出しだけにできる (2026-12-10 ユーザー指摘「そろえて横並びにして 画面下に」)
         -->
         <div
           v-if="siteDeviceIds.length || liveSession"
           data-testid="remote-call-side"
-          class="min-h-0 w-full flex flex-col rounded-lg bg-white/90 shadow-lg overflow-hidden text-xs pointer-events-auto"
+          class="min-w-0 w-72 flex flex-col rounded-lg bg-white/90 shadow-lg overflow-hidden text-xs pointer-events-auto"
+          :class="infoCollapsed ? '' : 'h-32 sm:h-40'"
         >
           <div class="shrink-0 flex items-center justify-between px-3 py-1.5 bg-gray-800 text-white">
             <span class="text-xs font-semibold">点呼の情報</span>
@@ -556,7 +557,7 @@ onUnmounted(() => {
               {{ infoCollapsed ? '開く' : '最小化' }}
             </button>
           </div>
-          <div v-show="!infoCollapsed" class="min-h-0 overflow-y-auto" data-testid="remote-call-side-body">
+          <div v-show="!infoCollapsed" class="flex-1 min-h-0 overflow-y-auto" data-testid="remote-call-side-body">
           <!-- 乗務員の端末が申告した端末 ID に紐づく拠点カメラ。通話を終えるとオーバーレイごと外れて切れる -->
           <div v-for="id in siteDeviceIds" :key="id" class="shrink-0 bg-gray-800 px-3 py-2">
             <TenkoSiteCameras :device-id="id" />

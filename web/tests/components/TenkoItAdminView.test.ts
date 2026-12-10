@@ -164,7 +164,7 @@ async function mountView() {
   const wrapper = await mountSuspended(TenkoItAdminView, {
     global: {
       stubs: {
-        TenkoVideoCall: { props: ['audioLevels'], template: '<div data-testid="video-call" :data-levels="JSON.stringify(audioLevels)" />' },
+        TenkoVideoCall: { props: ['audioLevels'], template: '<div data-testid="video-call" :data-levels="JSON.stringify(audioLevels)"><slot name="below-pip" /></div>' },
         TenkoDriverInfoPanel: { props: ['scope'], template: '<div data-testid="driver-info" :data-scope="scope" />' },
         // 画面共有を見る部品 (中身は ScreenShareAdminView.test.ts)。ここは出すか・渡す値・排他だけを見る
         ScreenShareAdminView: {
@@ -674,6 +674,18 @@ describe('TenkoItAdminView — 通話', () => {
     expect(w.find('[data-testid="it-opened"]').text()).toContain('正常')
     expect(w.find('[data-testid="it-opened"]').text()).toContain('36.5°C')
     expect(w.find('[data-testid="it-opened"]').text()).toContain('120/80 mmHg')
+    // ★ 遠隔点呼と同じ全画面: 点呼の情報は映像の下の列に 2 列で (最小化できる)、判定は下の帯に大きく
+    expect(w.find('[data-testid="it-opened"]').classes()).toEqual(expect.arrayContaining(['fixed', 'inset-0']))
+    expect(w.find('[data-testid="video-call"] [data-testid="it-facts-grid"]').exists()).toBe(true)
+    expect(w.find('[data-testid="it-call-judgment"]').exists()).toBe(true)
+    expect(panel(w).props('large')).toBe(true)
+    expect(panel(w).props('defaultMethod')).toBe('it')
+    const toggle = w.find('[data-testid="it-call-side-toggle"]')
+    await toggle.trigger('click')
+    expect(w.find('[data-testid="it-call-side-body"]').attributes('style')).toContain('display: none')
+    expect(toggle.text()).toBe('開く')
+    await toggle.trigger('click')
+    expect(toggle.text()).toBe('最小化')
 
     // 顔認証なし・測定の詳細 (鍵では 403) も引かない
     expect(w.find('[data-testid="video-call"]').exists()).toBe(true)
