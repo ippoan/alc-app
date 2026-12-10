@@ -994,7 +994,7 @@ describe('useVeinSerial', () => {
       const dev = createMockPort()
       await connectDevice(dev)
       await expect(identifyWith(dev, 'VEIN IDENTIFIED 10 SCORE=72 TH=60 VIA=FV\n')).resolves.toBe(10)
-      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 10, score: 72, threshold: 60, via: 'FV', thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, studyIndex: null })
+      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 10, score: 72, threshold: 60, via: 'FV', thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, studyIndex: null, learnedSlot: null })
       expect(info).toHaveBeenLastCalledWith('[vein] 照合 IDENTIFIED id=10 score=72 th=60 via=FV')
       await expect(identifyWith(dev, 'VEIN IDENTIFIED 11 SCORE=5 TH=60 VIA=FP THS=60,70,80\n')).resolves.toBe(11)
       expect(info).toHaveBeenLastCalledWith('[vein] 照合 IDENTIFIED id=11 score=5 th=60 via=FP ths=60,70,80')
@@ -1021,10 +1021,10 @@ describe('useVeinSerial', () => {
       const dev = createMockPort()
       await connectDevice(dev)
       await expect(identifyWith(dev, 'VEIN IDENTIFIED 12\n')).resolves.toBe(12)
-      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 12, score: null, threshold: null, via: null, thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, studyIndex: null })
+      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 12, score: null, threshold: null, via: null, thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, studyIndex: null, learnedSlot: null })
       expect(info).toHaveBeenLastCalledWith('[vein] 照合 IDENTIFIED id=12')
       await expect(identifyWith(dev, 'VEIN IDENTIFIED 13 SCORE=x TH= VIA=ZZ THS=1,a FOO=1 BAR\n')).resolves.toBe(13)
-      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 13, score: null, threshold: null, via: null, thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, studyIndex: null })
+      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 13, score: null, threshold: null, via: null, thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, studyIndex: null, learnedSlot: null })
     })
 
     it('identify: NOMATCH は null で記録。ID が読めない・ERR は失敗の行を残して投げる', async () => {
@@ -1263,12 +1263,33 @@ describe('useVeinSerial', () => {
       await vi.advanceTimersByTimeAsync(0)
       await reply(dev, `${MATCHLOG}\nVEIN NOMATCH\n`)
       await p
-      expect(vein.lastMatch.value).toMatchObject({ kind: 'NOMATCH', studyIndex: null })
+      expect(vein.lastMatch.value).toMatchObject({ kind: 'NOMATCH', studyIndex: null, learnedSlot: 10 })
+      // 前の照合の MATCHLOG の枠は持ち越さない
+      p = vein.identify()
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, 'VEIN NOMATCH\n')
+      await p
+      expect(vein.lastMatch.value).toMatchObject({ kind: 'NOMATCH', learnedSlot: null })
       const keep = vein.identifyKeep()
       await vi.advanceTimersByTimeAsync(0)
       await reply(dev, `${MATCHLOG}\nVEIN IDENTIFIED 10\n`)
       await keep
       expect(vein.lastMatch.value).toMatchObject({ id: 10, studyIndex: null })
+    })
+
+    it('parseMatchLogLearnedSlot: 覚えに書いた印 (<n>-NO:<k>) があるときだけ 1:N-><規則>:<id> の枠を読む', async () => {
+      await load()
+      expect(mod.parseMatchLogLearnedSlot(MATCHLOG)).toBe(10)
+      // 不一致の回 (指紋互換の層だけの当たり) でも、モジュールが自分で当てた枠の覚えに書いていれば読む
+      expect(mod.parseMatchLogLearnedSlot('VEIN MATCHLOG posEnd:9 | 1:N->A:15, 3,64,63,81,81,3 | Ident3:319 | time: 4,6,6 | 1-NO:4 | WriteUpdate: 4, 6 6 | PS_Search OK:FV=15(15),FP=10 | USER:10')).toBe(15)
+      expect(mod.parseMatchLogLearnedSlot('VEIN MATCHLOG posEnd:9 | 1:N->C:10, 1,70 | 2-NO:3 | USER:10')).toBe(10)
+      // AUTO の行はそのままでは読まない (AUTO は先頭を VEIN に替えてから読む。素の照合の枠と混ぜない)
+      expect(mod.parseMatchLogLearnedSlot('EVT VEIN AUTO MATCHLOG posEnd:9 | 1:N->C:10, 1,70 | 2-NO:3 | USER:10')).toBeNull()
+      // 静脈の層が候補を出さなかった回・推測だけの回は覚えに書いていない
+      expect(mod.parseMatchLogLearnedSlot('VEIN MATCHLOG posEnd:9 | IDENTT1->:0, 1, 0, 0 | Ident3:1773 | PS_Search OK:FV=0(0),FP=18 | USER:18')).toBeNull()
+      expect(mod.parseMatchLogLearnedSlot('VEIN MATCHLOG posEnd:9 | 1:N->E:26, [65.59.77], 122, 20 | Ident3:688 | PS_Search OK')).toBeNull()
+      expect(mod.parseMatchLogLearnedSlot('VEIN MATCHLOG posEnd:9 | 1-NO:3 | USER:10')).toBeNull()
+      expect(mod.parseMatchLogLearnedSlot('x 1:N->A:10 1-NO:3 VEIN IDENTIFIED 10')).toBeNull()
     })
 
     it('parseMatchLogStudyIndex: MATCHLOG の後ろの <n>-NO:<k> だけを読む', async () => {
@@ -1522,16 +1543,18 @@ describe('useVeinSerial', () => {
       await expect(hit).resolves.toBe(13)
       expect(onAgain).toHaveBeenCalledTimes(1)
       expect(listener).not.toHaveBeenCalled()
-      expect(vein.lastMatch.value).toMatchObject({ kind: 'IDENTIFIED', id: 13, score: 70, via: 'FV', rule: 'A', studyIndex: 4 })
+      expect(vein.lastMatch.value).toMatchObject({ kind: 'IDENTIFIED', id: 13, score: 70, via: 'FV', rule: 'A', studyIndex: 4, learnedSlot: 10 })
 
       // 待っている呼び手が居なければ、受ける側へ。前の k は持ち越さない
       await reply(dev, 'EVT VEIN AUTO IDENTIFIED 14\n')
       expect(listener).toHaveBeenLastCalledWith({ kind: 'result', id: 14 })
-      expect(vein.lastMatch.value).toMatchObject({ id: 14, studyIndex: null })
-      // 前の AUTO の MATCHLOG の k は、不一致の結果で捨てる
-      await reply(dev, `${MATCHLOG}\nEVT VEIN AUTO NOMATCH\nEVT VEIN AUTO IDENTIFIED 15\n`)
+      expect(vein.lastMatch.value).toMatchObject({ id: 14, studyIndex: null, learnedSlot: null })
+      // 前の AUTO の MATCHLOG の k は、不一致の結果で捨てる。覚えを書いた枠は不一致の結果にも残す
+      await reply(dev, `${MATCHLOG}\nEVT VEIN AUTO NOMATCH\n`)
       expect(listener).toHaveBeenCalledWith({ kind: 'result', id: null })
-      expect(vein.lastMatch.value).toMatchObject({ id: 15, studyIndex: null })
+      expect(vein.lastMatch.value).toMatchObject({ kind: 'NOMATCH', studyIndex: null, learnedSlot: 10 })
+      await reply(dev, 'EVT VEIN AUTO IDENTIFIED 15\n')
+      expect(vein.lastMatch.value).toMatchObject({ id: 15, studyIndex: null, learnedSlot: null })
     })
 
     it('★ AUTO を切った後 (1:1 に入った) と、使う呼び手の居ない AUTO の結果は捨て、lastMatch を上書きしない', async () => {

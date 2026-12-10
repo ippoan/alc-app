@@ -2045,6 +2045,14 @@ export interface VeinStudyCheckDeviceResult {
   entries?: VeinStudyCheckResult['entries']
   /** 覚えを消した (`vein_relearn_reset` で同じ枠に書き直した) */
   rewritten?: true
+  /**
+   * 合わない覚えを消した結果 (`vein_study_prune`)。`clean` = 消す件が無かった、`rewrote` = 書き直した (`bad` 件を消し `kept` 件を残した。
+   * `wrote` が `relearn` なら覚えを全部消した)、`skip` = 覚えを読めなかった、`failed` = 書き直せなかった (`reason`)、`other` / `no_owner` は来ない想定
+   */
+  kind?: 'clean' | 'rewrote' | 'skip' | 'failed' | 'other' | 'no_owner'
+  bad?: number
+  kept?: number
+  wrote?: 'study' | 'relearn' | 'none'
   /** `no_owner` / `study_unsupported` / `study_failed` / `device_busy` / `no_record` */
   error?: string
   /** `study_failed` のときの短い理由 (`TIMEOUT`・`READ_FAIL` 等) */
@@ -2086,6 +2094,19 @@ export async function requestVeinRelearnReset(deviceId: string, id: number): Pro
   const jwt = getAccessToken?.()
   if (!jwt) throw new Error('ログインが必要です')
   return bearerRequest<{ id: string }>('/api/vein-fleet/relearn-reset', jwt, {
+    method: 'POST',
+    body: JSON.stringify({ device_id: deviceId, id }),
+  })
+}
+
+/**
+ * 1 台の端末へ「枠 `id` の覚えのうち持ち主の指でない件を消して」の命令を出す (Refs ippoan/alc-app#813)。
+ * admin の token が要る。返事は覚えの確かめと同じ口 ({@link getVeinStudyCheck}) で読む
+ */
+export async function requestVeinStudyPrune(deviceId: string, id: number): Promise<{ id: string }> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return bearerRequest<{ id: string }>('/api/vein-fleet/study-prune', jwt, {
     method: 'POST',
     body: JSON.stringify({ device_id: deviceId, id }),
   })

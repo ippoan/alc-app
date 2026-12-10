@@ -91,13 +91,20 @@ export function parseVeinStudyCheckBody(
 export const VEIN_RELEARN_RESET_OP = 'vein_relearn_reset'
 
 /**
+ * 管理者の「合わない覚えを消す」(Refs ippoan/alc-app#813) で端末へ送る命令。**この 1 種類に固定する** —
+ * 端末は本番の鍵でもこの op は遠隔操作の設定に関係なく受ける (`utils/kiosk-remote.ts`)。枠の覚えのうち持ち主の指でない件を
+ * 消す (確かめに通った件だけで同じ枠を書き直す)。対応表は変えず、記録の中身は返らない
+ */
+export const VEIN_STUDY_PRUNE_OP = 'vein_study_prune'
+
+/**
  * 管理者の「画面を更新」(Refs ippoan/alc-app#813) で端末へ送る命令。**この 1 種類に固定する** — 端末は本番の鍵でも
  * この op は遠隔操作の設定に関係なく受ける (`utils/kiosk-remote.ts`)。画面を新しい版へ読み込み直すだけで生体データは扱わない
  */
 export const VEIN_PAGE_UPDATE_OP = 'page_update'
 
 /** 管理者の命令の op (body から op を読まないため、route ごとにどれかを固定で渡す) */
-type VeinFleetAdminOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP | typeof VEIN_PAGE_UPDATE_OP
+type VeinFleetAdminOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP | typeof VEIN_STUDY_PRUNE_OP | typeof VEIN_PAGE_UPDATE_OP
 
 /** recorder `POST /tenants/:t/kiosk-command` への forward request (`{device_id, op, args}`) */
 function buildVeinAdminCommandForward(op: VeinFleetAdminOp, input: {
@@ -153,6 +160,19 @@ export function buildVeinRelearnResetForward(input: {
   id: number
 }): Forward {
   return buildVeinAdminCommandForward(VEIN_RELEARN_RESET_OP, input, { id: input.id })
+}
+
+/**
+ * recorder `POST /tenants/:t/kiosk-command` への forward request (op は {@link VEIN_STUDY_PRUNE_OP} 固定)。
+ * body の形と検査は覚えの確かめと同じ ({@link parseVeinStudyCheckBody})。返事は同じ `study-check/:commandId` で読む
+ */
+export function buildVeinStudyPruneForward(input: {
+  sharedSecret: string
+  tenantId: string
+  deviceId: string
+  id: number
+}): Forward {
+  return buildVeinAdminCommandForward(VEIN_STUDY_PRUNE_OP, input, { id: input.id })
 }
 
 /** recorder `GET /tenants/:t/commands/:id/result` への forward request。命令の id の形が外れていれば null */

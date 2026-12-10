@@ -3,13 +3,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { readReloadContext, resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
-const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn(), relearn: vi.fn(), match: vi.fn() }))
+const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn(), relearn: vi.fn(), match: vi.fn(), prune: vi.fn() }))
 vi.mock('~/utils/vein-module', () => ({
   prepareVeinModuleRecord: prep.prepare,
   matchVeinModuleEmployee: prep.match,
   identifyVeinModuleEmployee: prep.identify,
   readVeinModuleStudy: prep.study,
   relearnVeinModuleSlot: prep.relearn,
+  relearnOnHit: prep.prune,
 }))
 const api = vi.hoisted(() => ({ check: vi.fn() }))
 vi.mock('~/utils/api', () => ({ checkVeinModuleStudy: api.check }))
@@ -138,7 +139,7 @@ describe('画面の版 (Refs ippoan/alc-app#813)', () => {
   })
 
   it('命令ごとに要る版を持つ', () => {
-    expect(KIOSK_OP_MIN_VERSION).toEqual({ vein_study_check: 'v0.0.637', vein_relearn_reset: 'v0.0.639', page_update: 'v0.0.646' })
+    expect(KIOSK_OP_MIN_VERSION).toEqual({ vein_study_check: 'v0.0.637', vein_relearn_reset: 'v0.0.639', vein_study_prune: 'v0.0.686', page_update: 'v0.0.646' })
   })
 
   it('★ タグの形の版を数で比べる (版が無い・形の外れた版は足りない扱い)', () => {
@@ -293,6 +294,27 @@ describe('runKioskCommand', () => {
       prep.relearn.mockRejectedValueOnce(new Error('WRITE_SEQ'))
       expect(await runKioskCommand(cmd('vein_relearn_reset', { id: 11 }), deps)).toEqual({ done: true, ok: false, op: 'vein_relearn_reset', error: 'WRITE_SEQ' })
       expect(await runKioskCommand(cmd('vein_relearn_reset', { id: 101 }), deps)).toMatchObject({ ok: false, error: 'id は 10〜100 で指定してください' })
+    })
+  })
+
+  describe('vein_study_prune (合わない覚えを消す、Refs ippoan/alc-app#813)', () => {
+    it('★ 枠の持ち主を本人として照合の後の手入れと同じ処理を回し、結果だけを返す (記録の中身は返さない)', async () => {
+      const p = makePort()
+      db.load.mockResolvedValue([{ employeeId: EMP, moduleId: 12, updatedAt: 'v1', approved: true }])
+      prep.prune.mockResolvedValue({ kind: 'rewrote', wrote: 'study', bad: 4, kept: 2 })
+      const r = await runKioskCommand(cmd('vein_study_prune', { id: 12 }), { port: p.port, deviceId: 'k', progress: vi.fn(), scope: 'manager-device' })
+      expect(r).toEqual({ done: true, ok: true, op: 'vein_study_prune', result: { id: 12, employee_id: EMP, kind: 'rewrote', wrote: 'study', bad: 4, kept: 2 } })
+      expect(prep.prune).toHaveBeenCalledWith(p.port, 12, EMP, 'manager-device')
+    })
+
+    it('持ち主なし no_owner・使用中 device_busy は手入れを回さない。範囲外の id は ok: false', async () => {
+      const deps = { port: makePort().port, deviceId: 'k', progress: vi.fn() }
+      prep.prune.mockClear()
+      db.load.mockResolvedValue([])
+      expect((await runKioskCommand(cmd('vein_study_prune', { id: 12 }), deps)).result).toEqual({ id: 12, error: 'no_owner' })
+      expect((await runKioskCommand(cmd('vein_study_prune', { id: 12 }), { ...deps, isBusy: () => true })).result).toEqual({ id: 12, error: 'device_busy' })
+      expect(prep.prune).not.toHaveBeenCalled()
+      expect(await runKioskCommand(cmd('vein_study_prune', { id: 101 }), deps)).toMatchObject({ ok: false, error: 'id は 10〜100 で指定してください' })
     })
   })
 
@@ -732,6 +754,17 @@ describe('respondToKioskCommand', () => {
       await respondToKioskCommand(reset(OWN), d)
       expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: true, op: 'vein_relearn_reset', result: { id: 12, employee_id: EMP, rewritten: true } })
       expect(prep.relearn).toHaveBeenCalledWith(d.port, 12, 'manager-device')
+    })
+
+    it('★ vein_study_prune も本番の端末・設定オフで自分宛てなら答える (* は答えない)', async () => {
+      db.load.mockResolvedValue([{ employeeId: EMP, moduleId: 12, updatedAt: 'v1', approved: true }])
+      prep.prune.mockResolvedValue({ kind: 'clean', learned: 2 })
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      const prune = (deviceId: string) => ({ ...frame(deviceId, 'vein_study_prune'), args: { id: 12 } })
+      await respondToKioskCommand(prune('*'), d)
+      expect(d.report).not.toHaveBeenCalled()
+      await respondToKioskCommand(prune(OWN), d)
+      expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: true, op: 'vein_study_prune', result: { id: 12, employee_id: EMP, kind: 'clean', learned: 2 } })
     })
 
     it('機体が使用中 (画面が申告中) なら device_busy を返し、読まない', async () => {

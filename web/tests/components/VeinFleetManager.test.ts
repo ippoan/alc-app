@@ -8,9 +8,10 @@ import type { VeinFleetDevice } from '~/utils/api'
 import VeinFleetManager from '~/components/VeinFleetManager.vue'
 import { resetDeviceNames } from '~/composables/useDeviceNames'
 
-const { listVeinFleet, requestVeinFleet, getEmployees, listCamHostKeys, listDeviceLabels, requestVeinStudyCheck, getVeinStudyCheck, requestVeinRelearnReset } = vi.hoisted(() => ({
+const { listVeinFleet, requestVeinFleet, getEmployees, listCamHostKeys, listDeviceLabels, requestVeinStudyCheck, getVeinStudyCheck, requestVeinRelearnReset, requestVeinStudyPrune } = vi.hoisted(() => ({
   requestVeinStudyCheck: vi.fn(),
   requestVeinRelearnReset: vi.fn(),
+  requestVeinStudyPrune: vi.fn(),
   getVeinStudyCheck: vi.fn(),
   listCamHostKeys: vi.fn(),
   listDeviceLabels: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   requestVeinStudyCheck,
   getVeinStudyCheck,
   requestVeinRelearnReset,
+  requestVeinStudyPrune,
 }))
 
 const timecardWatch = vi.hoisted(() => vi.fn())
@@ -599,6 +601,144 @@ describe('VeinFleetManager', () => {
       const wrapper = await mountManager()
       expect(wrapper.find('[data-testid="vein-fleet-study-all"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="vein-fleet-version-old"]').exists()).toBe(false)
+    })
+  })
+
+  describe('合わない覚えを消す (Refs ippoan/alc-app#813)', () => {
+    afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+    const PRUNE_VERSION = 'v0.0.686'
+    const check = (n: number, others: string[][] = [], fail: number[] = []) => ({ payload: { done: true, ok: true, result: { id: 10, employee_id: 'e1', learned: n, entries: Array.from({ length: n }, (_, i) => ({ index: i, owner_pass: !fail.includes(i), others: others[i] ?? [] })) } } })
+    const pruned = (result: Record<string, unknown>) => ({ payload: { done: true, ok: true, result: { id: 10, employee_id: 'e1', ...result } } })
+    const message = (w: Awaited<ReturnType<typeof mountManager>>) => w.find('[data-testid="vein-fleet-relearn-message"]').text()
+
+    /** 1 行目 (ID 10) を確かめ終えた画面 */
+    async function checkedWith(reply: unknown, version = PRUNE_VERSION) {
+      listVeinFleet.mockResolvedValue({ devices: [dev({ app_version: version })] })
+      requestVeinStudyCheck.mockResolvedValue({ id: 'cmd-s' })
+      getVeinStudyCheck.mockResolvedValueOnce(reply)
+      const wrapper = await mountManager()
+      vi.useFakeTimers()
+      await wrapper.find('[data-testid="vein-fleet-study-check"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      return wrapper
+    }
+
+    it('★ 確かめた覚えに持ち主の指でない件 (合格しない・他の人とも合う) があるときだけ行にボタンを出す', async () => {
+      const clean = await checkedWith(check(2))
+      expect(clean.find('[data-testid="vein-fleet-study-prune"]').exists()).toBe(false)
+      vi.useRealTimers()
+      const bad = await checkedWith(check(3, [[], ['e2']], [2]))
+      expect(bad.find('[data-testid="vein-fleet-study-prune"]').text()).toBe('合わない覚えを消す')
+      expect(bad.find('[data-testid="vein-fleet-study-prune"]').attributes('disabled')).toBeUndefined()
+      vi.useRealTimers()
+      const old = await checkedWith(check(1, [], [0]), 'v0.0.685')
+      expect(old.find('[data-testid="vein-fleet-study-prune"]').attributes('disabled')).toBeDefined()
+      expect(old.find('[data-testid="vein-fleet-prune-all"]').attributes('disabled')).toBeDefined()
+    })
+
+    it('★ 行: キャンセルなら送らない。OK で送り、消した件数を出して確かめ直す', async () => {
+      const confirm = vi.fn(() => false)
+      vi.stubGlobal('confirm', confirm)
+      const wrapper = await checkedWith(check(3, [[], ['e2']], [2]))
+      await wrapper.find('[data-testid="vein-fleet-study-prune"]').trigger('click')
+      await flushPromises()
+      expect(confirm).toHaveBeenCalledWith('この枠の覚えのうち、山田 さんの指でない件を消します。よろしいですか？')
+      expect(requestVeinStudyPrune).not.toHaveBeenCalled()
+      confirm.mockReturnValue(true)
+      requestVeinStudyPrune.mockResolvedValue({ id: 'cmd-p' })
+      getVeinStudyCheck
+        .mockResolvedValueOnce(pruned({ kind: 'rewrote', wrote: 'study', bad: 2, kept: 1 }))
+        .mockResolvedValueOnce(check(1))
+      await wrapper.find('[data-testid="vein-fleet-study-prune"]').trigger('click')
+      await flushPromises()
+      expect(message(wrapper)).toBe('合わない覚えを消しています…')
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      expect(requestVeinStudyPrune).toHaveBeenCalledWith('devaaaaa-bbbb', 10)
+      expect(message(wrapper)).toBe('合わない覚え 2 件を消しました (残した覚え 1 件)')
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      expect(wrapper.find('[data-testid="vein-fleet-study-learned"]').text()).toBe('覚え 1 件')
+      expect(wrapper.find('[data-testid="vein-fleet-study-prune"]').exists()).toBe(false)
+    })
+
+    it('行: 端末の返事ごとの文言 (全部消えた・消す件なし・読めない・失敗・受けない・返事なし・送れない)', async () => {
+      vi.stubGlobal('confirm', vi.fn(() => true))
+      const cases: Array<[unknown, string]> = [
+        [pruned({ kind: 'rewrote', wrote: 'relearn', bad: 3, kept: 0 }), '合わない覚え 3 件を消しました (残せる件が無いので覚えは 0 件)'],
+        [pruned({ kind: 'rewrote', wrote: 'none' }), '合わない覚え 0 件を消しました (残した覚え 0 件)'],
+        [pruned({ kind: 'clean', learned: 2 }), '消す覚えはありませんでした'],
+        [pruned({ kind: 'skip', reason: 'failed' }), '覚えを読めませんでした (failed)'],
+        [pruned({ kind: 'skip' }), '覚えを読めませんでした (理由不明)'],
+        [pruned({ kind: 'failed', reason: 'no_record' }), 'この人の承認済みの記録をサーバーから取れませんでした'],
+        [pruned({ kind: 'failed', reason: 'WRITE_SEQ' }), '端末で書き直せませんでした (WRITE_SEQ)'],
+        [pruned({ error: 'device_busy' }), '端末が使用中です。少し待ってからもう一度'],
+        [pruned({}), '端末で書き直せませんでした (理由不明)'],
+        [{ payload: { done: true, ok: false, error: 'not_accepted', app_version: 'v0.0.600' } }, 'この端末は受けませんでした (画面 v0.0.600)'],
+        [{ payload: { done: true, ok: false, error: 'boom' } }, '端末で書き直せませんでした (boom)'],
+        [{ payload: { done: true, ok: false } }, '端末で書き直せませんでした (理由不明)'],
+      ]
+      const wrapper = await checkedWith(check(1, [], [0]))
+      requestVeinStudyPrune.mockResolvedValue({ id: 'cmd-p' })
+      for (const [i, [reply, text]] of cases.entries()) {
+        getVeinStudyCheck.mockResolvedValueOnce(reply)
+        // 消せた回 (先頭の 3 つ) だけ確かめ直す
+        if (i < 3) getVeinStudyCheck.mockResolvedValueOnce(check(1, [], [0]))
+        await wrapper.find('[data-testid="vein-fleet-study-prune"]').trigger('click')
+        await vi.advanceTimersByTimeAsync(2_000)
+        await flushPromises()
+        expect(message(wrapper)).toBe(text)
+        await vi.advanceTimersByTimeAsync(2_000)
+        await flushPromises()
+      }
+      getVeinStudyCheck.mockResolvedValue({ pending: true })
+      await wrapper.find('[data-testid="vein-fleet-study-prune"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(60_000)
+      await flushPromises()
+      expect(message(wrapper)).toBe('端末から返事がありません (画面が開いていない可能性)')
+      requestVeinStudyPrune.mockRejectedValueOnce(new Error('403'))
+      await wrapper.find('[data-testid="vein-fleet-study-prune"]').trigger('click')
+      await flushPromises()
+      expect(message(wrapper)).toBe('403')
+      requestVeinStudyPrune.mockRejectedValueOnce('x')
+      await wrapper.find('[data-testid="vein-fleet-study-prune"]').trigger('click')
+      await flushPromises()
+      expect(message(wrapper)).toBe('合わない覚えを消せませんでした')
+    })
+
+    it('★ 全部の枠: キャンセルなら送らない。ID 順に 1 つずつ送り、使用中は 5 秒待って 1 回やり直し、集計を出す', async () => {
+      const confirm = vi.fn(() => false)
+      vi.stubGlobal('confirm', confirm)
+      listVeinFleet.mockResolvedValue({ devices: [dev({ app_version: PRUNE_VERSION, entries: [
+        { module_id: 12, employee_id: 'e2', approved: true },
+        { module_id: 10, employee_id: 'e1', approved: true },
+        { module_id: 11, employee_id: 'e3', approved: true },
+      ] })] })
+      const wrapper = await mountManager()
+      vi.useFakeTimers()
+      await wrapper.find('[data-testid="vein-fleet-prune-all"]').trigger('click')
+      await flushPromises()
+      expect(confirm).toHaveBeenCalledWith('この端末の全部の枠で、覚えのうち持ち主の指でない件を消します。よろしいですか？')
+      expect(requestVeinStudyPrune).not.toHaveBeenCalled()
+      confirm.mockReturnValue(true)
+      getVeinStudyCheck.mockReset()
+      requestVeinStudyPrune.mockResolvedValue({ id: 'c' })
+      const busy = pruned({ error: 'device_busy' })
+      getVeinStudyCheck
+        .mockResolvedValueOnce(busy) // 10: 使用中
+        .mockResolvedValueOnce(pruned({ kind: 'rewrote', wrote: 'study', bad: 4, kept: 1 })) // 10: やり直しで消せた
+        .mockResolvedValueOnce(pruned({ kind: 'clean', learned: 2 })) // 11: 消す件なし
+        .mockResolvedValueOnce({ payload: { done: true, ok: false, error: 'x' } }) // 12: 失敗
+      await wrapper.find('[data-testid="vein-fleet-prune-all"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="vein-fleet-study-all-message"]').text()).toBe('1 / 3 枠目の合わない覚えを消しています…')
+      await vi.advanceTimersByTimeAsync(2_000 + 5_000 + 2_000 + 2_000 + 2_000)
+      await flushPromises()
+      expect(requestVeinStudyPrune.mock.calls.map(c => c[1])).toEqual([10, 10, 11, 12])
+      expect(wrapper.find('[data-testid="vein-fleet-study-all-message"]').text()).toBe('合わない覚えを消した枠 1 / 3 (消した覚え 4 件)・消せなかった枠 1')
+      expect(wrapper.find('[data-testid="vein-fleet-prune-all"]').attributes('disabled')).toBeUndefined()
     })
   })
 

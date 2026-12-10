@@ -41,6 +41,7 @@ let request: Handler
 let studyCheck: Handler
 let studyResult: Handler
 let relearnReset: Handler
+let studyPrune: Handler
 let pageUpdate: Handler
 let routerParams: Record<string, string>
 
@@ -72,6 +73,7 @@ beforeAll(async () => {
   studyCheck = (await import('../../server/api/vein-fleet/study-check.post')).default as unknown as Handler
   studyResult = (await import('../../server/api/vein-fleet/study-check/[commandId].get')).default as unknown as Handler
   relearnReset = (await import('../../server/api/vein-fleet/relearn-reset.post')).default as unknown as Handler
+  studyPrune = (await import('../../server/api/vein-fleet/study-prune.post')).default as unknown as Handler
   pageUpdate = (await import('../../server/api/vein-fleet/page-update.post')).default as unknown as Handler
 })
 
@@ -408,6 +410,40 @@ describe('覚えを消す (relearn-reset。Refs ippoan/alc-app#813)', () => {
     }
     readBodyFails = true
     await expect(relearnReset(resetEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: 'body がありません' })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('合わない覚えを消す (study-prune。Refs ippoan/alc-app#813)', () => {
+  const DEV = 'alarm-0123456789abcdef'
+  const pruneEvent = (opts?: Opts) => makeEvent('POST', '/api/vein-fleet/study-prune', { bearer: ADMIN_JWT, ...opts })
+
+  it('admin 以外は 403 (recorder へ送らない)', async () => {
+    introspect = { claims: KIOSK_CLAIMS, status: 200 }
+    body = { device_id: DEV, id: 11 }
+    await expect(studyPrune(pruneEvent())).rejects.toMatchObject({ statusCode: 403 })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+
+  it('★ op は vein_study_prune に固定、tenant は introspect から (body の op・tenant_id・args は読まない)', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    body = { device_id: DEV, id: 11, op: 'vein_clear', tenant_id: 'evil', args: { id: 99 } }
+    recorderFetch.mockResolvedValueOnce(new Response('{"id":"cmd-9","sent":1}', { status: 202 }))
+    const event = pruneEvent()
+    expect(await studyPrune(event)).toBe('{"id":"cmd-9","sent":1}')
+    const f = forwarded()
+    expect(f.pathname).toBe('/tenants/t1/kiosk-command')
+    expect(JSON.parse(f.body!)).toEqual({ device_id: DEV, op: 'vein_study_prune', args: { id: 11 } })
+    expect(getResponseStatus(event)).toBe(202)
+    expectNoStore(event)
+  })
+
+  it('device_id は 1 台だけ (* は不可)、id は整数 10〜100', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    body = { device_id: '*', id: 11 }
+    await expect(studyPrune(pruneEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: '端末を 1 台選んでください' })
+    body = { device_id: DEV, id: 101 }
+    await expect(studyPrune(pruneEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: 'id は 10〜100 で指定してください' })
     expect(recorderFetch).not.toHaveBeenCalled()
   })
 })

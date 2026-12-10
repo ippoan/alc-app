@@ -37,8 +37,13 @@ export interface VeinTendJob {
   others: ReadonlySet<number>
   /** `match` の枠の覚えから送る認証ログの件 (素の照合で当たった回。無ければ送らない) */
   authLogs?: readonly VeinAuthLogItem[]
-  /** 認証ログだけの仕事 (1:N の照合で当たった回): 入れ替え・覚えの確かめはしない */
+  /** 認証ログだけの仕事 (1:N の照合で当たった回): 入れ替え・他人の枠の書き直しはしない */
   authLogOnly?: boolean
+  /**
+   * 1:N の照合で覚えに書かれた枠 (`match`) の、持ち主の指でない件を消す ({@link relearnOnHit}。`employeeId` は枠の持ち主)。
+   * 不一致の回でもモジュールは覚えに書くので、当たらなかった回にも立てる
+   */
+  pruneStudy?: boolean
   scope?: RequestTokenScope
 }
 
@@ -114,7 +119,8 @@ function replaceJob(key: string, old: VeinTendJob, job: VeinTendJob): VeinTendJo
     return false
   })
   const authLogs = [...kept, ...job.authLogs ?? []]
-  return job.authLogOnly && !old.authLogOnly ? { ...old, authLogs } : { ...job, authLogs }
+  if (job.authLogOnly && !old.authLogOnly) return { ...old, authLogs }
+  return { ...job, authLogs, ...(job.pruneStudy || old.pruneStudy ? { pruneStudy: true } : {}) }
 }
 
 /** 手入れを預ける。手入れするものが無ければ何もしない。同じ枠の仕事は新しい方で置き換える ({@link replaceJob}) */
@@ -144,14 +150,17 @@ export function resetVeinTendQueue(): void {
 
 /**
  * 手入れ 1 件を走らせる。順番は認証ログ (覚えを 1 回読んで送る) → 入れ替え (`rotate` が真のとき) → 本人の枠の覚えの確かめ →
- * 他人の枠の書き直し。認証ログは入れ替えより必ず先 (入れ替えると覚えが 0 になる)。読んだ覚えは入れ替え・確かめに使い回す。
+ * 他人の枠の書き直し。1:N の仕事 (`authLogOnly`) は認証ログ → (`pruneStudy` なら) 枠の持ち主の指でない覚えを消す、で終わる。認証ログは入れ替えより必ず先 (入れ替えると覚えが 0 になる)。読んだ覚えは入れ替え・確かめに使い回す。
  * 入れ替えが枠を書き直したら覚えは 0 なので確かめは飛ばす。認証ログだけの仕事は送って終わる
  */
 export async function runVeinTendJob(port: VeinModulePort, job: VeinTendJob): Promise<void> {
   const { employeeId, match, rotate, others, scope, authLogs = [] } = job
   let read: VeinStudyRead | undefined
   if (match && authLogs.length > 0) read = await sendVeinStudyAuthShots(port, match.id, employeeId, authLogs, scope)
-  if (job.authLogOnly) return
+  if (job.authLogOnly) {
+    if (job.pruneStudy && match) await relearnOnHit(port, match.id, employeeId, scope, read)
+    return
+  }
   if (match && !(rotate && await rotateVeinModuleRecord(port, match, employeeId, scope, read))) {
     await relearnOnHit(port, match.id, employeeId, scope, read)
   }

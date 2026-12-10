@@ -367,6 +367,8 @@ export interface VeinMatchFields {
   fpSlot: number | null
   fvScore: number | null
   studyIndex?: number | null
+  /** モジュールが照合の撮影を覚えに書いた枠 (不一致の回にも入る。`useVeinSerial.VeinMatchResult.learnedSlot`) */
+  learnedSlot?: number | null
 }
 
 /** `VEIN IDENTIFY KEEP` の結果: 当たった ID (不一致は null)・撮った記録 (撮れなかった・当たらなかった古いファームは null)・モジュールの点数 (無ければ null) */
@@ -537,7 +539,11 @@ async function verifyOnServer(employeeId: string, shot: Uint8Array, scope: Reque
  * 本人が決まっていない 1:N の照合 (血圧測定台・キオスクの指だけの入口・運行管理者の入口)。当たった ID (不一致は null) を返し、
  * 不一致は {@link VEIN_NOMATCH_RETRIES} 回までやり直す (やり直す前に `onRetry`)。照合はいつも素の `VEIN IDENTIFY`。
  * 認証ログを送るテナントだけ、承認済みの枠に当たった回を、当たった人の認証ログの件として `onAuthLog` に渡す
- * (照合の後の手入れに「認証ログだけ」の仕事として預ける。覚えから送る。Refs ippoan/alc-app#813)。不一致の回は乗務員が決まらないので送らない
+ * (照合の後の手入れに「認証ログだけ」の仕事として預ける。覚えから送る。Refs ippoan/alc-app#813)。不一致の回は乗務員が決まらないので送らない。
+ * それ以外で、モジュールが照合の撮影を覚えに書いた回 (`lastMatch.learnedSlot`。**不一致の回も** — モジュールは自分で当てた枠の
+ * 覚えに書いてから、ファームが不一致に判定し直すことがある) は、書かれた枠の持ち主と枠を `onStudyTouched` に渡す。
+ * 呼び手は手入れに預け、覚えのうち持ち主の指でない件を消させる ({@link relearnOnHit}。`onAuthLog` の仕事も同じ手入れをする)。
+ * 1:N には照合と別の本人確認が無いので、枠の持ち主を本人とみなして確かめる (他人の枠に当たった扱いはしない)
  */
 export async function identifyVeinModuleAnyone(
   port: VeinMatchPort,
@@ -545,15 +551,24 @@ export async function identifyVeinModuleAnyone(
   onRetry: () => void | Promise<void> = () => {},
   scope: RequestTokenScope = 'default',
   onAuthLog: (employeeId: string, match: VeinMatch & { authLog: VeinAuthLogItem }) => void = () => {},
+  onStudyTouched: (employeeId: string, slotId: number) => void = () => {},
 ): Promise<number | null> {
   const enabled = isAuthLogEnabled(scope)
   const read = async (): Promise<number | null> => {
     const id = await port.identify(onAgain)
-    if (id === null || !await enabled) return id
-    const entry = (await loadVeinModuleEntries()).find(e => e.moduleId === id)
-    if (!entry?.approved) return id
-    const authLog = await plainAuthLogItem(port, id, enabled)
-    if (authLog) onAuthLog(entry.employeeId, { id, record: null, studyIndex: authLog.studyIndex, authLog })
+    const learned = port.lastMatch?.value?.learnedSlot ?? null
+    if (id !== null && await enabled) {
+      const entry = (await loadVeinModuleEntries()).find(e => e.moduleId === id)
+      const authLog = entry?.approved ? await plainAuthLogItem(port, id, enabled) : null
+      if (entry && authLog) {
+        onAuthLog(entry.employeeId, { id, record: null, studyIndex: authLog.studyIndex, authLog })
+        return id
+      }
+    }
+    if (learned !== null) {
+      const owner = (await loadVeinModuleEntries()).find(e => e.moduleId === learned)
+      if (owner) onStudyTouched(owner.employeeId, learned)
+    }
     return id
   }
   return await retryOnVeinMiss(read, id => id === null, onRetry)
@@ -681,6 +696,20 @@ export async function readVeinModuleStudy(port: VeinModulePort, id: number): Pro
 }
 
 /**
+ * {@link relearnOnHit} の結果。`clean` は書き直さなかった (悪い件が無い)、`rewrote` は書き直した
+ * (`wrote`: `study` = 確かめに通った件だけ残した / `relearn` = 覚えを全部消した / `none` = 書けなかったが悪い件は無い。
+ * `bad` は消した件の数、`kept` は残した件の数)、`other` は他人の枠だったので全部消した、`skip` は覚えを読めなかった
+ * (`reason` は読み取りの結果)、`no_owner` は枠に持ち主がいない、`failed` は書き直し・確かめの失敗
+ */
+export type RelearnOnHitOutcome =
+  | { kind: 'clean', learned: number }
+  | { kind: 'rewrote', wrote: 'study' | 'relearn' | 'none', bad: number, kept: number }
+  | { kind: 'other' }
+  | { kind: 'skip', reason: string }
+  | { kind: 'no_owner' }
+  | { kind: 'failed', reason: string }
+
+/**
  * 照合で当たった枠 `slotId` の覚えを、本人 (`employeeId`。免許証などで決まった人) の照合のたびに確かめ、持ち主以外の指が
  * 覚えに入っていれば枠を書き直す (Refs ippoan/alc-app#813)。モジュールは当たるたびに当たった枠の覚えに撮影を足し、覚えだけで
  * 本人として当たる — 合わない件を残しても害しかない。
@@ -696,23 +725,24 @@ export async function readVeinModuleStudy(port: VeinModulePort, id: number): Pro
  * **照合の後に裏で走らせる** (画面は待たない)。`read` は手入れが先に読んだ覚え (読み直さない)。
  * 投げない — 失敗は診断ログ (`PC VEIN RELEARN_ON_HIT <id> FAILED <理由>`) だけ。
  * 結果は `PC VEIN RELEARN_ON_HIT <id> reason=<mismatch|restore> kept=<n> wrote=<study|relearn|none>` /
- * `… reason=other learned=- bad=-` / `… clean learned=<n>` (記録の中身・乗務員の ID は載せない)
+ * `… reason=other learned=- bad=-` / `… clean learned=<n>` (記録の中身・乗務員の ID は載せない)。
+ * 返り値は管理者の「合わない覚えを消す」(`vein_study_prune`) が画面に出す結果 ({@link RelearnOnHitOutcome})
  */
-export async function relearnOnHit(port: VeinModulePort, slotId: number, employeeId: string, scope: RequestTokenScope = 'default', preRead?: VeinStudyRead): Promise<void> {
+export async function relearnOnHit(port: VeinModulePort, slotId: number, employeeId: string, scope: RequestTokenScope = 'default', preRead?: VeinStudyRead): Promise<RelearnOnHitOutcome> {
   const tag = `PC VEIN RELEARN_ON_HIT ${slotId}`
   try {
     const owner = (await loadVeinModuleEntries()).find(e => e.moduleId === slotId)
-    if (!owner) return
+    if (!owner) return { kind: 'no_owner' }
     if (owner.employeeId !== employeeId) {
       const outcome = await relearnVeinModuleSlot(port, slotId, scope)
       const reason = 'reason=other learned=- bad=-'
       recordVeinLine(outcome.rewritten ? `${tag} ${reason}` : `${tag} ${reason} FAILED ${outcome.error}`)
-      return
+      return outcome.rewritten ? { kind: 'other' } : { kind: 'failed', reason: outcome.error }
     }
     const read = preRead ?? await readVeinModuleStudy(port, slotId)
     if (read.kind !== 'ok') {
       recordVeinLine(`${tag} skip=${read.kind}`)
-      return
+      return { kind: 'skip', reason: read.kind }
     }
     const checked = await checkVeinModuleStudy(employeeId, read.study, scope, { keep: true, pick: recordPick() })
     const passed = checked.entries.filter(x => x.owner_pass && x.others.length === 0).length
@@ -720,7 +750,7 @@ export async function relearnOnHit(port: VeinModulePort, slotId: number, employe
     const kept = checked.kept ?? 0
     if (bad === 0 && kept <= passed) {
       recordVeinLine(`${tag} clean learned=${checked.learned}`)
-      return
+      return { kind: 'clean', learned: checked.learned }
     }
     const head = `${tag} reason=${bad > 0 ? 'mismatch' : 'restore'} kept=${kept}`
     let studyError = ''
@@ -729,7 +759,7 @@ export async function relearnOnHit(port: VeinModulePort, slotId: number, employe
         const outcome = await relearnVeinModuleSlot(port, slotId, scope, base64ToBytes(checked.kept_study))
         if (outcome.rewritten) {
           recordVeinLine(`${head} wrote=study`)
-          return
+          return { kind: 'rewrote', wrote: 'study', bad, kept }
         }
         studyError = outcome.error
       }
@@ -740,13 +770,15 @@ export async function relearnOnHit(port: VeinModulePort, slotId: number, employe
     const note = studyError ? ` study=${studyError}` : ''
     if (bad === 0) {
       recordVeinLine(`${head} wrote=none${note}`)
-      return
+      return { kind: 'rewrote', wrote: 'none', bad, kept }
     }
     const outcome = await relearnVeinModuleSlot(port, slotId, scope)
     recordVeinLine(outcome.rewritten ? `${head} wrote=relearn${note}` : `${head} wrote=none${note} FAILED ${outcome.error}`)
+    return outcome.rewritten ? { kind: 'rewrote', wrote: 'relearn', bad, kept: 0 } : { kind: 'failed', reason: outcome.error }
   }
   catch (e) {
     recordVeinLine(`${tag} FAILED ${messageOf(e)}`)
+    return { kind: 'failed', reason: messageOf(e) }
   }
 }
 
