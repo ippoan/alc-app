@@ -3648,6 +3648,10 @@ describe.skipIf(isLive)('指静脈の重複の通知と端末ごとの一時除�
     mockFetch.mockResolvedValueOnce(okJson(body))
     await getVeinTrimCandidates(OTHER_ID, 'alarm:00', '', 'own')
     expect(Object.fromEntries(new URL(mockFetch.mock.calls[1][0], 'https://x').searchParams)).toEqual({ employee_id: OTHER_ID, device_id: 'alarm:00', pick: 'own' })
+    // 相手 (partner) を省略するとクエリに partner_id を付けない
+    mockFetch.mockResolvedValueOnce(okJson(body))
+    await getVeinTrimCandidates(OTHER_ID, 'alarm:00')
+    expect(Object.fromEntries(new URL(mockFetch.mock.calls[2][0], 'https://x').searchParams)).toEqual({ employee_id: OTHER_ID, device_id: 'alarm:00' })
     mockFetch.mockResolvedValueOnce(errResponse(404, 'no_approved_module_record'))
     await expect(getVeinTrimCandidates(OTHER_ID, 'alarm:00', TEST_EMPLOYEE_ID)).resolves.toBeNull()
     mockFetch.mockResolvedValueOnce(errResponse(403, 'forbidden'))

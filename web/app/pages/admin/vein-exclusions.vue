@@ -12,8 +12,13 @@
  * 元に戻せる。B がその端末で登録し直すと抜いた記録は外れる。口が無い古いサーバー (404) ではこの節を出さない。
  * その端末が混ぜない記録を使う設定なら、リンクの `pick=own` をそのまま渡す (この画面には切り替えを作らない)。
  *
+ * 重複の相手 (`from`) が無くても開ける「相手なしモード」(管理画面の端末の枠一覧の「本を見る」から): 本ごとに本人の他の本との
+ * 点数と記号 (○ 合格 / × 合格線に届かない / − 点数 0 でまったく似ていない) を並べ、他の本と似ていない本をその端末だけ抜く。
+ * 一時除外の節は出さない (重複の相手がいないため)。
+ *
  * ログインの守り方は `device-approve.vue` と同じ (未ログインはログインへ送り、戻り先にこのページを渡す)。
  */
+import { failureStatus } from '~/utils/employee-lookup-messages'
 import {
   initApi,
   createVeinDeviceExclusion,
@@ -51,6 +56,8 @@ const targetEmployeeId = queryText('employee_id')
 const targetDeviceId = queryText('device_id')
 const fromEmployeeId = queryText('from')
 const hasTarget = targetEmployeeId !== '' && targetDeviceId !== ''
+/** 重複の相手が無い (端末の枠一覧の「本を見る」から開いた) か */
+const noPartner = fromEmployeeId === ''
 /** その端末が混ぜない記録を使う設定なら `own` (候補と抜くの両方に渡す。無ければ混ぜた記録) */
 const pick = queryText('pick') === 'own' ? 'own' as const : undefined
 
@@ -125,11 +132,15 @@ async function loadTrims(): Promise<void> {
 async function loadCandidates(): Promise<void> {
   candidatesError.value = null
   try {
-    candidates.value = await getVeinTrimCandidates(targetEmployeeId, targetDeviceId, fromEmployeeId, pick)
+    candidates.value = await getVeinTrimCandidates(targetEmployeeId, targetDeviceId, fromEmployeeId || undefined, pick)
     selected.value = (candidates.value?.templates ?? []).filter(t => t.suggested).map(t => t.index)
   }
   catch (e) {
-    candidatesError.value = `記録の本を読み込めませんでした: ${messageOf(e)}`
+    const status = failureStatus(e)
+    // 古いサーバーは相手を省略すると 400/422 を返す → 未対応とわかる文言にする
+    candidatesError.value = noPartner && (status === 400 || status === 422)
+      ? 'サーバーがまだ相手なしの本の確認に対応していません (サーバーの更新後にもう一度開いてください)'
+      : `記録の本を読み込めませんでした: ${messageOf(e)}`
   }
 }
 
@@ -145,6 +156,13 @@ async function load(): Promise<void> {
 function scoreText(s: ApiVeinTrimScore | null): string {
   if (!s || s.scores.length === 0) return '-'
   return `${Math.max(...s.scores)} (${s.pass ? '一致' : '不一致'})`
+}
+
+/** 相手なしモードの記号: − = 点数 0 でまったく似ていない / ○ = 合格 / × = 合格線に届かない (比べる他の本が無ければ空) */
+function selfMark(s: ApiVeinTrimScore | null): string {
+  if (!s || s.scores.length === 0) return ''
+  if (Math.max(...s.scores) === 0) return '−'
+  return s.pass ? '○' : '×'
 }
 
 /** 本の番号 (画面は 1 から数える) */
@@ -247,7 +265,7 @@ onMounted(() => {
 <template>
   <div class="min-h-screen bg-gray-100 p-4">
     <div class="mx-auto w-full max-w-2xl space-y-4">
-      <h1 class="text-lg font-bold text-gray-800">指静脈の登録の重複の対応</h1>
+      <h1 class="text-lg font-bold text-gray-800">{{ noPartner ? '指静脈の記録の本の確認' : '指静脈の登録の重複の対応' }}</h1>
 
       <div v-if="!isAuthenticated" data-testid="vx-login" class="rounded-2xl bg-white p-6 text-sm text-gray-600 shadow-sm">
         ログイン確認中...
@@ -258,14 +276,26 @@ onMounted(() => {
       </div>
 
       <template v-else>
-        <section v-if="hasTarget && (candidates || candidatesError)" data-testid="vt-trim" class="space-y-3 rounded-2xl bg-white p-6 shadow-sm">
+        <section v-if="hasTarget && (candidates || candidatesError || noPartner)" data-testid="vt-trim" class="space-y-3 rounded-2xl bg-white p-6 shadow-sm">
           <h2 class="text-base font-semibold text-gray-700">紛れている本を抜く</h2>
           <p v-if="candidatesError" data-testid="vt-load-error" class="text-sm text-red-600">{{ candidatesError }}</p>
+          <p v-if="noPartner && !candidates && !candidatesError" data-testid="vt-none" class="text-sm text-gray-600">
+            この端末に配っている承認済みの記録が無いか、サーバーがまだ対応していません
+          </p>
           <template v-if="candidates">
-            <p class="text-sm text-gray-800">
+            <template v-if="noPartner">
+              <p class="text-sm text-gray-800">
+              この端末 ({{ targetDeviceId }}) の {{ targetLabel }}の記録の本ごとに、本人の他の本との点数を並べます。
+              ○ は合格、× は合格線に届かない、− は点数 0 でまったく似ていない本です。他の本と似ていない本を選んで、この端末の分だけ抜けます
+            </p>
+              <p data-testid="vt-note" class="text-xs text-gray-500">
+                抜いた記録はこの端末にだけ配られ、元に戻すかこの端末で登録し直すと外れます
+              </p>
+            </template>
+            <p v-else class="text-sm text-gray-800">
               {{ fromLabel }}の指と一致する本を選んで、この端末 ({{ targetDeviceId }}) の {{ targetLabel }}の記録から抜きます。{{ targetLabel }}は残りの本で本人確認ができ、次の本人確認で登録し直しを案内します
             </p>
-            <p v-if="candidates.partner_source === null" data-testid="vt-no-partner" class="text-sm text-amber-700">
+            <p v-if="!noPartner && candidates.partner_source === null" data-testid="vt-no-partner" class="text-sm text-amber-700">
               {{ fromLabel }}の指の記録が無いため、点数は本人の分だけです
             </p>
             <p v-if="candidates.active_trim" data-testid="vt-active" class="flex flex-wrap items-center gap-2 text-sm text-gray-700">
@@ -285,7 +315,8 @@ onMounted(() => {
                   <th class="py-1 pr-2 font-medium">抜く</th>
                   <th class="py-1 pr-2 font-medium">本</th>
                   <th class="py-1 pr-2 font-medium">本人の他の本との点数</th>
-                  <th class="py-1 font-medium">{{ fromLabel }}との点数</th>
+                  <th v-if="noPartner" class="py-1 font-medium">判定</th>
+                  <th v-else class="py-1 font-medium">{{ fromLabel }}との点数</th>
                 </tr>
               </thead>
               <tbody>
@@ -301,7 +332,10 @@ onMounted(() => {
                   </td>
                   <td class="py-2 pr-2">{{ bookLabel(t.index) }}</td>
                   <td class="py-2 pr-2" data-testid="vt-self">{{ scoreText(t.self) }}</td>
-                  <td class="py-2" data-testid="vt-partner">{{ scoreText(t.partner) }}</td>
+                  <td v-if="noPartner" class="py-2" data-testid="vt-mark" :class="selfMark(t.self) === '−' ? 'font-bold text-red-600' : ''">
+                    {{ selfMark(t.self) }}<span v-if="selfMark(t.self) === '−'" class="ml-1 rounded bg-red-100 px-1 text-xs">まったく似ていない</span>
+                  </td>
+                  <td v-else class="py-2" data-testid="vt-partner">{{ scoreText(t.partner) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -315,12 +349,13 @@ onMounted(() => {
               選んだ本を抜く
             </button>
             <p v-if="trimmedNow" data-testid="vt-done" class="text-sm text-green-700">
-              {{ fromLabel }}にもう一度登録してもらってください。通らなければ別の本を選ぶか元に戻してください
+              <template v-if="noPartner">抜きました。この端末で{{ targetLabel }}の本人確認を試してください。通らなければ元に戻してください</template>
+              <template v-else>{{ fromLabel }}にもう一度登録してもらってください。通らなければ別の本を選ぶか元に戻してください</template>
             </p>
           </template>
         </section>
 
-        <section v-if="hasTarget" data-testid="vx-target" class="space-y-3 rounded-2xl bg-white p-6 shadow-sm">
+        <section v-if="hasTarget && !noPartner" data-testid="vx-target" class="space-y-3 rounded-2xl bg-white p-6 shadow-sm">
           <p v-if="candidates" data-testid="vx-fallback" class="text-xs text-gray-500">本を抜いても登録できないときは、この端末で一時除外できます</p>
           <p class="text-sm text-gray-800">
             {{ fromLabel }}の登録が {{ targetLabel }}の登録と一致しました。この端末 ({{ targetDeviceId }}) で {{ targetLabel }}を一時除外しますか

@@ -1399,10 +1399,10 @@ export interface ApiVeinTrimCandidates {
 
 /**
  * 重複の相手 (B) の、その端末へ配っている記録の本ごとの見立てを取る (管理者だけ。Refs ippoan/alc-app#745)。
- * `partnerId` は登録しようとした人 (A)、`pick: 'own'` はその端末が混ぜない記録を使うとき (抜くときにも同じものを渡す)。
+ * `partnerId` は登録しようとした人 (A。省略すると相手なしで、本人の他の本との点数だけ。付けないとクエリに出さない)、`pick: 'own'` はその端末が混ぜない記録を使うとき (抜くときにも同じものを渡す)。
  * 口が無い古いサーバー・B に承認済みの記録が無い (どちらも 404) ときは null (画面は節を出さない)
  */
-export async function getVeinTrimCandidates(employeeId: string, deviceId: string, partnerId: string, pick?: 'own'): Promise<ApiVeinTrimCandidates | null> {
+export async function getVeinTrimCandidates(employeeId: string, deviceId: string, partnerId?: string, pick?: 'own'): Promise<ApiVeinTrimCandidates | null> {
   const query = new URLSearchParams({ employee_id: employeeId, device_id: deviceId })
   if (partnerId) query.set('partner_id', partnerId)
   if (pick) query.set('pick', pick)
