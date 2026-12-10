@@ -1420,6 +1420,7 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
               :remote-stream="itCall.remoteStream.value"
               :is-peer-connected="itCall.isPeerConnected.value"
               :is-connected="itCall.isConnected.value"
+              :audio-levels="itCall.audioLevels.value"
             />
           </ClientOnly>
           <p v-if="itCall.error.value" data-testid="it-call-error" class="text-sm text-red-600">

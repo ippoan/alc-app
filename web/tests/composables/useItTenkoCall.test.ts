@@ -70,7 +70,8 @@ mockNuxtImport('useWebRtc', () => (role: string) => {
 
 const callRecStart = vi.fn()
 const callRecStop = vi.fn(async () => {})
-mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: callRecStop }))
+const callRecLevels = ref<{ mic: number | null, remote: number | null } | null>(null)
+mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: callRecStop, levels: callRecLevels }))
 
 // --- マイク ---
 
@@ -168,6 +169,8 @@ describe('useItTenkoCall', () => {
     expect((opts.localAudio as FakeMediaStream).getTracks().map(t => t.kind)).toEqual(['audio'])
     expect(opts.remoteStream.value).toBeNull()
     expect(callRecStart.mock.invocationCallOrder[0]!).toBeGreaterThan(rtcStartStreaming.mock.invocationCallOrder[0]!)
+    // 通話の音量は録画の部品の levels をそのまま返す (TenkoVideoCall に渡す)
+    expect(call.audioLevels).toBe(callRecLevels)
   })
 
   it('マイクを断られたら映像だけで続ける', async () => {

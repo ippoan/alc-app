@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
+import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import TenkoItAdminView from '~/components/TenkoItAdminView.vue'
 import TenkoManagerJudgmentPanel from '~/components/TenkoManagerJudgmentPanel.vue'
@@ -80,7 +81,8 @@ mockNuxtImport('useSeatDisconnectGrace', () => () => ({ remainingSeconds: ref(nu
 // 通話の録画 (中身は useCallRecording.test.ts。Refs ippoan/alc-app#870)
 const callRecStart = vi.fn()
 const callRecStop = vi.fn(async () => {})
-mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: callRecStop }))
+const callRecLevels = ref<{ mic: number | null, remote: number | null } | null>(null)
+mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: callRecStop, levels: callRecLevels }))
 
 const remoteStreamRef = ref<MediaStream | null>(null)
 const connectMock = vi.fn(async (..._args: unknown[]) => {})
@@ -162,7 +164,7 @@ async function mountView() {
   const wrapper = await mountSuspended(TenkoItAdminView, {
     global: {
       stubs: {
-        TenkoVideoCall: { template: '<div data-testid="video-call" />' },
+        TenkoVideoCall: { props: ['audioLevels'], template: '<div data-testid="video-call" :data-levels="JSON.stringify(audioLevels)" />' },
         TenkoDriverInfoPanel: { props: ['scope'], template: '<div data-testid="driver-info" :data-scope="scope" />' },
         // 画面共有を見る部品 (中身は ScreenShareAdminView.test.ts)。ここは出すか・渡す値・排他だけを見る
         ScreenShareAdminView: {
@@ -675,6 +677,11 @@ describe('TenkoItAdminView — 通話', () => {
 
     // 顔認証なし・測定の詳細 (鍵では 403) も引かない
     expect(w.find('[data-testid="video-call"]').exists()).toBe(true)
+    // 通話画面に音量を渡す (#870)
+    callRecLevels.value = { mic: -20, remote: -35 }
+    await flushPromises()
+    expect(JSON.parse(w.find('[data-testid="video-call"]').attributes('data-levels')!)).toEqual({ mic: -20, remote: -35 })
+    callRecLevels.value = null
     expect(w.findComponent({ name: 'FaceAuth' }).exists()).toBe(false)
     expect(w.text()).not.toContain('顔認証')
     expect(getMeasurementMock).not.toHaveBeenCalled()

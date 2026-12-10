@@ -126,7 +126,8 @@ mockNuxtImport('useWebRtc', () => () => ({
 // 通話の録画 (Refs ippoan/alc-app#870)。中身は tests/composables/useCallRecording.test.ts
 const callRecStart = vi.fn()
 const callRecStop = vi.fn(async () => {})
-mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: callRecStop }))
+const callRecLevels = ref<{ mic: number | null, remote: number | null } | null>(null)
+mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: callRecStop, levels: callRecLevels }))
 
 // 録画のプレビュー用カメラと WebRTC の送信用カメラで同じものを返す (どちらも useCamera)
 const cameraStream = ref<MediaStream | null>(null)
@@ -1239,6 +1240,23 @@ describe('TenkoKiosk — PC の幅 (1200px 以上) なら Android アプリで�
     await flushPromises()
     expect(call().attributes('style') ?? '').not.toContain('display: none')
     w.unmount()
+    isRemote.value = false
+    session.value = null
+  })
+
+  it('★ 通話画面に録画の部品の音量 (自分のマイク・相手の音) を渡す (#870)', async () => {
+    const w = await mountSuspended(TenkoKiosk, {
+      shallow: true,
+      global: { stubs: { ClientOnly: { template: '<div><slot /></div>' } } },
+    })
+    isRemote.value = true
+    session.value = { status: 'judgment_pending' }
+    step.value = 'completed'
+    callRecLevels.value = { mic: -20, remote: -35 }
+    await flushPromises()
+    expect(w.findComponent({ name: 'TenkoVideoCall' }).props('audioLevels')).toEqual({ mic: -20, remote: -35 })
+    w.unmount()
+    callRecLevels.value = null
     isRemote.value = false
     session.value = null
   })

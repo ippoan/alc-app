@@ -108,6 +108,7 @@ const itCall = {
   }),
 }
 const useItTenkoCallSpy = vi.fn()
+const itCallLevels = ref<{ mic: number | null, remote: number | null } | null>(null)
 mockNuxtImport('useItTenkoCall', () => () => {
   useItTenkoCallSpy()
   return {
@@ -119,6 +120,7 @@ mockNuxtImport('useItTenkoCall', () => () => {
     isPeerConnected: ref(false),
     isDisconnected: itCall.isDisconnected,
     error: itCall.error,
+    audioLevels: itCallLevels,
     start: itCall.start,
     reconnect: itCall.reconnect,
     stop: itCall.stop,

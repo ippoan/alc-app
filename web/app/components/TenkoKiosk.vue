@@ -934,6 +934,7 @@ onUnmounted(() => {
             :remote-stream="webRtc.remoteStream.value"
             :is-peer-connected="webRtc.isPeerConnected.value"
             :is-connected="webRtc.isConnected.value"
+            :audio-levels="callRecording.levels.value"
           />
           <!-- 切断時ボタン -->
           <div v-if="isDisconnected" class="flex gap-2 mt-2">

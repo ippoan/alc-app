@@ -609,6 +609,7 @@ onUnmounted(() => {
         :remote-stream="webRtc.remoteStream.value"
         :is-peer-connected="webRtc.isPeerConnected.value"
         :is-connected="webRtc.isConnected.value"
+        :audio-levels="callRecording.levels.value"
       />
 
       <!-- 運転者情報。**測定時の顔写真は出さない** (本人確認はカードの読み取りで、本人は通話の映像で見る。

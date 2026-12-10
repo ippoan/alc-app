@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import type { CallAudioLevels } from '~/composables/useCallRecording'
+
 const props = defineProps<{
   localStream: MediaStream | null
   remoteStream: MediaStream | null
   isPeerConnected: boolean
   isConnected: boolean
   fullscreen?: boolean
+  /** 通話中の自分のマイクと相手の音の音量 (`useCallRecording` の `levels`)。渡されたときだけ音量を出す */
+  audioLevels?: CallAudioLevels | null
 }>()
 
 const emit = defineEmits<{
@@ -55,6 +59,49 @@ function toggleCamera() {
   }
 }
 
+// --- 音量 (Refs ippoan/alc-app#870) ---
+
+/** 棒の長さ: -60dB〜0dB を 0〜100% に */
+function levelWidth(db: number): string {
+  return `${Math.min(100, Math.max(0, ((db + 60) / 60) * 100))}%`
+}
+
+/** 相手の音がこれ未満のままなら「届いていない」 */
+const REMOTE_HEARD_DB = -50
+/** 通話開始からこの時間ずっと届かなければ警告を出す */
+const REMOTE_SILENT_WARN_MS = 10_000
+
+const remoteHeard = ref(false)
+const silentLongEnough = ref(false)
+let silentTimer: ReturnType<typeof setTimeout> | undefined
+
+watch(() => props.audioLevels, (lv) => {
+  if (!lv) {
+    clearTimeout(silentTimer)
+    silentTimer = undefined
+    remoteHeard.value = false
+    silentLongEnough.value = false
+    return
+  }
+  if (silentTimer === undefined && !silentLongEnough.value) {
+    silentTimer = setTimeout(() => { silentLongEnough.value = true }, REMOTE_SILENT_WARN_MS)
+  }
+  if (lv.remote !== null && lv.remote >= REMOTE_HEARD_DB) remoteHeard.value = true
+}, { immediate: true })
+
+onUnmounted(() => clearTimeout(silentTimer))
+
+const remoteSilentWarning = computed(() => silentLongEnough.value && !remoteHeard.value)
+
+const levelRows = computed(() => {
+  const lv = props.audioLevels
+  if (!lv) return []
+  return [
+    { key: 'mic', label: '自分のマイク', db: lv.mic },
+    { key: 'remote', label: '相手の音', db: lv.remote },
+  ]
+})
+
 const statusLabel = computed(() => {
   if (!props.isConnected) return 'シグナリング接続中...'
   if (!props.isPeerConnected) return '相手を待機中'
@@ -93,6 +140,23 @@ const statusColor = computed(() => {
     <div class="absolute top-3 left-3 flex items-center gap-1.5 bg-black/60 rounded-full px-3 py-1">
       <span class="inline-block w-2 h-2 rounded-full" :class="statusColor" />
       <span class="text-white text-xs font-medium">{{ statusLabel }}</span>
+    </div>
+
+    <!-- 音量 (自分のマイク・相手の音) -->
+    <div v-if="audioLevels" data-testid="audio-levels" class="absolute top-3 right-3 w-44 bg-black/60 rounded-lg px-2 py-1.5 flex flex-col gap-1">
+      <div v-for="row in levelRows" :key="row.key" :data-testid="`audio-level-${row.key}`" class="text-[11px] leading-tight text-white">
+        <div class="flex items-center justify-between">
+          <span>{{ row.label }}</span>
+          <span v-if="row.db === null" class="text-gray-400">なし</span>
+          <span v-else class="tabular-nums">{{ row.db }} dB</span>
+        </div>
+        <div class="h-1.5 rounded-full bg-gray-600 overflow-hidden">
+          <div v-if="row.db !== null" data-testid="audio-level-bar" class="h-full bg-green-400" :style="{ width: levelWidth(row.db) }" />
+        </div>
+        <p v-if="row.key === 'remote' && remoteSilentWarning" data-testid="audio-remote-silent" class="mt-0.5 text-red-400 font-semibold">
+          相手の音が届いていません
+        </p>
+      </div>
     </div>
 
     <!-- コントロールボタン (下中央) -->
