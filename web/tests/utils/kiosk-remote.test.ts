@@ -454,6 +454,7 @@ describe('respondToKioskCommand', () => {
     scope: 'manager-device' as const,
     report: vi.fn(async () => {}),
     pageUpdate: vi.fn((_dry: boolean): AppUpdateApplyNowResult => 'no_update'),
+    checkUpdate: vi.fn(async () => false),
     ...over,
   })
 
@@ -615,8 +616,28 @@ describe('respondToKioskCommand', () => {
         const d = deps({ jwt: vi.fn(async () => PROD_JWT), pageUpdate: gate })
         await respondToKioskCommand(pageUpdate(OWN), d)
         expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: false, op: 'page_update', error })
-        expect(gate.mock.calls).toEqual([[true]])
+        // 新しい版が無いときだけ、その場で見に行って判定し直す
+        expect(gate.mock.calls).toEqual(verdict === 'no_update' ? [[true], [true]] : [[true]])
+        expect(d.checkUpdate).toHaveBeenCalledTimes(verdict === 'no_update' ? 1 : 0)
       }
+    })
+
+    it('★ 新しい版がまだ無ければ、定期の確認を待たずにその場で見に行き (その間は入れ替えを止める)、見つかれば入れ替える', async () => {
+      const order: string[] = []
+      let waiting = false
+      const gate = vi.fn((dry: boolean): AppUpdateApplyNowResult => {
+        order.push(dry ? 'dry' : 'apply')
+        return !waiting ? 'no_update' : dry ? 'ready' : 'applied'
+      })
+      const checkUpdate = vi.fn(async () => {
+        order.push(`check blocked=${readReloadContext().blocked}`)
+        waiting = true
+        return true
+      })
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT), pageUpdate: gate, checkUpdate, report: vi.fn(async () => { order.push('report') }) })
+      await respondToKioskCommand(pageUpdate(OWN), d)
+      expect(order).toEqual(['dry', 'check blocked=1', 'dry', 'report', 'apply'])
+      expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: true, op: 'page_update', result: { from_version: 'dev' } })
     })
 
     it('全端末宛て (*)・他の端末宛ては受けない', async () => {

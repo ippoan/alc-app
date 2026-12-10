@@ -58,6 +58,7 @@ function onKioskCommand(data: unknown): void {
     firmwareUpdate: () => serialOta.run(VEIN_FIRMWARE_TARGET),
     logUpload: reason => useVeinLogUpload().upload(reason),
     pageUpdate: $appUpdate.applyNow,
+    checkUpdate: $appUpdate.checkForUpdate,
     report: (id, payload) => reportKioskCommandResult(id, payload),
   })
 }

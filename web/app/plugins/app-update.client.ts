@@ -26,6 +26,10 @@ import {
 import { readReloadContext } from '~/composables/useKioskScreen'
 import { RELOAD_REASON_KEY } from '~/utils/reload-reason'
 
+/** 「画面を更新」でその場で新しい版を見に行ったあと、waiting になるのを待つ間隔と上限 (管理画面は 60 秒待つ) */
+export const APP_UPDATE_CHECK_POLL_MS = 500
+export const APP_UPDATE_CHECK_MAX_MS = 20_000
+
 /** 告知を出す要素の id (二重挿入の抑止に使う)。 */
 const NOTICE_ID = 'app-update-notice'
 
@@ -108,6 +112,27 @@ export default defineNuxtPlugin({
           applyNow: (dry: boolean): AppUpdateApplyNowResult => {
             syncUpdateAvailable()
             return gate.applyNow(dry)
+          },
+          /**
+           * 定期の確認 (5 分おき) を待たずに、その場で新しい版を見に行く (Refs ippoan/alc-app#813)。
+           * 見つかれば新しい Service Worker が waiting になり `$pwa.needRefresh` が立つので、それを最大 20 秒待つ。
+           * 立ったら true。Service Worker が無い・見に行けない・時間切れは false
+           */
+          checkForUpdate: async (): Promise<boolean> => {
+            const registration = await navigator.serviceWorker?.getRegistration().catch(() => undefined)
+            if (!registration) return false
+            try {
+              await registration.update()
+            }
+            catch (e) {
+              console.warn('[RELOAD-DETECT] pwa-update check failed', e)
+              return false
+            }
+            for (let waited = 0; pwaOf()?.needRefresh !== true; waited += APP_UPDATE_CHECK_POLL_MS) {
+              if (waited >= APP_UPDATE_CHECK_MAX_MS) return false
+              await new Promise<void>(resolve => window.setTimeout(resolve, APP_UPDATE_CHECK_POLL_MS))
+            }
+            return true
           },
         },
       },

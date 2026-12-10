@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { reactive, ref, type Ref } from 'vue'
-import plugin from '~/plugins/app-update.client'
+import plugin, { APP_UPDATE_CHECK_MAX_MS, APP_UPDATE_CHECK_POLL_MS } from '~/plugins/app-update.client'
 import { APP_UPDATE_NOTICE_MESSAGE, APP_UPDATE_NOTICE_MS, APP_UPDATE_STUCK_WARN_MS, APP_UPDATE_TICK_MS, KIOSK_FIRST_STEP, type KioskScreen, type ReloadContext } from '~/utils/app-update-gate'
 import { RELOAD_REASON_KEY } from '~/utils/reload-reason'
 
@@ -27,7 +27,7 @@ describe('plugins/app-update.client', () => {
   let updateServiceWorker: ReturnType<typeof vi.fn>
   let needRefresh: Ref<boolean>
   let warn: ReturnType<typeof vi.spyOn>
-  let provided: { provide: { appUpdate: { applyNow: (dry: boolean) => string } } }
+  let provided: { provide: { appUpdate: { applyNow: (dry: boolean) => string, checkForUpdate: () => Promise<boolean> } } }
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -249,6 +249,58 @@ describe('plugins/app-update.client', () => {
       expect(sessionStorage.getItem(RELOAD_REASON_KEY)).toMatch(/^pwa-update at /)
       expect(document.getElementById('app-update-notice')).toBeNull()
       expect(timers).toHaveLength(0)
+    })
+  })
+  describe('checkForUpdate — 「画面を更新」でその場で新しい版を見に行く (Refs ippoan/alc-app#813)', () => {
+    const check = () => provided.provide.appUpdate.checkForUpdate()
+    const stubSw = (sw: unknown) => vi.stubGlobal('navigator', { ...navigator, serviceWorker: sw })
+    const flushAll = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+    }
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('Service Worker が無い・登録が無い・取れないなら false', async () => {
+      stubSw(undefined)
+      expect(await check()).toBe(false)
+      stubSw({ getRegistration: vi.fn(async () => undefined) })
+      expect(await check()).toBe(false)
+      stubSw({ getRegistration: vi.fn(async () => { throw new Error('x') }) })
+      expect(await check()).toBe(false)
+    })
+
+    it('見に行けなければ false', async () => {
+      stubSw({ getRegistration: vi.fn(async () => ({ update: vi.fn(async () => { throw new Error('offline') }) })) })
+      expect(await check()).toBe(false)
+      expect(warn).toHaveBeenCalledWith('[RELOAD-DETECT] pwa-update check failed', expect.any(Error))
+    })
+
+    it('★ registration.update() を呼び、新しい版が waiting になる ($pwa.needRefresh が立つ) のを待って true', async () => {
+      const update = vi.fn(async () => {})
+      stubSw({ getRegistration: vi.fn(async () => ({ update })) })
+      const done = check()
+      await flushAll()
+      expect(update).toHaveBeenCalledTimes(1)
+      expect(timers.map(t => t.ms)).toEqual([APP_UPDATE_CHECK_POLL_MS])
+      needRefresh.value = true
+      timers.shift()!.fn()
+      expect(await done).toBe(true)
+    })
+
+    it('既に waiting なら待たずに true', async () => {
+      needRefresh.value = true
+      stubSw({ getRegistration: vi.fn(async () => ({ update: vi.fn(async () => {}) })) })
+      expect(await check()).toBe(true)
+      expect(timers).toHaveLength(0)
+    })
+
+    it('20 秒待っても waiting にならなければ false', async () => {
+      stubSw({ getRegistration: vi.fn(async () => ({ update: vi.fn(async () => {}) })) })
+      const done = check()
+      for (let i = 0; i < APP_UPDATE_CHECK_MAX_MS / APP_UPDATE_CHECK_POLL_MS; i++) {
+        await flushAll()
+        timers.shift()!.fn()
+      }
+      expect(await done).toBe(false)
     })
   })
 })

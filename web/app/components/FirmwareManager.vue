@@ -263,7 +263,7 @@ function pageUpdateText(payload: NonNullable<VeinStudyCheckReply['payload']>): s
   switch (payload.error) {
     case 'device_busy': return '使用中でした。空いてからもう一度'
     case 'wrong_screen': return 'この画面では更新できません。点呼受付か運行者の画面に切り替えてからもう一度'
-    case 'no_update': return '新しい版がまだ届いていません。少し待ってもう一度'
+    case 'no_update': return '新しい版が見つかりませんでした。少し待ってもう一度'
     case 'not_accepted': return `この端末は受けませんでした (画面 ${payload.app_version ?? '不明'})`
     default: return `画面を更新できませんでした (${payload.error ?? '理由不明'})`
   }
@@ -289,6 +289,26 @@ async function pageUpdate(d: FirmwareDevice) {
     message = e instanceof Error ? e.message : '画面を更新できませんでした'
   }
   pageUpdates.value = { ...pageUpdates.value, [d.device_id]: { running: false, message } }
+}
+
+/** 画面のまとめて更新の対象: 「画面を更新」を押せる行 (応答のある・命令を知っている・この画面と違う版・問い合わせ中でない) */
+const pageTargets = computed(() => sortedDevices.value.filter(canPageUpdate))
+/** 画面をまとめて更新している最中か */
+const bulkPageBusy = ref(false)
+
+/**
+ * Vein Station の画面をまとめて新しい版へ読み込み直させる。1 台ずつの「画面を更新」を同時に走らせるだけ
+ * (結果は各行に出る。使用中の端末は「使用中でした」と返して読み込み直さない)
+ */
+async function pageUpdateAll() {
+  const targets = pageTargets.value
+  if (bulkPageBusy.value || targets.length === 0) return
+  if (!confirm(`次の Vein Station ${targets.length} 台の画面を新しい版に読み込み直します。よろしいですか?\n${targets.map(deviceName).join('\n')}`)) return
+  bulkPageBusy.value = true
+  // pageUpdate は失敗も行の文言にして返すので、ここで例外は来ない
+  await Promise.all(targets.map(pageUpdate))
+  bulkPageBusy.value = false
+  showNotice(`${targets.length} 台の画面の更新が終わりました。結果は各行の「画面」の欄に出ています`)
 }
 
 function markRequested(deviceId: string) {
@@ -337,7 +357,16 @@ async function updateAllVein() {
     <p v-if="listError" class="text-sm text-red-600" data-testid="firmware-list-error">{{ listError }}</p>
     <p v-if="notice" class="text-sm text-blue-700" data-testid="firmware-notice">{{ notice }}</p>
 
-    <div class="flex justify-end">
+    <div class="flex justify-end gap-2">
+      <button
+        type="button"
+        class="px-3 py-1 text-sm text-blue-700 border border-blue-300 rounded hover:bg-blue-50 transition-colors disabled:opacity-50"
+        data-testid="firmware-page-update-all"
+        :disabled="bulkPageBusy || pageTargets.length === 0"
+        @click="pageUpdateAll"
+      >
+        画面をまとめて更新 ({{ pageTargets.length }} 台)
+      </button>
       <button
         type="button"
         class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors disabled:opacity-50"
@@ -467,6 +496,7 @@ async function updateAllVein() {
       <p>更新は、その端末を USB で繋いでいるキオスクの画面が開いているときだけ始まります。点呼や測定の途中では始まらず、待機画面に戻ったときに始まります。</p>
       <p>更新中 (1〜2 分) は、キオスクの画面に「端末を更新しています」と表示され、操作できません。</p>
       <p>「画面を更新」は、キオスクの画面を新しい版に読み込み直します。点呼や測定の途中では読み込み直さず「使用中でした」と出ます。運行管理者の画面など、更新に対応していない画面を開いているときは「この画面では更新できません」と出ます。</p>
+      <p>「画面をまとめて更新」は、「画面を更新」を押せる Vein Station すべてに同時に送ります。結果は各行に出ます。</p>
     </div>
   </div>
 </template>

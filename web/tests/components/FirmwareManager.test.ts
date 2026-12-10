@@ -816,7 +816,7 @@ describe('FirmwareManager', () => {
       const payloads: Array<[unknown, string]> = [
         [{ done: true, ok: false, error: 'device_busy' }, '使用中でした。空いてからもう一度'],
         [{ done: true, ok: false, error: 'wrong_screen' }, 'この画面では更新できません。点呼受付か運行者の画面に切り替えてからもう一度'],
-        [{ done: true, ok: false, error: 'no_update' }, '新しい版がまだ届いていません。少し待ってもう一度'],
+        [{ done: true, ok: false, error: 'no_update' }, '新しい版が見つかりませんでした。少し待ってもう一度'],
         [{ done: true, ok: false, error: 'not_accepted', app_version: 'v0.0.645' }, 'この端末は受けませんでした (画面 v0.0.645)'],
         [{ done: true, ok: false, error: 'not_accepted' }, 'この端末は受けませんでした (画面 不明)'],
         [{ done: true, ok: false, error: 'boom' }, '画面を更新できませんでした (boom)'],
@@ -852,6 +852,63 @@ describe('FirmwareManager', () => {
         expect(pageMessage(w)).toBe(text)
         w.unmount()
       }
+    })
+
+    describe('画面をまとめて更新', () => {
+      const bulkPage = (w: Awaited<ReturnType<typeof mountManager>>) => w.find('[data-testid="firmware-page-update-all"]')
+      const notice = (w: Awaited<ReturnType<typeof mountManager>>) => w.find('[data-testid="firmware-notice"]')
+      const messages = (w: Awaited<ReturnType<typeof mountManager>>) =>
+        rows(w).map(r => r.find('[data-testid="firmware-page-update-message"]')).map(m => (m.exists() ? m.text() : null))
+
+      it('★ 対象は「画面を更新」を押せる行だけ。名前を並べて確かめ、1 台ずつ同時に命令を出して結果を各行に出す', async () => {
+        requestPageUpdate.mockImplementation(async (id: string) => ({ id: `cmd-${id}` }))
+        getVeinStudyCheck.mockImplementation(async (id: string) => (id === 'cmd-alarm-b'
+          ? { payload: { done: true, ok: false, error: 'device_busy' } }
+          : { payload: { done: true, ok: true, result: { from_version: 'v0.0.646' } } }))
+        const w = await mountManager([
+          VEIN({ device_id: 'alarm-b', label: 'B', app_version: 'v0.0.646' }),
+          VEIN({ device_id: 'alarm-a', label: 'A', app_version: 'v0.0.646' }),
+          dev({ device_id: 'cores3-1', label: 'C' }),
+          VEIN({ device_id: 'alarm-d', label: 'D', app_version: 'dev' }), // この画面と同じ版
+          VEIN({ device_id: 'alarm-e', label: 'E', app_version: 'v0.0.646', reported_at_ms: NOW - 11 * MIN }), // 応答なし
+        ])
+        expect(bulkPage(w).text()).toBe('画面をまとめて更新 (2 台)')
+        await bulkPage(w).trigger('click')
+        await flush()
+        expect(confirm).toHaveBeenCalledWith('次の Vein Station 2 台の画面を新しい版に読み込み直します。よろしいですか?\nA\nB')
+        // 返事を待たずに 2 台とも出す
+        expect(requestPageUpdate.mock.calls).toEqual([['alarm-a'], ['alarm-b']])
+        expect(bulkPage(w).attributes('disabled')).toBeDefined()
+        // 問い合わせ中にもう一度押されても重ねない
+        ;(bulkPage(w).element as HTMLButtonElement).disabled = false
+        await bulkPage(w).trigger('click')
+        expect(requestPageUpdate).toHaveBeenCalledTimes(2)
+        await vi.advanceTimersByTimeAsync(2_000)
+        await flush()
+        await w.vm.$nextTick()
+        expect(messages(w)).toEqual(['更新を始めました (v0.0.646 から)', '使用中でした。空いてからもう一度', null, null, null])
+        expect(notice(w).text()).toBe('2 台の画面の更新が終わりました。結果は各行の「画面」の欄に出ています')
+        w.unmount()
+      })
+
+      it('対象 0 台なら押せず、押されても (属性を外しても) 何も呼ばない', async () => {
+        const w = await mountManager([dev(), VEIN({ app_version: 'dev' })])
+        expect(bulkPage(w).text()).toBe('画面をまとめて更新 (0 台)')
+        expect(bulkPage(w).attributes('disabled')).toBeDefined()
+        ;(bulkPage(w).element as HTMLButtonElement).disabled = false
+        await bulkPage(w).trigger('click')
+        expect(confirm).not.toHaveBeenCalled()
+        expect(requestPageUpdate).not.toHaveBeenCalled()
+        w.unmount()
+      })
+
+      it('confirm をキャンセルしたら呼ばない', async () => {
+        vi.mocked(confirm).mockReturnValue(false)
+        const w = await mountManager([VEIN({ app_version: 'v0.0.646' })])
+        await bulkPage(w).trigger('click')
+        expect(requestPageUpdate).not.toHaveBeenCalled()
+        w.unmount()
+      })
     })
   })
 })
