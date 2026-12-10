@@ -27,7 +27,8 @@ vi.mock('~/utils/test-call-stream', () => ({
   createTestCallStream: () => ({ stream: streamUtil.stream, stop: streamUtil.stop }),
 }))
 
-const SEAT = { id: 'seat-1', device_name: '本社の運行管理者席', status: 'active' }
+const SEAT = { id: 'seat-1', device_name: '本社の運行管理者席', status: 'active', device_type: 'kiosk', is_dev_device: false, last_login_employee_name: null }
+const DEV_SEAT = { id: 'seat-3', device_name: '点呼 1', status: 'active', device_type: 'android', is_dev_device: true, last_login_employee_name: '山田 太郎' }
 const DISABLED = { id: 'seat-2', device_name: '止めた席', status: 'disabled' }
 
 const find = (w: Awaited<ReturnType<typeof mountSuspended>>, id: string) => w.find(`[data-testid="${id}"]`)
@@ -46,7 +47,7 @@ async function startCall(w: Awaited<ReturnType<typeof mountSuspended>>) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  api.listDevices.mockResolvedValue([SEAT, DISABLED])
+  api.listDevices.mockResolvedValue([SEAT, DISABLED, DEV_SEAT])
   rtc.connect.mockResolvedValue(undefined)
   rtc.startStreaming.mockResolvedValue(undefined)
   rtcState.isConnected.value = false
@@ -59,7 +60,11 @@ describe('RemoteTenkoTestCall', () => {
     const w = await mountReady()
     expect(api.listDevices).toHaveBeenCalledWith('tenko-monitor')
     const options = find(w, 'test-call-seat').findAll('option').map(o => o.text())
-    expect(options).toEqual(['選んでください', '本社の運行管理者席'])
+    expect(options).toEqual([
+      '選んでください',
+      '本社の運行管理者席 / ブラウザ / ID seat-1',
+      '点呼 1 / [開発用] / Android / 最後に入った人: 山田 太郎 / ID seat-3',
+    ])
     expect(find(w, 'test-call-start').attributes('disabled')).toBeDefined()
   })
 
