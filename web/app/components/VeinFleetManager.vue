@@ -507,6 +507,13 @@ function mismatch(d: VeinFleetDevice): boolean {
                 >
                   覚えを確かめる
                 </button>
+                <NuxtLink
+                  :to="{ path: '/admin/vein-exclusions', query: { employee_id: e.employee_id, device_id: d.device_id } }"
+                  class="ml-1 inline-block px-2 py-0.5 rounded border border-gray-500 text-gray-700 text-xs"
+                  data-testid="vein-fleet-trim-view"
+                >
+                  本を見る
+                </NuxtLink>
                 <button
                   v-if="canReset(d, e)"
                   class="ml-1 px-2 py-0.5 rounded border border-red-600 text-red-700 text-xs disabled:opacity-50"

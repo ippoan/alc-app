@@ -277,6 +277,98 @@ describe('pages/admin/vein-exclusions', () => {
     expect(wrapper.find('[data-testid="vx-load-error"]').text()).toBe('一時除外の一覧を読み込めませんでした: API エラー (500)')
   })
 
+  describe('相手なしモード (端末の枠一覧の「本を見る」から。from が無い)', () => {
+    const query = `?employee_id=${B}&device_id=${encodeURIComponent(DEV)}`
+    const NO_PARTNER = {
+      ...CANDIDATES,
+      partner_source: null,
+      templates: [
+        { index: 0, self: { scores: [80, 120], pass: true }, partner: null, suggested: false },
+        { index: 1, self: { scores: [30, 40], pass: false }, partner: null, suggested: false },
+        { index: 2, self: { scores: [0, 0], pass: false }, partner: null, suggested: false },
+      ],
+    }
+    const checks = (w: VueWrapper) => w.findAll<HTMLInputElement>('[data-testid="vt-check"]')
+
+    it('★ partner 無しで候補を取り、本ごとの点数と記号 (○ × −) を出す。− は目立つ印。一時除外の節は出さない', async () => {
+      api.getVeinTrimCandidates.mockResolvedValue(NO_PARTNER)
+      const wrapper = await mountPage(query)
+      expect(api.getVeinTrimCandidates).toHaveBeenCalledWith(B, DEV, undefined, undefined)
+      expect(wrapper.find('h1').text()).toBe('指静脈の記録の本の確認')
+      expect(wrapper.find('[data-testid="vt-note"]').text()).toBe('抜いた記録はこの端末にだけ配られ、元に戻すかこの端末で登録し直すと外れます')
+      expect(wrapper.find('[data-testid="vt-no-partner"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="vx-target"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="vx-exclude"]').exists()).toBe(false)
+      const rows = wrapper.findAll('[data-testid="vt-row"]')
+      expect(rows.map(r => r.findAll('td').slice(1).map(td => td.text()).join('|'))).toEqual([
+        '本 1|120 (一致)|○',
+        '本 2|40 (不一致)|×',
+        '本 3|0 (不一致)|−まったく似ていない',
+      ])
+      expect(rows[2]!.find('[data-testid="vt-mark"]').classes()).toContain('text-red-600')
+      expect(rows[0]!.find('[data-testid="vt-mark"]').classes()).not.toContain('text-red-600')
+      // 勧めは無いので初めからチェックは無い
+      expect(checks(wrapper).map(c => c.element.checked)).toEqual([false, false, false])
+    })
+
+    it('★ チェックした本を「選んだ本を抜く」で抜き、効いている抜きは「元に戻す」で戻す', async () => {
+      api.getVeinTrimCandidates.mockResolvedValue(NO_PARTNER)
+      const wrapper = await mountPage(query)
+      await checks(wrapper)[2]!.setValue(true)
+      api.getVeinTrimCandidates.mockResolvedValue({ ...NO_PARTNER, active_trim: { id: 't-new', removed_indexes: [2], created_at: '2026-12-02T00:00:00Z' } })
+      await wrapper.findAll('button').find(b => b.text() === '選んだ本を抜く')!.trigger('click')
+      await flushPromises()
+      expect(api.createVeinRecordTrim).toHaveBeenCalledWith(B, DEV, [2], undefined)
+      expect(wrapper.find('[data-testid="vt-done"]').text()).toContain('抜きました')
+      expect(wrapper.find('[data-testid="vt-active"]').text()).toContain('抜いています: 本 3 (')
+
+      api.getVeinTrimCandidates.mockResolvedValue(NO_PARTNER)
+      await wrapper.find('[data-testid="vt-revert-active"]').trigger('click')
+      await flushPromises()
+      expect(api.revertVeinRecordTrim).toHaveBeenCalledWith('t-new')
+      expect(wrapper.find('[data-testid="vt-active"]').exists()).toBe(false)
+    })
+
+    it('全部は抜けない。pick=own は渡す。1 本だけで比べる本が無ければ記号は空', async () => {
+      api.getVeinTrimCandidates.mockResolvedValue({ ...NO_PARTNER, templates: [{ index: 0, self: { scores: [], pass: false }, partner: null, suggested: false }] })
+      const wrapper = await mountPage(`${query}&pick=own`)
+      expect(api.getVeinTrimCandidates).toHaveBeenCalledWith(B, DEV, undefined, 'own')
+      expect(wrapper.find('[data-testid="vt-mark"]').text()).toBe('')
+      await checks(wrapper)[0]!.setValue(true)
+      expect(wrapper.find('[data-testid="vt-all"]').exists()).toBe(true)
+      expect(wrapper.findAll('button').find(b => b.text() === '選んだ本を抜く')!.attributes('disabled')).toBeDefined()
+    })
+
+    it('★ 古いサーバー (partner 省略で 400/422) は「サーバーが未対応」の文言で出し、画面は壊れない', async () => {
+      for (const status of [400, 422]) {
+        api.getVeinTrimCandidates.mockRejectedValue(new Error(`API エラー (${status}): missing_partner_id`))
+        const wrapper = await mountPage(query)
+        expect(wrapper.find('[data-testid="vt-load-error"]').text()).toContain('サーバーがまだ相手なしの本の確認に対応していません')
+        expect(wrapper.find('[data-testid="vt-row"]').exists()).toBe(false)
+        expect(wrapper.find('[data-testid="vx-target"]').exists()).toBe(false)
+      }
+      // それ以外の失敗は今までの文言
+      api.getVeinTrimCandidates.mockRejectedValue(new Error('API エラー (500)'))
+      expect((await mountPage(query)).find('[data-testid="vt-load-error"]').text()).toBe('記録の本を読み込めませんでした: API エラー (500)')
+    })
+
+    it('記録が無い (候補が null) ときはそう出す', async () => {
+      const wrapper = await mountPage(query)
+      expect(wrapper.find('[data-testid="vt-none"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="vt-row"]').exists()).toBe(false)
+    })
+
+    it('重複の流れ (from あり) では今までどおり (相手の点数の列・一時除外・本を見る導線の文言は出ない)', async () => {
+      api.getVeinTrimCandidates.mockResolvedValue(CANDIDATES)
+      const wrapper = await mountPage()
+      expect(wrapper.find('h1').text()).toBe('指静脈の登録の重複の対応')
+      expect(wrapper.find('[data-testid="vt-mark"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="vt-note"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="vt-none"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="vx-exclude"]').exists()).toBe(true)
+    })
+  })
+
   it('管理者でなければ「管理者でログインしてください」で、何も読まない', async () => {
     auth.user.value = { role: 'viewer' }
     const wrapper = await mountPage()

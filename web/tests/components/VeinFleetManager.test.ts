@@ -95,7 +95,7 @@ describe('VeinFleetManager', () => {
     expect(device.text()).toContain('2 人 (空き 89 / 91)')
     expect(device.text()).toContain('モジュール 2 人')
     const rows = wrapper.findAll('[data-testid="vein-fleet-row"]').map(r => r.text())
-    expect(rows).toEqual(['10山田承認済み不明 覚えを確かめる', '12(名前不明 e2)承認待ち不明 覚えを確かめる'])
+    expect(rows).toEqual(['10山田承認済み不明 覚えを確かめる  本を見る', '12(名前不明 e2)承認待ち不明 覚えを確かめる  本を見る'])
     // 確かめる前は「覚えを消す」を出さない
     expect(wrapper.find('[data-testid="vein-fleet-relearn-reset"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="vein-fleet-mismatch"]').exists()).toBe(false)
@@ -801,5 +801,19 @@ describe('VeinFleetManager', () => {
         expect(b.attributes('disabled')).toBeUndefined()
       }
     })
+  })
+
+  it('各枠に「本を見る」があり、その端末・その人で本の確認画面 (相手なし) を開く', async () => {
+    const wrapper = await mountManager()
+    const links = wrapper.findAll('[data-testid="vein-fleet-trim-view"]')
+    expect(links).toHaveLength(2)
+    const urls = links.map(l => new URL(l.attributes('href')!, 'https://x'))
+    // 枠は module_id 順 (10 = e1、12 = e2)
+    expect(urls.map(u => u.pathname)).toEqual(['/admin/vein-exclusions', '/admin/vein-exclusions'])
+    expect(urls.map(u => Object.fromEntries(u.searchParams))).toEqual([
+      { employee_id: 'e1', device_id: 'devaaaaa-bbbb' },
+      { employee_id: 'e2', device_id: 'devaaaaa-bbbb' },
+    ])
+    expect(links[0]!.text()).toBe('本を見る')
   })
 })
