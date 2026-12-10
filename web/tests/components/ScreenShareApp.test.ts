@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
+import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import SharePage from '~/components/ScreenShareApp.vue'
 
@@ -29,6 +30,13 @@ mockNuxtImport('useScreenShare', () => () => ({
 const chime = vi.hoisted(() => ({ play: vi.fn() }))
 vi.mock('~/utils/chime', () => ({ playChime: chime.play }))
 
+// 端末の鍵の受け渡し (中継の iframe)。頼んだ相手と結果だけ差し替える
+const key = vi.hoisted(() => ({ request: vi.fn(async (..._args: unknown[]): Promise<string | null> => 'device-jwt') }))
+vi.mock('~/utils/share-app', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/utils/share-app')>()),
+  requestShareKey: key.request,
+}))
+
 type Wrapper = Awaited<ReturnType<typeof mountSuspended>>
 const byId = (w: Wrapper, id: string) => w.find(`[data-testid="${id}"]`)
 
@@ -51,14 +59,62 @@ beforeEach(() => {
   state.receivedTexts.value = []
   state.remoteStream.value = null
   setDisplayMedia(true)
+  key.request.mockImplementation(async () => 'device-jwt')
+  // happy-dom の iframe は窓を持たないので、中継の iframe の窓を差し替える
+  Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { get: () => fakeFrameWindow, configurable: true })
 })
 
+afterEach(() => {
+  delete (HTMLIFrameElement.prototype as { contentWindow?: unknown }).contentWindow
+})
+
+const fakeFrameWindow = { postMessage: vi.fn() } as unknown as Window
+
 describe('ScreenShareApp — 共有を始める', () => {
-  it('★ ボタンでシステム管理者向けの共有を始める', async () => {
+  it('★ 中継の iframe (alc の /share-key.html) を開き、ボタンで端末の鍵を取ってからシステム管理者向けの共有を始める', async () => {
     const w = await mountSuspended(SharePage)
     expect(byId(w, 'share-unsupported').exists()).toBe(false)
+    const frame = byId(w, 'share-key-frame')
+    // テストのページは localhost なので alc のオリジンもそのまま (alc-share.localhost ↔ localhost の対応は share-app のテスト)
+    expect(frame.attributes('src')).toBe(`${window.location.origin}/share-key.html`)
+
     await byId(w, 'share-start').trigger('click')
-    expect(startSharingMock).toHaveBeenCalledWith(expect.any(String), 'sysadmin')
+    await flushPromises()
+    expect(key.request).toHaveBeenCalledWith(fakeFrameWindow, window.location.origin)
+    expect(startSharingMock).toHaveBeenCalledWith(expect.any(String), 'sysadmin', 'device-jwt')
+    expect(byId(w, 'share-key-missing').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 鍵が取れなければ共有を始めず、alc の画面を開くよう案内する。取れたら案内は消える', async () => {
+    key.request.mockImplementation(async () => null)
+    const w = await mountSuspended(SharePage)
+    await byId(w, 'share-start').trigger('click')
+    await flushPromises()
+    expect(startSharingMock).not.toHaveBeenCalled()
+    expect(byId(w, 'share-key-missing').text()).toContain('alc の画面')
+
+    key.request.mockImplementation(async () => 'device-jwt')
+    await byId(w, 'share-start').trigger('click')
+    await flushPromises()
+    expect(byId(w, 'share-key-missing').exists()).toBe(false)
+    expect(startSharingMock).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('鍵を頼んでいる途中は「準備しています」で押せず、2 回押しても頼みは 1 回', async () => {
+    let resolve!: (t: string | null) => void
+    key.request.mockImplementation(() => new Promise((r) => { resolve = r }))
+    const w = await mountSuspended(SharePage)
+    await byId(w, 'share-start').trigger('click')
+    expect(byId(w, 'share-start').text()).toBe('準備しています...')
+    expect(byId(w, 'share-start').attributes('disabled')).toBeDefined()
+    // disabled を越えて呼ばれても 2 本目は頼まない
+    ;(byId(w, 'share-start').element as HTMLButtonElement).disabled = false
+    await byId(w, 'share-start').trigger('click')
+    expect(key.request).toHaveBeenCalledTimes(1)
+    resolve('device-jwt')
+    await flushPromises()
     w.unmount()
   })
 
@@ -156,6 +212,18 @@ describe('ScreenShareApp — 共有中', () => {
     state.remoteStream.value = stream
     await w.vm.$nextTick()
     expect((w.find('audio').element as HTMLAudioElement & { srcObject: unknown }).srcObject).toBe(stream)
+    w.unmount()
+  })
+})
+
+describe('ScreenShareApp — 中継の iframe が無いとき', () => {
+  it('iframe の窓が無ければ (読み込み前など) 押しても何もしない', async () => {
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { get: () => null, configurable: true })
+    const w = await mountSuspended(SharePage)
+    await byId(w, 'share-start').trigger('click')
+    await flushPromises()
+    expect(key.request).not.toHaveBeenCalled()
+    expect(startSharingMock).not.toHaveBeenCalled()
     w.unmount()
   })
 })

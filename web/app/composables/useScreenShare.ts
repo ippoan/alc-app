@@ -28,18 +28,22 @@ export function useScreenShare() {
     endedByAdmin.value = false
   }
 
-  async function startSharing(signalingUrl: string, to: ScreenShareTarget = 'manager') {
+  /**
+   * 共有を始める。`token` はシステム管理者に見せる共有 (`sysadmin`) で送る端末の鍵
+   * (signaling は screen-sys- の部屋に鍵を求める)。運行管理者席向けは付けない (今までどおり)
+   */
+  async function startSharing(signalingUrl: string, to: ScreenShareTarget = 'manager', token?: string) {
     if (isStarting.value || isSharing.value) return
     target.value = to
     isStarting.value = true
     try {
-      await beginSharing(signalingUrl)
+      await beginSharing(signalingUrl, token)
     } finally {
       isStarting.value = false
     }
   }
 
-  async function beginSharing(signalingUrl: string) {
+  async function beginSharing(signalingUrl: string, token: string | undefined) {
     error.value = null
     clearEndedNotice()
     try {
@@ -72,7 +76,7 @@ export function useScreenShare() {
 
     const wsUrl = signalingUrl.replace(/^https/, 'wss').replace(/^http:/, 'ws:')
     try {
-      await webRtc.connect(wsUrl, id)
+      await webRtc.connect(wsUrl, id, 'room', token)
       await webRtc.startStreaming(streamToSend)
       isSharing.value = true
     } catch {

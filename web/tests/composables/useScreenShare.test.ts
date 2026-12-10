@@ -110,7 +110,7 @@ describe('useScreenShare', () => {
 
     expect(mockGetDisplayMedia).toHaveBeenCalledWith({ video: { displaySurface: 'monitor' }, audio: false })
     expect(mockGetUserMedia).toHaveBeenCalledWith({ audio: true, video: false })
-    expect(mockConnect).toHaveBeenCalledWith('wss://sig.example.com', 'screen-test-uuid-1234')
+    expect(mockConnect).toHaveBeenCalledWith('wss://sig.example.com', 'screen-test-uuid-1234', 'room', undefined)
     expect(mockStartStreaming).toHaveBeenCalled()
     expect(ss.isSharing.value).toBe(true)
     expect(ss.roomId.value).toBe('screen-test-uuid-1234')
@@ -119,9 +119,10 @@ describe('useScreenShare', () => {
   it('★ startSharing(…, sysadmin): システム管理者向けの部屋 (screen-sys-) で共有し、見せる先を覚える', async () => {
     const ss = useScreenShare()
     expect(ss.target.value).toBe('manager')
-    await ss.startSharing('https://sig.example.com', 'sysadmin')
+    await ss.startSharing('https://sig.example.com', 'sysadmin', 'device-jwt')
 
-    expect(mockConnect).toHaveBeenCalledWith('wss://sig.example.com', 'screen-sys-test-uuid-1234')
+    // screen-sys- の部屋は端末の鍵を付けて入る (signaling が鍵とテナントを求める)
+    expect(mockConnect).toHaveBeenCalledWith('wss://sig.example.com', 'screen-sys-test-uuid-1234', 'room', 'device-jwt')
     expect(ss.roomId.value).toBe('screen-sys-test-uuid-1234')
     expect(ss.target.value).toBe('sysadmin')
   })
@@ -143,7 +144,7 @@ describe('useScreenShare', () => {
     const ss = useScreenShare()
     await ss.startSharing('http://localhost:8787')
 
-    expect(mockConnect).toHaveBeenCalledWith('ws://localhost:8787', 'screen-test-uuid-1234')
+    expect(mockConnect).toHaveBeenCalledWith('ws://localhost:8787', 'screen-test-uuid-1234', 'room', undefined)
   })
 
   // --- startSharing: 画面共有拒否 ---

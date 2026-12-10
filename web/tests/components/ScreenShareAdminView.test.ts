@@ -24,6 +24,20 @@ mockNuxtImport('useActiveRooms', () => () => ({
   reload: reloadRoomsMock,
 }))
 
+// システム管理者向け (target=sysadmin) の一覧。システム管理者の鍵で購読する (screen-sys- だけが入る)
+const sysRoomsRef = ref<string[]>([])
+const sysStartMock = vi.fn()
+const sysStopMock = vi.fn()
+const sysReloadMock = vi.fn(async () => true)
+const sysToken = { value: 'admin-jwt' as string | null }
+mockNuxtImport('useSysAdminScreenRooms', () => () => ({
+  rooms: sysRoomsRef,
+  start: sysStartMock,
+  stop: sysStopMock,
+  reload: sysReloadMock,
+  token: () => sysToken.value,
+}))
+
 const connectMock = vi.fn(async (..._args: unknown[]) => {})
 const startStreamingMock = vi.fn(async (..._args: unknown[]) => {})
 const disconnectMock = vi.fn()
@@ -85,6 +99,9 @@ beforeEach(() => {
   isChatOpenRef.value = true
   sendTextMock.mockImplementation(() => true)
   activeRoomsRef.value = []
+  sysRoomsRef.value = []
+  sysToken.value = 'admin-jwt'
+  sysReloadMock.mockImplementation(async () => true)
   remoteStreamRef.value = null
   connectMock.mockImplementation(async () => {})
   reloadRoomsMock.mockImplementation(async () => true)
@@ -428,8 +445,14 @@ describe('ScreenShareAdminView — 「機体を使用中」の申告', () => {
 // システム管理者タブ (`AdminDashboard`) が `target="sysadmin"` で置く
 describe('ScreenShareAdminView — システム管理者向け (target=sysadmin)', () => {
   it('★ screen-sys- の部屋だけを並べ、手順は画面共有のアプリからの始め方を出す', async () => {
-    activeRoomsRef.value = ['screen-a', 'screen-sys-b', 'session-1']
+    // 鍵なしの一覧 (運行管理者席向け) は見ない
+    activeRoomsRef.value = ['screen-a', 'session-1']
+    sysRoomsRef.value = ['screen-sys-b']
     const w = await mountView({ target: 'sysadmin' })
+    expect(sysStartMock).toHaveBeenCalledTimes(1)
+    expect(startWatchingMock).not.toHaveBeenCalled()
+    expect(sysReloadMock).toHaveBeenCalledTimes(1)
+    expect(reloadRoomsMock).not.toHaveBeenCalled()
     expect(rooms(w)).toHaveLength(1)
     expect(rooms(w)[0]!.text()).toContain('screen-sys-b')
     expect(w.find('[data-testid="screen-steps-sysadmin"]').text()).toContain('「システム管理者に画面を見せる」を押す')
@@ -438,8 +461,38 @@ describe('ScreenShareAdminView — システム管理者向け (target=sysadmin)
     expect(link.text()).toBe('alc-share.ippoan.org')
     expect(w.text()).not.toContain('画面右下の「画面共有」ボタンを押す')
 
+    // システム管理者の鍵を付けて入る (signaling がテナントの一致を見る)
     await click(rooms(w)[0]!, w)
-    expect(connectMock).toHaveBeenCalledWith(expect.any(String), 'screen-sys-b')
+    expect(connectMock).toHaveBeenCalledWith(expect.any(String), 'screen-sys-b', 'room', 'admin-jwt')
+    w.unmount()
+    expect(sysStopMock).toHaveBeenCalledTimes(1)
+    expect(stopWatchingMock).not.toHaveBeenCalled()
+  })
+
+  it('ログインの鍵が無ければ空の鍵で入ろうとする (signaling が断る)', async () => {
+    sysToken.value = null
+    sysRoomsRef.value = ['screen-sys-b']
+    const w = await mountView({ target: 'sysadmin' })
+    await click(rooms(w)[0]!, w)
+    expect(connectMock).toHaveBeenCalledWith(expect.any(String), 'screen-sys-b', 'room', '')
+    w.unmount()
+  })
+
+  it('一覧が取れなければ失敗の文を出す', async () => {
+    sysReloadMock.mockImplementation(async () => false)
+    const w = await mountView({ target: 'sysadmin' })
+    expect(w.text()).toContain('画面共有一覧の取得に失敗しました')
+    w.unmount()
+  })
+
+  it('見ている部屋が一覧から消えたら視聴をやめる', async () => {
+    sysRoomsRef.value = ['screen-sys-b']
+    const w = await mountView({ target: 'sysadmin' })
+    await click(rooms(w)[0]!, w)
+    expect(viewingEvents(w)).toEqual([true])
+    sysRoomsRef.value = []
+    await w.vm.$nextTick()
+    expect(viewingEvents(w)).toEqual([true, false])
     w.unmount()
   })
 
@@ -466,7 +519,7 @@ describe('ScreenShareAdminView — 相手の画面にメッセージを送る', 
   const sent = (w: Wrapper) => w.find('[data-testid="screen-sent-texts"]')
 
   async function viewing() {
-    activeRoomsRef.value = ['screen-sys-a']
+    sysRoomsRef.value = ['screen-sys-a']
     const w = await mountView({ target: 'sysadmin' })
     await click(rooms(w)[0]!, w)
     return w

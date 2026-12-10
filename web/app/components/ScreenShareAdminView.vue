@@ -54,6 +54,8 @@ function sendText() {
 
 
 const { activeRooms, start: startWatchingRooms, stop: stopWatchingRooms, reload: reloadActiveRooms, markHandled } = useActiveRooms()
+// システム管理者向け (`screen-sys-`) は、signaling がシステム管理者の鍵にだけ返すので、鍵付きの一覧を見る
+const sysRooms = useSysAdminScreenRooms()
 const selectedRoomId = ref<string | null>(null)
 const isViewActive = ref(false)
 // 画面共有を見ている間は、席の警告デバイスの更新を始めさせない (Refs ippoan/alc-app#425)
@@ -90,10 +92,7 @@ function onFullscreenChange() {
   isFullscreen.value = !!document.fullscreenElement
 }
 
-const screenRooms = computed(() => {
-  const rooms = splitRooms(activeRooms.value)
-  return isSysAdmin.value ? rooms.sysScreen : rooms.screen
-})
+const screenRooms = computed(() => isSysAdmin.value ? sysRooms.rooms.value : splitRooms(activeRooms.value).screen)
 
 const signalingWsUrl = (config.public.signalingUrl as string).replace(/^https/, 'wss').replace(/^http:/, 'ws:')
 
@@ -126,7 +125,7 @@ function releaseView() {
 async function loadActiveRooms() {
   isLoading.value = true
   loadError.value = null
-  if (!await reloadActiveRooms()) {
+  if (!await (isSysAdmin.value ? sysRooms.reload() : reloadActiveRooms())) {
     loadError.value = '画面共有一覧の取得に失敗しました'
   }
   isLoading.value = false
@@ -148,7 +147,8 @@ async function startViewing(roomId: string) {
       // マイク拒否時は視聴のみで続行
     }
 
-    await webRtc.connect(signalingWsUrl, roomId)
+    // システム管理者向けの部屋は、システム管理者の鍵を付けて入る (signaling がテナントの一致を見る)
+    await webRtc.connect(signalingWsUrl, roomId, 'room', isSysAdmin.value ? sysRooms.token() ?? '' : undefined)
 
     // マイク音声をWebRTCで送信
     if (adminMicStream) {
@@ -193,7 +193,7 @@ function toggleMute() {
 }
 
 // 視聴中のルームが一覧から消えたら停止
-watch(activeRooms, (rooms) => {
+watch(screenRooms, (rooms) => {
   if (isViewActive.value && selectedRoomId.value && !rooms.includes(selectedRoomId.value)) {
     stopViewing()
   }
@@ -205,7 +205,8 @@ watch(() => webRtc.remoteStream.value, (stream) => {
 
 onMounted(() => {
   loadActiveRooms()
-  startWatchingRooms()
+  if (isSysAdmin.value) sysRooms.start()
+  else startWatchingRooms()
   document.addEventListener('fullscreenchange', onFullscreenChange)
 })
 
@@ -215,7 +216,8 @@ onBeforeUnmount(() => releaseView())
 
 onUnmounted(() => {
   document.removeEventListener('fullscreenchange', onFullscreenChange)
-  stopWatchingRooms()
+  if (isSysAdmin.value) sysRooms.stop()
+  else stopWatchingRooms()
 })
 </script>
 

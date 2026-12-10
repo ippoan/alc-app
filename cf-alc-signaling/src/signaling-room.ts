@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { DEV_HEADER, DEVICE_SUB_HEADER, isDevRequest } from './auth';
+import { DEV_HEADER, DEVICE_SUB_HEADER, TENANT_HEADER, isDevRequest, isSysAdminScreenRoom, tenantOf } from './auth';
 import { setKeepaliveAutoResponse } from './keepalive';
 
 type ClientRole = 'device' | 'admin';
@@ -52,6 +52,11 @@ const CLOSE_DEV_ROOM = 1008;
  */
 const SCREEN_SHARE_ROOM_PREFIX = 'screen-';
 
+/** RoomRegistry へのヘッダ: dev の印と、部屋のテナント (screen-sys- の部屋だけ) */
+function registryHeaders(dev: boolean, tenant: string | null): Record<string, string> {
+  return { [DEV_HEADER]: dev ? '1' : '0', ...(tenant ? { [TENANT_HEADER]: tenant } : {}) };
+}
+
 export class SignalingRoom extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -73,6 +78,17 @@ export class SignalingRoom extends DurableObject<Env> {
     const existing = this.liveSockets(role);
     if (existing.length > 0) {
       return new Response(`Role "${role}" is already connected to this room`, { status: 409 });
+    }
+
+    // システム管理者に見せる画面共有の部屋: 見る側 (admin) は、送る側 (device) が居て、
+    // 鍵のテナントが送る側と一致するときだけ入れる (テナントは worker が鍵から決めて渡す)
+    const roomId = this.getRoomId(request.url);
+    const tenant = tenantOf(request);
+    if (role === 'admin' && isSysAdminScreenRoom(roomId)) {
+      const roomTenant = await this.ctx.storage.get<string>('tenant');
+      if (this.liveSockets('device').length === 0 || !tenant || roomTenant !== tenant) {
+        return new Response('Forbidden', { status: 403 });
+      }
     }
 
     // dev端末が入っている部屋には、dev の鍵の admin しか入れない (Refs ippoan/alc-app#387)。
@@ -103,11 +119,12 @@ export class SignalingRoom extends DurableObject<Env> {
       }
     }
 
-    // device が接続したら RoomRegistry に登録 + 応答通知
+    // device が接続したら RoomRegistry に登録 + 応答通知。部屋のテナント (screen-sys- の部屋だけ在る) も残す
     if (role === 'device') {
-      const roomId = this.getRoomId(request.url);
-      await this.registryRequest('PUT', roomId, dev);
-      await this.registryAnswered(roomId, dev);
+      if (tenant) await this.ctx.storage.put('tenant', tenant);
+      else await this.ctx.storage.delete('tenant');
+      await this.registryRequest('PUT', roomId, dev, tenant);
+      await this.registryAnswered(roomId, dev, tenant);
     }
 
     // Notify the other peer that a new participant joined
@@ -280,14 +297,14 @@ export class SignalingRoom extends DurableObject<Env> {
   }
 
   /** Notify RoomRegistry that a room has been answered (device connected) */
-  private async registryAnswered(roomId: string, dev: boolean): Promise<void> {
+  private async registryAnswered(roomId: string, dev: boolean, tenant: string | null): Promise<void> {
     if (!roomId) return;
     try {
       const id = this.env.ROOM_REGISTRY.idFromName('registry');
       const stub = this.env.ROOM_REGISTRY.get(id);
       await stub.fetch(`https://registry/rooms/${roomId}/answered`, {
         method: 'POST',
-        headers: { [DEV_HEADER]: dev ? '1' : '0' },
+        headers: registryHeaders(dev, tenant),
       });
     } catch {
       // Registry への通知失敗は無視
@@ -295,7 +312,7 @@ export class SignalingRoom extends DurableObject<Env> {
   }
 
   /** Call the RoomRegistry HTTP API */
-  private async registryRequest(method: 'PUT' | 'DELETE', roomId: string, dev = false): Promise<void> {
+  private async registryRequest(method: 'PUT' | 'DELETE', roomId: string, dev = false, tenant: string | null = null): Promise<void> {
     if (!roomId) return;
     // インスタンス変数キャッシュ + DO永続ストレージの両方に保存
     (this as unknown as { _roomId?: string })._roomId = roomId;
@@ -307,7 +324,7 @@ export class SignalingRoom extends DurableObject<Env> {
       const stub = this.env.ROOM_REGISTRY.get(id);
       await stub.fetch(`https://registry/rooms/${roomId}`, {
         method,
-        headers: { [DEV_HEADER]: dev ? '1' : '0' },
+        headers: registryHeaders(dev, tenant),
       });
     } catch {
       // Registry への通知失敗は無視 (RTC 接続には影響しない)

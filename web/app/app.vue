@@ -106,6 +106,9 @@ onMounted(async () => {
   })
   checkDevMarks()
 
+  // 画面共有のアプリ (別ドメイン) に、この PC の端末の鍵を出す (`useShareKeyResponder`)
+  if (!isShareApp) installShareKeyResponder()
+
   await init()
 })
 
