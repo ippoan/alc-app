@@ -8,7 +8,7 @@ import {
   createError, createEvent, defineEventHandler, getHeader, getRequestURL, getResponseHeader,
   getResponseStatus, setResponseHeader, type H3Event,
 } from 'h3'
-import { buildAlarmKeysForward, parseAlarmKeyNames, parseCamHostKeys } from '../../server/utils/cam-host-keys'
+import { buildAlarmKeysForward, parseAlarmKeyNames, parseCamHostKeys, parseSeatKeys } from '../../server/utils/cam-host-keys'
 
 const SECRET = 'test-internal-shared-secret-32!!'
 const ADMIN_CLAIMS = { active: true, tenant_id: 't1', role: 'admin', sub: 'u1' }
@@ -38,7 +38,7 @@ beforeEach(() => {
     status: 200,
     body: JSON.stringify({ keys: [
       { fingerprint: 'fp-1', sub: 'alarm:fp-1', label: '帯広の拠点 PC', usage: 'kiosk', created_at: 1 },
-      { fingerprint: 'fp-2', sub: 'alarm:fp-2', label: '運行管理者席', usage: 'tenko-manager', created_at: 1 },
+      { fingerprint: 'fp-2', sub: 'alarm:fp-2', label: '運行管理者席', usage: 'tenko-manager', created_at: 1, dev_device: true },
     ] }),
   }
   authWorkerFetch = vi.fn(async (url: string) => {
@@ -72,6 +72,7 @@ describe('GET /api/cam-host-keys', () => {
         { device_id: 'alarm:fp-1', label: '帯広の拠点 PC', revoked: false },
         { device_id: 'alarm:fp-2', label: '運行管理者席', revoked: false },
       ],
+      seats: [{ device_id: 'alarm:fp-2', label: '運行管理者席', dev: true }],
     })
     const [url, init] = authWorkerFetch.mock.calls[1] as [string, RequestInit]
     expect(new URL(url).pathname).toBe('/device/setup/alarm-keys')
@@ -134,5 +135,17 @@ describe('cam-host-keys の純関数', () => {
     ])
     expect(parseCamHostKeys(json)).toEqual([{ device_id: 'alarm:k', label: 'kiosk' }, { device_id: 'alarm:b', label: '測定台' }])
     expect(parseAlarmKeyNames(null)).toEqual([])
+  })
+
+  it('テスト着信の宛先は運行管理者席の鍵だけ (失効を除く・開発用の印つき)', () => {
+    expect(parseSeatKeys({ keys: [
+      { sub: 'alarm:k', label: 'kiosk', usage: 'kiosk' },
+      { sub: 'alarm:m', label: 'tenko-honsha-IT', usage: 'tenko-manager', dev_device: true },
+      { sub: 'alarm:p', label: '本番の席', usage: 'tenko-manager', dev_device: false },
+      { sub: 'alarm:r', label: '外した席', usage: 'tenko-manager', revoked_at: 1 },
+    ] })).toEqual([
+      { device_id: 'alarm:m', label: 'tenko-honsha-IT', dev: true },
+      { device_id: 'alarm:p', label: '本番の席', dev: false },
+    ])
   })
 })

@@ -314,11 +314,11 @@ describe('useActiveRooms', () => {
     })
   })
 
-  describe('登録した席はテスト着信の宛先として seat= を名乗る', () => {
-    const SEAT_QUERY = '?seat=seat-1'
-    /** 端末 ID を保存した状態で module を読み直す (useAuth が起動時に同期で読む) */
+  describe('運行管理者席の鍵を取ったことのある席は、テスト着信の宛先として seat= を名乗る', () => {
+    const SEAT_QUERY = '?seat=alarm-0123456789abcdef'
+    /** 最後に取れた運行管理者席の鍵の ID (`alarm:<指紋>`) を保存した状態で読み直す */
     async function loadWithSeat(dev = false) {
-      localStorage.setItem('alc_device_id', 'seat-1')
+      localStorage.setItem('alc_device_id_manager-device', 'alarm:0123456789abcdef')
       if (dev) localStorage.setItem(MANAGER_MARK_KEY, '1')
       vi.resetModules()
       return (await import('~/composables/useActiveRooms')).useActiveRooms()
@@ -343,9 +343,9 @@ describe('useActiveRooms', () => {
 
       start()
       await vi.advanceTimersByTimeAsync(0)
-      expect(lastWs().url).toBe(`ws://localhost:8787/watch-rooms${TOKEN_QUERY}&seat=seat-1`)
+      expect(lastWs().url).toBe(`ws://localhost:8787/watch-rooms${TOKEN_QUERY}&seat=alarm-0123456789abcdef`)
       await reload()
-      expect(fetchMock.mock.calls).toEqual([[`http://localhost:8787/active-rooms${TOKEN_QUERY}&seat=seat-1`]])
+      expect(fetchMock.mock.calls).toEqual([[`http://localhost:8787/active-rooms${TOKEN_QUERY}&seat=alarm-0123456789abcdef`]])
     })
   })
 
@@ -660,8 +660,9 @@ describe('useActiveRooms', () => {
 
       await flush()
       expect(wsInstances).toHaveLength(2)
-      expect(lastWs().url).toBe(`ws://localhost:8787/watch-rooms${TOKEN_QUERY}`)
-      expect(fetchMock.mock.calls).toEqual([[`http://localhost:8787/active-rooms${TOKEN_QUERY}`]])
+      // 鍵を取ったので、その鍵の ID (sub) を seat= で名乗る
+      expect(lastWs().url).toBe(`ws://localhost:8787/watch-rooms${TOKEN_QUERY}&seat=dev-manager`)
+      expect(fetchMock.mock.calls).toEqual([[`http://localhost:8787/active-rooms${TOKEN_QUERY}&seat=dev-manager`]])
       expect(activeRooms.value).toEqual(['it-dev-1'])
 
       // 閉じた古い購読に遅れて届く frame では一覧を変えず、張り直しも重ねない
@@ -716,7 +717,7 @@ describe('useActiveRooms', () => {
 
       expect(wsInstances.map(w => w.url)).toEqual([
         'ws://localhost:8787/watch-rooms',
-        `ws://localhost:8787/watch-rooms${TOKEN_QUERY}`,
+        `ws://localhost:8787/watch-rooms${TOKEN_QUERY}&seat=dev-manager`,
       ])
       stop()
     })

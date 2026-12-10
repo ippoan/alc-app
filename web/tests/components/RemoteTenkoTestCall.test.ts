@@ -18,8 +18,8 @@ const rtcState = {
 }
 mockNuxtImport('useWebRtc', () => () => ({ ...rtc, ...rtcState }))
 
-const api = vi.hoisted(() => ({ listDevices: vi.fn() }))
-vi.mock('~/utils/api', () => ({ listDevices: api.listDevices }))
+const api = vi.hoisted(() => ({ listCamHostKeys: vi.fn() }))
+vi.mock('~/utils/api', () => ({ listCamHostKeys: api.listCamHostKeys }))
 
 const streamUtil = vi.hoisted(() => ({ stop: vi.fn(), stream: { id: 'sample' } }))
 vi.mock('~/utils/test-call-stream', () => ({
@@ -27,9 +27,10 @@ vi.mock('~/utils/test-call-stream', () => ({
   createTestCallStream: () => ({ stream: streamUtil.stream, stop: streamUtil.stop }),
 }))
 
-const SEAT = { id: 'seat-1', device_name: '本社の運行管理者席', status: 'active', device_type: 'kiosk', is_dev_device: false, last_login_employee_name: null }
-const DEV_SEAT = { id: 'seat-3', device_name: '点呼 1', status: 'active', device_type: 'android', is_dev_device: true, last_login_employee_name: '山田 太郎' }
-const DISABLED = { id: 'seat-2', device_name: '止めた席', status: 'disabled' }
+// 運行管理者席の鍵 (`/api/cam-host-keys` の seats)。受け画面は `alarm-<指紋>` を名乗る
+const SEAT = { device_id: 'alarm:0123456789abcdef', label: '本社の運行管理者席', dev: false }
+const DEV_SEAT = { device_id: 'alarm:fedcba9876543210', label: 'tenko-honsha-IT', dev: true }
+const UNNAMED = { device_id: 'alarm:1111111111111111', label: null, dev: false }
 
 const find = (w: Awaited<ReturnType<typeof mountSuspended>>, id: string) => w.find(`[data-testid="${id}"]`)
 
@@ -39,15 +40,15 @@ async function mountReady() {
   return w
 }
 
-async function startCall(w: Awaited<ReturnType<typeof mountSuspended>>) {
-  await find(w, 'test-call-seat').setValue('seat-1')
+async function startCall(w: Awaited<ReturnType<typeof mountSuspended>>, seat = 'alarm-0123456789abcdef') {
+  await find(w, 'test-call-seat').setValue(seat)
   await find(w, 'test-call-start').trigger('click')
   await flushPromises()
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
-  api.listDevices.mockResolvedValue([SEAT, DISABLED, DEV_SEAT])
+  api.listCamHostKeys.mockResolvedValue({ keys: [], seats: [SEAT, DEV_SEAT, UNNAMED] })
   rtc.connect.mockResolvedValue(undefined)
   rtc.startStreaming.mockResolvedValue(undefined)
   rtcState.isConnected.value = false
@@ -56,15 +57,16 @@ beforeEach(() => {
 })
 
 describe('RemoteTenkoTestCall', () => {
-  it('使える端末だけを宛先に並べ、選ぶまで発信できない', async () => {
+  it('運行管理者席の鍵を、名前・開発用の印・鍵の ID つきで並べ、選ぶまで発信できない', async () => {
     const w = await mountReady()
-    expect(api.listDevices).toHaveBeenCalledWith('tenko-monitor')
-    const options = find(w, 'test-call-seat').findAll('option').map(o => o.text())
-    expect(options).toEqual([
+    const options = find(w, 'test-call-seat').findAll('option')
+    expect(options.map(o => o.text())).toEqual([
       '選んでください',
-      '本社の運行管理者席 / ブラウザ / ID seat-1',
-      '点呼 1 / [開発用] / Android / 最後に入った人: 山田 太郎 / ID seat-3',
+      '本社の運行管理者席 / ID alarm-0123456789abcdef',
+      'tenko-honsha-IT / [開発用] / ID alarm-fedcba9876543210',
+      '名前なし / ID alarm-1111111111111111',
     ])
+    expect(options[2]!.attributes('value')).toBe('alarm-fedcba9876543210')
     expect(find(w, 'test-call-start').attributes('disabled')).toBeDefined()
   })
 
@@ -72,9 +74,9 @@ describe('RemoteTenkoTestCall', () => {
     const w = await mountReady()
     await startCall(w)
 
-    expect(rtc.connect).toHaveBeenCalledWith('ws://localhost:8787', 'seat-test-seat-1_r', 'room')
+    expect(rtc.connect).toHaveBeenCalledWith('ws://localhost:8787', 'seat-test-alarm-0123456789abcdef_r', 'room')
     expect(rtc.startStreaming).toHaveBeenCalledWith(streamUtil.stream)
-    expect(w.text()).toContain('seat-test-seat-1_r')
+    expect(w.text()).toContain('seat-test-alarm-0123456789abcdef_r')
     expect(find(w, 'test-call-status').text()).toBe('接続中...')
 
     rtcState.isConnected.value = true
@@ -125,9 +127,23 @@ describe('RemoteTenkoTestCall', () => {
     expect(find(w, 'test-call-start').exists()).toBe(true)
   })
 
-  it('端末の一覧を読めなければその旨を出す', async () => {
-    api.listDevices.mockRejectedValue(new Error('403'))
+  it('名前の無い鍵の席は「名前なし」で状態を出す', async () => {
     const w = await mountReady()
-    expect(find(w, 'test-call-error').text()).toBe('端末の一覧を読めませんでした')
+    await startCall(w, 'alarm-1111111111111111')
+    rtcState.isConnected.value = true
+    await flushPromises()
+    expect(find(w, 'test-call-status').text()).toBe('名前なし に着信中 (応答待ち)')
+  })
+
+  it('seats の無い古い応答は候補なし', async () => {
+    api.listCamHostKeys.mockResolvedValue({ keys: [] })
+    const w = await mountReady()
+    expect(find(w, 'test-call-seat').findAll('option')).toHaveLength(1)
+  })
+
+  it('一覧を読めなければその旨を出す', async () => {
+    api.listCamHostKeys.mockRejectedValue(new Error('403'))
+    const w = await mountReady()
+    expect(find(w, 'test-call-error').text()).toBe('運行管理者席の一覧を読めませんでした')
   })
 })

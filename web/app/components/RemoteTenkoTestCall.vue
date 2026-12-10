@@ -7,14 +7,15 @@
  * - 送る映像は「テスト着信」と時刻を描いた見本。「このパソコンのカメラ・マイクを使う」を入れると本物を送る
  * - 受け画面が応答すると、運行管理者の映像がここに出る
  */
-import type { Device } from '~/types'
-import { listDevices } from '~/utils/api'
-import { createTestCallStream, seatTestRoomId } from '~/utils/test-call-stream'
+import { listCamHostKeys } from '~/utils/api'
+import { kioskDeviceIdFromSub } from '~/utils/kiosk-remote'
+import { createTestCallStream, seatTestRoomId, type TestCallSeat } from '~/utils/test-call-stream'
 
 const config = useRuntimeConfig()
 const webRtc = useWebRtc('device')
 
-const devices = ref<Device[]>([])
+/** 宛先の候補 = 運行管理者席の鍵 (受け画面は同じ鍵の ID `alarm-<指紋>` を名乗る) */
+const seats = ref<TestCallSeat[]>([])
 const seatId = ref('')
 const useCamera = ref(false)
 const roomId = ref<string | null>(null)
@@ -24,25 +25,25 @@ const error = ref<string | null>(null)
 const seatName = ref('')
 let stopStream: (() => void) | null = null
 
+/** 受け画面が名乗る席の ID (`alarm:<指紋>` → `alarm-<指紋>`) */
+function seatIdOf(s: TestCallSeat): string {
+  return kioskDeviceIdFromSub(s.device_id)!
+}
+
 /**
- * 宛先の選択肢の文言。名前が同じ・似た席を見分けられるよう、開発用の印・種別・最後に入った人・端末 ID を添える
+ * 宛先の選択肢の文言。名前が同じ・似た席を見分けられるよう、開発用の印と鍵の ID を添える
  * (2026-12-10 ユーザー指摘「端末の ID も開発用かも出して わからん」)
  */
-function seatLabel(d: Device): string {
-  const parts = [d.device_name]
-  if (d.is_dev_device) parts.push('[開発用]')
-  parts.push(d.device_type === 'android' ? 'Android' : 'ブラウザ')
-  if (d.last_login_employee_name) parts.push(`最後に入った人: ${d.last_login_employee_name}`)
-  parts.push(`ID ${d.id}`)
-  return parts.join(' / ')
+function seatLabel(s: TestCallSeat): string {
+  return [s.label ?? '名前なし', ...(s.dev ? ['[開発用]'] : []), `ID ${seatIdOf(s)}`].join(' / ')
 }
 
 onMounted(async () => {
   try {
-    devices.value = (await listDevices('tenko-monitor')).filter(d => d.status === 'active')
+    seats.value = (await listCamHostKeys()).seats ?? []
   }
   catch {
-    error.value = '端末の一覧を読めませんでした'
+    error.value = '運行管理者席の一覧を読めませんでした'
   }
 })
 
@@ -69,7 +70,7 @@ async function start() {
     await webRtc.connect(wsUrl, id, 'room')
     await webRtc.startStreaming(opened.stream)
     stopStream = opened.stop
-    seatName.value = devices.value.find(d => d.id === seatId.value)!.device_name
+    seatName.value = seats.value.find(s => seatIdOf(s) === seatId.value)!.label ?? '名前なし'
     roomId.value = id
   }
   catch {
@@ -110,7 +111,7 @@ onUnmounted(stop)
         着信を出す席
         <select v-model="seatId" class="mt-1 block w-full max-w-md rounded-lg border border-gray-300 px-3 py-2" data-testid="test-call-seat">
           <option value="" disabled>選んでください</option>
-          <option v-for="d in devices" :key="d.id" :value="d.id">{{ seatLabel(d) }}</option>
+          <option v-for="s in seats" :key="s.device_id" :value="seatIdOf(s)">{{ seatLabel(s) }}</option>
         </select>
       </label>
       <label class="flex items-center gap-2 text-sm text-gray-700">
