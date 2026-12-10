@@ -91,6 +91,77 @@ describe('CamExtensionStatus', () => {
     expect(sendMessage.mock.calls.length).toBe(calls)
   })
 
+  it('★ カメラが 1 台も無い PC は 1 行を出さず、小さなアイコンだけ (押すと詳細)', async () => {
+    reply = () => ({ ok: true, status: makeStatus({ assigned: null, config: ['この端末の担当カメラがありません', ''], signal: ['配るカメラなし', ''] }) })
+    const w = await mountSuspended(CamExtensionStatus)
+    await flushPromises()
+    expect(text(w, 'cam-ext-summary').exists()).toBe(false)
+    const icon = text(w, 'cam-ext-icon')
+    expect(icon.attributes('title')).toBe('カメラ配信: この端末の担当カメラがありません')
+    expect(icon.attributes('aria-expanded')).toBe('false')
+    await icon.trigger('click')
+    expect(text(w, 'cam-ext-detail').exists()).toBe(true)
+    expect(text(w, 'cam-ext-icon').attributes('aria-expanded')).toBe('true')
+    w.unmount()
+  })
+
+  it('担当カメラが無くても警告 (取得の失敗・パスワード待ち) なら 1 行のまま。点は警告・普通・正常で色を分ける', async () => {
+    reply = () => ({ ok: true, status: makeStatus({ assigned: null, config: ['担当カメラ待ち', 'warn'] }) })
+    const w = await mountSuspended(CamExtensionStatus)
+    await flushPromises()
+    expect(text(w, 'cam-ext-icon').exists()).toBe(false)
+    expect(text(w, 'cam-ext-summary').find('.bg-amber-500').exists()).toBe(true)
+    // 待機中は ok、停止中は warn。普通の色 ('') は灰色の点 (1 行で出るのは担当があるときだけ)
+    reply = () => ({ ok: true, status: makeStatus({ viewers: [], camera: ['-', ''], host: ['-', ''] }) })
+    vi.advanceTimersByTime(POLL_MS)
+    await flushPromises()
+    expect(text(w, 'cam-ext-summary').find('.bg-green-500').exists()).toBe(true)
+    w.unmount()
+  })
+
+  describe('拡張が入っていないパソコンの Chrome', () => {
+    const desktop = { mobile: false, brands: [{ brand: 'Google Chrome' }] }
+    beforeEach(() => {
+      Object.defineProperty(navigator, 'userAgentData', { value: desktop, configurable: true })
+    })
+    afterEach(() => {
+      Object.defineProperty(navigator, 'userAgentData', { value: undefined, configurable: true })
+    })
+
+    it('★ 送る口が無ければ小さなアイコンだけ出し、押すと入れ方 (MSI のリンク)。× で閉じる', async () => {
+      vi.stubGlobal('chrome', undefined)
+      const w = await mountSuspended(CamExtensionStatus)
+      await flushPromises()
+      expect(text(w, 'cam-ext-status').exists()).toBe(false)
+      expect(text(w, 'cam-ext-install').exists()).toBe(false)
+      await text(w, 'cam-ext-missing-icon').trigger('click')
+      const install = text(w, 'cam-ext-install')
+      expect(install.text()).toContain('拡張 alc-cam が入っていません')
+      expect(install.text()).toContain('chrome://extensions')
+      expect(text(w, 'cam-ext-msi').attributes('href')).toBe('https://github.com/ippoan/alc-cam/releases/latest/download/alc-cam.msi')
+      await text(w, 'cam-ext-install-close').trigger('click')
+      expect(text(w, 'cam-ext-install').exists()).toBe(false)
+      w.unmount()
+      expect(sendMessage).not.toHaveBeenCalled()
+    })
+
+    it('拡張が答えない・古い ({ ok: false }) ときも入れ方のアイコン', async () => {
+      reply = () => ({ ok: false })
+      const w = await mountSuspended(CamExtensionStatus)
+      await flushPromises()
+      expect(text(w, 'cam-ext-missing').exists()).toBe(true)
+      w.unmount()
+    })
+
+    it('拡張が入っていればアイコンは出さない', async () => {
+      const w = await mountSuspended(CamExtensionStatus)
+      await flushPromises()
+      expect(text(w, 'cam-ext-missing').exists()).toBe(false)
+      expect(text(w, 'cam-ext-status').exists()).toBe(true)
+      w.unmount()
+    })
+  })
+
   it('拡張が無い・古い拡張 ({ ok: false }) では何も出さない', async () => {
     reply = () => ({ ok: false })
     const w = await mountSuspended(CamExtensionStatus)
@@ -255,6 +326,8 @@ describe('useCamExtension', () => {
   it('1 行: 停止中 / 担当カメラ待ち / 繋がらない / host・カメラの異常', () => {
     expect(summaryLabel(makeStatus({ enabled: false }))).toEqual(['停止中', 'warn'])
     expect(summaryLabel(makeStatus({ assigned: null, config: ['担当カメラ待ち', 'warn'] }))).toEqual(['担当カメラ待ち', 'warn'])
+    // カメラが 1 台も無い PC (拡張 0.5.4〜 は普通の色で返す) は警告にしない
+    expect(summaryLabel(makeStatus({ assigned: null, config: ['この端末の担当カメラがありません', ''] }))).toEqual(['この端末の担当カメラがありません', ''])
     expect(summaryLabel(makeStatus({ signal: ['切断', 'warn'] }))).toEqual(['本社・切断', 'warn'])
     expect(summaryLabel(makeStatus({ host: ['停止: crash', 'warn'] }))[1]).toBe('warn')
     expect(summaryLabel(makeStatus({ camera: ['401', 'warn'], viewers: [] }))).toEqual(['配信中・本社・見る人 0', 'warn'])

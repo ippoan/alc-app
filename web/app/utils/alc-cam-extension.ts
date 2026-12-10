@@ -11,6 +11,21 @@
  * 古い拡張 (v0.4.1 まで) は cam_status / cam_control に `{ ok: false }` を返す。
  */
 
+/** 拡張 alc-cam の最新の MSI (初回だけ手で入れる。以後は拡張と host が自己更新する) */
+export const ALC_CAM_MSI_URL = 'https://github.com/ippoan/alc-cam/releases/latest/download/alc-cam.msi'
+
+type NavigatorLike = { userAgent: string, userAgentData?: { mobile?: boolean, brands?: { brand: string }[] } }
+
+/**
+ * パソコンの Chrome か (拡張 alc-cam を入れられる所。Edge・スマホ・タブレットは false)。
+ * User-Agent Client Hints があればそれで、無ければ User-Agent の文字列で見る
+ */
+export function isDesktopChrome(nav: NavigatorLike = navigator as NavigatorLike): boolean {
+  const data = nav.userAgentData
+  if (data?.brands) return !data.mobile && data.brands.some(b => b.brand === 'Google Chrome')
+  return /Chrome\//.test(nav.userAgent) && !/Mobile|Android|Edg\/|OPR\//.test(nav.userAgent)
+}
+
 /** 拡張 alc-cam の ID (manifest の key で固定)。 */
 export const ALC_CAM_EXTENSION_ID = 'icmmpdjddlphkbokdalofdjpkcgfiggd'
 
