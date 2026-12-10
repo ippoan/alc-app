@@ -173,7 +173,7 @@ describe('RemoteTenkoTestCall', () => {
     await find(w, 'test-call-page-update').trigger('click')
     expect(pageUpdate.run).toHaveBeenCalledWith('alarm-fedcba9876543210', expect.any(Function))
     expect(find(w, 'test-call-page-update').attributes('disabled')).toBeDefined()
-    expect(find(w, 'test-call-page-update-message').text()).toBe('相手の席に問い合わせています…')
+    expect(find(w, 'test-call-page-update-message').text()).toContain('相手の席に問い合わせています…')
     // 途中経過 (始めた・立ち上がり待ち) も出す
     pageUpdate.run.mock.calls[0]![1]('更新を始めました (v0.0.1 から)。新しい版で立ち上がるのを待っています…')
     await flushPromises()

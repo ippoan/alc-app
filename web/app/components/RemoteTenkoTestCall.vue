@@ -37,7 +37,8 @@ const pageUpdateMessage = ref<string | null>(null)
 /** 宛先の席の画面を新しい版へ読み込み直させる (通話中でも出せる。席が使用中なら「使用中でした」と返る) */
 async function pageUpdate() {
   pageUpdating.value = true
-  pageUpdateMessage.value = '相手の席に問い合わせています…'
+  // 席は新しい版をその場で探しに行くので、返事まで数十秒かかることがある
+  pageUpdateMessage.value = '相手の席に問い合わせています… (新しい版を探すので数十秒かかることがあります)'
   pageUpdateMessage.value = await runPageUpdate(seatId.value, (m) => { pageUpdateMessage.value = m })
   pageUpdating.value = false
 }
