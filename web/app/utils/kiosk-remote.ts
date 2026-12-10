@@ -399,7 +399,8 @@ function resultError(result: unknown): string {
  * ただし `vein_study_check` と `vein_relearn_reset` と `page_update` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
  * 実行してから返事を送り終えるまで (断るときも返事を送り終えるまで)、新しい版への載せ替えを止める (`holdReloadWhile`)。
  * `page_update` だけは、その止める前に gate で判定する (自分の止めを数えないため): 新しい版が waiting でなければ
- * `{ok: false, error: 'no_update'}`、いま入れ替えると失うものがあれば `{ok: false, error: 'device_busy'}`、入れ替えられるなら
+ * `{ok: false, error: 'no_update'}`、いま入れ替えると失うものがあれば `{ok: false, error: 'device_busy'}`、
+ * 入れ替えを許す画面でなければ (どの画面も「安全」を申告していない。運行管理者の点呼タブなど) `{ok: false, error: 'wrong_screen'}`、入れ替えられるなら
  * `{ok: true, result: {from_version}}` の返事を送り終えてから gate で 1 回だけ入れ替える (告知と猶予は飛ばす)。
  * 受信・見送り・実行の始まりと終わり・返事の成否を `[kiosk-remote] …` で 1 行ずつ残す (生体データ・記録の中身は載せない)
  */
@@ -460,7 +461,8 @@ export async function respondToKioskCommand(data: unknown, deps: {
     const verdict = deps.pageUpdate(true)
     console.log(`[kiosk-remote] 画面の更新 id=${cmd.id} verdict=${verdict}`)
     if (verdict !== 'ready') {
-      await reply(async () => ({ done: true, ok: false, op: cmd.op, error: verdict === 'no_update' ? 'no_update' : 'device_busy' }))
+      const error = verdict === 'no_update' ? 'no_update' : verdict === 'unsupported_screen' ? 'wrong_screen' : 'device_busy'
+      await reply(async () => ({ done: true, ok: false, op: cmd.op, error }))
       return
     }
     await reply(async () => ({ done: true, ok: true, op: cmd.op, result: { from_version: kioskAppVersion() } }))

@@ -610,7 +610,7 @@ describe('respondToKioskCommand', () => {
     })
 
     it('新しい版が waiting でなければ no_update、使用中なら device_busy で断り、入れ替えない', async () => {
-      for (const [verdict, error] of [['no_update', 'no_update'], ['not_safe', 'device_busy']] as const) {
+      for (const [verdict, error] of [['no_update', 'no_update'], ['not_safe', 'device_busy'], ['unsupported_screen', 'wrong_screen']] as const) {
         const gate = vi.fn((_dry: boolean): AppUpdateApplyNowResult => verdict)
         const d = deps({ jwt: vi.fn(async () => PROD_JWT), pageUpdate: gate })
         await respondToKioskCommand(pageUpdate(OWN), d)

@@ -255,6 +255,12 @@ describe('utils/app-update-gate', () => {
       gate.markUpdateAvailable()
       context = onKiosk({ step: 'medical', busy: false })
       expect(gate.applyNow(false)).toBe('not_safe')
+      // どの画面も「安全」を申告していない (運行管理者の点呼タブなど) は画面が違う
+      context = { screen: null, safe: 0, blocked: 0 }
+      expect(gate.applyNow(false)).toBe('unsupported_screen')
+      // 拒否があれば、画面に関係なく使用中
+      context = { screen: null, safe: 0, blocked: 1 }
+      expect(gate.applyNow(false)).toBe('not_safe')
       expect(beforeApply).not.toHaveBeenCalled()
       expect(apply).not.toHaveBeenCalled()
     })

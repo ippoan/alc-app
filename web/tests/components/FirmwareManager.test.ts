@@ -805,6 +805,7 @@ describe('FirmwareManager', () => {
     it('端末の返事ごとの文言 (使用中・まだ届いていない・受けなかった・それ以外・返事なし・送れない)', async () => {
       const payloads: Array<[unknown, string]> = [
         [{ done: true, ok: false, error: 'device_busy' }, '使用中でした。空いてからもう一度'],
+        [{ done: true, ok: false, error: 'wrong_screen' }, 'この画面では更新できません。点呼受付か運行者の画面に切り替えてからもう一度'],
         [{ done: true, ok: false, error: 'no_update' }, '新しい版がまだ届いていません。少し待ってもう一度'],
         [{ done: true, ok: false, error: 'not_accepted', app_version: 'v0.0.645' }, 'この端末は受けませんでした (画面 v0.0.645)'],
         [{ done: true, ok: false, error: 'not_accepted' }, 'この端末は受けませんでした (画面 不明)'],
