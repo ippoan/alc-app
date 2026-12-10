@@ -145,6 +145,15 @@ const TOKENS = {
     email: "",
     exp: 9999999999,
   },
+  // 運行管理者席の鍵 (対応表の合図が席にも届く — Refs ippoan/alc-app#862)
+  "manager-seat-token-vein": {
+    active: true,
+    tenant_id: "tenant-vein",
+    role: "device-tenko-manager",
+    sub: "alarm:seat-vein",
+    email: "",
+    exp: 9999999999,
+  },
   // 端末の指定つきの合図 (Refs ippoan/alc-app#403) 専用。上と同じ理由で別テナント。
   "kiosk-token-ota-4": {
     active: true,

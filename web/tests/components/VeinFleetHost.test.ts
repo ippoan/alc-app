@@ -129,7 +129,7 @@ describe('VeinFleetHost', () => {
       module_max: 100,
       // 画面の版 (runtimeConfig.public.appVersion。テストでは既定の dev。Refs ippoan/alc-app#813)
       app_version: 'dev',
-    })
+    }, 'default')
   })
 
   it('登録した端末が分かる記録はそれも送る', async () => {
