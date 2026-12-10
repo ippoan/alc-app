@@ -18,7 +18,8 @@
  *
  * **未登録の席に IT点呼 の着信が来たら、「通話する」を待たずに確認を全画面で出す** (指静脈の機体が
  * つながっていれば指を置くだけで照合し、当たればそのまま通話を開く。社員番号でもよい)。キャンセルした着信には
- * 出し直さない。
+ * 出し直さない。席に id だけ覚えていて名前を引けていない登録 (「名前を取得できません」) は、着信の時点で
+ * 確かめ直し、確かめられなければ未登録と同じに確認を出す。
  *
  * 警告デバイスに社員証か運転免許証をタッチしても登録できる (打刻はしない)。登録済みの席では
  * 確認なしでその人に切り替わる。受けるのは、点呼を開いていないときだけ。
@@ -198,6 +199,12 @@ const cardError = ref<string | null>(null)
 /** 席の運行管理者の登録の照会 (社員番号・カードのタッチ) を待っている件数 */
 const registering = ref(0)
 
+/**
+ * 席の運行管理者を確かめられている (名前まで引けた)。id だけ残って名前が引けていない登録
+ * (画面を開いたときに席の鍵が取れなかった等) は、確かめるまで未登録と同じに扱う
+ */
+const managerVerified = computed(() => manager.value?.name != null)
+
 const managerName = computed(() =>
   manager.value?.name ?? (managerLoading.value ? '確認中...' : '(名前を取得できません)'),
 )
@@ -216,8 +223,8 @@ function request(target: Target) {
     return
   }
   idError.value = null
-  // 席に登録が在れば社員番号は聞かない
-  if (manager.value) {
+  // 席の登録を確かめられていれば社員番号は聞かない
+  if (managerVerified.value) {
     void open(target)
     return
   }
@@ -519,27 +526,41 @@ useSeatCardRead(lookupId => void onCardTouch(lookupId))
 
 // --- 未登録の席に IT点呼 の着信が来たら、押されるのを待たずに確認を全画面で出す ---
 // 指静脈の機体がつながっていれば指を置くだけで照合し、当たればそのまま通話を開く (2026-12-10 ユーザー指示)。
-// 出すのは着信 (`callingRooms`) の IT点呼 だけ。キャンセルした着信には出し直さない
+// 出すのは着信 (`callingRooms`) の IT点呼 だけ。キャンセルした着信には出し直さない。
+// 席に id だけ覚えていて名前を引けていない (画面を開いたときに席の鍵が取れなかった) ときは、**着信の時点で
+// 確かめ直し**、確かめられなければ確認を出す (2026-12-10 「名前を取得できません」のまま確認なしで通話が始まった)
 
 /** 確認をキャンセルした着信の部屋 (部屋が消えたら忘れる) */
 const dismissedRooms = new Set<string>()
+/** 席の運行管理者を確かめ直した着信の部屋 (着信ごとに 1 回。部屋が消えたら忘れる) */
+const recheckedRooms = new Set<string>()
 
 function autoConfirm() {
-  if (unmounted || manager.value || waiting.value || opened.value || connecting.value || registering.value > 0) return
+  if (unmounted || managerVerified.value || managerLoading.value) return
+  if (waiting.value || opened.value || connecting.value || registering.value > 0) return
   if (props.blocked || screenViewing.value || seatExpired.value) return
   const roomId = splitRooms(callingRooms.value).it.find(r => !dismissedRooms.has(r))
-  if (roomId) requestCall(roomId)
+  if (!roomId) return
+  if (manager.value && !recheckedRooms.has(roomId)) {
+    // 覚えている人を取り直す。引けたら確認は出さない、引けなければ (下の watch で) もう一度来て確認を出す
+    recheckedRooms.add(roomId)
+    void loadManager()
+    return
+  }
+  requestCall(roomId)
 }
 
 watch(
-  () => [callingRooms.value, manager.value, waiting.value, opened.value, connecting.value, registering.value,
-    props.blocked, screenViewing.value, seatExpired.value],
+  () => [callingRooms.value, manager.value, managerLoading.value, waiting.value, opened.value, connecting.value,
+    registering.value, props.blocked, screenViewing.value, seatExpired.value],
   autoConfirm,
 )
 
 // 確認を待っている間に着信の部屋が消えた (乗務員がやめた): 確認を閉じる。閉じた着信の印も、部屋が消えたら忘れる
 watch(activeRooms, (rooms) => {
-  for (const r of dismissedRooms) if (!rooms.includes(r)) dismissedRooms.delete(r)
+  for (const set of [dismissedRooms, recheckedRooms]) {
+    for (const r of set) if (!rooms.includes(r)) set.delete(r)
+  }
   const roomId = waiting.value?.roomId
   if (roomId && !rooms.includes(roomId)) closeIdInput()
 })
