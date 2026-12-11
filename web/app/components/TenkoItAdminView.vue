@@ -493,11 +493,14 @@ onMounted(() => {
 watch(activeRooms, () => void loadPending())
 
 // 席の端末を確認できなかった後に、確認できた (警告デバイスを後から繋いだ・繋ぎ直した):
-// 出たままの失敗の表示を読み直す。席の運行管理者 (`loadManager`) は呼び直さない — 取得の前に
+// 出たままの失敗の表示を読み直す。席の運行管理者 (`loadManager`) は**名前が引けていないときだけ**
+// 呼び直す — 画面の更新 (再読み込み) の直後は警告デバイスが繋がる前に名前を取りに行って失敗し、
+// 「(名前を取得できません)」のまま残るため (2026-12-11)。名前が出ているときは呼び直さない — 取得の前に
 // 名前を消すので、出ている名前が失敗で消え、点呼の最中に登録が外れうる
 watch(managerJwtRecoveredCount, () => {
   void loadPending()
   void loadEmployeeNames()
+  if (manager.value && !managerVerified.value && !managerLoading.value) void loadManager()
 })
 
 // 警告デバイス本体のボタン (着信で鳴っている間に押された) = 着信の先頭の IT点呼 に応答する。

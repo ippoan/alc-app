@@ -408,6 +408,42 @@ describe('TenkoItAdminView — 一覧', () => {
     w.unmount()
   })
 
+  // 画面の更新 (再読み込み) の直後は警告デバイスが繋がる前に名前を取りに行って失敗する
+  it('★ 名前が引けていない席は、席の鍵が取れたら運行管理者を引き直して名前が出る', async () => {
+    getEmployeeByIdMock.mockRejectedValueOnce(new Error(MANAGER_DEVICE_AUTH_FAILED_MESSAGE))
+    const w = await mountView()
+    expect(card(w).find('[data-testid="it-manager-name"]').text()).toBe('(名前を取得できません)')
+    expect(getEmployeeByIdMock).toHaveBeenCalledTimes(1)
+
+    recoveredCountRef.value += 1
+    await flush()
+    await w.vm.$nextTick()
+
+    expect(getEmployeeByIdMock).toHaveBeenCalledTimes(2)
+    expect(getEmployeeByIdMock).toHaveBeenLastCalledWith('mgr-1', 'manager-device')
+    expect(card(w).text()).toContain('運行 管理')
+    w.unmount()
+  })
+
+  it('名前を引いている途中に席の鍵が取れても、重ねて引き直さない', async () => {
+    getEmployeeByIdMock.mockImplementation(() => new Promise(() => {}))
+    const w = await mountView()
+    expect(getEmployeeByIdMock).toHaveBeenCalledTimes(1)
+    recoveredCountRef.value += 1
+    await flush()
+    expect(getEmployeeByIdMock).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('未登録の席は、席の鍵が取れても運行管理者を引きに行かない', async () => {
+    localStorage.removeItem(MANAGER_KEY)
+    const w = await mountView()
+    recoveredCountRef.value += 1
+    await flush()
+    expect(getEmployeeByIdMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
   it('取り直しが重なったら、後から始めた方の結果を採る', async () => {
     let resolveFirst!: (v: unknown) => void
     listTenkoSessionsMock.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
