@@ -110,7 +110,10 @@ function skip(delta: number) {
 </script>
 
 <template>
-  <div class="text-xs space-y-2" data-testid="cam-rec">
+  <p v-if="rec.caps.value?.unavailable" class="text-xs text-gray-500" data-testid="cam-rec-unavailable">
+    録画: 使えません ({{ rec.caps.value.unavailable }})
+  </p>
+  <div v-else class="text-xs space-y-2" data-testid="cam-rec">
     <div class="flex flex-wrap items-center gap-2">
       <button
         type="button"

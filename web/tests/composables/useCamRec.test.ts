@@ -35,11 +35,13 @@ describe('useCamRec', () => {
     const { rec, ch } = setup()
     expect(rec.caps.value).toBeNull()
     ch.emit('message', { type: 'rec', event: 'caps', channel: 3 })
-    expect(rec.caps.value).toEqual({ channel: 3, source: 'nvr' })
+    expect(rec.caps.value).toEqual({ channel: 3, source: 'nvr', unavailable: '' })
     ch.emit('message', { type: 'rec', event: 'caps' })
-    expect(rec.caps.value).toEqual({ channel: 0, source: 'nvr' })
+    expect(rec.caps.value).toEqual({ channel: 0, source: 'nvr', unavailable: '' })
     ch.emit('message', { type: 'rec', event: 'caps', source: 'sd' })
-    expect(rec.caps.value).toEqual({ channel: 0, source: 'sd' })
+    expect(rec.caps.value).toEqual({ channel: 0, source: 'sd', unavailable: '' })
+    ch.emit('message', { type: 'rec', event: 'caps', source: 'sd', unavailable: 'HTTP 404' })
+    expect(rec.caps.value?.unavailable).toBe('HTTP 404')
   })
 
   it('rec 以外・読めない・知らない event は無視する', () => {
@@ -158,11 +160,11 @@ describe('useCamRec', () => {
     ch.emit('message', { type: 'rec', event: 'caps', channel: 5 })
     expect(rec.caps.value).toBeNull()
     next.emit('message', { type: 'rec', event: 'caps', channel: 4 })
-    expect(rec.caps.value).toEqual({ channel: 4, source: 'nvr' })
+    expect(rec.caps.value).toEqual({ channel: 4, source: 'nvr', unavailable: '' })
 
     app.unmount()
     next.emit('message', { type: 'rec', event: 'caps', channel: 7 })
-    expect(rec.caps.value).toEqual({ channel: 4, source: 'nvr' })
+    expect(rec.caps.value).toEqual({ channel: 4, source: 'nvr', unavailable: '' })
   })
 
   describe('MP4 の取り出し', () => {

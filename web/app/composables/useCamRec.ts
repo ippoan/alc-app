@@ -32,6 +32,8 @@ export interface CamRecCaps {
   channel: number
   /** 録画の出どころ: IDIS の録画機 / カメラの SD (TS-NS320W 系、alc-cam の host 0.5.13〜) */
   source: 'nvr' | 'sd'
+  /** カメラは答えたが SD が読めない理由 (host 0.5.15〜。あれば「録画: 使えません」と出す) */
+  unavailable: string
 }
 
 interface RecEvent {
@@ -39,6 +41,7 @@ interface RecEvent {
   event?: string
   channel?: number
   source?: string
+  unavailable?: string
   days?: unknown
   date?: string
   hours?: unknown
@@ -137,7 +140,7 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
     if (msg?.type !== 'rec') return
     switch (msg.event) {
       case 'caps':
-        caps.value = { channel: Number(msg.channel) || 0, source: msg.source === 'sd' ? 'sd' : 'nvr' }
+        caps.value = { channel: Number(msg.channel) || 0, source: msg.source === 'sd' ? 'sd' : 'nvr', unavailable: msg.unavailable ?? '' }
         return
       case 'days':
         loading.value = ''

@@ -33,6 +33,15 @@ async function mount() {
 }
 
 describe('CamRecPanel', () => {
+  it('SD が読めないカメラは理由だけ出す (ボタンは出さない)', async () => {
+    const ch = new FakeChannel()
+    const [rec] = withSetup(() => useCamRec(shallowRef<any>(ch)))
+    ch.emit({ type: 'rec', event: 'caps', source: 'sd', unavailable: 'カメラの管理画面にログインできません' })
+    const w = await mountSuspended(CamRecPanel, { props: { rec } })
+    expect(w.find('[data-testid="cam-rec-unavailable"]').text()).toBe('録画: 使えません (カメラの管理画面にログインできません)')
+    expect(w.find('[data-testid="cam-rec-toggle"]').exists()).toBe(false)
+  })
+
   it('カメラの SD なら「録画を見る (SD)」', async () => {
     const ch = new FakeChannel()
     const [rec] = withSetup(() => useCamRec(shallowRef<any>(ch)))
