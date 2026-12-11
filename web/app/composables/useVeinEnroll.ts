@@ -197,7 +197,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       await veinSerial.say('ENROLLED')
       registered.value = true
       reportEnroll(employeeId, trail, null)
-      await uploadVeinLog()
+      // 成功の画面は待たせない (失敗は従来どおり終わりまで待つ)
+      void uploadVeinLog()
     } catch (e) {
       // 重複の文言は相手の氏名を含むので、理由は印だけにする
       if (collisions.has(e as Error)) trail.reason = 'collision'
