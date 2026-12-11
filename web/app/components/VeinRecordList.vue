@@ -1,39 +1,47 @@
 <script setup lang="ts">
 import {
+  addVeinGenerationNote,
+  approveVeinGeneration,
   createVeinDeviceExclusion,
+  createVeinGenerationTrim,
   getApprovedVeinTemplates,
   getEmployees,
-  getVeinModuleTemplates,
-  createVeinBaseTrim,
+  getPendingVeinTemplates,
   getVeinBaseTrimCandidates,
-  listVeinDeviceExclusions,
+  getVeinGenerationNotes,
+  getVeinGenerations,
   getVeinServedDevices,
-  getVeinTrimCandidates,
-  createVeinRecordTrim,
-  revertVeinRecordTrim,
+  listVeinDeviceExclusions,
   listVeinFleet,
-  revertVeinBaseTrim,
+  retractVeinGenerationNote,
+  revertVeinGenerationTrim,
+  revokeVeinGeneration,
+  rollbackVeinGeneration,
+  type ApiVeinGeneration,
+  type ApiVeinGenerationNote,
   type ApiVeinServedDevice,
   type ApiVeinTrimTemplate,
   type VeinFleetDevice,
 } from '~/utils/api'
-import { MIN_REMAIN, REENROLL_MIN, autoSelectBooks, baseTrimErrorText, bookLabel, deviceRecordOf, judgedRecordText, markWithRule, maxRemovable, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText, formatJst, removedSummary, servedRecordText, servedSyncText, servedWarning } from '~/utils/vein-trim-view'
+import { MIN_REMAIN, REENROLL_MIN, autoSelectBooks, baseTrimErrorText, bookLabel, judgedRecordText, markWithRule, maxRemovable, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText, formatJst, removedSummary, servedRecordText, servedSyncText } from '~/utils/vein-trim-view'
+import { approvalText, genLabel, isNewerThanServing, latestNoteText, pendingOf, servingOf } from '~/utils/vein-generations'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
 import { UNNAMED_DEVICE } from '~/utils/device-name'
 
 /**
- * 指静脈の登録を人ごとに見る (管理者のタブ。Refs ippoan/alc-app#745)。端末を選ばず、承認済みの乗務員 1 人が 1 行。
- * 登録した端末はサーバーの記録 (`GET /api/vein/module-templates` の `registered_device_id`) から取る (一時除外の「登録した端末以外」に使う)。
- * 本の判定は、その人の登録した端末で実際に使っている記録で見る。その端末に端末ごとの記録 (`own` / `other` / `trimmed`) があれば
- * `GET /api/vein/record-trims/candidates`、無ければ基の記録 (`GET /api/vein/templates/{id}/base-trim`)。どちらかは行の印に出す。
- * 「抜く」は判定している記録に対して行う: 基の記録の行は基の記録を書き換える (`POST .../base-trim`。全端末に効く)、
- * 端末の記録の行はその端末の印 (`POST /api/vein/record-trims`。その端末と、その記録を引き継いでいる端末に効く)
- * - 合わない本 1〜2 本: 基の記録から抜く候補 (自動で選ぶ)。3 本以上: 登録し直し (自動では選ばない)
+ * 指静脈の登録を人ごとに見る (管理者のタブ。Refs ippoan/alc-app#745)。端末を選ばず、指静脈の記録がある乗務員 1 人が 1 行。
+ * 記録は世代で持つ: 登録するたびにその人の新しい世代 (g1, g2…) ができ、全端末に配るのは承認済みの一番新しい世代 1 つだけ
+ * (端末ごとの記録は無い)。新しい世代が承認待ちの間は、登録した端末だけがそれを使い、承認すると全端末が切り替わる。
+ * 行には「今の世代」(配っている世代・登録した端末・承認の方法) と「承認待ち」の世代を出し、「世代」を開くと世代の一覧
+ * (`GET /api/vein/templates/{id}/generations`) で 承認 / 取り消し / 承認し直し / 1 つ前に戻す / 備考を書く・取り下げ ができる。
+ * 本の判定は、今配っている世代の記録で見る (`GET /api/vein/templates/{id}/base-trim`)。「外す」は世代に印を付けるので全端末に効く
+ * (`POST /api/vein/generations/{id}/trim`。外す前に戻すのは `.../trim/revert`)
+ * - 合わない本 1〜2 本: 外す候補 (自動で選ぶ)。3 本以上: 登録し直し (自動では選ばない)
  * - 抜けるのは最大 2 本・残り 4 本以上 (元の本が 4 本以下なら画面では抜けない。5 本なら 1 本まで)
- * - 「登録した端末以外から一時除外」: 端末の一覧のうち登録した端末以外の全端末へ一時除外を 1 人 1 クリックで
- * - 「端末」の欄 (開閉): その人の記録を各端末へ何として配っているか (`GET /api/vein/templates/{id}/served-devices`) と、
- *   端末が最後に書き直したと報告した版・時刻 (済み / 未 (古い版) / 報告なし)。基の外しが効いていない端末は注意を出す。
- *   端末ごとの配信は読み込み時に全員分を取り (基の判定と同じ並列)、上部の「人 × 端末」の表 (`VeinDeviceMatrix`) と共有する
+ * - 「登録した端末以外から一時除外」: 端末の一覧のうち今の世代を登録した端末以外の全端末へ一時除外を 1 人 1 クリックで
+ * - 「端末」の欄 (開閉): その人の世代を各端末へ何として配っているか (`GET /api/vein/templates/{id}/served-devices`) と、
+ *   端末が最後に書き直したと報告した版・時刻 (済み / 未 (古い版) / 報告なし)。
+ *   端末ごとの配信は読み込み時に全員分を取り (判定と同じ並列)、上部の「人 × 端末」の表 (`VeinDeviceMatrix`) と共有する
  */
 const { keyLabelOf, nameOf } = useDeviceNames()
 
@@ -55,25 +63,24 @@ interface DevState {
   devices: ApiVeinServedDevice[] | null
 }
 
-/** 端末の記録を判定している行の印 (基の記録の行は null) */
-interface DeviceSource {
-  updatedAt: string | null
-  /** その端末で効いている印 (`record-trims`) の id。印が無い (端末の記録のまま・引き継ぎ元の印) なら null */
-  trimId: string | null
-  /** 引き継ぎ元の端末の印で外してある記録か (戻すのは引き継ぎ元の端末の行) */
-  fromSource: boolean
-}
-
 interface Row {
   employeeId: string
   name: string
-  /** 登録した端末の id (サーバーの記録から。分からなければ null) */
+  /** 世代の一覧 (新しい順。取り消しも) */
+  gens: ApiVeinGeneration[]
+  /** 世代 id → 備考 (取り下げ済みも。古い順) */
+  notes: Record<string, ApiVeinGenerationNote[]>
+  /** いま全端末に配っている世代 (承認済みの一番新しい)。無ければ null */
+  serving: ApiVeinGeneration | null
+  /** 今の世代を登録した端末の id (分からなければ null) */
   registered: string | null
+  /** 判定している世代の id (本の判定に使った世代。印を付ける・戻す相手。判定が無ければ null) */
+  judgedId: string | null
+  /** 判定している世代の番号 (分からなければ null) */
+  judgedGeneration: number | null
   /** 抜いた本を除いた残りの本の判定 (判定・自動選択・合わない本の数はこれで見る) */
   templates: ApiVeinTrimTemplate[]
-  /** 判定している記録が端末の記録のとき、その印 (基の記録なら null。基を書き換える操作は null の行だけ) */
-  device: DeviceSource | null
-  /** 抜いている本 (元の記録の中の位置。基の記録の行は基から抜いた本、端末の記録の行は端末の記録から外してある本)。無ければ空 */
+  /** 抜いている本 (元の記録の中の位置)。無ければ空 */
   removed: number[]
   /** 外した時刻 (外していなければ null) */
   trimmedAt: string | null
@@ -114,39 +121,48 @@ function deviceLabel(id: string | null | undefined): string {
   return keyLabelOf(id) ?? (named !== UNNAMED_DEVICE ? named : veinDeviceLabel(id))
 }
 
+/** 世代の一覧を開いている人 (読み直しても開いたまま) */
+const openIds = ref(new Set<string>())
+
 async function load(): Promise<void> {
   loading.value = true
   loadError.value = null
   message.value = null
   confirming.value = false
   try {
-    const [approved, employees, records, devs, exclusions] = await Promise.all([
+    const [approved, pending, employees, devs, exclusions] = await Promise.all([
       getApprovedVeinTemplates(),
+      getPendingVeinTemplates().catch(() => []),
       getEmployees().catch(() => []),
-      getVeinModuleTemplates('admin'),
       listVeinFleet().then(r => r.devices).catch(() => []),
       listVeinDeviceExclusions().catch(() => []),
     ])
     fleetDevices.value = devs
     fleet.value = devs.map(d => ({ id: d.device_id, label: d.label || '' }))
     const names = new Map(employees.map(e => [e.id, e.name]))
-    const registered = new Map(records.templates.map(r => [r.employee_id, r.registered_device_id ?? null]))
-    const ids = [...new Set(approved.map(a => a.employee_id))]
+    // 承認済みの人と、承認待ちの世代だけの人 (初めての登録)
+    const ids = [...new Set([...approved, ...pending].map(a => a.employee_id))]
     const built = new Map<string, Row>()
-    const make = (id: string, all: ApiVeinTrimTemplate[], removed: number[], trimmedAt: string | null, error: string | null): Row => {
-      const reg = registered.get(id) ?? null
-      // 抜いた後の記録で見る: 基の記録から抜いている本を除く (応答の templates は元の記録の全本)
+    const make = (id: string, gens: ApiVeinGeneration[], c: Awaited<ReturnType<typeof getVeinBaseTrimCandidates>>, error: string | null): Row => {
+      const serving = servingOf(gens)
+      const all = c?.templates ?? []
+      const removed = c?.base_trim?.removed_indexes ?? []
+      // 抜いた後の記録で見る: 抜いている本を除く (応答の templates は元の記録の全本)
       const templates = all.filter(t => !removed.includes(t.index))
       // 抜いている人は自動選択しない。選ぶのは「新しく抜く本」だけ (抜き済みはチェックの対象にしない)
       const books = removed.length > 0 ? [] : autoSelectBooks(templates).slice(0, maxRemovable(all.length))
       return {
         employeeId: id,
         name: names.get(id) || '(名前不明)',
-        registered: reg,
-        device: null,
+        gens,
+        notes: {},
+        serving,
+        registered: serving?.registered_device_id ?? null,
+        judgedId: c?.generation_id ?? null,
+        judgedGeneration: c?.generation ?? null,
         templates,
         removed,
-        trimmedAt,
+        trimmedAt: c?.base_trim?.trimmed_at || null,
         revertConfirm: false,
         all,
         books,
@@ -164,19 +180,20 @@ async function load(): Promise<void> {
       while (next < ids.length) {
         const id = ids[next++]!
         try {
-          const c = await getVeinBaseTrimCandidates(id)
-          built.set(id, make(id, c?.templates ?? [], c?.base_trim?.removed_indexes ?? [], c?.base_trim?.trimmed_at ?? null, null))
+          const [gens, c] = await Promise.all([getVeinGenerations(id), getVeinBaseTrimCandidates(id)])
+          built.set(id, make(id, gens, c, null))
         }
         catch (e) {
-          built.set(id, make(id, [], [], null, `読み込めませんでした: ${messageOf(e)}`))
+          built.set(id, make(id, [], null, `読み込めませんでした: ${messageOf(e)}`))
         }
-        // 端末ごとの配信も同じ並列で取る (上部の人 × 端末の表と、「端末」の欄が同じデータを使う)
+        // 端末ごとの配信と備考も同じ並列で取る (上部の人 × 端末の表と、「端末」の欄が同じデータを使う)
         await fetchServed(built.get(id)!)
-        await applyDeviceRecord(built.get(id)!)
+        await fetchNotes(built.get(id)!)
       }
     }
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, ids.length) }, worker))
-    rows.value = ids.map(id => built.get(id)!)
+    // 世代が無い人 (旧形式の登録だけ) は出さない。読み込めなかった人は理由を出すので残す
+    rows.value = ids.map(id => built.get(id)!).filter(r => r.gens.length > 0 || r.error)
   }
   catch (e) {
     loadError.value = `一覧を読み込めませんでした: ${messageOf(e)}`
@@ -188,30 +205,10 @@ async function load(): Promise<void> {
 
 onMounted(load)
 
-/**
- * 登録した端末に端末の記録があれば、その記録の枚で判定し直す (無ければ基の記録のまま)。
- * 取れなかったとき・記録が無い (404) ときは基の記録の判定のままにして、取れなかった理由を行に出す
- */
-async function applyDeviceRecord(r: Row): Promise<void> {
-  const d = deviceRecordOf(r.dev.devices, r.registered)
-  if (!d || !r.registered) return
-  try {
-    const c = await getVeinTrimCandidates(r.employeeId, r.registered)
-    if (!c) return
-    // 外してある枚: その端末の印 (応答の templates は印を付ける前の全枚)。無ければ引き継ぎ元の印で外してある枚
-    const fromSource = !c.active_trim && d.source_trimmed === true
-    const removed = c.active_trim?.removed_indexes ?? (fromSource ? d.removed_indexes : [])
-    r.device = { updatedAt: d.updated_at, trimId: c.active_trim?.id ?? null, fromSource }
-    r.all = c.templates
-    r.removed = removed
-    r.trimmedAt = c.active_trim?.created_at ?? null
-    r.templates = c.templates.filter(t => !removed.includes(t.index))
-    r.books = removed.length > 0 ? [] : autoSelectBooks(r.templates).slice(0, maxRemovable(r.all.length))
-    r.checked = r.books.length > 0
-    r.reenroll = needsReenroll(r.templates)
-  }
-  catch (e) {
-    r.error = `端末の記録を読み込めませんでした (基の記録で判定しています): ${messageOf(e)}`
+/** 備考のある世代の備考を取る (取れなくても一覧は出す。件数は世代の一覧が持っている) */
+async function fetchNotes(r: Row): Promise<void> {
+  for (const g of r.gens.filter(x => x.note_count > 0)) {
+    r.notes[g.id] = await getVeinGenerationNotes(g.id).catch(() => [])
   }
 }
 
@@ -224,7 +221,6 @@ function statusOf(r: Row): string {
   if (r.all.length === 0) return '判定なし'
   if (r.removed.length > 0) return `${r.removed.length} 枚外し済み`
   if (r.reenroll) return '登録し直し'
-  if (r.device) return mismatchCount(r) === 0 ? '問題なし' : `合わない枚 ${mismatchCount(r)} 枚`
   if (!canTrim(r)) return `元の枚が ${r.all.length} 枚のため画面では外せません (登録し直し)`
   const n = mismatchCount(r)
   return n === 0 ? '問題なし' : `枚を外す候補 ${n} 枚`
@@ -236,7 +232,7 @@ function maxOf(r: Row): number {
 }
 
 function canTrim(r: Row): boolean {
-  return maxOf(r) > 0
+  return r.judgedId !== null && maxOf(r) > 0
 }
 
 function toggleBook(r: Row, index: number, on: boolean): void {
@@ -279,12 +275,10 @@ async function copyReenroll(): Promise<void> {
 /** 抜ける状態の人 (チェック済みで、上限の本数以内。抜いている人は選び直したとき) */
 const targets = computed(() => rows.value.filter(r => r.checked && canTrim(r) && r.books.length > 0 && r.removed.length + r.books.length <= maxOf(r)))
 const totalBooks = computed(() => targets.value.reduce((n, r) => n + r.books.length, 0))
-/** 抜く人のうち、端末の記録の行 (端末の印にする人) */
-const deviceTargets = computed(() => targets.value.filter(r => r.device).length)
 const confirming = ref(false)
 
 /**
- * 選んだ人を順に抜く。基の記録の行は基の記録から (全端末に効く)、端末の記録の行はその端末の印として (その端末と引き継いでいる端末に効く)。
+ * 選んだ人を順に抜く。判定している世代に印を付ける (全端末に次の同期で配られる)。
  * 失敗した人は行に出して続け、終わったら読み直す。サーバーの断り (4 枚未満など) と 409 の読み直しの案内は行に出す
  */
 async function bulkTrim(): Promise<void> {
@@ -292,20 +286,12 @@ async function bulkTrim(): Promise<void> {
   busy.value = true
   message.value = null
   const failed = new Map<string, string>()
-  let baseOk = 0
-  let deviceOk = 0
+  let ok = 0
   for (const r of targets.value) {
     try {
-      // どちらも抜く前の記録から組み直すので、追加で抜くときは「抜き済み + 新しく選んだ本」を送る
-      const indexes = [...r.removed, ...r.books].sort((a, b) => a - b)
-      if (r.device && r.registered) {
-        await createVeinRecordTrim(r.employeeId, r.registered, indexes)
-        deviceOk++
-      }
-      else {
-        await createVeinBaseTrim(r.employeeId, indexes)
-        baseOk++
-      }
+      // 抜く前の記録から組み直すので、追加で抜くときは「抜き済み + 新しく選んだ本」を送る
+      await createVeinGenerationTrim(r.judgedId!, [...r.removed, ...r.books].sort((a, b) => a - b))
+      ok++
     }
     catch (e) {
       failed.set(r.employeeId, `外せませんでした: ${baseTrimErrorText(e)}`)
@@ -313,22 +299,17 @@ async function bulkTrim(): Promise<void> {
   }
   await load()
   for (const r of rows.value) r.error = failed.get(r.employeeId) ?? r.error
-  const done = [
-    ...(baseOk > 0 || deviceOk === 0 ? [`${baseOk} 人の基の記録から枚を外しました`] : []),
-    ...(deviceOk > 0 ? [`${deviceOk} 人の端末の記録から枚を外しました`] : []),
-  ].join('。')
-  message.value = `${done}${failed.size ? `。${failed.size} 人は失敗しました` : ''}`
+  message.value = `${ok} 人の記録から枚を外しました${failed.size ? `。${failed.size} 人は失敗しました` : ''}`
   busy.value = false
 }
 
-/** 抜いた本を元に戻して読み直す。基の記録の行は基の記録を、端末の記録の行はその端末の印を戻す */
+/** 抜いた本を元に戻して読み直す (判定している世代の印を戻す) */
 async function revertTrim(r: Row): Promise<void> {
   r.revertConfirm = false
   if (r.removed.length === 0) return
   busy.value = true
   try {
-    if (r.device) await revertVeinRecordTrim(r.device.trimId!)
-    else await revertVeinBaseTrim(r.employeeId)
+    await revertVeinGenerationTrim(r.judgedId!)
     await load()
   }
   catch (e) {
@@ -339,7 +320,58 @@ async function revertTrim(r: Row): Promise<void> {
   }
 }
 
-/** 登録した端末以外の全端末 */
+/**
+ * 世代の操作 (承認・取り消し・戻す・備考) を 1 つ実行して読み直す。失敗はその人の行に出す (読み直さない)。
+ * 読み直すと一覧が組み直されるので、終わりの案内は読み直したあとに出す
+ */
+async function runGeneration(r: Row, action: () => Promise<unknown>, done: string): Promise<void> {
+  busy.value = true
+  message.value = null
+  r.error = null
+  try {
+    await action()
+  }
+  catch (e) {
+    r.error = baseTrimErrorText(e)
+    busy.value = false
+    return
+  }
+  await load()
+  message.value = done
+  busy.value = false
+}
+
+function approveGeneration(r: Row, g: ApiVeinGeneration): Promise<void> {
+  return runGeneration(r, () => approveVeinGeneration(g.id), `${r.name} さんの ${genLabel(g.generation)} を承認しました。全端末が次の同期で切り替わります`)
+}
+
+function revokeGeneration(r: Row, g: ApiVeinGeneration, allowEmpty: boolean): Promise<void> {
+  return runGeneration(r, () => revokeVeinGeneration(g.id, allowEmpty), `${r.name} さんの ${genLabel(g.generation)} を取り消しました`)
+}
+
+function rollbackGeneration(r: Row): Promise<void> {
+  return runGeneration(r, () => rollbackVeinGeneration(r.employeeId), `${r.name} さんを 1 つ前の世代に戻しました`)
+}
+
+function addNote(r: Row, g: ApiVeinGeneration, body: string, tags: string[]): Promise<void> {
+  return runGeneration(r, () => addVeinGenerationNote(g.id, body, tags), `${r.name} さんの ${genLabel(g.generation)} に備考を残しました`)
+}
+
+function retractNote(r: Row, n: ApiVeinGenerationNote): Promise<void> {
+  return runGeneration(r, () => retractVeinGenerationNote(n.id), `${r.name} さんの備考を取り下げました`)
+}
+
+/** 世代の一覧を開閉する */
+function togglePanel(r: Row): void {
+  const next = new Set(openIds.value)
+  if (!next.delete(r.employeeId)) next.add(r.employeeId)
+  openIds.value = next
+}
+
+/** 承認待ちの世代 (人ごと。上部の一覧に出す) */
+const pendingList = computed(() => rows.value.flatMap(r => pendingOf(r.gens).map(g => ({ r, g }))))
+
+/** 今の世代を登録した端末以外の全端末 */
 function othersOf(r: Row): { id: string, label: string }[] {
   return fleet.value.filter(f => !sameVeinDevice(f.id, r.registered)).map(f => ({ id: f.id, label: deviceLabel(f.id) }))
 }
@@ -408,6 +440,7 @@ const matrixPeople = computed(() => rows.value.map(r => ({
   name: r.name,
   served: r.dev.devices,
   error: r.dev.error,
+  serving: r.serving?.generation ?? null,
 })))
 
 function detailLink(r: Row) {
@@ -418,12 +451,29 @@ function detailLink(r: Row) {
 <template>
   <div class="space-y-3 rounded-lg border border-gray-200 bg-white p-3 text-sm text-gray-800" data-testid="vrl-root">
     <p class="text-xs text-gray-600">
-      承認済みの乗務員ごとに、登録した端末で使っている記録の枚の判定です (端末の記録があればそれ、無ければ基の記録。どちらかは各行に出します。「外す」は基の記録の行だけで、基の記録から外すので全端末に効きます)。○ は端末の照合と同じ規則で本人の他の枚と合う枚、× は合わない枚、− はまったく似ていない枚です。合わない枚が 1〜2 枚の人は外す候補を選んであり、{{ REENROLL_MIN }} 枚以上の人は登録し直しです
+      乗務員ごとに、今配っている世代 (承認済みの一番新しい世代。全端末が同じ記録を使います) の枚の判定です。登録するたびに新しい世代ができ、承認されるまでは登録した端末だけがその世代を使います。「外す」は世代に印を付けるので全端末に効きます。○ は端末の照合と同じ規則で本人の他の枚と合う枚、× は合わない枚、− はまったく似ていない枚です。合わない枚が 1〜2 枚の人は外す候補を選んであり、{{ REENROLL_MIN }} 枚以上の人は登録し直しです
     </p>
     <p v-if="loadError" data-testid="vrl-load-error" class="text-red-600">{{ loadError }}</p>
     <p v-if="loading" class="text-gray-500">読み込み中...</p>
 
     <VeinDeviceMatrix v-if="!loading" :devices="fleetDevices" :people="matrixPeople" :device-label="deviceLabel" />
+
+    <div v-if="!loading" data-testid="vrl-pending" class="space-y-1 rounded-lg border border-blue-300 bg-blue-50 p-2">
+      <p class="font-semibold text-blue-800">承認待ちの世代 ({{ pendingList.length }})</p>
+      <p v-if="pendingList.length === 0" data-testid="vrl-pending-none" class="text-xs text-gray-600">ありません</p>
+      <ul v-else class="space-y-1 text-xs">
+        <li v-for="p in pendingList" :key="p.g.id" data-testid="vrl-pending-row">
+          <strong>{{ p.r.name }}</strong> ・ {{ genLabel(p.g.generation) }} ({{ deviceLabel(p.g.registered_device_id) }}、{{ formatJst(p.g.created_at) }} 登録)
+          <span class="block text-gray-600" data-testid="vrl-pending-note">
+            {{ p.r.serving ? `今は ${genLabel(p.r.serving.generation)}` : '今は承認済みの世代なし' }} →
+            {{ isNewerThanServing(p.g, p.r.serving) ? `承認すると全端末が ${genLabel(p.g.generation)} になります` : '最新の承認済みより古いので、承認しても配られません' }}
+          </span>
+          <span v-if="latestNoteText(p.r.notes[p.g.id])" data-testid="vrl-pending-memo" class="block text-gray-600">備考 {{ p.g.note_count }} 件: {{ latestNoteText(p.r.notes[p.g.id]) }}</span>
+          <button data-testid="vrl-pending-approve" :disabled="busy" class="mr-2 rounded bg-emerald-600 px-2 py-0.5 text-white disabled:opacity-50" @click="approveGeneration(p.r, p.g)">承認する</button>
+          <button data-testid="vrl-pending-open" class="rounded border border-gray-300 px-2 py-0.5" @click="togglePanel(p.r)">世代の一覧を開く (取り消し・備考)</button>
+        </li>
+      </ul>
+    </div>
 
     <div v-if="!loading" data-testid="vrl-reenroll" class="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-2">
       <p class="font-semibold text-amber-800">登録し直しが要る人 (合わない枚が {{ REENROLL_MIN }} 枚以上)</p>
@@ -437,20 +487,22 @@ function detailLink(r: Row) {
       </template>
     </div>
 
-    <p v-if="!loading && rows.length === 0 && !loadError" data-testid="vrl-empty" class="text-gray-500">承認済みの登録はありません</p>
+    <p v-if="!loading && rows.length === 0 && !loadError" data-testid="vrl-empty" class="text-gray-500">指静脈の登録はありません</p>
 
     <table v-if="rows.length" class="w-full text-left text-xs">
       <thead class="text-gray-500">
         <tr>
           <th class="py-1 pr-2 font-medium">外す</th>
           <th class="py-1 pr-2 font-medium">名前</th>
-          <th class="py-1 pr-2 font-medium">登録した端末</th>
+          <th class="py-1 pr-2 font-medium">今の世代</th>
+          <th class="py-1 pr-2 font-medium">承認待ち</th>
           <th class="py-1 pr-2 font-medium">各枚の判定</th>
           <th class="py-1 pr-2 font-medium">合わない枚</th>
           <th class="py-1 pr-2 font-medium">状態</th>
           <th class="py-1 pr-2 font-medium">外している枚</th>
           <th class="py-1 pr-2 font-medium">除外している端末</th>
           <th class="py-1 pr-2 font-medium">端末</th>
+          <th class="py-1 pr-2 font-medium">世代</th>
           <th class="py-1 font-medium">操作</th>
         </tr>
       </thead>
@@ -464,9 +516,19 @@ function detailLink(r: Row) {
               <NuxtLink :to="detailLink(r)" data-testid="vrl-detail" class="text-blue-700 underline">{{ r.name }}</NuxtLink>
               <p v-if="r.error" data-testid="vrl-error" class="text-red-600">{{ r.error }}</p>
             </td>
-            <td class="py-2 pr-2" data-testid="vrl-registered">{{ deviceLabel(r.registered) }}</td>
             <td class="py-2 pr-2">
-              <span data-testid="vrl-source" class="mb-0.5 block text-gray-500">{{ judgedRecordText(r.device) }}</span>
+              <template v-if="r.serving">
+                <span data-testid="vrl-serving" class="font-bold">{{ genLabel(r.serving.generation) }}</span>
+                <span class="block text-gray-500" data-testid="vrl-registered">{{ deviceLabel(r.registered) }}</span>
+                <span v-if="approvalText(r.serving)" class="block text-gray-500" data-testid="vrl-serving-approval">{{ approvalText(r.serving) }}</span>
+              </template>
+              <span v-else data-testid="vrl-serving-none" class="text-gray-500">承認済みの世代なし</span>
+            </td>
+            <td class="py-2 pr-2" data-testid="vrl-pending-cell">
+              <span v-for="g in pendingOf(r.gens)" :key="g.id" class="block" data-testid="vrl-pending-gen">{{ genLabel(g.generation) }} ({{ deviceLabel(g.registered_device_id) }})<template v-if="!isNewerThanServing(g, r.serving)"> 配られません</template></span>
+            </td>
+            <td class="py-2 pr-2">
+              <span data-testid="vrl-source" class="mb-0.5 block text-gray-500">{{ judgedRecordText(r.judgedGeneration) }}</span>
               <template v-for="t in r.all" :key="t.index">
                 <span v-if="r.removed.includes(t.index)" data-testid="vrl-book-removed" class="mr-2 whitespace-nowrap text-gray-400">{{ t.index + 1 }}{{ markWithRule(t.self) }} 外し済み</span>
                 <span v-else data-testid="vrl-book" class="mr-2 inline-flex items-center gap-0.5 whitespace-nowrap">
@@ -480,7 +542,7 @@ function detailLink(r: Row) {
                 </span>
               </template>
               <span v-if="limitNote(r)" data-testid="vrl-limit" class="text-amber-700">{{ limitNote(r) }}</span>
-              <span v-if="r.device" data-testid="vrl-device-note" class="block text-gray-500">外すのは端末の記録です (この端末と、この記録を引き継いでいる端末に効きます。基の記録は変わりません)</span>
+              <span v-if="canTrim(r)" data-testid="vrl-trim-note" class="block text-gray-500">外すと {{ judgedRecordText(r.judgedGeneration) }} に印が付き、全端末に効きます</span>
               <button v-if="mismatchCount(r) > 0" class="ml-1 text-gray-500 underline" data-testid="vrl-reselect" :disabled="busy" @click="reselect(r)">合わない枚を選ぶ</button>
             </td>
             <td class="py-2 pr-2" data-testid="vrl-mismatch">{{ mismatchCount(r) }}</td>
@@ -488,12 +550,10 @@ function detailLink(r: Row) {
             <td class="py-2 pr-2">
               <template v-if="r.removed.length > 0">
                 <span data-testid="vrl-trimmed">{{ removedSummary(r.removed) }}</span>
-                <span v-if="r.device?.fromSource" class="block text-xs text-gray-500" data-testid="vrl-trimmed-source">引き継ぎ元の端末の印で外してあります (戻すのは引き継ぎ元の端末の行)</span>
-                <span v-else class="block text-xs text-gray-500" data-testid="vrl-trimmed-at">{{ formatJst(r.trimmedAt) }} に外しました</span>
-                <button v-if="!r.device?.fromSource" data-testid="vrl-revert" :disabled="busy" class="mt-1 rounded border border-gray-300 px-2 py-0.5" @click="r.revertConfirm = true">外す前の {{ r.all.length }} 枚に戻す</button>
+                <span class="block text-xs text-gray-500" data-testid="vrl-trimmed-at">{{ formatJst(r.trimmedAt) }} に外しました</span>
+                <button data-testid="vrl-revert" :disabled="busy" class="mt-1 rounded border border-gray-300 px-2 py-0.5" @click="r.revertConfirm = true">外す前の {{ r.all.length }} 枚に戻す</button>
                 <div v-if="r.revertConfirm" data-testid="vrl-revert-confirm" class="mt-1 space-y-1 rounded border border-amber-300 bg-amber-50 p-2">
-                  <p v-if="r.device">{{ r.name }} さんの端末の記録を外す前の {{ r.all.length }} 枚に戻します。この端末と、この記録を引き継いでいる端末に次の同期で配られます</p>
-                  <p v-else>{{ r.name }} さんの記録を外す前の {{ r.all.length }} 枚に戻します。全部の端末に次の同期で配られます</p>
+                  <p>{{ r.name }} さんの {{ judgedRecordText(r.judgedGeneration) }} を外す前の {{ r.all.length }} 枚に戻します。全部の端末に次の同期で配られます</p>
                   <button data-testid="vrl-revert-ok" :disabled="busy" class="mr-2 rounded bg-red-600 px-2 py-0.5 text-white" @click="revertTrim(r)">戻す</button>
                   <button data-testid="vrl-revert-cancel" class="rounded border border-gray-300 px-2 py-0.5" @click="r.revertConfirm = false">やめる</button>
                 </div>
@@ -503,6 +563,11 @@ function detailLink(r: Row) {
             <td class="py-2 pr-2">
               <button data-testid="vrl-devices-toggle" :aria-expanded="r.dev.open" class="rounded border border-gray-300 px-2 py-0.5" @click="toggleDevices(r)">
                 {{ r.dev.open ? '閉じる' : '開く' }}
+              </button>
+            </td>
+            <td class="py-2 pr-2">
+              <button data-testid="vrl-gens-toggle" :aria-expanded="openIds.has(r.employeeId)" class="rounded border border-gray-300 px-2 py-0.5" @click="togglePanel(r)">
+                {{ openIds.has(r.employeeId) ? '閉じる' : `開く (${r.gens.length})` }}
               </button>
             </td>
             <td class="py-2">
@@ -527,8 +592,24 @@ function detailLink(r: Row) {
               <p v-for="(err, i) in r.ex.errors" :key="i" data-testid="vrl-exclude-error" class="text-red-600">{{ err }}</p>
             </td>
           </tr>
+          <tr v-if="openIds.has(r.employeeId)" data-testid="vrl-gens-row" class="bg-gray-50">
+            <td colspan="13" class="px-2 py-2">
+              <VeinGenerationPanel
+                :name="r.name"
+                :generations="r.gens"
+                :notes="r.notes"
+                :device-label="deviceLabel"
+                :busy="busy"
+                @approve="approveGeneration(r, $event)"
+                @revoke="(g, allowEmpty) => revokeGeneration(r, g, allowEmpty)"
+                @rollback="rollbackGeneration(r)"
+                @add-note="(g, body, tags) => addNote(r, g, body, tags)"
+                @retract-note="retractNote(r, $event)"
+              />
+            </td>
+          </tr>
           <tr v-if="r.dev.open" data-testid="vrl-devices-row" class="bg-gray-50">
-            <td colspan="10" class="px-2 py-2">
+            <td colspan="13" class="px-2 py-2">
               <p v-if="r.dev.loading" data-testid="vrl-devices-loading" class="text-gray-500">読み込み中...</p>
               <p v-if="r.dev.error" data-testid="vrl-devices-error" class="text-red-600">{{ r.dev.error }}</p>
               <p v-if="r.dev.devices && r.dev.devices.length === 0" data-testid="vrl-devices-none" class="text-gray-500">端末がありません</p>
@@ -536,16 +617,16 @@ function detailLink(r: Row) {
                 <thead class="text-gray-500">
                   <tr>
                     <th class="py-1 pr-2 font-medium">端末名</th>
-                    <th class="py-1 pr-2 font-medium">配っている記録</th>
+                    <th class="py-1 pr-2 font-medium">配っている世代</th>
                     <th class="py-1 pr-2 font-medium">端末の書き直し</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="d in r.dev.devices" :key="d.device_id" data-testid="vrl-device" class="border-t border-gray-200 align-top" :class="servedWarning(d) ? 'bg-amber-50' : ''">
+                  <tr v-for="d in r.dev.devices" :key="d.device_id" data-testid="vrl-device" class="border-t border-gray-200 align-top" :class="d.generation_state === 'pending_own' ? 'bg-amber-50' : ''">
                     <td class="py-1 pr-2" data-testid="vrl-device-name">{{ deviceLabel(d.device_id) }}</td>
                     <td class="py-1 pr-2">
-                      <span data-testid="vrl-device-record">{{ servedRecordText(d, deviceLabel) }}</span>
-                      <span v-if="servedWarning(d)" data-testid="vrl-device-warning" class="block font-bold text-amber-700">{{ servedWarning(d) }}</span>
+                      <span data-testid="vrl-device-record">{{ servedRecordText(d) }}</span>
+                      <span v-if="d.generation_state === 'pending_own'" data-testid="vrl-device-warning" class="block font-bold text-amber-700">この端末だけ承認待ちの世代を使っています (承認すると全端末が切り替わります)</span>
                     </td>
                     <td class="py-1 pr-2" data-testid="vrl-device-sync" :class="d.sync.state === 'synced' ? 'text-green-700' : d.sync.state === 'stale' ? 'text-amber-700' : 'text-gray-500'">{{ servedSyncText(d) }}</td>
                   </tr>
@@ -568,8 +649,7 @@ function detailLink(r: Row) {
         選んだ人の枚をまとめて外す
       </button>
       <div v-if="confirming" data-testid="vrl-confirm" class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
-        <p v-if="deviceTargets === 0">{{ targets.length }} 人・合計 {{ totalBooks }} 枚を、基の記録から抜きます (全端末に効きます)。よろしいですか</p>
-        <p v-else>{{ targets.length }} 人・合計 {{ totalBooks }} 枚を抜きます。うち {{ deviceTargets }} 人は端末の記録から (その端末と引き継いでいる端末に効きます)、{{ targets.length - deviceTargets }} 人は基の記録から (全端末に効きます)。よろしいですか</p>
+        <p>{{ targets.length }} 人・合計 {{ totalBooks }} 枚を、今配っている世代から抜きます (全端末に効きます)。よろしいですか</p>
         <div class="flex gap-2">
           <button data-testid="vrl-confirm-ok" class="rounded-lg bg-red-600 px-3 py-1 text-white" @click="bulkTrim">外す</button>
           <button data-testid="vrl-confirm-cancel" class="rounded-lg border border-gray-300 px-3 py-1" @click="confirming = false">やめる</button>

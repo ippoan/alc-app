@@ -36,17 +36,14 @@ export function isReportStale(d: Pick<VeinFleetDevice, 'reported_at_ms'>, now: n
   return now - d.reported_at_ms > REPORT_STALE_MS
 }
 
-/** 配っている記録の種類の略記 (知らない種類は「不」) */
-const KIND_ABBR: Record<ApiVeinServedDevice['record_kind'], string> = {
-  own: '自',
-  other: '引',
-  base: '基',
-  excluded: '外',
-  trimmed: '印',
-}
-
-export function kindAbbr(kind: string): string {
-  return (KIND_ABBR as Record<string, string>)[kind] ?? '不'
+/**
+ * マスの文字: 配っている世代の番号 (`g3`)。この端末だけ承認待ちの世代は `g4*`、枚を外した記録は `g3印`、
+ * 一時除外は `外`、配る世代が無ければ `−`
+ */
+export function cellLabel(d: Pick<ApiVeinServedDevice, 'record_kind' | 'generation' | 'generation_state'>): string {
+  if (d.record_kind === 'excluded') return '外'
+  if (d.generation === null) return '−'
+  return `g${d.generation}${d.generation_state === 'pending_own' ? '*' : ''}${d.record_kind === 'trimmed' ? '印' : ''}`
 }
 
 /** 書き込みの状態の印 */
@@ -63,6 +60,8 @@ export interface MatrixPerson {
   served: ApiVeinServedDevice[] | null
   /** 取れなかった理由 */
   error: string | null
+  /** いま全端末に配っている世代の番号 (承認済みの一番新しい)。分からなければ null */
+  serving?: number | null
 }
 
 export interface MatrixCell {
@@ -71,6 +70,8 @@ export interface MatrixCell {
   abbr: string
   mark: string
   state: ApiVeinServedDevice['sync']['state'] | null
+  /** この端末だけ承認待ちの世代を使っているマス */
+  pending: boolean
   /** 報告なしのうち、端末の版が古くて報告を送れないもの */
   oldVersion: boolean
   title: string
@@ -87,15 +88,13 @@ export interface MatrixSummary {
   /** 報告なしのマス (版が古い端末のものは数えない) */
   noneCells: number
   oldDevices: number
+  /** 端末ごとの、この端末だけ承認待ちの世代を使っている人の数 (端末の並びと同じ) */
+  pendingByDevice: number[]
 }
 
-const EMPTY_CELL: MatrixCell = { empty: true, abbr: '', mark: '', state: null, oldVersion: false, title: '' }
+const EMPTY_CELL: MatrixCell = { empty: true, abbr: '', mark: '', state: null, pending: false, oldVersion: false, title: '' }
 
-function cellOf(
-  p: MatrixPerson,
-  dev: VeinFleetDevice,
-  deviceLabel: (id: string) => string,
-): MatrixCell {
+function cellOf(p: MatrixPerson, dev: VeinFleetDevice): MatrixCell {
   if (!p.served) return { ...EMPTY_CELL, title: p.error ?? '読み込み中' }
   const d = p.served.find(s => sameVeinDevice(s.device_id, dev.device_id))
   if (!d) return { ...EMPTY_CELL, title: 'サーバーはこの端末を答えませんでした' }
@@ -106,11 +105,12 @@ function cellOf(
     : servedSyncText(d)
   return {
     empty: false,
-    abbr: kindAbbr(d.record_kind),
+    abbr: cellLabel(d),
     mark: SYNC_MARK[state],
     state,
+    pending: d.generation_state === 'pending_own',
     oldVersion,
-    title: `${servedRecordText(d, deviceLabel)} / ${sync}`,
+    title: `${servedRecordText(d)} / ${sync}`,
   }
 }
 
@@ -118,10 +118,9 @@ function cellOf(
 export function buildMatrix(
   people: MatrixPerson[],
   devices: VeinFleetDevice[],
-  deviceLabel: (id: string) => string,
 ): { rows: MatrixRow[], summary: MatrixSummary } {
   const built = people.map((person): MatrixRow => {
-    const cells = devices.map(dev => cellOf(person, dev, deviceLabel))
+    const cells = devices.map(dev => cellOf(person, dev))
     return { person, cells, hasStale: cells.some(c => c.state === 'stale') }
   })
   const rows = [...built.filter(r => r.hasStale), ...built.filter(r => !r.hasStale)]
@@ -129,6 +128,7 @@ export function buildMatrix(
     stalePeople: built.filter(r => r.hasStale).length,
     noneCells: built.reduce((n, r) => n + r.cells.filter(c => c.state === 'none' && !c.oldVersion).length, 0),
     oldDevices: devices.filter(d => !canReportSync(d)).length,
+    pendingByDevice: devices.map((_, i) => built.filter(r => r.cells[i]!.pending).length),
   }
   return { rows, summary }
 }

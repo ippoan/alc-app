@@ -1331,22 +1331,23 @@ export async function postVeinDeviceSyncReport(report: VeinDeviceSyncReport, sco
   await proxyRequest<unknown>('/api/vein/device-sync-reports', jwt, { method: 'POST', body: JSON.stringify(report) })
 }
 
-/** 端末 1 台に配っている記録の見え方 (`GET /api/vein/templates/{id}/served-devices` の 1 件) */
+/**
+ * 端末 1 台に配っている世代の見え方 (`GET /api/vein/templates/{id}/served-devices` の 1 件)。
+ * 配るのは承認済みの一番新しい世代 1 つで、この端末で登録した承認待ちの世代がそれより新しければ、その端末だけがそれを使う
+ */
 export interface ApiVeinServedDevice {
   device_id: string
-  /** `base` 基の記録のまま / `own` この端末で撮った記録 / `other` 他の端末から引き継いだ記録 (元は `source_device_id`) / `trimmed` 端末ごとの印 / `excluded` 一時除外で何も配らない */
-  record_kind: 'base' | 'own' | 'other' | 'trimmed' | 'excluded'
-  /** `other` のとき、引き継いだ元の端末 ID。古いサーバー・`other` 以外では無し */
-  source_device_id?: string
-  /** `other` のとき、引き継ぎ元の端末の印 (本を抜いた記録) を配っているなら true (そうでなければ無し)。`removed_indexes` はその印で外した本 */
-  source_trimmed?: boolean
+  /** `base` 承認済みの世代 / `own` この端末だけ承認待ちの世代 / `trimmed` 印 (外した枚) が効いている / `excluded` 一時除外で何も配らない / `none` 配る世代が無い */
+  record_kind: 'base' | 'own' | 'trimmed' | 'excluded' | 'none'
+  /** 配っている世代の番号 (配らなければ null) */
+  generation: number | null
+  /** `approved` 承認済み / `pending_own` この端末だけ承認待ち (配らなければ null) */
+  generation_state: 'approved' | 'pending_own' | null
   record_count: number | null
   updated_at: string | null
   record_hash: string | null
-  /** 配っている記録から外してある枚の位置 (0 始まり) */
+  /** 配っている世代から外してある枚の位置 (0 始まり) */
   removed_indexes: number[]
-  /** 基の記録から外していれば、それがこの端末に効いているか (`effective`。一時除外は null) */
-  base_trim: { removed_indexes: number[], effective: boolean | null, overridden_by?: 'device_trim' | 'device_record' } | null
   /** 端末の最後の報告との比べ: `synced` 配っている記録と同じ / `stale` 報告はあるが違う (古い版) / `none` 報告なし */
   sync: {
     state: 'synced' | 'stale' | 'none'
@@ -1358,10 +1359,22 @@ export interface ApiVeinServedDevice {
   }
 }
 
+/** 承認待ちの世代 (`served-devices` の `pending`) */
+export interface ApiVeinServedPending {
+  generation: number
+  generation_id: string
+  registered_device_id: string | null
+  created_at: string
+  /** 承認済みで配っている世代より新しいか (新しければ、承認すると全端末がこの世代になる) */
+  newer_than_serving: boolean
+}
+
 /** {@link getVeinServedDevices} の応答 */
 export interface ApiVeinServedDevices {
   employee_id: string
-  base: { updated_at: string, record_count: number | null, record_hash: string, base_trim: { removed_indexes: number[], trimmed_at: string } | null }
+  /** いま全端末に配っている世代 (承認済みの一番新しい世代)。無ければ null */
+  base: { generation: number, generation_id: string, updated_at: string, record_count: number | null, record_hash: string, base_trim: { removed_indexes: number[], trimmed_at: string } | null } | null
+  pending: ApiVeinServedPending[]
   devices: ApiVeinServedDevice[]
 }
 
@@ -1578,13 +1591,25 @@ export interface ApiVeinBaseTrim {
   trimmed_by_user_id: string | null
 }
 
+/** 世代の印の応答の形 (`created_at` = 付けた時刻)。画面の {@link ApiVeinBaseTrim} は `trimmed_at` で持つ */
+interface RawGenerationTrim {
+  removed_indexes: number[]
+  created_at?: string
+  trimmed_at?: string
+  created_by_user_id?: string | null
+  trimmed_by_user_id?: string | null
+}
+
 /**
  * 基の記録の本ごとの見立て (`GET /api/vein/templates/{employee_id}/base-trim`)。端末も pick も無い。
  * `templates` は抜いている間も元の記録の全本 (位置は元の記録の中の順)。抜いている本は `base_trim.removed_indexes`
  */
 export interface ApiVeinBaseTrimCandidates {
   employee_id: string
-  record_kind: 'base'
+  /** 見立てた世代 (いま全端末に配っている世代 = 承認済みの一番新しい世代)。世代を知らない古いサーバーは無い */
+  generation?: number
+  generation_id?: string
+  record_kind: 'base' | 'generation'
   templates: ApiVeinTrimTemplate[]
   partner_source: 'record' | 'capture' | null
   base_trim: ApiVeinBaseTrim | null
@@ -1597,7 +1622,9 @@ export interface ApiVeinBaseTrimCandidates {
 export async function getVeinBaseTrimCandidates(employeeId: string, partnerId?: string): Promise<ApiVeinBaseTrimCandidates | null> {
   const query = partnerId ? `?${new URLSearchParams({ partner_id: partnerId })}` : ''
   try {
-    return await request<ApiVeinBaseTrimCandidates>(`/api/vein/templates/${encodeURIComponent(employeeId)}/base-trim${query}`, {}, 'admin')
+    const res = await request<Omit<ApiVeinBaseTrimCandidates, 'base_trim'> & { base_trim: RawGenerationTrim | null }>(`/api/vein/templates/${encodeURIComponent(employeeId)}/base-trim${query}`, {}, 'admin')
+    const t = res.base_trim
+    return { ...res, base_trim: t ? { removed_indexes: t.removed_indexes, trimmed_at: t.trimmed_at ?? t.created_at ?? '', trimmed_by_user_id: t.trimmed_by_user_id ?? t.created_by_user_id ?? null } : null }
   }
   catch (e) {
     if (failureStatus(e) === 404) return null
@@ -1682,6 +1709,9 @@ export interface ApiVeinPendingModule {
   name: string
   updated_at: string
   registered_device_id?: string | null
+  /** 承認待ちの世代の番号 (その人の通し番号) と id。世代を知らない古いサーバーは無い (Refs ippoan/alc-app#745) */
+  generation?: number
+  generation_id?: string
   /** 端末ごとの記録の承認待ちなら、その端末 (承認の body に返す)。乗務員の記録の承認待ちは無し */
   device_id?: string
 }
@@ -1704,6 +1734,109 @@ export async function approveVeinByEmployee(employeeId: string, approverEmployee
     method: 'POST',
     body: JSON.stringify({ approver_employee_id: approverEmployeeId, updated_at: updatedAt, ...(deviceId ? { device_id: deviceId } : {}) }),
   }, scope)
+}
+
+/** 世代 1 つ (`GET /api/vein/templates/{id}/generations`)。記録そのものは持たない (Refs ippoan/alc-app#745) */
+export interface ApiVeinGeneration {
+  id: string
+  /** その人の通し番号 (1 から) */
+  generation: number
+  /** `pending` 承認待ち / `approved` 承認済み / `revoked` 取り消し */
+  status: 'pending' | 'approved' | 'revoked'
+  /** `register` 登録 / `add_finger` この端末の指を足す / `grow` 覚えから育てた / `migrated` 移行 */
+  origin: string
+  /** `auto` 自動承認 / `strict_line` 厳しい線を通った枚だけで組んだので判定なしで承認 / `admin` 管理者 / `manager` 運行管理者 / `migrated` 移行。承認待ちは null */
+  approval_kind: string | null
+  registered_device_id: string | null
+  created_at: string
+  approved_at: string | null
+  revoked_at: string | null
+  /** `manual` 手動 / `rollback` 1 つ前に戻した / `replaced` 同じ端末の新しい登録に置き換わった */
+  revoke_reason: string | null
+  content_version: string
+  /** 登録した元の枚数 */
+  entry_count: number | null
+  /** 配る枚数 (印が効いていれば外した後) */
+  served_count: number | null
+  record_hash: string
+  /** 効いている印 (外した枚)。無ければ null */
+  trim: { id: string, removed_indexes: number[], created_at: string, created_by_user_id: string | null } | null
+  /** いま全端末に配っている世代か (承認済みの一番新しい) */
+  serving: boolean
+  note_count: number
+}
+
+/** 乗務員 1 人の世代の一覧 (新しい順。取り消しも含む。管理者だけ) */
+export async function getVeinGenerations(employeeId: string): Promise<ApiVeinGeneration[]> {
+  const res = await request<{ generations: ApiVeinGeneration[] }>(`/api/vein/templates/${encodeURIComponent(employeeId)}/generations`, {}, 'admin')
+  return res.generations
+}
+
+/** 世代を承認する (承認待ちの世代と、取り消した世代の承認し直し。管理者だけ)。承認待ちでも取り消しでもなければ 409 `approve_conflict` */
+export async function approveVeinGeneration(generationId: string): Promise<void> {
+  await request<void>(`/api/vein/generations/${encodeURIComponent(generationId)}/approve`, { method: 'POST' }, 'admin')
+}
+
+/**
+ * 世代を取り消す (管理者だけ)。承認済みの最後の 1 つは `allowEmpty` が無いと 409 `would_leave_no_approved_generation`
+ * (取り消すと全端末からその人の指静脈が消える)
+ */
+export async function revokeVeinGeneration(generationId: string, allowEmpty = false): Promise<void> {
+  await request<void>(`/api/vein/generations/${encodeURIComponent(generationId)}/revoke`, {
+    method: 'POST',
+    body: JSON.stringify(allowEmpty ? { allow_empty: true } : {}),
+  }, 'admin')
+}
+
+/** 1 つ前に戻す (管理者だけ): 承認済みの一番新しい世代を取り消し、1 つ前の承認済みの世代を全端末に配る。1 つ前が無ければ 409 `no_previous_generation` */
+export async function rollbackVeinGeneration(employeeId: string): Promise<{ revoked_generation: number, serving_generation: number }> {
+  return request<{ revoked_generation: number, serving_generation: number }>(`/api/vein/templates/${encodeURIComponent(employeeId)}/rollback`, { method: 'POST' }, 'admin')
+}
+
+/** 世代に印を付ける (元の記録から `removedIndexes` の枚を外した記録を配る。管理者だけ。全端末に効く) */
+export async function createVeinGenerationTrim(generationId: string, removedIndexes: number[]): Promise<void> {
+  await request<unknown>(`/api/vein/generations/${encodeURIComponent(generationId)}/trim`, {
+    method: 'POST',
+    body: JSON.stringify({ removed_indexes: removedIndexes }),
+  }, 'admin')
+}
+
+/** 世代の印を戻す (外す前の枚を配る。管理者だけ)。印が無ければ 404 `trim_not_found` */
+export async function revertVeinGenerationTrim(generationId: string): Promise<void> {
+  await request<void>(`/api/vein/generations/${encodeURIComponent(generationId)}/trim/revert`, { method: 'POST' }, 'admin')
+}
+
+/** 世代の備考 1 件 (書くのは管理画面だけ。追記と取り下げだけで消さない) */
+export interface ApiVeinGenerationNote {
+  id: string
+  generation_id: string
+  employee_id: string
+  generation: number
+  body: string
+  tags: string[]
+  /** 書いたログイン管理者 */
+  author_user_id: string
+  created_at: string
+  retracted_at: string | null
+  retracted_by_user_id: string | null
+}
+
+/** 世代の備考の一覧 (古い順。取り下げたものも `retracted_at` つき。管理者だけ) */
+export async function getVeinGenerationNotes(generationId: string): Promise<ApiVeinGenerationNote[]> {
+  return (await request<{ notes: ApiVeinGenerationNote[] }>(`/api/vein/generations/${encodeURIComponent(generationId)}/notes`, {}, 'admin')).notes
+}
+
+/** 世代に備考を書く (本文 1〜1000 文字、タグは 10 個まで・各 1〜32 文字。管理者だけ) */
+export async function addVeinGenerationNote(generationId: string, body: string, tags: string[] = []): Promise<ApiVeinGenerationNote> {
+  return request<ApiVeinGenerationNote>(`/api/vein/generations/${encodeURIComponent(generationId)}/notes`, {
+    method: 'POST',
+    body: JSON.stringify({ body, tags }),
+  }, 'admin')
+}
+
+/** 備考を取り下げる (消さずに取り下げ済みにする。書いた管理者か admin) */
+export async function retractVeinGenerationNote(noteId: string): Promise<void> {
+  await request<unknown>(`/api/vein/generation-notes/${encodeURIComponent(noteId)}/retract`, { method: 'POST' }, 'admin')
 }
 
 /** 指静脈の登録を消す (管理者の却下・承認済みの削除、Refs ippoan/alc-app#436) */

@@ -1,13 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { VEIN_SYNC_REPORT_MIN_VERSION, REPORT_STALE_MS, appVersionText, buildMatrix, canReportSync, isReportStale, kindAbbr, matrixSummaryText } from '~/utils/vein-device-matrix'
+import { VEIN_SYNC_REPORT_MIN_VERSION, REPORT_STALE_MS, appVersionText, buildMatrix, canReportSync, cellLabel, isReportStale, matrixSummaryText } from '~/utils/vein-device-matrix'
 
 // 端末・人はすべて合成値
 const dev = (id: string, v?: string, at = 0) => ({ device_id: id, label: id, entries: [], reported_at_ms: at, app_version: v })
 const served = (id: string, kind: string, state: 'synced' | 'stale' | 'none', extra: Record<string, unknown> = {}) => ({
-  device_id: id, record_kind: kind, record_count: 4, updated_at: null, record_hash: null, removed_indexes: [], base_trim: null,
+  device_id: id, record_kind: kind, generation: 3, generation_state: 'approved', record_count: 4, updated_at: null, record_hash: null, removed_indexes: [],
   sync: { state, slot: null, record_hash: null, record_updated_at: null, written_at: null, reported_at: null }, ...extra,
 }) as never
-const label = (id: string) => `端末-${id}`
 
 describe('vein-device-matrix', () => {
   it('版の表示と報告できる版・報告の古さ', () => {
@@ -22,30 +21,37 @@ describe('vein-device-matrix', () => {
     expect(isReportStale({ reported_at_ms: 0 }, REPORT_STALE_MS + 1)).toBe(true)
   })
 
-  it('略記: 5 種類 + 知らない種類は「不」', () => {
-    expect(['own', 'other', 'base', 'excluded', 'trimmed', 'composed'].map(kindAbbr)).toEqual(['自', '引', '基', '外', '印', '不'])
+  it('マスの文字: g3 / この端末だけ承認待ちは g4* / 枚を外した記録は g3印 / 一時除外は 外 / 世代が無ければ −', () => {
+    const c = (record_kind: string, generation: number | null, generation_state: 'approved' | 'pending_own' | null) => cellLabel({ record_kind, generation, generation_state } as never)
+    expect(c('base', 3, 'approved')).toBe('g3')
+    expect(c('own', 4, 'pending_own')).toBe('g4*')
+    expect(c('trimmed', 3, 'approved')).toBe('g3印')
+    expect(c('trimmed', 5, 'pending_own')).toBe('g5*印')
+    expect(c('excluded', null, null)).toBe('外')
+    expect(c('none', null, null)).toBe('−')
   })
 
-  it('★ サーバーの sync.state をそのまま写す。⚠ の人が上。版が古い端末の報告なしは数えず区別する。空マス', () => {
+  it('★ サーバーの sync.state をそのまま写す。⚠ の人が上。版が古い端末の報告なしは数えず区別する。空マス。この端末だけ承認待ちを持つ数', () => {
     const devices = [dev('a', 'v0.0.710'), dev('b', 'v0.0.700'), dev('alarm-0123456789abcdef', 'v0.0.706')]
     const people = [
-      { employeeId: 'p1', name: 'P1', served: [served('a', 'own', 'synced'), served('b', 'base', 'none')], error: null },
-      { employeeId: 'p2', name: 'P2', served: [served('a', 'other', 'stale', { source_device_id: 'b' }), served('alarm:0123456789abcdef', 'trimmed', 'none')], error: null },
+      { employeeId: 'p1', name: 'P1', serving: 3, served: [served('a', 'base', 'synced'), served('b', 'base', 'none')], error: null },
+      { employeeId: 'p2', name: 'P2', serving: 2, served: [served('a', 'own', 'stale', { generation: 4, generation_state: 'pending_own' }), served('alarm:0123456789abcdef', 'trimmed', 'none', { generation: 2 })], error: null },
       { employeeId: 'p3', name: 'P3', served: null, error: '読み込めませんでした' },
       { employeeId: 'p4', name: 'P4', served: null, error: null },
     ]
-    const { rows, summary } = buildMatrix(people, devices, label)
+    const { rows, summary } = buildMatrix(people, devices)
     expect(rows.map(r => r.person.name)).toEqual(['P2', 'P1', 'P3', 'P4'])
-    expect(summary).toEqual({ stalePeople: 1, noneCells: 1, oldDevices: 1 })
+    expect(summary).toEqual({ stalePeople: 1, noneCells: 1, oldDevices: 1, pendingByDevice: [1, 0, 0] })
     expect(matrixSummaryText(summary)).toBe('⚠ 1 人 / 報告なし 1 マス / 版が古い端末 1 台')
     const [p2, p1, p3, p4] = rows
-    expect(p2!.cells.map(c => `${c.abbr}${c.mark}`)).toEqual(['引⚠', '', '印?'])
-    expect(p2!.cells[0]!.title).toBe('4 枚 (端末-bから引き継ぎ) / 未 (古い版)')
+    expect(p2!.cells.map(c => `${c.abbr}${c.mark}`)).toEqual(['g4*⚠', '', 'g2印?'])
+    expect(p2!.cells.map(c => c.pending)).toEqual([true, false, false])
+    expect(p2!.cells[0]!.title).toBe('g4 この端末だけ承認待ち・4 枚 / 未 (古い版)')
     expect(p2!.cells[1]!.empty).toBe(true)
     expect(p2!.cells[1]!.title).toBe('サーバーはこの端末を答えませんでした')
-    expect(p1!.cells.map(c => `${c.abbr}${c.mark}`)).toEqual(['自✓', '基?', ''])
+    expect(p1!.cells.map(c => `${c.abbr}${c.mark}`)).toEqual(['g3✓', 'g3?', ''])
     expect(p1!.cells[1]!.oldVersion).toBe(true)
-    expect(p1!.cells[1]!.title).toBe('4 枚 (基の記録) / 版が古い (画面 v0.0.700): 書き直しの報告を送れない版です')
+    expect(p1!.cells[1]!.title).toBe('g3 承認済み・4 枚 / 版が古い (画面 v0.0.700): 書き直しの報告を送れない版です')
     expect(p2!.cells[2]!.oldVersion).toBe(false)
     expect(p2!.cells[2]!.title).toContain('報告なし')
     expect(p3!.cells[0]!.title).toBe('読み込めませんでした')

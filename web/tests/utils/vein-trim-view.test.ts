@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { autoSelectBooks, baseTrimErrorText, deviceRecordOf, judgedRecordText, maxRemovable, needsReenroll, reenrollListText, servedRecordText, servedSyncText, servedWarning } from '~/utils/vein-trim-view'
+import { autoSelectBooks, baseTrimErrorText, judgedRecordText, maxRemovable, needsReenroll, reenrollListText, servedRecordText, servedSyncText } from '~/utils/vein-trim-view'
 
 const t = (index: number, verified: boolean | undefined, scores = [10, 10, 10]) => ({ index, self: { scores, pass: false, verified, rule: null }, partner: null, suggested: false })
 
@@ -39,6 +39,13 @@ describe('基の記録から外せる枚の数と失敗の文言', () => {
     expect(baseTrimErrorText(new Error('API エラー (400): same_employee'))).toContain('同じ人')
     expect(baseTrimErrorText(new Error('API エラー (404): no_approved_module_record'))).toContain('承認済み')
     expect(baseTrimErrorText(new Error('API エラー (404): base_trim_not_found'))).toContain('外している記録がありません')
+    expect(baseTrimErrorText(new Error('API エラー (404): trim_not_found'))).toContain('外している記録がありません')
+    expect(baseTrimErrorText(new Error('API エラー (409): approve_conflict'))).toContain('承認待ちでも取り消しでもありません')
+    expect(baseTrimErrorText(new Error('API エラー (409): would_leave_no_approved_generation'))).toContain('最後の世代')
+    expect(baseTrimErrorText(new Error('API エラー (409): no_previous_generation'))).toContain('1 つ前')
+    expect(baseTrimErrorText(new Error('API エラー (404): generation_not_found'))).toContain('世代が見つかりません')
+    expect(baseTrimErrorText(new Error('API エラー (404): note_not_found'))).toContain('取り下げてあります')
+    expect(baseTrimErrorText(new Error('API エラー (422): invalid_note'))).toContain('1000 文字')
     expect(baseTrimErrorText(new Error('API エラー (500)'))).toBe('API エラー (500)')
     expect(baseTrimErrorText('boom')).toBe('boom')
   })
@@ -46,19 +53,16 @@ describe('基の記録から外せる枚の数と失敗の文言', () => {
 
 describe('端末ごとの配信の表記 (Refs ippoan/alc-app#745)', () => {
   const dev = (o: Record<string, unknown> = {}) => ({
-    device_id: 'd', record_kind: 'base', record_count: 4, updated_at: null, record_hash: null, removed_indexes: [], base_trim: null,
+    device_id: 'd', record_kind: 'base', generation: 3, generation_state: 'approved', record_count: 4, updated_at: null, record_hash: null, removed_indexes: [],
     sync: { state: 'none', slot: null, record_hash: null, record_updated_at: null, written_at: null, reported_at: null }, ...o,
   }) as never
 
-  it('配っている記録: 枚数・外し済み・種類。枚数が読めなければ枚数不明、一時除外は配らない', () => {
-    expect(servedRecordText(dev())).toBe('4 枚 (基の記録)')
-    expect(servedRecordText(dev({ removed_indexes: [5, 0], record_kind: 'own' }))).toBe('4 枚・外し済み 1,6枚目 (この端末で撮った記録)')
-    expect(servedRecordText(dev({ record_count: null, record_kind: 'other' }))).toBe('枚数不明 (他の端末から引き継ぎ)')
-    expect(servedRecordText(dev({ record_kind: 'other', source_device_id: 'src' }))).toBe('4 枚 (srcから引き継ぎ)')
-    expect(servedRecordText(dev({ record_kind: 'other', source_device_id: 'src' }), id => `ラベル-${id}`)).toBe('4 枚 (ラベル-srcから引き継ぎ)')
-    // 古いサーバーの composed など、知らない種類は落とさず「不明」
-    expect(servedRecordText(dev({ record_kind: 'composed' }))).toBe('4 枚 (不明)')
-    expect(servedRecordText(dev({ record_kind: 'excluded', record_count: null }))).toBe('配らない (一時除外中)')
+  it('配っている世代: 番号・状態・枚数・外し済み。枚数が読めなければ枚数不明、この端末だけ承認待ち、一時除外は配らない、世代が無ければその旨', () => {
+    expect(servedRecordText(dev())).toBe('g3 承認済み・4 枚')
+    expect(servedRecordText(dev({ removed_indexes: [5, 0], record_kind: 'trimmed' }))).toBe('g3 承認済み・4 枚・外し済み 1,6枚目')
+    expect(servedRecordText(dev({ record_count: null, generation: 4, generation_state: 'pending_own', record_kind: 'own' }))).toBe('g4 この端末だけ承認待ち・枚数不明')
+    expect(servedRecordText(dev({ record_kind: 'excluded', record_count: null, generation: null, generation_state: null }))).toBe('配らない (一時除外中)')
+    expect(servedRecordText(dev({ record_kind: 'none', generation: null, generation_state: null }))).toBe('配る世代がありません')
   })
 
   it('端末の書き直し: 済み (時刻) / 未 (古い版。最後の時刻があれば添える) / 報告なし', () => {
@@ -68,34 +72,12 @@ describe('端末ごとの配信の表記 (Refs ippoan/alc-app#745)', () => {
     expect(servedSyncText(s('stale', null))).toBe('未 (古い版)')
     expect(servedSyncText(s('none', null))).toBe('報告なし')
   })
-
-  it('注意: 基の外しが効いていないときだけ (効いている・基を外していない・一時除外は出さない)', () => {
-    const bt = (effective: boolean | null, overridden_by?: string) => dev({ base_trim: { removed_indexes: [1], effective, overridden_by } })
-    expect(servedWarning(dev())).toBeNull()
-    expect(servedWarning(bt(true))).toBeNull()
-    expect(servedWarning(bt(null))).toBeNull()
-    expect(servedWarning(bt(false, 'device_trim'))).toBe('注意: 基から外した 2枚目 がこの端末に効いていません (端末ごとの印が優先されています)')
-    expect(servedWarning(bt(false, 'device_record'))).toContain('端末ごとの記録が優先されています')
-  })
 })
 
-describe('判定する記録の選び方と印', () => {
-  const dv = (device_id: string, record_kind: string) => ({ device_id, record_kind }) as never
-  it('登録した端末の端末の記録 (own / other / trimmed) だけ選ぶ。alarm: と alarm- は同じ端末。基・除外・端末なし・登録端末不明は null', () => {
-    const list = [dv('dev-1', 'own'), dv('dev-2', 'base'), dv('alarm-0123', 'trimmed'), dv('dev-4', 'excluded'), dv('dev-5', 'other')]
-    expect(deviceRecordOf(list, 'dev-1')).toBe(list[0])
-    expect(deviceRecordOf(list, 'alarm:0123')).toBe(list[2])
-    expect(deviceRecordOf(list, 'dev-5')).toBe(list[4])
-    expect(deviceRecordOf(list, 'dev-2')).toBeNull()
-    expect(deviceRecordOf(list, 'dev-4')).toBeNull()
-    expect(deviceRecordOf(list, 'dev-9')).toBeNull()
-    expect(deviceRecordOf(list, null)).toBeNull()
-    expect(deviceRecordOf(null, 'dev-1')).toBeNull()
-  })
-
-  it('印: 基の記録 / 端末の記録 (日本時間) / 時刻なしは時刻を付けない', () => {
-    expect(judgedRecordText(null)).toBe('基の記録')
-    expect(judgedRecordText({ updatedAt: '2026-12-11T07:57:00Z' })).toBe('端末の記録 (12/11 16:57)')
-    expect(judgedRecordText({ updatedAt: null })).toBe('端末の記録')
+describe('判定している世代の印', () => {
+  it('g3 の記録 / 世代が分からない (古いサーバー) は「記録」', () => {
+    expect(judgedRecordText(3)).toBe('g3 の記録')
+    expect(judgedRecordText(null)).toBe('記録')
+    expect(judgedRecordText(undefined)).toBe('記録')
   })
 })

@@ -1,5 +1,4 @@
 import type { ApiVeinServedDevice, ApiVeinTrimScore, ApiVeinTrimTemplate } from '~/utils/api'
-import { sameVeinDevice } from '~/utils/vein-device-label'
 
 /**
  * 記録の本の見せ方と自動選択 (Refs ippoan/alc-app#745)。1 人用の表 (`/admin/vein-exclusions`) と
@@ -88,7 +87,7 @@ export function maxRemovable(total: number): number {
   return Math.max(0, Math.min(MAX_TRIM, total - MIN_REMAIN))
 }
 
-/** 基の記録の「抜く」の失敗を画面の文言にする (サーバーのエラーコードを本文から読む。読めなければそのまま) */
+/** 世代の操作 (印・承認・取り消し・戻す・備考) の失敗を画面の文言にする (サーバーのエラーコードを本文から読む。読めなければそのまま) */
 export function baseTrimErrorText(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e)
   if (raw.includes('base_changed')) return '基の記録が変わっています。読み込み直してからやり直してください'
@@ -98,7 +97,13 @@ export function baseTrimErrorText(e: unknown): string {
   if (raw.includes('unreadable_record')) return '記録を読み取れませんでした (登録し直しが要ります)'
   if (raw.includes('same_employee')) return '同じ人は比べられません'
   if (raw.includes('no_approved_module_record')) return '承認済みの記録がありません'
-  if (raw.includes('base_trim_not_found')) return '外している記録がありません'
+  if (raw.includes('trim_not_found')) return '外している記録がありません'
+  if (raw.includes('approve_conflict')) return 'その世代はもう承認待ちでも取り消しでもありません。読み込み直してください'
+  if (raw.includes('would_leave_no_approved_generation')) return '承認済みの最後の世代です (取り消すと全端末からこの人の指静脈が消えます)'
+  if (raw.includes('no_previous_generation')) return '1 つ前の承認済みの世代がありません'
+  if (raw.includes('generation_not_found')) return '世代が見つかりません (取り消されたか、削除されました)'
+  if (raw.includes('note_not_found')) return '備考が見つかりません (もう取り下げてあります)'
+  if (raw.includes('invalid_note')) return '備考は 1〜1000 文字、タグは 10 個まで・各 32 文字までです'
   return raw
 }
 
@@ -117,30 +122,14 @@ export function removedSummary(removed: number[]): string {
   return `${[...removed].sort((a, b) => a - b).map(i => i + 1).join(',')}枚目`
 }
 
-/** 配っている記録の種類の名前 (`GET .../served-devices` の `record_kind`)。`other` は {@link servedRecordText} が元の端末名を添える */
-const SERVED_KIND_LABEL: Record<Exclude<ApiVeinServedDevice['record_kind'], 'other'>, string> = {
-  base: '基の記録',
-  own: 'この端末で撮った記録',
-  trimmed: '端末ごとに外した記録',
-  excluded: '配らない (一時除外中)',
-}
-
-/** 知らない種類 (古いサーバーの `composed` など) の名前 */
-const UNKNOWN_KIND_LABEL = '不明'
-
-/**
- * 端末へ配っている記録の表記: `4 枚・外し済み 1,6枚目 (基の記録)`。一時除外中は「配らない」だけ。
- * 他の端末から引き継いだ記録 (`other`) は `(<端末名>から引き継ぎ)`。端末名は `sourceLabel` で `source_device_id` から引く
- * (渡さない・元の端末が分からないときは端末 ID をそのまま / 「他の端末」)
- */
-export function servedRecordText(d: ApiVeinServedDevice, sourceLabel: (id: string) => string = id => id): string {
-  const kind = d.record_kind === 'other'
-    ? `${d.source_device_id ? sourceLabel(d.source_device_id) : '他の端末'}から引き継ぎ`
-    : (SERVED_KIND_LABEL[d.record_kind] ?? UNKNOWN_KIND_LABEL)
-  if (d.record_kind === 'excluded') return kind
+/** 配っている世代の表記: `g3 承認済み・5 枚・外し済み 1,6枚目` / `g4 この端末だけ承認待ち・6 枚`。一時除外中は「配らない」だけ */
+export function servedRecordText(d: ApiVeinServedDevice): string {
+  if (d.record_kind === 'excluded') return '配らない (一時除外中)'
+  if (d.generation === null) return '配る世代がありません'
+  const state = d.generation_state === 'pending_own' ? 'この端末だけ承認待ち' : '承認済み'
   const count = d.record_count === null ? '枚数不明' : `${d.record_count} 枚`
   const removed = d.removed_indexes.length > 0 ? `・外し済み ${removedSummary(d.removed_indexes)}` : ''
-  return `${count}${removed} (${kind})`
+  return `g${d.generation} ${state}・${count}${removed}`
 }
 
 /** 端末の書き直しの表記: `済み 12/11 12:25` / `未 (古い版)` / `報告なし` */
@@ -150,26 +139,7 @@ export function servedSyncText(d: ApiVeinServedDevice): string {
   return '報告なし'
 }
 
-/** 基の外しが効いていない端末への注意 (効いている・基を外していない・配らない端末は null) */
-export function servedWarning(d: ApiVeinServedDevice): string | null {
-  if (!d.base_trim || d.base_trim.effective !== false) return null
-  const cause = d.base_trim.overridden_by === 'device_trim' ? '端末ごとの印が優先されています' : '端末ごとの記録が優先されています'
-  return `注意: 基から外した ${removedSummary(d.base_trim.removed_indexes)} がこの端末に効いていません (${cause})`
-}
-
-/**
- * 人ごとの一覧が判定する記録: 登録した端末に端末ごとの記録 (`own` / `other` / `trimmed`) があればそれ。
- * 無ければ (`base`・一時除外・端末の報告が無い・登録した端末が分からない) null = 基の記録で判定する
- */
-export function deviceRecordOf(devices: ApiVeinServedDevice[] | null | undefined, registered: string | null): ApiVeinServedDevice | null {
-  if (!registered) return null
-  const d = (devices ?? []).find(x => sameVeinDevice(x.device_id, registered))
-  return d && (d.record_kind === 'own' || d.record_kind === 'other' || d.record_kind === 'trimmed') ? d : null
-}
-
-/** 判定している記録の印: `基の記録` / `端末の記録 (12/11 16:57)` (時刻が無ければ `端末の記録`) */
-export function judgedRecordText(device: { updatedAt: string | null } | null): string {
-  if (!device) return '基の記録'
-  const at = formatJst(device.updatedAt)
-  return at ? `端末の記録 (${at})` : '端末の記録'
+/** 判定している世代の印: `g3 の記録` (世代が分からない古いサーバーは `記録`) */
+export function judgedRecordText(generation: number | null | undefined): string {
+  return generation === null || generation === undefined ? '記録' : `g${generation} の記録`
 }
