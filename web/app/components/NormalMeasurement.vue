@@ -1203,8 +1203,11 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
 
           <!-- 手動入力モード -->
           <div v-else>
-            <p class="text-sm text-gray-500 mb-4">
+            <p class="text-sm text-gray-500 mb-2">
               {{ isDemoMode ? 'デモ: 社員番号を入力してください' : '社員番号を入力してください' }}
+            </p>
+            <p v-if="!isDemoMode" data-testid="manual-punch-note" class="text-xs text-amber-700 mb-4">
+              ※ 免許証が未登録の人は打刻されません
             </p>
             <EmployeeCodePicker v-model="manualIdInput" @pick="onManualPick" @submit="onManualSubmit" />
             <p v-if="manualError" class="mt-2 text-sm text-red-600">{{ manualError }}</p>

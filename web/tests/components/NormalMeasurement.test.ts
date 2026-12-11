@@ -1223,6 +1223,7 @@ describe('NormalMeasurement — 打刻と種別の選択 (Refs ippoan/alc-app-s3
 
     const toManual = wrapper.findAll('button').find(b => b.text() === '手動でIDを入力する')
     await toManual!.trigger('click')
+    expect(wrapper.find('[data-testid="manual-punch-note"]').text()).toBe('※ 免許証が未登録の人は打刻されません')
     await pressCode(wrapper, '0001')
     await submitCode(wrapper)
     await new Promise(resolve => setTimeout(resolve, 0))
