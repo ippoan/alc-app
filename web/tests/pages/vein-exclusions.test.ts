@@ -340,18 +340,30 @@ describe('pages/admin/vein-exclusions', () => {
       expect(wrapper.find('[data-testid="vt-explain"]').text()).toContain('× と − を抜く候補として選んであります')
     })
 
-    it('★ 合わない本が 3 本以上: 悪い順 (− → s2 の低い × → 同点は粗い比較の大きい順) に 2 本だけ選び、案内を出し、3 本目のチェックは無効', async () => {
+    it('★ 合わない本が 3 本以上: 自動選択せず「登録し直しをおすすめします」を出す。手で選べ (2 本まで)、「合わない本を選ぶ」は悪い順 (− → s2 の低い × → 同点は粗い比較の大きい順) に 2 本', async () => {
       const t = (index: number, scores: number[], coarse: number) => ({ index, self: { scores, pass: false, coarse, verified: false, rule: null }, partner: null, suggested: false })
       api.getVeinTrimCandidates.mockResolvedValue({ ...NO_PARTNER, templates: [t(0, [40, 40, 60], 50), t(1, [40, 40, 50], 30), t(2, [40, 40, 50], 70), t(3, [0, 0, 0], 99)] })
       const wrapper = await mountPage(query)
+      expect(checks(wrapper).map(c => c.element.checked)).toEqual([false, false, false, false])
+      expect(wrapper.find('[data-testid="vt-reenroll"]').text()).toContain('合わない本が 4 本あります。登録し直しをおすすめします')
+      await checks(wrapper)[0]!.setValue(true)
+      await checks(wrapper)[1]!.setValue(true)
+      expect(checks(wrapper).map(c => c.element.disabled)).toEqual([false, false, true, true])
+      await wrapper.find('[data-testid="vt-select-mismatch"]').trigger('click')
       // − (本 4) → s2 同点 50 のうち粗い比較が大きい 本 3
       expect(checks(wrapper).map(c => c.element.checked)).toEqual([false, false, true, true])
-      expect(wrapper.find('[data-testid="vt-limit"]').text()).toBe('合わない本が 4 本あります。抜くのは 2 本までです')
-      expect(checks(wrapper).map(c => c.element.disabled)).toEqual([true, true, false, false])
-      await checks(wrapper)[3]!.setValue(false)
-      expect(checks(wrapper).map(c => c.element.disabled)).toEqual([false, false, false, false])
-      await wrapper.find('[data-testid="vt-select-mismatch"]').trigger('click')
-      expect(checks(wrapper).map(c => c.element.checked)).toEqual([false, false, true, true])
+    })
+
+    it('合わない本が 2 本までなら登録し直しは出さず自動選択。verified の無い古い応答で 3 本以上なら上限の案内だけ', async () => {
+      api.getVeinTrimCandidates.mockResolvedValue(VERIFIED)
+      const w2 = await mountPage(query)
+      expect(w2.find('[data-testid="vt-reenroll"]').exists()).toBe(false)
+      expect(checks(w2).map(c => c.element.checked)).toEqual([false, true, true, false])
+      const old = (index: number) => ({ index, self: { scores: [10, 10, 10], pass: false }, partner: null, suggested: false })
+      api.getVeinTrimCandidates.mockResolvedValue({ ...NO_PARTNER, templates: [old(0), old(1), old(2)] })
+      const w3 = await mountPage(query)
+      expect(w3.find('[data-testid="vt-reenroll"]').exists()).toBe(false)
+      expect(w3.find('[data-testid="vt-limit"]').text()).toBe('合わない本が 3 本あります。抜くのは 2 本までです')
     })
 
     it('★ チェックした本を「選んだ本を抜く」で抜き、効いている抜きは「元に戻す」で戻す', async () => {

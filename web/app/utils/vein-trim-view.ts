@@ -51,8 +51,30 @@ export function mismatchedWorstFirst(templates: ApiVeinTrimTemplate[]): ApiVeinT
   return templates.filter(isMismatch).sort((a, b) => rank(a) - rank(b) || s2(a) - s2(b) || coarse(b) - coarse(a))
 }
 
-/** 最初に選んでおく本: 合わない本の悪い順に最大 2 本。`verified` が返っていない古い応答は選ばない */
+/** 合わない本がこの本数以上の人は、抜いても残りの多くが合わないので登録し直しを勧める */
+export const REENROLL_MIN = 3
+
+/** 合わない本 (× か −) の数 */
+export function mismatchCountOf(templates: ApiVeinTrimTemplate[]): number {
+  return templates.filter(isMismatch).length
+}
+
+/** 登録し直しが要るか: 端末の規則の判定 (`verified`) が返っていて、合わない本が 3 本以上 */
+export function needsReenroll(templates: ApiVeinTrimTemplate[]): boolean {
+  return templates.some(t => t.self?.verified !== undefined) && mismatchCountOf(templates) >= REENROLL_MIN
+}
+
+/**
+ * 最初に選んでおく本: 合わない本の悪い順に最大 2 本。`verified` が返っていない古い応答は選ばない。
+ * 登録し直しが要る人 (合わない本が 3 本以上) は選ばない (本ごとのチェックは手で選べる)
+ */
 export function autoSelectBooks(templates: ApiVeinTrimTemplate[]): number[] {
-  if (!templates.some(t => t.self?.verified !== undefined)) return []
+  if (!templates.some(t => t.self?.verified !== undefined) || needsReenroll(templates)) return []
   return mismatchedWorstFirst(templates).slice(0, MAX_TRIM).map(t => t.index)
+}
+
+/** 現場へ送る「登録し直しが要る人」の一覧の文面 (名前・端末名・合わない本の数) */
+export function reenrollListText(items: { name: string, deviceLabel: string, mismatch: number, total: number }[]): string {
+  if (items.length === 0) return '登録し直しが要る人はありません'
+  return ['登録し直しが要る人', ...items.map(i => `${i.name} (${i.deviceLabel}) 合わない本 ${i.mismatch}/${i.total}`)].join('\n')
 }

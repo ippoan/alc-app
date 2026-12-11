@@ -22,7 +22,7 @@ const BY: Record<string, unknown> = {
   p1: cand([t(0, sc([70, 70, 80], true, 'A')), t(1, sc([60, 60, 78], true, 'B'))]),
   // 合わない本が 1 本
   p2: cand([t(0, sc([70, 70, 80], true, 'A')), t(1, sc([40, 30, 50], false)), t(2, sc([60, 60, 78], true, 'C'))]),
-  // 合わない本が 3 本 → 悪い順に 2 本 (− の本 3 → s2 低い本 2)
+  // 合わない本が 3 本 → 登録し直し (自動選択しない)
   p3: cand([t(0, sc([40, 40, 60], false)), t(1, sc([40, 40, 50], false)), t(2, sc([0, 0, 0], false)), t(3, sc([70, 70, 80], true, 'A'))]),
   // 抜いている記録がある
   p4: cand([t(0, sc([70, 70, 80], true, 'A')), t(1, sc([70, 70, 80], true, 'B'))], { id: 'tr-1', removed_indexes: [2], created_at: '2026-12-01T00:00:00Z' }),
@@ -48,13 +48,13 @@ describe('VeinTrimList', () => {
     expect(api.getVeinTrimCandidates).toHaveBeenCalledTimes(5)
     expect(api.getVeinTrimCandidates).toHaveBeenCalledWith('p1', DEV, undefined)
     const rows = w.findAll('[data-testid="vtl-row"]')
-    expect(rows.map(r => r.find('[data-testid="vtl-check"]').element).map(e => (e as HTMLInputElement).checked)).toEqual([false, true, true, false, true])
+    expect(rows.map(r => r.find('[data-testid="vtl-check"]').element).map(e => (e as HTMLInputElement).checked)).toEqual([false, true, false, false, true])
     expect(rows.map(r => r.find('[data-testid="vtl-mismatch"]').text())).toEqual(['0', '1', '3', '0', '2'])
     // 判定の表示 (規則名つき)
     expect(rows[1]!.findAll('[data-testid="vtl-book"]').map(b => b.text().replace(/\s+/g, ''))).toEqual(['1○A', '2×', '3○C'])
     const books = (i: number) => rows[i]!.findAll<HTMLInputElement>('[data-testid="vtl-book-check"]').map(c => c.element.checked)
     expect(books(1)).toEqual([false, true, false])
-    expect(books(2)).toEqual([false, true, true, false])
+    expect(books(2)).toEqual([false, false, false, false])
     // 抜いている記録は表示と「元に戻す」
     expect(rows[3]!.find('[data-testid="vtl-active"]').text()).toBe('本 3')
   })
@@ -63,17 +63,17 @@ describe('VeinTrimList', () => {
     api.createVeinRecordTrim.mockImplementation(async (id: string) => { if (id === 'p2') throw new Error('API エラー (500)'); return {} })
     const w = await mountList()
     await w.find('[data-testid="vtl-bulk"]').trigger('click')
-    // p2 (1 本) + p3 (2 本)。p5 は全部の本なので対象外
-    expect(w.find('[data-testid="vtl-confirm"]').text()).toContain('2 人・合計 3 本')
+    // p2 (1 本) だけ。p3 は登録し直し (自動選択なし)、p5 は全部の本なので対象外
+    expect(w.find('[data-testid="vtl-confirm"]').text()).toContain('1 人・合計 1 本')
     expect(api.createVeinRecordTrim).not.toHaveBeenCalled()
     api.getVeinTrimCandidates.mockClear()
     await w.find('[data-testid="vtl-confirm-ok"]').trigger('click')
     await flushPromises()
-    expect(api.createVeinRecordTrim.mock.calls).toEqual([['p2', DEV, [1]], ['p3', DEV, [1, 2]]])
+    expect(api.createVeinRecordTrim.mock.calls).toEqual([['p2', DEV, [1]]])
     expect(api.getVeinTrimCandidates).toHaveBeenCalledTimes(5)
     const rows = w.findAll('[data-testid="vtl-row"]')
     expect(rows[1]!.find('[data-testid="vtl-error"]').text()).toContain('抜けませんでした')
-    expect(w.find('[data-testid="vtl-message"]').text()).toBe('1 人の本を抜きました。1 人は失敗しました')
+    expect(w.find('[data-testid="vtl-message"]').text()).toBe('0 人の本を抜きました。1 人は失敗しました')
   })
 
   it('「やめる」で何も抜かない。人のチェックを外すと対象から外れ、本は 2 本までしか選べない', async () => {
@@ -83,9 +83,13 @@ describe('VeinTrimList', () => {
     expect(w.find('[data-testid="vtl-confirm"]').exists()).toBe(false)
     expect(api.createVeinRecordTrim).not.toHaveBeenCalled()
     const rows = w.findAll('[data-testid="vtl-row"]')
-    // p3: 2 本選択済みなので選んでいない本は無効
-    expect(rows[2]!.findAll<HTMLInputElement>('[data-testid="vtl-book-check"]').map(c => c.element.disabled)).toEqual([true, false, false, true])
+    // p3: 手で 2 本選ぶと、残りの本は無効
+    const p3 = () => rows[2]!.findAll<HTMLInputElement>('[data-testid="vtl-book-check"]')
+    await p3()[0]!.setValue(true)
+    await p3()[1]!.setValue(true)
+    expect(p3().map(c => c.element.disabled)).toEqual([false, false, true, true])
     await rows[2]!.find('[data-testid="vtl-reselect"]').trigger('click')
+    expect(p3().map(c => c.element.checked)).toEqual([false, true, true, false])
     await rows[1]!.find('[data-testid="vtl-check"]').setValue(false)
     await rows[2]!.find('[data-testid="vtl-check"]').setValue(false)
     expect(w.find<HTMLButtonElement>('[data-testid="vtl-bulk"]').element.disabled).toBe(true)
@@ -110,5 +114,31 @@ describe('VeinTrimList', () => {
     const w = await mountList()
     expect(w.find('[data-testid="vtl-empty"]').exists()).toBe(true)
     expect(w.find('[data-testid="vtl-row"]').exists()).toBe(false)
+  })
+
+  it('★ 登録し直しが要る人 (合わない本が 3 本以上) を上の節に並べ、行に印を出す。コピーの文面は名前・端末名・合わない本の数。0 人なら「ありません」', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const w = await mountSuspended(VeinTrimList, { props: { deviceId: DEV, deviceLabel: '事務所', people: PEOPLE } })
+    await flushPromises()
+    // p3 (3/4) と p5 (2/2 は 2 本なので対象外)
+    expect(w.findAll('[data-testid="vtl-reenroll-row"]').map(r => r.text())).toEqual(['名前 p3 ・ 合わない本 3/4 ・ 事務所'])
+    expect(w.findAll('[data-testid="vtl-row"]').map(r => r.find('[data-testid="vtl-reenroll-mark"]').exists())).toEqual([false, false, true, false, false])
+    await w.find('[data-testid="vtl-reenroll-copy"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('登録し直しが要る人\n名前 p3 (事務所) 合わない本 3/4')
+    expect(w.find('[data-testid="vtl-reenroll-copied"]').text()).toBe('コピーしました')
+    // コピーできないとき
+    writeText.mockRejectedValue(new Error('denied'))
+    await w.find('[data-testid="vtl-reenroll-copy"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="vtl-reenroll-copied"]').text()).toBe('コピーできませんでした')
+    vi.unstubAllGlobals()
+
+    api.getVeinTrimCandidates.mockImplementation(async (id: string) => BY[id === 'p3' ? 'p1' : id])
+    const w0 = await mountSuspended(VeinTrimList, { props: { deviceId: DEV, people: PEOPLE } })
+    await flushPromises()
+    expect(w0.find('[data-testid="vtl-reenroll-none"]').text()).toBe('ありません')
+    expect(w0.find('[data-testid="vtl-reenroll-copy"]').exists()).toBe(false)
   })
 })
