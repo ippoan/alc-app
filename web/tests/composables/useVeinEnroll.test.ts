@@ -693,6 +693,13 @@ describe('useVeinEnroll', () => {
       })
     })
 
+    it('登録で作った世代の番号を対応表に残す (承認待ちの世代は承認待ちのまま)', async () => {
+      putVeinModuleRecordMock.mockResolvedValueOnce({ employee_id: 'emp-test-1', updated_at: 'v-dev', generation: 4, generation_id: 'g-4', device_record: true, approved: false })
+      const vein = await setup()
+      await vein.enroll('emp-test-1')
+      expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ employeeId: 'emp-test-1', approved: false, native: true, generation: 4 }))
+    })
+
     it('★ 承認済みの記録が在る人を登録すると、合えば自動承認 (すぐ使える)、合わなければこの端末の分だけ承認待ち', async () => {
       putVeinModuleRecordMock.mockResolvedValueOnce({ employee_id: 'emp-test-1', updated_at: 'v-dev', device_record: true, approved: true, auto_approved: true, matched: 6, entries: 6 })
       const vein = await setup()

@@ -1430,11 +1430,11 @@ describe.skipIf(isLive)('api', () => {
       })
     })
 
-    it.skipIf(isLive)('getVeinModuleTemplates は GET /api/vein/module-templates', async () => {
+    it.skipIf(isLive)('getVeinModuleTemplates は GET /api/vein/module-templates?generations=1 (承認待ちの世代も配ってもらう)', async () => {
       stubOk({ templates: [] })
       await callApi(() => getVeinModuleTemplates())
       assertMock(() => {
-        expect(mockFetch.mock.calls[0][0]).toBe('https://api.example.com/api/vein/module-templates')
+        expect(mockFetch.mock.calls[0][0]).toBe('https://api.example.com/api/vein/module-templates?generations=1')
       })
     })
 
@@ -1531,7 +1531,7 @@ describe.skipIf(isLive)('api', () => {
       stubOk({ templates: [] })
       await callApi(() => getVeinModuleTemplates('default'))
       assertMock(() => {
-        expect(mockFetch.mock.calls[0][0]).toBe('https://api.example.com/api/vein/module-templates')
+        expect(mockFetch.mock.calls[0][0]).toBe('https://api.example.com/api/vein/module-templates?generations=1')
       })
     })
 

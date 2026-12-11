@@ -858,6 +858,9 @@ function bytesToBase64(bytes: Uint8Array): string {
 export interface VeinModuleRegistered {
   employee_id: string
   updated_at: string
+  /** 作った世代の番号 (その人の通し番号)。世代を知らない古いサーバーは無い (Refs ippoan/alc-app#745) */
+  generation?: number
+  generation_id?: string
   device_record?: boolean
   approved?: boolean
   auto_approved?: boolean
@@ -921,6 +924,15 @@ async function requireDeviceJwt(scope: RequestTokenScope): Promise<string> {
   return jwt
 }
 
+/** {@link putVeinModuleDeviceRecord} の応答。足した記録は承認済みの新しい世代になる (`generation`。古いサーバーは無い) */
+export interface VeinDeviceRecordAdded {
+  employee_id: string
+  updated_at: string
+  generation?: number
+  generation_id?: string
+  near?: VeinEnrollNear[]
+}
+
 /**
  * この端末の指を足す: 端末のモジュールで今撮った記録を、**この端末の分として**サーバーへ預ける
  * (`PUT /api/vein/templates/{id}/module/devices`、Refs ippoan/alc-app#558)。承認は挟まない。
@@ -937,9 +949,9 @@ export async function putVeinModuleDeviceRecord(
   employeeId: string,
   record: Uint8Array,
   scope: RequestTokenScope = 'default',
-): Promise<{ employee_id: string; updated_at: string; near?: VeinEnrollNear[] }> {
+): Promise<VeinDeviceRecordAdded> {
   const jwt = await requireDeviceJwt(scope)
-  return proxyRequest<{ employee_id: string; updated_at: string; near?: VeinEnrollNear[] }>(
+  return proxyRequest<VeinDeviceRecordAdded>(
     `/api/vein/templates/${encodeURIComponent(employeeId)}/module/devices`,
     jwt,
     { method: 'PUT', body: JSON.stringify({ record: bytesToBase64(record) }) },
@@ -1072,6 +1084,12 @@ export interface VeinRotateResult {
   employee_id: string
   record: string
   updated_at: string
+  /**
+   * `false` = 入れ替えを止めてある (世代の記録は書き換えない。配っている記録をそのまま返しただけ)。
+   * 古いサーバーは付けない (= 入れ替えた)
+   */
+  rotated?: boolean
+  generation?: number
   record_kind?: 'trimmed'
   refine?: VeinRotateRefine
 }
@@ -1202,16 +1220,26 @@ export interface ApiVeinModuleRecord {
    * 抜いていない・古いサーバーでは無し
    */
   record_kind?: 'trimmed'
+  /** 配っている世代の番号 (その人の通し番号)。世代を知らない古いサーバーは無い (Refs ippoan/alc-app#745) */
+  generation?: number
+  generation_id?: string
+  /**
+   * `approved` = 承認済みの世代 / `pending_own` = この端末で登録した承認待ちの世代 (`?generations=1` を付けた端末にだけ配る。
+   * 照合には使わない)。古いサーバーは無い (承認済みだけを配る)
+   */
+  generation_state?: 'approved' | 'pending_own'
 }
 
 /**
  * 承認済みのモジュールの記録を全件取る (端末のモジュールへ書き戻す元、Refs ippoan/alc-app#436)。
- * 記録は混ぜずに選ぶ (その端末で撮った記録、無ければ他の端末と基のうち新しいほう。Refs ippoan/alc-app-s3#352)。
+ * 配るのは承認済みの一番新しい世代 1 つ (端末ごとの記録は無い)。この端末で登録した承認待ちの世代はそれより新しければ配られ、
+ * `generation_state` が `pending_own` になる (Refs ippoan/alc-app#745)。
  * 端末の鍵で取ると、その端末で外している人 (`excluded_employee_ids`) と本を抜いた記録にしている人
  * (`trimmed_employee_ids`) が付く (Refs ippoan/alc-app#745。古いサーバーは付けない)
  */
 export async function getVeinModuleTemplates(scope: RequestTokenScope = 'default'): Promise<VeinModuleTemplatesResponse> {
-  return request<VeinModuleTemplatesResponse>('/api/vein/module-templates', {}, scope)
+  // `generations=1`: この端末で登録した承認待ちの世代も配ってもらう (承認待ちを見分けられる新しい画面だけが付ける)
+  return request<VeinModuleTemplatesResponse>('/api/vein/module-templates?generations=1', {}, scope)
 }
 
 /** {@link getVeinModuleTemplates} の応答 */

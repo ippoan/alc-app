@@ -67,6 +67,11 @@ export interface VeinModuleEntry {
    * (`allocateOrEvictVeinModuleId`)。無ければ 0 と見る
    */
   lastUsedAt?: number
+  /**
+   * 置いている記録の世代の番号 (その人の通し番号。サーバーの `generation`)。承認待ちの世代 (`approved: false`) かどうかは
+   * `approved` が持つ。世代を知らない古いサーバー・古い対応表は無い (Refs ippoan/alc-app#745)
+   */
+  generation?: number
 }
 
 const DB_NAME = 'alc-vein-db'

@@ -2066,3 +2066,106 @@ describe('書き直した報告 (postVeinDeviceSyncReport)', () => {
     expect(callsFor('rep-2')[1]).toEqual([expect.objectContaining({ slot: 14 }), 'default'])
   })
 })
+
+// 記録を世代で持つサーバー (Refs ippoan/alc-app#745): 承認待ちの世代 (`pending_own`) をこの端末だけに配る
+describe('世代 (generation_state)', () => {
+  const B64 = btoa(String.fromCharCode(0xDE, 0xED))
+
+  it('★ 同期は承認待ちの世代 (pending_own) を枠に書かず、承認済みと取り違えない', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([
+      entry('same', 10, { updatedAt: 'v-new', approved: false, native: true }),
+      entry('older', 11, { updatedAt: 'v-old' }),
+    ])
+    api.getVeinModuleTemplates.mockResolvedValue({
+      templates: [
+        // この端末の登録した世代 (手元の記録と同じ版): 承認待ちのまま持ち続ける
+        { employee_id: 'same', record: B64, updated_at: 'v-new', generation: 3, generation_state: 'pending_own' },
+        // 手元には承認済みの古い世代: 承認待ちの新しい世代では書き直さない
+        { employee_id: 'older', record: B64, updated_at: 'v-new', generation: 4, generation_state: 'pending_own' },
+        // 手元に何も無い: 承認待ちの世代は書かない (照合に使えない)
+        { employee_id: 'fresh', record: B64, updated_at: 'v-new', generation: 1, generation_state: 'pending_own' },
+      ],
+    })
+    const p = port()
+    expect(await mod.syncVeinModule(p)).toBe(true)
+    expect(p.syncWrite).not.toHaveBeenCalled()
+    expect(p.syncClear).not.toHaveBeenCalled()
+    expect(db.putVeinModuleEntry).not.toHaveBeenCalled()
+    expect(db.deleteVeinModuleEntry).not.toHaveBeenCalled()
+  })
+
+  it('★ 承認されて同じ版が承認済み (approved) で配られたら、承認済みにして世代の番号を覚える (枠は書き直さない)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([
+      entry('native', 10, { updatedAt: 'v-new', approved: false, native: true }),
+      entry('plain', 11, { updatedAt: 'v-new', approved: false }),
+    ])
+    api.getVeinModuleTemplates.mockResolvedValue({
+      templates: [
+        { employee_id: 'native', record: B64, updated_at: 'v-new', registered_device_id: 'dev-a', generation: 3, generation_state: 'approved' },
+        { employee_id: 'plain', record: B64, updated_at: 'v-new', registered_device_id: 'dev-a', generation: 5, generation_state: 'approved' },
+      ],
+    })
+    const p = port()
+    await mod.syncVeinModule(p)
+    expect(p.syncWrite).not.toHaveBeenCalled()
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith(entry('native', 10, { updatedAt: 'v-new', approved: true, native: true, registeredDeviceId: 'dev-a', generation: 3 }))
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith(entry('plain', 11, { updatedAt: 'v-new', approved: true, registeredDeviceId: 'dev-a', generation: 5 }))
+  })
+
+  it('★ 承認待ちのまま残った native の記録は、別の版の承認済みの世代が配られたら (取り消し・先に別の世代が承認) 書き直す', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([
+      entry('dead', 10, { updatedAt: 'v-mine', approved: false, native: true }),
+      entry('live', 11, { updatedAt: 'v-mine', approved: true, native: true }),
+    ])
+    api.getVeinModuleTemplates.mockResolvedValue({
+      templates: [
+        { employee_id: 'dead', record: B64, updated_at: 'v-other', generation: 4, generation_state: 'approved' },
+        // 承認済みの native はこれまでどおり残す
+        { employee_id: 'live', record: B64, updated_at: 'v-other', generation: 4, generation_state: 'approved' },
+      ],
+    })
+    const p = port()
+    await mod.syncVeinModule(p)
+    expect(p.syncWrite.mock.calls.map(c => c[0])).toEqual([10])
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ employeeId: 'dead', moduleId: 10, updatedAt: 'v-other', approved: true, generation: 4 }))
+    expect(db.putVeinModuleEntry).not.toHaveBeenCalledWith(expect.objectContaining({ employeeId: 'live' }))
+  })
+
+  it('同期で書いた記録の世代の番号を対応表に残す。世代を知らない古いサーバーは無しのまま', async () => {
+    api.getVeinModuleTemplates.mockResolvedValue({
+      templates: [
+        { employee_id: 'g', record: B64, updated_at: 'v1', generation: 2, generation_state: 'approved' },
+        { employee_id: 'old', record: B64, updated_at: 'v1' },
+      ],
+    })
+    await mod.syncVeinModule(port())
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ employeeId: 'g', generation: 2 }))
+    expect(db.putVeinModuleEntry.mock.calls.find(c => c[0].employeeId === 'old')![0].generation).toBeUndefined()
+  })
+
+  it('用意・覚えを消す: 書いた記録の世代の番号を対応表に残す', async () => {
+    api.getVeinModuleTemplate.mockResolvedValue({ employee_id: 'emp-1', record: B64, updated_at: 'v3', generation: 7, generation_state: 'approved' })
+    expect(await mod.prepareVeinModuleRecord(port(), 'emp-1')).toBe(10)
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ employeeId: 'emp-1', generation: 7 }))
+    db.putVeinModuleEntry.mockClear()
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 10)])
+    expect(await mod.relearnVeinModuleSlot(port(), 10)).toEqual({ rewritten: true, employeeId: 'emp-1' })
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ moduleId: 10, generation: 7 }))
+  })
+
+  it('入れ替えを止めてあるサーバー (rotated: false) には枠を書き直さない (覚えを残す)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12)])
+    api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: B64, updated_at: 'v9', rotated: false, generation: 2 })
+    const p = port()
+    expect(await mod.rotateVeinModuleRecord(p, { id: 12, record: new Uint8Array([7]) }, 'emp-1')).toBe(false)
+    expect(p.syncWrite).not.toHaveBeenCalled()
+    expect(db.deleteVeinModuleEntry).not.toHaveBeenCalled()
+    expect(db.putVeinModuleEntry).not.toHaveBeenCalled()
+  })
+
+  it('登録の自動承認の行に世代の番号を添える (無ければ添えない)', async () => {
+    const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+    mod.noteVeinEnrollApproval(12, { employee_id: 'e', updated_at: 'v1', device_record: true, approved: true, matched: 6, entries: 6, generation: 4 })
+    expect(snapshotVeinLines()).toContain('OTHERS=- GEN=4')
+  })
+})
