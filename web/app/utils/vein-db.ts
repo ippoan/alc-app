@@ -52,6 +52,11 @@ export interface VeinModuleEntry {
    */
   native?: boolean
   /**
+   * 枠に置いている記録の hash (`veinRecordHash`)。その場で撮った記録 (`native`) を書いたときだけ持つ。枠の記録は読み出さずに
+   * 同期が「端末が持っている記録」として報告する元にする (シリアルを読むと照合の邪魔になる)。無ければ報告できない
+   */
+  recordHash?: string
+  /**
    * サーバーから取って置いた記録の出どころ (`own` = この端末で撮った記録 / `other` = ほかの端末の記録 /
    * `composed` = 混ぜた記録 / `server` = 出どころを名乗らない古いサーバー / `trimmed` = 管理者が本を抜いた記録)。
    * 照合に置いた指で入れ替えた後は `own`。どの端末の記録を置いているかの診断用 (MCP の `vein_entries`)。無ければ分からない

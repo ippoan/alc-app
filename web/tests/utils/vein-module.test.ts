@@ -1928,6 +1928,58 @@ describe('書き直した報告 (postVeinDeviceSyncReport)', () => {
     expect(db.putVeinModuleEntry).not.toHaveBeenCalled()
   })
 
+  it('★ native の人 (同期が書き直さない) も、端末が持つ記録の hash (対応表の recordHash) と端末の版で報告する。サーバーの記録の hash ではない', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('rep-nat', 13, { updatedAt: 'v-dev', native: true, recordHash: 'aabbccddeeff' })])
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-nat', record: B64, updated_at: 'v-server' }] })
+    const p = port()
+    expect(await mod.syncVeinModule(p, { scope: 'manager-device' })).toBe(true)
+    await vi.waitFor(() => expect(callsFor('rep-nat')).toHaveLength(1))
+    expect(p.syncWrite).not.toHaveBeenCalled()
+    const [report, scope] = callsFor('rep-nat')[0]!
+    expect(scope).toBe('manager-device')
+    expect(report).toEqual({ employee_id: 'rep-nat', slot: 13, record_hash: 'aabbccddeeff', record_updated_at: 'v-dev', written_at: 'v-dev' })
+    // 同じ hash は重ねて送らない
+    await flush()
+    await mod.syncVeinModule(p, { scope: 'manager-device' })
+    await flush()
+    expect(callsFor('rep-nat')).toHaveLength(1)
+  })
+
+  it('native で hash が無く、版もサーバーと違う人は報告しない (枠を読むと照合の邪魔になる)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('rep-nohash', 14, { updatedAt: 'v-dev', native: true })])
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-nohash', record: B64, updated_at: 'v-server' }] })
+    expect(await mod.syncVeinModule(port())).toBe(true)
+    await flush()
+    expect(callsFor('rep-nohash')).toHaveLength(0)
+  })
+
+  it('★ native で hash が無い古い対応表でも、版がサーバーの配る版と同じなら、配った記録の hash を報告する', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('rep-old', 16, { updatedAt: 'v-same', native: true })])
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-old', record: B64, updated_at: 'v-same' }] })
+    const p = port()
+    expect(await mod.syncVeinModule(p)).toBe(true)
+    await vi.waitFor(() => expect(callsFor('rep-old')).toHaveLength(1))
+    expect(p.syncWrite).not.toHaveBeenCalled()
+    expect(callsFor('rep-old')[0]![0]).toEqual({ employee_id: 'rep-old', slot: 16, record_hash: await mod.veinRecordHash(B64), record_updated_at: 'v-same', written_at: 'v-same' })
+  })
+
+  it('veinBytesHash / reportVeinEnrolledRecord: バイト列の記録を base64 の文字列として数え、書いた直後の報告を鍵の種類つきで送る', async () => {
+    const bytes = new Uint8Array([0xDE, 0xED])
+    const hash = await mod.veinBytesHash(bytes)
+    expect(hash).toBe(await mod.veinRecordHash(B64))
+    mod.reportVeinEnrolledRecord('rep-enr', 15, hash, 'v-new', 'manager-device')
+    await vi.waitFor(() => expect(callsFor('rep-enr')).toHaveLength(1))
+    const [report, scope] = callsFor('rep-enr')[0]!
+    expect(scope).toBe('manager-device')
+    expect(report).toEqual({ employee_id: 'rep-enr', slot: 15, record_hash: hash, record_updated_at: 'v-new', written_at: expect.stringMatching(/^\d{4}-/) })
+    // 送れたら覚える: 次の同期 (hash が同じ native) は重ねて送らない
+    db.loadVeinModuleEntries.mockResolvedValue([entry('rep-enr', 15, { updatedAt: 'v-new', native: true, recordHash: hash })])
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-enr', record: B64, updated_at: 'v-server' }] })
+    await mod.syncVeinModule(port(), { scope: 'manager-device' })
+    await flush()
+    expect(callsFor('rep-enr')).toHaveLength(1)
+  })
+
   it('★ 同じ hash を報告済みなら送らない (書き直しで送った分も覚える)。記録が変われば送る。鍵の種類ごとに別', async () => {
     db.loadVeinModuleEntries.mockResolvedValue([entry('rep-once', 12, { updatedAt: 'v1' })])
     api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-once', record: B64, updated_at: 'v1' }] })
