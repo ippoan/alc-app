@@ -62,6 +62,8 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
   const pos = ref('')
   /** 失敗・終わりの理由 */
   const message = ref('')
+  /** 再生を頼んでから最初の映像の位置が来るまで (録画を読み込み中。くるくるを出す) */
+  const buffering = ref(false)
   const dl = ref<CamRecDownload | null>(null)
   let chunks: ArrayBuffer[] = []
   /** 受け取ったバイト数 (sending の間) */
@@ -76,6 +78,7 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
     playing.value = false
     pos.value = ''
     message.value = ''
+    buffering.value = false
     dl.value = null
     chunks = []
   }
@@ -147,6 +150,7 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
         return
       case 'state':
         playing.value = msg.state === 'playing'
+        buffering.value = playing.value
         pos.value = playing.value ? (msg.from ?? '') : ''
         message.value = msg.message ?? ''
         return
@@ -157,6 +161,7 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
         if (playing.value && msg.time) {
           pos.value = msg.time
           message.value = ''
+          buffering.value = false
         }
         return
       case 'note':
@@ -198,7 +203,7 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
 
   /** `from`: `YYYY-MM-DDTHH:MM[:SS]` */
   function play(from: string) {
-    send({ action: 'play', from })
+    if (send({ action: 'play', from })) buffering.value = true
   }
 
   function live() {
@@ -226,6 +231,7 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
     hours: readonly(hours),
     loading: readonly(loading),
     playing: readonly(playing),
+    buffering: readonly(buffering),
     pos: readonly(pos),
     message: readonly(message),
     dl: readonly(dl),

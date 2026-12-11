@@ -72,6 +72,25 @@ describe('useCamRec', () => {
     expect(sent(ch)).toEqual([{ type: 'rec', action: 'days' }, { type: 'rec', action: 'day', date: '2026-12-10' }])
   })
 
+  it('再生を頼んでから最初の位置が来るまで読み込み中 (buffering)', () => {
+    const { rec, ch } = setup()
+    expect(rec.buffering.value).toBe(false)
+    rec.play('2026-12-10T12:00:00')
+    expect(rec.buffering.value).toBe(true)
+    ch.emit('message', { type: 'rec', event: 'state', state: 'playing', from: '2026-12-10 12:00:00' })
+    expect(rec.buffering.value).toBe(true)
+    ch.emit('message', { type: 'rec', event: 'pos', time: '2026-12-10 12:00:01' })
+    expect(rec.buffering.value).toBe(false)
+    // 終わり・閉じたチャネルでも解く
+    ch.emit('message', { type: 'rec', event: 'state', state: 'playing' })
+    expect(rec.buffering.value).toBe(true)
+    ch.emit('message', { type: 'rec', event: 'state', state: 'live', message: '失敗' })
+    expect(rec.buffering.value).toBe(false)
+    ch.readyState = 'closing'
+    rec.play('2026-12-10T12:00:00')
+    expect(rec.buffering.value).toBe(false)
+  })
+
   it('再生・位置・ライブに戻る・終わりの理由', () => {
     const { rec, ch } = setup()
     rec.play('2026-12-10T12:00:00')
