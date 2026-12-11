@@ -701,7 +701,7 @@ function onRoleTabClick(role: RoleTab) {
                インストールする (Refs ippoan/alc-app-s3#135) -->
           <BloodPressureMeasurement v-if="driverSubTab === 'bp'" class="flex-1 min-h-0" />
           <!-- 指静脈の登録 (血圧測定の画面の入口と同じ画面)。閉じたら通常点呼へ -->
-          <div v-if="driverSubTab === 'vein_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4">
+          <div v-if="driverSubTab === 'vein_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
             <VeinRegistration close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
           </div>
           <!-- 指静脈の個体値の計測 (端末の癖)。閉じたら通常点呼へ -->
@@ -777,7 +777,7 @@ function onRoleTabClick(role: RoleTab) {
     </div>
     <DeviceSettings v-if="showSeatMenu && managerView === 'device'" manager-seat class="flex-1 min-h-0" />
     <!-- 指静脈の登録 (運行者の画面の ≡ と同じ画面)。閉じたら運行管理者の画面へ -->
-    <div v-if="showSeatMenu && managerView === 'vein_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4">
+    <div v-if="showSeatMenu && managerView === 'vein_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
       <VeinRegistration scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
     </div>
     <!-- 指静脈の個体値の計測 (運行者の画面の ≡ と同じ画面)。閉じたら運行管理者の画面へ -->
