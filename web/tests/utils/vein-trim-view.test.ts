@@ -52,8 +52,12 @@ describe('端末ごとの配信の表記 (Refs ippoan/alc-app#745)', () => {
 
   it('配っている記録: 枚数・外し済み・種類。枚数が読めなければ枚数不明、一時除外は配らない', () => {
     expect(servedRecordText(dev())).toBe('4 枚 (基の記録)')
-    expect(servedRecordText(dev({ removed_indexes: [5, 0], record_kind: 'own' }))).toBe('4 枚・外し済み 1,6枚目 (端末ごとの記録)')
-    expect(servedRecordText(dev({ record_count: null, record_kind: 'other' }))).toBe('枚数不明 (他の端末の記録)')
+    expect(servedRecordText(dev({ removed_indexes: [5, 0], record_kind: 'own' }))).toBe('4 枚・外し済み 1,6枚目 (この端末で撮った記録)')
+    expect(servedRecordText(dev({ record_count: null, record_kind: 'other' }))).toBe('枚数不明 (他の端末から引き継ぎ)')
+    expect(servedRecordText(dev({ record_kind: 'other', source_device_id: 'src' }))).toBe('4 枚 (srcから引き継ぎ)')
+    expect(servedRecordText(dev({ record_kind: 'other', source_device_id: 'src' }), id => `ラベル-${id}`)).toBe('4 枚 (ラベル-srcから引き継ぎ)')
+    // 古いサーバーの composed など、知らない種類は落とさず「不明」
+    expect(servedRecordText(dev({ record_kind: 'composed' }))).toBe('4 枚 (不明)')
     expect(servedRecordText(dev({ record_kind: 'excluded', record_count: null }))).toBe('配らない (一時除外中)')
   })
 

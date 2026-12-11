@@ -21,7 +21,6 @@ export interface VeinShotView {
   employeeId: string
   /** 認証ログを送った鍵 (登録の記録を同じ鍵・同じ組み方で引く) */
   scope: RequestTokenScope
-  pick?: 'own'
   /** 置いた時刻 (ms) */
   at: number
 }

@@ -952,13 +952,12 @@ export async function putVeinModuleDeviceRecord(
  * `studyRecord` (枠を覚えごと読んだ記録) を渡すと `study_record` で載せ、サーバーは撮った 1 本の入れ替えをせず、覚えから
  * 本人の件を選んで良くなるときだけ 1 本入れ替える (結果は `refine`。Refs ippoan/alc-app#817)。`record` が null (素の照合で
  * 当たった回は撮った 1 本が無い) なら body に入れず、覚えから選ぶだけになる (Refs ippoan/alc-app#813)。
- * `pick` は端末の設定どおり (`own` = 混ぜずに選んだ記録が元、無し = 混ぜた記録が元)。鍵の選び方は
+ * 元にする記録はサーバーが決める (この端末で撮った記録、無ければ他の端末と基のうち新しいほう)。鍵の選び方は
  * {@link putVeinModuleDeviceRecord} と同じ
  */
 export async function rotateVeinModuleDeviceRecord(
   employeeId: string,
   record: Uint8Array | null,
-  pick: 'own' | undefined,
   scope: RequestTokenScope = 'default',
   studyRecord?: Uint8Array,
 ): Promise<VeinRotateResult> {
@@ -970,7 +969,6 @@ export async function rotateVeinModuleDeviceRecord(
       method: 'POST',
       body: JSON.stringify({
         ...(record ? { record: bytesToBase64(record) } : {}),
-        ...(pick ? { pick } : {}),
         ...(studyRecord ? { study_record: bytesToBase64(studyRecord) } : {}),
       }),
     },
@@ -994,18 +992,17 @@ export async function checkVeinModuleStudy(
   return proxyRequest<VeinStudyCheckResult>(
     `/api/vein/templates/${encodeURIComponent(employeeId)}/module/devices/study-check`,
     jwt,
-    { method: 'POST', body: JSON.stringify({ study_record: bytesToBase64(studyRecord), keep: opts.keep, pick: opts.pick, slot: opts.slot }) },
+    { method: 'POST', body: JSON.stringify({ study_record: bytesToBase64(studyRecord), keep: opts.keep, slot: opts.slot }) },
   )
 }
 
 /**
  * {@link checkVeinModuleStudy} の任意の指定 (ippoan/alc-vein-worker#58)。`keep` = 越えた件をこの端末の履歴に足し、
- * 覚え込みの記録 (`kept_study`) を組んで返させる (既定 false)。`pick` は rotate と同じ (`'own'` = その場で撮った記録)。
+ * 覚え込みの記録 (`kept_study`) を組んで返させる (既定 false)。
  * `slot` = 確かめる枠 (日報の「覚えの確かめ」に載せる。Refs ippoan/alc-app#813)
  */
 export interface VeinStudyCheckOptions {
   keep?: boolean
-  pick?: 'own'
   slot?: number
 }
 
@@ -1118,8 +1115,6 @@ export interface VeinAuthShotFields {
   }
   firmware: string | null
   captured_at: string
-  /** 端末が今どちらの組み方で記録を取っているか (`own` / 無し)。サーバーが本人の記録を同じ組み方で組んで判定する */
-  pick?: 'own'
 }
 
 /**
@@ -1198,13 +1193,8 @@ export interface ApiVeinModuleRecord {
   /** 登録した端末の id (端末の token の sub)。分からなければ null / 無し (古いサーバー) */
   registered_device_id?: string | null
   /**
-   * 端末の token で取ったとき、その端末向けに組んだ記録か (その端末で撮った 3 本 + 他端末の新しい 3 本)。
-   * 端末の token でない・古いサーバーでは無し
-   */
-  composed?: boolean
-  /**
-   * `pick: 'own'` で取ったときの出どころ (`own` = その端末で撮った記録 / `other` = 他の端末の最新。混ぜていない)。
-   * `pick` を付けない・古いサーバーでは無し
+   * 端末の token で取ったときの出どころ (`own` = その端末で撮った記録 / `other` = 他の端末から引き継いだ記録。混ぜていない)。
+   * 基の記録・端末の token でない・古いサーバーでは無し
    */
   source?: 'own' | 'other'
   /**
@@ -1216,13 +1206,12 @@ export interface ApiVeinModuleRecord {
 
 /**
  * 承認済みのモジュールの記録を全件取る (端末のモジュールへ書き戻す元、Refs ippoan/alc-app#436)。
- * `pick: 'own'` なら混ぜずに選んだ記録 (その端末で撮った記録、無ければ他の端末の最新。Refs ippoan/alc-app-s3#352)。
+ * 記録は混ぜずに選ぶ (その端末で撮った記録、無ければ他の端末と基のうち新しいほう。Refs ippoan/alc-app-s3#352)。
  * 端末の鍵で取ると、その端末で外している人 (`excluded_employee_ids`) と本を抜いた記録にしている人
  * (`trimmed_employee_ids`) が付く (Refs ippoan/alc-app#745。古いサーバーは付けない)
  */
-export async function getVeinModuleTemplates(scope: RequestTokenScope = 'default', pick?: 'own'): Promise<VeinModuleTemplatesResponse> {
-  const query = pick ? `?pick=${pick}` : ''
-  return request<VeinModuleTemplatesResponse>(`/api/vein/module-templates${query}`, {}, scope)
+export async function getVeinModuleTemplates(scope: RequestTokenScope = 'default'): Promise<VeinModuleTemplatesResponse> {
+  return request<VeinModuleTemplatesResponse>('/api/vein/module-templates', {}, scope)
 }
 
 /** {@link getVeinModuleTemplates} の応答 */
@@ -1237,7 +1226,7 @@ export interface VeinModuleTemplatesResponse {
  * 全員分 (100 人で 1 MB) を取らずに済む。`employee_id` で絞れない古いサーバーは全件を返すので、その中から引く。
  * 承認済みの記録が無ければ undefined
  */
-export async function getVeinModuleTemplate(employeeId: string, opts: { pick?: 'own'; scope?: RequestTokenScope } = {}): Promise<ApiVeinModuleRecord | undefined> {
+export async function getVeinModuleTemplate(employeeId: string, opts: { scope?: RequestTokenScope } = {}): Promise<ApiVeinModuleRecord | undefined> {
   return (await getVeinModuleTemplateOrExclusion(employeeId, opts)).template
 }
 
@@ -1248,9 +1237,8 @@ export async function getVeinModuleTemplate(employeeId: string, opts: { pick?: '
  * `trimmed` は、この端末でその人の記録から管理者が本を抜いているか (照合は抜いた記録で通す。登録し直しを案内する)。
  * 付けないサーバーでは false
  */
-export async function getVeinModuleTemplateOrExclusion(employeeId: string, opts: { pick?: 'own'; scope?: RequestTokenScope } = {}): Promise<{ template: ApiVeinModuleRecord | undefined; excluded: boolean; trimmed: boolean }> {
+export async function getVeinModuleTemplateOrExclusion(employeeId: string, opts: { scope?: RequestTokenScope } = {}): Promise<{ template: ApiVeinModuleRecord | undefined; excluded: boolean; trimmed: boolean }> {
   const query = new URLSearchParams({ employee_id: employeeId })
-  if (opts.pick) query.set('pick', opts.pick)
   const res = await request<{ templates: ApiVeinModuleRecord[]; excluded?: boolean; trimmed?: boolean }>(`/api/vein/module-templates?${query}`, {}, opts.scope ?? 'default')
   return { template: res.templates.find(t => t.employee_id === employeeId), excluded: res.excluded === true, trimmed: res.trimmed === true }
 }
@@ -1318,8 +1306,10 @@ export async function postVeinDeviceSyncReport(report: VeinDeviceSyncReport, sco
 /** 端末 1 台に配っている記録の見え方 (`GET /api/vein/templates/{id}/served-devices` の 1 件) */
 export interface ApiVeinServedDevice {
   device_id: string
-  /** `base` 基の記録のまま / `composed` 混ぜた記録 / `own` 端末ごとの記録 / `other` 他の端末の記録 (pick=own) / `trimmed` 端末ごとの印 / `excluded` 一時除外で何も配らない */
-  record_kind: 'base' | 'composed' | 'own' | 'other' | 'trimmed' | 'excluded'
+  /** `base` 基の記録のまま / `own` この端末で撮った記録 / `other` 他の端末から引き継いだ記録 (元は `source_device_id`) / `trimmed` 端末ごとの印 / `excluded` 一時除外で何も配らない */
+  record_kind: 'base' | 'own' | 'other' | 'trimmed' | 'excluded'
+  /** `other` のとき、引き継いだ元の端末 ID。古いサーバー・`other` 以外では無し */
+  source_device_id?: string
   record_count: number | null
   updated_at: string | null
   record_hash: string | null
@@ -1495,7 +1485,7 @@ export interface ApiVeinActiveTrim {
 export interface ApiVeinTrimCandidates {
   employee_id: string
   device_id: string
-  record_kind: 'composed' | 'own' | 'other' | 'stored'
+  record_kind: 'own' | 'other' | 'stored'
   templates: ApiVeinTrimTemplate[]
   partner_source: 'record' | 'capture' | null
   active_trim: ApiVeinActiveTrim | null
@@ -1503,13 +1493,12 @@ export interface ApiVeinTrimCandidates {
 
 /**
  * 重複の相手 (B) の、その端末へ配っている記録の本ごとの見立てを取る (管理者だけ。Refs ippoan/alc-app#745)。
- * `partnerId` は登録しようとした人 (A。省略すると相手なしで、本人の他の本との点数だけ。付けないとクエリに出さない)、`pick: 'own'` はその端末が混ぜない記録を使うとき (抜くときにも同じものを渡す)。
+ * `partnerId` は登録しようとした人 (A。省略すると相手なしで、本人の他の本との点数だけ。付けないとクエリに出さない)。
  * 口が無い古いサーバー・B に承認済みの記録が無い (どちらも 404) ときは null (画面は節を出さない)
  */
-export async function getVeinTrimCandidates(employeeId: string, deviceId: string, partnerId?: string, pick?: 'own'): Promise<ApiVeinTrimCandidates | null> {
+export async function getVeinTrimCandidates(employeeId: string, deviceId: string, partnerId?: string): Promise<ApiVeinTrimCandidates | null> {
   const query = new URLSearchParams({ employee_id: employeeId, device_id: toColonDeviceId(deviceId) })
   if (partnerId) query.set('partner_id', partnerId)
-  if (pick) query.set('pick', pick)
   try {
     return await request<ApiVeinTrimCandidates>(`/api/vein/record-trims/candidates?${query}`, {}, 'admin')
   }
@@ -1534,10 +1523,10 @@ export interface ApiVeinRecordTrim {
  * B の記録からその端末の分だけ本を抜く (管理者だけ、`POST /api/vein/record-trims`。Refs ippoan/alc-app#745)。
  * 端末は次の同期で抜いた記録に書き直す。元に戻すまで、または B がその端末で登録し直すまで効く
  */
-export async function createVeinRecordTrim(employeeId: string, deviceId: string, removeIndexes: number[], pick?: 'own'): Promise<ApiVeinRecordTrim> {
+export async function createVeinRecordTrim(employeeId: string, deviceId: string, removeIndexes: number[]): Promise<ApiVeinRecordTrim> {
   return request<ApiVeinRecordTrim>('/api/vein/record-trims', {
     method: 'POST',
-    body: JSON.stringify({ employee_id: employeeId, device_id: toColonDeviceId(deviceId), remove_indexes: removeIndexes, ...(pick ? { pick } : {}) }),
+    body: JSON.stringify({ employee_id: employeeId, device_id: toColonDeviceId(deviceId), remove_indexes: removeIndexes }),
   }, 'admin')
 }
 

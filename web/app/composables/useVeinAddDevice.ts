@@ -4,9 +4,7 @@
  * **この端末で撮った指を、この端末の分としてサーバーへ足す**。承認は挟まない。
  *
  * 手順: その人のモジュールの ID に `VEIN ENROLL` (その場で登録) → 記録を `PUT …/module/devices` で預ける →
- * 端末の設定 (`vein-added-finger-mode`) に従ってモジュールに置く:
- * - `native` … その場で撮った記録のまま置く。対応表に `native: true` で残し、同期は書き換えない
- * - `mixed` (既定) … 続けて同期を走らせ、サーバーが組んだ記録 (この端末の 3 本 + 他端末の新しい 3 本) を書く
+ その場で撮った記録のままモジュールに置く。対応表に `native: true` で残し、同期は書き換えない
  *
  * 失敗したらモジュールに残さない (`VEIN SYNC CLEAR`)。対応表からも外してあるので、次の同期が
  * サーバーの記録を書き直す。
@@ -14,9 +12,8 @@
 import { apiErrorCode, putVeinModuleDeviceRecord } from '~/utils/api'
 import type { RequestTokenScope, VeinEnrollNear } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry } from '~/utils/vein-db'
-import { allocateOrEvictVeinModuleId, noteVeinEnrollNear, noteVeinModuleRecord, syncVeinModule } from '~/utils/vein-module'
+import { allocateOrEvictVeinModuleId, noteVeinEnrollNear, noteVeinModuleRecord } from '~/utils/vein-module'
 import type { VeinModulePort } from '~/utils/vein-module'
-import { readVeinAddedFingerMode } from '~/utils/vein-added-finger-mode'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE, veinErrorMessage } from '~/composables/useVeinEnroll'
 import { appendDiag } from '~/utils/serialDiagLog'
@@ -75,12 +72,10 @@ export async function addThisDeviceFinger(
     if (apiErrorCode(e) === 'no_approved_module_record') throw new Error(VEIN_ADD_NO_RECORD_MESSAGE)
     throw e
   }
-  // どちらの設定でも、まず「その場の記録を置いた」と対応表に残す。設定が mixed なら、続く同期が
-  // この人を (native の記録は版が同じでも) 書き直す。書き直せなくても次の同期が直す
+  // 「その場の記録を置いた」と対応表に残す (同期は native の記録を書き換えない)
   await putVeinModuleEntry({ employeeId, moduleId: id, updatedAt: saved.updated_at, approved: true, native: true })
   noteVeinModuleRecord(id, 'native')
   void noteVeinEnrollNear(id, saved.near)
-  if (readVeinAddedFingerMode() === 'mixed') await syncVeinModule(port, { scope })
 }
 
 /** 画面用: 足す操作の状態。`scope` はその画面がサーバーへ送るときの鍵 */

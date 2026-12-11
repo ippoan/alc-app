@@ -454,7 +454,7 @@ function detailLink(r: Row) {
                   <tr v-for="d in r.dev.devices" :key="d.device_id" data-testid="vrl-device" class="border-t border-gray-200 align-top" :class="servedWarning(d) ? 'bg-amber-50' : ''">
                     <td class="py-1 pr-2" data-testid="vrl-device-name">{{ deviceLabel(d.device_id) }}</td>
                     <td class="py-1 pr-2">
-                      <span data-testid="vrl-device-record">{{ servedRecordText(d) }}</span>
+                      <span data-testid="vrl-device-record">{{ servedRecordText(d, deviceLabel) }}</span>
                       <span v-if="servedWarning(d)" data-testid="vrl-device-warning" class="block font-bold text-amber-700">{{ servedWarning(d) }}</span>
                     </td>
                     <td class="py-1 pr-2" data-testid="vrl-device-sync" :class="d.sync.state === 'synced' ? 'text-green-700' : d.sync.state === 'stale' ? 'text-amber-700' : 'text-gray-500'">{{ servedSyncText(d) }}</td>

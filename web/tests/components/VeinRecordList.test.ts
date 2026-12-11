@@ -270,7 +270,7 @@ describe('VeinRecordList', () => {
       base: {},
       devices: [
         served('dev-1', { removed_indexes: [0, 5], base_trim: { ...trim16, effective: true }, sync: sync('synced', '2026-12-11T03:25:00Z') }),
-        served('dev-2', { record_kind: 'composed', record_count: 6, sync: sync('stale', '2026-12-10T01:00:00Z'), base_trim: { ...trim16, effective: false, overridden_by: 'device_record' } }),
+        served('dev-2', { record_kind: 'other', source_device_id: 'dev-1', record_count: 6, sync: sync('stale', '2026-12-10T01:00:00Z'), base_trim: { ...trim16, effective: false, overridden_by: 'device_record' } }),
         served('dev-4', { record_kind: 'excluded', record_count: null, record_hash: null }),
         served('alarm:0123456789abcdef', { record_kind: 'trimmed', record_count: 3, removed_indexes: [0], base_trim: { ...trim16, effective: false, overridden_by: 'device_trim' }, sync: sync('stale') }),
         served('dev-9'),
@@ -287,7 +287,7 @@ describe('VeinRecordList', () => {
     expect(dev.map(d => d.find('[data-testid="vrl-device-name"]').text())).toEqual(['事務所', '倉庫', '駐車場', '二階', 'dev-9'])
     expect(dev.map(d => d.find('[data-testid="vrl-device-record"]').text())).toEqual([
       '4 枚・外し済み 1,6枚目 (基の記録)',
-      '6 枚 (混ぜた記録)',
+      '6 枚 (事務所から引き継ぎ)',
       '配らない (一時除外中)',
       '3 枚・外し済み 1枚目 (端末ごとに外した記録)',
       '4 枚 (基の記録)',
