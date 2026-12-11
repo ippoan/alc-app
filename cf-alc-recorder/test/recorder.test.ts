@@ -994,7 +994,7 @@ describe("/watch-timecard の振る舞い", () => {
   });
 
   it("★ ブラウザ打刻の card_kind は知っている語のときだけ残す (打刻履歴の免許証/IC の印)", async () => {
-    const kinds = ["license", "felica_idm", "nfca_uid", "LICENSE", "other", 42];
+    const kinds = ["license", "felica_idm", "nfca_uid", "manual", "LICENSE", "other", 42];
     for (const cardKind of kinds) {
       const res = await punchViaHttp("tenant-1", "device-kiosk-1", { card_id: "KKKK", card_kind: cardKind });
       expect(res.status).toBe(202);
@@ -1004,6 +1004,7 @@ describe("/watch-timecard の振る舞い", () => {
       { card_id: "KKKK", card_kind: "license" },
       { card_id: "KKKK", card_kind: "felica_idm" },
       { card_id: "KKKK", card_kind: "nfca_uid" },
+      { card_id: "KKKK", card_kind: "manual" },
       { card_id: "KKKK" },
       { card_id: "KKKK" },
       { card_id: "KKKK" },

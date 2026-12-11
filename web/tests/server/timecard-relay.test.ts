@@ -141,8 +141,8 @@ describe('buildRecorderTimecardPunchForward', () => {
     })
   })
 
-  it('normalizeCardKind は 3 語だけ通し、それ以外は載せない (打刻は止めない)', () => {
-    for (const k of ['license', 'felica_idm', 'nfca_uid']) expect(normalizeCardKind(k)).toBe(k)
+  it('normalizeCardKind は 4 語だけ通し、それ以外は載せない (打刻は止めない)', () => {
+    for (const k of ['license', 'felica_idm', 'nfca_uid', 'manual']) expect(normalizeCardKind(k)).toBe(k)
     for (const k of [undefined, null, 42, '', 'LICENSE', 'other']) expect(normalizeCardKind(k)).toBeUndefined()
   })
 })

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { cardKindOf } from '~/utils/card-kind'
+import { cardKindOf, punchCardKindOf } from '~/utils/card-kind'
 
 describe('card-kind', () => {
   it('license は license', () => {
@@ -12,6 +12,15 @@ describe('card-kind', () => {
 
   it('nfca_uid は other', () => {
     expect(cardKindOf('nfca_uid')).toBe('other')
+  })
+
+  it('manual (画面で社員番号を打った打刻) は manual', () => {
+    expect(cardKindOf('manual')).toBe('manual')
+  })
+
+  it('機体の card_kind= は manual を名乗れない', () => {
+    expect(punchCardKindOf('manual')).toBeUndefined()
+    expect(punchCardKindOf('license')).toBe('license')
   })
 
   it('null は unknown (「その他」に倒さない)', () => {

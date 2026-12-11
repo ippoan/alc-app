@@ -206,7 +206,10 @@ defineExpose({ reload, highlight })
               >免許証</span><span
                 v-else-if="p.cardKind === 'other'"
                 class="inline-block mr-1 px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700"
-              >IC</span>{{ p.name }}<template v-if="p.tenko">
+              >IC</span><span
+                v-else-if="p.cardKind === 'manual'"
+                class="inline-block mr-1 px-1.5 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800"
+              >手入力</span>{{ p.name }}<template v-if="p.tenko">
                 <span
                   data-testid="today-punch-tenko"
                   class="inline-block ml-1 px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800"
