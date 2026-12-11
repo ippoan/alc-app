@@ -1310,6 +1310,8 @@ export interface ApiVeinServedDevice {
   record_kind: 'base' | 'own' | 'other' | 'trimmed' | 'excluded'
   /** `other` のとき、引き継いだ元の端末 ID。古いサーバー・`other` 以外では無し */
   source_device_id?: string
+  /** `other` のとき、引き継ぎ元の端末の印 (本を抜いた記録) を配っているなら true (そうでなければ無し)。`removed_indexes` はその印で外した本 */
+  source_trimmed?: boolean
   record_count: number | null
   updated_at: string | null
   record_hash: string | null

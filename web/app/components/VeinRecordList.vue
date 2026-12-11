@@ -9,6 +9,8 @@ import {
   listVeinDeviceExclusions,
   getVeinServedDevices,
   getVeinTrimCandidates,
+  createVeinRecordTrim,
+  revertVeinRecordTrim,
   listVeinFleet,
   revertVeinBaseTrim,
   type ApiVeinServedDevice,
@@ -24,7 +26,8 @@ import { UNNAMED_DEVICE } from '~/utils/device-name'
  * 登録した端末はサーバーの記録 (`GET /api/vein/module-templates` の `registered_device_id`) から取る (一時除外の「登録した端末以外」に使う)。
  * 本の判定は、その人の登録した端末で実際に使っている記録で見る。その端末に端末ごとの記録 (`own` / `other` / `trimmed`) があれば
  * `GET /api/vein/record-trims/candidates`、無ければ基の記録 (`GET /api/vein/templates/{id}/base-trim`)。どちらかは行の印に出す。
- * 「抜く」は基の記録を書き換える (`POST .../base-trim`。全端末に効く) ので、基の記録を判定している行だけに出す
+ * 「抜く」は判定している記録に対して行う: 基の記録の行は基の記録を書き換える (`POST .../base-trim`。全端末に効く)、
+ * 端末の記録の行はその端末の印 (`POST /api/vein/record-trims`。その端末と、その記録を引き継いでいる端末に効く)
  * - 合わない本 1〜2 本: 基の記録から抜く候補 (自動で選ぶ)。3 本以上: 登録し直し (自動では選ばない)
  * - 抜けるのは最大 2 本・残り 4 本以上 (元の本が 4 本以下なら画面では抜けない。5 本なら 1 本まで)
  * - 「登録した端末以外から一時除外」: 端末の一覧のうち登録した端末以外の全端末へ一時除外を 1 人 1 クリックで
@@ -55,6 +58,10 @@ interface DevState {
 /** 端末の記録を判定している行の印 (基の記録の行は null) */
 interface DeviceSource {
   updatedAt: string | null
+  /** その端末で効いている印 (`record-trims`) の id。印が無い (端末の記録のまま・引き継ぎ元の印) なら null */
+  trimId: string | null
+  /** 引き継ぎ元の端末の印で外してある記録か (戻すのは引き継ぎ元の端末の行) */
+  fromSource: boolean
 }
 
 interface Row {
@@ -191,14 +198,16 @@ async function applyDeviceRecord(r: Row): Promise<void> {
   try {
     const c = await getVeinTrimCandidates(r.employeeId, r.registered)
     if (!c) return
-    const removed = d.removed_indexes
-    r.device = { updatedAt: d.updated_at }
+    // 外してある枚: その端末の印 (応答の templates は印を付ける前の全枚)。無ければ引き継ぎ元の印で外してある枚
+    const fromSource = !c.active_trim && d.source_trimmed === true
+    const removed = c.active_trim?.removed_indexes ?? (fromSource ? d.removed_indexes : [])
+    r.device = { updatedAt: d.updated_at, trimId: c.active_trim?.id ?? null, fromSource }
     r.all = c.templates
     r.removed = removed
-    r.trimmedAt = null
+    r.trimmedAt = c.active_trim?.created_at ?? null
     r.templates = c.templates.filter(t => !removed.includes(t.index))
-    r.books = []
-    r.checked = false
+    r.books = removed.length > 0 ? [] : autoSelectBooks(r.templates).slice(0, maxRemovable(r.all.length))
+    r.checked = r.books.length > 0
     r.reenroll = needsReenroll(r.templates)
   }
   catch (e) {
@@ -226,9 +235,8 @@ function maxOf(r: Row): number {
   return maxRemovable(r.all.length)
 }
 
-/** 基の記録を判定している行だけが、基の記録から枚を外せる (端末の記録の行では外す操作を出さない) */
 function canTrim(r: Row): boolean {
-  return !r.device && maxOf(r) > 0
+  return maxOf(r) > 0
 }
 
 function toggleBook(r: Row, index: number, on: boolean): void {
@@ -271,20 +279,33 @@ async function copyReenroll(): Promise<void> {
 /** 抜ける状態の人 (チェック済みで、上限の本数以内。抜いている人は選び直したとき) */
 const targets = computed(() => rows.value.filter(r => r.checked && canTrim(r) && r.books.length > 0 && r.removed.length + r.books.length <= maxOf(r)))
 const totalBooks = computed(() => targets.value.reduce((n, r) => n + r.books.length, 0))
+/** 抜く人のうち、端末の記録の行 (端末の印にする人) */
+const deviceTargets = computed(() => targets.value.filter(r => r.device).length)
 const confirming = ref(false)
 
-/** 基の記録から、選んだ人を順に抜く (全端末に効く)。失敗した人は行に出して続け、終わったら読み直す。409 は読み直しを案内する */
+/**
+ * 選んだ人を順に抜く。基の記録の行は基の記録から (全端末に効く)、端末の記録の行はその端末の印として (その端末と引き継いでいる端末に効く)。
+ * 失敗した人は行に出して続け、終わったら読み直す。サーバーの断り (4 枚未満など) と 409 の読み直しの案内は行に出す
+ */
 async function bulkTrim(): Promise<void> {
   confirming.value = false
   busy.value = true
   message.value = null
   const failed = new Map<string, string>()
-  let ok = 0
+  let baseOk = 0
+  let deviceOk = 0
   for (const r of targets.value) {
     try {
-      // 基の記録は退避した元から組み直すので、追加で抜くときは「抜き済み + 新しく選んだ本」を送る
-      await createVeinBaseTrim(r.employeeId, [...r.removed, ...r.books].sort((a, b) => a - b))
-      ok++
+      // どちらも抜く前の記録から組み直すので、追加で抜くときは「抜き済み + 新しく選んだ本」を送る
+      const indexes = [...r.removed, ...r.books].sort((a, b) => a - b)
+      if (r.device && r.registered) {
+        await createVeinRecordTrim(r.employeeId, r.registered, indexes)
+        deviceOk++
+      }
+      else {
+        await createVeinBaseTrim(r.employeeId, indexes)
+        baseOk++
+      }
     }
     catch (e) {
       failed.set(r.employeeId, `外せませんでした: ${baseTrimErrorText(e)}`)
@@ -292,17 +313,22 @@ async function bulkTrim(): Promise<void> {
   }
   await load()
   for (const r of rows.value) r.error = failed.get(r.employeeId) ?? r.error
-  message.value = `${ok} 人の基の記録から枚を外しました${failed.size ? `。${failed.size} 人は失敗しました` : ''}`
+  const done = [
+    ...(baseOk > 0 || deviceOk === 0 ? [`${baseOk} 人の基の記録から枚を外しました`] : []),
+    ...(deviceOk > 0 ? [`${deviceOk} 人の端末の記録から枚を外しました`] : []),
+  ].join('。')
+  message.value = `${done}${failed.size ? `。${failed.size} 人は失敗しました` : ''}`
   busy.value = false
 }
 
-/** 基の記録から抜いた本を元に戻して読み直す */
+/** 抜いた本を元に戻して読み直す。基の記録の行は基の記録を、端末の記録の行はその端末の印を戻す */
 async function revertTrim(r: Row): Promise<void> {
   r.revertConfirm = false
   if (r.removed.length === 0) return
   busy.value = true
   try {
-    await revertVeinBaseTrim(r.employeeId)
+    if (r.device) await revertVeinRecordTrim(r.device.trimId!)
+    else await revertVeinBaseTrim(r.employeeId)
     await load()
   }
   catch (e) {
@@ -454,18 +480,20 @@ function detailLink(r: Row) {
                 </span>
               </template>
               <span v-if="limitNote(r)" data-testid="vrl-limit" class="text-amber-700">{{ limitNote(r) }}</span>
-              <span v-if="r.device" data-testid="vrl-device-note" class="block text-gray-500">端末の記録の枚は、ここからは外せません (外す操作は基の記録の行だけです)</span>
-              <button v-if="mismatchCount(r) > 0 && !r.device" class="ml-1 text-gray-500 underline" data-testid="vrl-reselect" :disabled="busy" @click="reselect(r)">合わない枚を選ぶ</button>
+              <span v-if="r.device" data-testid="vrl-device-note" class="block text-gray-500">外すのは端末の記録です (この端末と、この記録を引き継いでいる端末に効きます。基の記録は変わりません)</span>
+              <button v-if="mismatchCount(r) > 0" class="ml-1 text-gray-500 underline" data-testid="vrl-reselect" :disabled="busy" @click="reselect(r)">合わない枚を選ぶ</button>
             </td>
             <td class="py-2 pr-2" data-testid="vrl-mismatch">{{ mismatchCount(r) }}</td>
             <td class="py-2 pr-2" data-testid="vrl-status" :class="r.reenroll ? 'font-bold text-amber-700' : ''">{{ statusOf(r) }}</td>
             <td class="py-2 pr-2">
-              <template v-if="r.removed.length > 0 && !r.device">
+              <template v-if="r.removed.length > 0">
                 <span data-testid="vrl-trimmed">{{ removedSummary(r.removed) }}</span>
-                <span class="block text-xs text-gray-500" data-testid="vrl-trimmed-at">{{ formatJst(r.trimmedAt) }} に外しました</span>
-                <button data-testid="vrl-revert" :disabled="busy" class="mt-1 rounded border border-gray-300 px-2 py-0.5" @click="r.revertConfirm = true">外す前の {{ r.all.length }} 枚に戻す</button>
+                <span v-if="r.device?.fromSource" class="block text-xs text-gray-500" data-testid="vrl-trimmed-source">引き継ぎ元の端末の印で外してあります (戻すのは引き継ぎ元の端末の行)</span>
+                <span v-else class="block text-xs text-gray-500" data-testid="vrl-trimmed-at">{{ formatJst(r.trimmedAt) }} に外しました</span>
+                <button v-if="!r.device?.fromSource" data-testid="vrl-revert" :disabled="busy" class="mt-1 rounded border border-gray-300 px-2 py-0.5" @click="r.revertConfirm = true">外す前の {{ r.all.length }} 枚に戻す</button>
                 <div v-if="r.revertConfirm" data-testid="vrl-revert-confirm" class="mt-1 space-y-1 rounded border border-amber-300 bg-amber-50 p-2">
-                  <p>{{ r.name }} さんの記録を外す前の {{ r.all.length }} 枚に戻します。全部の端末に次の同期で配られます</p>
+                  <p v-if="r.device">{{ r.name }} さんの端末の記録を外す前の {{ r.all.length }} 枚に戻します。この端末と、この記録を引き継いでいる端末に次の同期で配られます</p>
+                  <p v-else>{{ r.name }} さんの記録を外す前の {{ r.all.length }} 枚に戻します。全部の端末に次の同期で配られます</p>
                   <button data-testid="vrl-revert-ok" :disabled="busy" class="mr-2 rounded bg-red-600 px-2 py-0.5 text-white" @click="revertTrim(r)">戻す</button>
                   <button data-testid="vrl-revert-cancel" class="rounded border border-gray-300 px-2 py-0.5" @click="r.revertConfirm = false">やめる</button>
                 </div>
@@ -540,7 +568,8 @@ function detailLink(r: Row) {
         選んだ人の枚をまとめて外す
       </button>
       <div v-if="confirming" data-testid="vrl-confirm" class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
-        <p>{{ targets.length }} 人・合計 {{ totalBooks }} 枚を、基の記録から抜きます (全端末に効きます)。よろしいですか</p>
+        <p v-if="deviceTargets === 0">{{ targets.length }} 人・合計 {{ totalBooks }} 枚を、基の記録から抜きます (全端末に効きます)。よろしいですか</p>
+        <p v-else>{{ targets.length }} 人・合計 {{ totalBooks }} 枚を抜きます。うち {{ deviceTargets }} 人は端末の記録から (その端末と引き継いでいる端末に効きます)、{{ targets.length - deviceTargets }} 人は基の記録から (全端末に効きます)。よろしいですか</p>
         <div class="flex gap-2">
           <button data-testid="vrl-confirm-ok" class="rounded-lg bg-red-600 px-3 py-1 text-white" @click="bulkTrim">外す</button>
           <button data-testid="vrl-confirm-cancel" class="rounded-lg border border-gray-300 px-3 py-1" @click="confirming = false">やめる</button>

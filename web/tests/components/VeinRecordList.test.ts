@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   createVeinBaseTrim: vi.fn(),
   revertVeinBaseTrim: vi.fn(),
   createVeinRecordTrim: vi.fn(),
+  revertVeinRecordTrim: vi.fn(),
   createVeinDeviceExclusion: vi.fn(),
   getVeinServedDevices: vi.fn(),
 }))
@@ -64,6 +65,7 @@ beforeEach(() => {
   api.createVeinBaseTrim.mockReset().mockResolvedValue({})
   api.revertVeinBaseTrim.mockReset().mockResolvedValue(undefined)
   api.createVeinRecordTrim.mockReset().mockResolvedValue({})
+  api.revertVeinRecordTrim.mockReset().mockResolvedValue(undefined)
   api.createVeinDeviceExclusion.mockReset().mockResolvedValue({})
   api.getVeinServedDevices.mockReset().mockResolvedValue({ employee_id: 'x', base: {}, devices: [] })
 })
@@ -402,27 +404,112 @@ describe('VeinRecordList', () => {
       expect(rowsOf(w)[1]!.find('[data-testid="vrl-status"]').text()).toBe('登録し直し')
     })
 
-    it('★ 端末の記録の行には基を書き換える操作を出さない (チェック・枚のチェック・選び直し・戻す・まとめて外す)。理由の短い文を添える。基の行は今まで通り', async () => {
-      mockServed({ p2: [devServed('trimmed', [1])] })
-      api.getVeinTrimCandidates.mockResolvedValue({ employee_id: 'p2', device_id: 'x', record_kind: 'own', templates: [OK(0), BAD(1), BAD(2), OK(3), OK(4), OK(5)], partner_source: null, active_trim: null })
+    const cand = (templates: unknown[], active: unknown = null) => ({ employee_id: 'x', device_id: 'x', record_kind: 'own', templates, partner_source: null, active_trim: active })
+    const activeTrim = { id: 'tr-1', removed_indexes: [1], created_at: '2026-12-11T08:00:00Z' }
+
+    it('★ 端末の記録の行でも枚を選べる (自動選択・合わない枚を選ぶ・枚のチェック)。基の行は基の記録のまま。端末の記録を外す旨の文を添える', async () => {
+      mockServed({ p2: [devServed('own')] })
+      api.getVeinTrimCandidates.mockResolvedValue(cand([OK(0), BAD(1), OK(2), OK(3), OK(4), OK(5)]))
       const w = await mountList()
       const rows = rowsOf(w)
-      // 端末の記録から外してある 2 枚目は除いて判定する (× は 3 枚目の 1 枚だけ)。基の行の「基を外した」表示は出さない
-      expect(rows[1]!.find('[data-testid="vrl-mismatch"]').text()).toBe('1')
-      expect(rows[1]!.find('[data-testid="vrl-status"]').text()).toBe('1 枚外し済み')
-      expect(rows[1]!.find('[data-testid="vrl-book-removed"]').text()).toBe('2× 外し済み')
-      expect(rows[1]!.find('[data-testid="vrl-check"]').element).toHaveProperty('disabled', true)
-      expect(rows[1]!.find<HTMLInputElement>('[data-testid="vrl-check"]').element.checked).toBe(false)
-      expect(rows[1]!.findAll<HTMLInputElement>('[data-testid="vrl-book-check"]').every(c => c.element.disabled && !c.element.checked)).toBe(true)
-      expect(rows[1]!.find('[data-testid="vrl-reselect"]').exists()).toBe(false)
-      expect(rows[1]!.find('[data-testid="vrl-trimmed"]').exists()).toBe(false)
-      expect(rows[1]!.find('[data-testid="vrl-revert"]').exists()).toBe(false)
-      expect(rows[1]!.find('[data-testid="vrl-limit"]').exists()).toBe(false)
-      expect(rows[1]!.find('[data-testid="vrl-device-note"]').text()).toContain('ここからは外せません')
+      expect(rows[1]!.find<HTMLInputElement>('[data-testid="vrl-check"]').element.checked).toBe(true)
+      expect(rows[1]!.find<HTMLInputElement>('[data-testid="vrl-check"]').element.disabled).toBe(false)
+      expect(rows[1]!.findAll<HTMLInputElement>('[data-testid="vrl-book-check"]').map(c => c.element.checked)).toEqual([false, true, false, false, false, false])
+      expect(rows[1]!.find('[data-testid="vrl-device-note"]').text()).toContain('外すのは端末の記録です')
       expect(rows[0]!.find('[data-testid="vrl-device-note"]').exists()).toBe(false)
-      // 基の行 (p1・p3) は操作が出る。基の記録だと p2 も自動選択されるが、端末の記録の行なので対象にならない
-      expect(rows[2]!.find('[data-testid="vrl-reselect"]').exists()).toBe(true)
-      expect(w.find<HTMLButtonElement>('[data-testid="vrl-bulk"]').element.disabled).toBe(true)
+      await rows[1]!.findAll<HTMLInputElement>('[data-testid="vrl-book-check"]')[1]!.setValue(false)
+      await rows[1]!.find('[data-testid="vrl-reselect"]').trigger('click')
+      expect(rows[1]!.findAll<HTMLInputElement>('[data-testid="vrl-book-check"]').map(c => c.element.checked)).toEqual([false, true, false, false, false, false])
+    })
+
+    it('★ 端末の記録の行は、端末の印として外す (createVeinRecordTrim、登録した端末)。基の行は基の記録から。まとめて確認と結果を分けて出す', async () => {
+      mockServed({ p2: [devServed('own')] })
+      api.getVeinTrimCandidates.mockResolvedValue(cand([OK(0), BAD(1), OK(2), OK(3), OK(4), OK(5)]))
+      const w = await mountList()
+      // p3 (基の記録の行) も 1 本選ぶ
+      await rowsOf(w)[2]!.findAll('[data-testid="vrl-book-check"]')[3]!.setValue(true)
+      await w.find('[data-testid="vrl-bulk"]').trigger('click')
+      expect(w.find('[data-testid="vrl-confirm"]').text()).toContain('2 人・合計 2 枚を抜きます。うち 1 人は端末の記録から (その端末と引き継いでいる端末に効きます)、1 人は基の記録から (全端末に効きます)')
+      await w.find('[data-testid="vrl-confirm-ok"]').trigger('click')
+      await flushPromises()
+      expect(api.createVeinRecordTrim.mock.calls).toEqual([['p2', 'dev-1', [1]]])
+      expect(api.createVeinBaseTrim.mock.calls).toEqual([['p3', [3]]])
+      expect(w.find('[data-testid="vrl-message"]').text()).toBe('1 人の基の記録から枚を外しました。1 人の端末の記録から枚を外しました')
+    })
+
+    it('端末の記録の行だけを外すとき。サーバーの断り (4 枚未満など) はその行に理由を出し、続ける', async () => {
+      mockServed({ p1: [devServed('own')], p2: [devServed('own')] })
+      api.getVeinTrimCandidates.mockImplementation(async () => cand([OK(0), BAD(1), OK(2), OK(3), OK(4), OK(5)]))
+      api.createVeinRecordTrim.mockImplementation(async (id: string) => { if (id === 'p1') throw new Error('API エラー (422): too_few_remaining'); return {} })
+      const w = await mountList()
+      await rowsOf(w)[0]!.findAll('[data-testid="vrl-book-check"]')[1]!.setValue(true)
+      await w.find('[data-testid="vrl-bulk"]').trigger('click')
+      await w.find('[data-testid="vrl-confirm-ok"]').trigger('click')
+      await flushPromises()
+      expect(api.createVeinRecordTrim).toHaveBeenCalledTimes(2)
+      expect(api.createVeinBaseTrim).not.toHaveBeenCalled()
+      expect(rowsOf(w)[0]!.find('[data-testid="vrl-error"]').text()).toBe('外せませんでした: 残す枚は 4 枚以上にしてください')
+      expect(w.find('[data-testid="vrl-message"]').text()).toBe('1 人の端末の記録から枚を外しました。1 人は失敗しました')
+    })
+
+    it('★ 端末の印を外している行: 外した枚と時刻を出し (印を付ける前の全枚で判定)、追加は「外し済み + 新しい枚」を送る。「外す前に戻す」はその印だけ戻す', async () => {
+      mockServed({ p2: [devServed('trimmed', [1])] })
+      api.getVeinTrimCandidates.mockResolvedValue(cand([OK(0), BAD(1), BAD(2), OK(3), OK(4), OK(5)], activeTrim))
+      const w = await mountList()
+      const row = () => rowsOf(w)[1]!
+      expect(row().find('[data-testid="vrl-source"]').text()).toBe('端末の記録 (12/11 16:57)')
+      // 外してある 2 枚目は除いて判定する (× は 3 枚目の 1 枚だけ)
+      expect(row().find('[data-testid="vrl-mismatch"]').text()).toBe('1')
+      expect(row().find('[data-testid="vrl-status"]').text()).toBe('1 枚外し済み')
+      expect(row().find('[data-testid="vrl-book-removed"]').text()).toBe('2× 外し済み')
+      expect(row().find('[data-testid="vrl-trimmed"]').text()).toBe('2枚目')
+      expect(row().find('[data-testid="vrl-trimmed-at"]').text()).toBe('12/11 17:00 に外しました')
+      // あと 1 枚まで外せる (最大 2 枚・外し済みを含む)
+      await row().findAll<HTMLInputElement>('[data-testid="vrl-book-check"]')[1]!.setValue(true)
+      await w.find('[data-testid="vrl-bulk"]').trigger('click')
+      await w.find('[data-testid="vrl-confirm-ok"]').trigger('click')
+      await flushPromises()
+      expect(api.createVeinRecordTrim.mock.calls).toEqual([['p2', 'dev-1', [1, 2]]])
+      // 戻す: 端末の印だけ (基の記録は戻さない)
+      await row().find('[data-testid="vrl-revert"]').trigger('click')
+      expect(row().find('[data-testid="vrl-revert-confirm"]').text()).toContain('端末の記録を外す前の 6 枚に戻します')
+      await row().find('[data-testid="vrl-revert-ok"]').trigger('click')
+      await flushPromises()
+      expect(api.revertVeinRecordTrim.mock.calls).toEqual([['tr-1']])
+      expect(api.revertVeinBaseTrim).not.toHaveBeenCalled()
+    })
+
+    it('引き継ぎ元の端末の印で外してある行 (source_trimmed): 外した枚を出し、戻すボタンは出さない (戻すのは引き継ぎ元の端末の行)', async () => {
+      mockServed({ p2: [served('dev-1', { record_kind: 'other', source_device_id: 'dev-2', source_trimmed: true, updated_at: '2026-12-11T07:57:00Z', removed_indexes: [1] })] })
+      api.getVeinTrimCandidates.mockResolvedValue(cand([OK(0), BAD(1), OK(2), OK(3), OK(4), OK(5)]))
+      const w = await mountList()
+      const row = rowsOf(w)[1]!
+      expect(row.find('[data-testid="vrl-trimmed"]').text()).toBe('2枚目')
+      expect(row.find('[data-testid="vrl-trimmed-source"]').text()).toContain('引き継ぎ元の端末の印で外してあります')
+      expect(row.find('[data-testid="vrl-revert"]').exists()).toBe(false)
+      expect(row.find('[data-testid="vrl-mismatch"]').text()).toBe('0')
+    })
+
+    it('端末の記録が 4 枚以下の行は外せない (基の記録の行と同じ下限)', async () => {
+      mockServed({ p2: [devServed('own')] })
+      api.getVeinTrimCandidates.mockResolvedValue(cand([OK(0), BAD(1), OK(2), OK(3)]))
+      const w = await mountList()
+      const row = rowsOf(w)[1]!
+      expect(row.find('[data-testid="vrl-status"]').text()).toBe('合わない枚 1 枚')
+      expect(row.find<HTMLInputElement>('[data-testid="vrl-check"]').element.disabled).toBe(true)
+      expect(row.findAll<HTMLInputElement>('[data-testid="vrl-book-check"]').every(c => c.element.disabled)).toBe(true)
+    })
+
+    it('端末の印を戻せなかったときは理由を出す', async () => {
+      mockServed({ p2: [devServed('trimmed', [1])] })
+      api.getVeinTrimCandidates.mockResolvedValue(cand([OK(0), BAD(1), OK(2), OK(3), OK(4), OK(5)], activeTrim))
+      api.revertVeinRecordTrim.mockRejectedValue(new Error('API エラー (404): base_trim_not_found'))
+      const w = await mountList()
+      const row = rowsOf(w)[1]!
+      await row.find('[data-testid="vrl-revert"]').trigger('click')
+      await row.find('[data-testid="vrl-revert-ok"]').trigger('click')
+      await flushPromises()
+      expect(row.find('[data-testid="vrl-error"]').text()).toBe('元に戻せませんでした: 外している記録がありません')
     })
 
     it('端末の記録が読めなかったときは基の記録の判定のまま理由を出す。記録が無い (null) ときは基の記録のまま', async () => {
