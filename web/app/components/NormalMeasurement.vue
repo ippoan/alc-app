@@ -1065,7 +1065,7 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
 <template>
   <div :class="[
     'w-full flex-1 overflow-y-auto p-4',
-    landscape ? 'flex gap-4 max-w-4xl mx-auto' : 'flex flex-col items-center'
+    landscape ? 'flex gap-4 max-w-4xl mx-auto' : 'flex flex-col items-center tenko-portrait'
   ]">
     <StrayAlcoholModal :reading="strayAlcohol" :step="step" :stage="alcoholStage" />
     <!-- 左列 (横画面) / 上部 (縦画面): バナー + ステップ + フッターリンク -->
@@ -1112,10 +1112,10 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
         免許証の有効期限が近づいています ({{ formatExpiryDate(licenseExpiryDate) }})
       </div>
 
-      <header :class="['w-full text-center', landscape ? 'py-2' : 'max-w-md py-3']">
+      <header :class="['w-full text-center', landscape ? 'py-2' : 'max-w-md py-3 tenko-header']">
         <h1 :class="['font-bold text-gray-800', landscape ? 'text-lg' : 'text-2xl']">{{ itMode ? 'IT点呼' : 'アルコールチェッカー' }}</h1>
         <!-- ステップインジケーター -->
-        <div :class="['flex items-center mt-2', landscape ? 'flex-wrap gap-1 justify-center' : 'justify-center']">
+        <div :class="['flex items-center mt-2', landscape ? 'flex-wrap gap-1 justify-center' : 'justify-center tenko-steps']">
           <template v-for="(s, i) in steps" :key="i">
             <div
               class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap"
@@ -1375,7 +1375,7 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
 
       <!-- Step 4: FC-1200 測定 -->
       <div v-if="step === 'measuring'" class="flex flex-col gap-4">
-        <div class="bg-white rounded-2xl p-6 shadow-sm">
+        <div class="bg-white rounded-2xl p-6 shadow-sm tenko-measure-card">
           <h2 class="text-lg font-semibold text-gray-700 mb-4">アルコール測定</h2>
           <p class="text-sm text-gray-500 mb-4">{{ employeeName }}</p>
 
@@ -1386,7 +1386,7 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
               autoplay
               playsinline
               muted
-              class="w-full aspect-video rounded-lg object-cover border border-gray-200"
+              class="w-full aspect-video rounded-lg object-cover border border-gray-200 tenko-measure-video"
             />
             <div
               v-if="isRecording"
@@ -1633,6 +1633,40 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
   .tenko-below-card-area > * {
     width: auto;
     flex: 1 1 320px;
+  }
+  /* 縦が窮屈なときは上を詰める — アルコール測定の段で FC-1200 の案内が画面の下に
+     押し出されて隠れるため。見出しと段の表示を 1 行にまとめ、余白とカメラの高さを削る */
+  .tenko-portrait {
+    padding-top: 0.25rem;
+  }
+  .tenko-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    column-gap: 0.75rem;
+    padding-top: 0;
+    padding-bottom: 0.5rem;
+    max-width: none;
+  }
+  .tenko-header h1 {
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+  }
+  .tenko-header .tenko-steps {
+    margin-top: 0;
+  }
+  .tenko-measure-card {
+    padding: 1rem;
+  }
+  .tenko-measure-card h2 {
+    margin-bottom: 0.25rem;
+  }
+  .tenko-measure-card h2 + p {
+    margin-bottom: 0.5rem;
+  }
+  .tenko-measure-video {
+    max-height: 30vh;
   }
 }
 </style>
