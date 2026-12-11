@@ -129,11 +129,12 @@ let endTimer: ReturnType<typeof setTimeout> | null = null
 const videoContainer = ref<HTMLElement | null>(null)
 const videoRef = ref<HTMLVideoElement | null>(null)
 const isFullscreen = ref(false)
-const isMuted = ref(false)
+/** こちらのマイクを相手に送らない。**既定は OFF** (必要なときだけ押して ON。マイクは繋いだまま track を止めるだけ) */
+const isMuted = ref(true)
 /** 視聴中のモーダルを一時的に閉じている (視聴はつながったまま。視聴をやめると戻る) */
 const modalHidden = ref(false)
-/** 相手 (共有している側) の声をこちらで鳴らさない。映像の要素の muted で止める (相手のマイクはそのまま) */
-const isPeerAudioMuted = ref(false)
+/** 相手 (共有している側) の声をこちらで鳴らさない。映像の要素の muted で止める (相手のマイクはそのまま)。**既定は OFF** */
+const isPeerAudioMuted = ref(true)
 function togglePeerAudio() {
   isPeerAudioMuted.value = !isPeerAudioMuted.value
 }
@@ -172,7 +173,7 @@ function clearEnding() {
 function releaseView() {
   clearEnding()
   modalHidden.value = false
-  isPeerAudioMuted.value = false
+  isPeerAudioMuted.value = true
   sentTexts.value = []
   textDraft.value = ''
   textError.value = null
@@ -181,7 +182,7 @@ function releaseView() {
   adminMicStream?.getTracks().forEach(t => t.stop())
   adminMicStream = null
   hasMic.value = false
-  isMuted.value = false
+  isMuted.value = true
   setViewing(false)
 }
 
@@ -205,6 +206,8 @@ async function startViewing(roomId: string) {
     // マイク音声を取得
     try {
       adminMicStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      // 既定は OFF。押すまで相手に声を送らない
+      for (const track of adminMicStream.getAudioTracks()) track.enabled = false
       hasMic.value = true
     } catch {
       // マイク拒否時は視聴のみで続行
@@ -371,17 +374,17 @@ onUnmounted(() => {
             <!-- 相手 (共有している側) の声をこちらで止める -->
             <button
               class="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg transition-colors"
-              :class="isPeerAudioMuted ? 'bg-red-100 hover:bg-red-200 text-red-700' : 'bg-gray-100 hover:bg-gray-200 text-gray-700'"
+              :class="isPeerAudioMuted ? 'bg-gray-100 hover:bg-gray-200 text-gray-700' : 'bg-green-100 hover:bg-green-200 text-green-700'"
               data-testid="screen-peer-audio"
               @click="togglePeerAudio"
             >
-              {{ isPeerAudioMuted ? '相手の音声: 停止中' : '相手の音声: ON' }}
+              {{ isPeerAudioMuted ? '相手の音声: OFF' : '相手の音声: ON' }}
             </button>
             <!-- 自分のマイク -->
             <button
               class="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg transition-colors"
-              :class="isMuted
-                ? 'bg-red-100 hover:bg-red-200 text-red-700'
+              :class="isMuted && hasMic
+                ? 'bg-gray-100 hover:bg-gray-200 text-gray-700'
                 : hasMic ? 'bg-green-100 hover:bg-green-200 text-green-700' : 'bg-gray-100 text-gray-400 cursor-not-allowed'"
               :disabled="!hasMic"
               @click="toggleMute"
@@ -394,7 +397,7 @@ onUnmounted(() => {
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                   d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
               </svg>
-              {{ !hasMic ? 'マイク未接続' : isMuted ? 'ミュート中' : 'マイクON' }}
+              {{ !hasMic ? 'マイク未接続' : isMuted ? 'マイク: OFF' : 'マイク: ON' }}
             </button>
             </div>
           </div>
