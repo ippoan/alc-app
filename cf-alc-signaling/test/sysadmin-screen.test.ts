@@ -213,6 +213,60 @@ describe("screen-sys- の部屋を見る (見る側)", () => {
   });
 });
 
+describe("開発用の端末の screen-sys- の部屋 (dev の区別をしない)", () => {
+  it("★ dev / dev でない両方のシステム管理者の一覧に出て、応答も両方に届く", async () => {
+    const prod = await ws("/watch-rooms?device_id=", "prod-token");
+    const dev = await ws("/watch-rooms?device_id=", "dev-token");
+    const other = await ws("/watch-rooms?device_id=", "other-tenant-token");
+    await sleep(50);
+
+    const room = newRoom("screen-sys-");
+    await joinRoom(room, "device", "dev-kiosk-token");
+    await sleep(100);
+    expect(seenRoomIds(prod.q!)).toContain(room);
+    expect(seenRoomIds(dev.q!)).toContain(room);
+    expect(seenRoomIds(other.q!)).not.toContain(room);
+
+    expect(await activeRooms("prod-token")).toContain(room);
+    expect(await activeRooms("dev-token")).toContain(room);
+    expect(await activeRooms("other-tenant-token")).not.toContain(room);
+
+    // 誰かが入ると room_answered が出る。それも両方に届く (もう一方の着信の知らせを止める)
+    const answered = (q: Queue) => (q.all as Array<{ type?: string; roomId?: string }>).some((m) => m.type === "room_answered" && m.roomId === room);
+    expect((await joinRoom(room, "admin", "prod-token")).res.status).toBe(101);
+    await sleep(100);
+    expect(answered(prod.q!)).toBe(true);
+    expect(answered(dev.q!)).toBe(true);
+    expect(answered(other.q!)).toBe(false);
+  });
+
+  it("dev でない端末の部屋も、dev のシステム管理者の一覧に出る", async () => {
+    const room = newRoom("screen-sys-");
+    await joinRoom(room, "device", "kiosk-token");
+    await sleep(50);
+    expect(await activeRooms("dev-token")).toContain(room);
+  });
+
+  it("★ dev でないシステム管理者も入れる (同じテナントだけ)", async () => {
+    const room = newRoom("screen-sys-");
+    await joinRoom(room, "device", "dev-kiosk-token");
+    expect((await joinRoom(room, "admin", "other-tenant-token")).res.status).toBe(403);
+    expect((await joinRoom(room, "admin", "prod-token")).res.status).toBe(101);
+  });
+
+  it("dev のシステム管理者も入れる", async () => {
+    const room = newRoom("screen-sys-");
+    await joinRoom(room, "device", "dev-kiosk-token");
+    expect((await joinRoom(room, "admin", "dev-token")).res.status).toBe(101);
+  });
+
+  it("dev端末の screen- 以外の部屋は今までどおり dev でない admin を入れない", async () => {
+    const room = newRoom("tenko-devonly-");
+    await joinRoom(room, "device", "dev-kiosk-token");
+    expect((await joinRoom(room, "admin", "prod-token")).res.status).toBe(403);
+  });
+});
+
 describe("運行管理者席向けの screen- の部屋は今までどおり", () => {
   it("鍵なしで入れ、鍵なしの一覧にも出る", async () => {
     const room = newRoom("screen-");

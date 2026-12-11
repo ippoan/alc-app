@@ -26,6 +26,8 @@ const TOKENS = {
   // 運行管理者席の鍵 (device JWT) / 他の device 鍵 / 閲覧のみ (cam-room の role 判定用)
   "seat-token": { active: true, tenant_id: "tenant-1", role: "device-tenko-manager", sub: "seat-1" },
   "kiosk-token": { active: true, tenant_id: "tenant-1", role: "device-kiosk", sub: "kiosk-1" },
+  // 開発用の端末の鍵 (device JWT に dev_device。システム管理者に見せる画面共有を dev の印付きで出す)
+  "dev-kiosk-token": { active: true, tenant_id: "tenant-1", role: "device-kiosk", sub: "dev-kiosk-1", dev_device: true },
   // 拠点 PC の拡張の鍵 (CoreS3 署名の cam-host。sub は alarm:<fingerprint>)
   "cam-host-token": { active: true, tenant_id: "tenant-1", role: "device-cam-host", sub: "alarm:fp-1" },
   // 同じカメラの配信担当の 2 台目 (順位の入れ替えのテスト)

@@ -92,8 +92,9 @@ export class SignalingRoom extends DurableObject<Env> {
     }
 
     // dev端末が入っている部屋には、dev の鍵の admin しか入れない (Refs ippoan/alc-app#387)。
-    // dev でない部屋の参加条件は変えない。
-    if (role === 'admin' && !dev && this.liveSockets('device').some(ws => this.getAttachment(ws).dev)) {
+    // dev でない部屋の参加条件は変えない。システム管理者に見せる画面共有の部屋は上のテナントの一致で
+    // 絞ってあるので、開発用の端末の共有にも dev でないシステム管理者が入れる
+    if (role === 'admin' && !dev && !isSysAdminScreenRoom(roomId) && this.liveSockets('device').some(ws => this.getAttachment(ws).dev)) {
       return new Response('Forbidden', { status: 403 });
     }
 
