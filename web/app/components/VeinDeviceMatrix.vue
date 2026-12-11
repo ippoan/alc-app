@@ -5,7 +5,7 @@ import { formatJst } from '~/utils/vein-trim-view'
 
 /**
  * 人 × 端末の一覧表 (指静脈の管理画面の上部。Refs ippoan/alc-app#745)。行 = 承認済みの人 (左に今の世代)、列 = 端末。
- * マスは配っている世代の番号 (g3。この端末だけ承認待ちの世代は g4*、枚を外した記録は g3印、一時除外は 外) と、
+ * マスは配っている世代の番号 (g3。この端末だけ承認待ちの世代は g4*、枚を外した記録は g3R、一時除外は 外) と、
  * 端末の書き直しの状態 (✓ 済み / ⚠ 未 / ? 報告なし。サーバーの値のまま)。⚠ がある人を上に並べる
  */
 const props = defineProps<{
@@ -31,7 +31,7 @@ function markClass(state: string | null, oldVersion: boolean, onSpot: number | n
   <div v-if="people.length && devices.length" class="space-y-1 overflow-x-auto" data-testid="vdm-root">
     <p class="font-semibold" data-testid="vdm-summary">{{ matrixSummaryText(matrix.summary) }}</p>
     <p class="text-xs text-gray-500">
-      g3 = 配っている世代 / g4* = この端末だけ承認待ちの世代 (承認すると全端末が切り替わる) / 印 = 枚を外した記録 / 外 = 一時除外。場 = この端末でその場で撮った記録を使用中 (指紋互換の部分を守るため書き換えていない。登録し直すと最新にそろう)。✓ 書き直し済み / ⚠ 古い版のまま / ? 報告なし (端末の報告のとおり。マスに重ねると詳しく出ます)
+      g3 = 配っている世代 / g4* = この端末だけ承認待ちの世代 (承認すると全端末が切り替わる) / R = 外した枚がある世代 (removed。全端末に効く) / 外 = 一時除外。N = この端末でその場で撮った記録 (native。書き換えずに守る。ほかの世代が最新になっても残る。登録し直すと最新にそろう)。✓ 書き直し済み / ⚠ 古い版のまま / ? 報告なし (端末の報告のとおり。マスに重ねると詳しく出ます)
     </p>
     <table class="text-left text-xs">
       <thead class="text-gray-500">

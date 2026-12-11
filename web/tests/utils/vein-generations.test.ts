@@ -7,6 +7,7 @@ import {
   approvalText,
   entryCountText,
   fleetGenerationView,
+  nativeMarkOf,
   generationHeadText,
   generationNote,
   genLabel,
@@ -138,12 +139,35 @@ describe('その場で撮った記録の判定 (onSpotGenerationOf)', () => {
 })
 
 describe('端末の指静脈のタブの枠の世代 (fleetGenerationView)', () => {
-  it('世代なし (古い報告) は空。承認待ち・配っている世代が分からないときは番号だけ。同じなら ok、違えば その場の記録は「場」・そうでなければ ⚠', () => {
+  it('世代なし (古い報告) は空。承認待ち・配っている世代が分からないときは番号だけ。同じなら ok、違えば その場の記録は「N」・そうでなければ ⚠', () => {
     expect(fleetGenerationView({ approved: true }, 3)).toEqual({ text: '', tone: 'none' })
     expect(fleetGenerationView({ approved: false, generation: 4 }, 3)).toEqual({ text: 'g4', tone: 'none' })
     expect(fleetGenerationView({ approved: true, generation: 4 }, undefined)).toEqual({ text: 'g4', tone: 'none' })
     expect(fleetGenerationView({ approved: true, generation: 3 }, 3)).toEqual({ text: 'g3', tone: 'ok' })
-    expect(fleetGenerationView({ approved: true, generation: 2, native: true }, 3)).toEqual({ text: 'g2場 (配っているのは g3。その場で撮った記録を使用中)', tone: 'on-spot' })
+    expect(fleetGenerationView({ approved: true, generation: 2, native: true }, 3)).toEqual({ text: 'g2N (配っているのは g3。その場で撮った記録を使用中)', tone: 'on-spot' })
     expect(fleetGenerationView({ approved: true, generation: 2 }, 3)).toEqual({ text: 'g2 ⚠ 配っているのは g3', tone: 'warn' })
+  })
+})
+
+describe('N の判定 (nativeMarkOf、端末の報告の native の印を優先)', () => {
+  const gens = [g(3, { record_hash: 'h3', registered_device_id: 'dev-1' }), g(2, { record_hash: 'h2', registered_device_id: 'dev-1' })]
+  const d = (state: string, record_hash: string | null, generation = 3) => ({ device_id: 'dev-1', generation, sync: { state, record_hash } }) as never
+
+  it('印あり: そろっていても N (世代なし)。食い違い (stale) なら端末が持つ世代、世代の報告が無ければ hash で補う', () => {
+    expect(nativeMarkOf(d('synced', 'h3'), gens, { native: true, generation: 3 })).toEqual({ native: true, generation: null })
+    expect(nativeMarkOf(d('stale', 'zz'), gens, { native: true, generation: 2 })).toEqual({ native: true, generation: 2 })
+    expect(nativeMarkOf(d('stale', 'h2'), gens, { native: true })).toEqual({ native: true, generation: 2 })
+    expect(nativeMarkOf(d('stale', 'zz'), gens, { native: true })).toEqual({ native: true, generation: null })
+    expect(nativeMarkOf(d('stale', 'zz'), gens, { native: true, generation: 3 })).toEqual({ native: true, generation: null })
+  })
+
+  it('印なし: 報告 hash が登録した世代と同じときだけ N (食い違い)。そうでなければ N でない', () => {
+    expect(nativeMarkOf(d('stale', 'h2'), gens, undefined)).toEqual({ native: true, generation: 2 })
+    expect(nativeMarkOf(d('stale', 'zz'), gens, { generation: 3 })).toEqual({ native: false, generation: null })
+    expect(nativeMarkOf(d('synced', 'h3'), gens, undefined)).toEqual({ native: false, generation: null })
+  })
+
+  it('端末の指静脈のタブ: そろっている native は g9N (緑)', () => {
+    expect(fleetGenerationView({ approved: true, generation: 9, native: true }, 9)).toEqual({ text: 'g9N', tone: 'ok' })
   })
 })

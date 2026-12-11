@@ -106,7 +106,7 @@ describe('VeinFleetManager', () => {
     expect(wrapper.find('[data-testid="vein-fleet-mismatch"]').exists()).toBe(false)
   })
 
-  it('★ 枠に世代の番号を出し、配っている世代と違えば注意。その場で撮った記録は「g2場」(人 × 端末の表と同じ)。承認待ち・世代を知らない古い報告は比べない', async () => {
+  it('★ 枠に世代の番号を出し、配っている世代と違えば注意。その場で撮った記録は「g2N」(人 × 端末の表と同じ)。承認待ち・世代を知らない古い報告は比べない', async () => {
     getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'e1', generation: 3 }, { employee_id: 'e2', generation: 5 }, { employee_id: 'e3', generation: 3 }, { employee_id: 'e4' }] })
     listVeinFleet.mockResolvedValue({ devices: [dev({ entries: [
       { module_id: 10, employee_id: 'e1', approved: true, generation: 3 },
@@ -122,7 +122,7 @@ describe('VeinFleetManager', () => {
     expect(cells.map(c => c.text())).toEqual([
       'g3',
       'g4 ⚠ 配っているのは g5',
-      'g2場 (配っているのは g3。その場で撮った記録を使用中)',
+      'g2N (配っているのは g3。その場で撮った記録を使用中)',
       'g1',
       'g6',
       '',

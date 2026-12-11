@@ -468,7 +468,7 @@ describe('VeinRecordList', () => {
       ],
     }))
     const w = await mountList()
-    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 1 人 / 場 0 人 / 報告なし 0 マス / 版が古い端末 1 台')
+    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 1 人 / N 0 人 / 報告なし 0 マス / 版が古い端末 1 台')
     expect(w.findAll('[data-testid="vdm-name"]').map(n => n.text())).toEqual(['名前 p3', '名前 p1', '名前 p2'])
     expect(w.findAll('[data-testid="vdm-serving"]').map(n => n.text())).toEqual(['g1', 'g3', 'g2'])
     const first = w.findAll('[data-testid="vdm-row"]')[0]!.findAll('[data-testid="vdm-cell"]')
@@ -477,7 +477,7 @@ describe('VeinRecordList', () => {
     expect(w.findAll('[data-testid="vdm-head-pending"]').map(n => n.text())).toEqual(['承認待ち 1 人'])
   })
 
-  it('★ 端末が報告した hash が、その端末で登録した古い世代の record_hash と同じなら「g1場」(⚠ にしない)。端末の欄も同じ表記', async () => {
+  it('★ 端末が報告した hash が、その端末で登録した古い世代の record_hash と同じなら「g1N」(⚠ にしない)。端末の欄も同じ表記', async () => {
     api.listVeinFleet.mockResolvedValue({ devices: [{ device_id: 'dev-1', label: '事務所', entries: [], reported_at_ms: Date.now(), app_version: 'v0.0.710' }] })
     api.getVeinGenerations.mockImplementation(async (id: string) => (id === 'p1'
       ? [gen('p1', 3, { serving: true, record_hash: 'h3' }), gen('p1', 1, { record_hash: 'hspot', registered_device_id: 'dev-1' })]
@@ -487,12 +487,26 @@ describe('VeinRecordList', () => {
       devices: [served('dev-1', { sync: { ...sync('stale'), record_hash: id === 'p1' ? 'hspot' : 'other' } })],
     }))
     const w = await mountList()
-    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 2 人 / 場 1 人 / 報告なし 0 マス / 版が古い端末 0 台')
+    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 2 人 / N 1 人 / 報告なし 0 マス / 版が古い端末 0 台')
     expect(w.findAll('[data-testid="vdm-name"]').map(n => n.text())).toEqual(['名前 p2', '名前 p3', '名前 p1'])
     const cells = w.findAll('[data-testid="vdm-row"]').map(r => r.find('[data-testid="vdm-cell"]').text())
-    expect(cells).toEqual(['g3⚠', 'g3⚠', 'g3場'.replace('g3', 'g1')])
+    expect(cells).toEqual(['g3⚠', 'g3⚠', 'g1N'])
     await rowsOf(w)[0]!.find('[data-testid="vrl-devices-toggle"]').trigger('click')
-    expect(w.find('[data-testid="vrl-device-sync"]').text()).toBe('場 (g1 をこの端末でその場で撮った記録で使用中。書き換えていない)')
+    expect(w.find('[data-testid="vrl-device-sync"]').text()).toBe('N (g1 をこの端末でその場で撮った記録で使用中。書き換えていない)')
+  })
+
+  it('★ 端末の報告に native の印があれば、配っている世代とそろっていても「g3N ✓」。端末の欄は「N 済み …」。N の集計は食い違いだけ', async () => {
+    api.listVeinFleet.mockResolvedValue({ devices: [{ device_id: 'dev-1', label: '事務所', entries: [{ module_id: 10, employee_id: 'p1', approved: true, generation: 3, native: true }], reported_at_ms: Date.now(), app_version: 'v0.0.710' }] })
+    api.getVeinServedDevices.mockImplementation(async (id: string) => ({
+      employee_id: id, base: null, pending: [],
+      devices: [served('dev-1', { generation: 3, sync: sync('synced', '2026-12-11T03:25:00Z') })],
+    }))
+    const w = await mountList()
+    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 0 人 / N 0 人 / 報告なし 0 マス / 版が古い端末 0 台')
+    const cells = Object.fromEntries(w.findAll('[data-testid="vdm-row"]').map(r => [r.find('[data-testid="vdm-name"]').text(), r.find('[data-testid="vdm-cell"]').text()]))
+    expect(cells).toMatchObject({ '名前 p1': 'g3N✓', '名前 p2': 'g3✓' })
+    await rowsOf(w)[0]!.find('[data-testid="vrl-devices-toggle"]').trigger('click')
+    expect(w.find('[data-testid="vrl-device-sync"]').text()).toBe('N 済み 12/11 12:25')
   })
 
   describe('承認待ちの世代の一覧と世代の操作', () => {
