@@ -503,3 +503,7 @@ branches = true
 [[files]]
 path = "app/utils/vein-device-matrix.ts"
 branches = true
+
+[[files]]
+path = "app/utils/vein-auth-log.ts"
+branches = true
