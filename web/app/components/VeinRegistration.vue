@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { getEmployeeByCode, getEmployeeByNfcId } from '~/utils/api'
 import { employeeNotFoundByCode, employeeNotFoundByNfc, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
+import { VEIN_BRIGHTNESS_TEXT } from '~/composables/useVeinEnroll'
 
 /**
  * 血圧測定タブの指静脈登録 (Refs ippoan/vein-match#20)。
@@ -195,6 +196,14 @@ function next() {
         {{ vein.disabledReason.value }}
       </p>
       <p v-if="vein.notice.value" class="mt-2 text-sm text-blue-700 text-center">{{ vein.notice.value }}</p>
+      <!-- 直前の 1 回の撮影の明るさ (撮れなかった回も)。暗い・明るすぎるときは置き方の案内 -->
+      <p
+        v-if="vein.brightness.value"
+        data-testid="vein-brightness"
+        :class="['mt-2 text-sm text-center font-medium', vein.brightness.value.level === 'ok' ? 'text-green-700' : 'text-orange-600']"
+      >
+        明るさ {{ vein.brightness.value.gray }}: {{ VEIN_BRIGHTNESS_TEXT[vein.brightness.value.level] }}
+      </p>
       <!-- 撮った枚ごとの判定 (○ = 本人の他の枚と合う / × = 抜いた / … = まだ決められない) と、あと何枚か -->
       <div v-if="vein.shots.value.length" data-testid="vein-shots" class="mt-3 text-sm">
         <ul class="space-y-1">

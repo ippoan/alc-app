@@ -471,6 +471,8 @@ const lineDispatch = createLineDispatch('VEIN')
  * `lineDispatch` には配られない — END まで arbiter の枠を握ったまま、途中の行をここで集める
  */
 let rawLineTap: ((line: string) => void) | null = null
+/** 登録 (`enroll`) の間だけ、`VEIN CAPLOG` の行 (その回の撮影の明るさ) を渡す先。終わったら null に戻す */
+let enrollCapTap: ((line: string) => void) | null = null
 
 /** 16 進の文字列をバイト列に。16 進でなければ null */
 function hexToBytes(hex: string): Uint8Array | null {
@@ -617,6 +619,7 @@ export function useVeinSerial() {
       const learnedSlot = parseMatchLogLearnedSlot(line)
       if (learnedSlot !== null) matchLogLearnedSlot = learnedSlot
       if (line.includes('VEIN CAPLOG') || line.includes('VEIN MATCHLOG')) matchDiag = addDiag(matchDiag, line)
+      if (line.includes('VEIN CAPLOG')) enrollCapTap?.(line)
       // AUTO の行は、ログ行の途中に連結されて届いても拾う
       const autoAt = line.indexOf(AUTO_EVT)
       if (autoAt >= 0) onAutoLine(`VEIN ${line.slice(autoAt + AUTO_EVT.length)}`)
@@ -810,9 +813,12 @@ export function useVeinSerial() {
    *
    * 失敗は reason の Error: `RETAKE` (置き直しの照合が外れた。モジュールからは消してある) /
    * `TIMEOUT` 等の `ERR VEIN <reason>` / 行が壊れていた {@link VEIN_RECORD_BROKEN}。
-   * END まで arbiter の枠を握るので、その間ほかの say / capture は「既に応答待ち」で弾かれる
+   * END まで arbiter の枠を握るので、その間ほかの say / capture は「既に応答待ち」で弾かれる。
+   * `onCap` はファームが結果の前に出す `VEIN CAPLOG` (その回の撮影の明るさ、{@link parseCapLog}) を、撮れても撮れなくても
+   * 受ける (ippoan/alc-app-s3#387 以降のファーム。古いファームは出さないので呼ばれない)
    */
-  async function enroll(id: number, onPlace?: (n: number, total?: number) => void, templates: number = VEIN_ENROLL_TEMPLATES): Promise<Uint8Array> {
+  async function enroll(id: number, onPlace?: (n: number, total?: number) => void, templates: number = VEIN_ENROLL_TEMPLATES, onCap?: (cap: NonNullable<ReturnType<typeof parseCapLog>>) => void): Promise<Uint8Array> {
+    enrollCapTap = onCap ? (line) => { const cap = parseCapLog(line); if (cap) onCap(cap) } : null
     const collected = collectRecord(id)
     const { endPrefix } = collected
     const offPlace = lineDispatch.onEvent((name, args) => {
@@ -834,6 +840,7 @@ export function useVeinSerial() {
     }
     finally {
       rawLineTap = null
+      enrollCapTap = null
       offPlace()
     }
     return collected.finish(end)

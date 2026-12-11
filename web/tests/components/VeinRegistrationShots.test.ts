@@ -11,6 +11,7 @@ import VeinRegistration from '~/components/VeinRegistration.vue'
 const state = {
   shots: ref<{ n: number; state: 'ok' | 'ng' | 'pending'; reason: 'self' | 'other' | null }[]>([]),
   remaining: ref(6),
+  brightness: ref<{ gray: number; level: 'dark' | 'ok' | 'bright' } | null>(null),
 }
 mockNuxtImport('useVeinEnroll', () => () => ({
   isConnected: ref(true),
@@ -24,6 +25,7 @@ mockNuxtImport('useVeinEnroll', () => () => ({
   strictEnroll: ref(false),
   shots: state.shots,
   remaining: state.remaining,
+  brightness: state.brightness,
   enroll: vi.fn(),
   agreeConsent: vi.fn(),
   reset: vi.fn(),
@@ -58,5 +60,23 @@ describe('VeinRegistration: 撮った枚の判定', () => {
     state.remaining.value = 0
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-testid="vein-remaining"]').exists()).toBe(false)
+  })
+})
+
+describe('VeinRegistration: 撮影の明るさ', () => {
+  it('★ 直前の撮影の明るさと置き方の案内を出す。ファームが出さなければ欄ごと出さない', async () => {
+    state.shots.value = []
+    state.brightness.value = null
+    const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
+    expect(wrapper.find('[data-testid="vein-brightness"]').exists()).toBe(false)
+    state.brightness.value = { gray: 26, level: 'dark' }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="vein-brightness"]').text()).toBe('明るさ 26: 暗い — 押しつけすぎず、指の力を抜いて置いてください')
+    state.brightness.value = { gray: 213, level: 'bright' }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="vein-brightness"]').text()).toBe('明るさ 213: 明るすぎる — 指を奥まで入れて、窓をすき間なく覆ってください')
+    state.brightness.value = { gray: 78, level: 'ok' }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="vein-brightness"]').text()).toBe('明るさ 78: ちょうどよい')
   })
 })

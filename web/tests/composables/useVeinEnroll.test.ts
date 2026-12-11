@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, readonly, defineComponent, h } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { useVeinEnroll, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE } from '~/composables/useVeinEnroll'
+import { useVeinEnroll, veinBrightnessLevel, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE } from '~/composables/useVeinEnroll'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { VEIN_IDENTIFY_KEEP_UNSUPPORTED } from '~/utils/vein-module'
 import { VEIN_ENROLL_KEEP } from '~/utils/vein-enroll-score'
@@ -233,6 +233,33 @@ describe('useVeinEnroll', () => {
       expect(vein.registered.value).toBe(true)
     })
 
+    it('★ ファームが撮影ごとに出す明るさ (VEIN CAPLOG) を brightness に持ち、機体ログに段階を残す', async () => {
+      const vein = await setup()
+      const seen: unknown[] = []
+      let n = 0
+      veinEnroll.mockImplementation(async (_id: number, _onPlace: unknown, _templates: number, onCap?: (cap: { gray: number | null }) => void) => {
+        n++
+        onCap?.({ gray: n === 1 ? null : n === 2 ? 26 : n === 3 ? 213 : 78 })
+        seen.push(vein.brightness.value)
+        return shotRecord(1)
+      })
+      await vein.enroll('emp-test-1')
+      expect(veinEnroll.mock.calls[0]![2]).toBe(1)
+      expect(seen.slice(0, 4)).toEqual([null, { gray: 26, level: 'dark' }, { gray: 213, level: 'bright' }, { gray: 78, level: 'ok' }])
+      const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+      expect(snapshotVeinLines()).toContain('PC VEIN ENROLL CAP shot=2 gray=26 level=dark')
+      // 次の登録の始めと reset で消す
+      vein.reset()
+      expect(vein.brightness.value).toBeNull()
+    })
+
+    it('明るさの段階の境目', () => {
+      expect(veinBrightnessLevel(44)).toBe('dark')
+      expect(veinBrightnessLevel(45)).toBe('ok')
+      expect(veinBrightnessLevel(170)).toBe('ok')
+      expect(veinBrightnessLevel(171)).toBe('bright')
+    })
+
     it('厳しさを「変えない」にした端末は strictEnroll が偽', async () => {
       localStorage.setItem('alc-vein-security-level', 'keep')
       const vein = await setup()
@@ -246,7 +273,7 @@ describe('useVeinEnroll', () => {
       await vein.enroll('emp-test-1')
 
       // 1 枚ずつ (本数 1)、同じ枠 (11) に撮る
-      expect(veinEnroll.mock.calls).toEqual(Array.from({ length: 6 }, () => [11, undefined, 1]))
+      expect(veinEnroll.mock.calls).toEqual(Array.from({ length: 6 }, () => [11, undefined, 1, expect.any(Function)]))
       expect(notices).toEqual([null, 'もう一度置いてください (2 枚目)', 'もう一度置いてください (3 枚目)', 'もう一度置いてください (4 枚目)', 'もう一度置いてください (5 枚目)', 'もう一度置いてください (6 枚目)'])
       expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('emp-test-1')
       // 組んだ記録を、撮った最後の 1 枚の代わりに枠へ書き、同じ記録を預ける
@@ -679,7 +706,7 @@ describe('useVeinEnroll', () => {
       const vein = await setup()
       await vein.enroll('emp-test-1')
       expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('e90')
-      expect(veinEnroll).toHaveBeenCalledWith(100, undefined, 1)
+      expect(veinEnroll).toHaveBeenCalledWith(100, undefined, 1, expect.any(Function))
     })
 
     it('10〜100 が承認待ちで埋まっていれば読み取らずに「これ以上登録できません」(承認済みなら枠を譲らせる)', async () => {
