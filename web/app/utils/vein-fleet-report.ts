@@ -32,6 +32,8 @@ export async function reportVeinFleetTable(
         approved: e.approved,
         version: e.updatedAt,
         ...(e.registeredDeviceId ? { registered_device_id: e.registeredDeviceId } : {}),
+        ...(e.generation !== undefined ? { generation: e.generation } : {}),
+        ...(e.native ? { native: true as const } : {}),
       })),
       ...(info ? { module_users: info.users, module_max: info.max } : {}),
       // 管理画面が古い画面へ命令を送らないように、画面の版も載せる (Refs ippoan/alc-app#813)

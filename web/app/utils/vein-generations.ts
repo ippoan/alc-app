@@ -169,3 +169,24 @@ export function onSpotGenerationOf(d: Pick<ApiVeinServedDevice, 'device_id' | 'g
   const hit = (gens ?? []).find(g => g.record_hash === reported && g.generation !== d.generation && sameVeinDevice(g.registered_device_id, d.device_id))
   return hit?.generation ?? null
 }
+
+/** 端末の指静脈のタブの、枠ごとの世代の表示。`tone` は色 (`ok` 配っている世代と同じ / `on-spot` その場の記録 / `warn` 古い版 / `none` 比べられない) */
+export interface FleetGenerationView {
+  text: string
+  tone: 'ok' | 'on-spot' | 'warn' | 'none'
+}
+
+/**
+ * 端末が報告した枠 (置いている世代 `generation`・その場の記録 `native`) を、配っている世代 `serving` と比べて見せる。
+ * 世代を知らない古い画面の報告は空。同じなら `g3`、違えば その場の記録なら `g2場` (人 × 端末の表の「場」と同じ)、そうでなければ ⚠。
+ * 承認待ちの世代 (`approved: false`) はこの端末だけが使うので、配っている世代とは比べない
+ */
+export function fleetGenerationView(e: { generation?: number, native?: true, approved: boolean }, serving: number | undefined): FleetGenerationView {
+  if (e.generation === undefined) return { text: '', tone: 'none' }
+  const g = genLabel(e.generation)
+  if (!e.approved || serving === undefined) return { text: g, tone: 'none' }
+  if (e.generation === serving) return { text: g, tone: 'ok' }
+  return e.native
+    ? { text: `${g}場 (配っているのは ${genLabel(serving)}。その場で撮った記録を使用中)`, tone: 'on-spot' }
+    : { text: `${g} ⚠ 配っているのは ${genLabel(serving)}`, tone: 'warn' }
+}

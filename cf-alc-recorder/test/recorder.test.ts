@@ -2250,6 +2250,26 @@ describe("parseVeinListReport", () => {
     ]);
   });
 
+  it("世代の番号 (1 以上の整数) と「その場で撮った記録」の印は形が合えば残し、外れたらその欄だけ捨てる。古い端末 (項目なし) は今までどおり", () => {
+    const entries = [
+      { ...VEIN_ENTRY, generation: 3, native: true },
+      { ...VEIN_ENTRY, module_id: 11, generation: 0, native: false },
+      { ...VEIN_ENTRY, module_id: 12, generation: 1.5, native: "yes" },
+      { ...VEIN_ENTRY, module_id: 13, generation: 100001 },
+      { ...VEIN_ENTRY, module_id: 14, generation: "2" },
+      { ...VEIN_ENTRY, module_id: 15 },
+    ];
+    const parsed = parseVeinListReport({ device_id: "kiosk-1", entries });
+    expect(parsed.ok && parsed.report.entries.map((e) => [e.generation, e.native])).toEqual([
+      [3, true],
+      [undefined, undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+    ]);
+  });
+
   it("任意の欄は形が外れたらその欄だけ捨てる", () => {
     expect(
       parseVeinListReport({

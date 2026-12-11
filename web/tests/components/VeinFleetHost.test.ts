@@ -148,6 +148,19 @@ describe('VeinFleetHost', () => {
     expect(reportVeinFleet.mock.calls[0]![0].entries[0].registered_device_id).toBe('alarm:0123456789abcdef')
   })
 
+  it('世代の番号とその場で撮った記録の印も送る (無ければ項目ごと送らない)', async () => {
+    loadVeinModuleEntries.mockResolvedValue([{ ...ENTRY, generation: 3, native: true }, { ...ENTRY, moduleId: 11, employeeId: 'e2', generation: 2 }, { ...ENTRY, moduleId: 12, employeeId: 'e3' }])
+    vein.isConnected.value = true
+    await mountSuspended(VeinFleetHost)
+    watchOptions().onVeinListRequest()
+    await flushPromises()
+    const entries = reportVeinFleet.mock.calls[0]![0].entries
+    expect(entries[0]).toMatchObject({ generation: 3, native: true })
+    expect(entries[1]).toMatchObject({ generation: 2 })
+    expect('native' in entries[1]).toBe(false)
+    expect('generation' in entries[2] || 'native' in entries[2]).toBe(false)
+  })
+
   it('登録人数が読めない・Station が外れているときは対応表だけ送る', async () => {
     vein.syncInfo.mockRejectedValue(new Error('TIMEOUT'))
     vein.isConnected.value = true

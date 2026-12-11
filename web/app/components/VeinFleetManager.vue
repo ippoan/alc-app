@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { VeinFleetDevice, VeinStudyCheckReply } from '~/utils/api'
-import { getEmployees, getVeinStudyCheck, listVeinFleet, requestVeinFleet, requestVeinRelearnReset, requestVeinStudyCheck, requestVeinStudyPrune } from '~/utils/api'
+import { getEmployees, getVeinModuleTemplates, getVeinStudyCheck, listVeinFleet, requestVeinFleet, requestVeinRelearnReset, requestVeinStudyCheck, requestVeinStudyPrune } from '~/utils/api'
 import type { VeinFleetEntry } from '~/utils/api'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
 import { appVersionText } from '~/utils/vein-device-matrix'
+import { fleetGenerationView } from '~/utils/vein-generations'
 import { KIOSK_OP_MIN_VERSION, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_CHECK_OP, KIOSK_STUDY_PRUNE_OP, kioskVersionAtLeast } from '~/utils/kiosk-remote'
 
 /**
@@ -344,7 +345,25 @@ async function loadList() {
   }
 }
 
+/** 乗務員 → いま全端末に配っている世代の番号 (枠の世代と比べる)。取れなければ空 (世代は出すが比べない) */
+const servingGenerations = ref(new Map<string, number>())
+
+async function loadServing() {
+  try {
+    const { templates } = await getVeinModuleTemplates('admin')
+    servingGenerations.value = new Map(templates.flatMap(t => (t.generation === undefined ? [] : [[t.employee_id, t.generation] as const])))
+  }
+  catch {
+    servingGenerations.value = new Map()
+  }
+}
+
+function generationOf(e: VeinFleetEntry) {
+  return fleetGenerationView(e, servingGenerations.value.get(e.employee_id))
+}
+
 async function requestLatest() {
+  void loadServing()
   try {
     const { sent } = await requestVeinFleet()
     notice.value = sent === 0
@@ -543,6 +562,7 @@ function mismatch(d: VeinFleetDevice): boolean {
             <th class="px-2 py-1 text-left w-16">ID</th>
             <th class="px-2 py-1 text-left">乗務員</th>
             <th class="px-2 py-1 text-left w-24">状態</th>
+            <th class="px-2 py-1 text-left">世代</th>
             <th class="px-2 py-1 text-left">登録した端末</th>
             <th class="px-2 py-1 text-left w-48">覚え</th>
           </tr>
@@ -553,6 +573,11 @@ function mismatch(d: VeinFleetDevice): boolean {
               <td class="px-2 py-1 tabular-nums">{{ e.module_id }}</td>
               <td class="px-2 py-1">{{ nameOf(e.employee_id) }}</td>
               <td class="px-2 py-1">{{ e.approved ? '承認済み' : '承認待ち' }}</td>
+              <td
+                class="px-2 py-1"
+                data-testid="vein-fleet-generation"
+                :class="{ 'text-green-700': generationOf(e).tone === 'ok', 'text-blue-700': generationOf(e).tone === 'on-spot', 'font-bold text-amber-700': generationOf(e).tone === 'warn' }"
+              >{{ generationOf(e).text }}</td>
               <td class="px-2 py-1" data-testid="vein-fleet-registered">{{ registeredOf(d, e) }}</td>
               <td class="px-2 py-1">
                 <button

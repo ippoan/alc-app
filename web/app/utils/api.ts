@@ -2361,6 +2361,10 @@ export interface VeinFleetEntry {
   version?: string
   /** 記録を登録した端末の id (サーバーの `registered_device_id`)。分からなければ無し */
   registered_device_id?: string
+  /** 置いている記録の世代の番号 (その人の通し番号)。世代を知らない古い画面の報告は無し (Refs ippoan/alc-app#745) */
+  generation?: number
+  /** その場で撮った記録 (指紋互換の部分つき。同期が書き換えない) を置いている。そうでなければ無し */
+  native?: true
 }
 
 /** キオスク 1 台が報告した対応表 */

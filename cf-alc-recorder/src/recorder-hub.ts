@@ -381,6 +381,9 @@ const VEIN_EMPLOYEE_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 /** 記録を登録した端末の id (端末の token の sub。`alarm:<鍵の指紋>` も有る) の字種と長さ。 */
 const VEIN_REGISTERED_DEVICE_RE = /^[A-Za-z0-9:_-]{1,64}$/;
 
+/** 世代の番号として受け付ける値の上限。 */
+const VEIN_GENERATION_MAX = 100000;
+
 /** 版 (サーバーの `updated_at`) の長さ上限。 */
 const VEIN_VERSION_MAX_LEN = 64;
 
@@ -395,6 +398,10 @@ export interface VeinListEntry {
   version?: string;
   /** 記録を登録した端末の id (サーバーの `registered_device_id`)。分からなければ持たない */
   registered_device_id?: string;
+  /** 置いている記録の世代の番号 (その人の通し番号。Refs ippoan/alc-app#745)。古い端末は持たない */
+  generation?: number;
+  /** その場で撮った記録 (native) を置いている。古い端末は持たない */
+  native?: true;
 }
 
 /** 対応表の報告 1 件 (検査済み)。モジュールが答えなかった値は key ごと持たない。 */
@@ -448,6 +455,12 @@ function parseVeinListEntry(value: unknown): VeinListEntry | null {
   if (typeof registered === "string" && VEIN_REGISTERED_DEVICE_RE.test(registered)) {
     entry.registered_device_id = registered;
   }
+  // 世代の番号と「その場で撮った記録」の印は任意。形が外れた値は、行ごと弾かずにその欄だけ捨てる
+  const generation = src.generation;
+  if (typeof generation === "number" && Number.isInteger(generation) && generation >= 1 && generation <= VEIN_GENERATION_MAX) {
+    entry.generation = generation;
+  }
+  if (src.native === true) entry.native = true;
   return entry;
 }
 
