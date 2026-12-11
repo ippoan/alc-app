@@ -320,12 +320,9 @@ onUnmounted(() => {
       {{ loadError }}
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <!-- 左: 画面表示パネル -->
-      <div class="space-y-3">
-        <h3 class="text-sm font-semibold text-gray-600">共有画面</h3>
-
-        <template v-if="selectedRoomId && isViewActive">
+    <!-- 見る画面はモーダルで出すので、ページは一覧だけを全幅で並べる (左右に分けない) -->
+    <div class="space-y-4">
+      <div v-if="selectedRoomId && isViewActive" class="space-y-3" data-testid="screen-viewing">
         <!-- モーダルを一時的に閉じている間 (視聴・声はつながったまま) -->
         <div
           v-if="modalHidden"
@@ -516,17 +513,9 @@ onUnmounted(() => {
           </div>
         </div>
         </div>
-        </template>
-
-        <div
-          v-else
-          class="flex items-center justify-center aspect-video rounded-xl bg-gray-100 text-gray-400 text-sm"
-        >
-          右のリストから共有中の画面を選択
-        </div>
       </div>
 
-      <!-- 右: 共有中一覧 -->
+      <!-- 共有中一覧 (押すとモーダルで見る) -->
       <div class="space-y-3">
         <h3 class="text-sm font-semibold text-gray-600">
           画面共有中
