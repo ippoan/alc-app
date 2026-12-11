@@ -1285,8 +1285,10 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
         }
         // 書き直さないので、端末が実際に持っている記録 (書いたときに対応表へ持たせた hash) を報告する。サーバーが配る記録と
         // 違えば管理画面は本当に違うと見せる。hash の無い古い対応表は報告しない (枠を読むと照合の邪魔になる)
+        // hash の無い古い対応表でも、版がサーバーの配る版と同じなら、端末が預けてサーバーが配っている記録と同じなので配った記録の hash を報告する
         const held = current.recordHash
         if (held) sameVersion.push({ employeeId: t.employee_id, slot: current.moduleId, updatedAt: current.updatedAt, hash: () => Promise.resolve(held) })
+        else if (current.updatedAt === t.updated_at) sameVersion.push({ employeeId: t.employee_id, slot: current.moduleId, updatedAt: current.updatedAt, hash: () => veinRecordHash(t.record) })
         stat.unchanged += 1
         continue
       }

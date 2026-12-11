@@ -1945,12 +1945,22 @@ describe('書き直した報告 (postVeinDeviceSyncReport)', () => {
     expect(callsFor('rep-nat')).toHaveLength(1)
   })
 
-  it('native でも hash を持たない古い対応表の人は報告しない (枠を読むと照合の邪魔になる)', async () => {
+  it('native で hash が無く、版もサーバーと違う人は報告しない (枠を読むと照合の邪魔になる)', async () => {
     db.loadVeinModuleEntries.mockResolvedValue([entry('rep-nohash', 14, { updatedAt: 'v-dev', native: true })])
     api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-nohash', record: B64, updated_at: 'v-server' }] })
     expect(await mod.syncVeinModule(port())).toBe(true)
     await flush()
     expect(callsFor('rep-nohash')).toHaveLength(0)
+  })
+
+  it('★ native で hash が無い古い対応表でも、版がサーバーの配る版と同じなら、配った記録の hash を報告する', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('rep-old', 16, { updatedAt: 'v-same', native: true })])
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-old', record: B64, updated_at: 'v-same' }] })
+    const p = port()
+    expect(await mod.syncVeinModule(p)).toBe(true)
+    await vi.waitFor(() => expect(callsFor('rep-old')).toHaveLength(1))
+    expect(p.syncWrite).not.toHaveBeenCalled()
+    expect(callsFor('rep-old')[0]![0]).toEqual({ employee_id: 'rep-old', slot: 16, record_hash: await mod.veinRecordHash(B64), record_updated_at: 'v-same', written_at: 'v-same' })
   })
 
   it('veinBytesHash / reportVeinEnrolledRecord: バイト列の記録を base64 の文字列として数え、書いた直後の報告を鍵の種類つきで送る', async () => {
