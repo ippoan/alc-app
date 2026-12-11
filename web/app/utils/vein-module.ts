@@ -373,6 +373,8 @@ export interface VeinMatchFields {
   ir?: number | null
   frames?: number | null
   xg?: number | null
+  bh?: number | null
+  bl?: number | null
   identMs?: number | null
 }
 
@@ -409,6 +411,8 @@ export function reportVeinMatchEvent(port: VeinMatchPort, mode: 'verify' | 'iden
       put('ir', m.ir)
       put('frames', m.frames)
       put('xg', m.xg)
+      put('bh', m.bh)
+      put('bl', m.bl)
       put('ident_ms', m.identMs)
       put('firmware', firmware)
       await postVeinMatchEvent(event, scope)

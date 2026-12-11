@@ -1015,7 +1015,7 @@ describe('useVeinSerial', () => {
       const dev = createMockPort()
       await connectDevice(dev)
       await expect(identifyWith(dev, 'VEIN IDENTIFIED 10 SCORE=72 TH=60 VIA=FV\n')).resolves.toBe(10)
-      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 10, score: 72, threshold: 60, via: 'FV', thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, fpHit: null, studyIndex: null, learnedSlot: null, gray: null, ir: null, frames: null, xg: null, identMs: null })
+      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 10, score: 72, threshold: 60, via: 'FV', thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, fpHit: null, studyIndex: null, learnedSlot: null, gray: null, ir: null, frames: null, xg: null, bh: null, bl: null, identMs: null })
       expect(info).toHaveBeenLastCalledWith('[vein] 照合 IDENTIFIED id=10 score=72 th=60 via=FV')
       await expect(identifyWith(dev, 'VEIN IDENTIFIED 11 SCORE=5 TH=60 VIA=FP THS=60,70,80\n')).resolves.toBe(11)
       expect(info).toHaveBeenLastCalledWith('[vein] 照合 IDENTIFIED id=11 score=5 th=60 via=FP ths=60,70,80')
@@ -1042,10 +1042,10 @@ describe('useVeinSerial', () => {
       const dev = createMockPort()
       await connectDevice(dev)
       await expect(identifyWith(dev, 'VEIN IDENTIFIED 12\n')).resolves.toBe(12)
-      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 12, score: null, threshold: null, via: null, thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, fpHit: null, studyIndex: null, learnedSlot: null, gray: null, ir: null, frames: null, xg: null, identMs: null })
+      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 12, score: null, threshold: null, via: null, thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, fpHit: null, studyIndex: null, learnedSlot: null, gray: null, ir: null, frames: null, xg: null, bh: null, bl: null, identMs: null })
       expect(info).toHaveBeenLastCalledWith('[vein] 照合 IDENTIFIED id=12')
       await expect(identifyWith(dev, 'VEIN IDENTIFIED 13 SCORE=x TH= VIA=ZZ THS=1,a FOO=1 BAR\n')).resolves.toBe(13)
-      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 13, score: null, threshold: null, via: null, thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, fpHit: null, studyIndex: null, learnedSlot: null, gray: null, ir: null, frames: null, xg: null, identMs: null })
+      expect(vein.lastMatch.value).toEqual({ kind: 'IDENTIFIED', id: 13, score: null, threshold: null, via: null, thresholds: null, rule: null, fvSlot: null, fpSlot: null, fvScore: null, fpHit: null, studyIndex: null, learnedSlot: null, gray: null, ir: null, frames: null, xg: null, bh: null, bl: null, identMs: null })
     })
 
     it('identify: NOMATCH は null で記録。ID が読めない・ERR は失敗の行を残して投げる', async () => {
@@ -1301,9 +1301,13 @@ describe('useVeinSerial', () => {
     it('parseCapLog: 最後の撮影の Gray と Ir・撮影の枚数・XG を読む。撮影の組が無ければ先頭の Gray だけ', async () => {
       await load()
       expect(mod.parseCapLog('VEIN CAPLOG 0-Gray:62 | 2-IrBright:62, 40 | [0]-Ir:62,40 Gray:10 | [1]-Ir:99,40 Gray:49 | [2]-Ir:99,40 Gray:51 | [3]-Ir:99,40 Gray:91 | XG_Create:0,1018,127'))
-        .toEqual({ gray: 91, ir: 99, frames: 4, xg: 1018 })
-      expect(mod.parseCapLog('x EVT VEIN CAPLOG 0-Gray:96 | XG_Create:0,1050,127')).toEqual({ gray: 96, ir: null, frames: null, xg: 1050 })
-      expect(mod.parseCapLog('VEIN CAPLOG garbage')).toEqual({ gray: null, ir: null, frames: null, xg: null })
+        .toEqual({ gray: 91, ir: 99, frames: 4, xg: 1018, bh: null, bl: null })
+      expect(mod.parseCapLog('x EVT VEIN CAPLOG 0-Gray:96 | XG_Create:0,1050,127')).toEqual({ gray: 96, ir: null, frames: null, xg: 1050, bh: null, bl: null })
+      expect(mod.parseCapLog('VEIN CAPLOG garbage')).toEqual({ gray: null, ir: null, frames: null, xg: null, bh: null, bl: null })
+      expect(mod.parseCapLog('VEIN CAPLOG 0-Gray:127 | [0]-Ir:29,40 Gray:105 | bH=1760 | XG_Create:0,842,125'))
+        .toEqual({ gray: 105, ir: 29, frames: 1, xg: 842, bh: 1760, bl: null })
+      expect(mod.parseCapLog('VEIN CAPLOG [0]-Ir:72,10 Gray:61 | bL=323 | bH=5 | bL=400 | XG_Create:0,888,127'))
+        .toMatchObject({ gray: 61, bh: 5, bl: 400 })
       expect(mod.parseCapLog('VEIN MATCHLOG posEnd:9')).toBeNull()
     })
 
@@ -1315,7 +1319,7 @@ describe('useVeinSerial', () => {
       let d = mod.addDiag(mod.NO_DIAG, 'VEIN CAPLOG 0-Gray:61 | [0]-Ir:62,40 Gray:64 | XG_Create:0,876,126')
       d = mod.addDiag(d, 'VEIN MATCHLOG posEnd:9 | Ident3:960 | USER:18')
       d = mod.addDiag(d, 'EVT HEAP free_int=1')
-      expect(d).toEqual({ gray: 64, ir: 62, frames: 1, xg: 876, identMs: 960 })
+      expect(d).toEqual({ gray: 64, ir: 62, frames: 1, xg: 876, bh: null, bl: null, identMs: 960 })
     })
 
     it('★ identify: 撮影の明るさと照合の時間を lastMatch に残し、不一致の行の項目 (FV=0 など) も読む。次の照合へ持ち越さない', async () => {
@@ -1331,7 +1335,7 @@ describe('useVeinSerial', () => {
       await vi.advanceTimersByTimeAsync(0)
       await reply(dev, 'VEIN IDENTIFIED 10\n')
       await p
-      expect(vein.lastMatch.value).toMatchObject({ id: 10, gray: null, xg: null, identMs: null })
+      expect(vein.lastMatch.value).toMatchObject({ id: 10, gray: null, xg: null, bh: null, bl: null, identMs: null })
     })
 
     it('parseMatchLogLearnedSlot: 覚えに書いた印 (<n>-NO:<k>) があるときだけ 1:N-><規則>:<id> の枠を読む', async () => {

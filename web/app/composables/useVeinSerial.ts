@@ -119,6 +119,9 @@ export interface VeinMatchResult {
   ir?: number | null
   frames?: number | null
   xg?: number | null
+  /** 撮影ログの `bH=<n>` / `bL=<n>` (意味は未確定。明るすぎ・暗すぎの印と推定)。無ければ null */
+  bh?: number | null
+  bl?: number | null
   identMs?: number | null
 }
 
@@ -128,18 +131,20 @@ export interface MatchDiag {
   ir: number | null
   frames: number | null
   xg: number | null
+  bh: number | null
+  bl: number | null
   identMs: number | null
 }
 
 /** 何も読めていない {@link MatchDiag} */
-export const NO_DIAG: MatchDiag = { gray: null, ir: null, frames: null, xg: null, identMs: null }
+export const NO_DIAG: MatchDiag = { gray: null, ir: null, frames: null, xg: null, bh: null, bl: null, identMs: null }
 
 /**
  * 機体の行 `VEIN CAPLOG 0-Gray:62 | 2-IrBright:62, 40 | [0]-Ir:62,40 Gray:10 | [1]-Ir:99,40 Gray:49 | XG_Create:0,1018,127` から、
  * 最後の撮影の Gray と Ir (`[k]-Ir:<ir>,… Gray:<gray>` の最後の組。無ければ先頭の `0-Gray:`)、撮影の枚数 (`[k]-Ir:` の数)、
  * 特徴データを作った値 (`XG_Create:` の 2 番目) を読む。`VEIN CAPLOG` が無ければ null (行の中を探す)
  */
-export function parseCapLog(line: string): Pick<MatchDiag, 'gray' | 'ir' | 'frames' | 'xg'> | null {
+export function parseCapLog(line: string): Pick<MatchDiag, 'gray' | 'ir' | 'frames' | 'xg' | 'bh' | 'bl'> | null {
   const at = line.indexOf('VEIN CAPLOG')
   if (at < 0) return null
   const body = line.slice(at)
@@ -147,11 +152,17 @@ export function parseCapLog(line: string): Pick<MatchDiag, 'gray' | 'ir' | 'fram
   const last = shots.at(-1)
   const head = /0-Gray:(\d+)/.exec(body)
   const xg = /XG_Create:\d+,(\d+)/.exec(body)
+  // `bH=<n>` / `bL=<n>` は複数回出たら最後の値
+  const lastNum = (re: RegExp) => [...body.matchAll(re)].at(-1)?.[1]
+  const bh = lastNum(/\bbH=(\d+)/g)
+  const bl = lastNum(/\bbL=(\d+)/g)
   return {
     gray: last ? Number(last[2]) : head ? Number(head[1]) : null,
     ir: last ? Number(last[1]) : null,
     frames: shots.length || null,
     xg: xg ? Number(xg[1]) : null,
+    bh: bh !== undefined ? Number(bh) : null,
+    bl: bl !== undefined ? Number(bl) : null,
   }
 }
 
