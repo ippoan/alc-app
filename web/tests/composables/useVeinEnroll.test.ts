@@ -404,11 +404,17 @@ describe('useVeinEnroll', () => {
         const log = await lines(true)
         expect(log).toContain('PC VEIN ENROLL OTHER shot=1 slot=? emp=abcdef12 scores=60,60,76 coarse=30 rule=A')
         expect(log).toContain('PC VEIN ENROLL NEAR shot=1 emp=12345678 scores=60,60,75 coarse=12')
+        // 粗い比較が出せない相手は、規則を越えていれば NEAR に coarse=- で出る
+        fakeWasm.coarse = { '6>1': 30, '5>1': null }
+        queue.splice(0, queue.length, 1)
+        await vein.enroll('emp-test-1')
+        expect((await lines(true)).slice(log.length)).toContain('PC VEIN ENROLL NEAR shot=1 emp=12345678 scores=60,60,75 coarse=-')
+        const logAfter = (await lines(true)).length
         // 粗い比較が 31 なら他の人にならず、NEAR に回る (抜かれない)
         fakeWasm.coarse = { '6>1': 31, '5>1': 12 }
         queue.splice(0, queue.length, 1)
         await vein.enroll('emp-test-1')
-        const log2 = (await lines(true)).slice(log.length)
+        const log2 = (await lines(true)).slice(logAfter)
         expect(log2.some(l => l.includes('PC VEIN ENROLL OTHER shot=1'))).toBe(false)
         expect(log2).toContain('PC VEIN ENROLL NEAR shot=1 emp=abcdef12 scores=60,60,76 coarse=31')
       })
@@ -418,6 +424,15 @@ describe('useVeinEnroll', () => {
         const vein = await setup()
         await vein.enroll('emp-test-1')
         expect(veinLogUpload).toHaveBeenCalledWith('on_demand')
+
+        // Vein Station が外れていれば、送らない
+        veinLogUpload.mockClear()
+        veinEnroll.mockImplementation(async () => { veinIsConnected.value = false; throw new Error('TIMEOUT') })
+        vein.reset()
+        vein.agreeConsent()
+        await vein.enroll('emp-test-1')
+        expect(veinLogUpload).not.toHaveBeenCalled()
+        veinIsConnected.value = true
 
         veinLogUpload.mockClear()
         takes(Array.from({ length: 10 }, (_, i) => i + 20))

@@ -95,7 +95,7 @@ export interface VeinEnrollOtherScore {
 
 /** 撮影 1 枚の他の人との比較の結果: 厳しい線を越えた最初の人と、規則 A は越えたが厳しい線に届かなかった人 (参考。抜かない) */
 interface OtherResult {
-  hit: VeinEnrollOtherScore | null
+  hit: (VeinEnrollOtherScore & { coarse: number }) | null
   near: VeinEnrollOtherScore[]
 }
 
@@ -150,7 +150,10 @@ export class VeinEnrollScorer {
         if (!ruleOk && !strictOk) continue
         const coarse = this.coarse(o.record, shot.record)
         const score: VeinEnrollOtherScore = { slot: o.slot ?? '?', emp: o.emp ?? '?', scores: r.scores, coarse }
-        if (strictOk && coarse !== null && coarse <= VEIN_ENROLL_OTHER_COARSE_MAX) result.hit ??= score
+        if (strictOk && coarse !== null && coarse <= VEIN_ENROLL_OTHER_COARSE_MAX) {
+          // 抜く理由に出すのは最初の 1 人
+          if (!result.hit) result.hit = { ...score, coarse }
+        }
         else if (ruleOk) result.near.push(score)
       }
       this.otherHits.set(shot.id, result)
@@ -184,7 +187,7 @@ export class VeinEnrollScorer {
     let kept = shots.filter((shot) => {
       const hit = this.otherResult(shot).hit
       if (hit === null) return true
-      removed.push({ id: shot.id, reason: 'other', slot: hit.slot, emp: hit.emp, scores: hit.scores, coarse: hit.coarse ?? undefined })
+      removed.push({ id: shot.id, reason: 'other', slot: hit.slot, emp: hit.emp, scores: hit.scores, coarse: hit.coarse })
       return false
     })
     while (decisive) {

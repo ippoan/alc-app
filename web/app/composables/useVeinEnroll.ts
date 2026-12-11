@@ -261,7 +261,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
         recordVeinLine(scoreLine(kept.length, pruned.removed, captured))
         // 誰と似ていたか (氏名は書かない。乗務員 id の頭で日報・管理画面から引ける)
         for (const r of pruned.removed) {
-          if (r.reason === 'other') recordVeinLine(`PC VEIN ENROLL OTHER shot=${r.id} slot=${r.slot} emp=${r.emp} scores=${r.scores?.join(',')} coarse=${r.coarse ?? '-'} rule=${readVeinEnrollLine()}`)
+          if (r.reason === 'other') recordVeinLine(`PC VEIN ENROLL OTHER shot=${r.id} slot=${r.slot} emp=${r.emp} scores=${r.scores?.join(',')} coarse=${r.coarse} rule=${readVeinEnrollLine()}`)
         }
         // 厳しい線には届かなかったが規則は越えた相手 (参考。抜かない)
         for (const near of scorer.nearOthers(n)) {

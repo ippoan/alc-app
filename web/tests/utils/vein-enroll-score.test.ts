@@ -142,6 +142,17 @@ describe('他の人に似ている厳しい線 (verified かつ s2 >= 76 かつ�
     expect(none.nearOthers(1)).toEqual([{ slot: 11, emp: 'abcd1234', scores: [80, 80, 90], coarse: null }])
   })
 
+  it('厳しい線を越えた人が何人も居ても、抜く理由に出すのは最初の 1 人', () => {
+    const two = new VeinEnrollScorer([{ ...other(11, 7), emp: 'aaaaaaaa' }, { ...other(12, 8), emp: 'bbbbbbbb' }], 'A', () => ({ matched: true, scores: [80, 80, 90] }), () => 0)
+    expect(two.prune([shot(1, 1)], false).removed[0]).toMatchObject({ slot: 11, emp: 'aaaaaaaa' })
+  })
+
+  it('規則 A を越えず、s2 だけ 76 以上で粗い比較が遠い相手は、他の人にも NEAR にもしない', () => {
+    const far = scorerWith([40, 40, 80], 31)
+    expect(far.prune([shot(1, 1)], false).removed).toEqual([])
+    expect(far.nearOthers(1)).toEqual([])
+  })
+
   it('verified でない・規則も厳しい線も越えない相手は何にもしない。印の無い相手は ? で出る', () => {
     expect(scorerWith([80, 80, 90], 0, false).prune([shot(1, 1)], false).removed).toEqual([])
     const low = scorerWith([10, 10, 10], 0)
