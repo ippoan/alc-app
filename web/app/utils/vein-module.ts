@@ -238,7 +238,7 @@ function serverRecordKind(t: ApiVeinModuleRecord): 'composed' | 'server' | 'own'
 }
 
 /** base64 をバイト列に */
-function base64ToBytes(b64: string): Uint8Array {
+export function base64ToBytes(b64: string): Uint8Array {
   return Uint8Array.from(atob(b64), c => c.charCodeAt(0))
 }
 

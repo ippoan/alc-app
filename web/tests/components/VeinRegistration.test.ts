@@ -58,6 +58,12 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   getEmployeeByNfcId: getEmployeeByNfcIdMock,
   getEmployeeByCode: getEmployeeByCodeMock,
   putVeinTemplate: putVeinTemplateMock,
+  // モジュール経路の登録は、撮り始める前に他の人の記録を取る (採点用。Refs ippoan/alc-app#745)
+  getVeinModuleTemplates: vi.fn(async () => ({ templates: [] })),
+}))
+vi.mock('~/utils/vein-match', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/utils/vein-match')>()),
+  loadVeinWasm: vi.fn(async () => {}),
 }))
 
 // 試しの照合は手元の対応表 (承認の印) を書き換えない (Refs ippoan/alc-app#738)

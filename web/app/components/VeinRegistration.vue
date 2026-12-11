@@ -195,6 +195,20 @@ function next() {
         {{ vein.disabledReason.value }}
       </p>
       <p v-if="vein.notice.value" class="mt-2 text-sm text-blue-700 text-center">{{ vein.notice.value }}</p>
+      <!-- 撮った枚ごとの判定 (○ = 本人の他の枚と合う / × = 抜いた / … = まだ決められない) と、あと何枚か -->
+      <div v-if="vein.shots.value.length" data-testid="vein-shots" class="mt-3 text-sm">
+        <ul class="space-y-1">
+          <li
+            v-for="shot in vein.shots.value"
+            :key="shot.n"
+            :data-testid="`vein-shot-${shot.n}`"
+            :class="shot.state === 'ok' ? 'text-green-700' : shot.state === 'ng' ? 'text-red-600' : 'text-gray-500'"
+          >
+            {{ shot.n }} 枚目: {{ shot.state === 'ok' ? '○ 合っています' : shot.state === 'ng' ? (shot.reason === 'other' ? '× 他の人と似ています (使いません)' : '× 他の撮影と合いません (使いません)') : '… 判定待ち' }}
+          </li>
+        </ul>
+        <p v-if="vein.remaining.value > 0" data-testid="vein-remaining" class="mt-1 font-medium text-gray-700">あと {{ vein.remaining.value }} 枚</p>
+      </div>
       <p v-if="vein.error.value" class="mt-2 text-sm text-red-600 text-center">{{ vein.error.value }}</p>
       <button
         v-if="!vein.registering.value"

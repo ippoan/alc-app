@@ -56,6 +56,8 @@ export function shot_plane(shot: Uint8Array): Uint8Array | undefined;
 
 export function shot_shifts(enroll: Uint8Array, shot: Uint8Array): Int32Array | undefined;
 
+export function template_charas(template: Uint8Array): Uint8Array | undefined;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -76,6 +78,7 @@ export interface InitOutput {
     readonly searchresult_score2: (a: number) => number;
     readonly shot_plane: (a: number, b: number) => [number, number];
     readonly shot_shifts: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly template_charas: (a: number, b: number) => [number, number];
     readonly veinlibrary_counts: (a: number) => [number, number];
     readonly veinlibrary_get_enroll_template_b64: (a: number, b: number) => [number, number];
     readonly veinlibrary_import_temp_b64: (a: number, b: number, c: number, d: number) => number;

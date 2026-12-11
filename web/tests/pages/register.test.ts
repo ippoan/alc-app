@@ -37,6 +37,7 @@ mockNuxtImport('useVeinSerial', () => () => ({
   say: veinSay,
   security: veinSecurity,
   enroll: veinModuleEnroll,
+  syncClear: vi.fn(async () => {}),
 }))
 
 const putVeinTemplateMock = vi.fn(async () => ({ employee_id: 'emp-1', updated_at: '2026-09-25T00:00:00Z' }))
@@ -47,8 +48,14 @@ vi.mock('~/utils/api', async (importOriginal) => {
     ...actual,
     getEmployees: vi.fn(async () => [{ id: 'emp-1', name: '山田太郎', code: 'D001' }]),
     putVeinTemplate: (...args: unknown[]) => putVeinTemplateMock(...(args as [string, string[]])),
+    // モジュール経路の登録は、撮り始める前に他の人の記録を取る (採点用。Refs ippoan/alc-app#745)
+    getVeinModuleTemplates: vi.fn(async () => ({ templates: [] })),
   }
 })
+vi.mock('~/utils/vein-match', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/utils/vein-match')>()),
+  loadVeinWasm: vi.fn(async () => {}),
+}))
 
 // サーバー形式 (2 回読んで PUT) の登録を確かめる。今の本番はすべてモジュール経路
 // (`usesVeinModule` が真) で、そちらは useVeinEnroll.test.ts で見る (Refs ippoan/alc-app#436)

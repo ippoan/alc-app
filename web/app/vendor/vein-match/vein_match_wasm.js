@@ -388,6 +388,22 @@ export function shot_shifts(enroll, shot) {
     }
     return v3;
 }
+
+/**
+ * @param {Uint8Array} template
+ * @returns {Uint8Array | undefined}
+ */
+export function template_charas(template) {
+    const ptr0 = passArray8ToWasm0(template, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.template_charas(ptr0, len0);
+    let v2;
+    if (ret[0] !== 0) {
+        v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v2;
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,

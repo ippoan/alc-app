@@ -8,15 +8,15 @@
 
 ## 出どころ
 
-- ippoan/vein-match の tag `v0.1.6` (private repo。撮影と登録の位置のずれ `shot_shifts` と平面 `shot_plane` / `enroll_planes` を足した版、ippoan/vein-match#30)
+- ippoan/vein-match の `v0.1.6` に、記録の各件の特徴量を取り出す `template_charas` を足した版 (private repo、ippoan/vein-match#32 の branch `31-feat-wasm-template-charas` から build。マージして tag を切ったら、その tag から作り直した 3 ファイルに差し替える)。`logic_version()` は据え置き
 - `bash scripts/build-web.sh <出力ディレクトリ>` で作った 4 ファイルのうち 3 つを置いている
   (`vein_match_wasm_bg.wasm.d.ts` は使わないので入れていない)
 
 | ファイル | 置き場所 | sha256 |
 |---|---|---|
-| `vein_match_wasm.js` | `web/app/vendor/vein-match/` (Vite が bundle する) | `3a0076b10f87c4421380a9eb6f1331bd1f44ee382a2c27a4bc656f25bb74cd24` |
-| `vein_match_wasm.d.ts` | `web/app/vendor/vein-match/` | `7b451936fff3549370bd08269994ad234e40edc4040ce5f492329aead2bd560a` |
-| `vein_match_wasm_bg.wasm` | `web/public/vein/` (static asset。`/vein/vein_match_wasm_bg.wasm` で配る) | `a6157eb62e2093936d05a23d844b27a6ce5a8b54fe5bb6ad209ae29d62ada3c8` |
+| `vein_match_wasm.js` | `web/app/vendor/vein-match/` (Vite が bundle する) | `7e7128c5e13c6f79bdafc0d6054102018bf24b385c9a2942ec843ae391058c7f` |
+| `vein_match_wasm.d.ts` | `web/app/vendor/vein-match/` | `f566541fc0aa974d4a39676d7d7e32bfbd2b40371146ed6594fc94eaacbbebd4` |
+| `vein_match_wasm_bg.wasm` | `web/public/vein/` (static asset。`/vein/vein_match_wasm_bg.wasm` で配る) | `0941a5ef94bea59baa9ff6ede23cbea09677db8633dee74bacdc0a7300006b38` |
 
 `logic_version()` は `0.1.6`。サーバーの `GET /api/vein/templates` が返す `logic_version` と
 食い違うと、キオスクはオフラインの照合を止める (`app/utils/vein-match.ts`)。
@@ -26,6 +26,12 @@
 認証のたびに、モジュールが照合した撮影を、サーバーの記録（本人と他の乗務員）にブラウザでも 1:1 で
 かけて点数と合否だけを診断ログに残す（`app/utils/vein-module.ts` の `PC VEIN SHADOW …`）。
 本番の判定には使わない。学習後の記録は使わない。
+
+## 登録の採点 (`chara_verify_shot`・`template_charas`・`create_template_b64`)
+
+登録のとき (`utils/vein-enroll-score.ts`)、撮った 1 枚ずつを 1 本入りの記録として、本人の他の枚・他の人の承認済みの記録と
+`chara_verify_shot` で 1:1 にかけて採点する。残す枚が決まったら、`template_charas` で各枚の特徴量を取り出し、
+`create_template_b64` で 1 つの記録に組み直す。記録はメモリにだけ置き、登録が終わったら捨てる。
 
 ## 位置のずれ (`shot_shifts`・`shot_plane`・`enroll_planes`)
 

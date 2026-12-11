@@ -394,6 +394,26 @@ describe('DeviceSettings — CoreS3 で動く端末に合わせた表示 (Refs #
     })
   })
 
+  describe('指静脈の登録で撮った枚を残す線 (Refs ippoan/alc-app#745)', () => {
+    beforeEach(() => localStorage.removeItem('alc-vein-enroll-line'))
+
+    it('既定は A で、C に切り替えるとこの端末に保存する。A に戻すと消す', async () => {
+      const wrapper = await mountDeviceSettings()
+      const select = wrapper.find<HTMLSelectElement>('[data-testid="vein-enroll-line"]')
+      expect(select.element.value).toBe('A')
+      await select.setValue('C')
+      expect(localStorage.getItem('alc-vein-enroll-line')).toBe('C')
+      await select.setValue('A')
+      expect(localStorage.getItem('alc-vein-enroll-line')).toBeNull()
+    })
+
+    it('保存済みの値で開く', async () => {
+      localStorage.setItem('alc-vein-enroll-line', 'C')
+      const wrapper = await mountDeviceSettings()
+      expect(wrapper.find<HTMLSelectElement>('[data-testid="vein-enroll-line"]').element.value).toBe('C')
+    })
+  })
+
   describe('本人確認のときの顔の記録 (自己点検表 ト①。Refs ippoan/alc-app#720)', () => {
     beforeEach(() => localStorage.removeItem('alc-identity-face'))
 

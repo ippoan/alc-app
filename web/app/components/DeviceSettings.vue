@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { readVeinRotateEnabled, writeVeinRotateEnabled } from '~/utils/vein-rotate-setting'
+import { readVeinEnrollLine, writeVeinEnrollLine, type VeinEnrollLine } from '~/utils/vein-enroll-line'
 import { readIdentityFaceSource, writeIdentityFaceSource, type IdentityFaceSource } from '~/utils/identity-face-setting'
 import type { DeviceSettingsResponse } from '~/types'
 import { BLE_GW_DEVICES } from '~/composables/useSerialArbiter'
@@ -24,6 +25,11 @@ const { enabled: alarmDeviceEnabled, setEnabled: setAlarmDeviceEnabled } = useAl
 const alarmDevice = useAlarmDevice()
 const { mode: veinAddedFingerMode, setMode: setVeinAddedFingerMode } = useVeinAddedFingerSetting()
 // 照合が通ったら記録の一番古い 1 本を入れ替えるか (Refs ippoan/alc-app-s3#352)。既定は入れ替えない
+const veinEnrollLine = ref<VeinEnrollLine>(readVeinEnrollLine())
+function setVeinEnrollLine(line: VeinEnrollLine): void {
+  veinEnrollLine.value = line
+  writeVeinEnrollLine(line)
+}
 const veinRotate = ref(readVeinRotateEnabled())
 function setVeinRotate(on: boolean): void {
   veinRotate.value = on
@@ -748,6 +754,21 @@ async function syncFc1200Date() {
           >
             <option value="on">一番古い 1 本を入れ替える</option>
             <option value="off">入れ替えない (登録のまま、既定)</option>
+          </select>
+        </label>
+
+        <!-- 指静脈の登録で、撮った 1 枚を「良い」とする線 (Refs ippoan/alc-app#745)。A = s0,s1 が 55 以上かつ s2 が 75 以上、
+             C = A より緩い (s2 が 69 以上、s0,s1 が 49 以上、かつ s0+s1+2*s2-150 が 110 以上) -->
+        <label class="flex flex-col gap-1 text-xs text-gray-700">
+          <span>指静脈の登録で撮った枚を残す線</span>
+          <select
+            data-testid="vein-enroll-line"
+            class="rounded-lg border border-gray-300 px-2 py-1.5 text-xs"
+            :value="veinEnrollLine"
+            @change="setVeinEnrollLine(($event.target as HTMLSelectElement).value === 'C' ? 'C' : 'A')"
+          >
+            <option value="A">A (既定)</option>
+            <option value="C">C (A より緩い)</option>
           </select>
         </label>
 

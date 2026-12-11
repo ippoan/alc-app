@@ -8,24 +8,28 @@
  * NfcStatus.vue と同じ理由 (Refs ippoan/rust-alc-api#644): 画面遷移のたびに開き直すと
  * ESP32-S3 を再起動させうる。
  *
- * 手順は「案内 PLACE → 1 回目 → 案内 AGAIN → 2 回目 → 保存 → 案内 ENROLLED」。
+ * 手順は「案内 PLACE → 1 回目 → 案内 AGAIN → 2 回目 → 保存 → 案内 ENROLLED」(chara の経路)。
  * 失敗したら案内 FAILED を鳴らし、理由を `error` に出す。
  *
  * **`usesVeinModule` が真の端末 (今はすべて) は、照合をモジュールに任せる経路で登録する** (M-b、
  * Refs ippoan/alc-app#436): 案内 PLACE → モジュールの ID (その人の ID、無ければ 10〜100 の空き) に
- * `VEIN ENROLL` (置き直しの案内は `notice` に出す) → 記録をサーバーへ預ける → 手元の対応表に
- * 「承認待ち」で入れる → 案内 ENROLLED。
+ * `VEIN ENROLL <id> 1` で 1 枚ずつ撮り、撮るごとに本人の他の枚・他の人の記録と採点して悪い枚を抜く
+ * (`utils/vein-enroll-score.ts`。Refs ippoan/alc-app#745)。良い枚が 6 枚そろったら 1 つの記録に組み直し、モジュールへ書き、
+ * サーバーへ預ける → 手元の対応表に「承認待ち」で入れる → 案内 ENROLLED。撮るのは合計 10 回まで (そろわなければ失敗)。
  *
  * **登録のたびに、読み取りの前に同意を取る** (点呼の告示が求める事前の同意。`utils/biometric-consent`)。画面は
  * `consented` が偽の間は同意の画面 (`BiometricConsent`) を出し、同意したら `agreeConsent` を呼ぶ。`enroll` は
  * 同意していなければ何もしない。同意した版は登録の要求に載せ、サーバーが登録ごとに記録する。`reset` で同意も外す。
  */
 
-import { getEmployeeById, postVeinEnrollCollision, putVeinModuleRecord, putVeinTemplate, apiErrorCode, apiErrorMessage, type RequestTokenScope, type VeinEnrollCollisionSent, type VeinModuleRegistered } from '~/utils/api'
+import { getEmployeeById, getVeinModuleTemplates, postVeinEnrollCollision, putVeinModuleRecord, putVeinTemplate, apiErrorCode, apiErrorMessage, type RequestTokenScope, type VeinEnrollCollisionSent, type VeinModuleRegistered } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry, type VeinModuleEntry } from '~/utils/vein-db'
-import { allocateOrEvictVeinModuleId, forgetVeinRecordTrimmed, noteVeinEnrollApproval, noteVeinEnrollNear, noteVeinModuleRecord, usesVeinModule, VEIN_IDENTIFY_KEEP_UNSUPPORTED } from '~/utils/vein-module'
+import { allocateOrEvictVeinModuleId, base64ToBytes, forgetVeinRecordTrimmed, noteVeinEnrollApproval, noteVeinEnrollNear, noteVeinModuleRecord, usesVeinModule, VEIN_IDENTIFY_KEEP_UNSUPPORTED } from '~/utils/vein-module'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { veinEnrollLevel } from '~/utils/vein-security-level'
+import { readVeinEnrollLine } from '~/utils/vein-enroll-line'
+import { composeVeinEnrollRecord, VEIN_ENROLL_FIRST_BATCH, VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot } from '~/utils/vein-enroll-score'
+import { loadVeinWasm } from '~/utils/vein-match'
 import { appendDiag } from '~/utils/serialDiagLog'
 import { recordVeinLine } from '~/utils/vein-line-log'
 import { failureStatus } from '~/utils/employee-lookup-messages'
@@ -35,6 +39,23 @@ import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
 export const VEIN_ENROLL_FULL_MESSAGE = 'これ以上登録できません'
 /** 置き直しの照合が外れた (`ERR VEIN RETAKE`)。自動では繰り返さない */
 export const VEIN_ENROLL_RETAKE_MESSAGE = 'もう一度、最初から登録してください'
+/** 他の人の記録を取れなかった (採点できないので撮り始めない) */
+export const VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE = '他の人の記録を取れなかったので、登録を始められません。通信を確かめて、もう一度登録してください'
+/** 最大回数まで撮っても、本人の指として合う枚が足りなかった */
+export const VEIN_ENROLL_NOT_ENOUGH_MESSAGE = `${VEIN_ENROLL_MAX_SHOTS} 回撮っても、合う指の撮影が ${VEIN_ENROLL_KEEP} 枚そろいませんでした。指を奥までまっすぐ置き、毎回同じ置き方で、もう一度最初から登録してください`
+/** 同じ、他の人と似た撮影が混ざっていた */
+export const VEIN_ENROLL_NEAR_OTHER_MESSAGE = `${VEIN_ENROLL_MAX_SHOTS} 回撮っても、他の人と似ていない指の撮影が ${VEIN_ENROLL_KEEP} 枚そろいませんでした。管理者に相談してください`
+
+/** 抜いた枚の記録 (`PC VEIN ENROLL SCORE` の `bad=`): `<撮った順>:self` / `<撮った順>:other:<相手の枠>` を , でつなぐ。無ければ - */
+function badList(removed: readonly VeinEnrollRemoved[]): string {
+  return removed.length === 0 ? '-' : removed.map(r => r.reason === 'other' ? `${r.id}:other:${r.slot}` : `${r.id}:self`).join(',')
+}
+
+/** 1 枚撮るごとの採点の行 (残っている枚数・今回抜いた枚・ここまでに撮った回数)。氏名・乗務員の id は書かない */
+function scoreLine(kept: number, removed: readonly VeinEnrollRemoved[], total: number): string {
+  return `PC VEIN ENROLL SCORE n=${kept} bad=${badList(removed)} total=${total}`
+}
+
 /** 重複 (`RC=0A`) で止まった後、相手を確かめるために同じ指を読み直す案内 */
 export const VEIN_ENROLL_COLLISION_RETRY_NOTICE = '同じ指をもう一度置いてください'
 
@@ -89,6 +110,12 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   const consented = ref(false)
   /** 重複 (`RC=0A`) で止まった登録の Error。文言に相手の氏名が入るので、機体ログには文言を書かない */
   const collisions = new WeakSet<Error>()
+  /** 採点で止めた登録の Error (`PC VEIN ENROLL FAIL` を別に残すので、`FAILED` の行は重ねない) */
+  const scoreFailures = new WeakSet<Error>()
+  /** 撮った枚ごとの判定 (登録の間だけ。画面が ○/× を出す)。`state`: ok = 本人の他の枚と合う / pending = まだ決められない / ng = 抜いた (`reason`) */
+  const shots = ref<{ n: number; state: 'ok' | 'ng' | 'pending'; reason: 'self' | 'other' | null }[]>([])
+  /** あと何枚で足りるか (残した枚が {@link VEIN_ENROLL_KEEP} 枚そろうまで) */
+  const remaining = ref(VEIN_ENROLL_KEEP)
 
   onMounted(() => veinSerial.connect())
 
@@ -129,7 +156,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       // 機体ログ (R2 の device-log) にも理由を残す (Refs ippoan/alc-app#813)。重複 (0A) の文言は相手の氏名を含むので
       // 文言の代わりに `RC=0A` とだけ書く
       const detail = collisions.has(e as Error) ? 'RC=0A' : (e instanceof Error ? e.message : String(e)).replace(/\s*[\r\n]+\s*/g, ' ').slice(0, 160)
-      recordVeinLine(`PC VEIN ENROLL FAILED STATUS=${status} CODE=${code} ${detail}`)
+      if (!scoreFailures.has(e as Error)) recordVeinLine(`PC VEIN ENROLL FAILED STATUS=${status} CODE=${code} ${detail}`)
       try { await veinSerial.say('FAILED') } catch { /* 案内の失敗は握り潰す (登録失敗の表示が主) */ }
     } finally {
       notice.value = null
@@ -146,38 +173,93 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     await putVeinTemplate(employeeId, [first, second], BIOMETRIC_CONSENT_VERSION, scope)
   }
 
-  /** モジュールの経路: モジュールに登録し、記録をサーバーへ預け、対応表に承認待ちで入れる */
+  /**
+   * 他の人の承認済みの記録を全員分取る (登録の間だけメモリに持つ。保存しない)。本人の記録は除く (登録し直し)。
+   * `slotOf` は乗務員 id → モジュールの枠 (ログに書く相手の枠。対応表に無ければ null)
+   */
+  async function loadOthers(employeeId: string, slotOf: ReadonlyMap<string, number>): Promise<VeinEnrollOther[]> {
+    let templates
+    try {
+      templates = (await getVeinModuleTemplates(scope)).templates
+    }
+    catch (e) {
+      recordVeinLine('PC VEIN ENROLL FAIL reason=others_unavailable')
+      throw scoreFailure(VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, e)
+    }
+    return templates
+      .filter(t => t.employee_id !== employeeId)
+      .map(t => ({ slot: slotOf.get(t.employee_id) ?? null, record: base64ToBytes(t.record) }))
+  }
+
+  /** 採点で止めた失敗の Error (機体ログには `PC VEIN ENROLL FAIL` を別に残すので、`FAILED` の行は重ねない) */
+  function scoreFailure(message: string, cause?: unknown): Error {
+    const err = new Error(message, { cause })
+    scoreFailures.add(err)
+    return err
+  }
+
+  /** 撮った枚の見え方を作り直す (抜いた枚は × と理由、残した枚は本人の他の枚と合えば ○、まだなら判定待ち) */
+  function showShots(captured: number, kept: readonly VeinEnrollShot[], scorer: VeinEnrollScorer, removed: ReadonlyMap<number, VeinEnrollRemoved>): void {
+    const verdicts = new Map(scorer.judge(kept, false).map(v => [v.id, v]))
+    shots.value = Array.from({ length: captured }, (_, i) => {
+      const n = i + 1
+      const gone = removed.get(n)
+      if (gone) return { n, state: 'ng', reason: gone.reason }
+      return { n, state: verdicts.get(n)?.self === 'ok' ? 'ok' : 'pending', reason: null }
+    })
+    remaining.value = Math.max(0, VEIN_ENROLL_KEEP - kept.length)
+  }
+
+  /**
+   * モジュールの経路: 1 枚ずつ `VEIN ENROLL <id> 1` で撮って採点し、良い枚が {@link VEIN_ENROLL_KEEP} 枚そろったら 1 つの記録に
+   * 組み直してモジュールへ書き、サーバーへ預け、対応表に承認待ちで入れる (Refs ippoan/alc-app#745)。撮るのは合計
+   * {@link VEIN_ENROLL_MAX_SHOTS} 回まで。そろわなければ失敗 (何も預けない)
+   */
   async function enrollToModule(employeeId: string): Promise<void> {
     // 枠が埋まっていたら一番長く使っていない人の枠を譲らせる (その人は次に来たときに書き直す)
     const entries = await loadVeinModuleEntries()
     const slot = allocateOrEvictVeinModuleId(entries, employeeId)
     if (slot === null) throw new Error(VEIN_ENROLL_FULL_MESSAGE)
     const id = slot.id
+    // 他の人の記録と wasm は撮り始める前に用意する (取れなければ、今ある本人の記録を外さず何も始めない)
+    const others = await loadOthers(employeeId, new Map(entries.map(e => [e.employeeId, e.moduleId])))
+    await loadVeinWasm()
+    const scorer = new VeinEnrollScorer(others, readVeinEnrollLine())
     // 登録し直しはモジュールの記録が置き換わる。承認前の記録を承認済みとして引かないよう先に外す
     await deleteVeinModuleEntry(employeeId)
     if (slot.evicted) await deleteVeinModuleEntry(slot.evicted.employeeId)
-    await veinSerial.say('PLACE')
+    shots.value = []
+    remaining.value = VEIN_ENROLL_KEEP
+    let kept: VeinEnrollShot[] = []
     let record: Uint8Array
     try {
-      // 合計はファームが名乗る (撮影の本数が変わっても画面を直さずに済む)。名乗らない古いファームは回目だけ
-      record = await veinSerial.enroll(id, (n, total) => {
-        notice.value = total === undefined ? `もう一度置いてください (${n} 回目)` : `もう一度置いてください (${n}/${total})`
-      })
+      const removedAll = new Map<number, VeinEnrollRemoved>()
+      let captured = 0
+      while (kept.length < VEIN_ENROLL_KEEP) {
+        if (captured >= VEIN_ENROLL_MAX_SHOTS) throw notEnoughGood(kept.length, captured, removedAll)
+        const n = captured + 1
+        notice.value = n === 1 ? null : `もう一度置いてください (${n} 枚目)`
+        if (n === 1) await veinSerial.say('PLACE')
+        else await veinSerial.say('AGAIN').catch(() => {})
+        const shot = await captureShot(id, n, employeeId, entries)
+        captured = n
+        kept.push(shot)
+        // 他の人に合う枚は撮った時点で抜く。本人どうしの比較で抜くのは、最初の枚数を撮ってから
+        const pruned = scorer.prune(kept, captured >= VEIN_ENROLL_FIRST_BATCH)
+        kept = pruned.kept
+        for (const r of pruned.removed) removedAll.set(r.id, r)
+        recordVeinLine(scoreLine(kept.length, pruned.removed, captured))
+        showShots(captured, kept, scorer, removedAll)
+      }
+      notice.value = null
+      record = await composeVeinEnrollRecord(kept)
+      // 組んだ記録をモジュールへ書く (撮った最後の 1 枚が枠に残っているので、置き換える)
+      await veinSerial.syncWrite(id, record)
+      recordVeinLine(`PC VEIN ENROLL DONE kept=${kept.length} shots=${captured} LINE=${readVeinEnrollLine()}`)
     }
     catch (e) {
-      const reason = (e as Error).message
-      if (reason === 'RETAKE') throw new Error(VEIN_ENROLL_RETAKE_MESSAGE)
-      if (reason === VEIN_RECORD_BROKEN) {
-        // 行が壊れて受け取れなかった記録はモジュールに残さない
-        await veinSerial.syncClear(id).catch(() => {})
-        throw new Error(VEIN_ENROLL_RETAKE_MESSAGE)
-      }
-      // モジュールの重複検査: 前に登録された別の人の記録と合った。相手を確かめて管理者へ知らせる
-      if (/^RC=0A$/i.test(reason)) {
-        const collision = await reportCollision(employeeId, entries, e as Error)
-        collisions.add(collision)
-        throw collision
-      }
+      // 途中の 1 枚だけの記録・書きかけの記録はモジュールに残さない (消せなくても照合は対応表で外れる)
+      await veinSerial.syncClear(id).catch(() => {})
       throw e
     }
     let saved: VeinModuleRegistered
@@ -190,8 +272,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       if (apiErrorCode(e) === 'too_many_module_records') throw new Error(VEIN_ENROLL_FULL_MESSAGE)
       throw e
     }
-    // 自動承認ならすぐ本人確認に使える。モジュールの中で登録した記録 (静脈と指紋互換の両方) なので native
-    // (同期が書き直すと指紋互換の部分が消えるため、残す印。Refs ippoan/alc-app-s3#352)
+    // 自動承認ならすぐ本人確認に使える。この端末で撮った枚から組んだ記録なので native
+    // (同期が書き直して、この端末の撮った枚を他の端末の記録に置き換えないための印。Refs ippoan/alc-app-s3#352)
     const approved = saved.approved === true
     await putVeinModuleEntry({ employeeId, moduleId: id, updatedAt: saved.updated_at, approved, native: true })
     noteVeinModuleRecord(id, 'native')
@@ -200,6 +282,35 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     void noteVeinEnrollNear(id, saved.near)
     noteVeinEnrollApproval(id, saved)
     outcome.value = !saved.device_record ? 'pending' : approved ? 'auto_approved' : 'device_pending'
+  }
+
+  /**
+   * 1 枚撮る (`VEIN ENROLL <id> 1`)。モジュールの重複検査 (`RC=0A`) は、相手を確かめて管理者へ知らせて止める (今までどおり)。
+   * 置き直しの照合が外れた・記録の行が壊れたときも今までどおり「最初から」で止める
+   */
+  async function captureShot(id: number, n: number, employeeId: string, entries: readonly VeinModuleEntry[]): Promise<VeinEnrollShot> {
+    try {
+      return { id: n, record: await veinSerial.enroll(id, undefined, 1) }
+    }
+    catch (e) {
+      const reason = (e as Error).message
+      if (reason === 'RETAKE' || reason === VEIN_RECORD_BROKEN) throw new Error(VEIN_ENROLL_RETAKE_MESSAGE)
+      // モジュールの重複検査: 前に登録された別の人の記録と合った。相手を確かめて管理者へ知らせる
+      if (/^RC=0A$/i.test(reason)) {
+        const collision = await reportCollision(employeeId, entries, e as Error)
+        collisions.add(collision)
+        throw collision
+      }
+      throw e
+    }
+  }
+
+  /** 10 回撮っても良い枚が足りなかった。他の人に合う枚があればその旨を添える */
+  function notEnoughGood(keptCount: number, captured: number, removed: ReadonlyMap<number, VeinEnrollRemoved>): Error {
+    const list = [...removed.values()]
+    const other = list.filter(r => r.reason === 'other').length
+    recordVeinLine(`PC VEIN ENROLL FAIL reason=not_enough kept=${keptCount} total=${captured} self=${list.length - other} other=${other}`)
+    return scoreFailure(other > 0 ? VEIN_ENROLL_NEAR_OTHER_MESSAGE : VEIN_ENROLL_NOT_ENOUGH_MESSAGE)
   }
 
   /**
@@ -251,6 +362,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     registered.value = false
     outcome.value = null
     consented.value = false
+    shots.value = []
+    remaining.value = VEIN_ENROLL_KEEP
   }
 
   return {
@@ -259,6 +372,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     error: readonly(error),
     registered: readonly(registered),
     outcome: readonly(outcome),
+    shots: readonly(shots),
+    remaining: readonly(remaining),
     notice: readonly(notice),
     consented: readonly(consented),
     disabledReason,

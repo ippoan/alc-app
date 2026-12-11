@@ -1,0 +1,62 @@
+import { describe, it, expect, vi } from 'vitest'
+import { ref } from 'vue'
+import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
+import VeinRegistration from '~/components/VeinRegistration.vue'
+
+/**
+ * 指静脈の登録の画面に、撮った枚ごとの判定 (○ / × / 判定待ち) と「あと N 枚」を出す (Refs ippoan/alc-app#745)。
+ * 採点そのものは useVeinEnroll.test.ts。ここは判定の表示だけ (登録の手順は偽物に差し替える)。
+ */
+
+const state = {
+  shots: ref<{ n: number; state: 'ok' | 'ng' | 'pending'; reason: 'self' | 'other' | null }[]>([]),
+  remaining: ref(6),
+}
+mockNuxtImport('useVeinEnroll', () => () => ({
+  isConnected: ref(true),
+  registering: ref(true),
+  error: ref(null),
+  registered: ref(false),
+  outcome: ref(null),
+  notice: ref('もう一度置いてください (3 枚目)'),
+  consented: ref(true),
+  disabledReason: ref(null),
+  strictEnroll: ref(false),
+  shots: state.shots,
+  remaining: state.remaining,
+  enroll: vi.fn(),
+  agreeConsent: vi.fn(),
+  reset: vi.fn(),
+}))
+mockNuxtImport('useVeinEmployeeIdentify', () => () => ({
+  ready: ref(true), busy: ref(false), again: ref(false), error: ref(null), reRegister: ref(null),
+  identify: vi.fn(), sync: vi.fn(), prewrite: vi.fn(),
+}))
+
+describe('VeinRegistration: 撮った枚の判定', () => {
+  it('撮る前は判定の欄を出さない', async () => {
+    state.shots.value = []
+    const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
+    expect(wrapper.find('[data-testid="vein-shots"]').exists()).toBe(false)
+  })
+
+  it('★ 枚ごとに ○ / × (理由) / 判定待ちと、あと N 枚を出す。そろったら「あと」は消す', async () => {
+    state.shots.value = [
+      { n: 1, state: 'ok', reason: null },
+      { n: 2, state: 'ng', reason: 'self' },
+      { n: 3, state: 'ng', reason: 'other' },
+      { n: 4, state: 'pending', reason: null },
+    ]
+    state.remaining.value = 4
+    const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
+    expect(wrapper.get('[data-testid="vein-shot-1"]').text()).toBe('1 枚目: ○ 合っています')
+    expect(wrapper.get('[data-testid="vein-shot-2"]').text()).toBe('2 枚目: × 他の撮影と合いません (使いません)')
+    expect(wrapper.get('[data-testid="vein-shot-3"]').text()).toBe('3 枚目: × 他の人と似ています (使いません)')
+    expect(wrapper.get('[data-testid="vein-shot-4"]').text()).toBe('4 枚目: … 判定待ち')
+    expect(wrapper.get('[data-testid="vein-remaining"]').text()).toBe('あと 4 枚')
+
+    state.remaining.value = 0
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="vein-remaining"]').exists()).toBe(false)
+  })
+})
