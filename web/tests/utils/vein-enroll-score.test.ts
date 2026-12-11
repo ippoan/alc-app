@@ -126,6 +126,12 @@ describe('他の人に似ている厳しい線 (verified かつ s2 >= 76 かつ�
     const near = scorerWith([60, 60, 75], 0)
     expect(near.prune([shot(1, 1)], false).removed).toEqual([])
     expect(near.nearOthers(1)).toEqual([{ slot: 11, emp: 'abcd1234', scores: [60, 60, 75], coarse: 0 }])
+    // 完全な乗務員 id は相手の印として持ち回る (登録の結果のメール用。ログには書かない)
+    const withId = new VeinEnrollScorer([{ ...OTHER, emp: 'abcd1234', employeeId: 'abcd1234-full' }], 'A', () => ({ matched: true, scores: [60, 60, 75] }), () => 0)
+    withId.judge([shot(1, 1)], false)
+    expect(withId.nearOthers(1)[0]?.employeeId).toBe('abcd1234-full')
+    const withIdHit = new VeinEnrollScorer([{ ...OTHER, emp: 'abcd1234', employeeId: 'abcd1234-full' }], 'A', () => ({ matched: true, scores: [60, 60, 76] }), () => 0)
+    expect(withIdHit.prune([shot(1, 1)], false).removed[0]?.employeeId).toBe('abcd1234-full')
     const hit = scorerWith([60, 60, 76], 0)
     expect(hit.prune([shot(1, 1)], false).removed).toEqual([{ id: 1, reason: 'other', slot: 11, emp: 'abcd1234', scores: [60, 60, 76], coarse: 0 }])
     // 厳しい線を越えた枚は NEAR にしない
