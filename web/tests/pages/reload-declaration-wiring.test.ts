@@ -85,6 +85,8 @@ const MANAGER_TABS: Record<string, Row> = {
   devices: { components: ['DeviceRegistrationManager'], declares: null, reason: '設定' },
   cam_live: { components: ['CamLiveGrid'], declares: null, reason: '視聴' },
   cam_clips: { components: ['CamClipEvents'], declares: null, reason: '視聴' },
+  // 取り出しそのものは拡張と host が続けるが、選んだ日・時間の表と入力した範囲を失う
+  cam_idis: { components: ['CamIdisFetch'], declares: null, reason: '入力' },
   consents: { components: ['BiometricConsentList'], declares: null, reason: '閲覧' },
   it_guide: { components: ['ItTenkoGuide'], declares: null, reason: '印刷' },
   alert_mail: { components: ['AlertMailManager'], declares: null, reason: '編集' },

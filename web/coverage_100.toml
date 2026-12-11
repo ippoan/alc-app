@@ -219,6 +219,10 @@ path = "app/composables/useCamHostToken.ts"
 branches = true
 
 [[files]]
+path = "app/composables/useCamIdis.ts"
+branches = true
+
+[[files]]
 path = "app/composables/useCamExtension.ts"
 branches = true
 
