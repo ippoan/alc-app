@@ -300,7 +300,7 @@ describe('pages/admin/vein-exclusions', () => {
       expect(api.getVeinTrimCandidates).not.toHaveBeenCalled()
       expect(wrapper.find('h1').text()).toBe('指静脈の記録の本の確認')
       expect(wrapper.find('[data-testid="vt-explain"]').text()).toContain('の基の記録の枚ごとの点数です')
-      expect(wrapper.find('[data-testid="vt-note"]').text()).toContain('基の記録から外すので全端末に効きます')
+      expect(wrapper.find('[data-testid="vt-note"]').text()).toContain('基の記録から外すのでその世代を配る端末に効きます')
       expect(wrapper.find('[data-testid="vx-target"]').exists()).toBe(false)
       const rows = wrapper.findAll('[data-testid="vt-row"]')
       expect(rows.map(r => r.findAll('td').slice(1).map(td => td.text()).join('|'))).toEqual([
@@ -330,7 +330,7 @@ describe('pages/admin/vein-exclusions', () => {
       await flushPromises()
       expect(api.createVeinBaseTrim.mock.calls).toEqual([[B, [1, 2]]])
       expect(api.createVeinRecordTrim).not.toHaveBeenCalled()
-      expect(wrapper.find('[data-testid="vt-done"]').text()).toContain('基の記録から外しました (全端末に効きます)')
+      expect(wrapper.find('[data-testid="vt-done"]').text()).toContain('基の記録から外しました (その世代を配る端末に効きます)')
       expect(wrapper.find('[data-testid="vt-active-base"]').text()).toContain('基の記録から外しています: 2,3枚目 (')
       // 抜き済みの本はチェックを出さず「抜き済み」のラベルだけ。残りの本は選ばない。上限に達したので理由を出す
       expect(wrapper.findAll('[data-testid="vt-removed"]')).toHaveLength(2)

@@ -75,9 +75,9 @@ describe('配っている世代・承認待ち・1 つ前に戻す', () => {
 
   it('世代の補足: 承認待ちは使う端末と承認後の姿 / 古いと配られない / 配信中 / 履歴は空 / 取り消しは理由', () => {
     const serving = servingOf(gens)
-    expect(generationNote(gens[0]!, serving, label)).toBe('端末-dev-2 だけが使っています (承認すると全端末が g4 になります)')
+    expect(generationNote(gens[0]!, serving, label)).toBe('端末-dev-2 だけが使っています (承認すると、この世代を配る端末が g4 になります)')
     expect(generationNote(g(2, { status: 'pending' }), serving, label)).toBe('最新の承認済みの世代 (g3) より古いので、承認しても配られません')
-    expect(generationNote(gens[1]!, serving, label)).toBe('全端末に配っています')
+    expect(generationNote(gens[1]!, serving, label)).toBe('全体の最新として配っています')
     expect(generationNote(gens[2]!, serving, label)).toBe('')
     expect(generationNote(gens[3]!, serving, label)).toBe('1 つ前に戻した')
   })

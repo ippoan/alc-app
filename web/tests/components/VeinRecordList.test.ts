@@ -126,8 +126,8 @@ describe('VeinRecordList', () => {
     expect(rows[1]!.findAll('[data-testid="vrl-book"]').map(b => b.text().replace(/\s+/g, ''))).toEqual(['1○A', '2×', '3○A', '4○B', '5○A', '6○B'])
     expect(rows[0]!.find('[data-testid="vrl-trimmed"]').exists()).toBe(false)
     expect(rows[1]!.find('[data-testid="vrl-excluded"]').text()).toBe('倉庫')
-    // 外すと世代に印が付き全端末に効く、の案内
-    expect(rows[1]!.find('[data-testid="vrl-trim-note"]').text()).toBe('外すと g2 の記録 に印が付き、全端末に効きます')
+    // 外すと世代に印が付きその世代を配る端末に効く、の案内
+    expect(rows[1]!.find('[data-testid="vrl-trim-note"]').text()).toBe('外すと g2 の記録 に印が付き、その世代を配る端末に効きます')
     // 承認待ちの世代は専用の欄に (p3 の g2。登録した端末つき)
     expect(rows.map(r => r.findAll('[data-testid="vrl-pending-gen"]').map(p => p.text()))).toEqual([[], [], ['g2 (倉庫)']])
   })
@@ -149,7 +149,7 @@ describe('VeinRecordList', () => {
     expect(rows[0]!.find('[data-testid="vrl-name"]').exists()).toBe(false)
     expect(rows[0]!.text()).toContain('(名前不明)')
     // 承認待ちの欄の先頭に出る
-    expect(w.find('[data-testid="vrl-pending-note"]').text()).toBe('今は承認済みの世代なし → 承認すると全端末が g1 になります')
+    expect(w.find('[data-testid="vrl-pending-note"]').text()).toBe('今は承認済みの世代なし → 承認すると、この世代を配る端末が g1 になります')
   })
 
   it('★ 自動選択: 1〜2 枚は選び、0 枚・3 枚以上 (登録し直し) は選ばない。上に登録し直しの一覧とコピーの文面', async () => {
@@ -170,14 +170,14 @@ describe('VeinRecordList', () => {
     vi.unstubAllGlobals()
   })
 
-  it('★ まとめて外す: 確認 (人数・枚数、全端末に効く) の後、人ごとに判定した世代へ印を 1 回ずつ付ける。失敗は行に出して続け、読み直す。409 は読み直しの案内', async () => {
+  it('★ まとめて外す: 確認 (人数・枚数、その世代を配る端末に効く) の後、人ごとに判定した世代へ印を 1 回ずつ付ける。失敗は行に出して続け、読み直す。409 は読み直しの案内', async () => {
     api.createVeinGenerationTrim.mockImplementation(async (id: string) => { if (id === 'gen-p3-1') throw new Error('API エラー (409): base_changed'); return undefined })
     const w = await mountList()
     // p3 (登録し直し) も手で 1 本選ぶ (本 4 と 6。順不同で選んでも昇順で送る)
     await rowsOf(w)[2]!.findAll('[data-testid="vrl-book-check"]')[5]!.setValue(true)
     await rowsOf(w)[2]!.findAll('[data-testid="vrl-book-check"]')[3]!.setValue(true)
     await w.find('[data-testid="vrl-bulk"]').trigger('click')
-    expect(w.find('[data-testid="vrl-confirm"]').text()).toContain('2 人・合計 3 枚を、今配っている世代から抜きます (全端末に効きます)')
+    expect(w.find('[data-testid="vrl-confirm"]').text()).toContain('2 人・合計 3 枚を、今配っている世代から抜きます (その世代を配る端末に効きます)')
     expect(api.createVeinGenerationTrim).not.toHaveBeenCalled()
     api.getVeinBaseTrimCandidates.mockClear()
     await w.find('[data-testid="vrl-confirm-ok"]').trigger('click')
@@ -520,14 +520,14 @@ describe('VeinRecordList', () => {
       const items = w.findAll('[data-testid="vrl-pending-row"]')
       expect(items).toHaveLength(1)
       expect(items[0]!.text()).toContain('名前 p3 ・ g2 (倉庫、12/11 10:00 登録)')
-      expect(items[0]!.find('[data-testid="vrl-pending-note"]').text()).toBe('今は g1 → 承認すると全端末が g2 になります')
+      expect(items[0]!.find('[data-testid="vrl-pending-note"]').text()).toBe('今は g1 → 承認すると、この世代を配る端末が g2 になります')
       expect(items[0]!.find('[data-testid="vrl-pending-memo"]').text()).toBe('備考 1 件: 中指は写らないので薬指で登録')
       api.getVeinBaseTrimCandidates.mockClear()
       await items[0]!.find('[data-testid="vrl-pending-approve"]').trigger('click')
       await flushPromises()
       expect(api.approveVeinGeneration.mock.calls).toEqual([['gen-p3-2']])
       expect(api.getVeinBaseTrimCandidates).toHaveBeenCalledTimes(4)
-      expect(w.find('[data-testid="vrl-message"]').text()).toBe('名前 p3 さんの g2 を承認しました。全端末が次の同期で切り替わります')
+      expect(w.find('[data-testid="vrl-message"]').text()).toBe('名前 p3 さんの g2 を承認しました。この世代を配る端末が次の同期で切り替わります')
     })
 
     it('最新の承認済みより古い承認待ちは「承認しても配られません」と出す。承認に失敗したら行に理由 (読み直さない)', async () => {

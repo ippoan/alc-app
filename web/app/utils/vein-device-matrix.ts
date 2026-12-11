@@ -61,7 +61,7 @@ export interface MatrixPerson {
   served: ApiVeinServedDevice[] | null
   /** 取れなかった理由 */
   error: string | null
-  /** いま全端末に配っている世代の番号 (承認済みの一番新しい)。分からなければ null */
+  /** いま全体の最新として配っている世代の番号 (承認済みの一番新しい)。分からなければ null */
   serving?: number | null
   /** 世代の一覧 (報告 hash が登録した端末の古い世代と同じかを見て、「場」と ⚠ を分ける) */
   gens?: ApiVeinGeneration[]

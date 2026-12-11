@@ -18,7 +18,7 @@ import {
 /**
  * 人ごとのタブの 1 人分の世代の一覧 (新しい順。Refs ippoan/alc-app#745)。世代ごとに 状態・承認の方法・登録した端末と時刻・枚数・
  * 備考を出し、承認 / 取り消し / 承認し直し / 1 つ前に戻す / 備考を書く・取り下げ をする。呼ぶのは親 (サーバーへの送信と読み直しは親が持つ)。
- * 全端末に配るのは承認済みの一番新しい世代 1 つ。承認待ちの世代は登録した端末だけが使い、承認すると全端末が切り替わる
+ * 端末ごとに、その端末で登録した承認済みの一番新しい世代 (無ければ全体の最新) を配る。承認待ちの世代は登録した端末だけが使い、承認すると、この世代を配る端末が切り替わる
  */
 const props = defineProps<{
   name: string
@@ -99,10 +99,10 @@ function statusClass(g: ApiVeinGeneration): string {
       <button data-testid="vgp-rollback" :disabled="busy" class="rounded border border-gray-400 px-2 py-0.5" @click="confirm = { id: '', kind: 'rollback' }">
         1 つ前 ({{ genLabel(rollback.to.generation) }}) に戻す
       </button>
-      <span class="text-gray-500">{{ genLabel(rollback.revoke.generation) }} を取り消し、{{ genLabel(rollback.to.generation) }} を全端末に配ります (取り消した世代は後で承認し直せます)</span>
+      <span class="text-gray-500">{{ genLabel(rollback.revoke.generation) }} を取り消し、{{ genLabel(rollback.to.generation) }} を配ります (取り消した世代は後で承認し直せます)</span>
     </div>
     <div v-if="confirm?.kind === 'rollback' && rollback" data-testid="vgp-rollback-confirm" class="space-y-1 rounded border border-amber-300 bg-amber-50 p-2">
-      <p>{{ name }} さんの {{ genLabel(rollback.revoke.generation) }} を取り消し、{{ genLabel(rollback.to.generation) }} に戻します。全端末が次の同期で {{ genLabel(rollback.to.generation) }} に書き直されます</p>
+      <p>{{ name }} さんの {{ genLabel(rollback.revoke.generation) }} を取り消し、{{ genLabel(rollback.to.generation) }} に戻します。この世代を配る端末が次の同期で {{ genLabel(rollback.to.generation) }} に書き直されます</p>
       <button data-testid="vgp-rollback-ok" :disabled="busy" class="mr-2 rounded bg-red-600 px-2 py-0.5 text-white" @click="okRollback">戻す</button>
       <button data-testid="vgp-rollback-cancel" class="rounded border border-gray-300 px-2 py-0.5" @click="confirm = null">やめる</button>
     </div>
@@ -133,7 +133,7 @@ function statusClass(g: ApiVeinGeneration): string {
         </div>
         <div v-if="confirm?.id === g.id && confirm.kind !== 'rollback'" data-testid="vgp-confirm" class="mt-1 space-y-1 rounded border border-amber-300 bg-amber-50 p-2">
           <p v-if="confirm.kind === 'revoke-last'">{{ genLabel(g.generation) }} は承認済みの最後の世代です。取り消すと全端末から {{ name }} さんの指静脈が消え、登録し直しまで照合できません</p>
-          <p v-else-if="confirm.kind === 'revoke'">{{ genLabel(g.generation) }} を取り消します{{ g.serving ? ' (全端末が 1 つ前の承認済みの世代に書き直されます)' : '' }}</p>
+          <p v-else-if="confirm.kind === 'revoke'">{{ genLabel(g.generation) }} を取り消します{{ g.serving ? ' (その世代を配っていた端末が 1 つ前の承認済みの世代に書き直されます)' : '' }}</p>
           <p v-else>{{ genLabel(g.generation) }} を承認し直します{{ serving && g.generation < serving.generation ? ` (${genLabel(serving.generation)} より古いので、承認しても配られません)` : '' }}</p>
           <button data-testid="vgp-confirm-ok" :disabled="busy" class="mr-2 rounded bg-red-600 px-2 py-0.5 text-white" @click="okConfirm(g)">{{ confirm.kind === 'approve-old' ? '承認し直す' : '取り消す' }}</button>
           <button data-testid="vgp-confirm-cancel" class="rounded border border-gray-300 px-2 py-0.5" @click="confirm = null">やめる</button>

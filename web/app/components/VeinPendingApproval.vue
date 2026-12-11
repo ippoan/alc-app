@@ -138,7 +138,7 @@ function versionOf(p: ApiVeinPendingModule): string {
       </ul>
       <div v-if="selected" class="mt-4">
         <p class="text-sm text-gray-700 mb-2">{{ selected.name }}さんを承認します。運行管理者が指を置いてください</p>
-        <p v-if="selected.generation !== undefined" data-testid="vein-pending-effect" class="text-xs text-gray-600 mb-2">承認すると全端末が次の同期で g{{ selected.generation }} に切り替わります (承認するまでは登録した端末だけが使います)</p>
+        <p v-if="selected.generation !== undefined" data-testid="vein-pending-effect" class="text-xs text-gray-600 mb-2">承認すると、この世代を配る端末が次の同期で g{{ selected.generation }} に切り替わります (承認するまでは登録した端末だけが使います)</p>
         <button
           data-testid="vein-pending-approve"
           :disabled="busy || !veinSerial.isConnected.value"

@@ -345,7 +345,7 @@ async function loadList() {
   }
 }
 
-/** 乗務員 → いま全端末に配っている世代の番号 (枠の世代と比べる)。取れなければ空 (世代は出すが比べない) */
+/** 乗務員 → いま全体の最新として配っている世代の番号 (枠の世代と比べる)。取れなければ空 (世代は出すが比べない) */
 const servingGenerations = ref(new Map<string, number>())
 
 async function loadServing() {
