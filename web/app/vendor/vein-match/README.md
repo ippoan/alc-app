@@ -8,15 +8,15 @@
 
 ## 出どころ
 
-- ippoan/vein-match の `v0.1.6` に、記録の各件の特徴量を取り出す `template_charas` を足した版 (private repo、ippoan/vein-match#32 の branch `31-feat-wasm-template-charas` から build。マージして tag を切ったら、その tag から作り直した 3 ファイルに差し替える)。`logic_version()` は据え置き
+- ippoan/vein-match の `v0.1.6` に、記録の各件の特徴量を取り出す `template_charas` と粗い比較の点数 `coarse_score` を足した版 (private repo、ippoan/vein-match#32 の branch `31-feat-wasm-template-charas` から build。マージして tag を切ったら、その tag から作り直した 3 ファイルに差し替える)。`logic_version()` は据え置き
 - `bash scripts/build-web.sh <出力ディレクトリ>` で作った 4 ファイルのうち 3 つを置いている
   (`vein_match_wasm_bg.wasm.d.ts` は使わないので入れていない)
 
 | ファイル | 置き場所 | sha256 |
 |---|---|---|
-| `vein_match_wasm.js` | `web/app/vendor/vein-match/` (Vite が bundle する) | `7e7128c5e13c6f79bdafc0d6054102018bf24b385c9a2942ec843ae391058c7f` |
-| `vein_match_wasm.d.ts` | `web/app/vendor/vein-match/` | `f566541fc0aa974d4a39676d7d7e32bfbd2b40371146ed6594fc94eaacbbebd4` |
-| `vein_match_wasm_bg.wasm` | `web/public/vein/` (static asset。`/vein/vein_match_wasm_bg.wasm` で配る) | `0941a5ef94bea59baa9ff6ede23cbea09677db8633dee74bacdc0a7300006b38` |
+| `vein_match_wasm.js` | `web/app/vendor/vein-match/` (Vite が bundle する) | `4b654a3d5da739ebe48af9b4d57b44702aa71cc320a59059b3cbf93c97d5fc26` |
+| `vein_match_wasm.d.ts` | `web/app/vendor/vein-match/` | `a2ff5d7e0774a23b93cfece50939ed726b5e39db1dd1bc44f9e3b71798e04a6b` |
+| `vein_match_wasm_bg.wasm` | `web/public/vein/` (static asset。`/vein/vein_match_wasm_bg.wasm` で配る) | `48a4ab5c34cec5207e8643cc119b8eee90121722a821964f607ca2a0df306665` |
 
 `logic_version()` は `0.1.6`。サーバーの `GET /api/vein/templates` が返す `logic_version` と
 食い違うと、キオスクはオフラインの照合を止める (`app/utils/vein-match.ts`)。

@@ -21,6 +21,8 @@ const veinSay = vi.fn(async () => {})
 const veinEnroll = vi.fn()
 const veinSyncClear = vi.fn()
 const veinSyncWrite = vi.fn()
+const veinLogUpload = vi.fn()
+vi.mock('~/composables/useVeinLogUpload', () => ({ useVeinLogUpload: () => ({ upload: veinLogUpload }) }))
 const veinIdentify = vi.fn()
 const veinIdentifyKeep = vi.fn()
 const veinSecurity = vi.fn(async (level?: number) => level ?? 1)
@@ -62,6 +64,8 @@ const fakeWasm = vi.hoisted(() => ({
   unreadable: new Set<number>(),
   /** 記録の印 → 中の本の印の並び (無ければ 1 本入り) */
   books: {} as Record<number, number[]>,
+  /** 粗い比較の点数 (`<登録データの印>><撮影の印>`。無ければ 0) */
+  coarse: {} as Record<string, number | null>,
 }))
 vi.mock('~/vendor/vein-match/vein_match_wasm', () => ({
   chara_verify_shot: (enroll: Uint8Array, shot: Uint8Array) => {
@@ -71,6 +75,11 @@ vi.mock('~/vendor/vein-match/vein_match_wasm', () => ({
     const scores = key in fakeWasm.scoreTable ? fakeWasm.scoreTable[key] : (tag === shot[0] ? [80, 80, 90] : [10, 10, 10])
     if (scores === null) return undefined
     return { matched: scores[2] >= 69, score0: scores[0], score1: scores[1], score2: scores[2], free: () => {} }
+  },
+  coarse_score: (enroll: Uint8Array, shot: Uint8Array) => {
+    const tag = enroll[0] === 0xDE ? enroll[4] : enroll[0]
+    const v = fakeWasm.coarse[`${tag}>${shot[0]}`]
+    return v === null ? undefined : (v ?? 0)
   },
   template_charas: (record: Uint8Array) => {
     if (fakeWasm.unreadable.has(record[0]!)) return undefined
@@ -189,6 +198,8 @@ describe('useVeinEnroll', () => {
       fakeWasm.scoreTable = {}
       fakeWasm.unreadable.clear()
       fakeWasm.books = {}
+      fakeWasm.coarse = {}
+      veinLogUpload.mockReset().mockResolvedValue(true)
       getVeinModuleTemplatesMock.mockReset().mockResolvedValue({ templates: [{ employee_id: 'emp-other', record: b64(shotRecord(9)), updated_at: 'v1' }] })
       localStorage.removeItem('alc-vein-enroll-line')
       putVeinModuleRecordMock.mockReset().mockResolvedValue({ employee_id: 'emp-test-1', updated_at: '2026-10-21T00:00:00Z' })
@@ -359,22 +370,71 @@ describe('useVeinEnroll', () => {
         expect(log.at(-1)).toBe('PC VEIN ENROLL FAIL reason=not_enough kept=0 total=10 self=0 other=10')
       })
 
-      it('★ 線は端末の設定で A / C を切り替えられる (C は A より緩い)', async () => {
-        // 印 1 の撮影を他の人 (印 6) の記録にかけた点数 (50, 50, 80): A (55/55/75) は越えず、C は越える
-        getVeinModuleTemplatesMock.mockResolvedValue({ templates: [{ employee_id: 'emp-other', record: b64(shotRecord(6)), updated_at: 'v1' }] })
-        fakeWasm.scoreTable = { '6>1': [50, 50, 80] }
+      it('★ 本人の枚どうしの線は端末の設定で A / C を切り替えられる (C は A より緩い)', async () => {
+        // 印 5 と印 1 の点数 (50, 50, 80): A (55/55/75) は越えず、C は越える
+        fakeWasm.scoreTable = { '1>5': [50, 50, 80], '5>1': [50, 50, 80] }
+        const queue = [1, 1, 1, 5, 1, 1, 1]
+        veinEnroll.mockImplementation(async () => shotRecord(queue.shift() ?? 1))
         const vein = await setup()
         await vein.enroll('emp-test-1')
-        expect(vein.registered.value).toBe(true)
-        expect((await lines()).at(-1)).toBe('PC VEIN ENROLL DONE kept=6 shots=6 LINE=A')
+        // A: 4 枚目 (印 5) はどの枚とも合わず抜かれて 7 回
+        expect((await lines()).at(-1)).toBe('PC VEIN ENROLL DONE kept=6 shots=7 LINE=A')
 
         localStorage.setItem('alc-vein-enroll-line', 'C')
+        queue.splice(0, queue.length, 1, 1, 1, 5, 1, 1, 1)
         vein.reset()
         vein.agreeConsent()
         await vein.enroll('emp-test-1')
-        // 線 C では印 1 の撮影が全部他の人に合い、6 枚そろわない
-        expect(vein.error.value).toBe(VEIN_ENROLL_NEAR_OTHER_MESSAGE)
-        expect((await lines()).some(l => l.includes('bad=1:other:10'))).toBe(true)
+        // C: 印 5 も合うので 6 回で終わる
+        expect((await lines()).at(-1)).toBe('PC VEIN ENROLL DONE kept=6 shots=6 LINE=C')
+      })
+
+      it('★ 他の人の線は厳しい線 (s2 >= 76 かつ粗い比較 <= 30)。越えた枚の OTHER 行に coarse を出し、規則だけ越えた相手は NEAR で参考に出す (抜かない)', async () => {
+        getVeinModuleTemplatesMock.mockResolvedValue({ templates: [
+          { employee_id: 'abcdef12-0000', record: b64(shotRecord(6)), updated_at: 'v1' },
+          { employee_id: '12345678-0000', record: b64(shotRecord(5)), updated_at: 'v1' },
+        ] })
+        // 撮影 (印 1) → 印 6 の人は s2=76・粗い比較 30 で他の人 / 印 5 の人は s2=75 (規則 A は越える) で NEAR
+        fakeWasm.scoreTable = { '6>1': [60, 60, 76], '5>1': [60, 60, 75] }
+        fakeWasm.coarse = { '6>1': 30, '5>1': 12 }
+        const queue = [1]
+        veinEnroll.mockImplementation(async () => shotRecord(queue.shift() ?? 2))
+        const vein = await setup()
+        await vein.enroll('emp-test-1')
+        const log = await lines(true)
+        expect(log).toContain('PC VEIN ENROLL OTHER shot=1 slot=? emp=abcdef12 scores=60,60,76 coarse=30 rule=A')
+        expect(log).toContain('PC VEIN ENROLL NEAR shot=1 emp=12345678 scores=60,60,75 coarse=12')
+        // 粗い比較が 31 なら他の人にならず、NEAR に回る (抜かれない)
+        fakeWasm.coarse = { '6>1': 31, '5>1': 12 }
+        queue.splice(0, queue.length, 1)
+        await vein.enroll('emp-test-1')
+        const log2 = (await lines(true)).slice(log.length)
+        expect(log2.some(l => l.includes('PC VEIN ENROLL OTHER shot=1'))).toBe(false)
+        expect(log2).toContain('PC VEIN ENROLL NEAR shot=1 emp=abcdef12 scores=60,60,76 coarse=31')
+      })
+
+      it('★ 登録が失敗したら (撮れない・足りない・例外すべて)、指静脈の行を R2 へ上げる。Vein Station が無ければ飛ばす', async () => {
+        veinEnroll.mockRejectedValue(new Error('NO_FINGER'))
+        const vein = await setup()
+        await vein.enroll('emp-test-1')
+        expect(veinLogUpload).toHaveBeenCalledWith('on_demand')
+
+        veinLogUpload.mockClear()
+        takes(Array.from({ length: 10 }, (_, i) => i + 20))
+        vein.reset()
+        vein.agreeConsent()
+        await vein.enroll('emp-test-1')
+        expect(vein.error.value).toBe(VEIN_ENROLL_NOT_ENOUGH_MESSAGE)
+        expect(veinLogUpload).toHaveBeenCalledTimes(1)
+
+        // 成功したときは上げない
+        veinLogUpload.mockClear()
+        veinEnroll.mockImplementation(async () => shotRecord(1))
+        vein.reset()
+        vein.agreeConsent()
+        await vein.enroll('emp-test-1')
+        expect(vein.registered.value).toBe(true)
+        expect(veinLogUpload).not.toHaveBeenCalled()
       })
 
       it('★ 登録し直しが要る人 (記録の中で合わない本が 3 本以上) は比べる相手から外す。良い相手には今までどおり other で抜く', async () => {
@@ -395,7 +455,7 @@ describe('useVeinEnroll', () => {
         // 悪い相手に合う撮影 (1) は other で抜かれない。良い相手 (印 8) に合う 2 枚目だけ other:15
         expect(log.some(l => l.includes('bad=2:other:15'))).toBe(true)
         // 誰と似ていたか: 枠・相手の id の頭 8 文字・点数・線 (氏名は書かない)
-        expect(log).toContain('PC VEIN ENROLL OTHER shot=2 slot=15 emp=emp-good scores=80,80,90 rule=A')
+        expect(log).toContain('PC VEIN ENROLL OTHER shot=2 slot=15 emp=emp-good scores=80,80,90 coarse=0 rule=A')
         expect(log.filter(l => l.includes(':other:')).length).toBe(1)
         expect(vein.registered.value).toBe(true)
       })
