@@ -149,7 +149,7 @@ describe('CamRecPanel', () => {
     expect(sent().at(-1)).toEqual({ type: 'rec', action: 'play', from: '2026-12-11T00:01:00' })
   })
 
-  it('MP4 で保存: 今の位置から選んだ長さを頼み、途中経過・結果・中止を出す', async () => {
+  it('MP4 で保存: 窓で範囲を選んで頼み、途中経過・結果・中止をパネルに出す', async () => {
     const { w, ch, sent } = await mount()
     await w.find('[data-testid="cam-rec-toggle"]').trigger('click')
     ch.emit({ type: 'rec', event: 'days', days: ['2026-12-11'] })
@@ -157,10 +157,16 @@ describe('CamRecPanel', () => {
     ch.emit({ type: 'rec', event: 'day', date: '2026-12-11', hours: Array.from({ length: 24 }, () => true) })
     await nextTick()
 
-    // 再生していなければ入れた時刻から (既定 5 分)
+    // 窓は入れた時刻 (再生していなければ) から 5 分で開く
     await w.find('[data-testid="cam-rec-time"]').setValue('08:00:00')
     await w.find('[data-testid="cam-rec-dl-start"]').trigger('click')
+    expect(w.find('[data-testid="cam-rec-save"]').exists()).toBe(true)
+    expect(w.find('[data-testid="cam-rec-save-from-time"]').text()).toBe('08:00:00')
+    expect(w.find('[data-testid="cam-rec-save-to-time"]').text()).toBe('08:05:00')
+    await w.find('[data-testid="cam-rec-save-ok"]').trigger('click')
     expect(sent().at(-1)).toEqual({ type: 'rec', action: 'download', from: '2026-12-11T08:00:00', to: '2026-12-11T08:05:00' })
+    expect(w.find('[data-testid="cam-rec-save"]').exists()).toBe(false)
+
     await nextTick()
     expect(w.find('[data-testid="cam-rec-dl-start"]').attributes('disabled')).toBeDefined()
     expect(w.find('[data-testid="cam-rec-dl-status"]').text()).toBe('録画機から読んでいます… 2026-12-11 08:00:00 (0 フレーム)')
@@ -175,12 +181,15 @@ describe('CamRecPanel', () => {
     expect(w.find('[data-testid="cam-rec-dl-status"]').classes()).toContain('text-red-600')
     expect(w.find('[data-testid="cam-rec-dl-cancel"]').exists()).toBe(false)
 
-    // 再生中は今の位置から。日の終わりを越えない
-    await w.find('[data-testid="cam-rec-dl-minutes"]').setValue('60')
+    // 再生中は再生位置から開く。閉じるだけなら頼まない
     ch.emit({ type: 'rec', event: 'state', state: 'playing', from: '2026-12-11 23:30:00' })
     await nextTick()
     await w.find('[data-testid="cam-rec-dl-start"]').trigger('click')
-    expect(sent().at(-1)).toEqual({ type: 'rec', action: 'download', from: '2026-12-11T23:30:00', to: '2026-12-11T23:59:59' })
+    expect(w.find('[data-testid="cam-rec-save-from-time"]').text()).toBe('23:30:00')
+    const n = sent().length
+    await w.find('[data-testid="cam-rec-save-cancel"]').trigger('click')
+    expect(w.find('[data-testid="cam-rec-save"]').exists()).toBe(false)
+    expect(sent().length).toBe(n)
 
     // 保存した結果 (保存そのものは useCamRec のテスト)
     Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() })
