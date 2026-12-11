@@ -42,6 +42,7 @@ import {
   withTimeout, asTimeoutError, fetchWithTimeout, UPLOAD_FETCH_TIMEOUT_MS,
 } from '~/utils/fetch-timeout'
 import { failureStatus } from '~/utils/employee-lookup-messages'
+import { toColonDeviceId } from '~/utils/vein-device-label'
 import { isDevDevice, isKioskDeviceKeyRequired, selectSendToken, usesAdminToken, type DeviceTokenKind } from '~/utils/token-selection'
 
 let apiBase = ''
@@ -1379,7 +1380,7 @@ export interface ApiVeinDeviceExclusion {
 export async function createVeinDeviceExclusion(employeeId: string, deviceId: string, reason?: string): Promise<ApiVeinDeviceExclusion> {
   return request<ApiVeinDeviceExclusion>('/api/vein/device-exclusions', {
     method: 'POST',
-    body: JSON.stringify({ employee_id: employeeId, device_id: deviceId, ...(reason ? { reason } : {}) }),
+    body: JSON.stringify({ employee_id: employeeId, device_id: toColonDeviceId(deviceId), ...(reason ? { reason } : {}) }),
   }, 'admin')
 }
 
@@ -1442,7 +1443,7 @@ export interface ApiVeinTrimCandidates {
  * 口が無い古いサーバー・B に承認済みの記録が無い (どちらも 404) ときは null (画面は節を出さない)
  */
 export async function getVeinTrimCandidates(employeeId: string, deviceId: string, partnerId?: string, pick?: 'own'): Promise<ApiVeinTrimCandidates | null> {
-  const query = new URLSearchParams({ employee_id: employeeId, device_id: deviceId })
+  const query = new URLSearchParams({ employee_id: employeeId, device_id: toColonDeviceId(deviceId) })
   if (partnerId) query.set('partner_id', partnerId)
   if (pick) query.set('pick', pick)
   try {
@@ -1472,7 +1473,7 @@ export interface ApiVeinRecordTrim {
 export async function createVeinRecordTrim(employeeId: string, deviceId: string, removeIndexes: number[], pick?: 'own'): Promise<ApiVeinRecordTrim> {
   return request<ApiVeinRecordTrim>('/api/vein/record-trims', {
     method: 'POST',
-    body: JSON.stringify({ employee_id: employeeId, device_id: deviceId, remove_indexes: removeIndexes, ...(pick ? { pick } : {}) }),
+    body: JSON.stringify({ employee_id: employeeId, device_id: toColonDeviceId(deviceId), remove_indexes: removeIndexes, ...(pick ? { pick } : {}) }),
   }, 'admin')
 }
 
@@ -1486,10 +1487,72 @@ export async function listVeinRecordTrims(): Promise<ApiVeinRecordTrim[]> {
   return (await request<{ trims: ApiVeinRecordTrim[] }>('/api/vein/record-trims', {}, 'admin')).trims
 }
 
+/** 基の記録 (`vein_templates`) から抜いている本 (承認済み・承認待ちの一覧の行にも、抜いているときだけ付く) */
+export interface ApiVeinBaseTrim {
+  /** 元の記録の中での、抜いている本の位置 */
+  removed_indexes: number[]
+  trimmed_at: string
+  trimmed_by_user_id: string | null
+}
+
+/**
+ * 基の記録の本ごとの見立て (`GET /api/vein/templates/{employee_id}/base-trim`)。端末も pick も無い。
+ * `templates` は抜いている間も元の記録の全本 (位置は元の記録の中の順)。抜いている本は `base_trim.removed_indexes`
+ */
+export interface ApiVeinBaseTrimCandidates {
+  employee_id: string
+  record_kind: 'base'
+  templates: ApiVeinTrimTemplate[]
+  partner_source: 'record' | 'capture' | null
+  base_trim: ApiVeinBaseTrim | null
+}
+
+/**
+ * 基の記録の本ごとの見立てを取る (管理者だけ。Refs ippoan/alc-app#745)。`partnerId` は比べる相手 (省略すると本人の他の本との点数だけ)。
+ * 承認済みの記録が無い (404) ときは null
+ */
+export async function getVeinBaseTrimCandidates(employeeId: string, partnerId?: string): Promise<ApiVeinBaseTrimCandidates | null> {
+  const query = partnerId ? `?${new URLSearchParams({ partner_id: partnerId })}` : ''
+  try {
+    return await request<ApiVeinBaseTrimCandidates>(`/api/vein/templates/${encodeURIComponent(employeeId)}/base-trim${query}`, {}, 'admin')
+  }
+  catch (e) {
+    if (failureStatus(e) === 404) return null
+    throw e
+  }
+}
+
+/** 基の記録から本を抜いた結果 */
+export interface ApiVeinBaseTrimResult {
+  employee_id: string
+  removed_indexes: number[]
+  base_trimmed_at: string
+  updated_at: string
+}
+
+/**
+ * 基の記録から本を抜く (管理者だけ、`POST /api/vein/templates/{employee_id}/base-trim`)。最大 2 本・残り 4 本以上。
+ * `removeIndexes` は元の記録の中での、抜きたい本の全部 (既に抜いていれば元の記録から組み直す。差分ではない)。
+ * 読んだ後に基の記録が変わっていれば 409 `base_changed` (読み直す)
+ */
+export async function createVeinBaseTrim(employeeId: string, removeIndexes: number[]): Promise<ApiVeinBaseTrimResult> {
+  return request<ApiVeinBaseTrimResult>(`/api/vein/templates/${encodeURIComponent(employeeId)}/base-trim`, {
+    method: 'POST',
+    body: JSON.stringify({ removed_indexes: removeIndexes }),
+  }, 'admin')
+}
+
+/** 基の記録から抜いた本を元に戻す (管理者だけ、`POST /api/vein/templates/{employee_id}/base-trim/revert`) */
+export async function revertVeinBaseTrim(employeeId: string): Promise<void> {
+  await request<void>(`/api/vein/templates/${encodeURIComponent(employeeId)}/base-trim/revert`, { method: 'POST' }, 'admin')
+}
+
 /** 指静脈の登録 (1 件分、承認待ち・承認済みの一覧で共通)。`updated_at` は承認するときの版 */
 export interface ApiVeinTemplateVersion {
   employee_id: string
   updated_at: string
+  /** 基の記録から本を抜いているときだけ付く */
+  base_trim?: ApiVeinBaseTrim
 }
 
 /**

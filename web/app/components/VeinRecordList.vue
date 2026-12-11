@@ -4,23 +4,23 @@ import {
   getApprovedVeinTemplates,
   getEmployees,
   getVeinModuleTemplates,
-  getVeinTrimCandidates,
+  createVeinBaseTrim,
+  getVeinBaseTrimCandidates,
   listVeinDeviceExclusions,
   listVeinFleet,
-  listVeinRecordTrims,
-  type ApiVeinRecordTrim,
+  revertVeinBaseTrim,
   type ApiVeinTrimTemplate,
 } from '~/utils/api'
-import { MAX_TRIM, REENROLL_MIN, autoSelectBooks, bookLabel, markWithRule, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText } from '~/utils/vein-trim-view'
+import { MIN_REMAIN, REENROLL_MIN, autoSelectBooks, baseTrimErrorText, bookLabel, markWithRule, maxRemovable, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText } from '~/utils/vein-trim-view'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
-import { executeTrimPlans, planTrimAll, revertAllTrims, type DevicePlan } from '~/utils/vein-trim-all'
 import { UNNAMED_DEVICE } from '~/utils/device-name'
 
 /**
  * 指静脈の登録を人ごとに見る (管理者のタブ。Refs ippoan/alc-app#745)。端末を選ばず、承認済みの乗務員 1 人が 1 行。
- * 登録した端末はサーバーの記録 (`GET /api/vein/module-templates` の `registered_device_id`) から取り、本の判定はその端末の
- * 記録 (`pick: 'own'`) で `GET /api/vein/record-trims/candidates` (partner_id なし) を引く。
- * - 合わない本 1〜2 本: 登録した端末の分から抜く候補 (自動で選ぶ)。3 本以上: 登録し直し (自動では選ばない)
+ * 登録した端末はサーバーの記録 (`GET /api/vein/module-templates` の `registered_device_id`) から取る (一時除外の「登録した端末以外」に使う)。
+ * 本の判定は基の記録 (`GET /api/vein/templates/{id}/base-trim`) で見て、「抜く」は基の記録を書き換える (`POST .../base-trim`。全端末に効く)。
+ * - 合わない本 1〜2 本: 基の記録から抜く候補 (自動で選ぶ)。3 本以上: 登録し直し (自動では選ばない)
+ * - 抜けるのは最大 2 本・残り 4 本以上 (元の本が 4 本以下なら画面では抜けない。5 本なら 1 本まで)
  * - 「登録した端末以外から一時除外」: 端末の一覧のうち登録した端末以外の全端末へ一時除外を 1 人 1 クリックで
  */
 const { keyLabelOf, nameOf } = useDeviceNames()
@@ -42,16 +42,14 @@ interface Row {
   registered: string | null
   /** 抜いた本を除いた残りの本の判定 (判定・自動選択・合わない本の数はこれで見る) */
   templates: ApiVeinTrimTemplate[]
-  /** 登録した端末の記録から抜いた本 (`index`)。抜いていなければ空 */
+  /** 基の記録から抜いている本 (元の記録の中の位置)。抜いていなければ空 */
   removed: number[]
-  /** 抜いている記録 (登録した端末の分) */
-  trim: ApiVeinRecordTrim | null
-  /** 抜いた本も含む全部の本 (表示用) */
+  /** 抜いた本も含む元の記録の全部の本 (表示と選び直し用) */
   all: ApiVeinTrimTemplate[]
+  /** 抜くと選んだ本 (元の記録の位置)。抜いていれば、最初はその本 */
   books: number[]
   checked: boolean
   reenroll: boolean
-  trims: ApiVeinRecordTrim[]
   excludedOn: string[]
   error: string | null
   done: boolean
@@ -83,41 +81,36 @@ async function load(): Promise<void> {
   loading.value = true
   loadError.value = null
   message.value = null
-  planned.value = null
+  confirming.value = false
   try {
-    const [approved, employees, records, devs, exclusions, trims] = await Promise.all([
+    const [approved, employees, records, devs, exclusions] = await Promise.all([
       getApprovedVeinTemplates(),
       getEmployees().catch(() => []),
       getVeinModuleTemplates('admin'),
       listVeinFleet().then(r => r.devices).catch(() => []),
       listVeinDeviceExclusions().catch(() => []),
-      listVeinRecordTrims().catch(() => []),
     ])
     fleet.value = devs.map(d => ({ id: d.device_id, label: d.label || '' }))
     const names = new Map(employees.map(e => [e.id, e.name]))
     const registered = new Map(records.templates.map(r => [r.employee_id, r.registered_device_id ?? null]))
     const ids = [...new Set(approved.map(a => a.employee_id))]
     const built = new Map<string, Row>()
-    const make = (id: string, all: ApiVeinTrimTemplate[], error: string | null): Row => {
+    const make = (id: string, all: ApiVeinTrimTemplate[], removed: number[], error: string | null): Row => {
       const reg = registered.get(id) ?? null
-      const mine = trims.filter(t => t.employee_id === id)
-      // 抜いた後の記録で見る: 登録した端末の分の抜いた本を除く (候補の応答は抜く前の記録の判定のため)
-      const trim = mine.find(t => sameVeinDevice(t.device_id, reg)) ?? null
-      const removed = trim?.removed_indexes ?? []
+      // 抜いた後の記録で見る: 基の記録から抜いている本を除く (応答の templates は元の記録の全本)
       const templates = all.filter(t => !removed.includes(t.index))
-      const books = removed.length > 0 ? [] : autoSelectBooks(templates)
+      // 抜いていれば、その本を最初から選んでおく (抜き直しは元の本の番号で選び直す)。チェックは変えたときだけ入る
+      const books = removed.length > 0 ? [...removed] : autoSelectBooks(templates).slice(0, maxRemovable(all.length))
       return {
         employeeId: id,
         name: names.get(id) || '(名前不明)',
         registered: reg,
         templates,
         removed,
-        trim,
         all,
         books,
-        checked: books.length > 0,
+        checked: removed.length === 0 && books.length > 0,
         reenroll: needsReenroll(templates),
-        trims: mine,
         excludedOn: exclusions.filter(x => x.employee_id === id).map(x => x.device_id),
         error,
         done: false,
@@ -128,17 +121,12 @@ async function load(): Promise<void> {
     async function worker(): Promise<void> {
       while (next < ids.length) {
         const id = ids[next++]!
-        const dev = registered.get(id)
-        if (!dev) {
-          built.set(id, make(id, [], null))
-          continue
-        }
         try {
-          const c = await getVeinTrimCandidates(id, dev, undefined, 'own')
-          built.set(id, make(id, c?.templates ?? [], null))
+          const c = await getVeinBaseTrimCandidates(id)
+          built.set(id, make(id, c?.templates ?? [], c?.base_trim?.removed_indexes ?? [], null))
         }
         catch (e) {
-          built.set(id, make(id, [], `読み込めませんでした: ${messageOf(e)}`))
+          built.set(id, make(id, [], [], `読み込めませんでした: ${messageOf(e)}`))
         }
       }
     }
@@ -161,12 +149,21 @@ function mismatchCount(r: Row): number {
 
 /** 状態: 問題なし / 本を抜く候補 1〜2 本 / 登録し直し (3 本以上) */
 function statusOf(r: Row): string {
-  if (!r.registered) return '登録した端末が不明'
   if (r.all.length === 0) return '判定なし'
   if (r.removed.length > 0) return `抜き済み (${r.removed.length} 本)`
   if (r.reenroll) return '登録し直し'
+  if (!canTrim(r)) return `元の本が ${r.all.length} 本のため画面では抜けません (登録し直し)`
   const n = mismatchCount(r)
   return n === 0 ? '問題なし' : `本を抜く候補 ${n} 本`
+}
+
+/** 抜ける本の数の上限 (元の本が 4 本以下なら 0 = 画面では抜けない) */
+function maxOf(r: Row): number {
+  return maxRemovable(r.all.length)
+}
+
+function canTrim(r: Row): boolean {
+  return maxOf(r) > 0
 }
 
 function toggleBook(r: Row, index: number, on: boolean): void {
@@ -175,11 +172,11 @@ function toggleBook(r: Row, index: number, on: boolean): void {
 }
 
 function bookDisabled(r: Row, index: number): boolean {
-  return busy.value || (r.books.length >= MAX_TRIM && !r.books.includes(index))
+  return busy.value || !canTrim(r) || (r.books.length >= maxOf(r) && !r.books.includes(index))
 }
 
 function reselect(r: Row): void {
-  r.books = mismatchedWorstFirst(r.templates).slice(0, MAX_TRIM).map(t => t.index)
+  r.books = mismatchedWorstFirst(r.templates).slice(0, maxOf(r)).map(t => t.index)
   r.checked = r.books.length > 0
 }
 
@@ -196,63 +193,43 @@ async function copyReenroll(): Promise<void> {
   }
 }
 
-/** 抜ける状態の人 (登録した端末が分かり、チェック済みで、全部の本は抜かない) */
-const targets = computed(() => rows.value.filter(r => r.registered && r.removed.length === 0 && r.checked && r.books.length > 0 && r.books.length < r.templates.length))
+/** 抜ける状態の人 (チェック済みで、上限の本数以内。抜いている人は選び直したとき) */
+const targets = computed(() => rows.value.filter(r => r.checked && canTrim(r) && r.books.length > 0 && r.books.length <= maxOf(r)))
 const totalBooks = computed(() => targets.value.reduce((n, r) => n + r.books.length, 0))
+const confirming = ref(false)
 
-/** 確認に出す計画 (人ごと・端末ごと) */
-const planned = ref<{ employeeId: string, name: string, plans: DevicePlan[] }[] | null>(null)
-
-/** 抜く計画を作って確認を出す。端末ごとに候補を取り、その端末の記録の判定で本を選ぶ (手で選んだ本は登録した端末にだけその番号) */
-async function preparePlan(): Promise<void> {
-  busy.value = true
-  message.value = null
-  try {
-    const out: { employeeId: string, name: string, plans: DevicePlan[] }[] = []
-    for (const r of targets.value) {
-      const devs = fleet.value.map(f => ({ id: f.id, label: deviceLabel(f.id) }))
-      const plans = await planTrimAll(r.employeeId, devs, {
-        manual: { deviceId: r.registered!, books: r.books },
-        pickOf: id => sameVeinDevice(id, r.registered) ? 'own' : undefined,
-      })
-      out.push({ employeeId: r.employeeId, name: r.name, plans })
-    }
-    planned.value = out
-  }
-  finally {
-    busy.value = false
-  }
-}
-
-/** 確認のとおりに、人ごと・端末ごとに順に抜く。失敗は端末ごとに行へ出して続け、終わったら読み直す */
+/** 基の記録から、選んだ人を順に抜く (全端末に効く)。失敗した人は行に出して続け、終わったら読み直す。409 は読み直しを案内する */
 async function bulkTrim(): Promise<void> {
-  const people = planned.value ?? []
-  planned.value = null
+  confirming.value = false
   busy.value = true
   message.value = null
-  let ok = 0
   const failed = new Map<string, string>()
-  for (const p of people) {
-    ok += await executeTrimPlans(p.employeeId, p.plans)
-    const errs = p.plans.filter(d => d.error).map(d => `${d.label}: ${d.error}`)
-    if (errs.length) failed.set(p.employeeId, errs.join(' / '))
+  let ok = 0
+  for (const r of targets.value) {
+    try {
+      await createVeinBaseTrim(r.employeeId, [...r.books].sort((a, b) => a - b))
+      ok++
+    }
+    catch (e) {
+      failed.set(r.employeeId, `抜けませんでした: ${baseTrimErrorText(e)}`)
+    }
   }
   await load()
   for (const r of rows.value) r.error = failed.get(r.employeeId) ?? r.error
-  message.value = `${ok} 台の端末で抜きました${failed.size ? `。${failed.size} 人は失敗した端末があります` : ''}`
+  message.value = `${ok} 人の基の記録から本を抜きました${failed.size ? `。${failed.size} 人は失敗しました` : ''}`
   busy.value = false
 }
 
-/** その人の全端末の抜いた印を 1 回で戻して読み直す */
+/** 基の記録から抜いた本を元に戻して読み直す */
 async function revertTrim(r: Row): Promise<void> {
-  if (!r.trim) return
+  if (r.removed.length === 0) return
   busy.value = true
   try {
-    await revertAllTrims(r.employeeId)
+    await revertVeinBaseTrim(r.employeeId)
     await load()
   }
   catch (e) {
-    r.error = `元に戻せませんでした: ${messageOf(e)}`
+    r.error = `元に戻せませんでした: ${baseTrimErrorText(e)}`
   }
   finally {
     busy.value = false
@@ -307,7 +284,7 @@ function detailLink(r: Row) {
 <template>
   <div class="space-y-3 rounded-lg border border-gray-200 bg-white p-3 text-sm text-gray-800" data-testid="vrl-root">
     <p class="text-xs text-gray-600">
-      承認済みの乗務員ごとに、登録した端末の記録の本の判定です。○ は端末の照合と同じ規則で本人の他の本と合う本、× は合わない本、− はまったく似ていない本です。合わない本が 1〜2 本の人は抜く候補を選んであり、{{ REENROLL_MIN }} 本以上の人は登録し直しです
+      承認済みの乗務員ごとに、基の記録の本の判定です (「抜く」は基の記録から抜くので全端末に効きます)。○ は端末の照合と同じ規則で本人の他の本と合う本、× は合わない本、− はまったく似ていない本です。合わない本が 1〜2 本の人は抜く候補を選んであり、{{ REENROLL_MIN }} 本以上の人は登録し直しです
     </p>
     <p v-if="loadError" data-testid="vrl-load-error" class="text-red-600">{{ loadError }}</p>
     <p v-if="loading" class="text-gray-500">読み込み中...</p>
@@ -343,7 +320,7 @@ function detailLink(r: Row) {
       <tbody>
         <tr v-for="r in rows" :key="r.employeeId" data-testid="vrl-row" class="border-t border-gray-100 align-top">
           <td class="py-2 pr-2">
-            <input v-model="r.checked" type="checkbox" data-testid="vrl-check" :disabled="busy || !r.registered || r.templates.length === 0 || r.removed.length > 0">
+            <input v-model="r.checked" type="checkbox" data-testid="vrl-check" :disabled="busy || !canTrim(r)">
           </td>
           <td class="py-2 pr-2">
             <NuxtLink :to="detailLink(r)" data-testid="vrl-detail" class="text-blue-700 underline">{{ r.name }}</NuxtLink>
@@ -351,25 +328,22 @@ function detailLink(r: Row) {
           </td>
           <td class="py-2 pr-2" data-testid="vrl-registered">{{ deviceLabel(r.registered) }}</td>
           <td class="py-2 pr-2">
-            <template v-for="t in r.all" :key="t.index">
-              <span v-if="r.removed.includes(t.index)" data-testid="vrl-book-removed" class="mr-2 whitespace-nowrap text-gray-400">{{ t.index + 1 }} 抜き済み</span>
-              <span v-else data-testid="vrl-book" class="mr-2 inline-flex items-center gap-0.5 whitespace-nowrap">
-                <input
-                  type="checkbox"
-                  data-testid="vrl-book-check"
-                  :checked="r.books.includes(t.index)"
-                  :disabled="bookDisabled(r, t.index) || r.removed.length > 0"
-                  @change="toggleBook(r, t.index, ($event.target as HTMLInputElement).checked)"
-                >{{ t.index + 1 }}{{ markWithRule(t.self) }}
-              </span>
-            </template>
+            <span v-for="t in r.all" :key="t.index" data-testid="vrl-book" class="mr-2 inline-flex items-center gap-0.5 whitespace-nowrap" :class="r.removed.includes(t.index) ? 'text-gray-400' : ''">
+              <input
+                type="checkbox"
+                data-testid="vrl-book-check"
+                :checked="r.books.includes(t.index)"
+                :disabled="bookDisabled(r, t.index)"
+                @change="toggleBook(r, t.index, ($event.target as HTMLInputElement).checked)"
+              >{{ t.index + 1 }}{{ markWithRule(t.self) }}<span v-if="r.removed.includes(t.index)" data-testid="vrl-book-removed">抜き済み</span>
+            </span>
             <button v-if="mismatchCount(r) > 0" class="ml-1 text-gray-500 underline" data-testid="vrl-reselect" :disabled="busy" @click="reselect(r)">合わない本を選ぶ</button>
           </td>
           <td class="py-2 pr-2" data-testid="vrl-mismatch">{{ mismatchCount(r) }}</td>
           <td class="py-2 pr-2" data-testid="vrl-status" :class="r.reenroll ? 'font-bold text-amber-700' : ''">{{ statusOf(r) }}</td>
           <td class="py-2 pr-2">
-            <span data-testid="vrl-trimmed">{{ r.trims.map(t => t.removed_indexes.map(bookLabel).join(', ')).join(' / ') }}</span>
-            <button v-if="r.trim" data-testid="vrl-revert" :disabled="busy" class="ml-1 rounded border border-gray-300 px-2 py-0.5" @click="revertTrim(r)">元に戻す</button>
+            <span data-testid="vrl-trimmed">{{ r.removed.map(bookLabel).join(', ') }}</span>
+            <button v-if="r.removed.length > 0" data-testid="vrl-revert" :disabled="busy" class="ml-1 rounded border border-gray-300 px-2 py-0.5" @click="revertTrim(r)">元に戻す</button>
           </td>
           <td class="py-2 pr-2" data-testid="vrl-excluded">{{ r.excludedOn.map(deviceLabel).join(', ') }}</td>
           <td class="py-2">
@@ -402,11 +376,17 @@ function detailLink(r: Row) {
         data-testid="vrl-bulk"
         :disabled="busy || loading || targets.length === 0"
         class="rounded-lg bg-red-600 px-4 py-2 text-white hover:bg-red-700 disabled:opacity-50"
-        @click="preparePlan"
+        @click="confirming = true"
       >
         選んだ人の本をまとめて抜く
       </button>
-      <VeinTrimPlanConfirm v-if="planned" :people="planned" :busy="busy" @ok="bulkTrim" @cancel="planned = null" />
+      <div v-if="confirming" data-testid="vrl-confirm" class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
+        <p>{{ targets.length }} 人・合計 {{ totalBooks }} 本を、基の記録から抜きます (全端末に効きます)。よろしいですか</p>
+        <div class="flex gap-2">
+          <button data-testid="vrl-confirm-ok" class="rounded-lg bg-red-600 px-3 py-1 text-white" @click="bulkTrim">抜く</button>
+          <button data-testid="vrl-confirm-cancel" class="rounded-lg border border-gray-300 px-3 py-1" @click="confirming = false">やめる</button>
+        </div>
+      </div>
       <p v-if="message" data-testid="vrl-message" class="text-green-700">{{ message }}</p>
     </div>
   </div>

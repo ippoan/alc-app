@@ -74,6 +74,9 @@ import {
   postVeinEnrollCollision,
   getVeinTrimCandidates,
   createVeinRecordTrim,
+  getVeinBaseTrimCandidates,
+  createVeinBaseTrim,
+  revertVeinBaseTrim,
   revertVeinRecordTrim,
   listVeinRecordTrims,
   createVeinDeviceExclusion,
@@ -3692,6 +3695,52 @@ describe.skipIf(isLive)('指静脈の重複の通知と端末ごとの一時除�
     mockFetch.mockResolvedValueOnce(okJson({ trims: [{ ...row, name: '乙' }] }))
     await expect(listVeinRecordTrims()).resolves.toEqual([{ ...row, name: '乙' }])
     expect(mockFetch.mock.calls[3][0]).toMatch(/\/vein\/record-trims$/)
+  })
+
+  it('★ 全端末の一覧の id (alarm-<指紋>) は、API へ送る前にコロン形 (alarm:<指紋>) にする (候補・抜く・一時除外)', async () => {
+    initApi(API_BASE, () => 'admin-jwt')
+    mockFetch.mockResolvedValueOnce(okJson({ templates: [] }))
+    await getVeinTrimCandidates(OTHER_ID, 'alarm-0123456789abcdef')
+    expect(new URL(mockFetch.mock.calls[0][0], 'https://x').searchParams.get('device_id')).toBe('alarm:0123456789abcdef')
+    mockFetch.mockResolvedValueOnce(okJson({}))
+    await createVeinRecordTrim(OTHER_ID, 'alarm-0123456789abcdef', [1])
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body).device_id).toBe('alarm:0123456789abcdef')
+    mockFetch.mockResolvedValueOnce(okJson({}))
+    await createVeinDeviceExclusion(OTHER_ID, 'alarm-0123456789abcdef')
+    expect(JSON.parse(mockFetch.mock.calls[2][1].body).device_id).toBe('alarm:0123456789abcdef')
+    // 登録簿の id はそのまま
+    mockFetch.mockResolvedValueOnce(okJson({}))
+    await createVeinDeviceExclusion(OTHER_ID, 'kiosk-1')
+    expect(JSON.parse(mockFetch.mock.calls[3][1].body).device_id).toBe('kiosk-1')
+  })
+
+  it('★ 基の記録の抜く: 候補は管理者の token で GET (相手は付けたときだけ。404 は null)、抜くは removed_indexes を POST、戻すは revert を POST', async () => {
+    initApi(API_BASE, () => 'admin-jwt')
+    const body = { employee_id: OTHER_ID, record_kind: 'base', templates: [], partner_source: null, base_trim: { removed_indexes: [1], trimmed_at: '2026-12-02T00:00:00Z', trimmed_by_user_id: null } }
+    mockFetch.mockResolvedValueOnce(okJson(body))
+    await expect(getVeinBaseTrimCandidates(OTHER_ID)).resolves.toEqual(body)
+    expect(mockFetch.mock.calls[0][0]).toMatch(new RegExp(`/vein/templates/${OTHER_ID}/base-trim$`))
+    expect(new Headers(mockFetch.mock.calls[0][1].headers).get('Authorization')).toBe('Bearer admin-jwt')
+    mockFetch.mockResolvedValueOnce(okJson(body))
+    await getVeinBaseTrimCandidates(OTHER_ID, TEST_EMPLOYEE_ID)
+    expect(new URL(mockFetch.mock.calls[1][0], 'https://x').searchParams.get('partner_id')).toBe(TEST_EMPLOYEE_ID)
+    mockFetch.mockResolvedValueOnce(errResponse(404, 'no_approved_module_record'))
+    await expect(getVeinBaseTrimCandidates(OTHER_ID)).resolves.toBeNull()
+    mockFetch.mockResolvedValueOnce(errResponse(422, 'unreadable_record'))
+    await expect(getVeinBaseTrimCandidates(OTHER_ID)).rejects.toThrow('API エラー (422)')
+
+    const result = { employee_id: OTHER_ID, removed_indexes: [1, 4], base_trimmed_at: 'x', updated_at: 'y' }
+    mockFetch.mockResolvedValueOnce(okJson(result))
+    await expect(createVeinBaseTrim(OTHER_ID, [1, 4])).resolves.toEqual(result)
+    expect(mockFetch.mock.calls[4][0]).toMatch(new RegExp(`/vein/templates/${OTHER_ID}/base-trim$`))
+    expect(mockFetch.mock.calls[4][1].method).toBe('POST')
+    expect(JSON.parse(mockFetch.mock.calls[4][1].body)).toEqual({ removed_indexes: [1, 4] })
+    mockFetch.mockResolvedValueOnce(errResponse(409, 'base_changed'))
+    await expect(createVeinBaseTrim(OTHER_ID, [1])).rejects.toThrow('base_changed')
+    mockFetch.mockResolvedValueOnce(ok204())
+    await revertVeinBaseTrim(OTHER_ID)
+    expect(mockFetch.mock.calls[6][0]).toMatch(new RegExp(`/vein/templates/${OTHER_ID}/base-trim/revert$`))
+    expect(mockFetch.mock.calls[6][1].method).toBe('POST')
   })
 
   it('createVeinDeviceExclusion は管理者の token で社員・端末・理由を POST する (理由が無ければ送らない)', async () => {

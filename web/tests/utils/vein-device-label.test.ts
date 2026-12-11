@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
+import { sameVeinDevice, toColonDeviceId, veinDeviceLabel } from '~/utils/vein-device-label'
 
 // 指静脈の記録を登録した端末の見せ方 (Refs ippoan/alc-app#436)。値は合成
 describe('veinDeviceLabel', () => {
@@ -27,5 +27,14 @@ describe('sameVeinDevice', () => {
     expect(sameVeinDevice('kiosk-1', 'kiosk-2')).toBe(false)
     expect(sameVeinDevice(null, 'kiosk-1')).toBe(false)
     expect(sameVeinDevice('kiosk-1', undefined)).toBe(false)
+  })
+})
+
+describe('toColonDeviceId', () => {
+  it('alarm-<16 進 16 字> だけコロン形にし、ほかはそのまま', () => {
+    expect(toColonDeviceId('alarm-0123456789abcdef')).toBe('alarm:0123456789abcdef')
+    expect(toColonDeviceId('alarm:0123456789abcdef')).toBe('alarm:0123456789abcdef')
+    expect(toColonDeviceId('alarm-xyz')).toBe('alarm-xyz')
+    expect(toColonDeviceId('kiosk-1')).toBe('kiosk-1')
   })
 })
