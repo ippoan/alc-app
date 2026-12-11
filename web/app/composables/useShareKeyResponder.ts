@@ -12,6 +12,38 @@ const POINTER_REPLY_TIMEOUT_MS = 1000
 export const SHARE_POINTER_LOCK = 'alc-share-pointer-forwarder'
 
 /**
+ * この PC の端末の鍵を、運行管理者席 → キオスク → 測定台 の順に取る (画面共有の screen-sys- の部屋に入る鍵)。
+ * どれも取れなければ null。画面共有のアプリへの受け渡し (下) と、alc の画面の右下の「システム管理者に共有」
+ * (`ScreenShareSender to="sysadmin"`) の両方が使う
+ */
+export async function getShareKey(): Promise<string | null> {
+  const getters: Array<() => Promise<string | null>> = [
+    () => useManagerDeviceToken().getManagerJwt(),
+    () => useDeviceToken().getDeviceJwt(),
+    () => useBpStationDeviceToken().getBpStationJwt(),
+  ]
+  for (const get of getters) {
+    try {
+      const token = await get()
+      if (token) return token
+    }
+    catch { /* 次の種類を試す */ }
+  }
+  return null
+}
+
+/**
+ * alc のウィンドウで共有しているときに届いた管理者のマウスを、画面共有のアプリから届いたときと同じチャネルに流す。
+ * Web Lock {@link SHARE_POINTER_LOCK} を持つ alc のウィンドウ (自分のこともある) が拡張へ渡す (click が 2 回押されない)
+ */
+export function forwardSharePointer(pointer: unknown): void {
+  if (typeof BroadcastChannel === 'undefined') return
+  const channel = new BroadcastChannel(SHARE_KEY_CHANNEL)
+  channel.postMessage({ type: 'pointer', pointer })
+  channel.close()
+}
+
+/**
  * 画面共有のアプリ (`alc-share.…`) に、この alc のウィンドウの端末の鍵を出す (取り決めは `utils/share-app.ts`)。
  *
  * 画面共有のアプリの iframe (`/share-key.html`) が BroadcastChannel で頼んでくるので、この PC の端末の鍵を
@@ -30,11 +62,6 @@ export const SHARE_POINTER_LOCK = 'alc-share-pointer-forwarder'
  */
 export function installShareKeyResponder(): () => void {
   if (typeof BroadcastChannel === 'undefined') return () => {}
-  const getters: Array<() => Promise<string | null>> = [
-    () => useManagerDeviceToken().getManagerJwt(),
-    () => useDeviceToken().getDeviceJwt(),
-    () => useBpStationDeviceToken().getBpStationJwt(),
-  ]
   const channel = new BroadcastChannel(SHARE_KEY_CHANNEL)
   // 拡張へ渡す役: Web Lock を取れたら (前の持ち主が閉じたら) 自分。止めるまで持ち続ける
   let forwarder = !navigator.locks
@@ -54,17 +81,8 @@ export function installShareKeyResponder(): () => void {
       return
     }
     if (!data || data.type !== 'request' || typeof data.id !== 'string') return
-    for (const get of getters) {
-      let token: string | null = null
-      try {
-        token = await get()
-      }
-      catch { /* 次の種類を試す */ }
-      if (token) {
-        channel.postMessage({ type: 'token', id: data.id, token })
-        return
-      }
-    }
+    const token = await getShareKey()
+    if (token) channel.postMessage({ type: 'token', id: data.id, token })
   }
   return () => {
     stopped = true

@@ -1,11 +1,47 @@
 <script setup lang="ts">
+/**
+ * 画面共有を始める浮きボタンと、共有中の小さなパネル。
+ *
+ * - `to="manager"` (既定): 運行者の画面 (`pages/index.vue`) から運行管理者に見せる。ボタンは「画面共有」
+ * - `to="sysadmin"`: alc の全画面の右下 (`app.vue`) からシステム管理者に見せる。ボタンは「システム管理者に共有」。
+ *   この PC の端末の鍵 (`getShareKey`) を付けて入る (signaling が screen-sys- の部屋に鍵を求める)。鍵が無ければ始めない。
+ *   管理者が映像の上で動かした・押したマウスは、画面共有のアプリから届いたときと同じ道で拡張へ渡す
+ *   (`forwardSharePointer`)。見る側はシステム管理者タブの「画面共有」(`ScreenShareAdminView target="sysadmin"`)
+ */
+import { playChime } from '~/utils/chime'
+import { formatShareTextTime } from '~/utils/it-tenko'
+import { forwardSharePointer, getShareKey } from '~/composables/useShareKeyResponder'
+import type { ScreenShareTarget } from '~/utils/it-tenko'
+
+const props = withDefaults(defineProps<{ to?: ScreenShareTarget }>(), { to: 'manager' })
+const toSysadmin = props.to === 'sysadmin'
+
 const config = useRuntimeConfig()
 const signalingUrl = config.public.signalingUrl as string
 
-import { playChime } from '~/utils/chime'
-import { formatShareTextTime } from '~/utils/it-tenko'
+const { isSharing, roomId, error, isPeerConnected, isConnected, isMuted, endedByAdmin, remoteStream, receivedTexts, receivedImages, onPointer, startSharing, stopSharing, toggleMute } = useScreenShare()
 
-const { isSharing, roomId, error, isPeerConnected, isConnected, isMuted, endedByAdmin, remoteStream, receivedTexts, receivedImages, startSharing, stopSharing, toggleMute } = useScreenShare()
+/** システム管理者向けで、端末の鍵を取っている途中 */
+const isFetchingKey = ref(false)
+/** システム管理者向けで、端末の鍵が取れなかった */
+const keyMissing = ref(false)
+
+async function start() {
+  if (!toSysadmin) return startSharing(signalingUrl)
+  if (isFetchingKey.value) return
+  keyMissing.value = false
+  isFetchingKey.value = true
+  const token = await getShareKey()
+  isFetchingKey.value = false
+  if (!token) {
+    keyMissing.value = true
+    return
+  }
+  await startSharing(signalingUrl, 'sysadmin', token)
+}
+
+// システム管理者のマウス → 拡張 (この PC のカーソル)
+if (toSysadmin) onBeforeUnmount(onPointer(forwardSharePointer))
 
 // 管理者から文字・画像が届いたら音で知らせる (中身はパネルに出す)
 watch(() => receivedTexts.value.length + receivedImages.value.length, (now, before) => {
@@ -27,7 +63,7 @@ watch(() => remoteStream.value, (stream) => {
 })
 
 const statusLabel = computed(() => {
-  if (isPeerConnected.value) return '管理者が視聴中'
+  if (isPeerConnected.value) return toSysadmin ? 'システム管理者が視聴中' : '管理者が視聴中'
   if (isConnected.value) return '待機中...'
   return '接続中...'
 })
@@ -35,7 +71,8 @@ const statusLabel = computed(() => {
 
 <template>
   <!-- 固定フローティング UI: タブ切り替えに関係なく常時表示 -->
-  <div :class="['fixed z-50', isAndroidLandscape ? 'top-1 right-14' : 'bottom-20 right-4']">
+  <!-- システム管理者向けは画面の一番右下 (版の表示の上)。運行管理者向けはその上 -->
+  <div :class="['fixed z-50', toSysadmin ? 'bottom-6 right-2' : isAndroidLandscape ? 'top-1 right-14' : 'bottom-20 right-4']">
     <!-- 共有中: コンパクトパネル -->
     <div
       v-if="isSharing"
@@ -116,14 +153,31 @@ const statusLabel = computed(() => {
         class="mb-2 rounded-lg shadow bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800 max-w-52"
         data-testid="screen-share-ended-by-admin"
       >
-        管理者が画面共有を終了しました
+        {{ toSysadmin ? 'システム管理者' : '管理者' }}が画面共有を終了しました
       </div>
       <div v-if="error" class="mb-2 rounded-lg shadow bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 max-w-52">
         {{ error }}
       </div>
+      <div v-if="keyMissing" class="mb-2 rounded-lg shadow bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800 max-w-52" data-testid="screen-share-key-missing">
+        このパソコンは端末として登録されていないので、システム管理者に共有できません
+      </div>
       <button
+        v-if="toSysadmin"
+        class="flex items-center gap-1.5 px-3 py-1.5 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors disabled:opacity-50"
+        :disabled="isFetchingKey"
+        data-testid="screen-share-sysadmin-start"
+        @click="start"
+      >
+        <svg class="w-3.5 h-3.5 text-sky-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+            d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+        </svg>
+        {{ isFetchingKey ? '準備しています...' : 'システム管理者に共有' }}
+      </button>
+      <button
+        v-else
         class="flex items-center gap-2 px-4 py-2.5 rounded-full shadow-lg bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 text-sm font-medium transition-colors"
-        @click="startSharing(signalingUrl)"
+        @click="start"
       >
         <svg class="w-4 h-4 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"

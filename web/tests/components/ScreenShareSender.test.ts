@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import ScreenShareSender from '~/components/ScreenShareSender.vue'
@@ -14,11 +15,17 @@ const state = {
   error: ref<string | null>(null),
 }
 const startSharingMock = vi.fn()
+const pointer = vi.hoisted(() => ({ handler: null as ((p: unknown) => void) | null, stop: vi.fn() }))
+const peerConnected = ref(false)
 mockNuxtImport('useScreenShare', () => () => ({
   isSharing: state.isSharing,
   roomId: ref<string | null>(null),
   error: state.error,
-  isPeerConnected: ref(false),
+  isPeerConnected: peerConnected,
+  onPointer: (h: (p: unknown) => void) => {
+    pointer.handler = h
+    return pointer.stop
+  },
   isConnected: ref(false),
   isMuted: ref(false),
   endedByAdmin: state.endedByAdmin,
@@ -29,6 +36,9 @@ mockNuxtImport('useScreenShare', () => () => ({
   stopSharing: vi.fn(),
   toggleMute: vi.fn(),
 }))
+
+const shareKey = vi.hoisted(() => ({ get: vi.fn(async (): Promise<string | null> => null), forward: vi.fn() }))
+vi.mock('~/composables/useShareKeyResponder', () => ({ getShareKey: shareKey.get, forwardSharePointer: shareKey.forward }))
 
 const chime = vi.hoisted(() => ({ play: vi.fn() }))
 vi.mock('~/utils/chime', () => ({ playChime: chime.play }))
@@ -46,6 +56,9 @@ beforeEach(() => {
   state.receivedImages.value = []
   state.endedByAdmin.value = false
   state.error.value = null
+  peerConnected.value = false
+  pointer.handler = null
+  shareKey.get.mockImplementation(async () => null)
 })
 
 describe('ScreenShareSender — 運行管理者が終了したとき', () => {
@@ -132,6 +145,68 @@ describe('ScreenShareSender — 管理者からの画像', () => {
     expect(w.find('[data-testid="screen-share-received-texts"]').exists()).toBe(true)
     expect(w.find('[data-testid="screen-share-received-image"]').attributes('src')).toBe('data:image/jpeg;base64,AAA')
     expect(chime.play).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+})
+
+// alc の全画面の右下 (app.vue) に置く、システム管理者に見せる版
+describe('ScreenShareSender to="sysadmin" — 全画面の右下の「システム管理者に共有」', () => {
+  const mountSys = () => mountSuspended(ScreenShareSender, { props: { to: 'sysadmin' } })
+  const startButton = (w: Awaited<ReturnType<typeof mountSuspended>>) => w.find('[data-testid="screen-share-sysadmin-start"]')
+
+  it('★ 押すとこの PC の端末の鍵を取り、鍵を付けてシステム管理者向けの共有を始める', async () => {
+    let resolveKey: (v: string | null) => void = () => {}
+    shareKey.get.mockImplementation(() => new Promise(r => { resolveKey = r }))
+    const w = await mountSys()
+    expect(startButton(w).text()).toBe('システム管理者に共有')
+    await startButton(w).trigger('click')
+    expect(startButton(w).text()).toBe('準備しています...')
+    // 鍵を取っている間にもう一度押しても 1 回だけ
+    await startButton(w).trigger('click')
+    expect(shareKey.get).toHaveBeenCalledTimes(1)
+    resolveKey('seat-jwt')
+    await flushPromises()
+    expect(startSharingMock).toHaveBeenCalledWith(expect.any(String), 'sysadmin', 'seat-jwt')
+    expect(w.find('[data-testid="screen-share-key-missing"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 鍵が取れなければ始めず、端末として登録されていないと出す', async () => {
+    const w = await mountSys()
+    await startButton(w).trigger('click')
+    await flushPromises()
+    expect(startSharingMock).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="screen-share-key-missing"]').text()).toContain('端末として登録されていない')
+    w.unmount()
+  })
+
+  it('★ 管理者のマウスを拡張への道に流し、外したら受けるのをやめる', async () => {
+    const w = await mountSys()
+    pointer.handler!({ t: 'click', x: 0.1, y: 0.2 })
+    expect(shareKey.forward).toHaveBeenCalledWith({ t: 'click', x: 0.1, y: 0.2 })
+    w.unmount()
+    expect(pointer.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('共有中・終了の表示は「システム管理者」と書く', async () => {
+    state.isSharing.value = true
+    peerConnected.value = true
+    const w = await mountSys()
+    expect(w.text()).toContain('システム管理者が視聴中')
+    state.isSharing.value = false
+    state.endedByAdmin.value = true
+    await w.vm.$nextTick()
+    expect(w.find('[data-testid="screen-share-ended-by-admin"]').text()).toBe('システム管理者が画面共有を終了しました')
+    w.unmount()
+  })
+
+  it('運行管理者向け (既定) はマウスを受けず、視聴中は「管理者が視聴中」', async () => {
+    state.isSharing.value = true
+    peerConnected.value = true
+    const w = await mountSuspended(ScreenShareSender)
+    expect(pointer.handler).toBeNull()
+    expect(w.text()).toContain('管理者が視聴中')
+    expect(w.text()).not.toContain('システム管理者')
     w.unmount()
   })
 })

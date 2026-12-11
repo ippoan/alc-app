@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { installShareKeyResponder, SHARE_POINTER_LOCK } from '~/composables/useShareKeyResponder'
+import { forwardSharePointer, getShareKey, installShareKeyResponder, SHARE_POINTER_LOCK } from '~/composables/useShareKeyResponder'
 import { SHARE_KEY_CHANNEL } from '~/utils/share-app'
 
 // 開いている alc のウィンドウが、画面共有のアプリ (の中継の iframe) に端末の鍵を出す
@@ -157,5 +157,37 @@ describe('installShareKeyResponder', () => {
     const stop = installShareKeyResponder()
     expect(FakeChannel.instances).toHaveLength(0)
     expect(() => stop()).not.toThrow()
+  })
+})
+
+describe('getShareKey — 全画面の右下の「システム管理者に共有」が使う端末の鍵', () => {
+  it('運行管理者席 → キオスク → 測定台 の順に取り、最初に取れたものを返す', async () => {
+    getters.kiosk.mockImplementation(async () => 'kiosk-jwt')
+    getters.bp.mockImplementation(async () => 'bp-jwt')
+    expect(await getShareKey()).toBe('kiosk-jwt')
+    expect(getters.bp).not.toHaveBeenCalled()
+  })
+
+  it('失敗した種類は飛ばし、どれも取れなければ null', async () => {
+    getters.manager.mockImplementation(async () => { throw new Error('port busy') })
+    expect(await getShareKey()).toBeNull()
+    expect(getters.bp).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('forwardSharePointer — alc のウィンドウで共有しているときの管理者のマウス', () => {
+  it('画面共有のアプリから届いたときと同じチャネルに流して閉じる (拡張へ渡すのは Web Lock を持つウィンドウ)', () => {
+    const pointer = { t: 'move', x: 0.5, y: 0.5 }
+    forwardSharePointer(pointer)
+    const ch = FakeChannel.instances[0]!
+    expect(ch.name).toBe(SHARE_KEY_CHANNEL)
+    expect(ch.posted).toEqual([{ type: 'pointer', pointer }])
+    expect(ch.closed).toBe(true)
+  })
+
+  it('BroadcastChannel が無いブラウザでは何もしない', () => {
+    ;(globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = undefined
+    forwardSharePointer({ t: 'hide' })
+    expect(FakeChannel.instances).toHaveLength(0)
   })
 })
