@@ -44,11 +44,19 @@ function visibleToViewer(roomId: string, entry: RoomEntry | undefined, viewer: V
 }
 
 /**
- * dev の軸が見る側と合うか。テスト着信の部屋 (`seat-test-`) は宛先の席だけに出るので軸を見ない —
- * 発信するシステム管理者の画面は dev の鍵を持たないことが多く、dev の席にも届かせるため
+ * dev の軸を見ない部屋か。どちらも別の条件で見る側を絞っているので、dev の区別は要らない:
+ * - テスト着信の部屋 (`seat-test-`) は宛先の席だけに出る — 発信するシステム管理者の画面は dev の鍵を
+ *   持たないことが多く、dev の席にも届かせるため
+ * - システム管理者に見せる画面共有の部屋 (`screen-sys-`) はテナントの一致するシステム管理者の鍵だけに出る —
+ *   開発用の端末から出した共有も、dev / dev でない両方のシステム管理者の画面に出すため
  */
+function ignoresDevAxis(roomId: string): boolean {
+  return isSeatTestRoom(roomId) || isSysAdminScreenRoom(roomId);
+}
+
+/** dev の軸が見る側と合うか (`ignoresDevAxis` の部屋は常に合う) */
 function sameDevAxis(roomId: string, entry: RoomEntry, viewerDev: boolean): boolean {
-  return isSeatTestRoom(roomId) || isDevRoom(entry) === viewerDev;
+  return ignoresDevAxis(roomId) || isDevRoom(entry) === viewerDev;
 }
 
 /** 鍵も席の名乗りも無い見る側 (FCM・テスト着信の端末向け) */
@@ -461,7 +469,7 @@ export class RoomRegistry extends DurableObject<Env> {
     const roomDev = entry === undefined ? fallbackDev : isDevRoom(entry);
     const msg = JSON.stringify({ type: 'room_answered', roomId });
     for (const ws of this.ctx.getWebSockets()) {
-      if (!isSeatTestRoom(roomId) && this.isDevWatcher(ws) !== roomDev) continue;
+      if (!ignoresDevAxis(roomId) && this.isDevWatcher(ws) !== roomDev) continue;
       if (!visibleToViewer(roomId, entry, this.watcherViewer(ws))) continue;
       try {
         ws.send(msg);
