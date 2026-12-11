@@ -35,6 +35,8 @@ export interface VeinEnrollShot {
 /** 他の人の承認済みの記録。`slot` はその人のモジュールの枠 (対応表に無ければ null) */
 export interface VeinEnrollOther {
   slot: number | null
+  /** ログに書く相手の印 (乗務員 id の先頭 8 文字。氏名は持たない) */
+  emp?: string
   record: Uint8Array
 }
 
@@ -63,13 +65,16 @@ export interface VeinEnrollRemoved {
   reason: 'self' | 'other'
   /** reason が `other` のとき、相手の枠 (`'?'` = 枠不明) */
   slot?: number | '?'
+  /** reason が `other` のとき、相手の印 (乗務員 id の先頭 8 文字。無ければ `?`) と、そのときの点数 (s0, s1, s2) */
+  emp?: string
+  scores?: [number, number, number]
 }
 
 export class VeinEnrollScorer {
   /** `${登録データの枚}:${撮影の枚}` → 線を越えるか */
   private readonly pairs = new Map<string, boolean>()
   /** 撮影の枚 → 線を越えた他の人の枠 (越えなければ null) */
-  private readonly otherHits = new Map<number, number | '?' | null>()
+  private readonly otherHits = new Map<number, { slot: number | '?'; emp: string; scores: [number, number, number] } | null>()
 
   constructor(
     private readonly others: readonly VeinEnrollOther[],
@@ -77,9 +82,14 @@ export class VeinEnrollScorer {
     private readonly verify: VeinEnrollVerify = veinEnrollVerify,
   ) {}
 
-  private passes(enroll: Uint8Array, shot: Uint8Array): boolean {
+  /** 線を越えたときの点数 (越えなければ null) */
+  private passScores(enroll: Uint8Array, shot: Uint8Array): [number, number, number] | null {
     const r = this.verify(enroll, shot)
-    return r !== null && r.matched && passesVeinEnrollLine(r.scores, this.line)
+    return r !== null && r.matched && passesVeinEnrollLine(r.scores, this.line) ? r.scores : null
+  }
+
+  private passes(enroll: Uint8Array, shot: Uint8Array): boolean {
+    return this.passScores(enroll, shot) !== null
   }
 
   /** 撮影 `shot` を登録データとしての `from` にかけて線を越えるか (結果は覚える) */
@@ -94,11 +104,17 @@ export class VeinEnrollScorer {
   }
 
   /** 線を越えた他の人 (最初の 1 人) の枠。越えなければ null (結果は覚える) */
-  private otherHit(shot: VeinEnrollShot): number | '?' | null {
+  private otherHit(shot: VeinEnrollShot): { slot: number | '?'; emp: string; scores: [number, number, number] } | null {
     let hit = this.otherHits.get(shot.id)
     if (hit === undefined) {
-      const other = this.others.find(o => this.passes(o.record, shot.record))
-      hit = other ? (other.slot ?? '?') : null
+      hit = null
+      for (const o of this.others) {
+        const scores = this.passScores(o.record, shot.record)
+        if (scores) {
+          hit = { slot: o.slot ?? '?', emp: o.emp ?? '?', scores }
+          break
+        }
+      }
       this.otherHits.set(shot.id, hit)
     }
     return hit
@@ -112,7 +128,7 @@ export class VeinEnrollScorer {
     return kept.map((shot) => {
       const partners = kept.filter(p => p.id !== shot.id)
       const self = partners.some(p => this.pairPasses(p, shot)) ? 'ok' : decisive && partners.length > 0 ? 'ng' : 'pending'
-      return { id: shot.id, self, other: this.otherHit(shot) }
+      return { id: shot.id, self, other: this.otherHit(shot)?.slot ?? null }
     })
   }
 
@@ -123,9 +139,9 @@ export class VeinEnrollScorer {
   prune(shots: readonly VeinEnrollShot[], decisive: boolean): { kept: VeinEnrollShot[]; removed: VeinEnrollRemoved[] } {
     const removed: VeinEnrollRemoved[] = []
     let kept = shots.filter((shot) => {
-      const slot = this.otherHit(shot)
-      if (slot === null) return true
-      removed.push({ id: shot.id, reason: 'other', slot })
+      const hit = this.otherHit(shot)
+      if (hit === null) return true
+      removed.push({ id: shot.id, reason: 'other', slot: hit.slot, emp: hit.emp, scores: hit.scores })
       return false
     })
     while (decisive) {
@@ -138,11 +154,36 @@ export class VeinEnrollScorer {
   }
 }
 
+/** 登録し直しが要る記録とする、合わない本の数 (`vein-trim-view.ts` の `REENROLL_MIN` と同じ) */
+const SKIP_MISMATCH_MIN = 3
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** 記録 1 つの合わない本の数 (本ごとに、同じ記録の他の本 1 本だけの記録にかけて、端末の規則 (verified) で合う相手が無い本) */
+function mismatchedBooks(record: Uint8Array, verify: VeinEnrollVerify): number {
+  const all = template_charas(record)
+  if (!all) return 0
+  const charas = Array.from({ length: Math.floor(all.length / CHARA_BYTES) }, (_, i) => all.subarray(i * CHARA_BYTES, (i + 1) * CHARA_BYTES))
+  const singles = charas.map(c => base64ToBytes(create_template_b64([toHex(c)], 0)))
+  return charas.filter((c, i) => !singles.some((single, j) => j !== i && verify(single, c)?.matched === true)).length
+}
+
+/**
+ * 比べる相手から、登録し直しが要る人 (記録の中で合わない本が 3 本以上。管理画面の `needsReenroll` と同じ) を外す。
+ * そういう記録は誰の指にも合ってしまい、本人の良い撮影が「他の人と似ている」と抜かれ続ける。登録の開始時に 1 回だけ呼ぶ
+ */
+export function screenVeinEnrollOthers(others: readonly VeinEnrollOther[], verify: VeinEnrollVerify = veinEnrollVerify): { kept: VeinEnrollOther[]; skipped: number } {
+  const kept = others.filter(o => mismatchedBooks(o.record, verify) < SKIP_MISMATCH_MIN)
+  return { kept, skipped: others.length - kept.length }
+}
+
 /** 記録の枚の先頭 1 枚の特徴量 (16 進)。読めなければ null */
 function firstCharaHex(record: Uint8Array): string | null {
   const charas = template_charas(record)
   if (!charas || charas.length < CHARA_BYTES) return null
-  return Array.from(charas.subarray(0, CHARA_BYTES), b => b.toString(16).padStart(2, '0')).join('')
+  return toHex(charas.subarray(0, CHARA_BYTES))
 }
 
 /**

@@ -60,15 +60,25 @@ vi.mock('~/utils/api', async (importOriginal) => ({
 const fakeWasm = vi.hoisted(() => ({
   scoreTable: {} as Record<string, [number, number, number] | null>,
   unreadable: new Set<number>(),
+  /** 記録の印 → 中の本の印の並び (無ければ 1 本入り) */
+  books: {} as Record<number, number[]>,
 }))
 vi.mock('~/vendor/vein-match/vein_match_wasm', () => ({
   chara_verify_shot: (enroll: Uint8Array, shot: Uint8Array) => {
-    const key = `${enroll[0]}>${shot[0]}`
-    const scores = key in fakeWasm.scoreTable ? fakeWasm.scoreTable[key] : (enroll[0] === shot[0] ? [80, 80, 90] : [10, 10, 10])
+    // 組み直した記録 (先頭が DE ED DE ED) の印は 5 バイト目
+    const tag = enroll[0] === 0xDE ? enroll[4] : enroll[0]
+    const key = `${tag}>${shot[0]}`
+    const scores = key in fakeWasm.scoreTable ? fakeWasm.scoreTable[key] : (tag === shot[0] ? [80, 80, 90] : [10, 10, 10])
     if (scores === null) return undefined
     return { matched: scores[2] >= 69, score0: scores[0], score1: scores[1], score2: scores[2], free: () => {} }
   },
-  template_charas: (record: Uint8Array) => fakeWasm.unreadable.has(record[0]!) ? undefined : new Uint8Array(0x448).fill(record[0]!),
+  template_charas: (record: Uint8Array) => {
+    if (fakeWasm.unreadable.has(record[0]!)) return undefined
+    const books = fakeWasm.books[record[0]!] ?? [record[0]!]
+    const out = new Uint8Array(0x448 * books.length)
+    books.forEach((b, i) => out.fill(b, i * 0x448, (i + 1) * 0x448))
+    return out
+  },
   create_template_b64: (hexes: string[]) => btoa(String.fromCharCode(0xDE, 0xED, 0xDE, 0xED, ...hexes.map(h => Number.parseInt(h.slice(0, 2), 16)))),
 }))
 vi.mock('~/utils/vein-match', async (importOriginal) => ({
@@ -178,6 +188,7 @@ describe('useVeinEnroll', () => {
       veinSyncWrite.mockReset().mockResolvedValue(undefined)
       fakeWasm.scoreTable = {}
       fakeWasm.unreadable.clear()
+      fakeWasm.books = {}
       getVeinModuleTemplatesMock.mockReset().mockResolvedValue({ templates: [{ employee_id: 'emp-other', record: b64(shotRecord(9)), updated_at: 'v1' }] })
       localStorage.removeItem('alc-vein-enroll-line')
       putVeinModuleRecordMock.mockReset().mockResolvedValue({ employee_id: 'emp-test-1', updated_at: '2026-10-21T00:00:00Z' })
@@ -251,9 +262,9 @@ describe('useVeinEnroll', () => {
         const { clearVeinLines } = await import('~/utils/vein-line-log')
         clearVeinLines()
       })
-      async function lines(): Promise<string[]> {
+      async function lines(withOthers = false): Promise<string[]> {
         const { snapshotVeinLines } = await import('~/utils/vein-line-log')
-        return snapshotVeinLines().split('\n').map(l => l.slice(l.indexOf('PC VEIN'))).filter(l => l.startsWith('PC VEIN ENROLL'))
+        return snapshotVeinLines().split('\n').map(l => l.slice(l.indexOf('PC VEIN'))).filter(l => l.startsWith('PC VEIN ENROLL') && (withOthers || !/^PC VEIN ENROLL OTHER[S ]/.test(l)))
       }
 
       it('★ 撮るごとの判定と「あと N 枚」。最初の 3 枚は判定待ち (比べる相手が少ない) で、6 枚そろったら終わる', async () => {
@@ -364,6 +375,29 @@ describe('useVeinEnroll', () => {
         // 線 C では印 1 の撮影が全部他の人に合い、6 枚そろわない
         expect(vein.error.value).toBe(VEIN_ENROLL_NEAR_OTHER_MESSAGE)
         expect((await lines()).some(l => l.includes('bad=1:other:10'))).toBe(true)
+      })
+
+      it('★ 登録し直しが要る人 (記録の中で合わない本が 3 本以上) は比べる相手から外す。良い相手には今までどおり other で抜く', async () => {
+        // 印 7 の人: 本が 4 本とも別の印 (どの本とも合わない = 合わない本 4) → 外す。印 8 の人: 本が全部同じ印 (合わない本 0) → 残す
+        fakeWasm.books = { 7: [71, 72, 73, 74], 8: [8, 8, 8, 8] }
+        getVeinModuleTemplatesMock.mockResolvedValue({ templates: [
+          { employee_id: 'emp-bad', record: b64(shotRecord(7)), updated_at: 'v1' },
+          { employee_id: 'emp-good', record: b64(shotRecord(8)), updated_at: 'v1' },
+        ] })
+        // 撮影 1 と 3 は悪い相手 (印 7 = 本 71 など) には合わないが、念のため悪い相手に合う撮影 (印 7 そのもの) を混ぜる
+        fakeWasm.scoreTable = { '7>2': [90, 90, 90], '7>1': [90, 90, 90] }
+        db.loadVeinModuleEntries.mockResolvedValue([{ employeeId: 'emp-good', moduleId: 15, updatedAt: 'v1', approved: true }])
+        takes([1, 8, 1, 1, 1, 1, 1])
+        const vein = await setup()
+        await vein.enroll('emp-test-1')
+        const log = await lines(true)
+        expect(log[0]).toBe('PC VEIN ENROLL OTHERS kept=1 skipped=1')
+        // 悪い相手に合う撮影 (1) は other で抜かれない。良い相手 (印 8) に合う 2 枚目だけ other:15
+        expect(log.some(l => l.includes('bad=2:other:15'))).toBe(true)
+        // 誰と似ていたか: 枠・相手の id の頭 8 文字・点数・線 (氏名は書かない)
+        expect(log).toContain('PC VEIN ENROLL OTHER shot=2 slot=15 emp=emp-good scores=80,80,90 rule=A')
+        expect(log.filter(l => l.includes(':other:')).length).toBe(1)
+        expect(vein.registered.value).toBe(true)
       })
 
       it('他の人の記録を取れなかったら、撮り始めず、今ある本人の記録も外さない', async () => {

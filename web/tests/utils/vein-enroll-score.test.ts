@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { composeVeinEnrollRecord, veinEnrollVerify, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollShot, type VeinEnrollVerify } from '~/utils/vein-enroll-score'
+import { composeVeinEnrollRecord, screenVeinEnrollOthers, veinEnrollVerify, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot, type VeinEnrollVerify } from '~/utils/vein-enroll-score'
 
 // 採点の判断は印で決める偽の 1:1 (記録の 1 バイト目 = だれの指か。同じ印どうしだけ線 A を越える)
 const wasm = vi.hoisted(() => ({
@@ -16,6 +16,8 @@ vi.mock('~/utils/vein-match', () => ({ loadVeinWasm: vi.fn(async () => {}) }))
 
 const shot = (id: number, tag: number): VeinEnrollShot => ({ id, record: new Uint8Array([tag]) })
 const other = (slot: number | null, tag: number): VeinEnrollOther => ({ slot, record: new Uint8Array([tag]) })
+/** 比べやすいよう、相手の印と点数は外す */
+const strip = (rs: VeinEnrollRemoved[]) => rs.map(({ id, reason, slot }) => ({ id, reason, slot }))
 const calls: string[] = []
 const bySame: VeinEnrollVerify = (enroll, s) => {
   calls.push(`${enroll[0]}>${s[0]}`)
@@ -46,7 +48,7 @@ describe('VeinEnrollScorer', () => {
     const scorer = new VeinEnrollScorer([other(10, 7), other(null, 8)], 'A', bySame)
     const r = scorer.prune([shot(1, 1), shot(2, 7), shot(3, 1), shot(4, 8)], false)
     expect(r.kept.map(s => s.id)).toEqual([1, 3])
-    expect(r.removed).toEqual([{ id: 2, reason: 'other', slot: 10 }, { id: 4, reason: 'other', slot: '?' }])
+    expect(strip(r.removed)).toEqual([{ id: 2, reason: 'other', slot: 10 }, { id: 4, reason: 'other', slot: '?' }])
   })
 
   it('★ prune: 決める段では、本人の他の枚のどれとも合わない枚を抜く。抜いて相手が無くなった枚も続けて抜く', () => {
@@ -56,7 +58,7 @@ describe('VeinEnrollScorer', () => {
     const r = scorer.prune(shots, true)
     // 5 (印 3) は他の人 (印 3) に似ている。3, 4 (印 4) は互いに合うので残る
     expect(r.kept.map(s => s.id)).toEqual([1, 2, 3, 4])
-    expect(r.removed).toEqual([{ id: 5, reason: 'other', slot: 11 }])
+    expect(strip(r.removed)).toEqual([{ id: 5, reason: 'other', slot: 11 }])
 
     // 本人の他の枚が 1 枚も合わない (印が全部ちがう) → 全部抜く。相手が無くなった 1 枚は pending で残らず、全員 ng で一度に抜く
     const scorer2 = new VeinEnrollScorer([], 'A', bySame)
@@ -72,7 +74,7 @@ describe('VeinEnrollScorer', () => {
     const r = scorer.prune([shot(1, 1), shot(2, 2), shot(3, 1), shot(4, 2)], true)
     expect(r.kept.map(s => s.id)).toEqual([1, 3])
     // 2 も 4 も印 2 = 他の人に似ているので、最初の段で両方 other
-    expect(r.removed).toEqual([{ id: 2, reason: 'other', slot: 12 }, { id: 4, reason: 'other', slot: 12 }])
+    expect(strip(r.removed)).toEqual([{ id: 2, reason: 'other', slot: 12 }, { id: 4, reason: 'other', slot: 12 }])
   })
 
   it('抜いた枚で次の悪い枚が決まる (self が 2 段で出る)', () => {
@@ -82,7 +84,7 @@ describe('VeinEnrollScorer', () => {
     const scorer = new VeinEnrollScorer([], 'A', verify)
     const r = scorer.prune([shot(1, 1), shot(2, 2), shot(3, 3)], true)
     expect(r.kept.map(s => s.id)).toEqual([1, 2])
-    expect(r.removed).toEqual([{ id: 3, reason: 'self' }])
+    expect(strip(r.removed)).toEqual([{ id: 3, reason: 'self' }])
 
     // 3 が 2 にだけ合い、2 は 1 にだけ合い、1 は 2 にだけ合う: 2 段目でも悪い枚は無い
     // 4 は 3 にだけ合い、3 は 4 にだけ合う、1・2 は合わない: 4 つとも相手が居る → 抜かない
@@ -94,7 +96,7 @@ describe('VeinEnrollScorer', () => {
     const pairs: Record<string, boolean> = { '5>6': true, '6>5': true, '66>6': true }
     const scorer3 = new VeinEnrollScorer([other(null, 66)], 'A', (e, s) => ({ matched: true, scores: (e[0] === s[0] || pairs[`${e[0]}>${s[0]}`]) ? [80, 80, 90] : [0, 0, 0] }))
     const r3 = scorer3.prune([shot(1, 1), shot(2, 1), shot(5, 5), shot(6, 6)], true)
-    expect(r3.removed).toEqual([{ id: 6, reason: 'other', slot: '?' }, { id: 5, reason: 'self' }])
+    expect(strip(r3.removed)).toEqual([{ id: 6, reason: 'other', slot: '?' }, { id: 5, reason: 'self' }])
     expect(r3.kept.map(s => s.id)).toEqual([1, 2])
   })
 
@@ -140,5 +142,20 @@ describe('composeVeinEnrollRecord', () => {
     await expect(composeVeinEnrollRecord([shot(1, 1)])).rejects.toThrow('撮った指の記録を読めませんでした')
     wasm.charas.mockReturnValueOnce(new Uint8Array(10))
     await expect(composeVeinEnrollRecord([shot(1, 1)])).rejects.toThrow('撮った指の記録を読めませんでした')
+  })
+})
+
+describe('screenVeinEnrollOthers', () => {
+  it('★ 記録の中で合わない本が 3 本以上の人は外す。2 本以下・読めない記録・1 本入りは残す', () => {
+    // 本ごとに印を持つ記録: 印の並びで 1 本入り記録の印を決める (同じ印の本どうしだけ合う)
+    const books: Record<number, number[]> = { 1: [5, 5, 5, 5], 2: [5, 5, 5, 6], 3: [5, 6, 7, 8], 4: [5, 6, 7] }
+    wasm.charas.mockImplementation((r: Uint8Array) => r[0] === 9 ? undefined : new Uint8Array((books[r[0]!] ?? [r[0]!]).flatMap(t => Array(0x448).fill(t))))
+    wasm.create.mockImplementation((hexes: string[]) => btoa(String.fromCharCode(Number.parseInt(hexes[0]!.slice(0, 2), 16))))
+    const verify: VeinEnrollVerify = (e, c) => ({ matched: e[0] === c[0], scores: [0, 0, 0] })
+    const people = [1, 2, 3, 4, 9, 7].map(tag => other(tag, tag))
+    const r = screenVeinEnrollOthers(people, verify)
+    // 1: 合わない 0 / 2: 6 の 1 本だけ / 3: 4 本とも / 4: 3 本とも / 9: 読めない / 7: 1 本入り (相手が無く 1 本)
+    expect(r.kept.map(o => o.slot)).toEqual([1, 2, 9, 7])
+    expect(r.skipped).toBe(2)
   })
 })
