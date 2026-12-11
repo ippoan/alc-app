@@ -10,7 +10,7 @@
  * サーバーの記録を書き直す。
  */
 import { apiErrorCode, putVeinModuleDeviceRecord } from '~/utils/api'
-import type { RequestTokenScope, VeinEnrollNear } from '~/utils/api'
+import type { RequestTokenScope, VeinDeviceRecordAdded } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry } from '~/utils/vein-db'
 import { allocateOrEvictVeinModuleId, noteVeinEnrollNear, noteVeinModuleRecord, reportVeinEnrolledRecord, veinBytesHash } from '~/utils/vein-module'
 import type { VeinModulePort } from '~/utils/vein-module'
@@ -63,7 +63,7 @@ export async function addThisDeviceFinger(
     // 重複 (RC=0A) などはファームの理由のまま (veinErrorMessage が文言にする)
     throw e
   }
-  let saved: { updated_at: string; near?: VeinEnrollNear[] }
+  let saved: VeinDeviceRecordAdded
   try {
     saved = await putVeinModuleDeviceRecord(employeeId, record, scope)
   }
@@ -75,7 +75,7 @@ export async function addThisDeviceFinger(
   // 「その場の記録を置いた」と対応表に残す (同期は native の記録を書き換えない)
   // 枠に書いた記録の hash も残し、同期が「端末が持っている記録」として報告できるようにする。書いた直後にも報告する
   const recordHash = await veinBytesHash(record)
-  await putVeinModuleEntry({ employeeId, moduleId: id, updatedAt: saved.updated_at, approved: true, native: true, recordHash })
+  await putVeinModuleEntry({ employeeId, moduleId: id, updatedAt: saved.updated_at, approved: true, native: true, recordHash, generation: saved.generation })
   noteVeinModuleRecord(id, 'native')
   reportVeinEnrolledRecord(employeeId, id, recordHash, saved.updated_at, scope)
   void noteVeinEnrollNear(id, saved.near)

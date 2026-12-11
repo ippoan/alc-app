@@ -80,6 +80,12 @@ mockNuxtImport('useVeinSerial', () => () => ({
 }))
 
 describe('addThisDeviceFinger', () => {
+  it('足した指は承認済みの新しい世代になる: 返った世代の番号を対応表に残す', async () => {
+    api.putVeinModuleDeviceRecord.mockResolvedValueOnce({ employee_id: 'emp-test-1', updated_at: 'v-server', generation: 6, generation_id: 'g-6' })
+    await addThisDeviceFinger(makePort(), 'emp-test-1', 'manager-device', vi.fn())
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ employeeId: 'emp-test-1', approved: true, native: true, generation: 6 }))
+  })
+
   it('その人の ID に VEIN ENROLL → 端末の鍵で預ける。その場の記録を native で残し、同期は走らせない', async () => {
     const port = makePort()
     const onPlace = vi.fn()

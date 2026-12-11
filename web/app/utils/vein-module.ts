@@ -122,8 +122,11 @@ export function forgetVeinRecordTrimmed(employeeId: string): void {
  * 同期・用意が、この端末の記録を置いたままにせずサーバーの記録で書き直すか。本を抜いた記録 (`trimmed`) は、
  * その場で撮った記録を残す設定でも書き直す (残すと紛れた本が端末に残り、抜いた意味が無い)
  */
-function keepsOwnRecordOver(entry: VeinModuleEntry | undefined, t: ApiVeinModuleRecord): boolean {
-  return t.record_kind !== 'trimmed' && keepsOnSpotRecord(entry)
+function keepsOwnRecordOver(entry: VeinModuleEntry, t: ApiVeinModuleRecord): boolean {
+  if (t.record_kind === 'trimmed' || !keepsOnSpotRecord(entry)) return false
+  // 承認待ちのまま残っている記録 (この端末で登録した世代) は、サーバーが別の版の承認済みの世代を配っているなら使い道が無い
+  // (取り消された・先に別の世代が承認された)。残さず書き直す。世代を知らない古いサーバーは `generation_state` が無いので今までどおり残す
+  return entry.approved || entry.updatedAt === t.updated_at || t.generation_state !== 'approved'
 }
 
 /**
@@ -204,7 +207,8 @@ export function noteVeinEnrollApproval(id: number, saved: VeinModuleRegistered):
   if (!saved.device_record) return
   const matched = `${saved.matched ?? '-'}/${saved.entries ?? '-'}`
   const others = saved.others_people !== undefined ? `${saved.others_people}/${saved.others_matched ?? '-'}` : '-'
-  recordVeinLine(`PC VEIN ENROLL APPROVAL ${id} AUTO=${saved.approved ? 1 : 0} MATCHED=${matched} BLOCKED=${saved.auto_approve_blocked ?? '-'} OTHERS=${others}`)
+  const generation = saved.generation !== undefined ? ` GEN=${saved.generation}` : ''
+  recordVeinLine(`PC VEIN ENROLL APPROVAL ${id} AUTO=${saved.approved ? 1 : 0} MATCHED=${matched} BLOCKED=${saved.auto_approve_blocked ?? '-'} OTHERS=${others}${generation}`)
 }
 
 /** 不一致のとき、自動でもう一度照合する回数 (置き方のぶれ・閾値の揺れで落ちた回を拾う) */
@@ -707,6 +711,8 @@ export async function rotateVeinModuleRecord(
     recordVeinLine(`PC VEIN ROTATE ${id} FAILED ${messageOf(e)}`)
     return false
   }
+  // 入れ替えを止めてあるサーバー (世代): 配っている記録を返しただけなので、枠は書き直さない (覚えを残す)
+  if (saved.rotated === false) return false
   // 管理者が本を抜いた記録の間、サーバーは入れ替えずに抜いた記録をそのまま返す (Refs ippoan/alc-app#745)
   const trimmed = saved.record_kind === 'trimmed'
   const refine = study && !trimmed ? saved.refine : undefined
@@ -1051,6 +1057,7 @@ export async function prepareVeinModuleRecord(port: VeinModulePort, employeeId: 
     registeredDeviceId: template.registered_device_id ?? null,
     source: serverRecordKind(template),
     lastUsedAt: Date.now(),
+    generation: template.generation,
   })
   return slot.id
 }
@@ -1112,6 +1119,7 @@ export async function relearnVeinModuleSlot(port: VeinModulePort, id: number, sc
     updatedAt: template.updated_at,
     registeredDeviceId: template.registered_device_id ?? null,
     source: serverRecordKind(template),
+    generation: template.generation,
   })
   return { rewritten: true, employeeId: owner.employeeId }
 }
@@ -1275,13 +1283,20 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
 
     for (const t of templates) {
       const current = entries.get(t.employee_id)
+      // この端末で登録した承認待ちの世代 (`pending_own`): 照合には使わないので、枠は書き直さない。手元の記録が同じ版なら承認待ちのまま
+      // 持ち続け (登録した端末が自分の記録を失わない)、違うなら手元の承認済みの記録を残す。承認されると、同じ版が承認済みで配られ、
+      // 下の分岐が承認済みにする。承認待ちを承認済みと取り違えない (Refs ippoan/alc-app#745)
+      if (t.generation_state === 'pending_own') {
+        stat.unchanged += 1
+        continue
+      }
       // この端末で足した指を「その場で撮った記録」のまま使う設定: サーバーの版が変わっても書き換えない
       // (管理者が本を抜いた記録は除く — 書き直して紛れた本を端末から消す)
       if (current && keepsOwnRecordOver(current, t)) {
         // この端末で登録した記録が承認された (サーバーが配る版が、この端末で登録した版と同じ): 対応表も承認済みにする。
         // 版が違う (この端末の分は承認待ちで、サーバーは別の承認済みの記録を配っている) なら承認待ちのまま
         if (!current.approved && current.updatedAt === t.updated_at) {
-          await putVeinModuleEntry({ ...current, approved: true, registeredDeviceId: t.registered_device_id ?? null })
+          await putVeinModuleEntry({ ...current, approved: true, registeredDeviceId: t.registered_device_id ?? null, generation: t.generation })
         }
         // 書き直さないので、端末が実際に持っている記録 (書いたときに対応表へ持たせた hash) を報告する。サーバーが配る記録と
         // 違えば管理画面は本当に違うと見せる。hash の無い古い対応表は報告しない (枠を読むと照合の邪魔になる)
@@ -1297,7 +1312,7 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
         // この端末で登録した記録が承認された: モジュールには既に在る。登録した端末もサーバーの値に合わせる
         const registeredDeviceId = t.registered_device_id ?? null
         if (!current.approved || (current.registeredDeviceId ?? null) !== registeredDeviceId) {
-          await putVeinModuleEntry({ ...current, approved: true, registeredDeviceId })
+          await putVeinModuleEntry({ ...current, approved: true, registeredDeviceId, generation: t.generation })
         }
         sameVersion.push({ employeeId: t.employee_id, slot: current.moduleId, updatedAt: t.updated_at, hash: () => veinRecordHash(t.record) })
         stat.unchanged += 1
@@ -1324,6 +1339,7 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
           registeredDeviceId: t.registered_device_id ?? null,
           source: serverRecordKind(t),
           lastUsedAt: current?.lastUsedAt,
+          generation: t.generation,
         }
         await putVeinModuleEntry(entry)
         entries.set(t.employee_id, entry)

@@ -428,7 +428,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     const approved = saved.approved === true
     // 枠に書いた記録の hash も残し、同期が「端末が持っている記録」として報告できるようにする。書いた直後にも報告する
     const recordHash = await veinBytesHash(record)
-    await putVeinModuleEntry({ employeeId, moduleId: id, updatedAt: saved.updated_at, approved, native: true, recordHash })
+    await putVeinModuleEntry({ employeeId, moduleId: id, updatedAt: saved.updated_at, approved, native: true, recordHash, generation: saved.generation })
     noteVeinModuleRecord(id, 'native')
     reportVeinEnrolledRecord(employeeId, id, recordHash, saved.updated_at, scope)
     // 登録し直したので、管理者が本を抜いた記録はサーバーでも外れる。登録し直しの案内も止める (Refs ippoan/alc-app#745)
