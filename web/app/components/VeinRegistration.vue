@@ -126,9 +126,10 @@ function next() {
 
     <!-- 1: カードをかざす / 社員番号を打つ -->
     <template v-if="!employeeId">
-      <NfcStatus license-only @read="onNfcRead" />
-      <div class="mt-4">
-        <p class="text-sm text-gray-500 mb-2">カードが無いときは社員番号を入力</p>
+      <!-- 縦の短い画面でもキーパッドの「決定」まで 1 画面に収まるよう、カードの枠は小さい方で出す -->
+      <NfcStatus license-only compact @read="onNfcRead" />
+      <div class="mt-2">
+        <p class="text-sm text-gray-500 mb-1">カードが無いときは社員番号を入力</p>
         <EmployeeCodeKeypad v-model="code" @submit="submitCode" />
       </div>
       <p v-if="lookupError" class="mt-3 text-sm text-red-600">{{ lookupError }}</p>

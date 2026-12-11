@@ -17,7 +17,7 @@ const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
 
 <template>
   <div>
-    <div v-if="!hideDisplay" data-testid="code-display" class="h-12 mb-2 px-4 flex items-center justify-center border border-gray-300 rounded-xl text-2xl font-mono tracking-widest text-gray-800">
+    <div v-if="!hideDisplay" data-testid="code-display" class="h-11 mb-2 px-4 flex items-center justify-center border border-gray-300 rounded-xl text-2xl font-mono tracking-widest text-gray-800">
       {{ code }}
     </div>
     <div class="grid grid-cols-3 gap-2">
@@ -25,18 +25,18 @@ const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
         v-for="k in KEYS"
         :key="k"
         :data-key="k"
-        class="py-3 bg-gray-100 rounded-xl text-xl font-medium text-gray-800 hover:bg-gray-200"
+        class="py-2 bg-gray-100 rounded-xl text-xl font-medium text-gray-800 hover:bg-gray-200"
         @click="code += k"
       >
         {{ k }}
       </button>
-      <button data-key="clear" class="py-3 bg-gray-100 rounded-xl text-sm text-gray-600 hover:bg-gray-200" @click="code = ''">
+      <button data-key="clear" class="py-2 bg-gray-100 rounded-xl text-sm text-gray-600 hover:bg-gray-200" @click="code = ''">
         全部消す
       </button>
-      <button data-key="0" class="py-3 bg-gray-100 rounded-xl text-xl font-medium text-gray-800 hover:bg-gray-200" @click="code += '0'">
+      <button data-key="0" class="py-2 bg-gray-100 rounded-xl text-xl font-medium text-gray-800 hover:bg-gray-200" @click="code += '0'">
         0
       </button>
-      <button data-key="back" class="py-3 bg-gray-100 rounded-xl text-sm text-gray-600 hover:bg-gray-200" @click="code = code.slice(0, -1)">
+      <button data-key="back" class="py-2 bg-gray-100 rounded-xl text-sm text-gray-600 hover:bg-gray-200" @click="code = code.slice(0, -1)">
         1 文字消す
       </button>
     </div>
