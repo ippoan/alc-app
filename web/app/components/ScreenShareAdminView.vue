@@ -30,6 +30,11 @@ const props = defineProps<{
   target?: ScreenShareTarget
 }>()
 const isSysAdmin = computed(() => props.target === 'sysadmin')
+/**
+ * システム管理者に共有している端末の ID (screen-sys- の部屋に入った端末の鍵の sub = `alarm:<fp>`。signaling が peer_joined に載せる)。
+ * 録画の設定でこの端末に結び付けたカメラを、映像の横に出す
+ */
+const sharerDeviceId = computed(() => isSysAdmin.value ? webRtc.peerDeviceId.value : null)
 const emit = defineEmits<{
   /** 視聴を始めた / やめた */
   'update:viewing': [viewing: boolean]
@@ -296,8 +301,7 @@ onUnmounted(() => {
     <div class="rounded-lg bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-800">
       <div class="font-semibold mb-1">{{ isSysAdmin ? '画面を見せる側の操作手順' : '運行者側の操作手順' }}</div>
       <ol v-if="isSysAdmin" class="list-decimal list-inside space-y-0.5 text-blue-700" data-testid="screen-steps-sysadmin">
-        <li>画面共有のアプリ (<a :href="SHARE_APP_ORIGIN" target="_blank" rel="noopener" class="underline">{{ SHARE_APP_ORIGIN.replace('https://', '') }}</a>) を開く</li>
-        <li>「システム管理者に画面を見せる」を押す</li>
+        <li>alc の画面の右下の「システム管理者に共有」を押す (画面共有のアプリ <a :href="SHARE_APP_ORIGIN" target="_blank" rel="noopener" class="underline">{{ SHARE_APP_ORIGIN.replace('https://', '') }}</a> の「システム管理者に画面を見せる」でもよい)</li>
         <li>ブラウザの画面選択ダイアログで「画面全体」を選択して共有</li>
         <li>このページの一覧に表示される (届くと音とバッジで知らせる)</li>
       </ol>
@@ -394,8 +398,9 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- 画面映像 -->
-          <div ref="videoContainer" class="relative group bg-black rounded-xl overflow-hidden">
+          <!-- 画面映像 (システム管理者は、共有している端末に紐づいた拠点カメラを横に並べる) -->
+          <div class="flex flex-col lg:flex-row gap-3">
+          <div ref="videoContainer" class="relative group bg-black rounded-xl overflow-hidden flex-1 min-w-0">
             <video
               v-show="webRtc.remoteStream.value"
               ref="videoRef"
@@ -429,6 +434,14 @@ onUnmounted(() => {
                   d="M9 9V4m0 5H4m16 0h-5m5 0V4M9 15v5m0-5H4m16 0h-5m5 0v5" />
               </svg>
             </button>
+          </div>
+          <TenkoSiteCameras
+            v-if="sharerDeviceId"
+            :device-id="sharerDeviceId"
+            stacked
+            class="lg:w-80 shrink-0"
+            data-testid="screen-site-cameras"
+          />
           </div>
 
           <div class="rounded-lg bg-blue-50 border border-blue-200 px-4 py-2 text-xs font-mono text-blue-600 truncate">

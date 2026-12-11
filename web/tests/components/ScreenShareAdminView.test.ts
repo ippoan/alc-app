@@ -43,6 +43,7 @@ const startStreamingMock = vi.fn(async (..._args: unknown[]) => {})
 const disconnectMock = vi.fn()
 const sendEndShareMock = vi.fn()
 const remoteStreamRef = ref<unknown>(null)
+const peerDeviceIdRef = ref<string | null>(null)
 const isChatOpenRef = ref(true)
 const sendTextMock = vi.fn((_text: string) => true)
 const sendImageMock = vi.fn((_src: string) => true)
@@ -67,16 +68,20 @@ mockNuxtImport('useWebRtc', () => (role: string, options?: unknown) => {
     sendText: sendTextMock,
     sendImage: sendImageMock,
     sendPointer: sendPointerMock,
+    peerDeviceId: peerDeviceIdRef,
     disconnect: disconnectMock,
   }
 })
+
+// 共有している端末に紐づく拠点カメラ (中身は TenkoSiteCameras のテスト)。渡された端末 ID と積み方だけ見る
+const siteCamerasStub = { name: 'TenkoSiteCameras', props: { deviceId: String, stacked: Boolean }, template: '<div :data-device="deviceId" :data-stacked="stacked" />' }
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
 type Wrapper = Awaited<ReturnType<typeof mountView>>
 
 async function mountView(props: { 'disabled'?: boolean, 'target'?: 'manager' | 'sysadmin', 'onUpdate:viewing'?: (viewing: boolean) => void } = {}) {
-  const wrapper = await mountSuspended(ScreenShareAdminView, { props })
+  const wrapper = await mountSuspended(ScreenShareAdminView, { props, global: { stubs: { TenkoSiteCameras: siteCamerasStub } } })
   await flush()
   await wrapper.vm.$nextTick()
   return wrapper
@@ -112,6 +117,7 @@ beforeEach(() => {
   sysToken.value = 'admin-jwt'
   sysReloadMock.mockImplementation(async () => true)
   remoteStreamRef.value = null
+  peerDeviceIdRef.value = null
   connectMock.mockImplementation(async () => {})
   reloadRoomsMock.mockImplementation(async () => true)
   // 既定: マイクは断られたことにする (視聴だけで続ける経路)
@@ -464,7 +470,8 @@ describe('ScreenShareAdminView — システム管理者向け (target=sysadmin)
     expect(reloadRoomsMock).not.toHaveBeenCalled()
     expect(rooms(w)).toHaveLength(1)
     expect(rooms(w)[0]!.text()).toContain('screen-sys-b')
-    expect(w.find('[data-testid="screen-steps-sysadmin"]').text()).toContain('「システム管理者に画面を見せる」を押す')
+    expect(w.find('[data-testid="screen-steps-sysadmin"]').text()).toContain('右下の「システム管理者に共有」を押す')
+    expect(w.find('[data-testid="screen-steps-sysadmin"]').text()).toContain('「システム管理者に画面を見せる」でもよい')
     const link = w.find('[data-testid="screen-steps-sysadmin"] a')
     expect(link.attributes('href')).toBe('https://alc-share.ippoan.org')
     expect(link.text()).toBe('alc-share.ippoan.org')
@@ -476,6 +483,29 @@ describe('ScreenShareAdminView — システム管理者向け (target=sysadmin)
     w.unmount()
     expect(sysStopMock).toHaveBeenCalledTimes(1)
     expect(stopWatchingMock).not.toHaveBeenCalled()
+  })
+
+  it('★ 共有している端末の ID が届いたら、その端末に紐づく拠点カメラを映像の横に縦に積んで出す', async () => {
+    sysRoomsRef.value = ['screen-sys-b']
+    const w = await mountView({ target: 'sysadmin' })
+    await click(rooms(w)[0]!, w)
+    // 端末の ID が届くまでは出さない
+    expect(w.find('[data-testid="screen-site-cameras"]').exists()).toBe(false)
+    peerDeviceIdRef.value = 'alarm:abcd'
+    await w.vm.$nextTick()
+    const cams = w.find('[data-testid="screen-site-cameras"]')
+    expect(cams.attributes('data-device')).toBe('alarm:abcd')
+    expect(cams.attributes('data-stacked')).toBe('true')
+    w.unmount()
+  })
+
+  it('運行管理者席向けの共有では拠点カメラを出さない', async () => {
+    activeRoomsRef.value = ['screen-a']
+    peerDeviceIdRef.value = 'kiosk-1'
+    const w = await mountView()
+    await click(rooms(w)[0]!, w)
+    expect(w.find('[data-testid="screen-site-cameras"]').exists()).toBe(false)
+    w.unmount()
   })
 
   it('ログインの鍵が無ければ空の鍵で入ろうとする (signaling が断る)', async () => {

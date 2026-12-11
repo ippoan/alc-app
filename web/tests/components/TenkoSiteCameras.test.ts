@@ -67,6 +67,33 @@ describe('TenkoSiteCameras', () => {
     expect(w.find(t('empty')).text()).toBe('見られるカメラはありません')
   })
 
+  it('★ stacked なら選んだ 1 台だけを横幅いっぱいに映し、名前のボタンで切り替える (システム管理者の画面共有の横)', async () => {
+    const w = await mountSuspended(TenkoSiteCameras, { props: { deviceId: 'kiosk-1', stacked: true }, global: { stubs } })
+    await flushPromises()
+    const rooms = () => w.findAll('[data-testid="tile"]').map(x => x.attributes('data-room'))
+    const picks = () => w.findAll('[data-testid="site-cameras-pick"]')
+    // 紐づく 2 台の名前が並び、最初は 1 台目だけ
+    expect(picks().map(b => b.text())).toEqual(['正門', '車庫'])
+    expect(rooms()).toEqual(['cam-1'])
+    expect(picks()[0]!.classes()).toContain('bg-blue-600')
+    const tile = w.find('[data-testid="tile"]')
+    expect(tile.classes()).toContain('w-full')
+    expect(tile.element.parentElement!.className).toContain('flex-col')
+    expect(w.find('h3').classes()).toContain('text-gray-600')
+
+    await picks()[1]!.trigger('click')
+    expect(rooms()).toEqual(['cam-3'])
+    expect(picks()[1]!.classes()).toContain('bg-blue-600')
+    expect(picks()[0]!.classes()).not.toContain('bg-blue-600')
+
+    // 選んでいたカメラが一覧から外れたら 1 台目に戻る
+    api.listCamClipsCamerasForTenko.mockResolvedValueOnce({ cameras: [CAMERAS[0]!, { id: 'cam-9', name: '倉庫', device_ids: ['kiosk-9'] }] })
+    await w.setProps({ deviceId: 'kiosk-9' })
+    await flushPromises()
+    expect(rooms()).toEqual(['cam-9'])
+    expect(w.find('[data-testid="site-cameras-picker"]').exists()).toBe(false)
+  })
+
   it('取得中は「読み込み中」', async () => {
     const d = deferred<{ cameras: typeof CAMERAS }>()
     api.listCamClipsCamerasForTenko.mockReturnValueOnce(d.promise)
