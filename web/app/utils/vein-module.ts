@@ -1095,7 +1095,7 @@ export async function relearnVeinModuleSlot(port: VeinModulePort, id: number, sc
   else {
     return unsupported
   }
-  const { native: _native, ...rest } = owner
+  const { native: _native, recordHash: _recordHash, ...rest } = owner
   noteVeinSlotWrite(id)
   try {
     if (!await write()) return unsupported
@@ -1127,16 +1127,40 @@ export async function veinRecordHash(record: string): Promise<string> {
  * 待たずに投げ、失敗はログ 1 行だけ (同期を止めない)。送るのは hash と版・枠・時刻だけで、記録は送らない
  */
 function reportVeinSyncWrite(t: ApiVeinModuleRecord, slot: number, scope: RequestTokenScope | undefined): void {
-  void sendVeinSyncReport(t, slot, new Date().toISOString(), scope, false)
+  void sendVeinSyncReport({ employeeId: t.employee_id, slot, updatedAt: t.updated_at, hash: () => veinRecordHash(t.record) }, new Date().toISOString(), scope, false)
+}
+
+/** 報告 1 件の中身。`hash` は端末の枠に置いた記録の hash (配った記録なら `veinRecordHash(t.record)`、その場の記録なら対応表に持たせた値) */
+interface VeinSyncReportItem {
+  employeeId: string
+  slot: number
+  /** 端末が持つ記録の版 */
+  updatedAt: string
+  hash: () => Promise<string>
+}
+
+/** バイト列の記録 (その場で撮った記録) の hash。サーバーへ送った base64 の文字列と同じ式で数える */
+export function veinBytesHash(record: Uint8Array): Promise<string> {
+  let binary = ''
+  for (const b of record) binary += String.fromCharCode(b)
+  return veinRecordHash(btoa(binary))
+}
+
+/**
+ * この端末で撮って枠に書いた記録 (登録・取り直し・足す) を、書いた直後に報告する。待たずに投げ、失敗はログ 1 行だけ。
+ * `recordHash` は {@link veinBytesHash}。同じ値を対応表 (`recordHash`) にも持たせ、以後の同期の報告に使う
+ */
+export function reportVeinEnrolledRecord(employeeId: string, slot: number, recordHash: string, updatedAt: string, scope: RequestTokenScope | undefined): void {
+  void sendVeinSyncReport({ employeeId, slot, updatedAt, hash: () => Promise.resolve(recordHash) }, new Date().toISOString(), scope, false)
 }
 
 /** 報告を 1 件送る (`skipIfReported` なら同じ hash を報告済みのとき送らない)。送れたときだけ「報告済み」を覚える (失敗は握りつぶし、次の同期で送り直す)。**投げない** */
-async function sendVeinSyncReport(t: ApiVeinModuleRecord, slot: number, writtenAt: string, scope: RequestTokenScope | undefined, skipIfReported: boolean): Promise<void> {
+async function sendVeinSyncReport(item: VeinSyncReportItem, writtenAt: string, scope: RequestTokenScope | undefined, skipIfReported: boolean): Promise<void> {
   try {
-    const hash = await veinRecordHash(t.record)
-    if (skipIfReported && readVeinSyncReported(scope)[t.employee_id] === hash) return
-    await postVeinDeviceSyncReport({ employee_id: t.employee_id, slot, record_hash: hash, record_updated_at: t.updated_at, written_at: writtenAt }, scope)
-    markVeinSyncReported(t.employee_id, hash, scope)
+    const hash = await item.hash()
+    if (skipIfReported && readVeinSyncReported(scope)[item.employeeId] === hash) return
+    await postVeinDeviceSyncReport({ employee_id: item.employeeId, slot: item.slot, record_hash: hash, record_updated_at: item.updatedAt, written_at: writtenAt }, scope)
+    markVeinSyncReported(item.employeeId, hash, scope)
   }
   catch (e) {
     console.warn('[vein] 書き直しの報告を送れませんでした (同期は続ける):', e)
@@ -1170,10 +1194,10 @@ function markVeinSyncReported(employeeId: string, hash: string, scope: RequestTo
  * すでに同じ hash を報告済みなら送らない。照合・書き込みの邪魔をしないよう、同期が終わったあとに 1 件ずつ順に送る (待たない)。
  * 対応表に書いた時刻は無いので `written_at` は記録の版を使う
  */
-function reportVeinSyncUnchanged(items: { t: ApiVeinModuleRecord, slot: number }[], scope: RequestTokenScope | undefined): void {
+function reportVeinSyncUnchanged(items: VeinSyncReportItem[], scope: RequestTokenScope | undefined): void {
   if (items.length === 0) return
   void (async () => {
-    for (const { t, slot } of items) await sendVeinSyncReport(t, slot, t.updated_at, scope, true)
+    for (const item of items) await sendVeinSyncReport(item, item.updatedAt, scope, true)
   })()
 }
 
@@ -1194,7 +1218,7 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
   }
   moduleSyncing = true
   const stat = { written: 0, cleared: 0, unchanged: 0, full: 0, failed: 0 }
-  const sameVersion: { t: ApiVeinModuleRecord, slot: number }[] = []
+  const sameVersion: VeinSyncReportItem[] = []
   try {
     const { templates, excluded_employee_ids: excludedIds = [], trimmed_employee_ids: trimmedIds = [] } = await getVeinModuleTemplates(opts.scope)
     trimmedEmployeeIds.clear()
@@ -1259,6 +1283,10 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
         if (!current.approved && current.updatedAt === t.updated_at) {
           await putVeinModuleEntry({ ...current, approved: true, registeredDeviceId: t.registered_device_id ?? null })
         }
+        // 書き直さないので、端末が実際に持っている記録 (書いたときに対応表へ持たせた hash) を報告する。サーバーが配る記録と
+        // 違えば管理画面は本当に違うと見せる。hash の無い古い対応表は報告しない (枠を読むと照合の邪魔になる)
+        const held = current.recordHash
+        if (held) sameVersion.push({ employeeId: t.employee_id, slot: current.moduleId, updatedAt: current.updatedAt, hash: () => Promise.resolve(held) })
         stat.unchanged += 1
         continue
       }
@@ -1269,7 +1297,7 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
         if (!current.approved || (current.registeredDeviceId ?? null) !== registeredDeviceId) {
           await putVeinModuleEntry({ ...current, approved: true, registeredDeviceId })
         }
-        sameVersion.push({ t, slot: current.moduleId })
+        sameVersion.push({ employeeId: t.employee_id, slot: current.moduleId, updatedAt: t.updated_at, hash: () => veinRecordHash(t.record) })
         stat.unchanged += 1
         continue
       }

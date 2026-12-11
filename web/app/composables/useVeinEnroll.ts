@@ -24,7 +24,7 @@
 
 import { getEmployeeById, getVeinModuleTemplates, postVeinEnrollCollision, postVeinEnrollReport, putVeinModuleRecord, putVeinTemplate, apiErrorCode, apiErrorMessage, type RequestTokenScope, type VeinEnrollCollisionSent, type VeinEnrollReport, type VeinEnrollReportRival, type VeinModuleRegistered } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry, type VeinModuleEntry } from '~/utils/vein-db'
-import { allocateOrEvictVeinModuleId, base64ToBytes, forgetVeinRecordTrimmed, noteVeinEnrollApproval, noteVeinEnrollNear, noteVeinModuleRecord, usesVeinModule, VEIN_IDENTIFY_KEEP_UNSUPPORTED } from '~/utils/vein-module'
+import { allocateOrEvictVeinModuleId, base64ToBytes, forgetVeinRecordTrimmed, noteVeinEnrollApproval, noteVeinEnrollNear, noteVeinModuleRecord, reportVeinEnrolledRecord, usesVeinModule, veinBytesHash, VEIN_IDENTIFY_KEEP_UNSUPPORTED } from '~/utils/vein-module'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { veinEnrollLevel } from '~/utils/vein-security-level'
 import { readVeinEnrollLine } from '~/utils/vein-enroll-line'
@@ -385,8 +385,11 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     // 自動承認ならすぐ本人確認に使える。この端末で撮った枚から組んだ記録なので native
     // (同期が書き直して、この端末の撮った枚を他の端末の記録に置き換えないための印。Refs ippoan/alc-app-s3#352)
     const approved = saved.approved === true
-    await putVeinModuleEntry({ employeeId, moduleId: id, updatedAt: saved.updated_at, approved, native: true })
+    // 枠に書いた記録の hash も残し、同期が「端末が持っている記録」として報告できるようにする。書いた直後にも報告する
+    const recordHash = await veinBytesHash(record)
+    await putVeinModuleEntry({ employeeId, moduleId: id, updatedAt: saved.updated_at, approved, native: true, recordHash })
     noteVeinModuleRecord(id, 'native')
+    reportVeinEnrolledRecord(employeeId, id, recordHash, saved.updated_at, scope)
     // 登録し直したので、管理者が本を抜いた記録はサーバーでも外れる。登録し直しの案内も止める (Refs ippoan/alc-app#745)
     forgetVeinRecordTrimmed(employeeId)
     void noteVeinEnrollNear(id, saved.near)

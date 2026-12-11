@@ -4,13 +4,14 @@ import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { addThisDeviceFinger, useVeinAddDevice, VEIN_ADD_NO_RECORD_MESSAGE } from '~/composables/useVeinAddDevice'
 import { VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE } from '~/composables/useVeinEnroll'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
+import { veinRecordHash } from '~/utils/vein-module'
 
 /**
  * 「この端末の指を足す」(Refs ippoan/alc-app#558)。サーバーの口・対応表・同期は差し替え、
  * 手順 (撮る → 預ける → 設定に従って置く) と失敗のときの後始末を確かめる。従業員は合成値
  */
 
-const api = vi.hoisted(() => ({ putVeinModuleDeviceRecord: vi.fn() }))
+const api = vi.hoisted(() => ({ putVeinModuleDeviceRecord: vi.fn(), postVeinDeviceSyncReport: vi.fn() }))
 vi.mock('~/utils/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
   ...api,
@@ -53,6 +54,7 @@ function makePort() {
 beforeEach(() => {
   localStorage.clear()
   api.putVeinModuleDeviceRecord.mockReset().mockResolvedValue({ employee_id: 'emp-test-1', updated_at: 'v-server' })
+  api.postVeinDeviceSyncReport.mockReset().mockResolvedValue(undefined)
   db.loadVeinModuleEntries.mockReset().mockResolvedValue([
     { employeeId: 'emp-other', moduleId: 10, updatedAt: 'v1', approved: true },
     { employeeId: 'emp-test-1', moduleId: 11, updatedAt: 'v0', approved: true },
@@ -88,9 +90,16 @@ describe('addThisDeviceFinger', () => {
     expect(port.say).toHaveBeenCalledWith('PLACE')
     expect(port.enroll).toHaveBeenCalledWith(11, onPlace)
     expect(api.putVeinModuleDeviceRecord).toHaveBeenCalledWith('emp-test-1', RECORD, 'manager-device')
+    // 枠に書いた記録の hash を対応表に持たせ (同期が端末の持つ記録として報告する元)、書いた直後にも報告する
+    const recordHash = await veinRecordHash(btoa(String.fromCharCode(...RECORD)))
     expect(db.putVeinModuleEntry).toHaveBeenCalledWith({
-      employeeId: 'emp-test-1', moduleId: 11, updatedAt: 'v-server', approved: true, native: true,
+      employeeId: 'emp-test-1', moduleId: 11, updatedAt: 'v-server', approved: true, native: true, recordHash,
     })
+    await vi.waitFor(() => expect(api.postVeinDeviceSyncReport).toHaveBeenCalledTimes(1))
+    expect(api.postVeinDeviceSyncReport).toHaveBeenCalledWith(
+      { employee_id: 'emp-test-1', slot: 11, record_hash: recordHash, record_updated_at: 'v-server', written_at: expect.stringMatching(/^\d{4}-/) },
+      'manager-device',
+    )
     expect(sync.syncVeinModule).not.toHaveBeenCalled()
     expect(port.syncClear).not.toHaveBeenCalled()
   })

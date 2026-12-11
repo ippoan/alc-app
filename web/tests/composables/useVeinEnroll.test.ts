@@ -4,7 +4,7 @@ import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { useVeinEnroll, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE } from '~/composables/useVeinEnroll'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
-import { VEIN_IDENTIFY_KEEP_UNSUPPORTED } from '~/utils/vein-module'
+import { VEIN_IDENTIFY_KEEP_UNSUPPORTED, veinRecordHash } from '~/utils/vein-module'
 import { VEIN_ENROLL_KEEP } from '~/utils/vein-enroll-score'
 import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
 
@@ -43,13 +43,14 @@ mockNuxtImport('useVeinSerial', () => () => ({
   security: veinSecurity,
 }))
 
-const { putVeinTemplateMock, putVeinModuleRecordMock, getEmployeeByIdMock, postVeinEnrollCollisionMock, postVeinEnrollReportMock, getVeinModuleTemplatesMock } = vi.hoisted(() => ({
+const { putVeinTemplateMock, putVeinModuleRecordMock, getEmployeeByIdMock, postVeinEnrollCollisionMock, postVeinEnrollReportMock, postVeinDeviceSyncReportMock, getVeinModuleTemplatesMock } = vi.hoisted(() => ({
   postVeinEnrollReportMock: vi.fn(),
   getVeinModuleTemplatesMock: vi.fn(),
   putVeinTemplateMock: vi.fn(),
   putVeinModuleRecordMock: vi.fn(),
   getEmployeeByIdMock: vi.fn(),
   postVeinEnrollCollisionMock: vi.fn(),
+  postVeinDeviceSyncReportMock: vi.fn(async () => {}),
 }))
 vi.mock('~/utils/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
@@ -58,6 +59,7 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   getEmployeeById: getEmployeeByIdMock,
   postVeinEnrollCollision: postVeinEnrollCollisionMock,
   postVeinEnrollReport: postVeinEnrollReportMock,
+  postVeinDeviceSyncReport: postVeinDeviceSyncReportMock,
   getVeinModuleTemplates: getVeinModuleTemplatesMock,
 }))
 
@@ -213,6 +215,7 @@ describe('useVeinEnroll', () => {
         { employeeId: 'emp-other', moduleId: 10, updatedAt: 'v1', approved: true },
       ])
       db.putVeinModuleEntry.mockReset().mockResolvedValue(undefined)
+      postVeinDeviceSyncReportMock.mockClear()
       db.deleteVeinModuleEntry.mockReset().mockResolvedValue(undefined)
     })
 
@@ -255,9 +258,16 @@ describe('useVeinEnroll', () => {
       expect(veinSyncWrite).toHaveBeenCalledWith(11, RECORD)
       expect(putVeinModuleRecordMock).toHaveBeenCalledWith('emp-test-1', RECORD, BIOMETRIC_CONSENT_VERSION, 'default')
       // この端末で撮った枚から組んだ記録なので native (同期が他の端末の記録に書き直さないため)
+      // 枠に書いた記録の hash を対応表に持たせ、書いた直後にも報告する (同期が端末の持つ記録として報告する元)
+      const recordHash = await veinRecordHash(btoa(String.fromCharCode(...RECORD)))
       expect(db.putVeinModuleEntry).toHaveBeenCalledWith({
-        employeeId: 'emp-test-1', moduleId: 11, updatedAt: '2026-10-21T00:00:00Z', approved: false, native: true,
+        employeeId: 'emp-test-1', moduleId: 11, updatedAt: '2026-10-21T00:00:00Z', approved: false, native: true, recordHash,
       })
+      await vi.waitFor(() => expect(postVeinDeviceSyncReportMock).toHaveBeenCalledTimes(1))
+      expect(postVeinDeviceSyncReportMock).toHaveBeenCalledWith(
+        { employee_id: 'emp-test-1', slot: 11, record_hash: recordHash, record_updated_at: '2026-10-21T00:00:00Z', written_at: expect.stringMatching(/^\d{4}-/) },
+        'default',
+      )
       expect(vein.outcome.value).toBe('pending')
       expect(veinSay.mock.calls.map(c => c[0])).toEqual(['PLACE', 'AGAIN', 'AGAIN', 'AGAIN', 'AGAIN', 'AGAIN', 'ENROLLED'])
       expect(veinCapture).not.toHaveBeenCalled()
