@@ -341,10 +341,11 @@ onUnmounted(() => {
         <!-- 視聴中はモーダルで大きく出す。v-show で隠すので映像の要素は残る (閉じても声は聞こえる) -->
         <div
           v-show="!modalHidden"
-          class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          class="fixed inset-0 z-50 bg-black/60 p-2"
           data-testid="screen-modal"
         >
-        <div class="w-full max-w-6xl max-h-[95vh] overflow-y-auto rounded-2xl bg-white p-4 space-y-2">
+        <!-- 画面いっぱい。映像 (と拠点カメラ) の段が残りの高さを全部使い、その下の送信欄などは中身の高さだけ -->
+        <div class="w-full h-full overflow-y-auto rounded-xl bg-white p-3 flex flex-col gap-2" data-testid="screen-modal-body">
           <div class="flex items-center justify-between">
             <h3 class="text-base font-bold text-gray-800">共有画面</h3>
             <button
@@ -399,15 +400,15 @@ onUnmounted(() => {
           </div>
 
           <!-- 画面映像 (システム管理者は、共有している端末に紐づいた拠点カメラを横に並べる) -->
-          <div class="flex flex-col lg:flex-row gap-3">
-          <div ref="videoContainer" class="relative group bg-black rounded-xl overflow-hidden flex-1 min-w-0">
+          <div class="flex-1 min-h-[60vh] flex flex-col lg:flex-row gap-3" data-testid="screen-media">
+          <div ref="videoContainer" class="relative group bg-black rounded-xl overflow-hidden flex items-center justify-center lg:flex-[3] min-w-0 min-h-0">
             <video
               v-show="webRtc.remoteStream.value"
               ref="videoRef"
               :muted="isPeerAudioMuted"
               autoplay
               playsinline
-              class="w-full max-h-[80vh] object-contain mx-auto cursor-crosshair"
+              class="w-full h-full object-contain cursor-crosshair"
               title="動かすと相手のカーソルが動き、押すと相手の画面でクリックされます"
               data-testid="screen-video"
               @mousemove="onVideoMouseMove"
@@ -439,7 +440,7 @@ onUnmounted(() => {
             v-if="sharerDeviceId"
             :device-id="sharerDeviceId"
             stacked
-            class="lg:w-80 shrink-0"
+            class="lg:flex-[2] min-w-0 min-h-0 overflow-y-auto"
             data-testid="screen-site-cameras"
           />
           </div>
