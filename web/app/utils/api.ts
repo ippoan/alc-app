@@ -1262,6 +1262,39 @@ export interface VeinEnrollCollisionSent {
   reason?: string
 }
 
+/** 登録の結果のメールの、似ていた相手 (乗務員 id と点数 s0, s1, s2・粗い比較) */
+export interface VeinEnrollReportRival {
+  employee_id: string
+  scores: [number, number, number]
+  coarse: number | null
+}
+
+/**
+ * 登録の結果 (`POST /api/vein/enroll-reports`、Refs ippoan/alc-app#745 #813)。成功・失敗とも、登録の終わりに管理者へ
+ * メールで知らせるための材料。氏名は送らない (サーバーが乗務員 id から引く)。生体データは含まない
+ */
+export interface VeinEnrollReport {
+  result: 'success' | 'failure'
+  employee_id: string
+  /** 失敗の理由 (`not_enough` / `others_unavailable` / `collision` / 短い文) */
+  reason?: string
+  shots?: number
+  kept?: number
+  line?: string
+  outcome?: 'pending' | 'auto_approved' | 'device_pending'
+  others_skipped?: number
+  /** 撮った順の枚ごとの判定 (`ok` / `self` = 自分の他の枚と合わない / `other` = 他の人と似ている) */
+  shot_results?: { n: number; verdict: 'ok' | 'self' | 'other'; rival?: VeinEnrollReportRival }[]
+  /** 規則 A はかすったが厳しい線に届かなかった相手 (参考) */
+  near?: ({ shot: number } & VeinEnrollReportRival)[]
+}
+
+/** 登録の結果を管理者へメールで知らせる (alc-vein-worker)。端末の鍵が要る。`reason` は送らなかった理由 */
+export async function postVeinEnrollReport(report: VeinEnrollReport, scope: RequestTokenScope = 'default'): Promise<VeinEnrollCollisionSent> {
+  const jwt = await requireDeviceJwt(scope)
+  return proxyRequest<VeinEnrollCollisionSent>('/api/vein/enroll-reports', jwt, { method: 'POST', body: JSON.stringify(report) })
+}
+
 /**
  * 指静脈の登録がモジュールの重複検査 (`RC=0A`) で止まったとき、照合で当たった相手 (B) を管理者へ知らせる
  * (`POST /api/vein/enroll-collisions`、Refs ippoan/alc-app#745)。サーバーは端末を token の `X-Device-Id` から取るので

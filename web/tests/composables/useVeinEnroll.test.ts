@@ -41,7 +41,8 @@ mockNuxtImport('useVeinSerial', () => () => ({
   security: veinSecurity,
 }))
 
-const { putVeinTemplateMock, putVeinModuleRecordMock, getEmployeeByIdMock, postVeinEnrollCollisionMock, getVeinModuleTemplatesMock } = vi.hoisted(() => ({
+const { putVeinTemplateMock, putVeinModuleRecordMock, getEmployeeByIdMock, postVeinEnrollCollisionMock, postVeinEnrollReportMock, getVeinModuleTemplatesMock } = vi.hoisted(() => ({
+  postVeinEnrollReportMock: vi.fn(),
   getVeinModuleTemplatesMock: vi.fn(),
   putVeinTemplateMock: vi.fn(),
   putVeinModuleRecordMock: vi.fn(),
@@ -54,6 +55,7 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   putVeinModuleRecord: putVeinModuleRecordMock,
   getEmployeeById: getEmployeeByIdMock,
   postVeinEnrollCollision: postVeinEnrollCollisionMock,
+  postVeinEnrollReport: postVeinEnrollReportMock,
   getVeinModuleTemplates: getVeinModuleTemplatesMock,
 }))
 
@@ -139,6 +141,8 @@ describe('useVeinEnroll', () => {
     veinCapture.mockReset().mockResolvedValue('AABBCC')
     veinSay.mockReset().mockResolvedValue(undefined)
     putVeinTemplateMock.mockReset().mockResolvedValue({ employee_id: 'emp-test-1', updated_at: '2026-10-18T00:00:00Z' })
+    postVeinEnrollReportMock.mockReset().mockResolvedValue({ sent: true })
+    veinLogUpload.mockReset()
     viaModule.on = false
     veinSecurity.mockClear()
     localStorage.removeItem('alc-vein-security-level')
@@ -442,14 +446,136 @@ describe('useVeinEnroll', () => {
         expect(vein.error.value).toBe(VEIN_ENROLL_NOT_ENOUGH_MESSAGE)
         expect(veinLogUpload).toHaveBeenCalledTimes(1)
 
-        // 成功したときは上げない
+        // 成功したときも上げる (失敗と同じ)。上げられなくても成功のまま
         veinLogUpload.mockClear()
         veinEnroll.mockImplementation(async () => shotRecord(1))
         vein.reset()
         vein.agreeConsent()
         await vein.enroll('emp-test-1')
         expect(vein.registered.value).toBe(true)
+        await vi.waitFor(() => expect(veinLogUpload).toHaveBeenCalledWith('on_demand'))
+        veinLogUpload.mockReset().mockRejectedValue(new Error('R2 down'))
+        vein.reset()
+        vein.agreeConsent()
+        await vein.enroll('emp-test-1')
+        expect(vein.registered.value).toBe(true)
+        expect(vein.error.value).toBeNull()
+        const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+        await vi.waitFor(() => expect(snapshotVeinLines()).toContain('PC VEIN LOGUPLOAD FAILED R2 down'))
+        // Error でない失敗も同じ
+        veinLogUpload.mockReset().mockRejectedValue('R2 plain')
+        vein.reset()
+        vein.agreeConsent()
+        await vein.enroll('emp-test-1')
+        await vi.waitFor(() => expect(snapshotVeinLines()).toContain('PC VEIN LOGUPLOAD FAILED R2 plain'))
+        // Vein Station が無ければ成功でも送らない
+        veinLogUpload.mockReset()
+        veinEnroll.mockImplementation(async () => { veinIsConnected.value = false; return shotRecord(1) })
+        vein.reset()
+        vein.agreeConsent()
+        await vein.enroll('emp-test-1')
+        await flushPromises()
         expect(veinLogUpload).not.toHaveBeenCalled()
+      })
+
+      it('★ 終わりに結果を管理者へメールで知らせる (成功): 撮影回数・線・承認・枚ごとの判定・他の人と似た枚・参考。待たず、氏名は送らない', async () => {
+        getVeinModuleTemplatesMock.mockResolvedValue({ templates: [
+          { employee_id: 'abcdef12-0000-0000-0000-000000000001', record: b64(shotRecord(6)), updated_at: 'v1' },
+          { employee_id: '12345678-0000-0000-0000-000000000002', record: b64(shotRecord(5)), updated_at: 'v1' },
+        ] })
+        fakeWasm.scoreTable = { '6>1': [60, 60, 76], '5>1': [60, 60, 75] }
+        fakeWasm.coarse = { '6>1': 30, '5>1': null }
+        const queue = [1]
+        veinEnroll.mockImplementation(async () => shotRecord(queue.shift() ?? 2))
+        // 送るのを待たない: 返らない送信でも登録は終わる
+        postVeinEnrollReportMock.mockReturnValue(new Promise(() => {}))
+        const vein = await setup()
+        await vein.enroll('emp-test-1')
+        expect(vein.registered.value).toBe(true)
+        expect(postVeinEnrollReportMock).toHaveBeenCalledTimes(1)
+        const [report, scope] = postVeinEnrollReportMock.mock.calls[0]!
+        expect(scope).toBe('default')
+        expect(report).toEqual({
+          result: 'success',
+          employee_id: 'emp-test-1',
+          shots: 7,
+          kept: 6,
+          line: 'A',
+          outcome: 'pending',
+          others_skipped: 0,
+          shot_results: [
+            { n: 1, verdict: 'other', rival: { employee_id: 'abcdef12-0000-0000-0000-000000000001', scores: [60, 60, 76], coarse: 30 } },
+            ...[2, 3, 4, 5, 6, 7].map(n => ({ n, verdict: 'ok' })),
+          ],
+          near: [{ shot: 1, employee_id: '12345678-0000-0000-0000-000000000002', scores: [60, 60, 75], coarse: null }],
+        })
+      })
+
+      it('★ 終わりに結果を管理者へメールで知らせる (失敗): 理由・自分の他の枚と合わない・他の人と似た。重複の文言 (氏名入り) は送らない', async () => {
+        getVeinModuleTemplatesMock.mockResolvedValue({ templates: [{ employee_id: 'emp-other-full-id', record: b64(shotRecord(7)), updated_at: 'v1' }] })
+        takes(Array(10).fill(7))
+        const vein = await setup()
+        await vein.enroll('emp-test-1')
+        const report = postVeinEnrollReportMock.mock.calls[0]![0]
+        expect(report).toMatchObject({ result: 'failure', employee_id: 'emp-test-1', reason: 'not_enough', shots: 10, kept: 0, line: 'A', others_skipped: 0 })
+        expect(report.outcome).toBeUndefined()
+        expect(report.shot_results).toHaveLength(10)
+        expect(report.shot_results[0]).toEqual({ n: 1, verdict: 'other', rival: { employee_id: 'emp-other-full-id', scores: [80, 80, 90], coarse: 0 } })
+
+        // 他の人の記録を取れない: 撮る前に止まるので撮影は無い
+        postVeinEnrollReportMock.mockClear()
+        getVeinModuleTemplatesMock.mockRejectedValue(new Error('offline'))
+        vein.reset()
+        vein.agreeConsent()
+        await vein.enroll('emp-test-1')
+        expect(postVeinEnrollReportMock.mock.calls[0]![0]).toEqual({ result: 'failure', employee_id: 'emp-test-1', reason: 'others_unavailable' })
+
+        // 撮れなかった (例外): 文言を 1 行・64 文字までにして理由にする
+        postVeinEnrollReportMock.mockClear()
+        getVeinModuleTemplatesMock.mockResolvedValue({ templates: [] })
+        veinEnroll.mockRejectedValue(new Error(`NO\nFINGER ${'x'.repeat(100)}`))
+        vein.reset()
+        vein.agreeConsent()
+        await vein.enroll('emp-test-1')
+        const thrown = postVeinEnrollReportMock.mock.calls[0]![0]
+        expect(thrown.reason).toBe(`NO FINGER ${'x'.repeat(54)}`)
+        expect(thrown.shots).toBeUndefined()
+        // Error でない失敗
+        postVeinEnrollReportMock.mockClear()
+        veinEnroll.mockRejectedValue('boom')
+        vein.reset()
+        vein.agreeConsent()
+        await vein.enroll('emp-test-1')
+        expect(postVeinEnrollReportMock.mock.calls[0]![0].reason).toBe('boom')
+      })
+
+      it('★ 結果の送信が失敗しても (404・通信) 登録は止めず、診断ログに残すだけ。相手の乗務員 id が無い枚は自分の枚と合わない扱い', async () => {
+        postVeinEnrollReportMock.mockRejectedValue(new Error('API エラー (404)\nnot found'))
+        const vein = await setup()
+        await vein.enroll('emp-test-1')
+        await flushPromises()
+        expect(vein.registered.value).toBe(true)
+        // 乗務員 id を持たない相手 (id が空) に似た枚は、メールに出せないので自分の他の枚と合わない扱い。参考にも出さない
+        getVeinModuleTemplatesMock.mockResolvedValue({ templates: [{ employee_id: '', record: b64(shotRecord(6)), updated_at: 'v1' }] })
+        fakeWasm.scoreTable = { '6>1': [60, 60, 76], '6>2': [60, 60, 75] }
+        fakeWasm.coarse = { '6>1': 30, '6>2': 12 }
+        postVeinEnrollReportMock.mockClear().mockResolvedValue({ sent: true })
+        const queue = [1]
+        veinEnroll.mockImplementation(async () => shotRecord(queue.shift() ?? 2))
+        vein.reset()
+        vein.agreeConsent()
+        await vein.enroll('emp-test-1')
+        const anon = postVeinEnrollReportMock.mock.calls[0]![0]
+        expect(anon.shot_results[0]).toEqual({ n: 1, verdict: 'self' })
+        expect(anon.near).toEqual([])
+        const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+        expect(snapshotVeinLines()).toContain('PC VEIN ENROLLREPORT FAILED API エラー (404) not found')
+        postVeinEnrollReportMock.mockRejectedValue('plain failure')
+        vein.reset()
+        vein.agreeConsent()
+        await vein.enroll('emp-test-1')
+        await flushPromises()
+        expect(snapshotVeinLines()).toContain('PC VEIN ENROLLREPORT FAILED plain failure')
       })
 
       it('★ 登録し直しが要る人 (記録の中で合わない本が 3 本以上) は比べる相手から外す。良い相手には今までどおり other で抜く', async () => {
@@ -655,6 +781,9 @@ describe('useVeinEnroll', () => {
         const { snapshotVeinLines } = await import('~/utils/vein-line-log')
         const failed = snapshotVeinLines().split('\n').filter(l => l.includes('PC VEIN ENROLL FAILED')).at(-1)!
         expect(failed.endsWith('PC VEIN ENROLL FAILED STATUS=- CODE=- RC=0A')).toBe(true)
+        // 結果のメールの理由も氏名の入った文言ではなく印だけ
+        expect(postVeinEnrollReportMock.mock.calls[0]![0]).toMatchObject({ result: 'failure', reason: 'collision' })
+        expect(JSON.stringify(postVeinEnrollReportMock.mock.calls)).not.toContain('試験 二郎')
         expect(snapshotVeinLines()).not.toContain('試験 二郎')
         expect(veinSay.mock.calls.map(c => c[0])).toEqual(['PLACE', 'AGAIN', 'FAILED'])
         expect(vein.notice.value).toBeNull()

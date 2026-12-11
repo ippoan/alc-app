@@ -44,6 +44,8 @@ export interface VeinEnrollOther {
   slot: number | null
   /** ログに書く相手の印 (乗務員 id の先頭 8 文字。氏名は持たない) */
   emp?: string
+  /** 完全な乗務員 id (登録の結果のメールで、サーバーが氏名を引くために送る。ログには書かない) */
+  employeeId?: string
   record: Uint8Array
 }
 
@@ -80,6 +82,8 @@ export interface VeinEnrollRemoved {
   slot?: number | '?'
   /** reason が `other` のとき、相手の印 (乗務員 id の先頭 8 文字。無ければ `?`) と、そのときの点数 (s0, s1, s2) */
   emp?: string
+  /** reason が `other` のとき、相手の完全な乗務員 id (登録の結果のメール用。ログには書かない) */
+  employeeId?: string
   scores?: [number, number, number]
   /** reason が `other` のとき、粗い比較の点数 */
   coarse?: number
@@ -89,6 +93,8 @@ export interface VeinEnrollRemoved {
 export interface VeinEnrollOtherScore {
   slot: number | '?'
   emp: string
+  /** 相手の完全な乗務員 id (ログには書かない) */
+  employeeId?: string
   scores: [number, number, number]
   coarse: number | null
 }
@@ -149,7 +155,7 @@ export class VeinEnrollScorer {
         // 粗い比較は、線を越えた人にだけ出す (全員ぶん計算しない)
         if (!ruleOk && !strictOk) continue
         const coarse = this.coarse(o.record, shot.record)
-        const score: VeinEnrollOtherScore = { slot: o.slot ?? '?', emp: o.emp ?? '?', scores: r.scores, coarse }
+        const score: VeinEnrollOtherScore = { slot: o.slot ?? '?', emp: o.emp ?? '?', employeeId: o.employeeId, scores: r.scores, coarse }
         if (strictOk && coarse !== null && coarse <= VEIN_ENROLL_OTHER_COARSE_MAX) {
           // 抜く理由に出すのは最初の 1 人
           if (!result.hit) result.hit = { ...score, coarse }
@@ -187,7 +193,7 @@ export class VeinEnrollScorer {
     let kept = shots.filter((shot) => {
       const hit = this.otherResult(shot).hit
       if (hit === null) return true
-      removed.push({ id: shot.id, reason: 'other', slot: hit.slot, emp: hit.emp, scores: hit.scores, coarse: hit.coarse })
+      removed.push({ id: shot.id, reason: 'other', slot: hit.slot, emp: hit.emp, employeeId: hit.employeeId, scores: hit.scores, coarse: hit.coarse })
       return false
     })
     while (decisive) {
