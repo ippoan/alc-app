@@ -26,7 +26,7 @@
 import type { Ref } from 'vue'
 import type { ApiEmployee } from '~/types'
 import { noteVeinShotView } from '~/utils/vein-shot-view'
-import { checkVeinModuleStudy, getEmployeeById, getEmployees, getPendingVeinModuleTemplates, getVeinAuthLogEnabled, getVeinModuleTemplateOrExclusion, getVeinModuleTemplates, postVeinAuthShot, postVeinMatchEvent, postVeinVerifyShot, rotateVeinModuleDeviceRecord } from '~/utils/api'
+import { checkVeinModuleStudy, getEmployeeById, getEmployees, getPendingVeinModuleTemplates, getVeinAuthLogEnabled, getVeinModuleTemplateOrExclusion, getVeinModuleTemplates, postVeinAuthShot, postVeinDeviceSyncReport, postVeinMatchEvent, postVeinVerifyShot, rotateVeinModuleDeviceRecord } from '~/utils/api'
 import type { ApiVeinModuleRecord, RequestTokenScope, VeinAuthShot, VeinMatchEvent, VeinEnrollNear, VeinModuleRegistered, VeinRotateRefine, VeinRotateResult } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry } from '~/utils/vein-db'
 import type { VeinModuleEntry } from '~/utils/vein-db'
@@ -1052,6 +1052,7 @@ export async function prepareVeinModuleRecord(port: VeinModulePort, employeeId: 
   if (own) await deleteVeinModuleEntry(employeeId)
   if (slot.evicted) await deleteVeinModuleEntry(slot.evicted.employeeId)
   await port.syncWrite(slot.id, base64ToBytes(template.record))
+  reportVeinSyncWrite(template, slot.id, scope)
   noteVeinModuleRecord(slot.id, serverRecordKind(template))
   await putVeinModuleEntry({
     employeeId,
@@ -1094,6 +1095,7 @@ export async function relearnVeinModuleSlot(port: VeinModulePort, id: number, sc
     recordVeinLine(`PC VEIN RELEARN_RESET ${id}`)
     write = async () => {
       await port.syncWrite(id, base64ToBytes(template.record))
+      reportVeinSyncWrite(template, id, scope)
       return true
     }
   }
@@ -1123,6 +1125,23 @@ export async function relearnVeinModuleSlot(port: VeinModulePort, id: number, sc
     source: serverRecordKind(template),
   })
   return { rewritten: true, employeeId: owner.employeeId }
+}
+
+/** 配られた記録の hash (alc-vein-worker の `record_hash` と同じ式): base64 の文字列の SHA-256 の先頭 6 バイトの 16 進 12 文字 */
+export async function veinRecordHash(record: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(record)))
+  return Array.from(digest.slice(0, 6), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * 枠に書き直したことをサーバーへ報告する (管理者の人ごとのタブが「各端末に届いたか」を見る元。Refs ippoan/alc-app#745)。
+ * 待たずに投げ、失敗はログ 1 行だけ (同期を止めない)。送るのは hash と版・枠・時刻だけで、記録は送らない
+ */
+function reportVeinSyncWrite(t: ApiVeinModuleRecord, slot: number, scope: RequestTokenScope | undefined): void {
+  const writtenAt = new Date().toISOString()
+  veinRecordHash(t.record)
+    .then(hash => postVeinDeviceSyncReport({ employee_id: t.employee_id, slot, record_hash: hash, record_updated_at: t.updated_at, written_at: writtenAt }, scope))
+    .catch(e => console.warn('[vein] 書き直しの報告を送れませんでした (同期は続ける):', e))
 }
 
 let lastModuleSyncedAt: number | null = null
@@ -1230,6 +1249,7 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
         if (current) await deleteVeinModuleEntry(current.employeeId)
         entries.delete(t.employee_id)
         await port.syncWrite(id, base64ToBytes(t.record))
+        reportVeinSyncWrite(t, id, opts.scope)
         noteVeinModuleRecord(id, serverRecordKind(t))
         const entry = {
           employeeId: t.employee_id,

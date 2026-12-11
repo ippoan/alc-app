@@ -1,4 +1,4 @@
-import type { ApiVeinTrimScore, ApiVeinTrimTemplate } from '~/utils/api'
+import type { ApiVeinServedDevice, ApiVeinTrimScore, ApiVeinTrimTemplate } from '~/utils/api'
 
 /**
  * 記録の本の見せ方と自動選択 (Refs ippoan/alc-app#745)。1 人用の表 (`/admin/vein-exclusions`) と
@@ -114,4 +114,37 @@ export function formatJst(iso: string | null | undefined): string {
 /** 外した枚の短い表記: `1,6枚目` (1 枚なら `2枚目`) */
 export function removedSummary(removed: number[]): string {
   return `${[...removed].sort((a, b) => a - b).map(i => i + 1).join(',')}枚目`
+}
+
+/** 配っている記録の種類の名前 (`GET .../served-devices` の `record_kind`) */
+const SERVED_KIND_LABEL: Record<ApiVeinServedDevice['record_kind'], string> = {
+  base: '基の記録',
+  composed: '混ぜた記録',
+  own: '端末ごとの記録',
+  other: '他の端末の記録',
+  trimmed: '端末ごとに外した記録',
+  excluded: '配らない (一時除外中)',
+}
+
+/** 端末へ配っている記録の表記: `4 枚・外し済み 1,6枚目 (基の記録)`。一時除外中は「配らない」だけ */
+export function servedRecordText(d: ApiVeinServedDevice): string {
+  const kind = SERVED_KIND_LABEL[d.record_kind]
+  if (d.record_kind === 'excluded') return kind
+  const count = d.record_count === null ? '枚数不明' : `${d.record_count} 枚`
+  const removed = d.removed_indexes.length > 0 ? `・外し済み ${removedSummary(d.removed_indexes)}` : ''
+  return `${count}${removed} (${kind})`
+}
+
+/** 端末の書き直しの表記: `済み 12/11 12:25` / `未 (古い版)` / `報告なし` */
+export function servedSyncText(d: ApiVeinServedDevice): string {
+  if (d.sync.state === 'synced') return `済み ${formatJst(d.sync.written_at)}`
+  if (d.sync.state === 'stale') return `未 (古い版${d.sync.written_at ? `。最後に書いたのは ${formatJst(d.sync.written_at)}` : ''})`
+  return '報告なし'
+}
+
+/** 基の外しが効いていない端末への注意 (効いている・基を外していない・配らない端末は null) */
+export function servedWarning(d: ApiVeinServedDevice): string | null {
+  if (!d.base_trim || d.base_trim.effective !== false) return null
+  const cause = d.base_trim.overridden_by === 'device_trim' ? '端末ごとの印が優先されています' : '端末ごとの記録が優先されています'
+  return `注意: 基から外した ${removedSummary(d.base_trim.removed_indexes)} がこの端末に効いていません (${cause})`
 }

@@ -1297,6 +1297,70 @@ export async function postVeinEnrollReport(report: VeinEnrollReport, scope: Requ
 }
 
 /**
+ * 端末が記録をモジュールの枠に書き直した報告 (`POST /api/vein/device-sync-reports`、Refs ippoan/alc-app#745)。
+ * 生体データは送らない: `record_hash` はサーバーが配った記録 (base64 の文字列) の SHA-256 の先頭 6 バイトの 16 進 12 文字
+ * (`veinRecordHash`)、`record_updated_at` は配られた版、`written_at` は端末が枠に書いた時刻
+ */
+export interface VeinDeviceSyncReport {
+  employee_id: string
+  slot: number
+  record_hash: string
+  record_updated_at: string
+  written_at: string
+}
+
+/** 書き直した報告を alc-vein-worker へ預ける ({@link VeinDeviceSyncReport})。端末の鍵が要る */
+export async function postVeinDeviceSyncReport(report: VeinDeviceSyncReport, scope: RequestTokenScope = 'default'): Promise<void> {
+  const jwt = await requireDeviceJwt(scope)
+  await proxyRequest<unknown>('/api/vein/device-sync-reports', jwt, { method: 'POST', body: JSON.stringify(report) })
+}
+
+/** 端末 1 台に配っている記録の見え方 (`GET /api/vein/templates/{id}/served-devices` の 1 件) */
+export interface ApiVeinServedDevice {
+  device_id: string
+  /** `base` 基の記録のまま / `composed` 混ぜた記録 / `own` 端末ごとの記録 / `other` 他の端末の記録 (pick=own) / `trimmed` 端末ごとの印 / `excluded` 一時除外で何も配らない */
+  record_kind: 'base' | 'composed' | 'own' | 'other' | 'trimmed' | 'excluded'
+  record_count: number | null
+  updated_at: string | null
+  record_hash: string | null
+  /** 配っている記録から外してある枚の位置 (0 始まり) */
+  removed_indexes: number[]
+  /** 基の記録から外していれば、それがこの端末に効いているか (`effective`。一時除外は null) */
+  base_trim: { removed_indexes: number[], effective: boolean | null, overridden_by?: 'device_trim' | 'device_record' } | null
+  /** 端末の最後の報告との比べ: `synced` 配っている記録と同じ / `stale` 報告はあるが違う (古い版) / `none` 報告なし */
+  sync: {
+    state: 'synced' | 'stale' | 'none'
+    slot: number | null
+    record_hash: string | null
+    record_updated_at: string | null
+    written_at: string | null
+    reported_at: string | null
+  }
+}
+
+/** {@link getVeinServedDevices} の応答 */
+export interface ApiVeinServedDevices {
+  employee_id: string
+  base: { updated_at: string, record_count: number | null, record_hash: string, base_trim: { removed_indexes: number[], trimmed_at: string } | null }
+  devices: ApiVeinServedDevice[]
+}
+
+/**
+ * 乗務員 1 人の記録を各端末へ何として配っているかと、端末が最後に書いた版を取る (管理者だけ。Refs ippoan/alc-app#745)。
+ * `deviceIds` は端末の一覧 (サーバーが知っている端末には足される)。承認済みの記録が無い (404) ときは null
+ */
+export async function getVeinServedDevices(employeeId: string, deviceIds: string[] = []): Promise<ApiVeinServedDevices | null> {
+  const query = deviceIds.length > 0 ? `?${new URLSearchParams({ device_ids: deviceIds.join(',') })}` : ''
+  try {
+    return await request<ApiVeinServedDevices>(`/api/vein/templates/${encodeURIComponent(employeeId)}/served-devices${query}`, {}, 'admin')
+  }
+  catch (e) {
+    if (failureStatus(e) === 404) return null
+    throw e
+  }
+}
+
+/**
  * 指静脈の登録がモジュールの重複検査 (`RC=0A`) で止まったとき、照合で当たった相手 (B) を管理者へ知らせる
  * (`POST /api/vein/enroll-collisions`、Refs ippoan/alc-app#745)。サーバーは端末を token の `X-Device-Id` から取るので
  * 端末の鍵で送る (鍵の選び方は {@link putVeinModuleDeviceRecord} と同じ)。`moduleId` は照合で当たったモジュールの ID。

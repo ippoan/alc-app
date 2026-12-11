@@ -75,6 +75,7 @@ import {
   getVeinTrimCandidates,
   createVeinRecordTrim,
   getVeinBaseTrimCandidates,
+  getVeinServedDevices,
   createVeinBaseTrim,
   revertVeinBaseTrim,
   revertVeinRecordTrim,
@@ -104,6 +105,7 @@ import {
   rotateVeinModuleDeviceRecord,
   checkVeinModuleStudy,
   postVeinMatchEvent,
+  postVeinDeviceSyncReport,
   postVeinEnrollReport,
   getVeinModuleTemplates,
   getVeinAuthLogEnabled,
@@ -1339,6 +1341,21 @@ describe.skipIf(isLive)('api', () => {
       expect(new Headers(init.headers).get('Authorization')).toBe('Bearer kiosk-jwt')
       mockFetch.mockResolvedValueOnce(okJson({ sent: false, reason: 'no_recipients' }))
       await postVeinEnrollReport(report, 'manager-device')
+      expect(new Headers(mockFetch.mock.calls.at(-1)![1].headers).get('Authorization')).toBe('Bearer manager-jwt')
+    })
+
+    it.skipIf(isLive)('★ postVeinDeviceSyncReport は端末の token で POST /api/vein/device-sync-reports へ hash と版だけを送る (Refs ippoan/alc-app#745)', async () => {
+      initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => 'kiosk-jwt', async () => 'manager-jwt')
+      mockFetch.mockResolvedValueOnce(okJson({}))
+      const report = { employee_id: TEST_EMPLOYEE_ID, slot: 12, record_hash: 'ba7816bf8f01', record_updated_at: '2026-12-11T01:00:00Z', written_at: '2026-12-11T01:00:05Z' }
+      await postVeinDeviceSyncReport(report)
+      const [url, init] = mockFetch.mock.calls.at(-1)!
+      expect(url).toContain('/vein/device-sync-reports')
+      expect(init.method).toBe('POST')
+      expect(JSON.parse(init.body)).toEqual(report)
+      expect(new Headers(init.headers).get('Authorization')).toBe('Bearer kiosk-jwt')
+      mockFetch.mockResolvedValueOnce(okJson({}))
+      await postVeinDeviceSyncReport(report, 'manager-device')
       expect(new Headers(mockFetch.mock.calls.at(-1)![1].headers).get('Authorization')).toBe('Bearer manager-jwt')
     })
 
@@ -3712,6 +3729,22 @@ describe.skipIf(isLive)('指静脈の重複の通知と端末ごとの一時除�
     mockFetch.mockResolvedValueOnce(okJson({}))
     await createVeinDeviceExclusion(OTHER_ID, 'kiosk-1')
     expect(JSON.parse(mockFetch.mock.calls[3][1].body).device_id).toBe('kiosk-1')
+  })
+
+  it('★ 各端末へ配っている記録: 管理者の token で GET (端末の一覧はカンマ区切りで付けたときだけ。404 は null)', async () => {
+    initApi(API_BASE, () => 'admin-jwt')
+    const body = { employee_id: OTHER_ID, base: { updated_at: 'x', record_count: 6, record_hash: 'h', base_trim: null }, devices: [] }
+    mockFetch.mockResolvedValueOnce(okJson(body))
+    await expect(getVeinServedDevices(OTHER_ID)).resolves.toEqual(body)
+    expect(mockFetch.mock.calls[0][0]).toMatch(new RegExp(`/vein/templates/${OTHER_ID}/served-devices$`))
+    expect(new Headers(mockFetch.mock.calls[0][1].headers).get('Authorization')).toBe('Bearer admin-jwt')
+    mockFetch.mockResolvedValueOnce(okJson(body))
+    await getVeinServedDevices(OTHER_ID, ['kiosk-1', 'alarm:0123'])
+    expect(new URL(mockFetch.mock.calls[1][0], 'https://x').searchParams.get('device_ids')).toBe('kiosk-1,alarm:0123')
+    mockFetch.mockResolvedValueOnce(errResponse(404, 'no_approved_module_record'))
+    await expect(getVeinServedDevices(OTHER_ID)).resolves.toBeNull()
+    mockFetch.mockResolvedValueOnce(errResponse(500, 'internal'))
+    await expect(getVeinServedDevices(OTHER_ID)).rejects.toThrow('API エラー (500)')
   })
 
   it('★ 基の記録の抜く: 候補は管理者の token で GET (相手は付けたときだけ。404 は null)、抜くは removed_indexes を POST、戻すは revert を POST', async () => {

@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   postVeinAuthShot: vi.fn(),
   postVeinVerifyShot: vi.fn(),
   postVeinMatchEvent: vi.fn(async () => {}),
+  postVeinDeviceSyncReport: vi.fn(async () => {}),
 }))
 vi.mock('~/utils/api', () => api)
 
@@ -1925,5 +1926,70 @@ describe('relearnOnHit (照合のときに当たった枠の覚えを確かめ�
     p.syncWrite.mockRejectedValue(new Error('WRITE_SEQ'))
     await expect(mod.relearnOnHit(p, 13, 'emp-1')).resolves.toEqual({ kind: 'failed', reason: 'WRITE_SEQ' })
     expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 12 FAILED 500', 'PC VEIN RELEARN_ON_HIT 13 FAILED WRITE_SEQ'])
+  })
+})
+
+// 書き直した報告 (Refs ippoan/alc-app#745): 枠に書いたあと、記録の hash と版だけを待たずに送る。失敗は同期を止めない。
+// 報告は待たずに飛ぶので、前の試験の報告が遅れて届いても混ざらないよう、乗務員 ID が試験ごとに違う呼び出しだけを見る
+describe('書き直した報告 (postVeinDeviceSyncReport)', () => {
+  const B64 = btoa(String.fromCharCode(0xDE, 0xED))
+  const flush = () => new Promise(r => setTimeout(r, 20))
+  const callsFor = (id: string) => api.postVeinDeviceSyncReport.mock.calls.filter(c => (c[0] as { employee_id: string }).employee_id === id) as unknown as [Record<string, unknown>, string][]
+
+  it('veinRecordHash は base64 の文字列の SHA-256 の先頭 6 バイト (alc-vein-worker の record_hash と同じ式)', async () => {
+    expect(await mod.veinRecordHash('abc')).toBe('ba7816bf8f01')
+  })
+
+  it('★ 同期で枠に書いたら、記録そのものは送らず hash・版・枠・時刻だけを、同期と同じ鍵の種類で報告する', async () => {
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-1', record: B64, updated_at: '2026-12-11T01:00:00Z' }] })
+    expect(await mod.syncVeinModule(port(), { scope: 'manager-device' })).toBe(true)
+    await vi.waitFor(() => expect(callsFor('rep-1')).toHaveLength(1))
+    const [report, scope] = callsFor('rep-1')[0]!
+    expect(scope).toBe('manager-device')
+    expect(report).toEqual({
+      employee_id: 'rep-1',
+      slot: 10,
+      record_hash: await mod.veinRecordHash(B64),
+      record_updated_at: '2026-12-11T01:00:00Z',
+      written_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+    })
+    expect(JSON.stringify(report)).not.toContain(B64)
+  })
+
+  it('書かなかった人 (版が同じ) は報告しない', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('rep-same', 11, { updatedAt: 'v1' })])
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-same', record: B64, updated_at: 'v1' }] })
+    expect(await mod.syncVeinModule(port())).toBe(true)
+    await flush()
+    expect(callsFor('rep-same')).toHaveLength(0)
+  })
+
+  it('★ 報告が失敗しても同期は止めず、ログ 1 行だけ残す', async () => {
+    api.postVeinDeviceSyncReport.mockImplementation(async (r: { employee_id: string }) => {
+      if (r.employee_id === 'rep-fail') throw new Error('NET')
+    })
+    api.getVeinModuleTemplates.mockResolvedValue({
+      templates: [
+        { employee_id: 'rep-fail', record: B64, updated_at: 'v1' },
+        { employee_id: 'rep-ok', record: B64, updated_at: 'v1' },
+      ],
+    })
+    expect(await mod.syncVeinModule(port())).toBe(true)
+    await vi.waitFor(() => expect(callsFor('rep-ok')).toHaveLength(1))
+    await vi.waitFor(() => expect(console.warn).toHaveBeenCalledWith('[vein] 書き直しの報告を送れませんでした (同期は続ける):', expect.any(Error)))
+    expect(callsFor('rep-fail')).toHaveLength(1)
+    expect(db.putVeinModuleEntry).toHaveBeenCalledTimes(2)
+    api.postVeinDeviceSyncReport.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('免許証・社員番号で決まった人を枠へ書いたとき、覚えを消して書き直したときも報告する', async () => {
+    api.getVeinModuleTemplate.mockResolvedValue({ employee_id: 'rep-2', record: B64, updated_at: 'v7' })
+    expect(await mod.prepareVeinModuleRecord(port(), 'rep-2', 'manager-device')).toBe(10)
+    await vi.waitFor(() => expect(callsFor('rep-2')).toHaveLength(1))
+    expect(callsFor('rep-2')[0]).toEqual([expect.objectContaining({ slot: 10, record_updated_at: 'v7' }), 'manager-device'])
+    db.loadVeinModuleEntries.mockResolvedValue([entry('rep-2', 14)])
+    expect(await mod.relearnVeinModuleSlot(port(), 14)).toEqual({ rewritten: true, employeeId: 'rep-2' })
+    await vi.waitFor(() => expect(callsFor('rep-2')).toHaveLength(2))
+    expect(callsFor('rep-2')[1]).toEqual([expect.objectContaining({ slot: 14 }), 'default'])
   })
 })
