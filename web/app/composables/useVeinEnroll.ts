@@ -33,6 +33,7 @@ import { loadVeinWasm } from '~/utils/vein-match'
 import { KIOSK_REMOTE_LOG_REASON } from '~/utils/kiosk-remote'
 import { appendDiag } from '~/utils/serialDiagLog'
 import { recordVeinLine } from '~/utils/vein-line-log'
+import { enqueueVeinTend } from '~/utils/vein-tend-queue'
 import { failureStatus } from '~/utils/employee-lookup-messages'
 import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
 
@@ -435,6 +436,11 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     await veinSerial.say('AGAIN').catch(() => {})
     const { hit, capture } = await identifyCollision()
     const other = hit === null ? undefined : entries.find(e => e.moduleId === hit)
+    // 確かめの照合で当たると、モジュールはこの指を当たった枠の覚えに書く (`2-NO:<k>`)。登録する人の指が他人の覚えに
+    // 残ると次の重複検査でも当たりやすくなるので、持ち主の指でない件を消す手入れを預ける (照合の後の手入れと同じ)
+    if (hit !== null && other && other.employeeId !== employeeId) {
+      enqueueVeinTend({ employeeId: other.employeeId, match: { id: hit, record: null }, rotate: false, others: new Set(), authLogOnly: true, pruneStudy: true, scope })
+    }
     if (!other || other.employeeId === employeeId) {
       appendDiag(`PC VEIN COLLISION ${hit ?? 'NOMATCH'} UNKNOWN`)
       return original
