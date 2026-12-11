@@ -495,3 +495,7 @@ branches = true
 [[files]]
 path = "app/utils/alert-mail-developers.ts"
 branches = true
+
+[[files]]
+path = "app/utils/vein-device-matrix.ts"
+branches = true

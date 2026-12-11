@@ -264,25 +264,27 @@ describe('VeinRecordList', () => {
   })
   const trim16 = { removed_indexes: [0, 5] }
 
-  it('★ 端末の欄: 閉じたままでは取らない。開くと端末の一覧を渡して取り、端末名・配っている記録 (枚・外し済み)・書き直し (済み / 未 / 報告なし) を出す', async () => {
-    api.getVeinServedDevices.mockResolvedValue({
-      employee_id: 'p1',
+  const ALL_IDS = ['dev-1', 'dev-2', 'alarm-0123456789abcdef', 'dev-4']
+
+  it('★ 端末の欄: 配信は読み込み時に全員分を (端末の一覧を渡して) 取り、開いても取り直さない。端末名・配っている記録 (枚・外し済み)・書き直し (済み / 未 / 報告なし)・注意を出す', async () => {
+    api.getVeinServedDevices.mockImplementation(async (id: string) => ({
+      employee_id: id,
       base: {},
-      devices: [
+      devices: id !== 'p1' ? [] : [
         served('dev-1', { removed_indexes: [0, 5], base_trim: { ...trim16, effective: true }, sync: sync('synced', '2026-12-11T03:25:00Z') }),
         served('dev-2', { record_kind: 'other', source_device_id: 'dev-1', record_count: 6, sync: sync('stale', '2026-12-10T01:00:00Z'), base_trim: { ...trim16, effective: false, overridden_by: 'device_record' } }),
         served('dev-4', { record_kind: 'excluded', record_count: null, record_hash: null }),
         served('alarm:0123456789abcdef', { record_kind: 'trimmed', record_count: 3, removed_indexes: [0], base_trim: { ...trim16, effective: false, overridden_by: 'device_trim' }, sync: sync('stale') }),
         served('dev-9'),
       ],
-    })
+    }))
     const w = await mountList()
-    expect(api.getVeinServedDevices).not.toHaveBeenCalled()
+    expect(api.getVeinServedDevices.mock.calls).toEqual(IDS.map(id => [id, ALL_IDS]))
     expect(w.find('[data-testid="vrl-devices-row"]').exists()).toBe(false)
     const first = w.findAll('[data-testid="vrl-row"]')[0]!
     await first.find('[data-testid="vrl-devices-toggle"]').trigger('click')
     await flushPromises()
-    expect(api.getVeinServedDevices).toHaveBeenCalledWith('p1', ['dev-1', 'dev-2', 'alarm-0123456789abcdef', 'dev-4'])
+    expect(api.getVeinServedDevices).toHaveBeenCalledTimes(4)
     const dev = w.findAll('[data-testid="vrl-device"]')
     expect(dev.map(d => d.find('[data-testid="vrl-device-name"]').text())).toEqual(['事務所', '倉庫', '駐車場', '二階', 'dev-9'])
     expect(dev.map(d => d.find('[data-testid="vrl-device-record"]').text())).toEqual([
@@ -303,40 +305,67 @@ describe('VeinRecordList', () => {
     expect(dev.map(d => d.find('[data-testid="vrl-device-warning"]').exists())).toEqual([false, true, false, true, false])
     expect(dev[1]!.find('[data-testid="vrl-device-warning"]').text()).toBe('注意: 基から外した 1,6枚目 がこの端末に効いていません (端末ごとの記録が優先されています)')
     expect(dev[3]!.find('[data-testid="vrl-device-warning"]').text()).toContain('端末ごとの印が優先されています')
-    // 閉じる / 読み直す
+    // 読み直す / 閉じる
     await w.find('[data-testid="vrl-devices-reload"]').trigger('click')
     await flushPromises()
-    expect(api.getVeinServedDevices).toHaveBeenCalledTimes(2)
+    expect(api.getVeinServedDevices).toHaveBeenCalledTimes(5)
     await first.find('[data-testid="vrl-devices-toggle"]').trigger('click')
     expect(w.find('[data-testid="vrl-devices-row"]').exists()).toBe(false)
-    expect(api.getVeinServedDevices).toHaveBeenCalledTimes(2)
+    expect(api.getVeinServedDevices).toHaveBeenCalledTimes(5)
   })
 
-  it('端末の欄: 端末が無いとき・取れなかったとき・記録が無い (null) ときの表示', async () => {
+  it('端末の欄: 端末が無いとき・取れなかったとき (開くと取り直す)・記録が無い (null) ときの表示', async () => {
+    api.getVeinServedDevices.mockImplementation(async (id: string) => {
+      if (id === 'p2') throw new Error('API エラー (500)')
+      return id === 'p3' ? null : { employee_id: id, base: {}, devices: [] }
+    })
     const w = await mountList()
     const toggle = (i: number) => w.findAll('[data-testid="vrl-row"]')[i]!.find('[data-testid="vrl-devices-toggle"]')
     await toggle(0).trigger('click')
-    await flushPromises()
     expect(w.find('[data-testid="vrl-devices-none"]').text()).toBe('端末がありません')
-    api.getVeinServedDevices.mockRejectedValueOnce(new Error('API エラー (500)'))
     await toggle(1).trigger('click')
-    await flushPromises()
     expect(w.find('[data-testid="vrl-devices-error"]').text()).toBe('端末ごとの配信を読み込めませんでした: API エラー (500)')
-    api.getVeinServedDevices.mockResolvedValueOnce(null)
+    expect(api.getVeinServedDevices).toHaveBeenCalledTimes(5)
     await toggle(2).trigger('click')
-    await flushPromises()
     expect(w.findAll('[data-testid="vrl-devices-none"]').length).toBe(2)
+    expect(api.getVeinServedDevices).toHaveBeenCalledTimes(5)
   })
 
-  it('端末の欄: 読み込み中は「読み込み中」を出し、読み直しは出さない', async () => {
+  it('端末の欄: 読み直し中は「読み込み中」を出し、読み直しは出さない。読み込み中に開閉しても二重に取らない', async () => {
+    const w = await mountList()
+    const toggle = w.findAll('[data-testid="vrl-row"]')[0]!.find('[data-testid="vrl-devices-toggle"]')
+    await toggle.trigger('click')
     let done: (v: unknown) => void = () => {}
     api.getVeinServedDevices.mockReturnValue(new Promise((r) => { done = r }))
-    const w = await mountList()
-    await w.findAll('[data-testid="vrl-row"]')[0]!.find('[data-testid="vrl-devices-toggle"]').trigger('click')
+    await w.find('[data-testid="vrl-devices-reload"]').trigger('click')
     expect(w.find('[data-testid="vrl-devices-loading"]').exists()).toBe(true)
     expect(w.find('[data-testid="vrl-devices-reload"]').exists()).toBe(false)
+    await toggle.trigger('click')
+    await toggle.trigger('click')
+    expect(api.getVeinServedDevices).toHaveBeenCalledTimes(5)
     done({ employee_id: 'p1', base: {}, devices: [] })
     await flushPromises()
     expect(w.find('[data-testid="vrl-devices-loading"]').exists()).toBe(false)
+  })
+
+  it('★ 人 × 端末の表: 全員分・全端末を 1 度に取って表に出す (⚠ の人が上、まとめ、版が古い端末の「?」は区別)', async () => {
+    api.listVeinFleet.mockResolvedValue({ devices: [
+      { device_id: 'dev-1', label: '事務所', entries: [], reported_at_ms: Date.now(), app_version: 'v0.0.710' },
+      { device_id: 'dev-2', label: '倉庫', entries: [], reported_at_ms: 0, app_version: 'v0.0.700' },
+    ] })
+    api.getVeinServedDevices.mockImplementation(async (id: string) => ({
+      employee_id: id,
+      base: {},
+      devices: [
+        served('dev-1', { record_kind: 'own', sync: sync(id === 'p3' ? 'stale' : 'synced', '2026-12-11T03:25:00Z') }),
+        served('dev-2', { record_kind: 'base' }),
+      ],
+    }))
+    const w = await mountList()
+    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 1 人 / 報告なし 0 マス / 版が古い端末 1 台')
+    expect(w.findAll('[data-testid="vdm-name"]').map(n => n.text())).toEqual(['名前 p3', '名前 p1', '名前 p2', '名前 p4'])
+    const first = w.findAll('[data-testid="vdm-row"]')[0]!.findAll('[data-testid="vdm-cell"]')
+    expect(first.map(c => c.text())).toEqual(['自⚠', '基?'])
+    expect(first[1]!.attributes('title')).toContain('版が古い')
   })
 })

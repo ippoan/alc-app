@@ -12,6 +12,7 @@ import {
   revertVeinBaseTrim,
   type ApiVeinServedDevice,
   type ApiVeinTrimTemplate,
+  type VeinFleetDevice,
 } from '~/utils/api'
 import { MIN_REMAIN, REENROLL_MIN, autoSelectBooks, baseTrimErrorText, bookLabel, markWithRule, maxRemovable, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText, formatJst, removedSummary, servedRecordText, servedSyncText, servedWarning } from '~/utils/vein-trim-view'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
@@ -25,7 +26,8 @@ import { UNNAMED_DEVICE } from '~/utils/device-name'
  * - 抜けるのは最大 2 本・残り 4 本以上 (元の本が 4 本以下なら画面では抜けない。5 本なら 1 本まで)
  * - 「登録した端末以外から一時除外」: 端末の一覧のうち登録した端末以外の全端末へ一時除外を 1 人 1 クリックで
  * - 「端末」の欄 (開閉): その人の記録を各端末へ何として配っているか (`GET /api/vein/templates/{id}/served-devices`) と、
- *   端末が最後に書き直したと報告した版・時刻 (済み / 未 (古い版) / 報告なし)。基の外しが効いていない端末は注意を出す
+ *   端末が最後に書き直したと報告した版・時刻 (済み / 未 (古い版) / 報告なし)。基の外しが効いていない端末は注意を出す。
+ *   端末ごとの配信は読み込み時に全員分を取り (基の判定と同じ並列)、上部の「人 × 端末」の表 (`VeinDeviceMatrix`) と共有する
  */
 const { keyLabelOf, nameOf } = useDeviceNames()
 
@@ -75,6 +77,7 @@ interface Row {
 
 const rows = ref<Row[]>([])
 const fleet = ref<{ id: string, label: string }[]>([])
+const fleetDevices = ref<VeinFleetDevice[]>([])
 const loading = ref(false)
 const loadError = ref<string | null>(null)
 const busy = ref(false)
@@ -107,6 +110,7 @@ async function load(): Promise<void> {
       listVeinFleet().then(r => r.devices).catch(() => []),
       listVeinDeviceExclusions().catch(() => []),
     ])
+    fleetDevices.value = devs
     fleet.value = devs.map(d => ({ id: d.device_id, label: d.label || '' }))
     const names = new Map(employees.map(e => [e.id, e.name]))
     const registered = new Map(records.templates.map(r => [r.employee_id, r.registered_device_id ?? null]))
@@ -148,6 +152,8 @@ async function load(): Promise<void> {
         catch (e) {
           built.set(id, make(id, [], [], null, `読み込めませんでした: ${messageOf(e)}`))
         }
+        // 端末ごとの配信も同じ並列で取る (上部の人 × 端末の表と、「端末」の欄が同じデータを使う)
+        await fetchServed(built.get(id)!)
       }
     }
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, ids.length) }, worker))
@@ -308,10 +314,8 @@ async function excludeOthers(r: Row): Promise<void> {
   }
 }
 
-/** 「端末」の欄を開閉する。開いたとき (と「読み直す」) にサーバーから取る。端末の一覧はサーバーが知らない端末も出すために渡す */
-async function toggleDevices(r: Row, force = false): Promise<void> {
-  if (!force) r.dev.open = !r.dev.open
-  if (!r.dev.open) return
+/** 1 人分の端末ごとの配信を取る。端末の一覧はサーバーが知らない端末も出すために渡す。取れた結果は表と「端末」の欄の両方が使う */
+async function fetchServed(r: Row): Promise<void> {
   r.dev.loading = true
   r.dev.error = null
   try {
@@ -326,6 +330,21 @@ async function toggleDevices(r: Row, force = false): Promise<void> {
   }
 }
 
+/** 「端末」の欄を開閉する。読み込み時に取った配信を使う (取れていないとき・「読み直す」のときだけ取り直す) */
+async function toggleDevices(r: Row, force = false): Promise<void> {
+  if (!force) r.dev.open = !r.dev.open
+  if (!r.dev.open || r.dev.loading) return
+  if (force || !r.dev.devices) await fetchServed(r)
+}
+
+/** 人 × 端末の表に渡す人 (承認済みの人。端末ごとの配信が取れていなければ null) */
+const matrixPeople = computed(() => rows.value.map(r => ({
+  employeeId: r.employeeId,
+  name: r.name,
+  served: r.dev.devices,
+  error: r.dev.error,
+})))
+
 function detailLink(r: Row) {
   return { path: '/admin/vein-exclusions', query: { employee_id: r.employeeId, device_id: r.registered ?? '' } }
 }
@@ -338,6 +357,8 @@ function detailLink(r: Row) {
     </p>
     <p v-if="loadError" data-testid="vrl-load-error" class="text-red-600">{{ loadError }}</p>
     <p v-if="loading" class="text-gray-500">読み込み中...</p>
+
+    <VeinDeviceMatrix v-if="!loading" :devices="fleetDevices" :people="matrixPeople" :device-label="deviceLabel" />
 
     <div v-if="!loading" data-testid="vrl-reenroll" class="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-2">
       <p class="font-semibold text-amber-800">登録し直しが要る人 (合わない枚が {{ REENROLL_MIN }} 枚以上)</p>
