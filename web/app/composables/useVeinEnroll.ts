@@ -58,6 +58,28 @@ function scoreLine(kept: number, removed: readonly VeinEnrollRemoved[], total: n
   return `PC VEIN ENROLL SCORE n=${kept} bad=${badList(removed)} total=${total}`
 }
 
+/** 撮影の明るさ (`VEIN CAPLOG` の最後の Gray) がこれ未満なら暗い (静脈が写らない回は 20〜30 台。撮れる回は 50〜120) */
+export const VEIN_BRIGHTNESS_DARK_BELOW = 45
+/** これを超えたら明るすぎる (指が窓を覆いきれず外の光が入る回は 180〜250) */
+export const VEIN_BRIGHTNESS_BRIGHT_ABOVE = 170
+
+/** 撮影の明るさの段階 */
+export type VeinBrightnessLevel = 'dark' | 'ok' | 'bright'
+
+/** 撮影の明るさ (Gray) → 段階 */
+export function veinBrightnessLevel(gray: number): VeinBrightnessLevel {
+  if (gray < VEIN_BRIGHTNESS_DARK_BELOW) return 'dark'
+  if (gray > VEIN_BRIGHTNESS_BRIGHT_ABOVE) return 'bright'
+  return 'ok'
+}
+
+/** 段階ごとの画面の文言 (置き方の案内) */
+export const VEIN_BRIGHTNESS_TEXT: Record<VeinBrightnessLevel, string> = {
+  dark: '暗い — 押しつけすぎず、指の力を抜いて置いてください',
+  ok: 'ちょうどよい',
+  bright: '明るすぎる — 指を奥まで入れて、窓をすき間なく覆ってください',
+}
+
 /** 重複 (`RC=0A`) で止まった後、相手を確かめるために同じ指を読み直す案内 */
 export const VEIN_ENROLL_COLLISION_RETRY_NOTICE = '同じ指をもう一度置いてください'
 
@@ -168,6 +190,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   const shots = ref<{ n: number; state: 'ok' | 'ng' | 'pending'; reason: 'self' | 'other' | null }[]>([])
   /** あと何枚で足りるか (残した枚が {@link VEIN_ENROLL_KEEP} 枚そろうまで) */
   const remaining = ref(VEIN_ENROLL_KEEP)
+  /** 直前の 1 回の撮影の明るさ (撮れなかった回も。ファームが `VEIN CAPLOG` を出さなければ null) */
+  const brightness = ref<{ gray: number; level: VeinBrightnessLevel } | null>(null)
 
   onMounted(() => veinSerial.connect())
 
@@ -190,6 +214,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     registering.value = true
     error.value = null
     outcome.value = null
+    brightness.value = null
     const trail = newTrail()
     try {
       // 登録の間だけモジュールを厳しくする (設定が「登録のときだけ 2」のとき。Refs ippoan/alc-app#745)
@@ -399,8 +424,14 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
    * 置き直しの照合が外れた・記録の行が壊れたときも今までどおり「最初から」で止める
    */
   async function captureShot(id: number, n: number, employeeId: string, entries: readonly VeinModuleEntry[]): Promise<VeinEnrollShot> {
+    const onCap = ({ gray }: { gray: number | null }) => {
+      if (gray === null) return
+      const level = veinBrightnessLevel(gray)
+      brightness.value = { gray, level }
+      recordVeinLine(`PC VEIN ENROLL CAP shot=${n} gray=${gray} level=${level}`)
+    }
     try {
-      return { id: n, record: await veinSerial.enroll(id, undefined, 1) }
+      return { id: n, record: await veinSerial.enroll(id, undefined, 1, onCap) }
     }
     catch (e) {
       const reason = (e as Error).message
@@ -480,6 +511,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     consented.value = false
     shots.value = []
     remaining.value = VEIN_ENROLL_KEEP
+    brightness.value = null
   }
 
   return {
@@ -490,6 +522,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     outcome: readonly(outcome),
     shots: readonly(shots),
     remaining: readonly(remaining),
+    brightness: readonly(brightness),
     notice: readonly(notice),
     consented: readonly(consented),
     disabledReason,

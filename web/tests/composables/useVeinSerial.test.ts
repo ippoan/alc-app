@@ -931,6 +931,27 @@ describe('useVeinSerial', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
 
+    it('★ 撮影の明るさ (VEIN CAPLOG) を onCap へ渡す。撮れなかった回も。登録の外の CAPLOG は渡さない', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      const caps: Array<number | null> = []
+      const onCap = (cap: { gray: number | null }) => caps.push(cap.gray)
+      const p = vein.enroll(10, undefined, 1, onCap)
+      await reply(dev, 'VEIN CAPLOG 1-CHECK FINGER, gray = 26, 1 | [0]-Ir:18,10 Gray:21 | [1]-Ir:56,40 Gray:78 | XG_Create:0,1126,124\nVEIN RECORD 10 0 0102\nVEIN RECORD 10 END 2\n')
+      await expect(p).resolves.toEqual(new Uint8Array([1, 2]))
+      const miss = vein.enroll(11, undefined, 1, onCap)
+      const caught = miss.catch(e => e)
+      await reply(dev, 'VEIN CAPLOG 0-Gray:249 | [0]-Ir:5,10 Gray:27\nERR VEIN NO_FINGER\n')
+      expect(((await caught) as Error).message).toBe('NO_FINGER')
+      // 終わった後に届いた CAPLOG (照合など) は渡さない。onCap なしの登録も渡さない
+      dev.emit('VEIN CAPLOG [0]-Ir:9,9 Gray:99\n')
+      await vi.advanceTimersByTimeAsync(0)
+      const plain = vein.enroll(12, undefined, 1)
+      await reply(dev, 'VEIN CAPLOG [0]-Ir:9,9 Gray:98\nVEIN RECORD 12 0 01\nVEIN RECORD 12 END 1\n')
+      await plain
+      expect(caps).toEqual([78, 27])
+    })
+
     it('ERR VEIN RETAKE は reason RETAKE の Error', async () => {
       const dev = createMockPort()
       await connectDevice(dev)
