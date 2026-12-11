@@ -13,6 +13,7 @@ import {
   latestNoteText,
   liveNotes,
   noteInputError,
+  onSpotGenerationOf,
   originLabel,
   parseNoteTags,
   pendingOf,
@@ -114,5 +115,23 @@ describe('備考', () => {
     expect(latestNoteText([note('古い'), note('新しい\n備考'), note('取り下げ', 'x')])).toBe('新しい 備考')
     expect(latestNoteText([note('あ'.repeat(41))])).toBe(`${'あ'.repeat(40)}…`)
     expect(latestNoteText([note('あ'.repeat(40))])).toBe('あ'.repeat(40))
+  })
+})
+
+describe('その場で撮った記録の判定 (onSpotGenerationOf)', () => {
+  const gens = [g(3, { record_hash: 'h3', registered_device_id: 'dev-1' }), g(2, { record_hash: 'h2', registered_device_id: 'alarm:0123456789abcdef' }), g(1, { record_hash: 'h1', registered_device_id: 'dev-9' })]
+  const d = (state: string, record_hash: string | null, device_id = 'dev-1', generation = 3) => ({ device_id, generation, sync: { state, record_hash } }) as never
+
+  it('古い (stale) 報告の hash が、その端末で登録した別の世代の hash と同じなら、その世代の番号', () => {
+    expect(onSpotGenerationOf(d('stale', 'h2', 'alarm-0123456789abcdef'), gens)).toBe(2)
+  })
+
+  it('当たらない: 他の端末の世代・配っている世代と同じ・知らない hash・報告なし・済み・世代の一覧なし', () => {
+    expect(onSpotGenerationOf(d('stale', 'h1'), gens)).toBeNull()
+    expect(onSpotGenerationOf(d('stale', 'h3'), gens)).toBeNull()
+    expect(onSpotGenerationOf(d('stale', 'zz'), gens)).toBeNull()
+    expect(onSpotGenerationOf(d('stale', null), gens)).toBeNull()
+    expect(onSpotGenerationOf(d('synced', 'h2', 'alarm-0123456789abcdef'), gens)).toBeNull()
+    expect(onSpotGenerationOf(d('stale', 'h2'), undefined)).toBeNull()
   })
 })

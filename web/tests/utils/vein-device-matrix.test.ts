@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { VEIN_SYNC_REPORT_MIN_VERSION, REPORT_STALE_MS, appVersionText, buildMatrix, canReportSync, cellLabel, isReportStale, matrixSummaryText } from '~/utils/vein-device-matrix'
+import { VEIN_SYNC_REPORT_MIN_VERSION, REPORT_STALE_MS, appVersionText, buildMatrix, canReportSync, cellLabel, isReportStale, matrixSummaryText, onSpotText } from '~/utils/vein-device-matrix'
 
 // 端末・人はすべて合成値
 const dev = (id: string, v?: string, at = 0) => ({ device_id: id, label: id, entries: [], reported_at_ms: at, app_version: v })
@@ -41,8 +41,8 @@ describe('vein-device-matrix', () => {
     ]
     const { rows, summary } = buildMatrix(people, devices)
     expect(rows.map(r => r.person.name)).toEqual(['P2', 'P1', 'P3', 'P4'])
-    expect(summary).toEqual({ stalePeople: 1, noneCells: 1, oldDevices: 1, pendingByDevice: [1, 0, 0] })
-    expect(matrixSummaryText(summary)).toBe('⚠ 1 人 / 報告なし 1 マス / 版が古い端末 1 台')
+    expect(summary).toEqual({ stalePeople: 1, onSpotPeople: 0, noneCells: 1, oldDevices: 1, pendingByDevice: [1, 0, 0] })
+    expect(matrixSummaryText(summary)).toBe('⚠ 1 人 / 場 0 人 / 報告なし 1 マス / 版が古い端末 1 台')
     const [p2, p1, p3, p4] = rows
     expect(p2!.cells.map(c => `${c.abbr}${c.mark}`)).toEqual(['g4*⚠', '', 'g2印?'])
     expect(p2!.cells.map(c => c.pending)).toEqual([true, false, false])
@@ -56,5 +56,33 @@ describe('vein-device-matrix', () => {
     expect(p2!.cells[2]!.title).toContain('報告なし')
     expect(p3!.cells[0]!.title).toBe('読み込めませんでした')
     expect(p4!.cells[0]!.title).toBe('読み込み中')
+  })
+
+  it('★ 報告 hash が「その端末で登録した古い世代」の record_hash と同じなら ⚠ ではなく「g2場」。⚠ の人と数を分け、⚠ の並べ替えにも入れない', () => {
+    const devices = [dev('a', 'v0.0.710'), dev('b', 'v0.0.710')]
+    const sv = (id: string, hash: string | null, generation = 3) => served(id, 'base', 'stale', { generation, sync: { state: 'stale', slot: 1, record_hash: hash, record_updated_at: null, written_at: null, reported_at: null } })
+    const gens = [
+      { generation: 3, record_hash: 'h3', registered_device_id: 'a' },
+      { generation: 2, record_hash: 'h2', registered_device_id: 'a' },
+      { generation: 1, record_hash: 'h1', registered_device_id: 'x' },
+    ] as never
+    const people = [
+      { employeeId: 'p1', name: 'P1', gens, served: [sv('a', 'h2'), sv('b', 'h1')], error: null },
+      { employeeId: 'p2', name: 'P2', gens, served: [sv('a', 'hz'), sv('b', null)], error: null },
+      { employeeId: 'p3', name: 'P3', gens, served: [sv('a', 'h2'), sv('b', 'h3')], error: null },
+    ]
+    const { rows, summary } = buildMatrix(people, devices)
+    // ⚠ の P2 が上、P1 は a が「場」、b (他の端末の世代) は ⚠、P3 は a が場で b は他の端末の世代
+    expect(rows.map(r => r.person.name)).toEqual(['P1', 'P2', 'P3'])
+    expect(summary).toMatchObject({ stalePeople: 3, onSpotPeople: 2 })
+    expect(rows[0]!.cells.map(c => `${c.abbr}${c.mark}`)).toEqual(['g2場', 'g3⚠'])
+    expect(rows[0]!.cells[0]!.onSpot).toBe(2)
+    expect(rows[0]!.cells[0]!.title).toBe(`g3 承認済み・4 枚 / ${onSpotText(2)}`)
+    expect(rows[1]!.cells.map(c => c.onSpot)).toEqual([null, null])
+    expect(onSpotText(2)).toContain('その場で撮った記録で使用中')
+    // ⚠ が 場 だけの人は ⚠ に数えず、上にも上げない
+    const only = buildMatrix([{ employeeId: 'q', name: 'Q', gens, served: [sv('a', 'h2'), served('b', 'base', 'synced')], error: null }, { employeeId: 'r', name: 'R', gens, served: [sv('a', 'hz'), served('b', 'base', 'synced')], error: null }], devices)
+    expect(only.rows.map(r => r.person.name)).toEqual(['R', 'Q'])
+    expect(only.summary).toMatchObject({ stalePeople: 1, onSpotPeople: 1 })
   })
 })

@@ -1,5 +1,6 @@
-import type { ApiVeinGeneration, ApiVeinGenerationNote } from '~/utils/api'
+import type { ApiVeinGeneration, ApiVeinGenerationNote, ApiVeinServedDevice } from '~/utils/api'
 import { formatJst, removedSummary } from '~/utils/vein-trim-view'
+import { sameVeinDevice } from '~/utils/vein-device-label'
 
 /**
  * 指静脈の記録の世代の見せ方 (管理画面。Refs ippoan/alc-app#745)。人ごとのタブの世代の一覧と、承認待ちの一覧が同じ言い方を使う。
@@ -155,4 +156,16 @@ export function latestNoteText(notes: readonly ApiVeinGenerationNote[] | undefin
   if (!last) return null
   const chars = [...last.body.replace(/\s+/g, ' ')]
   return chars.length > 40 ? `${chars.slice(0, 40).join('')}…` : chars.join('')
+}
+
+/**
+ * その端末が、その場で撮った記録 (native。指紋互換の部分を守るため同期が書き換えない) を使い続けているか。
+ * 端末の報告 hash が古い (`stale`) のに、その端末で登録した世代 (別の世代・配っている世代以外) の記録 hash と同じなら、その世代の番号を返す。
+ * 当たらなければ null (本当に古い版のまま = ⚠)。印で記録を抜いた世代は hash が変わるので当たらない
+ */
+export function onSpotGenerationOf(d: Pick<ApiVeinServedDevice, 'device_id' | 'generation' | 'sync'>, gens: readonly ApiVeinGeneration[] | undefined): number | null {
+  const reported = d.sync.record_hash
+  if (d.sync.state !== 'stale' || !reported) return null
+  const hit = (gens ?? []).find(g => g.record_hash === reported && g.generation !== d.generation && sameVeinDevice(g.registered_device_id, d.device_id))
+  return hit?.generation ?? null
 }

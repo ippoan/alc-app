@@ -19,7 +19,8 @@ const props = defineProps<{
 const matrix = computed(() => buildMatrix(props.people, props.devices))
 const nowMs = computed(() => props.now ?? Date.now())
 
-function markClass(state: string | null, oldVersion: boolean): string {
+function markClass(state: string | null, oldVersion: boolean, onSpot: number | null): string {
+  if (onSpot !== null) return 'text-blue-700'
   if (state === 'synced') return 'text-green-700'
   if (state === 'stale') return 'text-amber-600'
   return oldVersion ? 'text-gray-300' : 'text-gray-500'
@@ -30,7 +31,7 @@ function markClass(state: string | null, oldVersion: boolean): string {
   <div v-if="people.length && devices.length" class="space-y-1 overflow-x-auto" data-testid="vdm-root">
     <p class="font-semibold" data-testid="vdm-summary">{{ matrixSummaryText(matrix.summary) }}</p>
     <p class="text-xs text-gray-500">
-      g3 = 配っている世代 / g4* = この端末だけ承認待ちの世代 (承認すると全端末が切り替わる) / 印 = 枚を外した記録 / 外 = 一時除外。✓ 書き直し済み / ⚠ 古い版のまま / ? 報告なし (端末の報告のとおり。マスに重ねると詳しく出ます)
+      g3 = 配っている世代 / g4* = この端末だけ承認待ちの世代 (承認すると全端末が切り替わる) / 印 = 枚を外した記録 / 外 = 一時除外。場 = この端末でその場で撮った記録を使用中 (指紋互換の部分を守るため書き換えていない。登録し直すと最新にそろう)。✓ 書き直し済み / ⚠ 古い版のまま / ? 報告なし (端末の報告のとおり。マスに重ねると詳しく出ます)
     </p>
     <table class="text-left text-xs">
       <thead class="text-gray-500">
@@ -58,7 +59,7 @@ function markClass(state: string | null, oldVersion: boolean): string {
             </template>
             <template v-else>
               <span data-testid="vdm-abbr">{{ c.abbr }}</span>
-              <span class="ml-0.5 font-bold" :class="markClass(c.state, c.oldVersion)" data-testid="vdm-mark">{{ c.mark }}</span>
+              <span class="ml-0.5 font-bold" :class="markClass(c.state, c.oldVersion, c.onSpot)" data-testid="vdm-mark">{{ c.mark }}</span>
             </template>
           </td>
         </tr>
