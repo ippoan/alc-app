@@ -118,7 +118,7 @@ function skip(delta: number) {
         data-testid="cam-rec-toggle"
         @click="toggle"
       >
-        {{ open ? '録画を閉じる' : `録画を見る (CH${rec.caps.value?.channel})` }}
+        {{ open ? '録画を閉じる' : `録画を見る (${rec.caps.value?.source === 'sd' ? 'SD' : `CH${rec.caps.value?.channel}`})` }}
       </button>
       <button
         v-if="rec.playing.value"

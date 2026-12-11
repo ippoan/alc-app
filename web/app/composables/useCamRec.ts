@@ -6,7 +6,9 @@ import type { Ref } from 'vue'
  * host は自分の分の映像だけを録画に切り替える (同じカメラを見ている他の人はライブのまま)。
  * メッセージは alc-cam の `docs/host-protocol.md` の「録画の再生」。
  *
- * - host はチャネルが開くと `caps` (`channel` = CH 番号) を送ってくる。届かない (NVR のチャンネルでない・古い host) なら `caps` は null
+ * - host はチャネルが開くと `caps` (`channel` = CH 番号、カメラの SD なら `source: "sd"`) を送ってくる。届かない
+ *   (録画機のチャンネルでも SD の読めるカメラでもない・古い host) なら `caps` は null
+ * - SD はファイルを読み込むまで映像が出ない。その間の知らせ (`note`) は `message` に出し、映像の位置が来たら消す
  * - `loadDays()` → `days` (新しい順)、`loadDay(date)` → `hours` (24 個の録画の有無)
  * - `play(from)` で再生 (`playing` / `pos`)、`live()` でライブに戻す。録画の終わり・失敗では host がライブに戻して `message` に理由
  * - `download(from, to)` で MP4 を取り出す (alc-cam の host 0.5.12〜)。host が録画機から MP4 を作って同じチャネルにバイナリで流し、
@@ -26,13 +28,17 @@ export interface CamRecDownload {
   message?: string
 }
 export interface CamRecCaps {
+  /** IDIS の録画機の CH 番号 (SD なら 0) */
   channel: number
+  /** 録画の出どころ: IDIS の録画機 / カメラの SD (TS-NS320W 系、alc-cam の host 0.5.13〜) */
+  source: 'nvr' | 'sd'
 }
 
 interface RecEvent {
   type?: string
   event?: string
   channel?: number
+  source?: string
   days?: unknown
   date?: string
   hours?: unknown
@@ -128,7 +134,7 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
     if (msg?.type !== 'rec') return
     switch (msg.event) {
       case 'caps':
-        caps.value = { channel: Number(msg.channel) || 0 }
+        caps.value = { channel: Number(msg.channel) || 0, source: msg.source === 'sd' ? 'sd' : 'nvr' }
         return
       case 'days':
         loading.value = ''
@@ -148,7 +154,13 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
         onDl(msg)
         return
       case 'pos':
-        if (playing.value && msg.time) pos.value = msg.time
+        if (playing.value && msg.time) {
+          pos.value = msg.time
+          message.value = ''
+        }
+        return
+      case 'note':
+        message.value = msg.message ?? ''
         return
       case 'error':
         loading.value = ''

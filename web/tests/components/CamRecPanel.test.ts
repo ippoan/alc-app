@@ -33,6 +33,14 @@ async function mount() {
 }
 
 describe('CamRecPanel', () => {
+  it('カメラの SD なら「録画を見る (SD)」', async () => {
+    const ch = new FakeChannel()
+    const [rec] = withSetup(() => useCamRec(shallowRef<any>(ch)))
+    ch.emit({ type: 'rec', event: 'caps', source: 'sd' })
+    const w = await mountSuspended(CamRecPanel, { props: { rec } })
+    expect(w.find('[data-testid="cam-rec-toggle"]').text()).toBe('録画を見る (SD)')
+  })
+
   it('開くと日を読み、一番新しい日の時間を出す。時を押すとその時の頭から再生', async () => {
     const { w, ch, sent } = await mount()
     expect(w.find('[data-testid="cam-rec-toggle"]').text()).toBe('録画を見る (CH3)')

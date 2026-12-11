@@ -35,9 +35,11 @@ describe('useCamRec', () => {
     const { rec, ch } = setup()
     expect(rec.caps.value).toBeNull()
     ch.emit('message', { type: 'rec', event: 'caps', channel: 3 })
-    expect(rec.caps.value).toEqual({ channel: 3 })
+    expect(rec.caps.value).toEqual({ channel: 3, source: 'nvr' })
     ch.emit('message', { type: 'rec', event: 'caps' })
-    expect(rec.caps.value).toEqual({ channel: 0 })
+    expect(rec.caps.value).toEqual({ channel: 0, source: 'nvr' })
+    ch.emit('message', { type: 'rec', event: 'caps', source: 'sd' })
+    expect(rec.caps.value).toEqual({ channel: 0, source: 'sd' })
   })
 
   it('rec 以外・読めない・知らない event は無視する', () => {
@@ -79,9 +81,15 @@ describe('useCamRec', () => {
     expect(rec.pos.value).toBe('')
     ch.emit('message', { type: 'rec', event: 'state', state: 'playing', from: '2026-12-10 12:00:00' })
     expect([rec.playing.value, rec.pos.value]).toEqual([true, '2026-12-10 12:00:00'])
+    // SD の読み込み中の知らせ (文言が無ければ空)。映像の位置が来たら消す
+    ch.emit('message', { type: 'rec', event: 'note' })
+    expect(rec.message.value).toBe('')
+    ch.emit('message', { type: 'rec', event: 'note', message: 'カメラの SD から録画を読み込んでいます…' })
+    expect(rec.message.value).toBe('カメラの SD から録画を読み込んでいます…')
     ch.emit('message', { type: 'rec', event: 'pos', time: '2026-12-10 12:00:01' })
     ch.emit('message', { type: 'rec', event: 'pos' })
     expect(rec.pos.value).toBe('2026-12-10 12:00:01')
+    expect(rec.message.value).toBe('')
     ch.emit('message', { type: 'rec', event: 'state', state: 'playing' })
     expect(rec.pos.value).toBe('')
 
@@ -131,11 +139,11 @@ describe('useCamRec', () => {
     ch.emit('message', { type: 'rec', event: 'caps', channel: 5 })
     expect(rec.caps.value).toBeNull()
     next.emit('message', { type: 'rec', event: 'caps', channel: 4 })
-    expect(rec.caps.value).toEqual({ channel: 4 })
+    expect(rec.caps.value).toEqual({ channel: 4, source: 'nvr' })
 
     app.unmount()
     next.emit('message', { type: 'rec', event: 'caps', channel: 7 })
-    expect(rec.caps.value).toEqual({ channel: 4 })
+    expect(rec.caps.value).toEqual({ channel: 4, source: 'nvr' })
   })
 
   describe('MP4 の取り出し', () => {
