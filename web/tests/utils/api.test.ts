@@ -76,6 +76,15 @@ import {
   createVeinRecordTrim,
   getVeinBaseTrimCandidates,
   getVeinServedDevices,
+  getVeinGenerations,
+  approveVeinGeneration,
+  revokeVeinGeneration,
+  rollbackVeinGeneration,
+  createVeinGenerationTrim,
+  revertVeinGenerationTrim,
+  getVeinGenerationNotes,
+  addVeinGenerationNote,
+  retractVeinGenerationNote,
   createVeinBaseTrim,
   revertVeinBaseTrim,
   revertVeinRecordTrim,
@@ -3732,7 +3741,7 @@ describe.skipIf(isLive)('指静脈の重複の通知と端末ごとの一時除�
 
   it('★ 各端末へ配っている記録: 管理者の token で GET (端末の一覧はカンマ区切りで付けたときだけ。404 は null)', async () => {
     initApi(API_BASE, () => 'admin-jwt')
-    const body = { employee_id: OTHER_ID, base: { updated_at: 'x', record_count: 6, record_hash: 'h', base_trim: null }, devices: [] }
+    const body = { employee_id: OTHER_ID, base: { generation: 3, generation_id: 'g3', updated_at: 'x', record_count: 6, record_hash: 'h', base_trim: null }, pending: [], devices: [] }
     mockFetch.mockResolvedValueOnce(okJson(body))
     await expect(getVeinServedDevices(OTHER_ID)).resolves.toEqual(body)
     expect(mockFetch.mock.calls[0][0]).toMatch(new RegExp(`/vein/templates/${OTHER_ID}/served-devices$`))
@@ -3773,6 +3782,69 @@ describe.skipIf(isLive)('指静脈の重複の通知と端末ごとの一時除�
     await revertVeinBaseTrim(OTHER_ID)
     expect(mockFetch.mock.calls[6][0]).toMatch(new RegExp(`/vein/templates/${OTHER_ID}/base-trim/revert$`))
     expect(mockFetch.mock.calls[6][1].method).toBe('POST')
+  })
+
+  it('★ 世代の印の応答 (created_at / created_by_user_id) は、画面の言い方 (trimmed_at / trimmed_by_user_id) にそろえる。印が無ければ null、世代の番号と id はそのまま', async () => {
+    initApi(API_BASE, () => 'admin-jwt')
+    const raw = { employee_id: OTHER_ID, generation: 3, generation_id: 'gen-3', record_kind: 'generation', templates: [], partner_source: null }
+    mockFetch.mockResolvedValueOnce(okJson({ ...raw, base_trim: { id: 't1', removed_indexes: [1], created_at: '2026-12-11T00:00:00Z', created_by_user_id: 'u1' } }))
+    await expect(getVeinBaseTrimCandidates(OTHER_ID)).resolves.toEqual({ ...raw, base_trim: { removed_indexes: [1], trimmed_at: '2026-12-11T00:00:00Z', trimmed_by_user_id: 'u1' } })
+    mockFetch.mockResolvedValueOnce(okJson({ ...raw, base_trim: { removed_indexes: [2] } }))
+    await expect(getVeinBaseTrimCandidates(OTHER_ID)).resolves.toMatchObject({ base_trim: { removed_indexes: [2], trimmed_at: '', trimmed_by_user_id: null } })
+    mockFetch.mockResolvedValueOnce(okJson({ ...raw, base_trim: null }))
+    await expect(getVeinBaseTrimCandidates(OTHER_ID)).resolves.toMatchObject({ generation: 3, generation_id: 'gen-3', base_trim: null })
+  })
+
+  it('★ 世代: 一覧は管理者の token で GET、承認・取り消し (allow_empty は付けたときだけ)・戻す・印・印を戻す・備考 (書く・一覧・取り下げ) は世代 id の口に POST する', async () => {
+    initApi(API_BASE, () => 'admin-jwt')
+    const call = (i: number) => ({ url: mockFetch.mock.calls[i][0] as string, init: mockFetch.mock.calls[i][1], body: mockFetch.mock.calls[i][1].body ? JSON.parse(mockFetch.mock.calls[i][1].body) : undefined })
+    mockFetch.mockResolvedValueOnce(okJson({ employee_id: OTHER_ID, generations: [{ id: 'g/1', generation: 1 }] }))
+    await expect(getVeinGenerations(OTHER_ID)).resolves.toEqual([{ id: 'g/1', generation: 1 }])
+    expect(call(0).url).toMatch(new RegExp(`/vein/templates/${OTHER_ID}/generations$`))
+    expect(new Headers(call(0).init.headers).get('Authorization')).toBe('Bearer admin-jwt')
+
+    mockFetch.mockResolvedValueOnce(ok204())
+    await approveVeinGeneration('g/1')
+    expect(call(1).url).toMatch(/\/vein\/generations\/g%2F1\/approve$/)
+    expect(call(1).init.method).toBe('POST')
+
+    mockFetch.mockResolvedValueOnce(ok204())
+    await revokeVeinGeneration('g1')
+    expect(call(2).url).toMatch(/\/vein\/generations\/g1\/revoke$/)
+    expect(call(2).body).toEqual({})
+    mockFetch.mockResolvedValueOnce(ok204())
+    await revokeVeinGeneration('g1', true)
+    expect(call(3).body).toEqual({ allow_empty: true })
+    mockFetch.mockResolvedValueOnce(errResponse(409, 'would_leave_no_approved_generation'))
+    await expect(revokeVeinGeneration('g1')).rejects.toThrow('would_leave_no_approved_generation')
+
+    mockFetch.mockResolvedValueOnce(okJson({ revoked_generation: 3, serving_generation: 2 }))
+    await expect(rollbackVeinGeneration(OTHER_ID)).resolves.toEqual({ revoked_generation: 3, serving_generation: 2 })
+    expect(call(5).url).toMatch(new RegExp(`/vein/templates/${OTHER_ID}/rollback$`))
+    expect(call(5).init.method).toBe('POST')
+
+    mockFetch.mockResolvedValueOnce(okJson({ generation: 3, trim: {} }))
+    await createVeinGenerationTrim('g1', [1, 4])
+    expect(call(6).url).toMatch(/\/vein\/generations\/g1\/trim$/)
+    expect(call(6).body).toEqual({ removed_indexes: [1, 4] })
+    mockFetch.mockResolvedValueOnce(ok204())
+    await revertVeinGenerationTrim('g1')
+    expect(call(7).url).toMatch(/\/vein\/generations\/g1\/trim\/revert$/)
+
+    mockFetch.mockResolvedValueOnce(okJson({ notes: [{ id: 'n1' }] }))
+    await expect(getVeinGenerationNotes('g1')).resolves.toEqual([{ id: 'n1' }])
+    expect(call(8).url).toMatch(/\/vein\/generations\/g1\/notes$/)
+    mockFetch.mockResolvedValueOnce(okJson({ id: 'n2' }))
+    await expect(addVeinGenerationNote('g1', '光が通りにくい', ['光'])).resolves.toEqual({ id: 'n2' })
+    expect(call(9).url).toMatch(/\/vein\/generations\/g1\/notes$/)
+    expect(call(9).body).toEqual({ body: '光が通りにくい', tags: ['光'] })
+    mockFetch.mockResolvedValueOnce(okJson({ id: 'n3' }))
+    await addVeinGenerationNote('g1', 'タグなし')
+    expect(call(10).body).toEqual({ body: 'タグなし', tags: [] })
+    mockFetch.mockResolvedValueOnce(ok204())
+    await retractVeinGenerationNote('n/1')
+    expect(call(11).url).toMatch(/\/vein\/generation-notes\/n%2F1\/retract$/)
+    expect(call(11).init.method).toBe('POST')
   })
 
   it('createVeinDeviceExclusion は管理者の token で社員・端末・理由を POST する (理由が無ければ送らない)', async () => {

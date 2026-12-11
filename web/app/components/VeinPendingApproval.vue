@@ -121,7 +121,7 @@ function versionOf(p: ApiVeinPendingModule): string {
     <template v-else>
       <p v-if="!pending.length" data-testid="vein-pending-empty" class="text-sm text-gray-500">未承認の登録はありません</p>
       <ul v-else class="divide-y border rounded-xl">
-        <li v-for="p in pending" :key="`${p.employee_id}:${p.device_id ?? ''}`">
+        <li v-for="p in pending" :key="p.generation_id ?? `${p.employee_id}:${p.device_id ?? ''}`">
           <button
             data-testid="vein-pending-row"
             class="w-full text-left px-3 py-2 text-sm"
@@ -131,12 +131,14 @@ function versionOf(p: ApiVeinPendingModule): string {
             <span class="font-medium">{{ p.name }}</span>
             <span class="ml-2 text-gray-500">{{ versionOf(p) }} 登録 / {{ veinDeviceLabel(p.registered_device_id, keyLabelOf(p.registered_device_id)) }}</span>
             <!-- 端末ごとの記録の承認待ち: 承認済みの記録はほかの端末で使えている。承認するとこの端末でも使える -->
+            <span v-if="p.generation !== undefined" data-testid="vein-pending-generation" class="ml-2 rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-800">g{{ p.generation }}</span>
             <span v-if="p.device_id" data-testid="vein-pending-device" class="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">その端末の分だけ</span>
           </button>
         </li>
       </ul>
       <div v-if="selected" class="mt-4">
         <p class="text-sm text-gray-700 mb-2">{{ selected.name }}さんを承認します。運行管理者が指を置いてください</p>
+        <p v-if="selected.generation !== undefined" data-testid="vein-pending-effect" class="text-xs text-gray-600 mb-2">承認すると全端末が次の同期で g{{ selected.generation }} に切り替わります (承認するまでは登録した端末だけが使います)</p>
         <button
           data-testid="vein-pending-approve"
           :disabled="busy || !veinSerial.isConnected.value"
