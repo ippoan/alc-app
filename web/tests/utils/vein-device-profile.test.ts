@@ -9,6 +9,11 @@ describe('parseVeinCapLog', () => {
     expect(parseVeinCapLog(CAPLOG)).toEqual({ recordGray: 60, matchGray: 97, recordTries: 2, matchTries: 2, lineW: false })
   })
 
+  it('bH= / bL= の項目が混ざっても Gray の読みは変わらない', () => {
+    expect(parseVeinCapLog('VEIN CAPLOG 0-Gray:127 | [0]-Ir:29,40 Gray:105 | bH=1760 | XG_Create:0,842,125 | [0]-Ir:72,10 Gray:61 | bL=323 | XG_Create:0,888,127'))
+      .toEqual({ recordGray: 105, matchGray: 61, recordTries: 2, matchTries: 1, lineW: false })
+  })
+
   it('行の途中に連結されて届いても読み、線の途切れ (lineW) を拾う', () => {
     const got = parseVeinCapLog(`14:15:08.180 ${CAPLOG} | &&&lineW:12`)
     expect(got?.matchGray).toBe(97)

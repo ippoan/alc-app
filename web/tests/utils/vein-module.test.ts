@@ -1447,7 +1447,7 @@ describe('素の照合の認証ログ (覚えから送る、Refs ippoan/alc-app#
 
   describe('reportVeinMatchEvent (照合 1 回の結果を日報のために預ける、Refs ippoan/alc-app#813)', () => {
     const flush = () => new Promise(r => setTimeout(r, 0))
-    const FULL = { ...FIELDS, threshold: 68, studyIndex: 3, learnedSlot: 13, gray: 61, ir: 62, frames: 1, xg: 1018, identMs: 186 }
+    const FULL = { ...FIELDS, threshold: 68, studyIndex: 3, learnedSlot: 13, gray: 61, ir: 62, frames: 1, xg: 1018, bh: 1760, bl: 323, identMs: 186 }
 
     it('★ 1:N の照合のたびに、結果の項目と当たった枠の持ち主を送る (値の無い項目は送らない)。不一致も送る', async () => {
       api.postVeinMatchEvent.mockClear()
@@ -1460,7 +1460,7 @@ describe('素の照合の認証ログ (覚えから送る、Refs ippoan/alc-app#
       const sent = api.postVeinMatchEvent.mock.calls.map(c => c[0])
       expect(sent).toEqual([
         { mode: 'identify', result: 'NOMATCH', captured_at: expect.any(String), via: 'FP', score: 0, thresholds: [65, 60, 78], fv_slot: 0, fp_slot: 18, firmware: '1.2.3' },
-        { mode: 'identify', result: 'IDENTIFIED', captured_at: expect.any(String), slot: 13, slot_employee_id: 'emp-9', via: 'FV', rule: 'A', score: 71, threshold: 68, thresholds: [65, 60, 78], fv_slot: 13, fp_slot: 12, learned_slot: 13, gray: 61, ir: 62, frames: 1, xg: 1018, ident_ms: 186, firmware: '1.2.3' },
+        { mode: 'identify', result: 'IDENTIFIED', captured_at: expect.any(String), slot: 13, slot_employee_id: 'emp-9', via: 'FV', rule: 'A', score: 71, threshold: 68, thresholds: [65, 60, 78], fv_slot: 13, fp_slot: 12, learned_slot: 13, gray: 61, ir: 62, frames: 1, xg: 1018, bh: 1760, bl: 323, ident_ms: 186, firmware: '1.2.3' },
       ])
       expect(api.postVeinMatchEvent.mock.calls[0]![1]).toBe('manager-device')
     })

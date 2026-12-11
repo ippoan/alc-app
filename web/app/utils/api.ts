@@ -1042,6 +1042,8 @@ export interface VeinMatchEvent {
   ir?: number
   frames?: number
   xg?: number
+  bh?: number
+  bl?: number
   ident_ms?: number
   error?: string
   firmware?: string
