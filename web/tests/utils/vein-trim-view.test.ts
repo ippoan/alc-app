@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { autoSelectBooks, baseTrimErrorText, maxRemovable, needsReenroll, reenrollListText, servedRecordText, servedSyncText, servedWarning } from '~/utils/vein-trim-view'
+import { autoSelectBooks, baseTrimErrorText, deviceRecordOf, judgedRecordText, maxRemovable, needsReenroll, reenrollListText, servedRecordText, servedSyncText, servedWarning } from '~/utils/vein-trim-view'
 
 const t = (index: number, verified: boolean | undefined, scores = [10, 10, 10]) => ({ index, self: { scores, pass: false, verified, rule: null }, partner: null, suggested: false })
 
@@ -76,5 +76,26 @@ describe('端末ごとの配信の表記 (Refs ippoan/alc-app#745)', () => {
     expect(servedWarning(bt(null))).toBeNull()
     expect(servedWarning(bt(false, 'device_trim'))).toBe('注意: 基から外した 2枚目 がこの端末に効いていません (端末ごとの印が優先されています)')
     expect(servedWarning(bt(false, 'device_record'))).toContain('端末ごとの記録が優先されています')
+  })
+})
+
+describe('判定する記録の選び方と印', () => {
+  const dv = (device_id: string, record_kind: string) => ({ device_id, record_kind }) as never
+  it('登録した端末の端末の記録 (own / other / trimmed) だけ選ぶ。alarm: と alarm- は同じ端末。基・除外・端末なし・登録端末不明は null', () => {
+    const list = [dv('dev-1', 'own'), dv('dev-2', 'base'), dv('alarm-0123', 'trimmed'), dv('dev-4', 'excluded'), dv('dev-5', 'other')]
+    expect(deviceRecordOf(list, 'dev-1')).toBe(list[0])
+    expect(deviceRecordOf(list, 'alarm:0123')).toBe(list[2])
+    expect(deviceRecordOf(list, 'dev-5')).toBe(list[4])
+    expect(deviceRecordOf(list, 'dev-2')).toBeNull()
+    expect(deviceRecordOf(list, 'dev-4')).toBeNull()
+    expect(deviceRecordOf(list, 'dev-9')).toBeNull()
+    expect(deviceRecordOf(list, null)).toBeNull()
+    expect(deviceRecordOf(null, 'dev-1')).toBeNull()
+  })
+
+  it('印: 基の記録 / 端末の記録 (日本時間) / 時刻なしは時刻を付けない', () => {
+    expect(judgedRecordText(null)).toBe('基の記録')
+    expect(judgedRecordText({ updatedAt: '2026-12-11T07:57:00Z' })).toBe('端末の記録 (12/11 16:57)')
+    expect(judgedRecordText({ updatedAt: null })).toBe('端末の記録')
   })
 })

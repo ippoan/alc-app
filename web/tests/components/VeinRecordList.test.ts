@@ -368,4 +368,74 @@ describe('VeinRecordList', () => {
     expect(first.map(c => c.text())).toEqual(['自⚠', '基?'])
     expect(first[1]!.attributes('title')).toContain('版が古い')
   })
+
+  // 登録した端末の記録で判定する (Refs ippoan/alc-app#745)。端末の記録があればそれ、無ければ基の記録
+  describe('判定する記録', () => {
+    const devServed = (kind: string, removed: number[] = []) => ({ ...served('dev-1', { record_kind: kind, updated_at: '2026-12-11T07:57:00Z', removed_indexes: removed }) })
+    const mockServed = (by: Record<string, Record<string, unknown>[]>) => api.getVeinServedDevices.mockImplementation(async (id: string) => ({ employee_id: id, base: {}, devices: by[id] ?? [] }))
+    const rowsOf = (w: Awaited<ReturnType<typeof mountList>>) => w.findAll('[data-testid="vrl-row"]')
+
+    it('★ 端末の記録がある行はその記録で判定し印が出る。無い行 (基・端末の報告なし・登録端末不明) は基の記録', async () => {
+      mockServed({
+        p1: [served('dev-1', { record_kind: 'base' })],
+        p2: [devServed('own')],
+        p3: [served('alarm-0123456789abcdef', { record_kind: 'other', source_device_id: 'dev-1', updated_at: '2026-12-11T01:00:00Z' })],
+        p4: [devServed('own')],
+      })
+      api.getVeinTrimCandidates.mockImplementation(async (id: string) => ({ employee_id: id, device_id: 'x', record_kind: 'own', templates: id === 'p2' ? [OK(0), OK(1), OK(2), OK(3), OK(4), OK(5)] : [OK(0), BAD(1), OK(2), OK(3), OK(4), OK(5)], partner_source: null, active_trim: null }))
+      const w = await mountList()
+      expect(api.getVeinTrimCandidates.mock.calls).toEqual([['p2', 'dev-1'], ['p3', 'alarm:0123456789abcdef']])
+      const rows = rowsOf(w)
+      expect(rows.map(r => r.find('[data-testid="vrl-source"]').text())).toEqual(['基の記録', '端末の記録 (12/11 16:57)', '端末の記録 (12/11 10:00)', '基の記録'])
+      // p2 は基の記録だと「候補 1 枚」だが、端末の記録は 6 枚とも合っている。p3 は基だと登録し直しだが端末の記録は 1 枚だけ合わない
+      expect(rows.map(r => r.find('[data-testid="vrl-status"]').text())).toEqual(['問題なし', '問題なし', '合わない枚 1 枚', '判定なし'])
+      expect(rows[1]!.findAll('[data-testid="vrl-book"]').map(b => b.text().replace(/\s+/g, ''))).toEqual(['1○A', '2○B', '3○A', '4○B', '5○A', '6○B'])
+      expect(w.find('[data-testid="vrl-reenroll-none"]').exists()).toBe(true)
+    })
+
+    it('★ 登録し直しの一覧は判定している記録で決まる (端末で登録し直した人は消え、端末の記録が合わない人は載る)', async () => {
+      mockServed({ p2: [devServed('own')], p3: [served('alarm-0123456789abcdef', { record_kind: 'own' })] })
+      api.getVeinTrimCandidates.mockImplementation(async (id: string) => ({ employee_id: id, device_id: 'x', record_kind: 'own', templates: id === 'p2' ? [BAD(0), BAD(1), BAD(2), OK(3), OK(4), OK(5)] : [OK(0), OK(1), OK(2), OK(3), OK(4), OK(5)], partner_source: null, active_trim: null }))
+      const w = await mountList()
+      // p3 は基の記録なら登録し直しだが、端末の記録は合っているので載らない。p2 は基の記録は 1 枚だけ合わないが、端末の記録は 3 枚合わない
+      expect(w.findAll('[data-testid="vrl-reenroll-row"]').map(r => r.text())).toEqual(['名前 p2 ・ 合わない枚 3/6 ・ 事務所'])
+      expect(rowsOf(w)[1]!.find('[data-testid="vrl-status"]').text()).toBe('登録し直し')
+    })
+
+    it('★ 端末の記録の行には基を書き換える操作を出さない (チェック・枚のチェック・選び直し・戻す・まとめて外す)。理由の短い文を添える。基の行は今まで通り', async () => {
+      mockServed({ p2: [devServed('trimmed', [1])] })
+      api.getVeinTrimCandidates.mockResolvedValue({ employee_id: 'p2', device_id: 'x', record_kind: 'own', templates: [OK(0), BAD(1), BAD(2), OK(3), OK(4), OK(5)], partner_source: null, active_trim: null })
+      const w = await mountList()
+      const rows = rowsOf(w)
+      // 端末の記録から外してある 2 枚目は除いて判定する (× は 3 枚目の 1 枚だけ)。基の行の「基を外した」表示は出さない
+      expect(rows[1]!.find('[data-testid="vrl-mismatch"]').text()).toBe('1')
+      expect(rows[1]!.find('[data-testid="vrl-status"]').text()).toBe('1 枚外し済み')
+      expect(rows[1]!.find('[data-testid="vrl-book-removed"]').text()).toBe('2× 外し済み')
+      expect(rows[1]!.find('[data-testid="vrl-check"]').element).toHaveProperty('disabled', true)
+      expect(rows[1]!.find<HTMLInputElement>('[data-testid="vrl-check"]').element.checked).toBe(false)
+      expect(rows[1]!.findAll<HTMLInputElement>('[data-testid="vrl-book-check"]').every(c => c.element.disabled && !c.element.checked)).toBe(true)
+      expect(rows[1]!.find('[data-testid="vrl-reselect"]').exists()).toBe(false)
+      expect(rows[1]!.find('[data-testid="vrl-trimmed"]').exists()).toBe(false)
+      expect(rows[1]!.find('[data-testid="vrl-revert"]').exists()).toBe(false)
+      expect(rows[1]!.find('[data-testid="vrl-limit"]').exists()).toBe(false)
+      expect(rows[1]!.find('[data-testid="vrl-device-note"]').text()).toContain('ここからは外せません')
+      expect(rows[0]!.find('[data-testid="vrl-device-note"]').exists()).toBe(false)
+      // 基の行 (p1・p3) は操作が出る。基の記録だと p2 も自動選択されるが、端末の記録の行なので対象にならない
+      expect(rows[2]!.find('[data-testid="vrl-reselect"]').exists()).toBe(true)
+      expect(w.find<HTMLButtonElement>('[data-testid="vrl-bulk"]').element.disabled).toBe(true)
+    })
+
+    it('端末の記録が読めなかったときは基の記録の判定のまま理由を出す。記録が無い (null) ときは基の記録のまま', async () => {
+      mockServed({ p1: [devServed('own')], p2: [devServed('own')] })
+      api.getVeinTrimCandidates.mockImplementation(async (id: string) => {
+        if (id === 'p1') throw new Error('API エラー (500)')
+        return null
+      })
+      const w = await mountList()
+      const rows = rowsOf(w)
+      expect(rows[0]!.find('[data-testid="vrl-error"]').text()).toBe('端末の記録を読み込めませんでした (基の記録で判定しています): API エラー (500)')
+      expect(rows.map(r => r.find('[data-testid="vrl-source"]').text())).toEqual(['基の記録', '基の記録', '基の記録', '基の記録'])
+      expect(rows[1]!.find('[data-testid="vrl-status"]').text()).toBe('枚を外す候補 1 枚')
+    })
+  })
 })

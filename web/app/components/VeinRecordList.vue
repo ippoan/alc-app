@@ -8,20 +8,23 @@ import {
   getVeinBaseTrimCandidates,
   listVeinDeviceExclusions,
   getVeinServedDevices,
+  getVeinTrimCandidates,
   listVeinFleet,
   revertVeinBaseTrim,
   type ApiVeinServedDevice,
   type ApiVeinTrimTemplate,
   type VeinFleetDevice,
 } from '~/utils/api'
-import { MIN_REMAIN, REENROLL_MIN, autoSelectBooks, baseTrimErrorText, bookLabel, markWithRule, maxRemovable, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText, formatJst, removedSummary, servedRecordText, servedSyncText, servedWarning } from '~/utils/vein-trim-view'
+import { MIN_REMAIN, REENROLL_MIN, autoSelectBooks, baseTrimErrorText, bookLabel, deviceRecordOf, judgedRecordText, markWithRule, maxRemovable, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText, formatJst, removedSummary, servedRecordText, servedSyncText, servedWarning } from '~/utils/vein-trim-view'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
 import { UNNAMED_DEVICE } from '~/utils/device-name'
 
 /**
  * 指静脈の登録を人ごとに見る (管理者のタブ。Refs ippoan/alc-app#745)。端末を選ばず、承認済みの乗務員 1 人が 1 行。
  * 登録した端末はサーバーの記録 (`GET /api/vein/module-templates` の `registered_device_id`) から取る (一時除外の「登録した端末以外」に使う)。
- * 本の判定は基の記録 (`GET /api/vein/templates/{id}/base-trim`) で見て、「抜く」は基の記録を書き換える (`POST .../base-trim`。全端末に効く)。
+ * 本の判定は、その人の登録した端末で実際に使っている記録で見る。その端末に端末ごとの記録 (`own` / `other` / `trimmed`) があれば
+ * `GET /api/vein/record-trims/candidates`、無ければ基の記録 (`GET /api/vein/templates/{id}/base-trim`)。どちらかは行の印に出す。
+ * 「抜く」は基の記録を書き換える (`POST .../base-trim`。全端末に効く) ので、基の記録を判定している行だけに出す
  * - 合わない本 1〜2 本: 基の記録から抜く候補 (自動で選ぶ)。3 本以上: 登録し直し (自動では選ばない)
  * - 抜けるのは最大 2 本・残り 4 本以上 (元の本が 4 本以下なら画面では抜けない。5 本なら 1 本まで)
  * - 「登録した端末以外から一時除外」: 端末の一覧のうち登録した端末以外の全端末へ一時除外を 1 人 1 クリックで
@@ -49,6 +52,11 @@ interface DevState {
   devices: ApiVeinServedDevice[] | null
 }
 
+/** 端末の記録を判定している行の印 (基の記録の行は null) */
+interface DeviceSource {
+  updatedAt: string | null
+}
+
 interface Row {
   employeeId: string
   name: string
@@ -56,7 +64,9 @@ interface Row {
   registered: string | null
   /** 抜いた本を除いた残りの本の判定 (判定・自動選択・合わない本の数はこれで見る) */
   templates: ApiVeinTrimTemplate[]
-  /** 基の記録から抜いている本 (元の記録の中の位置)。抜いていなければ空 */
+  /** 判定している記録が端末の記録のとき、その印 (基の記録なら null。基を書き換える操作は null の行だけ) */
+  device: DeviceSource | null
+  /** 抜いている本 (元の記録の中の位置。基の記録の行は基から抜いた本、端末の記録の行は端末の記録から外してある本)。無ければ空 */
   removed: number[]
   /** 外した時刻 (外していなければ null) */
   trimmedAt: string | null
@@ -126,6 +136,7 @@ async function load(): Promise<void> {
         employeeId: id,
         name: names.get(id) || '(名前不明)',
         registered: reg,
+        device: null,
         templates,
         removed,
         trimmedAt,
@@ -154,6 +165,7 @@ async function load(): Promise<void> {
         }
         // 端末ごとの配信も同じ並列で取る (上部の人 × 端末の表と、「端末」の欄が同じデータを使う)
         await fetchServed(built.get(id)!)
+        await applyDeviceRecord(built.get(id)!)
       }
     }
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, ids.length) }, worker))
@@ -169,6 +181,31 @@ async function load(): Promise<void> {
 
 onMounted(load)
 
+/**
+ * 登録した端末に端末の記録があれば、その記録の枚で判定し直す (無ければ基の記録のまま)。
+ * 取れなかったとき・記録が無い (404) ときは基の記録の判定のままにして、取れなかった理由を行に出す
+ */
+async function applyDeviceRecord(r: Row): Promise<void> {
+  const d = deviceRecordOf(r.dev.devices, r.registered)
+  if (!d || !r.registered) return
+  try {
+    const c = await getVeinTrimCandidates(r.employeeId, r.registered)
+    if (!c) return
+    const removed = d.removed_indexes
+    r.device = { updatedAt: d.updated_at }
+    r.all = c.templates
+    r.removed = removed
+    r.trimmedAt = null
+    r.templates = c.templates.filter(t => !removed.includes(t.index))
+    r.books = []
+    r.checked = false
+    r.reenroll = needsReenroll(r.templates)
+  }
+  catch (e) {
+    r.error = `端末の記録を読み込めませんでした (基の記録で判定しています): ${messageOf(e)}`
+  }
+}
+
 function mismatchCount(r: Row): number {
   return mismatchCountOf(r.templates)
 }
@@ -178,6 +215,7 @@ function statusOf(r: Row): string {
   if (r.all.length === 0) return '判定なし'
   if (r.removed.length > 0) return `${r.removed.length} 枚外し済み`
   if (r.reenroll) return '登録し直し'
+  if (r.device) return mismatchCount(r) === 0 ? '問題なし' : `合わない枚 ${mismatchCount(r)} 枚`
   if (!canTrim(r)) return `元の枚が ${r.all.length} 枚のため画面では外せません (登録し直し)`
   const n = mismatchCount(r)
   return n === 0 ? '問題なし' : `枚を外す候補 ${n} 枚`
@@ -188,8 +226,9 @@ function maxOf(r: Row): number {
   return maxRemovable(r.all.length)
 }
 
+/** 基の記録を判定している行だけが、基の記録から枚を外せる (端末の記録の行では外す操作を出さない) */
 function canTrim(r: Row): boolean {
-  return maxOf(r) > 0
+  return !r.device && maxOf(r) > 0
 }
 
 function toggleBook(r: Row, index: number, on: boolean): void {
@@ -353,7 +392,7 @@ function detailLink(r: Row) {
 <template>
   <div class="space-y-3 rounded-lg border border-gray-200 bg-white p-3 text-sm text-gray-800" data-testid="vrl-root">
     <p class="text-xs text-gray-600">
-      承認済みの乗務員ごとに、基の記録の枚の判定です (「外す」は基の記録から外すので全端末に効きます)。○ は端末の照合と同じ規則で本人の他の枚と合う枚、× は合わない枚、− はまったく似ていない枚です。合わない枚が 1〜2 枚の人は外す候補を選んであり、{{ REENROLL_MIN }} 枚以上の人は登録し直しです
+      承認済みの乗務員ごとに、登録した端末で使っている記録の枚の判定です (端末の記録があればそれ、無ければ基の記録。どちらかは各行に出します。「外す」は基の記録の行だけで、基の記録から外すので全端末に効きます)。○ は端末の照合と同じ規則で本人の他の枚と合う枚、× は合わない枚、− はまったく似ていない枚です。合わない枚が 1〜2 枚の人は外す候補を選んであり、{{ REENROLL_MIN }} 枚以上の人は登録し直しです
     </p>
     <p v-if="loadError" data-testid="vrl-load-error" class="text-red-600">{{ loadError }}</p>
     <p v-if="loading" class="text-gray-500">読み込み中...</p>
@@ -401,6 +440,7 @@ function detailLink(r: Row) {
             </td>
             <td class="py-2 pr-2" data-testid="vrl-registered">{{ deviceLabel(r.registered) }}</td>
             <td class="py-2 pr-2">
+              <span data-testid="vrl-source" class="mb-0.5 block text-gray-500">{{ judgedRecordText(r.device) }}</span>
               <template v-for="t in r.all" :key="t.index">
                 <span v-if="r.removed.includes(t.index)" data-testid="vrl-book-removed" class="mr-2 whitespace-nowrap text-gray-400">{{ t.index + 1 }}{{ markWithRule(t.self) }} 外し済み</span>
                 <span v-else data-testid="vrl-book" class="mr-2 inline-flex items-center gap-0.5 whitespace-nowrap">
@@ -414,12 +454,13 @@ function detailLink(r: Row) {
                 </span>
               </template>
               <span v-if="limitNote(r)" data-testid="vrl-limit" class="text-amber-700">{{ limitNote(r) }}</span>
-              <button v-if="mismatchCount(r) > 0" class="ml-1 text-gray-500 underline" data-testid="vrl-reselect" :disabled="busy" @click="reselect(r)">合わない枚を選ぶ</button>
+              <span v-if="r.device" data-testid="vrl-device-note" class="block text-gray-500">端末の記録の枚は、ここからは外せません (外す操作は基の記録の行だけです)</span>
+              <button v-if="mismatchCount(r) > 0 && !r.device" class="ml-1 text-gray-500 underline" data-testid="vrl-reselect" :disabled="busy" @click="reselect(r)">合わない枚を選ぶ</button>
             </td>
             <td class="py-2 pr-2" data-testid="vrl-mismatch">{{ mismatchCount(r) }}</td>
             <td class="py-2 pr-2" data-testid="vrl-status" :class="r.reenroll ? 'font-bold text-amber-700' : ''">{{ statusOf(r) }}</td>
             <td class="py-2 pr-2">
-              <template v-if="r.removed.length > 0">
+              <template v-if="r.removed.length > 0 && !r.device">
                 <span data-testid="vrl-trimmed">{{ removedSummary(r.removed) }}</span>
                 <span class="block text-xs text-gray-500" data-testid="vrl-trimmed-at">{{ formatJst(r.trimmedAt) }} に外しました</span>
                 <button data-testid="vrl-revert" :disabled="busy" class="mt-1 rounded border border-gray-300 px-2 py-0.5" @click="r.revertConfirm = true">外す前の {{ r.all.length }} 枚に戻す</button>
