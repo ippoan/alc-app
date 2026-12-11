@@ -215,21 +215,22 @@ describe('NormalMeasurement — 新版への載せ替えの申告 (Refs ippoan/a
       wrapper.unmount()
     })
 
-    it('★ 2 回目のタッチが先に終わっても、1 回目の応答を待っている間は外れたまま', async () => {
+    it('★ 照会中の 2 回目のタッチは受けない (測定の開始を 2 本立てない)。終われば次のタッチを受ける', async () => {
       const lookups = defer(getEmployeeByNfcIdMock)
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const wrapper = await mountView()
 
       tap(wrapper, 'test-card-0001')
       tap(wrapper, 'test-card-0002')
-      expect(lookups).toHaveLength(2)
-      lookups[1]!.reject(new Error('not found'))
-      await settle(wrapper)
+      expect(lookups).toHaveLength(1)
       expect(safe()).toBe(0)
 
       lookups[0]!.reject(new Error('not found'))
       await settle(wrapper)
       expect(safe()).toBe(1)
+
+      tap(wrapper, 'test-card-0002')
+      expect(lookups).toHaveLength(2)
       wrapper.unmount()
     })
   })
@@ -260,6 +261,22 @@ describe('NormalMeasurement — 新版への載せ替えの申告 (Refs ippoan/a
       await settle(wrapper)
       expect(wrapper.find('[data-testid="choice-alcohol"]').exists()).toBe(true)
       expect(safe()).toBe(0)
+      wrapper.unmount()
+    })
+
+    it('★ 照会中の「決定」の二度押しは受けない — 測定の開始は 1 本だけ (2026-12-11 の実測で 2 本立った)', async () => {
+      const lookups = defer(getEmployeeByCodeMock)
+      const wrapper = await mountView()
+      await openManualInput(wrapper)
+      await pressCode(wrapper, '001')
+      await submitCode(wrapper)
+      await submitCode(wrapper)
+      expect(lookups).toHaveLength(1)
+
+      lookups[0]!.resolve(EMPLOYEE)
+      await settle(wrapper)
+      expect(startMeasurementMock).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('[data-testid="choice-alcohol"]').exists()).toBe(true)
       wrapper.unmount()
     })
 
@@ -297,6 +314,19 @@ describe('NormalMeasurement — 新版への載せ替えの申告 (Refs ippoan/a
       await wrapper.vm.$nextTick()
       expect(nfcShown(wrapper)).toBe(false)
       expect(safe()).toBe(0)
+      wrapper.unmount()
+    })
+
+    it('★ 照会中に届いた社員証からの開始は受けない (false を返し、測定の開始を 2 本立てない)', async () => {
+      const starts = defer(startMeasurementMock)
+      const wrapper = await mountView()
+
+      const first = exposed(wrapper).startForEmployee('emp-9', 'テスト花子')
+      expect(await exposed(wrapper).startForEmployee('emp-9', 'テスト花子')).toBe(false)
+      expect(starts).toHaveLength(1)
+
+      starts[0]!.resolve({ id: 'measurement-1' })
+      expect(await first).toBe(true)
       wrapper.unmount()
     })
 
