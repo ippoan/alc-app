@@ -36,7 +36,7 @@ import {
   type ApiVeinTrimScore,
   type ApiVeinTrimTemplate,
 } from '~/utils/api'
-import { MAX_TRIM, autoSelectBooks, bookLabel, isMismatch, mismatchedWorstFirst, selfMark, selfScoreText, strictText } from '~/utils/vein-trim-view'
+import { MAX_TRIM, autoSelectBooks, bookLabel, mismatchCountOf, mismatchedWorstFirst, needsReenroll, selfMark, selfScoreText, strictText } from '~/utils/vein-trim-view'
 
 const config = useRuntimeConfig()
 const route = useRoute()
@@ -167,7 +167,9 @@ function selectMismatched(): void {
 }
 
 /** 合わない本の数 (3 本以上なら上限の案内を出す) */
-const mismatchCount = computed(() => (candidates.value?.templates ?? []).filter(isMismatch).length)
+const mismatchCount = computed(() => mismatchCountOf(candidates.value?.templates ?? []))
+/** 合わない本が 3 本以上: 自動選択せず登録し直しを勧める */
+const reenroll = computed(() => noPartner && needsReenroll(candidates.value?.templates ?? []))
 
 /** 相手なしは 2 本まで: 上限に達したら選んでいない本のチェックを無効にする */
 function checkDisabled(index: number): boolean {
@@ -305,7 +307,10 @@ onMounted(() => {
               >
                 合わない本を選ぶ
               </button>
-              <p v-if="mismatchCount > MAX_TRIM" data-testid="vt-limit" class="text-sm text-amber-700">
+              <p v-if="reenroll" data-testid="vt-reenroll" class="text-sm font-semibold text-amber-700">
+                合わない本が {{ mismatchCount }} 本あります。登録し直しをおすすめします (抜くのは {{ MAX_TRIM }} 本までで、自動では選びません)
+              </p>
+              <p v-else-if="mismatchCount > MAX_TRIM" data-testid="vt-limit" class="text-sm text-amber-700">
                 合わない本が {{ mismatchCount }} 本あります。抜くのは {{ MAX_TRIM }} 本までです
               </p>
               <p data-testid="vt-note" class="text-xs text-gray-500">

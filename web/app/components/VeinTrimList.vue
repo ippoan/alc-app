@@ -6,7 +6,7 @@ import {
   type ApiVeinActiveTrim,
   type ApiVeinTrimTemplate,
 } from '~/utils/api'
-import { MAX_TRIM, autoSelectBooks, bookLabel, isMismatch, markWithRule, mismatchedWorstFirst } from '~/utils/vein-trim-view'
+import { MAX_TRIM, REENROLL_MIN, autoSelectBooks, bookLabel, markWithRule, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText } from '~/utils/vein-trim-view'
 
 /**
  * 端末 1 台の「記録の本の確認」の一覧 (Refs ippoan/alc-app#745)。管理者のタブ「端末の指静脈」の端末ごとの枠から開く。
@@ -16,6 +16,8 @@ import { MAX_TRIM, autoSelectBooks, bookLabel, isMismatch, markWithRule, mismatc
  */
 const props = defineProps<{
   deviceId: string
+  /** 端末の名前 (登録し直しの一覧に出す。無ければ端末の id) */
+  deviceLabel?: string
   /** 承認済みの乗務員 (id と名前) */
   people: { employeeId: string, name: string }[]
 }>()
@@ -30,6 +32,8 @@ interface Row {
   activeTrim: ApiVeinActiveTrim | null
   /** 抜く本 (`index`、最大 MAX_TRIM) */
   books: number[]
+  /** 登録し直しが要る人 (合わない本が 3 本以上) か */
+  reenroll: boolean
   /** この人の本を抜く対象にするか */
   checked: boolean
   error: string | null
@@ -50,7 +54,7 @@ function messageOf(e: unknown): string {
 /** 1 人分の行を作る。合わない本が無い人は選ばない */
 function makeRow(employeeId: string, name: string, templates: ApiVeinTrimTemplate[], activeTrim: ApiVeinActiveTrim | null): Row {
   const books = autoSelectBooks(templates)
-  return { employeeId, name, templates, activeTrim, books, checked: books.length > 0, error: null, done: false }
+  return { employeeId, name, templates, activeTrim, books, reenroll: needsReenroll(templates), checked: books.length > 0, error: null, done: false }
 }
 
 async function load(): Promise<void> {
@@ -106,7 +110,7 @@ const targets = computed(() => rows.value.filter(r => r.checked && r.books.lengt
 const totalBooks = computed(() => targets.value.reduce((n, r) => n + r.books.length, 0))
 
 function mismatchCount(row: Row): number {
-  return row.templates.filter(isMismatch).length
+  return mismatchCountOf(row.templates)
 }
 
 /** 合わない本を悪い順に最大 2 本に選び直す */
@@ -159,6 +163,23 @@ async function revert(row: Row): Promise<void> {
   }
 }
 
+/** 登録し直しが要る人 */
+const reenrollRows = computed(() => rows.value.filter(r => r.reenroll))
+const copyMessage = ref<string | null>(null)
+
+/** 登録し直しが要る人の一覧をクリップボードへ (現場に送る) */
+async function copyReenroll(): Promise<void> {
+  const label = props.deviceLabel || props.deviceId
+  const text = reenrollListText(reenrollRows.value.map(r => ({ name: r.name, deviceLabel: label, mismatch: mismatchCount(r), total: r.templates.length })))
+  try {
+    await navigator.clipboard.writeText(text)
+    copyMessage.value = 'コピーしました'
+  }
+  catch {
+    copyMessage.value = 'コピーできませんでした'
+  }
+}
+
 function detailLink(row: Row) {
   return { path: '/admin/vein-exclusions', query: { employee_id: row.employeeId, device_id: props.deviceId } }
 }
@@ -172,6 +193,18 @@ function detailLink(row: Row) {
       <p v-if="loadError" data-testid="vtl-load-error" class="text-red-600">{{ loadError }}</p>
       <p v-if="loading" class="text-gray-500">読み込み中...</p>
       <p v-else-if="rows.length === 0 && !loadError" data-testid="vtl-empty" class="text-gray-500">この端末に配っている承認済みの記録はありません</p>
+
+      <div v-if="!loading" data-testid="vtl-reenroll" class="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-2">
+        <p class="font-semibold text-amber-800">登録し直しが要る人 (合わない本が {{ REENROLL_MIN }} 本以上)</p>
+        <p v-if="reenrollRows.length === 0" data-testid="vtl-reenroll-none" class="text-xs text-gray-600">ありません</p>
+        <template v-else>
+          <ul class="text-xs">
+            <li v-for="r in reenrollRows" :key="r.employeeId" data-testid="vtl-reenroll-row">{{ r.name }} ・ 合わない本 {{ mismatchCount(r) }}/{{ r.templates.length }} ・ {{ props.deviceLabel || props.deviceId }}</li>
+          </ul>
+          <button data-testid="vtl-reenroll-copy" class="rounded border border-gray-400 px-2 py-0.5 text-xs" @click="copyReenroll">一覧をコピー</button>
+          <span v-if="copyMessage" data-testid="vtl-reenroll-copied" class="ml-2 text-xs text-green-700">{{ copyMessage }}</span>
+        </template>
+      </div>
 
       <table v-if="rows.length" class="w-full text-left">
         <thead class="text-gray-500">
@@ -190,6 +223,7 @@ function detailLink(row: Row) {
             </td>
             <td class="py-2 pr-2">
               <NuxtLink :to="detailLink(r)" data-testid="vtl-detail" class="text-blue-700 underline">{{ r.name }}</NuxtLink>
+              <span v-if="r.reenroll" data-testid="vtl-reenroll-mark" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-800">登録し直し</span>
               <p v-if="r.error" data-testid="vtl-error" class="text-xs text-red-600">{{ r.error }}</p>
               <p v-else-if="r.done" class="text-xs text-green-700">抜きました</p>
             </td>
