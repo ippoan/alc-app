@@ -122,12 +122,17 @@ function next() {
 
 <template>
   <div class="bg-white rounded-2xl p-4 shadow-sm">
-    <h2 class="text-lg font-semibold text-gray-700 mb-2">指静脈の登録</h2>
+    <!-- 1 の段は見出しを NFC の状態と同じ行に置く (縦の短い画面でもキーパッドの「決定」まで収める) -->
+    <h2 v-if="employeeId" class="text-lg font-semibold text-gray-700 mb-2">指静脈の登録</h2>
 
     <!-- 1: カードをかざす / 社員番号を打つ -->
     <template v-if="!employeeId">
       <!-- 縦の短い画面でもキーパッドの「決定」まで 1 画面に収まるよう、カードの枠は小さい方で出す -->
-      <NfcStatus license-only compact @read="onNfcRead" />
+      <NfcStatus license-only compact @read="onNfcRead">
+        <template #title>
+          <h2 class="text-lg font-semibold text-gray-700 mr-auto">指静脈の登録</h2>
+        </template>
+      </NfcStatus>
       <div class="mt-2">
         <p class="text-sm text-gray-500 mb-1">カードが無いときは社員番号を入力</p>
         <EmployeeCodeKeypad v-model="code" @submit="submitCode" />
