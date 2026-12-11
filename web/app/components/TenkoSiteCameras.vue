@@ -8,9 +8,17 @@ import { errorText } from '~/utils/cam-clips'
  * 遠隔点呼の通話中に、乗務員の端末 (kiosk) が置かれた拠点のカメラを映す。
  * kiosk の端末 ID (signaling が kiosk の鍵の sub = `alarm:<fingerprint>` を渡す) を `device_ids` に含むカメラを全部 `CamLiveTile` (roomId = camera.id) で出す。
  * 通話を終えて外される (unmount) と、タイルごと切れる。端末 ID が変わったら引き直す。
+ * システム管理者の画面共有でも、共有している端末の ID (screen-sys- の部屋に入った鍵の sub) を渡して、映像の横に縦に積む (`stacked`)。
  * `deviceId` を渡さなければ、席の鍵で見られるカメラを全部並べる (運行管理者の ≡ の「拠点カメラ」)。そのときは自動では繋がず、「接続」で繋ぐ
  */
-const props = defineProps<{ deviceId?: string }>()
+const props = defineProps<{
+  deviceId?: string
+  /**
+   * システム管理者の画面共有の映像の横に置く形 (白い背景)。紐づくカメラが何台あっても映すのは選んだ 1 台だけ
+   * (名前のボタンで切り替える。最初は 1 台目)。6 台を同時に繋ぐと重く、映像の横に収まらないため
+   */
+  stacked?: boolean
+}>()
 
 const { accessToken } = useAuth()
 const { getManagerJwt } = useManagerDeviceToken()
@@ -47,11 +55,17 @@ async function load(deviceId: string | undefined) {
 }
 
 watch(() => props.deviceId, id => load(id), { immediate: true })
+
+/** `stacked` のとき映しているカメラ (一覧に無くなったら 1 台目に戻す) */
+const selectedId = ref<string | null>(null)
+const selectedCamera = computed(() => cameras.value.find(c => c.id === selectedId.value) ?? cameras.value[0])
+/** 並べるタイル (`stacked` は選んだ 1 台だけ) */
+const shownCameras = computed(() => props.stacked ? cameras.value.filter(c => c === selectedCamera.value) : cameras.value)
 </script>
 
 <template>
   <div class="space-y-2" data-testid="site-cameras">
-    <h3 class="text-xs font-semibold text-gray-300">拠点カメラ</h3>
+    <h3 class="text-xs font-semibold" :class="stacked ? 'text-gray-600' : 'text-gray-300'">拠点カメラ</h3>
     <p v-if="loading" class="text-xs text-gray-400" data-testid="site-cameras-loading">読み込み中...</p>
     <div v-else-if="error" class="rounded-lg bg-red-50 border border-red-200 px-2 py-1 text-xs text-red-700" data-testid="site-cameras-error">
       {{ error }}
@@ -59,15 +73,28 @@ watch(() => props.deviceId, id => load(id), { immediate: true })
     <p v-else-if="cameras.length === 0" class="text-xs text-gray-400" data-testid="site-cameras-empty">
       {{ deviceId ? 'この端末に紐づくカメラはありません' : '見られるカメラはありません' }}
     </p>
-    <div v-else :class="deviceId ? 'flex gap-2 overflow-x-auto' : 'grid gap-3 sm:grid-cols-2'">
-      <CamLiveTile
+    <div v-if="stacked && cameras.length > 1 && !loading && !error" class="flex flex-wrap gap-1" data-testid="site-cameras-picker">
+      <button
         v-for="c in cameras"
+        :key="c.id"
+        type="button"
+        class="px-2 py-1 rounded-lg text-xs border transition-colors"
+        :class="c === selectedCamera ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'"
+        data-testid="site-cameras-pick"
+        @click="selectedId = c.id"
+      >
+        {{ c.name }}
+      </button>
+    </div>
+    <div v-if="!loading && !error && cameras.length > 0" :class="stacked ? 'flex flex-col gap-2' : deviceId ? 'flex gap-2 overflow-x-auto' : 'grid gap-3 sm:grid-cols-2'">
+      <CamLiveTile
+        v-for="c in shownCameras"
         :key="c.id"
         :room-id="c.id"
         :label="c.name"
         :auto-connect="!!deviceId"
         :get-token="getSeatToken"
-        :class="deviceId ? 'w-80 shrink-0' : ''"
+        :class="stacked ? 'w-full' : deviceId ? 'w-80 shrink-0' : ''"
       />
     </div>
   </div>
