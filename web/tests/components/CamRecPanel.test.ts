@@ -97,4 +97,55 @@ describe('CamRecPanel', () => {
     await nextTick()
     expect(w.find('[data-testid="cam-rec-no-days"]').exists()).toBe(true)
   })
+
+  it('シークバー: 録画のある時間に色、離した所から再生、再生中は位置に付いていく、±1 分', async () => {
+    const { w, ch, sent } = await mount()
+    await w.find('[data-testid="cam-rec-toggle"]').trigger('click')
+    ch.emit({ type: 'rec', event: 'days', days: ['2026-12-11'] })
+    await nextTick()
+    expect(w.find('[data-testid="cam-rec-seek"]').exists()).toBe(false)
+    ch.emit({ type: 'rec', event: 'day', date: '2026-12-11', hours: Array.from({ length: 24 }, (_, h) => h < 15) })
+    await nextTick()
+    const bar = w.find('[data-testid="cam-rec-seek-bar"]')
+    expect(bar.attributes('style')).toContain('linear-gradient')
+    expect(w.find('[data-testid="cam-rec-seek-time"]').text()).toBe('00:00:00')
+
+    // 動かしている間は時刻だけ変わり、離したらそこから再生
+    // テストの DOM は range の値を 100 で切るので、値は直接与える
+    Object.defineProperty(bar.element, 'value', { value: '30600', writable: true, configurable: true })
+    await bar.trigger('input')
+    expect(w.find('[data-testid="cam-rec-seek-time"]').text()).toBe('08:30:00')
+    expect(sent().some(m => m.action === 'play')).toBe(false)
+    await bar.trigger('change')
+    expect(sent().at(-1)).toEqual({ type: 'rec', action: 'play', from: '2026-12-11T08:30:00' })
+
+    // 再生中は位置に付いていく (別の日の位置では動かさない)
+    ch.emit({ type: 'rec', event: 'state', state: 'playing', from: '2026-12-11 08:30:00' })
+    ch.emit({ type: 'rec', event: 'pos', time: '2026-12-11 08:31:05' })
+    await nextTick()
+    expect(w.find('[data-testid="cam-rec-seek-time"]').text()).toBe('08:31:05')
+
+    await w.find('[data-testid="cam-rec-forward"]').trigger('click')
+    expect(sent().at(-1)).toEqual({ type: 'rec', action: 'play', from: '2026-12-11T08:32:05' })
+    await w.find('[data-testid="cam-rec-back"]').trigger('click')
+    expect(sent().at(-1)).toEqual({ type: 'rec', action: 'play', from: '2026-12-11T08:30:05' })
+
+    ch.emit({ type: 'rec', event: 'pos', time: '2026-12-12 00:00:01' })
+    await nextTick()
+    // 日をまたいだ位置: 入れた時刻 (最後に飛んだ所) に戻す
+    expect(w.find('[data-testid="cam-rec-seek-time"]').text()).toBe('00:00:00')
+
+    // 再生していなければ入れた時刻から ±1 分。0:00 より前・23:59:59 より後には行かない
+    ch.emit({ type: 'rec', event: 'state', state: 'live' })
+    await nextTick()
+    await w.find('[data-testid="cam-rec-time"]').setValue('00:00:30')
+    await w.find('[data-testid="cam-rec-back"]').trigger('click')
+    expect(sent().at(-1)).toEqual({ type: 'rec', action: 'play', from: '2026-12-11T00:00:00' })
+    await w.find('[data-testid="cam-rec-time"]').setValue('23:59:30')
+    await w.find('[data-testid="cam-rec-forward"]').trigger('click')
+    expect(sent().at(-1)).toEqual({ type: 'rec', action: 'play', from: '2026-12-11T23:59:59' })
+    await w.find('[data-testid="cam-rec-time"]').setValue('')
+    await w.find('[data-testid="cam-rec-forward"]').trigger('click')
+    expect(sent().at(-1)).toEqual({ type: 'rec', action: 'play', from: '2026-12-11T00:01:00' })
+  })
 })

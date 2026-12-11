@@ -2,7 +2,8 @@
 /**
  * カメラのタイルの下の「録画を見る」(IDIS の録画機のチャンネルのカメラだけ。`useCamRec`)。
  * 開くと録画のある日を読み、日を選ぶと 0〜23 時の録画の有無を出す。時を押すとその時の頭から、時刻を入れて「ここから再生」でその時刻から、
- * タイルの映像のまま再生する (自分の分だけ。他の人はライブのまま)。「ライブに戻る」で戻す。
+ * シークバー (その日の 0:00〜24:00。録画のある時間に色) で離した所から、タイルの映像のまま再生する (自分の分だけ。他の人はライブのまま)。
+ * 再生中はつまみが再生の位置に付いていく (動かしている間は止める)。±1 分で前後に飛ぶ。「ライブに戻る」で戻す。
  */
 import type { useCamRec } from '~/composables/useCamRec'
 
@@ -32,6 +33,55 @@ function playHour(h: number) {
 
 function playAt() {
   if (r.day.value && time.value) r.play(`${r.day.value}T${time.value}`)
+}
+
+const DAY_SECS = 86_400
+
+function hms(sec: number) {
+  return `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec / 60) % 60)}:${pad(sec % 60)}`
+}
+
+/** 再生の位置 (選んだ日の秒)。再生していない・別の日なら null */
+const posSec = computed(() => {
+  const p = r.pos.value
+  if (!r.playing.value || !p.startsWith(`${r.day.value} `)) return null
+  const [h, m, s] = p.slice(11).split(':').map(Number)
+  return h! * 3600 + m! * 60 + s!
+})
+
+/** つまみを動かしている間の値 (離すまで再生の位置で上書きしない) */
+const dragging = ref<number | null>(null)
+const seekValue = computed(() => dragging.value ?? posSec.value ?? 0)
+
+/** 録画のある時間に色を付けた帯 (1 時間 = 1/24) */
+const seekBackground = computed(() => {
+  const hours = r.hours.value ?? []
+  const stops = hours.map((has, h) => {
+    const c = has ? '#93c5fd' : '#e5e7eb'
+    return `${c} ${(h / 24) * 100}% ${((h + 1) / 24) * 100}%`
+  })
+  return stops.length ? `linear-gradient(to right, ${stops.join(', ')})` : '#e5e7eb'
+})
+
+function seekTo(sec: number) {
+  dragging.value = null
+  const t = hms(Math.min(Math.max(Math.round(sec), 0), DAY_SECS - 1))
+  time.value = t
+  r.play(`${r.day.value}T${t}`)
+}
+
+function onSeekInput(ev: Event) {
+  dragging.value = Number((ev.target as HTMLInputElement).value)
+}
+
+function onSeekChange(ev: Event) {
+  seekTo(Number((ev.target as HTMLInputElement).value))
+}
+
+/** 今の位置 (再生していなければ入れた時刻) から ±秒 */
+function skip(delta: number) {
+  const [h, m, s] = (time.value || '00:00:00').split(':').map(Number)
+  seekTo((posSec.value ?? (h! * 3600 + m! * 60 + (s ?? 0))) + delta)
 }
 </script>
 
@@ -95,6 +145,31 @@ function playAt() {
         >
           {{ h }}
         </button>
+      </div>
+
+      <div v-if="rec.hours.value && rec.hours.value.length" class="space-y-1" data-testid="cam-rec-seek">
+        <input
+          type="range"
+          min="0"
+          :max="DAY_SECS - 1"
+          step="1"
+          :value="seekValue"
+          class="w-full h-2 rounded appearance-none cursor-pointer"
+          :style="{ background: seekBackground }"
+          aria-label="録画の時刻"
+          data-testid="cam-rec-seek-bar"
+          @input="onSeekInput"
+          @change="onSeekChange"
+        >
+        <div class="flex items-center justify-between text-gray-500">
+          <span>0:00</span>
+          <span class="flex items-center gap-2">
+            <button type="button" class="px-2 rounded border border-gray-300" data-testid="cam-rec-back" @click="skip(-60)">-1分</button>
+            <span class="text-gray-700 tabular-nums" data-testid="cam-rec-seek-time">{{ hms(seekValue) }}</span>
+            <button type="button" class="px-2 rounded border border-gray-300" data-testid="cam-rec-forward" @click="skip(60)">+1分</button>
+          </span>
+          <span>24:00</span>
+        </div>
       </div>
 
       <div v-if="rec.day.value" class="flex items-center gap-2">
