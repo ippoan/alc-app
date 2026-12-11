@@ -34,6 +34,7 @@ const api = vi.hoisted(() => ({
   createVeinRecordTrim: vi.fn(),
   revertVeinRecordTrim: vi.fn(),
   listVeinRecordTrims: vi.fn(),
+  listVeinFleet: vi.fn(),
 }))
 vi.mock('~/utils/api', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
@@ -65,6 +66,7 @@ beforeEach(() => {
   api.createVeinRecordTrim.mockReset().mockResolvedValue({ id: 't-new', employee_id: B, device_id: DEV, removed_indexes: [1], created_at: '2026-12-02T00:00:00Z', created_by_user_id: null })
   api.revertVeinRecordTrim.mockReset().mockResolvedValue(undefined)
   api.listVeinRecordTrims.mockReset().mockResolvedValue([])
+  api.listVeinFleet.mockReset().mockResolvedValue({ devices: [] })
 })
 
 /** B の記録の本 3 本。本 2 (index 1) が A と一致して勧められている */
@@ -206,10 +208,11 @@ describe('pages/admin/vein-exclusions — 紛れている本を抜く (Refs ippo
     expect(rows[0]!.text()).toContain('alarm:ffff')
     expect(rows[0]!.text()).toContain('本 1, 本 3')
     expect(rows[1]!.text()).toContain('-')
-    api.listVeinRecordTrims.mockResolvedValue([])
+    // その人の全端末の印を 1 回で戻す (同じ人の 2 件とも)
+    api.listVeinRecordTrims.mockResolvedValueOnce([TRIM_ROW, { ...TRIM_ROW, id: 't2' }]).mockResolvedValue([])
     await wrapper.find('[data-testid="vt-list-revert"]').trigger('click')
     await flushPromises()
-    expect(api.revertVeinRecordTrim).toHaveBeenCalledWith('t1')
+    expect(api.revertVeinRecordTrim.mock.calls).toEqual([['t1'], ['t2']])
     expect(api.getVeinTrimCandidates).not.toHaveBeenCalled()
     expect(wrapper.find('[data-testid="vt-empty"]').text()).toBe('本を抜いている記録はありません')
 
@@ -366,22 +369,50 @@ describe('pages/admin/vein-exclusions', () => {
       expect(w3.find('[data-testid="vt-limit"]').text()).toBe('合わない本が 3 本あります。抜くのは 2 本までです')
     })
 
-    it('★ チェックした本を「選んだ本を抜く」で抜き、効いている抜きは「元に戻す」で戻す', async () => {
-      api.getVeinTrimCandidates.mockResolvedValue(NO_PARTNER)
+    it('★ 「選んだ本を抜く」は全端末へ: 確認に端末ごとの本を出し (選んだ本はこの端末だけその番号、他の端末はその端末の記録の判定)、OK で抜く。元に戻すはその人の全端末の印を戻す', async () => {
+      const OTHER_DEV = 'dev-2'
+      const verified = (bad: number) => ({
+        ...NO_PARTNER,
+        templates: [0, 1, 2].map(i => ({ index: i, self: { scores: [50, 50, 60], pass: false, coarse: 10, verified: i !== bad, rule: null }, partner: null, suggested: false })),
+      })
+      api.listVeinFleet.mockResolvedValue({ devices: [{ device_id: DEV, label: '事務所', entries: [], reported_at_ms: 0 }, { device_id: OTHER_DEV, label: '倉庫', entries: [], reported_at_ms: 0 }] })
+      // 端末ごとに記録が違い、合わない本の番号が違う
+      api.getVeinTrimCandidates.mockImplementation(async (_id: string, dev: string) => (dev === OTHER_DEV ? verified(0) : verified(1)))
       const wrapper = await mountPage(query)
+      // 最初のチェックは本 2 (この端末の合わない本)。手で本 3 に替える
+      await checks(wrapper)[1]!.setValue(false)
       await checks(wrapper)[2]!.setValue(true)
-      api.getVeinTrimCandidates.mockResolvedValue({ ...NO_PARTNER, active_trim: { id: 't-new', removed_indexes: [2], created_at: '2026-12-02T00:00:00Z' } })
       await wrapper.findAll('button').find(b => b.text() === '選んだ本を抜く')!.trigger('click')
       await flushPromises()
-      expect(api.createVeinRecordTrim).toHaveBeenCalledWith(B, DEV, [2], undefined)
+      expect(wrapper.find('[data-testid="vtp-summary"]').text()).toContain('2 台の端末で抜きます')
+      expect(wrapper.findAll('[data-testid="vtp-device"]').map(d => d.text())).toEqual(['事務所: 本 3', '倉庫: 本 1'])
+      expect(api.createVeinRecordTrim).not.toHaveBeenCalled()
+      api.getVeinTrimCandidates.mockResolvedValue({ ...NO_PARTNER, active_trim: { id: 't-new', removed_indexes: [2], created_at: '2026-12-02T00:00:00Z' } })
+      await wrapper.find('[data-testid="vtp-ok"]').trigger('click')
+      await flushPromises()
+      expect(api.createVeinRecordTrim.mock.calls).toEqual([[B, DEV, [2], undefined], [B, OTHER_DEV, [0], undefined]])
       expect(wrapper.find('[data-testid="vt-done"]').text()).toContain('抜きました')
       expect(wrapper.find('[data-testid="vt-active"]').text()).toContain('抜いています: 本 3 (')
 
       api.getVeinTrimCandidates.mockResolvedValue(NO_PARTNER)
+      api.listVeinRecordTrims.mockResolvedValueOnce([{ id: 't-new', employee_id: B, device_id: DEV }, { id: 't-new2', employee_id: B, device_id: OTHER_DEV }]).mockResolvedValue([])
       await wrapper.find('[data-testid="vt-revert-active"]').trigger('click')
       await flushPromises()
-      expect(api.revertVeinRecordTrim).toHaveBeenCalledWith('t-new')
+      expect(api.revertVeinRecordTrim.mock.calls).toEqual([['t-new'], ['t-new2']])
       expect(wrapper.find('[data-testid="vt-active"]').exists()).toBe(false)
+    })
+
+    it('「やめる」で何も抜かない。抜いている端末と合わない本が無い端末は飛ばす', async () => {
+      api.listVeinFleet.mockResolvedValue({ devices: [{ device_id: DEV, label: '事務所', entries: [], reported_at_ms: 0 }, { device_id: 'dev-2', label: '倉庫', entries: [], reported_at_ms: 0 }, { device_id: 'dev-3', label: '二階', entries: [], reported_at_ms: 0 }] })
+      const ok = { ...NO_PARTNER, templates: [0, 1].map(i => ({ index: i, self: { scores: [70, 70, 80], pass: true, coarse: 10, verified: true, rule: 'A' }, partner: null, suggested: false })) }
+      api.getVeinTrimCandidates.mockImplementation(async (_id: string, dev: string) => (dev === 'dev-2' ? { ...NO_PARTNER, active_trim: { id: 'x', removed_indexes: [0], created_at: 'x' } } : dev === 'dev-3' ? ok : NO_PARTNER))
+      const wrapper = await mountPage(query)
+      await checks(wrapper)[2]!.setValue(true)
+      await wrapper.findAll('button').find(b => b.text() === '選んだ本を抜く')!.trigger('click')
+      await flushPromises()
+      expect(wrapper.findAll('[data-testid="vtp-device"]').map(d => d.text())).toEqual(['事務所: 本 3', '倉庫: 飛ばす (抜き済み)', '二階: 飛ばす (合わない本なし)'])
+      await wrapper.find('[data-testid="vtp-cancel"]').trigger('click')
+      expect(api.createVeinRecordTrim).not.toHaveBeenCalled()
     })
 
     it('全部は抜けない。pick=own は渡す。1 本だけで比べる本が無ければ記号は空', async () => {

@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
   getVeinTrimCandidates: vi.fn(),
   createVeinRecordTrim: vi.fn(),
   revertVeinRecordTrim: vi.fn(),
+  listVeinRecordTrims: vi.fn(),
 }))
 vi.mock('~/utils/api', async importOriginal => ({ ...(await importOriginal<typeof import('~/utils/api')>()), ...api }))
 
@@ -37,6 +38,7 @@ async function mountList() {
 }
 
 beforeEach(() => {
+  api.listVeinRecordTrims.mockReset().mockResolvedValue([])
   api.getVeinTrimCandidates.mockReset().mockImplementation(async (id: string) => BY[id])
   api.createVeinRecordTrim.mockReset().mockResolvedValue({})
   api.revertVeinRecordTrim.mockReset().mockResolvedValue(undefined)
@@ -59,28 +61,34 @@ describe('VeinTrimList', () => {
     expect(rows[3]!.find('[data-testid="vtl-active"]').text()).toBe('本 3')
   })
 
-  it('★ 一括: 確認 (人数・本数) を画面内に出し、人ごとに順に抜く。失敗した人は行に出して続け、終わったら読み直す。全部合わない人は対象外', async () => {
-    api.createVeinRecordTrim.mockImplementation(async (id: string) => { if (id === 'p2') throw new Error('API エラー (500)'); return {} })
-    const w = await mountList()
+  it('★ 一括: 全端末へ。確認に端末ごとの本を出し、端末ごとにその端末の記録の判定で選んだ番号で抜く (番号は写さない)。失敗は端末ごとに行へ出して続け、読み直す。登録し直し・全部合わない人は飛ばす', async () => {
+    // 端末 2 では p2 の合わない本は本 1 (index 0)。端末 1 は本 2 (index 1)
+    const other = cand([t(0, sc([30, 30, 40], false)), t(1, sc([70, 70, 80], true, 'A')), t(2, sc([60, 60, 78], true, 'C'))])
+    api.getVeinTrimCandidates.mockImplementation(async (id: string, dev: string) => (id === 'p2' && dev === 'dev-2' ? other : BY[id]))
+    api.createVeinRecordTrim.mockImplementation(async (id: string, dev: string) => { if (id === 'p2' && dev === 'dev-3') throw new Error('API エラー (500)'); return {} })
+    const w = await mountSuspended(VeinTrimList, { props: { deviceId: DEV, deviceLabel: '事務所', people: PEOPLE, allDevices: [{ id: DEV, label: '事務所' }, { id: 'dev-2', label: '倉庫' }, { id: 'dev-3', label: '二階' }] } })
+    await flushPromises()
     await w.find('[data-testid="vtl-bulk"]').trigger('click')
-    // p2 (1 本) だけ。p3 は登録し直し (自動選択なし)、p5 は全部の本なので対象外
-    expect(w.find('[data-testid="vtl-confirm"]').text()).toContain('1 人・合計 1 本')
+    await flushPromises()
+    // p2 だけ (p3 は登録し直し、p5 は全部の本なので対象外)
+    expect(w.find('[data-testid="vtp-summary"]').text()).toContain('1 人・3 台の端末で抜きます')
+    expect(w.findAll('[data-testid="vtp-device"]').map(d => d.text())).toEqual(['事務所: 本 2', '倉庫: 本 1', '二階: 本 2'])
     expect(api.createVeinRecordTrim).not.toHaveBeenCalled()
     api.getVeinTrimCandidates.mockClear()
-    await w.find('[data-testid="vtl-confirm-ok"]').trigger('click')
+    await w.find('[data-testid="vtp-ok"]').trigger('click')
     await flushPromises()
-    expect(api.createVeinRecordTrim.mock.calls).toEqual([['p2', DEV, [1]]])
+    expect(api.createVeinRecordTrim.mock.calls).toEqual([['p2', DEV, [1], undefined], ['p2', 'dev-2', [0], undefined], ['p2', 'dev-3', [1], undefined]])
     expect(api.getVeinTrimCandidates).toHaveBeenCalledTimes(5)
-    const rows = w.findAll('[data-testid="vtl-row"]')
-    expect(rows[1]!.find('[data-testid="vtl-error"]').text()).toContain('抜けませんでした')
-    expect(w.find('[data-testid="vtl-message"]').text()).toBe('0 人の本を抜きました。1 人は失敗しました')
+    expect(w.findAll('[data-testid="vtl-row"]')[1]!.find('[data-testid="vtl-error"]').text()).toContain('二階: 抜けませんでした')
+    expect(w.find('[data-testid="vtl-message"]').text()).toBe('2 台の端末で抜きました。1 人は失敗した端末があります')
   })
 
   it('「やめる」で何も抜かない。人のチェックを外すと対象から外れ、本は 2 本までしか選べない', async () => {
     const w = await mountList()
     await w.find('[data-testid="vtl-bulk"]').trigger('click')
-    await w.find('[data-testid="vtl-confirm-cancel"]').trigger('click')
-    expect(w.find('[data-testid="vtl-confirm"]').exists()).toBe(false)
+    await flushPromises()
+    await w.find('[data-testid="vtp-cancel"]').trigger('click')
+    expect(w.find('[data-testid="vtp-confirm"]').exists()).toBe(false)
     expect(api.createVeinRecordTrim).not.toHaveBeenCalled()
     const rows = w.findAll('[data-testid="vtl-row"]')
     // p3: 手で 2 本選ぶと、残りの本は無効
@@ -95,8 +103,9 @@ describe('VeinTrimList', () => {
     expect(w.find<HTMLButtonElement>('[data-testid="vtl-bulk"]').element.disabled).toBe(true)
   })
 
-  it('抜いている記録は「元に戻す」で戻して読み直す。1 人用の表への導線を残す。読み込み失敗は行に出す', async () => {
+  it('抜いている記録は「元に戻す」で、その人の全端末の印を 1 回で戻して読み直す。1 人用の表への導線を残す。読み込み失敗は行に出す', async () => {
     api.getVeinTrimCandidates.mockImplementation(async (id: string) => { if (id === 'p5') throw new Error('API エラー (500)'); return BY[id] })
+    api.listVeinRecordTrims.mockResolvedValue([{ id: 'tr-1', employee_id: 'p4', device_id: DEV }, { id: 'tr-1b', employee_id: 'p4', device_id: 'dev-2' }, { id: 'tr-x', employee_id: 'p1', device_id: DEV }])
     const w = await mountList()
     const rows = w.findAll('[data-testid="vtl-row"]')
     expect(rows[4]!.find('[data-testid="vtl-error"]').text()).toContain('読み込めませんでした')
@@ -105,7 +114,7 @@ describe('VeinTrimList', () => {
     api.getVeinTrimCandidates.mockClear()
     await rows[3]!.find('[data-testid="vtl-revert"]').trigger('click')
     await flushPromises()
-    expect(api.revertVeinRecordTrim).toHaveBeenCalledWith('tr-1')
+    expect(api.revertVeinRecordTrim.mock.calls).toEqual([['tr-1'], ['tr-1b']])
     expect(api.getVeinTrimCandidates).toHaveBeenCalledTimes(5)
   })
 

@@ -27,6 +27,7 @@ import {
   deleteVeinDeviceExclusion,
   getEmployeeById,
   getVeinTrimCandidates,
+  listVeinFleet,
   listVeinDeviceExclusions,
   listVeinRecordTrims,
   revertVeinRecordTrim,
@@ -36,6 +37,8 @@ import {
   type ApiVeinTrimScore,
   type ApiVeinTrimTemplate,
 } from '~/utils/api'
+import { executeTrimPlans, planTrimAll, revertAllTrims, type DevicePlan } from '~/utils/vein-trim-all'
+import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
 import { MAX_TRIM, autoSelectBooks, bookLabel, mismatchCountOf, mismatchedWorstFirst, needsReenroll, selfMark, selfScoreText, strictText } from '~/utils/vein-trim-view'
 
 const config = useRuntimeConfig()
@@ -189,11 +192,47 @@ function toggle(index: number, on: boolean): void {
   selected.value = on ? [...selected.value, index] : selected.value.filter(i => i !== index)
 }
 
+/** 相手なしの確認に出す計画 (全端末ぶん) */
+const planned = ref<{ employeeId: string, name: string, plans: DevicePlan[] }[] | null>(null)
+
+/** 相手なしで「抜く」: 全端末について、その端末の記録の判定で抜く本を選んで確認を出す (選んだ本はこの端末にだけその番号) */
+async function preparePlan(): Promise<void> {
+  busy.value = true
+  actionError.value = null
+  try {
+    // 端末の一覧 (「端末の指静脈」のタブと同じ取得)。取れなければこの端末だけ
+    const devices = await listVeinFleet().then(r => r.devices.map(d => ({ id: d.device_id, label: d.label || veinDeviceLabel(d.device_id) }))).catch(() => [])
+    const plans = await planTrimAll(targetEmployeeId, devices.length ? devices : [{ id: targetDeviceId, label: veinDeviceLabel(targetDeviceId) }], {
+      manual: { deviceId: targetDeviceId, books: selected.value },
+      pickOf: id => sameVeinDevice(id, targetDeviceId) ? pick : undefined,
+    })
+    planned.value = [{ employeeId: targetEmployeeId, name: targetLabel.value, plans }]
+  }
+  catch (e) {
+    actionError.value = `抜く計画を作れませんでした: ${messageOf(e)}`
+  }
+  finally {
+    busy.value = false
+  }
+}
+
 async function trim(): Promise<void> {
   busy.value = true
   actionError.value = null
   try {
-    await createVeinRecordTrim(targetEmployeeId, targetDeviceId, [...selected.value].sort((a, b) => a - b), pick)
+    if (noPartner) {
+      const people = planned.value ?? []
+      planned.value = null
+      const failed: string[] = []
+      for (const p of people) {
+        await executeTrimPlans(p.employeeId, p.plans)
+        failed.push(...p.plans.filter(d => d.error).map(d => `${d.label}: ${d.error}`))
+      }
+      if (failed.length) actionError.value = `本を抜けなかった端末があります: ${failed.join(' / ')}`
+    }
+    else {
+      await createVeinRecordTrim(targetEmployeeId, targetDeviceId, [...selected.value].sort((a, b) => a - b), pick)
+    }
     trimmedNow.value = true
     await Promise.all([loadCandidates(), loadTrims()])
   }
@@ -205,11 +244,13 @@ async function trim(): Promise<void> {
   }
 }
 
-async function revertTrim(id: string): Promise<void> {
+/** 元に戻す。相手なしは、その人の全端末の印を 1 回で戻す */
+async function revertTrim(id: string, employeeId?: string): Promise<void> {
   busy.value = true
   actionError.value = null
   try {
-    await revertVeinRecordTrim(id)
+    if (noPartner && employeeId) await revertAllTrims(employeeId)
+    else await revertVeinRecordTrim(id)
     trimmedNow.value = false
     await Promise.all([hasTarget ? loadCandidates() : undefined, loadTrims()])
   }
@@ -329,7 +370,7 @@ onMounted(() => {
                 data-testid="vt-revert-active"
                 :disabled="busy"
                 class="rounded-lg border border-gray-300 px-3 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                @click="revertTrim(candidates.active_trim.id)"
+                @click="revertTrim(candidates.active_trim.id, targetEmployeeId)"
               >
                 元に戻す
               </button>
@@ -371,10 +412,11 @@ onMounted(() => {
               data-testid="vt-trim-submit"
               :disabled="busy || loading || selected.length === 0 || selectedAll"
               class="rounded-lg bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-700 disabled:opacity-50"
-              @click="trim"
+              @click="noPartner ? preparePlan() : trim()"
             >
               選んだ本を抜く
             </button>
+            <VeinTrimPlanConfirm v-if="planned" :people="planned" :busy="busy" @ok="trim" @cancel="planned = null" />
             <p v-if="trimmedNow" data-testid="vt-done" class="text-sm text-green-700">
               <template v-if="noPartner">抜きました。この端末で{{ targetLabel }}の本人確認を試してください。通らなければ元に戻してください</template>
               <template v-else>{{ fromLabel }}にもう一度登録してもらってください。通らなければ別の本を選ぶか元に戻してください</template>
@@ -465,7 +507,7 @@ onMounted(() => {
                     data-testid="vt-list-revert"
                     :disabled="busy"
                     class="rounded-lg border border-gray-300 px-3 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                    @click="revertTrim(row.id)"
+                    @click="revertTrim(row.id, row.employee_id)"
                   >
                     元に戻す
                   </button>
