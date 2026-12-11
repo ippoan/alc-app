@@ -5,7 +5,7 @@ import type {
   TenkoSession, StartTenkoSession, SubmitMedicalData, SubmitSelfDeclaration,
   SubmitDailyInspection, SubmitOperationReport, CancelTenkoSession, InterruptSession, ResumeSession,
   SubmitManagerJudgment, UpdateTenkoSessionVehicle, TenkoSettings,
-  TenkoOffice, TenkoOfficeInput, TenkoOfficesResponse, TenkoCompany, TenkoCompanyInput, TenkoConsignment, TenkoConsignmentInput, InPersonScope, VehicleCandidate,
+  TenkoOffice, TenkoOfficeInput, TenkoOfficesResponse, SeatManagerMethod, SeatManagerChangesQuery, SeatManagerChangesResponse, TenkoCompany, TenkoCompanyInput, TenkoConsignment, TenkoConsignmentInput, InPersonScope, VehicleCandidate,
   TenkoRemoteEscalationReason,
   TenkoSessionFilter, TenkoSessionsResponse,
   TenkoRecordFilter,
@@ -2204,6 +2204,30 @@ export async function getTenkoOffices(scope: RequestTokenScope = 'admin'): Promi
  */
 export async function getTenkoOfficesForSeat(): Promise<TenkoOfficesResponse> {
   return request<TenkoOfficesResponse>('/api/tenko/offices', {}, 'manager-device')
+}
+
+/**
+ * IT点呼の受け画面で「この席の運行管理者」を登録したことを交代の記録に残す (運行管理者席の鍵だけ)。
+ * 席はサーバが鍵から決める。直前と同じ人ならサーバは書かない (`changed: false`)
+ */
+export async function recordSeatManagerChange(
+  employeeId: string,
+  method: SeatManagerMethod,
+): Promise<{ changed: boolean, id?: string }> {
+  return request<{ changed: boolean, id?: string }>('/api/tenko/seat-manager-changes', {
+    method: 'POST',
+    body: JSON.stringify({ employee_id: employeeId, method }),
+  }, 'manager-device')
+}
+
+/** IT点呼の席の運行管理者の交代の記録 (管理者だけ。新しい順) */
+export async function listSeatManagerChanges(query: SeatManagerChangesQuery = {}): Promise<SeatManagerChangesResponse> {
+  const params = new URLSearchParams()
+  for (const [k, v] of Object.entries(query)) {
+    if (v !== undefined && v !== '') params.set(k, String(v))
+  }
+  const qs = params.toString()
+  return request<SeatManagerChangesResponse>(`/api/tenko/seat-manager-changes${qs ? `?${qs}` : ''}`, {}, 'admin')
 }
 
 /** 営業所を足す (管理者だけ)。所属の運行管理者・車両も一緒に決める */

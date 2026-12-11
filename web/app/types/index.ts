@@ -737,6 +737,46 @@ export interface TenkoOfficesResponse {
 /** 営業所の作成・置き換えの本文 (所属も全部置き換える) */
 export type TenkoOfficeInput = Omit<TenkoOffice, 'id'>
 
+/** IT点呼の席で運行管理者を登録したしかた (社員番号 / IC カード・免許証 / 指静脈) */
+export type SeatManagerMethod = 'code' | 'card' | 'vein'
+
+/** 交代の記録に載る社員 */
+export interface SeatManagerEmployee {
+  id: string
+  name: string
+  code: string | null
+}
+
+/** IT点呼の席の運行管理者の交代 1 件 (`GET /api/tenko/seat-manager-changes`。新しい順) */
+export interface SeatManagerChange {
+  id: string
+  /** 席の端末 id */
+  device_id: string
+  /** 読む時点で席が所属する営業所 (名称順。未所属は空) */
+  offices: { id: string, name: string }[]
+  employee: SeatManagerEmployee
+  /** 直前の運行管理者 (その席の初めての登録は null) */
+  previous_employee: SeatManagerEmployee | null
+  method: SeatManagerMethod
+  /** dev端末の席の行 */
+  dev: boolean
+  created_at: string
+}
+
+export interface SeatManagerChangesResponse {
+  changes: SeatManagerChange[]
+}
+
+export interface SeatManagerChangesQuery {
+  office_id?: string
+  device_id?: string
+  /** RFC 3339 (以上) */
+  from?: string
+  /** RFC 3339 (未満) */
+  to?: string
+  limit?: number
+}
+
 /**
  * 血圧の記録不足で対面点呼に切り替えた点呼の、会った運行管理者の範囲 (`GET …/in-person-scope`)。
  * 車両の所属営業所と運行管理者の所属営業所から判定のときにサーバが決める。
