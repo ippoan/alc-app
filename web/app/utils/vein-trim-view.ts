@@ -1,4 +1,5 @@
 import type { ApiVeinServedDevice, ApiVeinTrimScore, ApiVeinTrimTemplate } from '~/utils/api'
+import { sameVeinDevice } from '~/utils/vein-device-label'
 
 /**
  * 記録の本の見せ方と自動選択 (Refs ippoan/alc-app#745)。1 人用の表 (`/admin/vein-exclusions`) と
@@ -154,4 +155,21 @@ export function servedWarning(d: ApiVeinServedDevice): string | null {
   if (!d.base_trim || d.base_trim.effective !== false) return null
   const cause = d.base_trim.overridden_by === 'device_trim' ? '端末ごとの印が優先されています' : '端末ごとの記録が優先されています'
   return `注意: 基から外した ${removedSummary(d.base_trim.removed_indexes)} がこの端末に効いていません (${cause})`
+}
+
+/**
+ * 人ごとの一覧が判定する記録: 登録した端末に端末ごとの記録 (`own` / `other` / `trimmed`) があればそれ。
+ * 無ければ (`base`・一時除外・端末の報告が無い・登録した端末が分からない) null = 基の記録で判定する
+ */
+export function deviceRecordOf(devices: ApiVeinServedDevice[] | null | undefined, registered: string | null): ApiVeinServedDevice | null {
+  if (!registered) return null
+  const d = (devices ?? []).find(x => sameVeinDevice(x.device_id, registered))
+  return d && (d.record_kind === 'own' || d.record_kind === 'other' || d.record_kind === 'trimmed') ? d : null
+}
+
+/** 判定している記録の印: `基の記録` / `端末の記録 (12/11 16:57)` (時刻が無ければ `端末の記録`) */
+export function judgedRecordText(device: { updatedAt: string | null } | null): string {
+  if (!device) return '基の記録'
+  const at = formatJst(device.updatedAt)
+  return at ? `端末の記録 (${at})` : '端末の記録'
 }
