@@ -1,5 +1,5 @@
 // 拠点のカメラ (IDIS の録画機のチャンネル) の録画をタイルの映像のまま再生する。メッセージの形は alc-cam の docs/host-protocol.md
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { shallowRef } from 'vue'
 import { withSetup } from '../helpers/with-setup'
 import { useCamRec } from '~/composables/useCamRec'
@@ -17,7 +17,8 @@ class FakeChannel {
   }
 
   emit(type: string, data?: unknown) {
-    for (const fn of [...(this.listeners[type] ?? [])]) fn({ data: typeof data === 'string' ? data : JSON.stringify(data) })
+    const raw = typeof data === 'string' || data instanceof ArrayBuffer || data instanceof Blob ? data : JSON.stringify(data)
+    for (const fn of [...(this.listeners[type] ?? [])]) fn({ data: raw })
   }
 }
 
@@ -135,5 +136,83 @@ describe('useCamRec', () => {
     app.unmount()
     next.emit('message', { type: 'rec', event: 'caps', channel: 7 })
     expect(rec.caps.value).toEqual({ channel: 4 })
+  })
+
+  describe('MP4 の取り出し', () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    })
+
+    function stubSave() {
+      vi.useFakeTimers()
+      const createObjectURL = vi.fn(() => 'blob:x')
+      const revokeObjectURL = vi.fn()
+      Object.assign(URL, { createObjectURL, revokeObjectURL })
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+      return { createObjectURL, revokeObjectURL, click }
+    }
+
+    it('頼む → 読んでいる途中 → 中身 (ArrayBuffer と Blob) を受け取り → 保存する', async () => {
+      const { rec, ch } = setup()
+      const save = stubSave()
+      rec.download('2026-12-10T12:00:00', '2026-12-10T12:05:00')
+      expect(sent(ch).at(-1)).toEqual({ type: 'rec', action: 'download', from: '2026-12-10T12:00:00', to: '2026-12-10T12:05:00' })
+      expect(rec.dl.value).toEqual({ state: 'fetching', time: '2026-12-10 12:00:00', frames: 0 })
+      // 送っていない間のバイナリは捨てる
+      ch.emit('message', new Uint8Array([9]).buffer)
+      ch.emit('message', { type: 'rec', event: 'dl', state: 'fetching', from: '2026-12-10 12:00:00' })
+      expect(rec.dl.value).toEqual({ state: 'fetching', time: '2026-12-10 12:00:00', frames: 0 })
+      ch.emit('message', { type: 'rec', event: 'dl', state: 'fetching', time: '2026-12-10 12:01:00', frames: 300 })
+      expect(rec.dl.value).toEqual({ state: 'fetching', time: '2026-12-10 12:01:00', frames: 300 })
+
+      ch.emit('message', { type: 'rec', event: 'dl', state: 'sending', name: 'CH1_a.mp4', size: 5, frames: 1500 })
+      ch.emit('message', new Uint8Array([1, 2, 3]).buffer)
+      ch.emit('message', new Blob([new Uint8Array([4, 5])]))
+      await vi.waitFor(() => expect(rec.dl.value?.received).toBe(5))
+      expect(rec.dl.value).toMatchObject({ state: 'sending', name: 'CH1_a.mp4', size: 5 })
+
+      ch.emit('message', { type: 'rec', event: 'dl', state: 'done' })
+      expect(rec.dl.value?.state).toBe('done')
+      expect(save.createObjectURL).toHaveBeenCalledTimes(1)
+      const blob = save.createObjectURL.mock.calls[0]![0] as unknown as Blob
+      expect([blob.size, blob.type]).toEqual([5, 'video/mp4'])
+      expect(save.click).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(60_000)
+      expect(save.revokeObjectURL).toHaveBeenCalledWith('blob:x')
+      // 終わった後の done はもう保存しない
+      ch.emit('message', { type: 'rec', event: 'dl', state: 'done' })
+      expect(save.createObjectURL).toHaveBeenCalledTimes(1)
+    })
+
+    it('名前が無ければ recording.mp4。失敗・取り消し (文言が無ければ決まった文言)', () => {
+      const { rec, ch } = setup()
+      stubSave()
+      const names: string[] = []
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download) })
+      ch.emit('message', { type: 'rec', event: 'dl', state: 'sending' })
+      ch.emit('message', { type: 'rec', event: 'dl', state: 'done' })
+      expect(names).toEqual(['recording.mp4'])
+
+      rec.cancelDownload()
+      expect(sent(ch).at(-1)).toEqual({ type: 'rec', action: 'download_cancel' })
+      ch.emit('message', { type: 'rec', event: 'dl', state: 'error', message: '取り消しました' })
+      expect(rec.dl.value).toEqual({ state: 'error', message: '取り消しました' })
+      ch.emit('message', { type: 'rec', event: 'dl', state: 'error' })
+      expect(rec.dl.value?.message).toBe('失敗しました')
+      ch.emit('message', { type: 'rec', event: 'dl', state: 'zzz' })
+      expect(rec.dl.value?.state).toBe('error')
+    })
+
+    it('チャネルが開いていなければ頼まない。閉じたら消す', () => {
+      const { rec, ch } = setup()
+      ch.readyState = 'closing'
+      rec.download('2026-12-10T12:00', '2026-12-10T12:05')
+      expect([ch.send.mock.calls.length, rec.dl.value]).toEqual([0, null])
+      ch.readyState = 'open'
+      rec.download('2026-12-10T12:00', '2026-12-10T12:05')
+      ch.emit('close')
+      expect(rec.dl.value).toBeNull()
+    })
   })
 })

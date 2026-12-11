@@ -9,8 +9,22 @@ import type { Ref } from 'vue'
  * - host はチャネルが開くと `caps` (`channel` = CH 番号) を送ってくる。届かない (NVR のチャンネルでない・古い host) なら `caps` は null
  * - `loadDays()` → `days` (新しい順)、`loadDay(date)` → `hours` (24 個の録画の有無)
  * - `play(from)` で再生 (`playing` / `pos`)、`live()` でライブに戻す。録画の終わり・失敗では host がライブに戻して `message` に理由
+ * - `download(from, to)` で MP4 を取り出す (alc-cam の host 0.5.12〜)。host が録画機から MP4 を作って同じチャネルにバイナリで流し、
+ *   受け取り終えたらこの PC に保存する (`dl`。サーバーは通らない)。`cancelDownload()` で止める
  * - 時刻は録画機の時計
  */
+export interface CamRecDownload {
+  state: 'fetching' | 'sending' | 'done' | 'error'
+  /** 録画機から読んだところ (fetching) */
+  time?: string
+  frames?: number
+  /** MP4 の名前と大きさ (sending 以降) */
+  name?: string
+  size?: number
+  /** 受け取ったバイト数 (sending) */
+  received?: number
+  message?: string
+}
 export interface CamRecCaps {
   channel: number
 }
@@ -23,6 +37,9 @@ interface RecEvent {
   date?: string
   hours?: unknown
   state?: string
+  name?: string
+  size?: number
+  frames?: number
   from?: string
   time?: string
   message?: string
@@ -39,6 +56,10 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
   const pos = ref('')
   /** 失敗・終わりの理由 */
   const message = ref('')
+  const dl = ref<CamRecDownload | null>(null)
+  let chunks: ArrayBuffer[] = []
+  /** 受け取ったバイト数 (sending の間) */
+  let received = 0
 
   function reset() {
     caps.value = null
@@ -49,9 +70,54 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
     playing.value = false
     pos.value = ''
     message.value = ''
+    dl.value = null
+    chunks = []
+  }
+
+  /** 受け取り終えた MP4 をこの PC に保存する (ブラウザのダウンロード) */
+  function save(name: string) {
+    const url = URL.createObjectURL(new Blob(chunks, { type: 'video/mp4' }))
+    chunks = []
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  }
+
+  function onDl(msg: RecEvent) {
+    if (msg.state === 'sending') {
+      chunks = []
+      received = 0
+      dl.value = { state: 'sending', name: msg.name, size: msg.size, frames: msg.frames, received }
+    }
+    else if (msg.state === 'done' && dl.value?.state === 'sending') {
+      save(dl.value.name ?? 'recording.mp4')
+      dl.value = { ...dl.value, state: 'done' }
+    }
+    else if (msg.state === 'fetching') {
+      dl.value = { state: 'fetching', time: msg.time ?? msg.from, frames: msg.frames ?? 0 }
+    }
+    else if (msg.state === 'error') {
+      chunks = []
+      dl.value = { state: 'error', message: msg.message ?? '失敗しました' }
+    }
+  }
+
+  async function onBinary(data: ArrayBuffer | Blob) {
+    if (dl.value?.state !== 'sending') return
+    const buf = data instanceof Blob ? await data.arrayBuffer() : data
+    chunks.push(buf)
+    received += buf.byteLength
+    dl.value = { ...dl.value, received }
   }
 
   function onMessage(ev: MessageEvent) {
+    // 取り出した MP4 の中身 (バイナリ)
+    if (ev.data instanceof ArrayBuffer || (typeof Blob !== 'undefined' && ev.data instanceof Blob)) {
+      void onBinary(ev.data)
+      return
+    }
     let msg: RecEvent
     try {
       msg = JSON.parse(String(ev.data))
@@ -77,6 +143,9 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
         playing.value = msg.state === 'playing'
         pos.value = playing.value ? (msg.from ?? '') : ''
         message.value = msg.message ?? ''
+        return
+      case 'dl':
+        onDl(msg)
         return
       case 'pos':
         if (playing.value && msg.time) pos.value = msg.time
@@ -124,6 +193,15 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
     send({ action: 'live' })
   }
 
+  /** `from` / `to`: `YYYY-MM-DDTHH:MM[:SS]` (1 回 2 時間まで) */
+  function download(from: string, to: string) {
+    if (send({ action: 'download', from, to })) dl.value = { state: 'fetching', time: from.replace('T', ' '), frames: 0 }
+  }
+
+  function cancelDownload() {
+    send({ action: 'download_cancel' })
+  }
+
   onUnmounted(() => {
     channel.value?.removeEventListener('message', onMessage)
     channel.value?.removeEventListener('close', reset)
@@ -138,9 +216,12 @@ export function useCamRec(channel: Readonly<Ref<RTCDataChannel | null>>) {
     playing: readonly(playing),
     pos: readonly(pos),
     message: readonly(message),
+    dl: readonly(dl),
     loadDays,
     loadDay,
     play,
     live,
+    download,
+    cancelDownload,
   }
 }

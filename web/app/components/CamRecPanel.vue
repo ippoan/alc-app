@@ -4,6 +4,7 @@
  * 開くと録画のある日を読み、日を選ぶと 0〜23 時の録画の有無を出す。時を押すとその時の頭から、時刻を入れて「ここから再生」でその時刻から、
  * シークバー (その日の 0:00〜24:00。録画のある時間に色) で離した所から、タイルの映像のまま再生する (自分の分だけ。他の人はライブのまま)。
  * 再生中はつまみが再生の位置に付いていく (動かしている間は止める)。±1 分で前後に飛ぶ。「ライブに戻る」で戻す。
+ * 「MP4 で保存」: 今の位置 (再生していなければ入れた時刻) から選んだ長さを、拠点 PC が録画機から作ってこの PC に送り、保存する。
  */
 import type { useCamRec } from '~/composables/useCamRec'
 
@@ -78,10 +79,39 @@ function onSeekChange(ev: Event) {
   seekTo(Number((ev.target as HTMLInputElement).value))
 }
 
+/** 取り出す長さ (分) */
+const DL_MINUTES = [1, 5, 10, 30, 60] as const
+const dlMinutes = ref<number>(5)
+
+/** 今の位置 (再生していなければ入れた時刻)。日の秒 */
+function startSec() {
+  const [h, m, s] = (time.value || '00:00:00').split(':').map(Number)
+  return posSec.value ?? (h! * 3600 + m! * 60 + (s ?? 0))
+}
+
+function saveMp4() {
+  const from = startSec()
+  const to = Math.min(from + dlMinutes.value * 60, DAY_SECS - 1)
+  r.download(`${r.day.value}T${hms(from)}`, `${r.day.value}T${hms(to)}`)
+}
+
+const dlBusy = computed(() => r.dl.value?.state === 'fetching' || r.dl.value?.state === 'sending')
+
+const dlText = computed(() => {
+  const d = r.dl.value
+  if (!d) return ''
+  const mb = (b?: number) => `${((b ?? 0) / 1e6).toFixed(1)} MB`
+  switch (d.state) {
+    case 'fetching': return `録画機から読んでいます… ${d.time ?? ''} (${d.frames ?? 0} フレーム)`
+    case 'sending': return `この PC へ送っています… ${mb(d.received)} / ${mb(d.size)}`
+    case 'done': return `保存しました: ${d.name} (${mb(d.size)})`
+    default: return `取り出せませんでした: ${d.message}`
+  }
+})
+
 /** 今の位置 (再生していなければ入れた時刻) から ±秒 */
 function skip(delta: number) {
-  const [h, m, s] = (time.value || '00:00:00').split(':').map(Number)
-  seekTo((posSec.value ?? (h! * 3600 + m! * 60 + (s ?? 0))) + delta)
+  seekTo(startSec() + delta)
 }
 </script>
 
@@ -184,6 +214,30 @@ function skip(delta: number) {
           ここから再生
         </button>
         <span class="text-gray-500">時刻は録画機の時計です</span>
+      </div>
+
+      <div v-if="rec.day.value" class="flex flex-wrap items-center gap-2" data-testid="cam-rec-dl">
+        <span class="text-gray-600">今の位置から</span>
+        <select v-model.number="dlMinutes" class="border rounded px-2 py-1" data-testid="cam-rec-dl-minutes">
+          <option v-for="m in DL_MINUTES" :key="m" :value="m">{{ m }} 分</option>
+        </select>
+        <button
+          type="button"
+          class="px-2 py-1 rounded border border-blue-600 text-blue-700 disabled:opacity-50"
+          :disabled="dlBusy"
+          data-testid="cam-rec-dl-start"
+          @click="saveMp4"
+        >
+          MP4 で保存
+        </button>
+        <button v-if="dlBusy" type="button" class="px-2 py-1 rounded border border-gray-300" data-testid="cam-rec-dl-cancel" @click="rec.cancelDownload()">
+          中止
+        </button>
+        <span
+          v-if="dlText"
+          :class="rec.dl.value?.state === 'error' ? 'text-red-600' : rec.dl.value?.state === 'done' ? 'text-green-700' : 'text-gray-600'"
+          data-testid="cam-rec-dl-status"
+        >{{ dlText }}</span>
       </div>
     </div>
   </div>
