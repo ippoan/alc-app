@@ -7,11 +7,13 @@ import {
   createVeinBaseTrim,
   getVeinBaseTrimCandidates,
   listVeinDeviceExclusions,
+  getVeinServedDevices,
   listVeinFleet,
   revertVeinBaseTrim,
+  type ApiVeinServedDevice,
   type ApiVeinTrimTemplate,
 } from '~/utils/api'
-import { MIN_REMAIN, REENROLL_MIN, autoSelectBooks, baseTrimErrorText, bookLabel, markWithRule, maxRemovable, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText, formatJst, removedSummary } from '~/utils/vein-trim-view'
+import { MIN_REMAIN, REENROLL_MIN, autoSelectBooks, baseTrimErrorText, bookLabel, markWithRule, maxRemovable, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText, formatJst, removedSummary, servedRecordText, servedSyncText, servedWarning } from '~/utils/vein-trim-view'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
 import { UNNAMED_DEVICE } from '~/utils/device-name'
 
@@ -22,6 +24,8 @@ import { UNNAMED_DEVICE } from '~/utils/device-name'
  * - 合わない本 1〜2 本: 基の記録から抜く候補 (自動で選ぶ)。3 本以上: 登録し直し (自動では選ばない)
  * - 抜けるのは最大 2 本・残り 4 本以上 (元の本が 4 本以下なら画面では抜けない。5 本なら 1 本まで)
  * - 「登録した端末以外から一時除外」: 端末の一覧のうち登録した端末以外の全端末へ一時除外を 1 人 1 クリックで
+ * - 「端末」の欄 (開閉): その人の記録を各端末へ何として配っているか (`GET /api/vein/templates/{id}/served-devices`) と、
+ *   端末が最後に書き直したと報告した版・時刻 (済み / 未 (古い版) / 報告なし)。基の外しが効いていない端末は注意を出す
  */
 const { keyLabelOf, nameOf } = useDeviceNames()
 
@@ -33,6 +37,14 @@ interface ExcludeState {
   running: boolean
   message: string | null
   errors: string[]
+}
+
+/** 「端末」の欄 (開いたときに 1 人分を取る) */
+interface DevState {
+  open: boolean
+  loading: boolean
+  error: string | null
+  devices: ApiVeinServedDevice[] | null
 }
 
 interface Row {
@@ -58,6 +70,7 @@ interface Row {
   error: string | null
   done: boolean
   ex: ExcludeState
+  dev: DevState
 }
 
 const rows = ref<Row[]>([])
@@ -121,6 +134,7 @@ async function load(): Promise<void> {
         error,
         done: false,
         ex: { confirming: false, running: false, message: null, errors: [] },
+        dev: { open: false, loading: false, error: null, devices: null },
       }
     }
     let next = 0
@@ -294,6 +308,24 @@ async function excludeOthers(r: Row): Promise<void> {
   }
 }
 
+/** 「端末」の欄を開閉する。開いたとき (と「読み直す」) にサーバーから取る。端末の一覧はサーバーが知らない端末も出すために渡す */
+async function toggleDevices(r: Row, force = false): Promise<void> {
+  if (!force) r.dev.open = !r.dev.open
+  if (!r.dev.open) return
+  r.dev.loading = true
+  r.dev.error = null
+  try {
+    const got = await getVeinServedDevices(r.employeeId, fleet.value.map(f => f.id))
+    r.dev.devices = got?.devices ?? []
+  }
+  catch (e) {
+    r.dev.error = `端末ごとの配信を読み込めませんでした: ${messageOf(e)}`
+  }
+  finally {
+    r.dev.loading = false
+  }
+}
+
 function detailLink(r: Row) {
   return { path: '/admin/vein-exclusions', query: { employee_id: r.employeeId, device_id: r.registered ?? '' } }
 }
@@ -332,72 +364,107 @@ function detailLink(r: Row) {
           <th class="py-1 pr-2 font-medium">状態</th>
           <th class="py-1 pr-2 font-medium">外している枚</th>
           <th class="py-1 pr-2 font-medium">除外している端末</th>
+          <th class="py-1 pr-2 font-medium">端末</th>
           <th class="py-1 font-medium">操作</th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="r in rows" :key="r.employeeId" data-testid="vrl-row" class="border-t border-gray-100 align-top">
-          <td class="py-2 pr-2">
-            <input v-model="r.checked" type="checkbox" data-testid="vrl-check" :disabled="busy || !canTrim(r)">
-          </td>
-          <td class="py-2 pr-2">
-            <NuxtLink :to="detailLink(r)" data-testid="vrl-detail" class="text-blue-700 underline">{{ r.name }}</NuxtLink>
-            <p v-if="r.error" data-testid="vrl-error" class="text-red-600">{{ r.error }}</p>
-          </td>
-          <td class="py-2 pr-2" data-testid="vrl-registered">{{ deviceLabel(r.registered) }}</td>
-          <td class="py-2 pr-2">
-            <template v-for="t in r.all" :key="t.index">
-              <span v-if="r.removed.includes(t.index)" data-testid="vrl-book-removed" class="mr-2 whitespace-nowrap text-gray-400">{{ t.index + 1 }}{{ markWithRule(t.self) }} 外し済み</span>
-              <span v-else data-testid="vrl-book" class="mr-2 inline-flex items-center gap-0.5 whitespace-nowrap">
-                <input
-                  type="checkbox"
-                  data-testid="vrl-book-check"
-                  :checked="r.books.includes(t.index)"
-                  :disabled="bookDisabled(r, t.index)"
-                  @change="toggleBook(r, t.index, ($event.target as HTMLInputElement).checked)"
-                >{{ t.index + 1 }}{{ markWithRule(t.self) }}
-              </span>
-            </template>
-            <span v-if="limitNote(r)" data-testid="vrl-limit" class="text-amber-700">{{ limitNote(r) }}</span>
-            <button v-if="mismatchCount(r) > 0" class="ml-1 text-gray-500 underline" data-testid="vrl-reselect" :disabled="busy" @click="reselect(r)">合わない枚を選ぶ</button>
-          </td>
-          <td class="py-2 pr-2" data-testid="vrl-mismatch">{{ mismatchCount(r) }}</td>
-          <td class="py-2 pr-2" data-testid="vrl-status" :class="r.reenroll ? 'font-bold text-amber-700' : ''">{{ statusOf(r) }}</td>
-          <td class="py-2 pr-2">
-            <template v-if="r.removed.length > 0">
-              <span data-testid="vrl-trimmed">{{ removedSummary(r.removed) }}</span>
-              <span class="block text-xs text-gray-500" data-testid="vrl-trimmed-at">{{ formatJst(r.trimmedAt) }} に外しました</span>
-              <button data-testid="vrl-revert" :disabled="busy" class="mt-1 rounded border border-gray-300 px-2 py-0.5" @click="r.revertConfirm = true">外す前の {{ r.all.length }} 枚に戻す</button>
-              <div v-if="r.revertConfirm" data-testid="vrl-revert-confirm" class="mt-1 space-y-1 rounded border border-amber-300 bg-amber-50 p-2">
-                <p>{{ r.name }} さんの記録を外す前の {{ r.all.length }} 枚に戻します。全部の端末に次の同期で配られます</p>
-                <button data-testid="vrl-revert-ok" :disabled="busy" class="mr-2 rounded bg-red-600 px-2 py-0.5 text-white" @click="revertTrim(r)">戻す</button>
-                <button data-testid="vrl-revert-cancel" class="rounded border border-gray-300 px-2 py-0.5" @click="r.revertConfirm = false">やめる</button>
+        <template v-for="r in rows" :key="r.employeeId">
+          <tr data-testid="vrl-row" class="border-t border-gray-100 align-top">
+            <td class="py-2 pr-2">
+              <input v-model="r.checked" type="checkbox" data-testid="vrl-check" :disabled="busy || !canTrim(r)">
+            </td>
+            <td class="py-2 pr-2">
+              <NuxtLink :to="detailLink(r)" data-testid="vrl-detail" class="text-blue-700 underline">{{ r.name }}</NuxtLink>
+              <p v-if="r.error" data-testid="vrl-error" class="text-red-600">{{ r.error }}</p>
+            </td>
+            <td class="py-2 pr-2" data-testid="vrl-registered">{{ deviceLabel(r.registered) }}</td>
+            <td class="py-2 pr-2">
+              <template v-for="t in r.all" :key="t.index">
+                <span v-if="r.removed.includes(t.index)" data-testid="vrl-book-removed" class="mr-2 whitespace-nowrap text-gray-400">{{ t.index + 1 }}{{ markWithRule(t.self) }} 外し済み</span>
+                <span v-else data-testid="vrl-book" class="mr-2 inline-flex items-center gap-0.5 whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    data-testid="vrl-book-check"
+                    :checked="r.books.includes(t.index)"
+                    :disabled="bookDisabled(r, t.index)"
+                    @change="toggleBook(r, t.index, ($event.target as HTMLInputElement).checked)"
+                  >{{ t.index + 1 }}{{ markWithRule(t.self) }}
+                </span>
+              </template>
+              <span v-if="limitNote(r)" data-testid="vrl-limit" class="text-amber-700">{{ limitNote(r) }}</span>
+              <button v-if="mismatchCount(r) > 0" class="ml-1 text-gray-500 underline" data-testid="vrl-reselect" :disabled="busy" @click="reselect(r)">合わない枚を選ぶ</button>
+            </td>
+            <td class="py-2 pr-2" data-testid="vrl-mismatch">{{ mismatchCount(r) }}</td>
+            <td class="py-2 pr-2" data-testid="vrl-status" :class="r.reenroll ? 'font-bold text-amber-700' : ''">{{ statusOf(r) }}</td>
+            <td class="py-2 pr-2">
+              <template v-if="r.removed.length > 0">
+                <span data-testid="vrl-trimmed">{{ removedSummary(r.removed) }}</span>
+                <span class="block text-xs text-gray-500" data-testid="vrl-trimmed-at">{{ formatJst(r.trimmedAt) }} に外しました</span>
+                <button data-testid="vrl-revert" :disabled="busy" class="mt-1 rounded border border-gray-300 px-2 py-0.5" @click="r.revertConfirm = true">外す前の {{ r.all.length }} 枚に戻す</button>
+                <div v-if="r.revertConfirm" data-testid="vrl-revert-confirm" class="mt-1 space-y-1 rounded border border-amber-300 bg-amber-50 p-2">
+                  <p>{{ r.name }} さんの記録を外す前の {{ r.all.length }} 枚に戻します。全部の端末に次の同期で配られます</p>
+                  <button data-testid="vrl-revert-ok" :disabled="busy" class="mr-2 rounded bg-red-600 px-2 py-0.5 text-white" @click="revertTrim(r)">戻す</button>
+                  <button data-testid="vrl-revert-cancel" class="rounded border border-gray-300 px-2 py-0.5" @click="r.revertConfirm = false">やめる</button>
+                </div>
+              </template>
+            </td>
+            <td class="py-2 pr-2" data-testid="vrl-excluded">{{ r.excludedOn.map(deviceLabel).join(', ') }}</td>
+            <td class="py-2 pr-2">
+              <button data-testid="vrl-devices-toggle" :aria-expanded="r.dev.open" class="rounded border border-gray-300 px-2 py-0.5" @click="toggleDevices(r)">
+                {{ r.dev.open ? '閉じる' : '開く' }}
+              </button>
+            </td>
+            <td class="py-2">
+              <button
+                data-testid="vrl-exclude"
+                :disabled="r.ex.running || !r.registered || othersOf(r).length === 0"
+                class="rounded border border-red-600 px-2 py-0.5 text-red-700 disabled:opacity-50"
+                @click="r.ex.confirming = true"
+              >
+                登録した端末以外から一時除外
+              </button>
+              <div v-if="r.ex.confirming" data-testid="vrl-exclude-confirm" class="mt-1 space-y-1 rounded border border-amber-300 bg-white p-2">
+                <p>{{ r.name }} を {{ deviceLabel(r.registered) }} 以外の {{ othersOf(r).length }} 台から一時除外します</p>
+                <ul class="list-disc pl-4" data-testid="vrl-exclude-devices"><li v-for="o in othersOf(r)" :key="o.id">{{ o.label }}</li></ul>
+                <button data-testid="vrl-exclude-ok" class="mr-2 rounded bg-red-600 px-2 py-0.5 text-white" @click="excludeOthers(r)">除外する</button>
+                <button data-testid="vrl-exclude-cancel" class="rounded border border-gray-300 px-2 py-0.5" @click="r.ex.confirming = false">やめる</button>
               </div>
-            </template>
-          </td>
-          <td class="py-2 pr-2" data-testid="vrl-excluded">{{ r.excludedOn.map(deviceLabel).join(', ') }}</td>
-          <td class="py-2">
-            <button
-              data-testid="vrl-exclude"
-              :disabled="r.ex.running || !r.registered || othersOf(r).length === 0"
-              class="rounded border border-red-600 px-2 py-0.5 text-red-700 disabled:opacity-50"
-              @click="r.ex.confirming = true"
-            >
-              登録した端末以外から一時除外
-            </button>
-            <div v-if="r.ex.confirming" data-testid="vrl-exclude-confirm" class="mt-1 space-y-1 rounded border border-amber-300 bg-white p-2">
-              <p>{{ r.name }} を {{ deviceLabel(r.registered) }} 以外の {{ othersOf(r).length }} 台から一時除外します</p>
-              <ul class="list-disc pl-4" data-testid="vrl-exclude-devices"><li v-for="o in othersOf(r)" :key="o.id">{{ o.label }}</li></ul>
-              <button data-testid="vrl-exclude-ok" class="mr-2 rounded bg-red-600 px-2 py-0.5 text-white" @click="excludeOthers(r)">除外する</button>
-              <button data-testid="vrl-exclude-cancel" class="rounded border border-gray-300 px-2 py-0.5" @click="r.ex.confirming = false">やめる</button>
-            </div>
-            <p v-if="r.ex.message" data-testid="vrl-exclude-message" class="text-green-700">
-              {{ r.ex.message }}
-              <NuxtLink :to="detailLink(r)" data-testid="vrl-exclude-revert" class="ml-1 text-blue-700 underline">除外を戻す (除外の一覧へ)</NuxtLink>
-            </p>
-            <p v-for="(err, i) in r.ex.errors" :key="i" data-testid="vrl-exclude-error" class="text-red-600">{{ err }}</p>
-          </td>
-        </tr>
+              <p v-if="r.ex.message" data-testid="vrl-exclude-message" class="text-green-700">
+                {{ r.ex.message }}
+                <NuxtLink :to="detailLink(r)" data-testid="vrl-exclude-revert" class="ml-1 text-blue-700 underline">除外を戻す (除外の一覧へ)</NuxtLink>
+              </p>
+              <p v-for="(err, i) in r.ex.errors" :key="i" data-testid="vrl-exclude-error" class="text-red-600">{{ err }}</p>
+            </td>
+          </tr>
+          <tr v-if="r.dev.open" data-testid="vrl-devices-row" class="bg-gray-50">
+            <td colspan="10" class="px-2 py-2">
+              <p v-if="r.dev.loading" data-testid="vrl-devices-loading" class="text-gray-500">読み込み中...</p>
+              <p v-if="r.dev.error" data-testid="vrl-devices-error" class="text-red-600">{{ r.dev.error }}</p>
+              <p v-if="r.dev.devices && r.dev.devices.length === 0" data-testid="vrl-devices-none" class="text-gray-500">端末がありません</p>
+              <table v-if="r.dev.devices && r.dev.devices.length > 0" class="w-full text-left text-xs">
+                <thead class="text-gray-500">
+                  <tr>
+                    <th class="py-1 pr-2 font-medium">端末名</th>
+                    <th class="py-1 pr-2 font-medium">配っている記録</th>
+                    <th class="py-1 pr-2 font-medium">端末の書き直し</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="d in r.dev.devices" :key="d.device_id" data-testid="vrl-device" class="border-t border-gray-200 align-top" :class="servedWarning(d) ? 'bg-amber-50' : ''">
+                    <td class="py-1 pr-2" data-testid="vrl-device-name">{{ deviceLabel(d.device_id) }}</td>
+                    <td class="py-1 pr-2">
+                      <span data-testid="vrl-device-record">{{ servedRecordText(d) }}</span>
+                      <span v-if="servedWarning(d)" data-testid="vrl-device-warning" class="block font-bold text-amber-700">{{ servedWarning(d) }}</span>
+                    </td>
+                    <td class="py-1 pr-2" data-testid="vrl-device-sync" :class="d.sync.state === 'synced' ? 'text-green-700' : d.sync.state === 'stale' ? 'text-amber-700' : 'text-gray-500'">{{ servedSyncText(d) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <button v-if="!r.dev.loading" data-testid="vrl-devices-reload" class="mt-1 text-gray-500 underline" @click="toggleDevices(r, true)">読み直す</button>
+            </td>
+          </tr>
+        </template>
       </tbody>
     </table>
 

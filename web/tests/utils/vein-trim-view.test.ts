@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { autoSelectBooks, baseTrimErrorText, maxRemovable, needsReenroll, reenrollListText } from '~/utils/vein-trim-view'
+import { autoSelectBooks, baseTrimErrorText, maxRemovable, needsReenroll, reenrollListText, servedRecordText, servedSyncText, servedWarning } from '~/utils/vein-trim-view'
 
 const t = (index: number, verified: boolean | undefined, scores = [10, 10, 10]) => ({ index, self: { scores, pass: false, verified, rule: null }, partner: null, suggested: false })
 
@@ -41,5 +41,36 @@ describe('基の記録から外せる枚の数と失敗の文言', () => {
     expect(baseTrimErrorText(new Error('API エラー (404): base_trim_not_found'))).toContain('外している記録がありません')
     expect(baseTrimErrorText(new Error('API エラー (500)'))).toBe('API エラー (500)')
     expect(baseTrimErrorText('boom')).toBe('boom')
+  })
+})
+
+describe('端末ごとの配信の表記 (Refs ippoan/alc-app#745)', () => {
+  const dev = (o: Record<string, unknown> = {}) => ({
+    device_id: 'd', record_kind: 'base', record_count: 4, updated_at: null, record_hash: null, removed_indexes: [], base_trim: null,
+    sync: { state: 'none', slot: null, record_hash: null, record_updated_at: null, written_at: null, reported_at: null }, ...o,
+  }) as never
+
+  it('配っている記録: 枚数・外し済み・種類。枚数が読めなければ枚数不明、一時除外は配らない', () => {
+    expect(servedRecordText(dev())).toBe('4 枚 (基の記録)')
+    expect(servedRecordText(dev({ removed_indexes: [5, 0], record_kind: 'own' }))).toBe('4 枚・外し済み 1,6枚目 (端末ごとの記録)')
+    expect(servedRecordText(dev({ record_count: null, record_kind: 'other' }))).toBe('枚数不明 (他の端末の記録)')
+    expect(servedRecordText(dev({ record_kind: 'excluded', record_count: null }))).toBe('配らない (一時除外中)')
+  })
+
+  it('端末の書き直し: 済み (時刻) / 未 (古い版。最後の時刻があれば添える) / 報告なし', () => {
+    const s = (state: string, written_at: string | null) => dev({ sync: { state, slot: 1, record_hash: 'h', record_updated_at: null, written_at, reported_at: null } })
+    expect(servedSyncText(s('synced', '2026-12-11T03:25:00Z'))).toBe('済み 12/11 12:25')
+    expect(servedSyncText(s('stale', '2026-12-11T03:25:00Z'))).toBe('未 (古い版。最後に書いたのは 12/11 12:25)')
+    expect(servedSyncText(s('stale', null))).toBe('未 (古い版)')
+    expect(servedSyncText(s('none', null))).toBe('報告なし')
+  })
+
+  it('注意: 基の外しが効いていないときだけ (効いている・基を外していない・一時除外は出さない)', () => {
+    const bt = (effective: boolean | null, overridden_by?: string) => dev({ base_trim: { removed_indexes: [1], effective, overridden_by } })
+    expect(servedWarning(dev())).toBeNull()
+    expect(servedWarning(bt(true))).toBeNull()
+    expect(servedWarning(bt(null))).toBeNull()
+    expect(servedWarning(bt(false, 'device_trim'))).toBe('注意: 基から外した 2枚目 がこの端末に効いていません (端末ごとの印が優先されています)')
+    expect(servedWarning(bt(false, 'device_record'))).toContain('端末ごとの記録が優先されています')
   })
 })

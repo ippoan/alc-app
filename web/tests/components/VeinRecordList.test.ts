@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   revertVeinBaseTrim: vi.fn(),
   createVeinRecordTrim: vi.fn(),
   createVeinDeviceExclusion: vi.fn(),
+  getVeinServedDevices: vi.fn(),
 }))
 vi.mock('~/utils/api', async importOriginal => ({ ...(await importOriginal<typeof import('~/utils/api')>()), ...api }))
 
@@ -64,6 +65,7 @@ beforeEach(() => {
   api.revertVeinBaseTrim.mockReset().mockResolvedValue(undefined)
   api.createVeinRecordTrim.mockReset().mockResolvedValue({})
   api.createVeinDeviceExclusion.mockReset().mockResolvedValue({})
+  api.getVeinServedDevices.mockReset().mockResolvedValue({ employee_id: 'x', base: {}, devices: [] })
 })
 
 describe('VeinRecordList', () => {
@@ -253,5 +255,88 @@ describe('VeinRecordList', () => {
     expect(w.find('[data-testid="vrl-reenroll-none"]').text()).toBe('ありません')
     api.getApprovedVeinTemplates.mockRejectedValue(new Error('API エラー (500)'))
     expect((await mountList()).find('[data-testid="vrl-load-error"]').text()).toContain('一覧を読み込めませんでした')
+  })
+
+  // 「端末」の欄 (Refs ippoan/alc-app#745): 開いたときに 1 人分を取り、端末ごとに配っている記録・書き直し・注意を出す
+  const sync = (state: 'synced' | 'stale' | 'none', writtenAt: string | null = null) => ({ state, slot: null, record_hash: null, record_updated_at: null, written_at: writtenAt, reported_at: null })
+  const served = (id: string, o: Record<string, unknown> = {}) => ({
+    device_id: id, record_kind: 'base', record_count: 4, updated_at: 'x', record_hash: 'h', removed_indexes: [], base_trim: null, sync: sync('none'), ...o,
+  })
+  const trim16 = { removed_indexes: [0, 5] }
+
+  it('★ 端末の欄: 閉じたままでは取らない。開くと端末の一覧を渡して取り、端末名・配っている記録 (枚・外し済み)・書き直し (済み / 未 / 報告なし) を出す', async () => {
+    api.getVeinServedDevices.mockResolvedValue({
+      employee_id: 'p1',
+      base: {},
+      devices: [
+        served('dev-1', { removed_indexes: [0, 5], base_trim: { ...trim16, effective: true }, sync: sync('synced', '2026-12-11T03:25:00Z') }),
+        served('dev-2', { record_kind: 'composed', record_count: 6, sync: sync('stale', '2026-12-10T01:00:00Z'), base_trim: { ...trim16, effective: false, overridden_by: 'device_record' } }),
+        served('dev-4', { record_kind: 'excluded', record_count: null, record_hash: null }),
+        served('alarm:0123456789abcdef', { record_kind: 'trimmed', record_count: 3, removed_indexes: [0], base_trim: { ...trim16, effective: false, overridden_by: 'device_trim' }, sync: sync('stale') }),
+        served('dev-9'),
+      ],
+    })
+    const w = await mountList()
+    expect(api.getVeinServedDevices).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="vrl-devices-row"]').exists()).toBe(false)
+    const first = w.findAll('[data-testid="vrl-row"]')[0]!
+    await first.find('[data-testid="vrl-devices-toggle"]').trigger('click')
+    await flushPromises()
+    expect(api.getVeinServedDevices).toHaveBeenCalledWith('p1', ['dev-1', 'dev-2', 'alarm-0123456789abcdef', 'dev-4'])
+    const dev = w.findAll('[data-testid="vrl-device"]')
+    expect(dev.map(d => d.find('[data-testid="vrl-device-name"]').text())).toEqual(['事務所', '倉庫', '駐車場', '二階', 'dev-9'])
+    expect(dev.map(d => d.find('[data-testid="vrl-device-record"]').text())).toEqual([
+      '4 枚・外し済み 1,6枚目 (基の記録)',
+      '6 枚 (混ぜた記録)',
+      '配らない (一時除外中)',
+      '3 枚・外し済み 1枚目 (端末ごとに外した記録)',
+      '4 枚 (基の記録)',
+    ])
+    expect(dev.map(d => d.find('[data-testid="vrl-device-sync"]').text())).toEqual([
+      expect.stringMatching(/^済み 12\/11 12:25$/),
+      expect.stringMatching(/^未 \(古い版。最後に書いたのは 12\/10 10:00\)$/),
+      '報告なし',
+      '未 (古い版)',
+      '報告なし',
+    ])
+    // 基の外しが効いていない端末だけに注意
+    expect(dev.map(d => d.find('[data-testid="vrl-device-warning"]').exists())).toEqual([false, true, false, true, false])
+    expect(dev[1]!.find('[data-testid="vrl-device-warning"]').text()).toBe('注意: 基から外した 1,6枚目 がこの端末に効いていません (端末ごとの記録が優先されています)')
+    expect(dev[3]!.find('[data-testid="vrl-device-warning"]').text()).toContain('端末ごとの印が優先されています')
+    // 閉じる / 読み直す
+    await w.find('[data-testid="vrl-devices-reload"]').trigger('click')
+    await flushPromises()
+    expect(api.getVeinServedDevices).toHaveBeenCalledTimes(2)
+    await first.find('[data-testid="vrl-devices-toggle"]').trigger('click')
+    expect(w.find('[data-testid="vrl-devices-row"]').exists()).toBe(false)
+    expect(api.getVeinServedDevices).toHaveBeenCalledTimes(2)
+  })
+
+  it('端末の欄: 端末が無いとき・取れなかったとき・記録が無い (null) ときの表示', async () => {
+    const w = await mountList()
+    const toggle = (i: number) => w.findAll('[data-testid="vrl-row"]')[i]!.find('[data-testid="vrl-devices-toggle"]')
+    await toggle(0).trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="vrl-devices-none"]').text()).toBe('端末がありません')
+    api.getVeinServedDevices.mockRejectedValueOnce(new Error('API エラー (500)'))
+    await toggle(1).trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="vrl-devices-error"]').text()).toBe('端末ごとの配信を読み込めませんでした: API エラー (500)')
+    api.getVeinServedDevices.mockResolvedValueOnce(null)
+    await toggle(2).trigger('click')
+    await flushPromises()
+    expect(w.findAll('[data-testid="vrl-devices-none"]').length).toBe(2)
+  })
+
+  it('端末の欄: 読み込み中は「読み込み中」を出し、読み直しは出さない', async () => {
+    let done: (v: unknown) => void = () => {}
+    api.getVeinServedDevices.mockReturnValue(new Promise((r) => { done = r }))
+    const w = await mountList()
+    await w.findAll('[data-testid="vrl-row"]')[0]!.find('[data-testid="vrl-devices-toggle"]').trigger('click')
+    expect(w.find('[data-testid="vrl-devices-loading"]').exists()).toBe(true)
+    expect(w.find('[data-testid="vrl-devices-reload"]').exists()).toBe(false)
+    done({ employee_id: 'p1', base: {}, devices: [] })
+    await flushPromises()
+    expect(w.find('[data-testid="vrl-devices-loading"]').exists()).toBe(false)
   })
 })
