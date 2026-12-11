@@ -43,7 +43,7 @@ beforeEach(() => {
 })
 
 describe('VeinTrimList', () => {
-  it('★ 人ごとに partner なしで候補を取り、合わない本が無い人は未選択、ある人は悪い順に最大 2 本を自動選択', async () => {
+  it('★ 人ごとに partner なしで候補を取り、合わない枚が無い人は未選択、ある人は悪い順に最大 2 枚を自動選択', async () => {
     const w = await mountList()
     expect(api.getVeinTrimCandidates).toHaveBeenCalledTimes(5)
     expect(api.getVeinTrimCandidates).toHaveBeenCalledWith('p1', DEV, undefined)
@@ -56,15 +56,15 @@ describe('VeinTrimList', () => {
     expect(books(1)).toEqual([false, true, false])
     expect(books(2)).toEqual([false, false, false, false])
     // 抜いている記録は表示と「元に戻す」
-    expect(rows[3]!.find('[data-testid="vtl-active"]').text()).toBe('本 3')
+    expect(rows[3]!.find('[data-testid="vtl-active"]').text()).toBe('3 枚目')
   })
 
-  it('★ 一括: 確認 (人数・本数) を画面内に出し、人ごとに順に抜く。失敗した人は行に出して続け、終わったら読み直す。全部合わない人は対象外', async () => {
+  it('★ 一括: 確認 (人数・枚数) を画面内に出し、人ごとに順に外す。失敗した人は行に出して続け、終わったら読み直す。全部合わない人は対象外', async () => {
     api.createVeinRecordTrim.mockImplementation(async (id: string) => { if (id === 'p2') throw new Error('API エラー (500)'); return {} })
     const w = await mountList()
     await w.find('[data-testid="vtl-bulk"]').trigger('click')
     // p2 (1 本) だけ。p3 は登録し直し (自動選択なし)、p5 は全部の本なので対象外
-    expect(w.find('[data-testid="vtl-confirm"]').text()).toContain('1 人・合計 1 本')
+    expect(w.find('[data-testid="vtl-confirm"]').text()).toContain('1 人・合計 1 枚')
     expect(api.createVeinRecordTrim).not.toHaveBeenCalled()
     api.getVeinTrimCandidates.mockClear()
     await w.find('[data-testid="vtl-confirm-ok"]').trigger('click')
@@ -72,11 +72,11 @@ describe('VeinTrimList', () => {
     expect(api.createVeinRecordTrim.mock.calls).toEqual([['p2', DEV, [1]]])
     expect(api.getVeinTrimCandidates).toHaveBeenCalledTimes(5)
     const rows = w.findAll('[data-testid="vtl-row"]')
-    expect(rows[1]!.find('[data-testid="vtl-error"]').text()).toContain('抜けませんでした')
-    expect(w.find('[data-testid="vtl-message"]').text()).toBe('0 人の本を抜きました。1 人は失敗しました')
+    expect(rows[1]!.find('[data-testid="vtl-error"]').text()).toContain('外せませんでした')
+    expect(w.find('[data-testid="vtl-message"]').text()).toBe('0 人の枚を外しました。1 人は失敗しました')
   })
 
-  it('「やめる」で何も抜かない。人のチェックを外すと対象から外れ、本は 2 本までしか選べない', async () => {
+  it('「やめる」で何も外さない。人のチェックを外すと対象から外れ、枚は 2 枚までしか選べない', async () => {
     const w = await mountList()
     await w.find('[data-testid="vtl-bulk"]').trigger('click')
     await w.find('[data-testid="vtl-confirm-cancel"]').trigger('click')
@@ -95,7 +95,7 @@ describe('VeinTrimList', () => {
     expect(w.find<HTMLButtonElement>('[data-testid="vtl-bulk"]').element.disabled).toBe(true)
   })
 
-  it('抜いている記録は「元に戻す」で戻して読み直す。1 人用の表への導線を残す。読み込み失敗は行に出す', async () => {
+  it('外している記録は「元に戻す」で戻して読み直す。1 人用の表への導線を残す。読み込み失敗は行に出す', async () => {
     api.getVeinTrimCandidates.mockImplementation(async (id: string) => { if (id === 'p5') throw new Error('API エラー (500)'); return BY[id] })
     const w = await mountList()
     const rows = w.findAll('[data-testid="vtl-row"]')
@@ -116,17 +116,17 @@ describe('VeinTrimList', () => {
     expect(w.find('[data-testid="vtl-row"]').exists()).toBe(false)
   })
 
-  it('★ 登録し直しが要る人 (合わない本が 3 本以上) を上の節に並べ、行に印を出す。コピーの文面は名前・端末名・合わない本の数。0 人なら「ありません」', async () => {
+  it('★ 登録し直しが要る人 (合わない枚が 3 枚以上) を上の節に並べ、行に印を出す。コピーの文面は名前・端末名・合わない枚の数。0 人なら「ありません」', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
     const w = await mountSuspended(VeinTrimList, { props: { deviceId: DEV, deviceLabel: '事務所', people: PEOPLE } })
     await flushPromises()
     // p3 (3/4) と p5 (2/2 は 2 本なので対象外)
-    expect(w.findAll('[data-testid="vtl-reenroll-row"]').map(r => r.text())).toEqual(['名前 p3 ・ 合わない本 3/4 ・ 事務所'])
+    expect(w.findAll('[data-testid="vtl-reenroll-row"]').map(r => r.text())).toEqual(['名前 p3 ・ 合わない枚 3/4 ・ 事務所'])
     expect(w.findAll('[data-testid="vtl-row"]').map(r => r.find('[data-testid="vtl-reenroll-mark"]').exists())).toEqual([false, false, true, false, false])
     await w.find('[data-testid="vtl-reenroll-copy"]').trigger('click')
     await flushPromises()
-    expect(writeText).toHaveBeenCalledWith('登録し直しが要る人\n名前 p3 (事務所) 合わない本 3/4')
+    expect(writeText).toHaveBeenCalledWith('登録し直しが要る人\n名前 p3 (事務所) 合わない枚 3/4')
     expect(w.find('[data-testid="vtl-reenroll-copied"]').text()).toBe('コピーしました')
     // コピーできないとき
     writeText.mockRejectedValue(new Error('denied'))

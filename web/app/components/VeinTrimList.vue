@@ -134,7 +134,7 @@ async function bulkTrim(): Promise<void> {
       ok++
     }
     catch (e) {
-      r.error = `抜けませんでした: ${messageOf(e)}`
+      r.error = `外せませんでした: ${messageOf(e)}`
       ng++
     }
   }
@@ -144,7 +144,7 @@ async function bulkTrim(): Promise<void> {
     const err = failed.get(r.employeeId)
     if (err) r.error = err
   }
-  message.value = `${ok} 人の本を抜きました${ng ? `。${ng} 人は失敗しました` : ''}`
+  message.value = `${ok} 人の枚を外しました${ng ? `。${ng} 人は失敗しました` : ''}`
   busy.value = false
 }
 
@@ -188,18 +188,18 @@ function detailLink(row: Row) {
 <template>
   <div class="mb-3 space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-800" data-testid="vtl-root">
       <p data-testid="vtl-explain" class="text-xs text-gray-600">
-        ○ は端末の照合と同じ規則で本人の他の本と合う本、× は合わない本、− はまったく似ていない本です。合わない本がある人は、悪い順に最大 {{ MAX_TRIM }} 本を抜く候補として選んであります
+        ○ は端末の照合と同じ規則で本人の他の枚と合う枚、× は合わない枚、− はまったく似ていない枚です。合わない枚がある人は、悪い順に最大 {{ MAX_TRIM }} 枚を外す候補として選んであります
       </p>
       <p v-if="loadError" data-testid="vtl-load-error" class="text-red-600">{{ loadError }}</p>
       <p v-if="loading" class="text-gray-500">読み込み中...</p>
       <p v-else-if="rows.length === 0 && !loadError" data-testid="vtl-empty" class="text-gray-500">この端末に配っている承認済みの記録はありません</p>
 
       <div v-if="!loading" data-testid="vtl-reenroll" class="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-2">
-        <p class="font-semibold text-amber-800">登録し直しが要る人 (合わない本が {{ REENROLL_MIN }} 本以上)</p>
+        <p class="font-semibold text-amber-800">登録し直しが要る人 (合わない枚が {{ REENROLL_MIN }} 枚以上)</p>
         <p v-if="reenrollRows.length === 0" data-testid="vtl-reenroll-none" class="text-xs text-gray-600">ありません</p>
         <template v-else>
           <ul class="text-xs">
-            <li v-for="r in reenrollRows" :key="r.employeeId" data-testid="vtl-reenroll-row">{{ r.name }} ・ 合わない本 {{ mismatchCount(r) }}/{{ r.templates.length }} ・ {{ props.deviceLabel || props.deviceId }}</li>
+            <li v-for="r in reenrollRows" :key="r.employeeId" data-testid="vtl-reenroll-row">{{ r.name }} ・ 合わない枚 {{ mismatchCount(r) }}/{{ r.templates.length }} ・ {{ props.deviceLabel || props.deviceId }}</li>
           </ul>
           <button data-testid="vtl-reenroll-copy" class="rounded border border-gray-400 px-2 py-0.5 text-xs" @click="copyReenroll">一覧をコピー</button>
           <span v-if="copyMessage" data-testid="vtl-reenroll-copied" class="ml-2 text-xs text-green-700">{{ copyMessage }}</span>
@@ -209,11 +209,11 @@ function detailLink(row: Row) {
       <table v-if="rows.length" class="w-full text-left">
         <thead class="text-gray-500">
           <tr>
-            <th class="py-1 pr-2 font-medium">抜く</th>
+            <th class="py-1 pr-2 font-medium">外す</th>
             <th class="py-1 pr-2 font-medium">名前</th>
-            <th class="py-1 pr-2 font-medium">各本の判定</th>
-            <th class="py-1 pr-2 font-medium">合わない本</th>
-            <th class="py-1 font-medium">抜いている記録</th>
+            <th class="py-1 pr-2 font-medium">各枚の判定</th>
+            <th class="py-1 pr-2 font-medium">合わない枚</th>
+            <th class="py-1 font-medium">外している記録</th>
           </tr>
         </thead>
         <tbody>
@@ -225,7 +225,7 @@ function detailLink(row: Row) {
               <NuxtLink :to="detailLink(r)" data-testid="vtl-detail" class="text-blue-700 underline">{{ r.name }}</NuxtLink>
               <span v-if="r.reenroll" data-testid="vtl-reenroll-mark" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-800">登録し直し</span>
               <p v-if="r.error" data-testid="vtl-error" class="text-xs text-red-600">{{ r.error }}</p>
-              <p v-else-if="r.done" class="text-xs text-green-700">抜きました</p>
+              <p v-else-if="r.done" class="text-xs text-green-700">外しました</p>
             </td>
             <td class="py-2 pr-2">
               <span v-for="t in r.templates" :key="t.index" data-testid="vtl-book" class="mr-2 inline-flex items-center gap-0.5 whitespace-nowrap text-xs">
@@ -237,7 +237,7 @@ function detailLink(row: Row) {
                   @change="toggleBook(r, t.index, ($event.target as HTMLInputElement).checked)"
                 >{{ t.index + 1 }}{{ markWithRule(t.self) }}
               </span>
-              <button v-if="mismatchCount(r) > 0" class="ml-1 text-xs text-gray-500 underline" data-testid="vtl-reselect" :disabled="busy" @click="reselect(r)">合わない本を選ぶ</button>
+              <button v-if="mismatchCount(r) > 0" class="ml-1 text-xs text-gray-500 underline" data-testid="vtl-reselect" :disabled="busy" @click="reselect(r)">合わない枚を選ぶ</button>
             </td>
             <td class="py-2 pr-2" data-testid="vtl-mismatch">{{ mismatchCount(r) }}</td>
             <td class="py-2">
@@ -257,12 +257,12 @@ function detailLink(row: Row) {
           class="rounded-lg bg-red-600 px-4 py-2 text-white hover:bg-red-700 disabled:opacity-50"
           @click="confirming = true"
         >
-          選んだ人の本をまとめて抜く
+          選んだ人の枚をまとめて外す
         </button>
         <div v-if="confirming" data-testid="vtl-confirm" class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
-          <p>{{ targets.length }} 人・合計 {{ totalBooks }} 本を、この端末の分から抜きます。よろしいですか</p>
+          <p>{{ targets.length }} 人・合計 {{ totalBooks }} 枚を、この端末の分から抜きます。よろしいですか</p>
           <div class="flex gap-2">
-            <button data-testid="vtl-confirm-ok" class="rounded-lg bg-red-600 px-3 py-1 text-white" @click="bulkTrim">抜く</button>
+            <button data-testid="vtl-confirm-ok" class="rounded-lg bg-red-600 px-3 py-1 text-white" @click="bulkTrim">外す</button>
             <button data-testid="vtl-confirm-cancel" class="rounded-lg border border-gray-300 px-3 py-1" @click="confirming = false">やめる</button>
           </div>
         </div>

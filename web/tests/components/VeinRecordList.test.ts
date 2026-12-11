@@ -74,27 +74,27 @@ describe('VeinRecordList', () => {
     expect(api.getVeinTrimCandidates).not.toHaveBeenCalled()
     const rows = w.findAll('[data-testid="vrl-row"]')
     expect(rows.map(r => r.find('[data-testid="vrl-registered"]').text())).toEqual(['事務所', '事務所', '二階', '不明'])
-    expect(rows.map(r => r.find('[data-testid="vrl-status"]').text())).toEqual(['問題なし', '本を抜く候補 1 本', '登録し直し', '判定なし'])
+    expect(rows.map(r => r.find('[data-testid="vrl-status"]').text())).toEqual(['問題なし', '枚を外す候補 1 枚', '登録し直し', '判定なし'])
     expect(rows.map(r => r.find('[data-testid="vrl-mismatch"]').text())).toEqual(['0', '1', '3', '0'])
     expect(rows[1]!.findAll('[data-testid="vrl-book"]').map(b => b.text().replace(/\s+/g, ''))).toEqual(['1○A', '2×', '3○A', '4○B', '5○A', '6○B'])
-    expect(rows[0]!.find('[data-testid="vrl-trimmed"]').text()).toBe('')
+    expect(rows[0]!.find('[data-testid="vrl-trimmed"]').exists()).toBe(false)
     expect(rows[1]!.find('[data-testid="vrl-excluded"]').text()).toBe('倉庫')
   })
 
-  it('★ 自動選択: 1〜2 本は選び、0 本・3 本以上 (登録し直し)・記録なしは選ばない。上に登録し直しの一覧とコピーの文面', async () => {
+  it('★ 自動選択: 1〜2 枚は選び、0 枚・3 枚以上 (登録し直し)・記録なしは選ばない。上に登録し直しの一覧とコピーの文面', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
     const w = await mountList()
     const rows = w.findAll('[data-testid="vrl-row"]')
     expect(rows.map(r => (r.find('[data-testid="vrl-check"]').element as HTMLInputElement).checked)).toEqual([false, true, false, false])
-    expect(w.findAll('[data-testid="vrl-reenroll-row"]').map(r => r.text())).toEqual(['名前 p3 ・ 合わない本 3/6 ・ 二階'])
+    expect(w.findAll('[data-testid="vrl-reenroll-row"]').map(r => r.text())).toEqual(['名前 p3 ・ 合わない枚 3/6 ・ 二階'])
     await w.find('[data-testid="vrl-reenroll-copy"]').trigger('click')
     await flushPromises()
-    expect(writeText).toHaveBeenCalledWith('登録し直しが要る人\n名前 p3 (二階) 合わない本 3/6')
+    expect(writeText).toHaveBeenCalledWith('登録し直しが要る人\n名前 p3 (二階) 合わない枚 3/6')
     vi.unstubAllGlobals()
   })
 
-  it('★ まとめて抜く: 確認 (人数・本数、全端末に効く) の後、人ごとに基の記録から 1 回ずつ抜く (端末ごとの口は使わない)。失敗は行に出して続け、読み直す。409 は読み直しの案内', async () => {
+  it('★ まとめて外す: 確認 (人数・枚数、全端末に効く) の後、人ごとに基の記録から 1 回ずつ外す (端末ごとの口は使わない)。失敗は行に出して続け、読み直す。409 は読み直しの案内', async () => {
     api.createVeinBaseTrim.mockImplementation(async (id: string) => { if (id === 'p3') throw new Error('API エラー (409): base_changed'); return {} })
     const w = await mountList()
     const rows = () => w.findAll('[data-testid="vrl-row"]')
@@ -102,7 +102,7 @@ describe('VeinRecordList', () => {
     await rows()[2]!.findAll('[data-testid="vrl-book-check"]')[5]!.setValue(true)
     await rows()[2]!.findAll('[data-testid="vrl-book-check"]')[3]!.setValue(true)
     await w.find('[data-testid="vrl-bulk"]').trigger('click')
-    expect(w.find('[data-testid="vrl-confirm"]').text()).toContain('2 人・合計 3 本を、基の記録から抜きます (全端末に効きます)')
+    expect(w.find('[data-testid="vrl-confirm"]').text()).toContain('2 人・合計 3 枚を、基の記録から抜きます (全端末に効きます)')
     expect(api.createVeinBaseTrim).not.toHaveBeenCalled()
     api.getVeinBaseTrimCandidates.mockClear()
     await w.find('[data-testid="vrl-confirm-ok"]').trigger('click')
@@ -110,11 +110,11 @@ describe('VeinRecordList', () => {
     expect(api.createVeinBaseTrim.mock.calls).toEqual([['p2', [1]], ['p3', [3, 5]]])
     expect(api.createVeinRecordTrim).not.toHaveBeenCalled()
     expect(api.getVeinBaseTrimCandidates).toHaveBeenCalledTimes(4)
-    expect(rows()[2]!.find('[data-testid="vrl-error"]').text()).toBe('抜けませんでした: 基の記録が変わっています。読み込み直してからやり直してください')
-    expect(w.find('[data-testid="vrl-message"]').text()).toBe('1 人の基の記録から本を抜きました。1 人は失敗しました')
+    expect(rows()[2]!.find('[data-testid="vrl-error"]').text()).toBe('外せませんでした: 基の記録が変わっています。読み込み直してからやり直してください')
+    expect(w.find('[data-testid="vrl-message"]').text()).toBe('1 人の基の記録から枚を外しました。1 人は失敗しました')
   })
 
-  it('「やめる」で抜かない。本は 2 本までしか選べない', async () => {
+  it('「やめる」で外さない。枚は 2 枚までしか選べない', async () => {
     const w = await mountList()
     await w.find('[data-testid="vrl-bulk"]').trigger('click')
     await w.find('[data-testid="vrl-confirm-cancel"]').trigger('click')
@@ -128,11 +128,11 @@ describe('VeinRecordList', () => {
     expect(books().map(c => c.element.checked)).toEqual([true, false, true, false, false, false])
   })
 
-  it('★ 元の本が 4 本以下の人は画面で抜けない (チェックも本も無効・状態に理由・まとめて抜くの対象外)', async () => {
+  it('★ 元の枚が 4 枚以下の人は画面で抜けない (チェックも枚も無効・状態に理由・まとめて外すの対象外)', async () => {
     api.getVeinBaseTrimCandidates.mockImplementation(async (id: string) => (id === 'p2' ? base([OK(0), BAD(1), OK(2), OK(3)]) : null))
     const w = await mountList()
     const row = w.findAll('[data-testid="vrl-row"]')[1]!
-    expect(row.find('[data-testid="vrl-status"]').text()).toContain('元の本が 4 本のため画面では抜けません')
+    expect(row.find('[data-testid="vrl-status"]').text()).toContain('元の枚が 4 枚のため画面では外せません')
     expect(row.find<HTMLInputElement>('[data-testid="vrl-check"]').element.disabled).toBe(true)
     expect(row.findAll<HTMLInputElement>('[data-testid="vrl-book-check"]').every(c => c.element.disabled)).toBe(true)
     expect(w.find<HTMLButtonElement>('[data-testid="vrl-bulk"]').element.disabled).toBe(true)
@@ -178,35 +178,41 @@ describe('VeinRecordList', () => {
     })
   })
 
-  it('★ 抜いた後 (基の記録): 元の全本を出し、抜き済みを灰色で示し、抜いている本は最初からチェック。残りの本で判定し、「元に戻す」は base-trim/revert で読み直す', async () => {
+  it('★ 外した後 (基の記録): 元の全枚を出し、外し済みはチェックなしの灰色のラベルだけ (番号と判定は元のまま)。残りの枚で判定し、「元に戻す」は base-trim/revert で読み直す', async () => {
     api.getVeinBaseTrimCandidates.mockImplementation(async (id: string) => (id === 'p2' ? base(BY.p2!.templates, [1]) : BY[id] ?? null))
     const w = await mountList()
     const row = w.findAll('[data-testid="vrl-row"]')[1]!
-    expect(row.find('[data-testid="vrl-status"]').text()).toBe('抜き済み (1 本)')
-    expect(row.find('[data-testid="vrl-book-removed"]').text()).toBe('抜き済み')
-    expect(row.findAll('[data-testid="vrl-book"]').map(b => b.text().replace(/\s+/g, ''))).toEqual(['1○A', '2×抜き済み', '3○A', '4○B', '5○A', '6○B'])
+    expect(row.find('[data-testid="vrl-status"]').text()).toBe('1 枚外し済み')
+    expect(row.find('[data-testid="vrl-book-removed"]').text()).toBe('2× 外し済み')
+    expect(row.findAll('[data-testid="vrl-book"]').map(b => b.text().replace(/\s+/g, ''))).toEqual(['1○A', '3○A', '4○B', '5○A', '6○B'])
     expect(row.find('[data-testid="vrl-mismatch"]').text()).toBe('0')
-    expect(row.find('[data-testid="vrl-trimmed"]').text()).toBe('本 2')
-    expect(row.findAll<HTMLInputElement>('[data-testid="vrl-book-check"]').map(c => c.element.checked)).toEqual([false, true, false, false, false, false])
+    expect(row.find('[data-testid="vrl-trimmed"]').text()).toBe('2枚目')
+    // 外した時刻は日本時間 (2026-12-02T00:00:00Z → 12/2 09:00)
+    expect(row.find('[data-testid="vrl-trimmed-at"]').text()).toBe('12/2 09:00 に外しました')
+    expect(row.findAll<HTMLInputElement>('[data-testid="vrl-book-check"]').map(c => c.element.checked)).toEqual([false, false, false, false, false])
     // 行のチェックは触るまで入らない (まとめて抜くの対象外)
     expect(row.find<HTMLInputElement>('[data-testid="vrl-check"]').element.checked).toBe(false)
     expect(w.find<HTMLButtonElement>('[data-testid="vrl-bulk"]').element.disabled).toBe(true)
     api.getVeinBaseTrimCandidates.mockClear()
+    expect(row.find('[data-testid="vrl-revert"]').text()).toBe('外す前の 6 枚に戻す')
     await row.find('[data-testid="vrl-revert"]').trigger('click')
+    expect(row.find('[data-testid="vrl-revert-confirm"]').text()).toContain('名前 p2 さんの記録を外す前の 6 枚に戻します。全部の端末に次の同期で配られます')
+    expect(api.revertVeinBaseTrim).not.toHaveBeenCalled()
+    await row.find('[data-testid="vrl-revert-ok"]').trigger('click')
     await flushPromises()
     expect(api.revertVeinBaseTrim.mock.calls).toEqual([['p2']])
     expect(api.getVeinBaseTrimCandidates).toHaveBeenCalledTimes(4)
   })
 
-  it('★ 抜き直し: 元の本の番号で選び直し (抜いている本が最初からチェック)、送るのは抜きたい本の全部 (差分ではない)。戻せなければ理由を出す', async () => {
-    api.getVeinBaseTrimCandidates.mockImplementation(async (id: string) => (id === 'p2' ? base(BY.p2!.templates, [1, 3]) : null))
+  it('★ 追加で外す: 外し済みを含めた合計で上限 (2 枚) を見て、送るのは「外し済み + 新しく選んだ枚」。戻せなければ理由を出す', async () => {
+    api.getVeinBaseTrimCandidates.mockImplementation(async (id: string) => (id === 'p2' ? base(BY.p2!.templates, [1]) : null))
     const w = await mountList()
     const row = () => w.findAll('[data-testid="vrl-row"]')[1]!
     const books = () => row().findAll<HTMLInputElement>('[data-testid="vrl-book-check"]')
-    expect(books().map(c => c.element.checked)).toEqual([false, true, false, true, false, false])
-    expect(books().map(c => c.element.disabled)).toEqual([true, false, true, false, true, true])
-    await books()[3]!.setValue(false)
-    await books()[4]!.setValue(true)
+    // 抜き済みの本 2 以外の 5 本。あと 1 本抜ける
+    expect(books().map(c => c.element.disabled)).toEqual([false, false, false, false, false])
+    await books()[3]!.setValue(true)
+    expect(books().map(c => c.element.disabled)).toEqual([true, true, true, false, true])
     await w.find('[data-testid="vrl-bulk"]').trigger('click')
     await w.find('[data-testid="vrl-confirm-ok"]').trigger('click')
     await flushPromises()
@@ -214,8 +220,21 @@ describe('VeinRecordList', () => {
 
     api.revertVeinBaseTrim.mockRejectedValue(new Error('API エラー (404): base_trim_not_found'))
     await row().find('[data-testid="vrl-revert"]').trigger('click')
+    await row().find('[data-testid="vrl-revert-ok"]').trigger('click')
     await flushPromises()
-    expect(row().find('[data-testid="vrl-error"]').text()).toBe('元に戻せませんでした: 抜いている記録がありません')
+    expect(row().find('[data-testid="vrl-error"]').text()).toBe('元に戻せませんでした: 外している記録がありません')
+  })
+
+  it('★ 既に 2 枚外している人は、残りの枚のチェックが押せず、理由「既に 2 枚外しています」を行に出す (チェックは出さず「元に戻す」は出る)', async () => {
+    api.getVeinBaseTrimCandidates.mockImplementation(async (id: string) => (id === 'p2' ? base(BY.p2!.templates, [1, 3]) : null))
+    const w = await mountList()
+    const row = w.findAll('[data-testid="vrl-row"]')[1]!
+    expect(row.findAll('[data-testid="vrl-book-removed"]')).toHaveLength(2)
+    const books = row.findAll<HTMLInputElement>('[data-testid="vrl-book-check"]')
+    expect(books).toHaveLength(4)
+    expect(books.every(c => c.element.disabled && !c.element.checked)).toBe(true)
+    expect(row.find('[data-testid="vrl-limit"]').text()).toBe('既に 2 枚外しています')
+    expect(row.find('[data-testid="vrl-revert"]').exists()).toBe(true)
   })
 
   it('★ 登録した端末の名前は端末の一覧の名前。一覧に無い端末は ID の頭でなく鍵のラベル (alarm: と alarm- の違いは同じ端末)', async () => {
