@@ -2,7 +2,7 @@ import type { ApiVeinGeneration, ApiVeinServedDevice, VeinFleetDevice } from '~/
 import { kioskVersionAtLeast } from '~/utils/kiosk-remote'
 import { sameVeinDevice } from '~/utils/vein-device-label'
 import { servedRecordText, servedSyncText } from '~/utils/vein-trim-view'
-import { onSpotGenerationOf } from '~/utils/vein-generations'
+import { nativeMarkOf } from '~/utils/vein-generations'
 
 /**
  * 「人 × 端末」の一覧表 (指静脈の管理画面。Refs ippoan/alc-app#745) の組み立て。
@@ -38,13 +38,13 @@ export function isReportStale(d: Pick<VeinFleetDevice, 'reported_at_ms'>, now: n
 }
 
 /**
- * マスの文字: 配っている世代の番号 (`g3`)。この端末だけ承認待ちの世代は `g4*`、枚を外した記録は `g3印`、
+ * マスの文字: 配っている世代の番号 (`g3`)。この端末だけ承認待ちの世代は `g4*`、枚を外した記録は `g3R`、
  * 一時除外は `外`、配る世代が無ければ `−`
  */
 export function cellLabel(d: Pick<ApiVeinServedDevice, 'record_kind' | 'generation' | 'generation_state'>): string {
   if (d.record_kind === 'excluded') return '外'
   if (d.generation === null) return '−'
-  return `g${d.generation}${d.generation_state === 'pending_own' ? '*' : ''}${d.record_kind === 'trimmed' ? '印' : ''}`
+  return `g${d.generation}${d.generation_state === 'pending_own' ? '*' : ''}${d.record_kind === 'trimmed' ? 'R' : ''}`
 }
 
 /** 書き込みの状態の印 */
@@ -77,6 +77,8 @@ export interface MatrixCell {
   pending: boolean
   /** その場で撮った記録を使い続けている世代の番号 (⚠ ではなく「場」にする)。そうでなければ null */
   onSpot: number | null
+  /** N を付けるマス (その場で撮った記録。配っている世代とそろっていても付く) */
+  native: boolean
   /** 報告なしのうち、端末の版が古くて報告を送れないもの */
   oldVersion: boolean
   title: string
@@ -85,14 +87,14 @@ export interface MatrixCell {
 export interface MatrixRow {
   person: MatrixPerson
   cells: MatrixCell[]
-  /** ⚠ (本当に古い版のまま) のマスがある。「場」のマスは含めない */
+  /** ⚠ (本当に古い版のまま) のマスがある。食い違っている「N」のマスは含めない */
   hasStale: boolean
   hasOnSpot: boolean
 }
 
 export interface MatrixSummary {
   stalePeople: number
-  /** その場で撮った記録を使い続けているマスがある人 */
+  /** 配っている世代と食い違ったまま、その場で撮った記録 (N) を使い続けているマスがある人 (そろっている N は数えない) */
   onSpotPeople: number
   /** 報告なしのマス (版が古い端末のものは数えない) */
   noneCells: number
@@ -101,22 +103,24 @@ export interface MatrixSummary {
   pendingByDevice: number[]
 }
 
-const EMPTY_CELL: MatrixCell = { empty: true, abbr: '', mark: '', state: null, pending: false, onSpot: null, oldVersion: false, title: '' }
+const EMPTY_CELL: MatrixCell = { empty: true, abbr: '', mark: '', state: null, pending: false, onSpot: null, native: false, oldVersion: false, title: '' }
 
 function cellOf(p: MatrixPerson, dev: VeinFleetDevice): MatrixCell {
   if (!p.served) return { ...EMPTY_CELL, title: p.error ?? '読み込み中' }
   const d = p.served.find(s => sameVeinDevice(s.device_id, dev.device_id))
   if (!d) return { ...EMPTY_CELL, title: 'サーバーはこの端末を答えませんでした' }
   const state = d.sync.state
-  const onSpot = onSpotGenerationOf(d, p.gens)
+  const entry = dev.entries.find(e => e.employee_id === p.employeeId)
+  const { native, generation: onSpot } = nativeMarkOf(d, p.gens, entry)
   const oldVersion = state === 'none' && !canReportSync(dev)
   const sync = oldVersion
     ? `版が古い (画面 ${appVersionText(dev)}): 書き直しの報告を送れない版です`
-    : onSpot !== null ? onSpotText(onSpot) : servedSyncText(d)
+    : onSpot !== null ? onSpotText(onSpot) : native ? `N (その場で撮った記録) / ${servedSyncText(d)}` : servedSyncText(d)
   return {
     empty: false,
-    abbr: onSpot !== null ? `g${onSpot}` : cellLabel(d),
-    mark: onSpot !== null ? '場' : SYNC_MARK[state],
+    abbr: onSpot !== null ? `g${onSpot}` : native ? `${cellLabel(d)}N` : cellLabel(d),
+    mark: onSpot !== null ? 'N' : SYNC_MARK[state],
+    native,
     state,
     onSpot,
     pending: d.generation_state === 'pending_own',
@@ -145,12 +149,12 @@ export function buildMatrix(
   return { rows, summary }
 }
 
-/** 「場」のマスの説明 (マスに重ねたときと端末の欄) */
+/** 食い違っている「N」のマスの説明 (マスに重ねたときと端末の欄) */
 export function onSpotText(generation: number): string {
-  return `場 (g${generation} をこの端末でその場で撮った記録で使用中。書き換えていない)`
+  return `N (g${generation} をこの端末でその場で撮った記録で使用中。書き換えていない)`
 }
 
-/** まとめの 1 行: `⚠ 3 人 / 場 1 人 / 報告なし 12 マス / 版が古い端末 2 台` */
+/** まとめの 1 行: `⚠ 3 人 / N 1 人 / 報告なし 12 マス / 版が古い端末 2 台` */
 export function matrixSummaryText(s: MatrixSummary): string {
-  return `⚠ ${s.stalePeople} 人 / 場 ${s.onSpotPeople} 人 / 報告なし ${s.noneCells} マス / 版が古い端末 ${s.oldDevices} 台`
+  return `⚠ ${s.stalePeople} 人 / N ${s.onSpotPeople} 人 / 報告なし ${s.noneCells} マス / 版が古い端末 ${s.oldDevices} 台`
 }

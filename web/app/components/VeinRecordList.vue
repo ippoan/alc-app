@@ -25,7 +25,7 @@ import {
 } from '~/utils/api'
 import { MIN_REMAIN, REENROLL_MIN, autoSelectBooks, baseTrimErrorText, bookLabel, judgedRecordText, markWithRule, maxRemovable, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText, formatJst, removedSummary, servedRecordText, servedSyncText } from '~/utils/vein-trim-view'
 import { onSpotText } from '~/utils/vein-device-matrix'
-import { approvalText, genLabel, onSpotGenerationOf, isNewerThanServing, latestNoteText, pendingOf, servingOf } from '~/utils/vein-generations'
+import { approvalText, genLabel, nativeMarkOf, isNewerThanServing, latestNoteText, pendingOf, servingOf } from '~/utils/vein-generations'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
 import { UNNAMED_DEVICE } from '~/utils/device-name'
 
@@ -445,6 +445,19 @@ const matrixPeople = computed(() => rows.value.map(r => ({
   gens: r.gens,
 })))
 
+/** 端末 d の、この人の N (その場で撮った記録) の判定 (端末の報告の native の印 → 報告 hash と世代の hash の順) */
+function nativeOf(d: ApiVeinServedDevice, r: Row) {
+  const fleetDev = fleetDevices.value.find(f => sameVeinDevice(f.device_id, d.device_id))
+  return nativeMarkOf(d, r.gens, fleetDev?.entries.find(e => e.employee_id === r.employeeId))
+}
+
+/** 端末の欄の書き直しの表記。食い違っている N は世代つき、そろっている N は頭に N */
+function syncTextOf(d: ApiVeinServedDevice, r: Row): string {
+  const n = nativeOf(d, r)
+  if (n.generation !== null) return onSpotText(n.generation)
+  return n.native ? `N ${servedSyncText(d)}` : servedSyncText(d)
+}
+
 function detailLink(r: Row) {
   return { path: '/admin/vein-exclusions', query: { employee_id: r.employeeId, device_id: r.registered ?? '' } }
 }
@@ -630,7 +643,7 @@ function detailLink(r: Row) {
                       <span data-testid="vrl-device-record">{{ servedRecordText(d) }}</span>
                       <span v-if="d.generation_state === 'pending_own'" data-testid="vrl-device-warning" class="block font-bold text-amber-700">この端末だけ承認待ちの世代を使っています (承認すると全端末が切り替わります)</span>
                     </td>
-                    <td class="py-1 pr-2" data-testid="vrl-device-sync" :class="onSpotGenerationOf(d, r.gens) !== null ? 'text-blue-700' : d.sync.state === 'synced' ? 'text-green-700' : d.sync.state === 'stale' ? 'text-amber-700' : 'text-gray-500'">{{ onSpotGenerationOf(d, r.gens) !== null ? onSpotText(onSpotGenerationOf(d, r.gens)!) : servedSyncText(d) }}</td>
+                    <td class="py-1 pr-2" data-testid="vrl-device-sync" :class="nativeOf(d, r).generation !== null ? 'text-blue-700' : d.sync.state === 'synced' ? 'text-green-700' : d.sync.state === 'stale' ? 'text-amber-700' : 'text-gray-500'">{{ syncTextOf(d, r) }}</td>
                   </tr>
                 </tbody>
               </table>
