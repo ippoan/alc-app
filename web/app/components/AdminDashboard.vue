@@ -216,8 +216,9 @@ onUnmounted(() => stopWatchingRooms())
         <TenkoFilingManager />
       </div>
 
-      <div v-if="activeTab === 'tenko_offices'">
+      <div v-if="activeTab === 'tenko_offices'" class="space-y-4">
         <TenkoOfficeManager />
+        <TenkoSeatManagerChanges />
       </div>
 
       <div v-if="activeTab === 'vein_fleet'">

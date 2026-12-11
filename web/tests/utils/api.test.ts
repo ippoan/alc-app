@@ -154,6 +154,8 @@ import {
   logoutEgov,
   getTenkoOffices,
   getTenkoOfficesForSeat,
+  recordSeatManagerChange,
+  listSeatManagerChanges,
   createTenkoOffice,
   updateTenkoOffice,
   deleteTenkoOffice,
@@ -4129,6 +4131,20 @@ describe.skipIf(isLive)('点呼の営業所', () => {
     await expect(getTenkoOfficesForSeat()).resolves.toEqual({ offices: [office], vehicles: [] })
     expect(mockFetch.mock.calls[4][0]).toMatch(/\/tenko\/offices$/)
     expect(mockFetch.mock.calls[3][1].method).toBe('DELETE')
+  })
+
+  it('席の運行管理者の交代を送り、交代の記録を絞り込みつきで読む', async () => {
+    mockFetch.mockResolvedValueOnce(okJson({ changed: true, id: 'c1' }))
+    await expect(recordSeatManagerChange('e1', 'vein')).resolves.toEqual({ changed: true, id: 'c1' })
+    expect(mockFetch.mock.calls[0][0]).toMatch(/\/tenko\/seat-manager-changes$/)
+    expect(mockFetch.mock.calls[0][1].method).toBe('POST')
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ employee_id: 'e1', method: 'vein' })
+    mockFetch.mockResolvedValueOnce(okJson({ changes: [] }))
+    await expect(listSeatManagerChanges()).resolves.toEqual({ changes: [] })
+    expect(mockFetch.mock.calls[1][0]).toMatch(/\/tenko\/seat-manager-changes$/)
+    mockFetch.mockResolvedValueOnce(okJson({ changes: [] }))
+    await listSeatManagerChanges({ office_id: 'o1', device_id: '', from: '2026-12-01T00:00:00Z', limit: 10 })
+    expect(mockFetch.mock.calls[2][0]).toMatch(/\/tenko\/seat-manager-changes\?office_id=o1&from=2026-12-01T00%3A00%3A00Z&limit=10$/)
   })
 
   it('対面点呼の所属の照合を、判定する人を付けて引く', async () => {

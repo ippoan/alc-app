@@ -1,5 +1,5 @@
-import type { ApiEmployee } from '~/types'
-import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, getEmployeeByCode, getEmployeeById, lookupEmployeeByCard } from '~/utils/api'
+import type { ApiEmployee, SeatManagerMethod } from '~/types'
+import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, getEmployeeByCode, getEmployeeById, lookupEmployeeByCard, recordSeatManagerChange } from '~/utils/api'
 import { employeeNotFoundByCode } from '~/utils/employee-lookup-messages'
 
 /**
@@ -13,6 +13,10 @@ import { employeeNotFoundByCode } from '~/utils/employee-lookup-messages'
  *
  * 照会は `'manager-device'` の口 (運行管理者席の鍵) で送る — 受け画面はログインなしで開くので、
  * 管理者のトークンを当てにしない。
+ *
+ * 登録のたびに交代の記録 (`POST /api/tenko/seat-manager-changes`。管理画面の「運行管理者の交代の記録」と MCP で読む)
+ * へ送る。送れなくても登録は止めない (記録は登録の副産物。席の画面にエラーを出さない)。
+ * 保存済みの id の取り直し (`load`) は登録ではないので送らない。
  */
 export const IT_TENKO_MANAGER_STORAGE_KEY = 'alc_it_tenko_manager_id'
 
@@ -108,8 +112,8 @@ export function useItTenkoManager() {
     loading.value = false
   }
 
-  /** 引けた社員に運行管理者の権限があれば登録して席に覚えさせる (社員番号・カードの共通の成功処理) */
-  function accept(emp: ApiEmployee): ItTenkoManagerRegisterResult {
+  /** 引けた社員に運行管理者の権限があれば登録して席に覚えさせる (社員番号・カード・指静脈の共通の成功処理) */
+  function accept(emp: ApiEmployee, method: SeatManagerMethod): ItTenkoManagerRegisterResult {
     if (!canJudge(emp)) {
       return { ok: false, message: `${emp.name}さんには運行管理者の権限がありません` }
     }
@@ -117,6 +121,8 @@ export function useItTenkoManager() {
     loading.value = false
     manager.value = { id: emp.id, name: emp.name }
     writeStored(emp.id)
+    // 交代の記録 (待たない・失敗は捨てる)
+    recordSeatManagerChange(emp.id, method).catch(() => {})
     return { ok: true }
   }
 
@@ -133,7 +139,7 @@ export function useItTenkoManager() {
       }
       return { ok: false, message: employeeNotFoundByCode(code) }
     }
-    return accept(emp)
+    return accept(emp, 'code')
   }
 
   /**
@@ -163,7 +169,7 @@ export function useItTenkoManager() {
       }
     }
     if (!stillWanted()) return { ok: false, message: IT_TENKO_CARD_LOOKUP_FAILED_MESSAGE }
-    return accept(emp)
+    return accept(emp, 'card')
   }
 
   /**
@@ -171,7 +177,7 @@ export function useItTenkoManager() {
    * 照会は済んでいるので権限の確認と保存 (`accept`) だけ — 社員番号・カードと同じ成功処理
    */
   function registerByEmployee(emp: ApiEmployee): ItTenkoManagerRegisterResult {
-    return accept(emp)
+    return accept(emp, 'vein')
   }
 
   return {

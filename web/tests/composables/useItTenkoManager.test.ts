@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const getEmployeeByIdMock = vi.fn()
 const getEmployeeByCodeMock = vi.fn()
 const lookupEmployeeByCardMock = vi.fn()
+const recordSeatManagerChangeMock = vi.fn()
 
 vi.mock('~/utils/api', async importOriginal => ({
   // 席の鍵が取れないときに `request()` が投げる文言。実物の定数をそのまま使う
@@ -13,6 +14,7 @@ vi.mock('~/utils/api', async importOriginal => ({
   getEmployeeById: (...args: unknown[]) => getEmployeeByIdMock(...args),
   getEmployeeByCode: (...args: unknown[]) => getEmployeeByCodeMock(...args),
   lookupEmployeeByCard: (...args: unknown[]) => lookupEmployeeByCardMock(...args),
+  recordSeatManagerChange: (...args: unknown[]) => recordSeatManagerChangeMock(...args),
 }))
 
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
@@ -57,6 +59,26 @@ describe('useItTenkoManager', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    recordSeatManagerChangeMock.mockResolvedValue({ changed: true })
+  })
+
+  it('登録のたびに交代の記録へ方法つきで送り、送れなくても登録は止めない。権限が無い・load では送らない', async () => {
+    const m = useItTenkoManager()
+    getEmployeeByCodeMock.mockResolvedValueOnce(MANAGER)
+    expect(await m.registerByCode('001')).toEqual({ ok: true })
+    expect(recordSeatManagerChangeMock).toHaveBeenLastCalledWith('mgr-1', 'code')
+    lookupEmployeeByCardMock.mockResolvedValueOnce(ADMIN)
+    recordSeatManagerChangeMock.mockRejectedValueOnce(new Error('offline'))
+    expect(await m.registerByCardId('card-1')).toEqual({ ok: true })
+    expect(recordSeatManagerChangeMock).toHaveBeenLastCalledWith('adm-1', 'card')
+    expect(m.registerByEmployee(MANAGER)).toEqual({ ok: true })
+    expect(recordSeatManagerChangeMock).toHaveBeenLastCalledWith('mgr-1', 'vein')
+    expect(recordSeatManagerChangeMock).toHaveBeenCalledTimes(3)
+    expect(m.registerByEmployee(DRIVER).ok).toBe(false)
+    getEmployeeByIdMock.mockResolvedValueOnce(MANAGER)
+    await useItTenkoManager().load()
+    expect(recordSeatManagerChangeMock).toHaveBeenCalledTimes(3)
+    expect(m.manager.value).toEqual({ id: 'mgr-1', name: '運行 管理' })
   })
 
   it('保存の key は alc_it_tenko_manager_id', () => {

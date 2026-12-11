@@ -38,6 +38,7 @@ vi.mock('~/utils/api', async importOriginal => ({
   lookupEmployeeByCard: (...args: unknown[]) => lookupEmployeeByCardMock(...args),
   submitManagerJudgment: vi.fn(),
   getDriverInfo: vi.fn(async () => null),
+  recordSeatManagerChange: vi.fn(async () => ({ changed: true })),
 }))
 
 // --- composable のモック ---
