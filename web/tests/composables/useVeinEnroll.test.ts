@@ -259,8 +259,8 @@ describe('useVeinEnroll', () => {
     })
 
     it('明るさの段階の境目', () => {
-      expect(veinBrightnessLevel(44)).toBe('dark')
-      expect(veinBrightnessLevel(45)).toBe('ok')
+      expect(veinBrightnessLevel(34)).toBe('dark')
+      expect(veinBrightnessLevel(35)).toBe('ok')
       expect(veinBrightnessLevel(170)).toBe('ok')
       expect(veinBrightnessLevel(171)).toBe('bright')
     })

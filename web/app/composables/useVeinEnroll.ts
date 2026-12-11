@@ -58,8 +58,8 @@ function scoreLine(kept: number, removed: readonly VeinEnrollRemoved[], total: n
   return `PC VEIN ENROLL SCORE n=${kept} bad=${badList(removed)} total=${total}`
 }
 
-/** 撮影の明るさ (`VEIN CAPLOG` の最後の Gray) がこれ未満なら暗い (静脈が写らない回は 20〜30 台。撮れる回は 50〜120) */
-export const VEIN_BRIGHTNESS_DARK_BELOW = 45
+/** 撮影の明るさ (`VEIN CAPLOG` の最後の Gray) がこれ未満なら暗い (静脈が写らない回は 20〜30 台。撮れる回は 39〜120 — 39〜41 は 2026-12-11 の測定台 1 回の登録 6 枚がすべて合格した実測。36〜38 は実測なし) */
+export const VEIN_BRIGHTNESS_DARK_BELOW = 35
 /** これを超えたら明るすぎる (指が窓を覆いきれず外の光が入る回は 180〜250) */
 export const VEIN_BRIGHTNESS_BRIGHT_ABOVE = 170
 
