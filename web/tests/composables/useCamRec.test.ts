@@ -35,11 +35,13 @@ describe('useCamRec', () => {
     const { rec, ch } = setup()
     expect(rec.caps.value).toBeNull()
     ch.emit('message', { type: 'rec', event: 'caps', channel: 3 })
-    expect(rec.caps.value).toEqual({ channel: 3, source: 'nvr' })
+    expect(rec.caps.value).toEqual({ channel: 3, source: 'nvr', unavailable: '' })
     ch.emit('message', { type: 'rec', event: 'caps' })
-    expect(rec.caps.value).toEqual({ channel: 0, source: 'nvr' })
+    expect(rec.caps.value).toEqual({ channel: 0, source: 'nvr', unavailable: '' })
     ch.emit('message', { type: 'rec', event: 'caps', source: 'sd' })
-    expect(rec.caps.value).toEqual({ channel: 0, source: 'sd' })
+    expect(rec.caps.value).toEqual({ channel: 0, source: 'sd', unavailable: '' })
+    ch.emit('message', { type: 'rec', event: 'caps', source: 'sd', unavailable: 'HTTP 404' })
+    expect(rec.caps.value?.unavailable).toBe('HTTP 404')
   })
 
   it('rec 以外・読めない・知らない event は無視する', () => {
@@ -70,6 +72,25 @@ describe('useCamRec', () => {
     ch.emit('message', { type: 'rec', event: 'day', hours: 'x' })
     expect([rec.day.value, rec.hours.value]).toEqual(['2026-12-10', []])
     expect(sent(ch)).toEqual([{ type: 'rec', action: 'days' }, { type: 'rec', action: 'day', date: '2026-12-10' }])
+  })
+
+  it('再生を頼んでから最初の位置が来るまで読み込み中 (buffering)', () => {
+    const { rec, ch } = setup()
+    expect(rec.buffering.value).toBe(false)
+    rec.play('2026-12-10T12:00:00')
+    expect(rec.buffering.value).toBe(true)
+    ch.emit('message', { type: 'rec', event: 'state', state: 'playing', from: '2026-12-10 12:00:00' })
+    expect(rec.buffering.value).toBe(true)
+    ch.emit('message', { type: 'rec', event: 'pos', time: '2026-12-10 12:00:01' })
+    expect(rec.buffering.value).toBe(false)
+    // 終わり・閉じたチャネルでも解く
+    ch.emit('message', { type: 'rec', event: 'state', state: 'playing' })
+    expect(rec.buffering.value).toBe(true)
+    ch.emit('message', { type: 'rec', event: 'state', state: 'live', message: '失敗' })
+    expect(rec.buffering.value).toBe(false)
+    ch.readyState = 'closing'
+    rec.play('2026-12-10T12:00:00')
+    expect(rec.buffering.value).toBe(false)
   })
 
   it('再生・位置・ライブに戻る・終わりの理由', () => {
@@ -139,11 +160,11 @@ describe('useCamRec', () => {
     ch.emit('message', { type: 'rec', event: 'caps', channel: 5 })
     expect(rec.caps.value).toBeNull()
     next.emit('message', { type: 'rec', event: 'caps', channel: 4 })
-    expect(rec.caps.value).toEqual({ channel: 4, source: 'nvr' })
+    expect(rec.caps.value).toEqual({ channel: 4, source: 'nvr', unavailable: '' })
 
     app.unmount()
     next.emit('message', { type: 'rec', event: 'caps', channel: 7 })
-    expect(rec.caps.value).toEqual({ channel: 4, source: 'nvr' })
+    expect(rec.caps.value).toEqual({ channel: 4, source: 'nvr', unavailable: '' })
   })
 
   describe('MP4 の取り出し', () => {

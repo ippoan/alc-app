@@ -33,6 +33,15 @@ async function mount() {
 }
 
 describe('CamRecPanel', () => {
+  it('SD が読めないカメラは理由だけ出す (ボタンは出さない)', async () => {
+    const ch = new FakeChannel()
+    const [rec] = withSetup(() => useCamRec(shallowRef<any>(ch)))
+    ch.emit({ type: 'rec', event: 'caps', source: 'sd', unavailable: 'カメラの管理画面にログインできません' })
+    const w = await mountSuspended(CamRecPanel, { props: { rec } })
+    expect(w.find('[data-testid="cam-rec-unavailable"]').text()).toBe('録画: 使えません (カメラの管理画面にログインできません)')
+    expect(w.find('[data-testid="cam-rec-toggle"]').exists()).toBe(false)
+  })
+
   it('カメラの SD なら「録画を見る (SD)」', async () => {
     const ch = new FakeChannel()
     const [rec] = withSetup(() => useCamRec(shallowRef<any>(ch)))
@@ -47,6 +56,7 @@ describe('CamRecPanel', () => {
     await w.find('[data-testid="cam-rec-toggle"]').trigger('click')
     expect(sent()).toEqual([{ type: 'rec', action: 'days' }])
     expect(w.text()).toContain('録画のある日を読んでいます')
+    expect(w.find('[data-testid="cam-rec-body"] [data-testid="cam-spinner"]').exists()).toBe(true)
 
     ch.emit({ type: 'rec', event: 'days', days: ['2026-12-10', '2026-12-09'] })
     await nextTick()
@@ -181,6 +191,7 @@ describe('CamRecPanel', () => {
     ch.emit({ type: 'rec', event: 'dl', state: 'sending', name: 'CH3_x.mp4', size: 2_000_000 })
     await nextTick()
     expect(w.find('[data-testid="cam-rec-dl-status"]').text()).toBe('この PC へ送っています… 0.0 MB / 2.0 MB')
+    expect(w.find('[data-testid="cam-rec-dl"] [data-testid="cam-spinner"]').exists()).toBe(true)
     await w.find('[data-testid="cam-rec-dl-cancel"]').trigger('click')
     expect(sent().at(-1)).toEqual({ type: 'rec', action: 'download_cancel' })
     ch.emit({ type: 'rec', event: 'dl', state: 'error', message: '取り消しました' })

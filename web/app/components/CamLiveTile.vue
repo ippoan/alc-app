@@ -399,6 +399,14 @@ onUnmounted(() => {
         <span v-if="connectError" class="text-xs text-red-300" data-testid="cam-tile-error">{{ connectError }}</span>
       </div>
       <div
+        v-if="rec.buffering.value && webRtc.remoteStream.value"
+        class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40 text-white text-xs select-none pointer-events-none"
+        data-testid="cam-tile-rec-loading"
+      >
+        <CamSpinner size="lg" />
+        <span>{{ rec.message.value || '録画を読み込んでいます…' }}</span>
+      </div>
+      <div
         v-if="rec.playing.value && webRtc.remoteStream.value"
         class="absolute top-2 left-2 rounded-lg bg-red-600/80 px-2 py-1 text-xs text-white select-none"
         data-testid="cam-tile-rec-badge"

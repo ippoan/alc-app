@@ -110,7 +110,10 @@ function skip(delta: number) {
 </script>
 
 <template>
-  <div class="text-xs space-y-2" data-testid="cam-rec">
+  <p v-if="rec.caps.value?.unavailable" class="text-xs text-gray-500" data-testid="cam-rec-unavailable">
+    録画: 使えません ({{ rec.caps.value.unavailable }})
+  </p>
+  <div v-else class="text-xs space-y-2" data-testid="cam-rec">
     <div class="flex flex-wrap items-center gap-2">
       <button
         type="button"
@@ -129,12 +132,13 @@ function skip(delta: number) {
       >
         ライブに戻る
       </button>
-      <span v-if="rec.playing.value" class="text-red-600" data-testid="cam-rec-pos">録画を再生中 {{ rec.pos.value }}</span>
+      <span v-if="rec.playing.value" class="text-red-600 inline-flex items-center gap-1" data-testid="cam-rec-pos"><CamSpinner v-if="rec.buffering.value" />録画を再生中 {{ rec.pos.value }}</span>
       <span v-if="rec.message.value" class="text-gray-600" data-testid="cam-rec-message">{{ rec.message.value }}</span>
     </div>
 
     <div v-if="open" class="space-y-2" data-testid="cam-rec-body">
-      <p v-if="rec.loading.value === 'days'" class="text-gray-500">
+      <p v-if="rec.loading.value === 'days'" class="text-gray-500 inline-flex items-center gap-1">
+        <CamSpinner />
         録画のある日を読んでいます…
       </p>
       <p v-else-if="rec.days.value && !rec.days.value.length" class="text-gray-500" data-testid="cam-rec-no-days">
@@ -152,7 +156,8 @@ function skip(delta: number) {
         </option>
       </select>
 
-      <p v-if="rec.loading.value === 'day'" class="text-gray-500">
+      <p v-if="rec.loading.value === 'day'" class="text-gray-500 inline-flex items-center gap-1">
+        <CamSpinner />
         時間ごとの録画を読んでいます…
       </p>
       <div v-else-if="rec.hours.value" class="flex flex-wrap gap-1" data-testid="cam-rec-hours">
@@ -223,6 +228,7 @@ function skip(delta: number) {
         <button v-if="dlBusy" type="button" class="px-2 py-1 rounded border border-gray-300" data-testid="cam-rec-dl-cancel" @click="rec.cancelDownload()">
           中止
         </button>
+        <CamSpinner v-if="dlBusy" class="text-blue-600" />
         <span
           v-if="dlText"
           :class="rec.dl.value?.state === 'error' ? 'text-red-600' : rec.dl.value?.state === 'done' ? 'text-green-700' : 'text-gray-600'"
