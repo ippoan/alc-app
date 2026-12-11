@@ -122,7 +122,7 @@ function next() {
 
 <template>
   <div class="bg-white rounded-2xl p-4 shadow-sm">
-    <h2 class="text-lg font-semibold text-gray-700 mb-4">指静脈の登録</h2>
+    <h2 class="text-lg font-semibold text-gray-700 mb-2">指静脈の登録</h2>
 
     <!-- 1: カードをかざす / 社員番号を打つ -->
     <template v-if="!employeeId">
@@ -175,7 +175,7 @@ function next() {
 
     <!-- 3: 指を読ませる -->
     <template v-else>
-      <p class="text-lg font-bold text-gray-900 mb-4">{{ employeeName }}さん</p>
+      <p class="text-lg font-bold text-gray-900 mb-2">{{ employeeName }}さん</p>
       <button
         class="w-full px-4 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors disabled:bg-gray-300 disabled:cursor-not-allowed"
         :disabled="!!vein.disabledReason.value || vein.registering.value"
@@ -205,8 +205,9 @@ function next() {
         明るさ {{ vein.brightness.value.gray }}: {{ VEIN_BRIGHTNESS_TEXT[vein.brightness.value.level] }}
       </p>
       <!-- 撮った枚ごとの判定 (○ = 本人の他の枚と合う / × = 抜いた / … = まだ決められない) と、あと何枚か -->
-      <div v-if="vein.shots.value.length" data-testid="vein-shots" class="mt-3 text-sm">
-        <ul class="space-y-1">
+      <!-- 1 枚 1 行だと縦の短い画面で下が隠れるので、短い行は横に並べる (長い × の行は 1 行を取る) -->
+      <div v-if="vein.shots.value.length" data-testid="vein-shots" class="mt-2 text-sm">
+        <ul class="flex flex-wrap gap-x-4 gap-y-0.5">
           <li
             v-for="shot in vein.shots.value"
             :key="shot.n"
