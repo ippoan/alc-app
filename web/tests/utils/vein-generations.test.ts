@@ -6,6 +6,7 @@ import {
   approvalKindLabel,
   approvalText,
   entryCountText,
+  fleetGenerationView,
   generationHeadText,
   generationNote,
   genLabel,
@@ -133,5 +134,16 @@ describe('その場で撮った記録の判定 (onSpotGenerationOf)', () => {
     expect(onSpotGenerationOf(d('stale', null), gens)).toBeNull()
     expect(onSpotGenerationOf(d('synced', 'h2', 'alarm-0123456789abcdef'), gens)).toBeNull()
     expect(onSpotGenerationOf(d('stale', 'h2'), undefined)).toBeNull()
+  })
+})
+
+describe('端末の指静脈のタブの枠の世代 (fleetGenerationView)', () => {
+  it('世代なし (古い報告) は空。承認待ち・配っている世代が分からないときは番号だけ。同じなら ok、違えば その場の記録は「場」・そうでなければ ⚠', () => {
+    expect(fleetGenerationView({ approved: true }, 3)).toEqual({ text: '', tone: 'none' })
+    expect(fleetGenerationView({ approved: false, generation: 4 }, 3)).toEqual({ text: 'g4', tone: 'none' })
+    expect(fleetGenerationView({ approved: true, generation: 4 }, undefined)).toEqual({ text: 'g4', tone: 'none' })
+    expect(fleetGenerationView({ approved: true, generation: 3 }, 3)).toEqual({ text: 'g3', tone: 'ok' })
+    expect(fleetGenerationView({ approved: true, generation: 2, native: true }, 3)).toEqual({ text: 'g2場 (配っているのは g3。その場で撮った記録を使用中)', tone: 'on-spot' })
+    expect(fleetGenerationView({ approved: true, generation: 2 }, 3)).toEqual({ text: 'g2 ⚠ 配っているのは g3', tone: 'warn' })
   })
 })

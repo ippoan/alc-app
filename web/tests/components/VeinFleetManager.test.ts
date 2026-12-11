@@ -8,7 +8,8 @@ import type { VeinFleetDevice } from '~/utils/api'
 import VeinFleetManager from '~/components/VeinFleetManager.vue'
 import { resetDeviceNames } from '~/composables/useDeviceNames'
 
-const { getVeinTrimCandidates, listVeinFleet, requestVeinFleet, getEmployees, listCamHostKeys, listDeviceLabels, requestVeinStudyCheck, getVeinStudyCheck, requestVeinRelearnReset, requestVeinStudyPrune } = vi.hoisted(() => ({
+const { getVeinModuleTemplates, getVeinTrimCandidates, listVeinFleet, requestVeinFleet, getEmployees, listCamHostKeys, listDeviceLabels, requestVeinStudyCheck, getVeinStudyCheck, requestVeinRelearnReset, requestVeinStudyPrune } = vi.hoisted(() => ({
+  getVeinModuleTemplates: vi.fn(),
   getVeinTrimCandidates: vi.fn(),
   requestVeinStudyCheck: vi.fn(),
   requestVeinRelearnReset: vi.fn(),
@@ -23,6 +24,7 @@ const { getVeinTrimCandidates, listVeinFleet, requestVeinFleet, getEmployees, li
 vi.mock('~/utils/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
   listVeinFleet,
+  getVeinModuleTemplates,
   getVeinTrimCandidates,
   requestVeinFleet,
   getEmployees,
@@ -78,6 +80,7 @@ describe('VeinFleetManager', () => {
     listVeinFleet.mockResolvedValue({ devices: [dev()] })
     requestVeinFleet.mockResolvedValue({ sent: 2 })
     getEmployees.mockResolvedValue([{ id: 'e1', name: '山田' }])
+    getVeinModuleTemplates.mockResolvedValue({ templates: [] })
   })
   afterEach(() => { vi.restoreAllMocks() })
 
@@ -101,6 +104,39 @@ describe('VeinFleetManager', () => {
     // 確かめる前は「覚えを消す」を出さない
     expect(wrapper.find('[data-testid="vein-fleet-relearn-reset"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="vein-fleet-mismatch"]').exists()).toBe(false)
+  })
+
+  it('★ 枠に世代の番号を出し、配っている世代と違えば注意。その場で撮った記録は「g2場」(人 × 端末の表と同じ)。承認待ち・世代を知らない古い報告は比べない', async () => {
+    getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'e1', generation: 3 }, { employee_id: 'e2', generation: 5 }, { employee_id: 'e3', generation: 3 }, { employee_id: 'e4' }] })
+    listVeinFleet.mockResolvedValue({ devices: [dev({ entries: [
+      { module_id: 10, employee_id: 'e1', approved: true, generation: 3 },
+      { module_id: 11, employee_id: 'e2', approved: true, generation: 4 },
+      { module_id: 12, employee_id: 'e3', approved: true, generation: 2, native: true },
+      { module_id: 13, employee_id: 'e5', approved: true, generation: 1 },
+      { module_id: 14, employee_id: 'e6', approved: false, generation: 6 },
+      { module_id: 15, employee_id: 'e7', approved: true },
+    ] })] })
+    const wrapper = await mountManager()
+    expect(getVeinModuleTemplates).toHaveBeenCalledWith('admin')
+    const cells = wrapper.findAll('[data-testid="vein-fleet-generation"]')
+    expect(cells.map(c => c.text())).toEqual([
+      'g3',
+      'g4 ⚠ 配っているのは g5',
+      'g2場 (配っているのは g3。その場で撮った記録を使用中)',
+      'g1',
+      'g6',
+      '',
+    ])
+    expect(cells[0]!.classes()).toContain('text-green-700')
+    expect(cells[1]!.classes()).toContain('text-amber-700')
+    expect(cells[2]!.classes()).toContain('text-blue-700')
+  })
+
+  it('配っている世代が取れなくても枠の世代は出す (比べない)', async () => {
+    getVeinModuleTemplates.mockRejectedValue(new Error('403'))
+    listVeinFleet.mockResolvedValue({ devices: [dev({ entries: [{ module_id: 10, employee_id: 'e1', approved: true, generation: 3 }] })] })
+    const wrapper = await mountManager()
+    expect(wrapper.find('[data-testid="vein-fleet-generation"]').text()).toBe('g3')
   })
 
   it('ラベルが無い端末は id の頭、空の端末・人数の食い違い・登録人数の無い端末', async () => {
