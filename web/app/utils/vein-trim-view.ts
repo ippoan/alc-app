@@ -78,3 +78,25 @@ export function reenrollListText(items: { name: string, deviceLabel: string, mis
   if (items.length === 0) return '登録し直しが要る人はありません'
   return ['登録し直しが要る人', ...items.map(i => `${i.name} (${i.deviceLabel}) 合わない本 ${i.mismatch}/${i.total}`)].join('\n')
 }
+
+/** 基の記録から抜いたあとに残す本の最少 (サーバーの `too_few_remaining`) */
+export const MIN_REMAIN = 4
+
+/** 基の記録から抜ける本の数の上限 (元の本が 4 本以下なら 0 = 抜けない。5 本なら 1 本) */
+export function maxRemovable(total: number): number {
+  return Math.max(0, Math.min(MAX_TRIM, total - MIN_REMAIN))
+}
+
+/** 基の記録の「抜く」の失敗を画面の文言にする (サーバーのエラーコードを本文から読む。読めなければそのまま) */
+export function baseTrimErrorText(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e)
+  if (raw.includes('base_changed')) return '基の記録が変わっています。読み込み直してからやり直してください'
+  if (raw.includes('too_many_removed')) return `一度に抜けるのは ${MAX_TRIM} 本までです`
+  if (raw.includes('too_few_remaining')) return `残す本は ${MIN_REMAIN} 本以上にしてください`
+  if (raw.includes('invalid_remove_indexes')) return '抜く本の指定が正しくありません'
+  if (raw.includes('unreadable_record')) return '記録を読み取れませんでした (登録し直しが要ります)'
+  if (raw.includes('same_employee')) return '同じ人は比べられません'
+  if (raw.includes('no_approved_module_record')) return '承認済みの記録がありません'
+  if (raw.includes('base_trim_not_found')) return '抜いている記録がありません'
+  return raw
+}

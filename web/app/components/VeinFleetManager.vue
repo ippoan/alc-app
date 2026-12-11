@@ -493,7 +493,7 @@ function mismatch(d: VeinFleetDevice): boolean {
       <p v-if="bulks[d.device_id]" class="mb-2 text-sm text-gray-700" data-testid="vein-fleet-study-all-message">
         {{ bulks[d.device_id]!.message }}
       </p>
-      <VeinTrimList v-if="trimOpen[d.device_id]" :device-id="d.device_id" :device-label="deviceName(d)" :all-devices="devices.map(o => ({ id: o.device_id, label: deviceName(o) }))" :people="approvedPeople(d)" />
+      <VeinTrimList v-if="trimOpen[d.device_id]" :device-id="d.device_id" :device-label="deviceName(d)" :people="approvedPeople(d)" />
       <p v-if="mismatch(d)" class="mb-2 text-sm text-amber-700" data-testid="vein-fleet-mismatch">
         モジュールと対応表の人数が食い違っています
       </p>

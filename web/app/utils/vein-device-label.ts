@@ -27,3 +27,11 @@ export function sameVeinDevice(a: string | null | undefined, b: string | null | 
   if (!a || !b) return false
   return a.replace(/^alarm:/, 'alarm-') === b.replace(/^alarm:/, 'alarm-')
 }
+
+/**
+ * API へ送る端末の id をコロン形 (`alarm:<16 進>`) にする。全端末の一覧の報告は `:` を `-` に替えた `alarm-<指紋>` を持つが、
+ * サーバーの端末の id は `alarm:<指紋>`。`alarm-<16 進 16 字>` だけ変換し、それ以外はそのまま返す
+ */
+export function toColonDeviceId(id: string): string {
+  return id.replace(/^alarm-([0-9a-f]{16})$/, 'alarm:$1')
+}
