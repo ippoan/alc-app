@@ -818,7 +818,8 @@ export function useVeinSerial() {
    * 受ける (ippoan/alc-app-s3#387 以降のファーム。古いファームは出さないので呼ばれない)
    */
   async function enroll(id: number, onPlace?: (n: number, total?: number) => void, templates: number = VEIN_ENROLL_TEMPLATES, onCap?: (cap: NonNullable<ReturnType<typeof parseCapLog>>) => void): Promise<Uint8Array> {
-    enrollCapTap = onCap ? (line) => { const cap = parseCapLog(line); if (cap) onCap(cap) } : null
+    // 渡すのは `VEIN CAPLOG` を含む行だけ (onLine) なので、parseCapLog は必ず読める
+    enrollCapTap = onCap ? line => onCap(parseCapLog(line)!) : null
     const collected = collectRecord(id)
     const { endPrefix } = collected
     const offPlace = lineDispatch.onEvent((name, args) => {
