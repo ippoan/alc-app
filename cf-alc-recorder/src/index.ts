@@ -34,6 +34,8 @@
  *        `device_id` (任意) は「どの端末を更新するか」で、合図にそのまま載る —
  *        recorder では宛先を絞らず、キオスクが自分に繋がっている端末のときだけ実行する。
  *        Refs ippoan/alc-app#403)
+ *   - GET  /tenants/:tenantId/device-log               … R2 に溜めた Vein Station の診断ログを
+ *       端末・時間・語で絞って返す (auth-worker の MCP `vein_station_log` から)
  *   - POST /tenants/:tenantId/ota-report                … キオスクからの報告
  *       (繋いでいる端末の版・更新の状態) を DO storage に保存 (Refs ippoan/alc-app#403)
  *   - GET  /tenants/:tenantId/ota-status                … 保存した報告の一覧
@@ -49,7 +51,7 @@
  *       (auth-worker の MCP から。実行は端末設定でオンにしたキオスクだけ。Refs ippoan/alc-app-s3#352)
  *   - POST /tenants/:tenantId/kiosk-command-result      … キオスクの返事 (alc-app の server route から。
  *       返す端末は `X-Recorder-Device-Id`。返事は `commands/:id/result` で取る)
- *     (`/tenants/...` の 13 endpoint は `Authorization: <INTERNAL_SHARED_SECRET>` の
+ *     (`/tenants/...` の 14 endpoint は `Authorization: <INTERNAL_SHARED_SECRET>` の
  *      内部 API。auth-worker /auth/introspect と同じ server-to-server shared secret
  *      認証で、呼び手は alc-app の server route など Worker 間に限られる)
  *
@@ -86,7 +88,14 @@ import {
   type ParsedMeasurement,
 } from "./measurements";
 import { runBatterySnapshotCron } from "./battery-snapshot";
-import { DEVICE_LOG_ROLES, deviceLogCorsHeaders, parseDeviceLogBody, storeDeviceLog } from "./device-log";
+import {
+  DEVICE_LOG_ROLES,
+  deviceLogCorsHeaders,
+  parseDeviceLogBody,
+  parseDeviceLogQuery,
+  queryDeviceLog,
+  storeDeviceLog,
+} from "./device-log";
 import { DEVICE_SCREENSHOT_MAX_BYTES, parseScreenshotRequest, storeDeviceScreenshot } from "./device-screenshot";
 import { hubStub } from "./hub-stub";
 
@@ -637,6 +646,18 @@ export default {
       return hubStub(env, decodeURIComponent(otaStatusMatch[1])).fetch(
         "https://recorder-hub.internal/ota-status",
       );
+    }
+
+    // 診断ログの読み出し (R2 `device-log/`、`device-log.ts`)。ota-status と同じ内部の口
+    const deviceLogReadMatch = url.pathname.match(/^\/tenants\/([^/]+)\/device-log$/);
+    if (deviceLogReadMatch && request.method === "GET") {
+      const denied = await requireInternalAuth(request, env);
+      if (denied) return denied;
+      const tenantId = decodeURIComponent(deviceLogReadMatch[1]);
+      if (tenantId.includes("/")) return json({ error: "invalid_tenant" }, 400);
+      const parsed = parseDeviceLogQuery(url.searchParams);
+      if (!parsed.ok) return json({ error: parsed.error }, 400);
+      return json(await queryDeviceLog(env.CRASH_LOGS, tenantId, parsed.query));
     }
 
     // 指静脈の対応表 (Refs ippoan/alc-app#436)。body の検査と保存は DO 側

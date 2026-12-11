@@ -2699,6 +2699,108 @@ describe("POST /device-log (機体の診断ログ、Refs ippoan/alc-app-s3#352)"
   });
 });
 
+describe("GET /tenants/:t/device-log (診断ログの読み出し)", () => {
+  const DEV = "alarm:0123456789abcdef";
+  const T = "tenant-logread";
+  const key = (ms: number, src = "vein-station") =>
+    `device-log/${T}/${DEV}/${String(ms).padStart(13, "0")}-${src}.json`;
+  async function put(ms: number, text: unknown, dev = DEV, tenant = T) {
+    const k = `device-log/${tenant}/${dev}/${String(ms).padStart(13, "0")}-vein-station.json`;
+    await env.CRASH_LOGS.put(k, JSON.stringify({ text }));
+  }
+  function read(qs: string, auth: string | null = SHARED_SECRET, tenant = T) {
+    const headers: Record<string, string> = {};
+    if (auth !== null) headers.Authorization = auth;
+    return SELF.fetch(`${BASE}/tenants/${tenant}/device-log?${qs}`, { headers });
+  }
+  type Out = { device_id: string; objects: number; lines: string[]; truncated: boolean };
+
+  // 2026-01-02 00:00:10 JST = 2026-01-01T15:00:10Z
+  const T0 = Date.UTC(2026, 0, 1, 15, 0, 10);
+
+  it("認証・method・形の検査", async () => {
+    expect((await read(`device=${DEV}&since_ms=0`, null)).status).toBe(401);
+    expect((await read(`device=${DEV}&since_ms=0`, "wrong")).status).toBe(401);
+    const post = await SELF.fetch(`${BASE}/tenants/${T}/device-log`, {
+      method: "POST",
+      headers: { Authorization: SHARED_SECRET },
+    });
+    expect(post.status).toBe(404);
+    const cases: Array<[string, string]> = [
+      ["since_ms=0", "invalid_device"],
+      ["device=alarm:xyz&since_ms=0", "invalid_device"],
+      [`device=${DEV}`, "invalid_since_ms"],
+      [`device=${DEV}&since_ms=abc`, "invalid_since_ms"],
+      [`device=${DEV}&since_ms=0&until_ms=x`, "invalid_until_ms"],
+      [`device=${DEV}&since_ms=0&limit=0`, "invalid_limit"],
+      [`device=${DEV}&since_ms=0&limit=abc`, "invalid_limit"],
+    ];
+    for (const [qs, error] of cases) {
+      const res = await read(qs);
+      expect(res.status, qs).toBe(400);
+      expect(await res.json()).toEqual({ error });
+    }
+    const bad = await read(`device=${DEV}&since_ms=0`, SHARED_SECRET, "a%2Fb");
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toEqual({ error: "invalid_tenant" });
+  });
+
+  it("範囲・日付・重複除去・時刻順・grep・不正な object の読み飛ばし", async () => {
+    // 前日の 23:59:58 の行を 00:00:10 に受けた object は前日の日付になる
+    await put(T0, "23:59:58.000 EVT A\n00:00:09.500 EVT B\n\n");
+    await put(T0 + 60_000, "00:00:09.500 EVT B\n00:01:05.000 FP verify ok\nno-time line");
+    await put(T0 + 120_000, 123); // text が文字列でない
+    await env.CRASH_LOGS.put(key(T0 + 130_000), "not json");
+    await env.CRASH_LOGS.put(`device-log/${T}/${DEV}/garbage.json`, "{}");
+    await put(T0 + 999_000_000, "99:99:99.000 out of range");
+    await put(T0, "00:00:00.000 other device", "alarm:fedcba9876543210");
+    await put(T0, "00:00:00.000 other tenant", DEV, "tenant-logread-2");
+
+    const res = await read(`device=${DEV}&since_ms=${T0}&until_ms=${T0 + 200_000}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Out;
+    expect(body.device_id).toBe(DEV);
+    expect(body.objects).toBe(4);
+    expect(body.truncated).toBe(false);
+    expect(body.lines).toEqual([
+      "01/01 23:59:58.000 EVT A",
+      "01/02 00:00:09.500 EVT B",
+      "01/02 00:01:05.000 FP verify ok",
+      "01/02 no-time line",
+    ]);
+
+    const g = (await (await read(`device=${DEV}&since_ms=${T0}&until_ms=${T0 + 200_000}&grep=FP`)).json()) as Out;
+    expect(g.lines).toEqual(["01/02 00:01:05.000 FP verify ok"]);
+
+    // since より前の object は読まない / until 省略なら新しい側まで
+    const later = (await (await read(`device=${DEV}&since_ms=${T0 + 1}`)).json()) as Out;
+    expect(later.objects).toBe(4);
+  });
+
+  it("limit は新しい側を残して truncated、上限は 5000", async () => {
+    const t = "tenant-logread-limit";
+    const text = Array.from({ length: 10 }, (_, i) => `00:00:${String(i).padStart(2, "0")}.000 L${i}`).join("\n");
+    await put(T0, text, DEV, t);
+    const res = await read(`device=${DEV}&since_ms=0&limit=3`, SHARED_SECRET, t);
+    const body = (await res.json()) as Out;
+    expect(body.truncated).toBe(true);
+    expect(body.lines).toEqual(["01/02 00:00:07.000 L7", "01/02 00:00:08.000 L8", "01/02 00:00:09.000 L9"]);
+    const big = (await (await read(`device=${DEV}&since_ms=0&limit=999999`, SHARED_SECRET, t)).json()) as Out;
+    expect(big.lines).toHaveLength(10);
+    expect(big.truncated).toBe(false);
+  });
+
+  it("object が 200 を超えたら新しい 200 だけ読んで truncated (list は複数ページ)", async () => {
+    const t = "tenant-logread-many";
+    for (let i = 0; i < 1005; i++) await put(T0 + i * 1000, `00:00:00.000 N${i}`, DEV, t);
+    const body = (await (await read(`device=${DEV}&since_ms=0&limit=5000`, SHARED_SECRET, t)).json()) as Out;
+    expect(body.objects).toBe(200);
+    expect(body.truncated).toBe(true);
+    expect(body.lines.some((l) => l.endsWith("N1004"))).toBe(true);
+    expect(body.lines.some((l) => l.endsWith("N804"))).toBe(false);
+  });
+});
+
 describe("POST /device-log の CORS (キオスクの画面から送る)", () => {
   it("ippoan.org の画面には preflight と応答で許可を返し、それ以外には返さない", async () => {
     const pre = await SELF.fetch(`${BASE}/device-log`, {
