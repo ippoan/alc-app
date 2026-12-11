@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, onTestFinished, beforeEach, afterEach } from 'vitest'
+import { pressCode, clearCode, submitCode } from '../helpers/code-keypad'
 import { ref, readonly, defineComponent } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import NormalMeasurement from '~/components/NormalMeasurement.vue'
@@ -526,17 +527,17 @@ describe('NormalMeasurement — itSelectable: 即保存と、IT点呼 を選べ�
     wrapper.unmount()
   })
 
-  it('★ 手入力は確定待ちにしない', async () => {
+  it('★ 手入力でも確定待ちにして IT点呼 を選べる', async () => {
     const wrapper = await mountNm({ itSelectable: true })
 
     await wrapper.findAll('button').find(b => b.text() === '手動でIDを入力する')!.trigger('click')
-    await wrapper.find('input[type="text"]').setValue('0001')
-    await wrapper.findAll('button').find(b => b.text() === '次へ')!.trigger('click')
+    await pressCode(wrapper, '0001')
+    await submitCode(wrapper)
     await flush(wrapper)
     await measure(wrapper)
 
-    expect(itButton(wrapper).exists()).toBe(false)
-    expect('defer_tenko' in completedBodies()[0]!).toBe(false)
+    expect(itButton(wrapper).exists()).toBe(true)
+    expect(completedBodies()[0]!.defer_tenko).toBe(true)
     expect(completedBodies()[0]!.identity_method).toBe('manual')
     wrapper.unmount()
   })

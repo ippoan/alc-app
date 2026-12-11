@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { pressCode, clearCode, submitCode } from '../helpers/code-keypad'
 import { ref, readonly, defineComponent } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import NormalMeasurement from '~/components/NormalMeasurement.vue'
@@ -15,6 +16,8 @@ URL.revokeObjectURL = vi.fn()
 
 const getEmployeeByNfcIdMock = vi.fn()
 const getEmployeeByCodeMock = vi.fn()
+// 手入力の氏名の候補 (`EmployeeCodePicker`)。既定は空
+const getEmployeesMock = vi.fn(async () => [] as unknown[])
 // 免許証タッチの打刻 (Refs ippoan/alc-app-s3#135)。既定は成功
 const punchTimecardMock = vi.fn(async (_cardId: string, _measurementId?: string | null) => {})
 // 打刻に載せたカードの種別 (打刻履歴の免許証/IC の印)。既存の期待値を崩さないよう別の mock で受ける
@@ -26,6 +29,7 @@ const lookupCarInspectionMock = vi.fn(async () => null as import('~/types').CarI
 vi.mock('~/utils/api', () => ({
   getEmployeeByNfcId: (nfcId: string) => getEmployeeByNfcIdMock(nfcId),
   getEmployeeByCode: (code: string) => getEmployeeByCodeMock(code),
+  getEmployees: () => getEmployeesMock(),
   punchTimecard: (cardId: string, measurementId?: string | null, cardKind?: string) => {
     punchCardKindMock(cardKind)
     return punchTimecardMock(cardId, measurementId)
@@ -1213,23 +1217,60 @@ describe('NormalMeasurement — 打刻と種別の選択 (Refs ippoan/alc-app-s3
     isOnlineRef.value = true
   })
 
-  it('手入力では打刻しない', async () => {
-    getEmployeeByCodeMock.mockResolvedValue(APPROVED_EMPLOYEE)
+  it('手入力は、その人の免許証を名目に種別「手入力」で打刻する', async () => {
+    getEmployeeByCodeMock.mockResolvedValue({ ...APPROVED_EMPLOYEE, nfc_id: '2601012901010' })
     const wrapper = await mountNfcStep()
 
     const toManual = wrapper.findAll('button').find(b => b.text() === '手動でIDを入力する')
     await toManual!.trigger('click')
-    await wrapper.find('input[type="text"]').setValue('0001')
-    const next = wrapper.findAll('button').find(b => b.text() === '次へ')
-    await next!.trigger('click')
+    await pressCode(wrapper, '0001')
+    await submitCode(wrapper)
     await new Promise(resolve => setTimeout(resolve, 0))
     await wrapper.vm.$nextTick()
 
     expect(getEmployeeByCodeMock).toHaveBeenCalledWith('0001')
+    expect(punchTimecardMock).toHaveBeenCalledWith('2601012901010', 'measurement-1')
+    expect(punchCardKindMock).toHaveBeenCalledWith('manual')
+    expect(wrapper.find('[data-testid="punch-done"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="choice-alcohol"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('手入力で免許証が未登録の人は打刻しない', async () => {
+    getEmployeeByCodeMock.mockResolvedValue(APPROVED_EMPLOYEE)
+    const wrapper = await mountNfcStep()
+
+    await wrapper.findAll('button').find(b => b.text() === '手動でIDを入力する')!.trigger('click')
+    await pressCode(wrapper, '0001')
+    await submitCode(wrapper)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await wrapper.vm.$nextTick()
+
     expect(punchTimecardMock).not.toHaveBeenCalled()
-    const skipped = wrapper.find('[data-testid="punch-skipped"]')
-    expect(skipped.exists()).toBe(true)
-    expect(skipped.text()).toBe('手入力では打刻されません')
+    expect(wrapper.find('[data-testid="punch-skipped"]').text()).toBe('免許証が未登録のため打刻されません')
+    expect(wrapper.find('[data-testid="choice-alcohol"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('手入力の候補の氏名を押すと、照会せずにその人で進む', async () => {
+    getEmployeesMock.mockResolvedValue([
+      { ...APPROVED_EMPLOYEE, code: '0001', nfc_id: '2601012901010' },
+      { id: 'emp-2', name: '佐藤花子', code: '0002' },
+    ])
+    const wrapper = await mountNfcStep()
+
+    await wrapper.findAll('button').find(b => b.text() === '手動でIDを入力する')!.trigger('click')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await pressCode(wrapper, '0001')
+    const picks = wrapper.findAll('[data-testid="employee-candidate"]')
+    expect(picks.map(p => p.text())).toEqual(['山田太郎0001'])
+    await picks[0]!.trigger('click')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await wrapper.vm.$nextTick()
+
+    expect(getEmployeeByCodeMock).not.toHaveBeenCalled()
+    expect(punchTimecardMock).toHaveBeenCalledWith('2601012901010', 'measurement-1')
+    expect(punchCardKindMock).toHaveBeenCalledWith('manual')
     expect(wrapper.find('[data-testid="choice-alcohol"]').exists()).toBe(true)
     wrapper.unmount()
   })

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { pressCode, clearCode, submitCode } from '../helpers/code-keypad'
 import { ref, readonly, defineComponent } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import NormalMeasurement from '~/components/NormalMeasurement.vue'
@@ -122,7 +123,6 @@ const exposed = (wrapper: Wrapper) => wrapper.vm as unknown as {
 
 async function openManualInput(wrapper: Wrapper) {
   await wrapper.findAll('button').find(b => b.text() === '手動でIDを入力する')!.trigger('click')
-  return wrapper.find('input[type="text"]')
 }
 
 beforeEach(() => {
@@ -237,12 +237,12 @@ describe('NormalMeasurement — 新版への載せ替えの申告 (Refs ippoan/a
   describe('手入力 (onManualSubmit)', () => {
     it('★ 手入力の欄を開いただけでは外れない。文字が在る間は外れ、消したら戻る', async () => {
       const wrapper = await mountView()
-      const input = await openManualInput(wrapper)
+      await openManualInput(wrapper)
       expect(safe()).toBe(1)
 
-      await input.setValue('00')
+      await pressCode(wrapper, '00')
       expect(safe()).toBe(0)
-      await input.setValue('')
+      await clearCode(wrapper)
       expect(safe()).toBe(1)
       wrapper.unmount()
     })
@@ -250,9 +250,9 @@ describe('NormalMeasurement — 新版への載せ替えの申告 (Refs ippoan/a
     it('★ 社員番号の照会中は外れ、進んだ先でも外れたまま', async () => {
       const lookups = defer(getEmployeeByCodeMock)
       const wrapper = await mountView()
-      const input = await openManualInput(wrapper)
-      await input.setValue('001')
-      await input.trigger('keyup.enter')
+      await openManualInput(wrapper)
+      await pressCode(wrapper, '001')
+      await submitCode(wrapper)
       expect(lookups).toHaveLength(1)
       expect(safe()).toBe(0)
 
@@ -266,11 +266,11 @@ describe('NormalMeasurement — 新版への載せ替えの申告 (Refs ippoan/a
     it('★ 照会が失敗で終わったら照会中の印は戻る (欄の文字が残る間は外れたまま)', async () => {
       const lookups = defer(getEmployeeByCodeMock)
       const wrapper = await mountView()
-      const input = await openManualInput(wrapper)
-      await input.setValue('999')
-      await input.trigger('keyup.enter')
+      await openManualInput(wrapper)
+      await pressCode(wrapper, '999')
+      await submitCode(wrapper)
       // 照会中は、欄を消しても外れたまま (段が nfc のまま応答を待っている)
-      await input.setValue('')
+      await clearCode(wrapper)
       expect(safe()).toBe(0)
 
       lookups[0]!.reject(Object.assign(new Error('API エラー (404): employee_not_found'), { status: 404 }))

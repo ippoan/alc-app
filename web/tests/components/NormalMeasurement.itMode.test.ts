@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { pressCode, clearCode, submitCode } from '../helpers/code-keypad'
 import { ref, readonly, defineComponent } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import NormalMeasurement from '~/components/NormalMeasurement.vue'
@@ -337,8 +338,8 @@ describe('NormalMeasurement — itMode なし (通常点呼は今までと 1 つ
     const wrapper = await mountIt(false)
 
     await manualButton(wrapper)!.trigger('click')
-    await wrapper.find('input[type="text"]').setValue('0001')
-    await wrapper.findAll('button').find(b => b.text() === '次へ')!.trigger('click')
+    await pressCode(wrapper, '0001')
+    await submitCode(wrapper)
     await flush(wrapper)
 
     expect(getEmployeeByCodeMock).toHaveBeenCalledWith('0001')
@@ -351,7 +352,7 @@ describe('NormalMeasurement — itMode なし (通常点呼は今までと 1 つ
     const wrapper = await mountIt(false)
 
     expect(wrapper.find('[data-testid="it-demo-blocked"]').exists()).toBe(false)
-    expect(wrapper.find('input[type="text"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="employee-code-picker"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -415,13 +416,20 @@ describe('NormalMeasurement — itMode: 本人確認は免許証だけ', () => {
     wrapper.unmount()
   })
 
-  it('★ 手入力の入口が無い', async () => {
+  it('★ 手入力の入口が在り、社員番号で進める (打刻は手入力として残す)', async () => {
+    getEmployeeByCodeMock.mockResolvedValue({ ...EMPLOYEE, nfc_id: LICENSE_ID })
     const wrapper = await mountIt(true)
 
     expect(wrapper.findComponent(NfcStatusStub).exists()).toBe(true)
-    expect(manualButton(wrapper)).toBeUndefined()
-    expect(wrapper.find('input[type="text"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('IT点呼')
+    await manualButton(wrapper)!.trigger('click')
+    await pressCode(wrapper, '0001')
+    await submitCode(wrapper)
+    await flush(wrapper)
+
+    expect(getEmployeeByCodeMock).toHaveBeenCalledWith('0001')
+    expect(punchTimecardMock).toHaveBeenCalledWith(LICENSE_ID)
+    expect(wrapper.text()).not.toContain(IT_LICENSE_ONLY)
+    expect(wrapper.find('[data-testid="choice-alcohol"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -441,8 +449,8 @@ describe('NormalMeasurement — itMode: 本人確認は免許証だけ', () => {
 
     expect(wrapper.find('[data-testid="it-demo-blocked"]').text()).toBe('IT点呼はデモモードでは使えません')
     expect(wrapper.findComponent(NfcStatusStub).exists()).toBe(false)
-    expect(wrapper.find('input[type="text"]').exists()).toBe(false)
-    expect(wrapper.findAll('button').find(b => b.text() === '次へ')).toBeUndefined()
+    expect(wrapper.find('[data-testid="employee-code-picker"]').exists()).toBe(false)
+    expect(manualButton(wrapper)).toBeUndefined()
     wrapper.unmount()
   })
 })

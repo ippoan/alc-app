@@ -95,7 +95,7 @@ export function normalizeMeasurementId(value: unknown): string | undefined {
 }
 
 /** 打刻に載せてよいカードの種別 (機体が送る `card_kind` と同じ語)。 */
-const PUNCH_CARD_KINDS: ReadonlySet<string> = new Set(['license', 'felica_idm', 'nfca_uid'])
+const PUNCH_CARD_KINDS: ReadonlySet<string> = new Set(['license', 'felica_idm', 'nfca_uid', 'manual'])
 
 /**
  * 打刻に添えるカードの種別を正規化する (pure)。打刻履歴の免許証/IC の印になる。

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { MeasurementResult, TenkoType, CarInspectionLookupResponse, NormalMeasurementStep, NfcReadEvent, NfcReadSource } from '~/types'
+import type { ApiEmployee, MeasurementResult, TenkoType, CarInspectionLookupResponse, NormalMeasurementStep, NfcReadEvent, NfcReadSource } from '~/types'
 import { getEmployeeByNfcId, getEmployeeByCode, startMeasurement, updateMeasurement, confirmMeasurementTenko, lookupCarInspection, punchTimecard, uploadFacePhoto } from '~/utils/api'
 import { useStepLog } from '~/utils/page-log'
 import { checkLicenseExpiry, checkLicenseExpiryFromString, daysUntilExpiry, formatExpiryDate, expiryTone, EXPIRY_TONE_CLASS, type LicenseExpiryStatus, type ExpiryTone } from '~/utils/license'
@@ -17,7 +17,7 @@ const props = defineProps<{
   /**
    * IT点呼 として動かす (Refs ippoan/alc-app#387)。通常点呼との違いは 3 つだけ:
    *
-   * - 本人確認は**免許証だけ** (手入力・IC カード・免許証でないカードは受けない)
+   * - カードでの本人確認は**免許証だけ** (IC カード・免許証でないカードは受けない)。社員番号の手入力は受ける
    * - 完了の PUT に `tenko_method: 'IT点呼'` を足す
    * - 保存のあと運行管理者と通話し、**運行管理者の判定が付いたら完了**
    *
@@ -83,8 +83,8 @@ const itActive = computed(() => itCall !== null && (props.itMode || itChosen.val
 
 /**
  * IT点呼 を選べる回か。**1 つでも欠けたら確定待ちにせず、今までどおり保存で点呼まで記録する。**
- * 本人確認は運転免許証か、(`IT_TENKO_ALLOW_IC_CARD` のあいだ) この端末に繋いだ機体で読んだ
- * 社員証。別の端末の打刻から始めた回・免許証でないカード・手入力では選べない。
+ * 本人確認は運転免許証・社員番号の手入力か、(`IT_TENKO_ALLOW_IC_CARD` のあいだ) この端末に繋いだ機体で読んだ
+ * 社員証。別の端末の打刻から始めた回・免許証でないカードでは選べない。
  * 測定の開始レコードが無い回 (`activeMeasurementId` が null) は保存が端末のキューへ回り、
  * IT点呼 を選んでも成立しないので選べない
  */
@@ -93,6 +93,7 @@ function canOfferItChoice(): boolean {
     && props.itSelectable === true
     && !props.itMode
     && (identityMethod.value === IDENTITY_METHOD.LICENSE
+      || identityMethod.value === IDENTITY_METHOD.MANUAL
       || (IT_TENKO_ALLOW_IC_CARD && identityMethod.value === IDENTITY_METHOD.IC_CARD))
     && isOnline.value
     && !isDemoMode.value
@@ -251,7 +252,7 @@ const PUNCH_REPEAT_WINDOW_MS = 3000
 const punchedAt = ref<Date | null>(null)
 /** 打刻の失敗理由 (赤い帯で出す) */
 const punchErrorMessage = ref<string | null>(null)
-/** 打刻を見送った理由。オフライン (通信なし) と手入力 (card_id が無い) */
+/** 打刻を見送った理由。オフライン (通信なし) と手入力 (その人の免許証が未登録で、打刻の名目にするカードが無い) */
 const punchSkipReason = ref<'offline' | 'manual' | null>(null)
 /** 直前に打刻を試みたカードと時刻 (連続タップの除去に使う。表示しないので ref にしない) */
 let lastPunchedCardId: string | null = null
@@ -610,23 +611,35 @@ async function startForEmployee(id: string, name: string, punchCardId: string | 
 
 defineExpose({ isIdle, startForEmployee })
 
-// 手動入力 (社員番号で検索)
+// 手動入力 (社員番号のキーパッド + 氏名の候補、`EmployeeCodePicker`)。通常点呼・IT点呼 のどちらでも使える
 const manualError = ref<string | null>(null)
-async function onManualSubmit() {
-  // IT点呼 に手入力の入口は無い (画面にも出していない)
-  if (props.itMode) return
+
+/** 候補の氏名を押した: その人で始める (照会は済んでいる) */
+function onManualPick(emp: ApiEmployee) {
+  return startManual(async () => emp, emp.code ?? '')
+}
+
+/** キーパッドの「決定」: 打った番号そのままで照会する (氏名の一覧が読めないときの道) */
+function onManualSubmit() {
   const input = manualIdInput.value.trim()
   if (!input) return
+  return startManual(() => getEmployeeByCode(input), input)
+}
+
+async function startManual(find: () => Promise<ApiEmployee>, input: string) {
+  if (step.value !== 'nfc') return
   manualError.value = null
   approvalError.value = null
   clearPunchState()
   identityLookups.value += 1
   try {
-    const emp = await getEmployeeByCode(input)
+    const emp = await find()
     await prepareMeasurementFor(emp)
     identityMethod.value = IDENTITY_METHOD.MANUAL
-    // 手入力には card_id が無いので打刻しない (打刻は免許証のタッチだけ)
-    punchSkipReason.value = 'manual'
+    // 打刻は手入力として残す。打刻はカードで社員を引くので、その人の免許証 (nfc_id) を名目にして
+    // 種別を `manual` にする。免許証が未登録の人は打刻できない
+    if (emp.nfc_id) await tryPunch(emp.nfc_id, 'manual')
+    else punchSkipReason.value = 'manual'
     step.value = 'choice'
   } catch (e) {
     manualError.value = employeeLookupFailureMessage(e, employeeNotFoundByCode(input))
@@ -1179,9 +1192,8 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
           <!-- NFC モード -->
           <div v-else-if="!useManualInput && !isDemoMode">
             <NfcStatus @read="onNfcRead" />
-            <!-- IT点呼 の本人確認は免許証だけ。手入力の入口は出さない -->
+            <!-- 手入力 (社員番号) は 通常点呼・IT点呼 のどちらでも使える。カードで来るときは IT点呼 は免許証だけ -->
             <button
-              v-if="!itMode"
               class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"
               @click="useManualInput = true"
             >
@@ -1194,21 +1206,8 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
             <p class="text-sm text-gray-500 mb-4">
               {{ isDemoMode ? 'デモ: 社員番号を入力してください' : '社員番号を入力してください' }}
             </p>
-            <input
-              v-model="manualIdInput"
-              type="text"
-              placeholder="社員番号 (例: 001)"
-              class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
-              @keyup.enter="onManualSubmit"
-            >
+            <EmployeeCodePicker v-model="manualIdInput" @pick="onManualPick" @submit="onManualSubmit" />
             <p v-if="manualError" class="mt-2 text-sm text-red-600">{{ manualError }}</p>
-            <button
-              :disabled="!manualIdInput.trim()"
-              class="w-full mt-4 px-6 py-3 bg-blue-600 text-white rounded-xl font-medium disabled:opacity-50 hover:bg-blue-700 transition-colors"
-              @click="onManualSubmit"
-            >
-              次へ
-            </button>
             <button
               v-if="!isDemoMode"
               class="w-full mt-2 text-sm text-gray-500 hover:text-gray-700 underline"
@@ -1244,7 +1243,7 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
             data-testid="punch-skipped"
             :class="['w-full border rounded-xl px-4 py-2 mb-4 text-center text-sm', EXPIRY_TONE_CLASS.banner.yellow]"
           >
-            {{ punchSkipReason === 'offline' ? 'オフライン — 打刻は記録されません' : '手入力では打刻されません' }}
+            {{ punchSkipReason === 'offline' ? 'オフライン — 打刻は記録されません' : '免許証が未登録のため打刻されません' }}
           </div>
 
           <h2 class="text-lg font-semibold text-gray-700 mb-2">操作を選んでください</h2>

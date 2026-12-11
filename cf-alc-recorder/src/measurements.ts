@@ -125,7 +125,7 @@ export interface TimecardPunchInput {
 const MEASUREMENT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** 打刻に残してよいカードの種別 (端末が WS の打刻に載せる `card_kind` と同じ語)。 */
-const PUNCH_CARD_KINDS: ReadonlySet<string> = new Set(["license", "felica_idm", "nfca_uid"]);
+const PUNCH_CARD_KINDS: ReadonlySet<string> = new Set(["license", "felica_idm", "nfca_uid", "manual"]);
 
 export type BuildTimecardPunchResult =
   | { ok: true; item: ParsedMeasurement }

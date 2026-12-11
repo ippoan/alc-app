@@ -426,6 +426,7 @@ async function exportCsv() {
                   class="px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800"
                 >免許証</span>
                 <span v-else-if="row.cardKind === 'other'" class="text-gray-500">ICカード</span>
+                <span v-else-if="row.cardKind === 'manual'" class="px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">手入力</span>
                 <span v-else class="text-gray-400">—</span>
               </td>
               <td class="px-4 py-2 text-gray-500" :title="row.deviceName === NO_DEVICE ? undefined : row.deviceName" data-testid="punch-device">{{ deviceLabel(row.deviceName) }}</td>
