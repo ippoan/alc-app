@@ -28,7 +28,7 @@ import { allocateOrEvictVeinModuleId, base64ToBytes, forgetVeinRecordTrimmed, no
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { veinEnrollLevel } from '~/utils/vein-security-level'
 import { readVeinEnrollLine } from '~/utils/vein-enroll-line'
-import { composeVeinEnrollRecord, VEIN_ENROLL_FIRST_BATCH, VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot } from '~/utils/vein-enroll-score'
+import { composeVeinEnrollRecord, screenVeinEnrollOthers, VEIN_ENROLL_FIRST_BATCH, VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot } from '~/utils/vein-enroll-score'
 import { loadVeinWasm } from '~/utils/vein-match'
 import { appendDiag } from '~/utils/serialDiagLog'
 import { recordVeinLine } from '~/utils/vein-line-log'
@@ -188,7 +188,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     }
     return templates
       .filter(t => t.employee_id !== employeeId)
-      .map(t => ({ slot: slotOf.get(t.employee_id) ?? null, record: base64ToBytes(t.record) }))
+      .map(t => ({ slot: slotOf.get(t.employee_id) ?? null, emp: t.employee_id.slice(0, 8), record: base64ToBytes(t.record) }))
   }
 
   /** 採点で止めた失敗の Error (機体ログには `PC VEIN ENROLL FAIL` を別に残すので、`FAILED` の行は重ねない) */
@@ -222,8 +222,14 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     if (slot === null) throw new Error(VEIN_ENROLL_FULL_MESSAGE)
     const id = slot.id
     // 他の人の記録と wasm は撮り始める前に用意する (取れなければ、今ある本人の記録を外さず何も始めない)
-    const others = await loadOthers(employeeId, new Map(entries.map(e => [e.employeeId, e.moduleId])))
+    const loaded = await loadOthers(employeeId, new Map(entries.map(e => [e.employeeId, e.moduleId])))
     await loadVeinWasm()
+    // 登録し直しが要る人 (記録の中で合わない本が 3 本以上) は、誰の指にも合ってしまうので比べる相手から外す。開始時に 1 回だけ
+    notice.value = '準備中…'
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const { kept: others, skipped } = screenVeinEnrollOthers(loaded)
+    notice.value = null
+    recordVeinLine(`PC VEIN ENROLL OTHERS kept=${others.length} skipped=${skipped}`)
     const scorer = new VeinEnrollScorer(others, readVeinEnrollLine())
     // 登録し直しはモジュールの記録が置き換わる。承認前の記録を承認済みとして引かないよう先に外す
     await deleteVeinModuleEntry(employeeId)
@@ -249,6 +255,10 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
         kept = pruned.kept
         for (const r of pruned.removed) removedAll.set(r.id, r)
         recordVeinLine(scoreLine(kept.length, pruned.removed, captured))
+        // 誰と似ていたか (氏名は書かない。乗務員 id の頭で日報・管理画面から引ける)
+        for (const r of pruned.removed) {
+          if (r.reason === 'other') recordVeinLine(`PC VEIN ENROLL OTHER shot=${r.id} slot=${r.slot} emp=${r.emp} scores=${r.scores?.join(',')} rule=${readVeinEnrollLine()}`)
+        }
         showShots(captured, kept, scorer, removedAll)
       }
       notice.value = null

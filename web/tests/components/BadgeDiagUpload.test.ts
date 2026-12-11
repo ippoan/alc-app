@@ -1,14 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { mountSuspended } from '@nuxt/test-utils/runtime'
+import { ref } from 'vue'
+import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import BadgeDiagUpload from '~/components/BadgeDiagUpload.vue'
 
 // 右下の「ログ送信」: 診断の送り待ちを端末の中の履歴付きで今すぐ送り、時刻と端末を出す
 const { flushDiagOutbox } = vi.hoisted(() => ({ flushDiagOutbox: vi.fn() }))
 vi.mock('~/composables/useDiagUpload', () => ({ flushDiagOutbox }))
 
+const veinConnected = ref(false)
+const veinUpload = vi.fn()
+mockNuxtImport('useVeinSerial', () => () => ({ isConnected: veinConnected }))
+mockNuxtImport('useVeinLogUpload', () => () => ({ upload: veinUpload }))
+
 beforeEach(() => {
   vi.clearAllMocks()
+  veinConnected.value = false
+  veinUpload.mockResolvedValue(true)
 })
 
 async function press() {
@@ -48,5 +56,27 @@ describe('BadgeDiagUpload', () => {
     expect(w.find('[data-testid="badge-diag-upload-button"]').attributes('disabled')).toBeDefined()
     done(null)
     await flushPromises()
+  })
+
+  it('★ Vein Station がつながっていれば、指静脈の行も R2 へ今すぐ上げ (on_demand)、「R2 にも送りました」を足す', async () => {
+    veinConnected.value = true
+    flushDiagOutbox.mockResolvedValue({ deviceId: 'alarm:0123', sent: 12, failed: false })
+    const w = await press()
+    expect(veinUpload).toHaveBeenCalledWith('on_demand')
+    expect(w.find('[data-testid="badge-diag-upload-result"]').text()).toMatch(/12 行 送信 \(alarm:0123\) \/ R2 にも送りました$/)
+  })
+
+  it('R2 へ送れなければそう出す。つながっていなければ R2 側は飛ばす', async () => {
+    flushDiagOutbox.mockResolvedValue(null)
+    veinConnected.value = true
+    veinUpload.mockResolvedValue(false)
+    const w = await press()
+    expect(w.find('[data-testid="badge-diag-upload-result"]').text()).toMatch(/送るログなし \/ R2 へは送れませんでした$/)
+
+    veinUpload.mockClear()
+    veinConnected.value = false
+    const w2 = await press()
+    expect(veinUpload).not.toHaveBeenCalled()
+    expect(w2.find('[data-testid="badge-diag-upload-result"]').text()).not.toContain('R2')
   })
 })
