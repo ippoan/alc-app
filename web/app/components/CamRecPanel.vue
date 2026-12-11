@@ -1,0 +1,115 @@
+<script setup lang="ts">
+/**
+ * カメラのタイルの下の「録画を見る」(IDIS の録画機のチャンネルのカメラだけ。`useCamRec`)。
+ * 開くと録画のある日を読み、日を選ぶと 0〜23 時の録画の有無を出す。時を押すとその時の頭から、時刻を入れて「ここから再生」でその時刻から、
+ * タイルの映像のまま再生する (自分の分だけ。他の人はライブのまま)。「ライブに戻る」で戻す。
+ */
+import type { useCamRec } from '~/composables/useCamRec'
+
+const props = defineProps<{ rec: ReturnType<typeof useCamRec> }>()
+const r = props.rec
+
+const open = ref(false)
+const time = ref('')
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+function toggle() {
+  open.value = !open.value
+  if (open.value && !r.days.value) r.loadDays()
+}
+
+// 日の一覧が来たら一番新しい日を開く
+watch(() => r.days.value, (days) => {
+  const first = days?.[0]
+  if (first && !r.day.value) r.loadDay(first)
+})
+
+function playHour(h: number) {
+  time.value = `${pad(h)}:00:00`
+  r.play(`${r.day.value}T${time.value}`)
+}
+
+function playAt() {
+  if (r.day.value && time.value) r.play(`${r.day.value}T${time.value}`)
+}
+</script>
+
+<template>
+  <div class="text-xs space-y-2" data-testid="cam-rec">
+    <div class="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        class="px-2 py-1 rounded border border-gray-300 hover:bg-gray-50"
+        data-testid="cam-rec-toggle"
+        @click="toggle"
+      >
+        {{ open ? '録画を閉じる' : `録画を見る (CH${rec.caps.value?.channel})` }}
+      </button>
+      <button
+        v-if="rec.playing.value"
+        type="button"
+        class="px-2 py-1 rounded bg-blue-600 text-white"
+        data-testid="cam-rec-live"
+        @click="rec.live()"
+      >
+        ライブに戻る
+      </button>
+      <span v-if="rec.playing.value" class="text-red-600" data-testid="cam-rec-pos">録画を再生中 {{ rec.pos.value }}</span>
+      <span v-if="rec.message.value" class="text-gray-600" data-testid="cam-rec-message">{{ rec.message.value }}</span>
+    </div>
+
+    <div v-if="open" class="space-y-2" data-testid="cam-rec-body">
+      <p v-if="rec.loading.value === 'days'" class="text-gray-500">
+        録画のある日を読んでいます…
+      </p>
+      <p v-else-if="rec.days.value && !rec.days.value.length" class="text-gray-500" data-testid="cam-rec-no-days">
+        録画がありません
+      </p>
+      <select
+        v-else-if="rec.days.value"
+        :value="rec.day.value"
+        class="border rounded px-2 py-1"
+        data-testid="cam-rec-day"
+        @change="rec.loadDay(($event.target as HTMLSelectElement).value)"
+      >
+        <option v-for="d in rec.days.value" :key="d" :value="d">
+          {{ d }}
+        </option>
+      </select>
+
+      <p v-if="rec.loading.value === 'day'" class="text-gray-500">
+        時間ごとの録画を読んでいます…
+      </p>
+      <div v-else-if="rec.hours.value" class="flex flex-wrap gap-1" data-testid="cam-rec-hours">
+        <button
+          v-for="(has, h) in rec.hours.value"
+          :key="h"
+          type="button"
+          class="w-8 py-0.5 rounded border"
+          :class="has ? 'bg-blue-600 text-white border-blue-600' : 'text-gray-300 border-gray-200'"
+          :disabled="!has"
+          :title="has ? `${h} 時の頭から再生` : '録画なし'"
+          :data-testid="`cam-rec-hour-${h}`"
+          @click="playHour(h)"
+        >
+          {{ h }}
+        </button>
+      </div>
+
+      <div v-if="rec.day.value" class="flex items-center gap-2">
+        <input v-model="time" type="time" step="1" class="border rounded px-2 py-1" data-testid="cam-rec-time">
+        <button
+          type="button"
+          class="px-2 py-1 rounded border border-blue-600 text-blue-700 disabled:opacity-50"
+          :disabled="!time"
+          data-testid="cam-rec-play"
+          @click="playAt"
+        >
+          ここから再生
+        </button>
+        <span class="text-gray-500">時刻は録画機の時計です</span>
+      </div>
+    </div>
+  </div>
+</template>

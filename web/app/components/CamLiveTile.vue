@@ -7,6 +7,8 @@
  * (押している間動く・離したら止まる) とプリセットを出す (`useCamPtz`)。出さない host ではボタンも出ない。
  * 音声 (alc-cam の host 0.4.4〜): カメラのマイクの音は既定でミュート、ボタンで鳴らす。「押して話す」は押している間だけ
  * 自分のマイクの声をカメラのスピーカーへ送る (`useCamTalk`)。音声を出さない host ではどちらのボタンも出ない。
+ * 録画 (alc-cam の host 0.5.11〜): カメラが IDIS の録画機のチャンネルなら、下の「録画を見る」でこの映像のまま録画を再生する
+ * (`useCamRec` / `CamRecPanel`。自分の分だけ切り替わり、再生中は映像の左上に「録画」と位置を出す)。
  * 自己更新 (alc-cam の host 0.4.5〜): 拠点 PC の host と拡張の版を出し、「更新を確認」で拠点 PC に確認させる (`useCamUpdate`)。
  */
 import type { PtzDir } from '~/composables/useCamPtz'
@@ -46,6 +48,7 @@ const webRtc = useWebRtc('admin')
 const ptz = useCamPtz(webRtc.ptzChannel)
 const talk = useCamTalk(webRtc.ptzChannel, webRtc.camAudioSender)
 const hostUpdate = useCamUpdate(webRtc.ptzChannel)
+const rec = useCamRec(webRtc.ptzChannel)
 
 watch(() => !!hostUpdate.caps.value, v => emit('update:updatable', v))
 // 見出しは 1 行なので版は短い形で出し、全文はホバー (title) で見せる
@@ -396,6 +399,13 @@ onUnmounted(() => {
         <span v-if="connectError" class="text-xs text-red-300" data-testid="cam-tile-error">{{ connectError }}</span>
       </div>
       <div
+        v-if="rec.playing.value && webRtc.remoteStream.value"
+        class="absolute top-2 left-2 rounded-lg bg-red-600/80 px-2 py-1 text-xs text-white select-none"
+        data-testid="cam-tile-rec-badge"
+      >
+        録画 {{ rec.pos.value }}
+      </div>
+      <div
         v-if="!ptz.caps.value && webRtc.remoteStream.value && webRtc.capsWaiting.value"
         class="absolute bottom-2 left-2 rounded-lg bg-black/40 px-2 py-1 text-xs text-white select-none"
         data-testid="cam-tile-caps-waiting"
@@ -532,5 +542,7 @@ onUnmounted(() => {
         </svg>
       </button>
     </div>
+
+    <CamRecPanel v-if="rec.caps.value && isActive && webRtc.remoteStream.value" :rec="rec" />
   </div>
 </template>

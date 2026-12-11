@@ -147,6 +147,10 @@ path = "app/composables/useCamTalk.ts"
 branches = true
 
 [[files]]
+path = "app/composables/useCamRec.ts"
+branches = true
+
+[[files]]
 path = "app/composables/useCamUpdate.ts"
 branches = true
 
