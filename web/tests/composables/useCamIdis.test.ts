@@ -165,6 +165,30 @@ describe('useCamIdis', () => {
     expect(api.job.value?.message).toBe('取り消しました')
   })
 
+  it('拡張が古いときだけ「今すぐ更新」。cam_control の update_check を送る', async () => {
+    const { api } = await mount()
+    replies.list = () => ({ ok: false, error: 'unknown' })
+    await api.loadDays()
+    expect(api.outdated.value).toBe(true)
+
+    replies.update_check = () => ({ ok: true, message: '0.5.10 を入れました' })
+    await api.requestUpdate()
+    expect(sent.at(-1)).toEqual({ type: 'cam_control', action: 'update_check' })
+    expect(api.updateNote.value).toBe('0.5.10 を入れました。数分後にもう一度「録画のある日を読む」を押してください')
+
+    replies.update_check = () => ({ ok: true })
+    await api.requestUpdate()
+    expect(api.updateNote.value).toBe('更新を確認しました。数分後にもう一度「録画のある日を読む」を押してください')
+
+    replies.update_check = () => undefined
+    await api.requestUpdate()
+    expect(api.updateNote.value).toContain('確認できませんでした')
+
+    replies.list = () => ({ ok: false, error: 'NVR に繋がりません' })
+    await api.loadDays()
+    expect(api.outdated.value).toBe(false)
+  })
+
   it('閉じたら聞くのをやめる', async () => {
     replies.status = () => ({ ok: true, job: { ...JOB, state: 'running' } })
     const { w } = await mount()
