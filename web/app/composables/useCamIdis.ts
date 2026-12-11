@@ -3,7 +3,9 @@
  *
  * 拡張 alc-cam (0.5.9〜) に `{ type: 'cam_idis', action }` を送る。拡張が同じ PC の host に頼み、host が NVR から
  * 取り出して **この PC に MP4 で保存する** (保存先のパスが返る。映像はこの画面を通らない)。NVR の接続先とパスワードは
- * その PC の host の設定 (`idis.json`) にだけあり、この画面は持たない。形は alc-cam の `docs/extension-messages.md` の `cam_idis`。
+ * その PC の拡張が担当カメラのうち録画機のチャンネル (RTSP の path が `trackID=N`) の設定から作り (alc-cam 0.5.10〜。
+ * 無ければその PC の `idis.json`)、この画面は持たない。形は alc-cam の `docs/extension-messages.md` の `cam_idis`。
+ * 拡張が古いときは `requestUpdate` (拡張の `cam_control` の `update_check`) でその場で更新を確かめさせる。
  *
  * - 一覧 (`list` / `list_day`) は NVR に繋いで読むので数秒〜十数秒かかる (待つ上限 `IDIS_LIST_TIMEOUT_MS`)
  * - 取り出し (`fetch`) は始めるだけ。途中経過は `status` を `IDIS_POLL_MS` ごとに聞く。画面を閉じても拡張と host が続けるので、
@@ -87,6 +89,10 @@ export function useCamIdis() {
   const job = ref<IdisJob | null>(null)
   const loading = ref<'' | 'list' | 'day'>('')
   const error = ref('')
+  /** 拡張が古い (`IDIS_OLD_EXTENSION`)。「今すぐ更新」を出す */
+  const outdated = computed(() => error.value === IDIS_OLD_EXTENSION)
+  /** 「今すぐ更新」の結果の文言 */
+  const updateNote = ref('')
   let timer: ReturnType<typeof setTimeout> | null = null
   let alive = true
 
@@ -150,11 +156,20 @@ export function useCamIdis() {
     await refreshStatus()
   }
 
+  /** 拡張に更新を確かめさせる (Release に新しい版があれば host と拡張を入れ替え、拡張は読み込み直す) */
+  async function requestUpdate(): Promise<void> {
+    updateNote.value = '更新を確認しています…'
+    const r = (await requestExtension({ type: 'cam_control', action: 'update_check' }, IDIS_CONTROL_TIMEOUT_MS)) as Reply | null
+    updateNote.value = r?.ok === true
+      ? `${typeof r.message === 'string' && r.message ? r.message : '更新を確認しました'}。数分後にもう一度「録画のある日を読む」を押してください`
+      : '更新を確認できませんでした。拡張のパネルの「今すぐ確認」を押してください'
+  }
+
   onMounted(refreshStatus)
   onBeforeUnmount(() => {
     alive = false
     stopPolling()
   })
 
-  return { cameras, days, day, hours, job, loading, error, loadDays, loadDay, start, cancel, refreshStatus }
+  return { cameras, days, day, hours, job, loading, error, outdated, updateNote, loadDays, loadDay, start, cancel, refreshStatus, requestUpdate }
 }

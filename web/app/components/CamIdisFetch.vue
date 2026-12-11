@@ -6,7 +6,7 @@
  */
 import { hourRange, useCamIdis } from '~/composables/useCamIdis'
 
-const { cameras, days, day, hours, job, loading, error, loadDays, loadDay, start, cancel } = useCamIdis()
+const { cameras, days, day, hours, job, loading, error, outdated, updateNote, loadDays, loadDay, start, cancel, requestUpdate } = useCamIdis()
 
 const cam = ref(0)
 const from = ref('')
@@ -58,7 +58,7 @@ async function onFetch() {
       </h2>
       <p class="text-xs text-gray-500">
         この PC につながる監視カメラの録画機 (IDIS) から、選んだカメラと時間帯を MP4 にしてこの PC に保存します。
-        時刻は録画機の時計です。録画機の接続先とパスワードは、この PC の alc-cam の設定にあります。
+        時刻は録画機の時計です。録画機の接続先とパスワードは、この PC が担当する録画機のチャンネル (録画の画面で登録したカメラ) の設定を使います。
       </p>
     </div>
 
@@ -86,8 +86,22 @@ async function onFetch() {
       <span v-if="days && !days.length" class="text-sm text-gray-500" data-testid="cam-idis-no-days">録画がありません</span>
     </div>
 
-    <p v-if="error" class="text-sm text-red-600" data-testid="cam-idis-error">
-      {{ error }}
+    <div v-if="error" class="flex flex-wrap items-center gap-2">
+      <p class="text-sm text-red-600" data-testid="cam-idis-error">
+        {{ error }}
+      </p>
+      <button
+        v-if="outdated"
+        type="button"
+        class="px-3 py-1 rounded border border-blue-600 text-blue-700 text-sm"
+        data-testid="cam-idis-update"
+        @click="requestUpdate"
+      >
+        今すぐ更新
+      </button>
+    </div>
+    <p v-if="updateNote" class="text-sm text-gray-600" data-testid="cam-idis-update-note">
+      {{ updateNote }}
     </p>
 
     <p v-if="loading === 'day'" class="text-sm text-gray-500">

@@ -123,9 +123,21 @@ describe('CamIdisFetch', () => {
     expect(w2.find('[data-testid="cam-idis-job"]').classes()).toContain('text-gray-700')
   })
 
+  it('拡張が古いと「今すぐ更新」を出し、押すと更新を確かめさせる', async () => {
+    replies.list = () => ({ ok: false, error: 'unknown' })
+    const w = await mountAndList()
+    expect(w.find('[data-testid="cam-idis-error"]').text()).toContain('古い')
+    replies.update_check = () => ({ ok: true, message: '確認しました' })
+    await w.find('[data-testid="cam-idis-update"]').trigger('click')
+    await flushPromises()
+    expect(sent.at(-1)).toEqual({ type: 'cam_control', action: 'update_check' })
+    expect(w.find('[data-testid="cam-idis-update-note"]').text()).toContain('確認しました')
+  })
+
   it('拡張が無いと文言を出す', async () => {
     replies.list = () => undefined
     const w = await mountAndList()
     expect(w.find('[data-testid="cam-idis-error"]').text()).toContain('拡張 alc-cam が見つからない')
+    expect(w.find('[data-testid="cam-idis-update"]').exists()).toBe(false)
   })
 })
