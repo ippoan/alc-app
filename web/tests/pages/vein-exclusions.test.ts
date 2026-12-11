@@ -94,7 +94,7 @@ describe('pages/admin/vein-exclusions — 紛れている枚を外す (Refs ippo
   it('★ 枚ごとに本人の点数と A との点数を並べ、勧める枚に初めからチェック。「選んだ枚を外す」で外して案内を出す', async () => {
     api.getVeinTrimCandidates.mockResolvedValue(CANDIDATES)
     const wrapper = await mountPage()
-    expect(api.getVeinTrimCandidates).toHaveBeenCalledWith(B, DEV, A, undefined)
+    expect(api.getVeinTrimCandidates).toHaveBeenCalledWith(B, DEV, A)
     const section = wrapper.find('[data-testid="vt-trim"]')
     expect(section.text()).toContain('紛れている枚を外す')
     expect(section.text()).toContain(`試験 一郎 さんの指と一致する枚を選んで、この端末 (${DEV}) の 試験 二郎 さんの記録から抜きます`)
@@ -123,19 +123,10 @@ describe('pages/admin/vein-exclusions — 紛れている枚を外す (Refs ippo
     api.listVeinRecordTrims.mockResolvedValue([{ ...TRIM_ROW, id: 't-new', employee_id: B, name: '試験 二郎', device_id: DEV, removed_indexes: [0, 1] }])
     await wrapper.findAll('button').find(b => b.text() === '選んだ枚を外す')!.trigger('click')
     await flushPromises()
-    expect(api.createVeinRecordTrim).toHaveBeenCalledWith(B, DEV, [0, 1], undefined)
+    expect(api.createVeinRecordTrim).toHaveBeenCalledWith(B, DEV, [0, 1])
     expect(wrapper.find('[data-testid="vt-done"]').text()).toBe('試験 一郎 さんにもう一度登録してもらってください。通らなければ別の枚を選ぶか元に戻してください')
     expect(wrapper.find('[data-testid="vt-active"]').text()).toContain('外しています: 1 枚目, 2 枚目 (')
     expect(wrapper.find('[data-testid="vt-list-row"]').text()).toContain('試験 二郎')
-  })
-
-  it('★ リンクに pick=own があれば候補と外すの両方に渡す', async () => {
-    api.getVeinTrimCandidates.mockResolvedValue(CANDIDATES)
-    const wrapper = await mountPage(`?employee_id=${B}&device_id=${encodeURIComponent(DEV)}&from=${A}&pick=own`)
-    expect(api.getVeinTrimCandidates).toHaveBeenCalledWith(B, DEV, A, 'own')
-    await wrapper.findAll('button').find(b => b.text() === '選んだ枚を外す')!.trigger('click')
-    await flushPromises()
-    expect(api.createVeinRecordTrim).toHaveBeenCalledWith(B, DEV, [1], 'own')
   })
 
   it('全部の枚を選ぶと抜けない (案内を出してボタンを押せなくする)。何も選ばなくても押せない', async () => {

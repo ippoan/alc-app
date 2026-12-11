@@ -23,7 +23,6 @@ const isRunningViaCoreS3 = computed(() => coreS3.isConnected.value || hasDeviceJ
 // 警告デバイス (Atom VoiceS3R) をこの端末につなぐか。端末登録で選んだ値を後から変えられる (#135)
 const { enabled: alarmDeviceEnabled, setEnabled: setAlarmDeviceEnabled } = useAlarmDeviceSetting()
 const alarmDevice = useAlarmDevice()
-const { mode: veinAddedFingerMode, setMode: setVeinAddedFingerMode } = useVeinAddedFingerSetting()
 // 照合が通ったら記録の一番古い 1 本を入れ替えるか (Refs ippoan/alc-app-s3#352)。既定は入れ替えない
 const veinEnrollLine = ref<VeinEnrollLine>(readVeinEnrollLine())
 function setVeinEnrollLine(line: VeinEnrollLine): void {
@@ -726,21 +725,6 @@ async function syncFc1200Date() {
         <p v-if="alarmDevice.deviceInfo.value?.ver" class="text-xs text-gray-500" data-testid="alarm-device-version">
           警告デバイスの版: {{ alarmDevice.deviceInfo.value.ver }}
         </p>
-
-        <!-- この端末で足した指 (「この端末の指を足す」) を、モジュールに何として置くか (Refs ippoan/alc-app#558)。
-             混ぜた記録: サーバーが組んだ記録 (同期が書き直す) / その場で撮った記録: 静脈 + 指紋互換で、同期は書き換えない -->
-        <label class="flex flex-col gap-1 text-xs text-gray-700">
-          <span>この端末で足した指</span>
-          <select
-            data-testid="vein-added-finger-mode"
-            class="rounded-lg border border-gray-300 px-2 py-1.5 text-xs"
-            :value="veinAddedFingerMode"
-            @change="setVeinAddedFingerMode(($event.target as HTMLSelectElement).value === 'mixed' ? 'mixed' : 'native')"
-          >
-            <option value="native">その場で撮った記録を使う (既定)</option>
-            <option value="mixed">混ぜた記録を使う</option>
-          </select>
-        </label>
 
         <!-- 照合が通ったとき、置いた 1 本で記録の一番古い 1 本を入れ替えるか (Refs ippoan/alc-app-s3#352)。
              止めると、登録で撮った記録のまま照合する -->

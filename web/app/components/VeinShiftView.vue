@@ -51,7 +51,7 @@ watch(view, async (v) => {
   hideTimer = setTimeout(clearVeinShotView, SHOW_MS)
   try {
     await loadVeinWasm()
-    const record = await getVeinModuleTemplate(v.employeeId, { pick: v.pick, scope: v.scope })
+    const record = await getVeinModuleTemplate(v.employeeId, { scope: v.scope })
     if (!record) throw new Error('登録の記録がありません')
     const planes = enroll_planes(base64ToBytes(record.record))
     const enroll = planes ? pickEnrollPlane(planes, v.shift.entry) : null

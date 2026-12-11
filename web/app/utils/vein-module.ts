@@ -31,7 +31,6 @@ import type { ApiVeinModuleRecord, RequestTokenScope, VeinAuthShot, VeinMatchEve
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry } from '~/utils/vein-db'
 import type { VeinModuleEntry } from '~/utils/vein-db'
 import type { VeinIdentifyOutcome } from '~/utils/vein-identify'
-import { readVeinAddedFingerMode } from '~/utils/vein-added-finger-mode'
 import { recordVeinLine } from '~/utils/vein-line-log'
 
 export const VEIN_MODULE_ID_MIN = 10
@@ -89,11 +88,6 @@ export function allocateOrEvictVeinModuleId(
   return victim ? { id: victim.moduleId, evicted: victim } : null
 }
 
-/** 端末の設定が「その場で撮った記録を使う」なら、サーバーに混ぜずに選んだ記録を頼む (混ぜた記録は通りにくい) */
-function recordPick(): 'own' | undefined {
-  return readVeinAddedFingerMode() === 'native' ? 'own' : undefined
-}
-
 /** 照合に使った印 (枠を譲らせる順に使う)。失敗は捨てる (照合は止めない) */
 async function touchVeinModuleEntry(entry: VeinModuleEntry): Promise<void> {
   await putVeinModuleEntry({ ...entry, lastUsedAt: Date.now() }).catch(() => {})
@@ -101,11 +95,10 @@ async function touchVeinModuleEntry(entry: VeinModuleEntry): Promise<void> {
 
 /**
  * 同期・用意が、この端末の「その場で撮った記録」を書き換えずに残すか (Refs ippoan/alc-app#558)。
- * 端末の設定が「その場で撮った記録を使う」(`native`) で、その記録を置いている人だけ。
- * 設定が「混ぜた記録」(`mixed`) なら false (サーバーが組んだ記録で書き直す)
+ * その記録を置いている人だけ (サーバーは混ぜた記録を配らない)
  */
 function keepsOnSpotRecord(entry: VeinModuleEntry | undefined): boolean {
-  return entry?.native === true && readVeinAddedFingerMode() === 'native'
+  return entry?.native === true
 }
 
 /**
@@ -135,15 +128,15 @@ function keepsOwnRecordOver(entry: VeinModuleEntry | undefined, t: ApiVeinModule
 
 /**
  * モジュールのどの ID にどの記録を書いたかを、Vein Station の行と同じ溜め場所に残す
- * (`PC VEIN RECORD <id> KIND=<種類> MODE=<端末の設定>`。recorder へ上がる診断ログ、`useVeinLogUpload`)。
+ * (`PC VEIN RECORD <id> KIND=<種類>`。recorder へ上がる診断ログ、`useVeinLogUpload`)。
  * 続く `VEIN IDENTIFIED <id> SCORE=…` / `VEIN NOMATCH` と並べ、記録の種類ごとの点数を後から集計する。
- * 種類は `composed` (この端末向けに組んだ混ぜた記録) / `server` (組んでいない記録) / `native` (その場で撮った記録) /
- * `own`・`other` (混ぜずに選んだ、この端末の記録・他の端末の最新) / `rotated` (照合に置いた 1 回の指で一番古い 1 本を
+ * 種類は `server` (出どころを名乗らない記録) / `native` (その場で撮った記録) /
+ * `own`・`other` (混ぜずに選んだ、この端末の記録・他の端末から引き継いだ記録) / `rotated` (照合に置いた 1 回の指で一番古い 1 本を
  * 入れ替えた記録、{@link rotateVeinModuleRecord}) / `trimmed` (管理者が本を抜いた記録)。乗務員の ID は載せない
  */
-export function noteVeinModuleRecord(id: number, kind: 'composed' | 'server' | 'native' | 'own' | 'other' | 'rotated' | 'trimmed'): void {
+export function noteVeinModuleRecord(id: number, kind: 'server' | 'native' | 'own' | 'other' | 'rotated' | 'trimmed'): void {
   noteVeinSlotWrite(id)
-  recordVeinLine(`PC VEIN RECORD ${id} KIND=${kind} MODE=${readVeinAddedFingerMode()}`)
+  recordVeinLine(`PC VEIN RECORD ${id} KIND=${kind}`)
 }
 
 /** 枠の世代の退避先 (sessionStorage) の key */
@@ -232,9 +225,9 @@ export async function retryOnVeinMiss<T>(read: () => Promise<T>, missed: (r: T) 
   return result
 }
 
-/** サーバーの記録の種類 (`composed` も `source` も無い古いサーバー・管理者の鍵は `server`) */
-function serverRecordKind(t: ApiVeinModuleRecord): 'composed' | 'server' | 'own' | 'other' | 'trimmed' {
-  return t.record_kind ?? t.source ?? (t.composed ? 'composed' : 'server')
+/** サーバーの記録の種類 (`record_kind` も `source` も無い古いサーバー・管理者の鍵は `server`) */
+function serverRecordKind(t: ApiVeinModuleRecord): 'server' | 'own' | 'other' | 'trimmed' {
+  return t.record_kind ?? t.source ?? 'server'
 }
 
 /** base64 をバイト列に */
@@ -319,12 +312,11 @@ async function sendVeinAuthShot(employeeId: string, shot: Uint8Array, got: Omit<
       module: await authShotModule(got, hit),
       firmware: got.firmware ?? null,
       captured_at: capturedAt,
-      pick: recordPick(),
     }, scope)
     // 位置のずれ (置き方の診断): 件・dx・dy・重なり・ずらさない重なり (千分率)
     const where = shift ? ` SHIFT ${shift.entry} ${shift.dx} ${shift.dy} ${shift.overlap} ${shift.overlap0}` : ''
     // 開発用の端末だけ、置いた指と登録の平面を画面の隅に描く (components/VeinShiftView.vue)
-    if (shift) noteVeinShotView({ shift, shot, employeeId, scope, pick: recordPick(), at: Date.now() })
+    if (shift) noteVeinShotView({ shift, shot, employeeId, scope, at: Date.now() })
     recordVeinLine(`PC VEIN AUTHLOG OK ${Math.round(performance.now() - started)}${where}`)
   }
   catch (e) {
@@ -450,7 +442,6 @@ export interface VeinAuthLogItem {
   module: VeinAuthShot['module']
   captured_at: string
   firmware: string | null
-  pick?: 'own'
   generation: number
 }
 
@@ -488,7 +479,6 @@ async function plainAuthLogItem(port: VeinMatchPort, slotId: number, enabled: Pr
     module: await authShotModule({ id: slotId, ...m }, 'self'),
     captured_at: new Date().toISOString(),
     firmware: port.deviceInfo?.value?.ver ?? null,
-    pick: recordPick(),
     generation: veinSlotGeneration(slotId),
   }
 }
@@ -711,7 +701,7 @@ export async function rotateVeinModuleRecord(
   if (!match.record && !study) return false
   let saved: VeinRotateResult
   try {
-    saved = await rotateVeinModuleDeviceRecord(employeeId, match.record, recordPick(), scope, study ?? undefined)
+    saved = await rotateVeinModuleDeviceRecord(employeeId, match.record, scope, study ?? undefined)
   }
   catch (e) {
     recordVeinLine(`PC VEIN ROTATE ${id} FAILED ${messageOf(e)}`)
@@ -830,7 +820,7 @@ export async function relearnOnHit(port: VeinModulePort, slotId: number, employe
       recordVeinLine(`${tag} skip=${read.kind}`)
       return { kind: 'skip', reason: read.kind }
     }
-    const checked = await checkVeinModuleStudy(employeeId, read.study, scope, { keep: true, pick: recordPick(), slot: slotId })
+    const checked = await checkVeinModuleStudy(employeeId, read.study, scope, { keep: true, slot: slotId })
     const passed = checked.entries.filter(x => x.owner_pass && x.others.length === 0).length
     const bad = checked.entries.length - passed
     const kept = checked.kept ?? 0
@@ -904,7 +894,6 @@ export async function sendVeinStudyAuthShots(
         module: item.module,
         firmware: item.firmware,
         captured_at: item.captured_at,
-        pick: item.pick,
       }, scope)
       recordVeinLine(`PC VEIN AUTHLOG OK ${Math.round(performance.now() - started)} STUDY ${item.studyIndex}`)
     }
@@ -1022,7 +1011,7 @@ export async function prepareVeinModuleRecord(port: VeinModulePort, employeeId: 
   const own = entries.find(e => e.employeeId === employeeId)
   let template: ApiVeinModuleRecord | undefined
   try {
-    const got = await getVeinModuleTemplateOrExclusion(employeeId, { pick: recordPick(), scope })
+    const got = await getVeinModuleTemplateOrExclusion(employeeId, { scope })
     if (got.excluded) {
       // 管理者がこの端末でこの人を外した: 手元の枠を消して、登録し直しを促す (呼び手が理由を出す)
       // 消せなくても (次の同期が消す) 除外は伝える
@@ -1074,7 +1063,7 @@ export type VeinRelearnResetOutcome =
 /**
  * 枠 `id` の覚えを消す (Refs ippoan/alc-app#813)。モジュールは照合で当たるたびに当たった枠の覚えに撮影を足し、
  * 覚えだけで本人として当たる。枠を書き直すと覚えは 0 に戻るので、**対応表のその枠の持ち主の記録**を
- * {@link prepareVeinModuleRecord} と同じ取り方 (`getVeinModuleTemplateOrExclusion`・端末の設定の `pick`) で
+ * {@link prepareVeinModuleRecord} と同じ取り方 (`getVeinModuleTemplateOrExclusion`) で
  * サーバーから取り、`syncWrite` で**同じ枠**に書き直す。枠の番号も持ち主も変えない (対応表は版・出どころだけ新しくする)。
  * 持ち主がいなければ `no_owner`、承認済みの記録が取れない (この端末で除外中を含む) なら `no_record` で何も書かない。
  * 書き込み・取得の失敗は投げる。診断ログに `PC VEIN RELEARN_RESET <id>` を 1 行 (記録の中身・乗務員の ID は載せない)。
@@ -1086,7 +1075,7 @@ export type VeinRelearnResetOutcome =
 export async function relearnVeinModuleSlot(port: VeinModulePort, id: number, scope: RequestTokenScope = 'default', study?: Uint8Array): Promise<VeinRelearnResetOutcome> {
   const owner = (await loadVeinModuleEntries()).find(e => e.moduleId === id)
   if (!owner) return { rewritten: false, error: 'no_owner' }
-  const got = await getVeinModuleTemplateOrExclusion(owner.employeeId, { pick: recordPick(), scope })
+  const got = await getVeinModuleTemplateOrExclusion(owner.employeeId, { scope })
   const template = got.excluded ? undefined : got.template
   if (!template) return { rewritten: false, error: 'no_record', employeeId: owner.employeeId }
   const unsupported = { rewritten: false, error: 'unsupported', employeeId: owner.employeeId } as const
@@ -1162,7 +1151,7 @@ export async function syncVeinModule(port: VeinModulePort, opts: { ifOlderThanMs
   moduleSyncing = true
   const stat = { written: 0, cleared: 0, unchanged: 0, full: 0, failed: 0 }
   try {
-    const { templates, excluded_employee_ids: excludedIds = [], trimmed_employee_ids: trimmedIds = [] } = await getVeinModuleTemplates(opts.scope, recordPick())
+    const { templates, excluded_employee_ids: excludedIds = [], trimmed_employee_ids: trimmedIds = [] } = await getVeinModuleTemplates(opts.scope)
     trimmedEmployeeIds.clear()
     for (const id of trimmedIds) trimmedEmployeeIds.add(id)
     const entries = new Map((await loadVeinModuleEntries()).map(e => [e.employeeId, e]))

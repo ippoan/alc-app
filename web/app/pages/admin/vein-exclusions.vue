@@ -10,7 +10,6 @@
  * 除外より先に「紛れている本を抜く」を出す (Refs ippoan/alc-app#745): B の記録の本ごとに、本人の他の本との点数と A の指との
  * 点数を並べ、A と合う本だけをその端末の分から抜く。B は抜いた残りで本人確認が通り、次の本人確認で登録し直しを案内される。
  * 元に戻せる。B がその端末で登録し直すと抜いた記録は外れる。口が無い古いサーバー (404) ではこの節を出さない。
- * その端末が混ぜない記録を使う設定なら、リンクの `pick=own` をそのまま渡す (この画面には切り替えを作らない)。
  *
  * 重複の相手 (`from`) が無くても開ける「相手なしモード」(管理画面の端末の枠一覧の「本を見る」から): 本ごとに本人の他の本との
  * 点数 (s0 / s1 / s2) と記号 (○ 端末の照合と同じ規則 A/B/C で本人の他の本と合う / × 合わない / − 点数 0 でまったく似ていない) を
@@ -64,8 +63,6 @@ const fromEmployeeId = queryText('from')
 const hasTarget = targetEmployeeId !== '' && targetDeviceId !== ''
 /** 重複の相手が無い (端末の枠一覧の「本を見る」から開いた) か */
 const noPartner = fromEmployeeId === ''
-/** その端末が混ぜない記録を使う設定なら `own` (候補と抜くの両方に渡す。無ければ混ぜた記録) */
-const pick = queryText('pick') === 'own' ? 'own' as const : undefined
 
 const isAdmin = computed(() => user.value?.role === 'admin')
 
@@ -150,7 +147,7 @@ async function loadCandidates(): Promise<void> {
     }
     else {
       baseTrim.value = null
-      candidates.value = await getVeinTrimCandidates(targetEmployeeId, targetDeviceId, fromEmployeeId || undefined, pick)
+      candidates.value = await getVeinTrimCandidates(targetEmployeeId, targetDeviceId, fromEmployeeId || undefined)
     }
     selected.value = initialSelection(candidates.value?.templates ?? [])
   }
@@ -222,7 +219,7 @@ async function trim(): Promise<void> {
     // 相手なしは基の記録から抜く (全端末に効く。基の記録は退避した元から組み直すので、送るのは「抜き済み + 新しく選んだ本」の全部)
     const books = [...(noPartner ? removedNow.value : []), ...selected.value].sort((a, b) => a - b)
     if (noPartner) await createVeinBaseTrim(targetEmployeeId, books)
-    else await createVeinRecordTrim(targetEmployeeId, targetDeviceId, books, pick)
+    else await createVeinRecordTrim(targetEmployeeId, targetDeviceId, books)
     trimmedNow.value = true
     await Promise.all([loadCandidates(), loadTrims()])
   }

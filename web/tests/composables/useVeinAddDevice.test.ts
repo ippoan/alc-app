@@ -78,8 +78,7 @@ mockNuxtImport('useVeinSerial', () => () => ({
 }))
 
 describe('addThisDeviceFinger', () => {
-  it('その人の ID に VEIN ENROLL → 端末の鍵で預ける。native の設定ならその場の記録を native で残し、同期は走らせない', async () => {
-    localStorage.setItem('alc-vein-added-finger', 'native')
+  it('その人の ID に VEIN ENROLL → 端末の鍵で預ける。その場の記録を native で残し、同期は走らせない', async () => {
     const port = makePort()
     const onPlace = vi.fn()
     await addThisDeviceFinger(port, 'emp-test-1', 'manager-device', onPlace)
@@ -94,16 +93,6 @@ describe('addThisDeviceFinger', () => {
     })
     expect(sync.syncVeinModule).not.toHaveBeenCalled()
     expect(port.syncClear).not.toHaveBeenCalled()
-  })
-
-  it('mixed の設定なら、続けて同期を走らせて混ぜた記録を書かせる (同じ鍵で)', async () => {
-    localStorage.setItem('alc-vein-added-finger', 'mixed')
-    const port = makePort()
-    await addThisDeviceFinger(port, 'emp-test-1', 'bp-station')
-    expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ moduleId: 11, native: true }))
-    expect(sync.syncVeinModule).toHaveBeenCalledWith(port, { scope: 'bp-station' })
-    // 対応表に入れてから同期する (同期が native の記録を書き直す)
-    expect(db.putVeinModuleEntry.mock.invocationCallOrder[0]).toBeLessThan(sync.syncVeinModule.mock.invocationCallOrder[0]!)
   })
 
   it('対応表に無い人は空いている ID に撮る (外すものが無いので delete しない)', async () => {
@@ -192,7 +181,6 @@ describe('useVeinAddDevice', () => {
   })
 
   it('足せたら案内 ENROLLED を鳴らして added。置き直しの案内を出し、終わったら消す', async () => {
-    localStorage.setItem('alc-vein-added-finger', 'native')
     const add = await setup('manager-device')
     expect(add.available.value).toBe(true)
     let seen: Array<string | null> = []

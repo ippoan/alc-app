@@ -116,19 +116,26 @@ export function removedSummary(removed: number[]): string {
   return `${[...removed].sort((a, b) => a - b).map(i => i + 1).join(',')}枚目`
 }
 
-/** 配っている記録の種類の名前 (`GET .../served-devices` の `record_kind`) */
-const SERVED_KIND_LABEL: Record<ApiVeinServedDevice['record_kind'], string> = {
+/** 配っている記録の種類の名前 (`GET .../served-devices` の `record_kind`)。`other` は {@link servedRecordText} が元の端末名を添える */
+const SERVED_KIND_LABEL: Record<Exclude<ApiVeinServedDevice['record_kind'], 'other'>, string> = {
   base: '基の記録',
-  composed: '混ぜた記録',
-  own: '端末ごとの記録',
-  other: '他の端末の記録',
+  own: 'この端末で撮った記録',
   trimmed: '端末ごとに外した記録',
   excluded: '配らない (一時除外中)',
 }
 
-/** 端末へ配っている記録の表記: `4 枚・外し済み 1,6枚目 (基の記録)`。一時除外中は「配らない」だけ */
-export function servedRecordText(d: ApiVeinServedDevice): string {
-  const kind = SERVED_KIND_LABEL[d.record_kind]
+/** 知らない種類 (古いサーバーの `composed` など) の名前 */
+const UNKNOWN_KIND_LABEL = '不明'
+
+/**
+ * 端末へ配っている記録の表記: `4 枚・外し済み 1,6枚目 (基の記録)`。一時除外中は「配らない」だけ。
+ * 他の端末から引き継いだ記録 (`other`) は `(<端末名>から引き継ぎ)`。端末名は `sourceLabel` で `source_device_id` から引く
+ * (渡さない・元の端末が分からないときは端末 ID をそのまま / 「他の端末」)
+ */
+export function servedRecordText(d: ApiVeinServedDevice, sourceLabel: (id: string) => string = id => id): string {
+  const kind = d.record_kind === 'other'
+    ? `${d.source_device_id ? sourceLabel(d.source_device_id) : '他の端末'}から引き継ぎ`
+    : (SERVED_KIND_LABEL[d.record_kind] ?? UNKNOWN_KIND_LABEL)
   if (d.record_kind === 'excluded') return kind
   const count = d.record_count === null ? '枚数不明' : `${d.record_count} 枚`
   const removed = d.removed_indexes.length > 0 ? `・外し済み ${removedSummary(d.removed_indexes)}` : ''
