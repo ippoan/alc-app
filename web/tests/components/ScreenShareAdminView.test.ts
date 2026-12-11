@@ -496,6 +496,11 @@ describe('ScreenShareAdminView — システム管理者向け (target=sysadmin)
     const cams = w.find('[data-testid="screen-site-cameras"]')
     expect(cams.attributes('data-device')).toBe('alarm:abcd')
     expect(cams.attributes('data-stacked')).toBe('true')
+    // モーダルは画面いっぱいで、映像の段が残りの高さを使う。共有画面 3 : 拠点カメラ 2 の幅で並べる
+    expect(w.find('[data-testid="screen-modal-body"]').classes()).toEqual(expect.arrayContaining(['w-full', 'h-full']))
+    expect(w.find('[data-testid="screen-media"]').classes()).toContain('flex-1')
+    expect(cams.classes()).toContain('lg:flex-[2]')
+    expect(w.find('[data-testid="screen-video"]').classes()).toContain('h-full')
     w.unmount()
   })
 
