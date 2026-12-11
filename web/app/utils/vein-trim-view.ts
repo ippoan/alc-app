@@ -10,7 +10,7 @@ export const MAX_TRIM = 2
 
 /** 本の番号 (画面は 1 から数える) */
 export function bookLabel(index: number): string {
-  return `本 ${index + 1}`
+  return `${index + 1} 枚目`
 }
 
 /** 相手なしの点数: `s0 / s1 / s2` (比べる他の本が無ければ「-」) */
@@ -76,7 +76,7 @@ export function autoSelectBooks(templates: ApiVeinTrimTemplate[]): number[] {
 /** 現場へ送る「登録し直しが要る人」の一覧の文面 (名前・端末名・合わない本の数) */
 export function reenrollListText(items: { name: string, deviceLabel: string, mismatch: number, total: number }[]): string {
   if (items.length === 0) return '登録し直しが要る人はありません'
-  return ['登録し直しが要る人', ...items.map(i => `${i.name} (${i.deviceLabel}) 合わない本 ${i.mismatch}/${i.total}`)].join('\n')
+  return ['登録し直しが要る人', ...items.map(i => `${i.name} (${i.deviceLabel}) 合わない枚 ${i.mismatch}/${i.total}`)].join('\n')
 }
 
 /** 基の記録から抜いたあとに残す本の最少 (サーバーの `too_few_remaining`) */
@@ -91,12 +91,27 @@ export function maxRemovable(total: number): number {
 export function baseTrimErrorText(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e)
   if (raw.includes('base_changed')) return '基の記録が変わっています。読み込み直してからやり直してください'
-  if (raw.includes('too_many_removed')) return `一度に抜けるのは ${MAX_TRIM} 本までです`
-  if (raw.includes('too_few_remaining')) return `残す本は ${MIN_REMAIN} 本以上にしてください`
-  if (raw.includes('invalid_remove_indexes')) return '抜く本の指定が正しくありません'
+  if (raw.includes('too_many_removed')) return `一度に外せるのは ${MAX_TRIM} 枚までです`
+  if (raw.includes('too_few_remaining')) return `残す枚は ${MIN_REMAIN} 枚以上にしてください`
+  if (raw.includes('invalid_remove_indexes')) return '外す枚の指定が正しくありません'
   if (raw.includes('unreadable_record')) return '記録を読み取れませんでした (登録し直しが要ります)'
   if (raw.includes('same_employee')) return '同じ人は比べられません'
   if (raw.includes('no_approved_module_record')) return '承認済みの記録がありません'
-  if (raw.includes('base_trim_not_found')) return '抜いている記録がありません'
+  if (raw.includes('base_trim_not_found')) return '外している記録がありません'
   return raw
+}
+
+/** 時刻を日本時間の `12/11 12:18` にする (読めなければそのまま) */
+export function formatJst(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const parts = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d)
+  const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
+  return `${get('month')}/${get('day')} ${get('hour')}:${get('minute')}`
+}
+
+/** 外した枚の短い表記: `1,6枚目` (1 枚なら `2枚目`) */
+export function removedSummary(removed: number[]): string {
+  return `${[...removed].sort((a, b) => a - b).map(i => i + 1).join(',')}枚目`
 }
