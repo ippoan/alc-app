@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { initSync, chara_verify_shot, enroll_planes, logic_version, shot_plane, shot_shifts, VeinLibrary } from '~/vendor/vein-match/vein_match_wasm'
+import { initSync, chara_verify_shot, enroll_planes, logic_version, shot_plane, shot_shifts, template_charas, VeinLibrary } from '~/vendor/vein-match/vein_match_wasm'
 
 // 同梱した本物の wasm (`public/vein/`) が glue (`app/vendor/vein-match/`) で読めること
 // (Refs ippoan/vein-match#20)。glue と本体の組み合わせを取り違えると、ここで初期化が落ちる。
@@ -37,6 +37,11 @@ describe('同梱の vein-match wasm', () => {
     expect(shot_shifts(new Uint8Array([1, 2, 3]), new Uint8Array([0xBD, 0xBD]))).toBeUndefined()
     expect(shot_plane(new Uint8Array([1, 2, 3]))).toBeUndefined()
     expect(enroll_planes(new Uint8Array([1, 2, 3]))).toBeUndefined()
+  })
+
+  it('template_charas: 読めない記録は undefined (登録の採点が撮った枚を組み直すときの口)', () => {
+    expect(template_charas(new Uint8Array([1, 2, 3]))).toBeUndefined()
+    expect(template_charas(new Uint8Array([0xDE, 0xED, 0xDE, 0xED, 0]))).toBeUndefined()
   })
 
   it('chara_verify_shot: 読めない撮影は undefined、読めない登録データは不一致で info 全 0', () => {

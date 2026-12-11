@@ -804,6 +804,7 @@ export function useVeinSerial() {
 
   /**
    * モジュールの `id` (10〜100) に指静脈を登録し、記録全体 (READ_ENROLL の中身) を返す。
+   * `templates` は撮る本数 (省略は {@link VEIN_ENROLL_TEMPLATES}。1 枚ずつ撮って採点する登録は 1)。
    * 置き直しの案内のたびに `onPlace(n, total)` を呼ぶ。ファームは `EVT VEIN PLACE <n> <合計>` を出す
    * (撮影 4 + 確認 2 なら合計 6)。合計を名乗らない古いファームの `EVT VEIN PLACE <n>` では total は undefined。
    *
@@ -811,7 +812,7 @@ export function useVeinSerial() {
    * `TIMEOUT` 等の `ERR VEIN <reason>` / 行が壊れていた {@link VEIN_RECORD_BROKEN}。
    * END まで arbiter の枠を握るので、その間ほかの say / capture は「既に応答待ち」で弾かれる
    */
-  async function enroll(id: number, onPlace?: (n: number, total?: number) => void): Promise<Uint8Array> {
+  async function enroll(id: number, onPlace?: (n: number, total?: number) => void, templates: number = VEIN_ENROLL_TEMPLATES): Promise<Uint8Array> {
     const collected = collectRecord(id)
     const { endPrefix } = collected
     const offPlace = lineDispatch.onEvent((name, args) => {
@@ -822,7 +823,7 @@ export function useVeinSerial() {
     let end: string
     try {
       try {
-        end = await veinRequest(`VEIN ENROLL ${id} ${VEIN_ENROLL_TEMPLATES}`, endPrefix, ENROLL_TIMEOUT_MS)
+        end = await veinRequest(`VEIN ENROLL ${id} ${templates}`, endPrefix, ENROLL_TIMEOUT_MS)
       }
       catch (e) {
         // 古いファームは本数を付けた行を撮る前に断る — 既定の本数 (4) で撮り直す
