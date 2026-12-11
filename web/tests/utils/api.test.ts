@@ -91,6 +91,7 @@ import {
   listVeinRecordTrims,
   createVeinDeviceExclusion,
   listVeinDeviceExclusions,
+  getVeinAuthLog,
   listBiometricConsents,
   listBiometricConsentExclusions,
   excludeFromBiometricConsent,
@@ -3883,6 +3884,17 @@ describe.skipIf(isLive)('指静脈の重複の通知と端末ごとの一時除�
     const [url, init] = mockFetch.mock.calls[1]
     expect(url).toMatch(/\/vein\/device-exclusions\/x%2F1$/)
     expect(init.method).toBe('DELETE')
+  })
+
+  it('getVeinAuthLog は day・device_id を query で渡し、省けば query なし', async () => {
+    initApi(API_BASE, () => 'admin-jwt')
+    const log = { day: '2026-12-11', device_id: null, entries: [], more: false }
+    mockFetch.mockResolvedValueOnce(okJson(log))
+    await expect(getVeinAuthLog()).resolves.toEqual(log)
+    expect(mockFetch.mock.calls[0][0]).toMatch(/\/vein\/auth-log$/)
+    mockFetch.mockResolvedValueOnce(okJson(log))
+    await getVeinAuthLog({ day: '2026-12-10', deviceId: 'alarm:0a' })
+    expect(mockFetch.mock.calls[1][0]).toMatch(/\/vein\/auth-log\?day=2026-12-10&device_id=alarm%3A0a$/)
   })
 
   it('同意がまだの人から外す: 一覧は exclusions を返し、外すは PUT・戻すは DELETE (社員の id は符号化する)', async () => {

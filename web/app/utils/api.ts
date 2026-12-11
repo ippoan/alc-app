@@ -1494,6 +1494,36 @@ export async function listVeinDeviceExclusions(): Promise<ApiVeinDeviceExclusion
   return (await request<{ exclusions: ApiVeinDeviceExclusion[] }>('/api/vein/device-exclusions', {}, 'admin')).exclusions
 }
 
+/** 指静脈の認証 1 回 (端末ごとの認証の記録。`at` は UTC、`employee_name` は名簿に無ければ null) */
+export interface ApiVeinAuthLogEntry {
+  at: string
+  device_id: string
+  device_name: string
+  employee_id: string
+  employee_name: string | null
+  module_result: string
+}
+
+/** 端末ごとの認証の記録の 1 日ぶん (`more` は 1000 件を超えて切ったとき true) */
+export interface ApiVeinAuthLog {
+  day: string
+  device_id: string | null
+  entries: ApiVeinAuthLogEntry[]
+  more: boolean
+}
+
+/**
+ * 何時に・どの端末で・誰が指静脈で認証したか (管理者だけ、`GET /api/vein/auth-log`)。
+ * `day` は日本時間の YYYY-MM-DD (省くと今日)、`deviceId` を省くと全端末
+ */
+export async function getVeinAuthLog(opts: { day?: string; deviceId?: string } = {}): Promise<ApiVeinAuthLog> {
+  const q = new URLSearchParams()
+  if (opts.day) q.set('day', opts.day)
+  if (opts.deviceId) q.set('device_id', opts.deviceId)
+  const qs = q.toString()
+  return request<ApiVeinAuthLog>(`/api/vein/auth-log${qs ? `?${qs}` : ''}`, {}, 'admin')
+}
+
 /** 一時除外を取り消す (管理者だけ、`DELETE /api/vein/device-exclusions/{id}`) */
 export async function deleteVeinDeviceExclusion(id: string): Promise<void> {
   await request<void>(`/api/vein/device-exclusions/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'admin')
