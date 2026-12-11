@@ -640,6 +640,38 @@ describe('CamLiveTile の自己更新 (拠点 PC の host と拡張)', () => {
   })
 })
 
+describe('CamLiveTile の録画 (IDIS の録画機のチャンネル)', () => {
+  class RecChannel {
+    readyState = 'open'
+    send = vi.fn()
+    listeners: Record<string, Array<(ev: any) => void>> = {}
+    addEventListener(type: string, fn: (ev: any) => void) { (this.listeners[type] ??= []).push(fn) }
+    removeEventListener(type: string, fn: (ev: any) => void) { this.listeners[type] = (this.listeners[type] ?? []).filter(f => f !== fn) }
+    emit(data: unknown) { for (const fn of this.listeners.message ?? []) fn({ data: JSON.stringify(data) }) }
+  }
+
+  it('rec の caps が来たら「録画を見る」を出し、再生中は映像の左上に「録画」と位置を出す', async () => {
+    const w = await mountSuspended(CamLiveTile, { props: { roomId: 'cam-1', autoConnect: true } })
+    await flushPromises()
+    const inst = rtc.instances[0]!
+    const ch = new RecChannel()
+    inst.ptzChannel.value = ch
+    inst.remoteStream.value = new MediaStream()
+    await nextTick()
+    expect(w.find('[data-testid="cam-rec"]').exists()).toBe(false)
+    ch.emit({ type: 'rec', event: 'caps', channel: 2 })
+    await nextTick()
+    expect(w.find('[data-testid="cam-rec-toggle"]').text()).toBe('録画を見る (CH2)')
+    expect(w.find(t('rec-badge')).exists()).toBe(false)
+    ch.emit({ type: 'rec', event: 'state', state: 'playing', from: '2026-12-10 12:00:00' })
+    await nextTick()
+    expect(w.find(t('rec-badge')).text()).toBe('録画 2026-12-10 12:00:00')
+    ch.emit({ type: 'rec', event: 'state', state: 'live' })
+    await nextTick()
+    expect(w.find(t('rec-badge')).exists()).toBe(false)
+  })
+})
+
 describe('CamLiveGrid', () => {
   it('カメラ全部をタイルにして、それぞれ camera.id で繋ぐ。外れたら全部切る', async () => {
     const w = await mountSuspended(CamLiveGrid)
