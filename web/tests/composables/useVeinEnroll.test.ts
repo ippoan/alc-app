@@ -759,16 +759,42 @@ describe('useVeinEnroll', () => {
       expect(putVeinModuleRecordMock).not.toHaveBeenCalled()
     })
 
-    it('★ 失敗は理由をコンソールと診断ログに残す。意味の分かる理由のコードは文言にする (コードは添える)', async () => {
+    it('★ 失敗は理由をコンソールと診断ログに残す', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       diag.appendDiag.mockClear()
+      veinEnroll.mockRejectedValue(new Error('TIMEOUT'))
+      const vein = await setup()
+      await vein.enroll('emp-test-1')
+      expect(vein.error.value).toBe('TIMEOUT')
+      expect(diag.appendDiag).toHaveBeenCalledWith('[vein] 登録に失敗: TIMEOUT')
+      expect(warn).toHaveBeenCalledWith('[vein] 登録に失敗: TIMEOUT (status=- code=-)')
+      warn.mockRestore()
+    })
+
+    it('★ 1 回の撮影の失敗 (NO_FINGER・RC=11 等) では止めず、そろった枚を残して次を撮る。失敗の案内音は鳴らさない', async () => {
+      const results: Array<Error | null> = [null, new Error('NO_FINGER'), null, new Error('RC=11'), null, null, null, null]
+      veinEnroll.mockImplementation(async () => {
+        const r = results.shift()
+        if (r) throw r
+        return shotRecord(1)
+      })
+      const vein = await setup()
+      await vein.enroll('emp-test-1')
+      expect(vein.registered.value).toBe(true)
+      expect(veinEnroll).toHaveBeenCalledTimes(8)
+      expect(veinSay.mock.calls.map(c => c[0])).not.toContain('FAILED')
+      const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+      const lines = snapshotVeinLines()
+      expect(lines).toContain('PC VEIN ENROLL MISS try=2 kept=1 reason=NO_FINGER')
+      expect(lines).toContain('PC VEIN ENROLL MISS try=4 kept=2 reason=RC=11')
+    })
+
+    it('撮影の失敗も置いた回数に数え、合計 10 回でそろわなければ失敗', async () => {
       veinEnroll.mockRejectedValue(new Error('RC=11'))
       const vein = await setup()
       await vein.enroll('emp-test-1')
-      expect(vein.error.value).toBe('静脈が写りませんでした。指を奥までまっすぐ置き、動かさずに、もう一度登録してください (RC=11)')
-      expect(diag.appendDiag).toHaveBeenCalledWith('[vein] 登録に失敗: RC=11')
-      expect(warn).toHaveBeenCalledWith('[vein] 登録に失敗: RC=11 (status=- code=-)')
-      warn.mockRestore()
+      expect(veinEnroll).toHaveBeenCalledTimes(10)
+      expect(vein.error.value).toBe(VEIN_ENROLL_NOT_ENOUGH_MESSAGE)
     })
 
     it('★ サーバーが断った理由 (状態・コード) を機体ログ (R2) とコンソールに揃えて残す (Refs ippoan/alc-app#813)', async () => {
@@ -859,24 +885,34 @@ describe('useVeinEnroll', () => {
         warn.mockRestore()
       })
 
-      it('照合が外れる・読めない・対応表に無い ID・本人なら知らせず、今までの 0A の文言', async () => {
+      it('照合が外れる・読めない・対応表に無い ID・本人なら知らせず、その 1 回だけの失敗にして続ける', async () => {
         const vein = await setup()
+        const once0A = () => veinEnroll.mockReset()
+          .mockRejectedValueOnce(new Error('RC=0A'))
+          .mockImplementation(async () => shotRecord(1))
+        once0A()
         veinIdentify.mockResolvedValueOnce(null)
         await vein.enroll('emp-test-1')
-        expect(vein.error.value).toBe(ZERO_A)
+        expect(vein.registered.value).toBe(true)
+        expect(vein.error.value).toBeNull()
         expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION NOMATCH UNKNOWN')
+        const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+        expect(snapshotVeinLines()).toContain('PC VEIN ENROLL MISS try=1 kept=0 reason=RC=0A')
+        once0A()
         veinIdentify.mockRejectedValueOnce(new Error('TIMEOUT'))
         await vein.enroll('emp-test-1')
-        expect(vein.error.value).toBe(ZERO_A)
+        expect(vein.error.value).toBeNull()
+        once0A()
         veinIdentify.mockResolvedValueOnce(42)
         await vein.enroll('emp-test-1')
         expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 42 UNKNOWN')
         // 本人の前の枠 (登録し直し) に当たった
         db.loadVeinModuleEntries.mockResolvedValue([{ employeeId: 'emp-test-1', moduleId: 15, updatedAt: 'v1', approved: true }])
+        once0A()
         veinIdentify.mockResolvedValueOnce(15)
         await vein.enroll('emp-test-1')
         expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 15 UNKNOWN')
-        expect(vein.error.value).toBe(ZERO_A)
+        expect(vein.error.value).toBeNull()
         expect(postVeinEnrollCollisionMock).not.toHaveBeenCalled()
         // 外れ・対応表に無い ID・本人の枠は手入れを預けない
         expect(enqueueVeinTendMock).not.toHaveBeenCalled()
@@ -907,11 +943,12 @@ describe('useVeinEnroll', () => {
 
         it('KEEP がほかの理由で失敗したら外れとして扱い、素の照合に戻さず知らせない', async () => {
           veinIdentifyKeep.mockRejectedValue(new Error('TIMEOUT'))
+          veinEnroll.mockReset().mockRejectedValueOnce(new Error('RC=0A')).mockImplementation(async () => shotRecord(1))
           const vein = await setup()
           await vein.enroll('emp-test-1')
           expect(veinIdentify).not.toHaveBeenCalled()
           expect(postVeinEnrollCollisionMock).not.toHaveBeenCalled()
-          expect(vein.error.value).toBe(ZERO_A)
+          expect(vein.registered.value).toBe(true)
           expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION NOMATCH UNKNOWN')
         })
       })
@@ -950,6 +987,7 @@ describe('useVeinEnroll', () => {
 
 describe('veinErrorMessage', () => {
   it('RC の既知のコードは文言 + コード、未知のコード・ほかの理由・Error でないものはそのまま', () => {
+    expect(veinErrorMessage(new Error('RC=11'))).toBe('静脈が写りませんでした。指を奥までまっすぐ置き、動かさずに、もう一度登録してください (RC=11)')
     expect(veinErrorMessage(new Error('RC=09'))).toBe('途中で違う指が置かれました。同じ指で、もう一度最初から登録してください (RC=09)')
     expect(veinErrorMessage(new Error('RC=0a'))).toBe('この指は、この端末にすでに別の登録があります。別の人として登録されていないか、指を確かめてください (RC=0A)')
     expect(veinErrorMessage(new Error('RC=0c'))).toBe('RC=0c')

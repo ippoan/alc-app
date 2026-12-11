@@ -24,7 +24,7 @@ const veinIsConnected = ref(false)
 const veinCapture = vi.fn(async () => 'AABBCC')
 const veinSay = vi.fn(async () => {})
 const veinSecurity = vi.fn(async (level?: number) => level ?? 1)
-const veinModuleEnroll = vi.fn(async () => { throw new Error('NO_FINGER') })
+const veinModuleEnroll = vi.fn(async () => { throw new Error('TIMEOUT') })
 const veinConnect = vi.fn(async () => true)
 let veinIsSupported = true
 
@@ -223,7 +223,7 @@ describe('pages/register — 指静脈登録', () => {
       expect(loose.exists()).toBe(true)
       await loose.trigger('click')
       await flushPromises()
-      await vi.waitFor(() => expect(wrapper.text()).toContain('NO_FINGER'))
+      await vi.waitFor(() => expect(wrapper.text()).toContain('TIMEOUT'))
       expect(veinModuleEnroll).toHaveBeenCalled()
       expect(veinSecurity).not.toHaveBeenCalledWith(2)
     })

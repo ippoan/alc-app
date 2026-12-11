@@ -184,6 +184,11 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   const consented = ref(false)
   /** 重複 (`RC=0A`) で止まった登録の Error。文言に相手の氏名が入るので、機体ログには文言を書かない */
   const collisions = new WeakSet<Error>()
+  /**
+   * 1 回の撮影だけの失敗 (`NO_FINGER`・`RC=<hex>`・相手の分からない `RC=0A`)。登録は止めず、そろった枚を残して次を撮る
+   * (合計 {@link VEIN_ENROLL_MAX_SHOTS} 回まで。失敗の案内音は鳴らさない)
+   */
+  const shotMisses = new WeakSet<Error>()
   /** 採点で止めた登録の Error (`PC VEIN ENROLL FAIL` を別に残すので、`FAILED` の行は重ねない) */
   const scoreFailures = new WeakSet<Error>()
   /** 撮った枚ごとの判定 (登録の間だけ。画面が ○/× を出す)。`state`: ok = 本人の他の枚と合う / pending = まだ決められない / ng = 抜いた (`reason`) */
@@ -359,13 +364,24 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     try {
       const removedAll = trail.removed
       let captured = 0
+      // 撮影の失敗 ({@link shotMisses}) も含めて置いた回数。上限はこちらで数える
+      let tries = 0
       while (kept.length < VEIN_ENROLL_KEEP) {
-        if (captured >= VEIN_ENROLL_MAX_SHOTS) throw notEnoughGood(kept.length, captured, removedAll, trail)
+        if (tries >= VEIN_ENROLL_MAX_SHOTS) throw notEnoughGood(kept.length, tries, removedAll, trail)
         const n = captured + 1
-        notice.value = n === 1 ? null : `もう一度置いてください (${n} 枚目)`
-        if (n === 1) await veinSerial.say('PLACE')
+        tries++
+        notice.value = tries === 1 ? null : `もう一度置いてください (${n} 枚目)`
+        if (tries === 1) await veinSerial.say('PLACE')
         else await veinSerial.say('AGAIN').catch(() => {})
-        const shot = await captureShot(id, n, employeeId, entries)
+        let shot: VeinEnrollShot
+        try {
+          shot = await captureShot(id, n, employeeId, entries)
+        }
+        catch (e) {
+          if (!shotMisses.has(e as Error)) throw e
+          recordVeinLine(`PC VEIN ENROLL MISS try=${tries} kept=${kept.length} reason=${(e as Error).message}`)
+          continue
+        }
         captured = n
         trail.captured = n
         kept.push(shot)
@@ -442,9 +458,13 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       // モジュールの重複検査: 前に登録された別の人の記録と合った。相手を確かめて管理者へ知らせる
       if (/^RC=0A$/i.test(reason)) {
         const collision = await reportCollision(employeeId, entries, e as Error)
-        collisions.add(collision)
+        // 相手が分からない 0A (確かめの照合が外れた・本人の枠) は、この 1 回だけの失敗にして続ける
+        if (collision === e) shotMisses.add(collision)
+        else collisions.add(collision)
         throw collision
       }
+      // 指が置かれないまま待ちが切れた・静脈が写らない等の撮影の失敗も、この 1 回だけ
+      if (reason === 'NO_FINGER' || /^RC=[0-9A-F]{2}$/i.test(reason)) shotMisses.add(e as Error)
       throw e
     }
   }
