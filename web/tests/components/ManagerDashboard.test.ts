@@ -94,7 +94,7 @@ describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
   const TABS_BEFORE = [
     '乗務員', '免許証', '点呼', '遠隔点呼', '画面共有', '予定管理',
     '健康基準', '故障記録', '携行品', '労働時間', 'タイムカード', 'デバイス管理',
-    'カメラ一覧', '拠点カメラの録画', '同意の記録', 'アルコール検知メール',
+    'カメラ一覧', '拠点カメラの録画', '録画データの取り出し', '同意の記録', 'アルコール検知メール',
   ]
   const GUIDE_LABEL = 'IT点呼 の手順'
   const GuideStub = { name: 'ItTenkoGuide', template: '<div data-testid="it-guide" />' }

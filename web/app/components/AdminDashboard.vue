@@ -43,6 +43,8 @@ const TABS = [
   { key: 'site_camera', label: '拠点カメラ' },
   { key: 'cam_live', label: 'カメラ一覧' },
   { key: 'cam_clips', label: '拠点カメラの録画' },
+  // この PC の IDIS の録画機から MP4 を取り出す (拡張 alc-cam 0.5.9〜。保存先はこの PC)
+  { key: 'cam_idis', label: '録画データの取り出し' },
   { key: 'timecard', label: 'タイムカード' },
   { key: 'devices', label: 'デバイス管理' },
   { key: 'tenko', label: '点呼' },
@@ -168,6 +170,10 @@ onUnmounted(() => stopWatchingRooms())
         <CamSetupGuide />
         <CamClipsManager />
         <CamClipEvents />
+      </div>
+
+      <div v-if="activeTab === 'cam_idis'">
+        <CamIdisFetch />
       </div>
 
       <div v-if="activeTab === 'timecard'">

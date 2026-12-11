@@ -1,5 +1,5 @@
 <script setup lang="ts">
-type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'consents' | 'it_guide' | 'alert_mail'
+type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'cam_idis' | 'consents' | 'it_guide' | 'alert_mail'
 
 const props = defineProps<{
   initialTab?: string
@@ -25,6 +25,8 @@ const tabs: { key: TabKey, label: string }[] = [
   // 拠点カメラ (管理者の画面と同じ 2 タブ)。カメラの登録・切り出しは管理者の画面だけ
   { key: 'cam_live', label: 'カメラ一覧' },
   { key: 'cam_clips', label: '拠点カメラの録画' },
+  // この PC の IDIS の録画機から MP4 を取り出す (拡張 alc-cam 0.5.9〜。保存先はこの PC)
+  { key: 'cam_idis', label: '録画データの取り出し' },
   // 生体認証符号・体温・血圧の取扱いへの同意の記録 (第九号)。読めるのは管理者でログインしたときだけ
   { key: 'consents', label: '同意の記録' },
   // アルコール検知メールの宛先 (席の鍵で編集できる。管理者でログインしていればその鍵)
@@ -105,6 +107,8 @@ const tabs: { key: TabKey, label: string }[] = [
 
       <!-- 録画は見るだけ (一覧と再生)。管理者ログインの無い席は席の鍵で取る。切り出しは管理者の画面だけ -->
       <CamClipEvents v-if="activeTab === 'cam_clips'" seat />
+
+      <CamIdisFetch v-if="activeTab === 'cam_idis'" />
 
       <BiometricConsentList v-if="activeTab === 'consents'" />
 
