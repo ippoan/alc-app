@@ -28,12 +28,19 @@
  * 静脈のシリアルが空いて 10 秒たったら 1 件ずつ走らせる。画面共有中や、機体の使用を申告しない画面でも
  * 照合とぶつからないよう、画面の申告ではなくシリアルそのものの空きを見る。デモ・画面確認のタブでは回さない。
  *
+ * **モジュールの同期を 10 分ごとに回すのもここ**。以前は照合の画面 (点呼・血圧・登録) を開いたときと Station が
+ * つなぎ直したときだけだったので、免許証で打刻する既定の画面にいる端末は、朝に 1 回同期したきり他の端末での撮り直しを
+ * 取り込まず、同期の報告 (管理者の「人 x 端末」) も送らなかった。照合とぶつからないよう、シリアルが 10 秒空いていて
+ * 画面が機体を使っていないときだけ回す。デモ・画面確認のタブでは回さない。
+ *
  * **開発用の遠隔操作もここで受ける** (Refs ippoan/alc-app-s3#352)。端末設定でオンにしたキオスクだけが、
  * 自分宛て (か全キオスク宛て) の `kiosk_command` を実行して返事を送る (`utils/kiosk-remote`)。
  */
 import { reportKioskCommandResult } from '~/utils/api'
 import { reportVeinFleetTable } from '~/utils/vein-fleet-report'
-import { startVeinTendRunner } from '~/utils/vein-tend-queue'
+import { startVeinTendRunner, VEIN_TEND_IDLE_MS } from '~/utils/vein-tend-queue'
+import { syncVeinModule } from '~/utils/vein-module'
+import { VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
 import { kioskDeviceIdFromJwt, respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
 
 const props = defineProps<{
@@ -101,12 +108,23 @@ watch(() => !props.demo && !props.preview, (live) => {
     : null
 }, { immediate: true })
 
+/** 10 分ごとのモジュールの同期 (照合の画面を開いていない端末でも、他の端末での撮り直しを取り込み、報告を送る) */
+function syncModuleIfIdle(): void {
+  if (props.demo || props.preview || !veinSerial.isConnected.value || isDeviceBusy.value) return
+  if (veinSerial.hasPendingRequest() || veinSerial.msSinceActivity() < VEIN_TEND_IDLE_MS) return
+  // 照合の画面が直前に同期していれば飛ばす。間隔と同じ値だと時刻のずれで 1 回おきに飛ぶので半分にする
+  void syncVeinModule(veinSerial, { ifOlderThanMs: VEIN_TEMPLATE_SYNC_INTERVAL_MS / 2 })
+}
+let moduleSyncTimer: ReturnType<typeof setInterval> | undefined
+
 onMounted(() => {
+  moduleSyncTimer = setInterval(syncModuleIfIdle, VEIN_TEMPLATE_SYNC_INTERVAL_MS)
   void veinSerial.connect()
   // デモのタブでも機体は本物なので報告する (版の報告は合図への応答ではない)
   veinFirmwareReport.start()
 })
 onBeforeUnmount(() => {
+  clearInterval(moduleSyncTimer)
   veinFirmwareReport.stop()
   stopTend?.()
 })

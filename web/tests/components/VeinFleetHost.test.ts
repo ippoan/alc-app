@@ -1,6 +1,6 @@
 // 全端末の指静脈の一覧の、キオスク側の受け答え (Refs ippoan/alc-app#436)。
 // Vein Station が最初に繋がったときに購読を張り、`vein_list_request` を受けたら対応表を報告する。
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
@@ -36,7 +36,14 @@ mockNuxtImport('useVeinSerial', () => () => vein)
 
 /** 照合の後の手入れの回し手 (中身は tests/utils/vein-tend-queue.test.ts) */
 const tend = vi.hoisted(() => ({ stop: vi.fn(), startVeinTendRunner: vi.fn() }))
-vi.mock('~/utils/vein-tend-queue', () => ({ startVeinTendRunner: tend.startVeinTendRunner }))
+vi.mock('~/utils/vein-tend-queue', () => ({ startVeinTendRunner: tend.startVeinTendRunner, VEIN_TEND_IDLE_MS: 10_000 }))
+
+/** 10 分ごとのモジュールの同期 (中身は tests/utils/vein-module.test.ts) */
+const moduleSync = vi.hoisted(() => ({ syncVeinModule: vi.fn(async () => true) }))
+vi.mock('~/utils/vein-module', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/utils/vein-module')>()),
+  syncVeinModule: moduleSync.syncVeinModule,
+}))
 
 const serialOta = vi.hoisted(() => ({ run: vi.fn(async () => 'updated'), enqueue: vi.fn(), runQueued: vi.fn(async () => {}) }))
 mockNuxtImport('useSerialOta', () => () => serialOta)
@@ -310,6 +317,56 @@ describe('VeinFleetHost', () => {
       await flushPromises()
       expect(serialOta.enqueue).not.toHaveBeenCalled()
       expect(serialOta.runQueued).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('10 分ごとのモジュールの同期', () => {
+    const TEN_MIN = 10 * 60 * 1000
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vein.isConnected = ref(true)
+      vein.hasPendingRequest.mockReturnValue(false)
+      vein.msSinceActivity.mockReturnValue(60_000)
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('★ シリアルが空いていれば 10 分ごとに同期し、unmount で止める', async () => {
+      const wrapper = await mountSuspended(VeinFleetHost)
+      expect(moduleSync.syncVeinModule).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(TEN_MIN)
+      expect(moduleSync.syncVeinModule).toHaveBeenCalledWith(vein, { ifOlderThanMs: TEN_MIN / 2 })
+      vi.advanceTimersByTime(TEN_MIN)
+      expect(moduleSync.syncVeinModule).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+      vi.advanceTimersByTime(TEN_MIN)
+      expect(moduleSync.syncVeinModule).toHaveBeenCalledTimes(2)
+    })
+
+    it('★ つながっていない・応答待ち・直前に使った・画面が機体を使用中は飛ばす', async () => {
+      const wrapper = await mountSuspended(VeinFleetHost)
+      vein.isConnected.value = false
+      vi.advanceTimersByTime(TEN_MIN)
+      vein.isConnected.value = true
+      vein.hasPendingRequest.mockReturnValue(true)
+      vi.advanceTimersByTime(TEN_MIN)
+      vein.hasPendingRequest.mockReturnValue(false)
+      vein.msSinceActivity.mockReturnValue(1_000)
+      vi.advanceTimersByTime(TEN_MIN)
+      vein.msSinceActivity.mockReturnValue(60_000)
+      const declarer = await mountSuspended({ setup() { useKioskScreen().declareDeviceBusy(ref(true)); return () => null } })
+      vi.advanceTimersByTime(TEN_MIN)
+      expect(moduleSync.syncVeinModule).not.toHaveBeenCalled()
+      declarer.unmount()
+      wrapper.unmount()
+    })
+
+    it.each([{ demo: true }, { preview: true }])('★ デモ・画面確認のタブ (%o) では回さない', async (props) => {
+      const wrapper = await mountSuspended(VeinFleetHost, { props })
+      vi.advanceTimersByTime(TEN_MIN)
+      expect(moduleSync.syncVeinModule).not.toHaveBeenCalled()
+      wrapper.unmount()
     })
   })
 })
