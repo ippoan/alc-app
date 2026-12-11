@@ -1917,12 +1917,72 @@ describe('書き直した報告 (postVeinDeviceSyncReport)', () => {
     expect(JSON.stringify(report)).not.toContain(B64)
   })
 
-  it('書かなかった人 (版が同じ) は報告しない', async () => {
+  it('★ 書き直しが要らなかった人 (版が同じ) も報告する: 枠は対応表の枠、written_at は記録の版、記録は送らない', async () => {
     db.loadVeinModuleEntries.mockResolvedValue([entry('rep-same', 11, { updatedAt: 'v1' })])
     api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-same', record: B64, updated_at: 'v1' }] })
-    expect(await mod.syncVeinModule(port())).toBe(true)
+    expect(await mod.syncVeinModule(port(), { scope: 'manager-device' })).toBe(true)
+    await vi.waitFor(() => expect(callsFor('rep-same')).toHaveLength(1))
+    const [report, scope] = callsFor('rep-same')[0]!
+    expect(scope).toBe('manager-device')
+    expect(report).toEqual({ employee_id: 'rep-same', slot: 11, record_hash: await mod.veinRecordHash(B64), record_updated_at: 'v1', written_at: 'v1' })
+    expect(db.putVeinModuleEntry).not.toHaveBeenCalled()
+  })
+
+  it('★ 同じ hash を報告済みなら送らない (書き直しで送った分も覚える)。記録が変われば送る。鍵の種類ごとに別', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('rep-once', 12, { updatedAt: 'v1' })])
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-once', record: B64, updated_at: 'v1' }] })
+    await mod.syncVeinModule(port())
+    await vi.waitFor(() => expect(callsFor('rep-once')).toHaveLength(1))
     await flush()
-    expect(callsFor('rep-same')).toHaveLength(0)
+    await mod.syncVeinModule(port())
+    await flush()
+    expect(callsFor('rep-once')).toHaveLength(1)
+    // 別の鍵の種類 (別の端末) は別に報告する
+    await mod.syncVeinModule(port(), { scope: 'manager-device' })
+    await vi.waitFor(() => expect(callsFor('rep-once')).toHaveLength(2))
+    // 記録が変わった (hash が違う) ら送る
+    const B64b = btoa(String.fromCharCode(0xBE, 0xEF))
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-once', record: B64b, updated_at: 'v1' }] })
+    await mod.syncVeinModule(port())
+    await vi.waitFor(() => expect(callsFor('rep-once')).toHaveLength(3))
+  })
+
+  it('書き直しで送った分は、次の同期 (版が同じ) で重ねて送らない', async () => {
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-w', record: B64, updated_at: 'v1' }] })
+    await mod.syncVeinModule(port())
+    await vi.waitFor(() => expect(callsFor('rep-w')).toHaveLength(1))
+    await flush()
+    db.loadVeinModuleEntries.mockResolvedValue([entry('rep-w', 10, { updatedAt: 'v1' })])
+    await mod.syncVeinModule(port())
+    await flush()
+    expect(callsFor('rep-w')).toHaveLength(1)
+  })
+
+  it('送れなかったら報告済みにせず、次の同期で送り直す。覚えが壊れていても止まらない', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('rep-retry', 13, { updatedAt: 'v1' })])
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-retry', record: B64, updated_at: 'v1' }] })
+    api.postVeinDeviceSyncReport.mockRejectedValueOnce(new Error('NET'))
+    await mod.syncVeinModule(port())
+    await vi.waitFor(() => expect(callsFor('rep-retry')).toHaveLength(1))
+    await flush()
+    await mod.syncVeinModule(port())
+    await vi.waitFor(() => expect(callsFor('rep-retry')).toHaveLength(2))
+    await flush()
+    localStorage.setItem('alc-vein-sync-reported:default', '{broken')
+    await mod.syncVeinModule(port())
+    await vi.waitFor(() => expect(callsFor('rep-retry')).toHaveLength(3))
+    await flush()
+    localStorage.setItem('alc-vein-sync-reported:default', 'null')
+    await mod.syncVeinModule(port())
+    await vi.waitFor(() => expect(callsFor('rep-retry')).toHaveLength(4))
+  })
+
+  it('覚えを書けなくても同期は続く (次の同期でもう一度送るだけ)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('rep-nostore', 15, { updatedAt: 'v1' })])
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'rep-nostore', record: B64, updated_at: 'v1' }] })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QUOTA') })
+    expect(await mod.syncVeinModule(port())).toBe(true)
+    await vi.waitFor(() => expect(callsFor('rep-nostore')).toHaveLength(1))
   })
 
   it('★ 報告が失敗しても同期は止めず、ログ 1 行だけ残す', async () => {
