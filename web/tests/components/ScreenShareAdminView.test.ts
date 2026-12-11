@@ -187,7 +187,7 @@ describe('ScreenShareAdminView — 視聴', () => {
     expect(setJoinedMock).not.toHaveBeenCalled()
   })
 
-  it('マイクが取れたら声を送り、ミュートを切り替えられる', async () => {
+  it('★ マイクが取れても既定は OFF (相手に声を送らない)。押すと ON、もう一度で OFF。見直すと OFF に戻る', async () => {
     const mic = makeMic()
     Object.defineProperty(navigator, 'mediaDevices', {
       value: { getUserMedia: vi.fn(async () => mic.stream) },
@@ -198,13 +198,23 @@ describe('ScreenShareAdminView — 視聴', () => {
     await click(rooms(w)[0]!, w)
 
     expect(startStreamingMock).toHaveBeenCalledWith(mic.stream)
-    const mute = w.findAll('button').find(b => b.text() === 'マイクON')!
-    await click(mute, w)
     expect(mic.track.enabled).toBe(false)
-    expect(w.text()).toContain('ミュート中')
+    const micButton = () => w.findAll('button').find(b => b.text().startsWith('マイク: '))!
+    expect(micButton().text()).toBe('マイク: OFF')
+    await click(micButton(), w)
+    expect(mic.track.enabled).toBe(true)
+    expect(micButton().text()).toBe('マイク: ON')
+    await click(micButton(), w)
+    expect(mic.track.enabled).toBe(false)
+    await click(micButton(), w)
 
     await click(stopButton(w), w)
     expect(mic.track.stop).toHaveBeenCalled()
+    // 見直すと OFF から
+    mic.track.enabled = true
+    await click(rooms(w)[0]!, w)
+    expect(mic.track.enabled).toBe(false)
+    expect(micButton().text()).toBe('マイク: OFF')
     w.unmount()
   })
 
@@ -476,10 +486,14 @@ describe('ScreenShareAdminView — システム管理者向け (target=sysadmin)
     expect(link.attributes('href')).toBe('https://alc-share.ippoan.org')
     expect(link.text()).toBe('alc-share.ippoan.org')
     expect(w.text()).not.toContain('画面右下の「画面共有」ボタンを押す')
+    // 見る画面はモーダルなので、ページは一覧だけ (左右に分けた空きの枠は出さない)
+    expect(w.text()).not.toContain('右のリストから')
+    expect(w.find('[data-testid="screen-viewing"]').exists()).toBe(false)
 
     // システム管理者の鍵を付けて入る (signaling がテナントの一致を見る)
     await click(rooms(w)[0]!, w)
     expect(connectMock).toHaveBeenCalledWith(expect.any(String), 'screen-sys-b', 'room', 'admin-jwt')
+    expect(w.find('[data-testid="screen-viewing"]').exists()).toBe(true)
     w.unmount()
     expect(sysStopMock).toHaveBeenCalledTimes(1)
     expect(stopWatchingMock).not.toHaveBeenCalled()
@@ -628,27 +642,27 @@ describe('ScreenShareAdminView — 相手の画面にメッセージを送る', 
 })
 
 // 共有している側の声を、見ている管理者の側で止める (相手のマイクは止めない)
-describe('ScreenShareAdminView — 相手の音声を止める', () => {
-  it('★ 押すたびに映像の音を止める・戻す。視聴をやめたら ON に戻る', async () => {
+describe('ScreenShareAdminView — 相手の音声 (既定 OFF)', () => {
+  it('★ 既定は OFF (相手の声を鳴らさない)。押すたびに ON・OFF。視聴をやめたら OFF に戻る', async () => {
     sysRoomsRef.value = ['screen-sys-a']
     const w = await mountView({ target: 'sysadmin' })
     await click(rooms(w)[0]!, w)
     const btn = () => w.find('[data-testid="screen-peer-audio"]')
     const video = () => w.find('video').element as HTMLVideoElement
-    expect(btn().text()).toBe('相手の音声: ON')
-    expect(video().muted).toBe(false)
+    expect(btn().text()).toBe('相手の音声: OFF')
+    expect(video().muted).toBe(true)
 
     await click(btn(), w)
-    expect(btn().text()).toBe('相手の音声: 停止中')
-    expect(video().muted).toBe(true)
-    await click(btn(), w)
+    expect(btn().text()).toBe('相手の音声: ON')
     expect(video().muted).toBe(false)
+    await click(btn(), w)
+    expect(video().muted).toBe(true)
 
     await click(btn(), w)
     await click(stopButton(w), w)
     await click(rooms(w)[0]!, w)
-    expect(btn().text()).toBe('相手の音声: ON')
-    expect(video().muted).toBe(false)
+    expect(btn().text()).toBe('相手の音声: OFF')
+    expect(video().muted).toBe(true)
     w.unmount()
   })
 })

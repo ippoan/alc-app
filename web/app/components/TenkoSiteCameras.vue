@@ -15,7 +15,7 @@ const props = defineProps<{
   deviceId?: string
   /**
    * システム管理者の画面共有の映像の横に置く形 (白い背景)。紐づくカメラが何台あっても映すのは選んだ 1 台だけ
-   * (名前のボタンで切り替える。最初は 1 台目)。6 台を同時に繋ぐと重く、映像の横に収まらないため
+   * (名前のリストで切り替える。選んだカメラは端末ごとに localStorage に覚え、次も同じカメラで始める。最初は 1 台目)。6 台を同時に繋ぐと重く、映像の横に収まらないため
    */
   stacked?: boolean
 }>()
@@ -56,8 +56,31 @@ async function load(deviceId: string | undefined) {
 
 watch(() => props.deviceId, id => load(id), { immediate: true })
 
-/** `stacked` のとき映しているカメラ (一覧に無くなったら 1 台目に戻す) */
-const selectedId = ref<string | null>(null)
+/** `stacked` で選んだカメラを端末ごとに覚えておく localStorage の鍵 (次に同じ端末を見るとき同じカメラで始める) */
+const SITE_CAMERA_PICK_KEY_PREFIX = 'alc-site-camera-pick:'
+
+function readPick(deviceId: string | undefined): string | null {
+  if (!deviceId) return null
+  try {
+    return localStorage.getItem(SITE_CAMERA_PICK_KEY_PREFIX + deviceId)
+  }
+  catch {
+    return null
+  }
+}
+
+/** `stacked` のとき映しているカメラ (覚えたものが一覧に無ければ 1 台目) */
+const selectedId = ref<string | null>(readPick(props.deviceId))
+watch(() => props.deviceId, (id) => { selectedId.value = readPick(id) })
+
+function pick(cameraId: string) {
+  selectedId.value = cameraId
+  if (!props.deviceId) return
+  try {
+    localStorage.setItem(SITE_CAMERA_PICK_KEY_PREFIX + props.deviceId, cameraId)
+  }
+  catch { /* 保存できなくても今の選択は効く */ }
+}
 const selectedCamera = computed(() => cameras.value.find(c => c.id === selectedId.value) ?? cameras.value[0])
 /** 並べるタイル (`stacked` は選んだ 1 台だけ) */
 const shownCameras = computed(() => props.stacked ? cameras.value.filter(c => c === selectedCamera.value) : cameras.value)
@@ -73,19 +96,15 @@ const shownCameras = computed(() => props.stacked ? cameras.value.filter(c => c 
     <p v-else-if="cameras.length === 0" class="text-xs text-gray-400" data-testid="site-cameras-empty">
       {{ deviceId ? 'この端末に紐づくカメラはありません' : '見られるカメラはありません' }}
     </p>
-    <div v-if="stacked && cameras.length > 1 && !loading && !error" class="flex flex-wrap gap-1" data-testid="site-cameras-picker">
-      <button
-        v-for="c in cameras"
-        :key="c.id"
-        type="button"
-        class="px-2 py-1 rounded-lg text-xs border transition-colors"
-        :class="c === selectedCamera ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'"
-        data-testid="site-cameras-pick"
-        @click="selectedId = c.id"
-      >
-        {{ c.name }}
-      </button>
-    </div>
+    <select
+      v-if="stacked && cameras.length > 1 && !loading && !error"
+      class="w-full border border-gray-300 rounded-lg px-2 py-1 text-sm bg-white"
+      :value="selectedCamera?.id"
+      data-testid="site-cameras-picker"
+      @change="pick(($event.target as HTMLSelectElement).value)"
+    >
+      <option v-for="c in cameras" :key="c.id" :value="c.id">{{ c.name }}</option>
+    </select>
     <div v-if="!loading && !error && cameras.length > 0" :class="stacked ? 'flex flex-col gap-2' : deviceId ? 'flex gap-2 overflow-x-auto' : 'grid gap-3 sm:grid-cols-2'">
       <CamLiveTile
         v-for="c in shownCameras"
