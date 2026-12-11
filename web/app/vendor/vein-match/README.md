@@ -8,7 +8,7 @@
 
 ## 出どころ
 
-- ippoan/vein-match の `v0.1.6` に、記録の各件の特徴量を取り出す `template_charas` と粗い比較の点数 `coarse_score` を足した版 (private repo、ippoan/vein-match#32 の branch `31-feat-wasm-template-charas` から build。マージして tag を切ったら、その tag から作り直した 3 ファイルに差し替える)。`logic_version()` は据え置き
+- ippoan/vein-match の tag `v0.1.7` (private repo。`v0.1.6` に、記録の各件の特徴量を取り出す `template_charas` と粗い比較の点数 `coarse_score` を足した版、ippoan/vein-match#32)。`logic_version()` は据え置きの `0.1.6` (crate の版は上げていない)。tag から `bash scripts/build-web.sh` で作り直し、下の 3 ファイルとバイト一致を確かめた
 - `bash scripts/build-web.sh <出力ディレクトリ>` で作った 4 ファイルのうち 3 つを置いている
   (`vein_match_wasm_bg.wasm.d.ts` は使わないので入れていない)
 
