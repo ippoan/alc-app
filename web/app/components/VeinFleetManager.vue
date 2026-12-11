@@ -34,6 +34,22 @@ const CAPACITY = 91
 /** 登録した端末の名前 (機体の鍵のラベル)。引けなければ短い表記 */
 const { keyLabelOf } = useDeviceNames()
 const devices = ref<VeinFleetDevice[]>([])
+
+/**
+ * 端末の絞り込み。選んだ端末は URL の `device=<端末 ID>` に入れる (読み込み直し・リンクで同じ絞り込みで開く)。
+ * `alarm-…` (ハイフン形) と `alarm:…` (コロン形) は同じ端末として扱う。名前の文字列でも絞れる
+ */
+const route = useRoute()
+const queryDevice = route.query.device
+const selectedDevice = ref<string>((Array.isArray(queryDevice) ? queryDevice[0] : queryDevice) ?? '')
+const filterText = ref('')
+
+watch(selectedDevice, (id) => {
+  const url = new URL(window.location.href)
+  if (id) url.searchParams.set('device', id)
+  else url.searchParams.delete('device')
+  window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+})
 const names = ref(new Map<string, string>())
 const listError = ref('')
 /** 乗務員の名前が引けなかった (画面に出して「もう一度」を出す) */
@@ -389,6 +405,22 @@ function deviceName(d: VeinFleetDevice): string {
   return d.label || veinDeviceLabel(d.device_id, keyLabelOf(d.device_id))
 }
 
+/** 絞り込んだ端末 (選んだ端末と、名前の文字列の両方に合うもの) */
+const shownDevices = computed(() => {
+  const text = filterText.value.trim().toLowerCase()
+  return devices.value.filter(d =>
+    (!selectedDevice.value || sameVeinDevice(d.device_id, selectedDevice.value))
+    && (!text || deviceName(d).toLowerCase().includes(text) || d.device_id.toLowerCase().includes(text)),
+  )
+})
+
+/** ドロップダウンの選択肢 (リンクで渡された端末が一覧に無くても、選んだ値は消さない) */
+const deviceOptions = computed(() => {
+  const list = devices.value.map(d => ({ id: d.device_id, label: deviceName(d) }))
+  const sel = selectedDevice.value
+  return sel && !list.some(o => sameVeinDevice(o.id, sel)) ? [...list, { id: sel, label: `${veinDeviceLabel(sel, keyLabelOf(sel))} (報告なし)` }] : list
+})
+
 /** 見分け用の短い ID (鍵の指紋の頭 8 字 / id の先頭 8 字) */
 function shortDeviceId(id: string): string {
   return /^alarm[:-]([0-9a-f]{8})/.exec(id)?.[1] ?? id.slice(0, 8)
@@ -443,10 +475,24 @@ function mismatch(d: VeinFleetDevice): boolean {
     </p>
     <p v-if="notice" class="text-sm text-blue-700" data-testid="vein-fleet-notice">{{ notice }}</p>
 
+    <div v-if="devices.length > 0 || selectedDevice" class="flex flex-wrap items-center gap-2 text-sm" data-testid="vein-fleet-filter">
+      <label class="flex items-center gap-1">
+        <span class="text-gray-600">端末</span>
+        <select v-model="selectedDevice" class="border rounded px-2 py-1" data-testid="vein-fleet-filter-device">
+          <option value="">すべて</option>
+          <option v-for="o in deviceOptions" :key="o.id" :value="o.id">{{ o.label }}</option>
+        </select>
+      </label>
+      <input v-model="filterText" type="search" placeholder="名前で絞る" class="border rounded px-2 py-1" data-testid="vein-fleet-filter-text">
+      <span class="text-xs text-gray-500" data-testid="vein-fleet-filter-count">{{ shownDevices.length }} / {{ devices.length }} 台</span>
+    </div>
+    <p v-if="devices.length > 0 && shownDevices.length === 0" class="text-center py-6 text-gray-400" data-testid="vein-fleet-filter-empty">
+      条件に合う端末がありません
+    </p>
     <p v-if="devices.length === 0" class="text-center py-8 text-gray-400" data-testid="vein-fleet-empty">
       報告した端末がありません
     </p>
-    <section v-for="d in devices" :key="d.device_id" class="border rounded-lg p-3 bg-white" data-testid="vein-fleet-device">
+    <section v-for="d in shownDevices" :key="d.device_id" class="border rounded-lg p-3 bg-white" data-testid="vein-fleet-device">
       <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-2">
         <h3 class="font-semibold text-gray-800">{{ deviceName(d) }}</h3>
         <span

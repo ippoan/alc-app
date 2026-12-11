@@ -833,4 +833,51 @@ describe('VeinFleetManager', () => {
     await toggle.trigger('click')
     expect(wrapper.find('[data-testid="vtl-root"]').exists()).toBe(false)
   })
+
+  describe('端末の絞り込み', () => {
+    const A = dev({ device_id: 'alarm-0123456789abcdef', label: '事務所' })
+    const B = dev({ device_id: 'devbbbbb-cccc', label: '倉庫' })
+    const C = dev({ device_id: 'devccccc-dddd', label: '二階の事務室' })
+    const names = (w: Awaited<ReturnType<typeof mountManager>>) => w.findAll('[data-testid="vein-fleet-device"] h3').map(h => h.text())
+
+    it('★ 既定は「すべて」で全部の端末を出し、ドロップダウンで選ぶとその端末の節だけ。URL の device に書く (ほかの query は保つ)', async () => {
+      listVeinFleet.mockResolvedValue({ devices: [A, B, C] })
+      window.history.replaceState({}, '', '/?role=admin&tab=vein_fleet')
+      const w = await mountManager()
+      expect(names(w)).toEqual(['事務所', '倉庫', '二階の事務室'])
+      expect(w.find('[data-testid="vein-fleet-filter-count"]').text()).toBe('3 / 3 台')
+      await w.find('[data-testid="vein-fleet-filter-device"]').setValue('devbbbbb-cccc')
+      expect(names(w)).toEqual(['倉庫'])
+      expect(new URL(window.location.href).searchParams.get('device')).toBe('devbbbbb-cccc')
+      expect(new URL(window.location.href).searchParams.get('tab')).toBe('vein_fleet')
+      expect(new URL(window.location.href).searchParams.get('role')).toBe('admin')
+      await w.find('[data-testid="vein-fleet-filter-device"]').setValue('')
+      expect(names(w)).toHaveLength(3)
+      expect(new URL(window.location.href).searchParams.has('device')).toBe(false)
+    })
+
+    it('★ URL の device で開くと最初から絞られる。コロン形で渡しても、ハイフン形で報告された同じ端末として扱う', async () => {
+      listVeinFleet.mockResolvedValue({ devices: [A, B, C] })
+      const w = await mountSuspended(VeinFleetManager, { route: '/?role=admin&tab=vein_fleet&device=alarm:0123456789abcdef' })
+      await flushPromises()
+      expect(names(w)).toEqual(['事務所'])
+      expect(w.find('[data-testid="vein-fleet-filter-count"]').text()).toBe('1 / 3 台')
+    })
+
+    it('名前の文字列でも絞れる (端末 ID でも)。合う端末が無ければ案内。報告の無い端末を指定されても選択は消えない', async () => {
+      listVeinFleet.mockResolvedValue({ devices: [A, B, C] })
+      const w = await mountManager()
+      await w.find('[data-testid="vein-fleet-filter-text"]').setValue('事務')
+      expect(names(w)).toEqual(['事務所', '二階の事務室'])
+      await w.find('[data-testid="vein-fleet-filter-text"]').setValue('devbbbbb')
+      expect(names(w)).toEqual(['倉庫'])
+      await w.find('[data-testid="vein-fleet-filter-text"]').setValue('該当なし')
+      expect(w.find('[data-testid="vein-fleet-filter-empty"]').exists()).toBe(true)
+
+      const w2 = await mountSuspended(VeinFleetManager, { route: '/?device=unknown-dev' })
+      await flushPromises()
+      expect(names(w2)).toEqual([])
+      expect(w2.find('[data-testid="vein-fleet-filter-device"]').element).toHaveProperty('value', 'unknown-dev')
+    })
+  })
 })
