@@ -31,11 +31,11 @@ import { UNNAMED_DEVICE } from '~/utils/device-name'
 
 /**
  * 指静脈の登録を人ごとに見る (管理者のタブ。Refs ippoan/alc-app#745)。端末を選ばず、指静脈の記録がある乗務員 1 人が 1 行。
- * 記録は世代で持つ: 登録するたびにその人の新しい世代 (g1, g2…) ができ、全端末に配るのは承認済みの一番新しい世代 1 つだけ
- * (端末ごとの記録は無い)。新しい世代が承認待ちの間は、登録した端末だけがそれを使い、承認すると全端末が切り替わる。
+ * 記録は世代で持つ: 登録するたびにその人の新しい世代 (g1, g2…) ができ、端末ごとに、その端末で登録した承認済みの一番新しい世代 (無ければ全体の承認済みの最新) を配る
+ * (端末ごとの記録は無い)。新しい世代が承認待ちの間は、登録した端末だけがそれを使い、承認すると、この世代を配る端末が切り替わる。
  * 行には「今の世代」(配っている世代・登録した端末・承認の方法) と「承認待ち」の世代を出し、「世代」を開くと世代の一覧
  * (`GET /api/vein/templates/{id}/generations`) で 承認 / 取り消し / 承認し直し / 1 つ前に戻す / 備考を書く・取り下げ ができる。
- * 本の判定は、今配っている世代の記録で見る (`GET /api/vein/templates/{id}/base-trim`)。「外す」は世代に印を付けるので全端末に効く
+ * 本の判定は、今配っている世代の記録で見る (`GET /api/vein/templates/{id}/base-trim`)。「外す」は世代に印を付けるのでその世代を配る端末に効く
  * (`POST /api/vein/generations/{id}/trim`。外す前に戻すのは `.../trim/revert`)
  * - 合わない本 1〜2 本: 外す候補 (自動で選ぶ)。3 本以上: 登録し直し (自動では選ばない)
  * - 抜けるのは最大 2 本・残り 4 本以上 (元の本が 4 本以下なら画面では抜けない。5 本なら 1 本まで)
@@ -71,7 +71,7 @@ interface Row {
   gens: ApiVeinGeneration[]
   /** 世代 id → 備考 (取り下げ済みも。古い順) */
   notes: Record<string, ApiVeinGenerationNote[]>
-  /** いま全端末に配っている世代 (承認済みの一番新しい)。無ければ null */
+  /** いま全体の最新として配っている世代 (承認済みの一番新しい)。無ければ null */
   serving: ApiVeinGeneration | null
   /** 今の世代を登録した端末の id (分からなければ null) */
   registered: string | null
@@ -279,7 +279,7 @@ const totalBooks = computed(() => targets.value.reduce((n, r) => n + r.books.len
 const confirming = ref(false)
 
 /**
- * 選んだ人を順に抜く。判定している世代に印を付ける (全端末に次の同期で配られる)。
+ * 選んだ人を順に抜く。判定している世代に印を付ける (その世代を配る端末へ次の同期で配られる)。
  * 失敗した人は行に出して続け、終わったら読み直す。サーバーの断り (4 枚未満など) と 409 の読み直しの案内は行に出す
  */
 async function bulkTrim(): Promise<void> {
@@ -343,7 +343,7 @@ async function runGeneration(r: Row, action: () => Promise<unknown>, done: strin
 }
 
 function approveGeneration(r: Row, g: ApiVeinGeneration): Promise<void> {
-  return runGeneration(r, () => approveVeinGeneration(g.id), `${r.name} さんの ${genLabel(g.generation)} を承認しました。全端末が次の同期で切り替わります`)
+  return runGeneration(r, () => approveVeinGeneration(g.id), `${r.name} さんの ${genLabel(g.generation)} を承認しました。この世代を配る端末が次の同期で切り替わります`)
 }
 
 function revokeGeneration(r: Row, g: ApiVeinGeneration, allowEmpty: boolean): Promise<void> {
@@ -466,7 +466,7 @@ function detailLink(r: Row) {
 <template>
   <div class="space-y-3 rounded-lg border border-gray-200 bg-white p-3 text-sm text-gray-800" data-testid="vrl-root">
     <p class="text-xs text-gray-600">
-      乗務員ごとに、今配っている世代 (承認済みの一番新しい世代。全端末が同じ記録を使います) の枚の判定です。登録するたびに新しい世代ができ、承認されるまでは登録した端末だけがその世代を使います。「外す」は世代に印を付けるので全端末に効きます。○ は端末の照合と同じ規則で本人の他の枚と合う枚、× は合わない枚、− はまったく似ていない枚です。合わない枚が 1〜2 枚の人は外す候補を選んであり、{{ REENROLL_MIN }} 枚以上の人は登録し直しです
+      乗務員ごとに、今配っている世代 (承認済みの一番新しい世代。端末ごとに、その端末で登録した世代 (無ければ全体の最新) を使います) の枚の判定です。登録するたびに新しい世代ができ、承認されるまでは登録した端末だけがその世代を使います。「外す」は世代に印を付けるのでその世代を配る端末に効きます。○ は端末の照合と同じ規則で本人の他の枚と合う枚、× は合わない枚、− はまったく似ていない枚です。合わない枚が 1〜2 枚の人は外す候補を選んであり、{{ REENROLL_MIN }} 枚以上の人は登録し直しです
     </p>
     <p v-if="loadError" data-testid="vrl-load-error" class="text-red-600">{{ loadError }}</p>
     <p v-if="loading" class="text-gray-500">読み込み中...</p>
@@ -481,7 +481,7 @@ function detailLink(r: Row) {
           <strong>{{ p.r.name }}</strong> ・ {{ genLabel(p.g.generation) }} ({{ deviceLabel(p.g.registered_device_id) }}、{{ formatJst(p.g.created_at) }} 登録)
           <span class="block text-gray-600" data-testid="vrl-pending-note">
             {{ p.r.serving ? `今は ${genLabel(p.r.serving.generation)}` : '今は承認済みの世代なし' }} →
-            {{ isNewerThanServing(p.g, p.r.serving) ? `承認すると全端末が ${genLabel(p.g.generation)} になります` : '最新の承認済みより古いので、承認しても配られません' }}
+            {{ isNewerThanServing(p.g, p.r.serving) ? `承認すると、この世代を配る端末が ${genLabel(p.g.generation)} になります` : '最新の承認済みより古いので、承認しても配られません' }}
           </span>
           <span v-if="latestNoteText(p.r.notes[p.g.id])" data-testid="vrl-pending-memo" class="block text-gray-600">備考 {{ p.g.note_count }} 件: {{ latestNoteText(p.r.notes[p.g.id]) }}</span>
           <button data-testid="vrl-pending-approve" :disabled="busy" class="mr-2 rounded bg-emerald-600 px-2 py-0.5 text-white disabled:opacity-50" @click="approveGeneration(p.r, p.g)">承認する</button>
@@ -557,7 +557,7 @@ function detailLink(r: Row) {
                 </span>
               </template>
               <span v-if="limitNote(r)" data-testid="vrl-limit" class="text-amber-700">{{ limitNote(r) }}</span>
-              <span v-if="canTrim(r)" data-testid="vrl-trim-note" class="block text-gray-500">外すと {{ judgedRecordText(r.judgedGeneration) }} に印が付き、全端末に効きます</span>
+              <span v-if="canTrim(r)" data-testid="vrl-trim-note" class="block text-gray-500">外すと {{ judgedRecordText(r.judgedGeneration) }} に印が付き、その世代を配る端末に効きます</span>
               <button v-if="mismatchCount(r) > 0" class="ml-1 text-gray-500 underline" data-testid="vrl-reselect" :disabled="busy" @click="reselect(r)">合わない枚を選ぶ</button>
             </td>
             <td class="py-2 pr-2" data-testid="vrl-mismatch">{{ mismatchCount(r) }}</td>
@@ -664,7 +664,7 @@ function detailLink(r: Row) {
         選んだ人の枚をまとめて外す
       </button>
       <div v-if="confirming" data-testid="vrl-confirm" class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
-        <p>{{ targets.length }} 人・合計 {{ totalBooks }} 枚を、今配っている世代から抜きます (全端末に効きます)。よろしいですか</p>
+        <p>{{ targets.length }} 人・合計 {{ totalBooks }} 枚を、今配っている世代から抜きます (その世代を配る端末に効きます)。よろしいですか</p>
         <div class="flex gap-2">
           <button data-testid="vrl-confirm-ok" class="rounded-lg bg-red-600 px-3 py-1 text-white" @click="bulkTrim">外す</button>
           <button data-testid="vrl-confirm-cancel" class="rounded-lg border border-gray-300 px-3 py-1" @click="confirming = false">やめる</button>

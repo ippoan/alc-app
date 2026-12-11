@@ -111,7 +111,7 @@ describe('VeinPendingApproval', () => {
     expect(api.approveVeinByEmployee).toHaveBeenCalledWith('emp-new', 'emp-mgr', 'v-dev', 'alarm:bp', 'default')
   })
 
-  it('★ 世代の番号 (g4) を出し、選ぶと「承認すると全端末が g4 になる」と案内する。世代を知らない古いサーバーは出さない', async () => {
+  it('★ 世代の番号 (g4) を出し、選ぶと「承認すると、この世代を配る端末が g4 になる」と案内する。世代を知らない古いサーバーは出さない', async () => {
     api.getPendingVeinModuleTemplates.mockResolvedValue([
       { employee_id: 'emp-new', name: '試験 新人', updated_at: 'v-g', registered_device_id: 'alarm:bp', device_id: 'alarm:bp', generation: 4, generation_id: 'gen-4' },
       { employee_id: 'emp-2', name: '試験 二郎', updated_at: 'v-x', registered_device_id: null },
@@ -122,7 +122,7 @@ describe('VeinPendingApproval', () => {
     expect(rows[1]!.find('[data-testid="vein-pending-generation"]').exists()).toBe(false)
     expect(w.find('[data-testid="vein-pending-effect"]').exists()).toBe(false)
     await rows[0]!.trigger('click')
-    expect(w.find('[data-testid="vein-pending-effect"]').text()).toContain('全端末が次の同期で g4 に切り替わります')
+    expect(w.find('[data-testid="vein-pending-effect"]').text()).toContain('この世代を配る端末が次の同期で g4 に切り替わります')
     await rows[1]!.trigger('click')
     expect(w.find('[data-testid="vein-pending-effect"]').exists()).toBe(false)
   })

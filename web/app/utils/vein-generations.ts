@@ -4,7 +4,7 @@ import { sameVeinDevice } from '~/utils/vein-device-label'
 
 /**
  * 指静脈の記録の世代の見せ方 (管理画面。Refs ippoan/alc-app#745)。人ごとのタブの世代の一覧と、承認待ちの一覧が同じ言い方を使う。
- * 世代は登録するたびにその人の新しい番号 (g1, g2…) ができ、全端末に配るのは承認済みの一番新しい世代 1 つだけ。
+ * 世代は登録するたびにその人の新しい番号 (g1, g2…) ができ、端末ごとに、その端末で登録した承認済みの一番新しい世代 (無ければ全体の承認済みの最新) を配る。
  * 新しい世代が承認待ちの間は、登録した端末だけがそれを使う
  */
 
@@ -60,7 +60,7 @@ export function revokeReasonLabel(reason: string | null): string {
   return reason === null ? '' : (REVOKE_REASON_LABEL[reason] ?? reason)
 }
 
-/** いま全端末に配っている世代 (承認済みの一番新しい)。無ければ null */
+/** いま全体の最新として配っている世代 (承認済みの一番新しい)。無ければ null */
 export function servingOf(gens: readonly ApiVeinGeneration[]): ApiVeinGeneration | null {
   return gens.find(g => g.serving) ?? null
 }
@@ -70,7 +70,7 @@ export function pendingOf(gens: readonly ApiVeinGeneration[]): ApiVeinGeneration
   return gens.filter(g => g.status === 'pending')
 }
 
-/** 承認待ちの世代が、配っている世代より新しいか (新しければ登録した端末だけが使い、承認すると全端末が切り替わる。古ければ承認しても配られない) */
+/** 承認待ちの世代が、配っている世代より新しいか (新しければ登録した端末だけが使い、承認すると、この世代を配る端末が切り替わる。古ければ承認しても配られない) */
 export function isNewerThanServing(g: ApiVeinGeneration, serving: ApiVeinGeneration | null): boolean {
   return serving === null || g.generation > serving.generation
 }
@@ -83,10 +83,10 @@ export function generationNote(g: ApiVeinGeneration, serving: ApiVeinGeneration 
   if (g.status === 'revoked') return revokeReasonLabel(g.revoke_reason)
   if (g.status === 'pending') {
     return isNewerThanServing(g, serving)
-      ? `${deviceLabel(g.registered_device_id)} だけが使っています (承認すると全端末が ${genLabel(g.generation)} になります)`
+      ? `${deviceLabel(g.registered_device_id)} だけが使っています (承認すると、この世代を配る端末が ${genLabel(g.generation)} になります)`
       : `最新の承認済みの世代 (${genLabel(serving!.generation)}) より古いので、承認しても配られません`
   }
-  return g.serving ? '全端末に配っています' : ''
+  return g.serving ? '全体の最新として配っています' : ''
 }
 
 /** 枚数の表記: `6 枚` / 印が効いていれば `6 → 4 枚 (外し済み 1,6枚目)` (数が分からなければ `枚数不明`) */

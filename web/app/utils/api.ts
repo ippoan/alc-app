@@ -1371,14 +1371,14 @@ export interface ApiVeinServedPending {
   generation_id: string
   registered_device_id: string | null
   created_at: string
-  /** 承認済みで配っている世代より新しいか (新しければ、承認すると全端末がこの世代になる) */
+  /** 承認済みで配っている世代より新しいか (新しければ、承認すると、この世代を登録した端末と、登録した世代を持たない端末がこの世代になる) */
   newer_than_serving: boolean
 }
 
 /** {@link getVeinServedDevices} の応答 */
 export interface ApiVeinServedDevices {
   employee_id: string
-  /** いま全端末に配っている世代 (承認済みの一番新しい世代)。無ければ null */
+  /** いま全体の最新として配っている世代 (承認済みの一番新しい世代)。無ければ null */
   base: { generation: number, generation_id: string, updated_at: string, record_count: number | null, record_hash: string, base_trim: { removed_indexes: number[], trimmed_at: string } | null } | null
   pending: ApiVeinServedPending[]
   devices: ApiVeinServedDevice[]
@@ -1612,7 +1612,7 @@ interface RawGenerationTrim {
  */
 export interface ApiVeinBaseTrimCandidates {
   employee_id: string
-  /** 見立てた世代 (いま全端末に配っている世代 = 承認済みの一番新しい世代)。世代を知らない古いサーバーは無い */
+  /** 見立てた世代 (いま全体の最新として配っている世代 = 承認済みの一番新しい世代)。世代を知らない古いサーバーは無い */
   generation?: number
   generation_id?: string
   record_kind: 'base' | 'generation'
@@ -1767,7 +1767,7 @@ export interface ApiVeinGeneration {
   record_hash: string
   /** 効いている印 (外した枚)。無ければ null */
   trim: { id: string, removed_indexes: number[], created_at: string, created_by_user_id: string | null } | null
-  /** いま全端末に配っている世代か (承認済みの一番新しい) */
+  /** いま全体の最新として配っている世代か (承認済みの一番新しい) */
   serving: boolean
   note_count: number
 }
@@ -1794,12 +1794,12 @@ export async function revokeVeinGeneration(generationId: string, allowEmpty = fa
   }, 'admin')
 }
 
-/** 1 つ前に戻す (管理者だけ): 承認済みの一番新しい世代を取り消し、1 つ前の承認済みの世代を全端末に配る。1 つ前が無ければ 409 `no_previous_generation` */
+/** 1 つ前に戻す (管理者だけ): 承認済みの一番新しい世代を取り消し、1 つ前の承認済みの世代を配る。1 つ前が無ければ 409 `no_previous_generation` */
 export async function rollbackVeinGeneration(employeeId: string): Promise<{ revoked_generation: number, serving_generation: number }> {
   return request<{ revoked_generation: number, serving_generation: number }>(`/api/vein/templates/${encodeURIComponent(employeeId)}/rollback`, { method: 'POST' }, 'admin')
 }
 
-/** 世代に印を付ける (元の記録から `removedIndexes` の枚を外した記録を配る。管理者だけ。全端末に効く) */
+/** 世代に印を付ける (元の記録から `removedIndexes` の枚を外した記録を配る。管理者だけ。その世代を配る端末に効く) */
 export async function createVeinGenerationTrim(generationId: string, removedIndexes: number[]): Promise<void> {
   await request<unknown>(`/api/vein/generations/${encodeURIComponent(generationId)}/trim`, {
     method: 'POST',

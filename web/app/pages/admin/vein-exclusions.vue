@@ -216,7 +216,7 @@ async function trim(): Promise<void> {
   busy.value = true
   actionError.value = null
   try {
-    // 相手なしは基の記録から抜く (全端末に効く。基の記録は退避した元から組み直すので、送るのは「抜き済み + 新しく選んだ本」の全部)
+    // 相手なしは基の記録から抜く (その世代を配る端末に効く。基の記録は退避した元から組み直すので、送るのは「抜き済み + 新しく選んだ本」の全部)
     const books = [...(noPartner ? removedNow.value : []), ...selected.value].sort((a, b) => a - b)
     if (noPartner) await createVeinBaseTrim(targetEmployeeId, books)
     else await createVeinRecordTrim(targetEmployeeId, targetDeviceId, books)
@@ -346,7 +346,7 @@ onMounted(() => {
                 元の枚が {{ candidates.templates.length }} 枚で、残りを {{ MIN_REMAIN }} 枚以上にできないため、画面では外せません。登録し直してください
               </p>
               <p data-testid="vt-note" class="text-xs text-gray-500">
-                基の記録から外すので全端末に効きます (最大 {{ MAX_TRIM }} 枚・残り {{ MIN_REMAIN }} 枚以上)。元に戻すか登録し直すと外れます。外し直すときは元の枚の番号で選び直します
+                基の記録から外すのでその世代を配る端末に効きます (最大 {{ MAX_TRIM }} 枚・残り {{ MIN_REMAIN }} 枚以上)。元に戻すか登録し直すと外れます。外し直すときは元の枚の番号で選び直します
               </p>
             </template>
             <p v-else class="text-sm text-gray-800">
@@ -427,7 +427,7 @@ onMounted(() => {
               選んだ枚を外す
             </button>
             <p v-if="trimmedNow" data-testid="vt-done" class="text-sm text-green-700">
-              <template v-if="noPartner">基の記録から外しました (全端末に効きます)。端末で{{ targetLabel }}の本人確認を試してください。通らなければ元に戻してください</template>
+              <template v-if="noPartner">基の記録から外しました (その世代を配る端末に効きます)。端末で{{ targetLabel }}の本人確認を試してください。通らなければ元に戻してください</template>
               <template v-else>{{ fromLabel }}にもう一度登録してもらってください。通らなければ別の枚を選ぶか元に戻してください</template>
             </p>
           </template>
