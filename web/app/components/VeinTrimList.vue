@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import {
-  createVeinRecordTrim,
   getVeinTrimCandidates,
-  revertVeinRecordTrim,
   type ApiVeinActiveTrim,
   type ApiVeinTrimTemplate,
 } from '~/utils/api'
+import { executeTrimPlans, planTrimAll, revertAllTrims, type DevicePlan } from '~/utils/vein-trim-all'
 import { MAX_TRIM, REENROLL_MIN, autoSelectBooks, bookLabel, markWithRule, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText } from '~/utils/vein-trim-view'
 
 /**
@@ -18,6 +17,8 @@ const props = defineProps<{
   deviceId: string
   /** 端末の名前 (登録し直しの一覧に出す。無ければ端末の id) */
   deviceLabel?: string
+  /** 端末の一覧 (全端末)。「抜く」はこの全端末に、端末ごとの記録の判定で効かせる。無ければこの端末だけ */
+  allDevices?: { id: string, label: string }[]
   /** 承認済みの乗務員 (id と名前) */
   people: { employeeId: string, name: string }[]
 }>()
@@ -44,7 +45,6 @@ const rows = ref<Row[]>([])
 const loading = ref(false)
 const loadError = ref<string | null>(null)
 const busy = ref(false)
-const confirming = ref(false)
 const message = ref<string | null>(null)
 
 function messageOf(e: unknown): string {
@@ -62,7 +62,7 @@ async function load(): Promise<void> {
   loading.value = true
   loadError.value = null
   message.value = null
-  confirming.value = false
+  planned.value = null
   try {
     const names = new Map(props.people.map(p => [p.employeeId, p.name]))
     const ids = [...names.keys()]
@@ -107,7 +107,6 @@ function bookDisabled(row: Row, index: number): boolean {
 
 /** 抜ける状態の人 (チェック済みで、全部の本は抜かない) */
 const targets = computed(() => rows.value.filter(r => r.checked && r.books.length > 0 && r.books.length < r.templates.length))
-const totalBooks = computed(() => targets.value.reduce((n, r) => n + r.books.length, 0))
 
 function mismatchCount(row: Row): number {
   return mismatchCountOf(row.templates)
@@ -119,32 +118,45 @@ function reselect(row: Row): void {
   row.checked = row.books.length > 0
 }
 
-/** 選んだ人を順に抜く。失敗した人は行に出して続ける。終わったら読み直す */
+/** 確認に出す計画 (人ごと・端末ごと) */
+const planned = ref<{ employeeId: string, name: string, plans: DevicePlan[] }[] | null>(null)
+
+/** 抜く計画を作って確認を出す (端末ごとに候補を取り、その端末の記録の判定で本を選ぶ。手で選んだ本はこの端末にだけその番号) */
+async function preparePlan(): Promise<void> {
+  busy.value = true
+  message.value = null
+  try {
+    const devs = props.allDevices?.length ? props.allDevices : [{ id: props.deviceId, label: props.deviceLabel || props.deviceId }]
+    const out: { employeeId: string, name: string, plans: DevicePlan[] }[] = []
+    for (const r of targets.value) {
+      out.push({ employeeId: r.employeeId, name: r.name, plans: await planTrimAll(r.employeeId, devs, { manual: { deviceId: props.deviceId, books: r.books } }) })
+    }
+    planned.value = out
+  }
+  finally {
+    busy.value = false
+  }
+}
+
+/** 確認のとおりに端末ごとに順に抜く。失敗は端末ごとに行へ出して続け、終わったら読み直す */
 async function bulkTrim(): Promise<void> {
-  confirming.value = false
+  const people = planned.value ?? []
+  planned.value = null
   busy.value = true
   message.value = null
   let ok = 0
-  let ng = 0
-  for (const r of targets.value) {
-    r.error = null
-    try {
-      await createVeinRecordTrim(r.employeeId, props.deviceId, [...r.books].sort((a, b) => a - b))
-      r.done = true
-      ok++
-    }
-    catch (e) {
-      r.error = `抜けませんでした: ${messageOf(e)}`
-      ng++
-    }
+  const failed = new Map<string, string>()
+  for (const p of people) {
+    ok += await executeTrimPlans(p.employeeId, p.plans)
+    const errs = p.plans.filter(d => d.error).map(d => `${d.label}: ${d.error}`)
+    if (errs.length) failed.set(p.employeeId, errs.join(' / '))
   }
-  const failed = new Map(rows.value.filter(r => r.error).map(r => [r.employeeId, r.error!]))
   await load()
   for (const r of rows.value) {
     const err = failed.get(r.employeeId)
     if (err) r.error = err
   }
-  message.value = `${ok} 人の本を抜きました${ng ? `。${ng} 人は失敗しました` : ''}`
+  message.value = `${ok} 台の端末で抜きました${failed.size ? `。${failed.size} 人は失敗した端末があります` : ''}`
   busy.value = false
 }
 
@@ -152,7 +164,7 @@ async function revert(row: Row): Promise<void> {
   if (!row.activeTrim) return
   busy.value = true
   try {
-    await revertVeinRecordTrim(row.activeTrim.id)
+    await revertAllTrims(row.employeeId)
     await load()
   }
   catch (e) {
@@ -255,17 +267,11 @@ function detailLink(row: Row) {
           data-testid="vtl-bulk"
           :disabled="busy || loading || targets.length === 0"
           class="rounded-lg bg-red-600 px-4 py-2 text-white hover:bg-red-700 disabled:opacity-50"
-          @click="confirming = true"
+          @click="preparePlan"
         >
           選んだ人の本をまとめて抜く
         </button>
-        <div v-if="confirming" data-testid="vtl-confirm" class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
-          <p>{{ targets.length }} 人・合計 {{ totalBooks }} 本を、この端末の分から抜きます。よろしいですか</p>
-          <div class="flex gap-2">
-            <button data-testid="vtl-confirm-ok" class="rounded-lg bg-red-600 px-3 py-1 text-white" @click="bulkTrim">抜く</button>
-            <button data-testid="vtl-confirm-cancel" class="rounded-lg border border-gray-300 px-3 py-1" @click="confirming = false">やめる</button>
-          </div>
-        </div>
+        <VeinTrimPlanConfirm v-if="planned" :people="planned" :busy="busy" @ok="bulkTrim" @cancel="planned = null" />
         <p v-if="message" data-testid="vtl-message" class="text-green-700">{{ message }}</p>
       </div>
   </div>
