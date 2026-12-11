@@ -48,6 +48,7 @@ const TABS = [
   { key: 'tenko', label: '点呼' },
   { key: 'hub_measurements', label: 'ハブ測定値' },
   { key: 'vein_fleet', label: '端末の指静脈' },
+  { key: 'vein_records', label: '指静脈の登録 (人ごと)' },
   { key: 'bp_notify', label: '血圧の通知' },
   { key: 'alert_mail', label: 'アルコール検知メール' },
   { key: 'tenko_filing', label: '点呼の届出' },
@@ -215,6 +216,10 @@ onUnmounted(() => stopWatchingRooms())
 
       <div v-if="activeTab === 'vein_fleet'">
         <VeinFleetManager />
+      </div>
+
+      <div v-if="activeTab === 'vein_records'">
+        <VeinRecordList />
       </div>
 
       <div v-if="activeTab === 'camera'" class="space-y-4">
