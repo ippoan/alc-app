@@ -30,6 +30,7 @@ import { veinEnrollLevel } from '~/utils/vein-security-level'
 import { readVeinEnrollLine } from '~/utils/vein-enroll-line'
 import { composeVeinEnrollRecord, screenVeinEnrollOthers, VEIN_ENROLL_FIRST_BATCH, VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot } from '~/utils/vein-enroll-score'
 import { loadVeinWasm } from '~/utils/vein-match'
+import { KIOSK_REMOTE_LOG_REASON } from '~/utils/kiosk-remote'
 import { appendDiag } from '~/utils/serialDiagLog'
 import { recordVeinLine } from '~/utils/vein-line-log'
 import { failureStatus } from '~/utils/employee-lookup-messages'
@@ -158,6 +159,9 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       const detail = collisions.has(e as Error) ? 'RC=0A' : (e instanceof Error ? e.message : String(e)).replace(/\s*[\r\n]+\s*/g, ' ').slice(0, 160)
       if (!scoreFailures.has(e as Error)) recordVeinLine(`PC VEIN ENROLL FAILED STATUS=${status} CODE=${code} ${detail}`)
       try { await veinSerial.say('FAILED') } catch { /* 案内の失敗は握り潰す (登録失敗の表示が主) */ }
+      // 失敗はどんな理由でも、溜めた指静脈の行を R2 の device-log へすぐ上げる (後から読めるように)。Vein Station が無ければ飛ばす
+      // (遅く読むのは、この composable の読み込みで useVeinLogUpload の auto-import が先に解決されないようにするため)
+      if (veinSerial.isConnected.value) await (await import('~/composables/useVeinLogUpload')).useVeinLogUpload().upload(KIOSK_REMOTE_LOG_REASON)
     } finally {
       notice.value = null
       registering.value = false
@@ -257,7 +261,11 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
         recordVeinLine(scoreLine(kept.length, pruned.removed, captured))
         // 誰と似ていたか (氏名は書かない。乗務員 id の頭で日報・管理画面から引ける)
         for (const r of pruned.removed) {
-          if (r.reason === 'other') recordVeinLine(`PC VEIN ENROLL OTHER shot=${r.id} slot=${r.slot} emp=${r.emp} scores=${r.scores?.join(',')} rule=${readVeinEnrollLine()}`)
+          if (r.reason === 'other') recordVeinLine(`PC VEIN ENROLL OTHER shot=${r.id} slot=${r.slot} emp=${r.emp} scores=${r.scores?.join(',')} coarse=${r.coarse} rule=${readVeinEnrollLine()}`)
+        }
+        // 厳しい線には届かなかったが規則は越えた相手 (参考。抜かない)
+        for (const near of scorer.nearOthers(n)) {
+          recordVeinLine(`PC VEIN ENROLL NEAR shot=${n} emp=${near.emp} scores=${near.scores.join(',')} coarse=${near.coarse ?? '-'}`)
         }
         showShots(captured, kept, scorer, removedAll)
       }

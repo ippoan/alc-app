@@ -1,14 +1,16 @@
 import { describe, it, expect, vi } from 'vitest'
-import { composeVeinEnrollRecord, screenVeinEnrollOthers, veinEnrollVerify, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot, type VeinEnrollVerify } from '~/utils/vein-enroll-score'
+import { veinEnrollCoarse, composeVeinEnrollRecord, screenVeinEnrollOthers, veinEnrollVerify, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot, type VeinEnrollVerify } from '~/utils/vein-enroll-score'
 
 // 採点の判断は印で決める偽の 1:1 (記録の 1 バイト目 = だれの指か。同じ印どうしだけ線 A を越える)
 const wasm = vi.hoisted(() => ({
   verifyShot: vi.fn(),
+  coarse: vi.fn(() => 0),
   charas: vi.fn(),
   create: vi.fn(),
 }))
 vi.mock('~/vendor/vein-match/vein_match_wasm', () => ({
   chara_verify_shot: wasm.verifyShot,
+  coarse_score: wasm.coarse,
   template_charas: wasm.charas,
   create_template_b64: wasm.create,
 }))
@@ -110,6 +112,74 @@ describe('VeinEnrollScorer', () => {
     expect(new VeinEnrollScorer([], 'A', verify).judge(kept, true).map(v => v.self)).toEqual(['ng', 'ng', 'ng', 'ng'])
     // 線 C では (50, 50, 80) を越える。読めない枚 (印 9) と、相手が matched でない枚 (印 8 の登録データ) は C でも越えない
     expect(new VeinEnrollScorer([], 'C', verify).judge(kept, true).map(v => v.self)).toEqual(['ok', 'ok', 'ng', 'ok'])
+  })
+})
+
+describe('他の人に似ている厳しい線 (verified かつ s2 >= 76 かつ粗い比較 <= 30)', () => {
+  const OTHER = other(11, 7)
+  /** 登録データ (他の人) と撮影の点数・粗い比較を決めて scorer を作る */
+  function scorerWith(scores: [number, number, number], coarse: number | null, matched = true) {
+    return new VeinEnrollScorer([{ ...OTHER, emp: 'abcd1234' }], 'A', () => ({ matched, scores }), () => coarse)
+  }
+
+  it('★ s2 は 75 では他の人にしない (参考の NEAR)、76 で他の人にする', () => {
+    const near = scorerWith([60, 60, 75], 0)
+    expect(near.prune([shot(1, 1)], false).removed).toEqual([])
+    expect(near.nearOthers(1)).toEqual([{ slot: 11, emp: 'abcd1234', scores: [60, 60, 75], coarse: 0 }])
+    const hit = scorerWith([60, 60, 76], 0)
+    expect(hit.prune([shot(1, 1)], false).removed).toEqual([{ id: 1, reason: 'other', slot: 11, emp: 'abcd1234', scores: [60, 60, 76], coarse: 0 }])
+    // 厳しい線を越えた枚は NEAR にしない
+    expect(hit.nearOthers(1)).toEqual([])
+  })
+
+  it('★ 粗い比較は 30 で他の人にする、31 では他の人にしない (NEAR)。出せなければ他の人にしない', () => {
+    expect(scorerWith([80, 80, 90], 30).prune([shot(1, 1)], false).removed).toHaveLength(1)
+    const s31 = scorerWith([80, 80, 90], 31)
+    expect(s31.prune([shot(1, 1)], false).removed).toEqual([])
+    expect(s31.nearOthers(1)).toHaveLength(1)
+    const none = scorerWith([80, 80, 90], null)
+    expect(none.prune([shot(1, 1)], false).removed).toEqual([])
+    expect(none.nearOthers(1)).toEqual([{ slot: 11, emp: 'abcd1234', scores: [80, 80, 90], coarse: null }])
+  })
+
+  it('厳しい線を越えた人が何人も居ても、抜く理由に出すのは最初の 1 人', () => {
+    const two = new VeinEnrollScorer([{ ...other(11, 7), emp: 'aaaaaaaa' }, { ...other(12, 8), emp: 'bbbbbbbb' }], 'A', () => ({ matched: true, scores: [80, 80, 90] }), () => 0)
+    expect(two.prune([shot(1, 1)], false).removed[0]).toMatchObject({ slot: 11, emp: 'aaaaaaaa' })
+  })
+
+  it('規則 A を越えず、s2 だけ 76 以上で粗い比較が遠い相手は、他の人にも NEAR にもしない', () => {
+    const far = scorerWith([40, 40, 80], 31)
+    expect(far.prune([shot(1, 1)], false).removed).toEqual([])
+    expect(far.nearOthers(1)).toEqual([])
+  })
+
+  it('verified でない・規則も厳しい線も越えない相手は何にもしない。印の無い相手は ? で出る', () => {
+    expect(scorerWith([80, 80, 90], 0, false).prune([shot(1, 1)], false).removed).toEqual([])
+    const low = scorerWith([10, 10, 10], 0)
+    low.prune([shot(1, 1)], false)
+    expect(low.nearOthers(1)).toEqual([])
+    const anon = new VeinEnrollScorer([other(null, 7)], 'A', () => ({ matched: true, scores: [80, 80, 90] }), () => 0)
+    expect(anon.prune([shot(1, 1)], false).removed[0]).toMatchObject({ slot: '?', emp: '?' })
+    expect(anon.nearOthers(99)).toEqual([])
+  })
+
+  it('本人の線 (C) は厳しい線に影響しない: 規則 C だけ越える点数で s2 が 76 未満なら NEAR', () => {
+    // (49, 61, 75): A (55/55/75) は越えず、C は越える (49+61+150-150 = 110)。どちらも s2 < 76 なので他の人にはならない
+    const c = new VeinEnrollScorer([other(11, 7)], 'C', () => ({ matched: true, scores: [49, 61, 75] }), () => 0)
+    expect(c.prune([shot(1, 1)], false).removed).toEqual([])
+    expect(c.nearOthers(1)).toHaveLength(1)
+    const a = new VeinEnrollScorer([other(11, 7)], 'A', () => ({ matched: true, scores: [49, 61, 75] }), () => 0)
+    a.prune([shot(1, 1)], false)
+    expect(a.nearOthers(1)).toEqual([])
+  })
+})
+
+describe('veinEnrollCoarse', () => {
+  it('wasm の粗い比較をそのまま返し、出せなければ null', () => {
+    wasm.coarse.mockReturnValueOnce(12)
+    expect(veinEnrollCoarse(new Uint8Array([1]), new Uint8Array([2]))).toBe(12)
+    wasm.coarse.mockReturnValueOnce(undefined as unknown as number)
+    expect(veinEnrollCoarse(new Uint8Array([1]), new Uint8Array([2]))).toBeNull()
   })
 })
 

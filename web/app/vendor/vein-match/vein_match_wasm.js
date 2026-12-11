@@ -297,6 +297,20 @@ export function chara_verify_shot(enroll, shot) {
 }
 
 /**
+ * @param {Uint8Array} enroll
+ * @param {Uint8Array} shot
+ * @returns {number | undefined}
+ */
+export function coarse_score(enroll, shot) {
+    const ptr0 = passArray8ToWasm0(enroll, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArray8ToWasm0(shot, wasm.__wbindgen_malloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.coarse_score(ptr0, len0, ptr1, len1);
+    return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+}
+
+/**
  * @param {string[]} charas_hex
  * @param {number} group
  * @returns {string}

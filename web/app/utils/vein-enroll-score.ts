@@ -12,7 +12,7 @@
  *   良い枚を落としかねない。他の人に合う枚は撮った時点で抜く (他の枚に左右されない)。
  * - 他の人の記録 (全員分、100 人で約 1 MB) はメモリにだけ持つ。呼び手が登録の間だけ持ち、終わったら捨てる。
  */
-import { chara_verify_shot, create_template_b64, template_charas } from '~/vendor/vein-match/vein_match_wasm'
+import { chara_verify_shot, coarse_score, create_template_b64, template_charas } from '~/vendor/vein-match/vein_match_wasm'
 import { loadVeinWasm } from '~/utils/vein-match'
 import { base64ToBytes } from '~/utils/vein-module'
 import { passesVeinEnrollLine, type VeinEnrollLine } from '~/utils/vein-enroll-line'
@@ -23,6 +23,13 @@ export const VEIN_ENROLL_KEEP = 6
 export const VEIN_ENROLL_MAX_SHOTS = 10
 /** 本人どうしの比較で枚を抜き始める枚数 (これだけ撮ってから) */
 export const VEIN_ENROLL_FIRST_BATCH = 4
+/**
+ * 他の人に似ているとする厳しい線 (サーバーの日報・認証ログの合格 `passes` と同じ): `chara_verify` が通し (規則は問わない)、
+ * s2 が {@link VEIN_ENROLL_OTHER_S2_MIN} 以上、粗い比較の点数が {@link VEIN_ENROLL_OTHER_COARSE_MAX} 以下。
+ * 本人の枚どうしの線 ({@link VeinEnrollLine}) より厳しくする: 良い相手 (規則 A すれすれ) に 1 本かすっただけで、本人の良い枚を抜かないため
+ */
+export const VEIN_ENROLL_OTHER_S2_MIN = 76
+export const VEIN_ENROLL_OTHER_COARSE_MAX = 30
 /** 1 枚の特徴量の大きさ (0xbdbd 構造体) */
 const CHARA_BYTES = 0x448
 
@@ -42,6 +49,12 @@ export interface VeinEnrollOther {
 
 /** `chara_verify` の結果。読めない撮影・取り込めない登録データは null */
 export type VeinEnrollVerify = (enroll: Uint8Array, shot: Uint8Array) => { matched: boolean; scores: [number, number, number] } | null
+
+/** 撮影と登録データの粗い比較の点数 (小さいほど近い)。出せなければ null */
+export type VeinEnrollCoarse = (enroll: Uint8Array, shot: Uint8Array) => number | null
+
+/** 本物の wasm での粗い比較 (サーバーの `coarse_of` と同じ計算) */
+export const veinEnrollCoarse: VeinEnrollCoarse = (enroll, shot) => coarse_score(enroll, shot) ?? null
 
 /** 本物の wasm での 1:1。{@link loadVeinWasm} の後に呼ぶ */
 export const veinEnrollVerify: VeinEnrollVerify = (enroll, shot) => {
@@ -68,18 +81,35 @@ export interface VeinEnrollRemoved {
   /** reason が `other` のとき、相手の印 (乗務員 id の先頭 8 文字。無ければ `?`) と、そのときの点数 (s0, s1, s2) */
   emp?: string
   scores?: [number, number, number]
+  /** reason が `other` のとき、粗い比較の点数 */
+  coarse?: number
+}
+
+/** 他の人との点数 (ログ用。`coarse` は出せなければ null) */
+export interface VeinEnrollOtherScore {
+  slot: number | '?'
+  emp: string
+  scores: [number, number, number]
+  coarse: number | null
+}
+
+/** 撮影 1 枚の他の人との比較の結果: 厳しい線を越えた最初の人と、規則 A は越えたが厳しい線に届かなかった人 (参考。抜かない) */
+interface OtherResult {
+  hit: (VeinEnrollOtherScore & { coarse: number }) | null
+  near: VeinEnrollOtherScore[]
 }
 
 export class VeinEnrollScorer {
   /** `${登録データの枚}:${撮影の枚}` → 線を越えるか */
   private readonly pairs = new Map<string, boolean>()
-  /** 撮影の枚 → 線を越えた他の人の枠 (越えなければ null) */
-  private readonly otherHits = new Map<number, { slot: number | '?'; emp: string; scores: [number, number, number] } | null>()
+  /** 撮影の枚 → 他の人との比較の結果 */
+  private readonly otherHits = new Map<number, OtherResult>()
 
   constructor(
     private readonly others: readonly VeinEnrollOther[],
     private readonly line: VeinEnrollLine,
     private readonly verify: VeinEnrollVerify = veinEnrollVerify,
+    private readonly coarse: VeinEnrollCoarse = veinEnrollCoarse,
   ) {}
 
   /** 線を越えたときの点数 (越えなければ null) */
@@ -103,21 +133,37 @@ export class VeinEnrollScorer {
     return pass
   }
 
-  /** 線を越えた他の人 (最初の 1 人) の枠。越えなければ null (結果は覚える) */
-  private otherHit(shot: VeinEnrollShot): { slot: number | '?'; emp: string; scores: [number, number, number] } | null {
-    let hit = this.otherHits.get(shot.id)
-    if (hit === undefined) {
-      hit = null
+  /**
+   * 他の人との比較 (結果は覚える)。全員にかけ、厳しい線 ({@link VEIN_ENROLL_OTHER_S2_MIN} / {@link VEIN_ENROLL_OTHER_COARSE_MAX}) を
+   * 越えた最初の人を `hit`、規則 (本人の線) は越えたが厳しい線に届かなかった人を `near` に入れる
+   */
+  private otherResult(shot: VeinEnrollShot): OtherResult {
+    let result = this.otherHits.get(shot.id)
+    if (result === undefined) {
+      result = { hit: null, near: [] }
       for (const o of this.others) {
-        const scores = this.passScores(o.record, shot.record)
-        if (scores) {
-          hit = { slot: o.slot ?? '?', emp: o.emp ?? '?', scores }
-          break
+        const r = this.verify(o.record, shot.record)
+        if (r === null || !r.matched) continue
+        const ruleOk = passesVeinEnrollLine(r.scores, this.line)
+        const strictOk = r.scores[2] >= VEIN_ENROLL_OTHER_S2_MIN
+        // 粗い比較は、線を越えた人にだけ出す (全員ぶん計算しない)
+        if (!ruleOk && !strictOk) continue
+        const coarse = this.coarse(o.record, shot.record)
+        const score: VeinEnrollOtherScore = { slot: o.slot ?? '?', emp: o.emp ?? '?', scores: r.scores, coarse }
+        if (strictOk && coarse !== null && coarse <= VEIN_ENROLL_OTHER_COARSE_MAX) {
+          // 抜く理由に出すのは最初の 1 人
+          if (!result.hit) result.hit = { ...score, coarse }
         }
+        else if (ruleOk) result.near.push(score)
       }
-      this.otherHits.set(shot.id, hit)
+      this.otherHits.set(shot.id, result)
     }
-    return hit
+    return result
+  }
+
+  /** 撮影 `shotId` が規則は越えたが厳しい線に届かなかった他の人 (参考のログ用。抜かない) */
+  nearOthers(shotId: number): readonly VeinEnrollOtherScore[] {
+    return this.otherHits.get(shotId)?.near ?? []
   }
 
   /**
@@ -128,7 +174,7 @@ export class VeinEnrollScorer {
     return kept.map((shot) => {
       const partners = kept.filter(p => p.id !== shot.id)
       const self = partners.some(p => this.pairPasses(p, shot)) ? 'ok' : decisive && partners.length > 0 ? 'ng' : 'pending'
-      return { id: shot.id, self, other: this.otherHit(shot)?.slot ?? null }
+      return { id: shot.id, self, other: this.otherResult(shot).hit?.slot ?? null }
     })
   }
 
@@ -139,9 +185,9 @@ export class VeinEnrollScorer {
   prune(shots: readonly VeinEnrollShot[], decisive: boolean): { kept: VeinEnrollShot[]; removed: VeinEnrollRemoved[] } {
     const removed: VeinEnrollRemoved[] = []
     let kept = shots.filter((shot) => {
-      const hit = this.otherHit(shot)
+      const hit = this.otherResult(shot).hit
       if (hit === null) return true
-      removed.push({ id: shot.id, reason: 'other', slot: hit.slot, emp: hit.emp, scores: hit.scores })
+      removed.push({ id: shot.id, reason: 'other', slot: hit.slot, emp: hit.emp, scores: hit.scores, coarse: hit.coarse })
       return false
     })
     while (decisive) {

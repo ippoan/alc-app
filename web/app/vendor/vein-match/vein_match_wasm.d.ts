@@ -46,6 +46,8 @@ export function chara_match_hex(a: string, b: string, th: number): number;
 
 export function chara_verify_shot(enroll: Uint8Array, shot: Uint8Array): VerifyResult | undefined;
 
+export function coarse_score(enroll: Uint8Array, shot: Uint8Array): number | undefined;
+
 export function create_template_b64(charas_hex: string[], group: number): string;
 
 export function enroll_planes(enroll: Uint8Array): Uint8Array | undefined;
@@ -68,6 +70,7 @@ export interface InitOutput {
     readonly chara_match: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly chara_match_hex: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly chara_verify_shot: (a: number, b: number, c: number, d: number) => number;
+    readonly coarse_score: (a: number, b: number, c: number, d: number) => number;
     readonly create_template_b64: (a: number, b: number, c: number) => [number, number, number, number];
     readonly enroll_planes: (a: number, b: number) => [number, number];
     readonly logic_version: () => [number, number];
