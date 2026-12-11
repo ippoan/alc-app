@@ -3,6 +3,7 @@ import type { VeinFleetDevice, VeinStudyCheckReply } from '~/utils/api'
 import { getEmployees, getVeinStudyCheck, listVeinFleet, requestVeinFleet, requestVeinRelearnReset, requestVeinStudyCheck, requestVeinStudyPrune } from '~/utils/api'
 import type { VeinFleetEntry } from '~/utils/api'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
+import { appVersionText } from '~/utils/vein-device-matrix'
 import { KIOSK_OP_MIN_VERSION, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_CHECK_OP, KIOSK_STUDY_PRUNE_OP, kioskVersionAtLeast } from '~/utils/kiosk-remote'
 
 /**
@@ -133,13 +134,6 @@ function canRelearn(d: VeinFleetDevice): boolean {
 /** 合わない覚えを消すが使える画面の版か */
 function canPrune(d: VeinFleetDevice): boolean {
   return kioskVersionAtLeast(d.app_version, KIOSK_OP_MIN_VERSION[KIOSK_STUDY_PRUNE_OP])
-}
-
-/** 見出しに出す画面の版 (staging の commit SHA は頭 7 字)。報告に版が無ければ「不明」 */
-function appVersionText(d: VeinFleetDevice): string {
-  const v = d.app_version
-  if (!v) return '不明'
-  return /^[0-9a-f]{40}$/.test(v) ? v.slice(0, 7) : v
 }
 
 /** 端末が自分宛ての命令を受けなかった (`not_accepted`) ときの文言 */
