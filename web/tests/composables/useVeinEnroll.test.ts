@@ -23,6 +23,8 @@ const veinSyncClear = vi.fn()
 const veinSyncWrite = vi.fn()
 const veinLogUpload = vi.fn()
 vi.mock('~/composables/useVeinLogUpload', () => ({ useVeinLogUpload: () => ({ upload: veinLogUpload }) }))
+const enqueueVeinTendMock = vi.fn()
+vi.mock('~/utils/vein-tend-queue', () => ({ enqueueVeinTend: (job: unknown) => enqueueVeinTendMock(job) }))
 const veinIdentify = vi.fn()
 const veinIdentifyKeep = vi.fn()
 const veinSecurity = vi.fn(async (level?: number) => level ?? 1)
@@ -761,6 +763,7 @@ describe('useVeinEnroll', () => {
         getEmployeeByIdMock.mockReset().mockResolvedValue({ id: 'emp-other', name: '試験 二郎' })
         postVeinEnrollCollisionMock.mockReset().mockResolvedValue({ sent: true, delivered: 1, failed: 0 })
         diag.appendDiag.mockClear()
+        enqueueVeinTendMock.mockClear()
       })
 
       it('★ 同じ指を 1 回読み直し、当たった人 (B) を知らせて「B さんの登録と一致…管理者に知らせました」', async () => {
@@ -787,6 +790,9 @@ describe('useVeinEnroll', () => {
         expect(snapshotVeinLines()).not.toContain('試験 二郎')
         expect(veinSay.mock.calls.map(c => c[0])).toEqual(['PLACE', 'AGAIN', 'FAILED'])
         expect(vein.notice.value).toBeNull()
+        // 確かめの照合で B の枠の覚えに A の指が入るので、持ち主 (B) の指でない件を消す手入れを預ける
+        expect(enqueueVeinTendMock).toHaveBeenCalledTimes(1)
+        expect(enqueueVeinTendMock.mock.calls[0]![0]).toMatchObject({ employeeId: 'emp-other', match: { id: 10, record: null }, rotate: false, authLogOnly: true, pruneStudy: true, scope: 'default' })
       })
 
       it('知らせる管理者が居なければ「管理者に連絡してください」。氏名が引けなければ「別の人」', async () => {
@@ -835,6 +841,8 @@ describe('useVeinEnroll', () => {
         expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 15 UNKNOWN')
         expect(vein.error.value).toBe(ZERO_A)
         expect(postVeinEnrollCollisionMock).not.toHaveBeenCalled()
+        // 外れ・対応表に無い ID・本人の枠は手入れを預けない
+        expect(enqueueVeinTendMock).not.toHaveBeenCalled()
       })
 
       describe('KEEP を知るファームは撮った A の 1 本を添える', () => {
