@@ -1776,6 +1776,47 @@ describe('relearnOnHit (照合のときに当たった枠の覚えを確かめ�
     expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 12 reason=restore kept=4 wrote=study'])
   })
 
+  const GROWN = { record: B64, updated_at: 'v3', generation: 3, generation_id: 'g-3', moved: [0, 2] }
+
+  it('★ 育った (grown) なら、越えない件が無くても覚えごと書く。版・世代はサーバーの新しい世代で、移した件を数える', async () => {
+    api.checkVeinModuleStudy.mockResolvedValue({ learned: 3, entries: [{ index: 0, owner_pass: true, others: [] }, { index: 1, owner_pass: true, others: [] }], kept: 1, kept_study: KEPT_B64, grown: GROWN })
+    api.getVeinModuleTemplate.mockResolvedValue({ employee_id: 'emp-1', record: B64, updated_at: 'v3', source: 'own', generation: 3 })
+    const p = writePort()
+    expect(await mod.relearnOnHit(p, 12, 'emp-1')).toEqual({ kind: 'rewrote', wrote: 'study', bad: 0, kept: 1, grown: 2 })
+    expect(p.syncWriteStudy).toHaveBeenCalledWith(12, KEPT)
+    expect(db.putVeinModuleEntry).toHaveBeenLastCalledWith(expect.objectContaining({ employeeId: 'emp-1', moduleId: 12, updatedAt: 'v3', generation: 3 }))
+    expect(await lines()).toEqual(['PC VEIN RELEARN_ON_HIT 12 reason=grow kept=1 grown=2 gen=3 wrote=study'])
+  })
+
+  it('★ 育って覚えが残らない (kept_study が null) / 覚えごと書けないなら、新しい本だけを書き直す (wrote=relearn)。越えない件が無くても', async () => {
+    api.getVeinModuleTemplate.mockResolvedValue({ employee_id: 'emp-1', record: B64, updated_at: 'v3', source: 'own', generation: 3 })
+    api.checkVeinModuleStudy.mockResolvedValue({ learned: 2, entries: [{ index: 0, owner_pass: true, others: [] }, { index: 1, owner_pass: true, others: [] }], kept: 0, kept_study: null, grown: GROWN })
+    const p = writePort()
+    expect(await mod.relearnOnHit(p, 12, 'emp-1')).toEqual({ kind: 'rewrote', wrote: 'relearn', bad: 0, kept: 0, grown: 2 })
+    expect(p.syncWriteStudy).not.toHaveBeenCalled()
+    expect(p.syncWrite).toHaveBeenCalledWith(12, new Uint8Array([0xDE, 0xED]))
+    expect(db.putVeinModuleEntry).toHaveBeenLastCalledWith(expect.objectContaining({ updatedAt: 'v3', generation: 3 }))
+    // 口を持たない port は書けないので、配っている記録だけ書き直す
+    api.checkVeinModuleStudy.mockResolvedValue({ learned: 2, entries: [{ index: 0, owner_pass: true, others: [] }], kept: 1, kept_study: KEPT_B64, grown: GROWN })
+    const noPort = studyPort()
+    expect(await mod.relearnOnHit(noPort, 12, 'emp-1')).toEqual({ kind: 'rewrote', wrote: 'relearn', bad: 0, kept: 0, grown: 2 })
+    // 新しい本が取れなければ失敗 (育てたのに枠を書けない)
+    api.getVeinModuleTemplate.mockResolvedValue(undefined)
+    expect(await mod.relearnOnHit(noPort, 12, 'emp-1')).toEqual({ kind: 'failed', reason: 'no_record' })
+    expect(await lines()).toEqual([
+      'PC VEIN RELEARN_ON_HIT 12 reason=grow kept=0 grown=2 gen=3 wrote=relearn',
+      'PC VEIN RELEARN_ON_HIT 12 reason=grow kept=1 grown=2 gen=3 wrote=relearn study=unsupported',
+      'PC VEIN RELEARN_ON_HIT 12 reason=grow kept=1 grown=2 gen=3 wrote=none study=no_record FAILED no_record',
+    ])
+  })
+
+  it('★ 古いサーバー (grown を付けない) の応答は今までどおり: 越えない件が無ければ書かない', async () => {
+    api.checkVeinModuleStudy.mockResolvedValue({ learned: 1, entries: [{ index: 0, owner_pass: true, others: [] }], kept: 1, kept_study: KEPT_B64 })
+    const p = writePort()
+    expect(await mod.relearnOnHit(p, 12, 'emp-1')).toEqual({ kind: 'clean', learned: 1 })
+    expect(p.syncWriteStudy).not.toHaveBeenCalled()
+  })
+
   it('★ 覚えごと書く口が無い・古いファームなら、越えない件があるときだけ全部消す (wrote=relearn)', async () => {
     api.checkVeinModuleStudy.mockResolvedValue({ learned: 4, entries: MIXED, kept: 2, kept_study: KEPT_B64 })
     const noPort = studyPort()

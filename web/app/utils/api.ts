@@ -1064,6 +1064,12 @@ export interface VeinStudyCheckResult {
   entries: { index: number; owner_pass: boolean; others: string[] }[]
   kept_study?: string | null
   kept?: number
+  /**
+   * 育てた (`keep` のとき、越えた件を本へ移して承認済みの新しい世代にした。Refs ippoan/alc-app#745)。`record` = 新しい本 (base64)、
+   * `updated_at` = その世代の版、`generation` = 世代の番号、`moved` = 覚えから消す件の位置 (`kept_study` はもう移した件を含まず、
+   * 登録部は新しい本)。古いサーバーは付けない (= 今までどおり)
+   */
+  grown?: { record: string, updated_at: string, generation: number, generation_id: string, moved: number[] }
 }
 
 /**

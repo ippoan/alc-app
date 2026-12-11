@@ -780,12 +780,12 @@ export async function readVeinModuleStudy(port: VeinModulePort, id: number): Pro
 /**
  * {@link relearnOnHit} の結果。`clean` は書き直さなかった (悪い件が無い)、`rewrote` は書き直した
  * (`wrote`: `study` = 確かめに通った件だけ残した / `relearn` = 覚えを全部消した / `none` = 書けなかったが悪い件は無い。
- * `bad` は消した件の数、`kept` は残した件の数)、`other` は他人の枠だったので全部消した、`skip` は覚えを読めなかった
+ * `bad` は消した件の数、`kept` は残した件の数、`grown` は本へ移した件の数 (育てたときだけ))、`other` は他人の枠だったので全部消した、`skip` は覚えを読めなかった
  * (`reason` は読み取りの結果)、`no_owner` は枠に持ち主がいない、`failed` は書き直し・確かめの失敗
  */
 export type RelearnOnHitOutcome =
   | { kind: 'clean', learned: number }
-  | { kind: 'rewrote', wrote: 'study' | 'relearn' | 'none', bad: number, kept: number }
+  | { kind: 'rewrote', wrote: 'study' | 'relearn' | 'none', bad: number, kept: number, grown?: number }
   | { kind: 'other' }
   | { kind: 'skip', reason: string }
   | { kind: 'no_owner' }
@@ -830,18 +830,23 @@ export async function relearnOnHit(port: VeinModulePort, slotId: number, employe
     const passed = checked.entries.filter(x => x.owner_pass && x.others.length === 0).length
     const bad = checked.entries.length - passed
     const kept = checked.kept ?? 0
-    if (bad === 0 && kept <= passed) {
+    // 育った (サーバーが越えた件を本へ移し、承認済みの新しい世代にした): 枠をその世代で書き直し、移した件は覚えから消す
+    // (`kept_study` はもう移した件を含まず、登録部は新しい本)。古いサーバーは付けないので今までどおり
+    const grown = checked.grown?.moved.length ?? 0
+    if (bad === 0 && kept <= passed && !checked.grown) {
       recordVeinLine(`${tag} clean learned=${checked.learned}`)
       return { kind: 'clean', learned: checked.learned }
     }
-    const head = `${tag} reason=${bad > 0 ? 'mismatch' : 'restore'} kept=${kept}`
+    const head = `${tag} reason=${checked.grown ? 'grow' : bad > 0 ? 'mismatch' : 'restore'} kept=${kept}${checked.grown ? ` grown=${grown} gen=${checked.grown.generation}` : ''}`
+    const done = (wrote: 'study' | 'relearn' | 'none', keptAfter: number): RelearnOnHitOutcome =>
+      checked.grown ? { kind: 'rewrote', wrote, bad, kept: keptAfter, grown } : { kind: 'rewrote', wrote, bad, kept: keptAfter }
     let studyError = ''
     if (checked.kept_study) {
       try {
         const outcome = await relearnVeinModuleSlot(port, slotId, scope, base64ToBytes(checked.kept_study))
         if (outcome.rewritten) {
           recordVeinLine(`${head} wrote=study`)
-          return { kind: 'rewrote', wrote: 'study', bad, kept }
+          return done('study', kept)
         }
         studyError = outcome.error
       }
@@ -850,13 +855,14 @@ export async function relearnOnHit(port: VeinModulePort, slotId: number, employe
       }
     }
     const note = studyError ? ` study=${studyError}` : ''
-    if (bad === 0) {
+    if (bad === 0 && !checked.grown) {
       recordVeinLine(`${head} wrote=none${note}`)
       return { kind: 'rewrote', wrote: 'none', bad, kept }
     }
+    // 覚えが残らない (書けない・残す件が無い): 配っている記録 (育てたなら新しい本) だけを書き直し、覚えは空に戻す
     const outcome = await relearnVeinModuleSlot(port, slotId, scope)
     recordVeinLine(outcome.rewritten ? `${head} wrote=relearn${note}` : `${head} wrote=none${note} FAILED ${outcome.error}`)
-    return outcome.rewritten ? { kind: 'rewrote', wrote: 'relearn', bad, kept: 0 } : { kind: 'failed', reason: outcome.error }
+    return outcome.rewritten ? done('relearn', 0) : { kind: 'failed', reason: outcome.error }
   }
   catch (e) {
     recordVeinLine(`${tag} FAILED ${messageOf(e)}`)
