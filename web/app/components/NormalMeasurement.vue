@@ -476,9 +476,13 @@ const approvalError = ref<string | null>(null)
  * 段が `nfc` のまま本人確認の照会 (社員の照合 → 測定の開始 → 打刻) を待っている件数
  * (Refs ippoan/alc-app#387)。入口は 3 つ — カードのタッチ・手入力・機体で読んだ社員証。
  * どれも応答が返るまで `step` は `nfc` のままなので、「待機中」の判定には段だけでなくこれも要る。
- * 数で持つのは、1 回目の応答を待つあいだに 2 回目のタッチが届きうるため (`tryPunch` の doc)
+ * 照会中に届いた 2 回目 (タッチ・決定の二度押し・候補の氏名) は**受けない** (`isIdentifying`)。
+ * 受けると測定の開始が 2 本立ち、打刻は 1 本目に、結果は 2 本目に付く — 1 本目が「測定中」の
+ * まま打刻履歴に残る (2026-12-11 に Vein Station の dev 端末で実測: 開始 2 回・打刻 1 回)
  */
 const identityLookups = ref(0)
+/** 照会中か。入口 3 つの先頭で見て、照会中なら何もしない */
+const isIdentifying = () => identityLookups.value > 0
 
 /**
  * 社員が決まったところから種別の選択 (choice) の手前までの共通部分。
@@ -521,7 +525,7 @@ async function prepareMeasurementFor(emp: { id: string, name: string }) {
 async function onNfcRead(nfcId: string, expiryDate?: Date, source?: NfcReadSource, cardType?: NfcReadEvent['card_type']) {
   // **測定中のタップで段が巻き戻らないようにする。このガードを外さない**
   // (Refs ippoan/alc-app-s3#135)
-  if (step.value !== 'nfc') return
+  if (step.value !== 'nfc' || isIdentifying()) return
   approvalError.value = null
   clearPunchState()
   // IT点呼 の本人確認は免許証だけ。`cardType` は**その読み取り自身**が運んできた値で、
@@ -590,7 +594,7 @@ useKioskScreen().declareSafeToReload(reloadSafe)
 async function startForEmployee(id: string, name: string, punchCardId: string | null = null, punchCardKind?: PunchCardKind): Promise<boolean> {
   // IT点呼 の本人確認は免許証だけ (IC カードの打刻からは始めない)
   if (props.itMode) return false
-  if (step.value !== 'nfc') return false
+  if (step.value !== 'nfc' || isIdentifying()) return false
   approvalError.value = null
   clearPunchState()
   identityLookups.value += 1
@@ -627,7 +631,7 @@ function onManualSubmit() {
 }
 
 async function startManual(find: () => Promise<ApiEmployee>, input: string) {
-  if (step.value !== 'nfc') return
+  if (step.value !== 'nfc' || isIdentifying()) return
   manualError.value = null
   approvalError.value = null
   clearPunchState()
