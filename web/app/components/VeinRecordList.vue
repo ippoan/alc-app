@@ -24,7 +24,8 @@ import {
   type VeinFleetDevice,
 } from '~/utils/api'
 import { MIN_REMAIN, REENROLL_MIN, autoSelectBooks, baseTrimErrorText, bookLabel, judgedRecordText, markWithRule, maxRemovable, mismatchCountOf, mismatchedWorstFirst, needsReenroll, reenrollListText, formatJst, removedSummary, servedRecordText, servedSyncText } from '~/utils/vein-trim-view'
-import { approvalText, genLabel, isNewerThanServing, latestNoteText, pendingOf, servingOf } from '~/utils/vein-generations'
+import { onSpotText } from '~/utils/vein-device-matrix'
+import { approvalText, genLabel, onSpotGenerationOf, isNewerThanServing, latestNoteText, pendingOf, servingOf } from '~/utils/vein-generations'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
 import { UNNAMED_DEVICE } from '~/utils/device-name'
 
@@ -441,6 +442,7 @@ const matrixPeople = computed(() => rows.value.map(r => ({
   served: r.dev.devices,
   error: r.dev.error,
   serving: r.serving?.generation ?? null,
+  gens: r.gens,
 })))
 
 function detailLink(r: Row) {
@@ -628,7 +630,7 @@ function detailLink(r: Row) {
                       <span data-testid="vrl-device-record">{{ servedRecordText(d) }}</span>
                       <span v-if="d.generation_state === 'pending_own'" data-testid="vrl-device-warning" class="block font-bold text-amber-700">この端末だけ承認待ちの世代を使っています (承認すると全端末が切り替わります)</span>
                     </td>
-                    <td class="py-1 pr-2" data-testid="vrl-device-sync" :class="d.sync.state === 'synced' ? 'text-green-700' : d.sync.state === 'stale' ? 'text-amber-700' : 'text-gray-500'">{{ servedSyncText(d) }}</td>
+                    <td class="py-1 pr-2" data-testid="vrl-device-sync" :class="onSpotGenerationOf(d, r.gens) !== null ? 'text-blue-700' : d.sync.state === 'synced' ? 'text-green-700' : d.sync.state === 'stale' ? 'text-amber-700' : 'text-gray-500'">{{ onSpotGenerationOf(d, r.gens) !== null ? onSpotText(onSpotGenerationOf(d, r.gens)!) : servedSyncText(d) }}</td>
                   </tr>
                 </tbody>
               </table>

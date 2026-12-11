@@ -468,13 +468,31 @@ describe('VeinRecordList', () => {
       ],
     }))
     const w = await mountList()
-    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 1 人 / 報告なし 0 マス / 版が古い端末 1 台')
+    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 1 人 / 場 0 人 / 報告なし 0 マス / 版が古い端末 1 台')
     expect(w.findAll('[data-testid="vdm-name"]').map(n => n.text())).toEqual(['名前 p3', '名前 p1', '名前 p2'])
     expect(w.findAll('[data-testid="vdm-serving"]').map(n => n.text())).toEqual(['g1', 'g3', 'g2'])
     const first = w.findAll('[data-testid="vdm-row"]')[0]!.findAll('[data-testid="vdm-cell"]')
     expect(first.map(c => c.text())).toEqual(['g2*⚠', 'g3?'])
     expect(first[1]!.attributes('title')).toContain('版が古い')
     expect(w.findAll('[data-testid="vdm-head-pending"]').map(n => n.text())).toEqual(['承認待ち 1 人'])
+  })
+
+  it('★ 端末が報告した hash が、その端末で登録した古い世代の record_hash と同じなら「g1場」(⚠ にしない)。端末の欄も同じ表記', async () => {
+    api.listVeinFleet.mockResolvedValue({ devices: [{ device_id: 'dev-1', label: '事務所', entries: [], reported_at_ms: Date.now(), app_version: 'v0.0.710' }] })
+    api.getVeinGenerations.mockImplementation(async (id: string) => (id === 'p1'
+      ? [gen('p1', 3, { serving: true, record_hash: 'h3' }), gen('p1', 1, { record_hash: 'hspot', registered_device_id: 'dev-1' })]
+      : GENS[id] ?? []))
+    api.getVeinServedDevices.mockImplementation(async (id: string) => ({
+      employee_id: id, base: null, pending: [],
+      devices: [served('dev-1', { sync: { ...sync('stale'), record_hash: id === 'p1' ? 'hspot' : 'other' } })],
+    }))
+    const w = await mountList()
+    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 2 人 / 場 1 人 / 報告なし 0 マス / 版が古い端末 0 台')
+    expect(w.findAll('[data-testid="vdm-name"]').map(n => n.text())).toEqual(['名前 p2', '名前 p3', '名前 p1'])
+    const cells = w.findAll('[data-testid="vdm-row"]').map(r => r.find('[data-testid="vdm-cell"]').text())
+    expect(cells).toEqual(['g3⚠', 'g3⚠', 'g3場'.replace('g3', 'g1')])
+    await rowsOf(w)[0]!.find('[data-testid="vrl-devices-toggle"]').trigger('click')
+    expect(w.find('[data-testid="vrl-device-sync"]').text()).toBe('場 (g1 をこの端末でその場で撮った記録で使用中。書き換えていない)')
   })
 
   describe('承認待ちの世代の一覧と世代の操作', () => {
