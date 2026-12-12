@@ -1,9 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref, readonly, defineComponent, h } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { REPORT_SHOT_IMAGES_MAX, useVeinEnroll, VEIN_ENROLL_CHOICE_TIMEOUT_MESSAGE, VEIN_ENROLL_CHOICE_TIMEOUT_MS, veinBrightnessLevel, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_KEEP_OLD_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE, VEIN_ENROLL_RETRY_HINT } from '~/composables/useVeinEnroll'
-import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
+import { REPORT_SHOT_IMAGES_MAX, useVeinEnroll, VEIN_ENROLL_CHOICE_TIMEOUT_MESSAGE, VEIN_ENROLL_CHOICE_TIMEOUT_MS, veinBrightnessLevel, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_KEEP_OLD_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE, VEIN_ENROLL_RETRY_HINT, VEIN_ENROLL_BUSY_MESSAGE, VEIN_ENROLL_FINGER_WAIT_MS, VEIN_ENROLL_FINGER_WAIT_UNSUPPORTED_MS, VEIN_ENROLL_NO_CAPTURE_MESSAGE } from '~/composables/useVeinEnroll'
+import { VEIN_RECORD_BROKEN, VEIN_REPLACE_FINGER_NOTICE } from '~/composables/useVeinSerial'
 import { VEIN_IDENTIFY_KEEP_UNSUPPORTED, veinRecordHash } from '~/utils/vein-module'
 import { VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS } from '~/utils/vein-enroll-score'
 import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
@@ -36,6 +36,11 @@ vi.mock('~/utils/vein-tend-queue', () => ({ enqueueVeinTend: (job: unknown) => e
 const veinIdentify = vi.fn()
 const veinIdentifyKeep = vi.fn()
 const veinSecurity = vi.fn(async (level?: number) => level ?? 1)
+/**
+ * 指の置き直しの合図 (`EVT VEIN FINGER`)。既定 (`auto`) は待ち始めるとすぐ合図が来る (置き直しを待つ既存のテストを止めない)。
+ * `auto: false` なら `place()` で合図を送る。`unsupported` は見張りの無いファーム
+ */
+const finger = { auto: true, unsupported: false, cbs: new Set<() => void>(), place() { for (const cb of [...this.cbs]) cb() } }
 
 mockNuxtImport('useVeinSerial', () => () => ({
   isSupported: true,
@@ -49,6 +54,12 @@ mockNuxtImport('useVeinSerial', () => () => ({
   identify: veinIdentify,
   identifyKeep: veinIdentifyKeep,
   security: veinSecurity,
+  onFingerPlaced: (cb: () => void) => {
+    finger.cbs.add(cb)
+    if (finger.auto) queueMicrotask(() => { if (finger.cbs.has(cb)) cb() })
+    return () => { finger.cbs.delete(cb) }
+  },
+  fingerWatchUnsupported: () => finger.unsupported,
 }))
 
 const { putVeinTemplateMock, putVeinModuleRecordMock, getEmployeeByIdMock, postVeinEnrollCollisionMock, postVeinEnrollReportMock, postVeinDeviceSyncReportMock, getVeinModuleTemplatesMock, getVeinModuleTemplateOrExclusionMock } = vi.hoisted(() => ({
@@ -162,6 +173,9 @@ describe('useVeinEnroll', () => {
     viaModule.on = false
     veinSecurity.mockClear()
     localStorage.removeItem('alc-vein-security-level')
+    finger.auto = true
+    finger.unsupported = false
+    finger.cbs.clear()
   })
 
   it('同意の前は何もせず、同意した版を登録の要求に載せる。reset で同意も外す', async () => {
@@ -617,7 +631,7 @@ describe('useVeinEnroll', () => {
 
       it('★ 登録 1 回ごとに番号 (UUID) を作り、その回の PC VEIN ENROLL の行すべてに run= で入れ、報告の run_id にも載せる。回ごとに違う (Refs ippoan/alc-app-s3#390)', async () => {
         const { snapshotVeinLines, clearVeinLines } = await import('~/utils/vein-line-log')
-        const runsOf = () => snapshotVeinLines().split('\n').filter(l => l.includes('PC VEIN ENROLL')).map(l => /PC VEIN ENROLL\S*(?: [A-Z]+)? run=(\S+) /.exec(l)?.[1] ?? 'none')
+        const runsOf = () => snapshotVeinLines().split('\n').filter(l => l.includes('PC VEIN ENROLL')).map(l => /PC VEIN ENROLL\S*(?: [A-Z_]+)? run=(\S+) /.exec(l)?.[1] ?? 'none')
         // 成功の回: OTHERS・CAP・OTHER・NEAR・SCORE・DONE
         getVeinModuleTemplatesMock.mockResolvedValue({ templates: [
           { employee_id: 'abcdef12-0000-0000-0000-000000000001', record: b64(shotRecord(6)), updated_at: 'v1' },
@@ -651,7 +665,7 @@ describe('useVeinEnroll', () => {
         await vein.enroll('emp-test-1')
         await flushPromises()
         const second = runsOf()
-        expect(snapshotVeinLines()).toContain(`PC VEIN ENROLL FAIL run=${second[0]} reason=not_enough`)
+        expect(snapshotVeinLines()).toContain(`PC VEIN ENROLL FAIL run=${second[0]} reason=no_capture`)
         expect(snapshotVeinLines()).toContain(`PC VEIN ENROLLREPORT FAILED run=${second[0]} offline`)
         expect(new Set(second).size).toBe(1)
         expect(second[0]).toMatch(UUID)
@@ -1077,7 +1091,8 @@ describe('useVeinEnroll', () => {
             const queue = [1, 1, 1, 1, 1, 1]
             veinEnroll.mockImplementation(async () => {
               const tag = queue.shift()
-              if (tag === undefined) throw new Error('NO_FINGER')
+              // 置き直しの要らない撮影の失敗 (置き直しの要る失敗は 3 回続くと止まる)
+              if (tag === undefined) throw new Error('RC=0B')
               return shotRecord(tag)
             })
             const vein = await setup()
@@ -1305,11 +1320,245 @@ describe('useVeinEnroll', () => {
     })
 
     it('撮影の失敗も置いた回数に数え、合計 10 回でそろわなければ失敗', async () => {
-      veinEnroll.mockRejectedValue(new Error('RC=11'))
+      // 置き直しの要らない撮影の失敗 (NO_FINGER・RC=11・RC=09 は 3 回続くと止まる)
+      veinEnroll.mockRejectedValue(new Error('RC=0B'))
       const vein = await setup()
       await vein.enroll('emp-test-1')
       expect(veinEnroll).toHaveBeenCalledTimes(10)
       expect(vein.error.value).toBe(withHint(VEIN_ENROLL_NOT_ENOUGH_MESSAGE))
+    })
+
+    describe('★ 撮れなかった後は、指を抜いて置き直すまで撮らない (Refs ippoan/alc-app-s3#390)', () => {
+      /** 撮影の結果を順に返す (Error は投げる。尽きたら本人の指) */
+      function shotsInOrder(results: Array<Error | null>) {
+        veinEnroll.mockImplementation(async () => {
+          const r = results.shift()
+          if (r) throw r
+          return shotRecord(1)
+        })
+      }
+      async function logLines(): Promise<string[]> {
+        const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+        return stripRun(snapshotVeinLines()).split('\n').map(l => l.slice(l.indexOf('PC VEIN'))).filter(l => l.startsWith('PC VEIN ENROLL'))
+      }
+      /** 偽の時計で、条件が成り立つまで 0 ms ずつ進める (準備の `setTimeout(0)` も進める) */
+      async function until(cond: () => boolean): Promise<void> {
+        for (let i = 0; i < 500 && !cond(); i++) await vi.advanceTimersByTimeAsync(0)
+        expect(cond()).toBe(true)
+      }
+      beforeEach(async () => {
+        const { clearVeinLines } = await import('~/utils/vein-line-log')
+        clearVeinLines()
+      })
+      // 失敗したテストの待ちを解き、走り残った登録が次のテストを BUSY にしないようにする
+      afterEach(async () => {
+        vi.useRealTimers()
+        finger.auto = true
+        finger.place()
+        await flushPromises()
+      })
+
+      it('(a) NO_FINGER・RC=11・RC=09 の後は置き直しの案内を出し、指の合図 (EVT VEIN FINGER) が来るまで VEIN ENROLL を送らない。来たら音を鳴らさずに撮る', async () => {
+        finger.auto = false
+        shotsInOrder([null, new Error('NO_FINGER'), null, new Error('RC=11'), null, new Error('RC=09')])
+        const vein = await setup()
+        const done = vein.enroll('emp-test-1')
+        for (const calls of [2, 4, 6]) {
+          await vi.waitFor(() => expect(finger.cbs.size).toBe(1))
+          await flushPromises()
+          expect(veinEnroll).toHaveBeenCalledTimes(calls)
+          expect(vein.notice.value).toBe(VEIN_REPLACE_FINGER_NOTICE)
+          finger.place()
+          await vi.waitFor(() => expect(veinEnroll.mock.calls.length).toBeGreaterThan(calls))
+        }
+        await done
+        expect(vein.registered.value).toBe(true)
+        const log = await logLines()
+        expect(log).toContain('PC VEIN ENROLL MISS try=2 kept=1 reason=NO_FINGER')
+        expect(log).toContain('PC VEIN ENROLL MISS try=6 kept=3 reason=RC=09')
+        expect(log.filter(l => l === 'PC VEIN ENROLL WAIT_FINGER got=1')).toHaveLength(3)
+        // 置き直しの後の撮影は「もう一度置いてください」を鳴らさない。ほか (撮れた後) は今までどおり AGAIN を鳴らす (置いた 12 回 − 最初の PLACE − 置き直し 3 回)
+        expect(veinSay.mock.calls.filter(c => c[0] === 'AGAIN')).toHaveLength(12 - 1 - 3)
+      })
+
+      it('(b) 合図が 15 秒来なければ、その回も撮れなかったと数え (MISS)、もう一度待つ', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        try {
+          finger.auto = false
+          shotsInOrder([null, new Error('NO_FINGER')])
+          const vein = await setup()
+          const done = vein.enroll('emp-test-1')
+          await until(() => finger.cbs.size === 1)
+          await vi.advanceTimersByTimeAsync(VEIN_ENROLL_FINGER_WAIT_MS - 1)
+          expect((await logLines()).some(l => l.startsWith('PC VEIN ENROLL WAIT_FINGER'))).toBe(false)
+          await vi.advanceTimersByTimeAsync(1)
+          await until(() => finger.cbs.size === 1)
+          expect(veinEnroll).toHaveBeenCalledTimes(2)
+          const log = await logLines()
+          expect(log).toContain('PC VEIN ENROLL WAIT_FINGER got=0')
+          expect(log).toContain('PC VEIN ENROLL MISS try=3 kept=1 reason=NO_FINGER_WAIT')
+          finger.place()
+          await vi.runAllTimersAsync()
+          await done
+          expect(vein.registered.value).toBe(true)
+          // 撮った 1 回・NO_FINGER の 1 回・置き直しを待った後の 8 回 (待ちが切れた回は VEIN ENROLL を送らない)
+          expect(veinEnroll).toHaveBeenCalledTimes(10)
+        }
+        finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it('(c) 撮れなかった回 (置き直しの待ちが切れた回も) が 3 回続くと reason=no_capture で止め、登録しない', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        try {
+          finger.auto = false
+          shotsInOrder([null, null, new Error('NO_FINGER'), new Error('RC=11')])
+          const vein = await setup()
+          const done = vein.enroll('emp-test-1')
+          await until(() => finger.cbs.size === 1)
+          finger.place()
+          await vi.advanceTimersByTimeAsync(0)
+          await until(() => finger.cbs.size === 1)
+          await vi.advanceTimersByTimeAsync(VEIN_ENROLL_FINGER_WAIT_MS)
+          await vi.runAllTimersAsync()
+          await done
+          expect(veinEnroll).toHaveBeenCalledTimes(4)
+          expect(vein.registered.value).toBe(false)
+          expect(vein.error.value).toBe(withHint(VEIN_ENROLL_NO_CAPTURE_MESSAGE))
+          expect(putVeinModuleRecordMock).not.toHaveBeenCalled()
+          expect(veinSyncClear).toHaveBeenCalled()
+          const log = await logLines()
+          expect(log).toContain('PC VEIN ENROLL FAIL reason=no_capture kept=2 total=5')
+          expect(log.some(l => l.startsWith('PC VEIN ENROLL FAILED'))).toBe(false)
+          await vi.waitFor(() => expect(postVeinEnrollReportMock).toHaveBeenCalled())
+          expect(postVeinEnrollReportMock.mock.calls[0]![0]).toMatchObject({ result: 'failure', reason: 'no_capture' })
+        }
+        finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it('(d) 撮れた回で数え直す (続けて 3 回でなければ止めない)', async () => {
+        shotsInOrder([new Error('NO_FINGER'), new Error('NO_FINGER'), null, new Error('RC=11'), new Error('RC=09')])
+        const vein = await setup()
+        await vein.enroll('emp-test-1')
+        expect(vein.registered.value).toBe(true)
+        const log = await logLines()
+        expect(log.some(l => l.includes('reason=no_capture'))).toBe(false)
+        expect(log.filter(l => l.startsWith('PC VEIN ENROLL WAIT_FINGER'))).toHaveLength(4)
+      })
+
+      it('(d) 確かめの撮影では、置き直しの要らない失敗 (RC=0B) でも数え直し、その後は待たずに AGAIN で撮る', async () => {
+        shotsInOrder([null, null, null, null, null, null, new Error('NO_FINGER'), new Error('RC=09'), new Error('RC=0B'), new Error('RC=11'), new Error('NO_FINGER')])
+        const vein = await setup()
+        await vein.enroll('emp-test-1')
+        expect(vein.registered.value).toBe(true)
+        const log = await logLines()
+        expect(log.some(l => l.includes('reason=no_capture'))).toBe(false)
+        expect(log.filter(l => l.startsWith('PC VEIN ENROLL WAIT_FINGER'))).toHaveLength(4)
+      })
+
+      it('(c) 確かめの撮影でも、置き直しを待ち、続けて 3 回撮れなければ止める', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        try {
+          finger.auto = false
+          shotsInOrder([null, null, null, null, null, null, new Error('NO_FINGER')])
+          const vein = await setup()
+          const done = vein.enroll('emp-test-1')
+          await until(() => finger.cbs.size === 1)
+          await vi.advanceTimersByTimeAsync(VEIN_ENROLL_FINGER_WAIT_MS)
+          await until(() => finger.cbs.size === 1)
+          await vi.advanceTimersByTimeAsync(VEIN_ENROLL_FINGER_WAIT_MS)
+          await vi.runAllTimersAsync()
+          await done
+          expect(veinEnroll).toHaveBeenCalledTimes(7)
+          expect(vein.registered.value).toBe(false)
+          const log = await logLines()
+          expect(log).toContain('PC VEIN ENROLL MISS confirm=1 kept=6 reason=NO_FINGER')
+          expect(log).toContain('PC VEIN ENROLL MISS confirm=1 kept=6 reason=NO_FINGER_WAIT')
+          expect(log).toContain('PC VEIN ENROLL FAIL reason=no_capture kept=6 total=9')
+        }
+        finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it('(e) 見張りの無いファーム (EVT VEIN FINGER UNSUPPORTED) は合図を待たず 3 秒待って撮る', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        try {
+          finger.auto = false
+          finger.unsupported = true
+          shotsInOrder([null, new Error('NO_FINGER')])
+          const vein = await setup()
+          const done = vein.enroll('emp-test-1')
+          await until(() => vein.notice.value === VEIN_REPLACE_FINGER_NOTICE)
+          await vi.advanceTimersByTimeAsync(VEIN_ENROLL_FINGER_WAIT_UNSUPPORTED_MS - 1)
+          expect(veinEnroll).toHaveBeenCalledTimes(2)
+          await vi.advanceTimersByTimeAsync(1)
+          await vi.runAllTimersAsync()
+          await done
+          expect(vein.registered.value).toBe(true)
+          expect(finger.cbs.size).toBe(0)
+          expect(await logLines()).toContain('PC VEIN ENROLL WAIT_FINGER got=0')
+        }
+        finally {
+          vi.useRealTimers()
+        }
+      })
+    })
+
+    describe('★ 登録は画面をまたいで同時に 1 つだけ (Refs ippoan/alc-app-s3#390)', () => {
+      it('(f) 走っている間の 2 つ目の開始 (別の画面) は始めずに捨て、BUSY に走っている run を残す', async () => {
+        const { snapshotVeinLines, clearVeinLines } = await import('~/utils/vein-line-log')
+        clearVeinLines()
+        let release!: (r: Uint8Array) => void
+        veinEnroll.mockImplementationOnce(() => new Promise<Uint8Array>((r) => { release = r }))
+        const first = await setup()
+        const second = await setup()
+        const done = first.enroll('emp-test-1')
+        await vi.waitFor(() => expect(veinEnroll).toHaveBeenCalledTimes(1))
+        await second.enroll('emp-test-2')
+        expect(veinEnroll).toHaveBeenCalledTimes(1)
+        expect(second.registering.value).toBe(false)
+        expect(second.error.value).toBe(VEIN_ENROLL_BUSY_MESSAGE)
+        const run = /PC VEIN ENROLL OTHERS run=(\S+) /.exec(snapshotVeinLines())![1]
+        expect(snapshotVeinLines()).toContain(`PC VEIN ENROLL BUSY run=${run}`)
+        release(shotRecord(1))
+        await done
+        expect(first.registered.value).toBe(true)
+        // 終わったら次を始められる
+        second.reset()
+        second.agreeConsent()
+        await second.enroll('emp-test-2')
+        expect(second.registered.value).toBe(true)
+      })
+
+      it('失敗した登録が行を上げている間に始まった次の登録の印は、前の登録の終わりで消さない', async () => {
+        const { snapshotVeinLines, clearVeinLines } = await import('~/utils/vein-line-log')
+        clearVeinLines()
+        let uploaded!: () => void
+        veinLogUpload.mockImplementationOnce(() => new Promise<boolean>((r) => { uploaded = () => r(true) }))
+        veinEnroll.mockRejectedValueOnce(new Error('TIMEOUT'))
+        const a = await setup()
+        const b = await setup()
+        const c = await setup()
+        const failing = a.enroll('emp-test-1')
+        await vi.waitFor(() => expect(veinLogUpload).toHaveBeenCalledTimes(1))
+        let release!: (r: Uint8Array) => void
+        veinEnroll.mockImplementationOnce(() => new Promise<Uint8Array>((r) => { release = r }))
+        const running = b.enroll('emp-test-2')
+        await vi.waitFor(() => expect(veinEnroll).toHaveBeenCalledTimes(2))
+        uploaded()
+        await failing
+        await c.enroll('emp-test-3')
+        expect(c.error.value).toBe(VEIN_ENROLL_BUSY_MESSAGE)
+        const runs = [...snapshotVeinLines().matchAll(/PC VEIN ENROLL OTHERS run=(\S+) /g)].map(m => m[1])
+        expect(snapshotVeinLines()).toContain(`PC VEIN ENROLL BUSY run=${runs[1]}`)
+        release(shotRecord(1))
+        await running
+        expect(b.registered.value).toBe(true)
+      })
     })
 
     it('★ サーバーが断った理由 (状態・コード) を機体ログ (R2) とコンソールに揃えて残す (Refs ippoan/alc-app#813)', async () => {
