@@ -2216,7 +2216,6 @@ describe('pages/index — システム管理者・汎用管理の画面のハン
     await nextTick()
     const panel = wrapper.findComponent(VeinDeviceProfilePanel)
     expect(panel.exists()).toBe(true)
-    expect(panel.props('closeLabel')).toBe(`${home}に戻る`)
     expect(homeShown()).toBe(false)
     panel.vm.$emit('close')
     await nextTick()

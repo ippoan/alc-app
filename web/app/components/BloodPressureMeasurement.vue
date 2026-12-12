@@ -384,7 +384,7 @@ function reset() {
     <BpBluetoothSettings v-else-if="step === 'bp_ble'" @close="step = 'nfc'" />
     <ThermoTest v-else-if="step === 'thermo_test'" @close="step = 'nfc'" />
     <VeinPendingApproval v-else-if="step === 'vein_pending'" @close="step = 'nfc'" />
-    <VeinDeviceProfilePanel v-else-if="step === 'vein_profile'" scope="bp-station" close-label="血圧測定に戻る" @close="step = 'nfc'" />
+    <VeinDeviceProfilePanel v-else-if="step === 'vein_profile'" scope="bp-station" @close="step = 'nfc'" />
 
     <!-- まだ署名を取りに行っている最中: 待つ (ここで「使わない」に倒すと起動直後に詰まる) -->
     <div v-else-if="bpUiState === 'checking'" class="bg-white rounded-2xl p-4 shadow-sm text-center">

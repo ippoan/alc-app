@@ -149,7 +149,7 @@ const VeinModuleListStub = { name: 'VeinModuleList', template: '<div class="vein
 const BpBluetoothSettingsStub = { name: 'BpBluetoothSettings', template: '<div class="bp-ble-stub" />', emits: ['close'] }
 const VeinPendingApprovalStub = { name: 'VeinPendingApproval', template: '<div class="vein-pending-stub" />', emits: ['close'] }
 const ThermoTestStub = { name: 'ThermoTest', template: '<div class="thermo-test-stub" />', emits: ['close'] }
-const VeinDeviceProfileStub = { name: 'VeinDeviceProfilePanel', template: '<div class="vein-profile-stub" />', props: ['scope', 'closeLabel'], emits: ['close'] }
+const VeinDeviceProfileStub = { name: 'VeinDeviceProfilePanel', template: '<div class="vein-profile-stub" />', props: ['scope'], emits: ['close'] }
 
 function mountBp() {
   return mountSuspended(BloodPressureMeasurement, {

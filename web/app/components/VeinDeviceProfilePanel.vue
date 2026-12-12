@@ -19,8 +19,7 @@ import { VEIN_PROFILE_DEFAULT_COUNT, VEIN_PROFILE_NO_APPROVED, useVeinDeviceProf
 const props = withDefaults(defineProps<{
   /** 乗務員の一覧と認証ログを送る鍵 (運行管理者の席 = `manager-device`、測定台 = `bp-station`) */
   scope?: RequestTokenScope
-  closeLabel?: string
-}>(), { scope: 'default', closeLabel: '戻る' })
+}>(), { scope: 'default' })
 const emit = defineEmits<{ close: [] }>()
 
 const veinSerial = useVeinSerial()
@@ -175,7 +174,14 @@ function confirmReplace(): void {
   <div class="space-y-4" data-testid="vein-profile">
     <div class="flex items-center justify-between">
       <h2 class="text-lg font-bold text-gray-800">指静脈の診断</h2>
-      <button class="text-sm text-blue-700 hover:underline" data-testid="vein-profile-close" @click="emit('close')">{{ closeLabel }}</button>
+      <!-- 閉じ方が分かりにくいと言われたので、見出しの右端に大きい枠付きのボタン (Refs ippoan/alc-app-s3#390) -->
+      <button
+        class="min-h-[48px] px-5 rounded-lg border border-gray-300 bg-white text-gray-800 text-lg font-bold active:bg-gray-100"
+        data-testid="vein-profile-close"
+        @click="emit('close')"
+      >
+        × 閉じる
+      </button>
     </div>
     <p class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
       本人が分かっている人に、この端末で同じ指を何度か置いてもらいます。1 回ごとに、撮れ方・モジュールの判定・サーバーの

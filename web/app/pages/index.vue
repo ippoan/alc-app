@@ -719,7 +719,7 @@ function onRoleTabClick(role: RoleTab) {
           </div>
           <!-- 指静脈の診断 (照合・登録が外れる理由と端末の癖)。閉じたら通常点呼へ -->
           <div v-if="driverSubTab === 'vein_profile'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
-            <VeinDeviceProfilePanel close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
+            <VeinDeviceProfilePanel @close="driverSubTab = 'normal'" />
           </div>
           <!-- 未承認の指静脈 (血圧測定の画面の入口と同じ画面)。閉じたら通常点呼へ -->
           <div v-if="driverSubTab === 'vein_pending'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
@@ -795,7 +795,7 @@ function onRoleTabClick(role: RoleTab) {
     </div>
     <!-- 指静脈の診断 (運行者の画面の ≡ と同じ画面)。閉じたら運行管理者の画面へ -->
     <div v-if="showSeatMenu && managerView === 'vein_profile'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
-      <VeinDeviceProfilePanel scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
+      <VeinDeviceProfilePanel scope="manager-device" @close="managerView = 'dashboard'" />
     </div>
     <!-- 未承認の指静脈 (血圧の画面と同じ画面。運行管理者が席の機体で指を置いて承認)。閉じたら運行管理者の画面へ -->
     <div v-if="showSeatMenu && managerView === 'vein_pending'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
@@ -837,7 +837,7 @@ function onRoleTabClick(role: RoleTab) {
       />
     </div>
     <div v-if="showOfficeMenu && officeView === 'vein_profile'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
-      <VeinDeviceProfilePanel :close-label="`${officeMenuHomeLabel}に戻る`" @close="officeView = 'home'" />
+      <VeinDeviceProfilePanel @close="officeView = 'home'" />
     </div>
 
     <!-- システム管理者タブ -->
