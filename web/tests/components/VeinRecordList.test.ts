@@ -468,7 +468,7 @@ describe('VeinRecordList', () => {
       ],
     }))
     const w = await mountList()
-    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 1 人 / N 0 人 / 報告なし 0 マス / 版が古い端末 1 台')
+    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 古い版のまま 1 人 / N 配っている世代と違う 0 人 / 報告なし 0 マス / 版が古い端末 1 台')
     expect(w.findAll('[data-testid="vdm-name"]').map(n => n.text())).toEqual(['名前 p3', '名前 p1', '名前 p2'])
     expect(w.findAll('[data-testid="vdm-serving"]').map(n => n.text())).toEqual(['g1', 'g3', 'g2'])
     const first = w.findAll('[data-testid="vdm-row"]')[0]!.findAll('[data-testid="vdm-cell"]')
@@ -487,7 +487,7 @@ describe('VeinRecordList', () => {
       devices: [served('dev-1', { sync: { ...sync('stale'), record_hash: id === 'p1' ? 'hspot' : 'other' } })],
     }))
     const w = await mountList()
-    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 2 人 / N 1 人 / 報告なし 0 マス / 版が古い端末 0 台')
+    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 古い版のまま 2 人 / N 配っている世代と違う 1 人 / 報告なし 0 マス / 版が古い端末 0 台')
     expect(w.findAll('[data-testid="vdm-name"]').map(n => n.text())).toEqual(['名前 p2', '名前 p3', '名前 p1'])
     const cells = w.findAll('[data-testid="vdm-row"]').map(r => r.find('[data-testid="vdm-cell"]').text())
     expect(cells).toEqual(['g3⚠', 'g3⚠', 'g1N'])
@@ -502,7 +502,7 @@ describe('VeinRecordList', () => {
       devices: [served('dev-1', { generation: 3, sync: sync('synced', '2026-12-11T03:25:00Z') })],
     }))
     const w = await mountList()
-    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 0 人 / N 0 人 / 報告なし 0 マス / 版が古い端末 0 台')
+    expect(w.find('[data-testid="vdm-summary"]').text()).toBe('⚠ 古い版のまま 0 人 / N 配っている世代と違う 0 人 / 報告なし 0 マス / 版が古い端末 0 台')
     const cells = Object.fromEntries(w.findAll('[data-testid="vdm-row"]').map(r => [r.find('[data-testid="vdm-name"]').text(), r.find('[data-testid="vdm-cell"]').text()]))
     expect(cells).toMatchObject({ '名前 p1': 'g3N✓', '名前 p2': 'g3✓' })
     await rowsOf(w)[0]!.find('[data-testid="vrl-devices-toggle"]').trigger('click')

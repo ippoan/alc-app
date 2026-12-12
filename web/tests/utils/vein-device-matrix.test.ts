@@ -42,7 +42,7 @@ describe('vein-device-matrix', () => {
     const { rows, summary } = buildMatrix(people, devices)
     expect(rows.map(r => r.person.name)).toEqual(['P2', 'P1', 'P3', 'P4'])
     expect(summary).toEqual({ stalePeople: 1, onSpotPeople: 0, noneCells: 1, oldDevices: 1, pendingByDevice: [1, 0, 0] })
-    expect(matrixSummaryText(summary)).toBe('⚠ 1 人 / N 0 人 / 報告なし 1 マス / 版が古い端末 1 台')
+    expect(matrixSummaryText(summary)).toBe('⚠ 古い版のまま 1 人 / N 配っている世代と違う 0 人 / 報告なし 1 マス / 版が古い端末 1 台')
     const [p2, p1, p3, p4] = rows
     expect(p2!.cells.map(c => `${c.abbr}${c.mark}`)).toEqual(['g4*⚠', '', 'g2R?'])
     expect(p2!.cells.map(c => c.pending)).toEqual([true, false, false])
