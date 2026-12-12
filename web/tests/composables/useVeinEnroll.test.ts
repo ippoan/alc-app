@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, readonly, defineComponent, h } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { REPORT_SHOT_IMAGES_MAX, useVeinEnroll, veinBrightnessLevel, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE, VEIN_ENROLL_RETRY_HINT } from '~/composables/useVeinEnroll'
+import { REPORT_SHOT_IMAGES_MAX, useVeinEnroll, VEIN_ENROLL_CHOICE_TIMEOUT_MESSAGE, VEIN_ENROLL_CHOICE_TIMEOUT_MS, veinBrightnessLevel, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE, VEIN_ENROLL_RETRY_HINT } from '~/composables/useVeinEnroll'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { VEIN_IDENTIFY_KEEP_UNSUPPORTED, veinRecordHash } from '~/utils/vein-module'
 import { VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS } from '~/utils/vein-enroll-score'
@@ -236,7 +236,8 @@ describe('useVeinEnroll', () => {
       veinSecurity.mockImplementation(async (level?: number) => { order.push(`security ${level ?? 'read'}`); return level ?? 2 })
       veinEnroll.mockImplementation(async () => { order.push('enroll'); return shotRecord(1) })
       await vein.enroll('emp-test-1')
-      expect(order).toEqual(['security 2', ...Array(6).fill('enroll'), 'security read', 'security 1'])
+      // 6 枚の後の照合の撮影 3 回も、厳しくした間に撮る
+      expect(order).toEqual(['security 2', ...Array(9).fill('enroll'), 'security read', 'security 1'])
       expect(vein.registered.value).toBe(true)
     })
 
@@ -287,9 +288,9 @@ describe('useVeinEnroll', () => {
       veinEnroll.mockImplementation(async () => { notices.push(vein.notice.value); return shotRecord(1) })
       await vein.enroll('emp-test-1')
 
-      // 1 枚ずつ (本数 1)、同じ枠 (11) に撮る
-      expect(veinEnroll.mock.calls).toEqual(Array.from({ length: 6 }, () => [11, undefined, 1, expect.any(Function)]))
-      expect(notices).toEqual([null, 'もう一度置いてください (2 枚目)', 'もう一度置いてください (3 枚目)', 'もう一度置いてください (4 枚目)', 'もう一度置いてください (5 枚目)', 'もう一度置いてください (6 枚目)'])
+      // 1 枚ずつ (本数 1)、同じ枠 (11) に撮る。6 枚の後に照合の撮影を 3 回 (案内は同じ)
+      expect(veinEnroll.mock.calls).toEqual(Array.from({ length: 9 }, () => [11, undefined, 1, expect.any(Function)]))
+      expect(notices).toEqual([null, ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => `もう一度置いてください (${n} 枚目)`)])
       expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('emp-test-1')
       // 組んだ記録を、撮った最後の 1 枚の代わりに枠へ書き、同じ記録を預ける
       expect(veinSyncWrite).toHaveBeenCalledWith(11, RECORD)
@@ -306,7 +307,7 @@ describe('useVeinEnroll', () => {
         'default',
       )
       expect(vein.outcome.value).toBe('pending')
-      expect(veinSay.mock.calls.map(c => c[0])).toEqual(['PLACE', 'AGAIN', 'AGAIN', 'AGAIN', 'AGAIN', 'AGAIN', 'ENROLLED'])
+      expect(veinSay.mock.calls.map(c => c[0])).toEqual(['PLACE', ...Array(8).fill('AGAIN'), 'ENROLLED'])
       expect(veinCapture).not.toHaveBeenCalled()
       expect(putVeinTemplateMock).not.toHaveBeenCalled()
       expect(vein.registered.value).toBe(true)
@@ -340,8 +341,9 @@ describe('useVeinEnroll', () => {
         })
         await vein.enroll('emp-test-1')
         // 撮る前に見えているのは直前までの判定。1 枚目は相手が居ないので判定待ち、2 枚目からは 1 枚目と合うので ○
-        expect(seen).toEqual(['|6', 'pending|5', 'ok,ok|4', 'ok,ok,ok|3', 'ok,ok,ok,ok|2', 'ok,ok,ok,ok,ok|1'])
-        expect(vein.shots.value.map(s => s.state)).toEqual(['ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+        // 6 枚の後の照合の撮影は「確認の撮影」
+        expect(seen).toEqual(['|6', 'pending|5', 'ok,ok|4', 'ok,ok,ok|3', 'ok,ok,ok,ok|2', 'ok,ok,ok,ok,ok|1', 'ok,ok,ok,ok,ok,ok|0', 'ok,ok,ok,ok,ok,ok,check|0', 'ok,ok,ok,ok,ok,ok,check,check|0'])
+        expect(vein.shots.value.map(s => s.state)).toEqual(['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'check', 'check', 'check'])
         expect(vein.remaining.value).toBe(0)
       })
 
@@ -349,7 +351,7 @@ describe('useVeinEnroll', () => {
         takes([1, 1, 1, 2, 1, 1, 1])
         const vein = await setup()
         await vein.enroll('emp-test-1')
-        expect(veinEnroll).toHaveBeenCalledTimes(7)
+        expect(veinEnroll).toHaveBeenCalledTimes(10)
         expect(await lines()).toEqual([
           'PC VEIN ENROLL SCORE n=1 bad=- total=1',
           'PC VEIN ENROLL SCORE n=2 bad=- total=2',
@@ -358,10 +360,11 @@ describe('useVeinEnroll', () => {
           'PC VEIN ENROLL SCORE n=4 bad=- total=5',
           'PC VEIN ENROLL SCORE n=5 bad=- total=6',
           'PC VEIN ENROLL SCORE n=6 bad=- total=7',
-          'PC VEIN ENROLL DONE kept=6 shots=7 LINE=A',
+          'PC VEIN ENROLL CHECK med=1:0,2:0,3:0,5:0,6:0,7:0 out=-',
+          'PC VEIN ENROLL DONE kept=6 shots=10 LINE=A',
         ])
         expect(veinSyncWrite).toHaveBeenCalledWith(11, composed([1, 1, 1, 1, 1, 1]))
-        expect(vein.shots.value.map(s => `${s.state}:${s.reason}`)).toEqual(['ok:null', 'ok:null', 'ok:null', 'ng:self', 'ok:null', 'ok:null', 'ok:null'])
+        expect(vein.shots.value.map(s => `${s.state}:${s.reason}`)).toEqual(['ok:null', 'ok:null', 'ok:null', 'ng:self', 'ok:null', 'ok:null', 'ok:null', 'check:null', 'check:null', 'check:null'])
       })
 
       it('最初の 3 枚のうちは、本人の他の枚と合わなくても抜かない (4 枚目で判定する)', async () => {
@@ -372,7 +375,7 @@ describe('useVeinEnroll', () => {
         // 2 枚目 (印 2) は 4 枚目で初めて「どの枚とも合わない」と決まって抜かれる
         expect(log[1]).toBe('PC VEIN ENROLL SCORE n=2 bad=- total=2')
         expect(log[3]).toBe('PC VEIN ENROLL SCORE n=3 bad=2:self total=4')
-        expect(veinEnroll).toHaveBeenCalledTimes(7)
+        expect(veinEnroll).toHaveBeenCalledTimes(10)
       })
 
       it('★ 他の人の記録に線を越える枚は、撮った時点で抜く (相手の枠を残す)。氏名・乗務員 id は書かない', async () => {
@@ -390,7 +393,7 @@ describe('useVeinEnroll', () => {
         const log = await lines()
         expect(log[2]).toBe('PC VEIN ENROLL SCORE n=2 bad=3:other:10 total=3')
         expect(log[4]).toBe('PC VEIN ENROLL SCORE n=3 bad=5:other:? total=5')
-        expect(log.at(-1)).toBe('PC VEIN ENROLL DONE kept=6 shots=8 LINE=A')
+        expect(log.at(-1)).toBe('PC VEIN ENROLL DONE kept=6 shots=11 LINE=A')
         expect(vein.shots.value[2]).toEqual({ n: 3, state: 'ng', reason: 'other' })
         expect(veinSyncWrite).toHaveBeenCalledWith(11, composed([1, 1, 1, 1, 1, 1]))
       })
@@ -431,15 +434,15 @@ describe('useVeinEnroll', () => {
         const vein = await setup()
         await vein.enroll('emp-test-1')
         // A: 4 枚目 (印 5) はどの枚とも合わず抜かれて 7 回
-        expect((await lines()).at(-1)).toBe('PC VEIN ENROLL DONE kept=6 shots=7 LINE=A')
+        expect((await lines()).at(-1)).toBe('PC VEIN ENROLL DONE kept=6 shots=10 LINE=A')
 
         localStorage.setItem('alc-vein-enroll-line', 'C')
-        queue.splice(0, queue.length, 1, 1, 1, 5, 1, 1, 1)
+        queue.splice(0, queue.length, 1, 1, 1, 5, 1, 1, 1, 1, 1)
         vein.reset()
         vein.agreeConsent()
         await vein.enroll('emp-test-1')
-        // C: 印 5 も合うので 6 回で終わる
-        expect((await lines()).at(-1)).toBe('PC VEIN ENROLL DONE kept=6 shots=6 LINE=C')
+        // C: 印 5 も合うので 6 回 (と照合の 3 回) で終わる
+        expect((await lines()).at(-1)).toBe('PC VEIN ENROLL DONE kept=6 shots=9 LINE=C')
       })
 
       it('★ 他の人の線は厳しい線 (s2 >= 76 かつ粗い比較 <= 30)。越えた枚の OTHER 行に coarse を出し、規則だけ越えた相手は NEAR で参考に出す (抜かない)', async () => {
@@ -548,7 +551,7 @@ describe('useVeinEnroll', () => {
           result: 'success',
           employee_id: 'emp-test-1',
           run_id: expect.stringMatching(UUID),
-          shots: 7,
+          shots: 10,
           kept: 6,
           line: 'A',
           outcome: 'pending',
@@ -556,6 +559,8 @@ describe('useVeinEnroll', () => {
           shot_results: [
             { n: 1, verdict: 'other', rival: { employee_id: 'abcdef12-0000-0000-0000-000000000001', scores: [60, 60, 76], coarse: 30 } },
             ...[2, 3, 4, 5, 6, 7].map(n => ({ n, verdict: 'ok' })),
+            // 記録に入れなかった照合の撮影は使わない枚 (self)
+            ...[8, 9, 10].map(n => ({ n, verdict: 'self' })),
           ],
           near: [{ shot: 1, employee_id: '12345678-0000-0000-0000-000000000002', scores: [60, 60, 75], coarse: null }],
         })
@@ -619,12 +624,12 @@ describe('useVeinEnroll', () => {
         expect(vein.registered.value).toBe(true)
         const first = runsOf()
         const kinds = snapshotVeinLines().split('\n').filter(l => l.includes('PC VEIN ENROLL ')).map(l => /PC VEIN ENROLL (\S+)/.exec(l)![1])
-        expect(new Set(kinds)).toEqual(new Set(['OTHERS', 'CAP', 'SCORE', 'OTHER', 'NEAR', 'DONE']))
+        expect(new Set(kinds)).toEqual(new Set(['OTHERS', 'CAP', 'SCORE', 'OTHER', 'NEAR', 'CHECK', 'DONE']))
         expect(new Set(first).size).toBe(1)
         expect(first[0]).toMatch(UUID)
         expect(postVeinEnrollReportMock.mock.calls[0]![0].run_id).toBe(first[0])
         // 行の後ろの形は変えない (run= は種類の直後に入るだけ)
-        expect(snapshotVeinLines()).toContain(`PC VEIN ENROLL DONE run=${first[0]} kept=6 shots=7 LINE=A`)
+        expect(snapshotVeinLines()).toContain(`PC VEIN ENROLL DONE run=${first[0]} kept=6 shots=10 LINE=A`)
         // 失敗の回: MISS・FAIL (not_enough)・報告の失敗 (ENROLLREPORT FAILED)。番号は前の回と違う
         clearVeinLines()
         postVeinEnrollReportMock.mockClear().mockRejectedValue(new Error('offline'))
@@ -796,10 +801,264 @@ describe('useVeinEnroll', () => {
         expect(putVeinModuleRecordMock).not.toHaveBeenCalled()
       })
 
+      describe('★ 6 枚の後の照合の撮影で外れる枚を差し替える (Refs ippoan/alc-app-s3#390)', () => {
+        // 印 4 の枚は本人 (印 1) と登録用の線で合う (6 枚には残る) が、照合の撮影 (印 1) との粗い比較が遠い (80)
+        beforeEach(() => {
+          fakeWasm.scoreTable = { '1>4': [80, 80, 90], '4>1': [80, 80, 90] }
+          fakeWasm.coarse = { '4>1': 80, '4>2': 80 }
+        })
+
+        it('★ 照合 3 回で外れる枚を差し替える: 一番外れる枚を照合の撮影で置き換え、組む・書く・送るは 1 回だけ。報告に外した枚を self で載せる', async () => {
+          takes([1, 1, 1, 1, 4, 1, 1, 1, 1])
+          const vein = await setup()
+          await vein.enroll('emp-test-1')
+          expect(vein.registered.value).toBe(true)
+          expect(veinEnroll).toHaveBeenCalledTimes(9)
+          expect((await lines()).slice(6)).toEqual([
+            'PC VEIN ENROLL CHECK med=1:0,2:0,3:0,4:0,5:80,6:0 out=5',
+            'PC VEIN ENROLL SWAP shot=7 replace=5 coarse=80->0',
+            'PC VEIN ENROLL CHECK med=1:0,2:0,3:0,4:0,7:0,6:0 out=-',
+            'PC VEIN ENROLL DONE kept=6 shots=9 LINE=A',
+          ])
+          // 置き換えた枚は元の位置に入る
+          expect(veinSyncWrite).toHaveBeenCalledTimes(1)
+          expect(veinSyncWrite).toHaveBeenCalledWith(11, composed([1, 1, 1, 1, 1, 1]))
+          expect(putVeinModuleRecordMock).toHaveBeenCalledTimes(1)
+          expect(vein.shots.value.map(s => `${s.n}:${s.state}`)).toEqual(['1:ok', '2:ok', '3:ok', '4:ok', '5:ng', '6:ok', '7:ok', '8:check', '9:check'])
+          expect(vein.strictChoice.value).toBeNull()
+          const report = postVeinEnrollReportMock.mock.calls[0]![0]
+          expect(report.shots).toBe(9)
+          expect(report.kept).toBe(6)
+          expect(report.shot_results.map((r: { n: number; verdict: string }) => `${r.n}:${r.verdict}`)).toEqual(['1:ok', '2:ok', '3:ok', '4:ok', '5:self', '6:ok', '7:ok', '8:self', '9:self'])
+        })
+
+        it('★ 3 回で外れる枚が残ったら選ばせる。「もう一度」でさらに 3 回撮って差し替える', async () => {
+          // 照合の撮影 (印 2) は本人と登録用の線で合わないので差し替えに使えない。2 回目の照合 (印 1) で差し替える
+          takes([1, 1, 1, 1, 4, 1, 2, 2, 2, 1, 1, 1])
+          const vein = await setup()
+          const done = vein.enroll('emp-test-1')
+          await vi.waitFor(() => expect(vein.strictChoice.value).not.toBeNull())
+          expect(vein.strictChoice.value).toEqual({ out: [{ n: 5, median: 80 }], canRetry: true })
+          expect(veinEnroll).toHaveBeenCalledTimes(9)
+          expect(veinSyncWrite).not.toHaveBeenCalled()
+          vein.chooseStrict('retry')
+          expect(vein.strictChoice.value).toBeNull()
+          await done
+          expect(vein.registered.value).toBe(true)
+          expect(veinEnroll).toHaveBeenCalledTimes(12)
+          const log = await lines()
+          expect(log.slice(6)).toEqual([
+            'PC VEIN ENROLL CHECK med=1:0,2:0,3:0,4:0,5:80,6:0 out=5',
+            ...[7, 8, 9].map(n => `PC VEIN ENROLL SWAP keep shot=${n} coarse=- reason=loose`),
+            'PC VEIN ENROLL CHOICE retry',
+            'PC VEIN ENROLL CHECK med=1:0,2:0,3:0,4:0,5:80,6:0 out=5',
+            ...[7, 8, 9].map(n => `PC VEIN ENROLL SWAP keep shot=${n} coarse=- reason=loose`),
+            'PC VEIN ENROLL SWAP shot=10 replace=5 coarse=80->0',
+            'PC VEIN ENROLL CHECK med=1:0,2:0,3:0,4:0,10:0,6:0 out=-',
+            'PC VEIN ENROLL DONE kept=6 shots=12 LINE=A',
+          ])
+          expect(veinSyncWrite).toHaveBeenCalledTimes(1)
+          expect(veinSyncWrite).toHaveBeenCalledWith(11, composed([1, 1, 1, 1, 1, 1]))
+        })
+
+        it('★ 「このまま登録する」なら外れる枚のまま組む (1 回だけ)', async () => {
+          takes([1, 1, 1, 1, 4, 1, 2, 2, 2])
+          const vein = await setup()
+          const done = vein.enroll('emp-test-1')
+          await vi.waitFor(() => expect(vein.strictChoice.value).not.toBeNull())
+          vein.chooseStrict('register')
+          await done
+          expect(vein.registered.value).toBe(true)
+          expect(veinEnroll).toHaveBeenCalledTimes(9)
+          expect((await lines()).slice(-2)).toEqual(['PC VEIN ENROLL CHOICE register', 'PC VEIN ENROLL DONE kept=6 shots=9 LINE=A'])
+          expect(veinSyncWrite).toHaveBeenCalledTimes(1)
+          expect(veinSyncWrite).toHaveBeenCalledWith(11, composed([1, 1, 1, 1, 4, 1]))
+          expect(putVeinModuleRecordMock).toHaveBeenCalledTimes(1)
+          expect(postVeinEnrollReportMock.mock.calls[0]![0].shot_results.slice(6).map((r: { verdict: string }) => r.verdict)).toEqual(['self', 'self', 'self'])
+        })
+
+        it('★ 撮る総数が 20 に届いたら「もう一度」は出せない (押しても何もしない)。選ばせていないときの返事も何もしない', async () => {
+          takes([1, 1, 1, 1, 4, 1, ...Array(14).fill(2)])
+          const vein = await setup()
+          vein.chooseStrict('register')
+          const done = vein.enroll('emp-test-1')
+          for (let round = 0; round < 4; round++) {
+            await vi.waitFor(() => expect(vein.strictChoice.value?.canRetry).toBe(true))
+            vein.chooseStrict('retry')
+          }
+          await vi.waitFor(() => expect(vein.strictChoice.value).not.toBeNull())
+          expect(vein.strictChoice.value!.canRetry).toBe(false)
+          expect(veinEnroll).toHaveBeenCalledTimes(20)
+          vein.chooseStrict('retry')
+          expect(vein.strictChoice.value).not.toBeNull()
+          vein.chooseStrict('register')
+          await done
+          expect(vein.registered.value).toBe(true)
+          expect(veinEnroll).toHaveBeenCalledTimes(20)
+          const report = postVeinEnrollReportMock.mock.calls[0]![0]
+          expect(report.shots).toBe(20)
+          expect(report.shot_results).toHaveLength(20)
+        })
+
+        it('★ 他の人に厳しい線で当たる照合の撮影は差し替えに使わない', async () => {
+          // 照合の撮影 (印 3) は本人と登録用の線で合うが、他の人 (印 9) に厳しい線で当たる
+          fakeWasm.scoreTable = { '1>4': [80, 80, 90], '4>1': [80, 80, 90], '1>3': [80, 80, 90], '9>3': [80, 80, 90] }
+          fakeWasm.coarse = { '4>3': 80, '9>3': 10 }
+          takes([1, 1, 1, 1, 4, 1, 3, 3, 3])
+          const vein = await setup()
+          const done = vein.enroll('emp-test-1')
+          await vi.waitFor(() => expect(vein.strictChoice.value).not.toBeNull())
+          vein.chooseStrict('register')
+          await done
+          expect(await lines()).toEqual(expect.arrayContaining([...[7, 8, 9].map(n => `PC VEIN ENROLL SWAP keep shot=${n} coarse=- reason=other`)]))
+          expect(veinSyncWrite).toHaveBeenCalledWith(11, composed([1, 1, 1, 1, 4, 1]))
+        })
+
+        describe('選ばせたまま止める: reset・画面を離れる・60 秒返事が無い (登録しない)', () => {
+          /** 外れる枚が残って選ばせる所まで進める (照合の撮影 = 印 2 は差し替えに使えない) */
+          async function untilChoice() {
+            takes([1, 1, 1, 1, 4, 1, 2, 2, 2])
+            const { clearVeinLines } = await import('~/utils/vein-line-log')
+            clearVeinLines()
+            const order: string[] = []
+            veinSecurity.mockImplementation(async (level?: number) => { order.push(`security ${level ?? 'read'}`); return level ?? 2 })
+            let vein!: ReturnType<typeof useVeinEnroll>
+            const wrapper = await mountSuspended(defineComponent({ setup() { vein = useVeinEnroll(); return () => h('div') } }))
+            vein.agreeConsent()
+            const done = vein.enroll('emp-test-1')
+            await vi.waitFor(() => expect(vein.strictChoice.value).not.toBeNull())
+            return { vein, wrapper, done, order }
+          }
+          /** 止めた後の共通の後始末: 組まず・預けず・枠を空け・登録の間だけの厳しさを戻す */
+          function expectAborted(vein: ReturnType<typeof useVeinEnroll>, order: string[]) {
+            expect(vein.registered.value).toBe(false)
+            expect(vein.registering.value).toBe(false)
+            expect(vein.strictChoice.value).toBeNull()
+            expect(veinSyncWrite).not.toHaveBeenCalled()
+            expect(putVeinModuleRecordMock).not.toHaveBeenCalled()
+            expect(veinSyncClear).toHaveBeenCalledWith(11)
+            expect(order.slice(-2)).toEqual(['security read', 'security 1'])
+          }
+
+          it('★ reset で待ちを解き、登録しないで止める (画面に失敗の文言は出さない)', async () => {
+            const { vein, done, order } = await untilChoice()
+            vein.reset()
+            await done
+            expectAborted(vein, order)
+            expect(vein.error.value).toBeNull()
+            expect((await lines()).filter(l => l.includes('CHOICE'))).toEqual(['PC VEIN ENROLL CHOICE abort reason=reset'])
+            await vi.waitFor(() => expect(postVeinEnrollReportMock).toHaveBeenCalled())
+            expect(postVeinEnrollReportMock.mock.calls[0]![0]).toMatchObject({ result: 'failure', reason: 'choice_reset' })
+            // 選ばせていないときの reset は何もしない (行を足さない)
+            vein.reset()
+            expect((await lines()).filter(l => l.includes('CHOICE'))).toHaveLength(1)
+          })
+
+          it('★ 画面を離れたら (unmount) 待ちを解き、登録しないで止める', async () => {
+            const { vein, wrapper, done, order } = await untilChoice()
+            wrapper.unmount()
+            await done
+            expectAborted(vein, order)
+            expect(vein.error.value).toBeNull()
+            expect((await lines()).filter(l => l.includes('CHOICE'))).toEqual(['PC VEIN ENROLL CHOICE abort reason=unmount'])
+          })
+
+          it('★ 60 秒返事が無ければ登録しないで止め、その旨を出す', async () => {
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            try {
+              const { vein, done, order } = await untilChoice()
+              // 待つ間の vi.waitFor も偽の時計を少し進めるので、境目は 1 秒の幅で見る
+              await vi.advanceTimersByTimeAsync(VEIN_ENROLL_CHOICE_TIMEOUT_MS - 1000)
+              expect(vein.strictChoice.value).not.toBeNull()
+              await vi.advanceTimersByTimeAsync(1000)
+              await done
+              expectAborted(vein, order)
+              expect(vein.error.value).toBe(withHint(VEIN_ENROLL_CHOICE_TIMEOUT_MESSAGE))
+              expect((await lines()).filter(l => l.includes('CHOICE'))).toEqual(['PC VEIN ENROLL CHOICE abort reason=timeout'])
+            }
+            finally {
+              vi.useRealTimers()
+            }
+          })
+
+          it('返事をした後は 60 秒が過ぎても止めない', async () => {
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            try {
+              const { vein, done } = await untilChoice()
+              vein.chooseStrict('register')
+              await done
+              await vi.advanceTimersByTimeAsync(VEIN_ENROLL_CHOICE_TIMEOUT_MS)
+              expect(vein.registered.value).toBe(true)
+              expect((await lines()).filter(l => l.includes('abort'))).toEqual([])
+            }
+            finally {
+              vi.useRealTimers()
+            }
+          })
+        })
+
+        it('★ 照合の撮影が失敗し続けても、置く回数 (失敗も数える) が 30 に届いたら「もう一度」は出せない', async () => {
+          const queue = [1, 1, 1, 1, 4, 1, 2, 2, 2]
+          veinEnroll.mockImplementation(async () => {
+            const tag = queue.shift()
+            if (tag === undefined) throw new Error('NO_FINGER')
+            return shotRecord(tag)
+          })
+          const vein = await setup()
+          const done = vein.enroll('emp-test-1')
+          // 置いた回数: 6 + 3 = 9。もう一度のたびに 3 回ずつ (撮れない) → 7 回で 30
+          for (let round = 0; round < 7; round++) {
+            await vi.waitFor(() => expect(vein.strictChoice.value?.canRetry).toBe(true))
+            vein.chooseStrict('retry')
+          }
+          await vi.waitFor(() => expect(vein.strictChoice.value).not.toBeNull())
+          expect(vein.strictChoice.value!.canRetry).toBe(false)
+          expect(veinEnroll).toHaveBeenCalledTimes(30)
+          vein.chooseStrict('register')
+          await done
+          expect(vein.registered.value).toBe(true)
+          expect(postVeinEnrollReportMock.mock.calls[0]![0].shots).toBe(9)
+        })
+
+        it('照合の撮影がすべて撮れなければ測れないので外れなしで終え、CHECK に reason=no_check_shots を残す', async () => {
+          const results: Array<number | Error> = [1, 1, 1, 1, 4, 1, new Error('NO_FINGER'), new Error('NO_FINGER'), new Error('RC=11')]
+          veinEnroll.mockImplementation(async () => {
+            const r = results.shift()
+            if (r instanceof Error) throw r
+            return shotRecord(r ?? 1)
+          })
+          const vein = await setup()
+          await vein.enroll('emp-test-1')
+          expect(vein.registered.value).toBe(true)
+          expect((await lines()).slice(6)).toEqual([
+            'PC VEIN ENROLL MISS check=1 kept=6 reason=NO_FINGER',
+            'PC VEIN ENROLL MISS check=2 kept=6 reason=NO_FINGER',
+            'PC VEIN ENROLL MISS check=3 kept=6 reason=RC=11',
+            'PC VEIN ENROLL CHECK med=1:-,2:-,3:-,4:-,5:-,6:- out=- reason=no_check_shots',
+            'PC VEIN ENROLL DONE kept=6 shots=6 LINE=A',
+          ])
+        })
+
+        it('照合の撮影で 1 回だけの失敗でない失敗 (RETAKE) は登録を止め、枠を空ける', async () => {
+          const results: Array<number | Error> = [1, 1, 1, 1, 1, 1, new Error('RETAKE')]
+          veinEnroll.mockImplementation(async () => {
+            const r = results.shift()
+            if (r instanceof Error) throw r
+            return shotRecord(r ?? 1)
+          })
+          const vein = await setup()
+          await vein.enroll('emp-test-1')
+          expect(vein.registered.value).toBe(false)
+          expect(vein.error.value).toBe(withHint(VEIN_ENROLL_RETAKE_MESSAGE))
+          expect(veinSyncWrite).not.toHaveBeenCalled()
+          expect(veinSyncClear).toHaveBeenCalledWith(11)
+        })
+      })
+
       it('reset で判定の表示も戻す', async () => {
         const vein = await setup()
         await vein.enroll('emp-test-1')
-        expect(vein.shots.value).toHaveLength(6)
+        expect(vein.shots.value).toHaveLength(9)
         vein.reset()
         expect(vein.shots.value).toEqual([])
         expect(vein.remaining.value).toBe(VEIN_ENROLL_KEEP)
@@ -913,7 +1172,7 @@ describe('useVeinEnroll', () => {
       const vein = await setup()
       await vein.enroll('emp-test-1')
       expect(vein.registered.value).toBe(true)
-      expect(veinEnroll).toHaveBeenCalledTimes(8)
+      expect(veinEnroll).toHaveBeenCalledTimes(11)
       expect(veinSay.mock.calls.map(c => c[0])).not.toContain('FAILED')
       const { snapshotVeinLines } = await import('~/utils/vein-line-log')
       const lines = stripRun(snapshotVeinLines())

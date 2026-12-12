@@ -87,6 +87,7 @@ const vein = useVeinEnroll()
 const veinRegistering = vein.registering
 const veinError = vein.error
 const veinNotice = vein.notice
+const veinStrictChoice = vein.strictChoice
 const veinRegistered = vein.registered
 const veinDisabledReason = vein.disabledReason
 const veinStrictEnroll = vein.strictEnroll
@@ -186,6 +187,7 @@ watch(() => selectedEmployee.value?.id, () => vein.reset())
               <p v-if="veinNotice" class="mt-2 text-sm text-blue-700 text-center">
                 {{ veinNotice }}
               </p>
+              <VeinEnrollStrictChoice v-if="veinStrictChoice" :choice="veinStrictChoice" @choose="vein.chooseStrict" />
               <p v-if="veinError" class="mt-2 text-sm text-red-600 text-center whitespace-pre-line">
                 {{ veinError }}
               </p>

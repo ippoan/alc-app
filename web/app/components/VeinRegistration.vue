@@ -202,6 +202,7 @@ function next() {
         {{ vein.disabledReason.value }}
       </p>
       <p v-if="vein.notice.value" class="mt-2 text-sm text-blue-700 text-center">{{ vein.notice.value }}</p>
+      <VeinEnrollStrictChoice v-if="vein.strictChoice.value" :choice="vein.strictChoice.value" @choose="vein.chooseStrict" />
       <!-- 直前の 1 回の撮影の明るさ (撮れなかった回も)。暗い・明るすぎるときは置き方の案内 -->
       <p
         v-if="vein.brightness.value"
@@ -210,7 +211,7 @@ function next() {
       >
         明るさ {{ vein.brightness.value.gray }}: {{ VEIN_BRIGHTNESS_TEXT[vein.brightness.value.level] }}
       </p>
-      <!-- 撮った枚ごとの判定 (○ = 本人の他の枚と合う / × = 抜いた / … = まだ決められない) と、あと何枚か -->
+      <!-- 撮った枚ごとの判定 (○ = 本人の他の枚と合う / × = 抜いた / … = まだ決められない / 確認の撮影 = 6 枚の後の照合の撮影) と、あと何枚か -->
       <!-- 1 枚 1 行だと縦の短い画面で下が隠れるので、短い行は横に並べる (長い × の行は 1 行を取る) -->
       <div v-if="vein.shots.value.length" data-testid="vein-shots" class="mt-2 text-sm">
         <ul class="flex flex-wrap gap-x-4 gap-y-0.5">
@@ -220,7 +221,7 @@ function next() {
             :data-testid="`vein-shot-${shot.n}`"
             :class="shot.state === 'ok' ? 'text-green-700' : shot.state === 'ng' ? 'text-red-600' : 'text-gray-500'"
           >
-            {{ shot.n }} 枚目: {{ shot.state === 'ok' ? '○ 合っています' : shot.state === 'ng' ? (shot.reason === 'other' ? '× 他の人と似ています (使いません)' : '× 他の撮影と合いません (使いません)') : '… 判定待ち' }}
+            {{ shot.n }} 枚目: {{ shot.state === 'ok' ? '○ 合っています' : shot.state === 'ng' ? (shot.reason === 'other' ? '× 他の人と似ています (使いません)' : '× 他の撮影と合いません (使いません)') : shot.state === 'check' ? '確認の撮影' : '… 判定待ち' }}
           </li>
         </ul>
         <p v-if="vein.remaining.value > 0" data-testid="vein-remaining" class="mt-1 font-medium text-gray-700">あと {{ vein.remaining.value }} 枚</p>

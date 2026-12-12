@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { veinEnrollCoarse, composeVeinEnrollRecord, screenVeinEnrollOthers, veinEnrollVerify, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot, type VeinEnrollVerify } from '~/utils/vein-enroll-score'
+import { veinEnrollCoarse, composeVeinEnrollRecord, median, passesStrictLine, screenVeinEnrollOthers, veinEnrollOutliers, veinEnrollVerify, VeinEnrollScorer, VEIN_ENROLL_OUTLIER_MARGIN, VEIN_ENROLL_STRICT_COARSE_MAX, VEIN_ENROLL_STRICT_S2_MIN, type VeinEnrollCoarse, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot, type VeinEnrollVerify } from '~/utils/vein-enroll-score'
 
 // 採点の判断は印で決める偽の 1:1 (記録の 1 バイト目 = だれの指か。同じ印どうしだけ線 A を越える)
 const wasm = vi.hoisted(() => ({
@@ -233,5 +233,109 @@ describe('screenVeinEnrollOthers', () => {
     // 1: 合わない 0 / 2: 6 の 1 本だけ / 3: 4 本とも / 4: 3 本とも / 9: 読めない / 7: 1 本入り (相手が無く 1 本)
     expect(r.kept.map(o => o.slot)).toEqual([1, 2, 9, 7])
     expect(r.skipped).toBe(2)
+  })
+})
+
+describe('passesStrictLine (サーバーの passes と同じ厳しい線)', () => {
+  const r = (matched: boolean, s2: number) => ({ matched, scores: [80, 80, s2] as [number, number, number] })
+  it('★ verified かつ s2 >= 76 かつ粗い比較 <= 30。s2 が届かなければ粗い比較を出さない', () => {
+    expect(VEIN_ENROLL_STRICT_S2_MIN).toBe(76)
+    expect(VEIN_ENROLL_STRICT_COARSE_MAX).toBe(30)
+    const coarse = vi.fn(() => 30)
+    expect(passesStrictLine(r(true, 76), coarse)).toBe(true)
+    expect(passesStrictLine(r(true, 76), () => 31)).toBe(false)
+    expect(passesStrictLine(r(true, 76), () => null)).toBe(false)
+    coarse.mockClear()
+    expect(passesStrictLine(r(true, 75), coarse)).toBe(false)
+    expect(passesStrictLine(r(false, 90), coarse)).toBe(false)
+    expect(passesStrictLine(null, coarse)).toBe(false)
+    expect(coarse).not.toHaveBeenCalled()
+  })
+})
+
+describe('median', () => {
+  it('空は null、奇数は真ん中、偶数は真ん中 2 つの平均。並べ替えて取る (元は変えない)', () => {
+    expect(median([])).toBeNull()
+    const xs = [50, 10, 30]
+    expect(median(xs)).toBe(30)
+    expect(xs).toEqual([50, 10, 30])
+    expect(median([40, 10])).toBe(25)
+  })
+})
+
+describe('veinEnrollOutliers (照合の中央値が他の枚の中央値の中央値より 20 以上大きい枚)', () => {
+  it('★ 実例: 1 枚だけ中央値 72、他は 33〜50 → その枚だけ。差の大きい順', () => {
+    expect(VEIN_ENROLL_OUTLIER_MARGIN).toBe(20)
+    const meds = new Map<number, number | null>([[1, 33], [2, 40], [3, 45], [4, 50], [5, 72], [6, 38]])
+    expect(veinEnrollOutliers(meds)).toEqual([{ id: 5, median: 72, excess: 32 }])
+    // 2 枚外れる: 差の大きい順
+    const two = new Map<number, number | null>([[1, 30], [2, 30], [3, 30], [4, 55], [5, 80], [6, 30]])
+    expect(veinEnrollOutliers(two).map(o => o.id)).toEqual([5, 4])
+  })
+  it('差がちょうど 20 は外れる、19 は外れない。測れない枚 (null) は外れる枚にも比べる相手にもしない。相手が居なければ外れない', () => {
+    expect(veinEnrollOutliers(new Map([[1, 30], [2, 30], [3, 50]]))).toEqual([{ id: 3, median: 50, excess: 20 }])
+    expect(veinEnrollOutliers(new Map([[1, 30], [2, 30], [3, 49]]))).toEqual([])
+    expect(veinEnrollOutliers(new Map<number, number | null>([[1, 30], [2, null], [3, 30], [4, 90]])).map(o => o.id)).toEqual([4])
+    expect(veinEnrollOutliers(new Map<number, number | null>([[1, 90], [2, null]]))).toEqual([])
+  })
+})
+
+describe('照合の撮影での差し替え (Refs ippoan/alc-app-s3#390)', () => {
+  /** 粗い比較: `<記録の枚の印>><撮影の印>` → 点数 (無ければ 0。null は出せない) */
+  const coarseBy = (table: Record<string, number | null>) => {
+    const fn = vi.fn<VeinEnrollCoarse>((e, s) => {
+      const v = table[`${e[0]}>${s[0]}`]
+      return v === undefined ? 0 : v
+    })
+    return fn
+  }
+
+  it('★ checkMedians: 記録の各枚を登録データ、照合の撮影を撮影にして粗い比較の中央値。同じ組は 1 回だけ計算する。照合の撮影が無ければ null', () => {
+    const coarse = coarseBy({ '4>1': 80, '4>2': 60, '4>3': null })
+    const scorer = new VeinEnrollScorer([], 'A', bySame, coarse)
+    const kept = [shot(1, 1), shot(2, 4)]
+    const checks = [shot(7, 1), shot(8, 2), shot(9, 3)]
+    expect([...scorer.checkMedians(kept, checks)]).toEqual([[1, 0], [2, 70]])
+    expect(coarse.mock.calls.map(([e, s]) => `${e[0]}>${s[0]}`)).toEqual(['1>1', '1>2', '1>3', '4>1', '4>2', '4>3'])
+    coarse.mockClear()
+    scorer.checkMedians(kept, checks)
+    expect(coarse).not.toHaveBeenCalled()
+    expect([...scorer.checkMedians(kept, [])]).toEqual([[1, null], [2, null]])
+  })
+
+  it('★ swapCandidate: 他の人に厳しい線で当たる撮影 (other)・残す枚と登録用の線で合わない撮影 (loose)・入れても外れる撮影 (out) は使わない', () => {
+    // 他の人の記録 (印 3) は印 3 の撮影に厳しい線で当たる。印 5 は本人 (印 1) とゆるい線で合うが、照合の撮影から外れる
+    const verify: VeinEnrollVerify = (e, s) => {
+      const pair = `${e[0]}>${s[0]}`
+      if (e[0] === s[0] || ['1>3', '1>5'].includes(pair)) return { matched: true, scores: [80, 80, 90] }
+      return { matched: false, scores: [10, 10, 10] }
+    }
+    const coarse = coarseBy({ '4>3': 80, '4>2': 80, '5>3': 70, '5>2': 70 })
+    const scorer = new VeinEnrollScorer([other(10, 3)], 'A', verify, coarse)
+    const kept = [1, 2, 3, 4, 6].map(id => shot(id, 1)).concat([shot(5, 4)])
+    // 照合の撮影: 7 = 他の人に当たる (印 3)、8 = 本人と合わない (印 2)、9 = 入れても外れる (印 5)
+    const checks = [shot(7, 3), shot(8, 2), shot(9, 5)]
+    const r = scorer.swapCandidate(kept, 5, checks)
+    expect(r.chosen).toBeNull()
+    expect(r.rejected).toEqual([
+      { id: 7, reason: 'other', median: null },
+      { id: 8, reason: 'loose', median: null },
+      { id: 9, reason: 'out', median: 70 },
+    ])
+    expect(scorer.othersHit(checks[0]!)).toMatchObject({ id: 7, reason: 'other', slot: 10 })
+    expect(scorer.othersHit(checks[1]!)).toBeNull()
+  })
+
+  it('★ swapCandidate: 合う候補が複数なら、入れた後の中央値が小さいもの。候補以外の照合の撮影が無ければ測れないので使わない', () => {
+    const coarse = coarseBy({ '4>1': 80, '6>1': 15 })
+    const scorer = new VeinEnrollScorer([], 'A', (e, s) => ({ matched: true, scores: (e[0] === 4 || s[0] === 4) ? [10, 10, 10] : [80, 80, 90] }), coarse)
+    const kept = [1, 2, 3, 4, 6].map(id => shot(id, 1)).concat([shot(5, 4)])
+    // 7 (印 6): 他の照合の撮影 (印 1) との中央値 15。8 (印 1): 0 → 8 を選ぶ
+    const r = scorer.swapCandidate(kept, 5, [shot(7, 6), shot(8, 1), shot(9, 1)])
+    expect(r.chosen?.shot.id).toBe(8)
+    expect(r.chosen?.median).toBe(0)
+    expect(r.rejected).toEqual([])
+    // 照合の撮影が 1 枚だけ: その 1 枚を入れると測る撮影が無い
+    expect(scorer.swapCandidate(kept, 5, [shot(10, 1)])).toEqual({ chosen: null, rejected: [{ id: 10, reason: 'out', median: null }] })
   })
 })
