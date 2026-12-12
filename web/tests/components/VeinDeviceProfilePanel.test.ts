@@ -431,6 +431,57 @@ describe('VeinDeviceProfilePanel', () => {
       expect(w.find(sel('-run')).text()).toBe('置き換える')
     })
 
+    const WEAK = {
+      weak_index: 2, weak_stats: { passes: 1, coarse_median: 9 },
+      entries: [
+        { index: 0, passes: 8, coarse_median: 3 },
+        { index: 1, passes: 7, coarse_median: null },
+        { index: 2, passes: 1, coarse_median: 9 },
+      ],
+    }
+    async function sentAndChecked(answer: unknown) {
+      const w = await measured()
+      await w.find('[data-testid="vein-profile-send"]').trigger('click')
+      await flushPromises()
+      replaceMock.mockResolvedValueOnce(answer)
+      await w.find(sel('-check')).trigger('click')
+      await flushPromises()
+      return w
+    }
+    const entryRows = (w: Awaited<ReturnType<typeof measured>>) => w.findAll(`${sel('-entries')} tbody tr`)
+
+    it('★ 提案が無くても弱い枚と枚ごとの表を出し、その下に理由を出す', async () => {
+      const w = await sentAndChecked({ proposal: null, reason: 'no_fitting_shot', ...WEAK })
+      expect(w.find(sel('-weak')).text().replace(/\s+/g, ' ')).toBe('記録の 3 枚目がいちばん合いません (合格 1 回・中央値 9)')
+      const rows = entryRows(w)
+      expect(rows.map(r => r.findAll('td').map(td => td.text()))).toEqual([
+        ['1', '8', '3'],
+        ['2', '7', '—'],
+        ['3', '1', '9'],
+      ])
+      expect(rows.map(r => r.attributes('data-weak'))).toEqual([undefined, undefined, 'true'])
+      expect(rows[2]!.classes()).toContain('bg-amber-100')
+      expect(w.find(sel('-reason')).text()).toBe('入れられる撮影がありません (どの回も他の枚と合いきっていません)。登録し直してください')
+      expect(w.html().indexOf('vein-profile-replace-entries')).toBeLessThan(w.html().indexOf('vein-profile-replace-reason'))
+      expect(w.find(sel('-proposal')).exists()).toBe(false)
+    })
+
+    it('★ 提案があっても弱い枚と表を出し、提案の文は置き換えの前後だけにする', async () => {
+      const w = await sentAndChecked({ proposal: { ...PROPOSAL, weak_index: 2 }, ...WEAK })
+      expect(w.find(sel('-weak')).text().replace(/\s+/g, ' ')).toBe('記録の 3 枚目がいちばん合いません (合格 1 回・中央値 9)')
+      expect(entryRows(w)).toHaveLength(3)
+      expect(w.find(sel('-proposal')).text().replace(/\s+/g, ' ')).toBe('9 回目の撮影で置き換えると、合格 3/10 → 8/10 になります')
+      expect(w.find(sel('-reason')).exists()).toBe(false)
+      expect(w.find(sel('-run')).exists()).toBe(true)
+    })
+
+    it('★ 古い worker (弱い枚・枚ごとの欄が無い) は今までどおりの表示', async () => {
+      const w = await sentAndChecked({ proposal: null, reason: 'no_fitting_shot' })
+      expect(w.find(sel('-weak')).exists()).toBe(false)
+      expect(w.find(sel('-entries')).exists()).toBe(false)
+      expect(w.find(sel('-reason')).text()).toBe('入れられる撮影がありません (どの回も他の枚と合いきっていません)。登録し直してください')
+    })
+
     it('★ 置き換える: 確認ダイアログで取り消したら何もしない。承諾したら実行して「承認済み・この端末に書きました」', async () => {
       const confirmMock = vi.fn(() => false)
       vi.stubGlobal('confirm', confirmMock)

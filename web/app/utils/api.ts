@@ -1425,9 +1425,21 @@ export interface VeinRecordReplaceProposal {
 /** 提案が無い理由: 置き換えても良くならない / 撮れた回が少なすぎる / 残す枚と合いきる撮影が無い */
 export type VeinRecordReplaceReason = 'no_improvement' | 'too_few_shots' | 'no_fitting_shot'
 
+/** 記録の 1 枚が診断の回とどれだけ合ったか (`index` は 0 始まり) */
+export interface VeinRecordReplaceEntry {
+  index: number
+  passes: number
+  coarse_median: number | null
+}
+
 export interface VeinRecordReplaceDryRun {
   proposal: VeinRecordReplaceProposal | null
   reason?: VeinRecordReplaceReason
+  /** いちばん合わない枚 (0 始まり)。提案の有無にかかわらず返す。古い worker は返さない */
+  weak_index?: number
+  weak_stats?: VeinRecordReplaceProposal['weak_stats']
+  /** 記録の枚それぞれの合い方。古い worker は返さない */
+  entries?: VeinRecordReplaceEntry[]
 }
 
 /** 置き換えた結果。`approved` = すぐ配る世代 / `pending` = 管理者の承認を待つ世代 */

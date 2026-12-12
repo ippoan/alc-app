@@ -461,6 +461,32 @@ describe('useVeinDeviceProfile — 結果を送信 (Refs ippoan/alc-app-s3#390)'
       expect(m.replaceReason.value).toBeNull()
     })
 
+    it('★ 弱い枚と枚ごとの合い方を持つ (提案の有無にかかわらず)。欄が欠けた古い応答・置き換えた後・調べ直しは null', async () => {
+      const m = await sent()
+      await m.send()
+      const entries = [{ index: 0, passes: 8, coarse_median: 3 }, { index: 1, passes: 1, coarse_median: null }]
+      replaceMock.mockResolvedValueOnce({ proposal: null, reason: 'no_fitting_shot', weak_index: 1, weak_stats: { passes: 1, coarse_median: null }, entries })
+      await m.checkReplace()
+      expect(m.replaceWeak.value).toEqual({ index: 1, stats: { passes: 1, coarse_median: null }, entries })
+      // weak_index だけ・entries だけでは出さない
+      replaceMock.mockResolvedValueOnce({ proposal: null, weak_index: 1, weak_stats: { passes: 1, coarse_median: null } })
+      await m.checkReplace()
+      expect(m.replaceWeak.value).toBeNull()
+      replaceMock.mockResolvedValueOnce({ proposal: null, weak_stats: { passes: 1, coarse_median: null }, entries })
+      await m.checkReplace()
+      expect(m.replaceWeak.value).toBeNull()
+      replaceMock.mockResolvedValueOnce({ proposal: null, weak_index: 0, entries })
+      await m.checkReplace()
+      expect(m.replaceWeak.value).toBeNull()
+      // 提案ありでも持つ。置き換えたら消す
+      replaceMock.mockResolvedValueOnce({ proposal: PROPOSAL, weak_index: 0, weak_stats: { passes: 8, coarse_median: 3 }, entries })
+        .mockResolvedValueOnce({ ...DONE, generation_state: 'pending' })
+      await m.checkReplace()
+      expect(m.replaceWeak.value?.index).toBe(0)
+      await m.replace()
+      expect(m.replaceWeak.value).toBeNull()
+    })
+
     it('★ 提案が無ければ理由を持つ (理由が無い応答は「良くならない」)。調べられなければ理由を出す', async () => {
       const m = await sent()
       await m.send()

@@ -17,7 +17,7 @@
  */
 
 import { computed, ref } from 'vue'
-import { bytesToBase64, getVeinEnrollTrails, postVeinDiagnosisReport, postVeinRecordReplace, postVeinShotDetail, type RequestTokenScope, type VeinDiagnosisReport, type VeinEnrollTrail, type VeinRecordReplaceProposal, type VeinRecordReplaceReason, type VeinRecordReplaceResult } from '~/utils/api'
+import { bytesToBase64, getVeinEnrollTrails, postVeinDiagnosisReport, postVeinRecordReplace, postVeinShotDetail, type RequestTokenScope, type VeinDiagnosisReport, type VeinEnrollTrail, type VeinRecordReplaceEntry, type VeinRecordReplaceProposal, type VeinRecordReplaceReason, type VeinRecordReplaceResult } from '~/utils/api'
 import { loadVeinModuleEntries } from '~/utils/vein-db'
 import { onVeinLine } from '~/utils/vein-line-log'
 import type { VeinShotDetailEntry } from '~/utils/api'
@@ -284,6 +284,8 @@ export function useVeinDeviceProfile(opts: {
   const proposal = ref<VeinRecordReplaceProposal | null>(null)
   /** 提案が無い理由 */
   const replaceReason = ref<VeinRecordReplaceReason | null>(null)
+  /** いちばん合わない枚と、枚それぞれの合い方 (提案の有無にかかわらず。古い worker は返さないので null) */
+  const replaceWeak = ref<{ index: number; stats: VeinRecordReplaceProposal['weak_stats']; entries: VeinRecordReplaceEntry[] } | null>(null)
   const replacing = ref(false)
   const replaceResult = ref<VeinRecordReplaceResult | null>(null)
   /** 調べる・置き換えるが失敗した理由 */
@@ -297,6 +299,7 @@ export function useVeinDeviceProfile(opts: {
     sentRun = null
     proposal.value = null
     replaceReason.value = null
+    replaceWeak.value = null
     replaceResult.value = null
     replaceError.value = null
     replaceWritten.value = false
@@ -312,12 +315,16 @@ export function useVeinDeviceProfile(opts: {
     replaceChecking.value = true
     proposal.value = null
     replaceReason.value = null
+    replaceWeak.value = null
     replaceResult.value = null
     replaceError.value = null
     try {
       const got = await postVeinRecordReplace({ employee_id: sentRun.employeeId, run_id: sentRun.runId, dry_run: true }, opts.scope)
       proposal.value = got.proposal
       replaceReason.value = got.proposal ? null : got.reason ?? 'no_improvement'
+      replaceWeak.value = got.weak_index !== undefined && got.weak_stats && got.entries
+        ? { index: got.weak_index, stats: got.weak_stats, entries: got.entries }
+        : null
     }
     catch (e) {
       replaceError.value = messageOf(e)
@@ -342,6 +349,7 @@ export function useVeinDeviceProfile(opts: {
       const got = await postVeinRecordReplace({ employee_id: target.employeeId, run_id: target.runId, dry_run: false }, opts.scope)
       replaceResult.value = got
       proposal.value = null
+      replaceWeak.value = null
       if (got.generation_state === 'approved' && opts.modulePort) {
         try {
           const slot = await prepareVeinModuleRecord(opts.modulePort, target.employeeId, opts.scope)
@@ -363,6 +371,6 @@ export function useVeinDeviceProfile(opts: {
 
   return {
     shots, busy, guide, error, profile, run, stop, trails, trailsError, trailsLoading, loadTrails, send, sending, sentAt, sendError,
-    checkReplace, replace, replaceChecking, proposal, replaceReason, replacing, replaceResult, replaceError, replaceWritten, replaceWriteError,
+    checkReplace, replace, replaceChecking, proposal, replaceReason, replaceWeak, replacing, replaceResult, replaceError, replaceWritten, replaceWriteError,
   }
 }

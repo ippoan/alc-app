@@ -233,10 +233,33 @@ function confirmReplace(): void {
       <button class="px-4 py-2 rounded-md text-sm font-medium border border-blue-600 text-blue-700 disabled:opacity-40" :disabled="!canCheckReplace" data-testid="vein-profile-replace-check" @click="measure.checkReplace()">記録の弱い 1 枚を調べる</button>
       <p v-if="measure.replaceChecking.value" class="text-gray-600" data-testid="vein-profile-replace-status">調べています…</p>
       <p v-if="measure.replaceError.value" class="text-red-700" data-testid="vein-profile-replace-error">できませんでした ({{ measure.replaceError.value }})</p>
+      <template v-if="measure.replaceWeak.value">
+        <p data-testid="vein-profile-replace-weak">
+          記録の {{ measure.replaceWeak.value.index + 1 }} 枚目がいちばん合いません (合格 {{ measure.replaceWeak.value.stats.passes }} 回・中央値 {{ dash(measure.replaceWeak.value.stats.coarse_median) }})
+        </p>
+        <table class="w-full text-xs text-left border-collapse" data-testid="vein-profile-replace-entries">
+          <thead>
+            <tr class="border-b text-gray-600">
+              <th class="pr-2">枚</th><th class="pr-2">合格の回数</th><th>coarse の中央値</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="e in measure.replaceWeak.value.entries" :key="e.index" class="border-b"
+              :class="e.index === measure.replaceWeak.value.index ? 'bg-amber-100 font-bold text-amber-900' : ''"
+              :data-weak="e.index === measure.replaceWeak.value.index ? 'true' : undefined"
+            >
+              <td class="pr-2">{{ e.index + 1 }}</td>
+              <td class="pr-2">{{ e.passes }}</td>
+              <td>{{ dash(e.coarse_median) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
       <p v-if="measure.replaceReason.value" class="text-gray-700" data-testid="vein-profile-replace-reason">{{ REPLACE_REASON_LABEL[measure.replaceReason.value] }}</p>
       <template v-if="measure.proposal.value">
         <p data-testid="vein-profile-replace-proposal">
-          記録の {{ measure.proposal.value.weak_index + 1 }} 枚目がどの回ともあまり合いません (合格 {{ measure.proposal.value.weak_stats.passes }} 回・coarse 中央値 {{ dash(measure.proposal.value.weak_stats.coarse_median) }})。
+          <template v-if="!measure.replaceWeak.value">記録の {{ measure.proposal.value.weak_index + 1 }} 枚目がどの回ともあまり合いません (合格 {{ measure.proposal.value.weak_stats.passes }} 回・coarse 中央値 {{ dash(measure.proposal.value.weak_stats.coarse_median) }})。</template>
           {{ measure.proposal.value.pick_shot_n }} 回目の撮影で置き換えると、合格 {{ measure.proposal.value.before.passes }}/{{ measure.proposal.value.before.total }} → {{ measure.proposal.value.after.passes }}/{{ measure.proposal.value.after.total }} になります
         </p>
         <table class="w-full text-xs text-left border-collapse" data-testid="vein-profile-replace-table">
