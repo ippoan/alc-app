@@ -865,6 +865,16 @@ describe('VeinFleetManager', () => {
     expect(links[0]!.text()).toBe('履歴')
   })
 
+  it('見出しの横に「全端末の履歴」があり、端末を絞らずに指静脈の履歴を開く', async () => {
+    const wrapper = await mountManager()
+    const links = wrapper.findAll('[data-testid="vein-fleet-history-all"]')
+    expect(links).toHaveLength(1)
+    const url = new URL(links[0]!.attributes('href')!, 'https://x')
+    expect(url.pathname).toBe('/admin/vein-auth-log')
+    expect(url.searchParams.has('device_id')).toBe(false)
+    expect(links[0]!.text()).toBe('全端末の履歴')
+  })
+
   it('★ 端末ごとの「本の確認 (まとめて抜く)」で、承認済みの人の一覧を開き閉じできる', async () => {
     getVeinTrimCandidates.mockResolvedValue(null)
     const wrapper = await mountManager()

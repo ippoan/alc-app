@@ -477,9 +477,18 @@ function mismatch(d: VeinFleetDevice): boolean {
   <div class="space-y-4">
     <div class="flex items-center justify-between">
       <h2 class="text-lg font-bold text-gray-800">端末の指静脈</h2>
-      <button class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm" data-testid="vein-fleet-request" @click="requestLatest">
-        最新を取る
-      </button>
+      <div class="flex items-center gap-2">
+        <NuxtLink
+          to="/admin/vein-auth-log"
+          class="px-3 py-1.5 rounded-lg border border-gray-500 text-gray-700 text-sm"
+          data-testid="vein-fleet-history-all"
+        >
+          全端末の履歴
+        </NuxtLink>
+        <button class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm" data-testid="vein-fleet-request" @click="requestLatest">
+          最新を取る
+        </button>
+      </div>
     </div>
     <p v-if="listError" class="text-sm text-red-600" data-testid="vein-fleet-error">{{ listError }}</p>
     <p v-if="namesError" class="text-xs text-red-600" data-testid="vein-fleet-names-error">
