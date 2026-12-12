@@ -25,7 +25,7 @@ vi.mock('~/utils/vein-db', () => ({
   ],
 }))
 
-const { useVeinDeviceProfile, VEIN_PROFILE_RELEASE_MS, VEIN_PROFILE_NO_APPROVED, VEIN_ENROLL_TRAIL_LIMIT, VEIN_DIAGNOSIS_SHOT_LIMIT, VEIN_DIAGNOSIS_RESULTS_MAX } = await import('~/composables/useVeinDeviceProfile')
+const { useVeinDeviceProfile, VEIN_PROFILE_RELEASE_MS, VEIN_PROFILE_NO_APPROVED, VEIN_ENROLL_TRAIL_LIMIT, VEIN_DIAGNOSIS_SHOT_LIMIT, VEIN_DIAGNOSIS_RESULTS_MAX, VEIN_DIAGNOSIS_ERROR_MAX } = await import('~/composables/useVeinDeviceProfile')
 const { recordVeinLine } = await import('~/utils/vein-line-log')
 
 const CAPLOG = 'VEIN CAPLOG 0-Gray:155 | [0]-Ir:23,40 Gray:60 | XG_Create:0,973 | 0-Gray:67 | [0]-Ir:60,40 Gray:97 | XG_Create:0,733,126'
@@ -305,18 +305,74 @@ describe('useVeinDeviceProfile — 結果を送信 (Refs ippoan/alc-app-s3#390)'
     expect(body.results.shots).toHaveLength(VEIN_DIAGNOSIS_SHOT_LIMIT + 2)
   })
 
-  it('結果が大きすぎるときは cap / matchLog (読んだ値) を落とし、生の行は残す', async () => {
-    const big = Array.from({ length: 800 }, (_, i) => entry(i, 500))
-    detail.mockResolvedValue({ matched: true, scores: [60, 61, 80], rule: 'A', coarse: 2, entries: big, top10: null })
+  const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length
+
+  it('★ 日本語で UTF-8 のバイト数だけ上限を超えるときも、cap / matchLog (読んだ値) を落とす。生の行・entries は残す', async () => {
+    // まず小さい本文で、cap / matchLog を落とした後の大きさを測る
+    const top10 = (error: string) => ({ ...TOP10, error })
+    detail.mockResolvedValue({ matched: true, scores: [60, 61, 80], rule: 'A', coarse: 2, entries: [entry(0, 500)], top10: top10('') })
+    const probe = useVeinDeviceProfile({ port: port([{ id: 10, record: RECORD }]), sleep: async () => {} })
+    await probe.run('emp-a', 1)
+    await probe.send()
+    const small = sendMock.mock.calls[0]![0].results
+    const slimBytes = bytes({ ...small, shots: small.shots.map(({ cap: _c, matchLog: _m, ...rest }: Record<string, unknown>) => rest) })
+    // 落とした後はちょうど収まり、落とす前は超える長さの日本語 (1 文字 3 バイト)
+    const k = Math.floor((VEIN_DIAGNOSIS_RESULTS_MAX - slimBytes) / 3)
+    detail.mockResolvedValue({ matched: true, scores: [60, 61, 80], rule: 'A', coarse: 2, entries: [entry(0, 500)], top10: top10('あ'.repeat(k)) })
     const m = useVeinDeviceProfile({ port: port([{ id: 10, record: RECORD }]), sleep: async () => {} })
     await m.run('emp-a', 1)
     await m.send()
-    const shot = sendMock.mock.calls[0]![0].results.shots[0]
+    const results = sendMock.mock.calls[1]![0].results
+    const shot = results.shots[0]
     expect(shot).not.toHaveProperty('cap')
     expect(shot).not.toHaveProperty('matchLog')
     expect(shot.caplog_raw).toBe(RAW_CAP)
     expect(shot.matchlog_raw).toBe(RAW_MATCH)
-    expect(JSON.stringify(sendMock.mock.calls[0]![0].results).length).toBeGreaterThan(VEIN_DIAGNOSIS_RESULTS_MAX)
+    expect(shot.server.entries).toHaveLength(1)
+    // 文字数では上限の内、バイト数で収まっている
+    expect(JSON.stringify(results).length).toBeLessThan(VEIN_DIAGNOSIS_RESULTS_MAX)
+    expect(bytes(results)).toBeLessThanOrEqual(VEIN_DIAGNOSIS_RESULTS_MAX)
+  })
+
+  it('★ cap / matchLog を落としてもまだ超えるときは entries を落とす (top10・点数・生の行は残す)', async () => {
+    const big = Array.from({ length: 800 }, (_, i) => entry(i, 500))
+    detail.mockResolvedValue({ matched: true, scores: [60, 61, 80], rule: 'A', coarse: 2, entries: big, top10: TOP10 })
+    const m = useVeinDeviceProfile({ port: port([{ id: 10, record: RECORD }, { id: 10, record: null }]), sleep: async () => {} })
+    await m.run('emp-a', 2)
+    await m.send()
+    const results = sendMock.mock.calls[0]![0].results
+    const [s1, s2] = results.shots
+    expect(s1).not.toHaveProperty('cap')
+    expect(s1.server).not.toHaveProperty('entries')
+    expect(s1.server).toMatchObject({ matched: true, scores: [60, 61, 80], rule: 'A', coarse: 2, top10: TOP10 })
+    expect(s1.caplog_raw).toBe(RAW_CAP)
+    expect(s1.matchlog_raw).toBe(RAW_MATCH)
+    // 記録が届かなかった回はサーバーの結果なしのまま
+    expect(s2.server).toBeNull()
+    expect(bytes(results)).toBeLessThanOrEqual(VEIN_DIAGNOSIS_RESULTS_MAX)
+  })
+
+  it('entries を落としてもまだ超えるときは、そのまま送る (受け側が断れば送信できなかったと出す)', async () => {
+    detail.mockResolvedValue({ matched: true, scores: [60, 61, 80], rule: 'A', coarse: 2, entries: [entry(0, 500)], top10: { ...TOP10, error: 'あ'.repeat(30_000) } })
+    const m = useVeinDeviceProfile({ port: port([{ id: 10, record: RECORD }]), sleep: async () => {} })
+    await m.run('emp-a', 1)
+    sendMock.mockRejectedValueOnce(new Error('HTTP 413'))
+    await m.send()
+    const results = sendMock.mock.calls[0]![0].results
+    expect(results.shots[0].server).not.toHaveProperty('entries')
+    expect(bytes(results)).toBeGreaterThan(VEIN_DIAGNOSIS_RESULTS_MAX)
+    expect(m.sendError.value).toBe('HTTP 413')
+  })
+
+  it('★ 各回の error は先頭 200 文字に切り詰めて送る (画面の値はそのまま)', async () => {
+    const long = `HTTP 500 ${'x'.repeat(500)}`
+    const m = useVeinDeviceProfile({ port: port([new Error(long)]), sleep: async () => {} })
+    await m.run('emp-a', 1)
+    await m.send()
+    const sent = sendMock.mock.calls[0]![0].results.shots[0].error
+    expect(sent).toHaveLength(VEIN_DIAGNOSIS_ERROR_MAX)
+    expect(sent).toBe(long.slice(0, VEIN_DIAGNOSIS_ERROR_MAX))
+    expect(m.shots.value[0]!.error).toBe(long)
   })
 
   it('★ 送れなければ理由を持ち、送信中は重ねて送らない。1 回も置いていない・計測中は送らない', async () => {

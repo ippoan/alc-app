@@ -36,8 +36,17 @@ export const VEIN_PROFILE_NO_APPROVED = 'サーバーに承認済みの記録が
 
 /** 送る撮影の上限 (枚) */
 export const VEIN_DIAGNOSIS_SHOT_LIMIT = 20
-/** 結果の本文がこれを超えそうなら、生の行から読める値 (cap / matchLog) を落とす */
+/**
+ * 結果の本文 (JSON の UTF-8 のバイト数) の目安。超えたら生の行から読める値 (cap / matchLog) を落とし、まだ超えたら
+ * 各回の `server.entries` を落とす (受け側は 65,536 バイトを超えると 413)
+ */
 export const VEIN_DIAGNOSIS_RESULTS_MAX = 60_000
+/** 各回の `error` は先頭この文字数まで送る (API の応答本文が丸ごと入るのを防ぐ) */
+export const VEIN_DIAGNOSIS_ERROR_MAX = 200
+
+function jsonBytes(v: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(v)).length
+}
 
 /** 行の中の `tag` の後ろ (生の本文)。無ければ null (シリアルの行は原子的でないので行頭とは限らない) */
 function rawAfter(line: string, tag: string): string | null {
@@ -215,7 +224,7 @@ export function useVeinDeviceProfile(opts: {
         matchLog: s.matchLog,
         module: s.module,
         moduleJudgment: s.moduleJudgment,
-        error: s.error,
+        error: s.error === null ? null : s.error.slice(0, VEIN_DIAGNOSIS_ERROR_MAX),
         server: s.server === null
           ? null
           : { matched: s.server === 'match', rule: s.rule, scores: s.scores, coarse: s.coarse, entries: s.entries, top10: s.top10 },
@@ -223,8 +232,16 @@ export function useVeinDeviceProfile(opts: {
     })
     let results: VeinDiagnosisReport['results'] = { app_version: opts.appVersion, count: shots.value.length, shots: full }
     // 大きすぎるときは生の行から読める値を落とす (生の行は残す)
-    if (JSON.stringify(results).length > VEIN_DIAGNOSIS_RESULTS_MAX) {
-      results = { ...results, shots: full.map(({ cap: _c, matchLog: _m, ...rest }) => rest) }
+    if (jsonBytes(results) > VEIN_DIAGNOSIS_RESULTS_MAX) {
+      const slim = full.map(({ cap: _c, matchLog: _m, ...rest }) => rest)
+      results = { ...results, shots: slim }
+      // まだ超えるなら本人の記録の 1 枚ずつ (entries) を落とす (top10・点数・生の行は残す)。それでも超えたらそのまま送る
+      if (jsonBytes(results) > VEIN_DIAGNOSIS_RESULTS_MAX) {
+        results = {
+          ...results,
+          shots: slim.map(x => ({ ...x, server: x.server === null ? null : (({ entries: _e, ...sv }) => sv)(x.server) })),
+        }
+      }
     }
     return { run_id: runId, employee_id: runEmployeeId, results, shot_images: [...shotImages] }
   }
