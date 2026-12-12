@@ -186,7 +186,7 @@ watch(() => selectedEmployee.value?.id, () => vein.reset())
               <p v-if="veinNotice" class="mt-2 text-sm text-blue-700 text-center">
                 {{ veinNotice }}
               </p>
-              <p v-if="veinError" class="mt-2 text-sm text-red-600 text-center">
+              <p v-if="veinError" class="mt-2 text-sm text-red-600 text-center whitespace-pre-line">
                 {{ veinError }}
               </p>
             </template>

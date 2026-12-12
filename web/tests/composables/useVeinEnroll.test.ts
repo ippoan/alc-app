@@ -2,11 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, readonly, defineComponent, h } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { useVeinEnroll, veinBrightnessLevel, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE } from '~/composables/useVeinEnroll'
+import { useVeinEnroll, veinBrightnessLevel, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE, VEIN_ENROLL_RETRY_HINT } from '~/composables/useVeinEnroll'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { VEIN_IDENTIFY_KEEP_UNSUPPORTED, veinRecordHash } from '~/utils/vein-module'
 import { VEIN_ENROLL_KEEP } from '~/utils/vein-enroll-score'
 import { BIOMETRIC_CONSENT_VERSION } from '~/utils/biometric-consent'
+
+/** 登録の失敗の文言 (最後に薬指の案内が付く。Refs ippoan/alc-app#953) */
+const withHint = (m: string) => `${m}\n${VEIN_ENROLL_RETRY_HINT}`
 
 /**
  * 指静脈の登録手順 (Refs ippoan/vein-match#20)。画面からは押せない呼び方
@@ -188,7 +191,9 @@ describe('useVeinEnroll', () => {
     veinSay.mockImplementation(async (x: string) => { if (x === 'FAILED') throw new Error('NO_PORT') })
     await vein.enroll('emp-test-1')
     await flushPromises()
-    expect(vein.error.value).toBe('指静脈登録エラー')
+    expect(vein.error.value).toBe(withHint('指静脈登録エラー'))
+    // 失敗の種類を問わず、最後の行に薬指の案内が付く (Refs ippoan/alc-app#953)
+    expect(vein.error.value!.split('\n').at(-1)).toBe('通らないときは薬指で登録してください')
     expect(vein.registering.value).toBe(false)
     vein.reset()
     expect(vein.error.value).toBeNull()
@@ -391,7 +396,7 @@ describe('useVeinEnroll', () => {
         const vein = await setup()
         await vein.enroll('emp-test-1')
         expect(veinEnroll).toHaveBeenCalledTimes(10)
-        expect(vein.error.value).toBe(VEIN_ENROLL_NOT_ENOUGH_MESSAGE)
+        expect(vein.error.value).toBe(withHint(VEIN_ENROLL_NOT_ENOUGH_MESSAGE))
         expect(vein.registered.value).toBe(false)
         expect(putVeinModuleRecordMock).not.toHaveBeenCalled()
         expect(veinSyncWrite).not.toHaveBeenCalled()
@@ -408,7 +413,7 @@ describe('useVeinEnroll', () => {
         takes(Array(10).fill(7))
         const vein = await setup()
         await vein.enroll('emp-test-1')
-        expect(vein.error.value).toBe(VEIN_ENROLL_NEAR_OTHER_MESSAGE)
+        expect(vein.error.value).toBe(withHint(VEIN_ENROLL_NEAR_OTHER_MESSAGE))
         const log = await lines()
         expect(log.at(-1)).toBe('PC VEIN ENROLL FAIL reason=not_enough kept=0 total=10 self=0 other=10')
       })
@@ -482,7 +487,7 @@ describe('useVeinEnroll', () => {
         vein.reset()
         vein.agreeConsent()
         await vein.enroll('emp-test-1')
-        expect(vein.error.value).toBe(VEIN_ENROLL_NOT_ENOUGH_MESSAGE)
+        expect(vein.error.value).toBe(withHint(VEIN_ENROLL_NOT_ENOUGH_MESSAGE))
         expect(veinLogUpload).toHaveBeenCalledTimes(1)
 
         // 成功したときも上げる (失敗と同じ)。上げられなくても成功のまま
@@ -644,7 +649,7 @@ describe('useVeinEnroll', () => {
         getVeinModuleTemplatesMock.mockRejectedValue(new Error('API エラー (503)'))
         const vein = await setup()
         await vein.enroll('emp-test-1')
-        expect(vein.error.value).toBe(VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE)
+        expect(vein.error.value).toBe(withHint(VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE))
         expect(veinEnroll).not.toHaveBeenCalled()
         expect(db.deleteVeinModuleEntry).not.toHaveBeenCalled()
         expect(veinSay).toHaveBeenLastCalledWith('FAILED')
@@ -660,7 +665,7 @@ describe('useVeinEnroll', () => {
         const vein = await setup()
         await vein.enroll('emp-test-1')
         // 印 3 どうしも読めず (null) どの枚も合わないので、10 回まで撮って足りない
-        expect(vein.error.value).toBe(VEIN_ENROLL_NOT_ENOUGH_MESSAGE)
+        expect(vein.error.value).toBe(withHint(VEIN_ENROLL_NOT_ENOUGH_MESSAGE))
 
         // 採点は通るが、組み直しで読めない
         fakeWasm.scoreTable = {}
@@ -669,7 +674,7 @@ describe('useVeinEnroll', () => {
         veinSyncClear.mockClear()
         vein.reset(); vein.agreeConsent()
         await vein.enroll('emp-test-1')
-        expect(vein.error.value).toBe('撮った指の記録を読めませんでした')
+        expect(vein.error.value).toBe(withHint('撮った指の記録を読めませんでした'))
         expect(veinSyncClear).toHaveBeenCalledWith(11)
         expect(putVeinModuleRecordMock).not.toHaveBeenCalled()
       })
@@ -678,7 +683,7 @@ describe('useVeinEnroll', () => {
         veinSyncWrite.mockRejectedValue(new Error('RC=01'))
         const vein = await setup()
         await vein.enroll('emp-test-1')
-        expect(vein.error.value).toBe('RC=01')
+        expect(vein.error.value).toBe(withHint('RC=01'))
         expect(veinSyncClear).toHaveBeenCalledWith(11)
         expect(putVeinModuleRecordMock).not.toHaveBeenCalled()
       })
@@ -735,7 +740,7 @@ describe('useVeinEnroll', () => {
       const vein = await setup()
       await vein.enroll('emp-test-1')
       expect(veinEnroll).not.toHaveBeenCalled()
-      expect(vein.error.value).toBe(VEIN_ENROLL_FULL_MESSAGE)
+      expect(vein.error.value).toBe(withHint(VEIN_ENROLL_FULL_MESSAGE))
     })
 
     it('ERR VEIN RETAKE は「もう一度、最初から登録してください」で終える (繰り返さない)', async () => {
@@ -743,7 +748,7 @@ describe('useVeinEnroll', () => {
       const vein = await setup()
       await vein.enroll('emp-test-1')
       expect(veinEnroll).toHaveBeenCalledTimes(1)
-      expect(vein.error.value).toBe(VEIN_ENROLL_RETAKE_MESSAGE)
+      expect(vein.error.value).toBe(withHint(VEIN_ENROLL_RETAKE_MESSAGE))
       // 途中の記録はモジュールに残さない
       expect(veinSyncClear).toHaveBeenCalledWith(11)
       expect(veinSay).toHaveBeenLastCalledWith('FAILED')
@@ -755,14 +760,14 @@ describe('useVeinEnroll', () => {
       const vein = await setup()
       await vein.enroll('emp-test-1')
       expect(veinSyncClear).toHaveBeenCalledWith(11)
-      expect(vein.error.value).toBe(VEIN_ENROLL_RETAKE_MESSAGE)
+      expect(vein.error.value).toBe(withHint(VEIN_ENROLL_RETAKE_MESSAGE))
     })
 
     it('ほかの読み取りの失敗は reason のまま', async () => {
       veinEnroll.mockRejectedValue(new Error('TIMEOUT'))
       const vein = await setup()
       await vein.enroll('emp-test-1')
-      expect(vein.error.value).toBe('TIMEOUT')
+      expect(vein.error.value).toBe(withHint('TIMEOUT'))
       expect(putVeinModuleRecordMock).not.toHaveBeenCalled()
     })
 
@@ -772,7 +777,7 @@ describe('useVeinEnroll', () => {
       veinEnroll.mockRejectedValue(new Error('TIMEOUT'))
       const vein = await setup()
       await vein.enroll('emp-test-1')
-      expect(vein.error.value).toBe('TIMEOUT')
+      expect(vein.error.value).toBe(withHint('TIMEOUT'))
       expect(diag.appendDiag).toHaveBeenCalledWith('[vein] 登録に失敗: TIMEOUT')
       expect(warn).toHaveBeenCalledWith('[vein] 登録に失敗: TIMEOUT (status=- code=-)')
       warn.mockRestore()
@@ -801,7 +806,7 @@ describe('useVeinEnroll', () => {
       const vein = await setup()
       await vein.enroll('emp-test-1')
       expect(veinEnroll).toHaveBeenCalledTimes(10)
-      expect(vein.error.value).toBe(VEIN_ENROLL_NOT_ENOUGH_MESSAGE)
+      expect(vein.error.value).toBe(withHint(VEIN_ENROLL_NOT_ENOUGH_MESSAGE))
     })
 
     it('★ サーバーが断った理由 (状態・コード) を機体ログ (R2) とコンソールに揃えて残す (Refs ippoan/alc-app#813)', async () => {
@@ -848,7 +853,9 @@ describe('useVeinEnroll', () => {
         expect(veinIdentify).toHaveBeenCalledWith()
         expect(postVeinEnrollCollisionMock).toHaveBeenCalledWith('emp-test-1', 'emp-other', 10, 'default', null)
         expect(getEmployeeByIdMock).toHaveBeenCalledWith('emp-other', 'default')
-        expect(vein.error.value).toBe('試験 二郎 さんの登録と一致したため登録できませんでした。管理者に知らせました。管理者が対応したら、もう一度登録してください')
+        expect(vein.error.value).toBe(withHint('試験 二郎 さんの登録と一致したため登録できませんでした。管理者に知らせました。管理者が対応したら、もう一度登録してください'))
+        // 重複 (RC=0A) の失敗にも薬指の案内を付ける (Refs ippoan/alc-app#953)
+        expect(vein.error.value!.endsWith(`\n${VEIN_ENROLL_RETRY_HINT}`)).toBe(true)
         expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 10 SENT')
         // 機体ログには相手の氏名を書かず、RC=0A とだけ残す (Refs ippoan/alc-app#813)
         const { snapshotVeinLines } = await import('~/utils/vein-line-log')
@@ -870,7 +877,7 @@ describe('useVeinEnroll', () => {
         getEmployeeByIdMock.mockRejectedValue(new Error('API エラー (404)'))
         const vein = await setup()
         await vein.enroll('emp-test-1')
-        expect(vein.error.value).toBe('別の人の登録と一致したため登録できませんでした。管理者に連絡してください。管理者が対応したら、もう一度登録してください')
+        expect(vein.error.value).toBe(withHint('別の人の登録と一致したため登録できませんでした。管理者に連絡してください。管理者が対応したら、もう一度登録してください'))
         expect(diag.appendDiag).toHaveBeenCalledWith('PC VEIN COLLISION 10 no_recipients')
       })
 
@@ -976,7 +983,7 @@ describe('useVeinEnroll', () => {
       const vein = await setup()
       await vein.enroll('emp-test-1')
       expect(veinSyncClear).toHaveBeenCalledWith(11)
-      expect(vein.error.value).toBe(VEIN_ENROLL_FULL_MESSAGE)
+      expect(vein.error.value).toBe(withHint(VEIN_ENROLL_FULL_MESSAGE))
       expect(db.putVeinModuleEntry).not.toHaveBeenCalled()
     })
 
@@ -987,7 +994,7 @@ describe('useVeinEnroll', () => {
       const vein = await setup()
       await vein.enroll('emp-test-1')
       expect(veinSyncClear).toHaveBeenCalledWith(11)
-      expect(vein.error.value).toBe('記録が空です')
+      expect(vein.error.value).toBe(withHint('記録が空です'))
     })
   })
 })

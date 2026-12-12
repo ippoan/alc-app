@@ -225,7 +225,7 @@ function next() {
         </ul>
         <p v-if="vein.remaining.value > 0" data-testid="vein-remaining" class="mt-1 font-medium text-gray-700">あと {{ vein.remaining.value }} 枚</p>
       </div>
-      <p v-if="vein.error.value" class="mt-2 text-sm text-red-600 text-center">{{ vein.error.value }}</p>
+      <p v-if="vein.error.value" class="mt-2 text-sm text-red-600 text-center whitespace-pre-line">{{ vein.error.value }}</p>
       <button
         v-if="!vein.registering.value"
         class="w-full mt-3 px-4 py-2 text-sm text-gray-600 hover:underline"
