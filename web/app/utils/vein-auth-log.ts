@@ -1,15 +1,9 @@
 /**
- * 端末ごとの指静脈の認証の記録 (タイムカードの形) の見せ方。`/admin/vein-auth-log` が使う。
- * 記録そのものは alc-vein-worker の `GET /vein/auth-log` (認証ログ `vein_auth_shots` を読む。90 日で消える)。
+ * 指静脈の履歴 (全端末の照合と登録を時刻順に 1 本) の見せ方。`/admin/vein-auth-log` が使う。
+ * 記録そのものは alc-vein-worker の `GET /vein/auth-log` (90 日で消える)。古いサーバーは照合だけを
+ * `kind` などの欄なしで返すので、無い欄は照合として扱う (Refs ippoan/alc-app#953)。
  */
 import type { ApiVeinAuthLogEntry } from '~/utils/api'
-
-/** 端末 1 台ぶんの 1 日の記録 (古い順) */
-export interface VeinAuthLogDevice {
-  deviceId: string
-  deviceName: string
-  entries: ApiVeinAuthLogEntry[]
-}
 
 const JST_MS = 9 * 60 * 60 * 1000
 
@@ -25,31 +19,64 @@ export function jstClock(at: string): string {
   return new Date(t + JST_MS).toISOString().slice(11, 19)
 }
 
-/** 名前 (名簿に無ければ社員 ID の先頭 8 文字に「名簿に無い」を添える) */
-export function personLabel(e: Pick<ApiVeinAuthLogEntry, 'employee_id' | 'employee_name'>): string {
-  return e.employee_name || `名簿に無い人 (${e.employee_id.slice(0, 8)})`
+/** 社員の呼び名 (名簿に無ければ社員 ID の先頭 8 文字に「名簿に無い」を添える。ID も無ければ「誰か分からない」) */
+function nameOf(id: string | null | undefined, name: string | null | undefined): string {
+  if (name) return name
+  return id ? `名簿に無い人 (${id.slice(0, 8)})` : '誰か分からない'
 }
 
-/** モジュールの判定の語を画面の言葉にする (知らない語はそのまま) */
+/** 名前の欄 (1:N で誰にも当たらなかった照合は社員 ID が無い) */
+export function personLabel(e: Pick<ApiVeinAuthLogEntry, 'employee_id' | 'employee_name'>): string {
+  return nameOf(e.employee_id, e.employee_name)
+}
+
+/** モジュールの判定・登録の結果の語を画面の言葉にする (知らない語はそのまま) */
 export function resultLabel(result: string): string {
   switch (result) {
     case 'IDENTIFIED': return '本人'
     case 'NOMATCH': return '不一致'
     case 'ERROR': return 'エラー'
+    case 'success': return '登録 成功'
+    case 'failure': return '登録 失敗'
     default: return result
   }
 }
 
-/** 記録を端末ごとにまとめる。端末は名前の順、各端末の中は届いた順 (古い順) のまま */
-export function groupByDevice(entries: ApiVeinAuthLogEntry[]): VeinAuthLogDevice[] {
-  const byId = new Map<string, VeinAuthLogDevice>()
-  for (const e of entries) {
-    let d = byId.get(e.device_id)
-    if (!d) {
-      d = { deviceId: e.device_id, deviceName: e.device_name || e.device_id, entries: [] }
-      byId.set(e.device_id, d)
-    }
-    d.entries.push(e)
+/** 端末の欄 (名前が無ければ ID、どちらも無ければ「端末なし」) */
+export function deviceLabel(e: Pick<ApiVeinAuthLogEntry, 'device_id' | 'device_name'>): string {
+  return e.device_name || e.device_id || '端末なし'
+}
+
+/** 種類の欄 (`kind` が無い古い応答は照合) */
+export function kindLabel(e: Pick<ApiVeinAuthLogEntry, 'kind'>): string {
+  return e.kind === 'enroll' ? '登録' : '照合'
+}
+
+const OUTCOME_LABEL: Record<string, string> = {
+  pending: '承認待ち',
+  auto_approved: '自動承認',
+  device_pending: 'この端末だけ承認待ち',
+}
+
+/**
+ * 補足の欄。照合は「指紋互換で通過」と、本人以外の枠に当たったときの「<当たった人> に当たった」。
+ * 登録は失敗の理由・撮影回数と残した枚数・承認の扱い。何も無ければ空文字
+ */
+export function noteLabel(e: ApiVeinAuthLogEntry): string {
+  const notes: string[] = []
+  if (e.via === 'FP') notes.push('指紋互換で通過')
+  if (e.hit_employee_id && e.hit_employee_id !== e.employee_id) {
+    notes.push(`${nameOf(e.hit_employee_id, e.hit_employee_name)} に当たった`)
   }
-  return [...byId.values()].sort((a, b) => a.deviceName.localeCompare(b.deviceName, 'ja'))
+  if (e.reason) notes.push(e.reason)
+  if (e.shots != null) notes.push(`撮影 ${e.shots} 回`)
+  if (e.kept != null) notes.push(`${e.kept} 枚を残した`)
+  if (e.outcome) notes.push(OUTCOME_LABEL[e.outcome] ?? e.outcome)
+  return notes.join(' / ')
+}
+
+/** 全端末の記録を時刻の古い順に並べる (元の配列は変えない。同じ時刻・読めない時刻は届いた順のまま) */
+export function sortByTime(entries: ApiVeinAuthLogEntry[]): ApiVeinAuthLogEntry[] {
+  const t = (at: string): number => Date.parse(at) || 0
+  return [...entries].sort((a, b) => t(a.at) - t(b.at))
 }

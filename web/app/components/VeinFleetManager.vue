@@ -524,7 +524,7 @@ function mismatch(d: VeinFleetDevice): boolean {
           class="px-2 py-0.5 rounded border border-gray-500 text-gray-700 text-xs"
           data-testid="vein-fleet-auth-log"
         >
-          認証の記録
+          履歴
         </NuxtLink>
         <button
           v-if="d.entries.length"

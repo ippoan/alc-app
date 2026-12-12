@@ -855,14 +855,14 @@ describe('VeinFleetManager', () => {
     expect(links[0]!.text()).toBe('本を見る')
   })
 
-  it('端末ごとに「認証の記録」があり、その端末だけの認証の記録 (タイムカード) を開く', async () => {
+  it('端末ごとに「履歴」があり、その端末だけの指静脈の履歴を開く', async () => {
     const wrapper = await mountManager()
     const links = wrapper.findAll('[data-testid="vein-fleet-auth-log"]')
     expect(links).toHaveLength(1)
     const url = new URL(links[0]!.attributes('href')!, 'https://x')
     expect(url.pathname).toBe('/admin/vein-auth-log')
     expect(Object.fromEntries(url.searchParams)).toEqual({ device_id: 'devaaaaa-bbbb' })
-    expect(links[0]!.text()).toBe('認証の記録')
+    expect(links[0]!.text()).toBe('履歴')
   })
 
   it('★ 端末ごとの「本の確認 (まとめて抜く)」で、承認済みの人の一覧を開き閉じできる', async () => {

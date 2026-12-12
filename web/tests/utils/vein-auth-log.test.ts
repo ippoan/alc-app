@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { groupByDevice, jstClock, jstToday, personLabel, resultLabel } from '~/utils/vein-auth-log'
+import { deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, sortByTime } from '~/utils/vein-auth-log'
 import type { ApiVeinAuthLogEntry } from '~/utils/api'
 
-/** 端末ごとの認証の記録の見せ方。社員・端末はすべて合成値 */
+/** 指静脈の履歴の見せ方。社員・端末はすべて合成値 */
 
 function entry(over: Partial<ApiVeinAuthLogEntry>): ApiVeinAuthLogEntry {
   return {
@@ -28,28 +28,66 @@ describe('utils/vein-auth-log', () => {
     expect(jstClock('not-a-date')).toBe('not-a-date')
   })
 
-  it('personLabel は名前、名簿に無ければ社員 ID の先頭を添える', () => {
+  it('personLabel は名前、名簿に無ければ社員 ID の先頭を添え、ID も無ければ「誰か分からない」', () => {
     expect(personLabel(entry({}))).toBe('試験 一郎')
     expect(personLabel(entry({ employee_name: null }))).toBe('名簿に無い人 (aaaaaaaa)')
+    expect(personLabel(entry({ employee_id: null, employee_name: null }))).toBe('誰か分からない')
   })
 
-  it('resultLabel は判定の語を画面の言葉に (知らない語はそのまま)', () => {
-    expect(['IDENTIFIED', 'NOMATCH', 'ERROR', 'OTHER'].map(resultLabel)).toEqual(['本人', '不一致', 'エラー', 'OTHER'])
+  it('resultLabel は照合の判定と登録の結果を画面の言葉に (知らない語はそのまま)', () => {
+    expect(['IDENTIFIED', 'NOMATCH', 'ERROR', 'success', 'failure', 'OTHER'].map(resultLabel))
+      .toEqual(['本人', '不一致', 'エラー', '登録 成功', '登録 失敗', 'OTHER'])
   })
 
-  it('groupByDevice は端末ごとにまとめ、端末は名前の順・中は届いた順 (名前が無ければ id)', () => {
+  it('deviceLabel は名前、無ければ ID、どちらも無ければ「端末なし」(管理者の token で届いた登録)', () => {
+    expect(deviceLabel(entry({}))).toBe('事務所')
+    expect(deviceLabel(entry({ device_name: '' }))).toBe('alarm:01')
+    expect(deviceLabel(entry({ device_id: null, device_name: '' }))).toBe('端末なし')
+  })
+
+  it('kindLabel は kind が無い古い応答を照合として扱う', () => {
+    expect(kindLabel(entry({}))).toBe('照合')
+    expect(kindLabel(entry({ kind: 'auth' }))).toBe('照合')
+    expect(kindLabel(entry({ kind: 'enroll' }))).toBe('登録')
+  })
+
+  it('noteLabel: 欄が無い古い応答・本人に当たった照合は空', () => {
+    expect(noteLabel(entry({}))).toBe('')
+    expect(noteLabel(entry({ kind: 'auth', mode: 'verify', via: null, hit_employee_id: 'aaaaaaaa-0000-0000-0000-000000000001' }))).toBe('')
+  })
+
+  it('noteLabel: 指紋互換で通した回と、他人の枠に当たった回 (名簿に無ければ ID の先頭)', () => {
+    expect(noteLabel(entry({ via: 'FP' }))).toBe('指紋互換で通過')
+    expect(noteLabel(entry({ hit_employee_id: 'bbbbbbbb-0000', hit_employee_name: '試験 二郎' }))).toBe('試験 二郎 に当たった')
+    expect(noteLabel(entry({ module_result: 'IDENTIFIED', mode: 'identify', employee_id: null, employee_name: null, hit_employee_id: 'cccccccc-0000', hit_employee_name: null, via: 'FP' })))
+      .toBe('指紋互換で通過 / 名簿に無い人 (cccccccc) に当たった')
+  })
+
+  it('noteLabel: 登録は理由・撮影回数と残した枚数・承認の扱い (知らない扱いはそのまま)', () => {
+    const enroll = (over: Partial<ApiVeinAuthLogEntry>) => entry({ kind: 'enroll', module_result: 'success', ...over })
+    expect(noteLabel(enroll({ shots: 6, kept: 3, outcome: 'pending' }))).toBe('撮影 6 回 / 3 枚を残した / 承認待ち')
+    expect(noteLabel(enroll({ shots: 0, kept: 0, outcome: 'auto_approved' }))).toBe('撮影 0 回 / 0 枚を残した / 自動承認')
+    expect(noteLabel(enroll({ outcome: 'device_pending' }))).toBe('この端末だけ承認待ち')
+    expect(noteLabel(enroll({ outcome: 'other' }))).toBe('other')
+    expect(noteLabel(enroll({ module_result: 'failure', reason: '指の位置がずれています', shots: 4, kept: null, outcome: null })))
+      .toBe('指の位置がずれています / 撮影 4 回')
+  })
+
+  it('sortByTime は全端末を時刻の古い順に (元の配列は変えず、読めない時刻・同じ時刻は届いた順)', () => {
     const rows = [
-      entry({ at: '2026-12-11T00:00:01Z', device_id: 'alarm:02', device_name: '車庫' }),
-      entry({ at: '2026-12-11T00:00:02Z' }),
-      entry({ at: '2026-12-11T00:00:03Z', device_id: 'alarm:02', device_name: '車庫' }),
-      entry({ at: '2026-12-11T00:00:04Z', device_id: 'kiosk-9', device_name: '' }),
+      entry({ at: '2026-12-11T00:00:03Z', device_id: 'alarm:02' }),
+      entry({ at: '2026-12-11T00:00:01.500Z', device_id: 'kiosk-9', kind: 'enroll' }),
+      entry({ at: '2026-12-11T00:00:02+00:00' }),
+      entry({ at: '2026-12-11T00:00:02Z', device_id: 'alarm:02' }),
     ]
-    const groups = groupByDevice(rows)
-    expect(groups.map(g => [g.deviceName, g.entries.map(e => e.at.slice(-3))])).toEqual([
-      ['kiosk-9', ['04Z']],
-      ['事務所', ['02Z']],
-      ['車庫', ['01Z', '03Z']],
+    expect(sortByTime(rows).map(e => [e.at, e.device_id])).toEqual([
+      ['2026-12-11T00:00:01.500Z', 'kiosk-9'],
+      ['2026-12-11T00:00:02+00:00', 'alarm:01'],
+      ['2026-12-11T00:00:02Z', 'alarm:02'],
+      ['2026-12-11T00:00:03Z', 'alarm:02'],
     ])
-    expect(groupByDevice([])).toEqual([])
+    expect(rows[0]!.at).toBe('2026-12-11T00:00:03Z')
+    expect(sortByTime([entry({ at: 'x' }), entry({ at: 'y' })]).map(e => e.at)).toEqual(['x', 'y'])
+    expect(sortByTime([])).toEqual([])
   })
 })

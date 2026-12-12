@@ -6,7 +6,7 @@ import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import VeinAuthLogPage from '~/pages/admin/vein-auth-log.vue'
 import { jstToday } from '~/utils/vein-auth-log'
 
-/** 端末ごとの指静脈の認証の記録 (管理者だけ)。社員・端末はすべて合成値 */
+/** 指静脈の履歴 (全端末を 1 つの表。管理者だけ)。社員・端末はすべて合成値 */
 
 const auth = vi.hoisted(() => ({
   isAuthenticated: { value: true },
@@ -36,9 +36,9 @@ const LOG = {
   device_id: null,
   more: false,
   entries: [
+    { at: '2026-12-10T23:30:00Z', device_id: 'alarm:02', device_name: '車庫', employee_id: 'e-3', employee_name: null, module_result: 'NOMATCH' },
     { at: '2026-12-10T22:01:00Z', device_id: 'alarm:02', device_name: '車庫', employee_id: 'e-1', employee_name: '試験 一郎', module_result: 'IDENTIFIED' },
     { at: '2026-12-10T22:02:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-2', employee_name: '試験 二郎', module_result: 'IDENTIFIED' },
-    { at: '2026-12-10T23:30:00Z', device_id: 'alarm:02', device_name: '車庫', employee_id: 'e-3', employee_name: null, module_result: 'NOMATCH' },
   ],
 }
 
@@ -56,18 +56,40 @@ beforeEach(() => {
 })
 
 describe('pages/admin/vein-auth-log', () => {
-  it('★ 今日の記録を端末ごとに、時刻 (日本時間)・名前・結果で古い順に並べる', async () => {
+  it('★ 今日の記録を全端末 1 つの表に、時刻 (日本時間)・端末・種類・名前・結果・補足で古い順に並べる (古い応答)', async () => {
     const wrapper = await mountPage()
     expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: jstToday(), deviceId: undefined })
+    expect(wrapper.find('h1').text()).toBe('指静脈の履歴')
     expect(wrapper.find('[data-testid="val-filtered"]').exists()).toBe(false)
-    const sections = wrapper.findAll('[data-testid="val-device"]')
-    expect(sections.map(s => s.find('h2').text())).toEqual(['事務所 (1 件)', '車庫 (2 件)'])
-    const garage = sections[1]!.findAll('[data-testid="val-row"]').map(r => r.findAll('td').map(td => td.text()))
-    expect(garage).toEqual([
-      ['07:01:00', '試験 一郎', '本人'],
-      ['08:30:00', '名簿に無い人 (e-3)', '不一致'],
+    expect(wrapper.find('[data-testid="val-count"]').text()).toBe('3 件')
+    const cells = wrapper.findAll('[data-testid="val-row"]').map(r => r.findAll('td').map(td => td.text()))
+    expect(cells).toEqual([
+      ['07:01:00', '車庫', '照合', '試験 一郎', '本人', ''],
+      ['07:02:00', '事務所', '照合', '試験 二郎', '本人', ''],
+      ['08:30:00', '車庫', '照合', '名簿に無い人 (e-3)', '不一致', ''],
     ])
     expect(wrapper.find('[data-testid="val-more"]').exists()).toBe(false)
+  })
+
+  it('新しい応答: 登録・誰にも当たらなかった照合・指紋互換・他人に当たった回も同じ表に出る', async () => {
+    api.getVeinAuthLog.mockResolvedValueOnce({
+      ...LOG,
+      entries: [
+        { at: '2026-12-10T22:06:00Z', device_id: null, device_name: '', employee_id: 'e-3', employee_name: '試験 三郎', module_result: 'failure', kind: 'enroll', reason: '指の位置がずれています', shots: 4, kept: 0 },
+        { at: '2026-12-10T22:05:00Z', device_id: 'kiosk-9', device_name: '', employee_id: null, employee_name: null, module_result: 'NOMATCH', kind: 'auth', mode: 'identify' },
+        { at: '2026-12-10T22:03:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-2', employee_name: '試験 二郎', module_result: 'success', kind: 'enroll', shots: 6, kept: 3, outcome: 'pending' },
+        { at: '2026-12-10T22:04:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-1', employee_name: '試験 一郎', module_result: 'IDENTIFIED', kind: 'auth', mode: 'verify', via: 'FP', hit_employee_id: 'e-2', hit_employee_name: '試験 二郎' },
+      ],
+    })
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="val-count"]').text()).toBe('4 件')
+    const cells = wrapper.findAll('[data-testid="val-row"]').map(r => r.findAll('td').map(td => td.text()))
+    expect(cells).toEqual([
+      ['07:03:00', '事務所', '登録', '試験 二郎', '登録 成功', '撮影 6 回 / 3 枚を残した / 承認待ち'],
+      ['07:04:00', '事務所', '照合', '試験 一郎', '本人', '指紋互換で通過 / 試験 二郎 に当たった'],
+      ['07:05:00', 'kiosk-9', '照合', '誰か分からない', '不一致', ''],
+      ['07:06:00', '端末なし', '登録', '試験 三郎', '登録 失敗', '指の位置がずれています / 撮影 4 回 / 0 枚を残した'],
+    ])
   })
 
   it('?day= と ?device_id= で日付と端末を決めて開け、日付を変えると読み直す', async () => {
@@ -82,16 +104,16 @@ describe('pages/admin/vein-auth-log', () => {
   it('記録が無ければその旨、1000 件を超えたらその旨、読めなければ理由を出す', async () => {
     api.getVeinAuthLog.mockResolvedValueOnce({ ...LOG, entries: [] })
     let wrapper = await mountPage()
-    expect(wrapper.find('[data-testid="val-empty"]').text()).toBe('この日の認証の記録はありません')
+    expect(wrapper.find('[data-testid="val-empty"]').text()).toBe('この日の指静脈の履歴はありません')
     api.getVeinAuthLog.mockResolvedValueOnce({ ...LOG, more: true })
     wrapper = await mountPage()
     expect(wrapper.find('[data-testid="val-more"]').exists()).toBe(true)
     api.getVeinAuthLog.mockRejectedValueOnce(new Error('API エラー (400)'))
     wrapper = await mountPage()
-    expect(wrapper.find('[data-testid="val-load-error"]').text()).toBe('認証の記録を読み込めませんでした: API エラー (400)')
+    expect(wrapper.find('[data-testid="val-load-error"]').text()).toBe('指静脈の履歴を読み込めませんでした: API エラー (400)')
     api.getVeinAuthLog.mockRejectedValueOnce('boom')
     wrapper = await mountPage()
-    expect(wrapper.find('[data-testid="val-load-error"]').text()).toBe('認証の記録を読み込めませんでした: boom')
+    expect(wrapper.find('[data-testid="val-load-error"]').text()).toBe('指静脈の履歴を読み込めませんでした: boom')
   })
 
   it('管理者でなければ読まずに断り (日付を変えても読まない)、未ログインならログインへ送る', async () => {
