@@ -35,6 +35,8 @@ export const VEIN_ENROLL_STRICT_COARSE_MAX = 30
 export const VEIN_ENROLL_CHECK_SHOTS = 3
 /** 1 回の登録で撮る総数の上限 (照合の撮影も数える。サーバーの登録の報告の上限 `SHOTS_MAX` と同じ。超えると報告が通らない) */
 export const VEIN_ENROLL_TOTAL_SHOTS_MAX = 20
+/** 1 回の登録で置く回数の上限 (撮影の失敗も数える。照合の撮影が失敗し続けても「もう一度」を限りなく選べないように) */
+export const VEIN_ENROLL_TOTAL_TRIES_MAX = 30
 /**
  * 外れる枚とする差: 照合の撮影との粗い比較の中央値が、他の 5 枚の中央値の中央値よりこれ以上大きい枚 (Refs ippoan/alc-app-s3#390)。
  * 実例: 照合 10 回で 1 枚だけ中央値 約 72、他は 33〜50

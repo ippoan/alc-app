@@ -30,7 +30,7 @@ import { allocateOrEvictVeinModuleId, base64ToBytes, forgetVeinRecordTrimmed, no
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { veinEnrollLevel } from '~/utils/vein-security-level'
 import { readVeinEnrollLine } from '~/utils/vein-enroll-line'
-import { composeVeinEnrollRecord, screenVeinEnrollOthers, veinEnrollOutliers, VEIN_ENROLL_CHECK_SHOTS, VEIN_ENROLL_FIRST_BATCH, VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS, VEIN_ENROLL_TOTAL_SHOTS_MAX, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollOtherScore, type VeinEnrollOutlier, type VeinEnrollRemoved, type VeinEnrollShot } from '~/utils/vein-enroll-score'
+import { composeVeinEnrollRecord, screenVeinEnrollOthers, veinEnrollOutliers, VEIN_ENROLL_CHECK_SHOTS, VEIN_ENROLL_FIRST_BATCH, VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS, VEIN_ENROLL_TOTAL_SHOTS_MAX, VEIN_ENROLL_TOTAL_TRIES_MAX, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollOtherScore, type VeinEnrollOutlier, type VeinEnrollRemoved, type VeinEnrollShot } from '~/utils/vein-enroll-score'
 import { loadVeinWasm } from '~/utils/vein-match'
 import { KIOSK_REMOTE_LOG_REASON } from '~/utils/kiosk-remote'
 import { appendDiag } from '~/utils/serialDiagLog'
@@ -148,16 +148,22 @@ const REPORT_NEAR_MAX = 50
 /** 失敗の報告に載せる撮った枚の上限 (撮る総数の上限と同じ。サーバーの枚ごとの判定の上限 20) */
 export const REPORT_SHOT_IMAGES_MAX = VEIN_ENROLL_TOTAL_SHOTS_MAX
 
-/** 外れる枚が残ったときに画面で選ばせる中身。`out` は外れる枚 (撮った順の番号と照合の中央値)、`canRetry` は撮る総数の上限に届いていない */
+/** 外れる枚が残って選ばせたまま返事が無ければ、登録しないで止める (ミリ秒) */
+export const VEIN_ENROLL_CHOICE_TIMEOUT_MS = 60_000
+/** 選ばせたまま返事が無く止めたときの文言 */
+export const VEIN_ENROLL_CHOICE_TIMEOUT_MESSAGE = '選ぶ時間が過ぎたので登録しませんでした。もう一度最初から登録してください'
+
+/** 外れる枚が残ったときに画面で選ばせる中身。`out` は外れる枚 (撮った順の番号と照合の中央値)、`canRetry` は撮る総数・置く回数の上限に届いていない */
 export interface VeinEnrollStrictChoice {
   out: readonly { n: number; median: number }[]
   canRetry: boolean
 }
 
-/** 6 枚がそろった後の差し替えの間の値 (記録に入れる枚・撮った数・まだ記録に入れていない照合の撮影) */
+/** 6 枚がそろった後の差し替えの間の値 (記録に入れる枚・撮った数・置いた回数 (撮影の失敗も)・まだ記録に入れていない照合の撮影) */
 interface CheckState {
   kept: VeinEnrollShot[]
   captured: number
+  tries: number
   checks: VeinEnrollShot[]
 }
 
@@ -233,10 +239,14 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   const brightness = ref<{ gray: number; level: VeinBrightnessLevel } | null>(null)
   /** 外れる枚が残って選ばせている間だけ値がある (画面が「もう一度撮って差し替える」「このまま登録する」を出す) */
   const strictChoice = ref<VeinEnrollStrictChoice | null>(null)
-  /** 選ばせている間の返事の受け口 */
-  let resolveChoice: ((choice: 'retry' | 'register') => void) | null = null
+  /** 選ばせている間の返事の受け口 (`reject` は中断。{@link abortStrictChoice}) */
+  let pendingChoice: { resolve: (choice: 'retry' | 'register') => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout>; trail: EnrollTrail } | null = null
+  /** 選ばせている間に画面を変えた・離れたので止めた登録の Error (画面に失敗の文言を出さない) */
+  const silentAborts = new WeakSet<Error>()
 
   onMounted(() => veinSerial.connect())
+  // 選ばせたまま画面を離れたら、待ちを解いて登録しないで止める (登録の間だけの厳しさも戻す)
+  onBeforeUnmount(() => abortStrictChoice('unmount'))
 
   /** ボタンを押せない理由。`null` なら押せる */
   const disabledReason = computed<string | null>(() => {
@@ -272,7 +282,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       // 重複の文言は相手の氏名を含むので、理由は印だけにする
       if (collisions.has(e as Error)) trail.reason = 'collision'
       reportEnroll(employeeId, trail, { error: e })
-      error.value = `${veinErrorMessage(e)}\n${VEIN_ENROLL_RETRY_HINT}`
+      if (!silentAborts.has(e as Error)) error.value = `${veinErrorMessage(e)}\n${VEIN_ENROLL_RETRY_HINT}`
       // 画面の文言は次の操作で消えるので、調べられるよう残す (氏名・社員 id・記録の中身は出さない)。
       // 診断ログ (`alc_serial_diag`) は現場の PC の localStorage で、後から読める
       const status = failureStatus(e) ?? '-'
@@ -289,8 +299,6 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       await uploadVeinLog()
     } finally {
       notice.value = null
-      strictChoice.value = null
-      resolveChoice = null
       registering.value = false
     }
   }
@@ -448,7 +456,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
         showShots(captured, kept, scorer, removedAll, [])
       }
       // 組む前に照合の撮影で外れる枚を見つけて差し替える (Refs ippoan/alc-app-s3#390)
-      const state: CheckState = { kept, captured, checks: [] }
+      const state: CheckState = { kept, captured, tries, checks: [] }
       await replaceOutliers(state, id, employeeId, entries, trail, scorer)
       kept = state.kept
       captured = state.captured
@@ -498,8 +506,9 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     const removed = trail.removed
     for (;;) {
       // 撮影の失敗もこの回の数に数える
-      for (let t = 0; t < VEIN_ENROLL_CHECK_SHOTS && state.captured < VEIN_ENROLL_TOTAL_SHOTS_MAX; t++) {
+      for (let t = 0; t < VEIN_ENROLL_CHECK_SHOTS && canTakeMore(state); t++) {
         const n = state.captured + 1
+        state.tries++
         notice.value = `もう一度置いてください (${n} 枚目)`
         await veinSerial.say('AGAIN').catch(() => {})
         let shot: VeinEnrollShot
@@ -534,9 +543,14 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
         out = checkOutliers(state, scorer, trail)
       }
       if (out.length === 0) break
-      if (await askStrictChoice(out, state.captured < VEIN_ENROLL_TOTAL_SHOTS_MAX, trail) === 'register') break
+      if (await askStrictChoice(out, canTakeMore(state), trail) === 'register') break
     }
     for (const c of state.checks) removed.set(c.id, { id: c.id, reason: 'self' })
+  }
+
+  /** まだ照合の撮影を撮れるか (撮る総数 {@link VEIN_ENROLL_TOTAL_SHOTS_MAX}・置く回数 {@link VEIN_ENROLL_TOTAL_TRIES_MAX} の上限に届いていない) */
+  function canTakeMore(state: CheckState): boolean {
+    return state.captured < VEIN_ENROLL_TOTAL_SHOTS_MAX && state.tries < VEIN_ENROLL_TOTAL_TRIES_MAX
   }
 
   /** 今の記録の各枚の照合の中央値と外れる枚を出し、`PC VEIN ENROLL CHECK` に残す。照合の撮影が無ければ測れないので外れなし */
@@ -549,14 +563,41 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     return out
   }
 
-  /** 外れる枚が残ったときに画面で選ばせ、返事を待つ ({@link chooseStrict})。返事は `PC VEIN ENROLL CHOICE` に残す */
+  /**
+   * 外れる枚が残ったときに画面で選ばせ、返事を待つ ({@link chooseStrict})。返事は `PC VEIN ENROLL CHOICE` に残す。
+   * {@link VEIN_ENROLL_CHOICE_TIMEOUT_MS} の間に返事が無い・reset・画面を離れたときは登録しないで止める ({@link abortStrictChoice})
+   */
   async function askStrictChoice(out: readonly VeinEnrollOutlier[], canRetry: boolean, trail: EnrollTrail): Promise<'retry' | 'register'> {
-    const choice = await new Promise<'retry' | 'register'>((resolve) => {
-      resolveChoice = resolve
+    const choice = await new Promise<'retry' | 'register'>((resolve, reject) => {
+      pendingChoice = { resolve, reject, timer: setTimeout(() => abortStrictChoice('timeout'), VEIN_ENROLL_CHOICE_TIMEOUT_MS), trail }
       strictChoice.value = { out: out.map(o => ({ n: o.id, median: o.median })), canRetry }
     })
     recordVeinLine(`PC VEIN ENROLL CHOICE run=${trail.runId} ${choice}`)
     return choice
+  }
+
+  /** 選ばせている待ちを解いて片付ける (選ばせていなければ null) */
+  function takePendingChoice(): NonNullable<typeof pendingChoice> | null {
+    const pending = pendingChoice
+    if (pending === null) return null
+    clearTimeout(pending.timer)
+    pendingChoice = null
+    strictChoice.value = null
+    return pending
+  }
+
+  /**
+   * 選ばせている待ちを中断し、登録しないで止める (自動で「このまま登録する」を選ばない)。後始末 (枠を空ける・登録の間だけの
+   * 厳しさを戻す) は登録の失敗と同じ道を通る。reset・画面を離れたときは画面に失敗の文言を出さない
+   */
+  function abortStrictChoice(reason: 'reset' | 'unmount' | 'timeout'): void {
+    const pending = takePendingChoice()
+    if (pending === null) return
+    recordVeinLine(`PC VEIN ENROLL CHOICE run=${pending.trail.runId} abort reason=${reason}`)
+    pending.trail.reason = `choice_${reason}`
+    const err = scoreFailure(VEIN_ENROLL_CHOICE_TIMEOUT_MESSAGE)
+    if (reason !== 'timeout') silentAborts.add(err)
+    pending.reject(err)
   }
 
   /**
@@ -565,8 +606,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
    */
   function chooseStrict(choice: 'retry' | 'register'): void {
     if (strictChoice.value === null || (choice === 'retry' && !strictChoice.value.canRetry)) return
-    strictChoice.value = null
-    resolveChoice!(choice)
+    takePendingChoice()!.resolve(choice)
   }
 
   /**
@@ -659,6 +699,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   }
 
   function reset(): void {
+    abortStrictChoice('reset')
     error.value = null
     registered.value = false
     outcome.value = null

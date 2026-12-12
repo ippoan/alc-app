@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, readonly, defineComponent, h } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { REPORT_SHOT_IMAGES_MAX, useVeinEnroll, veinBrightnessLevel, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE, VEIN_ENROLL_RETRY_HINT } from '~/composables/useVeinEnroll'
+import { REPORT_SHOT_IMAGES_MAX, useVeinEnroll, VEIN_ENROLL_CHOICE_TIMEOUT_MESSAGE, VEIN_ENROLL_CHOICE_TIMEOUT_MS, veinBrightnessLevel, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE, VEIN_ENROLL_RETRY_HINT } from '~/composables/useVeinEnroll'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { VEIN_IDENTIFY_KEEP_UNSUPPORTED, veinRecordHash } from '~/utils/vein-module'
 import { VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS } from '~/utils/vein-enroll-score'
@@ -912,6 +912,112 @@ describe('useVeinEnroll', () => {
           await done
           expect(await lines()).toEqual(expect.arrayContaining([...[7, 8, 9].map(n => `PC VEIN ENROLL SWAP keep shot=${n} coarse=- reason=other`)]))
           expect(veinSyncWrite).toHaveBeenCalledWith(11, composed([1, 1, 1, 1, 4, 1]))
+        })
+
+        describe('選ばせたまま止める: reset・画面を離れる・60 秒返事が無い (登録しない)', () => {
+          /** 外れる枚が残って選ばせる所まで進める (照合の撮影 = 印 2 は差し替えに使えない) */
+          async function untilChoice() {
+            takes([1, 1, 1, 1, 4, 1, 2, 2, 2])
+            const { clearVeinLines } = await import('~/utils/vein-line-log')
+            clearVeinLines()
+            const order: string[] = []
+            veinSecurity.mockImplementation(async (level?: number) => { order.push(`security ${level ?? 'read'}`); return level ?? 2 })
+            let vein!: ReturnType<typeof useVeinEnroll>
+            const wrapper = await mountSuspended(defineComponent({ setup() { vein = useVeinEnroll(); return () => h('div') } }))
+            vein.agreeConsent()
+            const done = vein.enroll('emp-test-1')
+            await vi.waitFor(() => expect(vein.strictChoice.value).not.toBeNull())
+            return { vein, wrapper, done, order }
+          }
+          /** 止めた後の共通の後始末: 組まず・預けず・枠を空け・登録の間だけの厳しさを戻す */
+          function expectAborted(vein: ReturnType<typeof useVeinEnroll>, order: string[]) {
+            expect(vein.registered.value).toBe(false)
+            expect(vein.registering.value).toBe(false)
+            expect(vein.strictChoice.value).toBeNull()
+            expect(veinSyncWrite).not.toHaveBeenCalled()
+            expect(putVeinModuleRecordMock).not.toHaveBeenCalled()
+            expect(veinSyncClear).toHaveBeenCalledWith(11)
+            expect(order.slice(-2)).toEqual(['security read', 'security 1'])
+          }
+
+          it('★ reset で待ちを解き、登録しないで止める (画面に失敗の文言は出さない)', async () => {
+            const { vein, done, order } = await untilChoice()
+            vein.reset()
+            await done
+            expectAborted(vein, order)
+            expect(vein.error.value).toBeNull()
+            expect((await lines()).filter(l => l.includes('CHOICE'))).toEqual(['PC VEIN ENROLL CHOICE abort reason=reset'])
+            await vi.waitFor(() => expect(postVeinEnrollReportMock).toHaveBeenCalled())
+            expect(postVeinEnrollReportMock.mock.calls[0]![0]).toMatchObject({ result: 'failure', reason: 'choice_reset' })
+            // 選ばせていないときの reset は何もしない (行を足さない)
+            vein.reset()
+            expect((await lines()).filter(l => l.includes('CHOICE'))).toHaveLength(1)
+          })
+
+          it('★ 画面を離れたら (unmount) 待ちを解き、登録しないで止める', async () => {
+            const { vein, wrapper, done, order } = await untilChoice()
+            wrapper.unmount()
+            await done
+            expectAborted(vein, order)
+            expect(vein.error.value).toBeNull()
+            expect((await lines()).filter(l => l.includes('CHOICE'))).toEqual(['PC VEIN ENROLL CHOICE abort reason=unmount'])
+          })
+
+          it('★ 60 秒返事が無ければ登録しないで止め、その旨を出す', async () => {
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            try {
+              const { vein, done, order } = await untilChoice()
+              // 待つ間の vi.waitFor も偽の時計を少し進めるので、境目は 1 秒の幅で見る
+              await vi.advanceTimersByTimeAsync(VEIN_ENROLL_CHOICE_TIMEOUT_MS - 1000)
+              expect(vein.strictChoice.value).not.toBeNull()
+              await vi.advanceTimersByTimeAsync(1000)
+              await done
+              expectAborted(vein, order)
+              expect(vein.error.value).toBe(withHint(VEIN_ENROLL_CHOICE_TIMEOUT_MESSAGE))
+              expect((await lines()).filter(l => l.includes('CHOICE'))).toEqual(['PC VEIN ENROLL CHOICE abort reason=timeout'])
+            }
+            finally {
+              vi.useRealTimers()
+            }
+          })
+
+          it('返事をした後は 60 秒が過ぎても止めない', async () => {
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            try {
+              const { vein, done } = await untilChoice()
+              vein.chooseStrict('register')
+              await done
+              await vi.advanceTimersByTimeAsync(VEIN_ENROLL_CHOICE_TIMEOUT_MS)
+              expect(vein.registered.value).toBe(true)
+              expect((await lines()).filter(l => l.includes('abort'))).toEqual([])
+            }
+            finally {
+              vi.useRealTimers()
+            }
+          })
+        })
+
+        it('★ 照合の撮影が失敗し続けても、置く回数 (失敗も数える) が 30 に届いたら「もう一度」は出せない', async () => {
+          const queue = [1, 1, 1, 1, 4, 1, 2, 2, 2]
+          veinEnroll.mockImplementation(async () => {
+            const tag = queue.shift()
+            if (tag === undefined) throw new Error('NO_FINGER')
+            return shotRecord(tag)
+          })
+          const vein = await setup()
+          const done = vein.enroll('emp-test-1')
+          // 置いた回数: 6 + 3 = 9。もう一度のたびに 3 回ずつ (撮れない) → 7 回で 30
+          for (let round = 0; round < 7; round++) {
+            await vi.waitFor(() => expect(vein.strictChoice.value?.canRetry).toBe(true))
+            vein.chooseStrict('retry')
+          }
+          await vi.waitFor(() => expect(vein.strictChoice.value).not.toBeNull())
+          expect(vein.strictChoice.value!.canRetry).toBe(false)
+          expect(veinEnroll).toHaveBeenCalledTimes(30)
+          vein.chooseStrict('register')
+          await done
+          expect(vein.registered.value).toBe(true)
+          expect(postVeinEnrollReportMock.mock.calls[0]![0].shots).toBe(9)
         })
 
         it('照合の撮影がすべて撮れなければ測れないので外れなしで終え、CHECK に reason=no_check_shots を残す', async () => {
