@@ -134,14 +134,12 @@ describe('pages/admin/vein-auth-log', () => {
     expect(wrapper.find('[data-testid="val-load-error"]').text()).toBe('指静脈の履歴を読み込めませんでした: boom')
   })
 
-  it('管理者でなければ読まずに断り (日付を変えても読まない)、未ログインならログインへ送る', async () => {
+  it('管理者でなければ読まずに断り (一覧も日付の入力も出さない)、未ログインならログインへ送る', async () => {
     auth.user.value = { role: 'viewer' }
     let wrapper = await mountPage()
     expect(wrapper.find('[data-testid="val-not-admin"]').text()).toBe('管理者でログインしてください')
     expect(api.getVeinAuthLog).not.toHaveBeenCalled()
-    ;(wrapper.vm as unknown as { day: string }).day = '2026-12-01'
-    await flushPromises()
-    expect(api.getVeinAuthLog).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="val-day"]').exists()).toBe(false)
     auth.isAuthenticated.value = false
     wrapper = await mountPage()
     expect(wrapper.find('[data-testid="val-login"]').exists()).toBe(true)
