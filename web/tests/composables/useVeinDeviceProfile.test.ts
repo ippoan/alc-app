@@ -6,14 +6,17 @@ const posted: unknown[] = []
 const detail = vi.fn()
 const trailsMock = vi.fn()
 const authShotMock = vi.fn()
+const sendMock = vi.fn()
 vi.mock('~/utils/api', () => ({
   postVeinShotDetail: (employeeId: unknown, shot: unknown, scope: unknown) => {
     posted.push({ employeeId, shot, scope })
     return detail()
   },
   getVeinEnrollTrails: (...args: unknown[]) => trailsMock(...args),
-  // 確かめの撮影は保存しない: 認証ログの口は呼ばれてはいけない
+  // 確かめの撮影は認証ログには送らない: 認証ログの口は呼ばれてはいけない
   postVeinAuthShot: authShotMock,
+  postVeinDiagnosisReport: (...args: unknown[]) => sendMock(...args),
+  bytesToBase64: (b: Uint8Array) => `b64:${[...b].join(',')}`,
 }))
 vi.mock('~/utils/vein-db', () => ({
   loadVeinModuleEntries: async () => [
@@ -22,7 +25,7 @@ vi.mock('~/utils/vein-db', () => ({
   ],
 }))
 
-const { useVeinDeviceProfile, VEIN_PROFILE_RELEASE_MS, VEIN_PROFILE_NO_APPROVED, VEIN_ENROLL_TRAIL_LIMIT } = await import('~/composables/useVeinDeviceProfile')
+const { useVeinDeviceProfile, VEIN_PROFILE_RELEASE_MS, VEIN_PROFILE_NO_APPROVED, VEIN_ENROLL_TRAIL_LIMIT, VEIN_DIAGNOSIS_SHOT_LIMIT, VEIN_DIAGNOSIS_RESULTS_MAX } = await import('~/composables/useVeinDeviceProfile')
 const { recordVeinLine } = await import('~/utils/vein-line-log')
 
 const CAPLOG = 'VEIN CAPLOG 0-Gray:155 | [0]-Ir:23,40 Gray:60 | XG_Create:0,973 | 0-Gray:67 | [0]-Ir:60,40 Gray:97 | XG_Create:0,733,126'
@@ -53,6 +56,7 @@ beforeEach(() => {
   detail.mockReset()
   authShotMock.mockReset()
   trailsMock.mockReset().mockResolvedValue([])
+  sendMock.mockReset().mockResolvedValue({})
 })
 
 describe('useVeinDeviceProfile', () => {
@@ -216,5 +220,142 @@ describe('useVeinDeviceProfile — 登録の失敗の履歴', () => {
     rejectOld(new Error('late'))
     await old2
     expect(m.trailsError.value).toBeNull()
+  })
+})
+
+describe('useVeinDeviceProfile — 結果を送信 (Refs ippoan/alc-app-s3#390)', () => {
+  const RAW_CAP = CAPLOG.slice('VEIN CAPLOG '.length)
+  const RAW_MATCH = MATCHLOG.slice('VEIN MATCHLOG '.length)
+
+  it('★ 撮った記録は shots・profile とは別に持ち、押したときだけ run_id・生の行・サーバーの結果と一緒に送る (氏名は入れない)', async () => {
+    detail
+      .mockResolvedValueOnce({ matched: true, scores: [60, 61, 80], rule: 'A', coarse: 2, entries: [entry(0, 500)], top10: TOP10 })
+      .mockResolvedValueOnce({ matched: false, scores: [40, 41, 50], rule: null, coarse: null, entries: [entry(0, null)], top10: null })
+    const m = useVeinDeviceProfile({ port: port([{ id: 10, record: RECORD }, { id: 11, record: new Uint8Array([4, 5]) }, { id: 10, record: null }]), scope: 'bp-station', sleep: async () => {}, appVersion: '9.9.9' })
+
+    await m.run('emp-a', 3)
+
+    // 計測だけでは送らない
+    expect(sendMock).not.toHaveBeenCalled()
+    // 画面に出す値に撮影は漏れない
+    expect(JSON.stringify(m.shots.value)).not.toContain('b64:')
+    expect(JSON.stringify(m.profile.value)).not.toContain('b64:')
+
+    await m.send()
+
+    expect(sendMock).toHaveBeenCalledTimes(1)
+    const [body, scope] = sendMock.mock.calls[0]!
+    expect(scope).toBe('bp-station')
+    expect(body.run_id).toMatch(/^[0-9a-f-]{36}$/)
+    expect(body.employee_id).toBe('emp-a')
+    expect(body.shot_images).toEqual([{ n: 1, shot: 'b64:1,2,3' }, { n: 2, shot: 'b64:4,5' }])
+    expect(body.results.app_version).toBe('9.9.9')
+    expect(body.results.count).toBe(3)
+    const [s1, s2, s3] = body.results.shots
+    expect(s1).toMatchObject({
+      n: 1, caplog_raw: RAW_CAP, matchlog_raw: RAW_MATCH, module: 'self',
+      cap: { recordGray: 60, matchGray: 97 }, matchLog: { studyIndex: 3 },
+      moduleJudgment: { id: 10, score: 69 }, error: null,
+      server: { matched: true, rule: 'A', scores: [60, 61, 80], coarse: 2, top10: TOP10 },
+    })
+    expect(s1.server.entries).toHaveLength(1)
+    expect(typeof s1.at_ms).toBe('number')
+    expect(s2).toMatchObject({ n: 2, module: 'other', server: { matched: false, rule: null, top10: null } })
+    // 記録が届かなかった回はサーバーの結果なし・理由あり
+    expect(s3).toMatchObject({ n: 3, server: null, error: '撮った記録が届きませんでした (古いファーム)', caplog_raw: RAW_CAP })
+    expect(JSON.stringify(body)).not.toMatch(/"name"/)
+    expect(m.sentAt.value).toEqual(expect.any(Number))
+    expect(m.sendError.value).toBeNull()
+    expect(m.sending.value).toBe(false)
+
+    // 同じ回の再送はできる (run_id は同じ)
+    await m.send()
+    expect(sendMock).toHaveBeenCalledTimes(2)
+    expect(sendMock.mock.calls[1]![0].run_id).toBe(body.run_id)
+  })
+
+  it('★ 計り直すと run_id が変わり、撮影・送信の状態は空に戻る', async () => {
+    detail.mockResolvedValue({ matched: true, scores: null, rule: null })
+    const m = useVeinDeviceProfile({ port: port([{ id: 10, record: RECORD }, { id: 10, record: new Uint8Array([9]) }]), sleep: async () => {} })
+    await m.run('emp-a', 1)
+    await m.send()
+    const first = sendMock.mock.calls[0]![0]
+    expect(m.sentAt.value).not.toBeNull()
+
+    await m.run('emp-b', 1)
+    expect(m.sentAt.value).toBeNull()
+    await m.send()
+    const second = sendMock.mock.calls[1]![0]
+    expect(second.run_id).not.toBe(first.run_id)
+    expect(second.employee_id).toBe('emp-b')
+    expect(second.shot_images).toEqual([{ n: 1, shot: 'b64:9' }])
+    // 版を渡さなければ載せない
+    expect(second.results.app_version).toBeUndefined()
+  })
+
+  it('撮影は 20 枚まで (それより後の回は結果だけ送る)', async () => {
+    detail.mockResolvedValue({ matched: true, scores: null, rule: null })
+    const many = Array.from({ length: VEIN_DIAGNOSIS_SHOT_LIMIT + 2 }, () => ({ id: 10, record: RECORD }))
+    const m = useVeinDeviceProfile({ port: port(many), sleep: async () => {} })
+    await m.run('emp-a', many.length)
+    await m.send()
+    const body = sendMock.mock.calls[0]![0]
+    expect(body.shot_images).toHaveLength(VEIN_DIAGNOSIS_SHOT_LIMIT)
+    expect(body.shot_images.at(-1).n).toBe(VEIN_DIAGNOSIS_SHOT_LIMIT)
+    expect(body.results.shots).toHaveLength(VEIN_DIAGNOSIS_SHOT_LIMIT + 2)
+  })
+
+  it('結果が大きすぎるときは cap / matchLog (読んだ値) を落とし、生の行は残す', async () => {
+    const big = Array.from({ length: 800 }, (_, i) => entry(i, 500))
+    detail.mockResolvedValue({ matched: true, scores: [60, 61, 80], rule: 'A', coarse: 2, entries: big, top10: null })
+    const m = useVeinDeviceProfile({ port: port([{ id: 10, record: RECORD }]), sleep: async () => {} })
+    await m.run('emp-a', 1)
+    await m.send()
+    const shot = sendMock.mock.calls[0]![0].results.shots[0]
+    expect(shot).not.toHaveProperty('cap')
+    expect(shot).not.toHaveProperty('matchLog')
+    expect(shot.caplog_raw).toBe(RAW_CAP)
+    expect(shot.matchlog_raw).toBe(RAW_MATCH)
+    expect(JSON.stringify(sendMock.mock.calls[0]![0].results).length).toBeGreaterThan(VEIN_DIAGNOSIS_RESULTS_MAX)
+  })
+
+  it('★ 送れなければ理由を持ち、送信中は重ねて送らない。1 回も置いていない・計測中は送らない', async () => {
+    const m = useVeinDeviceProfile({ port: port([{ id: 10, record: RECORD }]), sleep: async () => {} })
+    await m.send()
+    expect(sendMock).not.toHaveBeenCalled()
+
+    detail.mockResolvedValue({ matched: true, scores: null, rule: null })
+    await m.run('emp-a', 1)
+    let reject!: (e: unknown) => void
+    sendMock.mockImplementationOnce(() => new Promise((_, j) => { reject = j }))
+    const p = m.send()
+    expect(m.sending.value).toBe(true)
+    await m.send()
+    expect(sendMock).toHaveBeenCalledTimes(1)
+    reject(new Error('HTTP 502'))
+    await p
+    expect(m.sending.value).toBe(false)
+    expect(m.sendError.value).toBe('HTTP 502')
+    expect(m.sentAt.value).toBeNull()
+
+    // 送り直して成功すれば理由は消える
+    await m.send()
+    expect(m.sendError.value).toBeNull()
+    expect(m.sentAt.value).not.toBeNull()
+
+    // 計測中は送らない
+    let release!: () => void
+    const slow = { identifyKeep: vi.fn(() => new Promise<{ id: null; record: null }>((r) => { release = () => r({ id: null, record: null }) })) }
+    const m2 = useVeinDeviceProfile({ port: slow, sleep: async () => {} })
+    const running = m2.run('emp-a', 2)
+    await Promise.resolve()
+    release()
+    await vi.waitFor(() => expect(slow.identifyKeep).toHaveBeenCalledTimes(2))
+    expect(m2.shots.value).toHaveLength(1)
+    expect(m2.busy.value).toBe(true)
+    await m2.send()
+    expect(sendMock).toHaveBeenCalledTimes(2)
+    release()
+    await running
   })
 })

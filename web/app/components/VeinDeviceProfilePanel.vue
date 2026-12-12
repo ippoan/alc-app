@@ -6,7 +6,8 @@
  * 乗務員を選び、同じ指を何度か置いてもらって、1 回ごとに照合が外れる理由 (撮れ方の明るさ・モジュールの判定と動作記録・
  * サーバーの本人の記録の各枚との点数・上位 10 人) と、端末の癖 (位置のずれ・点数・明るさの平均と散らばり) を出す。
  * 選んだ人の 24 時間以内の登録の失敗も並べる。手順は `useVeinDeviceProfile`、計算は `utils/vein-device-profile.ts`。
- * ここは表示だけ。照合の結果で画面は進まず、登録の記録にも触らない。確かめの撮影はどこにも保存しない
+ * 照合の結果で画面は進まず、登録の記録にも触らない。「結果を送信」を押したときだけ、結果と撮影をサーバーに 1 日送る
+ * (原因の確かめに使う。自動では送らない)
  */
 import type { ApiEmployee } from '~/types'
 import { getEmployees, getPendingVeinModuleTemplates, type RequestTokenScope } from '~/utils/api'
@@ -24,7 +25,7 @@ const emit = defineEmits<{ close: [] }>()
 const veinSerial = useVeinSerial()
 onMounted(() => veinSerial.connect())
 
-const measure = useVeinDeviceProfile({ port: veinSerial, scope: props.scope })
+const measure = useVeinDeviceProfile({ port: veinSerial, scope: props.scope, appVersion: useRuntimeConfig().public.appVersion as string | undefined })
 onUnmounted(() => measure.stop())
 // 読み取りの間は「機体を使用中」と申告する — 指静脈端末のファームの更新をその間は始めない (Refs ippoan/alc-app#813)
 useKioskScreen().declareDeviceBusy(measure.busy)
@@ -140,6 +141,10 @@ const REASON_LABEL: Record<string, string> = {
 }
 const VERDICT_LABEL: Record<string, string> = { ok: '良', self: '自分の他の枚と合わない', other: '他の人と似ている' }
 const trailTime = (ms: number) => new Date(ms).toLocaleString('ja-JP')
+
+/** 1 回以上置いた後・計測中でも送信中でもないときだけ送れる */
+const canSend = computed(() => measure.shots.value.length > 0 && !measure.busy.value && !measure.sending.value)
+const sentTime = (ms: number) => new Date(ms).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
 </script>
 
 <template>
@@ -151,7 +156,7 @@ const trailTime = (ms: number) => new Date(ms).toLocaleString('ja-JP')
     <p class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
       本人が分かっている人に、この端末で同じ指を何度か置いてもらいます。1 回ごとに、撮れ方・モジュールの判定・サーバーの
       本人の記録との点数・近い人の上位 10 人を出し、照合や登録が外れる理由を確かめます。照合の結果で画面は進まず、
-      登録の記録も変えません。ここで撮った指はどこにも保存しません
+      登録の記録も変えません。「結果を送信」を押したときだけ、結果と撮った指をサーバーに 1 日だけ送ります
     </p>
     <p v-if="disabledReason" class="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800" data-testid="vein-profile-disabled">
       {{ disabledReason }}
@@ -201,6 +206,13 @@ const trailTime = (ms: number) => new Date(ms).toLocaleString('ja-JP')
       <span v-else class="text-lg text-gray-400">待機中</span>
     </div>
     <p v-if="measure.error.value" class="text-sm text-red-700">{{ measure.error.value }}</p>
+
+    <div class="flex items-center gap-3" data-testid="vein-profile-send-row">
+      <button class="px-4 py-2 rounded-md text-sm font-medium bg-emerald-600 text-white disabled:opacity-40" :disabled="!canSend" data-testid="vein-profile-send" @click="measure.send()">結果を送信</button>
+      <span v-if="measure.sending.value" class="text-sm text-gray-600" data-testid="vein-profile-send-status">送信中…</span>
+      <span v-else-if="measure.sendError.value" class="text-sm text-red-700" data-testid="vein-profile-send-status">送信できませんでした ({{ measure.sendError.value }})</span>
+      <span v-else-if="measure.sentAt.value !== null" class="text-sm text-emerald-700" data-testid="vein-profile-send-status">{{ sentTime(measure.sentAt.value) }} 送信しました</span>
+    </div>
 
     <section v-if="p.shots > 0" class="rounded-lg border bg-white p-4 text-sm space-y-1" data-testid="vein-profile-summary">
       <h3 class="font-bold text-gray-800">この端末の個体値 ({{ p.shots }} 回)</h3>

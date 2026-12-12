@@ -1378,6 +1378,29 @@ export async function postVeinEnrollReport(report: VeinEnrollReport, scope: Requ
 }
 
 /**
+ * 指静脈の診断の結果 (`POST /api/vein/diagnosis-reports`、Refs ippoan/alc-app-s3#390)。画面の「結果を送信」を押したときだけ送る。
+ * サーバーは R2 に 1 日だけ暗号化して置き、Claude が読んで「奥まで入っていない」「指を変える」などを提案する。
+ * 氏名は入れない (`employee_id` だけ)。`results` の中身は画面の計測の回ごとの結果、`shot_images` は撮った記録 (base64) で上限 20 枚
+ */
+export interface VeinDiagnosisReport {
+  /** 計測 1 回ごとの番号 (同じ run の再送はサーバーで別の key になる) */
+  run_id: string
+  employee_id: string
+  results: {
+    app_version?: string
+    count: number
+    shots: Record<string, unknown>[]
+  }
+  shot_images: { n: number; shot: string }[]
+}
+
+/** 診断の結果を alc-vein-worker へ送る ({@link VeinDiagnosisReport})。端末の鍵が要る */
+export async function postVeinDiagnosisReport(report: VeinDiagnosisReport, scope: RequestTokenScope = 'default'): Promise<unknown> {
+  const jwt = await requireDeviceJwt(scope)
+  return proxyRequest<unknown>('/api/vein/diagnosis-reports', jwt, { method: 'POST', body: JSON.stringify(report) })
+}
+
+/**
  * 端末が記録をモジュールの枠に書き直した報告 (`POST /api/vein/device-sync-reports`、Refs ippoan/alc-app#745)。
  * 生体データは送らない: `record_hash` はサーバーが配った記録 (base64 の文字列) の SHA-256 の先頭 6 バイトの 16 進 12 文字
  * (`veinRecordHash`)、`record_updated_at` は配られた版、`written_at` は端末が枠に書いた時刻
