@@ -466,6 +466,26 @@ describe('VeinDeviceProfilePanel', () => {
       expect(w.find(sel('-proposal')).exists()).toBe(false)
     })
 
+    it('★ 外れる枚が無ければ、その旨と表を出し、いちばん合わない枚を強調しない', async () => {
+      const w = await sentAndChecked({ proposal: null, reason: 'no_outlier', ...WEAK })
+      expect(w.find(sel('-reason')).text()).toBe('外れている枚はありません (いちばん合わない 3 枚目も他の枚と大差ありません)。置き換えでは良くなりません')
+      const rows = entryRows(w)
+      expect(rows.map(r => r.findAll('td').map(td => td.text()))).toEqual([
+        ['1', '8', '3'],
+        ['2', '7', '—'],
+        ['3', '1', '9'],
+      ])
+      expect(rows.map(r => r.attributes('data-weak'))).toEqual([undefined, undefined, undefined])
+      expect(rows[2]!.classes()).not.toContain('bg-amber-100')
+      expect(w.find(sel('-proposal')).exists()).toBe(false)
+    })
+
+    it('外れる枚が無いと言われて弱い枚が来なければ、枚の番号を抜いた文にする', async () => {
+      const w = await sentAndChecked({ proposal: null, reason: 'no_outlier' })
+      expect(w.find(sel('-reason')).text()).toBe('外れている枚はありません。置き換えでは良くなりません')
+      expect(w.find(sel('-entries')).exists()).toBe(false)
+    })
+
     it('★ 提案があっても弱い枚と表を出し、提案の文は置き換えの前後だけにする', async () => {
       const w = await sentAndChecked({ proposal: { ...PROPOSAL, weak_index: 2 }, ...WEAK })
       expect(w.find(sel('-weak')).text().replace(/\s+/g, ' ')).toBe('記録の 3 枚目がいちばん合いません (合格 1 回・中央値 9)')
