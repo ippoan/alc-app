@@ -31,7 +31,7 @@ import { enqueueVeinTend } from '~/utils/vein-tend-queue'
 import { readVeinRotateEnabled } from '~/utils/vein-rotate-setting'
 import { recordVeinLine } from '~/utils/vein-line-log'
 import { identifyVeinEmployee, syncVeinTemplates, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
-import { VEIN_AUTO_NO_RESULT } from '~/composables/useVeinSerial'
+import { VEIN_AUTO_NO_RESULT, VEIN_RC_REPLACE, VEIN_REPLACE_FINGER_NOTICE } from '~/composables/useVeinSerial'
 
 /**
  * 本人が決まった人が、この端末で管理者に一時除外されていたときの理由 (Refs ippoan/alc-app#745)。前の登録が別の人の指と
@@ -144,10 +144,21 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     await vein.say('AGAIN').catch(() => {})
   }
 
-  /** 指を置かなかった (`NO_FINGER`)・置き直しの不一致 (`RETAKE`) は利用者側のこと。それ以外を機器の失敗として知らせる */
+  /**
+   * 指を置かなかった (`NO_FINGER`)・置き直しの不一致 (`RETAKE`)・静脈が写らない (`RC=11`)・同じ指でない (`RC=09`) は利用者側のこと。
+   * それ以外を機器の失敗として知らせる
+   */
   function deviceError(message: string): void {
-    if (/NO_FINGER|RETAKE/.test(message)) return
+    if (/NO_FINGER|RETAKE/.test(message) || VEIN_RC_REPLACE.test(message)) return
     opts.onDeviceError?.(message)
+  }
+
+  /**
+   * 読み取れなかった理由の画面の文言。`RC=11` / `RC=09` (ファームは撮り直さずに返す) は指を抜いて置き直させる
+   * (置き直しの `EVT VEIN FINGER` で次の照合が始まる。Refs ippoan/alc-app-s3#390)
+   */
+  function readFailure(message: string): string {
+    return VEIN_RC_REPLACE.test(message) ? VEIN_REPLACE_FINGER_NOTICE : `指静脈を読み取れませんでした (${message})`
   }
 
   /** 用意しかけの記録 (同じ人なら、免許証を読んだときに始めた書き込みを照合が待つ) */
@@ -231,7 +242,7 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     catch (e) {
       tendAfterMatch(employeeId, null, false, others)
       deviceError((e as Error).message)
-      return `指静脈を読み取れませんでした (${(e as Error).message})`
+      return readFailure((e as Error).message)
     }
     const t2 = performance.now()
     if (match === null) {
@@ -302,7 +313,7 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     }
     catch (e) {
       deviceError((e as Error).message)
-      return `指静脈を読み取れませんでした (${(e as Error).message})`
+      return readFailure((e as Error).message)
     }
     const t1 = performance.now()
     const outcome = viaModule

@@ -30,7 +30,7 @@
 import { bytesToBase64, getEmployeeById, getVeinModuleTemplateOrExclusion, getVeinModuleTemplates, postVeinEnrollCollision, postVeinEnrollReport, putVeinModuleRecord, putVeinTemplate, apiErrorCode, apiErrorMessage, type ApiVeinModuleRecord, type RequestTokenScope, type VeinEnrollCollisionSent, type VeinEnrollReport, type VeinEnrollReportRival, type VeinModuleRegistered } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry, type VeinModuleEntry } from '~/utils/vein-db'
 import { allocateOrEvictVeinModuleId, base64ToBytes, forgetVeinRecordTrimmed, noteVeinEnrollApproval, noteVeinEnrollNear, noteVeinModuleRecord, reportVeinEnrolledRecord, usesVeinModule, veinBytesHash, VEIN_IDENTIFY_KEEP_UNSUPPORTED, writeVeinModuleServerRecord } from '~/utils/vein-module'
-import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
+import { VEIN_RC_REPLACE, VEIN_RECORD_BROKEN, VEIN_REPLACE_FINGER_NOTICE } from '~/composables/useVeinSerial'
 import { veinEnrollLevel } from '~/utils/vein-security-level'
 import { readVeinEnrollLine } from '~/utils/vein-enroll-line'
 import { composeVeinEnrollRecord, rebuildVeinEnrollRecord, screenVeinEnrollOthers, veinEnrollJudgeLog, VEIN_ENROLL_CONFIRM_STREAK, VEIN_ENROLL_FIRST_BATCH, VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS, VEIN_ENROLL_TOTAL_SHOTS_MAX, VEIN_ENROLL_TOTAL_TRIES_MAX, VeinEnrollScorer, type VeinEnrollCompare, type VeinEnrollOther, type VeinEnrollOtherScore, type VeinEnrollRecordJudge, type VeinEnrollRemoved, type VeinEnrollShot } from '~/utils/vein-enroll-score'
@@ -58,6 +58,40 @@ export const VEIN_ENROLL_NEAR_OTHER_MESSAGE = `${VEIN_ENROLL_MAX_SHOTS} 回撮�
  * Refs ippoan/alc-app#953
  */
 export const VEIN_ENROLL_RETRY_HINT = '通らないときは薬指で登録してください'
+
+/** 置き直しの合図 (`EVT VEIN FINGER`) を待つ上限 (ミリ秒)。来なければその回も撮れなかったと数える */
+export const VEIN_ENROLL_FINGER_WAIT_MS = 15_000
+/** ファームが指の見張りを非対応と名乗ったとき (`EVT VEIN FINGER UNSUPPORTED`)、合図の代わりに待つ時間 (ミリ秒) */
+export const VEIN_ENROLL_FINGER_WAIT_UNSUPPORTED_MS = 3_000
+/** 撮れなかった回がこの回数続いたら登録を止める (撮れた回で数え直す) */
+export const VEIN_ENROLL_NO_CAPTURE_LIMIT = 3
+/** 撮れなかった回が続いて止めたときの文言 */
+export const VEIN_ENROLL_NO_CAPTURE_MESSAGE = '指が読み取れません。別の指 (中指か薬指) を、指先が奥に当たるまで入れて、登録し直してください'
+/** ほかの画面の登録が走っている間に登録を押した (同時に 1 つだけ) */
+export const VEIN_ENROLL_BUSY_MESSAGE = 'ほかの画面で登録の途中です。終わってから、もう一度登録してください'
+
+/** 置き直しを待ってから撮る撮れなかった理由 (`NO_FINGER`・`RC=11`・`RC=09`) */
+function needsReplace(reason: string): boolean {
+  return reason === 'NO_FINGER' || VEIN_RC_REPLACE.test(reason)
+}
+
+/**
+ * 走っている登録の番号 (画面をまたいで 1 つだけ。部品を閉じても登録は終わりまで走るので、開き直した画面の 2 つ目を止める。
+ * Refs ippoan/alc-app-s3#390)
+ */
+let activeEnrollRun: string | null = null
+
+/** 撮れなかった回の続き具合 (置き直しを待つか・続けて撮れなかった回数) */
+interface ReplaceState {
+  wait: boolean
+  misses: number
+}
+
+/** 撮れた (または置き直しの要らない失敗だった) ので、次はふだんどおり撮り、撮れなかった回を数え直す */
+function resetReplace(replace: ReplaceState): void {
+  replace.wait = false
+  replace.misses = 0
+}
 
 /** 抜いた枚の記録 (`PC VEIN ENROLL SCORE` の `bad=`): `<撮った順>:self` / `<撮った順>:other:<相手の枠>` を , でつなぐ。無ければ - */
 function badList(removed: readonly VeinEnrollRemoved[]): string {
@@ -179,6 +213,8 @@ interface ConfirmState {
   tries: number
   checks: VeinEnrollShot[]
   confirms: number
+  /** 撮れなかった回の続き具合 (6 枚を撮る間から引き継ぐ) */
+  replace: ReplaceState
 }
 
 /** 相手の点数 (乗務員 id が無い相手は載せない = null) */
@@ -284,12 +320,18 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   /** `opts.loose`: 登録の間も厳しくせず、ふだんの厳しさのまま登録する */
   async function enroll(employeeId: string, opts: { loose?: boolean } = {}): Promise<void> {
     if (!consented.value || disabledReason.value || registering.value) return
+    if (activeEnrollRun !== null) {
+      recordVeinLine(`PC VEIN ENROLL BUSY run=${activeEnrollRun}`)
+      error.value = VEIN_ENROLL_BUSY_MESSAGE
+      return
+    }
     registering.value = true
     error.value = null
     outcome.value = null
     brightness.value = null
     baselineCompare.value = null
     const trail = newTrail()
+    activeEnrollRun = trail.runId
     try {
       // 登録の間だけモジュールを厳しくする (設定が「登録のときだけ 2」のとき。Refs ippoan/alc-app#745)
       if (usesVeinModule()) await (opts.loose ? enrollToModule(employeeId, trail) : securityLevel.duringEnroll(() => enrollToModule(employeeId, trail)))
@@ -319,12 +361,16 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       if (!keptOld.has(e as Error)) {
         try { await veinSerial.say('FAILED') } catch { /* 案内の失敗は握り潰す (登録失敗の表示が主) */ }
       }
+      // 機体を使う段は終わったので、上げる間に次の登録を止めない
+      activeEnrollRun = null
       // 失敗はどんな理由でも、溜めた指静脈の行を R2 の device-log へすぐ上げる (後から読めるように)
       await uploadVeinLog()
     } finally {
       notice.value = null
       confirmStreak.value = null
       registering.value = false
+      // 失敗の後は上げる前に外してある (その間に始まった次の登録の印は消さない)
+      if (activeEnrollRun === trail.runId) activeEnrollRun = null
     }
   }
 
@@ -445,22 +491,28 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       let captured = 0
       // 撮影の失敗 ({@link shotMisses}) も含めて置いた回数。上限はこちらで数える
       let tries = 0
+      const replace: ReplaceState = { wait: false, misses: 0 }
       while (kept.length < VEIN_ENROLL_KEEP) {
         if (tries >= VEIN_ENROLL_MAX_SHOTS) throw notEnoughGood(kept.length, tries, removedAll, trail)
         const n = captured + 1
         tries++
-        notice.value = tries === 1 ? null : `もう一度置いてください (${n} 枚目)`
-        if (tries === 1) await veinSerial.say('PLACE')
-        else await veinSerial.say('AGAIN').catch(() => {})
+        const miss = (reason: string) => recordVeinLine(`PC VEIN ENROLL MISS run=${trail.runId} try=${tries} kept=${kept.length} reason=${reason}`)
+        if (!await beforeShot(replace, n, tries === 1, trail)) {
+          miss('NO_FINGER_WAIT')
+          countReplaceMiss(replace, kept.length, tries, trail)
+          continue
+        }
         let shot: VeinEnrollShot
         try {
           shot = await captureShot(id, n, employeeId, entries, trail)
         }
         catch (e) {
           if (!shotMisses.has(e as Error)) throw e
-          recordVeinLine(`PC VEIN ENROLL MISS run=${trail.runId} try=${tries} kept=${kept.length} reason=${(e as Error).message}`)
+          miss((e as Error).message)
+          noteShotMiss(replace, e as Error, kept.length, tries, trail)
           continue
         }
+        resetReplace(replace)
         captured = n
         trail.captured = n
         trail.images.push({ n, shot: bytesToBase64(shot.record) })
@@ -483,7 +535,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
         showShots(captured, kept, scorer, removedAll, [])
       }
       // 組んで、記録に入れない確かめの照合で 3 回続けて合格するまで確かめる (外れたら組み直す。Refs ippoan/alc-app-s3#390)
-      const state: ConfirmState = { kept, captured, tries, checks: [], confirms: 0 }
+      const state: ConfirmState = { kept, captured, tries, checks: [], confirms: 0, replace }
       record = await confirmRecord(state, id, employeeId, entries, baseline, trail, scorer)
       for (const c of state.checks) trail.removed.set(c.id, { id: c.id, reason: 'self' })
       kept = state.kept
@@ -538,17 +590,23 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       if (!canTakeMore(state)) return await chooseAtLimit(state, id, record, baseline, trail, scorer)
       const n = state.captured + 1
       state.tries++
-      notice.value = `もう一度置いてください (${n} 枚目)`
-      await veinSerial.say('AGAIN').catch(() => {})
+      const miss = (reason: string) => recordVeinLine(`PC VEIN ENROLL MISS run=${trail.runId} confirm=${state.confirms + 1} kept=${state.kept.length} reason=${reason}`)
+      if (!await beforeShot(state.replace, n, false, trail)) {
+        miss('NO_FINGER_WAIT')
+        countReplaceMiss(state.replace, state.kept.length, state.tries, trail)
+        continue
+      }
       let shot: VeinEnrollShot
       try {
         shot = await captureShot(id, n, employeeId, entries, trail)
       }
       catch (e) {
         if (!shotMisses.has(e as Error)) throw e
-        recordVeinLine(`PC VEIN ENROLL MISS run=${trail.runId} confirm=${state.confirms + 1} kept=${state.kept.length} reason=${(e as Error).message}`)
+        miss((e as Error).message)
+        noteShotMiss(state.replace, e as Error, state.kept.length, state.tries, trail)
         continue
       }
+      resetReplace(state.replace)
       state.captured = n
       state.confirms++
       trail.captured = n
@@ -679,6 +737,62 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     const ask = strictChoice.value
     if (ask === null || (choice === 'retry' && !ask.canRetry) || (choice === 'keep_old' && ask.compare.old === null)) return
     takePendingChoice()!.resolve(choice)
+  }
+
+  /**
+   * 撮る前の案内。直前が撮れなかった (置き直しを待つ) なら、置き直しの案内を出して指の合図 (`EVT VEIN FINGER`) を
+   * {@link VEIN_ENROLL_FINGER_WAIT_MS} まで待ち、来たら音を鳴らさずにそのまま撮る (ファームが見張りを非対応と名乗っていれば
+   * {@link VEIN_ENROLL_FINGER_WAIT_UNSUPPORTED_MS} 待って撮る)。ふだんは今までどおり PLACE / AGAIN を鳴らす。
+   * 撮らない (待ちが切れた) なら false
+   */
+  async function beforeShot(replace: ReplaceState, n: number, first: boolean, trail: EnrollTrail): Promise<boolean> {
+    if (!replace.wait) {
+      notice.value = first ? null : `もう一度置いてください (${n} 枚目)`
+      if (first) await veinSerial.say('PLACE')
+      else await veinSerial.say('AGAIN').catch(() => {})
+      return true
+    }
+    // 撮れなかった (`NO_FINGER`・`RC=11`・`RC=09`) 後は、置かれたままの指をモジュールが新しく置かれたと見ないので、
+    // いったん抜いて置き直すまで撮らない (Refs ippoan/alc-app-s3#390)
+    notice.value = VEIN_REPLACE_FINGER_NOTICE
+    const got = await waitFingerReplaced()
+    recordVeinLine(`PC VEIN ENROLL WAIT_FINGER run=${trail.runId} got=${got === 'got' ? 1 : 0}`)
+    return got !== 'timeout'
+  }
+
+  /** 指の置き直しの合図を待つ (`got` = 来た / `unsupported` = 見張りの無いファームで短く待った / `timeout` = 来なかった) */
+  function waitFingerReplaced(): Promise<'got' | 'unsupported' | 'timeout'> {
+    if (veinSerial.fingerWatchUnsupported()) return new Promise(resolve => setTimeout(() => resolve('unsupported'), VEIN_ENROLL_FINGER_WAIT_UNSUPPORTED_MS))
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        off()
+        resolve('timeout')
+      }, VEIN_ENROLL_FINGER_WAIT_MS)
+      const off = veinSerial.onFingerPlaced(() => {
+        clearTimeout(timer)
+        off()
+        resolve('got')
+      })
+    })
+  }
+
+  /** 1 回の撮影だけの失敗の後: 置き直しが要る理由なら数え、次は置き直しを待つ。ほかの理由は数え直す */
+  function noteShotMiss(replace: ReplaceState, e: Error, kept: number, tries: number, trail: EnrollTrail): void {
+    if (!needsReplace(e.message)) {
+      resetReplace(replace)
+      return
+    }
+    replace.wait = true
+    countReplaceMiss(replace, kept, tries, trail)
+  }
+
+  /** 撮れなかった回を数え、{@link VEIN_ENROLL_NO_CAPTURE_LIMIT} 回続いたら登録を止める (登録しない) */
+  function countReplaceMiss(replace: ReplaceState, kept: number, tries: number, trail: EnrollTrail): void {
+    replace.misses++
+    if (replace.misses < VEIN_ENROLL_NO_CAPTURE_LIMIT) return
+    recordVeinLine(`PC VEIN ENROLL FAIL run=${trail.runId} reason=no_capture kept=${kept} total=${tries}`)
+    trail.reason = 'no_capture'
+    throw scoreFailure(VEIN_ENROLL_NO_CAPTURE_MESSAGE)
   }
 
   /**

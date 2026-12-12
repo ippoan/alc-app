@@ -306,6 +306,14 @@ const BUSY_RETRY = { intervalMs: 200, maxRetries: 150 }
 /** `VEIN RECORD` 行が壊れていた (offset の飛び・総バイト数の食い違い・16 進でない) */
 export const VEIN_RECORD_BROKEN = 'RECORD_BROKEN'
 
+/**
+ * モジュールが撮れなかった理由のうち、置かれたままの指では撮り直せないもの (`RC=11` 静脈が写らない / `RC=09` 同じ指でない)。
+ * ファームは撮り直さずにこれを返すので、画面は指を抜いて置き直させる (登録・照合とも。Refs ippoan/alc-app-s3#390)
+ */
+export const VEIN_RC_REPLACE = /^RC=(11|09)$/
+/** 指を抜いて置き直させる案内 (登録・照合とも) */
+export const VEIN_REPLACE_FINGER_NOTICE = '一度指を抜いてから、奥まで置き直してください'
+
 // シングルトン: 1 台の PC につながる Vein Station は 1 台
 const isConnected = ref(false)
 
@@ -478,6 +486,15 @@ const closeHandlers = new Set<() => void>()
 const lineDispatch = createLineDispatch('VEIN')
 
 /**
+ * ファームが指の見張りを非対応と名乗った (`EVT VEIN FINGER UNSUPPORTED`。見張りをやめた後は `EVT VEIN FINGER` が来ない)。
+ * 登録で置き直しを待つ間、合図を待たずに短く待って撮るため (Refs ippoan/alc-app-s3#390)。つなぎ直したら外す
+ */
+let fingerWatchUnsupported = false
+lineDispatch.onEvent((name, args) => {
+  if (name === 'VEIN' && args.length === 2 && args[0] === 'FINGER' && args[1] === 'UNSUPPORTED') fingerWatchUnsupported = true
+})
+
+/**
  * `VEIN ENROLL` の応答待ちの間だけ入る、生の行の受け口。`VEIN RECORD` の行はコマンドの応答なので
  * `lineDispatch` には配られない — END まで arbiter の枠を握ったまま、途中の行をここで集める
  */
@@ -604,6 +621,7 @@ export function useVeinSerial() {
       // つなぎ直した機体はファームが替わっているかもしれない: 覚えの読み出しをもう一度試す
       syncReadStudyUnsupported = false
       syncWriteStudyUnsupported = false
+      fingerWatchUnsupported = false
       isConnected.value = true
       // プローブ中に来ていた行も配る (useAtomS3Serial と同じ)
       for (const line of lines) {
@@ -1363,6 +1381,8 @@ export function useVeinSerial() {
     onClose,
     onEvent: lineDispatch.onEvent,
     onFingerPlaced,
+    /** ファームが指の見張りを非対応と名乗ったか (`EVT VEIN FINGER UNSUPPORTED`) */
+    fingerWatchUnsupported: () => fingerWatchUnsupported,
     onJson: lineDispatch.onJson,
     auto: {
       on: autoOn,

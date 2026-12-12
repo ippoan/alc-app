@@ -500,6 +500,21 @@ describe('useVeinSerial', () => {
   })
 
   describe('onFingerPlaced (EVT VEIN FINGER)', () => {
+    it('★ EVT VEIN FINGER UNSUPPORTED だけを見張りの無いファームと覚え、つなぎ直すと外す (Refs ippoan/alc-app-s3#390)', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      expect(vein.fingerWatchUnsupported()).toBe(false)
+      dev.emit('EVT VEIN FINGER\nEVT VEIN FINGER UNSUPPORTED X\nEVT VEIN AGAIN UNSUPPORTED\nEVT FC1200 FINGER UNSUPPORTED\n')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vein.fingerWatchUnsupported()).toBe(false)
+      dev.emit('EVT VEIN FINGER UNSUPPORTED\n')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vein.fingerWatchUnsupported()).toBe(true)
+      await vein.disconnect()
+      await connectDevice(createMockPort())
+      expect(vein.fingerWatchUnsupported()).toBe(false)
+    })
+
     it('EVT VEIN FINGER で cb を呼ぶ。UNSUPPORTED・他の EVT では呼ばない', async () => {
       const dev = createMockPort()
       await connectDevice(dev)
@@ -509,6 +524,8 @@ describe('useVeinSerial', () => {
       dev.emit('EVT VEIN FINGER UNSUPPORTED\nEVT VEIN OTHER\nEVT FC1200 FINGER\nEVT VEIN\n')
       await vi.advanceTimersByTimeAsync(0)
       expect(cb).not.toHaveBeenCalled()
+      // 見張りの無いファームと覚える (登録の置き直しを短く待つ。Refs ippoan/alc-app-s3#390)。つなぎ直すと外す
+      expect(vein.fingerWatchUnsupported()).toBe(true)
 
       dev.emit('EVT VEIN FINGER\n')
       await vi.advanceTimersByTimeAsync(0)

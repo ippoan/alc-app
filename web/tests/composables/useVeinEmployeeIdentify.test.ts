@@ -349,6 +349,28 @@ describe('useVeinEmployeeIdentify', () => {
       app.unmount()
     })
 
+    it('★ 静脈が写らない (RC=11)・同じ指でない (RC=09) は故障に数えず、指を抜いて置き直す案内を出す。FAILED は鳴らす (1:N と 1:1。Refs ippoan/alc-app-s3#390)', async () => {
+      const onDeviceError = vi.fn()
+      const { api, app } = setup({ onDeviceError })
+      vein.identify.mockRejectedValueOnce(new Error('RC=11'))
+      await api.identify()
+      expect(api.error.value).toBe('一度指を抜いてから、奥まで置き直してください')
+      expect(vein.say).toHaveBeenLastCalledWith('FAILED')
+      app.unmount()
+
+      const { api: api2, app: app2 } = setup({ onDeviceError, expectedEmployeeId: () => 'emp-test-1' })
+      mod.matchVeinModuleEmployee.mockRejectedValueOnce(new Error('RC=09'))
+      await api2.identify()
+      expect(api2.error.value).toBe('一度指を抜いてから、奥まで置き直してください')
+      // ほかの RC は今までどおり機器の失敗
+      mod.matchVeinModuleEmployee.mockRejectedValueOnce(new Error('RC=0B'))
+      await api2.identify()
+      expect(api2.error.value).toBe('指静脈を読み取れませんでした (RC=0B)')
+      expect(onDeviceError).toHaveBeenCalledTimes(1)
+      expect(onDeviceError).toHaveBeenCalledWith('RC=0B')
+      app2.unmount()
+    })
+
     it('不一致・未承認・別人は機器の失敗ではない。onDeviceError が無くても落ちない', async () => {
       const onDeviceError = vi.fn()
       const { api, app } = setup({ onDeviceError })
