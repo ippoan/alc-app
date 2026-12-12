@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from 'vitest'
-import { veinEnrollCoarse, composeVeinEnrollRecord, median, passesStrictLine, screenVeinEnrollOthers, veinEnrollOutliers, veinEnrollVerify, VeinEnrollScorer, VEIN_ENROLL_OUTLIER_MARGIN, VEIN_ENROLL_STRICT_COARSE_MAX, VEIN_ENROLL_STRICT_S2_MIN, type VeinEnrollCoarse, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot, type VeinEnrollVerify } from '~/utils/vein-enroll-score'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { betterVeinEnrollJudge, judgeVeinEnrollRecord, rebuildVeinEnrollRecord, veinEnrollCompareText, veinEnrollJudgeEnough, veinEnrollJudgeLog, veinEnrollCoarse, composeVeinEnrollRecord, median, passesStrictLine, screenVeinEnrollOthers, veinEnrollOutliers, veinEnrollVerify, VeinEnrollScorer, VEIN_ENROLL_OUTLIER_MARGIN, VEIN_ENROLL_STRICT_COARSE_MAX, VEIN_ENROLL_STRICT_S2_MIN, type VeinEnrollCoarse, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot, type VeinEnrollVerify } from '~/utils/vein-enroll-score'
 
 // 採点の判断は印で決める偽の 1:1 (記録の 1 バイト目 = だれの指か。同じ印どうしだけ線 A を越える)
 const wasm = vi.hoisted(() => ({
@@ -337,5 +337,93 @@ describe('照合の撮影での差し替え (Refs ippoan/alc-app-s3#390)', () =>
     expect(r.rejected).toEqual([])
     // 照合の撮影が 1 枚だけ: その 1 枚を入れると測る撮影が無い
     expect(scorer.swapCandidate(kept, 5, [shot(10, 1)])).toEqual({ chosen: null, rejected: [{ id: 10, reason: 'out', median: null }] })
+  })
+})
+
+describe('今の記録との比べ (Refs ippoan/alc-app-s3#390)', () => {
+  const judge = (passes: number, worst: number | null, total = 3) => ({ passes, worst, total })
+
+  it('★ judgeVeinEnrollRecord: 記録を登録データ、照合の撮影を撮影にして厳しい線で数え、一番悪い粗い比較を出す。測れない回があれば最悪 (null)', () => {
+    // 印 1 = 合格 (粗い比較 20)、印 2 = s2 が届かない (粗い比較 10)、印 3 = 粗い比較が線を越える (35)、印 4 = 粗い比較が出せない
+    const verify: VeinEnrollVerify = (_e, s) => ({ matched: true, scores: [80, 80, s[0] === 2 ? 70 : 90] })
+    const coarse: VeinEnrollCoarse = (_e, s) => ({ 1: 20, 2: 10, 3: 35 } as Record<number, number>)[s[0]!] ?? null
+    const record = new Uint8Array([0xDE])
+    expect(judgeVeinEnrollRecord(record, [shot(1, 1), shot(2, 2), shot(3, 3)], verify, coarse)).toEqual({ passes: 1, worst: 35, total: 3 })
+    expect(judgeVeinEnrollRecord(record, [shot(1, 1), shot(4, 4)], verify, coarse)).toEqual({ passes: 1, worst: null, total: 2 })
+    expect(judgeVeinEnrollRecord(record, [], verify, coarse)).toEqual({ passes: 0, worst: null, total: 0 })
+  })
+
+  it('judgeVeinEnrollRecord の既定は本物の wasm (偽物) を使う', () => {
+    wasm.verifyShot.mockReturnValueOnce({ matched: true, score0: 80, score1: 80, score2: 90, free: () => {} })
+    wasm.coarse.mockReturnValueOnce(12)
+    expect(judgeVeinEnrollRecord(new Uint8Array([1]), [shot(1, 1)])).toEqual({ passes: 1, worst: 12, total: 1 })
+  })
+
+  it('★ betterVeinEnrollJudge: 合格の回数が多い方、同数なら最悪の粗い比較が小さい方。測れない (null) 方は悪い。同じなら良くない', () => {
+    expect(betterVeinEnrollJudge(judge(3, 40), judge(2, 10))).toBe(true)
+    expect(betterVeinEnrollJudge(judge(2, 10), judge(3, 40))).toBe(false)
+    expect(betterVeinEnrollJudge(judge(2, 20), judge(2, 25))).toBe(true)
+    expect(betterVeinEnrollJudge(judge(2, 25), judge(2, 20))).toBe(false)
+    expect(betterVeinEnrollJudge(judge(2, 25), judge(2, null))).toBe(true)
+    expect(betterVeinEnrollJudge(judge(2, null), judge(2, 25))).toBe(false)
+    expect(betterVeinEnrollJudge(judge(2, 20), judge(2, 20))).toBe(false)
+  })
+
+  it('★ veinEnrollJudgeEnough: 全部合格なら今の記録に関わらず足りる。そうでなければ今の記録より良いときだけ', () => {
+    expect(veinEnrollJudgeEnough(judge(3, 30), judge(3, 10))).toBe(true)
+    expect(veinEnrollJudgeEnough(judge(2, 10), judge(2, 20))).toBe(true)
+    expect(veinEnrollJudgeEnough(judge(2, 20), judge(2, 20))).toBe(false)
+    expect(veinEnrollJudgeEnough(judge(1, 10), judge(2, 40))).toBe(false)
+  })
+
+  it('ログと画面の形', () => {
+    expect(veinEnrollJudgeLog(judge(8, 30, 10))).toBe('8/10:30')
+    expect(veinEnrollJudgeLog(judge(0, null, 0))).toBe('0/0:-')
+    expect(veinEnrollCompareText({ old: judge(2, 31), next: judge(3, null) })).toBe('照合: 今の記録 2/3 (最悪 31) → 新しい記録 3/3 (最悪 -)')
+  })
+
+  describe('rebuildVeinEnrollRecord', () => {
+    // 組んだ記録は 0xDE の後に各枚の印が並ぶ。印 7 の枚が入ると照合が s2 70 で落ち、印 8 の枚が入ると粗い比較が 15 に下がる (他は 20)
+    // 今の記録 (0xBB) は全部合格で粗い比較 28。本人の枚 (印 1) は 7・8 とゆるい線で合う。他の人 (印 5) は印 5 の撮影に当たる
+    const verify: VeinEnrollVerify = (e, s) => {
+      if (e[0] === 0xDE) return { matched: true, scores: [80, 80, e.includes(7) ? 70 : 90] }
+      if (e[0] === 0xBB) return { matched: true, scores: [80, 80, 80] }
+      const tags = [e[0], s[0]].sort().join(',')
+      const same = e[0] === s[0] || tags === '1,7' || tags === '1,8'
+      return { matched: same, scores: same ? [80, 80, 90] : [10, 10, 10] }
+    }
+    const coarse: VeinEnrollCoarse = e => e[0] === 0xDE ? (e.includes(8) ? 15 : 20) : e[0] === 0xBB ? 28 : 0
+    const baseline = new Uint8Array([0xBB])
+    const kept = [1, 2, 3, 4, 5].map(id => shot(id, 1)).concat([shot(6, 7)])
+    beforeEach(() => {
+      wasm.charas.mockImplementation((r: Uint8Array) => new Uint8Array(0x448).fill(r[0]!))
+      wasm.create.mockImplementation((hexes: string[]) => btoa(String.fromCharCode(0xDE, ...hexes.map(h => Number.parseInt(h.slice(0, 2), 16)))))
+    })
+
+    it('★ 1 枚ずつ入れ替えて組み直し、足りる組のうち一番良いもの (候補を除いた照合の撮影で、今の記録も同じ撮影で測る)', async () => {
+      const scorer = new VeinEnrollScorer([other(10, 5)], 'A', verify, coarse)
+      // 候補: 7 (印 1) = 全部合格で 20、8 (印 8) = 全部合格で 15 (一番良い)、9 (印 1) = 20 (8 より良くない)
+      const checks = [shot(7, 1), shot(8, 8), shot(9, 1)]
+      const r = await rebuildVeinEnrollRecord(scorer, kept, checks, checks, baseline)
+      expect(r).not.toBeNull()
+      expect(r!.shot.id).toBe(8)
+      expect(r!.replaced).toBe(6)
+      expect(r!.kept.map(s => s.id)).toEqual([1, 2, 3, 4, 5, 8])
+      expect(r!.record).toEqual(new Uint8Array([0xDE, 1, 1, 1, 1, 1, 8]))
+      expect(r!.old).toEqual({ passes: 2, worst: 28, total: 2 })
+      expect(r!.next).toEqual({ passes: 2, worst: 15, total: 2 })
+    })
+
+    it('★ 他の人に当たる候補・本人の枚と合わない候補は使わない。測る照合の撮影が残らない候補も使わない。足りる組が無ければ null', async () => {
+      const scorer = new VeinEnrollScorer([other(10, 5)], 'A', verify, coarse)
+      // 7 (印 5) = 他の人に当たる、8 (印 2) = 本人の枚と合わない
+      const checks = [shot(7, 5), shot(8, 2)]
+      expect(await rebuildVeinEnrollRecord(scorer, kept, checks, checks, baseline)).toBeNull()
+      // 照合の撮影が 1 枚だけ: それを入れると測る撮影が無い
+      expect(await rebuildVeinEnrollRecord(scorer, kept, [shot(9, 1)], [shot(9, 1)], baseline)).toBeNull()
+      // 外した撮影 (照合の撮影でない候補) は照合の撮影すべてで測る
+      const swapped = shot(10, 1)
+      expect((await rebuildVeinEnrollRecord(scorer, kept, [swapped], [shot(9, 1)], baseline))?.shot).toBe(swapped)
+    })
   })
 })

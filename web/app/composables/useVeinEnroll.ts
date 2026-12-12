@@ -18,19 +18,22 @@
  * サーバーへ預ける → 手元の対応表に「承認待ち」で入れる → 案内 ENROLLED。撮るのは合計 10 回まで (そろわなければ失敗)。
  * 6 枚がそろったら組む前に照合の撮影を 3 回撮り、照合の点数が他の枚から外れる枚を照合の撮影で差し替える。外れる枚が
  * 残れば「もう一度撮って差し替える」か「このまま登録する」を画面で選ばせる (`strictChoice` / `chooseStrict`。Refs ippoan/alc-app-s3#390)。
+ * 続けて、その人の承認済みの今の記録があれば、照合の撮影で今の記録と新しい記録を記録全体として判定し、新しい方が全部合格か
+ * 今より良いときだけ採る。足りなければ 1 枚ずつ入れ替えて組み直し、それでも足りなければ「もう一度撮る」「それでも登録する」
+ * 「今の記録を残す」を選ばせる (`baselineCompare` が結果の画面の 1 行)。
  *
  * **登録のたびに、読み取りの前に同意を取る** (点呼の告示が求める事前の同意。`utils/biometric-consent`)。画面は
  * `consented` が偽の間は同意の画面 (`BiometricConsent`) を出し、同意したら `agreeConsent` を呼ぶ。`enroll` は
  * 同意していなければ何もしない。同意した版は登録の要求に載せ、サーバーが登録ごとに記録する。`reset` で同意も外す。
  */
 
-import { bytesToBase64, getEmployeeById, getVeinModuleTemplates, postVeinEnrollCollision, postVeinEnrollReport, putVeinModuleRecord, putVeinTemplate, apiErrorCode, apiErrorMessage, type RequestTokenScope, type VeinEnrollCollisionSent, type VeinEnrollReport, type VeinEnrollReportRival, type VeinModuleRegistered } from '~/utils/api'
+import { bytesToBase64, getEmployeeById, getVeinModuleTemplateOrExclusion, getVeinModuleTemplates, postVeinEnrollCollision, postVeinEnrollReport, putVeinModuleRecord, putVeinTemplate, apiErrorCode, apiErrorMessage, type ApiVeinModuleRecord, type RequestTokenScope, type VeinEnrollCollisionSent, type VeinEnrollReport, type VeinEnrollReportRival, type VeinModuleRegistered } from '~/utils/api'
 import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry, type VeinModuleEntry } from '~/utils/vein-db'
-import { allocateOrEvictVeinModuleId, base64ToBytes, forgetVeinRecordTrimmed, noteVeinEnrollApproval, noteVeinEnrollNear, noteVeinModuleRecord, reportVeinEnrolledRecord, usesVeinModule, veinBytesHash, VEIN_IDENTIFY_KEEP_UNSUPPORTED } from '~/utils/vein-module'
+import { allocateOrEvictVeinModuleId, base64ToBytes, forgetVeinRecordTrimmed, noteVeinEnrollApproval, noteVeinEnrollNear, noteVeinModuleRecord, reportVeinEnrolledRecord, usesVeinModule, veinBytesHash, VEIN_IDENTIFY_KEEP_UNSUPPORTED, writeVeinModuleServerRecord } from '~/utils/vein-module'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { veinEnrollLevel } from '~/utils/vein-security-level'
 import { readVeinEnrollLine } from '~/utils/vein-enroll-line'
-import { composeVeinEnrollRecord, screenVeinEnrollOthers, veinEnrollOutliers, VEIN_ENROLL_CHECK_SHOTS, VEIN_ENROLL_FIRST_BATCH, VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS, VEIN_ENROLL_TOTAL_SHOTS_MAX, VEIN_ENROLL_TOTAL_TRIES_MAX, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollOtherScore, type VeinEnrollOutlier, type VeinEnrollRemoved, type VeinEnrollShot } from '~/utils/vein-enroll-score'
+import { composeVeinEnrollRecord, rebuildVeinEnrollRecord, screenVeinEnrollOthers, veinEnrollJudgeEnough, veinEnrollJudgeLog, veinEnrollOutliers, VEIN_ENROLL_CHECK_SHOTS, VEIN_ENROLL_FIRST_BATCH, VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS, VEIN_ENROLL_TOTAL_SHOTS_MAX, VEIN_ENROLL_TOTAL_TRIES_MAX, VeinEnrollScorer, type VeinEnrollOther, type VeinEnrollOtherScore, type VeinEnrollOutlier, type VeinEnrollRecordJudge, type VeinEnrollRemoved, type VeinEnrollShot } from '~/utils/vein-enroll-score'
 import { loadVeinWasm } from '~/utils/vein-match'
 import { KIOSK_REMOTE_LOG_REASON } from '~/utils/kiosk-remote'
 import { appendDiag } from '~/utils/serialDiagLog'
@@ -153,18 +156,38 @@ export const VEIN_ENROLL_CHOICE_TIMEOUT_MS = 60_000
 /** 選ばせたまま返事が無く止めたときの文言 */
 export const VEIN_ENROLL_CHOICE_TIMEOUT_MESSAGE = '選ぶ時間が過ぎたので登録しませんでした。もう一度最初から登録してください'
 
-/** 外れる枚が残ったときに画面で選ばせる中身。`out` は外れる枚 (撮った順の番号と照合の中央値)、`canRetry` は撮る総数・置く回数の上限に届いていない */
+/** 「今の記録を残す」を選んで登録しなかったときの文言 (Refs ippoan/alc-app-s3#390) */
+export const VEIN_ENROLL_KEEP_OLD_MESSAGE = '今の記録のまま残しました。新しい登録はしていません'
+
+/** 今の記録と新しい記録の照合の比べ (`old` = 今の記録 / `next` = 新しい記録。同じ照合の撮影で測る) */
+export interface VeinEnrollBaselineCompare {
+  old: VeinEnrollRecordJudge
+  next: VeinEnrollRecordJudge
+}
+
+/** 画面で選ばせたときの返事 (`keep_old` は今の記録との比べで選ばせたときだけ) */
+export type VeinEnrollChoice = 'retry' | 'register' | 'keep_old'
+
+/**
+ * 画面で選ばせる中身。`out` は外れる枚 (撮った順の番号と照合の中央値)、`canRetry` は撮る総数・置く回数の上限に届いていない。
+ * `baseline` は照合が今の記録より良くならなかったときの比べ (あれば「今の記録を残す」も選べる。Refs ippoan/alc-app-s3#390)
+ */
 export interface VeinEnrollStrictChoice {
   out: readonly { n: number; median: number }[]
   canRetry: boolean
+  baseline?: VeinEnrollBaselineCompare
 }
 
-/** 6 枚がそろった後の差し替えの間の値 (記録に入れる枚・撮った数・置いた回数 (撮影の失敗も)・まだ記録に入れていない照合の撮影) */
+/**
+ * 6 枚がそろった後の差し替えの間の値 (記録に入れる枚・撮った数・置いた回数 (撮影の失敗も)・まだ記録に入れていない照合の撮影・
+ * 外れる枚として外した撮影 (組み直しの候補))
+ */
 interface CheckState {
   kept: VeinEnrollShot[]
   captured: number
   tries: number
   checks: VeinEnrollShot[]
+  swapped: VeinEnrollShot[]
 }
 
 /** 相手の点数 (乗務員 id が無い相手は載せない = null) */
@@ -240,9 +263,13 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   /** 外れる枚が残って選ばせている間だけ値がある (画面が「もう一度撮って差し替える」「このまま登録する」を出す) */
   const strictChoice = ref<VeinEnrollStrictChoice | null>(null)
   /** 選ばせている間の返事の受け口 (`reject` は中断。{@link abortStrictChoice}) */
-  let pendingChoice: { resolve: (choice: 'retry' | 'register') => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout>; trail: EnrollTrail } | null = null
+  let pendingChoice: { resolve: (choice: VeinEnrollChoice) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout>; trail: EnrollTrail } | null = null
   /** 選ばせている間に画面を変えた・離れたので止めた登録の Error (画面に失敗の文言を出さない) */
   const silentAborts = new WeakSet<Error>()
+  /** 「今の記録を残す」で止めた登録の Error (枠は今の記録に書き戻してあるので空けない。失敗の案内音・薬指の案内は出さない) */
+  const keptOld = new WeakSet<Error>()
+  /** 登録の終わりの、今の記録と新しい記録の照合の比べ (結果の画面の 1 行。比べなかったときは null) */
+  const baselineCompare = ref<VeinEnrollBaselineCompare | null>(null)
 
   onMounted(() => veinSerial.connect())
   // 選ばせたまま画面を離れたら、待ちを解いて登録しないで止める (登録の間だけの厳しさも戻す)
@@ -268,6 +295,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     error.value = null
     outcome.value = null
     brightness.value = null
+    baselineCompare.value = null
     const trail = newTrail()
     try {
       // 登録の間だけモジュールを厳しくする (設定が「登録のときだけ 2」のとき。Refs ippoan/alc-app#745)
@@ -282,7 +310,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       // 重複の文言は相手の氏名を含むので、理由は印だけにする
       if (collisions.has(e as Error)) trail.reason = 'collision'
       reportEnroll(employeeId, trail, { error: e })
-      if (!silentAborts.has(e as Error)) error.value = `${veinErrorMessage(e)}\n${VEIN_ENROLL_RETRY_HINT}`
+      if (keptOld.has(e as Error)) error.value = VEIN_ENROLL_KEEP_OLD_MESSAGE
+      else if (!silentAborts.has(e as Error)) error.value = `${veinErrorMessage(e)}\n${VEIN_ENROLL_RETRY_HINT}`
       // 画面の文言は次の操作で消えるので、調べられるよう残す (氏名・社員 id・記録の中身は出さない)。
       // 診断ログ (`alc_serial_diag`) は現場の PC の localStorage で、後から読める
       const status = failureStatus(e) ?? '-'
@@ -294,7 +323,9 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       // 文言の代わりに `RC=0A` とだけ書く
       const detail = collisions.has(e as Error) ? 'RC=0A' : (e instanceof Error ? e.message : String(e)).replace(/\s*[\r\n]+\s*/g, ' ').slice(0, 160)
       if (!scoreFailures.has(e as Error)) recordVeinLine(`PC VEIN ENROLL FAILED run=${trail.runId} STATUS=${status} CODE=${code} ${detail}`)
-      try { await veinSerial.say('FAILED') } catch { /* 案内の失敗は握り潰す (登録失敗の表示が主) */ }
+      if (!keptOld.has(e as Error)) {
+        try { await veinSerial.say('FAILED') } catch { /* 案内の失敗は握り潰す (登録失敗の表示が主) */ }
+      }
       // 失敗はどんな理由でも、溜めた指静脈の行を R2 の device-log へすぐ上げる (後から読めるように)
       await uploadVeinLog()
     } finally {
@@ -406,6 +437,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     recordVeinLine(`PC VEIN ENROLL OTHERS run=${trail.runId} kept=${others.length} skipped=${skipped}`)
     trail.skipped = skipped
     const scorer = new VeinEnrollScorer(others, readVeinEnrollLine())
+    // 今の記録 (承認済み) は、登録の終わりに照合が今より良くなるかを比べる基準 (Refs ippoan/alc-app-s3#390)
+    const baseline = await loadBaseline(employeeId)
     // 登録し直しはモジュールの記録が置き換わる。承認前の記録を承認済みとして引かないよう先に外す
     await deleteVeinModuleEntry(employeeId)
     if (slot.evicted) await deleteVeinModuleEntry(slot.evicted.employeeId)
@@ -456,8 +489,11 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
         showShots(captured, kept, scorer, removedAll, [])
       }
       // 組む前に照合の撮影で外れる枚を見つけて差し替える (Refs ippoan/alc-app-s3#390)
-      const state: CheckState = { kept, captured, tries, checks: [] }
-      await replaceOutliers(state, id, employeeId, entries, trail, scorer)
+      // 続けて、今の記録より照合が良くなるかを比べる。「もう一度撮る」なら照合の撮影を足して差し替えからやり直す
+      const state: CheckState = { kept, captured, tries, checks: [], swapped: [] }
+      do await replaceOutliers(state, id, employeeId, entries, trail, scorer)
+      while (await compareBaseline(state, id, baseline, trail, scorer) === 'retry')
+      for (const c of state.checks) trail.removed.set(c.id, { id: c.id, reason: 'self' })
       kept = state.kept
       captured = state.captured
       notice.value = null
@@ -467,8 +503,9 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       recordVeinLine(`PC VEIN ENROLL DONE run=${trail.runId} kept=${kept.length} shots=${captured} LINE=${readVeinEnrollLine()}`)
     }
     catch (e) {
-      // 途中の 1 枚だけの記録・書きかけの記録はモジュールに残さない (消せなくても照合は対応表で外れる)
-      await veinSerial.syncClear(id).catch(() => {})
+      // 途中の 1 枚だけの記録・書きかけの記録はモジュールに残さない (消せなくても照合は対応表で外れる)。
+      // 「今の記録を残す」は今の記録を書き戻してあるので空けない
+      if (!keptOld.has(e as Error)) await veinSerial.syncClear(id).catch(() => {})
       throw e
     }
     let saved: VeinModuleRegistered
@@ -499,7 +536,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   /**
    * 6 枚がそろった後、照合の撮影を {@link VEIN_ENROLL_CHECK_SHOTS} 回撮り、記録の各枚との粗い比較の中央値が他の枚から外れる枚を
    * ({@link veinEnrollOutliers})、照合の撮影で一番外れている枚から差し替える。外れる枚が残れば画面で選ばせ、「もう一度」なら
-   * さらに撮る。撮る総数は {@link VEIN_ENROLL_TOTAL_SHOTS_MAX} まで。記録に入れなかった照合の撮影は報告では使わない枚 (`self`) にする
+   * さらに撮る。撮る総数は {@link VEIN_ENROLL_TOTAL_SHOTS_MAX} まで。外した枚は `state.swapped` に残す (今の記録との比べの組み直しの候補)
    * (Refs ippoan/alc-app-s3#390)
    */
   async function replaceOutliers(state: CheckState, id: number, employeeId: string, entries: readonly VeinModuleEntry[], trail: EnrollTrail, scorer: VeinEnrollScorer): Promise<void> {
@@ -536,6 +573,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
         if (swap.chosen === null) break
         const chosen = swap.chosen
         recordVeinLine(`PC VEIN ENROLL SWAP run=${trail.runId} shot=${chosen.shot.id} replace=${worst.id} coarse=${worst.median}->${chosen.median}`)
+        state.swapped.push(state.kept.find(s => s.id === worst.id)!)
         state.kept = state.kept.map(s => s.id === worst.id ? chosen.shot : s)
         state.checks = state.checks.filter(c => c !== chosen.shot)
         removed.set(worst.id, { id: worst.id, reason: 'self' })
@@ -543,9 +581,68 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
         out = checkOutliers(state, scorer, trail)
       }
       if (out.length === 0) break
-      if (await askStrictChoice(out, canTakeMore(state), trail) === 'register') break
+      if (await askStrictChoice({ out: out.map(o => ({ n: o.id, median: o.median })), canRetry: canTakeMore(state) }, trail) === 'register') break
     }
-    for (const c of state.checks) removed.set(c.id, { id: c.id, reason: 'self' })
+  }
+
+  /**
+   * その人の承認済みの今の記録 (この端末に配られている記録。1 人分の用意と同じ取り方)。初回・この端末で除外中・取れないときは
+   * null (比べない。今までどおり)
+   */
+  async function loadBaseline(employeeId: string): Promise<{ template: ApiVeinModuleRecord; bytes: Uint8Array } | null> {
+    try {
+      const got = await getVeinModuleTemplateOrExclusion(employeeId, { scope })
+      return got.template && !got.excluded ? { template: got.template, bytes: base64ToBytes(got.template.record) } : null
+    }
+    catch {
+      return null
+    }
+  }
+
+  /**
+   * 今の記録より照合が良くなるかを比べる (Refs ippoan/alc-app-s3#390)。まだ記録に入れていない照合の撮影で、今の記録と新しく組んだ
+   * 記録を記録全体として判定し、新しい方が全部合格か今の記録より良ければ採る。そうでなければ 1 枚ずつ入れ替えて組み直し
+   * ({@link rebuildVeinEnrollRecord})、足りる組があれば採る。それも無ければ画面で選ばせる: `retry` を返す (もう一度撮る) /
+   * そのまま採る (それでも登録する) / 今の記録を枠に書き戻して止める (今の記録を残す。組まず・預けない)。
+   * 今の記録が無ければ比べない。照合の撮影が無ければ測れないので比べずに採る
+   */
+  async function compareBaseline(state: CheckState, id: number, baseline: Awaited<ReturnType<typeof loadBaseline>>, trail: EnrollTrail, scorer: VeinEnrollScorer): Promise<'retry' | 'done'> {
+    if (baseline === null) return 'done'
+    const line = (cmp: VeinEnrollBaselineCompare, pick: string, extra = '') =>
+      recordVeinLine(`PC VEIN ENROLL BASELINE run=${trail.runId} old=${veinEnrollJudgeLog(cmp.old)} new=${veinEnrollJudgeLog(cmp.next)} pick=${pick}${extra}`)
+    const cmp = { old: scorer.judgeRecord(baseline.bytes, state.checks), next: scorer.judgeRecord(await composeVeinEnrollRecord(state.kept), state.checks) }
+    if (state.checks.length === 0) {
+      line(cmp, 'new', ' reason=no_check_shots')
+      return 'done'
+    }
+    if (veinEnrollJudgeEnough(cmp.next, cmp.old)) {
+      line(cmp, 'new')
+      baselineCompare.value = cmp
+      return 'done'
+    }
+    const rebuilt = await rebuildVeinEnrollRecord(scorer, state.kept, [...state.checks, ...state.swapped], state.checks, baseline.bytes)
+    if (rebuilt !== null) {
+      line(rebuilt, 'rebuilt', ` shot=${rebuilt.shot.id} replace=${rebuilt.replaced}`)
+      // 入れた撮影 (外した撮影なら外した印を消す) は記録に、入れ替えた枚は使わない枚 (`self`) に
+      state.kept = rebuilt.kept
+      state.checks = state.checks.filter(c => c !== rebuilt.shot)
+      trail.removed.delete(rebuilt.shot.id)
+      trail.removed.set(rebuilt.replaced, { id: rebuilt.replaced, reason: 'self' })
+      showShots(state.captured, state.kept, scorer, trail.removed, state.checks)
+      baselineCompare.value = { old: rebuilt.old, next: rebuilt.next }
+      return 'done'
+    }
+    const choice = await askStrictChoice({ out: [], canRetry: canTakeMore(state), baseline: cmp }, trail)
+    line(cmp, choice === 'keep_old' ? 'old' : 'none')
+    if (choice === 'retry') return 'retry'
+    baselineCompare.value = cmp
+    if (choice === 'register') return 'done'
+    // 今の記録を残す: 撮った最後の 1 枚が枠に残っているので、今の記録を書き戻す (対応表も承認済みで入れ直す)
+    await writeVeinModuleServerRecord(veinSerial, id, baseline.template, scope)
+    trail.reason = 'keep_old'
+    const err = scoreFailure(VEIN_ENROLL_KEEP_OLD_MESSAGE)
+    keptOld.add(err)
+    throw err
   }
 
   /** まだ照合の撮影を撮れるか (撮る総数 {@link VEIN_ENROLL_TOTAL_SHOTS_MAX}・置く回数 {@link VEIN_ENROLL_TOTAL_TRIES_MAX} の上限に届いていない) */
@@ -567,10 +664,10 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
    * 外れる枚が残ったときに画面で選ばせ、返事を待つ ({@link chooseStrict})。返事は `PC VEIN ENROLL CHOICE` に残す。
    * {@link VEIN_ENROLL_CHOICE_TIMEOUT_MS} の間に返事が無い・reset・画面を離れたときは登録しないで止める ({@link abortStrictChoice})
    */
-  async function askStrictChoice(out: readonly VeinEnrollOutlier[], canRetry: boolean, trail: EnrollTrail): Promise<'retry' | 'register'> {
-    const choice = await new Promise<'retry' | 'register'>((resolve, reject) => {
+  async function askStrictChoice(ask: VeinEnrollStrictChoice, trail: EnrollTrail): Promise<VeinEnrollChoice> {
+    const choice = await new Promise<VeinEnrollChoice>((resolve, reject) => {
       pendingChoice = { resolve, reject, timer: setTimeout(() => abortStrictChoice('timeout'), VEIN_ENROLL_CHOICE_TIMEOUT_MS), trail }
-      strictChoice.value = { out: out.map(o => ({ n: o.id, median: o.median })), canRetry }
+      strictChoice.value = ask
     })
     recordVeinLine(`PC VEIN ENROLL CHOICE run=${trail.runId} ${choice}`)
     return choice
@@ -601,11 +698,12 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   }
 
   /**
-   * 選ばせている画面の返事 (`retry` = もう一度撮って差し替える / `register` = このまま登録する)。選ばせていないとき・
-   * 撮る総数の上限に届いて `retry` できないときは何もしない
+   * 選ばせている画面の返事 (`retry` = もう一度撮る / `register` = このまま登録する / `keep_old` = 今の記録を残す)。選ばせていないとき・
+   * 撮る総数の上限に届いて `retry` できないとき・今の記録との比べでないのに `keep_old` のときは何もしない
    */
-  function chooseStrict(choice: 'retry' | 'register'): void {
-    if (strictChoice.value === null || (choice === 'retry' && !strictChoice.value.canRetry)) return
+  function chooseStrict(choice: VeinEnrollChoice): void {
+    const ask = strictChoice.value
+    if (ask === null || (choice === 'retry' && !ask.canRetry) || (choice === 'keep_old' && !ask.baseline)) return
     takePendingChoice()!.resolve(choice)
   }
 
@@ -707,6 +805,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     shots.value = []
     remaining.value = VEIN_ENROLL_KEEP
     brightness.value = null
+    baselineCompare.value = null
   }
 
   return {
@@ -720,6 +819,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     brightness: readonly(brightness),
     notice: readonly(notice),
     strictChoice: readonly(strictChoice),
+    baselineCompare: readonly(baselineCompare),
     consented: readonly(consented),
     disabledReason,
     strictEnroll,
