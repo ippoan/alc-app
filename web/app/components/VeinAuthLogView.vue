@@ -5,11 +5,15 @@
  * 照合は失敗した回・指紋互換で通した回も載る (新しいサーバーだけ。古いサーバーは照合の記録だけを返し、それも同じ表に出る)。
  * 記録は alc-vein-worker の `GET /api/vein/auth-log` (90 日より古いものは消える)。
  *
+ * 列「カメラ」: 端末を映すカメラ (`device_ids` に端末が入っている) の名前を並べ、押すと管理画面の「カメラ一覧」で
+ * そのカメラの録画を、記録の 10 秒前の日と時刻を入れた状態で開く (`camRecLink`)。カメラの一覧が読めなければ「-」だけ。
+ *
  * ログイン・管理者の判定と `initApi` は**持たない** — 呼ぶ側 (`pages/admin/vein-auth-log.vue` と
  * 管理画面のタブ) が済ませてから、管理者のときだけ出す。
  */
-import { getVeinAuthLog, type ApiVeinAuthLog } from '~/utils/api'
-import { deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
+import { getVeinAuthLog, listCamClipsCameras, type ApiVeinAuthLog } from '~/utils/api'
+import type { CamClipsCameraSummary } from '~/utils/cam-clips'
+import { camerasForEntry, camRecLink, deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
 
 const props = defineProps<{
   /** この端末だけに絞る */
@@ -24,6 +28,18 @@ const day = ref(props.initialDay || today)
 const log = ref<ApiVeinAuthLog | null>(null)
 const loading = ref(false)
 const loadError = ref<string | null>(null)
+
+/** 端末を映すカメラを引くための一覧。読めなければ空のまま (リンクを出さないだけ) */
+const cameras = ref<CamClipsCameraSummary[]>([])
+
+async function loadCameras(): Promise<void> {
+  try {
+    cameras.value = (await listCamClipsCameras()).cameras
+  }
+  catch {
+    cameras.value = []
+  }
+}
 
 const rows = computed(() => sortByTime(log.value?.entries ?? []))
 
@@ -48,6 +64,7 @@ watch(day, () => {
 
 onMounted(() => {
   void load()
+  void loadCameras()
 })
 </script>
 
@@ -80,6 +97,7 @@ onMounted(() => {
               <th class="whitespace-nowrap py-1 pr-4">種類</th>
               <th class="whitespace-nowrap py-1 pr-4">名前</th>
               <th class="whitespace-nowrap py-1 pr-4">結果</th>
+              <th class="whitespace-nowrap py-1 pr-4">カメラ</th>
               <th class="py-1">補足</th>
             </tr>
           </thead>
@@ -97,6 +115,18 @@ onMounted(() => {
               <td class="whitespace-nowrap py-1 pr-4">{{ kindLabel(e) }}</td>
               <td class="py-1 pr-4">{{ personLabel(e) }}</td>
               <td class="whitespace-nowrap py-1 pr-4">{{ resultLabel(e.module_result) }}</td>
+              <td data-testid="val-cameras" class="py-1 pr-4">
+                <template v-if="camerasForEntry(cameras, e).length">
+                  <NuxtLink
+                    v-for="c in camerasForEntry(cameras, e)"
+                    :key="c.id"
+                    :to="camRecLink(c.id, e.at)"
+                    data-testid="val-camera-link"
+                    class="mr-2 whitespace-nowrap text-blue-600 underline hover:text-blue-800"
+                  >{{ c.name }}</NuxtLink>
+                </template>
+                <template v-else>-</template>
+              </td>
               <td class="py-1 text-gray-600">{{ noteLabel(e) }}</td>
             </tr>
           </tbody>

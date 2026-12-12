@@ -34,7 +34,12 @@ const props = withDefaults(defineProps<{
    * カメラ一覧 (`CamLiveGrid`) が宛先を書ける管理者のときだけ渡す (`camSettingsUrl`)
    */
   settingsUrl?: string
-}>(), { label: undefined, autoConnect: false, getToken: undefined, updateAllCount: 0, settingsUrl: undefined })
+  /**
+   * 録画を開く時刻 (録画機の時計。`YYYY-MM-DDTHH:MM:SS`)。あれば「録画を見る」が使えるようになったときに 1 回だけ、
+   * その日と時刻を入れた状態で開く (再生はしない)。カメラ一覧 (`CamLiveGrid`) が `?cam=&at=` から渡す
+   */
+  recAt?: string
+}>(), { label: undefined, autoConnect: false, getToken: undefined, updateAllCount: 0, settingsUrl: undefined, recAt: undefined })
 
 const emit = defineEmits<{
   'update:active': [boolean]
@@ -49,6 +54,8 @@ const ptz = useCamPtz(webRtc.ptzChannel)
 const talk = useCamTalk(webRtc.ptzChannel, webRtc.camAudioSender)
 const hostUpdate = useCamUpdate(webRtc.ptzChannel)
 const rec = useCamRec(webRtc.ptzChannel)
+/** `recAt` を録画のパネルに入れ終えたか (繋ぎ直してパネルが出直しても、もう一度は入れない) */
+const recAtApplied = ref(false)
 
 watch(() => !!hostUpdate.caps.value, v => emit('update:updatable', v))
 // 見出しは 1 行なので版は短い形で出し、全文はホバー (title) で見せる
@@ -551,6 +558,11 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <CamRecPanel v-if="rec.caps.value && isActive && webRtc.remoteStream.value" :rec="rec" />
+    <CamRecPanel
+      v-if="rec.caps.value && isActive && webRtc.remoteStream.value"
+      :rec="rec"
+      :rec-at="recAtApplied ? undefined : recAt"
+      @applied="recAtApplied = true"
+    />
   </div>
 </template>

@@ -45,4 +45,13 @@ describe('AdminDashboard — 指静脈の履歴タブ', () => {
     expect(w.findComponent({ name: 'VeinAuthLogView' }).exists()).toBe(true)
     w.unmount()
   })
+
+  it('同じ画面のまま initialTab (URL の ?tab=) が変わると、そのタブへ切り替わる', async () => {
+    const w = await mountDashboard('vein_auth_log')
+    await w.setProps({ initialTab: 'cam_live' })
+    expect(w.findComponent({ name: 'VeinAuthLogView' }).exists()).toBe(false)
+    expect(w.findComponent({ name: 'CamLiveGrid' }).exists()).toBe(true)
+    expect(w.emitted('update:tab')!.at(-1)).toEqual(['cam_live'])
+    w.unmount()
+  })
 })

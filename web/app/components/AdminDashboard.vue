@@ -76,6 +76,10 @@ function toTabKey(v: string | undefined): TabKey {
 
 const activeTab = ref<TabKey>(toTabKey(props.initialTab))
 watch(activeTab, tab => emit('update:tab', tab))
+// 同じ画面のまま `?tab=` が変わったら (指静脈の履歴のカメラのリンク等で `/` へ飛んだ) そのタブへ切り替える
+watch(() => props.initialTab, (tab) => {
+  activeTab.value = toTabKey(tab)
+})
 const cameraActive = computed(() => activeTab.value === 'camera')
 
 // --- システム管理者に見せる画面共有の知らせ (運行者のハンバーガーの「システム管理者に画面を見せる」) ---

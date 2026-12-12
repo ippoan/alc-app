@@ -7,7 +7,7 @@ import { jstToday } from '~/utils/vein-auth-log'
 
 /** 指静脈の履歴の一覧 (ページと管理画面のタブで共用)。社員・端末はすべて合成値 */
 
-const api = vi.hoisted(() => ({ getVeinAuthLog: vi.fn() }))
+const api = vi.hoisted(() => ({ getVeinAuthLog: vi.fn(), listCamClipsCameras: vi.fn() }))
 vi.mock('~/utils/api', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
   ...api,
@@ -31,6 +31,7 @@ async function mountView(props: { deviceId?: string, initialDay?: string } = {})
 
 beforeEach(() => {
   api.getVeinAuthLog.mockReset().mockResolvedValue(LOG)
+  api.listCamClipsCameras.mockReset().mockResolvedValue({ can_edit_destination: false, cameras: [] })
 })
 
 describe('VeinAuthLogView', () => {
@@ -56,5 +57,34 @@ describe('VeinAuthLogView', () => {
     await wrapper.find('[data-testid="val-day"]').setValue('2026-12-02')
     await flushPromises()
     expect(api.getVeinAuthLog).toHaveBeenLastCalledWith({ day: '2026-12-02', deviceId: undefined })
+  })
+
+  it('列「カメラ」: 端末を映すカメラの名前を並べ、カメラ一覧のその時刻 (10 秒前) へのリンクにする。無ければ「-」', async () => {
+    api.listCamClipsCameras.mockResolvedValueOnce({
+      can_edit_destination: false,
+      cameras: [
+        { id: 'cam-a', name: 'カメラA', device_ids: ['alarm:01'] },
+        { id: 'cam-b', name: 'カメラB', device_ids: ['alarm:01', 'alarm:03'] },
+      ],
+    })
+    const wrapper = await mountView()
+    expect(api.listCamClipsCameras).toHaveBeenCalledTimes(1)
+    const cells = wrapper.findAll('[data-testid="val-cameras"]')
+    // 古い順: 1 行目は alarm:02 (対応なし)、2 行目は alarm:01
+    expect(cells[0]!.text()).toBe('-')
+    const links = cells[1]!.findAll('[data-testid="val-camera-link"]')
+    expect(links.map(l => l.text())).toEqual(['カメラA', 'カメラB'])
+    expect(links.map(l => l.attributes('href'))).toEqual([
+      '/?role=admin&tab=cam_live&cam=cam-a&at=2026-12-11T07%3A01%3A50',
+      '/?role=admin&tab=cam_live&cam=cam-b&at=2026-12-11T07%3A01%3A50',
+    ])
+  })
+
+  it('カメラの一覧が読めなくても表は出し、カメラの欄は「-」', async () => {
+    api.listCamClipsCameras.mockRejectedValueOnce(new Error('403'))
+    const wrapper = await mountView()
+    expect(wrapper.find('[data-testid="val-count"]').text()).toBe('2 件')
+    expect(wrapper.findAll('[data-testid="val-cameras"]').map(c => c.text())).toEqual(['-', '-'])
+    expect(wrapper.find('[data-testid="val-camera-link"]').exists()).toBe(false)
   })
 })

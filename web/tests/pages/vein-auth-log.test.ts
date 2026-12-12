@@ -25,6 +25,7 @@ mockNuxtImport('useAuth', () => () => ({
 const api = vi.hoisted(() => ({
   initApi: vi.fn(),
   getVeinAuthLog: vi.fn(),
+  listCamClipsCameras: vi.fn(),
 }))
 vi.mock('~/utils/api', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
@@ -53,6 +54,7 @@ beforeEach(() => {
   auth.user.value = { role: 'admin' }
   auth.loginWithGoogleRedirect.mockReset()
   api.getVeinAuthLog.mockReset().mockResolvedValue(LOG)
+  api.listCamClipsCameras.mockReset().mockResolvedValue({ can_edit_destination: false, cameras: [] })
 })
 
 describe('pages/admin/vein-auth-log', () => {
@@ -64,9 +66,9 @@ describe('pages/admin/vein-auth-log', () => {
     expect(wrapper.find('[data-testid="val-count"]').text()).toBe('3 件')
     const cells = wrapper.findAll('[data-testid="val-row"]').map(r => r.findAll('td').map(td => td.text()))
     expect(cells).toEqual([
-      ['07:01:00', '車庫', '-', '照合', '試験 一郎', '本人', ''],
-      ['07:02:00', '事務所', '-', '照合', '試験 二郎', '本人', ''],
-      ['08:30:00', '車庫', '-', '照合', '名簿に無い人 (e-3)', '不一致', ''],
+      ['07:01:00', '車庫', '-', '照合', '試験 一郎', '本人', '-', ''],
+      ['07:02:00', '事務所', '-', '照合', '試験 二郎', '本人', '-', ''],
+      ['08:30:00', '車庫', '-', '照合', '名簿に無い人 (e-3)', '不一致', '-', ''],
     ])
     expect(wrapper.find('[data-testid="val-more"]').exists()).toBe(false)
   })
@@ -85,10 +87,10 @@ describe('pages/admin/vein-auth-log', () => {
     expect(wrapper.find('[data-testid="val-count"]').text()).toBe('4 件')
     const cells = wrapper.findAll('[data-testid="val-row"]').map(r => r.findAll('td').map(td => td.text()))
     expect(cells).toEqual([
-      ['07:03:00', '事務所', '-', '登録', '試験 二郎', '登録 成功', '撮影 6 回 / 3 枚を残した / 承認待ち'],
-      ['07:04:00', '事務所', '-', '照合', '試験 一郎', '本人', '指紋互換で通過 / 試験 二郎 に当たった'],
-      ['07:05:00', 'kiosk-9', '-', '照合', '誰か分からない', '不一致', ''],
-      ['07:06:00', '端末なし', '-', '登録', '試験 三郎', '登録 失敗', '指の位置がずれています / 撮影 4 回 / 0 枚を残した'],
+      ['07:03:00', '事務所', '-', '登録', '試験 二郎', '登録 成功', '-', '撮影 6 回 / 3 枚を残した / 承認待ち'],
+      ['07:04:00', '事務所', '-', '照合', '試験 一郎', '本人', '-', '指紋互換で通過 / 試験 二郎 に当たった'],
+      ['07:05:00', 'kiosk-9', '-', '照合', '誰か分からない', '不一致', '-', ''],
+      ['07:06:00', '端末なし', '-', '登録', '試験 三郎', '登録 失敗', '-', '指の位置がずれています / 撮影 4 回 / 0 枚を残した'],
     ])
   })
 
