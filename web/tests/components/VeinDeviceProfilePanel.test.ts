@@ -8,7 +8,8 @@ import { recordVeinLine } from '~/utils/vein-line-log'
 
 // 指静脈の診断の画面。乗務員・社員 ID はすべて合成値
 
-const { getEmployeesMock, loadEntriesMock, detailMock, pendingMock, trailsMock, authShotMock } = vi.hoisted(() => ({
+const { getEmployeesMock, loadEntriesMock, detailMock, pendingMock, trailsMock, authShotMock, sendMock } = vi.hoisted(() => ({
+  sendMock: vi.fn(),
   getEmployeesMock: vi.fn(),
   pendingMock: vi.fn(),
   loadEntriesMock: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock('~/utils/api', async importOriginal => ({
   getVeinEnrollTrails: trailsMock,
   postVeinAuthShot: authShotMock,
   getPendingVeinModuleTemplates: pendingMock,
+  postVeinDiagnosisReport: sendMock,
 }))
 vi.mock('~/utils/vein-db', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/vein-db')>()),
@@ -69,6 +71,7 @@ describe('VeinDeviceProfilePanel', () => {
     trailsMock.mockReset().mockResolvedValue([])
     authShotMock.mockReset()
     pendingMock.mockReset().mockResolvedValue([])
+    sendMock.mockReset().mockResolvedValue({})
   })
 
   it('★ 選んだ人が承認待ちなら、計る前に警告を出す (計ることはできる)。承認待ちは渡した鍵で引く', async () => {
@@ -120,6 +123,72 @@ describe('VeinDeviceProfilePanel', () => {
     expect(summary).toContain('この端末の個体値 (1 回)')
     expect(w.find('h2').text()).toBe('指静脈の診断')
     expect(summary).toContain('dx: -3.0 ± 0.0 (1)')
+  })
+
+  it('★ 結果を送信: 置く前は押せず、置いた後に押すと送信中 → 時刻と「送信しました」。本文に氏名は入らない (Refs ippoan/alc-app-s3#390)', async () => {
+    const w = await mountPanel({ scope: 'bp-station' })
+    const btn = () => w.find('[data-testid="vein-profile-send"]')
+    expect(btn().attributes('disabled')).toBeDefined()
+    expect(w.find('[data-testid="vein-profile-send-status"]').exists()).toBe(false)
+    await w.find('[data-testid="vein-profile-employee"]').setValue(ID_A)
+    await w.find('[data-testid="vein-profile-count"]').setValue('1')
+    await w.find('[data-testid="vein-profile-start"]').trigger('click')
+    await flushPromises()
+    // 計測だけでは送らない
+    expect(sendMock).not.toHaveBeenCalled()
+    expect(btn().attributes('disabled')).toBeUndefined()
+
+    let finish!: (v: unknown) => void
+    sendMock.mockImplementationOnce(() => new Promise((r) => { finish = r }))
+    await btn().trigger('click')
+    expect(w.find('[data-testid="vein-profile-send-status"]').text()).toBe('送信中…')
+    expect(btn().attributes('disabled')).toBeDefined()
+    finish({})
+    await flushPromises()
+    expect(w.find('[data-testid="vein-profile-send-status"]').text()).toMatch(/^\d{2}:\d{2} 送信しました$/)
+    expect(btn().attributes('disabled')).toBeUndefined()
+
+    const [body, scope] = sendMock.mock.calls[0]!
+    expect(scope).toBe('bp-station')
+    expect(body.employee_id).toBe(ID_A)
+    expect(body.shot_images).toHaveLength(1)
+    // 画面が引いた氏名は送らない (上位 10 人も ID のまま)
+    expect(JSON.stringify(body)).not.toContain('試験')
+  })
+
+  it('★ 結果を送信が失敗したら理由を出し、押し直せる', async () => {
+    sendMock.mockRejectedValueOnce(new Error('HTTP 502'))
+    const w = await mountPanel()
+    await w.find('[data-testid="vein-profile-employee"]').setValue(ID_A)
+    await w.find('[data-testid="vein-profile-count"]').setValue('1')
+    await w.find('[data-testid="vein-profile-start"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-testid="vein-profile-send"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="vein-profile-send-status"]').text()).toBe('送信できませんでした (HTTP 502)')
+    expect(w.find('[data-testid="vein-profile-send"]').attributes('disabled')).toBeUndefined()
+    await w.find('[data-testid="vein-profile-send"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="vein-profile-send-status"]').text()).toContain('送信しました')
+    expect(sendMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('計測中は結果を送信を押せない', async () => {
+    let finish: (v: unknown) => void = () => {}
+    vein.identifyKeep.mockImplementationOnce(async () => ({ id: 10, record: new Uint8Array([1]), score: 70, thresholds: null, firmware: null }))
+    vein.identifyKeep.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const w = await mountPanel()
+    await w.find('[data-testid="vein-profile-employee"]').setValue(ID_A)
+    await w.find('[data-testid="vein-profile-count"]').setValue('2')
+    await w.find('[data-testid="vein-profile-start"]').trigger('click')
+    await vi.waitFor(() => expect(vein.identifyKeep).toHaveBeenCalledTimes(2), { timeout: 5000 })
+    await flushPromises()
+    expect(w.findAll('[data-testid="vein-profile-table"] tbody tr')).toHaveLength(1)
+    expect(w.find('[data-testid="vein-profile-send"]').attributes('disabled')).toBeDefined()
+    finish({ id: 10, record: new Uint8Array([1]), score: 70, thresholds: null, firmware: null })
+    await flushPromises()
+    expect(w.find('[data-testid="vein-profile-send"]').attributes('disabled')).toBeUndefined()
+    w.unmount()
   })
 
   it('★ 計測の間だけ「機体を使用中」と申告する (指静脈端末の更新をその間は始めない。Refs ippoan/alc-app#813)', async () => {

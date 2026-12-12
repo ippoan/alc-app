@@ -117,6 +117,7 @@ import {
   postVeinMatchEvent,
   postVeinDeviceSyncReport,
   postVeinEnrollReport,
+  postVeinDiagnosisReport,
   getVeinModuleTemplates,
   getVeinAuthLogEnabled,
   postVeinAuthShot,
@@ -1354,6 +1355,21 @@ describe.skipIf(isLive)('api', () => {
       expect(new Headers(init.headers).get('Authorization')).toBe('Bearer kiosk-jwt')
       mockFetch.mockResolvedValueOnce(okJson({ sent: false, reason: 'no_recipients' }))
       await postVeinEnrollReport(report, 'manager-device')
+      expect(new Headers(mockFetch.mock.calls.at(-1)![1].headers).get('Authorization')).toBe('Bearer manager-jwt')
+    })
+
+    it.skipIf(isLive)('★ postVeinDiagnosisReport は端末の token で POST /api/vein/diagnosis-reports へ診断の結果と撮影を送る (Refs ippoan/alc-app-s3#390)', async () => {
+      initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => 'kiosk-jwt', async () => 'manager-jwt')
+      mockFetch.mockResolvedValueOnce(okJson({ ok: true }))
+      const report = { run_id: '00000000-0000-4000-8000-0000000000aa', employee_id: TEST_EMPLOYEE_ID, results: { app_version: '0.0.1', count: 1, shots: [{ n: 1, caplog_raw: '0-Gray:60', matchlog_raw: 'USER:10' }] }, shot_images: [{ n: 1, shot: 'AQID' }] }
+      expect(await postVeinDiagnosisReport(report)).toEqual({ ok: true })
+      const [url, init] = mockFetch.mock.calls.at(-1)!
+      expect(url).toContain('/vein/diagnosis-reports')
+      expect(init.method).toBe('POST')
+      expect(JSON.parse(init.body)).toEqual(report)
+      expect(new Headers(init.headers).get('Authorization')).toBe('Bearer kiosk-jwt')
+      mockFetch.mockResolvedValueOnce(okJson({}))
+      await postVeinDiagnosisReport(report, 'manager-device')
       expect(new Headers(mockFetch.mock.calls.at(-1)![1].headers).get('Authorization')).toBe('Bearer manager-jwt')
     })
 
