@@ -10,16 +10,19 @@
  * - **「結果を送信」を押したときだけ**、結果と撮影を R2 に 1 日 (暗号化) 送る (`POST /api/vein/diagnosis-reports`)。
  *   自動では送らない。認証ログ (`POST /api/vein/auth-shots`) には送らない。氏名は入れない (社員 ID だけ)
  * - 選んだ人の 24 時間以内の登録の失敗 (`GET /api/vein/enroll-reports`) も読む
+ * - 送った後だけ、記録の 6 枚のうちどの回とも合わない 1 枚を、送った回のよく合う 1 回で置き換える提案を調べられる
+ *   (`checkReplace`、`POST /api/vein/diagnosis-reports/replace` の dry_run)。押したときだけ新しい世代を作り (`replace`)、
+ *   承認済みの世代ならこの端末のモジュールに書く。承認待ちなら書かない
  * - 生体データは画面に出さない (撮った記録は送る分として `shots` とは別に持つ)
  */
 
 import { computed, ref } from 'vue'
-import { bytesToBase64, getVeinEnrollTrails, postVeinDiagnosisReport, postVeinShotDetail, type RequestTokenScope, type VeinDiagnosisReport, type VeinEnrollTrail } from '~/utils/api'
+import { bytesToBase64, getVeinEnrollTrails, postVeinDiagnosisReport, postVeinRecordReplace, postVeinShotDetail, type RequestTokenScope, type VeinDiagnosisReport, type VeinEnrollTrail, type VeinRecordReplaceProposal, type VeinRecordReplaceReason, type VeinRecordReplaceResult } from '~/utils/api'
 import { loadVeinModuleEntries } from '~/utils/vein-db'
 import { onVeinLine } from '~/utils/vein-line-log'
 import type { VeinShotDetailEntry } from '~/utils/api'
 import { parseVeinCapLog, parseVeinMatchLog, summarizeVeinProfile, type VeinCapLog, type VeinMatchLog, type VeinProfileShot } from '~/utils/vein-device-profile'
-import type { KeepResult } from '~/utils/vein-module'
+import { prepareVeinModuleRecord, type KeepResult, type VeinModulePort } from '~/utils/vein-module'
 
 /** 1 回ごとの間 (指を離して置き直してもらう) */
 export const VEIN_PROFILE_RELEASE_MS = 2_500
@@ -71,6 +74,8 @@ function messageOf(e: unknown): string {
 
 export function useVeinDeviceProfile(opts: {
   port: VeinProfilePort
+  /** 置き換えた承認済みの世代を書くモジュールの口 (無ければ書かない) */
+  modulePort?: VeinModulePort
   scope?: RequestTokenScope
   sleep?: (ms: number) => Promise<void>
   /** 送る結果に載せる画面の版 */
@@ -185,6 +190,7 @@ export function useVeinDeviceProfile(opts: {
     shotImages = []
     sentAt.value = null
     sendError.value = null
+    resetReplace()
     try {
       for (let n = 1; n <= count && !stopped; n++) {
         shots.value = [...shots.value, await one(n, employeeId)]
@@ -258,8 +264,10 @@ export function useVeinDeviceProfile(opts: {
     sending.value = true
     sendError.value = null
     try {
-      await postVeinDiagnosisReport(buildReport(), opts.scope)
+      const report = buildReport()
+      await postVeinDiagnosisReport(report, opts.scope)
       sentAt.value = Date.now()
+      sentRun = { runId: report.run_id, employeeId: report.employee_id }
     }
     catch (e) {
       sendError.value = messageOf(e)
@@ -269,5 +277,92 @@ export function useVeinDeviceProfile(opts: {
     }
   }
 
-  return { shots, busy, guide, error, profile, run, stop, trails, trailsError, trailsLoading, loadTrails, send, sending, sentAt, sendError }
+  /** 送れた回 (置き換えはサーバーに届いた撮影で作るので、送った回だけ調べられる) */
+  let sentRun: { runId: string; employeeId: string } | null = null
+  const replaceChecking = ref(false)
+  /** 置き換えの提案。調べていない・提案が無いときは null */
+  const proposal = ref<VeinRecordReplaceProposal | null>(null)
+  /** 提案が無い理由 */
+  const replaceReason = ref<VeinRecordReplaceReason | null>(null)
+  const replacing = ref(false)
+  const replaceResult = ref<VeinRecordReplaceResult | null>(null)
+  /** 調べる・置き換えるが失敗した理由 */
+  const replaceError = ref<string | null>(null)
+  /** 置き換えた承認済みの世代をこの端末のモジュールに書けたか (書いていない・承認待ちは false) */
+  const replaceWritten = ref(false)
+  /** 置き換えは済んだが、モジュールに書けなかった理由 */
+  const replaceWriteError = ref<string | null>(null)
+
+  function resetReplace(): void {
+    sentRun = null
+    proposal.value = null
+    replaceReason.value = null
+    replaceResult.value = null
+    replaceError.value = null
+    replaceWritten.value = false
+    replaceWriteError.value = null
+  }
+
+  /**
+   * 「記録の弱い 1 枚を調べる」: 送った回の撮影で置き換えの提案を受ける (dry_run)。送る前・調べ中・置き換え中は何もしない
+   * (計測を始めると送った回は忘れるので、計測中も調べない)
+   */
+  async function checkReplace(): Promise<void> {
+    if (!sentRun || replaceChecking.value || replacing.value) return
+    replaceChecking.value = true
+    proposal.value = null
+    replaceReason.value = null
+    replaceResult.value = null
+    replaceError.value = null
+    try {
+      const got = await postVeinRecordReplace({ employee_id: sentRun.employeeId, run_id: sentRun.runId, dry_run: true }, opts.scope)
+      proposal.value = got.proposal
+      replaceReason.value = got.proposal ? null : got.reason ?? 'no_improvement'
+    }
+    catch (e) {
+      replaceError.value = messageOf(e)
+    }
+    finally {
+      replaceChecking.value = false
+    }
+  }
+
+  /**
+   * 「置き換える」: 提案のとおりに新しい世代を作る。承認済みの世代になったら、続けてこの端末のモジュールに書く
+   * (書けなくても置き換えは済んでいる。理由は `replaceWriteError`)。承認待ちなら書かない
+   */
+  async function replace(): Promise<void> {
+    if (!sentRun || !proposal.value || replacing.value) return
+    const target = sentRun
+    replacing.value = true
+    replaceError.value = null
+    replaceWritten.value = false
+    replaceWriteError.value = null
+    try {
+      const got = await postVeinRecordReplace({ employee_id: target.employeeId, run_id: target.runId, dry_run: false }, opts.scope)
+      replaceResult.value = got
+      proposal.value = null
+      if (got.generation_state === 'approved' && opts.modulePort) {
+        try {
+          const slot = await prepareVeinModuleRecord(opts.modulePort, target.employeeId, opts.scope)
+          if (slot === null) replaceWriteError.value = 'サーバーから新しい記録を取れませんでした'
+          else replaceWritten.value = true
+        }
+        catch (e) {
+          replaceWriteError.value = messageOf(e)
+        }
+      }
+    }
+    catch (e) {
+      replaceError.value = messageOf(e)
+    }
+    finally {
+      replacing.value = false
+    }
+  }
+
+  return {
+    shots, busy, guide, error, profile, run, stop, trails, trailsError, trailsLoading, loadTrails, send, sending, sentAt, sendError,
+    checkReplace, replace, replaceChecking, proposal, replaceReason, replacing, replaceResult, replaceError, replaceWritten, replaceWriteError,
+  }
 }
