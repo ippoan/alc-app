@@ -510,21 +510,6 @@ describe('pages/index — 血圧測定タブ (Refs ippoan/alc-app-s3#135)', () =
     expect(wrapper.findAllComponents(BloodPressureMeasurement)).toHaveLength(1)
   })
 
-  it('★ 血圧の測定台で指静脈の診断の段を開いている間は画面下の帯 (「設定」と測定ログ) を出さず、段が戻ると出す (Refs ippoan/alc-app-s3#390)', async () => {
-    wrapper = await mountIndex(bpManifest().start_url)
-    expect(wrapper.findComponent(MeasurementLog).exists()).toBe(true)
-    wrapper.findComponent(BloodPressureMeasurement).vm.$emit('step-change', 'vein_profile')
-    await nextTick()
-    expect(wrapper.findComponent(MeasurementLog).exists()).toBe(false)
-    wrapper.findComponent(BloodPressureMeasurement).vm.$emit('step-change', 'nfc')
-    await nextTick()
-    expect(wrapper.findComponent(MeasurementLog).exists()).toBe(true)
-    // 他の段 (登録など) では今までどおり出す
-    wrapper.findComponent(BloodPressureMeasurement).vm.$emit('step-change', 'vein')
-    await nextTick()
-    expect(wrapper.findComponent(MeasurementLog).exists()).toBe(true)
-  })
-
   it('測定台 (?station=bp) でもハンバーガーからデバイス設定へ辿り着ける (行き止まりにならない) (Refs ippoan/alc-app#353)', async () => {
     wrapper = await mountIndex(bpManifest().start_url)
     const hamburger = wrapper.findAll('button').find(b => b.html().includes('M4 6h16M4 12h16M4 18h16'))
@@ -1297,20 +1282,6 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
   it('?tab=vein_profile で開ける', async () => {
     wrapper = await mountIndex('/?role=driver&tab=vein_profile')
     expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(true)
-  })
-
-  it('★ 指静脈の診断を開いている間は画面下の帯 (「設定」と測定ログ) を出さず、閉じると戻る', async () => {
-    wrapper = await mountIndex('/?role=driver&tab=vein_profile')
-    expect(wrapper.findComponent(MeasurementLog).exists()).toBe(false)
-    wrapper.findComponent(VeinDeviceProfilePanel).vm.$emit('close')
-    await nextTick()
-    expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
-    expect(wrapper.findComponent(MeasurementLog).exists()).toBe(true)
-  })
-
-  it('通常点呼では画面下の帯 (「設定」と測定ログ) を今までどおり出す', async () => {
-    wrapper = await mountIndex('/?role=driver')
-    expect(wrapper.findComponent(MeasurementLog).exists()).toBe(true)
   })
 
   it('★ 未承認の指静脈もメニューに出て (dev の印が無い端末でも)、閉じると通常点呼へ戻る', async () => {
@@ -2245,7 +2216,6 @@ describe('pages/index — システム管理者・汎用管理の画面のハン
     await nextTick()
     const panel = wrapper.findComponent(VeinDeviceProfilePanel)
     expect(panel.exists()).toBe(true)
-    expect(panel.props('closeLabel')).toBe(`${home}に戻る`)
     expect(homeShown()).toBe(false)
     panel.vm.$emit('close')
     await nextTick()

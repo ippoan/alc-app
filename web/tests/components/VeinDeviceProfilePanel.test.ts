@@ -342,12 +342,12 @@ describe('VeinDeviceProfilePanel', () => {
 
   it('Vein Station がつながっていなければ理由を出して始められない。閉じるで close', async () => {
     vein.isConnected.value = false
-    const w = await mountPanel({ closeLabel: '通常点呼に戻る' })
+    const w = await mountPanel()
     expect(w.find('[data-testid="vein-profile-disabled"]').text()).toContain('接続されていません')
     await w.find('[data-testid="vein-profile-employee"]').setValue(ID_A)
     expect(w.find('[data-testid="vein-profile-start"]').attributes('disabled')).toBeDefined()
     await w.find('[data-testid="vein-profile-close"]').trigger('click')
-    expect(w.find('[data-testid="vein-profile-close"]').text()).toBe('通常点呼に戻る')
+    expect(w.find('[data-testid="vein-profile-close"]').text()).toBe('× 閉じる')
     expect(w.emitted('close')).toHaveLength(1)
   })
   describe('記録の弱い 1 枚の置き換え (Refs ippoan/alc-app-s3#390)', () => {

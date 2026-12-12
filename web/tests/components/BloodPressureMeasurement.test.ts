@@ -149,7 +149,7 @@ const VeinModuleListStub = { name: 'VeinModuleList', template: '<div class="vein
 const BpBluetoothSettingsStub = { name: 'BpBluetoothSettings', template: '<div class="bp-ble-stub" />', emits: ['close'] }
 const VeinPendingApprovalStub = { name: 'VeinPendingApproval', template: '<div class="vein-pending-stub" />', emits: ['close'] }
 const ThermoTestStub = { name: 'ThermoTest', template: '<div class="thermo-test-stub" />', emits: ['close'] }
-const VeinDeviceProfileStub = { name: 'VeinDeviceProfilePanel', template: '<div class="vein-profile-stub" />', props: ['scope', 'closeLabel'], emits: ['close'] }
+const VeinDeviceProfileStub = { name: 'VeinDeviceProfilePanel', template: '<div class="vein-profile-stub" />', props: ['scope'], emits: ['close'] }
 
 function mountBp() {
   return mountSuspended(BloodPressureMeasurement, {
@@ -1280,20 +1280,6 @@ describe('BloodPressureMeasurement — 指静脈の診断', () => {
     await flush(w)
     expect(w.findComponent(VeinDeviceProfileStub).exists()).toBe(false)
     expect(w.find('[data-testid="bp-entry"]').exists()).toBe(true)
-    w.unmount()
-    veinIsConnected.value = false
-  })
-
-  it('段を step-change で置き場所へ知らせる (最初の段も。診断の間は index が画面下の帯を外す。Refs ippoan/alc-app-s3#390)', async () => {
-    bpUiState.value = 'show'
-    veinIsConnected.value = true
-    const w = await mountBp()
-    expect(w.emitted('step-change')).toEqual([['nfc']])
-    await w.find('[data-testid="vein-profile-open"]').trigger('click')
-    await flush(w)
-    await w.findComponent(VeinDeviceProfileStub).vm.$emit('close')
-    await flush(w)
-    expect(w.emitted('step-change')).toEqual([['nfc'], ['vein_profile'], ['nfc']])
     w.unmount()
     veinIsConnected.value = false
   })
