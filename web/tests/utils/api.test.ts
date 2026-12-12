@@ -118,6 +118,7 @@ import {
   postVeinDeviceSyncReport,
   postVeinEnrollReport,
   postVeinDiagnosisReport,
+  postVeinRecordReplace,
   getVeinModuleTemplates,
   getVeinAuthLogEnabled,
   postVeinAuthShot,
@@ -1370,6 +1371,23 @@ describe.skipIf(isLive)('api', () => {
       expect(new Headers(init.headers).get('Authorization')).toBe('Bearer kiosk-jwt')
       mockFetch.mockResolvedValueOnce(okJson({}))
       await postVeinDiagnosisReport(report, 'manager-device')
+      expect(new Headers(mockFetch.mock.calls.at(-1)![1].headers).get('Authorization')).toBe('Bearer manager-jwt')
+    })
+
+    it.skipIf(isLive)('★ postVeinRecordReplace は端末の token で POST /api/vein/diagnosis-reports/replace へ送った回と dry_run を送る (Refs ippoan/alc-app-s3#390)', async () => {
+      initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => 'kiosk-jwt', async () => 'manager-jwt')
+      const RUN = '00000000-0000-4000-8000-0000000000bb'
+      mockFetch.mockResolvedValueOnce(okJson({ proposal: null, reason: 'too_few_shots' }))
+      expect(await postVeinRecordReplace({ employee_id: TEST_EMPLOYEE_ID, run_id: RUN, dry_run: true })).toEqual({ proposal: null, reason: 'too_few_shots' })
+      const [url, init] = mockFetch.mock.calls.at(-1)!
+      expect(url).toContain('/vein/diagnosis-reports/replace')
+      expect(init.method).toBe('POST')
+      expect(JSON.parse(init.body)).toEqual({ employee_id: TEST_EMPLOYEE_ID, run_id: RUN, dry_run: true })
+      expect(new Headers(init.headers).get('Authorization')).toBe('Bearer kiosk-jwt')
+      const done = { generation_state: 'pending', weak_index: 4, pick_shot_n: 9, before: { passes: 3, total: 10 }, after: { passes: 8, total: 10 } }
+      mockFetch.mockResolvedValueOnce(okJson(done))
+      expect(await postVeinRecordReplace({ employee_id: TEST_EMPLOYEE_ID, run_id: RUN, dry_run: false }, 'manager-device')).toEqual(done)
+      expect(JSON.parse(mockFetch.mock.calls.at(-1)![1].body).dry_run).toBe(false)
       expect(new Headers(mockFetch.mock.calls.at(-1)![1].headers).get('Authorization')).toBe('Bearer manager-jwt')
     })
 

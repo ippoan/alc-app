@@ -7,6 +7,8 @@ const detail = vi.fn()
 const trailsMock = vi.fn()
 const authShotMock = vi.fn()
 const sendMock = vi.fn()
+const replaceMock = vi.fn()
+const prepareMock = vi.fn()
 vi.mock('~/utils/api', () => ({
   postVeinShotDetail: (employeeId: unknown, shot: unknown, scope: unknown) => {
     posted.push({ employeeId, shot, scope })
@@ -16,7 +18,11 @@ vi.mock('~/utils/api', () => ({
   // 確かめの撮影は認証ログには送らない: 認証ログの口は呼ばれてはいけない
   postVeinAuthShot: authShotMock,
   postVeinDiagnosisReport: (...args: unknown[]) => sendMock(...args),
+  postVeinRecordReplace: (...args: unknown[]) => replaceMock(...args),
   bytesToBase64: (b: Uint8Array) => `b64:${[...b].join(',')}`,
+}))
+vi.mock('~/utils/vein-module', () => ({
+  prepareVeinModuleRecord: (...args: unknown[]) => prepareMock(...args),
 }))
 vi.mock('~/utils/vein-db', () => ({
   loadVeinModuleEntries: async () => [
@@ -57,6 +63,8 @@ beforeEach(() => {
   authShotMock.mockReset()
   trailsMock.mockReset().mockResolvedValue([])
   sendMock.mockReset().mockResolvedValue({})
+  replaceMock.mockReset()
+  prepareMock.mockReset().mockResolvedValue(10)
 })
 
 describe('useVeinDeviceProfile', () => {
@@ -413,5 +421,168 @@ describe('useVeinDeviceProfile — 結果を送信 (Refs ippoan/alc-app-s3#390)'
     expect(sendMock).toHaveBeenCalledTimes(2)
     release()
     await running
+  })
+
+  describe('記録の弱い 1 枚の置き換え (Refs ippoan/alc-app-s3#390)', () => {
+    const PROPOSAL = {
+      weak_index: 4, weak_stats: { passes: 1, coarse_median: 9 }, pick_shot_n: 9, pick_matches: 5, kept_matches_median: 5,
+      before: { passes: 3, total: 10 }, after: { passes: 8, total: 10 },
+      per_shot: [{ n: 1, before_pass: false, after_pass: true, before_coarse: 9, after_coarse: 2 }],
+    }
+    const DONE = { generation_state: 'approved', weak_index: 4, pick_shot_n: 9, before: { passes: 3, total: 10 }, after: { passes: 8, total: 10 } }
+    const MODULE_PORT = { isConnected: { value: true }, syncWrite: vi.fn(), syncClear: vi.fn() }
+
+    async function sent(withModule = true) {
+      detail.mockResolvedValue({ matched: true, scores: [60, 61, 80], rule: 'A' })
+      const m = useVeinDeviceProfile({ port: port([{ id: 10, record: RECORD }]), modulePort: withModule ? MODULE_PORT as never : undefined, scope: 'bp-station', sleep: async () => {} })
+      await m.run('emp-a', 1)
+      return m
+    }
+
+    it('★ 送る前は調べられない。送った後は送った回 (run_id) で dry_run の提案を受ける', async () => {
+      const m = await sent()
+      await m.checkReplace()
+      expect(replaceMock).not.toHaveBeenCalled()
+      await m.send()
+      const runId = sendMock.mock.calls[0]![0].run_id
+      let answer!: (v: unknown) => void
+      replaceMock.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+      const p = m.checkReplace()
+      expect(m.replaceChecking.value).toBe(true)
+      // 調べている間は重ねて調べない・(提案がまだ無いので) 置き換えない
+      await m.checkReplace()
+      await m.replace()
+      answer({ proposal: PROPOSAL })
+      await p
+      expect(replaceMock).toHaveBeenCalledTimes(1)
+      expect(replaceMock).toHaveBeenCalledWith({ employee_id: 'emp-a', run_id: runId, dry_run: true }, 'bp-station')
+      expect(m.replaceChecking.value).toBe(false)
+      expect(m.proposal.value).toEqual(PROPOSAL)
+      expect(m.replaceReason.value).toBeNull()
+    })
+
+    it('★ 提案が無ければ理由を持つ (理由が無い応答は「良くならない」)。調べられなければ理由を出す', async () => {
+      const m = await sent()
+      await m.send()
+      replaceMock.mockResolvedValueOnce({ proposal: null, reason: 'no_fitting_shot' })
+      await m.checkReplace()
+      expect(m.proposal.value).toBeNull()
+      expect(m.replaceReason.value).toBe('no_fitting_shot')
+      replaceMock.mockResolvedValueOnce({ proposal: null })
+      await m.checkReplace()
+      expect(m.replaceReason.value).toBe('no_improvement')
+      replaceMock.mockRejectedValueOnce(new Error('HTTP 404'))
+      await m.checkReplace()
+      expect(m.replaceError.value).toBe('HTTP 404')
+      expect(m.replaceReason.value).toBeNull()
+      // 提案が無いときは置き換えない
+      await m.replace()
+      expect(replaceMock).toHaveBeenCalledTimes(3)
+    })
+
+    it('★ 置き換え: 承認済みの世代ならこの端末のモジュールに書く', async () => {
+      const m = await sent()
+      await m.send()
+      replaceMock.mockResolvedValueOnce({ proposal: PROPOSAL })
+      await m.checkReplace()
+      let answer!: (v: unknown) => void
+      replaceMock.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+      const p = m.replace()
+      expect(m.replacing.value).toBe(true)
+      // 置き換えている間は重ねて置き換えない・調べない
+      await m.replace()
+      await m.checkReplace()
+      answer(DONE)
+      await p
+      expect(replaceMock).toHaveBeenCalledTimes(2)
+      expect(replaceMock.mock.calls[1]).toEqual([{ employee_id: 'emp-a', run_id: sendMock.mock.calls[0]![0].run_id, dry_run: false }, 'bp-station'])
+      expect(prepareMock).toHaveBeenCalledWith(MODULE_PORT, 'emp-a', 'bp-station')
+      expect(m.replacing.value).toBe(false)
+      expect(m.replaceResult.value).toEqual(DONE)
+      expect(m.replaceWritten.value).toBe(true)
+      expect(m.replaceWriteError.value).toBeNull()
+      expect(m.proposal.value).toBeNull()
+    })
+
+    it('★ 置き換え: 承認待ちの世代は書かない。モジュールの口が無い画面も書かない', async () => {
+      const m = await sent()
+      await m.send()
+      replaceMock.mockResolvedValueOnce({ proposal: PROPOSAL }).mockResolvedValueOnce({ ...DONE, generation_state: 'pending' })
+      await m.checkReplace()
+      await m.replace()
+      expect(prepareMock).not.toHaveBeenCalled()
+      expect(m.replaceResult.value?.generation_state).toBe('pending')
+      expect(m.replaceWritten.value).toBe(false)
+
+      const m2 = await sent(false)
+      await m2.send()
+      replaceMock.mockResolvedValueOnce({ proposal: PROPOSAL }).mockResolvedValueOnce(DONE)
+      await m2.checkReplace()
+      await m2.replace()
+      expect(prepareMock).not.toHaveBeenCalled()
+      expect(m2.replaceWritten.value).toBe(false)
+    })
+
+    it('★ 置き換えは済んだがモジュールに書けなかったら、書けなかった理由を別に持つ。置き換えの失敗は replaceError', async () => {
+      const m = await sent()
+      await m.send()
+      replaceMock.mockResolvedValueOnce({ proposal: PROPOSAL }).mockResolvedValueOnce(DONE)
+      prepareMock.mockRejectedValueOnce(new Error('書き込みに失敗'))
+      await m.checkReplace()
+      await m.replace()
+      expect(m.replaceResult.value).toEqual(DONE)
+      expect(m.replaceError.value).toBeNull()
+      expect(m.replaceWriteError.value).toBe('書き込みに失敗')
+      expect(m.replaceWritten.value).toBe(false)
+
+      replaceMock.mockResolvedValueOnce({ proposal: PROPOSAL }).mockResolvedValueOnce(DONE)
+      prepareMock.mockResolvedValueOnce(null)
+      await m.checkReplace()
+      await m.replace()
+      expect(m.replaceWriteError.value).toBe('サーバーから新しい記録を取れませんでした')
+
+      replaceMock.mockResolvedValueOnce({ proposal: PROPOSAL }).mockRejectedValueOnce(new Error('HTTP 409'))
+      await m.checkReplace()
+      await m.replace()
+      expect(m.replaceError.value).toBe('HTTP 409')
+      // 失敗したら提案は残る (押し直せる)
+      expect(m.proposal.value).toEqual(PROPOSAL)
+    })
+
+    it('★ 計測をやり直すと置き換えの状態は全部空になり、送るまで調べられない', async () => {
+      const m = await sent()
+      await m.send()
+      replaceMock.mockResolvedValueOnce({ proposal: PROPOSAL }).mockResolvedValueOnce(DONE)
+      prepareMock.mockRejectedValueOnce(new Error('x'))
+      await m.checkReplace()
+      await m.replace()
+      replaceMock.mockRejectedValueOnce(new Error('HTTP 500'))
+      await m.checkReplace()
+      expect(m.replaceError.value).toBe('HTTP 500')
+      await m.run('emp-a', 1)
+      expect(m.proposal.value).toBeNull()
+      expect(m.replaceReason.value).toBeNull()
+      expect(m.replaceResult.value).toBeNull()
+      expect(m.replaceError.value).toBeNull()
+      expect(m.replaceWritten.value).toBe(false)
+      expect(m.replaceWriteError.value).toBeNull()
+      await m.checkReplace()
+      expect(replaceMock).toHaveBeenCalledTimes(3)
+    })
+
+    it('計測中は (送った回を忘れているので) 調べない・置き換えない', async () => {
+      const m = await sent()
+      await m.send()
+      replaceMock.mockResolvedValueOnce({ proposal: PROPOSAL })
+      await m.checkReplace()
+      replaceMock.mockClear()
+      detail.mockReturnValue(new Promise(() => {}))
+      void m.run('emp-a', 1)
+      expect(m.busy.value).toBe(true)
+      await m.checkReplace()
+      await m.replace()
+      expect(replaceMock).not.toHaveBeenCalled()
+      m.stop()
+    })
   })
 })

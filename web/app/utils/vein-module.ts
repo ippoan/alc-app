@@ -19,6 +19,8 @@
  *   枠を譲らせる — **91 人を超えても照合できる** (Refs ippoan/alc-app-s3#352)。記録は PC に持たない。
  *   照合は 1:N (`VEIN IDENTIFY KEEP`) で、当たった ID がその人の枠のときだけ通す (`matchVeinModuleEmployee`)。
  *   通ったら、同じ置き方で撮った 1 本で一番古い 1 本を入れ替える (`rotateVeinModuleRecord`)
+ * - 診断の画面で記録の弱い 1 枚を置き換えた世代 (`record_kind: 'replaced'`、Refs ippoan/alc-app-s3#390) は、本を抜いた記録と同じく
+ *   その場で撮った記録を残す設定でも書き直す (`keepsOwnRecordOver`)
  *
  * モジュールの ID は 1 = 作業用 / 2〜9 = 確認タブの試験 / **10〜100 = ここが割り振る** (ファームの
  * docs/console-protocol.md の「ID の分け方」)。サーバーは端末の ID を知らない。
@@ -119,11 +121,11 @@ export function forgetVeinRecordTrimmed(employeeId: string): void {
 }
 
 /**
- * 同期・用意が、この端末の記録を置いたままにせずサーバーの記録で書き直すか。本を抜いた記録 (`trimmed`) は、
- * その場で撮った記録を残す設定でも書き直す (残すと紛れた本が端末に残り、抜いた意味が無い)
+ * 同期・用意が、この端末の記録を置いたままにせずサーバーの記録で書き直すか。本を抜いた記録 (`trimmed`) と弱い 1 枚を
+ * 置き換えた記録 (`replaced`) は、その場で撮った記録を残す設定でも書き直す (残すと紛れた本・弱い枚が端末に残り、直した意味が無い)
  */
 function keepsOwnRecordOver(entry: VeinModuleEntry, t: ApiVeinModuleRecord): boolean {
-  if (t.record_kind === 'trimmed' || !keepsOnSpotRecord(entry)) return false
+  if (t.record_kind === 'trimmed' || t.record_kind === 'replaced' || !keepsOnSpotRecord(entry)) return false
   // 承認待ちのまま残っている記録 (この端末で登録した世代) は、サーバーが別の版の承認済みの世代を配っているなら使い道が無い
   // (取り消された・先に別の世代が承認された)。残さず書き直す。世代を知らない古いサーバーは `generation_state` が無いので今までどおり残す
   return entry.approved || entry.updatedAt === t.updated_at || t.generation_state !== 'approved'
@@ -135,9 +137,10 @@ function keepsOwnRecordOver(entry: VeinModuleEntry, t: ApiVeinModuleRecord): boo
  * 続く `VEIN IDENTIFIED <id> SCORE=…` / `VEIN NOMATCH` と並べ、記録の種類ごとの点数を後から集計する。
  * 種類は `server` (出どころを名乗らない記録) / `native` (その場で撮った記録) /
  * `own`・`other` (混ぜずに選んだ、この端末の記録・他の端末から引き継いだ記録) / `rotated` (照合に置いた 1 回の指で一番古い 1 本を
- * 入れ替えた記録、{@link rotateVeinModuleRecord}) / `trimmed` (管理者が本を抜いた記録)。乗務員の ID は載せない
+ * 入れ替えた記録、{@link rotateVeinModuleRecord}) / `trimmed` (管理者が本を抜いた記録) / `replaced` (診断で弱い 1 枚を置き換えた記録)。
+ * 乗務員の ID は載せない
  */
-export function noteVeinModuleRecord(id: number, kind: 'server' | 'native' | 'own' | 'other' | 'rotated' | 'trimmed'): void {
+export function noteVeinModuleRecord(id: number, kind: 'server' | 'native' | 'own' | 'other' | 'rotated' | 'trimmed' | 'replaced'): void {
   noteVeinSlotWrite(id)
   recordVeinLine(`PC VEIN RECORD ${id} KIND=${kind}`)
 }
@@ -236,7 +239,7 @@ export async function retryOnVeinMiss<T>(read: () => Promise<T>, missed: (r: T) 
 }
 
 /** サーバーの記録の種類 (`record_kind` も `source` も無い古いサーバー・管理者の鍵は `server`) */
-function serverRecordKind(t: ApiVeinModuleRecord): 'server' | 'own' | 'other' | 'trimmed' {
+function serverRecordKind(t: ApiVeinModuleRecord): 'server' | 'own' | 'other' | 'trimmed' | 'replaced' {
   return t.record_kind ?? t.source ?? 'server'
 }
 

@@ -7,7 +7,8 @@
  * サーバーの本人の記録の各枚との点数・上位 10 人) と、端末の癖 (位置のずれ・点数・明るさの平均と散らばり) を出す。
  * 選んだ人の 24 時間以内の登録の失敗も並べる。手順は `useVeinDeviceProfile`、計算は `utils/vein-device-profile.ts`。
  * 照合の結果で画面は進まず、登録の記録にも触らない。「結果を送信」を押したときだけ、結果と撮影をサーバーに 1 日送る
- * (原因の確かめに使う。自動では送らない)
+ * (原因の確かめに使う。自動では送らない)。送った後は「記録の弱い 1 枚を調べる」で、どの回とも合わない記録の 1 枚を
+ * 送った回のよく合う 1 回で置き換える提案を出し、「置き換える」を押したときだけ新しい世代を作る (Refs ippoan/alc-app-s3#390)
  */
 import type { ApiEmployee } from '~/types'
 import { getEmployees, getPendingVeinModuleTemplates, type RequestTokenScope } from '~/utils/api'
@@ -25,7 +26,7 @@ const emit = defineEmits<{ close: [] }>()
 const veinSerial = useVeinSerial()
 onMounted(() => veinSerial.connect())
 
-const measure = useVeinDeviceProfile({ port: veinSerial, scope: props.scope, appVersion: useRuntimeConfig().public.appVersion as string | undefined })
+const measure = useVeinDeviceProfile({ port: veinSerial, modulePort: veinSerial, scope: props.scope, appVersion: useRuntimeConfig().public.appVersion as string | undefined })
 onUnmounted(() => measure.stop())
 // 読み取りの間は「機体を使用中」と申告する — 指静脈端末のファームの更新をその間は始めない (Refs ippoan/alc-app#813)
 useKioskScreen().declareDeviceBusy(measure.busy)
@@ -145,6 +146,20 @@ const trailTime = (ms: number) => new Date(ms).toLocaleString('ja-JP')
 /** 1 回以上置いた後・計測中でも送信中でもないときだけ送れる */
 const canSend = computed(() => measure.shots.value.length > 0 && !measure.busy.value && !measure.sending.value)
 const sentTime = (ms: number) => new Date(ms).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
+
+/** 置き換えを調べられるのは送れた後だけ */
+const canCheckReplace = computed(() => measure.sentAt.value !== null && !measure.busy.value && !measure.replaceChecking.value && !measure.replacing.value)
+const REPLACE_REASON_LABEL: Record<string, string> = {
+  no_improvement: '置き換えても良くなりません',
+  too_few_shots: '撮れた回が少なすぎます',
+  no_fitting_shot: '入れられる撮影がありません (どの回も他の枚と合いきっていません)。登録し直してください',
+}
+const passText = (x: boolean) => x ? '○' : '×'
+
+function confirmReplace(): void {
+  if (!window.confirm('記録を置き換えて新しい版を作ります。古い版は履歴から戻せます')) return
+  void measure.replace()
+}
 </script>
 
 <template>
@@ -213,6 +228,43 @@ const sentTime = (ms: number) => new Date(ms).toLocaleTimeString('ja-JP', { hour
       <span v-else-if="measure.sendError.value" class="text-sm text-red-700" data-testid="vein-profile-send-status">送信できませんでした ({{ measure.sendError.value }})</span>
       <span v-else-if="measure.sentAt.value !== null" class="text-sm text-emerald-700" data-testid="vein-profile-send-status">{{ sentTime(measure.sentAt.value) }} 送信しました</span>
     </div>
+
+    <section v-if="measure.sentAt.value !== null" class="rounded-lg border bg-white p-3 text-sm space-y-2" data-testid="vein-profile-replace">
+      <button class="px-4 py-2 rounded-md text-sm font-medium border border-blue-600 text-blue-700 disabled:opacity-40" :disabled="!canCheckReplace" data-testid="vein-profile-replace-check" @click="measure.checkReplace()">記録の弱い 1 枚を調べる</button>
+      <p v-if="measure.replaceChecking.value" class="text-gray-600" data-testid="vein-profile-replace-status">調べています…</p>
+      <p v-if="measure.replaceError.value" class="text-red-700" data-testid="vein-profile-replace-error">できませんでした ({{ measure.replaceError.value }})</p>
+      <p v-if="measure.replaceReason.value" class="text-gray-700" data-testid="vein-profile-replace-reason">{{ REPLACE_REASON_LABEL[measure.replaceReason.value] }}</p>
+      <template v-if="measure.proposal.value">
+        <p data-testid="vein-profile-replace-proposal">
+          記録の {{ measure.proposal.value.weak_index + 1 }} 枚目がどの回ともあまり合いません (合格 {{ measure.proposal.value.weak_stats.passes }} 回・coarse 中央値 {{ dash(measure.proposal.value.weak_stats.coarse_median) }})。
+          {{ measure.proposal.value.pick_shot_n }} 回目の撮影で置き換えると、合格 {{ measure.proposal.value.before.passes }}/{{ measure.proposal.value.before.total }} → {{ measure.proposal.value.after.passes }}/{{ measure.proposal.value.after.total }} になります
+        </p>
+        <table class="w-full text-xs text-left border-collapse" data-testid="vein-profile-replace-table">
+          <thead>
+            <tr class="border-b text-gray-600">
+              <th class="pr-2">回</th><th class="pr-2">今の合格</th><th class="pr-2">置き換え後の合格</th><th class="pr-2">今の粗</th><th>置き換え後の粗</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in measure.proposal.value.per_shot" :key="r.n" class="border-b">
+              <td class="pr-2">{{ r.n }}</td>
+              <td class="pr-2">{{ passText(r.before_pass) }}</td>
+              <td class="pr-2">{{ passText(r.after_pass) }}</td>
+              <td class="pr-2">{{ dash(r.before_coarse) }}</td>
+              <td>{{ dash(r.after_coarse) }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <button class="px-4 py-2 rounded-md text-sm font-medium bg-blue-600 text-white disabled:opacity-40" :disabled="measure.replacing.value || measure.busy.value" data-testid="vein-profile-replace-run" @click="confirmReplace">置き換える</button>
+      </template>
+      <p v-if="measure.replacing.value" class="text-gray-600" data-testid="vein-profile-replace-status">置き換えています…</p>
+      <template v-if="measure.replaceResult.value">
+        <p v-if="measure.replaceResult.value.generation_state === 'pending'" class="text-emerald-700" data-testid="vein-profile-replace-result">新しい記録を作りました (承認待ち。管理者の承認の後に使われます)</p>
+        <p v-else-if="measure.replaceWritten.value" class="text-emerald-700" data-testid="vein-profile-replace-result">新しい記録を作りました (承認済み・この端末に書きました)</p>
+        <p v-else class="text-emerald-700" data-testid="vein-profile-replace-result">新しい記録を作りました (承認済み)</p>
+        <p v-if="measure.replaceWriteError.value" class="text-red-700" data-testid="vein-profile-replace-write-error">この端末のモジュールに書けませんでした ({{ measure.replaceWriteError.value }})。次の同期で書かれます</p>
+      </template>
+    </section>
 
     <section v-if="p.shots > 0" class="rounded-lg border bg-white p-4 text-sm space-y-1" data-testid="vein-profile-summary">
       <h3 class="font-bold text-gray-800">この端末の個体値 ({{ p.shots }} 回)</h3>

@@ -8,8 +8,10 @@ import { recordVeinLine } from '~/utils/vein-line-log'
 
 // 指静脈の診断の画面。乗務員・社員 ID はすべて合成値
 
-const { getEmployeesMock, loadEntriesMock, detailMock, pendingMock, trailsMock, authShotMock, sendMock } = vi.hoisted(() => ({
+const { getEmployeesMock, loadEntriesMock, detailMock, pendingMock, trailsMock, authShotMock, sendMock, replaceMock, prepareMock } = vi.hoisted(() => ({
   sendMock: vi.fn(),
+  replaceMock: vi.fn(),
+  prepareMock: vi.fn(),
   getEmployeesMock: vi.fn(),
   pendingMock: vi.fn(),
   loadEntriesMock: vi.fn(),
@@ -25,6 +27,11 @@ vi.mock('~/utils/api', async importOriginal => ({
   postVeinAuthShot: authShotMock,
   getPendingVeinModuleTemplates: pendingMock,
   postVeinDiagnosisReport: sendMock,
+  postVeinRecordReplace: replaceMock,
+}))
+vi.mock('~/utils/vein-module', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/vein-module')>()),
+  prepareVeinModuleRecord: prepareMock,
 }))
 vi.mock('~/utils/vein-db', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/vein-db')>()),
@@ -72,6 +79,9 @@ describe('VeinDeviceProfilePanel', () => {
     authShotMock.mockReset()
     pendingMock.mockReset().mockResolvedValue([])
     sendMock.mockReset().mockResolvedValue({})
+    replaceMock.mockReset()
+    prepareMock.mockReset().mockResolvedValue(10)
+    vi.unstubAllGlobals()
   })
 
   it('★ 選んだ人が承認待ちなら、計る前に警告を出す (計ることはできる)。承認待ちは渡した鍵で引く', async () => {
@@ -340,6 +350,137 @@ describe('VeinDeviceProfilePanel', () => {
     expect(w.find('[data-testid="vein-profile-close"]').text()).toBe('通常点呼に戻る')
     expect(w.emitted('close')).toHaveLength(1)
   })
+  describe('記録の弱い 1 枚の置き換え (Refs ippoan/alc-app-s3#390)', () => {
+    const PROPOSAL = {
+      weak_index: 4, weak_stats: { passes: 1, coarse_median: 9 }, pick_shot_n: 9, pick_matches: 5, kept_matches_median: 5,
+      before: { passes: 3, total: 10 }, after: { passes: 8, total: 10 },
+      per_shot: [
+        { n: 1, before_pass: false, after_pass: true, before_coarse: 9, after_coarse: 2 },
+        { n: 2, before_pass: true, after_pass: true, before_coarse: null, after_coarse: null },
+      ],
+    }
+    const DONE = { generation_state: 'approved', weak_index: 4, pick_shot_n: 9, before: { passes: 3, total: 10 }, after: { passes: 8, total: 10 } }
+    const sel = (id: string) => `[data-testid="vein-profile-replace${id}"]`
+
+    async function measured() {
+      const w = await mountPanel({ scope: 'bp-station' })
+      await w.find('[data-testid="vein-profile-employee"]').setValue(ID_A)
+      await w.find('[data-testid="vein-profile-count"]').setValue('1')
+      await w.find('[data-testid="vein-profile-start"]').trigger('click')
+      await flushPromises()
+      return w
+    }
+    async function sentAndProposed() {
+      const w = await measured()
+      await w.find('[data-testid="vein-profile-send"]').trigger('click')
+      await flushPromises()
+      replaceMock.mockResolvedValueOnce({ proposal: PROPOSAL })
+      await w.find(sel('-check')).trigger('click')
+      await flushPromises()
+      return w
+    }
+
+    it('★ 「記録の弱い 1 枚を調べる」は送った後だけ出る。調べている間は押せない', async () => {
+      const w = await measured()
+      expect(w.find(sel('')).exists()).toBe(false)
+      await w.find('[data-testid="vein-profile-send"]').trigger('click')
+      await flushPromises()
+      expect(w.find(sel('-check')).text()).toBe('記録の弱い 1 枚を調べる')
+      expect(w.find(sel('-check')).attributes('disabled')).toBeUndefined()
+      let answer!: (v: unknown) => void
+      replaceMock.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+      await w.find(sel('-check')).trigger('click')
+      expect(w.find(sel('-status')).text()).toBe('調べています…')
+      expect(w.find(sel('-check')).attributes('disabled')).toBeDefined()
+      answer({ proposal: null, reason: 'too_few_shots' })
+      await flushPromises()
+      expect(replaceMock).toHaveBeenCalledWith(expect.objectContaining({ employee_id: ID_A, dry_run: true }), 'bp-station')
+      expect(w.find(sel('-reason')).text()).toBe('撮れた回が少なすぎます')
+      expect(w.find(sel('-proposal')).exists()).toBe(false)
+    })
+
+    it('★ 提案が無い理由を出す (良くならない・合いきる撮影が無い)。調べられなければ理由', async () => {
+      const w = await measured()
+      await w.find('[data-testid="vein-profile-send"]').trigger('click')
+      await flushPromises()
+      replaceMock.mockResolvedValueOnce({ proposal: null, reason: 'no_improvement' })
+      await w.find(sel('-check')).trigger('click')
+      await flushPromises()
+      expect(w.find(sel('-reason')).text()).toBe('置き換えても良くなりません')
+      replaceMock.mockResolvedValueOnce({ proposal: null, reason: 'no_fitting_shot' })
+      await w.find(sel('-check')).trigger('click')
+      await flushPromises()
+      expect(w.find(sel('-reason')).text()).toBe('入れられる撮影がありません (どの回も他の枚と合いきっていません)。登録し直してください')
+      replaceMock.mockRejectedValueOnce(new Error('HTTP 404'))
+      await w.find(sel('-check')).trigger('click')
+      await flushPromises()
+      expect(w.find(sel('-error')).text()).toBe('できませんでした (HTTP 404)')
+      expect(w.find(sel('-reason')).exists()).toBe(false)
+    })
+
+    it('★ 提案の文言と回ごとの前後の表を出す', async () => {
+      const w = await sentAndProposed()
+      expect(w.find(sel('-proposal')).text().replace(/\s+/g, ' ')).toBe(
+        '記録の 5 枚目がどの回ともあまり合いません (合格 1 回・coarse 中央値 9)。 9 回目の撮影で置き換えると、合格 3/10 → 8/10 になります',
+      )
+      const rows = w.findAll(`${sel('-table')} tbody tr`)
+      expect(rows.map(r => r.findAll('td').map(td => td.text()))).toEqual([
+        ['1', '×', '○', '9', '2'],
+        ['2', '○', '○', '—', '—'],
+      ])
+      expect(w.find(sel('-run')).text()).toBe('置き換える')
+    })
+
+    it('★ 置き換える: 確認ダイアログで取り消したら何もしない。承諾したら実行して「承認済み・この端末に書きました」', async () => {
+      const confirmMock = vi.fn(() => false)
+      vi.stubGlobal('confirm', confirmMock)
+      const w = await sentAndProposed()
+      await w.find(sel('-run')).trigger('click')
+      expect(confirmMock).toHaveBeenCalledWith('記録を置き換えて新しい版を作ります。古い版は履歴から戻せます')
+      expect(replaceMock).toHaveBeenCalledTimes(1)
+
+      confirmMock.mockReturnValue(true)
+      let answer!: (v: unknown) => void
+      replaceMock.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+      await w.find(sel('-run')).trigger('click')
+      expect(w.find(sel('-run')).attributes('disabled')).toBeDefined()
+      expect(w.find(sel('-status')).text()).toBe('置き換えています…')
+      answer(DONE)
+      await flushPromises()
+      expect(replaceMock).toHaveBeenLastCalledWith(expect.objectContaining({ employee_id: ID_A, dry_run: false }), 'bp-station')
+      expect(prepareMock).toHaveBeenCalledWith(expect.anything(), ID_A, 'bp-station')
+      expect(w.find(sel('-result')).text()).toBe('新しい記録を作りました (承認済み・この端末に書きました)')
+      expect(w.find(sel('-proposal')).exists()).toBe(false)
+      expect(w.find(sel('-write-error')).exists()).toBe(false)
+    })
+
+    it('★ 承認待ちの世代は「承認待ち」と出して書かない。書けなかったときは理由を別に出す。失敗は理由', async () => {
+      vi.stubGlobal('confirm', vi.fn(() => true))
+      const w = await sentAndProposed()
+      replaceMock.mockResolvedValueOnce({ ...DONE, generation_state: 'pending' })
+      await w.find(sel('-run')).trigger('click')
+      await flushPromises()
+      expect(w.find(sel('-result')).text()).toBe('新しい記録を作りました (承認待ち。管理者の承認の後に使われます)')
+      expect(prepareMock).not.toHaveBeenCalled()
+
+      replaceMock.mockResolvedValueOnce({ proposal: PROPOSAL }).mockResolvedValueOnce(DONE)
+      prepareMock.mockRejectedValueOnce(new Error('書き込みに失敗'))
+      await w.find(sel('-check')).trigger('click')
+      await flushPromises()
+      await w.find(sel('-run')).trigger('click')
+      await flushPromises()
+      expect(w.find(sel('-result')).text()).toBe('新しい記録を作りました (承認済み)')
+      expect(w.find(sel('-write-error')).text()).toBe('この端末のモジュールに書けませんでした (書き込みに失敗)。次の同期で書かれます')
+
+      replaceMock.mockResolvedValueOnce({ proposal: PROPOSAL }).mockRejectedValueOnce(new Error('HTTP 409'))
+      await w.find(sel('-check')).trigger('click')
+      await flushPromises()
+      await w.find(sel('-run')).trigger('click')
+      await flushPromises()
+      expect(w.find(sel('-error')).text()).toBe('できませんでした (HTTP 409)')
+      expect(w.find(sel('-run')).exists()).toBe(true)
+    })
+  })
 })
 
 describe('VeinDeviceProfilePanel — モジュールが空の端末', () => {
@@ -353,4 +494,5 @@ describe('VeinDeviceProfilePanel — モジュールが空の端末', () => {
     await w.find('[data-testid="vein-profile-employee"]').setValue(ID_A)
     expect(w.find('[data-testid="vein-profile-start"]').attributes('disabled')).toBeUndefined()
   })
+
 })

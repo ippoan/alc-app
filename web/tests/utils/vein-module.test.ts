@@ -759,6 +759,28 @@ describe('管理者が本を抜いた記録 (record_kind: trimmed、Refs ippoan/
     expect(mod.isVeinRecordTrimmed('emp-1')).toBe(false)
   })
 
+  it('★ 用意: 診断で弱い 1 枚を置き換えた記録 (replaced) も、その場の記録を残す設定で同じ版でも書き直す。本を抜いた人には数えない (Refs ippoan/alc-app-s3#390)', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 15, { native: true, updatedAt: 't1' })])
+    const replaced = { employee_id: 'emp-1', record: TRIMMED, updated_at: 't1', record_kind: 'replaced', generation: 3, generation_state: 'approved' }
+    api.getVeinModuleTemplateOrExclusion.mockResolvedValue({ template: replaced, excluded: false, trimmed: false })
+    const p = port()
+    expect(await mod.prepareVeinModuleRecord(p, 'emp-1')).toBe(15)
+    expect(p.syncWrite).toHaveBeenCalledWith(15, new Uint8Array([0xAB]))
+    expect(db.putVeinModuleEntry).toHaveBeenLastCalledWith(expect.objectContaining({ employeeId: 'emp-1', updatedAt: 't1', source: 'replaced', generation: 3 }))
+    expect(await lines()).toEqual(['PC VEIN RECORD 15 KIND=replaced'])
+    expect(mod.isVeinRecordTrimmed('emp-1')).toBe(false)
+  })
+
+  it('同期: その場の記録を残す設定でも、置き換えた記録 (replaced) は書き直す', async () => {
+    db.loadVeinModuleEntries.mockResolvedValue([entry('b-native', 10, { updatedAt: 'v1', native: true })])
+    api.getVeinModuleTemplates.mockResolvedValue({ templates: [{ employee_id: 'b-native', record: TRIMMED, updated_at: 't1', record_kind: 'replaced' }] })
+    const p = port()
+    expect(await mod.syncVeinModule(p)).toBe(true)
+    expect(p.syncWrite).toHaveBeenCalledWith(10, new Uint8Array([0xAB]))
+    expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ employeeId: 'b-native', moduleId: 10, updatedAt: 't1', source: 'replaced' }))
+    expect(await lines()).toEqual(['PC VEIN RECORD 10 KIND=replaced'])
+  })
+
   it('★ 入れ替え: 抜いた記録の間はサーバーが同じ記録を返す。書き戻して壊れず、診断は KIND=trimmed', async () => {
     db.loadVeinModuleEntries.mockResolvedValue([entry('emp-1', 12, { updatedAt: 't1', source: 'trimmed' })])
     api.rotateVeinModuleDeviceRecord.mockResolvedValue({ employee_id: 'emp-1', record: TRIMMED, updated_at: 't1', record_kind: 'trimmed' })

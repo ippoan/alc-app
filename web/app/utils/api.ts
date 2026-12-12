@@ -1252,9 +1252,10 @@ export interface ApiVeinModuleRecord {
   source?: 'own' | 'other'
   /**
    * `trimmed` = この端末で管理者が本を抜いた記録 (混ぜ直していない。Refs ippoan/alc-app#745)。
-   * 抜いていない・古いサーバーでは無し
+   * `replaced` = 診断の画面で記録の弱い 1 枚を置き換えた世代 (Refs ippoan/alc-app-s3#390)。
+   * どちらでもない・古いサーバーでは無し
    */
-  record_kind?: 'trimmed'
+  record_kind?: 'trimmed' | 'replaced'
   /** 配っている世代の番号 (その人の通し番号)。世代を知らない古いサーバーは無い (Refs ippoan/alc-app#745) */
   generation?: number
   generation_id?: string
@@ -1398,6 +1399,62 @@ export interface VeinDiagnosisReport {
 export async function postVeinDiagnosisReport(report: VeinDiagnosisReport, scope: RequestTokenScope = 'default'): Promise<unknown> {
   const jwt = await requireDeviceJwt(scope)
   return proxyRequest<unknown>('/api/vein/diagnosis-reports', jwt, { method: 'POST', body: JSON.stringify(report) })
+}
+
+/** 記録の置き換えの前後の合格の数 (`passes` / `total`) */
+export interface VeinRecordReplacePasses {
+  passes: number
+  total: number
+}
+
+/**
+ * 記録の弱い 1 枚の置き換えの提案 (`POST /api/vein/diagnosis-reports/replace` の `dry_run: true`、Refs ippoan/alc-app-s3#390)。
+ * `weak_index` は記録の枚 (0 始まり)、`pick_shot_n` は診断の回 (1 始まり)。残す枚と合わない撮影は worker が候補にしない
+ */
+export interface VeinRecordReplaceProposal {
+  weak_index: number
+  weak_stats: { passes: number; coarse_median: number | null }
+  pick_shot_n: number
+  pick_matches: number
+  kept_matches_median: number | null
+  before: VeinRecordReplacePasses
+  after: VeinRecordReplacePasses
+  per_shot: { n: number; before_pass: boolean; after_pass: boolean; before_coarse: number | null; after_coarse: number | null }[]
+}
+
+/** 提案が無い理由: 置き換えても良くならない / 撮れた回が少なすぎる / 残す枚と合いきる撮影が無い */
+export type VeinRecordReplaceReason = 'no_improvement' | 'too_few_shots' | 'no_fitting_shot'
+
+export interface VeinRecordReplaceDryRun {
+  proposal: VeinRecordReplaceProposal | null
+  reason?: VeinRecordReplaceReason
+}
+
+/** 置き換えた結果。`approved` = すぐ配る世代 / `pending` = 管理者の承認を待つ世代 */
+export interface VeinRecordReplaceResult {
+  generation_state: 'approved' | 'pending'
+  weak_index: number
+  pick_shot_n: number
+  before: VeinRecordReplacePasses
+  after: VeinRecordReplacePasses
+}
+
+export interface VeinRecordReplaceRequest {
+  employee_id: string
+  /** 送信済みの診断の回 ({@link VeinDiagnosisReport} の `run_id`) */
+  run_id: string
+  dry_run: boolean
+}
+
+/**
+ * 診断で送った回の撮影で、記録の弱い 1 枚を置き換える (`POST /api/vein/diagnosis-reports/replace`、alc-vein-worker)。
+ * `dry_run: true` は提案だけ返す。`false` は新しい世代を作る (古い世代は履歴から戻せる)。端末の鍵が要る
+ */
+export async function postVeinRecordReplace(req: VeinRecordReplaceRequest & { dry_run: true }, scope?: RequestTokenScope): Promise<VeinRecordReplaceDryRun>
+export async function postVeinRecordReplace(req: VeinRecordReplaceRequest & { dry_run: false }, scope?: RequestTokenScope): Promise<VeinRecordReplaceResult>
+export async function postVeinRecordReplace(req: VeinRecordReplaceRequest, scope: RequestTokenScope = 'default'): Promise<VeinRecordReplaceDryRun | VeinRecordReplaceResult> {
+  const jwt = await requireDeviceJwt(scope)
+  return proxyRequest<VeinRecordReplaceDryRun | VeinRecordReplaceResult>('/api/vein/diagnosis-reports/replace', jwt, { method: 'POST', body: JSON.stringify(req) })
 }
 
 /**
