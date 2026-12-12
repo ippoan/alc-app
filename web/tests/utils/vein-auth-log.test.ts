@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { camerasForEntry, camRecAt, camRecLink, deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
+import { camerasForEntry, camRecAt, deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
 import type { ApiVeinAuthLogEntry } from '~/utils/api'
 
 /** 指静脈の履歴の見せ方。社員・端末はすべて合成値 */
@@ -117,10 +117,5 @@ describe('utils/vein-auth-log — 監視カメラの録画へのリンク', () =
     expect(camerasForEntry(cams, { device_id: 'alarm:02' }).map(c => c.id)).toEqual(['c1', 'c2'])
     expect(camerasForEntry(cams, { device_id: 'alarm:09' })).toEqual([])
     expect(camerasForEntry(cams, { device_id: null })).toEqual([])
-  })
-
-  it('camRecLink: カメラ一覧のタブ・カメラ・10 秒前の時刻。時刻が読めなければ at を付けない', () => {
-    expect(camRecLink('c1', '2026-12-10T22:01:05Z')).toBe('/?role=admin&tab=cam_live&cam=c1&at=2026-12-11T07%3A00%3A55')
-    expect(camRecLink('c1', 'bad')).toBe('/?role=admin&tab=cam_live&cam=c1')
   })
 })

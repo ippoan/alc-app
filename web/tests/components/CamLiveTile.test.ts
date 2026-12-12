@@ -718,6 +718,52 @@ describe('CamLiveTile — recAt (指静脈の履歴のカメラのリンク)', (
     expect(sent()).toHaveLength(2)
     expect(sent().some(m => m.action === 'play')).toBe(false)
   })
+
+  it('recAutoPlay を録画のパネルへそのまま渡す (既定は false)', async () => {
+    const w = await mountSuspended(CamLiveTile, { props: { roomId: 'cam-1', autoConnect: true, recAt: '2026-12-11T07:00:55', recAutoPlay: true } })
+    await flushPromises()
+    const inst = rtc.instances[0]!
+    const ch = new RecCh()
+    inst.ptzChannel.value = ch
+    inst.remoteStream.value = new MediaStream()
+    await nextTick()
+    ch.emit({ type: 'rec', event: 'caps', channel: 2 })
+    await nextTick()
+    await nextTick()
+    expect(w.findComponent({ name: 'CamRecPanel' }).props('autoPlay')).toBe(true)
+    const sent = ch.send.mock.calls.map(c => JSON.parse(c[0] as string))
+    expect(sent).toContainEqual({ type: 'rec', action: 'play', from: '2026-12-11T07:00:55' })
+
+    const plain = await mountSuspended(CamLiveTile, { props: { roomId: 'cam-2', autoConnect: true } })
+    await flushPromises()
+    const inst2 = rtc.instances[1]!
+    inst2.ptzChannel.value = new RecCh()
+    inst2.remoteStream.value = new MediaStream()
+    await nextTick()
+    ;(inst2.ptzChannel.value as RecCh).emit({ type: 'rec', event: 'caps', channel: 2 })
+    await nextTick()
+    await nextTick()
+    expect(plain.findComponent({ name: 'CamRecPanel' }).props('autoPlay')).toBe(false)
+  })
+
+  it('update:noRec: 映像が出て caps を待ち終えても録画の口が無ければ true、口が来れば false', async () => {
+    const w = await mountSuspended(CamLiveTile, { props: { roomId: 'cam-1', autoConnect: true } })
+    await flushPromises()
+    const inst = rtc.instances[0]!
+    const ch = new RecCh()
+    inst.capsWaiting.value = true
+    inst.ptzChannel.value = ch
+    inst.remoteStream.value = new MediaStream()
+    await nextTick()
+    // caps を待っている間は出さない
+    expect(w.emitted('update:noRec')).toBeUndefined()
+    inst.capsWaiting.value = false
+    await nextTick()
+    expect(w.emitted('update:noRec')).toEqual([[true]])
+    ch.emit({ type: 'rec', event: 'caps', channel: 2 })
+    await nextTick()
+    expect(w.emitted('update:noRec')).toEqual([[true], [false]])
+  })
 })
 
 describe('CamLiveGrid', () => {

@@ -39,12 +39,19 @@ const props = withDefaults(defineProps<{
    * その日と時刻を入れた状態で開く (再生はしない)。カメラ一覧 (`CamLiveGrid`) が `?cam=&at=` から渡す
    */
   recAt?: string
-}>(), { label: undefined, autoConnect: false, getToken: undefined, updateAllCount: 0, settingsUrl: undefined, recAt: undefined })
+  /** true なら `recAt` を入れた後に、その時刻から再生する (指静脈の履歴のカメラの窓 `VeinCamRecModal`)。既定は再生しない */
+  recAutoPlay?: boolean
+}>(), { label: undefined, autoConnect: false, getToken: undefined, updateAllCount: 0, settingsUrl: undefined, recAt: undefined, recAutoPlay: false })
 
 const emit = defineEmits<{
   'update:active': [boolean]
   /** 拠点 PC が「更新を確認」に対応しているか (caps が来た / 消えた) */
   'update:updatable': [boolean]
+  /**
+   * 映像が出て拠点 PC の caps も待ち終えたのに、録画の口 (`useCamRec` の caps) が無い (IDIS でも SD でもない・古い host)。
+   * 繋いでいない間・caps を待っている間は false
+   */
+  'update:noRec': [boolean]
 }>()
 
 const config = useRuntimeConfig()
@@ -58,6 +65,10 @@ const rec = useCamRec(webRtc.ptzChannel)
 const recAtApplied = ref(false)
 
 watch(() => !!hostUpdate.caps.value, v => emit('update:updatable', v))
+watch(
+  () => !!webRtc.remoteStream.value && !webRtc.capsWaiting.value && !rec.caps.value,
+  v => emit('update:noRec', v),
+)
 // 見出しは 1 行なので版は短い形で出し、全文はホバー (title) で見せる
 const versions = computed(() => {
   const caps = hostUpdate.caps.value
@@ -562,6 +573,7 @@ onUnmounted(() => {
       v-if="rec.caps.value && isActive && webRtc.remoteStream.value"
       :rec="rec"
       :rec-at="recAtApplied ? undefined : recAt"
+      :auto-play="recAutoPlay"
       @applied="recAtApplied = true"
     />
   </div>

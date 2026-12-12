@@ -119,14 +119,3 @@ export function camerasForEntry<C extends Pick<CamClipsCameraSummary, 'device_id
   if (!id) return []
   return cameras.filter(c => c.device_ids.includes(id))
 }
-
-/**
- * 管理画面の「カメラ一覧」で、そのカメラのタイルまで飛び、録画の日と時刻を入れた状態で開く URL
- * (再生はしない)。時刻が読めなければカメラまで飛ぶだけ
- */
-export function camRecLink(cameraId: string, at: string): string {
-  const params = new URLSearchParams({ role: 'admin', tab: 'cam_live', cam: cameraId })
-  const recAt = camRecAt(at)
-  if (recAt) params.set('at', recAt)
-  return `/?${params.toString()}`
-}

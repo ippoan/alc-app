@@ -23,8 +23,8 @@ const LOG = {
   ],
 }
 
-async function mountView(props: { deviceId?: string, initialDay?: string } = {}): Promise<VueWrapper> {
-  const wrapper = await mountSuspended(VeinAuthLogView, { props })
+async function mountView(props: { deviceId?: string, initialDay?: string } = {}, stubs: Record<string, boolean> = {}): Promise<VueWrapper> {
+  const wrapper = await mountSuspended(VeinAuthLogView, { props, global: { stubs } })
   await flushPromises()
   return wrapper as VueWrapper
 }
@@ -59,7 +59,7 @@ describe('VeinAuthLogView', () => {
     expect(api.getVeinAuthLog).toHaveBeenLastCalledWith({ day: '2026-12-02', deviceId: undefined })
   })
 
-  it('列「カメラ」: 端末を映すカメラの名前を並べ、カメラ一覧のその時刻 (10 秒前) へのリンクにする。無ければ「-」', async () => {
+  it('列「カメラ」: 端末を映すカメラの名前をボタンで並べ、押すとその時刻 (10 秒前) の窓を 1 つ開く。閉じると消える。無ければ「-」', async () => {
     api.listCamClipsCameras.mockResolvedValueOnce({
       can_edit_destination: false,
       cameras: [
@@ -67,17 +67,39 @@ describe('VeinAuthLogView', () => {
         { id: 'cam-b', name: 'カメラB', device_ids: ['alarm:01', 'alarm:03'] },
       ],
     })
-    const wrapper = await mountView()
+    const wrapper = await mountView({}, { VeinCamRecModal: true })
     expect(api.listCamClipsCameras).toHaveBeenCalledTimes(1)
     const cells = wrapper.findAll('[data-testid="val-cameras"]')
     // 古い順: 1 行目は alarm:02 (対応なし)、2 行目は alarm:01
     expect(cells[0]!.text()).toBe('-')
-    const links = cells[1]!.findAll('[data-testid="val-camera-link"]')
-    expect(links.map(l => l.text())).toEqual(['カメラA', 'カメラB'])
-    expect(links.map(l => l.attributes('href'))).toEqual([
-      '/?role=admin&tab=cam_live&cam=cam-a&at=2026-12-11T07%3A01%3A50',
-      '/?role=admin&tab=cam_live&cam=cam-b&at=2026-12-11T07%3A01%3A50',
-    ])
+    const buttons = cells[1]!.findAll('[data-testid="val-camera-button"]')
+    expect(buttons.map(b => b.text())).toEqual(['カメラA', 'カメラB'])
+    expect(buttons.every(b => b.element.tagName === 'BUTTON' && b.attributes('type') === 'button')).toBe(true)
+    expect(wrapper.find('a').exists()).toBe(false)
+    const modal = () => wrapper.findComponent({ name: 'VeinCamRecModal' })
+    expect(modal().exists()).toBe(false)
+
+    await buttons[0]!.trigger('click')
+    expect(modal().props()).toEqual({ camera: { id: 'cam-a', name: 'カメラA', device_ids: ['alarm:01'] }, recAt: '2026-12-11T07:01:50' })
+    // 別のカメラを押すと窓は入れ替わる (1 度に 1 つ)
+    await buttons[1]!.trigger('click')
+    expect(wrapper.findAllComponents({ name: 'VeinCamRecModal' })).toHaveLength(1)
+    expect(modal().props('camera')).toMatchObject({ id: 'cam-b' })
+
+    modal().vm.$emit('close')
+    await wrapper.vm.$nextTick()
+    expect(modal().exists()).toBe(false)
+  })
+
+  it('記録の時刻が読めなければ、窓は recAt なし (ライブだけ) で開く', async () => {
+    api.getVeinAuthLog.mockResolvedValueOnce({ ...LOG, entries: [{ ...LOG.entries[0]!, at: 'bad' }] })
+    api.listCamClipsCameras.mockResolvedValueOnce({
+      can_edit_destination: false,
+      cameras: [{ id: 'cam-a', name: 'カメラA', device_ids: ['alarm:01'] }],
+    })
+    const wrapper = await mountView({}, { VeinCamRecModal: true })
+    await wrapper.find('[data-testid="val-camera-button"]').trigger('click')
+    expect(wrapper.findComponent({ name: 'VeinCamRecModal' }).props('recAt')).toBeUndefined()
   })
 
   it('カメラの一覧が読めなくても表は出し、カメラの欄は「-」', async () => {
@@ -85,6 +107,6 @@ describe('VeinAuthLogView', () => {
     const wrapper = await mountView()
     expect(wrapper.find('[data-testid="val-count"]').text()).toBe('2 件')
     expect(wrapper.findAll('[data-testid="val-cameras"]').map(c => c.text())).toEqual(['-', '-'])
-    expect(wrapper.find('[data-testid="val-camera-link"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="val-camera-button"]').exists()).toBe(false)
   })
 })

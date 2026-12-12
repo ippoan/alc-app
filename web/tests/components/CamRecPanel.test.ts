@@ -239,6 +239,32 @@ describe('CamRecPanel', () => {
     expect(sent().some(m => m.action === 'play')).toBe(false)
   })
 
+  it('recAt と autoPlay を渡すと、その日を読んだ後にその日時から 1 回だけ再生する', async () => {
+    const ch = new FakeChannel()
+    const [rec] = withSetup(() => useCamRec(shallowRef<any>(ch)))
+    ch.emit({ type: 'rec', event: 'caps', source: 'sd' })
+    const w = await mountSuspended(CamRecPanel, { props: { rec, recAt: '2026-12-11T07:00:55', autoPlay: true } })
+    const sent = () => ch.send.mock.calls.map(c => JSON.parse(c[0] as string))
+    expect(sent()).toEqual([
+      { type: 'rec', action: 'days' },
+      { type: 'rec', action: 'day', date: '2026-12-11' },
+      { type: 'rec', action: 'play', from: '2026-12-11T07:00:55' },
+    ])
+    expect(w.emitted('applied')).toHaveLength(1)
+    ch.emit({ type: 'rec', event: 'days', days: ['2026-12-12', '2026-12-11'] })
+    ch.emit({ type: 'rec', event: 'day', date: '2026-12-11', hours: Array.from({ length: 24 }, () => true) })
+    await nextTick()
+    expect(sent().filter(m => m.action === 'play')).toHaveLength(1)
+  })
+
+  it('autoPlay でも recAt が無ければ再生しない', async () => {
+    const ch = new FakeChannel()
+    const [rec] = withSetup(() => useCamRec(shallowRef<any>(ch)))
+    ch.emit({ type: 'rec', event: 'caps', channel: 3 })
+    await mountSuspended(CamRecPanel, { props: { rec, autoPlay: true } })
+    expect(ch.send).not.toHaveBeenCalled()
+  })
+
   it('録画が使えないカメラ・形の違う recAt では何もしない', async () => {
     const ch = new FakeChannel()
     const [rec] = withSetup(() => useCamRec(shallowRef<any>(ch)))
