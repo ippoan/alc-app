@@ -1422,8 +1422,8 @@ export interface VeinRecordReplaceProposal {
   per_shot: { n: number; before_pass: boolean; after_pass: boolean; before_coarse: number | null; after_coarse: number | null }[]
 }
 
-/** 提案が無い理由: 置き換えても良くならない / 撮れた回が少なすぎる / 残す枚と合いきる撮影が無い */
-export type VeinRecordReplaceReason = 'no_improvement' | 'too_few_shots' | 'no_fitting_shot'
+/** 提案が無い理由: 置き換えても良くならない / 撮れた回が少なすぎる / 残す枚と合いきる撮影が無い / 他の枚と大差のある (外れる) 枚が無い */
+export type VeinRecordReplaceReason = 'no_improvement' | 'too_few_shots' | 'no_fitting_shot' | 'no_outlier'
 
 /** 記録の 1 枚が診断の回とどれだけ合ったか (`index` は 0 始まり) */
 export interface VeinRecordReplaceEntry {

@@ -153,7 +153,16 @@ const REPLACE_REASON_LABEL: Record<string, string> = {
   no_improvement: '置き換えても良くなりません',
   too_few_shots: '撮れた回が少なすぎます',
   no_fitting_shot: '入れられる撮影がありません (どの回も他の枚と合いきっていません)。登録し直してください',
+  no_outlier: '外れている枚はありません。置き換えでは良くなりません',
 }
+/** 外れる枚が無いときは、いちばん合わない枚も他と大差ないので強調しない */
+const weakIsOutlier = computed(() => measure.replaceReason.value !== 'no_outlier')
+const replaceReasonText = computed(() => {
+  const reason = measure.replaceReason.value
+  const weak = measure.replaceWeak.value
+  if (reason === 'no_outlier' && weak) return `外れている枚はありません (いちばん合わない ${weak.index + 1} 枚目も他の枚と大差ありません)。置き換えでは良くなりません`
+  return REPLACE_REASON_LABEL[String(reason)]
+})
 const passText = (x: boolean) => x ? '○' : '×'
 
 function confirmReplace(): void {
@@ -246,8 +255,8 @@ function confirmReplace(): void {
           <tbody>
             <tr
               v-for="e in measure.replaceWeak.value.entries" :key="e.index" class="border-b"
-              :class="e.index === measure.replaceWeak.value.index ? 'bg-amber-100 font-bold text-amber-900' : ''"
-              :data-weak="e.index === measure.replaceWeak.value.index ? 'true' : undefined"
+              :class="weakIsOutlier && e.index === measure.replaceWeak.value.index ? 'bg-amber-100 font-bold text-amber-900' : ''"
+              :data-weak="weakIsOutlier && e.index === measure.replaceWeak.value.index ? 'true' : undefined"
             >
               <td class="pr-2">{{ e.index + 1 }}</td>
               <td class="pr-2">{{ e.passes }}</td>
@@ -256,7 +265,7 @@ function confirmReplace(): void {
           </tbody>
         </table>
       </template>
-      <p v-if="measure.replaceReason.value" class="text-gray-700" data-testid="vein-profile-replace-reason">{{ REPLACE_REASON_LABEL[measure.replaceReason.value] }}</p>
+      <p v-if="measure.replaceReason.value" class="text-gray-700" data-testid="vein-profile-replace-reason">{{ replaceReasonText }}</p>
       <template v-if="measure.proposal.value">
         <p data-testid="vein-profile-replace-proposal">
           <template v-if="!measure.replaceWeak.value">記録の {{ measure.proposal.value.weak_index + 1 }} 枚目がどの回ともあまり合いません (合格 {{ measure.proposal.value.weak_stats.passes }} 回・coarse 中央値 {{ dash(measure.proposal.value.weak_stats.coarse_median) }})。</template>
