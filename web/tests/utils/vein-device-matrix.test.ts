@@ -101,4 +101,18 @@ describe('vein-device-matrix', () => {
     expect(rows[1]!.cells[0]!.onSpot).toBe(1)
     expect(summary).toMatchObject({ stalePeople: 0, onSpotPeople: 1 })
   })
+
+  it('★ 枚を外した世代 (R) は登録した端末のマスだけ「g1NR」(native の印が無くても)。他の端末・別の世代を登録した端末は g1R のまま', () => {
+    const devices = [dev('a', 'v0.0.710'), dev('b', 'v0.0.710')]
+    const gens = [{ generation: 1, record_hash: 'h1', registered_device_id: 'a' }, { generation: 2, record_hash: 'h2', registered_device_id: 'b' }] as never
+    const { rows, summary } = buildMatrix([
+      { employeeId: 'p1', name: 'P1', gens, served: [served('a', 'trimmed', 'synced', { generation: 1 }), served('b', 'trimmed', 'synced', { generation: 1 })], error: null },
+      { employeeId: 'p2', name: 'P2', served: [served('a', 'trimmed', 'synced', { generation: 1 }), served('b', 'base', 'synced', { generation: 1 })], error: null },
+    ], devices)
+    expect(rows[0]!.cells.map(c => `${c.abbr}${c.mark}`)).toEqual(['g1NR✓', 'g1R✓'])
+    expect(rows[0]!.cells[0]!.native).toBe(false)
+    expect(rows[0]!.cells[0]!.title).toContain('N (この端末で登録した世代。外した枚を除いて書き直し)')
+    expect(rows[1]!.cells.map(c => `${c.abbr}${c.mark}`)).toEqual(['g1R✓', 'g1✓'])
+    expect(summary).toMatchObject({ stalePeople: 0, onSpotPeople: 0 })
+  })
 })

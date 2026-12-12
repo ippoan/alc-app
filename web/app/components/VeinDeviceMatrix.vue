@@ -31,7 +31,7 @@ function markClass(state: string | null, oldVersion: boolean, onSpot: number | n
   <div v-if="people.length && devices.length" class="space-y-1 overflow-x-auto" data-testid="vdm-root">
     <p class="font-semibold" data-testid="vdm-summary">{{ matrixSummaryText(matrix.summary) }}</p>
     <p class="text-xs text-gray-500">
-      g3 = 配っている世代 / g4* = この端末だけ承認待ちの世代 (承認すると、この世代を配る端末が切り替わる) / R = 外した枚がある世代 (removed。この世代を配る端末すべてに効く) / 外 = 一時除外。N = この端末でその場で撮った記録 (native。書き換えずに守る。ほかの世代が最新になっても残る。登録し直すと最新にそろう)。✓ 書き直し済み / ⚠ 古い版のまま / ? 報告なし (端末の報告のとおり。マスに重ねると詳しく出ます)
+      g3 = 配っている世代 / g4* = この端末だけ承認待ちの世代 (承認すると、この世代を配る端末が切り替わる) / R = 外した枚がある世代 (removed。この世代を配る端末すべてに効く) / 外 = 一時除外。N = この端末でその場で撮った記録 (native。書き換えずに守る。ほかの世代が最新になっても残る。登録し直すと最新にそろう。枚を外した世代 (R) は登録した端末も書き直すので、登録した端末は NR)。✓ 書き直し済み / ⚠ 古い版のまま / ? 報告なし (端末の報告のとおり。マスに重ねると詳しく出ます)
     </p>
     <table class="text-left text-xs">
       <thead class="text-gray-500">
