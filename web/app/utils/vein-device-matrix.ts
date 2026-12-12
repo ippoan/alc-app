@@ -154,7 +154,10 @@ export function onSpotText(generation: number): string {
   return `N (g${generation} をこの端末でその場で撮った記録で使用中。書き換えていない)`
 }
 
-/** まとめの 1 行: `⚠ 3 人 / N 1 人 / 報告なし 12 マス / 版が古い端末 2 台` */
+/**
+ * まとめの 1 行: `⚠ 古い版のまま 3 人 / N 配っている世代と違う 1 人 / 報告なし 12 マス / 版が古い端末 2 台`。
+ * 記号だけだと何を数えたか読めないので言葉を添える (N はそろっている N を数えない)
+ */
 export function matrixSummaryText(s: MatrixSummary): string {
-  return `⚠ ${s.stalePeople} 人 / N ${s.onSpotPeople} 人 / 報告なし ${s.noneCells} マス / 版が古い端末 ${s.oldDevices} 台`
+  return `⚠ 古い版のまま ${s.stalePeople} 人 / N 配っている世代と違う ${s.onSpotPeople} 人 / 報告なし ${s.noneCells} マス / 版が古い端末 ${s.oldDevices} 台`
 }
