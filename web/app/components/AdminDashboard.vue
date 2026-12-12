@@ -50,6 +50,7 @@ const TABS = [
   { key: 'tenko', label: '点呼' },
   { key: 'hub_measurements', label: 'ハブ測定値' },
   { key: 'vein_fleet', label: '端末の指静脈' },
+  { key: 'vein_auth_log', label: '指静脈の履歴' },
   { key: 'vein_records', label: '指静脈の登録 (人ごと)' },
   { key: 'bp_notify', label: '血圧の通知' },
   { key: 'alert_mail', label: 'アルコール検知メール' },
@@ -223,6 +224,11 @@ onUnmounted(() => stopWatchingRooms())
 
       <div v-if="activeTab === 'vein_fleet'">
         <VeinFleetManager />
+      </div>
+
+      <!-- 全端末・今日の指静脈の履歴 (initApi は pages/index.vue が済ませている) -->
+      <div v-if="activeTab === 'vein_auth_log'">
+        <VeinAuthLogView />
       </div>
 
       <div v-if="activeTab === 'vein_records'">
