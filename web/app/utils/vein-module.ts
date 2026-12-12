@@ -183,17 +183,22 @@ function noteVeinSlotWrite(id: number): void {
   }
 }
 
+/** 登録の番号を行に入れる部分 (` run=<番号>`。番号が無ければ空) */
+const runPart = (run: string | undefined): string => run ? ` run=${run}` : ''
+
 /**
  * 登録した記録 (`id` の枠) に、他の人の承認済みの記録が合格した (サーバーの `near`) ことを診断ログに残す
  * (`PC VEIN ENROLL NEAR <id> OTHER=<相手の枠|?> RULE=<c> SCORES=<a,b,c> COARSE=<n>`)。どの登録を直すかを後から見るため。
- * 画面には出さず、承認も変えない。相手はこの端末の対応表で枠に置き換え、無ければ `?` (乗務員の ID は載せない)
+ * 画面には出さず、承認も変えない。相手はこの端末の対応表で枠に置き換え、無ければ `?` (乗務員の ID は載せない)。
+ * `run` は登録 1 回ごとの番号 (useVeinEnroll の登録。`NEAR` の直後に ` run=<run>` を入れ、結果の報告の `run_id` と結ぶ。
+ * Refs ippoan/alc-app-s3#390)。無ければ入れない
  */
-export async function noteVeinEnrollNear(id: number, near: readonly VeinEnrollNear[] | undefined): Promise<void> {
+export async function noteVeinEnrollNear(id: number, near: readonly VeinEnrollNear[] | undefined, run?: string): Promise<void> {
   if (!near?.length) return
   const entries = await loadVeinModuleEntries().catch(() => [])
   for (const n of near) {
     const other = entries.find(e => e.employeeId === n.employee_id)?.moduleId ?? '?'
-    recordVeinLine(`PC VEIN ENROLL NEAR ${id} OTHER=${other} RULE=${n.rule ?? '-'} SCORES=${n.scores?.join(',') ?? '-'} COARSE=${n.coarse ?? '-'}`)
+    recordVeinLine(`PC VEIN ENROLL NEAR${runPart(run)} ${id} OTHER=${other} RULE=${n.rule ?? '-'} SCORES=${n.scores?.join(',') ?? '-'} COARSE=${n.coarse ?? '-'}`)
   }
 }
 
@@ -201,14 +206,15 @@ export async function noteVeinEnrollNear(id: number, near: readonly VeinEnrollNe
  * 端末ごとの記録の登録で、自動で承認したか・しなかった理由を診断ログに残す
  * (`PC VEIN ENROLL APPROVAL <id> AUTO=<1|0> MATCHED=<m>/<n> BLOCKED=<理由|-> OTHERS=<人数>/<件数>`)。
  * 承認待ちの記録は後で登録し直されると消えるので、止めた登録を後から数えて線を直すためにここに残す
- * (ippoan/alc-vein-worker#36)。端末ごとの記録でない (初回の登録) なら何も残さない。乗務員の ID は載せない
+ * (ippoan/alc-vein-worker#36)。端末ごとの記録でない (初回の登録) なら何も残さない。乗務員の ID は載せない。
+ * `run` は登録 1 回ごとの番号 ({@link noteVeinEnrollNear} と同じ)
  */
-export function noteVeinEnrollApproval(id: number, saved: VeinModuleRegistered): void {
+export function noteVeinEnrollApproval(id: number, saved: VeinModuleRegistered, run?: string): void {
   if (!saved.device_record) return
   const matched = `${saved.matched ?? '-'}/${saved.entries ?? '-'}`
   const others = saved.others_people !== undefined ? `${saved.others_people}/${saved.others_matched ?? '-'}` : '-'
   const generation = saved.generation !== undefined ? ` GEN=${saved.generation}` : ''
-  recordVeinLine(`PC VEIN ENROLL APPROVAL ${id} AUTO=${saved.approved ? 1 : 0} MATCHED=${matched} BLOCKED=${saved.auto_approve_blocked ?? '-'} OTHERS=${others}${generation}`)
+  recordVeinLine(`PC VEIN ENROLL APPROVAL${runPart(run)} ${id} AUTO=${saved.approved ? 1 : 0} MATCHED=${matched} BLOCKED=${saved.auto_approve_blocked ?? '-'} OTHERS=${others}${generation}`)
 }
 
 /** 不一致のとき、自動でもう一度照合する回数 (置き方のぶれ・閾値の揺れで落ちた回を拾う) */
