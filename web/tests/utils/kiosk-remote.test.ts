@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { readReloadContext, resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
-const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn(), relearn: vi.fn(), match: vi.fn(), prune: vi.fn() }))
+const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn(), relearn: vi.fn(), match: vi.fn(), prune: vi.fn(), screen: vi.fn() }))
 vi.mock('~/utils/vein-module', () => ({
   prepareVeinModuleRecord: prep.prepare,
   matchVeinModuleEmployee: prep.match,
@@ -11,6 +11,7 @@ vi.mock('~/utils/vein-module', () => ({
   readVeinModuleStudy: prep.study,
   relearnVeinModuleSlot: prep.relearn,
   relearnOnHit: prep.prune,
+  setVeinMatchScreen: prep.screen,
 }))
 const api = vi.hoisted(() => ({ check: vi.fn() }))
 vi.mock('~/utils/api', () => ({ checkVeinModuleStudy: api.check }))
@@ -376,6 +377,8 @@ describe('runKioskCommand', () => {
     const r = await runMatch(cmd('kiosk_flow', { employee_id: EMP }), p)
     expect(r.result).toEqual({ module_id: 10, verified: true, match: null, outcome: 'hit', expected: true })
     expect(prep.match).toHaveBeenCalledWith(p.port, EMP, undefined, expect.any(Function), 'default')
+    // 照合の記録に遠隔試験の照合だと分かる印を付ける (Refs ippoan/alc-app#953)
+    expect(prep.screen).toHaveBeenLastCalledWith('remote')
     expect(p.port.verify).not.toHaveBeenCalled()
     expect(prep.identify).toHaveBeenCalledWith(10, 'default')
     // やり直しの前は「もう一度」を鳴らす (鳴らせなくても続ける)

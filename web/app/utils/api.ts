@@ -1047,6 +1047,10 @@ export interface VeinMatchEvent {
   ident_ms?: number
   error?: string
   firmware?: string
+  /** 照合を始めた画面の名前 (`kiosk` / `bp` / `manager` / `it-tenko` / `enroll-try` / `remote`、Refs ippoan/alc-app#953) */
+  screen?: string
+  /** 照合したときの画面の URL (path + query、300 文字まで) */
+  page_url?: string
   captured_at: string
 }
 
@@ -1524,6 +1528,10 @@ export interface ApiVeinAuthLogEntry {
   shots?: number | null
   /** 残した枚数 (登録のみ) */
   kept?: number | null
+  /** 照合を始めた画面の名前 (照合のみ。古いサーバーは返さない) */
+  screen?: string | null
+  /** 照合したときの画面の URL (照合のみ。古いサーバーは返さない) */
+  page_url?: string | null
 }
 
 /** 指静脈の履歴の 1 日ぶん (`more` は 1000 件を超えて切ったとき true) */

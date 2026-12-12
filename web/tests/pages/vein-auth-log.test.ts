@@ -64,9 +64,9 @@ describe('pages/admin/vein-auth-log', () => {
     expect(wrapper.find('[data-testid="val-count"]').text()).toBe('3 件')
     const cells = wrapper.findAll('[data-testid="val-row"]').map(r => r.findAll('td').map(td => td.text()))
     expect(cells).toEqual([
-      ['07:01:00', '車庫', '照合', '試験 一郎', '本人', ''],
-      ['07:02:00', '事務所', '照合', '試験 二郎', '本人', ''],
-      ['08:30:00', '車庫', '照合', '名簿に無い人 (e-3)', '不一致', ''],
+      ['07:01:00', '車庫', '-', '照合', '試験 一郎', '本人', ''],
+      ['07:02:00', '事務所', '-', '照合', '試験 二郎', '本人', ''],
+      ['08:30:00', '車庫', '-', '照合', '名簿に無い人 (e-3)', '不一致', ''],
     ])
     expect(wrapper.find('[data-testid="val-more"]').exists()).toBe(false)
   })
@@ -85,11 +85,29 @@ describe('pages/admin/vein-auth-log', () => {
     expect(wrapper.find('[data-testid="val-count"]').text()).toBe('4 件')
     const cells = wrapper.findAll('[data-testid="val-row"]').map(r => r.findAll('td').map(td => td.text()))
     expect(cells).toEqual([
-      ['07:03:00', '事務所', '登録', '試験 二郎', '登録 成功', '撮影 6 回 / 3 枚を残した / 承認待ち'],
-      ['07:04:00', '事務所', '照合', '試験 一郎', '本人', '指紋互換で通過 / 試験 二郎 に当たった'],
-      ['07:05:00', 'kiosk-9', '照合', '誰か分からない', '不一致', ''],
-      ['07:06:00', '端末なし', '登録', '試験 三郎', '登録 失敗', '指の位置がずれています / 撮影 4 回 / 0 枚を残した'],
+      ['07:03:00', '事務所', '-', '登録', '試験 二郎', '登録 成功', '撮影 6 回 / 3 枚を残した / 承認待ち'],
+      ['07:04:00', '事務所', '-', '照合', '試験 一郎', '本人', '指紋互換で通過 / 試験 二郎 に当たった'],
+      ['07:05:00', 'kiosk-9', '-', '照合', '誰か分からない', '不一致', ''],
+      ['07:06:00', '端末なし', '-', '登録', '試験 三郎', '登録 失敗', '指の位置がずれています / 撮影 4 回 / 0 枚を残した'],
     ])
+  })
+
+  it('列「画面」: 照合を始めた画面の名前と、その下に URL を出す (登録の行は「-」)', async () => {
+    api.getVeinAuthLog.mockResolvedValueOnce({
+      ...LOG,
+      entries: [
+        { at: '2026-12-10T22:01:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-1', employee_name: '試験 一郎', module_result: 'IDENTIFIED', kind: 'auth', screen: 'bp', page_url: '/?role=driver&tab=bp&station=bp' },
+        { at: '2026-12-10T22:02:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-1', employee_name: '試験 一郎', module_result: 'IDENTIFIED', kind: 'auth', screen: 'kiosk', page_url: null },
+        { at: '2026-12-10T22:03:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-2', employee_name: '試験 二郎', module_result: 'success', kind: 'enroll', screen: 'kiosk', page_url: '/x' },
+      ],
+    })
+    const wrapper = await mountPage()
+    const screens = wrapper.findAll('[data-testid="val-screen"]')
+    expect(screens[0]!.find('div').text()).toBe('血圧測定')
+    expect(screens[0]!.find('[data-testid="val-page-url"]').text()).toBe('/?role=driver&tab=bp&station=bp')
+    expect(screens[1]!.text()).toBe('点呼キオスク')
+    expect(screens[1]!.find('[data-testid="val-page-url"]').exists()).toBe(false)
+    expect(screens[2]!.text()).toBe('-')
   })
 
   it('?day= と ?device_id= で日付と端末を決めて開け、日付を変えると読み直す', async () => {

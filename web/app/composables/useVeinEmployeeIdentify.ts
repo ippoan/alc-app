@@ -26,7 +26,7 @@ import type { ApiEmployee } from '~/types'
 import type { RequestTokenScope } from '~/utils/api'
 import type { VeinIdentifyOutcome } from '~/utils/vein-identify'
 import type { VeinAuthLogItem, VeinMatch, VeinMatchPort } from '~/utils/vein-module'
-import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, isVeinRecordTrimmed, matchVeinModuleEmployee, prepareVeinModuleRecord, usesVeinModule, VeinModuleExcludedError, warmVeinEmployee } from '~/utils/vein-module'
+import { identifyVeinModuleAnyone, identifyVeinModuleEmployee, isVeinRecordTrimmed, matchVeinModuleEmployee, prepareVeinModuleRecord, setVeinMatchScreen, usesVeinModule, VeinModuleExcludedError, warmVeinEmployee } from '~/utils/vein-module'
 import { enqueueVeinTend } from '~/utils/vein-tend-queue'
 import { readVeinRotateEnabled } from '~/utils/vein-rotate-setting'
 import { recordVeinLine } from '~/utils/vein-line-log'
@@ -93,7 +93,7 @@ export interface VeinEmployeeIdentifyOptions {
    * (指を置かなかった・置き直しの不一致・別人・未承認) では呼ばない** — 故障の自動記録はこれを使う
    */
   onDeviceError?: (message: string) => void
-  /** どの画面の照合か。診断ログ (`[vein] 照合開始 screen=…`) にだけ使う (例: manager / it-tenko / kiosk / bp) */
+  /** どの画面の照合か。診断ログ (`[vein] 照合開始 screen=…`) と照合の記録 (`screen`) に使う (例: manager / it-tenko / kiosk / bp) */
   label?: string
 }
 
@@ -320,6 +320,7 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
    */
   async function identify({ prompt = true, first }: { prompt?: boolean; first?: FirstRead } = {}): Promise<void> {
     if (!ready.value || busy.value) return
+    setVeinMatchScreen(opts.label ?? null)
     console.info(`[vein] 照合開始 screen=${opts.label ?? '-'} prompt=${prompt}`)
     opts.onStart?.()
     busy.value = true

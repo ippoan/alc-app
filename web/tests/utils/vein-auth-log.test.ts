@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, sortByTime } from '~/utils/vein-auth-log'
+import { deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
 import type { ApiVeinAuthLogEntry } from '~/utils/api'
 
 /** 指静脈の履歴の見せ方。社員・端末はすべて合成値 */
@@ -43,6 +43,14 @@ describe('utils/vein-auth-log', () => {
     expect(deviceLabel(entry({}))).toBe('事務所')
     expect(deviceLabel(entry({ device_name: '' }))).toBe('alarm:01')
     expect(deviceLabel(entry({ device_id: null, device_name: '' }))).toBe('端末なし')
+  })
+
+  it('screenLabel は照合を始めた画面の名前を日本語に (知らない名前はそのまま、無ければ「-」)', () => {
+    expect(['kiosk', 'bp', 'manager', 'it-tenko', 'enroll-try', 'remote'].map(screen => screenLabel({ screen, page_url: '/' })))
+      .toEqual(['点呼キオスク', '血圧測定', '運行管理者席', 'IT点呼', '登録の試し', '遠隔試験'])
+    expect(screenLabel({ screen: 'new-screen' })).toBe('new-screen')
+    expect(screenLabel({ screen: null, page_url: '/' })).toBe('-')
+    expect(screenLabel({})).toBe('-')
   })
 
   it('kindLabel は kind が無い古い応答を照合として扱う', () => {

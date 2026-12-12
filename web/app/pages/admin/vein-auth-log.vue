@@ -9,7 +9,7 @@
  * ログインの守り方は `biometric-consents.vue` と同じ (未ログインはログインへ送り、戻り先にこのページを渡す)。
  */
 import { initApi, getVeinAuthLog, type ApiVeinAuthLog } from '~/utils/api'
-import { deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, sortByTime } from '~/utils/vein-auth-log'
+import { deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
 
 const config = useRuntimeConfig()
 const route = useRoute()
@@ -101,6 +101,7 @@ onMounted(() => {
                 <tr class="border-b text-gray-500">
                   <th class="whitespace-nowrap py-1 pr-4">時刻</th>
                   <th class="whitespace-nowrap py-1 pr-4">端末</th>
+                  <th class="whitespace-nowrap py-1 pr-4">画面</th>
                   <th class="whitespace-nowrap py-1 pr-4">種類</th>
                   <th class="whitespace-nowrap py-1 pr-4">名前</th>
                   <th class="whitespace-nowrap py-1 pr-4">結果</th>
@@ -111,6 +112,13 @@ onMounted(() => {
                 <tr v-for="(e, i) in rows" :key="i" data-testid="val-row" class="border-b last:border-0">
                   <td class="whitespace-nowrap py-1 pr-4 tabular-nums">{{ jstClock(e.at) }}</td>
                   <td class="py-1 pr-4">{{ deviceLabel(e) }}</td>
+                  <td data-testid="val-screen" class="py-1 pr-4">
+                    <template v-if="e.kind === 'enroll'">-</template>
+                    <template v-else>
+                      <div>{{ screenLabel(e) }}</div>
+                      <div v-if="e.page_url" data-testid="val-page-url" class="text-xs text-gray-400 break-all">{{ e.page_url }}</div>
+                    </template>
+                  </td>
                   <td class="whitespace-nowrap py-1 pr-4">{{ kindLabel(e) }}</td>
                   <td class="py-1 pr-4">{{ personLabel(e) }}</td>
                   <td class="whitespace-nowrap py-1 pr-4">{{ resultLabel(e.module_result) }}</td>

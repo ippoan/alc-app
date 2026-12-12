@@ -1459,8 +1459,8 @@ describe('素の照合の認証ログ (覚えから送る、Refs ippoan/alc-app#
       await flush()
       const sent = api.postVeinMatchEvent.mock.calls.map(c => c[0])
       expect(sent).toEqual([
-        { mode: 'identify', result: 'NOMATCH', captured_at: expect.any(String), via: 'FP', score: 0, thresholds: [65, 60, 78], fv_slot: 0, fp_slot: 18, firmware: '1.2.3' },
-        { mode: 'identify', result: 'IDENTIFIED', captured_at: expect.any(String), slot: 13, slot_employee_id: 'emp-9', via: 'FV', rule: 'A', score: 71, threshold: 68, thresholds: [65, 60, 78], fv_slot: 13, fp_slot: 12, learned_slot: 13, gray: 61, ir: 62, frames: 1, xg: 1018, bh: 1760, bl: 323, ident_ms: 186, firmware: '1.2.3' },
+        { mode: 'identify', result: 'NOMATCH', captured_at: expect.any(String), via: 'FP', score: 0, thresholds: [65, 60, 78], fv_slot: 0, fp_slot: 18, firmware: '1.2.3', page_url: expect.any(String) },
+        { mode: 'identify', result: 'IDENTIFIED', captured_at: expect.any(String), slot: 13, slot_employee_id: 'emp-9', via: 'FV', rule: 'A', score: 71, threshold: 68, thresholds: [65, 60, 78], fv_slot: 13, fp_slot: 12, learned_slot: 13, gray: 61, ir: 62, frames: 1, xg: 1018, bh: 1760, bl: 323, ident_ms: 186, firmware: '1.2.3', page_url: expect.any(String) },
       ])
       expect(api.postVeinMatchEvent.mock.calls[0]![1]).toBe('manager-device')
     })
@@ -1496,6 +1496,37 @@ describe('素の照合の認証ログ (覚えから送る、Refs ippoan/alc-app#
       mod.reportVeinMatchEvent(noDevice, 'identify', null, null)
       await flush()
       expect(api.postVeinMatchEvent.mock.calls[1]![0]).not.toHaveProperty('firmware')
+    })
+
+    it('★ 照合を始めた画面 (setVeinMatchScreen) と、照合した時点の URL (path + query) を載せる (Refs ippoan/alc-app#953)', async () => {
+      api.postVeinMatchEvent.mockClear()
+      const p = learnPort()
+      p.lastMatch.value = { ...FULL }
+      mod.setVeinMatchScreen('kiosk')
+      mod.reportVeinMatchEvent(p, 'identify', null, null)
+      mod.setVeinMatchScreen(null)
+      mod.reportVeinMatchEvent(p, 'identify', null, null)
+      await flush()
+      const [withScreen, without] = api.postVeinMatchEvent.mock.calls.map(c => c[0])
+      expect(withScreen).toMatchObject({ screen: 'kiosk', page_url: location.pathname + location.search })
+      expect(without).not.toHaveProperty('screen')
+      expect(without).toHaveProperty('page_url', location.pathname + location.search)
+    })
+
+    it('URL は 300 文字で切り、location が無い所では載せない', async () => {
+      api.postVeinMatchEvent.mockClear()
+      const p = learnPort()
+      p.lastMatch.value = { ...FULL }
+      vi.stubGlobal('location', { pathname: '/', search: `?q=${'x'.repeat(400)}` })
+      mod.reportVeinMatchEvent(p, 'identify', null, null)
+      vi.stubGlobal('location', undefined)
+      mod.reportVeinMatchEvent(p, 'identify', null, null)
+      vi.unstubAllGlobals()
+      await flush()
+      const [long, none] = api.postVeinMatchEvent.mock.calls.map(c => c[0])
+      expect(long!.page_url).toHaveLength(300)
+      expect(long!.page_url!.startsWith('/?q=xxx')).toBe(true)
+      expect(none).not.toHaveProperty('page_url')
     })
   })
 

@@ -47,6 +47,21 @@ export function deviceLabel(e: Pick<ApiVeinAuthLogEntry, 'device_id' | 'device_n
   return e.device_name || e.device_id || '端末なし'
 }
 
+const SCREEN_LABEL: Record<string, string> = {
+  'kiosk': '点呼キオスク',
+  'bp': '血圧測定',
+  'manager': '運行管理者席',
+  'it-tenko': 'IT点呼',
+  'enroll-try': '登録の試し',
+  'remote': '遠隔試験',
+}
+
+/** 画面の欄 (照合を始めた画面の名前。知らない名前はそのまま、無ければ「-」) */
+export function screenLabel(e: Pick<ApiVeinAuthLogEntry, 'screen' | 'page_url'>): string {
+  if (!e.screen) return '-'
+  return SCREEN_LABEL[e.screen] ?? e.screen
+}
+
 /** 種類の欄 (`kind` が無い古い応答は照合) */
 export function kindLabel(e: Pick<ApiVeinAuthLogEntry, 'kind'>): string {
   return e.kind === 'enroll' ? '登録' : '照合'
