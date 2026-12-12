@@ -681,6 +681,45 @@ describe('CamLiveTile の録画 (IDIS の録画機のチャンネル)', () => {
   })
 })
 
+describe('CamLiveTile — recAt (指静脈の履歴のカメラのリンク)', () => {
+  class RecCh {
+    readyState = 'open'
+    send = vi.fn()
+    listeners: Record<string, Array<(ev: any) => void>> = {}
+    addEventListener(type: string, fn: (ev: any) => void) { (this.listeners[type] ??= []).push(fn) }
+    removeEventListener(type: string, fn: (ev: any) => void) { this.listeners[type] = (this.listeners[type] ?? []).filter(f => f !== fn) }
+    emit(data: unknown) { for (const fn of this.listeners.message ?? []) fn({ data: JSON.stringify(data) }) }
+  }
+
+  it('録画が使えるようになったら 1 回だけ、その日と時刻を入れて開く (映像が出直しても入れ直さない・再生しない)', async () => {
+    const w = await mountSuspended(CamLiveTile, { props: { roomId: 'cam-1', autoConnect: true, recAt: '2026-12-11T07:00:55' } })
+    await flushPromises()
+    const inst = rtc.instances[0]!
+    const ch = new RecCh()
+    inst.ptzChannel.value = ch
+    inst.remoteStream.value = new MediaStream()
+    await nextTick()
+    ch.emit({ type: 'rec', event: 'caps', channel: 2 })
+    await nextTick()
+    await nextTick()
+    expect(w.find('[data-testid="cam-rec-body"]').exists()).toBe(true)
+    // 時刻の欄は日が読めた (day が来た) ら出る
+    ch.emit({ type: 'rec', event: 'day', date: '2026-12-11', hours: Array.from({ length: 24 }, () => true) })
+    await nextTick()
+    expect((w.find('[data-testid="cam-rec-time"]').element as HTMLInputElement).value).toBe('07:00:55')
+    const sent = () => ch.send.mock.calls.map(c => JSON.parse(c[0] as string))
+    expect(sent()).toEqual([{ type: 'rec', action: 'days' }, { type: 'rec', action: 'day', date: '2026-12-11' }])
+    // 映像が途切れてパネルが出直しても、もう一度は入れない
+    inst.remoteStream.value = null
+    await nextTick()
+    inst.remoteStream.value = new MediaStream()
+    await nextTick()
+    expect(w.find('[data-testid="cam-rec-body"]').exists()).toBe(false)
+    expect(sent()).toHaveLength(2)
+    expect(sent().some(m => m.action === 'play')).toBe(false)
+  })
+})
+
 describe('CamLiveGrid', () => {
   it('カメラ全部をタイルにして、それぞれ camera.id で繋ぐ。外れたら全部切る', async () => {
     const w = await mountSuspended(CamLiveGrid)
@@ -819,5 +858,39 @@ describe('TenkoCameraView', () => {
     await w2.find('input').setValue('')
     await w2.find('input').trigger('keyup.enter')
     expect(w2.find(t('label')).exists()).toBe(false)
+  })
+})
+
+describe('CamLiveGrid — ?cam=&at= (指静脈の履歴のカメラのリンク)', () => {
+  const scroll = vi.fn()
+  beforeEach(() => {
+    scroll.mockReset()
+    HTMLElement.prototype.scrollIntoView = scroll
+  })
+
+  it('?cam= のタイルまで scroll し、そのタイルにだけ recAt を渡す', async () => {
+    const w = await mountSuspended(CamLiveGrid, { route: '/?cam=cam-2&at=2026-12-11T07:00:55' })
+    await flushPromises()
+    const tiles = w.findAllComponents(CamLiveTile)
+    expect(tiles.map(t => t.props('recAt'))).toEqual([undefined, '2026-12-11T07:00:55'])
+    expect(scroll).toHaveBeenCalledTimes(1)
+    expect((scroll.mock.contexts[0] as HTMLElement).dataset.camId).toBe('cam-2')
+  })
+
+  it('?at= が無ければ scroll だけ。一覧に無いカメラ・一覧が読めないときは何もしない', async () => {
+    let w = await mountSuspended(CamLiveGrid, { route: '/?cam=cam-1' })
+    await flushPromises()
+    expect(w.findAllComponents(CamLiveTile).map(t => t.props('recAt'))).toEqual([undefined, undefined])
+    expect(scroll).toHaveBeenCalledTimes(1)
+    w.unmount()
+    w = await mountSuspended(CamLiveGrid, { route: '/?cam=cam-9&at=2026-12-11T07:00:55' })
+    await flushPromises()
+    expect(scroll).toHaveBeenCalledTimes(1)
+    w.unmount()
+    api.listCamClipsCameras.mockRejectedValueOnce(new Error('403'))
+    w = await mountSuspended(CamLiveGrid, { route: '/?cam=cam-1&at=2026-12-11T07:00:55' })
+    await flushPromises()
+    expect(w.find(t('label')).exists()).toBe(false)
+    expect(scroll).toHaveBeenCalledTimes(1)
   })
 })

@@ -4,6 +4,7 @@
  * `kind` などの欄なしで返すので、無い欄は照合として扱う (Refs ippoan/alc-app#953)。
  */
 import type { ApiVeinAuthLogEntry } from '~/utils/api'
+import type { CamClipsCameraSummary } from '~/utils/cam-clips'
 
 const JST_MS = 9 * 60 * 60 * 1000
 
@@ -94,4 +95,38 @@ export function noteLabel(e: ApiVeinAuthLogEntry): string {
 export function sortByTime(entries: ApiVeinAuthLogEntry[]): ApiVeinAuthLogEntry[] {
   const t = (at: string): number => Date.parse(at) || 0
   return [...entries].sort((a, b) => t(a.at) - t(b.at))
+}
+
+/** 録画を開く時刻を、記録の時刻よりどれだけ前にするか (照合の直前の様子から見られるように) */
+const CAM_LEAD_MS = 10_000
+
+/**
+ * 記録の時刻 (UTC) の 10 秒前を、日本時間の `YYYY-MM-DDTHH:MM:SS` にする (録画機の時計と同じ形)。
+ * 読めなければ null
+ */
+export function camRecAt(at: string): string | null {
+  const t = Date.parse(at)
+  if (Number.isNaN(t)) return null
+  return new Date(t - CAM_LEAD_MS + JST_MS).toISOString().slice(0, 19)
+}
+
+/** 記録の端末を映すカメラ (カメラの `device_ids` に端末が入っているもの)。端末なしは空 */
+export function camerasForEntry<C extends Pick<CamClipsCameraSummary, 'device_ids'>>(
+  cameras: readonly C[],
+  e: Pick<ApiVeinAuthLogEntry, 'device_id'>,
+): C[] {
+  const id = e.device_id
+  if (!id) return []
+  return cameras.filter(c => c.device_ids.includes(id))
+}
+
+/**
+ * 管理画面の「カメラ一覧」で、そのカメラのタイルまで飛び、録画の日と時刻を入れた状態で開く URL
+ * (再生はしない)。時刻が読めなければカメラまで飛ぶだけ
+ */
+export function camRecLink(cameraId: string, at: string): string {
+  const params = new URLSearchParams({ role: 'admin', tab: 'cam_live', cam: cameraId })
+  const recAt = camRecAt(at)
+  if (recAt) params.set('at', recAt)
+  return `/?${params.toString()}`
 }

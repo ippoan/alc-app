@@ -8,6 +8,9 @@ import { selectSendToken } from '~/utils/token-selection'
  * 拠点カメラの一覧 (グリッド)。登録済みのカメラ全部を `CamLiveTile` (roomId = camera.id) で同時に映す。
  * タイルは独立に繋ぐ・切る。このコンポーネントが外れる (タブを離れる) と全タイルが切れる。
  *
+ * `?cam=<camera.id>&at=<YYYY-MM-DDTHH:MM:SS>` (指静脈の履歴のカメラのリンク): 開いた瞬間に 1 回だけ読み、そのタイルまで
+ * scroll して、タイルの「録画を見る」をその日と時刻を入れた状態で開かせる (再生はしない)。
+ *
  * 「一斉に更新を確認」: 繋がっていて自己更新の確認に対応している (alc-cam の host 0.4.5〜) 拠点 PC 全部に、
  * タイルの「更新を確認」と同じ合図を送る。結果は各タイルに出る。繋がっていない・古い拠点 PC は対象にならない。
  */
@@ -20,6 +23,26 @@ const props = defineProps<{
 }>()
 
 const { accessToken } = useAuth()
+const route = useRoute()
+
+function queryText(key: string): string {
+  const v = route.query[key]
+  return typeof v === 'string' ? v : ''
+}
+
+/** 開いた瞬間の `?cam=` / `?at=` (URL の同期で消えても、読むのはここだけ) */
+const focusCam = queryText('cam')
+const focusAt = queryText('at')
+const grid = ref<HTMLElement | null>(null)
+
+async function scrollToFocus() {
+  if (!focusCam) return
+  await nextTick()
+  // 一覧が読めない・空ならタイルが無い
+  if (!grid.value) return
+  const el = Array.from(grid.value.querySelectorAll<HTMLElement>('[data-cam-id]')).find(t => t.dataset.camId === focusCam)
+  el?.scrollIntoView({ block: 'center' })
+}
 const { getManagerJwt } = useManagerDeviceToken()
 
 /** 運行管理者の画面のカメラへの入室に付けるトークン */
@@ -79,6 +102,7 @@ onMounted(async () => {
   finally {
     loading.value = false
   }
+  await scrollToFocus()
 })
 </script>
 
@@ -104,7 +128,7 @@ onMounted(async () => {
         </button>
         <span v-if="updateAllNote" class="text-xs text-gray-600" data-testid="cam-grid-update-note">{{ updateAllNote }}</span>
       </div>
-      <div class="grid gap-3 grid-cols-1 md:grid-cols-2 xl:grid-cols-3" data-testid="cam-grid">
+      <div ref="grid" class="grid gap-3 grid-cols-1 md:grid-cols-2 xl:grid-cols-3" data-testid="cam-grid">
         <CamLiveTile
           v-for="c in cameras"
           :key="c.id"
@@ -114,6 +138,8 @@ onMounted(async () => {
           :get-token="seat ? getSeatToken : undefined"
           :update-all-count="updateAllCount"
           :settings-url="settingsUrls[c.id]"
+          :rec-at="c.id === focusCam && focusAt ? focusAt : undefined"
+          :data-cam-id="c.id"
           @update:updatable="setUpdatable(c.id, $event)"
         />
       </div>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
+import { camerasForEntry, camRecAt, camRecLink, deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
 import type { ApiVeinAuthLogEntry } from '~/utils/api'
 
 /** 指静脈の履歴の見せ方。社員・端末はすべて合成値 */
@@ -97,5 +97,30 @@ describe('utils/vein-auth-log', () => {
     expect(rows[0]!.at).toBe('2026-12-11T00:00:03Z')
     expect(sortByTime([entry({ at: 'x' }), entry({ at: 'y' })]).map(e => e.at)).toEqual(['x', 'y'])
     expect(sortByTime([])).toEqual([])
+  })
+})
+
+describe('utils/vein-auth-log — 監視カメラの録画へのリンク', () => {
+  it('camRecAt: 記録の時刻 (UTC) の 10 秒前を日本時間の YYYY-MM-DDTHH:MM:SS にする (日付をまたぐ)。読めなければ null', () => {
+    expect(camRecAt('2026-12-10T22:01:05Z')).toBe('2026-12-11T07:00:55')
+    // 日本時間 0:00:05 の 10 秒前は前の日
+    expect(camRecAt('2026-12-10T15:00:05Z')).toBe('2026-12-10T23:59:55')
+    expect(camRecAt('bad')).toBeNull()
+  })
+
+  it('camerasForEntry: 端末を device_ids に含むカメラだけ。端末なしは空', () => {
+    const cams = [
+      { id: 'c1', name: 'A', device_ids: ['alarm:01', 'alarm:02'] },
+      { id: 'c2', name: 'B', device_ids: ['alarm:02'] },
+      { id: 'c3', name: 'C', device_ids: [] },
+    ]
+    expect(camerasForEntry(cams, { device_id: 'alarm:02' }).map(c => c.id)).toEqual(['c1', 'c2'])
+    expect(camerasForEntry(cams, { device_id: 'alarm:09' })).toEqual([])
+    expect(camerasForEntry(cams, { device_id: null })).toEqual([])
+  })
+
+  it('camRecLink: カメラ一覧のタブ・カメラ・10 秒前の時刻。時刻が読めなければ at を付けない', () => {
+    expect(camRecLink('c1', '2026-12-10T22:01:05Z')).toBe('/?role=admin&tab=cam_live&cam=c1&at=2026-12-11T07%3A00%3A55')
+    expect(camRecLink('c1', 'bad')).toBe('/?role=admin&tab=cam_live&cam=c1')
   })
 })
