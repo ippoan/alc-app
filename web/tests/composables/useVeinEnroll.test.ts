@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, readonly, defineComponent, h } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { REPORT_SHOT_IMAGES_MAX, useVeinEnroll, VEIN_ENROLL_CHOICE_TIMEOUT_MESSAGE, VEIN_ENROLL_CHOICE_TIMEOUT_MS, veinBrightnessLevel, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE, VEIN_ENROLL_RETRY_HINT } from '~/composables/useVeinEnroll'
+import { REPORT_SHOT_IMAGES_MAX, useVeinEnroll, VEIN_ENROLL_CHOICE_TIMEOUT_MESSAGE, VEIN_ENROLL_CHOICE_TIMEOUT_MS, veinBrightnessLevel, veinErrorMessage, VEIN_ENROLL_COLLISION_RETRY_NOTICE, VEIN_ENROLL_FULL_MESSAGE, VEIN_ENROLL_KEEP_OLD_MESSAGE, VEIN_ENROLL_NEAR_OTHER_MESSAGE, VEIN_ENROLL_NOT_ENOUGH_MESSAGE, VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE, VEIN_ENROLL_RETAKE_MESSAGE, VEIN_ENROLL_RETRY_HINT } from '~/composables/useVeinEnroll'
 import { VEIN_RECORD_BROKEN } from '~/composables/useVeinSerial'
 import { VEIN_IDENTIFY_KEEP_UNSUPPORTED, veinRecordHash } from '~/utils/vein-module'
 import { VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS } from '~/utils/vein-enroll-score'
@@ -51,7 +51,8 @@ mockNuxtImport('useVeinSerial', () => () => ({
   security: veinSecurity,
 }))
 
-const { putVeinTemplateMock, putVeinModuleRecordMock, getEmployeeByIdMock, postVeinEnrollCollisionMock, postVeinEnrollReportMock, postVeinDeviceSyncReportMock, getVeinModuleTemplatesMock } = vi.hoisted(() => ({
+const { putVeinTemplateMock, putVeinModuleRecordMock, getEmployeeByIdMock, postVeinEnrollCollisionMock, postVeinEnrollReportMock, postVeinDeviceSyncReportMock, getVeinModuleTemplatesMock, getVeinModuleTemplateOrExclusionMock } = vi.hoisted(() => ({
+  getVeinModuleTemplateOrExclusionMock: vi.fn(),
   postVeinEnrollReportMock: vi.fn(),
   getVeinModuleTemplatesMock: vi.fn(),
   putVeinTemplateMock: vi.fn(),
@@ -69,6 +70,7 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   postVeinEnrollReport: postVeinEnrollReportMock,
   postVeinDeviceSyncReport: postVeinDeviceSyncReportMock,
   getVeinModuleTemplates: getVeinModuleTemplatesMock,
+  getVeinModuleTemplateOrExclusion: getVeinModuleTemplateOrExclusionMock,
 }))
 
 // 採点に使う wasm は偽物に差し替える。記録は 1 バイト目が「だれの指か」の印で、同じ印どうしだけ線を越える
@@ -219,6 +221,8 @@ describe('useVeinEnroll', () => {
       fakeWasm.coarse = {}
       veinLogUpload.mockReset().mockResolvedValue(true)
       getVeinModuleTemplatesMock.mockReset().mockResolvedValue({ templates: [{ employee_id: 'emp-other', record: b64(shotRecord(9)), updated_at: 'v1' }] })
+      // 既定は今の記録が無い (初回の登録。比べない)
+      getVeinModuleTemplateOrExclusionMock.mockReset().mockResolvedValue({ template: undefined, excluded: false, trimmed: false })
       localStorage.removeItem('alc-vein-enroll-line')
       putVeinModuleRecordMock.mockReset().mockResolvedValue({ employee_id: 'emp-test-1', updated_at: '2026-10-21T00:00:00Z' })
       db.loadVeinModuleEntries.mockReset().mockResolvedValue([
@@ -866,6 +870,9 @@ describe('useVeinEnroll', () => {
           const vein = await setup()
           const done = vein.enroll('emp-test-1')
           await vi.waitFor(() => expect(vein.strictChoice.value).not.toBeNull())
+          // 外れる枚で選ばせているときは「今の記録を残す」は選べない (何もしない)
+          vein.chooseStrict('keep_old')
+          expect(vein.strictChoice.value).not.toBeNull()
           vein.chooseStrict('register')
           await done
           expect(vein.registered.value).toBe(true)
@@ -1052,6 +1059,145 @@ describe('useVeinEnroll', () => {
           expect(vein.error.value).toBe(withHint(VEIN_ENROLL_RETAKE_MESSAGE))
           expect(veinSyncWrite).not.toHaveBeenCalled()
           expect(veinSyncClear).toHaveBeenCalledWith(11)
+        })
+        describe('★ 今の記録より照合が良くなるときだけ採る (Refs ippoan/alc-app-s3#390)', () => {
+          // 今の記録 (印 50) は承認済みで、この端末に配られている
+          const OLD = { employee_id: 'emp-test-1', record: b64(shotRecord(50)), updated_at: 'v-old', generation: 3 }
+          beforeEach(() => {
+            fakeWasm.scoreTable = {}
+            fakeWasm.coarse = {}
+            getVeinModuleTemplateOrExclusionMock.mockResolvedValue({ template: OLD, excluded: false, trimmed: false })
+          })
+          const baselineLines = async () => (await lines()).filter(l => /BASELINE|CHOICE/.test(l))
+
+          it('★ 新しい記録が全部合格なら採る。BASELINE に新旧の合格数と最悪を残し、結果の画面に出す比べを持つ', async () => {
+            // 今の記録は照合の撮影 (印 1) に合わない
+            const vein = await setup()
+            await vein.enroll('emp-test-1')
+            expect(vein.registered.value).toBe(true)
+            expect(getVeinModuleTemplateOrExclusionMock).toHaveBeenCalledWith('emp-test-1', { scope: 'default' })
+            expect(await baselineLines()).toEqual(['PC VEIN ENROLL BASELINE old=0/3:0 new=3/3:0 pick=new'])
+            expect(vein.baselineCompare.value).toEqual({ old: { passes: 0, worst: 0, total: 3 }, next: { passes: 3, worst: 0, total: 3 } })
+            expect(veinSyncWrite).toHaveBeenCalledWith(11, RECORD)
+            // 次の登録の始めと reset で比べを外す
+            vein.reset()
+            expect(vein.baselineCompare.value).toBeNull()
+          })
+
+          it('今の記録が無い・この端末で除外中・取れないときは比べない (今までどおり)', async () => {
+            for (const got of [async () => ({ template: OLD, excluded: true, trimmed: false }), async () => { throw new TypeError('Failed to fetch') }]) {
+              getVeinModuleTemplateOrExclusionMock.mockImplementationOnce(got)
+              const vein = await setup()
+              await vein.enroll('emp-test-1')
+              expect(vein.registered.value).toBe(true)
+              expect(vein.baselineCompare.value).toBeNull()
+            }
+            expect(await baselineLines()).toEqual([])
+          })
+
+          it('★ 新しい記録が今の記録より悪ければ 1 枚ずつ入れ替えて組み直し、足りる組を採る (pick=rebuilt)', async () => {
+            // 1 枚目 (印 4) は本人とゆるい線で合い外れる枚にもならないが、組んだ記録 (先頭が印 4) は照合の撮影に厳しい線で届かない
+            fakeWasm.scoreTable = { '1>4': [80, 80, 90], '4>1': [80, 80, 72], '50>1': [80, 80, 90] }
+            fakeWasm.coarse = { '4>1': 15, '50>1': 25 }
+            takes([4, 1, 1, 1, 1, 1, 1, 1, 1])
+            const vein = await setup()
+            await vein.enroll('emp-test-1')
+            expect(vein.registered.value).toBe(true)
+            expect(await baselineLines()).toEqual(['PC VEIN ENROLL BASELINE old=2/2:25 new=2/2:0 pick=rebuilt shot=7 replace=1'])
+            expect(vein.baselineCompare.value).toEqual({ old: { passes: 2, worst: 25, total: 2 }, next: { passes: 2, worst: 0, total: 2 } })
+            expect(veinSyncWrite).toHaveBeenCalledTimes(1)
+            expect(veinSyncWrite).toHaveBeenCalledWith(11, composed([1, 1, 1, 1, 1, 1]))
+            expect(putVeinModuleRecordMock).toHaveBeenCalledTimes(1)
+            expect(vein.shots.value.map(s => `${s.n}:${s.state}`)).toEqual(['1:ng', '2:ok', '3:ok', '4:ok', '5:ok', '6:ok', '7:ok', '8:check', '9:check'])
+            expect(postVeinEnrollReportMock.mock.calls[0]![0].shot_results.map((r: { verdict: string }) => r.verdict)).toEqual(['self', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'self', 'self'])
+          })
+
+          describe('組み直しでも足りなければ選ばせる', () => {
+            /** 照合の撮影 (印 3) は本人と合わず (組み直しに使えず)、今の記録だけが合う */
+            async function untilBaselineChoice(rest: number[] = []) {
+              fakeWasm.scoreTable = { '50>3': [80, 80, 90] }
+              fakeWasm.coarse = { '50>3': 25 }
+              takes([1, 1, 1, 1, 1, 1, 3, 3, 3, ...rest])
+              const vein = await setup()
+              const done = vein.enroll('emp-test-1')
+              await vi.waitFor(() => expect(vein.strictChoice.value).not.toBeNull())
+              return { vein, done }
+            }
+
+            it('★ 選ばせる中身は今の記録との比べと 3 択。「それでも登録する」なら新しい記録で登録する (pick=none)', async () => {
+              const { vein, done } = await untilBaselineChoice()
+              expect(vein.strictChoice.value).toEqual({ out: [], canRetry: true, baseline: { old: { passes: 3, worst: 25, total: 3 }, next: { passes: 0, worst: 0, total: 3 } } })
+              vein.chooseStrict('register')
+              await done
+              expect(vein.registered.value).toBe(true)
+              expect(await baselineLines()).toEqual(['PC VEIN ENROLL CHOICE register', 'PC VEIN ENROLL BASELINE old=3/3:25 new=0/3:0 pick=none'])
+              expect(vein.baselineCompare.value).toEqual({ old: { passes: 3, worst: 25, total: 3 }, next: { passes: 0, worst: 0, total: 3 } })
+              expect(veinSyncWrite).toHaveBeenCalledWith(11, RECORD)
+            })
+
+            it('★ 「もう一度撮る」なら照合をさらに 3 回撮り、差し替えからやり直して比べ直す', async () => {
+              // 足した照合の撮影 (印 1) に今の記録は合わない。合格の数は同じで、新しい記録の最悪が小さいので採る
+              const { vein, done } = await untilBaselineChoice([1, 1, 1])
+              vein.chooseStrict('retry')
+              await done
+              expect(vein.registered.value).toBe(true)
+              expect(veinEnroll).toHaveBeenCalledTimes(12)
+              expect(await baselineLines()).toEqual([
+                'PC VEIN ENROLL CHOICE retry',
+                'PC VEIN ENROLL BASELINE old=3/3:25 new=0/3:0 pick=none',
+                'PC VEIN ENROLL BASELINE old=3/6:25 new=3/6:0 pick=new',
+              ])
+              expect(postVeinEnrollReportMock.mock.calls[0]![0].shots).toBe(12)
+            })
+
+            it('★ 「今の記録を残す」なら組まず・預けず、今の記録を枠に書き戻して対応表に承認済みで入れ直す (pick=old)', async () => {
+              const { vein, done } = await untilBaselineChoice()
+              vein.chooseStrict('keep_old')
+              await done
+              expect(vein.registered.value).toBe(false)
+              expect(vein.error.value).toBe(VEIN_ENROLL_KEEP_OLD_MESSAGE)
+              expect(veinSyncWrite).toHaveBeenCalledTimes(1)
+              expect(veinSyncWrite).toHaveBeenCalledWith(11, shotRecord(50))
+              expect(veinSyncClear).not.toHaveBeenCalled()
+              expect(putVeinModuleRecordMock).not.toHaveBeenCalled()
+              expect(db.putVeinModuleEntry).toHaveBeenCalledWith(expect.objectContaining({ employeeId: 'emp-test-1', moduleId: 11, updatedAt: 'v-old', approved: true, generation: 3 }))
+              expect(veinSay).not.toHaveBeenCalledWith('FAILED')
+              expect(await baselineLines()).toEqual(['PC VEIN ENROLL CHOICE keep_old', 'PC VEIN ENROLL BASELINE old=3/3:25 new=0/3:0 pick=old'])
+              expect((await lines()).some(l => l.startsWith('PC VEIN ENROLL FAILED'))).toBe(false)
+              await vi.waitFor(() => expect(postVeinEnrollReportMock).toHaveBeenCalled())
+              expect(postVeinEnrollReportMock.mock.calls[0]![0]).toMatchObject({ result: 'failure', reason: 'keep_old' })
+            })
+
+            it('★ 60 秒返事が無ければ登録しないで止める (今の記録は書き戻さず、枠を空ける)', async () => {
+              vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+              try {
+                const { vein, done } = await untilBaselineChoice()
+                await vi.advanceTimersByTimeAsync(VEIN_ENROLL_CHOICE_TIMEOUT_MS)
+                await done
+                expect(vein.registered.value).toBe(false)
+                expect(vein.error.value).toBe(withHint(VEIN_ENROLL_CHOICE_TIMEOUT_MESSAGE))
+                expect(veinSyncWrite).not.toHaveBeenCalled()
+                expect(veinSyncClear).toHaveBeenCalledWith(11)
+              }
+              finally {
+                vi.useRealTimers()
+              }
+            })
+          })
+
+          it('照合の撮影がすべて撮れなければ測れないので比べずに採る (reason=no_check_shots)', async () => {
+            const results: Array<number | Error> = [1, 1, 1, 1, 1, 1, new Error('NO_FINGER'), new Error('NO_FINGER'), new Error('NO_FINGER')]
+            veinEnroll.mockImplementation(async () => {
+              const r = results.shift()
+              if (r instanceof Error) throw r
+              return shotRecord(r ?? 1)
+            })
+            const vein = await setup()
+            await vein.enroll('emp-test-1')
+            expect(vein.registered.value).toBe(true)
+            expect(await baselineLines()).toEqual(['PC VEIN ENROLL BASELINE old=0/0:- new=0/0:- pick=new reason=no_check_shots'])
+            expect(vein.baselineCompare.value).toBeNull()
+          })
         })
       })
 

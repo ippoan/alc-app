@@ -9,9 +9,12 @@ import VeinRegistration from '~/components/VeinRegistration.vue'
  */
 
 const chooseStrict = vi.fn()
+type Judge = { passes: number; worst: number | null; total: number }
 const state = {
   shots: ref<{ n: number; state: 'ok' | 'ng' | 'pending' | 'check'; reason: 'self' | 'other' | null }[]>([]),
-  strictChoice: ref<{ out: { n: number; median: number }[]; canRetry: boolean } | null>(null),
+  strictChoice: ref<{ out: { n: number; median: number }[]; canRetry: boolean; baseline?: { old: Judge; next: Judge } } | null>(null),
+  registered: ref(false),
+  baselineCompare: ref<{ old: Judge; next: Judge } | null>(null),
   remaining: ref(6),
   brightness: ref<{ gray: number; level: 'dark' | 'ok' | 'bright' } | null>(null),
 }
@@ -19,7 +22,8 @@ mockNuxtImport('useVeinEnroll', () => () => ({
   isConnected: ref(true),
   registering: ref(true),
   error: ref(null),
-  registered: ref(false),
+  registered: state.registered,
+  baselineCompare: state.baselineCompare,
   outcome: ref(null),
   notice: ref('もう一度置いてください (3 枚目)'),
   consented: ref(true),
@@ -111,5 +115,33 @@ describe('VeinRegistration: 外れる枚が残ったときに選ばせる (Refs 
     expect(wrapper.get('[data-testid="vein-strict-retry"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-testid="vein-strict-limit"]').text()).toBe('撮る回数の上限に届きました')
     state.strictChoice.value = null
+  })
+})
+
+describe('VeinRegistration: 今の記録との比べ (Refs ippoan/alc-app-s3#390)', () => {
+  const cmp = { old: { passes: 8, worst: 30, total: 10 }, next: { passes: 7, worst: null, total: 10 } }
+
+  it('★ 照合が今の記録より良くならなければ、比べと「もう一度撮る」「それでも登録する」「今の記録を残す」を出す', async () => {
+    state.strictChoice.value = { out: [], canRetry: true, baseline: cmp }
+    const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
+    expect(wrapper.get('[data-testid="vein-strict-baseline"]').text()).toBe('照合: 今の記録 8/10 (最悪 30) → 新しい記録 7/10 (最悪 -)')
+    expect(wrapper.get('[data-testid="vein-strict-retry"]').text()).toBe('もう一度撮る')
+    expect(wrapper.get('[data-testid="vein-strict-register"]').text()).toBe('それでも登録する')
+    await wrapper.get('[data-testid="vein-strict-keep-old"]').trigger('click')
+    expect(chooseStrict).toHaveBeenLastCalledWith('keep_old')
+    state.strictChoice.value = null
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="vein-strict-keep-old"]').exists()).toBe(false)
+  })
+
+  it('★ 登録できた画面に比べの 1 行を出す。比べなかったときは出さない', async () => {
+    state.registered.value = true
+    const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
+    expect(wrapper.find('[data-testid="vein-registered-baseline"]').exists()).toBe(false)
+    state.baselineCompare.value = cmp
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="vein-registered-baseline"]').text()).toBe('照合: 今の記録 8/10 (最悪 30) → 新しい記録 7/10 (最悪 -)')
+    state.registered.value = false
+    state.baselineCompare.value = null
   })
 })

@@ -4,6 +4,7 @@ import { initApi, getEmployees, getEmployeeByNfcId, uploadFacePhoto, updateEmplo
 import { getFaceDescriptor } from '~/utils/face-db'
 import { employeeNotFoundByNfc, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 import { FACE_MODEL_VERSION } from '~/composables/useFaceDetection'
+import { veinEnrollCompareText } from '~/utils/vein-enroll-score'
 
 const config = useRuntimeConfig()
 const { isAuthenticated, isLoading, accessToken, deviceTenantId, refreshAccessToken } = useAuth()
@@ -89,6 +90,7 @@ const veinError = vein.error
 const veinNotice = vein.notice
 const veinStrictChoice = vein.strictChoice
 const veinRegistered = vein.registered
+const veinBaselineCompare = vein.baselineCompare
 const veinDisabledReason = vein.disabledReason
 const veinStrictEnroll = vein.strictEnroll
 // 登録の前に、人ごとに同意の画面を出す (顔・指静脈の両方の前。人を選び直したら同意も取り直す)
@@ -161,9 +163,14 @@ watch(() => selectedEmployee.value?.id, () => vein.reset())
           <!-- 指静脈登録 -->
           <div v-if="selectedEmployee && consented" class="mt-4 border-t border-gray-200 pt-4">
             <label class="block text-sm font-medium text-gray-700 mb-2">指静脈の登録</label>
-            <p v-if="veinRegistered" class="text-sm text-green-700 text-center">
-              指静脈を登録しました
-            </p>
+            <template v-if="veinRegistered">
+              <p class="text-sm text-green-700 text-center">
+                指静脈を登録しました
+              </p>
+              <p v-if="veinBaselineCompare" data-testid="vein-registered-baseline" class="mt-1 text-sm text-gray-600 text-center">
+                {{ veinEnrollCompareText(veinBaselineCompare) }}
+              </p>
+            </template>
             <template v-else>
               <button
                 class="w-full px-4 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors disabled:bg-gray-300 disabled:cursor-not-allowed"

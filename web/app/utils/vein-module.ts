@@ -1078,12 +1078,21 @@ export async function prepareVeinModuleRecord(port: VeinModulePort, employeeId: 
   // 書き込みが途中で落ちても、古い版・譲らせた人を承認済みとして引かないよう先に外す
   if (own) await deleteVeinModuleEntry(employeeId)
   if (slot.evicted) await deleteVeinModuleEntry(slot.evicted.employeeId)
-  await port.syncWrite(slot.id, base64ToBytes(template.record))
-  reportVeinSyncWrite(template, slot.id, scope)
-  noteVeinModuleRecord(slot.id, serverRecordKind(template))
+  await writeVeinModuleServerRecord(port, slot.id, template, scope)
+  return slot.id
+}
+
+/**
+ * サーバーの承認済みの記録 `template` を枠 `id` に書き、対応表にその人の承認済みとして入れる (1 人分の用意と、
+ * 登録で「今の記録を残す」を選んだときの書き戻し。Refs ippoan/alc-app-s3#390)。書き込みの失敗は投げる
+ */
+export async function writeVeinModuleServerRecord(port: Pick<VeinModulePort, 'syncWrite'>, id: number, template: ApiVeinModuleRecord, scope: RequestTokenScope = 'default'): Promise<void> {
+  await port.syncWrite(id, base64ToBytes(template.record))
+  reportVeinSyncWrite(template, id, scope)
+  noteVeinModuleRecord(id, serverRecordKind(template))
   await putVeinModuleEntry({
-    employeeId,
-    moduleId: slot.id,
+    employeeId: template.employee_id,
+    moduleId: id,
     updatedAt: template.updated_at,
     approved: true,
     registeredDeviceId: template.registered_device_id ?? null,
@@ -1091,7 +1100,6 @@ export async function prepareVeinModuleRecord(port: VeinModulePort, employeeId: 
     lastUsedAt: Date.now(),
     generation: template.generation,
   })
-  return slot.id
 }
 
 /** {@link relearnVeinModuleSlot} の結果。書けなかった理由は `error` (`no_owner` / `no_record` / 覚えごと書く口を持たない `unsupported`) */

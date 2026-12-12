@@ -2,6 +2,7 @@
 import { getEmployeeByCode, getEmployeeByNfcId } from '~/utils/api'
 import { employeeNotFoundByCode, employeeNotFoundByNfc, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 import { VEIN_BRIGHTNESS_TEXT } from '~/composables/useVeinEnroll'
+import { veinEnrollCompareText } from '~/utils/vein-enroll-score'
 
 /**
  * 血圧測定タブの指静脈登録 (Refs ippoan/vein-match#20)。
@@ -151,6 +152,7 @@ function next() {
         登録済みの指と合わなかったので、この端末の分だけ承認待ちです。ほかの端末では今までどおり使えます
       </p>
       <p v-else class="mt-1 text-sm text-gray-500">管理者の承認後に使えます</p>
+      <p v-if="vein.baselineCompare.value" data-testid="vein-registered-baseline" class="mt-1 text-sm text-gray-600">{{ veinEnrollCompareText(vein.baselineCompare.value) }}</p>
       <button
         data-testid="vein-try"
         class="w-full mt-6 px-4 py-3 bg-white border border-blue-600 text-blue-700 rounded-xl font-medium hover:bg-blue-50 transition-colors disabled:border-gray-300 disabled:text-gray-400 disabled:cursor-not-allowed"
