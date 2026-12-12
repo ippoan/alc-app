@@ -55,6 +55,8 @@ const mod = vi.hoisted(() => ({
   isVeinRecordTrimmed: vi.fn((_id: string) => false),
   // 免許証を読んだ時点で社員を引いておく (Refs ippoan/alc-app#813)
   warmVeinEmployee: vi.fn(),
+  // 照合の記録に付ける画面の名前 (Refs ippoan/alc-app#953)
+  setVeinMatchScreen: vi.fn(),
 }))
 /** 1:N の照合が当たった回に onAuthLog へ渡す認証ログの件 (null なら渡さない = 送らないテナント) */
 const anyone = vi.hoisted(() => ({ authLog: null as null | { employeeId: string; match: unknown }, touched: null as null | { employeeId: string; slotId: number } }))
@@ -245,10 +247,13 @@ describe('useVeinEmployeeIdentify', () => {
     const a = setup({ label: 'kiosk' })
     await a.api.identify()
     expect(info).toHaveBeenCalledWith('[vein] 照合開始 screen=kiosk prompt=true')
+    // 照合の記録 (screen) にも同じ印を付ける (Refs ippoan/alc-app#953)
+    expect(mod.setVeinMatchScreen).toHaveBeenLastCalledWith('kiosk')
     a.app.unmount()
     const b = setup()
     await b.api.identify({ prompt: false })
     expect(info).toHaveBeenCalledWith('[vein] 照合開始 screen=- prompt=false')
+    expect(mod.setVeinMatchScreen).toHaveBeenLastCalledWith(null)
     b.app.unmount()
     info.mockRestore()
   })

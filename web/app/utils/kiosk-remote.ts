@@ -20,7 +20,7 @@
 import type { DeepReadonly, Ref } from 'vue'
 import type { RequestTokenScope } from '~/utils/api'
 import { isDevDeviceToken } from '~/utils/token-selection'
-import { identifyVeinModuleEmployee, matchVeinModuleEmployee, prepareVeinModuleRecord, readVeinModuleStudy, relearnOnHit, relearnVeinModuleSlot } from '~/utils/vein-module'
+import { identifyVeinModuleEmployee, matchVeinModuleEmployee, prepareVeinModuleRecord, readVeinModuleStudy, relearnOnHit, relearnVeinModuleSlot, setVeinMatchScreen } from '~/utils/vein-module'
 import { checkVeinModuleStudy } from '~/utils/api'
 import { addThisDeviceFinger } from '~/composables/useVeinAddDevice'
 import type { VeinModulePort } from '~/utils/vein-module'
@@ -294,6 +294,7 @@ export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps):
           await promptFinger(deps)
           // 本番のキオスク (useVeinEmployeeIdentify の 1:1) と同じ照合: 1:N で当たった枠がその人のときだけ通し、外れたら
           // 「もう一度」を鳴らして 1 回だけやり直す
+          setVeinMatchScreen('remote')
           const match = await matchVeinModuleEmployee(port, emp, undefined, () => port.say('AGAIN').catch(() => {}), scope)
           const outcome = match ? await identifyVeinModuleEmployee(match.id, scope) : { kind: 'miss' as const }
           return {

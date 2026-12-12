@@ -378,6 +378,14 @@ export interface VeinMatchFields {
   identMs?: number | null
 }
 
+/** 次の照合の記録に付ける画面の名前。照合を始める側が毎回入れる ({@link setVeinMatchScreen}) */
+let veinMatchScreen: string | null = null
+
+/** 次の照合の記録 ({@link reportVeinMatchEvent}) に付ける画面の名前。照合を始める側が毎回入れる (null で外す) */
+export function setVeinMatchScreen(screen: string | null): void {
+  veinMatchScreen = screen
+}
+
 /**
  * 照合 1 回の結果をサーバーへ預ける ({@link postVeinMatchEvent}、Refs ippoan/alc-app#813)。直前の照合の結果 (`port.lastMatch`) と
  * 当たった枠 `slot` (不一致は null)、その枠の対応表の持ち主から組む。**待たない・投げない** (照合を遅らせない。失敗は診断ログ
@@ -387,6 +395,9 @@ export function reportVeinMatchEvent(port: VeinMatchPort, mode: 'verify' | 'iden
   const m = port.lastMatch?.value
   if (!m) return
   const capturedAt = new Date().toISOString()
+  // 画面と URL は同期のうちに取る (非同期の中で読むと画面が変わった後の値になる)
+  const screen = veinMatchScreen
+  const pageUrl = typeof location === 'undefined' ? null : (location.pathname + location.search).slice(0, 300)
   const firmware = port.deviceInfo?.value?.ver ?? null
   void (async () => {
     try {
@@ -415,6 +426,8 @@ export function reportVeinMatchEvent(port: VeinMatchPort, mode: 'verify' | 'iden
       put('bl', m.bl)
       put('ident_ms', m.identMs)
       put('firmware', firmware)
+      put('screen', screen)
+      put('page_url', pageUrl)
       await postVeinMatchEvent(event, scope)
     }
     catch (e) {
