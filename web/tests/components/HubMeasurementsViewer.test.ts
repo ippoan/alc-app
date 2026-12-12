@@ -555,7 +555,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     expect(mainRows(wrapper)).toHaveLength(2)
     expect(cellTexts(wrapper, 'hub-device')).toEqual(['事務所の機体', '—'])
     expect(cellTexts(wrapper, 'hub-employee')).toEqual(['山田太郎 (E01)', '佐藤次郎 (E02)'])
-    expect(cellTexts(wrapper, 'hub-tenko-method')).toEqual(['通常点呼', '対面点呼'])
+    expect(cellTexts(wrapper, 'hub-tenko-method')).toEqual(['通常点呼', '対面点呼中断中'])
     // 実施場所は点呼の location。無ければ明細の点呼の場所
     expect(cellTexts(wrapper, 'hub-tenko-location')).toEqual(['北九州営業所', '釧路営業所'])
     const [k, r] = mainRows(wrapper)
@@ -573,6 +573,19 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     expect(wrapper.text()).not.toContain('測定 ')
     // 打刻のカードの列は出さない
     expect(wrapper.findAll('thead th').map(th => th.text())).not.toContain('カード')
+    wrapper.unmount()
+  })
+
+  it('★ 中断中・取消の点呼は区分に印と理由を出す (理由が無ければ印だけ)', async () => {
+    listTenkoSessionsMock.mockResolvedValue(sessionsRes([
+      { ...S_KUSHIRO, cancel_reason: '体調不良のため' },
+      { ...S_KITAKYUSHU, id: 'ts-c', status: 'cancelled', cancel_reason: '乗務取りやめ' },
+      { ...S_KITAKYUSHU, id: 'ts-n', status: 'interrupted', cancel_reason: null },
+      S_KITAKYUSHU,
+    ]))
+    const wrapper = await mountTenko()
+    expect(cellTexts(wrapper, 'hub-tenko-stopped')).toEqual(['中断中', '取消', '中断中'])
+    expect(cellTexts(wrapper, 'hub-tenko-stop-reason')).toEqual(['理由: 体調不良のため', '理由: 乗務取りやめ'])
     wrapper.unmount()
   })
 
