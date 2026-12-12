@@ -1660,6 +1660,12 @@ describe('noteVeinEnrollApproval', () => {
     expect(snapshotVeinLines()).not.toContain('emp-')
   })
 
+  it('登録の番号 (run) を渡すと、APPROVAL の直後に run= を入れる。後ろの形は変えない (Refs ippoan/alc-app-s3#390)', async () => {
+    const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+    mod.noteVeinEnrollApproval(12, { ...base, approved: true, matched: 6, entries: 6 }, '0a1b2c3d-0000-4000-8000-000000000001')
+    expect(snapshotVeinLines().replace(/^\S+ /, '')).toBe('PC VEIN ENROLL APPROVAL run=0a1b2c3d-0000-4000-8000-000000000001 12 AUTO=1 MATCHED=6/6 BLOCKED=- OTHERS=-')
+  })
+
   it('端末ごとの記録でない (初回の登録) なら何も残さない', async () => {
     const { snapshotVeinLines } = await import('~/utils/vein-line-log')
     mod.noteVeinEnrollApproval(12, { employee_id: 'emp-x', updated_at: 'v1' })
@@ -1682,6 +1688,13 @@ describe('noteVeinEnrollNear', () => {
       'PC VEIN ENROLL NEAR 12 OTHER=? RULE=- SCORES=- COARSE=-',
     ])
     expect(snapshotVeinLines()).not.toContain('emp-')
+  })
+
+  it('登録の番号 (run) を渡すと、NEAR の直後に run= を入れる。後ろの形は変えない (Refs ippoan/alc-app-s3#390)', async () => {
+    const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+    db.loadVeinModuleEntries.mockResolvedValue([entry('emp-honda', 10)])
+    await mod.noteVeinEnrollNear(12, [{ employee_id: 'emp-honda', rule: 'A', scores: [60, 62, 80], coarse: 42 }], '0a1b2c3d-0000-4000-8000-000000000001')
+    expect(snapshotVeinLines().replace(/^\S+ /, '')).toBe('PC VEIN ENROLL NEAR run=0a1b2c3d-0000-4000-8000-000000000001 12 OTHER=10 RULE=A SCORES=60,62,80 COARSE=42')
   })
 
   it('無い・空なら何も残さない。対応表が読めなくても相手は ? で残す', async () => {

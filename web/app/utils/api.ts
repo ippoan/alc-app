@@ -836,7 +836,7 @@ export async function getVeinTemplates(scope: RequestTokenScope = 'default'): Pr
 }
 
 /** バイト列を base64 に (指静脈のモジュールの記録を JSON で送る) */
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = ''
   for (const b of bytes) binary += String.fromCharCode(b)
   return btoa(binary)
@@ -1300,11 +1300,13 @@ export interface VeinEnrollReportRival {
 
 /**
  * 登録の結果 (`POST /api/vein/enroll-reports`、Refs ippoan/alc-app#745 #813)。成功・失敗とも、登録の終わりに管理者へ
- * メールで知らせるための材料。氏名は送らない (サーバーが乗務員 id から引く)。生体データは含まない
+ * メールで知らせるための材料。氏名は送らない (サーバーが乗務員 id から引く)。生体データは失敗のときの `shot_images` だけ
  */
 export interface VeinEnrollReport {
   result: 'success' | 'failure'
   employee_id: string
+  /** 登録 1 回ごとの番号 (UUID)。機体ログの `PC VEIN ENROLL <種類> run=<この値>` の行と結ぶ (Refs ippoan/alc-app-s3#390) */
+  run_id: string
   /** 失敗の理由 (`not_enough` / `others_unavailable` / `collision` / 短い文) */
   reason?: string
   shots?: number
@@ -1316,6 +1318,11 @@ export interface VeinEnrollReport {
   shot_results?: { n: number; verdict: 'ok' | 'self' | 'other'; rival?: VeinEnrollReportRival }[]
   /** 規則 A はかすったが厳しい線に届かなかった相手 (参考) */
   near?: ({ shot: number } & VeinEnrollReportRival)[]
+  /**
+   * 失敗のときだけ: その回に撮った枚の記録 (抜いた枚も。`n` は撮った順 1 始まり、`shot` は記録のバイト列の base64)。
+   * サーバーが 24 時間だけ置き、失敗の理由を後から確かめる (Refs ippoan/alc-app-s3#390)。成功のときは付けない
+   */
+  shot_images?: { n: number; shot: string }[]
 }
 
 /** 登録の結果を管理者へメールで知らせる (alc-vein-worker)。端末の鍵が要る。`reason` は送らなかった理由 */
