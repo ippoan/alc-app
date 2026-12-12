@@ -5,7 +5,7 @@ import { useStepLog } from '~/utils/page-log'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 import { LEGACY_IT_TENKO_ROLE, manifestRoleFromSearch, useManifestRoleOverride } from '~/composables/useRoleManifest'
-import { DEVICE_SETTINGS_ITEM, MEDIA_TEST_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
+import { DEVICE_SETTINGS_ITEM, MEDIA_TEST_ITEM, VEIN_PROFILE_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
 
 const config = useRuntimeConfig()
 /** staging (alc-staging) か。staging だけ `stagingTenantId` が入っている */
@@ -163,7 +163,7 @@ const driverSubTab = ref<DriverSubTab>(
   : route.query.tab === 'inspection' ? 'inspection'
   // 指静脈の登録 (Vein Station がつながっていなければ画面がそう案内する)
   : route.query.tab === 'vein_register' ? 'vein_register'
-  // 指静脈の個体値の計測 (開発用・本番用どちらの端末でも開く)
+  // 指静脈の診断 (開発用・本番用どちらの端末でも開く)
   : route.query.tab === 'vein_profile' ? 'vein_profile'
   // 未承認の指静脈 (運行管理者がこの端末で指を置いて承認する)
   : route.query.tab === 'vein_pending' ? 'vein_pending'
@@ -197,7 +197,7 @@ const IT_TENKO_TAB: SubTabDef = { key: 'it', label: 'IT点呼' }
 // アルコール検知メールが飛ぶ)。**どの端末にも**ハンバーガーへ出す (開発用の端末でも本番の端末でも同じ)。選んでもハンバーガーに留まる
 const INSPECTION_TAB: SubTabDef = { key: 'inspection', label: '点検' }
 
-// 指静脈の道具 (登録・個体値の計測・未承認の承認) は席の画面と共通の表 (`VEIN_TOOL_ITEMS`) から出す。
+// 指静脈の道具 (登録・診断・未承認の承認) は席の画面と共通の表 (`VEIN_TOOL_ITEMS`) から出す。
 // 血圧計を使わない端末では血圧測定の画面の下の入口を見つけにくいので、どの端末にもハンバーガーに直接出す
 // (Vein Station がつながっていなければ各画面がそう案内する)
 // この拠点のカメラ (この PC のカメラ配信の拡張が受け持つカメラを、管理者ログインなしで見る)。
@@ -364,10 +364,23 @@ const seatMenuItems = computed<MenuItem<ManagerView>[]>(() => [
 /** 運行管理者のメニューを出す画面 (運行管理者の画面と点呼受付の画面) */
 const showSeatMenu = computed(() => (activeRole.value === 'manager' && !incomingCallMode.value) || activeRole.value === 'tenko_desk')
 const seatMenuHomeLabel = computed(() => activeRole.value === 'tenko_desk' ? '点呼受付の画面' : '運行管理者の画面')
+// システム管理者・汎用管理の画面のハンバーガー (指静脈の診断だけ。Refs ippoan/alc-app-s3#390)。
+// 端末の前にいる人なら誰でも・どの会社でも開ける (開発用の端末の印は見ない)。未ログインの汎用管理の画面にも出す
+type OfficeView = 'home' | 'vein_profile'
+const officeMenuOpen = ref(false)
+const officeView = ref<OfficeView>('home')
+const showOfficeMenu = computed(() => activeRole.value === 'admin' || activeRole.value === 'general')
+const officeMenuHomeLabel = computed(() => `${roleLabels[activeRole.value]}の画面`)
+const officeMenuItems = computed<MenuItem<OfficeView>[]>(() => [
+  { key: 'home', label: officeMenuHomeLabel.value },
+  VEIN_PROFILE_ITEM,
+])
 // 役割を切り替えたら、開いていたメニューの画面は閉じて各役割の画面に戻す
 watch(activeRole, () => {
   managerView.value = 'dashboard'
   managerMenuOpen.value = false
+  officeView.value = 'home'
+  officeMenuOpen.value = false
 })
 
 // WatchdogService ステータス (Android端末のみ)
@@ -704,7 +717,7 @@ function onRoleTabClick(role: RoleTab) {
           <div v-if="driverSubTab === 'vein_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
             <VeinRegistration close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
           </div>
-          <!-- 指静脈の個体値の計測 (端末の癖)。閉じたら通常点呼へ -->
+          <!-- 指静脈の診断 (照合・登録が外れる理由と端末の癖)。閉じたら通常点呼へ -->
           <div v-if="driverSubTab === 'vein_profile'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
             <VeinDeviceProfilePanel close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
           </div>
@@ -780,7 +793,7 @@ function onRoleTabClick(role: RoleTab) {
     <div v-if="showSeatMenu && managerView === 'vein_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
       <VeinRegistration scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
     </div>
-    <!-- 指静脈の個体値の計測 (運行者の画面の ≡ と同じ画面)。閉じたら運行管理者の画面へ -->
+    <!-- 指静脈の診断 (運行者の画面の ≡ と同じ画面)。閉じたら運行管理者の画面へ -->
     <div v-if="showSeatMenu && managerView === 'vein_profile'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
       <VeinDeviceProfilePanel scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
     </div>
@@ -812,13 +825,28 @@ function onRoleTabClick(role: RoleTab) {
       <ManagerDashboard />
     </RoleAuthGate>
 
+    <!-- システム管理者・汎用管理の画面のハンバーガー (指静脈の診断)。開いている間は各画面の代わりにそれを出す -->
+    <div v-if="showOfficeMenu" class="w-full max-w-lg mx-auto px-4 mt-2 flex justify-end">
+      <AppHamburgerMenu
+        v-model:open="officeMenuOpen"
+        :items="officeMenuItems"
+        :active-key="officeView"
+        :highlighted="officeView !== 'home'"
+        testid-prefix="office-menu"
+        @select="officeView = $event"
+      />
+    </div>
+    <div v-if="showOfficeMenu && officeView === 'vein_profile'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
+      <VeinDeviceProfilePanel :close-label="`${officeMenuHomeLabel}に戻る`" @close="officeView = 'home'" />
+    </div>
+
     <!-- システム管理者タブ -->
-    <RoleAuthGate v-if="activeRole === 'admin'" :key="adminAuthKey" required-role="admin" class="flex-1 min-h-0">
+    <RoleAuthGate v-if="activeRole === 'admin' && officeView === 'home'" :key="adminAuthKey" required-role="admin" class="flex-1 min-h-0">
       <AdminDashboard :initial-tab="queryTab" @update:tab="onAdminTabChange" />
     </RoleAuthGate>
 
     <!-- 汎用管理タブ (PCのみ, Google/LINE WORKS認証) -->
-    <template v-if="activeRole === 'general'">
+    <template v-if="activeRole === 'general' && officeView === 'home'">
       <div v-if="isAuthenticated" class="flex-1 min-h-0">
         <GeneralDashboard />
       </div>

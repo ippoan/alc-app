@@ -543,7 +543,7 @@ function reset() {
         class="col-span-2 w-full px-4 py-3 bg-white border border-gray-300 text-gray-700 rounded-xl font-medium hover:bg-gray-50 transition-colors"
         @click="step = 'vein_profile'"
       >
-        指静脈の個体値の計測 (この端末の癖)
+        指静脈の診断
       </button>
       <button
         data-testid="bp-ble-open"

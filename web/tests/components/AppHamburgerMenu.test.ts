@@ -12,8 +12,8 @@ async function mountMenu(props: Record<string, unknown> = {}, slots: Record<stri
 }
 
 describe('AppHamburgerMenu', () => {
-  it('★ 共通の項目表: 指静脈の道具は登録・個体値の計測・未承認の順', () => {
-    expect(VEIN_TOOL_ITEMS.map(i => i.label)).toEqual(['指静脈の登録', '指静脈の個体値の計測', '未承認の指静脈'])
+  it('★ 共通の項目表: 指静脈の道具は登録・診断・未承認の順', () => {
+    expect(VEIN_TOOL_ITEMS.map(i => i.label)).toEqual(['指静脈の登録', '指静脈の診断', '未承認の指静脈'])
     expect(DEVICE_SETTINGS_ITEM).toEqual({ key: 'device', label: 'デバイス設定' })
   })
 
@@ -22,7 +22,7 @@ describe('AppHamburgerMenu', () => {
     expect(w.find('.absolute.right-0').exists()).toBe(false)
     await w.find('[data-testid="m-button"]').trigger('click')
     const labels = w.find('.absolute.right-0').findAll('button').map(b => b.text())
-    expect(labels).toEqual(['デバイス設定', '指静脈の登録', '指静脈の個体値の計測', '未承認の指静脈'])
+    expect(labels).toEqual(['デバイス設定', '指静脈の登録', '指静脈の診断', '未承認の指静脈'])
     await w.find('[data-testid="m-vein-pending"]').trigger('click')
     expect(w.emitted('select')).toEqual([['vein_pending']])
     expect(w.emitted('update:open')!.at(-1)).toEqual([false])

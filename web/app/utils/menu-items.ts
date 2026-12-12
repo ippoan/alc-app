@@ -18,12 +18,19 @@ export const DEVICE_SETTINGS_ITEM = { key: 'device', label: 'デバイス設定'
 export const MEDIA_TEST_ITEM = { key: 'media_test', label: 'マイク・カメラのテスト' } as const satisfies MenuItem
 
 /**
- * 指静脈の道具 (登録・個体値の計測・未承認の承認)。運行者の画面と席の画面の両方に、この順で出す。
+ * 指静脈の診断 (旧「個体値の計測」。照合・登録が外れる理由を 1 回ごとに確かめる。Refs ippoan/alc-app-s3#390)。
+ * どの画面のハンバーガーにも出す (指静脈の道具の無いシステム管理・汎用管理の画面にもこれだけは出す)。
+ * 開発用の「指静脈の確認」(`vein_test`) とは別の画面
+ */
+export const VEIN_PROFILE_ITEM = { key: 'vein_profile', label: '指静脈の診断' } as const satisfies MenuItem
+
+/**
+ * 指静脈の道具 (登録・診断・未承認の承認)。運行者の画面と席の画面の両方に、この順で出す。
  * 足すときはここに 1 行足し、各画面でその項目の中身 (開く画面) を置く
  */
 export const VEIN_TOOL_ITEMS = [
   { key: 'vein_register', label: '指静脈の登録' },
-  { key: 'vein_profile', label: '指静脈の個体値の計測' },
+  VEIN_PROFILE_ITEM,
   { key: 'vein_pending', label: '未承認の指静脈' },
 ] as const satisfies readonly MenuItem[]
 

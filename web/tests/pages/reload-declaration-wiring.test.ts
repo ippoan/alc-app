@@ -44,7 +44,7 @@ const DRIVER_TABS: Record<string, Row> = {
   tenko_preview: { components: ['TenkoKiosk'], declares: 'track', by: 'TenkoKiosk' },
   remote_preview: { components: ['TenkoKiosk'], declares: 'track', by: 'TenkoKiosk' },
   vein_register: { components: ['VeinRegistration'], declares: null, reason: '登録' },
-  vein_profile: { components: ['VeinDeviceProfilePanel'], declares: null, reason: '個体値の計測の途中の回' },
+  vein_profile: { components: ['VeinDeviceProfilePanel'], declares: null, reason: '診断の途中の回' },
   vein_pending: { components: ['VeinPendingApproval'], declares: null, reason: '承認の途中' },
   cam_mine: { components: ['KioskCamView'], declares: null, reason: '見ているカメラの映像' },
   inspection: { components: ['AlcoholInspection'], declares: null, reason: '点検の測定の途中' },

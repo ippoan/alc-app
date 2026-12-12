@@ -1265,11 +1265,12 @@ describe('BloodPressureMeasurement — 未承認の指静脈 (Refs ippoan/alc-ap
   })
 })
 
-describe('BloodPressureMeasurement — 指静脈の個体値の計測', () => {
+describe('BloodPressureMeasurement — 指静脈の診断', () => {
   it('Vein Station がつながっているときに入口を出し、測定台の鍵で開いて、閉じると入口へ戻る', async () => {
     bpUiState.value = 'show'
     veinIsConnected.value = true
     const w = await mountBp()
+    expect(w.find('[data-testid="vein-profile-open"]').text()).toBe('指静脈の診断')
     await w.find('[data-testid="vein-profile-open"]').trigger('click')
     await flush(w)
     const panel = w.findComponent(VeinDeviceProfileStub)
