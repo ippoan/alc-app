@@ -5,15 +5,16 @@
  * 照合は失敗した回・指紋互換で通した回も載る (新しいサーバーだけ。古いサーバーは照合の記録だけを返し、それも同じ表に出る)。
  * 記録は alc-vein-worker の `GET /api/vein/auth-log` (90 日より古いものは消える)。
  *
- * 列「カメラ」: 端末を映すカメラ (`device_ids` に端末が入っている) の名前を並べ、押すと管理画面の「カメラ一覧」で
- * そのカメラの録画を、記録の 10 秒前の日と時刻を入れた状態で開く (`camRecLink`)。カメラの一覧が読めなければ「-」だけ。
+ * 列「カメラ」: 端末を映すカメラ (`device_ids` に端末が入っている) の名前をボタンで並べ、押すとこの画面の上の窓
+ * (`VeinCamRecModal`) でそのカメラを繋ぎ、記録の 10 秒前 (`camRecAt`) から録画を再生する。窓は 1 度に 1 つ。
+ * カメラの一覧が読めなければ「-」だけ。
  *
  * ログイン・管理者の判定と `initApi` は**持たない** — 呼ぶ側 (`pages/admin/vein-auth-log.vue` と
  * 管理画面のタブ) が済ませてから、管理者のときだけ出す。
  */
 import { getVeinAuthLog, listCamClipsCameras, type ApiVeinAuthLog } from '~/utils/api'
 import type { CamClipsCameraSummary } from '~/utils/cam-clips'
-import { camerasForEntry, camRecLink, deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
+import { camerasForEntry, camRecAt, deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
 
 const props = defineProps<{
   /** この端末だけに絞る */
@@ -39,6 +40,13 @@ async function loadCameras(): Promise<void> {
   catch {
     cameras.value = []
   }
+}
+
+/** 開いているカメラの窓 (1 度に 1 つ) */
+const camModal = ref<{ camera: CamClipsCameraSummary, recAt?: string } | null>(null)
+
+function openCam(camera: CamClipsCameraSummary, at: string): void {
+  camModal.value = { camera, recAt: camRecAt(at) ?? undefined }
 }
 
 const rows = computed(() => sortByTime(log.value?.entries ?? []))
@@ -117,13 +125,14 @@ onMounted(() => {
               <td class="whitespace-nowrap py-1 pr-4">{{ resultLabel(e.module_result) }}</td>
               <td data-testid="val-cameras" class="py-1 pr-4">
                 <template v-if="camerasForEntry(cameras, e).length">
-                  <NuxtLink
+                  <button
                     v-for="c in camerasForEntry(cameras, e)"
                     :key="c.id"
-                    :to="camRecLink(c.id, e.at)"
-                    data-testid="val-camera-link"
-                    class="mr-2 whitespace-nowrap text-blue-600 underline hover:text-blue-800"
-                  >{{ c.name }}</NuxtLink>
+                    type="button"
+                    data-testid="val-camera-button"
+                    class="mr-2 mb-1 whitespace-nowrap rounded border border-blue-600 px-2 py-0.5 text-blue-700 hover:bg-blue-50"
+                    @click="openCam(c, e.at)"
+                  >{{ c.name }}</button>
                 </template>
                 <template v-else>-</template>
               </td>
@@ -135,5 +144,7 @@ onMounted(() => {
     </section>
 
     <p v-if="log?.more" data-testid="val-more" class="text-sm text-gray-600">1000 件を超えたため、先頭の 1000 件だけを表示しています</p>
+
+    <VeinCamRecModal v-if="camModal" :camera="camModal.camera" :rec-at="camModal.recAt" @close="camModal = null" />
   </div>
 </template>

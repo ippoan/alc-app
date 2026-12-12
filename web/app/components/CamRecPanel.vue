@@ -6,12 +6,13 @@
  * 再生中はつまみが再生の位置に付いていく (動かしている間は止める)。±1 分で前後に飛ぶ。「ライブに戻る」で戻す。
  * 「範囲を選んで MP4 で保存…」: 窓 (`CamRecSaveModal`) で開始・終了をシークバーで選び (再生位置で印も付けられる)、
  * 拠点 PC が録画機から作った MP4 をこの PC に送って保存する。途中経過・結果・中止はここに出す。
- * `recAt` (`YYYY-MM-DDTHH:MM:SS`) があれば、出たときに 1 回だけ開いてその日を読み、時刻の欄を埋める (再生はしない。
- * 指静脈の履歴のカメラのリンクから)。入れたら `applied` を知らせる。
+ * `recAt` (`YYYY-MM-DDTHH:MM:SS`) があれば、出たときに 1 回だけ開いてその日を読み、時刻の欄を埋める。入れたら `applied` を知らせる。
+ * `autoPlay` なら続けて「ここから再生」を 1 回押したのと同じにする (指静脈の履歴のカメラの窓 `VeinCamRecModal` から)。
+ * 無ければ再生はしない (カメラ一覧タブの `?cam=&at=`)。
  */
 import type { useCamRec } from '~/composables/useCamRec'
 
-const props = defineProps<{ rec: ReturnType<typeof useCamRec>, recAt?: string }>()
+const props = defineProps<{ rec: ReturnType<typeof useCamRec>, recAt?: string, autoPlay?: boolean }>()
 const emit = defineEmits<{ applied: [] }>()
 const r = props.rec
 
@@ -34,8 +35,8 @@ function applyRecAt(at: string | undefined) {
   r.loadDays()
   r.loadDay(m[1]!)
   emit('applied')
+  if (props.autoPlay) playAt()
 }
-applyRecAt(props.recAt)
 
 // 日の一覧が来たら一番新しい日を開く
 watch(() => r.days.value, (days) => {
@@ -51,6 +52,7 @@ function playHour(h: number) {
 function playAt() {
   if (r.day.value && time.value) r.play(`${r.day.value}T${time.value}`)
 }
+applyRecAt(props.recAt)
 
 const DAY_SECS = 86_400
 
