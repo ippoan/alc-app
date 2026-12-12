@@ -1494,17 +1494,39 @@ export async function listVeinDeviceExclusions(): Promise<ApiVeinDeviceExclusion
   return (await request<{ exclusions: ApiVeinDeviceExclusion[] }>('/api/vein/device-exclusions', {}, 'admin')).exclusions
 }
 
-/** 指静脈の認証 1 回 (端末ごとの認証の記録。`at` は UTC、`employee_name` は名簿に無ければ null) */
+/**
+ * 指静脈の履歴の 1 件 (照合 1 回か登録 1 回)。`at` は UTC、`employee_name` は名簿に無ければ null。
+ * `employee_id` は 1:N で誰にも当たらなかった照合では null。
+ * `kind` 以下は新しいサーバー (Refs ippoan/alc-app#953) だけが返す。`kind` が無ければ照合 (`auth`)
+ */
 export interface ApiVeinAuthLogEntry {
   at: string
-  device_id: string
+  /** 管理者の token で届いた登録の報告は端末が無く null (そのとき `device_name` は空) */
+  device_id: string | null
   device_name: string
-  employee_id: string
+  employee_id: string | null
   employee_name: string | null
+  /** 照合: `IDENTIFIED` / `NOMATCH` / `ERROR`、登録: `success` / `failure` */
   module_result: string
+  kind?: 'auth' | 'enroll'
+  /** 照合の形 (`verify` = 1:1 / `identify` = 1:N) */
+  mode?: string | null
+  /** `FP` = 指紋互換で通した */
+  via?: string | null
+  /** モジュールが当てた枠の持ち主 */
+  hit_employee_id?: string | null
+  hit_employee_name?: string | null
+  /** 登録の失敗の理由 (登録のみ) */
+  reason?: string | null
+  /** 承認の扱い (`pending` / `auto_approved` / `device_pending`。登録のみ) */
+  outcome?: string | null
+  /** 撮った回数 (登録のみ) */
+  shots?: number | null
+  /** 残した枚数 (登録のみ) */
+  kept?: number | null
 }
 
-/** 端末ごとの認証の記録の 1 日ぶん (`more` は 1000 件を超えて切ったとき true) */
+/** 指静脈の履歴の 1 日ぶん (`more` は 1000 件を超えて切ったとき true) */
 export interface ApiVeinAuthLog {
   day: string
   device_id: string | null
@@ -1513,7 +1535,7 @@ export interface ApiVeinAuthLog {
 }
 
 /**
- * 何時に・どの端末で・誰が指静脈で認証したか (管理者だけ、`GET /api/vein/auth-log`)。
+ * 何時に・どの端末で・誰が指静脈で照合・登録したか (管理者だけ、`GET /api/vein/auth-log`)。
  * `day` は日本時間の YYYY-MM-DD (省くと今日)、`deviceId` を省くと全端末
  */
 export async function getVeinAuthLog(opts: { day?: string; deviceId?: string } = {}): Promise<ApiVeinAuthLog> {
