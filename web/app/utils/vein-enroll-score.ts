@@ -24,12 +24,22 @@ export const VEIN_ENROLL_MAX_SHOTS = 10
 /** 本人どうしの比較で枚を抜き始める枚数 (これだけ撮ってから) */
 export const VEIN_ENROLL_FIRST_BATCH = 4
 /**
- * 他の人に似ているとする厳しい線 (サーバーの日報・認証ログの合格 `passes` と同じ): `chara_verify` が通し (規則は問わない)、
- * s2 が {@link VEIN_ENROLL_OTHER_S2_MIN} 以上、粗い比較の点数が {@link VEIN_ENROLL_OTHER_COARSE_MAX} 以下。
- * 本人の枚どうしの線 ({@link VeinEnrollLine}) より厳しくする: 良い相手 (規則 A すれすれ) に 1 本かすっただけで、本人の良い枚を抜かないため
+ * 厳しい線 (サーバーの日報・認証ログの合格 `passes` と同じ。{@link passesStrictLine}): `chara_verify` が通し (規則は問わない)、
+ * s2 が {@link VEIN_ENROLL_STRICT_S2_MIN} 以上、粗い比較の点数が {@link VEIN_ENROLL_STRICT_COARSE_MAX} 以下。
+ * 他の人に似ているかをこの線で見る。本人の枚どうしの線 ({@link VeinEnrollLine}) より厳しくする: 良い相手 (規則 A すれすれ) に
+ * 1 本かすっただけで、本人の良い枚を抜かないため
  */
-export const VEIN_ENROLL_OTHER_S2_MIN = 76
-export const VEIN_ENROLL_OTHER_COARSE_MAX = 30
+export const VEIN_ENROLL_STRICT_S2_MIN = 76
+export const VEIN_ENROLL_STRICT_COARSE_MAX = 30
+/** 6 枚がそろった後に撮る照合の撮影の数 (1 回分。外れる枚が残って「もう一度」を選ぶと、さらにこの数を撮る) */
+export const VEIN_ENROLL_CHECK_SHOTS = 3
+/** 1 回の登録で撮る総数の上限 (照合の撮影も数える。サーバーの登録の報告の上限 `SHOTS_MAX` と同じ。超えると報告が通らない) */
+export const VEIN_ENROLL_TOTAL_SHOTS_MAX = 20
+/**
+ * 外れる枚とする差: 照合の撮影との粗い比較の中央値が、他の 5 枚の中央値の中央値よりこれ以上大きい枚 (Refs ippoan/alc-app-s3#390)。
+ * 実例: 照合 10 回で 1 枚だけ中央値 約 72、他は 33〜50
+ */
+export const VEIN_ENROLL_OUTLIER_MARGIN = 20
 /** 1 枚の特徴量の大きさ (0xbdbd 構造体) */
 const CHARA_BYTES = 0x448
 
@@ -51,6 +61,56 @@ export interface VeinEnrollOther {
 
 /** `chara_verify` の結果。読めない撮影・取り込めない登録データは null */
 export type VeinEnrollVerify = (enroll: Uint8Array, shot: Uint8Array) => { matched: boolean; scores: [number, number, number] } | null
+
+/**
+ * 厳しい線 (サーバーの `auth_shots.rs` の `passes` と同じ): 照合が通り (verified)、s2 ≥ {@link VEIN_ENROLL_STRICT_S2_MIN}、
+ * 粗い比較 ≤ {@link VEIN_ENROLL_STRICT_COARSE_MAX}。粗い比較は s2 が届いたときだけ出す (`coarse` は遅く呼ぶ)
+ */
+export function passesStrictLine(r: ReturnType<VeinEnrollVerify>, coarse: () => number | null): boolean {
+  if (r === null || !r.matched || r.scores[2] < VEIN_ENROLL_STRICT_S2_MIN) return false
+  const c = coarse()
+  return c !== null && c <= VEIN_ENROLL_STRICT_COARSE_MAX
+}
+
+/** 中央値 (空なら null。偶数個は真ん中 2 つの平均) */
+export function median(values: readonly number[]): number | null {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = sorted.length >> 1
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
+}
+
+/** 外れる枚 (照合の中央値が、他の枚の中央値の中央値より {@link VEIN_ENROLL_OUTLIER_MARGIN} 以上大きい枚) と、その差 */
+export interface VeinEnrollOutlier {
+  id: number
+  /** その枚の照合の中央値 */
+  median: number
+  /** 他の枚の中央値の中央値との差 */
+  excess: number
+}
+
+/**
+ * 各枚の照合の中央値 (`id` → 中央値。測れない枚は null) から、外れる枚を差の大きい順に出す。
+ * 測れない枚は外れる枚にせず、他の枚の比べる相手にも入れない
+ */
+export function veinEnrollOutliers(medians: ReadonlyMap<number, number | null>): VeinEnrollOutlier[] {
+  const out: VeinEnrollOutlier[] = []
+  for (const [id, med] of medians) {
+    if (med === null) continue
+    const rest = median([...medians].flatMap(([other, m]) => other !== id && m !== null ? [m] : []))
+    if (rest !== null && med - rest >= VEIN_ENROLL_OUTLIER_MARGIN) out.push({ id, median: med, excess: med - rest })
+  }
+  return out.sort((a, b) => b.excess - a.excess)
+}
+
+/** 差し替えの候補を使わなかった理由 (`other` = 他の人に厳しい線で当たる / `loose` = 残す枚のどれとも登録用の線で合わない / `out` = 入れても外れる枚になる) */
+export type VeinEnrollSwapReject = 'other' | 'loose' | 'out'
+
+/** 差し替えの判定 (`chosen` = 入れる撮影と、入れた後のその中央値。無ければ null)。`rejected` は使わなかった候補 (ログ用) */
+export interface VeinEnrollSwap {
+  chosen: { shot: VeinEnrollShot; median: number } | null
+  rejected: { id: number; reason: VeinEnrollSwapReject; median: number | null }[]
+}
 
 /** 撮影と登録データの粗い比較の点数 (小さいほど近い)。出せなければ null */
 export type VeinEnrollCoarse = (enroll: Uint8Array, shot: Uint8Array) => number | null
@@ -110,6 +170,8 @@ export class VeinEnrollScorer {
   private readonly pairs = new Map<string, boolean>()
   /** 撮影の枚 → 他の人との比較の結果 */
   private readonly otherHits = new Map<number, OtherResult>()
+  /** `${記録の枚}:${照合の撮影}` → 粗い比較の点数 */
+  private readonly coarsePairs = new Map<string, number | null>()
 
   constructor(
     private readonly others: readonly VeinEnrollOther[],
@@ -140,8 +202,8 @@ export class VeinEnrollScorer {
   }
 
   /**
-   * 他の人との比較 (結果は覚える)。全員にかけ、厳しい線 ({@link VEIN_ENROLL_OTHER_S2_MIN} / {@link VEIN_ENROLL_OTHER_COARSE_MAX}) を
-   * 越えた最初の人を `hit`、規則 (本人の線) は越えたが厳しい線に届かなかった人を `near` に入れる
+   * 他の人との比較 (結果は覚える)。全員にかけ、厳しい線 ({@link passesStrictLine}) を越えた最初の人を `hit`、
+   * 規則 (本人の線) は越えたが厳しい線に届かなかった人を `near` に入れる
    */
   private otherResult(shot: VeinEnrollShot): OtherResult {
     let result = this.otherHits.get(shot.id)
@@ -150,19 +212,70 @@ export class VeinEnrollScorer {
       for (const o of this.others) {
         const r = this.verify(o.record, shot.record)
         if (r === null || !r.matched) continue
-        const ruleOk = passesVeinEnrollLine(r.scores, this.line)
-        const strictOk = r.scores[2] >= VEIN_ENROLL_OTHER_S2_MIN
         // 粗い比較は、線を越えた人にだけ出す (全員ぶん計算しない)
+        let coarse: number | null | undefined
+        const coarseOf = () => coarse === undefined ? (coarse = this.coarse(o.record, shot.record)) : coarse
+        const strictOk = passesStrictLine(r, coarseOf)
+        const ruleOk = passesVeinEnrollLine(r.scores, this.line)
         if (!ruleOk && !strictOk) continue
-        const coarse = this.coarse(o.record, shot.record)
-        const score: VeinEnrollOtherScore = { slot: o.slot ?? '?', emp: o.emp ?? '?', employeeId: o.employeeId, scores: r.scores, coarse }
-        if (strictOk && coarse !== null && coarse <= VEIN_ENROLL_OTHER_COARSE_MAX) {
-          // 抜く理由に出すのは最初の 1 人
-          if (!result.hit) result.hit = { ...score, coarse }
+        const score: VeinEnrollOtherScore = { slot: o.slot ?? '?', emp: o.emp ?? '?', employeeId: o.employeeId, scores: r.scores, coarse: coarseOf() }
+        if (strictOk) {
+          // 抜く理由に出すのは最初の 1 人 (厳しい線を越えたので粗い比較は必ずある)
+          if (!result.hit) result.hit = { ...score, coarse: score.coarse! }
         }
-        else if (ruleOk) result.near.push(score)
+        else result.near.push(score)
       }
       this.otherHits.set(shot.id, result)
+    }
+    return result
+  }
+
+  /** 撮影が他の人に厳しい線で当たるなら、抜いた枚の形 (理由 `other`) で返す。当たらなければ null */
+  othersHit(shot: VeinEnrollShot): VeinEnrollRemoved | null {
+    const hit = this.otherResult(shot).hit
+    return hit === null ? null : { id: shot.id, reason: 'other', slot: hit.slot, emp: hit.emp, employeeId: hit.employeeId, scores: hit.scores, coarse: hit.coarse }
+  }
+
+  /**
+   * 記録の各枚の、照合の撮影との粗い比較の中央値 (`id` → 中央値。照合の撮影が無い・測れなければ null)。
+   * 向きはサーバーの `shot_entries` と同じ: 記録の枚 (1 本入り) を登録データ、照合の撮影を撮影にする
+   */
+  checkMedians(kept: readonly VeinEnrollShot[], checks: readonly VeinEnrollShot[]): Map<number, number | null> {
+    return new Map(kept.map(entry => [entry.id, median(checks.flatMap((check) => {
+      const key = `${entry.id}:${check.id}`
+      let c = this.coarsePairs.get(key)
+      if (c === undefined) {
+        c = this.coarse(entry.record, check.record)
+        this.coarsePairs.set(key, c)
+      }
+      return c === null ? [] : [c]
+    }))]))
+  }
+
+  /**
+   * 外れる枚 `worstId` を、照合の撮影 `checks` のどれかで差し替えられるか。候補は、他の人に厳しい線で当たらず、
+   * 残す枚のどれかと登録用の線で合い、入れた後 (候補以外の照合の撮影で測り直して) 外れる枚にならないもの。
+   * 合う候補が複数なら、入れた後の中央値が小さいもの
+   */
+  swapCandidate(kept: readonly VeinEnrollShot[], worstId: number, checks: readonly VeinEnrollShot[]): VeinEnrollSwap {
+    const rest = kept.filter(s => s.id !== worstId)
+    const result: VeinEnrollSwap = { chosen: null, rejected: [] }
+    for (const cand of checks) {
+      if (this.othersHit(cand)) {
+        result.rejected.push({ id: cand.id, reason: 'other', median: null })
+        continue
+      }
+      if (!rest.some(p => this.pairPasses(p, cand))) {
+        result.rejected.push({ id: cand.id, reason: 'loose', median: null })
+        continue
+      }
+      const medians = this.checkMedians([...rest, cand], checks.filter(c => c.id !== cand.id))
+      const med = medians.get(cand.id)!
+      if (med === null || veinEnrollOutliers(medians).some(o => o.id === cand.id)) {
+        result.rejected.push({ id: cand.id, reason: 'out', median: med })
+        continue
+      }
+      if (result.chosen === null || med < result.chosen.median) result.chosen = { shot: cand, median: med }
     }
     return result
   }
@@ -191,9 +304,9 @@ export class VeinEnrollScorer {
   prune(shots: readonly VeinEnrollShot[], decisive: boolean): { kept: VeinEnrollShot[]; removed: VeinEnrollRemoved[] } {
     const removed: VeinEnrollRemoved[] = []
     let kept = shots.filter((shot) => {
-      const hit = this.otherResult(shot).hit
+      const hit = this.othersHit(shot)
       if (hit === null) return true
-      removed.push({ id: shot.id, reason: 'other', slot: hit.slot, emp: hit.emp, employeeId: hit.employeeId, scores: hit.scores, coarse: hit.coarse })
+      removed.push(hit)
       return false
     })
     while (decisive) {

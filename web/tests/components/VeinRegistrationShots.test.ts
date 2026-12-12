@@ -8,8 +8,10 @@ import VeinRegistration from '~/components/VeinRegistration.vue'
  * 採点そのものは useVeinEnroll.test.ts。ここは判定の表示だけ (登録の手順は偽物に差し替える)。
  */
 
+const chooseStrict = vi.fn()
 const state = {
-  shots: ref<{ n: number; state: 'ok' | 'ng' | 'pending'; reason: 'self' | 'other' | null }[]>([]),
+  shots: ref<{ n: number; state: 'ok' | 'ng' | 'pending' | 'check'; reason: 'self' | 'other' | null }[]>([]),
+  strictChoice: ref<{ out: { n: number; median: number }[]; canRetry: boolean } | null>(null),
   remaining: ref(6),
   brightness: ref<{ gray: number; level: 'dark' | 'ok' | 'bright' } | null>(null),
 }
@@ -26,6 +28,8 @@ mockNuxtImport('useVeinEnroll', () => () => ({
   shots: state.shots,
   remaining: state.remaining,
   brightness: state.brightness,
+  strictChoice: state.strictChoice,
+  chooseStrict,
   enroll: vi.fn(),
   agreeConsent: vi.fn(),
   reset: vi.fn(),
@@ -48,6 +52,7 @@ describe('VeinRegistration: 撮った枚の判定', () => {
       { n: 2, state: 'ng', reason: 'self' },
       { n: 3, state: 'ng', reason: 'other' },
       { n: 4, state: 'pending', reason: null },
+      { n: 5, state: 'check', reason: null },
     ]
     state.remaining.value = 4
     const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
@@ -55,6 +60,8 @@ describe('VeinRegistration: 撮った枚の判定', () => {
     expect(wrapper.get('[data-testid="vein-shot-2"]').text()).toBe('2 枚目: × 他の撮影と合いません (使いません)')
     expect(wrapper.get('[data-testid="vein-shot-3"]').text()).toBe('3 枚目: × 他の人と似ています (使いません)')
     expect(wrapper.get('[data-testid="vein-shot-4"]').text()).toBe('4 枚目: … 判定待ち')
+    // 6 枚の後の照合の撮影 (Refs ippoan/alc-app-s3#390)
+    expect(wrapper.get('[data-testid="vein-shot-5"]').text()).toBe('5 枚目: 確認の撮影')
     expect(wrapper.get('[data-testid="vein-remaining"]').text()).toBe('あと 4 枚')
 
     state.remaining.value = 0
@@ -78,5 +85,31 @@ describe('VeinRegistration: 撮影の明るさ', () => {
     state.brightness.value = { gray: 78, level: 'ok' }
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="vein-brightness"]').text()).toBe('明るさ 78: ちょうどよい')
+  })
+})
+
+describe('VeinRegistration: 外れる枚が残ったときに選ばせる (Refs ippoan/alc-app-s3#390)', () => {
+  it('★ 外れる枚と中央値を出し、「もう一度撮って差し替える」「このまま登録する」を返す。選ばせていなければ出さない', async () => {
+    state.shots.value = []
+    state.brightness.value = null
+    state.strictChoice.value = null
+    const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
+    expect(wrapper.find('[data-testid="vein-strict-choice"]').exists()).toBe(false)
+    state.strictChoice.value = { out: [{ n: 5, median: 72.5 }, { n: 2, median: 60 }], canRetry: true }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="vein-strict-choice"] p').text()).toBe('合わない撮影が 2 枚あります (5 枚目: 中央値 73、2 枚目: 中央値 60)')
+    expect(wrapper.find('[data-testid="vein-strict-limit"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="vein-strict-retry"]').trigger('click')
+    expect(chooseStrict).toHaveBeenLastCalledWith('retry')
+    await wrapper.get('[data-testid="vein-strict-register"]').trigger('click')
+    expect(chooseStrict).toHaveBeenLastCalledWith('register')
+  })
+
+  it('撮る回数の上限に届いたら「もう一度」は押せず、その旨を出す', async () => {
+    state.strictChoice.value = { out: [{ n: 5, median: 80 }], canRetry: false }
+    const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
+    expect(wrapper.get('[data-testid="vein-strict-retry"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="vein-strict-limit"]').text()).toBe('撮る回数の上限に届きました')
+    state.strictChoice.value = null
   })
 })
