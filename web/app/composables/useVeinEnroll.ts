@@ -47,6 +47,12 @@ export const VEIN_ENROLL_OTHERS_UNAVAILABLE_MESSAGE = '他の人の記録を取�
 export const VEIN_ENROLL_NOT_ENOUGH_MESSAGE = `${VEIN_ENROLL_MAX_SHOTS} 回撮っても、合う指の撮影が ${VEIN_ENROLL_KEEP} 枚そろいませんでした。指を奥までまっすぐ置き、毎回同じ置き方で、もう一度最初から登録してください`
 /** 同じ、他の人と似た撮影が混ざっていた */
 export const VEIN_ENROLL_NEAR_OTHER_MESSAGE = `${VEIN_ENROLL_MAX_SHOTS} 回撮っても、他の人と似ていない指の撮影が ${VEIN_ENROLL_KEEP} 枚そろいませんでした。管理者に相談してください`
+/**
+ * 登録の失敗の文言の最後に付ける案内 (失敗の種類を問わない。重複 RC=0A も)。指が太く写りが薄い人は
+ * 人差し指・中指で重複検査に止められ続け、薬指で通った。`veinErrorMessage` には入れない (追加の端末でも使うため)。
+ * Refs ippoan/alc-app#953
+ */
+export const VEIN_ENROLL_RETRY_HINT = '通らないときは薬指で登録してください'
 
 /** 抜いた枚の記録 (`PC VEIN ENROLL SCORE` の `bad=`): `<撮った順>:self` / `<撮った順>:other:<相手の枠>` を , でつなぐ。無ければ - */
 function badList(removed: readonly VeinEnrollRemoved[]): string {
@@ -234,7 +240,7 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       // 重複の文言は相手の氏名を含むので、理由は印だけにする
       if (collisions.has(e as Error)) trail.reason = 'collision'
       reportEnroll(employeeId, trail, { error: e })
-      error.value = veinErrorMessage(e)
+      error.value = `${veinErrorMessage(e)}\n${VEIN_ENROLL_RETRY_HINT}`
       // 画面の文言は次の操作で消えるので、調べられるよう残す (氏名・社員 id・記録の中身は出さない)。
       // 診断ログ (`alc_serial_diag`) は現場の PC の localStorage で、後から読める
       const status = failureStatus(e) ?? '-'
