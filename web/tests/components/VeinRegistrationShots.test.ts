@@ -12,9 +12,10 @@ const chooseStrict = vi.fn()
 type Judge = { passes: number; worst: number | null; total: number }
 const state = {
   shots: ref<{ n: number; state: 'ok' | 'ng' | 'pending' | 'check'; reason: 'self' | 'other' | null }[]>([]),
-  strictChoice: ref<{ out: { n: number; median: number }[]; canRetry: boolean; baseline?: { old: Judge; next: Judge } } | null>(null),
+  strictChoice: ref<{ canRetry: boolean; compare: { old: Judge | null; next: Judge } } | null>(null),
   registered: ref(false),
-  baselineCompare: ref<{ old: Judge; next: Judge } | null>(null),
+  baselineCompare: ref<{ old: Judge | null; next: Judge } | null>(null),
+  confirmStreak: ref<number | null>(null),
   remaining: ref(6),
   brightness: ref<{ gray: number; level: 'dark' | 'ok' | 'bright' } | null>(null),
 }
@@ -24,6 +25,7 @@ mockNuxtImport('useVeinEnroll', () => () => ({
   error: ref(null),
   registered: state.registered,
   baselineCompare: state.baselineCompare,
+  confirmStreak: state.confirmStreak,
   outcome: ref(null),
   notice: ref('もう一度置いてください (3 枚目)'),
   consented: ref(true),
@@ -92,55 +94,57 @@ describe('VeinRegistration: 撮影の明るさ', () => {
   })
 })
 
-describe('VeinRegistration: 外れる枚が残ったときに選ばせる (Refs ippoan/alc-app-s3#390)', () => {
-  it('★ 外れる枚と中央値を出し、「もう一度撮って差し替える」「このまま登録する」を返す。選ばせていなければ出さない', async () => {
+describe('VeinRegistration: 確かめの照合 (Refs ippoan/alc-app-s3#390)', () => {
+  const cmp = { old: { passes: 8, worst: 30, total: 10 }, next: { passes: 7, worst: null, total: 10 } }
+
+  it('★ 確かめの間は「確かめ k/3」を出す。確かめの間でなければ出さない', async () => {
     state.shots.value = []
     state.brightness.value = null
     state.strictChoice.value = null
     const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
-    expect(wrapper.find('[data-testid="vein-strict-choice"]').exists()).toBe(false)
-    state.strictChoice.value = { out: [{ n: 5, median: 72.5 }, { n: 2, median: 60 }], canRetry: true }
+    expect(wrapper.find('[data-testid="vein-confirm-streak"]').exists()).toBe(false)
+    state.confirmStreak.value = 2
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('[data-testid="vein-strict-choice"] p').text()).toBe('合わない撮影が 2 枚あります (5 枚目: 中央値 73、2 枚目: 中央値 60)')
-    expect(wrapper.find('[data-testid="vein-strict-limit"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="vein-strict-retry"]').trigger('click')
-    expect(chooseStrict).toHaveBeenLastCalledWith('retry')
-    await wrapper.get('[data-testid="vein-strict-register"]').trigger('click')
-    expect(chooseStrict).toHaveBeenLastCalledWith('register')
+    expect(wrapper.get('[data-testid="vein-confirm-streak"]').text()).toBe('確かめ 2/3')
+    state.confirmStreak.value = null
   })
 
-  it('撮る回数の上限に届いたら「もう一度」は押せず、その旨を出す', async () => {
-    state.strictChoice.value = { out: [{ n: 5, median: 80 }], canRetry: false }
+  it('★ 上限まで続けて合格しなければ、新旧の比べと「もう一度撮る」(上限で押せない)「それでも登録する」「今の記録を残す」を出す', async () => {
+    state.strictChoice.value = { canRetry: false, compare: cmp }
     const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
+    expect(wrapper.get('[data-testid="vein-strict-choice"] p').text()).toBe('確かめの照合が 3 回続けて合いませんでした')
+    expect(wrapper.get('[data-testid="vein-strict-baseline"]').text()).toBe('照合 (記録に入れない 10 回): 今の記録 8/10 (最悪 30) → 新しい記録 7/10 (最悪 -)')
+    expect(wrapper.get('[data-testid="vein-strict-retry"]').text()).toBe('もう一度撮る')
     expect(wrapper.get('[data-testid="vein-strict-retry"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-testid="vein-strict-limit"]').text()).toBe('撮る回数の上限に届きました')
-    state.strictChoice.value = null
-  })
-})
-
-describe('VeinRegistration: 今の記録との比べ (Refs ippoan/alc-app-s3#390)', () => {
-  const cmp = { old: { passes: 8, worst: 30, total: 10 }, next: { passes: 7, worst: null, total: 10 } }
-
-  it('★ 照合が今の記録より良くならなければ、比べと「もう一度撮る」「それでも登録する」「今の記録を残す」を出す', async () => {
-    state.strictChoice.value = { out: [], canRetry: true, baseline: cmp }
-    const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
-    expect(wrapper.get('[data-testid="vein-strict-baseline"]').text()).toBe('照合: 今の記録 8/10 (最悪 30) → 新しい記録 7/10 (最悪 -)')
-    expect(wrapper.get('[data-testid="vein-strict-retry"]').text()).toBe('もう一度撮る')
     expect(wrapper.get('[data-testid="vein-strict-register"]').text()).toBe('それでも登録する')
+    await wrapper.get('[data-testid="vein-strict-register"]').trigger('click')
+    expect(chooseStrict).toHaveBeenLastCalledWith('register')
     await wrapper.get('[data-testid="vein-strict-keep-old"]').trigger('click')
     expect(chooseStrict).toHaveBeenLastCalledWith('keep_old')
     state.strictChoice.value = null
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="vein-strict-keep-old"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="vein-strict-choice"]').exists()).toBe(false)
   })
 
-  it('★ 登録できた画面に比べの 1 行を出す。比べなかったときは出さない', async () => {
+  it('今の記録が無い人は「今の記録を残す」を出さない (2 択)。まだ撮れるなら「もう一度撮る」を押せる', async () => {
+    state.strictChoice.value = { canRetry: true, compare: { old: null, next: cmp.next } }
+    const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
+    expect(wrapper.get('[data-testid="vein-strict-baseline"]').text()).toBe('照合 (記録に入れない 10 回): 新しい記録 7/10 (最悪 -)')
+    expect(wrapper.find('[data-testid="vein-strict-keep-old"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="vein-strict-limit"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="vein-strict-retry"]').trigger('click')
+    expect(chooseStrict).toHaveBeenLastCalledWith('retry')
+    state.strictChoice.value = null
+  })
+
+  it('★ 登録できた画面に照合の 1 行を出す。比べなかったときは出さない', async () => {
     state.registered.value = true
     const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
     expect(wrapper.find('[data-testid="vein-registered-baseline"]').exists()).toBe(false)
     state.baselineCompare.value = cmp
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('[data-testid="vein-registered-baseline"]').text()).toBe('照合: 今の記録 8/10 (最悪 30) → 新しい記録 7/10 (最悪 -)')
+    expect(wrapper.get('[data-testid="vein-registered-baseline"]').text()).toBe('照合 (記録に入れない 10 回): 今の記録 8/10 (最悪 30) → 新しい記録 7/10 (最悪 -)')
     state.registered.value = false
     state.baselineCompare.value = null
   })

@@ -31,17 +31,15 @@ export const VEIN_ENROLL_FIRST_BATCH = 4
  */
 export const VEIN_ENROLL_STRICT_S2_MIN = 76
 export const VEIN_ENROLL_STRICT_COARSE_MAX = 30
-/** 6 枚がそろった後に撮る照合の撮影の数 (1 回分。外れる枚が残って「もう一度」を選ぶと、さらにこの数を撮る) */
-export const VEIN_ENROLL_CHECK_SHOTS = 3
+/**
+ * 6 枚で組んだ後の確かめの照合 (記録に入れない撮影) で、新しい記録が続けて合格する回数。これだけ続けて合格したら登録を終える。
+ * 外れたら組み直しを試し、数え直す (Refs ippoan/alc-app-s3#390)
+ */
+export const VEIN_ENROLL_CONFIRM_STREAK = 3
 /** 1 回の登録で撮る総数の上限 (照合の撮影も数える。サーバーの登録の報告の上限 `SHOTS_MAX` と同じ。超えると報告が通らない) */
 export const VEIN_ENROLL_TOTAL_SHOTS_MAX = 20
 /** 1 回の登録で置く回数の上限 (撮影の失敗も数える。照合の撮影が失敗し続けても「もう一度」を限りなく選べないように) */
 export const VEIN_ENROLL_TOTAL_TRIES_MAX = 30
-/**
- * 外れる枚とする差: 照合の撮影との粗い比較の中央値が、他の 5 枚の中央値の中央値よりこれ以上大きい枚 (Refs ippoan/alc-app-s3#390)。
- * 実例: 照合 10 回で 1 枚だけ中央値 約 72、他は 33〜50
- */
-export const VEIN_ENROLL_OUTLIER_MARGIN = 20
 /** 1 枚の特徴量の大きさ (0xbdbd 構造体) */
 const CHARA_BYTES = 0x448
 
@@ -114,52 +112,22 @@ export function betterVeinEnrollJudge(a: VeinEnrollRecordJudge, b: VeinEnrollRec
   return a.worst !== null && (b.worst === null || a.worst < b.worst)
 }
 
-/** 新しい記録を採ってよいか: 照合の撮影が全部合格、または今の記録 `old` より良い */
-export function veinEnrollJudgeEnough(next: VeinEnrollRecordJudge, old: VeinEnrollRecordJudge): boolean {
-  return next.passes === next.total || betterVeinEnrollJudge(next, old)
-}
-
 /** ログの形 (`<合格>/<回数>:<最悪>`。測れなければ `-`) */
 export function veinEnrollJudgeLog(j: VeinEnrollRecordJudge): string {
   return `${j.passes}/${j.total}:${j.worst ?? '-'}`
 }
 
-/** 画面の 1 行 (`照合: 今の記録 <合格>/<回数> (最悪 <粗い比較>) → 新しい記録 …`) */
-export function veinEnrollCompareText(cmp: { old: VeinEnrollRecordJudge; next: VeinEnrollRecordJudge }): string {
+/** 今の記録 (無ければ null) と新しい記録の、記録に入れていない確かめの撮影での判定 (同じ撮影の組で測る) */
+export interface VeinEnrollCompare {
+  old: VeinEnrollRecordJudge | null
+  next: VeinEnrollRecordJudge
+}
+
+/** 画面の 1 行 (`照合 (記録に入れない <回数> 回): 今の記録 <合格>/<回数> (最悪 <粗い比較>) → 新しい記録 …`。今の記録が無ければ新しい記録だけ) */
+export function veinEnrollCompareText(cmp: VeinEnrollCompare): string {
   const text = (j: VeinEnrollRecordJudge) => `${j.passes}/${j.total} (最悪 ${j.worst ?? '-'})`
-  return `照合: 今の記録 ${text(cmp.old)} → 新しい記録 ${text(cmp.next)}`
-}
-
-/** 外れる枚 (照合の中央値が、他の枚の中央値の中央値より {@link VEIN_ENROLL_OUTLIER_MARGIN} 以上大きい枚) と、その差 */
-export interface VeinEnrollOutlier {
-  id: number
-  /** その枚の照合の中央値 */
-  median: number
-  /** 他の枚の中央値の中央値との差 */
-  excess: number
-}
-
-/**
- * 各枚の照合の中央値 (`id` → 中央値。測れない枚は null) から、外れる枚を差の大きい順に出す。
- * 測れない枚は外れる枚にせず、他の枚の比べる相手にも入れない
- */
-export function veinEnrollOutliers(medians: ReadonlyMap<number, number | null>): VeinEnrollOutlier[] {
-  const out: VeinEnrollOutlier[] = []
-  for (const [id, med] of medians) {
-    if (med === null) continue
-    const rest = median([...medians].flatMap(([other, m]) => other !== id && m !== null ? [m] : []))
-    if (rest !== null && med - rest >= VEIN_ENROLL_OUTLIER_MARGIN) out.push({ id, median: med, excess: med - rest })
-  }
-  return out.sort((a, b) => b.excess - a.excess)
-}
-
-/** 差し替えの候補を使わなかった理由 (`other` = 他の人に厳しい線で当たる / `loose` = 残す枚のどれとも登録用の線で合わない / `out` = 入れても外れる枚になる) */
-export type VeinEnrollSwapReject = 'other' | 'loose' | 'out'
-
-/** 差し替えの判定 (`chosen` = 入れる撮影と、入れた後のその中央値。無ければ null)。`rejected` は使わなかった候補 (ログ用) */
-export interface VeinEnrollSwap {
-  chosen: { shot: VeinEnrollShot; median: number } | null
-  rejected: { id: number; reason: VeinEnrollSwapReject; median: number | null }[]
+  const head = `照合 (記録に入れない ${cmp.next.total} 回): `
+  return cmp.old === null ? `${head}新しい記録 ${text(cmp.next)}` : `${head}今の記録 ${text(cmp.old)} → 新しい記録 ${text(cmp.next)}`
 }
 
 /** 撮影と登録データの粗い比較の点数 (小さいほど近い)。出せなければ null */
@@ -302,31 +270,6 @@ export class VeinEnrollScorer {
     }))]))
   }
 
-  /**
-   * 外れる枚 `worstId` を、照合の撮影 `checks` のどれかで差し替えられるか。候補は、他の人に厳しい線で当たらず、
-   * 残す枚のどれかと登録用の線で合い、入れた後 (候補以外の照合の撮影で測り直して) 外れる枚にならないもの。
-   * 合う候補が複数なら、入れた後の中央値が小さいもの
-   */
-  swapCandidate(kept: readonly VeinEnrollShot[], worstId: number, checks: readonly VeinEnrollShot[]): VeinEnrollSwap {
-    const rest = kept.filter(s => s.id !== worstId)
-    const result: VeinEnrollSwap = { chosen: null, rejected: [] }
-    for (const cand of checks) {
-      const reject = this.swapReject(rest, cand)
-      if (reject !== null) {
-        result.rejected.push({ id: cand.id, reason: reject, median: null })
-        continue
-      }
-      const medians = this.checkMedians([...rest, cand], checks.filter(c => c.id !== cand.id))
-      const med = medians.get(cand.id)!
-      if (med === null || veinEnrollOutliers(medians).some(o => o.id === cand.id)) {
-        result.rejected.push({ id: cand.id, reason: 'out', median: med })
-        continue
-      }
-      if (result.chosen === null || med < result.chosen.median) result.chosen = { shot: cand, median: med }
-    }
-    return result
-  }
-
   /** 組んだ記録の、照合の撮影 `checks` での記録全体の判定 ({@link judgeVeinEnrollRecord}) */
   judgeRecord(record: Uint8Array, checks: readonly VeinEnrollShot[]): VeinEnrollRecordJudge {
     return judgeVeinEnrollRecord(record, checks, this.verify, this.coarse)
@@ -380,39 +323,44 @@ export class VeinEnrollScorer {
   }
 }
 
-/** 組み直しで採った組 (`replaced` を `shot` で置き換えた記録と、そのとき測った今の記録 `old`・組み直した記録 `next`) */
+/** 組み直しで候補を入れなかった理由 (`other` = 他の人に厳しい線で当たる / `loose` = どの位置でも残す枚と登録用の線で合わない / `worse` = 入れると組み直す前より悪い / `no_measure` = 測る撮影が無い) */
+export type VeinEnrollRebuildReject = 'other' | 'loose' | 'worse' | 'no_measure'
+
+/**
+ * 組み直しの結果。`current` は組み直す前の記録、`best` は一番良い位置に入れた記録 (`kept`・`record`・入れ替えた枚 `replaced`)、
+ * `chosen` はそれを採るか (`reject` は採らない理由)。測りは `measure` (記録に入れていない確かめの撮影。候補は除く)
+ */
 export interface VeinEnrollRebuild {
-  kept: VeinEnrollShot[]
-  record: Uint8Array
-  shot: VeinEnrollShot
-  replaced: number
-  old: VeinEnrollRecordJudge
-  next: VeinEnrollRecordJudge
+  current: VeinEnrollRecordJudge
+  best: { kept: VeinEnrollShot[]; record: Uint8Array; replaced: number; judge: VeinEnrollRecordJudge } | null
+  chosen: boolean
+  reject: VeinEnrollRebuildReject | null
 }
 
 /**
- * 記録の 1 枚を候補 `candidates` (照合の撮影と外した撮影) の 1 枚と入れ替えて組み直し、今の記録 `baseline` に対して
- * 足りる ({@link veinEnrollJudgeEnough}) 組を探す (Refs ippoan/alc-app-s3#390)。候補は外れる枚の差し替えと同じ条件
- * ({@link VeinEnrollScorer.swapReject}: 他の人に当たらない・残す枚と登録用の線で合う)。測るのは候補を除いた照合の撮影 `checks`
- * (今の記録も同じ撮影で測る)。足りる組が複数なら一番良いもの、無ければ null
+ * 確かめの照合で外れた撮影 `cand` を、記録の 6 つの位置それぞれに入れて組み直し、記録に入れていない確かめの撮影 `measure`
+ * (`cand` は除いて渡す) で判定して、合格の回数 → 一番悪い回の粗い比較で一番良い位置を選ぶ (Refs ippoan/alc-app-s3#390)。
+ * 入れてよい位置は {@link VeinEnrollScorer.swapReject} (他の人に当たらない・残す枚と登録用の線で合う)。組み直す前の記録 `current`
+ * より悪くなるなら入れない (同点は入れる)。測る撮影が無ければ測れないので入れない
  */
-export async function rebuildVeinEnrollRecord(scorer: VeinEnrollScorer, kept: readonly VeinEnrollShot[], candidates: readonly VeinEnrollShot[], checks: readonly VeinEnrollShot[], baseline: Uint8Array): Promise<VeinEnrollRebuild | null> {
-  let best: VeinEnrollRebuild | null = null
-  for (const shot of candidates) {
-    const measure = checks.filter(c => c.id !== shot.id)
-    if (measure.length === 0) continue
-    const old = scorer.judgeRecord(baseline, measure)
-    for (const out of kept) {
-      if (scorer.swapReject(kept.filter(s => s !== out), shot) !== null) continue
-      const next = kept.map(s => s === out ? shot : s)
-      const record = await composeVeinEnrollRecord(next)
-      const judged = scorer.judgeRecord(record, measure)
-      if (veinEnrollJudgeEnough(judged, old) && (best === null || betterVeinEnrollJudge(judged, best.next))) {
-        best = { kept: next, record, shot, replaced: out.id, old, next: judged }
-      }
+export async function rebuildVeinEnrollRecord(scorer: VeinEnrollScorer, kept: readonly VeinEnrollShot[], cand: VeinEnrollShot, measure: readonly VeinEnrollShot[], current: Uint8Array): Promise<VeinEnrollRebuild> {
+  const result: VeinEnrollRebuild = { current: scorer.judgeRecord(current, measure), best: null, chosen: false, reject: null }
+  if (measure.length === 0) return { ...result, reject: 'no_measure' }
+  let reject: 'other' | 'loose' = 'loose'
+  for (const out of kept) {
+    const why = scorer.swapReject(kept.filter(s => s !== out), cand)
+    if (why !== null) {
+      reject = why
+      continue
     }
+    const next = kept.map(s => s === out ? cand : s)
+    const record = await composeVeinEnrollRecord(next)
+    const judge = scorer.judgeRecord(record, measure)
+    if (result.best === null || betterVeinEnrollJudge(judge, result.best.judge)) result.best = { kept: next, record, replaced: out.id, judge }
   }
-  return best
+  if (result.best === null) return { ...result, reject }
+  if (betterVeinEnrollJudge(result.current, result.best.judge)) return { ...result, reject: 'worse' }
+  return { ...result, chosen: true }
 }
 
 /** 登録し直しが要る記録とする、合わない本の数 (`vein-trim-view.ts` の `REENROLL_MIN` と同じ) */

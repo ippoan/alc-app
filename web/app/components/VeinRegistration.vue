@@ -2,7 +2,7 @@
 import { getEmployeeByCode, getEmployeeByNfcId } from '~/utils/api'
 import { employeeNotFoundByCode, employeeNotFoundByNfc, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 import { VEIN_BRIGHTNESS_TEXT } from '~/composables/useVeinEnroll'
-import { veinEnrollCompareText } from '~/utils/vein-enroll-score'
+import { veinEnrollCompareText, VEIN_ENROLL_CONFIRM_STREAK } from '~/utils/vein-enroll-score'
 
 /**
  * 血圧測定タブの指静脈登録 (Refs ippoan/vein-match#20)。
@@ -204,6 +204,7 @@ function next() {
         {{ vein.disabledReason.value }}
       </p>
       <p v-if="vein.notice.value" class="mt-2 text-sm text-blue-700 text-center">{{ vein.notice.value }}</p>
+      <p v-if="vein.confirmStreak.value !== null" data-testid="vein-confirm-streak" class="mt-1 text-sm font-medium text-gray-700 text-center">確かめ {{ vein.confirmStreak.value }}/{{ VEIN_ENROLL_CONFIRM_STREAK }}</p>
       <VeinEnrollStrictChoice v-if="vein.strictChoice.value" :choice="vein.strictChoice.value" @choose="vein.chooseStrict" />
       <!-- 直前の 1 回の撮影の明るさ (撮れなかった回も)。暗い・明るすぎるときは置き方の案内 -->
       <p
@@ -213,7 +214,7 @@ function next() {
       >
         明るさ {{ vein.brightness.value.gray }}: {{ VEIN_BRIGHTNESS_TEXT[vein.brightness.value.level] }}
       </p>
-      <!-- 撮った枚ごとの判定 (○ = 本人の他の枚と合う / × = 抜いた / … = まだ決められない / 確認の撮影 = 6 枚の後の照合の撮影) と、あと何枚か -->
+      <!-- 撮った枚ごとの判定 (○ = 本人の他の枚と合う / × = 抜いた / … = まだ決められない / 確認の撮影 = 6 枚の後の確かめの照合の撮影 (記録に入れない)) と、あと何枚か -->
       <!-- 1 枚 1 行だと縦の短い画面で下が隠れるので、短い行は横に並べる (長い × の行は 1 行を取る) -->
       <div v-if="vein.shots.value.length" data-testid="vein-shots" class="mt-2 text-sm">
         <ul class="flex flex-wrap gap-x-4 gap-y-0.5">

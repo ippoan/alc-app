@@ -4,7 +4,7 @@ import { initApi, getEmployees, getEmployeeByNfcId, uploadFacePhoto, updateEmplo
 import { getFaceDescriptor } from '~/utils/face-db'
 import { employeeNotFoundByNfc, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 import { FACE_MODEL_VERSION } from '~/composables/useFaceDetection'
-import { veinEnrollCompareText } from '~/utils/vein-enroll-score'
+import { veinEnrollCompareText, VEIN_ENROLL_CONFIRM_STREAK } from '~/utils/vein-enroll-score'
 
 const config = useRuntimeConfig()
 const { isAuthenticated, isLoading, accessToken, deviceTenantId, refreshAccessToken } = useAuth()
@@ -89,6 +89,7 @@ const veinRegistering = vein.registering
 const veinError = vein.error
 const veinNotice = vein.notice
 const veinStrictChoice = vein.strictChoice
+const veinConfirmStreak = vein.confirmStreak
 const veinRegistered = vein.registered
 const veinBaselineCompare = vein.baselineCompare
 const veinDisabledReason = vein.disabledReason
@@ -193,6 +194,9 @@ watch(() => selectedEmployee.value?.id, () => vein.reset())
               </p>
               <p v-if="veinNotice" class="mt-2 text-sm text-blue-700 text-center">
                 {{ veinNotice }}
+              </p>
+              <p v-if="veinConfirmStreak !== null" data-testid="vein-confirm-streak" class="mt-1 text-sm font-medium text-gray-700 text-center">
+                確かめ {{ veinConfirmStreak }}/{{ VEIN_ENROLL_CONFIRM_STREAK }}
               </p>
               <VeinEnrollStrictChoice v-if="veinStrictChoice" :choice="veinStrictChoice" @choose="vein.chooseStrict" />
               <p v-if="veinError" class="mt-2 text-sm text-red-600 text-center whitespace-pre-line">
