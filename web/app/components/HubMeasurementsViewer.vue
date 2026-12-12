@@ -136,6 +136,8 @@ interface SessionRow {
   tenkoSessionStatus: string | null
   /** 点呼に結ばれた測定の id (点呼タブの行だけ。点呼の `measurement_id`)。無ければ null で、近い時刻の測定を探す */
   measurementId?: string | null
+  /** 点呼を中断・取消したときの理由 (点呼タブの行だけ。点呼の `cancel_reason`。中断も取消もここに入る) */
+  tenkoCancelReason?: string | null
 }
 
 /**
@@ -145,6 +147,13 @@ interface SessionRow {
  * 画面が途中で止まった・離れた・読み込み直された回 (2026-11-13 の実例は体温の後で止まり、
  * 4 分後の読み込み直しで消えた)。ハブにアルコールが届いているかで、どこまで進んだかを分ける。
  */
+/** 中断中・取消の点呼の表示名。それ以外 (進行中・完了等) は null */
+function stoppedLabel(row: SessionRow): string | null {
+  if (row.tenkoSessionStatus === 'interrupted') return '中断中'
+  if (row.tenkoSessionStatus === 'cancelled') return '取消'
+  return null
+}
+
 function incompleteReason(row: SessionRow): string | null {
   if (row.tenkoMethod || !row.measurementStatus || row.measurementStatus === 'completed') return null
   return row.alcohol
@@ -293,6 +302,7 @@ function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
     tenkoSessionId: s.id,
     tenkoSessionStatus: s.status,
     measurementId: s.measurement_id ?? null,
+    tenkoCancelReason: s.cancel_reason ?? null,
   }
   for (const item of hub) addItem(row, item)
   return row
@@ -805,6 +815,10 @@ onMounted(() => {
                     <div class="mt-1 text-xs text-red-700" data-testid="hub-tenko-incomplete-reason">{{ incompleteReason(row) }}</div>
                   </template>
                   <span v-else class="whitespace-nowrap">{{ row.tenkoMethod ?? '—' }}</span>
+                  <template v-if="stoppedLabel(row)">
+                    <span class="ml-1 px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-800 whitespace-nowrap" data-testid="hub-tenko-stopped">{{ stoppedLabel(row) }}</span>
+                    <div v-if="row.tenkoCancelReason" class="mt-1 text-xs text-orange-700" data-testid="hub-tenko-stop-reason">理由: {{ row.tenkoCancelReason }}</div>
+                  </template>
                 </td>
                 <td v-if="scope !== 'timecard'" class="px-2 py-2 whitespace-nowrap text-gray-700" data-testid="hub-tenko-location">
                   {{ row.tenkoLocation ?? '—' }}
