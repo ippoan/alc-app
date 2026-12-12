@@ -1,10 +1,13 @@
 /**
- * 指静脈の個体値の計測 (端末ごとの癖) の計算 (Refs ippoan/alc-app-s3#352)。
+ * 指静脈の診断 (旧「個体値の計測」。端末ごとの癖と、1 回ごとに照合・登録が外れる理由) の計算
+ * (Refs ippoan/alc-app-s3#352 #390)。
  *
- * 同じ人が同じ端末で何度か置き、1 回ごとに「モジュールの判定」「サーバーの本人との判定 (点数・規則・位置のずれ)」
- * 「撮れ方の明るさ (`VEIN CAPLOG`)」を並べて、端末の平均と散らばりを出す。ロジックだけ (画面は
- * `components/VeinDeviceProfilePanel.vue`、手順は `composables/useVeinDeviceProfile.ts`)。生体データは扱わない
+ * 同じ人が同じ端末で何度か置き、1 回ごとに「モジュールの判定 (点数・`VEIN MATCHLOG`)」「サーバーの本人との判定
+ * (点数・規則・位置のずれ・記録の各枚・上位 10 人)」「撮れ方の明るさ (`VEIN CAPLOG`)」を並べて、端末の平均と散らばりを出す。
+ * ロジックだけ (画面は `components/VeinDeviceProfilePanel.vue`、手順は `composables/useVeinDeviceProfile.ts`)。生体データは扱わない
  */
+
+import type { VeinShotDetailEntry, VeinShotTop10 } from '~/utils/api'
 
 /** `VEIN CAPLOG` の 1 行から読む撮れ方 (記録用 = 1 枚目、照合用 = 2 枚目) */
 export interface VeinCapLog {
@@ -40,6 +43,64 @@ export function parseVeinCapLog(line: string): VeinCapLog | null {
   }
 }
 
+/** `VEIN MATCHLOG` の `-><規則>:<id>, <n>,<s0>,<s1>,<s2>,<点数>` の 1 行 (静脈の層が点数を付けた相手) */
+export interface VeinMatchLogRow {
+  /** `1:1` / `1:N` (前に付かなければ null) */
+  mode: string | null
+  rule: string
+  id: number
+  n: number
+  /** 点数の前の 3 つ (モジュールの閾値) */
+  thresholds: [number, number, number]
+  score: number
+}
+
+/** `VEIN MATCHLOG` の 1 行から読むモジュールの照合の跡 */
+export interface VeinMatchLog {
+  rows: VeinMatchLogRow[]
+  /** `PS_Search OK:FV=<id>(…),FP=<id>` (OK のときの静脈の層・指紋互換の層が当てた枠)。FAIL は ok=false。無ければ null */
+  search: { ok: boolean; fv: number | null; fp: number | null } | null
+  /** `USER:<id>` / `###1:USER:<id>` の id (出た順) */
+  users: number[]
+  /** `<n>-NO:<k>` の k (照合の撮影を書いた覚えの位置)。無ければ null */
+  studyIndex: number | null
+}
+
+/**
+ * `VEIN MATCHLOG …` を読む (書式は ippoan/alc-app-s3 の docs/console-protocol.md の `VEIN IDENTIFY`)。行の中を探す
+ * (シリアルの行は原子的でなく、ログ行の途中に連結されることがある)。MATCHLOG でない行は null
+ */
+export function parseVeinMatchLog(line: string): VeinMatchLog | null {
+  const at = line.indexOf('VEIN MATCHLOG')
+  if (at < 0) return null
+  const body = line.slice(at + 'VEIN MATCHLOG'.length)
+  const rows = [...body.matchAll(/(1:[1N])?->([A-Z]):(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)/g)].map(m => ({
+    mode: m[1] ?? null,
+    rule: m[2]!,
+    id: Number(m[3]),
+    n: Number(m[4]),
+    thresholds: [Number(m[5]), Number(m[6]), Number(m[7])] as [number, number, number],
+    score: Number(m[8]),
+  }))
+  const ok = /PS_Search OK:FV=(\d+)[^,|]*,FP=(\d+)/.exec(body)
+  const search = ok
+    ? { ok: true, fv: Number(ok[1]), fp: Number(ok[2]) }
+    : /PS_Search FAIL/.test(body) ? { ok: false, fv: null, fp: null } : null
+  const users = [...body.matchAll(/USER:(\d+)/g)].map(m => Number(m[1]))
+  const no = /\d+-NO:(\d+)/.exec(body)
+  return { rows, search, users, studyIndex: no ? Number(no[1]) : null }
+}
+
+/** モジュールの判定の応答 (`VEIN IDENTIFIED <id> SCORE= TH= VIA= THS= FV= FP=`)。古いファームで読めない項目は null */
+export interface VeinModuleJudgment {
+  id: number | null
+  score: number | null
+  thresholds: readonly number[] | null
+  via: 'FV' | 'FP' | null
+  fvSlot: number | null
+  fpSlot: number | null
+}
+
 /** 1 回置いた結果 */
 export interface VeinProfileShot {
   /** 何回目か (1 から) */
@@ -57,6 +118,16 @@ export interface VeinProfileShot {
   cap: VeinCapLog | null
   /** 送信・読み取りの失敗 (無ければ null) */
   error: string | null
+  /** モジュールの応答の点数など (撮れなかった回は null) */
+  moduleJudgment?: VeinModuleJudgment | null
+  /** 同じ回の `VEIN MATCHLOG` (届かなければ null) */
+  matchLog?: VeinMatchLog | null
+  /** サーバーの粗い位置合わせの点数 (無ければ null) */
+  coarse?: number | null
+  /** サーバーが本人の記録の 1 枚ずつと比べた結果 (古いサーバーは空) */
+  entries?: VeinShotDetailEntry[]
+  /** サーバーの上位 10 人 (古いサーバーは null) */
+  top10?: VeinShotTop10 | null
 }
 
 /** 平均と散らばり (標本が無ければ null) */

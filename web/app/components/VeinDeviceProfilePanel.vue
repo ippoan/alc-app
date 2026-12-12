@@ -1,15 +1,17 @@
 <script setup lang="ts">
 /**
- * 指静脈の個体値の計測 (Refs ippoan/alc-app-s3#352)。運行者のキオスク・血圧測定台・運行管理者の席から開く。
+ * 指静脈の診断 (旧「個体値の計測」。Refs ippoan/alc-app-s3#352 #390)。どの画面のハンバーガーからも開く
+ * (運行者・血圧測定台・運行管理者の席・点呼受付・システム管理・汎用管理)。
  *
- * この端末のモジュールに入っている乗務員を選び、同じ指を何度か置いてもらって、端末の癖 (置いた位置のずれ・点数・明るさ) を
- * 平均と散らばりで出す。手順は `useVeinDeviceProfile`、計算は `utils/vein-device-profile.ts`。ここは表示だけ。
- * 照合の結果で画面は進まず、登録の記録にも触らない。撮った回はサーバーの認証ログにも残る
+ * 乗務員を選び、同じ指を何度か置いてもらって、1 回ごとに照合が外れる理由 (撮れ方の明るさ・モジュールの判定と動作記録・
+ * サーバーの本人の記録の各枚との点数・上位 10 人) と、端末の癖 (位置のずれ・点数・明るさの平均と散らばり) を出す。
+ * 選んだ人の 24 時間以内の登録の失敗も並べる。手順は `useVeinDeviceProfile`、計算は `utils/vein-device-profile.ts`。
+ * ここは表示だけ。照合の結果で画面は進まず、登録の記録にも触らない。確かめの撮影はどこにも保存しない
  */
 import type { ApiEmployee } from '~/types'
 import { getEmployees, getPendingVeinModuleTemplates, type RequestTokenScope } from '~/utils/api'
 import { loadVeinModuleEntries, type VeinModuleEntry } from '~/utils/vein-db'
-import { formatVeinStat } from '~/utils/vein-device-profile'
+import { formatVeinStat, type VeinProfileShot } from '~/utils/vein-device-profile'
 import { VEIN_PROFILE_DEFAULT_COUNT, VEIN_PROFILE_NO_APPROVED, useVeinDeviceProfile } from '~/composables/useVeinDeviceProfile'
 
 const props = withDefaults(defineProps<{
@@ -35,6 +37,11 @@ const employeeId = ref('')
 /** 承認待ちの乗務員 (サーバーに承認済みの記録が無く、サーバーでは比べられない) */
 const pendingIds = ref(new Set<string>())
 const count = ref(VEIN_PROFILE_DEFAULT_COUNT)
+/** 乗務員の一覧が読めなかった (端末の登録・ログインが無い画面) */
+const employeesError = ref(false)
+
+// 選んだ人の登録の失敗を読む (計り終えたときは手順の側が読み直す)
+watch(employeeId, id => measure.loadTrails(id))
 
 onMounted(async () => {
   // 承認待ちの人も出す (計測はサーバーの本人の記録と比べるだけで、承認は関係しない)
@@ -46,7 +53,8 @@ onMounted(async () => {
     others.value = emps.filter(e => !inModule.has(e.id)).sort((a, b) => a.name.localeCompare(b.name, 'ja'))
   }
   catch {
-    // 名前が引けなくても ID で選べる
+    // 名前が引けなくても ID で選べる。未ログインの画面 (汎用管理) では一覧そのものが読めない
+    employeesError.value = true
   }
   try {
     pendingIds.value = new Set((await getPendingVeinModuleTemplates(props.scope)).map(p => p.employee_id))
@@ -87,17 +95,63 @@ const guideText = computed(() => {
 
 const MODULE_LABEL = { self: '本人', other: '別の人', none: '不一致' } as const
 const p = computed(() => measure.profile.value)
+
+/** 上位 10 人・登録の失敗の相手の出し方: 氏名 + 社員 ID の頭 8 文字 */
+function who(id: string): string {
+  return `${names.value.get(id) ?? '(名前不明)'} ${id.slice(0, 8)}`
+}
+const dash = (v: number | string | null | undefined) => v ?? '—'
+const scoresText = (s: readonly number[] | null | undefined) => s ? s.join('/') : '—'
+
+function moduleText(s: VeinProfileShot): string {
+  const m = s.moduleJudgment
+  if (!m) return '—'
+  return [
+    `${MODULE_LABEL[s.module]}${m.id !== null ? ` (枠 ${m.id})` : ''}`,
+    `点数 ${dash(m.score)}`,
+    `閾値 ${scoresText(m.thresholds)}`,
+    `経路 ${dash(m.via)}`,
+    `FV ${dash(m.fvSlot)} FP ${dash(m.fpSlot)}`,
+  ].join('　')
+}
+
+/** `VEIN MATCHLOG` の読めた部分 (点数を付けた相手・検索の結果・覚えの位置) */
+function matchLogText(s: VeinProfileShot): string[] {
+  const l = s.matchLog
+  if (!l) return ['動作記録なし']
+  return [
+    ...l.rows.map(r => `${r.mode ?? ''}→${r.rule}:${r.id} 点数 ${r.score} (閾値 ${r.thresholds.join('/')})`),
+    l.search ? (l.search.ok ? `検索 OK FV=${l.search.fv} FP=${l.search.fp}` : '検索 FAIL') : '',
+    l.users.length > 0 ? `USER ${l.users.join(', ')}` : '',
+    l.studyIndex !== null ? `覚え NO:${l.studyIndex}` : '',
+  ].filter(x => x !== '')
+}
+
+function capText(s: VeinProfileShot): string {
+  const c = s.cap
+  if (!c) return '—'
+  return `記録用 ${dash(c.recordGray)} (${c.recordTries} 回)　照合用 ${dash(c.matchGray)} (${c.matchTries} 回)${c.lineW ? '　線の途切れ' : ''}`
+}
+
+const REASON_LABEL: Record<string, string> = {
+  not_enough: '揃った枚数が足りない',
+  others_unavailable: '他の人と比べられなかった',
+  collision: '他の人と似ている',
+}
+const VERDICT_LABEL: Record<string, string> = { ok: '良', self: '自分の他の枚と合わない', other: '他の人と似ている' }
+const trailTime = (ms: number) => new Date(ms).toLocaleString('ja-JP')
 </script>
 
 <template>
   <div class="space-y-4" data-testid="vein-profile">
     <div class="flex items-center justify-between">
-      <h2 class="text-lg font-bold text-gray-800">指静脈の個体値の計測</h2>
+      <h2 class="text-lg font-bold text-gray-800">指静脈の診断</h2>
       <button class="text-sm text-blue-700 hover:underline" data-testid="vein-profile-close" @click="emit('close')">{{ closeLabel }}</button>
     </div>
     <p class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-      同じ人が、この端末で同じ指を何度か置きます。置いた位置のずれ・点数・明るさの平均から、この端末の癖を見ます。
-      照合の結果で画面は進まず、登録の記録も変えません
+      本人が分かっている人に、この端末で同じ指を何度か置いてもらいます。1 回ごとに、撮れ方・モジュールの判定・サーバーの
+      本人の記録との点数・近い人の上位 10 人を出し、照合や登録が外れる理由を確かめます。照合の結果で画面は進まず、
+      登録の記録も変えません。ここで撮った指はどこにも保存しません
     </p>
     <p v-if="disabledReason" class="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800" data-testid="vein-profile-disabled">
       {{ disabledReason }}
@@ -121,6 +175,9 @@ const p = computed(() => measure.profile.value)
         <input v-model.number="count" type="number" min="1" max="30" class="mt-1 w-full rounded-md border border-gray-300 px-2 py-2" :disabled="measure.busy.value" data-testid="vein-profile-count">
       </label>
     </div>
+    <p v-if="employeesError" class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-testid="vein-profile-employees-error">
+      乗務員の一覧を読めません。この端末の登録 (ログイン) が要ります
+    </p>
     <p v-if="noApprovedWarning" class="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800" data-testid="vein-profile-pending-warning">
       この人の指静脈の記録は承認待ちです (どこかの端末で登録し直した直後など)。サーバーに比べる相手が無いので、
       サーバーの判定・点数・位置のずれは出ません (モジュールの判定だけ出ます)。承認してから計ってください
@@ -177,5 +234,99 @@ const p = computed(() => measure.profile.value)
         </tbody>
       </table>
     </div>
+
+    <section v-for="s in measure.shots.value" :key="`d${s.n}`" class="rounded-lg border bg-white p-3 text-xs space-y-2" :data-testid="`vein-profile-detail-${s.n}`">
+      <h3 class="font-bold text-gray-800 text-sm">{{ s.n }} 回目の詳細</h3>
+      <p><span class="text-gray-500">撮れ方:</span> {{ capText(s) }}</p>
+      <p><span class="text-gray-500">モジュール:</span> {{ moduleText(s) }}</p>
+      <p data-testid="vein-profile-matchlog"><span class="text-gray-500">動作記録:</span> {{ matchLogText(s).join(' ／ ') }}</p>
+      <p>
+        <span class="text-gray-500">サーバー:</span>
+        本人と{{ s.server === 'match' ? '一致' : s.server === 'nomatch' ? '不一致' : '—' }}　点数 {{ scoresText(s.scores) }}　粗 {{ dash(s.coarse) }}　規則 {{ dash(s.rule) }}
+      </p>
+      <table v-if="s.entries && s.entries.length > 0" class="w-full text-left border-collapse" data-testid="vein-profile-entries">
+        <caption class="text-left text-gray-500">本人の記録の 1 枚ずつ</caption>
+        <thead>
+          <tr class="border-b text-gray-600">
+            <th class="pr-2">枚</th><th class="pr-2">点数</th><th class="pr-2">粗</th><th class="pr-2">規則</th><th class="pr-2">照合</th><th class="pr-2">合格</th>
+            <th class="pr-2">dx</th><th class="pr-2">dy</th><th>重なり</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="e in s.entries" :key="e.index" class="border-b" :class="e.pass ? 'text-green-800' : ''">
+            <td class="pr-2">{{ e.index + 1 }}</td>
+            <td class="pr-2">{{ scoresText(e.scores) }}</td>
+            <td class="pr-2">{{ dash(e.coarse) }}</td>
+            <td class="pr-2">{{ dash(e.rule) }}</td>
+            <td class="pr-2">{{ e.verified ? '○' : '×' }}</td>
+            <td class="pr-2">{{ e.pass ? '○' : '×' }}</td>
+            <td class="pr-2">{{ dash(e.shift?.dx) }}</td>
+            <td class="pr-2">{{ dash(e.shift?.dy) }}</td>
+            <td>{{ dash(e.shift?.overlap) }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <template v-if="s.top10">
+        <p class="text-gray-500">上位 10 人 (判定 {{ s.top10.result }}{{ s.top10.error ? ` / ${s.top10.error}` : '' }})</p>
+        <table v-if="s.top10.candidates.length > 0" class="w-full text-left border-collapse" data-testid="vein-profile-top10">
+          <thead>
+            <tr class="border-b text-gray-600">
+              <th class="pr-2">順位</th><th class="pr-2">乗務員</th><th class="pr-2">点数</th><th class="pr-2">粗</th><th class="pr-2">規則</th><th>一致</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="c in s.top10.candidates"
+              :key="c.rank"
+              class="border-b"
+              :class="c.is_self ? 'bg-amber-100 font-bold' : ''"
+              :data-self="c.is_self ? 'true' : undefined"
+            >
+              <td class="pr-2">{{ c.rank }}</td>
+              <td class="pr-2">{{ who(c.employee_id) }}{{ c.is_self ? ' (本人)' : '' }}</td>
+              <td class="pr-2">{{ scoresText(c.scores) }}</td>
+              <td class="pr-2">{{ dash(c.coarse) }}</td>
+              <td class="pr-2">{{ dash(c.rule) }}</td>
+              <td>{{ c.matched ? '○' : '×' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
+    </section>
+
+    <section v-if="employeeId !== ''" class="rounded-lg border bg-white p-3 text-xs space-y-2" data-testid="vein-profile-trails">
+      <h3 class="font-bold text-gray-800 text-sm">登録の失敗 (24 時間以内)</h3>
+      <p v-if="measure.trailsError.value" class="text-amber-800" data-testid="vein-profile-trails-error">
+        登録の失敗の履歴を読めません ({{ measure.trailsError.value }})
+      </p>
+      <p v-else-if="measure.trailsLoading.value" class="text-gray-500">読み込み中…</p>
+      <p v-else-if="measure.trails.value.length === 0" class="text-gray-500" data-testid="vein-profile-trails-empty">24 時間以内の登録の失敗はありません</p>
+      <table v-else class="w-full text-left border-collapse" data-testid="vein-profile-trails-table">
+        <thead>
+          <tr class="border-b text-gray-600">
+            <th class="pr-2">日時</th><th class="pr-2">理由</th><th class="pr-2">撮影</th><th class="pr-2">残った</th>
+            <th class="pr-2">1 枚ごと</th><th class="pr-2">他人に近かった枚</th><th class="pr-2">撮影の保存</th><th>番号</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="t in measure.trails.value" :key="`${t.run_id}-${t.created_at_ms}`" class="border-b align-top">
+            <td class="pr-2 whitespace-nowrap">{{ trailTime(t.created_at_ms) }}</td>
+            <td class="pr-2">{{ REASON_LABEL[t.reason ?? ''] ?? dash(t.reason) }}</td>
+            <td class="pr-2">{{ dash(t.shots) }}</td>
+            <td class="pr-2">{{ dash(t.kept) }}</td>
+            <td class="pr-2">
+              <div v-for="r in t.shot_results" :key="r.n">
+                {{ r.n }}: {{ VERDICT_LABEL[r.verdict] ?? r.verdict }}<template v-if="r.rival"> ({{ who(r.rival.employee_id) }} {{ scoresText(r.rival.scores) }})</template>
+              </div>
+            </td>
+            <td class="pr-2">
+              <div v-for="(x, i) in t.near" :key="i">{{ x.shot }} 枚目: {{ who(x.employee_id) }} {{ scoresText(x.scores) }}</div>
+            </td>
+            <td class="pr-2">{{ t.has_shot_images ? '有り' : '無し' }}</td>
+            <td>{{ t.run_id ? t.run_id.slice(0, 8) : '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
   </div>
 </template>

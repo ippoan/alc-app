@@ -120,7 +120,8 @@ import {
   getVeinModuleTemplates,
   getVeinAuthLogEnabled,
   postVeinAuthShot,
-  postVeinAuthShotJudged,
+  postVeinShotDetail,
+  getVeinEnrollTrails,
   postVeinVerifyShot,
   getVeinModuleTemplate,
   identifyVein,
@@ -1471,6 +1472,41 @@ describe.skipIf(isLive)('api', () => {
       })
     })
 
+    it.skipIf(isLive)('★ postVeinShotDetail は verify-shot に detail: true を付けて送り、詳細をそのまま返す (auth-shots は呼ばない)', async () => {
+      const detail = {
+        matched: false, rule: null, scores: [40, 41, 50], coarse: 3,
+        entries: [{ index: 0, scores: [40, 41, 50], coarse: 3, rule: null, verified: false, pass: false, shift: { dx: 1, dy: -2, overlap: 800, overlap0: 600 } }],
+        top10: { result: 'nomatch', error: null, logic_version: 'v', candidates: [] },
+        logic_version: 'v',
+      }
+      stubOk(detail)
+      let got: unknown
+      await callApi(async () => { got = await postVeinShotDetail('e1', new Uint8Array([0xDE, 0xAD])) })
+      assertMock(() => {
+        expect(got).toEqual(detail)
+        expect(mockFetch).toHaveBeenCalledTimes(1)
+        expect(mockFetch.mock.calls[0][0]).toBe('https://api.example.com/api/vein/verify-shot')
+        expect(JSON.parse((mockFetch.mock.calls[0][1] as RequestInit).body as string)).toEqual({ employee_id: 'e1', shot: '3q0=', detail: true })
+      })
+    })
+
+    it.skipIf(isLive)('getVeinEnrollTrails は GET /api/vein/enroll-reports に employee_id と limit を付け、reports を返す (無ければ空)', async () => {
+      const report = { run_id: 'r1', created_at_ms: 1, device_id: null, reason: 'not_enough', shots: 5, kept: 2, line: null, outcome: null, shot_results: [], near: [], has_shot_images: true }
+      stubOk({ reports: [report] })
+      let got: unknown
+      await callApi(async () => { got = await getVeinEnrollTrails('e1', 5) })
+      assertMock(() => {
+        expect(got).toEqual([report])
+        expect(mockFetch.mock.calls[0][0]).toBe('https://api.example.com/api/vein/enroll-reports?employee_id=e1&limit=5')
+      })
+      stubOk({})
+      await callApi(async () => { got = await getVeinEnrollTrails('e1') })
+      assertMock(() => {
+        expect(got).toEqual([])
+        expect(mockFetch.mock.calls[1][0]).toBe('https://api.example.com/api/vein/enroll-reports?employee_id=e1&limit=10')
+      })
+    })
+
     it.skipIf(isLive)('postVeinAuthShot は POST /api/vein/auth-shots で、撮影を base64 にして送る', async () => {
       stubOk({})
       await callApi(() => postVeinAuthShot({
@@ -1518,25 +1554,6 @@ describe.skipIf(isLive)('api', () => {
       expect(await postVeinAuthShot(body)).toEqual(shift)
       stubOk({ id: 's2', judgment: { candidates: [] } })
       expect(await postVeinAuthShot(body)).toBeNull()
-    })
-
-    it.skipIf(isLive)('postVeinAuthShotJudged は本人との判定 (結果・点数・規則・ずれ) を返す (判定が無ければ null)', async () => {
-      const body = {
-        employee_id: 'e1',
-        shot: new Uint8Array([0xDE]),
-        module: { result: 'IDENTIFIED' as const, slot: 10, hit: 'self' as const, score: 70, thresholds: [60, 67, 80] },
-        firmware: null,
-        captured_at: '2026-11-06T00:00:00.000Z',
-      }
-      const shift = { entry: 2, dx: -3, dy: 1, overlap: 700, overlap0: 600 }
-      stubOk({ id: 's1', judgment: { result: 'match', candidates: [{ employee_id: 'e1', matched: true, scores: [60, 61, 80], rule: 'A', shift }] } })
-      expect(await postVeinAuthShotJudged(body)).toEqual({ result: 'match', scores: [60, 61, 80], rule: 'A', shift, error: null })
-      stubOk({ id: 's2', judgment: { result: 'nomatch', candidates: [] } })
-      expect(await postVeinAuthShotJudged(body)).toEqual({ result: 'nomatch', scores: null, rule: null, shift: null, error: null })
-      stubOk({ id: 's4', judgment: { result: 'error', candidates: [], error: 'no_approved_record' } })
-      expect(await postVeinAuthShotJudged(body)).toEqual({ result: 'error', scores: null, rule: null, shift: null, error: 'no_approved_record' })
-      stubOk({ id: 's3' })
-      expect(await postVeinAuthShotJudged(body)).toBeNull()
     })
 
     it.skipIf(isLive)('getVeinModuleTemplates は query を付けずに全件を取る (pick は送らない)', async () => {

@@ -1266,11 +1266,11 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     expect(wrapper.findComponent(VeinRegistration).exists()).toBe(true)
   })
 
-  it('★ 指静脈の個体値の計測もメニューに出て (dev の印が無い端末でも)、閉じると通常点呼へ戻る', async () => {
+  it('★ 指静脈の診断もメニューに出て (dev の印が無い端末でも)、閉じると通常点呼へ戻る', async () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
-    expect(menuLabels(wrapper)).toContain('指静脈の個体値の計測')
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '指静脈の個体値の計測')!.trigger('click')
+    expect(menuLabels(wrapper)).toContain('指静脈の診断')
+    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '指静脈の診断')!.trigger('click')
     await nextTick()
     expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(true)
     wrapper.findComponent(VeinDeviceProfilePanel).vm.$emit('close')
@@ -1713,10 +1713,10 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
     })
 
-    it('★ 運行管理者タブのハンバーガーから指静脈の個体値の計測を開け (運行管理者席の鍵)、閉じると RoleAuthGate に戻る', async () => {
+    it('★ 運行管理者タブのハンバーガーから指静脈の診断を開け (運行管理者席の鍵)、閉じると RoleAuthGate に戻る', async () => {
       wrapper = await mountIndex('/?role=manager')
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
-      expect(wrapper.find('[data-testid="manager-menu-vein-profile"]').text()).toBe('指静脈の個体値の計測')
+      expect(wrapper.find('[data-testid="manager-menu-vein-profile"]').text()).toBe('指静脈の診断')
       await wrapper.find('[data-testid="manager-menu-vein-profile"]').trigger('click')
       await nextTick()
       const panel = wrapper.findComponent(VeinDeviceProfilePanel)
@@ -2189,5 +2189,51 @@ describe('pages/index — この端末に血圧計が無くても自動点呼は
     expect(demo()).toBe(true)
     await clickMenuItem(wrapper, 'デバイス設定')
     expect(demo()).toBe(false)
+  })
+})
+
+describe('pages/index — システム管理者・汎用管理の画面のハンバーガー (指静脈の診断。Refs ippoan/alc-app-s3#390)', () => {
+  let wrapper: VueWrapper | null = null
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+  })
+
+  it.each([
+    ['admin', 'システム管理者の画面'],
+    ['general', '汎用管理の画面'],
+  ] as const)('★ %s の画面のハンバーガーから指静脈の診断を開け、閉じると%sへ戻る', async (role, home) => {
+    wrapper = await mountIndex(`/?role=${role}`)
+    const homeShown = () => role === 'admin'
+      ? wrapper!.findComponent(RoleAuthGate).exists()
+      // 汎用管理は未ログイン (この試験の useAuth) なのでログインの案内が出る
+      : wrapper!.text().includes('Google アカウントまたは LINE WORKS でログインしてください')
+    expect(homeShown()).toBe(true)
+    await wrapper.find('[data-testid="office-menu-button"]').trigger('click')
+    expect(wrapper.find('[data-testid="office-menu-home"]').text()).toBe(home)
+    expect(wrapper.find('[data-testid="office-menu-vein-profile"]').text()).toBe('指静脈の診断')
+    await wrapper.find('[data-testid="office-menu-vein-profile"]').trigger('click')
+    await nextTick()
+    const panel = wrapper.findComponent(VeinDeviceProfilePanel)
+    expect(panel.exists()).toBe(true)
+    expect(panel.props('closeLabel')).toBe(`${home}に戻る`)
+    expect(homeShown()).toBe(false)
+    panel.vm.$emit('close')
+    await nextTick()
+    expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(false)
+    expect(homeShown()).toBe(true)
+  })
+
+  it('役割を切り替えると、開いていた診断は閉じて各役割の画面に戻る。運行者・席の画面にはこのメニューを出さない', async () => {
+    wrapper = await mountIndex('/?role=admin')
+    await wrapper.find('[data-testid="office-menu-button"]').trigger('click')
+    await wrapper.find('[data-testid="office-menu-vein-profile"]').trigger('click')
+    await nextTick()
+    expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(true)
+    await clickRole(wrapper, '汎用管理')
+    expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="office-menu-button"]').exists()).toBe(true)
+    await clickRole(wrapper, '運行管理者')
+    expect(wrapper.find('[data-testid="office-menu-button"]').exists()).toBe(false)
   })
 })

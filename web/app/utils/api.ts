@@ -1174,37 +1174,60 @@ function authShotBody(shot: VeinAuthShot): string {
   return JSON.stringify({ ...shot, shot: bytesToBase64(shot.shot) })
 }
 
-/** 認証ログを送ったときにサーバーが返す本人との判定 (先頭の候補の点数・規則・位置のずれ) */
-export interface VeinAuthJudgment {
-  /** `match` / `again` / `nomatch` / `error` */
-  result: string
-  /** `chara_verify` の s0, s1, s2 (候補が無ければ null) */
-  scores: [number, number, number] | null
-  /** 通した規則 (`A` / `B` / `C`。古いサーバー・不一致は null) */
-  rule: string | null
-  shift: VeinShotShift | null
-  /** 判定できなかった理由 (`result` が `error` のとき。例 `no_approved_record` = 本人の承認済みの記録が無い) */
-  error: string | null
-}
-
-/**
- * 認証ログを 1 件送り、本人との判定を返す (指静脈の個体値の計測が使う)。対象外のテナントの 204・判定の無い
- * 古いサーバーは null
- */
-export async function postVeinAuthShotJudged(shot: VeinAuthShot, scope: RequestTokenScope = 'default'): Promise<VeinAuthJudgment | null> {
-  type Candidate = { scores?: [number, number, number]; rule?: string; shift?: VeinShotShift }
-  const res = await request<{ judgment?: { result?: string; candidates?: Candidate[]; error?: string | null } } | undefined>('/api/vein/auth-shots', { method: 'POST', body: authShotBody(shot) }, scope)
-  const j = res?.judgment
-  if (!j?.result) return null
-  const c = j.candidates?.[0]
-  return { result: j.result, scores: c?.scores ?? null, rule: c?.rule ?? null, shift: c?.shift ?? null, error: j.error ?? null }
-}
-
 /** 本人の記録とだけ比べた 1:1 の結果 (`POST /api/vein/verify-shot`)。記録が無い人は matched=false・rule/scores は null */
 export interface VeinVerifyShotResult {
   matched: boolean
   rule: string | null
   scores: [number, number, number] | null
+  /** 粗い位置合わせの点数 (古いサーバーは無し) */
+  coarse?: number | null
+}
+
+/** `detail: true` の verify-shot の、本人の記録の 1 枚との比べ (Refs ippoan/alc-app-s3#390) */
+export interface VeinShotDetailEntry {
+  /** 記録の中の何枚目か (0 から) */
+  index: number
+  scores: [number, number, number] | null
+  coarse: number | null
+  rule: string | null
+  verified: boolean
+  /** 点数と粗い位置合わせの両方で通ったか */
+  pass: boolean
+  shift: { dx: number; dy: number; overlap: number; overlap0: number } | null
+}
+
+/** `detail: true` の verify-shot の上位 10 人の 1 人 (氏名は返らない。画面が社員一覧から引く) */
+export interface VeinShotTop10Candidate {
+  rank: number
+  employee_id: string
+  /** 名指しした本人か */
+  is_self: boolean
+  scores: [number, number, number] | null
+  coarse: number | null
+  rule: string | null
+  matched: boolean
+}
+
+export interface VeinShotTop10 {
+  result: string
+  error: string | null
+  logic_version: string
+  candidates: VeinShotTop10Candidate[]
+}
+
+/** `detail: true` の verify-shot の応答。古いサーバーは entries / top10 / logic_version が無い */
+export interface VeinShotDetail extends VeinVerifyShotResult {
+  entries?: VeinShotDetailEntry[]
+  top10?: VeinShotTop10 | null
+  logic_version?: string
+}
+
+/**
+ * 撮った 1 本を、本人の承認済みの記録の 1 枚ずつ・テナントの上位 10 人と比べた詳細を受け取る (`POST /api/vein/verify-shot`
+ * の `detail: true`。指静脈の診断が使う。**保存しない** — 認証ログ (`auth-shots`) には残らない。Refs ippoan/alc-app-s3#390)
+ */
+export async function postVeinShotDetail(employeeId: string, shot: Uint8Array, scope: RequestTokenScope = 'default'): Promise<VeinShotDetail> {
+  return request<VeinShotDetail>('/api/vein/verify-shot', { method: 'POST', body: JSON.stringify({ employee_id: employeeId, shot: bytesToBase64(shot), detail: true }) }, scope)
 }
 
 /**
@@ -1323,6 +1346,29 @@ export interface VeinEnrollReport {
    * サーバーが 24 時間だけ置き、失敗の理由を後から確かめる (Refs ippoan/alc-app-s3#390)。成功のときは付けない
    */
   shot_images?: { n: number; shot: string }[]
+}
+
+/** 24 時間以内の登録の失敗の 1 件 (`GET /api/vein/enroll-reports`。撮影は返らない。Refs ippoan/alc-app-s3#390) */
+export interface VeinEnrollTrail {
+  run_id: string | null
+  created_at_ms: number
+  device_id: string | null
+  reason: string | null
+  shots: number | null
+  kept: number | null
+  line: string | null
+  outcome: string | null
+  shot_results: NonNullable<VeinEnrollReport['shot_results']>
+  near: NonNullable<VeinEnrollReport['near']>
+  /** 撮った枚がサーバーに残っているか */
+  has_shot_images: boolean
+}
+
+/** その人の 24 時間以内の登録の失敗を新しい順に読む (`limit` は 1〜50) */
+export async function getVeinEnrollTrails(employeeId: string, limit = 10, scope: RequestTokenScope = 'default'): Promise<VeinEnrollTrail[]> {
+  const q = new URLSearchParams({ employee_id: employeeId, limit: String(limit) })
+  const res = await request<{ reports?: VeinEnrollTrail[] }>(`/api/vein/enroll-reports?${q}`, {}, scope)
+  return res?.reports ?? []
 }
 
 /** 登録の結果を管理者へメールで知らせる (alc-vein-worker)。端末の鍵が要る。`reason` は送らなかった理由 */

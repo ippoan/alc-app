@@ -1,21 +1,23 @@
 /**
- * 指静脈の個体値の計測の手順 (Refs ippoan/alc-app-s3#352)。
+ * 指静脈の診断の手順 (旧「個体値の計測」。Refs ippoan/alc-app-s3#352 #390)。
  *
  * 選んだ乗務員に、同じ端末で `count` 回置いてもらう。1 回ごとに `VEIN IDENTIFY KEEP ALL` (置いた 1 回を撮ってから
- * 照合) を打ち、撮った記録を認証ログとしてサーバーへ送って本人との判定 (点数・規則・位置のずれ) を受け取り、
- * 同じ回の `VEIN CAPLOG` (撮れ方の明るさ) と並べる。計算は `utils/vein-device-profile.ts`。
+ * 照合) を打ち、撮った記録をサーバーの `verify-shot` (`detail: true`) へ送って、本人の記録との判定 (点数・規則・位置のずれ)・
+ * 記録の 1 枚ずつとの比べ・上位 10 人を受け取り、同じ回の `VEIN CAPLOG` (撮れ方の明るさ)・`VEIN MATCHLOG` (モジュールの
+ * 照合の跡) と並べる。計算は `utils/vein-device-profile.ts`。
  *
- * - 照合の結果で画面を進めない・記録を入れ替えない (計測だけ。登録の記録には触らない)
- * - 送る先は普段の認証ログと同じ口 (`POST /api/vein/auth-shots`)。サーバーが端末を鍵から決めるので、
- *   同じ端末の回はサーバーの記録でも端末ごとに引ける
+ * - 照合の結果で画面を進めない・記録を入れ替えない (確かめるだけ。登録の記録には触らない)
+ * - **確かめの撮影は保存しない** — 認証ログ (`POST /api/vein/auth-shots`) には送らない
+ * - 選んだ人の 24 時間以内の登録の失敗 (`GET /api/vein/enroll-reports`) も読む
  * - 生体データは画面に出さない
  */
 
 import { computed, ref } from 'vue'
-import { postVeinAuthShotJudged, type RequestTokenScope } from '~/utils/api'
+import { getVeinEnrollTrails, postVeinShotDetail, type RequestTokenScope, type VeinEnrollTrail } from '~/utils/api'
 import { loadVeinModuleEntries } from '~/utils/vein-db'
 import { onVeinLine } from '~/utils/vein-line-log'
-import { parseVeinCapLog, summarizeVeinProfile, type VeinCapLog, type VeinProfileShot } from '~/utils/vein-device-profile'
+import type { VeinShotDetailEntry } from '~/utils/api'
+import { parseVeinCapLog, parseVeinMatchLog, summarizeVeinProfile, type VeinCapLog, type VeinMatchLog, type VeinProfileShot } from '~/utils/vein-device-profile'
 import type { KeepResult } from '~/utils/vein-module'
 
 /** 1 回ごとの間 (指を離して置き直してもらう) */
@@ -28,12 +30,11 @@ export interface VeinProfilePort {
 
 export type VeinProfileGuide = 'place' | 'again' | 'release' | null
 
-/** サーバーが判定できなかった理由の言い換え。`no_approved_record` は承認待ち (別の端末で登録し直した直後など) */
+/** サーバーに本人の承認済みの記録が無い (承認待ち。別の端末で登録し直した直後など) */
 export const VEIN_PROFILE_NO_APPROVED = 'サーバーに承認済みの記録がありません (承認待ち)。承認してから計ってください'
 
-function judgmentError(code: string | null): string {
-  return code === 'no_approved_record' ? VEIN_PROFILE_NO_APPROVED : `サーバーの判定がエラーでした (${code ?? '理由不明'})`
-}
+/** 読む登録の失敗の件数 */
+export const VEIN_ENROLL_TRAIL_LIMIT = 10
 
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -55,47 +56,46 @@ export function useVeinDeviceProfile(opts: {
 
   async function one(n: number, employeeId: string): Promise<VeinProfileShot> {
     let cap: VeinCapLog | null = null
+    let matchLog: VeinMatchLog | null = null
     const off = onVeinLine((line) => {
-      const got = parseVeinCapLog(line)
-      if (got) cap = got
+      cap = parseVeinCapLog(line) ?? cap
+      matchLog = parseVeinMatchLog(line) ?? matchLog
     })
     const shot: VeinProfileShot = { n, module: 'none', server: null, scores: null, rule: null, dx: null, dy: null, overlap: null, cap: null, error: null }
     try {
       guide.value = 'place'
       const got = await opts.port.identifyKeep(() => { guide.value = 'again' })
+      shot.moduleJudgment = {
+        id: got.id,
+        score: got.score ?? null,
+        thresholds: got.thresholds ?? null,
+        via: got.via ?? null,
+        fvSlot: got.fvSlot ?? null,
+        fpSlot: got.fpSlot ?? null,
+      }
       if (got.id !== null) {
         const entry = (await loadVeinModuleEntries()).find(e => e.moduleId === got.id)
-        // 計測なので承認は見ない (承認待ちの本人の枠に当たっても本人)
+        // 確かめなので承認は見ない (承認待ちの本人の枠に当たっても本人)
         shot.module = entry?.employeeId === employeeId ? 'self' : 'other'
       }
       if (!got.record) {
         shot.error = '撮った記録が届きませんでした (古いファーム)'
         return shot
       }
-      const j = await postVeinAuthShotJudged({
-        employee_id: employeeId,
-        shot: got.record,
-        module: {
-          result: got.id === null ? 'NOMATCH' : 'IDENTIFIED',
-          slot: got.id,
-          hit: shot.module,
-          score: got.score ?? null,
-          thresholds: got.thresholds ?? null,
-        },
-        firmware: got.firmware ?? null,
-        captured_at: new Date().toISOString(),
-      }, opts.scope)
-      if (!j) {
-        shot.error = 'サーバーが判定を返しませんでした (認証ログの対象外のテナント)'
-        return shot
-      }
-      shot.server = j.result
-      if (j.result === 'error') shot.error = judgmentError(j.error)
-      shot.scores = j.scores
-      shot.rule = j.rule
-      shot.dx = j.shift?.dx ?? null
-      shot.dy = j.shift?.dy ?? null
-      shot.overlap = j.shift?.overlap ?? null
+      const d = await postVeinShotDetail(employeeId, got.record, opts.scope)
+      shot.server = d.matched ? 'match' : 'nomatch'
+      shot.scores = d.scores
+      shot.rule = d.rule
+      shot.coarse = d.coarse ?? null
+      shot.entries = d.entries ?? []
+      shot.top10 = d.top10 ?? null
+      // 位置のずれは本人の記録のうちいちばん重なった枚
+      const best = shot.entries.reduce<VeinShotDetailEntry | null>((a, e) => e.shift && (!a?.shift || e.shift.overlap > a.shift.overlap) ? e : a, null)
+      shot.dx = best?.shift?.dx ?? null
+      shot.dy = best?.shift?.dy ?? null
+      shot.overlap = best?.shift?.overlap ?? null
+      // 記録の枚が 1 つも無い = 本人の承認済みの記録が無い (古いサーバーは entries を返さないので判定しない)
+      if (d.entries && d.entries.length === 0) shot.error = VEIN_PROFILE_NO_APPROVED
       return shot
     }
     catch (e) {
@@ -105,6 +105,30 @@ export function useVeinDeviceProfile(opts: {
     finally {
       off()
       shot.cap = cap
+      shot.matchLog = matchLog
+    }
+  }
+
+  /** 選んだ人の 24 時間以内の登録の失敗。読めなければ trailsError に理由 (画面は止めない) */
+  const trails = ref<VeinEnrollTrail[]>([])
+  const trailsError = ref<string | null>(null)
+  const trailsLoading = ref(false)
+  let trailsFor = ''
+  async function loadTrails(employeeId: string): Promise<void> {
+    trailsFor = employeeId
+    trails.value = []
+    trailsError.value = null
+    if (employeeId === '') return
+    trailsLoading.value = true
+    try {
+      const got = await getVeinEnrollTrails(employeeId, VEIN_ENROLL_TRAIL_LIMIT, opts.scope)
+      if (trailsFor === employeeId) trails.value = got
+    }
+    catch (e) {
+      if (trailsFor === employeeId) trailsError.value = messageOf(e)
+    }
+    finally {
+      if (trailsFor === employeeId) trailsLoading.value = false
     }
   }
 
@@ -130,6 +154,8 @@ export function useVeinDeviceProfile(opts: {
       guide.value = null
       busy.value = false
     }
+    // 計り終えたら登録の失敗も読み直す (この間に登録し直した回が入る)
+    await loadTrails(employeeId)
   }
 
   /** 今の回が終わったところで止める */
@@ -137,5 +163,5 @@ export function useVeinDeviceProfile(opts: {
     stopped = true
   }
 
-  return { shots, busy, guide, error, profile, run, stop }
+  return { shots, busy, guide, error, profile, run, stop, trails, trailsError, trailsLoading, loadTrails }
 }

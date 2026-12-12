@@ -507,3 +507,13 @@ branches = true
 [[files]]
 path = "app/utils/vein-auth-log.ts"
 branches = true
+
+# --- 指静脈の診断 (旧「個体値の計測」。Refs ippoan/alc-app-s3#390) ---
+
+[[files]]
+path = "app/utils/vein-device-profile.ts"
+branches = true
+
+[[files]]
+path = "app/composables/useVeinDeviceProfile.ts"
+branches = true
