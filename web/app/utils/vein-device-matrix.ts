@@ -112,13 +112,18 @@ function cellOf(p: MatrixPerson, dev: VeinFleetDevice): MatrixCell {
   const state = d.sync.state
   const entry = dev.entries.find(e => e.employee_id === p.employeeId)
   const { native, generation: onSpot } = nativeMarkOf(d, p.gens, entry)
+  // 枚を外した記録 (R) は登録した端末でも書き直すので native が消える。登録した端末だと分かるように N を残して `g1NR` にする
+  const registeredTrim = !native && d.record_kind === 'trimmed'
+    && (p.gens ?? []).some(g => g.generation === d.generation && sameVeinDevice(g.registered_device_id, dev.device_id))
   const oldVersion = state === 'none' && !canReportSync(dev)
   const sync = oldVersion
     ? `版が古い (画面 ${appVersionText(dev)}): 書き直しの報告を送れない版です`
-    : onSpot !== null ? onSpotText(onSpot) : native ? `N (その場で撮った記録) / ${servedSyncText(d)}` : servedSyncText(d)
+    : onSpot !== null
+      ? onSpotText(onSpot)
+      : native ? `N (その場で撮った記録) / ${servedSyncText(d)}` : registeredTrim ? `N (この端末で登録した世代。外した枚を除いて書き直し) / ${servedSyncText(d)}` : servedSyncText(d)
   return {
     empty: false,
-    abbr: onSpot !== null ? `g${onSpot}` : native ? `${cellLabel(d)}N` : cellLabel(d),
+    abbr: onSpot !== null ? `g${onSpot}` : native ? `${cellLabel(d)}N` : registeredTrim ? cellLabel(d).replace(/R$/, 'NR') : cellLabel(d),
     mark: onSpot !== null ? 'N' : SYNC_MARK[state],
     native,
     state,
