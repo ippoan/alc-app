@@ -271,6 +271,13 @@ const menuTabs = computed(() => [
 // 配列から導出するので、可視側へ移った `bp` を選んでもアイコンは点かない
 const isMenuTabActive = computed(() => menuTabs.value.some(t => t.key === driverSubTab.value))
 
+/** 血圧の測定台の今の段 (`BloodPressureMeasurement` が `step-change` で知らせる) */
+const bpStep = ref<string>('nfc')
+/** 指静脈の診断を全画面で開いている (運行者のタブか、血圧の測定台の段)。その間は画面下の測定ログの帯を出さない (Refs ippoan/alc-app-s3#390) */
+const veinProfileOpen = computed(() =>
+  driverSubTab.value === 'vein_profile' || (driverSubTab.value === 'bp' && bpStep.value === 'vein_profile'),
+)
+
 // URL クエリ同期。`?station=bp` (測定台として起動した印) が元々付いていれば引き継ぐ —
 // 落としても測定台の判定自体は変わらないので詰まりはしないが、リロードするたびに
 // 測定台の印が消える不安定な挙動になる (Refs ippoan/alc-app#353)。
@@ -712,7 +719,7 @@ function onRoleTabClick(role: RoleTab) {
           <DeviceSettings v-if="driverSubTab === 'device'" class="flex-1 min-h-0" />
           <!-- 血圧測定タブ。血圧だけを測る端末はこのタブを start_url に持つ manifest で
                インストールする (Refs ippoan/alc-app-s3#135) -->
-          <BloodPressureMeasurement v-if="driverSubTab === 'bp'" class="flex-1 min-h-0" />
+          <BloodPressureMeasurement v-if="driverSubTab === 'bp'" class="flex-1 min-h-0" @step-change="bpStep = $event" />
           <!-- 指静脈の登録 (血圧測定の画面の入口と同じ画面)。閉じたら通常点呼へ -->
           <div v-if="driverSubTab === 'vein_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
             <VeinRegistration close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
@@ -741,8 +748,10 @@ function onRoleTabClick(role: RoleTab) {
       <!-- 画面共有: タブに関係なく常時フローティング表示 -->
       <ScreenShareSender />
       <FirmwareOtaHost :demo="driverSubTab === 'demo' || driverSubTab === 'remote_demo'" />
-      <!-- 測定ログ: フッターバー (縦画面時のみ。横画面時はサイドバー内) -->
-      <MeasurementLog v-if="!isAndroidLandscape" />
+      <!-- 測定ログ: フッターバー (縦画面時のみ。横画面時はサイドバー内)。
+           指静脈の診断 (運行者のタブ・血圧の測定台の段) は全画面で開くので、下の帯 (「設定」と測定ログの一覧) を出さない
+           (Refs ippoan/alc-app-s3#390) -->
+      <MeasurementLog v-if="!isAndroidLandscape && !veinProfileOpen" />
     </template>
 
     <!-- 横画面: 管理者/admin → 運行者に戻るバー -->

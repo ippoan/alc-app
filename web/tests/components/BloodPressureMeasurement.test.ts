@@ -1283,6 +1283,20 @@ describe('BloodPressureMeasurement — 指静脈の診断', () => {
     w.unmount()
     veinIsConnected.value = false
   })
+
+  it('段を step-change で置き場所へ知らせる (最初の段も。診断の間は index が画面下の帯を外す。Refs ippoan/alc-app-s3#390)', async () => {
+    bpUiState.value = 'show'
+    veinIsConnected.value = true
+    const w = await mountBp()
+    expect(w.emitted('step-change')).toEqual([['nfc']])
+    await w.find('[data-testid="vein-profile-open"]').trigger('click')
+    await flush(w)
+    await w.findComponent(VeinDeviceProfileStub).vm.$emit('close')
+    await flush(w)
+    expect(w.emitted('step-change')).toEqual([['nfc'], ['vein_profile'], ['nfc']])
+    w.unmount()
+    veinIsConnected.value = false
+  })
 })
 
 describe('BloodPressureMeasurement — カード・社員番号で人を選んでから指静脈を 1:1 で照合する', () => {

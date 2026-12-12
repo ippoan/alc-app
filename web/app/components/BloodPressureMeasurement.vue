@@ -82,6 +82,10 @@ const veinReady = vein.ready
 const step = ref<BpStep>('nfc')
 // 段が変わるたびに `PC STEP bp.<段>` を端末ログへ (Refs ippoan/alc-app#813)
 useStepLog('bp', step)
+// 今の段を置き場所 (index) へ知らせる。指静脈の診断は全画面で開くので、その間は画面下の測定ログの帯を外させる
+// (Refs ippoan/alc-app-s3#390)。作り直しで段が `nfc` に戻ったことも伝わるよう、最初の段も知らせる
+const emit = defineEmits<{ 'step-change': [step: BpStep] }>()
+watch(step, s => emit('step-change', s), { immediate: true })
 /** カード・社員番号で先に決めた人 (指静脈を 1:1 で照合する相手)。指だけの入口・次の人・やり直しで null */
 const expected = ref<{ id: string; name: string } | null>(null)
 /** カード・社員番号の照会の応答待ちの件数 (応答が返るまで `step` は動かない) */
