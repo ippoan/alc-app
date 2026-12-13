@@ -19,10 +19,30 @@
  *   読ませない口は `cookieName` (同じく proxy-target.ts)。
  * - AUTH_WORKER service binding は方式 B では必須 (未設定は 503)。
  * - INTERNAL_SHARED_SECRET は Secrets Store binding (.get()) のため route 側で resolve。
+ * - 画面が `X-Dev-Axis: 1` を付けてきたら、auth-worker へもそのまま写す (Refs ippoan/alc-app#983)。
+ *   handler (`@ippoan/auth-client` の proxyCore) が付けるヘッダは固定なので、ここで
+ *   `authWorkerFetch` を包む。値が `"1"` 以外・無しなら何も足さない。開発者かどうかの判定と
+ *   書き込みの拒否は auth-worker がやる。
  */
 import type { H3Event } from 'h3'
 import { createAuthWorkerProxyHandler } from '@ippoan/auth-client/server'
 import { AUTH_COOKIE_NAME, selectProxyCookieName, selectProxyPrefix } from '../../utils/proxy-target'
+
+/** 画面のシステム管理者の「開発用の記録」の印 (Refs ippoan/alc-app#983) */
+const DEV_AXIS_HEADER = 'X-Dev-Axis'
+
+/**
+ * auth-worker の binding の fetch を返す。受けた要求の `X-Dev-Axis` が `"1"` のときだけ、
+ * 送るヘッダにそれを足す (他のヘッダは handler が組んだまま)。
+ */
+function authWorkerFetchFor(event: H3Event, authWorker: { fetch: typeof fetch }): typeof fetch {
+  const fetchFn = authWorker.fetch.bind(authWorker)
+  if (getHeader(event, DEV_AXIS_HEADER) !== '1') return fetchFn
+  return (input, init) => fetchFn(input, {
+    ...init,
+    headers: { ...(init?.headers as Record<string, string> | undefined), [DEV_AXIS_HEADER]: '1' },
+  })
+}
 
 function cfEnv(event: H3Event): Record<string, unknown> {
   return (event.context.cloudflare as { env?: Record<string, unknown> } | undefined)?.env ?? {}
@@ -60,7 +80,7 @@ export default defineEventHandler(async (event) => {
   }
   const proxy = createAuthWorkerProxyHandler({
     sharedSecret,
-    authWorkerFetch: () => authWorker.fetch.bind(authWorker),
+    authWorkerFetch: () => authWorkerFetchFor(event, authWorker),
     proxyPrefix: selectProxyPrefix(tokens),
     // handler は cookie を Bearer より優先して送る。dev端末の Bearer のときだけ
     // cookie を読ませず、prefix と送る token を揃える (Refs #387)
