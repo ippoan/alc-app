@@ -64,7 +64,7 @@ describe('ManagerDashboard — 本番 / 開発用の記録の切替', () => {
 
   it.each([
     ['employees', true],
-    ['schedules', true],
+    ['schedules', false],
     ['cam_live', true],
     ['cam_clips', true],
     ['alert_mail', true],

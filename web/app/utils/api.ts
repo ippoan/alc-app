@@ -3018,37 +3018,47 @@ async function saveBlobResponse(res: Response, filename: string, what: string): 
 // 予定を引く口で、`KIOSK_ROUTES` に元から入っている — **キオスクの点呼が運行管理者
 // トークンを使ってはいけない** (使えば運行管理者席の鍵が乗務員端末にも要ることになる)。
 
+/**
+ * 予定の口の送り方 (Refs ippoan/alc-app#983)。「開発用の記録」が選ばれているときだけ**ログインの鍵**
+ * (`'admin'`: 開発用の端末でも admin JWT で送る) にして X-Dev-Axis: 1 を付け、開発用の予定を読み書きする
+ * (サーバーは開発者の Google ログインの開発の軸の書き込みを予定の口だけ通す)。それ以外は席の鍵 (`'manager-device'`)。
+ * 超過の分数 (`getTenkoSettings` / `updateTenkoSettings`) は開発用で分けていないので常に席の鍵のまま
+ */
+function scheduleScope(): RequestTokenScope {
+  return isAdminDevAxisOn() ? 'admin' : 'manager-device'
+}
+
 export async function createSchedule(data: CreateTenkoSchedule): Promise<TenkoSchedule> {
   return request<TenkoSchedule>('/api/tenko/schedules', {
     method: 'POST',
     body: JSON.stringify(data),
-  }, 'manager-device')
+  }, scheduleScope())
 }
 
 export async function batchCreateSchedules(schedules: CreateTenkoSchedule[]): Promise<TenkoSchedule[]> {
   return request<TenkoSchedule[]>('/api/tenko/schedules/batch', {
     method: 'POST',
     body: JSON.stringify({ schedules }),
-  }, 'manager-device')
+  }, scheduleScope())
 }
 
 export async function listSchedules(filter: TenkoScheduleFilter = {}): Promise<TenkoSchedulesResponse> {
-  return request<TenkoSchedulesResponse>(`/api/tenko/schedules${toParams(filter)}`, {}, 'manager-device')
+  return request<TenkoSchedulesResponse>(`/api/tenko/schedules${toParams(filter)}`, {}, scheduleScope())
 }
 
 export async function getSchedule(id: string): Promise<TenkoSchedule> {
-  return request<TenkoSchedule>(`/api/tenko/schedules/${id}`, {}, 'manager-device')
+  return request<TenkoSchedule>(`/api/tenko/schedules/${id}`, {}, scheduleScope())
 }
 
 export async function updateSchedule(id: string, data: UpdateTenkoSchedule): Promise<TenkoSchedule> {
   return request<TenkoSchedule>(`/api/tenko/schedules/${id}`, {
     method: 'PUT',
     body: JSON.stringify(data),
-  }, 'manager-device')
+  }, scheduleScope())
 }
 
 export async function deleteSchedule(id: string): Promise<void> {
-  await request<void>(`/api/tenko/schedules/${id}`, { method: 'DELETE' }, 'manager-device')
+  await request<void>(`/api/tenko/schedules/${id}`, { method: 'DELETE' }, scheduleScope())
 }
 
 /** キオスクが点呼の入口で引く「自分の未消化の予定」。**運行管理者トークンは使わない** (#337)。 */

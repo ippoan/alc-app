@@ -6,7 +6,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   initApi, getEmployees, getFaceData, listSchedules, uploadFacePhoto, fetchFacePhoto, createSchedule,
-  listCallRecordings, listBaselines, getBaseline, createBaseline, updateBaseline, deleteBaseline,
+  listCallRecordings, getTenkoSettings, updateTenkoSettings, batchCreateSchedules, updateSchedule, deleteSchedule,
+  getSchedule, listBaselines, getBaseline, createBaseline, updateBaseline, deleteBaseline,
 } from '~/utils/api'
 import { DEV_AXIS_READ_ONLY_MESSAGE, setAdminDevAxis } from '~/utils/admin-dev-axis'
 import { noteDeviceToken, type DeviceTokenKind } from '~/utils/token-selection'
@@ -81,7 +82,7 @@ describe('request() — ログインの鍵の分岐', () => {
   it('運行管理者席・測定台の scope には付けない (admin JWT で送っても)', async () => {
     initWithAdmin()
     setAdminDevAxis(true)
-    await listSchedules()
+    await getTenkoSettings()
     await getFaceData()
     expect(sent(0).bearer).toBe(`Bearer ${ADMIN_JWT}`)
     expect(sent(0).devAxis).toBeNull()
@@ -138,10 +139,10 @@ describe('運行管理者の画面 (切替は運行管理者の画面でも出�
     expect(sent().devAxis).toBe('1')
   })
 
-  it('★ \'manager-device\' の口 (予定の作成) には開発用を選んでいても付けない (本番の記録のまま)', async () => {
+  it('★ \'manager-device\' の口 (超過の分数の保存) には開発用を選んでいても付けない (本番の記録のまま)', async () => {
     initWithAdmin()
     setAdminDevAxis(true)
-    await createSchedule({} as never)
+    await updateTenkoSettings({ overdue_minutes: 30 })
     expect(sent().bearer).toBe(`Bearer ${ADMIN_JWT}`)
     expect(sent().devAxis).toBeNull()
   })
@@ -150,7 +151,57 @@ describe('運行管理者の画面 (切替は運行管理者の画面でも出�
     initApi(API_BASE, () => null, () => 'test-tenant', undefined,
       async () => PLAIN_KIOSK_JWT, async () => 'manager-jwt', async () => 'bp-jwt')
     setAdminDevAxis(true)
-    await listSchedules()
+    await getTenkoSettings()
+    expect(sent().bearer).toBe('Bearer manager-jwt')
+    expect(sent().devAxis).toBeNull()
+  })
+})
+
+describe('予定の口 (開発用の記録のときは開発用の予定を読み書きする)', () => {
+  const SCHEDULE_CALLS: [string, () => Promise<unknown>][] = [
+    ['listSchedules', () => listSchedules()],
+    ['getSchedule', () => getSchedule('s1')],
+    ['createSchedule', () => createSchedule({} as never)],
+    ['batchCreateSchedules', () => batchCreateSchedules([])],
+    ['updateSchedule', () => updateSchedule('s1', {} as never)],
+    ['deleteSchedule', () => deleteSchedule('s1')],
+  ]
+
+  it.each(SCHEDULE_CALLS)('★ 開発用: %s はログインの鍵 + X-Dev-Axis: 1', async (_name, call) => {
+    initWithAdmin()
+    setAdminDevAxis(true)
+    await call()
+    expect(sent().url).toContain('/tenko/schedules')
+    expect(sent().bearer).toBe(`Bearer ${ADMIN_JWT}`)
+    expect(sent().devAxis).toBe('1')
+  })
+
+  it.each(SCHEDULE_CALLS)('★ 開発用の席 (席の鍵が dev) でも開発用を選べば %s はログインの鍵 + X-Dev-Axis: 1', async (_name, call) => {
+    noteDeviceToken('manager-device', devDeviceJwt('dev-manager'))
+    initApi(API_BASE, () => ADMIN_JWT, () => 'test-tenant', undefined,
+      async () => PLAIN_KIOSK_JWT, async () => devDeviceJwt('dev-manager'), async () => 'bp-jwt')
+    setAdminDevAxis(true)
+    await call()
+    expect(sent().bearer).toBe(`Bearer ${ADMIN_JWT}`)
+    expect(sent().devAxis).toBe('1')
+  })
+
+  it.each(SCHEDULE_CALLS)('★ 本番: %s は今までどおり席の鍵 (管理者ログインが無い席) で、付けない', async (_name, call) => {
+    initApi(API_BASE, () => null, () => 'test-tenant', undefined,
+      async () => PLAIN_KIOSK_JWT, async () => 'manager-jwt', async () => 'bp-jwt')
+    await call()
+    expect(sent().bearer).toBe('Bearer manager-jwt')
+    expect(sent().devAxis).toBeNull()
+  })
+
+  it.each([
+    ['getTenkoSettings', () => getTenkoSettings()],
+    ['updateTenkoSettings', () => updateTenkoSettings({ overdue_minutes: 30 })],
+  ] as [string, () => Promise<unknown>][])('★ 開発用でも %s は席の鍵の口のまま (超過の分数は共通)', async (_name, call) => {
+    initApi(API_BASE, () => null, () => 'test-tenant', undefined,
+      async () => PLAIN_KIOSK_JWT, async () => 'manager-jwt', async () => 'bp-jwt')
+    setAdminDevAxis(true)
+    await call()
     expect(sent().bearer).toBe('Bearer manager-jwt')
     expect(sent().devAxis).toBeNull()
   })

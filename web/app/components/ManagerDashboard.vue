@@ -45,9 +45,10 @@ const { devAxis } = useAdminDevAxis()
 
 /**
  * 席の鍵 (`'manager-device'` の口) で送るタブ。切替に関係なく本番の記録を読み書きするので、
- * 開発用を選んでいても帯を「このタブは本番の記録です」にする (メールの宛先・予定の編集は本番に書かれる)
+ * 開発用を選んでいても帯を「このタブは本番の記録です」にする (メールの宛先の編集は本番に書かれる)。
+ * 予定管理は開発用のときログインの鍵で開発用の予定を読み書きするので入れない (api.ts の scheduleScope)
  */
-const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'schedules', 'cam_live', 'cam_clips', 'alert_mail', 'tenko_anomaly_mail']
+const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'cam_live', 'cam_clips', 'alert_mail', 'tenko_anomaly_mail']
 const prodOnlyTab = computed(() => PROD_ONLY_TABS.includes(activeTab.value))
 /** 健康基準は本番と開発用で共通の表 (api.ts の健康基準の口は X-Dev-Axis を付けない) */
 const sharedTab = computed(() => activeTab.value === 'baselines')
