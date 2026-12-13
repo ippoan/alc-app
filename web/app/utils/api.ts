@@ -44,6 +44,7 @@ import {
 import { failureStatus } from '~/utils/employee-lookup-messages'
 import { toColonDeviceId } from '~/utils/vein-device-label'
 import { isDevDevice, isKioskDeviceKeyRequired, selectSendToken, usesAdminToken, type DeviceTokenKind } from '~/utils/token-selection'
+import { DEV_AXIS_HEADER, DEV_AXIS_READ_ONLY_CODE, DEV_AXIS_READ_ONLY_MESSAGE, isAdminDevAxisOn } from '~/utils/admin-dev-axis'
 
 let apiBase = ''
 let getAccessToken: (() => string | null) | null = null
@@ -308,6 +309,31 @@ function prodSeatJwt(scope: RequestTokenScope): Promise<string | null> | null {
   return getManagerDeviceJwt()
 }
 
+/**
+ * ログインの鍵 (admin JWT) で送る要求に {@link DEV_AXIS_HEADER} を付けるか (Refs ippoan/alc-app#983)。
+ * **規則はここ 1 か所** — `request()` のログインの鍵の分岐と `proxyRawFetch` の両方がこれを通す。
+ *
+ * システム管理者の画面で「開発用の記録」が選ばれているときだけ付ける。運行管理者席・測定台の
+ * scope には付けない (それらは鍵の claim で軸が決まる)。端末の鍵で送る要求には呼び出し側が
+ * そもそも呼ばない。
+ */
+function sendsDevAxis(scope: RequestTokenScope): boolean {
+  return isAdminDevAxisOn() && scope !== 'manager-device' && scope !== 'bp-station'
+}
+
+/** `request()` のログインの鍵の経路の init に {@link sendsDevAxis} を当てる (createAuthFetch は headers を object で受ける) */
+function withDevAxis(init: RequestInit, scope: RequestTokenScope): RequestInit {
+  if (!sendsDevAxis(scope)) return init
+  return { ...init, headers: { ...(init.headers as Record<string, string> | undefined), [DEV_AXIS_HEADER]: '1' } }
+}
+
+/** サーバーが開発用の記録の間の書き込みを断った (403 `dev_axis_read_only`) なら案内の文言に置き換える */
+function asDevAxisReadOnlyError(e: unknown): unknown {
+  const message = (e as { message?: unknown } | null)?.message
+  if (typeof message !== 'string' || !message.includes('(403)') || !message.includes(DEV_AXIS_READ_ONLY_CODE)) return e
+  return Object.assign(new Error(DEV_AXIS_READ_ONLY_MESSAGE), { status: 403 })
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
@@ -356,7 +382,7 @@ async function request<T>(
       }
       // proxyAuthFetch は authFetch と同時に initApi で必ず設定される (上の guard を
       // 通過 = initApi 済み) ので non-null。
-      return await proxyAuthFetch!<T>(toProxyPath(path), opts)
+      return await proxyAuthFetch!<T>(toProxyPath(path), withDevAxis(opts, scope))
     }
     // 運行管理者タブ: admin JWT が無く、この呼び出しが運行管理者の口なら
     // **運行管理者席の鍵**で通す (#337)。**キオスクの鍵へは落とさない** — 落としても
@@ -392,7 +418,7 @@ async function request<T>(
     // timeout は素の `TimeoutError` のままだと画面に出せないので文言に置き換える。
     // 書き込み (POST 等) は**サーバ側で成功していることがある**ので、method を渡して
     // 「もう一度お試しください」と書かない口に振り分ける (Refs ippoan/alc-app#338)。
-    throw asTimeoutError(e, options.method)
+    throw asTimeoutError(asDevAxisReadOnlyError(e), options.method)
   }
 }
 
@@ -489,6 +515,8 @@ async function proxyRawFetch(
   if (jwt) {
     const headers = new Headers(init.headers)
     headers.set('Authorization', `Bearer ${jwt}`)
+    // ログインの鍵で送るときだけ (端末の鍵・席の鍵には付けない。規則は sendsDevAxis)
+    if (jwt === getAccessToken?.() && sendsDevAxis(scope)) headers.set(DEV_AXIS_HEADER, '1')
     return fetchWithTimeout(toProxyPath(path), { ...init, headers }, timeoutMs)
   }
   // Vein Station が繋がっているのに鍵で取れなかった: 無認証へ落とさない (request() と同じ、#436)

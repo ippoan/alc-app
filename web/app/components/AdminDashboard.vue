@@ -91,6 +91,11 @@ watch(() => props.initialTab, (tab) => {
 })
 const cameraActive = computed(() => activeTab.value === 'camera')
 
+// --- 「本番 / 開発用の記録」の切替 (Refs ippoan/alc-app#983) ---
+// 開発用の端末で開発者がログインしているときだけ出す。開発用のときはログインの鍵で送る要求に
+// X-Dev-Axis: 1 が付き (api.ts)、全部のタブが開発用の記録を読む。切り替えたらタブの中身を作り直す
+const { available: devAxisAvailable, devAxis, setDevAxis } = useAdminDevAxis()
+
 // --- システム管理者に見せる画面共有の知らせ (運行者のハンバーガーの「システム管理者に画面を見せる」) ---
 // どのタブを開いていても、届いている数をタブのバッジと上の帯で出し、新しく届いたら音を鳴らす。
 // 一覧はシステム管理者の鍵で購読する (`useSysAdminScreenRooms`。signaling は同じテナントの部屋だけ返す)
@@ -130,6 +135,36 @@ onUnmounted(() => stopWatchingRooms())
       </div>
     </div>
 
+    <!-- 本番 / 開発用の記録の切替 (開発用の端末 × 開発者のログインのときだけ) -->
+    <div v-if="devAxisAvailable" class="mx-4 mt-3 flex flex-wrap items-center gap-2 text-sm" data-testid="admin-dev-axis-toggle">
+      <span class="text-gray-600">表示する記録:</span>
+      <div class="inline-flex gap-1 bg-gray-200 rounded-lg p-1">
+        <button
+          class="px-3 py-1 rounded-md font-medium"
+          :class="!devAxis ? 'bg-white text-gray-800 shadow-sm' : 'text-gray-600'"
+          data-testid="admin-dev-axis-prod"
+          @click="setDevAxis(false)"
+        >
+          本番
+        </button>
+        <button
+          class="px-3 py-1 rounded-md font-medium"
+          :class="devAxis ? 'bg-amber-500 text-white shadow-sm' : 'text-gray-600'"
+          data-testid="admin-dev-axis-dev"
+          @click="setDevAxis(true)"
+        >
+          開発用の記録
+        </button>
+      </div>
+    </div>
+    <div
+      v-if="devAxis"
+      class="mx-4 mt-3 rounded-lg bg-amber-100 border-2 border-amber-400 px-4 py-2 text-sm font-bold text-amber-900"
+      data-testid="admin-dev-axis-banner"
+    >
+      開発用の記録を表示しています (見るだけです。変更はできません)
+    </div>
+
     <!-- 画面共有が届いている (画面共有タブ以外を開いているときだけ) -->
     <div
       v-if="sysScreenRooms.length > 0 && activeTab !== 'screen_share'"
@@ -143,7 +178,7 @@ onUnmounted(() => stopWatchingRooms())
       </button>
     </div>
 
-    <div class="flex-1 overflow-y-auto px-4 py-4">
+    <div :key="devAxis ? 'dev-axis' : 'prod'" class="flex-1 overflow-y-auto px-4 py-4">
       <div v-if="activeTab === 'screen_share'">
         <ScreenShareAdminView target="sysadmin" />
       </div>

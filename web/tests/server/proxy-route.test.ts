@@ -49,13 +49,14 @@ beforeEach(() => {
 })
 
 /** route に渡す event を組む (GET /api/proxy/<path>)。 */
-function makeEvent(opts: { cookie?: string, bearer?: string, path?: string, env?: Record<string, unknown> }): H3Event {
+function makeEvent(opts: { cookie?: string, bearer?: string, path?: string, env?: Record<string, unknown>, devAxis?: string }): H3Event {
   const req = new IncomingMessage(new Socket())
   req.method = 'GET'
   req.url = `/api/proxy/${opts.path ?? 'tenko/sessions'}`
   req.headers.host = 'alc.example.test'
   if (opts.cookie) req.headers.cookie = opts.cookie
   if (opts.bearer) req.headers.authorization = `Bearer ${opts.bearer}`
+  if (opts.devAxis !== undefined) req.headers['x-dev-axis'] = opts.devAxis
   const event = createEvent(req, new ServerResponse(req))
   event.context.params = { path: opts.path ?? 'tenko/sessions' }
   event.context.cloudflare = {
@@ -148,5 +149,32 @@ describe('/api/proxy/* が auth-worker へ送る prefix とトークン (Refs #3
       .rejects.toMatchObject({ statusCode: 503 })
     await expect(handler(makeEvent({ bearer: DEV_DEVICE_JWT, env: { INTERNAL_SHARED_SECRET: SECRET } })))
       .rejects.toMatchObject({ statusCode: 503 })
+  })
+})
+
+describe('/api/proxy/* — X-Dev-Axis を auth-worker へ写す (Refs ippoan/alc-app#983)', () => {
+  /** AUTH_WORKER binding の fetch に届いたヘッダ */
+  function forwardedHeaders(): Record<string, string> {
+    expect(authWorkerFetch).toHaveBeenCalledTimes(1)
+    return (authWorkerFetch.mock.calls[0] as [string, { headers: Record<string, string> }])[1].headers
+  }
+
+  it('★ X-Dev-Axis: 1 → そのまま写す (他のヘッダは変えない)', async () => {
+    await handler(makeEvent({ cookie: `${AUTH_COOKIE_NAME}=${BROWSER_JWT}`, devAxis: '1' }))
+    const headers = forwardedHeaders()
+    expect(headers['X-Dev-Axis']).toBe('1')
+    expect(headers.Authorization).toBe(`Bearer ${BROWSER_JWT}`)
+    expect(headers['X-Alc-Proxy-Secret']).toBe(SECRET)
+    expect(new URL((authWorkerFetch.mock.calls[0] as [string])[0]).pathname).toBe('/alc-proxy/api/tenko/sessions')
+  })
+
+  it.each([['0'], ['true'], ['']])('X-Dev-Axis: %j → 写さない', async (value) => {
+    await handler(makeEvent({ cookie: `${AUTH_COOKIE_NAME}=${BROWSER_JWT}`, devAxis: value }))
+    expect(forwardedHeaders()['X-Dev-Axis']).toBeUndefined()
+  })
+
+  it('無し → 写さない', async () => {
+    await handler(makeEvent({ cookie: `${AUTH_COOKIE_NAME}=${BROWSER_JWT}` }))
+    expect(forwardedHeaders()['X-Dev-Axis']).toBeUndefined()
   })
 })
