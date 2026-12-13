@@ -138,6 +138,10 @@ interface SessionRow {
   measurementId?: string | null
   /** 点呼を中断・取消したときの理由 (点呼タブの行だけ。点呼の `cancel_reason`。中断も取消もここに入る) */
   tenkoCancelReason?: string | null
+  /** 点呼の運行管理者を決める材料 (点呼タブの行だけ。{@link executorOf})。ハブの行は全部 null */
+  executor: { judgedBy: string | null, resumedBy: string | null, responsible: string | null }
+  /** 一覧に出す点呼者 (点呼タブの行だけ。乗務員一覧が届いてから {@link executorOf} で当て直す)。取れなければ null */
+  executorName: string | null
 }
 
 /**
@@ -238,6 +242,8 @@ function foldSessions(list: HubMeasurement[]): SessionRow[] {
         measurementStatus: null,
         tenkoSessionId: null,
         tenkoSessionStatus: null,
+        executor: { judgedBy: null, resumedBy: null, responsible: null },
+        executorName: null,
       }
       byKey.set(key, row)
       rows.push(row)
@@ -303,6 +309,12 @@ function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
     tenkoSessionStatus: s.status,
     measurementId: s.measurement_id ?? null,
     tenkoCancelReason: s.cancel_reason ?? null,
+    executor: {
+      judgedBy: s.manager_judgment_by ?? null,
+      resumedBy: s.resumed_by_name ?? null,
+      responsible: s.responsible_manager_name ?? null,
+    },
+    executorName: null,
   }
   for (const item of hub) addItem(row, item)
   return row
@@ -310,7 +322,7 @@ function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
 
 // 点呼タブの免許証は乗務員の一覧が届いてから埋まる (licenseOf) ので、表示の度に当て直す
 const sessions = computed<SessionRow[]>(() => (props.scope === 'tenko'
-  ? tenkoRows.value.map(r => ({ ...r, license: licenseOf(r) }))
+  ? tenkoRows.value.map(r => ({ ...r, license: licenseOf(r), executorName: executorOf(r) }))
   : foldSessions(items.value)))
 
 /** `datetime-local` の値 (ローカル時刻、TZ 無し) を API に渡す ISO 文字列にする。 */
@@ -501,6 +513,17 @@ function licenseOf(row: SessionRow): SessionRow['license'] {
   return { nfcId, issue: nfcId.slice(0, 8), expiry: nfcId.slice(8) }
 }
 
+/**
+ * 点呼者 (点呼した運行管理者)。上から順に最初に取れたもの:
+ * 判定した運行管理者 (manager_judgment_by を乗務員一覧で名前に) → 再開した運行管理者 → 予定の運行管理者。
+ * どれも無ければ null (一覧は「—」)
+ */
+function executorOf(row: SessionRow): string | null {
+  const e = row.executor
+  const judged = e.judgedBy ? employeeById.value.get(e.judgedBy)?.name : undefined
+  return judged || e.resumedBy || e.responsible || null
+}
+
 /** CSV の体温の欄。測っていれば値、体温の段をスキップした点呼は「スキップ」、どちらでもなければ空 */
 function temperatureText(row: SessionRow): string {
   if (row.temperature !== null) return row.temperature.toFixed(1)
@@ -596,6 +619,8 @@ function csvRow(row: SessionRow): (string | number | null)[] {
     emp?.name ?? (row.license && !row.employeeId ? '未登録' : ''),
     emp?.code ?? '',
     incompleteReason(row) ? `未完了 (${incompleteReason(row)})` : row.tenkoMethod,
+    // 点呼者は点呼タブだけ (ハブの測定タブの CSV の列は変えない)
+    ...(props.scope === 'tenko' ? [executorOf(row) ?? ''] : []),
     row.tenkoLocation,
     license ? formatLicenseDate(license.expiry) : '',
     alcohol?.value != null && alcohol.result !== 'error' ? alcohol.value.toFixed(3) : '',
@@ -605,6 +630,8 @@ function csvRow(row: SessionRow): (string | number | null)[] {
 }
 
 const CSV_HEADER = ['受信日時', '端末', '乗務員', '社員番号', '区分', '実施場所', '免許 有効期限', 'アルコール (mg/L)', '判定', '体温 (℃)']
+/** 点呼タブの CSV の見出し (区分の右に点呼者) */
+const CSV_HEADER_TENKO = [...CSV_HEADER.slice(0, 5), '点呼者', ...CSV_HEADER.slice(5)]
 
 async function downloadCsv() {
   isDownloading.value = true
@@ -629,7 +656,7 @@ async function downloadCsv() {
       rows = foldSessions(all)
     }
     const stamp = new Date().toISOString().slice(0, 10)
-    saveCsv(toCsv([CSV_HEADER, ...rows.map(csvRow)]), `点呼_${stamp}.csv`)
+    saveCsv(toCsv([props.scope === 'tenko' ? CSV_HEADER_TENKO : CSV_HEADER, ...rows.map(csvRow)]), `点呼_${stamp}.csv`)
   }
   catch (e) {
     error.value = e instanceof Error ? e.message : 'CSV の出力に失敗しました'
@@ -785,6 +812,7 @@ onMounted(() => {
               <th class="px-2 py-2 text-left text-gray-500">端末</th>
               <th class="px-2 py-2 text-left text-gray-500">乗務員</th>
               <th v-if="scope !== 'timecard'" class="px-2 py-2 text-left text-gray-500">区分</th>
+              <th v-if="scope === 'tenko'" class="px-2 py-2 text-left text-gray-500">点呼者</th>
               <th v-if="scope !== 'timecard'" class="px-2 py-2 text-left text-gray-500">実施場所</th>
               <th class="px-2 py-2 text-left text-gray-500">免許 有効期限</th>
               <th class="px-2 py-2 text-left text-gray-500">アルコール</th>
@@ -819,6 +847,9 @@ onMounted(() => {
                     <span class="ml-1 px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-800 whitespace-nowrap" data-testid="hub-tenko-stopped">{{ stoppedLabel(row) }}</span>
                     <div v-if="row.tenkoCancelReason" class="mt-1 text-xs text-orange-700" data-testid="hub-tenko-stop-reason">理由: {{ row.tenkoCancelReason }}</div>
                   </template>
+                </td>
+                <td v-if="scope === 'tenko'" class="px-2 py-2 whitespace-nowrap text-gray-700" data-testid="hub-tenko-executor">
+                  {{ row.executorName ?? '—' }}
                 </td>
                 <td v-if="scope !== 'timecard'" class="px-2 py-2 whitespace-nowrap text-gray-700" data-testid="hub-tenko-location">
                   {{ row.tenkoLocation ?? '—' }}
@@ -897,7 +928,7 @@ onMounted(() => {
                 </td>
               </tr>
               <tr v-if="expanded.has(row.key)" class="bg-gray-50">
-                <td :colspan="(scope === 'tenko' ? 10 : scope === 'timecard' ? 9 : 11) + (showActions ? 1 : 0)" class="px-2 py-2">
+                <td :colspan="(scope === 'tenko' ? 11 : scope === 'timecard' ? 9 : 11) + (showActions ? 1 : 0)" class="px-2 py-2">
                   <div v-for="item in row.items" :key="item.id" class="mb-2 last:mb-0">
                     <div class="text-xs text-gray-500">
                       {{ item.kind }} / seq {{ item.seq }} / 端末計時 {{ formatDateTime(item.recorded_at) }}

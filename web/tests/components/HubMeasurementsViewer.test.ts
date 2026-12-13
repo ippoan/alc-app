@@ -287,7 +287,7 @@ describe('HubMeasurementsViewer — 点呼の区分と実施場所', () => {
 
   it('JSON を開いた行は列数ぶん colspan を取る', async () => {
     listTenkoSessionsMock.mockResolvedValue({ sessions: [{ id: 'ts-1', employee_id: 'emp-1', status: 'completed', created_at: '2026-09-12T00:40:00.000Z' }], total: 1, page: 1, per_page: 50 })
-    for (const [scope, span] of [['tenko', '10'], ['timecard', '9'], ['all', '11']] as const) {
+    for (const [scope, span] of [['tenko', '11'], ['timecard', '9'], ['all', '11']] as const) {
       const wrapper = await mountSuspended(HubMeasurementsViewer, { props: { scope } })
       await flush()
       await wrapper.vm.$nextTick()
@@ -609,7 +609,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     ]))
     getEmployeesMock.mockResolvedValue([{ ...EMPLOYEE, nfc_id: '2023092620281116' }, EMP2])
     const wrapper = await mountTenko()
-    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[5].text())
+    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[6].text())
     expect(lic).toEqual(['2028-11-16 交付 2023-09-26', '—', '—', '—', '2030-01-01 交付 2020-01-01'])
 
     const saved: string[] = []
@@ -643,7 +643,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     ]))
     getEmployeesMock.mockResolvedValue([{ ...EMPLOYEE, nfc_id: '2023092620281116' }, EMP2])
     const wrapper = await mountTenko()
-    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[5].text())
+    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[6].text())
     expect(lic).toEqual(['2028-11-16 交付 2023-09-26', '2028-11-16 交付 2023-09-26', '—', '—'])
   })
 
@@ -764,7 +764,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     expect(wrapper.findAll('[data-testid="hub-tenko-actions"]')[1]!.text()).toContain('再開')
     // 展開した JSON の行も操作の列のぶん広げる
     await wrapper.findAll('button').find(b => b.text().startsWith('JSON を表示'))!.trigger('click')
-    expect(wrapper.find('td[colspan="11"]').exists()).toBe(true)
+    expect(wrapper.find('td[colspan="12"]').exists()).toBe(true)
 
     listTenkoSessionsMock.mockClear()
     actions[1]!.vm.$emit('done')
@@ -836,13 +836,93 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     expect(click).toHaveBeenCalledTimes(1)
     const lines = saved[0]!.replace(/^﻿/, '').trim().split('\r\n')
     expect(lines).toHaveLength(4)
-    expect(lines[1]).toContain('"事務所の機体","山田太郎","E01","通常点呼","北九州営業所","","0.000","正常","36.2"')
-    expect(lines[2]).toContain('"—","佐藤次郎","E02","対面点呼","釧路営業所","2030-01-01","0.012"')
+    expect(lines[0]).toBe('"受信日時","端末","乗務員","社員番号","区分","点呼者","実施場所","免許 有効期限","アルコール (mg/L)","判定","体温 (℃)"')
+    expect(lines[1]).toContain('"事務所の機体","山田太郎","E01","通常点呼","","北九州営業所","","0.000","正常","36.2"')
+    expect(lines[2]).toContain('"—","佐藤次郎","E02","対面点呼","","釧路営業所","2030-01-01","0.012"')
     // 乗務員が引けない点呼は空 (「未登録」にしない)
     expect(lines[3]).toContain('"—","","","対面点呼"')
     createUrl.mockRestore()
     revoke.mockRestore()
     click.mockRestore()
     wrapper.unmount()
+  })
+
+  describe('点呼者の列 (Refs #983)', () => {
+    /** 判定した運行管理者 (乗務員一覧にいる) */
+    const MGR = { ...EMPLOYEE, id: 'mgr-1', nfc_id: 'nfc-m', name: '運行花子', code: 'M01', role: ['manager'] }
+    const EXEC_SESSIONS = [
+      // a. 判定した運行管理者 (再開・予定より先)
+      { ...S_KITAKYUSHU, id: 'ts-a', manager_judgment_by: 'mgr-1', resumed_by_name: '再開一郎', responsible_manager_name: '予定三郎' },
+      // a が一覧に無い UUID → b. 再開した運行管理者
+      { ...S_KITAKYUSHU, id: 'ts-b', manager_judgment_by: 'mgr-x', resumed_by_name: '再開一郎', responsible_manager_name: '予定三郎' },
+      // a が一覧に無く b も無い → c. 予定の運行管理者
+      { ...S_KITAKYUSHU, id: 'ts-c', manager_judgment_by: 'mgr-x', resumed_by_name: null, responsible_manager_name: '予定三郎' },
+      // d. どれも無い
+      { ...S_KITAKYUSHU, id: 'ts-d', manager_judgment_by: null, resumed_by_name: null, responsible_manager_name: null },
+    ]
+
+    beforeEach(() => {
+      listTenkoSessionsMock.mockResolvedValue(sessionsRes(EXEC_SESSIONS))
+      getEmployeesMock.mockResolvedValue([{ ...EMPLOYEE, code: 'E01' }, EMP2, MGR])
+    })
+
+    const headers = (w: any) => w.findAll('thead th').map((th: any) => th.text())
+
+    it('★ 判定した運行管理者 → 再開した運行管理者 → 予定の運行管理者 → 「—」の順に出す (区分の右)', async () => {
+      const wrapper = await mountTenko()
+      const h = headers(wrapper)
+      expect(h.indexOf('点呼者')).toBe(h.indexOf('区分') + 1)
+      expect(cellTexts(wrapper, 'hub-tenko-executor')).toEqual(['運行花子', '再開一郎', '予定三郎', '—'])
+      wrapper.unmount()
+    })
+
+    it('判定者の名前は乗務員一覧が届いてから引く (届かなければ再開・予定に落ちる)', async () => {
+      getEmployeesMock.mockRejectedValueOnce(new Error('x'))
+      const wrapper = await mountTenko()
+      expect(cellTexts(wrapper, 'hub-tenko-executor')).toEqual(['再開一郎', '再開一郎', '予定三郎', '—'])
+      wrapper.unmount()
+    })
+
+    it('運行管理者の画面 (manager) でも列が出る', async () => {
+      const wrapper = await mountTenko({ manager: true })
+      const h = headers(wrapper)
+      expect(h.indexOf('点呼者')).toBe(h.indexOf('区分') + 1)
+      expect(h.at(-1)).toBe('操作')
+      expect(cellTexts(wrapper, 'hub-tenko-executor')).toEqual(['運行花子', '再開一郎', '予定三郎', '—'])
+      wrapper.unmount()
+    })
+
+    it('ハブの測定タブ・打刻のタブには出さない', async () => {
+      for (const scope of ['all', 'timecard']) {
+        const wrapper = await mountSuspended(HubMeasurementsViewer, { props: { scope } })
+        await flush()
+        await wrapper.vm.$nextTick()
+        expect(headers(wrapper)).not.toContain('点呼者')
+        expect(wrapper.findAll('[data-testid="hub-tenko-executor"]')).toHaveLength(0)
+        wrapper.unmount()
+      }
+    })
+
+    it('CSV は区分の右に点呼者を出す (どれも無ければ空)', async () => {
+      const saved: string[] = []
+      const createUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((b: Blob | MediaSource) => {
+        void (b as Blob).text().then(t => saved.push(t))
+        return 'blob:csv'
+      })
+      const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+      const wrapper = await mountTenko()
+      await wrapper.find('[data-testid="hub-csv"]').trigger('click')
+      await flush()
+      await flush()
+      await flush()
+      const lines = saved[0]!.replace(/^\uFEFF/, '').trim().split('\r\n')
+      expect(lines[0]).toBe('"受信日時","端末","乗務員","社員番号","区分","点呼者","実施場所","免許 有効期限","アルコール (mg/L)","判定","体温 (℃)"')
+      expect(lines.slice(1).map(l => l.split('","')[5])).toEqual(['運行花子', '再開一郎', '予定三郎', ''])
+      createUrl.mockRestore()
+      revoke.mockRestore()
+      click.mockRestore()
+      wrapper.unmount()
+    })
   })
 })
