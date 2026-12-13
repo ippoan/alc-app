@@ -742,3 +742,83 @@ describe('BleStatus — 未接続でも standBp (今日の血圧) を出す (Ref
     wrapper.unmount()
   })
 })
+
+// 体温が平時の値から外れていたら体温の枠を赤にする (Refs ippoan/alc-app#983)
+describe('BleStatus — temperatureBaseline (体温の平時の値) から外れたら体温の枠を赤にする (Refs ippoan/alc-app#983)', () => {
+  const BASE = { baseline: 36.5, tolerance: 0.3 }
+  const STAND_BP = { systolic: 134, diastolic: 91, pulse: 72, measured_at: '2026-12-13T22:20:00Z', over: false }
+  const NOTICE = '平時の値から外れています。このまま進むと遠隔点呼に切り替わります。'
+
+  beforeEach(() => {
+    vi.resetModules()
+    bpUiState.value = 'show'
+    isConnected.value = true
+    thermometerConnected.value = true
+    latestTemperature.value = null
+    latestBloodPressure.value = null
+    hasMedicalData.value = false
+  })
+
+  async function mountWith(props: Record<string, unknown>) {
+    const { default: BleStatus } = await import('~/components/BleStatus.vue')
+    return mountSuspended(BleStatus, { props })
+  }
+
+  it.each([36.9, 36.1])('体温 %s (基準 36.5 ±0.3 の外) は数字と枠を赤にし、遠隔点呼に切り替わることを出す', async (t) => {
+    latestTemperature.value = { value: t }
+    hasMedicalData.value = true
+    const wrapper = await mountWith({ temperatureBaseline: BASE })
+    const tile = wrapper.find('[data-testid="temperature-tile"]')
+    expect(tile.classes()).toContain('bg-red-50')
+    expect(tile.classes()).toContain('border-red-200')
+    expect(tile.find('.text-2xl').classes()).toContain('text-red-700')
+    const over = wrapper.find('[data-testid="temperature-over"]')
+    expect(over.text()).toBe(NOTICE)
+    expect(tile.element.contains(over.element)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('許容幅の端ちょうど (36.8) は緑のまま', async () => {
+    latestTemperature.value = { value: 36.8 }
+    const wrapper = await mountWith({ temperatureBaseline: BASE })
+    const tile = wrapper.find('[data-testid="temperature-tile"]')
+    expect(tile.classes()).toContain('bg-green-50')
+    expect(tile.find('.text-2xl').classes()).toContain('text-green-700')
+    expect(wrapper.find('[data-testid="temperature-over"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([null, undefined])('平時の値が %s なら外れた体温でも緑のまま (古い backend でも壊れない)', async (temperatureBaseline) => {
+    latestTemperature.value = { value: 38.0 }
+    const wrapper = await mountWith({ temperatureBaseline })
+    const tile = wrapper.find('[data-testid="temperature-tile"]')
+    expect(tile.classes()).toContain('bg-green-50')
+    expect(wrapper.find('[data-testid="temperature-over"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('体温を測る前は灰色のまま', async () => {
+    const wrapper = await mountWith({ temperatureBaseline: BASE })
+    expect(wrapper.find('[data-testid="temperature-tile"]').classes()).toContain('bg-gray-50')
+    expect(wrapper.find('[data-testid="temperature-over"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('血圧と体温の両方が外れていても、文言は 1 回だけ (両方の枠は赤)', async () => {
+    latestTemperature.value = { value: 37.2 }
+    const wrapper = await mountWith({ temperatureBaseline: BASE, standBp: { ...STAND_BP, over: true } })
+    expect(wrapper.find('[data-testid="temperature-tile"]').classes()).toContain('bg-red-50')
+    expect(wrapper.find('[data-testid="stand-bp"]').element.parentElement!.className).toContain('bg-red-50')
+    expect(wrapper.text().split(NOTICE).length - 1).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('機器の血圧が届いていて今日の血圧の文言が出ないときは、体温の枠に文言を出す', async () => {
+    latestTemperature.value = { value: 37.2 }
+    latestBloodPressure.value = { systolic: 118, diastolic: 76 }
+    const wrapper = await mountWith({ temperatureBaseline: BASE, standBp: { ...STAND_BP, over: true } })
+    expect(wrapper.find('[data-testid="temperature-over"]').text()).toBe(NOTICE)
+    expect(wrapper.find('[data-testid="stand-bp-over"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
