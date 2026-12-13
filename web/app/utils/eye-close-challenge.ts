@@ -7,7 +7,7 @@
 /** 基準に対する開き具合がこれを下回れば「閉じている」。実機の値で決め直す */
 export const EYE_CLOSE_RATIO = 0.8
 /** 基準に対する開き具合がこれを上回れば「開いている」。実機の値で決め直す */
-export const EYE_REOPEN_RATIO = 0.9
+export const EYE_REOPEN_RATIO = 0.85
 /** 基準に使う枚数 (中央値をとる) */
 export const EYE_BASELINE_FRAMES = 5
 /** 閉じている・開いているを確かめる連続フレーム数 */
