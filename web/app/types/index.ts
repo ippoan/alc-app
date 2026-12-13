@@ -511,6 +511,12 @@ export interface TenkoSession {
    * `over` = 平時の値の許容幅を超えている (このまま体温を送ると遠隔点呼へ切り替わる)
    */
   stand_bp?: { systolic: number; diastolic: number; pulse: number | null; measured_at: string; over: boolean } | null
+  /**
+   * 乗務員の体温の平時の値と許容幅 (Refs ippoan/alc-app#983)。業務前で `medical_pending` のときだけ
+   * `GET /tenko/sessions/{id}` が返す。`null` = 平時の値が無い。古い backend・他の status では undefined。
+   * 測った体温との差の絶対値が `tolerance` を超えると、サーバーは体温の送信で遠隔点呼へ切り替える
+   */
+  temperature_baseline?: { baseline: number; tolerance: number } | null
   instruction_confirmed_at: string | null
   report_vehicle_road_status: string | null
   report_driver_alternation: string | null

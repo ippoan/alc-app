@@ -197,7 +197,7 @@ const callRecording = useCallRecording()
 const {
   step, employeeId, employeeName, pendingSchedules, resumableSessions, selectedSchedule, selectedTenkoType, session,
   error, isLoading, safetyJudgment, tenkoType, isPreOperation,
-  escalatedToRemote, escalationReason, startNotice, standBp, isRemote, escalateToRemote,
+  escalatedToRemote, escalationReason, startNotice, standBp, temperatureBaseline, isRemote, escalateToRemote,
   stepLabels, currentStepIndex,
   vehicleInput, vehicleManualRequired, onVehicleSubmit,
   identifyEmployee, selectSchedule, resumeSession, proceedWithoutSchedule, onFaceAuthComplete,
@@ -1470,6 +1470,7 @@ onUnmounted(() => {
             :allow-skip="false"
             :hide-bp-status="!showBpUi"
             :stand-bp="standBp"
+            :temperature-baseline="temperatureBaseline"
             @next="onMedicalNext"
           />
           <ManualMedicalInput

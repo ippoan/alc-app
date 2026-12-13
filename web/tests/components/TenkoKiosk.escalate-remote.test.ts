@@ -358,6 +358,14 @@ describe('TenkoKiosk — 体温・血圧の段に今日の血圧を出す (Refs 
     wrapper.unmount()
   })
 
+  it('体温の平時の値も枠 (BleStatus) へ渡す (Refs ippoan/alc-app#983)', async () => {
+    const base = { baseline: 36.5, tolerance: 0.3 }
+    getTenkoSession.mockResolvedValue({ ...makeSession(), stand_bp: STAND_BP, temperature_baseline: base })
+    const wrapper = await mountAtMedicalStep()
+    expect(wrapper.findComponent({ name: 'BleStatus' }).props('temperatureBaseline')).toEqual(base)
+    wrapper.unmount()
+  })
+
   it('平時の値から外れていても、その印ごと枠へ渡す (赤字は枠の側で出す)', async () => {
     const over = { ...STAND_BP, systolic: 168, diastolic: 104, over: true }
     getTenkoSession.mockResolvedValue({ ...makeSession(), stand_bp: over })

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { isWebSerialSupported } from '~/utils/webserial'
 import { MEDICAL_AUTO_NEXT_DELAY_MS } from '~/utils/medical-inputs'
+import { isOverTolerance } from '~/utils/medical-diffs'
 
 /**
  * スキップの口を出すか。既定 true (従来どおり)。
@@ -22,6 +23,11 @@ const props = withDefaults(defineProps<{
    * (今日の血圧はサーバーが点呼に結ぶので、画面で到着を待つものではない)
    */
   standBp?: { systolic: number; diastolic: number; pulse: number | null; measured_at: string; over: boolean } | null
+  /**
+   * 乗務員の体温の平時の値と許容幅 (自動点呼の体温・血圧ステップだけ `TenkoKiosk.vue` から渡す。
+   * Refs ippoan/alc-app#983)。測った体温が外れていれば体温の枠を赤にする。無ければ今までどおり緑
+   */
+  temperatureBaseline?: { baseline: number; tolerance: number } | null
 }>(), {
   allowSkip: true,
   hideBpStatus: false,
@@ -54,6 +60,20 @@ const {
  * ボンド済みの血圧計が「未確認」と出ていた。
  */
 const { bpUiState, showBpUi } = useBpUiEnabled()
+
+/** 平時の値から外れた枠 (体温・血圧で共用) */
+const OVER_CARD_CLASS = 'bg-red-50 border border-red-200'
+const OVER_VALUE_CLASS = 'text-red-700'
+const OVER_NOTICE = '平時の値から外れています。このまま進むと遠隔点呼に切り替わります。'
+
+/** 測った体温が平時の値の許容幅を超えたか (サーバーと同じ「差の絶対値 > 許容幅」) */
+const temperatureOver = computed(() => isOverTolerance(
+  latestTemperature.value?.value,
+  props.temperatureBaseline?.baseline,
+  props.temperatureBaseline?.tolerance,
+))
+/** 血圧の枠に今日の血圧の over の文言が出ているか (体温と両方外れたとき文言を 1 回にするため) */
+const standBpOverShown = computed(() => showBpUi.value && !latestBloodPressure.value && Boolean(props.standBp?.over))
 
 /** 今日の血圧を測った時刻 (日本時間の HH:mm) */
 const standBpTime = computed(() => props.standBp
@@ -219,14 +239,25 @@ function handleRescan() {
           <!-- 体温 -->
           <div
             v-if="gatewayConnected"
+            data-testid="temperature-tile"
             class="rounded-xl p-4 text-center"
-            :class="latestTemperature ? 'bg-green-50 border border-green-200' : 'bg-gray-50 border border-gray-200'"
+            :class="latestTemperature
+              ? (temperatureOver ? OVER_CARD_CLASS : 'bg-green-50 border border-green-200')
+              : 'bg-gray-50 border border-gray-200'"
           >
             <p class="text-xs text-gray-500 mb-1">体温</p>
-            <p v-if="latestTemperature" class="text-2xl font-mono font-bold text-green-700">
-              {{ latestTemperature.value.toFixed(1) }}
-              <span class="text-sm font-normal">&#8451;</span>
-            </p>
+            <template v-if="latestTemperature">
+              <p
+                class="text-2xl font-mono font-bold"
+                :class="temperatureOver ? OVER_VALUE_CLASS : 'text-green-700'"
+              >
+                {{ latestTemperature.value.toFixed(1) }}
+                <span class="text-sm font-normal">&#8451;</span>
+              </p>
+              <p v-if="temperatureOver && !standBpOverShown" data-testid="temperature-over" class="mt-1 text-xs font-semibold text-red-700">
+                {{ OVER_NOTICE }}
+              </p>
+            </template>
             <p v-else class="text-lg text-gray-300">--.-</p>
           </div>
 
@@ -237,7 +268,7 @@ function handleRescan() {
             :class="latestBloodPressure
               ? 'bg-blue-50 border border-blue-200'
               : standBp
-                ? (standBp.over ? 'bg-red-50 border border-red-200' : 'bg-blue-50 border border-blue-200')
+                ? (standBp.over ? OVER_CARD_CLASS : 'bg-blue-50 border border-blue-200')
                 : 'bg-gray-50 border border-gray-200'"
           >
             <p class="text-xs text-gray-500 mb-1">血圧</p>
@@ -252,7 +283,7 @@ function handleRescan() {
             <div v-else-if="standBp" data-testid="stand-bp">
               <p
                 class="text-2xl font-mono font-bold"
-                :class="standBp.over ? 'text-red-700' : 'text-blue-700'"
+                :class="standBp.over ? OVER_VALUE_CLASS : 'text-blue-700'"
               >
                 {{ standBp.systolic }}<span class="text-sm font-normal">/</span>{{ standBp.diastolic }}
               </p>
@@ -261,7 +292,7 @@ function handleRescan() {
                 脈拍 {{ standBp.pulse }} bpm
               </p>
               <p v-if="standBp.over" data-testid="stand-bp-over" class="mt-1 text-xs font-semibold text-red-700">
-                平時の値から外れています。このまま進むと遠隔点呼に切り替わります。
+                {{ OVER_NOTICE }}
               </p>
             </div>
             <p v-else class="text-lg text-gray-300">---/---</p>

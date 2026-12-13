@@ -42,7 +42,7 @@ vi.mock('~/utils/equipment-failure-report', async () => ({
 import {
   useTenkoKiosk, RESUMABLE_TENKO_STATUSES,
   KIOSK_SELF_RESUME_REASON, MANAGER_RESUME_REQUIRED_MESSAGE, MEDICAL_EXPIRED_MESSAGE, TEMPERATURE_REQUIRED_MESSAGE, SESSION_NOT_RESUMABLE_MESSAGE, STAND_BP_MISSING_REASON,
-  BP_OVER_TOLERANCE_REASON,
+  BP_OVER_TOLERANCE_REASON, TEMPERATURE_OVER_TOLERANCE_REASON,
 } from '~/composables/useTenkoKiosk'
 import {
   getPendingSchedules,
@@ -1046,6 +1046,32 @@ describe('useTenkoKiosk', () => {
         expect(k.startNotice.value).toBeNull()
       })
 
+      it('★ 体温が平時の値の許容幅を超え、サーバーが遠隔点呼へ切り替えたら、体温の理由で遠隔へ移す (Refs ippoan/alc-app#983)', async () => {
+        vi.mocked(submitMedical).mockResolvedValue(makeSession({
+          status: 'self_declaration_pending', tenko_method: '遠隔点呼', temperature: 36.6, systolic: 128, diastolic: 82,
+          remote_escalation_reason: '体温が平時の値の許容幅を超えている',
+        }))
+        const k = useTenkoKiosk()
+        k.session.value = makeSession({ status: 'medical_pending' })
+        await k.onMedicalSubmit({ temperature: 36.6 })
+        expect(k.escalatedToRemote.value).toBe(true)
+        expect(k.escalationReason.value).toBe(TEMPERATURE_OVER_TOLERANCE_REASON)
+        expect(TEMPERATURE_OVER_TOLERANCE_REASON).toBe('体温が平時の値から外れています')
+        expect(k.step.value).toBe('self_declaration')
+      })
+
+      it('最初から遠隔点呼なら、体温の許容幅超えでも切り替えの扱いをしない', async () => {
+        vi.mocked(submitMedical).mockResolvedValue(makeSession({
+          status: 'self_declaration_pending', tenko_method: '遠隔点呼', systolic: 128,
+          remote_escalation_reason: '体温が平時の値の許容幅を超えている',
+        }))
+        const k = useTenkoKiosk({ remoteMode: true })
+        k.session.value = makeSession({ status: 'medical_pending' })
+        await k.onMedicalSubmit({ temperature: 36.6 })
+        expect(k.escalatedToRemote.value).toBe(false)
+        expect(k.escalationReason.value).toBeNull()
+      })
+
       it('血圧が結ばれていて遠隔でも、理由が許容幅超えでなければ切り替えの扱いをしない', async () => {
         vi.mocked(submitMedical).mockResolvedValue(makeSession({
           status: 'self_declaration_pending', tenko_method: '遠隔点呼', systolic: 128, diastolic: 82,
@@ -1101,6 +1127,21 @@ describe('useTenkoKiosk', () => {
       expect(getTenkoSession).toHaveBeenCalledTimes(1)
       expect(getTenkoSession).toHaveBeenCalledWith('sess-1')
       expect(k.standBp.value).toEqual(STAND_BP)
+      // 古い backend (temperature_baseline が無い) では undefined のまま
+      expect(k.temperatureBaseline.value).toBeUndefined()
+    })
+
+    it('体温の平時の値も同じ応答から temperatureBaseline に入れる。reset で消える', async () => {
+      const BASE = { baseline: 36.5, tolerance: 0.3 }
+      vi.mocked(getTenkoSession).mockResolvedValue(makeSession({ status: 'medical_pending', stand_bp: STAND_BP, temperature_baseline: BASE }))
+      vi.mocked(submitCarryingItemChecks).mockResolvedValue(makeSession({ status: 'medical_pending' }))
+      const k = useTenkoKiosk()
+      k.session.value = makeSession({ status: 'carrying_items_pending' })
+      await k.onCarryingItemsSubmit([])
+      await flush()
+      expect(k.temperatureBaseline.value).toEqual(BASE)
+      k.reset()
+      expect(k.temperatureBaseline.value).toBeUndefined()
     })
 
     it('今日の血圧が無ければ null', async () => {

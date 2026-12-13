@@ -36,6 +36,10 @@ export const STAND_BP_MISSING_REASON = '測定台の血圧がありません'
 const SERVER_BP_OVER_TOLERANCE_REASON = '血圧が平時の値の許容幅を超えている'
 /** 血圧が平時の値の許容幅を超えたため、サーバーが体温・血圧の段で遠隔点呼へ切り替えたときの理由 (開発用の端末でも切り替わる) */
 export const BP_OVER_TOLERANCE_REASON = '血圧が平時の値の許容幅を超えています'
+/** サーバーが `remote_escalation_reason` に入れる、体温が平時の値の許容幅を超えたときの語 (Refs ippoan/alc-app#983) */
+const SERVER_TEMPERATURE_OVER_TOLERANCE_REASON = '体温が平時の値の許容幅を超えている'
+/** 体温が平時の値の許容幅を超えたため、サーバーが体温・血圧の段で遠隔点呼へ切り替えたときの理由 */
+export const TEMPERATURE_OVER_TOLERANCE_REASON = '体温が平時の値から外れています'
 /** 開発用の端末で測定台の血圧が無いとき (サーバーは切り替えない) の警告 */
 const DEV_STAND_BP_MISSING_NOTICE = '測定台の血圧がありません (開発用の端末なので、自動点呼のまま進めます)'
 /** 指示の確認の前に車両番号が無いとサーバーが断ったとき (業務前 二十 ハ) */
@@ -172,7 +176,11 @@ export function useTenkoKiosk(options?: {
   const escalatedToRemote = ref(false)
   /** 切り替えた理由 (未切り替えは null)。画面の文言とサーバへの通知の両方が見る */
   const escalationReason = ref<
-    TenkoRemoteEscalationReason | typeof STAND_BP_MISSING_REASON | typeof BP_OVER_TOLERANCE_REASON | null
+    | TenkoRemoteEscalationReason
+    | typeof STAND_BP_MISSING_REASON
+    | typeof BP_OVER_TOLERANCE_REASON
+    | typeof TEMPERATURE_OVER_TOLERANCE_REASON
+    | null
   >(null)
   /**
    * いま遠隔か。最初から遠隔 / 途中で昇格 のどちらでも true。
@@ -189,6 +197,11 @@ export function useTenkoKiosk(options?: {
    * `undefined` = 取れていない (古い backend・失敗)、`null` = 今日の血圧が無い
    */
   const standBp = ref<TenkoSession['stand_bp']>(undefined)
+  /**
+   * 乗務員の体温の平時の値と許容幅 (`standBp` と同じ時に引く)。画面で体温の枠を赤にするためだけに使い、
+   * 判定はサーバーが体温の送信で行う。`undefined` = 取れていない、`null` = 平時の値が無い
+   */
+  const temperatureBaseline = ref<TenkoSession['temperature_baseline']>(undefined)
   /**
    * サーバが `devices.bp_enabled` を引くための端末識別子 (Refs ippoan/alc-app#322)。
    * CoreS3 端末では `devices` に行が無いので**構造的に常に空**。
@@ -658,6 +671,10 @@ export function useTenkoKiosk(options?: {
         // 血圧が平時の値の許容幅を超えたので、サーバーが遠隔点呼へ切り替えた (血圧は結ばれている)
         escalatedToRemote.value = true
         escalationReason.value = BP_OVER_TOLERANCE_REASON
+      } else if (!isRemote.value && s.tenko_method === '遠隔点呼' && s.remote_escalation_reason === SERVER_TEMPERATURE_OVER_TOLERANCE_REASON) {
+        // 体温が平時の値の許容幅を超えたので、サーバーが遠隔点呼へ切り替えた
+        escalatedToRemote.value = true
+        escalationReason.value = TEMPERATURE_OVER_TOLERANCE_REASON
       } else if (!isRemote.value && s.systolic == null) {
         if (s.tenko_method === '遠隔点呼') {
           // 測定台の血圧が無いので、サーバーが遠隔点呼へ切り替えた。画面も同じセッションのまま遠隔へ移す
@@ -841,12 +858,16 @@ export function useTenkoKiosk(options?: {
    */
   async function _loadStandBp() {
     standBp.value = undefined
+    temperatureBaseline.value = undefined
     try {
       // 段は必ずセッションの応答から決まる (呼ぶ側が先に session を入れている)
       const id = session.value!.id
       const s = await getTenkoSession(id)
       // 引いている間に別の点呼へ移っていたら捨てる
-      if (session.value?.id === id) standBp.value = s.stand_bp
+      if (session.value?.id === id) {
+        standBp.value = s.stand_bp
+        temperatureBaseline.value = s.temperature_baseline
+      }
     } catch {
       // 取れなくても何もしない
     }
@@ -948,6 +969,7 @@ export function useTenkoKiosk(options?: {
     escalationReason.value = null
     startNotice.value = null
     standBp.value = undefined
+    temperatureBaseline.value = undefined
     pendingResume.value = null
     vehicleInput.value = ''
     vehicleManualRequired.value = false
@@ -1066,6 +1088,7 @@ export function useTenkoKiosk(options?: {
     escalationReason,
     startNotice,
     standBp,
+    temperatureBaseline,
     isRemote,
     pendingResume,
     vehicleInput,
