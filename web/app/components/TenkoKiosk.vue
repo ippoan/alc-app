@@ -112,6 +112,10 @@ onMounted(() => {
   window.addEventListener(DEV_DEVICE_MARK_EVENT, refreshScheduleDevDevice)
 })
 onUnmounted(() => window.removeEventListener(DEV_DEVICE_MARK_EVENT, refreshScheduleDevDevice))
+/** 今日の血圧を測った時刻 (日本時間の HH:mm) */
+const standBpTime = computed(() => standBp.value
+  ? new Date(standBp.value.measured_at).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' })
+  : '')
 /** 画面確認の操作帯を開いているか (たたむと右下の小さなボタンだけ残る) */
 const previewBarOpen = ref(true)
 /** 画面確認の操作帯で、段の一覧に無い画面 (途中で止まったときの画面) */
@@ -197,7 +201,7 @@ const callRecording = useCallRecording()
 const {
   step, employeeId, employeeName, pendingSchedules, resumableSessions, selectedSchedule, selectedTenkoType, session,
   error, isLoading, safetyJudgment, tenkoType, isPreOperation,
-  escalatedToRemote, escalationReason, startNotice, isRemote, escalateToRemote,
+  escalatedToRemote, escalationReason, startNotice, standBp, isRemote, escalateToRemote,
   stepLabels, currentStepIndex,
   vehicleInput, vehicleManualRequired, onVehicleSubmit,
   identifyEmployee, selectSchedule, resumeSession, proceedWithoutSchedule, onFaceAuthComplete,
@@ -1433,6 +1437,19 @@ onUnmounted(() => {
           <p v-if="!isDemoMode" class="mb-3 text-sm text-gray-600">
             血圧は測定台で測った値を使います。測っていないときは遠隔点呼に切り替わります。
           </p>
+
+          <!-- 点呼に結ぶ予定の今日の血圧 (取れていない = undefined なら何も出さない。Refs ippoan/alc-app#987) -->
+          <template v-if="showBpUi && !isPreview">
+            <div v-if="standBp" data-testid="stand-bp" class="mb-3 text-sm">
+              <p class="text-gray-700">今日の血圧 {{ standBp.systolic }}/{{ standBp.diastolic }} ({{ standBpTime }} 測定)</p>
+              <p v-if="standBp.over" data-testid="stand-bp-over" class="mt-1 font-semibold text-red-600">
+                平時の値から外れています。このまま進むと遠隔点呼に切り替わります。
+              </p>
+            </div>
+            <p v-else-if="standBp === null" data-testid="stand-bp-missing" class="mb-3 text-sm text-amber-800">
+              今日の血圧がありません。測定台で測ってから進むと、自動点呼のまま進めます。<template v-if="!scheduleDevDevice">このまま進むと遠隔点呼に切り替わります。</template>
+            </p>
+          </template>
 
           <!-- 画面確認: 機器につながず、見本の値を出す -->
           <div v-if="isPreview" data-testid="preview-medical" class="flex flex-col gap-3">

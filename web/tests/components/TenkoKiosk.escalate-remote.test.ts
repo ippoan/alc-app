@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import TenkoKiosk from '~/components/TenkoKiosk.vue'
 import type { TenkoSchedule, TenkoSession } from '~/types'
+import { noteDeviceToken } from '~/utils/token-selection'
 
 // 血圧を必須にすると血圧計が壊れた日に全車が出庫できなくなるため、測れないときは
 // 運行管理者が遠隔で対応する経路へ移す (Refs ippoan/alc-app-s3#135)。
@@ -16,10 +17,12 @@ const getPendingSchedules = vi.fn()
 const startTenkoSession = vi.fn()
 const escalateTenkoSessionToRemote = vi.fn()
 const getEmployeeByNfcId = vi.fn()
+const getTenkoSession = vi.fn()
 
 vi.mock('~/utils/api', () => ({
   getEmployeeByNfcId: (...args: unknown[]) => getEmployeeByNfcId(...args),
   getEmployeeByCode: vi.fn(),
+  getTenkoSession: (...args: unknown[]) => getTenkoSession(...args),
   getPendingSchedules: (...args: unknown[]) => getPendingSchedules(...args),
   startTenkoSession: (...args: unknown[]) => startTenkoSession(...args),
   escalateTenkoSessionToRemote: (...args: unknown[]) => escalateTenkoSessionToRemote(...args),
@@ -327,6 +330,72 @@ describe('TenkoKiosk — 血圧が測れないとき遠隔点呼に切り替え�
     // (入ると運行管理者席の警告デバイスが着信を鳴らす。2026-11-01 実機)
     expect(webRtcConnect).not.toHaveBeenCalled()
     expect(escalateTenkoSessionToRemote).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('TenkoKiosk — 体温・血圧の段に今日の血圧を出す (Refs ippoan/alc-app#987)', () => {
+  const STAND_BP = { systolic: 128, diastolic: 80, pulse: 70, measured_at: '2026-12-13T22:12:00Z', over: false }
+  const jwt = (payload: object) => `h.${btoa(JSON.stringify(payload))}.s`
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    noteDeviceToken('kiosk', null)
+    getEmployeeByNfcId.mockResolvedValue(EMPLOYEE)
+    getDeviceJwtMock.mockResolvedValue(null)
+    getPendingSchedules.mockResolvedValue([makeSchedule()])
+    startTenkoSession.mockResolvedValue(makeSession())
+    localStorage.setItem('alc-identity-face', 'cam')
+  })
+
+  it('今日の血圧と測った時刻 (日本時間) を出す', async () => {
+    getTenkoSession.mockResolvedValue({ ...makeSession(), stand_bp: STAND_BP })
+    const wrapper = await mountAtMedicalStep()
+    expect(getTenkoSession).toHaveBeenCalledWith(SESSION_ID)
+    expect(wrapper.find('[data-testid="stand-bp"]').text()).toContain('今日の血圧 128/80 (07:12 測定)')
+    expect(wrapper.find('[data-testid="stand-bp-over"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="stand-bp-missing"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('平時の値から外れていたら赤字で、遠隔点呼に切り替わることを出す', async () => {
+    getTenkoSession.mockResolvedValue({ ...makeSession(), stand_bp: { ...STAND_BP, systolic: 168, diastolic: 104, over: true } })
+    const wrapper = await mountAtMedicalStep()
+    expect(wrapper.find('[data-testid="stand-bp"]').text()).toContain('今日の血圧 168/104')
+    const over = wrapper.find('[data-testid="stand-bp-over"]')
+    expect(over.text()).toBe('平時の値から外れています。このまま進むと遠隔点呼に切り替わります。')
+    expect(over.classes()).toContain('text-red-600')
+    wrapper.unmount()
+  })
+
+  it('今日の血圧が無ければ、測定台で測るよう案内し、遠隔点呼に切り替わることを出す', async () => {
+    getTenkoSession.mockResolvedValue({ ...makeSession(), stand_bp: null })
+    const wrapper = await mountAtMedicalStep()
+    expect(wrapper.find('[data-testid="stand-bp-missing"]').text()).toBe(
+      '今日の血圧がありません。測定台で測ってから進むと、自動点呼のまま進めます。このまま進むと遠隔点呼に切り替わります。',
+    )
+    expect(wrapper.find('[data-testid="stand-bp"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('開発用の端末では、血圧が無くても切り替わらないので後半を出さない', async () => {
+    noteDeviceToken('kiosk', jwt({ dev_device: true }))
+    getTenkoSession.mockResolvedValue({ ...makeSession(), stand_bp: null })
+    const wrapper = await mountAtMedicalStep()
+    const text = wrapper.find('[data-testid="stand-bp-missing"]').text()
+    expect(text).toBe('今日の血圧がありません。測定台で測ってから進むと、自動点呼のまま進めます。')
+    expect(text).not.toContain('遠隔点呼に切り替わります')
+    noteDeviceToken('kiosk', null)
+    wrapper.unmount()
+  })
+
+  it('取れなければ (失敗・古い backend) 何も足さない', async () => {
+    getTenkoSession.mockRejectedValue(new Error('API エラー (500)'))
+    const wrapper = await mountAtMedicalStep()
+    expect(wrapper.find('[data-testid="stand-bp"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="stand-bp-missing"]').exists()).toBe(false)
+    // 段はそのまま (点呼を止めない)
+    expect(wrapper.text()).toContain('血圧は測定台で測った値を使います')
     wrapper.unmount()
   })
 })

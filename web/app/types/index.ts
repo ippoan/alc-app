@@ -505,6 +505,12 @@ export interface TenkoSession {
   medical_manual_input: boolean | null
   /** 測定で体温・血圧の段をスキップした (通常点呼の「スキップ」。alc-migrations 229)。古い backend では undefined */
   medical_skipped?: boolean | null
+  /**
+   * 点呼に結ぶ予定の今日の血圧 (測定台。Refs ippoan/alc-app#987)。業務前で `medical_pending` のときだけ
+   * `GET /tenko/sessions/{id}` が返す。`null` = 今日の血圧が無い。古い backend・他の status では undefined。
+   * `over` = 平時の値の許容幅を超えている (このまま体温を送ると遠隔点呼へ切り替わる)
+   */
+  stand_bp?: { systolic: number; diastolic: number; pulse: number | null; measured_at: string; over: boolean } | null
   instruction_confirmed_at: string | null
   report_vehicle_road_status: string | null
   report_driver_alternation: string | null
