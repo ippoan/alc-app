@@ -3,7 +3,7 @@ import {
   getAllDescriptorsWithTimestamp,
   bulkSaveFaceDescriptors,
 } from '~/utils/face-db'
-import { getFaceData, updateEmployeeFace } from '~/utils/api'
+import { getEmployeeById, getFaceData, updateEmployeeFace } from '~/utils/api'
 import { FACE_MODEL_VERSION } from '~/composables/useFaceDetection'
 
 // モジュールスコープ: 複数コンポーネントから同時に sync() が走らないようにする
@@ -62,7 +62,46 @@ function writeLastSyncAt(at: number): void {
   catch { /* 保存できなくても同期は済んでいる (次回また取りに行くだけ) */ }
 }
 
-export function useFaceSync() {
+/** 席の画面で、サーバーにあるかを確かめる端末の顔の期間 (登録・取り込みから) */
+export const SEAT_FACE_UPLOAD_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
+/** 席の画面で、1 回の同期で確かめる端末の顔の上限 (新しい順) */
+export const SEAT_FACE_UPLOAD_MAX = 20
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * 運行管理者席 (管理者ログイン無し) の同期: 端末にだけある顔をサーバーへ上げる。
+ *
+ * 席の鍵は全員の顔 (`GET /api/employees/face-data`) を読めない (auth-worker の判断。tenant 全員の生体情報) ので、
+ * 端末の顔を 1 人ずつ `GET /api/employees/{id}` で確かめ、サーバーに顔が無い (`face_embedding_at` が空) 人だけ
+ * 席の鍵で `PUT /api/employees/{id}/face` する。写真は端末に残っていないので送らない (特徴量だけ)。
+ * 確かめるのは現行のモデルの顔で、{@link SEAT_FACE_UPLOAD_WINDOW_MS} 以内のものを新しい順に {@link SEAT_FACE_UPLOAD_MAX} 人まで。
+ * 1 人の失敗は残りを止めない (Refs ippoan/alc-app#975)
+ */
+async function uploadLocalOnlyFacesFromSeat(): Promise<void> {
+  const now = Date.now()
+  const candidates = (await getAllDescriptorsWithTimestamp())
+    .filter(r => UUID_RE.test(r.employeeId) && r.modelVersion === FACE_MODEL_VERSION && now - r.updatedAt <= SEAT_FACE_UPLOAD_WINDOW_MS)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, SEAT_FACE_UPLOAD_MAX)
+  for (const rec of candidates) {
+    try {
+      const emp = await getEmployeeById(rec.employeeId, 'manager-device')
+      if (emp.face_embedding_at) continue
+      await updateEmployeeFace(rec.employeeId, undefined, Array.from(rec.descriptor), FACE_MODEL_VERSION, 'manager-device')
+      console.log(`[FaceSync] ${rec.employeeId.slice(0, 8)} 席の鍵でアップロード (端末にだけあった顔)`)
+    }
+    catch (e) {
+      console.error(`[FaceSync] ${rec.employeeId.slice(0, 8)} を席の鍵で上げられませんでした:`, e)
+    }
+  }
+}
+
+/**
+ * `seat` が真を返す間は、運行管理者席の同期 ({@link uploadLocalOnlyFacesFromSeat}) にする。
+ * 顔のページ (`pages/index.vue`) が「席の画面で管理者ログインが無い」ときに真を返す
+ */
+export function useFaceSync(config?: { seat?: () => boolean }) {
   const isSyncing = ref(false)
   const lastSyncAt = ref<number | null>(null)
   const syncError = ref<string | null>(null)
@@ -86,6 +125,12 @@ export function useFaceSync() {
     syncError.value = null
 
     try {
+      if (config?.seat?.()) {
+        await uploadLocalOnlyFacesFromSeat()
+        lastSyncAt.value = Date.now()
+        writeLastSyncAt(lastSyncAt.value)
+        return
+      }
       // 1. サーバーの顔データ取得
       const serverData = await getFaceData()
       console.log(`[FaceSync] server: ${serverData.length} 件 (approved)`, serverData.map(e => ({ id: e.id.slice(0, 8), status: e.face_approval_status, ts: e.face_embedding_at })))
@@ -133,9 +178,8 @@ export function useFaceSync() {
 
       // 4. Local → Remote: サーバーに承認済みデータがない場合のみアップロード
       const downloadedIds = new Set(toDownload.map(d => d.employeeId))
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
       for (const [empId, localEntry] of localMap) {
-        if (!uuidRegex.test(empId)) {
+        if (!UUID_RE.test(empId)) {
           console.warn(`[FaceSync] ${empId} は UUID でないためスキップ`)
           continue
         }
