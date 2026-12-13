@@ -894,6 +894,65 @@ describe('TenkoKiosk — 運行管理者が出ないとき乗務員が点呼を�
   })
 })
 
+describe('TenkoKiosk — 「最初からやり直す」は途中の点呼を取り消してから戻る', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    kioskError.value = null
+    session.value = { id: 'sess-1', status: 'alcohol_testing' }
+    step.value = 'alcohol'
+    const { cancelTenkoSession } = await import('~/utils/api')
+    vi.mocked(cancelTenkoSession).mockReset()
+  })
+  afterEach(() => {
+    session.value = null
+    step.value = 'nfc'
+  })
+
+  it.each([false, true])('★ 進行中なら理由付きで取り消して最初の画面へ (2 列 = %s のボタンも同じ)', async (landscape) => {
+    const { cancelTenkoSession } = await import('~/utils/api')
+    vi.mocked(cancelTenkoSession).mockResolvedValue({ id: 'sess-1', status: 'cancelled' } as never)
+    const wrapper = await mountSuspended(TenkoKiosk, { shallow: true, props: { landscape } })
+    expect(wrapper.findAll('[data-testid="restart-tenko"]')).toHaveLength(1)
+    await wrapper.find('[data-testid="restart-tenko"]').trigger('click')
+    await flushPromises()
+    expect(cancelTenkoSession).toHaveBeenCalledWith('sess-1', { reason: '乗務員が最初からやり直した' })
+    expect(resetMock).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('取り消せなければ最初の画面へは戻さず文言を出す。送っている間の二重押しは送らない', async () => {
+    const { cancelTenkoSession } = await import('~/utils/api')
+    let rejectCancel: (e: Error) => void = () => {}
+    vi.mocked(cancelTenkoSession).mockReturnValue(new Promise((_, rej) => { rejectCancel = rej }) as never)
+    const wrapper = await mountKiosk()
+    await wrapper.find('[data-testid="restart-tenko"]').trigger('click')
+    await wrapper.find('[data-testid="restart-tenko"]').trigger('click')
+    rejectCancel(new Error('400'))
+    await flushPromises()
+    expect(cancelTenkoSession).toHaveBeenCalledTimes(1)
+    expect(resetMock).not.toHaveBeenCalled()
+    expect(kioskError.value).toBe('点呼をやめられませんでした。もう一度押してください')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['点呼が無い', null],
+    ['判定待ち', { id: 'sess-1', status: 'judgment_pending' }],
+    ['完了', { id: 'sess-1', status: 'completed' }],
+    ['取消', { id: 'sess-1', status: 'cancelled' }],
+    ['中断', { id: 'sess-1', status: 'interrupted' }],
+  ] as const)('%s のときは取り消さずに最初の画面へ戻るだけ', async (_, s) => {
+    session.value = s ? { ...s } : null
+    const { cancelTenkoSession } = await import('~/utils/api')
+    const wrapper = await mountKiosk()
+    await wrapper.find('[data-testid="restart-tenko"]').trigger('click')
+    await flushPromises()
+    expect(cancelTenkoSession).not.toHaveBeenCalled()
+    expect(resetMock).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+})
+
 describe('TenkoKiosk — 最初から遠隔点呼は確定の後に部屋に入って運行管理者を呼ぶ', () => {
   beforeEach(() => {
     vi.clearAllMocks()

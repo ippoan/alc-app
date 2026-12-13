@@ -29,3 +29,9 @@ const TENKO_STATUS_LABELS: Record<TenkoSessionStatus, string> = {
 export function tenkoStatusLabel(s: string): string {
   return TENKO_STATUS_LABELS[s as TenkoSessionStatus] || s
 }
+
+/** 終わった点呼 (完了・取消・中断)。運行管理者の操作ボタンとキオスクの「最初からやり直す」の取消が使う */
+const FINISHED_TENKO_STATUSES: readonly string[] = ['completed', 'cancelled', 'interrupted']
+export function isTenkoSessionFinished(s: string): boolean {
+  return FINISHED_TENKO_STATUSES.includes(s)
+}
