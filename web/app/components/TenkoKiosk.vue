@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { FaceAuthResult, MeasurementResult, NfcReadEvent, NfcReadSource, SubmitMedicalData, TenkoRemoteEscalationReason, TenkoSession } from '~/types'
+import type { ApiEmployee, FaceAuthResult, MeasurementResult, NfcReadEvent, NfcReadSource, SubmitMedicalData, TenkoRemoteEscalationReason, TenkoSession } from '~/types'
 import type { TenkoStep } from '~/composables/useTenkoKiosk'
 import { TENKO_REMOTE_ESCALATION_REASONS } from '~/types'
 import { cancelTenkoSession, getEmployeeByNfcId, getEmployeeByCode, getTenkoSession, punchTimecard, startMeasurement } from '~/utils/api'
@@ -622,6 +622,7 @@ async function onNfcRead(nfcId: string, _expiry?: Date, source?: NfcReadSource, 
     : { cardId: nfcId, cardKind: cardType === 'driver_license' ? 'license' : undefined }
   try {
     const emp = await getEmployeeByNfcId(nfcId)
+    identifiedEmployee.value = emp
     await identifyEmployee(emp.id, emp.name)
   } catch (e) {
     reportApiFailure(e, '乗務員の照会')
@@ -641,6 +642,7 @@ async function onManualSubmit() {
   }
   try {
     const emp = await getEmployeeByCode(input)
+    identifiedEmployee.value = emp
     await identifyEmployee(emp.id, emp.name)
   } catch (e) {
     reportApiFailure(e, '乗務員の照会')
@@ -652,7 +654,8 @@ async function onManualSubmit() {
 // 乗務員の特定は最初の段の NFC (免許証)・社員番号で行い、**その後の顔認証を指静脈に置き換える**
 // (遠隔点呼・自動点呼とも)。Vein Station がつながっていれば顔認証の段で指を置かせ、当たった人が
 // 最初の段で特定した人と同じなら本人確認とする。**遠隔点呼・自動点呼は Vein Station でしか行わない**
-// (2026-11-01 決定) — つながっていない端末は顔認証に逃がさず、この段で止める (デモだけは顔認証の画面)。
+// (2026-11-01 決定) — つながっていない端末はこの段で止める (デモだけは顔認証の画面)。ただし本人が
+// 「顔認証でやる」を選べば顔認証 (1:1) で確かめて進める (Refs ippoan/alc-app#975。Vein Station が無くても出す)。
 const veinSerial = useVeinSerial()
 // 照合の手順・接続・写しの同期・指の合図は 3 つの入口で共通 (useVeinEmployeeIdentify)
 /** 最初の段で特定した人と別の人の指だったとき */
@@ -674,8 +677,8 @@ const vein = useVeinEmployeeIdentify({
     else onFaceAuthResult({ verified: true, similarity: 0, skipped: true, method: 'vein' })
     return null
   },
-  // 指が置かれた合図で照合を始めるのは、顔認証の段で指静脈を使っているときだけ
-  isIdle: () => useVeinForIdentity.value && !vein.busy.value,
+  // 指が置かれた合図で照合を始めるのは、顔認証の段で指静脈を使っているときだけ (「顔認証でやる」の間は受けない)
+  isIdle: () => useVeinForIdentity.value && !vein.busy.value && !faceIdentityActive.value,
   // 本人は最初の段で決まっている: その人の記録だけをモジュールに用意して 1:1 で照合する (Refs ippoan/alc-app-s3#352)
   expectedEmployeeId: () => employeeId.value || null,
   noRecordMessage: VEIN_NO_RECORD_MESSAGE,
@@ -725,6 +728,20 @@ function onFaceAuthResult(result: FaceAuthResult) {
   if (result.verified) onFaceAuthComplete(result)
 }
 
+// --- 「顔認証でやる」(Refs ippoan/alc-app#975) ---
+// 本人確認の段で、指静脈の代わりに顔認証 (1:1) で確かめる。Vein Station が無い端末でもこれで進められる。
+// 通ったら指静脈と同じく点呼を始める (本人確認の方法 `face` と、照合した瞬間の顔をサーバーへ)
+/** 顔認証の画面を出している (指静脈のボタン・カメラのプレビューを隠し、指の合図を受けない) */
+const faceIdentityActive = ref(false)
+/** 最初の段で引いた乗務員の行 (顔の登録の状態を見る) */
+const identifiedEmployee = ref<ApiEmployee | null>(null)
+/** 「顔認証でやる」で確かめる人 (最初の段で引いた人が今の乗務員のときだけ) */
+const faceIdentityEmployee = computed(() =>
+  identifiedEmployee.value && identifiedEmployee.value.id === employeeId.value ? identifiedEmployee.value : null)
+watch(step, (s) => {
+  if (s !== 'face_auth') faceIdentityActive.value = false
+})
+
 // --- 本人確認のときの顔 (自己点検表 ト①「生体認証をする時の顔の画像」。Refs ippoan/alc-app#720) ---
 /** この端末のカメラで撮るか (端末の設定。デモは顔認証の画面なので撮らない) */
 const identityFaceByKiosk = computed(() => !isDemoMode.value && !isPreview && readIdentityFaceSource() === 'kiosk')
@@ -748,10 +765,9 @@ const veinErrorShown = computed(() => (previewVein.value && previewVeinMessages[
 const veinMissingShown = computed(() => previewVein.value === 'missing' ? VEIN_STATION_MISSING_MESSAGE : veinMissingReason.value)
 const identityFaceErrorShown = computed(() => previewVein.value === 'camera' ? IDENTITY_FACE_FAILED_MESSAGE : identityFaceError.value)
 
-// 本人確認の段に入ったらカメラを起こし、出たら止める
-watch(step, async (s, prev) => {
-  if (prev === 'face_auth' && s !== 'face_auth') identityCamera.stop()
-  if (s !== 'face_auth' || !identityFaceByKiosk.value) return
+/** 指静脈の照合のときの顔を撮るカメラを起こす (本人確認の段で、端末のカメラで撮る設定のとき) */
+async function startIdentityCamera() {
+  if (step.value !== 'face_auth' || !identityFaceByKiosk.value) return
   identityFaceError.value = null
   try {
     await identityCamera.start('user')
@@ -759,6 +775,17 @@ watch(step, async (s, prev) => {
   catch {
     // 起きなくても照合は続けられる (撮る時点で撮れなければ止める)。故障は撮れなかったときに残す
   }
+}
+
+// 本人確認の段に入ったらカメラを起こし、出たら止める
+watch(step, async (s, prev) => {
+  if (prev === 'face_auth' && s !== 'face_auth') identityCamera.stop()
+  await startIdentityCamera()
+})
+// 「顔認証でやる」の間はカメラを顔認証に譲り、指静脈に戻ったら起こし直す
+watch(faceIdentityActive, (a) => {
+  if (a) identityCamera.stop()
+  else void startIdentityCamera()
 })
 
 /** 指静脈で本人確認のボタン。画面確認では照合せずに次の段へ */
@@ -1292,7 +1319,7 @@ onUnmounted(() => {
       <!-- Step 3: 本人確認 (指静脈) -->
       <div v-else-if="step === 'face_auth'" class="flex flex-col gap-4">
         <div class="bg-white rounded-2xl p-4 shadow-sm">
-          <!-- 本人確認は指静脈 (遠隔点呼・自動点呼は Vein Station でしか行わない)。デモだけ顔認証の画面 -->
+          <!-- 本人確認は指静脈か、本人が選んだときの顔認証 (「顔認証でやる」)。デモだけ顔認証の画面 -->
           <FaceAuth
             v-if="isDemoMode"
             :employee-id="employeeId"
@@ -1301,9 +1328,9 @@ onUnmounted(() => {
             @result="onFaceAuthResult"
           />
           <template v-else>
-            <h2 class="text-lg font-semibold text-gray-700 mb-4">指静脈で本人確認</h2>
-            <p v-if="veinMissingShown" data-testid="vein-missing" class="text-sm text-red-600">{{ veinMissingShown }}</p>
-            <template v-else>
+            <h2 class="text-lg font-semibold text-gray-700 mb-4">{{ faceIdentityActive ? '顔認証で本人確認' : '指静脈で本人確認' }}</h2>
+            <p v-if="veinMissingShown" v-show="!faceIdentityActive" data-testid="vein-missing" class="text-sm text-red-600">{{ veinMissingShown }}</p>
+            <div v-else v-show="!faceIdentityActive">
               <p class="text-sm text-gray-600 mb-4">{{ employeeName }}さん、Vein Station に指を置いてください</p>
               <button
                 data-testid="vein-identify"
@@ -1325,7 +1352,16 @@ onUnmounted(() => {
                 muted
                 class="mt-4 w-40 mx-auto aspect-video rounded-lg object-cover border border-gray-200"
               />
-            </template>
+            </div>
+            <!-- 指静脈の代わりに顔認証で確かめる (Vein Station が無い端末でも出す) -->
+            <FaceIdentityOption
+              v-if="faceIdentityEmployee"
+              class="mt-4"
+              :employee="faceIdentityEmployee"
+              :disabled="vein.busy.value"
+              @active="faceIdentityActive = $event"
+              @verified="onFaceAuthResult"
+            />
           </template>
         </div>
       </div>

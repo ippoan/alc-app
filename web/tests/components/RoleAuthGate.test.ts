@@ -8,13 +8,6 @@ import RoleAuthGate from '~/components/RoleAuthGate.vue'
 // (認めると顔写真を一切出さずに管理画面へ入れてしまう。Refs ippoan/alc-app-s3#135)。
 // 乗務員の点呼側 (TenkoKiosk) は未登録なら通す — 方針は入口ごとに分かれる。
 
-// 運行管理者の NFC → 顔認証を止めているか (utils/manager-nfc-face-auth.ts)。既定は顔認証の流れ (従来のテスト) で、
-// 止めた流れは最後の describe が false にして確かめる
-const faceFlag = vi.hoisted(() => ({ on: true }))
-vi.mock('~/utils/manager-nfc-face-auth', () => ({
-  get MANAGER_NFC_FACE_AUTH() { return faceFlag.on },
-}))
-
 // 従業員はすべて合成値 (実在の乗務員名・カード番号は書かない)
 const employee = ref<{ id: string, name: string, role: string[], face_approval_status?: string }>({
   id: 'emp-test-1',
@@ -131,6 +124,13 @@ async function submitCode(wrapper: Awaited<ReturnType<typeof mountSuspended>>, c
 /** NFC でカードを読んだことにする */
 async function readNfc(wrapper: Awaited<ReturnType<typeof mountSuspended>>, nfcId: string) {
   wrapper.findComponent(NfcStatusStub).vm.$emit('read', nfcId)
+  await settle(wrapper)
+}
+
+/** 運行管理者の入口: NFC で人を決めて、カードの「顔認証でやる」を押す (Refs ippoan/alc-app#975) */
+async function readNfcAndChooseFace(wrapper: Awaited<ReturnType<typeof mountSuspended>>, nfcId: string) {
+  await readNfc(wrapper, nfcId)
+  await wrapper.find('[data-testid="manager-face-start"]').trigger('click')
   await settle(wrapper)
 }
 
@@ -273,7 +273,7 @@ describe('RoleAuthGate — 管理者の入口は顔認証が必須 (Refs ippoan/
 
   it('顔が未登録でも管理者はスキップできない', async () => {
     const wrapper = await mountGate('manager')
-    await readNfc(wrapper, '0001')
+    await readNfcAndChooseFace(wrapper, '0001')
 
     // 顔認証の段へ進まず、スキップの口も出さない
     expect(wrapper.text()).not.toContain('スキップ')
@@ -292,7 +292,7 @@ describe('RoleAuthGate — 管理者の入口は顔認証が必須 (Refs ippoan/
   it('face_approval_status が未設定でも管理者はスキップできない', async () => {
     employee.value = { id: 'emp-test-2', name: 'テスト花子', role: ['manager'] }
     const wrapper = await mountGate('manager')
-    await readNfc(wrapper, '0002')
+    await readNfcAndChooseFace(wrapper, '0002')
 
     expect(wrapper.text()).toContain('顔データが未登録です')
     expect(wrapper.text()).not.toContain('スキップ')
@@ -304,7 +304,7 @@ describe('RoleAuthGate — 管理者の入口は顔認証が必須 (Refs ippoan/
   it('却下・審査中は従来どおり弾く (スキップの迂回路を作らない)', async () => {
     employee.value = { id: 'emp-test-3', name: 'テスト次郎', role: ['manager'], face_approval_status: 'rejected' }
     const wrapper = await mountGate('manager')
-    await readNfc(wrapper, '0003')
+    await readNfcAndChooseFace(wrapper, '0003')
 
     expect(wrapper.text()).toContain('却下')
     expect(wrapper.text()).not.toContain('スキップ')
@@ -316,7 +316,7 @@ describe('RoleAuthGate — 管理者の入口は顔認証が必須 (Refs ippoan/
   it('承認済みなら従来どおり顔認証の段へ進む', async () => {
     employee.value = { id: 'emp-test-4', name: 'テスト三郎', role: ['manager'], face_approval_status: 'approved' }
     const wrapper = await mountGate('manager')
-    await readNfc(wrapper, '0004')
+    await readNfcAndChooseFace(wrapper, '0004')
 
     expect(faceSyncMock).toHaveBeenCalledTimes(1)
     expect(wrapper.findComponent({ name: 'FaceAuth' }).exists()).toBe(true)
@@ -345,7 +345,7 @@ describe('RoleAuthGate — 運行管理者は社員番号を打てない・指�
     expect(wrapper.find('input[placeholder^="社員番号"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('手動でIDを入力する')
     expect(wrapper.find('[data-testid="nfc-status"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('NFC + 顔認証、指静脈、または LINE WORKS ログインが必要です')
+    expect(wrapper.text()).toContain('指静脈、NFC + 顔認証、または LINE WORKS ログインが必要です')
     wrapper.unmount()
   })
 
@@ -449,7 +449,7 @@ describe('RoleAuthGate — 運行管理者は社員番号を打てない・指�
     addState.adding.value = false
     expect(veinOpts!.isIdle()).toBe(true)
     // 顔認証の段では受けない
-    await readNfc(wrapper, '0007')
+    await readNfcAndChooseFace(wrapper, '0007')
     expect(veinOpts!.isIdle()).toBe(false)
     expect(veinOpts!.missMessage).toContain('NFC')
     expect(veinOpts!.pendingMessage(null)).toContain('この人さん')
@@ -460,7 +460,6 @@ describe('RoleAuthGate — 運行管理者は社員番号を打てない・指�
 
 describe('RoleAuthGate — NFC ではログインせず、この端末の指を足させる (Refs ippoan/alc-app#558)', () => {
   beforeEach(() => {
-    faceFlag.on = false
     faceSyncMock.mockClear()
     setManagerIdMock.mockClear()
     addDevice.add.mockClear()
@@ -472,7 +471,6 @@ describe('RoleAuthGate — NFC ではログインせず、この端末の指を�
     addState.notice.value = null
     employee.value = { id: 'emp-test-6', name: 'テスト五郎', role: ['manager'], face_approval_status: 'approved' }
   })
-  afterEach(() => { faceFlag.on = true })
 
   it('運行管理者の NFC は顔認証もログインもせず、運行管理者席の鍵で足すボタンを出す。押すとその人で足す', async () => {
     const wrapper = await mountGate('manager')
@@ -519,13 +517,54 @@ describe('RoleAuthGate — NFC ではログインせず、この端末の指を�
     await readNfc(wrapper, '0006')
     expect(wrapper.find('[data-testid="vein-add-device"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="vein-add-device-unavailable"]').text()).toContain('NFC だけでは入れません')
+    expect(wrapper.find('[data-testid="vein-add-device-unavailable"]').text()).toContain('顔認証で入ってください')
+    // 機体が無くても「顔認証でやる」は出す
+    expect(wrapper.find('[data-testid="manager-face-start"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
-  it('権限が無い人には足させない (理由を出す)。説明文は指静脈のみ', async () => {
+  it('★ 「顔認証でやる」で顔認証の段へ進み、一致したら運行管理者として入る (Refs ippoan/alc-app#975)', async () => {
+    const wrapper = await mountGate('manager')
+    await readNfc(wrapper, '0006')
+    expect(wrapper.find('[data-testid="manager-face-start"]').text()).toBe('顔認証でやる')
+    await wrapper.find('[data-testid="manager-face-start"]').trigger('click')
+    await settle(wrapper)
+    expect(faceSyncMock).toHaveBeenCalledWith({ force: true })
+    const face = wrapper.findComponent({ name: 'FaceAuth' })
+    expect(face.props('employeeId')).toBe('emp-test-6')
+    face.vm.$emit('result', { verified: true, similarity: 0.9 })
+    await settle(wrapper)
+    expect(wrapper.text()).toContain('としてログイン中')
+    expect(setManagerIdMock).toHaveBeenCalledWith('emp-test-6')
+    wrapper.unmount()
+  })
+
+  it('★ 顔認証の段の「指静脈に戻る」で NFC の段 (指を足すカード) に戻る。指を足している間は押せない', async () => {
+    const wrapper = await mountGate('manager')
+    await readNfcAndChooseFace(wrapper, '0006')
+    await wrapper.findAll('button').find(b => b.text() === '指静脈に戻る')!.trigger('click')
+    await settle(wrapper)
+    expect(wrapper.findComponent({ name: 'FaceAuth' }).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="vein-add-device-card"]').exists()).toBe(true)
+    addState.adding.value = true
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="manager-face-start"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('顔が承認されていなければ「顔認証でやる」でも入れず、理由を出す (指を足すカードは残る)', async () => {
+    employee.value = { ...employee.value, face_approval_status: 'pending' }
+    const wrapper = await mountGate('manager')
+    await readNfcAndChooseFace(wrapper, '0006')
+    expect(wrapper.text()).toContain('承認待ち')
+    expect(faceSyncMock).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="vein-add-device-card"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('権限が無い人には足させない (理由を出す)', async () => {
     employee.value = { ...employee.value, role: ['driver'] }
     const wrapper = await mountGate('manager')
-    expect(wrapper.text()).not.toContain('NFC + 顔認証')
     await readNfc(wrapper, '0006')
     expect(wrapper.text()).toContain('運行管理者の権限がありません')
     expect(wrapper.find('[data-testid="vein-add-device-card"]').exists()).toBe(false)

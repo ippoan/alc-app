@@ -1,0 +1,161 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { defineComponent, ref } from 'vue'
+import { flushPromises } from '@vue/test-utils'
+import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
+import TenkoRemoteAdminView from '~/components/TenkoRemoteAdminView.vue'
+
+// 通話前の確認の「○○さんとして顔認証でやる」(Refs ippoan/alc-app#975)。この席に前に入った運行管理者がいるときだけ出し、
+// 顔で通ったら指静脈と同じく権限を見て通話を始める。部品 (FaceIdentityOption) の中身は FaceIdentityOption.test.ts の領分
+
+// この席に控えた運行管理者を引いたときの行 (合成値)
+const manager = vi.hoisted(() => ({
+  byId: (id: string): unknown => ({ id, name: '運行 管理者', role: ['manager'], face_approval_status: 'approved' }),
+}))
+vi.mock('~/utils/api', () => ({
+  getEmployeeByCode: vi.fn(),
+  getEmployeeById: vi.fn(async (id: string) => manager.byId(id)),
+  getEmployees: vi.fn(async () => []),
+  getTenkoSession: vi.fn(async () => { throw new Error('no session') }),
+  getDeviceSettings: vi.fn(async () => null),
+  getDriverInfo: vi.fn(async () => null),
+}))
+
+mockNuxtImport('useActiveRooms', () => () => ({
+  activeRooms: ref(['session-1']),
+  start: vi.fn(),
+  stop: vi.fn(),
+  setJoined: vi.fn(),
+  reload: vi.fn(async () => true),
+}))
+
+const { rtc, cam } = vi.hoisted(() => ({
+  rtc: {
+    connect: vi.fn(),
+    startStreaming: vi.fn(),
+    disconnect: vi.fn(),
+    options: undefined as unknown,
+  },
+  cam: {
+    start: vi.fn(),
+    stop: vi.fn(),
+    stream: { value: null as MediaStream | null },
+  },
+}))
+const { callRec } = vi.hoisted(() => ({ callRec: { start: vi.fn(), stop: vi.fn(async () => {}), levels: { value: null as { mic: number | null, remote: number | null } | null } } }))
+mockNuxtImport('useCallRecording', () => () => callRec)
+const remoteStream = ref<MediaStream | null>(null)
+mockNuxtImport('useWebRtc', () => (_role: string, options: unknown) => {
+  rtc.options = options
+  return {
+    isConnected: ref(true),
+    isPeerConnected: ref(true),
+    remoteStream,
+    error: ref(null),
+    peerDeviceId: ref(null),
+    ptzChannel: ref(null),
+    connect: rtc.connect,
+    startStreaming: rtc.startStreaming,
+    disconnect: rtc.disconnect,
+  }
+})
+mockNuxtImport('useCamera', () => () => ({
+  stream: cam.stream,
+  videoRef: ref(null),
+  isActive: ref(false),
+  start: cam.start,
+  stop: cam.stop,
+}))
+
+// 指静脈の確認は差し替え、受けた idle を控えるだけ (指は置かない)
+const VeinConfirmStub = defineComponent({
+  name: 'ItTenkoVeinRegister',
+  props: { onEmployee: { type: Function, required: true }, idle: Boolean },
+  template: '<div data-testid="vein-confirm-stub" />',
+})
+const FaceOptionStub = { name: 'FaceIdentityOption', props: ['employee', 'label'], emits: ['verified', 'active'], template: '<div />' }
+const stubs = { ItTenkoVeinRegister: VeinConfirmStub, FaceIdentityOption: FaceOptionStub, TenkoVideoCall: { name: 'TenkoVideoCall', props: ['audioLevels'], template: '<div><slot name="below-pip" /></div>' }, TenkoSiteCameras: true }
+
+function track(kind: string) { return { kind, stop: vi.fn() } }
+class FakeStream {
+  constructor(public tracks: ReturnType<typeof track>[]) {}
+  getTracks() { return this.tracks }
+  getVideoTracks() { return this.tracks.filter(t => t.kind === 'video') }
+  getAudioTracks() { return this.tracks.filter(t => t.kind === 'audio') }
+}
+vi.stubGlobal('MediaStream', FakeStream)
+
+let getUserMedia: ReturnType<typeof vi.fn>
+beforeEach(() => {
+  vi.clearAllMocks()
+  rtc.connect.mockResolvedValue(undefined)
+  cam.stream.value = null
+  getUserMedia = vi.fn()
+  Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true })
+  localStorage.clear()
+})
+
+async function clickRoom(managerId: string | null = 'mgr-1') {
+  useManagerAuth().setManagerId(managerId)
+  const w = await mountSuspended(TenkoRemoteAdminView, { global: { stubs } })
+  await flushPromises()
+  await w.findAll('div').find(d => d.classes().includes('cursor-pointer') && d.text().includes('session-1'))!.trigger('click')
+  return w
+}
+
+const option = (w: Awaited<ReturnType<typeof clickRoom>>) => w.findComponent({ name: 'FaceIdentityOption' })
+
+describe('TenkoRemoteAdminView — 通話前の確認を顔認証で (Refs ippoan/alc-app#975)', () => {
+  it('★ この席に控えた運行管理者の名前で出し、顔で通ったら通話を始める', async () => {
+    const w = await clickRoom()
+    expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(true)
+    expect(option(w).props('employee')).toMatchObject({ id: 'mgr-1', face_approval_status: 'approved' })
+    expect(option(w).props('label')).toBe('運行 管理者さんとして顔認証でやる')
+    option(w).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, option(w).props('employee'))
+    await flushPromises()
+    expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(false)
+    expect(rtc.connect).toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ 顔認証の間は指静脈を隠して指の合図で照合しない。戻すと元に戻る', async () => {
+    const w = await clickRoom()
+    const vein = w.findComponent({ name: 'ItTenkoVeinRegister' })
+    expect(vein.props('idle')).toBe(true)
+    option(w).vm.$emit('active', true)
+    await flushPromises()
+    expect(vein.props('idle')).toBe(false)
+    expect((vein.element as HTMLElement).style.display).toBe('none')
+    option(w).vm.$emit('active', false)
+    await flushPromises()
+    expect(vein.props('idle')).toBe(true)
+    expect((vein.element as HTMLElement).style.display).toBe('')
+    w.unmount()
+  })
+
+  it('顔で通った人に運行管理者の権限が無ければ通話を始めず理由を出す。キャンセルで閉じて消える', async () => {
+    manager.byId = id => ({ id, name: '運行 管理者', role: ['driver'], face_approval_status: 'approved' })
+    const w = await clickRoom()
+    option(w).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, option(w).props('employee'))
+    await flushPromises()
+    expect(w.find('[data-testid="remote-face-error"]').text()).toContain('運行管理者の権限がありません')
+    expect(rtc.connect).not.toHaveBeenCalled()
+    await w.findAll('button').find(b => b.text() === 'キャンセル')!.trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(false)
+    manager.byId = id => ({ id, name: '運行 管理者', role: ['manager'], face_approval_status: 'approved' })
+    w.unmount()
+  })
+
+  it('この席に控えた運行管理者がいない・引けなかったときは出さない', async () => {
+    const none = await clickRoom(null)
+    expect(none.find('[data-testid="remote-vein-confirm"]').exists()).toBe(true)
+    expect(option(none).exists()).toBe(false)
+    none.unmount()
+
+    manager.byId = () => { throw new Error('not found') }
+    const failed = await clickRoom()
+    expect(option(failed).exists()).toBe(false)
+    failed.unmount()
+    manager.byId = id => ({ id, name: '運行 管理者', role: ['manager'], face_approval_status: 'approved' })
+  })
+})

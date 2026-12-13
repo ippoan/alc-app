@@ -14,8 +14,9 @@ import { restartVeinAndReload } from '~/utils/vein-restart'
  * 測る場所と点呼する場所を分けたいという要望から、**指を置く → 血圧を測る → 完了**だけを行う。
  * ここで測った値は「直近の血圧」として後から点呼が引き当てる (引き当て側は別 PR)。
  *
- * - **本人確認は指静脈だけ。顔認証は使わず、指静脈が一致しなければ測らない。** 点呼が測定台の血圧を引き当てるので、
- *   本人確認を指静脈に限る (自己点検表 業務前 七・八・十)。Vein Station (指静脈読み取り端末) が
+ * - **本人確認は指静脈。指静脈が一致しなければ測らない。** 点呼が測定台の血圧を引き当てるので、
+ *   本人確認を生体認証に限る (自己点検表 業務前 七・八・十)。カード・社員番号で人を選んだ後だけ、
+ *   「顔認証でやる」で顔認証 (1:1) でも確かめられる (Refs ippoan/alc-app#975)。Vein Station (指静脈読み取り端末) が
  *   つながっていないときは、つなぐよう案内するだけにする。手順は点呼キオスク (`TenkoKiosk`) と同じ (`useVeinEmployeeIdentify`)。
  *   - 指を置くだけ: モジュールの 1:N で特定する (モジュールに入っている人だけ)
  *   - カード・社員番号で先に人を決める: その人の記録をモジュールに用意して 1:1 で照合する
@@ -83,7 +84,7 @@ const step = ref<BpStep>('nfc')
 // 段が変わるたびに `PC STEP bp.<段>` を端末ログへ (Refs ippoan/alc-app#813)
 useStepLog('bp', step)
 /** カード・社員番号で先に決めた人 (指静脈を 1:1 で照合する相手)。指だけの入口・次の人・やり直しで null */
-const expected = ref<{ id: string; name: string } | null>(null)
+const expected = ref<{ id: string; name: string; face_approval_status?: string } | null>(null)
 /** カード・社員番号の照会の応答待ちの件数 (応答が返るまで `step` は動かない) */
 const employeeLookups = ref(0)
 /** カード・社員番号の照会の失敗 */
@@ -140,14 +141,14 @@ function selectEmployee(emp: { id: string; name: string }) {
  * カード・社員番号で人を決め、その人の指静脈を 1:1 で照合する (一致したら `onEmployee` から測定へ)。
  * 照合の結果を待たずに戻る (指を置くまで待つので)
  */
-async function lookupEmployee(find: () => Promise<{ id: string; name: string }>, notFound: string) {
+async function lookupEmployee(find: () => Promise<{ id: string; name: string; face_approval_status?: string }>, notFound: string) {
   leaveDone()
   error.value = null
   vein.error.value = null
   employeeLookups.value += 1
   try {
     const emp = await find()
-    expected.value = { id: emp.id, name: emp.name }
+    expected.value = { id: emp.id, name: emp.name, face_approval_status: emp.face_approval_status }
   }
   catch (e) {
     error.value = employeeLookupFailureMessage(e, notFound)
@@ -217,6 +218,18 @@ function clearExpected() {
   expected.value = null
   code.value = ''
   vein.error.value = null
+}
+
+/**
+ * 「顔認証でやる」で顔が一致した (カード・社員番号で選んだ人)。指静脈で通ったときと同じく、有効時間内の上限を見てから
+ * 測定へ進む (Refs ippoan/alc-app#975)
+ */
+async function onFaceVerified(_result: unknown, emp: { id: string; name: string }) {
+  if (await bpLimitReached(emp.id)) {
+    vein.error.value = BP_LIMIT_MESSAGE
+    return
+  }
+  proceedWithVeinEmployee(emp)
 }
 
 /** 指静脈で特定したら測定へ進む (Refs ippoan/alc-app#436)。指静脈が本人確認そのもの */
@@ -436,6 +449,14 @@ function reset() {
           >
             {{ expected!.name }}さんの指静脈を登録する
           </button>
+          <!-- 選んだ人を指静脈の代わりに顔認証で確かめる (Refs ippoan/alc-app#975) -->
+          <FaceIdentityOption
+            v-if="expected"
+            :key="expected.id"
+            class="mt-3"
+            :employee="expected"
+            @verified="onFaceVerified"
+          />
           <!-- 人を先に決める入口 (指を置くだけで特定できないとき。照合は指静脈の 1:1) -->
           <template v-if="!expected">
             <h3 class="mt-6 mb-2 text-sm font-medium text-gray-500">カード・社員番号で人を選んでから指を置く</h3>

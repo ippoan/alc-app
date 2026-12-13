@@ -1,0 +1,109 @@
+<script setup lang="ts">
+/**
+ * 指静脈で本人確認している画面に添える「顔認証でやる」(Refs ippoan/alc-app#975)。
+ *
+ * 人が先に決まっている (免許証・カード・社員番号、この席に控えた運行管理者) 画面だけに置く — 顔認証は 1:1 で、
+ * 誰か分からない状態からは確かめられない。押すと:
+ * 1. 画面が人を決めたときに引いた社員の行で顔の登録を見る (`checkFaceApproval`)。未登録・審査中・却下なら
+ *    理由を出して止める (スキップで通さない。指静脈はそのまま使える)。ここでは社員を引き直さない — 血圧測定台の鍵は
+ *    社員 1 人を引く口を持たない
+ * 2. 顔データを最新にして (`useFaceSync` の force)、`FaceAuth` (mode="verify") を出す
+ * 3. 一致したら `verified` を出す (本人確認の方法は `face`)。「指静脈に戻る」で閉じる
+ *
+ * 一致した後に何をするか (点呼を始める・測定へ進む・通話を始める) は画面が決める。
+ */
+import type { FaceAuthResult } from '~/types'
+import { checkFaceApproval } from '~/utils/face-approval'
+
+/** 確かめる人 (人を決めたときに引いた社員の行。顔の登録の状態を見る) */
+interface FaceIdentityEmployee {
+  id: string
+  name: string
+  face_approval_status?: string
+}
+
+const props = withDefaults(defineProps<{
+  /** 確かめる人 */
+  employee: FaceIdentityEmployee
+  /** ボタンの文言 */
+  label?: string
+  /** ボタンを押せない (指静脈の照合中など) */
+  disabled?: boolean
+}>(), {
+  label: '顔認証でやる',
+  disabled: false,
+})
+
+const emit = defineEmits<{
+  /** 顔が一致した (`method: 'face'`)。確かめた人も渡す */
+  verified: [result: FaceAuthResult, employee: FaceIdentityEmployee]
+  /** 顔認証の画面を出している間 true (画面は指静脈の自動の照合を止める) */
+  active: [active: boolean]
+}>()
+
+const { sync: faceSync } = useFaceSync()
+
+/** 顔認証の画面を出している */
+const active = ref(false)
+/** 顔データの同期の途中 */
+const preparing = ref(false)
+/** 先へ進めなかった理由 */
+const error = ref<string | null>(null)
+
+watch(active, a => emit('active', a))
+
+async function start() {
+  preparing.value = true
+  error.value = null
+  try {
+    const approval = checkFaceApproval(props.employee)
+    if (approval.kind !== 'require_face') {
+      error.value = `${approval.message}。指静脈で本人確認してください`
+      return
+    }
+    // 古い顔データで落とさないよう、ここは間引かずに取り直す
+    await faceSync({ force: true })
+    active.value = true
+  }
+  finally {
+    preparing.value = false
+  }
+}
+
+function onResult(result: FaceAuthResult) {
+  // 一致しなかったときは FaceAuth が「もう一度」を出す
+  if (!result.verified) return
+  emit('verified', { ...result, method: 'face' }, props.employee)
+}
+
+function back() {
+  active.value = false
+  error.value = null
+}
+</script>
+
+<template>
+  <div data-testid="face-identity-option">
+    <template v-if="active">
+      <FaceAuth :employee-id="employee.id" mode="verify" @result="onResult" />
+      <button
+        data-testid="face-identity-back"
+        class="w-full mt-4 px-4 py-3 bg-white border border-emerald-600 text-emerald-700 rounded-xl font-medium hover:bg-emerald-50 transition-colors"
+        @click="back"
+      >
+        指静脈に戻る
+      </button>
+    </template>
+    <template v-else>
+      <button
+        data-testid="face-identity-start"
+        :disabled="disabled || preparing"
+        class="w-full px-4 py-3 bg-white border border-blue-600 text-blue-700 rounded-xl font-medium disabled:opacity-50 hover:bg-blue-50 transition-colors"
+        @click="start"
+      >
+        {{ preparing ? '確認中…' : label }}
+      </button>
+      <p v-if="error" data-testid="face-identity-error" class="mt-2 text-sm text-red-600">{{ error }}</p>
+    </template>
+  </div>
+</template>
