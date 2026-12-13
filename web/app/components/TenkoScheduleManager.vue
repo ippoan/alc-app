@@ -207,6 +207,8 @@ async function handleUpdate() {
 }
 
 // 予定超過の分数 (テナントの設定)
+// 「開発用の記録」を選んでいても予定と違ってこの設定は本番と開発用で共通 (席の鍵で本番に書く。Refs ippoan/alc-app#983)
+const { devAxis } = useAdminDevAxis()
 const OVERDUE_MIN = 1
 const OVERDUE_MAX = 1440
 const overdueMinutes = ref<number | string>(60)
@@ -310,6 +312,7 @@ watch(managerJwtRecoveredCount, () => {
     <div class="bg-white rounded-xl p-4 shadow-sm mb-4" data-testid="overdue-settings">
       <h3 class="text-sm font-medium text-gray-700 mb-1">予定超過の分数</h3>
       <p class="text-xs text-gray-500 mb-2">予定の時刻からこの分数を過ぎても点呼が完了していないと、予定超過として通知します (1 〜 1440 分)。</p>
+      <p v-if="devAxis" class="text-xs font-bold text-sky-800 mb-2" data-testid="overdue-shared-note">この設定は本番と開発用で共通です (変更は両方に効きます)</p>
       <div class="flex items-center gap-2">
         <input
           v-model="overdueMinutes"

@@ -3,6 +3,7 @@ import { isAdminDevAxisOn, setAdminDevAxis } from '~/utils/admin-dev-axis'
 
 /**
  * システム管理者の画面の「本番 / 開発用の記録」の切替 (Refs ippoan/alc-app#983)。
+ * 運行管理者の画面でも使う (部品 `DevAxisToggle`。状態は両方の画面で 1 つ)。
  *
  * - 出す条件 (`available`): 開発者の **Google の** ログイン (`isDeveloperGoogleLogin`) だけ。
  *   開発用の端末かどうかは見ない (本番の端末でも出る)。サーバー (auth-worker の alc-proxy) が

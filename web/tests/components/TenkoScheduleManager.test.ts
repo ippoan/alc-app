@@ -25,6 +25,9 @@ import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, batchCreateSchedules, createSchedul
 // 席の鍵のトークンが、失敗の後に取れた回数 (実物は useManagerDeviceToken が数える module の ref)
 const recoveredCountRef = ref(0)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: recoveredCountRef }))
+// 「本番 / 開発用の記録」の切替 (Refs ippoan/alc-app#983)。既定は本番
+const devAxisRef = ref(false)
+mockNuxtImport('useAdminDevAxis', () => () => ({ available: ref(true), devAxis: devAxisRef, setDevAxis: vi.fn() }))
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
@@ -580,5 +583,26 @@ describe('TenkoScheduleManager — 登録前の確認 (#721)', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-testid="schedule-confirm"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+})
+
+describe('TenkoScheduleManager — 開発用の記録のときの超過の分数 (Refs ippoan/alc-app#983)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    devAxisRef.value = false
+  })
+
+  it.each([
+    [false, false],
+    [true, true],
+  ])('★ 開発用=%s → 「この設定は本番と開発用で共通です」: %s', async (dev, shown) => {
+    devAxisRef.value = dev
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    await flush()
+    const note = wrapper.find('[data-testid="overdue-shared-note"]')
+    expect(note.exists()).toBe(shown)
+    if (shown) expect(note.text()).toBe('この設定は本番と開発用で共通です (変更は両方に効きます)')
+    wrapper.unmount()
+    devAxisRef.value = false
   })
 })

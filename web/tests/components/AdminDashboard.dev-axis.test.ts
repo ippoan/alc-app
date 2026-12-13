@@ -35,7 +35,8 @@ afterEach(() => {
 })
 
 async function mountDashboard() {
-  return mountSuspended(AdminDashboard, { props: { initialTab: 'employees' }, shallow: true })
+  // 切替は部品 DevAxisToggle に切り出した (運行管理者の画面と共有)。shallow でも部品の中身は描く
+  return mountSuspended(AdminDashboard, { props: { initialTab: 'employees' }, shallow: true, global: { stubs: { DevAxisToggle: false } } })
 }
 
 describe('AdminDashboard — 本番 / 開発用の記録の切替', () => {

@@ -334,10 +334,18 @@ function asDevAxisReadOnlyError(e: unknown): unknown {
   return Object.assign(new Error(DEV_AXIS_READ_ONLY_MESSAGE), { status: 403 })
 }
 
+/**
+ * 要求ごとの開発の軸の扱い (Refs ippoan/alc-app#983)。`'follow'` (既定) は {@link sendsDevAxis} の規則のまま、
+ * `'never'` は切替に関係なく {@link DEV_AXIS_HEADER} を付けない (本番と開発用で共通の表を読み書きする口だけが使う)。
+ * token の選び方 (scope) とは別の印なので、送る鍵は変わらない
+ */
+type DevAxisMode = 'follow' | 'never'
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
   scope: RequestTokenScope = 'default',
+  devAxisMode: DevAxisMode = 'follow',
 ): Promise<T> {
   if (!authFetch) throw new Error('API 未初期化: initApi() を呼んでください')
   const seatJwtPending = prodSeatJwt(scope)
@@ -382,7 +390,7 @@ async function request<T>(
       }
       // proxyAuthFetch は authFetch と同時に initApi で必ず設定される (上の guard を
       // 通過 = initApi 済み) ので non-null。
-      return await proxyAuthFetch!<T>(toProxyPath(path), withDevAxis(opts, scope))
+      return await proxyAuthFetch!<T>(toProxyPath(path), devAxisMode === 'never' ? opts : withDevAxis(opts, scope))
     }
     // 運行管理者タブ: admin JWT が無く、この呼び出しが運行管理者の口なら
     // **運行管理者席の鍵**で通す (#337)。**キオスクの鍵へは落とさない** — 落としても
@@ -3010,37 +3018,47 @@ async function saveBlobResponse(res: Response, filename: string, what: string): 
 // 予定を引く口で、`KIOSK_ROUTES` に元から入っている — **キオスクの点呼が運行管理者
 // トークンを使ってはいけない** (使えば運行管理者席の鍵が乗務員端末にも要ることになる)。
 
+/**
+ * 予定の口の送り方 (Refs ippoan/alc-app#983)。「開発用の記録」が選ばれているときだけ**ログインの鍵**
+ * (`'admin'`: 開発用の端末でも admin JWT で送る) にして X-Dev-Axis: 1 を付け、開発用の予定を読み書きする
+ * (サーバーは開発者の Google ログインの開発の軸の書き込みを予定の口だけ通す)。それ以外は席の鍵 (`'manager-device'`)。
+ * 超過の分数 (`getTenkoSettings` / `updateTenkoSettings`) は開発用で分けていないので常に席の鍵のまま
+ */
+function scheduleScope(): RequestTokenScope {
+  return isAdminDevAxisOn() ? 'admin' : 'manager-device'
+}
+
 export async function createSchedule(data: CreateTenkoSchedule): Promise<TenkoSchedule> {
   return request<TenkoSchedule>('/api/tenko/schedules', {
     method: 'POST',
     body: JSON.stringify(data),
-  }, 'manager-device')
+  }, scheduleScope())
 }
 
 export async function batchCreateSchedules(schedules: CreateTenkoSchedule[]): Promise<TenkoSchedule[]> {
   return request<TenkoSchedule[]>('/api/tenko/schedules/batch', {
     method: 'POST',
     body: JSON.stringify({ schedules }),
-  }, 'manager-device')
+  }, scheduleScope())
 }
 
 export async function listSchedules(filter: TenkoScheduleFilter = {}): Promise<TenkoSchedulesResponse> {
-  return request<TenkoSchedulesResponse>(`/api/tenko/schedules${toParams(filter)}`, {}, 'manager-device')
+  return request<TenkoSchedulesResponse>(`/api/tenko/schedules${toParams(filter)}`, {}, scheduleScope())
 }
 
 export async function getSchedule(id: string): Promise<TenkoSchedule> {
-  return request<TenkoSchedule>(`/api/tenko/schedules/${id}`, {}, 'manager-device')
+  return request<TenkoSchedule>(`/api/tenko/schedules/${id}`, {}, scheduleScope())
 }
 
 export async function updateSchedule(id: string, data: UpdateTenkoSchedule): Promise<TenkoSchedule> {
   return request<TenkoSchedule>(`/api/tenko/schedules/${id}`, {
     method: 'PUT',
     body: JSON.stringify(data),
-  }, 'manager-device')
+  }, scheduleScope())
 }
 
 export async function deleteSchedule(id: string): Promise<void> {
-  await request<void>(`/api/tenko/schedules/${id}`, { method: 'DELETE' }, 'manager-device')
+  await request<void>(`/api/tenko/schedules/${id}`, { method: 'DELETE' }, scheduleScope())
 }
 
 /** キオスクが点呼の入口で引く「自分の未消化の予定」。**運行管理者トークンは使わない** (#337)。 */
@@ -3333,31 +3351,33 @@ export async function getWebhookDeliveries(configId: string): Promise<WebhookDel
 }
 
 // --- 健康基準値 ---
+// 下の 5 本は「開発用の記録」を選んでいても X-Dev-Axis を付けない (`'never'`。Refs ippoan/alc-app#983):
+// 健康基準 (employee_health_baselines) は本番と開発用で共通の表で、書き込みを 403 dev_axis_read_only で断らせないため
 
 export async function createBaseline(data: CreateHealthBaseline): Promise<EmployeeHealthBaseline> {
   return request<EmployeeHealthBaseline>('/api/tenko/health-baselines', {
     method: 'POST',
     body: JSON.stringify(data),
-  })
+  }, 'default', 'never')
 }
 
 export async function listBaselines(scope: RequestTokenScope = 'default'): Promise<EmployeeHealthBaseline[]> {
-  return request<EmployeeHealthBaseline[]>('/api/tenko/health-baselines', {}, scope)
+  return request<EmployeeHealthBaseline[]>('/api/tenko/health-baselines', {}, scope, 'never')
 }
 
 export async function getBaseline(employeeId: string): Promise<EmployeeHealthBaseline> {
-  return request<EmployeeHealthBaseline>(`/api/tenko/health-baselines/${employeeId}`)
+  return request<EmployeeHealthBaseline>(`/api/tenko/health-baselines/${employeeId}`, {}, 'default', 'never')
 }
 
 export async function updateBaseline(employeeId: string, data: UpdateHealthBaseline): Promise<EmployeeHealthBaseline> {
   return request<EmployeeHealthBaseline>(`/api/tenko/health-baselines/${employeeId}`, {
     method: 'PUT',
     body: JSON.stringify(data),
-  })
+  }, 'default', 'never')
 }
 
 export async function deleteBaseline(employeeId: string): Promise<void> {
-  await request<void>(`/api/tenko/health-baselines/${employeeId}`, { method: 'DELETE' })
+  await request<void>(`/api/tenko/health-baselines/${employeeId}`, { method: 'DELETE' }, 'default', 'never')
 }
 
 // --- 機器故障記録 ---

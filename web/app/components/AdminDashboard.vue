@@ -92,9 +92,10 @@ watch(() => props.initialTab, (tab) => {
 const cameraActive = computed(() => activeTab.value === 'camera')
 
 // --- 「本番 / 開発用の記録」の切替 (Refs ippoan/alc-app#983) ---
-// 開発用の端末で開発者がログインしているときだけ出す。開発用のときはログインの鍵で送る要求に
-// X-Dev-Axis: 1 が付き (api.ts)、全部のタブが開発用の記録を読む。切り替えたらタブの中身を作り直す
-const { available: devAxisAvailable, devAxis, setDevAxis } = useAdminDevAxis()
+// 切替と帯は `DevAxisToggle` (運行管理者の画面と共有)。開発用のときはログインの鍵で送る要求に
+// X-Dev-Axis: 1 が付き (api.ts)、全部のタブが開発用の記録を読む。状態が変わったら (切り替え・
+// ログアウトで本番に戻ったときも) タブの中身を作り直す
+const { devAxis } = useAdminDevAxis()
 
 // --- システム管理者に見せる画面共有の知らせ (運行者のハンバーガーの「システム管理者に画面を見せる」) ---
 // どのタブを開いていても、届いている数をタブのバッジと上の帯で出し、新しく届いたら音を鳴らす。
@@ -135,35 +136,8 @@ onUnmounted(() => stopWatchingRooms())
       </div>
     </div>
 
-    <!-- 本番 / 開発用の記録の切替 (開発者の Google ログインのときだけ。本番の端末でも出す) -->
-    <div v-if="devAxisAvailable" class="mx-4 mt-3 flex flex-wrap items-center gap-2 text-sm" data-testid="admin-dev-axis-toggle">
-      <span class="text-gray-600">表示する記録:</span>
-      <div class="inline-flex gap-1 bg-gray-200 rounded-lg p-1">
-        <button
-          class="px-3 py-1 rounded-md font-medium"
-          :class="!devAxis ? 'bg-white text-gray-800 shadow-sm' : 'text-gray-600'"
-          data-testid="admin-dev-axis-prod"
-          @click="setDevAxis(false)"
-        >
-          本番
-        </button>
-        <button
-          class="px-3 py-1 rounded-md font-medium"
-          :class="devAxis ? 'bg-amber-500 text-white shadow-sm' : 'text-gray-600'"
-          data-testid="admin-dev-axis-dev"
-          @click="setDevAxis(true)"
-        >
-          開発用の記録
-        </button>
-      </div>
-    </div>
-    <div
-      v-if="devAxis"
-      class="mx-4 mt-3 rounded-lg bg-amber-100 border-2 border-amber-400 px-4 py-2 text-sm font-bold text-amber-900"
-      data-testid="admin-dev-axis-banner"
-    >
-      開発用の記録を表示しています (見るだけです。変更はできません)
-    </div>
+    <!-- 本番 / 開発用の記録の切替と帯 (開発者の Google ログインのときだけ。本番の端末でも出す) -->
+    <DevAxisToggle />
 
     <!-- 画面共有が届いている (画面共有タブ以外を開いているときだけ) -->
     <div
