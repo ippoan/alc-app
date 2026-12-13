@@ -1,90 +1,80 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { EYE_CUE_TEXT, pickJapaneseVoice, primeVoices, speakCue, speakEyeCue, type VoiceCueDeps } from '~/utils/voice-cue'
+import { EYE_CUE_SOUND, playEyeCue, preloadEyeCues, type VoiceCueDeps } from '~/utils/voice-cue'
 
-// 顔認証の目の合図を声で言う (Refs ippoan/alc-app#975)。声・音は差し替え
+// 顔認証の目の合図を声で言う (Refs ippoan/alc-app#975)。音声・知らせの音は差し替え
 
 const chimeMock = vi.hoisted(() => vi.fn())
 vi.mock('~/utils/chime', () => ({ playChime: chimeMock }))
 
-class FakeUtterance {
-  text: string
-  voice: unknown = null
-  lang = ''
-  constructor(text: string) { this.text = text }
+class FakeAudio {
+  static created: FakeAudio[] = []
+  static fail = false
+  src: string
+  preload = ''
+  play = vi.fn(async () => { if (FakeAudio.fail) throw new Error('NotAllowedError') })
+  pause = vi.fn()
+  constructor(src: string) {
+    this.src = src
+    FakeAudio.created.push(this)
+  }
 }
 
-function deps(voices: Array<{ lang: string, name?: string }>) {
-  const synth = { getVoices: vi.fn(() => voices), speak: vi.fn(), cancel: vi.fn() }
-  const d: VoiceCueDeps = {
-    synth: synth as unknown as VoiceCueDeps['synth'],
-    Utterance: FakeUtterance as unknown as VoiceCueDeps['Utterance'],
-    chime: vi.fn(),
-  }
-  return { d, synth }
+function deps(): VoiceCueDeps {
+  return { createAudio: src => new FakeAudio(src), chime: vi.fn() }
 }
 
 afterEach(() => {
   vi.unstubAllGlobals()
   chimeMock.mockReset()
+  FakeAudio.created = []
+  FakeAudio.fail = false
 })
 
 describe('voice-cue', () => {
-  it('合図の文言', () => {
-    expect(EYE_CUE_TEXT).toEqual({ close: '目を閉じてください', open: '目を開けてください' })
+  it('合図の音声は public/sounds の 2 本', () => {
+    expect(EYE_CUE_SOUND).toEqual({ close: '/sounds/eye_close.wav', open: '/sounds/eye_open.wav' })
   })
 
-  it('pickJapaneseVoice: ja-JP (ja_JP も) を優先し、無ければ ja で始まるもの、無ければ null', () => {
-    const jaJP = { lang: 'ja-JP' }
-    const ja = { lang: 'ja' }
-    expect(pickJapaneseVoice([{ lang: 'en-US' }, ja, jaJP])).toBe(jaJP)
-    const underscore = { lang: 'ja_JP' }
-    expect(pickJapaneseVoice([ja, underscore])).toBe(underscore)
-    expect(pickJapaneseVoice([{ lang: 'en-US' }, ja])).toBe(ja)
-    expect(pickJapaneseVoice([{ lang: 'en-US' }])).toBeNull()
-    expect(pickJapaneseVoice([])).toBeNull()
-  })
-
-  it('★ 日本語の声があれば直前の読み上げを止めて読み上げる', () => {
-    const { d, synth } = deps([{ lang: 'en-US' }, { lang: 'ja-JP', name: 'Kyoko' }])
-    expect(speakEyeCue('close', d)).toBe('voice')
-    expect(synth.cancel).toHaveBeenCalled()
-    const u = synth.speak.mock.calls[0]![0] as FakeUtterance
-    expect(u.text).toBe('目を閉じてください')
-    expect(u.lang).toBe('ja-JP')
-    expect(u.voice).toEqual({ lang: 'ja-JP', name: 'Kyoko' })
+  it('★ 合図の音声を再生し、次の合図で直前の再生を止める', async () => {
+    const d = deps()
+    expect(await playEyeCue('close', d)).toBe('voice')
+    const first = FakeAudio.created[0]!
+    expect(first.src).toBe('/sounds/eye_close.wav')
+    expect(first.play).toHaveBeenCalled()
+    expect(await playEyeCue('open', d)).toBe('voice')
+    expect(first.pause).toHaveBeenCalled()
+    expect(FakeAudio.created[1]!.src).toBe('/sounds/eye_open.wav')
     expect(d.chime).not.toHaveBeenCalled()
   })
 
-  it('日本語の声が無ければ知らせの音', () => {
-    const { d, synth } = deps([{ lang: 'en-US' }])
-    expect(speakCue('目を開けてください', d)).toBe('chime')
+  it('再生できない (自動再生の制限等) ときは知らせの音', async () => {
+    FakeAudio.fail = true
+    const d = deps()
+    expect(await playEyeCue('close', d)).toBe('chime')
     expect(d.chime).toHaveBeenCalled()
-    expect(synth.speak).not.toHaveBeenCalled()
+    // 失敗した再生は次の合図で止めない
+    FakeAudio.fail = false
+    await playEyeCue('open', d)
+    expect(FakeAudio.created[0]!.pause).not.toHaveBeenCalled()
   })
 
-  it('speechSynthesis / SpeechSynthesisUtterance が無ければ知らせの音', () => {
-    const chime = vi.fn()
-    expect(speakCue('x', { chime })).toBe('chime')
-    const { d } = deps([{ lang: 'ja-JP' }])
-    expect(speakCue('x', { ...d, Utterance: undefined })).toBe('chime')
-    expect(chime).toHaveBeenCalledTimes(1)
+  it('preloadEyeCues は 2 本を先読みに回す。作れなくても投げない', () => {
+    preloadEyeCues(deps())
+    expect(FakeAudio.created.map(a => [a.src, a.preload])).toEqual([['/sounds/eye_close.wav', 'auto'], ['/sounds/eye_open.wav', 'auto']])
+    expect(() => preloadEyeCues({ createAudio: () => { throw new Error('x') }, chime: vi.fn() })).not.toThrow()
   })
 
-  it('既定はブラウザの speechSynthesis を使う', () => {
-    const synth = { getVoices: vi.fn(() => [{ lang: 'ja-JP' }]), speak: vi.fn(), cancel: vi.fn() }
-    vi.stubGlobal('speechSynthesis', synth)
-    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance)
-    primeVoices()
-    expect(synth.getVoices).toHaveBeenCalledTimes(1)
-    expect(speakEyeCue('open')).toBe('voice')
-    expect((synth.speak.mock.calls[0]![0] as FakeUtterance).text).toBe('目を開けてください')
+  it('既定はブラウザの Audio と playChime', async () => {
+    vi.stubGlobal('Audio', FakeAudio)
+    preloadEyeCues()
+    expect(await playEyeCue('open')).toBe('voice')
+    expect(FakeAudio.created.at(-1)!.src).toBe('/sounds/eye_open.wav')
   })
 
-  it('既定で speechSynthesis が無い環境では playChime。primeVoices も投げない', () => {
-    vi.stubGlobal('speechSynthesis', undefined)
-    vi.stubGlobal('SpeechSynthesisUtterance', undefined)
-    expect(() => primeVoices()).not.toThrow()
-    expect(speakEyeCue('close')).toBe('chime')
+  it('既定で Audio が無い環境では playChime。preloadEyeCues も投げない', async () => {
+    vi.stubGlobal('Audio', undefined)
+    expect(() => preloadEyeCues()).not.toThrow()
+    expect(await playEyeCue('close')).toBe('chime')
     expect(chimeMock).toHaveBeenCalled()
   })
 })

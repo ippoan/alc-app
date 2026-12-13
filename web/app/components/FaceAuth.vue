@@ -2,7 +2,7 @@
 import type { FaceAuthResult } from '~/types'
 import { faceGuide, FACE_MIN_SCORE, FACE_SIZE_MIN, FACE_SIZE_MAX } from '~/utils/face-guide'
 import { initialEyeChallenge, stepEyeChallenge, type EyePhase } from '~/utils/eye-close-challenge'
-import { primeVoices, speakEyeCue } from '~/utils/voice-cue'
+import { preloadEyeCues, playEyeCue } from '~/utils/voice-cue'
 
 const props = defineProps<{
   employeeId: string
@@ -80,7 +80,7 @@ let loopTimer: ReturnType<typeof setTimeout> | null = null
 let cancelled = false
 
 onMounted(async () => {
-  primeVoices()
+  preloadEyeCues()
   try {
     await start('user', deviceModel.value)
     load()
@@ -152,7 +152,7 @@ function advanceEye(open: number, gated: boolean) {
   const before = eye.value.phase
   const { state, cue } = stepEyeChallenge(eye.value, { open, gated, t: performance.now() })
   eye.value = state
-  if (cue) speakEyeCue(cue)
+  if (cue) void playEyeCue(cue)
   if (before !== 'done' && state.phase === 'done') {
     // 閉眼中・位置合わせ前の特徴量で照合しない
     refreshEmbedding()
