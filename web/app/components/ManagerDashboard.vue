@@ -49,6 +49,8 @@ const { devAxis } = useAdminDevAxis()
  */
 const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'schedules', 'cam_live', 'cam_clips', 'alert_mail', 'tenko_anomaly_mail']
 const prodOnlyTab = computed(() => PROD_ONLY_TABS.includes(activeTab.value))
+/** 健康基準は本番と開発用で共通の表 (api.ts の健康基準の口は X-Dev-Axis を付けない) */
+const sharedTab = computed(() => activeTab.value === 'baselines')
 </script>
 
 <template>
@@ -67,7 +69,7 @@ const prodOnlyTab = computed(() => PROD_ONLY_TABS.includes(activeTab.value))
       </div>
     </div>
 
-    <DevAxisToggle :prod-only="prodOnlyTab" />
+    <DevAxisToggle :prod-only="prodOnlyTab" :shared="sharedTab" />
 
     <div :key="devAxis ? 'dev-axis' : 'prod'" class="flex-1 overflow-y-auto px-4 py-4">
       <div v-if="activeTab === 'employees'">

@@ -334,10 +334,18 @@ function asDevAxisReadOnlyError(e: unknown): unknown {
   return Object.assign(new Error(DEV_AXIS_READ_ONLY_MESSAGE), { status: 403 })
 }
 
+/**
+ * 要求ごとの開発の軸の扱い (Refs ippoan/alc-app#983)。`'follow'` (既定) は {@link sendsDevAxis} の規則のまま、
+ * `'never'` は切替に関係なく {@link DEV_AXIS_HEADER} を付けない (本番と開発用で共通の表を読み書きする口だけが使う)。
+ * token の選び方 (scope) とは別の印なので、送る鍵は変わらない
+ */
+type DevAxisMode = 'follow' | 'never'
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
   scope: RequestTokenScope = 'default',
+  devAxisMode: DevAxisMode = 'follow',
 ): Promise<T> {
   if (!authFetch) throw new Error('API 未初期化: initApi() を呼んでください')
   const seatJwtPending = prodSeatJwt(scope)
@@ -382,7 +390,7 @@ async function request<T>(
       }
       // proxyAuthFetch は authFetch と同時に initApi で必ず設定される (上の guard を
       // 通過 = initApi 済み) ので non-null。
-      return await proxyAuthFetch!<T>(toProxyPath(path), withDevAxis(opts, scope))
+      return await proxyAuthFetch!<T>(toProxyPath(path), devAxisMode === 'never' ? opts : withDevAxis(opts, scope))
     }
     // 運行管理者タブ: admin JWT が無く、この呼び出しが運行管理者の口なら
     // **運行管理者席の鍵**で通す (#337)。**キオスクの鍵へは落とさない** — 落としても
@@ -3333,31 +3341,33 @@ export async function getWebhookDeliveries(configId: string): Promise<WebhookDel
 }
 
 // --- 健康基準値 ---
+// 下の 5 本は「開発用の記録」を選んでいても X-Dev-Axis を付けない (`'never'`。Refs ippoan/alc-app#983):
+// 健康基準 (employee_health_baselines) は本番と開発用で共通の表で、書き込みを 403 dev_axis_read_only で断らせないため
 
 export async function createBaseline(data: CreateHealthBaseline): Promise<EmployeeHealthBaseline> {
   return request<EmployeeHealthBaseline>('/api/tenko/health-baselines', {
     method: 'POST',
     body: JSON.stringify(data),
-  })
+  }, 'default', 'never')
 }
 
 export async function listBaselines(scope: RequestTokenScope = 'default'): Promise<EmployeeHealthBaseline[]> {
-  return request<EmployeeHealthBaseline[]>('/api/tenko/health-baselines', {}, scope)
+  return request<EmployeeHealthBaseline[]>('/api/tenko/health-baselines', {}, scope, 'never')
 }
 
 export async function getBaseline(employeeId: string): Promise<EmployeeHealthBaseline> {
-  return request<EmployeeHealthBaseline>(`/api/tenko/health-baselines/${employeeId}`)
+  return request<EmployeeHealthBaseline>(`/api/tenko/health-baselines/${employeeId}`, {}, 'default', 'never')
 }
 
 export async function updateBaseline(employeeId: string, data: UpdateHealthBaseline): Promise<EmployeeHealthBaseline> {
   return request<EmployeeHealthBaseline>(`/api/tenko/health-baselines/${employeeId}`, {
     method: 'PUT',
     body: JSON.stringify(data),
-  })
+  }, 'default', 'never')
 }
 
 export async function deleteBaseline(employeeId: string): Promise<void> {
-  await request<void>(`/api/tenko/health-baselines/${employeeId}`, { method: 'DELETE' })
+  await request<void>(`/api/tenko/health-baselines/${employeeId}`, { method: 'DELETE' }, 'default', 'never')
 }
 
 // --- 機器故障記録 ---

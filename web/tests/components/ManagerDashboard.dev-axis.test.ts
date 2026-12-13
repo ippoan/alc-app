@@ -70,13 +70,25 @@ describe('ManagerDashboard — 本番 / 開発用の記録の切替', () => {
     ['alert_mail', true],
     ['tenko_anomaly_mail', true],
     ['tenko', false],
-    ['baselines', false],
+    ['license', false],
   ])('★ タブ %s → 本番のみの帯: %s', async (tab, prodOnly) => {
     setAdminDevAxis(true)
     useState('admin-dev-axis').value = true
     const w = await mountDashboard(tab)
     expect(w.find('[data-testid="admin-dev-axis-prod-only"]').exists()).toBe(prodOnly)
     expect(w.find('[data-testid="admin-dev-axis-banner"]').exists()).toBe(!prodOnly)
+    expect(w.find('[data-testid="admin-dev-axis-shared"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 健康基準のタブは「本番と開発用で共通です」の帯 (開発用の帯・本番のみの帯は出さない)', async () => {
+    setAdminDevAxis(true)
+    useState('admin-dev-axis').value = true
+    const w = await mountDashboard('baselines')
+    expect(w.find('[data-testid="admin-dev-axis-shared"]').text())
+      .toBe('健康基準は本番と開発用で共通です (変更は両方に効きます)')
+    expect(w.find('[data-testid="admin-dev-axis-banner"]').exists()).toBe(false)
+    expect(w.find('[data-testid="admin-dev-axis-prod-only"]').exists()).toBe(false)
     w.unmount()
   })
 

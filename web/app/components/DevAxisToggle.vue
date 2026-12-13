@@ -6,9 +6,11 @@
  *
  * - `prodOnly`: 開いているタブが席の鍵で送る (切替に関係なく本番の記録を読み書きする) とき、
  *   帯を「開発用の記録を表示しています…」の代わりに「このタブは本番の記録です」にする
+ * - `shared`: 開いているタブが本番と開発用で共通の表 (健康基準) を編集するとき、帯を
+ *   「健康基準は本番と開発用で共通です」にする (その口は X-Dev-Axis を付けないので書き込める)
  * - 切り替えたら `change` を出す。親はタブの中身を作り直す
  */
-const props = withDefaults(defineProps<{ prodOnly?: boolean }>(), { prodOnly: false })
+const props = withDefaults(defineProps<{ prodOnly?: boolean, shared?: boolean }>(), { prodOnly: false, shared: false })
 const emit = defineEmits<{ change: [on: boolean] }>()
 
 const { available, devAxis, setDevAxis } = useAdminDevAxis()
@@ -50,6 +52,13 @@ function choose(on: boolean) {
         data-testid="admin-dev-axis-prod-only"
       >
         このタブは本番の記録です (切替の対象外)
+      </div>
+      <div
+        v-else-if="props.shared"
+        class="mx-4 mt-3 rounded-lg bg-sky-100 border-2 border-sky-400 px-4 py-2 text-sm font-bold text-sky-900"
+        data-testid="admin-dev-axis-shared"
+      >
+        健康基準は本番と開発用で共通です (変更は両方に効きます)
       </div>
       <div
         v-else

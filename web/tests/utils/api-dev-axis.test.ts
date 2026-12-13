@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   initApi, getEmployees, getFaceData, listSchedules, uploadFacePhoto, fetchFacePhoto, createSchedule,
-  listCallRecordings,
+  listCallRecordings, listBaselines, getBaseline, createBaseline, updateBaseline, deleteBaseline,
 } from '~/utils/api'
 import { DEV_AXIS_READ_ONLY_MESSAGE, setAdminDevAxis } from '~/utils/admin-dev-axis'
 import { noteDeviceToken, type DeviceTokenKind } from '~/utils/token-selection'
@@ -152,6 +152,23 @@ describe('運行管理者の画面 (切替は運行管理者の画面でも出�
     setAdminDevAxis(true)
     await listSchedules()
     expect(sent().bearer).toBe('Bearer manager-jwt')
+    expect(sent().devAxis).toBeNull()
+  })
+})
+
+describe('健康基準 (本番と開発用で共通の表)', () => {
+  it.each([
+    ['listBaselines', () => listBaselines()],
+    ['listBaselines (tenko-monitor)', () => listBaselines('tenko-monitor')],
+    ['getBaseline', () => getBaseline('e1')],
+    ['createBaseline', () => createBaseline({} as never)],
+    ['updateBaseline', () => updateBaseline('e1', {} as never)],
+    ['deleteBaseline', () => deleteBaseline('e1')],
+  ])('★ 開発用を選んでいても %s には X-Dev-Axis を付けない (ログインの鍵で送る)', async (_name, call) => {
+    initWithAdmin()
+    setAdminDevAxis(true)
+    await call()
+    expect(sent().bearer).toBe(`Bearer ${ADMIN_JWT}`)
     expect(sent().devAxis).toBeNull()
   })
 })

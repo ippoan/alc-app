@@ -22,6 +22,7 @@ afterEach(() => {
 
 const DEV_BANNER = '開発用の記録を表示しています (見るだけです。変更はできません)'
 const PROD_ONLY = 'このタブは本番の記録です (切替の対象外)'
+const SHARED = '健康基準は本番と開発用で共通です (変更は両方に効きます)'
 
 describe('DevAxisToggle', () => {
   it.each([
@@ -58,6 +59,16 @@ describe('DevAxisToggle', () => {
     await w.find('[data-testid="admin-dev-axis-dev"]').trigger('click')
     expect(w.find('[data-testid="admin-dev-axis-prod-only"]').text()).toBe(PROD_ONLY)
     expect(w.find('[data-testid="admin-dev-axis-banner"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ shared のタブ (健康基準) では開発用のとき「本番と開発用で共通です」を出す (本番では何も出さない)', async () => {
+    const w = await mountSuspended(DevAxisToggle, { props: { shared: true } })
+    expect(w.find('[data-testid="admin-dev-axis-shared"]').exists()).toBe(false)
+    await w.find('[data-testid="admin-dev-axis-dev"]').trigger('click')
+    expect(w.find('[data-testid="admin-dev-axis-shared"]').text()).toBe(SHARED)
+    expect(w.find('[data-testid="admin-dev-axis-banner"]').exists()).toBe(false)
+    expect(w.find('[data-testid="admin-dev-axis-prod-only"]').exists()).toBe(false)
     w.unmount()
   })
 })
