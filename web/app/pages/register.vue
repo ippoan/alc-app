@@ -24,7 +24,7 @@ const selectedEmployee = ref<ApiEmployee | null>(null)
 const lookupError = ref<string | null>(null)
 const registered = ref(false)
 // 登録の後の保存 (写真・特徴量)。ハンバーガーの「顔の登録」(`FaceRegistration`) と同じ 1 か所
-const { uploading, uploadError, save: saveFace, reset: resetFaceSave } = useFaceRegisterSave()
+const { uploading, uploadError, save: saveFace, retry: retryFaceSave, reset: resetFaceSave } = useFaceRegisterSave()
 
 async function fetchEmployees() {
   try {
@@ -140,9 +140,6 @@ watch(() => selectedEmployee.value?.id, () => vein.reset())
             <p v-if="uploading" class="mt-3 text-sm text-blue-600 text-center">
               写真アップロード中...
             </p>
-            <p v-if="uploadError" class="mt-3 text-sm text-amber-600 text-center">
-              写真アップロードに失敗しましたが、顔認証は利用できます
-            </p>
           </div>
 
           <!-- 指静脈登録 -->
@@ -195,6 +192,18 @@ watch(() => selectedEmployee.value?.id, () => vein.reset())
         <div class="text-5xl mb-4">&#10003;</div>
         <h2 class="text-lg font-semibold text-green-700 mb-2">登録完了</h2>
         <p class="text-gray-500 mb-6">{{ selectedEmployee?.name }} の顔を登録しました</p>
+        <p v-if="uploading" class="-mt-4 mb-6 text-sm text-blue-600">送信中...</p>
+        <div v-else-if="uploadError" data-testid="register-face-upload-error" class="-mt-4 mb-6 text-sm text-amber-700">
+          <p>顔をサーバーへ送れませんでした。この端末では顔認証できますが、ほかの端末ではまだ使えません</p>
+          <p class="mt-1 text-xs text-gray-500">{{ uploadError }}</p>
+          <button
+            data-testid="register-face-retry"
+            class="w-full mt-2 px-4 py-3 bg-amber-500 text-white rounded-xl font-medium hover:bg-amber-600 transition-colors"
+            @click="retryFaceSave"
+          >
+            再送信
+          </button>
+        </div>
         <div class="flex gap-3 justify-center">
           <button
             class="px-6 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors"

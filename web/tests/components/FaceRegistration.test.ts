@@ -85,8 +85,8 @@ describe('FaceRegistration', () => {
     const blob = new Blob(['x'])
     faceAuth(w).vm.$emit('registered', blob)
     await flushPromises()
-    expect(uploadFacePhotoMock).toHaveBeenCalledWith(blob)
-    expect(updateEmployeeFaceMock).toHaveBeenCalledWith('emp-1', 'https://example.test/face.jpg', [0.1, 0.2], FACE_MODEL_VERSION)
+    expect(uploadFacePhotoMock).toHaveBeenCalledWith(blob, 'default')
+    expect(updateEmployeeFaceMock).toHaveBeenCalledWith('emp-1', 'https://example.test/face.jpg', [0.1, 0.2], FACE_MODEL_VERSION, 'default')
     expect(w.find('[data-testid="face-registered"]').text()).toContain('試験太郎さん')
     expect(w.find('[data-testid="face-upload-error"]').exists()).toBe(false)
 
@@ -158,7 +158,16 @@ describe('FaceRegistration', () => {
     await flushPromises()
     expect(w.find('[data-testid="face-registered"]').exists()).toBe(true)
     expect(w.find('[data-testid="face-upload-error"]').exists()).toBe(true)
+    expect(w.find('[data-testid="face-upload-error"]').text()).toContain('HTTP 403')
     expect(w.find('[data-testid="face-close"]').exists()).toBe(true)
+
+    // 再送信: 同じ人で送り直し、送れたら失敗の表示が消える
+    updateEmployeeFaceMock.mockResolvedValue({})
+    await w.find('[data-testid="face-retry"]').trigger('click')
+    await flushPromises()
+    expect(updateEmployeeFaceMock).toHaveBeenCalledTimes(2)
+    expect(updateEmployeeFaceMock).toHaveBeenLastCalledWith('emp-1', undefined, [0.1, 0.2], FACE_MODEL_VERSION, 'default')
+    expect(w.find('[data-testid="face-upload-error"]').exists()).toBe(false)
   })
 
   it('閉じるボタンは渡した文言で、押すと close', async () => {

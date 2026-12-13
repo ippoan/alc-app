@@ -21,7 +21,7 @@ import {
   startTenkoSession,
   listSchedules, createSchedule, deleteSchedule,
   startMeasurement,
-  uploadFacePhoto, uploadReportAudio, uploadBlowVideo, fetchFacePhoto, fetchMeasurementVideo,
+  uploadFacePhoto, updateEmployeeFace, uploadReportAudio, uploadBlowVideo, fetchFacePhoto, fetchMeasurementVideo,
   uploadGuidanceAttachment,
   punchTimecard,
   getPendingVeinTemplates, getApprovedVeinTemplates, approveVeinTemplate, deleteVeinTemplate,
@@ -274,6 +274,22 @@ describe('proxyRawFetch — アップロードと取得', () => {
 
     expect(sent().url).toBe(`${API_BASE}/api/upload/face-photo`)
     expect(sent().bearer).toBeNull()
+  })
+})
+
+describe("顔の保存 — scope 'manager-device' (運行管理者席の「顔の登録」)", () => {
+  it.each([
+    ['uploadFacePhoto', '/api/proxy/upload/face-photo', () => uploadFacePhoto(new Blob(['x']), 'manager-device')],
+    ['updateEmployeeFace', '/api/proxy/employees/e1/face', () => updateEmployeeFace('e1', undefined, [0.1], 'v1', 'manager-device')],
+  ])('★ 管理者ログインの無い席 → %s は席の鍵で送る (キオスクの鍵を見ない)', async (_name, url, call) => {
+    initApi(API_BASE, () => null, () => 'test-tenant', undefined, kioskGetter, managerGetter)
+
+    await call()
+
+    expect(kioskGetter).not.toHaveBeenCalled()
+    expect(managerGetter).toHaveBeenCalledTimes(1)
+    expect(sent().url).toBe(url)
+    expect(sent().bearer).toBe(`Bearer ${DEV_MANAGER_JWT}`)
   })
 })
 

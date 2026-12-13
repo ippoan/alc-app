@@ -29,7 +29,7 @@ export function reportFaceEvent(input: FaceEventInput, scope: RequestTokenScope 
       const blob = await photo
       if (blob) {
         try {
-          event.photo_url = await uploadFacePhoto(blob)
+          event.photo_url = await uploadFacePhoto(blob, scope)
         }
         catch (e) {
           console.warn('[face-event] 写真を上げられませんでした', e)

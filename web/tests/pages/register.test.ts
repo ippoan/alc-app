@@ -41,6 +41,13 @@ mockNuxtImport('useVeinSerial', () => () => ({
 }))
 
 const putVeinTemplateMock = vi.fn(async () => ({ employee_id: 'emp-1', updated_at: '2026-09-25T00:00:00Z' }))
+const uploadFacePhotoMock = vi.fn(async (): Promise<string> => 'https://example.test/face.jpg')
+const updateEmployeeFaceMock = vi.fn(async (): Promise<unknown> => ({}))
+vi.mock('~/utils/face-event', () => ({ reportFaceEvent: vi.fn() }))
+vi.mock('~/utils/face-db', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/utils/face-db')>()),
+  getFaceDescriptor: vi.fn(async () => [0.5]),
+}))
 
 vi.mock('~/utils/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/utils/api')>()
@@ -48,6 +55,8 @@ vi.mock('~/utils/api', async (importOriginal) => {
     ...actual,
     getEmployees: vi.fn(async () => [{ id: 'emp-1', name: '山田太郎', code: 'D001' }]),
     putVeinTemplate: (...args: unknown[]) => putVeinTemplateMock(...(args as [string, string[]])),
+    uploadFacePhoto: (...args: unknown[]) => (uploadFacePhotoMock as (...a: unknown[]) => Promise<string>)(...args),
+    updateEmployeeFace: (...args: unknown[]) => (updateEmployeeFaceMock as (...a: unknown[]) => Promise<unknown>)(...args),
     // モジュール経路の登録は、撮り始める前に他の人の記録を取る (採点用。Refs ippoan/alc-app#745)
     getVeinModuleTemplates: vi.fn(async () => ({ templates: [] })),
   }
@@ -127,6 +136,26 @@ describe('pages/register — 指静脈登録', () => {
     await nextTick()
     await selectEmployee(wrapper, { consent: false })
     expect(consentScreen(wrapper).exists()).toBe(true)
+  })
+
+  it('顔をサーバーへ送れなければ理由と「再送信」を出し、押すと同じ写真で送り直す', async () => {
+    uploadFacePhotoMock.mockReset().mockRejectedValueOnce(new Error('HTTP 401')).mockResolvedValue('https://example.test/face.jpg')
+    updateEmployeeFaceMock.mockReset().mockResolvedValue({})
+    const wrapper = await mountRegister()
+    await selectEmployee(wrapper)
+    const blob = new Blob(['x'])
+    wrapper.findComponent({ name: 'FaceAuth' }).vm.$emit('registered', blob)
+    await flushPromises()
+    const err = wrapper.find('[data-testid="register-face-upload-error"]')
+    expect(err.exists()).toBe(true)
+    expect(err.text()).toContain('HTTP 401')
+    expect(updateEmployeeFaceMock).not.toHaveBeenCalled()
+
+    await wrapper.find('[data-testid="register-face-retry"]').trigger('click')
+    await flushPromises()
+    expect(uploadFacePhotoMock).toHaveBeenLastCalledWith(blob, 'default')
+    expect(updateEmployeeFaceMock).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="register-face-upload-error"]').exists()).toBe(false)
   })
 
   it('顔登録の「× 中止」で人を選ぶところへ戻り、選び直すと同意も取り直す', async () => {
