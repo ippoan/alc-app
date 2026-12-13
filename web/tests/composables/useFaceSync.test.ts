@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 // Mock api module
 const mockGetFaceData = vi.fn()
@@ -447,6 +447,84 @@ describe('useFaceSync', () => {
       await sync()
       expect(mockGetFaceData).toHaveBeenCalledTimes(1)
       expect(mockGetEmployeeById).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('運行管理者席 (seat): 画面を開いたときの起動とやり直し', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('★ 認証未準備 (テナントも管理者ログインも無い) でも、席の画面なら席の鍵で確かめに行く', async () => {
+      const { FACE_MODEL_VERSION } = await import('~/composables/useFaceDetection')
+      useAuthMock.mockReturnValue({ deviceTenantId: { value: null }, accessToken: { value: null } })
+      // 5 分の間引きの中でも走る (force)
+      localStorage.setItem('alc.faceSync.lastSyncAt', String(Date.now()))
+      mockGetAllDescriptorsWithTimestamp.mockResolvedValue([
+        { employeeId: UUID_1, descriptor: new Float32Array([0.5]), updatedAt: Date.now(), modelVersion: FACE_MODEL_VERSION },
+      ])
+      mockGetEmployeeById.mockResolvedValue({ id: UUID_1, face_embedding_at: null })
+      mockUpdateEmployeeFace.mockResolvedValue({})
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+
+      const [, app] = withSetup(() => useFaceSync({ seat: () => true }))
+      await new Promise(r => setTimeout(r, 0))
+      await new Promise(r => setTimeout(r, 0))
+
+      expect(mockGetFaceData).not.toHaveBeenCalled()
+      expect(mockUpdateEmployeeFace).toHaveBeenCalledWith(UUID_1, undefined, [0.5], FACE_MODEL_VERSION, 'manager-device')
+      expect(info).toHaveBeenCalledWith('[FaceSync:seat] 端末の顔 1 人を確かめた: 上げた 1 人・確かめられなかった 0 人')
+      app.unmount()
+    })
+
+    it('★ 席の鍵がまだ取れず確かめきれなければ 1 分ごとにやり直し、確かめ終えたら止める。外したら止める', async () => {
+      vi.useFakeTimers()
+      const { FACE_MODEL_VERSION } = await import('~/composables/useFaceDetection')
+      const { SEAT_FACE_SYNC_RETRY_MS } = await import('~/composables/useFaceSync')
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      mockGetAllDescriptorsWithTimestamp.mockResolvedValue([
+        { employeeId: UUID_1, descriptor: new Float32Array([0.5]), updatedAt: Date.now(), modelVersion: FACE_MODEL_VERSION },
+      ])
+      mockGetEmployeeById
+        .mockRejectedValueOnce(new Error('この席の端末を確認できませんでした'))
+        .mockRejectedValueOnce('boom')
+        .mockResolvedValue({ id: UUID_1, face_embedding_at: '2026-12-14T00:00:00Z' })
+
+      const [result, app] = withSetup(() => useFaceSync({ seat: () => true }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockGetEmployeeById).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(`[FaceSync:seat] ${UUID_1.slice(0, 8)} を席の鍵で確かめられませんでした: この席の端末を確認できませんでした`)
+      expect(result.lastSyncAt.value).toBeNull()
+
+      await vi.advanceTimersByTimeAsync(SEAT_FACE_SYNC_RETRY_MS)
+      expect(mockGetEmployeeById).toHaveBeenCalledTimes(2)
+      expect(warn).toHaveBeenLastCalledWith(`[FaceSync:seat] ${UUID_1.slice(0, 8)} を席の鍵で確かめられませんでした: boom`)
+
+      await vi.advanceTimersByTimeAsync(SEAT_FACE_SYNC_RETRY_MS)
+      expect(mockGetEmployeeById).toHaveBeenCalledTimes(3)
+      expect(mockUpdateEmployeeFace).not.toHaveBeenCalled()
+      expect(result.lastSyncAt.value).not.toBeNull()
+
+      // 確かめ終えたので、次の刻みで止まり、もう確かめない
+      await vi.advanceTimersByTimeAsync(SEAT_FACE_SYNC_RETRY_MS * 3)
+      expect(mockGetEmployeeById).toHaveBeenCalledTimes(3)
+      app.unmount()
+    })
+
+    it('外すと、確かめきれていなくてもやり直しを止める', async () => {
+      vi.useFakeTimers()
+      const { SEAT_FACE_SYNC_RETRY_MS } = await import('~/composables/useFaceSync')
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      mockGetAllDescriptorsWithTimestamp.mockRejectedValue(new Error('idb'))
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      const [, app] = withSetup(() => useFaceSync({ seat: () => true }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockGetAllDescriptorsWithTimestamp).toHaveBeenCalledTimes(1)
+      app.unmount()
+      await vi.advanceTimersByTimeAsync(SEAT_FACE_SYNC_RETRY_MS * 2)
+      expect(mockGetAllDescriptorsWithTimestamp).toHaveBeenCalledTimes(1)
     })
   })
 })
