@@ -3,9 +3,9 @@
  * 健康基準の「未登録 (自動で作る)」(Refs ippoan/alc-app#983 / #676)。基準値の無い在籍者ごとに、過去の測定から
  * 平時の値の候補を作り、運行管理者が確かめて登録する。自動では登録しない。
  */
-import type { ApiEmployee, CreateHealthBaseline } from '~/types'
+import type { ApiEmployee } from '~/types'
 import { createBaseline, getMeasurements } from '~/utils/api'
-import { draftBaseline, type BaselineDraft } from '~/utils/health-baseline-draft'
+import { baselineBody, draftBaseline, type BaselineDraft } from '~/utils/health-baseline-draft'
 
 const props = defineProps<{ employees: ApiEmployee[] }>()
 const emit = defineEmits<{ registered: [] }>()
@@ -54,20 +54,10 @@ async function loadAll() {
   await Promise.all(Array.from({ length: CONCURRENCY }, worker))
 }
 
-function bodyOf(employeeId: string, d: BaselineDraft): CreateHealthBaseline {
-  const body: CreateHealthBaseline = { employee_id: employeeId }
-  if (d.systolic != null) {
-    body.baseline_systolic = d.systolic
-    body.baseline_diastolic = d.diastolic!
-  }
-  if (d.temperature != null) body.baseline_temperature = d.temperature
-  return body
-}
-
 async function registerOne(employeeId: string): Promise<boolean> {
   registeringIds.value = new Set(registeringIds.value).add(employeeId)
   try {
-    await createBaseline(bodyOf(employeeId, drafts.value[employeeId]!))
+    await createBaseline(baselineBody(employeeId, drafts.value[employeeId]!))
     doneIds.value = new Set(doneIds.value).add(employeeId)
     return true
   } catch (e) {

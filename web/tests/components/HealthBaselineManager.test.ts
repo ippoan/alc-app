@@ -153,6 +153,11 @@ describe('HealthBaselineManager — 小タブ', () => {
     const history = wrapper.findComponent({ name: 'HealthRecordHistory' })
     expect(history.props('employees').map((e: { id: string }) => e.id)).toEqual(['emp-1', 'emp-2'])
     expect(history.props('baselines')).toHaveLength(1)
+    // 過去の記録で登録・保存したら基準値を読み直す
+    vi.mocked(listBaselines).mockClear()
+    history.vm.$emit('registered')
+    await flush()
+    expect(listBaselines).toHaveBeenCalledTimes(1)
 
     await wrapper.find('[data-testid="baseline-subtab-registered"]').trigger('click')
     expect(wrapper.text()).toContain('登録数:')

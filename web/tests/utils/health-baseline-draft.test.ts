@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiMeasurement } from '~/types'
-import { draftBaseline } from '~/utils/health-baseline-draft'
+import { baselineBody, baselineFromSamples, draftBaseline } from '~/utils/health-baseline-draft'
 
 const NOW = new Date('2026-12-13T00:00:00Z')
 const DAY = 24 * 60 * 60 * 1000
@@ -65,5 +65,37 @@ describe('draftBaseline — 過去の測定から平時の値の候補', () => {
 
   it('測定が無ければ全部 null', () => {
     expect(draftBaseline([], NOW)).toEqual({ systolic: null, diastolic: null, temperature: null, bpCount: 0, tempCount: 0 })
+  })
+
+  it('minSamples: 既定は 5 回、1 なら 1 回で候補が出る (期間・状態の絞り込みは同じ)', () => {
+    const one = [m(1, { systolic: 128, diastolic: 84, temperature: 36.4 })]
+    expect(draftBaseline(one, NOW)).toMatchObject({ systolic: null, temperature: null, bpCount: 1, tempCount: 1 })
+    expect(draftBaseline(one, NOW, 1)).toEqual({ systolic: 128, diastolic: 84, temperature: 36.4, bpCount: 1, tempCount: 1 })
+    expect(draftBaseline([...one, bp(100, 150, 100), bp(2, 150, 100, { status: 'interrupted' })], NOW, 1)).toMatchObject({ systolic: 128, bpCount: 1 })
+  })
+})
+
+describe('baselineFromSamples — 渡された測定の中央値', () => {
+  it('期間・状態・件数で絞らず、外した血圧だけ血圧から除く', () => {
+    const list = [
+      bp(200, 120, 80, { status: 'interrupted' }),
+      bp(300, 130, 90, { temperature: 36.8 }),
+      bp(1, 200, 120, { bp_excluded_at: '2026-12-10T00:00:00Z', temperature: 36.4 }),
+    ]
+    // 血圧: (120+130)/2 = 125, (80+90)/2 = 85。体温: (36.8+36.4)/2 = 36.6
+    expect(baselineFromSamples(list)).toEqual({ systolic: 125, diastolic: 85, temperature: 36.6, bpCount: 2, tempCount: 2 })
+  })
+
+  it('何も無ければ null と 0 回', () => {
+    expect(baselineFromSamples([])).toEqual({ systolic: null, diastolic: null, temperature: null, bpCount: 0, tempCount: 0 })
+  })
+})
+
+describe('baselineBody — 登録の本文', () => {
+  it('null の値は送らない', () => {
+    expect(baselineBody('emp-1', { systolic: 120, diastolic: 80, temperature: 36.5 }))
+      .toEqual({ employee_id: 'emp-1', baseline_systolic: 120, baseline_diastolic: 80, baseline_temperature: 36.5 })
+    expect(baselineBody('emp-1', { systolic: null, diastolic: 80, temperature: null })).toEqual({ employee_id: 'emp-1', baseline_diastolic: 80 })
+    expect(baselineBody('emp-1', { systolic: null, diastolic: null, temperature: null })).toEqual({ employee_id: 'emp-1' })
   })
 })

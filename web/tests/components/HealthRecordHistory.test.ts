@@ -1,9 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import HealthRecordHistory from '~/components/HealthRecordHistory.vue'
-import { getMeasurements } from '~/utils/api'
+import { createBaseline, getMeasurements, updateBaseline } from '~/utils/api'
 
-vi.mock('~/utils/api', () => ({ getMeasurements: vi.fn() }))
+vi.mock('~/utils/api', () => ({ getMeasurements: vi.fn(), createBaseline: vi.fn(), updateBaseline: vi.fn() }))
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
@@ -21,6 +21,23 @@ const MEASUREMENTS = [
   { id: 'm-dia', measured_at: '2026-12-03T00:00:00Z', systolic: null, diastolic: 95, pulse: null, temperature: null },
 ]
 
+type W = Awaited<ReturnType<typeof mountSuspended>>
+
+/** 名前で検索して選ぶ ('' なら選択を外す) */
+async function choose(wrapper: W, name: string) {
+  if (!name) {
+    await wrapper.find('[data-testid="employee-search-clear"]').trigger('mousedown')
+  } else {
+    const input = wrapper.find('[data-testid="employee-search-input"]')
+    await input.trigger('focus')
+    await input.setValue(name.slice(0, 2))
+    const opt = wrapper.findAll('[data-testid="employee-search-option"]').find(o => o.text() === name)!
+    await opt.trigger('click')
+    await input.trigger('blur')
+  }
+  await flush()
+}
+
 async function mountWith(baselines: object[] = [BASELINE]) {
   const wrapper = await mountSuspended(HealthRecordHistory, { props: { employees: EMPLOYEES as never, baselines: baselines as never } })
   await flush()
@@ -33,18 +50,26 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
     vi.mocked(getMeasurements).mockResolvedValue({ measurements: MEASUREMENTS } as never)
   })
 
-  it('乗務員は名前の順。選ぶまで取らない', async () => {
+  it('乗務員は名前で検索して選ぶ (候補は名前の順)。選ぶまで取らない', async () => {
     const wrapper = await mountWith()
-    const names = wrapper.findAll('[data-testid="history-employee"] option').map(o => o.text())
-    expect(names).toEqual(['乗務員を選択', ...['鈴木花子', '山田太郎', '佐藤次郎'].sort((a, b) => a.localeCompare(b, 'ja'))])
+    const input = wrapper.find('[data-testid="employee-search-input"]')
+    expect(input.attributes('placeholder')).toBe('乗務員を選択 (名前・社員番号で検索)')
+    await input.trigger('focus')
+    const names = wrapper.findAll('[data-testid="employee-search-option"]').map(o => o.text())
+    expect(names).toEqual(['鈴木花子', '山田太郎', '佐藤次郎'].sort((a, b) => a.localeCompare(b, 'ja')))
+    await input.setValue('山田')
+    expect(wrapper.findAll('[data-testid="employee-search-option"]').map(o => o.text())).toEqual(['山田太郎'])
     expect(getMeasurements).not.toHaveBeenCalled()
     expect(wrapper.find('[data-testid="history-empty"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="employee-search-option"]').trigger('click')
+    await flush()
+    expect(getMeasurements).toHaveBeenCalledWith({ employee_id: 'emp-1', per_page: 100 }, 'tenko-monitor')
     wrapper.unmount()
   })
 
   it('選ぶと測定を取り、血圧か体温のある測定を新しい順に日本時間で出す。平時の値と差を出し、許容幅超えは赤', async () => {
     const wrapper = await mountWith()
-    await wrapper.find('[data-testid="history-employee"]').setValue('emp-1')
+    await choose(wrapper, '山田太郎')
     await flush()
     expect(getMeasurements).toHaveBeenCalledWith({ employee_id: 'emp-1', per_page: 100 }, 'tenko-monitor')
     expect(wrapper.find('[data-testid="history-baseline"]').text()).toBe('平時の値: 血圧 120/80 (±10/±10)・体温 36.5℃ (±0.5)')
@@ -82,7 +107,7 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
 
   it('平時の値が無い人は差を出さず、その旨を出す', async () => {
     const wrapper = await mountWith([])
-    await wrapper.find('[data-testid="history-employee"]').setValue('emp-2')
+    await choose(wrapper, '鈴木花子')
     await flush()
     expect(wrapper.find('[data-testid="history-no-baseline"]').text()).toBe('平時の値は未登録です')
     expect(wrapper.findAll('[data-testid="history-row"]')).toHaveLength(4)
@@ -93,22 +118,22 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
   it('記録が無ければその旨。取得に失敗したら文言。未選択に戻すと消える', async () => {
     vi.mocked(getMeasurements).mockResolvedValueOnce({ measurements: [] } as never)
     const wrapper = await mountWith()
-    await wrapper.find('[data-testid="history-employee"]').setValue('emp-3')
+    await choose(wrapper, '佐藤次郎')
     await flush()
     expect(wrapper.find('[data-testid="history-empty"]').text()).toBe('血圧・体温の記録がありません')
 
     vi.mocked(getMeasurements).mockRejectedValueOnce(new Error('通信エラー'))
-    await wrapper.find('[data-testid="history-employee"]').setValue('emp-2')
+    await choose(wrapper, '鈴木花子')
     await flush()
     expect(wrapper.text()).toContain('通信エラー')
     expect(wrapper.find('[data-testid="history-empty"]').exists()).toBe(false)
 
     vi.mocked(getMeasurements).mockRejectedValueOnce('x')
-    await wrapper.find('[data-testid="history-employee"]').setValue('emp-1')
+    await choose(wrapper, '山田太郎')
     await flush()
     expect(wrapper.text()).toContain('取得エラー')
 
-    await wrapper.find('[data-testid="history-employee"]').setValue('')
+    await choose(wrapper, '')
     await flush()
     expect(wrapper.text()).not.toContain('取得エラー')
     expect(wrapper.find('[data-testid="history-empty"]').exists()).toBe(false)
@@ -119,12 +144,167 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
     let resolve!: (v: unknown) => void
     vi.mocked(getMeasurements).mockImplementationOnce(() => new Promise(r => { resolve = r }) as never)
     const wrapper = await mountWith()
-    await wrapper.find('[data-testid="history-employee"]').setValue('emp-1')
+    await choose(wrapper, '山田太郎')
     await wrapper.vm.$nextTick()
     expect(wrapper.text()).toContain('読み込み中...')
     resolve({ measurements: MEASUREMENTS })
     await flush()
     expect(wrapper.text()).not.toContain('読み込み中...')
     wrapper.unmount()
+  })
+
+  describe('平時の値を作る・直す', () => {
+    const NOW = new Date('2026-12-13T00:00:00Z')
+    const done = (id: string, at: string, v: object) => ({ id, measured_at: at, status: 'completed', ...v })
+    const THREE = [
+      done('a', '2026-12-10T00:00:00Z', { systolic: 130, diastolic: 85, temperature: 36.4 }),
+      done('b', '2026-12-11T00:00:00Z', { systolic: 120, diastolic: 80, temperature: 36.6 }),
+      done('c', '2026-12-12T00:00:00Z', { systolic: 125, diastolic: 90, temperature: 36.5 }),
+      done('x', '2026-12-09T00:00:00Z', { systolic: 190, diastolic: 120, temperature: 37.9, bp_excluded_at: '2026-12-09T01:00:00Z' }),
+      // 90 日より前・完了していない測定は「記録から作る」には入らない
+      done('old', '2026-08-01T00:00:00Z', { systolic: 200, diastolic: 130, temperature: 38 }),
+      { id: 'int', measured_at: '2026-12-12T01:00:00Z', status: 'interrupted', systolic: 200, diastolic: 130, temperature: 38 },
+    ]
+    const input = (w: W, k: string) => w.find(`[data-testid="history-form-${k}"]`).element as HTMLInputElement
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(NOW)
+      vi.mocked(getMeasurements).mockResolvedValue({ measurements: THREE } as never)
+      vi.mocked(createBaseline).mockResolvedValue({} as never)
+      vi.mocked(updateBaseline).mockResolvedValue({} as never)
+    })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('未登録: 「記録から作る」で中央値 (1 回から・外した血圧は除く) を入力欄に入れ、直して登録すると createBaseline と emit', async () => {
+      const wrapper = await mountWith([])
+      await choose(wrapper, '鈴木花子')
+      expect(wrapper.find('[data-testid="history-edit"]').exists()).toBe(false)
+      await wrapper.find('[data-testid="history-draft-all"]').trigger('click')
+      expect(input(wrapper, 'systolic').value).toBe('125')
+      expect(input(wrapper, 'diastolic').value).toBe('85')
+      // 体温は外した血圧の測定のものも使う: 36.4/36.6/36.5/37.9 → 36.55 → 36.6
+      expect(input(wrapper, 'temperature').value).toBe('36.6')
+      expect(wrapper.find('[data-testid="history-form-counts"]').text()).toBe('(血圧 3 回・体温 4 回から)')
+      expect(wrapper.find('[data-testid="history-form-systolic-tol"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="history-form-default"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="history-draft-all"]').exists()).toBe(false)
+      expect(createBaseline).not.toHaveBeenCalled()
+
+      await wrapper.find('[data-testid="history-form-temperature"]').setValue('36.3')
+      await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
+      await flush()
+      expect(createBaseline).toHaveBeenCalledWith({ employee_id: 'emp-2', baseline_systolic: 125, baseline_diastolic: 85, baseline_temperature: 36.3 })
+      expect(wrapper.emitted('registered')).toHaveLength(1)
+      expect(wrapper.find('[data-testid="history-form"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('記録 0 回: 候補は空で登録できない。入れれば登録でき、空の欄は既定値の旨を出す。取消で閉じる', async () => {
+      vi.mocked(getMeasurements).mockResolvedValue({ measurements: [] } as never)
+      const wrapper = await mountWith([])
+      await choose(wrapper, '佐藤次郎')
+      await wrapper.find('[data-testid="history-draft-all"]').trigger('click')
+      expect(input(wrapper, 'systolic').value).toBe('')
+      expect(wrapper.find('[data-testid="history-form-counts"]').text()).toBe('(血圧 0 回・体温 0 回から)')
+      expect(wrapper.find('[data-testid="history-form-submit"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.find('[data-testid="history-form-default"]').text()).toBe('空の欄は既定値で登録されます')
+
+      await wrapper.find('[data-testid="history-form-temperature"]').setValue('36.2')
+      expect(wrapper.find('[data-testid="history-form-submit"]').attributes('disabled')).toBeUndefined()
+      await wrapper.find('[data-testid="history-form-cancel"]').trigger('click')
+      expect(wrapper.find('[data-testid="history-form"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('選択式: 選んだ行だけの中央値 (状態で絞らない・外した血圧は血圧から除く)。選び直しで外せる', async () => {
+      const wrapper = await mountWith([])
+      await choose(wrapper, '鈴木花子')
+      expect(wrapper.find('[data-testid="history-draft-picked"]').exists()).toBe(false)
+      const rows = wrapper.findAll('[data-testid="history-row"]')
+      const ids = ['int', 'c', 'b', 'a', 'x', 'old']
+      const pick = (id: string) => rows[ids.indexOf(id)]!.find('[data-testid="history-pick"]').trigger('change')
+      await pick('b')
+      await pick('int')
+      await pick('x')
+      await pick('a')
+      await pick('a') // 外す
+      expect(wrapper.find('[data-testid="history-draft-picked"]').text()).toBe('選んだ記録から作る (3 件)')
+      await wrapper.find('[data-testid="history-draft-picked"]').trigger('click')
+      // 血圧: b(120/80) と int(200/130) → 160/105。体温: 36.6, 38, 37.9 → 37.9
+      expect(input(wrapper, 'systolic').value).toBe('160')
+      expect(input(wrapper, 'diastolic').value).toBe('105')
+      expect(input(wrapper, 'temperature').value).toBe('37.9')
+      expect(wrapper.find('[data-testid="history-form-counts"]').text()).toBe('(血圧 2 回・体温 3 回から)')
+      await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
+      await flush()
+      expect(createBaseline).toHaveBeenCalledWith({ employee_id: 'emp-2', baseline_systolic: 160, baseline_diastolic: 105, baseline_temperature: 37.9 })
+      // 登録したら選択は外れる
+      expect(wrapper.find('[data-testid="history-draft-picked"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('登録済み: 「変更」で今の値を直して保存すると、有効時間を含まない本文で updateBaseline と emit', async () => {
+      const wrapper = await mountWith()
+      await choose(wrapper, '山田太郎')
+      expect(wrapper.find('[data-testid="history-draft-all"]').exists()).toBe(false)
+      await wrapper.find('[data-testid="history-edit"]').trigger('click')
+      expect(wrapper.find('[data-testid="history-edit"]').exists()).toBe(false)
+      expect(input(wrapper, 'systolic').value).toBe('120')
+      expect(input(wrapper, 'temperature-tol').value).toBe('0.5')
+      expect(wrapper.find('[data-testid="history-form-counts"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="history-form-submit"]').text()).toBe('保存')
+      await wrapper.find('[data-testid="history-form-systolic"]').setValue('128')
+      await wrapper.find('[data-testid="history-form-diastolic-tol"]').setValue('15')
+      await wrapper.find('[data-testid="history-form-temperature-tol"]').setValue('')
+      expect(wrapper.find('[data-testid="history-form-default"]').exists()).toBe(false)
+      await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
+      await flush()
+      expect(updateBaseline).toHaveBeenCalledWith('emp-1', {
+        baseline_systolic: 128, baseline_diastolic: 80, baseline_temperature: 36.5,
+        systolic_tolerance: 10, diastolic_tolerance: 15,
+      })
+      expect(wrapper.emitted('registered')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it('登録済みでも選んだ記録から作れる (候補の無い値は今の値のまま)。保存に失敗したら文言を出し、欄は残す', async () => {
+      vi.mocked(getMeasurements).mockResolvedValue({ measurements: [done('t', '2026-12-12T00:00:00Z', { temperature: 36.9 })] } as never)
+      vi.mocked(updateBaseline).mockRejectedValueOnce(new Error('保存できません'))
+      const wrapper = await mountWith()
+      await choose(wrapper, '山田太郎')
+      await wrapper.find('[data-testid="history-pick"]').trigger('change')
+      await wrapper.find('[data-testid="history-draft-picked"]').trigger('click')
+      expect(input(wrapper, 'systolic').value).toBe('120')
+      expect(input(wrapper, 'temperature').value).toBe('36.9')
+      expect(input(wrapper, 'systolic-tol').value).toBe('10')
+      await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
+      await flush()
+      expect(wrapper.text()).toContain('保存できません')
+      expect(wrapper.find('[data-testid="history-form"]').exists()).toBe(true)
+      expect(wrapper.emitted('registered')).toBeUndefined()
+
+      vi.mocked(updateBaseline).mockRejectedValueOnce('x')
+      await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
+      await flush()
+      expect(wrapper.text()).toContain('保存エラー')
+      wrapper.unmount()
+    })
+
+    it('保存中は「保存中...」で押せない', async () => {
+      let resolve!: (v: unknown) => void
+      vi.mocked(createBaseline).mockImplementationOnce(() => new Promise(r => { resolve = r }) as never)
+      const wrapper = await mountWith([])
+      await choose(wrapper, '鈴木花子')
+      await wrapper.find('[data-testid="history-draft-all"]').trigger('click')
+      await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
+      const btn = wrapper.find('[data-testid="history-form-submit"]')
+      expect(btn.text()).toBe('保存中...')
+      expect(btn.attributes('disabled')).toBeDefined()
+      resolve({})
+      await flush()
+      expect(wrapper.emitted('registered')).toHaveLength(1)
+      wrapper.unmount()
+    })
   })
 })
