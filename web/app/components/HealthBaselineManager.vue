@@ -189,7 +189,7 @@ onMounted(() => { loadEmployees(); fetchData() })
     </div>
 
     <HealthBaselineDraft v-if="subTab === 'draft'" :employees="unregisteredEmployees" @registered="fetchData" />
-    <HealthRecordHistory v-else-if="subTab === 'history'" :employees="activeEmployees" :baselines="baselines" />
+    <HealthRecordHistory v-else-if="subTab === 'history'" :employees="activeEmployees" :baselines="baselines" @registered="fetchData" />
 
     <div v-else>
     <!-- ヘッダ -->
