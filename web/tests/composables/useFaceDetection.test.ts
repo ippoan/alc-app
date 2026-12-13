@@ -96,6 +96,24 @@ describe('useFaceDetection', () => {
       expect(fd.isReady.value).toBe(false)
     })
 
+    it('Worker の script が読めない (onerror) と失敗にして Worker を捨て、次の load で作り直す (Refs ippoan/alc-app#975)', async () => {
+      const fd = useFaceDetection()
+      const p = fd.load()
+      const w = workerInstances[0]!
+      const preventDefault = vi.fn()
+      ;(w as any).onerror({ message: 'Failed to fetch dynamically imported module', preventDefault })
+      await expect(p).rejects.toThrow('顔検出の読み込みに失敗しました (Failed to fetch dynamically imported module)')
+      expect(preventDefault).toHaveBeenCalled()
+      expect(w.terminate).toHaveBeenCalled()
+      expect(fd.isLoading.value).toBe(false)
+      expect(fd.error.value).toContain('顔検出の読み込みに失敗しました')
+
+      const p2 = fd.load()
+      expect(workerInstances).toHaveLength(2)
+      ;(workerInstances[1]! as any).onerror({ message: '' })
+      await expect(p2).rejects.toThrow(/^顔検出の読み込みに失敗しました$/)
+    })
+
     it('sets generic error message for non-Error throws', async () => {
       // Make Worker constructor throw a non-Error
       const OrigWorker = MockWorker

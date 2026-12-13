@@ -110,7 +110,7 @@ function startLoop() {
         const open = updateChecks(result)
         // 目を閉じたときの比 r (open / 基準) を実機で見て EYE_CLOSE_RATIO を決め直すためのログ
         const ratio = eye.value.lastRatio
-        console.log(`[FaceAuth] ${(performance.now() - t0).toFixed(0)}ms [${gestureNames}] eye=${Number.isFinite(open) ? open.toFixed(3) : '-'} r=${ratio == null ? '-' : ratio.toFixed(3)} phase=${eye.value.phase}`)
+        console.log(`[FaceAuth] ${(performance.now() - t0).toFixed(0)}ms [${gestureNames}] eye=${Number.isFinite(open) ? open.toFixed(3) : '-'} r=${ratio == null ? '-' : ratio.toFixed(3)} phase=${eye.value.phase} size=${seen.size.toFixed(0)} score=${seen.score.toFixed(2)} ungated=${eye.value.ungatedSince == null ? '-' : 'y'}`)
         drawOverlay(result)
         // full Worker がバックグラウンドで取得した embedding を使う
         if (latestEmbedding.value && latestEmbedding.value.length > 0) {

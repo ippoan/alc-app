@@ -75,11 +75,20 @@ export function useFaceDetection() {
           }
           else if (e.data.type === 'error') reject(new Error(e.data.message))
         }
+        // Worker の script 自体が読めない (dev の依存の再最適化で古い chunk を掴んだ等) と message は来ない。
+        // 受けないと「モデル読み込み中」のまま止まるので、ここで失敗にする (Refs ippoan/alc-app#975)
+        worker!.onerror = (e: ErrorEvent) => {
+          e.preventDefault?.()
+          reject(new Error(`顔検出の読み込みに失敗しました${e.message ? ` (${e.message})` : ''}`))
+        }
         worker!.postMessage({ type: 'init' })
       })
     }
     catch (e) {
       error.value = e instanceof Error ? e.message : '顔検出モデルの読み込みに失敗しました'
+      // 壊れた Worker を残すと次の load が「読み込み済み」と見て何もしない
+      worker?.terminate()
+      worker = null
       throw e
     }
     finally {

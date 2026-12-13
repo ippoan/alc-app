@@ -5,9 +5,9 @@
 // 利用者に目を閉じたままにしてもらい (2 フレーム続けて閉じている)、合図で開けてもらう (2 フレーム続けて開いている)。
 
 /** 基準に対する開き具合がこれを下回れば「閉じている」。実機の値で決め直す */
-export const EYE_CLOSE_RATIO = 0.6
+export const EYE_CLOSE_RATIO = 0.8
 /** 基準に対する開き具合がこれを上回れば「開いている」。実機の値で決め直す */
-export const EYE_REOPEN_RATIO = 0.85
+export const EYE_REOPEN_RATIO = 0.9
 /** 基準に使う枚数 (中央値をとる) */
 export const EYE_BASELINE_FRAMES = 5
 /** 閉じている・開いているを確かめる連続フレーム数 */

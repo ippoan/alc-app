@@ -29,7 +29,7 @@ const repeat = (v: number, n: number) => Array.from({ length: n }, () => v)
 
 describe('eye-close-challenge', () => {
   it('初期値 (実機で決め直す)', () => {
-    expect([EYE_CLOSE_RATIO, EYE_REOPEN_RATIO, EYE_BASELINE_FRAMES, EYE_STREAK_FRAMES]).toEqual([0.6, 0.85, 5, 2])
+    expect([EYE_CLOSE_RATIO, EYE_REOPEN_RATIO, EYE_BASELINE_FRAMES, EYE_STREAK_FRAMES]).toEqual([0.8, 0.9, 5, 2])
     expect([EYE_CLOSE_TIMEOUT_MS, EYE_REOPEN_RECUE_MS, EYE_UNGATED_RESET_MS]).toEqual([8000, 3000, 1000])
   })
 
