@@ -919,6 +919,24 @@ describe('useVeinSerial', () => {
       expect(places).toEqual([[2, undefined], [3, 6]])
     })
 
+    it('★ 登録の撮影中の撮り直し (EVT VEIN AGAIN) のたびに onAgain を呼び、「登録で」と診断ログに残す。終わった後は呼ばない', async () => {
+      const { readDiag } = await import('~/utils/serialDiagLog')
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectDevice(dev)
+      let again = 0
+      const p = vein.enroll(10, undefined, 1, undefined, () => { again += 1 })
+      await vi.advanceTimersByTimeAsync(0)
+      await reply(dev, 'EVT VEIN AGAIN 11\n')
+      expect(again).toBe(1)
+      expect(readDiag().join('\n')).toContain('[vein] 登録でモジュールが撮り直しを求めた (理由 11)')
+      await reply(dev, 'VEIN RECORD 10 0 DEAD\nVEIN RECORD 10 END 2\n')
+      await expect(p).resolves.toEqual(new Uint8Array([0xDE, 0xAD]))
+      dev.emit('EVT VEIN AGAIN 11\n')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(again).toBe(1)
+    })
+
     it('★ 本数を受け付けない古いファームには、既定の本数で登録し直す (ほかの失敗はそのまま)', async () => {
       const dev = createMockPort()
       await connectDevice(dev)

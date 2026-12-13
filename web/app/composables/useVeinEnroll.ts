@@ -806,8 +806,14 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
       brightness.value = { gray, level }
       recordVeinLine(`PC VEIN ENROLL CAP run=${trail.runId} shot=${n} gray=${gray} level=${level}`)
     }
+    // モジュールが撮り直しを求めた (端末は「配置を確認してください」等を鳴らす): モジュールは置かれたままの指では撮らず、
+    // 置き直しを待つ。画面が何も変わらないと止まったように見える (2026-12-14 実機) ので、置き直しの案内を出す
+    const onAgain = () => {
+      notice.value = VEIN_REPLACE_FINGER_NOTICE
+      recordVeinLine(`PC VEIN ENROLL AGAIN run=${trail.runId} shot=${n}`)
+    }
     try {
-      return { id: n, record: await veinSerial.enroll(id, undefined, 1, onCap) }
+      return { id: n, record: await veinSerial.enroll(id, undefined, 1, onCap, onAgain) }
     }
     catch (e) {
       const reason = (e as Error).message
