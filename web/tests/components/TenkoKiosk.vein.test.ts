@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   getEmployees: vi.fn(),
   getVeinTemplates: vi.fn(),
   getEmployeeByNfcId: vi.fn(),
+  getEmployeeByCode: vi.fn(),
 }))
 vi.mock('~/utils/api', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
@@ -67,6 +68,8 @@ const vein = vi.hoisted(() => ({
   // 待機中の照合をファームに任せる口 (Refs ippoan/alc-app#813)。ここは AUTO を知らないファームの形 (指の合図から照合する)
   auto: { on: vi.fn(async () => false), stop: vi.fn(), remainingMs: () => 0, supported: () => false, held: () => false, waitResult: vi.fn(), onResult: vi.fn(() => () => {}) },
   isConnected: null as unknown as { value: boolean },
+  // 読んだカードの打刻を機体が送るかの判定に使う (ここは機体の情報が無い形)
+  deviceInfo: { value: null },
   connect: vi.fn(),
   // 直近の照合結果 (キオスクは撮り直しの提案を出さないが、共通の照合手順が via を読む)
   lastMatch: { value: null },
@@ -364,7 +367,7 @@ describe('TenkoKiosk — 指静脈で本人確認 (Refs ippoan/vein-match#20)', 
     wrapper.unmount()
   })
 
-  it('★ Vein Station が無い → 顔認証に逃がさず、本人確認の段で止める', async () => {
+  it('★ Vein Station が無い → 指静脈は出さず、本人確認の段で止める (顔認証は本人が選んだときだけ)', async () => {
     vein.isConnected = ref(false)
     const wrapper = await mountKiosk()
     expect(wrapper.find('[data-testid="vein-identify"]').exists()).toBe(false)
@@ -584,6 +587,121 @@ describe('TenkoKiosk — 指静脈で本人確認 (Refs ippoan/vein-match#20)', 
       connected.value = true
       await flushPromises()
       expect(api.getVeinTemplates).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    })
+  })
+
+  // 「顔認証でやる」(Refs ippoan/alc-app#975)。部品 (FaceIdentityOption) の中身は FaceIdentityOption.test.ts の領分で、
+  // ここは出す条件と、通ったら点呼を始めること・指静脈との切り替えだけを見る
+  describe('顔認証でやる (Refs ippoan/alc-app#975)', () => {
+    const option = (w: Awaited<ReturnType<typeof mountKiosk>>) => w.findComponent({ name: 'FaceIdentityOption' })
+    /** 指静脈のボタンを包む枠の display (顔認証の間は v-show で隠す) */
+    const veinBlockDisplay = (w: Awaited<ReturnType<typeof mountKiosk>>) =>
+      (w.find('[data-testid="vein-identify"]').element.parentElement as HTMLElement).style.display
+
+    /** 最初の段で NFC を読んで乗務員を引き、本人確認の段へ進んだことにする */
+    async function mountAfterNfc() {
+      step.value = 'nfc'
+      api.getEmployeeByNfcId.mockResolvedValue(EMP)
+      const wrapper = await mountKiosk()
+      wrapper.findComponent({ name: 'NfcStatus' }).vm.$emit('read', 'nfc-test-1')
+      await flushPromises()
+      step.value = 'face_auth'
+      await flushPromises()
+      return wrapper
+    }
+
+    it('★ NFC で引いた人に「顔認証でやる」を出し、顔で通ったら method=face の結果で点呼を始める', async () => {
+      const wrapper = await mountAfterNfc()
+      expect(option(wrapper).props('employee')).toEqual(EMP)
+      const result = { verified: true, similarity: 0.9, method: 'face', snapshot: new Blob(['x']) }
+      option(wrapper).vm.$emit('verified', result, EMP)
+      await flushPromises()
+      expect(onFaceAuthCompleteMock).toHaveBeenCalledWith(result)
+      wrapper.unmount()
+    })
+
+    it('社員番号で引いた人にも出す', async () => {
+      step.value = 'nfc'
+      api.getEmployeeByCode.mockResolvedValue(EMP)
+      const wrapper = await mountKiosk()
+      await wrapper.findAll('button').find(b => b.text() === '手動でIDを入力する')!.trigger('click')
+      await wrapper.find('input[type="text"]').setValue('001')
+      await wrapper.findAll('button').find(b => b.text() === '次へ')!.trigger('click')
+      await flushPromises()
+      step.value = 'face_auth'
+      await flushPromises()
+      expect(option(wrapper).props('employee')).toEqual(EMP)
+      wrapper.unmount()
+    })
+
+    it('★ Vein Station が無い端末でも、止める理由の下に出す', async () => {
+      vein.isConnected = ref(false)
+      const wrapper = await mountAfterNfc()
+      expect(wrapper.find('[data-testid="vein-missing"]').exists()).toBe(true)
+      expect(option(wrapper).exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('引いた人と今の乗務員が違う・引いていない (再開の画面など) ときは出さない', async () => {
+      const wrapper = await mountAfterNfc()
+      employeeId.value = 'emp-2'
+      await flushPromises()
+      expect(option(wrapper).exists()).toBe(false)
+      wrapper.unmount()
+      const fresh = await mountKiosk()
+      expect(option(fresh).exists()).toBe(false)
+      fresh.unmount()
+    })
+
+    it('指静脈の照合中は押せない', async () => {
+      const wrapper = await mountAfterNfc()
+      expect(option(wrapper).props('disabled')).toBe(false)
+      let release!: (v: null) => void
+      api.identifyVein.mockReturnValue(new Promise((resolve) => { release = resolve }))
+      await wrapper.find('[data-testid="vein-identify"]').trigger('click')
+      await wrapper.vm.$nextTick()
+      expect(option(wrapper).props('disabled')).toBe(true)
+      release(null)
+      await flushPromises()
+      wrapper.unmount()
+    })
+
+    it('★ 顔認証の間は指静脈を隠して指の合図で照合しない。段を離れると指静脈に戻る', async () => {
+      const wrapper = await mountAfterNfc()
+      expect(wrapper.find('h2').text()).toBe('指静脈で本人確認')
+      option(wrapper).vm.$emit('active', true)
+      await flushPromises()
+      expect(wrapper.find('h2').text()).toBe('顔認証で本人確認')
+      expect(veinBlockDisplay(wrapper)).toBe('none')
+      finger.cb!()
+      await flushPromises()
+      expect(api.identifyVein).not.toHaveBeenCalled()
+      option(wrapper).vm.$emit('active', false)
+      await flushPromises()
+      expect(veinBlockDisplay(wrapper)).toBe('')
+
+      option(wrapper).vm.$emit('active', true)
+      await flushPromises()
+      step.value = 'vehicle'
+      await flushPromises()
+      step.value = 'face_auth'
+      await flushPromises()
+      expect(wrapper.find('h2').text()).toBe('指静脈で本人確認')
+      wrapper.unmount()
+    })
+
+    it('★ この端末のカメラで撮る設定なら、顔認証の間はカメラを譲り、指静脈に戻ったら起こし直す', async () => {
+      localStorage.setItem('alc-identity-face', 'kiosk')
+      snap.start.mockResolvedValue(undefined)
+      const wrapper = await mountAfterNfc()
+      snap.start.mockClear()
+      option(wrapper).vm.$emit('active', true)
+      await flushPromises()
+      expect(snap.stop).toHaveBeenCalled()
+      option(wrapper).vm.$emit('active', false)
+      await flushPromises()
+      expect(snap.start).toHaveBeenCalledWith('user')
       wrapper.unmount()
     })
   })

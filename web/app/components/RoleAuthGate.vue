@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * 【セキュリティ要件】
- * - manager: 指静脈 (NFC は本人を決めて「この端末の指を足す」まで。NFC + 顔認証は MANAGER_NFC_FACE_AUTH で止めている)、
+ * - manager: 指静脈 (NFC は本人を決めて「この端末の指を足す」か「顔認証でやる」まで。顔認証は本人が選んだときだけ。
+ *   Refs ippoan/alc-app#975)、
  *   または **LINE WORKS ログイン** — 血圧の通知の設定で LINE WORKS のユーザーに結び付けた社員の role に
  *   manager / admin があれば通す (`GET /api/bp-notify/me`)。指静脈は遠隔点呼の通話を始めるときに
  *   TenkoRemoteAdminView が改めて求める (LINE WORKS で入った人も、遠隔点呼だけは指静脈で本人確認する)。
@@ -23,7 +24,6 @@
 import type { FaceAuthResult } from '~/types'
 import { getEmployeeByNfcId, getEmployeeByCode, getEmployeeById, getMyLinkedEmployee, lookupEmployeeByCard, updateDeviceLastLogin } from '~/utils/api'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
-import { MANAGER_NFC_FACE_AUTH } from '~/utils/manager-nfc-face-auth'
 import { checkFaceApproval } from '~/utils/face-approval'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 
@@ -89,25 +89,36 @@ const roleLabel: Record<string, string> = {
 const fingerAdd = useVeinAddDevice({ scope: 'manager-device' })
 // 指静脈が FP の層でだけ当たったときの「この端末で撮り直す」の提案。ログインは止めない
 const refresh = useVeinRefreshSuggest({ scope: 'manager-device', label: 'manager' })
-/** NFC で決まって、指を足す待ちの運行管理者。ログインはしていない */
-const addFingerTarget = ref<{ id: string; name: string } | null>(null)
+type GateEmployee = { id: string; name: string; role: string[]; face_approval_status?: string }
+/** NFC で決まった運行管理者。ログインはしていない (この端末の指を足すか、「顔認証でやる」で入る) */
+const addFingerTarget = ref<GateEmployee | null>(null)
 
 /**
- * 特定できた人 (NFC・社員番号) の権限と顔の登録を見て、顔認証へ進める。
+ * 特定できた人 (NFC・社員番号) の権限を見る。運行管理者の入口は NFC ではログインせず、この端末の指を足すか
+ * 「顔認証でやる」を選ばせる。それ以外 (管理者の入口) は顔認証へ進める。
  * 進めなかったときは画面に出す理由を返す
  */
-async function beginFaceAuth(emp: { id: string; name: string; role: string[]; face_approval_status?: string }): Promise<string | null> {
+async function beginFaceAuth(emp: GateEmployee): Promise<string | null> {
   employeeId.value = emp.id
   employeeName.value = emp.name
   if (!hasRole(emp.role)) {
     return `${emp.name}さんには${roleLabel[props.requiredRole]}の権限がありません (現在のロール: ${emp.role.join(', ')})`
   }
-  // 運行管理者の入口は、顔認証を外している間 NFC ではログインしない。この端末の指を足させて、指静脈で入らせる
-  if (props.requiredRole === 'manager' && !MANAGER_NFC_FACE_AUTH) {
-    addFingerTarget.value = { id: emp.id, name: emp.name }
+  if (props.requiredRole === 'manager') {
+    addFingerTarget.value = emp
     fingerAdd.reset()
     return null
   }
+  return startFaceAuth(emp)
+}
+
+/** 運行管理者の入口の「顔認証でやる」(NFC で決まった人)。進めなかった理由は画面に出す */
+async function onManagerFaceClick(emp: GateEmployee) {
+  errorMessage.value = await startFaceAuth(emp)
+}
+
+/** 顔の登録を見て顔認証の段へ進める。進めなかったときは画面に出す理由を返す */
+async function startFaceAuth(emp: GateEmployee): Promise<string | null> {
   // 管理者の入口は顔認証が必須 — 未登録でもスキップは認めない
   const approval = checkFaceApproval(emp)
   if (approval.kind !== 'require_face') {
@@ -376,7 +387,7 @@ function resetAuth() {
       <div class="bg-white rounded-2xl p-6 shadow-sm">
         <h2 class="text-lg font-semibold text-gray-700 mb-2">{{ roleLabel[requiredRole] }}認証</h2>
         <p class="text-sm text-gray-500 mb-4">
-          {{ roleLabel[requiredRole] }}機能にアクセスするには、{{ allowManualInput ? 'ID + 顔認証' : (MANAGER_NFC_FACE_AUTH ? 'NFC + 顔認証、指静脈、または LINE WORKS ログイン' : '指静脈か LINE WORKS ログイン') }}が必要です。
+          {{ roleLabel[requiredRole] }}機能にアクセスするには、{{ allowManualInput ? 'ID + 顔認証' : '指静脈、NFC + 顔認証、または LINE WORKS ログイン' }}が必要です。
         </p>
 
         <!-- デバイスに保存された管理者情報 -->
@@ -412,8 +423,17 @@ function resetAuth() {
               </button>
               <p v-if="fingerAdd.added.value" data-testid="vein-add-device-done" class="mt-2 text-emerald-700">この端末の指を足しました。「指静脈で本人確認」で入ってください</p>
             </template>
-            <p v-else data-testid="vein-add-device-unavailable" class="mt-1">NFC だけでは入れません。指静脈の機体 (Vein Station / Vein Base) をつないでください。</p>
+            <p v-else data-testid="vein-add-device-unavailable" class="mt-1">NFC だけでは入れません。指静脈の機体 (Vein Station / Vein Base) をつなぐか、顔認証で入ってください。</p>
             <p v-if="fingerAdd.error.value" data-testid="vein-add-device-error" class="mt-2 text-red-600">{{ fingerAdd.error.value }}</p>
+            <!-- 指静脈の代わりに顔認証で入る (Refs ippoan/alc-app#975) -->
+            <button
+              data-testid="manager-face-start"
+              :disabled="fingerAdd.adding.value || isFaceSyncing"
+              class="mt-3 w-full px-4 py-3 bg-white border border-blue-600 text-blue-700 rounded-xl font-medium disabled:opacity-50 hover:bg-blue-50 transition-colors"
+              @click="onManagerFaceClick(addFingerTarget)"
+            >
+              顔認証でやる
+            </button>
             <button class="mt-3 underline text-xs text-blue-700" @click="addFingerTarget = null; fingerAdd.reset()">閉じる</button>
           </div>
           <div v-if="!useManualInput">
@@ -509,7 +529,7 @@ function resetAuth() {
             class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"
             @click="step = 'nfc'"
           >
-            戻る
+            {{ requiredRole === 'manager' ? '指静脈に戻る' : '戻る' }}
           </button>
         </div>
 

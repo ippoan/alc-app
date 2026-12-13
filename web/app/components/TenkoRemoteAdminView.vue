@@ -52,12 +52,15 @@ const loadError = ref<string | null>(null)
 
 // デバイスに保存された管理者情報
 const deviceManagerName = ref<string | null>(null)
+/** この席に控えた運行管理者の行 (通話前の確認の「○○さんとして顔認証でやる」に使う。顔の登録の状態を見る) */
+const deviceManager = ref<ApiEmployee | null>(null)
 onMounted(async () => {
   loadFromDevice()
   if (authenticatedManagerId.value) {
     try {
       const emp = await getEmployeeById(authenticatedManagerId.value, 'tenko-monitor')
       deviceManagerName.value = emp.name
+      deviceManager.value = emp
     }
     catch { deviceManagerName.value = null }
   }
@@ -191,7 +194,10 @@ async function onManagerVein(emp: ApiEmployee): Promise<string | null> {
   }
   setManagerId(emp.id)
   deviceManagerName.value = emp.name
+  deviceManager.value = emp
   veinConfirmActive.value = false
+  remoteFaceActive.value = false
+  remoteFaceError.value = null
   const roomId = pendingRoomId.value
   if (roomId) await startCall(roomId)
   return null
@@ -204,6 +210,22 @@ defineExpose({ requestCall, startTrial })
 function cancelVeinConfirm() {
   veinConfirmActive.value = false
   pendingRoomId.value = null
+  remoteFaceActive.value = false
+  remoteFaceError.value = null
+}
+
+// 通話前の確認の「○○さんとして顔認証でやる」(Refs ippoan/alc-app#975)。この席に前に入った運行管理者がいるときだけ出す
+// (顔認証は 1:1 で、誰か分からない状態からは確かめられない)。通ったら指静脈と同じく権限を見て通話を始める
+/** 顔認証の画面を出している (指の合図で照合しない) */
+const remoteFaceActive = ref(false)
+/** 顔で通った人で通話を始められなかった理由 */
+const remoteFaceError = ref<string | null>(null)
+/** 顔認証で確かめる人 (この席に控えた運行管理者) */
+const remoteFaceEmployee = computed(() =>
+  deviceManager.value && deviceManager.value.id === authenticatedManagerId.value ? deviceManager.value : null)
+
+async function onRemoteFaceVerified() {
+  remoteFaceError.value = await onManagerVein(deviceManager.value!)
 }
 
 async function loadActiveRooms() {
@@ -705,11 +727,21 @@ onUnmounted(() => {
     <div class="bg-white rounded-2xl p-4 shadow-xl w-full max-w-lg mx-2 max-h-[95vh] overflow-y-auto">
       <h3 class="text-lg font-semibold text-gray-800 mb-1">点呼開始前の確認</h3>
       <ItTenkoVeinRegister
+        v-show="!remoteFaceActive"
         :on-employee="onManagerVein"
-        :idle="veinConfirmActive && !isCallActive && !blocked"
+        :idle="veinConfirmActive && !isCallActive && !blocked && !remoteFaceActive"
         auto
         miss-message="指静脈が一致する人が見つかりません。もう一度置いてください"
       />
+      <FaceIdentityOption
+        v-if="remoteFaceEmployee"
+        class="mt-3"
+        :employee="remoteFaceEmployee"
+        :label="`${remoteFaceEmployee.name}さんとして顔認証でやる`"
+        @active="remoteFaceActive = $event"
+        @verified="onRemoteFaceVerified"
+      />
+      <p v-if="remoteFaceError" data-testid="remote-face-error" class="mt-2 text-sm text-red-600">{{ remoteFaceError }}</p>
       <button
         class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"
         @click="cancelVeinConfirm"

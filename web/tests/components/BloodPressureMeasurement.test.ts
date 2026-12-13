@@ -1586,3 +1586,63 @@ describe('BloodPressureMeasurement — 静脈認証が通った時点で血圧�
     other.unmount()
   })
 })
+
+// 「顔認証でやる」(Refs ippoan/alc-app#975)。部品 (FaceIdentityOption) の中身は FaceIdentityOption.test.ts の領分で、
+// ここは出す条件 (カード・社員番号で人を選んだ後だけ) と、顔で通ったら回数を見て測定へ進むことだけを見る
+describe('BloodPressureMeasurement — カード・社員番号で選んだ人を顔認証で確かめる (Refs ippoan/alc-app#975)', () => {
+  const HANAKO = { id: 'emp-vein-1', name: 'テスト花子', face_approval_status: 'approved' as const }
+  const option = (w: Awaited<ReturnType<typeof mountBp>>) => w.findComponent({ name: 'FaceIdentityOption' })
+
+  /** カードで人を選び、指静脈は外れた (選んだ人のまま待っている) ところまで進める */
+  async function pickByCard() {
+    veinIdentify.identifyVeinEmployee.mockResolvedValue({ kind: 'miss' })
+    const wrapper = await mountBp()
+    await wrapper.findComponent(NfcStatusStub).vm.$emit('read', 'nfc-test-1')
+    await flush(wrapper)
+    return wrapper
+  }
+
+  beforeEach(() => {
+    arrangeVein()
+    bpUiState.value = 'show'
+    latestBloodPressure.value = null
+    veinModule.usesVeinModule.mockReset().mockReturnValue(false)
+    getEmployeeByNfcIdMock.mockReset().mockResolvedValue(HANAKO)
+    getBpCountMock.mockResolvedValue(BP_COUNT_OPEN)
+  })
+
+  it('★ 人を選ぶ前 (指だけの入口) には出さない。選んだら、その人 (顔の登録の状態つき) で出す', async () => {
+    const before = await mountBp()
+    expect(option(before).exists()).toBe(false)
+    before.unmount()
+
+    const wrapper = await pickByCard()
+    expect(wrapper.find('[data-testid="bp-expected"]').text()).toContain('テスト花子さん')
+    expect(option(wrapper).props('employee')).toEqual(HANAKO)
+    // 「別の人」で選び直すと消える
+    await wrapper.find('[data-testid="bp-expected-clear"]').trigger('click')
+    await flush(wrapper)
+    expect(option(wrapper).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('★ 顔で通ったら回数を見て測定へ進む', async () => {
+    const wrapper = await pickByCard()
+    option(wrapper).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, HANAKO)
+    await flush(wrapper)
+    expect(getBpCountMock).toHaveBeenCalledWith('emp-vein-1')
+    expect(wrapper.findComponent(BleStatusStub).exists()).toBe(true)
+    expect(wrapper.text()).toContain('テスト花子')
+    wrapper.unmount()
+  })
+
+  it('顔で通っても有効時間内の上限なら測定へ進ませず、2 回までの案内を出す', async () => {
+    getBpCountMock.mockResolvedValue({ count: 2, limit: 2, validity_minutes: 30, reached: true })
+    const wrapper = await pickByCard()
+    option(wrapper).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, HANAKO)
+    await flush(wrapper)
+    expect(wrapper.find('[data-testid="vein-error"]').text()).toBe('有効時間内の血圧の測定は 2 回までです。運行管理者に連絡してください')
+    expect(wrapper.findComponent(BleStatusStub).exists()).toBe(false)
+    wrapper.unmount()
+  })
+})

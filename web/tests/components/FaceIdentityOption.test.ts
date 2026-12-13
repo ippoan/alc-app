@@ -1,0 +1,104 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ref } from 'vue'
+import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
+import FaceIdentityOption from '~/components/FaceIdentityOption.vue'
+
+// 指静脈の画面に添える「顔認証でやる」(Refs ippoan/alc-app#975)。顔認証そのもの (FaceAuth) は差し替え、
+// 押す → 登録の状態を見る → 顔データを取り直す → 顔認証 → 一致で verified、の流れだけを見る
+
+const faceSyncMock = vi.fn(async (_opts?: { force?: boolean }) => {})
+mockNuxtImport('useFaceSync', () => () => ({ sync: faceSyncMock, isSyncing: ref(false) }))
+
+const FaceAuthStub = { name: 'FaceAuth', props: ['employeeId', 'mode'], emits: ['result'], template: '<div data-testid="face-auth" />' }
+
+// 従業員はすべて合成値
+const approved = { id: 'emp-face-1', name: 'テスト太郎', face_approval_status: 'approved' }
+
+function mountOption(props: Record<string, unknown>) {
+  return mountSuspended(FaceIdentityOption, { props, global: { stubs: { FaceAuth: FaceAuthStub } } })
+}
+
+async function settle(wrapper: Awaited<ReturnType<typeof mountOption>>) {
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await wrapper.vm.$nextTick()
+}
+
+describe('FaceIdentityOption', () => {
+  beforeEach(() => {
+    faceSyncMock.mockReset()
+    faceSyncMock.mockImplementation(async () => {})
+  })
+
+  it('★ 押すと顔データを取り直して顔認証を出し、一致したら method=face で verified を出す', async () => {
+    const wrapper = await mountOption({ employee: approved })
+    const start = wrapper.find('[data-testid="face-identity-start"]')
+    expect(start.text()).toBe('顔認証でやる')
+    expect(wrapper.find('[data-testid="face-auth"]').exists()).toBe(false)
+    await start.trigger('click')
+    await settle(wrapper)
+    expect(faceSyncMock).toHaveBeenCalledWith({ force: true })
+    const face = wrapper.findComponent(FaceAuthStub)
+    expect(face.props('employeeId')).toBe('emp-face-1')
+    expect(face.props('mode')).toBe('verify')
+    expect(wrapper.emitted('active')).toEqual([[true]])
+
+    // 一致しなければ何も出さない (FaceAuth が「もう一度」を出す)
+    face.vm.$emit('result', { verified: false, similarity: 0.2 })
+    expect(wrapper.emitted('verified')).toBeUndefined()
+
+    const snapshot = new Blob(['x'])
+    face.vm.$emit('result', { verified: true, similarity: 0.9, snapshot })
+    expect(wrapper.emitted('verified')).toEqual([[{ verified: true, similarity: 0.9, snapshot, method: 'face' }, approved]])
+    wrapper.unmount()
+  })
+
+  it('「指静脈に戻る」で顔認証を閉じる (active=false)', async () => {
+    const wrapper = await mountOption({ employee: approved })
+    await wrapper.find('[data-testid="face-identity-start"]').trigger('click')
+    await settle(wrapper)
+    await wrapper.find('[data-testid="face-identity-back"]').trigger('click')
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="face-auth"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="face-identity-start"]').exists()).toBe(true)
+    expect(wrapper.emitted('active')).toEqual([[true], [false]])
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['none', '顔データが未登録です'],
+    [undefined, '顔データが未登録です'],
+    ['pending', '承認待ち'],
+    ['rejected', '却下'],
+  ])('顔が %s なら止めて理由を出す (スキップで通さない・同期もしない)', async (status, message) => {
+    const wrapper = await mountOption({ employee: { id: 'emp-face-2', name: 'テスト花子', face_approval_status: status } })
+    await wrapper.find('[data-testid="face-identity-start"]').trigger('click')
+    await settle(wrapper)
+    const error = wrapper.find('[data-testid="face-identity-error"]').text()
+    expect(error).toContain(message)
+    expect(error).toContain('指静脈で本人確認してください')
+    expect(faceSyncMock).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="face-auth"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('文言と押せない状態を画面が渡せる。同期の間は「確認中…」で二重に押せない', async () => {
+    let release!: () => void
+    faceSyncMock.mockImplementation(() => new Promise<void>((resolve) => { release = resolve }))
+    const disabled = await mountOption({ employee: approved, disabled: true })
+    expect(disabled.find('[data-testid="face-identity-start"]').attributes('disabled')).toBeDefined()
+    disabled.unmount()
+
+    const wrapper = await mountOption({ employee: approved, label: 'テスト太郎さんとして顔認証でやる' })
+    const start = wrapper.find('[data-testid="face-identity-start"]')
+    expect(start.text()).toBe('テスト太郎さんとして顔認証でやる')
+    await start.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(start.text()).toBe('確認中…')
+    expect(start.attributes('disabled')).toBeDefined()
+    expect(faceSyncMock).toHaveBeenCalledTimes(1)
+    release()
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="face-auth"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
