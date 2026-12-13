@@ -32,6 +32,7 @@ vi.mock('~/utils/api', async () => ({
   selfResumeTenkoSession: vi.fn(),
   updateTenkoSessionVehicle: vi.fn(),
   getMeasurements: vi.fn(),
+  getTenkoSession: vi.fn(),
 }))
 vi.mock('~/utils/equipment-failure-report', async () => ({
   ...(await vi.importActual<typeof import('~/utils/equipment-failure-report')>('~/utils/equipment-failure-report')),
@@ -41,6 +42,7 @@ vi.mock('~/utils/equipment-failure-report', async () => ({
 import {
   useTenkoKiosk, RESUMABLE_TENKO_STATUSES,
   KIOSK_SELF_RESUME_REASON, MANAGER_RESUME_REQUIRED_MESSAGE, MEDICAL_EXPIRED_MESSAGE, TEMPERATURE_REQUIRED_MESSAGE, SESSION_NOT_RESUMABLE_MESSAGE, STAND_BP_MISSING_REASON,
+  BP_OVER_TOLERANCE_REASON,
 } from '~/composables/useTenkoKiosk'
 import {
   getPendingSchedules,
@@ -61,6 +63,7 @@ import {
   selfResumeTenkoSession,
   updateTenkoSessionVehicle,
   getMeasurements,
+  getTenkoSession,
 } from '~/utils/api'
 import { reportApiFailure } from '~/utils/equipment-failure-report'
 
@@ -1015,6 +1018,58 @@ describe('useTenkoKiosk', () => {
         expect(k.startNotice.value).toBeNull()
       })
 
+      it('★ 血圧が平時の値の許容幅を超え、サーバーが遠隔点呼へ切り替えたら、許容幅超えの理由で遠隔へ移す', async () => {
+        vi.mocked(submitMedical).mockResolvedValue(makeSession({
+          status: 'self_declaration_pending', tenko_method: '遠隔点呼', systolic: 168, diastolic: 104,
+          remote_escalation_reason: '血圧が平時の値の許容幅を超えている',
+        }))
+        const k = useTenkoKiosk()
+        k.session.value = makeSession({ status: 'medical_pending' })
+        await k.onMedicalSubmit({ temperature: 36.5 })
+        expect(k.escalatedToRemote.value).toBe(true)
+        expect(k.escalationReason.value).toBe(BP_OVER_TOLERANCE_REASON)
+        expect(BP_OVER_TOLERANCE_REASON).toBe('血圧が平時の値の許容幅を超えています')
+        expect(k.step.value).toBe('self_declaration')
+      })
+
+      it('開発用の端末でも、許容幅超えなら遠隔へ移す (警告で止めない)', async () => {
+        noteDeviceToken('kiosk', jwt({ dev_device: true }))
+        vi.mocked(submitMedical).mockResolvedValue(makeSession({
+          status: 'self_declaration_pending', tenko_method: '遠隔点呼', systolic: 168, diastolic: 104,
+          remote_escalation_reason: '血圧が平時の値の許容幅を超えている',
+        }))
+        const k = useTenkoKiosk()
+        k.session.value = makeSession({ status: 'medical_pending' })
+        await k.onMedicalSubmit({ temperature: 36.5 })
+        expect(k.escalatedToRemote.value).toBe(true)
+        expect(k.escalationReason.value).toBe(BP_OVER_TOLERANCE_REASON)
+        expect(k.startNotice.value).toBeNull()
+      })
+
+      it('血圧が結ばれていて遠隔でも、理由が許容幅超えでなければ切り替えの扱いをしない', async () => {
+        vi.mocked(submitMedical).mockResolvedValue(makeSession({
+          status: 'self_declaration_pending', tenko_method: '遠隔点呼', systolic: 128, diastolic: 82,
+          remote_escalation_reason: '血圧計の故障',
+        }))
+        const k = useTenkoKiosk()
+        k.session.value = makeSession({ status: 'medical_pending' })
+        await k.onMedicalSubmit({ temperature: 36.5 })
+        expect(k.escalatedToRemote.value).toBe(false)
+        expect(k.escalationReason.value).toBeNull()
+      })
+
+      it('最初から遠隔点呼なら、許容幅超えでも切り替えの扱いをしない', async () => {
+        vi.mocked(submitMedical).mockResolvedValue(makeSession({
+          status: 'self_declaration_pending', tenko_method: '遠隔点呼', systolic: 168,
+          remote_escalation_reason: '血圧が平時の値の許容幅を超えている',
+        }))
+        const k = useTenkoKiosk({ remoteMode: true })
+        k.session.value = makeSession({ status: 'medical_pending' })
+        await k.onMedicalSubmit({ temperature: 36.5 })
+        expect(k.escalatedToRemote.value).toBe(false)
+        expect(k.escalationReason.value).toBeNull()
+      })
+
       it('最初から遠隔点呼なら切り替えの扱いをしない', async () => {
         vi.mocked(submitMedical).mockResolvedValue(makeSession({
           status: 'self_declaration_pending', tenko_method: '遠隔点呼', systolic: null,
@@ -1025,6 +1080,82 @@ describe('useTenkoKiosk', () => {
         expect(k.escalatedToRemote.value).toBe(false)
         expect(k.escalationReason.value).toBeNull()
       })
+    })
+  })
+
+  // ---------- 今日の血圧 (Refs ippoan/alc-app#987) ----------
+
+  describe('体温・血圧の段で今日の血圧を引く', () => {
+    const STAND_BP = { systolic: 128, diastolic: 80, pulse: 70, measured_at: '2026-12-13T22:12:00Z', over: false }
+    const flush = async () => { for (let i = 0; i < 3; i++) await Promise.resolve() }
+
+    it('体温・血圧の段に入ったら 1 回引いて standBp に入れる', async () => {
+      vi.mocked(getTenkoSession).mockResolvedValue(makeSession({ status: 'medical_pending', stand_bp: STAND_BP }))
+      vi.mocked(updateMeasurement).mockResolvedValue({ tenko_session: makeSession({ status: 'medical_pending' }) } as never)
+      const k = useTenkoKiosk()
+      k.session.value = makeSession()
+      expect(k.standBp.value).toBeUndefined()
+      await k.onAlcoholMeasured('m-1', { result_type: 'normal', alcohol_value: 0 } as never)
+      await flush()
+      expect(k.step.value).toBe('medical')
+      expect(getTenkoSession).toHaveBeenCalledTimes(1)
+      expect(getTenkoSession).toHaveBeenCalledWith('sess-1')
+      expect(k.standBp.value).toEqual(STAND_BP)
+    })
+
+    it('今日の血圧が無ければ null', async () => {
+      vi.mocked(getTenkoSession).mockResolvedValue(makeSession({ status: 'medical_pending', stand_bp: null }))
+      vi.mocked(submitCarryingItemChecks).mockResolvedValue(makeSession({ status: 'medical_pending' }))
+      const k = useTenkoKiosk()
+      k.session.value = makeSession({ status: 'carrying_items_pending' })
+      await k.onCarryingItemsSubmit([])
+      await flush()
+      expect(k.standBp.value).toBeNull()
+    })
+
+    it('古い backend (欄が無い) なら undefined のまま', async () => {
+      vi.mocked(getTenkoSession).mockResolvedValue(makeSession({ status: 'medical_pending' }))
+      vi.mocked(submitCarryingItemChecks).mockResolvedValue(makeSession({ status: 'medical_pending' }))
+      const k = useTenkoKiosk()
+      k.session.value = makeSession({ status: 'carrying_items_pending' })
+      await k.onCarryingItemsSubmit([])
+      await flush()
+      expect(k.standBp.value).toBeUndefined()
+    })
+
+    it('取れなくても故障に残さず、点呼を止めない', async () => {
+      vi.mocked(getTenkoSession).mockRejectedValue(new Error('API エラー (500)'))
+      vi.mocked(submitCarryingItemChecks).mockResolvedValue(makeSession({ status: 'medical_pending' }))
+      const k = useTenkoKiosk()
+      k.session.value = makeSession({ status: 'carrying_items_pending' })
+      await k.onCarryingItemsSubmit([])
+      await flush()
+      expect(k.standBp.value).toBeUndefined()
+      expect(k.step.value).toBe('medical')
+      // 失敗の文言は出さない (出ているのは有効時間切れの案内だけ)
+      expect(k.error.value).toBe(MEDICAL_EXPIRED_MESSAGE)
+      expect(reportApiFailure).not.toHaveBeenCalled()
+    })
+
+    it('引いている間に別の点呼へ移ったら捨てる。reset で消える', async () => {
+      let resolve!: (s: TenkoSession) => void
+      vi.mocked(getTenkoSession).mockReturnValue(new Promise(r => { resolve = r }))
+      vi.mocked(submitCarryingItemChecks).mockResolvedValue(makeSession({ status: 'medical_pending' }))
+      const k = useTenkoKiosk()
+      k.session.value = makeSession({ status: 'carrying_items_pending' })
+      await k.onCarryingItemsSubmit([])
+      k.reset()
+      resolve(makeSession({ status: 'medical_pending', stand_bp: STAND_BP }))
+      await flush()
+      expect(k.standBp.value).toBeUndefined()
+
+      vi.mocked(getTenkoSession).mockResolvedValue(makeSession({ status: 'medical_pending', stand_bp: STAND_BP }))
+      k.session.value = makeSession({ status: 'carrying_items_pending' })
+      await k.onCarryingItemsSubmit([])
+      await flush()
+      expect(k.standBp.value).toEqual(STAND_BP)
+      k.reset()
+      expect(k.standBp.value).toBeUndefined()
     })
   })
 
