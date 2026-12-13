@@ -926,3 +926,41 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     })
   })
 })
+
+describe('HubMeasurementsViewer — 点呼タブの「中断・中止・取消の違い」の注意書き (Refs #983)', () => {
+  beforeEach(() => {
+    listTenkoSessionsMock.mockResolvedValue({ sessions: [], total: 0, page: 1, per_page: 50 })
+    listHubMeasurementsMock.mockResolvedValue({ items: [], limit: 50, offset: 0, has_more: false })
+  })
+
+  async function mountWith(props: Record<string, unknown>) {
+    const wrapper = await mountSuspended(HubMeasurementsViewer, { props })
+    await flush()
+    await wrapper.vm.$nextTick()
+    return wrapper
+  }
+
+  it('★ 点呼タブ (運行管理者・システム管理者) では閉じた注意書きに 3 行を出す (0 件でも出る)', async () => {
+    for (const props of [{ scope: 'tenko', manager: true }, { scope: 'tenko' }]) {
+      const wrapper = await mountWith(props)
+      const legend = wrapper.find('[data-testid="tenko-status-legend"]')
+      expect(legend.exists()).toBe(true)
+      expect(legend.element.tagName).toBe('DETAILS')
+      expect(legend.attributes('open')).toBeUndefined()
+      expect(legend.find('summary').text()).toBe('中断・中止・取消の違い')
+      const items = legend.findAll('[data-testid="tenko-status-legend-item"]')
+      expect(items.map(i => i.find('dt').text())).toEqual(['中断', '中止', '取消'])
+      expect(items[0]!.find('dd').text()).toContain('「再開」すると、乗務員が本人確認して続きから進めます')
+      expect(items[1]!.find('dd').text()).toContain('一覧では「取消」と表示され')
+      expect(items[2]!.find('dd').text()).toContain('「最初からやり直す」')
+      expect(wrapper.text()).toContain('該当する測定値がありません')
+    }
+  })
+
+  it('ハブの測定タブ・打刻のタブには出さない', async () => {
+    for (const scope of ['all', 'timecard']) {
+      const wrapper = await mountWith({ scope })
+      expect(wrapper.find('[data-testid="tenko-status-legend"]').exists()).toBe(false)
+    }
+  })
+})

@@ -54,6 +54,16 @@ const apiScope = computed<RequestTokenScope>(() => (props.manager ? 'tenko-monit
 /** 行に点呼の操作を出すか (運行管理者の点呼タブだけ) */
 const showActions = computed(() => props.manager && props.scope === 'tenko')
 
+/**
+ * 点呼タブの「中断・中止・取消の違い」の注意書き (Refs #983)。サーバーの状態は interrupted / cancelled の 2 つだけだが、
+ * 画面の言葉は 3 つに分かれていて分かりにくいため、一覧の上に閉じた details で出す。
+ */
+const TENKO_STATUS_LEGEND: ReadonlyArray<{ term: string, text: string }> = [
+  { term: '中断', text: '体調の申告・体温・血圧で「安全な運転ができないおそれ」と判定された、または運行管理者が「中断」を押したとき。運行管理者が内容を確かめて「再開」すると、乗務員が本人確認して続きから進めます。「点呼の異常」メールの宛先を設定していれば、メールが届きます。' },
+  { term: '中止', text: 'アルコールを検知した、または日常点検で異常があったとき。点呼はそこで終わり、再開できません。一覧では「取消」と表示され、理由欄に「アルコール検知」などが出ます。' },
+  { term: '取消', text: '運行管理者が「キャンセル」を押した、乗務員が「最初からやり直す」を押した、運行管理者が通話に出ず乗務員がやめたとき。点呼はそこで終わり、再開できません。' },
+]
+
 /** 種別プルダウンの選択肢 (`scope='all'` だけに出す。点呼の一覧に kind は無い) */
 const kindOptions = HUB_MEASUREMENT_KINDS
 
@@ -796,6 +806,19 @@ onMounted(() => {
 
     <!-- 一覧 -->
     <div class="bg-white rounded-xl p-4 shadow-sm">
+      <details
+        v-if="scope === 'tenko'"
+        class="mb-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600"
+        data-testid="tenko-status-legend"
+      >
+        <summary class="cursor-pointer font-medium text-gray-700">中断・中止・取消の違い</summary>
+        <dl class="mt-2 space-y-1">
+          <div v-for="item in TENKO_STATUS_LEGEND" :key="item.term" class="flex gap-2" data-testid="tenko-status-legend-item">
+            <dt class="font-semibold whitespace-nowrap text-gray-700">{{ item.term }}</dt>
+            <dd>{{ item.text }}</dd>
+          </div>
+        </dl>
+      </details>
       <div v-if="error" class="text-sm text-red-600 mb-3">{{ error }}</div>
 
       <div v-if="isLoading" class="text-sm text-gray-500 py-8 text-center">読み込み中...</div>
