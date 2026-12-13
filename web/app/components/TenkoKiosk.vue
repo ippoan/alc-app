@@ -724,8 +724,21 @@ const isKioskIdle = computed(() => step.value === 'nfc' && !vein.busy.value)
 useKioskScreen().declareDeviceBusy(() => !isKioskIdle.value)
 
 // --- 顔認証結果 ---
+// 端末のカメラで残す設定なら、照合した瞬間の顔が無いまま点呼を始めない (指静脈・「顔認証でやる」・再開のどれも。
+// 再開も onFaceAuthComplete を通るのでここで揃う)。監視カメラで残す設定・デモ・画面確認は撮らないので今どおり
 function onFaceAuthResult(result: FaceAuthResult) {
-  if (result.verified) onFaceAuthComplete(result)
+  if (!result.verified) return
+  if (identityFaceByKiosk.value && !result.snapshot) {
+    identityFaceError.value = IDENTITY_FACE_FAILED_MESSAGE
+    reportFailure({
+      type: 'photo_storage_error',
+      description: `本人確認 (${result.method === 'vein' ? '指静脈の照合' : '顔認証'}) のときの顔をカメラで撮れませんでした`,
+      device: 'カメラ',
+      sessionId: session.value?.id,
+    })
+    return
+  }
+  onFaceAuthComplete(result)
 }
 
 // --- 「顔認証でやる」(Refs ippoan/alc-app#975) ---
@@ -794,20 +807,10 @@ function onVeinIdentifyClick() {
   else void vein.identify()
 }
 
-/** 照合が一致した瞬間の顔を撮り、本人確認として渡す。撮れなければ故障として残して止める */
+/** 照合が一致した瞬間の顔を撮り、本人確認として渡す (撮れなければ onFaceAuthResult が故障として残して止める) */
 async function captureIdentityFaceAndAuth() {
   const snapshot = await identityCamera.takeSnapshotAsync()
-  if (!snapshot) {
-    identityFaceError.value = IDENTITY_FACE_FAILED_MESSAGE
-    reportFailure({
-      type: 'photo_storage_error',
-      description: '本人確認 (指静脈の照合) のときの顔をカメラで撮れませんでした',
-      device: 'カメラ',
-      sessionId: session.value?.id,
-    })
-    return
-  }
-  onFaceAuthResult({ verified: true, similarity: 0, skipped: true, method: 'vein', snapshot })
+  onFaceAuthResult({ verified: true, similarity: 0, skipped: true, method: 'vein', snapshot: snapshot ?? undefined })
 }
 
 // --- アルコール測定結果 ---
@@ -1342,7 +1345,6 @@ onUnmounted(() => {
                 {{ veinBusyShown ? (veinAgainShown ? 'もう一度置いてください…' : '指を置いてください…') : '指静脈で本人確認' }}
               </button>
               <p v-if="veinErrorShown" data-testid="vein-error" class="mt-2 text-sm text-red-600">{{ veinErrorShown }}</p>
-              <p v-if="identityFaceErrorShown" data-testid="identity-face-error" class="mt-2 text-sm text-red-600">{{ identityFaceErrorShown }}</p>
               <!-- 本人確認のときの顔を撮るカメラのプレビュー (v-show: start の時点で video が在る必要がある) -->
               <video
                 v-show="identityFaceByKiosk"
@@ -1363,6 +1365,8 @@ onUnmounted(() => {
               @active="faceIdentityActive = $event"
               @verified="onFaceAuthResult"
             />
+            <!-- 照合の瞬間の顔を撮れなかった (指静脈・顔認証の両方。Vein Station が無い・顔認証の画面の間も見える所に出す) -->
+            <p v-if="identityFaceErrorShown" data-testid="identity-face-error" class="mt-2 text-sm text-red-600">{{ identityFaceErrorShown }}</p>
           </template>
         </div>
       </div>
