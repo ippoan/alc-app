@@ -128,6 +128,19 @@ describe('FaceRegistration', () => {
     expect(w.findComponent(NfcStatusStub).exists()).toBe(true)
   })
 
+  it('顔を撮る画面の「× 中止」で人の特定に戻り、同意も取り直す', async () => {
+    const w = await mountFace()
+    await tapCard(w)
+    await agree(w)
+    faceAuth(w).vm.$emit('cancel')
+    await nextTick()
+    expect(faceAuth(w).exists()).toBe(false)
+    expect(w.findComponent(NfcStatusStub).exists()).toBe(true)
+    expect(updateEmployeeFaceMock).not.toHaveBeenCalled()
+    await tapCard(w)
+    expect(consent(w).exists()).toBe(true)
+  })
+
   it('写真が無くても特徴量は保存し、保存に失敗しても「登録しました」に進んで失敗を添える。保存中は閉じられない', async () => {
     let fail: (e: Error) => void = () => {}
     updateEmployeeFaceMock.mockImplementation(() => new Promise((_, reject) => { fail = reject }))

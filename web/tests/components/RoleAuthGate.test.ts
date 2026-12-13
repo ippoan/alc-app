@@ -552,6 +552,16 @@ describe('RoleAuthGate — NFC ではログインせず、この端末の指を�
     wrapper.unmount()
   })
 
+  it('★ 顔認証の「× 中止」で NFC の段 (指を足すカード) に戻る', async () => {
+    const wrapper = await mountGate('manager')
+    await readNfcAndChooseFace(wrapper, '0006')
+    wrapper.findComponent({ name: 'FaceAuth' }).vm.$emit('cancel')
+    await settle(wrapper)
+    expect(wrapper.findComponent({ name: 'FaceAuth' }).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="vein-add-device-card"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('顔が承認されていなければ「顔認証でやる」でも入れず、理由を出す (指を足すカードは残る)', async () => {
     employee.value = { ...employee.value, face_approval_status: 'pending' }
     const wrapper = await mountGate('manager')

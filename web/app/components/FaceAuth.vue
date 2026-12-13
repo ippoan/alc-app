@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { FaceAuthResult } from '~/types'
 import { faceGuide, FACE_MIN_SCORE, FACE_SIZE_MIN, FACE_SIZE_MAX } from '~/utils/face-guide'
+import { initialEyeChallenge, stepEyeChallenge, type EyePhase } from '~/utils/eye-close-challenge'
+import { preloadEyeCues, playEyeCue } from '~/utils/voice-cue'
 
 const props = defineProps<{
   employeeId: string
@@ -11,10 +13,12 @@ const props = defineProps<{
 const emit = defineEmits<{
   result: [result: FaceAuthResult]
   registered: [snapshot: Blob | null]
+  /** 「× 中止」を押した (カメラと検出は止めてある)。開いた画面が直前の画面へ戻す */
+  cancel: []
 }>()
 
 const { verify, register } = useFaceAuth()
-const { isReady, isLoading, error: modelError, load, detect, latestEmbedding, terminateAll, NORM_SIZE } = useFaceDetection()
+const { isReady, isLoading, error: modelError, load, detect, latestEmbedding, refreshEmbedding, terminateAll, NORM_SIZE } = useFaceDetection()
 const { videoRef, start, stop, isActive: isCameraActive, takeSnapshotAsync, permissionDenied } = useCamera()
 const { deviceModel } = useFingerprint()
 
@@ -22,8 +26,8 @@ const status = ref<'checking' | 'detecting' | 'success' | 'fail'>('checking')
 const similarity = ref(0)
 const waitingConfirm = ref(false)
 const cameraError = ref<string | null>(null)
-const blinkDetected = ref(false)
-const eyeBaseline = ref<number | null>(null)
+/** 「目を閉じて → 開けて」の進み具合 (Refs ippoan/alc-app#975。以前のまばたき判定の置き換え) */
+const eye = shallowRef(initialEyeChallenge())
 const overlayCanvas = ref<HTMLCanvasElement | null>(null)
 const lastGoodEmbedding = ref<number[] | null>(null)
 const frameCount = ref(0)
@@ -34,7 +38,7 @@ const checks = reactive({
   faceConfidence: { label: '信頼度', status: false, val: '' },
   faceSize: { label: '顔サイズ', status: false, val: '' },
   facingCenter: { label: '正面向き', status: false, val: '' },
-  blink: { label: 'まばたき', status: false, val: '' },
+  blink: { label: '目を閉じる', status: false, val: '' },
   descriptor: { label: '特徴量', status: false, val: '' },
 })
 
@@ -51,8 +55,7 @@ const guide = computed(() => faceGuide({
   score: seen.score,
   size: seen.size,
   facing: seen.facing,
-  blinkBaselineReady: eyeBaseline.value !== null,
-  blinkDetected: blinkDetected.value,
+  eyePhase: eye.value.phase,
   hasDescriptor: checks.descriptor.status,
 }))
 // 案内帯が出している項目 (最初に満たしていないもの) を右の札で目立たせる
@@ -73,8 +76,11 @@ const guideBandClass = computed(() => ({
 }[guide.value.tone]))
 // --- Detection loop (throttled to ~3-5fps) ---
 let loopTimer: ReturnType<typeof setTimeout> | null = null
+/** 「× 中止」を押した後 (検出の途中のフレームが戻ってきても次を回さない) */
+let cancelled = false
 
 onMounted(async () => {
+  preloadEyeCues()
   try {
     await start('user', deviceModel.value)
     load()
@@ -93,23 +99,18 @@ onUnmounted(() => {
 
 function startLoop() {
   const loop = async () => {
-    if (status.value !== 'checking') return
+    if (cancelled || status.value !== 'checking') return
     if (videoRef.value && isReady.value) {
       try {
         const t0 = performance.now()
         // lite Worker で高速検出 + full Worker がバックグラウンドで embedding 取得
         const result = await detect(videoRef.value)
         const gestureNames = (result.gesture ?? []).map((g: any) => g.gesture).join(', ')
-        const mesh = result.face?.[0]?.mesh
-        let eyeInfo = ''
-        if (mesh && mesh.length > 450) {
-          const openL = Math.abs(mesh[374][1] - mesh[386][1]) / Math.abs(mesh[443][1] - mesh[450][1])
-          const openR = Math.abs(mesh[145][1] - mesh[159][1]) / Math.abs(mesh[223][1] - mesh[230][1])
-          eyeInfo = ` eyeL=${openL.toFixed(3)} eyeR=${openR.toFixed(3)}`
-        }
-        console.log(`[FaceAuth] ${(performance.now() - t0).toFixed(0)}ms [${gestureNames}]${eyeInfo}`)
         frameCount.value++
-        updateChecks(result)
+        const open = updateChecks(result)
+        // 目を閉じたときの比 r (open / 基準) を実機で見て EYE_CLOSE_RATIO を決め直すためのログ
+        const ratio = eye.value.lastRatio
+        console.log(`[FaceAuth] ${(performance.now() - t0).toFixed(0)}ms [${gestureNames}] eye=${Number.isFinite(open) ? open.toFixed(3) : '-'} r=${ratio == null ? '-' : ratio.toFixed(3)} phase=${eye.value.phase} size=${seen.size.toFixed(0)} score=${seen.score.toFixed(2)} ungated=${eye.value.ungatedSince == null ? '-' : 'y'}`)
         drawOverlay(result)
         // full Worker がバックグラウンドで取得した embedding を使う
         if (latestEmbedding.value && latestEmbedding.value.length > 0) {
@@ -139,8 +140,31 @@ function stopLoop() {
   }
 }
 
+const EYE_CHECK_TEXT: Record<EyePhase, string> = {
+  collect: '準備中',
+  close: '閉じてください',
+  open: '開けてください',
+  done: '確認済',
+}
+
+/** 目の段を 1 フレームぶん進める。合図は声で、目を開けたら特徴量を取り直す */
+function advanceEye(open: number, gated: boolean) {
+  const before = eye.value.phase
+  const { state, cue } = stepEyeChallenge(eye.value, { open, gated, t: performance.now() })
+  eye.value = state
+  if (cue) void playEyeCue(cue)
+  if (before !== 'done' && state.phase === 'done') {
+    // 閉眼中・位置合わせ前の特徴量で照合しない
+    refreshEmbedding()
+    lastGoodEmbedding.value = null
+  }
+  checks.blink.status = state.phase === 'done'
+  checks.blink.val = EYE_CHECK_TEXT[state.phase]
+}
+
 // --- Check evaluation ---
-function updateChecks(result: any) {
+/** 確認項目を更新し、このフレームの目の開き具合 (取れなければ NaN) を返す */
+function updateChecks(result: any): number {
   const faceCount = result.face?.length ?? 0
   checks.faceCount.status = faceCount === 1
   checks.faceCount.val = `${faceCount}`
@@ -157,11 +181,10 @@ function updateChecks(result: any) {
     checks.faceSize.val = ''
     checks.facingCenter.status = false
     checks.facingCenter.val = ''
-    checks.blink.status = false
-    checks.blink.val = ''
+    advanceEye(Number.NaN, false)
     checks.descriptor.status = false
     checks.descriptor.val = ''
-    return
+    return Number.NaN
   }
 
   const score = face.score ?? 0
@@ -181,33 +204,23 @@ function updateChecks(result: any) {
   checks.facingCenter.status = facing?.gesture === 'facing center'
   checks.facingCenter.val = facing?.gesture?.replace('facing ', '') ?? '-'
 
-  // まばたき検出: 相対変化方式 (照明条件に自動適応)
+  // 目の開き具合 (上下のまぶたの距離 / 目の周りの高さ。照明・距離に依らない比)。顔の位置が合ったフレームだけで
+  // 「目を閉じて → 開けて」を進める (eye-close-challenge)
   const mesh = face.mesh
+  let open = Number.NaN
   if (mesh && mesh.length > 450) {
     const openL = Math.abs(mesh[374][1] - mesh[386][1]) / Math.abs(mesh[443][1] - mesh[450][1])
     const openR = Math.abs(mesh[145][1] - mesh[159][1]) / Math.abs(mesh[223][1] - mesh[230][1])
-    const avgOpen = (openL + openR) / 2
-
-    if (eyeBaseline.value === null) {
-      eyeBaseline.value = avgOpen
-    } else if (!blinkDetected.value && eyeBaseline.value !== null) {
-      const ratio = avgOpen / eyeBaseline.value
-      if (ratio < 0.88) blinkDetected.value = true
-    }
+    open = (openL + openR) / 2
   }
-  checks.blink.status = blinkDetected.value
-  if (blinkDetected.value) {
-    checks.blink.val = '検出済'
-  } else if (eyeBaseline.value === null) {
-    checks.blink.val = '準備中'
-  } else {
-    checks.blink.val = '瞬きしてください'
-  }
+  const gated = checks.faceCount.status && checks.faceConfidence.status && checks.faceSize.status && checks.facingCenter.status
+  advanceEye(open, gated)
 
   // embedding は full Worker からバックグラウンドで取得 (latestEmbedding)
   const hasDesc = (latestEmbedding.value?.length ?? 0) > 0
   checks.descriptor.status = hasDesc
   checks.descriptor.val = hasDesc ? `${latestEmbedding.value?.length ?? 0}d` : '-'
+  return open
 }
 
 // --- Canvas overlay ---
@@ -307,7 +320,7 @@ function confirmRegister() {
 }
 
 function resetChecks() {
-  blinkDetected.value = false
+  eye.value = initialEyeChallenge()
   lastGoodEmbedding.value = null
   frameCount.value = 0
   seen.faceCount = 0
@@ -338,11 +351,19 @@ function retry() {
 function fullReset() {
   status.value = 'checking'
   waitingConfirm.value = false
-  eyeBaseline.value = null
   resetChecks()
   terminateAll()
   load()
   startLoop()
+}
+
+/** 「× 中止」: 検出とカメラを止めて、開いた画面に返す */
+function cancel() {
+  cancelled = true
+  stopLoop()
+  stop()
+  terminateAll()
+  emit('cancel')
 }
 
 async function retryCamera() {
@@ -385,10 +406,20 @@ async function retryCamera() {
           {{ distance.text }}
         </div>
       </div>
-      <!-- Reload button (top-right) -->
+      <!-- やめる (上の帯の下・右上)。認証・登録が済んだ後は出さない -->
+      <button
+        v-if="status !== 'success'"
+        data-testid="face-auth-cancel"
+        class="absolute top-36 right-2 z-20 px-5 py-3 rounded-xl text-xl font-bold bg-white/90 text-gray-900 shadow-lg hover:bg-white transition-colors"
+        @click="cancel"
+      >
+        × 中止
+      </button>
+      <!-- Reload button (top-left) -->
       <button
         v-if="!cameraError"
-        class="absolute top-36 right-2 z-10 bg-white/30 hover:bg-white/50 rounded-full w-10 h-10 flex items-center justify-center transition-colors"
+        data-testid="face-auth-reload"
+        class="absolute top-36 left-2 z-10 bg-white/30 hover:bg-white/50 rounded-full w-10 h-10 flex items-center justify-center transition-colors"
         @click="fullReset"
       >
         <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -419,12 +450,12 @@ async function retryCamera() {
       </div>
       <div
         v-if="isLoading"
-        class="absolute top-36 left-2 bg-black/60 text-white text-xs px-2 py-1 rounded"
+        class="absolute top-36 left-14 bg-black/60 text-white text-xs px-2 py-1 rounded"
       >
         モデル読み込み中...
       </div>
       <!-- 確認項目 (画面の右端に縦 1 列の大きい札。押しても何も起きない表示) -->
-      <div class="absolute right-2 top-36 bottom-2 flex flex-col justify-center gap-2 pointer-events-none">
+      <div class="absolute right-2 top-56 bottom-2 flex flex-col justify-center gap-2 pointer-events-none">
         <div
           v-for="(check, key) in checks"
           :key="key"

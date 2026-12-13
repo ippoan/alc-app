@@ -516,6 +516,7 @@ function resetAuth() {
             :employee-id="employeeId"
             mode="verify"
             @result="onFaceAuthResult"
+            @cancel="step = 'nfc'"
           />
           <button
             v-if="canUseFingerprint"

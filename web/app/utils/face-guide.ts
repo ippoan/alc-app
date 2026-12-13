@@ -1,5 +1,7 @@
 // 顔認証のとき利用者に「いま何をすればよいか」を 1 つだけ示す (Refs ippoan/alc-app#975)
 
+import type { EyePhase } from '~/utils/eye-close-challenge'
+
 /** 顔検出の信頼度の下限 */
 export const FACE_MIN_SCORE = 0.5
 /** 顔の大きさ (px, 正規化後の box の長辺) の下限・上限 */
@@ -14,8 +16,8 @@ export interface FaceGuideInput {
   size: number
   /** human の gesture 名 ('facing center' 等)。無ければ null */
   facing: string | null
-  blinkBaselineReady: boolean
-  blinkDetected: boolean
+  /** 「目を閉じて → 開けて」の段 (eye-close-challenge) */
+  eyePhase: EyePhase
   hasDescriptor: boolean
 }
 
@@ -35,8 +37,9 @@ export function faceGuide(i: FaceGuideInput): FaceGuide {
   if (i.size < FACE_SIZE_MIN) return { text: 'もう少し近づいてください', tone: 'act' }
   if (i.size > FACE_SIZE_MAX) return { text: '少し離れてください', tone: 'act' }
   if (i.facing !== 'facing center') return { text: 'まっすぐ正面を見てください', tone: 'act' }
-  if (!i.blinkBaselineReady) return { text: 'そのまま正面を見ていてください', tone: 'wait' }
-  if (!i.blinkDetected) return { text: 'ゆっくりまばたきしてください', tone: 'act' }
+  if (i.eyePhase === 'collect') return { text: 'そのまま正面を見ていてください', tone: 'wait' }
+  if (i.eyePhase === 'close') return { text: '目を閉じてください', tone: 'act' }
+  if (i.eyePhase === 'open') return { text: '目を開けてください', tone: 'ok' }
   if (!i.hasDescriptor) return { text: 'そのまま動かないでください', tone: 'wait' }
   return { text: 'OK そのままで', tone: 'ok' }
 }

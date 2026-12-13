@@ -96,6 +96,24 @@ describe('useFaceDetection', () => {
       expect(fd.isReady.value).toBe(false)
     })
 
+    it('Worker の script が読めない (onerror) と失敗にして Worker を捨て、次の load で作り直す (Refs ippoan/alc-app#975)', async () => {
+      const fd = useFaceDetection()
+      const p = fd.load()
+      const w = workerInstances[0]!
+      const preventDefault = vi.fn()
+      ;(w as any).onerror({ message: 'Failed to fetch dynamically imported module', preventDefault })
+      await expect(p).rejects.toThrow('顔検出の読み込みに失敗しました (Failed to fetch dynamically imported module)')
+      expect(preventDefault).toHaveBeenCalled()
+      expect(w.terminate).toHaveBeenCalled()
+      expect(fd.isLoading.value).toBe(false)
+      expect(fd.error.value).toContain('顔検出の読み込みに失敗しました')
+
+      const p2 = fd.load()
+      expect(workerInstances).toHaveLength(2)
+      ;(workerInstances[1]! as any).onerror({ message: '' })
+      await expect(p2).rejects.toThrow(/^顔検出の読み込みに失敗しました$/)
+    })
+
     it('sets generic error message for non-Error throws', async () => {
       // Make Worker constructor throw a non-Error
       const OrigWorker = MockWorker
@@ -262,6 +280,51 @@ describe('useFaceDetection', () => {
         w.simulateMessage({ type: 'result-lite', face: [], gesture: {} })
         await p
       }
+    })
+
+    it('refreshEmbedding: 今の特徴量を捨て、次の 1 回は必ず detect-full (FaceRes 付き)、その次は lite に戻る (Refs ippoan/alc-app#975)', async () => {
+      const fd = useFaceDetection()
+      await loadWorker(fd)
+      const w = workerInstances[0]!
+      const video = {} as HTMLVideoElement
+
+      // Frame 1: lite (frameCounter=1)
+      const p1 = fd.detect(video)
+      await new Promise(r => setTimeout(r, 0))
+      w.simulateMessage({ type: 'result-lite', face: [], gesture: {} })
+      await p1
+
+      fd.refreshEmbedding()
+      expect(fd.latestEmbedding.value).toBeNull()
+
+      // Frame 2: 4 の倍数ではないが full
+      const p2 = fd.detect(video)
+      await new Promise(r => setTimeout(r, 0))
+      expect(w.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'detect-full' }), expect.any(Array))
+      w.simulateMessage({ type: 'result-full', face: [{ embedding: [9, 9] }], gesture: {} })
+      await p2
+      expect(fd.latestEmbedding.value).toEqual([9, 9])
+
+      // Frame 3: lite に戻る
+      const p3 = fd.detect(video)
+      await new Promise(r => setTimeout(r, 0))
+      expect(w.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'detect-lite' }), expect.any(Array))
+      w.simulateMessage({ type: 'result-lite', face: [], gesture: {} })
+      await p3
+    })
+
+    it('refreshEmbedding の後に terminateAll すると取り直しの指示も消える', async () => {
+      const fd = useFaceDetection()
+      await loadWorker(fd)
+      fd.refreshEmbedding()
+      fd.terminateAll()
+      await loadWorker(fd)
+      const w = workerInstances[workerInstances.length - 1]!
+      const p = fd.detect({} as HTMLVideoElement)
+      await new Promise(r => setTimeout(r, 0))
+      expect(w.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'detect-lite' }), expect.any(Array))
+      w.simulateMessage({ type: 'result-lite', face: [], gesture: {} })
+      await p
     })
 
     it('result-full without embedding does not set latestEmbedding', async () => {

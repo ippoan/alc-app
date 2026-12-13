@@ -135,6 +135,7 @@ watch(() => selectedEmployee.value?.id, () => vein.reset())
               :employee-id="selectedEmployee.id"
               mode="register"
               @registered="onRegistered"
+              @cancel="reset"
             />
             <p v-if="uploading" class="mt-3 text-sm text-blue-600 text-center">
               写真アップロード中...

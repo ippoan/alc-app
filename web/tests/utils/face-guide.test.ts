@@ -8,8 +8,7 @@ const ok: FaceGuideInput = {
   score: 0.9,
   size: 420,
   facing: 'facing center',
-  blinkBaselineReady: true,
-  blinkDetected: true,
+  eyePhase: 'done',
   hasDescriptor: true,
 }
 
@@ -51,13 +50,17 @@ describe('faceGuide — 最初に満たしていない条件の案内を 1 つ�
     expect(faceGuide({ ...ok, facing: null })).toEqual({ text: 'まっすぐ正面を見てください', tone: 'act' })
   })
 
-  it('まばたきの基準を測っている', () => {
-    expect(faceGuide({ ...ok, blinkBaselineReady: false, blinkDetected: false }))
+  it('目の開き具合の基準を測っている', () => {
+    expect(faceGuide({ ...ok, eyePhase: 'collect' }))
       .toEqual({ text: 'そのまま正面を見ていてください', tone: 'wait' })
   })
 
-  it('まばたき待ち', () => {
-    expect(faceGuide({ ...ok, blinkDetected: false })).toEqual({ text: 'ゆっくりまばたきしてください', tone: 'act' })
+  it('目を閉じる段', () => {
+    expect(faceGuide({ ...ok, eyePhase: 'close' })).toEqual({ text: '目を閉じてください', tone: 'act' })
+  })
+
+  it('目を開ける段は緑', () => {
+    expect(faceGuide({ ...ok, eyePhase: 'open' })).toEqual({ text: '目を開けてください', tone: 'ok' })
   })
 
   it('特徴量待ち', () => {

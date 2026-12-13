@@ -80,7 +80,8 @@ function next() {
     <!-- 3: 顔を撮る -->
     <template v-else>
       <p class="text-lg font-bold text-gray-900 mb-2">{{ employeeName }}さん</p>
-      <FaceAuth :employee-id="employeeId" mode="register" @registered="onRegistered" />
+      <!-- 「× 中止」は人を選ぶところへ戻す (同意はやり直し) -->
+      <FaceAuth :employee-id="employeeId" mode="register" @registered="onRegistered" @cancel="next" />
       <p v-if="uploading" data-testid="face-uploading" class="mt-3 text-sm text-blue-600 text-center">
         写真アップロード中...
       </p>

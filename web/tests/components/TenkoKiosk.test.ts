@@ -201,6 +201,20 @@ function stepArgOf(call: unknown[]): unknown {
   return call[0]
 }
 
+describe('TenkoKiosk — デモの顔認証の「× 中止」(Refs ippoan/alc-app#975)', () => {
+  it('デモの本人確認 (顔認証の画面) で中止すると最初の画面へ戻す', async () => {
+    vi.clearAllMocks()
+    demoMode.value = true
+    step.value = 'face_auth'
+    const wrapper = await mountKiosk()
+    wrapper.findComponent({ name: 'FaceAuth' }).vm.$emit('cancel')
+    expect(resetMock).toHaveBeenCalled()
+    demoMode.value = false
+    step.value = 'nfc'
+    wrapper.unmount()
+  })
+})
+
 describe('TenkoKiosk — PC の段を CoreS3 に送る (useCoreS3Stage、Refs #238)', () => {
   beforeEach(() => {
     vi.clearAllMocks()

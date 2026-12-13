@@ -9,7 +9,7 @@ import FaceIdentityOption from '~/components/FaceIdentityOption.vue'
 const faceSyncMock = vi.fn(async (_opts?: { force?: boolean }) => {})
 mockNuxtImport('useFaceSync', () => () => ({ sync: faceSyncMock, isSyncing: ref(false) }))
 
-const FaceAuthStub = { name: 'FaceAuth', props: ['employeeId', 'mode'], emits: ['result'], template: '<div data-testid="face-auth" />' }
+const FaceAuthStub = { name: 'FaceAuth', props: ['employeeId', 'mode'], emits: ['result', 'cancel'], template: '<div data-testid="face-auth" />' }
 
 // 従業員はすべて合成値
 const approved = { id: 'emp-face-1', name: 'テスト太郎', face_approval_status: 'approved' }
@@ -61,6 +61,19 @@ describe('FaceIdentityOption', () => {
     expect(wrapper.find('[data-testid="face-auth"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="face-identity-start"]').exists()).toBe(true)
     expect(wrapper.emitted('active')).toEqual([[true], [false]])
+    wrapper.unmount()
+  })
+
+  it('顔認証の「× 中止」でも「指静脈に戻る」と同じく閉じる (active=false)', async () => {
+    const wrapper = await mountOption({ employee: approved })
+    await wrapper.find('[data-testid="face-identity-start"]').trigger('click')
+    await settle(wrapper)
+    wrapper.findComponent(FaceAuthStub).vm.$emit('cancel')
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="face-auth"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="face-identity-start"]').exists()).toBe(true)
+    expect(wrapper.emitted('active')).toEqual([[true], [false]])
+    expect(wrapper.emitted('verified')).toBeUndefined()
     wrapper.unmount()
   })
 

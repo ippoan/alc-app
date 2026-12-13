@@ -129,6 +129,17 @@ describe('pages/register — 指静脈登録', () => {
     expect(consentScreen(wrapper).exists()).toBe(true)
   })
 
+  it('顔登録の「× 中止」で人を選ぶところへ戻り、選び直すと同意も取り直す', async () => {
+    const wrapper = await mountRegister()
+    await selectEmployee(wrapper)
+    wrapper.findComponent({ name: 'FaceAuth' }).vm.$emit('cancel')
+    await nextTick()
+    expect(wrapper.findComponent({ name: 'FaceAuth' }).exists()).toBe(false)
+    expect((wrapper.find('select').element as HTMLSelectElement).value).toBe('')
+    await selectEmployee(wrapper, { consent: false })
+    expect(consentScreen(wrapper).exists()).toBe(true)
+  })
+
   it('端末が未接続だとボタンが押せず、理由が出る', async () => {
     const wrapper = await mountRegister()
     await selectEmployee(wrapper)
