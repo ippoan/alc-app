@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { DevAxisBanner } from '~/components/DevAxisToggle.vue'
+
 type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'cam_idis' | 'consents' | 'it_guide' | 'alert_mail' | 'tenko_anomaly_mail'
 
 const props = defineProps<{
@@ -49,9 +51,16 @@ const { devAxis } = useAdminDevAxis()
  * 予定管理は開発用のときログインの鍵で開発用の予定を読み書きするので入れない (api.ts の scheduleScope)
  */
 const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'cam_live', 'cam_clips', 'alert_mail', 'tenko_anomaly_mail']
-const prodOnlyTab = computed(() => PROD_ONLY_TABS.includes(activeTab.value))
-/** 健康基準は本番と開発用で共通の表 (api.ts の健康基準の口は X-Dev-Axis を付けない) */
-const sharedTab = computed(() => activeTab.value === 'baselines')
+/**
+ * 開発用を選んでいるときの帯の種類。健康基準は本番と開発用で共通の表 (api.ts の健康基準の口は
+ * X-Dev-Axis を付けない)、予定管理は開発用の予定を読み書きできる (api.ts の scheduleScope)
+ */
+const devAxisBanner = computed<DevAxisBanner>(() => {
+  if (PROD_ONLY_TABS.includes(activeTab.value)) return 'prod-only'
+  if (activeTab.value === 'baselines') return 'shared'
+  if (activeTab.value === 'schedules') return 'schedules'
+  return 'dev'
+})
 </script>
 
 <template>
@@ -70,7 +79,7 @@ const sharedTab = computed(() => activeTab.value === 'baselines')
       </div>
     </div>
 
-    <DevAxisToggle :prod-only="prodOnlyTab" :shared="sharedTab" />
+    <DevAxisToggle :banner="devAxisBanner" />
 
     <div :key="devAxis ? 'dev-axis' : 'prod'" class="flex-1 overflow-y-auto px-4 py-4">
       <div v-if="activeTab === 'employees'">

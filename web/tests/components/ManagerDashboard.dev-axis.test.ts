@@ -64,7 +64,6 @@ describe('ManagerDashboard — 本番 / 開発用の記録の切替', () => {
 
   it.each([
     ['employees', true],
-    ['schedules', false],
     ['cam_live', true],
     ['cam_clips', true],
     ['alert_mail', true],
@@ -87,6 +86,17 @@ describe('ManagerDashboard — 本番 / 開発用の記録の切替', () => {
     const w = await mountDashboard('baselines')
     expect(w.find('[data-testid="admin-dev-axis-shared"]').text())
       .toBe('健康基準は本番と開発用で共通です (変更は両方に効きます)')
+    expect(w.find('[data-testid="admin-dev-axis-banner"]').exists()).toBe(false)
+    expect(w.find('[data-testid="admin-dev-axis-prod-only"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 予定管理のタブは「開発用の予定を表示しています (予定は作成・変更できます…)」の帯', async () => {
+    setAdminDevAxis(true)
+    useState('admin-dev-axis').value = true
+    const w = await mountDashboard('schedules')
+    expect(w.find('[data-testid="admin-dev-axis-schedules"]').text())
+      .toBe('開発用の予定を表示しています (予定は作成・変更できます。作った予定は開発用の端末の点呼で使われます)')
     expect(w.find('[data-testid="admin-dev-axis-banner"]').exists()).toBe(false)
     expect(w.find('[data-testid="admin-dev-axis-prod-only"]').exists()).toBe(false)
     w.unmount()

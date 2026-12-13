@@ -4,13 +4,16 @@
  * システム管理者の画面と運行管理者の画面で使う。状態は `useAdminDevAxis` の 1 つを共有する
  * (片方の画面で選んだものはもう片方でも同じ)。出す条件 (`available`) を満たすときだけ描く。
  *
- * - `prodOnly`: 開いているタブが席の鍵で送る (切替に関係なく本番の記録を読み書きする) とき、
- *   帯を「開発用の記録を表示しています…」の代わりに「このタブは本番の記録です」にする
- * - `shared`: 開いているタブが本番と開発用で共通の表 (健康基準) を編集するとき、帯を
- *   「健康基準は本番と開発用で共通です」にする (その口は X-Dev-Axis を付けないので書き込める)
+ * - `banner`: 開発用を選んでいるときに出す帯の種類 (開いているタブの実際の送り先と食い違わせない)
+ *   - `'dev'` (既定): 「開発用の記録を表示しています (見るだけ…)」
+ *   - `'prod-only'`: タブが席の鍵で送る (切替に関係なく本番の記録を読み書きする) →「このタブは本番の記録です」
+ *   - `'shared'`: タブが本番と開発用で共通の表 (健康基準) を編集する (その口は X-Dev-Axis を付けない)
+ *   - `'schedules'`: 予定管理。開発用の予定を読み書きできる (サーバーは予定の口だけ開発の軸の書き込みを通す)
  * - 切り替えたら `change` を出す。親はタブの中身を作り直す
  */
-const props = withDefaults(defineProps<{ prodOnly?: boolean, shared?: boolean }>(), { prodOnly: false, shared: false })
+export type DevAxisBanner = 'dev' | 'prod-only' | 'shared' | 'schedules'
+
+const props = withDefaults(defineProps<{ banner?: DevAxisBanner }>(), { banner: 'dev' })
 const emit = defineEmits<{ change: [on: boolean] }>()
 
 const { available, devAxis, setDevAxis } = useAdminDevAxis()
@@ -47,18 +50,25 @@ function choose(on: boolean) {
     </div>
     <template v-if="devAxis">
       <div
-        v-if="props.prodOnly"
+        v-if="props.banner === 'prod-only'"
         class="mx-4 mt-3 rounded-lg bg-gray-100 border-2 border-gray-400 px-4 py-2 text-sm font-bold text-gray-800"
         data-testid="admin-dev-axis-prod-only"
       >
         このタブは本番の記録です (切替の対象外)
       </div>
       <div
-        v-else-if="props.shared"
+        v-else-if="props.banner === 'shared'"
         class="mx-4 mt-3 rounded-lg bg-sky-100 border-2 border-sky-400 px-4 py-2 text-sm font-bold text-sky-900"
         data-testid="admin-dev-axis-shared"
       >
         健康基準は本番と開発用で共通です (変更は両方に効きます)
+      </div>
+      <div
+        v-else-if="props.banner === 'schedules'"
+        class="mx-4 mt-3 rounded-lg bg-amber-100 border-2 border-amber-400 px-4 py-2 text-sm font-bold text-amber-900"
+        data-testid="admin-dev-axis-schedules"
+      >
+        開発用の予定を表示しています (予定は作成・変更できます。作った予定は開発用の端末の点呼で使われます)
       </div>
       <div
         v-else

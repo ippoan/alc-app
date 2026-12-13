@@ -23,6 +23,7 @@ afterEach(() => {
 const DEV_BANNER = '開発用の記録を表示しています (見るだけです。変更はできません)'
 const PROD_ONLY = 'このタブは本番の記録です (切替の対象外)'
 const SHARED = '健康基準は本番と開発用で共通です (変更は両方に効きます)'
+const SCHEDULES = '開発用の予定を表示しています (予定は作成・変更できます。作った予定は開発用の端末の点呼で使われます)'
 
 describe('DevAxisToggle', () => {
   it.each([
@@ -53,22 +54,19 @@ describe('DevAxisToggle', () => {
     w.unmount()
   })
 
-  it('★ prodOnly のタブでは開発用でも「このタブは本番の記録です」を出す (本番では何も出さない)', async () => {
-    const w = await mountSuspended(DevAxisToggle, { props: { prodOnly: true } })
-    expect(w.find('[data-testid="admin-dev-axis-prod-only"]').exists()).toBe(false)
-    await w.find('[data-testid="admin-dev-axis-dev"]').trigger('click')
-    expect(w.find('[data-testid="admin-dev-axis-prod-only"]').text()).toBe(PROD_ONLY)
-    expect(w.find('[data-testid="admin-dev-axis-banner"]').exists()).toBe(false)
-    w.unmount()
-  })
+  const BANNER_IDS = ['admin-dev-axis-banner', 'admin-dev-axis-prod-only', 'admin-dev-axis-shared', 'admin-dev-axis-schedules']
 
-  it('★ shared のタブ (健康基準) では開発用のとき「本番と開発用で共通です」を出す (本番では何も出さない)', async () => {
-    const w = await mountSuspended(DevAxisToggle, { props: { shared: true } })
-    expect(w.find('[data-testid="admin-dev-axis-shared"]').exists()).toBe(false)
+  it.each([
+    ['prod-only', 'admin-dev-axis-prod-only', PROD_ONLY],
+    ['shared', 'admin-dev-axis-shared', SHARED],
+    ['schedules', 'admin-dev-axis-schedules', SCHEDULES],
+    ['dev', 'admin-dev-axis-banner', DEV_BANNER],
+  ] as const)('★ banner=%s: 開発用のときだけその帯 1 つを出す (本番では何も出さない)', async (banner, id, text) => {
+    const w = await mountSuspended(DevAxisToggle, { props: { banner } })
+    for (const other of BANNER_IDS) expect(w.find(`[data-testid="${other}"]`).exists()).toBe(false)
     await w.find('[data-testid="admin-dev-axis-dev"]').trigger('click')
-    expect(w.find('[data-testid="admin-dev-axis-shared"]').text()).toBe(SHARED)
-    expect(w.find('[data-testid="admin-dev-axis-banner"]').exists()).toBe(false)
-    expect(w.find('[data-testid="admin-dev-axis-prod-only"]').exists()).toBe(false)
+    expect(w.find(`[data-testid="${id}"]`).text()).toBe(text)
+    for (const other of BANNER_IDS.filter(x => x !== id)) expect(w.find(`[data-testid="${other}"]`).exists()).toBe(false)
     w.unmount()
   })
 })
