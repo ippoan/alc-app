@@ -16,6 +16,8 @@ let pendingReject: ((err: Error) => void) | null = null
 const latestEmbedding = ref<number[] | null>(null)
 let frameCounter = 0
 const FULL_DETECT_INTERVAL = 4 // N フレームに 1 回 full detect
+/** 次の検出を必ず full にする (refreshEmbedding で立てる) */
+let refreshRequested = false
 
 const isReady = computed(() => workerReady.value)
 const isLoading = ref(false)
@@ -93,8 +95,9 @@ export function useFaceDetection() {
     const bitmap = await createImageBitmap(video)
     frameCounter++
 
-    // embedding 未取得 かつ N フレームに 1 回 → detect-full
-    const useFull = !latestEmbedding.value && (frameCounter % FULL_DETECT_INTERVAL === 0)
+    // 取り直しの指示がある、または embedding 未取得 かつ N フレームに 1 回 → detect-full
+    const useFull = refreshRequested || (!latestEmbedding.value && (frameCounter % FULL_DETECT_INTERVAL === 0))
+    refreshRequested = false
     const messageType = useFull ? 'detect-full' : 'detect-lite'
 
     return new Promise((resolve, reject) => {
@@ -102,6 +105,15 @@ export function useFaceDetection() {
       pendingReject = reject
       worker!.postMessage({ type: messageType, bitmap }, [bitmap])
     })
+  }
+
+  /**
+   * 今の特徴量を捨て、次の検出で取り直す (Refs ippoan/alc-app#975)。
+   * 目を閉じて開けた直後に呼び、閉眼中・位置合わせ前の顔で照合しないようにする
+   */
+  function refreshEmbedding() {
+    latestEmbedding.value = null
+    refreshRequested = true
   }
 
   /** Worker を terminate してメモリ解放 */
@@ -115,6 +127,7 @@ export function useFaceDetection() {
     }
     latestEmbedding.value = null
     frameCounter = 0
+    refreshRequested = false
     console.log('[FaceDetection] worker terminated, memory released')
   }
 
@@ -129,6 +142,7 @@ export function useFaceDetection() {
     latestEmbedding: readonly(latestEmbedding),
     load,
     detect,
+    refreshEmbedding,
     terminateAll,
     getHuman,
     NORM_SIZE,

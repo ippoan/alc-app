@@ -298,6 +298,15 @@ branches = true
 path = "app/utils/face-guide.ts"
 branches = true
 
+# 顔認証の「目を閉じて → 開けて」と声の合図 (Refs ippoan/alc-app#975)
+[[files]]
+path = "app/utils/eye-close-challenge.ts"
+branches = true
+
+[[files]]
+path = "app/utils/voice-cue.ts"
+branches = true
+
 [[files]]
 path = "app/utils/fc1200.ts"
 branches = true

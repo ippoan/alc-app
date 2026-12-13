@@ -264,6 +264,51 @@ describe('useFaceDetection', () => {
       }
     })
 
+    it('refreshEmbedding: 今の特徴量を捨て、次の 1 回は必ず detect-full (FaceRes 付き)、その次は lite に戻る (Refs ippoan/alc-app#975)', async () => {
+      const fd = useFaceDetection()
+      await loadWorker(fd)
+      const w = workerInstances[0]!
+      const video = {} as HTMLVideoElement
+
+      // Frame 1: lite (frameCounter=1)
+      const p1 = fd.detect(video)
+      await new Promise(r => setTimeout(r, 0))
+      w.simulateMessage({ type: 'result-lite', face: [], gesture: {} })
+      await p1
+
+      fd.refreshEmbedding()
+      expect(fd.latestEmbedding.value).toBeNull()
+
+      // Frame 2: 4 の倍数ではないが full
+      const p2 = fd.detect(video)
+      await new Promise(r => setTimeout(r, 0))
+      expect(w.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'detect-full' }), expect.any(Array))
+      w.simulateMessage({ type: 'result-full', face: [{ embedding: [9, 9] }], gesture: {} })
+      await p2
+      expect(fd.latestEmbedding.value).toEqual([9, 9])
+
+      // Frame 3: lite に戻る
+      const p3 = fd.detect(video)
+      await new Promise(r => setTimeout(r, 0))
+      expect(w.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'detect-lite' }), expect.any(Array))
+      w.simulateMessage({ type: 'result-lite', face: [], gesture: {} })
+      await p3
+    })
+
+    it('refreshEmbedding の後に terminateAll すると取り直しの指示も消える', async () => {
+      const fd = useFaceDetection()
+      await loadWorker(fd)
+      fd.refreshEmbedding()
+      fd.terminateAll()
+      await loadWorker(fd)
+      const w = workerInstances[workerInstances.length - 1]!
+      const p = fd.detect({} as HTMLVideoElement)
+      await new Promise(r => setTimeout(r, 0))
+      expect(w.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'detect-lite' }), expect.any(Array))
+      w.simulateMessage({ type: 'result-lite', face: [], gesture: {} })
+      await p
+    })
+
     it('result-full without embedding does not set latestEmbedding', async () => {
       const fd = useFaceDetection()
       await loadWorker(fd)

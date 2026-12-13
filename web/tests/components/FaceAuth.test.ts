@@ -10,7 +10,7 @@ import FaceAuth from '~/components/FaceAuth.vue'
  */
 
 const cam = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }))
-const det = vi.hoisted(() => ({ load: vi.fn(), detect: vi.fn(), terminateAll: vi.fn() }))
+const det = vi.hoisted(() => ({ load: vi.fn(), detect: vi.fn(), terminateAll: vi.fn(), refreshEmbedding: vi.fn() }))
 
 mockNuxtImport('useCamera', () => () => ({
   videoRef: ref(null),
@@ -28,6 +28,7 @@ mockNuxtImport('useFaceDetection', () => () => ({
   detect: det.detect,
   latestEmbedding: ref(null),
   terminateAll: det.terminateAll,
+  refreshEmbedding: det.refreshEmbedding,
   NORM_SIZE: 256,
 }))
 mockNuxtImport('useFaceAuth', () => () => ({ verify: vi.fn(), register: vi.fn() }))
