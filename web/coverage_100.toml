@@ -289,6 +289,11 @@ branches = true
 path = "app/utils/face-db.ts"
 branches = true
 
+# 顔認証の案内 (Refs ippoan/alc-app#975)
+[[files]]
+path = "app/utils/face-guide.ts"
+branches = true
+
 [[files]]
 path = "app/utils/fc1200.ts"
 branches = true

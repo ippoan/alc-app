@@ -1,0 +1,42 @@
+// 顔認証のとき利用者に「いま何をすればよいか」を 1 つだけ示す (Refs ippoan/alc-app#975)
+
+/** 顔検出の信頼度の下限 */
+export const FACE_MIN_SCORE = 0.5
+/** 顔の大きさ (px, 正規化後の box の長辺) の下限・上限 */
+export const FACE_SIZE_MIN = 400
+export const FACE_SIZE_MAX = 450
+
+export interface FaceGuideInput {
+  cameraReady: boolean
+  modelLoading: boolean
+  faceCount: number
+  score: number
+  size: number
+  /** human の gesture 名 ('facing center' 等)。無ければ null */
+  facing: string | null
+  blinkBaselineReady: boolean
+  blinkDetected: boolean
+  hasDescriptor: boolean
+}
+
+export type FaceGuideTone = 'wait' | 'act' | 'ok'
+
+export interface FaceGuide {
+  text: string
+  tone: FaceGuideTone
+}
+
+/** 上から順に見て、最初に満たしていない条件の案内を返す */
+export function faceGuide(i: FaceGuideInput): FaceGuide {
+  if (!i.cameraReady || i.modelLoading) return { text: '準備しています…', tone: 'wait' }
+  if (i.faceCount === 0) return { text: 'カメラに顔を映してください', tone: 'act' }
+  if (i.faceCount > 1) return { text: '1 人だけ映ってください', tone: 'act' }
+  if (i.score < FACE_MIN_SCORE) return { text: '顔をはっきり映してください', tone: 'act' }
+  if (i.size < FACE_SIZE_MIN) return { text: 'もう少し近づいてください', tone: 'act' }
+  if (i.size > FACE_SIZE_MAX) return { text: '少し離れてください', tone: 'act' }
+  if (i.facing !== 'facing center') return { text: 'まっすぐ正面を見てください', tone: 'act' }
+  if (!i.blinkBaselineReady) return { text: 'そのまま正面を見ていてください', tone: 'wait' }
+  if (!i.blinkDetected) return { text: 'ゆっくりまばたきしてください', tone: 'act' }
+  if (!i.hasDescriptor) return { text: 'そのまま動かないでください', tone: 'wait' }
+  return { text: 'OK そのままで', tone: 'ok' }
+}

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { FaceAuthResult } from '~/types'
+import { faceGuide, FACE_MIN_SCORE, FACE_SIZE_MIN, FACE_SIZE_MAX } from '~/utils/face-guide'
 
 const props = defineProps<{
   employeeId: string
@@ -41,6 +42,35 @@ const allChecksPassed = computed(() =>
   Object.values(checks).every(c => c.status),
 )
 
+// --- 利用者向けの案内 (Refs ippoan/alc-app#975) ---
+const seen = reactive({ faceCount: 0, score: 0, size: 0, facing: null as string | null })
+const guide = computed(() => faceGuide({
+  cameraReady: isCameraActive.value,
+  modelLoading: isLoading.value,
+  faceCount: seen.faceCount,
+  score: seen.score,
+  size: seen.size,
+  facing: seen.facing,
+  blinkBaselineReady: eyeBaseline.value !== null,
+  blinkDetected: blinkDetected.value,
+  hasDescriptor: checks.descriptor.status,
+}))
+// 案内帯が出している項目 (最初に満たしていないもの) を右の札で目立たせる
+const firstFailedCheck = computed(() =>
+  (Object.keys(checks) as (keyof typeof checks)[]).find(k => !checks[k].status) ?? null,
+)
+// 近い・遠いの帯 (案内帯のすぐ下。顔が映っていれば案内の順番に関わらず常に出す)
+const distance = computed(() => {
+  if (seen.faceCount === 0) return null
+  if (seen.size < FACE_SIZE_MIN) return { text: 'もっと近づいて ↑', cls: 'bg-red-600/90 text-white' }
+  if (seen.size > FACE_SIZE_MAX) return { text: '少し離れて ↓', cls: 'bg-red-600/90 text-white' }
+  return { text: '距離 OK', cls: 'bg-green-600 text-white' }
+})
+const guideBandClass = computed(() => ({
+  act: 'bg-amber-500 text-black',
+  ok: 'bg-green-600 text-white',
+  wait: 'bg-gray-700/90 text-white',
+}[guide.value.tone]))
 // --- Detection loop (throttled to ~3-5fps) ---
 let loopTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -114,9 +144,13 @@ function updateChecks(result: any) {
   const faceCount = result.face?.length ?? 0
   checks.faceCount.status = faceCount === 1
   checks.faceCount.val = `${faceCount}`
+  seen.faceCount = faceCount
 
   const face = result.face?.[0]
   if (!face) {
+    seen.score = 0
+    seen.size = 0
+    seen.facing = null
     checks.faceConfidence.status = false
     checks.faceConfidence.val = ''
     checks.faceSize.status = false
@@ -131,16 +165,19 @@ function updateChecks(result: any) {
   }
 
   const score = face.score ?? 0
-  checks.faceConfidence.status = score >= 0.5
+  checks.faceConfidence.status = score >= FACE_MIN_SCORE
   checks.faceConfidence.val = `${(score * 100).toFixed(0)}%`
+  seen.score = score
 
   const size = Math.max(face.box?.[2] ?? 0, face.box?.[3] ?? 0)
-  checks.faceSize.status = size >= 400 && size <= 450
-  const sizeHint = size < 400 ? '近づいて' : size > 450 ? '離れて' : 'OK'
+  checks.faceSize.status = size >= FACE_SIZE_MIN && size <= FACE_SIZE_MAX
+  const sizeHint = size < FACE_SIZE_MIN ? '近づいて' : size > FACE_SIZE_MAX ? '離れて' : 'OK'
   checks.faceSize.val = `${size.toFixed(0)}px ${sizeHint}`
+  seen.size = size
 
   const gestures: any[] = result.gesture ?? []
   const facing = gestures.find((g: any) => g.gesture?.startsWith('facing'))
+  seen.facing = facing?.gesture ?? null
   checks.facingCenter.status = facing?.gesture === 'facing center'
   checks.facingCenter.val = facing?.gesture?.replace('facing ', '') ?? '-'
 
@@ -273,6 +310,10 @@ function resetChecks() {
   blinkDetected.value = false
   lastGoodEmbedding.value = null
   frameCount.value = 0
+  seen.faceCount = 0
+  seen.score = 0
+  seen.size = 0
+  seen.facing = null
   for (const key of Object.keys(checks) as (keyof typeof checks)[]) {
     checks[key].status = false
     checks[key].val = ''
@@ -332,10 +373,22 @@ async function retryCamera() {
         ref="overlayCanvas"
         class="absolute inset-0 w-full h-full pointer-events-none"
       />
+      <!-- 上部の帯: 何をすればよいか + 近い・遠い (顔が映っているときだけ) -->
+      <div
+        v-if="status === 'checking' && !cameraError"
+        class="absolute top-0 inset-x-0 flex flex-col text-center text-3xl font-bold pointer-events-none"
+      >
+        <div class="py-4 px-3 transition-colors" :class="guideBandClass">
+          {{ guide.text }}
+        </div>
+        <div v-if="distance" class="py-4 px-3 transition-colors" :class="distance.cls">
+          {{ distance.text }}
+        </div>
+      </div>
       <!-- Reload button (top-right) -->
       <button
         v-if="!cameraError"
-        class="absolute top-2 right-2 z-10 bg-white/30 hover:bg-white/50 rounded-full w-10 h-10 flex items-center justify-center transition-colors"
+        class="absolute top-36 right-2 z-10 bg-white/30 hover:bg-white/50 rounded-full w-10 h-10 flex items-center justify-center transition-colors"
         @click="fullReset"
       >
         <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -366,20 +419,28 @@ async function retryCamera() {
       </div>
       <div
         v-if="isLoading"
-        class="absolute top-2 left-2 bg-black/60 text-white text-xs px-2 py-1 rounded"
+        class="absolute top-36 left-2 bg-black/60 text-white text-xs px-2 py-1 rounded"
       >
         モデル読み込み中...
       </div>
-      <!-- Check status grid (overlay on camera) -->
-      <div class="absolute bottom-0 inset-x-0 bg-black/60 p-2 grid grid-cols-2 gap-1 pointer-events-none">
+      <!-- 確認項目 (画面の右端に縦 1 列の大きい札。押しても何も起きない表示) -->
+      <div class="absolute right-2 top-36 bottom-2 flex flex-col justify-center gap-2 pointer-events-none">
         <div
           v-for="(check, key) in checks"
           :key="key"
-          class="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium"
-          :class="check.status ? 'text-green-400' : 'text-red-400'"
+          class="min-w-[10rem] px-4 py-3 rounded-xl text-white shadow-lg"
+          :class="[
+            check.status ? 'bg-green-600' : 'bg-red-600/90',
+            key === firstFailedCheck ? 'ring-4 ring-amber-300 animate-pulse' : '',
+          ]"
         >
-          <span class="text-xs leading-none">{{ check.status ? '✓' : '✗' }}</span>
-          <span class="truncate">{{ check.label }}: {{ check.val || (check.status ? 'ok' : 'fail') }}</span>
+          <div class="flex items-center gap-2 text-lg font-bold leading-tight">
+            <span>{{ check.status ? '✓' : '✗' }}</span>
+            <span>{{ check.label }}</span>
+          </div>
+          <div v-if="key === 'faceSize' ? seen.faceCount > 0 : check.val" class="text-xs opacity-90 mt-0.5">
+            {{ key === 'faceSize' ? `${seen.size.toFixed(0)}px` : check.val }}
+          </div>
         </div>
       </div>
 
