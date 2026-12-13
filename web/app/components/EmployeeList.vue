@@ -359,6 +359,7 @@ onMounted(() => fetchData())
           :employee-id="faceRegEmployee.id"
           mode="register"
           @registered="onFaceRegistered"
+          @cancel="closeFaceReg"
         />
 
         <p v-if="faceRegUploading" class="mt-3 text-sm text-blue-600 text-center">

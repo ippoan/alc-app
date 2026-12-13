@@ -11,6 +11,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   result: [result: FaceAuthResult]
   registered: [snapshot: Blob | null]
+  /** 「× 中止」を押した (カメラと検出は止めてある)。開いた画面が直前の画面へ戻す */
+  cancel: []
 }>()
 
 const { verify, register } = useFaceAuth()
@@ -73,6 +75,8 @@ const guideBandClass = computed(() => ({
 }[guide.value.tone]))
 // --- Detection loop (throttled to ~3-5fps) ---
 let loopTimer: ReturnType<typeof setTimeout> | null = null
+/** 「× 中止」を押した後 (検出の途中のフレームが戻ってきても次を回さない) */
+let cancelled = false
 
 onMounted(async () => {
   try {
@@ -93,7 +97,7 @@ onUnmounted(() => {
 
 function startLoop() {
   const loop = async () => {
-    if (status.value !== 'checking') return
+    if (cancelled || status.value !== 'checking') return
     if (videoRef.value && isReady.value) {
       try {
         const t0 = performance.now()
@@ -345,6 +349,15 @@ function fullReset() {
   startLoop()
 }
 
+/** 「× 中止」: 検出とカメラを止めて、開いた画面に返す */
+function cancel() {
+  cancelled = true
+  stopLoop()
+  stop()
+  terminateAll()
+  emit('cancel')
+}
+
 async function retryCamera() {
   cameraError.value = null
   try {
@@ -385,10 +398,20 @@ async function retryCamera() {
           {{ distance.text }}
         </div>
       </div>
-      <!-- Reload button (top-right) -->
+      <!-- やめる (上の帯の下・右上)。認証・登録が済んだ後は出さない -->
+      <button
+        v-if="status !== 'success'"
+        data-testid="face-auth-cancel"
+        class="absolute top-36 right-2 z-20 px-5 py-3 rounded-xl text-xl font-bold bg-white/90 text-gray-900 shadow-lg hover:bg-white transition-colors"
+        @click="cancel"
+      >
+        × 中止
+      </button>
+      <!-- Reload button (top-left) -->
       <button
         v-if="!cameraError"
-        class="absolute top-36 right-2 z-10 bg-white/30 hover:bg-white/50 rounded-full w-10 h-10 flex items-center justify-center transition-colors"
+        data-testid="face-auth-reload"
+        class="absolute top-36 left-2 z-10 bg-white/30 hover:bg-white/50 rounded-full w-10 h-10 flex items-center justify-center transition-colors"
         @click="fullReset"
       >
         <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -419,12 +442,12 @@ async function retryCamera() {
       </div>
       <div
         v-if="isLoading"
-        class="absolute top-36 left-2 bg-black/60 text-white text-xs px-2 py-1 rounded"
+        class="absolute top-36 left-14 bg-black/60 text-white text-xs px-2 py-1 rounded"
       >
         モデル読み込み中...
       </div>
       <!-- 確認項目 (画面の右端に縦 1 列の大きい札。押しても何も起きない表示) -->
-      <div class="absolute right-2 top-36 bottom-2 flex flex-col justify-center gap-2 pointer-events-none">
+      <div class="absolute right-2 top-56 bottom-2 flex flex-col justify-center gap-2 pointer-events-none">
         <div
           v-for="(check, key) in checks"
           :key="key"

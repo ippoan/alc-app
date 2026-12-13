@@ -1326,6 +1326,7 @@ onUnmounted(() => {
             mode="verify"
             :demo-mode="true"
             @result="onFaceAuthResult"
+            @cancel="reset"
           />
           <template v-else>
             <h2 class="text-lg font-semibold text-gray-700 mb-4">{{ faceIdentityActive ? '顔認証で本人確認' : '指静脈で本人確認' }}</h2>

@@ -267,3 +267,27 @@ describe('EmployeeList の指静脈の承認 (Refs ippoan/alc-app#436)', () => {
     })
   })
 })
+
+describe('EmployeeList の顔登録 (Refs ippoan/alc-app#975)', () => {
+  beforeEach(() => {
+    user.value = { role: 'admin' }
+    api.getEmployees.mockReset().mockResolvedValue([EMP])
+    api.getTenkoCallDrivers.mockReset().mockResolvedValue([])
+    api.getPendingVeinTemplates.mockReset().mockResolvedValue([])
+    api.getApprovedVeinTemplates.mockReset().mockResolvedValue([])
+    api.getPendingVeinModuleTemplates.mockReset().mockResolvedValue([])
+    api.listCamHostKeys.mockReset().mockRejectedValue(new Error('403'))
+    api.listDeviceLabels.mockReset().mockRejectedValue(new Error('403'))
+  })
+
+  it('顔登録の「× 中止」で顔登録を閉じて一覧に戻る', async () => {
+    const wrapper = await mountList()
+    await button(wrapper, '顔登録')!.trigger('click')
+    const face = wrapper.findComponent({ name: 'FaceAuth' })
+    expect(face.props('employeeId')).toBe(EMP.id)
+    face.vm.$emit('cancel')
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'FaceAuth' }).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('顔登録: ')
+  })
+})
