@@ -37,13 +37,36 @@ function startCancel() {
   cancelAlternative.value = ''
 }
 
-async function run(send: () => Promise<unknown>, fallback: string) {
+/**
+ * 押した結果をその行に出す (一覧の上の表示は下へ送った行から見えないため)。
+ * 失敗は赤で残し、成功は緑で数秒だけ出す。一覧を読み直しても行は点呼の id で保たれるので消えない
+ */
+const DONE_SHOW_MS = 4000
+const errorMessage = ref('')
+const doneMessage = ref('')
+let doneTimer: ReturnType<typeof setTimeout> | undefined
+
+function clearDone() {
+  clearTimeout(doneTimer)
+  doneMessage.value = ''
+}
+
+watch(mode, () => { errorMessage.value = '' })
+onBeforeUnmount(() => clearTimeout(doneTimer))
+
+async function run(send: () => Promise<unknown>, fallback: string, doneText: string) {
+  errorMessage.value = ''
+  clearDone()
   try {
     await send()
     mode.value = ''
+    doneMessage.value = doneText
+    doneTimer = setTimeout(clearDone, DONE_SHOW_MS)
     emit('done')
   } catch (e) {
-    emit('error', e instanceof Error ? e.message : fallback)
+    const message = e instanceof Error ? e.message : fallback
+    errorMessage.value = message
+    emit('error', message)
   }
 }
 
@@ -51,7 +74,7 @@ function handleInterrupt() {
   return run(async () => {
     await interruptTenkoSession(props.sessionId, { reason: interruptReason.value || undefined }, 'tenko-monitor')
     interruptReason.value = ''
-  }, '中断エラー')
+  }, '中断エラー', '中断しました')
 }
 
 function handleResume() {
@@ -59,14 +82,14 @@ function handleResume() {
   return run(() => resumeTenkoSession(props.sessionId, {
     reason: resumeReason.value.trim(),
     resumed_by_name: resumeByName.value.trim(),
-  }, 'tenko-monitor'), '再開エラー')
+  }, 'tenko-monitor'), '再開エラー', '再開しました')
 }
 
 function handleCancel() {
   const body: CancelTenkoSession = { reason: cancelReason.value || '' }
   const alt = cancelAlternative.value.trim()
   if (alt) body.alternative_measure = alt
-  return run(() => cancelTenkoSession(props.sessionId, body, 'tenko-monitor'), 'キャンセルエラー')
+  return run(() => cancelTenkoSession(props.sessionId, body, 'tenko-monitor'), 'キャンセルエラー', '取り消しました')
 }
 </script>
 
@@ -94,6 +117,10 @@ function handleCancel() {
       <button v-else class="px-2 py-1 text-green-600 hover:bg-green-50 rounded text-xs" @click="startResume">再開</button>
       <button class="px-2 py-1 text-red-600 hover:bg-red-50 rounded text-xs" @click="startCancel">キャンセル</button>
     </template>
+    <span v-if="errorMessage" class="text-red-600 text-xs" data-testid="tenko-action-error">{{ errorMessage }}</span>
+    <span v-if="doneMessage" class="text-green-600 text-xs" data-testid="tenko-action-done">{{ doneMessage }}</span>
   </div>
+  <!-- 取り消すと終わった点呼になりボタンは消えるが、結果はしばらく出す -->
+  <span v-else-if="doneMessage" class="text-green-600 text-xs" data-testid="tenko-action-done">{{ doneMessage }}</span>
   <span v-else class="text-gray-400 text-xs">-</span>
 </template>

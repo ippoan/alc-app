@@ -130,3 +130,84 @@ describe('TenkoSessionActions — キャンセル', () => {
     w.unmount()
   })
 })
+
+describe('TenkoSessionActions — 押した結果をその行に出す', () => {
+  beforeEach(() => {
+    interruptMock.mockReset()
+    resumeMock.mockReset()
+    cancelMock.mockReset()
+  })
+
+  const done = (w: any) => w.find('[data-testid="tenko-action-done"]')
+  const err = (w: any) => w.find('[data-testid="tenko-action-error"]')
+
+  it('中断・再開・取消が済むと緑の文言を数秒出して消す。取り消して終わった点呼になっても出す', async () => {
+    vi.useFakeTimers()
+    try {
+      const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'in_progress' } })
+      await btn(w, '中断').trigger('click')
+      await btn(w, '中断').trigger('click')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(done(w).text()).toBe('中断しました')
+      await vi.advanceTimersByTimeAsync(3999)
+      expect(done(w).exists()).toBe(true)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(done(w).exists()).toBe(false)
+
+      await w.setProps({ status: 'interrupted' })
+      await btn(w, '再開').trigger('click')
+      await w.find('input[placeholder="再開理由"]').setValue('復帰')
+      await w.find('[data-testid="resume-by-name"]').setValue('鈴木')
+      await btn(w, '再開').trigger('click')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(done(w).text()).toBe('再開しました')
+
+      // 続けて押すと前の文言を消してから出し直す
+      await w.setProps({ status: 'in_progress' })
+      await btn(w, 'キャンセル').trigger('click')
+      await btn(w, '確定').trigger('click')
+      await vi.advanceTimersByTimeAsync(0)
+      await w.setProps({ status: 'cancelled' })
+      expect(done(w).text()).toBe('取り消しました')
+      expect(w.find('[data-testid="tenko-session-actions"]').exists()).toBe(false)
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(w.text()).toBe('-')
+
+      // 出している途中で外されてもタイマーを残さない
+      await w.setProps({ status: 'in_progress' })
+      await btn(w, '中断').trigger('click')
+      await btn(w, '中断').trigger('click')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(done(w).exists()).toBe(true)
+      w.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('失敗は赤の文言を行に出し、入力欄を閉じると消える', async () => {
+    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'in_progress' } })
+    interruptMock.mockRejectedValueOnce(new Error('この点呼は中断できません'))
+    await btn(w, '中断').trigger('click')
+    await btn(w, '中断').trigger('click')
+    await flush()
+    expect(err(w).text()).toBe('この点呼は中断できません')
+    expect(w.find('input[placeholder="理由 (任意)"]').exists()).toBe(true)
+    expect(done(w).exists()).toBe(false)
+    // 押し直して通れば赤は消え、緑が出る
+    await btn(w, '中断').trigger('click')
+    await flush()
+    expect(err(w).exists()).toBe(false)
+    expect(done(w).text()).toBe('中断しました')
+
+    cancelMock.mockRejectedValueOnce(new Error('取り消せません'))
+    await btn(w, 'キャンセル').trigger('click')
+    await btn(w, '確定').trigger('click')
+    await flush()
+    expect(err(w).text()).toBe('取り消せません')
+    await btn(w, '取消').trigger('click')
+    expect(err(w).exists()).toBe(false)
+    w.unmount()
+  })
+})
