@@ -54,6 +54,7 @@ const TABS = [
   { key: 'vein_records', label: '指静脈の登録 (人ごと)' },
   { key: 'bp_notify', label: '血圧の通知' },
   { key: 'alert_mail', label: 'アルコール検知メール' },
+  { key: 'tenko_anomaly_mail', label: '点呼の異常メール' },
   { key: 'tenko_filing', label: '点呼の届出' },
   { key: 'tenko_offices', label: '点呼の営業所' },
   { key: 'firmware', label: '端末のファーム' },
@@ -223,6 +224,10 @@ onUnmounted(() => stopWatchingRooms())
 
       <div v-if="activeTab === 'alert_mail'">
         <AlertMailManager scope="admin" />
+      </div>
+
+      <div v-if="activeTab === 'tenko_anomaly_mail'">
+        <AlertMailManager scope="admin" kind="tenko-anomaly" />
       </div>
 
       <div v-if="activeTab === 'tenko_filing'">

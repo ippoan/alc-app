@@ -91,6 +91,7 @@ const MANAGER_TABS: Record<string, Row> = {
   consents: { components: ['BiometricConsentList'], declares: null, reason: '閲覧' },
   it_guide: { components: ['ItTenkoGuide'], declares: null, reason: '印刷' },
   alert_mail: { components: ['AlertMailManager'], declares: null, reason: '編集' },
+  tenko_anomaly_mail: { components: ['AlertMailManager'], declares: null, reason: '編集' },
 }
 
 // --- ソースからの取り出し ---
