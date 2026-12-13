@@ -691,6 +691,63 @@ describe('TenkoKiosk — 指静脈で本人確認 (Refs ippoan/vein-match#20)', 
       wrapper.unmount()
     })
 
+    describe('★ 顔認証で通ったときも本人確認の写真を必須にする (端末のカメラで残す設定)', () => {
+      const faceOk = (snapshot?: Blob) => ({ verified: true, similarity: 0.9, method: 'face' as const, ...(snapshot ? { snapshot } : {}) })
+
+      it('写真が無ければ点呼を始めず、指静脈と同じ文言を顔認証の画面の間も見える所に出して故障として残す', async () => {
+        localStorage.setItem('alc-identity-face', 'kiosk')
+        snap.start.mockResolvedValue(undefined)
+        const wrapper = await mountAfterNfc()
+        option(wrapper).vm.$emit('active', true)
+        await flushPromises()
+        option(wrapper).vm.$emit('verified', faceOk(), EMP)
+        await flushPromises()
+        expect(onFaceAuthCompleteMock).not.toHaveBeenCalled()
+        const err = wrapper.find('[data-testid="identity-face-error"]')
+        expect(err.text()).toBe('カメラで顔を撮れなかったため点呼を始められません。運行管理者に連絡してください')
+        expect(err.isVisible()).toBe(true)
+        expect(failureReport.reportFailure).toHaveBeenCalledWith(expect.objectContaining({
+          type: 'photo_storage_error',
+          description: '本人確認 (顔認証) のときの顔をカメラで撮れませんでした',
+          device: 'カメラ',
+        }))
+        wrapper.unmount()
+      })
+
+      it('Vein Station が無い端末でも文言を出す', async () => {
+        localStorage.setItem('alc-identity-face', 'kiosk')
+        snap.start.mockResolvedValue(undefined)
+        vein.isConnected = ref(false)
+        const wrapper = await mountAfterNfc()
+        option(wrapper).vm.$emit('verified', faceOk(), EMP)
+        await flushPromises()
+        expect(onFaceAuthCompleteMock).not.toHaveBeenCalled()
+        expect(wrapper.find('[data-testid="identity-face-error"]').exists()).toBe(true)
+        wrapper.unmount()
+      })
+
+      it('写真があれば method=face と写真を添えて点呼を始める', async () => {
+        localStorage.setItem('alc-identity-face', 'kiosk')
+        snap.start.mockResolvedValue(undefined)
+        const wrapper = await mountAfterNfc()
+        const result = faceOk(new Blob(['face'], { type: 'image/jpeg' }))
+        option(wrapper).vm.$emit('verified', result, EMP)
+        await flushPromises()
+        expect(onFaceAuthCompleteMock).toHaveBeenCalledWith(result)
+        expect(wrapper.find('[data-testid="identity-face-error"]').exists()).toBe(false)
+        wrapper.unmount()
+      })
+
+      it('監視カメラで残す設定なら写真が無くても点呼を始める', async () => {
+        const wrapper = await mountAfterNfc()
+        option(wrapper).vm.$emit('verified', faceOk(), EMP)
+        await flushPromises()
+        expect(onFaceAuthCompleteMock).toHaveBeenCalledWith(faceOk())
+        expect(failureReport.reportFailure).not.toHaveBeenCalled()
+        wrapper.unmount()
+      })
+    })
+
     it('★ この端末のカメラで撮る設定なら、顔認証の間はカメラを譲り、指静脈に戻ったら起こし直す', async () => {
       localStorage.setItem('alc-identity-face', 'kiosk')
       snap.start.mockResolvedValue(undefined)
