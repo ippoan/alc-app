@@ -303,6 +303,24 @@ describe('useVeinEnroll', () => {
       expect(vein.strictEnroll.value).toBe(false)
     })
 
+    it('★ 撮影中にモジュールが撮り直しを求めたら (「配置を確認してください」の後)、置き直しの案内を出して記録に残す', async () => {
+      const vein = await setup()
+      const notices: (string | null)[] = []
+      let first = true
+      veinEnroll.mockImplementation(async (...args: unknown[]) => {
+        if (first) {
+          first = false
+          ;(args[4] as () => void)()
+          notices.push(vein.notice.value)
+        }
+        return shotRecord(1)
+      })
+      await vein.enroll('emp-test-1')
+      expect(notices).toEqual([VEIN_REPLACE_FINGER_NOTICE])
+      const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+      expect(snapshotVeinLines()).toMatch(/PC VEIN ENROLL AGAIN run=\S+ shot=1$/m)
+    })
+
     it('空いている ID に 1 枚ずつ VEIN ENROLL → 6 枚で組み直してモジュールへ書く → 記録を預ける → 対応表に承認待ちで入れる', async () => {
       const vein = await setup()
       const notices: (string | null)[] = []
@@ -310,7 +328,7 @@ describe('useVeinEnroll', () => {
       await vein.enroll('emp-test-1')
 
       // 1 枚ずつ (本数 1)、同じ枠 (11) に撮る。6 枚の後に照合の撮影を 3 回 (案内は同じ)
-      expect(veinEnroll.mock.calls).toEqual(Array.from({ length: 9 }, () => [11, undefined, 1, expect.any(Function)]))
+      expect(veinEnroll.mock.calls).toEqual(Array.from({ length: 9 }, () => [11, undefined, 1, expect.any(Function), expect.any(Function)]))
       expect(notices).toEqual([null, ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => `もう一度置いてください (${n} 枚目)`)])
       expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('emp-test-1')
       // 組んだ記録を、撮った最後の 1 枚の代わりに枠へ書き、同じ記録を預ける
@@ -1248,7 +1266,7 @@ describe('useVeinEnroll', () => {
       const vein = await setup()
       await vein.enroll('emp-test-1')
       expect(db.deleteVeinModuleEntry).toHaveBeenCalledWith('e90')
-      expect(veinEnroll).toHaveBeenCalledWith(100, undefined, 1, expect.any(Function))
+      expect(veinEnroll).toHaveBeenCalledWith(100, undefined, 1, expect.any(Function), expect.any(Function))
     })
 
     it('10〜100 が承認待ちで埋まっていれば読み取らずに「これ以上登録できません」(承認済みなら枠を譲らせる)', async () => {

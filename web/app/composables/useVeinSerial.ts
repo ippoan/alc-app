@@ -844,9 +844,11 @@ export function useVeinSerial() {
    * `TIMEOUT` 等の `ERR VEIN <reason>` / 行が壊れていた {@link VEIN_RECORD_BROKEN}。
    * END まで arbiter の枠を握るので、その間ほかの say / capture は「既に応答待ち」で弾かれる。
    * `onCap` はファームが結果の前に出す `VEIN CAPLOG` (その回の撮影の明るさ、{@link parseCapLog}) を、撮れても撮れなくても
-   * 受ける (ippoan/alc-app-s3#387 以降のファーム。古いファームは出さないので呼ばれない)
+   * 受ける (ippoan/alc-app-s3#387 以降のファーム。古いファームは出さないので呼ばれない)。
+   * `onAgain` はモジュールが撮り直しを求めるたび (`EVT VEIN AGAIN <理由>`。端末は「配置を確認してください」等を鳴らし、
+   * 置かれたままの指では撮らずに置き直しを待つ) に呼ぶ
    */
-  async function enroll(id: number, onPlace?: (n: number, total?: number) => void, templates: number = VEIN_ENROLL_TEMPLATES, onCap?: (cap: NonNullable<ReturnType<typeof parseCapLog>>) => void): Promise<Uint8Array> {
+  async function enroll(id: number, onPlace?: (n: number, total?: number) => void, templates: number = VEIN_ENROLL_TEMPLATES, onCap?: (cap: NonNullable<ReturnType<typeof parseCapLog>>) => void, onAgain?: () => void): Promise<Uint8Array> {
     // 渡すのは `VEIN CAPLOG` を含む行だけ (onLine) なので、parseCapLog は必ず読める
     enrollCapTap = onCap ? line => onCap(parseCapLog(line)!) : null
     const collected = collectRecord(id)
@@ -856,6 +858,7 @@ export function useVeinSerial() {
       if (!args.slice(1).every(a => /^\d+$/.test(a))) return
       onPlace?.(Number(args[1]), args[2] === undefined ? undefined : Number(args[2]))
     })
+    const offAgain = watchAgain(onAgain, '登録')
     let end: string
     try {
       try {
@@ -872,6 +875,7 @@ export function useVeinSerial() {
       rawLineTap = null
       enrollCapTap = null
       offPlace()
+      offAgain()
     }
     return collected.finish(end)
   }
@@ -883,11 +887,11 @@ export function useVeinSerial() {
    * (`alc_serial_diag`) に残す — 毎回撮り直しになるときの切り分け用。理由の無い行 (ippoan/alc-app-s3#316
    * の版) も合図として受ける。古いファームはこの行を出さない (待ち時間だけ延びる)
    */
-  /** 照合の間、モジュールの撮り直しの合図 (`EVT VEIN AGAIN <理由>`) を拾う。戻り値で外す */
-  function watchAgain(onAgain?: () => void): () => void {
+  /** 照合・登録の間、モジュールの撮り直しの合図 (`EVT VEIN AGAIN <理由>`) を拾う。戻り値で外す。`label` はログの「どの場面で」 */
+  function watchAgain(onAgain?: () => void, label: '照合' | '登録' = '照合'): () => void {
     return lineDispatch.onEvent((name, args) => {
       if (name !== 'VEIN' || args[0] !== 'AGAIN' || args.length > 2) return
-      const msg = `[vein] 照合でモジュールが撮り直しを求めた (理由 ${args[1] ?? '-'})`
+      const msg = `[vein] ${label}でモジュールが撮り直しを求めた (理由 ${args[1] ?? '-'})`
       console.info(msg)
       appendDiag(msg)
       onAgain?.()
