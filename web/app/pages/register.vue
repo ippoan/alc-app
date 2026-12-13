@@ -51,7 +51,7 @@ function onSelectEmployee(event: Event) {
 }
 
 async function onRegistered(snapshot: Blob | null) {
-  if (selectedEmployee.value) await saveFace(selectedEmployee.value.id, snapshot)
+  if (selectedEmployee.value) await saveFace(selectedEmployee.value.id, snapshot, { screen: 'register' })
   registered.value = true
 }
 

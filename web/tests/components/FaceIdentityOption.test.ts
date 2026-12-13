@@ -9,7 +9,7 @@ import FaceIdentityOption from '~/components/FaceIdentityOption.vue'
 const faceSyncMock = vi.fn(async (_opts?: { force?: boolean }) => {})
 mockNuxtImport('useFaceSync', () => () => ({ sync: faceSyncMock, isSyncing: ref(false) }))
 
-const FaceAuthStub = { name: 'FaceAuth', props: ['employeeId', 'mode'], emits: ['result', 'cancel'], template: '<div data-testid="face-auth" />' }
+const FaceAuthStub = { name: 'FaceAuth', props: ['employeeId', 'mode', 'logContext'], emits: ['result', 'cancel'], template: '<div data-testid="face-auth" />' }
 
 // 従業員はすべて合成値
 const approved = { id: 'emp-face-1', name: 'テスト太郎', face_approval_status: 'approved' }
@@ -27,6 +27,18 @@ describe('FaceIdentityOption', () => {
   beforeEach(() => {
     faceSyncMock.mockReset()
     faceSyncMock.mockImplementation(async () => {})
+  })
+
+  it('★ logContext (送る先の画面と鍵) を FaceAuth へそのまま渡す。省けば渡さない', async () => {
+    const wrapper = await mountOption({ employee: approved, logContext: { screen: 'bp', scope: 'bp-station' } })
+    await wrapper.find('[data-testid="face-identity-start"]').trigger('click')
+    await settle(wrapper)
+    expect(wrapper.findComponent(FaceAuthStub).props('logContext')).toEqual({ screen: 'bp', scope: 'bp-station' })
+
+    const plain = await mountOption({ employee: approved })
+    await plain.find('[data-testid="face-identity-start"]').trigger('click')
+    await settle(plain)
+    expect(plain.findComponent(FaceAuthStub).props('logContext')).toBeUndefined()
   })
 
   it('★ 押すと顔データを取り直して顔認証を出し、一致したら method=face で verified を出す', async () => {

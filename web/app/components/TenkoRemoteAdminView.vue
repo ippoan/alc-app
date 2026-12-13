@@ -737,6 +737,7 @@ onUnmounted(() => {
         v-if="remoteFaceEmployee"
         class="mt-3"
         :employee="remoteFaceEmployee"
+        :log-context="{ screen: 'remote', scope: 'tenko-monitor' }"
         :label="`${remoteFaceEmployee.name}さんとして顔認証でやる`"
         @active="remoteFaceActive = $event"
         @verified="onRemoteFaceVerified"

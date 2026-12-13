@@ -1061,6 +1061,37 @@ export async function postVeinMatchEvent(event: VeinMatchEvent, scope: RequestTo
 }
 
 /**
+ * 顔認証が通らずに終わった理由 (Refs ippoan/alc-app#975)。`low_similarity` = 照合したが顔が合わない、
+ * `liveness_timeout` = 「目を閉じて → 開けて」まで進んだが通らなかった、`no_face` = 顔が 1 度も映らなかった、
+ * `cancelled` = 「× 中止」・画面を閉じた、`camera_error` = カメラが起動しない、`model_error` = 顔のモデルが読めない
+ */
+export type FaceEventReason = 'low_similarity' | 'liveness_timeout' | 'no_face' | 'cancelled' | 'camera_error' | 'model_error'
+
+/**
+ * 顔認証 1 回 (1:1) か顔の登録 1 回の結果 (`POST /api/vein/face-events`、Refs ippoan/alc-app#975)。
+ * `photo_url` は通らなかった回だけ付ける顔の写真 (点呼の顔写真と同じ置き場、{@link uploadFacePhoto} が返した URL)
+ */
+export interface FaceEvent {
+  kind: 'auth' | 'enroll'
+  result: 'match' | 'nomatch' | 'success' | 'failure'
+  employee_id: string
+  reason?: FaceEventReason
+  /** その回で一番近かった一致度 (0〜1。照合まで進まなかった回は無し) */
+  best_similarity?: number
+  photo_url?: string
+  /** 顔認証を始めた画面の名前 (指静脈の `screen` と同じ語: `kiosk` / `bp` / `manager` / `remote` / `admin` …) */
+  screen?: string
+  /** そのときの画面の URL (path + query、300 文字まで) */
+  page_url?: string
+  captured_at: string
+}
+
+/** 顔認証・顔の登録の結果を alc-vein-worker へ預ける ({@link FaceEvent})。呼ぶ側は待たず投げない (`reportFaceEvent`) */
+export async function postFaceEvent(event: FaceEvent, scope: RequestTokenScope = 'default'): Promise<void> {
+  await request<unknown>('/api/vein/face-events', { method: 'POST', body: JSON.stringify(event) }, scope)
+}
+
+/**
  * `…/module/devices/study-check` の応答。`learned` = 覚えの件数、`entries` = 覚えの 1 件ごとの照らし合わせ。
  * `keep` を送った回だけ `kept_study` (この端末で越えた件の新しい 6 件と登録部で組んだ覚え込みの記録、base64。0 件なら null) と
  * `kept` (その件数) が付く
@@ -1644,7 +1675,7 @@ export async function listVeinDeviceExclusions(): Promise<ApiVeinDeviceExclusion
 }
 
 /**
- * 指静脈の履歴の 1 件 (照合 1 回か登録 1 回)。`at` は UTC、`employee_name` は名簿に無ければ null。
+ * 認証の履歴の 1 件 (指静脈か顔の、照合 1 回か登録 1 回)。`at` は UTC、`employee_name` は名簿に無ければ null。
  * `employee_id` は 1:N で誰にも当たらなかった照合では null。
  * `kind` 以下は新しいサーバー (Refs ippoan/alc-app#953) だけが返す。`kind` が無ければ照合 (`auth`)
  */
@@ -1677,6 +1708,12 @@ export interface ApiVeinAuthLogEntry {
   screen?: string | null
   /** 照合したときの画面の URL (照合のみ。古いサーバーは返さない) */
   page_url?: string | null
+  /** 本人確認の方法 (Refs ippoan/alc-app#975)。古いサーバーは返さない (= 指静脈) */
+  method?: 'vein' | 'face'
+  /** 顔: その回で一番近かった一致度 (0〜1) */
+  best_similarity?: number | null
+  /** 顔: 通らなかった回の写真の URL (点呼の顔写真と同じ置き場) */
+  photo_url?: string | null
 }
 
 /** 指静脈の履歴の 1 日ぶん (`more` は 1000 件を超えて切ったとき true) */

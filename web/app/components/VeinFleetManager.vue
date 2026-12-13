@@ -479,7 +479,7 @@ function mismatch(d: VeinFleetDevice): boolean {
       <h2 class="text-lg font-bold text-gray-800">端末の指静脈</h2>
       <div class="flex items-center gap-2">
         <NuxtLink
-          to="/admin/vein-auth-log"
+          to="/admin/auth-log"
           class="px-3 py-1.5 rounded-lg border border-gray-500 text-gray-700 text-sm"
           data-testid="vein-fleet-history-all"
         >
@@ -529,7 +529,7 @@ function mismatch(d: VeinFleetDevice): boolean {
         <span class="text-sm text-gray-600" data-testid="vein-fleet-app-version">画面 {{ appVersionText(d) }}</span>
         <span class="text-xs text-gray-400">{{ new Date(d.reported_at_ms).toLocaleString('ja-JP') }} の報告</span>
         <NuxtLink
-          :to="{ path: '/admin/vein-auth-log', query: { device_id: d.device_id } }"
+          :to="{ path: '/admin/auth-log', query: { device_id: d.device_id } }"
           class="px-2 py-0.5 rounded border border-gray-500 text-gray-700 text-xs"
           data-testid="vein-fleet-auth-log"
         >

@@ -6,6 +6,7 @@ import { failureStatus } from '~/utils/employee-lookup-messages'
 import { veinDeviceLabel } from '~/utils/vein-device-label'
 import { getRawFaceDescriptor, getAllDescriptorsWithTimestamp } from '~/utils/face-db'
 import { FACE_MODEL_VERSION } from '~/composables/useFaceDetection'
+import { reportFaceEvent } from '~/utils/face-event'
 
 const props = withDefaults(defineProps<{
   /**
@@ -131,6 +132,7 @@ function closeFaceReg() {
 
 async function onFaceRegistered(snapshot: Blob | null) {
   if (!faceRegEmployee.value) return
+  const employeeId = faceRegEmployee.value.id
   error.value = null
 
   faceRegUploading.value = true
@@ -141,8 +143,10 @@ async function onFaceRegistered(snapshot: Blob | null) {
     }
     const embedding = await getRawFaceDescriptor(faceRegEmployee.value.id)
     await updateEmployeeFace(faceRegEmployee.value.id, url, embedding ?? undefined, FACE_MODEL_VERSION)
+    reportFaceEvent({ kind: 'enroll', result: 'success', employee_id: employeeId, screen: 'admin' })
   } catch (e) {
     error.value = e instanceof Error ? e.message : '顔写真アップロードエラー'
+    reportFaceEvent({ kind: 'enroll', result: 'failure', employee_id: employeeId, screen: 'admin' })
   } finally {
     faceRegUploading.value = false
   }
