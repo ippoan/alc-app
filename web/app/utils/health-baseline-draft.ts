@@ -3,7 +3,7 @@
  * 候補を登録するかは運行管理者が決める (ここは計算だけ)。
  */
 import type { ApiMeasurement } from '~/types'
-import { median } from '~/utils/vein-enroll-score'
+import { median } from '~/utils/median'
 
 /** 候補に使う測定の期間 (日) */
 export const DRAFT_WINDOW_DAYS = 90

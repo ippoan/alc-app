@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { betterVeinEnrollJudge, judgeVeinEnrollRecord, rebuildVeinEnrollRecord, veinEnrollCompareText, veinEnrollJudgeLog, veinEnrollCoarse, composeVeinEnrollRecord, median, passesStrictLine, screenVeinEnrollOthers, veinEnrollVerify, VeinEnrollScorer, VEIN_ENROLL_CONFIRM_STREAK, VEIN_ENROLL_STRICT_COARSE_MAX, VEIN_ENROLL_STRICT_S2_MIN, type VeinEnrollCoarse, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot, type VeinEnrollVerify } from '~/utils/vein-enroll-score'
+import { betterVeinEnrollJudge, judgeVeinEnrollRecord, rebuildVeinEnrollRecord, veinEnrollCompareText, veinEnrollJudgeLog, veinEnrollCoarse, composeVeinEnrollRecord, passesStrictLine, screenVeinEnrollOthers, veinEnrollVerify, VeinEnrollScorer, VEIN_ENROLL_CONFIRM_STREAK, VEIN_ENROLL_STRICT_COARSE_MAX, VEIN_ENROLL_STRICT_S2_MIN, type VeinEnrollCoarse, type VeinEnrollOther, type VeinEnrollRemoved, type VeinEnrollShot, type VeinEnrollVerify } from '~/utils/vein-enroll-score'
+import { median } from '~/utils/median'
 
 // 採点の判断は印で決める偽の 1:1 (記録の 1 バイト目 = だれの指か。同じ印どうしだけ線 A を越える)
 const wasm = vi.hoisted(() => ({
