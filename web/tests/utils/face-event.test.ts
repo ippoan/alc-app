@@ -44,7 +44,7 @@ describe('reportFaceEvent', () => {
     const blob = new Blob(['x'])
     reportFaceEvent({ kind: 'auth', result: 'nomatch', employee_id: 'emp-1', reason: 'cancelled' }, undefined, Promise.resolve(blob))
     await settle()
-    expect(api.uploadFacePhoto).toHaveBeenCalledWith(blob)
+    expect(api.uploadFacePhoto).toHaveBeenCalledWith(blob, 'default')
     expect(api.postFaceEvent.mock.calls[0]![0].photo_url).toBe('https://example.test/face/1.jpg')
     expect(api.postFaceEvent.mock.calls[0]![1]).toBe('default')
   })

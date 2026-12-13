@@ -20,7 +20,7 @@ const employeeId = ref('')
 const employeeName = ref('')
 const consented = ref(false)
 const registered = ref(false)
-const { uploading, uploadError, save, reset: resetSave } = useFaceRegisterSave()
+const { uploading, uploadError, save, retry, reset: resetSave } = useFaceRegisterSave()
 
 function onFound(emp: { id: string; name: string }) {
   employeeId.value = emp.id
@@ -57,10 +57,22 @@ function next() {
     <div v-else-if="registered" data-testid="face-registered" class="text-center">
       <p class="text-lg font-bold text-gray-900 mb-2">{{ employeeName }}さん</p>
       <p class="text-green-700 font-medium">顔を登録しました</p>
-      <p v-if="uploadError" data-testid="face-upload-error" class="mt-1 text-sm text-amber-600">
-        写真アップロードに失敗しましたが、顔認証は利用できます
+      <p v-if="uploading" data-testid="face-uploading" class="mt-1 text-sm text-blue-600">
+        送信中...
       </p>
+      <div v-else-if="uploadError" data-testid="face-upload-error" class="mt-2 text-sm text-amber-700">
+        <p>顔をサーバーへ送れませんでした。この端末では顔認証できますが、ほかの端末ではまだ使えません</p>
+        <p class="mt-1 text-xs text-gray-500">{{ uploadError }}</p>
+        <button
+          data-testid="face-retry"
+          class="w-full mt-2 px-4 py-3 bg-amber-500 text-white rounded-xl font-medium hover:bg-amber-600 transition-colors"
+          @click="retry"
+        >
+          再送信
+        </button>
+      </div>
       <button
+        :disabled="uploading"
         data-testid="face-next"
         class="w-full mt-6 px-4 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors"
         @click="next"

@@ -756,12 +756,16 @@ export async function deleteEmployee(id: string): Promise<void> {
   })
 }
 
-/** 乗務員の顔写真 URL + 特徴量を更新 */
+/**
+ * 乗務員の顔写真 URL + 特徴量を更新。`scope` は画面の鍵 (運行管理者席・血圧台から登録するときはその鍵。
+ * auth-worker の許可表が席・測定台の鍵にも `PUT /api/employees/{id}/face` を開けている)
+ */
 export async function updateEmployeeFace(
   id: string,
   facePhotoUrl?: string,
   faceEmbedding?: number[],
   faceModelVersion?: string,
+  scope: RequestTokenScope = 'default',
 ): Promise<ApiEmployee> {
   return request<ApiEmployee>(`/api/employees/${id}/face`, {
     method: 'PUT',
@@ -770,7 +774,7 @@ export async function updateEmployeeFace(
       face_embedding: faceEmbedding ?? null,
       face_model_version: faceModelVersion ?? null,
     }),
-  })
+  }, scope)
 }
 
 /** 顔登録を承認 */
@@ -2878,15 +2882,15 @@ export async function fetchMeasurementVideo(measurementId: string, scope: Reques
   return fetchObjectUrl(`/api/measurements/${measurementId}/video`, scope)
 }
 
-/** 顔写真をアップロード */
-export async function uploadFacePhoto(blob: Blob): Promise<string> {
+/** 顔写真をアップロード。`scope` は画面の鍵 (運行管理者席・血圧台の画面ではその鍵で送る) */
+export async function uploadFacePhoto(blob: Blob, scope: RequestTokenScope = 'default'): Promise<string> {
   const formData = new FormData()
   formData.append('file', blob, 'face.jpg')
 
   const res = await proxyRawFetch(`/api/upload/face-photo`, {
     method: 'POST',
     body: formData,
-  }, UPLOAD_FETCH_TIMEOUT_MS)
+  }, UPLOAD_FETCH_TIMEOUT_MS, scope)
 
   if (!res.ok) throw new Error(`アップロード失敗 (${res.status})`)
   const data = await res.json()
