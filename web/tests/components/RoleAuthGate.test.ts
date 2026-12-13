@@ -3,6 +3,8 @@ import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 import RoleAuthGate from '~/components/RoleAuthGate.vue'
+import { noteDeviceToken, type DeviceTokenKind } from '~/utils/token-selection'
+import { devDeviceJwt } from '../helpers/dummy-jwt'
 
 // 運行管理者の入口は顔認証が必須。顔が未登録でもスキップは認めない
 // (認めると顔写真を一切出さずに管理画面へ入れてしまう。Refs ippoan/alc-app-s3#135)。
@@ -50,7 +52,7 @@ mockNuxtImport('useFaceSync', () => () => ({
 // ログイン中か (LINE WORKS ログインで運行管理者を通す流れはテストが立てる)。テストごとに false へ戻す
 const auth = vi.hoisted(() => ({
   loggedIn: null as unknown as import('vue').Ref<boolean>,
-  user: null as unknown as import('vue').Ref<{ id: string } | null>,
+  user: null as unknown as import('vue').Ref<{ id: string, email?: string } | null>,
 }))
 const logoutInPlaceMock = vi.fn(async () => {})
 mockNuxtImport('useAuth', () => () => ({
@@ -60,11 +62,13 @@ mockNuxtImport('useAuth', () => () => ({
   logoutInPlace: logoutInPlaceMock,
 }))
 
-const setManagerIdMock = vi.fn()
+// 控えた運行管理者の ID。setManagerId は実物と同じく書き換える (前の ID を消したかを見るため)
+const managerAuth = vi.hoisted(() => ({ id: null as unknown as import('vue').Ref<string | null> }))
+const setManagerIdMock = vi.fn((id: string | null) => { managerAuth.id.value = id })
 mockNuxtImport('useManagerAuth', () => () => ({
   setManagerId: setManagerIdMock,
   loadFromDevice: vi.fn(),
-  authenticatedManagerId: ref(null),
+  authenticatedManagerId: managerAuth.id,
 }))
 
 mockNuxtImport('useFingerprint', () => () => ({
@@ -141,6 +145,7 @@ function mountGate(requiredRole: 'manager' | 'admin') {
 beforeEach(() => {
   auth.loggedIn = ref(false)
   auth.user = ref(null)
+  managerAuth.id = ref(null)
   getMyLinkedEmployeeMock.mockClear()
   logoutInPlaceMock.mockClear()
   veinOpts = null
@@ -867,6 +872,95 @@ describe('RoleAuthGate — 運行管理者は LINE WORKS ログインでも入�
     resolve({ employee: null })
     await settle(wrapper)
     expect(wrapper.find('[data-testid="lineworks-address"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('RoleAuthGate — 開発用の端末で開発者のログインなら、運行管理者の画面へそのまま入れる (Refs ippoan/alc-app#983)', () => {
+  const DEV_ENTER = '[data-testid="dev-manager-enter"]'
+  const DEV_KINDS: DeviceTokenKind[] = ['kiosk', 'manager-device', 'bp-station']
+  /** 開発者のログイン (メールは開発用の宛先を扱える人と同じ判定) */
+  function loginAs(email: string) {
+    auth.loggedIn.value = true
+    auth.user.value = { id: 'user-test-dev', email }
+  }
+
+  beforeEach(() => {
+    setManagerIdMock.mockClear()
+    updateDeviceLastLoginMock.mockClear()
+  })
+  afterEach(() => {
+    for (const kind of DEV_KINDS) noteDeviceToken(kind, null)
+  })
+
+  it('開発用の端末 + 開発者のメール → ボタンが出て、押すと中身が出る (社員は特定せず、最終ログインも記録しない)', async () => {
+    noteDeviceToken('kiosk', devDeviceJwt())
+    loginAs('M.Tama.Ramu@gmail.com')
+    const wrapper = await mountSuspended(RoleAuthGate, {
+      props: { requiredRole: 'manager' },
+      global: { stubs },
+      slots: { default: '<div data-testid="gate-content">中身</div>' },
+    })
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="gate-content"]').exists()).toBe(false)
+    const button = wrapper.find(DEV_ENTER)
+    expect(button.text()).toBe('開発者として運行管理者の画面に入る')
+    await button.trigger('click')
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="gate-content"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('としてログイン中')
+    expect(updateDeviceLastLoginMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('★ 前の運行管理者の ID が残っていても、押すと消してから入る (開発者の操作を前の人の名前で記録しない)', async () => {
+    noteDeviceToken('manager-device', devDeviceJwt())
+    managerAuth.id.value = 'emp-previous-manager'
+    loginAs('ohishi.yoshitaka.honda@ohishiunyusouko')
+    const wrapper = await mountGate('manager')
+    await settle(wrapper)
+    await wrapper.find(DEV_ENTER).trigger('click')
+    await settle(wrapper)
+    expect(setManagerIdMock).toHaveBeenCalledWith(null)
+    expect(setManagerIdMock).not.toHaveBeenCalledWith(expect.any(String))
+    expect(managerAuth.id.value).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('開発用の端末でも、他のメール・未ログインでは出さない', async () => {
+    noteDeviceToken('kiosk', devDeviceJwt())
+    loginAs('someone@example.test')
+    const other = await mountGate('manager')
+    await settle(other)
+    expect(other.find(DEV_ENTER).exists()).toBe(false)
+    other.unmount()
+
+    auth.loggedIn.value = false
+    auth.user.value = null
+    const anonymous = await mountGate('manager')
+    await settle(anonymous)
+    expect(anonymous.find(DEV_ENTER).exists()).toBe(false)
+    anonymous.unmount()
+  })
+
+  it('★ 本番の端末 (印が無い) では、開発者のメールでログインしていても出さない。印が付いたら読み直して出す', async () => {
+    loginAs('m.tama.ramu@gmail.com')
+    const wrapper = await mountGate('manager')
+    await settle(wrapper)
+    expect(wrapper.find(DEV_ENTER).exists()).toBe(false)
+    // 印は reactive でないので、印が変わったときのイベントで読み直す
+    noteDeviceToken('manager-device', devDeviceJwt())
+    await settle(wrapper)
+    expect(wrapper.find(DEV_ENTER).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('システム管理者の入口には出さない', async () => {
+    noteDeviceToken('kiosk', devDeviceJwt())
+    auth.user.value = { id: 'user-test-dev', email: 'm.tama.ramu@gmail.com' }
+    const wrapper = await mountGate('admin')
+    await settle(wrapper)
+    expect(wrapper.find(DEV_ENTER).exists()).toBe(false)
     wrapper.unmount()
   })
 })

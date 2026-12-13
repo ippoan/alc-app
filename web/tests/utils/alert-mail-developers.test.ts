@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { canEditDevAlertMail } from '~/utils/alert-mail-developers'
+import { canEditDevAlertMail, isDeveloperLogin } from '~/utils/alert-mail-developers'
 
 describe('canEditDevAlertMail', () => {
   it.each([
@@ -16,5 +16,14 @@ describe('canEditDevAlertMail', () => {
     [undefined, false],
   ] as const)('%s → %s', (email, expected) => {
     expect(canEditDevAlertMail(email)).toBe(expected)
+  })
+})
+
+describe('isDeveloperLogin', () => {
+  it('開発用の宛先を扱える人と同じ判定 (Refs ippoan/alc-app#983)', () => {
+    expect(isDeveloperLogin(' M.TAMA.RAMU@gmail.com ')).toBe(true)
+    expect(isDeveloperLogin('ohishi.yoshitaka.honda@ohishiunyusouko')).toBe(true)
+    expect(isDeveloperLogin('someone@example.test')).toBe(false)
+    expect(isDeveloperLogin(null)).toBe(false)
   })
 })

@@ -15,3 +15,11 @@ export function canEditDevAlertMail(email: string | null | undefined): boolean {
   if (at < 0) return false
   return e.slice(0, at) === 'ohishi.yoshitaka.honda' && e.slice(at + 1).startsWith('ohishiunyusouko')
 }
+
+/**
+ * ログインのメールが開発者か (開発用の宛先を扱える人と同じ判定)。
+ * 開発用の端末で、運行管理者の画面へ指静脈なしで入るボタンを出すかに使う (Refs ippoan/alc-app#983)
+ */
+export function isDeveloperLogin(email: string | null | undefined): boolean {
+  return canEditDevAlertMail(email)
+}
