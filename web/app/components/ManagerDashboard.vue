@@ -36,6 +36,19 @@ const tabs: { key: TabKey, label: string }[] = [
   // IT点呼 の手順書 (印刷用)。常に出す
   { key: 'it_guide', label: 'IT点呼 の手順' },
 ]
+
+// --- 「本番 / 開発用の記録」の切替 (システム管理者の画面と同じ部品・同じ状態。Refs ippoan/alc-app#983) ---
+// 開発用のときはログインの鍵で送る要求 (`'tenko-monitor'` を含む) に X-Dev-Axis: 1 が付く (api.ts)。
+// 状態が変わったらタブの中身を作り直す。開発用の席 (`isDevDevice('manager-device')`) では
+// `'tenko-monitor'` の口は切替に関係なく開発用になる (席の鍵の claim で決まる)
+const { devAxis } = useAdminDevAxis()
+
+/**
+ * 席の鍵 (`'manager-device'` の口) で送るタブ。切替に関係なく本番の記録を読み書きするので、
+ * 開発用を選んでいても帯を「このタブは本番の記録です」にする (メールの宛先・予定の編集は本番に書かれる)
+ */
+const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'schedules', 'cam_live', 'cam_clips', 'alert_mail', 'tenko_anomaly_mail']
+const prodOnlyTab = computed(() => PROD_ONLY_TABS.includes(activeTab.value))
 </script>
 
 <template>
@@ -54,7 +67,9 @@ const tabs: { key: TabKey, label: string }[] = [
       </div>
     </div>
 
-    <div class="flex-1 overflow-y-auto px-4 py-4">
+    <DevAxisToggle :prod-only="prodOnlyTab" />
+
+    <div :key="devAxis ? 'dev-axis' : 'prod'" class="flex-1 overflow-y-auto px-4 py-4">
       <div v-if="activeTab === 'employees'">
         <!-- 席の PC (管理者ログインなし) でも読めるよう席の鍵で読む。管理者ログインがあれば管理者の経路 -->
         <EmployeeList scope="manager-device" />

@@ -1,0 +1,90 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { ref } from 'vue'
+import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
+import ManagerDashboard from '~/components/ManagerDashboard.vue'
+import { isAdminDevAxisOn, setAdminDevAxis } from '~/utils/admin-dev-axis'
+
+// 運行管理者の画面の「本番 / 開発用の記録」の切替 (Refs ippoan/alc-app#983)。
+// システム管理者の画面と同じ部品・同じ状態。席の鍵で送るタブでは帯を「このタブは本番の記録です」にする
+
+const DEVELOPER = 'm.tama.ramu@gmail.com'
+const user = ref<{ email: string } | null>(null)
+mockNuxtImport('useAuth', () => () => ({ user, logout: vi.fn() }))
+
+const stubs = {
+  TenkoDashboardSummary: { name: 'TenkoDashboardSummary', template: '<div data-testid="summary" />', methods: { refresh() {} } },
+  HubMeasurementsViewer: { name: 'HubMeasurementsViewer', template: '<div />' },
+  EmployeeList: { name: 'EmployeeList', template: '<div />' },
+  TenkoScheduleManager: { name: 'TenkoScheduleManager', template: '<div />' },
+  HealthBaselineManager: { name: 'HealthBaselineManager', template: '<div />' },
+  AlertMailManager: { name: 'AlertMailManager', template: '<div />' },
+  CamLiveGrid: { name: 'CamLiveGrid', template: '<div />' },
+  CamClipEvents: { name: 'CamClipEvents', template: '<div />' },
+}
+
+beforeEach(() => {
+  user.value = { email: DEVELOPER }
+})
+
+afterEach(() => {
+  setAdminDevAxis(false)
+  sessionStorage.clear()
+  useState('admin-dev-axis').value = false
+})
+
+async function mountDashboard(initialTab?: string) {
+  return mountSuspended(ManagerDashboard, { props: { initialTab }, global: { stubs } })
+}
+
+describe('ManagerDashboard — 本番 / 開発用の記録の切替', () => {
+  it.each([
+    { email: DEVELOPER, shown: true },
+    { email: 'someone@example.com', shown: false },
+    { email: null, shown: false },
+  ])('$email → 切替を出す: $shown', async ({ email, shown }) => {
+    user.value = email ? { email } : null
+    const w = await mountDashboard()
+    expect(w.find('[data-testid="admin-dev-axis-toggle"]').exists()).toBe(shown)
+    w.unmount()
+  })
+
+  it('★ 開発用を選ぶと状態が入り、帯が出て、タブの中身を作り直す', async () => {
+    const w = await mountDashboard()
+    const before = w.findComponent({ name: 'TenkoDashboardSummary' })
+    expect(before.exists()).toBe(true)
+
+    await w.find('[data-testid="admin-dev-axis-dev"]').trigger('click')
+    expect(isAdminDevAxisOn()).toBe(true)
+    expect(w.find('[data-testid="admin-dev-axis-banner"]').exists()).toBe(true)
+    const after = w.findComponent({ name: 'TenkoDashboardSummary' })
+    expect(after.exists()).toBe(true)
+    expect(after.vm).not.toBe(before.vm)
+    w.unmount()
+  })
+
+  it.each([
+    ['employees', true],
+    ['schedules', true],
+    ['cam_live', true],
+    ['cam_clips', true],
+    ['alert_mail', true],
+    ['tenko_anomaly_mail', true],
+    ['tenko', false],
+    ['baselines', false],
+  ])('★ タブ %s → 本番のみの帯: %s', async (tab, prodOnly) => {
+    setAdminDevAxis(true)
+    useState('admin-dev-axis').value = true
+    const w = await mountDashboard(tab)
+    expect(w.find('[data-testid="admin-dev-axis-prod-only"]').exists()).toBe(prodOnly)
+    expect(w.find('[data-testid="admin-dev-axis-banner"]').exists()).toBe(!prodOnly)
+    w.unmount()
+  })
+
+  it('システム管理者の画面で選んだ状態がそのまま出る (状態は 1 つ)', async () => {
+    setAdminDevAxis(true)
+    useState('admin-dev-axis').value = true
+    const w = await mountDashboard('tenko')
+    expect(w.find('[data-testid="admin-dev-axis-dev"]').classes()).toContain('bg-amber-500')
+    w.unmount()
+  })
+})

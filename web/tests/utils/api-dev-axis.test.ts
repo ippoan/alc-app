@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   initApi, getEmployees, getFaceData, listSchedules, uploadFacePhoto, fetchFacePhoto, createSchedule,
+  listCallRecordings,
 } from '~/utils/api'
 import { DEV_AXIS_READ_ONLY_MESSAGE, setAdminDevAxis } from '~/utils/admin-dev-axis'
 import { noteDeviceToken, type DeviceTokenKind } from '~/utils/token-selection'
@@ -125,6 +126,33 @@ describe('request() — ログインの鍵の分岐', () => {
     await expect(getEmployees()).rejects.toBe('boom')
     fetchMock.mockRejectedValueOnce(null)
     await expect(getEmployees()).rejects.toBeNull()
+  })
+})
+
+describe('運行管理者の画面 (切替は運行管理者の画面でも出す)', () => {
+  it('★ 本番の席で開発用を選ぶと、ログインの鍵で送る \'tenko-monitor\' の要求に X-Dev-Axis: 1 が付く', async () => {
+    initWithAdmin()
+    setAdminDevAxis(true)
+    await listCallRecordings('s1')
+    expect(sent().bearer).toBe(`Bearer ${ADMIN_JWT}`)
+    expect(sent().devAxis).toBe('1')
+  })
+
+  it('★ \'manager-device\' の口 (予定の作成) には開発用を選んでいても付けない (本番の記録のまま)', async () => {
+    initWithAdmin()
+    setAdminDevAxis(true)
+    await createSchedule({} as never)
+    expect(sent().bearer).toBe(`Bearer ${ADMIN_JWT}`)
+    expect(sent().devAxis).toBeNull()
+  })
+
+  it('★ 管理者ログインの無い席の \'manager-device\' の口は席の鍵で送り、付けない', async () => {
+    initApi(API_BASE, () => null, () => 'test-tenant', undefined,
+      async () => PLAIN_KIOSK_JWT, async () => 'manager-jwt', async () => 'bp-jwt')
+    setAdminDevAxis(true)
+    await listSchedules()
+    expect(sent().bearer).toBe('Bearer manager-jwt')
+    expect(sent().devAxis).toBeNull()
   })
 })
 
