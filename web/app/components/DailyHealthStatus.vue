@@ -2,6 +2,7 @@
 import type { DailyHealthRow, DailyHealthResponse } from '~/types'
 import { getDailyHealthStatus } from '~/utils/api'
 import { alcoholResultClass, alcoholResultLabel } from '~/utils/alcohol'
+import { diffText, isOverTolerance } from '~/utils/medical-diffs'
 
 const data = ref<DailyHealthResponse | null>(null)
 const loading = ref(false)
@@ -44,30 +45,22 @@ function formatTime(d: string | null) {
 }
 
 function tempDiff(row: DailyHealthRow): string {
-  if (row.temperature == null || row.baseline_temperature == null) return ''
-  const diff = row.temperature - row.baseline_temperature
-  return `(${diff >= 0 ? '+' : ''}${diff.toFixed(1)})`
+  const t = diffText(row.temperature, row.baseline_temperature, 1)
+  return t ? `(${t})` : ''
 }
 
 function bpDiff(row: DailyHealthRow, key: 'systolic' | 'diastolic'): string {
-  const val = row[key]
-  const base = key === 'systolic' ? row.baseline_systolic : row.baseline_diastolic
-  if (val == null || base == null) return ''
-  const diff = val - base
-  return `${diff >= 0 ? '+' : ''}${diff}`
+  return diffText(row[key], key === 'systolic' ? row.baseline_systolic : row.baseline_diastolic, 0)
 }
 
 function isTempOver(row: DailyHealthRow): boolean {
-  if (row.temperature == null || row.baseline_temperature == null || row.temperature_tolerance == null) return false
-  return Math.abs(row.temperature - row.baseline_temperature) > row.temperature_tolerance
+  return isOverTolerance(row.temperature, row.baseline_temperature, row.temperature_tolerance)
 }
 
 function isBpOver(row: DailyHealthRow, key: 'systolic' | 'diastolic'): boolean {
-  const val = row[key]
-  const base = key === 'systolic' ? row.baseline_systolic : row.baseline_diastolic
-  const tol = key === 'systolic' ? row.systolic_tolerance : row.diastolic_tolerance
-  if (val == null || base == null || tol == null) return false
-  return Math.abs(val - base) > tol
+  return key === 'systolic'
+    ? isOverTolerance(row.systolic, row.baseline_systolic, row.systolic_tolerance)
+    : isOverTolerance(row.diastolic, row.baseline_diastolic, row.diastolic_tolerance)
 }
 
 function selfDeclLabel(row: DailyHealthRow): string {

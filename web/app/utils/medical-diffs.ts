@@ -24,3 +24,19 @@ export function medicalDiffRows(diffs: MedicalDiffs | null | undefined): Medical
   if (diffs.diastolic_diff != null) rows.push({ label: '最低血圧の差', text: `${signed(diffs.diastolic_diff, 0)} mmHg` })
   return rows
 }
+
+/**
+ * 測った値と基準値 (平時の値) の差の文字列 (例 `+12`・`-0.3`)。0 も `+0` / `+0.0` と符号を付ける。
+ * 値か基準値が null なら空
+ */
+export function diffText(value: number | null | undefined, base: number | null | undefined, digits: number): string {
+  if (value == null || base == null) return ''
+  const diff = value - base
+  return `${diff >= 0 ? '+' : ''}${diff.toFixed(digits)}`
+}
+
+/** 測った値と基準値の差が許容幅を超えたか。値・基準値・許容幅のどれかが null なら false */
+export function isOverTolerance(value: number | null | undefined, base: number | null | undefined, tol: number | null | undefined): boolean {
+  if (value == null || base == null || tol == null) return false
+  return Math.abs(value - base) > tol
+}

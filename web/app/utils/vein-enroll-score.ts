@@ -16,6 +16,7 @@ import { chara_verify_shot, coarse_score, create_template_b64, template_charas }
 import { loadVeinWasm } from '~/utils/vein-match'
 import { base64ToBytes } from '~/utils/vein-module'
 import { passesVeinEnrollLine, type VeinEnrollLine } from '~/utils/vein-enroll-line'
+import { median } from '~/utils/median'
 
 /** 残す枚数 (モジュールの 1 人あたりの枠) */
 export const VEIN_ENROLL_KEEP = 6
@@ -70,14 +71,6 @@ export function passesStrictLine(r: ReturnType<VeinEnrollVerify>, coarse: () => 
   if (r === null || !r.matched || r.scores[2] < VEIN_ENROLL_STRICT_S2_MIN) return false
   const c = coarse()
   return c !== null && c <= VEIN_ENROLL_STRICT_COARSE_MAX
-}
-
-/** 中央値 (空なら null。偶数個は真ん中 2 つの平均) */
-export function median(values: readonly number[]): number | null {
-  if (values.length === 0) return null
-  const sorted = [...values].sort((a, b) => a - b)
-  const mid = sorted.length >> 1
-  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
 }
 
 /**
