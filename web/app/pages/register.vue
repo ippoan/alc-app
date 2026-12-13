@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import type { ApiEmployee } from '~/types'
-import { initApi, getEmployees, getEmployeeByNfcId, uploadFacePhoto, updateEmployeeFace } from '~/utils/api'
-import { getFaceDescriptor } from '~/utils/face-db'
+import { initApi, getEmployees, getEmployeeByNfcId } from '~/utils/api'
 import { employeeNotFoundByNfc, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
-import { FACE_MODEL_VERSION } from '~/composables/useFaceDetection'
 import { veinEnrollCompareText, VEIN_ENROLL_CONFIRM_STREAK } from '~/utils/vein-enroll-score'
 
 const config = useRuntimeConfig()
@@ -25,8 +23,8 @@ const employees = ref<ApiEmployee[]>([])
 const selectedEmployee = ref<ApiEmployee | null>(null)
 const lookupError = ref<string | null>(null)
 const registered = ref(false)
-const uploading = ref(false)
-const uploadError = ref<string | null>(null)
+// 登録の後の保存 (写真・特徴量)。ハンバーガーの「顔の登録」(`FaceRegistration`) と同じ 1 か所
+const { uploading, uploadError, save: saveFace, reset: resetFaceSave } = useFaceRegisterSave()
 
 async function fetchEmployees() {
   try {
@@ -53,29 +51,14 @@ function onSelectEmployee(event: Event) {
 }
 
 async function onRegistered(snapshot: Blob | null) {
-  if (selectedEmployee.value) {
-    uploading.value = true
-    uploadError.value = null
-    try {
-      let url: string | undefined
-      if (snapshot) {
-        url = await uploadFacePhoto(snapshot)
-      }
-      const embedding = await getFaceDescriptor(selectedEmployee.value.id)
-      await updateEmployeeFace(selectedEmployee.value.id, url, embedding ?? undefined, FACE_MODEL_VERSION)
-    } catch (e) {
-      uploadError.value = e instanceof Error ? e.message : '顔写真アップロードエラー'
-    } finally {
-      uploading.value = false
-    }
-  }
+  if (selectedEmployee.value) await saveFace(selectedEmployee.value.id, snapshot)
   registered.value = true
 }
 
 function reset() {
   selectedEmployee.value = null
   lookupError.value = null
-  uploadError.value = null
+  resetFaceSave()
   registered.value = false
   vein.reset()
 }

@@ -25,10 +25,11 @@ export const MEDIA_TEST_ITEM = { key: 'media_test', label: 'マイク・カメ�
 export const VEIN_PROFILE_ITEM = { key: 'vein_profile', label: '指静脈の診断' } as const satisfies MenuItem
 
 /**
- * 指静脈の道具 (登録・診断・未承認の承認)。運行者の画面と席の画面の両方に、この順で出す。
+ * 指静脈の道具 (登録・診断・未承認の承認) と、その先頭に顔の登録 (Refs #975)。運行者の画面と席の画面の両方に、この順で出す。
  * 足すときはここに 1 行足し、各画面でその項目の中身 (開く画面) を置く
  */
 export const VEIN_TOOL_ITEMS = [
+  { key: 'face_register', label: '顔の登録' },
   { key: 'vein_register', label: '指静脈の登録' },
   VEIN_PROFILE_ITEM,
   { key: 'vein_pending', label: '未承認の指静脈' },

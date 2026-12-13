@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { getEmployeeByCode, getEmployeeByNfcId } from '~/utils/api'
-import { employeeNotFoundByCode, employeeNotFoundByNfc, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 import { VEIN_BRIGHTNESS_TEXT } from '~/composables/useVeinEnroll'
 import { veinEnrollCompareText, VEIN_ENROLL_CONFIRM_STREAK } from '~/utils/vein-enroll-score'
 
@@ -8,7 +6,7 @@ import { veinEnrollCompareText, VEIN_ENROLL_CONFIRM_STREAK } from '~/utils/vein-
  * 血圧測定タブの指静脈登録 (Refs ippoan/vein-match#20)。
  *
  * **カードをかざす (または社員番号を打つ) → 指を 2 回読ませる → 登録** だけを行う。
- * 乗務員の特定は NFC か画面のキーパッドの社員番号 (測定台の端末は乗務員の一覧を引けない)。
+ * 乗務員の特定は NFC か画面のキーパッドの社員番号 (`EmployeeLookup`。測定台の端末は乗務員の一覧を引けない)。
  * 番号では他人の指を登録できてしまうので、登録は管理者が承認するまで照合に使われない
  * (承認は乗務員一覧、Refs ippoan/alc-app#436)。読み取りと保存の手順は顔登録画面と同じ
  * `useVeinEnroll` の 1 か所。
@@ -86,36 +84,15 @@ function clearTry() {
 // 登録・照合の読み取りの間は「機体を使用中」と申告する — 指静脈端末のファームの更新をその間は始めない
 // (運行管理者席の 1 台指定の更新。Refs ippoan/alc-app-s3#352)
 useKioskScreen().declareDeviceBusy(() => vein.registering.value || trying.value)
-const lookupError = ref<string | null>(null)
 
-async function lookup(find: () => Promise<{ id: string; name: string }>, notFound: string) {
-  lookupError.value = null
-  try {
-    const emp = await find()
-    employeeId.value = emp.id
-    employeeName.value = emp.name
-  } catch (e) {
-    lookupError.value = employeeLookupFailureMessage(e, notFound)
-  }
-}
-
-function onNfcRead(nfcId: string) {
-  return lookup(() => getEmployeeByNfcId(nfcId, props.scope), employeeNotFoundByNfc(nfcId))
-}
-
-// 社員番号のキーパッド (`EmployeeCodeKeypad`) が打った番号
-const code = ref('')
-
-function submitCode() {
-  const c = code.value
-  return lookup(() => getEmployeeByCode(c, props.scope ?? 'bp-station'), employeeNotFoundByCode(c))
+function onFound(emp: { id: string; name: string }) {
+  employeeId.value = emp.id
+  employeeName.value = emp.name
 }
 
 function next() {
   employeeId.value = ''
   employeeName.value = ''
-  lookupError.value = null
-  code.value = ''
   vein.reset()
   clearTry()
 }
@@ -127,19 +104,11 @@ function next() {
     <h2 v-if="employeeId" class="text-lg font-semibold text-gray-700 mb-2">指静脈の登録</h2>
 
     <!-- 1: カードをかざす / 社員番号を打つ -->
-    <template v-if="!employeeId">
-      <!-- 縦の短い画面でもキーパッドの「決定」まで 1 画面に収まるよう、カードの枠は小さい方で出す -->
-      <NfcStatus license-only compact @read="onNfcRead">
-        <template #title>
-          <h2 class="text-lg font-semibold text-gray-700 mr-auto">指静脈の登録</h2>
-        </template>
-      </NfcStatus>
-      <div class="mt-2">
-        <p class="text-sm text-gray-500 mb-1">カードが無いときは社員番号を入力</p>
-        <EmployeeCodeKeypad v-model="code" @submit="submitCode" />
-      </div>
-      <p v-if="lookupError" class="mt-3 text-sm text-red-600">{{ lookupError }}</p>
-    </template>
+    <EmployeeLookup v-if="!employeeId" :scope="scope" @found="onFound">
+      <template #title>
+        <h2 class="text-lg font-semibold text-gray-700 mr-auto">指静脈の登録</h2>
+      </template>
+    </EmployeeLookup>
 
     <!-- 4: 登録できた -->
     <div v-else-if="vein.registered.value" class="text-center">

@@ -43,6 +43,7 @@ const DRIVER_TABS: Record<string, Row> = {
   vein_test: { components: ['VeinTestPanel'], declares: null, reason: '照合の回数' },
   tenko_preview: { components: ['TenkoKiosk'], declares: 'track', by: 'TenkoKiosk' },
   remote_preview: { components: ['TenkoKiosk'], declares: 'track', by: 'TenkoKiosk' },
+  face_register: { components: ['FaceRegistration'], declares: null, reason: '登録' },
   vein_register: { components: ['VeinRegistration'], declares: null, reason: '登録' },
   vein_profile: { components: ['VeinDeviceProfilePanel'], declares: null, reason: '診断の途中の回' },
   vein_pending: { components: ['VeinPendingApproval'], declares: null, reason: '承認の途中' },

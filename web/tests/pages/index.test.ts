@@ -19,6 +19,7 @@ import MeasurementLog from '~/components/MeasurementLog.vue'
 import DevDeviceRecords from '~/components/DevDeviceRecords.vue'
 import VeinTestPanel from '~/components/VeinTestPanel.vue'
 import VeinRegistration from '~/components/VeinRegistration.vue'
+import FaceRegistration from '~/components/FaceRegistration.vue'
 import VeinDeviceProfilePanel from '~/components/VeinDeviceProfilePanel.vue'
 import VeinPendingApproval from '~/components/VeinPendingApproval.vue'
 import TenkoRemoteTrial from '~/components/TenkoRemoteTrial.vue'
@@ -1266,6 +1267,29 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     expect(wrapper.findComponent(VeinRegistration).exists()).toBe(true)
   })
 
+  it('★ 顔の登録も指静脈の登録の前に出て (Refs #975)、選ぶと顔の登録の画面が開き、閉じると通常点呼へ戻る', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    await toggleMenu(wrapper)
+    const labels = menuLabels(wrapper)
+    expect(labels.indexOf('顔の登録')).toBe(labels.indexOf(LABEL) - 1)
+    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '顔の登録')!.trigger('click')
+    await nextTick()
+    const face = wrapper.findComponent(FaceRegistration)
+    expect(face.exists()).toBe(true)
+    expect(face.props('scope')).toBeUndefined()
+    expect(face.props('closeLabel')).toBe('通常点呼に戻る')
+    expect(wrapper.findComponent(VeinRegistration).exists()).toBe(false)
+    face.vm.$emit('close')
+    await nextTick()
+    expect(wrapper.findComponent(FaceRegistration).exists()).toBe(false)
+    expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
+  })
+
+  it('?tab=face_register で開ける', async () => {
+    wrapper = await mountIndex('/?role=driver&tab=face_register')
+    expect(wrapper.findComponent(FaceRegistration).exists()).toBe(true)
+  })
+
   it('★ 指静脈の診断もメニューに出て (dev の印が無い端末でも)、閉じると通常点呼へ戻る', async () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
@@ -1710,6 +1734,23 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
       wrapper.findComponent(VeinRegistration).vm.$emit('close')
       await nextTick()
       expect(wrapper.findComponent(VeinRegistration).exists()).toBe(false)
+      expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
+    })
+
+    it('★ 運行管理者タブのハンバーガーから顔の登録を開け (運行管理者席の鍵。Refs #975)、閉じると RoleAuthGate に戻る', async () => {
+      wrapper = await mountIndex('/?role=manager')
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      expect(wrapper.find('[data-testid="manager-menu-face-register"]').text()).toBe('顔の登録')
+      await wrapper.find('[data-testid="manager-menu-face-register"]').trigger('click')
+      await nextTick()
+      const face = wrapper.findComponent(FaceRegistration)
+      expect(face.exists()).toBe(true)
+      expect(face.props('scope')).toBe('manager-device')
+      expect(face.props('closeLabel')).toBe('運行管理者の画面に戻る')
+      expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(false)
+      face.vm.$emit('close')
+      await nextTick()
+      expect(wrapper.findComponent(FaceRegistration).exists()).toBe(false)
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
     })
 
