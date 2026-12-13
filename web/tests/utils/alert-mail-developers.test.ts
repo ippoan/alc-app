@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { canEditDevAlertMail, isDeveloperLogin } from '~/utils/alert-mail-developers'
+import { canEditDevAlertMail, isDeveloperGoogleLogin } from '~/utils/alert-mail-developers'
 
 describe('canEditDevAlertMail', () => {
   it.each([
@@ -19,11 +19,18 @@ describe('canEditDevAlertMail', () => {
   })
 })
 
-describe('isDeveloperLogin', () => {
-  it('開発用の宛先を扱える人と同じ判定 (Refs ippoan/alc-app#983)', () => {
-    expect(isDeveloperLogin(' M.TAMA.RAMU@gmail.com ')).toBe(true)
-    expect(isDeveloperLogin('ohishi.yoshitaka.honda@ohishiunyusouko')).toBe(true)
-    expect(isDeveloperLogin('someone@example.test')).toBe(false)
-    expect(isDeveloperLogin(null)).toBe(false)
+describe('isDeveloperGoogleLogin (Refs ippoan/alc-app#983)', () => {
+  it.each([
+    ['m.tama.ramu@gmail.com', true],
+    [' M.Tama.Ramu@Gmail.COM ', true],
+    ['ohishi.yoshitaka.honda@ohishiunyusouko', false],
+    ['ohishi.yoshitaka.honda@ohishiunyusouko.com', false],
+    ['m.tama.ramu@example.com', false],
+    ['xm.tama.ramu@gmail.com', false],
+    ['', false],
+    [null, false],
+    [undefined, false],
+  ] as const)('%s → %s', (email, expected) => {
+    expect(isDeveloperGoogleLogin(email)).toBe(expected)
   })
 })

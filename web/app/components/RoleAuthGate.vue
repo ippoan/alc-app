@@ -15,7 +15,7 @@
  *   管理者のこの入口だけは通さない (Refs ippoan/alc-app-s3#135)。
  *   判定そのものは utils/face-approval.ts に集約したまま、**通すかどうかの方針を
  *   この入口が決める** (判定を 2 系統に割らない)。
- *   例外: 開発用の端末で開発者のメールでログインしているときだけ、運行管理者の画面へ入るボタンを出す
+ *   例外: 開発者の Google ログインのときだけ (端末は問わない)、運行管理者の画面へ入るボタンを出す
  *   (社員は特定しない。遠隔点呼の通話は TenkoRemoteAdminView が改めて指静脈を求める。Refs ippoan/alc-app#983)。
  * - admin  : Google ログインで通過 (watch で即時認証)。NFC/社員番号/指静脈 + 顔認証でも通れる。
  *
@@ -28,8 +28,7 @@ import { getEmployeeByNfcId, getEmployeeByCode, getEmployeeById, getMyLinkedEmpl
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 import { checkFaceApproval } from '~/utils/face-approval'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
-import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
-import { isDeveloperLogin } from '~/utils/alert-mail-developers'
+import { isDeveloperGoogleLogin } from '~/utils/alert-mail-developers'
 
 const props = defineProps<{
   requiredRole: 'manager' | 'admin'
@@ -306,23 +305,10 @@ function grantAccess() {
   }
 }
 
-// --- 開発者として運行管理者の画面に入る (開発用の端末だけ。Refs ippoan/alc-app#983) ---
-// 印 (`isDevDevice`) は reactive でないので、DevDeviceBanner と同じく写しを持ち、印が変わったら読み直す
-function readDevDevice(): boolean {
-  return isDevDevice('kiosk') || isDevDevice('manager-device')
-}
-const onDevDevice = ref(false)
-function refreshDevDevice() {
-  onDevDevice.value = readDevDevice()
-}
-onMounted(() => {
-  refreshDevDevice()
-  window.addEventListener(DEV_DEVICE_MARK_EVENT, refreshDevDevice)
-})
-onUnmounted(() => window.removeEventListener(DEV_DEVICE_MARK_EVENT, refreshDevDevice))
-/** 開発用の端末で、開発者のメールでログインしている (運行管理者の入口だけ) */
+// --- 開発者として運行管理者の画面に入る (開発者の Google ログインだけ。端末は問わない。Refs ippoan/alc-app#983) ---
+/** 開発者の Google のログイン (運行管理者の入口だけ)。LINE WORKS の ID の形は出さない — 開発の軸の切替と合わせる */
 const canEnterAsDeveloper = computed(() =>
-  props.requiredRole === 'manager' && onDevDevice.value && isDeveloperLogin(user.value?.email))
+  props.requiredRole === 'manager' && isDeveloperGoogleLogin(user.value?.email))
 
 /**
  * 社員は特定せずに通す。前の運行管理者の ID を先に消す — 残すと開発者の操作が前の人の名前で記録されうる
@@ -526,7 +512,7 @@ function resetAuth() {
             </div>
           </div>
 
-          <!-- 開発用の端末 + 開発者のログインだけ: 社員を特定せずに運行管理者の画面へ入る (Refs ippoan/alc-app#983) -->
+          <!-- 開発者の Google ログインだけ (端末は問わない): 社員を特定せずに運行管理者の画面へ入る (Refs ippoan/alc-app#983) -->
           <div v-if="canEnterAsDeveloper" class="mt-4 pt-4 border-t border-gray-100">
             <button
               data-testid="dev-manager-enter"

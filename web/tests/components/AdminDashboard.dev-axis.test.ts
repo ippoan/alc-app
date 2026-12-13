@@ -7,7 +7,7 @@ import { noteDeviceToken, type DeviceTokenKind } from '~/utils/token-selection'
 import { devDeviceJwt } from '../helpers/dummy-jwt'
 
 // システム管理者の画面の「本番 / 開発用の記録」の切替 (Refs ippoan/alc-app#983)。
-// 開発用の端末 × 開発者のログインのときだけ出し、開発用のときは目立つ帯を出してタブを作り直す
+// 開発者の Google ログインのときだけ出し (端末は問わない)、開発用のときは目立つ帯を出してタブを作り直す
 
 const DEVELOPER = 'm.tama.ramu@gmail.com'
 const user = ref<{ email: string } | null>(null)
@@ -42,15 +42,24 @@ describe('AdminDashboard — 本番 / 開発用の記録の切替', () => {
   it.each([
     { kind: 'kiosk' as const, email: DEVELOPER, shown: true },
     { kind: 'manager-device' as const, email: DEVELOPER, shown: true },
-    { kind: null, email: DEVELOPER, shown: false },
+    { kind: null, email: DEVELOPER, shown: true },
+    { kind: 'bp-station' as const, email: DEVELOPER, shown: true },
+    { kind: 'kiosk' as const, email: 'ohishi.yoshitaka.honda@ohishiunyusouko', shown: false },
+    { kind: null, email: 'ohishi.yoshitaka.honda@ohishiunyusouko.com', shown: false },
     { kind: 'kiosk' as const, email: 'someone@example.com', shown: false },
     { kind: null, email: 'someone@example.com', shown: false },
-    { kind: 'bp-station' as const, email: DEVELOPER, shown: false },
-  ])('開発用の端末=$kind × $email → 切替を出す: $shown', async ({ kind, email, shown }) => {
+  ])('端末の印=$kind × $email → 切替を出す: $shown', async ({ kind, email, shown }) => {
     if (kind) noteDeviceToken(kind, devDeviceJwt(kind))
     user.value = { email }
     const w = await mountDashboard()
     expect(w.find('[data-testid="admin-dev-axis-toggle"]').exists()).toBe(shown)
+    w.unmount()
+  })
+
+  it('未ログインでは出さない', async () => {
+    user.value = null
+    const w = await mountDashboard()
+    expect(w.find('[data-testid="admin-dev-axis-toggle"]').exists()).toBe(false)
     w.unmount()
   })
 
@@ -75,18 +84,28 @@ describe('AdminDashboard — 本番 / 開発用の記録の切替', () => {
     w.unmount()
   })
 
-  it('★ 条件を満たさなくなったら (端末の印が外れた) 本番に戻す', async () => {
-    noteDeviceToken('kiosk', devDeviceJwt('kiosk'))
+  it('★ 本番の端末 (印なし) でも開発用を選べ、ログアウトしたら本番に戻す', async () => {
     const w = await mountDashboard()
     await w.find('[data-testid="admin-dev-axis-dev"]').trigger('click')
     expect(isAdminDevAxisOn()).toBe(true)
 
-    noteDeviceToken('kiosk', null) // 印の変化のイベントで読み直す
+    user.value = null
     await nextTick()
     await nextTick()
     expect(isAdminDevAxisOn()).toBe(false)
     expect(w.find('[data-testid="admin-dev-axis-toggle"]').exists()).toBe(false)
     expect(w.find('[data-testid="admin-dev-axis-banner"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('端末の印が外れても (Google の開発者ログインのまま) 開発用のまま', async () => {
+    noteDeviceToken('kiosk', devDeviceJwt('kiosk'))
+    const w = await mountDashboard()
+    await w.find('[data-testid="admin-dev-axis-dev"]').trigger('click')
+    noteDeviceToken('kiosk', null)
+    await nextTick()
+    expect(isAdminDevAxisOn()).toBe(true)
+    expect(w.find('[data-testid="admin-dev-axis-toggle"]').exists()).toBe(true)
     w.unmount()
   })
 
@@ -101,11 +120,14 @@ describe('AdminDashboard — 本番 / 開発用の記録の切替', () => {
     w.unmount()
   })
 
-  it('★ ログインが開発者でなくなったら (同じ画面のまま) 本番に戻す', async () => {
+  it.each([
+    'someone@example.com',
+    'ohishi.yoshitaka.honda@ohishiunyusouko',
+  ])('★ ログインが Google の開発者でなくなったら (同じ画面のまま) 本番に戻す: %s', async (email) => {
     noteDeviceToken('kiosk', devDeviceJwt('kiosk'))
     const w = await mountDashboard()
     await w.find('[data-testid="admin-dev-axis-dev"]').trigger('click')
-    user.value = { email: 'someone@example.com' }
+    user.value = { email }
     await nextTick()
     expect(isAdminDevAxisOn()).toBe(false)
     w.unmount()
