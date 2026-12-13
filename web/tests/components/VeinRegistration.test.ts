@@ -91,7 +91,7 @@ async function mountVein(props: Record<string, unknown> = {}): Promise<VueWrappe
   const wrapper = await mountSuspended(VeinRegistration, {
     props,
     shallow: true,
-    global: { stubs: { NfcStatus: NfcStatusStub, EmployeeCodeKeypad: false } },
+    global: { stubs: { NfcStatus: NfcStatusStub, EmployeeCodeKeypad: false, EmployeeLookup: false } },
   })
   await nextTick()
   return wrapper as VueWrapper

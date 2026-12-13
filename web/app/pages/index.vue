@@ -141,7 +141,7 @@ onMounted(() => {
 })
 
 // --- 運行者サブタブ ---
-type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'cam_mine' | 'inspection' | 'media_test'
+type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'cam_mine' | 'inspection' | 'media_test'
 const driverSubTab = ref<DriverSubTab>(
   route.query.tab === 'tenko' ? 'tenko'
   : route.query.tab === 'demo' ? 'demo'
@@ -161,6 +161,8 @@ const driverSubTab = ref<DriverSubTab>(
   : route.query.tab === 'it' ? 'it'
   // 検知器の点検 (点検用の乗務員でアルコールだけ測る)。どの端末でも開ける
   : route.query.tab === 'inspection' ? 'inspection'
+  // 顔の登録 (Refs #975。どの端末でも開ける)
+  : route.query.tab === 'face_register' ? 'face_register'
   // 指静脈の登録 (Vein Station がつながっていなければ画面がそう案内する)
   : route.query.tab === 'vein_register' ? 'vein_register'
   // 指静脈の診断 (開発用・本番用どちらの端末でも開く)
@@ -349,7 +351,7 @@ const menuOpen = ref(false)
 // 点呼受付 (受ける側) の画面にも同じメニューを出す。そこでは 'dashboard' が点呼受付の画面で、
 // 「遠隔点呼の試験」('remote_trial') が足される。「拠点カメラ」('cameras') は両方の画面に出す (席の鍵で見られるカメラの一覧)
 // 「未承認の指静脈」('vein_pending') は運行管理者が席の機体で指を置いて承認する (血圧の画面と同じ画面)
-type ManagerView = 'dashboard' | 'device' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'remote_trial' | 'cameras' | 'media_test'
+type ManagerView = 'dashboard' | 'device' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'remote_trial' | 'cameras' | 'media_test'
 const managerMenuOpen = ref(false)
 const managerView = ref<ManagerView>('dashboard')
 /** 席の画面のメニューの項目。指静脈の道具とデバイス設定は運行者の画面と共通の表から */
@@ -713,6 +715,10 @@ function onRoleTabClick(role: RoleTab) {
           <!-- 血圧測定タブ。血圧だけを測る端末はこのタブを start_url に持つ manifest で
                インストールする (Refs ippoan/alc-app-s3#135) -->
           <BloodPressureMeasurement v-if="driverSubTab === 'bp'" class="flex-1 min-h-0" />
+          <!-- 顔の登録 (Refs #975)。閉じたら通常点呼へ -->
+          <div v-if="driverSubTab === 'face_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
+            <FaceRegistration close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
+          </div>
           <!-- 指静脈の登録 (血圧測定の画面の入口と同じ画面)。閉じたら通常点呼へ -->
           <div v-if="driverSubTab === 'vein_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
             <VeinRegistration close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
@@ -790,6 +796,9 @@ function onRoleTabClick(role: RoleTab) {
     </div>
     <DeviceSettings v-if="showSeatMenu && managerView === 'device'" manager-seat class="flex-1 min-h-0" />
     <!-- 指静脈の登録 (運行者の画面の ≡ と同じ画面)。閉じたら運行管理者の画面へ -->
+    <div v-if="showSeatMenu && managerView === 'face_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
+      <FaceRegistration scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
+    </div>
     <div v-if="showSeatMenu && managerView === 'vein_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
       <VeinRegistration scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
     </div>
