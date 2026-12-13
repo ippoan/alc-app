@@ -8,13 +8,20 @@ import { MEDICAL_AUTO_NEXT_DELAY_MS } from '~/utils/medical-inputs'
  * `TenkoKiosk.vue` から `false` を渡して隠す (Refs #322)。他の利用箇所
  * (通常点呼・血圧測定端末) はサーバへ何も送らない生きた導線なので既定のまま出す。
  */
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   allowSkip?: boolean
   /**
    * 血圧計の「未使用 / 未確認」の表示を隠す。既定 false (従来どおり)。血圧を測定台で測る
    * 自動点呼の体温・血圧ステップだけ `TenkoKiosk.vue` から `true` を渡す。
    */
   hideBpStatus?: boolean
+  /**
+   * 点呼に結ぶ予定の今日の血圧 (測定台で測った値。自動点呼の体温・血圧ステップだけ
+   * `TenkoKiosk.vue` から渡す。Refs ippoan/alc-app#987)。機器から血圧が届いていなければ
+   * 「血圧」の枠にこれを出す。自動で次へ進む条件 (`autoNextReady`) には入れない
+   * (今日の血圧はサーバーが点呼に結ぶので、画面で到着を待つものではない)
+   */
+  standBp?: { systolic: number; diastolic: number; pulse: number | null; measured_at: string; over: boolean } | null
 }>(), {
   allowSkip: true,
   hideBpStatus: false,
@@ -47,6 +54,11 @@ const {
  * ボンド済みの血圧計が「未確認」と出ていた。
  */
 const { bpUiState, showBpUi } = useBpUiEnabled()
+
+/** 今日の血圧を測った時刻 (日本時間の HH:mm) */
+const standBpTime = computed(() => props.standBp
+  ? new Date(props.standBp.measured_at).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' })
+  : '')
 
 /**
  * 体温計をつなぐ USB の機体 (CoreS3 / Vein Station)。Vein Station は BLE の JSON を
@@ -208,11 +220,15 @@ function handleRescan() {
             <p v-else class="text-lg text-gray-300">--.-</p>
           </div>
 
-          <!-- 血圧 -->
+          <!-- 血圧 (機器から届いた値。無ければ測定台で測った今日の血圧。Refs ippoan/alc-app#987) -->
           <div
             v-if="showBpUi"
             class="rounded-xl p-4 text-center"
-            :class="latestBloodPressure ? 'bg-blue-50 border border-blue-200' : 'bg-gray-50 border border-gray-200'"
+            :class="latestBloodPressure
+              ? 'bg-blue-50 border border-blue-200'
+              : standBp
+                ? (standBp.over ? 'bg-red-50 border border-red-200' : 'bg-blue-50 border border-blue-200')
+                : 'bg-gray-50 border border-gray-200'"
           >
             <p class="text-xs text-gray-500 mb-1">血圧</p>
             <template v-if="latestBloodPressure">
@@ -223,6 +239,21 @@ function handleRescan() {
                 脈拍 {{ latestBloodPressure.pulse }} bpm
               </p>
             </template>
+            <div v-else-if="standBp" data-testid="stand-bp">
+              <p
+                class="text-2xl font-mono font-bold"
+                :class="standBp.over ? 'text-red-700' : 'text-blue-700'"
+              >
+                {{ standBp.systolic }}<span class="text-sm font-normal">/</span>{{ standBp.diastolic }}
+              </p>
+              <p class="text-xs text-gray-500 mt-0.5">{{ standBpTime }} 測定 (測定台)</p>
+              <p v-if="standBp.pulse" class="text-xs text-gray-500 mt-0.5">
+                脈拍 {{ standBp.pulse }} bpm
+              </p>
+              <p v-if="standBp.over" data-testid="stand-bp-over" class="mt-1 text-xs font-semibold text-red-700">
+                平時の値から外れています。このまま進むと遠隔点呼に切り替わります。
+              </p>
+            </div>
             <p v-else class="text-lg text-gray-300">---/---</p>
           </div>
         </div>
@@ -231,12 +262,15 @@ function handleRescan() {
           v-if="!hasMedicalData"
           class="text-sm text-gray-400 text-center"
         >
-          医療機器で測定するとデータが表示されます
+          {{ standBp ? '体温計で測定するとデータが表示されます' : '医療機器で測定するとデータが表示されます' }}
         </p>
 
-        <!-- 体温だけ届いて血圧を待っている間の案内 (自動で進む条件 autoNextReady と同じ見方) -->
+        <!--
+          体温だけ届いて血圧を待っている間の案内 (自動で進む条件 autoNextReady と同じ見方)。
+          今日の血圧を枠に出しているときは「待っています」と食い違うので出さない (Refs ippoan/alc-app#987)
+        -->
         <p
-          v-if="showBpUi && latestTemperature && !latestBloodPressure"
+          v-if="showBpUi && latestTemperature && !latestBloodPressure && !standBp"
           class="text-sm text-blue-600 text-center"
           data-testid="bp-waiting-note"
         >
