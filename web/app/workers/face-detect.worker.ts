@@ -3,6 +3,8 @@
 // detect-lite / detect-full メッセージで description.enabled を切り替え
 // モデルファイルは IndexedDB にキャッシュして再起動時の高速ロードを実現
 
+// ★ Human より前に置く (dev で tfjs が Vite の process を global と誤認しないように)
+import './face-worker-global'
 import Human from '@vladmandic/human'
 import type { Config } from '@vladmandic/human'
 
