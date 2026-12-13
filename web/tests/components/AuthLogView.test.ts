@@ -2,10 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { VueWrapper } from '@vue/test-utils'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
-import VeinAuthLogView from '~/components/VeinAuthLogView.vue'
+import AuthLogView from '~/components/AuthLogView.vue'
 import { jstToday } from '~/utils/vein-auth-log'
 
-/** 指静脈の履歴の一覧 (ページと管理画面のタブで共用)。社員・端末はすべて合成値 */
+/** 認証の履歴の一覧 (ページと管理画面のタブで共用)。社員・端末はすべて合成値 */
 
 const api = vi.hoisted(() => ({ getVeinAuthLog: vi.fn(), listCamClipsCameras: vi.fn() }))
 vi.mock('~/utils/api', async importOriginal => ({
@@ -24,7 +24,7 @@ const LOG = {
 }
 
 async function mountView(props: { deviceId?: string, initialDay?: string } = {}, stubs: Record<string, boolean> = {}): Promise<VueWrapper> {
-  const wrapper = await mountSuspended(VeinAuthLogView, { props, global: { stubs } })
+  const wrapper = await mountSuspended(AuthLogView, { props, global: { stubs } })
   await flushPromises()
   return wrapper as VueWrapper
 }
@@ -34,14 +34,14 @@ beforeEach(() => {
   api.listCamClipsCameras.mockReset().mockResolvedValue({ can_edit_destination: false, cameras: [] })
 })
 
-describe('VeinAuthLogView', () => {
+describe('AuthLogView', () => {
   it('★ 指定が無ければ全端末・今日で読み、表の行を古い順に出す', async () => {
     const wrapper = await mountView()
     expect(api.getVeinAuthLog).toHaveBeenCalledTimes(1)
     expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: jstToday(), deviceId: undefined })
     expect(wrapper.find('[data-testid="val-filtered"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="val-count"]').text()).toBe('2 件')
-    const names = wrapper.findAll('[data-testid="val-row"]').map(r => r.findAll('td')[4]!.text())
+    const names = wrapper.findAll('[data-testid="val-row"]').map(r => r.findAll('td')[5]!.text())
     expect(names).toEqual(['試験 一郎', '試験 二郎'])
   })
 
@@ -108,5 +108,62 @@ describe('VeinAuthLogView', () => {
     expect(wrapper.find('[data-testid="val-count"]').text()).toBe('2 件')
     expect(wrapper.findAll('[data-testid="val-cameras"]').map(c => c.text())).toEqual(['-', '-'])
     expect(wrapper.find('[data-testid="val-camera-button"]').exists()).toBe(false)
+  })
+
+  describe('顔の行 (Refs ippoan/alc-app#975)', () => {
+    const FACE_LOG = {
+      ...LOG,
+      entries: [
+        { at: '2026-12-10T22:01:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-1', employee_name: '試験 一郎', module_result: 'nomatch', kind: 'auth', method: 'face', screen: 'remote', reason: 'low_similarity', best_similarity: 0.423, photo_url: 'https://example.test/face/f-1.jpg' },
+        { at: '2026-12-10T22:02:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-1', employee_name: '試験 一郎', module_result: 'match', kind: 'auth', method: 'face', screen: 'kiosk', best_similarity: 0.71, photo_url: null },
+        { at: '2026-12-10T22:03:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-2', employee_name: '試験 二郎', module_result: 'nomatch', kind: 'auth', method: 'face', screen: 'bp', reason: 'liveness_timeout' },
+        { at: '2026-12-10T22:04:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-2', employee_name: '試験 二郎', module_result: 'IDENTIFIED', kind: 'auth', screen: 'remote' },
+      ],
+    }
+
+    function cells(wrapper: VueWrapper): string[][] {
+      return wrapper.findAll('[data-testid="val-row"]').map(r => r.findAll('td').map(td => td.text()))
+    }
+
+    it('★ 方法の欄に指静脈/顔、顔の不一致の行に理由と一致度を出す (method の無い行は指静脈)', async () => {
+      api.getVeinAuthLog.mockResolvedValueOnce(FACE_LOG)
+      const wrapper = await mountView()
+      const rows = cells(wrapper)
+      expect(rows.map(r => r[3])).toEqual(['顔', '顔', '顔', '指静脈'])
+      expect(rows.map(r => r[2])).toEqual(['遠隔点呼', '点呼キオスク', '血圧測定', '遠隔試験'])
+      expect(rows.map(r => r[6])).toEqual(['不一致', '本人', '不一致', '本人'])
+      expect(rows.map(r => r[8])).toEqual(['顔が合わない / 一致度 42%', '一致度 71%', '目の確認が時間切れ', ''])
+      // 写真は photo_url のある顔の行だけ
+      const photos = wrapper.findAll('[data-testid="val-face-photo"]')
+      expect(photos).toHaveLength(1)
+      expect(photos[0]!.find('img').attributes('src')).toBe('https://example.test/face/f-1.jpg')
+    })
+
+    it('写真を押すと大きく出し、押すと閉じる', async () => {
+      api.getVeinAuthLog.mockResolvedValueOnce(FACE_LOG)
+      const wrapper = await mountView()
+      expect(wrapper.find('[data-testid="val-face-photo-big"]').exists()).toBe(false)
+      await wrapper.find('[data-testid="val-face-photo"]').trigger('click')
+      const big = wrapper.find('[data-testid="val-face-photo-big"]')
+      expect(big.find('img').attributes('src')).toBe('https://example.test/face/f-1.jpg')
+      await big.trigger('click')
+      expect(wrapper.find('[data-testid="val-face-photo-big"]').exists()).toBe(false)
+    })
+
+    it('日付を変えたら大きく出した写真を閉じる', async () => {
+      api.getVeinAuthLog.mockResolvedValue(FACE_LOG)
+      const wrapper = await mountView()
+      await wrapper.find('[data-testid="val-face-photo"]').trigger('click')
+      expect(wrapper.find('[data-testid="val-face-photo-big"]').exists()).toBe(true)
+      await wrapper.find('[data-testid="val-day"]').setValue('2026-12-02')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="val-face-photo-big"]').exists()).toBe(false)
+    })
+
+    it('知らない理由はそのまま出す', async () => {
+      api.getVeinAuthLog.mockResolvedValueOnce({ ...LOG, entries: [{ ...FACE_LOG.entries[0], reason: 'mystery', best_similarity: null, photo_url: null }] })
+      const wrapper = await mountView()
+      expect(cells(wrapper)[0]![8]).toBe('mystery')
+    })
   })
 })

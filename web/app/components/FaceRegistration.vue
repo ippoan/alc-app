@@ -28,7 +28,7 @@ function onFound(emp: { id: string; name: string }) {
 }
 
 async function onRegistered(snapshot: Blob | null) {
-  await save(employeeId.value, snapshot)
+  await save(employeeId.value, snapshot, { screen: props.scope === 'manager-device' ? 'manager' : 'kiosk', scope: props.scope })
   registered.value = true
 }
 

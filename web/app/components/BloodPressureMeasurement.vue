@@ -455,6 +455,7 @@ function reset() {
             :key="expected.id"
             class="mt-3"
             :employee="expected"
+            :log-context="{ screen: 'bp', scope: 'bp-station' }"
             @verified="onFaceVerified"
           />
           <!-- 人を先に決める入口 (指を置くだけで特定できないとき。照合は指静脈の 1:1) -->

@@ -1362,6 +1362,7 @@ onUnmounted(() => {
               class="mt-4"
               :employee="faceIdentityEmployee"
               :disabled="vein.busy.value"
+              :log-context="{ screen: 'kiosk' }"
               @active="faceIdentityActive = $event"
               @verified="onFaceAuthResult"
             />

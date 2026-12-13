@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /**
- * 指静脈の履歴の一覧 (Refs ippoan/alc-app#953)。
- * 日付 (日本時間、既定は今日) を選ぶと、全端末の照合と登録を 1 つの表に時刻の古い順で並べる。
+ * 認証の履歴の一覧 (Refs ippoan/alc-app#953、顔は #975)。
+ * 日付 (日本時間、既定は今日) を選ぶと、全端末の指静脈と顔の照合・登録を 1 つの表に時刻の古い順で並べる。
+ * 列「方法」は指静脈か顔 (`method` が無い古いサーバーの行は指静脈)。顔が通らなかった行は補足に理由と一致度、
+ * 写真 (`photo_url`、点呼の顔写真と同じ置き場) があれば小さく出し、押すと大きく出す。
  * 照合は失敗した回・指紋互換で通した回も載る (新しいサーバーだけ。古いサーバーは照合の記録だけを返し、それも同じ表に出る)。
  * 記録は alc-vein-worker の `GET /api/vein/auth-log` (90 日より古いものは消える)。
  *
@@ -9,12 +11,12 @@
  * (`VeinCamRecModal`) でそのカメラを繋ぎ、記録の 10 秒前 (`camRecAt`) から録画を再生する。窓は 1 度に 1 つ。
  * カメラの一覧が読めなければ「-」だけ。
  *
- * ログイン・管理者の判定と `initApi` は**持たない** — 呼ぶ側 (`pages/admin/vein-auth-log.vue` と
+ * ログイン・管理者の判定と `initApi` は**持たない** — 呼ぶ側 (`pages/admin/auth-log.vue` と
  * 管理画面のタブ) が済ませてから、管理者のときだけ出す。
  */
 import { getVeinAuthLog, listCamClipsCameras, type ApiVeinAuthLog } from '~/utils/api'
 import type { CamClipsCameraSummary } from '~/utils/cam-clips'
-import { camerasForEntry, camRecAt, deviceLabel, jstClock, jstToday, kindLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
+import { camerasForEntry, camRecAt, deviceLabel, jstClock, jstToday, kindLabel, methodLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
 
 const props = defineProps<{
   /** この端末だけに絞る */
@@ -51,15 +53,19 @@ function openCam(camera: CamClipsCameraSummary, at: string): void {
 
 const rows = computed(() => sortByTime(log.value?.entries ?? []))
 
+/** 大きく出している顔の写真 */
+const bigPhoto = ref<string | null>(null)
+
 async function load(): Promise<void> {
   loading.value = true
   loadError.value = null
+  bigPhoto.value = null
   try {
     log.value = await getVeinAuthLog({ day: day.value, deviceId: props.deviceId || undefined })
   }
   catch (e) {
     log.value = null
-    loadError.value = `指静脈の履歴を読み込めませんでした: ${e instanceof Error ? e.message : String(e)}`
+    loadError.value = `認証の履歴を読み込めませんでした: ${e instanceof Error ? e.message : String(e)}`
   }
   finally {
     loading.value = false
@@ -74,6 +80,7 @@ onMounted(() => {
   void load()
   void loadCameras()
 })
+
 </script>
 
 <template>
@@ -90,7 +97,7 @@ onMounted(() => {
     <p v-if="loadError" data-testid="val-load-error" class="rounded-2xl bg-red-50 p-4 text-sm text-red-700">{{ loadError }}</p>
 
     <p v-else-if="log && rows.length === 0" data-testid="val-empty" class="rounded-2xl bg-white p-6 text-sm text-gray-600 shadow-sm">
-      この日の指静脈の履歴はありません
+      この日の認証の履歴はありません
     </p>
 
     <section v-else-if="log" class="rounded-2xl bg-white p-4 shadow-sm">
@@ -102,6 +109,7 @@ onMounted(() => {
               <th class="whitespace-nowrap py-1 pr-4">時刻</th>
               <th class="whitespace-nowrap py-1 pr-4">端末</th>
               <th class="whitespace-nowrap py-1 pr-4">画面</th>
+              <th class="whitespace-nowrap py-1 pr-4">方法</th>
               <th class="whitespace-nowrap py-1 pr-4">種類</th>
               <th class="whitespace-nowrap py-1 pr-4">名前</th>
               <th class="whitespace-nowrap py-1 pr-4">結果</th>
@@ -120,6 +128,7 @@ onMounted(() => {
                   <div v-if="e.page_url" data-testid="val-page-url" class="text-xs text-gray-400 break-all">{{ e.page_url }}</div>
                 </template>
               </td>
+              <td data-testid="val-method" class="whitespace-nowrap py-1 pr-4">{{ methodLabel(e) }}</td>
               <td class="whitespace-nowrap py-1 pr-4">{{ kindLabel(e) }}</td>
               <td class="py-1 pr-4">{{ personLabel(e) }}</td>
               <td class="whitespace-nowrap py-1 pr-4">{{ resultLabel(e.module_result) }}</td>
@@ -136,7 +145,18 @@ onMounted(() => {
                 </template>
                 <template v-else>-</template>
               </td>
-              <td class="py-1 text-gray-600">{{ noteLabel(e) }}</td>
+              <td class="py-1 text-gray-600">
+                <div>{{ noteLabel(e) }}</div>
+                <button
+                  v-if="e.method === 'face' && e.photo_url"
+                  type="button"
+                  data-testid="val-face-photo"
+                  class="mt-1 block"
+                  @click="bigPhoto = e.photo_url"
+                >
+                  <img :src="e.photo_url" alt="顔の写真" class="h-12 w-auto rounded border">
+                </button>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -144,6 +164,15 @@ onMounted(() => {
     </section>
 
     <p v-if="log?.more" data-testid="val-more" class="text-sm text-gray-600">1000 件を超えたため、先頭の 1000 件だけを表示しています</p>
+
+    <div
+      v-if="bigPhoto"
+      data-testid="val-face-photo-big"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      @click="bigPhoto = null"
+    >
+      <img :src="bigPhoto" alt="顔の写真" class="max-h-full max-w-full rounded-lg">
+    </div>
 
     <VeinCamRecModal v-if="camModal" :camera="camModal.camera" :rec-at="camModal.recAt" @close="camModal = null" />
   </div>

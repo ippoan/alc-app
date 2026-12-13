@@ -3,11 +3,19 @@ import type { FaceAuthResult } from '~/types'
 import { faceGuide, FACE_MIN_SCORE, FACE_SIZE_MIN, FACE_SIZE_MAX } from '~/utils/face-guide'
 import { initialEyeChallenge, stepEyeChallenge, type EyePhase } from '~/utils/eye-close-challenge'
 import { preloadEyeCues, playEyeCue } from '~/utils/voice-cue'
+import { reportFaceEvent, type FaceLogContext } from '~/utils/face-event'
+import type { FaceEventReason } from '~/utils/api'
 
 const props = defineProps<{
   employeeId: string
   mode: 'verify' | 'register'
   demoMode?: boolean
+  /**
+   * 照合 (mode="verify") の結果をサーバーへ送る先の画面 (Refs ippoan/alc-app#975)。渡すと、この画面が閉じるまでの回を
+   * 1 回として、通った (`match`) か通らずに終わった (`nomatch`。理由・一番近かった一致度・顔の写真) を 1 回だけ送る。
+   * 省くと送らない (デモ・登録)
+   */
+  logContext?: FaceLogContext
 }>()
 
 const emit = defineEmits<{
@@ -79,6 +87,48 @@ let loopTimer: ReturnType<typeof setTimeout> | null = null
 /** 「× 中止」を押した後 (検出の途中のフレームが戻ってきても次を回さない) */
 let cancelled = false
 
+// --- 照合の回の記録 (logContext を渡されたときだけ送る) ---
+/** この回で送った (通った・終わった) */
+let reported = false
+/** 1 度でも顔が映った */
+let sawFace = false
+/** 「目を閉じて」の段まで進んだ */
+let eyeStarted = false
+/** 照合した中で一番近かった一致度 (照合していなければ null) */
+let bestSimilarity: number | null = null
+/** 照合が合わなかったときの写真 (終わった時点で顔が映っていないことがあるので、合わなかった瞬間を残す) */
+let missSnapshot: Promise<Blob | null> | null = null
+
+/** 通らずに終わった理由。分かっていることのうち一番具体的なもの */
+function endReason(): FaceEventReason {
+  if (cameraError.value) return 'camera_error'
+  if (modelError.value) return 'model_error'
+  if (bestSimilarity !== null) return 'low_similarity'
+  if (eyeStarted && eye.value.phase !== 'done') return 'liveness_timeout'
+  if (!sawFace) return 'no_face'
+  return 'cancelled'
+}
+
+function report(result: 'match' | 'nomatch', photo?: Promise<Blob | null> | null) {
+  const ctx = props.logContext
+  if (reported || !ctx || props.mode !== 'verify' || props.demoMode) return
+  reported = true
+  reportFaceEvent({
+    kind: 'auth',
+    result,
+    employee_id: props.employeeId,
+    ...(result === 'nomatch' ? { reason: endReason() } : {}),
+    ...(bestSimilarity !== null ? { best_similarity: bestSimilarity } : {}),
+    screen: ctx.screen,
+  }, ctx.scope, photo)
+}
+
+/** 通らずに終わった (「× 中止」・画面が閉じた)。写真は合わなかった瞬間、無ければ今の顔 */
+function reportMiss() {
+  if (reported || !props.logContext) return
+  report('nomatch', missSnapshot ?? takeSnapshotAsync())
+}
+
 onMounted(async () => {
   preloadEyeCues()
   try {
@@ -90,6 +140,9 @@ onMounted(async () => {
     console.error('[FaceAuth] camera start failed:', e)
   }
 })
+
+// カメラを止める前 (写真を撮れるうち) に送る
+onBeforeUnmount(reportMiss)
 
 onUnmounted(() => {
   stopLoop()
@@ -152,6 +205,7 @@ function advanceEye(open: number, gated: boolean) {
   const before = eye.value.phase
   const { state, cue } = stepEyeChallenge(eye.value, { open, gated, t: performance.now() })
   eye.value = state
+  if (state.phase === 'close') eyeStarted = true
   if (cue) void playEyeCue(cue)
   if (before !== 'done' && state.phase === 'done') {
     // 閉眼中・位置合わせ前の特徴量で照合しない
@@ -171,6 +225,7 @@ function updateChecks(result: any): number {
   seen.faceCount = faceCount
 
   const face = result.face?.[0]
+  if (face) sawFace = true
   if (!face) {
     seen.score = 0
     seen.size = 0
@@ -296,13 +351,16 @@ async function doAuth() {
       const result = await verify(props.employeeId, videoRef.value, lastGoodEmbedding.value ?? undefined)
       terminateAll()
       similarity.value = result.similarity
+      bestSimilarity = Math.max(bestSimilarity ?? 0, result.similarity)
       console.log('[FaceAuth] verify result: similarity=' + result.similarity.toFixed(3) + ' verified=' + result.verified)
       if (result.verified) {
         const snapshot = await takeSnapshotAsync()
         status.value = 'success'
+        report('match')
         emit('result', { ...result, snapshot: snapshot ?? undefined })
       }
       else {
+        missSnapshot = takeSnapshotAsync()
         status.value = 'fail'
         emit('result', result)
       }
@@ -360,6 +418,7 @@ function fullReset() {
 /** 「× 中止」: 検出とカメラを止めて、開いた画面に返す */
 function cancel() {
   cancelled = true
+  reportMiss()
   stopLoop()
   stop()
   terminateAll()

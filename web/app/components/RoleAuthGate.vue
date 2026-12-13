@@ -515,6 +515,7 @@ function resetAuth() {
           <FaceAuth
             :employee-id="employeeId"
             mode="verify"
+            :log-context="requiredRole === 'manager' ? { screen: 'manager', scope: 'manager-device' } : { screen: 'admin' }"
             @result="onFaceAuthResult"
             @cancel="step = 'nfc'"
           />

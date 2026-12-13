@@ -14,6 +14,7 @@
  */
 import type { FaceAuthResult } from '~/types'
 import { checkFaceApproval } from '~/utils/face-approval'
+import type { FaceLogContext } from '~/utils/face-event'
 
 /** 確かめる人 (人を決めたときに引いた社員の行。顔の登録の状態を見る) */
 interface FaceIdentityEmployee {
@@ -29,9 +30,12 @@ const props = withDefaults(defineProps<{
   label?: string
   /** ボタンを押せない (指静脈の照合中など) */
   disabled?: boolean
+  /** 顔認証の結果を送る先の画面 (`FaceAuth` の `logContext`。kiosk / bp / remote) */
+  logContext?: FaceLogContext
 }>(), {
   label: '顔認証でやる',
   disabled: false,
+  logContext: undefined,
 })
 
 const emit = defineEmits<{
@@ -85,7 +89,7 @@ function back() {
 <template>
   <div data-testid="face-identity-option">
     <template v-if="active">
-      <FaceAuth :employee-id="employee.id" mode="verify" @result="onResult" @cancel="back" />
+      <FaceAuth :employee-id="employee.id" mode="verify" :log-context="logContext" @result="onResult" @cancel="back" />
       <button
         data-testid="face-identity-back"
         class="w-full mt-4 px-4 py-3 bg-white border border-emerald-600 text-emerald-700 rounded-xl font-medium hover:bg-emerald-50 transition-colors"

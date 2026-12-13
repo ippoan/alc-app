@@ -1,7 +1,7 @@
 /**
- * 指静脈の履歴 (全端末の照合と登録を時刻順に 1 本) の見せ方。`/admin/vein-auth-log` が使う。
+ * 認証の履歴 (全端末の指静脈と顔の照合・登録を時刻順に 1 本) の見せ方。`/admin/auth-log` と管理画面のタブが使う。
  * 記録そのものは alc-vein-worker の `GET /vein/auth-log` (90 日で消える)。古いサーバーは照合だけを
- * `kind` などの欄なしで返すので、無い欄は照合として扱う (Refs ippoan/alc-app#953)。
+ * `kind` などの欄なしで返すので、無い欄は照合として扱う (Refs ippoan/alc-app#953)。`method` が無い行は指静脈 (#975)。
  */
 import type { ApiVeinAuthLogEntry } from '~/utils/api'
 import type { CamClipsCameraSummary } from '~/utils/cam-clips'
@@ -34,8 +34,10 @@ export function personLabel(e: Pick<ApiVeinAuthLogEntry, 'employee_id' | 'employ
 /** モジュールの判定・登録の結果の語を画面の言葉にする (知らない語はそのまま) */
 export function resultLabel(result: string): string {
   switch (result) {
-    case 'IDENTIFIED': return '本人'
-    case 'NOMATCH': return '不一致'
+    case 'IDENTIFIED':
+    case 'match': return '本人'
+    case 'NOMATCH':
+    case 'nomatch': return '不一致'
     case 'ERROR': return 'エラー'
     case 'success': return '登録 成功'
     case 'failure': return '登録 失敗'
@@ -55,12 +57,38 @@ const SCREEN_LABEL: Record<string, string> = {
   'it-tenko': 'IT点呼',
   'enroll-try': '登録の試し',
   'remote': '遠隔試験',
+  'admin': '管理画面',
+  'register': '顔登録のページ',
+}
+
+/** 顔の行だけ言い方が違う画面 (顔の `remote` は遠隔点呼の運行管理者席で、指静脈の遠隔操作とは別) */
+const FACE_SCREEN_LABEL: Record<string, string> = {
+  remote: '遠隔点呼',
 }
 
 /** 画面の欄 (照合を始めた画面の名前。知らない名前はそのまま、無ければ「-」) */
-export function screenLabel(e: Pick<ApiVeinAuthLogEntry, 'screen' | 'page_url'>): string {
+export function screenLabel(e: Pick<ApiVeinAuthLogEntry, 'screen' | 'page_url' | 'method'>): string {
   if (!e.screen) return '-'
-  return SCREEN_LABEL[e.screen] ?? e.screen
+  return (e.method === 'face' ? FACE_SCREEN_LABEL[e.screen] : undefined) ?? SCREEN_LABEL[e.screen] ?? e.screen
+}
+
+/** 方法の欄 (`method` が無い古い応答は指静脈) */
+export function methodLabel(e: Pick<ApiVeinAuthLogEntry, 'method'>): string {
+  return e.method === 'face' ? '顔' : '指静脈'
+}
+
+const FACE_REASON_LABEL: Record<string, string> = {
+  low_similarity: '顔が合わない',
+  liveness_timeout: '目の確認が時間切れ',
+  no_face: '顔が映らない',
+  cancelled: '中止',
+  camera_error: 'カメラの不具合',
+  model_error: '読み込みの不具合',
+}
+
+/** 顔の行の一致度 (0〜1 を百分率に。無ければ null) */
+export function similarityLabel(e: Pick<ApiVeinAuthLogEntry, 'best_similarity'>): string | null {
+  return e.best_similarity == null ? null : `一致度 ${Math.round(e.best_similarity * 100)}%`
 }
 
 /** 種類の欄 (`kind` が無い古い応答は照合) */
@@ -84,7 +112,9 @@ export function noteLabel(e: ApiVeinAuthLogEntry): string {
   if (e.hit_employee_id && e.hit_employee_id !== e.employee_id) {
     notes.push(`${nameOf(e.hit_employee_id, e.hit_employee_name)} に当たった`)
   }
-  if (e.reason) notes.push(e.reason)
+  if (e.reason) notes.push(e.method === 'face' ? (FACE_REASON_LABEL[e.reason] ?? e.reason) : e.reason)
+  const similarity = similarityLabel(e)
+  if (similarity) notes.push(similarity)
   if (e.shots != null) notes.push(`撮影 ${e.shots} 回`)
   if (e.kept != null) notes.push(`${e.kept} 枚を残した`)
   if (e.outcome) notes.push(OUTCOME_LABEL[e.outcome] ?? e.outcome)

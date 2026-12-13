@@ -50,7 +50,7 @@ const TABS = [
   { key: 'tenko', label: '点呼' },
   { key: 'hub_measurements', label: 'ハブ測定値' },
   { key: 'vein_fleet', label: '端末の指静脈' },
-  { key: 'vein_auth_log', label: '指静脈の履歴' },
+  { key: 'auth_log', label: '認証の履歴' },
   { key: 'vein_records', label: '指静脈の登録 (人ごと)' },
   { key: 'bp_notify', label: '血圧の通知' },
   { key: 'alert_mail', label: 'アルコール検知メール' },
@@ -70,12 +70,20 @@ const props = defineProps<{
 /** タブが変わったことを親へ知らせる。URL への反映は index.vue が一括で持つ */
 const emit = defineEmits<{ 'update:tab': [TabKey] }>()
 
+/** 改名したタブの旧い `?tab=` (Refs ippoan/alc-app#975: 指静脈の履歴 → 認証の履歴) */
+const TAB_ALIASES: Record<string, TabKey> = { vein_auth_log: 'auth_log' }
+
 function toTabKey(v: string | undefined): TabKey {
-  return TABS.some(t => t.key === v) ? (v as TabKey) : 'employees'
+  const key = (v && TAB_ALIASES[v]) || v
+  return TABS.some(t => t.key === key) ? (key as TabKey) : 'employees'
 }
 
 const activeTab = ref<TabKey>(toTabKey(props.initialTab))
 watch(activeTab, tab => emit('update:tab', tab))
+// 旧い `?tab=` で開いたら URL も新しい名前に直す
+onMounted(() => {
+  if (props.initialTab && TAB_ALIASES[props.initialTab]) emit('update:tab', activeTab.value)
+})
 // 同じ画面のまま `?tab=` が変わったら (指静脈の履歴のカメラのリンク等で `/` へ飛んだ) そのタブへ切り替える
 watch(() => props.initialTab, (tab) => {
   activeTab.value = toTabKey(tab)
@@ -230,9 +238,9 @@ onUnmounted(() => stopWatchingRooms())
         <VeinFleetManager />
       </div>
 
-      <!-- 全端末・今日の指静脈の履歴 (initApi は pages/index.vue が済ませている) -->
-      <div v-if="activeTab === 'vein_auth_log'">
-        <VeinAuthLogView />
+      <!-- 全端末・今日の認証の履歴 (指静脈と顔。initApi は pages/index.vue が済ませている) -->
+      <div v-if="activeTab === 'auth_log'">
+        <AuthLogView />
       </div>
 
       <div v-if="activeTab === 'vein_records'">
