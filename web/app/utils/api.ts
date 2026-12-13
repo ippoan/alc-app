@@ -2870,6 +2870,14 @@ export async function fetchFacePhoto(measurementId: string, scope: RequestTokenS
 }
 
 /**
+ * 顔の登録のとき撮った社員の顔写真 (`employees.face_photo_url`。Refs ippoan/alc-app#975)。管理者が顔の承認で本人かを見る。
+ * 写真が無い・社員が居ないときは null (口は 404)。口は管理者のログイン (画面用) だけに開いている。使い終えたら revokeObjectURL する
+ */
+export async function fetchEmployeeFacePhoto(employeeId: string): Promise<string | null> {
+  return fetchObjectUrl(`/api/employees/${encodeURIComponent(employeeId)}/face-photo`, 'default')
+}
+
+/**
  * 点呼の本人確認 (指静脈の照合) のとき端末のカメラで撮った顔写真 (自己点検表 ト①。Refs ippoan/alc-app#720)。
  * 写真が無い本人確認は null (口は 404)。使い終えたら revokeObjectURL する
  */

@@ -195,8 +195,9 @@ function minutesToHM(m: number | null) {
           <div>免許有効期限: {{ info.employee.license_expiry_date || '-' }}</div>
           <div>免許交付日: {{ info.employee.license_issue_date || '-' }}</div>
         </div>
+        <!-- 顔の登録の写真。face_photo_url は置き場の内部の URL なので直接 img に入れず、口から読む (Refs #975) -->
         <div v-if="info.employee.face_photo_url" class="mt-2">
-          <img :src="info.employee.face_photo_url" class="w-24 h-24 rounded object-cover" />
+          <EmployeeFacePhoto :employee-id="info.employee.id" has-photo />
         </div>
       </div>
 

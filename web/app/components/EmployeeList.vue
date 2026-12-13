@@ -592,6 +592,10 @@ onMounted(() => fetchData())
                     class="inline-block px-2 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800"
                   >ローカルのみ</span>
                   <span v-else class="inline-block px-2 py-1 rounded-full text-xs font-medium bg-orange-100 text-orange-800">未登録</span>
+                  <!-- 登録のとき撮った写真。承認待ちは出たときに読み、承認済・却下は「写真」を押したときに読む (Refs #975) -->
+                  <div v-if="['pending', 'approved', 'rejected'].includes(faceStatus(emp))" class="mt-1">
+                    <EmployeeFacePhoto :employee-id="emp.id" :has-photo="!!emp.face_photo_url" :auto="faceStatus(emp) === 'pending'" />
+                  </div>
                 </td>
                 <td class="px-4 py-3 text-center">
                   <template v-if="getTenkoDriver(emp)">
