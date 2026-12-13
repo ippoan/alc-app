@@ -876,10 +876,10 @@ describe('RoleAuthGate — 運行管理者は LINE WORKS ログインでも入�
   })
 })
 
-describe('RoleAuthGate — 開発用の端末で開発者のログインなら、運行管理者の画面へそのまま入れる (Refs ippoan/alc-app#983)', () => {
+describe('RoleAuthGate — 開発者の Google ログインなら (端末は問わない)、運行管理者の画面へそのまま入れる (Refs ippoan/alc-app#983)', () => {
   const DEV_ENTER = '[data-testid="dev-manager-enter"]'
   const DEV_KINDS: DeviceTokenKind[] = ['kiosk', 'manager-device', 'bp-station']
-  /** 開発者のログイン (メールは開発用の宛先を扱える人と同じ判定) */
+  /** ログインを差し替える */
   function loginAs(email: string) {
     auth.loggedIn.value = true
     auth.user.value = { id: 'user-test-dev', email }
@@ -916,7 +916,7 @@ describe('RoleAuthGate — 開発用の端末で開発者のログインなら�
   it('★ 前の運行管理者の ID が残っていても、押すと消してから入る (開発者の操作を前の人の名前で記録しない)', async () => {
     noteDeviceToken('manager-device', devDeviceJwt())
     managerAuth.id.value = 'emp-previous-manager'
-    loginAs('ohishi.yoshitaka.honda@ohishiunyusouko')
+    loginAs('m.tama.ramu@gmail.com')
     const wrapper = await mountGate('manager')
     await settle(wrapper)
     await wrapper.find(DEV_ENTER).trigger('click')
@@ -924,6 +924,18 @@ describe('RoleAuthGate — 開発用の端末で開発者のログインなら�
     expect(setManagerIdMock).toHaveBeenCalledWith(null)
     expect(setManagerIdMock).not.toHaveBeenCalledWith(expect.any(String))
     expect(managerAuth.id.value).toBeNull()
+    wrapper.unmount()
+  })
+
+  it.each([
+    'ohishi.yoshitaka.honda@ohishiunyusouko',
+    'ohishi.yoshitaka.honda@ohishiunyusouko.com',
+  ])('★ 開発用の端末でも、LINE WORKS の本多のログイン (%s) では出さない (サーバーは開発の軸を開けないため)', async (email) => {
+    noteDeviceToken('kiosk', devDeviceJwt())
+    loginAs(email)
+    const wrapper = await mountGate('manager')
+    await settle(wrapper)
+    expect(wrapper.find(DEV_ENTER).exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -943,15 +955,21 @@ describe('RoleAuthGate — 開発用の端末で開発者のログインなら�
     anonymous.unmount()
   })
 
-  it('★ 本番の端末 (印が無い) では、開発者のメールでログインしていても出さない。印が付いたら読み直して出す', async () => {
+  it('★ 本番の端末 (印が無い) でも、開発者の Google ログインなら出て、押すと入れる', async () => {
     loginAs('m.tama.ramu@gmail.com')
     const wrapper = await mountGate('manager')
     await settle(wrapper)
-    expect(wrapper.find(DEV_ENTER).exists()).toBe(false)
-    // 印は reactive でないので、印が変わったときのイベントで読み直す
-    noteDeviceToken('manager-device', devDeviceJwt())
+    await wrapper.find(DEV_ENTER).trigger('click')
     await settle(wrapper)
-    expect(wrapper.find(DEV_ENTER).exists()).toBe(true)
+    expect(setManagerIdMock).toHaveBeenCalledWith(null)
+    wrapper.unmount()
+  })
+
+  it('本番の端末で、他のメールでは出さない', async () => {
+    loginAs('someone@example.test')
+    const wrapper = await mountGate('manager')
+    await settle(wrapper)
+    expect(wrapper.find(DEV_ENTER).exists()).toBe(false)
     wrapper.unmount()
   })
 

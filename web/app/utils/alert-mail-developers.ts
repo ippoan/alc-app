@@ -17,9 +17,11 @@ export function canEditDevAlertMail(email: string | null | undefined): boolean {
 }
 
 /**
- * ログインのメールが開発者か (開発用の宛先を扱える人と同じ判定)。
- * 開発用の端末で、運行管理者の画面へ指静脈なしで入るボタンを出すかに使う (Refs ippoan/alc-app#983)
+ * ログインが開発者の **Google の** ログインか (Refs ippoan/alc-app#983)。
+ * auth-worker (`src/lib/developer.ts` の `DEVELOPER_EMAILS`) が開発の軸を開けるのはこの 1 件だけなので、
+ * 画面の「本番 / 開発用の記録」の切替と、運行管理者の入口の開発者ボタンもこれで出す。LINE WORKS の ID の形は当たらない。
+ * 大文字小文字と前後の空白は無視する
  */
-export function isDeveloperLogin(email: string | null | undefined): boolean {
-  return canEditDevAlertMail(email)
+export function isDeveloperGoogleLogin(email: string | null | undefined): boolean {
+  return (email ?? '').trim().toLowerCase() === 'm.tama.ramu@gmail.com'
 }

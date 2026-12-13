@@ -135,7 +135,7 @@ onUnmounted(() => stopWatchingRooms())
       </div>
     </div>
 
-    <!-- 本番 / 開発用の記録の切替 (開発用の端末 × 開発者のログインのときだけ) -->
+    <!-- 本番 / 開発用の記録の切替 (開発者の Google ログインのときだけ。本番の端末でも出す) -->
     <div v-if="devAxisAvailable" class="mx-4 mt-3 flex flex-wrap items-center gap-2 text-sm" data-testid="admin-dev-axis-toggle">
       <span class="text-gray-600">表示する記録:</span>
       <div class="inline-flex gap-1 bg-gray-200 rounded-lg p-1">

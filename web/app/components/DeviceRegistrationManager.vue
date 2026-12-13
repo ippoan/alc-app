@@ -9,9 +9,10 @@ import {
   authorizeRepair,
 } from '~/utils/api'
 import type { TestFcmAllResult } from '~/utils/api'
+import { isDeveloperGoogleLogin } from '~/utils/alert-mail-developers'
 
 const { user, accessToken } = useAuth()
-const isDeveloper = computed(() => user.value?.email === 'm.tama.ramu@gmail.com')
+const isDeveloper = computed(() => isDeveloperGoogleLogin(user.value?.email))
 const registrationMode = ref<'dev' | 'owner'>('dev')
 
 // この端末をキオスクにする (#434 P1 / 方式1): ログイン中の access token で

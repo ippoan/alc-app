@@ -9,12 +9,12 @@ import DeviceRegistrationManager from '~/components/DeviceRegistrationManager.vu
 // 「この端末をキオスクにする」の開発用の選択肢 (Refs ippoan/alc-app#387)。
 // 開発者にだけチェックを出し、チェックしたときだけ setupAsKiosk に devDevice: true を渡す。
 
-// 開発者の判定に使うアドレスはコンポーネントのソースから取る (テストに書き写さない)
+// 開発者の判定に使うアドレスは判定の本体 (isDeveloperGoogleLogin) のソースから取る (テストに書き写さない)
 const SOURCE = readFileSync(
-  resolve(import.meta.dirname!, '../../app/components/DeviceRegistrationManager.vue'),
+  resolve(import.meta.dirname!, '../../app/utils/alert-mail-developers.ts'),
   'utf-8',
 )
-const DEVELOPER_EMAIL = SOURCE.match(/user\.value\?\.email === '([^']+)'/)![1]!
+const DEVELOPER_EMAIL = SOURCE.match(/isDeveloperGoogleLogin[\s\S]*?toLowerCase\(\) === '([^']+)'/)![1]!
 
 vi.mock('~/utils/api', () => ({
   listDevices: vi.fn(async () => []),
