@@ -242,6 +242,16 @@ describe('TenkoKiosk 画面確認 (previewMode)', () => {
     expectUntouched()
   })
 
+  it('「最初からやり直す」は取消を送らずに最初の画面へ戻るだけ', async () => {
+    const w = await mountPreview()
+    await w.find('[data-testid="preview-step-alcohol"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-testid="restart-tenko"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="preview-step-nfc"]').classes()).toContain('bg-amber-600')
+    expectUntouched()
+  })
+
   it('NFC を読んだ直後の表示 (読取後・期限間近・期限切れ) を NFC の段に出し、段を移ると外れる', async () => {
     const w = await mountPreview()
     const nfc = () => w.findComponent({ name: 'NfcStatus' })

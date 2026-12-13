@@ -8,6 +8,7 @@
  */
 import type { CancelTenkoSession } from '~/types'
 import { interruptTenkoSession, resumeTenkoSession, cancelTenkoSession } from '~/utils/api'
+import { isTenkoSessionFinished } from '~/utils/tenko-status'
 
 const props = defineProps<{ sessionId: string, status: string }>()
 const emit = defineEmits<{ done: [], error: [message: string] }>()
@@ -15,7 +16,7 @@ const emit = defineEmits<{ done: [], error: [message: string] }>()
 // 再開の判断を行った運行管理者の氏名の初期値 (ログイン中の利用者名)。席の鍵だけのときは空
 const { user } = useAuth()
 
-const isActive = computed(() => !['completed', 'cancelled', 'interrupted'].includes(props.status))
+const isActive = computed(() => !isTenkoSessionFinished(props.status))
 
 /** 開いている入力欄 */
 const mode = ref<'' | 'interrupt' | 'resume' | 'cancel'>('')

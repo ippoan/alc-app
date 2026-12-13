@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { tenkoStatusLabel } from '~/utils/tenko-status'
+import { tenkoStatusLabel, isTenkoSessionFinished } from '~/utils/tenko-status'
 
 describe('tenkoStatusLabel', () => {
   it('既知の status を日本語にする', () => {
@@ -15,5 +15,12 @@ describe('tenkoStatusLabel', () => {
   it('知らない値は生のまま返す (従来の map[s] || s と同じ)', () => {
     expect(tenkoStatusLabel('who_knows')).toBe('who_knows')
     expect(tenkoStatusLabel('')).toBe('')
+  })
+})
+
+describe('isTenkoSessionFinished', () => {
+  it('完了・取消・中断だけが終わった点呼', () => {
+    expect(['completed', 'cancelled', 'interrupted'].map(isTenkoSessionFinished)).toEqual([true, true, true])
+    expect(['identity_verified', 'alcohol_testing', 'judgment_pending'].map(isTenkoSessionFinished)).toEqual([false, false, false])
   })
 })

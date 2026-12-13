@@ -8,6 +8,7 @@ import type { PunchCardKind } from '~/utils/card-kind'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 import { tenkoTypeLabel, isBpInPersonSession } from '~/utils/tenko-type'
 import { PREVIEW_MEDICAL } from '~/utils/tenko-preview'
+import { isTenkoSessionFinished } from '~/utils/tenko-status'
 import type { LicenseExpiryStatus } from '~/utils/license'
 import { VEIN_NO_MATCH_MESSAGE, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
 import { reportApiFailure, reportFailure } from '~/utils/equipment-failure-report'
@@ -457,25 +458,41 @@ watch(remoteClosed, (closed) => {
  */
 const canCancelForNoManager = computed(() => isRemote.value && awaitingJudgment.value && !webRtc.isPeerConnected.value)
 const NO_MANAGER_CANCEL_REASON = '運行管理者が通話に出なかったため乗務員が中止'
-const cancellingNoManager = ref(false)
-async function cancelForNoManager(): Promise<void> {
+const RESTART_CANCEL_REASON = '乗務員が最初からやり直した'
+const cancellingSession = ref(false)
+/** この点呼を理由つきで取り消して最初の画面へ。取り消せなかったら画面は戻さず文言を出す (二重押しは 1 回だけ送る) */
+async function cancelAndReset(reason: string): Promise<void> {
   if (isPreview) {
     handleReset()
     return
   }
   const id = session.value?.id
-  if (!id || cancellingNoManager.value) return
-  cancellingNoManager.value = true
+  if (!id || cancellingSession.value) return
+  cancellingSession.value = true
   try {
-    await cancelTenkoSession(id, { reason: NO_MANAGER_CANCEL_REASON })
+    await cancelTenkoSession(id, { reason })
     handleReset()
   }
   catch {
     error.value = '点呼をやめられませんでした。もう一度押してください'
   }
   finally {
-    cancellingNoManager.value = false
+    cancellingSession.value = false
   }
+}
+
+/**
+ * 「最初からやり直す」: 途中の点呼は取り消してから最初の画面へ (残すと次にかざしたとき続きから再開になる)。
+ * 点呼が無い・終わっている・判定待ち (IT点呼はサーバーが乗務員の取消を拒む。遠隔は「運行管理者が出ないので
+ * 点呼をやめる」が受け持つ) のときは取り消さずに戻るだけ
+ */
+function restartFromBeginning(): void {
+  const s = session.value
+  if (!s || isTenkoSessionFinished(s.status) || s.status === 'judgment_pending') {
+    handleReset()
+    return
+  }
+  void cancelAndReset(RESTART_CANCEL_REASON)
 }
 
 // 判定待ちの間はセッションを取り直し、判定が入ったら完了の表示に変える (取り直さないと「判定を待っています」の
@@ -1231,7 +1248,7 @@ onUnmounted(() => {
       <!-- リセットリンク (横画面時は左列に配置) -->
       <div v-if="twoColumn && step !== 'nfc'" class="mt-auto pt-2">
         <div class="flex justify-center">
-          <button class="text-gray-500 hover:text-gray-700 text-sm" @click="handleReset">
+          <button data-testid="restart-tenko" :disabled="cancellingSession" class="text-gray-500 hover:text-gray-700 text-sm disabled:opacity-50" @click="restartFromBeginning">
             最初からやり直す
           </button>
         </div>
@@ -1577,9 +1594,9 @@ onUnmounted(() => {
             <p>運行管理者を呼んでいます。通話がつながると、運行管理者が判定して点呼が終わります</p>
             <button
               data-testid="cancel-no-manager"
-              :disabled="cancellingNoManager"
+              :disabled="cancellingSession"
               class="mt-1.5 w-full px-3 py-1 rounded-lg border border-amber-300 bg-white text-amber-800 text-sm disabled:opacity-50"
-              @click="cancelForNoManager"
+              @click="cancelAndReset(NO_MANAGER_CANCEL_REASON)"
             >
               運行管理者が出ないので点呼をやめる
             </button>
@@ -1655,8 +1672,10 @@ onUnmounted(() => {
       <div class="flex justify-center gap-4">
         <button
           v-if="step !== 'nfc'"
-          class="text-gray-500 hover:text-gray-700 text-sm"
-          @click="handleReset"
+          data-testid="restart-tenko"
+          :disabled="cancellingSession"
+          class="text-gray-500 hover:text-gray-700 text-sm disabled:opacity-50"
+          @click="restartFromBeginning"
         >
           最初からやり直す
         </button>
