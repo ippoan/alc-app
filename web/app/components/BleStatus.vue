@@ -168,7 +168,7 @@ function handleRescan() {
       </div>
     </div>
 
-      <!-- 接続中: デバイス状態 + 測定値表示 -->
+      <!-- 接続中: デバイス状態 (測定値と操作は下の共有の枠・接続中の操作へ) -->
       <template v-else>
         <!-- デバイス接続状態 -->
         <p v-if="viaVein" class="text-xs text-gray-500 text-center" data-testid="thermo-hub-label">
@@ -204,11 +204,21 @@ function handleRescan() {
             </span>
           </template>
         </div>
+      </template>
 
-        <!-- 測定値カード -->
-        <div class="grid gap-3" :class="showBpUi ? 'grid-cols-2' : 'grid-cols-1'">
+        <!--
+          測定値カード。3 つの分岐 (接続中 / 未接続 / 自動接続中) で共有する — 未接続でも今日の血圧と
+          over の赤い警告 (遠隔点呼への切り替えの合図) は消さない (Refs ippoan/alc-app#987)。
+          未接続のときは体温の枠を出さず、今日の血圧があるときだけ血圧の枠を出す
+        -->
+        <div
+          v-if="gatewayConnected || (showBpUi && standBp)"
+          class="grid gap-3"
+          :class="gatewayConnected && showBpUi ? 'grid-cols-2' : 'grid-cols-1'"
+        >
           <!-- 体温 -->
           <div
+            v-if="gatewayConnected"
             class="rounded-xl p-4 text-center"
             :class="latestTemperature ? 'bg-green-50 border border-green-200' : 'bg-gray-50 border border-gray-200'"
           >
@@ -258,6 +268,7 @@ function handleRescan() {
           </div>
         </div>
 
+      <template v-if="gatewayConnected">
         <p
           v-if="!hasMedicalData"
           class="text-sm text-gray-400 text-center"

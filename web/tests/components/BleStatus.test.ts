@@ -677,3 +677,68 @@ describe('BleStatus — standBp (今日の血圧) を「血圧」の枠に出す
     wrapper.unmount()
   })
 })
+
+// 機体が未接続でも、今日の血圧と over の警告は消さない (遠隔点呼への切り替えの合図。Refs ippoan/alc-app#987)
+describe('BleStatus — 未接続でも standBp (今日の血圧) を出す (Refs ippoan/alc-app#987)', () => {
+  const STAND_BP = { systolic: 134, diastolic: 91, pulse: 72, measured_at: '2026-12-13T22:20:00Z', over: false }
+
+  beforeEach(() => {
+    vi.resetModules()
+    bpUiState.value = 'show'
+    isConnected.value = false
+    latestTemperature.value = null
+    latestBloodPressure.value = null
+    hasMedicalData.value = false
+    startAutoConnectMock.mockReset()
+    startAutoConnectMock.mockResolvedValue(false)
+  })
+
+  it('未接続 + standBp: 見つからない案内と一緒に今日の血圧の枠を出す (体温の枠・次へは出さない)', async () => {
+    const { default: BleStatus } = await import('~/components/BleStatus.vue')
+    const wrapper = await mountSuspended(BleStatus, { props: { standBp: STAND_BP } })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('体温計をつなぐ機体 (CoreS3 / Vein Station) が見つかりません')
+    const tile = wrapper.find('[data-testid="stand-bp"]')
+    expect(tile.text()).toContain('134/91')
+    expect(tile.text()).toContain('07:20 測定 (測定台)')
+    expect(wrapper.find('[data-testid="stand-bp-over"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('--.-')
+    expect(wrapper.find('[data-testid="medical-next"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('未接続 + over: 赤い数字・赤い枠と遠隔点呼に切り替わる文言を出す', async () => {
+    const { default: BleStatus } = await import('~/components/BleStatus.vue')
+    const wrapper = await mountSuspended(BleStatus, { props: { standBp: { ...STAND_BP, systolic: 168, diastolic: 104, over: true } } })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('が見つかりません')
+    const tile = wrapper.find('[data-testid="stand-bp"]')
+    expect(tile.find('.text-2xl').classes()).toContain('text-red-700')
+    expect(tile.element.parentElement!.className).toContain('bg-red-50')
+    expect(wrapper.find('[data-testid="stand-bp-over"]').text()).toBe('平時の値から外れています。このまま進むと遠隔点呼に切り替わります。')
+    wrapper.unmount()
+  })
+
+  it('自動接続中 + standBp でも枠を出す', async () => {
+    startAutoConnectMock.mockReturnValue(new Promise(() => {}))
+    const { default: BleStatus } = await import('~/components/BleStatus.vue')
+    const wrapper = await mountSuspended(BleStatus, { props: { standBp: STAND_BP } })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('BLE ゲートウェイに接続中')
+    expect(wrapper.find('[data-testid="stand-bp"]').text()).toContain('134/91')
+    wrapper.unmount()
+  })
+
+  it('未接続で standBp が無ければ、測定値の枠は今までどおり出さない', async () => {
+    const { default: BleStatus } = await import('~/components/BleStatus.vue')
+    const wrapper = await mountSuspended(BleStatus, { props: { standBp: null } })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('が見つかりません')
+    expect(wrapper.text()).not.toContain('---/---')
+    expect(wrapper.find('[data-testid="stand-bp"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
