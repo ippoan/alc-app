@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AlertMailScope, ApiAlertMailRecipient } from '~/utils/api'
+import type { AlertMailKind, AlertMailScope, ApiAlertMailRecipient } from '~/utils/api'
 import { addAlertMailRecipient, getAlertMailRecipients, sendAlertMailTest, setAlertMailMember } from '~/utils/api'
 import { failureStatus } from '~/utils/employee-lookup-messages'
 import { canEditDevAlertMail } from '~/utils/alert-mail-developers'
@@ -15,12 +15,22 @@ import { canEditDevAlertMail } from '~/utils/alert-mail-developers'
  * 「本番 / 開発用」で宛先の組を切り替える。開発用の端末 (開発用の鍵) で検知したメールは開発用の組
  * (グループ「アルコール検知 (開発用)」、件名に【開発用】) にだけ届き、本番の組には届かない。
  * 切り替えは開発に関わる人のログインのときだけ出す ([`canEditDevAlertMail`])。それ以外は本番の組だけ
+ *
+ * `kind="tenko-anomaly"` は通知のグループ「点呼の異常」(予定超過・日常点検の異常・安全判定の中断の
+ * メール。送るのは tenko-worker)。開発用の組もテスト送信も無いので、切り替えとテスト送信は出さない
  */
-const props = defineProps<{ scope: AlertMailScope }>()
+const props = withDefaults(defineProps<{ scope: AlertMailScope, kind?: AlertMailKind }>(), { kind: 'alcohol' })
+
+/** 「点呼の異常」の組を扱っているか */
+const isTenkoAnomaly = computed(() => props.kind === 'tenko-anomaly')
+/** 本番の組の説明 (kind ごと) */
+const description = computed(() => isTenkoAnomaly.value
+  ? '予定の時刻を過ぎても点呼が終わらないとき・日常点検で異常があったとき・安全の判定で中断したときに、ここに入っている宛先へメールが届きます。'
+  : '測定でアルコールを検知すると、チェックを入れた宛先にメールが届きます (吹き込みの写真付き)。')
 
 const { user } = useAuth()
-/** 「本番 / 開発用」の切り替えを出すか (開発に関わる人のログインのときだけ) */
-const showDevToggle = computed(() => canEditDevAlertMail(user.value?.email))
+/** 「本番 / 開発用」の切り替えを出すか (アルコール検知で、開発に関わる人のログインのときだけ) */
+const showDevToggle = computed(() => !isTenkoAnomaly.value && canEditDevAlertMail(user.value?.email))
 /** 開発用の宛先の組を扱っているか */
 const dev = ref(false)
 // ログインが外れて切り替えが消えたら本番の組へ戻す
@@ -55,7 +65,7 @@ function reasonOf(e: unknown, fallback: string): string {
 
 async function load() {
   try {
-    recipients.value = (await getAlertMailRecipients(props.scope, dev.value)).recipients
+    recipients.value = (await getAlertMailRecipients(props.scope, dev.value, props.kind)).recipients
     listError.value = ''
   }
   catch (e) {
@@ -85,7 +95,7 @@ async function toggle(r: ApiAlertMailRecipient, ev: Event) {
   busy.value = new Set(busy.value).add(r.id)
   saveError.value = ''
   try {
-    await setAlertMailMember(props.scope, r.id, member, dev.value)
+    await setAlertMailMember(props.scope, r.id, member, dev.value, props.kind)
     r.member = member
   }
   catch (e) {
@@ -104,7 +114,7 @@ async function add() {
   adding.value = true
   saveError.value = ''
   try {
-    await addAlertMailRecipient(props.scope, { name: newName.value.trim(), email: newEmail.value.trim() }, dev.value)
+    await addAlertMailRecipient(props.scope, { name: newName.value.trim(), email: newEmail.value.trim() }, dev.value, props.kind)
     newName.value = ''
     newEmail.value = ''
     await load()
@@ -155,13 +165,13 @@ async function sendTest() {
     </div>
 
     <div class="bg-white rounded-xl p-4 shadow-sm space-y-2">
-      <p v-if="!dev" class="text-sm text-gray-600">
-        測定でアルコールを検知すると、チェックを入れた宛先にメールが届きます (吹き込みの写真付き)。
+      <p v-if="!dev" class="text-sm text-gray-600" data-testid="alert-mail-note">
+        {{ description }}
       </p>
       <p v-else class="text-sm text-gray-600" data-testid="alert-mail-dev-note">
         開発用の端末で検知したときだけ、チェックを入れた宛先にメールが届きます (件名に【開発用】)。本番の宛先には届きません。
       </p>
-      <div class="flex items-center gap-3 flex-wrap">
+      <div v-if="!isTenkoAnomaly" class="flex items-center gap-3 flex-wrap">
         <button
           data-testid="alert-mail-test"
           :disabled="testing || memberCount === 0"

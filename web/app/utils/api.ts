@@ -2152,27 +2152,34 @@ export interface ApiAlertMailRecipient {
 /** アルコール検知メールの宛先の口の鍵。システム管理者の画面は管理者、運行管理者の画面は席の鍵 (管理者でログインしていればそちら) */
 export type AlertMailScope = 'admin' | 'manager-device'
 
-/** 開発用の宛先の組 (グループ「アルコール検知 (開発用)」。開発用の端末の検知はこちらへ届く) を扱うときの query */
-function alertMailQuery(dev: boolean): string {
+/** メールの宛先の組の種類。`alcohol` = グループ「アルコール検知」、`tenko-anomaly` = グループ「点呼の異常」(予定超過・日常点検の異常・安全判定の中断) */
+export type AlertMailKind = 'alcohol' | 'tenko-anomaly'
+
+/**
+ * 宛先の組を選ぶ query。「点呼の異常」は `?group=tenko-anomaly` (開発用の組は無い)。
+ * アルコール検知は開発用の組 (グループ「アルコール検知 (開発用)」。開発用の端末の検知はこちらへ届く) なら `?dev=1`
+ */
+function alertMailQuery(dev: boolean, kind: AlertMailKind = 'alcohol'): string {
+  if (kind === 'tenko-anomaly') return '?group=tenko-anomaly'
   return dev ? '?dev=1' : ''
 }
 
-/** アルコール検知メールの宛先の一覧 (alc-notify-worker の `GET /api/notify/alert-mail`) */
-export async function getAlertMailRecipients(scope: AlertMailScope, dev = false): Promise<{ group_exists: boolean, recipients: ApiAlertMailRecipient[] }> {
-  return request<{ group_exists: boolean, recipients: ApiAlertMailRecipient[] }>(`/api/notify/alert-mail${alertMailQuery(dev)}`, {}, scope)
+/** メールの宛先の一覧 (alc-notify-worker の `GET /api/notify/alert-mail`) */
+export async function getAlertMailRecipients(scope: AlertMailScope, dev = false, kind: AlertMailKind = 'alcohol'): Promise<{ group_exists: boolean, recipients: ApiAlertMailRecipient[] }> {
+  return request<{ group_exists: boolean, recipients: ApiAlertMailRecipient[] }>(`/api/notify/alert-mail${alertMailQuery(dev, kind)}`, {}, scope)
 }
 
-/** メールの宛先を足して「アルコール検知」に入れる (同じメールの宛先が居ればそれを入れる) */
-export async function addAlertMailRecipient(scope: AlertMailScope, body: { name: string, email: string }, dev = false): Promise<ApiAlertMailRecipient> {
-  return request<ApiAlertMailRecipient>(`/api/notify/alert-mail${alertMailQuery(dev)}`, {
+/** メールの宛先を足して組 (「アルコール検知」/「点呼の異常」) に入れる (同じメールの宛先が居ればそれを入れる) */
+export async function addAlertMailRecipient(scope: AlertMailScope, body: { name: string, email: string }, dev = false, kind: AlertMailKind = 'alcohol'): Promise<ApiAlertMailRecipient> {
+  return request<ApiAlertMailRecipient>(`/api/notify/alert-mail${alertMailQuery(dev, kind)}`, {
     method: 'POST',
     body: JSON.stringify(body),
   }, scope)
 }
 
-/** 宛先を「アルコール検知」に入れる / 外す */
-export async function setAlertMailMember(scope: AlertMailScope, recipientId: string, member: boolean, dev = false): Promise<void> {
-  await request<void>(`/api/notify/alert-mail/${encodeURIComponent(recipientId)}${alertMailQuery(dev)}`, {
+/** 宛先を組 (「アルコール検知」/「点呼の異常」) に入れる / 外す */
+export async function setAlertMailMember(scope: AlertMailScope, recipientId: string, member: boolean, dev = false, kind: AlertMailKind = 'alcohol'): Promise<void> {
+  await request<void>(`/api/notify/alert-mail/${encodeURIComponent(recipientId)}${alertMailQuery(dev, kind)}`, {
     method: 'PUT',
     body: JSON.stringify({ member }),
   }, scope)
