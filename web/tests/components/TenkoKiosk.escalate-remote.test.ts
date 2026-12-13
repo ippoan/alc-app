@@ -348,23 +348,22 @@ describe('TenkoKiosk — 体温・血圧の段に今日の血圧を出す (Refs 
     localStorage.setItem('alc-identity-face', 'cam')
   })
 
-  it('今日の血圧と測った時刻 (日本時間) を出す', async () => {
+  it('今日の血圧は下の「血圧」の枠 (BleStatus) へ渡し、上に 1 行では出さない', async () => {
     getTenkoSession.mockResolvedValue({ ...makeSession(), stand_bp: STAND_BP })
     const wrapper = await mountAtMedicalStep()
     expect(getTenkoSession).toHaveBeenCalledWith(SESSION_ID)
-    expect(wrapper.find('[data-testid="stand-bp"]').text()).toContain('今日の血圧 128/80 (07:12 測定)')
-    expect(wrapper.find('[data-testid="stand-bp-over"]').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'BleStatus' }).props('standBp')).toEqual(STAND_BP)
+    expect(wrapper.text()).not.toContain('今日の血圧 128/80')
     expect(wrapper.find('[data-testid="stand-bp-missing"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('平時の値から外れていたら赤字で、遠隔点呼に切り替わることを出す', async () => {
-    getTenkoSession.mockResolvedValue({ ...makeSession(), stand_bp: { ...STAND_BP, systolic: 168, diastolic: 104, over: true } })
+  it('平時の値から外れていても、その印ごと枠へ渡す (赤字は枠の側で出す)', async () => {
+    const over = { ...STAND_BP, systolic: 168, diastolic: 104, over: true }
+    getTenkoSession.mockResolvedValue({ ...makeSession(), stand_bp: over })
     const wrapper = await mountAtMedicalStep()
-    expect(wrapper.find('[data-testid="stand-bp"]').text()).toContain('今日の血圧 168/104')
-    const over = wrapper.find('[data-testid="stand-bp-over"]')
-    expect(over.text()).toBe('平時の値から外れています。このまま進むと遠隔点呼に切り替わります。')
-    expect(over.classes()).toContain('text-red-600')
+    expect(wrapper.findComponent({ name: 'BleStatus' }).props('standBp')).toEqual(over)
+    expect(wrapper.text()).not.toContain('今日の血圧 168/104')
     wrapper.unmount()
   })
 
