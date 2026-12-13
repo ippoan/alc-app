@@ -3,9 +3,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 // Mock api module
 const mockGetFaceData = vi.fn()
 const mockUpdateEmployeeFace = vi.fn()
+const mockGetEmployeeById = vi.fn()
 vi.mock('~/utils/api', () => ({
   getFaceData: (...args: any[]) => mockGetFaceData(...args),
   updateEmployeeFace: (...args: any[]) => mockUpdateEmployeeFace(...args),
+  getEmployeeById: (...args: any[]) => mockGetEmployeeById(...args),
 }))
 
 // Mock face-db module
@@ -38,6 +40,7 @@ describe('useFaceSync', () => {
   beforeEach(async () => {
     mockGetFaceData.mockReset()
     mockUpdateEmployeeFace.mockReset()
+    mockGetEmployeeById.mockReset()
     mockGetAllDescriptorsWithTimestamp.mockReset()
     mockBulkSaveFaceDescriptors.mockReset()
     // **同期の間引きは localStorage に刻まれる。** 消さないと 2 件目以降の
@@ -381,5 +384,69 @@ describe('useFaceSync', () => {
     expect(mockGetFaceData).toHaveBeenCalledTimes(1)
     expect(syncError.value).toBeNull()
     setItem.mockRestore()
+  })
+
+  describe('運行管理者席 (seat): 端末にだけある顔を席の鍵で上げる', () => {
+    const DAY = 24 * 60 * 60 * 1000
+
+    it('★ 全員の顔は取りに行かず、サーバーに顔が無い人だけ席の鍵で PUT する', async () => {
+      const { FACE_MODEL_VERSION } = await import('~/composables/useFaceDetection')
+      const now = Date.now()
+      mockGetAllDescriptorsWithTimestamp.mockResolvedValue([
+        { employeeId: UUID_1, descriptor: new Float32Array([0.5, 0.25]), updatedAt: now - DAY, modelVersion: FACE_MODEL_VERSION },
+        { employeeId: UUID_2, descriptor: new Float32Array([0.1]), updatedAt: now - 2 * DAY, modelVersion: FACE_MODEL_VERSION },
+      ])
+      mockGetEmployeeById.mockImplementation(async (id: string) => (id === UUID_1 ? { id, face_embedding_at: null } : { id, face_embedding_at: '2026-12-01T00:00:00Z' }))
+      mockUpdateEmployeeFace.mockResolvedValue({})
+
+      const { sync, lastSyncAt } = useFaceSync({ seat: () => true })
+      await sync()
+
+      expect(mockGetFaceData).not.toHaveBeenCalled()
+      expect(mockGetEmployeeById.mock.calls).toEqual([[UUID_1, 'manager-device'], [UUID_2, 'manager-device']])
+      expect(mockUpdateEmployeeFace).toHaveBeenCalledTimes(1)
+      expect(mockUpdateEmployeeFace).toHaveBeenCalledWith(UUID_1, undefined, [0.5, 0.25], FACE_MODEL_VERSION, 'manager-device')
+      expect(lastSyncAt.value).not.toBeNull()
+    })
+
+    it('★ 確かめるのは現行モデル・UUID・30 日以内の顔を新しい順に 20 人まで。1 人の失敗は残りを止めない', async () => {
+      const { FACE_MODEL_VERSION } = await import('~/composables/useFaceDetection')
+      const { SEAT_FACE_UPLOAD_MAX } = await import('~/composables/useFaceSync')
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const now = Date.now()
+      const recent = Array.from({ length: SEAT_FACE_UPLOAD_MAX + 1 }, (_, i) => ({
+        employeeId: `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`,
+        descriptor: new Float32Array([i]),
+        updatedAt: now - (i + 1) * 1000,
+        modelVersion: FACE_MODEL_VERSION,
+      }))
+      mockGetAllDescriptorsWithTimestamp.mockResolvedValue([
+        { employeeId: 'not-a-uuid', descriptor: new Float32Array([1]), updatedAt: now, modelVersion: FACE_MODEL_VERSION },
+        { employeeId: UUID_1, descriptor: new Float32Array([1]), updatedAt: now, modelVersion: 'old-model' },
+        { employeeId: UUID_2, descriptor: new Float32Array([1]), updatedAt: now - 31 * DAY, modelVersion: FACE_MODEL_VERSION },
+        ...[...recent].reverse(),
+      ])
+      mockGetEmployeeById.mockImplementation(async (id: string) => {
+        if (id === recent[0]!.employeeId) throw new Error('HTTP 401')
+        return { id, face_embedding_at: null }
+      })
+      mockUpdateEmployeeFace.mockResolvedValue({})
+
+      const { sync } = useFaceSync({ seat: () => true })
+      await sync()
+
+      const asked = mockGetEmployeeById.mock.calls.map(c => c[0])
+      expect(asked).toEqual(recent.slice(0, SEAT_FACE_UPLOAD_MAX).map(r => r.employeeId))
+      expect(mockUpdateEmployeeFace).toHaveBeenCalledTimes(SEAT_FACE_UPLOAD_MAX - 1)
+    })
+
+    it('seat が偽なら今までどおり全員の顔で同期する', async () => {
+      mockGetFaceData.mockResolvedValue([])
+      mockGetAllDescriptorsWithTimestamp.mockResolvedValue([])
+      const { sync } = useFaceSync({ seat: () => false })
+      await sync()
+      expect(mockGetFaceData).toHaveBeenCalledTimes(1)
+      expect(mockGetEmployeeById).not.toHaveBeenCalled()
+    })
   })
 })

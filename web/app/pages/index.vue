@@ -97,8 +97,9 @@ watch(isBpStation, (station, wasStation) => {
   void bpStationJwtGetter()
 }, { immediate: true })
 
-// 顔データ同期 (singleton)
-useFaceSync()
+// 顔データ同期 (singleton)。運行管理者席・点呼受付の画面で管理者ログインが無いときは、席の鍵で
+// 端末にだけある顔を上げる (席の鍵は全員の顔を読めない。Refs #975)
+useFaceSync({ seat: () => (activeRole.value === 'manager' || activeRole.value === 'tenko_desk') && !accessToken.value })
 
 // 警告デバイスの見張り (着信購読 + heartbeat)。ロールタブに関わらず始める —
 // 運行者タブで使う運行管理者 PC でも繋がるように (Refs #231)。ManagerAlarmBar は表示だけ
