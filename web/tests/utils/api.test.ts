@@ -175,6 +175,7 @@ import {
   listCamClipsEvents,
   listTenkoIdentityClips,
   fetchIdentityFacePhoto,
+  fetchEmployeeFacePhoto,
   createCamClipsClip,
   runCamClipsAuto,
 } from '~/utils/api'
@@ -4335,6 +4336,15 @@ describe.skipIf(isLive)('拠点カメラの録画 (alc-cam#2)', () => {
     globalThis.URL.createObjectURL = vi.fn(() => 'blob:face')
     await expect(fetchIdentityFacePhoto('i1', 'default')).resolves.toBe('blob:face')
     expect(mockFetch.mock.calls[0][0]).toMatch(/\/tenko\/identity-events\/i1\/face-photo$/)
+  })
+
+  it('社員の顔の登録の写真は employees の face-photo を取る。読めなければ null (Refs ippoan/alc-app#975)', async () => {
+    mockFetch.mockResolvedValueOnce(new Response(new Blob(['x']), { status: 200 }))
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:emp-face')
+    await expect(fetchEmployeeFacePhoto('e/1')).resolves.toBe('blob:emp-face')
+    expect(mockFetch.mock.calls[0][0]).toMatch(/\/employees\/e%2F1\/face-photo$/)
+    mockFetch.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    await expect(fetchEmployeeFacePhoto('e2')).resolves.toBeNull()
   })
 
   it('点呼の本人確認の録画は session_id を encode して GET する (Refs ippoan/alc-app#720)', async () => {
