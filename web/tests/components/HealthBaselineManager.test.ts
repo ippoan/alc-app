@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import HealthBaselineManager from '~/components/HealthBaselineManager.vue'
-import { createBaseline, listBaselines, updateBaseline } from '~/utils/api'
+import { createBaseline, getEmployees, listBaselines, updateBaseline } from '~/utils/api'
 
 // #333: 乗務員セレクトを EmployeeSearchSelect へ差し替え。ここは機械的に employees を
 // 渡すと「登録済みの乗務員」が再度選べてしまうため、unregisteredEmployees
@@ -120,6 +120,42 @@ describe('HealthBaselineManager — 血圧の有効時間', () => {
     await wrapper.find('[data-testid="edit-bp-minutes"]').setValue('90')
     await save()
     expect(updateBaseline).toHaveBeenLastCalledWith('emp-1', expect.objectContaining({ bp_validity_minutes: 90 }))
+    wrapper.unmount()
+  })
+})
+
+// 小タブ (Refs ippoan/alc-app#983): 登録済み・未登録 (自動で作る)・過去の記録。退職者は未登録に出さない
+describe('HealthBaselineManager — 小タブ', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('既定は登録済み。未登録は在籍者で基準値の無い人だけ (件数つき)、登録したら一覧を取り直す。過去の記録は在籍者全員', async () => {
+    vi.mocked(getEmployees).mockResolvedValue([
+      { id: 'emp-1', name: '山田太郎' },
+      { id: 'emp-2', name: '鈴木花子', retire_date: null },
+      { id: 'emp-3', name: '退職太郎', retire_date: '2026-01-31' },
+    ] as never)
+    vi.mocked(listBaselines).mockResolvedValue([{ id: 'b-1', employee_id: 'emp-1', baseline_systolic: 120, baseline_diastolic: 80, baseline_temperature: 36.5, systolic_tolerance: 10, diastolic_tolerance: 10, temperature_tolerance: 0.5, measurement_validity_minutes: 30 }] as never)
+    const wrapper = await mountSuspended(HealthBaselineManager)
+    await flush()
+    expect(wrapper.text()).toContain('登録数:')
+    expect(wrapper.find('[data-testid="baseline-subtab-draft"]').text()).toBe('未登録 (自動で作る) (1)')
+
+    await wrapper.find('[data-testid="baseline-subtab-draft"]').trigger('click')
+    const draft = wrapper.findComponent({ name: 'HealthBaselineDraft' })
+    expect(draft.props('employees').map((e: { id: string }) => e.id)).toEqual(['emp-2'])
+    expect(wrapper.text()).not.toContain('登録数:')
+    vi.mocked(listBaselines).mockClear()
+    draft.vm.$emit('registered')
+    await flush()
+    expect(listBaselines).toHaveBeenCalledTimes(1)
+
+    await wrapper.find('[data-testid="baseline-subtab-history"]').trigger('click')
+    const history = wrapper.findComponent({ name: 'HealthRecordHistory' })
+    expect(history.props('employees').map((e: { id: string }) => e.id)).toEqual(['emp-1', 'emp-2'])
+    expect(history.props('baselines')).toHaveLength(1)
+
+    await wrapper.find('[data-testid="baseline-subtab-registered"]').trigger('click')
+    expect(wrapper.text()).toContain('登録数:')
     wrapper.unmount()
   })
 })

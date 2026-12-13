@@ -20,11 +20,23 @@ function employeeName(id: string) {
   return employeeMap.value[id] || id.slice(0, 8)
 }
 
-// 未登録従業員
+// 在籍者 (退職日が空)
+const activeEmployees = computed(() => employees.value.filter(e => !e.retire_date))
+
+// 未登録従業員 (在籍者のうち基準値の行が無い人)
 const unregisteredEmployees = computed(() => {
   const registered = new Set(baselines.value.map(b => b.employee_id))
-  return employees.value.filter(e => !registered.has(e.id))
+  return activeEmployees.value.filter(e => !registered.has(e.id))
 })
+
+// 小タブ (Refs ippoan/alc-app#983)
+type SubTab = 'registered' | 'draft' | 'history'
+const subTab = ref<SubTab>('registered')
+const subTabs: { key: SubTab; label: string }[] = [
+  { key: 'registered', label: '登録済み' },
+  { key: 'draft', label: '未登録 (自動で作る)' },
+  { key: 'history', label: '過去の記録' },
+]
 
 async function fetchData() {
   isLoading.value = true
@@ -164,6 +176,22 @@ onMounted(() => { loadEmployees(); fetchData() })
 
 <template>
   <div>
+    <!-- 小タブ -->
+    <div class="flex gap-1 mb-4 border-b border-gray-200">
+      <button
+        v-for="t in subTabs"
+        :key="t.key"
+        :data-testid="`baseline-subtab-${t.key}`"
+        class="px-3 py-2 text-sm -mb-px border-b-2 transition-colors"
+        :class="subTab === t.key ? 'border-blue-600 text-blue-700 font-medium' : 'border-transparent text-gray-500 hover:text-gray-700'"
+        @click="subTab = t.key"
+      >{{ t.label }}<template v-if="t.key === 'draft'"> ({{ unregisteredEmployees.length }})</template></button>
+    </div>
+
+    <HealthBaselineDraft v-if="subTab === 'draft'" :employees="unregisteredEmployees" @registered="fetchData" />
+    <HealthRecordHistory v-else-if="subTab === 'history'" :employees="activeEmployees" :baselines="baselines" />
+
+    <div v-else>
     <!-- ヘッダ -->
     <div class="bg-white rounded-xl p-4 shadow-sm mb-4">
       <div class="flex items-center justify-between">
@@ -321,5 +349,6 @@ onMounted(() => { loadEmployees(); fetchData() })
 
     <!-- 空状態 -->
     <div v-else class="text-center py-8 text-gray-500">健康基準値が登録されていません</div>
+    </div>
   </div>
 </template>
