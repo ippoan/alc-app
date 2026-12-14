@@ -8,22 +8,28 @@
  *   (Refs ippoan/alc-app#1015)。押すと引いておいた行で (引き直さず) 顔認証 (`FaceIdentityOption` の auto) を出す。
  *   一致したら `verified` で引いた社員を渡す (親が `registerByEmployee(emp, 'face')` で席に覚えさせる)
  *
+ * - 「顔認証で選ぶ」: キーパッドの横に、`employees` のうち判定ができて顔が登録・承認済みの在籍者を社員番号順に並べる。
+ *   押すと番号を打たず・引かずにその人で顔認証を出す (Refs ippoan/alc-app#1015)
+ *
  * 顔認証を出している間は `active` を true で出す (親は指静脈の自動の照合と画面の読み込み直しを止める)。
  */
 import type { ApiEmployee } from '~/types'
-import { findItTenkoManagerByCode, type ItTenkoManagerLookupResult } from '~/composables/useItTenkoManager'
+import { canJudge, findItTenkoManagerByCode, type ItTenkoManagerLookupResult } from '~/composables/useItTenkoManager'
 import { checkFaceApproval } from '~/utils/face-approval'
+import { inService } from '~/utils/employee-in-service'
 
 /** 番号を打ち終えてから引きに行くまで (打っている途中の番号で引かない) */
 const LOOKUP_DELAY_MS = 300
 
 const code = defineModel<string>({ default: '' })
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   /** 社員番号だけで登録するボタンの文言 */
   submitLabel?: string
   /** ボタンを押せない (親が登録の照会中など) */
   disabled?: boolean
-}>(), { submitLabel: '登録', disabled: false })
+  /** 席の鍵で読んだ社員一覧 (読み込み中は undefined、取れなかったら null) */
+  employees?: ApiEmployee[] | null
+}>(), { submitLabel: '登録', disabled: false, employees: undefined })
 const emit = defineEmits<{
   /** 社員番号だけで登録する */
   submit: [code: string]
@@ -50,6 +56,18 @@ const faceBlockedReason = computed(() => {
 })
 /** 顔認証で確かめられる運行管理者 (引けた・権限がある・顔が登録・承認済み) */
 const faceReady = computed(() => lookup.value?.ok && !faceBlockedReason.value ? lookup.value.employee : null)
+
+/** 顔認証で選べる運行管理者 (判定ができる・顔が登録・承認済み・在籍)。社員番号順、番号の無い人は後ろ */
+const faceManagers = computed(() => {
+  if (!props.employees) return []
+  const today = new Date().toLocaleDateString('sv-SE')
+  return props.employees
+    .filter(e => canJudge(e) && checkFaceApproval(e).kind === 'require_face' && inService(e, today))
+    .sort((a, b) => {
+      if (!a.code || !b.code) return (a.code ? 0 : 1) - (b.code ? 0 : 1)
+      return a.code.localeCompare(b.code, 'ja', { numeric: true })
+    })
+})
 
 let lookupTimer: ReturnType<typeof setTimeout> | null = null
 /** 番号が変わったら古い照会の結果を捨てる */
@@ -81,6 +99,11 @@ watch(faceEmployee, e => emit('active', e !== null))
 /** 「顔認証で登録」(引いておいた行で始める。引き直さない) */
 function startFace() {
   faceEmployee.value = faceReady.value
+}
+
+/** 一覧から選んだ人で顔認証を始める (番号は引かない) */
+function pickFace(e: ApiEmployee) {
+  faceEmployee.value = e
 }
 
 function onVerified() {
@@ -119,27 +142,52 @@ onBeforeUnmount(() => {
         番号を打ち直す
       </button>
     </template>
-    <template v-else>
-      <EmployeeCodeKeypad v-model="code" :show-submit="false" />
-      <div class="mt-2 grid grid-cols-2 gap-2">
-        <button
-          data-testid="it-manager-code-submit"
-          :disabled="disabled || !code.trim()"
-          class="px-4 py-3 bg-white border border-blue-600 text-blue-700 rounded-xl font-medium disabled:opacity-50 hover:bg-blue-50 transition-colors"
-          @click="emit('submit', code)"
-        >
-          {{ submitLabel }}
-        </button>
-        <button
-          data-testid="it-manager-face-start"
-          :disabled="disabled || !faceReady"
-          class="px-4 py-3 bg-blue-600 text-white rounded-xl font-medium disabled:opacity-50 hover:bg-blue-700 transition-colors"
-          @click="startFace"
-        >
-          {{ lookingUp ? '確認中…' : '顔認証で登録' }}
-        </button>
+    <div v-else class="grid gap-3 sm:grid-cols-2 items-start">
+      <div>
+        <EmployeeCodeKeypad v-model="code" :show-submit="false" />
+        <div class="mt-2 grid grid-cols-2 gap-2">
+          <button
+            data-testid="it-manager-code-submit"
+            :disabled="disabled || !code.trim()"
+            class="px-4 py-3 bg-white border border-blue-600 text-blue-700 rounded-xl font-medium disabled:opacity-50 hover:bg-blue-50 transition-colors"
+            @click="emit('submit', code)"
+          >
+            {{ submitLabel }}
+          </button>
+          <button
+            data-testid="it-manager-face-start"
+            :disabled="disabled || !faceReady"
+            class="px-4 py-3 bg-blue-600 text-white rounded-xl font-medium disabled:opacity-50 hover:bg-blue-700 transition-colors"
+            @click="startFace"
+          >
+            {{ lookingUp ? '確認中…' : '顔認証で登録' }}
+          </button>
+        </div>
+        <p v-if="faceBlockedReason" class="mt-2 text-sm text-red-700" data-testid="it-manager-face-lookup-error">{{ faceBlockedReason }}</p>
       </div>
-      <p v-if="faceBlockedReason" class="mt-2 text-sm text-red-700" data-testid="it-manager-face-lookup-error">{{ faceBlockedReason }}</p>
-    </template>
+      <div data-testid="it-manager-face-list" class="rounded-xl border border-dashed border-gray-200 p-2">
+        <p class="mb-2 text-sm font-semibold text-gray-700">顔認証で選ぶ</p>
+        <p v-if="employees === undefined" class="text-sm text-gray-500">読み込み中…</p>
+        <p v-else-if="employees === null" data-testid="it-manager-face-list-error" class="text-sm text-red-600">
+          運行管理者の一覧を取れませんでした
+        </p>
+        <p v-else-if="!faceManagers.length" data-testid="it-manager-face-list-empty" class="text-sm text-gray-500">
+          顔認証が登録済みの運行管理者はいません
+        </p>
+        <div v-else class="flex flex-col gap-2 max-h-80 overflow-y-auto">
+          <button
+            v-for="e in faceManagers"
+            :key="e.id"
+            data-testid="it-manager-face-pick"
+            :disabled="disabled"
+            class="flex items-baseline justify-between gap-2 px-3 py-2 rounded-lg border border-gray-200 bg-white text-left hover:bg-blue-50 disabled:opacity-50 transition-colors"
+            @click="pickFace(e)"
+          >
+            <span class="font-medium text-gray-900">{{ e.name }}</span>
+            <span class="text-sm text-gray-500 tabular-nums">{{ e.code }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
