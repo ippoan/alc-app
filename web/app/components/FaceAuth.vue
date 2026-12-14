@@ -327,7 +327,9 @@ function updateChecks(result: any) {
 
   // 目を閉じて → 開けての間は、目を閉じると揺れる検出の値 (信頼度・距離・正面・特徴量) を段に入った時点の OK のまま保つ。
   // 札・距離の帯・案内帯は seen を読むので、seen も同じ間は保つ (顔の数だけは毎フレーム見る。Refs ippoan/alc-app#1015)
+  // 目を開け直した後、取り直した特徴量が届くまでも同じく保つ (顔サイズの幅は 50px しかなく、開けた拍子に外れて札が NG に戻っていた)
   const holding = eye.value.phase === 'close' || eye.value.phase === 'open'
+    || (eye.value.phase === 'done' && !lastGoodEmbedding.value)
 
   const face = result.face?.[0]
   if (face) sawFace = true
