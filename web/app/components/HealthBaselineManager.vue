@@ -2,6 +2,7 @@
 import type { EmployeeHealthBaseline, CreateHealthBaseline, UpdateHealthBaseline, ApiEmployee } from '~/types'
 import { listBaselines, createBaseline, updateBaseline, deleteBaseline, getEmployees } from '~/utils/api'
 import { DEFAULT_TOLERANCES } from '~/utils/health-baseline-draft'
+import { toCsv, saveCsv } from '~/utils/csv'
 
 const baselines = ref<EmployeeHealthBaseline[]>([])
 const isLoading = ref(false)
@@ -168,6 +169,27 @@ async function handleDelete(employeeId: string) {
   }
 }
 
+// CSV (Refs yhonda-ohishi-alc/alc-app#676。1 行 = 1 運転者。画面にある基準値と従業員一覧から組み立てる)
+const CSV_HEADER = ['社員番号', '氏名', '最高血圧 基準', '最高血圧 許容幅', '最低血圧 基準', '最低血圧 許容幅', '体温 基準', '体温 許容幅', '体温の有効時間 (分)', '血圧の有効時間', '更新日時']
+/** 日本時間の `YYYY-MM-DD HH:MM:SS` */
+function jstDateTime(iso: string): string {
+  return new Date(iso).toLocaleString('sv-SE', { timeZone: 'Asia/Tokyo' })
+}
+function downloadCsv() {
+  const codeMap = Object.fromEntries(employees.value.map(e => [e.id, e.code]))
+  const rows = baselines.value.map(b => [
+    codeMap[b.employee_id],
+    employeeName(b.employee_id),
+    b.baseline_systolic, b.systolic_tolerance,
+    b.baseline_diastolic, b.diastolic_tolerance,
+    b.baseline_temperature, b.temperature_tolerance,
+    b.measurement_validity_minutes,
+    bpLabel(b.bp_validity_minutes),
+    jstDateTime(b.updated_at),
+  ])
+  saveCsv(toCsv([CSV_HEADER, ...rows]), `健康基準_${jstDateTime(new Date().toISOString()).slice(0, 10)}.csv`)
+}
+
 onMounted(() => { loadEmployees(); fetchData() })
 </script>
 
@@ -200,6 +222,7 @@ onMounted(() => { loadEmployees(); fetchData() })
             class="px-3 py-1.5 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 transition-colors"
             @click="showForm = !showForm; if (showForm) resetForm()"
           >{{ showForm ? '閉じる' : '+ 新規作成' }}</button>
+          <button data-testid="baseline-csv" :disabled="baselines.length === 0" class="px-3 py-1.5 border border-gray-300 text-gray-700 rounded-lg text-sm hover:bg-gray-50 transition-colors disabled:opacity-50" @click="downloadCsv">CSV</button>
           <button class="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 transition-colors" @click="fetchData">更新</button>
         </div>
       </div>
