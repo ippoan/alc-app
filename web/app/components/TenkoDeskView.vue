@@ -4,7 +4,8 @@
  *
  * 画面は IT点呼 の受け画面 (`TenkoItAdminView`) そのもので、着信の一覧に遠隔点呼の部屋も「遠隔」の行として並べる
  * (「行で IT か遠隔かわかればよくね」)。遠隔の行の「通話する」は、埋め込んだ `TenkoRemoteAdminView` (自前の一覧は
- * 出さない) が受け持つ — 通話前の指静脈の確認・全画面の通話・判定は今までの遠隔点呼と同じ。
+ * 出さない) が受け持つ — 全画面の通話・判定は今までの遠隔点呼と同じ。通話前の本人確認は IT点呼 と同じ席の確認を
+ * 通し、そこで生体 (顔・指静脈) で確かめた人なら遠隔点呼では確かめ直さない (Refs ippoan/alc-app#1015)。
  *
  * 最上段の役割タブ `tenko_desk` に置く。IT点呼 と同じく**ログインなし**。判定者は今までどおり別々
  * (IT点呼 は席に登録した運行管理者、遠隔点呼は通話前に指静脈で確かめた運行管理者)。
@@ -12,13 +13,24 @@
  * 2 つは同じマイク・カメラと指静脈の機器を使うので、片方が通話中・確認中の間はもう片方を止める
  * (`busy` を受けて相手に `blocked` を渡す)。
  */
+import type { ApiEmployee } from '~/types'
 import { splitRooms } from '~/utils/it-tenko'
 
 const { activeRooms } = useActiveRooms()
 const remoteRooms = computed(() => splitRooms(activeRooms.value).remote)
 const remoteBusy = ref(false)
 const itBusy = ref(false)
-const remote = ref<{ requestCall: (roomId: string) => void } | null>(null)
+const remote = ref<{ requestCall: (roomId: string, manager?: ApiEmployee) => unknown } | null>(null)
+
+/**
+ * 遠隔の行の「通話する」。席の確認 (顔・指静脈・社員番号) を通った後に来る。生体で確かめた運行管理者が渡されたら、
+ * 遠隔点呼は確かめ直さずに通話を始める (Refs ippoan/alc-app#1015)。席の busy が遠隔の `blocked` から
+ * 下りるのを待ってから渡す
+ */
+async function onRemoteCall(roomId: string, manager?: ApiEmployee) {
+  await nextTick()
+  remote.value?.requestCall(roomId, manager)
+}
 </script>
 
 <template>
@@ -28,7 +40,7 @@ const remote = ref<{ requestCall: (roomId: string) => void } | null>(null)
       :blocked="remoteBusy"
       :remote-rooms="remoteRooms"
       @busy="itBusy = $event"
-      @remote-call="roomId => remote?.requestCall(roomId)"
+      @remote-call="onRemoteCall"
     />
   </div>
 </template>
