@@ -247,6 +247,9 @@ function statusColor(m: ApiMeasurement) {
             <span class="font-mono font-medium text-gray-700">{{ measurement.pulse }} bpm</span>
           </div>
         </div>
+
+        <!-- 呼び出し側が足す節 (測定一覧の点呼タブは点呼の全項目と本人確認の写真。Refs yhonda-ohishi-alc/alc-app#676) -->
+        <slot />
       </div>
     </div>
   </div>

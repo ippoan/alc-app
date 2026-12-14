@@ -14,13 +14,14 @@
 // ★ 点呼タブ (`scope='tenko'`) だけは軸が違う (Refs #793): hub_measurements に書くのは CoreS3 ハブの
 // 拠点 (釧路) だけで、北九州・本社の点呼はそこに無い。だから 1 行 = 1 点呼を `GET /api/tenko/sessions`
 // から引き、ハブの測定はそのページの時間帯でまとめて引いて、結ばれた点呼の明細として付ける。
-import { getEmployees, getMeasurement, getMeasurements, getTenkoOffices, listHubMeasurements, listTenkoSessions, type RequestTokenScope } from '~/utils/api'
+import { downloadTenkoRecordsCsv, getEmployees, getMeasurement, getMeasurements, getTenkoOffices, listHubMeasurements, listTenkoSessions, type RequestTokenScope } from '~/utils/api'
 import { toCsv, saveCsv } from '~/utils/csv'
 import { readAlcohol, alcoholResultLabel, alcoholResultClass, type AlcoholPayload } from '~/utils/alcohol'
 import { HUB_MEASUREMENT_KINDS, type ApiEmployee, type ApiMeasurement, type HubMeasurement, type HubMeasurementsResponse, type TenkoOffice, type TenkoSession } from '~/types'
 import { isKeyDeviceId } from '~/utils/device-name'
 import { tenkoMethodLabel } from '~/utils/tenko-type'
 import { isTenkoAborted } from '~/utils/tenko-status'
+import { uniqueTenkoLocation } from '~/utils/tenko-location'
 import { IDENTITY_METHOD, IT_TENKO_METHOD, NORMAL_TENKO_METHOD } from '~/utils/it-tenko'
 
 const PAGE_SIZE = 50
@@ -153,6 +154,8 @@ interface SessionRow {
   executor: { judgedBy: string | null, resumedBy: string | null, responsible: string | null }
   /** 一覧に出す点呼者 (点呼タブの行だけ。乗務員一覧が届いてから {@link executorOf} で当て直す)。取れなければ null */
   executorName: string | null
+  /** 点呼そのもの (点呼タブの行だけ)。測定詳細・行の展開に点呼の全項目を出す ({@link TenkoSessionFacts}) */
+  session?: TenkoSession
 }
 
 /**
@@ -274,7 +277,7 @@ function addItem(row: SessionRow, item: HubMeasurement) {
   if (item.kind === KIND_TIMECARD && !row.card) row.card = readCard(item.payload)
   // 点呼に結ばれているのは測定 (アルコール・体温など) の行だけ。どれか 1 行に在れば採る
   if (item.tenko_method && !row.tenkoMethod) row.tenkoMethod = tenkoMethodLabel(item.tenko_method, item.manager_judgment_method)
-  if (item.tenko_location && !row.tenkoLocation) row.tenkoLocation = item.tenko_location
+  if (item.tenko_location && !row.tenkoLocation) row.tenkoLocation = uniqueTenkoLocation(item.tenko_location)
   if (item.measurement_status && !row.measurementStatus) row.measurementStatus = item.measurement_status
   if (item.tenko_session_id && !row.tenkoSessionId) {
     row.tenkoSessionId = item.tenko_session_id
@@ -314,7 +317,7 @@ function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
     medicalSkipped: s.medical_skipped === true,
     card: null,
     tenkoMethod: tenkoMethodLabel(s.tenko_method, s.manager_judgment_method),
-    tenkoLocation: s.location ?? null,
+    tenkoLocation: uniqueTenkoLocation(s.location),
     measurementStatus: null,
     tenkoSessionId: s.id,
     tenkoSessionStatus: s.status,
@@ -326,6 +329,7 @@ function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
       responsible: s.responsible_manager_name ?? null,
     },
     executorName: null,
+    session: s,
   }
   for (const item of hub) addItem(row, item)
   return row
@@ -535,6 +539,11 @@ function executorOf(row: SessionRow): string | null {
   return judged || e.resumedBy || e.responsible || null
 }
 
+/** 判定した運行管理者の氏名 (乗務員一覧で引く)。引けなければ null */
+function judgedByNameOf(s: TenkoSession): string | null {
+  return s.manager_judgment_by ? (employeeById.value.get(s.manager_judgment_by)?.name ?? null) : null
+}
+
 /** CSV の体温の欄。測っていれば値、体温の段をスキップした点呼は「スキップ」、どちらでもなければ空 */
 function temperatureText(row: SessionRow): string {
   if (row.temperature !== null) return row.temperature.toFixed(1)
@@ -556,6 +565,8 @@ function deviceLabel(row: SessionRow): string {
 const measurementLookup = ref<Map<string, { loading: boolean, error: string | null }>>(new Map())
 const selectedMeasurement = ref<ApiMeasurement | null>(null)
 const selectedEmployeeName = ref('')
+/** 測定詳細に出す点呼 (点呼タブの行だけ)。点呼に結ばれない測定は null で、点呼の節を出さない */
+const selectedSession = ref<TenkoSession | null>(null)
 
 const MEASUREMENT_LOOKUP_WINDOW_MS = 15 * 60 * 1000
 
@@ -575,6 +586,7 @@ async function openMeasurementForRow(row: SessionRow) {
       const m = await getMeasurement(row.measurementId, apiScope.value)
       setLookupState(row.key, { loading: false, error: null })
       selectedEmployeeName.value = employee.name
+      selectedSession.value = row.session ?? null
       selectedMeasurement.value = m
       return
     }
@@ -595,6 +607,7 @@ async function openMeasurementForRow(row: SessionRow) {
     })
     setLookupState(row.key, { loading: false, error: null })
     selectedEmployeeName.value = employee.name
+    selectedSession.value = row.session ?? null
     selectedMeasurement.value = nearest
   }
   catch {
@@ -613,6 +626,7 @@ const pageLabel = computed(() => {
 })
 
 // --- CSV 出力 (今の絞り込みの全ページ。画面と同じく 1 回の点呼を 1 行に畳む) ---
+// 点呼タブは画面で列を組み立てず、点呼の記録の CSV (`GET /api/tenko/records/csv`。点呼の全項目) をそのまま落とす
 
 /** 1 回に引く点呼の数 (API の上限) と、引くページ数の上限 (止まらない取得を防ぐ) */
 const CSV_PAGE_SIZE = 200
@@ -630,8 +644,6 @@ function csvRow(row: SessionRow): (string | number | null)[] {
     emp?.name ?? (row.license && !row.employeeId ? '未登録' : ''),
     emp?.code ?? '',
     incompleteReason(row) ? `未完了 (${incompleteReason(row)})` : row.tenkoMethod,
-    // 点呼者は点呼タブだけ (ハブの測定タブの CSV の列は変えない)
-    ...(props.scope === 'tenko' ? [executorOf(row) ?? ''] : []),
     row.tenkoLocation,
     license ? formatLicenseDate(license.expiry) : '',
     alcohol?.value != null && alcohol.result !== 'error' ? alcohol.value.toFixed(3) : '',
@@ -641,33 +653,24 @@ function csvRow(row: SessionRow): (string | number | null)[] {
 }
 
 const CSV_HEADER = ['受信日時', '端末', '乗務員', '社員番号', '区分', '実施場所', '免許 有効期限', 'アルコール (mg/L)', '判定', '体温 (℃)']
-/** 点呼タブの CSV の見出し (区分の右に点呼者) */
-const CSV_HEADER_TENKO = [...CSV_HEADER.slice(0, 5), '点呼者', ...CSV_HEADER.slice(5)]
 
 async function downloadCsv() {
   isDownloading.value = true
   error.value = null
   try {
-    let rows: SessionRow[]
     if (props.scope === 'tenko') {
-      rows = []
-      for (let page = 1; page <= CSV_MAX_PAGES; page++) {
-        const res = await fetchTenkoPage(page, CSV_PAGE_SIZE)
-        rows.push(...res.rows)
-        if (!res.hasMore) break
-      }
+      // 点呼の記録の CSV は端末・営業所で絞れない (期間だけ渡す)
+      await downloadTenkoRecordsCsv({ date_from: toIso(from.value), date_to: toIso(to.value) }, apiScope.value)
+      return
     }
-    else {
-      const all: HubMeasurement[] = []
-      for (let page = 0; page < CSV_MAX_PAGES; page++) {
-        const res = await fetchPage(page * CSV_PAGE_SIZE, CSV_PAGE_SIZE)
-        all.push(...res.items)
-        if (!res.has_more) break
-      }
-      rows = foldSessions(all)
+    const all: HubMeasurement[] = []
+    for (let page = 0; page < CSV_MAX_PAGES; page++) {
+      const res = await fetchPage(page * CSV_PAGE_SIZE, CSV_PAGE_SIZE)
+      all.push(...res.items)
+      if (!res.has_more) break
     }
     const stamp = new Date().toISOString().slice(0, 10)
-    saveCsv(toCsv([props.scope === 'tenko' ? CSV_HEADER_TENKO : CSV_HEADER, ...rows.map(csvRow)]), `点呼_${stamp}.csv`)
+    saveCsv(toCsv([CSV_HEADER, ...foldSessions(all).map(csvRow)]), `点呼_${stamp}.csv`)
   }
   catch (e) {
     error.value = e instanceof Error ? e.message : 'CSV の出力に失敗しました'
@@ -838,6 +841,7 @@ onMounted(() => {
               <th v-if="scope !== 'timecard'" class="px-2 py-2 text-left text-gray-500">区分</th>
               <th v-if="scope === 'tenko'" class="px-2 py-2 text-left text-gray-500">点呼者</th>
               <th v-if="scope !== 'timecard'" class="px-2 py-2 text-left text-gray-500">実施場所</th>
+              <th v-if="scope === 'tenko'" class="px-2 py-2 text-left text-gray-500">車番</th>
               <th class="px-2 py-2 text-left text-gray-500">免許 有効期限</th>
               <th class="px-2 py-2 text-left text-gray-500">アルコール</th>
               <th class="px-2 py-2 text-left text-gray-500">体温</th>
@@ -877,6 +881,9 @@ onMounted(() => {
                 </td>
                 <td v-if="scope !== 'timecard'" class="px-2 py-2 whitespace-nowrap text-gray-700" data-testid="hub-tenko-location">
                   {{ row.tenkoLocation ?? '—' }}
+                </td>
+                <td v-if="scope === 'tenko'" class="px-2 py-2 whitespace-nowrap text-gray-700" data-testid="hub-tenko-vehicle">
+                  {{ row.session?.vehicle_number || '—' }}
                 </td>
                 <td class="px-2 py-2 whitespace-nowrap text-gray-700">
                   <template v-if="row.license">
@@ -924,7 +931,7 @@ onMounted(() => {
                 <td class="px-2 py-2">
                   <div class="flex flex-col items-start gap-1">
                     <button class="text-blue-600 hover:underline text-xs" @click="toggle(row.key)">
-                      {{ expanded.has(row.key) ? '閉じる' : `JSON を表示 (${row.items.length})` }}
+                      {{ expanded.has(row.key) ? '閉じる' : row.session ? `詳細・JSON を表示 (${row.items.length})` : `JSON を表示 (${row.items.length})` }}
                     </button>
                     <button
                       v-if="employeeOf(row)"
@@ -952,7 +959,12 @@ onMounted(() => {
                 </td>
               </tr>
               <tr v-if="expanded.has(row.key)" class="bg-gray-50">
-                <td :colspan="(scope === 'tenko' ? 11 : scope === 'timecard' ? 9 : 11) + (showActions ? 1 : 0)" class="px-2 py-2">
+                <td :colspan="(scope === 'tenko' ? 12 : scope === 'timecard' ? 9 : 11) + (showActions ? 1 : 0)" class="px-2 py-2">
+                  <!-- 点呼の全項目と本人確認の写真 (点呼タブの行だけ。測定詳細と同じ部品) -->
+                  <div v-if="row.session" class="mb-3 space-y-3" data-testid="hub-tenko-facts">
+                    <TenkoSessionFacts :session="row.session" :scope="apiScope" :judged-by-name="judgedByNameOf(row.session)" with-report />
+                    <TenkoIdentityClips :session-id="row.session.id" :scope="apiScope" />
+                  </div>
                   <div v-for="item in row.items" :key="item.id" class="mb-2 last:mb-0">
                     <div class="text-xs text-gray-500">
                       {{ item.kind }} / seq {{ item.seq }} / 端末計時 {{ formatDateTime(item.recorded_at) }}
@@ -996,6 +1008,13 @@ onMounted(() => {
       :scope="apiScope"
       @close="selectedMeasurement = null"
       @updated="selectedMeasurement = $event"
-    />
+    >
+      <!-- 点呼の全項目と本人確認の写真 (点呼タブの行だけ) -->
+      <div v-if="selectedSession" class="space-y-3 border-t border-gray-100 pt-4" data-testid="measurement-detail-tenko">
+        <p class="text-xs text-gray-400 font-medium">点呼</p>
+        <TenkoSessionFacts :key="`facts-${selectedSession.id}`" :session="selectedSession" :scope="apiScope" :judged-by-name="judgedByNameOf(selectedSession)" with-report />
+        <TenkoIdentityClips :key="`clips-${selectedSession.id}`" :session-id="selectedSession.id" :scope="apiScope" />
+      </div>
+    </MeasurementDetail>
   </div>
 </template>

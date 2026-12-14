@@ -8,7 +8,7 @@ import type {
   TenkoOffice, TenkoOfficeInput, TenkoOfficesResponse, SeatManagerMethod, SeatManagerChangesQuery, SeatManagerChangesResponse, TenkoCompany, TenkoCompanyInput, TenkoConsignment, TenkoConsignmentInput, InPersonScope, VehicleCandidate,
   TenkoRemoteEscalationReason,
   TenkoSessionFilter, TenkoSessionsResponse,
-  TenkoRecordFilter,
+  TenkoRecordFilter, TenkoRecord,
   WebhookConfig, CreateWebhookConfig, WebhookDelivery,
   TenkoDashboard,
   EmployeeHealthBaseline, CreateHealthBaseline, UpdateHealthBaseline,
@@ -3343,6 +3343,39 @@ export function apiErrorMessage(e: unknown): string | null {
 }
 
 // --- レコード ---
+
+/**
+ * 点呼の記録の一覧 (`GET /api/tenko/records`。記録の新しい順)。絞り込みは社員・種別・状態・記録日時だけで、
+ * 点呼 (session_id) では絞れない — 1 件が要るときは {@link findTenkoRecordForSession} を使う
+ */
+export async function listTenkoRecords(
+  filter: TenkoRecordFilter = {},
+  scope: RequestTokenScope = 'default',
+): Promise<{ records: TenkoRecord[], total: number, page: number, per_page: number }> {
+  return request(`/api/tenko/records${toParams(filter)}`, {}, scope)
+}
+
+/** 記録は点呼の終わり (完了・取消) に作られる。点呼の最後の更新からこの幅の中で探す */
+const RECORD_LOOKUP_MARGIN_MS = 10 * 60 * 1000
+
+/**
+ * 点呼 1 件の記録 (指示事項など、点呼のセッションに無い欄を持つ)。1 件を引く口は無いので、
+ * 同じ乗務員・点呼の時間帯の一覧から session_id が一致するものを採る。無ければ null
+ */
+export async function findTenkoRecordForSession(
+  session: Pick<TenkoSession, 'id' | 'employee_id' | 'created_at' | 'updated_at' | 'completed_at'>,
+  scope: RequestTokenScope = 'default',
+): Promise<TenkoRecord | null> {
+  const start = new Date(session.created_at).getTime() - RECORD_LOOKUP_MARGIN_MS
+  const end = Math.max(new Date(session.updated_at).getTime(), new Date(session.completed_at ?? session.updated_at).getTime()) + RECORD_LOOKUP_MARGIN_MS
+  const res = await listTenkoRecords({
+    employee_id: session.employee_id,
+    date_from: new Date(start).toISOString(),
+    date_to: new Date(end).toISOString(),
+    per_page: 100,
+  }, scope)
+  return res.records.find(r => r.session_id === session.id) ?? null
+}
 
 export async function downloadTenkoRecordsCsv(filter: TenkoRecordFilter = {}, scope: RequestTokenScope = 'default'): Promise<void> {
   await downloadCsv(`/api/tenko/records/csv${toParams(filter)}`, 'tenko-records.csv', scope)
