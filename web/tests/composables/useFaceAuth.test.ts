@@ -131,7 +131,8 @@ describe('useFaceAuth', () => {
       const { verify } = useFaceAuth()
       const result = await verify('emp-1', VIDEO)
 
-      expect(result).toEqual({ verified: false, similarity: 0 })
+      // 照合していない印 (0 は一致度ではない。Refs ippoan/alc-app#1015)
+      expect(result).toEqual({ verified: false, similarity: 0, noTemplate: true })
       expect(mockLoad).toHaveBeenCalled()
       expect(consoleSpy).toHaveBeenCalled()
       consoleSpy.mockRestore()

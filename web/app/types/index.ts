@@ -6,6 +6,8 @@ export interface FaceAuthResult {
   verified: boolean
   similarity: number
   snapshot?: Blob
+  /** 端末にこの人の顔のデータが無く、照合していない (`similarity` の 0 は一致度ではない。Refs ippoan/alc-app#1015) */
+  noTemplate?: boolean
   /** 顔が未登録でスキップした本人確認 (顔写真は無い。Refs ippoan/alc-app-s3#135) */
   skipped?: boolean
   /** 本人確認の方法 (指静脈で置き換えたときは `vein`。無ければ顔認証) */

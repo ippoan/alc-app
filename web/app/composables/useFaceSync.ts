@@ -3,11 +3,12 @@ import {
   getAllDescriptorsWithTimestamp,
   bulkSaveFaceDescriptors,
 } from '~/utils/face-db'
-import { getEmployeeById, getFaceData, updateEmployeeFace } from '~/utils/api'
+import { getEmployeeById, getFaceData, updateEmployeeFace, type RequestTokenScope } from '~/utils/api'
 import { FACE_MODEL_VERSION } from '~/composables/useFaceDetection'
 
-// モジュールスコープ: 複数コンポーネントから同時に sync() が走らないようにする
-let globalSyncing = false
+// モジュールスコープ: 複数コンポーネントから同時に sync() が走らないようにする。
+// 走っている同期の終わりを `force` の呼び出しが待てるよう、Promise で持つ (Refs ippoan/alc-app#1015)
+let globalSyncing: Promise<void> | null = null
 
 /**
  * 再同期の下限間隔。**これ以内の `sync()` は何も取りに行かない。**
@@ -128,12 +129,30 @@ export function useFaceSync(config?: { seat?: () => boolean }) {
    * `force: true` は**ここで最新でないと困る場所だけ**に付ける。いま付けているのは
    * 管理者の入口 (`RoleAuthGate`) — あちらの顔認証は必須でスキップの逃げ道が無く、
    * 古いデータで落とすと**管理者が入れなくなる**。
+   *
+   * 別の同期が走っているとき、`force` でなければ待たずに戻る。`force` はその終わりを待ってから
+   * 自分の同期を走らせる — 席の画面では、席の同期 (アップロードだけ) と重なると顔を取り直さないまま
+   * 顔認証へ進んでしまうため (Refs ippoan/alc-app#1015)。
+   *
+   * `scope` は顔データ (`GET /api/employees/face-data`) を取る鍵。運行管理者席は `manager-device`
    */
-  async function sync(options?: { force?: boolean }) {
-    if (globalSyncing) return
-    // **間引きは globalSyncing の後** — 走っている同期を待たない挙動は従来どおり
+  async function sync(options?: { force?: boolean; scope?: RequestTokenScope }) {
+    while (globalSyncing) {
+      if (!options?.force) return
+      await globalSyncing
+    }
     if (!options?.force && Date.now() - readLastSyncAt() < MIN_SYNC_INTERVAL_MS) return
-    globalSyncing = true
+    const running = run(options?.scope)
+    globalSyncing = running
+    try {
+      await running
+    }
+    finally {
+      globalSyncing = null
+    }
+  }
+
+  async function run(scope: RequestTokenScope | undefined) {
     isSyncing.value = true
     syncError.value = null
 
@@ -147,7 +166,7 @@ export function useFaceSync(config?: { seat?: () => boolean }) {
         return
       }
       // 1. サーバーの顔データ取得
-      const serverData = await getFaceData()
+      const serverData = await getFaceData(scope)
       console.log(`[FaceSync] server: ${serverData.length} 件 (approved)`, serverData.map(e => ({ id: e.id.slice(0, 8), status: e.face_approval_status, ts: e.face_embedding_at })))
 
       // 2. ローカルの顔データ取得
@@ -218,7 +237,6 @@ export function useFaceSync(config?: { seat?: () => boolean }) {
       console.error('[FaceSync] sync error:', e)
     } finally {
       isSyncing.value = false
-      globalSyncing = false
     }
   }
 

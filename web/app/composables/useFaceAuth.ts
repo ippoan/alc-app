@@ -43,7 +43,7 @@ export function useFaceAuth() {
     const stored = await getFaceDescriptor(employeeId, FACE_MODEL_VERSION)
     if (!stored) {
       console.warn(`[FaceAuth] verify: no stored embedding for ${employeeId.slice(0, 8)} (modelVersion=${FACE_MODEL_VERSION})`)
-      return { verified: false, similarity: 0 }
+      return { verified: false, similarity: 0, noTemplate: true }
     }
 
     let embArr: number[]

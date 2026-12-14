@@ -73,8 +73,8 @@ async function start() {
       error.value = `${approval.message}。指静脈で本人確認してください`
       return
     }
-    // 古い顔データで落とさないよう、ここは間引かずに取り直す
-    await faceSync({ force: true })
+    // 古い顔データで落とさないよう、ここは間引かずに取り直す。運行管理者席では席の鍵で取る (Refs ippoan/alc-app#1015)
+    await faceSync({ force: true, scope: props.logContext?.scope })
     active.value = true
   }
   finally {

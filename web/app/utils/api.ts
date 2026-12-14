@@ -787,9 +787,12 @@ export async function rejectFace(employeeId: string): Promise<ApiEmployee> {
   return request<ApiEmployee>(`/api/employees/${employeeId}/face/reject`, { method: 'PUT' })
 }
 
-/** 全乗務員の顔特徴量を取得 (同期用。血圧測定台の 4 本のうちの 1 本、Refs #353) */
-export async function getFaceData(): Promise<FaceDataEntry[]> {
-  return request<FaceDataEntry[]>('/api/employees/face-data', {}, 'bp-station')
+/**
+ * 全乗務員の顔特徴量を取得 (同期用。血圧測定台の 4 本のうちの 1 本、Refs #353)。
+ * 運行管理者席の顔認証は `manager-device` で取る (Refs ippoan/alc-app#1015)
+ */
+export async function getFaceData(scope: RequestTokenScope = 'bp-station'): Promise<FaceDataEntry[]> {
+  return request<FaceDataEntry[]>('/api/employees/face-data', {}, scope)
 }
 
 /** 乗務員の NFC ID を更新 */

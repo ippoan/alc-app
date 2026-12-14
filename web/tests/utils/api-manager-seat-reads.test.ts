@@ -13,6 +13,7 @@ import {
   getDtakoDrivers, getDtakoDailyHours,
   fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip,
   downloadTenkoRecordsCsv, downloadFailuresCsv, downloadTimePunchesCsv,
+  getFaceData,
 } from '~/utils/api'
 import { noteDeviceToken, type DeviceTokenKind } from '~/utils/token-selection'
 import { browserJwt, devDeviceJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
@@ -394,5 +395,17 @@ describe('拠点カメラの録画 (運行管理者の画面。ippoan/alc-app#67
     expect(await fetchCamClip(CLIP_KEY)).toBeNull()
 
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('顔の特徴量 (getFaceData) — 席の顔認証 (Refs ippoan/alc-app#1015)', () => {
+  it("★ scope 'manager-device' なら、管理者ログインの無い席の PC でも席の鍵で取る", async () => {
+    initSeatOnly()
+
+    await getFaceData('manager-device')
+
+    expect(managerGetter).toHaveBeenCalledTimes(1)
+    expect(kioskGetter).not.toHaveBeenCalled()
+    expect(sent()).toEqual({ url: '/api/proxy/employees/face-data', bearer: `Bearer ${DEV_MANAGER_JWT}` })
   })
 })
