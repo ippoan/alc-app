@@ -38,6 +38,8 @@ const cameraError = ref<string | null>(null)
 const eye = shallowRef(initialEyeChallenge())
 const overlayCanvas = ref<HTMLCanvasElement | null>(null)
 const lastGoodEmbedding = ref<number[] | null>(null)
+/** 目を開け直したときに持っていた特徴量。これと違うものが届くまでは照合・登録に使わない */
+let staleEmbedding: readonly number[] | null = null
 const frameCount = ref(0)
 
 // --- Face detection checks ---
@@ -166,10 +168,11 @@ function startLoop() {
         console.log(`[FaceAuth] ${(performance.now() - t0).toFixed(0)}ms [${gestureNames}] eye=${Number.isFinite(open) ? open.toFixed(3) : '-'} r=${ratio == null ? '-' : ratio.toFixed(3)} phase=${eye.value.phase} size=${seen.size.toFixed(0)} score=${seen.score.toFixed(2)} ungated=${eye.value.ungatedSince == null ? '-' : 'y'}`)
         drawOverlay(result)
         // full Worker がバックグラウンドで取得した embedding を使う
-        if (latestEmbedding.value && latestEmbedding.value.length > 0) {
+        if (latestEmbedding.value && latestEmbedding.value.length > 0 && latestEmbedding.value !== staleEmbedding) {
           lastGoodEmbedding.value = [...latestEmbedding.value]
         }
-        if (allChecksPassed.value) {
+        // 目を開け直した後の特徴量が届くまで待つ (札は OK のまま)
+        if (allChecksPassed.value && lastGoodEmbedding.value) {
           if (props.mode === 'register') {
             waitingConfirm.value = true
             stopLoop()
@@ -208,7 +211,8 @@ function advanceEye(open: number, gated: boolean) {
   if (state.phase === 'close') eyeStarted = true
   if (cue) void playEyeCue(cue)
   if (before !== 'done' && state.phase === 'done') {
-    // 閉眼中・位置合わせ前の特徴量で照合しない
+    // 閉眼中・位置合わせ前の特徴量で照合しない。札は NG にせず、裏で取り直す
+    staleEmbedding = latestEmbedding.value
     refreshEmbedding()
     lastGoodEmbedding.value = null
   }
@@ -380,6 +384,7 @@ function confirmRegister() {
 function resetChecks() {
   eye.value = initialEyeChallenge()
   lastGoodEmbedding.value = null
+  staleEmbedding = null
   frameCount.value = 0
   seen.faceCount = 0
   seen.score = 0
