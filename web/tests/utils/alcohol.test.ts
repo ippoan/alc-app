@@ -1,10 +1,43 @@
 import { describe, it, expect } from 'vitest'
-import { readAlcohol, toAlcoholReading, alcoholResultLabel, alcoholResultClass, alcoholTone, punchTenkoOf, punchTimeSourceOf, MEASUREMENT_STALE_AFTER_MS, measurementInterruptedLabel } from '~/utils/alcohol'
+import { readAlcohol, alcoholResultFromDevice, toAlcoholReading, alcoholResultLabel, alcoholResultClass, alcoholTone, punchTenkoOf, punchTimeSourceOf, MEASUREMENT_STALE_AFTER_MS, measurementInterruptedLabel } from '~/utils/alcohol'
+
+describe('alcoholResultFromDevice', () => {
+  it('normal で値 > 0 → over', () => {
+    expect(alcoholResultFromDevice('normal', 0.19)).toBe('over')
+    expect(alcoholResultFromDevice('normal', 0.001)).toBe('over')
+  })
+
+  it('normal で値 0 → normal', () => {
+    expect(alcoholResultFromDevice('normal', 0)).toBe('normal')
+  })
+
+  it('NaN は検知にしない → normal', () => {
+    expect(alcoholResultFromDevice('normal', Number.NaN)).toBe('normal')
+  })
+
+  it('over・error はそのまま', () => {
+    expect(alcoholResultFromDevice('over', 0.5)).toBe('over')
+    expect(alcoholResultFromDevice('over', 0)).toBe('over')
+    expect(alcoholResultFromDevice('error', 0)).toBe('error')
+    expect(alcoholResultFromDevice('error', 0.2)).toBe('error')
+  })
+})
 
 describe('readAlcohol', () => {
-  it('CoreS3 の payload (正常) を読む', () => {
+  it('機体の payload を読む — 正常 (normal) でも値が 0 より上なら over (検知) に倒す', () => {
     expect(readAlcohol({ type: 'alcohol', value: 0.15, unit: 'mg/L', result: 'normal', use_count: 42 }))
-      .toEqual({ value: 0.15, result: 'normal', useCount: 42 })
+      .toEqual({ value: 0.15, result: 'over', useCount: 42 })
+    expect(readAlcohol({ value: 0.19, result: 'normal' })?.result).toBe('over')
+  })
+
+  it('正常 (normal) で値 0 は normal のまま', () => {
+    expect(readAlcohol({ value: 0, result: 'normal', use_count: 1 }))
+      .toEqual({ value: 0, result: 'normal', useCount: 1 })
+  })
+
+  it('値が無い正常 (normal) は normal のまま', () => {
+    expect(readAlcohol({ result: 'normal' }))
+      .toEqual({ value: null, result: 'normal', useCount: null })
   })
 
   it('超過 (over) も読む', () => {
@@ -18,8 +51,8 @@ describe('readAlcohol', () => {
   })
 
   it('use_count が無い → useCount は null', () => {
-    expect(readAlcohol({ value: 0.1, result: 'normal' }))
-      .toEqual({ value: 0.1, result: 'normal', useCount: null })
+    expect(readAlcohol({ value: 0, result: 'normal' }))
+      .toEqual({ value: 0, result: 'normal', useCount: null })
   })
 
   it('value も result も無い → null', () => {

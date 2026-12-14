@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Fc1200State, MeasurementResult } from '~/types'
+import { alcoholResultFromDevice } from '~/utils/alcohol'
 
 const props = defineProps<{
   employeeId: string
@@ -176,7 +177,7 @@ function emitDemoResult() {
   emit('result', {
     employeeId: props.employeeId,
     alcoholValue: demoAlcValue.value,
-    resultType: demoResultType.value,
+    resultType: alcoholResultFromDevice(demoResultType.value, demoAlcValue.value),
     deviceUseCount: 0,
     measuredAt: new Date(),
   })

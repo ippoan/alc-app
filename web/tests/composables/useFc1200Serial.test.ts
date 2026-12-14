@@ -826,16 +826,28 @@ describe('useFc1200Serial', () => {
       const ws = await connectWs()
       ws.simulateMessage({
         type: 'measurement_result',
-        alcohol_value: 0.15,
+        alcohol_value: 0,
         result_type: 'normal',
         use_count: 42,
       })
       expect(fc.state.value).toBe('result_received')
       expect(fc.result.value).not.toBeNull()
-      expect(fc.result.value!.alcoholValue).toBe(0.15)
+      expect(fc.result.value!.alcoholValue).toBe(0)
       expect(fc.result.value!.resultType).toBe('normal')
       expect(fc.result.value!.deviceUseCount).toBe(42)
       expect(fc.result.value!.employeeId).toBe('')
+    })
+
+    it('measurement_result: 本体が正常 (normal) でも値が 0 より上なら over', async () => {
+      const ws = await connectWs()
+      ws.simulateMessage({
+        type: 'measurement_result',
+        alcohol_value: 0.19,
+        result_type: 'normal',
+        use_count: 1,
+      })
+      expect(fc.result.value!.alcoholValue).toBe(0.19)
+      expect(fc.result.value!.resultType).toBe('over')
     })
 
     it('measurement_result: without alcohol_value -> state changes but no result', async () => {

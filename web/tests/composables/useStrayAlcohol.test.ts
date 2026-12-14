@@ -52,7 +52,7 @@ describe('useStrayAlcohol', () => {
     expect(latest.value).toBeNull()
   })
 
-  it('type:"alcohol" の JSON を latest に載せる', async () => {
+  it('type:"alcohol" の JSON を latest に載せる (正常でも値 > 0 は over)', async () => {
     const { useStrayAlcohol } = await load()
     const { latest } = useStrayAlcohol()
     jsonHandler!({ type: 'alcohol', value: 0.15, unit: 'mg/L', result: 'normal', use_count: 5 })
@@ -60,7 +60,7 @@ describe('useStrayAlcohol', () => {
       seq: 1,
       value: 0.15,
       unit: 'mg/L',
-      result: 'normal',
+      result: 'over',
       useCount: 5,
       measuredAt: expect.any(Date),
     })

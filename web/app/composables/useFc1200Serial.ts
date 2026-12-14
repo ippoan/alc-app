@@ -1,5 +1,6 @@
 import type { Fc1200State, Fc1200Event, MeasurementResult, SensorLifetime, MemoryRecord } from '~/types'
 import { isClient } from '~/utils/env'
+import { alcoholResultFromDevice } from '~/utils/alcohol'
 import type { Fc1200WasmSession } from 'fc1200-wasm'
 import { initFc1200Wasm, createFc1200Session } from '~/utils/fc1200'
 import { isWebSerialSupported } from '~/utils/webserial'
@@ -320,7 +321,7 @@ export function useFc1200Serial() {
           result.value = {
             employeeId: '',
             alcoholValue: event.alcohol_value,
-            resultType: event.result_type ?? 'error',
+            resultType: alcoholResultFromDevice(event.result_type ?? 'error', event.alcohol_value),
             deviceUseCount: event.use_count ?? 0,
             measuredAt: new Date(),
           }

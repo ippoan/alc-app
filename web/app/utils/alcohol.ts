@@ -9,6 +9,16 @@ export interface AlcoholPayload {
 }
 
 /**
+ * 機器 (FC-1200・Vein Station のファーム) の判定と測定値から、記録・送信に使う判定を決める。
+ * FC-1200 は 0.19 mg/L でも本体の判定を「正常 (normal)」で返す (本体は変えられない) ので、
+ * normal で値が 0 より上なら over (検知) に倒す。NaN は検知にしない。それ以外はそのまま
+ * (Refs ippoan/alc-app#983)。
+ */
+export function alcoholResultFromDevice<T extends string>(result: T, value: number): T | 'over' {
+  return result === 'normal' && value > 0 ? 'over' : result
+}
+
+/**
  * アルコールの payload から値・判定・使用回数を取り出す (形が違えば null)。
  * CoreS3 は `{type:"alcohol",value:0.000,unit:"mg/L",result:"normal"|"over"|"error",use_count:N}`
  * を送る。`result:"error"` (吹込不良) のときの value は 0.000 固定で測定値ではない。
@@ -20,7 +30,7 @@ export function readAlcohol(payload: unknown): AlcoholPayload | null {
   if (typeof payload !== 'object' || payload === null) return null
   const p = payload as { value?: unknown, result?: unknown, use_count?: unknown }
   const value = typeof p.value === 'number' ? p.value : null
-  const result = typeof p.result === 'string' ? p.result : null
+  const result = typeof p.result === 'string' ? alcoholResultFromDevice(p.result, value ?? 0) : null
   if (value === null && result === null) return null
   const useCount = typeof p.use_count === 'number' ? p.use_count : null
   return { value, result, useCount }

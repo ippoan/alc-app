@@ -439,7 +439,8 @@ describe('HubMeasurementsViewer — ハブ測定値タブの営業所の絞り�
     const lines = saved[0]!.replace(/^﻿/, '').trim().split('\r\n')
     expect(lines[0]).toBe('"受信日時","端末","乗務員","社員番号","区分","実施場所","免許 有効期限","アルコール (mg/L)","判定","体温 (℃)"')
     expect(lines).toHaveLength(4)
-    expect(lines[1]).toContain('"事務所の機体","山田太郎","E01","通常点呼","本社営業所","2030-01-01","0.012","検知"')
+    // 過去の行で機体が正常 (normal) と送った値ありも、読み口で over に倒すので「超過」(意図どおり。Refs #983)
+    expect(lines[1]).toContain('"事務所の機体","山田太郎","E01","通常点呼","本社営業所","2030-01-01","0.012","超過"')
     expect(lines[2]).toContain('"","","未完了 (アルコールを測る前に止まった)","","","","","36.4"')
     // 吹込不良は値を出さない
     expect(lines[3]).toMatch(/,"",".+",""$/)
