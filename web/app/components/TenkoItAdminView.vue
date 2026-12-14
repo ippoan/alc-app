@@ -635,7 +635,8 @@ useSeatCardRead(lookupId => void onCardTouch(lookupId))
 
 // --- 未登録の席に IT点呼 の着信が来たら、押されるのを待たずに確認を全画面で出す ---
 // 指静脈の機体がつながっていれば指を置くだけで照合し、当たればそのまま通話を開く (2026-12-10 ユーザー指示)。
-// 出すのは着信 (`callingRooms`) の IT点呼 だけ。キャンセルした着信には出し直さない。
+// 出すのは着信 (`callingRooms`) の IT点呼 と、点呼受付 (`remoteRooms` あり) では遠隔点呼 (IT点呼 が先)。
+// キャンセルした着信には出し直さない。
 // 席に id だけ覚えていて名前を引けていない (画面を開いたときに席の鍵が取れなかった) ときは、**着信の時点で
 // 確かめ直し**、確かめられなければ確認を出す (2026-12-10 「名前を取得できません」のまま確認なしで通話が始まった)
 
@@ -647,8 +648,14 @@ const recheckedRooms = new Set<string>()
 function autoConfirm() {
   if (unmounted || managerVerified.value || managerLoading.value) return
   if (waiting.value || opened.value || connecting.value || registering.value > 0 || faceActive.value) return
-  if (props.blocked || screenViewing.value || seatExpired.value) return
-  const roomId = splitRooms(callingRooms.value).it.find(r => !dismissedRooms.has(r))
+  if (props.blocked) return
+  const calling = splitRooms(callingRooms.value)
+  // IT点呼 の着信を先に出す。席の機器が使えない (切断・画面共有の視聴) 間は IT点呼 だけ止める
+  const itRoom = screenViewing.value || seatExpired.value
+    ? undefined
+    : calling.it.find(r => !dismissedRooms.has(r))
+  // 点呼受付では遠隔点呼の着信にも出す (手で「通話する」を押したときと同じく、席の機器とは関係なく受ける)
+  const roomId = itRoom ?? (props.remoteRooms ? calling.remote.find(r => !dismissedRooms.has(r)) : undefined)
   if (!roomId) return
   if (manager.value && !recheckedRooms.has(roomId)) {
     // 覚えている人を取り直す。引けたら確認は出さない、引けなければ (下の watch で) もう一度来て確認を出す
@@ -656,7 +663,8 @@ function autoConfirm() {
     void loadManager()
     return
   }
-  requestCall(roomId)
+  if (itRoom) requestCall(roomId)
+  else requestRemoteCall(roomId)
 }
 
 watch(
