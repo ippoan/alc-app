@@ -90,6 +90,26 @@ describe('TenkoSessionFacts', () => {
     w.unmount()
   })
 
+  it('★ 運行報告の音声に点呼の日付 (日本時間。開始、無ければ作成の時刻から) を渡す', async () => {
+    const report = {
+      ...BASE, report_submitted_at: '2026-12-13T09:00:00Z', report_no_report: false,
+      report_vehicle_road_status: '音声報告あり', report_vehicle_road_audio_url: 'r2://x/a.webm',
+      report_driver_alternation: '音声報告あり', report_driver_alternation_audio_url: 'r2://x/b.webm',
+    }
+    // UTC 12-13 15:30 = 日本時間 12-14 00:30 (UTC の日付にしない)
+    const w = await mountSuspended(TenkoSessionFacts, {
+      props: { session: { ...report, started_at: '2026-12-13T15:30:00Z', created_at: '2026-12-12T00:00:00Z' } as any, withReport: true },
+    })
+    expect(w.findAllComponents({ name: 'TenkoReportAudio' }).map(a => a.props('tenkoDate'))).toEqual(['2026-12-14', '2026-12-14'])
+    w.unmount()
+
+    const w2 = await mountSuspended(TenkoSessionFacts, {
+      props: { session: { ...report, started_at: null, created_at: '2026-12-12T23:00:00Z' } as any, withReport: true },
+    })
+    expect(w2.findComponent({ name: 'TenkoReportAudio' }).props('tenkoDate')).toBe('2026-12-13')
+    w2.unmount()
+  })
+
   it('運行報告の項目が空なら行を出さない', async () => {
     const w = await mountSuspended(TenkoSessionFacts, {
       props: { session: { ...BASE, report_submitted_at: '2026-12-13T09:00:00Z', report_no_report: false, report_vehicle_road_status: null, report_driver_alternation: null } as any, withReport: true },
