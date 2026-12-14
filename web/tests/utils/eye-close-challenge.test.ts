@@ -13,12 +13,12 @@ import {
 
 /**
  * 「目を閉じて → 開けて」(Refs ippoan/alc-app#975, #1015)。開いた目 1 枚 → 閉じた目 1 枚 → 開いた目 1 枚で済ませ、
- * 閉じて・開けての間は顔を見失っても・顔が 2 つ映っても・時間がたってもやり直さない
+ * 閉じて・開けての間は顔を見失っても・顔が 2 つ映っても・時間がたってもやり直さない。値は EAR
  */
 
 const REF = 0.3
 function f(o: Partial<EyeFrame> & { t: number }): EyeFrame {
-  return { open: REF, gated: true, present: true, ...o }
+  return { open: REF, gated: true, quality: true, present: true, ...o }
 }
 
 /** フレームを順に流し、最後の状態と出た合図を返す */
@@ -85,25 +85,68 @@ describe('stepEyeChallenge', () => {
     expect(open.state.phase).toBe('open')
   })
 
-  it('閉じ具合が EYE_CLOSE_RATIO 以上なら閉じたことにしない。基準は上げない', () => {
+  it('★ 今日の失敗の再現: 半分閉じかけの 0.227 で取った基準が、位置の合った 0.33 で上がり、0.19 で閉・0.27 で開', () => {
+    // 旧い基準のままなら 0.19 / 0.227 = 0.84 で閉じたことにならなかった
+    const stuck = run([f({ t: 0, open: 0.227 }), f({ t: 100, open: 0.19, quality: false })])
+    expect(stuck.state.phase).toBe('close')
+    const { state, cues } = run([
+      f({ t: 0, open: 0.227 }),
+      f({ t: 100, open: 0.33 }),
+    ])
+    expect(state).toMatchObject({ phase: 'close', ref: 0.33, lastRatio: 1 })
+    const closed = run([f({ t: 200, open: 0.19 })], state)
+    expect(closed.state.phase).toBe('open')
+    expect(closed.state.ref).toBe(0.33)
+    const done = run([f({ t: 300, open: 0.27 })], closed.state)
+    expect(done.state.phase).toBe('done')
+    expect(cues).toEqual(['close'])
+    expect(closed.cues).toEqual(['open'])
+  })
+
+  it('★ quality でないフレームの大きな EAR では基準を上げない', () => {
     const { state } = run([
       f({ t: 0 }),
-      f({ t: 100, open: REF * EYE_CLOSE_RATIO }),
-      f({ t: 200, open: REF * 2 }),
+      f({ t: 100, open: REF * 2, quality: false }),
     ])
     expect(state.phase).toBe('close')
     expect(state.ref).toBe(REF)
     expect(state.lastRatio).toBe(2)
   })
 
-  it('★ r が 0.8〜0.85 の間では open が終わらない', () => {
+  it('★ open の段では基準を変えない', () => {
     const { state } = run([
       f({ t: 0 }),
       f({ t: 100, open: REF * 0.5 }),
-      f({ t: 200, open: REF * 0.82 }),
-      f({ t: 300, open: REF * (EYE_REOPEN_RATIO - 0.01) }),
+      f({ t: 200, open: REF * 0.6 }),
     ])
     expect(state.phase).toBe('open')
+    const done = run([f({ t: 300, open: REF * 2 })], state)
+    expect(done.state.phase).toBe('done')
+    expect(done.state.ref).toBe(REF)
+  })
+
+  it('★ 顔が 1 つでない・EAR が取れないフレームでは基準を上げない', () => {
+    const { state } = run([
+      f({ t: 0 }),
+      f({ t: 100, open: REF * 2, present: false }),
+      f({ t: 200, open: Number.NaN }),
+      f({ t: 300, open: Number.POSITIVE_INFINITY }),
+    ])
+    expect(state.phase).toBe('close')
+    expect(state.ref).toBe(REF)
+    expect(state.lastRatio).toBe(1)
+  })
+
+  it('★ 閉は EYE_CLOSE_RATIO (0.70) 未満、開は EYE_REOPEN_RATIO (0.75) 超', () => {
+    expect(EYE_CLOSE_RATIO).toBe(0.7)
+    expect(EYE_REOPEN_RATIO).toBe(0.75)
+    // 基準 1 で割合 = EAR
+    const base = run([f({ t: 0, open: 1 })]).state
+    expect(run([f({ t: 100, open: 0.7 })], base).state.phase).toBe('close')
+    const open = run([f({ t: 100, open: 0.699 })], base).state
+    expect(open.phase).toBe('open')
+    expect(run([f({ t: 200, open: 0.75 })], open).state.phase).toBe('open')
+    expect(run([f({ t: 200, open: 0.751 })], open).state.phase).toBe('done')
   })
 
   it('★ 3 秒ごとに言い直すが段は変わらない (close・open とも。顔が無いフレームでも)', () => {

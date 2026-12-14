@@ -51,7 +51,7 @@ const lastGoodEmbedding = ref<number[] | null>(null)
 let staleEmbedding: readonly number[] | null = null
 const frameCount = ref(0)
 /** 今のコマの生の値 (札の保ちに関わらず。ログ・debug の表示用) */
-const raw = reactive({ faces: 0, present: false, open: Number.NaN, ear: Number.NaN, r: Number.NaN, size: 0, score: 0, ms: 0 })
+const raw = reactive({ faces: 0, present: false, ear: Number.NaN, r: Number.NaN, size: 0, score: 0, ms: 0 })
 
 // --- Face detection checks ---
 const checks = reactive({
@@ -197,11 +197,11 @@ function startLoop() {
         const result = await detect(videoRef.value)
         const gestureNames = (result.gesture ?? []).map((g: any) => g.gesture).join(', ')
         frameCount.value++
-        const open = updateChecks(result)
-        // 目を閉じたときの比 r (open / 基準) を実機で見て EYE_CLOSE_RATIO を決め直すためのログ
+        updateChecks(result)
+        // 目を閉じたときの EAR と r (EAR / 基準) を実機で見て EYE_CLOSE_RATIO を決め直すためのログ
         const ratio = eye.value.lastRatio
         raw.ms = performance.now() - t0
-        console.log(`[FaceAuth] ${raw.ms.toFixed(0)}ms [${gestureNames}] eye=${Number.isFinite(open) ? open.toFixed(3) : '-'} r=${ratio == null ? '-' : ratio.toFixed(3)} phase=${eye.value.phase} size=${seen.size.toFixed(0)} score=${seen.score.toFixed(2)} present=${raw.present ? 'y' : 'n'}`)
+        console.log(`[FaceAuth] ${raw.ms.toFixed(0)}ms [${gestureNames}] ear=${fmt(raw.ear, 3)} r=${ratio == null ? '-' : ratio.toFixed(3)} phase=${eye.value.phase} size=${seen.size.toFixed(0)} score=${seen.score.toFixed(2)} present=${raw.present ? 'y' : 'n'}`)
         tallyEyeWindow()
         drawOverlay(result)
         // full Worker がバックグラウンドで取得した embedding を使う
@@ -241,15 +241,18 @@ const EYE_CHECK_TEXT: Record<EyePhase, string> = {
 }
 
 const fmt = (v: number, d: number) => Number.isFinite(v) ? v.toFixed(d) : '-'
+/** [FaceAuth:eye] に出す照合中の社員 (id の先頭 8 文字。氏名は出さない) */
+const empTag = () => `emp=${props.employeeId.slice(0, 8)}`
 
-/** 目の段を 1 フレームぶん進める。合図は声で、目を開けたら特徴量を取り直す */
-function advanceEye(open: number, gated: boolean) {
+/** 目の段を 1 フレームぶん進める (このフレームの EAR は raw.ear)。合図は声で、目を開けたら特徴量を取り直す */
+function advanceEye(gated: boolean, quality: boolean) {
   const before = eye.value.phase
-  const { state, cue } = stepEyeChallenge(eye.value, { open, gated, present: raw.present, t: performance.now() })
+  const ear = raw.ear
+  const { state, cue } = stepEyeChallenge(eye.value, { open: ear, gated, quality, present: raw.present, t: performance.now() })
   eye.value = state
-  raw.r = state.ref != null && raw.present && Number.isFinite(open) && open > 0 ? open / state.ref : Number.NaN
+  raw.r = state.ref != null && raw.present && Number.isFinite(ear) && ear > 0 ? ear / state.ref : Number.NaN
   if (before !== state.phase) {
-    console.log(`[FaceAuth:eye] phase=${before}→${state.phase} ref=${fmt(state.ref ?? Number.NaN, 3)} r=${fmt(raw.r, 2)} ear=${fmt(raw.ear, 2)}`)
+    console.log(`[FaceAuth:eye] phase=${before}→${state.phase} ${empTag()} ref=${fmt(state.ref ?? Number.NaN, 3)} r=${fmt(raw.r, 2)} ear=${fmt(ear, 2)}`)
   }
   if (state.phase === 'close') eyeStarted = true
   if (cue) void playEyeCue(cue)
@@ -308,13 +311,13 @@ function tallyEyeWindow() {
   if (now - w.start < 1000) return
   const [rMin, rMax] = minMax(w.r, 2)
   const [earMin, earMax] = minMax(w.ear, 2)
-  console.log(`[FaceAuth:eye] phase=${phase} n=${w.n} noface=${w.noface} multi=${w.multi} nan=${w.nan} rMin=${rMin} rMax=${rMax} earMin=${earMin} earMax=${earMax} size=${minMax(w.size, 0).join('-')} score=${minMax(w.score, 2).join('-')} ms=${(w.ms / w.n).toFixed(0)}`)
+  console.log(`[FaceAuth:eye] phase=${phase} ${empTag()} ref=${fmt(eye.value.ref ?? Number.NaN, 3)} n=${w.n} noface=${w.noface} multi=${w.multi} nan=${w.nan} rMin=${rMin} rMax=${rMax} earMin=${earMin} earMax=${earMax} size=${minMax(w.size, 0).join('-')} score=${minMax(w.score, 2).join('-')} ms=${(w.ms / w.n).toFixed(0)}`)
   eyeWindow = null
 }
 
 // --- Check evaluation ---
-/** 確認項目を更新し、このフレームの目の開き具合 (取れなければ NaN) を返す */
-function updateChecks(result: any): number {
+/** 確認項目を更新し、目の段を進める (このフレームの EAR は raw.ear。取れなければ NaN) */
+function updateChecks(result: any) {
   const faceCount = result.face?.length ?? 0
   checks.faceCount.status = faceCount === 1
   checks.faceCount.val = `${faceCount}`
@@ -345,8 +348,8 @@ function updateChecks(result: any): number {
       checks.facingCenter.status = false
       checks.descriptor.status = false
     }
-    advanceEye(Number.NaN, false)
-    return Number.NaN
+    advanceEye(false, false)
+    return
   }
 
   const score = face.score ?? 0
@@ -374,19 +377,12 @@ function updateChecks(result: any): number {
     checks.descriptor.status = hasDesc
   }
 
-  // 目の開き具合 (上下のまぶたの距離 / 目の周りの高さ。照明・距離に依らない比)。顔の位置が合ったフレームだけで
-  // 「目を閉じて → 開けて」を進める (eye-close-challenge)
-  const mesh = face.mesh
-  let open = Number.NaN
-  if (mesh && mesh.length > 450) {
-    const openL = Math.abs(mesh[374][1] - mesh[386][1]) / Math.abs(mesh[443][1] - mesh[450][1])
-    const openR = Math.abs(mesh[145][1] - mesh[159][1]) / Math.abs(mesh[223][1] - mesh[230][1])
-    open = (openL + openR) / 2
-  }
+  // 目の開き具合 (EAR、raw.ear) で「目を閉じて → 開けて」を進める (eye-close-challenge)。
   // 目の確認以外の札が全部 OK (特徴量まで) になってから「目を閉じて」へ進む
   const gated = checks.faceCount.status && checks.faceConfidence.status && checks.faceSize.status && checks.facingCenter.status && checks.descriptor.status
-  advanceEye(open, gated)
-  return open
+  // 基準を上げてよいのは、保っている札ではなくこのフレームの生の値で位置が合っているときだけ
+  const quality = score >= FACE_MIN_SCORE && facing?.gesture === 'facing center' && size >= FACE_SIZE_MIN && size <= FACE_SIZE_MAX
+  advanceEye(gated, quality)
 }
 
 // --- Canvas overlay ---
@@ -469,7 +465,7 @@ async function doAuth() {
       similarity.value = result.similarity
       bestSimilarity = Math.max(bestSimilarity ?? 0, result.similarity)
       console.log('[FaceAuth] verify result: similarity=' + result.similarity.toFixed(3) + ' verified=' + result.verified)
-      console.log(`[FaceAuth:eye] result verified=${result.verified} sim=${result.similarity.toFixed(2)} unmasked=${fmt(result.unmasked ?? Number.NaN, 2)} masked=${fmt(result.masked ?? Number.NaN, 2)} phase=${eye.value.phase} frames=${frameCount.value}`)
+      console.log(`[FaceAuth:eye] result ${empTag()} verified=${result.verified} sim=${result.similarity.toFixed(2)} unmasked=${fmt(result.unmasked ?? Number.NaN, 2)} masked=${fmt(result.masked ?? Number.NaN, 2)} phase=${eye.value.phase} frames=${frameCount.value}`)
       if (result.verified) {
         const snapshot = await takeSnapshotAsync()
         status.value = 'success'

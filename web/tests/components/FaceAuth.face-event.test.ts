@@ -332,7 +332,7 @@ describe('FaceAuth — debug の表示と照合の結果の行', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     auth.verify.mockResolvedValue({ verified: true, similarity: 0.81, unmasked: 0.81, masked: 0.52 })
     const wrapper = await mountFaceAuth({ allowMasked: true })
-    expect(eyeLines(log)).toEqual([expect.stringMatching(/^\[FaceAuth:eye\] result verified=true sim=0\.81 unmasked=0\.81 masked=0\.52 phase=done frames=\d+$/)])
+    expect(eyeLines(log)).toEqual([expect.stringMatching(/^\[FaceAuth:eye\] result emp=emp-face verified=true sim=0\.81 unmasked=0\.81 masked=0\.52 phase=done frames=\d+$/)])
     wrapper.unmount()
   })
 
@@ -340,7 +340,7 @@ describe('FaceAuth — debug の表示と照合の結果の行', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     auth.verify.mockResolvedValue({ verified: false, similarity: 0.42 })
     const wrapper = await mountFaceAuth()
-    expect(eyeLines(log)).toEqual([expect.stringMatching(/^\[FaceAuth:eye\] result verified=false sim=0\.42 unmasked=- masked=- phase=done frames=\d+$/)])
+    expect(eyeLines(log)).toEqual([expect.stringMatching(/^\[FaceAuth:eye\] result emp=emp-face verified=false sim=0\.42 unmasked=- masked=- phase=done frames=\d+$/)])
     wrapper.unmount()
   })
 
