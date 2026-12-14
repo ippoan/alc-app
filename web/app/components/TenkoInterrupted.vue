@@ -5,6 +5,11 @@ defineProps<{
   employeeName: string
   reason?: string
   safetyJudgment?: SafetyJudgment | null
+  /**
+   * 体温・血圧が平時の範囲外で中断し、運行管理者の確認を待っている (Refs ippoan/alc-app#676)。
+   * 運行管理者が再開すると、本人確認をして遠隔点呼で続く
+   */
+  awaitingManagerResume?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -49,7 +54,11 @@ const failItemLabels: Record<string, string> = {
       <p class="text-sm text-red-700">{{ reason }}</p>
     </div>
 
-    <div class="w-full bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
+    <div v-if="awaitingManagerResume" data-testid="vitals-awaiting-manager" class="w-full bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
+      <p class="text-sm text-amber-700 font-medium">体温・血圧が平時の範囲外のため点呼を中断しました。運行管理者の確認を待っています</p>
+      <p class="mt-1 text-xs text-amber-700">運行管理者が再開すると、指静脈で本人確認をしてから遠隔点呼で続けます。この画面のままお待ちください</p>
+    </div>
+    <div v-else class="w-full bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
       <p class="text-sm text-amber-700 font-medium">運行管理者に連絡してください</p>
     </div>
 
