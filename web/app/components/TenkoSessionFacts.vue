@@ -6,7 +6,7 @@
  * 車両番号・自己申告・安全判定・日常点検・指示事項・遠隔点呼への切り替え・運行管理者の判定・
  * 中断と再開・取消/中止の理由・代替措置を出す。指示事項は点呼のセッションに無いので、
  * 点呼の記録から引く ({@link findTenkoRecordForSession})。
- * 業務後の運行報告は `withReport` のときだけ出す (`TenkoSessionMonitor` は自分の節で出している)
+ * 業務後の運行報告は `withReport` のときだけ出す。音声で報告した項目は文字の代わりに再生の部品 (`TenkoReportAudio`)
  */
 import type { TenkoSession } from '~/types'
 import { findTenkoRecordForSession, type RequestTokenScope } from '~/utils/api'
@@ -19,11 +19,17 @@ const props = withDefaults(defineProps<{
   scope?: RequestTokenScope
   /** 判定した運行管理者の氏名 (`manager_judgment_by` を呼び出し側の社員一覧で引いたもの) */
   judgedByName?: string | null
-  /** 業務後の運行報告 (テキスト 2 項目) も出すか */
+  /** 業務後の運行報告 (2 項目。音声で報告した項目は再生の部品) も出すか */
   withReport?: boolean
 }>(), { scope: 'tenko-monitor', judgedByName: null, withReport: false })
 
 const DAILY_INSPECTION_KEYS = ['brakes', 'tires', 'lights', 'steering', 'wipers', 'mirrors', 'horn', 'seatbelts'] as const
+
+/** 運行報告の音声の置き場 (点呼の一覧の応答に在る。web の型には無いので狭く読む) */
+const reportAudio = computed(() => {
+  const s = props.session as TenkoSession & { report_vehicle_road_audio_url?: string | null, report_driver_alternation_audio_url?: string | null }
+  return { vehicleRoad: !!s.report_vehicle_road_audio_url, driverAlternation: !!s.report_driver_alternation_audio_url }
+})
 
 const medicalDiffRows = computed(() => toMedicalDiffRows(props.session.safety_judgment?.medical_diffs))
 
@@ -175,8 +181,17 @@ const cancelHeading = computed(() => {
       <h4 class="font-medium text-gray-700 mb-1">運行報告</h4>
       <div v-if="session.report_no_report" class="text-gray-500">特記事項なし</div>
       <div v-else class="space-y-1">
-        <div v-if="session.report_vehicle_road_status"><span class="text-gray-500">車両/道路:</span> {{ session.report_vehicle_road_status }}</div>
-        <div v-if="session.report_driver_alternation"><span class="text-gray-500">交替運転:</span> {{ session.report_driver_alternation }}</div>
+        <!-- 音声で報告した項目は「音声報告あり」の文字の代わりに再生ボタン -->
+        <div v-if="session.report_vehicle_road_status || reportAudio.vehicleRoad" data-testid="report-vehicle-road">
+          <span class="text-gray-500">車両/道路:</span>
+          <TenkoReportAudio v-if="reportAudio.vehicleRoad" :key="`ra-v-${session.id}`" :session-id="session.id" kind="vehicle_road" :has-audio="true" :scope="scope" />
+          <template v-else>{{ session.report_vehicle_road_status }}</template>
+        </div>
+        <div v-if="session.report_driver_alternation || reportAudio.driverAlternation" data-testid="report-driver-alternation">
+          <span class="text-gray-500">交替運転:</span>
+          <TenkoReportAudio v-if="reportAudio.driverAlternation" :key="`ra-d-${session.id}`" :session-id="session.id" kind="driver_alternation" :has-audio="true" :scope="scope" />
+          <template v-else>{{ session.report_driver_alternation }}</template>
+        </div>
       </div>
     </div>
 

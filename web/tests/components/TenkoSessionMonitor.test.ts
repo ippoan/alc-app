@@ -517,7 +517,7 @@ describe('TenkoSessionMonitor — 再開の氏名・代替措置・車両番号'
     w2.unmount()
   })
 
-  it('★ 詳細に指示事項 (点呼の記録から) と判定した運行管理者を出す。運行報告は今の節の 1 か所だけ', async () => {
+  it('★ 詳細に指示事項 (点呼の記録から) と判定した運行管理者を出す。運行報告は共用の部品の 1 か所だけ', async () => {
     getEmployeesMock.mockResolvedValue([{ id: 'mgr-1', name: '運行花子' }])
     findTenkoRecordForSessionMock.mockResolvedValueOnce({ id: 'r-1', session_id: 's-1', instruction: '雪道に注意' })
     const w = await mountWith([{
@@ -530,7 +530,7 @@ describe('TenkoSessionMonitor — 再開の氏名・代替措置・車両番号'
     expect(w.find('[data-testid="detail-instruction"]').text()).toContain('雪道に注意')
     expect(w.find('[data-testid="detail-manager-judgment"]').text()).toContain('運行花子')
     expect(w.findAll('h4').filter((h: any) => h.text() === '運行報告')).toHaveLength(1)
-    expect(w.find('[data-testid="detail-report"]').exists()).toBe(false)
+    expect(w.find('[data-testid="detail-report"]').text()).toContain('特記事項なし')
     w.unmount()
   })
 

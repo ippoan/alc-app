@@ -441,31 +441,13 @@ onMounted(() => { loadEmployees(); fetchData() })
             </div>
           </div>
 
-          <!-- 車両番号・自己申告・安全判定・日常点検・指示事項・中断/再開・取消・代替措置 (測定一覧と共用) -->
+          <!-- 車両番号・自己申告・安全判定・日常点検・指示事項・運行報告 (音声)・中断/再開・取消・代替措置 (測定一覧と共用) -->
           <TenkoSessionFacts
             :key="`facts-${selectedSession.id}`"
             :session="selectedSession"
             :judged-by-name="selectedSession.manager_judgment_by ? employeeMap[selectedSession.manager_judgment_by] ?? null : null"
+            with-report
           />
-
-          <!-- 運行報告 -->
-          <div v-if="selectedSession.report_submitted_at" class="bg-gray-50 rounded-lg p-3">
-            <h4 class="font-medium text-gray-700 mb-1">運行報告</h4>
-            <div v-if="selectedSession.report_no_report" class="text-gray-500">特記事項なし</div>
-            <div v-else class="space-y-1">
-              <!-- 音声で報告した項目は「音声報告あり」の文字の代わりに再生ボタン (Refs yhonda-ohishi-alc/alc-app#676) -->
-              <div v-if="selectedSession.report_vehicle_road_status || (selectedSession as any).report_vehicle_road_audio_url" data-testid="report-vehicle-road">
-                <span class="text-gray-500">車両/道路:</span>
-                <TenkoReportAudio v-if="(selectedSession as any).report_vehicle_road_audio_url" :key="`ra-v-${selectedSession.id}`" :session-id="selectedSession.id" kind="vehicle_road" :has-audio="true" />
-                <template v-else>{{ selectedSession.report_vehicle_road_status }}</template>
-              </div>
-              <div v-if="selectedSession.report_driver_alternation || (selectedSession as any).report_driver_alternation_audio_url" data-testid="report-driver-alternation">
-                <span class="text-gray-500">交替運転:</span>
-                <TenkoReportAudio v-if="(selectedSession as any).report_driver_alternation_audio_url" :key="`ra-d-${selectedSession.id}`" :session-id="selectedSession.id" kind="driver_alternation" :has-audio="true" />
-                <template v-else>{{ selectedSession.report_driver_alternation }}</template>
-              </div>
-            </div>
-          </div>
 
           <!-- 本人確認のときの録画 (自己点検表 ト①。監視カメラの切り出し。Refs ippoan/alc-app#720) -->
           <TenkoIdentityClips :key="selectedSession.id" :session-id="selectedSession.id" />

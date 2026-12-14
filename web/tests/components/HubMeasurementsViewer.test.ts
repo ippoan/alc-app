@@ -41,6 +41,7 @@ vi.mock('~/utils/api', () => ({
   listTenkoIdentityClips: (...args: any[]) => listTenkoIdentityClipsMock(...args),
   fetchIdentityFacePhoto: vi.fn(async () => null),
   fetchCamClip: vi.fn(async () => null),
+  fetchReportAudio: vi.fn(async () => null),
   resumeTenkoSession: vi.fn(),
   cancelTenkoSession: vi.fn(),
 }))
@@ -850,7 +851,8 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
       escalated_to_remote_at: '2026-12-02T00:12:30.000Z', remote_escalation_reason: '血圧計の故障',
       manager_judgment: 'ng', manager_judgment_reason: '顔色が悪い', manager_judgment_by: 'emp-2',
       report_submitted_at: '2026-12-02T09:00:00.000Z', report_no_report: false,
-      report_vehicle_road_status: '異常なし', report_driver_alternation: '交替なし',
+      report_vehicle_road_status: '音声報告あり', report_vehicle_road_audio_url: 'r2://alc-media/t/report-audio/a.webm',
+      report_driver_alternation: '交替なし',
       updated_at: '2026-12-02T00:30:00.000Z', completed_at: null,
     }
 
@@ -889,8 +891,11 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
       expect(facts.find('[data-testid="detail-manager-judgment"]').text()).toContain('NG')
       expect(facts.find('[data-testid="detail-manager-judgment"]').text()).toContain('佐藤次郎')
       expect(facts.find('[data-testid="detail-manager-judgment"]').text()).toContain('顔色が悪い')
-      expect(facts.find('[data-testid="detail-report"]').text()).toContain('車両/道路: 異常なし')
-      expect(facts.find('[data-testid="detail-report"]').text()).toContain('交替運転: 交替なし')
+      // 音声で報告した項目は再生の部品 (一覧の鍵で取る)、文字の項目は文字
+      expect(facts.find('[data-testid="report-vehicle-road"]').text()).not.toContain('音声報告あり')
+      const audio = facts.findComponent({ name: 'TenkoReportAudio' })
+      expect([audio.props('sessionId'), audio.props('kind'), audio.props('hasAudio'), audio.props('scope')]).toEqual(['ts-full', 'vehicle_road', true, 'tenko-monitor'])
+      expect(facts.find('[data-testid="report-driver-alternation"]').text()).toContain('交替なし')
       expect(facts.find('[data-testid="detail-resumed-by"]').text()).toContain('再開一郎')
       expect(t).toContain('再開理由: 体調を確認')
       expect(facts.find('[data-testid="detail-cancel-reason"]').text()).toBe('中止の理由アルコール検知')
@@ -914,6 +919,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
       expect(section.text()).toContain('雪道に注意')
       expect(section.text()).toContain('長崎 100 あ 12-34')
       expect(section.find('[data-testid="identity-clips"]').exists()).toBe(true)
+      expect(section.findComponent({ name: 'TenkoReportAudio' }).props('scope')).toBe('default')
       expect(listTenkoIdentityClipsMock).toHaveBeenCalledWith('ts-full', 'default')
       wrapper.unmount()
     })

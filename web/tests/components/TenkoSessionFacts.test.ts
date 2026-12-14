@@ -7,6 +7,7 @@ import TenkoSessionFacts from '~/components/TenkoSessionFacts.vue'
 const findTenkoRecordForSessionMock = vi.fn(async (..._args: any[]) => null as any)
 vi.mock('~/utils/api', () => ({
   findTenkoRecordForSession: (...args: any[]) => findTenkoRecordForSessionMock(...args),
+  fetchReportAudio: vi.fn(async () => null),
 }))
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
@@ -69,6 +70,23 @@ describe('TenkoSessionFacts', () => {
     expect(w.find('[data-testid="detail-manager-judgment"]').text()).toBe('運行管理者の判定NG')
     expect(w.find('[data-testid="detail-report"]').text()).toContain('特記事項なし')
     expect(findTenkoRecordForSessionMock).toHaveBeenCalledWith(expect.anything(), 'default')
+    w.unmount()
+  })
+
+  it('運行報告の交替運転を音声で報告していれば再生の部品 (車両/道路は文字)', async () => {
+    const w = await mountSuspended(TenkoSessionFacts, {
+      props: {
+        session: {
+          ...BASE, report_submitted_at: '2026-12-13T09:00:00Z', report_no_report: false,
+          report_vehicle_road_status: '渋滞あり', report_driver_alternation: '音声報告あり', report_driver_alternation_audio_url: 'r2://x/b.webm',
+        } as any,
+        withReport: true,
+      },
+    })
+    expect(w.find('[data-testid="report-vehicle-road"]').text()).toContain('渋滞あり')
+    expect(w.find('[data-testid="report-driver-alternation"]').text()).not.toContain('音声報告あり')
+    const audio = w.findComponent({ name: 'TenkoReportAudio' })
+    expect([audio.props('kind'), audio.props('scope')]).toEqual(['driver_alternation', 'tenko-monitor'])
     w.unmount()
   })
 
