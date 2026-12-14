@@ -29,14 +29,13 @@ onMounted(() => {
 })
 onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
 
-// pass / fail は遠隔点呼だけの値で helper に無いのでここに残す
+// pass / fail (遠隔点呼の値) も helper が扱う
 function alcoholLabel(r: string, v: number | null) {
-  const extra: Record<string, string> = { pass: '正常', fail: '検出' }
-  return extra[r] ?? alcoholResultLabel(r, v ?? 0)
+  return alcoholResultLabel(r, v ?? 0)
 }
 
 function alcoholClass(r: string, v: number | null) {
-  return alcoholResultClass(r === 'pass' ? 'normal' : r, v ?? 0)
+  return alcoholResultClass(r, v ?? 0)
 }
 
 function formatTime(d: string | null) {

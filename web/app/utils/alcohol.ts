@@ -51,9 +51,11 @@ export type AlcoholTone = 'green' | 'yellow' | 'red'
  * (alc-measurements-worker の `should_alert` = 値 > 0) と揃える (Refs ippoan/alc-app#436)。
  * 吹込不良 (error) だけ黄に分けるのは、一覧で超過と見分けられるようにするため
  * (ユーザー判断)。超過 (over) と未知の値は赤。
+ * 遠隔点呼の記録の値 `pass` / `fail` も受ける: pass は normal と同じ (値 > 0 なら赤)、fail は赤
+ * (サーバは pass でも値 > 0 なら検知で中止する。Refs ippoan/alc-app#983)。
  */
 export function alcoholTone(result: string, value: number): AlcoholTone {
-  if (result === 'normal') return value > 0 ? 'red' : 'green'
+  if (result === 'normal' || result === 'pass') return value > 0 ? 'red' : 'green'
   if (result === 'error') return 'yellow'
   return 'red'
 }
@@ -65,9 +67,13 @@ const TONE_BADGE: Record<AlcoholTone, string> = {
   red: 'bg-red-100 text-red-800',
 }
 
-/** アルコール判定の表示名。未知の値はそのまま出す。normal でも値が 0 より上なら「検知」。 */
+/**
+ * アルコール判定の表示名。未知の値はそのまま出す。normal / pass でも値が 0 より上なら「検知」。
+ * 遠隔点呼の fail も「検知」(画面の言葉を 1 つにする。Refs ippoan/alc-app#983)。
+ */
 export function alcoholResultLabel(result: string, value: number): string {
-  if (result === 'normal') return value > 0 ? '検知' : '正常'
+  if (result === 'normal' || result === 'pass') return value > 0 ? '検知' : '正常'
+  if (result === 'fail') return '検知'
   if (result === 'over') return '超過'
   if (result === 'error') return '測定エラー'
   return result
