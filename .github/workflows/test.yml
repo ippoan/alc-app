@@ -56,7 +56,6 @@ jobs:
     uses: ippoan/ci-workflows/.github/workflows/frontend-ci.yml@feat/1037-2-vitest-shards
     with:
       working_directory: web
-      test_shards: 3
       # 内蔵 secret-verify job は wrangler 設定を repo root で autodetect する
       # (working_directory を見ない)。本 repo の wrangler.jsonc は web/ 配下
       # なので明示 path を渡さないと "wrangler config not found" で落ちる。
