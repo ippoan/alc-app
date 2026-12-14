@@ -104,12 +104,19 @@ async function clickRoom(managerId: string | null = 'mgr-1') {
 
 const option = (w: Awaited<ReturnType<typeof clickRoom>>) => w.findComponent({ name: 'FaceIdentityOption' })
 
-describe('TenkoRemoteAdminView — 通話前の確認を顔認証で (Refs ippoan/alc-app#975)', () => {
-  it('★ この席に控えた運行管理者の名前で出し、顔で通ったら通話を始める', async () => {
+const keepButton = (w: Awaited<ReturnType<typeof clickRoom>>) => w.find('[data-testid="remote-confirm-keep"]')
+const changeButton = (w: Awaited<ReturnType<typeof clickRoom>>) => w.find('[data-testid="remote-confirm-change"]')
+const list = (w: Awaited<ReturnType<typeof clickRoom>>) => w.find('[data-testid="remote-confirm-list"]')
+
+describe('TenkoRemoteAdminView — 通話前の確認 (点呼受付と同じ流れ。Refs ippoan/alc-app#975 #1015)', () => {
+  it('★ 控えた運行管理者の名前と「そのまま通話」「登録を変えて通話」を出す。「そのまま通話」でその人の顔認証へ進み、一致したら通話を始める', async () => {
     const w = await clickRoom()
     expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(true)
+    expect(w.find('[data-testid="remote-confirm-name"]').text()).toBe('運行 管理者')
+    expect(option(w).exists()).toBe(false)
+    await keepButton(w).trigger('click')
     expect(option(w).props('employee')).toMatchObject({ id: 'mgr-1', face_approval_status: 'approved' })
-    expect(option(w).props('label')).toBe('運行 管理者さんとして顔認証でやる')
+    expect(option(w).props('label')).toBe('運行 管理者さんとして顔認証で確かめる')
     option(w).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, option(w).props('employee'))
     await flushPromises()
     expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(false)
@@ -117,8 +124,63 @@ describe('TenkoRemoteAdminView — 通話前の確認を顔認証で (Refs ippoa
     w.unmount()
   })
 
+  it('「そのまま通話」の顔認証から「選び直す」で戻る', async () => {
+    const w = await clickRoom()
+    await keepButton(w).trigger('click')
+    option(w).vm.$emit('back')
+    await flushPromises()
+    expect(option(w).exists()).toBe(false)
+    expect(keepButton(w).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('★ 「登録を変えて通話」→ 顔認証の一覧 (社員番号だけでは通さない)。選んだ人の顔が一致したら通話を始める', async () => {
+    const w = await clickRoom()
+    await changeButton(w).trigger('click')
+    const entry = list(w).findComponent({ name: 'ItTenkoManagerCodeEntry' })
+    expect(entry.props('biometricOnly')).toBe(true)
+    expect(entry.props('employees')).toEqual([])
+    entry.vm.$emit('active', true)
+    await flushPromises()
+    expect(w.findComponent({ name: 'ItTenkoVeinRegister' }).props('idle')).toBe(false)
+    entry.vm.$emit('verified', { id: 'mgr-2', name: '交代 管理', role: ['admin'] })
+    await flushPromises()
+    expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(false)
+    expect(rtc.connect).toHaveBeenCalled()
+    expect(useManagerAuth().authenticatedManagerId.value).toBe('mgr-2')
+    w.unmount()
+  })
+
+  it('「登録を変えて通話」の一覧から「○○さんで通話に戻る」で 2 択へ戻る', async () => {
+    const w = await clickRoom()
+    await changeButton(w).trigger('click')
+    expect(list(w).exists()).toBe(true)
+    await w.find('[data-testid="remote-confirm-back"]').trigger('click')
+    await flushPromises()
+    expect(keepButton(w).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('★ 着信の通知から開いたときのように、画面を開いた後で控えが戻ったら、その人の行を引いて 2 択を出す', async () => {
+    const w = await clickRoom(null)
+    expect(list(w).exists()).toBe(true)
+    useManagerAuth().setManagerId('mgr-1')
+    await flushPromises()
+    expect(w.find('[data-testid="remote-confirm-name"]').text()).toBe('運行 管理者')
+    expect(keepButton(w).exists()).toBe(true)
+    // 同じ人に戻っても引き直さない
+    const api = await import('~/utils/api')
+    const calls = vi.mocked(api.getEmployeeById).mock.calls.length
+    useManagerAuth().setManagerId(null)
+    useManagerAuth().setManagerId('mgr-1')
+    await flushPromises()
+    expect(vi.mocked(api.getEmployeeById).mock.calls.length).toBe(calls)
+    w.unmount()
+  })
+
   it('★ 顔認証の間は指静脈を隠して指の合図で照合しない。戻すと元に戻る', async () => {
     const w = await clickRoom()
+    await keepButton(w).trigger('click')
     const vein = w.findComponent({ name: 'ItTenkoVeinRegister' })
     expect(vein.props('idle')).toBe(true)
     option(w).vm.$emit('active', true)
@@ -135,6 +197,7 @@ describe('TenkoRemoteAdminView — 通話前の確認を顔認証で (Refs ippoa
   it('顔で通った人に運行管理者の権限が無ければ通話を始めず理由を出す。キャンセルで閉じて消える', async () => {
     manager.byId = id => ({ id, name: '運行 管理者', role: ['driver'], face_approval_status: 'approved' })
     const w = await clickRoom()
+    await keepButton(w).trigger('click')
     option(w).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, option(w).props('employee'))
     await flushPromises()
     expect(w.find('[data-testid="remote-face-error"]').text()).toContain('運行管理者の権限がありません')
@@ -146,44 +209,71 @@ describe('TenkoRemoteAdminView — 通話前の確認を顔認証で (Refs ippoa
     w.unmount()
   })
 
-  it('この席に控えた運行管理者がいない・引けなかったときは出さない', async () => {
+  it('控えた運行管理者がいない・引けなかったときは、はじめから顔認証の一覧を出す。社員一覧が取れなければ null を渡す。2 回目は読み直さない', async () => {
     const none = await clickRoom(null)
     expect(none.find('[data-testid="remote-vein-confirm"]').exists()).toBe(true)
-    expect(option(none).exists()).toBe(false)
+    expect(none.find('[data-testid="remote-confirm-keep"]').exists()).toBe(false)
+    expect(list(none).exists()).toBe(true)
     none.unmount()
 
     manager.byId = () => { throw new Error('not found') }
+    const api = await import('~/utils/api')
+    vi.mocked(api.getEmployees).mockRejectedValueOnce(new Error('403'))
     const failed = await clickRoom()
-    expect(option(failed).exists()).toBe(false)
+    expect(list(failed).findComponent({ name: 'ItTenkoManagerCodeEntry' }).props('employees')).toBeNull()
+    await failed.findAll('button').find(b => b.text() === 'キャンセル')!.trigger('click')
+    await failed.findAll('div').find(d => d.classes().includes('cursor-pointer') && d.text().includes('session-1'))!.trigger('click')
+    await flushPromises()
+    expect(list(failed).exists()).toBe(true)
     failed.unmount()
     manager.byId = id => ({ id, name: '運行 管理者', role: ['manager'], face_approval_status: 'approved' })
   })
 })
 
-describe('TenkoRemoteAdminView — 点呼受付から渡された遠隔点呼 (embedded の requestCall)', () => {
-  type Exposed = { requestCall: (roomId: string) => void }
+describe('TenkoRemoteAdminView — 点呼受付の席で生体で確かめた人を受け取る (Refs ippoan/alc-app#1015)', () => {
+  type Exposed = { requestCall: (roomId: string, manager?: unknown) => Promise<void> }
   async function mountEmbedded(blocked = false) {
     useManagerAuth().setManagerId(null)
     const w = await mountSuspended(TenkoRemoteAdminView, { props: { embedded: true, blocked }, global: { stubs } })
     await flushPromises()
     return w
   }
-  const requestCall = (w: Awaited<ReturnType<typeof mountEmbedded>>, roomId: string) =>
-    (w.vm as unknown as Exposed).requestCall(roomId)
+  const requestCall = (w: Awaited<ReturnType<typeof mountEmbedded>>, ...args: [string, unknown?]) =>
+    (w.vm as unknown as Exposed).requestCall(...args)
 
-  it('★ 指静脈 (か顔) の確認を出す。blocked の間は始めない', async () => {
+  it('★ 社員を渡されたら指静脈の確認を出さずに、その人で通話を始める (端末の運行管理者として控える)', async () => {
     const w = await mountEmbedded()
-    requestCall(w, 'session-1')
+    await requestCall(w, 'session-1', { id: 'mgr-7', name: '席 管理', role: ['manager'] })
+    await flushPromises()
+    expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(false)
+    expect(rtc.connect).toHaveBeenCalled()
+    expect(useManagerAuth().authenticatedManagerId.value).toBe('mgr-7')
+    w.unmount()
+  })
+
+  it('★ 渡された人に運行管理者の権限が無ければ通話を始めず、確認を開いて理由を出す', async () => {
+    const w = await mountEmbedded()
+    await requestCall(w, 'session-1', { id: 'drv-7', name: '運転 者', role: ['driver'] })
+    await flushPromises()
+    expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(true)
+    expect(w.find('[data-testid="remote-face-error"]').text()).toBe('運転 者さんには運行管理者の権限がありません')
+    expect(rtc.connect).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ 社員なしは今どおり指静脈の確認を出す。blocked の間は渡されても始めない', async () => {
+    const w = await mountEmbedded()
+    await requestCall(w, 'session-1')
     await flushPromises()
     expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(true)
     expect(rtc.connect).not.toHaveBeenCalled()
     w.unmount()
 
     const blocked = await mountEmbedded(true)
-    requestCall(blocked, 'session-1')
+    await requestCall(blocked, 'session-1', { id: 'mgr-7', name: '席 管理', role: ['manager'] })
     await flushPromises()
     expect(blocked.find('[data-testid="remote-blocked-by-it"]').exists()).toBe(true)
-    expect(blocked.find('[data-testid="remote-vein-confirm"]').exists()).toBe(false)
+    expect(rtc.connect).not.toHaveBeenCalled()
     blocked.unmount()
   })
 })

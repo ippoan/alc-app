@@ -797,8 +797,9 @@ describe('TenkoItAdminView — 通話', () => {
     expect(rows[1]!.text()).toContain('IT')
     expect(w.find('[data-testid="it-incoming"] h3').text()).toContain('2件')
     await click(rows[0]!.find('button'), w)
-    // 遠隔点呼は席の確認を通さない (遠隔点呼の画面が指静脈か顔で確かめる)
-    expect(w.emitted('remoteCall')).toEqual([['session-9']])
+    // 遠隔点呼も席の確認を出す (顔か指静脈で確かめてから渡す。中身は「点呼受付の遠隔点呼」の節)
+    expect(w.find('[data-testid="it-call-confirm"] h3').text()).toBe('遠隔点呼 の着信')
+    expect(w.emitted('remoteCall')).toBeUndefined()
     expect(cameraStartMock).not.toHaveBeenCalled()
     w.unmount()
   })
@@ -2694,12 +2695,21 @@ describe('TenkoItAdminView — 登録済みの席に来た IT点呼 の着信 (�
     w.unmount()
   })
 
-  it('★ 「登録を変えて通話」→ 登録を消して登録の確認 (顔認証の一覧・社員番号・指静脈) を出し、顔で登録したらそのまま通話', async () => {
+  it('★ 「登録を変えて通話」→ 登録の確認 (顔認証の一覧・社員番号・指静脈) を出し、顔で登録したらそのまま通話。キャンセルなら元の登録のまま', async () => {
+    const w0 = await mountView()
+    await ring(w0, ['it-session-1'])
+    await change(w0)
+    await click(idModal(w0).findAll('button').find(b => b.text() === 'キャンセル')!, w0)
+    expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-1')
+    expect(card(w0).find('[data-testid="it-manager-name"]').text()).toBe('運行 管理')
+    w0.unmount()
+
     const w = await mountView()
-    await ring(w, ['it-session-1'])
+    await ring(w, ['it-session-1', 'it-session-2'])
     await change(w)
     expect(confirmModal(w).exists()).toBe(false)
-    expect(localStorage.getItem(MANAGER_KEY)).toBeNull()
+    // 押しただけでは消さない (別の人で通ったら替わる)
+    expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-1')
     expect(idModal(w).find('h3').text()).toBe('IT点呼 の着信')
     expect(entry(idModal(w)).props('employees')).toEqual(EMPLOYEES)
     entry(idModal(w)).vm.$emit('verified', MGR)
@@ -2824,10 +2834,14 @@ describe('TenkoItAdminView — 登録済みの席に来た IT点呼 の着信 (�
     expect(entry(card(w)).exists()).toBe(false)
     expect(card(w).findAllComponents({ name: 'ItTenkoVeinRegister' })).toHaveLength(0)
     expect(card(w).find('[data-testid="it-manager-card-ringing"]').text()).toBe('着信の確認から登録して通話してください')
-    // 遠隔点呼だけの着信では隠さない (遠隔点呼は席の登録と関係ない)
+    // IT点呼 だけの画面 (remoteRooms なし) は遠隔点呼の着信では隠さない。点呼受付は遠隔点呼の着信でも隠す
     await cancel2(w)
     await ring(w, ['session-9'])
     expect(entry(card(w)).exists()).toBe(true)
+    await w.setProps({ remoteRooms: ['session-9'] })
+    await flush()
+    await w.vm.$nextTick()
+    expect(card(w).find('[data-testid="it-manager-card-ringing"]').exists()).toBe(true)
     w.unmount()
   })
 
@@ -2848,9 +2862,20 @@ describe('TenkoItAdminView — 登録済みの席に来た IT点呼 の着信 (�
   })
 })
 
-describe('TenkoItAdminView — 点呼受付の遠隔点呼は席の確認を通さない', () => {
+describe('TenkoItAdminView — 点呼受付の遠隔点呼 (顔か指静脈で確かめてから渡す)', () => {
+  // 顔認証そのもの (同期・カメラ) は FaceIdentityOption.test.ts の領分。ここは出すか・渡す値・一致後の動きだけを見る
+  const FaceOptionStub = {
+    name: 'FaceIdentityOption',
+    props: { employee: Object, auto: Boolean, logContext: Object, label: String, backLabel: String },
+    emits: ['verified', 'active', 'back'],
+    template: '<div data-testid="face-option-stub" />',
+  }
+  const MGR = { id: 'mgr-9', name: '指 管理', role: ['driver', 'manager'] }
   const remoteRow = (w: Wrapper) => w.findAll('[data-testid="it-incoming-row"]').find(r => r.attributes('data-kind') === 'remote')!
   const confirmModal = (w: Wrapper) => w.find('[data-testid="it-call-confirm"]')
+  const entry = (root: { findComponent: Wrapper['findComponent'] }) => root.findComponent(ItTenkoManagerCodeEntry)
+  const lastOpts = () => veinInstances[veinInstances.length - 1]!
+  const mountDesk = () => mountView({ FaceIdentityOption: FaceOptionStub })
 
   /** 点呼受付と同じに、遠隔点呼の部屋 (IT点呼・画面共有以外) を remoteRooms にも渡す */
   async function ring(w: Wrapper, rooms: string[], desk = true) {
@@ -2860,88 +2885,173 @@ describe('TenkoItAdminView — 点呼受付の遠隔点呼は席の確認を通�
     await flush()
     await w.vm.$nextTick()
   }
+  async function settle(w: Wrapper) {
+    await flush()
+    await w.vm.$nextTick()
+    await w.vm.$nextTick()
+  }
 
   beforeEach(() => {
     resetReloadContext()
   })
 
-  it('★ 遠隔の行の「通話する」は未登録の席でも確認を出さずに remoteCall(部屋)', async () => {
+  it('★ 登録済みの席: 着信の確認に「遠隔点呼 の着信」と顔か指静脈で確かめる旨を出し、「そのまま通話」で今の運行管理者の顔認証へ進む → 一致したらその人を渡す', async () => {
+    const w = await mountDesk()
+    await ring(w, ['session-9'])
+    expect(confirmModal(w).find('h3').text()).toBe('遠隔点呼 の着信')
+    expect(confirmModal(w).find('[data-testid="it-call-confirm-remote-hint"]').exists()).toBe(true)
+    expect(w.findComponent(FaceOptionStub).exists()).toBe(false)
+    await click(confirmModal(w).find('[data-testid="it-call-confirm-keep"]'), w)
+    const face = w.findComponent(FaceOptionStub)
+    expect(face.props('employee')).toEqual(MANAGER)
+    expect(face.props('auto')).toBe(true)
+    expect(confirmModal(w).find('[data-testid="it-call-confirm-keep"]').exists()).toBe(false)
+    face.vm.$emit('active', true)
+    face.vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, MANAGER)
+    // 確認を閉じて busy が下りてから渡す
+    expect(w.emitted('remoteCall')).toBeUndefined()
+    await settle(w)
+    expect(confirmModal(w).exists()).toBe(false)
+    expect(w.emitted('remoteCall')).toEqual([['session-9', MANAGER]])
+    expect(connectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('「そのまま通話」の顔認証から「選び直す」で戻る。席の社員一覧に本人がいなければ名前だけで顔認証を出す (顔が無いので指静脈で)', async () => {
+    getEmployeesMock.mockResolvedValue(EMPLOYEES.filter(e => e.id !== 'mgr-1'))
+    const w = await mountDesk()
+    await ring(w, ['session-9'])
+    await click(confirmModal(w).find('[data-testid="it-call-confirm-keep"]'), w)
+    expect(w.findComponent(FaceOptionStub).props('employee')).toEqual({ id: 'mgr-1', name: '運行 管理' })
+    w.findComponent(FaceOptionStub).vm.$emit('back')
+    await w.vm.$nextTick()
+    expect(w.findComponent(FaceOptionStub).exists()).toBe(false)
+    expect(confirmModal(w).find('[data-testid="it-call-confirm-keep"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('★ 着信の確認で指を置いたら、当たった人に登録を変えてその人を渡す', async () => {
+    veinState.ready.value = true
+    const w = await mountDesk()
+    await ring(w, ['session-9'])
+    expect(await lastOpts().onEmployee(MGR as never)).toBeNull()
+    await settle(w)
+    expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-9')
+    expect(w.emitted('remoteCall')).toEqual([['session-9', MGR]])
+    w.unmount()
+  })
+
+  it('★ 「登録を変えて通話」→ 登録の確認は社員番号だけのボタンを出さず (顔か指静脈)、顔認証の一覧で確かめた人を渡す', async () => {
+    const w = await mountDesk()
+    await ring(w, ['session-9'])
+    await click(confirmModal(w).find('[data-testid="it-call-confirm-change"]'), w)
+    expect(idModal(w).find('h3').text()).toBe('遠隔点呼 の着信')
+    expect(entry(idModal(w)).props('biometricOnly')).toBe(true)
+    expect(idModal(w).find('[data-testid="it-manager-code-submit"]').exists()).toBe(false)
+    entry(idModal(w)).vm.$emit('verified', MGR)
+    await settle(w)
+    expect(idModal(w).exists()).toBe(false)
+    expect(w.emitted('remoteCall')).toEqual([['session-9', MGR]])
+    w.unmount()
+  })
+
+  it('★ 未登録の席: 遠隔の行で登録の確認 (顔か指静脈) を出す。IT点呼 の確認は社員番号のボタンも出す', async () => {
     localStorage.clear()
-    activeRoomsRef.value = ['session-9']
-    const w = await mountView()
+    activeRoomsRef.value = ['session-9', 'it-session-1']
+    const w = await mountDesk()
     await w.setProps({ remoteRooms: ['session-9'] })
     await click(remoteRow(w).find('button'), w)
-    expect(idModal(w).exists()).toBe(false)
-    expect(w.emitted('remoteCall')).toEqual([['session-9']])
+    expect(idModal(w).find('h3').text()).toBe('遠隔点呼 の着信')
+    expect(entry(idModal(w)).props('biometricOnly')).toBe(true)
+    await click(idModal(w).findAll('button').find(b => b.text() === 'キャンセル')!, w)
+    await click(w.findAll('[data-testid="it-incoming-row"]').find(r => r.attributes('data-kind') === 'it')!.find('button'), w)
+    expect(entry(idModal(w)).props('biometricOnly')).toBe(false)
     w.unmount()
+  })
+
+  it('★ 遠隔の確認の間のカードは受けない (登録も変えず、顔か指静脈で確かめるよう出す)', async () => {
+    localStorage.clear()
+    lookupEmployeeByCardMock.mockResolvedValue(MGR)
+    const w = await mountDesk()
+    await ring(w, ['session-9'])
+    cardReadRef.value = { seq: 1, lookupId: '04a1b2c3' }
+    await settle(w)
+    expect(lookupEmployeeByCardMock).not.toHaveBeenCalled()
+    expect(idModal(w).text()).toContain('遠隔点呼はカードでは受けられません')
+    expect(w.emitted('remoteCall')).toBeUndefined()
+    w.unmount()
+
+    localStorage.setItem(MANAGER_KEY, 'mgr-1')
+    callingRoomsRef.value = []
+    const w2 = await mountDesk()
+    await ring(w2, ['session-9'])
+    expect(confirmModal(w2).exists()).toBe(true)
+    cardReadRef.value = { seq: 2, lookupId: '04a1b2c3' }
+    await settle(w2)
+    expect(lookupEmployeeByCardMock).not.toHaveBeenCalled()
+    expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-1')
+    w2.unmount()
   })
 
   it('★ 遠隔の行は警告デバイスが切れた席・画面共有を見ている間でも止めない。遠隔点呼の画面が通話中・確認中なら止める', async () => {
     seatExpiredRef.value = true
     activeRoomsRef.value = ['session-9']
-    const w = await mountView()
+    const w = await mountDesk()
     await w.setProps({ remoteRooms: ['session-9'] })
     await click(remoteRow(w).find('button'), w)
-    expect(w.emitted('remoteCall')).toEqual([['session-9']])
+    expect(confirmModal(w).exists()).toBe(true)
+    await click(confirmModal(w).find('[data-testid="it-call-confirm-cancel"]'), w)
     await w.setProps({ blocked: true })
     await click(remoteRow(w).find('button'), w)
-    expect(w.emitted('remoteCall')).toHaveLength(1)
+    expect(confirmModal(w).exists()).toBe(false)
     expect(w.find('[data-testid="it-blocked-by-remote"]').exists()).toBe(true)
     w.unmount()
   })
 
-  it('★ 遠隔の着信が来たら、席の登録に関係なく remoteCall(部屋) を 1 回出す (キャンセルされても出し直さない)', async () => {
-    for (const registered of [true, false]) {
-      if (!registered) localStorage.clear()
-      const w = await mountView()
-      await ring(w, ['session-9'])
-      expect(idModal(w).exists()).toBe(false)
-      expect(confirmModal(w).exists()).toBe(false)
-      expect(w.emitted('remoteCall')).toEqual([['session-9']])
-      await ring(w, ['session-9'])
-      expect(w.emitted('remoteCall')).toHaveLength(1)
-      // 部屋が消えたら忘れ、新しい着信でまた出す
-      await ring(w, [])
-      await ring(w, ['session-9'])
-      expect(w.emitted('remoteCall')).toHaveLength(2)
-      w.unmount()
-      callingRoomsRef.value = []
-      activeRoomsRef.value = []
-    }
-  })
-
-  it('IT点呼 と遠隔点呼が同時に鳴ったら IT点呼 の確認を先に出し、閉じたら遠隔点呼へ渡す', async () => {
-    const w = await mountView()
-    await ring(w, ['it-session-1', 'session-9'])
+  it('★ 遠隔の着信で確認を自動で出す。キャンセルしたら出し直さず、部屋が消えたら忘れて新しい着信でまた出す', async () => {
+    const w = await mountDesk()
+    await ring(w, ['session-9'])
+    await click(confirmModal(w).find('[data-testid="it-call-confirm-cancel"]'), w)
+    await ring(w, ['session-9'])
+    expect(confirmModal(w).exists()).toBe(false)
+    await ring(w, [])
+    await ring(w, ['session-9'])
     expect(confirmModal(w).exists()).toBe(true)
     expect(w.emitted('remoteCall')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('IT点呼 と遠隔点呼が同時に鳴ったら IT点呼 の確認を先に出し、閉じたら遠隔点呼の確認を出す', async () => {
+    const w = await mountDesk()
+    await ring(w, ['it-session-1', 'session-9'])
+    expect(confirmModal(w).find('h3').text()).toBe('IT点呼 の着信')
     await click(confirmModal(w).find('[data-testid="it-call-confirm-cancel"]'), w)
-    expect(w.emitted('remoteCall')).toEqual([['session-9']])
+    expect(confirmModal(w).find('h3').text()).toBe('遠隔点呼 の着信')
     w.unmount()
   })
 
   it('IT点呼 だけの画面 (remoteRooms なし) では遠隔の着信に出さない。遠隔点呼の画面が通話中 (blocked) は出さず、終わったら出す', async () => {
-    const w = await mountView()
+    const w = await mountDesk()
     await ring(w, ['session-9'], false)
-    expect(w.emitted('remoteCall')).toBeUndefined()
+    expect(confirmModal(w).exists()).toBe(false)
     w.unmount()
 
-    const w2 = await mountView()
+    callingRoomsRef.value = []
+    const w2 = await mountDesk()
     await w2.setProps({ blocked: true })
     await ring(w2, ['session-9'])
-    expect(w2.emitted('remoteCall')).toBeUndefined()
+    expect(confirmModal(w2).exists()).toBe(false)
     await w2.setProps({ blocked: false })
-    await flush()
-    expect(w2.emitted('remoteCall')).toEqual([['session-9']])
+    await settle(w2)
+    expect(confirmModal(w2).exists()).toBe(true)
     w2.unmount()
   })
 
-  it('★ 席の切断中・画面共有を見ている間でも遠隔の着信には出す (IT点呼 は出さない)', async () => {
+  it('★ 席の切断中でも遠隔の着信には出す (IT点呼 は出さない)', async () => {
     seatExpiredRef.value = true
-    const w = await mountView()
+    const w = await mountDesk()
     await ring(w, ['it-session-1', 'session-9'])
-    expect(confirmModal(w).exists()).toBe(false)
-    expect(w.emitted('remoteCall')).toEqual([['session-9']])
+    expect(confirmModal(w).find('h3').text()).toBe('遠隔点呼 の着信')
     w.unmount()
   })
 })

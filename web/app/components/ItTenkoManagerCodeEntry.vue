@@ -11,9 +11,13 @@
  * - 「顔認証で選ぶ」: キーパッドの横に、`employees` のうち判定ができて顔が登録・承認済みの在籍者を社員番号順に並べる。
  *   押すと番号を打たず・引かずにその人で顔認証を出す (Refs ippoan/alc-app#1015)
  *
+ * `biometricOnly` (点呼受付の遠隔点呼の確認) では社員番号だけのボタンを出さず、顔認証の文言を「確かめる」にする
+ * (遠隔点呼の判定者は生体で確かめた人に限る)。
+ *
  * 顔認証を出している間は `active` を true で出す (親は指静脈の自動の照合と画面の読み込み直しを止める)。
  */
 import type { ApiEmployee } from '~/types'
+import type { FaceLogContext } from '~/utils/face-event'
 import { canJudge, findItTenkoManagerByCode, type ItTenkoManagerLookupResult } from '~/composables/useItTenkoManager'
 import { checkFaceApproval } from '~/utils/face-approval'
 import { inService } from '~/utils/employee-in-service'
@@ -29,7 +33,13 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   /** 席の鍵で読んだ社員一覧 (読み込み中は undefined、取れなかったら null) */
   employees?: ApiEmployee[] | null
-}>(), { submitLabel: '登録', disabled: false, employees: undefined })
+  /** 社員番号だけでは通さない (顔認証だけ)。文言も「登録」でなく「確かめる」 */
+  biometricOnly?: boolean
+  /** 顔認証の結果を送る先の画面と鍵 (遠隔点呼の確認は remote / tenko-monitor) */
+  logContext?: FaceLogContext
+}>(), { submitLabel: '登録', disabled: false, employees: undefined, biometricOnly: false, logContext: () => ({ screen: 'it-tenko', scope: 'manager-device' }) })
+/** 顔認証のボタンの動詞 (席に登録する / 確かめるだけ) */
+const faceVerb = computed(() => props.biometricOnly ? '確かめる' : '登録')
 const emit = defineEmits<{
   /** 社員番号だけで登録する */
   submit: [code: string]
@@ -127,8 +137,8 @@ onBeforeUnmount(() => {
       </p>
       <FaceIdentityOption
         :employee="faceEmployee"
-        :log-context="{ screen: 'it-tenko', scope: 'manager-device' }"
-        :label="`${faceEmployee.name}さんとして顔認証で登録`"
+        :log-context="logContext"
+        :label="`${faceEmployee.name}さんとして顔認証で${faceVerb}`"
         back-label="キーパッドに戻る"
         auto
         @verified="onVerified"
@@ -145,8 +155,9 @@ onBeforeUnmount(() => {
     <div v-else class="grid gap-3 sm:grid-cols-2 items-start">
       <div>
         <EmployeeCodeKeypad v-model="code" :show-submit="false" />
-        <div class="mt-2 grid grid-cols-2 gap-2">
+        <div class="mt-2 grid gap-2" :class="biometricOnly ? 'grid-cols-1' : 'grid-cols-2'">
           <button
+            v-if="!biometricOnly"
             data-testid="it-manager-code-submit"
             :disabled="disabled || !code.trim()"
             class="px-4 py-3 bg-white border border-blue-600 text-blue-700 rounded-xl font-medium disabled:opacity-50 hover:bg-blue-50 transition-colors"
@@ -160,7 +171,7 @@ onBeforeUnmount(() => {
             class="px-4 py-3 bg-blue-600 text-white rounded-xl font-medium disabled:opacity-50 hover:bg-blue-700 transition-colors"
             @click="startFace"
           >
-            {{ lookingUp ? '確認中…' : '顔認証で登録' }}
+            {{ lookingUp ? '確認中…' : `顔認証で${faceVerb}` }}
           </button>
         </div>
         <p v-if="faceBlockedReason" class="mt-2 text-sm text-red-700" data-testid="it-manager-face-lookup-error">{{ faceBlockedReason }}</p>
