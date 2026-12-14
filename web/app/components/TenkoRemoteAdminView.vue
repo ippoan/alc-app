@@ -140,15 +140,13 @@ function statusColor(s: string) {
 
 function alcoholLabel(r: string | null, v: number | null) {
   if (!r) return '-'
-  // pass / fail は遠隔点呼だけの値で helper に無いのでここに残す
-  const extra: Record<string, string> = { pass: '正常', fail: '検出' }
-  return extra[r] ?? alcoholResultLabel(r, v ?? 0)
+  return alcoholResultLabel(r, v ?? 0)
 }
 
 function alcoholColor(r: string | null, v: number | null) {
   if (!r) return ''
-  // 緑かそれ以外か。判定は alcoholTone に集約 (pass は normal として読む)
-  if (alcoholTone(r === 'pass' ? 'normal' : r, v ?? 0) === 'green') return 'text-green-700'
+  // 緑かそれ以外か。判定は alcoholTone に集約 (pass / fail も helper が扱う)
+  if (alcoholTone(r, v ?? 0) === 'green') return 'text-green-700'
   return 'text-red-700 font-semibold'
 }
 

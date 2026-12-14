@@ -195,9 +195,7 @@ function statusColor(s: string) {
 
 function alcoholLabel(r: string | null, v: number | null) {
   if (!r) return '-'
-  // pass / fail は遠隔点呼だけの値で helper に無いのでここに残す
-  const extra: Record<string, string> = { pass: '正常', fail: '検出' }
-  return extra[r] ?? alcoholResultLabel(r, v ?? 0)
+  return alcoholResultLabel(r, v ?? 0)
 }
 
 /**
@@ -356,7 +354,7 @@ onMounted(() => { loadEmployees(); fetchData() })
               <td class="px-4 py-3 text-center">
                 <span v-if="s.alcohol_result"
                   class="inline-block px-2 py-1 rounded-full text-xs font-medium"
-                  :class="alcoholResultClass(s.alcohol_result === 'pass' ? 'normal' : s.alcohol_result, s.alcohol_value ?? 0)">
+                  :class="alcoholResultClass(s.alcohol_result, s.alcohol_value ?? 0)">
                   {{ alcoholLabel(s.alcohol_result, s.alcohol_value) }}
                 </span>
                 <span v-else class="text-gray-400 text-xs">-</span>

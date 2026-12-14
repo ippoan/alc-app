@@ -74,7 +74,13 @@ describe('alcoholTone', () => {
   it('over は赤、error は黄、未知の値は赤', () => {
     expect(alcoholTone('over', 0.5)).toBe('red')
     expect(alcoholTone('error', 0)).toBe('yellow')
-    expect(alcoholTone('pass', 0)).toBe('red')
+    expect(alcoholTone('unknown', 0)).toBe('red')
+  })
+
+  it('遠隔点呼の pass は normal と同じ (値 0 で緑、0 より上で赤)、fail は赤', () => {
+    expect(alcoholTone('pass', 0)).toBe('green')
+    expect(alcoholTone('pass', 0.01)).toBe('red')
+    expect(alcoholTone('fail', 0)).toBe('red')
   })
 })
 
@@ -90,7 +96,13 @@ describe('alcoholResultLabel', () => {
   })
 
   it('未知の値はそのまま返す', () => {
-    expect(alcoholResultLabel('pass', 0)).toBe('pass')
+    expect(alcoholResultLabel('unknown', 0)).toBe('unknown')
+  })
+
+  it('遠隔点呼の pass は値 0 なら「正常」、0 より上なら「検知」。fail は「検知」', () => {
+    expect(alcoholResultLabel('pass', 0)).toBe('正常')
+    expect(alcoholResultLabel('pass', 0.01)).toBe('検知')
+    expect(alcoholResultLabel('fail', 0.2)).toBe('検知')
   })
 })
 
@@ -106,7 +118,13 @@ describe('alcoholResultClass', () => {
   })
 
   it('未知の値は赤', () => {
-    expect(alcoholResultClass('pass', 0)).toBe('bg-red-100 text-red-800')
+    expect(alcoholResultClass('unknown', 0)).toBe('bg-red-100 text-red-800')
+  })
+
+  it('遠隔点呼の pass は値 0 で緑・0 より上で赤、fail は赤', () => {
+    expect(alcoholResultClass('pass', 0)).toBe('bg-green-100 text-green-800')
+    expect(alcoholResultClass('pass', 0.01)).toBe('bg-red-100 text-red-800')
+    expect(alcoholResultClass('fail', 0)).toBe('bg-red-100 text-red-800')
   })
 })
 
