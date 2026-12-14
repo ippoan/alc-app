@@ -113,6 +113,12 @@ onMounted(() => {
   window.addEventListener(DEV_DEVICE_MARK_EVENT, refreshScheduleDevDevice)
 })
 onUnmounted(() => window.removeEventListener(DEV_DEVICE_MARK_EVENT, refreshScheduleDevDevice))
+const { accessToken } = useAuth()
+/**
+ * 管理者 (Google) のログインが残っているのを警告するか。ログインの鍵があると点呼の通信がその経路を通り、
+ * 予定の取得だけが 404 になって点呼が止まる (#983)。開発用の端末は端末の鍵で送るので (#387) 出さない
+ */
+const adminLoginWarning = computed(() => !isPreview && !!accessToken.value && !scheduleDevDevice.value)
 /** 画面確認の操作帯を開いているか (たたむと右下の小さなボタンだけ残る) */
 const previewBarOpen = ref(true)
 /** 画面確認の操作帯で、段の一覧に無い画面 (途中で止まったときの画面) */
@@ -1257,6 +1263,9 @@ onUnmounted(() => {
 
     <!-- 右列 (横画面) / メインコンテンツ (縦画面) -->
     <main :class="['w-full flex-1', twoColumn ? 'min-h-0 overflow-y-auto max-w-md' : 'max-w-md']">
+      <div v-if="adminLoginWarning" data-testid="admin-login-warning" class="bg-red-50 border border-red-300 rounded-xl p-3 mb-4 text-sm text-red-800 font-medium">
+        この端末は管理者のアカウントでログインしています。このままでは点呼が始められないことがあります。ログアウトしてください。
+      </div>
       <!-- グローバルエラー -->
       <div v-if="startNotice" data-testid="start-notice" class="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4 text-sm text-amber-800">
         {{ startNotice }}
