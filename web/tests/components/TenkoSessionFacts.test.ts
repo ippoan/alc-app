@@ -16,6 +16,7 @@ const BASE = {
   id: 's-1', tenant_id: 't-1', employee_id: 'emp-1', tenko_type: 'pre_operation', status: 'completed',
   created_at: '2026-12-13T00:00:00Z', updated_at: '2026-12-13T00:10:00Z', completed_at: '2026-12-13T00:10:00Z',
   self_declaration: null, safety_judgment: null, daily_inspection: null,
+  temperature: null, systolic: null, diastolic: null, pulse: null, medical_measured_at: null, medical_manual_input: null,
   interrupted_at: null, cancel_reason: null, alternative_measure: null, manager_judgment: null,
   report_submitted_at: null, instruction_confirmed_at: null,
 }
@@ -34,7 +35,7 @@ describe('TenkoSessionFacts', () => {
     findTenkoRecordForSessionMock.mockResolvedValue(null)
   })
 
-  it('項目の無い点呼は指示事項の節だけ (記録が無ければ「なし」)。既定の鍵は tenko-monitor', async () => {
+  it('項目の無い点呼は健康状態 (未測定・未申告・未実施) と指示事項の節だけ (記録が無ければ「なし」)。既定の鍵は tenko-monitor', async () => {
     const pending = deferred<any>()
     findTenkoRecordForSessionMock.mockReturnValueOnce(pending.promise)
     const w = await mountSuspended(TenkoSessionFacts, { props: { session: BASE as any } })
@@ -43,7 +44,13 @@ describe('TenkoSessionFacts', () => {
     await flush()
     expect(w.find('[data-testid="detail-instruction"]').text()).toBe('指示事項なし')
     expect(findTenkoRecordForSessionMock).toHaveBeenCalledWith(expect.objectContaining({ id: 's-1' }), 'tenko-monitor')
-    for (const id of ['detail-vehicle-number', 'detail-self-declaration', 'detail-safety-judgment', 'detail-daily-inspection',
+    const health = w.find('[data-testid="detail-health"]').text()
+    expect(health).toContain('体温: 未測定')
+    expect(health).toContain('血圧: 未測定')
+    expect(health).toContain('脈拍: 未測定')
+    expect(w.find('[data-testid="detail-self-declaration"]').text()).toBe('自己申告:未申告')
+    expect(w.find('[data-testid="detail-daily-inspection"]').text()).toBe('日常点検:未実施')
+    for (const id of ['detail-vehicle-number', 'detail-medical-measured-at', 'detail-safety-judgment',
       'detail-escalation', 'detail-manager-judgment', 'detail-report', 'detail-interrupted', 'detail-cancel-reason', 'detail-alternative']) {
       expect(w.find(`[data-testid="${id}"]`).exists()).toBe(false)
     }
@@ -142,5 +149,69 @@ describe('TenkoSessionFacts', () => {
     // 空の指示事項は「なし」。遅れた失敗で「取得できませんでした」にしない
     expect(w.find('[data-testid="detail-instruction"]').text()).toBe('指示事項なし')
     w.unmount()
+  })
+
+  describe('健康状態', () => {
+    const ALL_OK = { brakes: 'ok', tires: 'ok', lights: 'ok', steering: 'ok', wipers: 'ok', mirrors: 'ok', horn: 'ok', seatbelts: 'ng' }
+
+    it('全部ある: 測定値・測定時刻・自己申告・日常点検を枠の中に 1 回だけ出す', async () => {
+      const w = await mountSuspended(TenkoSessionFacts, {
+        props: {
+          session: {
+            ...BASE, temperature: 36.45, systolic: 128, diastolic: 82, pulse: 71,
+            medical_measured_at: '2026-12-13T00:03:00Z', medical_manual_input: false,
+            self_declaration: { illness: false, fatigue: true, sleep_deprivation: false, declared_at: '2026-12-13T00:04:00Z' },
+            daily_inspection: ALL_OK,
+          } as any,
+        },
+      })
+      const health = w.find('[data-testid="detail-health"]')
+      expect(health.text()).toContain('体温: 36.5℃')
+      expect(health.text()).toContain('血圧: 128/82 mmHg')
+      expect(health.text()).toContain('脈拍: 71 回/分')
+      expect(w.find('[data-testid="detail-medical-measured-at"]').text()).toContain('測定時刻:')
+      expect(w.find('[data-testid="detail-medical-measured-at"]').text()).not.toContain('手入力')
+      expect(health.find('[data-testid="detail-self-declaration"]').text()).toContain('疲労: あり')
+      expect(health.find('[data-testid="detail-self-declaration"]').text()).toContain('疾病: なし')
+      expect(health.find('[data-testid="detail-daily-inspection"]').text()).toContain('ブレーキ: OK')
+      expect(health.find('[data-testid="detail-daily-inspection"]').text()).toContain('シートベルト: NG')
+      expect(w.findAll('[data-testid="detail-self-declaration"]')).toHaveLength(1)
+      expect(w.findAll('[data-testid="detail-daily-inspection"]')).toHaveLength(1)
+      w.unmount()
+    })
+
+    it('体温だけある: 血圧・脈拍は未測定、自己申告は未申告、日常点検は未実施', async () => {
+      const w = await mountSuspended(TenkoSessionFacts, {
+        props: { session: { ...BASE, status: 'cancelled', temperature: 37.8, systolic: 120, diastolic: null } as any },
+      })
+      const health = w.find('[data-testid="detail-health"]').text()
+      expect(health).toContain('体温: 37.8℃')
+      expect(health).toContain('血圧: 未測定')
+      expect(health).toContain('脈拍: 未測定')
+      expect(w.find('[data-testid="detail-medical-measured-at"]').exists()).toBe(false)
+      expect(w.find('[data-testid="detail-self-declaration"]').text()).toBe('自己申告:未申告')
+      expect(w.find('[data-testid="detail-daily-inspection"]').text()).toBe('日常点検:未実施')
+      w.unmount()
+    })
+
+    it('業務後点呼: 自己申告・日常点検は対象外と出す', async () => {
+      const w = await mountSuspended(TenkoSessionFacts, {
+        props: { session: { ...BASE, tenko_type: 'post_operation', temperature: 36, systolic: 118, diastolic: 76, pulse: 64 } as any },
+      })
+      const health = w.find('[data-testid="detail-health"]').text()
+      expect(health).toContain('体温: 36.0℃')
+      expect(health).toContain('血圧: 118/76 mmHg')
+      expect(w.find('[data-testid="detail-self-declaration"]').text()).toBe('自己申告:(業務後点呼は対象外)')
+      expect(w.find('[data-testid="detail-daily-inspection"]').text()).toBe('日常点検:(業務後点呼は対象外)')
+      w.unmount()
+    })
+
+    it('手入力の測定値は測定時刻に「(手入力)」を添える', async () => {
+      const w = await mountSuspended(TenkoSessionFacts, {
+        props: { session: { ...BASE, temperature: 36.2, medical_measured_at: '2026-12-13T00:03:00Z', medical_manual_input: true } as any },
+      })
+      expect(w.find('[data-testid="detail-medical-measured-at"]').text()).toContain('(手入力)')
+      w.unmount()
+    })
   })
 })
