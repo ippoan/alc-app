@@ -33,9 +33,9 @@ describe('ResultCard — 判定の色 (Refs ippoan/alc-app#436)', () => {
     expect(wrapper.html()).toContain('bg-red-100')
   })
 
-  it('over — 「超過」で赤の枠', async () => {
+  it('over — 「検知」で赤の枠', async () => {
     const wrapper = await mountCard({ resultType: 'over', alcoholValue: 0.5 })
-    expect(wrapper.text()).toContain('超過')
+    expect(wrapper.text()).toContain('検知')
     expect(wrapper.html()).toContain('border-red-300')
   })
 

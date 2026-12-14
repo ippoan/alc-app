@@ -120,10 +120,10 @@ describe('StrayAlcoholModal — 本人確認前のアルコール測定通知', 
     wrapper.unmount()
   })
 
-  it('超過判定 — 値と赤バッジを出す', async () => {
+  it('超過 (over) 判定 — 値と赤バッジ (「検知」) を出す', async () => {
     const wrapper = await mountModal(readingOf({ result: 'over', value: 0.5 }), 'nfc')
     expect(wrapper.find(VALUE).text()).toBe('0.500 mg/L')
-    expect(wrapper.find(RESULT).text()).toBe('超過')
+    expect(wrapper.find(RESULT).text()).toBe('検知')
     expect(wrapper.find(RESULT).classes()).toContain('bg-red-100')
     wrapper.unmount()
   })
@@ -229,7 +229,7 @@ describe('StrayAlcoholModal — 本人確認前のアルコール測定通知', 
     expect(wrapper.find(RESULT).text()).toBe('正常')
     await wrapper.setProps({ reading: readingOf({ seq: 2, result: 'over' }) })
     expect(wrapper.find(MODAL).exists()).toBe(true)
-    expect(wrapper.find(RESULT).text()).toBe('超過')
+    expect(wrapper.find(RESULT).text()).toBe('検知')
     wrapper.unmount()
   })
 

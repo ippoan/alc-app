@@ -123,8 +123,8 @@ describe('alcoholResultLabel', () => {
     expect(alcoholResultLabel('normal', 0.12)).toBe('検知')
   })
 
-  it('over / error は値によらず固定', () => {
-    expect(alcoholResultLabel('over', 0.5)).toBe('超過')
+  it('over / error は値によらず固定 (over は「検知」)', () => {
+    expect(alcoholResultLabel('over', 0.5)).toBe('検知')
     expect(alcoholResultLabel('error', 0)).toBe('測定エラー')
   })
 
@@ -241,7 +241,7 @@ describe('punchTenkoOf (打刻に結ばれた点呼、Refs ippoan/alc-app#436)',
 
   it('判定はあるが値が無い行は値を出さない (色は値 0 として決める)', () => {
     expect(punchTenkoOf({ measurement_id: MID, result: 'over' })?.alcohol).toEqual({
-      label: '超過',
+      label: '検知',
       cls: 'bg-red-100 text-red-800',
       value: null,
     })

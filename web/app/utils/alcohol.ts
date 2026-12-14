@@ -83,8 +83,8 @@ const TONE_BADGE: Record<AlcoholTone, string> = {
  */
 export function alcoholResultLabel(result: string, value: number): string {
   if (result === 'normal' || result === 'pass') return value > 0 ? '検知' : '正常'
-  if (result === 'fail') return '検知'
-  if (result === 'over') return '超過'
+  // 値が 0 より上の検知はすべて「検知」(上限超えかは値の欄の mg/L で分かる。Refs #983)
+  if (result === 'fail' || result === 'over') return '検知'
   if (result === 'error') return '測定エラー'
   return result
 }
