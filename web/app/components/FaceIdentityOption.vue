@@ -62,23 +62,30 @@ const preparing = ref(false)
 /** 先へ進めなかった理由 */
 const error = ref<string | null>(null)
 
-watch(active, a => emit('active', a))
-
 async function start() {
-  preparing.value = true
   error.value = null
+  const approval = checkFaceApproval(props.employee)
+  if (approval.kind !== 'require_face') {
+    // 顔で確かめられない人では親に知らせない (キオスクのカメラ・指静脈を止めて戻すだけになる)
+    error.value = `${approval.message}。指静脈で本人確認してください`
+    return
+  }
+  // 顔データの同期 (「確認中…」) の間から、親に指静脈の照合を止めさせる (Refs ippoan/alc-app#1015)。
+  // FaceAuth を出す (`active`) のは同期の後 — 古い顔データで照合すると一致度 0 で必ず落ちる
+  emit('active', true)
+  preparing.value = true
   try {
-    const approval = checkFaceApproval(props.employee)
-    if (approval.kind !== 'require_face') {
-      error.value = `${approval.message}。指静脈で本人確認してください`
-      return
-    }
     // 古い顔データで落とさないよう、ここは間引かずに取り直す。運行管理者席では席の鍵で取る (Refs ippoan/alc-app#1015)
     await faceSync({ force: true, scope: props.logContext?.scope })
     active.value = true
   }
+  catch {
+    // 同期が throw した: 顔認証を出さずに終わる (下で指静脈の照合を戻させる)
+    error.value = '顔データを取り直せませんでした。指静脈で本人確認してください'
+  }
   finally {
     preparing.value = false
+    if (!active.value) emit('active', false)
   }
 }
 
@@ -91,6 +98,7 @@ function onResult(result: FaceAuthResult) {
 function back() {
   active.value = false
   error.value = null
+  emit('active', false)
   emit('back')
 }
 

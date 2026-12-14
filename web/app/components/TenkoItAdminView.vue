@@ -21,6 +21,10 @@
  * 出し直さない。席に id だけ覚えていて名前を引けていない登録 (「名前を取得できません」) は、着信の時点で
  * 確かめ直し、確かめられなければ未登録と同じに確認を出す。
  *
+ * **登録済みの席でも、顔が承認済みの人は「通話する」のたびに顔で確かめてから開く** (2026-12-14 ユーザー指示
+ * 「登録済みの人を毎回顔で確認」)。確かめている間は指静脈を動かさない。顔が未登録・未承認の人は確かめずに開く。
+ * 席の社員一覧から本人の行を引けない (読み込み中・取れなかった・一覧にいない) ときは、未登録と同じ確認に倒す。
+ *
  * 警告デバイスに社員証か運転免許証をタッチしても登録できる (打刻はしない)。登録済みの席では
  * 確認なしでその人に切り替わる。受けるのは、点呼を開いていないときだけ。
  *
@@ -39,6 +43,7 @@ import type { TenkoSession } from '~/types'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, getEmployees, getTenkoSession, listTenkoSessions } from '~/utils/api'
 import { IT_TENKO_METHOD, defaultJudgmentMethod, identityMethodLabel, itTenkoRoomOf, itTenkoSessionId, splitRooms } from '~/utils/it-tenko'
 import { isSeatTestItRoom, sampleTenkoSession } from '~/utils/test-call-stream'
+import { checkFaceApproval } from '~/utils/face-approval'
 import { IT_TENKO_POLL_INTERVAL_MS } from '~/composables/useItTenkoCall'
 import type { ApiEmployee } from '~/types'
 
@@ -207,6 +212,8 @@ const cardError = ref<string | null>(null)
 const registering = ref(0)
 /** 社員番号のあとの顔認証を出している (指静脈の自動の照合と画面の読み込み直しを止める) */
 const faceActive = ref(false)
+/** 登録済みの運行管理者の顔を確かめてから開く対象 (顔が承認済みの人。確かめている間は指静脈を動かさない) */
+const faceConfirm = shallowRef<{ target: Target; employee: ApiEmployee } | null>(null)
 
 /**
  * 席の運行管理者を確かめられている (名前まで引けた)。id だけ残って名前が引けていない登録
@@ -232,8 +239,20 @@ function request(target: Target) {
     return
   }
   idError.value = null
-  // 席の登録を確かめられていれば社員番号は聞かない
-  if (managerVerified.value) {
+  // 席の登録を確かめられていれば社員番号は聞かない。顔が承認済みの人は顔で確かめてから開く
+  const current = manager.value
+  if (current?.name != null) {
+    const employee = employees.value?.find(e => e.id === current.id)
+    // 本人の行を引けない (読み込み中・取れなかった・一覧にいない) ときは、顔を確かめずに通さず確認に倒す
+    if (!employee) {
+      waiting.value = target
+      return
+    }
+    if (checkFaceApproval(employee).kind === 'require_face') {
+      faceConfirm.value = { target, employee }
+      return
+    }
+    // 顔が未登録・未承認の人 (指静脈だけの人) は止めない
     void open(target)
     return
   }
@@ -250,6 +269,31 @@ function requestCall(roomId: string) {
 /** 未完了の行。部屋が在れば着信と同じ動き、無ければ通話なしで開く */
 function requestRow(s: TenkoSession) {
   request({ sessionId: s.id, roomId: itTenkoRoomOf(s.id, activeRooms.value) })
+}
+
+/** 顔の確認で一致した: そのまま開く */
+function onFaceConfirmVerified(target: Target) {
+  closeFaceConfirm()
+  void open(target)
+}
+
+/** 顔の確認の「別の人」: 登録を消して、未登録と同じ確認へ */
+function onFaceConfirmOther(target: Target) {
+  closeFaceConfirm()
+  clearManager()
+  waiting.value = target
+}
+
+/** 顔の確認を閉じる (着信は残る) */
+function closeFaceConfirm() {
+  faceConfirm.value = null
+  faceActive.value = false
+}
+
+/** 顔の確認の「キャンセル」。閉じた着信には、自動では確認を出し直さない */
+function cancelFaceConfirm() {
+  if (faceConfirm.value?.target.roomId) dismissedRooms.add(faceConfirm.value.target.roomId)
+  closeFaceConfirm()
 }
 
 /** 入力の社員番号で席に登録する。登録できたら true (空の入力・失敗は false) */
@@ -286,6 +330,7 @@ const veinIdle = computed(() => opened.value === null
   && !connecting.value
   && registering.value === 0
   && !faceActive.value
+  && faceConfirm.value === null
   && !screenViewing.value
   && !seatExpired.value)
 
@@ -347,8 +392,9 @@ const isCallActive = ref(false)
 /** カメラ・マイク・signaling を開いている途中 (このあいだは別の行を開かせない) */
 const connecting = ref(false)
 // 点呼を開いている・開く途中・運行管理者の確認を待っている間は、席の警告デバイスの更新を始めさせない (Refs ippoan/alc-app#425)
-useKioskScreen().declareDeviceBusy(() => opened.value !== null || connecting.value || waiting.value !== null)
-watch(() => opened.value !== null || connecting.value || waiting.value !== null, b => emit('busy', b), { immediate: true })
+const busy = () => opened.value !== null || connecting.value || waiting.value !== null || faceConfirm.value !== null
+useKioskScreen().declareDeviceBusy(busy)
+watch(busy, b => emit('busy', b), { immediate: true })
 /** 並べた遠隔点呼の画面が通話中で、点呼を開けなかった */
 const blockedByRemote = ref(false)
 watch(() => props.blocked, (b) => { if (!b) blockedByRemote.value = false })
@@ -369,6 +415,7 @@ let generation = 0
 useKioskScreen().declareSafeToReload(() => opened.value === null
   && !connecting.value
   && waiting.value === null
+  && faceConfirm.value === null
   && !screenViewing.value
   && registering.value === 0
   && !faceActive.value
@@ -493,6 +540,7 @@ function onJudged() {
 watch(seatExpired, (expired) => {
   if (!expired) return
   cancelIdInput()
+  cancelFaceConfirm()
   if (opened.value || connecting.value) close()
 }, { flush: 'sync' })
 
@@ -524,7 +572,7 @@ watch(managerJwtRecoveredCount, () => {
 // 部屋** (`callingRooms`) の IT点呼 で、判定済みでまだ消えていない部屋を含む `itRooms` は使わない。
 // 遠隔点呼の着信だけのとき・点呼を開いている / 繋いでいる途中・社員番号を聞いている間は何もしない
 watch(alarmDevice.buttonPressCount, () => {
-  if (opened.value || connecting.value || waiting.value) return
+  if (opened.value || connecting.value || waiting.value || faceConfirm.value) return
   const roomId = splitRooms(callingRooms.value).it[0]
   if (roomId) requestCall(roomId)
 })
@@ -598,6 +646,8 @@ watch(activeRooms, (rooms) => {
   }
   const roomId = waiting.value?.roomId
   if (roomId && !rooms.includes(roomId)) closeIdInput()
+  const faceRoomId = faceConfirm.value?.target.roomId
+  if (faceRoomId && !rooms.includes(faceRoomId)) closeFaceConfirm()
 })
 
 onUnmounted(() => {
@@ -649,7 +699,7 @@ onUnmounted(() => {
           @verified="emp => void onFaceEmployee(emp, 'card')"
           @active="faceActive = $event"
         />
-        <ItTenkoVeinRegister :on-employee="onVeinEmployee" :idle="veinIdle && waiting === null" />
+        <ItTenkoVeinRegister :on-employee="onVeinEmployee" :idle="veinIdle && waiting === null && faceConfirm === null" />
       </div>
       <!-- 登録の失敗。カードのタッチは登録済みのときも受けるので、どちらの表示でも出す -->
       <p v-if="cardError" class="mt-2 text-sm text-red-700" data-testid="it-manager-card-error">{{ cardError }}</p>
@@ -911,7 +961,7 @@ onUnmounted(() => {
          点呼を開いている・繋いでいる途中・社員番号を聞いている間は見始められない -->
     <div v-if="showScreenShare" class="rounded-xl border border-gray-200 bg-white p-4" data-testid="it-screen-share">
       <ScreenShareAdminView
-        :disabled="opened !== null || connecting || waiting !== null"
+        :disabled="opened !== null || connecting || waiting !== null || faceConfirm !== null"
         @update:viewing="onScreenViewing"
       />
     </div>
@@ -930,7 +980,7 @@ onUnmounted(() => {
       </h3>
       <p class="text-sm text-gray-500">運行管理者の確認ができたら、そのまま{{ waiting.roomId ? '通話をつなぎます' : '開きます' }}</p>
       <ItTenkoVeinRegister :on-employee="onVeinEmployee" :idle="veinIdle" auto />
-      <p class="mt-4 mb-2 text-sm text-gray-500">管理者の社員番号を入力してください</p>
+      <p class="mt-4 mb-2 text-sm text-gray-500" data-testid="it-manager-id-hint">顔認証の一覧から選ぶか、指静脈をしてください</p>
       <div v-if="idError" class="mb-3 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
         {{ idError }}
       </div>
@@ -946,6 +996,45 @@ onUnmounted(() => {
       <button
         class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"
         @click="cancelIdInput"
+      >
+        キャンセル
+      </button>
+    </div>
+  </div>
+
+  <!-- 登録済みの運行管理者の顔の確認 (顔が承認済みの人だけ)。指静脈は置かない (顔と取り合わない) -->
+  <div
+    v-if="faceConfirm"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+    data-testid="it-manager-face-confirm"
+  >
+    <div class="bg-white rounded-2xl p-4 shadow-xl w-full max-w-2xl mx-2 max-h-[95vh] overflow-y-auto">
+      <h3 class="text-lg font-semibold text-gray-800 mb-1">運行管理者の顔の確認</h3>
+      <!-- 確かめる人の氏名を大きく出し、自分でなければすぐ押せるよう「別の人」を隣に置く -->
+      <div class="flex items-center justify-between gap-3 my-3">
+        <p class="text-3xl font-bold text-gray-900 break-all" data-testid="it-manager-face-confirm-name">{{ faceConfirm.employee.name }}</p>
+        <button
+          data-testid="it-manager-face-confirm-other"
+          class="shrink-0 px-4 py-3 bg-white border border-gray-300 text-gray-700 rounded-xl font-medium hover:bg-gray-50 transition-colors"
+          @click="onFaceConfirmOther(faceConfirm.target)"
+        >
+          別の人
+        </button>
+      </div>
+      <p class="text-sm text-gray-500 mb-3">顔が確認できたら、そのまま{{ faceConfirm.target.roomId ? '通話をつなぎます' : '開きます' }}</p>
+      <FaceIdentityOption
+        auto
+        label="顔認証で確かめる"
+        back-label="顔認証をやめる"
+        :employee="faceConfirm.employee"
+        :log-context="{ screen: 'it-tenko', scope: 'manager-device' }"
+        @active="faceActive = $event"
+        @verified="onFaceConfirmVerified(faceConfirm.target)"
+      />
+      <button
+        data-testid="it-manager-face-confirm-cancel"
+        class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"
+        @click="cancelFaceConfirm"
       >
         キャンセル
       </button>
