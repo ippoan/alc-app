@@ -2,8 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import HealthRecordHistory from '~/components/HealthRecordHistory.vue'
 import { createBaseline, getMeasurements, updateBaseline } from '~/utils/api'
+import { saveCsv, toCsv } from '~/utils/csv'
 
 vi.mock('~/utils/api', () => ({ getMeasurements: vi.fn(), createBaseline: vi.fn(), updateBaseline: vi.fn() }))
+vi.mock('~/utils/csv', () => ({ toCsv: vi.fn(() => 'CSV'), saveCsv: vi.fn() }))
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
@@ -31,15 +33,15 @@ async function choose(wrapper: W, name: string) {
     const input = wrapper.find('[data-testid="employee-search-input"]')
     await input.trigger('focus')
     await input.setValue(name.slice(0, 2))
-    const opt = wrapper.findAll('[data-testid="employee-search-option"]').find(o => o.text() === name)!
+    const opt = wrapper.findAll('[data-testid="employee-search-option"]').find(o => o.text().includes(name))!
     await opt.trigger('click')
     await input.trigger('blur')
   }
   await flush()
 }
 
-async function mountWith(baselines: object[] = [BASELINE]) {
-  const wrapper = await mountSuspended(HealthRecordHistory, { props: { employees: EMPLOYEES as never, baselines: baselines as never } })
+async function mountWith(baselines: object[] = [BASELINE], employees: object[] = EMPLOYEES) {
+  const wrapper = await mountSuspended(HealthRecordHistory, { props: { employees: employees as never, baselines: baselines as never } })
   await flush()
   return wrapper
 }
@@ -366,6 +368,133 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       resolve({})
       await flush()
       expect(wrapper.emitted('registered')).toHaveLength(1)
+      wrapper.unmount()
+    })
+  })
+
+  describe('CSV (Refs yhonda-ohishi-alc/alc-app#676)', () => {
+    const HEADER = ['社員番号', '氏名', '測定日時', '最高血圧', '最高血圧の平時', '最高血圧の差', '最低血圧', '最低血圧の平時', '最低血圧の差', '脈拍', '体温', '体温の平時', '体温の差', '許容幅外', '外した']
+    const CODED = [{ id: 'emp-1', name: '山田太郎', code: '0012' }, { id: 'emp-2', name: '鈴木花子', code: '0003' }]
+    const B2 = { ...BASELINE, id: 'b-2', employee_id: 'emp-2', baseline_systolic: 110, baseline_diastolic: 70, baseline_temperature: 36.0 }
+    const mine = (m: object) => ({ employee_id: 'emp-1', ...m })
+    /** toCsv に渡った行 (最後の呼び出し) */
+    const csvRows = () => vi.mocked(toCsv).mock.calls.at(-1)![0] as unknown[][]
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-14T03:00:00Z'))
+    })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('1 人分: 記録が 0 件ならボタンは出ない', async () => {
+      vi.mocked(getMeasurements).mockResolvedValue({ measurements: [] } as never)
+      const wrapper = await mountWith()
+      await choose(wrapper, '山田太郎')
+      expect(wrapper.find('[data-testid="history-csv"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('1 人分: 押すと画面の記録を 1 行 = 1 測定で、平時の値・差・許容幅外・外した付きで保存する', async () => {
+      vi.mocked(getMeasurements).mockResolvedValue({ measurements: MEASUREMENTS.map(mine) } as never)
+      const wrapper = await mountWith([BASELINE], CODED)
+      await choose(wrapper, '山田太郎')
+      await wrapper.find('[data-testid="history-csv"]').trigger('click')
+      expect(csvRows()).toEqual([
+        HEADER,
+        ['0012', '山田太郎', '2026-12-11 08:30:00', 135, 120, '+15', 78, 80, '-2', 72, 37.1, 36.5, '+0.6', 'あり', ''],
+        ['0012', '山田太郎', '2026-12-05 09:00:00', 180, 120, '', 110, 80, '', 90, 36.5, 36.5, '+0.0', '', '外した'],
+        ['0012', '山田太郎', '2026-12-03 09:00:00', null, 120, '', 95, 80, '+15', null, null, 36.5, '', 'あり', ''],
+        ['0012', '山田太郎', '2026-12-01 09:00:00', 125, 120, '+5', 80, 80, '+0', 70, null, 36.5, '', '', ''],
+      ])
+      expect(saveCsv).toHaveBeenCalledWith('CSV', '血圧体温_0012_2026-12-14.csv')
+      wrapper.unmount()
+    })
+
+    it('1 人分: 平時の値が無い乗務員は平時・差が空。社員番号が無ければファイル名は氏名', async () => {
+      vi.mocked(getMeasurements).mockResolvedValue({ measurements: [mine({ id: 'x', measured_at: '2026-12-10T00:00:00Z', systolic: 130, diastolic: 85, pulse: 60, temperature: 36.8 })] } as never)
+      const wrapper = await mountWith([])
+      await choose(wrapper, '山田太郎')
+      await wrapper.find('[data-testid="history-csv"]').trigger('click')
+      expect(csvRows()[1]).toEqual([undefined, '山田太郎', '2026-12-10 09:00:00', 130, '', '', 85, '', '', 60, 36.8, '', '', '', ''])
+      expect(saveCsv).toHaveBeenCalledWith('CSV', '血圧体温_山田太郎_2026-12-14.csv')
+      wrapper.unmount()
+    })
+
+    it('全員分: 既定は直近 30 日。ページを総件数まで進め、血圧・体温の無い行を除き、運転者ごと古い順で保存する', async () => {
+      const page1 = Array.from({ length: 100 }, (_, i) => ({ id: `a${i}`, employee_id: 'emp-9', measured_at: '2026-12-01T00:00:00Z', systolic: null, diastolic: null, temperature: null }))
+      page1[0] = { id: 'p1', employee_id: 'emp-1', measured_at: '2026-12-10T00:00:00Z', systolic: 121, diastolic: 80, temperature: null } as never
+      page1[1] = { id: 'p2', employee_id: 'emp-2', measured_at: '2026-12-09T00:00:00Z', systolic: null, diastolic: null, temperature: 36.6 } as never
+      page1[2] = { id: 'p3', employee_id: 'emp-1', measured_at: '2026-12-02T00:00:00Z', systolic: null, diastolic: null, temperature: 36.4 } as never
+      const page2 = [{ id: 'q1', employee_id: 'emp-x', measured_at: '2026-12-03T00:00:00Z', systolic: 140, diastolic: 90, pulse: 80, temperature: null }]
+      vi.mocked(getMeasurements)
+        .mockResolvedValueOnce({ measurements: page1, total: 101 } as never)
+        .mockResolvedValueOnce({ measurements: page2, total: 101 } as never)
+      const wrapper = await mountWith([BASELINE, B2], CODED)
+      expect((wrapper.find('[data-testid="history-all-from"]').element as HTMLInputElement).value).toBe('2026-11-14')
+      expect((wrapper.find('[data-testid="history-all-to"]').element as HTMLInputElement).value).toBe('2026-12-14')
+      await wrapper.find('[data-testid="history-all-csv"]').trigger('click')
+      await flush()
+      expect(getMeasurements).toHaveBeenNthCalledWith(1, { date_from: '2026-11-14T00:00:00+09:00', date_to: '2026-12-14T23:59:59+09:00', page: 1, per_page: 100 }, 'tenko-monitor')
+      expect(getMeasurements).toHaveBeenNthCalledWith(2, expect.objectContaining({ page: 2 }), 'tenko-monitor')
+      expect(getMeasurements).toHaveBeenCalledTimes(2)
+      expect(csvRows()).toEqual([
+        HEADER,
+        ['0003', '鈴木花子', '2026-12-09 09:00:00', null, 110, '', null, 70, '', undefined, 36.6, 36, '+0.6', 'あり', ''],
+        ['0012', '山田太郎', '2026-12-02 09:00:00', null, 120, '', null, 80, '', undefined, 36.4, 36.5, '-0.1', '', ''],
+        ['0012', '山田太郎', '2026-12-10 09:00:00', 121, 120, '+1', 80, 80, '+0', undefined, null, 36.5, '', '', ''],
+        // 一覧に無い乗務員 (退職等) は社員番号・氏名・平時が空
+        [undefined, undefined, '2026-12-03 09:00:00', 140, '', '', 90, '', '', 80, null, '', '', '', ''],
+      ])
+      expect(saveCsv).toHaveBeenCalledWith('CSV', '血圧体温_全員_2026-11-14_2026-12-14.csv')
+      expect(wrapper.find('[data-testid="history-all-truncated"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('全員分: 空のページで止まる。期間を変えられ、開始が終了より後なら押せない', async () => {
+      vi.mocked(getMeasurements).mockResolvedValue({ measurements: [], total: 999 } as never)
+      const wrapper = await mountWith()
+      await wrapper.find('[data-testid="history-all-from"]').setValue('2026-12-01')
+      await wrapper.find('[data-testid="history-all-to"]').setValue('2026-12-05')
+      await wrapper.find('[data-testid="history-all-csv"]').trigger('click')
+      await flush()
+      expect(getMeasurements).toHaveBeenCalledTimes(1)
+      expect(getMeasurements).toHaveBeenCalledWith(expect.objectContaining({ date_from: '2026-12-01T00:00:00+09:00', date_to: '2026-12-05T23:59:59+09:00' }), 'tenko-monitor')
+      expect(csvRows()).toEqual([HEADER])
+      await wrapper.find('[data-testid="history-all-to"]').setValue('2026-11-30')
+      expect(wrapper.find('[data-testid="history-all-csv"]').attributes('disabled')).toBeDefined()
+      wrapper.unmount()
+    })
+
+    it('全員分: 50 ページで打ち切り、赤字で「途中まで」。取っている間は「取得中...」で押せない', async () => {
+      const full = Array.from({ length: 100 }, (_, i) => ({ id: `m${i}`, employee_id: 'emp-1', measured_at: '2026-12-01T00:00:00Z', systolic: 120, diastolic: 80, temperature: null }))
+      let resolve!: (v: unknown) => void
+      vi.mocked(getMeasurements)
+        .mockImplementationOnce(() => new Promise(r => { resolve = r }) as never)
+        .mockResolvedValue({ measurements: full, total: 100000 } as never)
+      const wrapper = await mountWith()
+      await wrapper.find('[data-testid="history-all-csv"]').trigger('click')
+      const btn = wrapper.find('[data-testid="history-all-csv"]')
+      expect(btn.text()).toBe('取得中...')
+      expect(btn.attributes('disabled')).toBeDefined()
+      resolve({ measurements: full, total: 100000 })
+      await flush()
+      expect(getMeasurements).toHaveBeenCalledTimes(50)
+      expect(csvRows()).toHaveLength(5001)
+      expect(wrapper.find('[data-testid="history-all-truncated"]').text()).toBe('件数が多いため途中までです')
+      expect(wrapper.find('[data-testid="history-all-csv"]').text()).toBe('全員分の CSV')
+      wrapper.unmount()
+    })
+
+    it('全員分: 取得に失敗したら文言を出し、保存しない', async () => {
+      vi.mocked(getMeasurements).mockRejectedValueOnce(new Error('通信エラー')).mockRejectedValueOnce('x')
+      const wrapper = await mountWith()
+      await wrapper.find('[data-testid="history-all-csv"]').trigger('click')
+      await flush()
+      expect(wrapper.find('[data-testid="history-all-error"]').text()).toBe('通信エラー')
+      await wrapper.find('[data-testid="history-all-csv"]').trigger('click')
+      await flush()
+      expect(wrapper.find('[data-testid="history-all-error"]').text()).toBe('取得エラー')
+      expect(saveCsv).not.toHaveBeenCalled()
       wrapper.unmount()
     })
   })
