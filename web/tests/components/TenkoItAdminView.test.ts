@@ -2961,6 +2961,23 @@ describe('TenkoItAdminView — 点呼受付の遠隔の行も席の確認を通�
     w.unmount()
   })
 
+  it('★ 遠隔の行は警告デバイスが切れた席・画面共有を見ている間でも止めない (前の挙動のまま)', async () => {
+    seatExpiredRef.value = true
+    const w = await mountDesk()
+    await click(remoteRow(w).find('button'), w)
+    expect(w.emitted('remoteCall')).toEqual([['session-9', undefined]])
+    seatExpiredRef.value = false
+    alarmConnectedRef.value = true
+    activeRoomsRef.value = ['screen-abc']
+    await flush()
+    w.findComponent('[data-testid="screen-share-view"]').vm.$emit('update:viewing', true)
+    await flush()
+    await click(remoteRow(w).find('button'), w)
+    expect(w.emitted('remoteCall')).toEqual([['session-9', undefined], ['session-9', undefined]])
+    expect(w.find('[data-testid="it-screen-viewing-block"]').exists()).toBe(false)
+    w.unmount()
+  })
+
   it('「別の人」→ 確認モーダル (遠隔点呼 の着信) → 社員番号だけなら社員なし', async () => {
     getEmployeesMock.mockResolvedValue([...EMPLOYEES.filter(e => e.id !== 'mgr-1'), APPROVED])
     getEmployeeByCodeMock.mockResolvedValue({ id: 'mgr-2', name: '点呼 次郎', role: ['manager'] })

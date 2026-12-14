@@ -233,15 +233,17 @@ const managerName = computed(() =>
 )
 
 function request(target: Target) {
+  // 遠隔点呼は席の機器 (警告デバイス・画面共有) と関係なく受ける (前の挙動のまま)
+  const it = target.kind !== 'remote'
   // 警告デバイスが切れて 2 分たった席では開かない (理由は画面に出ている)
-  if (seatExpired.value) return
+  if (it && seatExpired.value) return
   // 並べた遠隔点呼の画面が通話中・確認中なら開かない
   if (props.blocked) {
     blockedByRemote.value = true
     return
   }
   // 画面共有を見ている間は開かない (着信の警告は鳴り続けるので、視聴をやめてから応答する)
-  if (screenViewing.value) {
+  if (it && screenViewing.value) {
     screenViewingBlocked.value = true
     return
   }
