@@ -35,3 +35,14 @@ const FINISHED_TENKO_STATUSES: readonly string[] = ['completed', 'cancelled', 'i
 export function isTenkoSessionFinished(s: string): boolean {
   return FINISHED_TENKO_STATUSES.includes(s)
 }
+
+/**
+ * 中止 (再開できない・乗務員の側の理由で止めた) として扱う取消の理由。サーバーの cancel_reason と同じ文字列 (Refs #983)。
+ * サーバー (alc-measurements-worker) は中止も取消も status = 'cancelled' で保存し、理由で見分ける:
+ * - 「アルコール検知」: crates/measurements/src/tenko/normal.rs:160 (値は tenko/record.rs:329)
+ * - 「日常点検異常」: crates/measurements/src/tenko/flow.rs:2081
+ */
+const ABORT_CANCEL_REASONS: readonly string[] = ['アルコール検知', '日常点検異常']
+export function isTenkoAborted(status: string | null | undefined, cancelReason: string | null | undefined): boolean {
+  return status === 'cancelled' && !!cancelReason && ABORT_CANCEL_REASONS.includes(cancelReason)
+}

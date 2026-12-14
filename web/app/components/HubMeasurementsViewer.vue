@@ -20,6 +20,7 @@ import { readAlcohol, alcoholResultLabel, alcoholResultClass, type AlcoholPayloa
 import { HUB_MEASUREMENT_KINDS, type ApiEmployee, type ApiMeasurement, type HubMeasurement, type HubMeasurementsResponse, type TenkoOffice, type TenkoSession } from '~/types'
 import { isKeyDeviceId } from '~/utils/device-name'
 import { tenkoMethodLabel } from '~/utils/tenko-type'
+import { isTenkoAborted } from '~/utils/tenko-status'
 import { IDENTITY_METHOD, IT_TENKO_METHOD, NORMAL_TENKO_METHOD } from '~/utils/it-tenko'
 
 const PAGE_SIZE = 50
@@ -60,7 +61,7 @@ const showActions = computed(() => props.manager && props.scope === 'tenko')
  */
 const TENKO_STATUS_LEGEND: ReadonlyArray<{ term: string, text: string }> = [
   { term: '中断', text: '体調の申告・体温・血圧で「安全な運転ができないおそれ」と判定された、または運行管理者が「中断」を押したとき。運行管理者が内容を確かめて「再開」すると、乗務員が本人確認して続きから進めます。「点呼の異常」メールの宛先を設定していれば、メールが届きます。' },
-  { term: '中止', text: 'アルコールを検知した、または日常点検で異常があったとき。点呼はそこで終わり、再開できません。一覧では「取消」と表示され、理由欄に「アルコール検知」などが出ます。' },
+  { term: '中止', text: 'アルコールを検知した、または日常点検で異常があったとき。点呼はそこで終わり、再開できません。一覧では「中止」と表示され、理由欄に「アルコール検知」などが出ます。' },
   { term: '取消', text: '運行管理者が「キャンセル」を押した、乗務員が「最初からやり直す」を押した、運行管理者が通話に出ず乗務員がやめたとき。点呼はそこで終わり、再開できません。' },
 ]
 
@@ -161,10 +162,10 @@ interface SessionRow {
  * 画面が途中で止まった・離れた・読み込み直された回 (2026-11-13 の実例は体温の後で止まり、
  * 4 分後の読み込み直しで消えた)。ハブにアルコールが届いているかで、どこまで進んだかを分ける。
  */
-/** 中断中・取消の点呼の表示名。それ以外 (進行中・完了等) は null */
+/** 中断中・中止・取消の点呼の表示名。それ以外 (進行中・完了等) は null。中止は取消のうち理由がアルコール検知・日常点検異常のもの */
 function stoppedLabel(row: SessionRow): string | null {
   if (row.tenkoSessionStatus === 'interrupted') return '中断中'
-  if (row.tenkoSessionStatus === 'cancelled') return '取消'
+  if (row.tenkoSessionStatus === 'cancelled') return isTenkoAborted(row.tenkoSessionStatus, row.tenkoCancelReason) ? '中止' : '取消'
   return null
 }
 
