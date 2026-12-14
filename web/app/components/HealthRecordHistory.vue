@@ -65,30 +65,22 @@ function togglePick(id: string) {
   picked.value = next
 }
 
-/** 候補を入力欄に入れる。登録済みなら直す欄 (候補の無い値は今の値のまま) */
+/**
+ * 候補を入力欄に入れる。登録済みなら直す欄 (候補の無い値は今の値のまま)。
+ * 許容幅は登録済みでも今の値を写さず、使った記録の最大・最小が収まる幅を入れる (Refs ippoan/alc-app#983)
+ */
 function openWithDraft(d: BaselineDraft) {
   const b = baseline.value
-  form.value = b
-    ? {
-        mode: 'edit',
-        systolic: d.systolic ?? b.baseline_systolic,
-        diastolic: d.diastolic ?? b.baseline_diastolic,
-        temperature: d.temperature ?? b.baseline_temperature,
-        systolic_tolerance: b.systolic_tolerance,
-        diastolic_tolerance: b.diastolic_tolerance,
-        temperature_tolerance: b.temperature_tolerance,
-        counts: { bp: d.bpCount, temp: d.tempCount },
-      }
-    : {
-        mode: 'create',
-        systolic: d.systolic,
-        diastolic: d.diastolic,
-        temperature: d.temperature,
-        systolic_tolerance: null,
-        diastolic_tolerance: null,
-        temperature_tolerance: null,
-        counts: { bp: d.bpCount, temp: d.tempCount },
-      }
+  form.value = {
+    mode: b ? 'edit' : 'create',
+    systolic: d.systolic ?? b?.baseline_systolic ?? null,
+    diastolic: d.diastolic ?? b?.baseline_diastolic ?? null,
+    temperature: d.temperature ?? b?.baseline_temperature ?? null,
+    systolic_tolerance: d.systolic_tolerance,
+    diastolic_tolerance: d.diastolic_tolerance,
+    temperature_tolerance: d.temperature_tolerance,
+    counts: { bp: d.bpCount, temp: d.tempCount },
+  }
 }
 
 function draftFromAll() {
@@ -132,7 +124,11 @@ async function submit() {
   error.value = null
   try {
     if (f.mode === 'create') {
-      await createBaseline(baselineBody(selectedId.value, formValues.value))
+      await createBaseline(baselineBody(selectedId.value, formValues.value, {
+        systolic_tolerance: num(f.systolic_tolerance),
+        diastolic_tolerance: num(f.diastolic_tolerance),
+        temperature_tolerance: num(f.temperature_tolerance),
+      }))
     } else {
       // 有効時間はこの画面では送らない (= 変えない)。空欄も送らない
       const body: UpdateHealthBaseline = {}
@@ -220,17 +216,15 @@ function cell(m: ApiMeasurement, key: 'systolic' | 'diastolic' | 'temperature') 
           <label class="text-xs text-gray-500">体温 (&#8451;)
             <input v-model.number="form.temperature" data-testid="history-form-temperature" type="number" step="0.1" class="w-full px-2 py-1 border border-gray-300 rounded text-sm text-right">
           </label>
-          <template v-if="form.mode === 'edit'">
-            <label class="text-xs text-gray-500">最高 ±
-              <input v-model.number="form.systolic_tolerance" data-testid="history-form-systolic-tol" type="number" class="w-full px-2 py-1 border border-gray-300 rounded text-sm text-right">
-            </label>
-            <label class="text-xs text-gray-500">最低 ±
-              <input v-model.number="form.diastolic_tolerance" data-testid="history-form-diastolic-tol" type="number" class="w-full px-2 py-1 border border-gray-300 rounded text-sm text-right">
-            </label>
-            <label class="text-xs text-gray-500">体温 ±
-              <input v-model.number="form.temperature_tolerance" data-testid="history-form-temperature-tol" type="number" step="0.1" class="w-full px-2 py-1 border border-gray-300 rounded text-sm text-right">
-            </label>
-          </template>
+          <label class="text-xs text-gray-500">最高 ±
+            <input v-model.number="form.systolic_tolerance" data-testid="history-form-systolic-tol" type="number" class="w-full px-2 py-1 border border-gray-300 rounded text-sm text-right">
+          </label>
+          <label class="text-xs text-gray-500">最低 ±
+            <input v-model.number="form.diastolic_tolerance" data-testid="history-form-diastolic-tol" type="number" class="w-full px-2 py-1 border border-gray-300 rounded text-sm text-right">
+          </label>
+          <label class="text-xs text-gray-500">体温 ±
+            <input v-model.number="form.temperature_tolerance" data-testid="history-form-temperature-tol" type="number" step="0.1" class="w-full px-2 py-1 border border-gray-300 rounded text-sm text-right">
+          </label>
         </div>
         <p v-if="form.mode === 'create' && hasEmpty" class="mt-2 text-xs text-amber-700" data-testid="history-form-default">空の欄は既定値で登録されます</p>
         <div class="mt-2 flex gap-2">

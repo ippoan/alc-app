@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { EmployeeHealthBaseline, CreateHealthBaseline, UpdateHealthBaseline, ApiEmployee } from '~/types'
 import { listBaselines, createBaseline, updateBaseline, deleteBaseline, getEmployees } from '~/utils/api'
+import { DEFAULT_TOLERANCES } from '~/utils/health-baseline-draft'
 
 const baselines = ref<EmployeeHealthBaseline[]>([])
 const isLoading = ref(false)
@@ -78,9 +79,7 @@ const newForm = ref<CreateHealthBaseline>({
   baseline_systolic: 120,
   baseline_diastolic: 80,
   baseline_temperature: 36.5,
-  systolic_tolerance: 10,
-  diastolic_tolerance: 10,
-  temperature_tolerance: 0.5,
+  ...DEFAULT_TOLERANCES,
   measurement_validity_minutes: 30,
 })
 
@@ -90,9 +89,7 @@ function resetForm() {
     baseline_systolic: 120,
     baseline_diastolic: 80,
     baseline_temperature: 36.5,
-    systolic_tolerance: 10,
-    diastolic_tolerance: 10,
-    temperature_tolerance: 0.5,
+    ...DEFAULT_TOLERANCES,
     measurement_validity_minutes: 30,
   }
   newBpMode.value = 'same_day'

@@ -165,6 +165,7 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       done('old', '2026-08-01T00:00:00Z', { systolic: 200, diastolic: 130, temperature: 38 }),
       { id: 'int', measured_at: '2026-12-12T01:00:00Z', status: 'interrupted', systolic: 200, diastolic: 130, temperature: 38 },
     ]
+    const ZERO_TOL = { ...BASELINE, systolic_tolerance: 15, temperature_tolerance: 0 }
     const input = (w: W, k: string) => w.find(`[data-testid="history-form-${k}"]`).element as HTMLInputElement
 
     beforeEach(() => {
@@ -186,7 +187,10 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       // 体温は外した血圧の測定のものも使う: 36.4/36.6/36.5/37.9 → 36.55 → 36.6
       expect(input(wrapper, 'temperature').value).toBe('36.6')
       expect(wrapper.find('[data-testid="history-form-counts"]').text()).toBe('(血圧 3 回・体温 4 回から)')
-      expect(wrapper.find('[data-testid="history-form-systolic-tol"]').exists()).toBe(false)
+      // 許容幅は使った記録の最大・最小が収まる幅 (Refs #983): 最高 120〜130 → ±5、最低 80〜90 → ±5、体温 36.4〜37.9 → ±1.3
+      expect(input(wrapper, 'systolic-tol').value).toBe('5')
+      expect(input(wrapper, 'diastolic-tol').value).toBe('5')
+      expect(input(wrapper, 'temperature-tol').value).toBe('1.3')
       expect(wrapper.find('[data-testid="history-form-default"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="history-draft-all"]').exists()).toBe(false)
       expect(createBaseline).not.toHaveBeenCalled()
@@ -194,7 +198,10 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       await wrapper.find('[data-testid="history-form-temperature"]').setValue('36.3')
       await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
       await flush()
-      expect(createBaseline).toHaveBeenCalledWith({ employee_id: 'emp-2', baseline_systolic: 125, baseline_diastolic: 85, baseline_temperature: 36.3 })
+      expect(createBaseline).toHaveBeenCalledWith({
+        employee_id: 'emp-2', baseline_systolic: 125, baseline_diastolic: 85, baseline_temperature: 36.3,
+        systolic_tolerance: 5, diastolic_tolerance: 5, temperature_tolerance: 1.3,
+      })
       expect(wrapper.emitted('registered')).toHaveLength(1)
       expect(wrapper.find('[data-testid="history-form"]').exists()).toBe(false)
       wrapper.unmount()
@@ -214,6 +221,19 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       expect(wrapper.find('[data-testid="history-form-submit"]').attributes('disabled')).toBeUndefined()
       await wrapper.find('[data-testid="history-form-cancel"]').trigger('click')
       expect(wrapper.find('[data-testid="history-form"]').exists()).toBe(false)
+
+      // 記録 0 回の許容幅は既定値。空にした欄は送らない (= API の既定値)
+      await wrapper.find('[data-testid="history-draft-all"]').trigger('click')
+      expect(input(wrapper, 'systolic-tol').value).toBe('10')
+      expect(input(wrapper, 'temperature-tol').value).toBe('0.5')
+      await wrapper.find('[data-testid="history-form-temperature"]').setValue('36.2')
+      await wrapper.find('[data-testid="history-form-systolic-tol"]').setValue('')
+      await wrapper.find('[data-testid="history-form-diastolic-tol"]').setValue('12')
+      await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
+      await flush()
+      expect(createBaseline).toHaveBeenCalledWith({
+        employee_id: 'emp-3', baseline_temperature: 36.2, diastolic_tolerance: 12, temperature_tolerance: 0.5,
+      })
       wrapper.unmount()
     })
 
@@ -238,7 +258,10 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       expect(wrapper.find('[data-testid="history-form-counts"]').text()).toBe('(血圧 2 回・体温 3 回から)')
       await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
       await flush()
-      expect(createBaseline).toHaveBeenCalledWith({ employee_id: 'emp-2', baseline_systolic: 160, baseline_diastolic: 105, baseline_temperature: 37.9 })
+      expect(createBaseline).toHaveBeenCalledWith({
+        employee_id: 'emp-2', baseline_systolic: 160, baseline_diastolic: 105, baseline_temperature: 37.9,
+        systolic_tolerance: 40, diastolic_tolerance: 25, temperature_tolerance: 1.3,
+      })
       // 登録したら選択は外れる
       expect(wrapper.find('[data-testid="history-draft-picked"]').exists()).toBe(false)
       wrapper.unmount()
@@ -268,16 +291,18 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       wrapper.unmount()
     })
 
-    it('登録済みでも選んだ記録から作れる (候補の無い値は今の値のまま)。保存に失敗したら文言を出し、欄は残す', async () => {
+    it('登録済みでも選んだ記録から作れる (候補の無い値は今の値のまま・許容幅は今の値を写さず、記録が 0〜1 回の項目は既定値)。保存に失敗したら文言を出し、欄は残す', async () => {
       vi.mocked(getMeasurements).mockResolvedValue({ measurements: [done('t', '2026-12-12T00:00:00Z', { temperature: 36.9 })] } as never)
       vi.mocked(updateBaseline).mockRejectedValueOnce(new Error('保存できません'))
-      const wrapper = await mountWith()
+      const wrapper = await mountWith([ZERO_TOL])
       await choose(wrapper, '山田太郎')
       await wrapper.find('[data-testid="history-pick"]').trigger('change')
       await wrapper.find('[data-testid="history-draft-picked"]').trigger('click')
       expect(input(wrapper, 'systolic').value).toBe('120')
       expect(input(wrapper, 'temperature').value).toBe('36.9')
       expect(input(wrapper, 'systolic-tol').value).toBe('10')
+      expect(input(wrapper, 'diastolic-tol').value).toBe('10')
+      expect(input(wrapper, 'temperature-tol').value).toBe('0.5')
       await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
       await flush()
       expect(wrapper.text()).toContain('保存できません')
@@ -288,6 +313,43 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
       await flush()
       expect(wrapper.text()).toContain('保存エラー')
+
+      await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
+      await flush()
+      expect(updateBaseline).toHaveBeenLastCalledWith('emp-1', {
+        baseline_systolic: 120, baseline_diastolic: 80, baseline_temperature: 36.9,
+        systolic_tolerance: 10, diastolic_tolerance: 10, temperature_tolerance: 0.5,
+      })
+      wrapper.unmount()
+    })
+
+    it('登録済み (体温 ±0.0): 「選んだ記録から作る」は許容幅を記録の最大・最小が収まる幅にし、「変更」は今の値 (0.0) のまま', async () => {
+      vi.mocked(getMeasurements).mockResolvedValue({ measurements: [
+        done('p1', '2026-12-08T00:00:00Z', { systolic: 120, diastolic: 80, temperature: 36.8 }),
+        done('p2', '2026-12-09T00:00:00Z', { systolic: 125, diastolic: 82, temperature: 36.9 }),
+        done('p3', '2026-12-10T00:00:00Z', { systolic: 129, diastolic: 82, temperature: 37.0 }),
+        done('p4', '2026-12-11T00:00:00Z', { systolic: 135, diastolic: 84, temperature: 37.0 }),
+        done('p5', '2026-12-12T00:00:00Z', { systolic: 141, diastolic: 90, temperature: 37.1 }),
+      ] } as never)
+      const wrapper = await mountWith([ZERO_TOL])
+      await choose(wrapper, '山田太郎')
+      await wrapper.find('[data-testid="history-edit"]').trigger('click')
+      expect(input(wrapper, 'systolic-tol').value).toBe('15')
+      expect(input(wrapper, 'temperature-tol').value).toBe('0')
+      await wrapper.find('[data-testid="history-form-cancel"]').trigger('click')
+
+      for (const p of wrapper.findAll('[data-testid="history-pick"]')) await p.trigger('change')
+      await wrapper.find('[data-testid="history-draft-picked"]').trigger('click')
+      // 最高 120〜141・中央値 129 → ±12、最低 80〜90・中央値 82 → ±8、体温 36.8〜37.1・中央値 37.0 → ±0.2
+      expect(input(wrapper, 'systolic-tol').value).toBe('12')
+      expect(input(wrapper, 'diastolic-tol').value).toBe('8')
+      expect(input(wrapper, 'temperature-tol').value).toBe('0.2')
+      await wrapper.find('[data-testid="history-form-submit"]').trigger('click')
+      await flush()
+      expect(updateBaseline).toHaveBeenCalledWith('emp-1', {
+        baseline_systolic: 129, baseline_diastolic: 82, baseline_temperature: 37,
+        systolic_tolerance: 12, diastolic_tolerance: 8, temperature_tolerance: 0.2,
+      })
       wrapper.unmount()
     })
 
