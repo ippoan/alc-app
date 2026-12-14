@@ -21,6 +21,10 @@ vi.mock('~/utils/eye-close-challenge', () => ({
 }))
 vi.mock('~/utils/voice-cue', () => ({ preloadEyeCues: vi.fn(), playEyeCue: vi.fn() }))
 
+/** 端末に入っている顔 (照合する相手)。null なら端末に顔のデータが無い */
+const faceDb = vi.hoisted(() => ({ get: vi.fn() }))
+vi.mock('~/utils/face-db', () => ({ getFaceDescriptor: faceDb.get }))
+
 const cam = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), snap: vi.fn() }))
 const det = vi.hoisted(() => ({ detect: vi.fn(), error: null as unknown }))
 const auth = vi.hoisted(() => ({ verify: vi.fn() }))
@@ -74,6 +78,7 @@ describe('FaceAuth — 顔認証の結果を送る', () => {
     cam.snap.mockResolvedValue(BLOB)
     det.detect.mockResolvedValue(FACE)
     auth.verify.mockResolvedValue({ verified: true, similarity: 0.81 })
+    faceDb.get.mockResolvedValue([0.1, 0.2])
   })
 
   it('★ 通ったら match を 1 回送る (写真は送らない)。閉じてももう送らない', async () => {
@@ -87,27 +92,79 @@ describe('FaceAuth — 顔認証の結果を送る', () => {
     expect(report).toHaveBeenCalledTimes(1)
   })
 
-  it('★ 合わずに「× 中止」したら nomatch: 顔が合わない・一番近かった一致度・合わなかった瞬間の写真', async () => {
+  it('★ 合わなかったらその場で nomatch: 顔が合わない・その回の一致度・合わなかった瞬間の写真。「× 中止」ではもう送らない', async () => {
     auth.verify.mockResolvedValueOnce({ verified: false, similarity: 0.42 })
     const wrapper = await mountFaceAuth()
     expect(wrapper.text()).toContain('認証失敗')
-    // やり直して、もう一度合わない (一番近い方を送る)
-    auth.verify.mockResolvedValueOnce({ verified: false, similarity: 0.31 })
-    await wrapper.findAll('button').find(b => b.text() === 'やり直す')!.trigger('click')
-    await new Promise(r => setTimeout(r, 10))
-    await flushPromises()
-    expect(report).not.toHaveBeenCalled()
-    await wrapper.find('[data-testid="face-auth-cancel"]').trigger('click')
     expect(report).toHaveBeenCalledTimes(1)
     const [event, scope, photo] = report.mock.calls[0]!
     expect(event).toEqual({ kind: 'auth', result: 'nomatch', employee_id: 'emp-face-1', reason: 'low_similarity', best_similarity: 0.42, screen: 'bp' })
     expect(scope).toBe('bp-station')
     expect(await photo).toBe(BLOB)
+    await wrapper.find('[data-testid="face-auth-cancel"]').trigger('click')
     // 写真は合わなかった瞬間に撮ったもの (中止の時点では撮り直さない)
-    expect(cam.snap).toHaveBeenCalledTimes(2)
+    expect(cam.snap).toHaveBeenCalledTimes(1)
+    expect(report).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('cancel')).toEqual([[]])
     wrapper.unmount()
     expect(report).toHaveBeenCalledTimes(1)
+  })
+
+  it('★ 撮り直しも 1 回ずつ送る: 「やり直す」で 2 回合わなければ nomatch を 2 回 (一致度はそれぞれの回のもの。Refs ippoan/alc-app#1015)', async () => {
+    auth.verify.mockResolvedValueOnce({ verified: false, similarity: 0.42 })
+    const wrapper = await mountFaceAuth()
+    auth.verify.mockResolvedValueOnce({ verified: false, similarity: 0.31 })
+    await wrapper.findAll('button').find(b => b.text() === 'やり直す')!.trigger('click')
+    await new Promise(r => setTimeout(r, 10))
+    await flushPromises()
+    expect(report).toHaveBeenCalledTimes(2)
+    expect(report.mock.calls.map(c => c[0])).toEqual([
+      { kind: 'auth', result: 'nomatch', employee_id: 'emp-face-1', reason: 'low_similarity', best_similarity: 0.42, screen: 'bp' },
+      { kind: 'auth', result: 'nomatch', employee_id: 'emp-face-1', reason: 'low_similarity', best_similarity: 0.31, screen: 'bp' },
+    ])
+    wrapper.unmount()
+    expect(report).toHaveBeenCalledTimes(2)
+  })
+
+  it('左上の読み込み直しでも次の回を始める (前の回の記録を持ち越さず、閉じたら今の回を送る)', async () => {
+    auth.verify.mockResolvedValueOnce({ verified: false, similarity: 0.42 })
+    const wrapper = await mountFaceAuth()
+    expect(report).toHaveBeenCalledTimes(1)
+    det.detect.mockResolvedValue(NO_FACE)
+    await wrapper.find('[data-testid="face-auth-reload"]').trigger('click')
+    await new Promise(r => setTimeout(r, 10))
+    await flushPromises()
+    wrapper.unmount()
+    expect(report).toHaveBeenCalledTimes(2)
+    // 前の回の一致度・顔が映った印を持ち越さない
+    expect(report.mock.calls[1]![0]).toEqual({ kind: 'auth', result: 'nomatch', employee_id: 'emp-face-1', reason: 'no_face', screen: 'bp' })
+  })
+
+  it('★ 端末にこの人の顔のデータが無ければ、カメラを起こさずに案内を出して止まる。「やり直す」は出さず、記録も送らない', async () => {
+    faceDb.get.mockResolvedValue(null)
+    const wrapper = await mountFaceAuth()
+    expect(faceDb.get).toHaveBeenCalledWith('emp-face-1', expect.any(String))
+    expect(cam.start).not.toHaveBeenCalled()
+    expect(det.detect).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="face-auth-no-template"]').text()).toBe('この端末に顔のデータがありません。指静脈で本人確認してください')
+    expect(wrapper.findAll('button').some(b => b.text() === 'やり直す')).toBe(false)
+    expect(wrapper.find('[data-testid="face-auth-reload"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="face-auth-cancel"]').trigger('click')
+    expect(wrapper.emitted('cancel')).toEqual([[]])
+    wrapper.unmount()
+    expect(report).not.toHaveBeenCalled()
+    expect(wrapper.emitted('result')).toBeUndefined()
+  })
+
+  it('★ 照合の間に端末の顔が消えた (noTemplate) ときは、0 を一致度に数えず同じ案内で止まる。記録も送らない', async () => {
+    auth.verify.mockResolvedValueOnce({ verified: false, similarity: 0, noTemplate: true })
+    const wrapper = await mountFaceAuth()
+    expect(wrapper.find('[data-testid="face-auth-no-template"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('認証失敗')
+    expect(cam.stop).toHaveBeenCalled()
+    expect(wrapper.emitted('result')).toBeUndefined()
+    wrapper.unmount()
+    expect(report).not.toHaveBeenCalled()
   })
 
   it('★ 目の確認で止まったまま閉じたら nomatch: 目の確認が時間切れ (写真は閉じた時点の顔)', async () => {

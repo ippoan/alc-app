@@ -64,6 +64,14 @@ describe('FaceIdentityOption', () => {
     wrapper.unmount()
   })
 
+  it('★ 運行管理者席 (logContext の scope が manager-device) では、顔データを席の鍵で取り直す (Refs ippoan/alc-app#1015)', async () => {
+    const wrapper = await mountOption({ employee: approved, logContext: { screen: 'it-tenko', scope: 'manager-device' } })
+    await wrapper.find('[data-testid="face-identity-start"]').trigger('click')
+    await settle(wrapper)
+    expect(faceSyncMock.mock.calls).toEqual([[{ force: true, scope: 'manager-device' }]])
+    wrapper.unmount()
+  })
+
   it('「指静脈に戻る」で顔認証を閉じる (active=false)', async () => {
     const wrapper = await mountOption({ employee: approved })
     await wrapper.find('[data-testid="face-identity-start"]').trigger('click')

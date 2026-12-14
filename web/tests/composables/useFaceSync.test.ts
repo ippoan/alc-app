@@ -281,6 +281,41 @@ describe('useFaceSync', () => {
     expect(mockGetFaceData).toHaveBeenCalledTimes(2)
   })
 
+  it('★ scope を渡すとその鍵で顔データを取る。渡さなければ api の既定 (測定台の鍵) のまま', async () => {
+    mockGetFaceData.mockResolvedValue([])
+    mockGetAllDescriptorsWithTimestamp.mockResolvedValue([])
+
+    const { sync } = useFaceSync()
+    await sync({ force: true, scope: 'manager-device' })
+    await sync({ force: true })
+
+    expect(mockGetFaceData.mock.calls).toEqual([['manager-device'], [undefined]])
+  })
+
+  it('★ force の呼び出しは、走っている同期 (席の同期) の終わりを待ってから自分の同期を走らせる。force でなければ待たずに戻る', async () => {
+    let releaseSeat!: (v: unknown[]) => void
+    mockGetAllDescriptorsWithTimestamp
+      .mockImplementationOnce(() => new Promise((r) => { releaseSeat = r }))
+      .mockResolvedValue([])
+    mockGetFaceData.mockResolvedValue([])
+
+    const seat = useFaceSync({ seat: () => true })
+    const option = useFaceSync()
+    const seatRun = seat.sync({ force: true })
+    let forced = false
+    const forcedRun = option.sync({ force: true, scope: 'manager-device' }).then(() => { forced = true })
+    // force でない呼び出しは待たない (取りに行かない)
+    await option.sync()
+    await Promise.resolve()
+    expect(mockGetFaceData).not.toHaveBeenCalled()
+    expect(forced).toBe(false)
+
+    releaseSeat([])
+    await Promise.all([seatRun, forcedRun])
+    expect(mockGetFaceData).toHaveBeenCalledTimes(1)
+    expect(mockGetFaceData).toHaveBeenCalledWith('manager-device')
+  })
+
   it('★ 間引きはリロードを跨ぐ (localStorage に刻む)', async () => {
     mockGetFaceData.mockResolvedValue([])
     mockGetAllDescriptorsWithTimestamp.mockResolvedValue([])

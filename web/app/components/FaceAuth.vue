@@ -5,6 +5,8 @@ import { initialEyeChallenge, stepEyeChallenge, type EyePhase } from '~/utils/ey
 import { preloadEyeCues, playEyeCue } from '~/utils/voice-cue'
 import { reportFaceEvent, type FaceLogContext } from '~/utils/face-event'
 import type { FaceEventReason } from '~/utils/api'
+import { getFaceDescriptor } from '~/utils/face-db'
+import { FACE_MODEL_VERSION } from '~/composables/useFaceDetection'
 
 const props = defineProps<{
   employeeId: string
@@ -30,7 +32,8 @@ const { isReady, isLoading, error: modelError, load, detect, latestEmbedding, re
 const { videoRef, start, stop, isActive: isCameraActive, takeSnapshotAsync, permissionDenied } = useCamera()
 const { deviceModel } = useFingerprint()
 
-const status = ref<'checking' | 'detecting' | 'success' | 'fail'>('checking')
+/** `no_template`: 端末にこの人の顔のデータが無いので照合できない (カメラを止めて案内だけ出す。Refs ippoan/alc-app#1015) */
+const status = ref<'checking' | 'detecting' | 'success' | 'fail' | 'no_template'>('checking')
 const similarity = ref(0)
 const waitingConfirm = ref(false)
 const cameraError = ref<string | null>(null)
@@ -90,6 +93,8 @@ let loopTimer: ReturnType<typeof setTimeout> | null = null
 let cancelled = false
 
 // --- 照合の回の記録 (logContext を渡されたときだけ送る) ---
+// 1 回 = 照合 1 回か、照合せずに閉じるまで。合わなかったらその場で送り、「やり直す」で次の回を始める
+// (撮り直しも 1 回ずつ不一致メールに数える。Refs ippoan/alc-app#1015)
 /** この回で送った (通った・終わった) */
 let reported = false
 /** 1 度でも顔が映った */
@@ -125,13 +130,35 @@ function report(result: 'match' | 'nomatch', photo?: Promise<Blob | null> | null
   }, ctx.scope, photo)
 }
 
-/** 通らずに終わった (「× 中止」・画面が閉じた)。写真は合わなかった瞬間、無ければ今の顔 */
+/** 次の回を始める (前の回の記録を持ち越さない) */
+function resetRound() {
+  reported = false
+  sawFace = false
+  eyeStarted = false
+  bestSimilarity = null
+  missSnapshot = null
+}
+
+/** 通らずに終わった (「× 中止」・画面が閉じた)。写真は合わなかった瞬間、無ければ今の顔。顔のデータが無い (照合していない) ときは送らない */
 function reportMiss() {
-  if (reported || !props.logContext) return
+  if (reported || !props.logContext || status.value === 'no_template') return
   report('nomatch', missSnapshot ?? takeSnapshotAsync())
 }
 
+/** 端末に顔のデータが無いときの扱い: カメラを止めて案内を出す (照合していないので記録は送らない) */
+function showNoTemplate() {
+  status.value = 'no_template'
+  stopLoop()
+  stop()
+  terminateAll()
+}
+
 onMounted(async () => {
+  // 照合する顔が端末に無ければ、カメラを起こさずに止める (一致度 0 で「顔が合わない」にしない。Refs ippoan/alc-app#1015)
+  if (props.mode === 'verify' && !props.demoMode && !(await getFaceDescriptor(props.employeeId, FACE_MODEL_VERSION))) {
+    showNoTemplate()
+    return
+  }
   preloadEyeCues()
   try {
     await start('user', deviceModel.value)
@@ -354,6 +381,11 @@ async function doAuth() {
     else {
       const result = await verify(props.employeeId, videoRef.value, lastGoodEmbedding.value ?? undefined)
       terminateAll()
+      // 照合の間に端末の顔が消えた (0 は一致度ではないので数えない)
+      if (result.noTemplate) {
+        showNoTemplate()
+        return
+      }
       similarity.value = result.similarity
       bestSimilarity = Math.max(bestSimilarity ?? 0, result.similarity)
       console.log('[FaceAuth] verify result: similarity=' + result.similarity.toFixed(3) + ' verified=' + result.verified)
@@ -365,6 +397,7 @@ async function doAuth() {
       }
       else {
         missSnapshot = takeSnapshotAsync()
+        report('nomatch', missSnapshot)
         status.value = 'fail'
         emit('result', result)
       }
@@ -398,6 +431,7 @@ function resetChecks() {
 
 function retryConfirm() {
   waitingConfirm.value = false
+  resetRound()
   resetChecks()
   startLoop()
 }
@@ -405,6 +439,7 @@ function retryConfirm() {
 function retry() {
   status.value = 'checking'
   waitingConfirm.value = false
+  resetRound()
   resetChecks()
   terminateAll()
   load()
@@ -414,6 +449,7 @@ function retry() {
 function fullReset() {
   status.value = 'checking'
   waitingConfirm.value = false
+  resetRound()
   resetChecks()
   terminateAll()
   load()
@@ -481,7 +517,7 @@ async function retryCamera() {
       </button>
       <!-- Reload button (top-left) -->
       <button
-        v-if="!cameraError"
+        v-if="!cameraError && status !== 'no_template'"
         data-testid="face-auth-reload"
         class="absolute top-36 left-2 z-10 bg-white/30 hover:bg-white/50 rounded-full w-10 h-10 flex items-center justify-center transition-colors"
         @click="fullReset"
@@ -507,6 +543,13 @@ async function retryCamera() {
         </button>
       </div>
       <div
+        v-else-if="status === 'no_template'"
+        data-testid="face-auth-no-template"
+        class="absolute inset-0 flex items-center justify-center bg-gray-900 p-6"
+      >
+        <p class="text-2xl font-bold text-amber-300 text-center">この端末に顔のデータがありません。指静脈で本人確認してください</p>
+      </div>
+      <div
         v-else-if="!isCameraActive"
         class="absolute inset-0 flex items-center justify-center bg-gray-900 text-gray-400"
       >
@@ -519,7 +562,7 @@ async function retryCamera() {
         モデル読み込み中...
       </div>
       <!-- 確認項目 (画面の右端に縦 1 列の大きい札。押しても何も起きない表示) -->
-      <div class="absolute right-2 top-56 bottom-2 flex flex-col justify-center gap-2 pointer-events-none">
+      <div v-if="status !== 'no_template'" class="absolute right-2 top-56 bottom-2 flex flex-col justify-center gap-2 pointer-events-none">
         <div
           v-for="(check, key) in checks"
           :key="key"
