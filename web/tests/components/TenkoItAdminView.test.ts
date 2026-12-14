@@ -2684,6 +2684,22 @@ describe('TenkoItAdminView — 登録済みの席に来た IT点呼 の着信 (�
     w.unmount()
   })
 
+  it('★ 確認を閉じてからつながるまで「通話をつないでいます…」を全画面で出し、つながったら消す', async () => {
+    let resolveConnect!: () => void
+    connectMock.mockImplementation(() => new Promise<void>((resolve) => { resolveConnect = resolve }))
+    const w = await mountView()
+    await ring(w, ['it-session-1'])
+    expect(w.find('[data-testid="it-connecting"]').exists()).toBe(false)
+    await keep(w)
+    expect(confirmModal(w).exists()).toBe(false)
+    expect(w.find('[data-testid="it-connecting"]').text()).toContain('通話をつないでいます')
+    resolveConnect()
+    await flush()
+    await w.vm.$nextTick()
+    expect(w.find('[data-testid="it-connecting"]').exists()).toBe(false)
+    w.unmount()
+  })
+
   it('★ 「そのまま通話」→ 顔で確かめ直さずにつなぐ', async () => {
     const w = await mountView()
     await ring(w, ['it-session-1'])
@@ -2915,6 +2931,37 @@ describe('TenkoItAdminView — 点呼受付の遠隔点呼 (顔か指静脈で�
     expect(w.emitted('remoteCall')).toEqual([['session-9', MANAGER]])
     expect(connectMock).not.toHaveBeenCalled()
     w.unmount()
+  })
+
+  it('★ 遠隔点呼の画面へ渡してから受け取る (blocked が立つ) までは「通話をつないでいます…」を出す。受け取らなければ 5 秒で下ろす', async () => {
+    veinState.ready.value = true
+    const w = await mountDesk()
+    await ring(w, ['session-9'])
+    expect(await lastOpts().onEmployee(MGR as never)).toBeNull()
+    await settle(w)
+    expect(w.emitted('remoteCall')).toHaveLength(1)
+    expect(w.find('[data-testid="it-connecting"]').exists()).toBe(true)
+    await w.setProps({ blocked: true })
+    await w.vm.$nextTick()
+    expect(w.find('[data-testid="it-connecting"]').exists()).toBe(false)
+    w.unmount()
+
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      callingRoomsRef.value = []
+      const w2 = await mountDesk()
+      await ring(w2, ['session-9'])
+      await lastOpts().onEmployee(MGR as never)
+      await settle(w2)
+      expect(w2.find('[data-testid="it-connecting"]').exists()).toBe(true)
+      vi.advanceTimersByTime(5000)
+      await w2.vm.$nextTick()
+      expect(w2.find('[data-testid="it-connecting"]').exists()).toBe(false)
+      w2.unmount()
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it('「そのまま通話」の顔認証から「選び直す」で戻る。席の社員一覧に本人がいなければ名前だけで顔認証を出す (顔が無いので指静脈で)', async () => {
