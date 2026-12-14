@@ -255,40 +255,54 @@ function updateChecks(result: any): number {
   checks.faceCount.val = `${faceCount}`
   seen.faceCount = faceCount
 
+  // 目を閉じて → 開けての間は、目を閉じると揺れる検出の値 (信頼度・距離・正面・特徴量) を段に入った時点の OK のまま保つ。
+  // 札・距離の帯・案内帯は seen を読むので、seen も同じ間は保つ (顔の数だけは毎フレーム見る。Refs ippoan/alc-app#1015)
+  const holding = eye.value.phase === 'close' || eye.value.phase === 'open'
+
   const face = result.face?.[0]
   if (face) sawFace = true
   if (!face) {
-    seen.score = 0
-    seen.size = 0
-    seen.facing = null
-    checks.faceConfidence.status = false
     checks.faceConfidence.val = ''
-    checks.faceSize.status = false
     checks.faceSize.val = ''
-    checks.facingCenter.status = false
     checks.facingCenter.val = ''
-    advanceEye(Number.NaN, false)
-    checks.descriptor.status = false
     checks.descriptor.val = ''
+    if (!holding) {
+      seen.score = 0
+      seen.size = 0
+      seen.facing = null
+      checks.faceConfidence.status = false
+      checks.faceSize.status = false
+      checks.facingCenter.status = false
+      checks.descriptor.status = false
+    }
+    advanceEye(Number.NaN, false)
     return Number.NaN
   }
 
   const score = face.score ?? 0
-  checks.faceConfidence.status = score >= FACE_MIN_SCORE
   checks.faceConfidence.val = `${(score * 100).toFixed(0)}%`
-  seen.score = score
 
   const size = Math.max(face.box?.[2] ?? 0, face.box?.[3] ?? 0)
-  checks.faceSize.status = size >= FACE_SIZE_MIN && size <= FACE_SIZE_MAX
   const sizeHint = size < FACE_SIZE_MIN ? '近づいて' : size > FACE_SIZE_MAX ? '離れて' : 'OK'
   checks.faceSize.val = `${size.toFixed(0)}px ${sizeHint}`
-  seen.size = size
 
   const gestures: any[] = result.gesture ?? []
   const facing = gestures.find((g: any) => g.gesture?.startsWith('facing'))
-  seen.facing = facing?.gesture ?? null
-  checks.facingCenter.status = facing?.gesture === 'facing center'
   checks.facingCenter.val = facing?.gesture?.replace('facing ', '') ?? '-'
+
+  // embedding は full Worker からバックグラウンドで取得 (latestEmbedding)
+  const hasDesc = (latestEmbedding.value?.length ?? 0) > 0
+  checks.descriptor.val = hasDesc ? `${latestEmbedding.value?.length ?? 0}d` : '-'
+
+  if (!holding) {
+    seen.score = score
+    seen.size = size
+    seen.facing = facing?.gesture ?? null
+    checks.faceConfidence.status = score >= FACE_MIN_SCORE
+    checks.faceSize.status = size >= FACE_SIZE_MIN && size <= FACE_SIZE_MAX
+    checks.facingCenter.status = facing?.gesture === 'facing center'
+    checks.descriptor.status = hasDesc
+  }
 
   // 目の開き具合 (上下のまぶたの距離 / 目の周りの高さ。照明・距離に依らない比)。顔の位置が合ったフレームだけで
   // 「目を閉じて → 開けて」を進める (eye-close-challenge)
@@ -299,13 +313,9 @@ function updateChecks(result: any): number {
     const openR = Math.abs(mesh[145][1] - mesh[159][1]) / Math.abs(mesh[223][1] - mesh[230][1])
     open = (openL + openR) / 2
   }
-  const gated = checks.faceCount.status && checks.faceConfidence.status && checks.faceSize.status && checks.facingCenter.status
+  // 目の確認以外の札が全部 OK (特徴量まで) になってから「目を閉じて」へ進む
+  const gated = checks.faceCount.status && checks.faceConfidence.status && checks.faceSize.status && checks.facingCenter.status && checks.descriptor.status
   advanceEye(open, gated)
-
-  // embedding は full Worker からバックグラウンドで取得 (latestEmbedding)
-  const hasDesc = (latestEmbedding.value?.length ?? 0) > 0
-  checks.descriptor.status = hasDesc
-  checks.descriptor.val = hasDesc ? `${latestEmbedding.value?.length ?? 0}d` : '-'
   return open
 }
 
