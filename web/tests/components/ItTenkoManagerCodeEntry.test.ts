@@ -78,6 +78,14 @@ describe('ItTenkoManagerCodeEntry', () => {
     expect(getEmployeeByCodeMock).not.toHaveBeenCalled()
   })
 
+  it('★ biometricOnly (遠隔点呼の確認) では社員番号だけのボタンを出さず、顔認証の文言を「確かめる」にする', async () => {
+    const w = await mountEntry({ biometricOnly: true, employees: [MANAGER] })
+    expect(w.find('[data-testid="it-manager-code-submit"]').exists()).toBe(false)
+    expect(w.find('[data-testid="it-manager-face-start"]').text()).toBe('顔認証で確かめる')
+    await w.find('[data-testid="it-manager-face-pick"]').trigger('click')
+    expect(w.findComponent(FaceOptionStub).props('label')).toBe('点呼 次郎さんとして顔認証で確かめる')
+  })
+
   it('disabled の間は番号があっても押せない', async () => {
     const w = await mountEntry({ modelValue: '001', disabled: true })
     expect(w.find('[data-testid="it-manager-code-submit"]').attributes('disabled')).toBeDefined()

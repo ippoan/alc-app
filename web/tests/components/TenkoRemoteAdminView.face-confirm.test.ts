@@ -160,30 +160,50 @@ describe('TenkoRemoteAdminView — 通話前の確認を顔認証で (Refs ippoa
   })
 })
 
-describe('TenkoRemoteAdminView — 点呼受付から渡された遠隔点呼 (embedded の requestCall)', () => {
-  type Exposed = { requestCall: (roomId: string) => void }
+describe('TenkoRemoteAdminView — 点呼受付の席で生体で確かめた人を受け取る (Refs ippoan/alc-app#1015)', () => {
+  type Exposed = { requestCall: (roomId: string, manager?: unknown) => Promise<void> }
   async function mountEmbedded(blocked = false) {
     useManagerAuth().setManagerId(null)
     const w = await mountSuspended(TenkoRemoteAdminView, { props: { embedded: true, blocked }, global: { stubs } })
     await flushPromises()
     return w
   }
-  const requestCall = (w: Awaited<ReturnType<typeof mountEmbedded>>, roomId: string) =>
-    (w.vm as unknown as Exposed).requestCall(roomId)
+  const requestCall = (w: Awaited<ReturnType<typeof mountEmbedded>>, ...args: [string, unknown?]) =>
+    (w.vm as unknown as Exposed).requestCall(...args)
 
-  it('★ 指静脈 (か顔) の確認を出す。blocked の間は始めない', async () => {
+  it('★ 社員を渡されたら指静脈の確認を出さずに、その人で通話を始める (端末の運行管理者として控える)', async () => {
     const w = await mountEmbedded()
-    requestCall(w, 'session-1')
+    await requestCall(w, 'session-1', { id: 'mgr-7', name: '席 管理', role: ['manager'] })
+    await flushPromises()
+    expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(false)
+    expect(rtc.connect).toHaveBeenCalled()
+    expect(useManagerAuth().authenticatedManagerId.value).toBe('mgr-7')
+    w.unmount()
+  })
+
+  it('★ 渡された人に運行管理者の権限が無ければ通話を始めず、確認を開いて理由を出す', async () => {
+    const w = await mountEmbedded()
+    await requestCall(w, 'session-1', { id: 'drv-7', name: '運転 者', role: ['driver'] })
+    await flushPromises()
+    expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(true)
+    expect(w.find('[data-testid="remote-face-error"]').text()).toBe('運転 者さんには運行管理者の権限がありません')
+    expect(rtc.connect).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ 社員なしは今どおり指静脈の確認を出す。blocked の間は渡されても始めない', async () => {
+    const w = await mountEmbedded()
+    await requestCall(w, 'session-1')
     await flushPromises()
     expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(true)
     expect(rtc.connect).not.toHaveBeenCalled()
     w.unmount()
 
     const blocked = await mountEmbedded(true)
-    requestCall(blocked, 'session-1')
+    await requestCall(blocked, 'session-1', { id: 'mgr-7', name: '席 管理', role: ['manager'] })
     await flushPromises()
     expect(blocked.find('[data-testid="remote-blocked-by-it"]').exists()).toBe(true)
-    expect(blocked.find('[data-testid="remote-vein-confirm"]').exists()).toBe(false)
+    expect(rtc.connect).not.toHaveBeenCalled()
     blocked.unmount()
   })
 })

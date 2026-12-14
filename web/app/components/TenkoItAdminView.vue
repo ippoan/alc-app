@@ -28,8 +28,10 @@
  * 上部の枠の登録の入口を隠し、登録の入口を確認のモーダルだけにする (上部の枠で登録しても着信にはつながらず、
  * 「通話する」でもう一度確かめることになっていた)。
  *
- * **点呼受付の遠隔点呼は席の確認を通さない** — 遠隔点呼の確認 (`TenkoRemoteAdminView`。指静脈か顔) で
- * 判定者を確かめる。遠隔の着信が来たら、その確認を自動で出す。
+ * **点呼受付の遠隔点呼も同じ確認を出す** (2026-12-14 ユーザー指示「IT点呼と同じ流れ」「遠隔は顔か静脈」)。違いは、
+ * 「そのまま通話」で今の運行管理者の顔認証へ進むこと (指を置いても通る)、「登録を変えて通話」で社員番号だけでは
+ * 通さないこと (顔認証の一覧から選ぶか指静脈)。確かめた人を `remoteCall` で渡し、遠隔点呼の画面は確かめ直さない。
+ * 遠隔点呼は席の機器 (警告デバイス・画面共有) とは関係なく受ける。
  *
  * 警告デバイスに社員証か運転免許証をタッチしても登録できる (打刻はしない)。登録済みの席では
  * 確認なしでその人に切り替わる。受けるのは、点呼を開いていないときだけ。
@@ -67,13 +69,16 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 点呼を開いている・開く途中・社員番号を待っている (並べた遠隔点呼の画面を止めるため) */
   busy: [busy: boolean]
-  /** 遠隔点呼の行の「通話する」と遠隔の着信 (遠隔点呼の確認は `TenkoRemoteAdminView` が出す) */
-  remoteCall: [roomId: string]
+  /**
+   * 遠隔点呼の行・遠隔の着信で、席の確認を通った後に出す。`manager` は顔か指静脈で確かめた運行管理者
+   * (確認の途中で社員番号・カードで登録されたときだけ渡さない。遠隔点呼の画面が確かめる)
+   */
+  remoteCall: [roomId: string, manager?: ApiEmployee]
 }>()
 
 /**
  * 開く対象。`roomId` が在れば通話して開く、null なら通話なしで開く。
- * `kind: 'remote'` は点呼受付の遠隔点呼の部屋 (開かずに `remoteCall` へ渡す)
+ * `kind: 'remote'` は点呼受付の遠隔点呼の部屋 (確認を通ったら開かずに `remoteCall` へ渡す)
  */
 interface Target {
   sessionId: string
@@ -221,8 +226,16 @@ const cardError = ref<string | null>(null)
 const registering = ref(0)
 /** 社員番号のあとの顔認証を出している (指静脈の自動の照合と画面の読み込み直しを止める) */
 const faceActive = ref(false)
-/** 登録済みの席に来た IT点呼 の着信 (「そのまま通話」か「登録を変えて通話」を聞いている) */
+/** 登録済みの席に来た着信 (「そのまま通話」か「登録を変えて通話」を聞いている) */
 const callConfirm = shallowRef<Target | null>(null)
+/** 遠隔点呼の「そのまま通話」で、今の運行管理者の顔認証を出している */
+const keepFace = ref(false)
+watch(callConfirm, () => { keepFace.value = false })
+/** 今の運行管理者の顔認証で使う行 (席の社員一覧の行。引けなければ名前だけ = 顔が無いので指静脈で確かめる) */
+const keepFaceEmployee = computed(() => {
+  const current = manager.value!
+  return employees.value?.find(e => e.id === current.id) ?? { id: current.id, name: current.name! }
+})
 /** IT点呼 の着信が鳴っている (上部の枠の登録の入口を隠す。登録は着信の確認から) */
 const itRinging = computed(() => splitRooms(callingRooms.value).it.length > 0)
 
@@ -242,9 +255,10 @@ function request(target: Target) {
     blockedByRemote.value = true
     return
   }
-  // 遠隔点呼は席の確認を通さず、席の機器 (警告デバイス・画面共有) とも関係なく受ける。確認は遠隔点呼の画面が出す
+  idError.value = null
+  // 遠隔点呼は席の機器 (警告デバイス・画面共有) と関係なく受ける。判定者は必ず顔か指静脈で確かめる
   if (target.kind === 'remote') {
-    emit('remoteCall', target.roomId!)
+    confirm(target)
     return
   }
   // 警告デバイスが切れて 2 分たった席では開かない (理由は画面に出ている)
@@ -254,7 +268,6 @@ function request(target: Target) {
     screenViewingBlocked.value = true
     return
   }
-  idError.value = null
   // 席の登録を確かめられていれば、押したらそのまま開く。確かめられていなければ確認を出す
   if (managerVerified.value) {
     void open(target)
@@ -263,14 +276,25 @@ function request(target: Target) {
   waiting.value = target
 }
 
-/** 確認 (登録のモーダル・着信の確認) を通った対象を開く。確認は閉じる */
-async function proceed(target: Target) {
-  waiting.value = null
-  callConfirm.value = null
-  await open(target)
+/** 確認を出す。席の登録を確かめられていれば着信の確認 (そのまま / 登録を変えて)、いなければ登録の確認 */
+function confirm(target: Target) {
+  if (managerVerified.value) callConfirm.value = target
+  else waiting.value = target
 }
 
-/** 着信の一覧の「遠隔」の行の「通話する」: 遠隔点呼へ渡す */
+/**
+ * 確認 (登録のモーダル・着信の確認) を通った対象を進める。IT点呼 は開き、遠隔点呼は確かめた人 (`verified`) を付けて
+ * 遠隔点呼の画面へ渡す。遠隔へは、確認を閉じて busy が下りてから渡す (閉じた直後は遠隔点呼の画面がまだ `blocked`)
+ */
+async function proceed(target: Target, verified?: ApiEmployee) {
+  waiting.value = null
+  callConfirm.value = null
+  if (target.kind !== 'remote') return open(target)
+  await nextTick()
+  emit('remoteCall', target.roomId!, verified)
+}
+
+/** 着信の一覧の「遠隔」の行の「通話する」: 席の確認 (顔か指静脈) を通してから遠隔点呼へ渡す */
 function requestRemoteCall(roomId: string) {
   request({ sessionId: '', roomId, kind: 'remote' })
 }
@@ -292,13 +316,28 @@ function requestRow(s: TenkoSession) {
   request({ sessionId: s.id, roomId: itTenkoRoomOf(s.id, activeRooms.value) })
 }
 
-/** 着信の確認の「そのまま通話」: 今の運行管理者のまま開く (席の切断・画面共有の視聴などは「通話する」と同じく止める) */
+/**
+ * 着信の確認の「そのまま通話」。IT点呼 は今の運行管理者のまま開く (席の切断・画面共有の視聴などは「通話する」と同じく
+ * 止める)。遠隔点呼は今の運行管理者の顔認証へ進む (指を置いても通る)
+ */
 function onCallConfirmKeep(target: Target) {
+  if (target.kind === 'remote') {
+    keepFace.value = true
+    return
+  }
   callConfirm.value = null
   request(target)
 }
 
-/** 着信の確認の「登録を変えて通話」: 登録を消して、未登録と同じ確認 (顔認証の一覧・社員番号・指静脈) へ。登録したらそのまま通話 */
+/** 遠隔点呼の「そのまま通話」の顔が一致した: その人を渡す */
+function onKeepFaceVerified(target: Target) {
+  void proceed(target, keepFaceEmployee.value as ApiEmployee)
+}
+
+/**
+ * 着信の確認の「登録を変えて通話」: 登録を消して、未登録と同じ確認 (顔認証の一覧・指静脈。IT点呼 は社員番号も) へ。
+ * 登録したらそのまま通話
+ */
 function onCallConfirmChange(target: Target) {
   callConfirm.value = null
   clearManager()
@@ -361,7 +400,7 @@ async function onVeinEmployee(emp: ApiEmployee, method: 'vein' | 'face' = 'vein'
   cardInput.value = ''
   idInput.value = ''
   const target = waiting.value ?? callConfirm.value
-  if (target) await proceed(target)
+  if (target) await proceed(target, emp)
   return null
 }
 
@@ -657,18 +696,12 @@ function autoConfirm() {
       return
     }
     const target = itTarget(itRoom)
-    if (!target) return
-    if (managerVerified.value) callConfirm.value = target
-    else waiting.value = target
+    if (target) confirm(target)
     return
   }
-  // 点呼受付では遠隔点呼の着信に遠隔点呼の確認を出す (席の登録とは関係ない)。確認は遠隔点呼の画面が閉じるので、
-  // キャンセルされても出し直さないよう出した時点で印を付ける
+  // 点呼受付では遠隔点呼の着信にも同じ確認を出す (席の機器とは関係なく受ける)
   const remoteRoom = props.remoteRooms ? calling.remote.find(r => !dismissedRooms.has(r)) : undefined
-  if (remoteRoom) {
-    dismissedRooms.add(remoteRoom)
-    emit('remoteCall', remoteRoom)
-  }
+  if (remoteRoom) confirm({ sessionId: '', roomId: remoteRoom, kind: 'remote' })
 }
 
 watch(
@@ -1031,6 +1064,7 @@ onUnmounted(() => {
       <ItTenkoManagerCodeEntry
         v-model="idInput"
         submit-label="次へ"
+        :biometric-only="waiting.kind === 'remote'"
         :employees="employees"
         :disabled="registering > 0"
         @submit="onIdSubmit"
@@ -1046,18 +1080,29 @@ onUnmounted(() => {
     </div>
   </div>
 
-  <!-- 登録済みの席に来た IT点呼 の着信: 今の運行管理者のまま通話するか、登録を変えて通話するか。
-       指静脈の機体がつながっていれば、指を置けば 1:N で照合して当たった人に登録を変えてつなぐ -->
+  <!-- 登録済みの席に来た着信: 今の運行管理者のまま通話するか、登録を変えて通話するか。遠隔点呼の「そのまま」は
+       今の運行管理者の顔認証へ進む。指静脈の機体がつながっていれば、指を置けば 1:N で照合して当たった人でつなぐ -->
   <div
     v-if="callConfirm"
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
     data-testid="it-call-confirm"
   >
     <div class="bg-white rounded-2xl p-4 shadow-xl w-full max-w-2xl mx-2 max-h-[95vh] overflow-y-auto">
-      <h3 class="text-lg font-semibold text-gray-800 mb-1">IT点呼 の着信</h3>
+      <h3 class="text-lg font-semibold text-gray-800 mb-1">{{ callConfirm.kind === 'remote' ? '遠隔点呼 の着信' : 'IT点呼 の着信' }}</h3>
       <p class="text-sm text-gray-500">いまの運行管理者</p>
       <p class="text-3xl font-bold text-gray-900 break-all my-2" data-testid="it-call-confirm-name">{{ managerName }}</p>
-      <div class="grid grid-cols-2 gap-3 mt-4">
+      <FaceIdentityOption
+        v-if="keepFace"
+        auto
+        :employee="keepFaceEmployee"
+        :label="`${managerName}さんとして顔認証で確かめる`"
+        back-label="選び直す"
+        :log-context="{ screen: 'it-tenko', scope: 'manager-device' }"
+        @active="faceActive = $event"
+        @verified="onKeepFaceVerified(callConfirm)"
+        @back="keepFace = false"
+      />
+      <div v-else class="grid grid-cols-2 gap-3 mt-4">
         <button
           data-testid="it-call-confirm-keep"
           class="px-4 py-4 bg-blue-600 text-white rounded-xl text-lg font-bold hover:bg-blue-700 transition-colors"
@@ -1073,7 +1118,10 @@ onUnmounted(() => {
           登録を変えて通話
         </button>
       </div>
-      <ItTenkoVeinRegister :on-employee="onVeinEmployee" :idle="veinIdle" auto />
+      <p v-if="callConfirm.kind === 'remote' && !keepFace" class="mt-2 text-sm text-gray-500" data-testid="it-call-confirm-remote-hint">
+        遠隔点呼は顔か指静脈で確かめてからつなぎます
+      </p>
+      <ItTenkoVeinRegister v-show="!keepFace" :on-employee="onVeinEmployee" :idle="veinIdle" auto />
       <button
         data-testid="it-call-confirm-cancel"
         class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"
