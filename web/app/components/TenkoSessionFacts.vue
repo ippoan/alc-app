@@ -12,6 +12,7 @@ import type { TenkoSession } from '~/types'
 import { findTenkoRecordForSession, type RequestTokenScope } from '~/utils/api'
 import { medicalDiffRows as toMedicalDiffRows } from '~/utils/medical-diffs'
 import { isTenkoAborted } from '~/utils/tenko-status'
+import { jstTodayDate } from '~/utils/jst'
 
 const props = withDefaults(defineProps<{
   session: TenkoSession
@@ -30,6 +31,9 @@ const reportAudio = computed(() => {
   const s = props.session as TenkoSession & { report_vehicle_road_audio_url?: string | null, report_driver_alternation_audio_url?: string | null }
   return { vehicleRoad: !!s.report_vehicle_road_audio_url, driverAlternation: !!s.report_driver_alternation_audio_url }
 })
+
+/** 点呼の日付 (日本時間の YYYY-MM-DD)。運行報告の音声を保存するファイル名に入れる */
+const tenkoDate = computed(() => jstTodayDate(new Date(props.session.started_at ?? props.session.created_at)))
 
 const medicalDiffRows = computed(() => toMedicalDiffRows(props.session.safety_judgment?.medical_diffs))
 
@@ -184,12 +188,12 @@ const cancelHeading = computed(() => {
         <!-- 音声で報告した項目は「音声報告あり」の文字の代わりに再生ボタン -->
         <div v-if="session.report_vehicle_road_status || reportAudio.vehicleRoad" data-testid="report-vehicle-road">
           <span class="text-gray-500">車両/道路:</span>
-          <TenkoReportAudio v-if="reportAudio.vehicleRoad" :key="`ra-v-${session.id}`" :session-id="session.id" kind="vehicle_road" :has-audio="true" :scope="scope" />
+          <TenkoReportAudio v-if="reportAudio.vehicleRoad" :key="`ra-v-${session.id}`" :session-id="session.id" kind="vehicle_road" :has-audio="true" :scope="scope" :tenko-date="tenkoDate" />
           <template v-else>{{ session.report_vehicle_road_status }}</template>
         </div>
         <div v-if="session.report_driver_alternation || reportAudio.driverAlternation" data-testid="report-driver-alternation">
           <span class="text-gray-500">交替運転:</span>
-          <TenkoReportAudio v-if="reportAudio.driverAlternation" :key="`ra-d-${session.id}`" :session-id="session.id" kind="driver_alternation" :has-audio="true" :scope="scope" />
+          <TenkoReportAudio v-if="reportAudio.driverAlternation" :key="`ra-d-${session.id}`" :session-id="session.id" kind="driver_alternation" :has-audio="true" :scope="scope" :tenko-date="tenkoDate" />
           <template v-else>{{ session.report_driver_alternation }}</template>
         </div>
       </div>
