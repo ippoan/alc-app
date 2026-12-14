@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { reactive, ref, type Ref } from 'vue'
-import plugin, { APP_UPDATE_CHECK_MAX_MS, APP_UPDATE_CHECK_POLL_MS } from '~/plugins/app-update.client'
+import plugin, { APP_UPDATE_CHECK_MAX_MS, APP_UPDATE_CHECK_POLL_MS, APP_UPDATE_FRESH_LOAD_MS } from '~/plugins/app-update.client'
 import { APP_UPDATE_NOTICE_MESSAGE, APP_UPDATE_NOTICE_MS, APP_UPDATE_STUCK_WARN_MS, APP_UPDATE_TICK_MS, KIOSK_FIRST_STEP, type KioskScreen, type ReloadContext } from '~/utils/app-update-gate'
 import { RELOAD_REASON_KEY } from '~/utils/reload-reason'
 
@@ -56,7 +56,10 @@ describe('plugins/app-update.client', () => {
       $pwa: reactive({ needRefresh, updateServiceWorker }),
       runWithContext: (fn: () => unknown) => fn(),
     }
+    // 既定は「読み込み直してから十分経った」画面として作る (読み込み直した直後の入れ替えは下の describe で見る)
+    const loaded = vi.spyOn(Date, 'now').mockReturnValue(-1e12)
     provided = (plugin as unknown as (app: typeof nuxtApp) => typeof provided)(nuxtApp)
+    loaded.mockRestore()
   })
 
   afterEach(() => {
@@ -223,6 +226,57 @@ describe('plugins/app-update.client', () => {
 
     expect(() => timers[0]!.fn()).not.toThrow()
     expect(updateServiceWorker).not.toHaveBeenCalled()
+  })
+
+  describe('読み込み直した直後の Service Worker の入れ替え', () => {
+    /** 時刻 0 に読み込んだ画面を作り直す */
+    function loadAt0() {
+      const now = vi.spyOn(Date, 'now').mockReturnValue(0)
+      provided = (plugin as unknown as (app: typeof nuxtApp) => typeof provided)(nuxtApp)
+      return now
+    }
+
+    it('★ 直後に waiting になったら、告知なしでその場で入れ替える (画面はもう新しい版)', () => {
+      const now = loadAt0()
+      needRefresh.value = true
+      now.mockReturnValue(APP_UPDATE_FRESH_LOAD_MS)
+      tick()
+
+      expect(updateServiceWorker).toHaveBeenCalledTimes(1)
+      expect(document.getElementById('app-update-notice')).toBeNull()
+      expect(timers).toHaveLength(0)
+      expect(sessionStorage.getItem(RELOAD_REASON_KEY)).toMatch(/^pwa-update at /)
+      expect(warn).toHaveBeenCalledWith('[RELOAD-DETECT] pwa-update applied right after load (page already fresh)')
+    })
+
+    it('直後でも新版が無ければ何もしない', () => {
+      loadAt0()
+      tick()
+
+      expect(updateServiceWorker).not.toHaveBeenCalled()
+      expect(timers).toHaveLength(0)
+    })
+
+    it('直後でも安全でなければ入れ替えず、いつもの流れ (告知) にも進まない', () => {
+      loadAt0()
+      needRefresh.value = true
+      context.mockReturnValue(onKiosk({ step: 'medical', busy: false }))
+      tick()
+
+      expect(updateServiceWorker).not.toHaveBeenCalled()
+      expect(document.getElementById('app-update-notice')).toBeNull()
+    })
+
+    it('直後を過ぎてから waiting になったら、いつも通り告知してから入れ替える', () => {
+      const now = loadAt0()
+      needRefresh.value = true
+      now.mockReturnValue(APP_UPDATE_FRESH_LOAD_MS + 1)
+      tick()
+
+      expect(updateServiceWorker).not.toHaveBeenCalled()
+      expect(document.getElementById('app-update-notice')?.textContent).toBe(APP_UPDATE_NOTICE_MESSAGE)
+      expect(timers).toHaveLength(1)
+    })
   })
 
   describe('applyNow — 管理者の「画面を更新」(Refs ippoan/alc-app#813)', () => {
