@@ -12,7 +12,8 @@ import { FACE_MODEL_VERSION } from '~/composables/useFaceDetection'
  * FaceAuth の中身 (カメラ・モデル) は FaceAuth.test.ts の領分で、ここは配線だけ。従業員はすべて合成値。
  */
 
-const { getEmployeeByNfcIdMock, getEmployeeByCodeMock, uploadFacePhotoMock, updateEmployeeFaceMock, getFaceDescriptorMock } = vi.hoisted(() => ({
+const { getEmployeeByNfcIdMock, getEmployeeByCodeMock, uploadFacePhotoMock, updateEmployeeFaceMock, getFaceDescriptorMock, reportFaceEventMock } = vi.hoisted(() => ({
+  reportFaceEventMock: vi.fn(),
   getEmployeeByNfcIdMock: vi.fn(),
   getEmployeeByCodeMock: vi.fn(),
   uploadFacePhotoMock: vi.fn(),
@@ -30,6 +31,11 @@ vi.mock('~/utils/api', async (importOriginal) => ({
 vi.mock('~/utils/face-db', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/face-db')>()),
   getFaceDescriptor: getFaceDescriptorMock,
+}))
+
+vi.mock('~/utils/face-event', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/utils/face-event')>()),
+  reportFaceEvent: reportFaceEventMock,
 }))
 
 const NfcStatusStub = { name: 'NfcStatus', template: '<div class="nfc-stub"><slot name="title" /></div>', emits: ['read'] }
@@ -57,6 +63,16 @@ async function agree(w: VueWrapper) {
   await flushPromises()
 }
 
+async function choosePlain(w: VueWrapper) {
+  await w.find('[data-testid="face-kind-plain"]').trigger('click')
+  await flushPromises()
+}
+
+async function chooseMasked(w: VueWrapper) {
+  await w.find('[data-testid="face-kind-masked"]').trigger('click')
+  await flushPromises()
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   getEmployeeByNfcIdMock.mockResolvedValue({ id: 'emp-1', name: '試験太郎' })
@@ -79,7 +95,13 @@ describe('FaceRegistration', () => {
     expect(faceAuth(w).exists()).toBe(false)
 
     await agree(w)
+    // 同意の後は種類を選ぶ (選ぶまでは撮らない)
+    expect(faceAuth(w).exists()).toBe(false)
+    expect(w.find('[data-testid="face-kind-plain"]').text()).toBe('マスクなしで登録')
+    expect(w.find('[data-testid="face-kind-masked"]').text()).toBe('マスクありで登録')
+    await choosePlain(w)
     expect(faceAuth(w).props('employeeId')).toBe('emp-1')
+    expect(faceAuth(w).props('masked')).toBeFalsy()
     expect(faceAuth(w).props('mode')).toBe('register')
 
     const blob = new Blob(['x'])
@@ -89,6 +111,7 @@ describe('FaceRegistration', () => {
     expect(updateEmployeeFaceMock).toHaveBeenCalledWith('emp-1', 'https://example.test/face.jpg', [0.1, 0.2], FACE_MODEL_VERSION, 'default')
     expect(w.find('[data-testid="face-registered"]').text()).toContain('試験太郎さん')
     expect(w.find('[data-testid="face-upload-error"]').exists()).toBe(false)
+    expect(reportFaceEventMock).toHaveBeenCalledWith(expect.objectContaining({ kind: 'enroll', result: 'success' }), undefined)
 
     // 次の人へ: 人の特定に戻り、同意も取り直す
     await w.find('[data-testid="face-next"]').trigger('click')
@@ -132,6 +155,7 @@ describe('FaceRegistration', () => {
     const w = await mountFace()
     await tapCard(w)
     await agree(w)
+    await choosePlain(w)
     faceAuth(w).vm.$emit('cancel')
     await nextTick()
     expect(faceAuth(w).exists()).toBe(false)
@@ -147,6 +171,7 @@ describe('FaceRegistration', () => {
     const w = await mountFace()
     await tapCard(w)
     await agree(w)
+    await choosePlain(w)
     faceAuth(w).vm.$emit('registered', null)
     await flushPromises()
     expect(uploadFacePhotoMock).not.toHaveBeenCalled()
@@ -168,6 +193,97 @@ describe('FaceRegistration', () => {
     expect(updateEmployeeFaceMock).toHaveBeenCalledTimes(2)
     expect(updateEmployeeFaceMock).toHaveBeenLastCalledWith('emp-1', undefined, [0.1, 0.2], FACE_MODEL_VERSION, 'default')
     expect(w.find('[data-testid="face-upload-error"]').exists()).toBe(false)
+  })
+
+  describe('マスクありで登録 (この端末の中だけ。Refs ippoan/alc-app#1015)', () => {
+    it('★ マスクを外して本人確認 (マスクなしとだけ照合) → マスクをつける案内 → masked で撮る → 端末にだけ登録。サーバーへは送らない', async () => {
+      const w = await mountFace()
+      await tapCard(w)
+      await agree(w)
+      await chooseMasked(w)
+      expect(getFaceDescriptorMock).toHaveBeenCalledWith('emp-1', FACE_MODEL_VERSION)
+
+      // 1: 本人確認。マスクありには当てない・デモ・記録の送り先は渡さない
+      expect(w.find('[data-testid="face-masked-verify"]').text()).toContain('マスクを外して')
+      const verify = faceAuth(w)
+      expect(verify.props('mode')).toBe('verify')
+      expect(verify.props('employeeId')).toBe('emp-1')
+      expect(verify.props('allowMasked')).toBeFalsy()
+      expect(verify.props('demoMode')).toBeFalsy()
+      expect(verify.props('logContext')).toBeUndefined()
+      verify.vm.$emit('result', { verified: true, similarity: 0.8 })
+      await flushPromises()
+
+      // 2: 案内と「撮る」(撮るまで FaceAuth は出さない)
+      expect(faceAuth(w).exists()).toBe(false)
+      expect(w.find('[data-testid="face-masked-guide"]').text()).toContain('マスクをつけてください')
+      await w.find('[data-testid="face-masked-capture"]').trigger('click')
+
+      // 3: masked で撮る
+      const capture = faceAuth(w)
+      expect(capture.props('mode')).toBe('register')
+      expect(capture.props('masked')).toBe(true)
+      capture.vm.$emit('registered', new Blob(['x']))
+      await flushPromises()
+
+      // 4: 完了。サーバー保存 (写真・特徴量) は呼ばない
+      expect(w.find('[data-testid="face-masked-registered"]').text()).toContain('この端末にマスクありの顔を登録しました (この端末の顔認証でだけ使います)')
+      expect(uploadFacePhotoMock).not.toHaveBeenCalled()
+      expect(updateEmployeeFaceMock).not.toHaveBeenCalled()
+      expect(reportFaceEventMock).not.toHaveBeenCalled()
+
+      // 次の人へ: 人の特定に戻り、種類も選び直す
+      await w.find('[data-testid="face-next"]').trigger('click')
+      expect(w.findComponent(NfcStatusStub).exists()).toBe(true)
+      await tapCard(w)
+      await agree(w)
+      expect(w.find('[data-testid="face-kind-masked"]').exists()).toBe(true)
+    })
+
+    it('★ 本人確認が合わなければ登録に進まない (FaceAuth が「やり直す」を出す)', async () => {
+      const w = await mountFace()
+      await tapCard(w)
+      await agree(w)
+      await chooseMasked(w)
+      faceAuth(w).vm.$emit('result', { verified: false, similarity: 0.2 })
+      await flushPromises()
+      expect(faceAuth(w).props('mode')).toBe('verify')
+      expect(w.find('[data-testid="face-masked-guide"]').exists()).toBe(false)
+    })
+
+    it('★ 端末にマスクなしの顔が無ければ照合せず「先にマスクなしで登録」。押すとマスクなしの登録へ', async () => {
+      getFaceDescriptorMock.mockResolvedValue(null)
+      const w = await mountFace()
+      await tapCard(w)
+      await agree(w)
+      await chooseMasked(w)
+      expect(faceAuth(w).exists()).toBe(false)
+      expect(w.find('[data-testid="face-masked-need-plain"]').text()).toContain('先にマスクなしで登録してください')
+      await w.find('[data-testid="face-masked-to-plain"]').trigger('click')
+      expect(faceAuth(w).props('mode')).toBe('register')
+      expect(faceAuth(w).props('masked')).toBeFalsy()
+    })
+
+    it('本人確認・撮る画面の「× 中止」で人の特定に戻る', async () => {
+      const w = await mountFace()
+      await tapCard(w)
+      await agree(w)
+      await chooseMasked(w)
+      faceAuth(w).vm.$emit('cancel')
+      await nextTick()
+      expect(w.findComponent(NfcStatusStub).exists()).toBe(true)
+
+      await tapCard(w)
+      await agree(w)
+      await chooseMasked(w)
+      faceAuth(w).vm.$emit('result', { verified: true, similarity: 0.8 })
+      await flushPromises()
+      await w.find('[data-testid="face-masked-capture"]').trigger('click')
+      faceAuth(w).vm.$emit('cancel')
+      await nextTick()
+      expect(w.findComponent(NfcStatusStub).exists()).toBe(true)
+      expect(updateEmployeeFaceMock).not.toHaveBeenCalled()
+    })
   })
 
   it('閉じるボタンは渡した文言で、押すと close', async () => {

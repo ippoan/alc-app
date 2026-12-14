@@ -27,7 +27,7 @@ vi.mock('~/utils/face-db', () => ({ getFaceDescriptor: faceDb.get }))
 
 const cam = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), snap: vi.fn() }))
 const det = vi.hoisted(() => ({ detect: vi.fn(), error: null as unknown }))
-const auth = vi.hoisted(() => ({ verify: vi.fn() }))
+const auth = vi.hoisted(() => ({ verify: vi.fn(), register: vi.fn(), registerMasked: vi.fn() }))
 
 mockNuxtImport('useCamera', () => () => ({
   videoRef: ref(null),
@@ -51,7 +51,7 @@ mockNuxtImport('useFaceDetection', () => () => ({
   refreshEmbedding: () => { if (refresh.swap) emb.value = [0.1, 0.2] },
   NORM_SIZE: 256,
 }))
-mockNuxtImport('useFaceAuth', () => () => ({ verify: auth.verify, register: vi.fn() }))
+mockNuxtImport('useFaceAuth', () => () => ({ verify: auth.verify, register: auth.register, registerMasked: auth.registerMasked }))
 mockNuxtImport('useFingerprint', () => () => ({ deviceModel: ref('') }))
 
 const FACE = { face: [{ score: 0.99, box: [0, 0, 420, 420] }], gesture: [{ gesture: 'facing center' }] }
@@ -256,5 +256,58 @@ describe('FaceAuth — 顔認証の結果を送る', () => {
     await c.find('[data-testid="face-auth-cancel"]').trigger('click')
     c.unmount()
     expect(report).not.toHaveBeenCalled()
+  })
+})
+
+/** マスクありの顔 (端末の中だけ。Refs ippoan/alc-app#1015)。prop をそのまま useFaceAuth へ渡すことだけ見る */
+describe('FaceAuth — マスクあり (allowMasked / masked)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    eyePhase.value = 'done'
+    refresh.swap = true
+    det.error = ref(null)
+    cam.start.mockResolvedValue(undefined)
+    cam.snap.mockResolvedValue(BLOB)
+    det.detect.mockResolvedValue(FACE)
+    auth.verify.mockResolvedValue({ verified: true, similarity: 0.81 })
+    auth.register.mockResolvedValue(true)
+    auth.registerMasked.mockResolvedValue(true)
+    faceDb.get.mockResolvedValue([0.1, 0.2])
+  })
+
+  it('★ 既定の照合はマスクありを見ない (4 つ目を渡さない)', async () => {
+    const wrapper = await mountFaceAuth()
+    expect(auth.verify).toHaveBeenCalledTimes(1)
+    expect(auth.verify.mock.calls[0]![3]).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('★ allowMasked なら includeMasked で照合する', async () => {
+    const wrapper = await mountFaceAuth({ allowMasked: true })
+    expect(auth.verify.mock.calls[0]![3]).toEqual({ includeMasked: true })
+    wrapper.unmount()
+  })
+
+  async function confirmRegister(wrapper: Awaited<ReturnType<typeof mountFaceAuth>>) {
+    await wrapper.findAll('button').find(b => b.text() === '登録する')!.trigger('click')
+    await flushPromises()
+  }
+
+  it('★ masked の登録は registerMasked (マスクなしの register は呼ばない)', async () => {
+    const wrapper = await mountFaceAuth({ mode: 'register', logContext: undefined, masked: true })
+    await confirmRegister(wrapper)
+    expect(auth.registerMasked).toHaveBeenCalledWith('emp-face-1', expect.anything(), [0.1, 0.2])
+    expect(auth.register).not.toHaveBeenCalled()
+    expect(wrapper.emitted('registered')).toEqual([[BLOB]])
+    wrapper.unmount()
+  })
+
+  it('既定の登録は register (マスクなし)', async () => {
+    const wrapper = await mountFaceAuth({ mode: 'register', logContext: undefined })
+    await confirmRegister(wrapper)
+    expect(auth.register).toHaveBeenCalledWith('emp-face-1', expect.anything(), [0.1, 0.2])
+    expect(auth.registerMasked).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 })

@@ -1,5 +1,6 @@
 import type { FaceAuthResult } from '~/types'
 import { saveFaceDescriptor, getFaceDescriptor, getAllDescriptors } from '~/utils/face-db'
+import { saveMaskedFaceDescriptor, getMaskedFaceDescriptor, deleteMaskedFaceDescriptor } from '~/utils/face-masked-db'
 import { FACE_MODEL_VERSION } from '~/composables/useFaceDetection'
 
 const THRESHOLD = 0.55
@@ -11,22 +12,31 @@ function cosineSimilarity(a: number[], b: number[]): number {
   return normA > 0 && normB > 0 ? dot / (Math.sqrt(normA) * Math.sqrt(normB)) : 0
 }
 
+export interface FaceVerifyOptions {
+  /**
+   * この端末に登録したマスクありの顔 (`face-masked-db`) にも当てる (Refs ippoan/alc-app#1015)。
+   * マスクなし・マスクありの大きい方を一致度にする。マスクなしが無ければ今どおり noTemplate (マスクありだけでは通さない)
+   */
+  includeMasked?: boolean
+}
+
 export function useFaceAuth() {
   const { load, detect } = useFaceDetection()
 
-  async function register(employeeId: string, video: HTMLVideoElement, precomputedEmbedding?: number[]): Promise<boolean> {
-    let embedding: number[]
+  /** 渡された特徴量、無ければ今の映像から取った特徴量。顔が無ければ null */
+  async function embeddingOf(video: HTMLVideoElement, precomputedEmbedding?: number[]): Promise<number[] | null> {
+    if (precomputedEmbedding) return precomputedEmbedding
+    await load()
+    const result = await detect(video)
+    if (result.face.length === 0) return null
+    const emb = result.face[0].embedding
+    if (!emb || emb.length === 0) return null
+    return emb
+  }
 
-    if (precomputedEmbedding) {
-      embedding = precomputedEmbedding
-    } else {
-      await load()
-      const result = await detect(video)
-      if (result.face.length === 0) return false
-      const emb = result.face[0].embedding
-      if (!emb || emb.length === 0) return false
-      embedding = emb
-    }
+  async function register(employeeId: string, video: HTMLVideoElement, precomputedEmbedding?: number[]): Promise<boolean> {
+    const embedding = await embeddingOf(video, precomputedEmbedding)
+    if (!embedding) return false
 
     await saveFaceDescriptor(employeeId, embedding, 'approved', FACE_MODEL_VERSION)
     const saved = await getFaceDescriptor(employeeId, FACE_MODEL_VERSION)
@@ -34,10 +44,20 @@ export function useFaceAuth() {
       console.error('[FaceAuth] register: save verification failed')
       return false
     }
+    // マスクなしを取り直したら、前の顔で撮ったマスクありは捨てる
+    await deleteMaskedFaceDescriptor(employeeId)
     return true
   }
 
-  async function verify(employeeId: string, video: HTMLVideoElement, precomputedEmbedding?: number[]): Promise<FaceAuthResult> {
+  /** マスクありの顔をこの端末にだけ保存する (サーバーへは送らない。Refs ippoan/alc-app#1015) */
+  async function registerMasked(employeeId: string, video: HTMLVideoElement, precomputedEmbedding?: number[]): Promise<boolean> {
+    const embedding = await embeddingOf(video, precomputedEmbedding)
+    if (!embedding) return false
+    await saveMaskedFaceDescriptor(employeeId, embedding, FACE_MODEL_VERSION)
+    return true
+  }
+
+  async function verify(employeeId: string, video: HTMLVideoElement, precomputedEmbedding?: number[], opts?: FaceVerifyOptions): Promise<FaceAuthResult> {
     await load()
 
     const stored = await getFaceDescriptor(employeeId, FACE_MODEL_VERSION)
@@ -57,8 +77,17 @@ export function useFaceAuth() {
       embArr = Array.isArray(embedding) ? embedding : Array.from(embedding as any)
     }
 
-    const similarity = cosineSimilarity(embArr, stored)
-    console.log(`[FaceAuth] verify: similarity=${similarity.toFixed(4)}`)
+    let similarity = cosineSimilarity(embArr, stored)
+    if (opts?.includeMasked) {
+      const masked = await getMaskedFaceDescriptor(employeeId, FACE_MODEL_VERSION)
+      const maskedSim = masked ? cosineSimilarity(embArr, masked) : null
+      const hit = maskedSim !== null && maskedSim > similarity ? 'masked' : 'unmasked'
+      console.log(`[FaceAuth] verify: unmasked=${similarity.toFixed(4)} masked=${maskedSim === null ? '-' : maskedSim.toFixed(4)} hit=${hit}`)
+      if (hit === 'masked') similarity = maskedSim!
+    }
+    else {
+      console.log(`[FaceAuth] verify: similarity=${similarity.toFixed(4)}`)
+    }
 
     return {
       verified: similarity >= THRESHOLD,
@@ -97,6 +126,7 @@ export function useFaceAuth() {
 
   return {
     register,
+    registerMasked,
     verify,
     identify,
   }

@@ -10,6 +10,16 @@ vi.mock('~/utils/face-db', () => ({
   getAllDescriptors: (...args: any[]) => mockGetAllDescriptors(...args),
 }))
 
+// マスクありの顔 (端末の中だけ。Refs ippoan/alc-app#1015)
+const mockSaveMasked = vi.fn()
+const mockGetMasked = vi.fn()
+const mockDeleteMasked = vi.fn()
+vi.mock('~/utils/face-masked-db', () => ({
+  saveMaskedFaceDescriptor: (...args: any[]) => mockSaveMasked(...args),
+  getMaskedFaceDescriptor: (...args: any[]) => mockGetMasked(...args),
+  deleteMaskedFaceDescriptor: (...args: any[]) => mockDeleteMasked(...args),
+}))
+
 // Mock useFaceDetection (Nuxt auto-import)
 const mockLoad = vi.fn()
 const mockDetect = vi.fn()
@@ -36,6 +46,9 @@ describe('useFaceAuth', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockLoad.mockResolvedValue(undefined)
+    mockGetMasked.mockResolvedValue(null)
+    mockDeleteMasked.mockResolvedValue(undefined)
+    mockSaveMasked.mockResolvedValue(undefined)
   })
 
   describe('register', () => {
@@ -230,6 +243,90 @@ describe('useFaceAuth', () => {
       expect(result.verified).toBe(true)
       expect(result.similarity).toBeCloseTo(1.0, 4)
       consoleSpy.mockRestore()
+    })
+  })
+
+  describe('マスクありの顔 (Refs ippoan/alc-app#1015)', () => {
+    const unmasked = makeEmbedding(128, 1)
+    const masked = makeEmbedding(128, 2)
+
+    it('★ 既定 (includeMasked なし) はマスクありを読まない', async () => {
+      mockGetFaceDescriptor.mockResolvedValue(unmasked)
+      mockGetMasked.mockResolvedValue(masked)
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      const { verify } = useFaceAuth()
+      const result = await verify('emp-1', VIDEO, masked)
+      expect(mockGetMasked).not.toHaveBeenCalled()
+      expect(result.verified).toBe(false)
+    })
+
+    it('★ includeMasked: マスクありに合えばその一致度で通し、どちらに当たったかをログに出す', async () => {
+      mockGetFaceDescriptor.mockResolvedValue(unmasked)
+      mockGetMasked.mockResolvedValue(masked)
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const { verify } = useFaceAuth()
+      const result = await verify('emp-1', VIDEO, masked, { includeMasked: true })
+      expect(mockGetMasked).toHaveBeenCalledWith('emp-1', 'test-model-v1')
+      expect(result.verified).toBe(true)
+      expect(result.similarity).toBeCloseTo(1.0, 4)
+      expect(log.mock.calls.some(c => String(c[0]).includes('hit=masked'))).toBe(true)
+    })
+
+    it('includeMasked: マスクなしの方が近ければマスクなしの一致度', async () => {
+      mockGetFaceDescriptor.mockResolvedValue(unmasked)
+      mockGetMasked.mockResolvedValue(masked)
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const { verify } = useFaceAuth()
+      const result = await verify('emp-1', VIDEO, unmasked, { includeMasked: true })
+      expect(result.similarity).toBeCloseTo(1.0, 4)
+      expect(log.mock.calls.some(c => String(c[0]).includes('hit=unmasked'))).toBe(true)
+    })
+
+    it('includeMasked: マスクありが無ければマスクなしだけで照合する', async () => {
+      mockGetFaceDescriptor.mockResolvedValue(unmasked)
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const { verify } = useFaceAuth()
+      const result = await verify('emp-1', VIDEO, masked, { includeMasked: true })
+      expect(result.verified).toBe(false)
+      expect(log.mock.calls.some(c => String(c[0]).includes('masked=- hit=unmasked'))).toBe(true)
+    })
+
+    it('★ includeMasked でもマスクなしが無ければ noTemplate (マスクありだけでは通さない)', async () => {
+      mockGetFaceDescriptor.mockResolvedValue(null)
+      mockGetMasked.mockResolvedValue(masked)
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const { verify } = useFaceAuth()
+      const result = await verify('emp-1', VIDEO, masked, { includeMasked: true })
+      expect(result).toEqual({ verified: false, similarity: 0, noTemplate: true })
+    })
+
+    it('★ registerMasked はマスクありの DB にだけ書く (マスクなしの DB は触らない)', async () => {
+      const { registerMasked } = useFaceAuth()
+      expect(await registerMasked('emp-1', VIDEO, masked)).toBe(true)
+      expect(mockSaveMasked).toHaveBeenCalledWith('emp-1', masked, 'test-model-v1')
+      expect(mockSaveFaceDescriptor).not.toHaveBeenCalled()
+      expect(mockDeleteMasked).not.toHaveBeenCalled()
+    })
+
+    it('registerMasked: 顔が取れなければ保存しない', async () => {
+      mockDetect.mockResolvedValue({ face: [] })
+      const { registerMasked } = useFaceAuth()
+      expect(await registerMasked('emp-1', VIDEO)).toBe(false)
+      expect(mockSaveMasked).not.toHaveBeenCalled()
+    })
+
+    it('★ register (マスクなし) が成功したらマスクありを消す。失敗したら消さない', async () => {
+      mockSaveFaceDescriptor.mockResolvedValue(undefined)
+      mockGetFaceDescriptor.mockResolvedValue(unmasked)
+      const { register } = useFaceAuth()
+      expect(await register('emp-1', VIDEO, unmasked)).toBe(true)
+      expect(mockDeleteMasked).toHaveBeenCalledWith('emp-1')
+
+      mockDeleteMasked.mockClear()
+      mockGetFaceDescriptor.mockResolvedValue(null)
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      expect(await register('emp-1', VIDEO, unmasked)).toBe(false)
+      expect(mockDeleteMasked).not.toHaveBeenCalled()
     })
   })
 
