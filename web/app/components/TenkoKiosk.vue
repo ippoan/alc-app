@@ -205,7 +205,7 @@ const {
   step, employeeId, employeeName, pendingSchedules, resumableSessions, selectedSchedule, selectedTenkoType, session,
   error, isLoading, safetyJudgment, tenkoType, isPreOperation,
   escalatedToRemote, escalationReason, startNotice, standBp, temperatureBaseline, isRemote, escalateToRemote,
-  awaitingVitalsResume,
+  awaitingVitalsResume, vitalsEscalateError, escalateVitalsToRemote,
   stepLabels, currentStepIndex,
   vehicleInput, vehicleManualRequired, onVehicleSubmit,
   identifyEmployee, selectSchedule, resumeSession, proceedWithoutSchedule, onFaceAuthComplete,
@@ -1687,7 +1687,10 @@ onUnmounted(() => {
             :safety-judgment="safetyJudgment"
             :reason="session?.cancel_reason ?? undefined"
             :awaiting-manager-resume="awaitingVitalsResume"
+            :escalating="isLoading"
+            :escalate-error="vitalsEscalateError"
             @reset="handleReset"
+            @escalate-remote="escalateVitalsToRemote"
           />
         </div>
       </div>

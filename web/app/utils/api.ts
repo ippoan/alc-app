@@ -6,7 +6,7 @@ import type {
   SubmitDailyInspection, SubmitOperationReport, CancelTenkoSession, InterruptSession, ResumeSession,
   SubmitManagerJudgment, UpdateTenkoSessionVehicle, TenkoSettings,
   TenkoOffice, TenkoOfficeInput, TenkoOfficesResponse, SeatManagerMethod, SeatManagerChangesQuery, SeatManagerChangesResponse, TenkoCompany, TenkoCompanyInput, TenkoConsignment, TenkoConsignmentInput, InPersonScope, VehicleCandidate,
-  TenkoRemoteEscalationReason,
+  TenkoRemoteEscalationReason, TenkoVitalsEscalationReason,
   TenkoSessionFilter, TenkoSessionsResponse,
   TenkoRecordFilter, TenkoRecord,
   WebhookConfig, CreateWebhookConfig, WebhookDelivery,
@@ -3166,10 +3166,13 @@ export async function submitReport(sessionId: string, data: SubmitOperationRepor
  * `TENKO_REMOTE_ESCALATION_REASONS` から選ばせた語を渡すこと。
  *
  * サーバ側の口は別 PR。**まだ無くても画面は遠隔へ入れる** — 呼び出し側は失敗を握り潰す。
+ *
+ * 体温・血圧が平時の範囲外で中断した点呼を乗務員が「遠隔点呼へ移行」で切り替えるときも同じ口を使う
+ * (`reason` は `TENKO_VITALS_ESCALATION_REASONS`。Refs yhonda-ohishi-alc/alc-app#676)。こちらは失敗したら中断のまま
  */
 export async function escalateTenkoSessionToRemote(
   sessionId: string,
-  reason: TenkoRemoteEscalationReason,
+  reason: TenkoRemoteEscalationReason | TenkoVitalsEscalationReason,
 ): Promise<TenkoSession> {
   return request<TenkoSession>(`/api/tenko/sessions/${sessionId}/escalate-remote`, {
     method: 'PUT',

@@ -482,6 +482,16 @@ export const TENKO_REMOTE_ESCALATION_REASONS = ['血圧計の故障', '血圧計
 /** 上の選択肢のどれか。`reason` に入れて送る短い語 */
 export type TenkoRemoteEscalationReason = typeof TENKO_REMOTE_ESCALATION_REASONS[number]
 
+/**
+ * 体温・血圧が平時の範囲外で中断した点呼を、乗務員が「遠隔点呼へ移行」で切り替えるときに送る理由
+ * (Refs yhonda-ohishi-alc/alc-app#676)。サーバーが自分で切り替えるときに `remote_escalation_reason` に入れる語と
+ * 同じにして、切り替えた後の点呼を体温・血圧の切り替えとして見分けられるようにする
+ */
+export const TENKO_VITALS_ESCALATION_REASONS = ['血圧が平時の値の許容幅を超えている', '体温が平時の値の許容幅を超えている'] as const
+
+/** 上のどれか */
+export type TenkoVitalsEscalationReason = typeof TENKO_VITALS_ESCALATION_REASONS[number]
+
 /** 車両番号の取得元: 電子車検証 / 点呼の予定 / 乗務員の入力 */
 export type VehicleNumberSource = 'carins' | 'schedule' | 'manual'
 
@@ -841,6 +851,11 @@ export interface UpdateTenkoSessionVehicle {
 /** テナントの点呼の設定 (予定超過とみなすまでの分数。1〜1440、既定 60) */
 export interface TenkoSettings {
   overdue_minutes: number
+  /**
+   * 体温・血圧が平時の範囲外のとき、自動で遠隔点呼に切り替えるか (Refs yhonda-ohishi-alc/alc-app#676。既定 false)。
+   * false なら点呼は中断し、乗務員が「遠隔点呼へ移行」か「中断」を選ぶ。PUT で省略すると今の値のまま
+   */
+  vitals_auto_remote?: boolean
 }
 
 export interface TenkoSessionFilter {

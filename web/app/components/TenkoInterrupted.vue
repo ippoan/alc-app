@@ -1,20 +1,29 @@
 <script setup lang="ts">
 import type { SafetyJudgment } from '~/types'
 
-defineProps<{
+const props = defineProps<{
   employeeName: string
   reason?: string
   safetyJudgment?: SafetyJudgment | null
   /**
-   * 体温・血圧が平時の範囲外で中断し、運行管理者の確認を待っている (Refs ippoan/alc-app#676)。
-   * 運行管理者が再開すると、本人確認をして遠隔点呼で続く
+   * 体温・血圧が平時の範囲外で中断した (Refs ippoan/alc-app#676)。乗務員に「遠隔点呼へ移行」か「中断」を選ばせ、
+   * 「中断」なら運行管理者の確認を待つ (再開されると本人確認をして自動点呼のまま続く)
    */
   awaitingManagerResume?: boolean
+  /** 「遠隔点呼へ移行」を送っている間 */
+  escalating?: boolean
+  /** 「遠隔点呼へ移行」を送れなかったときの文言 (赤字 1 行) */
+  escalateError?: string | null
 }>()
 
 const emit = defineEmits<{
   reset: []
+  escalateRemote: []
 }>()
+
+/** 「中断」を選んで 2 択を閉じたか */
+const chosenWait = ref(false)
+const showChoice = computed(() => props.awaitingManagerResume && !chosenWait.value)
 
 const failItemLabels: Record<string, string> = {
   illness: '疾病',
@@ -54,9 +63,29 @@ const failItemLabels: Record<string, string> = {
       <p class="text-sm text-red-700">{{ reason }}</p>
     </div>
 
-    <div v-if="awaitingManagerResume" data-testid="vitals-awaiting-manager" class="w-full bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
-      <p class="text-sm text-amber-700 font-medium">体温・血圧が平時の範囲外のため点呼を中断しました。運行管理者の確認を待っています</p>
-      <p class="mt-1 text-xs text-amber-700">運行管理者が再開すると、指静脈で本人確認をしてから遠隔点呼で続けます。この画面のままお待ちください</p>
+    <div v-if="showChoice" data-testid="vitals-choice" class="w-full flex flex-col gap-3">
+      <p class="text-sm text-gray-700 font-medium text-center">体温・血圧が平時の範囲外のため点呼を中断しました。どちらかを選んでください</p>
+      <button
+        data-testid="vitals-escalate-remote"
+        class="w-full py-5 bg-blue-600 text-white rounded-xl text-lg font-bold hover:bg-blue-700 transition-colors disabled:opacity-50"
+        :disabled="escalating"
+        @click="emit('escalateRemote')"
+      >
+        遠隔点呼へ移行
+      </button>
+      <button
+        data-testid="vitals-wait-manager"
+        class="w-full py-5 bg-white border-2 border-amber-400 text-amber-800 rounded-xl text-lg font-bold hover:bg-amber-50 transition-colors disabled:opacity-50"
+        :disabled="escalating"
+        @click="chosenWait = true"
+      >
+        中断 (運行管理者の確認を待つ)
+      </button>
+      <p v-if="escalateError" data-testid="vitals-escalate-error" class="text-sm text-red-600 text-center">{{ escalateError }}</p>
+    </div>
+    <div v-else-if="awaitingManagerResume" data-testid="vitals-awaiting-manager" class="w-full bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
+      <p class="text-sm text-amber-700 font-medium">運行管理者の確認を待っています。再開されたら続きから点呼を続けます</p>
+      <p class="mt-1 text-xs text-amber-700">再開されたら指静脈で本人確認をします。この画面のままお待ちください</p>
     </div>
     <div v-else class="w-full bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
       <p class="text-sm text-amber-700 font-medium">運行管理者に連絡してください</p>

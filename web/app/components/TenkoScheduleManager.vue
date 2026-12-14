@@ -215,6 +215,9 @@ const overdueMinutes = ref<number | string>(60)
 const overdueError = ref<string | null>(null)
 const overdueSaved = ref(false)
 const isSavingOverdue = ref(false)
+// 体温・血圧が平時の範囲外のとき自動で遠隔点呼にするか (企業オプション。Refs yhonda-ohishi-alc/alc-app#676)。
+// 応答に欄が無い (サーバーが未対応) ときは外した状態で出す
+const vitalsAutoRemote = ref(false)
 
 const overdueValid = computed(() => {
   const n = Number(overdueMinutes.value)
@@ -223,7 +226,9 @@ const overdueValid = computed(() => {
 
 async function loadSettings() {
   try {
-    overdueMinutes.value = (await getTenkoSettings()).overdue_minutes
+    const settings = await getTenkoSettings()
+    overdueMinutes.value = settings.overdue_minutes
+    vitalsAutoRemote.value = settings.vitals_auto_remote === true
   } catch (e) {
     overdueError.value = e instanceof Error ? e.message : '設定の取得エラー'
   }
@@ -238,7 +243,12 @@ async function saveOverdue() {
   overdueError.value = null
   overdueSaved.value = false
   try {
-    overdueMinutes.value = (await updateTenkoSettings({ overdue_minutes: Number(overdueMinutes.value) })).overdue_minutes
+    const saved = await updateTenkoSettings({
+      overdue_minutes: Number(overdueMinutes.value),
+      vitals_auto_remote: vitalsAutoRemote.value,
+    })
+    overdueMinutes.value = saved.overdue_minutes
+    vitalsAutoRemote.value = saved.vitals_auto_remote === true
     overdueSaved.value = true
   } catch (e) {
     overdueError.value = e instanceof Error ? e.message : '設定の保存エラー'
@@ -333,6 +343,19 @@ watch(managerJwtRecoveredCount, () => {
         >{{ isSavingOverdue ? '保存中...' : '保存' }}</button>
         <span v-if="overdueSaved" class="text-xs text-green-700" data-testid="overdue-saved">保存しました</span>
       </div>
+      <label class="flex items-start gap-2 mt-3 text-sm text-gray-700">
+        <input
+          v-model="vitalsAutoRemote"
+          type="checkbox"
+          data-testid="vitals-auto-remote"
+          class="mt-0.5"
+          @change="overdueSaved = false"
+        >
+        <span>
+          体温・血圧が平時の範囲外のとき、自動で遠隔点呼に切り替える
+          <span class="block text-xs text-gray-500">オフのときは、乗務員が「遠隔点呼へ移行」か「中断」を選びます</span>
+        </span>
+      </label>
       <p v-if="overdueError" class="text-red-600 text-xs mt-2" data-testid="overdue-error">{{ overdueError }}</p>
     </div>
 
