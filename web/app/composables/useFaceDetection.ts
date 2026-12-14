@@ -39,6 +39,8 @@ function handleMessage(e: MessageEvent) {
       const emb = e.data.face?.[0]?.embedding
       if (emb && emb.length > 0) {
         latestEmbedding.value = emb
+        // 取り直しは取れるまで続ける (顔が外れたフレームで指示が消えないように)
+        refreshRequested = false
       }
     }
 
@@ -106,7 +108,6 @@ export function useFaceDetection() {
 
     // 取り直しの指示がある、または embedding 未取得 かつ N フレームに 1 回 → detect-full
     const useFull = refreshRequested || (!latestEmbedding.value && (frameCounter % FULL_DETECT_INTERVAL === 0))
-    refreshRequested = false
     const messageType = useFull ? 'detect-full' : 'detect-lite'
 
     return new Promise((resolve, reject) => {
@@ -117,11 +118,12 @@ export function useFaceDetection() {
   }
 
   /**
-   * 今の特徴量を捨て、次の検出で取り直す (Refs ippoan/alc-app#975)。
-   * 目を閉じて開けた直後に呼び、閉眼中・位置合わせ前の顔で照合しないようにする
+   * 次の検出から、新しい特徴量が取れるまで detect-full にする (Refs ippoan/alc-app#975)。
+   * 目を閉じて開けた直後に呼び、閉眼中・位置合わせ前の顔で照合しないようにする。
+   * 今の特徴量は捨てない (捨てると画面の「特徴量」の札が目を開けた途端に NG になり、やり直しに見える)。
+   * 新しいものが届いたかは latestEmbedding の差し替わりで見る
    */
   function refreshEmbedding() {
-    latestEmbedding.value = null
     refreshRequested = true
   }
 

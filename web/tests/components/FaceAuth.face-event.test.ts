@@ -33,15 +33,18 @@ mockNuxtImport('useCamera', () => () => ({
   takeSnapshotAsync: cam.snap,
   permissionDenied: ref(false),
 }))
+/** 取り直しを頼まれたら、次の特徴量が届いたことにする (同じ配列のままだと古いものとして待ち続ける) */
+const emb = ref<number[] | null>([0.1, 0.2])
+const refresh = vi.hoisted(() => ({ swap: true }))
 mockNuxtImport('useFaceDetection', () => () => ({
   isReady: ref(true),
   isLoading: ref(false),
   error: det.error,
   load: vi.fn(),
   detect: det.detect,
-  latestEmbedding: ref([0.1, 0.2]),
+  latestEmbedding: emb,
   terminateAll: vi.fn(),
-  refreshEmbedding: vi.fn(),
+  refreshEmbedding: () => { if (refresh.swap) emb.value = [0.1, 0.2] },
   NORM_SIZE: 256,
 }))
 mockNuxtImport('useFaceAuth', () => () => ({ verify: auth.verify, register: vi.fn() }))
@@ -65,6 +68,7 @@ describe('FaceAuth — 顔認証の結果を送る', () => {
     vi.clearAllMocks()
     vi.spyOn(console, 'log').mockImplementation(() => {})
     eyePhase.value = 'done'
+    refresh.swap = true
     det.error = ref(null)
     cam.start.mockResolvedValue(undefined)
     cam.snap.mockResolvedValue(BLOB)
@@ -156,6 +160,24 @@ describe('FaceAuth — 顔認証の結果を送る', () => {
     const wrapper = await mountFaceAuth()
     wrapper.unmount()
     expect(report.mock.calls[0]![0]).toMatchObject({ result: 'nomatch', reason: 'cancelled' })
+  })
+
+  it('★ 目を開け直した後は、特徴量の札を NG にせず、新しい特徴量が届くまで照合しない', async () => {
+    refresh.swap = false
+    let frames = 0
+    det.detect.mockImplementation(async () => {
+      frames++
+      // 3 枚目で新しい特徴量が届いたことにする
+      if (frames === 3) emb.value = [0.3, 0.4]
+      return FACE
+    })
+    const wrapper = await mountFaceAuth()
+    await new Promise(r => setTimeout(r, 20))
+    await flushPromises()
+    expect(frames).toBeGreaterThanOrEqual(3)
+    expect(auth.verify).toHaveBeenCalledTimes(1)
+    expect(auth.verify.mock.calls[0]![2]).toEqual([0.3, 0.4])
+    wrapper.unmount()
   })
 
   it('照合が投げたときは一致度なしで扱う', async () => {
