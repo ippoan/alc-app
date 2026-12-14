@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import HealthBaselineManager from '~/components/HealthBaselineManager.vue'
 import { createBaseline, getEmployees, listBaselines, updateBaseline } from '~/utils/api'
+import { saveCsv } from '~/utils/csv'
 
 // #333: 乗務員セレクトを EmployeeSearchSelect へ差し替え。ここは機械的に employees を
 // 渡すと「登録済みの乗務員」が再度選べてしまうため、unregisteredEmployees
@@ -18,6 +19,11 @@ vi.mock('~/utils/api', () => ({
   createBaseline: vi.fn(async () => ({})),
   updateBaseline: vi.fn(),
   deleteBaseline: vi.fn(),
+}))
+
+vi.mock('~/utils/csv', async (orig) => ({
+  ...(await orig<typeof import('~/utils/csv')>()),
+  saveCsv: vi.fn(),
 }))
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
@@ -161,6 +167,53 @@ describe('HealthBaselineManager — 小タブ', () => {
 
     await wrapper.find('[data-testid="baseline-subtab-registered"]').trigger('click')
     expect(wrapper.text()).toContain('登録数:')
+    wrapper.unmount()
+  })
+})
+
+// 要件 23 (ヌ): 運転者ごとの健康基準を CSV で出す (Refs yhonda-ohishi-alc/alc-app#676)
+describe('HealthBaselineManager — CSV', () => {
+  const B1 = { id: 'b-1', employee_id: 'emp-1', baseline_systolic: 120, baseline_diastolic: 80, baseline_temperature: 36.5, systolic_tolerance: 10, diastolic_tolerance: 8, temperature_tolerance: 0.5, measurement_validity_minutes: 30, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-14T03:04:05Z', bp_validity_minutes: null }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-14T16:00:00Z')) // 日本時間では 12-15
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('見出し・1 行 = 1 運転者・氏名と社員番号は従業員一覧から引き、無い欄は空、ファイル名は日本時間の日付', async () => {
+    vi.mocked(getEmployees).mockResolvedValueOnce([
+      { id: 'emp-1', name: '山田太郎', code: '1001' },
+      { id: 'emp-2', name: '鈴木花子' },
+    ] as never)
+    vi.mocked(listBaselines).mockResolvedValue([
+      B1,
+      { ...B1, id: 'b-2', employee_id: 'emp-2', bp_validity_minutes: 60 },
+      { ...B1, id: 'b-3', employee_id: 'emp-99999999-x' },
+    ] as never)
+    const wrapper = await mountSuspended(HealthBaselineManager)
+    await flush()
+    await wrapper.find('[data-testid="baseline-csv"]').trigger('click')
+
+    expect(saveCsv).toHaveBeenCalledTimes(1)
+    const [text, filename] = vi.mocked(saveCsv).mock.calls[0]!
+    expect(filename).toBe('健康基準_2026-12-15.csv')
+    const lines = text.replace(/^\uFEFF/, '').trimEnd().split('\r\n')
+    expect(lines).toEqual([
+      '"社員番号","氏名","最高血圧 基準","最高血圧 許容幅","最低血圧 基準","最低血圧 許容幅","体温 基準","体温 許容幅","体温の有効時間 (分)","血圧の有効時間","更新日時"',
+      '"1001","山田太郎","120","10","80","8","36.5","0.5","30","当日中","2026-12-14 12:04:05"',
+      '"","鈴木花子","120","10","80","8","36.5","0.5","30","60 分","2026-12-14 12:04:05"',
+      '"","emp-9999","120","10","80","8","36.5","0.5","30","当日中","2026-12-14 12:04:05"',
+    ])
+    wrapper.unmount()
+  })
+
+  it('登録が 0 件なら押せない', async () => {
+    vi.mocked(listBaselines).mockResolvedValue([] as never)
+    const wrapper = await mountSuspended(HealthBaselineManager)
+    await flush()
+    expect(wrapper.find('[data-testid="baseline-csv"]').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 })
