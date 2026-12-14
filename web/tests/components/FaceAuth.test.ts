@@ -79,17 +79,23 @@ describe('FaceAuth の「× 中止」', () => {
  * 目の段 (eye-close-challenge) は本物を使い、検出のフレームを 1 枚ずつ流す。
  */
 describe('FaceAuth — 目を閉じても札を NG にしない', () => {
-  /** 目の開き具合が open になる顔のメッシュ (左右とも分母 10・分子 open×10) */
-  function mesh(open: number) {
+  /** EAR が ear になる顔のメッシュ (左右とも幅 30・高さ ear×30 の目) */
+  function mesh(ear: number) {
     const m: number[][] = Array.from({ length: 468 }, () => [0, 0])
-    m[386] = [0, open * 10]
-    m[450] = [0, 10]
-    m[159] = [0, open * 10]
-    m[230] = [0, 10]
+    const w = 30
+    const h = ear * w
+    for (const [p1, p2, p3, p4, p5, p6] of [[33, 160, 158, 133, 153, 144], [362, 385, 387, 263, 373, 380]] as const) {
+      m[p1] = [0, 0]
+      m[p4] = [w, 0]
+      m[p2] = [w / 3, -h / 2]
+      m[p3] = [(2 * w) / 3, -h / 2]
+      m[p5] = [(2 * w) / 3, h / 2]
+      m[p6] = [w / 3, h / 2]
+    }
     return m
   }
-  function frame(o: { open?: number, size?: number, score?: number, facing?: string, faces?: number } = {}) {
-    const face = { score: o.score ?? 0.99, box: [0, 0, o.size ?? 420, o.size ?? 420], mesh: mesh(o.open ?? 1) }
+  function frame(o: { ear?: number, size?: number, score?: number, facing?: string, faces?: number } = {}) {
+    const face = { score: o.score ?? 0.99, box: [0, 0, o.size ?? 420, o.size ?? 420], mesh: mesh(o.ear ?? 0.3) }
     return {
       face: Array.from({ length: o.faces ?? 1 }, () => face),
       gesture: [{ gesture: o.facing ?? 'facing center' }],
@@ -155,18 +161,18 @@ describe('FaceAuth — 目を閉じても札を NG にしない', () => {
     await feed(...collect())
     expect(guideText(wrapper)[0]).toBe('目を閉じてください')
     const shaky = { size: 300, score: 0.2, facing: 'facing left' }
-    await feed(frame({ ...shaky, open: 0.9 }))
+    await feed(frame({ ...shaky, ear: 0.27 }))
     for (const label of ['顔検出', '信頼度', '顔サイズ', '正面向き', '特徴量']) expect(ok(wrapper, label)).toBe(true)
     expect(guideText(wrapper)).toEqual(['目を閉じてください', '距離 OK'])
     // 閉じた目 1 枚で「開けて」へ
-    await feed(frame({ ...shaky, open: 0.5 }))
+    await feed(frame({ ...shaky, ear: 0.15 }))
     expect(guideText(wrapper)).toEqual(['目を開けてください', '距離 OK'])
     // 顔が消えても札は保ち、やり直さない
     await feed({ face: [], gesture: [] })
     expect(ok(wrapper, '顔検出')).toBe(false)
     expect(ok(wrapper, '信頼度')).toBe(true)
     expect(guideText(wrapper)[0]).not.toBe('目を閉じてください')
-    await feed(frame({ size: 460, open: 1 }))
+    await feed(frame({ size: 460 }))
     expect(ok(wrapper, '目を閉じる')).toBe(true)
     expect(ok(wrapper, '顔サイズ')).toBe(true)
     wrapper.unmount()
@@ -175,7 +181,7 @@ describe('FaceAuth — 目を閉じても札を NG にしない', () => {
   it('★ 閉じての段で顔が 2 つ映ると顔の数は NG (保たない)', async () => {
     const wrapper = await mountLive()
     await feed(...collect())
-    await feed(frame({ open: 0.5, faces: 2 }))
+    await feed(frame({ ear: 0.15, faces: 2 }))
     expect(ok(wrapper, '顔検出')).toBe(false)
     expect(ok(wrapper, '信頼度')).toBe(true)
     expect(guideText(wrapper)[0]).toBe('1 人だけ映ってください')
@@ -192,23 +198,23 @@ describe('FaceAuth — 目を閉じても札を NG にしない', () => {
     await feed(frame({ size: 300 }))
     expect(eyeLines()).toEqual([])
     await feed(...collect())
-    expect(eyeLines()).toEqual(['[FaceAuth:eye] phase=collect→close ref=1.000 r=1.00 ear=-'])
+    expect(eyeLines()).toEqual(['[FaceAuth:eye] phase=collect→close emp=emp-face ref=0.300 r=1.00 ear=0.30'])
     // 顔なし・顔 2 つ・目が取れない・開いた目。1 秒たつまでは出さない
     const noMesh = { face: [{ score: 0.99, box: [0, 0, 420, 420] }], gesture: [{ gesture: 'facing center' }] }
-    await feed({ face: [], gesture: [] }, frame({ faces: 2, open: 0.9 }), noMesh, frame({ open: 0.9, size: 410, score: 0.5 }))
+    await feed({ face: [], gesture: [] }, frame({ faces: 2, ear: 0.27 }), noMesh, frame({ ear: 0.27, size: 410, score: 0.5 }))
     expect(eyeLines()).toHaveLength(1)
     clock = 1000
-    await feed(frame({ open: 0.95 }))
-    expect(eyeLines()[1]).toBe('[FaceAuth:eye] phase=close n=6 noface=1 multi=1 nan=1 rMin=0.90 rMax=1.00 earMin=- earMax=- size=410-420 score=0.50-0.99 ms=167')
+    await feed(frame({ ear: 0.285 }))
+    expect(eyeLines()[1]).toBe('[FaceAuth:eye] phase=close emp=emp-face ref=0.300 n=6 noface=1 multi=1 nan=1 rMin=0.90 rMax=1.00 earMin=0.27 earMax=0.30 size=410-420 score=0.50-0.99 ms=167')
     // ms は 1 コマの平均 (検出を待つ間に時計を進めたので、そのコマが 1000ms)
     // 閉じた目 1 枚で open へ。段が変わったら集計は数え直す
-    await feed(frame({ open: 0.5 }))
-    expect(eyeLines()[2]).toBe('[FaceAuth:eye] phase=close→open ref=1.000 r=0.50 ear=-')
+    await feed(frame({ ear: 0.15 }))
+    expect(eyeLines()[2]).toBe('[FaceAuth:eye] phase=close→open emp=emp-face ref=0.300 r=0.50 ear=0.15')
     clock = 2000
-    await feed(frame({ open: 0.6 }))
-    expect(eyeLines()[3]).toBe('[FaceAuth:eye] phase=open n=2 noface=0 multi=0 nan=0 rMin=0.50 rMax=0.60 earMin=- earMax=- size=420-420 score=0.99-0.99 ms=500')
+    await feed(frame({ ear: 0.18 }))
+    expect(eyeLines()[3]).toBe('[FaceAuth:eye] phase=open emp=emp-face ref=0.300 n=2 noface=0 multi=0 nan=0 rMin=0.50 rMax=0.60 earMin=0.15 earMax=0.18 size=420-420 score=0.99-0.99 ms=500')
     await feed(frame())
-    expect(eyeLines()[4]).toBe('[FaceAuth:eye] phase=open→done ref=1.000 r=1.00 ear=-')
+    expect(eyeLines()[4]).toBe('[FaceAuth:eye] phase=open→done emp=emp-face ref=0.300 r=1.00 ear=0.30')
     // done の後は集計を出さない
     clock = 5000
     await feed(frame(), frame())
@@ -216,9 +222,30 @@ describe('FaceAuth — 目を閉じても札を NG にしない', () => {
     wrapper.unmount()
   })
 
+  it('★ 閉じての段は、その場の位置が合ったフレームの EAR でだけ基準を上げる (保っている札では上げない)', async () => {
+    const log = vi.mocked(console.log)
+    const eyeLines = () => log.mock.calls.map(c => c[0]).filter((l): l is string => typeof l === 'string' && l.startsWith('[FaceAuth:eye] phase=close→'))
+    const wrapper = await mountLive()
+    await feed(...collect())
+    // 札は OK のまま保たれるが、生の値は範囲外・信頼度不足・横向き → 上げない
+    await feed(frame({ ear: 0.4, size: 300 }), frame({ ear: 0.4, score: 0.2 }), frame({ ear: 0.4, facing: 'facing left' }), frame({ ear: 0.4, size: 460 }))
+    // 位置の合った 0.4 で上げる → 0.26 は 0.26 / 0.4 = 0.65 で閉じた
+    await feed(frame({ ear: 0.4 }), frame({ ear: 0.26 }))
+    expect(eyeLines()).toEqual(['[FaceAuth:eye] phase=close→open emp=emp-face ref=0.400 r=0.65 ear=0.26'])
+    wrapper.unmount()
+  })
+
+  it('★ 範囲外のフレームの大きな EAR では基準が上がらない (0.2 / 0.3 で閉じる)', async () => {
+    const log = vi.mocked(console.log)
+    const wrapper = await mountLive()
+    await feed(...collect(), frame({ ear: 0.4, size: 300 }), frame({ ear: 0.2 }))
+    expect(log.mock.calls.map(c => c[0])).toContain('[FaceAuth:eye] phase=close→open emp=emp-face ref=0.300 r=0.67 ear=0.20')
+    wrapper.unmount()
+  })
+
   it('★ done の後は通常の評価に戻り、範囲外なら NG', async () => {
     const wrapper = await mountLive()
-    await feed(...collect(), frame({ open: 0.5 }), frame())
+    await feed(...collect(), frame({ ear: 0.15 }), frame())
     expect(ok(wrapper, '目を閉じる')).toBe(true)
     await feed(frame({ size: 300, score: 0.2, facing: 'facing left' }))
     expect(ok(wrapper, '顔サイズ')).toBe(false)

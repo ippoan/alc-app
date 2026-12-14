@@ -4,11 +4,14 @@
 // 基準の枚数・連続フレーム・時間切れは安全性を上げない。目を閉じると検出が顔を見失うことがあるが (信頼度が下がる)、
 // 閉じて・開けての間は顔を見失っても・顔が 2 つ映っても最初からやり直さず、そのフレームを数えないだけにする。
 // ほかの札は「閉じて」の前に全部確かめ済みで、開けた後に特徴量を取り直して照合するので、途中の入れ替わりは照合で落ちる。
+//
+// 目の開き具合は EAR (目の縦横比)。実機 (本社の IT点呼 PC、8 回) で開 0.27〜0.33・閉 0.18〜0.22。
+// 基準を半分閉じかけの 1 枚で取ると閉じても割合が下がらないので、「閉じて」の間は位置の合ったフレームの一番大きい EAR まで基準を上げる。
 
-/** 基準に対する開き具合がこれを下回れば「閉じている」。実機の値で決め直す */
-export const EYE_CLOSE_RATIO = 0.8
-/** 基準に対する開き具合がこれを上回れば「開いている」。実機の値で決め直す */
-export const EYE_REOPEN_RATIO = 0.85
+/** 基準の EAR に対する割合がこれを下回れば「閉じている」 */
+export const EYE_CLOSE_RATIO = 0.7
+/** 基準の EAR に対する割合がこれを上回れば「開いている」 */
+export const EYE_REOPEN_RATIO = 0.75
 /** 「閉じて」「開けて」が済まないまま、これだけたつごとにもう一度言う (ms) */
 export const EYE_REOPEN_RECUE_MS = 3000
 
@@ -17,19 +20,27 @@ export type EyeCue = 'close' | 'open'
 
 export interface EyeChallengeState {
   phase: EyePhase
-  /** 目を開けているときの開き具合 (collect で取った 1 枚)。collect の間は null。以後は更新しない */
+  /**
+   * 目を開けているときの EAR。collect で取った 1 枚から始め、close の段では位置の合ったフレーム (quality) の EAR が
+   * 上回れば上げる。open の段では変えない。collect の間は null
+   */
   ref: number | null
   /** 最後に合図を出した時刻 */
   cuedAt: number
-  /** 最後に見た基準比 (ログ用)。基準が無ければ null */
+  /** 最後に見た EAR / 基準 (ログ用)。基準が無ければ null */
   lastRatio: number | null
 }
 
 export interface EyeFrame {
-  /** 目の開き具合 (左右の平均。顔の大きさで割った値)。取れなければ NaN */
+  /** 目の開き具合 = EAR (左右の平均。eyeAspectRatio)。取れなければ NaN */
   open: number
   /** 目の確認以外の札 (顔が 1 つ・信頼度・大きさ・正面向き・特徴量) が全部そろっている */
   gated: boolean
+  /**
+   * このフレームの生の値で位置が合っている (信頼度・正面向き・大きさ)。閉じて・開けての間に保っている札ではなく
+   * その場の値。close の段で基準を上げてよいフレーム
+   */
+  quality: boolean
   /** 顔がちょうど 1 つ映っている */
   present: boolean
   /** フレームの時刻 (ms) */
@@ -63,6 +74,8 @@ export function stepEyeChallenge(state: EyeChallengeState, frame: EyeFrame): Eye
   // close / open の段: 顔が 1 つで目が取れたフレームだけ見る。それ以外は数えないだけで、段も基準も保つ
   let s = state
   if (frame.present && validOpen(frame.open)) {
+    // 基準は半分閉じた目で取れていることがあるので、閉じる前の位置の合った開いた目で上げる
+    if (s.phase === 'close' && frame.quality && frame.open > s.ref!) s = { ...s, ref: frame.open }
     const r = frame.open / s.ref!
     if (s.phase === 'close' && r < EYE_CLOSE_RATIO) {
       return { state: { ...s, phase: 'open', cuedAt: frame.t, lastRatio: r }, cue: 'open' }
@@ -98,7 +111,7 @@ function earOf(mesh: Point[], idx: readonly number[]): number {
 }
 
 /**
- * 目の縦横比 (Eye Aspect Ratio) の左右平均。顔のメッシュ (468 点) の 2D 座標から。判定には使わず、ログで今の式と比べる。
+ * 目の縦横比 (Eye Aspect Ratio) の左右平均。顔のメッシュ (468 点) の 2D 座標から。「目を閉じて → 開けて」の判定に使う。
  * メッシュが無い・短い・目の幅が 0 なら NaN
  */
 export function eyeAspectRatio(mesh: Point[] | null | undefined): number {
