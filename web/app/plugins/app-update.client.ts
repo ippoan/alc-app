@@ -29,6 +29,13 @@ import { RELOAD_REASON_KEY } from '~/utils/reload-reason'
 /** 「画面を更新」でその場で新しい版を見に行ったあと、waiting になるのを待つ間隔と上限 (管理画面は 60 秒待つ) */
 export const APP_UPDATE_CHECK_POLL_MS = 500
 export const APP_UPDATE_CHECK_MAX_MS = 20_000
+/**
+ * 読み込み直した直後とみなす長さ。この間に新しい Service Worker が waiting になったら、告知を出さずに
+ * その場で入れ替える。画面 (app shell) は Service Worker を通さず毎回ネットから取るので、読み込み直した画面は
+ * もう新しい版になっている。それでも裏の Service Worker は読み込みのあとに入れ替わるため、そのまま待たせると
+ * 新しい版の画面に「新しいバージョンがあります」が後から出ていた
+ */
+export const APP_UPDATE_FRESH_LOAD_MS = 90_000
 
 /** 告知を出す要素の id (二重挿入の抑止に使う)。 */
 const NOTICE_ID = 'app-update-notice'
@@ -71,6 +78,7 @@ export default defineNuxtPlugin({
   name: 'app-update',
   enforce: 'post',
   setup(nuxtApp) {
+    const loadedAt = Date.now()
     const pwaOf = (): PwaLike | undefined =>
       (nuxtApp as unknown as { $pwa?: PwaLike }).$pwa
 
@@ -102,6 +110,12 @@ export default defineNuxtPlugin({
 
     window.setInterval(() => {
       syncUpdateAvailable()
+      // 読み込み直した直後なら、画面はもう新しい版。裏の Service Worker だけを告知なしで入れ替える
+      // (入れ替えると 1 回読み込み直る。安全でなければ applyNow は何もせず、いつもの告知の流れに任せる)
+      if (Date.now() - loadedAt <= APP_UPDATE_FRESH_LOAD_MS && gate.applyNow(false) === 'applied') {
+        console.warn('[RELOAD-DETECT] pwa-update applied right after load (page already fresh)')
+        return
+      }
       gate.tick()
     }, APP_UPDATE_TICK_MS)
 
