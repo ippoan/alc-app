@@ -1,52 +1,37 @@
-// 顔認証の生きた顔の確かめ: 「目を閉じてください → (閉じたのを確かめて) 目を開けてください」(Refs ippoan/alc-app#975)
+// 顔認証の生きた顔の確かめ: 「目を閉じてください → (閉じたのを確かめて) 目を開けてください」(Refs ippoan/alc-app#975, #1015)
 //
-// 以前の「まばたき」は、最初の 1 フレームの目の開き具合を基準に固定し、短い閉眼をフレームの間で取り逃がして
-// 2 回に 1 回くらい通らなかった。ここでは基準を顔の位置が合ったフレーム 5 枚の中央値で取り、
-// 利用者に目を閉じたままにしてもらい (2 フレーム続けて閉じている)、合図で開けてもらう (2 フレーム続けて開いている)。
+// 開いた目 1 枚 → 閉じた目 1 枚 → 開いた目 1 枚で済ませる。写真は開→閉の変化を出せず、動画は枚数を増やしても防げないので、
+// 基準の枚数・連続フレーム・時間切れは安全性を上げない。目を閉じると検出が顔を見失うことがあるが (信頼度が下がる)、
+// 閉じて・開けての間は顔を見失っても・顔が 2 つ映っても最初からやり直さず、そのフレームを数えないだけにする。
+// ほかの札は「閉じて」の前に全部確かめ済みで、開けた後に特徴量を取り直して照合するので、途中の入れ替わりは照合で落ちる。
 
 /** 基準に対する開き具合がこれを下回れば「閉じている」。実機の値で決め直す */
 export const EYE_CLOSE_RATIO = 0.8
 /** 基準に対する開き具合がこれを上回れば「開いている」。実機の値で決め直す */
 export const EYE_REOPEN_RATIO = 0.85
-/** 基準に使う枚数 (中央値をとる) */
-export const EYE_BASELINE_FRAMES = 5
-/** 閉じている・開いているを確かめる連続フレーム数 */
-export const EYE_STREAK_FRAMES = 2
-/** 「閉じて」から閉じないまま、これだけたったらやり直す (ms) */
-export const EYE_CLOSE_TIMEOUT_MS = 8000
-/** 「開けて」から開かないまま、これだけたったらもう一度言う (ms)。その倍でやり直す */
+/** 「閉じて」「開けて」が済まないまま、これだけたつごとにもう一度言う (ms) */
 export const EYE_REOPEN_RECUE_MS = 3000
-/** 顔の位置が外れたまま、これだけたったらやり直す (ms) */
-export const EYE_UNGATED_RESET_MS = 1000
 
 export type EyePhase = 'collect' | 'close' | 'open' | 'done'
 export type EyeCue = 'close' | 'open'
 
 export interface EyeChallengeState {
   phase: EyePhase
-  /** 基準を取るためにためた開き具合 */
-  samples: number[]
-  /** 目を開けているときの開き具合 (samples の中央値)。collect の間は null */
-  baseline: number | null
-  /** 閉じている (close の段)・開いている (open の段) が続いたフレーム数 */
-  streak: number
-  /** 今の段に入った時刻 */
-  phaseAt: number
+  /** 目を開けているときの開き具合 (collect で取った 1 枚)。collect の間は null。以後は更新しない */
+  ref: number | null
   /** 最後に合図を出した時刻 */
   cuedAt: number
-  /** open の段で合図を出し直したか */
-  recued: boolean
-  /** 顔の位置が外れ始めた時刻。合っていれば null */
-  ungatedSince: number | null
   /** 最後に見た基準比 (ログ用)。基準が無ければ null */
   lastRatio: number | null
 }
 
 export interface EyeFrame {
-  /** 目の開き具合 (左右の平均。顔の大きさで割った値) */
+  /** 目の開き具合 (左右の平均。顔の大きさで割った値)。取れなければ NaN */
   open: number
-  /** 顔が 1 つ・信頼度・大きさ・正面向きがそろっている */
+  /** 目の確認以外の札 (顔が 1 つ・信頼度・大きさ・正面向き・特徴量) が全部そろっている */
   gated: boolean
+  /** 顔がちょうど 1 つ映っている */
+  present: boolean
   /** フレームの時刻 (ms) */
   t: number
 }
@@ -58,55 +43,65 @@ export interface EyeStepResult {
 }
 
 export function initialEyeChallenge(): EyeChallengeState {
-  return { phase: 'collect', samples: [], baseline: null, streak: 0, phaseAt: 0, cuedAt: 0, recued: false, ungatedSince: null, lastRatio: null }
+  return { phase: 'collect', ref: null, cuedAt: 0, lastRatio: null }
 }
 
-/** 中央値 (EYE_BASELINE_FRAMES は奇数なので真ん中の 1 枚) */
-function median(values: number[]): number {
-  return [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!
+/** 目が取れたフレームか (分母 0 等は数えない) */
+function validOpen(open: number): boolean {
+  return Number.isFinite(open) && open > 0
 }
 
 /** 1 フレームぶん進める */
 export function stepEyeChallenge(state: EyeChallengeState, frame: EyeFrame): EyeStepResult {
   if (state.phase === 'done') return { state }
 
-  if (!frame.gated) {
-    const since = state.ungatedSince ?? frame.t
-    if (frame.t - since >= EYE_UNGATED_RESET_MS) return { state: initialEyeChallenge() }
-    return { state: { ...state, ungatedSince: since } }
+  if (state.phase === 'collect') {
+    if (!frame.gated || !validOpen(frame.open)) return { state }
+    return { state: { phase: 'close', ref: frame.open, cuedAt: frame.t, lastRatio: 1 }, cue: 'close' }
   }
-  // 目が取れなかったフレーム (分母 0 等) は数えない
-  if (!Number.isFinite(frame.open) || frame.open <= 0) return { state }
 
-  const s: EyeChallengeState = { ...state, ungatedSince: null }
-
-  if (s.phase === 'collect') {
-    const samples = [...s.samples, frame.open]
-    if (samples.length < EYE_BASELINE_FRAMES) return { state: { ...s, samples } }
-    return {
-      state: { ...s, samples, baseline: median(samples), phase: 'close', streak: 0, phaseAt: frame.t, cuedAt: frame.t, recued: false, lastRatio: 1 },
-      cue: 'close',
+  // close / open の段: 顔が 1 つで目が取れたフレームだけ見る。それ以外は数えないだけで、段も基準も保つ
+  let s = state
+  if (frame.present && validOpen(frame.open)) {
+    const r = frame.open / s.ref!
+    if (s.phase === 'close' && r < EYE_CLOSE_RATIO) {
+      return { state: { ...s, phase: 'open', cuedAt: frame.t, lastRatio: r }, cue: 'open' }
     }
-  }
-
-  const r = frame.open / s.baseline!
-  s.lastRatio = r
-
-  if (s.phase === 'close') {
-    s.streak = r < EYE_CLOSE_RATIO ? s.streak + 1 : 0
-    if (s.streak >= EYE_STREAK_FRAMES) {
-      return { state: { ...s, phase: 'open', streak: 0, phaseAt: frame.t, cuedAt: frame.t, recued: false }, cue: 'open' }
+    if (s.phase === 'open' && r > EYE_REOPEN_RATIO) {
+      return { state: { ...s, phase: 'done', lastRatio: r } }
     }
-    if (frame.t - s.phaseAt >= EYE_CLOSE_TIMEOUT_MS) return { state: initialEyeChallenge() }
-    return { state: s }
+    s = { ...s, lastRatio: r }
   }
-
-  // open の段
-  s.streak = r > EYE_REOPEN_RATIO ? s.streak + 1 : 0
-  if (s.streak >= EYE_STREAK_FRAMES) return { state: { ...s, phase: 'done' } }
-  if (frame.t - s.phaseAt >= EYE_REOPEN_RECUE_MS * 2) return { state: initialEyeChallenge() }
-  if (!s.recued && frame.t - s.cuedAt >= EYE_REOPEN_RECUE_MS) {
-    return { state: { ...s, recued: true, cuedAt: frame.t }, cue: 'open' }
+  if (frame.t - s.cuedAt >= EYE_REOPEN_RECUE_MS) {
+    return { state: { ...s, cuedAt: frame.t }, cue: s.phase as EyeCue }
   }
   return { state: s }
+}
+
+type Point = ArrayLike<number>
+
+const RIGHT_EYE = [33, 160, 158, 133, 153, 144] as const
+const LEFT_EYE = [362, 385, 387, 263, 373, 380] as const
+/** 使う点のうち一番大きい番号 */
+const MAX_INDEX = 387
+
+function dist(a: Point, b: Point): number {
+  return Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!)
+}
+
+/** 片目の EAR: (|p2-p6| + |p3-p5|) / (2|p1-p4|)。幅 0 なら NaN */
+function earOf(mesh: Point[], idx: readonly number[]): number {
+  const [p1, p2, p3, p4, p5, p6] = idx.map(i => mesh[i]!)
+  const width = dist(p1!, p4!)
+  if (width === 0) return Number.NaN
+  return (dist(p2!, p6!) + dist(p3!, p5!)) / (2 * width)
+}
+
+/**
+ * 目の縦横比 (Eye Aspect Ratio) の左右平均。顔のメッシュ (468 点) の 2D 座標から。判定には使わず、ログで今の式と比べる。
+ * メッシュが無い・短い・目の幅が 0 なら NaN
+ */
+export function eyeAspectRatio(mesh: Point[] | null | undefined): number {
+  if (!mesh || mesh.length <= MAX_INDEX) return Number.NaN
+  return (earOf(mesh, RIGHT_EYE) + earOf(mesh, LEFT_EYE)) / 2
 }

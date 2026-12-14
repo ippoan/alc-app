@@ -18,6 +18,12 @@ export const DEVICE_SETTINGS_ITEM = { key: 'device', label: 'デバイス設定'
 export const MEDIA_TEST_ITEM = { key: 'media_test', label: 'マイク・カメラのテスト' } as const satisfies MenuItem
 
 /**
+ * 顔認証の確認 (Refs ippoan/alc-app#1015)。カード・社員番号で人を決めて照合だけし (保存しない・認証の履歴に載せない)、
+ * 一致度と 1 コマごとの値を見る。運転者の画面と席の画面の両方に、どの端末にも出す
+ */
+export const FACE_TEST_ITEM = { key: 'face_test', label: '顔認証の確認' } as const satisfies MenuItem
+
+/**
  * 指静脈の診断 (旧「個体値の計測」。照合・登録が外れる理由を 1 回ごとに確かめる。Refs ippoan/alc-app-s3#390)。
  * どの画面のハンバーガーにも出す (指静脈の道具の無いシステム管理・汎用管理の画面にもこれだけは出す)。
  * 開発用の「指静脈の確認」(`vein_test`) とは別の画面

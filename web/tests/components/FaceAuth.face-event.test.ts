@@ -16,8 +16,9 @@ vi.mock('~/utils/face-event', () => ({ reportFaceEvent: report }))
 /** 目の確認の段 (差し替えた stepEyeChallenge が返す) */
 const eyePhase = vi.hoisted(() => ({ value: 'done' as string }))
 vi.mock('~/utils/eye-close-challenge', () => ({
-  initialEyeChallenge: () => ({ phase: 'collect', lastRatio: null, ungatedSince: null }),
-  stepEyeChallenge: () => ({ state: { phase: eyePhase.value, lastRatio: null, ungatedSince: null } }),
+  initialEyeChallenge: () => ({ phase: 'collect', ref: null, cuedAt: 0, lastRatio: null }),
+  stepEyeChallenge: () => ({ state: { phase: eyePhase.value, ref: null, cuedAt: 0, lastRatio: null } }),
+  eyeAspectRatio: () => Number.NaN,
 }))
 vi.mock('~/utils/voice-cue', () => ({ preloadEyeCues: vi.fn(), playEyeCue: vi.fn() }))
 
@@ -308,6 +309,53 @@ describe('FaceAuth — マスクあり (allowMasked / masked)', () => {
     await confirmRegister(wrapper)
     expect(auth.register).toHaveBeenCalledWith('emp-face-1', expect.anything(), [0.1, 0.2])
     expect(auth.registerMasked).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+/** 顔認証の確認の画面の値 (debug・照合の結果の行。Refs ippoan/alc-app#1015) */
+describe('FaceAuth — debug の表示と照合の結果の行', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eyePhase.value = 'done'
+    refresh.swap = true
+    det.error = ref(null)
+    cam.start.mockResolvedValue(undefined)
+    cam.snap.mockResolvedValue(BLOB)
+    det.detect.mockResolvedValue(FACE)
+    faceDb.get.mockResolvedValue([0.1, 0.2])
+  })
+
+  const eyeLines = (log: ReturnType<typeof vi.spyOn>) => log.mock.calls.map(c => c[0]).filter((l): l is string => typeof l === 'string' && l.startsWith('[FaceAuth:eye] result'))
+
+  it('★ 照合が終わったら [FaceAuth:eye] result を 1 行 (マスクなし・マスクありの一致度)', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    auth.verify.mockResolvedValue({ verified: true, similarity: 0.81, unmasked: 0.81, masked: 0.52 })
+    const wrapper = await mountFaceAuth({ allowMasked: true })
+    expect(eyeLines(log)).toEqual([expect.stringMatching(/^\[FaceAuth:eye\] result verified=true sim=0\.81 unmasked=0\.81 masked=0\.52 phase=done frames=\d+$/)])
+    wrapper.unmount()
+  })
+
+  it('マスクありを見ない照合では unmasked・masked は -', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    auth.verify.mockResolvedValue({ verified: false, similarity: 0.42 })
+    const wrapper = await mountFaceAuth()
+    expect(eyeLines(log)).toEqual([expect.stringMatching(/^\[FaceAuth:eye\] result verified=false sim=0\.42 unmasked=- masked=- phase=done frames=\d+$/)])
+    wrapper.unmount()
+  })
+
+  it('★ debug なら左上に 1 コマごとの値を出す。既定では出さない', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    eyePhase.value = 'collect'
+    const plain = await mountFaceAuth({ logContext: undefined })
+    expect(plain.find('[data-testid="face-auth-debug"]').exists()).toBe(false)
+    plain.unmount()
+    const wrapper = await mountFaceAuth({ logContext: undefined, debug: true })
+    const text = wrapper.find('[data-testid="face-auth-debug"]').text()
+    expect(text).toContain('phase=collect ref=-')
+    expect(text).toContain('present=y faces=1')
+    expect(text).toContain('size=420 score=0.99')
+    expect(text).toMatch(/ms=\d+/)
     wrapper.unmount()
   })
 })
