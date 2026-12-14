@@ -420,12 +420,12 @@ describe('useBleGateway', () => {
         expect(gw.error.value).toBe('BLE scan failed')
       })
 
-      it('alcohol → latestAlcohol、alcoholStage は result_received', async () => {
+      it('alcohol → latestAlcohol、alcoholStage は result_received (正常でも値 > 0 は over)', async () => {
         const ws = await connectWs()
         ws.simulateMessage({ type: 'alcohol', value: 0.15, unit: 'mg/L', result: 'normal', use_count: 42 })
         expect(gw.latestAlcohol.value!.value).toBe(0.15)
         expect(gw.latestAlcohol.value!.unit).toBe('mg/L')
-        expect(gw.latestAlcohol.value!.result).toBe('normal')
+        expect(gw.latestAlcohol.value!.result).toBe('over')
         expect(gw.latestAlcohol.value!.useCount).toBe(42)
         expect(gw.alcoholStage.value).toBe('result_received')
       })
