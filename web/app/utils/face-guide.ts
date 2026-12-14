@@ -33,13 +33,15 @@ export function faceGuide(i: FaceGuideInput): FaceGuide {
   if (!i.cameraReady || i.modelLoading) return { text: '準備しています…', tone: 'wait' }
   if (i.faceCount === 0) return { text: 'カメラに顔を映してください', tone: 'act' }
   if (i.faceCount > 1) return { text: '1 人だけ映ってください', tone: 'act' }
+  // 目を閉じて → 開けての間は位置の案内を出さない (目を閉じると検出の値が揺れるため。Refs ippoan/alc-app#1015)
+  if (i.eyePhase === 'close') return { text: '目を閉じてください', tone: 'act' }
+  if (i.eyePhase === 'open') return { text: '目を開けてください', tone: 'ok' }
   if (i.score < FACE_MIN_SCORE) return { text: '顔をはっきり映してください', tone: 'act' }
   if (i.size < FACE_SIZE_MIN) return { text: 'もう少し近づいてください', tone: 'act' }
   if (i.size > FACE_SIZE_MAX) return { text: '少し離れてください', tone: 'act' }
   if (i.facing !== 'facing center') return { text: 'まっすぐ正面を見てください', tone: 'act' }
+  // 特徴量を待つ間も、目の案内より先にこれを出す
   if (i.eyePhase === 'collect') return { text: 'そのまま正面を見ていてください', tone: 'wait' }
-  if (i.eyePhase === 'close') return { text: '目を閉じてください', tone: 'act' }
-  if (i.eyePhase === 'open') return { text: '目を開けてください', tone: 'ok' }
   if (!i.hasDescriptor) return { text: 'そのまま動かないでください', tone: 'wait' }
   return { text: 'OK そのままで', tone: 'ok' }
 }

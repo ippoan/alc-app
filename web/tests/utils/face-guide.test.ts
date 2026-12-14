@@ -63,6 +63,18 @@ describe('faceGuide — 最初に満たしていない条件の案内を 1 つ�
     expect(faceGuide({ ...ok, eyePhase: 'open' })).toEqual({ text: '目を開けてください', tone: 'ok' })
   })
 
+  it('★ 目を閉じて・開けての間は、位置が外れていても目の案内を出す (Refs ippoan/alc-app#1015)', () => {
+    const shaky = { score: 0.1, size: 300, facing: 'facing left', hasDescriptor: false }
+    expect(faceGuide({ ...ok, ...shaky, eyePhase: 'close' })).toEqual({ text: '目を閉じてください', tone: 'act' })
+    expect(faceGuide({ ...ok, ...shaky, size: 500, eyePhase: 'open' })).toEqual({ text: '目を開けてください', tone: 'ok' })
+    // 顔の数の案内は先に出す
+    expect(faceGuide({ ...ok, faceCount: 2, eyePhase: 'close' }).text).toBe('1 人だけ映ってください')
+  })
+
+  it('基準を測る間は特徴量待ちでも「正面を見ていて」', () => {
+    expect(faceGuide({ ...ok, eyePhase: 'collect', hasDescriptor: false }).text).toBe('そのまま正面を見ていてください')
+  })
+
   it('特徴量待ち', () => {
     expect(faceGuide({ ...ok, hasDescriptor: false })).toEqual({ text: 'そのまま動かないでください', tone: 'wait' })
   })

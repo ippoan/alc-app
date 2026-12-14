@@ -11,6 +11,10 @@ import FaceAuth from '~/components/FaceAuth.vue'
 
 const cam = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }))
 const det = vi.hoisted(() => ({ load: vi.fn(), detect: vi.fn(), terminateAll: vi.fn(), refreshEmbedding: vi.fn() }))
+/** 検出のモデルが読めたか・裏で取れた特徴量 (目の段の試験だけ動かす) */
+const ready = ref(false)
+const emb = ref<number[] | null>(null)
+vi.mock('~/utils/voice-cue', () => ({ preloadEyeCues: vi.fn(), playEyeCue: vi.fn() }))
 
 mockNuxtImport('useCamera', () => () => ({
   videoRef: ref(null),
@@ -21,12 +25,12 @@ mockNuxtImport('useCamera', () => () => ({
   permissionDenied: ref(false),
 }))
 mockNuxtImport('useFaceDetection', () => () => ({
-  isReady: ref(false),
+  isReady: ready,
   isLoading: ref(false),
   error: ref(null),
   load: det.load,
   detect: det.detect,
-  latestEmbedding: ref(null),
+  latestEmbedding: emb,
   terminateAll: det.terminateAll,
   refreshEmbedding: det.refreshEmbedding,
   NORM_SIZE: 256,
@@ -43,6 +47,8 @@ async function mountFaceAuth() {
 describe('FaceAuth の「× 中止」', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    ready.value = false
+    emb.value = null
     cam.start.mockResolvedValue(undefined)
   })
 
@@ -63,6 +69,130 @@ describe('FaceAuth の「× 中止」', () => {
     expect(wrapper.text()).toContain('カメラが無い')
     await wrapper.find('[data-testid="face-auth-cancel"]').trigger('click')
     expect(wrapper.emitted('cancel')).toEqual([[]])
+    wrapper.unmount()
+  })
+})
+
+/**
+ * 目を閉じて → 開けての間は、目を閉じると揺れる検出の値 (信頼度・距離・正面・特徴量) で札・距離の帯・案内帯を
+ * NG にしない。顔の数だけは毎フレーム見る。目の確認以外の札が全部 OK になってから「目を閉じて」を出す (Refs ippoan/alc-app#1015)。
+ * 目の段 (eye-close-challenge) は本物を使い、検出のフレームを 1 枚ずつ流す。
+ */
+describe('FaceAuth — 目を閉じても札を NG にしない', () => {
+  /** 目の開き具合が open になる顔のメッシュ (左右とも分母 10・分子 open×10) */
+  function mesh(open: number) {
+    const m: number[][] = Array.from({ length: 468 }, () => [0, 0])
+    m[386] = [0, open * 10]
+    m[450] = [0, 10]
+    m[159] = [0, open * 10]
+    m[230] = [0, 10]
+    return m
+  }
+  function frame(o: { open?: number, size?: number, score?: number, facing?: string, faces?: number } = {}) {
+    const face = { score: o.score ?? 0.99, box: [0, 0, o.size ?? 420, o.size ?? 420], mesh: mesh(o.open ?? 1) }
+    return {
+      face: Array.from({ length: o.faces ?? 1 }, () => face),
+      gesture: [{ gesture: o.facing ?? 'facing center' }],
+    }
+  }
+
+  let queue: unknown[] = []
+  let wake: (() => void) | null = null
+  /** フレームを流し、全部が処理されるまで待つ */
+  async function feed(...frames: unknown[]) {
+    queue.push(...frames)
+    for (let i = 0; i < 200 && (queue.length > 0 || !wake); i++) {
+      wake?.()
+      await new Promise(r => setTimeout(r, 0))
+    }
+    await flushPromises()
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    cam.start.mockResolvedValue(undefined)
+    ready.value = true
+    // 目を開けた後の取り直しは届かないことにする (照合へ進まず札を見られる)
+    emb.value = [0.1, 0.2]
+    queue = []
+    wake = null
+    det.detect.mockImplementation(async () => {
+      while (queue.length === 0) await new Promise<void>((r) => { wake = () => { wake = null; r() } })
+      return queue.shift()
+    })
+  })
+
+  async function mountLive() {
+    const wrapper = await mountSuspended(FaceAuth, { props: { employeeId: 'emp-face-1', mode: 'verify' as const, demoMode: true } })
+    await flushPromises()
+    return wrapper
+  }
+  /** 札が OK (緑) か */
+  function ok(wrapper: Awaited<ReturnType<typeof mountLive>>, label: string) {
+    const card = wrapper.findAll('.min-w-\\[10rem\\]').find(c => c.text().includes(label))!
+    return card.classes().includes('bg-green-600')
+  }
+  const guideText = (wrapper: Awaited<ReturnType<typeof mountLive>>) => wrapper.findAll('.text-3xl > div').map(d => d.text())
+  /** 基準をとる 5 枚 (位置・特徴量とも OK) */
+  const collect = () => Array.from({ length: 5 }, () => frame())
+
+  it('★ 特徴量の札が NG の間は「目を閉じて」に進まない。届いたら進む', async () => {
+    emb.value = null
+    const wrapper = await mountLive()
+    await feed(...collect(), ...collect())
+    expect(ok(wrapper, '特徴量')).toBe(false)
+    expect(ok(wrapper, '目を閉じる')).toBe(false)
+    expect(guideText(wrapper)[0]).toBe('そのまま正面を見ていてください')
+    emb.value = [0.1, 0.2]
+    await feed(...collect())
+    expect(guideText(wrapper)[0]).toBe('目を閉じてください')
+    wrapper.unmount()
+  })
+
+  it('★ 閉じて・開けての間は、範囲外・信頼度が低い・正面でなくても札は OK・距離 OK のまま。目の段は done まで進む', async () => {
+    const wrapper = await mountLive()
+    await feed(...collect())
+    expect(guideText(wrapper)[0]).toBe('目を閉じてください')
+    const shaky = { size: 300, score: 0.2, facing: 'facing left' }
+    await feed(frame({ ...shaky, open: 0.5 }))
+    for (const label of ['顔検出', '信頼度', '顔サイズ', '正面向き', '特徴量']) expect(ok(wrapper, label)).toBe(true)
+    expect(guideText(wrapper)).toEqual(['目を閉じてください', '距離 OK'])
+    await feed(frame({ ...shaky, open: 0.5 }))
+    expect(guideText(wrapper)).toEqual(['目を開けてください', '距離 OK'])
+    // 顔が一瞬消えても札は保つ (1 秒以内に戻ればやり直さない)
+    await feed({ face: [], gesture: [] })
+    expect(ok(wrapper, '顔検出')).toBe(false)
+    expect(ok(wrapper, '信頼度')).toBe(true)
+    await feed(frame({ size: 460, open: 1 }), frame({ size: 460, open: 1 }))
+    expect(ok(wrapper, '目を閉じる')).toBe(true)
+    expect(ok(wrapper, '顔サイズ')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('★ 閉じての段で顔が 2 つ映ると顔の数は NG (保たない)', async () => {
+    const wrapper = await mountLive()
+    await feed(...collect())
+    await feed(frame({ open: 0.5, faces: 2 }))
+    expect(ok(wrapper, '顔検出')).toBe(false)
+    expect(ok(wrapper, '信頼度')).toBe(true)
+    expect(guideText(wrapper)[0]).toBe('1 人だけ映ってください')
+    wrapper.unmount()
+  })
+
+  it('★ done の後は通常の評価に戻り、範囲外なら NG', async () => {
+    const wrapper = await mountLive()
+    await feed(...collect(), frame({ open: 0.5 }), frame({ open: 0.5 }), frame(), frame())
+    expect(ok(wrapper, '目を閉じる')).toBe(true)
+    await feed(frame({ size: 300, score: 0.2, facing: 'facing left' }))
+    expect(ok(wrapper, '顔サイズ')).toBe(false)
+    expect(ok(wrapper, '信頼度')).toBe(false)
+    expect(ok(wrapper, '正面向き')).toBe(false)
+    expect(guideText(wrapper)).toEqual(['顔をはっきり映してください', 'もっと近づいて ↑'])
+    // 顔が消えれば位置の札も NG
+    await feed({ face: [], gesture: [] })
+    expect(ok(wrapper, '信頼度')).toBe(false)
+    expect(ok(wrapper, '特徴量')).toBe(false)
     wrapper.unmount()
   })
 })
