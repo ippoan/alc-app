@@ -2,7 +2,7 @@
 import type { ApiEmployee, FaceAuthResult, MeasurementResult, NfcReadEvent, NfcReadSource, SubmitMedicalData, TenkoRemoteEscalationReason, TenkoSession } from '~/types'
 import type { TenkoStep } from '~/composables/useTenkoKiosk'
 import { TENKO_REMOTE_ESCALATION_REASONS } from '~/types'
-import { cancelTenkoSession, getEmployeeByNfcId, getEmployeeByCode, getTenkoSession, punchTimecard, startMeasurement } from '~/utils/api'
+import { cancelTenkoSession, getEmployeeByNfcId, getEmployeeByCode, getTenkoSession, punchTimecard, startMeasurement, uploadFacePhoto } from '~/utils/api'
 import { deviceSendsPunch } from '~/utils/device-line'
 import type { PunchCardKind } from '~/utils/card-kind'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
@@ -232,6 +232,8 @@ const {
   retryPendingUploads: retryPendingVideoUploads,
   startCamera: startBlowCamera,
   onAlcStateChange,
+  takeMeasuringPhoto,
+  snapshot: takeBlowSnapshot,
   finishRecording: finishBlowRecording,
   uploadRecording: uploadBlowRecording,
   reset: resetBlowRecording,
@@ -839,11 +841,23 @@ async function onMeasurementResult(result: MeasurementResult) {
   // 段に入ったときの測定の作成が失敗していたら、ここでもう一度作る (段は測定の保存でしか進まない)
   if (!alcoholMeasurementId.value) await startAlcoholMeasurement()
   const measurementId = alcoholMeasurementId.value
+  // 吹きかけたときの 1 枚 (検知メールに添付される)。通常点呼と同じく測定中に入った瞬間の 1 枚、
+  // 無ければ今の 1 枚。**録画を止める前に** (止めるとカメラが落ちる) (Refs #983)
+  const blowPhoto = takeMeasuringPhoto() ?? await takeBlowSnapshot().catch(() => null)
   // **段を進める前に**録画を止めて blob を確定させる (進めると段が unmount される)
   await finishBlowRecording(employeeId.value, measurementId ?? undefined)
   sendResult(result)
   if (!measurementId) return
   uploadBlowRecording(measurementId)
+  // 写真を上げて測定に載せる (失敗しても測定の保存は止めない)
+  if (blowPhoto) {
+    try {
+      result.facePhotoUrl = await uploadFacePhoto(blowPhoto)
+    }
+    catch (e) {
+      console.warn('[TenkoKiosk] blow photo upload failed:', e)
+    }
+  }
   // 測定の保存と同じ要求で段を進める。**待つ** — 段の結果 (検知・次の段) はこの応答で決まる
   const retry = await onAlcoholMeasured(measurementId, completedMeasurementFields(result))
   if (retry) {

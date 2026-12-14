@@ -17,6 +17,7 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   getEmployeeByNfcId: vi.fn(),
   getEmployeeByCode: vi.fn(),
   punchTimecard: vi.fn(),
+  uploadFacePhoto: vi.fn(),
 }))
 
 // 故障の自動記録 (記録の中身は tests/utils/equipment-failure-report.test.ts)。ここでは「どこで何を記録するか」の配線だけを見る
@@ -132,12 +133,15 @@ mockNuxtImport('useCallRecording', () => () => ({ start: callRecStart, stop: cal
 // 録画のプレビュー用カメラと WebRTC の送信用カメラで同じものを返す (どちらも useCamera)
 const cameraStream = ref<MediaStream | null>(null)
 const cameraStartMock = vi.fn(async () => {})
+// 吹きかけたときの写真 (検知メールに添付される。Refs #983)
+const takeSnapshotAsyncMock = vi.fn(async () => null as Blob | null)
 mockNuxtImport('useCamera', () => () => ({
   stream: cameraStream,
   videoRef: ref(null),
   isActive: ref(false),
   start: cameraStartMock,
   stop: vi.fn(),
+  takeSnapshotAsync: takeSnapshotAsyncMock,
 }))
 
 // 吹きかけ録画の MediaRecorder ラッパー。ここでは「呼ばれたか」だけを見る
@@ -568,6 +572,85 @@ describe('TenkoKiosk — アルコール測定の測定レコードと録画 (Re
     emitResult(wrapper)
     await flushPromises()
     expect((onAlcoholMeasuredMock.mock.calls[1] as unknown as [string])[0]).toBe('meas-2')
+    wrapper.unmount()
+  })
+
+  // 2026-12-14 本社の Vein Station で検知したのに検知メールに写真が無かった (Refs #983)
+  it('測定中に入った瞬間の写真を上げて、測定の保存に face_photo_url を載せる', async () => {
+    const { startMeasurement, uploadFacePhoto } = await import('~/utils/api')
+    vi.mocked(startMeasurement).mockResolvedValue({ id: 'meas-1' } as never)
+    const shot = new Blob(['measuring'])
+    takeSnapshotAsyncMock.mockResolvedValueOnce(shot)
+    vi.mocked(uploadFacePhoto).mockResolvedValue('https://r2/blow.jpg')
+
+    const wrapper = await mountKiosk()
+    step.value = 'alcohol'
+    await flushPromises()
+    wrapper.findComponent({ name: 'AlcMeasurement' }).vm.$emit('state-change', 'measuring')
+    await flushPromises()
+    emitResult(wrapper)
+    await flushPromises()
+
+    expect(takeSnapshotAsyncMock).toHaveBeenCalledTimes(1)
+    expect(uploadFacePhoto).toHaveBeenCalledWith(shot)
+    const body = (onAlcoholMeasuredMock.mock.calls[0] as unknown as [string, Record<string, unknown>])[1]
+    expect(body.face_photo_url).toBe('https://r2/blow.jpg')
+    wrapper.unmount()
+  })
+
+  it('測定中の写真が無ければ、結果が出たときの 1 枚を上げる', async () => {
+    const { startMeasurement, uploadFacePhoto } = await import('~/utils/api')
+    vi.mocked(startMeasurement).mockResolvedValue({ id: 'meas-1' } as never)
+    const shot = new Blob(['result'])
+    takeSnapshotAsyncMock.mockResolvedValueOnce(shot)
+    vi.mocked(uploadFacePhoto).mockResolvedValue('https://r2/result.jpg')
+
+    const wrapper = await mountKiosk()
+    step.value = 'alcohol'
+    await flushPromises()
+    emitResult(wrapper)
+    await flushPromises()
+
+    expect(uploadFacePhoto).toHaveBeenCalledWith(shot)
+    const body = (onAlcoholMeasuredMock.mock.calls[0] as unknown as [string, Record<string, unknown>])[1]
+    expect(body.face_photo_url).toBe('https://r2/result.jpg')
+    wrapper.unmount()
+  })
+
+  it('写真の上げが失敗しても測定の保存は進み、face_photo_url は載らない', async () => {
+    const { startMeasurement, uploadFacePhoto } = await import('~/utils/api')
+    vi.mocked(startMeasurement).mockResolvedValue({ id: 'meas-1' } as never)
+    takeSnapshotAsyncMock.mockResolvedValueOnce(new Blob(['x']))
+    vi.mocked(uploadFacePhoto).mockRejectedValue(new Error('500'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const wrapper = await mountKiosk()
+    step.value = 'alcohol'
+    await flushPromises()
+    emitResult(wrapper)
+    await flushPromises()
+
+    expect(onAlcoholMeasuredMock).toHaveBeenCalledTimes(1)
+    const body = (onAlcoholMeasuredMock.mock.calls[0] as unknown as [string, Record<string, unknown>])[1]
+    expect(body.face_photo_url).toBeUndefined()
+    expect(warn).toHaveBeenCalledWith('[TenkoKiosk] blow photo upload failed:', expect.any(Error))
+    warn.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('写真が撮れなければ上げない (撮影の失敗でも保存は進む)', async () => {
+    const { startMeasurement, uploadFacePhoto } = await import('~/utils/api')
+    vi.mocked(startMeasurement).mockResolvedValue({ id: 'meas-1' } as never)
+    takeSnapshotAsyncMock.mockRejectedValueOnce(new Error('no camera'))
+
+    const wrapper = await mountKiosk()
+    step.value = 'alcohol'
+    await flushPromises()
+    emitResult(wrapper)
+    await flushPromises()
+
+    expect(uploadFacePhoto).not.toHaveBeenCalled()
+    expect(onAlcoholMeasuredMock).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
