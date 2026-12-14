@@ -62,14 +62,21 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 点呼を開いている・開く途中・社員番号を待っている (並べた遠隔点呼の画面を止めるため) */
   busy: [busy: boolean]
-  /** 着信の一覧の「遠隔」の行の「通話する」 */
-  remoteCall: [roomId: string]
+  /**
+   * 着信の一覧の「遠隔」の行の「通話する」。席の確認を通った後に出す。`manager` は生体 (顔・指静脈) で
+   * 確かめた運行管理者だけ (社員番号・カードだけで登録した人は渡さず、遠隔点呼の側が生体で確かめる)
+   */
+  remoteCall: [roomId: string, manager?: ApiEmployee]
 }>()
 
-/** 開く対象。`roomId` が在れば通話して開く、null なら通話なしで開く */
+/**
+ * 開く対象。`roomId` が在れば通話して開く、null なら通話なしで開く。
+ * `kind: 'remote'` は点呼受付の遠隔点呼の部屋 (席の確認を通ったら開かずに `remoteCall` へ渡す)
+ */
 interface Target {
   sessionId: string
   roomId: string | null
+  kind?: 'it' | 'remote'
 }
 
 const config = useRuntimeConfig()
@@ -252,11 +259,28 @@ function request(target: Target) {
       faceConfirm.value = { target, employee }
       return
     }
-    // 顔が未登録・未承認の人 (指静脈だけの人) は止めない
-    void open(target)
+    // 顔が未登録・未承認の人 (指静脈だけの人) は止めない (遠隔点呼は生体で確かめていないので社員を渡さない)
+    void proceed(target)
     return
   }
   waiting.value = target
+}
+
+/**
+ * 席の確認を通った対象を進める。IT点呼 は開き、遠隔点呼は遠隔点呼の画面へ渡す。`verified` は生体 (顔・指静脈) で
+ * 確かめた人 (渡せば遠隔点呼は確かめ直さない)。遠隔へは、席の確認を閉じて busy が下りてから渡す
+ * (閉じた直後に渡すと、遠隔点呼の画面がまだ `blocked` を見て断る)
+ */
+async function proceed(target: Target, verified?: ApiEmployee) {
+  if (target.kind !== 'remote') return open(target)
+  waiting.value = null
+  await nextTick()
+  emit('remoteCall', target.roomId!, verified)
+}
+
+/** 着信の一覧の「遠隔」の行の「通話する」: IT点呼 と同じ席の確認を通してから遠隔点呼へ渡す */
+function requestRemoteCall(roomId: string) {
+  request({ sessionId: '', roomId, kind: 'remote' })
 }
 
 /** 着信の行・未完了の行 (部屋が在る) の「通話する」 */
@@ -272,9 +296,9 @@ function requestRow(s: TenkoSession) {
 }
 
 /** 顔の確認で一致した: そのまま開く */
-function onFaceConfirmVerified(target: Target) {
+function onFaceConfirmVerified(target: Target, employee: ApiEmployee) {
   closeFaceConfirm()
-  void open(target)
+  void proceed(target, employee)
 }
 
 /** 顔の確認の「別の人」: 登録を消して、未登録と同じ確認へ */
@@ -320,7 +344,7 @@ async function onCardSubmit() {
 async function onIdSubmit() {
   if (!await register(idInput, idError)) return
   // 照会を待つあいだにキャンセルされていたら開かない
-  if (waiting.value) await open(waiting.value)
+  if (waiting.value) await proceed(waiting.value)
 }
 
 // --- 指静脈での登録 (指静脈の機体がつながっている席。出し分けは部品の `vein.ready`) ---
@@ -345,7 +369,7 @@ async function onVeinEmployee(emp: ApiEmployee, method: 'vein' | 'face' = 'vein'
   idError.value = null
   cardInput.value = ''
   idInput.value = ''
-  if (waiting.value) await open(waiting.value)
+  if (waiting.value) await proceed(waiting.value, emp)
   return null
 }
 
@@ -603,7 +627,7 @@ async function onCardTouch(lookupId: string): Promise<void> {
   // 社員番号を打ったときと同じ: 入力を片付け、モーダルで待っていた対象が在ればそのまま開く
   cardInput.value = ''
   idInput.value = ''
-  if (waiting.value) await open(waiting.value)
+  if (waiting.value) await proceed(waiting.value)
 }
 useSeatCardRead(lookupId => void onCardTouch(lookupId))
 
@@ -903,7 +927,7 @@ onUnmounted(() => {
           <button
             class="shrink-0 px-3 py-1.5 text-sm rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium transition-colors disabled:opacity-50"
             :disabled="connecting"
-            @click="row.kind === 'remote' ? emit('remoteCall', row.roomId) : requestCall(row.roomId)"
+            @click="row.kind === 'remote' ? requestRemoteCall(row.roomId) : requestCall(row.roomId)"
           >
             通話する
           </button>
@@ -976,7 +1000,7 @@ onUnmounted(() => {
   >
     <div class="bg-white rounded-2xl p-4 shadow-xl w-full max-w-2xl mx-2 max-h-[95vh] overflow-y-auto">
       <h3 class="text-lg font-semibold text-gray-800 mb-1">
-        {{ waiting.roomId ? 'IT点呼 の着信' : '点呼開始前の確認' }}
+        {{ waiting.kind === 'remote' ? '遠隔点呼 の着信' : waiting.roomId ? 'IT点呼 の着信' : '点呼開始前の確認' }}
       </h3>
       <p class="text-sm text-gray-500">運行管理者の確認ができたら、そのまま{{ waiting.roomId ? '通話をつなぎます' : '開きます' }}</p>
       <ItTenkoVeinRegister :on-employee="onVeinEmployee" :idle="veinIdle" auto />
@@ -1029,7 +1053,7 @@ onUnmounted(() => {
         :employee="faceConfirm.employee"
         :log-context="{ screen: 'it-tenko', scope: 'manager-device' }"
         @active="faceActive = $event"
-        @verified="onFaceConfirmVerified(faceConfirm.target)"
+        @verified="onFaceConfirmVerified(faceConfirm.target, faceConfirm.employee)"
       />
       <button
         data-testid="it-manager-face-confirm-cancel"

@@ -797,7 +797,8 @@ describe('TenkoItAdminView — 通話', () => {
     expect(rows[1]!.text()).toContain('IT')
     expect(w.find('[data-testid="it-incoming"] h3').text()).toContain('2件')
     await click(rows[0]!.find('button'), w)
-    expect(w.emitted('remoteCall')).toEqual([['session-9']])
+    // 顔が未登録の登録者は席で確かめずに通すので、社員は渡さない (遠隔点呼の側が生体で確かめる)
+    expect(w.emitted('remoteCall')).toEqual([['session-9', undefined]])
     expect(cameraStartMock).not.toHaveBeenCalled()
     w.unmount()
   })
@@ -2833,6 +2834,142 @@ describe('TenkoItAdminView — 登録済みの運行管理者の顔を毎回確�
     await w.vm.$nextTick()
     expect(faceModal(w).exists()).toBe(false)
     expect(connectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})
+
+describe('TenkoItAdminView — 点呼受付の遠隔の行も席の確認を通す (Refs ippoan/alc-app#1015)', () => {
+  // 生体 (顔・指静脈) で確かめた人だけ remoteCall に社員を付けて渡す (遠隔点呼は確かめ直さない)。
+  // 社員番号・カードだけ・顔を確かめていない登録者は社員なし (遠隔点呼の側が今どおり生体で確かめる)
+  const FaceOptionStub = {
+    name: 'FaceIdentityOption',
+    props: { employee: Object, auto: Boolean, logContext: Object, label: String, backLabel: String },
+    emits: ['verified', 'active', 'back'],
+    template: '<div data-testid="face-option-stub" />',
+  }
+  const APPROVED = { ...MANAGER, face_approval_status: 'approved' }
+  const MGR = { id: 'mgr-9', name: '指 管理', role: ['driver', 'manager'] }
+  const faceModal = (w: Wrapper) => w.find('[data-testid="it-manager-face-confirm"]')
+  const remoteRow = (w: Wrapper) => w.findAll('[data-testid="it-incoming-row"]').find(r => r.attributes('data-kind') === 'remote')!
+  const lastOpts = () => veinInstances[veinInstances.length - 1]!
+
+  async function mountDesk(extraStubs: Record<string, unknown> = {}) {
+    const w = await mountView(extraStubs)
+    await w.setProps({ remoteRooms: ['session-9'] })
+    return w
+  }
+
+  beforeEach(() => {
+    resetReloadContext()
+  })
+
+  it('★ 顔が承認済みの登録者 → 顔の確認 → 一致したら席を開かずに remoteCall(部屋, 本人)', async () => {
+    getEmployeesMock.mockResolvedValue([...EMPLOYEES.filter(e => e.id !== 'mgr-1'), APPROVED])
+    const w = await mountDesk({ FaceIdentityOption: FaceOptionStub })
+    await click(remoteRow(w).find('button'), w)
+    expect(faceModal(w).exists()).toBe(true)
+    expect(w.emitted('remoteCall')).toBeUndefined()
+    w.findComponent(FaceOptionStub).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, APPROVED)
+    await flush()
+    await w.vm.$nextTick()
+    expect(faceModal(w).exists()).toBe(false)
+    expect(w.emitted('remoteCall')).toEqual([['session-9', APPROVED]])
+    // 渡すときには席の busy が下りている (並べた遠隔点呼の画面の blocked が外れる)
+    expect(w.emitted('busy')!.at(-1)).toEqual([false])
+    expect(connectMock).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="it-opened"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 遠隔の行で確認を閉じた直後は、busy が下りるまで remoteCall を出さない', async () => {
+    getEmployeesMock.mockResolvedValue([...EMPLOYEES.filter(e => e.id !== 'mgr-1'), APPROVED])
+    const w = await mountDesk({ FaceIdentityOption: FaceOptionStub })
+    await click(remoteRow(w).find('button'), w)
+    w.findComponent(FaceOptionStub).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, APPROVED)
+    // 同期の時点ではまだ出していない (busy の通知が先)
+    expect(w.emitted('remoteCall')).toBeUndefined()
+    await w.vm.$nextTick()
+    const busyIdx = w.emitted('busy')!.length
+    expect(w.emitted('busy')!.at(-1)).toEqual([false])
+    await flush()
+    expect(w.emitted('remoteCall')).toEqual([['session-9', APPROVED]])
+    expect(w.emitted('busy')!.length).toBe(busyIdx)
+    w.unmount()
+  })
+
+  it('★ 未登録 → 確認モーダルの見出しは「遠隔点呼 の着信」。指静脈で登録したら remoteCall(部屋, 本人)', async () => {
+    localStorage.clear()
+    veinState.ready.value = true
+    const w = await mountDesk()
+    await click(remoteRow(w).find('button'), w)
+    expect(idModal(w).exists()).toBe(true)
+    expect(idModal(w).find('h3').text()).toBe('遠隔点呼 の着信')
+    expect(idModal(w).text()).toContain('そのまま通話をつなぎます')
+    expect(await lastOpts().onEmployee(MGR as never)).toBeNull()
+    await flush()
+    await w.vm.$nextTick()
+    expect(idModal(w).exists()).toBe(false)
+    expect(w.emitted('remoteCall')).toEqual([['session-9', MGR]])
+    expect(connectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ 未登録 → 社員番号と顔認証で登録したら remoteCall(部屋, 本人)', async () => {
+    localStorage.clear()
+    const w = await mountDesk()
+    await click(remoteRow(w).find('button'), w)
+    idModal(w).findComponent(ItTenkoManagerCodeEntry).vm.$emit('verified', MGR)
+    await flush()
+    await w.vm.$nextTick()
+    expect(w.emitted('remoteCall')).toEqual([['session-9', MGR]])
+    w.unmount()
+  })
+
+  it('★ 未登録 → 社員番号の「次へ」だけなら remoteCall(部屋) (社員なし)', async () => {
+    localStorage.clear()
+    getEmployeeByCodeMock.mockResolvedValue({ id: 'mgr-2', name: '点呼 次郎', role: ['manager'] })
+    const w = await mountDesk()
+    await click(remoteRow(w).find('button'), w)
+    await submitManagerCode(w, '001')
+    expect(idModal(w).exists()).toBe(false)
+    expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-2')
+    expect(w.emitted('remoteCall')).toEqual([['session-9', undefined]])
+    expect(connectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ 未登録 → カードのタッチだけなら remoteCall(部屋) (社員なし)', async () => {
+    localStorage.clear()
+    lookupEmployeeByCardMock.mockResolvedValue(MANAGER)
+    const w = await mountDesk()
+    await click(remoteRow(w).find('button'), w)
+    cardReadRef.value = { seq: 1, lookupId: '0123456789abcdef' }
+    await flush()
+    await w.vm.$nextTick()
+    await flush()
+    expect(idModal(w).exists()).toBe(false)
+    expect(w.emitted('remoteCall')).toEqual([['session-9', undefined]])
+    w.unmount()
+  })
+
+  it('★ 顔が未承認の登録者は確認なしで remoteCall(部屋) (社員なし)', async () => {
+    const w = await mountDesk()
+    await click(remoteRow(w).find('button'), w)
+    expect(idModal(w).exists()).toBe(false)
+    expect(faceModal(w).exists()).toBe(false)
+    expect(w.emitted('remoteCall')).toEqual([['session-9', undefined]])
+    w.unmount()
+  })
+
+  it('「別の人」→ 確認モーダル (遠隔点呼 の着信) → 社員番号だけなら社員なし', async () => {
+    getEmployeesMock.mockResolvedValue([...EMPLOYEES.filter(e => e.id !== 'mgr-1'), APPROVED])
+    getEmployeeByCodeMock.mockResolvedValue({ id: 'mgr-2', name: '点呼 次郎', role: ['manager'] })
+    const w = await mountDesk({ FaceIdentityOption: FaceOptionStub })
+    await click(remoteRow(w).find('button'), w)
+    await click(faceModal(w).find('[data-testid="it-manager-face-confirm-other"]'), w)
+    expect(idModal(w).find('h3').text()).toBe('遠隔点呼 の着信')
+    await submitManagerCode(w, '002')
+    expect(w.emitted('remoteCall')).toEqual([['session-9', undefined]])
     w.unmount()
   })
 })

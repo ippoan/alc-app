@@ -9,12 +9,16 @@ const rooms = ref<string[]>(['it-session-1', 'session-2', 'screen-x'])
 mockNuxtImport('useActiveRooms', () => () => ({ activeRooms: rooms }))
 
 const requestCall = vi.fn()
+/** requestCall が呼ばれた時点の遠隔点呼の画面の blocked (席の busy が下りてから渡しているか) */
+const blockedAtCall: unknown[] = []
 const stubs = {
   TenkoRemoteAdminView: {
     name: 'TenkoRemoteAdminView',
     props: ['blocked', 'embedded'],
     emits: ['busy'],
-    setup(_: unknown, { expose }: { expose: (o: object) => void }) { expose({ requestCall }) },
+    setup(props: { blocked?: boolean }, { expose }: { expose: (o: object) => void }) {
+      expose({ requestCall: (...args: unknown[]) => { blockedAtCall.push(props.blocked); requestCall(...args) } })
+    },
     template: '<div data-testid="remote" />',
   },
   TenkoItAdminView: { name: 'TenkoItAdminView', props: ['blocked', 'remoteRooms'], emits: ['busy', 'remoteCall'], template: '<div data-testid="it" />' },
@@ -29,7 +33,28 @@ describe('TenkoDeskView', () => {
     // 画面共有と IT の部屋は渡さない (IT は IT点呼 の画面が自分で引く)
     expect(it_.props('remoteRooms')).toEqual(['session-2'])
     it_.vm.$emit('remoteCall', 'session-2')
-    expect(requestCall).toHaveBeenCalledWith('session-2')
+    await w.vm.$nextTick()
+    expect(requestCall).toHaveBeenCalledWith('session-2', undefined)
+    w.unmount()
+  })
+
+  it('★ 席の確認を閉じた直後の遠隔の「通話する」は、席の busy が下りてから渡す (生体で確かめた人も渡す)', async () => {
+    requestCall.mockClear()
+    blockedAtCall.length = 0
+    const w = await mountSuspended(TenkoDeskView, { global: { stubs } })
+    const remote = w.findComponent({ name: 'TenkoRemoteAdminView' })
+    const it_ = w.findComponent({ name: 'TenkoItAdminView' })
+    it_.vm.$emit('busy', true)
+    await w.vm.$nextTick()
+    expect(remote.props('blocked')).toBe(true)
+    // 席の確認を閉じた (busy が下りる) のと同じ tick で遠隔へ渡す
+    const emp = { id: 'emp-1', name: '運行 太郎', role: ['manager'] }
+    it_.vm.$emit('busy', false)
+    it_.vm.$emit('remoteCall', 'session-2', emp)
+    expect(requestCall).not.toHaveBeenCalled()
+    await w.vm.$nextTick()
+    expect(requestCall).toHaveBeenCalledWith('session-2', emp)
+    expect(blockedAtCall).toEqual([false])
     w.unmount()
   })
 
