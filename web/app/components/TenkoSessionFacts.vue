@@ -3,7 +3,7 @@
  * 点呼 1 件の記録の項目 (Refs yhonda-ohishi-alc/alc-app#676)。運行管理者の点呼の一覧の詳細
  * (`TenkoSessionMonitor`) と、測定一覧の「測定詳細」・行の展開 (`HubMeasurementsViewer`) の両方で使う。
  *
- * 車両番号・自己申告・安全判定・日常点検・指示事項・遠隔点呼への切り替え・運行管理者の判定・
+ * 車両番号・健康状態 (体温・血圧・脈拍・自己申告・日常点検。無くても枠を出す)・安全判定・指示事項・遠隔点呼への切り替え・運行管理者の判定・
  * 中断と再開・取消/中止の理由・代替措置を出す。指示事項は点呼のセッションに無いので、
  * 点呼の記録から引く ({@link findTenkoRecordForSession})。
  * 業務後の運行報告は `withReport` のときだけ出す。音声で報告した項目は文字の代わりに再生の部品 (`TenkoReportAudio`)
@@ -91,6 +91,38 @@ const selfDeclarationItems = computed(() => {
   return d ? { illness: d.illness, fatigue: d.fatigue, sleep_deprivation: d.sleep_deprivation } : null
 })
 
+/** 業務後点呼は自己申告・日常点検の段が無い */
+const isPostOperation = computed(() => props.session.tenko_type === 'post_operation')
+
+const temperatureText = computed(() => {
+  const t = props.session.temperature
+  return t == null ? '未測定' : `${t.toFixed(1)}℃`
+})
+const bloodPressureText = computed(() => {
+  const { systolic, diastolic } = props.session
+  return systolic == null || diastolic == null ? '未測定' : `${systolic}/${diastolic} mmHg`
+})
+/**
+ * 血圧の測り方。業務前の自動点呼は測定台で事前に測った血圧を点呼に写す (`bp_measured_at` = その時刻、
+ * `medical_measured_at` = 体温の時刻)。`bp_measured_at` は生成型に無いので狭く読む。
+ * 欄が無い (古い backend) ときは見分けられないので何も出さない
+ */
+const bpSourceText = computed<{ text: string, prior: boolean } | null>(() => {
+  const s = props.session as TenkoSession & { bp_measured_at?: string | null }
+  if (s.systolic == null || s.diastolic == null || s.bp_measured_at === undefined) return null
+  if (s.bp_measured_at && s.bp_measured_at !== s.medical_measured_at) {
+    const at = new Date(s.bp_measured_at).toLocaleString('ja-JP', {
+      timeZone: 'Asia/Tokyo', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    })
+    return { text: `測定台で事前測定 ${at}`, prior: true }
+  }
+  return { text: '点呼時に測定', prior: false }
+})
+const pulseText = computed(() => {
+  const p = props.session.pulse
+  return p == null ? '未測定' : `${p} 回/分`
+})
+
 /** 取消・中止の見出し。取消でなければ null */
 const cancelHeading = computed(() => {
   const s = props.session
@@ -107,15 +139,48 @@ const cancelHeading = computed(() => {
       <span v-if="vehicleSourceLabel(session.vehicle_number_source)" class="text-xs text-gray-500">({{ vehicleSourceLabel(session.vehicle_number_source) }})</span>
     </div>
 
-    <!-- 自己申告 -->
-    <div v-if="selfDeclarationItems" class="bg-gray-50 rounded-lg p-3" data-testid="detail-self-declaration">
-      <h4 class="font-medium text-gray-700 mb-1">自己申告</h4>
-      <div class="flex gap-3">
-        <span v-for="(val, key) in selfDeclarationItems" :key="key"
-          class="inline-block px-2 py-1 rounded-full text-xs font-medium"
-          :class="val ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'">
-          {{ selfDeclarationLabel(key as string) }}: {{ val ? 'あり' : 'なし' }}
-        </span>
+    <!-- 健康状態 (体温・血圧・脈拍・自己申告・日常点検)。値が無くても枠は必ず出し、無いものは未測定・未申告・未実施と出す -->
+    <div class="bg-gray-50 rounded-lg p-3 space-y-2" data-testid="detail-health">
+      <h4 class="font-medium text-gray-700">健康状態</h4>
+      <div class="grid grid-cols-3 gap-2" data-testid="detail-medical">
+        <div><span class="text-gray-500">体温:</span> {{ temperatureText }}</div>
+        <div>
+          <span class="text-gray-500">血圧:</span> {{ bloodPressureText }}
+          <span v-if="bpSourceText" class="text-xs" :class="bpSourceText.prior ? 'text-indigo-600' : 'text-gray-500'" data-testid="detail-bp-source">{{ bpSourceText.text }}</span>
+        </div>
+        <div><span class="text-gray-500">脈拍:</span> {{ pulseText }}</div>
+      </div>
+      <div v-if="session.medical_measured_at" data-testid="detail-medical-measured-at">
+        <span class="text-gray-500">測定時刻:</span> {{ formatDate(session.medical_measured_at) }}
+        <span v-if="session.medical_manual_input" class="text-xs text-gray-500">(手入力)</span>
+      </div>
+
+      <!-- 自己申告 -->
+      <div data-testid="detail-self-declaration">
+        <span class="text-gray-500">自己申告:</span>
+        <span v-if="isPostOperation" class="text-gray-500">(業務後点呼は対象外)</span>
+        <span v-else-if="!selfDeclarationItems">未申告</span>
+        <div v-else class="flex gap-3 mt-1">
+          <span v-for="(val, key) in selfDeclarationItems" :key="key"
+            class="inline-block px-2 py-1 rounded-full text-xs font-medium"
+            :class="val ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'">
+            {{ selfDeclarationLabel(key as string) }}: {{ val ? 'あり' : 'なし' }}
+          </span>
+        </div>
+      </div>
+
+      <!-- 日常点検 -->
+      <div data-testid="detail-daily-inspection">
+        <span class="text-gray-500">日常点検:</span>
+        <span v-if="isPostOperation" class="text-gray-500">(業務後点呼は対象外)</span>
+        <span v-else-if="!session.daily_inspection">未実施</span>
+        <div v-else class="flex flex-wrap gap-2 mt-1">
+          <span v-for="key in DAILY_INSPECTION_KEYS" :key="key"
+            class="inline-block px-2 py-1 rounded-full text-xs font-medium"
+            :class="session.daily_inspection[key] === 'ok' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'">
+            {{ inspectionLabel(key) }}: {{ session.daily_inspection[key] === 'ok' ? 'OK' : 'NG' }}
+          </span>
+        </div>
       </div>
     </div>
 
@@ -136,18 +201,6 @@ const cancelHeading = computed(() => {
         <div v-for="row in medicalDiffRows" :key="row.label">
           <span class="text-gray-500">{{ row.label }}:</span> {{ row.text }}
         </div>
-      </div>
-    </div>
-
-    <!-- 日常点検 -->
-    <div v-if="session.daily_inspection" class="bg-gray-50 rounded-lg p-3" data-testid="detail-daily-inspection">
-      <h4 class="font-medium text-gray-700 mb-1">日常点検</h4>
-      <div class="flex flex-wrap gap-2">
-        <span v-for="key in DAILY_INSPECTION_KEYS" :key="key"
-          class="inline-block px-2 py-1 rounded-full text-xs font-medium"
-          :class="session.daily_inspection[key] === 'ok' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'">
-          {{ inspectionLabel(key) }}: {{ session.daily_inspection[key] === 'ok' ? 'OK' : 'NG' }}
-        </span>
       </div>
     </div>
 
