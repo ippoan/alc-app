@@ -243,19 +243,17 @@ describe('FaceAuth — 目を閉じても札を NG にしない', () => {
     wrapper.unmount()
   })
 
-  it('★ done の後は通常の評価に戻り、範囲外なら NG', async () => {
+  it('★ done の後も、取り直した特徴量が届くまでは範囲外でも札は OK のまま (顔の数だけは毎フレーム見る)', async () => {
     const wrapper = await mountLive()
     await feed(...collect(), frame({ ear: 0.15 }), frame())
     expect(ok(wrapper, '目を閉じる')).toBe(true)
-    await feed(frame({ size: 300, score: 0.2, facing: 'facing left' }))
-    expect(ok(wrapper, '顔サイズ')).toBe(false)
-    expect(ok(wrapper, '信頼度')).toBe(false)
-    expect(ok(wrapper, '正面向き')).toBe(false)
-    expect(guideText(wrapper)).toEqual(['顔をはっきり映してください', 'もっと近づいて ↑'])
-    // 顔が消えれば位置の札も NG
+    await feed(frame({ size: 470, score: 0.2, facing: 'facing left' }))
+    for (const label of ['顔検出', '信頼度', '顔サイズ', '正面向き', '特徴量']) expect(ok(wrapper, label)).toBe(true)
+    expect(guideText(wrapper)).toEqual(['OK そのままで', '距離 OK'])
+    // 顔が消えれば顔検出だけ NG (位置の札は保つ)
     await feed({ face: [], gesture: [] })
-    expect(ok(wrapper, '信頼度')).toBe(false)
-    expect(ok(wrapper, '特徴量')).toBe(false)
+    expect(ok(wrapper, '顔検出')).toBe(false)
+    expect(ok(wrapper, '顔サイズ')).toBe(true)
     wrapper.unmount()
   })
 })
