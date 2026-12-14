@@ -213,5 +213,23 @@ describe('TenkoSessionFacts', () => {
       expect(w.find('[data-testid="detail-medical-measured-at"]').text()).toContain('(手入力)')
       w.unmount()
     })
+
+    it('★ 血圧の測り方: 測定台の事前測定 (時刻が体温と違う) / 点呼時 (null・同じ時刻) / 欄が無ければ出さない', async () => {
+      const bp = { ...BASE, temperature: 36.4, systolic: 130, diastolic: 85, medical_measured_at: '2026-12-13T00:05:00Z' }
+      const source = async (extra: Record<string, unknown>) => {
+        const w = await mountSuspended(TenkoSessionFacts, { props: { session: { ...bp, ...extra } as any } })
+        const el = w.find('[data-testid="detail-bp-source"]')
+        const text = el.exists() ? el.text() : null
+        w.unmount()
+        return text
+      }
+      // UTC 12-12 22:10 = 日本時間 12-13 07:10
+      expect(await source({ bp_measured_at: '2026-12-12T22:10:00Z' })).toBe('測定台で事前測定 12/13 07:10')
+      expect(await source({ bp_measured_at: null })).toBe('点呼時に測定')
+      expect(await source({ bp_measured_at: '2026-12-13T00:05:00Z' })).toBe('点呼時に測定')
+      expect(await source({})).toBeNull()
+      // 血圧が無ければ測り方も出さない
+      expect(await source({ systolic: null, bp_measured_at: null })).toBeNull()
+    })
   })
 })

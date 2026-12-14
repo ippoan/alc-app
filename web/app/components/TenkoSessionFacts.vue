@@ -102,6 +102,22 @@ const bloodPressureText = computed(() => {
   const { systolic, diastolic } = props.session
   return systolic == null || diastolic == null ? '未測定' : `${systolic}/${diastolic} mmHg`
 })
+/**
+ * 血圧の測り方。業務前の自動点呼は測定台で事前に測った血圧を点呼に写す (`bp_measured_at` = その時刻、
+ * `medical_measured_at` = 体温の時刻)。`bp_measured_at` は生成型に無いので狭く読む。
+ * 欄が無い (古い backend) ときは見分けられないので何も出さない
+ */
+const bpSourceText = computed<{ text: string, prior: boolean } | null>(() => {
+  const s = props.session as TenkoSession & { bp_measured_at?: string | null }
+  if (s.systolic == null || s.diastolic == null || s.bp_measured_at === undefined) return null
+  if (s.bp_measured_at && s.bp_measured_at !== s.medical_measured_at) {
+    const at = new Date(s.bp_measured_at).toLocaleString('ja-JP', {
+      timeZone: 'Asia/Tokyo', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    })
+    return { text: `測定台で事前測定 ${at}`, prior: true }
+  }
+  return { text: '点呼時に測定', prior: false }
+})
 const pulseText = computed(() => {
   const p = props.session.pulse
   return p == null ? '未測定' : `${p} 回/分`
@@ -128,7 +144,10 @@ const cancelHeading = computed(() => {
       <h4 class="font-medium text-gray-700">健康状態</h4>
       <div class="grid grid-cols-3 gap-2" data-testid="detail-medical">
         <div><span class="text-gray-500">体温:</span> {{ temperatureText }}</div>
-        <div><span class="text-gray-500">血圧:</span> {{ bloodPressureText }}</div>
+        <div>
+          <span class="text-gray-500">血圧:</span> {{ bloodPressureText }}
+          <span v-if="bpSourceText" class="text-xs" :class="bpSourceText.prior ? 'text-indigo-600' : 'text-gray-500'" data-testid="detail-bp-source">{{ bpSourceText.text }}</span>
+        </div>
         <div><span class="text-gray-500">脈拍:</span> {{ pulseText }}</div>
       </div>
       <div v-if="session.medical_measured_at" data-testid="detail-medical-measured-at">
