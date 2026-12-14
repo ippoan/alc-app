@@ -522,3 +522,54 @@ describe('TenkoSessionMonitor — 再開の氏名・代替措置・車両番号'
     w.unmount()
   })
 })
+
+describe('TenkoSessionMonitor — 運行報告の音声 (Refs yhonda-ohishi-alc/alc-app#676)', () => {
+  const REPORTED = {
+    ...SESSION_NORMAL, id: 's-r', tenko_type: 'post_operation', report_submitted_at: '2026-09-12T00:04:00Z',
+    report_no_report: false,
+  }
+
+  async function openDetail(session: any) {
+    listTenkoSessionsMock.mockResolvedValue({ sessions: [session], total: 1, page: 1, per_page: 20 })
+    const w = await mountSuspended(TenkoSessionMonitor, {
+      global: { stubs: { MeasurementFacePhoto: true, MeasurementVideo: true, TenkoCallRecordings: true, TenkoReportAudio: true } },
+    })
+    await flush()
+    await w.find('tbody > tr').trigger('click')
+    return w
+  }
+
+  it('音声で報告した項目は「音声報告あり」の文字の代わりに再生の部品を出す', async () => {
+    const w = await openDetail({
+      ...REPORTED,
+      report_vehicle_road_status: '音声報告あり', report_vehicle_road_audio_url: 'r2://alc-media/t/report-audio/a.webm',
+      report_driver_alternation: '音声報告あり', report_driver_alternation_audio_url: 'r2://alc-media/t/report-audio/b.webm',
+    })
+    for (const [id, kind] of [['report-vehicle-road', 'vehicle_road'], ['report-driver-alternation', 'driver_alternation']]) {
+      const row = w.find(`[data-testid="${id}"]`)
+      expect(row.text()).not.toContain('音声報告あり')
+      const audio = row.find('tenko-report-audio-stub')
+      expect(audio.attributes('sessionid')).toBe('s-r')
+      expect(audio.attributes('kind')).toBe(kind)
+      expect(audio.attributes('hasaudio')).toBe('true')
+    }
+    w.unmount()
+  })
+
+  it('文字で報告した項目は今のまま文字を出し、再生の部品は出さない', async () => {
+    const w = await openDetail({
+      ...REPORTED, report_vehicle_road_status: '渋滞あり', report_driver_alternation: '特になし',
+    })
+    expect(w.find('[data-testid="report-vehicle-road"]').text()).toContain('渋滞あり')
+    expect(w.find('[data-testid="report-driver-alternation"]').text()).toContain('特になし')
+    expect(w.find('tenko-report-audio-stub').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('項目が空なら行を出さない', async () => {
+    const w = await openDetail({ ...REPORTED })
+    expect(w.find('[data-testid="report-vehicle-road"]').exists()).toBe(false)
+    expect(w.find('[data-testid="report-driver-alternation"]').exists()).toBe(false)
+    w.unmount()
+  })
+})

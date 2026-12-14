@@ -175,6 +175,7 @@ import {
   listCamClipsEvents,
   listTenkoIdentityClips,
   fetchIdentityFacePhoto,
+  fetchReportAudio,
   fetchEmployeeFacePhoto,
   createCamClipsClip,
   runCamClipsAuto,
@@ -4336,6 +4337,16 @@ describe.skipIf(isLive)('拠点カメラの録画 (alc-cam#2)', () => {
     globalThis.URL.createObjectURL = vi.fn(() => 'blob:face')
     await expect(fetchIdentityFacePhoto('i1', 'default')).resolves.toBe('blob:face')
     expect(mockFetch.mock.calls[0][0]).toMatch(/\/tenko\/identity-events\/i1\/face-photo$/)
+  })
+
+  it('運行報告の音声は tenko/sessions の report-audio を種類ごとに取る。既定は席の鍵、読めなければ null (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+    mockFetch.mockResolvedValueOnce(new Response(new Blob(['x'], { type: 'audio/webm' }), { status: 200 }))
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:audio')
+    await expect(fetchReportAudio('s/1', 'vehicle_road', 'default')).resolves.toBe('blob:audio')
+    expect(mockFetch.mock.calls[0][0]).toMatch(/\/tenko\/sessions\/s%2F1\/report-audio\/vehicle_road$/)
+    mockFetch.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    await expect(fetchReportAudio('s2', 'driver_alternation')).resolves.toBeNull()
+    expect(mockFetch.mock.calls[1][0]).toMatch(/\/tenko\/sessions\/s2\/report-audio\/driver_alternation$/)
   })
 
   it('社員の顔の登録の写真は employees の face-photo を取る。読めなければ null (Refs ippoan/alc-app#975)', async () => {
