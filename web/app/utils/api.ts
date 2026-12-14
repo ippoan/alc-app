@@ -2885,6 +2885,17 @@ export async function fetchIdentityFacePhoto(identityId: string, scope: RequestT
   return fetchObjectUrl(`/api/tenko/identity-events/${identityId}/face-photo`, scope)
 }
 
+/** 業務後点呼の運行報告の音声の種類 (`vehicle_road` = 運行の状況、`driver_alternation` = 交替する運転者への通告) */
+export type ReportAudioKind = 'vehicle_road' | 'driver_alternation'
+
+/**
+ * 業務後点呼の運行報告で録音した音声 (audio/webm。Refs yhonda-ohishi-alc/alc-app#676)。
+ * 音声が無い・点呼が無いときは null (口は 404)。使い終えたら revokeObjectURL する
+ */
+export async function fetchReportAudio(sessionId: string, kind: ReportAudioKind, scope: RequestTokenScope = 'tenko-monitor'): Promise<string | null> {
+  return fetchObjectUrl(`/api/tenko/sessions/${encodeURIComponent(sessionId)}/report-audio/${kind}`, scope)
+}
+
 /** 測定の録画動画を取得 (認証付きプロキシ経由) */
 export async function fetchMeasurementVideo(measurementId: string, scope: RequestTokenScope = 'default'): Promise<string | null> {
   return fetchObjectUrl(`/api/measurements/${measurementId}/video`, scope)

@@ -518,8 +518,17 @@ onMounted(() => { loadEmployees(); fetchData() })
             <h4 class="font-medium text-gray-700 mb-1">運行報告</h4>
             <div v-if="selectedSession.report_no_report" class="text-gray-500">特記事項なし</div>
             <div v-else class="space-y-1">
-              <div v-if="selectedSession.report_vehicle_road_status"><span class="text-gray-500">車両/道路:</span> {{ selectedSession.report_vehicle_road_status }}</div>
-              <div v-if="selectedSession.report_driver_alternation"><span class="text-gray-500">交替運転:</span> {{ selectedSession.report_driver_alternation }}</div>
+              <!-- 音声で報告した項目は「音声報告あり」の文字の代わりに再生ボタン (Refs yhonda-ohishi-alc/alc-app#676) -->
+              <div v-if="selectedSession.report_vehicle_road_status || (selectedSession as any).report_vehicle_road_audio_url" data-testid="report-vehicle-road">
+                <span class="text-gray-500">車両/道路:</span>
+                <TenkoReportAudio v-if="(selectedSession as any).report_vehicle_road_audio_url" :key="`ra-v-${selectedSession.id}`" :session-id="selectedSession.id" kind="vehicle_road" :has-audio="true" />
+                <template v-else>{{ selectedSession.report_vehicle_road_status }}</template>
+              </div>
+              <div v-if="selectedSession.report_driver_alternation || (selectedSession as any).report_driver_alternation_audio_url" data-testid="report-driver-alternation">
+                <span class="text-gray-500">交替運転:</span>
+                <TenkoReportAudio v-if="(selectedSession as any).report_driver_alternation_audio_url" :key="`ra-d-${selectedSession.id}`" :session-id="selectedSession.id" kind="driver_alternation" :has-audio="true" />
+                <template v-else>{{ selectedSession.report_driver_alternation }}</template>
+              </div>
             </div>
           </div>
 
