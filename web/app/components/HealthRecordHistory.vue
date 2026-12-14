@@ -9,6 +9,7 @@ import { createBaseline, getMeasurements, updateBaseline } from '~/utils/api'
 import { baselineBody, baselineFromSamples, draftBaseline, type BaselineDraft } from '~/utils/health-baseline-draft'
 import { diffText, isOverTolerance } from '~/utils/medical-diffs'
 import { formatJst } from '~/utils/cam-clips'
+import { toCsv, saveCsv } from '~/utils/csv'
 
 const props = defineProps<{ employees: ApiEmployee[]; baselines: EmployeeHealthBaseline[] }>()
 const emit = defineEmits<{ registered: [] }>()
@@ -48,7 +49,7 @@ watch(selectedId, async (id) => {
   try {
     const res = await getMeasurements({ employee_id: id, per_page: 100 }, 'tenko-monitor')
     records.value = res.measurements
-      .filter(m => m.systolic != null || m.diastolic != null || m.temperature != null)
+      .filter(hasVitals)
       .sort((a, b) => new Date(b.measured_at).getTime() - new Date(a.measured_at).getTime())
   } catch (e) {
     error.value = e instanceof Error ? e.message : '取得エラー'
@@ -56,6 +57,11 @@ watch(selectedId, async (id) => {
     isLoading.value = false
   }
 })
+
+/** 血圧か体温のある測定 (アルコールだけの測定は出さない) */
+function hasVitals(m: ApiMeasurement) {
+  return m.systolic != null || m.diastolic != null || m.temperature != null
+}
 
 const num = (v: Num) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
@@ -156,13 +162,88 @@ async function submit() {
 
 const val = (v: number | null | undefined) => v ?? '-'
 
-/** 差の欄 (基準値が無い・外した血圧は差を出さない) */
-function cell(m: ApiMeasurement, key: 'systolic' | 'diastolic' | 'temperature') {
-  const b = baseline.value
+type VitalKey = 'systolic' | 'diastolic' | 'temperature'
+const VITAL_KEYS: VitalKey[] = ['systolic', 'diastolic', 'temperature']
+const baseOf = (b: EmployeeHealthBaseline, key: VitalKey) =>
+  key === 'systolic' ? b.baseline_systolic : key === 'diastolic' ? b.baseline_diastolic : b.baseline_temperature
+
+/** 差の欄 (基準値が無い・外した血圧は差を出さない)。画面と CSV で共用 */
+function cellFor(m: ApiMeasurement, b: EmployeeHealthBaseline | null, key: VitalKey) {
   if (!b || (key !== 'temperature' && m.bp_excluded_at)) return { text: '', over: false }
-  const base = key === 'systolic' ? b.baseline_systolic : key === 'diastolic' ? b.baseline_diastolic : b.baseline_temperature
+  const base = baseOf(b, key)
   const tol = key === 'systolic' ? b.systolic_tolerance : key === 'diastolic' ? b.diastolic_tolerance : b.temperature_tolerance
   return { text: diffText(m[key], base, key === 'temperature' ? 1 : 0), over: isOverTolerance(m[key], base, tol) }
+}
+const cell = (m: ApiMeasurement, key: VitalKey) => cellFor(m, baseline.value, key)
+
+// CSV (Refs yhonda-ohishi-alc/alc-app#676。1 行 = 1 測定。測定値・平時の値・差。1 人分と全員分で同じ列)
+const CSV_HEADER = ['社員番号', '氏名', '測定日時', '最高血圧', '最高血圧の平時', '最高血圧の差', '最低血圧', '最低血圧の平時', '最低血圧の差', '脈拍', '体温', '体温の平時', '体温の差', '許容幅外', '外した']
+/** 日本時間の今日から days 日前の `YYYY-MM-DD` */
+const jstDate = (daysAgo = 0) => formatJst(new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString()).slice(0, 10)
+
+function csvRows(ms: ApiMeasurement[]) {
+  const emps = new Map(props.employees.map(e => [e.id, e]))
+  const bases = new Map(props.baselines.map(b => [b.employee_id, b]))
+  return ms.map((m) => {
+    const b = bases.get(m.employee_id) ?? null
+    const e = emps.get(m.employee_id)
+    const cells = VITAL_KEYS.map(k => cellFor(m, b, k))
+    /** 測定値・平時の値・差 */
+    const vital = (i: number) => [m[VITAL_KEYS[i]!], b ? baseOf(b, VITAL_KEYS[i]!) : '', cells[i]!.text]
+    return [
+      e?.code, e?.name, formatJst(m.measured_at),
+      ...vital(0), ...vital(1), m.pulse, ...vital(2),
+      cells.some(c => c.over) ? 'あり' : '',
+      m.bp_excluded_at ? '外した' : '',
+    ]
+  })
+}
+
+function downloadCsv() {
+  const e = props.employees.find(x => x.id === selectedId.value)
+  saveCsv(toCsv([CSV_HEADER, ...csvRows(records.value)]), `血圧体温_${e?.code || e?.name}_${jstDate()}.csv`)
+}
+
+/** 全員分の CSV (期間は日本時間の日付。ページを進めて全部取る。多すぎたら途中まで) */
+const MAX_PAGES = 50
+const PER_PAGE = 100
+const allFrom = ref(jstDate(30))
+const allTo = ref(jstDate())
+const allLoading = ref(false)
+const allError = ref<string | null>(null)
+const allTruncated = ref(false)
+
+async function downloadAllCsv() {
+  allLoading.value = true
+  allError.value = null
+  allTruncated.value = false
+  try {
+    const ms: ApiMeasurement[] = []
+    for (let page = 1; ; page++) {
+      const res = await getMeasurements({
+        date_from: `${allFrom.value}T00:00:00+09:00`,
+        date_to: `${allTo.value}T23:59:59+09:00`,
+        page,
+        per_page: PER_PAGE,
+      }, 'tenko-monitor')
+      ms.push(...res.measurements)
+      if (res.measurements.length === 0 || page * PER_PAGE >= res.total) break
+      if (page >= MAX_PAGES) {
+        allTruncated.value = true
+        break
+      }
+    }
+    // 運転者ごと (社員番号の順)、その中は古い順
+    const codeOf = new Map(props.employees.map(e => [e.id, e.code || e.name]))
+    const key = (m: ApiMeasurement) => codeOf.get(m.employee_id) ?? m.employee_id
+    const rows = ms.filter(hasVitals).sort((a, b) =>
+      key(a).localeCompare(key(b), 'ja', { numeric: true }) || new Date(a.measured_at).getTime() - new Date(b.measured_at).getTime())
+    saveCsv(toCsv([CSV_HEADER, ...csvRows(rows)]), `血圧体温_全員_${allFrom.value}_${allTo.value}.csv`)
+  } catch (e) {
+    allError.value = e instanceof Error ? e.message : '取得エラー'
+  } finally {
+    allLoading.value = false
+  }
 }
 </script>
 
@@ -172,6 +253,22 @@ function cell(m: ApiMeasurement, key: 'systolic' | 'diastolic' | 'temperature') 
       <label class="block text-xs text-gray-500 mb-1">乗務員</label>
       <div class="w-full sm:w-80" data-testid="history-employee">
         <EmployeeSearchSelect v-model="selectedId" :employees="sortedEmployees" placeholder="乗務員を選択 (名前・社員番号で検索)" />
+      </div>
+      <div class="mt-3 flex items-end gap-2 flex-wrap border-t border-gray-100 pt-3" data-testid="history-all">
+        <label class="text-xs text-gray-500">全員分の期間 (開始)
+          <input v-model="allFrom" data-testid="history-all-from" type="date" class="block px-2 py-1 border border-gray-300 rounded text-sm">
+        </label>
+        <label class="text-xs text-gray-500">(終了)
+          <input v-model="allTo" data-testid="history-all-to" type="date" class="block px-2 py-1 border border-gray-300 rounded text-sm">
+        </label>
+        <button
+          data-testid="history-all-csv"
+          :disabled="allLoading || !allFrom || !allTo || allFrom > allTo"
+          class="px-3 py-1.5 border border-gray-300 text-gray-700 rounded-lg text-sm hover:bg-gray-50 transition-colors disabled:opacity-50"
+          @click="downloadAllCsv"
+        >{{ allLoading ? '取得中...' : '全員分の CSV' }}</button>
+        <p v-if="allTruncated" class="text-xs text-red-600" data-testid="history-all-truncated">件数が多いため途中までです</p>
+        <p v-if="allError" class="text-xs text-red-600" data-testid="history-all-error">{{ allError }}</p>
       </div>
       <div v-if="baseline" class="mt-3 flex items-center gap-2 flex-wrap">
         <p class="text-sm text-gray-700" data-testid="history-baseline">
@@ -242,6 +339,9 @@ function cell(m: ApiMeasurement, key: 'systolic' | 'diastolic' | 'temperature') 
     <div v-if="error" class="bg-red-50 text-red-700 p-3 rounded-lg mb-4 text-sm">{{ error }}</div>
     <div v-if="isLoading" class="text-center py-8 text-gray-500">読み込み中...</div>
     <div v-else-if="records.length > 0" class="bg-white rounded-xl shadow-sm overflow-hidden">
+      <div class="flex justify-end px-4 pt-3">
+        <button data-testid="history-csv" class="px-3 py-1.5 border border-gray-300 text-gray-700 rounded-lg text-sm hover:bg-gray-50 transition-colors" @click="downloadCsv">CSV</button>
+      </div>
       <div class="overflow-x-auto">
         <table class="w-full text-sm">
           <thead class="bg-gray-50 text-gray-600">
