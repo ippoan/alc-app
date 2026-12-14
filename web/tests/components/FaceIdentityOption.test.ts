@@ -125,6 +125,37 @@ describe('FaceIdentityOption', () => {
     expect(error).toContain('指静脈で本人確認してください')
     expect(faceSyncMock).not.toHaveBeenCalled()
     expect(wrapper.find('[data-testid="face-auth"]').exists()).toBe(false)
+    // 顔で確かめられない人では親に知らせない (キオスクのカメラ・指静脈を止めて戻すだけになる)
+    expect(wrapper.emitted('active')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('★ 顔データの同期の途中から active=true を出す。FaceAuth は同期が終わってから出す (Refs ippoan/alc-app#1015)', async () => {
+    let release!: () => void
+    faceSyncMock.mockImplementation(() => new Promise<void>((resolve) => { release = resolve }))
+    const wrapper = await mountOption({ employee: approved, auto: true })
+    await wrapper.vm.$nextTick()
+    expect(faceSyncMock).toHaveBeenCalledTimes(1)
+    // 同期はまだ終わっていない: 親は指静脈を止める。顔認証は古い顔データで出さない
+    expect(wrapper.emitted('active')).toEqual([[true]])
+    expect(wrapper.find('[data-testid="face-auth"]').exists()).toBe(false)
+    release()
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="face-auth"]').exists()).toBe(true)
+    // true は 2 回出さない
+    expect(wrapper.emitted('active')).toEqual([[true]])
+    wrapper.unmount()
+  })
+
+  it('★ 顔データの同期が失敗したら顔認証を出さずに active=false で戻し、理由を出す', async () => {
+    faceSyncMock.mockImplementation(async () => { throw new Error('network') })
+    const wrapper = await mountOption({ employee: approved })
+    await wrapper.find('[data-testid="face-identity-start"]').trigger('click')
+    await settle(wrapper)
+    expect(wrapper.emitted('active')).toEqual([[true], [false]])
+    expect(wrapper.find('[data-testid="face-auth"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="face-identity-error"]').text()).toContain('顔データを取り直せませんでした')
+    expect(wrapper.find('[data-testid="face-identity-start"]').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })
 

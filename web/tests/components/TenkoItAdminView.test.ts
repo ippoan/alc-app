@@ -155,17 +155,20 @@ function makeSession(id: string, overrides: Record<string, unknown> = {}) {
   }
 }
 
+// 席の運行管理者 mgr-1 も一覧にいる (顔は未登録 = 「通話する」で顔を確かめずに開く。顔の確認は専用の節)
 const EMPLOYEES = [
   { id: 'emp-1', name: '山田 太郎', role: ['driver'] },
   { id: 'emp-2', name: '佐藤 花子', role: ['driver'] },
+  { ...MANAGER },
 ]
 
 type Wrapper = Awaited<ReturnType<typeof mountView>>
 
-async function mountView() {
+async function mountView(extraStubs: Record<string, unknown> = {}) {
   const wrapper = await mountSuspended(TenkoItAdminView, {
     global: {
       stubs: {
+        ...extraStubs,
         TenkoVideoCall: { props: ['audioLevels'], template: '<div data-testid="video-call" :data-levels="JSON.stringify(audioLevels)"><slot name="below-pip" /></div>' },
         TenkoDriverInfoPanel: { props: ['scope'], template: '<div data-testid="driver-info" :data-scope="scope" />' },
         // 画面共有を見る部品 (中身は ScreenShareAdminView.test.ts)。ここは出すか・渡す値・排他だけを見る
@@ -593,6 +596,16 @@ describe('TenkoItAdminView — この席の運行管理者 (上部の枠)', () =
 })
 
 describe('TenkoItAdminView — 未登録のまま開こうとしたとき (モーダル)', () => {
+  it('★ 確認の説明は「顔認証の一覧から選ぶか、指静脈をしてください」(テンキーはその下に残す)', async () => {
+    localStorage.clear()
+    activeRoomsRef.value = ['it-session-1']
+    const w = await mountView()
+    await click(incoming(w).find('button'), w)
+    expect(idModal(w).find('[data-testid="it-manager-id-hint"]').text()).toBe('顔認証の一覧から選ぶか、指静脈をしてください')
+    expect(idModal(w).find('[data-key="clear"]').exists()).toBe(true)
+    w.unmount()
+  })
+
   beforeEach(() => {
     localStorage.clear()
     activeRoomsRef.value = ['it-session-1']
@@ -1173,6 +1186,11 @@ describe('TenkoItAdminView — 警告デバイスへのカードのタッチ', (
   const NOT_REGISTERED = 'このカードは登録されていません。社員番号で登録してください'
   const LOOKUP_FAILED = 'カードを確認できませんでした。もう一度タッチしてください'
   const cardErrorLine = (w: Wrapper) => w.find('[data-testid="it-manager-card-error"]')
+
+  // 切り替えた先の mgr-2 も席の社員一覧にいる (顔は未登録 = 顔を確かめずに開く)
+  beforeEach(() => {
+    getEmployeesMock.mockResolvedValue([...EMPLOYEES, OTHER])
+  })
 
   /** 機体がカードを読んだ (連番を進めて合図を出す) */
   async function touch(w: Wrapper, lookupId = CARD) {
@@ -2631,6 +2649,190 @@ describe('TenkoItAdminView — 社員番号 + 顔認証での登録', () => {
     entry(card(w)).vm.$emit('active', false)
     await w.vm.$nextTick()
     expect(lastOpts().isIdle()).toBe(true)
+    w.unmount()
+  })
+})
+
+describe('TenkoItAdminView — 登録済みの運行管理者の顔を毎回確かめる (Refs ippoan/alc-app#1015)', () => {
+  // 顔認証そのもの (同期・カメラ) は FaceIdentityOption.test.ts の領分。ここは出すか・渡す値・一致後の動きだけを見る
+  const FaceOptionStub = {
+    name: 'FaceIdentityOption',
+    props: { employee: Object, auto: Boolean, logContext: Object, label: String, backLabel: String },
+    emits: ['verified', 'active', 'back'],
+    template: '<div data-testid="face-option-stub" />',
+  }
+  const APPROVED = { ...MANAGER, face_approval_status: 'approved' }
+  const faceModal = (w: Wrapper) => w.find('[data-testid="it-manager-face-confirm"]')
+  const faceOption = (w: Wrapper) => w.findComponent(FaceOptionStub)
+  const mountFace = () => mountView({ FaceIdentityOption: FaceOptionStub })
+
+  beforeEach(() => {
+    resetReloadContext()
+    activeRoomsRef.value = ['it-session-1']
+    getEmployeesMock.mockResolvedValue([...EMPLOYEES.filter(e => e.id !== 'mgr-1'), APPROVED])
+  })
+
+  it('★ 顔が承認済みの登録者が「通話する」→ 顔の確認を出して、まだ開かない。指静脈は動かさない', async () => {
+    veinState.ready.value = true
+    const w = await mountFace()
+    await click(incoming(w).find('button'), w)
+    expect(faceModal(w).exists()).toBe(true)
+    expect(faceModal(w).find('h3').text()).toBe('運行管理者の顔の確認')
+    expect(faceModal(w).find('[data-testid="it-manager-face-confirm-name"]').text()).toBe('運行 管理')
+    expect(faceModal(w).find('[data-testid="it-manager-face-confirm-name"]').classes()).toEqual(expect.arrayContaining(['text-3xl', 'font-bold']))
+    expect(faceModal(w).text()).toContain('そのまま通話をつなぎます')
+    expect(faceOption(w).props('auto')).toBe(true)
+    expect(faceOption(w).props('employee')).toEqual(APPROVED)
+    expect(faceOption(w).props('logContext')).toEqual({ screen: 'it-tenko', scope: 'manager-device' })
+    expect(connectMock).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="it-opened"]').exists()).toBe(false)
+    expect(idModal(w).exists()).toBe(false)
+    // 顔の確認には指静脈を置かない。どの指静脈の入口も照合を始めない
+    expect(faceModal(w).find('[data-testid="it-vein-register-prompt"]').exists()).toBe(false)
+    expect(faceModal(w).find('[data-testid="it-vein-register-button"]').exists()).toBe(false)
+    // 登録済みの席なので上部の枠の入口も描かれていない (画面のどこにも指静脈の入口が無い)
+    expect(w.findAllComponents({ name: 'ItTenkoVeinRegister' })).toHaveLength(0)
+    // 確認の間は「使用中」で、読み込み直しもさせない。並べた遠隔点呼の画面も止める
+    expect(useKioskScreen().isDeviceBusy.value).toBe(true)
+    expect(readReloadContext().safe).toBe(0)
+    expect(w.emitted('busy')!.at(-1)).toEqual([true])
+    w.unmount()
+  })
+
+  it('★ 顔が一致したら閉じて、そのまま通話して開く', async () => {
+    const w = await mountFace()
+    await click(incoming(w).find('button'), w)
+    faceOption(w).vm.$emit('active', true)
+    faceOption(w).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, APPROVED)
+    await flush()
+    await w.vm.$nextTick()
+    expect(faceModal(w).exists()).toBe(false)
+    expect(connectMock).toHaveBeenCalledTimes(1)
+    expect(connectMock.mock.calls[0]![1]).toBe('it-session-1')
+    expect(w.find('[data-testid="it-opened"]').exists()).toBe(true)
+    expect(panel(w).props('managerId')).toBe('mgr-1')
+    w.unmount()
+  })
+
+  it('★ 「別の人」→ 席の登録を消して、未登録と同じ確認 (指静脈・社員番号) を出す', async () => {
+    const w = await mountFace()
+    await click(incoming(w).find('button'), w)
+    await click(faceModal(w).find('[data-testid="it-manager-face-confirm-other"]'), w)
+    expect(faceModal(w).exists()).toBe(false)
+    expect(localStorage.getItem(MANAGER_KEY)).toBeNull()
+    expect(idModal(w).exists()).toBe(true)
+    expect(idModal(w).find('h3').text()).toBe('IT点呼 の着信')
+    expect(connectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ 「キャンセル」で閉じて何も開かない。使用中を下ろす', async () => {
+    const w = await mountFace()
+    await click(incoming(w).find('button'), w)
+    faceOption(w).vm.$emit('active', true)
+    await click(faceModal(w).find('[data-testid="it-manager-face-confirm-cancel"]'), w)
+    expect(faceModal(w).exists()).toBe(false)
+    expect(connectMock).not.toHaveBeenCalled()
+    expect(useKioskScreen().isDeviceBusy.value).toBe(false)
+    expect(readReloadContext().safe).toBe(1)
+    expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-1')
+    w.unmount()
+  })
+
+  it('部屋の無い未完了の行でも顔を確かめ、一致したら通話なしで開く。キャンセルもできる', async () => {
+    activeRoomsRef.value = []
+    listTenkoSessionsMock.mockResolvedValue({ sessions: [makeSession('session-7')], total: 1, page: 1, per_page: 50 })
+    const w = await mountFace()
+    await click(pendingRows(w)[0]!.find('button'), w)
+    expect(faceModal(w).text()).toContain('そのまま開きます')
+    await click(faceModal(w).find('[data-testid="it-manager-face-confirm-cancel"]'), w)
+    expect(faceModal(w).exists()).toBe(false)
+
+    await click(pendingRows(w)[0]!.find('button'), w)
+    faceOption(w).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, APPROVED)
+    await flush()
+    await w.vm.$nextTick()
+    expect(connectMock).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="it-opened"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it.each([
+    ['pending', 'pending'],
+    ['rejected', 'rejected'],
+    ['未登録', undefined],
+  ])('顔が %s の登録者は、今どおり確かめずに開く (指静脈だけの人を止めない)', async (_label, status) => {
+    getEmployeesMock.mockResolvedValue([{ ...MANAGER, face_approval_status: status }])
+    const w = await mountFace()
+    await click(incoming(w).find('button'), w)
+    expect(faceModal(w).exists()).toBe(false)
+    expect(idModal(w).exists()).toBe(false)
+    expect(connectMock).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('★ 席の社員一覧が読み込み中 (undefined) なら、顔を確かめずに通さず未登録と同じ確認に倒す', async () => {
+    getEmployeesMock.mockImplementation(() => new Promise(() => {}))
+    const w = await mountFace()
+    await click(incoming(w).find('button'), w)
+    expect(faceModal(w).exists()).toBe(false)
+    expect(idModal(w).exists()).toBe(true)
+    expect(connectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ 席の社員一覧が取れなかった (null) ときも、未登録と同じ確認に倒す', async () => {
+    getEmployeesMock.mockRejectedValue(new Error('API エラー (500)'))
+    const w = await mountFace()
+    await click(incoming(w).find('button'), w)
+    expect(faceModal(w).exists()).toBe(false)
+    expect(idModal(w).exists()).toBe(true)
+    expect(connectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ 席の社員一覧に本人がいなければ、未登録と同じ確認に倒す', async () => {
+    getEmployeesMock.mockResolvedValue(EMPLOYEES.filter(e => e.id !== 'mgr-1'))
+    const w = await mountFace()
+    await click(incoming(w).find('button'), w)
+    expect(faceModal(w).exists()).toBe(false)
+    expect(idModal(w).exists()).toBe(true)
+    expect(connectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ 確認の間に着信の部屋が消えたら閉じる。別の部屋の増減では閉じない', async () => {
+    const w = await mountFace()
+    await click(incoming(w).find('button'), w)
+    activeRoomsRef.value = ['it-session-1', 'it-session-2']
+    await flush()
+    await w.vm.$nextTick()
+    expect(faceModal(w).exists()).toBe(true)
+    activeRoomsRef.value = ['it-session-2']
+    await flush()
+    await w.vm.$nextTick()
+    expect(faceModal(w).exists()).toBe(false)
+    expect(connectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('確認の間は警告デバイス本体のボタンで別の点呼を開かない。席が切れて 2 分たったら閉じる', async () => {
+    activeRoomsRef.value = ['it-session-1', 'it-session-2']
+    callingRoomsRef.value = ['it-session-2']
+    const w = await mountFace()
+    await click(incoming(w).findAll('button')[0]!, w)
+    expect(faceModal(w).exists()).toBe(true)
+    buttonPressCountRef.value += 1
+    await flush()
+    await w.vm.$nextTick()
+    expect(connectMock).not.toHaveBeenCalled()
+    expect(faceModal(w).exists()).toBe(true)
+
+    seatExpiredRef.value = true
+    await flush()
+    await w.vm.$nextTick()
+    expect(faceModal(w).exists()).toBe(false)
+    expect(connectMock).not.toHaveBeenCalled()
     w.unmount()
   })
 })
