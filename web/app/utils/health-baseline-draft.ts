@@ -20,6 +20,9 @@ export const DEFAULT_TOLERANCES = {
   temperature_tolerance: 0.5,
 } as const
 
+/** 記録から作る体温の許容幅に足す余裕 (最小 − 0.5 〜 最大 + 0.5 が許容内。Refs ippoan/alc-app#983) */
+export const TEMPERATURE_DRAFT_MARGIN = 0.5
+
 export type BaselineTolerances = Record<keyof typeof DEFAULT_TOLERANCES, number | null>
 
 export interface BaselineDraft {
@@ -30,22 +33,26 @@ export interface BaselineDraft {
   bpCount: number
   /** 候補に使った (使えた) 体温の回数 */
   tempCount: number
-  /** 使った記録の最大・最小が収まる許容幅 (幅が 0・記録が無いときは {@link DEFAULT_TOLERANCES}) */
+  /**
+   * 使った記録の最大・最小が収まる許容幅 (幅が 0・記録が足りないときは {@link DEFAULT_TOLERANCES})。
+   * 体温はそれに {@link TEMPERATURE_DRAFT_MARGIN} を足す
+   */
   systolic_tolerance: number
   diastolic_tolerance: number
   temperature_tolerance: number
 }
 
 /**
- * 基準値 base から見て values が全部収まる許容幅 (step 単位に切り上げ)。判定と同じく 0.1 単位の整数 ({@link tenths})
- * で計算する (端ちょうどは収まる。{@link isOverTolerance})。幅が 0 (1 回だけ・全部同じ) か基準値が無い (記録が足りない) なら fallback
+ * 基準値 base から見て values が全部収まる許容幅 (step 単位に切り上げ) に margin を足したもの。判定と同じく 0.1 単位の
+ * 整数 ({@link tenths}) で計算する (端ちょうどは収まる。{@link isOverTolerance})。
+ * 幅が 0 (1 回だけ・全部同じで margin も 0) か基準値が無い (記録が足りない) なら fallback
  */
-export function fitTolerance(values: readonly number[], base: number | null, step: 1 | 0.1, fallback: number): number {
+export function fitTolerance(values: readonly number[], base: number | null, step: 1 | 0.1, fallback: number, margin = 0): number {
   if (base == null) return fallback
   const far = Math.max(...values.map(v => Math.abs(tenths(v) - tenths(base))))
   const unit = tenths(step)
-  const tol = (Math.ceil(far / unit) * unit) / 10
-  return tol === 0 ? fallback : tol
+  const tol = Math.ceil(far / unit) * unit + tenths(margin)
+  return tol === 0 ? fallback : tol / 10
 }
 
 /**
@@ -76,7 +83,7 @@ export function baselineFromSamples(
     tempCount: temp.length,
     systolic_tolerance: fitTolerance(sys, systolic, 1, DEFAULT_TOLERANCES.systolic_tolerance),
     diastolic_tolerance: fitTolerance(dia, diastolic, 1, DEFAULT_TOLERANCES.diastolic_tolerance),
-    temperature_tolerance: fitTolerance(temps, temperature, 0.1, DEFAULT_TOLERANCES.temperature_tolerance),
+    temperature_tolerance: fitTolerance(temps, temperature, 0.1, DEFAULT_TOLERANCES.temperature_tolerance, TEMPERATURE_DRAFT_MARGIN),
   }
 }
 

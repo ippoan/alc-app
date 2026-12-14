@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiMeasurement } from '~/types'
-import { DEFAULT_TOLERANCES, baselineBody, baselineFromSamples, draftBaseline, fitTolerance } from '~/utils/health-baseline-draft'
+import { DEFAULT_TOLERANCES, TEMPERATURE_DRAFT_MARGIN, baselineBody, baselineFromSamples, draftBaseline, fitTolerance } from '~/utils/health-baseline-draft'
 import { isOverTolerance } from '~/utils/medical-diffs'
 
 const NOW = new Date('2026-12-13T00:00:00Z')
@@ -27,7 +27,7 @@ describe('draftBaseline — 過去の測定から平時の値の候補', () => {
     const four = [1, 2, 3, 4].map(d => m(d, { systolic: 120, diastolic: 80, temperature: 36.5 }))
     expect(draftBaseline(four, NOW)).toEqual({ systolic: null, diastolic: null, temperature: null, bpCount: 4, tempCount: 4, ...D })
     const five = [...four, m(5, { systolic: 130, diastolic: 90, temperature: 36.8 })]
-    expect(draftBaseline(five, NOW)).toEqual({ systolic: 120, diastolic: 80, temperature: 36.5, bpCount: 5, tempCount: 5, ...tol(10, 10, 0.3) })
+    expect(draftBaseline(five, NOW)).toEqual({ systolic: 120, diastolic: 80, temperature: 36.5, bpCount: 5, tempCount: 5, ...tol(10, 10, 0.8) })
   })
 
   it('偶数個は真ん中 2 つの平均を四捨五入 (血圧は整数・体温は小数 1 桁)', () => {
@@ -36,7 +36,7 @@ describe('draftBaseline — 過去の測定から平時の値の候補', () => {
       temp(1, 36.2), temp(2, 36.3), temp(3, 36.4), temp(4, 36.6), temp(5, 36.7), temp(6, 36.8),
     ]
     // 血圧: (122+123)/2 = 122.5 → 123、(82+83)/2 = 82.5 → 83。体温: (36.4+36.6)/2 = 36.5
-    expect(draftBaseline(list, NOW)).toEqual({ systolic: 123, diastolic: 83, temperature: 36.5, bpCount: 6, tempCount: 6, ...tol(3, 3, 0.3) })
+    expect(draftBaseline(list, NOW)).toEqual({ systolic: 123, diastolic: 83, temperature: 36.5, bpCount: 6, tempCount: 6, ...tol(3, 3, 0.8) })
   })
 
   it('90 日ちょうどは入り、それより古いものは入らない', () => {
@@ -87,7 +87,7 @@ describe('baselineFromSamples — 渡された測定の中央値', () => {
       bp(1, 200, 120, { bp_excluded_at: '2026-12-10T00:00:00Z', temperature: 36.4 }),
     ]
     // 血圧: (120+130)/2 = 125, (80+90)/2 = 85。体温: (36.8+36.4)/2 = 36.6
-    expect(baselineFromSamples(list)).toEqual({ systolic: 125, diastolic: 85, temperature: 36.6, bpCount: 2, tempCount: 2, ...tol(5, 5, 0.2) })
+    expect(baselineFromSamples(list)).toEqual({ systolic: 125, diastolic: 85, temperature: 36.6, bpCount: 2, tempCount: 2, ...tol(5, 5, 0.7) })
   })
 
   it('何も無ければ null と 0 回', () => {
@@ -105,8 +105,9 @@ describe('baselineBody — 登録の本文', () => {
 })
 
 describe('DEFAULT_TOLERANCES — 許容幅の既定値', () => {
-  it('最高 ±10・最低 ±10・体温 ±0.5', () => {
+  it('最高 ±10・最低 ±10・体温 ±0.5。記録から作る体温の余裕は 0.5', () => {
     expect(DEFAULT_TOLERANCES).toEqual({ systolic_tolerance: 10, diastolic_tolerance: 10, temperature_tolerance: 0.5 })
+    expect(TEMPERATURE_DRAFT_MARGIN).toBe(0.5)
   })
 })
 
@@ -120,7 +121,7 @@ describe('baselineBody — 許容幅 (任意)', () => {
 })
 
 describe('許容幅 — 使った記録の最大・最小が収まる幅 (Refs #983)', () => {
-  it('体温 36.8〜37.1・中央値 37.0 → ±0.2、血圧 120〜141・中央値 129 → ±12。使った記録はすべて許容内 (端ちょうどは外れない)', () => {
+  it('体温 36.8〜37.1・中央値 37.0 → ±0.2 + 0.5 = ±0.7、血圧 120〜141・中央値 129 → ±12。使った記録はすべて許容内 (端ちょうどは外れない)', () => {
     const list = [
       m(1, { systolic: 120, diastolic: 80, temperature: 36.8 }),
       m(2, { systolic: 125, diastolic: 82, temperature: 36.9 }),
@@ -129,18 +130,21 @@ describe('許容幅 — 使った記録の最大・最小が収まる幅 (Refs #
       m(5, { systolic: 141, diastolic: 90, temperature: 37.1 }),
     ]
     const d = baselineFromSamples(list)
-    expect(d).toMatchObject({ systolic: 129, diastolic: 82, temperature: 37, ...tol(12, 8, 0.2) })
+    expect(d).toMatchObject({ systolic: 129, diastolic: 82, temperature: 37, ...tol(12, 8, 0.7) })
     for (const x of list) {
       expect(isOverTolerance(x.systolic, d.systolic, d.systolic_tolerance)).toBe(false)
       expect(isOverTolerance(x.diastolic, d.diastolic, d.diastolic_tolerance)).toBe(false)
       expect(isOverTolerance(x.temperature, d.temperature, d.temperature_tolerance)).toBe(false)
     }
-    // 1 つ外に出せば外れ
-    expect(isOverTolerance(36.7, d.temperature, d.temperature_tolerance)).toBe(true)
+    // 体温は最小 − 0.5 〜 最大 + 0.5 まで許容内、その外は外れ。血圧は 1 つ外に出せば外れ
+    expect(isOverTolerance(36.3, d.temperature, d.temperature_tolerance)).toBe(false)
+    expect(isOverTolerance(37.7, d.temperature, d.temperature_tolerance)).toBe(false)
+    expect(isOverTolerance(36.2, d.temperature, d.temperature_tolerance)).toBe(true)
+    expect(isOverTolerance(37.8, d.temperature, d.temperature_tolerance)).toBe(true)
     expect(isOverTolerance(142, d.systolic, d.systolic_tolerance)).toBe(true)
   })
 
-  it('1 回だけ・全部同じ値 (幅 0)・記録が足りない項目は既定値', () => {
+  it('1 回だけ・全部同じ値 (幅 0)・記録が足りない項目は既定値 (体温は 0 + 0.5 = ±0.5)', () => {
     expect(baselineFromSamples([m(1, { systolic: 130, diastolic: 85, temperature: 36.4 })])).toMatchObject(D)
     expect(baselineFromSamples([bp(1, 130, 85), bp(2, 130, 85), temp(1, 36.4), temp(2, 36.4)])).toMatchObject(D)
     expect(draftBaseline([bp(1, 120, 80), bp(2, 130, 90)], NOW)).toMatchObject({ systolic: null, ...D })
@@ -151,5 +155,9 @@ describe('許容幅 — 使った記録の最大・最小が収まる幅 (Refs #
     expect(fitTolerance([120, 133], 125, 1, 10)).toBe(8)
     expect(fitTolerance([36.3], 36.3, 0.1, 0.5)).toBe(0.5)
     expect(fitTolerance([36.3], null, 0.1, 0.5)).toBe(0.5)
+    // 体温の余裕: 幅 + margin。幅 0 でも margin だけ
+    expect(fitTolerance([36.1, 36.45], 36.3, 0.1, 0.5, 0.5)).toBe(0.7)
+    expect(fitTolerance([36.3, 36.3], 36.3, 0.1, 9, 0.5)).toBe(0.5)
+    expect(fitTolerance([36.3], null, 0.1, 0.5, 0.5)).toBe(0.5)
   })
 })
