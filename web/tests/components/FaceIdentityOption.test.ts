@@ -76,6 +76,20 @@ describe('FaceIdentityOption', () => {
     wrapper.unmount()
   })
 
+  it('★ auto なら出したときに顔認証を始める。戻るボタンの文言を替えられ、押すと back を出す', async () => {
+    const wrapper = await mountOption({ employee: approved, auto: true, backLabel: 'キーパッドに戻る' })
+    await settle(wrapper)
+    expect(faceSyncMock).toHaveBeenCalledWith({ force: true })
+    expect(wrapper.find('[data-testid="face-auth"]').exists()).toBe(true)
+    const back = wrapper.find('[data-testid="face-identity-back"]')
+    expect(back.text()).toBe('キーパッドに戻る')
+    await back.trigger('click')
+    await settle(wrapper)
+    expect(wrapper.emitted('back')).toHaveLength(1)
+    expect(wrapper.emitted('active')).toEqual([[true], [false]])
+    wrapper.unmount()
+  })
+
   it('顔認証の「× 中止」でも「指静脈に戻る」と同じく閉じる (active=false)', async () => {
     const wrapper = await mountOption({ employee: approved })
     await wrapper.find('[data-testid="face-identity-start"]').trigger('click')

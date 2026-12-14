@@ -5,7 +5,8 @@ import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import TenkoItAdminView from '~/components/TenkoItAdminView.vue'
 import TenkoManagerJudgmentPanel from '~/components/TenkoManagerJudgmentPanel.vue'
 import { IT_TENKO_POLL_INTERVAL_MS } from '~/composables/useItTenkoCall'
-import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
+import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, recordSeatManagerChange } from '~/utils/api'
+import ItTenkoManagerCodeEntry from '~/components/ItTenkoManagerCodeEntry.vue'
 import { devDeviceJwt } from '../helpers/dummy-jwt'
 import { noteDeviceToken } from '~/utils/token-selection'
 import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
@@ -194,13 +195,19 @@ async function click(el: { trigger: (e: string) => Promise<unknown> }, w: Wrappe
   await w.vm.$nextTick()
 }
 
+/** 社員番号のキーパッドで打つ (先に「全部消す」。数字以外は打てないので飛ばす) */
+async function typeCode(root: { find: (sel: string) => { trigger: (e: string) => Promise<unknown> } }, code: string) {
+  await root.find('[data-key="clear"]').trigger('click')
+  for (const c of code.replace(/\D/g, '')) await root.find(`[data-key="${c}"]`).trigger('click')
+}
+
 async function submitManagerCode(w: Wrapper, code: string) {
-  await idModal(w).find('input').setValue(code)
+  await typeCode(idModal(w), code)
   await click(idModal(w).findAll('button').find(b => b.text() === '次へ')!, w)
 }
 
 async function registerOnCard(w: Wrapper, code: string) {
-  await card(w).find('input').setValue(code)
+  await typeCode(card(w), code)
   await click(card(w).findAll('button').find(b => b.text() === '登録')!, w)
 }
 
@@ -472,7 +479,7 @@ describe('TenkoItAdminView — この席の運行管理者 (上部の枠)', () =
     expect(getEmployeeByIdMock).toHaveBeenCalledWith('mgr-1', 'manager-device')
     expect(card(w).text()).toContain('いまの運行管理者:')
     expect(card(w).find('[data-testid="it-manager-name"]').text()).toBe('運行 管理')
-    expect(card(w).find('input').exists()).toBe(false)
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(false)
 
     await click(incoming(w).find('button'), w)
     expect(idModal(w).exists()).toBe(false)
@@ -501,18 +508,18 @@ describe('TenkoItAdminView — この席の運行管理者 (上部の枠)', () =
     getEmployeeByCodeMock.mockResolvedValue({ id: 'mgr-2', name: '点呼 次郎', role: ['manager'] })
     const w = await mountView()
     expect(getEmployeeByIdMock).not.toHaveBeenCalled()
-    expect(card(w).find('input').exists()).toBe(true)
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(true)
     expect(card(w).text()).not.toContain('いまの運行管理者')
     // 空の入力では照会しない
     expect(card(w).findAll('button').find(b => b.text() === '登録')!.attributes('disabled')).toBeDefined()
-    await card(w).find('input').trigger('keyup.enter')
+    await card(w).find('[data-testid="it-manager-code-submit"]').trigger('click')
     await flush()
     expect(getEmployeeByCodeMock).not.toHaveBeenCalled()
 
     await registerOnCard(w, ' 001 ')
     expect(getEmployeeByCodeMock).toHaveBeenCalledWith('001', 'manager-device')
     expect(card(w).find('[data-testid="it-manager-name"]').text()).toBe('点呼 次郎')
-    expect(card(w).find('input').exists()).toBe(false)
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(false)
     expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-2')
     // 登録しただけでは何も開かない
     expect(connectMock).not.toHaveBeenCalled()
@@ -530,7 +537,7 @@ describe('TenkoItAdminView — この席の運行管理者 (上部の枠)', () =
     getEmployeeByCodeMock.mockRejectedValueOnce(new Error('API エラー (404)'))
     await registerOnCard(w, '999')
     expect(card(w).find('[data-testid="it-manager-card-error"]').text()).toContain('社員番号「999」の乗務員が見つかりません')
-    expect(card(w).find('input').exists()).toBe(true)
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(true)
     expect(localStorage.getItem(MANAGER_KEY)).toBeNull()
     w.unmount()
   })
@@ -539,7 +546,7 @@ describe('TenkoItAdminView — この席の運行管理者 (上部の枠)', () =
     const w = await mountView()
     expect(changeButton(w).attributes('disabled')).toBeUndefined()
     await click(changeButton(w), w)
-    expect(card(w).find('input').exists()).toBe(true)
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(true)
     expect(card(w).text()).not.toContain('いまの運行管理者')
     expect(localStorage.getItem(MANAGER_KEY)).toBeNull()
     w.unmount()
@@ -572,7 +579,7 @@ describe('TenkoItAdminView — この席の運行管理者 (上部の枠)', () =
     activeRoomsRef.value = ['it-session-1']
     getEmployeeByCodeMock.mockResolvedValue({ id: 'mgr-2', name: '点呼 次郎', role: ['manager'] })
     const w = await mountView()
-    expect(card(w).find('input').exists()).toBe(true)
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(true)
 
     await click(incoming(w).find('button'), w)
     expect(idModal(w).exists()).toBe(true)
@@ -650,7 +657,7 @@ describe('TenkoItAdminView — 未登録のまま開こうとしたとき (モ�
   it('空の入力では照会しない。キャンセルで閉じる', async () => {
     const w = await mountView()
     await click(incoming(w).find('button'), w)
-    await idModal(w).find('input').trigger('keyup.enter')
+    await idModal(w).find('[data-testid="it-manager-code-submit"]').trigger('click')
     await flush()
     expect(getEmployeeByCodeMock).not.toHaveBeenCalled()
 
@@ -1190,13 +1197,13 @@ describe('TenkoItAdminView — 警告デバイスへのカードのタッチ', (
     localStorage.removeItem(MANAGER_KEY)
     lookupEmployeeByCardMock.mockResolvedValue(MANAGER)
     const w = await mountView()
-    expect(card(w).find('input').exists()).toBe(true)
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(true)
 
     await touch(w)
     expect(lookupEmployeeByCardMock).toHaveBeenCalledTimes(1)
     expect(lookupEmployeeByCardMock).toHaveBeenCalledWith(CARD, 'manager-device')
     expect(card(w).find('[data-testid="it-manager-name"]').text()).toBe('運行 管理')
-    expect(card(w).find('input').exists()).toBe(false)
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(false)
     expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-1')
     // 社員番号の照会も、点呼を開くこともしない
     expect(getEmployeeByCodeMock).not.toHaveBeenCalled()
@@ -1211,7 +1218,7 @@ describe('TenkoItAdminView — 警告デバイスへのカードのタッチ', (
     vi.stubGlobal('confirm', confirmMock)
     const w = await mountView()
     expect(card(w).find('[data-testid="it-manager-name"]').text()).toBe('運行 管理')
-    expect(card(w).find('input').exists()).toBe(false)
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(false)
 
     await touch(w, OTHER_CARD)
     expect(card(w).find('[data-testid="it-manager-name"]').text()).toBe('交代 管理')
@@ -1317,7 +1324,7 @@ describe('TenkoItAdminView — 警告デバイスへのカードのタッチ', (
     // 先のタッチの応答が先に返る → 捨てる (まだ未登録のまま)
     resolvers[0]!(MANAGER)
     await settle(w)
-    expect(card(w).find('input').exists()).toBe(true)
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(true)
     expect(localStorage.getItem(MANAGER_KEY)).toBeNull()
 
     resolvers[1]!(OTHER)
@@ -1391,7 +1398,7 @@ describe('TenkoItAdminView — 警告デバイスへのカードのタッチ', (
     await touch(w)
     expect(cardErrorLine(w).text()).toBe(message)
     expect(w.text()).not.toContain(CARD)
-    expect(card(w).find('input').exists()).toBe(true)
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(true)
     expect(localStorage.getItem(MANAGER_KEY)).toBeNull()
     w.unmount()
   })
@@ -1993,9 +2000,9 @@ describe('TenkoItAdminView — 新版への載せ替えの申告', () => {
     const w = await mountView()
     expect(safe()).toBe(1)
 
-    await card(w).find('input').setValue('00')
+    await typeCode(card(w), '00')
     expect(safe()).toBe(0)
-    await card(w).find('input').setValue('')
+    await typeCode(card(w), '')
     expect(safe()).toBe(1)
     w.unmount()
   })
@@ -2028,7 +2035,7 @@ describe('TenkoItAdminView — 新版への載せ替えの申告', () => {
     expect(card(w).find('[data-testid="it-manager-card-error"]').exists()).toBe(true)
     // 失敗のときは入力を残すので、まだ安全ではない。消せば戻る = 照会中の印は残っていない
     expect(safe()).toBe(0)
-    await card(w).find('input').setValue('')
+    await typeCode(card(w), '')
     expect(safe()).toBe(1)
     w.unmount()
   })
@@ -2221,7 +2228,7 @@ describe('TenkoItAdminView — 指静脈での登録', () => {
     // 登録の照会中
     let resolveCode!: (v: unknown) => void
     getEmployeeByCodeMock.mockReturnValue(new Promise((r) => { resolveCode = r }))
-    await card(w).find('input').setValue('001')
+    await typeCode(card(w), '001')
     await card(w).findAll('button').find(b => b.text() === '登録')!.trigger('click')
     await flush()
     expect(lastOpts().isIdle()).toBe(false)
@@ -2397,7 +2404,7 @@ describe('TenkoItAdminView — 未登録の席に IT点呼 の着信が来たら
   it('確認を待っている間に着信の部屋が消えたら閉じる。通話なしの対象 (部屋なし) は閉じない', async () => {
     const w = await mountView()
     await ring(w, ['it-session-1'])
-    await idModal(w).find('input').setValue('001')
+    await typeCode(idModal(w), '001')
     await ring(w, [])
     expect(idModal(w).exists()).toBe(false)
     expect(connectMock).not.toHaveBeenCalled()
@@ -2447,7 +2454,7 @@ describe('TenkoItAdminView — 未登録の席に IT点呼 の着信が来たら
     let rejectCode!: (e: unknown) => void
     getEmployeeByCodeMock.mockReturnValue(new Promise((_, r) => { rejectCode = r }))
     const w = await mountView()
-    await card(w).find('input').setValue('001')
+    await typeCode(card(w), '001')
     await card(w).findAll('button').find(b => b.text() === '登録')!.trigger('click')
     await flush()
     await ring(w, ['it-session-1'])
@@ -2529,6 +2536,86 @@ describe('TenkoItAdminView — 名前を引けていない登録は着信の時�
     await click(incoming(w).find('button'), w)
     expect(idModal(w).exists()).toBe(true)
     expect(connectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})
+
+// 社員番号 (キーパッド) のあと顔認証で確かめて席に登録する。顔認証の中身は ItTenkoManagerCodeEntry.test.ts。
+// ここは verified / active を受けたあとの席の動き (face で記録・そのまま開く・照合と着信の自動確認を止める) だけを見る
+describe('TenkoItAdminView — 社員番号 + 顔認証での登録', () => {
+  const MGR = { id: 'mgr-f', name: '顔 管理', role: ['manager'] }
+  const DRV = { id: 'drv-f', name: '顔 運転', role: ['driver'] }
+  const entry = (root: { findComponent: Wrapper['findComponent'] }) => root.findComponent(ItTenkoManagerCodeEntry)
+  const lastOpts = () => veinInstances[veinInstances.length - 1]!
+
+  beforeEach(() => {
+    localStorage.clear()
+    resetReloadContext()
+  })
+
+  it('★ 上部の枠: 顔認証で確かめた人を face で記録して席に覚えさせる (何も開かない)', async () => {
+    const w = await mountView()
+    entry(card(w)).vm.$emit('verified', MGR)
+    await flush()
+    await w.vm.$nextTick()
+    expect(card(w).find('[data-testid="it-manager-name"]').text()).toBe('顔 管理')
+    expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-f')
+    expect(recordSeatManagerChange).toHaveBeenLastCalledWith('mgr-f', 'face')
+    expect(connectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ モーダル: 顔認証で確かめたら登録してそのまま通話へ進む。上部の枠の入口はモーダルの間は出さない', async () => {
+    activeRoomsRef.value = ['it-session-1']
+    const w = await mountView()
+    await click(incoming(w).find('button'), w)
+    expect(idModal(w).exists()).toBe(true)
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(false)
+    entry(idModal(w)).vm.$emit('verified', MGR)
+    await flush()
+    await w.vm.$nextTick()
+    expect(idModal(w).exists()).toBe(false)
+    expect(connectMock).toHaveBeenCalledTimes(1)
+    expect(recordSeatManagerChange).toHaveBeenLastCalledWith('mgr-f', 'face')
+    w.unmount()
+  })
+
+  it('権限の無い人が届いたら、入れた欄 (上部の枠・モーダル) に理由を出して登録しない', async () => {
+    activeRoomsRef.value = ['it-session-1']
+    const w = await mountView()
+    entry(card(w)).vm.$emit('verified', DRV)
+    await flush()
+    await w.vm.$nextTick()
+    expect(card(w).find('[data-testid="it-manager-card-error"]').text()).toBe('顔 運転さんには運行管理者の権限がありません')
+
+    await click(incoming(w).find('button'), w)
+    entry(idModal(w)).vm.$emit('verified', DRV)
+    await flush()
+    await w.vm.$nextTick()
+    expect(idModal(w).text()).toContain('顔 運転さんには運行管理者の権限がありません')
+    expect(connectMock).not.toHaveBeenCalled()
+    expect(localStorage.getItem(MANAGER_KEY)).toBeNull()
+    w.unmount()
+  })
+
+  it('★ 顔認証を出している間は、指静脈の照合・読み込み直しを止め、着信の確認も自動で出さない', async () => {
+    veinState.ready.value = true
+    const w = await mountView()
+    expect(lastOpts().isIdle()).toBe(true)
+    expect(readReloadContext().safe).toBe(1)
+    entry(card(w)).vm.$emit('active', true)
+    await w.vm.$nextTick()
+    expect(lastOpts().isIdle()).toBe(false)
+    expect(readReloadContext().safe).toBe(0)
+    activeRoomsRef.value = ['it-session-1']
+    callingRoomsRef.value = ['it-session-1']
+    await flush()
+    await w.vm.$nextTick()
+    expect(idModal(w).exists()).toBe(false)
+
+    entry(card(w)).vm.$emit('active', false)
+    await w.vm.$nextTick()
+    expect(lastOpts().isIdle()).toBe(true)
     w.unmount()
   })
 })

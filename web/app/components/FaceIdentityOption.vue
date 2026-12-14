@@ -30,12 +30,18 @@ const props = withDefaults(defineProps<{
   label?: string
   /** ボタンを押せない (指静脈の照合中など) */
   disabled?: boolean
-  /** 顔認証の結果を送る先の画面 (`FaceAuth` の `logContext`。kiosk / bp / remote) */
+  /** 顔認証の結果を送る先の画面 (`FaceAuth` の `logContext`。kiosk / bp / remote / it-tenko) */
   logContext?: FaceLogContext
+  /** 出したらすぐ顔認証を始める (ボタンを押させない。画面が「顔認証で」を押させた後に出すとき) */
+  auto?: boolean
+  /** 顔認証をやめて戻るボタンの文言 */
+  backLabel?: string
 }>(), {
   label: '顔認証でやる',
   disabled: false,
   logContext: undefined,
+  auto: false,
+  backLabel: '指静脈に戻る',
 })
 
 const emit = defineEmits<{
@@ -43,6 +49,8 @@ const emit = defineEmits<{
   verified: [result: FaceAuthResult, employee: FaceIdentityEmployee]
   /** 顔認証の画面を出している間 true (画面は指静脈の自動の照合を止める) */
   active: [active: boolean]
+  /** 戻るボタンで顔認証をやめた */
+  back: []
 }>()
 
 const { sync: faceSync } = useFaceSync()
@@ -83,7 +91,12 @@ function onResult(result: FaceAuthResult) {
 function back() {
   active.value = false
   error.value = null
+  emit('back')
 }
+
+onMounted(() => {
+  if (props.auto) void start()
+})
 </script>
 
 <template>
@@ -95,7 +108,7 @@ function back() {
         class="w-full mt-4 px-4 py-3 bg-white border border-emerald-600 text-emerald-700 rounded-xl font-medium hover:bg-emerald-50 transition-colors"
         @click="back"
       >
-        指静脈に戻る
+        {{ backLabel }}
       </button>
     </template>
     <template v-else>

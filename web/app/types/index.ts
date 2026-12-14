@@ -749,8 +749,8 @@ export interface TenkoOfficesResponse {
 /** 営業所の作成・置き換えの本文 (所属も全部置き換える) */
 export type TenkoOfficeInput = Omit<TenkoOffice, 'id'>
 
-/** IT点呼の席で運行管理者を登録したしかた (社員番号 / IC カード・免許証 / 指静脈) */
-export type SeatManagerMethod = 'code' | 'card' | 'vein'
+/** IT点呼の席で運行管理者を登録したしかた (社員番号 / IC カード・免許証 / 指静脈 / 社員番号 + 顔認証) */
+export type SeatManagerMethod = 'code' | 'card' | 'vein' | 'face'
 
 /** 交代の記録に載る社員 */
 export interface SeatManagerEmployee {
