@@ -13,6 +13,7 @@ const getMeasurementMock = vi.fn(async (_id: string) => ({}) as any)
 const interruptTenkoSessionMock = vi.fn(async () => ({}) as any)
 const resumeTenkoSessionMock = vi.fn(async () => ({}) as any)
 const cancelTenkoSessionMock = vi.fn(async () => ({}) as any)
+const findTenkoRecordForSessionMock = vi.fn(async (..._args: any[]) => null as any)
 
 vi.mock('~/utils/api', () => ({
   listTenkoSessions: (...args: any[]) => listTenkoSessionsMock(...args),
@@ -22,6 +23,7 @@ vi.mock('~/utils/api', () => ({
   interruptTenkoSession: (...args: any[]) => interruptTenkoSessionMock(...args),
   resumeTenkoSession: (...args: any[]) => resumeTenkoSessionMock(...args),
   cancelTenkoSession: (...args: any[]) => cancelTenkoSessionMock(...args),
+  findTenkoRecordForSession: (...args: any[]) => findTenkoRecordForSessionMock(...args),
 }))
 
 // ログイン中の利用者 (実物の useAuth().user は readonly なのでテストでは差し替える)
@@ -513,6 +515,37 @@ describe('TenkoSessionMonitor — 再開の氏名・代替措置・車両番号'
     expect(w2.text()).toContain('安全判定')
     expect(w2.find('[data-testid="medical-diffs"]').exists()).toBe(false)
     w2.unmount()
+  })
+
+  it('★ 詳細に指示事項 (点呼の記録から) と判定した運行管理者を出す。運行報告は今の節の 1 か所だけ', async () => {
+    getEmployeesMock.mockResolvedValue([{ id: 'mgr-1', name: '運行花子' }])
+    findTenkoRecordForSessionMock.mockResolvedValueOnce({ id: 'r-1', session_id: 's-1', instruction: '雪道に注意' })
+    const w = await mountWith([{
+      ...SESSION_NORMAL, manager_judgment: 'ok', manager_judgment_by: 'mgr-1',
+      report_submitted_at: '2026-09-12T09:00:00Z', report_no_report: true,
+    }])
+    await w.find('tbody > tr').trigger('click')
+    await flush()
+    expect(findTenkoRecordForSessionMock).toHaveBeenCalledWith(expect.objectContaining({ id: 's-1' }), 'tenko-monitor')
+    expect(w.find('[data-testid="detail-instruction"]').text()).toContain('雪道に注意')
+    expect(w.find('[data-testid="detail-manager-judgment"]').text()).toContain('運行花子')
+    expect(w.findAll('h4').filter((h: any) => h.text() === '運行報告')).toHaveLength(1)
+    expect(w.find('[data-testid="detail-report"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('中断中の点呼は中断情報に理由を出し、取消 (中止でない) は「取消の理由」で出す', async () => {
+    const w = await mountWith([
+      { ...INTERRUPTED, cancel_reason: '体温が高い' },
+      { ...SESSION_NORMAL, id: 's-c', status: 'cancelled', cancel_reason: '乗務員が最初からやり直した' },
+    ])
+    await w.findAll('tbody > tr')[0]!.trigger('click')
+    expect(w.find('[data-testid="detail-interrupted"]').text()).toContain('理由: 体温が高い')
+    expect(w.find('[data-testid="detail-cancel-reason"]').exists()).toBe(false)
+    await w.find('button.text-xl').trigger('click')
+    await w.findAll('tbody > tr')[1]!.trigger('click')
+    expect(w.find('[data-testid="detail-cancel-reason"]').text()).toBe('取消の理由乗務員が最初からやり直した')
+    w.unmount()
   })
 
   it('車両番号が無ければ詳細に欄を出さない', async () => {

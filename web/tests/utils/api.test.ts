@@ -22,7 +22,7 @@ import {
   submitManagerJudgment,
   interruptTenkoSession, resumeTenkoSession, selfResumeTenkoSession, apiErrorCode, apiErrorMessage,
   // Tenko records
-  downloadTenkoRecordsCsv,
+  downloadTenkoRecordsCsv, listTenkoRecords, findTenkoRecordForSession,
   // Webhooks
   createWebhook, listWebhooks, getWebhook, deleteWebhook, getWebhookDeliveries,
   // Health baselines
@@ -925,6 +925,33 @@ describe.skipIf(isLive)('api', () => {
         expect(url).toContain('limit=50')
         expect(url).toContain('offset=50')
       })
+    })
+
+    it.skipIf(isLive)('listTenkoRecords({}) → GET /api/tenko/records', async () => {
+      stubOk({ records: [], total: 0, page: 1, per_page: 50 })
+      await callApi(() => listTenkoRecords())
+      assertMock(() => { expect(mockFetch.mock.calls[0][0]).toBe('https://api.example.com/api/tenko/records') })
+    })
+
+    it.skipIf(isLive)('findTenkoRecordForSession は乗務員と点呼の時間帯 (前後 10 分) で一覧を引き、session_id の一致する記録を返す', async () => {
+      const session = {
+        id: 'ts-1', employee_id: TEST_EMPLOYEE_ID,
+        created_at: '2026-12-13T00:00:00.000Z', updated_at: '2026-12-13T00:20:00.000Z', completed_at: '2026-12-13T00:30:00.000Z',
+      }
+      stubOk({ records: [{ id: 'r-0', session_id: 'ts-0' }, { id: 'r-1', session_id: 'ts-1', instruction: '安全運転' }], total: 2, page: 1, per_page: 100 })
+      const got = await findTenkoRecordForSession(session, 'tenko-monitor')
+      expect(got).toMatchObject({ id: 'r-1', instruction: '安全運転' })
+      const url = new URL(String(mockFetch.mock.calls[0][0]))
+      expect(url.pathname).toBe('/api/tenko/records')
+      expect(url.searchParams.get('employee_id')).toBe(TEST_EMPLOYEE_ID)
+      expect(url.searchParams.get('date_from')).toBe('2026-12-12T23:50:00.000Z')
+      expect(url.searchParams.get('date_to')).toBe('2026-12-13T00:40:00.000Z')
+      expect(url.searchParams.get('per_page')).toBe('100')
+
+      // 完了していない点呼は最後の更新まで。一致が無ければ null
+      stubOk({ records: [{ id: 'r-0', session_id: 'ts-0' }], total: 1, page: 1, per_page: 100 })
+      expect(await findTenkoRecordForSession({ ...session, completed_at: null })).toBeNull()
+      expect(new URL(String(mockFetch.mock.calls[1][0])).searchParams.get('date_to')).toBe('2026-12-13T00:30:00.000Z')
     })
 
     it.skipIf(isLive)('listTimecardCards without employeeId', async () => {

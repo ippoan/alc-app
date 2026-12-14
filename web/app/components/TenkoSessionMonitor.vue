@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { TenkoSession, TenkoSessionFilter, TenkoRecordFilter, TenkoType, ApiEmployee, ApiMeasurement } from '~/types'
 import { tenkoStatusLabel } from '~/utils/tenko-status'
-import { medicalDiffRows as toMedicalDiffRows } from '~/utils/medical-diffs'
 import { listTenkoSessions, cancelTenkoSession, getEmployees, downloadTenkoRecordsCsv, getMeasurement } from '~/utils/api'
 import { tenkoMethodLabel, tenkoTypeLabel } from '~/utils/tenko-type'
 import { alcoholResultClass, alcoholResultLabel } from '~/utils/alcohol'
@@ -138,8 +137,6 @@ async function handleBulkCancel() {
 
 // 詳細モーダル
 const selectedSession = ref<TenkoSession | null>(null)
-/** 詳細の安全判定に出す、通常の値との差 (業務前 二十三 ヌ) */
-const medicalDiffRows = computed(() => toMedicalDiffRows(selectedSession.value?.safety_judgment?.medical_diffs))
 
 // セッション詳細内の測定 (動画・顔写真)
 const sessionMeasurement = ref<ApiMeasurement | null>(null)
@@ -213,27 +210,6 @@ function carinsMatchedByLabel(matched: string | null): string {
   if (matched === 'car_id') return '車両 ID'
   if (matched === 'none') return '未登録'
   return '-'
-}
-
-/** 車両番号の取得元の表示名 */
-function vehicleSourceLabel(src: string | null | undefined): string {
-  if (src === 'carins') return '車検証'
-  if (src === 'schedule') return '予定'
-  if (src === 'manual') return '入力'
-  return ''
-}
-
-function selfDeclarationLabel(key: string) {
-  const map: Record<string, string> = { illness: '疾病', fatigue: '疲労', sleep_deprivation: '睡眠不足' }
-  return map[key] || key
-}
-
-function inspectionLabel(key: string) {
-  const map: Record<string, string> = {
-    brakes: 'ブレーキ', tires: 'タイヤ', lights: 'ライト', steering: 'ステアリング',
-    wipers: 'ワイパー', mirrors: 'ミラー', horn: 'ホーン', seatbelts: 'シートベルト',
-  }
-  return map[key] || key
 }
 
 onMounted(() => { loadEmployees(); fetchData() })
@@ -415,10 +391,6 @@ onMounted(() => { loadEmployees(); fetchData() })
             <div><span class="text-gray-500">管理者:</span> {{ selectedSession.responsible_manager_name }}</div>
             <div><span class="text-gray-500">開始:</span> {{ formatDate(selectedSession.started_at) }}</div>
             <div><span class="text-gray-500">完了:</span> {{ formatDate(selectedSession.completed_at) }}</div>
-            <div v-if="selectedSession.vehicle_number" data-testid="detail-vehicle-number">
-              <span class="text-gray-500">車両番号:</span> {{ selectedSession.vehicle_number }}
-              <span v-if="vehicleSourceLabel(selectedSession.vehicle_number_source)" class="text-xs text-gray-500">({{ vehicleSourceLabel(selectedSession.vehicle_number_source) }})</span>
-            </div>
           </div>
 
           <!-- アルコール -->
@@ -469,49 +441,12 @@ onMounted(() => { loadEmployees(); fetchData() })
             </div>
           </div>
 
-          <!-- 自己申告 -->
-          <div v-if="selectedSession.self_declaration" class="bg-gray-50 rounded-lg p-3">
-            <h4 class="font-medium text-gray-700 mb-1">自己申告</h4>
-            <div class="flex gap-3">
-              <span v-for="(val, key) in { illness: selectedSession.self_declaration.illness, fatigue: selectedSession.self_declaration.fatigue, sleep_deprivation: selectedSession.self_declaration.sleep_deprivation }" :key="key"
-                class="inline-block px-2 py-1 rounded-full text-xs font-medium"
-                :class="val ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'">
-                {{ selfDeclarationLabel(key as string) }}: {{ val ? 'あり' : 'なし' }}
-              </span>
-            </div>
-          </div>
-
-          <!-- 安全判定 -->
-          <div v-if="selectedSession.safety_judgment" class="bg-gray-50 rounded-lg p-3">
-            <h4 class="font-medium text-gray-700 mb-1">安全判定</h4>
-            <div>
-              <span class="inline-block px-2 py-1 rounded-full text-xs font-medium"
-                :class="selectedSession.safety_judgment.status === 'pass' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'">
-                {{ selectedSession.safety_judgment.status === 'pass' ? '合格' : '不合格' }}
-              </span>
-              <span v-if="selectedSession.safety_judgment.failed_items.length > 0" class="ml-2 text-red-700">
-                不合格項目: {{ selectedSession.safety_judgment.failed_items.map(selfDeclarationLabel).join(', ') }}
-              </span>
-            </div>
-            <!-- 通常の値 (基準値) との差 (業務前 二十三 ヌ)。測っていない・基準値が無い項目は出さない -->
-            <div v-if="medicalDiffRows.length > 0" data-testid="medical-diffs" class="mt-2 grid grid-cols-3 gap-2">
-              <div v-for="row in medicalDiffRows" :key="row.label">
-                <span class="text-gray-500">{{ row.label }}:</span> {{ row.text }}
-              </div>
-            </div>
-          </div>
-
-          <!-- 日常点検 -->
-          <div v-if="selectedSession.daily_inspection" class="bg-gray-50 rounded-lg p-3">
-            <h4 class="font-medium text-gray-700 mb-1">日常点検</h4>
-            <div class="flex flex-wrap gap-2">
-              <span v-for="key in ['brakes', 'tires', 'lights', 'steering', 'wipers', 'mirrors', 'horn', 'seatbelts']" :key="key"
-                class="inline-block px-2 py-1 rounded-full text-xs font-medium"
-                :class="(selectedSession.daily_inspection as any)[key] === 'ok' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'">
-                {{ inspectionLabel(key) }}: {{ (selectedSession.daily_inspection as any)[key] === 'ok' ? 'OK' : 'NG' }}
-              </span>
-            </div>
-          </div>
+          <!-- 車両番号・自己申告・安全判定・日常点検・指示事項・中断/再開・取消・代替措置 (測定一覧と共用) -->
+          <TenkoSessionFacts
+            :key="`facts-${selectedSession.id}`"
+            :session="selectedSession"
+            :judged-by-name="selectedSession.manager_judgment_by ? employeeMap[selectedSession.manager_judgment_by] ?? null : null"
+          />
 
           <!-- 運行報告 -->
           <div v-if="selectedSession.report_submitted_at" class="bg-gray-50 rounded-lg p-3">
@@ -532,24 +467,8 @@ onMounted(() => { loadEmployees(); fetchData() })
             </div>
           </div>
 
-          <!-- 中断/再開情報 -->
-          <div v-if="selectedSession.interrupted_at" class="bg-orange-50 rounded-lg p-3">
-            <h4 class="font-medium text-orange-700 mb-1">中断情報</h4>
-            <div><span class="text-gray-500">中断日時:</span> {{ formatDate(selectedSession.interrupted_at) }}</div>
-            <div v-if="selectedSession.cancel_reason"><span class="text-gray-500">理由:</span> {{ selectedSession.cancel_reason }}</div>
-            <div v-if="selectedSession.resumed_at"><span class="text-gray-500">再開日時:</span> {{ formatDate(selectedSession.resumed_at) }}</div>
-            <div v-if="selectedSession.resume_reason"><span class="text-gray-500">再開理由:</span> {{ selectedSession.resume_reason }}</div>
-            <div v-if="selectedSession.resumed_by_name" data-testid="detail-resumed-by"><span class="text-gray-500">再開の判断を行った運行管理者:</span> {{ selectedSession.resumed_by_name }}</div>
-          </div>
-
           <!-- 本人確認のときの録画 (自己点検表 ト①。監視カメラの切り出し。Refs ippoan/alc-app#720) -->
           <TenkoIdentityClips :key="selectedSession.id" :session-id="selectedSession.id" />
-
-          <!-- 代替措置 (従事できない・中止としたとき) -->
-          <div v-if="selectedSession.alternative_measure" class="bg-gray-50 rounded-lg p-3" data-testid="detail-alternative">
-            <h4 class="font-medium text-gray-700 mb-1">代替措置の内容</h4>
-            <div class="whitespace-pre-wrap">{{ selectedSession.alternative_measure }}</div>
-          </div>
         </div>
       </div>
     </div>

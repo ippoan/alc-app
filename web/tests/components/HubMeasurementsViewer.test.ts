@@ -19,6 +19,9 @@ const excludeMeasurementBpMock = vi.fn(async (..._args: any[]) => ({}) as any)
 const getTenkoOfficesMock = vi.fn(async (..._args: any[]) => ({ offices: [] as any[], vehicles: [], carins_bases: [] }))
 const interruptTenkoSessionMock = vi.fn(async (..._args: any[]) => ({}) as any)
 const listTenkoSessionsMock = vi.fn(async (..._args: any[]) => ({ sessions: [] as any[], total: 0, page: 1, per_page: 50 }))
+const downloadTenkoRecordsCsvMock = vi.fn(async (..._args: any[]) => {})
+const findTenkoRecordForSessionMock = vi.fn(async (..._args: any[]) => null as any)
+const listTenkoIdentityClipsMock = vi.fn(async (..._args: any[]) => [] as any[])
 
 vi.mock('~/utils/api', () => ({
   listHubMeasurements: (...args: any[]) => listHubMeasurementsMock(...args),
@@ -33,6 +36,11 @@ vi.mock('~/utils/api', () => ({
   getTenkoOffices: (...args: any[]) => getTenkoOfficesMock(...args),
   interruptTenkoSession: (...args: any[]) => interruptTenkoSessionMock(...args),
   listTenkoSessions: (...args: any[]) => listTenkoSessionsMock(...args),
+  downloadTenkoRecordsCsv: (...args: any[]) => downloadTenkoRecordsCsvMock(...args),
+  findTenkoRecordForSession: (...args: any[]) => findTenkoRecordForSessionMock(...args),
+  listTenkoIdentityClips: (...args: any[]) => listTenkoIdentityClipsMock(...args),
+  fetchIdentityFacePhoto: vi.fn(async () => null),
+  fetchCamClip: vi.fn(async () => null),
   resumeTenkoSession: vi.fn(),
   cancelTenkoSession: vi.fn(),
 }))
@@ -287,7 +295,7 @@ describe('HubMeasurementsViewer — 点呼の区分と実施場所', () => {
 
   it('JSON を開いた行は列数ぶん colspan を取る', async () => {
     listTenkoSessionsMock.mockResolvedValue({ sessions: [{ id: 'ts-1', employee_id: 'emp-1', status: 'completed', created_at: '2026-09-12T00:40:00.000Z' }], total: 1, page: 1, per_page: 50 })
-    for (const [scope, span] of [['tenko', '11'], ['timecard', '9'], ['all', '11']] as const) {
+    for (const [scope, span] of [['tenko', '12'], ['timecard', '9'], ['all', '11']] as const) {
       const wrapper = await mountSuspended(HubMeasurementsViewer, { props: { scope } })
       await flush()
       await wrapper.vm.$nextTick()
@@ -623,26 +631,8 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     ]))
     getEmployeesMock.mockResolvedValue([{ ...EMPLOYEE, nfc_id: '2023092620281116' }, EMP2])
     const wrapper = await mountTenko()
-    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[6].text())
+    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[7].text())
     expect(lic).toEqual(['2028-11-16 交付 2023-09-26', '—', '—', '—', '2030-01-01 交付 2020-01-01'])
-
-    const saved: string[] = []
-    const createUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((b: Blob | MediaSource) => {
-      void (b as Blob).text().then(t => saved.push(t))
-      return 'blob:csv'
-    })
-    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    await wrapper.find('[data-testid="hub-csv"]').trigger('click')
-    await flush()
-    await flush()
-    await flush()
-    const lines = saved[0]!.replace(/^\uFEFF/, '').trim().split('\r\n')
-    expect(lines[1]).toContain('"北九州営業所","2028-11-16","0.000"')
-    expect(lines[2]).toContain('"北九州営業所","","0.000"')
-    createUrl.mockRestore()
-    revoke.mockRestore()
-    click.mockRestore()
     wrapper.unmount()
   })
 
@@ -657,11 +647,11 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     ]))
     getEmployeesMock.mockResolvedValue([{ ...EMPLOYEE, nfc_id: '2023092620281116' }, EMP2])
     const wrapper = await mountTenko()
-    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[6].text())
+    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[7].text())
     expect(lic).toEqual(['2028-11-16 交付 2023-09-26', '2028-11-16 交付 2023-09-26', '—', '—'])
   })
 
-  it('★ 体温の段をスキップした点呼は、体温の欄と CSV に「スキップ」と出す (測っていれば値を出す)', async () => {
+  it('★ 体温の段をスキップした点呼は、体温の欄に「スキップ」と出す (測っていれば値を出す)', async () => {
     listTenkoSessionsMock.mockResolvedValue(sessionsRes([
       { ...S_KITAKYUSHU, id: 'ts-skip', temperature: null, medical_skipped: true },
       { ...S_KITAKYUSHU, id: 'ts-none', temperature: null, medical_skipped: null },
@@ -673,25 +663,6 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     expect(rows[1].find('[data-testid="temperature-skipped"]').exists()).toBe(false)
     expect(rows[2].find('[data-testid="temperature-skipped"]').exists()).toBe(false)
     expect(rows[2].text()).toContain('36.6')
-
-    const saved: string[] = []
-    const createUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((b: Blob | MediaSource) => {
-      void (b as Blob).text().then(t => saved.push(t))
-      return 'blob:csv'
-    })
-    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    await wrapper.find('[data-testid="hub-csv"]').trigger('click')
-    await flush()
-    await flush()
-    await flush()
-    const lines = saved[0]!.replace(/^\uFEFF/, '').trim().split('\r\n')
-    expect(lines[1]!.endsWith('"スキップ"')).toBe(true)
-    expect(lines[2]!.endsWith('""')).toBe(true)
-    expect(lines[3]!.endsWith('"36.6"')).toBe(true)
-    createUrl.mockRestore()
-    revoke.mockRestore()
-    click.mockRestore()
     wrapper.unmount()
   })
 
@@ -777,8 +748,8 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     expect(actions.map(a => [a.props('sessionId'), a.props('status')])).toEqual([['ts-k', 'completed'], ['ts-r', 'interrupted']])
     expect(wrapper.findAll('[data-testid="hub-tenko-actions"]')[1]!.text()).toContain('再開')
     // 展開した JSON の行も操作の列のぶん広げる
-    await wrapper.findAll('button').find(b => b.text().startsWith('JSON を表示'))!.trigger('click')
-    expect(wrapper.find('td[colspan="12"]').exists()).toBe(true)
+    await wrapper.findAll('button').find(b => b.text().includes('JSON を表示'))!.trigger('click')
+    expect(wrapper.find('td[colspan="13"]').exists()).toBe(true)
 
     listTenkoSessionsMock.mockClear()
     actions[1]!.vm.$emit('done')
@@ -829,36 +800,158 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     wrapper.unmount()
   })
 
-  it('CSV は点呼の一覧を全ページ引き、1 点呼を 1 行にして保存する', async () => {
-    const saved: string[] = []
-    const createUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((b: Blob | MediaSource) => {
-      void (b as Blob).text().then(t => saved.push(t))
-      return 'blob:csv'
-    })
-    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    const wrapper = await mountTenko()
-    listTenkoSessionsMock.mockReset()
-    listTenkoSessionsMock
-      .mockResolvedValueOnce({ sessions: [S_KITAKYUSHU], total: 3, page: 1, per_page: 2 })
-      .mockResolvedValueOnce({ sessions: [S_KUSHIRO, { ...S_KUSHIRO, id: 'ts-u', employee_id: 'emp-x' }], total: 3, page: 2, per_page: 2 })
+  it('★ CSV は画面で列を組み立てず、点呼の記録の CSV (全項目) を今の期間と鍵で落とす', async () => {
+    const createUrl = vi.spyOn(URL, 'createObjectURL')
+    const wrapper = await mountTenko({ manager: true })
+    listTenkoSessionsMock.mockClear()
     await wrapper.find('[data-testid="hub-csv"]').trigger('click')
     await flush()
+    expect(downloadTenkoRecordsCsvMock).toHaveBeenLastCalledWith({ date_from: undefined, date_to: undefined }, 'tenko-monitor')
+    expect(listTenkoSessionsMock).not.toHaveBeenCalled()
+    expect(createUrl).not.toHaveBeenCalled()
+
+    // 期間は日時の形 (ISO) で渡す
+    const [fromInput, toInput] = wrapper.findAll('input[type="datetime-local"]')
+    await fromInput!.setValue('2026-12-13T00:00')
+    await toInput!.setValue('2026-12-14T00:00')
+    await wrapper.find('[data-testid="hub-csv"]').trigger('click')
     await flush()
+    expect(downloadTenkoRecordsCsvMock).toHaveBeenLastCalledWith({
+      date_from: new Date('2026-12-13T00:00').toISOString(), date_to: new Date('2026-12-14T00:00').toISOString(),
+    }, 'tenko-monitor')
+
+    downloadTenkoRecordsCsvMock.mockRejectedValueOnce(new Error('CSV ダウンロード失敗 (500)'))
+    await wrapper.find('[data-testid="hub-csv"]').trigger('click')
     await flush()
-    expect(listTenkoSessionsMock.mock.calls.map(c => [(c[0] as any).page, (c[0] as any).per_page])).toEqual([[1, 200], [2, 200]])
-    expect(click).toHaveBeenCalledTimes(1)
-    const lines = saved[0]!.replace(/^﻿/, '').trim().split('\r\n')
-    expect(lines).toHaveLength(4)
-    expect(lines[0]).toBe('"受信日時","端末","乗務員","社員番号","区分","点呼者","実施場所","免許 有効期限","アルコール (mg/L)","判定","体温 (℃)"')
-    expect(lines[1]).toContain('"事務所の機体","山田太郎","E01","通常点呼","","北九州営業所","","0.000","正常","36.2"')
-    expect(lines[2]).toContain('"—","佐藤次郎","E02","対面点呼","","釧路営業所","2030-01-01","0.012"')
-    // 乗務員が引けない点呼は空 (「未登録」にしない)
-    expect(lines[3]).toContain('"—","","","対面点呼"')
+    expect(wrapper.text()).toContain('CSV ダウンロード失敗 (500)')
     createUrl.mockRestore()
-    revoke.mockRestore()
-    click.mockRestore()
     wrapper.unmount()
+  })
+
+  it('★ 実施場所は同じ名前を 1 つにまとめて出す (2 社の本社営業所を兼ねる拠点)', async () => {
+    listTenkoSessionsMock.mockResolvedValue(sessionsRes([{ ...S_KITAKYUSHU, location: '本社営業所 (長崎)、本社営業所 (長崎)' }, S_KUSHIRO]))
+    listHubMeasurementsMock.mockResolvedValue({ items: HUB.map(h => (h.tenko_location ? { ...h, tenko_location: '釧路営業所、釧路営業所' } : h)), limit: 200, offset: 0, has_more: false })
+    const wrapper = await mountTenko()
+    expect(cellTexts(wrapper, 'hub-tenko-location')).toEqual(['本社営業所 (長崎)', '釧路営業所'])
+    wrapper.unmount()
+  })
+
+  describe('車番と点呼の全項目 (Refs yhonda-ohishi-alc/alc-app#676)', () => {
+    const FULL = {
+      ...S_KITAKYUSHU,
+      id: 'ts-full', measurement_id: 'm-linked', status: 'cancelled', cancel_reason: 'アルコール検知',
+      vehicle_number: '長崎 100 あ 12-34', vehicle_number_source: 'carins',
+      self_declaration: { illness: false, fatigue: true, sleep_deprivation: false, declared_at: '2026-12-02T00:11:00.000Z' },
+      safety_judgment: { status: 'pass', failed_items: [], judged_at: '2026-12-02T00:11:00.000Z', medical_diffs: null },
+      daily_inspection: { brakes: 'ok', tires: 'ng', lights: 'ok', steering: 'ok', wipers: 'ok', mirrors: 'ok', horn: 'ok', seatbelts: 'ok', inspected_at: '2026-12-02T00:12:00.000Z' },
+      instruction_confirmed_at: '2026-12-02T00:13:00.000Z',
+      interrupted_at: '2026-12-02T00:14:00.000Z', resumed_at: '2026-12-02T00:20:00.000Z', resume_reason: '体調を確認', resumed_by_name: '再開一郎',
+      alternative_measure: '別の乗務員に交代',
+      escalated_to_remote_at: '2026-12-02T00:12:30.000Z', remote_escalation_reason: '血圧計の故障',
+      manager_judgment: 'ng', manager_judgment_reason: '顔色が悪い', manager_judgment_by: 'emp-2',
+      report_submitted_at: '2026-12-02T09:00:00.000Z', report_no_report: false,
+      report_vehicle_road_status: '異常なし', report_driver_alternation: '交替なし',
+      updated_at: '2026-12-02T00:30:00.000Z', completed_at: null,
+    }
+
+    beforeEach(() => {
+      listTenkoSessionsMock.mockResolvedValue(sessionsRes([FULL, S_KUSHIRO]))
+      findTenkoRecordForSessionMock.mockReset()
+      findTenkoRecordForSessionMock.mockResolvedValue({ id: 'r-1', session_id: 'ts-full', instruction: '雪道に注意' })
+      listTenkoIdentityClipsMock.mockReset()
+      listTenkoIdentityClipsMock.mockResolvedValue([])
+    })
+
+    it('★ 表に車番の列を出す (無ければ「—」)', async () => {
+      const wrapper = await mountTenko()
+      const heads = wrapper.findAll('thead th').map((th: any) => th.text())
+      expect(heads.indexOf('車番')).toBe(heads.indexOf('実施場所') + 1)
+      expect(cellTexts(wrapper, 'hub-tenko-vehicle')).toEqual(['長崎 100 あ 12-34', '—'])
+      wrapper.unmount()
+    })
+
+    it('★ 行の展開に点呼の全項目と本人確認の写真を出す (指示事項は点呼の記録から引く)', async () => {
+      const wrapper = await mountTenko({ manager: true })
+      await mainRows(wrapper)[0].findAll('button').find((b: any) => b.text() === '詳細・JSON を表示 (0)')!.trigger('click')
+      await flush()
+      const facts = wrapper.find('[data-testid="hub-tenko-facts"]')
+      const t = facts.text()
+      expect(t).toContain('車両番号: 長崎 100 あ 12-34')
+      expect(t).toContain('(車検証)')
+      expect(t).toContain('疲労: あり')
+      expect(t).toContain('疾病: なし')
+      expect(t).toContain('合格')
+      expect(t).toContain('タイヤ: NG')
+      expect(t).toContain('ブレーキ: OK')
+      expect(facts.find('[data-testid="detail-instruction"]').text()).toContain('雪道に注意')
+      expect(t).toContain('確認日時:')
+      expect(facts.find('[data-testid="detail-escalation"]').text()).toContain('血圧計の故障')
+      expect(facts.find('[data-testid="detail-manager-judgment"]').text()).toContain('NG')
+      expect(facts.find('[data-testid="detail-manager-judgment"]').text()).toContain('佐藤次郎')
+      expect(facts.find('[data-testid="detail-manager-judgment"]').text()).toContain('顔色が悪い')
+      expect(facts.find('[data-testid="detail-report"]').text()).toContain('車両/道路: 異常なし')
+      expect(facts.find('[data-testid="detail-report"]').text()).toContain('交替運転: 交替なし')
+      expect(facts.find('[data-testid="detail-resumed-by"]').text()).toContain('再開一郎')
+      expect(t).toContain('再開理由: 体調を確認')
+      expect(facts.find('[data-testid="detail-cancel-reason"]').text()).toBe('中止の理由アルコール検知')
+      expect(facts.find('[data-testid="detail-interrupted"]').text()).not.toContain('理由: アルコール検知')
+      expect(facts.find('[data-testid="detail-alternative"]').text()).toContain('別の乗務員に交代')
+      expect(findTenkoRecordForSessionMock).toHaveBeenCalledWith(expect.objectContaining({ id: 'ts-full' }), 'tenko-monitor')
+      expect(listTenkoIdentityClipsMock).toHaveBeenCalledWith('ts-full', 'tenko-monitor')
+      expect(facts.find('[data-testid="identity-clips"]').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('★ 「測定詳細」にも点呼の全項目と本人確認の写真を出す', async () => {
+      getMeasurementMock.mockReset()
+      getMeasurementMock.mockResolvedValueOnce(apiMeasurement({ id: 'm-linked' }))
+      const wrapper = await mountTenko()
+      await mainRows(wrapper)[0].findAll('button').find((b: any) => b.text() === '測定詳細')!.trigger('click')
+      await flush()
+      await wrapper.vm.$nextTick()
+      const section = wrapper.findComponent({ name: 'MeasurementDetail' }).find('[data-testid="measurement-detail-tenko"]')
+      expect(section.exists()).toBe(true)
+      expect(section.text()).toContain('雪道に注意')
+      expect(section.text()).toContain('長崎 100 あ 12-34')
+      expect(section.find('[data-testid="identity-clips"]').exists()).toBe(true)
+      expect(listTenkoIdentityClipsMock).toHaveBeenCalledWith('ts-full', 'default')
+      wrapper.unmount()
+    })
+
+    it('ハブの測定タブの「測定詳細」(点呼に結ばれない行) には点呼の節を出さない', async () => {
+      listHubMeasurementsMock.mockResolvedValue({ items: [ROW_WITH_EMPLOYEE], limit: 50, offset: 0, has_more: false })
+      getEmployeesMock.mockResolvedValue([EMPLOYEE])
+      getMeasurementsMock.mockResolvedValueOnce({ measurements: [apiMeasurement()], total: 1, page: 1, per_page: 20 })
+      const wrapper = await mountSuspended(HubMeasurementsViewer)
+      await flush()
+      await wrapper.vm.$nextTick()
+      await mainRows(wrapper)[0].findAll('button').find((b: any) => b.text() === '測定詳細')!.trigger('click')
+      await flush()
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findComponent({ name: 'MeasurementDetail' }).exists()).toBe(true)
+      expect(wrapper.find('[data-testid="measurement-detail-tenko"]').exists()).toBe(false)
+      expect(mainRows(wrapper)[0].text()).toContain('JSON を表示 (1)')
+      expect(mainRows(wrapper)[0].text()).not.toContain('詳細・JSON')
+      wrapper.unmount()
+    })
+
+    it('指示事項: 記録が無ければ「なし」、取れなければ「取得できませんでした」。判定者が一覧に居なければ名前を出さない', async () => {
+      findTenkoRecordForSessionMock.mockResolvedValueOnce(null)
+      listTenkoSessionsMock.mockResolvedValue(sessionsRes([{ ...FULL, manager_judgment: 'ok', manager_judgment_by: 'mgr-x', manager_judgment_reason: null }]))
+      const wrapper = await mountTenko()
+      await mainRows(wrapper)[0].findAll('button').find((b: any) => b.text().includes('JSON を表示'))!.trigger('click')
+      await flush()
+      expect(wrapper.find('[data-testid="detail-instruction"]').text()).toContain('なし')
+      expect(wrapper.find('[data-testid="detail-manager-judgment"]').text()).toBe('運行管理者の判定OK')
+      wrapper.unmount()
+
+      findTenkoRecordForSessionMock.mockRejectedValueOnce(new Error('403'))
+      const w2 = await mountTenko()
+      await mainRows(w2)[0].findAll('button').find((b: any) => b.text().includes('JSON を表示'))!.trigger('click')
+      await flush()
+      expect(w2.find('[data-testid="detail-instruction"]').text()).toContain('指示事項: 取得できませんでした')
+      w2.unmount()
+    })
   })
 
   describe('点呼者の列 (Refs #983)', () => {
@@ -915,28 +1008,6 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
         expect(wrapper.findAll('[data-testid="hub-tenko-executor"]')).toHaveLength(0)
         wrapper.unmount()
       }
-    })
-
-    it('CSV は区分の右に点呼者を出す (どれも無ければ空)', async () => {
-      const saved: string[] = []
-      const createUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((b: Blob | MediaSource) => {
-        void (b as Blob).text().then(t => saved.push(t))
-        return 'blob:csv'
-      })
-      const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-      const wrapper = await mountTenko()
-      await wrapper.find('[data-testid="hub-csv"]').trigger('click')
-      await flush()
-      await flush()
-      await flush()
-      const lines = saved[0]!.replace(/^\uFEFF/, '').trim().split('\r\n')
-      expect(lines[0]).toBe('"受信日時","端末","乗務員","社員番号","区分","点呼者","実施場所","免許 有効期限","アルコール (mg/L)","判定","体温 (℃)"')
-      expect(lines.slice(1).map(l => l.split('","')[5])).toEqual(['運行花子', '再開一郎', '予定三郎', ''])
-      createUrl.mockRestore()
-      revoke.mockRestore()
-      click.mockRestore()
-      wrapper.unmount()
     })
   })
 })
