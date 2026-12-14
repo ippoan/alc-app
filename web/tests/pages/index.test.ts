@@ -22,6 +22,7 @@ import VeinRegistration from '~/components/VeinRegistration.vue'
 import FaceRegistration from '~/components/FaceRegistration.vue'
 import VeinDeviceProfilePanel from '~/components/VeinDeviceProfilePanel.vue'
 import VeinPendingApproval from '~/components/VeinPendingApproval.vue'
+import FacePendingApproval from '~/components/FacePendingApproval.vue'
 import TenkoRemoteTrial from '~/components/TenkoRemoteTrial.vue'
 import TenkoSiteCameras from '~/components/TenkoSiteCameras.vue'
 import TenkoDeskView from '~/components/TenkoDeskView.vue'
@@ -1329,6 +1330,24 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     expect(wrapper.findComponent(VeinPendingApproval).exists()).toBe(true)
   })
 
+  it('★ 未承認の顔もメニューに出て、閉じると通常点呼へ戻る。?tab=face_pending で開ける (Refs ippoan/alc-app#1033)', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    await toggleMenu(wrapper)
+    expect(menuLabels(wrapper)).toContain('未承認の顔')
+    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '未承認の顔')!.trigger('click')
+    await nextTick()
+    const panel = wrapper.findComponent(FacePendingApproval)
+    expect(panel.exists()).toBe(true)
+    expect(panel.props('closeLabel')).toBe('通常点呼に戻る')
+    panel.vm.$emit('close')
+    await nextTick()
+    expect(wrapper.findComponent(FacePendingApproval).exists()).toBe(false)
+    expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
+    wrapper.unmount()
+    wrapper = await mountIndex('/?role=driver&tab=face_pending')
+    expect(wrapper.findComponent(FacePendingApproval).exists()).toBe(true)
+  })
+
   it('★ 運行者のハンバーガーからマイク・カメラのテストを開け、閉じると通常点呼に戻る', async () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
@@ -1788,6 +1807,22 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
       panel.vm.$emit('close')
       await nextTick()
       expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(false)
+      expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
+    })
+
+    it('★ 運行管理者タブのハンバーガーから未承認の顔を開け (運行管理者席の鍵)、閉じると RoleAuthGate に戻る (Refs ippoan/alc-app#1033)', async () => {
+      wrapper = await mountIndex('/?role=manager')
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      expect(wrapper.find('[data-testid="manager-menu-face-pending"]').text()).toBe('未承認の顔')
+      await wrapper.find('[data-testid="manager-menu-face-pending"]').trigger('click')
+      await nextTick()
+      const panel = wrapper.findComponent(FacePendingApproval)
+      expect(panel.exists()).toBe(true)
+      expect(panel.props('scope')).toBe('manager-device')
+      expect(panel.props('closeLabel')).toBe('運行管理者の画面に戻る')
+      panel.vm.$emit('close')
+      await nextTick()
+      expect(wrapper.findComponent(FacePendingApproval).exists()).toBe(false)
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
     })
 

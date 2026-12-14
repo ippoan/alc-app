@@ -31,7 +31,7 @@ export const FACE_TEST_ITEM = { key: 'face_test', label: '顔認証の確認' } 
 export const VEIN_PROFILE_ITEM = { key: 'vein_profile', label: '指静脈の診断' } as const satisfies MenuItem
 
 /**
- * 指静脈の道具 (登録・診断・未承認の承認) と、その先頭に顔の登録 (Refs #975)。運行者の画面と席の画面の両方に、この順で出す。
+ * 指静脈の道具 (登録・診断・未承認の承認) と、その先頭に顔の登録 (Refs #975)、末尾に未承認の顔の承認 (Refs #1033)。運行者の画面と席の画面の両方に、この順で出す。
  * 足すときはここに 1 行足し、各画面でその項目の中身 (開く画面) を置く
  */
 export const VEIN_TOOL_ITEMS = [
@@ -39,6 +39,7 @@ export const VEIN_TOOL_ITEMS = [
   { key: 'vein_register', label: '指静脈の登録' },
   VEIN_PROFILE_ITEM,
   { key: 'vein_pending', label: '未承認の指静脈' },
+  { key: 'face_pending', label: '未承認の顔' },
 ] as const satisfies readonly MenuItem[]
 
 export type VeinToolKey = typeof VEIN_TOOL_ITEMS[number]['key']

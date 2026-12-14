@@ -782,6 +782,21 @@ export async function approveFace(employeeId: string): Promise<ApiEmployee> {
   return request<ApiEmployee>(`/api/employees/${employeeId}/face/approve`, { method: 'PUT' })
 }
 
+/** 運行管理者が端末で確かめた方法 (顔 1:1 / 指静脈 1:N) */
+export type FaceApproverMethod = 'face' | 'vein'
+
+/**
+ * 運行管理者が端末で自分の顔か指静脈を確かめてから、承認待ちの顔を承認する (Refs ippoan/alc-app#1033)。
+ * サーバーは承認者が運行管理者 (manager / admin) で、確かめた方法の登録が承認済みで、自分自身でないことを確かめる。
+ * `faceEmbeddingAt` は一覧で見た版 (撮り直されていたら 409)
+ */
+export async function approveFaceByEmployee(employeeId: string, approverEmployeeId: string, method: FaceApproverMethod, faceEmbeddingAt: string, scope: RequestTokenScope = 'default'): Promise<ApiEmployee> {
+  return request<ApiEmployee>(`/api/employees/${encodeURIComponent(employeeId)}/face/approve-by-employee`, {
+    method: 'POST',
+    body: JSON.stringify({ approver_employee_id: approverEmployeeId, method, face_embedding_at: faceEmbeddingAt }),
+  }, scope)
+}
+
 /** 顔登録を却下 */
 export async function rejectFace(employeeId: string): Promise<ApiEmployee> {
   return request<ApiEmployee>(`/api/employees/${employeeId}/face/reject`, { method: 'PUT' })
@@ -2874,10 +2889,11 @@ export async function fetchFacePhoto(measurementId: string, scope: RequestTokenS
 
 /**
  * 顔の登録のとき撮った社員の顔写真 (`employees.face_photo_url`。Refs ippoan/alc-app#975)。管理者が顔の承認で本人かを見る。
- * 写真が無い・社員が居ないときは null (口は 404)。口は管理者のログイン (画面用) だけに開いている。使い終えたら revokeObjectURL する
+ * 写真が無い・社員が居ないときは null (口は 404)。管理者のログインと、端末の鍵 (「未承認の顔」。Refs ippoan/alc-app#1033) で読める。
+ * 使い終えたら revokeObjectURL する
  */
-export async function fetchEmployeeFacePhoto(employeeId: string): Promise<string | null> {
-  return fetchObjectUrl(`/api/employees/${encodeURIComponent(employeeId)}/face-photo`, 'default')
+export async function fetchEmployeeFacePhoto(employeeId: string, scope: RequestTokenScope = 'default'): Promise<string | null> {
+  return fetchObjectUrl(`/api/employees/${encodeURIComponent(employeeId)}/face-photo`, scope)
 }
 
 /**

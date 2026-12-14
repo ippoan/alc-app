@@ -98,6 +98,7 @@ import {
   unexcludeFromBiometricConsent,
   deleteVeinDeviceExclusion,
   approveVeinByEmployee,
+  approveFaceByEmployee,
   requestVeinFleet,
   requestVeinStudyCheck,
   requestVeinRelearnReset,
@@ -1506,6 +1507,19 @@ describe.skipIf(isLive)('api', () => {
       assertMock(() => {
         expect(mockFetch.mock.calls[0][1].method).toBe('POST')
         expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ approver_employee_id: 'emp-mgr', updated_at: 'v1' })
+      })
+    })
+
+    it.skipIf(isLive)('approveFaceByEmployee は承認者・確かめた方法・版を POST /api/employees/{id}/face/approve-by-employee へ送る (Refs ippoan/alc-app#1033)', async () => {
+      stubOk({ id: TEST_EMPLOYEE_ID, face_approval_status: 'approved' })
+      await callApi(() => approveFaceByEmployee(TEST_EMPLOYEE_ID, 'emp-mgr', 'vein', 'v1'))
+      stubOk({ id: TEST_EMPLOYEE_ID, face_approval_status: 'approved' })
+      await callApi(() => approveFaceByEmployee(TEST_EMPLOYEE_ID, 'emp-mgr', 'face', 'v2', 'manager-device'))
+      assertMock(() => {
+        expect(mockFetch.mock.calls[0][0]).toBe(`https://api.example.com/api/employees/${TEST_EMPLOYEE_ID}/face/approve-by-employee`)
+        expect(mockFetch.mock.calls[0][1].method).toBe('POST')
+        expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ approver_employee_id: 'emp-mgr', method: 'vein', face_embedding_at: 'v1' })
+        expect(JSON.parse(mockFetch.mock.calls[1][1].body)).toEqual({ approver_employee_id: 'emp-mgr', method: 'face', face_embedding_at: 'v2' })
       })
     })
 
