@@ -352,6 +352,10 @@ path = "app/utils/appConsoleCapture.ts"
 branches = true
 
 [[files]]
+path = "app/utils/diag-send.ts"
+branches = true
+
+[[files]]
 path = "app/utils/serialDiagLog.ts"
 branches = true
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { flushDiagOutbox } from '~/composables/useDiagUpload'
+import { sendDiagNow } from '~/utils/diag-send'
 import { KIOSK_REMOTE_LOG_REASON } from '~/utils/kiosk-remote'
 
 /**
@@ -12,18 +12,9 @@ const veinLog = useVeinLogUpload()
 const sending = ref(false)
 const result = ref('')
 
-function hhmm(): string {
-  return new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-}
-
 async function send() {
   sending.value = true
-  const r = await flushDiagOutbox(String(useRuntimeConfig().public.signalingUrl), { withHistory: true })
-  result.value = !r
-    ? `${hhmm()} 送るログなし`
-    : r.failed
-      ? `${hhmm()} 送れませんでした (${r.sent} 行は送信済み)`
-      : `${hhmm()} ${r.sent} 行 送信 (${r.deviceId})`
+  result.value = await sendDiagNow(String(useRuntimeConfig().public.signalingUrl))
   // 指静脈の行 (Vein Station の行と PC VEIN の行) も R2 の device-log へ今すぐ上げる。Vein Station がつながっていなければ飛ばす
   if (veinSerial.isConnected.value) {
     result.value += await veinLog.upload(KIOSK_REMOTE_LOG_REASON) ? ' / R2 にも送りました' : ' / R2 へは送れませんでした'

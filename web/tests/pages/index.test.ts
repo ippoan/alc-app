@@ -35,6 +35,7 @@ import ManagerDashboard from '~/components/ManagerDashboard.vue'
 import TenkoKiosk from '~/components/TenkoKiosk.vue'
 import KioskCamView from '~/components/KioskCamView.vue'
 import MediaDeviceTest from '~/components/MediaDeviceTest.vue'
+import FaceTestPanel from '~/components/FaceTestPanel.vue'
 import { clearDevDeviceMark, isDevDevice, noteDeviceToken, DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
 import { devDeviceJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
 
@@ -1347,6 +1348,26 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     expect(wrapper.findComponent(MediaDeviceTest).exists()).toBe(true)
   })
 
+  it('★ 運行者のハンバーガーから顔認証の確認を開け、閉じると通常点呼に戻る (Refs ippoan/alc-app#1015)', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    await toggleMenu(wrapper)
+    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '顔認証の確認')!.trigger('click')
+    await nextTick()
+    const panel = wrapper.findComponent(FaceTestPanel)
+    expect(panel.exists()).toBe(true)
+    expect(panel.props('closeLabel')).toBe('通常点呼に戻る')
+    expect(panel.props('scope')).toBeUndefined()
+    panel.vm.$emit('close')
+    await nextTick()
+    expect(wrapper.findComponent(FaceTestPanel).exists()).toBe(false)
+    expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
+  })
+
+  it('?tab=face_test で開ける', async () => {
+    wrapper = await mountIndex('/?role=driver&tab=face_test')
+    expect(wrapper.findComponent(FaceTestPanel).exists()).toBe(true)
+  })
+
   it('★ この拠点のカメラは、拡張に担当カメラがある PC のメニューにだけ出て、選ぶと KioskCamView', async () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
@@ -1804,6 +1825,27 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
       panel.vm.$emit('close')
       await nextTick()
       expect(wrapper.findComponent(MediaDeviceTest).exists()).toBe(false)
+      expect(wrapper.findComponent(homeComponent).exists()).toBe(true)
+    })
+
+    it.each([
+      ['manager', '運行管理者の画面', RoleAuthGate],
+      ['tenko_desk', '点呼受付の画面', TenkoDeskView],
+    ] as const)('★ %s の席のハンバーガーから顔認証の確認を開け (席の鍵)、戻ると%s (Refs ippoan/alc-app#1015)', async (role, home, homeComponent) => {
+      wrapper = await mountIndex(`/?role=${role}`)
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      expect(wrapper.find('[data-testid="manager-menu-face-test"]').text()).toBe('顔認証の確認')
+      await wrapper.find('[data-testid="manager-menu-face-test"]').trigger('click')
+      await nextTick()
+      const panel = wrapper.findComponent(FaceTestPanel)
+      expect(panel.exists()).toBe(true)
+      expect(panel.props('scope')).toBe('manager-device')
+      expect(panel.props('closeLabel')).toBe(`${home}に戻る`)
+      expect(wrapper.findComponent(homeComponent).exists()).toBe(false)
+
+      panel.vm.$emit('close')
+      await nextTick()
+      expect(wrapper.findComponent(FaceTestPanel).exists()).toBe(false)
       expect(wrapper.findComponent(homeComponent).exists()).toBe(true)
     })
 
