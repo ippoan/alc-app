@@ -25,6 +25,7 @@
  *   {@link resendCamHostToken} ですぐ渡し直す (`useCamExtension` が `cam_status` の「鍵なし」を見て呼ぶ)。
  * - `chrome.runtime.sendMessage` が無いブラウザ (拡張が入っていない・Chrome 以外) では、
  *   鍵を取りにも行かず静かに何もしない。拡張が無いときの送信の失敗も握りつぶす。
+ * - Win7 の席 (Chrome 109、`isWindows7`) でも鍵を取りに行かない (拠点カメラを見られないため)。
  *
  * 動かすのは点呼の画面 (`pages/index.vue`。ロールタブに関わらず) で、上の機体のどれかが繋がっている間だけ。
  * storage には書かない (メモリと拡張への受け渡しだけ)。トークンはログに出さない。
@@ -36,6 +37,7 @@ import { watch, type Ref } from 'vue'
 import { signAlarmDeviceNonce } from '~/utils/alarm-sign'
 import { withTimeout, AUTH_WORKER_FETCH_TIMEOUT_MS } from '~/utils/fetch-timeout'
 import { ALC_CAM_EXTENSION_ID, extensionSendMessage, swallowLastError, type ExtensionSendMessage } from '~/utils/alc-cam-extension'
+import { isWindows7 } from '~/utils/legacy-browser'
 
 /** auth-worker が拠点 PC の拡張に割り当てた用途。nonce (query) と token (body) の両方で使う。 */
 export const CAM_HOST_KEY_USAGE = 'cam-host'
@@ -100,6 +102,10 @@ function warnFailure(stage: string, status: number | null): void {
 
 export function useCamHostToken(): void {
   if (installed) return
+  // Win7 の席 (Chrome 109) は拠点カメラと ICE が通らず (`legacy-browser.ts`)、鍵を渡しても見られない。
+  // 運行管理者席の鍵では cam-host が 401 になり、RETRY_MS ごとの取り直しが auth-worker の DO を
+  // 叩き続けていた (1 日約 1.4k 回、2026-12 実測) ので、鍵を取りにも行かない
+  if (isWindows7()) return
   installed = true
 
   const config = useRuntimeConfig()

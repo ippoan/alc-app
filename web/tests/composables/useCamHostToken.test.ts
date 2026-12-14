@@ -202,6 +202,19 @@ describe('useCamHostToken', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('Win7 の席 (Chrome 109) では拡張があっても鍵を取りに行かない', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36' })
+    const fetchMock = stubFetch()
+    const { useCamHostToken, getCamHostToken } = await load()
+    useCamHostToken()
+    connect('vein')
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(getDeviceJwt).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(sendMessage).not.toHaveBeenCalled()
+    expect(getCamHostToken()).toBeNull()
+  })
+
   it('拡張が無くて sendMessage が throw しても静かに次の取り直しを予約する', async () => {
     sendMessage.mockImplementation(() => { throw new Error('Could not establish connection') })
     stubFetch(2)
