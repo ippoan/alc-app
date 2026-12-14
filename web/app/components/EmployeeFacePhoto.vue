@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { RequestTokenScope } from '~/utils/api'
 import { fetchEmployeeFacePhoto } from '~/utils/api'
 
 /**
@@ -6,7 +7,7 @@ import { fetchEmployeeFacePhoto } from '~/utils/api'
  *
  * `auto` なら出たときに読む。そうでなければ「写真」を押したときに読む (一覧の全員ぶんを一度に読まない)。
  * 写真が無い (`hasPhoto` が偽) ときは読まずに「写真なし」。読めなかったときは「写真を読めません」
- * (口は管理者のログインだけに開いているので、運行管理者席の鍵だけの画面では読めない)。
+ * 端末の「未承認の顔」では端末の鍵 (`scope`) で読む (Refs ippoan/alc-app#1033)。
  */
 const props = withDefaults(defineProps<{
   employeeId: string
@@ -14,7 +15,9 @@ const props = withDefaults(defineProps<{
   hasPhoto: boolean
   /** 出たときに読む (偽なら「写真」を押したときに読む) */
   auto?: boolean
-}>(), { auto: true })
+  /** 送る鍵 (端末の画面では端末の鍵) */
+  scope?: RequestTokenScope
+}>(), { auto: true, scope: 'default' })
 
 const url = ref<string | null>(null)
 const state = ref<'idle' | 'loading' | 'shown' | 'failed'>('idle')
@@ -23,7 +26,7 @@ let unmounted = false
 async function load(): Promise<void> {
   if (!props.hasPhoto || state.value === 'loading') return
   state.value = 'loading'
-  const got = await fetchEmployeeFacePhoto(props.employeeId)
+  const got = await fetchEmployeeFacePhoto(props.employeeId, props.scope)
   if (unmounted) {
     if (got) URL.revokeObjectURL(got)
     return

@@ -142,7 +142,7 @@ onMounted(() => {
 })
 
 // --- 運行者サブタブ ---
-type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'cam_mine' | 'inspection' | 'media_test' | 'face_test'
+type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'cam_mine' | 'inspection' | 'media_test' | 'face_test'
 const driverSubTab = ref<DriverSubTab>(
   route.query.tab === 'tenko' ? 'tenko'
   : route.query.tab === 'demo' ? 'demo'
@@ -170,6 +170,8 @@ const driverSubTab = ref<DriverSubTab>(
   : route.query.tab === 'vein_profile' ? 'vein_profile'
   // 未承認の指静脈 (運行管理者がこの端末で指を置いて承認する)
   : route.query.tab === 'vein_pending' ? 'vein_pending'
+  // 未承認の顔 (運行管理者がこの端末で指か顔で確かめて承認する。Refs ippoan/alc-app#1033)
+  : route.query.tab === 'face_pending' ? 'face_pending'
   // マイク・カメラのテスト (どの端末でも開ける)
   : route.query.tab === 'media_test' ? 'media_test'
   // 顔認証の確認 (どの端末でも開ける)
@@ -355,7 +357,7 @@ const menuOpen = ref(false)
 // 点呼受付 (受ける側) の画面にも同じメニューを出す。そこでは 'dashboard' が点呼受付の画面で、
 // 「遠隔点呼の試験」('remote_trial') が足される。「拠点カメラ」('cameras') は両方の画面に出す (席の鍵で見られるカメラの一覧)
 // 「未承認の指静脈」('vein_pending') は運行管理者が席の機体で指を置いて承認する (血圧の画面と同じ画面)
-type ManagerView = 'dashboard' | 'device' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'remote_trial' | 'cameras' | 'media_test' | 'face_test'
+type ManagerView = 'dashboard' | 'device' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'remote_trial' | 'cameras' | 'media_test' | 'face_test'
 const managerMenuOpen = ref(false)
 const managerView = ref<ManagerView>('dashboard')
 /** 席の画面のメニューの項目。指静脈の道具とデバイス設定は運行者の画面と共通の表から */
@@ -736,6 +738,10 @@ function onRoleTabClick(role: RoleTab) {
           <div v-if="driverSubTab === 'vein_pending'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
             <VeinPendingApproval close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
           </div>
+          <!-- 未承認の顔 (運行管理者が指か顔で確かめて承認。Refs ippoan/alc-app#1033)。閉じたら通常点呼へ -->
+          <div v-if="driverSubTab === 'face_pending'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
+            <FacePendingApproval close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
+          </div>
           <!-- マイク・カメラのテスト (通話と同じ機器を開いて確かめる)。閉じたら通常点呼へ -->
           <div v-if="driverSubTab === 'media_test'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
             <MediaDeviceTest close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
@@ -818,6 +824,10 @@ function onRoleTabClick(role: RoleTab) {
     <!-- 未承認の指静脈 (血圧の画面と同じ画面。運行管理者が席の機体で指を置いて承認)。閉じたら運行管理者の画面へ -->
     <div v-if="showSeatMenu && managerView === 'vein_pending'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
       <VeinPendingApproval scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
+    </div>
+    <!-- 未承認の顔 (運行管理者が席の機体の指か顔で確かめて承認。Refs ippoan/alc-app#1033)。閉じたら運行管理者の画面へ -->
+    <div v-if="showSeatMenu && managerView === 'face_pending'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
+      <FacePendingApproval scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
     </div>
     <!-- マイク・カメラのテスト (通話と同じ機器を開いて確かめる)。閉じたら席の画面へ -->
     <div v-if="showSeatMenu && managerView === 'media_test'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
