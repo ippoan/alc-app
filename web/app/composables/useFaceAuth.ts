@@ -78,11 +78,13 @@ export function useFaceAuth() {
     }
 
     let similarity = cosineSimilarity(embArr, stored)
+    let detail: Pick<FaceAuthResult, 'unmasked' | 'masked'> = {}
     if (opts?.includeMasked) {
       const masked = await getMaskedFaceDescriptor(employeeId, FACE_MODEL_VERSION)
       const maskedSim = masked ? cosineSimilarity(embArr, masked) : null
       const hit = maskedSim !== null && maskedSim > similarity ? 'masked' : 'unmasked'
       console.log(`[FaceAuth] verify: unmasked=${similarity.toFixed(4)} masked=${maskedSim === null ? '-' : maskedSim.toFixed(4)} hit=${hit}`)
+      detail = { unmasked: similarity, masked: maskedSim }
       if (hit === 'masked') similarity = maskedSim!
     }
     else {
@@ -92,6 +94,7 @@ export function useFaceAuth() {
     return {
       verified: similarity >= THRESHOLD,
       similarity,
+      ...detail,
     }
   }
 

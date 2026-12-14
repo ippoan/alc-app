@@ -134,8 +134,8 @@ describe('FaceAuth — 目を閉じても札を NG にしない', () => {
     return card.classes().includes('bg-green-600')
   }
   const guideText = (wrapper: Awaited<ReturnType<typeof mountLive>>) => wrapper.findAll('.text-3xl > div').map(d => d.text())
-  /** 基準をとる 5 枚 (位置・特徴量とも OK) */
-  const collect = () => Array.from({ length: 5 }, () => frame())
+  /** 基準をとる 1 枚 (位置・特徴量とも OK) */
+  const collect = () => [frame()]
 
   it('★ 特徴量の札が NG の間は「目を閉じて」に進まない。届いたら進む', async () => {
     emb.value = null
@@ -155,16 +155,18 @@ describe('FaceAuth — 目を閉じても札を NG にしない', () => {
     await feed(...collect())
     expect(guideText(wrapper)[0]).toBe('目を閉じてください')
     const shaky = { size: 300, score: 0.2, facing: 'facing left' }
-    await feed(frame({ ...shaky, open: 0.5 }))
+    await feed(frame({ ...shaky, open: 0.9 }))
     for (const label of ['顔検出', '信頼度', '顔サイズ', '正面向き', '特徴量']) expect(ok(wrapper, label)).toBe(true)
     expect(guideText(wrapper)).toEqual(['目を閉じてください', '距離 OK'])
+    // 閉じた目 1 枚で「開けて」へ
     await feed(frame({ ...shaky, open: 0.5 }))
     expect(guideText(wrapper)).toEqual(['目を開けてください', '距離 OK'])
-    // 顔が一瞬消えても札は保つ (1 秒以内に戻ればやり直さない)
+    // 顔が消えても札は保ち、やり直さない
     await feed({ face: [], gesture: [] })
     expect(ok(wrapper, '顔検出')).toBe(false)
     expect(ok(wrapper, '信頼度')).toBe(true)
-    await feed(frame({ size: 460, open: 1 }), frame({ size: 460, open: 1 }))
+    expect(guideText(wrapper)[0]).not.toBe('目を閉じてください')
+    await feed(frame({ size: 460, open: 1 }))
     expect(ok(wrapper, '目を閉じる')).toBe(true)
     expect(ok(wrapper, '顔サイズ')).toBe(true)
     wrapper.unmount()
@@ -180,9 +182,43 @@ describe('FaceAuth — 目を閉じても札を NG にしない', () => {
     wrapper.unmount()
   })
 
+  it('★ [FaceAuth:eye] は段が変わったときと、閉じて・開けての間の 1 秒ごとの集計だけ出す', async () => {
+    let clock = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    const log = vi.mocked(console.log)
+    const eyeLines = () => log.mock.calls.map(c => c[0]).filter((l): l is string => typeof l === 'string' && l.startsWith('[FaceAuth:eye]'))
+    const wrapper = await mountLive()
+    // 位置が合わない間は段を進めず、何も出さない
+    await feed(frame({ size: 300 }))
+    expect(eyeLines()).toEqual([])
+    await feed(...collect())
+    expect(eyeLines()).toEqual(['[FaceAuth:eye] phase=collect→close ref=1.000 r=1.00 ear=-'])
+    // 顔なし・顔 2 つ・目が取れない・開いた目。1 秒たつまでは出さない
+    const noMesh = { face: [{ score: 0.99, box: [0, 0, 420, 420] }], gesture: [{ gesture: 'facing center' }] }
+    await feed({ face: [], gesture: [] }, frame({ faces: 2, open: 0.9 }), noMesh, frame({ open: 0.9, size: 410, score: 0.5 }))
+    expect(eyeLines()).toHaveLength(1)
+    clock = 1000
+    await feed(frame({ open: 0.95 }))
+    expect(eyeLines()[1]).toBe('[FaceAuth:eye] phase=close n=6 noface=1 multi=1 nan=1 rMin=0.90 rMax=1.00 earMin=- earMax=- size=410-420 score=0.50-0.99 ms=167')
+    // ms は 1 コマの平均 (検出を待つ間に時計を進めたので、そのコマが 1000ms)
+    // 閉じた目 1 枚で open へ。段が変わったら集計は数え直す
+    await feed(frame({ open: 0.5 }))
+    expect(eyeLines()[2]).toBe('[FaceAuth:eye] phase=close→open ref=1.000 r=0.50 ear=-')
+    clock = 2000
+    await feed(frame({ open: 0.6 }))
+    expect(eyeLines()[3]).toBe('[FaceAuth:eye] phase=open n=2 noface=0 multi=0 nan=0 rMin=0.50 rMax=0.60 earMin=- earMax=- size=420-420 score=0.99-0.99 ms=500')
+    await feed(frame())
+    expect(eyeLines()[4]).toBe('[FaceAuth:eye] phase=open→done ref=1.000 r=1.00 ear=-')
+    // done の後は集計を出さない
+    clock = 5000
+    await feed(frame(), frame())
+    expect(eyeLines()).toHaveLength(5)
+    wrapper.unmount()
+  })
+
   it('★ done の後は通常の評価に戻り、範囲外なら NG', async () => {
     const wrapper = await mountLive()
-    await feed(...collect(), frame({ open: 0.5 }), frame({ open: 0.5 }), frame(), frame())
+    await feed(...collect(), frame({ open: 0.5 }), frame())
     expect(ok(wrapper, '目を閉じる')).toBe(true)
     await feed(frame({ size: 300, score: 0.2, facing: 'facing left' }))
     expect(ok(wrapper, '顔サイズ')).toBe(false)

@@ -19,6 +19,10 @@ describe('appConsoleCapture', () => {
     // 通話の音量 (Refs #870)。運転者の端末からも device-log に上がる
     expect(appLogLine('log', ['[call-rec] level side=driver mic=-30 remote=none remoteMax5s=none']))
       .toBe('log [call-rec] level side=driver mic=-30 remote=none remoteMax5s=none')
+    // 顔認証の目の段 (Refs #1015)。1 コマごとの [FaceAuth] は写さない
+    expect(appLogLine('log', ['[FaceAuth:eye] phase=collect→close ref=0.312 r=1.00 ear=0.28']))
+      .toBe('log [FaceAuth:eye] phase=collect→close ref=0.312 r=1.00 ear=0.28')
+    expect(appLogLine('log', ['[FaceAuth] 12ms [] eye=0.3'])).toBeNull()
     expect(appLogLine('log', [{ a: 1 }])).toBeNull()
     expect(appLogLine('log', [])).toBeNull()
   })

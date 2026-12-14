@@ -258,6 +258,7 @@ describe('useFaceAuth', () => {
       const result = await verify('emp-1', VIDEO, masked)
       expect(mockGetMasked).not.toHaveBeenCalled()
       expect(result.verified).toBe(false)
+      expect(result).not.toHaveProperty('masked')
     })
 
     it('★ includeMasked: マスクありに合えばその一致度で通し、どちらに当たったかをログに出す', async () => {
@@ -270,6 +271,9 @@ describe('useFaceAuth', () => {
       expect(result.verified).toBe(true)
       expect(result.similarity).toBeCloseTo(1.0, 4)
       expect(log.mock.calls.some(c => String(c[0]).includes('hit=masked'))).toBe(true)
+      // 顔認証の確認の画面に出す、それぞれの一致度
+      expect(result.masked).toBeCloseTo(1.0, 4)
+      expect(result.unmasked).toBeLessThan(result.masked!)
     })
 
     it('includeMasked: マスクなしの方が近ければマスクなしの一致度', async () => {
@@ -288,6 +292,7 @@ describe('useFaceAuth', () => {
       const { verify } = useFaceAuth()
       const result = await verify('emp-1', VIDEO, masked, { includeMasked: true })
       expect(result.verified).toBe(false)
+      expect(result.masked).toBeNull()
       expect(log.mock.calls.some(c => String(c[0]).includes('masked=- hit=unmasked'))).toBe(true)
     })
 

@@ -28,6 +28,8 @@ export const APP_LOG_TAGS = [
   '[call-rec]',
   // 運行管理者席で、端末にだけある顔を席の鍵で上げた結果。上がらなかった原因を後から追う (Refs #975)
   '[FaceSync:seat]',
+  // 顔認証の「目を閉じて → 開けて」の段の変化・1 秒ごとの集計・照合の結果。目を閉じても進まない原因を後から追う (Refs #1015)
+  '[FaceAuth:eye]',
 ] as const
 
 const LEVELS = ['log', 'info', 'warn', 'error'] as const

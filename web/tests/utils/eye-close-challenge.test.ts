@@ -1,132 +1,166 @@
 import { describe, it, expect } from 'vitest'
 import {
-  EYE_BASELINE_FRAMES, EYE_CLOSE_RATIO, EYE_CLOSE_TIMEOUT_MS, EYE_REOPEN_RATIO, EYE_REOPEN_RECUE_MS, EYE_STREAK_FRAMES, EYE_UNGATED_RESET_MS,
-  initialEyeChallenge, stepEyeChallenge, type EyeChallengeState, type EyeCue,
+  EYE_CLOSE_RATIO,
+  EYE_REOPEN_RATIO,
+  EYE_REOPEN_RECUE_MS,
+  eyeAspectRatio,
+  initialEyeChallenge,
+  stepEyeChallenge,
+  type EyeChallengeState,
+  type EyeCue,
+  type EyeFrame,
 } from '~/utils/eye-close-challenge'
 
-// 「目を閉じて → 合図で開けて」(Refs ippoan/alc-app#975)。目の開き具合は合成値 (開 0.30 / 閉 0.12)
+/**
+ * 「目を閉じて → 開けて」(Refs ippoan/alc-app#975, #1015)。開いた目 1 枚 → 閉じた目 1 枚 → 開いた目 1 枚で済ませ、
+ * 閉じて・開けての間は顔を見失っても・顔が 2 つ映っても・時間がたってもやり直さない
+ */
 
-const OPEN = 0.30
-const CLOSED = 0.12
-const DT = 250 // 約 4fps
+const REF = 0.3
+function f(o: Partial<EyeFrame> & { t: number }): EyeFrame {
+  return { open: REF, gated: true, present: true, ...o }
+}
 
-/** 開き具合を順に流し、最後の状態と出た合図を返す。gated は既定 true、時刻は DT ずつ進む */
-function run(opens: Array<number | { open: number, gated?: boolean, t?: number }>, start: { state?: EyeChallengeState, t?: number } = {}) {
-  let state = start.state ?? initialEyeChallenge()
-  let t = start.t ?? 0
+/** フレームを順に流し、最後の状態と出た合図を返す */
+function run(frames: EyeFrame[], from: EyeChallengeState = initialEyeChallenge()) {
+  let state = from
   const cues: EyeCue[] = []
-  for (const o of opens) {
-    const f = typeof o === 'number' ? { open: o } : o
-    t = f.t ?? t + DT
-    const r = stepEyeChallenge(state, { open: f.open, gated: f.gated ?? true, t })
+  for (const frame of frames) {
+    const r = stepEyeChallenge(state, frame)
     state = r.state
     if (r.cue) cues.push(r.cue)
   }
-  return { state, cues, t }
+  return { state, cues }
 }
 
-const repeat = (v: number, n: number) => Array.from({ length: n }, () => v)
-
-describe('eye-close-challenge', () => {
-  it('初期値 (実機で決め直す)', () => {
-    expect([EYE_CLOSE_RATIO, EYE_REOPEN_RATIO, EYE_BASELINE_FRAMES, EYE_STREAK_FRAMES]).toEqual([0.8, 0.85, 5, 2])
-    expect([EYE_CLOSE_TIMEOUT_MS, EYE_REOPEN_RECUE_MS, EYE_UNGATED_RESET_MS]).toEqual([8000, 3000, 1000])
-  })
-
-  it('★ 開 ×5 → 閉 ×2 → 開 ×2 で done。合図は close 1 回・open 1 回', () => {
-    const { state, cues } = run([...repeat(OPEN, 5), CLOSED, CLOSED, OPEN, OPEN])
+describe('stepEyeChallenge', () => {
+  it('★ 開 1 → 閉 1 → 開 1 で done。合図は close・open が 1 回ずつ', () => {
+    const { state, cues } = run([
+      f({ t: 0 }),
+      f({ t: 100, open: REF * 0.5 }),
+      f({ t: 200, open: REF }),
+    ])
     expect(state.phase).toBe('done')
+    expect(state.ref).toBe(REF)
     expect(cues).toEqual(['close', 'open'])
   })
 
-  it('基準が 5 枚そろうまでは collect、そろった瞬間に close の合図', () => {
-    expect(run(repeat(OPEN, 4)).state.phase).toBe('collect')
-    const r = run(repeat(OPEN, 5))
-    expect(r.state.phase).toBe('close')
-    expect(r.state.baseline).toBe(OPEN)
-    expect(r.cues).toEqual(['close'])
+  it('collect: gated でない開眼・目が取れないフレームでは基準を取らない', () => {
+    const { state, cues } = run([
+      f({ t: 0, gated: false }),
+      f({ t: 10, open: Number.NaN }),
+      f({ t: 20, open: 0 }),
+    ])
+    expect(state).toEqual(initialEyeChallenge())
+    expect(cues).toEqual([])
+    const next = stepEyeChallenge(state, f({ t: 30 }))
+    expect(next.state).toMatchObject({ phase: 'close', ref: REF, cuedAt: 30, lastRatio: 1 })
+    expect(next.cue).toBe('close')
   })
 
-  it('閉じた 1 枚だけ (普通のまばたき) では open の段に進まない', () => {
-    const { state, cues } = run([...repeat(OPEN, 5), CLOSED, OPEN, OPEN, CLOSED, OPEN])
+  it('★ 顔なし・顔 2 つ・NaN が 60 秒続いても段と ref を保つ (close・open とも)', () => {
+    const lost = (t0: number) => Array.from({ length: 600 }, (_, i) => {
+      const t = t0 + i * 100
+      return i % 3 === 0 ? f({ t, present: false, gated: false, open: Number.NaN })
+        : i % 3 === 1 ? f({ t, present: false, gated: false, open: REF * 0.5 })
+          : f({ t, open: Number.NaN })
+    })
+    const close = run([f({ t: 0 }), ...lost(100)])
+    expect(close.state.phase).toBe('close')
+    expect(close.state.ref).toBe(REF)
+    // 戻ってきた閉じた目 1 枚で進む
+    const open = run([f({ t: 60_200, open: REF * 0.5 }), ...lost(60_300)], close.state)
+    expect(open.state.phase).toBe('open')
+    expect(open.state.ref).toBe(REF)
+    expect(run([f({ t: 200_000 })], open.state).state.phase).toBe('done')
+  })
+
+  it('★ 顔が 2 つのフレームの目では進まない', () => {
+    const { state } = run([
+      f({ t: 0 }),
+      f({ t: 100, present: false, open: REF * 0.1 }),
+    ])
     expect(state.phase).toBe('close')
-    expect(cues).toEqual(['close'])
+    const open = run([f({ t: 200, open: REF * 0.5 }), f({ t: 300, present: false, open: REF })], state)
+    expect(open.state.phase).toBe('open')
   })
 
-  it('閉じたまま開けなければ 3 秒で open をもう一度言い、さらに 3 秒で collect に戻る', () => {
-    const closed = run([...repeat(OPEN, 5), CLOSED, CLOSED])
-    expect(closed.state.phase).toBe('open')
-    const openAt = closed.t
-    // 3 秒手前までは言い直さない
-    const before = run([{ open: CLOSED, t: openAt + EYE_REOPEN_RECUE_MS - 1 }], { state: closed.state, t: openAt })
-    expect(before.cues).toEqual([])
-    const recue = run([{ open: CLOSED, t: openAt + EYE_REOPEN_RECUE_MS }], { state: closed.state, t: openAt })
-    expect(recue.cues).toEqual(['open'])
-    expect(recue.state.phase).toBe('open')
-    // 言い直しは 1 回だけ
-    const again = run([{ open: CLOSED, t: openAt + EYE_REOPEN_RECUE_MS + 500 }], { state: recue.state })
-    expect(again.cues).toEqual([])
-    const reset = run([{ open: CLOSED, t: openAt + EYE_REOPEN_RECUE_MS * 2 }], { state: recue.state })
-    expect(reset.state).toEqual(initialEyeChallenge())
-  })
-
-  it('「閉じて」から 8 秒閉じなければ collect に戻る', () => {
-    const c = run(repeat(OPEN, 5))
-    const still = run([{ open: OPEN, t: c.t + EYE_CLOSE_TIMEOUT_MS - 1 }], { state: c.state })
-    expect(still.state.phase).toBe('close')
-    const reset = run([{ open: OPEN, t: c.t + EYE_CLOSE_TIMEOUT_MS }], { state: c.state })
-    expect(reset.state).toEqual(initialEyeChallenge())
-  })
-
-  it('基準は中央値: 最初の 1 枚だけ低い・高いは吸収する', () => {
-    expect(run([CLOSED, OPEN, OPEN, OPEN, OPEN]).state.baseline).toBe(OPEN)
-    expect(run([0.9, OPEN, OPEN, OPEN, OPEN]).state.baseline).toBe(OPEN)
-  })
-
-  it('開いたまま ±5% の揺れが 50 枚続いても close の段のまま', () => {
-    const jitter = Array.from({ length: 50 }, (_, i) => OPEN * (i % 2 ? 1.05 : 0.95))
-    const { state, cues } = run([...repeat(OPEN, 5), ...jitter.map((open, i) => ({ open, t: 1250 + i * 100 }))])
+  it('閉じ具合が EYE_CLOSE_RATIO 以上なら閉じたことにしない。基準は上げない', () => {
+    const { state } = run([
+      f({ t: 0 }),
+      f({ t: 100, open: REF * EYE_CLOSE_RATIO }),
+      f({ t: 200, open: REF * 2 }),
+    ])
     expect(state.phase).toBe('close')
-    expect(cues).toEqual(['close'])
+    expect(state.ref).toBe(REF)
+    expect(state.lastRatio).toBe(2)
   })
 
-  it('開き具合が閉じと開きの間 (しきい値の間) では open の段で数えない', () => {
-    const { state } = run([...repeat(OPEN, 5), CLOSED, CLOSED, OPEN * 0.7, OPEN * 0.7])
+  it('★ r が 0.8〜0.85 の間では open が終わらない', () => {
+    const { state } = run([
+      f({ t: 0 }),
+      f({ t: 100, open: REF * 0.5 }),
+      f({ t: 200, open: REF * 0.82 }),
+      f({ t: 300, open: REF * (EYE_REOPEN_RATIO - 0.01) }),
+    ])
     expect(state.phase).toBe('open')
-    expect(state.streak).toBe(0)
   })
 
-  it('顔の位置が外れたフレームの落ち込みは数えない。1 秒未満なら段を保つ', () => {
-    const c = run(repeat(OPEN, 5))
-    const { state } = run([{ open: CLOSED, gated: false }, { open: CLOSED, gated: false }, OPEN, CLOSED, OPEN], { state: c.state, t: c.t })
-    expect(state.phase).toBe('close')
-    expect(state.ungatedSince).toBeNull()
+  it('★ 3 秒ごとに言い直すが段は変わらない (close・open とも。顔が無いフレームでも)', () => {
+    const close = run([
+      f({ t: 0 }),
+      f({ t: EYE_REOPEN_RECUE_MS - 1 }),
+      f({ t: EYE_REOPEN_RECUE_MS, present: false, open: Number.NaN }),
+      f({ t: EYE_REOPEN_RECUE_MS * 2 }),
+    ])
+    expect(close.cues).toEqual(['close', 'close', 'close'])
+    expect(close.state.phase).toBe('close')
+    expect(close.state.cuedAt).toBe(EYE_REOPEN_RECUE_MS * 2)
+
+    const t0 = 10_000
+    const open = run([
+      f({ t: t0, open: REF * 0.5 }),
+      f({ t: t0 + EYE_REOPEN_RECUE_MS, open: REF * 0.5 }),
+      f({ t: t0 + EYE_REOPEN_RECUE_MS * 3 }),
+    ], close.state)
+    expect(open.cues).toEqual(['open', 'open'])
+    expect(open.state.phase).toBe('done')
   })
 
-  it('顔の位置が 1 秒以上外れたら collect に戻る (合図は出さない)', () => {
-    const c = run([...repeat(OPEN, 5), CLOSED, CLOSED])
-    const r = run([{ open: Number.NaN, gated: false, t: c.t + 100 }, { open: Number.NaN, gated: false, t: c.t + 100 + EYE_UNGATED_RESET_MS }], { state: c.state })
-    expect(r.state).toEqual(initialEyeChallenge())
-    expect(r.cues).toEqual([])
+  it('done の後は何が来ても変わらない', () => {
+    const { state } = run([f({ t: 0 }), f({ t: 1, open: REF * 0.5 }), f({ t: 2 })])
+    const after = stepEyeChallenge(state, f({ t: 99_999, open: REF * 0.1, present: false }))
+    expect(after.state).toBe(state)
+    expect(after.cue).toBeUndefined()
   })
+})
 
-  it('done の後は顔が外れても done のまま', () => {
-    const d = run([...repeat(OPEN, 5), CLOSED, CLOSED, OPEN, OPEN])
-    const r = run([{ open: 0, gated: false }, { open: 0, gated: false, t: d.t + 5000 }, CLOSED], { state: d.state, t: d.t })
-    expect(r.state.phase).toBe('done')
-    expect(r.cues).toEqual([])
-  })
-
-  it('NaN・0・Infinity のフレームは状態を変えない', () => {
-    const c = run([...repeat(OPEN, 5), CLOSED])
-    for (const open of [Number.NaN, 0, -1, Number.POSITIVE_INFINITY]) {
-      expect(stepEyeChallenge(c.state, { open, gated: true, t: c.t + 10 }).state).toBe(c.state)
+describe('eyeAspectRatio', () => {
+  /** 目の幅 w・高さ h の 468 点 (両目とも同じ形) */
+  function mesh(w: number, h: number) {
+    const m: number[][] = Array.from({ length: 468 }, () => [0, 0, 0])
+    for (const [p1, p2, p3, p4, p5, p6] of [[33, 160, 158, 133, 153, 144], [362, 385, 387, 263, 373, 380]] as const) {
+      m[p1] = [0, 0]
+      m[p4] = [w, 0]
+      m[p2] = [w / 3, -h / 2]
+      m[p3] = [(2 * w) / 3, -h / 2]
+      m[p5] = [(2 * w) / 3, h / 2]
+      m[p6] = [w / 3, h / 2]
     }
-    expect(stepEyeChallenge(initialEyeChallenge(), { open: Number.NaN, gated: true, t: 0 }).state.samples).toEqual([])
+    return m
+  }
+
+  it('開いた目は閉じた目より大きい', () => {
+    expect(eyeAspectRatio(mesh(30, 9))).toBeCloseTo(0.3)
+    expect(eyeAspectRatio(mesh(30, 3))).toBeCloseTo(0.1)
+    expect(eyeAspectRatio(mesh(30, 9))).toBeGreaterThan(eyeAspectRatio(mesh(30, 3)))
   })
 
-  it('基準比 r を lastRatio に残す (ログ用)', () => {
-    const { state } = run([...repeat(OPEN, 5), CLOSED])
-    expect(state.lastRatio).toBeCloseTo(CLOSED / OPEN)
+  it('幅 0・メッシュが無い・短いと NaN', () => {
+    expect(eyeAspectRatio(mesh(0, 3))).toBeNaN()
+    expect(eyeAspectRatio(undefined)).toBeNaN()
+    expect(eyeAspectRatio(null)).toBeNaN()
+    expect(eyeAspectRatio(mesh(30, 9).slice(0, 387))).toBeNaN()
+    expect(eyeAspectRatio(mesh(30, 9).slice(0, 388))).toBeCloseTo(0.3)
   })
 })
