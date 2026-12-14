@@ -3,7 +3,7 @@ import type {
   FaceAuthResult, SubmitMedicalData,
   SubmitSelfDeclaration, SubmitDailyInspection, SubmitOperationReport,
   StartTenkoSession, SafetyJudgment, CarryingItem, CarryingItemCheckInput,
-  TenkoRemoteEscalationReason, UpdateTenkoSessionVehicle,
+  TenkoRemoteEscalationReason, TenkoVitalsEscalationReason, UpdateTenkoSessionVehicle,
 } from '~/types'
 import {
   getPendingSchedules, startTenkoSession,
@@ -34,13 +34,16 @@ const BP_HISTORY_IN_PERSON_NOTICE = '血圧の記録が 10 日分そろってい
  */
 export const STAND_BP_MISSING_REASON = '測定台の血圧がありません'
 /** サーバーが `remote_escalation_reason` に入れる、血圧が平時の値の許容幅を超えたときの語 (Refs ippoan/alc-app#987) */
-const SERVER_BP_OVER_TOLERANCE_REASON = '血圧が平時の値の許容幅を超えている'
+const SERVER_BP_OVER_TOLERANCE_REASON: TenkoVitalsEscalationReason = '血圧が平時の値の許容幅を超えている'
 /** 血圧が平時の値の許容幅を超えたため、サーバーが体温・血圧の段で遠隔点呼へ切り替えたときの理由 (開発用の端末でも切り替わる) */
 export const BP_OVER_TOLERANCE_REASON = '血圧が平時の値の許容幅を超えています'
 /** サーバーが `remote_escalation_reason` に入れる、体温が平時の値の許容幅を超えたときの語 (Refs ippoan/alc-app#983) */
-const SERVER_TEMPERATURE_OVER_TOLERANCE_REASON = '体温が平時の値の許容幅を超えている'
+const SERVER_TEMPERATURE_OVER_TOLERANCE_REASON: TenkoVitalsEscalationReason = '体温が平時の値の許容幅を超えている'
 /** 体温が平時の値の許容幅を超えたため、サーバーが体温・血圧の段で遠隔点呼へ切り替えたときの理由 */
 export const TEMPERATURE_OVER_TOLERANCE_REASON = '体温が平時の値から外れています'
+/** 体温・血圧の中断で「遠隔点呼へ移行」を送れなかったとき (中断のまま。Refs yhonda-ohishi-alc/alc-app#676) */
+export const VITALS_ESCALATE_FAILED_MESSAGE
+  = '遠隔点呼へ移行できませんでした。もう一度押すか、「中断」を選んで運行管理者の確認を待ってください'
 /** 開発用の端末で測定台の血圧が無いとき (サーバーは切り替えない) の警告 */
 const DEV_STAND_BP_MISSING_NOTICE = '測定台の血圧がありません (開発用の端末なので、自動点呼のまま進めます)'
 /** 指示の確認の前に車両番号が無いとサーバーが断ったとき (業務前 二十 ハ) */
@@ -125,7 +128,8 @@ const VITAL_ITEMS = ['systolic', 'diastolic', 'temperature']
 /**
  * 体温・血圧が平時の値の許容幅を超えたため、サーバーが体温・血圧の段で中断した自動点呼か (Refs ippoan/alc-app#676)。
  * サーバー (alc-measurements-worker の `interrupted_for_vitals`) と同じ見方: 自動点呼・自己申告の前・
- * 安全判定の `failed_items` に体温・血圧の項目。運行管理者が再開すると遠隔点呼へ切り替わって続く
+ * 安全判定の `failed_items` に体温・血圧の項目。乗務員が「遠隔点呼へ移行」を選ぶと遠隔点呼で、運行管理者が再開すると
+ * 自動点呼のまま自己申告の段から続く (古いサーバーは再開で遠隔点呼へ切り替える)
  */
 export function isVitalsInterrupted(s: TenkoSession): boolean {
   return s.status === 'interrupted'
@@ -136,7 +140,8 @@ export function isVitalsInterrupted(s: TenkoSession): boolean {
 
 /**
  * 体温・血圧の許容外で遠隔点呼へ切り替わった点呼の、画面に出す理由 (切り替わっていなければ null)。
- * 運行管理者の再開でサーバーが切り替える (Refs ippoan/alc-app#676)
+ * 企業オプション「自動で遠隔点呼へ」がオンのとき・乗務員が「遠隔点呼へ移行」を選んだとき・古いサーバーの再開で
+ * 切り替わる (Refs ippoan/alc-app#676)
  */
 function vitalsEscalationReason(s: TenkoSession) {
   if (s.tenko_method !== '遠隔点呼') return null
@@ -147,7 +152,7 @@ function vitalsEscalationReason(s: TenkoSession) {
 
 /**
  * 体温・血圧の許容外で中断した点呼を、運行管理者が再開したかを見に行く間隔 (ミリ秒)。
- * 再開されたら指静脈の本人確認から遠隔点呼で続ける
+ * 再開されたら指静脈の本人確認から続ける
  */
 export const VITALS_RESUME_POLL_MS = 5000
 
@@ -921,14 +926,21 @@ export function useTenkoKiosk(options?: {
 
   /**
    * 体温・血圧の許容外で中断して運行管理者の確認を待っている間 (中断の画面)。運行管理者が再開したら
-   * 指静脈の本人確認 (業務前 十三) へ進め、通れば遠隔点呼で続ける (Refs ippoan/alc-app#676)
+   * 指静脈の本人確認 (業務前 十三) へ進め、通れば返ってきた段から続ける (サーバーが自動点呼のまま自己申告の段へ
+   * 戻す。古いサーバーは遠隔点呼へ切り替えて返すので、そのときは遠隔点呼で続く。Refs ippoan/alc-app#676)
    */
   const awaitingVitalsResume = computed(() => step.value === 'interrupted'
     && session.value !== null && isVitalsInterrupted(session.value))
+  /** 「遠隔点呼へ移行」を送れなかったときの文言 (中断の画面に赤字で 1 行) */
+  const vitalsEscalateError = ref<string | null>(null)
   let vitalsPollTimer: ReturnType<typeof setInterval> | null = null
   function _stopVitalsPoll() {
     if (vitalsPollTimer !== null) clearInterval(vitalsPollTimer)
     vitalsPollTimer = null
+  }
+  function _startVitalsPoll() {
+    _stopVitalsPoll()
+    vitalsPollTimer = setInterval(() => void _checkVitalsResume(), VITALS_RESUME_POLL_MS)
   }
   async function _checkVitalsResume() {
     const id = session.value!.id
@@ -945,9 +957,40 @@ export function useTenkoKiosk(options?: {
     }
   }
   watch(awaitingVitalsResume, (waiting) => {
-    _stopVitalsPoll()
-    if (waiting) vitalsPollTimer = setInterval(() => void _checkVitalsResume(), VITALS_RESUME_POLL_MS)
+    vitalsEscalateError.value = null
+    if (waiting) _startVitalsPoll()
+    else _stopVitalsPoll()
   })
+
+  /**
+   * 体温・血圧の中断の画面で乗務員が「遠隔点呼へ移行」を選んだ (Refs yhonda-ohishi-alc/alc-app#676)。
+   * サーバーが同じセッションのまま遠隔点呼へ切り替え、自己申告の段から遠隔点呼で続ける。
+   * 理由の語はサーバーが自分で切り替えるときと同じ規則 (血圧の項目があれば血圧の語) で選ぶ。
+   * 送っている間は運行管理者の再開の見張りを止め、**送れなければ中断のまま** (赤字 1 行・見張りを戻す)
+   */
+  async function escalateVitalsToRemote() {
+    if (!awaitingVitalsResume.value) return
+    const id = session.value!.id
+    // 体温・血圧の中断 (`isVitalsInterrupted`) なので安全判定の項目は必ずある
+    const failed = session.value!.safety_judgment!.failed_items
+    const bp = failed.includes('systolic') || failed.includes('diastolic')
+    vitalsEscalateError.value = null
+    isLoading.value = true
+    _stopVitalsPoll()
+    try {
+      const s = await escalateTenkoSessionToRemote(
+        id, bp ? SERVER_BP_OVER_TOLERANCE_REASON : SERVER_TEMPERATURE_OVER_TOLERANCE_REASON)
+      session.value = s
+      escalatedToRemote.value = true
+      escalationReason.value = bp ? BP_OVER_TOLERANCE_REASON : TEMPERATURE_OVER_TOLERANCE_REASON
+      _advanceByStatus(s.status)
+    } catch {
+      vitalsEscalateError.value = VITALS_ESCALATE_FAILED_MESSAGE
+      _startVitalsPoll()
+    } finally {
+      isLoading.value = false
+    }
+  }
   if (getCurrentScope()) onScopeDispose(_stopVitalsPoll)
 
   // --- バックエンド status → UI step マッピング ---
@@ -1114,6 +1157,7 @@ export function useTenkoKiosk(options?: {
     onInstructionConfirm: typeof onInstructionConfirm
     onReportSubmit: typeof onReportSubmit
     escalateToRemote: typeof escalateToRemote
+    escalateVitalsToRemote: typeof escalateVitalsToRemote
     cancel: typeof cancel
     interrupt: typeof interrupt
   } = {
@@ -1140,6 +1184,7 @@ export function useTenkoKiosk(options?: {
       escalatedToRemote.value = true
       escalationReason.value = reason
     },
+    escalateVitalsToRemote: async () => previewNext(),
     cancel: async () => previewGoTo('cancelled'),
     interrupt: async () => previewGoTo('interrupted'),
   }
@@ -1168,6 +1213,7 @@ export function useTenkoKiosk(options?: {
     temperatureBaseline,
     isRemote,
     awaitingVitalsResume,
+    vitalsEscalateError,
     pendingResume,
     vehicleInput,
     vehicleManualRequired,
@@ -1194,6 +1240,7 @@ export function useTenkoKiosk(options?: {
     onInstructionConfirm,
     onReportSubmit,
     escalateToRemote,
+    escalateVitalsToRemote,
     cancel,
     interrupt,
     reset,

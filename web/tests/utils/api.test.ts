@@ -1734,6 +1734,17 @@ describe.skipIf(isLive)('api', () => {
       })
     })
 
+    // 体温・血圧の中断から乗務員が「遠隔点呼へ移行」を選んだときも同じ口。理由はサーバーの体温・血圧の語
+    // (Refs yhonda-ohishi-alc/alc-app#676)
+    it('escalateTenkoSessionToRemote sends the vitals reason with PUT', async () => {
+      stubOk({})
+      await callApi(() => escalateTenkoSessionToRemote(UUID3, '体温が平時の値の許容幅を超えている'))
+      assertMock(() => {
+        expect(mockFetch.mock.calls[0][1].method).toBe('PUT')
+        expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ reason: '体温が平時の値の許容幅を超えている' })
+      })
+    })
+
     // 運行管理者の判定 (Refs ippoan/alc-app#315)。reason は任意、judged_by_employee_id は必須
     it('submitManagerJudgment sends judgment, reason, judged_by_employee_id', async () => {
       stubOk({})

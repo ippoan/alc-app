@@ -130,6 +130,9 @@ describe('useTenkoKiosk 画面確認 (preview)', () => {
     await k.escalateToRemote('血圧計の故障')
     expect(k.isRemote.value).toBe(true)
     expect(k.escalationReason.value).toBe('血圧計の故障')
+    k.previewGoTo('interrupted')
+    await k.escalateVitalsToRemote()
+    expect(k.step.value).not.toBe('interrupted')
     expectNoApiCalls()
   })
 

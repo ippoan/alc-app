@@ -43,7 +43,7 @@ import {
   useTenkoKiosk, RESUMABLE_TENKO_STATUSES,
   KIOSK_SELF_RESUME_REASON, MANAGER_RESUME_REQUIRED_MESSAGE, MEDICAL_EXPIRED_MESSAGE, TEMPERATURE_REQUIRED_MESSAGE, SESSION_NOT_RESUMABLE_MESSAGE, STAND_BP_MISSING_REASON,
   BP_OVER_TOLERANCE_REASON, TEMPERATURE_OVER_TOLERANCE_REASON,
-  isVitalsInterrupted, VITALS_RESUME_POLL_MS,
+  isVitalsInterrupted, VITALS_RESUME_POLL_MS, VITALS_ESCALATE_FAILED_MESSAGE,
 } from '~/composables/useTenkoKiosk'
 import {
   getPendingSchedules,
@@ -2854,6 +2854,92 @@ describe('体温・血圧の許容幅外の中断と運行管理者の再開', (
     scope.stop()
     await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS * 2)
     expect(getTenkoSession).not.toHaveBeenCalled()
+  })
+
+  /** 乗務員が「遠隔点呼へ移行」を選び、サーバーが遠隔点呼へ切り替えた点呼 (再開ではないので resumed_by_name は無い) */
+  const escalatedByDriver = (reason = '血圧が平時の値の許容幅を超えている') => makeSession({
+    status: 'self_declaration_pending', tenko_method: '遠隔点呼', remote_escalation_reason: reason,
+    escalated_to_remote_at: '2026-03-31T23:05:00Z', safety_judgment: vitalsJudgment(['systolic']),
+  })
+  /** 運行管理者が再開し、サーバーが自動点呼のまま自己申告の段へ戻した点呼 (新しいサーバー) */
+  const resumedAuto = () => makeSession({
+    status: 'self_declaration_pending', tenko_method: '自動点呼',
+    resumed_by_name: '運行 太郎', resumed_at: '2026-03-31T23:05:00Z', safety_judgment: vitalsJudgment(['systolic']),
+  })
+
+  it('★ 「遠隔点呼へ移行」: 血圧の語で切り替えを送り、自己申告の段から遠隔点呼で続ける。運行管理者の再開は見に行かない', async () => {
+    const k = useTenkoKiosk({ allowResume: true })
+    await interruptedAtMedical(k, ['systolic', 'temperature'])
+    vi.mocked(escalateTenkoSessionToRemote).mockResolvedValue(escalatedByDriver())
+    await k.escalateVitalsToRemote()
+    await nextTick()
+    expect(escalateTenkoSessionToRemote).toHaveBeenCalledWith('sess-1', '血圧が平時の値の許容幅を超えている')
+    expect(k.escalatedToRemote.value).toBe(true)
+    expect(k.escalationReason.value).toBe(BP_OVER_TOLERANCE_REASON)
+    expect(k.isRemote.value).toBe(true)
+    expect(k.step.value).toBe('self_declaration')
+    expect(k.isLoading.value).toBe(false)
+    expect(k.awaitingVitalsResume.value).toBe(false)
+    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS * 2)
+    expect(getTenkoSession).not.toHaveBeenCalledWith('sess-1')
+  })
+
+  it('「遠隔点呼へ移行」: 体温だけが外れたときは体温の語で送る', async () => {
+    const k = useTenkoKiosk({ allowResume: true })
+    await interruptedAtMedical(k, ['temperature'])
+    vi.mocked(escalateTenkoSessionToRemote).mockResolvedValue(escalatedByDriver('体温が平時の値の許容幅を超えている'))
+    await k.escalateVitalsToRemote()
+    expect(escalateTenkoSessionToRemote).toHaveBeenCalledWith('sess-1', '体温が平時の値の許容幅を超えている')
+    expect(k.escalationReason.value).toBe(TEMPERATURE_OVER_TOLERANCE_REASON)
+  })
+
+  it('「遠隔点呼へ移行」が送れなければ中断のまま赤字 1 行。運行管理者の再開の見張りは続く', async () => {
+    const k = useTenkoKiosk({ allowResume: true })
+    await interruptedAtMedical(k)
+    vi.mocked(escalateTenkoSessionToRemote).mockRejectedValue(new Error('offline'))
+    await k.escalateVitalsToRemote()
+    expect(k.step.value).toBe('interrupted')
+    expect(k.escalatedToRemote.value).toBe(false)
+    expect(k.vitalsEscalateError.value).toBe(VITALS_ESCALATE_FAILED_MESSAGE)
+    expect(k.isLoading.value).toBe(false)
+    vi.mocked(getTenkoSession).mockResolvedValue(resumedAuto())
+    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS)
+    expect(k.step.value).toBe('face_auth')
+    // 中断の画面を離れたら赤字は消える
+    expect(k.vitalsEscalateError.value).toBeNull()
+  })
+
+  it('体温・血圧の中断の画面でなければ「遠隔点呼へ移行」は何も送らない', async () => {
+    const k = useTenkoKiosk({ allowResume: true })
+    k.session.value = makeSession({ status: 'medical_pending' })
+    await k.escalateVitalsToRemote()
+    expect(escalateTenkoSessionToRemote).not.toHaveBeenCalled()
+  })
+
+  it('★ 「中断」を選んで待ち、運行管理者が再開したら (新しいサーバー: 自動点呼のまま) 本人確認の後に自動点呼で自己申告の段から続ける', async () => {
+    const k = useTenkoKiosk({ allowResume: true })
+    await interruptedAtMedical(k)
+    vi.mocked(getTenkoSession).mockResolvedValue(resumedAuto())
+    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS)
+    expect(k.step.value).toBe('face_auth')
+    vi.mocked(selfResumeTenkoSession).mockResolvedValue(resumedAuto())
+    await k.onFaceAuthComplete(VEIN_OK)
+    expect(k.escalatedToRemote.value).toBe(false)
+    expect(k.isRemote.value).toBe(false)
+    expect(k.step.value).toBe('self_declaration')
+  })
+
+  it('★ 企業オプションがオン: 医療の段の応答がもう遠隔点呼なら中断の画面を出さず、自己申告の段から遠隔点呼で続ける', async () => {
+    const k = useTenkoKiosk({ allowResume: true })
+    k.employeeId.value = 'emp-1'
+    k.session.value = makeSession({ status: 'medical_pending' })
+    vi.mocked(submitMedical).mockResolvedValue(escalatedByDriver())
+    await k.onMedicalSubmit({ temperature: 36.5 })
+    await nextTick()
+    expect(k.awaitingVitalsResume.value).toBe(false)
+    expect(k.escalatedToRemote.value).toBe(true)
+    expect(k.escalationReason.value).toBe(BP_OVER_TOLERANCE_REASON)
+    expect(k.step.value).toBe('self_declaration')
   })
 
   it('★ 運行管理者の再開で遠隔点呼になった点呼は、自動点呼のタブの「続きから再開」の候補に出る (ほかの遠隔点呼は出ない)', async () => {

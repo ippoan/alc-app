@@ -59,6 +59,9 @@ const onVehicleSubmitMock = vi.fn()
 const interruptMock = vi.fn(async () => {})
 // 体温・血圧の許容幅外で中断し、運行管理者の確認を待っている (Refs ippoan/alc-app#676)
 const awaitingVitalsResume = ref(false)
+// 体温・血圧の中断から「遠隔点呼へ移行」 (Refs yhonda-ohishi-alc/alc-app#676)
+const escalateVitalsToRemoteMock = vi.fn(async () => {})
+const vitalsEscalateError = ref<string | null>(null)
 // 画面が useTenkoKiosk に渡した options (点呼の開始で呼ぶ onSessionStarted を外から呼ぶため)
 const kioskOptions: { current: { onSessionStarted?: (s: TenkoSession) => void } | undefined } = { current: undefined }
 mockNuxtImport('useTenkoKiosk', () => (opts?: { onSessionStarted?: (s: TenkoSession) => void }) => (kioskOptions.current = opts, {
@@ -78,6 +81,8 @@ mockNuxtImport('useTenkoKiosk', () => (opts?: { onSessionStarted?: (s: TenkoSess
   escalationReason: ref(null),
   isRemote,
   awaitingVitalsResume,
+  vitalsEscalateError,
+  escalateVitalsToRemote: escalateVitalsToRemoteMock,
   escalateToRemote: vi.fn(async () => {}),
   stepLabels: ref(['NFC']),
   currentStepIndex: ref(0),
@@ -1567,13 +1572,19 @@ describe('TenkoKiosk — 健康の段の中断 (Refs ippoan/alc-app#676)', () =>
     wrapper.unmount()
   })
 
-  it('★ 体温・血圧の許容幅外で中断したら、中断の画面に運行管理者の確認待ちを出す', async () => {
+  it('★ 体温・血圧の許容幅外で中断したら、中断の画面に 2 択を出し「遠隔点呼へ移行」で切り替える', async () => {
     const wrapper = await mountKiosk()
     session.value = { id: 'sess-1', cancel_reason: null }
     awaitingVitalsResume.value = true
+    vitalsEscalateError.value = '遠隔点呼へ移行できませんでした'
     step.value = 'interrupted'
     await flushPromises()
-    expect(wrapper.findComponent({ name: 'TenkoInterrupted' }).props('awaitingManagerResume')).toBe(true)
+    const interrupted = wrapper.findComponent({ name: 'TenkoInterrupted' })
+    expect(interrupted.props('awaitingManagerResume')).toBe(true)
+    expect(interrupted.props('escalateError')).toBe('遠隔点呼へ移行できませんでした')
+    interrupted.vm.$emit('escalateRemote')
+    expect(escalateVitalsToRemoteMock).toHaveBeenCalledTimes(1)
+    vitalsEscalateError.value = null
     wrapper.unmount()
   })
 })
