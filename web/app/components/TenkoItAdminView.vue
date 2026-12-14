@@ -236,8 +236,14 @@ const keepFaceEmployee = computed(() => {
   const current = manager.value!
   return employees.value?.find(e => e.id === current.id) ?? { id: current.id, name: current.name! }
 })
-/** IT点呼 の着信が鳴っている (上部の枠の登録の入口を隠す。登録は着信の確認から) */
-const itRinging = computed(() => splitRooms(callingRooms.value).it.length > 0)
+/**
+ * 着信が鳴っている (上部の枠の登録の入口を隠す。登録は着信の確認から)。点呼受付では遠隔点呼の着信も数える
+ * (上部の枠で顔認証してから「通話する」で、もう一度顔認証になるのを防ぐ)
+ */
+const itRinging = computed(() => {
+  const calling = splitRooms(callingRooms.value)
+  return calling.it.length > 0 || (!!props.remoteRooms && calling.remote.length > 0)
+})
 
 /**
  * 席の運行管理者を確かめられている (名前まで引けた)。id だけ残って名前が引けていない登録
@@ -278,6 +284,7 @@ function request(target: Target) {
 
 /** 確認を出す。席の登録を確かめられていれば着信の確認 (そのまま / 登録を変えて)、いなければ登録の確認 */
 function confirm(target: Target) {
+  console.log(`[seat-confirm] open kind=${target.kind ?? 'it'} room=${target.roomId ?? '-'} modal=${managerVerified.value ? 'keep-or-change' : 'register'} seat=${manager.value ? manager.value.id.slice(0, 8) : '-'}`)
   if (managerVerified.value) callConfirm.value = target
   else waiting.value = target
 }
@@ -287,6 +294,7 @@ function confirm(target: Target) {
  * 遠隔点呼の画面へ渡す。遠隔へは、確認を閉じて busy が下りてから渡す (閉じた直後は遠隔点呼の画面がまだ `blocked`)
  */
 async function proceed(target: Target, verified?: ApiEmployee) {
+  console.log(`[seat-confirm] proceed kind=${target.kind ?? 'it'} room=${target.roomId ?? '-'} verified=${verified ? verified.id.slice(0, 8) : '-'}`)
   waiting.value = null
   callConfirm.value = null
   if (target.kind !== 'remote') return open(target)
@@ -321,6 +329,7 @@ function requestRow(s: TenkoSession) {
  * 止める)。遠隔点呼は今の運行管理者の顔認証へ進む (指を置いても通る)
  */
 function onCallConfirmKeep(target: Target) {
+  console.log(`[seat-confirm] keep kind=${target.kind ?? 'it'} room=${target.roomId}`)
   if (target.kind === 'remote') {
     keepFace.value = true
     return
@@ -331,6 +340,7 @@ function onCallConfirmKeep(target: Target) {
 
 /** 遠隔点呼の「そのまま通話」の顔が一致した: その人を渡す */
 function onKeepFaceVerified(target: Target) {
+  console.log(`[seat-confirm] keep face ok room=${target.roomId}`)
   void proceed(target, keepFaceEmployee.value as ApiEmployee)
 }
 
@@ -339,14 +349,16 @@ function onKeepFaceVerified(target: Target) {
  * 登録したらそのまま通話
  */
 function onCallConfirmChange(target: Target) {
+  console.log(`[seat-confirm] change kind=${target.kind ?? 'it'} room=${target.roomId}`)
+  // 席の登録はここでは消さない (キャンセルしたら元の人のまま)。別の人で通ったら、その人に替わる
   callConfirm.value = null
-  clearManager()
   waiting.value = target
 }
 
 /** 着信の確認の「キャンセル」。閉じた着信には、自動では確認を出し直さない */
 function cancelCallConfirm() {
   if (!callConfirm.value) return
+  console.log(`[seat-confirm] cancel keep-or-change room=${callConfirm.value.roomId}`)
   dismissedRooms.add(callConfirm.value.roomId!)
   callConfirm.value = null
 }
@@ -393,6 +405,7 @@ const veinIdle = computed(() => opened.value === null
  * モーダル (登録のモーダル・着信の確認) で待っていた対象が在れば、社員番号・カードと同じくそのまま開く
  */
 async function onVeinEmployee(emp: ApiEmployee, method: 'vein' | 'face' = 'vein'): Promise<string | null> {
+  console.log(`[seat-confirm] ${method} emp=${emp.id.slice(0, 8)}`)
   const res = registerByEmployee(emp, method)
   if (!res.ok) return res.message
   cardError.value = null
@@ -425,6 +438,7 @@ function closeIdInput() {
 
 /** 確認の「キャンセル」。閉じた着信には、自動では確認を出し直さない */
 function cancelIdInput() {
+  if (waiting.value) console.log(`[seat-confirm] cancel register room=${waiting.value.roomId ?? '-'}`)
   if (waiting.value?.roomId) dismissedRooms.add(waiting.value.roomId)
   closeIdInput()
 }
@@ -648,6 +662,12 @@ async function onCardTouch(lookupId: string): Promise<void> {
   // タッチが無い」あいだ。照会の応答が返った時点でもう一度確かめ、外れていたら結果ごと捨てる
   const wanted = () => !unmounted && !opened.value && !connecting.value && cardSeq === seq
   if (!wanted()) return
+  // 遠隔点呼の確認の間はカードで受けない (遠隔点呼の判定者は顔か指静脈で確かめた人だけ)
+  if ((waiting.value ?? callConfirm.value)?.kind === 'remote') {
+    console.log('[seat-confirm] card ignored (remote)')
+    idError.value = '遠隔点呼はカードでは受けられません。顔か指静脈で確かめてください'
+    return
+  }
   cardError.value = null
   idError.value = null
   registering.value += 1
@@ -1105,23 +1125,30 @@ onUnmounted(() => {
       <div v-else class="grid grid-cols-2 gap-3 mt-4">
         <button
           data-testid="it-call-confirm-keep"
-          class="px-4 py-4 bg-blue-600 text-white rounded-xl text-lg font-bold hover:bg-blue-700 transition-colors"
+          class="px-4 py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition-colors"
           @click="onCallConfirmKeep(callConfirm)"
         >
-          そのまま通話
+          <span class="block text-lg">そのまま通話</span>
+          <span v-if="callConfirm.kind === 'remote'" class="block text-xs font-normal" data-testid="it-call-confirm-remote-hint">{{ managerName }}さんの顔認証</span>
         </button>
         <button
           data-testid="it-call-confirm-change"
-          class="px-4 py-4 bg-white border border-gray-300 text-gray-700 rounded-xl text-lg font-medium hover:bg-gray-50 transition-colors"
+          class="px-4 py-3 bg-white border border-gray-300 text-gray-700 rounded-xl font-medium hover:bg-gray-50 transition-colors"
           @click="onCallConfirmChange(callConfirm)"
         >
-          登録を変えて通話
+          <span class="block text-lg">登録を変えて通話</span>
+          <span class="block text-xs">{{ callConfirm.kind === 'remote' ? '別の人を選んで顔認証' : '別の人を選ぶ' }}</span>
         </button>
       </div>
-      <p v-if="callConfirm.kind === 'remote' && !keepFace" class="mt-2 text-sm text-gray-500" data-testid="it-call-confirm-remote-hint">
-        遠隔点呼は顔か指静脈で確かめてからつなぎます
-      </p>
-      <ItTenkoVeinRegister v-show="!keepFace" :on-employee="onVeinEmployee" :idle="veinIdle" auto />
+      <!-- 指静脈はボタンにせず別枠: 置けば誰でも通る (1:N)。顔認証のカメラを出している間だけ止める -->
+      <ItTenkoVeinRegister
+        v-show="!faceActive"
+        class="rounded-xl border-2 border-emerald-300 bg-emerald-50 p-3"
+        hint="指静脈の人は、ボタンを押さずに指を置いてください (誰でも)"
+        :on-employee="onVeinEmployee"
+        :idle="veinIdle"
+        auto
+      />
       <button
         data-testid="it-call-confirm-cancel"
         class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"

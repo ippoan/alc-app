@@ -17,6 +17,7 @@
  * 顔認証を出している間は `active` を true で出す (親は指静脈の自動の照合と画面の読み込み直しを止める)。
  */
 import type { ApiEmployee } from '~/types'
+import type { FaceLogContext } from '~/utils/face-event'
 import { canJudge, findItTenkoManagerByCode, type ItTenkoManagerLookupResult } from '~/composables/useItTenkoManager'
 import { checkFaceApproval } from '~/utils/face-approval'
 import { inService } from '~/utils/employee-in-service'
@@ -34,7 +35,9 @@ const props = withDefaults(defineProps<{
   employees?: ApiEmployee[] | null
   /** 社員番号だけでは通さない (顔認証だけ)。文言も「登録」でなく「確かめる」 */
   biometricOnly?: boolean
-}>(), { submitLabel: '登録', disabled: false, employees: undefined, biometricOnly: false })
+  /** 顔認証の結果を送る先の画面と鍵 (遠隔点呼の確認は remote / tenko-monitor) */
+  logContext?: FaceLogContext
+}>(), { submitLabel: '登録', disabled: false, employees: undefined, biometricOnly: false, logContext: () => ({ screen: 'it-tenko', scope: 'manager-device' }) })
 /** 顔認証のボタンの動詞 (席に登録する / 確かめるだけ) */
 const faceVerb = computed(() => props.biometricOnly ? '確かめる' : '登録')
 const emit = defineEmits<{
@@ -134,7 +137,7 @@ onBeforeUnmount(() => {
       </p>
       <FaceIdentityOption
         :employee="faceEmployee"
-        :log-context="{ screen: 'it-tenko', scope: 'manager-device' }"
+        :log-context="logContext"
         :label="`${faceEmployee.name}さんとして顔認証で${faceVerb}`"
         back-label="キーパッドに戻る"
         auto

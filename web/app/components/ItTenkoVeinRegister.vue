@@ -23,6 +23,8 @@ const props = defineProps<{
   auto?: boolean
   /** 一致する人がいなかったときの文言 (既定は社員番号での登録を勧める) */
   missMessage?: string
+  /** 上に出す案内 (機体がつながっているときだけ出る。着信の確認の「指静脈の人は…」) */
+  hint?: string
 }>()
 
 // 指静脈が FP の層でだけ当たったときの「この端末で撮り直す」の提案
@@ -45,6 +47,7 @@ const vein = useVeinEmployeeIdentify({
 
 <template>
   <div v-if="vein.ready.value" class="mt-3" data-testid="it-vein-register">
+    <p v-if="hint" data-testid="it-vein-register-hint" class="text-sm font-semibold text-emerald-800">{{ hint }}</p>
     <p v-if="auto" data-testid="it-vein-register-prompt" class="py-3 text-center text-lg font-semibold text-emerald-700">
       {{ vein.busy.value ? (vein.again.value ? 'もう一度置いてください…' : '照合しています…') : '指を置いてください' }}
     </p>

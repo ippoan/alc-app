@@ -54,16 +54,23 @@ const loadError = ref<string | null>(null)
 const deviceManagerName = ref<string | null>(null)
 /** この席に控えた運行管理者の行 (通話前の確認の「○○さんとして顔認証でやる」に使う。顔の登録の状態を見る) */
 const deviceManager = ref<ApiEmployee | null>(null)
-onMounted(async () => {
-  loadFromDevice()
-  if (authenticatedManagerId.value) {
-    try {
-      const emp = await getEmployeeById(authenticatedManagerId.value, 'tenko-monitor')
-      deviceManagerName.value = emp.name
-      deviceManager.value = emp
-    }
-    catch { deviceManagerName.value = null }
+/** 控えた運行管理者の行を引く (引けなければ名前なし = 通話前の確認は顔認証の一覧の形になる) */
+async function loadDeviceManager(id: string) {
+  try {
+    const emp = await getEmployeeById(id, 'tenko-monitor')
+    if (authenticatedManagerId.value !== id) return
+    deviceManagerName.value = emp.name
+    deviceManager.value = emp
   }
+  catch { deviceManagerName.value = null }
+}
+onMounted(() => {
+  loadFromDevice()
+  if (authenticatedManagerId.value) void loadDeviceManager(authenticatedManagerId.value)
+})
+// 着信の通知から開いたときは、端末の設定から控えを戻すのが画面を開いた後 (下の onMounted)。戻ったら行を引き直す
+watch(authenticatedManagerId, (id) => {
+  if (id && deviceManager.value?.id !== id) void loadDeviceManager(id)
 })
 
 // 通話前の確認 (指静脈)。運行管理者の画面の入口 (RoleAuthGate) と同じく指静脈だけで本人を確かめる
@@ -179,9 +186,11 @@ watch(() => props.blocked, (b) => { if (!b) blockedByIt.value = false })
  */
 async function requestCall(roomId: string, manager?: ApiEmployee) {
   if (props.blocked) {
+    console.log(`[remote-confirm] request room=${roomId} blocked`)
     blockedByIt.value = true
     return
   }
+  console.log(`[remote-confirm] request room=${roomId} manager=${manager ? manager.id.slice(0, 8) : '-'} seat=${remoteFaceEmployee.value ? remoteFaceEmployee.value.id.slice(0, 8) : '-'}`)
   pendingRoomId.value = roomId
   if (manager) {
     const reason = await onManagerVein(manager)
@@ -200,8 +209,10 @@ async function requestCall(roomId: string, manager?: ApiEmployee) {
  */
 async function onManagerVein(emp: ApiEmployee): Promise<string | null> {
   if (!emp.role.includes('manager') && !emp.role.includes('admin')) {
+    console.log(`[remote-confirm] not manager emp=${emp.id.slice(0, 8)}`)
     return `${emp.name}さんには運行管理者の権限がありません`
   }
+  console.log(`[remote-confirm] verified emp=${emp.id.slice(0, 8)} room=${pendingRoomId.value ?? '-'}`)
   setManagerId(emp.id)
   deviceManagerName.value = emp.name
   deviceManager.value = emp
@@ -218,6 +229,7 @@ watch(() => isCallActive.value || veinConfirmActive.value, b => emit('busy', b),
 defineExpose({ requestCall, startTrial })
 
 function cancelVeinConfirm() {
+  console.log(`[remote-confirm] cancel room=${pendingRoomId.value ?? '-'}`)
   veinConfirmActive.value = false
   pendingRoomId.value = null
   remoteFaceActive.value = false
@@ -236,6 +248,42 @@ const remoteFaceEmployee = computed(() =>
 
 async function onRemoteFaceVerified() {
   remoteFaceError.value = await onManagerVein(deviceManager.value!)
+}
+
+// 通話前の確認を点呼受付の着信の確認と同じ形にする (2026-12-14 ユーザー指示「IT点呼と同じ流れ」)。
+// 控えた運行管理者がいれば「そのまま通話」(その人の顔認証へ) と「登録を変えて通話」、いなければ・変えるなら
+// 顔認証の一覧から選ぶ (社員番号から引いて顔認証も可。社員番号だけでは通さない)。どの段でも指静脈で通る
+/** 「登録を変えて通話」を押した (顔認証の一覧を出す) */
+const changingManager = ref(false)
+/** 「そのまま通話」を押した (控えた運行管理者の顔認証を出す) */
+const keepManagerFace = ref(false)
+/** 顔認証の一覧に出す社員 (席の鍵で読む。読み込み中 undefined・取れなかった null) */
+const confirmEmployees = shallowRef<ApiEmployee[] | null | undefined>(undefined)
+watch(veinConfirmActive, async (active) => {
+  changingManager.value = false
+  keepManagerFace.value = false
+  if (!active) return
+  console.log(`[remote-confirm] open room=${pendingRoomId.value ?? '-'} seat=${remoteFaceEmployee.value ? remoteFaceEmployee.value.id.slice(0, 8) : '-'}`)
+  if (confirmEmployees.value) return
+  confirmEmployees.value = await getEmployees('tenko-monitor').catch(() => null)
+})
+
+/** 「そのまま通話」 */
+function onKeepManager() {
+  console.log('[remote-confirm] keep (face)')
+  keepManagerFace.value = true
+}
+
+/** 「登録を変えて通話」 */
+function onChangeManager() {
+  console.log('[remote-confirm] change')
+  changingManager.value = true
+}
+
+/** 顔認証の一覧 (か社員番号) で選んだ人の顔が一致した */
+async function onListFaceVerified(emp: ApiEmployee) {
+  console.log(`[remote-confirm] list face emp=${emp.id.slice(0, 8)}`)
+  remoteFaceError.value = await onManagerVein(emp)
 }
 
 async function loadActiveRooms() {
@@ -747,22 +795,66 @@ onUnmounted(() => {
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
   >
     <div class="bg-white rounded-2xl p-4 shadow-xl w-full max-w-lg mx-2 max-h-[95vh] overflow-y-auto">
-      <h3 class="text-lg font-semibold text-gray-800 mb-1">点呼開始前の確認</h3>
+      <h3 class="text-lg font-semibold text-gray-800 mb-1">遠隔点呼 の確認</h3>
+      <template v-if="remoteFaceEmployee && !changingManager">
+        <p class="mt-3 text-sm text-gray-500">いまの運行管理者</p>
+        <p class="text-3xl font-bold text-gray-900 break-all my-2" data-testid="remote-confirm-name">{{ remoteFaceEmployee.name }}</p>
+        <FaceIdentityOption
+          v-if="keepManagerFace"
+          auto
+          :employee="remoteFaceEmployee"
+          :log-context="{ screen: 'remote', scope: 'tenko-monitor' }"
+          :label="`${remoteFaceEmployee.name}さんとして顔認証で確かめる`"
+          back-label="選び直す"
+          @active="remoteFaceActive = $event"
+          @verified="onRemoteFaceVerified"
+          @back="keepManagerFace = false"
+        />
+        <div v-else class="grid grid-cols-2 gap-3 mt-2">
+          <button
+            data-testid="remote-confirm-keep"
+            class="px-4 py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition-colors"
+            @click="onKeepManager"
+          >
+            <span class="block text-lg">そのまま通話</span>
+            <span class="block text-xs font-normal">{{ remoteFaceEmployee.name }}さんの顔認証</span>
+          </button>
+          <button
+            data-testid="remote-confirm-change"
+            class="px-4 py-3 bg-white border border-gray-300 text-gray-700 rounded-xl font-medium hover:bg-gray-50 transition-colors"
+            @click="onChangeManager"
+          >
+            <span class="block text-lg">登録を変えて通話</span>
+            <span class="block text-xs">別の人を選んで顔認証</span>
+          </button>
+        </div>
+      </template>
+      <div v-else class="mt-3" data-testid="remote-confirm-list">
+        <p class="mb-2 text-sm text-gray-500">顔認証の一覧から選んでください</p>
+        <ItTenkoManagerCodeEntry
+          biometric-only
+          :employees="confirmEmployees"
+          :log-context="{ screen: 'remote', scope: 'tenko-monitor' }"
+          @verified="emp => void onListFaceVerified(emp)"
+          @active="remoteFaceActive = $event"
+        />
+        <button
+          v-if="remoteFaceEmployee && !remoteFaceActive"
+          data-testid="remote-confirm-back"
+          class="w-full mt-2 text-sm text-gray-500 hover:text-gray-700 underline"
+          @click="changingManager = false"
+        >
+          {{ remoteFaceEmployee.name }}さんで通話に戻る
+        </button>
+      </div>
       <ItTenkoVeinRegister
         v-show="!remoteFaceActive"
+        class="rounded-xl border-2 border-emerald-300 bg-emerald-50 p-3"
+        hint="指静脈の人は、ボタンを押さずに指を置いてください (誰でも)"
         :on-employee="onManagerVein"
         :idle="veinConfirmActive && !isCallActive && !blocked && !remoteFaceActive"
         auto
         miss-message="指静脈が一致する人が見つかりません。もう一度置いてください"
-      />
-      <FaceIdentityOption
-        v-if="remoteFaceEmployee"
-        class="mt-3"
-        :employee="remoteFaceEmployee"
-        :log-context="{ screen: 'remote', scope: 'tenko-monitor' }"
-        :label="`${remoteFaceEmployee.name}さんとして顔認証でやる`"
-        @active="remoteFaceActive = $event"
-        @verified="onRemoteFaceVerified"
       />
       <p v-if="remoteFaceError" data-testid="remote-face-error" class="mt-2 text-sm text-red-600">{{ remoteFaceError }}</p>
       <button
