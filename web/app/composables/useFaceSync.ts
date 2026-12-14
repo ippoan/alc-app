@@ -67,6 +67,11 @@ export const SEAT_FACE_UPLOAD_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
 /** 席の画面で、1 回の同期で確かめる端末の顔の上限 (新しい順) */
 export const SEAT_FACE_UPLOAD_MAX = 20
 
+/** 席の同期のログの印 (端末の診断ログへ上がる。`APP_LOG_TAGS`) */
+export const SEAT_FACE_SYNC_TAG = '[FaceSync:seat]'
+/** 席の同期を、確かめきれなかったときにやり直す間隔 (席の鍵が取れるまで) */
+export const SEAT_FACE_SYNC_RETRY_MS = 60 * 1000
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
@@ -76,25 +81,30 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * 端末の顔を 1 人ずつ `GET /api/employees/{id}` で確かめ、サーバーに顔が無い (`face_embedding_at` が空) 人だけ
  * 席の鍵で `PUT /api/employees/{id}/face` する。写真は端末に残っていないので送らない (特徴量だけ)。
  * 確かめるのは現行のモデルの顔で、{@link SEAT_FACE_UPLOAD_WINDOW_MS} 以内のものを新しい順に {@link SEAT_FACE_UPLOAD_MAX} 人まで。
- * 1 人の失敗は残りを止めない (Refs ippoan/alc-app#975)
+ * 1 人の失敗は残りを止めない。全員を確かめられたら true (Refs ippoan/alc-app#975)
  */
-async function uploadLocalOnlyFacesFromSeat(): Promise<void> {
+async function uploadLocalOnlyFacesFromSeat(): Promise<boolean> {
   const now = Date.now()
   const candidates = (await getAllDescriptorsWithTimestamp())
     .filter(r => UUID_RE.test(r.employeeId) && r.modelVersion === FACE_MODEL_VERSION && now - r.updatedAt <= SEAT_FACE_UPLOAD_WINDOW_MS)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, SEAT_FACE_UPLOAD_MAX)
+  let uploaded = 0
+  let failed = 0
   for (const rec of candidates) {
     try {
       const emp = await getEmployeeById(rec.employeeId, 'manager-device')
       if (emp.face_embedding_at) continue
       await updateEmployeeFace(rec.employeeId, undefined, Array.from(rec.descriptor), FACE_MODEL_VERSION, 'manager-device')
-      console.log(`[FaceSync] ${rec.employeeId.slice(0, 8)} 席の鍵でアップロード (端末にだけあった顔)`)
+      uploaded++
     }
     catch (e) {
-      console.error(`[FaceSync] ${rec.employeeId.slice(0, 8)} を席の鍵で上げられませんでした:`, e)
+      failed++
+      console.warn(`${SEAT_FACE_SYNC_TAG} ${rec.employeeId.slice(0, 8)} を席の鍵で確かめられませんでした: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
+  console.info(`${SEAT_FACE_SYNC_TAG} 端末の顔 ${candidates.length} 人を確かめた: 上げた ${uploaded} 人・確かめられなかった ${failed} 人`)
+  return failed === 0
 }
 
 /**
@@ -105,6 +115,9 @@ export function useFaceSync(config?: { seat?: () => boolean }) {
   const isSyncing = ref(false)
   const lastSyncAt = ref<number | null>(null)
   const syncError = ref<string | null>(null)
+  /** 席の同期が全員を確かめ終えた (やり直しを止める) */
+  let seatDone = false
+  let seatTimer: ReturnType<typeof setInterval> | null = null
 
   /**
    * 顔データをサーバと同期する。
@@ -126,9 +139,11 @@ export function useFaceSync(config?: { seat?: () => boolean }) {
 
     try {
       if (config?.seat?.()) {
-        await uploadLocalOnlyFacesFromSeat()
-        lastSyncAt.value = Date.now()
-        writeLastSyncAt(lastSyncAt.value)
+        // 確かめきれなかった (席の鍵がまだ取れない等) ときは刻まない。onMounted のやり直しが続ける
+        if (await uploadLocalOnlyFacesFromSeat()) {
+          seatDone = true
+          lastSyncAt.value = Date.now()
+        }
         return
       }
       // 1. サーバーの顔データ取得
@@ -207,8 +222,27 @@ export function useFaceSync(config?: { seat?: () => boolean }) {
     }
   }
 
+  function stopSeatRetry(): void {
+    if (seatTimer) clearInterval(seatTimer)
+    seatTimer = null
+  }
+
   // マウント時に自動同期
   onMounted(() => {
+    // 席の画面: 管理者ログインもキオスクの鍵 (テナント) も無いのがふつうなので、下の「認証未準備」で止めない。
+    // 席の鍵は画面を開いた直後はまだ取れていないことが多いので、全員を確かめられるまで間を置いてやり直す。
+    // 間引き (5 分) は全員の顔の同期のためのもので、席の同期は 1 回の読み込みで 20 人までなので force で通す
+    if (config?.seat?.()) {
+      void sync({ force: true })
+      seatTimer = setInterval(() => {
+        if (seatDone) {
+          stopSeatRetry()
+          return
+        }
+        void sync({ force: true })
+      }, SEAT_FACE_SYNC_RETRY_MS)
+      return
+    }
     const { deviceTenantId, accessToken } = useAuth()
     if (!deviceTenantId.value && !accessToken.value) {
       console.warn('[FaceSync] 認証未準備のため初回同期スキップ')
@@ -216,6 +250,8 @@ export function useFaceSync(config?: { seat?: () => boolean }) {
     }
     sync()
   })
+
+  onUnmounted(stopSeatRetry)
 
   return {
     isSyncing: readonly(isSyncing),

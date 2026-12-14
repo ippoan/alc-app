@@ -26,6 +26,8 @@ export const APP_LOG_TAGS = [
   '[useWebRtc:admin]',
   // 通話の自分と相手の音量。相手の声が届いていたかを後から追う (Refs #870)
   '[call-rec]',
+  // 運行管理者席で、端末にだけある顔を席の鍵で上げた結果。上がらなかった原因を後から追う (Refs #975)
+  '[FaceSync:seat]',
 ] as const
 
 const LEVELS = ['log', 'info', 'warn', 'error'] as const
