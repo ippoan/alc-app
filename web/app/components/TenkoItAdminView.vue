@@ -298,9 +298,28 @@ async function proceed(target: Target, verified?: ApiEmployee) {
   waiting.value = null
   callConfirm.value = null
   if (target.kind !== 'remote') return open(target)
+  // 遠隔点呼の画面が受け取って通話の画面を出すまで「つないでいます」を出す (そのあいだに一覧のボタンを押させない)
+  startHandOff()
   await nextTick()
   emit('remoteCall', target.roomId!, verified)
 }
+
+/** 遠隔点呼の画面へ渡して、向こうが受け取る (busy = blocked が立つ) のを待っている */
+const handingOff = ref(false)
+let handOffTimer: ReturnType<typeof setTimeout> | null = null
+/** 受け取らないまま (断られた等) でも出し続けないよう、上限で下ろす */
+const HAND_OFF_LIMIT_MS = 5000
+function startHandOff() {
+  handingOff.value = true
+  if (handOffTimer) clearTimeout(handOffTimer)
+  handOffTimer = setTimeout(endHandOff, HAND_OFF_LIMIT_MS)
+}
+function endHandOff() {
+  handingOff.value = false
+  if (handOffTimer) clearTimeout(handOffTimer)
+  handOffTimer = null
+}
+watch(() => props.blocked, (b) => { if (b) endHandOff() })
 
 /** 着信の一覧の「遠隔」の行の「通話する」: 席の確認 (顔か指静脈) を通してから遠隔点呼へ渡す */
 function requestRemoteCall(roomId: string) {
@@ -747,6 +766,7 @@ watch(callingRooms, (rooms) => {
 
 onUnmounted(() => {
   unmounted = true
+  endHandOff()
   close()
   stopWatchingRooms()
 })
@@ -1097,6 +1117,18 @@ onUnmounted(() => {
       >
         キャンセル
       </button>
+    </div>
+  </div>
+
+  <!-- 確認を閉じてから通話の画面が出るまで (カメラ・マイク・接続を待つ間): 一覧のボタンを押させない -->
+  <div
+    v-if="connecting || handingOff"
+    class="fixed inset-0 z-40 flex items-center justify-center bg-black/50"
+    data-testid="it-connecting"
+  >
+    <div class="bg-white rounded-2xl px-8 py-6 shadow-xl flex items-center gap-4">
+      <span class="w-8 h-8 rounded-full border-4 border-blue-200 border-t-blue-600 animate-spin" aria-hidden="true" />
+      <span class="text-lg font-semibold text-gray-800">通話をつないでいます…</span>
     </div>
   </div>
 
