@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { tenkoStatusLabel, isTenkoSessionFinished } from '~/utils/tenko-status'
+import { tenkoStatusLabel, isTenkoSessionFinished, isTenkoAborted } from '~/utils/tenko-status'
 
 describe('tenkoStatusLabel', () => {
   it('既知の status を日本語にする', () => {
@@ -22,5 +22,21 @@ describe('isTenkoSessionFinished', () => {
   it('完了・取消・中断だけが終わった点呼', () => {
     expect(['completed', 'cancelled', 'interrupted'].map(isTenkoSessionFinished)).toEqual([true, true, true])
     expect(['identity_verified', 'alcohol_testing', 'judgment_pending'].map(isTenkoSessionFinished)).toEqual([false, false, false])
+  })
+})
+
+describe('isTenkoAborted', () => {
+  it('取消のうち理由がアルコール検知・日常点検異常のものだけが中止', () => {
+    expect(isTenkoAborted('cancelled', 'アルコール検知')).toBe(true)
+    expect(isTenkoAborted('cancelled', '日常点検異常')).toBe(true)
+  })
+
+  it('他の理由・理由なし・取消以外の status は中止でない', () => {
+    expect(isTenkoAborted('cancelled', '乗務員が最初からやり直した')).toBe(false)
+    expect(isTenkoAborted('cancelled', null)).toBe(false)
+    expect(isTenkoAborted('cancelled', undefined)).toBe(false)
+    expect(isTenkoAborted('cancelled', '')).toBe(false)
+    expect(isTenkoAborted('interrupted', 'アルコール検知')).toBe(false)
+    expect(isTenkoAborted(null, 'アルコール検知')).toBe(false)
   })
 })

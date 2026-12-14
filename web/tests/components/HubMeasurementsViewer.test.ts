@@ -590,6 +590,19 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     wrapper.unmount()
   })
 
+  it('★ 取消のうち理由がアルコール検知・日常点検異常のものは「中止」と出し、それ以外の取消は「取消」のまま (Refs #983)', async () => {
+    listTenkoSessionsMock.mockResolvedValue(sessionsRes([
+      { ...S_KITAKYUSHU, id: 'ts-a', status: 'cancelled', cancel_reason: 'アルコール検知' },
+      { ...S_KITAKYUSHU, id: 'ts-d', status: 'cancelled', cancel_reason: '日常点検異常' },
+      { ...S_KITAKYUSHU, id: 'ts-r', status: 'cancelled', cancel_reason: '乗務員が最初からやり直した' },
+      { ...S_KITAKYUSHU, id: 'ts-x', status: 'cancelled', cancel_reason: null },
+    ]))
+    const wrapper = await mountTenko()
+    expect(cellTexts(wrapper, 'hub-tenko-stopped')).toEqual(['中止', '中止', '取消', '取消'])
+    expect(cellTexts(wrapper, 'hub-tenko-stop-reason')).toEqual(['理由: アルコール検知', '理由: 日常点検異常', '理由: 乗務員が最初からやり直した'])
+    wrapper.unmount()
+  })
+
   it('乗務員が引けない点呼は「—」(免許証の明細があっても「未登録」にしない)', async () => {
     getEmployeesMock.mockResolvedValue([])
     const wrapper = await mountTenko()
@@ -952,7 +965,7 @@ describe('HubMeasurementsViewer — 点呼タブの「中断・中止・取消�
       const items = legend.findAll('[data-testid="tenko-status-legend-item"]')
       expect(items.map(i => i.find('dt').text())).toEqual(['中断', '中止', '取消'])
       expect(items[0]!.find('dd').text()).toContain('「再開」すると、乗務員が本人確認して続きから進めます')
-      expect(items[1]!.find('dd').text()).toContain('一覧では「取消」と表示され')
+      expect(items[1]!.find('dd').text()).toContain('一覧では「中止」と表示され')
       expect(items[2]!.find('dd').text()).toContain('「最初からやり直す」')
       expect(wrapper.text()).toContain('該当する測定値がありません')
     }
