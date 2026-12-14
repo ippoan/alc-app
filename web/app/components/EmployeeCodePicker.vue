@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ApiEmployee } from '~/types'
 import { getEmployees } from '~/utils/api'
+import { inService } from '~/utils/employee-in-service'
 
 /**
  * 社員番号の手入力: 左に静脈登録と同じキーパッド (`EmployeeCodeKeypad`)、右に打った番号で始まる人の氏名。
@@ -24,11 +25,6 @@ onMounted(async () => {
     loadError.value = true
   }
 })
-
-/** 退職日を過ぎた人は出さない (今日が退職日なら出す) */
-function inService(e: ApiEmployee, today: string): boolean {
-  return !e.retire_date || e.retire_date >= today
-}
 
 const candidates = computed(() => {
   const typed = code.value

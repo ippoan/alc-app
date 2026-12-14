@@ -216,4 +216,78 @@ describe('ItTenkoManagerCodeEntry', () => {
     expect(idle.emitted('active')).toBeUndefined()
     expect(getEmployeeByCodeMock).toHaveBeenCalledTimes(1)
   })
+  describe('顔認証で選ぶ (キーパッドの横の一覧)', () => {
+    const today = new Date().toLocaleDateString('sv-SE')
+    const d = new Date()
+    d.setDate(d.getDate() - 1)
+    const yesterday = d.toLocaleDateString('sv-SE')
+    const approved = { face_approval_status: 'approved' }
+    // 従業員はすべて合成値
+    const LIST = [
+      { id: 'm-10', code: '10', name: '十番 管理', role: ['manager'], ...approved },
+      { id: 'm-nocode', name: '番号なし 管理', role: ['admin'], ...approved },
+      { id: 'm-2', code: '2', name: '二番 管理', role: ['admin'], ...approved },
+      { id: 'm-today', code: '5', name: '今日退職 管理', role: ['manager'], retire_date: today, ...approved },
+      { id: 'm-retired', code: '6', name: '退職済 管理', role: ['manager'], retire_date: yesterday, ...approved },
+      { id: 'd-1', code: '3', name: '乗務員 だけ', role: ['driver'], ...approved },
+      { id: 'm-none', code: '4', name: '顔未登録 管理', role: ['manager'] },
+      { id: 'm-pending', code: '7', name: '審査中 管理', role: ['manager'], face_approval_status: 'pending' },
+      { id: 'm-nocode2', name: '番号なし2 管理', role: ['manager'], ...approved },
+    ]
+
+    const picks = (w: Entry) => w.findAll('[data-testid="it-manager-face-pick"]')
+
+    it('★ 判定ができて顔が承認済みの在籍者だけを番号順 (番号の無い人は後ろ) に出す。driver だけ・未登録・審査中・退職日を過ぎた人は出ない (退職日が今日なら出る)', async () => {
+      const w = await mountEntry({ employees: LIST })
+      expect(w.find('[data-testid="it-manager-face-list"]').text()).toContain('顔認証で選ぶ')
+      expect(picks(w).map(b => b.findAll('span').map(s => s.text()))).toEqual([
+        ['二番 管理', '2'],
+        ['今日退職 管理', '5'],
+        ['十番 管理', '10'],
+        ['番号なし 管理', ''],
+        ['番号なし2 管理', ''],
+      ])
+    })
+
+    it('★ 押すと番号を引かずにその人で顔認証を出し、一致で verified にその社員を渡す', async () => {
+      const w = await mountEntry({ employees: LIST })
+      await picks(w)[0]!.trigger('click')
+      await settle(w)
+      expect(getEmployeeByCodeMock).not.toHaveBeenCalled()
+      expect(w.find('[data-testid="it-manager-face-name"]').text()).toContain('二番 管理')
+      const face = w.findComponent(FaceOptionStub)
+      expect(face.props()).toMatchObject({ employee: LIST[2], auto: true, label: '二番 管理さんとして顔認証で登録' })
+      expect(w.emitted('active')).toEqual([[true]])
+      face.vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, LIST[2])
+      await settle(w)
+      expect(w.emitted('verified')).toEqual([[LIST[2]]])
+      expect(w.emitted('active')).toEqual([[true], [false]])
+    })
+
+    it('取れなかった (null) ・0 人・読み込み中はそれぞれ 1 行出し、キーパッドの 2 つのボタンはそのまま使える', async () => {
+      const failed = await mountEntry({ employees: null, modelValue: '001' })
+      expect(failed.find('[data-testid="it-manager-face-list-error"]').text()).toBe('運行管理者の一覧を取れませんでした')
+      expect(picks(failed)).toHaveLength(0)
+      expect(failed.find('[data-testid="it-manager-code-submit"]').attributes('disabled')).toBeUndefined()
+      expect(failed.find('[data-key="1"]').exists()).toBe(true)
+
+      const empty = await mountEntry({ employees: [LIST[5]] })
+      expect(empty.find('[data-testid="it-manager-face-list-empty"]').text()).toBe('顔認証が登録済みの運行管理者はいません')
+      expect(picks(empty)).toHaveLength(0)
+
+      const loading = await mountEntry()
+      expect(loading.find('[data-testid="it-manager-face-list"]').text()).toContain('読み込み中…')
+      expect(loading.find('[data-testid="it-manager-face-list-error"]').exists()).toBe(false)
+      expect(loading.find('[data-testid="it-manager-face-list-empty"]').exists()).toBe(false)
+    })
+
+    it('disabled の間は一覧のボタンも押せない', async () => {
+      const w = await mountEntry({ employees: LIST, disabled: true })
+      expect(picks(w).length).toBeGreaterThan(0)
+      for (const b of picks(w)) expect(b.attributes('disabled')).toBeDefined()
+      await picks(w)[0]!.trigger('click')
+      await settle(w)
+      expect(w.findComponent(FaceOptionStub).exists()).toBe(false)
+    })
+  })
 })

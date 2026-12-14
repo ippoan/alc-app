@@ -63,7 +63,8 @@ export function clearStoredItTenkoManager() {
   }
 }
 
-function canJudge(emp: ApiEmployee): boolean {
+/** IT点呼 の判定ができる (運行管理者・管理者) */
+export function canJudge(emp: ApiEmployee): boolean {
   return emp.role.includes('manager') || emp.role.includes('admin')
 }
 

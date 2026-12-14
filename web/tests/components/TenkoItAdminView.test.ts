@@ -2598,6 +2598,21 @@ describe('TenkoItAdminView — 社員番号 + 顔認証での登録', () => {
     w.unmount()
   })
 
+  it('★ 名前の表と同じ取得 (席の鍵) の社員一覧を、上部の枠とモーダルの両方の入口に渡す。取れなければ null', async () => {
+    activeRoomsRef.value = ['it-session-1']
+    const w = await mountView()
+    expect(getEmployeesMock).toHaveBeenCalledTimes(1)
+    expect(entry(card(w)).props('employees')).toEqual(EMPLOYEES)
+    await click(incoming(w).find('button'), w)
+    expect(entry(idModal(w)).props('employees')).toEqual(EMPLOYEES)
+    w.unmount()
+
+    getEmployeesMock.mockRejectedValue(new Error('API エラー (403)'))
+    const failed = await mountView()
+    expect(entry(card(failed)).props('employees')).toBeNull()
+    failed.unmount()
+  })
+
   it('★ 顔認証を出している間は、指静脈の照合・読み込み直しを止め、着信の確認も自動で出さない', async () => {
     veinState.ready.value = true
     const w = await mountView()

@@ -134,15 +134,21 @@ const pending = ref<TenkoSession[]>([])
 const pendingLoading = ref(false)
 const pendingError = ref<string | null>(null)
 const employeeNames = ref<Record<string, string>>({})
+/** 席の鍵で読んだ社員一覧 (顔認証で選ぶ運行管理者の一覧に使う)。読み込み中は undefined、取れなければ null */
+const employees = shallowRef<ApiEmployee[] | null | undefined>(undefined)
 // 取り直しが重なったら、後から始めた方の結果だけを採る
 let pendingSeq = 0
 
 async function loadEmployeeNames() {
   try {
-    const employees = await getEmployees('manager-device')
-    employeeNames.value = Object.fromEntries(employees.map(e => [e.id, e.name]))
+    const list = await getEmployees('manager-device')
+    employees.value = list
+    employeeNames.value = Object.fromEntries(list.map(e => [e.id, e.name]))
   }
-  catch { /* 名前が引けなくても一覧は出す */ }
+  catch {
+    // 名前が引けなくても一覧は出す。前に取れた一覧は残す
+    employees.value ??= null
+  }
 }
 
 async function loadPending() {
@@ -636,7 +642,8 @@ onUnmounted(() => {
         <ItTenkoManagerCodeEntry
           v-if="waiting === null"
           v-model="cardInput"
-          class="max-w-sm"
+          class="max-w-2xl"
+          :employees="employees"
           :disabled="registering > 0"
           @submit="onCardSubmit"
           @verified="emp => void onFaceEmployee(emp, 'card')"
@@ -917,7 +924,7 @@ onUnmounted(() => {
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
     data-testid="it-manager-id"
   >
-    <div class="bg-white rounded-2xl p-4 shadow-xl w-full max-w-lg mx-2 max-h-[95vh] overflow-y-auto">
+    <div class="bg-white rounded-2xl p-4 shadow-xl w-full max-w-2xl mx-2 max-h-[95vh] overflow-y-auto">
       <h3 class="text-lg font-semibold text-gray-800 mb-1">
         {{ waiting.roomId ? 'IT点呼 の着信' : '点呼開始前の確認' }}
       </h3>
@@ -930,6 +937,7 @@ onUnmounted(() => {
       <ItTenkoManagerCodeEntry
         v-model="idInput"
         submit-label="次へ"
+        :employees="employees"
         :disabled="registering > 0"
         @submit="onIdSubmit"
         @verified="emp => void onFaceEmployee(emp, 'modal')"
