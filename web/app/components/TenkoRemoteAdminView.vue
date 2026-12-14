@@ -173,24 +173,14 @@ const blockedByIt = ref(false)
 watch(() => props.blocked, (b) => { if (!b) blockedByIt.value = false })
 
 /**
- * セッションカードクリック → 指静脈の確認を出す。
- * 点呼受付の席が生体 (顔・指静脈) で確かめた運行管理者 `manager` を渡したら、確認を出さずにその人で通話を始める
- * (席と遠隔で 2 度確かめない。Refs ippoan/alc-app#1015)。権限が無ければ確認を開いて理由を出す
+ * セッションカードクリック (点呼受付では遠隔の行の「通話する」と遠隔の着信) → 指静脈 (か顔) の確認を出す
  */
-async function requestCall(roomId: string, manager?: ApiEmployee) {
+function requestCall(roomId: string) {
   if (props.blocked) {
     blockedByIt.value = true
     return
   }
   pendingRoomId.value = roomId
-  if (manager) {
-    const reason = await onManagerVein(manager)
-    if (reason) {
-      remoteFaceError.value = reason
-      veinConfirmActive.value = true
-    }
-    return
-  }
   veinConfirmActive.value = true
 }
 

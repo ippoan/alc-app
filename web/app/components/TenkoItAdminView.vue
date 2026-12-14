@@ -21,9 +21,15 @@
  * 出し直さない。席に id だけ覚えていて名前を引けていない登録 (「名前を取得できません」) は、着信の時点で
  * 確かめ直し、確かめられなければ未登録と同じに確認を出す。
  *
- * **登録済みの席でも、顔が承認済みの人は「通話する」のたびに顔で確かめてから開く** (2026-12-14 ユーザー指示
- * 「登録済みの人を毎回顔で確認」)。確かめている間は指静脈を動かさない。顔が未登録・未承認の人は確かめずに開く。
- * 席の社員一覧から本人の行を引けない (読み込み中・取れなかった・一覧にいない) ときは、未登録と同じ確認に倒す。
+ * **登録済みの席に IT点呼 の着信が来たら、今の運行管理者の名前と「そのまま通話」「登録を変えて通話」を全画面で出す**
+ * (2026-12-14 ユーザー指示「着信 → モーダル表示 そのまま通話か登録を変えて通話」)。「そのまま通話」は押せばつなぐ
+ * (顔で確かめ直さない)。指静脈の機体がつながっていれば、そこで指を置けば 1:N で照合し、当たった人に登録を変えてつなぐ。
+ * 「登録を変えて通話」は未登録と同じ確認 (顔認証の一覧から選ぶ・社員番号・指静脈) へ進む。着信が鳴っている間は
+ * 上部の枠の登録の入口を隠し、登録の入口を確認のモーダルだけにする (上部の枠で登録しても着信にはつながらず、
+ * 「通話する」でもう一度確かめることになっていた)。
+ *
+ * **点呼受付の遠隔点呼は席の確認を通さない** — 遠隔点呼の確認 (`TenkoRemoteAdminView`。指静脈か顔) で
+ * 判定者を確かめる。遠隔の着信が来たら、その確認を自動で出す。
  *
  * 警告デバイスに社員証か運転免許証をタッチしても登録できる (打刻はしない)。登録済みの席では
  * 確認なしでその人に切り替わる。受けるのは、点呼を開いていないときだけ。
@@ -43,7 +49,6 @@ import type { TenkoSession } from '~/types'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, getEmployees, getTenkoSession, listTenkoSessions } from '~/utils/api'
 import { IT_TENKO_METHOD, defaultJudgmentMethod, identityMethodLabel, itTenkoRoomOf, itTenkoSessionId, splitRooms } from '~/utils/it-tenko'
 import { isSeatTestItRoom, sampleTenkoSession } from '~/utils/test-call-stream'
-import { checkFaceApproval } from '~/utils/face-approval'
 import { IT_TENKO_POLL_INTERVAL_MS } from '~/composables/useItTenkoCall'
 import type { ApiEmployee } from '~/types'
 
@@ -62,16 +67,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 点呼を開いている・開く途中・社員番号を待っている (並べた遠隔点呼の画面を止めるため) */
   busy: [busy: boolean]
-  /**
-   * 着信の一覧の「遠隔」の行の「通話する」。席の確認を通った後に出す。`manager` は生体 (顔・指静脈) で
-   * 確かめた運行管理者だけ (社員番号・カードだけで登録した人は渡さず、遠隔点呼の側が生体で確かめる)
-   */
-  remoteCall: [roomId: string, manager?: ApiEmployee]
+  /** 遠隔点呼の行の「通話する」と遠隔の着信 (遠隔点呼の確認は `TenkoRemoteAdminView` が出す) */
+  remoteCall: [roomId: string]
 }>()
 
 /**
  * 開く対象。`roomId` が在れば通話して開く、null なら通話なしで開く。
- * `kind: 'remote'` は点呼受付の遠隔点呼の部屋 (席の確認を通ったら開かずに `remoteCall` へ渡す)
+ * `kind: 'remote'` は点呼受付の遠隔点呼の部屋 (開かずに `remoteCall` へ渡す)
  */
 interface Target {
   sessionId: string
@@ -219,8 +221,10 @@ const cardError = ref<string | null>(null)
 const registering = ref(0)
 /** 社員番号のあとの顔認証を出している (指静脈の自動の照合と画面の読み込み直しを止める) */
 const faceActive = ref(false)
-/** 登録済みの運行管理者の顔を確かめてから開く対象 (顔が承認済みの人。確かめている間は指静脈を動かさない) */
-const faceConfirm = shallowRef<{ target: Target; employee: ApiEmployee } | null>(null)
+/** 登録済みの席に来た IT点呼 の着信 (「そのまま通話」か「登録を変えて通話」を聞いている) */
+const callConfirm = shallowRef<Target | null>(null)
+/** IT点呼 の着信が鳴っている (上部の枠の登録の入口を隠す。登録は着信の確認から) */
+const itRinging = computed(() => splitRooms(callingRooms.value).it.length > 0)
 
 /**
  * 席の運行管理者を確かめられている (名前まで引けた)。id だけ残って名前が引けていない登録
@@ -233,63 +237,54 @@ const managerName = computed(() =>
 )
 
 function request(target: Target) {
-  // 遠隔点呼は席の機器 (警告デバイス・画面共有) と関係なく受ける (前の挙動のまま)
-  const it = target.kind !== 'remote'
-  // 警告デバイスが切れて 2 分たった席では開かない (理由は画面に出ている)
-  if (it && seatExpired.value) return
   // 並べた遠隔点呼の画面が通話中・確認中なら開かない
   if (props.blocked) {
     blockedByRemote.value = true
     return
   }
+  // 遠隔点呼は席の確認を通さず、席の機器 (警告デバイス・画面共有) とも関係なく受ける。確認は遠隔点呼の画面が出す
+  if (target.kind === 'remote') {
+    emit('remoteCall', target.roomId!)
+    return
+  }
+  // 警告デバイスが切れて 2 分たった席では開かない (理由は画面に出ている)
+  if (seatExpired.value) return
   // 画面共有を見ている間は開かない (着信の警告は鳴り続けるので、視聴をやめてから応答する)
-  if (it && screenViewing.value) {
+  if (screenViewing.value) {
     screenViewingBlocked.value = true
     return
   }
   idError.value = null
-  // 席の登録を確かめられていれば社員番号は聞かない。顔が承認済みの人は顔で確かめてから開く
-  const current = manager.value
-  if (current?.name != null) {
-    const employee = employees.value?.find(e => e.id === current.id)
-    // 本人の行を引けない (読み込み中・取れなかった・一覧にいない) ときは、顔を確かめずに通さず確認に倒す
-    if (!employee) {
-      waiting.value = target
-      return
-    }
-    if (checkFaceApproval(employee).kind === 'require_face') {
-      faceConfirm.value = { target, employee }
-      return
-    }
-    // 顔が未登録・未承認の人 (指静脈だけの人) は止めない (遠隔点呼は生体で確かめていないので社員を渡さない)
-    void proceed(target)
+  // 席の登録を確かめられていれば、押したらそのまま開く。確かめられていなければ確認を出す
+  if (managerVerified.value) {
+    void open(target)
     return
   }
   waiting.value = target
 }
 
-/**
- * 席の確認を通った対象を進める。IT点呼 は開き、遠隔点呼は遠隔点呼の画面へ渡す。`verified` は生体 (顔・指静脈) で
- * 確かめた人 (渡せば遠隔点呼は確かめ直さない)。遠隔へは、席の確認を閉じて busy が下りてから渡す
- * (閉じた直後に渡すと、遠隔点呼の画面がまだ `blocked` を見て断る)
- */
-async function proceed(target: Target, verified?: ApiEmployee) {
-  if (target.kind !== 'remote') return open(target)
+/** 確認 (登録のモーダル・着信の確認) を通った対象を開く。確認は閉じる */
+async function proceed(target: Target) {
   waiting.value = null
-  await nextTick()
-  emit('remoteCall', target.roomId!, verified)
+  callConfirm.value = null
+  await open(target)
 }
 
-/** 着信の一覧の「遠隔」の行の「通話する」: IT点呼 と同じ席の確認を通してから遠隔点呼へ渡す */
+/** 着信の一覧の「遠隔」の行の「通話する」: 遠隔点呼へ渡す */
 function requestRemoteCall(roomId: string) {
   request({ sessionId: '', roomId, kind: 'remote' })
 }
 
+/** IT点呼 の部屋から開く対象を作る。IT点呼 のテスト着信は点呼の記録が無い (部屋の id を記録の代わりに持つ。開くときに見本を出す) */
+function itTarget(roomId: string): Target | null {
+  const sessionId = isSeatTestItRoom(roomId) ? roomId : itTenkoSessionId(roomId)
+  return sessionId ? { sessionId, roomId } : null
+}
+
 /** 着信の行・未完了の行 (部屋が在る) の「通話する」 */
 function requestCall(roomId: string) {
-  // IT点呼 のテスト着信は点呼の記録が無い (部屋の id を記録の代わりに持つ。開くときに見本を出す)
-  const sessionId = isSeatTestItRoom(roomId) ? roomId : itTenkoSessionId(roomId)
-  if (sessionId) request({ sessionId, roomId })
+  const target = itTarget(roomId)
+  if (target) request(target)
 }
 
 /** 未完了の行。部屋が在れば着信と同じ動き、無ければ通話なしで開く */
@@ -297,29 +292,24 @@ function requestRow(s: TenkoSession) {
   request({ sessionId: s.id, roomId: itTenkoRoomOf(s.id, activeRooms.value) })
 }
 
-/** 顔の確認で一致した: そのまま開く */
-function onFaceConfirmVerified(target: Target, employee: ApiEmployee) {
-  closeFaceConfirm()
-  void proceed(target, employee)
+/** 着信の確認の「そのまま通話」: 今の運行管理者のまま開く (席の切断・画面共有の視聴などは「通話する」と同じく止める) */
+function onCallConfirmKeep(target: Target) {
+  callConfirm.value = null
+  request(target)
 }
 
-/** 顔の確認の「別の人」: 登録を消して、未登録と同じ確認へ */
-function onFaceConfirmOther(target: Target) {
-  closeFaceConfirm()
+/** 着信の確認の「登録を変えて通話」: 登録を消して、未登録と同じ確認 (顔認証の一覧・社員番号・指静脈) へ。登録したらそのまま通話 */
+function onCallConfirmChange(target: Target) {
+  callConfirm.value = null
   clearManager()
   waiting.value = target
 }
 
-/** 顔の確認を閉じる (着信は残る) */
-function closeFaceConfirm() {
-  faceConfirm.value = null
-  faceActive.value = false
-}
-
-/** 顔の確認の「キャンセル」。閉じた着信には、自動では確認を出し直さない */
-function cancelFaceConfirm() {
-  if (faceConfirm.value?.target.roomId) dismissedRooms.add(faceConfirm.value.target.roomId)
-  closeFaceConfirm()
+/** 着信の確認の「キャンセル」。閉じた着信には、自動では確認を出し直さない */
+function cancelCallConfirm() {
+  if (!callConfirm.value) return
+  dismissedRooms.add(callConfirm.value.roomId!)
+  callConfirm.value = null
 }
 
 /** 入力の社員番号で席に登録する。登録できたら true (空の入力・失敗は false) */
@@ -356,13 +346,12 @@ const veinIdle = computed(() => opened.value === null
   && !connecting.value
   && registering.value === 0
   && !faceActive.value
-  && faceConfirm.value === null
   && !screenViewing.value
   && !seatExpired.value)
 
 /**
  * 指静脈で特定できた人 (社員番号のあと顔認証で確かめた人) を席に登録する。登録できなければ画面に出す理由を返す。
- * モーダルで待っていた対象が在れば、社員番号・カードと同じくそのまま開く
+ * モーダル (登録のモーダル・着信の確認) で待っていた対象が在れば、社員番号・カードと同じくそのまま開く
  */
 async function onVeinEmployee(emp: ApiEmployee, method: 'vein' | 'face' = 'vein'): Promise<string | null> {
   const res = registerByEmployee(emp, method)
@@ -371,7 +360,8 @@ async function onVeinEmployee(emp: ApiEmployee, method: 'vein' | 'face' = 'vein'
   idError.value = null
   cardInput.value = ''
   idInput.value = ''
-  if (waiting.value) await proceed(waiting.value, emp)
+  const target = waiting.value ?? callConfirm.value
+  if (target) await proceed(target)
   return null
 }
 
@@ -418,7 +408,7 @@ const isCallActive = ref(false)
 /** カメラ・マイク・signaling を開いている途中 (このあいだは別の行を開かせない) */
 const connecting = ref(false)
 // 点呼を開いている・開く途中・運行管理者の確認を待っている間は、席の警告デバイスの更新を始めさせない (Refs ippoan/alc-app#425)
-const busy = () => opened.value !== null || connecting.value || waiting.value !== null || faceConfirm.value !== null
+const busy = () => opened.value !== null || connecting.value || waiting.value !== null || callConfirm.value !== null
 useKioskScreen().declareDeviceBusy(busy)
 watch(busy, b => emit('busy', b), { immediate: true })
 /** 並べた遠隔点呼の画面が通話中で、点呼を開けなかった */
@@ -441,7 +431,7 @@ let generation = 0
 useKioskScreen().declareSafeToReload(() => opened.value === null
   && !connecting.value
   && waiting.value === null
-  && faceConfirm.value === null
+  && callConfirm.value === null
   && !screenViewing.value
   && registering.value === 0
   && !faceActive.value
@@ -566,7 +556,7 @@ function onJudged() {
 watch(seatExpired, (expired) => {
   if (!expired) return
   cancelIdInput()
-  cancelFaceConfirm()
+  cancelCallConfirm()
   if (opened.value || connecting.value) close()
 }, { flush: 'sync' })
 
@@ -596,9 +586,12 @@ watch(managerJwtRecoveredCount, () => {
 // 警告デバイス本体のボタン (着信で鳴っている間に押された) = 着信の先頭の IT点呼 に応答する。
 // この画面が開いているときだけ効く (mount より前の押下は拾わない)。対象は**着信として数えている
 // 部屋** (`callingRooms`) の IT点呼 で、判定済みでまだ消えていない部屋を含む `itRooms` は使わない。
-// 遠隔点呼の着信だけのとき・点呼を開いている / 繋いでいる途中・社員番号を聞いている間は何もしない
+// 遠隔点呼の着信だけのとき・点呼を開いている / 繋いでいる途中・社員番号を聞いている間は何もしない。
+// 着信の確認 (登録済みの席) が出ていれば、その着信を「そのまま通話」で開く
 watch(alarmDevice.buttonPressCount, () => {
-  if (opened.value || connecting.value || waiting.value || faceConfirm.value) return
+  if (opened.value || connecting.value || waiting.value) return
+  // 着信の確認が出ていれば「そのまま通話」と同じ (IT点呼 は押したら通話)
+  if (callConfirm.value) return onCallConfirmKeep(callConfirm.value)
   const roomId = splitRooms(callingRooms.value).it[0]
   if (roomId) requestCall(roomId)
 })
@@ -629,7 +622,8 @@ async function onCardTouch(lookupId: string): Promise<void> {
   // 社員番号を打ったときと同じ: 入力を片付け、モーダルで待っていた対象が在ればそのまま開く
   cardInput.value = ''
   idInput.value = ''
-  if (waiting.value) await proceed(waiting.value)
+  const target = waiting.value ?? callConfirm.value
+  if (target) await proceed(target)
 }
 useSeatCardRead(lookupId => void onCardTouch(lookupId))
 
@@ -646,29 +640,39 @@ const dismissedRooms = new Set<string>()
 const recheckedRooms = new Set<string>()
 
 function autoConfirm() {
-  if (unmounted || managerVerified.value || managerLoading.value) return
-  if (waiting.value || opened.value || connecting.value || registering.value > 0 || faceActive.value) return
+  if (unmounted || managerLoading.value) return
+  // 通話がつながって開く直前 (isCallActive は立ち opened はまだ) にも出さない
+  if (waiting.value || callConfirm.value || opened.value || connecting.value || isCallActive.value || registering.value > 0 || faceActive.value) return
   if (props.blocked) return
   const calling = splitRooms(callingRooms.value)
   // IT点呼 の着信を先に出す。席の機器が使えない (切断・画面共有の視聴) 間は IT点呼 だけ止める
   const itRoom = screenViewing.value || seatExpired.value
     ? undefined
     : calling.it.find(r => !dismissedRooms.has(r))
-  // 点呼受付では遠隔点呼の着信にも出す (手で「通話する」を押したときと同じく、席の機器とは関係なく受ける)
-  const roomId = itRoom ?? (props.remoteRooms ? calling.remote.find(r => !dismissedRooms.has(r)) : undefined)
-  if (!roomId) return
-  if (manager.value && !recheckedRooms.has(roomId)) {
-    // 覚えている人を取り直す。引けたら確認は出さない、引けなければ (下の watch で) もう一度来て確認を出す
-    recheckedRooms.add(roomId)
-    void loadManager()
+  if (itRoom) {
+    if (manager.value && !managerVerified.value && !recheckedRooms.has(itRoom)) {
+      // 覚えている人を取り直す。引けたら着信の確認を、引けなければ (下の watch で) もう一度来て登録の確認を出す
+      recheckedRooms.add(itRoom)
+      void loadManager()
+      return
+    }
+    const target = itTarget(itRoom)
+    if (!target) return
+    if (managerVerified.value) callConfirm.value = target
+    else waiting.value = target
     return
   }
-  if (itRoom) requestCall(roomId)
-  else requestRemoteCall(roomId)
+  // 点呼受付では遠隔点呼の着信に遠隔点呼の確認を出す (席の登録とは関係ない)。確認は遠隔点呼の画面が閉じるので、
+  // キャンセルされても出し直さないよう出した時点で印を付ける
+  const remoteRoom = props.remoteRooms ? calling.remote.find(r => !dismissedRooms.has(r)) : undefined
+  if (remoteRoom) {
+    dismissedRooms.add(remoteRoom)
+    emit('remoteCall', remoteRoom)
+  }
 }
 
 watch(
-  () => [callingRooms.value, manager.value, managerLoading.value, waiting.value, opened.value, connecting.value,
+  () => [callingRooms.value, manager.value, managerLoading.value, waiting.value, callConfirm.value, opened.value, connecting.value,
     registering.value, props.blocked, screenViewing.value, seatExpired.value],
   autoConfirm,
 )
@@ -680,8 +684,12 @@ watch(activeRooms, (rooms) => {
   }
   const roomId = waiting.value?.roomId
   if (roomId && !rooms.includes(roomId)) closeIdInput()
-  const faceRoomId = faceConfirm.value?.target.roomId
-  if (faceRoomId && !rooms.includes(faceRoomId)) closeFaceConfirm()
+})
+
+// 着信の確認の間にその着信が鳴りやんだ (乗務員がやめた・ほかで受けた): 確認を閉じる
+watch(callingRooms, (rooms) => {
+  const roomId = callConfirm.value?.roomId
+  if (roomId && !rooms.includes(roomId)) callConfirm.value = null
 })
 
 onUnmounted(() => {
@@ -722,9 +730,11 @@ onUnmounted(() => {
       </div>
       <div v-else class="space-y-2">
         <p class="text-sm text-gray-700">この席の運行管理者を登録してください (社員番号)</p>
-        <!-- モーダルが出ている間はそちらで入れる (顔認証のカメラを 2 つ開かない) -->
+        <!-- モーダルが出ている間はそちらで入れる (顔認証のカメラを 2 つ開かない)。IT点呼 の着信が鳴っている間は
+             着信の確認から登録する (ここで登録しても着信にはつながらない) -->
+        <p v-if="itRinging" class="text-sm text-amber-700" data-testid="it-manager-card-ringing">着信の確認から登録して通話してください</p>
         <ItTenkoManagerCodeEntry
-          v-if="waiting === null"
+          v-else-if="waiting === null"
           v-model="cardInput"
           class="max-w-2xl"
           :employees="employees"
@@ -733,7 +743,7 @@ onUnmounted(() => {
           @verified="emp => void onFaceEmployee(emp, 'card')"
           @active="faceActive = $event"
         />
-        <ItTenkoVeinRegister :on-employee="onVeinEmployee" :idle="veinIdle && waiting === null && faceConfirm === null" />
+        <ItTenkoVeinRegister v-if="!itRinging" :on-employee="onVeinEmployee" :idle="veinIdle && waiting === null && callConfirm === null" />
       </div>
       <!-- 登録の失敗。カードのタッチは登録済みのときも受けるので、どちらの表示でも出す -->
       <p v-if="cardError" class="mt-2 text-sm text-red-700" data-testid="it-manager-card-error">{{ cardError }}</p>
@@ -995,7 +1005,7 @@ onUnmounted(() => {
          点呼を開いている・繋いでいる途中・社員番号を聞いている間は見始められない -->
     <div v-if="showScreenShare" class="rounded-xl border border-gray-200 bg-white p-4" data-testid="it-screen-share">
       <ScreenShareAdminView
-        :disabled="opened !== null || connecting || waiting !== null || faceConfirm !== null"
+        :disabled="opened !== null || connecting || waiting !== null || callConfirm !== null"
         @update:viewing="onScreenViewing"
       />
     </div>
@@ -1036,39 +1046,38 @@ onUnmounted(() => {
     </div>
   </div>
 
-  <!-- 登録済みの運行管理者の顔の確認 (顔が承認済みの人だけ)。指静脈は置かない (顔と取り合わない) -->
+  <!-- 登録済みの席に来た IT点呼 の着信: 今の運行管理者のまま通話するか、登録を変えて通話するか。
+       指静脈の機体がつながっていれば、指を置けば 1:N で照合して当たった人に登録を変えてつなぐ -->
   <div
-    v-if="faceConfirm"
+    v-if="callConfirm"
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
-    data-testid="it-manager-face-confirm"
+    data-testid="it-call-confirm"
   >
     <div class="bg-white rounded-2xl p-4 shadow-xl w-full max-w-2xl mx-2 max-h-[95vh] overflow-y-auto">
-      <h3 class="text-lg font-semibold text-gray-800 mb-1">運行管理者の顔の確認</h3>
-      <!-- 確かめる人の氏名を大きく出し、自分でなければすぐ押せるよう「別の人」を隣に置く -->
-      <div class="flex items-center justify-between gap-3 my-3">
-        <p class="text-3xl font-bold text-gray-900 break-all" data-testid="it-manager-face-confirm-name">{{ faceConfirm.employee.name }}</p>
+      <h3 class="text-lg font-semibold text-gray-800 mb-1">IT点呼 の着信</h3>
+      <p class="text-sm text-gray-500">いまの運行管理者</p>
+      <p class="text-3xl font-bold text-gray-900 break-all my-2" data-testid="it-call-confirm-name">{{ managerName }}</p>
+      <div class="grid grid-cols-2 gap-3 mt-4">
         <button
-          data-testid="it-manager-face-confirm-other"
-          class="shrink-0 px-4 py-3 bg-white border border-gray-300 text-gray-700 rounded-xl font-medium hover:bg-gray-50 transition-colors"
-          @click="onFaceConfirmOther(faceConfirm.target)"
+          data-testid="it-call-confirm-keep"
+          class="px-4 py-4 bg-blue-600 text-white rounded-xl text-lg font-bold hover:bg-blue-700 transition-colors"
+          @click="onCallConfirmKeep(callConfirm)"
         >
-          別の人
+          そのまま通話
+        </button>
+        <button
+          data-testid="it-call-confirm-change"
+          class="px-4 py-4 bg-white border border-gray-300 text-gray-700 rounded-xl text-lg font-medium hover:bg-gray-50 transition-colors"
+          @click="onCallConfirmChange(callConfirm)"
+        >
+          登録を変えて通話
         </button>
       </div>
-      <p class="text-sm text-gray-500 mb-3">顔が確認できたら、そのまま{{ faceConfirm.target.roomId ? '通話をつなぎます' : '開きます' }}</p>
-      <FaceIdentityOption
-        auto
-        label="顔認証で確かめる"
-        back-label="顔認証をやめる"
-        :employee="faceConfirm.employee"
-        :log-context="{ screen: 'it-tenko', scope: 'manager-device' }"
-        @active="faceActive = $event"
-        @verified="onFaceConfirmVerified(faceConfirm.target, faceConfirm.employee)"
-      />
+      <ItTenkoVeinRegister :on-employee="onVeinEmployee" :idle="veinIdle" auto />
       <button
-        data-testid="it-manager-face-confirm-cancel"
+        data-testid="it-call-confirm-cancel"
         class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"
-        @click="cancelFaceConfirm"
+        @click="cancelCallConfirm"
       >
         キャンセル
       </button>
