@@ -4,6 +4,7 @@
  */
 import type { ApiMeasurement, CreateHealthBaseline } from '~/types'
 import { median } from '~/utils/median'
+import { tenths } from '~/utils/medical-diffs'
 
 /** 候補に使う測定の期間 (日) */
 export const DRAFT_WINDOW_DAYS = 90
@@ -11,6 +12,18 @@ export const DRAFT_WINDOW_DAYS = 90
 export const DRAFT_MAX_SAMPLES = 30
 /** これより少なければ候補を出さない */
 export const DRAFT_MIN_SAMPLES = 5
+
+/** 許容幅の既定値 (最高 ±10・最低 ±10・体温 ±0.5)。新規登録と「記録から作る」の入力欄に入れる */
+export const DEFAULT_TOLERANCES = {
+  systolic_tolerance: 10,
+  diastolic_tolerance: 10,
+  temperature_tolerance: 0.5,
+} as const
+
+/** 記録から作る体温の許容幅に足す余裕 (最小 − 0.5 〜 最大 + 0.5 が許容内。Refs ippoan/alc-app#983) */
+export const TEMPERATURE_DRAFT_MARGIN = 0.5
+
+export type BaselineTolerances = Record<keyof typeof DEFAULT_TOLERANCES, number | null>
 
 export interface BaselineDraft {
   systolic: number | null
@@ -20,6 +33,26 @@ export interface BaselineDraft {
   bpCount: number
   /** 候補に使った (使えた) 体温の回数 */
   tempCount: number
+  /**
+   * 使った記録の最大・最小が収まる許容幅 (幅が 0・記録が足りないときは {@link DEFAULT_TOLERANCES})。
+   * 体温はそれに {@link TEMPERATURE_DRAFT_MARGIN} を足す
+   */
+  systolic_tolerance: number
+  diastolic_tolerance: number
+  temperature_tolerance: number
+}
+
+/**
+ * 基準値 base から見て values が全部収まる許容幅 (step 単位に切り上げ) に margin を足したもの。判定と同じく 0.1 単位の
+ * 整数 ({@link tenths}) で計算する (端ちょうどは収まる。{@link isOverTolerance})。
+ * 幅が 0 (1 回だけ・全部同じで margin も 0) か基準値が無い (記録が足りない) なら fallback
+ */
+export function fitTolerance(values: readonly number[], base: number | null, step: 1 | 0.1, fallback: number, margin = 0): number {
+  if (base == null) return fallback
+  const far = Math.max(...values.map(v => Math.abs(tenths(v) - tenths(base))))
+  const unit = tenths(step)
+  const tol = Math.ceil(far / unit) * unit + tenths(margin)
+  return tol === 0 ? fallback : tol / 10
 }
 
 /**
@@ -36,12 +69,21 @@ export function baselineFromSamples(
 
   const bpOk = bp.length >= minSamples
   const tempOk = temp.length >= minSamples
+  const sys = bp.map(m => m.systolic!)
+  const dia = bp.map(m => m.diastolic!)
+  const temps = temp.map(m => m.temperature!)
+  const systolic = bpOk ? Math.round(median(sys)!) : null
+  const diastolic = bpOk ? Math.round(median(dia)!) : null
+  const temperature = tempOk ? Math.round(median(temps)! * 10) / 10 : null
   return {
-    systolic: bpOk ? Math.round(median(bp.map(m => m.systolic!))!) : null,
-    diastolic: bpOk ? Math.round(median(bp.map(m => m.diastolic!))!) : null,
-    temperature: tempOk ? Math.round(median(temp.map(m => m.temperature!))! * 10) / 10 : null,
+    systolic,
+    diastolic,
+    temperature,
     bpCount: bp.length,
     tempCount: temp.length,
+    systolic_tolerance: fitTolerance(sys, systolic, 1, DEFAULT_TOLERANCES.systolic_tolerance),
+    diastolic_tolerance: fitTolerance(dia, diastolic, 1, DEFAULT_TOLERANCES.diastolic_tolerance),
+    temperature_tolerance: fitTolerance(temps, temperature, 0.1, DEFAULT_TOLERANCES.temperature_tolerance, TEMPERATURE_DRAFT_MARGIN),
   }
 }
 
@@ -57,14 +99,18 @@ export function draftBaseline(measurements: readonly ApiMeasurement[], now: Date
   return baselineFromSamples(recent, minSamples, DRAFT_MAX_SAMPLES)
 }
 
-/** 候補 (や入力欄の値) を登録の本文にする。null の値は送らない (= API の既定値) */
+/** 候補 (や入力欄の値) を登録の本文にする。null の値・渡さない許容幅は送らない (= API の既定値) */
 export function baselineBody(
   employeeId: string,
   d: Pick<BaselineDraft, 'systolic' | 'diastolic' | 'temperature'>,
+  tolerances?: BaselineTolerances,
 ): CreateHealthBaseline {
   const body: CreateHealthBaseline = { employee_id: employeeId }
   if (d.systolic != null) body.baseline_systolic = d.systolic
   if (d.diastolic != null) body.baseline_diastolic = d.diastolic
   if (d.temperature != null) body.baseline_temperature = d.temperature
+  if (tolerances?.systolic_tolerance != null) body.systolic_tolerance = tolerances.systolic_tolerance
+  if (tolerances?.diastolic_tolerance != null) body.diastolic_tolerance = tolerances.diastolic_tolerance
+  if (tolerances?.temperature_tolerance != null) body.temperature_tolerance = tolerances.temperature_tolerance
   return body
 }

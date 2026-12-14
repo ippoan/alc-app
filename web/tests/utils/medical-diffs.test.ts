@@ -42,4 +42,13 @@ describe('diffText / isOverTolerance — 平時の値との差 (日常健康状�
     expect(isOverTolerance(131, null, 10)).toBe(false)
     expect(isOverTolerance(131, 120, null)).toBe(false)
   })
+
+  it('体温は値を 0.1 単位の整数にしてから比べる (浮動小数の誤差で端ちょうどが外れにならない)', () => {
+    expect(isOverTolerance(36.8, 37.0, 0.2)).toBe(false)
+    expect(isOverTolerance(37.2, 37.0, 0.2)).toBe(false)
+    expect(isOverTolerance(36.7, 37.0, 0.2)).toBe(true)
+    expect(isOverTolerance(37.3, 37.0, 0.2)).toBe(true)
+    expect(diffText(36.8, 37.0, 1)).toBe('-0.2')
+    expect(diffText(37.1, 37.0, 1)).toBe('+0.1')
+  })
 })

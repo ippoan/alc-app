@@ -26,17 +26,28 @@ export function medicalDiffRows(diffs: MedicalDiffs | null | undefined): Medical
 }
 
 /**
- * 測った値と基準値 (平時の値) の差の文字列 (例 `+12`・`-0.3`)。0 も `+0` / `+0.0` と符号を付ける。
+ * 測った値と基準値 (平時の値) の差の文字列 (例 `+12`・`-0.3`)。差は {@link tenths} で整数にした値同士で引く。0 も `+0` / `+0.0` と符号を付ける。
  * 値か基準値が null なら空
  */
 export function diffText(value: number | null | undefined, base: number | null | undefined, digits: number): string {
   if (value == null || base == null) return ''
-  const diff = value - base
+  const diff = (tenths(value) - tenths(base)) / 10
   return `${diff >= 0 ? '+' : ''}${diff.toFixed(digits)}`
 }
 
-/** 測った値と基準値の差が許容幅を超えたか。値・基準値・許容幅のどれかが null なら false */
+/**
+ * 値を 0.1 単位の整数にする (36.8 → 368・120 → 1200)。差は丸めた値同士で引く — 浮動小数の誤差
+ * (36.8 − 37.0 = −0.20000000000000284) で端ちょうどが外れにならないように。サーバーの判定と同じ規則 (Refs ippoan/alc-app#983)
+ */
+export function tenths(x: number): number {
+  return Math.round(x * 10)
+}
+
+/**
+ * 測った値と基準値の差が許容幅を超えたか (ちょうどは超えない)。値・基準値・許容幅を {@link tenths} で整数にしてから比べる。
+ * 値・基準値・許容幅のどれかが null なら false
+ */
 export function isOverTolerance(value: number | null | undefined, base: number | null | undefined, tol: number | null | undefined): boolean {
   if (value == null || base == null || tol == null) return false
-  return Math.abs(value - base) > tol
+  return Math.abs(tenths(value) - tenths(base)) > tenths(tol)
 }
