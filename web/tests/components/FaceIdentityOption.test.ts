@@ -9,7 +9,7 @@ import FaceIdentityOption from '~/components/FaceIdentityOption.vue'
 const faceSyncMock = vi.fn(async (_opts?: { force?: boolean }) => {})
 mockNuxtImport('useFaceSync', () => () => ({ sync: faceSyncMock, isSyncing: ref(false) }))
 
-const FaceAuthStub = { name: 'FaceAuth', props: ['employeeId', 'mode', 'logContext'], emits: ['result', 'cancel'], template: '<div data-testid="face-auth" />' }
+const FaceAuthStub = { name: 'FaceAuth', props: { employeeId: String, mode: String, logContext: Object, allowMasked: Boolean }, emits: ['result', 'cancel'], template: '<div data-testid="face-auth" />' }
 
 // 従業員はすべて合成値
 const approved = { id: 'emp-face-1', name: 'テスト太郎', face_approval_status: 'approved' }
@@ -52,6 +52,8 @@ describe('FaceIdentityOption', () => {
     const face = wrapper.findComponent(FaceAuthStub)
     expect(face.props('employeeId')).toBe('emp-face-1')
     expect(face.props('mode')).toBe('verify')
+    // 本人確認の顔認証は、この端末のマスクありの顔にも当てる (Refs ippoan/alc-app#1015)
+    expect(face.props('allowMasked')).toBe(true)
     expect(wrapper.emitted('active')).toEqual([[true]])
 
     // 一致しなければ何も出さない (FaceAuth が「もう一度」を出す)

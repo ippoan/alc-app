@@ -18,6 +18,10 @@ const props = defineProps<{
    * 省くと送らない (デモ・登録)
    */
   logContext?: FaceLogContext
+  /** 登録 (mode="register") でマスクありの顔として、この端末にだけ保存する (サーバーへは送らない。Refs ippoan/alc-app#1015) */
+  masked?: boolean
+  /** 照合 (mode="verify") でこの端末のマスクありの顔にも当てる (どちらかに合えば通す。マスクなしが無ければ今どおり止まる) */
+  allowMasked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -27,7 +31,7 @@ const emit = defineEmits<{
   cancel: []
 }>()
 
-const { verify, register } = useFaceAuth()
+const { verify, register, registerMasked } = useFaceAuth()
 const { isReady, isLoading, error: modelError, load, detect, latestEmbedding, refreshEmbedding, terminateAll, NORM_SIZE } = useFaceDetection()
 const { videoRef, start, stop, isActive: isCameraActive, takeSnapshotAsync, permissionDenied } = useCamera()
 const { deviceModel } = useFingerprint()
@@ -380,7 +384,7 @@ async function doAuth() {
 
   try {
     if (props.mode === 'register') {
-      const ok = await register(props.employeeId, videoRef.value, lastGoodEmbedding.value ?? undefined)
+      const ok = await (props.masked ? registerMasked : register)(props.employeeId, videoRef.value, lastGoodEmbedding.value ?? undefined)
       terminateAll()
       status.value = ok ? 'success' : 'fail'
       if (ok) {
@@ -389,7 +393,7 @@ async function doAuth() {
       }
     }
     else {
-      const result = await verify(props.employeeId, videoRef.value, lastGoodEmbedding.value ?? undefined)
+      const result = await verify(props.employeeId, videoRef.value, lastGoodEmbedding.value ?? undefined, props.allowMasked ? { includeMasked: true } : undefined)
       terminateAll()
       // 照合の間に端末の顔が消えた (0 は一致度ではないので数えない)
       if (result.noTemplate) {

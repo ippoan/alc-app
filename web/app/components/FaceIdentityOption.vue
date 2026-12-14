@@ -110,7 +110,7 @@ onMounted(() => {
 <template>
   <div data-testid="face-identity-option">
     <template v-if="active">
-      <FaceAuth :employee-id="employee.id" mode="verify" :log-context="logContext" @result="onResult" @cancel="back" />
+      <FaceAuth :employee-id="employee.id" mode="verify" :log-context="logContext" allow-masked @result="onResult" @cancel="back" />
       <button
         data-testid="face-identity-back"
         class="w-full mt-4 px-4 py-3 bg-white border border-emerald-600 text-emerald-700 rounded-xl font-medium hover:bg-emerald-50 transition-colors"
