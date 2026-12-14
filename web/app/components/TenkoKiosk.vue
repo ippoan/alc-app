@@ -205,6 +205,7 @@ const {
   step, employeeId, employeeName, pendingSchedules, resumableSessions, selectedSchedule, selectedTenkoType, session,
   error, isLoading, safetyJudgment, tenkoType, isPreOperation,
   escalatedToRemote, escalationReason, startNotice, standBp, temperatureBaseline, isRemote, escalateToRemote,
+  awaitingVitalsResume,
   stepLabels, currentStepIndex,
   vehicleInput, vehicleManualRequired, onVehicleSubmit,
   identifyEmployee, selectSchedule, resumeSession, proceedWithoutSchedule, onFaceAuthComplete,
@@ -908,6 +909,18 @@ const isChoosingEscalationReason = ref(false)
 function chooseEscalationReason(reason: TenkoRemoteEscalationReason) {
   isChoosingEscalationReason.value = false
   escalateToRemote(reason)
+}
+
+// --- 健康の段 (体温・血圧・自己申告) の中断 (Refs ippoan/alc-app#676) ---
+// 運転者が体調などで点呼を続けられないとき。確認を 1 回出してから中断する (運行管理者が再開するまで続けない)
+const KIOSK_HEALTH_INTERRUPT_REASON = '乗務員が健康状態の確認の途中で中断した'
+const confirmingHealthInterrupt = ref(false)
+const showHealthInterrupt = computed(() => step.value === 'medical' || step.value === 'self_declaration')
+watch(step, () => { confirmingHealthInterrupt.value = false })
+
+function confirmHealthInterrupt() {
+  confirmingHealthInterrupt.value = false
+  void interrupt(KIOSK_HEALTH_INTERRUPT_REASON)
 }
 
 // 手動入力からの医療データ送信
@@ -1673,6 +1686,7 @@ onUnmounted(() => {
             :employee-name="employeeName"
             :safety-judgment="safetyJudgment"
             :reason="session?.cancel_reason ?? undefined"
+            :awaiting-manager-resume="awaitingVitalsResume"
             @reset="handleReset"
           />
         </div>
@@ -1686,6 +1700,36 @@ onUnmounted(() => {
             :reason="session?.cancel_reason ?? '点呼がキャンセルされました'"
             @reset="handleReset"
           />
+        </div>
+      </div>
+      <!-- 健康の段の中断 (体温・血圧・自己申告。Refs ippoan/alc-app#676) -->
+      <div v-if="showHealthInterrupt" data-testid="kiosk-health-interrupt" class="mt-4">
+        <button
+          v-if="!confirmingHealthInterrupt"
+          data-testid="kiosk-interrupt"
+          class="w-full px-4 py-3 rounded-xl border border-red-300 bg-white text-red-700 font-medium hover:bg-red-50 transition-colors"
+          @click="confirmingHealthInterrupt = true"
+        >
+          点呼を中断する
+        </button>
+        <div v-else data-testid="kiosk-interrupt-confirm" class="rounded-xl border border-red-200 bg-red-50 p-3">
+          <p class="text-sm font-medium text-red-700 mb-2">点呼を中断しますか？運行管理者が再開するまで続けられません</p>
+          <div class="flex gap-2">
+            <button
+              data-testid="kiosk-interrupt-yes"
+              class="flex-1 px-4 py-3 rounded-xl bg-red-600 text-white font-medium hover:bg-red-700"
+              @click="confirmHealthInterrupt"
+            >
+              中断する
+            </button>
+            <button
+              data-testid="kiosk-interrupt-no"
+              class="flex-1 px-4 py-3 rounded-xl bg-gray-200 text-gray-700 font-medium hover:bg-gray-300"
+              @click="confirmingHealthInterrupt = false"
+            >
+              戻る
+            </button>
+          </div>
         </div>
       </div>
     </main>

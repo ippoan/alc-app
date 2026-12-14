@@ -57,6 +57,8 @@ const vehicleManualRequired = ref(false)
 const onVehicleSubmitMock = vi.fn()
 // 機器が使えず続けられないときの中断 (Refs ippoan/alc-app#724)
 const interruptMock = vi.fn(async () => {})
+// 体温・血圧の許容幅外で中断し、運行管理者の確認を待っている (Refs ippoan/alc-app#676)
+const awaitingVitalsResume = ref(false)
 // 画面が useTenkoKiosk に渡した options (点呼の開始で呼ぶ onSessionStarted を外から呼ぶため)
 const kioskOptions: { current: { onSessionStarted?: (s: TenkoSession) => void } | undefined } = { current: undefined }
 mockNuxtImport('useTenkoKiosk', () => (opts?: { onSessionStarted?: (s: TenkoSession) => void }) => (kioskOptions.current = opts, {
@@ -75,6 +77,7 @@ mockNuxtImport('useTenkoKiosk', () => (opts?: { onSessionStarted?: (s: TenkoSess
   escalatedToRemote: ref(false),
   escalationReason: ref(null),
   isRemote,
+  awaitingVitalsResume,
   escalateToRemote: vi.fn(async () => {}),
   stepLabels: ref(['NFC']),
   currentStepIndex: ref(0),
@@ -1509,6 +1512,68 @@ describe('TenkoKiosk — 打刻 (遠隔点呼・自動点呼)', () => {
     started()
     await flushPromises()
     expect(punchTimecard).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('TenkoKiosk — 健康の段の中断 (Refs ippoan/alc-app#676)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    step.value = 'nfc'
+    session.value = null
+    awaitingVitalsResume.value = false
+  })
+
+  it('★ 体温・血圧の段で「点呼を中断する」→ 確認を 1 回出し、「中断する」で中断する', async () => {
+    step.value = 'medical'
+    const wrapper = await mountKiosk()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="kiosk-interrupt-confirm"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="kiosk-interrupt"]').trigger('click')
+    expect(interruptMock).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="kiosk-interrupt-confirm"]').text()).toContain('点呼を中断しますか')
+    await wrapper.find('[data-testid="kiosk-interrupt-yes"]').trigger('click')
+    expect(interruptMock).toHaveBeenCalledWith('乗務員が健康状態の確認の途中で中断した')
+    expect(wrapper.find('[data-testid="kiosk-interrupt-confirm"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('自己申告の段にも出る。「戻る」で中断しない。段が変われば確認は閉じる', async () => {
+    step.value = 'self_declaration'
+    const wrapper = await mountKiosk()
+    await flushPromises()
+    await wrapper.find('[data-testid="kiosk-interrupt"]').trigger('click')
+    await wrapper.find('[data-testid="kiosk-interrupt-no"]').trigger('click')
+    expect(interruptMock).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="kiosk-interrupt"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="kiosk-interrupt"]').trigger('click')
+    step.value = 'medical'
+    await flushPromises()
+    expect(wrapper.find('[data-testid="kiosk-interrupt-confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="kiosk-interrupt"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('健康の段のほか (日常点検など) には出さない。文言に「試験」「開発」を出さない', async () => {
+    step.value = 'daily_inspection'
+    const wrapper = await mountKiosk()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="kiosk-health-interrupt"]').exists()).toBe(false)
+    step.value = 'medical'
+    await flushPromises()
+    await wrapper.find('[data-testid="kiosk-interrupt"]').trigger('click')
+    const text = wrapper.find('[data-testid="kiosk-health-interrupt"]').text()
+    expect(text).not.toMatch(/試験|開発/)
+    wrapper.unmount()
+  })
+
+  it('★ 体温・血圧の許容幅外で中断したら、中断の画面に運行管理者の確認待ちを出す', async () => {
+    const wrapper = await mountKiosk()
+    session.value = { id: 'sess-1', cancel_reason: null }
+    awaitingVitalsResume.value = true
+    step.value = 'interrupted'
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'TenkoInterrupted' }).props('awaitingManagerResume')).toBe(true)
     wrapper.unmount()
   })
 })

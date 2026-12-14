@@ -14,6 +14,7 @@ import {
   selfResumeTenkoSession, updateTenkoSessionVehicle, apiErrorCode, apiErrorMessage,
   getMeasurements, getTenkoSession,
 } from '~/utils/api'
+import { getCurrentScope, onScopeDispose } from 'vue'
 import { isDevDevice } from '~/utils/token-selection'
 import { useStepLog } from '~/utils/page-log'
 import { reportApiFailure } from '~/utils/equipment-failure-report'
@@ -117,6 +118,38 @@ export const MANAGER_RESUME_REQUIRED_MESSAGE
 export function isManagerResumed(s: TenkoSession): boolean {
   return Boolean(s.resumed_by_name) && !s.resume_identity_method
 }
+
+/** 安全判定の項目のうち体温・血圧のもの (サーバーの `VITAL_ITEMS` と同じ) */
+const VITAL_ITEMS = ['systolic', 'diastolic', 'temperature']
+
+/**
+ * 体温・血圧が平時の値の許容幅を超えたため、サーバーが体温・血圧の段で中断した自動点呼か (Refs ippoan/alc-app#676)。
+ * サーバー (alc-measurements-worker の `interrupted_for_vitals`) と同じ見方: 自動点呼・自己申告の前・
+ * 安全判定の `failed_items` に体温・血圧の項目。運行管理者が再開すると遠隔点呼へ切り替わって続く
+ */
+export function isVitalsInterrupted(s: TenkoSession): boolean {
+  return s.status === 'interrupted'
+    && s.tenko_method === '自動点呼'
+    && !s.self_declaration
+    && (s.safety_judgment?.failed_items ?? []).some(i => VITAL_ITEMS.includes(i))
+}
+
+/**
+ * 体温・血圧の許容外で遠隔点呼へ切り替わった点呼の、画面に出す理由 (切り替わっていなければ null)。
+ * 運行管理者の再開でサーバーが切り替える (Refs ippoan/alc-app#676)
+ */
+function vitalsEscalationReason(s: TenkoSession) {
+  if (s.tenko_method !== '遠隔点呼') return null
+  if (s.remote_escalation_reason === SERVER_BP_OVER_TOLERANCE_REASON) return BP_OVER_TOLERANCE_REASON
+  if (s.remote_escalation_reason === SERVER_TEMPERATURE_OVER_TOLERANCE_REASON) return TEMPERATURE_OVER_TOLERANCE_REASON
+  return null
+}
+
+/**
+ * 体温・血圧の許容外で中断した点呼を、運行管理者が再開したかを見に行く間隔 (ミリ秒)。
+ * 再開されたら指静脈の本人確認から遠隔点呼で続ける
+ */
+export const VITALS_RESUME_POLL_MS = 5000
 
 /**
  * 「続きから再開」の対象にする status (Refs ippoan/alc-app#343)。
@@ -364,7 +397,9 @@ export function useTenkoKiosk(options?: {
     // 候補は運行管理者が再開した点呼だけ (`isManagerResumed`)。運転者が自分で止めた点呼は最初からやり直す
     // タブと点呼の方法を合わせる (自動点呼のタブで遠隔点呼の途中の点呼を拾わない。`isResumableInAutoTab`)
     return found
-      .filter(s => s.alcohol_tested_at === null && isManagerResumed(s) && isResumableInAutoTab(s))
+      .filter(s => s.alcohol_tested_at === null && isManagerResumed(s)
+        // 体温・血圧の許容外で中断し、運行管理者の再開で遠隔点呼へ切り替わった点呼は自動点呼のタブで始めたもの
+        && (isResumableInAutoTab(s) || vitalsEscalationReason(s) !== null))
       .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''))
   }
 
@@ -424,6 +459,7 @@ export function useTenkoKiosk(options?: {
       })
       pendingResume.value = null
       medicalSentBack.value = _sentBackToMedical(s.status, resumed)
+      _adoptVitalsEscalation(resumed)
       _enterAfterStart(resumed, true)
     } catch (e) {
       if (apiErrorCode(e) === 'identity_mismatch') {
@@ -667,14 +703,12 @@ export function useTenkoKiosk(options?: {
       const body: SubmitMedicalData = deviceId.value ? { ...data, device_id: deviceId.value } : data
       const s = await submitMedical(session.value.id, body)
       session.value = s
-      if (!isRemote.value && s.tenko_method === '遠隔点呼' && s.remote_escalation_reason === SERVER_BP_OVER_TOLERANCE_REASON) {
-        // 血圧が平時の値の許容幅を超えたので、サーバーが遠隔点呼へ切り替えた (血圧は結ばれている)
-        escalatedToRemote.value = true
-        escalationReason.value = BP_OVER_TOLERANCE_REASON
-      } else if (!isRemote.value && s.tenko_method === '遠隔点呼' && s.remote_escalation_reason === SERVER_TEMPERATURE_OVER_TOLERANCE_REASON) {
-        // 体温が平時の値の許容幅を超えたので、サーバーが遠隔点呼へ切り替えた
-        escalatedToRemote.value = true
-        escalationReason.value = TEMPERATURE_OVER_TOLERANCE_REASON
+      if (s.status === 'interrupted') {
+        // 体温・血圧が平時の値の許容幅を超えたので、サーバーが中断した。中断の画面で引っかかった項目を出し、
+        // 運行管理者の再開を待つ (Refs ippoan/alc-app#676)
+        safetyJudgment.value = s.safety_judgment
+      } else if (_adoptVitalsEscalation(s)) {
+        // 許容外で遠隔点呼へ切り替わった (古いサーバーは中断せずにここで切り替える)
       } else if (!isRemote.value && s.systolic == null) {
         if (s.tenko_method === '遠隔点呼') {
           // 測定台の血圧が無いので、サーバーが遠隔点呼へ切り替えた。画面も同じセッションのまま遠隔へ移す
@@ -872,6 +906,49 @@ export function useTenkoKiosk(options?: {
       // 取れなくても何もしない
     }
   }
+
+  /**
+   * サーバーが体温・血圧の許容外で遠隔点呼へ切り替えた点呼なら、画面も同じセッションのまま遠隔へ移す
+   * (運行管理者の再開の後。今までの切り替えと同じ画面の流れ)。移したら true
+   */
+  function _adoptVitalsEscalation(s: TenkoSession): boolean {
+    const reason = vitalsEscalationReason(s)
+    if (isRemote.value || reason === null) return false
+    escalatedToRemote.value = true
+    escalationReason.value = reason
+    return true
+  }
+
+  /**
+   * 体温・血圧の許容外で中断して運行管理者の確認を待っている間 (中断の画面)。運行管理者が再開したら
+   * 指静脈の本人確認 (業務前 十三) へ進め、通れば遠隔点呼で続ける (Refs ippoan/alc-app#676)
+   */
+  const awaitingVitalsResume = computed(() => step.value === 'interrupted'
+    && session.value !== null && isVitalsInterrupted(session.value))
+  let vitalsPollTimer: ReturnType<typeof setInterval> | null = null
+  function _stopVitalsPoll() {
+    if (vitalsPollTimer !== null) clearInterval(vitalsPollTimer)
+    vitalsPollTimer = null
+  }
+  async function _checkVitalsResume() {
+    const id = session.value!.id
+    try {
+      const s = await getTenkoSession(id)
+      // 見に行っている間に別の点呼へ移った・中断の画面を離れたら捨てる
+      if (!awaitingVitalsResume.value || session.value?.id !== id) return
+      if (s.status !== 'interrupted' && isManagerResumed(s)) {
+        _stopVitalsPoll()
+        await resumeSession(s)
+      }
+    } catch {
+      // 取れなくても次の回にもう一度見る
+    }
+  }
+  watch(awaitingVitalsResume, (waiting) => {
+    _stopVitalsPoll()
+    if (waiting) vitalsPollTimer = setInterval(() => void _checkVitalsResume(), VITALS_RESUME_POLL_MS)
+  })
+  if (getCurrentScope()) onScopeDispose(_stopVitalsPoll)
 
   // --- バックエンド status → UI step マッピング ---
   function _advanceByStatus(status: TenkoSessionStatus) {
@@ -1090,6 +1167,7 @@ export function useTenkoKiosk(options?: {
     standBp,
     temperatureBaseline,
     isRemote,
+    awaitingVitalsResume,
     pendingResume,
     vehicleInput,
     vehicleManualRequired,

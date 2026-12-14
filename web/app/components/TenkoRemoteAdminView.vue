@@ -581,6 +581,18 @@ onUnmounted(() => {
               >
                 自動点呼から切替
               </span>
+              <!--
+                運行管理者がいつでも中断・再開・取消できる (Refs ippoan/alc-app#676)。再開すると中断した段から続く。
+                押した後は 3 秒の取り直しを待たずに点呼を取り直す。
+                見本の点呼 (試験・テスト着信) には記録が無いので出さない
+              -->
+              <TenkoSessionActions
+                v-if="!trial && !testCall"
+                class="ml-auto"
+                :session-id="liveSession.id"
+                :status="liveSession.status"
+                @done="fetchSession(liveSession.id)"
+              />
             </div>
             <!-- データ項目 (2 列。各項目は見出しの下に値。2026-12-10 ユーザー指摘「右下に 2 列で出せばいいかも」) -->
             <div class="grid grid-cols-2 gap-px bg-gray-100" data-testid="remote-call-side-grid">
