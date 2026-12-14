@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { FaceAuthResult } from '~/types'
 import { faceGuide, FACE_MIN_SCORE, FACE_SIZE_MIN, FACE_SIZE_MAX } from '~/utils/face-guide'
+import { overlayTransform } from '~/utils/face-overlay'
 import { initialEyeChallenge, stepEyeChallenge, eyeAspectRatio, type EyePhase } from '~/utils/eye-close-challenge'
 import { preloadEyeCues, playEyeCue } from '~/utils/voice-cue'
 import { reportFaceEvent, type FaceLogContext } from '~/utils/face-event'
@@ -410,15 +411,16 @@ function drawOverlay(result: any) {
   const face = result.face?.[0]
   if (!face?.box) return
 
-  const sx = w / NORM_SIZE
-  const sy = h / NORM_SIZE
+  // 映像は object-cover なので、窓の縦横比で切れた分を見込んで重ねる (画面の半分の縦長の窓でもずれない)
+  const t = overlayTransform(w, h, video.videoWidth, video.videoHeight, NORM_SIZE)
+  if (!t) return
   const [bx, by, bw, bh] = face.box
   const color = allChecksPassed.value ? '#22c55e' : '#ef4444'
 
   // Bounding box
   ctx.strokeStyle = color
   ctx.lineWidth = 2
-  ctx.strokeRect(bx * sx, by * sy, bw * sx, bh * sy)
+  ctx.strokeRect(t.ox + bx * t.k, t.oy + by * t.k, bw * t.k, bh * t.k)
 
   // Mesh points (every 8th point for performance)
   if (face.mesh) {
@@ -426,7 +428,7 @@ function drawOverlay(result: any) {
     for (let i = 0; i < face.mesh.length; i += 8) {
       const pt = face.mesh[i]
       ctx.beginPath()
-      ctx.arc(pt[0] * sx, pt[1] * sy, 1.5, 0, Math.PI * 2)
+      ctx.arc(t.ox + pt[0] * t.k, t.oy + pt[1] * t.k, 1.5, 0, Math.PI * 2)
       ctx.fill()
     }
   }
@@ -647,18 +649,22 @@ async function retryCamera() {
       >
         モデル読み込み中...
       </div>
-      <!-- 確認項目 (画面の右端に縦 1 列の大きい札。押しても何も起きない表示) -->
-      <div v-if="status !== 'no_template'" class="absolute right-2 top-56 bottom-2 flex flex-col justify-center gap-2 pointer-events-none">
+      <!-- 確認項目 (押しても何も起きない表示)。横長の窓は右端に縦 1 列の大きい札、
+           縦長の窓 (画面の半分に寄せたとき等) は顔にかぶらないよう下端に小さく横並び -->
+      <div
+        v-if="status !== 'no_template'"
+        class="absolute flex gap-2 pointer-events-none landscape:right-2 landscape:top-56 landscape:bottom-2 landscape:flex-col landscape:justify-center portrait:inset-x-2 portrait:bottom-2 portrait:flex-wrap portrait:justify-center portrait:gap-1"
+      >
         <div
           v-for="(check, key) in checks"
           :key="key"
-          class="min-w-[10rem] px-4 py-3 rounded-xl text-white shadow-lg"
+          class="min-w-[10rem] px-4 py-3 rounded-xl text-white shadow-lg portrait:min-w-[6.5rem] portrait:px-2 portrait:py-1 portrait:rounded-lg"
           :class="[
             check.status ? 'bg-green-600' : 'bg-red-600/90',
             key === firstFailedCheck ? 'ring-4 ring-amber-300 animate-pulse' : '',
           ]"
         >
-          <div class="flex items-center gap-2 text-lg font-bold leading-tight">
+          <div class="flex items-center gap-2 text-lg font-bold leading-tight portrait:text-sm portrait:gap-1">
             <span>{{ check.status ? '✓' : '✗' }}</span>
             <span>{{ check.label }}</span>
           </div>
