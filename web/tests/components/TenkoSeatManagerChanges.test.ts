@@ -19,6 +19,7 @@ const CHANGES = [
   { id: 'c2', device_id: 'alarm:aa11', offices: [{ id: 'o1', name: '本社営業所' }, { id: 'o2', name: '第二営業所' }], employee: B, previous_employee: A, method: 'vein', dev: false, created_at: '2026-12-11T00:30:00Z' },
   { id: 'c1', device_id: 'alarm:bb22', offices: [], employee: A, previous_employee: null, method: 'code', dev: true, created_at: '2026-12-10T23:00:00Z' },
   { id: 'c0', device_id: 'alarm:cc33', offices: [], employee: A, previous_employee: null, method: 'face', dev: false, created_at: '2026-12-10T22:00:00Z' },
+  { id: 'cx', device_id: 'alarm:dd44', offices: [], employee: A, previous_employee: null, method: 'password', dev: false, created_at: '2026-12-10T21:00:00Z' },
 ]
 
 describe('TenkoSeatManagerChanges', () => {
@@ -33,7 +34,7 @@ describe('TenkoSeatManagerChanges', () => {
     await flushPromises()
     expect(api.listSeatManagerChanges).toHaveBeenCalledWith({ office_id: undefined, from: undefined, to: undefined })
     const rows = w.findAll('[data-testid="seat-row"]')
-    expect(rows).toHaveLength(3)
+    expect(rows).toHaveLength(4)
     expect(rows[0]!.text()).toContain('2026-12-11 09:30:00')
     expect(rows[0]!.text()).toContain('本社営業所・第二営業所')
     expect(rows[0]!.text()).toContain('運行 一郎 (1001) → 運行 二郎')
@@ -43,8 +44,9 @@ describe('TenkoSeatManagerChanges', () => {
     expect(rows[1]!.text()).toContain('(なし) → 運行 一郎 (1001)')
     expect(rows[1]!.text()).toContain('社員番号')
     expect(rows[1]!.text()).toContain('dev')
+    expect(rows[2]!.text()).toContain('社員番号 + 顔認証')
     // 知らない方法の語はそのまま出す
-    expect(rows[2]!.text()).toContain('face')
+    expect(rows[3]!.text()).toContain('password')
     expect(w.findAll('[data-testid="seat-office"] option').map(o => o.text())).toEqual(['すべて', '本社営業所'])
   })
 

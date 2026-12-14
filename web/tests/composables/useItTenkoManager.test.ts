@@ -23,6 +23,7 @@ import {
   IT_TENKO_CARD_NOT_REGISTERED_MESSAGE,
   IT_TENKO_MANAGER_STORAGE_KEY,
   clearStoredItTenkoManager,
+  findItTenkoManagerByCode,
   useItTenkoManager,
 } from '~/composables/useItTenkoManager'
 
@@ -79,6 +80,37 @@ describe('useItTenkoManager', () => {
     await useItTenkoManager().load()
     expect(recordSeatManagerChangeMock).toHaveBeenCalledTimes(3)
     expect(m.manager.value).toEqual({ id: 'mgr-1', name: '運行 管理' })
+  })
+
+  it('★ 社員番号 + 顔認証で確かめた人は face で記録する', () => {
+    const m = useItTenkoManager()
+    expect(m.registerByEmployee(MANAGER as never, 'face')).toEqual({ ok: true })
+    expect(recordSeatManagerChangeMock).toHaveBeenLastCalledWith('mgr-1', 'face')
+    expect(m.manager.value).toEqual({ id: 'mgr-1', name: '運行 管理' })
+  })
+
+  describe('findItTenkoManagerByCode (席に覚えさせずに引く)', () => {
+    it('運行管理者・admin は社員の行を返し、席には何も残さない', async () => {
+      localStorage.clear()
+      getEmployeeByCodeMock.mockResolvedValueOnce(MANAGER)
+      expect(await findItTenkoManagerByCode('001')).toEqual({ ok: true, employee: MANAGER })
+      expect(getEmployeeByCodeMock).toHaveBeenLastCalledWith('001', 'manager-device')
+      getEmployeeByCodeMock.mockResolvedValueOnce(ADMIN)
+      expect(await findItTenkoManagerByCode('002')).toEqual({ ok: true, employee: ADMIN })
+      expect(localStorage.getItem(KEY)).toBeNull()
+      expect(recordSeatManagerChangeMock).not.toHaveBeenCalled()
+    })
+
+    it('権限が無い・見つからない・席の鍵が取れないは文言で返す', async () => {
+      getEmployeeByCodeMock.mockResolvedValueOnce(DRIVER)
+      expect(await findItTenkoManagerByCode('003')).toEqual({ ok: false, message: '山田 太郎さんには運行管理者の権限がありません' })
+      getEmployeeByCodeMock.mockRejectedValueOnce(apiError(404))
+      const notFound = await findItTenkoManagerByCode('999')
+      expect(notFound.ok).toBe(false)
+      expect(!notFound.ok && notFound.message).toContain('999')
+      getEmployeeByCodeMock.mockRejectedValueOnce(new Error(MANAGER_DEVICE_AUTH_FAILED_MESSAGE))
+      expect(await findItTenkoManagerByCode('001')).toEqual({ ok: false, message: MANAGER_DEVICE_AUTH_FAILED_MESSAGE })
+    })
   })
 
   it('保存の key は alc_it_tenko_manager_id', () => {

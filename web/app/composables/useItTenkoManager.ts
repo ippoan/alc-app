@@ -6,7 +6,7 @@ import { employeeNotFoundByCode } from '~/utils/employee-lookup-messages'
  * IT点呼 の受け画面 (`TenkoItAdminView.vue`) 専用の「この席の運行管理者」(Refs ippoan/alc-app#387)。
  *
  * 運行管理者タブの入口・遠隔点呼モニターが共有する `useManagerAuth` とは**別の状態** —
- * あちらの ID は引き継がないし、ここからあちらへも書き込まない。顔認証もしない。
+ * あちらの ID は引き継がないし、ここからあちらへも書き込まない。顔認証は社員番号のあとに確かめるときだけ (`ItTenkoManagerCodeEntry`)。
  *
  * 席 (ブラウザ) に覚えさせるのは**社員の id だけ** (名前・社員番号・カードの id は保存しない)。
  * 登録は「変更」(`clear`) を押すまで残り、名前と権限は `load` のたびにサーバから取り直す。
@@ -67,6 +67,33 @@ function canJudge(emp: ApiEmployee): boolean {
   return emp.role.includes('manager') || emp.role.includes('admin')
 }
 
+/** 社員番号で引いた運行管理者。失敗のときは画面にそのまま出せる文言を返す */
+export type ItTenkoManagerLookupResult = { ok: true, employee: ApiEmployee } | { ok: false, message: string }
+
+/**
+ * 社員番号で運行管理者を引く (席には覚えさせない)。権限が無ければ失敗で返す。
+ * 社員番号だけの登録 (`registerByCode`) と、キーパッドの番号のあとに顔認証で確かめる登録 (`ItTenkoManagerCodeEntry`) が使う
+ */
+export async function findItTenkoManagerByCode(code: string): Promise<ItTenkoManagerLookupResult> {
+  let emp: ApiEmployee
+  try {
+    emp = await getEmployeeByCode(code, 'manager-device')
+  }
+  catch (e) {
+    // 席の鍵が取れなかったときは「見つかりません」にせず、その理由をそのまま返す
+    if (e instanceof Error && e.message === MANAGER_DEVICE_AUTH_FAILED_MESSAGE) {
+      return { ok: false, message: e.message }
+    }
+    return { ok: false, message: employeeNotFoundByCode(code) }
+  }
+  if (!canJudge(emp)) return { ok: false, message: noPermissionMessage(emp) }
+  return { ok: true, employee: emp }
+}
+
+function noPermissionMessage(emp: ApiEmployee): string {
+  return `${emp.name}さんには運行管理者の権限がありません`
+}
+
 export function useItTenkoManager() {
   // 利用者は受け画面 1 つなので、画面をまたいで共有しない
   const manager = ref<ItTenkoManager | null>(null)
@@ -115,7 +142,7 @@ export function useItTenkoManager() {
   /** 引けた社員に運行管理者の権限があれば登録して席に覚えさせる (社員番号・カード・指静脈の共通の成功処理) */
   function accept(emp: ApiEmployee, method: SeatManagerMethod): ItTenkoManagerRegisterResult {
     if (!canJudge(emp)) {
-      return { ok: false, message: `${emp.name}さんには運行管理者の権限がありません` }
+      return { ok: false, message: noPermissionMessage(emp) }
     }
     generation += 1
     loading.value = false
@@ -128,18 +155,9 @@ export function useItTenkoManager() {
 
   /** 社員番号で運行管理者を登録し、席に覚えさせる */
   async function registerByCode(code: string): Promise<ItTenkoManagerRegisterResult> {
-    let emp: ApiEmployee
-    try {
-      emp = await getEmployeeByCode(code, 'manager-device')
-    }
-    catch (e) {
-      // 席の鍵が取れなかったときは「見つかりません」にせず、その理由をそのまま返す
-      if (e instanceof Error && e.message === MANAGER_DEVICE_AUTH_FAILED_MESSAGE) {
-        return { ok: false, message: e.message }
-      }
-      return { ok: false, message: employeeNotFoundByCode(code) }
-    }
-    return accept(emp, 'code')
+    const found = await findItTenkoManagerByCode(code)
+    if (!found.ok) return found
+    return accept(found.employee, 'code')
   }
 
   /**
@@ -173,11 +191,11 @@ export function useItTenkoManager() {
   }
 
   /**
-   * すでに特定できた社員 (指静脈で当たった人) を運行管理者として登録し、席に覚えさせる。
-   * 照会は済んでいるので権限の確認と保存 (`accept`) だけ — 社員番号・カードと同じ成功処理
+   * すでに特定できた社員 (指静脈で当たった人・社員番号のあと顔認証で確かめた人) を運行管理者として登録し、
+   * 席に覚えさせる。照会は済んでいるので権限の確認と保存 (`accept`) だけ — 社員番号・カードと同じ成功処理
    */
-  function registerByEmployee(emp: ApiEmployee): ItTenkoManagerRegisterResult {
-    return accept(emp, 'vein')
+  function registerByEmployee(emp: ApiEmployee, method: 'vein' | 'face' = 'vein'): ItTenkoManagerRegisterResult {
+    return accept(emp, method)
   }
 
   return {

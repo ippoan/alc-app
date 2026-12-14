@@ -188,7 +188,7 @@ function formatTime(d: string | null) {
   return new Date(d).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-// --- この席の運行管理者 (社員番号で登録する。顔認証はしない) ---
+// --- この席の運行管理者 (社員番号 (キーパッド)・カード・指静脈で登録する。社員番号は顔認証で確かめてからも登録できる) ---
 
 /** 未登録のまま開こうとして、社員番号の入力を待っている対象 */
 const waiting = ref<Target | null>(null)
@@ -199,6 +199,8 @@ const cardInput = ref('')
 const cardError = ref<string | null>(null)
 /** 席の運行管理者の登録の照会 (社員番号・カードのタッチ) を待っている件数 */
 const registering = ref(0)
+/** 社員番号のあとの顔認証を出している (指静脈の自動の照合と画面の読み込み直しを止める) */
+const faceActive = ref(false)
 
 /**
  * 席の運行管理者を確かめられている (名前まで引けた)。id だけ残って名前が引けていない登録
@@ -277,15 +279,16 @@ const veinIdle = computed(() => opened.value === null
   && !props.blocked
   && !connecting.value
   && registering.value === 0
+  && !faceActive.value
   && !screenViewing.value
   && !seatExpired.value)
 
 /**
- * 指静脈で特定できた人を席に登録する。登録できなければ画面に出す理由を返す。
+ * 指静脈で特定できた人 (社員番号のあと顔認証で確かめた人) を席に登録する。登録できなければ画面に出す理由を返す。
  * モーダルで待っていた対象が在れば、社員番号・カードと同じくそのまま開く
  */
-async function onVeinEmployee(emp: ApiEmployee): Promise<string | null> {
-  const res = registerByEmployee(emp)
+async function onVeinEmployee(emp: ApiEmployee, method: 'vein' | 'face' = 'vein'): Promise<string | null> {
+  const res = registerByEmployee(emp, method)
   if (!res.ok) return res.message
   cardError.value = null
   idError.value = null
@@ -293,6 +296,12 @@ async function onVeinEmployee(emp: ApiEmployee): Promise<string | null> {
   idInput.value = ''
   if (waiting.value) await open(waiting.value)
   return null
+}
+
+/** 社員番号のあと顔認証で確かめた人を席に登録する。登録できなければ、入れた欄 (上部の枠かモーダル) に理由を出す */
+async function onFaceEmployee(emp: ApiEmployee, where: 'card' | 'modal') {
+  const message = await onVeinEmployee(emp, 'face')
+  if (message) (where === 'modal' ? idError : cardError).value = message
 }
 
 /** 「変更」: 登録を消して未登録の表示に戻す */
@@ -356,6 +365,7 @@ useKioskScreen().declareSafeToReload(() => opened.value === null
   && waiting.value === null
   && !screenViewing.value
   && registering.value === 0
+  && !faceActive.value
   && cardInput.value === ''
   && callingRooms.value.length === 0)
 
@@ -556,7 +566,7 @@ const recheckedRooms = new Set<string>()
 
 function autoConfirm() {
   if (unmounted || managerVerified.value || managerLoading.value) return
-  if (waiting.value || opened.value || connecting.value || registering.value > 0) return
+  if (waiting.value || opened.value || connecting.value || registering.value > 0 || faceActive.value) return
   if (props.blocked || screenViewing.value || seatExpired.value) return
   const roomId = splitRooms(callingRooms.value).it.find(r => !dismissedRooms.has(r))
   if (!roomId) return
@@ -622,22 +632,16 @@ onUnmounted(() => {
       </div>
       <div v-else class="space-y-2">
         <p class="text-sm text-gray-700">この席の運行管理者を登録してください (社員番号)</p>
-        <div class="flex gap-2">
-          <input
-            v-model="cardInput"
-            type="text"
-            placeholder="社員番号 (例: 001)"
-            class="min-w-0 flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            @keyup.enter="onCardSubmit"
-          >
-          <button
-            :disabled="!cardInput.trim()"
-            class="shrink-0 px-4 py-2 text-sm rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium transition-colors disabled:opacity-50"
-            @click="onCardSubmit"
-          >
-            登録
-          </button>
-        </div>
+        <!-- モーダルが出ている間はそちらで入れる (顔認証のカメラを 2 つ開かない) -->
+        <ItTenkoManagerCodeEntry
+          v-if="waiting === null"
+          v-model="cardInput"
+          class="max-w-sm"
+          :disabled="registering > 0"
+          @submit="onCardSubmit"
+          @verified="emp => void onFaceEmployee(emp, 'card')"
+          @active="faceActive = $event"
+        />
         <ItTenkoVeinRegister :on-employee="onVeinEmployee" :idle="veinIdle && waiting === null" />
       </div>
       <!-- 登録の失敗。カードのタッチは登録済みのときも受けるので、どちらの表示でも出す -->
@@ -907,7 +911,7 @@ onUnmounted(() => {
   </div>
 
   <!-- 未登録のまま開こうとしたとき・未登録の席に IT点呼 の着信が来たとき: 指静脈 (機体がつながっていれば
-       指を置くだけ) か社員番号で席に登録し、そのまま開く (顔認証はしない) -->
+       指を置くだけ) か社員番号 (そのまま、または顔認証で確かめて) で席に登録し、そのまま開く -->
   <div
     v-if="waiting"
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
@@ -923,20 +927,14 @@ onUnmounted(() => {
       <div v-if="idError" class="mb-3 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
         {{ idError }}
       </div>
-      <input
+      <ItTenkoManagerCodeEntry
         v-model="idInput"
-        type="text"
-        placeholder="社員番号 (例: 001)"
-        class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
-        @keyup.enter="onIdSubmit"
-      >
-      <button
-        :disabled="!idInput.trim()"
-        class="w-full mt-4 px-6 py-3 bg-blue-600 text-white rounded-xl font-medium disabled:opacity-50 hover:bg-blue-700 transition-colors"
-        @click="onIdSubmit"
-      >
-        次へ
-      </button>
+        submit-label="次へ"
+        :disabled="registering > 0"
+        @submit="onIdSubmit"
+        @verified="emp => void onFaceEmployee(emp, 'modal')"
+        @active="faceActive = $event"
+      />
       <button
         class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"
         @click="cancelIdInput"

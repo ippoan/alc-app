@@ -13,6 +13,7 @@ const METHOD_LABELS: Record<SeatManagerMethod, string> = {
   code: '社員番号',
   card: 'カード',
   vein: '指静脈',
+  face: '社員番号 + 顔認証',
 }
 
 const offices = ref<TenkoOffice[]>([])
