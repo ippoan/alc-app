@@ -19,7 +19,7 @@ import { toCsv, saveCsv } from '~/utils/csv'
 import { readAlcohol, alcoholResultLabel, alcoholResultClass, type AlcoholPayload } from '~/utils/alcohol'
 import { HUB_MEASUREMENT_KINDS, type ApiEmployee, type ApiMeasurement, type HubMeasurement, type HubMeasurementsResponse, type TenkoOffice, type TenkoSession } from '~/types'
 import { isKeyDeviceId } from '~/utils/device-name'
-import { tenkoMethodLabel } from '~/utils/tenko-type'
+import { tenkoMethodLabel, tenkoTypeLabel } from '~/utils/tenko-type'
 import { isTenkoAborted } from '~/utils/tenko-status'
 import { uniqueTenkoLocation } from '~/utils/tenko-location'
 import { IDENTITY_METHOD, IT_TENKO_METHOD, NORMAL_TENKO_METHOD } from '~/utils/it-tenko'
@@ -139,6 +139,8 @@ interface SessionRow {
   card: { cardId: string, cardKind: string | null } | null
   /** 点呼の区分 (IT点呼 等)。束ねた測定のどれかが点呼に結ばれていれば入る。無ければ null。 */
   tenkoMethod: string | null
+  /** 点呼の種別 (`pre_operation` / `post_operation` / `normal`)。点呼タブの行だけ。ハブの行は null */
+  tenkoType: string | null
   /** 点呼の実施場所。無ければ null。 */
   tenkoLocation: string | null
   /** 結ばれた測定の状態 (`started` / `completed` …)。測定に結ばれていなければ null。 */
@@ -252,6 +254,7 @@ function foldSessions(list: HubMeasurement[]): SessionRow[] {
         medicalSkipped: false,
         card: null,
         tenkoMethod: null,
+        tenkoType: null,
         tenkoLocation: null,
         measurementStatus: null,
         tenkoSessionId: null,
@@ -317,6 +320,7 @@ function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
     medicalSkipped: s.medical_skipped === true,
     card: null,
     tenkoMethod: tenkoMethodLabel(s.tenko_method, s.manager_judgment_method),
+    tenkoType: s.tenko_type ?? null,
     tenkoLocation: uniqueTenkoLocation(s.location),
     measurementStatus: null,
     tenkoSessionId: s.id,
@@ -870,7 +874,10 @@ onMounted(() => {
                     <span class="px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 whitespace-nowrap">未完了</span>
                     <div class="mt-1 text-xs text-red-700" data-testid="hub-tenko-incomplete-reason">{{ incompleteReason(row) }}</div>
                   </template>
-                  <span v-else class="whitespace-nowrap">{{ row.tenkoMethod ?? '—' }}</span>
+                  <template v-else>
+                    <span class="whitespace-nowrap">{{ row.tenkoMethod ?? '—' }}</span>
+                    <span v-if="row.tenkoType === 'pre_operation' || row.tenkoType === 'post_operation'" class="ml-1 text-xs text-gray-500 whitespace-nowrap" data-testid="hub-tenko-type">{{ tenkoTypeLabel(row.tenkoType) }}</span>
+                  </template>
                   <template v-if="stoppedLabel(row)">
                     <span class="ml-1 px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-800 whitespace-nowrap" data-testid="hub-tenko-stopped">{{ stoppedLabel(row) }}</span>
                     <div v-if="row.tenkoCancelReason" class="mt-1 text-xs text-orange-700" data-testid="hub-tenko-stop-reason">理由: {{ row.tenkoCancelReason }}</div>

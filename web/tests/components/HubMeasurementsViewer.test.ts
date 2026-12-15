@@ -565,7 +565,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     expect(mainRows(wrapper)).toHaveLength(2)
     expect(cellTexts(wrapper, 'hub-device')).toEqual(['事務所の機体', '—'])
     expect(cellTexts(wrapper, 'hub-employee')).toEqual(['山田太郎 (E01)', '佐藤次郎 (E02)'])
-    expect(cellTexts(wrapper, 'hub-tenko-method')).toEqual(['通常点呼', '対面点呼中断中'])
+    expect(cellTexts(wrapper, 'hub-tenko-method')).toEqual(['通常点呼業務前', '対面点呼業務前中断中'])
     // 実施場所は点呼の location。無ければ明細の点呼の場所
     expect(cellTexts(wrapper, 'hub-tenko-location')).toEqual(['北九州営業所', '釧路営業所'])
     const [k, r] = mainRows(wrapper)
@@ -835,6 +835,27 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     const wrapper = await mountTenko()
     expect(cellTexts(wrapper, 'hub-tenko-location')).toEqual(['本社営業所 (長崎)', '釧路営業所'])
     wrapper.unmount()
+  })
+
+  it('★ 区分の横に点呼の種別 (業務前 / 業務後) を出す。通常の点呼とハブの行には出さない', async () => {
+    listTenkoSessionsMock.mockResolvedValue(sessionsRes([
+      { ...S_KITAKYUSHU, tenko_method: '自動点呼' },
+      { ...S_KUSHIRO, tenko_type: 'post_operation', status: 'completed' },
+      { ...S_KITAKYUSHU, id: 'ts-n', tenko_type: 'normal', tenko_method: '遠隔点呼' },
+    ]))
+    const wrapper = await mountTenko()
+    expect(cellTexts(wrapper, 'hub-tenko-method')).toEqual(['自動点呼業務前', '対面点呼業務後', '遠隔点呼'])
+    expect(cellTexts(wrapper, 'hub-tenko-type')).toEqual(['業務前', '業務後'])
+    wrapper.unmount()
+
+    // ハブ測定値タブの行は点呼の種別を持たない
+    const hub = await mountSuspended(HubMeasurementsViewer, { props: { scope: 'all' } })
+    await flush()
+    await flush()
+    await hub.vm.$nextTick()
+    expect(hub.findAll('[data-testid="hub-tenko-method"]').length).toBeGreaterThan(0)
+    expect(hub.find('[data-testid="hub-tenko-type"]').exists()).toBe(false)
+    hub.unmount()
   })
 
   describe('車番と点呼の全項目 (Refs yhonda-ohishi-alc/alc-app#676)', () => {
