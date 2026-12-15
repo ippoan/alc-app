@@ -89,12 +89,19 @@ function openWithDraft(d: BaselineDraft) {
   }
 }
 
+/**
+ * 候補に使う形にする。点呼に写した測定台の血圧は血圧・脈拍を外す (元の測定台の行で 1 回だけ数える。
+ * 点呼のたびに同じ値を数えない — Refs yhonda-ohishi-alc/alc-app#676)。体温はそのまま使う
+ */
+const forDraft = (ms: ApiMeasurement[]) =>
+  ms.map(m => (isCopiedBp(m) ? { ...m, systolic: null, diastolic: null, pulse: null } : m))
+
 function draftFromAll() {
-  openWithDraft(draftBaseline(records.value, new Date(), 1))
+  openWithDraft(draftBaseline(forDraft(records.value), new Date(), 1))
 }
 
 function draftFromPicked() {
-  openWithDraft(baselineFromSamples(records.value.filter(m => picked.value.has(m.id))))
+  openWithDraft(baselineFromSamples(forDraft(records.value.filter(m => picked.value.has(m.id)))))
 }
 
 function startEdit() {

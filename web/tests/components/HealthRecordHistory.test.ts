@@ -286,6 +286,38 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       wrapper.unmount()
     })
 
+    it('写した血圧は候補の血圧・回数に数えず、元の測定台の行で 1 回だけ数える。体温は写した行の分も数える', async () => {
+      vi.mocked(getMeasurements).mockResolvedValue({
+        measurements: [
+          // 測定台で測った元の行 (その場で測定)
+          done('orig', '2026-12-10T20:00:00Z', { medical_measured_at: '2026-12-10T20:00:00Z', bp_measured_at: null, systolic: 144, diastolic: 96, pulse: 102, temperature: null }),
+          // 点呼に写した行 3 つ (同じ値)
+          ...['2026-12-10T22:00:00Z', '2026-12-11T22:00:00Z', '2026-12-12T22:00:00Z'].map((at, i) =>
+            done(`cp${i}`, at, { medical_measured_at: at, bp_measured_at: '2026-12-10T20:00:00Z', systolic: 144, diastolic: 96, pulse: 102, temperature: 36.4 + i / 10 })),
+          // その場で測った行
+          done('own', '2026-12-09T22:00:00Z', { medical_measured_at: '2026-12-09T22:00:00Z', bp_measured_at: null, systolic: 120, diastolic: 80, temperature: 36.8 }),
+        ],
+      } as never)
+      const wrapper = await mountWith([])
+      await choose(wrapper, '鈴木花子')
+      await wrapper.find('[data-testid="history-draft-all"]').trigger('click')
+      // 血圧: orig(144/96) と own(120/80) → 132/88。体温: 36.4, 36.5, 36.6, 36.8 → 36.55 → 36.6
+      expect(wrapper.find('[data-testid="history-form-counts"]').text()).toBe('(血圧 2 回・体温 4 回から)')
+      expect(input(wrapper, 'systolic').value).toBe('132')
+      expect(input(wrapper, 'diastolic').value).toBe('88')
+      expect(input(wrapper, 'temperature').value).toBe('36.6')
+      await wrapper.find('[data-testid="history-form-cancel"]').trigger('click')
+
+      // 選択式も同じ (写した行 3 つ + 元の行 1 つ → 血圧 1 回・体温 3 回)
+      for (const row of wrapper.findAll('[data-testid="history-row"]').slice(0, 4)) await row.find('[data-testid="history-pick"]').trigger('change')
+      await wrapper.find('[data-testid="history-draft-picked"]').trigger('click')
+      expect(wrapper.find('[data-testid="history-form-counts"]').text()).toBe('(血圧 1 回・体温 3 回から)')
+      expect(input(wrapper, 'systolic').value).toBe('144')
+      expect(input(wrapper, 'diastolic').value).toBe('96')
+      expect(input(wrapper, 'temperature').value).toBe('36.5')
+      wrapper.unmount()
+    })
+
     it('選択式: 選んだ行だけの中央値 (状態で絞らない・外した血圧は血圧から除く)。選び直しで外せる', async () => {
       const wrapper = await mountWith([])
       await choose(wrapper, '鈴木花子')
