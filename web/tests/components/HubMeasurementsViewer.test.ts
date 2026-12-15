@@ -904,12 +904,39 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     wrapper.unmount()
   })
 
+  it('★ 状態で絞れる (一覧と CSV に status)。中止と取消は 1 つ。条件クリアで外す', async () => {
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x')
+    const wrapper = await mountTenko()
+    const statusSelect = wrapper.find('[data-testid="hub-tenko-status-filter"]')
+    expect(statusSelect.findAll('option').map(o => [o.attributes('value'), o.text()])).toEqual([
+      ['', 'すべて'], ['completed', '完了'], ['interrupted', '中断中'], ['cancelled', '中止・取消'],
+    ])
+    expect((listTenkoSessionsMock.mock.lastCall![0] as Record<string, unknown>).status).toBeUndefined()
+
+    await statusSelect.setValue('cancelled')
+    await wrapper.findAll('button').find(b => b.text() === '検索')!.trigger('click')
+    await flush()
+    expect(listTenkoSessionsMock).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'cancelled', page: 1 }), 'default')
+
+    await wrapper.find('[data-testid="hub-csv"]').trigger('click')
+    await flush()
+    expect(downloadTenkoRecordsCsvMock.mock.lastCall![0]).toEqual(expect.objectContaining({ status: 'cancelled' }))
+
+    await wrapper.findAll('button').find(b => b.text() === '条件クリア')!.trigger('click')
+    await flush()
+    expect((statusSelect.element as HTMLSelectElement).value).toBe('')
+    expect((listTenkoSessionsMock.mock.lastCall![0] as Record<string, unknown>).status).toBeUndefined()
+    createUrl.mockRestore()
+    wrapper.unmount()
+  })
+
   it('種別・区分の絞り込みは点呼タブだけ (ハブ測定値・打刻には出さない)', async () => {
     for (const scope of ['all', 'timecard']) {
       const w = await mountSuspended(HubMeasurementsViewer, { props: { scope } })
       await flush()
       expect(w.find('[data-testid="hub-tenko-type-filter"]').exists()).toBe(false)
       expect(w.find('[data-testid="hub-tenko-method-filter"]').exists()).toBe(false)
+      expect(w.find('[data-testid="hub-tenko-status-filter"]').exists()).toBe(false)
       w.unmount()
     }
   })
@@ -942,6 +969,12 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     expect(da.attributes('title')).toBe('交替する運転者への通告')
     expect(da.classes()).toEqual(expect.arrayContaining(['bg-amber-50', 'border-amber-300']))
     expect(cells[1]!.find('[data-testid="hub-report-audio-vehicle_road"]').exists()).toBe(true)
+    // 列の中のボタンは文字なしのアイコンだけ (compact)
+    for (const i of [0, 1]) {
+      for (const a of cells[i]!.findAllComponents({ name: 'TenkoReportAudio' })) expect(a.props('compact')).toBe(true)
+    }
+    expect(cells[0]!.find('[data-testid="report-audio-play"]').text()).toBe('▶')
+    expect(cells[0]!.find('[data-testid="report-audio-mp3"]').text()).toBe('')
     expect(audios(2)).toEqual([])
     expect(cells[2]!.text()).toBe('—')
     expect(audios(3)).toEqual([])
@@ -984,7 +1017,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     const FULL = {
       ...S_KITAKYUSHU,
       id: 'ts-full', measurement_id: 'm-linked', status: 'cancelled', cancel_reason: 'アルコール検知',
-      vehicle_number: '長崎 100 あ 12-34', vehicle_number_source: 'carins',
+      vehicle_number: '　長崎　１００ あ　１２-３４', vehicle_number_source: 'carins',
       self_declaration: { illness: false, fatigue: true, sleep_deprivation: false, declared_at: '2026-12-02T00:11:00.000Z' },
       safety_judgment: { status: 'pass', failed_items: [], judged_at: '2026-12-02T00:11:00.000Z', medical_diffs: null },
       daily_inspection: { brakes: 'ok', tires: 'ng', lights: 'ok', steering: 'ok', wipers: 'ok', mirrors: 'ok', horn: 'ok', seatbelts: 'ok', inspected_at: '2026-12-02T00:12:00.000Z' },
@@ -1007,11 +1040,11 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
       listTenkoIdentityClipsMock.mockResolvedValue([])
     })
 
-    it('★ 表に車番の列を出す (無ければ「—」)', async () => {
+    it('★ 表に車番の列を出す (全角・半角の空白を詰めて左寄せ。無ければ「—」)', async () => {
       const wrapper = await mountTenko()
       const heads = wrapper.findAll('thead th').map((th: any) => th.text())
       expect(heads.indexOf('車番')).toBe(heads.indexOf('実施場所') + 1)
-      expect(cellTexts(wrapper, 'hub-tenko-vehicle')).toEqual(['長崎 100 あ 12-34', '—'])
+      expect(cellTexts(wrapper, 'hub-tenko-vehicle')).toEqual(['長崎１００あ１２-３４', '—'])
       wrapper.unmount()
     })
 
@@ -1021,7 +1054,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
       await flush()
       const facts = wrapper.find('[data-testid="hub-tenko-facts"]')
       const t = facts.text()
-      expect(t).toContain('車両番号: 長崎 100 あ 12-34')
+      expect(t).toContain('車両番号: 長崎１００あ１２-３４')
       expect(t).toContain('(車検証)')
       expect(t).toContain('疲労: あり')
       expect(t).toContain('疾病: なし')
@@ -1060,7 +1093,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
       const section = wrapper.findComponent({ name: 'MeasurementDetail' }).find('[data-testid="measurement-detail-tenko"]')
       expect(section.exists()).toBe(true)
       expect(section.text()).toContain('雪道に注意')
-      expect(section.text()).toContain('長崎 100 あ 12-34')
+      expect(section.text()).toContain('長崎１００あ１２-３４')
       expect(section.find('[data-testid="identity-clips"]').exists()).toBe(true)
       expect(section.findComponent({ name: 'TenkoReportAudio' }).props('scope')).toBe('default')
       expect(listTenkoIdentityClipsMock).toHaveBeenCalledWith('ts-full', 'default')

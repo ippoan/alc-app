@@ -90,6 +90,82 @@ describe('TenkoReportAudio — 運行報告の音声', () => {
   })
 })
 
+describe('TenkoReportAudio — プレーヤーを閉じる', () => {
+  beforeEach(() => {
+    fetchReportAudioMock.mockReset()
+    revoke.mockClear()
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(), revokeObjectURL: revoke })
+  })
+
+  it.each([false, true])('再生 → 閉じる → もう一度再生: 閉じると再生ボタンに戻り、取り直さない (compact=%s)', async (compact) => {
+    fetchReportAudioMock.mockResolvedValue('blob:audio')
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    const w = await mount({ compact })
+    await w.find('[data-testid="report-audio-play"]').trigger('click')
+    await flush()
+    expect(w.find('audio').attributes('src')).toBe('blob:audio')
+    const close = w.find('[data-testid="report-audio-close"]')
+    expect(close.attributes('title')).toBe('閉じる')
+    expect(close.attributes('aria-label')).toBe('閉じる')
+    expect(w.find('[data-testid="report-audio-play"]').exists()).toBe(false)
+    await close.trigger('click')
+    expect(pause).toHaveBeenCalled()
+    expect(w.find('audio').exists()).toBe(false)
+    expect(w.find('[data-testid="report-audio-close"]').exists()).toBe(false)
+    expect(w.find('[data-testid="report-audio-play"]').exists()).toBe(true)
+    expect(revoke).not.toHaveBeenCalled()
+    await w.find('[data-testid="report-audio-play"]').trigger('click')
+    await flush()
+    expect(w.find('audio').attributes('src')).toBe('blob:audio')
+    expect(fetchReportAudioMock).toHaveBeenCalledTimes(1)
+    pause.mockRestore()
+    w.unmount()
+    expect(revoke).toHaveBeenCalledWith('blob:audio')
+  })
+})
+
+describe('TenkoReportAudio — compact (一覧の列向けのアイコンだけ)', () => {
+  beforeEach(() => {
+    fetchReportAudioMock.mockReset()
+    fetchReportAudioMock.mockResolvedValue(null)
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(), revokeObjectURL: revoke })
+  })
+
+  it('compact なら文字を出さず、title と aria-label で名前を出す。読み込み中もアイコンのまま', async () => {
+    let resolve!: (v: string | null) => void
+    fetchReportAudioMock.mockReturnValueOnce(new Promise(r => { resolve = r }))
+    const w = await mount({ compact: true })
+    const play = w.find('[data-testid="report-audio-play"]')
+    expect(play.text()).toBe('▶')
+    expect(play.attributes('title')).toBe('音声を再生')
+    expect(play.attributes('aria-label')).toBe('音声を再生')
+    const mp3 = w.find('[data-testid="report-audio-mp3"]')
+    expect(mp3.text()).toBe('')
+    expect(mp3.find('svg[data-testid="report-audio-mp3-icon"]').exists()).toBe(true)
+    expect(mp3.attributes('title')).toBe('MP3 で保存')
+    expect(mp3.attributes('aria-label')).toBe('MP3 で保存')
+    await play.trigger('click')
+    expect(w.find('[data-testid="report-audio-play"]').text()).toBe('▶')
+    expect(w.find('[data-testid="report-audio-play-icon"]').classes()).toContain('animate-pulse')
+    resolve(null)
+    await flush()
+    w.unmount()
+  })
+
+  it('compact なしは今の文字のまま (title / aria-label は付けない)', async () => {
+    const w = await mount()
+    const play = w.find('[data-testid="report-audio-play"]')
+    expect(play.text()).toBe('▶ 音声を再生')
+    expect(play.attributes('title')).toBeUndefined()
+    expect(play.attributes('aria-label')).toBeUndefined()
+    const mp3 = w.find('[data-testid="report-audio-mp3"]')
+    expect(mp3.text()).toBe('MP3 で保存')
+    expect(mp3.find('svg').exists()).toBe(false)
+    expect(mp3.attributes('title')).toBeUndefined()
+    w.unmount()
+  })
+})
+
 describe('TenkoReportAudio — MP3 で保存', () => {
   const WEBM = new Blob(['webm'], { type: 'audio/webm' })
   const fetchMock = vi.fn(async (_u: string) => ({ blob: async () => WEBM }))
