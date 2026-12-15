@@ -7,12 +7,14 @@ import TenkoUnconfirmedInterrupts from '~/components/TenkoUnconfirmedInterrupts.
 const listTenkoSessionsMock = vi.fn()
 const getEmployeesMock = vi.fn()
 const resumeMock = vi.fn(async (..._a: any[]) => ({}))
+const closeMock = vi.fn(async (..._a: any[]) => ({}))
 vi.mock('~/utils/api', () => ({
   listTenkoSessions: (...a: any[]) => listTenkoSessionsMock(...a),
   getEmployees: (...a: any[]) => getEmployeesMock(...a),
   interruptTenkoSession: vi.fn(),
   resumeTenkoSession: (...a: any[]) => resumeMock(...a),
   cancelTenkoSession: vi.fn(),
+  closeInterruptedTenkoSession: (...a: any[]) => closeMock(...a),
 }))
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
@@ -57,6 +59,9 @@ describe('TenkoUnconfirmedInterrupts', () => {
       // 再開の子を作った親
       session({ id: 'b', child_session_id: 'c1' }),
       session({ id: 'c', status: 'completed' }),
+      // 運行管理者が中断のまま終えた (③ 中止で自動で終えたものは氏名なし)
+      session({ id: 'd', interrupt_closed_at: '2026-12-15T01:00:00Z', interrupt_closed_by_name: '鈴木' }),
+      session({ id: 'e', interrupt_closed_at: '2026-12-15T01:00:00Z', interrupt_closed_by_name: null }),
     ]))
     const w = await mountSuspended(TenkoUnconfirmedInterrupts)
     await flush()
@@ -113,6 +118,22 @@ describe('TenkoUnconfirmedInterrupts', () => {
     await flush()
     expect(resumeMock).toHaveBeenCalled()
     expect(listTenkoSessionsMock).toHaveBeenCalledTimes(2)
+    expect(w.emitted('changed')).toHaveLength(1)
+    expect(w.find('[data-testid="unconfirmed-interrupts"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 中断で終了したら引き直して消え、親へ changed を出す (行に session を渡すので終了ボタンが出る)', async () => {
+    listTenkoSessionsMock.mockResolvedValueOnce(res([session({ id: 's7' })]))
+    const w = await mountSuspended(TenkoUnconfirmedInterrupts)
+    await flush()
+    listTenkoSessionsMock.mockResolvedValueOnce(res([session({ id: 's7', interrupt_closed_at: '2026-12-15T01:00:00Z', interrupt_closed_by_name: '鈴木' })]))
+    await w.find('[data-testid="tenko-session-close"]').trigger('click')
+    await w.find('[data-testid="close-by-name"]').setValue('鈴木')
+    await w.find('[data-testid="tenko-session-close-confirm"]').trigger('click')
+    await flush()
+    await flush()
+    expect(closeMock).toHaveBeenCalledWith('s7', { reason: undefined, closed_by_name: '鈴木' }, 'tenko-monitor')
     expect(w.emitted('changed')).toHaveLength(1)
     expect(w.find('[data-testid="unconfirmed-interrupts"]').exists()).toBe(false)
     w.unmount()
