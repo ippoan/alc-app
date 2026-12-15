@@ -20,6 +20,7 @@ import { readAlcohol, alcoholResultLabel, alcoholResultClass, type AlcoholPayloa
 import { HUB_MEASUREMENT_KINDS, type ApiEmployee, type ApiMeasurement, type HubMeasurement, type HubMeasurementsResponse, type TenkoOffice, type TenkoSession, type TenkoType } from '~/types'
 import { isKeyDeviceId } from '~/utils/device-name'
 import { tenkoMethodLabel, tenkoTypeLabel } from '~/utils/tenko-type'
+import { formatVehicleNumber } from '~/utils/vehicle-number'
 import { isTenkoAborted } from '~/utils/tenko-status'
 import { jstTodayDate } from '~/utils/jst'
 import { uniqueTenkoLocation } from '~/utils/tenko-location'
@@ -93,6 +94,16 @@ const tenkoMethod = ref('')
 const TENKO_TYPE_OPTIONS: readonly TenkoType[] = ['pre_operation', 'post_operation']
 /** 区分の選択肢 (`tenko_method` の値そのもの。「対面点呼」は IT点呼の判定方法の読み替えで DB の値ではないので入れない) */
 const TENKO_METHOD_OPTIONS: readonly string[] = ['自動点呼', '遠隔点呼', IT_TENKO_METHOD, NORMAL_TENKO_METHOD]
+/**
+ * 状態の絞り込み (点呼タブだけ。サーバーの `status` で絞る)。
+ * 中止と取消はサーバーではどちらも `cancelled` で理由でしか見分けられず、画面側で絞り直すとページ送りが崩れるので 1 つにまとめる
+ */
+const TENKO_STATUS_OPTIONS: readonly { value: string, label: string }[] = [
+  { value: 'completed', label: '完了' },
+  { value: 'interrupted', label: '中断中' },
+  { value: 'cancelled', label: '中止・取消' },
+]
+const tenkoStatus = ref('')
 /** 点呼の営業所 (所属する機体の鍵の行だけにする) */
 const officeId = ref('')
 /** 営業所の選択肢。取れなければ空 (絞り込みが出ないだけ) */
@@ -441,6 +452,7 @@ async function fetchTenkoPage(page: number, perPage: number): Promise<{ rows: Se
     office_id: officeId.value || undefined,
     tenko_type: tenkoType.value || undefined,
     tenko_method: tenkoMethod.value || undefined,
+    status: tenkoStatus.value || undefined,
     date_from: toIso(from.value),
     date_to: toIso(to.value),
     page,
@@ -507,6 +519,7 @@ async function reset() {
   officeId.value = ''
   tenkoType.value = ''
   tenkoMethod.value = ''
+  tenkoStatus.value = ''
   kind.value = ''
   from.value = ''
   to.value = ''
@@ -689,7 +702,7 @@ async function downloadCsv() {
     if (props.scope === 'tenko') {
       // 点呼の記録の CSV は端末・営業所で絞れない (期間と種別だけ渡す)
       // 区分 (tenko_method) も CSV の口に無いので効かない
-      await downloadTenkoRecordsCsv({ tenko_type: tenkoType.value || undefined, date_from: toIso(from.value), date_to: toIso(to.value) }, apiScope.value)
+      await downloadTenkoRecordsCsv({ tenko_type: tenkoType.value || undefined, status: tenkoStatus.value || undefined, date_from: toIso(from.value), date_to: toIso(to.value) }, apiScope.value)
       return
     }
     const all: HubMeasurement[] = []
@@ -760,23 +773,26 @@ onMounted(() => {
   <div class="space-y-4">
     <!-- 絞り込み -->
     <div class="bg-white rounded-xl p-4 shadow-sm">
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <label class="flex flex-col gap-1">
-          <span class="text-sm text-gray-500">端末</span>
+      <div class="flex flex-wrap items-end gap-3">
+        <div class="flex flex-col gap-1 flex-1 min-w-[9rem]">
+          <div class="flex justify-between items-center gap-2">
+            <span class="text-sm text-gray-500">端末</span>
+            <label class="flex items-center gap-1 text-xs text-gray-500 whitespace-nowrap">
+              <input v-model="hideRevoked" type="checkbox" data-testid="hub-device-hide-revoked">
+              失効した端末を除く
+            </label>
+          </div>
           <select
             v-model="deviceId"
             data-testid="hub-device-filter"
+            aria-label="端末"
             class="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="">すべて</option>
             <option v-for="o in deviceOptions" :key="o.id" :value="o.id">{{ o.name }}</option>
           </select>
-          <span class="flex items-center gap-1 text-xs text-gray-500">
-            <input v-model="hideRevoked" type="checkbox" data-testid="hub-device-hide-revoked">
-            失効した端末を除く
-          </span>
-        </label>
-        <label v-if="scope !== 'timecard'" class="flex flex-col gap-1">
+        </div>
+        <label v-if="scope !== 'timecard'" class="flex flex-col gap-1 flex-1 min-w-[9rem]">
           <span class="text-sm text-gray-500">営業所</span>
           <select
             v-model="officeId"
@@ -787,7 +803,7 @@ onMounted(() => {
             <option v-for="o in offices" :key="o.id" :value="o.id">{{ o.company_name ? `${o.company_name} ${o.name}` : o.name }}</option>
           </select>
         </label>
-        <label v-if="scope === 'tenko'" class="flex flex-col gap-1">
+        <label v-if="scope === 'tenko'" class="flex flex-col gap-1 flex-1 min-w-[9rem]">
           <span class="text-sm text-gray-500">種別</span>
           <select
             v-model="tenkoType"
@@ -798,7 +814,7 @@ onMounted(() => {
             <option v-for="t in TENKO_TYPE_OPTIONS" :key="t" :value="t">{{ tenkoTypeLabel(t) }}</option>
           </select>
         </label>
-        <label v-if="scope === 'tenko'" class="flex flex-col gap-1">
+        <label v-if="scope === 'tenko'" class="flex flex-col gap-1 flex-1 min-w-[9rem]">
           <span class="text-sm text-gray-500">区分</span>
           <select
             v-model="tenkoMethod"
@@ -809,7 +825,18 @@ onMounted(() => {
             <option v-for="m in TENKO_METHOD_OPTIONS" :key="m" :value="m">{{ m }}</option>
           </select>
         </label>
-        <label v-if="scope === 'all'" class="flex flex-col gap-1">
+        <label v-if="scope === 'tenko'" class="flex flex-col gap-1 flex-1 min-w-[9rem]">
+          <span class="text-sm text-gray-500">状態</span>
+          <select
+            v-model="tenkoStatus"
+            data-testid="hub-tenko-status-filter"
+            class="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="">すべて</option>
+            <option v-for="o in TENKO_STATUS_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
+          </select>
+        </label>
+        <label v-if="scope === 'all'" class="flex flex-col gap-1 flex-1 min-w-[9rem]">
           <span class="text-sm text-gray-500">種別</span>
           <select
             v-model="kind"
@@ -820,7 +847,7 @@ onMounted(() => {
             <option v-for="k in kindOptions" :key="k" :value="k">{{ k }}</option>
           </select>
         </label>
-        <label class="flex flex-col gap-1">
+        <label class="flex flex-col gap-1 flex-1 min-w-[13rem]">
           <span class="text-sm text-gray-500">受信日時 (から)</span>
           <input
             v-model="from"
@@ -828,7 +855,7 @@ onMounted(() => {
             class="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
         </label>
-        <label class="flex flex-col gap-1">
+        <label class="flex flex-col gap-1 flex-1 min-w-[13rem]">
           <span class="text-sm text-gray-500">受信日時 (まで)</span>
           <input
             v-model="to"
@@ -836,30 +863,30 @@ onMounted(() => {
             class="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
         </label>
-      </div>
-      <div class="flex gap-2 mt-4">
-        <button
-          class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 transition-colors disabled:opacity-50"
-          :disabled="isLoading"
-          @click="search"
-        >
-          検索
-        </button>
-        <button
-          class="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-sm hover:bg-gray-300 transition-colors disabled:opacity-50"
-          :disabled="isLoading"
-          @click="reset"
-        >
-          条件クリア
-        </button>
-        <button
-          data-testid="hub-csv"
-          class="px-4 py-2 bg-gray-600 text-white rounded-lg text-sm hover:bg-gray-700 transition-colors disabled:opacity-50"
-          :disabled="isLoading || isDownloading"
-          @click="downloadCsv"
-        >
-          {{ isDownloading ? 'ダウンロード中...' : 'CSV出力' }}
-        </button>
+        <div class="flex gap-2">
+          <button
+            class="px-4 py-2 border border-transparent bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 transition-colors disabled:opacity-50"
+            :disabled="isLoading"
+            @click="search"
+          >
+            検索
+          </button>
+          <button
+            class="px-4 py-2 border border-transparent bg-gray-200 text-gray-700 rounded-lg text-sm hover:bg-gray-300 transition-colors disabled:opacity-50"
+            :disabled="isLoading"
+            @click="reset"
+          >
+            条件クリア
+          </button>
+          <button
+            data-testid="hub-csv"
+            class="px-4 py-2 border border-transparent bg-gray-600 text-white rounded-lg text-sm hover:bg-gray-700 transition-colors disabled:opacity-50"
+            :disabled="isLoading || isDownloading"
+            @click="downloadCsv"
+          >
+            {{ isDownloading ? 'ダウンロード中...' : 'CSV出力' }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -942,16 +969,16 @@ onMounted(() => {
                   {{ row.tenkoLocation ?? '—' }}
                 </td>
                 <td v-if="scope === 'tenko'" class="px-2 py-2 whitespace-nowrap text-gray-700" data-testid="hub-tenko-vehicle">
-                  {{ row.session?.vehicle_number || '—' }}
+                  {{ formatVehicleNumber(row.session?.vehicle_number) || '—' }}
                 </td>
                 <td v-if="scope === 'tenko'" class="px-2 py-2 text-gray-700" data-testid="hub-tenko-report-audio">
                   <div v-if="row.reportAudio?.vehicleRoad || row.reportAudio?.driverAlternation" class="flex flex-col gap-1">
                     <!-- 2 つの音声は文字を付けずに色とツールチップで見分ける (運行の状況 = 青・交替の通告 = 橙) -->
                     <div v-if="row.reportAudio?.vehicleRoad" class="inline-flex w-fit items-center whitespace-nowrap rounded border border-blue-300 bg-blue-50 px-1 py-0.5" title="運行の状況 (車両・道路)" data-testid="hub-report-audio-vehicle_road">
-                      <TenkoReportAudio :session-id="row.tenkoSessionId!" kind="vehicle_road" :has-audio="true" :scope="apiScope" :tenko-date="jstTodayDate(new Date(row.createdAt))" />
+                      <TenkoReportAudio :session-id="row.tenkoSessionId!" kind="vehicle_road" :has-audio="true" :scope="apiScope" :tenko-date="jstTodayDate(new Date(row.createdAt))" compact />
                     </div>
                     <div v-if="row.reportAudio?.driverAlternation" class="inline-flex w-fit items-center whitespace-nowrap rounded border border-amber-300 bg-amber-50 px-1 py-0.5" title="交替する運転者への通告" data-testid="hub-report-audio-driver_alternation">
-                      <TenkoReportAudio :session-id="row.tenkoSessionId!" kind="driver_alternation" :has-audio="true" :scope="apiScope" :tenko-date="jstTodayDate(new Date(row.createdAt))" />
+                      <TenkoReportAudio :session-id="row.tenkoSessionId!" kind="driver_alternation" :has-audio="true" :scope="apiScope" :tenko-date="jstTodayDate(new Date(row.createdAt))" compact />
                     </div>
                   </div>
                   <span v-else class="text-gray-400">—</span>

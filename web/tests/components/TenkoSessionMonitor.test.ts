@@ -479,7 +479,7 @@ describe('TenkoSessionMonitor — 再開の氏名・代替措置・車両番号'
     }
     const w = await mountWith([full])
     await w.find('tbody > tr').trigger('click')
-    expect(w.find('[data-testid="detail-vehicle-number"]').text()).toContain('品川 100 あ 12-34')
+    expect(w.find('[data-testid="detail-vehicle-number"]').text()).toContain('品川100あ12-34')
     expect(w.find('[data-testid="detail-vehicle-number"]').text()).toContain('(車検証)')
     expect(w.find('[data-testid="detail-resumed-by"]').text()).toContain('鈴木一郎')
     expect(w.find('[data-testid="detail-alternative"]').text()).toContain('配車を変更')

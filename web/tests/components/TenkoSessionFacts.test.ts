@@ -35,6 +35,15 @@ describe('TenkoSessionFacts', () => {
     findTenkoRecordForSessionMock.mockResolvedValue(null)
   })
 
+  it('車両番号は全角・半角の空白を詰めて出す (保存値はそのまま)', async () => {
+    const session = { ...BASE, vehicle_number: '　長崎　１００ か　３７２８', vehicle_number_source: 'carins' }
+    const w = await mountSuspended(TenkoSessionFacts, { props: { session: session as any } })
+    await flush()
+    expect(w.find('[data-testid="detail-vehicle-number"]').text()).toContain('車両番号: 長崎１００か３７２８')
+    expect(session.vehicle_number).toBe('　長崎　１００ か　３７２８')
+    w.unmount()
+  })
+
   it('項目の無い点呼は健康状態 (未測定・未申告・未実施) と指示事項の節だけ (記録が無ければ「なし」)。既定の鍵は tenko-monitor', async () => {
     const pending = deferred<any>()
     findTenkoRecordForSessionMock.mockReturnValueOnce(pending.promise)

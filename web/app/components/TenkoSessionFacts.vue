@@ -13,6 +13,7 @@ import { findTenkoRecordForSession, type RequestTokenScope } from '~/utils/api'
 import { medicalDiffRows as toMedicalDiffRows } from '~/utils/medical-diffs'
 import { isTenkoAborted } from '~/utils/tenko-status'
 import { jstTodayDate } from '~/utils/jst'
+import { formatVehicleNumber } from '~/utils/vehicle-number'
 
 const props = withDefaults(defineProps<{
   session: TenkoSession
@@ -135,7 +136,7 @@ const cancelHeading = computed(() => {
   <div class="space-y-4 text-sm">
     <!-- 車両番号 -->
     <div v-if="session.vehicle_number" data-testid="detail-vehicle-number">
-      <span class="text-gray-500">車両番号:</span> {{ session.vehicle_number }}
+      <span class="text-gray-500">車両番号:</span> {{ formatVehicleNumber(session.vehicle_number) }}
       <span v-if="vehicleSourceLabel(session.vehicle_number_source)" class="text-xs text-gray-500">({{ vehicleSourceLabel(session.vehicle_number_source) }})</span>
     </div>
 

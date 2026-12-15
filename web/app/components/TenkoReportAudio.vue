@@ -14,7 +14,9 @@ const props = withDefaults(defineProps<{
   scope?: RequestTokenScope
   /** 保存するファイル名に入れる点呼の日付 (YYYY-MM-DD。先頭 10 字を使う)。無ければ今日 */
   tenkoDate?: string
-}>(), { scope: 'tenko-monitor', tenkoDate: undefined })
+  /** 一覧の列向け: ボタンを文字なしのアイコンだけにする (title / aria-label で名前を出す) */
+  compact?: boolean
+}>(), { scope: 'tenko-monitor', tenkoDate: undefined, compact: false })
 
 const KIND_LABEL: Record<ReportAudioKind, string> = {
   vehicle_road: '車両道路',
@@ -22,6 +24,9 @@ const KIND_LABEL: Record<ReportAudioKind, string> = {
 }
 
 const audioUrl = ref<string | null>(null)
+/** プレーヤーを出しているか。閉じても audioUrl は残し、もう一度の再生・MP3 保存で使い回す */
+const open = ref(false)
+const player = ref<HTMLAudioElement | null>(null)
 const loading = ref(false)
 const failed = ref(false)
 const saving = ref(false)
@@ -30,6 +35,10 @@ const convertFailed = ref(false)
 let unmounted = false
 
 async function load() {
+  if (audioUrl.value) {
+    open.value = true
+    return
+  }
   loading.value = true
   failed.value = false
   const url = await fetchReportAudio(props.sessionId, props.kind, props.scope)
@@ -40,6 +49,12 @@ async function load() {
   loading.value = false
   audioUrl.value = url
   failed.value = !url
+  open.value = !!url
+}
+
+function close() {
+  player.value?.pause()
+  open.value = false
 }
 
 /** 端末の今日 (YYYY-MM-DD) */
@@ -91,25 +106,58 @@ onUnmounted(() => {
 
 <template>
   <span v-if="hasAudio" class="inline-block align-middle" data-testid="report-audio">
-    <audio v-if="audioUrl" :src="audioUrl" controls autoplay preload="metadata" class="h-8 align-middle" />
+    <template v-if="audioUrl && open">
+      <audio ref="player" :src="audioUrl" controls autoplay preload="metadata" class="h-8 align-middle" />
+      <button
+        type="button"
+        class="ml-1 px-2 py-0.5 rounded border border-gray-300 text-gray-700 text-xs hover:bg-gray-50 align-middle"
+        title="閉じる"
+        aria-label="閉じる"
+        data-testid="report-audio-close"
+        @click="close"
+      >
+        <span class="inline-block w-4 text-center" aria-hidden="true">×</span>
+      </button>
+    </template>
     <button
       v-else
       type="button"
       class="px-2 py-0.5 rounded border border-blue-300 text-blue-700 text-xs hover:bg-blue-50 disabled:opacity-50"
       :disabled="loading"
       data-testid="report-audio-play"
+      :title="compact ? '音声を再生' : undefined"
+      :aria-label="compact ? '音声を再生' : undefined"
       @click="load"
     >
-      {{ loading ? '読み込み中…' : '▶ 音声を再生' }}
+      <span v-if="compact" class="inline-block w-4 text-center" :class="{ 'animate-pulse': loading }" aria-hidden="true" data-testid="report-audio-play-icon">▶</span>
+      <template v-else>{{ loading ? '読み込み中…' : '▶ 音声を再生' }}</template>
     </button>
     <button
       type="button"
       class="ml-1 px-2 py-0.5 rounded border border-gray-300 text-gray-700 text-xs hover:bg-gray-50 disabled:opacity-50"
       :disabled="saving"
       data-testid="report-audio-mp3"
+      :title="compact ? 'MP3 で保存' : undefined"
+      :aria-label="compact ? 'MP3 で保存' : undefined"
       @click="saveMp3"
     >
-      {{ saving ? '変換中…' : 'MP3 で保存' }}
+      <svg
+        v-if="compact"
+        class="inline-block h-4 w-4 align-middle"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+        data-testid="report-audio-mp3-icon"
+      >
+        <path d="M12 4v11" />
+        <path d="M7 10l5 5 5-5" />
+        <path d="M5 20h14" />
+      </svg>
+      <template v-else>{{ saving ? '変換中…' : 'MP3 で保存' }}</template>
     </button>
     <span v-if="failed" class="block text-xs text-red-600" data-testid="report-audio-error">音声を読み込めませんでした</span>
     <span v-if="convertFailed" class="block text-xs text-red-600" data-testid="report-audio-mp3-error">MP3 に変換できませんでした</span>
