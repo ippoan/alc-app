@@ -2,13 +2,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import TenkoSessionActions from '~/components/TenkoSessionActions.vue'
+import { useManagerVitalsAction } from '~/composables/useManagerVitalsAction'
 
 // 点呼 1 件の中断・再開・取消 (運行管理者の点呼タブと点呼の一覧の行に置く部品)
 
 const interruptMock = vi.fn(async (..._a: any[]) => ({}))
 const resumeMock = vi.fn(async (..._a: any[]) => ({}))
 const cancelMock = vi.fn(async (..._a: any[]) => ({}))
+const settingsMock = vi.fn(async (): Promise<any> => ({ overdue_minutes: 60 }))
 vi.mock('~/utils/api', () => ({
+  getTenkoSettings: () => settingsMock(),
   interruptTenkoSession: (...a: any[]) => interruptMock(...a),
   resumeTenkoSession: (...a: any[]) => resumeMock(...a),
   cancelTenkoSession: (...a: any[]) => cancelMock(...a),
@@ -234,5 +237,50 @@ describe('TenkoSessionActions — 押した結果をその行に出す', () => {
     await btn(w, '取消').trigger('click')
     expect(err(w).exists()).toBe(false)
     w.unmount()
+  })
+
+  describe('企業設定「体温・血圧が平時の範囲外のときの動き」で中断・再開を出し分ける (Refs yhonda-ohishi-alc/alc-app#676)', () => {
+    async function withAction(action?: 'interrupt' | 'auto_remote' | 'cancel') {
+      settingsMock.mockResolvedValueOnce({ overdue_minutes: 60, vitals_out_of_range_action: action })
+      await useManagerVitalsAction().load()
+    }
+    const mountRow = (status: string) => mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status } })
+
+    it('① 中断 (欄が無いときも): 進行中は中断、中断中は再開を出す', async () => {
+      for (const action of ['interrupt', undefined] as const) {
+        await withAction(action)
+        const active = await mountRow('identity_verified')
+        expect(active.find('[data-testid="tenko-session-interrupt"]').exists()).toBe(true)
+        active.unmount()
+        const held = await mountRow('interrupted')
+        expect(held.find('[data-testid="tenko-session-resume"]').exists()).toBe(true)
+        expect(btn(held, 'キャンセル')).toBeDefined()
+        held.unmount()
+      }
+    })
+
+    it('② 自動で遠隔: 中断は出さず、再開は出す', async () => {
+      await withAction('auto_remote')
+      const active = await mountRow('identity_verified')
+      expect(active.find('[data-testid="tenko-session-interrupt"]').exists()).toBe(false)
+      expect(btn(active, 'キャンセル')).toBeDefined()
+      active.unmount()
+      const held = await mountRow('interrupted')
+      expect(held.find('[data-testid="tenko-session-resume"]').exists()).toBe(true)
+      held.unmount()
+    })
+
+    it('③ 中止: 中断も再開も出さず、キャンセルは残す', async () => {
+      await withAction('cancel')
+      const active = await mountRow('identity_verified')
+      expect(active.find('[data-testid="tenko-session-interrupt"]').exists()).toBe(false)
+      expect(btn(active, 'キャンセル')).toBeDefined()
+      active.unmount()
+      const held = await mountRow('interrupted')
+      expect(held.find('[data-testid="tenko-session-resume"]').exists()).toBe(false)
+      expect(btn(held, 'キャンセル')).toBeDefined()
+      held.unmount()
+      await withAction('interrupt')
+    })
   })
 })

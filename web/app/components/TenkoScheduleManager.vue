@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import type { TenkoSchedule, TenkoScheduleFilter, CreateTenkoSchedule, ApiEmployee, TenkoType } from '~/types'
+import type { TenkoSchedule, TenkoScheduleFilter, CreateTenkoSchedule, ApiEmployee, TenkoType, VitalsOutOfRangeAction } from '~/types'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, listSchedules, createSchedule, batchCreateSchedules, updateSchedule, deleteSchedule, getEmployees, getTenkoSettings, updateTenkoSettings } from '~/utils/api'
 import { tenkoTypeLabel } from '~/utils/tenko-type'
+import { vitalsActionOf } from '~/utils/vitals-action'
 
 const schedules = ref<TenkoSchedule[]>([])
 const total = ref(0)
@@ -215,9 +216,14 @@ const overdueMinutes = ref<number | string>(60)
 const overdueError = ref<string | null>(null)
 const overdueSaved = ref(false)
 const isSavingOverdue = ref(false)
-// 体温・血圧が平時の範囲外のとき自動で遠隔点呼にするか (企業オプション。Refs yhonda-ohishi-alc/alc-app#676)。
-// 応答に欄が無い (サーバーが未対応) ときは外した状態で出す
-const vitalsAutoRemote = ref(false)
+// 体温・血圧が平時の範囲外のときの動き (企業オプション 3 択。Refs yhonda-ohishi-alc/alc-app#676)。
+// 応答に欄が無い (サーバーが未対応) ときは ① 中断 (既定) として出す
+const vitalsAction = ref<VitalsOutOfRangeAction>('interrupt')
+const VITALS_ACTION_OPTIONS: { value: VitalsOutOfRangeAction, label: string, note: string }[] = [
+  { value: 'interrupt', label: '中断する', note: 'キオスクで「遠隔点呼へ移行」か「中断」を選びます。中断ボタンも出します' },
+  { value: 'auto_remote', label: '自動で遠隔点呼に切り替える', note: '中断ボタンは出しません' },
+  { value: 'cancel', label: '中止する', note: '選ばせずに中断で終えます。再開はしません (中断ボタンも出しません)' },
+]
 
 const overdueValid = computed(() => {
   const n = Number(overdueMinutes.value)
@@ -228,7 +234,7 @@ async function loadSettings() {
   try {
     const settings = await getTenkoSettings()
     overdueMinutes.value = settings.overdue_minutes
-    vitalsAutoRemote.value = settings.vitals_auto_remote === true
+    vitalsAction.value = vitalsActionOf(settings)
   } catch (e) {
     overdueError.value = e instanceof Error ? e.message : '設定の取得エラー'
   }
@@ -245,10 +251,10 @@ async function saveOverdue() {
   try {
     const saved = await updateTenkoSettings({
       overdue_minutes: Number(overdueMinutes.value),
-      vitals_auto_remote: vitalsAutoRemote.value,
+      vitals_out_of_range_action: vitalsAction.value,
     })
     overdueMinutes.value = saved.overdue_minutes
-    vitalsAutoRemote.value = saved.vitals_auto_remote === true
+    vitalsAction.value = vitalsActionOf(saved)
     overdueSaved.value = true
   } catch (e) {
     overdueError.value = e instanceof Error ? e.message : '設定の保存エラー'
@@ -343,19 +349,24 @@ watch(managerJwtRecoveredCount, () => {
         >{{ isSavingOverdue ? '保存中...' : '保存' }}</button>
         <span v-if="overdueSaved" class="text-xs text-green-700" data-testid="overdue-saved">保存しました</span>
       </div>
-      <label class="flex items-start gap-2 mt-3 text-sm text-gray-700">
-        <input
-          v-model="vitalsAutoRemote"
-          type="checkbox"
-          data-testid="vitals-auto-remote"
-          class="mt-0.5"
-          @change="overdueSaved = false"
-        >
-        <span>
-          体温・血圧が平時の範囲外のとき、自動で遠隔点呼に切り替える
-          <span class="block text-xs text-gray-500">オフのときは、乗務員が「遠隔点呼へ移行」か「中断」を選びます</span>
-        </span>
-      </label>
+      <fieldset class="mt-3 text-sm text-gray-700">
+        <legend class="mb-1">体温・血圧が平時の範囲外のとき</legend>
+        <label v-for="opt in VITALS_ACTION_OPTIONS" :key="opt.value" class="flex items-start gap-2 mt-1">
+          <input
+            v-model="vitalsAction"
+            type="radio"
+            name="vitals-out-of-range-action"
+            :value="opt.value"
+            :data-testid="`vitals-action-${opt.value}`"
+            class="mt-0.5"
+            @change="overdueSaved = false"
+          >
+          <span>
+            {{ opt.label }}
+            <span class="block text-xs text-gray-500">{{ opt.note }}</span>
+          </span>
+        </label>
+      </fieldset>
       <p v-if="overdueError" class="text-red-600 text-xs mt-2" data-testid="overdue-error">{{ overdueError }}</p>
     </div>
 

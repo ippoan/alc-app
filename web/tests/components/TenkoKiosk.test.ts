@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { flushPromises } from '@vue/test-utils'
 import TenkoKiosk from '~/components/TenkoKiosk.vue'
+import { getKioskTenkoSettings } from '~/utils/api'
 import { noteDeviceToken } from '~/utils/token-selection'
 import type { TenkoStep } from '~/composables/useTenkoKiosk'
 import type { TenkoSession, TenkoType } from '~/types'
@@ -18,6 +19,7 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   getEmployeeByCode: vi.fn(),
   punchTimecard: vi.fn(),
   uploadFacePhoto: vi.fn(),
+  getKioskTenkoSettings: vi.fn(),
 }))
 
 // 故障の自動記録 (記録の中身は tests/utils/equipment-failure-report.test.ts)。ここでは「どこで何を記録するか」の配線だけを見る
@@ -1600,6 +1602,74 @@ describe('TenkoKiosk — 健康の段の中断 (Refs ippoan/alc-app#676)', () =>
     interrupted.vm.$emit('escalateRemote')
     expect(escalateVitalsToRemoteMock).toHaveBeenCalledTimes(1)
     vitalsEscalateError.value = null
+    wrapper.unmount()
+  })
+
+  /** 最初の段から点呼を始め (設定を読む)、体温・血圧の段まで進める */
+  async function startToMedical(wrapper: Awaited<ReturnType<typeof mountKiosk>>) {
+    step.value = 'face_auth'
+    await flushPromises()
+    step.value = 'medical'
+    await flushPromises()
+    return wrapper
+  }
+
+  it('★ 範囲外の動きが ① 中断: 点呼を始めるときに設定をキオスクの鍵で 1 回読み、中断ボタンを出す', async () => {
+    vi.mocked(getKioskTenkoSettings).mockResolvedValue({ overdue_minutes: 60, vitals_out_of_range_action: 'interrupt' })
+    const wrapper = await startToMedical(await mountKiosk())
+    expect(getKioskTenkoSettings).toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="kiosk-interrupt"]').exists()).toBe(true)
+    // 点呼の途中で段が進んでも読み直さない
+    vi.mocked(getKioskTenkoSettings).mockClear()
+    step.value = 'self_declaration'
+    await flushPromises()
+    expect(getKioskTenkoSettings).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each(['auto_remote', 'cancel'] as const)('★ 範囲外の動きが %s なら中断ボタンを出さない', async (action) => {
+    vi.mocked(getKioskTenkoSettings).mockResolvedValue({ overdue_minutes: 60, vitals_out_of_range_action: action })
+    const wrapper = await startToMedical(await mountKiosk())
+    expect(wrapper.find('[data-testid="kiosk-health-interrupt"]').exists()).toBe(false)
+    step.value = 'self_declaration'
+    await flushPromises()
+    expect(wrapper.find('[data-testid="kiosk-health-interrupt"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('設定が読めないときは ① 中断として中断ボタンを出す', async () => {
+    vi.mocked(getKioskTenkoSettings).mockRejectedValue(new Error('403'))
+    const wrapper = await startToMedical(await mountKiosk())
+    expect(getKioskTenkoSettings).toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="kiosk-interrupt"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('★ 範囲外の動きが ③ 中止: 体温・血圧で中断したら 2 択 (遠隔点呼へ移行) を出さず、再開しない終わりの案内 (noResume) にする', async () => {
+    vi.mocked(getKioskTenkoSettings).mockResolvedValue({ overdue_minutes: 60, vitals_out_of_range_action: 'cancel' })
+    const wrapper = await startToMedical(await mountKiosk())
+    session.value = { id: 'sess-1', cancel_reason: null }
+    awaitingVitalsResume.value = true
+    step.value = 'interrupted'
+    await flushPromises()
+    const interrupted = wrapper.findComponent({ name: 'TenkoInterrupted' })
+    expect(interrupted.props('awaitingManagerResume')).toBe(false)
+    expect(interrupted.props('ended')).toBe(true)
+    expect(interrupted.props('noResume')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('範囲外の動きが ① 中断なら、体温・血圧で中断したときは今までどおり 2 択を出す', async () => {
+    vi.mocked(getKioskTenkoSettings).mockResolvedValue({ overdue_minutes: 60 })
+    const wrapper = await startToMedical(await mountKiosk())
+    session.value = { id: 'sess-1', cancel_reason: null }
+    awaitingVitalsResume.value = true
+    step.value = 'interrupted'
+    await flushPromises()
+    const interrupted = wrapper.findComponent({ name: 'TenkoInterrupted' })
+    expect(interrupted.props('awaitingManagerResume')).toBe(true)
+    expect(interrupted.props('ended')).toBe(false)
+    expect(interrupted.props('noResume')).toBe(false)
     wrapper.unmount()
   })
 

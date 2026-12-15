@@ -3116,6 +3116,14 @@ export async function getTenkoSettings(): Promise<TenkoSettings> {
   return request<TenkoSettings>('/api/tenko/settings', {}, 'manager-device')
 }
 
+/**
+ * キオスクが点呼を始めるときに読む同じ設定 (体温・血圧が平時の範囲外のときの動き。Refs yhonda-ohishi-alc/alc-app#676)。
+ * **キオスクの鍵** (既定) で送る — 運行管理者席の鍵を乗務員端末に持たせない (#337)。読めなければ呼び出し側が ① 扱いにする
+ */
+export async function getKioskTenkoSettings(): Promise<TenkoSettings> {
+  return request<TenkoSettings>('/api/tenko/settings')
+}
+
 export async function updateTenkoSettings(data: TenkoSettings): Promise<TenkoSettings> {
   return request<TenkoSettings>('/api/tenko/settings', {
     method: 'PUT',
