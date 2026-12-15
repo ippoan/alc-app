@@ -236,7 +236,7 @@ describe('HubMeasurementsViewer — 端末は名前 (ID はツールチップ)',
     const wrapper = await mountViewer()
     const select = wrapper.find('[data-testid="hub-device-filter"]')
     expect(select.findAll('option').map(o => [o.attributes('value'), o.text()])).toEqual([
-      ['', 'すべて'], ['alarm:fp-1', '事務所の機体'], ['alarm:old', '旧機 (失効)'],
+      ['', 'すべて'], ['alarm:fp-1', '事務所の機体'],
     ])
     await select.setValue('alarm:fp-1')
     await wrapper.findAll('button').find(b => b.text() === '検索')!.trigger('click')
@@ -245,6 +245,37 @@ describe('HubMeasurementsViewer — 端末は名前 (ID はツールチップ)',
     await wrapper.findAll('button').find(b => b.text() === '条件クリア')!.trigger('click')
     await flush()
     expect(listHubMeasurementsMock).toHaveBeenLastCalledWith(expect.objectContaining({ device_id: undefined }), 'default')
+    wrapper.unmount()
+  })
+
+  it('★ 失効した端末は既定で選択肢から外す。「失効した端末を除く」を外すと出て、戻すと選んでいた失効の端末は「すべて」に戻る', async () => {
+    listHubMeasurementsMock.mockResolvedValue({ items: [], limit: 50, offset: 0, has_more: false })
+    const wrapper = await mountViewer()
+    const select = wrapper.find('[data-testid="hub-device-filter"]')
+    const optionIds = () => select.findAll('option').map(o => o.attributes('value'))
+    const checkbox = wrapper.find('[data-testid="hub-device-hide-revoked"]')
+    expect((checkbox.element as HTMLInputElement).checked).toBe(true)
+    expect(optionIds()).toEqual(['', 'alarm:fp-1'])
+
+    await checkbox.setValue(false)
+    expect(optionIds()).toEqual(['', 'alarm:fp-1', 'alarm:old'])
+    expect(select.findAll('option')[2]!.text()).toBe('旧機 (失効)')
+    await select.setValue('alarm:old')
+
+    await checkbox.setValue(true)
+    await wrapper.vm.$nextTick()
+    expect(optionIds()).toEqual(['', 'alarm:fp-1'])
+    expect((select.element as HTMLSelectElement).value).toBe('')
+    await wrapper.findAll('button').find(b => b.text() === '検索')!.trigger('click')
+    await flush()
+    expect(listHubMeasurementsMock).toHaveBeenLastCalledWith(expect.objectContaining({ device_id: undefined }), 'default')
+
+    // 失効していない端末を選んでいれば、除く側に戻しても選択はそのまま
+    await select.setValue('alarm:fp-1')
+    await checkbox.setValue(false)
+    await checkbox.setValue(true)
+    await wrapper.vm.$nextTick()
+    expect((select.element as HTMLSelectElement).value).toBe('alarm:fp-1')
     wrapper.unmount()
   })
 
@@ -296,7 +327,7 @@ describe('HubMeasurementsViewer — 点呼の区分と実施場所', () => {
 
   it('JSON を開いた行は列数ぶん colspan を取る', async () => {
     listTenkoSessionsMock.mockResolvedValue({ sessions: [{ id: 'ts-1', employee_id: 'emp-1', status: 'completed', created_at: '2026-09-12T00:40:00.000Z' }], total: 1, page: 1, per_page: 50 })
-    for (const [scope, span] of [['tenko', '12'], ['timecard', '9'], ['all', '11']] as const) {
+    for (const [scope, span] of [['tenko', '13'], ['timecard', '9'], ['all', '11']] as const) {
       const wrapper = await mountSuspended(HubMeasurementsViewer, { props: { scope } })
       await flush()
       await wrapper.vm.$nextTick()
@@ -632,7 +663,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     ]))
     getEmployeesMock.mockResolvedValue([{ ...EMPLOYEE, nfc_id: '2023092620281116' }, EMP2])
     const wrapper = await mountTenko()
-    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[7].text())
+    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[8].text())
     expect(lic).toEqual(['2028-11-16 交付 2023-09-26', '—', '—', '—', '2030-01-01 交付 2020-01-01'])
     wrapper.unmount()
   })
@@ -648,7 +679,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     ]))
     getEmployeesMock.mockResolvedValue([{ ...EMPLOYEE, nfc_id: '2023092620281116' }, EMP2])
     const wrapper = await mountTenko()
-    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[7].text())
+    const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[8].text())
     expect(lic).toEqual(['2028-11-16 交付 2023-09-26', '2028-11-16 交付 2023-09-26', '—', '—'])
   })
 
@@ -701,7 +732,9 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
   it('★ (d) 種別の絞り込みは点呼タブに出さない (ハブ測定値タブには出る)', async () => {
     const wrapper = await mountTenko()
     expect(wrapper.find('[data-testid="hub-kind-filter"]').exists()).toBe(false)
-    expect(wrapper.findAll('label > span').map(s => s.text())).not.toContain('種別')
+    // 点呼タブの「種別」は点呼の種別 (業務前 / 業務後) の 1 つだけ
+    expect(wrapper.findAll('label > span').filter(s => s.text() === '種別')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="hub-tenko-type-filter"]').exists()).toBe(true)
     wrapper.unmount()
     listHubMeasurementsMock.mockResolvedValue({ items: [], limit: 50, offset: 0, has_more: false })
     const all = await mountSuspended(HubMeasurementsViewer, { props: { scope: 'all' } })
@@ -750,7 +783,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     expect(wrapper.findAll('[data-testid="hub-tenko-actions"]')[1]!.text()).toContain('再開')
     // 展開した JSON の行も操作の列のぶん広げる
     await wrapper.findAll('button').find(b => b.text().includes('JSON を表示'))!.trigger('click')
-    expect(wrapper.find('td[colspan="13"]').exists()).toBe(true)
+    expect(wrapper.find('td[colspan="14"]').exists()).toBe(true)
 
     listTenkoSessionsMock.mockClear()
     actions[1]!.vm.$emit('done')
@@ -835,6 +868,95 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     const wrapper = await mountTenko()
     expect(cellTexts(wrapper, 'hub-tenko-location')).toEqual(['本社営業所 (長崎)', '釧路営業所'])
     wrapper.unmount()
+  })
+
+  it('★ 種別・区分で絞れる (点呼の一覧に tenko_type / tenko_method、CSV には tenko_type だけ)。条件クリアで外す', async () => {
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x')
+    const wrapper = await mountTenko()
+    const typeSelect = wrapper.find('[data-testid="hub-tenko-type-filter"]')
+    const methodSelect = wrapper.find('[data-testid="hub-tenko-method-filter"]')
+    expect(typeSelect.findAll('option').map(o => [o.attributes('value'), o.text()])).toEqual([
+      ['', 'すべて'], ['pre_operation', '業務前'], ['post_operation', '業務後'],
+    ])
+    expect(methodSelect.findAll('option').map(o => o.attributes('value'))).toEqual(['', '自動点呼', '遠隔点呼', 'IT点呼', '通常点呼'])
+
+    await typeSelect.setValue('post_operation')
+    await methodSelect.setValue('遠隔点呼')
+    await wrapper.findAll('button').find(b => b.text() === '検索')!.trigger('click')
+    await flush()
+    expect(listTenkoSessionsMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      tenko_type: 'post_operation', tenko_method: '遠隔点呼', page: 1,
+    }), 'default')
+
+    await wrapper.find('[data-testid="hub-csv"]').trigger('click')
+    await flush()
+    expect(downloadTenkoRecordsCsvMock).toHaveBeenLastCalledWith({ tenko_type: 'post_operation', date_from: undefined, date_to: undefined }, 'default')
+    expect(downloadTenkoRecordsCsvMock.mock.lastCall![0]).not.toHaveProperty('tenko_method')
+
+    await wrapper.findAll('button').find(b => b.text() === '条件クリア')!.trigger('click')
+    await flush()
+    expect((typeSelect.element as HTMLSelectElement).value).toBe('')
+    expect((methodSelect.element as HTMLSelectElement).value).toBe('')
+    const last = listTenkoSessionsMock.mock.lastCall![0] as Record<string, unknown>
+    expect(last.tenko_type).toBeUndefined()
+    expect(last.tenko_method).toBeUndefined()
+    createUrl.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('種別・区分の絞り込みは点呼タブだけ (ハブ測定値・打刻には出さない)', async () => {
+    for (const scope of ['all', 'timecard']) {
+      const w = await mountSuspended(HubMeasurementsViewer, { props: { scope } })
+      await flush()
+      expect(w.find('[data-testid="hub-tenko-type-filter"]').exists()).toBe(false)
+      expect(w.find('[data-testid="hub-tenko-method-filter"]').exists()).toBe(false)
+      w.unmount()
+    }
+  })
+
+  it('★ 「報告音声」の列: 業務後の点呼の報告の音声を再生の部品で出す (2 つあれば縦に 2 つ)。音声の無い業務後・業務前は —', async () => {
+    const POST = { ...S_KITAKYUSHU, tenko_type: 'post_operation', report_vehicle_road_audio_url: null, report_driver_alternation_audio_url: null }
+    listTenkoSessionsMock.mockResolvedValue(sessionsRes([
+      { ...POST, id: 'ts-v', report_vehicle_road_audio_url: 'r2://v' },
+      { ...POST, id: 'ts-both', report_vehicle_road_audio_url: 'r2://v', report_driver_alternation_audio_url: 'r2://d' },
+      { ...POST, id: 'ts-none' },
+      { ...S_KITAKYUSHU, id: 'ts-pre', report_vehicle_road_audio_url: 'r2://v' },
+    ]))
+    const wrapper = await mountTenko({ manager: true })
+    expect(wrapper.findAll('thead th').map(th => th.text())).toContain('報告音声')
+    const cells = wrapper.findAll('[data-testid="hub-tenko-report-audio"]')
+    expect(cells).toHaveLength(4)
+    const audios = (i: number) => cells[i]!.findAllComponents({ name: 'TenkoReportAudio' })
+      .map(a => [a.props('sessionId'), a.props('kind'), a.props('hasAudio'), a.props('scope'), a.props('tenkoDate')])
+    expect(audios(0)).toEqual([['ts-v', 'vehicle_road', true, 'tenko-monitor', '2026-12-02']])
+    // 文字のラベルは付けず、色とツールチップで見分ける
+    const vr = cells[0]!.find('[data-testid="hub-report-audio-vehicle_road"]')
+    expect(vr.attributes('title')).toBe('運行の状況 (車両・道路)')
+    expect(vr.classes()).toEqual(expect.arrayContaining(['bg-blue-50', 'border-blue-300']))
+    expect(cells[0]!.find('[data-testid="hub-report-audio-driver_alternation"]').exists()).toBe(false)
+    expect(audios(1)).toEqual([
+      ['ts-both', 'vehicle_road', true, 'tenko-monitor', '2026-12-02'],
+      ['ts-both', 'driver_alternation', true, 'tenko-monitor', '2026-12-02'],
+    ])
+    const da = cells[1]!.find('[data-testid="hub-report-audio-driver_alternation"]')
+    expect(da.attributes('title')).toBe('交替する運転者への通告')
+    expect(da.classes()).toEqual(expect.arrayContaining(['bg-amber-50', 'border-amber-300']))
+    expect(cells[1]!.find('[data-testid="hub-report-audio-vehicle_road"]').exists()).toBe(true)
+    expect(audios(2)).toEqual([])
+    expect(cells[2]!.text()).toBe('—')
+    expect(audios(3)).toEqual([])
+    expect(cells[3]!.text()).toBe('—')
+    wrapper.unmount()
+  })
+
+  it('「報告音声」の列は点呼タブだけ (ハブ測定値・打刻には無い)', async () => {
+    for (const scope of ['all', 'timecard']) {
+      const w = await mountSuspended(HubMeasurementsViewer, { props: { scope } })
+      await flush()
+      expect(w.findAll('thead th').map(th => th.text())).not.toContain('報告音声')
+      expect(w.find('[data-testid="hub-tenko-report-audio"]').exists()).toBe(false)
+      w.unmount()
+    }
   })
 
   it('★ 区分の横に点呼の種別 (業務前 / 業務後) を出す。通常の点呼とハブの行には出さない', async () => {
