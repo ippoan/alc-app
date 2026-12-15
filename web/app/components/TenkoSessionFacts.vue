@@ -261,6 +261,12 @@ const cancelHeading = computed(() => {
       <div v-if="session.resumed_at"><span class="text-gray-500">再開日時:</span> {{ formatDate(session.resumed_at) }}</div>
       <div v-if="session.resume_reason"><span class="text-gray-500">再開理由:</span> {{ session.resume_reason }}</div>
       <div v-if="session.resumed_by_name" data-testid="detail-resumed-by"><span class="text-gray-500">再開の判断を行った運行管理者:</span> {{ session.resumed_by_name }}</div>
+      <!-- 運行管理者が再開せずに中断のまま終えた (Refs yhonda-ohishi-alc/alc-app#676) -->
+      <div v-if="session.interrupt_closed_at" data-testid="detail-interrupt-closed">
+        <div><span class="text-gray-500">中断の終了日時:</span> {{ formatDate(session.interrupt_closed_at) }}</div>
+        <div v-if="session.interrupt_closed_by_name"><span class="text-gray-500">中断を終えた運行管理者:</span> {{ session.interrupt_closed_by_name }}</div>
+        <div v-if="session.interrupt_close_reason"><span class="text-gray-500">終了の理由:</span> {{ session.interrupt_close_reason }}</div>
+      </div>
     </div>
 
     <!-- 取消・中止の理由 -->

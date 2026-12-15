@@ -371,8 +371,9 @@ export function useTenkoKiosk(options?: {
       return { resumable: [], interrupted: [] }
     }
     const byStartedDesc = (a: TenkoSession, b: TenkoSession) => (b.started_at ?? '').localeCompare(a.started_at ?? '')
-    // まだ続き (子) が無い中断だけ。タブと点呼の方法を合わせる (自動点呼のタブで遠隔点呼の中断を拾わない。`isResumableInAutoTab`)
-    const open = found.filter(s => s.status === 'interrupted' && !s.child_session_id && isResumableInAutoTab(s))
+    // まだ続き (子) が無い中断だけ。タブと点呼の方法を合わせる (自動点呼のタブで遠隔点呼の中断を拾わない。`isResumableInAutoTab`)。
+    // 運行管理者が中断のまま終えたもの (`interrupt_closed_at`) は出さない (Refs yhonda-ohishi-alc/alc-app#676)
+    const open = found.filter(s => s.status === 'interrupted' && !s.child_session_id && !s.interrupt_closed_at && isResumableInAutoTab(s))
     // 運行管理者が再開した中断は「続きから再開」(アルコール測定済みでも子で続けられる)、まだ再開していなければ
     // 「中断中 (再開待ち)」。運転者が続け済み (古い作りで `resume_identity_method` が入った) のものはどちらにも出さない
     return {

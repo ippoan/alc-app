@@ -20,7 +20,7 @@ import {
   cancelTenkoSession, listTenkoSessions, getTenkoDashboard,
   escalateTenkoSessionToRemote,
   submitManagerJudgment,
-  interruptTenkoSession, resumeTenkoSession, selfResumeTenkoSession, apiErrorCode, apiErrorMessage,
+  interruptTenkoSession, resumeTenkoSession, closeInterruptedTenkoSession, selfResumeTenkoSession, apiErrorCode, apiErrorMessage,
   // Tenko records
   downloadTenkoRecordsCsv, listTenkoRecords, findTenkoRecordForSession,
   // Webhooks
@@ -1007,6 +1007,7 @@ describe.skipIf(isLive)('api', () => {
       ['submitManagerJudgment', () => submitManagerJudgment(SEED_SESSION_ID, { judgment: 'ok', judged_by_employee_id: UUID3 }), `/api/tenko/sessions/${SEED_SESSION_ID}/judgment`],
       ['interruptTenkoSession', () => interruptTenkoSession(SEED_SESSION_ID), `/api/tenko/sessions/${SEED_SESSION_ID}/interrupt`],
       ['resumeTenkoSession', () => resumeTenkoSession(SEED_SESSION_ID, { reason: 'resumed' } as any), `/api/tenko/sessions/${SEED_SESSION_ID}/resume`],
+      ['closeInterruptedTenkoSession', () => closeInterruptedTenkoSession(SEED_SESSION_ID, { closed_by_name: '運行 太郎' }), `/api/tenko/sessions/${SEED_SESSION_ID}/close-interrupted`],
       ['selfResumeTenkoSession', () => selfResumeTenkoSession(SEED_SESSION_ID, { reason: 'resumed' } as any), `/api/tenko/sessions/${SEED_SESSION_ID}/self-resume`],
       ['createWebhook', () => createWebhook(createWebhookBody as any), '/api/tenko/webhooks'],
       ['createBaseline', () => createBaseline(createHealthBaselineBody as any), '/api/tenko/health-baselines'],

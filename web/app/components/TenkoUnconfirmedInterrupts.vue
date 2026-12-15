@@ -4,7 +4,8 @@
  *
  * 中断した点呼のうち、運行管理者がまだ確認していない (再開の理由と氏名を入れて「再開」していない) ものを目立たせて出す。
  * 判定は {@link isUnconfirmedInterrupt}: status が interrupted で、再開の子の点呼を作っておらず (`child_session_id` が無い)、
- * 運行管理者の確認済み ({@link isManagerResumed}: `resumed_by_name` があり本人確認の方法が空) でないもの。
+ * 運行管理者の確認済み ({@link isManagerResumed}: `resumed_by_name` があり本人確認の方法が空) でなく、
+ * 運行管理者が中断のまま終えていない (`interrupt_closed_at` が無い) もの。
  * 再開の子の点呼は親の `resumed_by_name` と本人確認の方法を写すので、子がまた中断すると氏名はあっても未確認になる。
  *
  * 0 件なら枠ごと出さない。1 分ごとに引き直し、行の操作が済んだら引き直して親へ `changed` を出す
@@ -24,9 +25,9 @@ const sessions = ref<TenkoSession[]>([])
 const error = ref<string | null>(null)
 const employees = ref<Record<string, { name: string, code: string | null }>>({})
 
-/** 確認待ちの中断か (status が interrupted・再開の子の点呼を作っていない・運行管理者の確認済みでない) */
+/** 確認待ちの中断か (status が interrupted・再開の子の点呼を作っていない・運行管理者の確認済みでない・中断で終了していない) */
 function isUnconfirmedInterrupt(s: TenkoSession): boolean {
-  return s.status === 'interrupted' && !s.child_session_id && !isManagerResumed(s)
+  return s.status === 'interrupted' && !s.child_session_id && !isManagerResumed(s) && !s.interrupt_closed_at
 }
 
 /** 確認待ち ({@link isUnconfirmedInterrupt})。中断した時刻の古い順 */
@@ -82,7 +83,7 @@ async function refresh() {
   }
 }
 
-/** 行の操作 (再開・キャンセル) が済んだら引き直し、親にも知らせる */
+/** 行の操作 (再開・中断で終了・キャンセル) が済んだら引き直し、親にも知らせる */
 async function onDone() {
   await refresh()
   emit('changed')
@@ -127,7 +128,7 @@ defineExpose({ refresh })
           不合格項目: {{ failedItems(s).join(', ') }}
         </div>
         <div class="mt-2">
-          <TenkoSessionActions :session-id="s.id" :status="s.status" @done="onDone" @error="onActionError" />
+          <TenkoSessionActions :session-id="s.id" :status="s.status" :session="s" @done="onDone" @error="onActionError" />
         </div>
       </li>
     </ul>

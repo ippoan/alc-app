@@ -556,6 +556,14 @@ export interface TenkoSession {
   resumed_by_user_id: string | null
   /** 再開の判断を行った運行管理者の氏名 (任意。古い記録は未定義) */
   resumed_by_name?: string | null
+  /** 運行管理者が中断のまま終えた日時 (再開せずに終える。古いサーバーは未定義) */
+  interrupt_closed_at?: string | null
+  /** 中断を終えた運行管理者の user id (席の鍵で終えたときは null。古いサーバーは未定義) */
+  interrupt_closed_by_user_id?: string | null
+  /** 中断を終えた運行管理者の氏名 (古いサーバーは未定義) */
+  interrupt_closed_by_name?: string | null
+  /** 中断を終えた理由 (任意。古いサーバーは未定義) */
+  interrupt_close_reason?: string | null
   /** 従事できない・中止としたときの代替措置の内容 */
   alternative_measure?: string | null
   /** キオスクで自己再開したときの本人確認の方法 (古い記録・管理者の再開は未定義か null) */

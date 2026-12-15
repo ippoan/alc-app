@@ -2747,6 +2747,9 @@ describe('体温・血圧の許容幅外の中断と運行管理者の再開', (
         { ...held(), ...TESTED, id: 'held-new', started_at: '2026-03-31T22:00:00Z' },
         // 遠隔点呼の中断は自動点呼のタブに出さない
         { ...held(), id: 'held-remote', tenko_method: '遠隔点呼' },
+        // 運行管理者が中断のまま終えた中断はどちらにも出さない (Refs yhonda-ohishi-alc/alc-app#676)
+        { ...held(), ...TESTED, id: 'closed', interrupt_closed_at: '2026-03-31T23:10:00Z', interrupt_closed_by_name: '運行 太郎' },
+        { ...held(), ...TESTED, id: 'closed-resumed', resumed_by_name: '運行 太郎', interrupt_closed_at: '2026-03-31T23:10:00Z' },
       ],
     })
     const k = useTenkoKiosk({ allowResume: true })

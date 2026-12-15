@@ -242,3 +242,42 @@ describe('TenkoSessionFacts', () => {
     })
   })
 })
+
+describe('TenkoSessionFacts — 中断で終了 (Refs yhonda-ohishi-alc/alc-app#676)', () => {
+  beforeEach(() => {
+    findTenkoRecordForSessionMock.mockReset()
+    findTenkoRecordForSessionMock.mockResolvedValue(null)
+  })
+
+  const interrupted = { ...BASE, status: 'interrupted', completed_at: null, interrupted_at: '2026-12-13T00:05:00Z' }
+
+  it('運行管理者が終えた中断は、終了日時・終えた運行管理者・理由を中断情報に出す', async () => {
+    const w = await mountSuspended(TenkoSessionFacts, {
+      props: { session: { ...interrupted, interrupt_closed_at: '2026-12-13T01:00:00Z', interrupt_closed_by_name: '運行 次郎', interrupt_close_reason: '乗務せず帰宅' } as any },
+    })
+    await flush()
+    const closed = w.find('[data-testid="detail-interrupt-closed"]').text()
+    expect(closed).toContain('中断の終了日時:')
+    expect(closed).toContain('中断を終えた運行管理者: 運行 次郎')
+    expect(closed).toContain('終了の理由: 乗務せず帰宅')
+    w.unmount()
+  })
+
+  it('氏名・理由が無ければその行を出さない (③ 中止で自動で終えたとき)。終えていなければ節ごと出さない', async () => {
+    const w = await mountSuspended(TenkoSessionFacts, {
+      props: { session: { ...interrupted, interrupt_closed_at: '2026-12-13T01:00:00Z', interrupt_closed_by_name: null, interrupt_close_reason: null } as any },
+    })
+    await flush()
+    const closed = w.find('[data-testid="detail-interrupt-closed"]').text()
+    expect(closed).toContain('中断の終了日時:')
+    expect(closed).not.toContain('中断を終えた運行管理者')
+    expect(closed).not.toContain('終了の理由')
+    w.unmount()
+
+    const open = await mountSuspended(TenkoSessionFacts, { props: { session: interrupted as any } })
+    await flush()
+    expect(open.find('[data-testid="detail-interrupted"]').exists()).toBe(true)
+    expect(open.find('[data-testid="detail-interrupt-closed"]').exists()).toBe(false)
+    open.unmount()
+  })
+})
