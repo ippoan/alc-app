@@ -937,10 +937,19 @@ export interface TenkoRecordFilter {
   employee_id?: string
   tenko_type?: TenkoType
   status?: string
+  /** 点呼の方法 (一覧の「区分」) */
+  tenko_method?: string
+  /** 端末 */
+  device_id?: string
+  /** 営業所 */
+  office_id?: string
+  /** 期間 (点呼の開始日時で比べる) */
   date_from?: string
   date_to?: string
   page?: number
   per_page?: number
+  /** CSV だけ: 'ja' で見出し・値を日本語にし BOM を付ける */
+  format?: 'ja'
 }
 
 /** Webhook 設定 */

@@ -693,9 +693,9 @@ function csvRow(row: SessionRow): (string | number | null)[] {
   ]
 }
 
-/** 点呼の CSV の見出しを日本語にするか (点呼タブだけ。既定 OFF。Refs #676) を残す localStorage のキー */
+/** 点呼の CSV を日本語で出すか (見出し・値・BOM はサーバーが付ける。点呼タブだけ。既定 OFF。Refs #676) を残す localStorage のキー */
 const CSV_JA_HEADER_KEY = 'alc.hubCsvJaHeader'
-/** 点呼の CSV の見出しを日本語にするか。前回の選択を戻す (localStorage が使えなければ既定の OFF) */
+/** 点呼の CSV を日本語で出すか。前回の選択を戻す (localStorage が使えなければ既定の OFF) */
 const csvJaHeader = ref(readCsvJaHeader())
 
 function readCsvJaHeader(): boolean {
@@ -723,9 +723,17 @@ async function downloadCsv() {
   error.value = null
   try {
     if (props.scope === 'tenko') {
-      // 点呼の記録の CSV は端末・営業所で絞れない (期間と種別だけ渡す)
-      // 区分 (tenko_method) も CSV の口に無いので効かない
-      await downloadTenkoRecordsCsv({ tenko_type: tenkoType.value || undefined, status: tenkoStatus.value || undefined, date_from: toIso(from.value), date_to: toIso(to.value) }, apiScope.value, { japaneseHeader: csvJaHeader.value })
+      // 一覧と同じ条件で絞る (区分・端末・営業所も。期間は点呼の開始日時で比べる)
+      await downloadTenkoRecordsCsv({
+        device_id: deviceId.value || undefined,
+        office_id: officeId.value || undefined,
+        tenko_type: tenkoType.value || undefined,
+        tenko_method: tenkoMethod.value || undefined,
+        status: tenkoStatus.value || undefined,
+        date_from: toIso(from.value),
+        date_to: toIso(to.value),
+        ...(csvJaHeader.value ? { format: 'ja' as const } : {}),
+      }, apiScope.value)
       return
     }
     const all: HubMeasurement[] = []
@@ -911,7 +919,7 @@ onMounted(() => {
           </button>
           <label v-if="scope === 'tenko'" class="flex items-center gap-1 text-xs text-gray-500 whitespace-nowrap">
             <input v-model="csvJaHeader" type="checkbox" data-testid="hub-csv-ja-header">
-            見出しを日本語にする
+            日本語で出す
           </label>
         </div>
       </div>
