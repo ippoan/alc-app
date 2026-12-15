@@ -63,3 +63,22 @@ describe('AdminDashboard — 認証の履歴タブ', () => {
     w.unmount()
   })
 })
+
+// アルコール検知メール・点呼の異常メールのタブを「通知メール」1 つに統合した
+describe('AdminDashboard — 通知メールタブ', () => {
+  it('★ タブは「通知メール」1 つで、旧い「アルコール検知メール」「点呼の異常メール」は無い', async () => {
+    const w = await mountDashboard()
+    const labels = w.findAll('button').map(b => b.text())
+    expect(labels).toContain('通知メール')
+    expect(labels).not.toContain('アルコール検知メール')
+    expect(labels).not.toContain('点呼の異常メール')
+    w.unmount()
+  })
+
+  it('★ 旧い ?tab=tenko_anomaly_mail で来たら通知メールを開き、URL も alert_mail に直す', async () => {
+    const w = await mountDashboard('tenko_anomaly_mail')
+    expect(w.findComponent({ name: 'AlertMailManager' }).exists()).toBe(true)
+    expect(w.emitted('update:tab')!.at(-1)).toEqual(['alert_mail'])
+    w.unmount()
+  })
+})

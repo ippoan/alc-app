@@ -21,7 +21,7 @@ const overdue = {
 }
 
 const dash = (schedules: unknown[]) => ({
-  pending_schedules: 0, active_sessions: 0, interrupted_sessions: 0,
+  pending_schedules: 0, active_sessions: 0, interrupted_sessions: 0, interrupt_closed_today: 0,
   completed_today: 0, cancelled_today: 0, overdue_schedules: schedules,
 })
 
@@ -224,6 +224,24 @@ describe('TenkoDashboardSummary 期限超過の始めた予定は点呼を取り
     await flush()
     expect(m.deleteSchedule).toHaveBeenCalledWith('s1')
     expect(m.cancelTenkoSession).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})
+
+// 「中断中」(終わっていない中断) と「本日中断済み」(今日「中断で終了」した数) を分けて出す
+describe('TenkoDashboardSummary 中断中と本日中断済み', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    m.getEmployees.mockResolvedValue([])
+  })
+
+  it('「中断中」の隣に「本日中断済み」のカードを出す', async () => {
+    m.getTenkoDashboard.mockResolvedValue({ ...dash([]), interrupted_sessions: 1, interrupt_closed_today: 3 })
+    const w = await mountWithOverdue()
+    const labels = w.findAll('p.text-xs').map(p => p.text())
+    expect(labels.indexOf('本日中断済み')).toBe(labels.indexOf('中断中') + 1)
+    expect(w.find('[data-testid="tenko-interrupt-closed-today"]').text()).toBe('3')
+    expect(w.text()).toContain('中断中1')
     w.unmount()
   })
 })

@@ -53,8 +53,7 @@ const TABS = [
   { key: 'auth_log', label: '認証の履歴' },
   { key: 'vein_records', label: '指静脈の登録 (人ごと)' },
   { key: 'bp_notify', label: '血圧の通知' },
-  { key: 'alert_mail', label: 'アルコール検知メール' },
-  { key: 'tenko_anomaly_mail', label: '点呼の異常メール' },
+  { key: 'alert_mail', label: '通知メール' },
   { key: 'tenko_filing', label: '点呼の届出' },
   { key: 'tenko_offices', label: '点呼の営業所' },
   { key: 'firmware', label: '端末のファーム' },
@@ -71,8 +70,8 @@ const props = defineProps<{
 /** タブが変わったことを親へ知らせる。URL への反映は index.vue が一括で持つ */
 const emit = defineEmits<{ 'update:tab': [TabKey] }>()
 
-/** 改名したタブの旧い `?tab=` (Refs ippoan/alc-app#975: 指静脈の履歴 → 認証の履歴) */
-const TAB_ALIASES: Record<string, TabKey> = { vein_auth_log: 'auth_log' }
+/** 改名・統合したタブの旧い `?tab=` (指静脈の履歴 → 認証の履歴 / 点呼の異常メール → 通知メール) */
+const TAB_ALIASES: Record<string, TabKey> = { vein_auth_log: 'auth_log', tenko_anomaly_mail: 'alert_mail' }
 
 function toTabKey(v: string | undefined): TabKey {
   const key = (v && TAB_ALIASES[v]) || v
@@ -233,10 +232,6 @@ onUnmounted(() => stopWatchingRooms())
 
       <div v-if="activeTab === 'alert_mail'">
         <AlertMailManager scope="admin" />
-      </div>
-
-      <div v-if="activeTab === 'tenko_anomaly_mail'">
-        <AlertMailManager scope="admin" kind="tenko-anomaly" />
       </div>
 
       <div v-if="activeTab === 'tenko_filing'">
