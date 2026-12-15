@@ -651,6 +651,7 @@ onUnmounted(() => {
                 class="ml-auto"
                 :session-id="liveSession.id"
                 :status="liveSession.status"
+                :session="liveSession"
                 @done="fetchSession(liveSession.id)"
               />
             </div>

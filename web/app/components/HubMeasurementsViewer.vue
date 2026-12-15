@@ -1092,6 +1092,7 @@ defineExpose({ refresh: load })
                     v-if="row.tenkoSessionId && row.tenkoSessionStatus"
                     :session-id="row.tenkoSessionId"
                     :status="row.tenkoSessionStatus"
+                    :session="row.session"
                     @done="onActionDone"
                     @error="onActionError"
                   />

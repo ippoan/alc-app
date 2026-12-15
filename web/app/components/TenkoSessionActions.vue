@@ -4,19 +4,29 @@
  * 点呼の表 (`HubMeasurementsViewer` の運行管理者の画面) の行に置く。
  *
  * 進行中は「中断・キャンセル」、中断中は「再開・キャンセル」、終わった点呼 (完了・取消) は何も出さない。
+ * 運行管理者が再開した中断は status が `interrupted` のまま (乗務員がキオスクで続けると新しい点呼 (子) になる) なので、
+ * 「再開」の代わりに「再開済み (運行管理者: 氏名)」を出す (Refs yhonda-ohishi-alc/alc-app#676)。
  * 送り方は `'tenko-monitor'` (運行管理者席の鍵でも通る口。auth-worker の許可表と対)。
  */
-import type { CancelTenkoSession } from '~/types'
+import type { CancelTenkoSession, TenkoSession } from '~/types'
 import { interruptTenkoSession, resumeTenkoSession, cancelTenkoSession } from '~/utils/api'
 import { isTenkoSessionFinished } from '~/utils/tenko-status'
 
-const props = defineProps<{ sessionId: string, status: string }>()
+const props = defineProps<{
+  sessionId: string
+  status: string
+  /** 点呼の再開の欄 (再開の判断を行った運行管理者の氏名・キオスクで続けたときの本人確認の方法)。無ければ今まで通り */
+  session?: Pick<TenkoSession, 'resumed_by_name' | 'resume_identity_method'> | null
+}>()
 const emit = defineEmits<{ done: [], error: [message: string] }>()
 
 // 再開の判断を行った運行管理者の氏名の初期値 (ログイン中の利用者名)。席の鍵だけのときは空
 const { user } = useAuth()
 
 const isActive = computed(() => !isTenkoSessionFinished(props.status))
+/** 運行管理者が再開した中断 (`isManagerResumed` と同じ見方)。もう一度は再開できない (サーバーが 400 で断る) */
+const resumedByName = computed(() => props.session?.resumed_by_name)
+const managerResumed = computed(() => props.status === 'interrupted' && Boolean(resumedByName.value) && !props.session?.resume_identity_method)
 
 /** 開いている入力欄 */
 const mode = ref<'' | 'interrupt' | 'resume' | 'cancel'>('')
@@ -115,6 +125,7 @@ function handleCancel() {
     </template>
     <template v-else>
       <button v-if="isActive" class="px-2 py-1 text-orange-600 hover:bg-orange-50 rounded text-xs" @click="mode = 'interrupt'">中断</button>
+      <span v-else-if="managerResumed" class="px-2 py-1 text-green-700 text-xs" data-testid="tenko-session-resumed">再開済み (運行管理者: {{ resumedByName }})</span>
       <button v-else class="px-2 py-1 text-green-600 hover:bg-green-50 rounded text-xs" @click="startResume">再開</button>
       <button class="px-2 py-1 text-red-600 hover:bg-red-50 rounded text-xs" @click="startCancel">キャンセル</button>
     </template>

@@ -8,7 +8,8 @@ withDefaults(defineProps<{
   schedules: TenkoSchedule[]
   employeeName: string
   /**
-   * 途中で止まったまま残っている、アルコール未測定のセッション (Refs ippoan/alc-app#343)。
+   * 中断し、運行管理者が再開したセッション (Refs ippoan/alc-app#343・yhonda-ohishi-alc/alc-app#676)。
+   * 続きは中断した点呼に結ぶ新しい点呼で、中断した段から (アルコール測定済みでもよい)。
    * **既定は空 = 今までどおり** — 再開の導線を出す側 (`TenkoKiosk.vue`) が明示的に渡す。
    */
   resumableSessions?: TenkoSession[]
@@ -68,8 +69,8 @@ function formatScheduledAt(iso: string): string {
       途中で止まった点呼の再開 (Refs ippoan/alc-app#343)。**予定より先に出す** —
       顔認証の直後にフロントがハングして作られたセッションが溜まっており (#340 / #341 で
       ハング自体は手当て済み)、拾い直す手段が現場に無かった。
-      出すのはアルコール未測定のものだけ (呼び出し側が絞る)。管理者が再開済みの点呼も出す
-      (self-resume は受ける)。押すと指静脈の本人確認の段へ進み、通ってから再開する。
+      出すのは中断して運行管理者が再開した点呼だけ (呼び出し側が絞る。Refs yhonda-ohishi-alc/alc-app#676)。
+      押すと指静脈の本人確認の段へ進み、通ってから中断した点呼に結ぶ新しい点呼で、中断した段から続ける。
     -->
     <template v-if="resumableSessions.length > 0">
       <p class="text-sm text-gray-500">{{ employeeName }} さんの途中で止まっている点呼</p>
@@ -87,7 +88,7 @@ function formatScheduledAt(iso: string): string {
           <span class="text-sm text-gray-500">{{ resumeSummary(s) }}</span>
         </div>
         <p class="mt-2 text-xs text-gray-500">
-          アルコールはまだ測っていません。指静脈で本人確認をしてから、ここから続きを実施します。
+          運行管理者が再開しました。指静脈で本人確認をしてから、中断したところから続きを実施します。
         </p>
       </button>
     </template>
