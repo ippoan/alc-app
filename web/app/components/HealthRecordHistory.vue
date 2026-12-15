@@ -251,8 +251,16 @@ async function downloadAllCsv() {
   <div>
     <div class="bg-white rounded-xl p-4 shadow-sm mb-4">
       <label class="block text-xs text-gray-500 mb-1">乗務員</label>
-      <div class="w-full sm:w-80" data-testid="history-employee">
-        <EmployeeSearchSelect v-model="selectedId" :employees="sortedEmployees" placeholder="乗務員を選択 (名前・社員番号で検索)" />
+      <div class="flex items-center gap-2 flex-wrap">
+        <div class="w-full sm:w-80" data-testid="history-employee">
+          <EmployeeSearchSelect v-model="selectedId" :employees="sortedEmployees" placeholder="乗務員を選択 (名前・社員番号で検索)" />
+        </div>
+        <button
+          data-testid="history-csv"
+          :disabled="!selectedId || isLoading || records.length === 0"
+          class="px-3 py-1.5 border border-gray-300 text-gray-700 rounded-lg text-sm hover:bg-gray-50 transition-colors disabled:opacity-50"
+          @click="downloadCsv"
+        >この乗務員の CSV</button>
       </div>
       <div class="mt-3 flex items-end gap-2 flex-wrap border-t border-gray-100 pt-3" data-testid="history-all">
         <label class="text-xs text-gray-500">全員分の期間 (開始)
@@ -339,9 +347,6 @@ async function downloadAllCsv() {
     <div v-if="error" class="bg-red-50 text-red-700 p-3 rounded-lg mb-4 text-sm">{{ error }}</div>
     <div v-if="isLoading" class="text-center py-8 text-gray-500">読み込み中...</div>
     <div v-else-if="records.length > 0" class="bg-white rounded-xl shadow-sm overflow-hidden">
-      <div class="flex justify-end px-4 pt-3">
-        <button data-testid="history-csv" class="px-3 py-1.5 border border-gray-300 text-gray-700 rounded-lg text-sm hover:bg-gray-50 transition-colors" @click="downloadCsv">CSV</button>
-      </div>
       <div class="overflow-x-auto">
         <table class="w-full text-sm">
           <thead class="bg-gray-50 text-gray-600">

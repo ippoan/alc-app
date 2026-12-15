@@ -386,11 +386,40 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
     })
     afterEach(() => { vi.useRealTimers() })
 
-    it('1 人分: 記録が 0 件ならボタンは出ない', async () => {
+    const csvBtn = (wrapper: W) => wrapper.find('[data-testid="history-csv"]')
+
+    it('1 人分: ボタンは上の枠で乗務員の選択と同じ行にあり、「この乗務員の CSV」。未選択では押せない (出してはおく)', async () => {
+      const wrapper = await mountWith()
+      const btn = csvBtn(wrapper)
+      expect(btn.exists()).toBe(true)
+      expect(btn.text()).toBe('この乗務員の CSV')
+      expect(btn.attributes('disabled')).toBeDefined()
+      // 乗務員の選択と同じ行 (兄弟)
+      expect(btn.element.parentElement).toBe(wrapper.find('[data-testid="history-employee"]').element.parentElement)
+      expect(btn.element.closest('table')).toBeNull()
+      wrapper.unmount()
+    })
+
+    it('1 人分: 記録が 0 件なら押せない', async () => {
       vi.mocked(getMeasurements).mockResolvedValue({ measurements: [] } as never)
       const wrapper = await mountWith()
       await choose(wrapper, '山田太郎')
-      expect(wrapper.find('[data-testid="history-csv"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="history-empty"]').exists()).toBe(true)
+      expect(csvBtn(wrapper).attributes('disabled')).toBeDefined()
+      wrapper.unmount()
+    })
+
+    it('1 人分: 読み込み中は押せず、記録が届くと押せる', async () => {
+      let resolve!: (v: unknown) => void
+      vi.mocked(getMeasurements).mockImplementationOnce(() => new Promise(r => { resolve = r }) as never)
+      const wrapper = await mountWith()
+      await choose(wrapper, '山田太郎')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.text()).toContain('読み込み中...')
+      expect(csvBtn(wrapper).attributes('disabled')).toBeDefined()
+      resolve({ measurements: MEASUREMENTS.map(mine) })
+      await flush()
+      expect(csvBtn(wrapper).attributes('disabled')).toBeUndefined()
       wrapper.unmount()
     })
 
