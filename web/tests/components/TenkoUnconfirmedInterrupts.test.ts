@@ -77,7 +77,7 @@ describe('TenkoUnconfirmedInterrupts', () => {
         manager_judgment_method: 'in_person', interrupted_at: '2026-12-15T02:00:00Z', interrupted_stage: 'report_pending',
       }),
       session({
-        id: 'old', cancel_reason: '体温・血圧が平時の値の許容幅を超えた', interrupted_stage: 'medical_pending',
+        id: 'old', cancel_reason: '体温・血圧が平時の値の許容幅を超えた', interrupted_stage: 'identity_verified',
         safety_judgment: { status: 'fail', failed_items: ['temperature', 'systolic', 'unknown_item'], judged_at: '', medical_diffs: null },
       }),
       // 中断の時刻が無ければ作った時刻で並べる。乗務員が一覧に居なければ id の頭
@@ -94,9 +94,9 @@ describe('TenkoUnconfirmedInterrupts', () => {
     expect(rows[2]!.find('[data-testid="unconfirmed-method"]').text()).toBe('対面点呼')
     expect(rows[1]!.find('[data-testid="unconfirmed-at"]').text()).toBe('中断 12/15 09:30')
     expect(rows[0]!.find('[data-testid="unconfirmed-at"]').text()).toBe('中断 —')
-    // 中断した段は status の表示名で出す。サーバーが返さない (欄が無い・null) なら出さない
-    expect(rows[1]!.find('[data-testid="unconfirmed-stage"]').text()).toBe('中断した段: 医療測定待ち')
-    expect(rows[2]!.find('[data-testid="unconfirmed-stage"]').text()).toBe('中断した段: 報告待ち')
+    // 中断した段は段の表示名で出す (アルコールの段は identity_verified)。サーバーが返さない (欄が無い・null) なら出さない
+    expect(rows[1]!.find('[data-testid="unconfirmed-stage"]').text()).toBe('中断した段: アルコール測定')
+    expect(rows[2]!.find('[data-testid="unconfirmed-stage"]').text()).toBe('中断した段: 運行の報告')
     expect(rows[0]!.find('[data-testid="unconfirmed-stage"]').exists()).toBe(false)
     expect(rows[1]!.find('[data-testid="unconfirmed-reason"]').text()).toBe('理由: 体温・血圧が平時の値の許容幅を超えた')
     expect(rows[1]!.find('[data-testid="unconfirmed-failed-items"]').text()).toBe('不合格項目: 体温, 収縮期血圧, unknown_item')

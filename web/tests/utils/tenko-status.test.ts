@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { tenkoStatusLabel, isTenkoSessionFinished, isTenkoAborted } from '~/utils/tenko-status'
+import { tenkoStatusLabel, tenkoStageLabel, isTenkoSessionFinished, isTenkoAborted } from '~/utils/tenko-status'
 
 describe('tenkoStatusLabel', () => {
   it('既知の status を日本語にする', () => {
@@ -15,6 +15,22 @@ describe('tenkoStatusLabel', () => {
   it('知らない値は生のまま返す (従来の map[s] || s と同じ)', () => {
     expect(tenkoStatusLabel('who_knows')).toBe('who_knows')
     expect(tenkoStatusLabel('')).toBe('')
+  })
+})
+
+describe('tenkoStageLabel (中断した段。Refs yhonda-ohishi-alc/alc-app#676)', () => {
+  it('段として出す 7 つは段の名前にする (アルコールの段は identity_verified)', () => {
+    expect([
+      'identity_verified', 'medical_pending', 'self_declaration_pending', 'daily_inspection_pending',
+      'carrying_items_pending', 'instruction_pending', 'report_pending',
+    ].map(tenkoStageLabel)).toEqual([
+      'アルコール測定', '体温・血圧の測定', '自己申告', '日常点検', '携行品の確認', '指示の確認', '運行の報告',
+    ])
+  })
+
+  it('それ以外は status の表示名、知らない値は生のまま', () => {
+    expect(tenkoStageLabel('judgment_pending')).toBe('判定待ち')
+    expect(tenkoStageLabel('who_knows')).toBe('who_knows')
   })
 })
 

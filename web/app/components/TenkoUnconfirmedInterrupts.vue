@@ -14,7 +14,7 @@
 import type { TenkoSession } from '~/types'
 import { getEmployees, listTenkoSessions } from '~/utils/api'
 import { tenkoMethodLabel, tenkoTypeLabel } from '~/utils/tenko-type'
-import { tenkoStatusLabel } from '~/utils/tenko-status'
+import { tenkoStageLabel } from '~/utils/tenko-status'
 import { isManagerResumed } from '~/composables/useTenkoKiosk'
 
 /** 引き直しの間隔 */
@@ -124,7 +124,7 @@ defineExpose({ refresh })
           <span class="text-gray-700" data-testid="unconfirmed-method">{{ tenkoMethodLabel(s.tenko_method, s.manager_judgment_method) }}</span>
           <span class="text-gray-700" data-testid="unconfirmed-at">中断 {{ formatJst(s.interrupted_at) }}</span>
           <!-- どの段で中断したか (サーバーが返さない・古い記録なら出さない) -->
-          <span v-if="s.interrupted_stage" class="text-gray-700" data-testid="unconfirmed-stage">中断した段: {{ tenkoStatusLabel(s.interrupted_stage) }}</span>
+          <span v-if="s.interrupted_stage" class="text-gray-700" data-testid="unconfirmed-stage">中断した段: {{ tenkoStageLabel(s.interrupted_stage) }}</span>
         </div>
         <div v-if="s.cancel_reason" class="mt-1 text-orange-800" data-testid="unconfirmed-reason">理由: {{ s.cancel_reason }}</div>
         <div v-if="failedItems(s).length > 0" class="mt-1 text-red-700" data-testid="unconfirmed-failed-items">

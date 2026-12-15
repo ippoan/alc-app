@@ -283,10 +283,10 @@ describe('TenkoSessionFacts — 中断で終了 (Refs yhonda-ohishi-alc/alc-app#
     open.unmount()
   })
 
-  it('中断した段を status の表示名で中断情報に出す', async () => {
+  it('中断した段を段の表示名で中断情報に出す', async () => {
     const w = await mountSuspended(TenkoSessionFacts, { props: { session: { ...interrupted, interrupted_stage: 'medical_pending' } as any } })
     await flush()
-    expect(w.find('[data-testid="detail-interrupted-stage"]').text()).toBe('中断した段: 医療測定待ち')
+    expect(w.find('[data-testid="detail-interrupted-stage"]').text()).toBe('中断した段: 体温・血圧の測定')
     w.unmount()
   })
 })
