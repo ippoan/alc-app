@@ -2354,3 +2354,66 @@ describe('pages/index — システム管理者・汎用管理の画面のハン
     expect(wrapper.find('[data-testid="office-menu-button"]').exists()).toBe(false)
   })
 })
+
+// 運行管理者の画面のタブを URL で開く (`?role=manager&tab=…`。Refs yhonda-ohishi-alc/alc-app#676)。
+// システム管理者の画面 (`?role=admin&tab=…`) と同じ作り: 開くときは `?tab=` を initialTab で渡し、
+// タブを替えたら URL を書き換える (既定の点呼は `tab` を書かない)
+describe('pages/index — 運行管理者のタブの URL 同期', () => {
+  let wrapper: VueWrapper | null = null
+  let replaceState: ReturnType<typeof vi.spyOn>
+
+  function mountWithGate(route: string) {
+    return mountSuspended(IndexPage, {
+      route,
+      shallow: true,
+      global: {
+        stubs: {
+          ManagerAlarmBar: false, AppHamburgerMenu: false, ClientOnly: false, NormalMeasurement: NormalMeasurementStub,
+          // 認証を通った体で中身 (ManagerDashboard) を描く
+          RoleAuthGate: { template: '<div><slot /></div>' },
+        },
+      },
+    })
+  }
+  const lastUrl = () => String(replaceState.mock.calls.at(-1)?.[2])
+
+  beforeEach(() => {
+    replaceState = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    replaceState.mockRestore()
+  })
+
+  it('★ ?role=manager&tab=baselines で開くと ManagerDashboard に initialTab="baselines" を渡す', async () => {
+    wrapper = await mountWithGate('/?role=manager&tab=baselines')
+    expect(wrapper.findComponent(ManagerDashboard).props('initialTab')).toBe('baselines')
+  })
+
+  it('★ タブを替えると ?role=manager&tab=<key> を書く。既定の点呼に戻すと tab を落とす', async () => {
+    wrapper = await mountWithGate('/?role=manager')
+    const dashboard = wrapper.findComponent(ManagerDashboard)
+    dashboard.vm.$emit('update:tab', 'schedules')
+    await nextTick()
+    expect(lastUrl()).toBe('/?role=manager&tab=schedules')
+    dashboard.vm.$emit('update:tab', 'tenko')
+    await nextTick()
+    expect(lastUrl()).toBe('/?role=manager')
+  })
+
+  it('役割が運行管理者でなくなった後に届いた update:tab では URL を書かない', async () => {
+    wrapper = await mountWithGate('/?role=manager')
+    const dashboard = wrapper.findComponent(ManagerDashboard)
+    await clickRole(wrapper, '運行者')
+    const calls = replaceState.mock.calls.length
+    dashboard.vm.$emit('update:tab', 'baselines')
+    await nextTick()
+    expect(replaceState.mock.calls.length).toBe(calls)
+  })
+
+  it('着信通知モードは今までどおり遠隔点呼で開き、?tab= は渡さない', async () => {
+    wrapper = await mountWithGate('/?mode=incoming_call&room=r1&tab=baselines')
+    expect(wrapper.findComponent(ManagerDashboard).props('initialTab')).toBe('remote_tenko')
+  })
+})
