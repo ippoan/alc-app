@@ -1013,7 +1013,10 @@ export interface WebhookDelivery {
 export interface TenkoDashboard {
   pending_schedules: number
   active_sessions: number
+  /** 中断したまま終わっていない点呼 */
   interrupted_sessions: number
+  /** 今日「中断で終了」した点呼の数 */
+  interrupt_closed_today: number
   completed_today: number
   cancelled_today: number
   overdue_schedules: TenkoSchedule[]

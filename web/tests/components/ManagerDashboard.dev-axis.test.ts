@@ -69,7 +69,6 @@ describe('ManagerDashboard — 本番 / 開発用の記録の切替', () => {
     ['cam_clips', true],
     ['auth_log', true],
     ['alert_mail', true],
-    ['tenko_anomaly_mail', true],
     ['tenko', false],
     ['license', false],
   ])('★ タブ %s → 本番のみの帯: %s', async (tab, prodOnly) => {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { DevAxisBanner } from '~/components/DevAxisToggle.vue'
 
-type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail' | 'tenko_anomaly_mail'
+type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail'
 
 const props = defineProps<{
   initialTab?: string
@@ -34,10 +34,8 @@ const tabs: { key: TabKey, label: string }[] = [
   { key: 'consents', label: '同意の記録' },
   // 指静脈と顔の照合・登録の履歴 (席の鍵で読む。管理者でログインしていればその鍵)
   { key: 'auth_log', label: '認証の履歴' },
-  // アルコール検知メールの宛先 (席の鍵で編集できる。管理者でログインしていればその鍵)
-  { key: 'alert_mail', label: 'アルコール検知メール' },
-  // 点呼の異常 (予定超過・日常点検の異常・安全判定の中断) のメールの宛先
-  { key: 'tenko_anomaly_mail', label: '点呼の異常メール' },
+  // 通知メールの宛先 (アルコール検知・点呼の異常・点呼通知の印。席の鍵で編集できる。管理者でログインしていればその鍵)
+  { key: 'alert_mail', label: '通知メール' },
   // IT点呼 の手順書 (印刷用)。常に出す
   { key: 'it_guide', label: 'IT点呼 の手順' },
 ]
@@ -68,7 +66,7 @@ const { devAxis } = useAdminDevAxis()
  * 開発用を選んでいても帯を「このタブは本番の記録です」にする (メールの宛先の編集は本番に書かれる)。
  * 予定管理は開発用のときログインの鍵で開発用の予定を読み書きするので入れない (api.ts の scheduleScope)
  */
-const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'cam_live', 'cam_clips', 'auth_log', 'alert_mail', 'tenko_anomaly_mail']
+const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'cam_live', 'cam_clips', 'auth_log', 'alert_mail']
 /**
  * 開発用を選んでいるときの帯の種類。健康基準は本番と開発用で共通の表 (api.ts の健康基準の口は
  * X-Dev-Axis を付けない)、予定管理は開発用の予定を読み書きできる (api.ts の scheduleScope)
@@ -174,8 +172,6 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
       <ItTenkoGuide v-if="activeTab === 'it_guide'" />
 
       <AlertMailManager v-if="activeTab === 'alert_mail'" scope="manager-device" class="w-full max-w-3xl mx-auto" />
-
-      <AlertMailManager v-if="activeTab === 'tenko_anomaly_mail'" scope="manager-device" kind="tenko-anomaly" class="w-full max-w-3xl mx-auto" />
     </div>
   </div>
 </template>

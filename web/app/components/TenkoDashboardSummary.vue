@@ -96,7 +96,7 @@ onMounted(() => {
 
     <template v-if="dashboard">
       <!-- サマリカード -->
-      <div class="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-4">
+      <div class="grid grid-cols-2 lg:grid-cols-6 gap-4 mb-4">
         <div class="bg-white rounded-xl p-4 shadow-sm">
           <p class="text-xs text-gray-500">未消費予定</p>
           <p class="text-2xl font-bold text-blue-600">{{ dashboard.pending_schedules }}</p>
@@ -108,6 +108,10 @@ onMounted(() => {
         <div class="bg-white rounded-xl p-4 shadow-sm">
           <p class="text-xs text-gray-500">中断中</p>
           <p class="text-2xl font-bold text-orange-500">{{ dashboard.interrupted_sessions }}</p>
+        </div>
+        <div class="bg-white rounded-xl p-4 shadow-sm">
+          <p class="text-xs text-gray-500">本日中断済み</p>
+          <p class="text-2xl font-bold text-gray-600" data-testid="tenko-interrupt-closed-today">{{ dashboard.interrupt_closed_today }}</p>
         </div>
         <div class="bg-white rounded-xl p-4 shadow-sm">
           <p class="text-xs text-gray-500">本日完了</p>

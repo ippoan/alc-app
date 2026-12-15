@@ -855,6 +855,7 @@ describe.skipIf(isLive)('api', () => {
       ['getAlertMailRecipients', () => getAlertMailRecipients('admin'), '/api/notify/alert-mail'],
       ['getAlertMailRecipients (dev)', () => getAlertMailRecipients('admin', true), '/api/notify/alert-mail?dev=1'],
       ['getAlertMailRecipients (tenko-anomaly)', () => getAlertMailRecipients('admin', false, 'tenko-anomaly'), '/api/notify/alert-mail?group=tenko-anomaly'],
+      ['getAlertMailRecipients (tenko-notice)', () => getAlertMailRecipients('admin', false, 'tenko-notice'), '/api/notify/alert-mail?group=tenko-notice'],
     ] as [string, () => Promise<unknown>, string][]))(
       '%s → GET %s',
       async (_name, fn, expectedPath) => {
@@ -1001,6 +1002,7 @@ describe.skipIf(isLive)('api', () => {
       ['sendAlertMailTest (dev)', () => sendAlertMailTest('admin', true), '/api/measurements/alert-test?dev=1'],
       ['addAlertMailRecipient (dev)', () => addAlertMailRecipient('admin', { name: 'a', email: 'a@example.test' }, true), '/api/notify/alert-mail?dev=1'],
       ['addAlertMailRecipient (tenko-anomaly)', () => addAlertMailRecipient('admin', { name: 'a', email: 'a@example.test' }, false, 'tenko-anomaly'), '/api/notify/alert-mail?group=tenko-anomaly'],
+      ['addAlertMailRecipient (tenko-notice)', () => addAlertMailRecipient('admin', { name: 'a', email: 'a@example.test' }, false, 'tenko-notice'), '/api/notify/alert-mail?group=tenko-notice'],
       ['createSchedule', () => createSchedule(createScheduleBody as any), '/api/tenko/schedules'],
       ['batchCreateSchedules', () => batchCreateSchedules([createScheduleBody] as any), '/api/tenko/schedules/batch'],
       ['startTenkoSession', () => startTenkoSession(startTenkoSessionBody as any), '/api/tenko/sessions/start'],
@@ -1190,6 +1192,7 @@ describe.skipIf(isLive)('api', () => {
       ['setAlertMailMember', () => setAlertMailMember('admin', UUID1, true), `/api/notify/alert-mail/${UUID1}`],
       ['setAlertMailMember (dev)', () => setAlertMailMember('admin', UUID1, false, true), `/api/notify/alert-mail/${UUID1}?dev=1`],
       ['setAlertMailMember (tenko-anomaly)', () => setAlertMailMember('admin', UUID1, false, false, 'tenko-anomaly'), `/api/notify/alert-mail/${UUID1}?group=tenko-anomaly`],
+      ['setAlertMailMember (tenko-notice)', () => setAlertMailMember('admin', UUID1, true, false, 'tenko-notice'), `/api/notify/alert-mail/${UUID1}?group=tenko-notice`],
       ['updateEmployee', () => updateEmployee(TEST_EMPLOYEE_ID, { name: 'B' }), `/api/employees/${TEST_EMPLOYEE_ID}`],
       ['updateEmployeeFace', () => updateEmployeeFace(TEST_EMPLOYEE_ID, 'url', [1, 2], 'v1'), `/api/employees/${TEST_EMPLOYEE_ID}/face`],
       ['approveFace', () => approveFace(TEST_EMPLOYEE_ID), `/api/employees/${TEST_EMPLOYEE_ID}/face/approve`],

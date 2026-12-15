@@ -1,9 +1,10 @@
-// アルコール検知メールの宛先 (システム管理者・運行管理者の画面のタブ)
+// 通知メールの宛先 (システム管理者・運行管理者の画面のタブ「通知メール」)。
+// 1 行 = 宛先 1 件に「アルコール検知」「点呼の異常」「点呼通知」の 3 つの印を並べる
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { ref } from 'vue'
-import type { ApiAlertMailRecipient } from '~/utils/api'
+import type { AlertMailKind, ApiAlertMailRecipient } from '~/utils/api'
 import AlertMailManager from '~/components/AlertMailManager.vue'
 
 const api = vi.hoisted(() => ({
@@ -28,13 +29,25 @@ function failure(status: number) {
   return Object.assign(new Error(`API (${status}): x`), { status })
 }
 
-async function mountIt(recipients: ApiAlertMailRecipient[] = [rec()], scope: 'admin' | 'manager-device' = 'admin', kind?: 'alcohol' | 'tenko-anomaly') {
-  api.getAlertMailRecipients.mockResolvedValue({ group_exists: true, recipients })
-  const w = await mountSuspended(AlertMailManager, { props: { scope, kind } })
+/** 組ごとの一覧。キーは組の種類 (開発用のアルコール検知は `alcohol:dev`) */
+type Lists = Partial<Record<AlertMailKind | 'alcohol:dev', ApiAlertMailRecipient[]>>
+let lists: Lists = {}
+function serve(next: Lists) {
+  lists = next
+  api.getAlertMailRecipients.mockImplementation(async (_scope: string, dev: boolean, kind: AlertMailKind) => ({
+    group_exists: true,
+    recipients: lists[dev ? 'alcohol:dev' : kind] ?? [],
+  }))
+}
+
+async function mountIt(next: Lists = { 'alcohol': [rec()] }, scope: 'admin' | 'manager-device' = 'admin') {
+  serve(next)
+  const w = await mountSuspended(AlertMailManager, { props: { scope } })
   await flushPromises()
   return w
 }
 const $ = (w: Awaited<ReturnType<typeof mountIt>>, id: string) => w.find(`[data-testid="${id}"]`)
+const checked = (w: Awaited<ReturnType<typeof mountIt>>, id: string) => ($(w, id).element as HTMLInputElement).checked
 
 describe('AlertMailManager', () => {
   beforeEach(() => {
@@ -45,24 +58,49 @@ describe('AlertMailManager', () => {
     api.sendAlertMailTest.mockResolvedValue({ sent: 2, failed: 0 })
   })
 
-  it('宛先を名前・メール・チェックで並べ、受け取る人数をテスト送信に出す', async () => {
-    const w = await mountIt([rec(), rec({ id: 'r2', name: '佐藤', email: 's@example.test', member: false }), rec({ id: 'r3', enabled: false })])
+  it('3 つの組を並行で引き、宛先 id で 1 行に束ねて 3 つの印を出す', async () => {
+    const w = await mountIt({
+      'alcohol': [rec(), rec({ id: 'r2', name: '佐藤', email: 's@example.test', member: false })],
+      'tenko-anomaly': [rec({ member: false }), rec({ id: 'r2', name: '佐藤', email: 's@example.test', member: true })],
+      'tenko-notice': [rec({ member: true }), rec({ id: 'r3', name: '鈴木', email: 'z@example.test', enabled: false })],
+    })
+    expect(api.getAlertMailRecipients).toHaveBeenCalledTimes(3)
     expect(api.getAlertMailRecipients).toHaveBeenCalledWith('admin', false, 'alcohol')
+    expect(api.getAlertMailRecipients).toHaveBeenCalledWith('admin', false, 'tenko-anomaly')
+    expect(api.getAlertMailRecipients).toHaveBeenCalledWith('admin', false, 'tenko-notice')
     expect(w.findAll('[data-testid="alert-mail-row"]')).toHaveLength(3)
-    expect(w.text()).toContain('honda@example.test')
+    expect(checked(w, 'alert-mail-member-alcohol-r1')).toBe(true)
+    expect(checked(w, 'alert-mail-member-tenko-anomaly-r1')).toBe(false)
+    expect(checked(w, 'alert-mail-member-tenko-notice-r1')).toBe(true)
+    expect(checked(w, 'alert-mail-member-alcohol-r2')).toBe(false)
+    expect(checked(w, 'alert-mail-member-tenko-anomaly-r2')).toBe(true)
+    // 1 つの組にしか居ない宛先は、他の列は印なし
+    expect(checked(w, 'alert-mail-member-alcohol-r3')).toBe(false)
     expect(w.text()).toContain('(無効)')
-    expect(($(w, 'alert-mail-member-r2').element as HTMLInputElement).checked).toBe(false)
-    // 無効の宛先は数えない
-    expect($(w, 'alert-mail-test').text()).toBe('テスト送信 (1 人)')
+    // 見出しは 3 列
+    expect(w.findAll('th').map(t => t.text())).toEqual(['名前', 'メール', 'アルコール検知', '点呼の異常', '点呼通知'])
+  })
+
+  it('各組の説明と人数を出す (無効の宛先は数えない)。テスト送信はアルコール検知の人数', async () => {
+    const w = await mountIt({
+      'alcohol': [rec(), rec({ id: 'r2', enabled: false })],
+      'tenko-anomaly': [rec({ member: false })],
+      'tenko-notice': [rec(), rec({ id: 'r2', member: true })],
+    })
+    expect($(w, 'alert-mail-note-alcohol').text()).toBe('アルコール検知(1 人): 測定でアルコールを検知したとき (吹き込みの写真付き)')
+    expect($(w, 'alert-mail-note-tenko-anomaly').text()).toBe('点呼の異常(0 人): 予定の時刻を過ぎても点呼が終わらない・日常点検の異常・安全の判定で中断・遠隔点呼への切り替え')
+    expect($(w, 'alert-mail-note-tenko-notice').text()).toBe('点呼通知(1 人): IT点呼の着信と、毎朝の判定待ちのまとめ')
+    expect($(w, 'alert-mail-test').text()).toBe('アルコール検知のテスト送信 (1 人)')
   })
 
   it('運行管理者の画面は席の鍵で引く', async () => {
-    await mountIt([rec()], 'manager-device')
+    await mountIt({}, 'manager-device')
     expect(api.getAlertMailRecipients).toHaveBeenCalledWith('manager-device', false, 'alcohol')
+    expect(api.getAlertMailRecipients).toHaveBeenCalledWith('manager-device', false, 'tenko-notice')
   })
 
   it('宛先が 0 なら空の案内を出し、テスト送信は押せない', async () => {
-    const w = await mountIt([])
+    const w = await mountIt({})
     expect($(w, 'alert-mail-empty').exists()).toBe(true)
     expect($(w, 'alert-mail-test').attributes('disabled')).toBeDefined()
   })
@@ -75,42 +113,79 @@ describe('AlertMailManager', () => {
     expect($(w, 'alert-mail-empty').exists()).toBe(false)
   })
 
-  it('一覧のその他の失敗は汎用の文言', async () => {
-    api.getAlertMailRecipients.mockRejectedValue(new Error('boom'))
+  it('一覧のその他の失敗は汎用の文言 (どれか 1 つの組が取れなくても)', async () => {
+    serve({ alcohol: [rec()] })
+    api.getAlertMailRecipients.mockImplementation(async (_s: string, _d: boolean, kind: AlertMailKind) => {
+      if (kind === 'tenko-notice') throw new Error('boom')
+      return { group_exists: true, recipients: [] }
+    })
     const w = await mountSuspended(AlertMailManager, { props: { scope: 'admin' } })
     await flushPromises()
     expect($(w, 'alert-mail-list-error').text()).toBe('宛先を取得できませんでした')
   })
 
-  it('チェックでグループに入れる / 外す (その場で保存)', async () => {
-    const w = await mountIt([rec({ member: false })])
-    await $(w, 'alert-mail-member-r1').setValue(true)
+  it.each([
+    ['alcohol'],
+    ['tenko-anomaly'],
+    ['tenko-notice'],
+  ] as [AlertMailKind][])('%s の印はその組の口へその場で保存する', async (kind) => {
+    const w = await mountIt({ alcohol: [rec({ member: false })] }, 'manager-device')
+    await $(w, `alert-mail-member-${kind}-r1`).setValue(true)
     await flushPromises()
-    expect(api.setAlertMailMember).toHaveBeenCalledWith('admin', 'r1', true, false, 'alcohol')
-    expect($(w, 'alert-mail-test').text()).toBe('テスト送信 (1 人)')
+    expect(api.setAlertMailMember).toHaveBeenCalledWith('manager-device', 'r1', true, false, kind)
+    expect(checked(w, `alert-mail-member-${kind}-r1`)).toBe(true)
   })
 
-  it('保存に失敗したらチェックを戻して理由を出す', async () => {
-    api.setAlertMailMember.mockRejectedValue(new Error('x'))
-    const w = await mountIt([rec({ member: true })])
-    await $(w, 'alert-mail-member-r1').setValue(false)
+  it('印を外すと人数も減る', async () => {
+    const w = await mountIt({ 'tenko-notice': [rec()] })
+    expect($(w, 'alert-mail-note-tenko-notice').text()).toContain('(1 人)')
+    await $(w, 'alert-mail-member-tenko-notice-r1').setValue(false)
     await flushPromises()
-    expect(($(w, 'alert-mail-member-r1').element as HTMLInputElement).checked).toBe(true)
+    expect(api.setAlertMailMember).toHaveBeenCalledWith('admin', 'r1', false, false, 'tenko-notice')
+    expect($(w, 'alert-mail-note-tenko-notice').text()).toContain('(0 人)')
+  })
+
+  it('保存に失敗したら印を戻して理由を出す', async () => {
+    api.setAlertMailMember.mockRejectedValue(new Error('x'))
+    const w = await mountIt({ 'tenko-anomaly': [rec({ member: true })] })
+    await $(w, 'alert-mail-member-tenko-anomaly-r1').setValue(false)
+    await flushPromises()
+    expect(checked(w, 'alert-mail-member-tenko-anomaly-r1')).toBe(true)
     expect($(w, 'alert-mail-save-error').text()).toBe('保存できませんでした')
   })
 
-  it('名前とメールの形がそろうまで追加は押せない。追加したら欄を空にして一覧を読み直す', async () => {
+  it('名前・メールの形・1 つ以上の印がそろうまで追加は押せない (既定はアルコール検知だけ)', async () => {
     const w = await mountIt()
+    expect(checked(w, 'alert-mail-new-alcohol')).toBe(true)
+    expect(checked(w, 'alert-mail-new-tenko-anomaly')).toBe(false)
+    expect(checked(w, 'alert-mail-new-tenko-notice')).toBe(false)
     expect($(w, 'alert-mail-add').attributes('disabled')).toBeDefined()
     await $(w, 'alert-mail-new-name').setValue(' 佐藤 ')
     await $(w, 'alert-mail-new-email').setValue('not-mail')
     expect($(w, 'alert-mail-add').attributes('disabled')).toBeDefined()
     await $(w, 'alert-mail-new-email').setValue(' sato@example.test ')
+    expect($(w, 'alert-mail-add').attributes('disabled')).toBeUndefined()
+    await $(w, 'alert-mail-new-alcohol').setValue(false)
+    expect($(w, 'alert-mail-add').attributes('disabled')).toBeDefined()
+  })
+
+  it('追加は最初に選んだ組へ足し、残りの組にはその宛先を入れる。済んだら欄を戻して読み直す', async () => {
+    const w = await mountIt()
+    await $(w, 'alert-mail-new-name').setValue(' 佐藤 ')
+    await $(w, 'alert-mail-new-email').setValue(' sato@example.test ')
+    await $(w, 'alert-mail-new-alcohol').setValue(false)
+    await $(w, 'alert-mail-new-tenko-anomaly').setValue(true)
+    await $(w, 'alert-mail-new-tenko-notice').setValue(true)
     await $(w, 'alert-mail-add').trigger('click')
     await flushPromises()
-    expect(api.addAlertMailRecipient).toHaveBeenCalledWith('admin', { name: '佐藤', email: 'sato@example.test' }, false, 'alcohol')
-    expect(api.getAlertMailRecipients).toHaveBeenCalledTimes(2)
+    expect(api.addAlertMailRecipient).toHaveBeenCalledTimes(1)
+    expect(api.addAlertMailRecipient).toHaveBeenCalledWith('admin', { name: '佐藤', email: 'sato@example.test' }, false, 'tenko-anomaly')
+    expect(api.setAlertMailMember).toHaveBeenCalledTimes(1)
+    expect(api.setAlertMailMember).toHaveBeenCalledWith('admin', 'r9', true, false, 'tenko-notice')
+    expect(api.getAlertMailRecipients).toHaveBeenCalledTimes(6)
     expect(($(w, 'alert-mail-new-name').element as HTMLInputElement).value).toBe('')
+    expect(checked(w, 'alert-mail-new-alcohol')).toBe(true)
+    expect(checked(w, 'alert-mail-new-tenko-notice')).toBe(false)
   })
 
   it('Enter でも追加でき、押せない状態の Enter は何もしない', async () => {
@@ -121,10 +196,11 @@ describe('AlertMailManager', () => {
     await $(w, 'alert-mail-new-email').setValue('sato@example.test')
     await $(w, 'alert-mail-new-email').trigger('keyup.enter')
     await flushPromises()
-    expect(api.addAlertMailRecipient).toHaveBeenCalledTimes(1)
+    expect(api.addAlertMailRecipient).toHaveBeenCalledWith('admin', { name: '佐藤', email: 'sato@example.test' }, false, 'alcohol')
+    expect(api.setAlertMailMember).not.toHaveBeenCalled()
   })
 
-  it('追加の失敗: 形の不正 (400) は専用の文言、それ以外は汎用', async () => {
+  it('追加の失敗: 形の不正 (400) は専用の文言、それ以外は汎用。欄は残す', async () => {
     const w = await mountIt()
     await $(w, 'alert-mail-new-name').setValue('佐藤')
     await $(w, 'alert-mail-new-email').setValue('sato@example.test')
@@ -136,6 +212,22 @@ describe('AlertMailManager', () => {
     await $(w, 'alert-mail-add').trigger('click')
     await flushPromises()
     expect($(w, 'alert-mail-save-error').text()).toBe('宛先を追加できませんでした')
+    expect(($(w, 'alert-mail-new-name').element as HTMLInputElement).value).toBe('佐藤')
+  })
+
+  it('残りの組へ入れるのに失敗したら理由を出し、足せたところまでを読み直して出す', async () => {
+    const w = await mountIt()
+    await $(w, 'alert-mail-new-name').setValue('佐藤')
+    await $(w, 'alert-mail-new-email').setValue('sato@example.test')
+    await $(w, 'alert-mail-new-tenko-notice').setValue(true)
+    api.setAlertMailMember.mockRejectedValueOnce(failure(403))
+    serve({ alcohol: [rec(), rec({ id: 'r9', name: '佐藤', email: 'sato@example.test' })] })
+    await $(w, 'alert-mail-add').trigger('click')
+    await flushPromises()
+    expect($(w, 'alert-mail-save-error').text()).toBe('この画面からは変更できません (権限がありません)')
+    expect(w.findAll('[data-testid="alert-mail-row"]')).toHaveLength(2)
+    expect(checked(w, 'alert-mail-member-alcohol-r9')).toBe(true)
+    expect(checked(w, 'alert-mail-member-tenko-notice-r9')).toBe(false)
   })
 
   it('テスト送信の結果を出す (全部送れた / 一部失敗)', async () => {
@@ -163,28 +255,43 @@ describe('AlertMailManager', () => {
     expect($(w, 'alert-mail-test-result').text()).toBe(message)
   })
 
-  it('「開発用」に切り替えると開発用の組を引き直し、出し入れ・追加・テスト送信も開発用へ送る', async () => {
-    const w = await mountIt([rec({ member: false })])
+  it('「開発用」はアルコール検知の列だけを開発用の組に切り替え、他の 2 列は本番の組のまま', async () => {
+    const w = await mountIt({
+      'alcohol': [rec({ member: false })],
+      'alcohol:dev': [rec({ id: 'd1', name: '開発', email: 'd@example.test', member: false })],
+      'tenko-notice': [rec({ member: true })],
+    })
     // 同じ側を押しても引き直さない
     await $(w, 'alert-mail-prod').trigger('click')
-    expect(api.getAlertMailRecipients).toHaveBeenCalledTimes(1)
-    expect($(w, 'alert-mail-dev-note').exists()).toBe(false)
+    expect(api.getAlertMailRecipients).toHaveBeenCalledTimes(3)
 
-    api.getAlertMailRecipients.mockResolvedValue({ group_exists: false, recipients: [rec({ id: 'd1', member: false })] })
     await $(w, 'alert-mail-dev').trigger('click')
     await flushPromises()
-    expect(api.getAlertMailRecipients).toHaveBeenLastCalledWith('admin', true, 'alcohol')
-    expect($(w, 'alert-mail-dev-note').text()).toContain('開発用の端末')
+    expect(api.getAlertMailRecipients).toHaveBeenCalledWith('admin', true, 'alcohol')
+    expect(api.getAlertMailRecipients).toHaveBeenLastCalledWith('admin', false, 'tenko-notice')
+    expect(api.getAlertMailRecipients).not.toHaveBeenCalledWith('admin', true, 'tenko-anomaly')
+    expect(api.getAlertMailRecipients).not.toHaveBeenCalledWith('admin', true, 'tenko-notice')
+    expect(w.findAll('th').map(t => t.text())).toContain('アルコール検知 (開発用)')
+    expect($(w, 'alert-mail-note-alcohol').text()).toContain('開発用の端末で検知したときだけ')
+    // 点呼通知の列は本番の組のまま
+    expect(checked(w, 'alert-mail-member-tenko-notice-r1')).toBe(true)
 
-    await $(w, 'alert-mail-member-d1').setValue(true)
+    await $(w, 'alert-mail-member-alcohol-d1').setValue(true)
     await flushPromises()
-    expect(api.setAlertMailMember).toHaveBeenCalledWith('admin', 'd1', true, true, 'alcohol')
+    expect(api.setAlertMailMember).toHaveBeenLastCalledWith('admin', 'd1', true, true, 'alcohol')
+    await $(w, 'alert-mail-member-tenko-anomaly-d1').setValue(true)
+    await flushPromises()
+    expect(api.setAlertMailMember).toHaveBeenLastCalledWith('admin', 'd1', true, false, 'tenko-anomaly')
 
+    // 追加のあとの読み直しでは、開発用の組に印が入っている
+    lists['alcohol:dev'] = [rec({ id: 'd1', name: '開発', email: 'd@example.test', member: true })]
     await $(w, 'alert-mail-new-name').setValue('開発')
     await $(w, 'alert-mail-new-email').setValue('dev@example.test')
+    await $(w, 'alert-mail-new-tenko-notice').setValue(true)
     await $(w, 'alert-mail-add').trigger('click')
     await flushPromises()
     expect(api.addAlertMailRecipient).toHaveBeenCalledWith('admin', { name: '開発', email: 'dev@example.test' }, true, 'alcohol')
+    expect(api.setAlertMailMember).toHaveBeenLastCalledWith('admin', 'r9', true, false, 'tenko-notice')
 
     await $(w, 'alert-mail-test').trigger('click')
     await flushPromises()
@@ -193,19 +300,21 @@ describe('AlertMailManager', () => {
     // 本番へ戻すと結果の表示を消して本番の組を引き直す
     await $(w, 'alert-mail-prod').trigger('click')
     expect($(w, 'alert-mail-test-result').exists()).toBe(false)
-    expect(api.getAlertMailRecipients).toHaveBeenLastCalledWith('admin', false, 'alcohol')
+    await flushPromises()
+    expect(w.findAll('th').map(t => t.text())).toContain('アルコール検知')
+    expect(api.getAlertMailRecipients).toHaveBeenCalledTimes(12)
   })
 
   it('開発に関わる人でなければ「本番 / 開発用」は出さず、本番の組だけを扱う', async () => {
     authUser.value = { email: 'someone@example.test' }
     const w = await mountIt()
     expect($(w, 'alert-mail-env').exists()).toBe(false)
-    expect(api.getAlertMailRecipients).toHaveBeenCalledWith('admin', false, 'alcohol')
+    expect(api.getAlertMailRecipients).not.toHaveBeenCalledWith('admin', true, 'alcohol')
   })
 
   it('ログインの無い画面 (席の鍵だけ) でも出さない', async () => {
     authUser.value = null
-    const w = await mountIt([rec()], 'manager-device')
+    const w = await mountIt({ alcohol: [rec()] }, 'manager-device')
     expect($(w, 'alert-mail-env').exists()).toBe(false)
   })
 
@@ -213,38 +322,11 @@ describe('AlertMailManager', () => {
     const w = await mountIt()
     await $(w, 'alert-mail-dev').trigger('click')
     await flushPromises()
-    expect(api.getAlertMailRecipients).toHaveBeenLastCalledWith('admin', true, 'alcohol')
+    expect(api.getAlertMailRecipients).toHaveBeenCalledWith('admin', true, 'alcohol')
     authUser.value = null
     await flushPromises()
     expect($(w, 'alert-mail-env').exists()).toBe(false)
-    expect(api.getAlertMailRecipients).toHaveBeenLastCalledWith('admin', false, 'alcohol')
-  })
-
-  it('「点呼の異常」の組は ?group の側を引き、出し入れ・追加もその組へ送る', async () => {
-    const w = await mountIt([rec({ member: false })], 'manager-device', 'tenko-anomaly')
-    expect(api.getAlertMailRecipients).toHaveBeenCalledWith('manager-device', false, 'tenko-anomaly')
-    expect($(w, 'alert-mail-note').text()).toBe('予定の時刻を過ぎても点呼が終わらないとき・日常点検で異常があったとき・安全の判定で中断したときに、ここに入っている宛先へメールが届きます。')
-
-    await $(w, 'alert-mail-member-r1').setValue(true)
-    await flushPromises()
-    expect(api.setAlertMailMember).toHaveBeenCalledWith('manager-device', 'r1', true, false, 'tenko-anomaly')
-
-    await $(w, 'alert-mail-new-name').setValue('佐藤')
-    await $(w, 'alert-mail-new-email').setValue('sato@example.test')
-    await $(w, 'alert-mail-add').trigger('click')
-    await flushPromises()
-    expect(api.addAlertMailRecipient).toHaveBeenCalledWith('manager-device', { name: '佐藤', email: 'sato@example.test' }, false, 'tenko-anomaly')
-  })
-
-  it('「点呼の異常」の組は開発に関わる人でも「本番 / 開発用」とテスト送信を出さない', async () => {
-    const w = await mountIt([rec()], 'admin', 'tenko-anomaly')
-    expect($(w, 'alert-mail-env').exists()).toBe(false)
-    expect($(w, 'alert-mail-test').exists()).toBe(false)
-    expect(w.text()).not.toContain('アルコール')
-  })
-
-  it('アルコール検知の組は検知の説明を出す', async () => {
-    const w = await mountIt()
-    expect($(w, 'alert-mail-note').text()).toBe('測定でアルコールを検知すると、チェックを入れた宛先にメールが届きます (吹き込みの写真付き)。')
+    expect(api.getAlertMailRecipients).toHaveBeenCalledTimes(9)
+    expect(api.getAlertMailRecipients.mock.calls.slice(6).every(c => c[1] === false)).toBe(true)
   })
 })
