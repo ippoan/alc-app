@@ -537,6 +537,10 @@ export interface TenkoSession {
   report_vehicle_road_status: string | null
   report_driver_alternation: string | null
   report_no_report: boolean | null
+  /** 業務後の報告の音声の置き場 (運行の状況)。有無だけ見る。中身は report-audio の口で取る */
+  report_vehicle_road_audio_url?: string | null
+  /** 業務後の報告の音声の置き場 (交替する運転者への通告)。有無だけ見る。中身は report-audio の口で取る */
+  report_driver_alternation_audio_url?: string | null
   report_submitted_at: string | null
   location: string | null
   responsible_manager_name: string | null
