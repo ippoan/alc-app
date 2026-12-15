@@ -11,7 +11,7 @@
 import type { TenkoSession } from '~/types'
 import { findTenkoRecordForSession, type RequestTokenScope } from '~/utils/api'
 import { medicalDiffRows as toMedicalDiffRows } from '~/utils/medical-diffs'
-import { isTenkoAborted } from '~/utils/tenko-status'
+import { isTenkoAborted, tenkoStatusLabel } from '~/utils/tenko-status'
 import { jstTodayDate } from '~/utils/jst'
 import { formatVehicleNumber } from '~/utils/vehicle-number'
 
@@ -257,6 +257,7 @@ const cancelHeading = computed(() => {
     <div v-if="session.interrupted_at" class="bg-orange-50 rounded-lg p-3" data-testid="detail-interrupted">
       <h4 class="font-medium text-orange-700 mb-1">中断情報</h4>
       <div><span class="text-gray-500">中断日時:</span> {{ formatDate(session.interrupted_at) }}</div>
+      <div v-if="session.interrupted_stage" data-testid="detail-interrupted-stage"><span class="text-gray-500">中断した段:</span> {{ tenkoStatusLabel(session.interrupted_stage) }}</div>
       <div v-if="session.cancel_reason && !cancelHeading"><span class="text-gray-500">理由:</span> {{ session.cancel_reason }}</div>
       <div v-if="session.resumed_at"><span class="text-gray-500">再開日時:</span> {{ formatDate(session.resumed_at) }}</div>
       <div v-if="session.resume_reason"><span class="text-gray-500">再開理由:</span> {{ session.resume_reason }}</div>

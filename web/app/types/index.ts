@@ -551,6 +551,8 @@ export interface TenkoSession {
   responsible_manager_name: string | null
   cancel_reason: string | null
   interrupted_at: string | null
+  /** 中断した段 (続きを始める段の status。表示名は `tenkoStatusLabel`)。古いサーバー・記録の無い中断は未定義か null */
+  interrupted_stage?: string | null
   resumed_at: string | null
   resume_reason: string | null
   resumed_by_user_id: string | null
