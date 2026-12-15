@@ -26,9 +26,9 @@ const props = withDefaults(defineProps<{
 
 const DAILY_INSPECTION_KEYS = ['brakes', 'tires', 'lights', 'steering', 'wipers', 'mirrors', 'horn', 'seatbelts'] as const
 
-/** 運行報告の音声の置き場 (点呼の一覧の応答に在る。web の型には無いので狭く読む) */
+/** 運行報告の音声の置き場 (点呼の一覧の応答に在る) */
 const reportAudio = computed(() => {
-  const s = props.session as TenkoSession & { report_vehicle_road_audio_url?: string | null, report_driver_alternation_audio_url?: string | null }
+  const s = props.session
   return { vehicleRoad: !!s.report_vehicle_road_audio_url, driverAlternation: !!s.report_driver_alternation_audio_url }
 })
 
