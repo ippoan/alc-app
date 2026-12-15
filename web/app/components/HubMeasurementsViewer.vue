@@ -22,6 +22,7 @@ import { isKeyDeviceId } from '~/utils/device-name'
 import { tenkoMethodLabel, tenkoTypeLabel } from '~/utils/tenko-type'
 import { formatVehicleNumber } from '~/utils/vehicle-number'
 import { isTenkoAborted } from '~/utils/tenko-status'
+import { isManagerResumed } from '~/composables/useTenkoKiosk'
 import { jstTodayDate } from '~/utils/jst'
 import { uniqueTenkoLocation } from '~/utils/tenko-location'
 import { IDENTITY_METHOD, IT_TENKO_METHOD, NORMAL_TENKO_METHOD } from '~/utils/it-tenko'
@@ -194,9 +195,12 @@ interface SessionRow {
  * 画面が途中で止まった・離れた・読み込み直された回 (2026-11-13 の実例は体温の後で止まり、
  * 4 分後の読み込み直しで消えた)。ハブにアルコールが届いているかで、どこまで進んだかを分ける。
  */
-/** 中断中・中止・取消の点呼の表示名。それ以外 (進行中・完了等) は null。中止は取消のうち理由がアルコール検知・日常点検異常のもの */
+/**
+ * 中断中・中止・取消の点呼の表示名。それ以外 (進行中・完了等) は null。中止は取消のうち理由がアルコール検知・日常点検異常のもの。
+ * 中断は運行管理者が確認済み ({@link isManagerResumed}) なら「中断 (管理者確認済み)」、まだなら「中断中」(Refs #676)
+ */
 function stoppedLabel(row: SessionRow): string | null {
-  if (row.tenkoSessionStatus === 'interrupted') return '中断中'
+  if (row.tenkoSessionStatus === 'interrupted') return row.session && isManagerResumed(row.session) ? '中断 (管理者確認済み)' : '中断中'
   if (row.tenkoSessionStatus === 'cancelled') return isTenkoAborted(row.tenkoSessionStatus, row.tenkoCancelReason) ? '中止' : '取消'
   return null
 }
@@ -798,6 +802,9 @@ onMounted(() => {
   void loadOffices()
   void load()
 })
+
+/** 親 (運行管理者の画面) が、確認待ちの中断の操作の後に一覧を引き直す口 */
+defineExpose({ refresh: load })
 </script>
 
 <template>
@@ -993,7 +1000,7 @@ onMounted(() => {
                     <span v-if="row.tenkoType === 'pre_operation' || row.tenkoType === 'post_operation'" class="ml-1 text-xs text-gray-500 whitespace-nowrap" data-testid="hub-tenko-type">{{ tenkoTypeLabel(row.tenkoType) }}</span>
                   </template>
                   <template v-if="stoppedLabel(row)">
-                    <span class="ml-1 px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-800 whitespace-nowrap" data-testid="hub-tenko-stopped">{{ stoppedLabel(row) }}</span>
+                    <span class="ml-1 px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap" :class="stoppedLabel(row) === '中断 (管理者確認済み)' ? 'bg-gray-100 text-gray-600' : 'bg-orange-100 text-orange-800'" data-testid="hub-tenko-stopped">{{ stoppedLabel(row) }}</span>
                     <div v-if="row.tenkoCancelReason" class="mt-1 text-xs text-orange-700" data-testid="hub-tenko-stop-reason">理由: {{ row.tenkoCancelReason }}</div>
                   </template>
                 </td>

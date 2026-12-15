@@ -560,6 +560,10 @@ export interface TenkoSession {
   alternative_measure?: string | null
   /** キオスクで自己再開したときの本人確認の方法 (古い記録・管理者の再開は未定義か null) */
   resume_identity_method?: ResumeIdentityMethod | null
+  /** 再開で作った子の点呼の id (中断した親の点呼だけ。古いサーバー・子を作っていない点呼は未定義か null) */
+  child_session_id?: string | null
+  /** 再開の元になった親の点呼の id (再開で作った子の点呼だけ。古いサーバー・それ以外は未定義か null) */
+  parent_session_id?: string | null
   /** 車両番号 (車検証 / 予定 / 入力のどれから得たかは `vehicle_number_source`) */
   vehicle_number?: string | null
   vehicle_number_source?: VehicleNumberSource | null

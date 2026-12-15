@@ -631,6 +631,21 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     wrapper.unmount()
   })
 
+  it('★ 中断のうち運行管理者が確認済み (氏名あり・本人確認の方法なし) は「中断 (管理者確認済み)」を控えめな色で、それ以外は「中断中」 (Refs #676)', async () => {
+    listTenkoSessionsMock.mockResolvedValue(sessionsRes([
+      { ...S_KITAKYUSHU, id: 'ts-m', status: 'interrupted', resumed_by_name: '鈴木', resume_identity_method: null },
+      // 再開の子がまた中断した (氏名は親から写るが本人確認の方法も入っている) = 未確認
+      { ...S_KITAKYUSHU, id: 'ts-k', status: 'interrupted', resumed_by_name: '鈴木', resume_identity_method: 'face' },
+      { ...S_KITAKYUSHU, id: 'ts-u', status: 'interrupted', resumed_by_name: null },
+    ]))
+    const wrapper = await mountTenko()
+    expect(cellTexts(wrapper, 'hub-tenko-stopped')).toEqual(['中断 (管理者確認済み)', '中断中', '中断中'])
+    const badges = wrapper.findAll('[data-testid="hub-tenko-stopped"]')
+    expect(badges[0]!.classes()).toContain('bg-gray-100')
+    expect(badges[1]!.classes()).toContain('bg-orange-100')
+    wrapper.unmount()
+  })
+
   it('★ 取消のうち理由がアルコール検知・日常点検異常のものは「中止」と出し、それ以外の取消は「取消」のまま (Refs #983)', async () => {
     listTenkoSessionsMock.mockResolvedValue(sessionsRes([
       { ...S_KITAKYUSHU, id: 'ts-a', status: 'cancelled', cancel_reason: 'アルコール検知' },
