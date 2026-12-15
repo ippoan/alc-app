@@ -196,6 +196,8 @@ const camera = useCamera()
 // 「この端末のカメラで撮る」のときだけ、本人確認の段で起こす (「監視カメラの録画で残す」なら起こさない)
 const identityCamera = useCamera()
 const identityVideoRef = identityCamera.videoRef
+// 指静脈の照合のときの写真 (認証の履歴) は、起きている間このカメラから撮る (監視カメラの録画で残す設定でも、起きていなければ既定のカメラで撮る)
+useVeinMatchPhotoFrom(identityCamera)
 let audioStream: MediaStream | null = null  // マイク音声 (WebRTC用)
 const combinedStream = ref<MediaStream | null>(null)  // 映像+音声 (TenkoVideoCall用)
 // 遠隔点呼の通話を録る (運行管理者の顔と声が届いたかを後から確かめる。Refs ippoan/alc-app#870)

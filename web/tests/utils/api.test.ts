@@ -178,6 +178,7 @@ import {
   fetchIdentityFacePhoto,
   fetchReportAudio,
   fetchEmployeeFacePhoto,
+  fetchAuthLogPhoto,
   createCamClipsClip,
   runCamClipsAuto,
 } from '~/utils/api'
@@ -4455,6 +4456,16 @@ describe.skipIf(isLive)('拠点カメラの録画 (alc-cam#2)', () => {
     expect(mockFetch.mock.calls[0][0]).toMatch(/\/employees\/e%2F1\/face-photo$/)
     mockFetch.mockResolvedValueOnce(new Response(null, { status: 404 }))
     await expect(fetchEmployeeFacePhoto('e2')).resolves.toBeNull()
+  })
+
+  it('認証の履歴の写真は auth-log の {method}/{id}/photo を取る。読めなければ null (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+    mockFetch.mockResolvedValueOnce(new Response(new Blob(['x']), { status: 200 }))
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:auth-log')
+    await expect(fetchAuthLogPhoto('vein', 'v/1', 'default')).resolves.toBe('blob:auth-log')
+    expect(mockFetch.mock.calls[0][0]).toMatch(/\/auth-log\/vein\/v%2F1\/photo$/)
+    mockFetch.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    await expect(fetchAuthLogPhoto('face', 'f1', 'manager-device')).resolves.toBeNull()
+    expect(mockFetch.mock.calls[1][0]).toMatch(/\/auth-log\/face\/f1\/photo$/)
   })
 
   it('点呼の本人確認の録画は session_id を encode して GET する (Refs ippoan/alc-app#720)', async () => {

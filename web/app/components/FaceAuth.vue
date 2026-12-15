@@ -37,6 +37,8 @@ const emit = defineEmits<{
 const { verify, register, registerMasked } = useFaceAuth()
 const { isReady, isLoading, error: modelError, load, detect, latestEmbedding, refreshEmbedding, terminateAll, NORM_SIZE } = useFaceDetection()
 const { videoRef, start, stop, isActive: isCameraActive, takeSnapshotAsync, permissionDenied } = useCamera()
+// 顔認証を出している間の指静脈の照合の写真 (認証の履歴) はこのカメラから撮る
+useVeinMatchPhotoFrom({ isActive: isCameraActive, takeSnapshotAsync })
 const { deviceModel } = useFingerprint()
 
 /** `no_template`: 端末にこの人の顔のデータが無いので照合できない (カメラを止めて案内だけ出す。Refs ippoan/alc-app#1015) */

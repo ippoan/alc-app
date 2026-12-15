@@ -94,7 +94,7 @@ describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
   const TABS_BEFORE = [
     '乗務員', '免許証', '点呼', '遠隔点呼', '画面共有', '予定管理',
     '健康基準', '故障記録', '携行品', '労働時間', 'タイムカード', 'デバイス管理',
-    'カメラ一覧', '拠点カメラの録画', '録画データの取り出し', '同意の記録', 'アルコール検知メール',
+    'カメラ一覧', '拠点カメラの録画', '録画データの取り出し', '同意の記録', '認証の履歴', 'アルコール検知メール',
     '点呼の異常メール',
   ]
   const GUIDE_LABEL = 'IT点呼 の手順'
@@ -102,6 +102,7 @@ describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
   const stubs = {
     ItTenkoGuide: GuideStub,
     BiometricConsentList: { template: '<div data-testid="consent-list" />' },
+    AuthLogView: { props: { scope: String }, template: '<div data-testid="auth-log" :data-scope="scope" />' },
     TenkoItAdminView: { template: '<div data-testid="it-admin-view" />' },
   }
 
@@ -127,7 +128,7 @@ describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
   it.each([
     ['印なし', false],
     ['印あり', true],
-  ])('★ %s: 全部のタブは既存の 18 個 (最後が「点呼の異常メール」) のあとに「IT点呼 の手順」が 1 つ (計 19、IT点呼 は無い)', async (_name, marked) => {
+  ])('★ %s: 全部のタブは既存の 19 個 (最後が「点呼の異常メール」) のあとに「IT点呼 の手順」が 1 つ (計 20、IT点呼 は無い)', async (_name, marked) => {
     if (marked) noteDeviceToken('manager-device', devDeviceJwt('dev-manager'))
     const wrapper = await mountDashboard()
     expect(allTabLabels(wrapper)).toEqual([...TABS_BEFORE, GUIDE_LABEL])
@@ -154,6 +155,15 @@ describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
     await wrapper.findAll('button').find(b => b.text() === '同意の記録')!.trigger('click')
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-testid="consent-list"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('★「認証の履歴」を押すと認証の履歴 (AuthLogView) を席の鍵の口 (scope=manager-device) で出す', async () => {
+    const wrapper = await mountDashboard()
+    expect(wrapper.find('[data-testid="auth-log"]').exists()).toBe(false)
+    await wrapper.findAll('button').find(b => b.text() === '認証の履歴')!.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="auth-log"]').attributes('data-scope')).toBe('manager-device')
     wrapper.unmount()
   })
 

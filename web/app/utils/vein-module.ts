@@ -34,6 +34,8 @@ import { deleteVeinModuleEntry, loadVeinModuleEntries, putVeinModuleEntry } from
 import type { VeinModuleEntry } from '~/utils/vein-db'
 import type { VeinIdentifyOutcome } from '~/utils/vein-identify'
 import { recordVeinLine } from '~/utils/vein-line-log'
+import { captureCameraPhoto } from '~/utils/camera-snapshot'
+import { uploadEventPhoto } from '~/utils/face-event'
 
 export const VEIN_MODULE_ID_MIN = 10
 export const VEIN_MODULE_ID_MAX = 100
@@ -395,12 +397,33 @@ export function setVeinMatchScreen(screen: string | null): void {
   veinMatchScreen = screen
 }
 
+/** 照合のときの写真の出どころ ({@link setVeinMatchPhotoSource})。無ければ既定のカメラを開いて撮る */
+let veinMatchPhotoSource: (() => Promise<Blob | null>) | null = null
+
+/**
+ * 照合のときの写真の撮り方を差し替える (null で外す)。既にカメラが起きている画面 (キオスクの本人確認・顔認証) は、
+ * その映像から撮る関数を登録する (同じカメラを 2 つ開かない)。登録が無ければ既定のカメラを開いて 1 枚撮って閉じる
+ */
+export function setVeinMatchPhotoSource(source: (() => Promise<Blob | null>) | null): void {
+  veinMatchPhotoSource = source
+}
+
+/**
+ * 照合を始めるときに 1 枚撮る (顔がカメラの前にある間に撮るため、結果を待たない)。撮れなければ null。**投げない**。
+ * 認証の履歴の写真 (`photo_url`、Refs yhonda-ohishi-alc/alc-app#676)
+ */
+function takeVeinMatchPhoto(): Promise<Blob | null> {
+  const source = veinMatchPhotoSource ?? (() => captureCameraPhoto())
+  return source().catch(() => null)
+}
+
 /**
  * 照合 1 回の結果をサーバーへ預ける ({@link postVeinMatchEvent}、Refs ippoan/alc-app#813)。直前の照合の結果 (`port.lastMatch`) と
  * 当たった枠 `slot` (不一致は null)、その枠の対応表の持ち主から組む。**待たない・投げない** (照合を遅らせない。失敗は診断ログ
- * `PC VEIN MATCHEVENT FAILED <理由>` だけ)。`lastMatch` を持たない port は送らない
+ * `PC VEIN MATCHEVENT FAILED <理由>` だけ)。`lastMatch` を持たない port は送らない。
+ * `photo` (照合を始めたときに撮った写真) は顔の記録と同じ置き場へ上げて `photo_url` に載せる (上げられなければ写真なし)
  */
-export function reportVeinMatchEvent(port: VeinMatchPort, mode: 'verify' | 'identify', expectedEmployeeId: string | null, slot: number | null, scope: RequestTokenScope = 'default', fpRescued = false): void {
+export function reportVeinMatchEvent(port: VeinMatchPort, mode: 'verify' | 'identify', expectedEmployeeId: string | null, slot: number | null, scope: RequestTokenScope = 'default', fpRescued = false, photo?: Promise<Blob | null>): void {
   const m = port.lastMatch?.value
   if (!m) return
   const capturedAt = new Date().toISOString()
@@ -437,6 +460,7 @@ export function reportVeinMatchEvent(port: VeinMatchPort, mode: 'verify' | 'iden
       put('firmware', firmware)
       put('screen', screen)
       put('page_url', pageUrl)
+      put('photo_url', await uploadEventPhoto(photo, scope, 'vein-match-event'))
       await postVeinMatchEvent(event, scope)
     }
     catch (e) {
@@ -566,12 +590,13 @@ export async function matchVeinModuleEmployee(
     return null
   }
   const readPlain = async (): Promise<VeinMatch | null> => {
+    const photo = takeVeinMatchPhoto()
     let id = await port.identify(onAgain)
     // FP11: 指紋互換の層だけが本人の枠に当たった回は通す (一時的、acceptFpHit)
     const ownSlot = id === null ? await acceptFpHit(port, employeeId) : null
     const rescued = ownSlot !== null
     if (rescued) id = ownSlot
-    reportVeinMatchEvent(port, 'verify', employeeId, id, scope, rescued)
+    reportVeinMatchEvent(port, 'verify', employeeId, id, scope, rescued, photo)
     if (rescued) return { id: id!, record: null, studyIndex: null, authLog: null }
     if (id === null) {
       recordVeinLine('PC VEIN AUTHLOG SKIP PLAIN_MISS')
@@ -587,17 +612,18 @@ export async function matchVeinModuleEmployee(
     return other(id)
   }
   const readKept = async (): Promise<VeinMatch | null> => {
+    const photo = takeVeinMatchPhoto()
     let got = await readKeeping(port, onAgain)
     // FP11: 指紋互換の層だけが本人の枠に当たった回は通す (一時的、acceptFpHit)。撮った記録はモジュールが外したので入れ替えに使わない
     const ownSlot = got.id === null ? await acceptFpHit(port, employeeId) : null
     if (ownSlot !== null) {
       got = { ...got, id: ownSlot, via: 'FP', fpSlot: ownSlot }
-      reportVeinMatchEvent(port, 'verify', employeeId, got.id, scope, true)
+      reportVeinMatchEvent(port, 'verify', employeeId, got.id, scope, true, photo)
       scheduleVeinAuthShot(employeeId, got, 'self', scope)
       lastMissShot = null
       return { id: got.id!, record: null }
     }
-    reportVeinMatchEvent(port, 'verify', employeeId, got.id, scope)
+    reportVeinMatchEvent(port, 'verify', employeeId, got.id, scope, false, photo)
     lastMissShot = null
     if (got.id === null) {
       scheduleVeinAuthShot(employeeId, got, 'none', scope)
@@ -660,8 +686,9 @@ export async function identifyVeinModuleAnyone(
 ): Promise<number | null> {
   const enabled = isAuthLogEnabled(scope)
   const read = async (): Promise<number | null> => {
+    const photo = takeVeinMatchPhoto()
     const id = await port.identify(onAgain)
-    reportVeinMatchEvent(port, 'identify', null, id, scope)
+    reportVeinMatchEvent(port, 'identify', null, id, scope, false, photo)
     const learned = port.lastMatch?.value?.learnedSlot ?? null
     if (id !== null && await enabled) {
       const entry = (await loadVeinModuleEntries()).find(e => e.moduleId === id)

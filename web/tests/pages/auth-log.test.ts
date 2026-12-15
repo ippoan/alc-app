@@ -60,7 +60,7 @@ beforeEach(() => {
 describe('pages/admin/auth-log', () => {
   it('★ 今日の記録を全端末 1 つの表に、時刻 (日本時間)・端末・種類・名前・結果・補足で古い順に並べる (古い応答)', async () => {
     const wrapper = await mountPage()
-    expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: jstToday(), deviceId: undefined })
+    expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: jstToday(), deviceId: undefined }, 'admin')
     expect(wrapper.find('h1').text()).toBe('認証の履歴')
     expect(wrapper.find('[data-testid="val-filtered"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="val-count"]').text()).toBe('3 件')
@@ -114,11 +114,11 @@ describe('pages/admin/auth-log', () => {
 
   it('?day= と ?device_id= で日付と端末を決めて開け、日付を変えると読み直す', async () => {
     const wrapper = await mountPage('?day=2026-12-01&device_id=alarm:01')
-    expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: '2026-12-01', deviceId: 'alarm:01' })
+    expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: '2026-12-01', deviceId: 'alarm:01' }, 'admin')
     expect(wrapper.find('[data-testid="val-filtered"]').exists()).toBe(true)
     await wrapper.find('[data-testid="val-day"]').setValue('2026-12-02')
     await flushPromises()
-    expect(api.getVeinAuthLog).toHaveBeenLastCalledWith({ day: '2026-12-02', deviceId: 'alarm:01' })
+    expect(api.getVeinAuthLog).toHaveBeenLastCalledWith({ day: '2026-12-02', deviceId: 'alarm:01' }, 'admin')
   })
 
   it('記録が無ければその旨、1000 件を超えたらその旨、読めなければ理由を出す', async () => {

@@ -1109,6 +1109,8 @@ export interface VeinMatchEvent {
   screen?: string
   /** 照合したときの画面の URL (path + query、300 文字まで) */
   page_url?: string
+  /** 照合を始めたときに撮った写真の URL (顔の記録と同じ置き場。撮れなければ無し。Refs yhonda-ohishi-alc/alc-app#676) */
+  photo_url?: string
   captured_at: string
 }
 
@@ -1738,6 +1740,8 @@ export async function listVeinDeviceExclusions(): Promise<ApiVeinDeviceExclusion
  * `kind` 以下は新しいサーバー (Refs ippoan/alc-app#953) だけが返す。`kind` が無ければ照合 (`auth`)
  */
 export interface ApiVeinAuthLogEntry {
+  /** 記録の ID (写真の口 {@link fetchAuthLogPhoto} に使う。`method` ごとの表の ID) */
+  id: string
   at: string
   /** 管理者の token で届いた登録の報告は端末が無く null (そのとき `device_name` は空) */
   device_id: string | null
@@ -1770,7 +1774,7 @@ export interface ApiVeinAuthLogEntry {
   method?: 'vein' | 'face'
   /** 顔: その回で一番近かった一致度 (0〜1) */
   best_similarity?: number | null
-  /** 顔: 通らなかった回の写真の URL (点呼の顔写真と同じ置き場) */
+  /** 照合のときの写真の URL (点呼の顔写真と同じ置き場)。顔は通らなかった回、指静脈は撮れた回すべて */
   photo_url?: string | null
 }
 
@@ -1783,15 +1787,16 @@ export interface ApiVeinAuthLog {
 }
 
 /**
- * 何時に・どの端末で・誰が指静脈で照合・登録したか (管理者だけ、`GET /api/vein/auth-log`)。
- * `day` は日本時間の YYYY-MM-DD (省くと今日)、`deviceId` を省くと全端末
+ * 何時に・どの端末で・誰が指静脈で照合・登録したか (`GET /api/vein/auth-log`)。
+ * `day` は日本時間の YYYY-MM-DD (省くと今日)、`deviceId` を省くと全端末。
+ * `scope` はシステム管理者の画面は管理者、運行管理者の画面は席の鍵 (管理者でログインしていればそちら。{@link AlertMailScope} と同じ)
  */
-export async function getVeinAuthLog(opts: { day?: string; deviceId?: string } = {}): Promise<ApiVeinAuthLog> {
+export async function getVeinAuthLog(opts: { day?: string; deviceId?: string } = {}, scope: AlertMailScope = 'admin'): Promise<ApiVeinAuthLog> {
   const q = new URLSearchParams()
   if (opts.day) q.set('day', opts.day)
   if (opts.deviceId) q.set('device_id', opts.deviceId)
   const qs = q.toString()
-  return request<ApiVeinAuthLog>(`/api/vein/auth-log${qs ? `?${qs}` : ''}`, {}, 'admin')
+  return request<ApiVeinAuthLog>(`/api/vein/auth-log${qs ? `?${qs}` : ''}`, {}, scope)
 }
 
 /** 一時除外を取り消す (管理者だけ、`DELETE /api/vein/device-exclusions/{id}`) */
@@ -2885,6 +2890,14 @@ async function fetchObjectUrl(path: string, scope: RequestTokenScope, timeoutMs?
 /** 測定の顔写真を取得 (認証付きプロキシ経由) */
 export async function fetchFacePhoto(measurementId: string, scope: RequestTokenScope = 'default'): Promise<string | null> {
   return fetchObjectUrl(`/api/measurements/${measurementId}/face-photo`, scope)
+}
+
+/**
+ * 認証の履歴の行の写真 (`GET /api/auth-log/{vein|face}/{id}/photo`。Refs yhonda-ohishi-alc/alc-app#676)。
+ * 置き場は非公開なので鍵付きで取り、object URL にする。写真が無い・読めないときは null。使い終えたら revokeObjectURL する
+ */
+export async function fetchAuthLogPhoto(method: 'vein' | 'face', id: string, scope: RequestTokenScope = 'admin'): Promise<string | null> {
+  return fetchObjectUrl(`/api/auth-log/${method}/${encodeURIComponent(id)}/photo`, scope)
 }
 
 /**

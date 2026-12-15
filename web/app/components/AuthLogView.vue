@@ -2,8 +2,9 @@
 /**
  * 認証の履歴の一覧 (Refs ippoan/alc-app#953、顔は #975)。
  * 日付 (日本時間、既定は今日) を選ぶと、全端末の指静脈と顔の照合・登録を 1 つの表に時刻の古い順で並べる。
- * 列「方法」は指静脈か顔 (`method` が無い古いサーバーの行は指静脈)。顔が通らなかった行は補足に理由と一致度、
- * 写真 (`photo_url`、点呼の顔写真と同じ置き場) があれば小さく出し、押すと大きく出す。
+ * 列「方法」は指静脈か顔 (`method` が無い古いサーバーの行は指静脈)。顔が通らなかった行は補足に理由と一致度。
+ * 照合のときの写真 (`photo_url`。顔は通らなかった回、指静脈は撮れた回すべて) があれば、行が見えたときに
+ * 鍵付きの口で取って小さく出し (`AuthLogPhoto`)、押すと大きく出す。
  * 照合は失敗した回・指紋互換で通した回も載る (新しいサーバーだけ。古いサーバーは照合の記録だけを返し、それも同じ表に出る)。
  * 記録は alc-vein-worker の `GET /api/vein/auth-log` (90 日より古いものは消える)。
  *
@@ -12,9 +13,10 @@
  * カメラの一覧が読めなければ「-」だけ。
  *
  * ログイン・管理者の判定と `initApi` は**持たない** — 呼ぶ側 (`pages/admin/auth-log.vue` と
- * 管理画面のタブ) が済ませてから、管理者のときだけ出す。
+ * 管理画面のタブ) が済ませてから、管理者のときだけ出す。運行管理者の画面のタブは `scope="manager-device"`
+ * (席の鍵で読む。管理者でログインしていればその鍵)。カメラの一覧も席の鍵の口で読む。
  */
-import { getVeinAuthLog, listCamClipsCameras, type ApiVeinAuthLog } from '~/utils/api'
+import { getVeinAuthLog, listCamClipsCameras, listCamClipsCamerasForTenko, type AlertMailScope, type ApiVeinAuthLog } from '~/utils/api'
 import type { CamClipsCameraSummary } from '~/utils/cam-clips'
 import { camerasForEntry, camRecAt, deviceLabel, jstClock, jstToday, kindLabel, methodLabel, noteLabel, personLabel, resultLabel, screenLabel, sortByTime } from '~/utils/vein-auth-log'
 
@@ -23,7 +25,10 @@ const props = defineProps<{
   deviceId?: string
   /** 開いたときの日付 (YYYY-MM-DD)。未指定は今日 */
   initialDay?: string
+  /** 読む鍵。運行管理者の画面は `'manager-device'` (既定は管理者) */
+  scope?: AlertMailScope
 }>()
+const scope = computed<AlertMailScope>(() => props.scope ?? 'admin')
 
 const today = jstToday()
 const day = ref(props.initialDay || today)
@@ -37,7 +42,7 @@ const cameras = ref<CamClipsCameraSummary[]>([])
 
 async function loadCameras(): Promise<void> {
   try {
-    cameras.value = (await listCamClipsCameras()).cameras
+    cameras.value = (await (scope.value === 'manager-device' ? listCamClipsCamerasForTenko() : listCamClipsCameras())).cameras
   }
   catch {
     cameras.value = []
@@ -53,7 +58,7 @@ function openCam(camera: CamClipsCameraSummary, at: string): void {
 
 const rows = computed(() => sortByTime(log.value?.entries ?? []))
 
-/** 大きく出している顔の写真 */
+/** 大きく出している照合のときの写真 */
 const bigPhoto = ref<string | null>(null)
 
 async function load(): Promise<void> {
@@ -61,7 +66,7 @@ async function load(): Promise<void> {
   loadError.value = null
   bigPhoto.value = null
   try {
-    log.value = await getVeinAuthLog({ day: day.value, deviceId: props.deviceId || undefined })
+    log.value = await getVeinAuthLog({ day: day.value, deviceId: props.deviceId || undefined }, scope.value)
   }
   catch (e) {
     log.value = null
@@ -118,7 +123,7 @@ onMounted(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(e, i) in rows" :key="i" data-testid="val-row" class="border-b last:border-0">
+            <tr v-for="(e, i) in rows" :key="e.id ? `${e.method ?? 'vein'}:${e.id}` : i" data-testid="val-row" class="border-b last:border-0">
               <td class="whitespace-nowrap py-1 pr-4 tabular-nums">{{ jstClock(e.at) }}</td>
               <td class="py-1 pr-4">{{ deviceLabel(e) }}</td>
               <td data-testid="val-screen" class="py-1 pr-4">
@@ -147,15 +152,13 @@ onMounted(() => {
               </td>
               <td class="py-1 text-gray-600">
                 <div>{{ noteLabel(e) }}</div>
-                <button
-                  v-if="e.method === 'face' && e.photo_url"
-                  type="button"
-                  data-testid="val-face-photo"
-                  class="mt-1 block"
-                  @click="bigPhoto = e.photo_url"
-                >
-                  <img :src="e.photo_url" alt="顔の写真" class="h-12 w-auto rounded border">
-                </button>
+                <AuthLogPhoto
+                  v-if="e.photo_url && e.id"
+                  :method="e.method ?? 'vein'"
+                  :id="e.id"
+                  :scope="scope"
+                  @open="bigPhoto = $event"
+                />
               </td>
             </tr>
           </tbody>
@@ -167,11 +170,11 @@ onMounted(() => {
 
     <div
       v-if="bigPhoto"
-      data-testid="val-face-photo-big"
+      data-testid="val-photo-big"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
       @click="bigPhoto = null"
     >
-      <img :src="bigPhoto" alt="顔の写真" class="max-h-full max-w-full rounded-lg">
+      <img :src="bigPhoto" alt="照合のときの写真" class="max-h-full max-w-full rounded-lg">
     </div>
 
     <VeinCamRecModal v-if="camModal" :camera="camModal.camera" :rec-at="camModal.recAt" @close="camModal = null" />
