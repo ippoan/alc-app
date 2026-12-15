@@ -42,6 +42,7 @@ import {
   withTimeout, asTimeoutError, fetchWithTimeout, UPLOAD_FETCH_TIMEOUT_MS,
 } from '~/utils/fetch-timeout'
 import { failureStatus } from '~/utils/employee-lookup-messages'
+import { toJapaneseCsvHeader } from '~/utils/tenko-csv-header'
 import { toColonDeviceId } from '~/utils/vein-device-label'
 import { isDevDevice, isKioskDeviceKeyRequired, selectSendToken, usesAdminToken, type DeviceTokenKind } from '~/utils/token-selection'
 import { DEV_AXIS_HEADER, DEV_AXIS_READ_ONLY_CODE, DEV_AXIS_READ_ONLY_MESSAGE, isAdminDevAxisOn } from '~/utils/admin-dev-axis'
@@ -3035,11 +3036,20 @@ async function saveCsvResponse(res: Response, filename: string): Promise<void> {
 
 /** 応答を検査してブラウザに保存する (失敗は `{what}失敗 (status): 本文` で投げる) */
 async function saveBlobResponse(res: Response, filename: string, what: string): Promise<void> {
+  await assertDownloadOk(res, what)
+  saveBlob(await res.blob(), filename)
+}
+
+/** ダウンロードの応答が失敗なら `{what}失敗 (status): 本文` で投げる */
+async function assertDownloadOk(res: Response, what: string): Promise<void> {
   if (!res.ok) {
     const body = await res.text().catch(() => '')
     throw new Error(`${what}失敗 (${res.status}): ${body || res.statusText}`)
   }
-  const blob = await res.blob()
+}
+
+/** Blob をブラウザに保存する (a 要素の download) */
+function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -3399,8 +3409,24 @@ export async function findTenkoRecordForSession(
   return res.records.find(r => r.session_id === session.id) ?? null
 }
 
-export async function downloadTenkoRecordsCsv(filter: TenkoRecordFilter = {}, scope: RequestTokenScope = 'default'): Promise<void> {
-  await downloadCsv(`/api/tenko/records/csv${toParams(filter)}`, 'tenko-records.csv', scope)
+/**
+ * 点呼記録の CSV を保存する。`opts.japaneseHeader` のときは 1 行目 (見出し) だけを日本語にして保存する
+ * (値は変えない。Refs #676)。省略・false はサーバーの応答をそのまま保存する。
+ */
+export async function downloadTenkoRecordsCsv(
+  filter: TenkoRecordFilter = {},
+  scope: RequestTokenScope = 'default',
+  opts: { japaneseHeader?: boolean } = {},
+): Promise<void> {
+  const path = `/api/tenko/records/csv${toParams(filter)}`
+  const filename = 'tenko-records.csv'
+  if (!opts.japaneseHeader) {
+    await downloadCsv(path, filename, scope)
+    return
+  }
+  const res = await proxyRawFetch(path, {}, undefined, scope)
+  await assertDownloadOk(res, 'CSV ダウンロード')
+  saveBlob(new Blob([toJapaneseCsvHeader(await res.text())], { type: 'text/csv;charset=utf-8' }), filename)
 }
 
 // --- Webhook ---
