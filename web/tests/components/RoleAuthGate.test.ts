@@ -758,6 +758,22 @@ describe('RoleAuthGate — 運行管理者は LINE WORKS ログインでも入�
     }
   })
 
+  it('★ ?tab= を開いた状態でログインすると、戻り先にそのタブを付ける (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+    const original = window.location
+    const loc = { href: '', origin: 'https://alc.example.test', search: '?role=manager&tab=schedules' }
+    Object.defineProperty(window, 'location', { configurable: true, value: loc })
+    try {
+      const wrapper = await mountGate('manager')
+      await wrapper.find('[data-testid="lineworks-address"]').setValue('example.test')
+      await wrapper.find('[data-testid="lineworks-login-button"]').trigger('click')
+      expect(decodeURIComponent(loc.href)).toContain('redirect_uri=https://alc.example.test/?role=manager&tab=schedules')
+      wrapper.unmount()
+    }
+    finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original })
+    }
+  })
+
   it('システム管理者の入口には LINE WORKS の欄を出さず、ログイン中でも結び付けを引かない', async () => {
     auth.loggedIn.value = true
     const wrapper = await mountGate('admin')

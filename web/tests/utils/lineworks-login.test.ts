@@ -10,6 +10,24 @@ describe('lineworksLoginUrl', () => {
     )
   })
 
+  it('★ tab を渡すと戻り先に &tab= を足す (ログイン前のタブへ戻す。Refs yhonda-ohishi-alc/alc-app#676)', () => {
+    const url = lineworksLoginUrl('https://auth.example.test', 'https://alc.example.test', 'example.test', 'manager', 'baselines')
+    expect(decodeURIComponent(url)).toContain('redirect_uri=https://alc.example.test/?role=manager&tab=baselines')
+  })
+
+  it.each([
+    ['記号が混ざる', 'baselines&role=admin'],
+    ['空', ''],
+    ['null', null],
+    ['未指定', undefined],
+  ])('tab が%s値なら足さない', (_name, tab) => {
+    const url = lineworksLoginUrl('https://auth.example.test', 'https://alc.example.test', 'example.test', 'manager', tab)
+    expect(url).toBe(
+      'https://auth.example.test/oauth/lineworks/redirect?address=example.test'
+      + '&redirect_uri=https%3A%2F%2Falc.example.test%2F%3Frole%3Dmanager',
+    )
+  })
+
   it('auth-worker の URL が未設定なら本番の auth-worker を使う', () => {
     expect(lineworksLoginUrl('', 'https://alc.example.test', 'example.test', 'general'))
       .toMatch(/^https:\/\/auth\.ippoan\.org\/oauth\/lineworks\/redirect\?address=example\.test&redirect_uri=/)

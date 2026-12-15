@@ -193,3 +193,46 @@ describe('ManagerDashboard — 拠点カメラのタブ (管理者の画面と�
     wrapper.unmount()
   })
 })
+
+// URL (`?role=manager&tab=…`) からタブを開く (Refs yhonda-ohishi-alc/alc-app#676)。
+// URL への書き戻しは index.vue が `update:tab` を受けて行う
+describe('ManagerDashboard — initialTab と update:tab', () => {
+  const stubs = { HealthBaselineManager: { template: '<div data-testid="baselines" />' }, TenkoScheduleManager: { template: '<div data-testid="schedules" />' } }
+  const activeLabel = (wrapper: Awaited<ReturnType<typeof mountSuspended>>) =>
+    wrapper.findAll('div.bg-blue-100 > button').find(b => b.classes().includes('bg-white'))?.text()
+
+  beforeEach(() => vi.clearAllMocks())
+
+  it('★ 既知の値 (baselines) ならそのタブ (健康基準) で開く。開いただけでは update:tab を出さない', async () => {
+    const wrapper = await mountSuspended(ManagerDashboard, { props: { initialTab: 'baselines' }, global: { stubs } })
+    await flush()
+    expect(activeLabel(wrapper)).toBe('健康基準')
+    expect(wrapper.find('[data-testid="baselines"]').exists()).toBe(true)
+    expect(wrapper.emitted('update:tab')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it.each([['知らない値', 'nope'], ['未指定', undefined]])('%s なら点呼で開く', async (_name, initialTab) => {
+    const wrapper = await mountSuspended(ManagerDashboard, { props: { initialTab }, global: { stubs } })
+    await flush()
+    expect(activeLabel(wrapper)).toBe('点呼')
+    wrapper.unmount()
+  })
+
+  it('★ タブを替えると update:tab にその key を出す', async () => {
+    const wrapper = await mountSuspended(ManagerDashboard, { global: { stubs } })
+    await flush()
+    await wrapper.findAll('div.bg-blue-100 > button').find(b => b.text() === '予定管理')!.trigger('click')
+    expect(wrapper.emitted('update:tab')).toEqual([['schedules']])
+    wrapper.unmount()
+  })
+
+  it('initialTab が後から変わったらそのタブへ移る', async () => {
+    const wrapper = await mountSuspended(ManagerDashboard, { props: { initialTab: 'tenko' }, global: { stubs } })
+    await flush()
+    await wrapper.setProps({ initialTab: 'schedules' })
+    expect(activeLabel(wrapper)).toBe('予定管理')
+    expect(wrapper.find('[data-testid="schedules"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})

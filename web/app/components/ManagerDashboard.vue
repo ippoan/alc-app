@@ -8,7 +8,6 @@ const props = defineProps<{
   initialRoomId?: string | null
 }>()
 
-const activeTab = ref<TabKey>((props.initialTab as TabKey) ?? 'tenko')
 const tenkoDashboardSummaryRef = ref<{ refresh: () => void } | null>(null)
 
 const tabs: { key: TabKey, label: string }[] = [
@@ -38,6 +37,21 @@ const tabs: { key: TabKey, label: string }[] = [
   // IT点呼 の手順書 (印刷用)。常に出す
   { key: 'it_guide', label: 'IT点呼 の手順' },
 ]
+
+/** タブが変わったことを親へ知らせる。URL (`?role=manager&tab=`) への反映は index.vue が持つ (AdminDashboard と同じ形) */
+const emit = defineEmits<{ 'update:tab': [TabKey] }>()
+
+/** `?tab=` の値をタブに。未指定・知らない値は点呼に倒す */
+function toTabKey(v: string | undefined): TabKey {
+  return tabs.some(t => t.key === v) ? (v as TabKey) : 'tenko'
+}
+
+const activeTab = ref<TabKey>(toTabKey(props.initialTab))
+watch(activeTab, tab => emit('update:tab', tab))
+// 同じ画面のまま `?tab=` が変わったらそのタブへ切り替える
+watch(() => props.initialTab, (tab) => {
+  activeTab.value = toTabKey(tab)
+})
 
 // --- 「本番 / 開発用の記録」の切替 (システム管理者の画面と同じ部品・同じ状態。Refs ippoan/alc-app#983) ---
 // 開発用のときはログインの鍵で送る要求 (`'tenko-monitor'` を含む) に X-Dev-Axis: 1 が付く (api.ts)。

@@ -320,19 +320,25 @@ const queryTab = computed(() => {
 })
 
 /**
- * システム管理者タブの URL 同期。
+ * システム管理者・運行管理者のタブの URL 同期。
  *
- * **`?tab=` は `role` で意味が変わる** — `role=admin` なら管理タブ、
- * 省略時 (= 運行者) なら運行者サブタブ。書き込みはどちらも「いま表示している
- * ロールのぶんだけ」なので、role を切り替えたときは各 watcher が URL を
- * 組み直して相手のぶんを落とす (= そのロールの既定タブに戻る)。
+ * **`?tab=` は `role` で意味が変わる** — `role=admin` なら管理タブ、`role=manager` なら
+ * 運行管理者のタブ (例 `?role=manager&tab=baselines` = 健康基準)、省略時 (= 運行者) なら
+ * 運行者サブタブ。書き込みはどれも「いま表示しているロールのぶんだけ」なので、role を
+ * 切り替えたときは各 watcher が URL を組み直して相手のぶんを落とす (= そのロールの既定タブに戻る)。
  */
-function onAdminTabChange(tab: string) {
-  if (activeRole.value !== 'admin') return
+function syncRoleTabToUrl(role: 'admin' | 'manager', defaultTab: string, tab: string) {
+  if (activeRole.value !== role) return
   const params = new URLSearchParams()
-  params.set('role', 'admin')
-  if (tab !== 'employees') params.set('tab', tab)
+  params.set('role', role)
+  if (tab !== defaultTab) params.set('tab', tab)
   replaceUrl(params.toString())
+}
+function onAdminTabChange(tab: string) {
+  syncRoleTabToUrl('admin', 'employees', tab)
+}
+function onManagerTabChange(tab: string) {
+  syncRoleTabToUrl('manager', 'tenko', tab)
 }
 
 const roleLabels: Record<RoleTab, string> = {
@@ -854,7 +860,7 @@ function onRoleTabClick(role: RoleTab) {
       class="flex-1 min-h-0"
     />
     <RoleAuthGate v-else-if="activeRole === 'manager' && managerView === 'dashboard'" :key="managerAuthKey" required-role="manager" class="flex-1 min-h-0">
-      <ManagerDashboard />
+      <ManagerDashboard :initial-tab="queryTab" @update:tab="onManagerTabChange" />
     </RoleAuthGate>
 
     <!-- システム管理者・汎用管理の画面のハンバーガー (指静脈の診断)。開いている間は各画面の代わりにそれを出す -->

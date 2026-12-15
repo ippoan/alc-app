@@ -207,7 +207,9 @@ function loginWithLineworks() {
   const address = lwAddress.value.trim()
   if (!address) return
   saveLineworksAddress(address)
-  window.location.href = lineworksLoginUrl(config.public.authWorkerUrl as string, window.location.origin, address, 'manager')
+  // ログイン前に開いていたタブ (`?tab=`) へ戻す (Refs yhonda-ohishi-alc/alc-app#676)
+  const tab = new URLSearchParams(window.location.search).get('tab')
+  window.location.href = lineworksLoginUrl(config.public.authWorkerUrl as string, window.location.origin, address, 'manager', tab)
 }
 
 /** ログイン中のユーザーに結び付いた社員を引き、運行管理者なら通す */
