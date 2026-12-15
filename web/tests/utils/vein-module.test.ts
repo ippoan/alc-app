@@ -21,8 +21,13 @@ const api = vi.hoisted(() => ({
   postVeinVerifyShot: vi.fn(),
   postVeinMatchEvent: vi.fn(async () => {}),
   postVeinDeviceSyncReport: vi.fn(async () => {}),
+  uploadFacePhoto: vi.fn(),
 }))
 vi.mock('~/utils/api', () => api)
+
+// 照合のときの写真 (Refs yhonda-ohishi-alc/alc-app#676)。既定のカメラは開かない (既定は撮れない = null)
+const snap = vi.hoisted(() => ({ captureCameraPhoto: vi.fn(async (): Promise<Blob | null> => null) }))
+vi.mock('~/utils/camera-snapshot', () => snap)
 
 const db = vi.hoisted(() => ({
   loadVeinModuleEntries: vi.fn(),
@@ -1533,6 +1538,63 @@ describe('素の照合の認証ログ (覚えから送る、Refs ippoan/alc-app#
       expect(withScreen).toMatchObject({ screen: 'kiosk', page_url: location.pathname + location.search })
       expect(without).not.toHaveProperty('screen')
       expect(without).toHaveProperty('page_url', location.pathname + location.search)
+    })
+
+    it('★ 照合を始めるたびに既定のカメラで 1 枚撮り、上げた URL を photo_url に載せる (1:N・不一致の回も)', async () => {
+      api.postVeinMatchEvent.mockClear()
+      const blobs = [new Blob(['a']), new Blob(['b'])]
+      snap.captureCameraPhoto.mockReset().mockResolvedValueOnce(blobs[0]!).mockResolvedValueOnce(blobs[1]!)
+      api.uploadFacePhoto.mockReset().mockResolvedValueOnce('r2://alc-media/t/a.jpg').mockResolvedValueOnce('r2://alc-media/t/b.jpg')
+      const p = learnPort({ id: null, learned: null }, { id: 13, learned: 13 })
+      p.identify.mockReset()
+        .mockImplementationOnce(async () => { p.lastMatch.value = { ...FULL }; return null })
+        .mockImplementationOnce(async () => { p.lastMatch.value = { ...FULL }; return 13 })
+      expect(await mod.identifyVeinModuleAnyone(p, undefined, () => {}, 'manager-device')).toBe(13)
+      await flush()
+      expect(snap.captureCameraPhoto).toHaveBeenCalledTimes(2)
+      expect(api.uploadFacePhoto.mock.calls).toEqual([[blobs[0], 'manager-device'], [blobs[1], 'manager-device']])
+      expect(api.postVeinMatchEvent.mock.calls.map(c => [c[0].result, c[0].photo_url])).toEqual([
+        ['NOMATCH', 'r2://alc-media/t/a.jpg'],
+        ['IDENTIFIED', 'r2://alc-media/t/b.jpg'],
+      ])
+    })
+
+    it('★ 1:1 (素の照合・撮って照合する回) も写真を載せる', async () => {
+      api.postVeinMatchEvent.mockClear()
+      snap.captureCameraPhoto.mockReset().mockImplementation(async () => new Blob(['x']))
+      api.uploadFacePhoto.mockReset().mockResolvedValue('r2://alc-media/t/x.jpg')
+      const p = plainPort(null)
+      p.identifyKeep.mockResolvedValueOnce({ id: 12, record: new Uint8Array([1]) })
+      await mod.matchVeinModuleEmployee(p, 'emp-1')
+      await flush()
+      expect(api.postVeinMatchEvent.mock.calls.map(c => [c[0].result, c[0].photo_url])).toEqual([
+        ['NOMATCH', 'r2://alc-media/t/x.jpg'],
+        ['IDENTIFIED', 'r2://alc-media/t/x.jpg'],
+      ])
+    })
+
+    it('★ 登録した出どころ (setVeinMatchPhotoSource) があればそこから撮り、既定のカメラは開かない。失敗は写真なし。null で既定に戻す', async () => {
+      api.postVeinMatchEvent.mockClear()
+      snap.captureCameraPhoto.mockReset().mockResolvedValue(null)
+      api.uploadFacePhoto.mockReset().mockResolvedValue('r2://alc-media/t/s.jpg')
+      const blob = new Blob(['s'])
+      const source = vi.fn().mockResolvedValueOnce(blob).mockRejectedValueOnce(new Error('NotReadableError'))
+      mod.setVeinMatchPhotoSource(source)
+      const run = async () => {
+        const p = learnPort()
+        p.identify.mockReset().mockImplementationOnce(async () => { p.lastMatch.value = { ...FULL }; return 13 })
+        await mod.identifyVeinModuleAnyone(p)
+        await flush()
+      }
+      await run()
+      await run()
+      expect(source).toHaveBeenCalledTimes(2)
+      expect(snap.captureCameraPhoto).not.toHaveBeenCalled()
+      expect(api.uploadFacePhoto).toHaveBeenCalledTimes(1)
+      mod.setVeinMatchPhotoSource(null)
+      await run()
+      expect(snap.captureCameraPhoto).toHaveBeenCalledTimes(1)
+      expect(api.postVeinMatchEvent.mock.calls.map(c => c[0].photo_url)).toEqual(['r2://alc-media/t/s.jpg', undefined, undefined])
     })
 
     it('URL は 300 文字で切り、location が無い所では載せない', async () => {

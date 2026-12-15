@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { VueWrapper } from '@vue/test-utils'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
@@ -7,7 +7,7 @@ import { jstToday } from '~/utils/vein-auth-log'
 
 /** 認証の履歴の一覧 (ページと管理画面のタブで共用)。社員・端末はすべて合成値 */
 
-const api = vi.hoisted(() => ({ getVeinAuthLog: vi.fn(), listCamClipsCameras: vi.fn() }))
+const api = vi.hoisted(() => ({ getVeinAuthLog: vi.fn(), listCamClipsCameras: vi.fn(), listCamClipsCamerasForTenko: vi.fn(), fetchAuthLogPhoto: vi.fn() }))
 vi.mock('~/utils/api', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
   ...api,
@@ -23,7 +23,7 @@ const LOG = {
   ],
 }
 
-async function mountView(props: { deviceId?: string, initialDay?: string } = {}, stubs: Record<string, boolean> = {}): Promise<VueWrapper> {
+async function mountView(props: { deviceId?: string, initialDay?: string, scope?: 'admin' | 'manager-device' } = {}, stubs: Record<string, boolean> = {}): Promise<VueWrapper> {
   const wrapper = await mountSuspended(AuthLogView, { props, global: { stubs } })
   await flushPromises()
   return wrapper as VueWrapper
@@ -32,13 +32,23 @@ async function mountView(props: { deviceId?: string, initialDay?: string } = {},
 beforeEach(() => {
   api.getVeinAuthLog.mockReset().mockResolvedValue(LOG)
   api.listCamClipsCameras.mockReset().mockResolvedValue({ can_edit_destination: false, cameras: [] })
+  // 写真は行が見えたときに取る: 試験では見えたかを測らない (すぐ取る) 形にする
+  vi.stubGlobal('IntersectionObserver', undefined)
+  api.listCamClipsCamerasForTenko.mockReset().mockResolvedValue({ cameras: [] })
+  api.fetchAuthLogPhoto.mockReset().mockImplementation(async (method: string, id: string) => `blob:${method}/${id}`)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
 })
 
 describe('AuthLogView', () => {
   it('★ 指定が無ければ全端末・今日で読み、表の行を古い順に出す', async () => {
     const wrapper = await mountView()
     expect(api.getVeinAuthLog).toHaveBeenCalledTimes(1)
-    expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: jstToday(), deviceId: undefined })
+    expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: jstToday(), deviceId: undefined }, 'admin')
+    expect(api.listCamClipsCameras).toHaveBeenCalledTimes(1)
+    expect(api.listCamClipsCamerasForTenko).not.toHaveBeenCalled()
     expect(wrapper.find('[data-testid="val-filtered"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="val-count"]').text()).toBe('2 件')
     const names = wrapper.findAll('[data-testid="val-row"]').map(r => r.findAll('td')[5]!.text())
@@ -47,16 +57,16 @@ describe('AuthLogView', () => {
 
   it('deviceId を渡すとその端末で絞って読む', async () => {
     const wrapper = await mountView({ deviceId: 'alarm:01' })
-    expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: jstToday(), deviceId: 'alarm:01' })
+    expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: jstToday(), deviceId: 'alarm:01' }, 'admin')
     expect(wrapper.find('[data-testid="val-filtered"]').exists()).toBe(true)
   })
 
   it('initialDay を渡すとその日で読み、日付を変えると読み直す', async () => {
     const wrapper = await mountView({ initialDay: '2026-12-01' })
-    expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: '2026-12-01', deviceId: undefined })
+    expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: '2026-12-01', deviceId: undefined }, 'admin')
     await wrapper.find('[data-testid="val-day"]').setValue('2026-12-02')
     await flushPromises()
-    expect(api.getVeinAuthLog).toHaveBeenLastCalledWith({ day: '2026-12-02', deviceId: undefined })
+    expect(api.getVeinAuthLog).toHaveBeenLastCalledWith({ day: '2026-12-02', deviceId: undefined }, 'admin')
   })
 
   it('列「カメラ」: 端末を映すカメラの名前をボタンで並べ、押すとその時刻 (10 秒前) の窓を 1 つ開く。閉じると消える。無ければ「-」', async () => {
@@ -114,10 +124,10 @@ describe('AuthLogView', () => {
     const FACE_LOG = {
       ...LOG,
       entries: [
-        { at: '2026-12-10T22:01:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-1', employee_name: '試験 一郎', module_result: 'nomatch', kind: 'auth', method: 'face', screen: 'remote', reason: 'low_similarity', best_similarity: 0.423, photo_url: 'https://example.test/face/f-1.jpg' },
-        { at: '2026-12-10T22:02:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-1', employee_name: '試験 一郎', module_result: 'match', kind: 'auth', method: 'face', screen: 'kiosk', best_similarity: 0.71, photo_url: null },
+        { id: 'f-1', at: '2026-12-10T22:01:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-1', employee_name: '試験 一郎', module_result: 'nomatch', kind: 'auth', method: 'face', screen: 'remote', reason: 'low_similarity', best_similarity: 0.423, photo_url: 'https://example.test/face/f-1.jpg' },
+        { id: 'f-2', at: '2026-12-10T22:02:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-1', employee_name: '試験 一郎', module_result: 'match', kind: 'auth', method: 'face', screen: 'kiosk', best_similarity: 0.71, photo_url: null },
         { at: '2026-12-10T22:03:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-2', employee_name: '試験 二郎', module_result: 'nomatch', kind: 'auth', method: 'face', screen: 'bp', reason: 'liveness_timeout' },
-        { at: '2026-12-10T22:04:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-2', employee_name: '試験 二郎', module_result: 'IDENTIFIED', kind: 'auth', screen: 'remote' },
+        { id: 'v-4', at: '2026-12-10T22:04:00Z', device_id: 'alarm:01', device_name: '事務所', employee_id: 'e-2', employee_name: '試験 二郎', module_result: 'IDENTIFIED', kind: 'auth', screen: 'remote', photo_url: 'r2://alc-media/t/v-4.jpg' },
       ],
     }
 
@@ -133,31 +143,32 @@ describe('AuthLogView', () => {
       expect(rows.map(r => r[2])).toEqual(['遠隔点呼', '点呼キオスク', '血圧測定', '遠隔試験'])
       expect(rows.map(r => r[6])).toEqual(['不一致', '本人', '不一致', '本人'])
       expect(rows.map(r => r[8])).toEqual(['顔が合わない / 一致度 42%', '一致度 71%', '目の確認が時間切れ', ''])
-      // 写真は photo_url のある顔の行だけ
-      const photos = wrapper.findAll('[data-testid="val-face-photo"]')
-      expect(photos).toHaveLength(1)
-      expect(photos[0]!.find('img').attributes('src')).toBe('https://example.test/face/f-1.jpg')
+      // 写真は photo_url のある行 (顔・指静脈) だけ、鍵付きの口で取って出す (method の無い行は指静脈)
+      const photos = wrapper.findAll('[data-testid="val-photo"]')
+      expect(photos.map(p => p.find('img').attributes('src'))).toEqual(['blob:face/f-1', 'blob:vein/v-4'])
+      expect(photos.map(p => p.find('img').attributes('alt'))).toEqual(['照合のときの写真', '照合のときの写真'])
+      expect(api.fetchAuthLogPhoto.mock.calls).toEqual([['face', 'f-1', 'admin'], ['vein', 'v-4', 'admin']])
     })
 
     it('写真を押すと大きく出し、押すと閉じる', async () => {
       api.getVeinAuthLog.mockResolvedValueOnce(FACE_LOG)
       const wrapper = await mountView()
-      expect(wrapper.find('[data-testid="val-face-photo-big"]').exists()).toBe(false)
-      await wrapper.find('[data-testid="val-face-photo"]').trigger('click')
-      const big = wrapper.find('[data-testid="val-face-photo-big"]')
-      expect(big.find('img').attributes('src')).toBe('https://example.test/face/f-1.jpg')
+      expect(wrapper.find('[data-testid="val-photo-big"]').exists()).toBe(false)
+      await wrapper.find('[data-testid="val-photo"]').trigger('click')
+      const big = wrapper.find('[data-testid="val-photo-big"]')
+      expect(big.find('img').attributes('src')).toBe('blob:face/f-1')
       await big.trigger('click')
-      expect(wrapper.find('[data-testid="val-face-photo-big"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="val-photo-big"]').exists()).toBe(false)
     })
 
     it('日付を変えたら大きく出した写真を閉じる', async () => {
       api.getVeinAuthLog.mockResolvedValue(FACE_LOG)
       const wrapper = await mountView()
-      await wrapper.find('[data-testid="val-face-photo"]').trigger('click')
-      expect(wrapper.find('[data-testid="val-face-photo-big"]').exists()).toBe(true)
+      await wrapper.find('[data-testid="val-photo"]').trigger('click')
+      expect(wrapper.find('[data-testid="val-photo-big"]').exists()).toBe(true)
       await wrapper.find('[data-testid="val-day"]').setValue('2026-12-02')
       await flushPromises()
-      expect(wrapper.find('[data-testid="val-face-photo-big"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="val-photo-big"]').exists()).toBe(false)
     })
 
     it('知らない理由はそのまま出す', async () => {
@@ -165,5 +176,24 @@ describe('AuthLogView', () => {
       const wrapper = await mountView()
       expect(cells(wrapper)[0]![8]).toBe('mystery')
     })
+  })
+
+  it('★ 運行管理者の画面 (scope=manager-device): 履歴・カメラ・写真を席の鍵の口で読む', async () => {
+    api.getVeinAuthLog.mockResolvedValueOnce({ ...LOG, entries: [{ ...LOG.entries[0]!, id: 'v-1', photo_url: 'r2://alc-media/t/v-1.jpg' }] })
+    api.listCamClipsCamerasForTenko.mockResolvedValueOnce({ cameras: [{ id: 'cam-a', name: 'カメラA', device_ids: ['alarm:01'] }] })
+    const wrapper = await mountView({ scope: 'manager-device' }, { VeinCamRecModal: true })
+    expect(api.getVeinAuthLog).toHaveBeenCalledWith({ day: jstToday(), deviceId: undefined }, 'manager-device')
+    expect(api.listCamClipsCamerasForTenko).toHaveBeenCalledTimes(1)
+    expect(api.listCamClipsCameras).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="val-camera-button"]').text()).toBe('カメラA')
+    expect(api.fetchAuthLogPhoto).toHaveBeenCalledWith('vein', 'v-1', 'manager-device')
+  })
+
+  it('写真が取れなければ (null) 出さない。id の無い古いサーバーの行は取りに行かない', async () => {
+    api.fetchAuthLogPhoto.mockResolvedValue(null)
+    api.getVeinAuthLog.mockResolvedValueOnce({ ...LOG, entries: [{ ...LOG.entries[0]!, id: 'v-1', photo_url: 'r2://x' }, { ...LOG.entries[1]!, photo_url: 'r2://y' }] })
+    const wrapper = await mountView()
+    expect(api.fetchAuthLogPhoto).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="val-photo"]').exists()).toBe(false)
   })
 })

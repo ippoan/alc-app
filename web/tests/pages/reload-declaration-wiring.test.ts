@@ -91,6 +91,7 @@ const MANAGER_TABS: Record<string, Row> = {
   // 取り出しそのものは拡張と host が続けるが、選んだ日・時間の表と入力した範囲を失う
   cam_idis: { components: ['CamIdisFetch'], declares: null, reason: '入力' },
   consents: { components: ['BiometricConsentList'], declares: null, reason: '閲覧' },
+  auth_log: { components: ['AuthLogView'], declares: null, reason: '閲覧' },
   it_guide: { components: ['ItTenkoGuide'], declares: null, reason: '印刷' },
   alert_mail: { components: ['AlertMailManager'], declares: null, reason: '編集' },
   tenko_anomaly_mail: { components: ['AlertMailManager'], declares: null, reason: '編集' },

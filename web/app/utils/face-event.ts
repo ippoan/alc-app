@@ -17,6 +17,22 @@ export interface FaceLogContext {
 }
 
 /**
+ * 認証の記録 (顔・指静脈の照合) に付ける写真を、点呼の顔写真と同じ置き場 ({@link uploadFacePhoto}) へ上げて URL を返す。
+ * 写真が無い・上げられないときは undefined (上げられなければ `[<tag>]` で warn を残す)。**投げない**。
+ * 顔は {@link reportFaceEvent}、指静脈は `reportVeinMatchEvent` (utils/vein-module.ts) が使う
+ */
+export async function uploadEventPhoto(photo: Blob | null | undefined | Promise<Blob | null>, scope: RequestTokenScope, tag: string): Promise<string | undefined> {
+  try {
+    const blob = await photo
+    return blob ? await uploadFacePhoto(blob, scope) : undefined
+  }
+  catch (e) {
+    console.warn(`[${tag}] 写真を上げられませんでした`, e)
+    return undefined
+  }
+}
+
+/**
  * 1 回ぶんの結果を送る。`photo` (Blob か、写真を待つ Promise) は点呼の顔写真と同じ置き場 ({@link uploadFacePhoto}) へ上げ、
  * その URL を `photo_url` に載せる。上げられなければ写真なしで送る。時刻と URL は呼んだ時点の値
  */
@@ -26,15 +42,8 @@ export function reportFaceEvent(input: FaceEventInput, scope: RequestTokenScope 
   void (async () => {
     try {
       const event: FaceEvent = { ...input, page_url: pageUrl, captured_at: capturedAt }
-      const blob = await photo
-      if (blob) {
-        try {
-          event.photo_url = await uploadFacePhoto(blob, scope)
-        }
-        catch (e) {
-          console.warn('[face-event] 写真を上げられませんでした', e)
-        }
-      }
+      const photoUrl = await uploadEventPhoto(photo, scope, 'face-event')
+      if (photoUrl) event.photo_url = photoUrl
       await postFaceEvent(event, scope)
     }
     catch (e) {

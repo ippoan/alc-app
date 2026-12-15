@@ -1,4 +1,5 @@
 import { isClient } from '~/utils/env'
+import { snapshotVideo } from '~/utils/camera-snapshot'
 
 // コンソールから window.switchToDummyCamera() で全videoをシルエット映像に差し替え
 // マニュアル用スクリーンショット撮影時に使用
@@ -242,16 +243,7 @@ export function useCamera() {
   async function takeSnapshotAsync(): Promise<Blob | null> {
     const video = videoRef.value
     if (!video || !isActive.value) return null
-
-    const canvas = document.createElement('canvas')
-    canvas.width = video.videoWidth
-    canvas.height = video.videoHeight
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return null
-
-    ctx.drawImage(video, 0, 0)
-
-    return new Promise(resolve => canvas.toBlob(b => resolve(b), 'image/jpeg', 0.85))
+    return snapshotVideo(video)
   }
 
   onUnmounted(() => stop())
