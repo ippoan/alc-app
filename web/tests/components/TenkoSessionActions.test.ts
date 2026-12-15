@@ -331,58 +331,42 @@ describe('TenkoSessionActions — 中断で終了 (Refs yhonda-ohishi-alc/alc-ap
     w.unmount()
   })
 
-  it('押すと理由と氏名 (既定はログイン名) の欄を出し、終了で本文と tenko-monitor を送る', async () => {
-    authUser.value = { name: '田中花子' }
+  it('押したらすぐ送る (入力欄は開かない)。氏名はログイン名 (前後の空白は詰める)、理由は送らない', async () => {
+    authUser.value = { name: ' 田中花子 ' }
     const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's9', status: 'interrupted' } })
     await closeBtn(w).trigger('click')
-    expect((w.find('[data-testid="close-by-name"]').element as HTMLInputElement).value).toBe('田中花子')
-    // 取消で閉じる
-    await btn(w, '取消').trigger('click')
-    expect(w.find('[data-testid="close-by-name"]').exists()).toBe(false)
-
-    await closeBtn(w).trigger('click')
-    await w.find('[data-testid="close-reason"]').setValue(' 乗務せず帰宅 ')
-    await w.find('[data-testid="close-by-name"]').setValue(' 鈴木 ')
-    await w.find('[data-testid="tenko-session-close-confirm"]').trigger('click')
     await flush()
-    expect(closeMock).toHaveBeenCalledWith('s9', { reason: '乗務せず帰宅', closed_by_name: '鈴木' }, 'tenko-monitor')
+    expect(w.find('input').exists()).toBe(false)
+    expect(closeMock).toHaveBeenCalledWith('s9', { closed_by_name: '田中花子' }, 'tenko-monitor')
     expect(w.emitted('done')).toHaveLength(1)
     expect(w.find('[data-testid="tenko-action-done"]').text()).toBe('中断で終了しました')
-    expect(w.find('[data-testid="close-by-name"]').exists()).toBe(false)
-
-    // 理由が空なら reason を載せない
-    await closeBtn(w).trigger('click')
-    await w.find('[data-testid="tenko-session-close-confirm"]').trigger('click')
-    await flush()
-    expect(closeMock).toHaveBeenLastCalledWith('s9', { reason: undefined, closed_by_name: '田中花子' }, 'tenko-monitor')
     authUser.value = null
     w.unmount()
   })
 
-  it('氏名が空なら終了ボタンは押せず、送らない (ログインしていなければ空から始まる)', async () => {
-    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted' } })
-    await closeBtn(w).trigger('click')
-    const confirm = w.find('[data-testid="tenko-session-close-confirm"]')
-    expect((w.find('[data-testid="close-by-name"]').element as HTMLInputElement).value).toBe('')
-    expect(confirm.attributes('disabled')).toBeDefined()
-    await w.find('[data-testid="close-by-name"]').setValue('   ')
-    expect(confirm.attributes('disabled')).toBeDefined()
-    await (w.vm as any).handleClose()
-    expect(closeMock).not.toHaveBeenCalled()
-    w.unmount()
+  it('ログインしていない (席の鍵だけ)・名前が空なら氏名の欄ごと省いて送る', async () => {
+    for (const u of [null, { name: '  ' }]) {
+      closeMock.mockClear()
+      authUser.value = u
+      const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted' } })
+      await closeBtn(w).trigger('click')
+      await flush()
+      expect(closeMock).toHaveBeenCalledWith('s1', {}, 'tenko-monitor')
+      w.unmount()
+    }
+    authUser.value = null
   })
 
-  it('失敗は error で返し、入力欄は開いたまま (Error でなければ既定の文)', async () => {
+  it('失敗は error で返し、ボタンは残る (Error でなければ既定の文)', async () => {
     const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted' } })
     closeMock.mockRejectedValueOnce(new Error('この中断は終えられません'))
     await closeBtn(w).trigger('click')
-    await w.find('[data-testid="close-by-name"]').setValue('鈴木')
-    await w.find('[data-testid="tenko-session-close-confirm"]').trigger('click')
     await flush()
     expect(w.emitted('error')).toEqual([['この中断は終えられません']])
-    expect(w.find('[data-testid="close-by-name"]').exists()).toBe(true)
+    expect(w.find('[data-testid="tenko-action-error"]').text()).toBe('この中断は終えられません')
+    expect(closeBtn(w).exists()).toBe(true)
     closeMock.mockRejectedValueOnce(null)
-    await w.find('[data-testid="tenko-session-close-confirm"]').trigger('click')
+    await closeBtn(w).trigger('click')
     await flush()
     expect(w.emitted('error')![1]).toEqual(['中断の終了エラー'])
     w.unmount()

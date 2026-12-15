@@ -3288,11 +3288,12 @@ export async function resumeTenkoSession(
 
 /**
  * 中断した点呼を再開せずに「中断で終了」とする (管理者ログインか運行管理者席の鍵。Refs yhonda-ohishi-alc/alc-app#676)。
- * 運行管理者の画面は `'tenko-monitor'` で送る ({@link resumeTenkoSession} と同じ範囲)。終えられない点呼は 400 `session_not_closable`
+ * 運行管理者の画面は `'tenko-monitor'` で送る ({@link resumeTenkoSession} と同じ範囲)。終えられない点呼は 400 `session_not_closable`。
+ * `closed_by_name` は任意 (席の鍵だけのときは氏名なしで送る)
  */
 export async function closeInterruptedTenkoSession(
   sessionId: string,
-  data: { reason?: string, closed_by_name: string },
+  data: { reason?: string, closed_by_name?: string },
   scope: RequestTokenScope = 'default',
 ): Promise<TenkoSession> {
   return request<TenkoSession>(`/api/tenko/sessions/${sessionId}/close-interrupted`, {
