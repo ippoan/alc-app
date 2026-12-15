@@ -2206,7 +2206,32 @@ restoreNativeApis()
       expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:http://localhost/csv')
     })
 
+    /** 保存された Blob の中身を BOM を落とさずに読む (Blob.text() は先頭の BOM を落とす) */
+    async function savedCsv(): Promise<{ type: string, text: string }> {
+      const blob = (URL.createObjectURL as any).mock.calls[0][0] as Blob
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      return { type: blob.type, text: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) }
+    }
+
+    it.skipIf(isLive)('★ downloadTenkoRecordsCsv(japaneseHeader): 応答に BOM が無くても、保存するファイルの先頭は BOM 1 個', async () => {
+      stubResponse(new Response('record_id\nr-1\n', { status: 200 }))
+
+      await downloadTenkoRecordsCsv({}, 'default', { japaneseHeader: true })
+
+      expect((await savedCsv()).text).toBe('\uFEFF記録ID\nr-1\n')
+    })
+
+    it.skipIf(isLive)('★ downloadTenkoRecordsCsv(japaneseHeader): 応答の BOM は text() で消えても 1 個に戻し、二重にしない', async () => {
+      // 本物の Response: text() が先頭の BOM を取り除く
+      stubResponse(new Response('\uFEFFrecord_id\r\nr-1\r\n', { status: 200 }))
+
+      await downloadTenkoRecordsCsv({}, 'default', { japaneseHeader: true })
+
+      expect((await savedCsv()).text).toBe('\uFEFF記録ID\r\nr-1\r\n')
+    })
+
     it.skipIf(isLive)('★ downloadTenkoRecordsCsv(japaneseHeader) は 1 行目だけ日本語にして同じ名前で保存する (Refs #676)', async () => {
+      // text() が BOM を残すモック (toJapaneseCsvHeader の結果が BOM で始まっても二重にしない)
       stubResponse({
         ok: true,
         text: () => Promise.resolve('\uFEFFrecord_id,tenko_type\r\nr-1,pre_operation\r\n'),

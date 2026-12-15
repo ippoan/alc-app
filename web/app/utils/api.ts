@@ -3426,7 +3426,11 @@ export async function downloadTenkoRecordsCsv(
   }
   const res = await proxyRawFetch(path, {}, undefined, scope)
   await assertDownloadOk(res, 'CSV ダウンロード')
-  saveBlob(new Blob([toJapaneseCsvHeader(await res.text())], { type: 'text/csv;charset=utf-8' }), filename)
+  // Response.text() は先頭の BOM を取り除く (Fetch の仕様)。BOM が無いと Excel で日本語の見出しが化けるので、
+  // 保存する中身は必ず BOM 1 個で始める (既にあれば足さない)
+  const csv = toJapaneseCsvHeader(await res.text())
+  const withBom = csv.startsWith('\uFEFF') ? csv : `\uFEFF${csv}`
+  saveBlob(new Blob([withBom], { type: 'text/csv;charset=utf-8' }), filename)
 }
 
 // --- Webhook ---
