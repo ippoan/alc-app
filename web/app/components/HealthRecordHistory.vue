@@ -167,9 +167,31 @@ const VITAL_KEYS: VitalKey[] = ['systolic', 'diastolic', 'temperature']
 const baseOf = (b: EmployeeHealthBaseline, key: VitalKey) =>
   key === 'systolic' ? b.baseline_systolic : key === 'diastolic' ? b.baseline_diastolic : b.baseline_temperature
 
-/** 差の欄 (基準値が無い・外した血圧は差を出さない)。画面と CSV で共用 */
+/**
+ * 点呼に写した測定台の血圧 (事前測定) か (Refs yhonda-ohishi-alc/alc-app#676)。点呼記録 CSV の bp_source と同じ考え方:
+ * bp_measured_at があり、その測定の時刻 (medical_measured_at) と違えば写した血圧。画面と CSV で共用
+ */
+const hasBp = (m: ApiMeasurement) => m.systolic != null || m.diastolic != null
+function isCopiedBp(m: ApiMeasurement) {
+  if (!m.bp_measured_at || !hasBp(m)) return false
+  return !m.medical_measured_at || Date.parse(m.bp_measured_at) !== Date.parse(m.medical_measured_at)
+}
+
+/** 血圧の測り方と測定日時 (日本時間)。血圧が無ければ空。画面と CSV で共用 */
+function bpSource(m: ApiMeasurement) {
+  if (!hasBp(m)) return { method: '', at: '' }
+  return isCopiedBp(m)
+    ? { method: '測定台で事前測定', at: formatJst(m.bp_measured_at) }
+    : { method: 'その場で測定', at: formatJst(m.medical_measured_at ?? m.measured_at) }
+}
+
+/** 画面・CSV に出す値 (写した血圧の血圧・脈拍は出さない) */
+const shown = (m: ApiMeasurement, key: VitalKey | 'pulse') =>
+  key !== 'temperature' && isCopiedBp(m) ? null : m[key]
+
+/** 差の欄 (基準値が無い・外した血圧・写した血圧は差を出さない)。画面と CSV で共用 */
 function cellFor(m: ApiMeasurement, b: EmployeeHealthBaseline | null, key: VitalKey) {
-  if (!b || (key !== 'temperature' && m.bp_excluded_at)) return { text: '', over: false }
+  if (!b || (key !== 'temperature' && (m.bp_excluded_at || isCopiedBp(m)))) return { text: '', over: false }
   const base = baseOf(b, key)
   const tol = key === 'systolic' ? b.systolic_tolerance : key === 'diastolic' ? b.diastolic_tolerance : b.temperature_tolerance
   return { text: diffText(m[key], base, key === 'temperature' ? 1 : 0), over: isOverTolerance(m[key], base, tol) }
@@ -177,7 +199,7 @@ function cellFor(m: ApiMeasurement, b: EmployeeHealthBaseline | null, key: Vital
 const cell = (m: ApiMeasurement, key: VitalKey) => cellFor(m, baseline.value, key)
 
 // CSV (Refs yhonda-ohishi-alc/alc-app#676。1 行 = 1 測定。測定値・平時の値・差。1 人分と全員分で同じ列)
-const CSV_HEADER = ['社員番号', '氏名', '測定日時', '最高血圧', '最高血圧の平時', '最高血圧の差', '最低血圧', '最低血圧の平時', '最低血圧の差', '脈拍', '体温', '体温の平時', '体温の差', '許容幅外', '外した']
+const CSV_HEADER = ['社員番号', '氏名', '測定日時', '最高血圧', '最高血圧の平時', '最高血圧の差', '最低血圧', '最低血圧の平時', '最低血圧の差', '脈拍', '体温', '体温の平時', '体温の差', '許容幅外', '外した', '血圧の測り方', '血圧の測定日時']
 /** 日本時間の今日から days 日前の `YYYY-MM-DD` */
 const jstDate = (daysAgo = 0) => formatJst(new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString()).slice(0, 10)
 
@@ -188,13 +210,20 @@ function csvRows(ms: ApiMeasurement[]) {
     const b = bases.get(m.employee_id) ?? null
     const e = emps.get(m.employee_id)
     const cells = VITAL_KEYS.map(k => cellFor(m, b, k))
-    /** 測定値・平時の値・差 */
-    const vital = (i: number) => [m[VITAL_KEYS[i]!], b ? baseOf(b, VITAL_KEYS[i]!) : '', cells[i]!.text]
+    const copied = isCopiedBp(m)
+    const src = bpSource(m)
+    /** 測定値・平時の値・差 (写した血圧は 3 つとも空) */
+    const vital = (i: number) => {
+      const k = VITAL_KEYS[i]!
+      if (copied && k !== 'temperature') return ['', '', '']
+      return [m[k], b ? baseOf(b, k) : '', cells[i]!.text]
+    }
     return [
       e?.code, e?.name, formatJst(m.measured_at),
-      ...vital(0), ...vital(1), m.pulse, ...vital(2),
+      ...vital(0), ...vital(1), copied ? '' : m.pulse, ...vital(2),
       cells.some(c => c.over) ? 'あり' : '',
       m.bp_excluded_at ? '外した' : '',
+      src.method, src.at,
     ]
   })
 }
@@ -357,6 +386,8 @@ async function downloadAllCsv() {
               <th class="px-4 py-3 text-right font-medium">最低</th>
               <th class="px-4 py-3 text-right font-medium">脈拍</th>
               <th class="px-4 py-3 text-right font-medium">体温</th>
+              <th class="px-4 py-3 text-left font-medium">血圧の測り方</th>
+              <th class="px-4 py-3 text-left font-medium">血圧の測定日時</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100">
@@ -364,17 +395,19 @@ async function downloadAllCsv() {
               <td class="pl-4 py-3"><input type="checkbox" data-testid="history-pick" :checked="picked.has(m.id)" @change="togglePick(m.id)"></td>
               <td class="px-4 py-3 text-gray-700">{{ formatJst(m.measured_at) }}</td>
               <td v-for="key in (['systolic', 'diastolic'] as const)" :key="key" class="px-4 py-3 text-right" :class="m.bp_excluded_at ? 'text-gray-400' : 'text-gray-700'" :data-testid="`history-${key}`">
-                {{ val(m[key]) }}
+                {{ val(shown(m, key)) }}
                 <span v-if="cell(m, key).text" class="text-xs ml-0.5" :class="cell(m, key).over ? 'text-red-600 font-bold' : 'text-gray-400'">{{ cell(m, key).text }}</span>
               </td>
               <td class="px-4 py-3 text-right" :class="m.bp_excluded_at ? 'text-gray-400' : 'text-gray-700'">
-                {{ val(m.pulse) }}
+                {{ val(shown(m, 'pulse')) }}
                 <span v-if="m.bp_excluded_at" class="text-xs ml-1 px-1 rounded bg-gray-100" data-testid="history-excluded">外した</span>
               </td>
               <td class="px-4 py-3 text-right text-gray-700" data-testid="history-temperature">
                 {{ m.temperature != null ? m.temperature.toFixed(1) : '-' }}
                 <span v-if="cell(m, 'temperature').text" class="text-xs ml-0.5" :class="cell(m, 'temperature').over ? 'text-red-600 font-bold' : 'text-gray-400'">{{ cell(m, 'temperature').text }}</span>
               </td>
+              <td class="px-4 py-3 text-gray-700 whitespace-nowrap" data-testid="history-bp-method">{{ bpSource(m).method }}</td>
+              <td class="px-4 py-3 text-gray-700 whitespace-nowrap" data-testid="history-bp-at">{{ bpSource(m).at }}</td>
             </tr>
           </tbody>
         </table>
