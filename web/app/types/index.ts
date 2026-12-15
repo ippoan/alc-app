@@ -212,6 +212,11 @@ export interface ApiMeasurement {
   bp_excluded_at?: string | null
   bp_excluded_reason?: string | null
   bp_excluded_by_name?: string | null
+  /**
+   * 点呼に写した測定台の血圧の時刻 (Refs yhonda-ohishi-alc/alc-app#676)。業務前の自動点呼は測定台で
+   * 事前に測った血圧をこの測定に写す。写していなければ null、この欄を返さない backend では undefined
+   */
+  bp_measured_at?: string | null
 }
 
 /** API: 乗務員 */

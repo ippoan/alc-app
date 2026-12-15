@@ -23,6 +23,20 @@ const MEASUREMENTS = [
   { id: 'm-dia', measured_at: '2026-12-03T00:00:00Z', systolic: null, diastolic: 95, pulse: null, temperature: null },
 ]
 
+/** 点呼に写した測定台の血圧 (Refs yhonda-ohishi-alc/alc-app#676) */
+const COPIED_MS = [
+  // 写した血圧 (事前測定): bp_measured_at が medical_measured_at と違う。最高 +24・最低 +16 は許容幅外だが体温だけで見る
+  { id: 'c-copied', employee_id: 'emp-1', measured_at: '2026-12-12T22:00:00Z', medical_measured_at: '2026-12-12T22:00:05Z', bp_measured_at: '2026-12-12T20:15:00Z', systolic: 144, diastolic: 96, pulse: 102, temperature: 36.6 },
+  // 写した血圧・体温は許容幅外 → 許容幅外は「あり」
+  { id: 'c-copied-hot', employee_id: 'emp-1', measured_at: '2026-12-11T22:00:00Z', medical_measured_at: null, bp_measured_at: '2026-12-11T20:00:00Z', systolic: 144, diastolic: 96, pulse: 102, temperature: 37.5 },
+  // その場で測った血圧 (bp_measured_at が medical_measured_at と同じ時刻。書き方が違っても同じ)
+  { id: 'c-same', employee_id: 'emp-1', measured_at: '2026-12-10T22:00:00Z', medical_measured_at: '2026-12-10T22:00:30Z', bp_measured_at: '2026-12-11T07:00:30+09:00', systolic: 122, diastolic: 81, pulse: 66, temperature: 36.5 },
+  // その場で測った血圧 (bp_measured_at が null)
+  { id: 'c-null', employee_id: 'emp-1', measured_at: '2026-12-09T22:00:00Z', medical_measured_at: '2026-12-09T22:01:00Z', bp_measured_at: null, systolic: 118, diastolic: 79, pulse: 64, temperature: null },
+  // 血圧の無い行
+  { id: 'c-nobp', employee_id: 'emp-1', measured_at: '2026-12-08T22:00:00Z', medical_measured_at: '2026-12-08T22:00:00Z', bp_measured_at: '2026-12-08T21:00:00Z', systolic: null, diastolic: null, pulse: null, temperature: 36.4 },
+]
+
 type W = Awaited<ReturnType<typeof mountSuspended>>
 
 /** 名前で検索して選ぶ ('' なら選択を外す) */
@@ -104,6 +118,39 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
     expect(rows[2]!.find('[data-testid="history-temperature"]').text()).toBe('-')
     expect(rows[3]!.find('[data-testid="history-systolic"] span').text()).toBe('+5')
     expect(rows[3]!.find('[data-testid="history-excluded"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('点呼に写した測定台の血圧は血圧・脈拍・差を出さず、測り方「測定台で事前測定」と測った日時 (日本時間) を出す', async () => {
+    vi.mocked(getMeasurements).mockResolvedValue({ measurements: COPIED_MS } as never)
+    const wrapper = await mountWith()
+    await choose(wrapper, '山田太郎')
+    expect(wrapper.findAll('thead th').map(t => t.text()).slice(-2)).toEqual(['血圧の測り方', '血圧の測定日時'])
+    const rows = wrapper.findAll('[data-testid="history-row"]')
+    expect(rows).toHaveLength(5)
+    const [copied, hot, same, nul, nobp] = rows
+    // 写した血圧: 値・差は空、体温と差はそのまま
+    expect(copied!.find('[data-testid="history-systolic"]').text()).toBe('-')
+    expect(copied!.find('[data-testid="history-diastolic"]').text()).toBe('-')
+    expect(copied!.findAll('td')[4]!.text()).toBe('-')
+    expect(copied!.text()).not.toContain('144')
+    expect(copied!.text()).not.toContain('102')
+    expect(copied!.find('[data-testid="history-temperature"]').text()).toBe('36.6 +0.1')
+    expect(copied!.find('[data-testid="history-bp-method"]').text()).toBe('測定台で事前測定')
+    expect(copied!.find('[data-testid="history-bp-at"]').text()).toBe('2026-12-13 05:15:00')
+    expect(hot!.find('[data-testid="history-temperature"] span').classes()).toContain('text-red-600')
+    expect(hot!.find('[data-testid="history-bp-at"]').text()).toBe('2026-12-12 05:00:00')
+    // その場で測った血圧: 今までどおり値と差、測った日時は medical_measured_at
+    expect(same!.find('[data-testid="history-systolic"]').text()).toBe('122 +2')
+    expect(same!.findAll('td')[4]!.text()).toBe('66')
+    expect(same!.find('[data-testid="history-bp-method"]').text()).toBe('その場で測定')
+    expect(same!.find('[data-testid="history-bp-at"]').text()).toBe('2026-12-11 07:00:30')
+    expect(nul!.find('[data-testid="history-diastolic"]').text()).toBe('79 -1')
+    expect(nul!.find('[data-testid="history-bp-method"]').text()).toBe('その場で測定')
+    expect(nul!.find('[data-testid="history-bp-at"]').text()).toBe('2026-12-10 07:01:00')
+    // 血圧の無い行: 2 列とも空
+    expect(nobp!.find('[data-testid="history-bp-method"]').text()).toBe('')
+    expect(nobp!.find('[data-testid="history-bp-at"]').text()).toBe('')
     wrapper.unmount()
   })
 
@@ -236,6 +283,38 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       expect(createBaseline).toHaveBeenCalledWith({
         employee_id: 'emp-3', baseline_temperature: 36.2, diastolic_tolerance: 12, temperature_tolerance: 0.5,
       })
+      wrapper.unmount()
+    })
+
+    it('写した血圧は候補の血圧・回数に数えず、元の測定台の行で 1 回だけ数える。体温は写した行の分も数える', async () => {
+      vi.mocked(getMeasurements).mockResolvedValue({
+        measurements: [
+          // 測定台で測った元の行 (その場で測定)
+          done('orig', '2026-12-10T20:00:00Z', { medical_measured_at: '2026-12-10T20:00:00Z', bp_measured_at: null, systolic: 144, diastolic: 96, pulse: 102, temperature: null }),
+          // 点呼に写した行 3 つ (同じ値)
+          ...['2026-12-10T22:00:00Z', '2026-12-11T22:00:00Z', '2026-12-12T22:00:00Z'].map((at, i) =>
+            done(`cp${i}`, at, { medical_measured_at: at, bp_measured_at: '2026-12-10T20:00:00Z', systolic: 144, diastolic: 96, pulse: 102, temperature: 36.4 + i / 10 })),
+          // その場で測った行
+          done('own', '2026-12-09T22:00:00Z', { medical_measured_at: '2026-12-09T22:00:00Z', bp_measured_at: null, systolic: 120, diastolic: 80, temperature: 36.8 }),
+        ],
+      } as never)
+      const wrapper = await mountWith([])
+      await choose(wrapper, '鈴木花子')
+      await wrapper.find('[data-testid="history-draft-all"]').trigger('click')
+      // 血圧: orig(144/96) と own(120/80) → 132/88。体温: 36.4, 36.5, 36.6, 36.8 → 36.55 → 36.6
+      expect(wrapper.find('[data-testid="history-form-counts"]').text()).toBe('(血圧 2 回・体温 4 回から)')
+      expect(input(wrapper, 'systolic').value).toBe('132')
+      expect(input(wrapper, 'diastolic').value).toBe('88')
+      expect(input(wrapper, 'temperature').value).toBe('36.6')
+      await wrapper.find('[data-testid="history-form-cancel"]').trigger('click')
+
+      // 選択式も同じ (写した行 3 つ + 元の行 1 つ → 血圧 1 回・体温 3 回)
+      for (const row of wrapper.findAll('[data-testid="history-row"]').slice(0, 4)) await row.find('[data-testid="history-pick"]').trigger('change')
+      await wrapper.find('[data-testid="history-draft-picked"]').trigger('click')
+      expect(wrapper.find('[data-testid="history-form-counts"]').text()).toBe('(血圧 1 回・体温 3 回から)')
+      expect(input(wrapper, 'systolic').value).toBe('144')
+      expect(input(wrapper, 'diastolic').value).toBe('96')
+      expect(input(wrapper, 'temperature').value).toBe('36.5')
       wrapper.unmount()
     })
 
@@ -373,7 +452,7 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
   })
 
   describe('CSV (Refs yhonda-ohishi-alc/alc-app#676)', () => {
-    const HEADER = ['社員番号', '氏名', '測定日時', '最高血圧', '最高血圧の平時', '最高血圧の差', '最低血圧', '最低血圧の平時', '最低血圧の差', '脈拍', '体温', '体温の平時', '体温の差', '許容幅外', '外した']
+    const HEADER = ['社員番号', '氏名', '測定日時', '最高血圧', '最高血圧の平時', '最高血圧の差', '最低血圧', '最低血圧の平時', '最低血圧の差', '脈拍', '体温', '体温の平時', '体温の差', '許容幅外', '外した', '血圧の測り方', '血圧の測定日時']
     const CODED = [{ id: 'emp-1', name: '山田太郎', code: '0012' }, { id: 'emp-2', name: '鈴木花子', code: '0003' }]
     const B2 = { ...BASELINE, id: 'b-2', employee_id: 'emp-2', baseline_systolic: 110, baseline_diastolic: 70, baseline_temperature: 36.0 }
     const mine = (m: object) => ({ employee_id: 'emp-1', ...m })
@@ -430,10 +509,10 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       await wrapper.find('[data-testid="history-csv"]').trigger('click')
       expect(csvRows()).toEqual([
         HEADER,
-        ['0012', '山田太郎', '2026-12-11 08:30:00', 135, 120, '+15', 78, 80, '-2', 72, 37.1, 36.5, '+0.6', 'あり', ''],
-        ['0012', '山田太郎', '2026-12-05 09:00:00', 180, 120, '', 110, 80, '', 90, 36.5, 36.5, '+0.0', '', '外した'],
-        ['0012', '山田太郎', '2026-12-03 09:00:00', null, 120, '', 95, 80, '+15', null, null, 36.5, '', 'あり', ''],
-        ['0012', '山田太郎', '2026-12-01 09:00:00', 125, 120, '+5', 80, 80, '+0', 70, null, 36.5, '', '', ''],
+        ['0012', '山田太郎', '2026-12-11 08:30:00', 135, 120, '+15', 78, 80, '-2', 72, 37.1, 36.5, '+0.6', 'あり', '', 'その場で測定', '2026-12-11 08:30:00'],
+        ['0012', '山田太郎', '2026-12-05 09:00:00', 180, 120, '', 110, 80, '', 90, 36.5, 36.5, '+0.0', '', '外した', 'その場で測定', '2026-12-05 09:00:00'],
+        ['0012', '山田太郎', '2026-12-03 09:00:00', null, 120, '', 95, 80, '+15', null, null, 36.5, '', 'あり', '', 'その場で測定', '2026-12-03 09:00:00'],
+        ['0012', '山田太郎', '2026-12-01 09:00:00', 125, 120, '+5', 80, 80, '+0', 70, null, 36.5, '', '', '', 'その場で測定', '2026-12-01 09:00:00'],
       ])
       expect(saveCsv).toHaveBeenCalledWith('CSV', '血圧体温_0012_2026-12-14.csv')
       wrapper.unmount()
@@ -444,8 +523,35 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       const wrapper = await mountWith([])
       await choose(wrapper, '山田太郎')
       await wrapper.find('[data-testid="history-csv"]').trigger('click')
-      expect(csvRows()[1]).toEqual([undefined, '山田太郎', '2026-12-10 09:00:00', 130, '', '', 85, '', '', 60, 36.8, '', '', '', ''])
+      expect(csvRows()[1]).toEqual([undefined, '山田太郎', '2026-12-10 09:00:00', 130, '', '', 85, '', '', 60, 36.8, '', '', '', '', 'その場で測定', '2026-12-10 09:00:00'])
       expect(saveCsv).toHaveBeenCalledWith('CSV', '血圧体温_山田太郎_2026-12-14.csv')
+      wrapper.unmount()
+    })
+
+    const COPIED_ROWS = [
+      ['0012', '山田太郎', '2026-12-13 07:00:00', '', '', '', '', '', '', '', 36.6, 36.5, '+0.1', '', '', '測定台で事前測定', '2026-12-13 05:15:00'],
+      ['0012', '山田太郎', '2026-12-12 07:00:00', '', '', '', '', '', '', '', 37.5, 36.5, '+1.0', 'あり', '', '測定台で事前測定', '2026-12-12 05:00:00'],
+      ['0012', '山田太郎', '2026-12-11 07:00:00', 122, 120, '+2', 81, 80, '+1', 66, 36.5, 36.5, '+0.0', '', '', 'その場で測定', '2026-12-11 07:00:30'],
+      ['0012', '山田太郎', '2026-12-10 07:00:00', 118, 120, '-2', 79, 80, '-1', 64, null, 36.5, '', '', '', 'その場で測定', '2026-12-10 07:01:00'],
+      ['0012', '山田太郎', '2026-12-09 07:00:00', null, 120, '', null, 80, '', null, 36.4, 36.5, '-0.1', '', '', '', ''],
+    ]
+
+    it('1 人分: 写した血圧は血圧・脈拍・平時・差が空で許容幅外は体温だけで見る。測り方・測定日時を末尾に出す', async () => {
+      vi.mocked(getMeasurements).mockResolvedValue({ measurements: COPIED_MS } as never)
+      const wrapper = await mountWith([BASELINE], CODED)
+      await choose(wrapper, '山田太郎')
+      await csvBtn(wrapper).trigger('click')
+      expect(csvRows()).toEqual([HEADER, ...COPIED_ROWS])
+      wrapper.unmount()
+    })
+
+    it('全員分: 写した血圧の扱いは 1 人分と同じ', async () => {
+      vi.mocked(getMeasurements).mockResolvedValueOnce({ measurements: COPIED_MS, total: COPIED_MS.length } as never)
+      const wrapper = await mountWith([BASELINE], CODED)
+      await wrapper.find('[data-testid="history-all-csv"]').trigger('click')
+      await flush()
+      // 全員分は古い順
+      expect(csvRows()).toEqual([HEADER, ...[...COPIED_ROWS].reverse()])
       wrapper.unmount()
     })
 
@@ -468,11 +574,11 @@ describe('HealthRecordHistory — 過去の血圧・体温の記録', () => {
       expect(getMeasurements).toHaveBeenCalledTimes(2)
       expect(csvRows()).toEqual([
         HEADER,
-        ['0003', '鈴木花子', '2026-12-09 09:00:00', null, 110, '', null, 70, '', undefined, 36.6, 36, '+0.6', 'あり', ''],
-        ['0012', '山田太郎', '2026-12-02 09:00:00', null, 120, '', null, 80, '', undefined, 36.4, 36.5, '-0.1', '', ''],
-        ['0012', '山田太郎', '2026-12-10 09:00:00', 121, 120, '+1', 80, 80, '+0', undefined, null, 36.5, '', '', ''],
+        ['0003', '鈴木花子', '2026-12-09 09:00:00', null, 110, '', null, 70, '', undefined, 36.6, 36, '+0.6', 'あり', '', '', ''],
+        ['0012', '山田太郎', '2026-12-02 09:00:00', null, 120, '', null, 80, '', undefined, 36.4, 36.5, '-0.1', '', '', '', ''],
+        ['0012', '山田太郎', '2026-12-10 09:00:00', 121, 120, '+1', 80, 80, '+0', undefined, null, 36.5, '', '', '', 'その場で測定', '2026-12-10 09:00:00'],
         // 一覧に無い乗務員 (退職等) は社員番号・氏名・平時が空
-        [undefined, undefined, '2026-12-03 09:00:00', 140, '', '', 90, '', '', 80, null, '', '', '', ''],
+        [undefined, undefined, '2026-12-03 09:00:00', 140, '', '', 90, '', '', 80, null, '', '', '', '', 'その場で測定', '2026-12-03 09:00:00'],
       ])
       expect(saveCsv).toHaveBeenCalledWith('CSV', '血圧体温_全員_2026-11-14_2026-12-14.csv')
       expect(wrapper.find('[data-testid="history-all-truncated"]').exists()).toBe(false)
