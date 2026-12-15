@@ -9,6 +9,7 @@
  * 企業設定の「体温・血圧が平時の範囲外のときの動き」が ① 中断 以外なら「中断」を、③ 中止なら「再開」も出さない
  * (画面で隠すだけ。サーバーは今までどおり受け付ける。Refs yhonda-ohishi-alc/alc-app#676)。
  * 中断中で運行管理者が再開していなければ「中断で終了」も出す (再開せずに中断のまま終える。③ 中止でも出す)。
+ * 押したらすぐ送る (入力欄は開かない。氏名はログイン中の利用者名を載せ、席の鍵だけなら省く)。
  * 終えた中断 (`interrupt_closed_at` がある。③ 中止の中断はサーバーが中断と同時に終える) は「中断で終了」
  * (氏名があれば「(運行管理者: 氏名)」を添える) だけを出す (Refs yhonda-ohishi-alc/alc-app#676)。
  * 送り方は `'tenko-monitor'` (運行管理者席の鍵でも通る口。auth-worker の許可表と対)。
@@ -38,12 +39,10 @@ const closed = computed(() => Boolean(props.session?.interrupt_closed_at))
 const closedByName = computed(() => props.session?.interrupt_closed_by_name)
 
 /** 開いている入力欄 */
-const mode = ref<'' | 'interrupt' | 'resume' | 'close' | 'cancel'>('')
+const mode = ref<'' | 'interrupt' | 'resume' | 'cancel'>('')
 const interruptReason = ref('')
 const resumeReason = ref('')
 const resumeByName = ref('')
-const closeReason = ref('')
-const closeByName = ref('')
 const cancelReason = ref('')
 const cancelAlternative = ref('')
 
@@ -51,12 +50,6 @@ function startResume() {
   mode.value = 'resume'
   resumeReason.value = ''
   resumeByName.value = user.value?.name ?? ''
-}
-
-function startClose() {
-  mode.value = 'close'
-  closeReason.value = ''
-  closeByName.value = user.value?.name ?? ''
 }
 
 function startCancel() {
@@ -113,12 +106,11 @@ function handleResume() {
   }, 'tenko-monitor'), '再開エラー', '再開しました')
 }
 
+/** 「中断で終了」は押したらすぐ送る。氏名はログイン中の利用者名 (無ければ欄ごと省く)、理由は送らない */
 function handleClose() {
-  if (!closeByName.value.trim()) return
-  return run(() => closeInterruptedTenkoSession(props.sessionId, {
-    reason: closeReason.value.trim() || undefined,
-    closed_by_name: closeByName.value.trim(),
-  }, 'tenko-monitor'), '中断の終了エラー', '中断で終了しました')
+  const name = user.value?.name?.trim()
+  return run(() => closeInterruptedTenkoSession(props.sessionId, name ? { closed_by_name: name } : {}, 'tenko-monitor'),
+    '中断の終了エラー', '中断で終了しました')
 }
 
 function handleCancel() {
@@ -142,12 +134,6 @@ function handleCancel() {
       <button :disabled="!resumeReason.trim() || !resumeByName.trim()" class="px-2 py-1 bg-green-600 text-white rounded text-xs disabled:opacity-50" @click="handleResume">再開</button>
       <button class="px-2 py-1 bg-gray-200 text-gray-700 rounded text-xs" @click="mode = ''">取消</button>
     </template>
-    <template v-else-if="mode === 'close'">
-      <input v-model="closeReason" type="text" placeholder="理由 (任意)" data-testid="close-reason" class="px-2 py-1 border border-gray-300 rounded text-xs w-24">
-      <input v-model="closeByName" type="text" placeholder="中断を終えた運行管理者の氏名" data-testid="close-by-name" class="px-2 py-1 border border-gray-300 rounded text-xs w-40">
-      <button :disabled="!closeByName.trim()" data-testid="tenko-session-close-confirm" class="px-2 py-1 bg-gray-700 text-white rounded text-xs disabled:opacity-50" @click="handleClose">終了</button>
-      <button class="px-2 py-1 bg-gray-200 text-gray-700 rounded text-xs" @click="mode = ''">取消</button>
-    </template>
     <template v-else-if="mode === 'cancel'">
       <input v-model="cancelReason" type="text" placeholder="理由 (任意)" class="px-2 py-1 border border-gray-300 rounded text-xs w-24">
       <textarea v-model="cancelAlternative" rows="1" placeholder="代替措置の内容 (任意)" data-testid="cancel-alternative" class="px-2 py-1 border border-gray-300 rounded text-xs w-36" />
@@ -162,7 +148,7 @@ function handleCancel() {
       <span v-else-if="managerResumed" class="px-2 py-1 text-green-700 text-xs" data-testid="tenko-session-resumed">再開済み (運行管理者: {{ resumedByName }})</span>
       <template v-else>
         <button v-if="showResume" data-testid="tenko-session-resume" class="px-2 py-1 text-green-600 hover:bg-green-50 rounded text-xs" @click="startResume">再開</button>
-        <button data-testid="tenko-session-close" class="px-2 py-1 text-gray-700 hover:bg-gray-100 rounded text-xs" @click="startClose">中断で終了</button>
+        <button data-testid="tenko-session-close" class="px-2 py-1 text-gray-700 hover:bg-gray-100 rounded text-xs" @click="handleClose">中断で終了</button>
       </template>
       <button v-if="!closed" class="px-2 py-1 text-red-600 hover:bg-red-50 rounded text-xs" @click="startCancel">キャンセル</button>
     </template>
