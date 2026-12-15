@@ -368,6 +368,10 @@ path = "app/utils/tenko-type.ts"
 branches = true
 
 [[files]]
+path = "app/utils/tenko-csv-header.ts"
+branches = true
+
+[[files]]
 path = "app/utils/page-update.ts"
 branches = true
 
