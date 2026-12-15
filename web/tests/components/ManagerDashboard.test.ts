@@ -236,3 +236,39 @@ describe('ManagerDashboard — initialTab と update:tab', () => {
     wrapper.unmount()
   })
 })
+
+// 点呼タブのいちばん上に「運行管理者の確認待ちの中断」を置き、どちらで操作しても他を引き直す (Refs #676)
+describe('ManagerDashboard — 点呼タブの確認待ちの中断', () => {
+  const refreshes = { unconfirmed: vi.fn(), summary: vi.fn(), viewer: vi.fn() }
+  const stub = (name: string, testid: string, refresh: () => void) => ({
+    name,
+    emits: ['changed'],
+    setup(_p: unknown, { expose }: { expose: (e: Record<string, unknown>) => void }) { expose({ refresh }) },
+    template: `<div data-testid="${testid}" />`,
+  })
+  const stubs = {
+    TenkoUnconfirmedInterrupts: stub('TenkoUnconfirmedInterrupts', 'stub-unconfirmed', refreshes.unconfirmed),
+    TenkoDashboardSummary: stub('TenkoDashboardSummary', 'stub-summary', refreshes.summary),
+    HubMeasurementsViewer: stub('HubMeasurementsViewer', 'stub-viewer', refreshes.viewer),
+  }
+
+  beforeEach(() => vi.clearAllMocks())
+
+  it('確認待ちの中断が要約より上にあり、操作すると要約と一覧を、一覧の操作では要約と確認待ちを引き直す', async () => {
+    const wrapper = await mountSuspended(ManagerDashboard, { props: { initialTab: 'tenko' }, global: { stubs } })
+    await flush()
+    const order = wrapper.findAll('[data-testid^="stub-"]').map(e => e.attributes('data-testid'))
+    expect(order).toEqual(['stub-unconfirmed', 'stub-summary', 'stub-viewer'])
+
+    wrapper.findComponent({ name: 'TenkoUnconfirmedInterrupts' }).vm.$emit('changed')
+    expect(refreshes.summary).toHaveBeenCalledTimes(1)
+    expect(refreshes.viewer).toHaveBeenCalledTimes(1)
+    expect(refreshes.unconfirmed).not.toHaveBeenCalled()
+
+    wrapper.findComponent({ name: 'HubMeasurementsViewer' }).vm.$emit('changed')
+    expect(refreshes.summary).toHaveBeenCalledTimes(2)
+    expect(refreshes.unconfirmed).toHaveBeenCalledTimes(1)
+    expect(refreshes.viewer).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+})

@@ -9,6 +9,8 @@ const props = defineProps<{
 }>()
 
 const tenkoDashboardSummaryRef = ref<{ refresh: () => void } | null>(null)
+const tenkoMeasurementsViewerRef = ref<{ refresh: () => void } | null>(null)
+const tenkoUnconfirmedInterruptsRef = ref<{ refresh: () => void } | null>(null)
 
 const tabs: { key: TabKey, label: string }[] = [
   { key: 'employees', label: '乗務員' },
@@ -106,8 +108,18 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
       </div>
 
       <div v-if="activeTab === 'tenko'" class="space-y-4">
+        <!-- 運行管理者の確認待ちの中断 (0 件なら出ない)。操作したら要約と一覧も引き直す (Refs #676) -->
+        <TenkoUnconfirmedInterrupts
+          ref="tenkoUnconfirmedInterruptsRef"
+          @changed="tenkoDashboardSummaryRef?.refresh(); tenkoMeasurementsViewerRef?.refresh()"
+        />
         <TenkoDashboardSummary ref="tenkoDashboardSummaryRef" />
-        <HubMeasurementsViewer scope="tenko" manager @changed="tenkoDashboardSummaryRef?.refresh()" />
+        <HubMeasurementsViewer
+          ref="tenkoMeasurementsViewerRef"
+          scope="tenko"
+          manager
+          @changed="tenkoDashboardSummaryRef?.refresh(); tenkoUnconfirmedInterruptsRef?.refresh()"
+        />
       </div>
 
       <div v-if="activeTab === 'remote_tenko'">
