@@ -347,7 +347,7 @@ onMounted(() => { loadEmployees(); fetchData() })
               </td>
               <td class="px-4 py-3 text-gray-700">{{ s.responsible_manager_name }}</td>
               <td class="px-4 py-3 text-center" @click.stop>
-                <TenkoSessionActions :session-id="s.id" :status="s.status" @done="onActionDone" @error="onActionError" />
+                <TenkoSessionActions :session-id="s.id" :status="s.status" :session="s" @done="onActionDone" @error="onActionError" />
               </td>
             </tr>
           </tbody>

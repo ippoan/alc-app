@@ -56,6 +56,31 @@ describe('TenkoSessionActions', () => {
     w.unmount()
   })
 
+  it('★ 運行管理者が再開した中断は「再開」の代わりに「再開済み (運行管理者: 氏名)」を出し、キャンセルは残す (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+    const w = await mountSuspended(TenkoSessionActions, {
+      props: { sessionId: 's1', status: 'interrupted', session: { resumed_by_name: '運行 太郎', resume_identity_method: null } },
+    })
+    expect(w.find('[data-testid="tenko-session-resumed"]').text()).toBe('再開済み (運行管理者: 運行 太郎)')
+    expect(btn(w, '再開')).toBeUndefined()
+    expect(btn(w, 'キャンセル')).toBeDefined()
+    w.unmount()
+  })
+
+  it('再開されていない中断・運転者が続け済みの中断・進行中の点呼は今まで通り', async () => {
+    for (const session of [null, { resumed_by_name: null, resume_identity_method: null }, { resumed_by_name: '運行 太郎', resume_identity_method: 'vein' as const }]) {
+      const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted', session } })
+      expect(w.find('[data-testid="tenko-session-resumed"]').exists()).toBe(false)
+      expect(btn(w, '再開')).toBeDefined()
+      w.unmount()
+    }
+    const w = await mountSuspended(TenkoSessionActions, {
+      props: { sessionId: 's1', status: 'medical_pending', session: { resumed_by_name: '運行 太郎', resume_identity_method: null } },
+    })
+    expect(w.find('[data-testid="tenko-session-resumed"]').exists()).toBe(false)
+    expect(btn(w, '中断')).toBeDefined()
+    w.unmount()
+  })
+
   it('失敗は error で返し、入力欄は開いたまま (Error でなければ既定の文)', async () => {
     const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted' } })
     resumeMock.mockRejectedValueOnce(new Error('再開できません'))

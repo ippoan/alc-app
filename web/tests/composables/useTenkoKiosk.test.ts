@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { ref, nextTick, effectScope } from 'vue'
+import { ref, nextTick } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import type { TenkoSchedule, TenkoSession, SafetyJudgment } from '~/types'
 import { FETCH_TIMEOUT_MESSAGE_WRITE } from '~/utils/fetch-timeout'
@@ -40,10 +40,10 @@ vi.mock('~/utils/equipment-failure-report', async () => ({
 }))
 
 import {
-  useTenkoKiosk, RESUMABLE_TENKO_STATUSES,
+  useTenkoKiosk,
   KIOSK_SELF_RESUME_REASON, MANAGER_RESUME_REQUIRED_MESSAGE, MEDICAL_EXPIRED_MESSAGE, TEMPERATURE_REQUIRED_MESSAGE, SESSION_NOT_RESUMABLE_MESSAGE, STAND_BP_MISSING_REASON,
   BP_OVER_TOLERANCE_REASON, TEMPERATURE_OVER_TOLERANCE_REASON,
-  isVitalsInterrupted, VITALS_RESUME_POLL_MS, VITALS_ESCALATE_FAILED_MESSAGE,
+  isVitalsInterrupted, VITALS_ESCALATE_FAILED_MESSAGE,
 } from '~/composables/useTenkoKiosk'
 import {
   getPendingSchedules,
@@ -1887,6 +1887,52 @@ describe('useTenkoKiosk', () => {
       expect(k.step.value).toBe('schedule_select')
     })
 
+    it('★ 中断中 (interrupted) の 1 本だけを引く (子で続けるので、ほかの status は self-resume が断る)', async () => {
+      const k = useTenkoKiosk({ allowResume: true })
+      await k.identifyEmployee('emp-1', '田中')
+      expect(listTenkoSessions).toHaveBeenCalledTimes(1)
+      expect(listTenkoSessions).toHaveBeenCalledWith({ employee_id: 'emp-1', status: 'interrupted' })
+    })
+
+    it('★ 候補は運行管理者が再開し、まだ続き (子) が無い中断だけ。アルコール測定済みでも出す。新しいものから並ぶ', async () => {
+      serveByStatus([
+        managedSession({ id: 'old', status: 'interrupted', started_at: '2026-03-30T08:00:00Z' }),
+        managedSession({ id: 'none', status: 'interrupted', started_at: null }),
+        managedSession({ id: 'new', status: 'interrupted', started_at: '2026-03-31T22:52:00Z', alcohol_tested_at: '2026-03-31T22:53:00Z' }),
+        // 続きを作り済み
+        managedSession({ id: 'continued', status: 'interrupted', child_session_id: 'child-1' }),
+        // 運転者が続け済み (古い作り)
+        managedSession({ id: 'self', status: 'interrupted', resume_identity_method: 'vein' }),
+        // 遠隔点呼で始めた中断は自動点呼のタブに出さない
+        managedSession({ id: 'remote', status: 'interrupted', tenko_method: '遠隔点呼', schedule_id: null }),
+        // 運行管理者がまだ再開していない → 再開待ちの欄へ
+        makeSession({ id: 'waiting', status: 'interrupted' }),
+        makeSession({ id: 'waiting-done', status: 'interrupted', child_session_id: 'child-2' }),
+      ])
+      const k = useTenkoKiosk({ allowResume: true })
+      await k.identifyEmployee('emp-1', '田中')
+      expect(k.resumableSessions.value.map(s => s.id)).toEqual(['new', 'old', 'none'])
+      expect(k.interruptedSessions.value.map(s => s.id)).toEqual(['waiting'])
+    })
+
+    it('照会が返した行に interrupted 以外が混ざっても候補にしない', async () => {
+      vi.mocked(listTenkoSessions).mockResolvedValue(page([managedSession({ id: 'x', status: 'medical_pending' })]))
+      const k = useTenkoKiosk({ allowResume: true })
+      await k.identifyEmployee('emp-1', '田中')
+      expect(k.resumableSessions.value).toEqual([])
+      expect(k.interruptedSessions.value).toEqual([])
+    })
+
+    it('次の乗務員に前の候補を引きずらない', async () => {
+      serveByStatus([managedSession({ id: 'sess-stuck', status: 'interrupted' })])
+      const k = useTenkoKiosk({ allowResume: true })
+      await k.identifyEmployee('emp-1', '田中')
+      expect(k.resumableSessions.value).toHaveLength(1)
+      vi.mocked(listTenkoSessions).mockResolvedValue(page([]))
+      await k.identifyEmployee('emp-2', '佐藤')
+      expect(k.resumableSessions.value).toEqual([])
+    })
+
     it('★ 未完了が無い乗務員では、いままでどおり予定一覧だけが出る', async () => {
       vi.mocked(getPendingSchedules).mockResolvedValue([makeSchedule()])
       const k = useTenkoKiosk({ allowResume: true })
@@ -1894,79 +1940,6 @@ describe('useTenkoKiosk', () => {
       expect(k.step.value).toBe('schedule_select')
       expect(k.pendingSchedules.value).toHaveLength(1)
       expect(k.resumableSessions.value).toEqual([])
-    })
-
-    it('★ アルコール未測定の status だけを、status ごとに 1 回ずつ引く', async () => {
-      const stuck = managedSession({ id: 'sess-stuck', status: 'medical_pending', started_at: '2026-03-31T22:52:00Z' })
-      serveByStatus([stuck])
-
-      const k = useTenkoKiosk({ allowResume: true })
-      await k.identifyEmployee('emp-1', '田中')
-
-      expect(listTenkoSessions).toHaveBeenCalledTimes(RESUMABLE_TENKO_STATUSES.length)
-      for (const status of RESUMABLE_TENKO_STATUSES) {
-        expect(listTenkoSessions).toHaveBeenCalledWith({ employee_id: 'emp-1', status })
-      }
-      expect(k.resumableSessions.value).toEqual([stuck])
-    })
-
-    it('★ interrupted / completed / cancelled は再開候補に出ない', async () => {
-      // サーバが返し得る全 status を用意しても、問い合わせる status に無いものは出ない
-      const rows = [
-        managedSession({ id: 'a', status: 'interrupted' }),
-        managedSession({ id: 'b', status: 'completed' }),
-        managedSession({ id: 'c', status: 'cancelled' }),
-        managedSession({ id: 'd', status: 'medical_pending' }),
-      ]
-      serveByStatus(rows)
-
-      const k = useTenkoKiosk({ allowResume: true })
-      await k.identifyEmployee('emp-1', '田中')
-
-      expect(RESUMABLE_TENKO_STATUSES).not.toContain('interrupted')
-      expect(RESUMABLE_TENKO_STATUSES).not.toContain('completed')
-      expect(RESUMABLE_TENKO_STATUSES).not.toContain('cancelled')
-      expect(k.resumableSessions.value.map(s => s.id)).toEqual(['d'])
-    })
-
-    it('★ 自動点呼のタブは、遠隔点呼で始めた途中の点呼を候補に出さない', async () => {
-      serveByStatus([
-        managedSession({ id: 'auto', status: 'medical_pending', tenko_method: '自動点呼' }),
-        managedSession({ id: 'remote', status: 'medical_pending', tenko_method: '遠隔点呼', schedule_id: null }),
-      ])
-      const k = useTenkoKiosk({ allowResume: true })
-      await k.identifyEmployee('emp-1', '田中')
-      expect(k.resumableSessions.value.map(s => s.id)).toEqual(['auto'])
-    })
-
-    it('★ アルコール測定済み (instruction_pending / report_pending) も候補に出ない', async () => {
-      expect(RESUMABLE_TENKO_STATUSES).not.toContain('instruction_pending')
-      expect(RESUMABLE_TENKO_STATUSES).not.toContain('report_pending')
-    })
-
-    it('status は合っていても alcohol_tested_at が入っている行は落とす', async () => {
-      serveByStatus([
-        managedSession({ id: 'measured', status: 'medical_pending', alcohol_tested_at: '2026-03-31T22:00:00Z' }),
-        managedSession({ id: 'clean', status: 'medical_pending' }),
-      ])
-
-      const k = useTenkoKiosk({ allowResume: true })
-      await k.identifyEmployee('emp-1', '田中')
-
-      expect(k.resumableSessions.value.map(s => s.id)).toEqual(['clean'])
-    })
-
-    it('新しいものから並ぶ (started_at が無い行は最後)', async () => {
-      serveByStatus([
-        managedSession({ id: 'old', status: 'medical_pending', started_at: '2026-03-30T08:00:00Z' }),
-        managedSession({ id: 'none', status: 'self_declaration_pending', started_at: null }),
-        managedSession({ id: 'new', status: 'daily_inspection_pending', started_at: '2026-03-31T22:52:00Z' }),
-      ])
-
-      const k = useTenkoKiosk({ allowResume: true })
-      await k.identifyEmployee('emp-1', '田中')
-
-      expect(k.resumableSessions.value.map(s => s.id)).toEqual(['new', 'old', 'none'])
     })
 
     it('★ 照会が全部落ちても本人特定は止めず、予定一覧は今までどおり出る', async () => {
@@ -1982,37 +1955,12 @@ describe('useTenkoKiosk', () => {
       expect(k.resumableSessions.value).toEqual([])
     })
 
-    it('一部の status だけ落ちたら、取れた分だけ出す', async () => {
-      const stuck = managedSession({ id: 'sess-stuck', status: 'medical_pending' })
-      vi.mocked(listTenkoSessions).mockImplementation(async (filter) => {
-        if (filter?.status === 'medical_pending') return page([stuck])
-        throw new Error('network')
-      })
-
-      const k = useTenkoKiosk({ allowResume: true })
-      await k.identifyEmployee('emp-1', '田中')
-
-      expect(k.error.value).toBeNull()
-      expect(k.resumableSessions.value).toEqual([stuck])
-    })
-
     it('予定取得が落ちたときは今までどおり error を出す (再開の照会は道連れにしない)', async () => {
       vi.mocked(getPendingSchedules).mockRejectedValue(new Error('network'))
       const k = useTenkoKiosk({ allowResume: true })
       await k.identifyEmployee('emp-1', '田中')
       expect(k.error.value).toBe('network')
       expect(k.step.value).not.toBe('schedule_select')
-      expect(k.resumableSessions.value).toEqual([])
-    })
-
-    it('次の乗務員に前の候補を引きずらない', async () => {
-      const stuck = managedSession({ id: 'sess-stuck', status: 'medical_pending' })
-      serveByStatus([stuck])
-      const k = useTenkoKiosk({ allowResume: true })
-      await k.identifyEmployee('emp-1', '田中')
-      expect(k.resumableSessions.value).toHaveLength(1)
-
-      k.reset()
       expect(k.resumableSessions.value).toEqual([])
     })
 
@@ -2260,10 +2208,10 @@ describe('useTenkoKiosk', () => {
 
     // ----- 測定の有効時間 (業務前 八) -----
 
-    it('★ 再開したら有効時間切れで medical_pending に戻された → 体温・血圧の測り直しの段へ、理由つき', async () => {
-      const stuck = makeSession({ id: 'sess-stuck', status: 'daily_inspection_pending' })
+    it('★ 子が有効時間切れで medical_pending から始まった (中断した段は自己申告の後) → 体温・血圧の測り直しの段へ、理由つき', async () => {
+      const stuck = makeSession({ id: 'sess-stuck', status: 'interrupted', medical_measured_at: '2026-03-31T20:00:00Z' })
       vi.mocked(selfResumeTenkoSession).mockResolvedValue(
-        makeSession({ id: 'sess-stuck', status: 'medical_pending', resumed_at: RESUMED_AT }),
+        makeSession({ id: 'child-1', parent_session_id: 'sess-stuck', status: 'medical_pending', resumed_at: RESUMED_AT }),
       )
       const k = useTenkoKiosk({ allowResume: true })
       await resume(k, stuck)
@@ -2273,6 +2221,20 @@ describe('useTenkoKiosk', () => {
       expect(k.error.value).toBe(MEDICAL_EXPIRED_MESSAGE)
     })
 
+    it('体温・血圧で中断した点呼の子は測り直しから始まるが、有効時間切れの案内は出さない', async () => {
+      vi.mocked(selfResumeTenkoSession).mockResolvedValue(makeSession({ id: 'child-1', status: 'medical_pending' }))
+      const k = useTenkoKiosk({ allowResume: true })
+      await resume(k, makeSession({
+        status: 'interrupted', tenko_method: '自動点呼', medical_measured_at: '2026-03-31T20:00:00Z',
+        safety_judgment: { status: 'fail', failed_items: ['temperature'], judged_at: '2026-03-31T20:00:00Z', medical_diffs: null },
+      }))
+      await k.onFaceAuthComplete(VEIN_OK)
+      expect(k.step.value).toBe('medical')
+      expect(k.error.value).toBeNull()
+      // 以後の段は子で進める
+      expect(k.session.value?.id).toBe('child-1')
+    })
+
     it('もともと medical_pending の再開では、有効時間切れの案内は出さない', async () => {
       const k = useTenkoKiosk({ allowResume: true })
       await resume(k, makeSession({ status: 'medical_pending' }))
@@ -2280,33 +2242,6 @@ describe('useTenkoKiosk', () => {
 
       expect(k.step.value).toBe('medical')
       expect(k.error.value).toBeNull()
-    })
-
-    it('★ 運行管理者が再開した点呼だけ候補に出す (運転者が自分で止めた点呼は最初からやり直す)', async () => {
-      serveByStatus([
-        managedSession({ id: 'resumed', status: 'daily_inspection_pending' }),
-        makeSession({ id: 'fresh', status: 'medical_pending' }),
-        // resumed_at だけあって氏名が無い = 管理者の再開ではない (古いキオスクの自己再開)
-        makeSession({ id: 'self', status: 'medical_pending', resumed_at: RESUMED_AT }),
-        // 管理者の再開のあと、もう本人確認して続けた点呼 (続けた後に止めたらやり直し)
-        managedSession({ id: 'continued', status: 'self_declaration_pending', resume_identity_method: 'vein' }),
-      ])
-
-      const k = useTenkoKiosk({ allowResume: true })
-      await k.identifyEmployee('emp-1', '田中')
-
-      expect(k.resumableSessions.value.map(s => s.id)).toEqual(['resumed'])
-    })
-
-    it('アルコール測定済みの行は、再開済みかどうかに関わらず候補に出さない', async () => {
-      serveByStatus([
-        makeSession({ id: 'tested', status: 'medical_pending', alcohol_tested_at: '2026-03-31T00:00:00Z' }),
-      ])
-
-      const k = useTenkoKiosk({ allowResume: true })
-      await k.identifyEmployee('emp-1', '田中')
-
-      expect(k.resumableSessions.value).toEqual([])
     })
 
     it('reset() で待っている再開が残らない', async () => {
@@ -2508,7 +2443,7 @@ describe('useTenkoKiosk', () => {
     })
 
     it('★ 再開で有効時間切れ → 車両番号の段を挟んでも、測り直しの案内は体温・血圧の段で出る', async () => {
-      const stuck = makeSession({ status: 'daily_inspection_pending', ...noVehicle })
+      const stuck = makeSession({ status: 'interrupted', medical_measured_at: '2026-03-31T20:00:00Z', ...noVehicle })
       vi.mocked(selfResumeTenkoSession).mockResolvedValue({ ...stuck, status: 'medical_pending' })
       const k = useTenkoKiosk({ allowResume: true })
       await k.resumeSession(stuck)
@@ -2783,77 +2718,88 @@ describe('体温・血圧の許容幅外の中断と運行管理者の再開', (
     expect(k.escalatedToRemote.value).toBe(false)
   })
 
-  it('★ 運行管理者が再開したら指静脈の本人確認へ進め、通れば遠隔点呼として自己申告の段から続ける', async () => {
+  /** 予定の選択の照会 (`listTenkoSessions`) を status ごとに返す */
+  function listByStatus(byStatus: Partial<Record<string, TenkoSession[]>>) {
+    vi.mocked(listTenkoSessions).mockImplementation(async (q) => {
+      const sessions = byStatus[q?.status ?? ''] ?? []
+      return { sessions, total: sessions.length, page: 1, per_page: 50 } as never
+    })
+  }
+  /** アルコール測定済みの印 (アルコールの段は体温・血圧より前) */
+  const TESTED = { alcohol_tested_at: '2026-03-31T22:50:00Z', alcohol_result: 'pass' } as const
+
+  it('★ 中断の画面で待っても運行管理者の再開は見に行かない (キオスクはそこで終わる)', async () => {
     const k = useTenkoKiosk({ allowResume: true })
     await interruptedAtMedical(k)
-    // まだ再開されていない・取れない回は待ち続ける
-    vi.mocked(getTenkoSession).mockResolvedValueOnce(held()).mockRejectedValueOnce(new Error('offline'))
-    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS * 2)
-    expect(k.step.value).toBe('interrupted')
-    expect(getTenkoSession).toHaveBeenCalledWith('sess-1')
-    // 再開された
     vi.mocked(getTenkoSession).mockResolvedValue(resumed())
-    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(getTenkoSession).not.toHaveBeenCalled()
+    expect(k.step.value).toBe('interrupted')
+    expect(k.pendingResume.value).toBeNull()
+  })
+
+  it('★ 予定の選択: 運行管理者が再開した体温・血圧の中断 (アルコール測定済み) は「続きから再開」、再開待ちは別に出す', async () => {
+    vi.useRealTimers()
+    listByStatus({
+      interrupted: [
+        { ...held(), ...TESTED, id: 'vitals', resumed_by_name: '運行 太郎', resumed_at: '2026-03-31T23:05:00Z' },
+        { ...held(), ...TESTED, id: 'held-old', started_at: '2026-03-30T22:00:00Z' },
+        { ...held(), ...TESTED, id: 'held-new', started_at: '2026-03-31T22:00:00Z' },
+        // 遠隔点呼の中断は自動点呼のタブに出さない
+        { ...held(), id: 'held-remote', tenko_method: '遠隔点呼' },
+      ],
+    })
+    const k = useTenkoKiosk({ allowResume: true })
+    await k.identifyEmployee('emp-1', '田中')
+    expect(k.step.value).toBe('schedule_select')
+    expect(k.resumableSessions.value.map(s => s.id)).toEqual(['vitals'])
+    expect(k.interruptedSessions.value.map(s => s.id)).toEqual(['held-new', 'held-old'])
+    // 最初の画面へ戻ると消える
+    k.reset()
+    expect(k.interruptedSessions.value).toEqual([])
+  })
+
+  it('★ 「続きから再開」→ 指静脈 1 回で子の点呼を作り、体温・血圧の測り直しから続ける (その本人確認の方法を渡し、もう一度は求めない)', async () => {
+    vi.useRealTimers()
+    const parent = { ...held(), ...TESTED, resumed_by_name: '運行 太郎', resumed_at: '2026-03-31T23:05:00Z' }
+    listByStatus({ interrupted: [parent] })
+    const k = useTenkoKiosk({ allowResume: true })
+    await k.identifyEmployee('emp-1', '田中')
+    await k.resumeSession(k.resumableSessions.value[0]!)
     expect(k.step.value).toBe('face_auth')
-    expect(k.pendingResume.value?.id).toBe('sess-1')
-    // 本人確認の段では見に行かない
-    const calls = vi.mocked(getTenkoSession).mock.calls.length
-    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS * 2)
-    expect(vi.mocked(getTenkoSession).mock.calls.length).toBe(calls)
-    vi.mocked(selfResumeTenkoSession).mockResolvedValue(resumed())
+    vi.mocked(selfResumeTenkoSession).mockResolvedValue(makeSession({
+      id: 'child-1', parent_session_id: 'sess-1', status: 'medical_pending', tenko_method: '自動点呼', resume_identity_method: 'vein',
+    }))
     await k.onFaceAuthComplete(VEIN_OK)
+    expect(selfResumeTenkoSession).toHaveBeenCalledTimes(1)
     expect(selfResumeTenkoSession).toHaveBeenCalledWith('sess-1', expect.objectContaining({
       identity: { employee_id: 'emp-1', method: 'vein' },
     }))
-    expect(k.escalatedToRemote.value).toBe(true)
-    expect(k.escalationReason.value).toBe(BP_OVER_TOLERANCE_REASON)
-    expect(k.isRemote.value).toBe(true)
-    expect(k.step.value).toBe('self_declaration')
+    expect(k.pendingResume.value).toBeNull()
+    expect(k.session.value?.id).toBe('child-1')
+    expect(k.escalatedToRemote.value).toBe(false)
+    expect(k.step.value).toBe('medical')
+    expect(k.error.value).toBeNull()
   })
 
-  it('体温の理由で切り替わった点呼は体温の理由で遠隔へ移す', async () => {
+  it('allowResume が false なら中断中の点呼も引かない', async () => {
+    vi.useRealTimers()
+    listByStatus({ interrupted: [held()] })
+    const k = useTenkoKiosk()
+    await k.identifyEmployee('emp-1', '田中')
+    expect(listTenkoSessions).not.toHaveBeenCalled()
+    expect(k.interruptedSessions.value).toEqual([])
+  })
+
+  it('古いサーバー: 再開で遠隔点呼へ切り替わった点呼は、続きから再開すると理由の語のまま遠隔点呼で続く', async () => {
     const k = useTenkoKiosk({ allowResume: true })
-    await interruptedAtMedical(k, ['temperature'])
-    vi.mocked(getTenkoSession).mockResolvedValue(resumed('体温が平時の値の許容幅を超えている'))
-    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS)
+    k.employeeId.value = 'emp-1'
+    await k.resumeSession(resumed('体温が平時の値の許容幅を超えている'))
     vi.mocked(selfResumeTenkoSession).mockResolvedValue(resumed('体温が平時の値の許容幅を超えている'))
     await k.onFaceAuthComplete(VEIN_OK)
     expect(k.escalationReason.value).toBe(TEMPERATURE_OVER_TOLERANCE_REASON)
-  })
-
-  it('見に行っている間に最初の画面へ戻ったら、返ってきた再開は使わない。戻った後は見に行かない', async () => {
-    const k = useTenkoKiosk({ allowResume: true })
-    await interruptedAtMedical(k)
-    let answer!: (s: TenkoSession) => void
-    vi.mocked(getTenkoSession).mockReturnValueOnce(new Promise((r) => { answer = r }))
-    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS)
-    k.reset()
-    await nextTick()
-    answer(resumed())
-    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS * 2)
-    expect(k.step.value).toBe('nfc')
-    expect(k.pendingResume.value).toBeNull()
-    expect(getTenkoSession).toHaveBeenCalledTimes(1)
-  })
-
-  it('運転者が自分で止めた中断 (申告など) は見に行かない', async () => {
-    const k = useTenkoKiosk({ allowResume: true })
-    k.session.value = makeSession({ status: 'medical_pending' })
-    vi.mocked(interruptTenkoSession).mockResolvedValue(makeSession({ status: 'interrupted', cancel_reason: '体調' }))
-    await k.interrupt('体調')
-    await nextTick()
-    expect(k.awaitingVitalsResume.value).toBe(false)
-    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS * 2)
-    expect(getTenkoSession).not.toHaveBeenCalled()
-  })
-
-  it('作った scope を閉じると見張りも止まる', async () => {
-    const scope = effectScope()
-    const k = scope.run(() => useTenkoKiosk({ allowResume: true }))!
-    await interruptedAtMedical(k)
-    scope.stop()
-    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS * 2)
-    expect(getTenkoSession).not.toHaveBeenCalled()
+    expect(k.isRemote.value).toBe(true)
+    expect(k.step.value).toBe('self_declaration')
   })
 
   /** 乗務員が「遠隔点呼へ移行」を選び、サーバーが遠隔点呼へ切り替えた点呼 (再開ではないので resumed_by_name は無い) */
@@ -2880,8 +2826,6 @@ describe('体温・血圧の許容幅外の中断と運行管理者の再開', (
     expect(k.step.value).toBe('self_declaration')
     expect(k.isLoading.value).toBe(false)
     expect(k.awaitingVitalsResume.value).toBe(false)
-    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS * 2)
-    expect(getTenkoSession).not.toHaveBeenCalledWith('sess-1')
   })
 
   it('「遠隔点呼へ移行」: 体温だけが外れたときは体温の語で送る', async () => {
@@ -2893,7 +2837,7 @@ describe('体温・血圧の許容幅外の中断と運行管理者の再開', (
     expect(k.escalationReason.value).toBe(TEMPERATURE_OVER_TOLERANCE_REASON)
   })
 
-  it('「遠隔点呼へ移行」が送れなければ中断のまま赤字 1 行。運行管理者の再開の見張りは続く', async () => {
+  it('「遠隔点呼へ移行」が送れなければ中断のまま赤字 1 行', async () => {
     const k = useTenkoKiosk({ allowResume: true })
     await interruptedAtMedical(k)
     vi.mocked(escalateTenkoSessionToRemote).mockRejectedValue(new Error('offline'))
@@ -2902,9 +2846,8 @@ describe('体温・血圧の許容幅外の中断と運行管理者の再開', (
     expect(k.escalatedToRemote.value).toBe(false)
     expect(k.vitalsEscalateError.value).toBe(VITALS_ESCALATE_FAILED_MESSAGE)
     expect(k.isLoading.value).toBe(false)
-    vi.mocked(getTenkoSession).mockResolvedValue(resumedAuto())
-    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS)
-    expect(k.step.value).toBe('face_auth')
+    k.reset()
+    await nextTick()
     // 中断の画面を離れたら赤字は消える
     expect(k.vitalsEscalateError.value).toBeNull()
   })
@@ -2914,19 +2857,6 @@ describe('体温・血圧の許容幅外の中断と運行管理者の再開', (
     k.session.value = makeSession({ status: 'medical_pending' })
     await k.escalateVitalsToRemote()
     expect(escalateTenkoSessionToRemote).not.toHaveBeenCalled()
-  })
-
-  it('★ 「中断」を選んで待ち、運行管理者が再開したら (新しいサーバー: 自動点呼のまま) 本人確認の後に自動点呼で自己申告の段から続ける', async () => {
-    const k = useTenkoKiosk({ allowResume: true })
-    await interruptedAtMedical(k)
-    vi.mocked(getTenkoSession).mockResolvedValue(resumedAuto())
-    await vi.advanceTimersByTimeAsync(VITALS_RESUME_POLL_MS)
-    expect(k.step.value).toBe('face_auth')
-    vi.mocked(selfResumeTenkoSession).mockResolvedValue(resumedAuto())
-    await k.onFaceAuthComplete(VEIN_OK)
-    expect(k.escalatedToRemote.value).toBe(false)
-    expect(k.isRemote.value).toBe(false)
-    expect(k.step.value).toBe('self_declaration')
   })
 
   it('★ 企業オプションがオン: 医療の段の応答がもう遠隔点呼なら中断の画面を出さず、自己申告の段から遠隔点呼で続ける', async () => {
@@ -2942,17 +2872,4 @@ describe('体温・血圧の許容幅外の中断と運行管理者の再開', (
     expect(k.step.value).toBe('self_declaration')
   })
 
-  it('★ 運行管理者の再開で遠隔点呼になった点呼は、自動点呼のタブの「続きから再開」の候補に出る (ほかの遠隔点呼は出ない)', async () => {
-    vi.useRealTimers()
-    const page = (sessions: TenkoSession[]) => ({ sessions, total: sessions.length, page: 1, per_page: 50 })
-    vi.mocked(listTenkoSessions).mockImplementation(async (q) => page(q?.status === 'self_declaration_pending'
-      ? [
-          { ...resumed(), id: 'vitals' },
-          { ...resumed('血圧計の故障'), id: 'other' },
-        ]
-      : []) as never)
-    const k = useTenkoKiosk({ allowResume: true })
-    await k.identifyEmployee('emp-1', '田中')
-    expect(k.resumableSessions.value.map(s => s.id)).toEqual(['vitals'])
-  })
 })

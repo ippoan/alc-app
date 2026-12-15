@@ -36,6 +36,8 @@ const step = ref<TenkoStep>('nfc')
 const proceedWithoutScheduleMock = vi.fn()
 // 途中で止まった点呼の再開 (Refs ippoan/alc-app#343)
 const resumableSessions = ref<TenkoSession[]>([])
+// 中断したまま運行管理者の再開を待っている点呼 (Refs yhonda-ohishi-alc/alc-app#676)
+const interruptedSessions = ref<TenkoSession[]>([])
 const resumeSessionMock = vi.fn()
 // 測定台で測った直近の血圧 (体温・血圧の段で引き当てる)
 // アルコール測定の録画 + 測定レコード (Refs ippoan/alc-app#349)
@@ -70,6 +72,7 @@ mockNuxtImport('useTenkoKiosk', () => (opts?: { onSessionStarted?: (s: TenkoSess
   employeeName: ref(''),
   pendingSchedules: ref([]),
   resumableSessions,
+  interruptedSessions,
   selectedSchedule: ref(null),
   session,
   error: kioskError,
@@ -424,6 +427,17 @@ describe('TenkoKiosk — schedule_select の再開の導線', () => {
     await wrapper.vm.$nextTick()
 
     expect(wrapper.findComponent({ name: 'TenkoScheduleSelect' }).props('resumableSessions')).toEqual([stuck])
+    wrapper.unmount()
+  })
+
+  it('再開待ちの中断中の点呼も TenkoScheduleSelect へ渡す (押せない形で出る)', async () => {
+    const held = { id: 'sess-held', status: 'interrupted' } as TenkoSession
+    interruptedSessions.value = [held]
+    const wrapper = await mountKiosk()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.findComponent({ name: 'TenkoScheduleSelect' }).props('interruptedSessions')).toEqual([held])
+    interruptedSessions.value = []
     wrapper.unmount()
   })
 
@@ -1581,10 +1595,23 @@ describe('TenkoKiosk — 健康の段の中断 (Refs ippoan/alc-app#676)', () =>
     await flushPromises()
     const interrupted = wrapper.findComponent({ name: 'TenkoInterrupted' })
     expect(interrupted.props('awaitingManagerResume')).toBe(true)
+    expect(interrupted.props('ended')).toBe(false)
     expect(interrupted.props('escalateError')).toBe('遠隔点呼へ移行できませんでした')
     interrupted.vm.$emit('escalateRemote')
     expect(escalateVitalsToRemoteMock).toHaveBeenCalledTimes(1)
     vitalsEscalateError.value = null
+    wrapper.unmount()
+  })
+
+  it('★ キオスクの「点呼を中断する」で中断できたら、中断の画面を終わりの形 (ended) にし、戻ると最初の画面へ', async () => {
+    const wrapper = await mountKiosk()
+    session.value = { id: 'sess-1', status: 'interrupted', cancel_reason: '乗務員が健康状態の確認の途中で中断した' }
+    step.value = 'interrupted'
+    await flushPromises()
+    const interrupted = wrapper.findComponent({ name: 'TenkoInterrupted' })
+    expect(interrupted.props('ended')).toBe(true)
+    interrupted.vm.$emit('reset')
+    expect(resetMock).toHaveBeenCalled()
     wrapper.unmount()
   })
 })

@@ -8,14 +8,21 @@ withDefaults(defineProps<{
   schedules: TenkoSchedule[]
   employeeName: string
   /**
-   * 途中で止まったまま残っている、アルコール未測定のセッション (Refs ippoan/alc-app#343)。
+   * 中断し、運行管理者が再開したセッション (Refs ippoan/alc-app#343・yhonda-ohishi-alc/alc-app#676)。
+   * 続きは中断した点呼に結ぶ新しい点呼で、中断した段から (アルコール測定済みでもよい)。
    * **既定は空 = 今までどおり** — 再開の導線を出す側 (`TenkoKiosk.vue`) が明示的に渡す。
    */
   resumableSessions?: TenkoSession[]
+  /**
+   * 中断したまま運行管理者の再開を待っている点呼 (Refs yhonda-ohishi-alc/alc-app#676)。押せない形で出す。
+   * **既定は空 = 今までどおり**
+   */
+  interruptedSessions?: TenkoSession[]
   /** 開発用の端末。予定なしで業務前としても進め、予定なしでも自動点呼として始める (サーバーがその場で予定を作る) */
   devDevice?: boolean
 }>(), {
   resumableSessions: () => [],
+  interruptedSessions: () => [],
   devDevice: false,
 })
 
@@ -62,8 +69,8 @@ function formatScheduledAt(iso: string): string {
       途中で止まった点呼の再開 (Refs ippoan/alc-app#343)。**予定より先に出す** —
       顔認証の直後にフロントがハングして作られたセッションが溜まっており (#340 / #341 で
       ハング自体は手当て済み)、拾い直す手段が現場に無かった。
-      出すのはアルコール未測定のものだけ (呼び出し側が絞る)。管理者が再開済みの点呼も出す
-      (self-resume は受ける)。押すと指静脈の本人確認の段へ進み、通ってから再開する。
+      出すのは中断して運行管理者が再開した点呼だけ (呼び出し側が絞る。Refs yhonda-ohishi-alc/alc-app#676)。
+      押すと指静脈の本人確認の段へ進み、通ってから中断した点呼に結ぶ新しい点呼で、中断した段から続ける。
     -->
     <template v-if="resumableSessions.length > 0">
       <p class="text-sm text-gray-500">{{ employeeName }} さんの途中で止まっている点呼</p>
@@ -81,9 +88,34 @@ function formatScheduledAt(iso: string): string {
           <span class="text-sm text-gray-500">{{ resumeSummary(s) }}</span>
         </div>
         <p class="mt-2 text-xs text-gray-500">
-          アルコールはまだ測っていません。指静脈で本人確認をしてから、ここから続きを実施します。
+          運行管理者が再開しました。指静脈で本人確認をしてから、中断したところから続きを実施します。
         </p>
       </button>
+    </template>
+
+    <!--
+      中断したまま運行管理者の再開を待っている点呼 (Refs yhonda-ohishi-alc/alc-app#676)。押せない形で出し、
+      乗務員に「まだ続けられない」と分かるようにする
+    -->
+    <template v-if="interruptedSessions.length > 0">
+      <p class="text-sm text-gray-500">{{ employeeName }} さんの中断中の点呼</p>
+      <div
+        v-for="s in interruptedSessions"
+        :key="s.id"
+        data-testid="interrupted-session"
+        aria-disabled="true"
+        class="w-full text-left p-4 rounded-xl border border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed"
+      >
+        <div class="flex items-center justify-between">
+          <span class="px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-700">
+            中断中 (運行管理者の再開待ち)
+          </span>
+          <span class="text-sm">{{ resumeSummary(s) }}</span>
+        </div>
+        <p class="mt-2 text-xs">
+          運行管理者の再開を待っています。まだ続けられません。
+        </p>
+      </div>
     </template>
 
     <p class="text-sm text-gray-500">{{ employeeName }} さんの未実施予定</p>

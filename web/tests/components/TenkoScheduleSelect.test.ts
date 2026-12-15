@@ -223,4 +223,29 @@ describe('TenkoScheduleSelect', () => {
 
     wrapper.unmount()
   })
+
+  it('★ 再開待ちの中断中の点呼は「中断中 (運行管理者の再開待ち)」として押せない形で出す (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+    const held = makeSession({ id: 'sess-held', status: 'interrupted', started_at: '2026-03-31T22:52:00Z' })
+    const w = await mountSuspended(TenkoScheduleSelect, {
+      props: { schedules: [], employeeName: '田中', interruptedSessions: [held] },
+    })
+    const row = w.find('[data-testid="interrupted-session"]')
+    expect(row.exists()).toBe(true)
+    expect(row.element.tagName).toBe('DIV')
+    expect(row.attributes('aria-disabled')).toBe('true')
+    expect(row.text()).toContain('中断中 (運行管理者の再開待ち)')
+    expect(row.text()).toContain('中断')
+    expect(w.text()).toContain('田中 さんの中断中の点呼')
+    await row.trigger('click')
+    expect(w.emitted('resume')).toBeUndefined()
+    expect(w.emitted('select')).toBeUndefined()
+    // 「続きから再開」には出さない
+    expect(w.find('[data-testid="resume-session"]').exists()).toBe(false)
+  })
+
+  it('interruptedSessions を渡さなければ中断中の欄は出ない (既定は今までどおり)', async () => {
+    const w = await mountSuspended(TenkoScheduleSelect, { props: { schedules: [], employeeName: '田中' } })
+    expect(w.find('[data-testid="interrupted-session"]').exists()).toBe(false)
+    expect(w.text()).not.toContain('中断中の点呼')
+  })
 })

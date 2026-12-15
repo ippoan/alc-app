@@ -7,9 +7,14 @@ const props = defineProps<{
   safetyJudgment?: SafetyJudgment | null
   /**
    * 体温・血圧が平時の範囲外で中断した (Refs ippoan/alc-app#676)。乗務員に「遠隔点呼へ移行」か「中断」を選ばせ、
-   * 「中断」なら運行管理者の確認を待つ (再開されると本人確認をして自動点呼のまま続く)
+   * 「中断」ならキオスクはそこで終わる (`ended` と同じ案内を出して最初の画面へ戻る)
    */
   awaitingManagerResume?: boolean
+  /**
+   * 中断したらキオスクを終わらせる (Refs yhonda-ohishi-alc/alc-app#676)。運行管理者の再開は待たず、「もう一度免許証から
+   * 始めて『続きから再開』を選ぶ」案内と「最初の画面に戻る」を出し、押さなくても {@link ENDED_RESET_S} 秒で戻る
+   */
+  ended?: boolean
   /** 「遠隔点呼へ移行」を送っている間 */
   escalating?: boolean
   /** 「遠隔点呼へ移行」を送れなかったときの文言 (赤字 1 行) */
@@ -24,6 +29,33 @@ const emit = defineEmits<{
 /** 「中断」を選んで 2 択を閉じたか */
 const chosenWait = ref(false)
 const showChoice = computed(() => props.awaitingManagerResume && !chosenWait.value)
+/** 終わりの案内を出しているか (2 択で「中断」を選んだ後も含む) */
+const showEnded = computed(() => !showChoice.value && (props.ended || (props.awaitingManagerResume && chosenWait.value)))
+
+/** 終わりの案内から最初の画面へ自動で戻るまでの秒数 */
+const ENDED_RESET_S = 15
+/** 最初の画面へ戻るまでの残り秒数。数えていなければ null */
+const resetLeft = ref<number | null>(null)
+let resetTimer: ReturnType<typeof setInterval> | null = null
+function stopResetTimer() {
+  if (resetTimer !== null) clearInterval(resetTimer)
+  resetTimer = null
+  resetLeft.value = null
+}
+watch(showEnded, (shown) => {
+  stopResetTimer()
+  if (!shown) return
+  resetLeft.value = ENDED_RESET_S
+  resetTimer = setInterval(() => {
+    resetLeft.value = resetLeft.value! - 1
+    if (resetLeft.value <= 0) {
+      stopResetTimer()
+      emit('reset')
+    }
+  }, 1000)
+}, { immediate: true })
+// 画面を離れたら止める
+onBeforeUnmount(stopResetTimer)
 
 const failItemLabels: Record<string, string> = {
   illness: '疾病',
@@ -83,19 +115,20 @@ const failItemLabels: Record<string, string> = {
       </button>
       <p v-if="escalateError" data-testid="vitals-escalate-error" class="text-sm text-red-600 text-center">{{ escalateError }}</p>
     </div>
-    <div v-else-if="awaitingManagerResume" data-testid="vitals-awaiting-manager" class="w-full bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
-      <p class="text-sm text-amber-700 font-medium">運行管理者の確認を待っています。再開されたら続きから点呼を続けます</p>
-      <p class="mt-1 text-xs text-amber-700">再開されたら指静脈で本人確認をします。この画面のままお待ちください</p>
+    <div v-else-if="showEnded" data-testid="interrupt-ended" class="w-full bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
+      <p class="text-sm text-amber-700 font-medium">点呼を中断しました。運行管理者が再開したら、もう一度免許証から始めて『続きから再開』を選んでください</p>
+      <p v-if="resetLeft !== null" data-testid="interrupt-ended-countdown" class="mt-1 text-xs text-amber-700">{{ resetLeft }} 秒後に最初の画面に戻ります</p>
     </div>
     <div v-else class="w-full bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
       <p class="text-sm text-amber-700 font-medium">運行管理者に連絡してください</p>
     </div>
 
     <button
+      data-testid="interrupt-reset"
       class="w-full py-3 bg-gray-200 text-gray-700 rounded-xl font-medium hover:bg-gray-300 transition-colors"
       @click="emit('reset')"
     >
-      最初に戻る
+      {{ showEnded ? '最初の画面に戻る' : '最初に戻る' }}
     </button>
   </div>
 </template>

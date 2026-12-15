@@ -209,6 +209,7 @@ const {
   stepLabels, currentStepIndex,
   vehicleInput, vehicleManualRequired, onVehicleSubmit,
   identifyEmployee, selectSchedule, resumeSession, proceedWithoutSchedule, onFaceAuthComplete,
+  interruptedSessions,
   onAlcoholMeasured, onMedicalSubmit, onSelfDeclarationSubmit,
   onDailyInspectionSubmit, carryingItems, loadCarryingItems, onCarryingItemsSubmit,
   onInstructionConfirm, onReportSubmit,
@@ -918,6 +919,12 @@ const confirmingHealthInterrupt = ref(false)
 const showHealthInterrupt = computed(() => step.value === 'medical' || step.value === 'self_declaration')
 watch(step, () => { confirmingHealthInterrupt.value = false })
 
+/**
+ * キオスクの「点呼を中断する」で中断できた (サーバーが理由を残した) ので、キオスクはそこで終わる。運行管理者の再開は
+ * 待たず、乗務員は後でもう一度免許証から始める (Refs yhonda-ohishi-alc/alc-app#676)
+ */
+const healthInterruptEnded = computed(() => session.value?.cancel_reason === KIOSK_HEALTH_INTERRUPT_REASON)
+
 function confirmHealthInterrupt() {
   confirmingHealthInterrupt.value = false
   void interrupt(KIOSK_HEALTH_INTERRUPT_REASON)
@@ -1364,6 +1371,7 @@ onUnmounted(() => {
             :schedules="pendingSchedules"
             :employee-name="employeeName"
             :resumable-sessions="resumableSessions"
+            :interrupted-sessions="interruptedSessions"
             :dev-device="scheduleDevDevice"
             @select="selectSchedule"
             @resume="resumeSession"
@@ -1687,6 +1695,7 @@ onUnmounted(() => {
             :safety-judgment="safetyJudgment"
             :reason="session?.cancel_reason ?? undefined"
             :awaiting-manager-resume="awaitingVitalsResume"
+            :ended="healthInterruptEnded"
             :escalating="isLoading"
             :escalate-error="vitalsEscalateError"
             @reset="handleReset"
