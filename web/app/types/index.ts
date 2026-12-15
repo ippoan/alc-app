@@ -873,7 +873,17 @@ export interface TenkoSettings {
    * false なら点呼は中断し、乗務員が「遠隔点呼へ移行」か「中断」を選ぶ。PUT で省略すると今の値のまま
    */
   vitals_auto_remote?: boolean
+  /**
+   * 体温・血圧が平時の範囲外のときの動き (Refs yhonda-ohishi-alc/alc-app#676)。応答に無ければ `interrupt` として扱う。
+   * - `interrupt`: 中断し、乗務員が「遠隔点呼へ移行」か「中断」を選ぶ (既定。中断ボタンも出す)
+   * - `auto_remote`: 自動で遠隔点呼に切り替える (中断ボタンは出さない)
+   * - `cancel`: 選ばせずに中断で終える。運行管理者の「再開」も出さない
+   */
+  vitals_out_of_range_action?: VitalsOutOfRangeAction
 }
+
+/** 体温・血圧が平時の範囲外のときの動き (`TenkoSettings.vitals_out_of_range_action`) */
+export type VitalsOutOfRangeAction = 'interrupt' | 'auto_remote' | 'cancel'
 
 export interface TenkoSessionFilter {
   employee_id?: string

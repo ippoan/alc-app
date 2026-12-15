@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type { ApiEmployee, FaceAuthResult, MeasurementResult, NfcReadEvent, NfcReadSource, SubmitMedicalData, TenkoRemoteEscalationReason, TenkoSession } from '~/types'
+import type { ApiEmployee, VitalsOutOfRangeAction, FaceAuthResult, MeasurementResult, NfcReadEvent, NfcReadSource, SubmitMedicalData, TenkoRemoteEscalationReason, TenkoSession } from '~/types'
 import type { TenkoStep } from '~/composables/useTenkoKiosk'
 import { TENKO_REMOTE_ESCALATION_REASONS } from '~/types'
-import { cancelTenkoSession, getEmployeeByNfcId, getEmployeeByCode, getTenkoSession, punchTimecard, startMeasurement, uploadFacePhoto } from '~/utils/api'
+import { cancelTenkoSession, getEmployeeByNfcId, getEmployeeByCode, getKioskTenkoSettings, getTenkoSession, punchTimecard, startMeasurement, uploadFacePhoto } from '~/utils/api'
+import { vitalsActionOf } from '~/utils/vitals-action'
 import { deviceSendsPunch } from '~/utils/device-line'
 import type { PunchCardKind } from '~/utils/card-kind'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
@@ -912,11 +913,30 @@ function chooseEscalationReason(reason: TenkoRemoteEscalationReason) {
   escalateToRemote(reason)
 }
 
+// --- 体温・血圧が平時の範囲外のときの動き (企業設定の 3 択。Refs yhonda-ohishi-alc/alc-app#676) ---
+// 点呼を始めるとき (免許証などで本人が決まり、最初の段を離れたとき) に 1 回だけキオスクの鍵で読む。
+// 読めなければ ① `interrupt` (今までの動き) として扱う
+const vitalsAction = ref<VitalsOutOfRangeAction>('interrupt')
+async function loadVitalsAction() {
+  try {
+    vitalsAction.value = vitalsActionOf(await getKioskTenkoSettings())
+  } catch {
+    vitalsAction.value = 'interrupt'
+  }
+}
+watch(step, (s, prev) => {
+  if (prev === 'nfc' && s !== 'nfc') void loadVitalsAction()
+})
+/** ③ 中止: 体温・血圧で中断したら 2 択 (遠隔点呼へ移行 / 中断) を出さずに中断で終える */
+const vitalsCancelled = computed(() => awaitingVitalsResume.value && vitalsAction.value === 'cancel')
+
 // --- 健康の段 (体温・血圧・自己申告) の中断 (Refs ippoan/alc-app#676) ---
 // 運転者が体調などで点呼を続けられないとき。確認を 1 回出してから中断する (運行管理者が再開するまで続けない)
 const KIOSK_HEALTH_INTERRUPT_REASON = '乗務員が健康状態の確認の途中で中断した'
 const confirmingHealthInterrupt = ref(false)
-const showHealthInterrupt = computed(() => step.value === 'medical' || step.value === 'self_declaration')
+// 企業設定が ① 中断 以外 (② 自動で遠隔・③ 中止) なら中断ボタンは出さない (画面で隠すだけ)
+const showHealthInterrupt = computed(() => vitalsAction.value === 'interrupt'
+  && (step.value === 'medical' || step.value === 'self_declaration'))
 watch(step, () => { confirmingHealthInterrupt.value = false })
 
 /**
@@ -1694,8 +1714,9 @@ onUnmounted(() => {
             :employee-name="employeeName"
             :safety-judgment="safetyJudgment"
             :reason="session?.cancel_reason ?? undefined"
-            :awaiting-manager-resume="awaitingVitalsResume"
-            :ended="healthInterruptEnded"
+            :awaiting-manager-resume="awaitingVitalsResume && !vitalsCancelled"
+            :ended="healthInterruptEnded || vitalsCancelled"
+            :no-resume="vitalsCancelled"
             :escalating="isLoading"
             :escalate-error="vitalsEscalateError"
             @reset="handleReset"

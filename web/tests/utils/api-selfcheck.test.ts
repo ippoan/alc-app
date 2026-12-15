@@ -2,7 +2,7 @@
 // 新しい口は実サーバにまだ無いことがあるので、api.test.ts (live でも走る) とは分けて fetch を差し替える。
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
-  initApi, getTenkoSettings, updateTenkoSettings, updateTenkoSessionVehicle,
+  initApi, getTenkoSettings, getKioskTenkoSettings, updateTenkoSettings, updateTenkoSessionVehicle,
   getEquipmentFailureHistory, reportEquipmentFailure, createFailure,
   resumeTenkoSession, selfResumeTenkoSession, cancelTenkoSession, submitManagerJudgment,
   createSchedule, updateSchedule, batchCreateSchedules,
@@ -40,6 +40,14 @@ describe('設定 (予定超過の分数)', () => {
     expect(urlOf(c)).toContain('/api/proxy/tenko/settings')
     expect(bearerOf(c)).toBe('Bearer manager.jwt')
     expect(kioskGetter).not.toHaveBeenCalled()
+  })
+  it('getKioskTenkoSettings はキオスクの鍵 (席の鍵でない) で GET /tenko/settings (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+    fetchMock.mockResolvedValue(okJson({ overdue_minutes: 60, vitals_out_of_range_action: 'cancel' }))
+    expect(await getKioskTenkoSettings()).toEqual({ overdue_minutes: 60, vitals_out_of_range_action: 'cancel' })
+    const c = fetchMock.mock.calls[0]!
+    expect(methodOf(c) ?? 'GET').toBe('GET')
+    expect(urlOf(c)).toContain('/api/proxy/tenko/settings')
+    expect(bearerOf(c)).toBe('Bearer kiosk.jwt')
   })
   it('updateTenkoSettings は PUT で overdue_minutes を送る', async () => {
     fetchMock.mockResolvedValue(okJson({ overdue_minutes: 90 }))

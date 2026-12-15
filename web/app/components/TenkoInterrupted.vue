@@ -15,6 +15,11 @@ const props = defineProps<{
    * 始めて『続きから再開』を選ぶ」案内と「最初の画面に戻る」を出し、押さなくても {@link ENDED_RESET_S} 秒で戻る
    */
   ended?: boolean
+  /**
+   * 再開しない中断 (企業設定が ③ 中止。Refs yhonda-ohishi-alc/alc-app#676)。終わりの案内を「続きから再開」でなく
+   * 「中止しました。運行管理者に連絡してください」にする
+   */
+  noResume?: boolean
   /** 「遠隔点呼へ移行」を送っている間 */
   escalating?: boolean
   /** 「遠隔点呼へ移行」を送れなかったときの文言 (赤字 1 行) */
@@ -116,7 +121,8 @@ const failItemLabels: Record<string, string> = {
       <p v-if="escalateError" data-testid="vitals-escalate-error" class="text-sm text-red-600 text-center">{{ escalateError }}</p>
     </div>
     <div v-else-if="showEnded" data-testid="interrupt-ended" class="w-full bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
-      <p class="text-sm text-amber-700 font-medium">点呼を中断しました。運行管理者が再開したら、もう一度免許証から始めて『続きから再開』を選んでください</p>
+      <p v-if="noResume" data-testid="interrupt-ended-no-resume" class="text-sm text-amber-700 font-medium">点呼を中止しました。運行管理者に連絡してください</p>
+      <p v-else class="text-sm text-amber-700 font-medium">点呼を中断しました。運行管理者が再開したら、もう一度免許証から始めて『続きから再開』を選んでください</p>
       <p v-if="resetLeft !== null" data-testid="interrupt-ended-countdown" class="mt-1 text-xs text-amber-700">{{ resetLeft }} 秒後に最初の画面に戻ります</p>
     </div>
     <div v-else class="w-full bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">

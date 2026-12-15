@@ -92,4 +92,12 @@ describe('TenkoInterrupted', () => {
     await w.find('button').trigger('click')
     expect(w.emitted('reset')).toHaveLength(1)
   })
+
+  it('★ 再開しない中断 (noResume。企業設定が ③ 中止) は終わりの案内を「中止しました」にし、『続きから再開』を案内しない', async () => {
+    const w = await mountSuspended(TenkoInterrupted, { props: { employeeName: '山田', ended: true, noResume: true } })
+    expect(w.find('[data-testid="interrupt-ended-no-resume"]').text()).toBe('点呼を中止しました。運行管理者に連絡してください')
+    expect(w.find('[data-testid="interrupt-ended"]').text()).not.toContain('続きから再開')
+    expect(w.find('[data-testid="vitals-choice"]').exists()).toBe(false)
+    w.unmount()
+  })
 })
