@@ -717,6 +717,15 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
       page: 1,
       per_page: 50,
     }, 'default')
+    // CSV にも一覧と同じ端末・営業所・期間を渡す (Refs #676)
+    await wrapper.find('[data-testid="hub-csv"]').trigger('click')
+    await flush()
+    expect(downloadTenkoRecordsCsvMock).toHaveBeenLastCalledWith({
+      device_id: 'alarm:fp-1',
+      office_id: 'off-1',
+      date_from: new Date('2026-12-01T09:00').toISOString(),
+      date_to: new Date('2026-12-04T18:00').toISOString(),
+    }, 'default')
     await flush()
     await wrapper.vm.$nextTick()
     // 全 120 点呼 → 次へで 2 ページ目
@@ -841,7 +850,8 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     listTenkoSessionsMock.mockClear()
     await wrapper.find('[data-testid="hub-csv"]').trigger('click')
     await flush()
-    expect(downloadTenkoRecordsCsvMock).toHaveBeenLastCalledWith({ date_from: undefined, date_to: undefined }, 'tenko-monitor', { japaneseHeader: false })
+    expect(downloadTenkoRecordsCsvMock).toHaveBeenLastCalledWith({ date_from: undefined, date_to: undefined }, 'tenko-monitor')
+    expect(downloadTenkoRecordsCsvMock.mock.lastCall![0]).not.toHaveProperty('format')
     expect(listTenkoSessionsMock).not.toHaveBeenCalled()
     expect(createUrl).not.toHaveBeenCalled()
 
@@ -853,7 +863,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     await flush()
     expect(downloadTenkoRecordsCsvMock).toHaveBeenLastCalledWith({
       date_from: new Date('2026-12-13T00:00').toISOString(), date_to: new Date('2026-12-14T00:00').toISOString(),
-    }, 'tenko-monitor', { japaneseHeader: false })
+    }, 'tenko-monitor')
 
     downloadTenkoRecordsCsvMock.mockRejectedValueOnce(new Error('CSV ダウンロード失敗 (500)'))
     await wrapper.find('[data-testid="hub-csv"]').trigger('click')
@@ -863,10 +873,11 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     wrapper.unmount()
   })
 
-  it('★ 「見出しを日本語にする」は点呼タブだけに出て、ON で japaneseHeader: true を渡し、開き直しても戻る (Refs #676)', async () => {
+  it('★ 「日本語で出す」は点呼タブだけに出て、ON で format: \'ja\' を渡し、開き直しても戻る (Refs #676)', async () => {
     const wrapper = await mountTenko({ manager: true })
     const box = wrapper.find('[data-testid="hub-csv-ja-header"]')
     expect(box.exists()).toBe(true)
+    expect(box.element.closest('label')!.textContent!.trim()).toBe('日本語で出す')
     expect((box.element as HTMLInputElement).checked).toBe(false)
 
     await box.setValue(true)
@@ -874,7 +885,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     expect(localStorage.getItem('alc.hubCsvJaHeader')).toBe('1')
     await wrapper.find('[data-testid="hub-csv"]').trigger('click')
     await flush()
-    expect(downloadTenkoRecordsCsvMock).toHaveBeenLastCalledWith({ date_from: undefined, date_to: undefined }, 'tenko-monitor', { japaneseHeader: true })
+    expect(downloadTenkoRecordsCsvMock).toHaveBeenLastCalledWith({ date_from: undefined, date_to: undefined, format: 'ja' }, 'tenko-monitor')
     wrapper.unmount()
 
     // 開き直すと前回の選択が戻る
@@ -904,7 +915,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     await flush()
     await wrapper.find('[data-testid="hub-csv"]').trigger('click')
     await flush()
-    expect(downloadTenkoRecordsCsvMock.mock.lastCall![2]).toEqual({ japaneseHeader: true })
+    expect(downloadTenkoRecordsCsvMock.mock.lastCall![0]).toMatchObject({ format: 'ja' })
     get.mockRestore()
     set.mockRestore()
     wrapper.unmount()
@@ -918,7 +929,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     wrapper.unmount()
   })
 
-  it('★ 種別・区分で絞れる (点呼の一覧に tenko_type / tenko_method、CSV には tenko_type だけ)。条件クリアで外す', async () => {
+  it('★ 種別・区分で絞れる (点呼の一覧と CSV に tenko_type / tenko_method)。条件クリアで外す', async () => {
     const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x')
     const wrapper = await mountTenko()
     const typeSelect = wrapper.find('[data-testid="hub-tenko-type-filter"]')
@@ -938,8 +949,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
 
     await wrapper.find('[data-testid="hub-csv"]').trigger('click')
     await flush()
-    expect(downloadTenkoRecordsCsvMock).toHaveBeenLastCalledWith({ tenko_type: 'post_operation', date_from: undefined, date_to: undefined }, 'default', { japaneseHeader: false })
-    expect(downloadTenkoRecordsCsvMock.mock.lastCall![0]).not.toHaveProperty('tenko_method')
+    expect(downloadTenkoRecordsCsvMock).toHaveBeenLastCalledWith({ tenko_type: 'post_operation', tenko_method: '遠隔点呼', date_from: undefined, date_to: undefined }, 'default')
 
     await wrapper.findAll('button').find(b => b.text() === '条件クリア')!.trigger('click')
     await flush()
