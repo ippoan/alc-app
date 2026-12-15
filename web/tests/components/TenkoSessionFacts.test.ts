@@ -259,6 +259,8 @@ describe('TenkoSessionFacts — 中断で終了 (Refs yhonda-ohishi-alc/alc-app#
     const closed = w.find('[data-testid="detail-interrupt-closed"]').text()
     expect(closed).toContain('中断の終了日時:')
     expect(closed).toContain('中断を終えた運行管理者: 運行 次郎')
+    // 中断した段が無ければ出さない
+    expect(w.find('[data-testid="detail-interrupted-stage"]').exists()).toBe(false)
     expect(closed).toContain('終了の理由: 乗務せず帰宅')
     w.unmount()
   })
@@ -279,5 +281,12 @@ describe('TenkoSessionFacts — 中断で終了 (Refs yhonda-ohishi-alc/alc-app#
     expect(open.find('[data-testid="detail-interrupted"]').exists()).toBe(true)
     expect(open.find('[data-testid="detail-interrupt-closed"]').exists()).toBe(false)
     open.unmount()
+  })
+
+  it('中断した段を段の表示名で中断情報に出す', async () => {
+    const w = await mountSuspended(TenkoSessionFacts, { props: { session: { ...interrupted, interrupted_stage: 'medical_pending' } as any } })
+    await flush()
+    expect(w.find('[data-testid="detail-interrupted-stage"]').text()).toBe('中断した段: 体温・血圧の測定')
+    w.unmount()
   })
 })

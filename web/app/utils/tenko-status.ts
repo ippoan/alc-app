@@ -30,6 +30,24 @@ export function tenkoStatusLabel(s: string): string {
   return TENKO_STATUS_LABELS[s as TenkoSessionStatus] || s
 }
 
+/**
+ * 中断した段 (`interrupted_stage` = 続きを始める段の status) の表示名 (Refs yhonda-ohishi-alc/alc-app#676)。
+ * status の表示名は「〜待ち」「本人確認済」で段の名前として読めない (アルコールの段は `identity_verified`) ので、
+ * 段として出す 7 つだけ別に持つ。それ以外は {@link tenkoStatusLabel} に落とす
+ */
+const TENKO_STAGE_LABELS: Partial<Record<TenkoSessionStatus, string>> = {
+  identity_verified: 'アルコール測定',
+  medical_pending: '体温・血圧の測定',
+  self_declaration_pending: '自己申告',
+  daily_inspection_pending: '日常点検',
+  carrying_items_pending: '携行品の確認',
+  instruction_pending: '指示の確認',
+  report_pending: '運行の報告',
+}
+export function tenkoStageLabel(s: string): string {
+  return TENKO_STAGE_LABELS[s as TenkoSessionStatus] ?? tenkoStatusLabel(s)
+}
+
 /** 終わった点呼 (完了・取消・中断)。運行管理者の操作ボタンとキオスクの「最初からやり直す」の取消が使う */
 const FINISHED_TENKO_STATUSES: readonly string[] = ['completed', 'cancelled', 'interrupted']
 export function isTenkoSessionFinished(s: string): boolean {
