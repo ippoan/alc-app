@@ -1,4 +1,5 @@
 <script setup lang="ts">
+/** 測定の face_photo_url (アルコールを吹きかけたときの写真) を出す部品。本人確認 (顔認証・指静脈) の写真は TenkoIdentityClips が出す。 */
 import type { ApiMeasurement } from '~/types'
 import { fetchFacePhoto, type RequestTokenScope } from '~/utils/api'
 
@@ -46,11 +47,11 @@ onUnmounted(() => {
     <img
       v-else-if="facePhotoUrl"
       :src="facePhotoUrl"
-      alt="認証時の顔写真"
+      alt="吹きかけのときの写真"
       class="w-32 h-32 rounded-xl object-cover shadow-sm"
     >
     <p v-else-if="!measurement.face_photo_url" class="text-sm text-gray-400">
-      顔認証なし
+      吹きかけのときの写真はありません
     </p>
     <div
       v-else
