@@ -14,7 +14,6 @@ import {
   selfResumeTenkoSession, updateTenkoSessionVehicle, apiErrorCode, apiErrorMessage,
   getMeasurements, getTenkoSession,
 } from '~/utils/api'
-import { getCurrentScope, onScopeDispose } from 'vue'
 import { isDevDevice } from '~/utils/token-selection'
 import { useStepLog } from '~/utils/page-log'
 import { reportApiFailure } from '~/utils/equipment-failure-report'
@@ -151,12 +150,6 @@ function vitalsEscalationReason(s: TenkoSession) {
 }
 
 /**
- * 体温・血圧の許容外で中断した点呼を、運行管理者が再開したかを見に行く間隔 (ミリ秒)。
- * 再開されたら指静脈の本人確認から続ける
- */
-export const VITALS_RESUME_POLL_MS = 5000
-
-/**
  * 「続きから再開」の対象にする status (Refs ippoan/alc-app#343)。
  *
  * **`alcohol_tested_at IS NULL` と同値。** アルコールの段は `identity_verified` の
@@ -257,6 +250,11 @@ export function useTenkoKiosk(options?: {
    */
   const resumableSessions = ref<TenkoSession[]>([])
   /**
+   * 中断したまま運行管理者の再開を待っている自動点呼 (Refs yhonda-ohishi-alc/alc-app#676)。予定の選択に押せない形で
+   * 出す (乗務員が「まだ続けられない」と分かるように)。`allowResume` が false のあいだは**常に空**
+   */
+  const interruptedSessions = ref<TenkoSession[]>([])
+  /**
    * 指静脈で本人確認が済むのを待っている「続きから再開」(業務前 十三)。
    * 非 null のあいだ `face_auth` の段に居て、本人確認が通ると `onFaceAuthComplete` が
    * 新しいセッションを起こさずにこのセッションを self-resume する。
@@ -356,16 +354,19 @@ export function useTenkoKiosk(options?: {
 
     isLoading.value = true
     resumableSessions.value = []
+    interruptedSessions.value = []
     try {
       // 未完了セッションの照会は予定の取得と**同時に**投げる (待ち時間は 1 往復ぶんのまま)。
       // `_fetchResumableSessions` は決して reject しない — 再開は「あれば出る」付加機能で、
       // 照会が落ちたくらいで本人特定そのものを止めない (Refs ippoan/alc-app#343)
       const resumable = allowResume
         ? _fetchResumableSessions(empId)
-        : Promise.resolve<TenkoSession[]>([])
+        : Promise.resolve({ resumable: [], interrupted: [] })
       const schedules = await getPendingSchedules(empId)
       pendingSchedules.value = schedules
-      resumableSessions.value = await resumable
+      const found = await resumable
+      resumableSessions.value = found.resumable
+      interruptedSessions.value = found.interrupted
       // 予定が 0 件でもエラーで止めず schedule_select へ進む。業務前は予定必須のまま
       // (指示事項が予定に載る) だが、業務後は予定が無くても進められる (Refs
       // ippoan/alc-app#322、法令上「設定することができる」= 任意)。画面が
@@ -388,24 +389,33 @@ export function useTenkoKiosk(options?: {
    * 5 本を並列で投げるので、増えるのは往復の本数だけで待ち時間は変わらない。
    *
    * **1 本でも落ちたら、取れた分だけ返す。** 決して reject しない。
+   *
+   * 中断中 (`interrupted`) の点呼も同じ並びで 1 本引き、運行管理者の再開待ちとして返す (自動点呼のタブのものだけ。
+   * Refs yhonda-ohishi-alc/alc-app#676)
    */
-  async function _fetchResumableSessions(empId: string): Promise<TenkoSession[]> {
+  async function _fetchResumableSessions(empId: string): Promise<{ resumable: TenkoSession[], interrupted: TenkoSession[] }> {
+    const statuses: TenkoSessionStatus[] = [...RESUMABLE_TENKO_STATUSES, 'interrupted']
     const results = await Promise.allSettled(
-      RESUMABLE_TENKO_STATUSES.map(status => listTenkoSessions({ employee_id: empId, status })),
+      statuses.map(status => listTenkoSessions({ employee_id: empId, status })),
     )
     const found: TenkoSession[] = []
     for (const r of results) {
       if (r.status === 'fulfilled') found.push(...r.value.sessions)
     }
+    const byStartedDesc = (a: TenkoSession, b: TenkoSession) => (b.started_at ?? '').localeCompare(a.started_at ?? '')
     // status は上の 5 つに絞ってあるが、**オーナー要件そのもの (アルコール未測定) を
     // ここでも直接確かめる** — 判定を別 repo の不変条件だけに預けない。
     // 候補は運行管理者が再開した点呼だけ (`isManagerResumed`)。運転者が自分で止めた点呼は最初からやり直す
     // タブと点呼の方法を合わせる (自動点呼のタブで遠隔点呼の途中の点呼を拾わない。`isResumableInAutoTab`)
-    return found
-      .filter(s => s.alcohol_tested_at === null && isManagerResumed(s)
+    const resumable = found
+      .filter(s => s.status !== 'interrupted' && s.alcohol_tested_at === null && isManagerResumed(s)
         // 体温・血圧の許容外で中断し、運行管理者の再開で遠隔点呼へ切り替わった点呼は自動点呼のタブで始めたもの
         && (isResumableInAutoTab(s) || vitalsEscalationReason(s) !== null))
-      .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''))
+      .sort(byStartedDesc)
+    const interrupted = found
+      .filter(s => s.status === 'interrupted' && isResumableInAutoTab(s))
+      .sort(byStartedDesc)
+    return { resumable, interrupted }
   }
 
   /**
@@ -925,48 +935,23 @@ export function useTenkoKiosk(options?: {
   }
 
   /**
-   * 体温・血圧の許容外で中断して運行管理者の確認を待っている間 (中断の画面)。運行管理者が再開したら
-   * 指静脈の本人確認 (業務前 十三) へ進め、通れば返ってきた段から続ける (サーバーが自動点呼のまま自己申告の段へ
-   * 戻す。古いサーバーは遠隔点呼へ切り替えて返すので、そのときは遠隔点呼で続く。Refs ippoan/alc-app#676)
+   * 体温・血圧の許容外で中断した点呼の中断の画面 (乗務員が「遠隔点呼へ移行」か「中断」を選ぶ)。
+   * 「中断」を選んだらキオスクはそこで終わる — 運行管理者の再開は待たない (乗務員は後でもう一度免許証から始める。
+   * 予定の選択には「中断中 (運行管理者の再開待ち)」として出る。Refs yhonda-ohishi-alc/alc-app#676)
    */
   const awaitingVitalsResume = computed(() => step.value === 'interrupted'
     && session.value !== null && isVitalsInterrupted(session.value))
   /** 「遠隔点呼へ移行」を送れなかったときの文言 (中断の画面に赤字で 1 行) */
   const vitalsEscalateError = ref<string | null>(null)
-  let vitalsPollTimer: ReturnType<typeof setInterval> | null = null
-  function _stopVitalsPoll() {
-    if (vitalsPollTimer !== null) clearInterval(vitalsPollTimer)
-    vitalsPollTimer = null
-  }
-  function _startVitalsPoll() {
-    _stopVitalsPoll()
-    vitalsPollTimer = setInterval(() => void _checkVitalsResume(), VITALS_RESUME_POLL_MS)
-  }
-  async function _checkVitalsResume() {
-    const id = session.value!.id
-    try {
-      const s = await getTenkoSession(id)
-      // 見に行っている間に別の点呼へ移った・中断の画面を離れたら捨てる
-      if (!awaitingVitalsResume.value || session.value?.id !== id) return
-      if (s.status !== 'interrupted' && isManagerResumed(s)) {
-        _stopVitalsPoll()
-        await resumeSession(s)
-      }
-    } catch {
-      // 取れなくても次の回にもう一度見る
-    }
-  }
-  watch(awaitingVitalsResume, (waiting) => {
+  watch(awaitingVitalsResume, () => {
     vitalsEscalateError.value = null
-    if (waiting) _startVitalsPoll()
-    else _stopVitalsPoll()
   })
 
   /**
    * 体温・血圧の中断の画面で乗務員が「遠隔点呼へ移行」を選んだ (Refs yhonda-ohishi-alc/alc-app#676)。
    * サーバーが同じセッションのまま遠隔点呼へ切り替え、自己申告の段から遠隔点呼で続ける。
    * 理由の語はサーバーが自分で切り替えるときと同じ規則 (血圧の項目があれば血圧の語) で選ぶ。
-   * 送っている間は運行管理者の再開の見張りを止め、**送れなければ中断のまま** (赤字 1 行・見張りを戻す)
+   * **送れなければ中断のまま** (赤字 1 行)
    */
   async function escalateVitalsToRemote() {
     if (!awaitingVitalsResume.value) return
@@ -976,7 +961,6 @@ export function useTenkoKiosk(options?: {
     const bp = failed.includes('systolic') || failed.includes('diastolic')
     vitalsEscalateError.value = null
     isLoading.value = true
-    _stopVitalsPoll()
     try {
       const s = await escalateTenkoSessionToRemote(
         id, bp ? SERVER_BP_OVER_TOLERANCE_REASON : SERVER_TEMPERATURE_OVER_TOLERANCE_REASON)
@@ -986,12 +970,10 @@ export function useTenkoKiosk(options?: {
       _advanceByStatus(s.status)
     } catch {
       vitalsEscalateError.value = VITALS_ESCALATE_FAILED_MESSAGE
-      _startVitalsPoll()
     } finally {
       isLoading.value = false
     }
   }
-  if (getCurrentScope()) onScopeDispose(_stopVitalsPoll)
 
   // --- バックエンド status → UI step マッピング ---
   function _advanceByStatus(status: TenkoSessionStatus) {
@@ -1076,6 +1058,7 @@ export function useTenkoKiosk(options?: {
     employeeName.value = ''
     pendingSchedules.value = []
     resumableSessions.value = []
+    interruptedSessions.value = []
     selectedSchedule.value = null
     selectedTenkoType.value = null
     session.value = null
@@ -1196,6 +1179,7 @@ export function useTenkoKiosk(options?: {
     employeeName,
     pendingSchedules,
     resumableSessions,
+    interruptedSessions,
     selectedSchedule,
     selectedTenkoType,
     session,

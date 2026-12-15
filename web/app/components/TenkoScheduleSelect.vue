@@ -12,10 +12,16 @@ withDefaults(defineProps<{
    * **既定は空 = 今までどおり** — 再開の導線を出す側 (`TenkoKiosk.vue`) が明示的に渡す。
    */
   resumableSessions?: TenkoSession[]
+  /**
+   * 中断したまま運行管理者の再開を待っている点呼 (Refs yhonda-ohishi-alc/alc-app#676)。押せない形で出す。
+   * **既定は空 = 今までどおり**
+   */
+  interruptedSessions?: TenkoSession[]
   /** 開発用の端末。予定なしで業務前としても進め、予定なしでも自動点呼として始める (サーバーがその場で予定を作る) */
   devDevice?: boolean
 }>(), {
   resumableSessions: () => [],
+  interruptedSessions: () => [],
   devDevice: false,
 })
 
@@ -84,6 +90,31 @@ function formatScheduledAt(iso: string): string {
           アルコールはまだ測っていません。指静脈で本人確認をしてから、ここから続きを実施します。
         </p>
       </button>
+    </template>
+
+    <!--
+      中断したまま運行管理者の再開を待っている点呼 (Refs yhonda-ohishi-alc/alc-app#676)。押せない形で出し、
+      乗務員に「まだ続けられない」と分かるようにする
+    -->
+    <template v-if="interruptedSessions.length > 0">
+      <p class="text-sm text-gray-500">{{ employeeName }} さんの中断中の点呼</p>
+      <div
+        v-for="s in interruptedSessions"
+        :key="s.id"
+        data-testid="interrupted-session"
+        aria-disabled="true"
+        class="w-full text-left p-4 rounded-xl border border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed"
+      >
+        <div class="flex items-center justify-between">
+          <span class="px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-700">
+            中断中 (運行管理者の再開待ち)
+          </span>
+          <span class="text-sm">{{ resumeSummary(s) }}</span>
+        </div>
+        <p class="mt-2 text-xs">
+          運行管理者の再開を待っています。まだ続けられません。
+        </p>
+      </div>
     </template>
 
     <p class="text-sm text-gray-500">{{ employeeName }} さんの未実施予定</p>
