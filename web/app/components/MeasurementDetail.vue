@@ -80,7 +80,7 @@ function statusLabel(m: ApiMeasurement) {
   if (m.status === 'completed') return '完了'
   // 結果を持たない段でやめた測定 (Refs ippoan/alc-app#857)
   if (m.status === 'interrupted') return measurementInterruptedLabel(m.interrupt_reason)
-  if (m.face_photo_url) return '顔認証済'
+  if (m.face_photo_url) return '写真あり'
   return '開始'
 }
 
@@ -112,7 +112,7 @@ function statusColor(m: ApiMeasurement) {
       </div>
 
       <div class="p-6 space-y-5">
-        <!-- 顔写真 -->
+        <!-- 吹きかけのときの写真 -->
         <MeasurementFacePhoto :measurement="measurement" :scope="scope" />
 
         <!-- 基本情報 -->

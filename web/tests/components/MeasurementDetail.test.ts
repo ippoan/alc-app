@@ -211,7 +211,7 @@ describe('MeasurementDetail — 中断した測定の状態 (Refs ippoan/alc-app
     ['left', '中断 (画面を離れた)'],
     [null, '中断'],
     [undefined, '中断'],
-  ] as const)('interrupt_reason が %s なら「%s」を灰で出す (顔写真があっても「顔認証済」にしない)', async (interrupt_reason, label) => {
+  ] as const)('interrupt_reason が %s なら「%s」を灰で出す (顔写真があっても「写真あり」にしない)', async (interrupt_reason, label) => {
     const wrapper = await mountDetail({ status: 'interrupted', interrupt_reason, face_photo_url: 'https://example.com/f.jpg' })
     const badge = statusBadge(wrapper)
     expect(badge.text()).toBe(label)
@@ -226,5 +226,11 @@ describe('MeasurementDetail — 中断した測定の状態 (Refs ippoan/alc-app
     const started = await mountDetail({ status: 'started' })
     expect(statusBadge(started).text()).toBe('開始')
     started.unmount()
+  })
+
+  it('未完了で吹きかけの写真だけある測定は「写真あり」(顔認証の結果ではない)', async () => {
+    const wrapper = await mountDetail({ status: 'started', face_photo_url: 'https://example.com/f.jpg' })
+    expect(statusBadge(wrapper).text()).toBe('写真あり')
+    wrapper.unmount()
   })
 })

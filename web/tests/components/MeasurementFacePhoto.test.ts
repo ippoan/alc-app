@@ -63,19 +63,19 @@ describe('MeasurementFacePhoto — 顔写真の表示', () => {
     wrapper.unmount()
   })
 
-  it('face_photo_url が無い測定では fetchFacePhoto を呼ばず「顔認証なし」を出す', async () => {
+  it('face_photo_url が無い測定では fetchFacePhoto を呼ばず「吹きかけのときの写真はありません」を出す', async () => {
     const wrapper = await mountSuspended(MeasurementFacePhoto, {
       props: { measurement: baseMeasurement({ face_photo_url: undefined }) },
     })
     await flush()
     expect(fetchFacePhotoMock).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('顔認証なし')
+    expect(wrapper.text()).toContain('吹きかけのときの写真はありません')
     expect(wrapper.find('img').exists()).toBe(false)
     expect(wrapper.find('svg').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('face_photo_url はあるが読み込めなかった測定ではプレースホルダを出し「顔認証なし」は出さない', async () => {
+  it('face_photo_url はあるが読み込めなかった測定ではプレースホルダを出し「吹きかけのときの写真はありません」は出さない', async () => {
     fetchFacePhotoMock.mockResolvedValueOnce(null)
     const wrapper = await mountSuspended(MeasurementFacePhoto, {
       props: { measurement: baseMeasurement({ face_photo_url: 'https://example.com/photo.jpg' }) },
@@ -84,7 +84,7 @@ describe('MeasurementFacePhoto — 顔写真の表示', () => {
     expect(fetchFacePhotoMock).toHaveBeenCalledWith('m-1', 'default')
     expect(wrapper.find('img').exists()).toBe(false)
     expect(wrapper.find('svg').exists()).toBe(true)
-    expect(wrapper.text()).not.toContain('顔認証なし')
+    expect(wrapper.text()).not.toContain('吹きかけのときの写真はありません')
     wrapper.unmount()
   })
 
