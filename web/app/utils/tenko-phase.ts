@@ -51,6 +51,15 @@ export function isTenkoPhaseCancellable(p: TenkoPhase): boolean {
   return p === 'in_progress' || p === 'judgment_pending'
 }
 
+/**
+ * 中断できる点呼 (進行中だけ)。判定待ちは取消せるが中断はできない。
+ * サーバー (alc-measurements-worker の `is_terminal`) は status が completed / cancelled / interrupted / judgment_pending
+ * なら中断を 400 で断る。それ以外の status は段階 `in_progress` なので、ここと 1 対 1 で合う。
+ */
+export function isTenkoPhaseInterruptible(p: TenkoPhase): boolean {
+  return p === 'in_progress'
+}
+
 /** 運行管理者の確認待ちの中断 */
 export function isTenkoPhaseAwaitingManager(p: TenkoPhase): boolean {
   return p === 'interrupted'
