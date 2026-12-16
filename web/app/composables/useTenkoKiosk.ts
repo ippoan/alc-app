@@ -149,6 +149,14 @@ function vitalsEscalationReason(s: TenkoSession) {
   return null
 }
 
+/** 体温・血圧の段の数え下げ (`BleStatus`) から送るときの指定 (Refs yhonda-ohishi-alc/alc-app#676) */
+export interface VitalsOverSubmitOptions {
+  /** 画面が許容外と判断して送る。体温が無くても送る */
+  vitalsOver?: boolean
+  /** 送って中断になったら、続けて遠隔点呼へ移す (① 中断の設定で「遠隔点呼へ移行」を押した) */
+  thenRemote?: boolean
+}
+
 export function useTenkoKiosk(options?: {
   remoteMode?: boolean
   allowResume?: boolean
@@ -669,14 +677,18 @@ export function useTenkoKiosk(options?: {
   }
 
   // --- 医療データ送信 (業務前のみ) ---
-  async function onMedicalSubmit(data: SubmitMedicalData) {
+  async function onMedicalSubmit(data: SubmitMedicalData, opts?: VitalsOverSubmitOptions) {
     if (!session.value) return
+    const hasTemperature = typeof data.temperature === 'number' && !Number.isNaN(data.temperature)
     // 体温は毎回測る (業務前 七。要件 18。Refs ippoan/alc-app#724)。体温が無い (デモ端末の手入力で欄を空にした
-    // `''` を含む) ときは送らずに同じ段で測らせる — サーバーも 400 `temperature_required` で断る
-    if (typeof data.temperature !== 'number' || Number.isNaN(data.temperature)) {
+    // `''` を含む) ときは送らずに同じ段で測らせる — サーバーも 400 `temperature_required` で断る。
+    // ただし画面が許容外と判断して数え下げから送るときは体温なしで送る (サーバーが許容外の血圧だけで中断・遠隔・中止にする。
+    // Refs yhonda-ohishi-alc/alc-app#676)
+    if (!hasTemperature && !opts?.vitalsOver) {
       error.value = TEMPERATURE_REQUIRED_MESSAGE
       return
     }
+    if (opts?.vitalsOver) vitalsDecidedOnScreen.value = true
     error.value = null
 
     isLoading.value = true
@@ -710,14 +722,18 @@ export function useTenkoKiosk(options?: {
         // (読み込み表示が終われば段が作り直され、前の測定値は消えている)
         error.value = apiErrorMessage(e) ?? MEDICAL_EXPIRED_MESSAGE
       } else if (code === 'temperature_required') {
-        // 体温が無い (要件 18)。機器の故障ではないので故障に残さず、同じ段で体温を測らせる
+        // 体温が無い (要件 18)。機器の故障ではないので故障に残さず、同じ段で体温を測らせる。
+        // 体温なしの送信を受けないサーバーなら、この点呼では数え下げをやめて体温を待つ表示に戻す
         error.value = apiErrorMessage(e) ?? TEMPERATURE_REQUIRED_MESSAGE
+        vitalsCountdownBlocked.value = true
       } else {
         _fail(e, '医療データ送信に失敗しました', '体温・血圧の記録', 'measurement_recording_failed')
       }
     } finally {
       isLoading.value = false
     }
+    // 数え下げの画面で「遠隔点呼へ移行」を押していた (① 中断の設定)。中断になったらそのまま遠隔点呼へ移す
+    if (opts?.thenRemote && awaitingVitalsResume.value) await escalateVitalsToRemote()
   }
 
   // --- 自己申告送信 ---
@@ -908,6 +924,16 @@ export function useTenkoKiosk(options?: {
    * 「中断」を選んだらキオスクはそこで終わる — 運行管理者の再開は待たない (乗務員は後でもう一度免許証から始める。
    * 予定の選択には「中断中 (運行管理者の再開待ち)」として出る。Refs yhonda-ohishi-alc/alc-app#676)
    */
+  /**
+   * 体温・血圧の段で画面が許容外と判断し、数え下げ (`BleStatus`) から送った (Refs yhonda-ohishi-alc/alc-app#676)。
+   * 乗務員はもう 10 秒の猶予と「遠隔点呼へ移行」を見ているので、中断の画面で 2 択の数え下げを重ねない
+   */
+  const vitalsDecidedOnScreen = ref(false)
+  /**
+   * 体温なしの送信がサーバーに 400 `temperature_required` で断られた (体温なしを受けない古いサーバー)。
+   * この点呼では数え下げをやめ、体温を測ってから進む今までの表示に戻す
+   */
+  const vitalsCountdownBlocked = ref(false)
   const awaitingVitalsResume = computed(() => step.value === 'interrupted'
     && session.value !== null && isVitalsInterrupted(session.value))
   /** 「遠隔点呼へ移行」を送れなかったときの文言 (中断の画面に赤字で 1 行) */
@@ -1046,6 +1072,8 @@ export function useTenkoKiosk(options?: {
     vehicleInput.value = ''
     vehicleManualRequired.value = false
     medicalSentBack.value = false
+    vitalsDecidedOnScreen.value = false
+    vitalsCountdownBlocked.value = false
   }
 
   // --- 画面確認 (開発用の端末のハンバーガーから開く。実際の点呼は作らない) ---
@@ -1167,6 +1195,8 @@ export function useTenkoKiosk(options?: {
     isRemote,
     awaitingVitalsResume,
     vitalsEscalateError,
+    vitalsDecidedOnScreen,
+    vitalsCountdownBlocked,
     pendingResume,
     vehicleInput,
     vehicleManualRequired,

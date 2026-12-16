@@ -625,7 +625,7 @@ describe('BleStatus — standBp (今日の血圧) を「血圧」の枠に出す
     wrapper.unmount()
   })
 
-  it('平時の値から外れていたら数字と枠を赤にし、遠隔点呼に切り替わることを枠の中に出す', async () => {
+  it('平時の値から外れていたら数字と枠を赤にし、「平時の値から外れています」と枠の中に出す (設定の動きは自動点呼の数え下げのときだけ)', async () => {
     const { default: BleStatus } = await import('~/components/BleStatus.vue')
     const wrapper = await mountSuspended(BleStatus, { props: { standBp: { ...STAND_BP, systolic: 168, diastolic: 104, over: true } } })
     const tile = wrapper.find('[data-testid="stand-bp"]')
@@ -635,7 +635,7 @@ describe('BleStatus — standBp (今日の血圧) を「血圧」の枠に出す
     expect(box.className).toContain('bg-red-50')
     expect(box.className).toContain('border-red-200')
     const over = wrapper.find('[data-testid="stand-bp-over"]')
-    expect(over.text()).toBe('平時の値から外れています。このまま進むと遠隔点呼に切り替わります。')
+    expect(over.text()).toBe('平時の値から外れています。')
     expect(tile.element.contains(over.element)).toBe(true)
     wrapper.unmount()
   })
@@ -708,7 +708,7 @@ describe('BleStatus — 未接続でも standBp (今日の血圧) を出す (Ref
     wrapper.unmount()
   })
 
-  it('未接続 + over: 赤い数字・赤い枠と遠隔点呼に切り替わる文言を出す', async () => {
+  it('未接続 + over: 赤い数字・赤い枠と外れた文言を出す', async () => {
     const { default: BleStatus } = await import('~/components/BleStatus.vue')
     const wrapper = await mountSuspended(BleStatus, { props: { standBp: { ...STAND_BP, systolic: 168, diastolic: 104, over: true } } })
     await new Promise(resolve => setTimeout(resolve, 0))
@@ -717,7 +717,7 @@ describe('BleStatus — 未接続でも standBp (今日の血圧) を出す (Ref
     const tile = wrapper.find('[data-testid="stand-bp"]')
     expect(tile.find('.text-2xl').classes()).toContain('text-red-700')
     expect(tile.element.parentElement!.className).toContain('bg-red-50')
-    expect(wrapper.find('[data-testid="stand-bp-over"]').text()).toBe('平時の値から外れています。このまま進むと遠隔点呼に切り替わります。')
+    expect(wrapper.find('[data-testid="stand-bp-over"]').text()).toBe('平時の値から外れています。')
     wrapper.unmount()
   })
 
@@ -747,7 +747,7 @@ describe('BleStatus — 未接続でも standBp (今日の血圧) を出す (Ref
 describe('BleStatus — temperatureBaseline (体温の平時の値) から外れたら体温の枠を赤にする (Refs ippoan/alc-app#983)', () => {
   const BASE = { baseline: 36.5, tolerance: 0.3 }
   const STAND_BP = { systolic: 134, diastolic: 91, pulse: 72, measured_at: '2026-12-13T22:20:00Z', over: false }
-  const NOTICE = '平時の値から外れています。このまま進むと遠隔点呼に切り替わります。'
+  const NOTICE = '平時の値から外れています。'
 
   beforeEach(() => {
     vi.resetModules()
@@ -764,7 +764,7 @@ describe('BleStatus — temperatureBaseline (体温の平時の値) から外れ
     return mountSuspended(BleStatus, { props })
   }
 
-  it.each([36.9, 36.1])('体温 %s (基準 36.5 ±0.3 の外) は数字と枠を赤にし、遠隔点呼に切り替わることを出す', async (t) => {
+  it.each([36.9, 36.1])('体温 %s (基準 36.5 ±0.3 の外) は数字と枠を赤にし、外れた文言を出す', async (t) => {
     latestTemperature.value = { value: t }
     hasMedicalData.value = true
     const wrapper = await mountWith({ temperatureBaseline: BASE })
@@ -820,5 +820,175 @@ describe('BleStatus — temperatureBaseline (体温の平時の値) から外れ
     expect(wrapper.find('[data-testid="temperature-over"]').text()).toBe(NOTICE)
     expect(wrapper.find('[data-testid="stand-bp-over"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+})
+
+describe('BleStatus — 画面が許容外と判断したら 10 秒数えて送る (自動点呼。Refs yhonda-ohishi-alc/alc-app#676)', () => {
+  const STAND_BP = { systolic: 130, diastolic: 81, pulse: 70, measured_at: '2026-12-13T22:20:00Z', over: false }
+  const OVER_BP = { ...STAND_BP, over: true }
+  const BASE = { baseline: 36.5, tolerance: 0.3 }
+
+  beforeEach(() => {
+    vi.resetModules()
+    bpUiState.value = 'show'
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    isConnected.value = true
+    thermometerConnected.value = true
+    latestTemperature.value = null
+    latestBloodPressure.value = null
+    hasMedicalData.value = false
+    clearReadingsMock.mockReset()
+    resetGatewayMock.mockReset()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function mountWith(props: Record<string, unknown>) {
+    const { default: BleStatus } = await import('~/components/BleStatus.vue')
+    return mountSuspended(BleStatus, { props })
+  }
+
+  it('★ 測定台の血圧が赤なら体温が無くても数え始め、0 で vitalsNext を 1 回だけ出す (次へは出さない)', async () => {
+    const wrapper = await mountWith({ standBp: OVER_BP, vitalsCountdown: true })
+    expect(wrapper.find('[data-testid="vitals-countdown-text"]').text()).toBe('あと 10 秒で点呼を中断します')
+    expect(wrapper.find('[data-testid="medical-next"]').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(wrapper.find('[data-testid="vitals-countdown-text"]').text()).toBe('あと 7 秒で点呼を中断します')
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(wrapper.emitted('vitalsNext')).toEqual([[false]])
+    expect(wrapper.find('[data-testid="vitals-countdown"]').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(wrapper.emitted('vitalsNext')).toHaveLength(1)
+    expect(wrapper.emitted('next')).toBeFalsy()
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['interrupt', '点呼を中断します', '点呼を中断する', true],
+    ['auto_remote', '遠隔点呼に切り替えます', '遠隔点呼に切り替える', false],
+    ['cancel', '点呼を中止します', '点呼を中止する', false],
+  ] as const)('設定 %s: 数え下げ・赤い文言・ボタンを設定の動きで書く', async (vitalsAction, label, button, remoteButton) => {
+    const wrapper = await mountWith({ standBp: OVER_BP, vitalsCountdown: true, vitalsAction })
+    expect(wrapper.find('[data-testid="vitals-countdown-text"]').text()).toBe(`あと 10 秒で${label}`)
+    expect(wrapper.find('[data-testid="stand-bp-over"]').text()).toBe(`平時の値から外れています。このまま進むと${label}。`)
+    expect(wrapper.find('[data-testid="vitals-send-now"]').text()).toBe(button)
+    expect(wrapper.find('[data-testid="vitals-send-remote"]').exists()).toBe(remoteButton)
+    wrapper.unmount()
+  })
+
+  it('設定の動きのボタンは数え下げを待たずに送る (早めるだけ)', async () => {
+    const wrapper = await mountWith({ standBp: OVER_BP, vitalsCountdown: true })
+    await vi.advanceTimersByTimeAsync(2000)
+    await wrapper.find('[data-testid="vitals-send-now"]').trigger('click')
+    expect(wrapper.emitted('vitalsNext')).toEqual([[false]])
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(wrapper.emitted('vitalsNext')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('① 中断の設定の「遠隔点呼へ移行」は、送った後に遠隔点呼へ移す印 (true) を付けて送る', async () => {
+    const wrapper = await mountWith({ standBp: OVER_BP, vitalsCountdown: true, vitalsAction: 'interrupt' })
+    await wrapper.find('[data-testid="vitals-send-remote"]').trigger('click')
+    expect(wrapper.emitted('vitalsNext')).toEqual([[true]])
+    wrapper.unmount()
+  })
+
+  it('数えている間に体温が届いても自動の次へは飛ばさず、数え下げだけが送る', async () => {
+    const wrapper = await mountWith({ standBp: OVER_BP, vitalsCountdown: true, temperatureBaseline: BASE })
+    latestTemperature.value = { value: 36.5 }
+    latestBloodPressure.value = { systolic: 130, diastolic: 81 }
+    hasMedicalData.value = true
+    await wrapper.vm.$nextTick()
+    await vi.advanceTimersByTimeAsync(AUTO_NEXT_DELAY_MS)
+    expect(wrapper.emitted('next')).toBeFalsy()
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(wrapper.emitted('vitalsNext')).toEqual([[false]])
+    expect(wrapper.emitted('next')).toBeFalsy()
+    wrapper.unmount()
+  })
+
+  it('許容内の値が先に届いて自動の次へを待っている間に赤になったら、自動の次へを止めて数える', async () => {
+    bpUiState.value = 'unused'
+    const wrapper = await mountWith({ vitalsCountdown: true, temperatureBaseline: BASE })
+    latestTemperature.value = { value: 36.5 }
+    await wrapper.vm.$nextTick()
+    await vi.advanceTimersByTimeAsync(500)
+    // 測り直して外れた値が届く (自動の次へは止める)
+    latestTemperature.value = { value: 37.5 }
+    await wrapper.vm.$nextTick()
+    await vi.advanceTimersByTimeAsync(AUTO_NEXT_DELAY_MS)
+    expect(wrapper.emitted('next')).toBeFalsy()
+    expect(wrapper.find('[data-testid="vitals-countdown-text"]').text()).toBe('あと 9 秒で点呼を中断します')
+    wrapper.unmount()
+  })
+
+  it('体温だけ外れていて測り直したら数え下げを止める。送った後は外れ直しても数え直さない', async () => {
+    bpUiState.value = 'unused'
+    const wrapper = await mountWith({ vitalsCountdown: true, temperatureBaseline: BASE })
+    latestTemperature.value = { value: 37.5 }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="vitals-countdown"]').exists()).toBe(true)
+    // 測り直し (読み値が消える)
+    latestTemperature.value = null
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="vitals-countdown"]').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(wrapper.emitted('vitalsNext')).toBeFalsy()
+    // もう一度外れる → 数え直して、ボタンで送る
+    latestTemperature.value = { value: 37.5 }
+    await wrapper.vm.$nextTick()
+    await wrapper.find('[data-testid="vitals-send-now"]').trigger('click')
+    expect(wrapper.emitted('vitalsNext')).toHaveLength(1)
+    // 送った後に外れ方が変わっても数え直さない
+    latestTemperature.value = null
+    await wrapper.vm.$nextTick()
+    latestTemperature.value = { value: 37.6 }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="vitals-countdown"]').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(wrapper.emitted('vitalsNext')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('許容内なら数えない (体温が届くまで次へは押せず、届けば今までどおり自動で次へ)', async () => {
+    const wrapper = await mountWith({ standBp: STAND_BP, vitalsCountdown: true, temperatureBaseline: BASE })
+    expect(wrapper.find('[data-testid="vitals-countdown"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="medical-next"]').attributes('disabled')).toBeDefined()
+    latestTemperature.value = { value: 36.5 }
+    latestBloodPressure.value = { systolic: 130, diastolic: 81 }
+    await wrapper.vm.$nextTick()
+    await vi.advanceTimersByTimeAsync(AUTO_NEXT_DELAY_MS)
+    expect(wrapper.emitted('next')).toHaveLength(1)
+    expect(wrapper.emitted('vitalsNext')).toBeFalsy()
+    wrapper.unmount()
+  })
+
+  it('自動点呼でない (vitalsCountdown なし) なら赤でも数えず、体温が届くまで次へは押せない', async () => {
+    const wrapper = await mountWith({ standBp: OVER_BP, vitalsAction: 'auto_remote' })
+    expect(wrapper.find('[data-testid="vitals-countdown"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="stand-bp-over"]').text()).toBe('平時の値から外れています。')
+    expect(wrapper.find('[data-testid="medical-next"]').attributes('disabled')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(wrapper.emitted('vitalsNext')).toBeFalsy()
+    wrapper.unmount()
+  })
+
+  it('体温計がつながっていなくても、測定台の血圧が赤なら数え下げを出す', async () => {
+    isConnected.value = false
+    startAutoConnectMock.mockResolvedValue(false)
+    const wrapper = await mountWith({ standBp: OVER_BP, vitalsCountdown: true })
+    expect(wrapper.find('[data-testid="vitals-countdown"]').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(wrapper.emitted('vitalsNext')).toEqual([[false]])
+    wrapper.unmount()
+  })
+
+  it('数えている間に画面を離れたら送らない', async () => {
+    const wrapper = await mountWith({ standBp: OVER_BP, vitalsCountdown: true })
+    wrapper.unmount()
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(wrapper.emitted('vitalsNext')).toBeFalsy()
   })
 })

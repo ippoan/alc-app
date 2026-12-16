@@ -2,6 +2,7 @@
 import { isWebSerialSupported } from '~/utils/webserial'
 import { MEDICAL_AUTO_NEXT_DELAY_MS } from '~/utils/medical-inputs'
 import { isOverTolerance } from '~/utils/medical-diffs'
+import type { VitalsOutOfRangeAction } from '~/types'
 
 /**
  * スキップの口を出すか。既定 true (従来どおり)。
@@ -28,14 +29,28 @@ const props = withDefaults(defineProps<{
    * Refs ippoan/alc-app#983)。測った体温が外れていれば体温の枠を赤にする。無ければ今までどおり緑
    */
   temperatureBaseline?: { baseline: number; tolerance: number } | null
+  /**
+   * 体温・血圧が平時の範囲外のときの動き (企業設定の 3 択。Refs yhonda-ohishi-alc/alc-app#676)。
+   * 赤い文言と数え下げの文言に使う。読めないときは ① `interrupt`
+   */
+  vitalsAction?: VitalsOutOfRangeAction
+  /**
+   * 画面が許容外と判断したら {@link VITALS_CHOICE_S} 秒数えて、体温が無くても送る (`vitalsNext`)。
+   * 自動点呼の体温・血圧ステップだけ `TenkoKiosk.vue` から `true` を渡す (Refs yhonda-ohishi-alc/alc-app#676)
+   */
+  vitalsCountdown?: boolean
 }>(), {
   allowSkip: true,
   hideBpStatus: false,
+  vitalsAction: 'interrupt',
+  vitalsCountdown: false,
 })
 
 const emit = defineEmits<{
   skip: []
   next: []
+  /** 許容外の数え下げから送る。`thenRemote` は ① 中断の設定で「遠隔点呼へ移行」を押したとき true */
+  vitalsNext: [thenRemote: boolean]
 }>()
 
 const {
@@ -64,7 +79,23 @@ const { bpUiState, showBpUi } = useBpUiEnabled()
 /** 平時の値から外れた枠 (体温・血圧で共用) */
 const OVER_CARD_CLASS = 'bg-red-50 border border-red-200'
 const OVER_VALUE_CLASS = 'text-red-700'
-const OVER_NOTICE = '平時の値から外れています。このまま進むと遠隔点呼に切り替わります。'
+/** 許容外のときに機器が進める先 (企業設定ごと) */
+const VITALS_ACTION_LABELS: Record<VitalsOutOfRangeAction, string> = {
+  interrupt: '点呼を中断します',
+  auto_remote: '遠隔点呼に切り替えます',
+  cancel: '点呼を中止します',
+}
+const vitalsActionLabel = computed(() => VITALS_ACTION_LABELS[props.vitalsAction])
+/** 数え下げを待たずに送るボタンの文言 (設定の動きそのもの) */
+const VITALS_ACTION_BUTTONS: Record<VitalsOutOfRangeAction, string> = {
+  interrupt: '点呼を中断する',
+  auto_remote: '遠隔点呼に切り替える',
+  cancel: '点呼を中止する',
+}
+/** 外れた枠の文言。設定の動きは自動点呼 (数え下げあり) のときだけ書く */
+const overNotice = computed(() => props.vitalsCountdown
+  ? `平時の値から外れています。このまま進むと${vitalsActionLabel.value}。`
+  : '平時の値から外れています。')
 
 /** 測った体温が平時の値の許容幅を超えたか (サーバーと同じ「差の絶対値 > 許容幅」) */
 const temperatureOver = computed(() => isOverTolerance(
@@ -117,6 +148,14 @@ onMounted(async () => {
 // 体温が届いた瞬間に次の段へ飛び、血圧の到着を待たなかった。
 // immediate にしない — 前の運転者の値や mount 前の古い値では発火させず、mount 後の
 // clearReadings() を経て新しく届いた値だけを見る。
+/**
+ * 画面が許容外と判断したか (測定台の今日の血圧の over か、測った体温の外れ)。機器から届いた血圧は
+ * 画面に基準値が無いので判断しない (サーバーが送信の後に判断する)
+ */
+const vitalsOver = computed(() => (showBpUi.value && Boolean(props.standBp?.over)) || temperatureOver.value)
+/** 許容外の数え下げをしているか (自動点呼のときだけ) */
+const countingDown = computed(() => props.vitalsCountdown && vitalsOver.value)
+
 const autoNextReady = computed(() =>
   Boolean(latestTemperature.value) && (!showBpUi.value || Boolean(latestBloodPressure.value)),
 )
@@ -128,7 +167,8 @@ function clearAutoNextTimer() {
   }
 }
 watch(autoNextReady, (ready) => {
-  if (!ready) return
+  // 許容外の数え下げの間は数え下げだけが送る (二重に送らない)
+  if (!ready || countingDown.value) return
   clearAutoNextTimer()
   autoNextTimer = setTimeout(() => {
     autoNextTimer = null
@@ -136,6 +176,45 @@ watch(autoNextReady, (ready) => {
   }, MEDICAL_AUTO_NEXT_DELAY_MS)
 })
 onUnmounted(clearAutoNextTimer)
+
+/**
+ * 画面が許容外と判断してから機器が送るまでの秒数 (Refs yhonda-ohishi-alc/alc-app#676)。送った後はサーバーが
+ * 企業設定どおりに中断・遠隔点呼・中止にする。本人のボタンは早めるだけ
+ */
+const VITALS_CHOICE_S = 10
+/** 送るまでの残り秒数。数えていなければ null */
+const vitalsLeft = ref<number | null>(null)
+/** 数え下げから送ったか (送るのは 1 回だけ) */
+let vitalsSent = false
+let vitalsTimer: ReturnType<typeof setInterval> | null = null
+function stopVitalsTimer() {
+  if (vitalsTimer !== null) clearInterval(vitalsTimer)
+  vitalsTimer = null
+  vitalsLeft.value = null
+}
+watch(countingDown, (counting) => {
+  if (!counting) {
+    stopVitalsTimer()
+    return
+  }
+  clearAutoNextTimer()
+  // 送った後に外れ方が変わっても (測り直し等) 数え直さない
+  if (vitalsSent) return
+  vitalsLeft.value = VITALS_CHOICE_S
+  vitalsTimer = setInterval(() => {
+    vitalsLeft.value = vitalsLeft.value! - 1
+    if (vitalsLeft.value <= 0) sendVitals(false)
+  }, 1000)
+}, { immediate: true })
+onUnmounted(stopVitalsTimer)
+
+/** 揃っている値で送る (体温が無くても)。`thenRemote` は送った後に遠隔点呼へ移すか */
+function sendVitals(thenRemote: boolean) {
+  vitalsSent = true
+  stopVitalsTimer()
+  clearAutoNextTimer()
+  emit('vitalsNext', thenRemote)
+}
 
 function handleNext() {
   clearAutoNextTimer()
@@ -255,7 +334,7 @@ function handleRescan() {
                 <span class="text-sm font-normal">&#8451;</span>
               </p>
               <p v-if="temperatureOver && !standBpOverShown" data-testid="temperature-over" class="mt-1 text-xs font-semibold text-red-700">
-                {{ OVER_NOTICE }}
+                {{ overNotice }}
               </p>
             </template>
             <p v-else class="text-lg text-gray-300">--.-</p>
@@ -292,12 +371,34 @@ function handleRescan() {
                 脈拍 {{ standBp.pulse }} bpm
               </p>
               <p v-if="standBp.over" data-testid="stand-bp-over" class="mt-1 text-xs font-semibold text-red-700">
-                {{ OVER_NOTICE }}
+                {{ overNotice }}
               </p>
             </div>
             <p v-else class="text-lg text-gray-300">---/---</p>
           </div>
         </div>
+
+      <!-- 許容外の数え下げ (自動点呼のとき。体温計がつながっていなくても出す) -->
+      <div v-if="countingDown && vitalsLeft !== null" data-testid="vitals-countdown" class="flex flex-col gap-3">
+        <p data-testid="vitals-countdown-text" class="text-base font-bold text-red-700 text-center">
+          あと {{ vitalsLeft }} 秒で{{ vitalsActionLabel }}
+        </p>
+        <button
+          data-testid="vitals-send-now"
+          class="w-full px-4 py-3 rounded-xl font-medium text-sm bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+          @click="sendVitals(false)"
+        >
+          {{ VITALS_ACTION_BUTTONS[vitalsAction] }}
+        </button>
+        <button
+          v-if="vitalsAction === 'interrupt'"
+          data-testid="vitals-send-remote"
+          class="w-full px-4 py-3 rounded-xl font-medium text-sm bg-white border-2 border-blue-600 text-blue-700 hover:bg-blue-50 transition-colors"
+          @click="sendVitals(true)"
+        >
+          遠隔点呼へ移行
+        </button>
+      </div>
 
       <template v-if="gatewayConnected">
         <p
@@ -335,7 +436,7 @@ function handleRescan() {
           アクションボタン。「次へ」は体温が届くまで押せない — 体温は毎回測る (業務前 七)。血圧だけでは進めない
           (サーバーも体温の無い送信を 400 `temperature_required` で断る。要件 18。Refs ippoan/alc-app#724)
         -->
-        <div class="flex gap-3">
+        <div v-if="!countingDown" class="flex gap-3">
           <button
             class="flex-1 px-4 py-3 rounded-xl font-medium text-sm transition-colors"
             :class="latestTemperature
