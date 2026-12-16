@@ -518,6 +518,14 @@ async function prevPage() {
   await load()
 }
 
+/** 受信日時を今日 (JST) の 00:00〜23:59 にして引き直す。他の絞り込みは残す。 */
+async function searchToday() {
+  const d = jstTodayDate()
+  from.value = `${d}T00:00`
+  to.value = `${d}T23:59`
+  await search()
+}
+
 async function reset() {
   deviceId.value = ''
   officeId.value = ''
@@ -908,6 +916,14 @@ defineExpose({ refresh: load })
             @click="search"
           >
             検索
+          </button>
+          <button
+            data-testid="hub-today"
+            class="px-4 py-2 border border-transparent bg-gray-200 text-gray-700 rounded-lg text-sm hover:bg-gray-300 transition-colors disabled:opacity-50"
+            :disabled="isLoading"
+            @click="searchToday"
+          >
+            本日
           </button>
           <button
             class="px-4 py-2 border border-transparent bg-gray-200 text-gray-700 rounded-lg text-sm hover:bg-gray-300 transition-colors disabled:opacity-50"

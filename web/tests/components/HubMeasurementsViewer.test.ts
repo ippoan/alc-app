@@ -427,6 +427,33 @@ describe('HubMeasurementsViewer — ハブ測定値タブの営業所の絞り�
     wrapper.unmount()
   })
 
+  it('「本日」で受信日時を今日 (JST) の 00:00〜23:59 にして引き直す。他の絞り込みは残す', async () => {
+    // UTC 2026-12-15 16:30 = JST 2026-12-16 01:30 (UTC の日付だと前日になる時間帯)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-15T16:30:00.000Z'))
+    try {
+      const wrapper = await mountAll()
+      await wrapper.find('[data-testid="hub-office-filter"]').setValue('off-2')
+      const inputs = wrapper.findAll('input[type="datetime-local"]')
+      listHubMeasurementsMock.mockClear()
+      await wrapper.find('[data-testid="hub-today"]').trigger('click')
+      await flush()
+      expect((inputs[0]!.element as HTMLInputElement).value).toBe('2026-12-16T00:00')
+      expect((inputs[1]!.element as HTMLInputElement).value).toBe('2026-12-16T23:59')
+      expect(listHubMeasurementsMock).toHaveBeenCalledTimes(1)
+      expect(listHubMeasurementsMock).toHaveBeenLastCalledWith(expect.objectContaining({
+        office_id: 'off-2',
+        offset: 0,
+        from: new Date('2026-12-16T00:00').toISOString(),
+        to: new Date('2026-12-16T23:59').toISOString(),
+      }), 'default')
+      wrapper.unmount()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('営業所が取れなくても一覧は出る (選択肢は「すべて」だけ)。打刻の範囲では営業所を引かない', async () => {
     getTenkoOfficesMock.mockRejectedValue(new Error('403'))
     const wrapper = await mountAll()
