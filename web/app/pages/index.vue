@@ -521,7 +521,7 @@ function onRoleTabClick(role: RoleTab) {
     <!-- 開発用の端末であることの帯 (dev の印がある端末にだけ出る。無ければ DOM ごと出ない) -->
     <DevDeviceBanner />
     <!-- ロールタブ (Android横画面時は非表示→ハンバーガーメニューに移動) -->
-    <div v-if="!isAndroidLandscape" class="w-full max-w-lg mx-auto px-4 pt-2 flex items-center gap-2">
+    <div v-if="!isAndroidLandscape" class="w-full max-w-lg mx-auto px-4 pt-2 flex flex-wrap items-center gap-2" data-testid="role-tab-row">
       <div class="flex-1 flex gap-1 bg-gray-200 rounded-lg p-1">
         <button
           v-for="role in visibleRoleTabs"
@@ -544,11 +544,11 @@ function onRoleTabClick(role: RoleTab) {
           <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M4.49 15a8 8 0 0013.02 2.13M19.51 9A8 8 0 006.49 6.87" />
         </svg>
       </button>
+      <!-- この端末のカメラ配信の拡張 (alc-cam) の状態。ロールタブに関わらず出す。
+           拡張が無い PC・カメラの無い PC は更新ボタンの横の小さなアイコン、担当カメラがある PC は次の行に 1 行の要約。
+           メンテナンスは端末の鍵では入れないので、拠点 PC の状態と操作はここから -->
+      <CamExtensionStatus />
     </div>
-
-    <!-- この端末のカメラ配信の拡張 (alc-cam) の状態の 1 行。ロールタブに関わらず出し、拡張が無い端末では出ない。
-         メンテナンスは端末の鍵では入れないので、拠点 PC の状態と操作はここから -->
-    <CamExtensionStatus />
 
     <!-- 運行者タブ -->
     <template v-if="activeRole === 'driver'">
