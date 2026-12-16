@@ -83,12 +83,14 @@ interface NewRow {
   with_post: boolean
   /** 業務後の予定日時を手で入れたときの値。null の間は業務前の日時 + 企業設定の分数に追従する */
   post_scheduled_at: string | null
+  /** 業務後の予定の指示事項を手で入れたときの値 (空も可)。null の間は業務前の指示事項をそのまま使う */
+  post_instruction: string | null
 }
 const newRows = ref<NewRow[]>([])
 const formError = ref<string | null>(null)
 
 function addRow() {
-  newRows.value.push({ employee_id: '', tenko_type: 'pre_operation', scheduled_at: '', responsible_manager_name: '', instruction: '', vehicle_number: '', with_post: false, post_scheduled_at: null })
+  newRows.value.push({ employee_id: '', tenko_type: 'pre_operation', scheduled_at: '', responsible_manager_name: '', instruction: '', vehicle_number: '', with_post: false, post_scheduled_at: null, post_instruction: null })
 }
 
 /**
@@ -130,6 +132,15 @@ function postTimeOf(r: NewRow): string {
 
 function setPostTime(r: NewRow, value: string) {
   r.post_scheduled_at = value
+}
+
+/** 行の業務後の予定の指示事項 (手で入れていなければ業務前の指示事項。任意なので空でもよい) */
+function postInstructionOf(r: NewRow): string {
+  return r.post_instruction ?? r.instruction
+}
+
+function setPostInstruction(r: NewRow, value: string) {
+  r.post_instruction = value
 }
 
 /** 業務後の予定日時が空・業務前より前の行 (作らずにエラーにする) */
@@ -192,8 +203,8 @@ const plannedSchedules = computed<PlannedSchedule[]>(() => validRows.value.flatM
     vehicle_number: r.vehicle_number,
   }
   if (!hasPost(r)) return [base]
-  // 業務後: 同じ乗務員・責任者・車番。指示事項は無し。予定超過の通知は企業設定の初期値
-  return [base, { ...base, tenko_type: 'post_operation', scheduled_at: postTimeOf(r), instruction: '', overdue_notify: postOverdueNotify.value }]
+  // 業務後: 同じ乗務員・責任者・車番。指示事項は業務後の欄の値 (初期値は業務前の指示事項・空なら送らない)。予定超過の通知は企業設定の初期値
+  return [base, { ...base, tenko_type: 'post_operation', scheduled_at: postTimeOf(r), instruction: postInstructionOf(r).trim(), overdue_notify: postOverdueNotify.value }]
 }))
 
 /** 送る前の検査。問題があれば文言を出して false */
@@ -482,7 +493,7 @@ watch(managerJwtRecoveredCount, () => {
         <input v-model="row.instruction" type="text" list="instruction-options" data-testid="new-instruction" :placeholder="instructionLabel(row.tenko_type)" class="px-2 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
         <input v-model="row.vehicle_number" type="text" placeholder="車両番号 (任意)" class="px-2 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
         <button class="px-2 py-2 text-red-600 hover:bg-red-50 rounded-lg text-sm" @click="removeRow(i)">削除</button>
-        <!-- 業務前の行: 業務後の予定も一緒に作る (同じ乗務員・責任者・車番、指示事項なし。Refs #676) -->
+        <!-- 業務前の行: 業務後の予定も一緒に作る (同じ乗務員・責任者・車番。指示事項は業務前のものが初期値で、書き換え・空も可。Refs #676) -->
         <div v-if="row.tenko_type === 'pre_operation'" class="sm:col-span-7 flex flex-wrap items-center gap-2 pl-1 pb-1 text-sm text-gray-700" data-testid="new-post-row">
           <label class="flex items-center gap-1">
             <input v-model="row.with_post" type="checkbox" data-testid="new-with-post">
@@ -496,6 +507,16 @@ watch(managerJwtRecoveredCount, () => {
               data-testid="new-post-scheduled-at"
               class="px-2 py-1 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               @input="setPostTime(row, ($event.target as HTMLInputElement).value)"
+            >
+            <span class="text-gray-500">業務後の指示事項 (任意)</span>
+            <input
+              :value="postInstructionOf(row)"
+              type="text"
+              list="instruction-options"
+              data-testid="new-post-instruction"
+              placeholder="業務後の指示事項 (任意)"
+              class="px-2 py-1 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              @input="setPostInstruction(row, ($event.target as HTMLInputElement).value)"
             >
           </template>
         </div>
