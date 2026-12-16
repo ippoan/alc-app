@@ -6,6 +6,7 @@ import { KIOSK_OP_MIN_VERSION, KIOSK_PAGE_UPDATE_OP, kioskAppVersion, kioskVersi
 import { fetchAdminLatestFirmwareVersions, hasFirmwareUpdate } from '~/utils/firmware-updates'
 import { shortDeviceId } from '~/utils/short-device-id'
 import { veinDeviceLabel } from '~/utils/vein-device-label'
+import { LEGACY_CHROME_MAX } from '~/utils/legacy-browser'
 
 /** 一覧を引き直す間隔 */
 const LIST_INTERVAL_MS = 10_000
@@ -444,6 +445,15 @@ async function updateAllVein() {
                 </p>
               </template>
               <template v-else>-</template>
+              <!-- その端末を開いているブラウザの Chrome の版。Win7 の席 (109 以下) は拠点カメラなどが動かないので目立たせる (Refs ippoan/alc-app#1062) -->
+              <p
+                v-if="d.chrome_version"
+                class="text-xs mt-0.5"
+                :class="d.chrome_version <= LEGACY_CHROME_MAX ? 'text-red-600 font-semibold' : 'text-gray-500'"
+                data-testid="firmware-chrome-version"
+              >
+                Chrome {{ d.chrome_version }}
+              </p>
             </td>
             <td class="px-3 py-2 whitespace-nowrap" data-col="status">
               <span data-testid="firmware-status">{{ statusLabel(d) }}</span>
