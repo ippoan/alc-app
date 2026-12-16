@@ -10,7 +10,11 @@
  *   `Authorization: <shared secret>` を要求。`POST /__spy/hub-devices` で
  *   テストから内容を差し替えられる (既定は空配列)。
  * - `GET /__spy/ingest` / `POST /__spy/reset` … テストからの観測用。
+ * - RPC `InternalEntrypoint.notifyDeviceUpload` … 「ログ送信」「画面送信」の知らせ。受けた notice を
+ *   記録し `GET /__spy/notify` で返す。失敗の再現は notice.size で選ぶ (13 → throw、
+ *   17 → delivered:false do_failed、19 → delivered:false no_subscriber)。
  */
+import { WorkerEntrypoint } from "cloudflare:workers";
 
 const SHARED_SECRET = "test-shared-secret";
 
@@ -283,6 +287,17 @@ const TOKENS = {
 
 let ingestCalls = [];
 let hubDevices = [];
+let notifyCalls = [];
+
+export class InternalEntrypoint extends WorkerEntrypoint {
+  async notifyDeviceUpload(notice) {
+    notifyCalls.push(notice);
+    if (notice.size === 13) throw new Error("rpc boom");
+    if (notice.size === 17) return { delivered: false, reason: "do_failed" };
+    if (notice.size === 19) return { delivered: false, reason: "no_subscriber" };
+    return { delivered: true, seq: notifyCalls.length };
+  }
+}
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -347,8 +362,12 @@ export default {
     if (url.pathname === "/__spy/ingest" && request.method === "GET") {
       return json(ingestCalls);
     }
+    if (url.pathname === "/__spy/notify" && request.method === "GET") {
+      return json(notifyCalls);
+    }
     if (url.pathname === "/__spy/reset" && request.method === "POST") {
       ingestCalls = [];
+      notifyCalls = [];
       hubDevices = [];
       return json({ ok: true });
     }

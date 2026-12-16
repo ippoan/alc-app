@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { clearVeinLines, recordVeinLine } from '~/utils/vein-line-log'
 import { setKioskDeviceKeyRequired } from '~/utils/token-selection'
+import { appendDiag } from '~/utils/serialDiagLog'
 import {
   veinLogTriggerReason,
   useVeinLogUpload,
@@ -81,6 +82,25 @@ describe('useVeinLogUpload', () => {
     expect(await useVeinLogUpload().upload('periodic')).toBe(false)
     fetchMock.mockRejectedValueOnce(new Error('offline'))
     expect(await useVeinLogUpload().upload('periodic')).toBe(false)
+  })
+
+  it('★ uploadDiag: 端末の診断ログの履歴を source=kiosk で送る (画面下の「ログ送信」から reason=button)', async () => {
+    localStorage.removeItem('alc_serial_diag')
+    expect(await useVeinLogUpload().uploadDiag('button')).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+    appendDiag('BLE connect ok')
+    expect(await useVeinLogUpload().uploadDiag('button')).toBe(true)
+    const body = sentBodies()[0]!
+    expect(body.source).toBe('kiosk')
+    expect(body.reason).toBe('button')
+    expect(body.text).toContain('BLE connect ok')
+    getDeviceJwt.mockResolvedValueOnce(null)
+    expect(await useVeinLogUpload().uploadDiag('button')).toBe(false)
+    fetchMock.mockResolvedValueOnce(new Response('{}', { status: 502 }))
+    expect(await useVeinLogUpload().uploadDiag('button')).toBe(false)
+    fetchMock.mockRejectedValueOnce(new Error('offline'))
+    expect(await useVeinLogUpload().uploadDiag('button')).toBe(false)
+    localStorage.removeItem('alc_serial_diag')
   })
 
   it('★ upload: キオスクの鍵でない Vein (運行管理者席) は運行管理者席の鍵で送る', async () => {

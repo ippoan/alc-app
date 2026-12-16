@@ -10,13 +10,15 @@ vi.mock('~/composables/useDiagUpload', () => ({ flushDiagOutbox }))
 
 const veinConnected = ref(false)
 const veinUpload = vi.fn()
+const diagUpload = vi.fn()
 mockNuxtImport('useVeinSerial', () => () => ({ isConnected: veinConnected }))
-mockNuxtImport('useVeinLogUpload', () => () => ({ upload: veinUpload }))
+mockNuxtImport('useVeinLogUpload', () => () => ({ upload: veinUpload, uploadDiag: diagUpload }))
 
 beforeEach(() => {
   vi.clearAllMocks()
   veinConnected.value = false
   veinUpload.mockResolvedValue(true)
+  diagUpload.mockResolvedValue(true)
 })
 
 async function press() {
@@ -33,6 +35,14 @@ describe('BadgeDiagUpload', () => {
     expect(flushDiagOutbox).toHaveBeenCalledWith(String(useRuntimeConfig().public.signalingUrl), { withHistory: true })
     expect(w.find('[data-testid="badge-diag-upload-result"]').text()).toMatch(/12 行 送信 \(alarm:0123\)$/)
     expect(w.find('[data-testid="badge-diag-upload-button"]').text()).toBe('ログ送信')
+  })
+
+  it('★ 押すたびに履歴を recorder へ reason=button で上げる (MCP events で知らせる元)。送れなくても表示は変えない', async () => {
+    flushDiagOutbox.mockResolvedValue({ deviceId: 'alarm:0123', sent: 12, failed: false })
+    diagUpload.mockResolvedValue(false)
+    const w = await press()
+    expect(diagUpload).toHaveBeenCalledWith('button')
+    expect(w.find('[data-testid="badge-diag-upload-result"]').text()).toMatch(/12 行 送信 \(alarm:0123\)$/)
   })
 
   it('送るログが無ければそう出す', async () => {

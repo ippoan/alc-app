@@ -8,6 +8,7 @@ import { defineWorkersConfig } from "@cloudflare/vitest-pool-workers/config";
  *     plain binding の固定文字列で注入する (コードは resolveSecret で両対応)。
  *   - AUTH_WORKER service binding は auxiliary worker (test/mocks/auth-worker.mjs)
  *     に差し替える (/auth/introspect と /alc-internal-proxy の両モック + spy)。
+ *   - AUTH_RPC (entrypoint = InternalEntrypoint) も同じ auxiliary worker の RPC へ向ける。
  * binding 名 / DO class 名は wrangler.toml と一致させること (drift 注意)。
  */
 export default defineWorkersConfig({
@@ -24,7 +25,10 @@ export default defineWorkersConfig({
           durableObjects: {
             RECORDER_HUB: { className: "RecorderHub", useSQLite: true },
           },
-          serviceBindings: { AUTH_WORKER: "auth-worker" },
+          serviceBindings: {
+            AUTH_WORKER: "auth-worker",
+            AUTH_RPC: { name: "auth-worker", entrypoint: "InternalEntrypoint" },
+          },
           bindings: { INTERNAL_SHARED_SECRET: "test-shared-secret", FIRMWARE_NOTIFY_TOKEN: "test-firmware-token" },
           r2Buckets: { CRASH_LOGS: "alc-crash-logs", BATTERY_HISTORY: "alc-battery-history" },
           workers: [
