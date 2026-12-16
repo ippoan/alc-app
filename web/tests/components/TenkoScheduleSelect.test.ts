@@ -92,18 +92,14 @@ describe('TenkoScheduleSelect', () => {
     wrapper.unmount()
   })
 
-  it('「予定なしで業務後として進む」ボタンは予定の有無に関わらず出て、押すと no-schedule が発火する', async () => {
-    const sched = makeSchedule({ tenko_type: 'pre_operation' })
-    const wrapper = await mountSuspended(TenkoScheduleSelect, {
-      props: { schedules: [sched], employeeName: '田中' },
-    })
-
-    const btn = wrapper.find('[data-testid="no-schedule-post-operation"]')
-    expect(btn.exists()).toBe(true)
-    await btn.trigger('click')
-    expect(wrapper.emitted('no-schedule')).toHaveLength(1)
-
-    wrapper.unmount()
+  it('★ 本番の端末には「予定なしで業務後として進む」が無い (予定が無ければ点呼を始めない。Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+    for (const schedules of [[], [makeSchedule({ tenko_type: 'pre_operation' })]]) {
+      const wrapper = await mountSuspended(TenkoScheduleSelect, { props: { schedules, employeeName: '田中' } })
+      expect(wrapper.find('[data-testid="no-schedule-post-operation"]').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain('予定なしで業務後として進む')
+      expect(wrapper.findAll('button').some(b => b.text().includes('予定なし'))).toBe(false)
+      wrapper.unmount()
+    }
   })
 
   it('開発用の端末だけ「予定なしで業務前として進む」が出て、押すと no-schedule に業務前が付く', async () => {
@@ -116,12 +112,13 @@ describe('TenkoScheduleSelect', () => {
     dev.unmount()
   })
 
-  it('予定 0 件でも「予定なしで業務後として進む」ボタンが出る', async () => {
+  it('★ 予定 0 件の本番の端末は案内だけを出し、押せる導線が無い (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
     const wrapper = await mountSuspended(TenkoScheduleSelect, {
       props: { schedules: [], employeeName: '田中' },
     })
 
-    expect(wrapper.find('[data-testid="no-schedule-post-operation"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('自動点呼の予定がありません。運行管理者に予定を入れてもらってください')
+    expect(wrapper.findAll('button')).toHaveLength(0)
 
     wrapper.unmount()
   })
@@ -208,7 +205,7 @@ describe('TenkoScheduleSelect', () => {
     wrapper.unmount()
   })
 
-  it('再開の候補があっても、予定一覧と「予定なしで業務後として進む」はそのまま出る', async () => {
+  it('再開の候補があっても、予定一覧はそのまま出る', async () => {
     const wrapper = await mountSuspended(TenkoScheduleSelect, {
       props: {
         schedules: [makeSchedule()],
@@ -219,7 +216,7 @@ describe('TenkoScheduleSelect', () => {
 
     expect(wrapper.text()).toContain('管理者')
     expect(wrapper.text()).toContain('携行品確認待ち')
-    expect(wrapper.find('[data-testid="no-schedule-post-operation"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="no-schedule-post-operation"]').exists()).toBe(false)
 
     wrapper.unmount()
   })

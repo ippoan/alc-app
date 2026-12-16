@@ -14,6 +14,7 @@ import {
   selfResumeTenkoSession, updateTenkoSessionVehicle, apiErrorCode, apiErrorMessage,
   getMeasurements, getTenkoSession,
 } from '~/utils/api'
+import { noPendingSchedule } from '~/utils/employee-lookup-messages'
 import { isDevDevice } from '~/utils/token-selection'
 import { useStepLog } from '~/utils/page-log'
 import { reportApiFailure } from '~/utils/equipment-failure-report'
@@ -317,19 +318,16 @@ export function useTenkoKiosk(options?: {
     employeeId.value = empId
     employeeName.value = empName
 
-    // 遠隔点呼: 予定選択の UI は出さないが、予定があれば種別 (業務前/業務後) を
-    // 自動で引き継ぐ (Refs: 遠隔点呼が常に業務前固定になっていたバグ修正)。
-    // 予定が取れない/無い場合は selectedSchedule なしのまま続行し、
-    // onFaceAuthComplete が業務前として開始する (従来のフォールバック)。
-    // 本番では予定を持つ社員が 0 件のためこの照会は常に空を返すだけだが、
-    // 将来 予定を使う運用になれば自動で効くのでそのまま残す (Refs #310)。
+    // 遠隔点呼: 予定は**選ばない** (selectedSchedule に入れない)。予定と結びつけて送ると、サーバーがそれを
+    // 自動点呼として始めてしまう (Refs yhonda-ohishi-alc/alc-app#676)。予定から引き継ぐのは種別 (業務前/業務後) だけで、
+    // 画面で種別を選んでいればそちらを優先する (Refs #310)。予定が取れない/無ければ業務前 (tenkoType の既定)
     if (remoteMode) {
       try {
         const schedules = await getPendingSchedules(empId)
         pendingSchedules.value = schedules
-        selectedSchedule.value = schedules[0] ?? null
+        selectedTenkoType.value ??= schedules[0]?.tenko_type ?? null
       } catch {
-        selectedSchedule.value = null
+        // 種別の引き継ぎは付加機能。照会が落ちても止めない
       }
       step.value = 'face_auth'
       return
@@ -350,10 +348,9 @@ export function useTenkoKiosk(options?: {
       const found = await resumable
       resumableSessions.value = found.resumable
       interruptedSessions.value = found.interrupted
-      // 予定が 0 件でもエラーで止めず schedule_select へ進む。業務前は予定必須のまま
-      // (指示事項が予定に載る) だが、業務後は予定が無くても進められる (Refs
-      // ippoan/alc-app#322、法令上「設定することができる」= 任意)。画面が
-      // 「予定なしで業務後として進む」導線を出す
+      // 予定が 0 件でも schedule_select へ進む。画面は「自動点呼の予定がありません。運行管理者に予定を入れて
+      // もらってください」を出し、点呼は始めない (業務前・業務後とも。遠隔点呼にもしない。
+      // Refs yhonda-ohishi-alc/alc-app#676)。開発用の端末だけ予定なしで始める導線が出る
       step.value = 'schedule_select'
     } catch (e) {
       _fail(e, '予定取得に失敗しました', '予定の取得')
@@ -528,9 +525,18 @@ export function useTenkoKiosk(options?: {
       _advanceByStatus(s.status)
       return
     }
-    vehicleInput.value = s.vehicle_number ?? selectedSchedule.value?.vehicle_number ?? ''
+    vehicleInput.value = s.vehicle_number ?? _scheduleVehicleNumber()
     vehicleManualRequired.value = false
     step.value = 'vehicle'
+  }
+
+  /**
+   * 予定に載っている車両番号 (車両番号の段の入力欄に最初から入れておく値)。遠隔点呼は予定を選ばないが、
+   * 表示は今までどおり予定の 1 件目から拾う (点呼の開始には結びつけない。Refs yhonda-ohishi-alc/alc-app#676)
+   */
+  function _scheduleVehicleNumber(): string {
+    const schedule = selectedSchedule.value ?? (remoteMode ? pendingSchedules.value[0] : undefined)
+    return schedule?.vehicle_number ?? ''
   }
 
   /**
@@ -565,19 +571,16 @@ export function useTenkoKiosk(options?: {
     step.value = 'face_auth'
   }
 
-  // --- 予定を選ばず業務後として進む (Refs ippoan/alc-app#322) ---
-  // 業務前のセッションには絶対にならない — selectedTenkoType を必ず post_operation に
-  // 固定するため。業務前は下の onFaceAuthComplete のガードで引き続き予定必須
   /**
-   * 予定を選ばずに進む。本番の端末は業務後だけ (業務前は予定必須)。開発用の端末は業務前も選べ、
-   * 予定なしでも自動点呼として始める ({@link devAutoWithoutSchedule})
+   * 予定を選ばずに進む。**開発用の端末だけ** — 予定なしでも自動点呼として始める ({@link devAutoWithoutSchedule}。
+   * サーバーがその場で開発用の予定を作る)。本番の端末では何もしない: 予定の無い自動点呼は始めない
+   * (以前あった「予定なしで業務後として進む」(ippoan/alc-app#322) は撤去。Refs yhonda-ohishi-alc/alc-app#676)
    */
-  function proceedWithoutSchedule(type: TenkoType = 'post_operation') {
+  function proceedWithoutSchedule(type: TenkoType) {
+    if (!isDevDevice('kiosk')) return
     error.value = null
-    const dev = isDevDevice('kiosk')
-    if (type === 'pre_operation' && !dev) return
     selectedTenkoType.value = type
-    devAutoWithoutSchedule.value = dev
+    devAutoWithoutSchedule.value = true
     step.value = 'face_auth'
   }
 
@@ -589,9 +592,11 @@ export function useTenkoKiosk(options?: {
       await _finishResume(pendingResume.value, result)
       return
     }
-    // 業務後は予定が無くても進められる (selectedTenkoType='post_operation' が
-    // proceedWithoutSchedule でセットされる)。業務前は引き続き予定必須
-    if (!remoteMode && !selectedSchedule.value && tenkoType.value !== 'post_operation' && !devAutoWithoutSchedule.value) return
+    // 自動点呼は予定が要る (業務前・業務後とも)。無ければ始めずに案内する (開発用の端末の予定なしは除く)
+    if (!remoteMode && !selectedSchedule.value && !devAutoWithoutSchedule.value) {
+      error.value = noPendingSchedule()
+      return
+    }
     error.value = null
     isLoading.value = true
 
@@ -612,12 +617,17 @@ export function useTenkoKiosk(options?: {
         facePhotoUrl.value = photoUrl
       }
 
-      // セッション開始
-      const body: StartTenkoSession = selectedSchedule.value
-        ? { schedule_id: selectedSchedule.value.id, employee_id: employeeId.value, identity_face_photo_url: photoUrl }
-        : { tenko_type: selectedTenkoType.value ?? 'pre_operation', employee_id: employeeId.value, identity_face_photo_url: photoUrl }
-      // 開発用の端末の予定なしは自動点呼として始める (サーバーがその場で開発用の予定を作る)
-      if (!remoteMode && !selectedSchedule.value && devAutoWithoutSchedule.value) body.tenko_method = '自動点呼'
+      // セッション開始。
+      // 点呼の方法は開始で明示する。予定の有無から推し量らない (遠隔点呼が予定と結びついて自動点呼になるのを防ぐ。
+      // ユーザー決定 2026-12-16。Refs yhonda-ohishi-alc/alc-app#676)
+      // - 遠隔点呼: 予定を付けない。種別 (業務前/業務後) は画面で選んだもの・予定から引き継いだものを送る
+      // - 自動点呼: 選んだ予定を付ける。開発用の端末の予定なしだけは予定を付けず、サーバーがその場で開発用の予定を作る
+      const who = { employee_id: employeeId.value, identity_face_photo_url: photoUrl }
+      const body: StartTenkoSession = remoteMode
+        ? { tenko_method: '遠隔点呼', tenko_type: tenkoType.value!, ...who }
+        : selectedSchedule.value
+          ? { tenko_method: '自動点呼', schedule_id: selectedSchedule.value.id, ...who }
+          : { tenko_method: '自動点呼', tenko_type: tenkoType.value!, ...who }
       // 本人確認の方法 (サーバーが本人確認の記録に残す。自己点検表 ト①)
       if (result.method) body.identity_method = result.method
       // GPS 版の機体をつないでいれば位置を付ける (NOFIX でも止めない。Refs ippoan/alc-app#514)
@@ -625,7 +635,7 @@ export function useTenkoKiosk(options?: {
       if (location !== undefined) body.location = location
       // 開発用の端末だけ、血圧の記録が 10 日分そろっているかを先に数えて警告する (止めない)
       startNotice.value = null
-      if (!remoteMode && (selectedSchedule.value || devAutoWithoutSchedule.value) && tenkoType.value !== 'post_operation' && isDevDevice('kiosk')) {
+      if (!remoteMode && tenkoType.value !== 'post_operation' && isDevDevice('kiosk')) {
         startNotice.value = await _devBpHistoryWarning(employeeId.value)
       }
       const s = await startTenkoSession(body)
@@ -636,6 +646,9 @@ export function useTenkoKiosk(options?: {
       if (!remoteMode && selectedSchedule.value && isInPersonTenkoMethod(s.tenko_method)) startNotice.value = BP_HISTORY_IN_PERSON_NOTICE
     } catch (e) {
       _fail(e, 'セッション開始に失敗しました', '点呼の開始')
+      // 予定が無い (409)・遠隔点呼に予定を付けた (400) は、サーバーの本文でなく画面の文言で出す
+      const code = apiErrorCode(e)
+      if (code === 'schedule_required' || code === 'schedule_not_allowed_for_remote') error.value = apiErrorMessage(e)
     } finally {
       isLoading.value = false
     }
@@ -830,7 +843,7 @@ export function useTenkoKiosk(options?: {
     } catch (e) {
       if (apiErrorCode(e) === 'vehicle_required') {
         // 車両番号が無いまま終えようとした (業務前 二十 ハ)。車両番号の段へ戻して入れさせ、そこから指示の確認へ戻る
-        vehicleInput.value = selectedSchedule.value?.vehicle_number ?? ''
+        vehicleInput.value = _scheduleVehicleNumber()
         vehicleManualRequired.value = true
         step.value = 'vehicle'
         error.value = VEHICLE_REQUIRED_MESSAGE

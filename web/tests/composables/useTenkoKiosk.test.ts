@@ -277,13 +277,22 @@ describe('useTenkoKiosk', () => {
       expect(k.selectedSchedule.value).toBeNull()
     })
 
-    it('remoteMode: 予定あり(業務後) → selectedSchedule に自動セットされ tenkoType に反映される', async () => {
+    it('★ remoteMode: 予定あり(業務後) → 予定は選ばず (selectedSchedule は空のまま)、種別だけ引き継ぐ (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
       vi.mocked(getPendingSchedules).mockResolvedValue([makeSchedule({ tenko_type: 'post_operation' })])
       const k = useTenkoKiosk({ remoteMode: true })
       await k.identifyEmployee('emp-1', '田中')
       expect(k.step.value).not.toBe('alcohol')
-      expect(k.selectedSchedule.value?.tenko_type).toBe('post_operation')
+      expect(k.selectedSchedule.value).toBeNull()
+      expect(k.selectedTenkoType.value).toBe('post_operation')
       expect(k.tenkoType.value).toBe('post_operation')
+    })
+
+    it('remoteMode: 画面で種別を選んでいれば予定の種別より優先する', async () => {
+      vi.mocked(getPendingSchedules).mockResolvedValue([makeSchedule({ tenko_type: 'post_operation' })])
+      const k = useTenkoKiosk({ remoteMode: true })
+      k.selectedTenkoType.value = 'pre_operation'
+      await k.identifyEmployee('emp-1', '田中')
+      expect(k.tenkoType.value).toBe('pre_operation')
     })
 
     it('remoteMode: 予定取得エラーでもブロックせず face_auth へ進む', async () => {
@@ -426,35 +435,28 @@ describe('useTenkoKiosk', () => {
     expect(k.error.value).toBeNull()
   })
 
-  // ---------- proceedWithoutSchedule (Refs ippoan/alc-app#322) ----------
-  // 業務後は法令上「設定することができる」= 任意なので、予定が無くても進められる
+  // ---------- proceedWithoutSchedule ----------
+  // 予定なしで始めるのは開発用の端末だけ。本番の端末は予定が無ければ点呼を始めない
+  // (以前の「予定なしで業務後として進む」(ippoan/alc-app#322) は撤去。Refs yhonda-ohishi-alc/alc-app#676)
 
   describe('proceedWithoutSchedule', () => {
-    it('selectedTenkoType が post_operation になり face_auth へ進む (selectedSchedule はセットしない)', () => {
-      const k = useTenkoKiosk()
-      k.proceedWithoutSchedule()
-      expect(k.selectedTenkoType.value).toBe('post_operation')
-      expect(k.selectedSchedule.value).toBeNull()
-      expect(k.step.value).not.toBe('alcohol')
-      expect(k.tenkoType.value).toBe('post_operation')
-      expect(k.isPreOperation.value).toBe(false)
-    })
 
     describe('開発用の端末 (予定なしでも自動点呼で始める。ippoan/alc-measurements-worker#53)', () => {
       const jwt = (payload: object) => `h.${btoa(JSON.stringify(payload))}.s`
       beforeEach(() => { noteDeviceToken('kiosk', null); vi.mocked(getMeasurements).mockReset() })
       afterEach(() => { noteDeviceToken('kiosk', null) })
 
-      it('本番の端末は業務前を選べない (予定必須のまま)。業務後は tenko_method を付けない', async () => {
-        const k = useTenkoKiosk()
-        k.proceedWithoutSchedule('pre_operation')
-        expect(k.step.value).toBe('nfc')
-        expect(k.selectedTenkoType.value).toBeNull()
-        vi.mocked(startTenkoSession).mockResolvedValue(makeSession({ tenko_type: 'post_operation', status: 'identity_verified' }))
-        k.employeeId.value = 'emp-1'
-        k.proceedWithoutSchedule()
-        await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
-        expect(vi.mocked(startTenkoSession).mock.calls.at(-1)![0]).not.toHaveProperty('tenko_method')
+      it('★ 本番の端末は業務前・業務後とも予定なしで進めず、始めずに案内を出す', async () => {
+        for (const type of ['pre_operation', 'post_operation'] as const) {
+          const k = useTenkoKiosk()
+          k.employeeId.value = 'emp-1'
+          k.proceedWithoutSchedule(type)
+          expect(k.step.value).toBe('nfc')
+          expect(k.selectedTenkoType.value).toBeNull()
+          await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
+          expect(startTenkoSession).not.toHaveBeenCalled()
+          expect(k.error.value).toBe('自動点呼の予定がありません。運行管理者に予定を入れてもらってください')
+        }
       })
 
       it('開発用の端末は業務前も予定なしで始め、tenko_method: 自動点呼 を付ける (血圧の記録の警告も数える)。reset で戻る', async () => {
@@ -471,13 +473,26 @@ describe('useTenkoKiosk', () => {
           tenko_method: '自動点呼',
           employee_id: 'emp-1',
         }))
+        expect(vi.mocked(startTenkoSession).mock.calls.at(-1)![0]).not.toHaveProperty('schedule_id')
         expect(getMeasurements).toHaveBeenCalled()
         k.reset()
+        // reset の後は予定なしで始めない (開発用の印が残らない)
         noteDeviceToken('kiosk', null)
+        vi.mocked(startTenkoSession).mockClear()
         k.employeeId.value = 'emp-1'
-        k.proceedWithoutSchedule()
         await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
-        expect(vi.mocked(startTenkoSession).mock.calls.at(-1)![0]).not.toHaveProperty('tenko_method')
+        expect(startTenkoSession).not.toHaveBeenCalled()
+      })
+
+      it('開発用の端末の予定なし業務後も自動点呼で始める (血圧の記録の警告は数えない)', async () => {
+        noteDeviceToken('kiosk', jwt({ dev_device: true }))
+        vi.mocked(startTenkoSession).mockResolvedValue(makeSession({ tenko_type: 'post_operation', status: 'identity_verified' }))
+        const k = useTenkoKiosk()
+        k.employeeId.value = 'emp-1'
+        k.proceedWithoutSchedule('post_operation')
+        await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
+        expect(startTenkoSession).toHaveBeenLastCalledWith(expect.objectContaining({ tenko_type: 'post_operation', tenko_method: '自動点呼' }))
+        expect(getMeasurements).not.toHaveBeenCalled()
       })
     })
   })
@@ -491,28 +506,43 @@ describe('useTenkoKiosk', () => {
       expect(startTenkoSession).not.toHaveBeenCalled()
     })
 
-    it('通常モード: selectedSchedule なし → 何もしない (業務前は引き続き予定必須)', async () => {
-      const k = useTenkoKiosk()
-      await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
-      expect(startTenkoSession).not.toHaveBeenCalled()
+    it('★ 通常モード: 予定なし → 始めずに案内を出す (業務前・業務後とも。遠隔点呼にもしない。Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+      for (const type of [null, 'pre_operation', 'post_operation'] as const) {
+        const k = useTenkoKiosk()
+        k.employeeId.value = 'emp-1'
+        k.selectedTenkoType.value = type
+        await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
+        expect(startTenkoSession).not.toHaveBeenCalled()
+        expect(k.error.value).toBe('自動点呼の予定がありません。運行管理者に予定を入れてもらってください')
+        expect(k.session.value).toBeNull()
+      }
     })
 
-    it('通常モード: proceedWithoutSchedule 後 (業務後) は予定が無くてもセッションを開始する (Refs #322)', async () => {
-      const sess = makeSession({ tenko_type: 'post_operation', status: 'identity_verified' })
-      vi.mocked(startTenkoSession).mockResolvedValue(sess)
-
+    it('★ サーバーが 409 schedule_required を返したら案内の文言を出す (遠隔点呼にしない)', async () => {
+      vi.mocked(startTenkoSession).mockRejectedValue(new Error('API エラー (409): {"error":"schedule_required"}'))
       const k = useTenkoKiosk()
       k.employeeId.value = 'emp-1'
-      k.proceedWithoutSchedule()
-
+      k.selectedSchedule.value = makeSchedule()
       await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
+      expect(k.error.value).toBe('自動点呼の予定がありません。運行管理者に予定を入れてもらってください')
+      expect(k.session.value).toBeNull()
+    })
 
-      expect(startTenkoSession).toHaveBeenCalledWith({
-        tenko_type: 'post_operation',
-        employee_id: 'emp-1',
-        identity_face_photo_url: undefined,
-      })
-      expect(k.step.value).toBe('alcohol')
+    it('サーバーが 400 schedule_not_allowed_for_remote を返したら画面の文言で出す', async () => {
+      vi.mocked(startTenkoSession).mockRejectedValue(new Error('API エラー (400): {"error":"schedule_not_allowed_for_remote"}'))
+      const k = useTenkoKiosk({ remoteMode: true })
+      k.employeeId.value = 'emp-1'
+      await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
+      expect(k.error.value).toBe('遠隔点呼は点呼予定と結びつけて始められません。画面を更新してやり直してください')
+    })
+
+    it('ほかの開始の失敗は今までどおり Error の文言を出す', async () => {
+      vi.mocked(startTenkoSession).mockRejectedValue(new Error('API エラー (500): oops'))
+      const k = useTenkoKiosk()
+      k.employeeId.value = 'emp-1'
+      k.selectedSchedule.value = makeSchedule()
+      await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
+      expect(k.error.value).toBe('API エラー (500): oops')
     })
 
     it('GPS の位置を受けていれば start の body に location を載せる (予定あり・なし両方、Refs ippoan/alc-app#514)', async () => {
@@ -529,9 +559,9 @@ describe('useTenkoKiosk', () => {
         location: 'FIX lat=35.681237 lon=139.767125 sats=8 hdop=0.9 alt=40.1 utc=2026-10-24T06:30:00Z',
       }))
 
-      const k2 = useTenkoKiosk()
+      const k2 = useTenkoKiosk({ remoteMode: true })
       k2.employeeId.value = 'emp-1'
-      k2.proceedWithoutSchedule()
+      k2.selectedTenkoType.value = 'post_operation'
       await k2.onFaceAuthComplete({ verified: true, similarity: 0.9 })
       expect(startTenkoSession).toHaveBeenLastCalledWith(expect.objectContaining({ tenko_type: 'post_operation', location: expect.stringMatching(/^FIX /) }))
       resetGpsFix()
@@ -563,7 +593,9 @@ describe('useTenkoKiosk', () => {
       await k.onFaceAuthComplete({ verified: true, similarity: 0.9, snapshot: blob })
 
       expect(uploadFacePhoto).toHaveBeenCalledWith(blob)
+      // 自動点呼は方法を明示して送る (Refs yhonda-ohishi-alc/alc-app#676)
       expect(startTenkoSession).toHaveBeenCalledWith({
+        tenko_method: '自動点呼',
         schedule_id: 'sched-1',
         employee_id: 'emp-1',
         identity_face_photo_url: 'https://photo.url',
@@ -581,6 +613,7 @@ describe('useTenkoKiosk', () => {
       k.selectedSchedule.value = makeSchedule()
       await k.onFaceAuthComplete({ verified: true, similarity: 0, skipped: true, method: 'vein', snapshot: new Blob(['f']) })
       expect(startTenkoSession).toHaveBeenCalledWith({
+        tenko_method: '自動点呼',
         schedule_id: 'sched-1',
         employee_id: 'emp-1',
         identity_face_photo_url: 'https://photo.url',
@@ -588,7 +621,7 @@ describe('useTenkoKiosk', () => {
       })
     })
 
-    it('remoteMode: schedule なしで tenko_type 指定', async () => {
+    it('remoteMode: schedule なしで tenko_type 指定 (方法は遠隔点呼と明示)', async () => {
       const sess = makeSession({ status: 'medical_pending' })
       vi.mocked(startTenkoSession).mockResolvedValue(sess)
 
@@ -598,6 +631,7 @@ describe('useTenkoKiosk', () => {
       await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
 
       expect(startTenkoSession).toHaveBeenCalledWith({
+        tenko_method: '遠隔点呼',
         tenko_type: 'pre_operation',
         employee_id: 'emp-1',
         identity_face_photo_url: undefined,
@@ -695,6 +729,7 @@ describe('useTenkoKiosk', () => {
       await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
 
       expect(startTenkoSession).toHaveBeenCalledWith({
+        tenko_method: '遠隔点呼',
         tenko_type: 'post_operation',
         employee_id: 'emp-1',
         identity_face_photo_url: undefined,
@@ -712,6 +747,7 @@ describe('useTenkoKiosk', () => {
       await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
 
       expect(startTenkoSession).toHaveBeenCalledWith({
+        tenko_method: '遠隔点呼',
         tenko_type: 'pre_operation',
         employee_id: 'emp-1',
         identity_face_photo_url: undefined,
@@ -725,22 +761,38 @@ describe('useTenkoKiosk', () => {
       expect(k.stepLabels.value).toEqual(['NFC', '本人確認', '車両番号', 'アルコール', '指示確認', '運行報告', '完了'])
     })
 
-    it('(d) 回帰: 予定がある枝は従来どおり schedule_id を送り、選んだ種別があっても tenko_type は送らない', async () => {
+    it('(d) ★ 予定があっても遠隔点呼は schedule_id を送らず、方法を遠隔点呼と明示する (予定と結びついて自動点呼になるのを防ぐ。Refs yhonda-ohishi-alc/alc-app#676)', async () => {
       const sess = makeSession({ status: 'identity_verified' })
       vi.mocked(startTenkoSession).mockResolvedValue(sess)
+      vi.mocked(getPendingSchedules).mockResolvedValue([makeSchedule({ tenko_type: 'pre_operation' })])
 
       const k = useTenkoKiosk({ remoteMode: true })
-      k.employeeId.value = 'emp-1'
-      k.selectedSchedule.value = makeSchedule({ tenko_type: 'pre_operation' })
-      k.selectedTenkoType.value = 'post_operation'
+      await k.identifyEmployee('emp-1', '田中')
 
       await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
 
       expect(startTenkoSession).toHaveBeenCalledWith({
-        schedule_id: 'sched-1',
+        tenko_method: '遠隔点呼',
+        tenko_type: 'pre_operation',
         employee_id: 'emp-1',
         identity_face_photo_url: undefined,
       })
+      expect(vi.mocked(startTenkoSession).mock.calls.at(-1)![0]).not.toHaveProperty('schedule_id')
+    })
+
+    it('(d2) ★ 遠隔点呼の業務後: 予定 (業務後) から引き継いだ種別を tenko_type=post_operation で送る', async () => {
+      vi.mocked(startTenkoSession).mockResolvedValue(makeSession({ tenko_type: 'post_operation', status: 'identity_verified', vehicle_number: null, vehicle_number_source: null }))
+      vi.mocked(getPendingSchedules).mockResolvedValue([makeSchedule({ tenko_type: 'post_operation', vehicle_number: '札幌 100 あ 1234' })])
+
+      const k = useTenkoKiosk({ remoteMode: true })
+      await k.identifyEmployee('emp-1', '田中')
+      await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
+
+      const body = vi.mocked(startTenkoSession).mock.calls.at(-1)![0]
+      expect(body).toEqual({ tenko_method: '遠隔点呼', tenko_type: 'post_operation', employee_id: 'emp-1', identity_face_photo_url: undefined })
+      // 車両番号の入力欄は今までどおり予定の車両番号を最初から入れておく (開始には結びつけない)
+      expect(k.step.value).toBe('vehicle')
+      expect(k.vehicleInput.value).toBe('札幌 100 あ 1234')
     })
 
     it('(f) ★ reset() 後は前の乗務員が選んだ種別が残らない', async () => {
@@ -763,6 +815,7 @@ describe('useTenkoKiosk', () => {
       await k.onFaceAuthComplete({ verified: true, similarity: 0.9 })
 
       expect(startTenkoSession).toHaveBeenLastCalledWith({
+        tenko_method: '遠隔点呼',
         tenko_type: 'pre_operation',
         employee_id: 'emp-2',
         identity_face_photo_url: undefined,

@@ -41,7 +41,7 @@ import { createAuthFetch } from '@ippoan/auth-client'
 import {
   withTimeout, asTimeoutError, fetchWithTimeout, UPLOAD_FETCH_TIMEOUT_MS,
 } from '~/utils/fetch-timeout'
-import { failureStatus } from '~/utils/employee-lookup-messages'
+import { failureStatus, noPendingSchedule } from '~/utils/employee-lookup-messages'
 import { toColonDeviceId } from '~/utils/vein-device-label'
 import { isDevDevice, isKioskDeviceKeyRequired, selectSendToken, usesAdminToken, type DeviceTokenKind } from '~/utils/token-selection'
 import { DEV_AXIS_HEADER, DEV_AXIS_READ_ONLY_CODE, DEV_AXIS_READ_ONLY_MESSAGE, isAdminDevAxisOn } from '~/utils/admin-dev-axis'
@@ -3410,9 +3410,19 @@ export function apiErrorCode(e: unknown): string | null {
 export const SESSION_INTERRUPTED_MESSAGE
   = 'この点呼は中断されているため取り消せません。再開するか「中断で終了」にしてください (画面を更新すると最新の状態が出ます)'
 
+/**
+ * 遠隔点呼の開始に予定を付けたときの文言 (サーバーの 400 `schedule_not_allowed_for_remote`。
+ * Refs yhonda-ohishi-alc/alc-app#676)。遠隔点呼は予定と結びつけない
+ */
+export const SCHEDULE_NOT_ALLOWED_FOR_REMOTE_MESSAGE
+  = '遠隔点呼は点呼予定と結びつけて始められません。画面を更新してやり直してください'
+
 /** コードだけで本文の文言が無い (または画面の文言で出したい) 4xx の表示用文言 */
 const API_ERROR_CODE_MESSAGES: Record<string, string> = {
   session_interrupted: SESSION_INTERRUPTED_MESSAGE,
+  // 自動点呼に予定が無い (409)。点呼は始めず、予定を入れてもらう案内を出す
+  schedule_required: noPendingSchedule(),
+  schedule_not_allowed_for_remote: SCHEDULE_NOT_ALLOWED_FOR_REMOTE_MESSAGE,
 }
 
 /**

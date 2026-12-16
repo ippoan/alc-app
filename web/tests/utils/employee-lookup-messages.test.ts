@@ -23,10 +23,8 @@ describe('employee-lookup-messages', () => {
     expect(msg).toContain('乗務員登録')
   })
 
-  it('noPendingSchedule は次の操作 (点呼予定を作成) を含む', () => {
-    const msg = noPendingSchedule()
-    expect(msg).toContain('未消費の点呼予定がありません')
-    expect(msg).toContain('点呼予定を作成')
+  it('noPendingSchedule は自動点呼の予定が無いことと次の操作 (運行管理者に予定を入れてもらう) を言う (Refs yhonda-ohishi-alc/alc-app#676)', () => {
+    expect(noPendingSchedule()).toBe('自動点呼の予定がありません。運行管理者に予定を入れてもらってください')
   })
 
   it('deviceUnregisteredMessage はまだ使える状態でないことを言う (ペアリングという運用は無い、Refs #238)', () => {
