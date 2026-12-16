@@ -14,7 +14,7 @@ const emit = defineEmits<{ choose: [VeinEnrollChoice] }>()
 
 <template>
   <div data-testid="vein-strict-choice" class="mt-3 p-3 rounded-xl border border-amber-300 bg-amber-50 text-sm">
-    <p class="font-medium text-amber-800">確かめの照合が {{ VEIN_ENROLL_CONFIRM_STREAK }} 回続けて合いませんでした</p>
+    <p class="font-medium text-amber-800">上限まで撮りましたが、確かめの照合が {{ VEIN_ENROLL_CONFIRM_STREAK }} 回続けて合うところまで届きませんでした</p>
     <p data-testid="vein-strict-baseline" class="mt-1 text-amber-800">{{ veinEnrollCompareText(choice.compare) }}</p>
     <button
       data-testid="vein-strict-retry"

@@ -112,7 +112,7 @@ describe('VeinRegistration: 確かめの照合 (Refs ippoan/alc-app-s3#390)', ()
   it('★ 上限まで続けて合格しなければ、新旧の比べと「もう一度撮る」(上限で押せない)「それでも登録する」「今の記録を残す」を出す', async () => {
     state.strictChoice.value = { canRetry: false, compare: cmp }
     const wrapper = await mountSuspended(VeinRegistration, { props: { employee: { id: 'emp-test-1', name: '試験 一郎' } } })
-    expect(wrapper.get('[data-testid="vein-strict-choice"] p').text()).toBe('確かめの照合が 3 回続けて合いませんでした')
+    expect(wrapper.get('[data-testid="vein-strict-choice"] p').text()).toBe('上限まで撮りましたが、確かめの照合が 3 回続けて合うところまで届きませんでした')
     expect(wrapper.get('[data-testid="vein-strict-baseline"]').text()).toBe('照合 (記録に入れない 10 回): 今の記録 8/10 (最悪 30) → 新しい記録 7/10 (最悪 -)')
     expect(wrapper.get('[data-testid="vein-strict-retry"]').text()).toBe('もう一度撮る')
     expect(wrapper.get('[data-testid="vein-strict-retry"]').attributes('disabled')).toBeDefined()
