@@ -36,19 +36,19 @@ describe('WebhookConfigManager', () => {
     vi.clearAllMocks()
   })
 
-  it('新しく作るときの選択肢は、サーバーが送る 4 つだけ', async () => {
+  it('新しく作るときの選択肢は、サーバーが送る 8 つ', async () => {
     const w = await mountIt()
     const add = w.findAll('button').find(b => b.text().includes('新規作成'))!
     await add.trigger('click')
     const values = w.findAll('select option').map(o => o.attributes('value'))
-    expect(values).toEqual(['', 'alcohol_detected', 'tenko_overdue', 'tenko_interrupted', 'inspection_ng'])
+    expect(values).toEqual(['', 'alcohol_detected', 'tenko_overdue', 'tenko_interrupted', 'inspection_ng', 'tenko_completed', 'tenko_cancelled', 'safety_judgment_fail', 'equipment_failure'])
     const text = w.find('select').text()
-    for (const gone of ['点呼完了', '点呼キャンセル', '安全判定不合格', '機器故障']) {
-      expect(text).not.toContain(gone)
+    for (const label of ['点呼完了', '点呼キャンセル', '安全判定不合格', '機器故障']) {
+      expect(text).toContain(label)
     }
   })
 
-  it('以前に作った設定は、選べなくなった種類でも一覧に名前で出る。知らない値はそのまま出る', async () => {
+  it('一覧は種類を名前で出す。知らない値はそのまま出る', async () => {
     const w = await mountIt([
       cfg('alcohol_detected'),
       cfg('tenko_completed'),

@@ -5,27 +5,36 @@ import { failureStatus } from '~/utils/employee-lookup-messages'
 import { canEditDevAlertMail } from '~/utils/alert-mail-developers'
 
 /**
- * 通知メールの宛先。メールのある宛先 1 行に、通知のグループ 3 つの印を並べる:
+ * 通知メールの宛先。メールのある宛先 1 行に、通知のグループ 5 つの印を並べる:
  * - 「アルコール検知」: 測定でアルコールを検知したとき (送るのは alc-measurements-worker)
- * - 「点呼の異常」: 予定超過・日常点検の異常・安全判定の中断・遠隔点呼への切り替え (送るのは tenko-worker)
- * - 「点呼通知」: IT点呼・遠隔点呼の着信と運行管理者の判定、毎朝の判定待ちのまとめ (送るのは tenko-worker の NOTICE_KINDS と毎朝のまとめ)
- * 3 つの組を並行で取り、宛先 id で束ねる。印の出し入れはその組の口へその場で保存する。
+ * - 「点呼の異常」: 予定超過・日常点検の異常・安全判定の中断・遠隔点呼への切り替え・点呼の取消・安全運転判定の不合格 (送るのは tenko-worker)
+ * - 「IT点呼通知」: IT点呼・遠隔点呼の着信と運行管理者の判定、毎朝の判定待ちのまとめ (送るのは tenko-worker の NOTICE_KINDS と毎朝のまとめ)
+ * - 「通常点呼通知」: 点呼が完了したとき (全区分。送るのは tenko-worker の tenko_completed)
+ * - 「機器故障」: 機器の故障を記録したとき (送るのは tenko-worker の equipment_failure)
+ * 5 つの組を並行で取り、宛先 id で束ねる。印の出し入れはその組の口へその場で保存する。
  *
  * システム管理者の画面は管理者の鍵、運行管理者の画面は席の鍵で開く (`scope`)。
  * 見えるのはメールのある宛先の名前とメールだけ (LINE の ID・電話番号は出ない口)。
  *
  * 「本番 / 開発用」の切り替えとテスト送信は**アルコール検知の列だけ**に効く。開発用に切り替えると
  * アルコール検知の列はグループ「アルコール検知 (開発用)」(開発用の端末の検知だけが届く。件名に【開発用】) を
- * 読み書きし、他の 2 列は本番の組のまま。切り替えは開発に関わる人のログインのときだけ出す ([`canEditDevAlertMail`])
+ * 読み書きし、他の列は本番の組のまま。切り替えは開発に関わる人のログインのときだけ出す ([`canEditDevAlertMail`])
  */
 const props = defineProps<{ scope: AlertMailScope }>()
 
 /** 列の並び (組の種類・見出し・説明) */
 const KINDS: readonly { kind: AlertMailKind, label: string, note: string }[] = [
   { kind: 'alcohol', label: 'アルコール検知', note: '測定でアルコールを検知したとき (吹き込みの写真付き)' },
-  { kind: 'tenko-anomaly', label: '点呼の異常', note: '予定の時刻を過ぎても点呼が終わらない・日常点検の異常・安全の判定で中断・遠隔点呼への切り替え' },
-  { kind: 'tenko-notice', label: '点呼通知', note: 'IT点呼・遠隔点呼の着信と判定の結果、毎朝の判定待ちのまとめ' },
+  { kind: 'tenko-anomaly', label: '点呼の異常', note: '予定の時刻を過ぎても点呼が終わらない・日常点検の異常・安全の判定で中断・遠隔点呼への切り替え・点呼の取消・安全運転判定の不合格' },
+  { kind: 'tenko-notice', label: 'IT点呼通知', note: 'IT点呼・遠隔点呼の着信と判定の結果、毎朝の判定待ちのまとめ' },
+  { kind: 'tenko-normal', label: '通常点呼通知', note: '点呼が完了したとき (自動・遠隔・IT・通常の全区分)' },
+  { kind: 'equipment-failure', label: '機器故障', note: '機器の故障を記録したとき (端末からの自動の記録と、故障記録タブからの記録)' },
 ]
+
+/** 組ごとの印 (`alcohol` だけ指定の値、他は外す) */
+function kindFlags(alcohol: boolean): Record<AlertMailKind, boolean> {
+  return Object.fromEntries(KINDS.map(k => [k.kind, k.kind === 'alcohol' && alcohol])) as Record<AlertMailKind, boolean>
+}
 
 /** 束ねた宛先 1 行 (`member` は組ごとの印) */
 interface Row {
@@ -63,7 +72,7 @@ const busy = ref<Set<string>>(new Set())
 const newName = ref('')
 const newEmail = ref('')
 /** 追加する宛先を入れる組 (既定はアルコール検知だけ) */
-const newKinds = ref<Record<AlertMailKind, boolean>>({ 'alcohol': true, 'tenko-anomaly': false, 'tenko-notice': false })
+const newKinds = ref<Record<AlertMailKind, boolean>>(kindFlags(true))
 const adding = ref(false)
 
 const testing = ref(false)
@@ -88,14 +97,14 @@ function reasonOf(e: unknown, fallback: string): string {
   return fallback
 }
 
-/** 3 つの組の一覧を宛先 id で 1 行に束ねる (並びは最初に現れた順) */
+/** 組ごとの一覧を宛先 id で 1 行に束ねる (並びは最初に現れた順) */
 function merge(lists: { kind: AlertMailKind, recipients: ApiAlertMailRecipient[] }[]): Row[] {
   const byId = new Map<string, Row>()
   for (const { kind, recipients } of lists) {
     for (const r of recipients) {
       let row = byId.get(r.id)
       if (!row) {
-        row = { id: r.id, name: r.name, email: r.email, enabled: r.enabled, member: { 'alcohol': false, 'tenko-anomaly': false, 'tenko-notice': false } }
+        row = { id: r.id, name: r.name, email: r.email, enabled: r.enabled, member: kindFlags(false) }
         byId.set(r.id, row)
       }
       row.member[kind] = r.member
@@ -166,7 +175,7 @@ async function add() {
     for (const kind of rest) await setAlertMailMember(props.scope, added.id, true, devFor(kind), kind)
     newName.value = ''
     newEmail.value = ''
-    newKinds.value = { 'alcohol': true, 'tenko-anomaly': false, 'tenko-notice': false }
+    newKinds.value = kindFlags(true)
   }
   catch (e) {
     saveError.value = reasonOf(e, '宛先を追加できませんでした')
