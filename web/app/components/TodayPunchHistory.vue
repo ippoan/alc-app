@@ -182,12 +182,12 @@ defineExpose({ reload, highlight })
     <div class="px-4 py-3 border-b bg-gray-50">
       <h2 class="text-sm font-medium text-gray-600">本日の打刻履歴</h2>
     </div>
-    <div class="max-h-[calc(100vh-10rem)] overflow-y-auto">
+    <div class="max-h-[calc(100vh-10rem)] overflow-y-auto overflow-x-auto" data-testid="today-punch-scroll">
       <table class="w-full text-sm">
         <thead>
           <tr class="border-b border-gray-200 text-gray-400">
-            <th class="text-left py-2 px-4 font-medium">名前</th>
-            <th class="text-right py-2 px-4 font-medium">時刻</th>
+            <th class="text-left py-2 px-3 font-medium">名前</th>
+            <th class="text-right py-2 px-3 font-medium">時刻</th>
           </tr>
         </thead>
         <tbody>
@@ -199,7 +199,7 @@ defineExpose({ reload, highlight })
               ? 'bg-green-100 text-green-800 font-medium'
               : (i === 0 ? 'bg-blue-50 text-gray-800 font-medium' : 'text-gray-600')"
           >
-            <td class="py-2 px-4">
+            <td class="py-2 px-3 whitespace-nowrap" data-testid="today-punch-name-cell">
               <span
                 v-if="p.cardKind === 'license'"
                 class="inline-block mr-1 px-1.5 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800"
@@ -235,7 +235,8 @@ defineExpose({ reload, highlight })
               </template>
             </td>
             <td
-              class="py-2 px-4 text-right tabular-nums transition-colors duration-1000"
+              data-testid="today-punch-time-cell"
+              class="py-2 px-3 text-right tabular-nums whitespace-nowrap transition-colors duration-1000"
               :class="p.key === highlightedKey ? 'text-green-700' : (i === 0 ? 'text-blue-600' : 'text-gray-400')"
             >
               {{ p.time }}<span
