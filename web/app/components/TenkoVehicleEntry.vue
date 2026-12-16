@@ -50,15 +50,39 @@ const offCarinsEvent = nfc.onEvent((name, args) => {
     return
   }
   readError.value = false
-  emit('submit', { carins_cert_no: mgno })
+  emit('submit', { carins_cert_no: mgno, ...typedExtra() })
 })
 onUnmounted(offCarinsEvent)
 
 const trimmed = computed(() => props.modelValue.trim())
 
+/**
+ * 表示した時点の入力欄の値 (予定・セッションの車両番号)。乗務員が打ったかどうかをこれと比べて決める —
+ * 初期値のまま登録したのに予定の番号を「乗務員が入力した車両番号」として残さないため
+ */
+const initialInput = props.modelValue.trim()
+
+/** 乗務員が入力欄を変えていれば、打った値 (trim) を `vehicle_number_typed` として本文に足す */
+function typedExtra(): Pick<UpdateTenkoSessionVehicle, 'vehicle_number_typed'> {
+  const t = trimmed.value
+  return t && t !== initialInput ? { vehicle_number_typed: t } : {}
+}
+
+/**
+ * 「この番号で登録して次へ」と Enter。
+ * 候補が 1 件なら選ばなくてもその候補で登録し、打った番号も記録に残す (ユーザー決定 2026-12-16)。
+ * ただし候補が今の入力に対応しているときだけ — 引き直し中 (例「37」で 1 件 → 「3728」と打った直後) に押したら
+ * 古い 1 件で登録せず、打った値で登録する
+ */
 function submitManual() {
   if (!trimmed.value) return
-  emit('submit', { vehicle_number: trimmed.value })
+  const only = candidates.value.length === 1
+    && !candidatesError.value
+    && !candidatesLoading.value
+    && candidatesFor.value === digits.value
+    ? candidates.value[0]
+    : undefined
+  emit('submit', { ...(only ? candidateBody(only) : { vehicle_number: trimmed.value }), ...typedExtra() })
 }
 
 // 入力欄 (テンキーでも手でも打てる 1 つの欄) の最後の数字のかたまりで候補を引く — 「7601」でも
@@ -68,18 +92,26 @@ const MIN_DIGITS = 2
 const digits = computed(() => props.modelValue.match(/(\d+)\D*$/)?.[1] ?? '')
 const candidates = ref<VehicleCandidate[]>([])
 const candidatesError = ref(false)
+/** 今の `candidates` をどの数字で引いたか (押した時点の `digits` と比べ、古い候補で自動登録しない) */
+const candidatesFor = ref('')
+/** 候補を引き直している途中 */
+const candidatesLoading = ref(false)
 let latestRequest = 0
 watch(digits, async (q) => {
   const mine = ++latestRequest
   candidatesError.value = false
+  candidatesLoading.value = false
   if (q.length < MIN_DIGITS || !props.sessionId) {
     candidates.value = []
+    candidatesFor.value = q
     return
   }
   if (props.preview) {
     candidates.value = previewVehicleCandidates(q)
+    candidatesFor.value = q
     return
   }
+  candidatesLoading.value = true
   try {
     const found = await getVehicleCandidates(props.sessionId, q)
     if (mine === latestRequest) candidates.value = found
@@ -90,11 +122,20 @@ watch(digits, async (q) => {
       candidatesError.value = true
     }
   }
+  if (mine === latestRequest) {
+    candidatesFor.value = q
+    candidatesLoading.value = false
+  }
 })
 
-/** 候補を選ぶ。車検証から出た候補は管理番号で登録し、取得元を車検証にする */
+/** 候補で登録するときの本文。車検証から出た候補は管理番号で登録し、取得元を車検証にする */
+function candidateBody(c: VehicleCandidate): UpdateTenkoSessionVehicle {
+  return c.carins_cert_no ? { carins_cert_no: c.carins_cert_no } : { vehicle_number: c.vehicle_number }
+}
+
+/** 候補を選ぶ (打っていれば打った番号も送る) */
 function pick(c: VehicleCandidate) {
-  emit('submit', c.carins_cert_no ? { carins_cert_no: c.carins_cert_no } : { vehicle_number: c.vehicle_number })
+  emit('submit', { ...candidateBody(c), ...typedExtra() })
 }
 
 /** 2 列の並びで、テンキーと候補を左右に置くか (テンキーを出すときだけ) */

@@ -135,9 +135,10 @@ describe('TenkoVehicleEntry', () => {
     await w.setProps({ modelValue: ' 品川 100 あ 12-34 ' })
     expect(w.find('[data-testid="submit-vehicle-number"]').attributes('disabled')).toBeUndefined()
     await w.find('[data-testid="submit-vehicle-number"]').trigger('click')
-    expect(w.emitted('submit')![0]).toEqual([{ vehicle_number: '品川 100 あ 12-34' }])
+    // 初期値 (空白) から打ち直したので、打った値も vehicle_number_typed で送る
+    expect(w.emitted('submit')![0]).toEqual([{ vehicle_number: '品川 100 あ 12-34', vehicle_number_typed: '品川 100 あ 12-34' }])
     await input(w).trigger('keyup.enter')
-    expect(w.emitted('submit')![1]).toEqual([{ vehicle_number: '品川 100 あ 12-34' }])
+    expect(w.emitted('submit')![1]).toEqual([{ vehicle_number: '品川 100 あ 12-34', vehicle_number_typed: '品川 100 あ 12-34' }])
     w.unmount()
   })
 
@@ -187,7 +188,11 @@ describe('TenkoVehicleEntry', () => {
       await press(w, '76')
       await cards(w)[0]!.trigger('click')
       await cards(w)[1]!.trigger('click')
-      expect(w.emitted('submit')).toEqual([[{ carins_cert_no: 'CERT-1' }], [{ vehicle_number: '福岡 100 さ 1760' }]])
+      // 打った番号 (76) も一緒に送る
+      expect(w.emitted('submit')).toEqual([
+        [{ carins_cert_no: 'CERT-1', vehicle_number_typed: '76' }],
+        [{ vehicle_number: '福岡 100 さ 1760', vehicle_number_typed: '76' }],
+      ])
       w.unmount()
     })
 
@@ -231,6 +236,95 @@ describe('TenkoVehicleEntry', () => {
       w.unmount()
     })
 
+    describe('★ 候補が 1 件なら「登録して次へ」でその候補を使い、打った番号も送る', () => {
+      const submitBtn = (w: Awaited<ReturnType<typeof mountEntry>>) => w.find('[data-testid="submit-vehicle-number"]')
+
+      it('車検証から出た 1 件は管理番号で、そうでない 1 件は候補の車両番号で送る (Enter も同じ)', async () => {
+        getVehicleCandidates.mockResolvedValueOnce([SAGA]).mockResolvedValueOnce([LOOSE])
+        const w = await mountEntry({ sessionId: 'sess-1' })
+        await press(w, '76')
+        await submitBtn(w).trigger('click')
+        expect(w.emitted('submit')![0]).toEqual([{ carins_cert_no: 'CERT-1', vehicle_number_typed: '76' }])
+        await press(w, '0')
+        await input(w).trigger('keyup.enter')
+        expect(w.emitted('submit')![1]).toEqual([{ vehicle_number: '福岡 100 さ 1760', vehicle_number_typed: '760' }])
+        w.unmount()
+      })
+
+      it('0 件・2 件以上は打った値で送る', async () => {
+        getVehicleCandidates.mockResolvedValueOnce([]).mockResolvedValueOnce([SAGA, GROUP])
+        const w = await mountEntry({ sessionId: 'sess-1' })
+        await press(w, '99')
+        await submitBtn(w).trigger('click')
+        expect(w.emitted('submit')![0]).toEqual([{ vehicle_number: '99', vehicle_number_typed: '99' }])
+        await press(w, '1')
+        expect(cards(w)).toHaveLength(2)
+        await submitBtn(w).trigger('click')
+        expect(w.emitted('submit')![1]).toEqual([{ vehicle_number: '991', vehicle_number_typed: '991' }])
+        w.unmount()
+      })
+
+      it('候補の取得に失敗したら打った値で送る', async () => {
+        getVehicleCandidates.mockRejectedValueOnce(new Error('x'))
+        const w = await mountEntry({ sessionId: 'sess-1' })
+        await press(w, '76')
+        expect(w.find('[data-testid="vehicle-candidates-error"]').exists()).toBe(true)
+        await submitBtn(w).trigger('click')
+        expect(w.emitted('submit')![0]).toEqual([{ vehicle_number: '76', vehicle_number_typed: '76' }])
+        w.unmount()
+      })
+
+      it('★ 引き直し中に押すと、古い 1 件ではなく打った値で送る', async () => {
+        let resolveSecond: (v: unknown) => void = () => {}
+        getVehicleCandidates
+          .mockResolvedValueOnce([SAGA])
+          .mockImplementationOnce(() => new Promise((r) => { resolveSecond = r }))
+        const w = await mountEntry({ sessionId: 'sess-1' })
+        await press(w, '37')
+        expect(cards(w)).toHaveLength(1)
+        // 「3728」と打った直後 (引き直しの応答がまだ) に押す
+        await input(w).setValue('3728')
+        await submitBtn(w).trigger('click')
+        expect(w.emitted('submit')![0]).toEqual([{ vehicle_number: '3728', vehicle_number_typed: '3728' }])
+        // 引き直しが終われば、その 1 件で送る
+        resolveSecond([LOOSE])
+        await flushPromises()
+        await submitBtn(w).trigger('click')
+        expect(w.emitted('submit')!.at(-1)).toEqual([{ vehicle_number: '福岡 100 さ 1760', vehicle_number_typed: '3728' }])
+        w.unmount()
+      })
+
+      it('★ 初期値 (予定の車両番号) のまま押すと typed を付けない。打ち直すと付く', async () => {
+        getVehicleCandidates.mockResolvedValue([])
+        const w = await mountEntry({ sessionId: 'sess-1', modelValue: ' 予定 100 あ 12 ' })
+        await submitBtn(w).trigger('click')
+        expect(w.emitted('submit')![0]).toEqual([{ vehicle_number: '予定 100 あ 12' }])
+        await w.find('[data-key="clear"]').trigger('click')
+        await press(w, '3728')
+        await submitBtn(w).trigger('click')
+        expect(w.emitted('submit')![1]).toEqual([{ vehicle_number: '3728', vehicle_number_typed: '3728' }])
+        w.unmount()
+      })
+
+      it('何も打たずに候補を押す・車検証をかざすときは typed を付けない。打ってからかざすと付く', async () => {
+        isConnected.value = true
+        const w = await mountEntry({ sessionId: 'sess-1', modelValue: '予定の車' })
+        carinsHandler!('NFC_CARINS', ['mgno=CERT-9'], 'cores3')
+        expect(w.emitted('submit')![0]).toEqual([{ carins_cert_no: 'CERT-9' }])
+        getVehicleCandidates.mockResolvedValueOnce([GROUP])
+        await input(w).setValue('予定の車 7601')
+        await flushPromises()
+        carinsHandler!('NFC_CARINS', ['mgno=CERT-9'], 'cores3')
+        expect(w.emitted('submit')![1]).toEqual([{ carins_cert_no: 'CERT-9', vehicle_number_typed: '予定の車 7601' }])
+        // 初期値に戻して候補を押せば typed は付かない
+        await input(w).setValue('予定の車')
+        await flushPromises()
+        w.vm.$.setupState.pick(GROUP)
+        expect(w.emitted('submit')![2]).toEqual([{ vehicle_number: '長崎 100 か 7601' }])
+        w.unmount()
+      })
+    })
+
     it('sessionId が無ければテンキーを出さず、入力欄だけ', async () => {
       const w = await mountEntry()
       expect(w.find('[data-testid="vehicle-keypad"]').exists()).toBe(false)
@@ -254,6 +348,9 @@ describe('TenkoVehicleEntry 画面確認 (preview)', () => {
     await input(w).setValue('見本 100 あ 7601')
     await flushPromises()
     expect(labels()).toEqual(['見本 100 あ 7601'])
+    // 見本でも 1 件ならその候補で登録する
+    await w.find('[data-testid="submit-vehicle-number"]').trigger('click')
+    expect(w.emitted('submit')![0]).toEqual([{ vehicle_number: '見本 100 あ 7601', vehicle_number_typed: '見本 100 あ 7601' }])
     await input(w).setValue('99')
     await flushPromises()
     expect(w.find('[data-testid="vehicle-candidates-empty"]').exists()).toBe(true)
