@@ -929,8 +929,12 @@ async function loadVitalsAction() {
 watch(step, (s, prev) => {
   if (prev === 'nfc' && s !== 'nfc') void loadVitalsAction()
 })
-/** ③ 中止: 体温・血圧で中断したら 2 択 (遠隔点呼へ移行 / 中断) を出さずに中断で終える */
-const vitalsCancelled = computed(() => awaitingVitalsResume.value && vitalsAction.value === 'cancel')
+/**
+ * ③ 中止: 体温・血圧で中断したら 2 択 (遠隔点呼へ移行 / 中断) を出さずに中断で終える。設定が読めなかったときも
+ * 取り違えないよう、セッション自身でも決める (③ の中断はサーバーが中断と同時に `interrupt_closed_at` を入れる)
+ */
+const vitalsCancelled = computed(() => awaitingVitalsResume.value
+  && (vitalsAction.value === 'cancel' || session.value?.interrupt_closed_at != null))
 
 // --- 健康の段 (体温・血圧・自己申告) の中断は廃止 (Refs yhonda-ohishi-alc/alc-app#676) ---
 // 本人の意思だけの中断は再開できない (FAQ) ので、中断は機器の判断 (体温・血圧の許容外) だけにした。

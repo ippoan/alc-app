@@ -1594,7 +1594,7 @@ describe('TenkoKiosk — 健康の段の中断 (Refs ippoan/alc-app#676)', () =>
     wrapper.unmount()
   })
 
-  it('設定が読めないときは ① 中断として、体温・血圧で中断したら 2 択を出す', async () => {
+  it('設定が読めないときは ① 中断として、体温・血圧で中断したら (interrupt_closed_at なし) 2 択を出す', async () => {
     vi.mocked(getKioskTenkoSettings).mockRejectedValue(new Error('403'))
     const wrapper = await startToMedical(await mountKiosk())
     expect(getKioskTenkoSettings).toHaveBeenCalled()
@@ -1605,6 +1605,20 @@ describe('TenkoKiosk — 健康の段の中断 (Refs ippoan/alc-app#676)', () =>
     const interrupted = wrapper.findComponent({ name: 'TenkoInterrupted' })
     expect(interrupted.props('awaitingManagerResume')).toBe(true)
     expect(interrupted.props('noResume')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('★ 設定が読めなくても、セッションが中断と同時に終わっている (interrupt_closed_at。③ 中止) なら 2 択を出さず「中止しました」の案内にする', async () => {
+    vi.mocked(getKioskTenkoSettings).mockRejectedValue(new Error('403'))
+    const wrapper = await startToMedical(await mountKiosk())
+    session.value = { id: 'sess-1', cancel_reason: null, interrupt_closed_at: '2026-12-16T00:00:00Z' }
+    awaitingVitalsResume.value = true
+    step.value = 'interrupted'
+    await flushPromises()
+    const interrupted = wrapper.findComponent({ name: 'TenkoInterrupted' })
+    expect(interrupted.props('awaitingManagerResume')).toBe(false)
+    expect(interrupted.props('ended')).toBe(true)
+    expect(interrupted.props('noResume')).toBe(true)
     wrapper.unmount()
   })
 
