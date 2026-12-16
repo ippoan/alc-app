@@ -76,7 +76,7 @@ const NESTED: Record<string, Row & { parent: string }> = {
 const MANAGER_TABS: Record<string, Row> = {
   employees: { components: ['EmployeeList'], declares: null, reason: '編集' },
   license: { components: ['LicenseRegistration'], declares: null, reason: '登録' },
-  tenko: { components: ['TenkoSettingsPanel', 'TenkoUnconfirmedInterrupts', 'TenkoDashboardSummary', 'HubMeasurementsViewer'], declares: null, reason: '判定・設定の入力' },
+  tenko: { components: ['TenkoSettingsToggle', 'TenkoUnconfirmedInterrupts', 'TenkoDashboardSummary', 'HubMeasurementsViewer'], declares: null, reason: '判定・設定の入力' },
   remote_tenko: { components: ['TenkoRemoteAdminView'], declares: 'safe', by: 'TenkoRemoteAdminView' },
   screen_share: { components: ['ScreenShareAdminView'], declares: null, reason: '視聴' },
   schedules: { components: ['TenkoScheduleManager'], declares: null, reason: '編集' },

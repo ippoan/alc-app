@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import TenkoScheduleManager from '~/components/TenkoScheduleManager.vue'
-import TenkoSettingsPanel from '~/components/TenkoSettingsPanel.vue'
+import TenkoSettingsToggle from '~/components/TenkoSettingsToggle.vue'
 
 // #321: 業務前 (pre_operation) はサーバ側 (rust-alc-api validate_schedule()) が
 // 指示事項を必須にしているが、画面は既定 (業務前) で「(任意)」のプレースホルダを
@@ -540,10 +540,13 @@ describe('TenkoScheduleManager — 登録前の確認 (#721)', () => {
 describe('TenkoScheduleManager — 点呼の企業設定 (Refs #676)', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('上に点呼の企業設定の部品 (TenkoSettingsPanel) を置く (中身は TenkoSettingsPanel.test.ts)', async () => {
+  it('★ 上に設定マーク (⚙) を置き、点呼の企業設定は最初は閉じていて押すと開く (中身は TenkoSettingsPanel.test.ts)', async () => {
     const wrapper = await mountSuspended(TenkoScheduleManager)
     await flush()
-    expect(wrapper.findComponent(TenkoSettingsPanel).exists()).toBe(true)
+    expect(wrapper.findComponent(TenkoSettingsToggle).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overdue-settings"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="tenko-settings-toggle"]').trigger('click')
+    await flush()
     expect(wrapper.find('[data-testid="overdue-settings"]').exists()).toBe(true)
     wrapper.unmount()
   })
