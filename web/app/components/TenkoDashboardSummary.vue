@@ -82,6 +82,19 @@ function isStarted(s: TenkoSchedule) {
   return s.consumed && !!s.consumed_by_session_id
 }
 
+/**
+ * 操作のボタン (削除・取消) を出すか。始めた予定は、その点呼が完了・取消・中断で終了なら出さない。
+ * 終わった点呼・中断で終了した点呼を取消で上書きしない。サーバーの取消は状態を見ないので画面で出さない — ユーザー決定 2026-12-16
+ * 点呼が取れなかった (null)・中断中・進行中は今までどおり「取消」、始めていない予定は「削除」を出す
+ */
+function canCancelOverdue(s: TenkoSchedule) {
+  if (!isStarted(s)) return true
+  const sess = overdueSessions.value[s.consumed_by_session_id!]
+  if (!sess) return true
+  if (sess.status === 'interrupted') return !sess.interrupt_closed_at
+  return sess.status !== 'completed' && sess.status !== 'cancelled'
+}
+
 async function handleOverdueAction(s: TenkoSchedule) {
   const label = `${employeeName(s.employee_id)} ${tenkoTypeLabel(s.tenko_type)} ${formatDate(s.scheduled_at)}`
   const started = isStarted(s)
@@ -189,6 +202,7 @@ onMounted(() => {
                 <td class="px-4 py-2 text-right text-red-800 font-medium">{{ overdueMinutes(s) }}分</td>
                 <td class="px-4 py-2 text-right">
                   <button
+                    v-if="canCancelOverdue(s)"
                     data-testid="overdue-delete"
                     :disabled="deletingId !== null"
                     class="px-2 py-1 text-red-600 hover:bg-red-100 rounded text-xs disabled:opacity-50"
