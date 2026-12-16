@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import TenkoScheduleManager from '~/components/TenkoScheduleManager.vue'
@@ -41,6 +41,9 @@ function fillRequiredFields(wrapper: Awaited<ReturnType<typeof mountSuspended>>)
   row.employee_id = 'emp-1'
   row.scheduled_at = '2026-09-18T09:00'
   row.responsible_manager_name = '鈴木一郎'
+  // 業務前の行で業務後の予定を一緒に作るか (初期はオン) は「業務後の予定を一緒に作る」の describe で見る。
+  // ここでは 1 行 = 1 件にして、その行だけの動きを確かめる
+  row.with_post = false
 }
 
 describe('TenkoScheduleManager — #321 業務前の指示事項', () => {
@@ -442,7 +445,7 @@ describe('TenkoScheduleManager — 管理者名と指示事項の選択', () => 
 describe('TenkoScheduleManager — 登録前の確認 (#721)', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  function setRow(wrapper: Awaited<ReturnType<typeof mountSuspended>>, i: number, row: Record<string, string>) {
+  function setRow(wrapper: Awaited<ReturnType<typeof mountSuspended>>, i: number, row: Record<string, string | boolean>) {
     Object.assign((wrapper.vm as any).newRows[i], row)
   }
 
@@ -451,7 +454,7 @@ describe('TenkoScheduleManager — 登録前の確認 (#721)', () => {
     await openFormWithRow(wrapper)
     ;(wrapper.vm as any).addRow()
     ;(wrapper.vm as any).addRow()
-    setRow(wrapper, 0, { employee_id: 'emp-1', scheduled_at: '2026-12-09T08:30', responsible_manager_name: '鈴木一郎', instruction: '  安全運転  ', vehicle_number: '品川 100 あ 12-34' })
+    setRow(wrapper, 0, { employee_id: 'emp-1', scheduled_at: '2026-12-09T08:30', responsible_manager_name: '鈴木一郎', instruction: '  安全運転  ', vehicle_number: '品川 100 あ 12-34', with_post: false })
     setRow(wrapper, 1, { employee_id: 'emp-1', scheduled_at: '' })
     setRow(wrapper, 2, { employee_id: 'emp-9', tenko_type: 'post_operation', scheduled_at: '2026-12-09T18:00', responsible_manager_name: '鈴木一郎' })
     await wrapper.vm.$nextTick()
@@ -542,6 +545,229 @@ describe('TenkoScheduleManager — 点呼の企業設定 (Refs #676)', () => {
     await flush()
     expect(wrapper.findComponent(TenkoSettingsPanel).exists()).toBe(true)
     expect(wrapper.find('[data-testid="overdue-settings"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+// 自動点呼は予定のある運転者しか受けられないので、業務前の予定を作るときに業務後の予定も一緒に作る。
+// 予定超過の通知は予定ごとに外せる (Refs yhonda-ohishi-alc/alc-app#676)
+describe('TenkoScheduleManager — 業務後の予定を一緒に作る (Refs #676)', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    const { getTenkoSettings } = await import('~/utils/api')
+    vi.mocked(getTenkoSettings).mockReset()
+    vi.mocked(getTenkoSettings).mockResolvedValue({ overdue_minutes: 60 })
+  })
+
+  async function openWithPreRow(wrapper: Awaited<ReturnType<typeof mountSuspended>>) {
+    await openFormWithRow(wrapper)
+    await flush()
+    const row = (wrapper.vm as any).newRows[0]
+    Object.assign(row, { employee_id: 'emp-1', scheduled_at: '2026-12-09T20:00', responsible_manager_name: '鈴木一郎', instruction: '安全運転', vehicle_number: ' 品川 100 あ 12-34 ' })
+    await wrapper.vm.$nextTick()
+    return row
+  }
+
+  it('★ 初期はオン: 業務前 1 行で業務後 (同じ乗務員・責任者・車番、指示なし、8 時間後、通知する) も一緒に batch で作る', async () => {
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    await openWithPreRow(wrapper)
+    expect((wrapper.find('[data-testid="new-with-post"]').element as HTMLInputElement).checked).toBe(true)
+    expect((wrapper.find('[data-testid="new-post-scheduled-at"]').element as HTMLInputElement).value).toBe('2026-12-10T04:00')
+
+    await wrapper.find('[data-testid="schedule-confirm-open"]').trigger('click')
+    const rows = wrapper.findAll('[data-testid="schedule-confirm-row"]')
+    expect(rows).toHaveLength(2)
+    expect(rows[1]!.text()).toContain('業務後')
+    expect(rows[1]!.text()).toContain('2026/12/10 04:00')
+    expect(rows[1]!.text()).toContain('する')
+    expect(wrapper.find('[data-testid="schedule-confirm-submit"]').text()).toContain('2 件')
+    await wrapper.find('[data-testid="schedule-confirm-submit"]').trigger('click')
+    await flush()
+
+    expect(createSchedule).not.toHaveBeenCalled()
+    const sent = vi.mocked(batchCreateSchedules).mock.calls[0]![0]
+    expect(sent).toHaveLength(2)
+    expect(sent[0]).toEqual({
+      employee_id: 'emp-1', tenko_type: 'pre_operation', scheduled_at: new Date('2026-12-09T20:00').toISOString(),
+      responsible_manager_name: '鈴木一郎', instruction: '安全運転', vehicle_number: '品川 100 あ 12-34',
+    })
+    expect(sent[1]).toEqual({
+      employee_id: 'emp-1', tenko_type: 'post_operation', scheduled_at: new Date('2026-12-10T04:00').toISOString(),
+      responsible_manager_name: '鈴木一郎', instruction: undefined, vehicle_number: '品川 100 あ 12-34', overdue_notify: true,
+    })
+    wrapper.unmount()
+  })
+
+  it('★ チェックを外すと業務前だけ 1 件 (createSchedule)。業務後の日時の欄も消える', async () => {
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    await openWithPreRow(wrapper)
+    await wrapper.find('[data-testid="new-with-post"]').setValue(false)
+    expect(wrapper.find('[data-testid="new-post-scheduled-at"]').exists()).toBe(false)
+    await (wrapper.vm as any).handleCreate()
+    await flush()
+    expect(batchCreateSchedules).not.toHaveBeenCalled()
+    expect(createSchedule).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(createSchedule).mock.calls[0]![0]).toMatchObject({ tenko_type: 'pre_operation' })
+    expect(vi.mocked(createSchedule).mock.calls[0]![0]).not.toHaveProperty('overdue_notify')
+    wrapper.unmount()
+  })
+
+  it('業務後の行には「業務後の予定も作る」を出さない', async () => {
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    const row = await openWithPreRow(wrapper)
+    expect(wrapper.find('[data-testid="new-post-row"]').exists()).toBe(true)
+    row.tenko_type = 'post_operation'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="new-post-row"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('★ 企業設定の分数・通知の初期値を使う (2 時間後・通知しない)', async () => {
+    const { getTenkoSettings } = await import('~/utils/api')
+    vi.mocked(getTenkoSettings).mockResolvedValue({ overdue_minutes: 60, post_operation_offset_minutes: 120, post_operation_overdue_notify: false })
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    await openWithPreRow(wrapper)
+    expect((wrapper.find('[data-testid="new-post-scheduled-at"]').element as HTMLInputElement).value).toBe('2026-12-09T22:00')
+    await wrapper.find('[data-testid="schedule-confirm-open"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="schedule-confirm-row"]')[1]!.text()).toContain('しない')
+    await wrapper.find('[data-testid="schedule-confirm-submit"]').trigger('click')
+    await flush()
+    expect(vi.mocked(batchCreateSchedules).mock.calls[0]![0][1]).toMatchObject({ scheduled_at: new Date('2026-12-09T22:00').toISOString(), overdue_notify: false })
+    wrapper.unmount()
+  })
+
+  it('設定が読めないときは 8 時間後・通知する', async () => {
+    const { getTenkoSettings } = await import('~/utils/api')
+    vi.mocked(getTenkoSettings).mockRejectedValue(new Error('offline'))
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    await openWithPreRow(wrapper)
+    expect((wrapper.find('[data-testid="new-post-scheduled-at"]').element as HTMLInputElement).value).toBe('2026-12-10T04:00')
+    await (wrapper.vm as any).handleCreate()
+    await flush()
+    expect(vi.mocked(batchCreateSchedules).mock.calls[0]![0][1]).toMatchObject({ overdue_notify: true })
+    wrapper.unmount()
+  })
+
+  it('★ 業務前の日時を変えると業務後も追従する。業務後を手で入れた後は追従しない', async () => {
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    const row = await openWithPreRow(wrapper)
+    const post = () => (wrapper.find('[data-testid="new-post-scheduled-at"]').element as HTMLInputElement).value
+    row.scheduled_at = ''
+    await wrapper.vm.$nextTick()
+    expect(post()).toBe('')
+    row.scheduled_at = '2026-12-09T06:30'
+    await wrapper.vm.$nextTick()
+    expect(post()).toBe('2026-12-09T14:30')
+
+    await wrapper.find('[data-testid="new-post-scheduled-at"]').setValue('2026-12-09T17:00')
+    row.scheduled_at = '2026-12-09T07:00'
+    await wrapper.vm.$nextTick()
+    expect(post()).toBe('2026-12-09T17:00')
+    await (wrapper.vm as any).handleCreate()
+    await flush()
+    expect(vi.mocked(batchCreateSchedules).mock.calls[0]![0][1]).toMatchObject({ scheduled_at: new Date('2026-12-09T17:00').toISOString() })
+    wrapper.unmount()
+  })
+
+  it.each([['2026-12-09T19:59'], ['']])('★ 業務後が業務前より前・空 (%s) なら作らずにエラー (確認へも登録も)', async (postAt) => {
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    await openWithPreRow(wrapper)
+    await wrapper.find('[data-testid="new-post-scheduled-at"]').setValue(postAt)
+    await wrapper.find('[data-testid="schedule-confirm-open"]').trigger('click')
+    expect(wrapper.find('[data-testid="schedule-confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="schedule-form-error"]').text()).toBe('業務後の予定日時は業務前の予定日時より後にしてください')
+    await (wrapper.vm as any).handleCreate()
+    await flush()
+    expect(batchCreateSchedules).not.toHaveBeenCalled()
+    expect(createSchedule).not.toHaveBeenCalled()
+
+    // 同じ時刻は作れる
+    await wrapper.find('[data-testid="new-post-scheduled-at"]').setValue('2026-12-09T20:00')
+    await wrapper.find('[data-testid="schedule-confirm-open"]').trigger('click')
+    expect(wrapper.find('[data-testid="schedule-confirm"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('TenkoScheduleManager — 予定超過の通知を予定ごとに切り替える (Refs #676)', () => {
+  const base = {
+    tenant_id: 't', employee_id: 'emp-1', scheduled_at: '2026-12-09T00:00:00Z', responsible_manager_name: '鈴木一郎',
+    instruction: null, consumed_by_session_id: null, overdue_notified_at: null, created_at: '', updated_at: '',
+  }
+  const SCHEDULES = [
+    { ...base, id: 's-1', tenko_type: 'pre_operation', consumed: false },
+    { ...base, id: 's-2', tenko_type: 'post_operation', consumed: true, overdue_notify: false },
+  ]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(listSchedules).mockReset()
+    vi.mocked(listSchedules).mockResolvedValue({ schedules: SCHEDULES.map(s => ({ ...s })), total: 2, page: 1, per_page: 20 } as never)
+    vi.mocked(updateSchedule).mockReset()
+  })
+  afterAll(() => {
+    vi.mocked(listSchedules).mockReset()
+    vi.mocked(listSchedules).mockResolvedValue({ schedules: [], total: 0, page: 1, per_page: 20 } as never)
+  })
+
+  async function mountList() {
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    await flush()
+    await wrapper.vm.$nextTick()
+    return wrapper
+  }
+  const boxes = (wrapper: Awaited<ReturnType<typeof mountSuspended>>) =>
+    wrapper.findAll('[data-testid="schedule-overdue-notify"]').map(b => b.element as HTMLInputElement)
+
+  it('★ 欄が無い予定は「通知する」、false は外れて出る。消費済みの予定も切り替えられる', async () => {
+    const wrapper = await mountList()
+    const [a, b] = boxes(wrapper)
+    expect(a!.checked).toBe(true)
+    expect(b!.checked).toBe(false)
+    expect(b!.disabled).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('★ 切り替えると updateSchedule に overdue_notify だけを送り、一覧の印も変わる', async () => {
+    vi.mocked(updateSchedule).mockResolvedValue({} as never)
+    const wrapper = await mountList()
+    await wrapper.findAll('[data-testid="schedule-overdue-notify"]')[0]!.setValue(false)
+    await flush()
+    expect(updateSchedule).toHaveBeenCalledWith('s-1', { overdue_notify: false })
+    expect((wrapper.vm as any).schedules[0].overdue_notify).toBe(false)
+
+    await wrapper.findAll('[data-testid="schedule-overdue-notify"]')[1]!.setValue(true)
+    await flush()
+    expect(updateSchedule).toHaveBeenLastCalledWith('s-2', { overdue_notify: true })
+    expect(boxes(wrapper)[1]!.checked).toBe(true)
+    expect(listSchedules).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('書き換えに失敗したらチェックを戻して理由を出す (エラーが文字でなければ既定の文言)', async () => {
+    vi.mocked(updateSchedule).mockRejectedValueOnce(new Error('更新できません'))
+    const wrapper = await mountList()
+    await wrapper.findAll('[data-testid="schedule-overdue-notify"]')[0]!.setValue(false)
+    await flush()
+    expect(boxes(wrapper)[0]!.checked).toBe(true)
+    expect((wrapper.vm as any).schedules[0].overdue_notify).toBeUndefined()
+    expect(wrapper.text()).toContain('更新できません')
+
+    vi.mocked(updateSchedule).mockRejectedValueOnce('x')
+    await wrapper.findAll('[data-testid="schedule-overdue-notify"]')[0]!.setValue(false)
+    await flush()
+    expect(wrapper.text()).toContain('更新エラー')
+    wrapper.unmount()
+  })
+
+  it('編集中の行は印を文字で出す (する / しない)', async () => {
+    const wrapper = await mountList()
+    ;(wrapper.vm as any).startEdit((wrapper.vm as any).schedules[0])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('tbody tr')[0]!.text()).toContain('する')
+    ;(wrapper.vm as any).startEdit({ ...(wrapper.vm as any).schedules[1], consumed: false })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('tbody tr')[1]!.text()).toContain('しない')
     wrapper.unmount()
   })
 })

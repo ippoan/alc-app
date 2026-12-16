@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { TenkoSchedule, TenkoScheduleFilter, CreateTenkoSchedule, ApiEmployee, TenkoType } from '~/types'
-import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, listSchedules, createSchedule, batchCreateSchedules, updateSchedule, deleteSchedule, getEmployees } from '~/utils/api'
+import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, listSchedules, createSchedule, batchCreateSchedules, updateSchedule, deleteSchedule, getEmployees, getTenkoSettings } from '~/utils/api'
 import { tenkoTypeLabel } from '~/utils/tenko-type'
 
 const schedules = ref<TenkoSchedule[]>([])
@@ -72,12 +72,75 @@ const totalPages = computed(() => Math.ceil(total.value / perPage))
 // 新規作成
 const showForm = ref(false)
 const isSaving = ref(false)
-const newRows = ref<{ employee_id: string; tenko_type: TenkoType; scheduled_at: string; responsible_manager_name: string; instruction: string; vehicle_number: string }[]>([])
-const instructionError = ref<string | null>(null)
+interface NewRow {
+  employee_id: string
+  tenko_type: TenkoType
+  scheduled_at: string
+  responsible_manager_name: string
+  instruction: string
+  vehicle_number: string
+  /** 業務前の行で、業務後の予定も一緒に作るか (初期はオン。Refs #676) */
+  with_post: boolean
+  /** 業務後の予定日時を手で入れたときの値。null の間は業務前の日時 + 企業設定の分数に追従する */
+  post_scheduled_at: string | null
+}
+const newRows = ref<NewRow[]>([])
+const formError = ref<string | null>(null)
 
 function addRow() {
-  newRows.value.push({ employee_id: '', tenko_type: 'pre_operation', scheduled_at: '', responsible_manager_name: '', instruction: '', vehicle_number: '' })
+  newRows.value.push({ employee_id: '', tenko_type: 'pre_operation', scheduled_at: '', responsible_manager_name: '', instruction: '', vehicle_number: '', with_post: true, post_scheduled_at: null })
 }
+
+/**
+ * 業務前の予定と一緒に作る業務後の予定の初期値 (企業設定。Refs yhonda-ohishi-alc/alc-app#676)。
+ * 自動点呼は予定のある運転者しか受けられないので、業務前を入れるときに業務後も入れておく。
+ * 設定が読めない・欄が無いときは 8 時間後・予定超過を通知する
+ */
+const POST_OFFSET_DEFAULT_MINUTES = 480
+const postOffsetMinutes = ref(POST_OFFSET_DEFAULT_MINUTES)
+const postOverdueNotify = ref(true)
+async function loadPostDefaults() {
+  try {
+    const settings = await getTenkoSettings()
+    postOffsetMinutes.value = settings.post_operation_offset_minutes ?? POST_OFFSET_DEFAULT_MINUTES
+    postOverdueNotify.value = settings.post_operation_overdue_notify ?? true
+  } catch {
+    postOffsetMinutes.value = POST_OFFSET_DEFAULT_MINUTES
+    postOverdueNotify.value = true
+  }
+}
+
+/** `datetime-local` の値 (端末の時刻) に分を足して同じ形で返す */
+function addMinutesLocal(value: string, minutes: number): string {
+  const d = new Date(new Date(value).getTime() + minutes * 60_000)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/** 業務後の予定を一緒に作る行か */
+function hasPost(r: NewRow) {
+  return r.tenko_type === 'pre_operation' && r.with_post
+}
+
+/** 行の業務後の予定日時 (手で入れていなければ業務前の日時 + 企業設定の分数。業務前が空なら空) */
+function postTimeOf(r: NewRow): string {
+  if (r.post_scheduled_at !== null) return r.post_scheduled_at
+  return r.scheduled_at ? addMinutesLocal(r.scheduled_at, postOffsetMinutes.value) : ''
+}
+
+function setPostTime(r: NewRow, value: string) {
+  r.post_scheduled_at = value
+}
+
+/** 業務後の予定日時が空・業務前より前の行 (作らずにエラーにする) */
+function badPostTimeRows(rows: NewRow[]) {
+  return rows.filter((r) => {
+    if (!hasPost(r)) return false
+    const post = postTimeOf(r)
+    return !post || new Date(post).getTime() < new Date(r.scheduled_at).getTime()
+  })
+}
+const POST_TIME_ERROR = '業務後の予定日時は業務前の予定日時より後にしてください'
 
 function removeRow(i: number) {
   newRows.value.splice(i, 1)
@@ -88,12 +151,12 @@ function instructionLabel(type: TenkoType) {
   return type === 'pre_operation' ? '指示事項 (必須)' : '指示事項 (任意)'
 }
 
-function missingInstructionRows(rows: typeof newRows.value) {
+function missingInstructionRows(rows: NewRow[]) {
   return rows.filter(r => r.tenko_type === 'pre_operation' && !r.instruction.trim())
 }
 
 /** 行に欠けている必須の欄の名前 (空なら登録できる行) */
-function missingFields(r: (typeof newRows.value)[number]): string[] {
+function missingFields(r: NewRow): string[] {
   const missing: string[] = []
   if (!r.employee_id) missing.push('乗務員')
   if (!r.scheduled_at) missing.push('予定日時')
@@ -109,42 +172,77 @@ const skippedRows = computed(() => newRows.value
 const hasMissingRequiredInstruction = computed(() =>
   validRows.value.length > 0 && missingInstructionRows(validRows.value).length > 0)
 
+/** 登録する予定 (業務前の行で「業務後の予定も作る」なら、直後に業務後の予定を足す) */
+interface PlannedSchedule {
+  employee_id: string
+  tenko_type: TenkoType
+  scheduled_at: string
+  responsible_manager_name: string
+  instruction: string
+  vehicle_number: string
+  overdue_notify?: boolean
+}
+const plannedSchedules = computed<PlannedSchedule[]>(() => validRows.value.flatMap((r) => {
+  const base: PlannedSchedule = {
+    employee_id: r.employee_id,
+    tenko_type: r.tenko_type,
+    scheduled_at: r.scheduled_at,
+    responsible_manager_name: r.responsible_manager_name,
+    instruction: r.instruction,
+    vehicle_number: r.vehicle_number,
+  }
+  if (!hasPost(r)) return [base]
+  // 業務後: 同じ乗務員・責任者・車番。指示事項は無し。予定超過の通知は企業設定の初期値
+  return [base, { ...base, tenko_type: 'post_operation', scheduled_at: postTimeOf(r), instruction: '', overdue_notify: postOverdueNotify.value }]
+}))
+
+/** 送る前の検査。問題があれば文言を出して false */
+function checkRows(): boolean {
+  formError.value = null
+  if (missingInstructionRows(validRows.value).length > 0) {
+    formError.value = '業務前は指示事項の入力が必須です'
+    return false
+  }
+  if (badPostTimeRows(validRows.value).length > 0) {
+    formError.value = POST_TIME_ERROR
+    return false
+  }
+  return true
+}
+
 /**
  * 登録の前に、登録する予定 (日時・乗務員・責任者・指示事項) を一覧で確かめる段
  * (一括登録は登録前に確認できること — 10月 FAQ。Refs #721)
  */
 const confirming = ref(false)
 function openConfirm() {
-  instructionError.value = null
+  formError.value = null
   if (validRows.value.length === 0) return
-  if (missingInstructionRows(validRows.value).length > 0) {
-    instructionError.value = '業務前は指示事項の入力が必須です'
-    return
-  }
+  if (!checkRows()) return
   confirming.value = true
 }
 // フォームを閉じたら確認の段も畳む (次に開いたときは入力から)
 watch(showForm, (open) => { if (!open) confirming.value = false })
 
 async function handleCreate() {
-  instructionError.value = null
-  const valid = validRows.value
-  if (valid.length === 0) return
-  if (missingInstructionRows(valid).length > 0) {
-    instructionError.value = '業務前は指示事項の入力が必須です'
-    return
-  }
+  formError.value = null
+  if (validRows.value.length === 0) return
+  if (!checkRows()) return
   isSaving.value = true
   error.value = null
   try {
-    const data: CreateTenkoSchedule[] = valid.map(r => ({
-      employee_id: r.employee_id,
-      tenko_type: r.tenko_type,
-      scheduled_at: new Date(r.scheduled_at).toISOString(),
-      responsible_manager_name: r.responsible_manager_name,
-      instruction: r.instruction || undefined,
-      vehicle_number: r.vehicle_number.trim() || undefined,
-    }))
+    const data: CreateTenkoSchedule[] = plannedSchedules.value.map((r) => {
+      const d: CreateTenkoSchedule = {
+        employee_id: r.employee_id,
+        tenko_type: r.tenko_type,
+        scheduled_at: new Date(r.scheduled_at).toISOString(),
+        responsible_manager_name: r.responsible_manager_name,
+        instruction: r.instruction || undefined,
+        vehicle_number: r.vehicle_number.trim() || undefined,
+      }
+      if (r.overdue_notify !== undefined) d.overdue_notify = r.overdue_notify
+      return d
+    })
     if (data.length === 1) {
       await createSchedule(data[0]!)
     } else {
@@ -206,6 +304,25 @@ async function handleUpdate() {
   }
 }
 
+// 予定超過の通知の切り替え (予定ごと。消費済みの予定も切り替えられる。Refs #676)
+const togglingNotifyId = ref<string | null>(null)
+async function toggleOverdueNotify(s: TenkoSchedule, el: HTMLInputElement) {
+  const value = el.checked
+  togglingNotifyId.value = s.id
+  error.value = null
+  try {
+    // 印だけを送る (ほかの欄は今のまま)
+    await updateSchedule(s.id, { overdue_notify: value })
+    s.overdue_notify = value
+  } catch (e) {
+    // 書けなかったらチェックを元に戻す
+    el.checked = !value
+    error.value = e instanceof Error ? e.message : '更新エラー'
+  } finally {
+    togglingNotifyId.value = null
+  }
+}
+
 // 削除
 const deletingId = ref<string | null>(null)
 const isDeleting = ref(false)
@@ -252,6 +369,8 @@ async function loadInstructionOptions() {
 onMounted(() => { loadEmployees(); fetchData() })
 // 候補は入力を始めるとき (作成のフォームを開いた・編集を始めた) に読む。一覧の読み込みとは分ける
 watch(() => showForm.value || editingId.value !== null, (open) => { if (open) loadInstructionOptions() })
+// 業務後の予定の初期値は作成のフォームを開くときに読む (設定を変えた直後でも新しい値で作る)
+watch(showForm, (open) => { if (open) loadPostDefaults() })
 
 // 席の端末を確認できなかった後に、確認できた (警告デバイスを後から繋いだ・繋ぎ直した):
 // その失敗の表示が出たままなら一覧を読み直す。`fetchData` は表を「読み込み中」に差し替えて
@@ -300,7 +419,7 @@ watch(managerJwtRecoveredCount, () => {
       <h3 class="text-sm font-medium text-gray-700 mb-3">スケジュール作成</h3>
       <!-- 登録前の確認 (Refs #721) -->
       <div v-if="confirming" data-testid="schedule-confirm">
-        <p class="text-sm text-gray-700 mb-2">次の {{ validRows.length }} 件を登録します。日時・乗務員・責任者・指示事項を確かめてください。</p>
+        <p class="text-sm text-gray-700 mb-2">次の {{ plannedSchedules.length }} 件を登録します。日時・乗務員・責任者・指示事項を確かめてください。</p>
         <div class="overflow-x-auto">
           <table class="w-full text-sm mb-3">
             <thead class="bg-gray-50 text-gray-600">
@@ -311,16 +430,18 @@ watch(managerJwtRecoveredCount, () => {
                 <th class="px-3 py-2 text-left font-medium">責任者</th>
                 <th class="px-3 py-2 text-left font-medium">指示事項</th>
                 <th class="px-3 py-2 text-left font-medium">車両番号</th>
+                <th class="px-3 py-2 text-center font-medium">予定超過の通知</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
-              <tr v-for="(r, i) in validRows" :key="i" data-testid="schedule-confirm-row">
+              <tr v-for="(r, i) in plannedSchedules" :key="i" data-testid="schedule-confirm-row">
                 <td class="px-3 py-2 text-gray-700">{{ formatDate(r.scheduled_at) }}</td>
                 <td class="px-3 py-2 text-gray-700">{{ employeeName(r.employee_id) }}</td>
                 <td class="px-3 py-2 text-center text-gray-700">{{ tenkoTypeLabel(r.tenko_type) }}</td>
                 <td class="px-3 py-2 text-gray-700">{{ r.responsible_manager_name }}</td>
                 <td class="px-3 py-2 text-gray-700">{{ r.instruction.trim() || '-' }}</td>
                 <td class="px-3 py-2 text-gray-700">{{ r.vehicle_number.trim() || '-' }}</td>
+                <td class="px-3 py-2 text-center text-gray-700">{{ r.overdue_notify === false ? 'しない' : 'する' }}</td>
               </tr>
             </tbody>
           </table>
@@ -336,7 +457,7 @@ watch(managerJwtRecoveredCount, () => {
             class="px-4 py-1.5 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 transition-colors disabled:opacity-50"
             @click="handleCreate"
           >
-            {{ isSaving ? '登録中...' : `この内容で登録 (${validRows.length} 件)` }}
+            {{ isSaving ? '登録中...' : `この内容で登録 (${plannedSchedules.length} 件)` }}
           </button>
           <button
             :disabled="isSaving"
@@ -361,6 +482,23 @@ watch(managerJwtRecoveredCount, () => {
         <input v-model="row.instruction" type="text" list="instruction-options" data-testid="new-instruction" :placeholder="instructionLabel(row.tenko_type)" class="px-2 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
         <input v-model="row.vehicle_number" type="text" placeholder="車両番号 (任意)" class="px-2 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
         <button class="px-2 py-2 text-red-600 hover:bg-red-50 rounded-lg text-sm" @click="removeRow(i)">削除</button>
+        <!-- 業務前の行: 業務後の予定も一緒に作る (同じ乗務員・責任者・車番、指示事項なし。Refs #676) -->
+        <div v-if="row.tenko_type === 'pre_operation'" class="sm:col-span-7 flex flex-wrap items-center gap-2 pl-1 pb-1 text-sm text-gray-700" data-testid="new-post-row">
+          <label class="flex items-center gap-1">
+            <input v-model="row.with_post" type="checkbox" data-testid="new-with-post">
+            業務後の予定も作る
+          </label>
+          <template v-if="row.with_post">
+            <span class="text-gray-500">業務後の予定日時</span>
+            <input
+              :value="postTimeOf(row)"
+              type="datetime-local"
+              data-testid="new-post-scheduled-at"
+              class="px-2 py-1 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              @input="setPostTime(row, ($event.target as HTMLInputElement).value)"
+            >
+          </template>
+        </div>
       </div>
       <div class="flex gap-2 mt-2">
         <button class="px-3 py-1.5 border border-gray-300 rounded-lg text-sm hover:bg-gray-50" @click="addRow">+ 行追加</button>
@@ -373,7 +511,7 @@ watch(managerJwtRecoveredCount, () => {
           確認へ
         </button>
       </div>
-      <p v-if="instructionError" class="text-red-600 text-xs mt-2">{{ instructionError }}</p>
+      <p v-if="formError" class="text-red-600 text-xs mt-2" data-testid="schedule-form-error">{{ formError }}</p>
       </template>
       <!-- 指示事項の候補 (作成と編集の欄で共有) -->
       <datalist id="instruction-options" data-testid="instruction-options">
@@ -400,6 +538,7 @@ watch(managerJwtRecoveredCount, () => {
               <th class="px-4 py-3 text-left font-medium">指示</th>
               <th class="px-4 py-3 text-left font-medium">車両番号</th>
               <th class="px-4 py-3 text-center font-medium">状態</th>
+              <th class="px-4 py-3 text-center font-medium">予定超過を通知</th>
               <th class="px-4 py-3 text-center font-medium">操作</th>
             </tr>
           </thead>
@@ -426,6 +565,7 @@ watch(managerJwtRecoveredCount, () => {
                 <td class="px-4 py-3 text-center">
                   <span class="inline-block px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600">未消費</span>
                 </td>
+                <td class="px-4 py-3 text-center text-gray-500">{{ s.overdue_notify === false ? 'しない' : 'する' }}</td>
                 <td class="px-4 py-3 text-center">
                   <div class="flex justify-center gap-1">
                     <button :disabled="isUpdating" class="px-2 py-1 bg-blue-600 text-white rounded text-xs hover:bg-blue-700 disabled:opacity-50" @click="handleUpdate">
@@ -454,6 +594,16 @@ watch(managerJwtRecoveredCount, () => {
                     class="inline-block px-2 py-1 rounded-full text-xs font-medium"
                     :class="s.consumed ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'"
                   >{{ s.consumed ? '消費済' : '未消費' }}</span>
+                </td>
+                <td class="px-4 py-3 text-center">
+                  <input
+                    type="checkbox"
+                    :checked="s.overdue_notify !== false"
+                    :disabled="togglingNotifyId === s.id"
+                    data-testid="schedule-overdue-notify"
+                    aria-label="予定超過を通知"
+                    @change="toggleOverdueNotify(s, $event.target as HTMLInputElement)"
+                  >
                 </td>
                 <td class="px-4 py-3 text-center">
                   <div v-if="!s.consumed" class="flex justify-center gap-1">
