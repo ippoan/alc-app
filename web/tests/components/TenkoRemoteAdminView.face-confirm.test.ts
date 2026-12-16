@@ -111,6 +111,8 @@ const list = (w: Awaited<ReturnType<typeof clickRoom>>) => w.find('[data-testid=
 describe('TenkoRemoteAdminView — 通話前の確認 (点呼受付と同じ流れ。Refs ippoan/alc-app#975 #1015)', () => {
   it('★ 控えた運行管理者の名前と「そのまま通話」「登録を変えて通話」を出す。「そのまま通話」でその人の顔認証へ進み、一致したら通話を始める', async () => {
     const w = await clickRoom()
+    // 控え (setManagerId) だけでは生体で確かめた運行管理者にならない
+    expect(useManagerAuth().verifiedManager.value).toBeNull()
     expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(true)
     expect(w.find('[data-testid="remote-confirm-name"]').text()).toBe('運行 管理者')
     expect(option(w).exists()).toBe(false)
@@ -121,6 +123,8 @@ describe('TenkoRemoteAdminView — 通話前の確認 (点呼受付と同じ流�
     await flushPromises()
     expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(false)
     expect(rtc.connect).toHaveBeenCalled()
+    // 顔で確かめた人を、点呼の操作の責任者 (verifiedManager) として控える
+    expect(useManagerAuth().verifiedManager.value).toEqual({ id: 'mgr-1', name: '運行 管理者' })
     w.unmount()
   })
 
@@ -148,6 +152,7 @@ describe('TenkoRemoteAdminView — 通話前の確認 (点呼受付と同じ流�
     expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(false)
     expect(rtc.connect).toHaveBeenCalled()
     expect(useManagerAuth().authenticatedManagerId.value).toBe('mgr-2')
+    expect(useManagerAuth().verifiedManager.value).toEqual({ id: 'mgr-2', name: '交代 管理' })
     w.unmount()
   })
 
@@ -248,6 +253,7 @@ describe('TenkoRemoteAdminView — 点呼受付の席で生体で確かめた人
     expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(false)
     expect(rtc.connect).toHaveBeenCalled()
     expect(useManagerAuth().authenticatedManagerId.value).toBe('mgr-7')
+    expect(useManagerAuth().verifiedManager.value).toEqual({ id: 'mgr-7', name: '席 管理' })
     w.unmount()
   })
 

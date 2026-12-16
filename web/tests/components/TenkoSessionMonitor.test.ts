@@ -386,12 +386,13 @@ describe('TenkoSessionMonitor — 取り消し・中断・再開は席の鍵 (te
     await flush()
     expect(interruptTenkoSessionMock).toHaveBeenCalledWith('s-run', { reason: undefined }, 'tenko-monitor')
 
+    authUser.value = { name: '鈴木一郎' }
     await button(rows()[1], '再開').trigger('click')
     await rows()[1].find('input[placeholder="再開理由"]').setValue('確認済み')
-    await rows()[1].find('[data-testid="resume-by-name"]').setValue('鈴木一郎')
     await button(rows()[1], '再開').trigger('click')
     await flush()
     expect(resumeTenkoSessionMock).toHaveBeenCalledWith('s-stop', { reason: '確認済み', resumed_by_name: '鈴木一郎' }, 'tenko-monitor')
+    authUser.value = null
     wrapper.unmount()
   })
 
@@ -434,10 +435,11 @@ describe('TenkoSessionMonitor — 再開の氏名・代替措置・車両番号'
   })
 
   it('再開は氏名が空だと押せず、入力した氏名が resumed_by_name で送られる', async () => {
+    authUser.value = { name: '仮' }
     const w = await mountWith([INTERRUPTED])
     await btn(w, '再開')!.trigger('click')
     const name = w.find('[data-testid="resume-by-name"]')
-    expect((name.element as HTMLInputElement).value).toBe('')
+    await name.setValue('')
     await w.find('input[placeholder="再開理由"]').setValue(' 復帰 ')
     expect(btn(w, '再開')!.attributes('disabled')).toBeDefined()
     await (w.findComponent({ name: 'TenkoSessionActions' }).vm as any).handleResume()
@@ -446,6 +448,7 @@ describe('TenkoSessionMonitor — 再開の氏名・代替措置・車両番号'
     await btn(w, '再開')!.trigger('click')
     await flush()
     expect(resumeTenkoSessionMock).toHaveBeenCalledWith('s-int', { reason: '復帰', resumed_by_name: '鈴木一郎' }, 'tenko-monitor')
+    authUser.value = null
     w.unmount()
   })
 
@@ -458,7 +461,13 @@ describe('TenkoSessionMonitor — 再開の氏名・代替措置・車両番号'
     w.unmount()
   })
 
-  it.each([['進行中', ACTIVE], ['中断中', INTERRUPTED]])('%sのキャンセルで代替措置が alternative_measure で送られる (空なら載せない)', async (_n, sess) => {
+  it('中断中の行にはキャンセルを出さない', async () => {
+    const w = await mountWith([INTERRUPTED])
+    expect(btn(w, 'キャンセル')).toBeUndefined()
+    w.unmount()
+  })
+
+  it.each([['進行中', ACTIVE]])('%sのキャンセルで代替措置が alternative_measure で送られる (空なら載せない)', async (_n, sess) => {
     const w = await mountWith([sess])
     await btn(w, 'キャンセル')!.trigger('click')
     await w.find('[data-testid="cancel-alternative"]').setValue(' 代わりの乗務員を手配 ')

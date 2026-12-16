@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import TenkoUnconfirmedInterrupts from '~/components/TenkoUnconfirmedInterrupts.vue'
+import { useManagerAuth } from '~/composables/useManagerAuth'
 
 // 運行管理者の確認待ちの中断 (点呼タブのいちばん上。Refs #676)
 
@@ -9,6 +10,7 @@ const getEmployeesMock = vi.fn()
 const resumeMock = vi.fn(async (..._a: any[]) => ({}))
 const closeMock = vi.fn(async (..._a: any[]) => ({}))
 vi.mock('~/utils/api', () => ({
+  apiErrorMessage: () => null,
   listTenkoSessions: (...a: any[]) => listTenkoSessionsMock(...a),
   getEmployees: (...a: any[]) => getEmployeesMock(...a),
   interruptTenkoSession: vi.fn(),
@@ -114,14 +116,16 @@ describe('TenkoUnconfirmedInterrupts', () => {
     expect(w.findAll('[data-testid="unconfirmed-interrupt-row"]')).toHaveLength(1)
     // 再開すると (c35 の作り) 親は interrupted のまま運行管理者の氏名が入る
     listTenkoSessionsMock.mockResolvedValueOnce(res([session({ resumed_by_name: '鈴木' })]))
+    // 席の鍵だけでも、生体で確かめた運行管理者の名前で再開する
+    useManagerAuth().setVerifiedManager({ id: 'mgr-1', name: '鈴木' })
     await btn(w, '再開').trigger('click')
     await w.find('input[placeholder="再開理由"]').setValue('体調が戻った')
-    await w.find('[data-testid="resume-by-name"]').setValue('鈴木')
     await btn(w, '再開').trigger('click')
     await flush()
     await flush()
-    expect(resumeMock).toHaveBeenCalled()
+    expect(resumeMock).toHaveBeenCalledWith('s1', { reason: '体調が戻った', resumed_by_name: '鈴木' }, 'tenko-monitor')
     expect(listTenkoSessionsMock).toHaveBeenCalledTimes(2)
+    useManagerAuth().setManagerId(null)
     expect(w.emitted('changed')).toHaveLength(1)
     expect(w.find('[data-testid="unconfirmed-interrupts"]').exists()).toBe(false)
     w.unmount()
@@ -131,12 +135,19 @@ describe('TenkoUnconfirmedInterrupts', () => {
     listTenkoSessionsMock.mockResolvedValueOnce(res([session({ id: 's7' })]))
     const w = await mountSuspended(TenkoUnconfirmedInterrupts)
     await flush()
-    listTenkoSessionsMock.mockResolvedValueOnce(res([session({ id: 's7', interrupt_closed_at: '2026-12-15T01:00:00Z', interrupt_closed_by_name: '鈴木' })]))
-    // 押したらすぐ送る (ログインしていなければ氏名なし)
+    useManagerAuth().setVerifiedManager({ id: 'mgr-1', name: '鈴木' })
+    // 欄を開くと候補を引く (前回までの入力)
+    listTenkoSessionsMock.mockResolvedValueOnce(res([]))
     await w.find('[data-testid="tenko-session-close"]').trigger('click')
     await flush()
+    listTenkoSessionsMock.mockResolvedValueOnce(res([session({ id: 's7', interrupt_closed_at: '2026-12-15T01:00:00Z', interrupt_closed_by_name: '鈴木' })]))
+    await w.find('[data-testid="close-reason"]').setValue('体温が許容外')
+    await w.find('[data-testid="close-alternative"]').setValue('別の運転者に交代')
+    await w.find('[data-testid="close-submit"]').trigger('click')
     await flush()
-    expect(closeMock).toHaveBeenCalledWith('s7', {}, 'tenko-monitor')
+    await flush()
+    expect(closeMock).toHaveBeenCalledWith('s7', { reason: '体温が許容外', alternative_measure: '別の運転者に交代', closed_by_name: '鈴木' }, 'tenko-monitor')
+    useManagerAuth().setManagerId(null)
     expect(w.emitted('changed')).toHaveLength(1)
     expect(w.find('[data-testid="unconfirmed-interrupts"]').exists()).toBe(false)
     w.unmount()
@@ -147,12 +158,13 @@ describe('TenkoUnconfirmedInterrupts', () => {
     resumeMock.mockRejectedValueOnce(new Error('再開できません'))
     const w = await mountSuspended(TenkoUnconfirmedInterrupts)
     await flush()
+    useManagerAuth().setVerifiedManager({ id: 'mgr-1', name: '鈴木' })
     await btn(w, '再開').trigger('click')
     await w.find('input[placeholder="再開理由"]').setValue('x')
-    await w.find('[data-testid="resume-by-name"]').setValue('鈴木')
     await btn(w, '再開').trigger('click')
     await flush()
     expect(w.find('[data-testid="unconfirmed-interrupts-error"]').text()).toBe('再開できません')
+    useManagerAuth().setManagerId(null)
     w.unmount()
   })
 

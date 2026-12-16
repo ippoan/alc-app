@@ -551,3 +551,9 @@ branches = true
 [[files]]
 path = "app/composables/useVeinDeviceProfile.ts"
 branches = true
+
+# --- 安全判定の不合格項目の表示名 (Refs yhonda-ohishi-alc/alc-app#676) ---
+
+[[files]]
+path = "app/utils/safety-judgment.ts"
+branches = true

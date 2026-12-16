@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import TenkoSessionActions from '~/components/TenkoSessionActions.vue'
 import { useManagerVitalsAction } from '~/composables/useManagerVitalsAction'
+import { useManagerAuth } from '~/composables/useManagerAuth'
 
 // 点呼 1 件の中断・再開・取消 (運行管理者の点呼タブと点呼の一覧の行に置く部品)
 
@@ -11,7 +12,10 @@ const resumeMock = vi.fn(async (..._a: any[]) => ({}))
 const cancelMock = vi.fn(async (..._a: any[]) => ({}))
 const closeMock = vi.fn(async (..._a: any[]) => ({}))
 const settingsMock = vi.fn(async (): Promise<any> => ({ overdue_minutes: 60 }))
-vi.mock('~/utils/api', () => ({
+const listSessionsMock = vi.fn(async (..._a: any[]): Promise<any> => ({ sessions: [] }))
+vi.mock('~/utils/api', async (importOriginal) => ({
+  apiErrorMessage: (await importOriginal<typeof import('~/utils/api')>()).apiErrorMessage,
+  listTenkoSessions: (...a: any[]) => listSessionsMock(...a),
   getTenkoSettings: () => settingsMock(),
   interruptTenkoSession: (...a: any[]) => interruptMock(...a),
   resumeTenkoSession: (...a: any[]) => resumeMock(...a),
@@ -61,13 +65,13 @@ describe('TenkoSessionActions', () => {
     w.unmount()
   })
 
-  it('★ 運行管理者が再開した中断は「再開」の代わりに「再開済み (運行管理者: 氏名)」を出し、キャンセルは残す (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+  it('★ 運行管理者が再開した中断は「再開」の代わりに「再開済み (運行管理者: 氏名)」を出し、キャンセルは出さない (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
     const w = await mountSuspended(TenkoSessionActions, {
       props: { sessionId: 's1', status: 'interrupted', session: { resumed_by_name: '運行 太郎', resume_identity_method: null } },
     })
     expect(w.find('[data-testid="tenko-session-resumed"]').text()).toBe('再開済み (運行管理者: 運行 太郎)')
     expect(btn(w, '再開')).toBeUndefined()
-    expect(btn(w, 'キャンセル')).toBeDefined()
+    expect(btn(w, 'キャンセル')).toBeUndefined()
     w.unmount()
   })
 
@@ -87,6 +91,7 @@ describe('TenkoSessionActions', () => {
   })
 
   it('失敗は error で返し、入力欄は開いたまま (Error でなければ既定の文)', async () => {
+    authUser.value = { name: '鈴木' }
     const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted' } })
     resumeMock.mockRejectedValueOnce(new Error('再開できません'))
     await btn(w, '再開').trigger('click')
@@ -97,7 +102,9 @@ describe('TenkoSessionActions', () => {
     expect(w.emitted('error')).toEqual([['再開できません']])
     expect(w.find('[data-testid="resume-by-name"]').exists()).toBe(true)
     await btn(w, '取消').trigger('click')
+    authUser.value = null
 
+    await w.setProps({ status: 'in_progress' })
     cancelMock.mockRejectedValueOnce('x')
     await btn(w, 'キャンセル').trigger('click')
     await w.find('input[placeholder="理由 (任意)"]').setValue('二重')
@@ -122,6 +129,7 @@ describe('TenkoSessionActions', () => {
   })
 
   it('再開の失敗も既定の文で返す', async () => {
+    authUser.value = { name: '鈴木' }
     const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted' } })
     resumeMock.mockRejectedValueOnce(null)
     await btn(w, '再開').trigger('click')
@@ -130,6 +138,7 @@ describe('TenkoSessionActions', () => {
     await btn(w, '再開').trigger('click')
     await flush()
     expect(w.emitted('error')).toEqual([['再開エラー']])
+    authUser.value = null
     w.unmount()
   })
 })
@@ -185,12 +194,14 @@ describe('TenkoSessionActions — 押した結果をその行に出す', () => {
       expect(done(w).exists()).toBe(false)
 
       await w.setProps({ status: 'interrupted' })
+      authUser.value = { name: '鈴木' }
       await btn(w, '再開').trigger('click')
       await w.find('input[placeholder="再開理由"]').setValue('復帰')
       await w.find('[data-testid="resume-by-name"]').setValue('鈴木')
       await btn(w, '再開').trigger('click')
       await vi.advanceTimersByTimeAsync(0)
       expect(done(w).text()).toBe('再開しました')
+      authUser.value = null
 
       // 続けて押すと前の文言を消してから出し直す
       await w.setProps({ status: 'in_progress' })
@@ -256,7 +267,7 @@ describe('TenkoSessionActions — 押した結果をその行に出す', () => {
         active.unmount()
         const held = await mountRow('interrupted')
         expect(held.find('[data-testid="tenko-session-resume"]').exists()).toBe(true)
-        expect(btn(held, 'キャンセル')).toBeDefined()
+        expect(btn(held, 'キャンセル')).toBeUndefined()
         held.unmount()
       }
     })
@@ -282,7 +293,7 @@ describe('TenkoSessionActions — 押した結果をその行に出す', () => {
       expect(held.find('[data-testid="tenko-session-resume"]').exists()).toBe(false)
       // 「中断で終了」は ③ でも出す
       expect(held.find('[data-testid="tenko-session-close"]').exists()).toBe(true)
-      expect(btn(held, 'キャンセル')).toBeDefined()
+      expect(btn(held, 'キャンセル')).toBeUndefined()
       held.unmount()
       await withAction('interrupt')
     })
@@ -298,10 +309,10 @@ describe('TenkoSessionActions — 中断で終了 (Refs yhonda-ohishi-alc/alc-ap
   const closeBtn = (w: any) => w.find('[data-testid="tenko-session-close"]')
   const closedLabel = (w: any) => w.find('[data-testid="tenko-session-closed"]')
 
-  it('未終了の中断は「再開」の右に「中断で終了」を出す。進行中・再開済みには出さない', async () => {
+  it('未終了の中断は「再開」と「中断で終了」だけを出す (キャンセルは出さない)。進行中・再開済みには出さない', async () => {
     const held = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted', session: { resumed_by_name: null, resume_identity_method: null, interrupt_closed_at: null, interrupt_closed_by_name: null } } })
     const labels = held.findAll('button').map((b: any) => b.text())
-    expect(labels).toEqual(['再開', '中断で終了', 'キャンセル'])
+    expect(labels).toEqual(['再開', '中断で終了'])
     held.unmount()
 
     const active = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'identity_verified' } })
@@ -331,44 +342,210 @@ describe('TenkoSessionActions — 中断で終了 (Refs yhonda-ohishi-alc/alc-ap
     w.unmount()
   })
 
-  it('押したらすぐ送る (入力欄は開かない)。氏名はログイン名 (前後の空白は詰める)、理由は送らない', async () => {
+  const held = (session: Record<string, unknown> = {}) => mountSuspended(TenkoSessionActions, {
+    props: { sessionId: 's9', status: 'interrupted', session: { resumed_by_name: null, resume_identity_method: null, interrupt_closed_at: null, interrupt_closed_by_name: null, ...session } as any },
+  })
+  const field = (w: any, id: string) => w.find(`[data-testid="${id}"]`)
+  const submit = (w: any) => field(w, 'close-submit')
+  const optionValues = (w: any, id: string) => field(w, id).findAll('option').map((o: any) => o.attributes('value'))
+
+  it('押すと入力欄を開き、理由・代替措置・氏名の 3 つがそろうまで送れない。送る本文に 3 つが入る', async () => {
     authUser.value = { name: ' 田中花子 ' }
-    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's9', status: 'interrupted' } })
+    const w = await held()
     await closeBtn(w).trigger('click')
     await flush()
-    expect(w.find('input').exists()).toBe(false)
-    expect(closeMock).toHaveBeenCalledWith('s9', { closed_by_name: '田中花子' }, 'tenko-monitor')
+    expect(closeMock).not.toHaveBeenCalled()
+    // 理由の欄に初期値は入れない。氏名はログイン名 (書き換えられる)
+    expect((field(w, 'close-reason').element as HTMLInputElement).value).toBe('')
+    expect((field(w, 'close-by-name').element as HTMLInputElement).value).toBe('田中花子')
+    expect(submit(w).attributes('disabled')).toBeDefined()
+    await field(w, 'close-reason').setValue(' 体調不良 ')
+    expect(submit(w).attributes('disabled')).toBeDefined()
+    await field(w, 'close-alternative').setValue(' 別の運転者に交代 ')
+    expect(submit(w).attributes('disabled')).toBeUndefined()
+    await field(w, 'close-by-name').setValue('  ')
+    expect(submit(w).attributes('disabled')).toBeDefined()
+    await field(w, 'close-by-name').setValue(' 鈴木 ')
+    await submit(w).trigger('click')
+    await flush()
+    expect(closeMock).toHaveBeenCalledWith('s9', { reason: '体調不良', alternative_measure: '別の運転者に交代', closed_by_name: '鈴木' }, 'tenko-monitor')
     expect(w.emitted('done')).toHaveLength(1)
+    expect(field(w, 'close-reason').exists()).toBe(false)
     expect(w.find('[data-testid="tenko-action-done"]').text()).toBe('中断で終了しました')
     authUser.value = null
     w.unmount()
   })
 
-  it('ログインしていない (席の鍵だけ)・名前が空なら氏名の欄ごと省いて送る', async () => {
-    for (const u of [null, { name: '  ' }]) {
-      closeMock.mockClear()
-      authUser.value = u
-      const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted' } })
-      await closeBtn(w).trigger('click')
-      await flush()
-      expect(closeMock).toHaveBeenCalledWith('s1', {}, 'tenko-monitor')
-      w.unmount()
-    }
-    authUser.value = null
+  it('取消で欄を閉じる (送らない)', async () => {
+    const w = await held()
+    await closeBtn(w).trigger('click')
+    await field(w, 'close-dismiss').trigger('click')
+    expect(field(w, 'close-reason').exists()).toBe(false)
+    expect(closeMock).not.toHaveBeenCalled()
+    w.unmount()
   })
 
-  it('失敗は error で返し、ボタンは残る (Error でなければ既定の文)', async () => {
-    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted' } })
+  it('候補は欄を開いたときに 1 回だけ引く。終えた中断の理由・代替措置を新しい順・重複なしで、判定結果を理由の先頭に', async () => {
+    listSessionsMock.mockReset()
+    listSessionsMock.mockResolvedValue({
+      sessions: [
+        { interrupt_close_reason: '古い理由', alternative_measure: '古い措置', interrupt_closed_at: '2026-12-01T00:00:00Z' },
+        { interrupt_close_reason: ' 新しい理由 ', alternative_measure: '新しい措置', interrupt_closed_at: '2026-12-10T00:00:00Z' },
+        { interrupt_close_reason: '新しい理由', alternative_measure: null, interrupt_closed_at: '2026-12-05T00:00:00Z' },
+        // 理由が空の行 (まだ終えていない中断・古い記録) は候補にしない
+        { interrupt_close_reason: null, alternative_measure: '混ぜない', interrupt_closed_at: null },
+        { interrupt_close_reason: '  ', alternative_measure: '混ぜない', interrupt_closed_at: null },
+        // 時刻の無い古い記録はいちばん後ろ
+        { interrupt_close_reason: '時刻なし', alternative_measure: '時刻なし措置' },
+      ],
+    })
+    const w = await held({ safety_judgment: { status: 'fail', failed_items: ['temperature', 'systolic'], judged_at: '', medical_diffs: null } })
+    expect(listSessionsMock).not.toHaveBeenCalled()
+    await closeBtn(w).trigger('click')
+    await flush()
+    expect(listSessionsMock).toHaveBeenCalledTimes(1)
+    expect(listSessionsMock).toHaveBeenCalledWith({ status: 'interrupted', per_page: 100 }, 'tenko-monitor')
+    expect(optionValues(w, 'close-reason-options')).toEqual(['体温・収縮期血圧が許容外', '新しい理由', '古い理由', '時刻なし'])
+    expect(optionValues(w, 'close-alternative-options')).toEqual(['新しい措置', '古い措置', '時刻なし措置'])
+    // 欄と候補は行ごとに結ぶ (同じ画面に何行も並ぶ)
+    expect(field(w, 'close-reason').attributes('list')).toBe('close-reason-options-s9')
+    expect(field(w, 'close-reason-options').attributes('id')).toBe('close-reason-options-s9')
+    expect(field(w, 'close-alternative').attributes('list')).toBe('close-alternative-options-s9')
+    w.unmount()
+    listSessionsMock.mockReset()
+    listSessionsMock.mockResolvedValue({ sessions: [] })
+  })
+
+  it('候補は各 20 件まで。判定が無い・不合格項目が無ければ判定結果は候補に出さない', async () => {
+    listSessionsMock.mockResolvedValueOnce({
+      sessions: Array.from({ length: 25 }, (_, i) => ({
+        interrupt_close_reason: `理由${i}`, alternative_measure: `措置${i}`, interrupt_closed_at: `2026-12-${String(i + 1).padStart(2, '0')}T00:00:00Z`,
+      })),
+    })
+    const w = await held({ safety_judgment: { status: 'pass', failed_items: [], judged_at: '', medical_diffs: null } })
+    await closeBtn(w).trigger('click')
+    await flush()
+    const reasons = optionValues(w, 'close-reason-options')
+    expect(reasons).toHaveLength(20)
+    expect(reasons[0]).toBe('理由24')
+    expect(optionValues(w, 'close-alternative-options')).toHaveLength(20)
+    w.unmount()
+  })
+
+  it('候補が取れなくても入力して送れる', async () => {
+    listSessionsMock.mockRejectedValueOnce(new Error('network'))
+    authUser.value = { name: '田中' }
+    const w = await held()
+    await closeBtn(w).trigger('click')
+    await flush()
+    expect(optionValues(w, 'close-reason-options')).toEqual([])
+    expect(optionValues(w, 'close-alternative-options')).toEqual([])
+    await field(w, 'close-reason').setValue('体調不良')
+    await field(w, 'close-alternative').setValue('交代')
+    await submit(w).trigger('click')
+    await flush()
+    expect(closeMock).toHaveBeenCalledWith('s9', { reason: '体調不良', alternative_measure: '交代', closed_by_name: '田中' }, 'tenko-monitor')
+    authUser.value = null
+    w.unmount()
+  })
+
+  it('400 はサーバーの文言を出す。読めなければ Error の文、Error でなければ既定の文', async () => {
+    authUser.value = { name: '田中' }
+    const w = await held()
+    await closeBtn(w).trigger('click')
+    await field(w, 'close-reason').setValue('体調不良')
+    await field(w, 'close-alternative').setValue('交代')
+    closeMock.mockRejectedValueOnce(new Error('API error 400: {"error":"reason_and_alternative_required","message":"理由と代替措置を入れてください"}'))
+    await submit(w).trigger('click')
+    await flush()
+    expect(w.emitted('error')).toEqual([['理由と代替措置を入れてください']])
+    expect(w.find('[data-testid="tenko-action-error"]').text()).toBe('理由と代替措置を入れてください')
+    // 欄は開いたまま
+    expect(field(w, 'close-reason').exists()).toBe(true)
     closeMock.mockRejectedValueOnce(new Error('この中断は終えられません'))
-    await closeBtn(w).trigger('click')
+    await submit(w).trigger('click')
     await flush()
-    expect(w.emitted('error')).toEqual([['この中断は終えられません']])
-    expect(w.find('[data-testid="tenko-action-error"]').text()).toBe('この中断は終えられません')
-    expect(closeBtn(w).exists()).toBe(true)
+    expect(w.emitted('error')![1]).toEqual(['この中断は終えられません'])
     closeMock.mockRejectedValueOnce(null)
-    await closeBtn(w).trigger('click')
+    await submit(w).trigger('click')
     await flush()
-    expect(w.emitted('error')![1]).toEqual(['中断の終了エラー'])
+    expect(w.emitted('error')![2]).toEqual(['中断の終了エラー'])
+    authUser.value = null
+    w.unmount()
+  })
+})
+
+describe('TenkoSessionActions — 責任者の氏名 (ログイン名 → 生体で確かめた運行管理者。Refs yhonda-ohishi-alc/alc-app#676)', () => {
+  beforeEach(() => {
+    closeMock.mockReset()
+    closeMock.mockImplementation(async () => ({}))
+    resumeMock.mockReset()
+    authUser.value = null
+    useManagerAuth().setManagerId(null)
+  })
+
+  const field = (w: any, id: string) => w.find(`[data-testid="${id}"]`)
+  const mountHeld = () => mountSuspended(TenkoSessionActions, { props: { sessionId: 's5', status: 'interrupted' } })
+
+  it('ログイン名が無ければ、生体で確かめた運行管理者の名前を書き換えられない表示で使う (中断で終了)', async () => {
+    useManagerAuth().setVerifiedManager({ id: 'm1', name: '運行 一郎' })
+    const w = await mountHeld()
+    await field(w, 'tenko-session-close').trigger('click')
+    expect(field(w, 'close-by-name').exists()).toBe(false)
+    expect(field(w, 'close-by-name-fixed').text()).toBe('運行管理者: 運行 一郎')
+    await field(w, 'close-reason').setValue('体調不良')
+    await field(w, 'close-alternative').setValue('交代')
+    await field(w, 'close-submit').trigger('click')
+    await flush()
+    expect(closeMock).toHaveBeenCalledWith('s5', { reason: '体調不良', alternative_measure: '交代', closed_by_name: '運行 一郎' }, 'tenko-monitor')
+    w.unmount()
+  })
+
+  it('ログイン名が無ければ、生体で確かめた運行管理者の名前で再開する', async () => {
+    useManagerAuth().setVerifiedManager({ id: 'm1', name: '運行 一郎' })
+    const w = await mountHeld()
+    await field(w, 'tenko-session-resume').trigger('click')
+    expect(field(w, 'resume-by-name').exists()).toBe(false)
+    expect(field(w, 'resume-by-name-fixed').text()).toBe('運行管理者: 運行 一郎')
+    await w.find('input[placeholder="再開理由"]').setValue('復帰')
+    await field(w, 'resume-submit').trigger('click')
+    await flush()
+    expect(resumeMock).toHaveBeenCalledWith('s5', { reason: '復帰', resumed_by_name: '運行 一郎' }, 'tenko-monitor')
+    w.unmount()
+  })
+
+  it('ログイン名があればそれを先に使う (書き換えられる)', async () => {
+    authUser.value = { name: '管理 花子' }
+    useManagerAuth().setVerifiedManager({ id: 'm1', name: '運行 一郎' })
+    const w = await mountHeld()
+    await field(w, 'tenko-session-resume').trigger('click')
+    expect((field(w, 'resume-by-name').element as HTMLInputElement).value).toBe('管理 花子')
+    expect(field(w, 'resume-by-name-fixed').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('どちらも無ければ (確かめていない控えだけ) 送れず、本人確認を促す (再開・中断で終了)', async () => {
+    // 端末の控え (Android の残り・last_login) は setManagerId だけで入る — 氏名には使わない
+    useManagerAuth().setManagerId('m-unverified')
+    const w = await mountHeld()
+    await field(w, 'tenko-session-resume').trigger('click')
+    expect(field(w, 'resume-needs-manager').text()).toBe('運行管理者の本人確認をしてください')
+    await w.find('input[placeholder="再開理由"]').setValue('復帰')
+    expect(field(w, 'resume-submit').attributes('disabled')).toBeDefined()
+    await (w.vm as any).handleResume()
+    expect(resumeMock).not.toHaveBeenCalled()
+    await w.findAll('button').find((b: any) => b.text() === '取消').trigger('click')
+
+    await field(w, 'tenko-session-close').trigger('click')
+    expect(field(w, 'close-needs-manager').text()).toBe('運行管理者の本人確認をしてください')
+    await field(w, 'close-reason').setValue('体調不良')
+    await field(w, 'close-alternative').setValue('交代')
+    expect(field(w, 'close-submit').attributes('disabled')).toBeDefined()
+    // 開いたまま確かめれば、その名前で送れる
+    useManagerAuth().setVerifiedManager({ id: 'm2', name: '運行 二郎' })
+    await flush()
+    expect(field(w, 'close-by-name-fixed').text()).toBe('運行管理者: 運行 二郎')
+    expect(field(w, 'close-submit').attributes('disabled')).toBeUndefined()
     w.unmount()
   })
 })

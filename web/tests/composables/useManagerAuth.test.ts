@@ -69,4 +69,42 @@ describe('useManagerAuth', () => {
     loadFromDevice()
     expect(authenticatedManagerId.value).toBeNull()
   })
+
+  describe('verifiedManager (生体で確かめた運行管理者)', () => {
+    it('初期値は null。setVerifiedManager で id と氏名を控え、id も端末に控える', () => {
+      const mockSetManagerId = vi.fn()
+      ;(window as any).Android = { setManagerId: mockSetManagerId }
+      const { verifiedManager, authenticatedManagerId, setVerifiedManager } = useManagerAuth()
+      expect(verifiedManager.value).toBeNull()
+      setVerifiedManager({ id: 'mgr-v', name: '運行 一郎', role: ['manager'] } as { id: string, name: string })
+      expect(verifiedManager.value).toEqual({ id: 'mgr-v', name: '運行 一郎' })
+      expect(authenticatedManagerId.value).toBe('mgr-v')
+      expect(mockSetManagerId).toHaveBeenCalledWith('mgr-v')
+    })
+
+    it('setManagerId で別の id (端末の last_login など) や null に変わると消える。同じ id なら残す', () => {
+      const { verifiedManager, setManagerId, setVerifiedManager } = useManagerAuth()
+      setVerifiedManager({ id: 'mgr-v', name: '運行 一郎' })
+      setManagerId('mgr-v')
+      expect(verifiedManager.value).toEqual({ id: 'mgr-v', name: '運行 一郎' })
+      setManagerId('mgr-other')
+      expect(verifiedManager.value).toBeNull()
+      setVerifiedManager({ id: 'mgr-v', name: '運行 一郎' })
+      setManagerId(null)
+      expect(verifiedManager.value).toBeNull()
+    })
+
+    it('loadFromDevice (Android に残った前回の id) では入らない。別の id が戻ったら消え、同じ id なら残す', () => {
+      const { verifiedManager, loadFromDevice, setVerifiedManager } = useManagerAuth()
+      ;(window as any).Android = { getManagerId: () => 'mgr-device' }
+      loadFromDevice()
+      expect(verifiedManager.value).toBeNull()
+      setVerifiedManager({ id: 'mgr-device', name: '運行 二郎' })
+      loadFromDevice()
+      expect(verifiedManager.value).toEqual({ id: 'mgr-device', name: '運行 二郎' })
+      setVerifiedManager({ id: 'mgr-v', name: '運行 一郎' })
+      loadFromDevice()
+      expect(verifiedManager.value).toBeNull()
+    })
+  })
 })

@@ -890,6 +890,14 @@ export interface TenkoSettings {
    * - `cancel`: 選ばせずに中断で終える。運行管理者の「再開」も出さない
    */
   vitals_out_of_range_action?: VitalsOutOfRangeAction
+  /**
+   * ③ 中止 (`cancel`) で自動で中断で終えるときに記録する「従事できないと判断した理由」。
+   * 空 (null) ならサーバーの既定文「体温・血圧が平時の値から外れたため自動で中止」(外れた項目名を入れる)。古いサーバーは未定義。
+   * PUT では空文字 `""` で既定文へ戻し、null・省略は今の値のまま
+   */
+  vitals_cancel_reason?: string | null
+  /** ③ 中止で自動で中断で終えるときの「代替措置の内容」。空 (null) なら既定文「点呼を中止。必要な場合は新規に点呼を行う」(PUT の扱いは上と同じ) */
+  vitals_cancel_alternative_measure?: string | null
 }
 
 /** 体温・血圧が平時の範囲外のときの動き (`TenkoSettings.vitals_out_of_range_action`) */
