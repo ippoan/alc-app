@@ -3423,6 +3423,8 @@ const API_ERROR_CODE_MESSAGES: Record<string, string> = {
   // 自動点呼に予定が無い (409)。点呼は始めず、予定を入れてもらう案内を出す
   schedule_required: noPendingSchedule(),
   schedule_not_allowed_for_remote: SCHEDULE_NOT_ALLOWED_FOR_REMOTE_MESSAGE,
+  // 企業設定の「業務後の予定の時刻」が 1〜1440 分の外 (PUT /tenko/settings の 400。Refs yhonda-ohishi-alc/alc-app#676)
+  invalid_post_operation_offset_minutes: '業務後の予定の時刻は 24 時間以内 (1 分以上) で入力してください',
 }
 
 /**

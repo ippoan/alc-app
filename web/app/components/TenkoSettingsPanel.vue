@@ -5,7 +5,7 @@
  * Refs yhonda-ohishi-alc/alc-app#676
  */
 import type { VitalsOutOfRangeAction, TenkoSettings } from '~/types'
-import { getTenkoSettings, updateTenkoSettings } from '~/utils/api'
+import { getTenkoSettings, updateTenkoSettings, apiErrorMessage } from '~/utils/api'
 import { vitalsActionOf } from '~/utils/vitals-action'
 import { VITALS_CANCEL_REASON_DEFAULT, VITALS_CANCEL_ALTERNATIVE_DEFAULT } from '~/utils/vitals-cancel-texts'
 
@@ -37,6 +37,19 @@ function applyVitalsCancelTexts(settings: TenkoSettings) {
   vitalsCancelAlternative.value = settings.vitals_cancel_alternative_measure ?? ''
 }
 
+// 業務後の予定を業務前と一緒に作るときの初期値 (Refs yhonda-ohishi-alc/alc-app#676)。
+// 応答に欄が無い・null なら「通知する」・8 時間後。時刻は画面では時間で入れ、分で送る (1〜1440 分)
+const postOverdueNotify = ref(true)
+const POST_OFFSET_DEFAULT_MINUTES = 480
+const postOffsetHours = ref<number | string>(POST_OFFSET_DEFAULT_MINUTES / 60)
+function applyPostOperationDefaults(settings: TenkoSettings) {
+  postOverdueNotify.value = settings.post_operation_overdue_notify ?? true
+  postOffsetHours.value = (settings.post_operation_offset_minutes ?? POST_OFFSET_DEFAULT_MINUTES) / 60
+}
+const postOffsetMinutes = computed(() => Math.round(Number(postOffsetHours.value) * 60))
+const postOffsetValid = computed(() =>
+  postOffsetHours.value !== '' && postOffsetMinutes.value >= OVERDUE_MIN && postOffsetMinutes.value <= OVERDUE_MAX)
+
 const overdueValid = computed(() => {
   const n = Number(overdueMinutes.value)
   return overdueMinutes.value !== '' && Number.isInteger(n) && n >= OVERDUE_MIN && n <= OVERDUE_MAX
@@ -48,6 +61,7 @@ async function loadSettings() {
     overdueMinutes.value = settings.overdue_minutes
     vitalsAction.value = vitalsActionOf(settings)
     applyVitalsCancelTexts(settings)
+    applyPostOperationDefaults(settings)
   } catch (e) {
     overdueError.value = e instanceof Error ? e.message : '設定の取得エラー'
   }
@@ -58,6 +72,10 @@ async function saveOverdue() {
     overdueError.value = `${OVERDUE_MIN} 〜 ${OVERDUE_MAX} の整数で入力してください`
     return
   }
+  if (!postOffsetValid.value) {
+    overdueError.value = '業務後の予定の時刻は 24 時間以内 (1 分以上) で入力してください'
+    return
+  }
   isSavingOverdue.value = true
   overdueError.value = null
   overdueSaved.value = false
@@ -65,6 +83,8 @@ async function saveOverdue() {
     const body: TenkoSettings = {
       overdue_minutes: Number(overdueMinutes.value),
       vitals_out_of_range_action: vitalsAction.value,
+      post_operation_overdue_notify: postOverdueNotify.value,
+      post_operation_offset_minutes: postOffsetMinutes.value,
     }
     // 2 欄は ③ 中止で欄を出しているときだけ送る。空は空文字で送る (サーバーは "" で既定文へ戻し、
     // null・省略は今の値のまま)。欄を出していないときは送らない (今の値のまま)
@@ -76,11 +96,12 @@ async function saveOverdue() {
     overdueMinutes.value = saved.overdue_minutes
     vitalsAction.value = vitalsActionOf(saved)
     applyVitalsCancelTexts(saved)
+    applyPostOperationDefaults(saved)
     overdueSaved.value = true
     // 点呼タブの中断・再開ボタンの出し方 (useState で 1 回だけ読んだ値) を保存した値に合わせて読み直す
     void reloadManagerVitalsAction()
   } catch (e) {
-    overdueError.value = e instanceof Error ? e.message : '設定の保存エラー'
+    overdueError.value = apiErrorMessage(e) ?? (e instanceof Error ? e.message : '設定の保存エラー')
   } finally {
     isSavingOverdue.value = false
   }
@@ -107,7 +128,7 @@ onMounted(() => { loadSettings() })
       >
       <span class="text-sm text-gray-600">分</span>
       <button
-        :disabled="isSavingOverdue || !overdueValid"
+        :disabled="isSavingOverdue || !overdueValid || !postOffsetValid"
         data-testid="overdue-save"
         class="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 transition-colors disabled:opacity-50"
         @click="saveOverdue"
@@ -157,6 +178,33 @@ onMounted(() => { loadSettings() })
         >
       </label>
     </div>
+    <fieldset class="mt-3 text-sm text-gray-700" data-testid="post-operation-defaults">
+      <legend class="mb-1">業務前の予定と一緒に作る業務後の予定</legend>
+      <label class="flex items-center gap-2 mt-1">
+        <input
+          v-model="postOverdueNotify"
+          type="checkbox"
+          data-testid="post-overdue-notify"
+          @change="overdueSaved = false"
+        >
+        業務後の予定超過を通知する
+      </label>
+      <label class="flex items-center gap-2 mt-1">
+        業務後の予定の時刻: 業務前の
+        <input
+          v-model="postOffsetHours"
+          type="number"
+          min="0.5"
+          max="24"
+          step="0.5"
+          data-testid="post-offset-hours"
+          class="w-20 px-2 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          @input="overdueSaved = false"
+        >
+        時間後
+      </label>
+      <p class="text-xs text-gray-500 mt-1">予定を作るときの初期値です。予定ごとに変えられます。</p>
+    </fieldset>
     <p v-if="overdueError" class="text-red-600 text-xs mt-2" data-testid="overdue-error">{{ overdueError }}</p>
   </div>
 </template>
