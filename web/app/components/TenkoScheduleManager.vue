@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TenkoSchedule, TenkoScheduleFilter, CreateTenkoSchedule, ApiEmployee, TenkoType, VitalsOutOfRangeAction } from '~/types'
+import type { TenkoSchedule, TenkoScheduleFilter, CreateTenkoSchedule, ApiEmployee, TenkoType, VitalsOutOfRangeAction, TenkoSettings } from '~/types'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, listSchedules, createSchedule, batchCreateSchedules, updateSchedule, deleteSchedule, getEmployees, getTenkoSettings, updateTenkoSettings } from '~/utils/api'
 import { tenkoTypeLabel } from '~/utils/tenko-type'
 import { vitalsActionOf } from '~/utils/vitals-action'
@@ -224,6 +224,16 @@ const VITALS_ACTION_OPTIONS: { value: VitalsOutOfRangeAction, label: string, not
   { value: 'auto_remote', label: '自動で遠隔点呼に切り替える', note: '中断ボタンは出しません' },
   { value: 'cancel', label: '中止する', note: '選ばせずに中断で終えます。再開はしません (中断ボタンも出しません)' },
 ]
+// ③ 中止で自動で中断で終えるときに記録する理由・代替措置 (国交省の自動点呼機器認定要領 二十 タ)。
+// 空ならサーバーが既定文を入れる (プレースホルダで見せる)。③ を選んでいるときだけ出す
+const VITALS_CANCEL_REASON_DEFAULT = '体温・血圧が平時の値から外れたため自動で中止'
+const VITALS_CANCEL_ALTERNATIVE_DEFAULT = '点呼を中止。必要な場合は新規に点呼を行う'
+const vitalsCancelReason = ref('')
+const vitalsCancelAlternative = ref('')
+function applyVitalsCancelTexts(settings: TenkoSettings) {
+  vitalsCancelReason.value = settings.vitals_cancel_reason ?? ''
+  vitalsCancelAlternative.value = settings.vitals_cancel_alternative_measure ?? ''
+}
 
 const overdueValid = computed(() => {
   const n = Number(overdueMinutes.value)
@@ -235,6 +245,7 @@ async function loadSettings() {
     const settings = await getTenkoSettings()
     overdueMinutes.value = settings.overdue_minutes
     vitalsAction.value = vitalsActionOf(settings)
+    applyVitalsCancelTexts(settings)
   } catch (e) {
     overdueError.value = e instanceof Error ? e.message : '設定の取得エラー'
   }
@@ -252,9 +263,12 @@ async function saveOverdue() {
     const saved = await updateTenkoSettings({
       overdue_minutes: Number(overdueMinutes.value),
       vitals_out_of_range_action: vitalsAction.value,
+      vitals_cancel_reason: vitalsCancelReason.value.trim() || null,
+      vitals_cancel_alternative_measure: vitalsCancelAlternative.value.trim() || null,
     })
     overdueMinutes.value = saved.overdue_minutes
     vitalsAction.value = vitalsActionOf(saved)
+    applyVitalsCancelTexts(saved)
     overdueSaved.value = true
   } catch (e) {
     overdueError.value = e instanceof Error ? e.message : '設定の保存エラー'
@@ -367,6 +381,31 @@ watch(managerJwtRecoveredCount, () => {
           </span>
         </label>
       </fieldset>
+      <div v-if="vitalsAction === 'cancel'" class="mt-2 ml-6 space-y-2 text-sm text-gray-700" data-testid="vitals-cancel-texts">
+        <p class="text-xs text-gray-500">中止で終えた点呼に記録します。空なら既定の文を使います。</p>
+        <label class="block">
+          中止のときの理由
+          <input
+            v-model="vitalsCancelReason"
+            type="text"
+            :placeholder="VITALS_CANCEL_REASON_DEFAULT"
+            data-testid="vitals-cancel-reason"
+            class="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+            @input="overdueSaved = false"
+          >
+        </label>
+        <label class="block">
+          中止のときの代替措置
+          <input
+            v-model="vitalsCancelAlternative"
+            type="text"
+            :placeholder="VITALS_CANCEL_ALTERNATIVE_DEFAULT"
+            data-testid="vitals-cancel-alternative"
+            class="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+            @input="overdueSaved = false"
+          >
+        </label>
+      </div>
       <p v-if="overdueError" class="text-red-600 text-xs mt-2" data-testid="overdue-error">{{ overdueError }}</p>
     </div>
 

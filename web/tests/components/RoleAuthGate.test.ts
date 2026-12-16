@@ -65,8 +65,11 @@ mockNuxtImport('useAuth', () => () => ({
 // 控えた運行管理者の ID。setManagerId は実物と同じく書き換える (前の ID を消したかを見るため)
 const managerAuth = vi.hoisted(() => ({ id: null as unknown as import('vue').Ref<string | null> }))
 const setManagerIdMock = vi.fn((id: string | null) => { managerAuth.id.value = id })
+// 生体で確かめた運行管理者 (実物と同じく id も控える)
+const setVerifiedManagerMock = vi.fn((m: { id: string, name: string }) => { setManagerIdMock(m.id) })
 mockNuxtImport('useManagerAuth', () => () => ({
   setManagerId: setManagerIdMock,
+  setVerifiedManager: setVerifiedManagerMock,
   loadFromDevice: vi.fn(),
   authenticatedManagerId: managerAuth.id,
 }))
@@ -391,9 +394,12 @@ describe('RoleAuthGate — 運行管理者は社員番号を打てない・指�
 
   it('指静脈で特定した人は顔認証を挟まずに通す (顔が未登録でも通す。端末に運行管理者を控える)', async () => {
     setManagerIdMock.mockClear()
+    setVerifiedManagerMock.mockClear()
     updateDeviceLastLoginMock.mockClear()
     employee.value = { ...employee.value, face_approval_status: 'none' }
     const wrapper = await mountGate('manager')
+    // 端末の控え (loadFromDevice) を読むだけでは確かめた運行管理者にしない
+    expect(setVerifiedManagerMock).not.toHaveBeenCalled()
     const failure = await veinOpts!.onEmployee(employee.value as never)
     await settle(wrapper)
     expect(failure).toBeNull()
@@ -401,6 +407,7 @@ describe('RoleAuthGate — 運行管理者は社員番号を打てない・指�
     expect(wrapper.findComponent({ name: 'FaceAuth' }).exists()).toBe(false)
     expect(wrapper.text()).toContain('テスト四郎 (運行管理者) としてログイン中')
     expect(setManagerIdMock).toHaveBeenCalledWith('emp-test-5')
+    expect(setVerifiedManagerMock).toHaveBeenCalledWith(expect.objectContaining({ id: 'emp-test-5', name: 'テスト四郎' }))
     expect(updateDeviceLastLoginMock).toHaveBeenCalledWith('device-test-1', 'emp-test-5', 'テスト四郎', ['manager'])
     wrapper.unmount()
   })
@@ -541,6 +548,7 @@ describe('RoleAuthGate — NFC ではログインせず、この端末の指を�
     await settle(wrapper)
     expect(wrapper.text()).toContain('としてログイン中')
     expect(setManagerIdMock).toHaveBeenCalledWith('emp-test-6')
+    expect(setVerifiedManagerMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'emp-test-6' }))
     wrapper.unmount()
   })
 

@@ -16,6 +16,7 @@ import { getEmployees, listTenkoSessions } from '~/utils/api'
 import { tenkoMethodLabel, tenkoTypeLabel } from '~/utils/tenko-type'
 import { tenkoStageLabel } from '~/utils/tenko-status'
 import { isManagerResumed } from '~/composables/useTenkoKiosk'
+import { failedItemLabels } from '~/utils/safety-judgment'
 
 /** 引き直しの間隔 */
 const REFRESH_MS = 60_000
@@ -36,18 +37,8 @@ const unconfirmed = computed(() => sessions.value
   .filter(isUnconfirmedInterrupt)
   .sort((a, b) => (a.interrupted_at ?? a.created_at).localeCompare(b.interrupted_at ?? b.created_at)))
 
-/** 安全判定の不合格項目の表示名 (体温・血圧・自己申告で中断したとき) */
-const FAIL_ITEM_LABELS: Record<string, string> = {
-  illness: '疾病',
-  fatigue: '疲労',
-  sleep_deprivation: '睡眠不足',
-  systolic: '収縮期血圧',
-  diastolic: '拡張期血圧',
-  temperature: '体温',
-}
-
 function failedItems(s: TenkoSession): string[] {
-  return (s.safety_judgment?.failed_items ?? []).map(item => FAIL_ITEM_LABELS[item] ?? item)
+  return failedItemLabels(s.safety_judgment)
 }
 
 function employeeLabel(s: TenkoSession): string {

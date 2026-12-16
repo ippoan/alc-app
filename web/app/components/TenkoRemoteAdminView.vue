@@ -26,7 +26,7 @@ const emit = defineEmits<{
 }>()
 
 const config = useRuntimeConfig()
-const { authenticatedManagerId, setManagerId, loadFromDevice } = useManagerAuth()
+const { authenticatedManagerId, setManagerId, setVerifiedManager, loadFromDevice } = useManagerAuth()
 
 // 管理者側 WebRTC。自分のカメラを待たずに繋ぎ、相手の映像を先に受ける (sendLater)
 const webRtc = useWebRtc('admin', { sendLater: true })
@@ -205,7 +205,8 @@ async function requestCall(roomId: string, manager?: ApiEmployee) {
 
 /**
  * 指静脈で特定できた人を確かめて通話を始める。運行管理者・管理者でなければ理由を返す (確認は閉じない)。
- * 確かめた人をこの端末の運行管理者として控える (判定の記録に使う)
+ * 確かめた人をこの端末の運行管理者として控える (判定の記録に使う)。生体 (指静脈・顔) で確かめた運行管理者
+ * (`verifiedManager`) にも入れる — 点呼の再開・中断で終了の責任者の氏名になる
  */
 async function onManagerVein(emp: ApiEmployee): Promise<string | null> {
   if (!emp.role.includes('manager') && !emp.role.includes('admin')) {
@@ -213,7 +214,7 @@ async function onManagerVein(emp: ApiEmployee): Promise<string | null> {
     return `${emp.name}さんには運行管理者の権限がありません`
   }
   console.log(`[remote-confirm] verified emp=${emp.id.slice(0, 8)} room=${pendingRoomId.value ?? '-'}`)
-  setManagerId(emp.id)
+  setVerifiedManager(emp)
   deviceManagerName.value = emp.name
   deviceManager.value = emp
   veinConfirmActive.value = false

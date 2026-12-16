@@ -35,9 +35,9 @@ const props = defineProps<{
 }>()
 
 const { isAuthenticated, user, deviceId, logoutInPlace } = useAuth()
-const { setManagerId, loadFromDevice, authenticatedManagerId } = useManagerAuth()
+const { setManagerId, setVerifiedManager, loadFromDevice, authenticatedManagerId } = useManagerAuth()
 
-// デバイスに保存された管理者情報を表示用に取得
+// デバイスに保存された管理者情報を表示用に取得 (確かめていない控え。`verifiedManager` には入れない)
 const deviceManagerName = ref<string | null>(null)
 onMounted(async () => {
   loadFromDevice()
@@ -294,7 +294,9 @@ async function onManualSubmit() {
 function grantAccess() {
   authState.value = 'authenticated'
   if (props.requiredRole === 'manager' && authenticatedEmployee.value) {
-    setManagerId(authenticatedEmployee.value.id)
+    // 生体 (指静脈・顔・指紋) で確かめた運行管理者として控える (点呼の再開・中断で終了の責任者の氏名になる。
+    // LINE WORKS で入ったときもここを通るが、そのときはログイン名が先に使われる — TenkoSessionActions の doc)
+    setVerifiedManager(authenticatedEmployee.value)
     // デバイス登録済みなら最終ログインを記録
     if (deviceId.value) {
       updateDeviceLastLogin(
