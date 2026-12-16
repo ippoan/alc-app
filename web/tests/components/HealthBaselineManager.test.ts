@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import HealthBaselineManager from '~/components/HealthBaselineManager.vue'
-import { createBaseline, getEmployees, listBaselines, updateBaseline } from '~/utils/api'
+import { createBaseline, getEmployees, getMeasurements, listBaselines, updateBaseline } from '~/utils/api'
 import { saveCsv } from '~/utils/csv'
 
 // #333: 乗務員セレクトを EmployeeSearchSelect へ差し替え。ここは機械的に employees を
@@ -19,6 +19,7 @@ vi.mock('~/utils/api', () => ({
   createBaseline: vi.fn(async () => ({})),
   updateBaseline: vi.fn(),
   deleteBaseline: vi.fn(),
+  getMeasurements: vi.fn(async () => ({ measurements: [] })),
 }))
 
 vi.mock('~/utils/csv', async (orig) => ({
@@ -214,6 +215,164 @@ describe('HealthBaselineManager — CSV', () => {
     const wrapper = await mountSuspended(HealthBaselineManager)
     await flush()
     expect(wrapper.find('[data-testid="baseline-csv"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+})
+
+// 最新の血圧が基準 ± 許容に入らなければ行を黄色にして警告する。登録・保存は止めない (Refs yhonda-ohishi-alc/alc-app#676)
+describe('HealthBaselineManager — 最新の血圧で警告', () => {
+  const B = { baseline_systolic: 120, baseline_diastolic: 80, baseline_temperature: 36.5, systolic_tolerance: 30, diastolic_tolerance: 30, temperature_tolerance: 0.5, measurement_validity_minutes: 30, bp_validity_minutes: null }
+  const m = (o: object) => ({ id: 'm', measured_at: '2026-12-15T03:00:00Z', status: 'completed', ...o })
+  // emp-1: 最新 132/86 (範囲内) / emp-2: 最新 160/86 (収縮期が外) / emp-3: 血圧なし
+  const byEmp: Record<string, object[]> = {
+    'emp-1': [m({ systolic: 132, diastolic: 86 })],
+    'emp-2': [m({ systolic: 200, diastolic: 120, bp_excluded_at: '2026-12-16T00:00:00Z' }), m({ systolic: 160, diastolic: 86, bp_measured_at: '2026-12-14T23:30:00Z' })],
+    'emp-3': [m({ temperature: 36.5 })],
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(getEmployees).mockResolvedValue([
+      { id: 'emp-1', name: '山田太郎' }, { id: 'emp-2', name: '鈴木花子' }, { id: 'emp-3', name: '佐藤次郎' }, { id: 'emp-4', name: '田中四郎' },
+    ] as never)
+    vi.mocked(getMeasurements).mockImplementation(async f => ({ measurements: byEmp[f.employee_id!] ?? [] }) as never)
+  })
+
+  async function mountRows() {
+    vi.mocked(listBaselines).mockResolvedValue(['emp-1', 'emp-2', 'emp-3'].map((e, i) => ({ ...B, id: `b-${i}`, employee_id: e })) as never)
+    const wrapper = await mountSuspended(HealthBaselineManager)
+    await flush()
+    await flush()
+    return wrapper
+  }
+
+  it('基準のある人ごとに直近 90 日の 1 ページ目を取り、範囲外の行は黄色・範囲内は通常・最新なしは —', async () => {
+    const wrapper = await mountRows()
+    expect(getMeasurements).toHaveBeenCalledTimes(3)
+    const [filter, scope] = vi.mocked(getMeasurements).mock.calls[0]!
+    expect(scope).toBe('tenko-monitor')
+    expect(filter).toMatchObject({ per_page: 100 })
+    const days = (Date.now() - Date.parse(filter.date_from!)) / 86400000
+    expect(Math.round(days)).toBe(90)
+
+    const rows = wrapper.findAll('[data-testid="baseline-row"]')
+    const cells = wrapper.findAll('[data-testid="latest-bp"]')
+    // 外した血圧は飛ばし、日付は血圧を測った時刻 (日本時間)
+    expect(cells.map(c => c.text())).toEqual(['132/86 (12/15)', '160/86 (12/15)', '—'])
+    expect(rows[0]!.classes()).not.toContain('bg-yellow-50')
+    expect(rows[1]!.classes()).toContain('bg-yellow-50')
+    expect(rows[2]!.classes()).not.toContain('bg-yellow-50')
+    expect(cells[0]!.classes()).not.toContain('text-amber-700')
+    expect(cells[1]!.classes()).toEqual(expect.arrayContaining(['text-amber-700', 'font-medium']))
+    expect(cells[0]!.attributes('title')).toBeUndefined()
+    expect(cells[1]!.attributes('title')).toBe('最新の血圧 160/86 が基準 120/80 ±30/30 に入りません')
+    wrapper.unmount()
+  })
+
+  it('取れなかった人は — (他の人は出る)', async () => {
+    vi.mocked(getMeasurements).mockImplementation(async (f) => {
+      if (f.employee_id === 'emp-1') throw new Error('x')
+      return { measurements: byEmp[f.employee_id!] ?? [] } as never
+    })
+    const wrapper = await mountRows()
+    expect(wrapper.findAll('[data-testid="latest-bp"]').map(c => c.text())).toEqual(['—', '160/86 (12/15)', '—'])
+    wrapper.unmount()
+  })
+
+  it('編集中は入力中の値で判定し、警告が出入りする。警告が出ていても保存の API は呼ばれる', async () => {
+    vi.mocked(updateBaseline).mockResolvedValue({} as never)
+    const wrapper = await mountRows()
+    await wrapper.findAll('button').filter(b => b.text() === '編集')[0]!.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="edit-bp-warning"]').exists()).toBe(false)
+
+    const inputs = wrapper.findAll('[data-testid="baseline-row"]')[0]!.findAll('input')
+    await inputs[1]!.setValue('50') // 拡張期の基準 50 ± 30 → 86 は外
+    expect(wrapper.find('[data-testid="edit-bp-warning"]').text()).toBe('最新の血圧 132/86 (12/15) はこの基準に入りません。このまま登録できます')
+    expect(wrapper.findAll('[data-testid="baseline-row"]')[0]!.classes()).toContain('bg-yellow-50')
+    await inputs[1]!.setValue('80')
+    expect(wrapper.find('[data-testid="edit-bp-warning"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="baseline-row"]')[0]!.classes()).not.toContain('bg-yellow-50')
+
+    await inputs[3]!.setValue('5') // 収縮期± 5 → 132 は外
+    expect(wrapper.find('[data-testid="edit-bp-warning"]').exists()).toBe(true)
+    await wrapper.findAll('button').find(b => b.text() === '保存')!.trigger('click')
+    await flush()
+    expect(updateBaseline).toHaveBeenCalledWith('emp-1', expect.objectContaining({ systolic_tolerance: 5 }))
+    wrapper.unmount()
+  })
+
+  it('最新の血圧が無い人を編集しても警告は出ない', async () => {
+    const wrapper = await mountRows()
+    await wrapper.findAll('button').filter(b => b.text() === '編集')[2]!.trigger('click')
+    await wrapper.vm.$nextTick()
+    await wrapper.findAll('[data-testid="baseline-row"]')[2]!.findAll('input')[0]!.setValue('300')
+    expect(wrapper.find('[data-testid="edit-bp-warning"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('新規作成は乗務員を選ぶとその人の分を 1 回取り、入らなければフォームの下に警告。登録はできる', async () => {
+    vi.mocked(listBaselines).mockResolvedValue([] as never)
+    byEmp['emp-4'] = [m({ systolic: 170, diastolic: 100 })]
+    const wrapper = await mountSuspended(HealthBaselineManager)
+    await flush()
+    vi.mocked(getMeasurements).mockClear()
+    await wrapper.find('button.bg-green-600').trigger('click')
+    await wrapper.vm.$nextTick()
+    const select = wrapper.findComponent({ name: 'EmployeeSearchSelect' })
+    await select.find('[data-testid="employee-search-input"]').trigger('focus')
+    await select.findAll('[data-testid="employee-search-option"]').find(o => o.text() === '田中四郎')!.trigger('click')
+    await flush()
+    expect(getMeasurements).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(getMeasurements).mock.calls[0]![0]).toMatchObject({ employee_id: 'emp-4' })
+    expect(wrapper.find('[data-testid="new-bp-warning"]').text()).toBe('最新の血圧 170/100 (12/15) はこの基準に入りません。このまま登録できます')
+
+    // 基準を広げると消える
+    const sysTol = wrapper.findAll('input[type="number"]')[3]!
+    await sysTol.setValue('60')
+    const diaTol = wrapper.findAll('input[type="number"]')[4]!
+    await diaTol.setValue('30')
+    expect(wrapper.find('[data-testid="new-bp-warning"]').exists()).toBe(false)
+    await sysTol.setValue('10')
+    expect(wrapper.find('[data-testid="new-bp-warning"]').exists()).toBe(true)
+
+    await wrapper.findAll('button').find(b => b.text() === '登録')!.trigger('click')
+    await flush()
+    expect(createBaseline).toHaveBeenCalledWith(expect.objectContaining({ employee_id: 'emp-4' }))
+    delete byEmp['emp-4']
+    wrapper.unmount()
+  })
+
+  it('新規作成で選び直す途中に前の人の結果が後から届いても、今の人の分だけを使う', async () => {
+    vi.mocked(listBaselines).mockResolvedValue([] as never)
+    let release!: () => void
+    vi.mocked(getMeasurements).mockImplementation(async (f) => {
+      if (f.employee_id === 'emp-1') await new Promise<void>(r => { release = r })
+      return { measurements: f.employee_id === 'emp-1' ? [m({ systolic: 200, diastolic: 120 })] : [] } as never
+    })
+    const wrapper = await mountSuspended(HealthBaselineManager)
+    await flush()
+    await wrapper.find('button.bg-green-600').trigger('click')
+    await wrapper.vm.$nextTick()
+    const pick = async (name: string) => {
+      const select = wrapper.findComponent({ name: 'EmployeeSearchSelect' })
+      const input = select.find('[data-testid="employee-search-input"]')
+      await input.trigger('focus')
+      await input.setValue(name)
+      await select.findAll('[data-testid="employee-search-option"]').find(o => o.text() === name)!.trigger('click')
+      await flush()
+    }
+    await pick('山田太郎')
+    await pick('鈴木花子')
+    release()
+    await flush()
+    expect(wrapper.find('[data-testid="new-bp-warning"]').exists()).toBe(false)
+    // フォームを閉じて開き直す (乗務員が空になる) と何も取らない
+    vi.mocked(getMeasurements).mockClear()
+    await wrapper.find('button.bg-green-600').trigger('click')
+    await wrapper.find('button.bg-green-600').trigger('click')
+    await flush()
+    expect(getMeasurements).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

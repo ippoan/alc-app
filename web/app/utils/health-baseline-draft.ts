@@ -4,7 +4,7 @@
  */
 import type { ApiMeasurement, CreateHealthBaseline } from '~/types'
 import { median } from '~/utils/median'
-import { tenths } from '~/utils/medical-diffs'
+import { isOverTolerance, tenths } from '~/utils/medical-diffs'
 
 /** 候補に使う測定の期間 (日) */
 export const DRAFT_WINDOW_DAYS = 90
@@ -55,6 +55,11 @@ export function fitTolerance(values: readonly number[], base: number | null, ste
   return tol === 0 ? fallback : tol / 10
 }
 
+/** 基準に使える血圧か (最高・最低の両方があり、外していない)。候補作りと最新の血圧で共用 */
+export function isUsableBp(m: ApiMeasurement): boolean {
+  return m.systolic != null && m.diastolic != null && !m.bp_excluded_at
+}
+
 /**
  * 渡された測定から、血圧 (最高・最低の両方があり、外していないもの) と体温の中央値を出す。
  * それぞれ渡された順に最大 maxSamples 件を使い、minSamples (1 以上) 件未満なら null。期間・状態の絞り込みは呼ぶ側
@@ -64,7 +69,7 @@ export function baselineFromSamples(
   minSamples = 1,
   maxSamples = Number.POSITIVE_INFINITY,
 ): BaselineDraft {
-  const bp = measurements.filter(m => m.systolic != null && m.diastolic != null && !m.bp_excluded_at).slice(0, maxSamples)
+  const bp = measurements.filter(isUsableBp).slice(0, maxSamples)
   const temp = measurements.filter(m => m.temperature != null).slice(0, maxSamples)
 
   const bpOk = bp.length >= minSamples
@@ -113,4 +118,45 @@ export function baselineBody(
   if (tolerances?.diastolic_tolerance != null) body.diastolic_tolerance = tolerances.diastolic_tolerance
   if (tolerances?.temperature_tolerance != null) body.temperature_tolerance = tolerances.temperature_tolerance
   return body
+}
+
+/** 最新の血圧 (健康基準の画面で、基準に入るかを見るため。Refs yhonda-ohishi-alc/alc-app#676) */
+export interface LatestBp {
+  systolic: number
+  diastolic: number
+  /** 血圧を測った時刻 (bp_measured_at があればそれ、無ければ measured_at) */
+  at: string
+}
+
+/** 新しい順の測定から、最初の使える血圧 ({@link isUsableBp})。無ければ null */
+export function latestBpOf(measurements: readonly ApiMeasurement[]): LatestBp | null {
+  const m = measurements.find(isUsableBp)
+  return m ? { systolic: m.systolic!, diastolic: m.diastolic!, at: m.bp_measured_at || m.measured_at } : null
+}
+
+/** 判定に使う基準の欄 (一覧の行・編集中・新規の入力のどれでも渡せる形) */
+export interface BpBaselineFields {
+  baseline_systolic?: number | null
+  baseline_diastolic?: number | null
+  systolic_tolerance?: number | null
+  diastolic_tolerance?: number | null
+}
+
+/** 最新の血圧が基準 ± 許容に入らないか (最高・最低のどちらかが外なら true。体温は見ない。最新なしは false) */
+export function latestBpOutOfBaseline(latest: LatestBp | null | undefined, b: BpBaselineFields): boolean {
+  if (!latest) return false
+  return isOverTolerance(latest.systolic, b.baseline_systolic, b.systolic_tolerance)
+    || isOverTolerance(latest.diastolic, b.baseline_diastolic, b.diastolic_tolerance)
+}
+
+/** `132/86 (12/15)` (日付は日本時間)。最新なしは `—` */
+export function latestBpLabel(latest: LatestBp | null | undefined): string {
+  if (!latest) return '—'
+  const md = new Date(latest.at).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' })
+  return `${latest.systolic}/${latest.diastolic} (${md})`
+}
+
+/** 一覧の行の title: `最新の血圧 132/86 が基準 120/80 ±30/30 に入りません` */
+export function latestBpWarningTitle(latest: LatestBp, b: BpBaselineFields): string {
+  return `最新の血圧 ${latest.systolic}/${latest.diastolic} が基準 ${b.baseline_systolic}/${b.baseline_diastolic} ±${b.systolic_tolerance}/${b.diastolic_tolerance} に入りません`
 }

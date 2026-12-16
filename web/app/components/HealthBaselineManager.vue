@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import type { EmployeeHealthBaseline, CreateHealthBaseline, UpdateHealthBaseline, ApiEmployee } from '~/types'
-import { listBaselines, createBaseline, updateBaseline, deleteBaseline, getEmployees } from '~/utils/api'
-import { DEFAULT_TOLERANCES } from '~/utils/health-baseline-draft'
+import { listBaselines, createBaseline, updateBaseline, deleteBaseline, getEmployees, getMeasurements } from '~/utils/api'
+import type { LatestBp } from '~/utils/health-baseline-draft'
+import {
+  DEFAULT_TOLERANCES, DRAFT_WINDOW_DAYS, latestBpLabel, latestBpOf, latestBpOutOfBaseline, latestBpWarningTitle,
+} from '~/utils/health-baseline-draft'
 import { toCsv, saveCsv } from '~/utils/csv'
 
 const baselines = ref<EmployeeHealthBaseline[]>([])
@@ -45,11 +48,40 @@ async function fetchData() {
   error.value = null
   try {
     baselines.value = await listBaselines('tenko-monitor')
+    void loadLatestBps(baselines.value.map(b => b.employee_id))
   } catch (e) {
     error.value = e instanceof Error ? e.message : '取得エラー'
   } finally {
     isLoading.value = false
   }
+}
+
+/**
+ * 最新の血圧 (Refs yhonda-ohishi-alc/alc-app#676)。基準の行の人ごとに直近 {@link DRAFT_WINDOW_DAYS} 日の 1 ページ目
+ * (新しい順) を取り、最初の使える血圧を最新とする。null = 最新なし (取れなかったときも)。基準に入らなければ警告するが登録は止めない
+ */
+const LATEST_BP_CONCURRENCY = 4
+const latestBps = ref<Record<string, LatestBp | null>>({})
+
+async function fetchLatestBp(employeeId: string): Promise<LatestBp | null> {
+  try {
+    const dateFrom = new Date(Date.now() - DRAFT_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString()
+    const res = await getMeasurements({ employee_id: employeeId, date_from: dateFrom, per_page: 100 }, 'tenko-monitor')
+    return latestBpOf(res.measurements)
+  } catch {
+    return null
+  }
+}
+
+async function loadLatestBps(ids: string[]) {
+  const queue = [...ids]
+  const worker = async () => {
+    for (let id = queue.shift(); id; id = queue.shift()) {
+      const latest = await fetchLatestBp(id)
+      latestBps.value = { ...latestBps.value, [id]: latest }
+    }
+  }
+  await Promise.all(Array.from({ length: LATEST_BP_CONCURRENCY }, worker))
 }
 
 /**
@@ -97,6 +129,16 @@ function resetForm() {
   newBpMinutes.value = DEFAULT_BP_MINUTES
 }
 
+// 新規作成: 乗務員を選んだらその人の最新の血圧を 1 回取る
+const newLatestBp = ref<LatestBp | null>(null)
+watch(() => newForm.value.employee_id, async (id) => {
+  newLatestBp.value = null
+  if (!id) return
+  const latest = await fetchLatestBp(id)
+  if (newForm.value.employee_id === id) newLatestBp.value = latest
+})
+const newBpWarning = computed(() => latestBpOutOfBaseline(newLatestBp.value, newForm.value))
+
 async function handleCreate() {
   if (!newForm.value.employee_id) return
   isSaving.value = true
@@ -135,6 +177,15 @@ function startEdit(b: EmployeeHealthBaseline) {
 }
 
 function cancelEdit() { editingId.value = null }
+
+// 編集中の行は一覧で取った最新の血圧を、入力中の値で判定する
+const editLatestBp = computed(() => (editingId.value ? latestBps.value[editingId.value] : null))
+const editBpWarning = computed(() => latestBpOutOfBaseline(editLatestBp.value, editForm.value))
+
+/** 一覧の行 (保存済みの値) が最新の血圧で警告か */
+function rowBpWarning(b: EmployeeHealthBaseline): boolean {
+  return latestBpOutOfBaseline(latestBps.value[b.employee_id], b)
+}
 
 async function handleUpdate() {
   if (!editingId.value) return
@@ -275,6 +326,9 @@ onMounted(() => { loadEmployees(); fetchData() })
           </div>
         </div>
       </div>
+      <p v-if="newBpWarning && newLatestBp" data-testid="new-bp-warning" class="mt-3 px-3 py-2 bg-yellow-50 text-amber-700 rounded-lg text-sm">
+        最新の血圧 {{ latestBpLabel(newLatestBp) }} はこの基準に入りません。このまま登録できます
+      </p>
       <button
         :disabled="!newForm.employee_id || isSaving"
         class="mt-3 px-4 py-2 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 transition-colors disabled:opacity-50"
@@ -303,11 +357,16 @@ onMounted(() => { loadEmployees(); fetchData() })
               <th class="px-4 py-3 text-right font-medium">体温±</th>
               <th class="px-4 py-3 text-right font-medium">体温の有効(分)</th>
               <th class="px-4 py-3 text-right font-medium">血圧の有効</th>
+              <th class="px-4 py-3 text-right font-medium">最新の血圧</th>
               <th class="px-4 py-3 text-center font-medium">操作</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100">
-            <tr v-for="b in baselines" :key="b.id" class="hover:bg-gray-50">
+            <template v-for="b in baselines" :key="b.id">
+            <tr
+              data-testid="baseline-row"
+              :class="(editingId === b.employee_id ? editBpWarning : rowBpWarning(b)) ? 'bg-yellow-50' : 'hover:bg-gray-50'"
+            >
               <!-- 編集モード -->
               <template v-if="editingId === b.employee_id">
                 <td class="px-4 py-3 text-gray-700 font-medium">{{ employeeName(b.employee_id) }}</td>
@@ -327,6 +386,7 @@ onMounted(() => { loadEmployees(); fetchData() })
                     <input v-if="editBpMode === 'minutes'" v-model.number="editBpMinutes" data-testid="edit-bp-minutes" type="number" min="1" class="w-20 px-2 py-1 border border-gray-300 rounded text-sm text-right">
                   </div>
                 </td>
+                <td class="px-4 py-3 text-right whitespace-nowrap" :class="editBpWarning ? 'text-amber-700 font-medium' : 'text-gray-500'">{{ latestBpLabel(editLatestBp) }}</td>
                 <td class="px-4 py-3 text-center">
                   <div class="flex justify-center gap-1">
                     <button :disabled="isUpdating" class="px-2 py-1 bg-blue-600 text-white rounded text-xs hover:bg-blue-700 disabled:opacity-50" @click="handleUpdate">
@@ -348,6 +408,12 @@ onMounted(() => { loadEmployees(); fetchData() })
                 <td class="px-4 py-3 text-right text-gray-500">{{ b.temperature_tolerance.toFixed(1) }}</td>
                 <td class="px-4 py-3 text-right text-gray-500">{{ b.measurement_validity_minutes }}</td>
                 <td class="px-4 py-3 text-right text-gray-500" data-testid="bp-validity">{{ bpLabel(b.bp_validity_minutes) }}</td>
+                <td
+                  data-testid="latest-bp"
+                  class="px-4 py-3 text-right whitespace-nowrap"
+                  :class="rowBpWarning(b) ? 'text-amber-700 font-medium' : 'text-gray-500'"
+                  :title="rowBpWarning(b) ? latestBpWarningTitle(latestBps[b.employee_id]!, b) : undefined"
+                >{{ latestBpLabel(latestBps[b.employee_id]) }}</td>
                 <td class="px-4 py-3 text-center">
                   <div class="flex justify-center gap-1">
                     <button class="px-2 py-1 text-blue-600 hover:bg-blue-50 rounded text-xs" @click="startEdit(b)">編集</button>
@@ -362,6 +428,12 @@ onMounted(() => { loadEmployees(); fetchData() })
                 </td>
               </template>
             </tr>
+            <tr v-if="editingId === b.employee_id && editBpWarning && editLatestBp" class="bg-yellow-50">
+              <td colspan="11" data-testid="edit-bp-warning" class="px-4 py-2 text-sm text-amber-700">
+                最新の血圧 {{ latestBpLabel(editLatestBp) }} はこの基準に入りません。このまま登録できます
+              </td>
+            </tr>
+            </template>
           </tbody>
         </table>
       </div>
