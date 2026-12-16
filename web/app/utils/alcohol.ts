@@ -104,6 +104,8 @@ export interface PunchTenko {
    * `測定中` (測定が始まって 10 分以内) / `確定待ち` (測定に点呼のセッションがまだ無い)
    */
   statusLabel: string | null
+  /** 添え書きの色。`中止` は赤 (`text-red-600 font-medium`)、それ以外の添え書きは灰、添え書きが無ければ null */
+  statusCls: string | null
   /** アルコールの結果。測定がまだ結果を持たない (測定中・取り止め) ときは null */
   alcohol: { label: string, cls: string, value: string | null } | null
 }
@@ -130,9 +132,11 @@ export function punchTenkoOf(
         value: p.result !== 'error' && value !== null ? `${value.toFixed(3)} mg/L` : null,
       }
     : null
+  const status = punchTenkoStatus(p, now)
   return {
     methodLabel: p.tenko_method ? tenkoMethodLabel(p.tenko_method, p.manager_judgment_method) : '点呼',
-    statusLabel: punchTenkoStatusLabel(p, now),
+    statusLabel: status?.label ?? null,
+    statusCls: status ? STATUS_CLS[status.tone] : null,
     alcohol,
   }
 }
@@ -176,27 +180,37 @@ export function measurementInterruptedLabel(reason: string | null | undefined): 
 }
 
 /**
- * 点呼の状態の添え書き (`punchTenkoOf` の `statusLabel`)。backend の CSV の「点呼記録」(済・判定待ち・中止・未) と同じ切り方で、
+ * 点呼の状態の添え書きとその色 (`punchTenkoOf` の `statusLabel` / `statusCls`)。backend の CSV の「点呼記録」(済・判定待ち・中止・未) と同じ切り方で、
  * 済は出さない。サーバが欄を返さない間 (null / 欠落) は確定待ちと言わない — 分からないものを待ちと見せない。
  * 点呼のセッションが無い行は、測定の状態で「中断」「測定中」を出し分ける (Refs ippoan/alc-app#857)。
  * 測定の状態を返さない古い backend では今どおり
  */
-function punchTenkoStatusLabel(
+type PunchTenkoStatusTone = 'cancelled' | 'note'
+
+// Tailwind が拾えるよう、クラス名はリテラルで持つ (テンプレートで組み立てない)。
+// 中止は一覧で目に留まるよう赤にする (Refs yhonda-ohishi-alc/alc-app#676)
+const STATUS_CLS: Record<PunchTenkoStatusTone, string> = {
+  cancelled: 'text-red-600 font-medium',
+  note: 'text-gray-500',
+}
+
+function punchTenkoStatus(
   p: Pick<TimePunchWithDevice, 'tenko_status' | 'tenko_recorded' | 'measurement_status' | 'measurement_interrupt_reason'>
     & Partial<Pick<TimePunchWithDevice, 'punched_at'>>,
   now: number,
-): string | null {
+): { label: string, tone: PunchTenkoStatusTone } | null {
+  const note = (label: string) => ({ label, tone: 'note' as const })
   const status = p.tenko_status
   if (status === 'completed') return null
-  if (status === 'judgment_pending') return '判定待ち'
-  if (status === 'cancelled' || status === 'interrupted') return '中止'
-  if (status) return '点呼中'
+  if (status === 'judgment_pending') return note('判定待ち')
+  if (status === 'cancelled' || status === 'interrupted') return { label: '中止', tone: 'cancelled' }
+  if (status) return note('点呼中')
   if (p.measurement_status === 'interrupted') {
-    return measurementInterruptedLabel(p.measurement_interrupt_reason)
+    return note(measurementInterruptedLabel(p.measurement_interrupt_reason))
   }
   if (p.measurement_status === 'started') {
     // 打刻の時刻が無い・読めない行は経過が測れないので「測定中」のまま (NaN の比較は false)
-    return now - new Date(p.punched_at ?? '').getTime() > MEASUREMENT_STALE_AFTER_MS ? '中断' : '測定中'
+    return note(now - new Date(p.punched_at ?? '').getTime() > MEASUREMENT_STALE_AFTER_MS ? '中断' : '測定中')
   }
-  return p.tenko_recorded === false ? '確定待ち' : null
+  return p.tenko_recorded === false ? note('確定待ち') : null
 }

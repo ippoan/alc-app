@@ -225,7 +225,8 @@ defineExpose({ reload, highlight })
                 >{{ p.tenko.alcohol.label }}</span><span
                   v-if="p.tenko.statusLabel"
                   data-testid="today-punch-tenko-status"
-                  class="ml-1 text-xs text-gray-500"
+                  class="ml-1 text-xs"
+                  :class="p.tenko.statusCls"
                 >{{ p.tenko.statusLabel }}</span>
               </template>
             </td>
