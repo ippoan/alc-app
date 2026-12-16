@@ -591,7 +591,7 @@ describe('TenkoScheduleManager — 業務後の予定を一緒に作る (Refs #6
     wrapper.unmount()
   })
 
-  it('★ チェックしたら: 業務前 1 行で業務後 (同じ乗務員・責任者・車番、指示なし、8 時間後、通知する) も一緒に batch で作る', async () => {
+  it('★ チェックしたら: 業務前 1 行で業務後 (同じ乗務員・責任者・車番・指示事項、8 時間後、通知する) も一緒に batch で作る', async () => {
     const wrapper = await mountSuspended(TenkoScheduleManager)
     await openWithPreRow(wrapper)
     expect((wrapper.find('[data-testid="new-with-post"]').element as HTMLInputElement).checked).toBe(true)
@@ -616,7 +616,7 @@ describe('TenkoScheduleManager — 業務後の予定を一緒に作る (Refs #6
     })
     expect(sent[1]).toEqual({
       employee_id: 'emp-1', tenko_type: 'post_operation', scheduled_at: new Date('2026-12-10T04:00').toISOString(),
-      responsible_manager_name: '鈴木一郎', instruction: undefined, vehicle_number: '品川 100 あ 12-34', overdue_notify: true,
+      responsible_manager_name: '鈴木一郎', instruction: '安全運転', vehicle_number: '品川 100 あ 12-34', overdue_notify: true,
     })
     wrapper.unmount()
   })
@@ -689,6 +689,98 @@ describe('TenkoScheduleManager — 業務後の予定を一緒に作る (Refs #6
     await (wrapper.vm as any).handleCreate()
     await flush()
     expect(vi.mocked(batchCreateSchedules).mock.calls[0]![0][1]).toMatchObject({ scheduled_at: new Date('2026-12-09T17:00').toISOString() })
+    wrapper.unmount()
+  })
+
+  it('★ 業務後の指示事項: 初期値は業務前の指示事項。業務前が空の間は空で、入れたら・変えたら追従する', async () => {
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    const row = await openWithPreRow(wrapper)
+    const postInst = () => (wrapper.find('[data-testid="new-post-instruction"]').element as HTMLInputElement)
+    expect(postInst().value).toBe('安全運転')
+    expect(postInst().getAttribute('list')).toBe('instruction-options')
+    expect(postInst().getAttribute('placeholder')).toBe('業務後の指示事項 (任意)')
+    expect(wrapper.find('[data-testid="new-post-row"]').text()).toContain('業務後の指示事項 (任意)')
+    row.instruction = ''
+    await wrapper.vm.$nextTick()
+    expect(postInst().value).toBe('')
+    await wrapper.find('[data-testid="new-instruction"]').setValue('車間距離')
+    expect(postInst().value).toBe('車間距離')
+    await wrapper.find('[data-testid="new-instruction"]').setValue('点検')
+    expect(postInst().value).toBe('点検')
+    expect(row.post_instruction).toBeNull()
+
+    await wrapper.find('[data-testid="schedule-confirm-open"]').trigger('click')
+    const rows = wrapper.findAll('[data-testid="schedule-confirm-row"]')
+    expect(rows[1]!.text()).toContain('業務後')
+    expect(rows[1]!.text()).toContain('点検')
+    await wrapper.find('[data-testid="schedule-confirm-submit"]').trigger('click')
+    await flush()
+    const sent = vi.mocked(batchCreateSchedules).mock.calls[0]![0]
+    expect(sent[0]).toMatchObject({ tenko_type: 'pre_operation', instruction: '点検' })
+    expect(sent[1]).toMatchObject({ tenko_type: 'post_operation', instruction: '点検' })
+    wrapper.unmount()
+  })
+
+  it('★ 業務後の指示事項を書き換えたら業務前を変えても追従しない。前後の空白は落として送る', async () => {
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    const row = await openWithPreRow(wrapper)
+    const postInst = () => (wrapper.find('[data-testid="new-post-instruction"]').element as HTMLInputElement)
+    await wrapper.find('[data-testid="new-post-instruction"]').setValue('  帰庫後に日報提出  ')
+    await wrapper.find('[data-testid="new-instruction"]').setValue('点検')
+    expect(postInst().value).toBe('  帰庫後に日報提出  ')
+    expect(row.instruction).toBe('点検')
+
+    await wrapper.find('[data-testid="schedule-confirm-open"]').trigger('click')
+    const rows = wrapper.findAll('[data-testid="schedule-confirm-row"]')
+    expect(rows[0]!.text()).toContain('点検')
+    expect(rows[1]!.text()).toContain('帰庫後に日報提出')
+    await wrapper.find('[data-testid="schedule-confirm-submit"]').trigger('click')
+    await flush()
+    const sent = vi.mocked(batchCreateSchedules).mock.calls[0]![0]
+    expect(sent[0]).toMatchObject({ instruction: '点検' })
+    expect(sent[1]).toMatchObject({ tenko_type: 'post_operation', instruction: '帰庫後に日報提出' })
+    wrapper.unmount()
+  })
+
+  it.each([[''], ['   ']])('★ 業務後の指示事項を空 (%j) にしても作れる。業務後の instruction は送らない・確認の表は「-」', async (value) => {
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    const row = await openWithPreRow(wrapper)
+    await wrapper.find('[data-testid="new-post-instruction"]').setValue(value)
+    expect(row.post_instruction).toBe(value)
+    // 業務前を変えても空のまま (手で触ったので追従しない)
+    await wrapper.find('[data-testid="new-instruction"]').setValue('点検')
+    expect((wrapper.find('[data-testid="new-post-instruction"]').element as HTMLInputElement).value).toBe(value)
+
+    await wrapper.find('[data-testid="schedule-confirm-open"]').trigger('click')
+    expect(wrapper.find('[data-testid="schedule-form-error"]').exists()).toBe(false)
+    const rows = wrapper.findAll('[data-testid="schedule-confirm-row"]')
+    expect(rows).toHaveLength(2)
+    expect(rows[1]!.text()).toContain('業務後')
+    expect(rows[1]!.text()).not.toContain('点検')
+    expect(rows[1]!.findAll('td')[4]!.text()).toBe('-')
+    await wrapper.find('[data-testid="schedule-confirm-submit"]').trigger('click')
+    await flush()
+    const sent = vi.mocked(batchCreateSchedules).mock.calls[0]![0]
+    expect(sent).toHaveLength(2)
+    expect(sent[0]).toMatchObject({ instruction: '点検' })
+    expect(sent[1]).toMatchObject({ tenko_type: 'post_operation', instruction: undefined })
+    wrapper.unmount()
+  })
+
+  it('業務後の指示事項の欄はチェックを付けたときだけ出る。業務前の指示事項は今までどおり必須', async () => {
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    const row = await openWithPreRow(wrapper)
+    expect(wrapper.find('[data-testid="new-post-instruction"]').exists()).toBe(true)
+    // 業務後は入っていても、業務前が空なら作れない
+    await wrapper.find('[data-testid="new-post-instruction"]').setValue('日報提出')
+    row.instruction = ''
+    await wrapper.vm.$nextTick()
+    await (wrapper.vm as any).handleCreate()
+    await flush()
+    expect(batchCreateSchedules).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="schedule-form-error"]').text()).toBe('業務前は指示事項の入力が必須です')
+    await wrapper.find('[data-testid="new-with-post"]').setValue(false)
+    expect(wrapper.find('[data-testid="new-post-instruction"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
