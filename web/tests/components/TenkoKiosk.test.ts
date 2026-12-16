@@ -401,6 +401,32 @@ describe('TenkoKiosk — TenkoScheduleSelect の no-schedule を proceedWithoutS
     wrapper.unmount()
   })
 })
+// 予定が無いと先に進めないので、戻るボタンと 10 秒で最初の画面へ (ユーザー決定 2026-12-16。Refs yhonda-ohishi-alc/alc-app#676)
+describe('TenkoKiosk — TenkoScheduleSelect の back を handleReset へ配線する', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    step.value = 'nfc'
+  })
+
+  it('★ back で reset に加えて手入力の欄も畳む (最初の画面に戻る)', async () => {
+    const wrapper = await mountKiosk()
+    await wrapper.findAll('button').find(b => b.text() === '手動でIDを入力する')!.trigger('click')
+    expect(wrapper.find('input[placeholder="社員番号 (例: 001)"]').exists()).toBe(true)
+
+    step.value = 'schedule_select'
+    await flushPromises()
+    wrapper.findComponent({ name: 'TenkoScheduleSelect' }).vm.$emit('back')
+    await flushPromises()
+    expect(resetMock).toHaveBeenCalledTimes(1)
+
+    // composable の reset が step を nfc へ戻した後の画面
+    step.value = 'nfc'
+    await flushPromises()
+    expect(wrapper.find('input[placeholder="社員番号 (例: 001)"]').exists()).toBe(false)
+    expect(wrapper.findAll('button').some(b => b.text() === '手動でIDを入力する')).toBe(true)
+    wrapper.unmount()
+  })
+})
 // 途中で止まった点呼を、本人特定後の選択画面から再開する (Refs ippoan/alc-app#343)
 describe('TenkoKiosk — 予定選択に開発用の端末かを渡す', () => {
   const devJwt = () => `h.${btoa(JSON.stringify({ dev_device: true }))}.s`

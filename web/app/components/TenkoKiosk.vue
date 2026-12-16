@@ -1409,6 +1409,7 @@ onUnmounted(() => {
             @select="selectSchedule"
             @resume="resumeSession"
             @no-schedule="proceedWithoutSchedule"
+            @back="handleReset"
           />
         </div>
       </div>
