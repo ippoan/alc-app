@@ -30,6 +30,7 @@ const m = vi.hoisted(() => ({
   getTenkoDashboard: vi.fn(),
   deleteSchedule: vi.fn(),
   cancelTenkoSession: vi.fn(),
+  getTenkoSession: vi.fn(),
 }))
 
 vi.mock('~/utils/api', async (orig) => ({ ...(await orig<object>()), ...m }))
@@ -141,6 +142,7 @@ describe('TenkoDashboardSummary 期限超過の始めた予定は点呼を取り
     m.getEmployees.mockResolvedValue([{ id: 'e1', name: '山田' }])
     m.getTenkoDashboard.mockResolvedValue(dash([started]))
     m.cancelTenkoSession.mockResolvedValue({})
+    m.getTenkoSession.mockResolvedValue({ id: 'sess-1', status: 'judgment_pending' })
     confirmSpy = vi.fn(() => true)
     vi.stubGlobal('confirm', confirmSpy)
   })
@@ -242,6 +244,55 @@ describe('TenkoDashboardSummary 中断中と本日中断済み', () => {
     expect(labels.indexOf('本日中断済み')).toBe(labels.indexOf('中断中') + 1)
     expect(w.find('[data-testid="tenko-interrupt-closed-today"]').text()).toBe('3')
     expect(w.text()).toContain('中断中1')
+    w.unmount()
+  })
+})
+
+// 期限超過の予定に、その予定を使っている点呼の今の状態を出す (Refs yhonda-ohishi-alc/alc-app#676)
+describe('TenkoDashboardSummary 期限超過の予定の状態', () => {
+  const started = { ...overdue, consumed: true, consumed_by_session_id: 'sess-1' }
+  const state = (w: Awaited<ReturnType<typeof mountWithOverdue>>) => w.get('[data-testid="overdue-state"]')
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    m.getEmployees.mockResolvedValue([{ id: 'e1', name: '山田' }])
+  })
+
+  it('始めていない予定は「未開始」で、点呼は取りに行かない', async () => {
+    m.getTenkoDashboard.mockResolvedValue(dash([overdue]))
+    const w = await mountWithOverdue()
+    expect(state(w).text()).toBe('未開始')
+    expect(state(w).classes()).toContain('text-red-800')
+    expect(m.getTenkoSession).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('中断している点呼は「中断中」を橙で出す (打ち切った中断は「中断で終了」、他は status の表示名)', async () => {
+    const closed = { ...started, id: 's2', consumed_by_session_id: 'sess-2' }
+    const judging = { ...started, id: 's3', consumed_by_session_id: 'sess-3' }
+    m.getTenkoDashboard.mockResolvedValue(dash([started, closed, judging]))
+    m.getTenkoSession.mockImplementation(async (id: string) => ({
+      'sess-1': { id, status: 'interrupted', interrupt_closed_at: null },
+      'sess-2': { id, status: 'interrupted', interrupt_closed_at: '2026-07-15T09:00:00Z' },
+      'sess-3': { id, status: 'judgment_pending' },
+    })[id])
+    const w = await mountWithOverdue()
+    const cells = w.findAll('[data-testid="overdue-state"]')
+    expect(cells.map(c => c.text())).toEqual(['中断中', '中断で終了', '判定待ち'])
+    expect(cells[0]!.classes()).toContain('text-orange-600')
+    expect(cells[1]!.classes()).toContain('text-red-800')
+    expect(m.getTenkoSession).toHaveBeenCalledWith('sess-1', 'tenko-monitor')
+    expect(w.get('[data-testid="overdue-delete"]').text()).toBe('取消')
+    w.unmount()
+  })
+
+  it('点呼が取れなかったら — で、表は出したまま', async () => {
+    m.getTenkoDashboard.mockResolvedValue(dash([started]))
+    m.getTenkoSession.mockRejectedValue(new Error('404'))
+    const w = await mountWithOverdue()
+    expect(state(w).text()).toBe('—')
+    expect(w.text()).toContain('山田')
+    expect(w.text()).not.toContain('404')
     w.unmount()
   })
 })
