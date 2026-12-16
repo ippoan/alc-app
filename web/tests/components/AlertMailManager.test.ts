@@ -89,7 +89,7 @@ describe('AlertMailManager', () => {
     })
     expect($(w, 'alert-mail-note-alcohol').text()).toBe('アルコール検知(1 人): 測定でアルコールを検知したとき (吹き込みの写真付き)')
     expect($(w, 'alert-mail-note-tenko-anomaly').text()).toBe('点呼の異常(0 人): 予定の時刻を過ぎても点呼が終わらない・日常点検の異常・安全の判定で中断・遠隔点呼への切り替え')
-    expect($(w, 'alert-mail-note-tenko-notice').text()).toBe('点呼通知(1 人): IT点呼の着信と、毎朝の判定待ちのまとめ')
+    expect($(w, 'alert-mail-note-tenko-notice').text()).toBe('点呼通知(1 人): IT点呼・遠隔点呼の着信と判定の結果、毎朝の判定待ちのまとめ')
     expect($(w, 'alert-mail-test').text()).toBe('アルコール検知のテスト送信 (1 人)')
   })
 

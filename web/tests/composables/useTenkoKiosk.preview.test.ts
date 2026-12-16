@@ -85,6 +85,9 @@ describe('useTenkoKiosk 画面確認 (preview)', () => {
     expect(k.session.value?.tenko_type).toBe('post_operation')
     expect(k.session.value?.temperature).toBeNull()
     await k.onReportSubmit({} as never)
+    // 業務後はサーバーの順: 運行報告の次が指示確認
+    expect(k.step.value).toBe('instruction')
+    await k.onInstructionConfirm()
     expect(k.step.value).toBe('completed')
     expectNoApiCalls()
   })

@@ -40,8 +40,8 @@ async function setupThisAsKiosk() {
     kioskSetupMsg.value = '開発用のキオスクは開発者の Google ログインでだけ作れます'
   } else if (result) {
     kioskSetupMsg.value = devDevice
-      ? 'この端末を開発用のキオスクに設定しました (記録は本番の記録に入りません)。ログアウトすると device 認証で動作します。'
-      : 'この端末をキオスクに設定しました。ログアウトすると device 認証で動作します。'
+      ? 'この端末を開発用のキオスクに設定しました (記録は本番の記録に入りません)。ログアウトしても、この端末はキオスクとして使えます。'
+      : 'この端末をキオスクに設定しました。ログアウトしても、この端末はキオスクとして使えます。'
   } else {
     kioskSetupMsg.value = 'キオスク設定に失敗しました'
   }
@@ -657,7 +657,6 @@ onMounted(() => refresh())
           @click="zoomedQrSrc = appDownloadQrDataUrl"
         />
         <p v-if="latestApkVersion" class="text-xs text-gray-500">最新バージョン: {{ latestApkVersion }}</p>
-        <p class="text-[10px] text-gray-400 break-all">{{ apkDownloadUrl }}</p>
       </div>
     </div>
 
@@ -665,11 +664,11 @@ onMounted(() => refresh())
     <div class="bg-white rounded-xl shadow-sm p-4">
       <h3 class="text-sm font-medium text-gray-800 mb-2">この端末をキオスクにする</h3>
       <p class="text-xs text-gray-500 mb-3">
-        ログイン中の管理者権限でこの端末に device 認証 (device-kiosk) を発行します。
-        設定後ログアウトすると、この端末は X-Tenant-ID ではなく device 認証で API にアクセスします。
+        この端末を点呼のキオスクとして登録します。
+        登録した後にログアウトしても、この端末はキオスクとして使えます。
       </p>
       <p v-if="hasKioskCredential" class="text-xs text-green-600 mb-2">
-        ✓ この端末はキオスク設定済みです (再設定で credential を更新)
+        ✓ この端末はキオスク設定済みです (もう一度押すと設定し直します)
       </p>
       <div class="flex gap-2 items-center">
         <input

@@ -293,14 +293,15 @@ export function useTenkoKiosk(options?: {
     if (isPreOperation.value) {
       return ['NFC', ...scheduleLabel, '本人確認', '車両番号', '体温・血圧', '自己申告', '日常点検', '携行品', 'アルコール', '指示確認', '完了']
     }
-    return ['NFC', ...scheduleLabel, '本人確認', '車両番号', 'アルコール', '指示確認', '運行報告', '完了']
+    // 業務後はサーバーの順 (アルコール → 運行報告 → 指示確認。report_pending の後に instruction_pending) に合わせる
+    return ['NFC', ...scheduleLabel, '本人確認', '車両番号', 'アルコール', '運行報告', '指示確認', '完了']
   })
   const stepKeys = computed<TenkoStep[]>(() => {
     const scheduleKey: TenkoStep[] = remoteMode ? [] : ['schedule_select']
     if (isPreOperation.value) {
       return ['nfc', ...scheduleKey, 'face_auth', 'vehicle', 'medical', 'self_declaration', 'daily_inspection', 'carrying_items', 'alcohol', 'instruction', 'completed']
     }
-    return ['nfc', ...scheduleKey, 'face_auth', 'vehicle', 'alcohol', 'instruction', 'report', 'completed']
+    return ['nfc', ...scheduleKey, 'face_auth', 'vehicle', 'alcohol', 'report', 'instruction', 'completed']
   })
   const currentStepIndex = computed(() => {
     const idx = stepKeys.value.indexOf(step.value)
