@@ -905,6 +905,8 @@ export interface UpdateTenkoSessionVehicle {
   /** 電子車検証の管理番号 (一致すれば登録番号が車両番号になる) */
   carins_cert_no?: string
   vehicle_number?: string
+  /** 乗務員が入力欄に打った値 (trim)。打ったときだけ。候補・車検証で登録しても点呼の記録に別に残す */
+  vehicle_number_typed?: string
 }
 
 /** テナントの点呼の設定 (予定超過とみなすまでの分数。1〜1440、既定 60) */
