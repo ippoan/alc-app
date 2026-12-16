@@ -260,12 +260,17 @@ async function saveOverdue() {
   overdueError.value = null
   overdueSaved.value = false
   try {
-    const saved = await updateTenkoSettings({
+    const body: TenkoSettings = {
       overdue_minutes: Number(overdueMinutes.value),
       vitals_out_of_range_action: vitalsAction.value,
-      vitals_cancel_reason: vitalsCancelReason.value.trim() || null,
-      vitals_cancel_alternative_measure: vitalsCancelAlternative.value.trim() || null,
-    })
+    }
+    // 2 欄は ③ 中止で欄を出しているときだけ送る。空は空文字で送る (サーバーは "" で既定文へ戻し、
+    // null・省略は今の値のまま)。欄を出していないときは送らない (今の値のまま)
+    if (vitalsAction.value === 'cancel') {
+      body.vitals_cancel_reason = vitalsCancelReason.value.trim()
+      body.vitals_cancel_alternative_measure = vitalsCancelAlternative.value.trim()
+    }
+    const saved = await updateTenkoSettings(body)
     overdueMinutes.value = saved.overdue_minutes
     vitalsAction.value = vitalsActionOf(saved)
     applyVitalsCancelTexts(saved)
