@@ -181,17 +181,19 @@ describe('punchTenkoOf (打刻に結ばれた点呼、Refs ippoan/alc-app#436)',
     expect(punchTenkoOf({})).toBeNull()
   })
 
-  it('値 0 の正常は緑の「正常」、値を mg/L で出す', () => {
+  it('値 0 の正常は緑の「正常」、値は 0.0 mg/L (0 だけ 1 桁)', () => {
     expect(punchTenkoOf({ measurement_id: MID, alcohol_level: 0, result: 'normal', tenko_recorded: true })).toEqual({
+      typeLabel: null,
       methodLabel: '点呼',
       statusLabel: null,
       statusCls: null,
-      alcohol: { label: '正常', cls: 'bg-green-100 text-green-800', value: '0.000 mg/L' },
+      alcohol: { label: '正常', cls: 'bg-green-100 text-green-800', value: '0.0 mg/L' },
     })
   })
 
   it('0 より上は赤の「検知」', () => {
     expect(punchTenkoOf({ measurement_id: MID, alcohol_level: 0.05, result: 'normal' })).toEqual({
+      typeLabel: null,
       methodLabel: '点呼',
       statusLabel: null,
       statusCls: null,
@@ -209,6 +211,7 @@ describe('punchTenkoOf (打刻に結ばれた点呼、Refs ippoan/alc-app#436)',
 
   it('結果が無い (測定中) なら alcohol は null。確定待ちは tenko_recorded が false のときだけ', () => {
     expect(punchTenkoOf({ measurement_id: MID, alcohol_level: null, result: null, tenko_recorded: false })).toEqual({
+      typeLabel: null,
       methodLabel: '点呼',
       statusLabel: '確定待ち',
       statusCls: 'text-gray-500',
@@ -221,15 +224,15 @@ describe('punchTenkoOf (打刻に結ばれた点呼、Refs ippoan/alc-app#436)',
     expect(punchTenkoOf({ measurement_id: MID })?.statusLabel).toBeNull()
   })
 
-  it('区分は tenko_method から (IT点呼 を対面で確定した回は「対面点呼」)', () => {
+  it('区分は tenko_method から、末尾の「点呼」を外す (IT点呼 を対面で確定した回は「対面」)', () => {
     const label = (tenko_method: string, manager_judgment_method: string | null = null) =>
       punchTenkoOf({ measurement_id: MID, tenko_method, manager_judgment_method })?.methodLabel
-    expect(label('IT点呼')).toBe('IT点呼')
-    expect(label('IT点呼', 'it')).toBe('IT点呼')
-    expect(label('IT点呼', 'in_person')).toBe('対面点呼')
-    expect(label('遠隔点呼')).toBe('遠隔点呼')
-    expect(label('自動点呼')).toBe('自動点呼')
-    expect(label('通常点呼')).toBe('通常点呼')
+    expect(label('IT点呼')).toBe('IT')
+    expect(label('IT点呼', 'it')).toBe('IT')
+    expect(label('IT点呼', 'in_person')).toBe('対面')
+    expect(label('遠隔点呼')).toBe('遠隔')
+    expect(label('自動点呼')).toBe('自動')
+    expect(label('通常点呼')).toBe('通常')
   })
 
   it('状態は tenko_status から: 済は出さず、判定待ち・中止・点呼中 (途中)。状態があれば tenko_recorded は見ない', () => {
@@ -242,10 +245,23 @@ describe('punchTenkoOf (打刻に結ばれた点呼、Refs ippoan/alc-app#436)',
     expect(status('alcohol_testing')).toBe('点呼中')
   })
 
-  it('添え書きの色: 中止は赤、それ以外の添え書きは灰、添え書きが無ければ null', () => {
+  it('種別は pre_operation → 業前、post_operation → 業後、それ以外・無しは null', () => {
+    const type = (tenko_type?: string | null) => punchTenkoOf({ measurement_id: MID, tenko_type })?.typeLabel
+    expect(type('pre_operation')).toBe('業前')
+    expect(type('post_operation')).toBe('業後')
+    expect(type('normal')).toBeNull()
+    expect(type(null)).toBeNull()
+    expect(type()).toBeNull()
+  })
+
+  it('0 より上の値は 3 桁のまま (0.0 に丸めない)', () => {
+    expect(punchTenkoOf({ measurement_id: MID, alcohol_level: 0.04, result: 'normal' })?.alcohol?.value).toBe('0.040 mg/L')
+  })
+
+  it('添え書きの色: 中止は赤いバッジ、それ以外の添え書きは灰、添え書きが無ければ null', () => {
     const cls = (p: Parameters<typeof punchTenkoOf>[0]) => punchTenkoOf({ measurement_id: MID, ...p })?.statusCls
-    expect(cls({ tenko_status: 'cancelled' })).toBe('text-red-600 font-medium')
-    expect(cls({ tenko_status: 'interrupted' })).toBe('text-red-600 font-medium')
+    expect(cls({ tenko_status: 'cancelled' })).toBe('rounded font-medium bg-red-100 text-red-800')
+    expect(cls({ tenko_status: 'interrupted' })).toBe('rounded font-medium bg-red-100 text-red-800')
     expect(cls({ tenko_status: 'judgment_pending' })).toBe('text-gray-500')
     expect(cls({ tenko_status: 'alcohol_testing' })).toBe('text-gray-500')
     expect(cls({ measurement_status: 'interrupted', measurement_interrupt_reason: 'cancel' })).toBe('text-gray-500')

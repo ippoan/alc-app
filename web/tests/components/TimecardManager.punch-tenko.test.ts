@@ -68,6 +68,7 @@ describe('TimecardManager — 打刻に結ばれた点呼の表示', () => {
     expect(detected.classes()).toContain('bg-red-100')
     expect(rows[0]!.find('[data-testid="punch-tenko-status"]').exists()).toBe(true)
 
+    expect(rows[1]!.find('[data-testid="punch-alcohol-value"]').text()).toBe('0.0 mg/L')
     const normal = rows[1]!.find('[data-testid="punch-alcohol-result"]')
     expect(normal.text()).toBe('正常')
     expect(normal.classes()).toContain('bg-green-100')
@@ -79,7 +80,7 @@ describe('TimecardManager — 打刻に結ばれた点呼の表示', () => {
     wrapper.unmount()
   })
 
-  it('★ 点呼のバッジは区分 (IT点呼 を対面で確定した回は「対面点呼」)、状態は判定待ちを添える', async () => {
+  it('★ 点呼のバッジは区分 (末尾の「点呼」は外す。IT点呼 を対面で確定した回は「対面」)、状態は判定待ちを添える', async () => {
     listTimePunchesMock.mockResolvedValueOnce({
       punches: [
         punch('1', '2026-10-20T00:01:00Z', { measurement_id: 'm-1', tenko_method: 'IT点呼', tenko_status: 'judgment_pending', tenko_recorded: true }),
@@ -90,17 +91,19 @@ describe('TimecardManager — 打刻に結ばれた点呼の表示', () => {
     const wrapper = await mountSuspended(TimecardManager)
     await flush()
     const rows = wrapper.findAll('tbody tr')
-    expect(rows[0]!.text()).toContain('IT点呼')
+    expect(rows[0]!.text()).toContain('IT')
+    expect(rows[0]!.text()).not.toContain('IT点呼')
     expect(rows[0]!.find('[data-testid="punch-tenko-status"]').text()).toBe('判定待ち')
-    expect(rows[1]!.text()).toContain('対面点呼')
+    expect(rows[1]!.text()).toContain('対面')
+    expect(rows[1]!.text()).not.toContain('対面点呼')
     expect(rows[1]!.find('[data-testid="punch-tenko-status"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('★ 点呼の「中止」は赤、判定待ちは灰で添える', async () => {
+  it('★ 点呼の「中止」は「正常」と同じ形の赤いバッジ (class の差は色だけ)、判定待ちは灰で添える', async () => {
     listTimePunchesMock.mockResolvedValueOnce({
       punches: [
-        punch('1', '2026-10-20T00:01:00Z', { measurement_id: 'm-1', tenko_method: '遠隔点呼', tenko_status: 'cancelled', tenko_recorded: true }),
+        punch('1', '2026-10-20T00:01:00Z', { measurement_id: 'm-1', alcohol_level: 0, result: 'normal', tenko_method: '遠隔点呼', tenko_status: 'cancelled', tenko_recorded: true }),
         punch('2', '2026-10-20T00:00:00Z', { measurement_id: 'm-2', tenko_method: 'IT点呼', tenko_status: 'judgment_pending', tenko_recorded: true }),
       ],
       total: 2,
@@ -110,10 +113,33 @@ describe('TimecardManager — 打刻に結ばれた点呼の表示', () => {
     const rows = wrapper.findAll('tbody tr')
     const status = (i: number) => rows[i]!.find('[data-testid="punch-tenko-status"]')
     expect(status(0).text()).toBe('中止')
-    expect(status(0).classes()).toContain('text-red-600')
+    expect(status(0).classes()).toEqual(expect.arrayContaining(['bg-red-100', 'text-red-800']))
+    const shape = (el: ReturnType<typeof status>) => el.classes().filter(c => !/^(bg|text)-[a-z]+-\d+$/.test(c)).sort()
+    expect(shape(status(0))).toEqual(shape(rows[0]!.find('[data-testid="punch-alcohol-result"]')))
     expect(status(0).classes()).not.toContain('text-gray-500')
     expect(status(1).text()).toBe('判定待ち')
     expect(status(1).classes()).toContain('text-gray-500')
+    wrapper.unmount()
+  })
+
+  it('★ 種別は区分の前に灰色のバッジで「業前」「業後」。返さない backend では出さない', async () => {
+    listTimePunchesMock.mockResolvedValueOnce({
+      punches: [
+        punch('1', '2026-10-20T00:02:00Z', { measurement_id: 'm-1', tenko_method: 'IT点呼', tenko_type: 'pre_operation' }),
+        punch('2', '2026-10-20T00:01:00Z', { measurement_id: 'm-2', tenko_method: 'IT点呼', tenko_type: 'post_operation' }),
+        punch('3', '2026-10-20T00:00:00Z', { measurement_id: 'm-3', tenko_method: 'IT点呼' }),
+      ],
+      total: 3,
+    })
+    const wrapper = await mountSuspended(TimecardManager)
+    await flush()
+    const rows = wrapper.findAll('tbody tr')
+    const type = (i: number) => rows[i]!.find('[data-testid="punch-tenko-type"]')
+    expect(type(0).text()).toBe('業前')
+    expect(type(0).classes()).toEqual(expect.arrayContaining(['bg-gray-100', 'text-gray-700']))
+    expect(type(0).element.nextElementSibling?.textContent?.trim()).toBe('IT')
+    expect(type(1).text()).toBe('業後')
+    expect(type(2).exists()).toBe(false)
     wrapper.unmount()
   })
 

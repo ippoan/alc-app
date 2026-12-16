@@ -1207,6 +1207,8 @@ export interface TimePunchWithDevice {
   tenko_status?: string | null
   /** 点呼の区分 (`通常点呼` / `IT点呼` / `遠隔点呼` / `自動点呼`) */
   tenko_method?: string | null
+  /** 点呼の種別 (`pre_operation` / `post_operation`)。返さない backend・結ばれていない行では null / 欠落 */
+  tenko_type?: string | null
   /** IT点呼 を運行管理者が通話 (`it`) と対面 (`in_person`) のどちらで確定したか */
   manager_judgment_method?: string | null
   /** 結ばれた測定の状態 (Refs ippoan/alc-app#857)。古い backend・結ばれていない行では null / 欠落 */
