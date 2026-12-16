@@ -43,6 +43,10 @@ path = "app/composables/useActiveRooms.ts"
 branches = true
 
 [[files]]
+path = "app/composables/useResponsibleManagerName.ts"
+branches = true
+
+[[files]]
 path = "app/composables/useItTenkoCall.ts"
 branches = true
 

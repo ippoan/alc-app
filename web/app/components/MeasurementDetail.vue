@@ -18,27 +18,26 @@ const emit = defineEmits<{
 }>()
 
 // --- 血圧を外す (測定台で人が入れ替わった血圧。Refs ippoan/alc-app#676) ---
+/** 外した人の氏名 (書き換えられない表示。決め方は useResponsibleManagerName の doc)。無ければ外せない */
+const { name: excludeByName } = useResponsibleManagerName()
 const excludeOpen = ref(false)
 const excludeReason = ref('')
-const excludeByName = ref('')
 const excluding = ref(false)
 const excludeError = ref<string | null>(null)
 
 function openExclude() {
   excludeOpen.value = true
   excludeReason.value = ''
-  excludeByName.value = ''
   excludeError.value = null
 }
 
 async function submitExclude() {
   const reason = excludeReason.value.trim()
-  if (!reason || excluding.value) return
+  if (!reason || !excludeByName.value || excluding.value) return
   excluding.value = true
   excludeError.value = null
   try {
-    const byName = excludeByName.value.trim()
-    const updated = await excludeMeasurementBp(props.measurement.id, byName ? { reason, excluded_by_name: byName } : { reason })
+    const updated = await excludeMeasurementBp(props.measurement.id, { reason, excluded_by_name: excludeByName.value })
     excludeOpen.value = false
     emit('updated', updated)
   }
@@ -212,21 +211,18 @@ function statusColor(m: ApiMeasurement) {
                   placeholder="例: 別の人が測った"
                 >
               </label>
-              <label class="block text-xs text-gray-600">
-                外した人の氏名 (空ならログインの名前)
-                <input
-                  v-model="excludeByName"
-                  data-testid="bp-exclude-by-name"
-                  type="text"
-                  class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
-                >
-              </label>
+              <p v-if="excludeByName" data-testid="bp-exclude-by-name-fixed" class="text-xs text-gray-700">
+                運行管理者: {{ excludeByName }}
+              </p>
+              <p v-else data-testid="bp-exclude-needs-manager" class="text-xs text-red-600">
+                運行管理者の本人確認をしてください
+              </p>
               <p v-if="excludeError" data-testid="bp-exclude-error" class="text-xs text-red-600">{{ excludeError }}</p>
               <div class="flex gap-2">
                 <button
                   data-testid="bp-exclude-submit"
                   class="flex-1 px-3 py-2 bg-red-600 text-white rounded-lg text-sm disabled:opacity-50"
-                  :disabled="!excludeReason.trim() || excluding"
+                  :disabled="!excludeReason.trim() || !excludeByName || excluding"
                   @click="submitExclude"
                 >
                   {{ excluding ? '外しています...' : '外す' }}

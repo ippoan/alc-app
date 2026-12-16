@@ -14,12 +14,7 @@
  * 欄を開いたときに中断の一覧 (`status=interrupted`) を 1 回だけ引き、終えた中断の理由・代替措置を新しい順に重複なしで各 20 件。
  * 理由の候補の先頭はその点呼の中断の判定結果 (不合格項目)。理由の欄に初期値は入れない (datalist は入力済みの文字で絞るため)。
  *
- * **氏名 (再開・中断で終了) の決め方** — 毎回確かめ直さなくてよいようにここに書く:
- * 運行管理者席はログインしていなくても「生体で確かめた運行管理者」(useManagerAuth の `verifiedManager`。
- * 入口 RoleAuthGate の `grantAccess` か、遠隔点呼の通話前の確認 `onManagerVein` で入る) が責任者。
- * 氏名はログイン名 → 確かめた運行管理者の順で取る。ログイン名は初期値で書き換えられる。確かめた運行管理者の名前は
- * 書き換えられない表示にする。確かめていない控え (Android に残った前回の id・端末の last_login) は使わず、
- * 席の鍵だけでも手入力にはしない。どちらも無ければ送れず「運行管理者の本人確認をしてください」と出す。
+ * 氏名 (再開・中断で終了) の決め方は `useResponsibleManagerName` の doc (書き換えられない表示。手入力はさせない)。
  * 終えた中断 (`interrupt_closed_at` がある。③ 中止の中断はサーバーが中断と同時に終える) は「中断で終了」
  * (氏名があれば「(運行管理者: 氏名)」を添える) だけを出す (Refs yhonda-ohishi-alc/alc-app#676)。
  * 送り方は `'tenko-monitor'` (運行管理者席の鍵でも通る口。auth-worker の許可表と対)。
@@ -38,8 +33,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ done: [], error: [message: string] }>()
 
-const { user } = useAuth()
-const { verifiedManager } = useManagerAuth()
+const { name: managerName } = useResponsibleManagerName()
 const { showInterrupt, showResume } = useManagerVitalsAction()
 
 const isActive = computed(() => !isTenkoSessionFinished(props.status))
@@ -59,23 +53,9 @@ const cancelAlternative = ref('')
 const closeReason = ref('')
 const closeAlternative = ref('')
 
-/**
- * 責任者の氏名 (再開・中断で終了。決め方は冒頭の doc): ログイン名 → 生体で確かめた運行管理者。
- * ログイン名は欄の初期値 (`managerNameInput`、書き換えられる)、確かめた運行管理者は書き換えられない
- */
-const loginName = computed(() => user.value?.name?.trim() ?? '')
-const verifiedName = computed(() => verifiedManager.value?.name?.trim() ?? '')
-/** 確かめた運行管理者の名前を書き換えられない表示で出す (ログイン名が無いとき) */
-const nameFixed = computed(() => !loginName.value && Boolean(verifiedName.value))
-/** 氏名を決められない (ログイン名も確かめた運行管理者も無い) — 送れない */
-const needsManagerCheck = computed(() => !loginName.value && !verifiedName.value)
-const managerNameInput = ref('')
-const managerName = computed(() => loginName.value ? managerNameInput.value.trim() : verifiedName.value)
-
 function startResume() {
   mode.value = 'resume'
   resumeReason.value = ''
-  managerNameInput.value = loginName.value
 }
 
 /** 候補の件数 (各欄) */
@@ -115,7 +95,6 @@ function startClose() {
   mode.value = 'close'
   closeReason.value = ''
   closeAlternative.value = ''
-  managerNameInput.value = loginName.value
   loadCloseOptions()
 }
 
@@ -201,8 +180,7 @@ function handleCancel() {
     </template>
     <template v-else-if="mode === 'resume'">
       <input v-model="resumeReason" type="text" placeholder="再開理由" class="px-2 py-1 border border-gray-300 rounded text-xs w-24">
-      <input v-if="loginName" v-model="managerNameInput" type="text" placeholder="再開の判断を行った運行管理者の氏名" data-testid="resume-by-name" class="px-2 py-1 border border-gray-300 rounded text-xs w-40">
-      <span v-else-if="nameFixed" class="px-2 py-1 text-gray-700 text-xs" data-testid="resume-by-name-fixed">運行管理者: {{ verifiedName }}</span>
+      <span v-if="managerName" class="px-2 py-1 text-gray-700 text-xs" data-testid="resume-by-name-fixed">運行管理者: {{ managerName }}</span>
       <span v-else class="px-2 py-1 text-red-600 text-xs" data-testid="resume-needs-manager">運行管理者の本人確認をしてください</span>
       <button :disabled="!resumeReason.trim() || !managerName" data-testid="resume-submit" class="px-2 py-1 bg-green-600 text-white rounded text-xs disabled:opacity-50" @click="handleResume">再開</button>
       <button class="px-2 py-1 bg-gray-200 text-gray-700 rounded text-xs" @click="mode = ''">取消</button>
@@ -216,8 +194,7 @@ function handleCancel() {
       <datalist :id="`close-alternative-options-${sessionId}`" data-testid="close-alternative-options">
         <option v-for="o in closeAlternativeHistory" :key="o" :value="o" />
       </datalist>
-      <input v-if="loginName" v-model="managerNameInput" type="text" placeholder="判断した運行管理者の氏名" data-testid="close-by-name" class="px-2 py-1 border border-gray-300 rounded text-xs w-32">
-      <span v-else-if="nameFixed" class="px-2 py-1 text-gray-700 text-xs" data-testid="close-by-name-fixed">運行管理者: {{ verifiedName }}</span>
+      <span v-if="managerName" class="px-2 py-1 text-gray-700 text-xs" data-testid="close-by-name-fixed">運行管理者: {{ managerName }}</span>
       <span v-else class="px-2 py-1 text-red-600 text-xs" data-testid="close-needs-manager">運行管理者の本人確認をしてください</span>
       <button :disabled="!canClose" data-testid="close-submit" class="px-2 py-1 bg-gray-700 text-white rounded text-xs disabled:opacity-50" @click="handleClose">中断で終了する</button>
       <button class="px-2 py-1 bg-gray-200 text-gray-700 rounded text-xs" data-testid="close-dismiss" @click="mode = ''">取消</button>

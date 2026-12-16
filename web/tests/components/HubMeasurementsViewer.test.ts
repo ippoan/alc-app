@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import HubMeasurementsViewer from '~/components/HubMeasurementsViewer.vue'
 import { resetDeviceNames } from '~/composables/useDeviceNames'
+import { useManagerAuth } from '~/composables/useManagerAuth'
 
 // 点呼タブ (システム管理者「点呼」) から測定詳細を開く (Refs #238, ippoan/alc-app-s3#135)。
 // hub_measurements には PC 側の measurements への直接のキーが無いので、
@@ -140,6 +141,8 @@ describe('HubMeasurementsViewer — 点呼タブから測定詳細を開く', ()
       ...m, bp_excluded_at: '2026-09-12T01:00:00.000Z', bp_excluded_reason: 'テレコ', bp_excluded_by_name: '運行 太郎',
     })
 
+    // 外した人の氏名は生体で確かめた運行管理者 (書き換えられない表示。useResponsibleManagerName)
+    useManagerAuth().setVerifiedManager({ id: 'mgr-1', name: '運行 太郎' })
     const wrapper = await mountViewer()
     const rows = wrapper.findAll('tbody > tr').filter(tr => !tr.text().includes('端末計時'))
     await rows[0]!.findAll('button').find(b => b.text() === '測定詳細')!.trigger('click')
@@ -151,9 +154,10 @@ describe('HubMeasurementsViewer — 点呼タブから測定詳細を開く', ()
     await flush()
     await wrapper.vm.$nextTick()
 
-    expect(excludeMeasurementBpMock).toHaveBeenCalledWith('m-near', { reason: 'テレコ' })
+    expect(excludeMeasurementBpMock).toHaveBeenCalledWith('m-near', { reason: 'テレコ', excluded_by_name: '運行 太郎' })
     expect(wrapper.find('[data-testid="bp-excluded"]').text()).toContain('テレコ・運行 太郎')
     wrapper.unmount()
+    useManagerAuth().setManagerId(null)
   })
 
   it('取得中はボタンを disabled にする', async () => {
