@@ -197,6 +197,23 @@ describe('useTenkoKiosk', () => {
       expect(k.stepLabels.value).not.toContain('日常点検')
     })
 
+    it('★ 業務後はサーバーの順 (アルコール → 運行報告 → 指示確認) で、運行報告の段に「運行報告」が光る', () => {
+      const k = useTenkoKiosk()
+      k.selectedSchedule.value = makeSchedule({ tenko_type: 'post_operation' })
+      expect(k.stepKeys.value.slice(-4)).toEqual(['alcohol', 'report', 'instruction', 'completed'])
+      expect(k.stepLabels.value.slice(-4)).toEqual(['アルコール', '運行報告', '指示確認', '完了'])
+      expect(k.stepLabels.value).toHaveLength(k.stepKeys.value.length)
+      k.step.value = 'report'
+      expect(k.currentStepIndex.value).toBe(k.stepKeys.value.indexOf('report'))
+      expect(k.stepLabels.value[k.currentStepIndex.value]).toBe('運行報告')
+      k.step.value = 'instruction'
+      expect(k.stepLabels.value[k.currentStepIndex.value]).toBe('指示確認')
+      // 業務前の並びは変えない (アルコールの次が指示確認)
+      const pre = useTenkoKiosk()
+      pre.selectedSchedule.value = makeSchedule({ tenko_type: 'pre_operation' })
+      expect(pre.stepKeys.value.slice(-3)).toEqual(['alcohol', 'instruction', 'completed'])
+    })
+
     it('★ 段の名前と段の並びは同じ長さで、業務前は携行品の段に「携行品」が光る', () => {
       const pre = useTenkoKiosk({ remoteMode: true })
       expect(pre.stepLabels.value).toHaveLength(pre.stepKeys.value.length)
@@ -757,8 +774,8 @@ describe('useTenkoKiosk', () => {
     it('(c) 業務後を選ぶと stepKeys / stepLabels も業務後の並びになる', () => {
       const k = useTenkoKiosk({ remoteMode: true })
       k.selectedTenkoType.value = 'post_operation'
-      expect(k.stepKeys.value).toEqual(['nfc', 'face_auth', 'vehicle', 'alcohol', 'instruction', 'report', 'completed'])
-      expect(k.stepLabels.value).toEqual(['NFC', '本人確認', '車両番号', 'アルコール', '指示確認', '運行報告', '完了'])
+      expect(k.stepKeys.value).toEqual(['nfc', 'face_auth', 'vehicle', 'alcohol', 'report', 'instruction', 'completed'])
+      expect(k.stepLabels.value).toEqual(['NFC', '本人確認', '車両番号', 'アルコール', '運行報告', '指示確認', '完了'])
     })
 
     it('(d) ★ 予定があっても遠隔点呼は schedule_id を送らず、方法を遠隔点呼と明示する (予定と結びついて自動点呼になるのを防ぐ。Refs yhonda-ohishi-alc/alc-app#676)', async () => {
@@ -2354,7 +2371,7 @@ describe('useTenkoKiosk', () => {
       const post = useTenkoKiosk()
       post.selectedSchedule.value = makeSchedule({ tenko_type: 'post_operation' })
       expect(post.stepKeys.value).toEqual([
-        'nfc', 'schedule_select', 'face_auth', 'vehicle', 'alcohol', 'instruction', 'report', 'completed',
+        'nfc', 'schedule_select', 'face_auth', 'vehicle', 'alcohol', 'report', 'instruction', 'completed',
       ])
       expect(post.stepLabels.value).toHaveLength(post.stepKeys.value.length)
     })

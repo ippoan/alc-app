@@ -2218,7 +2218,7 @@ export type AlertMailScope = 'admin' | 'manager-device'
 /**
  * メールの宛先の組の種類。`alcohol` = グループ「アルコール検知」、
  * `tenko-anomaly` = グループ「点呼の異常」(予定超過・日常点検の異常・安全判定の中断・遠隔点呼への切り替え)、
- * `tenko-notice` = グループ「点呼通知」(IT点呼の着信と、毎朝の判定待ちのまとめ)
+ * `tenko-notice` = グループ「点呼通知」(IT点呼・遠隔点呼の着信と判定、毎朝の判定待ちのまとめ)
  */
 export type AlertMailKind = 'alcohol' | 'tenko-anomaly' | 'tenko-notice'
 

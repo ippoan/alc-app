@@ -8,7 +8,7 @@ import { canEditDevAlertMail } from '~/utils/alert-mail-developers'
  * 通知メールの宛先。メールのある宛先 1 行に、通知のグループ 3 つの印を並べる:
  * - 「アルコール検知」: 測定でアルコールを検知したとき (送るのは alc-measurements-worker)
  * - 「点呼の異常」: 予定超過・日常点検の異常・安全判定の中断・遠隔点呼への切り替え (送るのは tenko-worker)
- * - 「点呼通知」: IT点呼の着信と、毎朝の判定待ちのまとめ
+ * - 「点呼通知」: IT点呼・遠隔点呼の着信と運行管理者の判定、毎朝の判定待ちのまとめ (送るのは tenko-worker の NOTICE_KINDS と毎朝のまとめ)
  * 3 つの組を並行で取り、宛先 id で束ねる。印の出し入れはその組の口へその場で保存する。
  *
  * システム管理者の画面は管理者の鍵、運行管理者の画面は席の鍵で開く (`scope`)。
@@ -24,7 +24,7 @@ const props = defineProps<{ scope: AlertMailScope }>()
 const KINDS: readonly { kind: AlertMailKind, label: string, note: string }[] = [
   { kind: 'alcohol', label: 'アルコール検知', note: '測定でアルコールを検知したとき (吹き込みの写真付き)' },
   { kind: 'tenko-anomaly', label: '点呼の異常', note: '予定の時刻を過ぎても点呼が終わらない・日常点検の異常・安全の判定で中断・遠隔点呼への切り替え' },
-  { kind: 'tenko-notice', label: '点呼通知', note: 'IT点呼の着信と、毎朝の判定待ちのまとめ' },
+  { kind: 'tenko-notice', label: '点呼通知', note: 'IT点呼・遠隔点呼の着信と判定の結果、毎朝の判定待ちのまとめ' },
 ]
 
 /** 束ねた宛先 1 行 (`member` は組ごとの印) */

@@ -123,4 +123,22 @@ describe('DeviceRegistrationManager — 開発用のキオスク', () => {
 
     expect(wrapper.text()).toContain('キオスク設定に失敗しました')
   })
+
+  it('利用者に見える文に内部の言葉 (APK の URL・device 認証・X-Tenant-ID) を出さず、操作だけを書く', async () => {
+    user.value = { email: 'someone@example.com' }
+    const wrapper = await mountIt()
+
+    const before = wrapper.text()
+    expect(before).toContain('この端末を点呼のキオスクとして登録します')
+    expect(before).toContain('登録した後にログアウトしても、この端末はキオスクとして使えます')
+    for (const word of ['device 認証', 'device-kiosk', 'X-Tenant-ID', 'credential', 'app-release.apk']) {
+      expect(before).not.toContain(word)
+    }
+
+    await kioskButton(wrapper).trigger('click')
+    await flushPromises()
+    const after = wrapper.text()
+    expect(after).toContain('ログアウトしても、この端末はキオスクとして使えます')
+    expect(after).not.toContain('device 認証')
+  })
 })
