@@ -38,9 +38,12 @@ export function employeeNotFoundByCode(code: string): string {
   return `社員番号「${code}」の乗務員が見つかりません。社員番号を確認するか、管理者に乗務員登録を依頼してください`
 }
 
-/** 乗務員は引けたが未消費の点呼予定が無いとき */
+/**
+ * 乗務員は引けたが自動点呼の予定が無いとき。点呼は始めない (遠隔点呼にもしない)。
+ * サーバーの 409 `schedule_required` もこの文言で出す (`api.ts` の `apiErrorMessage`)
+ */
 export function noPendingSchedule(): string {
-  return '未消費の点呼予定がありません。点呼予定を作成してから読み取り直してください'
+  return '自動点呼の予定がありません。運行管理者に予定を入れてもらってください'
 }
 
 /**

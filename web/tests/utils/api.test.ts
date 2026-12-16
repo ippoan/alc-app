@@ -20,7 +20,7 @@ import {
   cancelTenkoSession, listTenkoSessions, getTenkoDashboard,
   escalateTenkoSessionToRemote,
   submitManagerJudgment,
-  interruptTenkoSession, resumeTenkoSession, closeInterruptedTenkoSession, selfResumeTenkoSession, apiErrorCode, apiErrorMessage, SESSION_INTERRUPTED_MESSAGE,
+  interruptTenkoSession, resumeTenkoSession, closeInterruptedTenkoSession, selfResumeTenkoSession, apiErrorCode, apiErrorMessage, SESSION_INTERRUPTED_MESSAGE, SCHEDULE_NOT_ALLOWED_FOR_REMOTE_MESSAGE,
   // Tenko records
   downloadTenkoRecordsCsv, listTenkoRecords, findTenkoRecordForSession,
   // Webhooks
@@ -3720,6 +3720,13 @@ describe.skipIf(isLive)('apiErrorMessage (Refs ippoan/rust-alc-api#678)', () => 
     expect(apiErrorMessage(new Error('API エラー (409): {"error":"session_interrupted","message":"session is interrupted"}')))
       .toBe(SESSION_INTERRUPTED_MESSAGE)
     expect(apiErrorMessage(new Error('API エラー (409): {"error":"session_interrupted"}'))).toBe(SESSION_INTERRUPTED_MESSAGE)
+  })
+
+  it('★ 点呼の開始の 409 schedule_required は予定を入れてもらう案内、400 schedule_not_allowed_for_remote は画面の文言を出す (Refs yhonda-ohishi-alc/alc-app#676)', () => {
+    expect(apiErrorMessage(new Error('API エラー (409): {"error":"schedule_required","message":"schedule required"}')))
+      .toBe('自動点呼の予定がありません。運行管理者に予定を入れてもらってください')
+    expect(apiErrorMessage(new Error('API エラー (400): {"error":"schedule_not_allowed_for_remote"}')))
+      .toBe(SCHEDULE_NOT_ALLOWED_FOR_REMOTE_MESSAGE)
   })
 
   it('表に無いコード・継承したプロパティ名のコードは本文の文言のまま', () => {
