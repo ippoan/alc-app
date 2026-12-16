@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import type { TenkoSchedule, TenkoScheduleFilter, CreateTenkoSchedule, ApiEmployee, TenkoType, VitalsOutOfRangeAction, TenkoSettings } from '~/types'
-import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, listSchedules, createSchedule, batchCreateSchedules, updateSchedule, deleteSchedule, getEmployees, getTenkoSettings, updateTenkoSettings } from '~/utils/api'
+import type { TenkoSchedule, TenkoScheduleFilter, CreateTenkoSchedule, ApiEmployee, TenkoType } from '~/types'
+import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, listSchedules, createSchedule, batchCreateSchedules, updateSchedule, deleteSchedule, getEmployees } from '~/utils/api'
 import { tenkoTypeLabel } from '~/utils/tenko-type'
-import { vitalsActionOf } from '~/utils/vitals-action'
 
 const schedules = ref<TenkoSchedule[]>([])
 const total = ref(0)
@@ -207,80 +206,6 @@ async function handleUpdate() {
   }
 }
 
-// 予定超過の分数 (テナントの設定)
-// 「開発用の記録」を選んでいても予定と違ってこの設定は本番と開発用で共通 (席の鍵で本番に書く。Refs ippoan/alc-app#983)
-const { devAxis } = useAdminDevAxis()
-const OVERDUE_MIN = 1
-const OVERDUE_MAX = 1440
-const overdueMinutes = ref<number | string>(60)
-const overdueError = ref<string | null>(null)
-const overdueSaved = ref(false)
-const isSavingOverdue = ref(false)
-// 体温・血圧が平時の範囲外のときの動き (企業オプション 3 択。Refs yhonda-ohishi-alc/alc-app#676)。
-// 応答に欄が無い (サーバーが未対応) ときは ① 中断 (既定) として出す
-const vitalsAction = ref<VitalsOutOfRangeAction>('interrupt')
-const VITALS_ACTION_OPTIONS: { value: VitalsOutOfRangeAction, label: string, note: string }[] = [
-  { value: 'interrupt', label: '中断する', note: 'キオスクで「遠隔点呼へ移行」か「中断」を選びます。中断ボタンも出します' },
-  { value: 'auto_remote', label: '自動で遠隔点呼に切り替える', note: '中断ボタンは出しません' },
-  { value: 'cancel', label: '中止する', note: '選ばせずに中断で終えます。再開はしません (中断ボタンも出しません)' },
-]
-// ③ 中止で自動で中断で終えるときに記録する理由・代替措置 (国交省の自動点呼機器認定要領 二十 タ)。
-// 空ならサーバーが既定文を入れる (プレースホルダで見せる)。③ を選んでいるときだけ出す
-import { VITALS_CANCEL_REASON_DEFAULT, VITALS_CANCEL_ALTERNATIVE_DEFAULT } from '~/utils/vitals-cancel-texts'
-const vitalsCancelReason = ref('')
-const vitalsCancelAlternative = ref('')
-function applyVitalsCancelTexts(settings: TenkoSettings) {
-  vitalsCancelReason.value = settings.vitals_cancel_reason ?? ''
-  vitalsCancelAlternative.value = settings.vitals_cancel_alternative_measure ?? ''
-}
-
-const overdueValid = computed(() => {
-  const n = Number(overdueMinutes.value)
-  return overdueMinutes.value !== '' && Number.isInteger(n) && n >= OVERDUE_MIN && n <= OVERDUE_MAX
-})
-
-async function loadSettings() {
-  try {
-    const settings = await getTenkoSettings()
-    overdueMinutes.value = settings.overdue_minutes
-    vitalsAction.value = vitalsActionOf(settings)
-    applyVitalsCancelTexts(settings)
-  } catch (e) {
-    overdueError.value = e instanceof Error ? e.message : '設定の取得エラー'
-  }
-}
-
-async function saveOverdue() {
-  if (!overdueValid.value) {
-    overdueError.value = `${OVERDUE_MIN} 〜 ${OVERDUE_MAX} の整数で入力してください`
-    return
-  }
-  isSavingOverdue.value = true
-  overdueError.value = null
-  overdueSaved.value = false
-  try {
-    const body: TenkoSettings = {
-      overdue_minutes: Number(overdueMinutes.value),
-      vitals_out_of_range_action: vitalsAction.value,
-    }
-    // 2 欄は ③ 中止で欄を出しているときだけ送る。空は空文字で送る (サーバーは "" で既定文へ戻し、
-    // null・省略は今の値のまま)。欄を出していないときは送らない (今の値のまま)
-    if (vitalsAction.value === 'cancel') {
-      body.vitals_cancel_reason = vitalsCancelReason.value.trim()
-      body.vitals_cancel_alternative_measure = vitalsCancelAlternative.value.trim()
-    }
-    const saved = await updateTenkoSettings(body)
-    overdueMinutes.value = saved.overdue_minutes
-    vitalsAction.value = vitalsActionOf(saved)
-    applyVitalsCancelTexts(saved)
-    overdueSaved.value = true
-  } catch (e) {
-    overdueError.value = e instanceof Error ? e.message : '設定の保存エラー'
-  } finally {
-    isSavingOverdue.value = false
-  }
-}
-
 // 削除
 const deletingId = ref<string | null>(null)
 const isDeleting = ref(false)
@@ -324,7 +249,7 @@ async function loadInstructionOptions() {
   }
 }
 
-onMounted(() => { loadEmployees(); fetchData(); loadSettings() })
+onMounted(() => { loadEmployees(); fetchData() })
 // 候補は入力を始めるとき (作成のフォームを開いた・編集を始めた) に読む。一覧の読み込みとは分ける
 watch(() => showForm.value || editingId.value !== null, (open) => { if (open) loadInstructionOptions() })
 
@@ -342,76 +267,8 @@ watch(managerJwtRecoveredCount, () => {
 
 <template>
   <div>
-    <!-- 予定超過の分数 -->
-    <div class="bg-white rounded-xl p-4 shadow-sm mb-4" data-testid="overdue-settings">
-      <h3 class="text-sm font-medium text-gray-700 mb-1">予定超過の分数</h3>
-      <p class="text-xs text-gray-500 mb-2">予定の時刻からこの分数を過ぎても点呼が完了していないと、予定超過として通知します (1 〜 1440 分)。</p>
-      <p v-if="devAxis" class="text-xs font-bold text-sky-800 mb-2" data-testid="overdue-shared-note">この設定は本番と開発用で共通です (変更は両方に効きます)</p>
-      <div class="flex items-center gap-2">
-        <input
-          v-model="overdueMinutes"
-          type="number"
-          :min="OVERDUE_MIN"
-          :max="OVERDUE_MAX"
-          step="1"
-          data-testid="overdue-minutes"
-          class="w-24 px-2 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          @input="overdueSaved = false"
-        >
-        <span class="text-sm text-gray-600">分</span>
-        <button
-          :disabled="isSavingOverdue || !overdueValid"
-          data-testid="overdue-save"
-          class="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 transition-colors disabled:opacity-50"
-          @click="saveOverdue"
-        >{{ isSavingOverdue ? '保存中...' : '保存' }}</button>
-        <span v-if="overdueSaved" class="text-xs text-green-700" data-testid="overdue-saved">保存しました</span>
-      </div>
-      <fieldset class="mt-3 text-sm text-gray-700">
-        <legend class="mb-1">体温・血圧が平時の範囲外のとき</legend>
-        <label v-for="opt in VITALS_ACTION_OPTIONS" :key="opt.value" class="flex items-start gap-2 mt-1">
-          <input
-            v-model="vitalsAction"
-            type="radio"
-            name="vitals-out-of-range-action"
-            :value="opt.value"
-            :data-testid="`vitals-action-${opt.value}`"
-            class="mt-0.5"
-            @change="overdueSaved = false"
-          >
-          <span>
-            {{ opt.label }}
-            <span class="block text-xs text-gray-500">{{ opt.note }}</span>
-          </span>
-        </label>
-      </fieldset>
-      <div v-if="vitalsAction === 'cancel'" class="mt-2 ml-6 space-y-2 text-sm text-gray-700" data-testid="vitals-cancel-texts">
-        <p class="text-xs text-gray-500">中止で終えた点呼に記録します。空なら既定の文を使います。</p>
-        <label class="block">
-          中止のときの理由
-          <input
-            v-model="vitalsCancelReason"
-            type="text"
-            :placeholder="VITALS_CANCEL_REASON_DEFAULT"
-            data-testid="vitals-cancel-reason"
-            class="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
-            @input="overdueSaved = false"
-          >
-        </label>
-        <label class="block">
-          中止のときの代替措置
-          <input
-            v-model="vitalsCancelAlternative"
-            type="text"
-            :placeholder="VITALS_CANCEL_ALTERNATIVE_DEFAULT"
-            data-testid="vitals-cancel-alternative"
-            class="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
-            @input="overdueSaved = false"
-          >
-        </label>
-      </div>
-      <p v-if="overdueError" class="text-red-600 text-xs mt-2" data-testid="overdue-error">{{ overdueError }}</p>
-    </div>
+    <!-- 点呼の企業設定 (予定超過の分数・体温・血圧が範囲外のときの動き) -->
+    <TenkoSettingsPanel />
 
     <!-- フィルタ -->
     <div class="bg-white rounded-xl p-4 shadow-sm mb-4">

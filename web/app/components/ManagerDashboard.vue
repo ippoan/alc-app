@@ -11,6 +11,8 @@ const props = defineProps<{
 const tenkoDashboardSummaryRef = ref<{ refresh: () => void } | null>(null)
 const tenkoMeasurementsViewerRef = ref<{ refresh: () => void } | null>(null)
 const tenkoUnconfirmedInterruptsRef = ref<{ refresh: () => void } | null>(null)
+// 点呼タブの設定マーク (⚙) で開閉する点呼の企業設定。開いたときだけ出す (= そのとき読む)。Refs #676
+const showTenkoSettings = ref(false)
 
 const tabs: { key: TabKey, label: string }[] = [
   { key: 'employees', label: '乗務員' },
@@ -108,6 +110,25 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
       </div>
 
       <div v-if="activeTab === 'tenko'" class="space-y-4">
+        <!-- 点呼の企業設定を開く設定マーク。もう一度押すと閉じる (Refs #676) -->
+        <div class="flex justify-end">
+          <button
+            type="button"
+            title="点呼の設定"
+            aria-label="点呼の設定"
+            :aria-expanded="showTenkoSettings"
+            data-testid="tenko-settings-toggle"
+            class="p-1.5 rounded-lg text-gray-500 hover:text-gray-800 hover:bg-gray-100"
+            :class="showTenkoSettings ? 'text-gray-800 bg-gray-100' : ''"
+            @click="showTenkoSettings = !showTenkoSettings"
+          >
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+          </button>
+        </div>
+        <TenkoSettingsPanel v-if="showTenkoSettings" />
         <!-- 運行管理者の確認待ちの中断 (0 件なら出ない)。操作したら要約と一覧も引き直す (Refs #676) -->
         <TenkoUnconfirmedInterrupts
           ref="tenkoUnconfirmedInterruptsRef"
