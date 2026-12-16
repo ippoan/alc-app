@@ -79,7 +79,7 @@ interface NewRow {
   responsible_manager_name: string
   instruction: string
   vehicle_number: string
-  /** 業務前の行で、業務後の予定も一緒に作るか (初期はオン。Refs #676) */
+  /** 業務前の行で、業務後の予定も一緒に作るか (初期はオフ — ユーザー決定 2026-12-16。Refs #676) */
   with_post: boolean
   /** 業務後の予定日時を手で入れたときの値。null の間は業務前の日時 + 企業設定の分数に追従する */
   post_scheduled_at: string | null
@@ -88,7 +88,7 @@ const newRows = ref<NewRow[]>([])
 const formError = ref<string | null>(null)
 
 function addRow() {
-  newRows.value.push({ employee_id: '', tenko_type: 'pre_operation', scheduled_at: '', responsible_manager_name: '', instruction: '', vehicle_number: '', with_post: true, post_scheduled_at: null })
+  newRows.value.push({ employee_id: '', tenko_type: 'pre_operation', scheduled_at: '', responsible_manager_name: '', instruction: '', vehicle_number: '', with_post: false, post_scheduled_at: null })
 }
 
 /**

@@ -41,8 +41,8 @@ function fillRequiredFields(wrapper: Awaited<ReturnType<typeof mountSuspended>>)
   row.employee_id = 'emp-1'
   row.scheduled_at = '2026-09-18T09:00'
   row.responsible_manager_name = '鈴木一郎'
-  // 業務前の行で業務後の予定を一緒に作るか (初期はオン) は「業務後の予定を一緒に作る」の describe で見る。
-  // ここでは 1 行 = 1 件にして、その行だけの動きを確かめる
+  // 業務前の行で業務後の予定を一緒に作るか (初期はオフ — ユーザー決定 2026-12-16) は「業務後の予定を一緒に作る」の describe で見る。
+  // ここでは 1 行 = 1 件にして、その行だけの動きを確かめる (初期値どおりだが明示しておく)
   row.with_post = false
 }
 
@@ -565,10 +565,30 @@ describe('TenkoScheduleManager — 業務後の予定を一緒に作る (Refs #6
     const row = (wrapper.vm as any).newRows[0]
     Object.assign(row, { employee_id: 'emp-1', scheduled_at: '2026-12-09T20:00', responsible_manager_name: '鈴木一郎', instruction: '安全運転', vehicle_number: ' 品川 100 あ 12-34 ' })
     await wrapper.vm.$nextTick()
+    // 初期はオフなので、画面のチェックを入れて業務後も作る形にする
+    await wrapper.find('[data-testid="new-with-post"]').setValue(true)
     return row
   }
 
-  it('★ 初期はオン: 業務前 1 行で業務後 (同じ乗務員・責任者・車番、指示なし、8 時間後、通知する) も一緒に batch で作る', async () => {
+  it('★ 初期はオフ: チェックは外れていて業務後の日時の欄が無く、業務前だけ 1 件 (createSchedule) 作る', async () => {
+    const wrapper = await mountSuspended(TenkoScheduleManager)
+    await openFormWithRow(wrapper)
+    await flush()
+    const row = (wrapper.vm as any).newRows[0]
+    expect(row.with_post).toBe(false)
+    Object.assign(row, { employee_id: 'emp-1', scheduled_at: '2026-12-09T20:00', responsible_manager_name: '鈴木一郎', instruction: '安全運転', vehicle_number: '品川 100 あ 12-34' })
+    await wrapper.vm.$nextTick()
+    expect((wrapper.find('[data-testid="new-with-post"]').element as HTMLInputElement).checked).toBe(false)
+    expect(wrapper.find('[data-testid="new-post-scheduled-at"]').exists()).toBe(false)
+    await (wrapper.vm as any).handleCreate()
+    await flush()
+    expect(batchCreateSchedules).not.toHaveBeenCalled()
+    expect(createSchedule).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(createSchedule).mock.calls[0]![0]).toMatchObject({ tenko_type: 'pre_operation' })
+    wrapper.unmount()
+  })
+
+  it('★ チェックしたら: 業務前 1 行で業務後 (同じ乗務員・責任者・車番、指示なし、8 時間後、通知する) も一緒に batch で作る', async () => {
     const wrapper = await mountSuspended(TenkoScheduleManager)
     await openWithPreRow(wrapper)
     expect((wrapper.find('[data-testid="new-with-post"]').element as HTMLInputElement).checked).toBe(true)
@@ -598,7 +618,7 @@ describe('TenkoScheduleManager — 業務後の予定を一緒に作る (Refs #6
     wrapper.unmount()
   })
 
-  it('★ チェックを外すと業務前だけ 1 件 (createSchedule)。業務後の日時の欄も消える', async () => {
+  it('★ チェックを付けてから外すと業務前だけ 1 件 (createSchedule)。業務後の日時の欄も消える', async () => {
     const wrapper = await mountSuspended(TenkoScheduleManager)
     await openWithPreRow(wrapper)
     await wrapper.find('[data-testid="new-with-post"]').setValue(false)
