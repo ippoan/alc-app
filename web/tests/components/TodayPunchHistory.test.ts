@@ -156,6 +156,22 @@ describe('TodayPunchHistory — 今日の打刻の取得と表示', () => {
     wrapper.unmount()
   })
 
+  it('★ 名前の列 (バッジ並び) と時刻の列 (時刻 + 受信) は折り返さず、収まらない幅では枠ごと横にずらす (Refs #676)', async () => {
+    listTimePunchesMock.mockResolvedValueOnce({
+      punches: [
+        { id: 'p1', employee_id: null, employee_name: 'a', card_id: null, measurement_id: 'm-p1', tenko_method: '遠隔点呼', tenko_type: 'post_operation', tenko_status: 'cancelled', tenko_recorded: true, alcohol_level: 0, result: 'normal', punched_at: '2026-10-20T00:00:00Z', punched_at_source: 'received' },
+      ],
+    })
+    const wrapper = await mountSuspended(TodayPunchHistory)
+    await flush()
+    const row = wrapper.find('tbody tr')
+    expect(row.find('[data-testid="today-punch-name-cell"]').classes()).toContain('whitespace-nowrap')
+    expect(row.find('[data-testid="today-punch-time-cell"]').classes()).toContain('whitespace-nowrap')
+    expect(row.find('[data-testid="today-punch-time-cell"] [data-testid="today-punch-time-source"]').text()).toBe('受信')
+    expect(wrapper.find('[data-testid="today-punch-scroll"]').classes()).toEqual(expect.arrayContaining(['overflow-x-auto', 'overflow-y-auto']))
+    wrapper.unmount()
+  })
+
   it('★ 点呼のバッジは区分 (IT・対面・遠隔。末尾の「点呼」は外す)、状態は判定待ち・中止を添える。済は添えない', async () => {
     const row = (id: string, extra: Record<string, unknown>) => ({
       id, employee_id: null, employee_name: id, card_id: null, measurement_id: `m-${id}`, punched_at: '2026-10-20T00:00:00Z', ...extra,

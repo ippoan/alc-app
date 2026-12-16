@@ -163,6 +163,23 @@ describe('TimecardManager — 打刻に結ばれた点呼の表示', () => {
     wrapper.unmount()
   })
 
+  it('★ 打刻日時の列と区分の列 (バッジ並び) は折り返さず、収まらない幅では表ごと横にずらす (Refs #676)', async () => {
+    listTimePunchesMock.mockResolvedValueOnce({
+      punches: [punch('1', '2026-10-20T00:00:00Z', { punched_at_source: 'received' })],
+      total: 1,
+    })
+    const wrapper = await mountSuspended(TimecardManager)
+    await flush()
+    const row = wrapper.find('tbody tr')
+    expect(row.find('[data-testid="punch-at-cell"]').classes()).toContain('whitespace-nowrap')
+    expect(row.find('[data-testid="punch-at-cell"] [data-testid="punch-time-source"]').text()).toBe('受信')
+    expect(row.find('[data-testid="punch-kind-cell"]').classes()).toContain('whitespace-nowrap')
+    const scroll = wrapper.find('[data-testid="punch-table-scroll"]')
+    expect(scroll.classes()).toEqual(expect.arrayContaining(['overflow-x-auto', 'rounded-lg']))
+    expect(scroll.classes()).not.toContain('overflow-hidden')
+    wrapper.unmount()
+  })
+
   it('吹込不良 (error) は値を出さず「測定エラー」だけ', async () => {
     listTimePunchesMock.mockResolvedValueOnce({
       punches: [punch('1', '2026-10-20T00:00:00Z', { measurement_id: 'm-1', alcohol_level: 0, result: 'error' })],

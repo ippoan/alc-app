@@ -377,7 +377,7 @@ async function exportCsv() {
         </button>
       </div>
 
-      <div class="bg-white border rounded-lg overflow-hidden">
+      <div class="bg-white border rounded-lg overflow-x-auto" data-testid="punch-table-scroll">
         <table class="w-full text-sm">
           <thead class="bg-gray-50">
             <tr>
@@ -397,7 +397,7 @@ async function exportCsv() {
             </tr>
             <tr v-for="row in historyRows" :key="row.key" class="border-t">
               <td class="px-4 py-2">{{ row.employeeName }}</td>
-              <td class="px-4 py-2">
+              <td class="px-4 py-2 whitespace-nowrap" data-testid="punch-at-cell">
                 {{ formatTime(row.at) }}<span
                   v-if="row.timeSource"
                   data-testid="punch-time-source"
@@ -405,7 +405,7 @@ async function exportCsv() {
                   :title="row.timeSource.title"
                 >{{ row.timeSource.label }}</span>
               </td>
-              <td class="px-4 py-2">
+              <td class="px-4 py-2 whitespace-nowrap" data-testid="punch-kind-cell">
                 <span
                   v-if="row.tenko?.typeLabel"
                   data-testid="punch-tenko-type"
