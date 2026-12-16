@@ -31,8 +31,10 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 let watchOnChange: (() => void) | null = null
 const watchConnectMock = vi.fn(async () => {})
 const watchStopMock = vi.fn()
-mockNuxtImport('useTimecardWatch', () => (options: { onChange: () => void }) => {
+let watchGetToken: (() => unknown) | null = null
+mockNuxtImport('useTimecardWatch', () => (options: { onChange: () => void, getToken: () => unknown }) => {
   watchOnChange = options.onChange
+  watchGetToken = options.getToken
   return {
     isConnected: ref(false),
     connect: watchConnectMock,
@@ -53,7 +55,9 @@ describe('TodayPunchHistory — 今日の打刻の取得と表示', () => {
     const wrapper = await mountSuspended(TodayPunchHistory)
     expect(listTimePunchesMock).toHaveBeenCalledWith(
       expect.objectContaining({ date_from: expect.any(String), per_page: 200 }),
+      'default',
     )
+    expect(getEmployeesMock).toHaveBeenCalledWith('default')
     wrapper.unmount()
   })
 
@@ -456,6 +460,103 @@ describe('TodayPunchHistory — 打刻を測定の案内へ渡さない (他の�
     expect(listTimePunchesMock.mock.calls.length).toBe(calls + 1)
     expect(wrapper.text()).toContain('佐藤次郎')
     expect(wrapper.emitted('latest')).toBeUndefined()
+    wrapper.unmount()
+  })
+})
+
+describe('TodayPunchHistory — 点呼受付の「昨日・今日の点呼履歴」(days=2・席の鍵・最小化)', () => {
+  beforeEach(() => {
+    // 前の describe で使われずに残った mockResolvedValueOnce を捨てる
+    listTimePunchesMock.mockReset()
+    listTimePunchesMock.mockImplementation(async () => ({ punches: [] }))
+    getEmployeesMock.mockClear()
+    localStorage.removeItem('punch-history-collapsed')
+  })
+
+  it('★ 昨日の 0 時から席の鍵で引き、昨日の行に「昨日」を付けて件数で切らずに全部出す', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-16T03:00:00Z')) // JST 12-16 12:00
+    const punches = Array.from({ length: 25 }, (_, i) => ({
+      id: `p${i}`, employee_id: null, employee_name: `社員${i}`, card_id: null,
+      // 先頭 5 件は今日 (JST 12-16)、残りは昨日 (JST 12-15)
+      punched_at: i < 5 ? '2026-12-16T00:00:00Z' : '2026-12-15T05:00:00Z',
+    }))
+    listTimePunchesMock.mockResolvedValueOnce({ punches })
+    const wrapper = await mountSuspended(TodayPunchHistory, { props: { days: 2, scope: 'manager-device', collapsible: true } })
+    await flush()
+    expect(listTimePunchesMock).toHaveBeenCalledWith({ date_from: '2026-12-14T15:00:00.000Z', per_page: 200 }, 'manager-device')
+    expect(getEmployeesMock).toHaveBeenCalledWith('manager-device')
+    expect(wrapper.text()).toContain('昨日・今日の点呼履歴')
+    const times = wrapper.findAll('[data-testid="today-punch-time-cell"]').map(c => c.text())
+    expect(times).toHaveLength(25)
+    expect(times[0]).not.toContain('昨日')
+    expect(times[5]).toContain('昨日 ')
+    vi.useRealTimers()
+    wrapper.unmount()
+  })
+
+  it('★ 席の鍵では購読の WS を張らない (席には打刻の合図が届かない。トークン null でポーリングに落とす)。既定はキオスクの鍵を選ぶ', async () => {
+    const desk = await mountSuspended(TodayPunchHistory, { props: { days: 2, scope: 'manager-device' } })
+    expect(await watchGetToken!()).toBeNull()
+    desk.unmount()
+    const kiosk = await mountSuspended(TodayPunchHistory)
+    // キオスクの鍵 (mock は null を返す) を selectSendToken で選ぶ経路を通る
+    expect(await watchGetToken!()).toBeNull()
+    kiosk.unmount()
+  })
+
+  it('0 件なら「昨日・今日の打刻はまだありません」(見出しは出したまま)', async () => {
+    const wrapper = await mountSuspended(TodayPunchHistory, { props: { days: 2, scope: 'manager-device', collapsible: true } })
+    await flush()
+    expect(wrapper.text()).toContain('昨日・今日の点呼履歴')
+    expect(wrapper.text()).toContain('昨日・今日の打刻はまだありません')
+    wrapper.unmount()
+  })
+
+  it('★ 最小化すると一覧を隠して件数だけ出し、端末に覚える。開くと戻る', async () => {
+    listTimePunchesMock.mockResolvedValueOnce({
+      punches: [{ id: 'p1', employee_id: null, employee_name: '田中太郎', card_id: null, punched_at: '2026-12-16T00:00:00Z' }],
+    })
+    const wrapper = await mountSuspended(TodayPunchHistory, { props: { days: 2, scope: 'manager-device', collapsible: true } })
+    await flush()
+    const toggle = wrapper.find('[data-testid="punch-history-toggle"]')
+    expect(toggle.text()).toBe('最小化')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    await toggle.trigger('click')
+    expect(wrapper.text()).not.toContain('田中太郎')
+    expect(wrapper.text()).toContain('(1 件)')
+    expect(toggle.text()).toBe('開く')
+    expect(localStorage.getItem('punch-history-collapsed')).toBe('1')
+    await toggle.trigger('click')
+    expect(wrapper.text()).toContain('田中太郎')
+    expect(localStorage.getItem('punch-history-collapsed')).toBe('0')
+    wrapper.unmount()
+  })
+
+  it('最小化した状態は開き直しても残る (読み込み中は件数を出さない)', async () => {
+    localStorage.setItem('punch-history-collapsed', '1')
+    let resolvePunches: ((v: { punches: any[] }) => void) | undefined
+    listTimePunchesMock.mockImplementationOnce(() => new Promise((resolve) => { resolvePunches = resolve }))
+    const wrapper = await mountSuspended(TodayPunchHistory, { props: { days: 2, scope: 'manager-device', collapsible: true } })
+    await flush()
+    expect(wrapper.find('[data-testid="punch-history-toggle"]').text()).toBe('開く')
+    expect(wrapper.text()).not.toContain('件)')
+    expect(wrapper.text()).not.toContain('読み込み中…')
+    resolvePunches!({ punches: [] })
+    await flush()
+    expect(wrapper.text()).toContain('(0 件)')
+    wrapper.unmount()
+  })
+
+  it('collapsible でなければ覚えた状態を読まず、最小化のボタンも出さない', async () => {
+    localStorage.setItem('punch-history-collapsed', '1')
+    listTimePunchesMock.mockResolvedValueOnce({
+      punches: [{ id: 'p1', employee_id: null, employee_name: '田中太郎', card_id: null, punched_at: '2026-12-16T00:00:00Z' }],
+    })
+    const wrapper = await mountSuspended(TodayPunchHistory)
+    await flush()
+    expect(wrapper.find('[data-testid="punch-history-toggle"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('田中太郎')
     wrapper.unmount()
   })
 })

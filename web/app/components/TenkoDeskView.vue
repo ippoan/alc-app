@@ -42,5 +42,7 @@ async function onRemoteCall(roomId: string, manager?: ApiEmployee) {
       @busy="itBusy = $event"
       @remote-call="onRemoteCall"
     />
+    <!-- 昨日・今日の点呼履歴。運行者の通常点呼の下の打刻履歴と同じ部品を席の鍵で出す。最小化できる -->
+    <TodayPunchHistory :days="2" scope="manager-device" collapsible class="mt-4" />
   </div>
 </template>

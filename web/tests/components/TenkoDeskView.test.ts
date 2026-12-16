@@ -22,9 +22,19 @@ const stubs = {
     template: '<div data-testid="remote" />',
   },
   TenkoItAdminView: { name: 'TenkoItAdminView', props: ['blocked', 'remoteRooms'], emits: ['busy', 'remoteCall'], template: '<div data-testid="it" />' },
+  TodayPunchHistory: { name: 'TodayPunchHistory', props: ['days', 'scope', 'collapsible'], template: '<div data-testid="history" />' },
 }
 
 describe('TenkoDeskView', () => {
+  it('★ 昨日・今日の点呼履歴を運行者の通常点呼と同じ部品で、席の鍵・最小化できる形で出す', async () => {
+    const w = await mountSuspended(TenkoDeskView, { global: { stubs } })
+    const history = w.findComponent({ name: 'TodayPunchHistory' })
+    expect(history.props('days')).toBe(2)
+    expect(history.props('scope')).toBe('manager-device')
+    expect(history.props('collapsible')).not.toBe(false)
+    w.unmount()
+  })
+
   it('★ IT点呼 の画面に遠隔の部屋を渡し、遠隔の行の「通話する」は埋め込んだ遠隔点呼へ回す', async () => {
     const w = await mountSuspended(TenkoDeskView, { global: { stubs } })
     const remote = w.findComponent({ name: 'TenkoRemoteAdminView' })
