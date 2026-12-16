@@ -4,6 +4,7 @@
 
 - 見出しの ID は、同じ CI で build した site/ の HTML から読む (公開中のページは見ない)
 - 様式 (docx) と製品の自己点検の回答は ippoan/tenko-forms から raw で取る
+- 実機確認の確認項目の対応表 (inspection-map) を inspection-items.json から組む
 - 参照先の見出しが 1 つでも見つからなければ exit 1 で止める
 """
 import html
@@ -152,6 +153,39 @@ a {{ color: #1e5f74; word-break: break-all; }}
     return doc, len(blocks), missing_all
 
 
+def inspection_map(head, data):
+    trs, missing_all = [], []
+    for it in data["items"]:
+        links, missing = refs(head, it["evidence"])
+        missing_all += [(it["req"], m) for m in missing]
+        link_html = "".join(f'<li>{html.escape(n)}<br><a href="{u}">{html.escape(u)}</a></li>' for n, u in links)
+        trs.append(f"<tr><td>{html.escape(it['kind'])}</td><td>{html.escape(it['req'])}</td>"
+                   f"<td>{html.escape(it['content'])}</td><td><ul>{link_html}</ul></td></tr>")
+    title = html.escape(data["title"])
+    doc = f"""<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>{title}</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+@page {{ size: A4 landscape; margin: 12mm 14mm; }}
+body {{ font-family: 'Noto Sans JP', 'Noto Sans CJK JP', sans-serif; font-size: 9pt; line-height: 1.55; color: #1f2933; margin: 0; }}
+h1 {{ font-size: 15pt; color: #1e5f74; margin: 0 0 2mm; }}
+p {{ margin: 0 0 4mm; }}
+table {{ border-collapse: collapse; width: 100%; }}
+th, td {{ border: 1px solid #bcccdc; padding: 1.5mm 2.5mm; vertical-align: top; text-align: left; }}
+th {{ background: #f0f4f8; color: #52606d; }}
+tr {{ page-break-inside: avoid; }}
+td:nth-child(1), td:nth-child(2) {{ white-space: nowrap; }}
+th:nth-child(3) {{ width: 30%; }}
+ul {{ margin: 0; padding-left: 4mm; }}
+a {{ color: #1e5f74; word-break: break-all; font-size: 8pt; }}
+</style></head><body>
+<h1>{title}</h1>
+<p>操作マニュアル (取扱説明書): <a href="{BASE}">{BASE}</a> — 各項目の「操作マニュアルの該当箇所」は、公開している操作マニュアルの見出しです。</p>
+<table><thead><tr><th>区分</th><th>要件</th><th>内容</th><th>操作マニュアルの該当箇所</th></tr></thead>
+<tbody>{''.join(trs)}</tbody></table>
+</body></html>"""
+    return doc, len(trs), missing_all
+
+
 def main():
     site, out_dir = Path(sys.argv[1]), Path(sys.argv[2])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -167,6 +201,13 @@ def main():
         for num, q in missing:
             print(f"  資料番号{num}: 「{q}」", file=sys.stderr)
         failed |= n == 0 or bool(missing)
+    data = json.loads((Path(__file__).parent / "inspection-items.json").read_text(encoding="utf-8"))
+    doc, n, missing = inspection_map(head, data)
+    (out_dir / "inspection-map.html").write_text(doc, encoding="utf-8")
+    print(f"inspection-map: {n} 項目, 見つからない参照先 {len(missing)} 件")
+    for req, q in missing:
+        print(f"  {req}: 「{q}」", file=sys.stderr)
+    failed |= n == 0 or bool(missing)
     sys.exit(1 if failed else 0)
 
 
