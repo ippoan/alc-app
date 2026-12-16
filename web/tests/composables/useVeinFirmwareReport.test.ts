@@ -106,6 +106,23 @@ describe('useVeinFirmwareReport', () => {
     expect(managerToken.getManagerJwt).not.toHaveBeenCalled()
   })
 
+  it('Chrome のブラウザは Chrome の major 版を chrome_version で添える。Chrome でなければ key ごと無い (Refs ippoan/alc-app#1062)', async () => {
+    const ua = vi.spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/158.0.0.0 Safari/537.36')
+    fw.start()
+    await open()
+    expect(reportFirmware).toHaveBeenCalledWith({
+      device_id: 'alarm-0123456789abcdef',
+      kind: 'timecard',
+      flavor: 'timecard-vein',
+      version: '0.6.0+abc1234',
+      app_version: 'dev',
+      chrome_version: 158,
+      phase: 'idle',
+    }, 'default')
+    ua.mockRestore()
+  })
+
   it('切断したら id を捨てる (右下の版の表示に外れた機体を残さない)。繋がり直したら報告で入れ直す', async () => {
     fw.start()
     await open()

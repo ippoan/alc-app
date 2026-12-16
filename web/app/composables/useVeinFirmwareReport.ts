@@ -35,6 +35,7 @@
 import type { FirmwarePhase } from '~/utils/api'
 import { reportFirmware } from '~/utils/api'
 import { reportedVeinDeviceId } from '~/utils/reported-device-id'
+import { chromeMajor } from '~/utils/legacy-browser'
 import { kioskAppVersion, kioskDeviceIdFromJwt } from '~/utils/kiosk-remote'
 import type { FirmwareReportExtra } from '~/composables/useFirmwareReport'
 import { FIRMWARE_REPORT_INTERVAL_MS } from '~/composables/useFirmwareReport'
@@ -90,6 +91,7 @@ export function useVeinFirmwareReport() {
       if (id === null) return false
       deviceId.value = id
       const info = vein.deviceInfo.value ?? askedInfo.value
+      const chrome = chromeMajor()
       await reportFirmware({
         device_id: id,
         kind: 'timecard',
@@ -98,6 +100,8 @@ export function useVeinFirmwareReport() {
         ...(info?.ver ? { version: info.ver } : {}),
         // 管理者の一覧「端末のファーム」に画面の版を出し、古い画面だけ「画面を更新」を押させる (Refs ippoan/alc-app#813)
         app_version: kioskAppVersion(),
+        // 古い Chrome (Win7 の席) を管理者の一覧で見分ける (Refs ippoan/alc-app#1062)
+        ...(chrome !== null ? { chrome_version: chrome } : {}),
         phase,
         ...extra,
       }, kioskId ? 'default' : 'manager-device')

@@ -756,6 +756,36 @@ describe('FirmwareManager', () => {
     })
   })
 
+  describe('Chrome の版 (Refs ippoan/alc-app#1062)', () => {
+    const chromeOf = (w: Awaited<ReturnType<typeof mountManager>>, i: number) =>
+      rows(w).at(i)!.find('[data-testid="firmware-chrome-version"]')
+
+    it('報告に Chrome の版があれば「Chrome 158」と出し、無い行は何も出さない', async () => {
+      const w = await mountManager([
+        dev({ label: 'A', chrome_version: 158 }),
+        dev({ device_id: 'alarm-0123456789abcdef', label: 'B', kind: 'timecard', chrome_version: 158 }),
+        dev({ device_id: 'cores3-other', label: 'C' }),
+      ])
+      expect(chromeOf(w, 0).text()).toBe('Chrome 158')
+      expect(chromeOf(w, 0).classes()).not.toContain('text-red-600')
+      expect(chromeOf(w, 1).text()).toBe('Chrome 158')
+      expect(chromeOf(w, 2).exists()).toBe(false)
+      w.unmount()
+    })
+
+    it('★ 109 以下 (Win7 の席) は赤の太字で目立たせ、110 は普通', async () => {
+      const w = await mountManager([
+        dev({ label: 'A', chrome_version: 109 }),
+        dev({ device_id: 'cores3-other', label: 'B', chrome_version: 110 }),
+      ])
+      expect(chromeOf(w, 0).text()).toBe('Chrome 109')
+      expect(chromeOf(w, 0).classes()).toEqual(expect.arrayContaining(['text-red-600', 'font-semibold']))
+      expect(chromeOf(w, 1).classes()).not.toContain('text-red-600')
+      expect(chromeOf(w, 1).classes()).not.toContain('font-semibold')
+      w.unmount()
+    })
+  })
+
   describe('画面の版と「画面を更新」(Refs ippoan/alc-app#813)', () => {
     const VEIN = (over: Partial<FirmwareDevice> = {}) => dev({
       device_id: 'alarm-0123456789abcdef', label: '大阪', kind: 'timecard', flavor: 'timecard-station', version: '0.5.0', ...over,

@@ -1834,6 +1834,18 @@ describe("parseOtaReport", () => {
     }
   });
 
+  it("Chrome の版 (chrome_version) は 1〜999 の整数だけ残す (Refs ippoan/alc-app#1062)", () => {
+    for (const chrome_version of [1, 109, 158, 999]) {
+      expect(parseOtaReport({ ...base, chrome_version })).toStrictEqual({
+        ok: true,
+        report: { ...base, chrome_version },
+      });
+    }
+    for (const chrome_version of [0, -1, 1000, 109.5, "158", null, Number.NaN, true]) {
+      expect(parseOtaReport({ ...base, chrome_version })).toStrictEqual({ ok: true, report: base });
+    }
+  });
+
   it("未知の key は取り出さない", () => {
     expect(
       parseOtaReport({ ...base, tenant_id: "other", reported_at_ms: 1, extra: { nested: true } }),
@@ -1876,6 +1888,21 @@ describe("ota-report / ota-status", () => {
     expect(devices).toStrictEqual([{ ...body, reported_at_ms: expect.any(Number) }]);
     expect(devices[0].reported_at_ms).toBeGreaterThanOrEqual(before);
     expect(devices[0].reported_at_ms).toBeLessThanOrEqual(after);
+  });
+
+  it("Chrome の版は一覧に出て、外れた値は欄だけ落ちて報告は受ける (Refs ippoan/alc-app#1062)", async () => {
+    const body = { device_id: "vein-1", kind: "timecard", phase: "idle", chrome_version: 158 };
+    expect((await otaReportViaHttp("tenant-otarep-chrome", body)).status).toBe(200);
+    expect(await otaDevices("tenant-otarep-chrome")).toStrictEqual([
+      { ...body, reported_at_ms: expect.any(Number) },
+    ]);
+
+    const bad = await otaReportViaHttp("tenant-otarep-chrome-bad", { ...body, chrome_version: "158" });
+    expect(bad.status).toBe(200);
+    expect(await bad.json()).toEqual({ ok: true });
+    const devices = await otaDevices("tenant-otarep-chrome-bad");
+    expect(devices.length).toBe(1);
+    expect(devices[0]).not.toHaveProperty("chrome_version");
   });
 
   it("無い値は一覧でも key ごと無い", async () => {

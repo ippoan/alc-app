@@ -266,7 +266,15 @@ export interface OtaReport {
   reason?: string;
   /** 報告したキオスクの画面 (web) の版 (Vein Station の行だけ。Refs ippoan/alc-app#813)。形は {@link APP_VERSION_RE} */
   app_version?: string;
+  /**
+   * 報告したキオスクのブラウザの Chrome の major 版 (UA の `Chrome/<major>`。Refs ippoan/alc-app#1062)。
+   * 1〜{@link CHROME_VERSION_MAX} の整数だけ
+   */
+  chrome_version?: number;
 }
+
+/** `chrome_version` の上限 (形の検査は整数の範囲だけ。Refs ippoan/alc-app#1062) */
+const CHROME_VERSION_MAX = 999;
 
 /** 更新の結果の phase (次の idle の報告で消さずに `last_outcome` に残す)。 */
 const OTA_OUTCOME_PHASES: readonly OtaPhase[] = ["done", "failed", "skipped"];
@@ -354,6 +362,15 @@ export function parseOtaReport(body: unknown): ParseOtaReportResult {
   }
   if (typeof src.app_version === "string" && APP_VERSION_RE.test(src.app_version)) {
     report.app_version = src.app_version;
+  }
+  const chromeVersion = src.chrome_version;
+  if (
+    typeof chromeVersion === "number" &&
+    Number.isInteger(chromeVersion) &&
+    chromeVersion >= 1 &&
+    chromeVersion <= CHROME_VERSION_MAX
+  ) {
+    report.chrome_version = chromeVersion;
   }
   return { ok: true, report };
 }

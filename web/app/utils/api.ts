@@ -2607,6 +2607,8 @@ export interface FirmwareReport {
   target_version?: string
   /** 報告したキオスクの画面の版 (`kioskAppVersion()`。`timecard` だけ。Refs ippoan/alc-app#813) */
   app_version?: string
+  /** 報告したブラウザの Chrome の major 版 (`chromeMajor()`。Chrome でなければ無し。Refs ippoan/alc-app#1062) */
+  chrome_version?: number
 }
 
 /** 管理者の一覧の 1 行。報告に無かった値は key ごと無い。`label` は登録簿に無ければ null。 */
@@ -2628,6 +2630,8 @@ export interface FirmwareDevice {
   requested_at_ms?: number
   /** その端末 (Vein Station) を開いているキオスクの画面の版 (Refs ippoan/alc-app#813)。古い画面は送らない */
   app_version?: string
+  /** その端末を開いているブラウザの Chrome の major 版 (Refs ippoan/alc-app#1062)。古い画面・Chrome 以外は無し */
+  chrome_version?: number
 }
 
 /** 管理者の一覧 (報告の新しい順)。admin の token が要る。 */

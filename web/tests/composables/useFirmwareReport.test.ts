@@ -155,6 +155,17 @@ describe('useFirmwareReport', () => {
       expect(reportFirmware).toHaveBeenCalledWith({ device_id: 'd1', kind: 'cores3', phase: 'idle' })
     })
 
+    it('Chrome のブラウザは Chrome の major 版を chrome_version で添える (Refs ippoan/alc-app#1062)', async () => {
+      const ua = vi.spyOn(navigator, 'userAgent', 'get')
+        .mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/109.0.0.0 Safari/537.36')
+      open(null)
+
+      await fw.report('idle')
+
+      expect(reportFirmware).toHaveBeenCalledWith({ device_id: 'd1', kind: 'cores3', chrome_version: 109, phase: 'idle' })
+      ua.mockRestore()
+    })
+
     it('名乗りに在る欄だけを送る (無い欄は key ごと省く)', async () => {
       open({ ver: '0.1.0', board: null, flavor: null })
 

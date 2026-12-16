@@ -22,6 +22,7 @@
 import type { FirmwarePhase, FirmwareReport } from '~/utils/api'
 import { reportFirmware } from '~/utils/api'
 import { reportedCoreS3DeviceId } from '~/utils/reported-device-id'
+import { chromeMajor } from '~/utils/legacy-browser'
 
 /** `idle` を送り直す周期 */
 export const FIRMWARE_REPORT_INTERVAL_MS = 5 * 60 * 1000
@@ -85,12 +86,14 @@ export function useFirmwareReport() {
       if (id === null) return
       deviceId.value = id
       const info = coreS3.deviceInfo.value
+      const chrome = chromeMajor()
       await reportFirmware({
         device_id: id,
         kind: 'cores3',
         ...(info?.board ? { board: info.board } : {}),
         ...(info?.flavor ? { flavor: info.flavor } : {}),
         ...(info?.ver ? { version: info.ver } : {}),
+        ...(chrome !== null ? { chrome_version: chrome } : {}),
         phase,
         ...extra,
       })
