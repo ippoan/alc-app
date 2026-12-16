@@ -932,25 +932,16 @@ watch(step, (s, prev) => {
 /** ③ 中止: 体温・血圧で中断したら 2 択 (遠隔点呼へ移行 / 中断) を出さずに中断で終える */
 const vitalsCancelled = computed(() => awaitingVitalsResume.value && vitalsAction.value === 'cancel')
 
-// --- 健康の段 (体温・血圧・自己申告) の中断 (Refs ippoan/alc-app#676) ---
-// 運転者が体調などで点呼を続けられないとき。確認を 1 回出してから中断する (運行管理者が再開するまで続けない)
+// --- 健康の段 (体温・血圧・自己申告) の中断は廃止 (Refs yhonda-ohishi-alc/alc-app#676) ---
+// 本人の意思だけの中断は再開できない (FAQ) ので、中断は機器の判断 (体温・血圧の許容外) だけにした。
+// この理由の文言は、廃止前にキオスクで中断した点呼を開いたときに終わりの案内を出すため (過去の記録を読むためだけ) に残す
 const KIOSK_HEALTH_INTERRUPT_REASON = '乗務員が健康状態の確認の途中で中断した'
-const confirmingHealthInterrupt = ref(false)
-// 企業設定が ① 中断 以外 (② 自動で遠隔・③ 中止) なら中断ボタンは出さない (画面で隠すだけ)
-const showHealthInterrupt = computed(() => vitalsAction.value === 'interrupt'
-  && (step.value === 'medical' || step.value === 'self_declaration'))
-watch(step, () => { confirmingHealthInterrupt.value = false })
 
 /**
- * キオスクの「点呼を中断する」で中断できた (サーバーが理由を残した) ので、キオスクはそこで終わる。運行管理者の再開は
+ * 廃止前のキオスクの「点呼を中断する」で中断した点呼なので、キオスクはそこで終わる。運行管理者の再開は
  * 待たず、乗務員は後でもう一度免許証から始める (Refs yhonda-ohishi-alc/alc-app#676)
  */
 const healthInterruptEnded = computed(() => session.value?.cancel_reason === KIOSK_HEALTH_INTERRUPT_REASON)
-
-function confirmHealthInterrupt() {
-  confirmingHealthInterrupt.value = false
-  void interrupt(KIOSK_HEALTH_INTERRUPT_REASON)
-}
 
 // 手動入力からの医療データ送信
 function onManualMedicalSubmit(data: SubmitMedicalData) {
@@ -1735,36 +1726,6 @@ onUnmounted(() => {
             :reason="session?.cancel_reason ?? '点呼がキャンセルされました'"
             @reset="handleReset"
           />
-        </div>
-      </div>
-      <!-- 健康の段の中断 (体温・血圧・自己申告。Refs ippoan/alc-app#676) -->
-      <div v-if="showHealthInterrupt" data-testid="kiosk-health-interrupt" class="mt-4">
-        <button
-          v-if="!confirmingHealthInterrupt"
-          data-testid="kiosk-interrupt"
-          class="w-full px-4 py-3 rounded-xl border border-red-300 bg-white text-red-700 font-medium hover:bg-red-50 transition-colors"
-          @click="confirmingHealthInterrupt = true"
-        >
-          点呼を中断する
-        </button>
-        <div v-else data-testid="kiosk-interrupt-confirm" class="rounded-xl border border-red-200 bg-red-50 p-3">
-          <p class="text-sm font-medium text-red-700 mb-2">点呼を中断しますか？運行管理者が再開するまで続けられません</p>
-          <div class="flex gap-2">
-            <button
-              data-testid="kiosk-interrupt-yes"
-              class="flex-1 px-4 py-3 rounded-xl bg-red-600 text-white font-medium hover:bg-red-700"
-              @click="confirmHealthInterrupt"
-            >
-              中断する
-            </button>
-            <button
-              data-testid="kiosk-interrupt-no"
-              class="flex-1 px-4 py-3 rounded-xl bg-gray-200 text-gray-700 font-medium hover:bg-gray-300"
-              @click="confirmingHealthInterrupt = false"
-            >
-              戻る
-            </button>
-          </div>
         </div>
       </div>
     </main>
