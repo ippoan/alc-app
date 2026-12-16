@@ -9,8 +9,7 @@
  * この一覧も 2 実装目を作らない。
  *
  * 点呼受付 (`?role=tenko_desk`) でも同じ部品で「昨日・今日の点呼履歴」を出す (`days=2`・席の鍵・最小化できる)。
- * 席の鍵の購読には打刻の合図が届かない (cf-alc-recorder は席を `watch:manager-seat` にだけ入れる) ので、
- * 点呼受付では WS を張らず、購読の 30 秒ごとの引き直しで更新する。
+ * 点呼受付では購読も席の鍵で張る (cf-alc-recorder は打刻の合図を同じ dev の席の購読にも送る)。
  */
 import type { ApiEmployee, TimePunchWithDevice } from '~/types'
 import { listTimePunches, getEmployees, type RequestTokenScope } from '~/utils/api'
@@ -21,6 +20,7 @@ import { punchTenkoOf, punchTimeSourceOf, type PunchTenko, type PunchTimeSource 
 
 const { accessToken } = useAuth()
 const { getDeviceJwt, hasDeviceJwt } = useDeviceToken()
+const { getManagerJwt } = useManagerDeviceToken()
 
 const props = withDefaults(defineProps<{
   /** 1 = 今日だけ (運行者の通常点呼)。2 = 昨日・今日 (点呼受付)。2 のときは件数で切らず全部出す */
@@ -158,8 +158,10 @@ watch(hasDeviceJwt, (has) => {
  * 張らずポーリングに落ちる — 画面は壊さない。
  */
 const watch$ = useTimecardWatch({
-  // 席の鍵では張らない (合図が届かず、張れると引き直しのポーリングが止まるため)
-  getToken: () => props.scope === 'default' ? selectSendToken(accessToken.value, 'kiosk', getDeviceJwt) : null,
+  // 点呼受付 (席の鍵) は席の鍵で張る。選び方は api.ts の席の口と同じ
+  getToken: () => props.scope === 'manager-device'
+    ? selectSendToken(accessToken.value, 'manager-device', getManagerJwt)
+    : selectSendToken(accessToken.value, 'kiosk', getDeviceJwt),
   onChange: () => { void loadTodayPunches() },
 })
 

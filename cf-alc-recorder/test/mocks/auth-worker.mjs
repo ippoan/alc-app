@@ -225,6 +225,25 @@ const TOKENS = {
     email: "",
     exp: 9999999999,
   },
+  // 運行管理者席の鍵 (dev / 本番)。打刻の合図が同じ dev の席にだけ届くことを見る
+  "manager-seat-token-dev": {
+    active: true,
+    tenant_id: "tenant-dev",
+    role: "device-tenko-manager",
+    sub: "alarm:seat-dev",
+    email: "",
+    exp: 9999999999,
+    dev_device: true,
+  },
+  "manager-seat-token-dev-prod": {
+    active: true,
+    tenant_id: "tenant-dev",
+    role: "device-tenko-manager",
+    sub: "alarm:seat-dev-prod",
+    email: "",
+    exp: 9999999999,
+    dev_device: false,
+  },
   "kiosk-token-dev": {
     active: true,
     tenant_id: "tenant-dev",
