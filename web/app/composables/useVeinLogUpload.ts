@@ -21,6 +21,7 @@
  */
 import { onVeinLine, persistVeinLines, restoreVeinLines, snapshotVeinLines } from '~/utils/vein-line-log'
 import { isKioskDeviceKeyRequired } from '~/utils/token-selection'
+import { readDiag } from '~/utils/serialDiagLog'
 
 /** 定期に上げる間隔 */
 export const VEIN_LOG_PERIODIC_MS = 10 * 60 * 1000
@@ -58,27 +59,39 @@ export function useVeinLogUpload() {
   const vein = useVeinSerial()
   const config = useRuntimeConfig()
 
-  /** 溜めた行を 1 回上げる。送れたら true */
-  async function upload(reason: string): Promise<boolean> {
+  /** recorder の `POST /device-log` へ 1 回上げる。送れたら true (鍵が無い・送れないときは黙って false) */
+  async function post(source: 'vein-station' | 'kiosk', reason: string, text: string): Promise<boolean> {
     const base = (config.public.recorderUrl as string | undefined)?.replace(/\/$/, '')
-    if (!base) return false
-    const text = snapshotVeinLines()
-    if (!text) return false
+    if (!base || !text) return false
+    const tag = source === 'kiosk' ? 'diag-log' : 'vein-log'
     try {
       const token = await uploadToken()
       if (!token) return false
       const res = await fetch(`${base}/device-log`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ source: 'vein-station', reason, text }),
+        body: JSON.stringify({ source, reason, text }),
       })
-      if (!res.ok) console.warn(`[vein-log] 上げられませんでした status=${res.status} reason=${reason}`)
+      if (!res.ok) console.warn(`[${tag}] 上げられませんでした status=${res.status} reason=${reason}`)
       return res.ok
     }
     catch (e) {
-      console.warn(`[vein-log] 上げられませんでした reason=${reason}`, e)
+      console.warn(`[${tag}] 上げられませんでした reason=${reason}`, e)
       return false
     }
+  }
+
+  /** 溜めた行を 1 回上げる。送れたら true */
+  function upload(reason: string): Promise<boolean> {
+    return post('vein-station', reason, snapshotVeinLines())
+  }
+
+  /**
+   * 端末の中の診断ログの履歴 (`serialDiagLog`) を `source: kiosk` で 1 回上げる。画面下の「ログ送信」から
+   * `reason: button` で呼ぶ — recorder はこの reason の分だけを MCP events に知らせる。送れたら true
+   */
+  function uploadDiag(reason: string): Promise<boolean> {
+    return post('kiosk', reason, readDiag().join('\n'))
   }
 
   function stopPeriodic(): void {
@@ -109,5 +122,5 @@ export function useVeinLogUpload() {
     })
   }
 
-  return { start, upload }
+  return { start, upload, uploadDiag }
 }

@@ -2747,6 +2747,52 @@ describe("POST /device-log (機体の診断ログ、Refs ippoan/alc-app-s3#352)"
   });
 });
 
+async function spyNotify(): Promise<Array<Record<string, unknown>>> {
+  const res = await env.AUTH_WORKER.fetch("https://auth-worker.internal/__spy/notify");
+  return (await res.json()) as Array<Record<string, unknown>>;
+}
+
+describe("画面下の「ログ送信」「画面送信」を MCP events へ知らせる", () => {
+  const post = (path: string, token: string, body: BodyInit, contentType: string) =>
+    SELF.fetch(`${BASE}${path}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": contentType }, body });
+
+  it("★ reason=button のログ送信は、保存した key だけを知らせる (中身は渡さない)", async () => {
+    const text = "12:00:00.000 diag line\n";
+    const res = await post("/device-log", "kiosk-token", JSON.stringify({ source: "kiosk", reason: "button", text }), "application/json");
+    expect(res.status).toBe(200);
+    const { stored } = (await res.json()) as { stored: string };
+    expect(await spyNotify()).toEqual([
+      { tenant_id: "tenant-1", device_id: "device-kiosk-1", kind: "log", r2_key: stored, dev: false, size: text.length },
+    ]);
+  });
+
+  it("ボタン以外 (10 分ごと・出来事・遠隔の指示) のログは知らせない", async () => {
+    for (const reason of ["periodic", "thermo_rx_none", "on_demand"]) {
+      const r = await post("/device-log", "kiosk-token", JSON.stringify({ source: "vein-station", reason, text: "x" }), "application/json");
+      expect(r.status).toBe(200);
+    }
+    expect(await spyNotify()).toEqual([]);
+  });
+
+  it("★ 画面送信は知らせる (画面の path と大きさ付き)", async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const res = await post("/device-screenshot?path=%2Fkiosk", "kiosk-token-dev", png, "image/png");
+    expect(res.status).toBe(200);
+    const { stored } = (await res.json()) as { stored: string };
+    expect(await spyNotify()).toEqual([
+      { tenant_id: "tenant-dev", device_id: "device-kiosk-dev", kind: "screenshot", r2_key: stored, dev: true, path: "/kiosk", size: 4 },
+    ]);
+  });
+
+  it("知らせに失敗しても保存の応答は 200 のまま", async () => {
+    for (const len of [13, 17, 19]) {
+      const r = await post("/device-log", "kiosk-token", JSON.stringify({ source: "kiosk", reason: "button", text: "y".repeat(len) }), "application/json");
+      expect(r.status).toBe(200);
+    }
+    expect((await spyNotify()).map((n) => n.size)).toEqual([13, 17, 19]);
+  });
+});
+
 describe("GET /tenants/:t/device-log (診断ログの読み出し)", () => {
   const DEV = "alarm:0123456789abcdef";
   const T = "tenant-logread";

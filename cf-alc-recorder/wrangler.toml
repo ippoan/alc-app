@@ -46,6 +46,13 @@ new_sqlite_classes = ["RecorderHub"]
 binding = "AUTH_WORKER"
 service = "auth-worker"
 
+# 画面下の「ログ送信」「画面送信」を保存したことを MCP events へ知らせる RPC
+# (auth-worker の InternalEntrypoint.notifyDeviceUpload。src/device-upload-notify.ts)
+[[services]]
+binding = "AUTH_RPC"
+service = "auth-worker"
+entrypoint = "InternalEntrypoint"
+
 # /auth/introspect の consumer proof + /alc-internal-proxy の X-Alc-Proxy-Secret
 # (web/ の kiosk proxy と同じ CF Secrets Store entry を物理共有)。
 [[secrets_store_secrets]]
@@ -109,6 +116,11 @@ bindings = [
 [[env.staging.services]]
 binding = "AUTH_WORKER"
 service = "auth-worker-staging"
+
+[[env.staging.services]]
+binding = "AUTH_RPC"
+service = "auth-worker-staging"
+entrypoint = "InternalEntrypoint"
 
 [[env.staging.secrets_store_secrets]]
 binding = "INTERNAL_SHARED_SECRET"

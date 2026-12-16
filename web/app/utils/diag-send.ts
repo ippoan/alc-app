@@ -1,5 +1,8 @@
 import { flushDiagOutbox } from '~/composables/useDiagUpload'
 
+/** 「ログ送信」で recorder へ上げたことの印。recorder はこの reason の分だけを MCP events (`alc.device_upload`) に知らせる */
+export const DIAG_BUTTON_REASON = 'button'
+
 function hhmm(): string {
   return new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }

@@ -97,6 +97,7 @@ import {
   storeDeviceLog,
 } from "./device-log";
 import { DEVICE_SCREENSHOT_MAX_BYTES, parseScreenshotRequest, storeDeviceScreenshot } from "./device-screenshot";
+import { type AuthRpc, DEVICE_LOG_BUTTON_REASON, notifyDeviceUpload, scheduleNotify } from "./device-upload-notify";
 import { hubStub } from "./hub-stub";
 
 export { RecorderHub } from "./recorder-hub";
@@ -105,6 +106,11 @@ import { isOtaDeviceId, WATCH_SUBPROTOCOL } from "./recorder-hub";
 export interface Env {
   RECORDER_HUB: DurableObjectNamespace;
   AUTH_WORKER: Fetcher;
+  /**
+   * auth-worker の RPC (`entrypoint = "InternalEntrypoint"`)。画面下の「ログ送信」「画面送信」を
+   * 保存したことを MCP events へ知らせる (`device-upload-notify.ts`)。無ければ知らせない
+   */
+  AUTH_RPC?: AuthRpc;
   /** CF Secrets Store binding (`.get()`)。テストでは文字列で注入する。 */
   INTERNAL_SHARED_SECRET: unknown;
   /**
@@ -360,7 +366,7 @@ async function handleFirmwarePublished(request: Request, env: Env): Promise<Resp
  * POST /device-log — 機体の診断ログを R2 へ保存する (Refs ippoan/alc-app-s3#352、`device-log.ts`)。
  * 認証は `/measurements` と同じ introspect。role は {@link DEVICE_LOG_ROLES} (キオスクを含む)
  */
-async function handleDeviceLogPost(request: Request, env: Env, url: URL): Promise<Response> {
+async function handleDeviceLogPost(request: Request, env: Env, url: URL, ctx?: ExecutionContext): Promise<Response> {
   const token = bearerToken(request.headers.get("Authorization"));
   if (!token) return json({ error: "missing_bearer_token" }, 401);
   const sharedSecret = await resolveSecret(env.INTERNAL_SHARED_SECRET);
@@ -388,6 +394,20 @@ async function handleDeviceLogPost(request: Request, env: Env, url: URL): Promis
       parsed.body,
       Date.now(),
     );
+    // 画面下の「ログ送信」で上げた分だけ知らせる (10 分ごと・出来事・遠隔の指示の分は知らせない)
+    if (parsed.body.reason === DEVICE_LOG_BUTTON_REASON) {
+      await scheduleNotify(
+        ctx,
+        notifyDeviceUpload(env.AUTH_RPC, {
+          tenant_id: result.tenant_id,
+          device_id: result.sub,
+          kind: "log",
+          r2_key: key,
+          dev: isDevIntrospect(result),
+          size: parsed.body.text.length,
+        }),
+      );
+    }
     return json({ stored: key });
   } catch (e) {
     console.log(`[device_log] R2 put failed tenant=${result.tenant_id}`, e);
@@ -400,7 +420,7 @@ async function handleDeviceLogPost(request: Request, env: Env, url: URL): Promis
  * 認証は `/device-log` と同じ introspect と role。**開発用の鍵でなければ 403** (本番の画面には氏名が映る)。
  * 本文は画像そのもの (Content-Type で形式)、`?path=` にどの画面か
  */
-async function handleDeviceScreenshotPost(request: Request, env: Env, url: URL): Promise<Response> {
+async function handleDeviceScreenshotPost(request: Request, env: Env, url: URL, ctx?: ExecutionContext): Promise<Response> {
   const token = bearerToken(request.headers.get("Authorization"));
   if (!token) return json({ error: "missing_bearer_token" }, 401);
   const sharedSecret = await resolveSecret(env.INTERNAL_SHARED_SECRET);
@@ -419,6 +439,19 @@ async function handleDeviceScreenshotPost(request: Request, env: Env, url: URL):
   if (image.byteLength > DEVICE_SCREENSHOT_MAX_BYTES) return json({ error: "image_too_large" }, 413);
   try {
     const key = await storeDeviceScreenshot(env.CRASH_LOGS, result.tenant_id, result.sub, image, parsed, Date.now());
+    // 画面送信は画面下のボタンからしか来ない
+    await scheduleNotify(
+      ctx,
+      notifyDeviceUpload(env.AUTH_RPC, {
+        tenant_id: result.tenant_id,
+        device_id: result.sub,
+        kind: "screenshot",
+        r2_key: key,
+        dev: true,
+        path: parsed.path,
+        size: image.byteLength,
+      }),
+    );
     return json({ stored: key });
   } catch (e) {
     console.log(`[device_screenshot] R2 put failed tenant=${result.tenant_id}`, e);
@@ -516,7 +549,7 @@ async function handleMeasurementsPost(request: Request, env: Env, url: URL): Pro
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") {
@@ -543,7 +576,7 @@ export default {
       const cors = deviceLogCorsHeaders(request.headers.get("Origin"));
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
       if (request.method === "POST") {
-        const res = await handleDeviceScreenshotPost(request, env, url);
+        const res = await handleDeviceScreenshotPost(request, env, url, ctx);
         for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
         return res;
       }
@@ -552,7 +585,7 @@ export default {
       const cors = deviceLogCorsHeaders(request.headers.get("Origin"));
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
       if (request.method === "POST") {
-        const res = await handleDeviceLogPost(request, env, url);
+        const res = await handleDeviceLogPost(request, env, url, ctx);
         for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
         return res;
       }
