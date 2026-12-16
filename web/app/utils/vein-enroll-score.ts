@@ -37,8 +37,16 @@ export const VEIN_ENROLL_STRICT_COARSE_MAX = 30
  * 外れたら組み直しを試し、数え直す (Refs ippoan/alc-app-s3#390)
  */
 export const VEIN_ENROLL_CONFIRM_STREAK = 3
-/** 1 回の登録で撮る総数の上限 (照合の撮影も数える。サーバーの登録の報告の上限 `SHOTS_MAX` と同じ。超えると報告が通らない) */
-export const VEIN_ENROLL_TOTAL_SHOTS_MAX = 20
+/**
+ * 確かめの照合が続けてこの回数不合格なら、撮る総数の上限まで撮らずに登録を止める (登録しない)。合格したとき・外れた撮影で
+ * 組み直しが採られたとき (記録が変わった) に数え直す (Refs yhonda-ohishi-alc/alc-app#676)
+ */
+export const VEIN_ENROLL_CONFIRM_FAIL_LIMIT = 3
+/**
+ * 1 回の登録で撮る総数の上限 (照合の撮影も数える)。サーバーの登録の報告の上限 `SHOTS_MAX` (20) を超えないこと (超えると報告が通らない)。
+ * 利用者が待ち続けないよう、それより短く 15 で止める (Refs yhonda-ohishi-alc/alc-app#676)
+ */
+export const VEIN_ENROLL_TOTAL_SHOTS_MAX = 15
 /** 1 回の登録で置く回数の上限 (撮影の失敗も数える。照合の撮影が失敗し続けても「もう一度」を限りなく選べないように) */
 export const VEIN_ENROLL_TOTAL_TRIES_MAX = 30
 /** 1 枚の特徴量の大きさ (0xbdbd 構造体) */

@@ -33,7 +33,7 @@ import { allocateOrEvictVeinModuleId, base64ToBytes, forgetVeinRecordTrimmed, no
 import { VEIN_RC_REPLACE, VEIN_RECORD_BROKEN, VEIN_REPLACE_FINGER_NOTICE } from '~/composables/useVeinSerial'
 import { veinEnrollLevel } from '~/utils/vein-security-level'
 import { readVeinEnrollLine } from '~/utils/vein-enroll-line'
-import { composeVeinEnrollRecord, rebuildVeinEnrollRecord, screenVeinEnrollOthers, veinEnrollJudgeLog, VEIN_ENROLL_CONFIRM_STREAK, VEIN_ENROLL_FIRST_BATCH, VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS, VEIN_ENROLL_TOTAL_SHOTS_MAX, VEIN_ENROLL_TOTAL_TRIES_MAX, VeinEnrollScorer, type VeinEnrollCompare, type VeinEnrollOther, type VeinEnrollOtherScore, type VeinEnrollRecordJudge, type VeinEnrollRemoved, type VeinEnrollShot } from '~/utils/vein-enroll-score'
+import { composeVeinEnrollRecord, rebuildVeinEnrollRecord, screenVeinEnrollOthers, veinEnrollJudgeLog, VEIN_ENROLL_CONFIRM_FAIL_LIMIT, VEIN_ENROLL_CONFIRM_STREAK, VEIN_ENROLL_FIRST_BATCH, VEIN_ENROLL_KEEP, VEIN_ENROLL_MAX_SHOTS, VEIN_ENROLL_TOTAL_SHOTS_MAX, VEIN_ENROLL_TOTAL_TRIES_MAX, VeinEnrollScorer, type VeinEnrollCompare, type VeinEnrollOther, type VeinEnrollOtherScore, type VeinEnrollRecordJudge, type VeinEnrollRemoved, type VeinEnrollShot } from '~/utils/vein-enroll-score'
 import { loadVeinWasm } from '~/utils/vein-match'
 import { KIOSK_REMOTE_LOG_REASON } from '~/utils/kiosk-remote'
 import { appendDiag } from '~/utils/serialDiagLog'
@@ -67,6 +67,8 @@ export const VEIN_ENROLL_FINGER_WAIT_UNSUPPORTED_MS = 3_000
 export const VEIN_ENROLL_NO_CAPTURE_LIMIT = 3
 /** 撮れなかった回が続いて止めたときの文言 */
 export const VEIN_ENROLL_NO_CAPTURE_MESSAGE = '指が読み取れません。別の指 (中指か薬指) を、指先が奥に当たるまで入れて、登録し直してください'
+/** 確かめの照合が続けて不合格で止めたときの文言 ({@link VEIN_ENROLL_CONFIRM_FAIL_LIMIT}) */
+export const VEIN_ENROLL_CONFIRM_FAIL_MESSAGE = '指の置き方が毎回少し違うため、登録を確かめられませんでした。指の付け根まで奥に、まっすぐ置き直して、最初からやり直してください。'
 /** ほかの画面の登録が走っている間に登録を押した (同時に 1 つだけ) */
 export const VEIN_ENROLL_BUSY_MESSAGE = 'ほかの画面で登録の途中です。終わってから、もう一度登録してください'
 
@@ -182,7 +184,7 @@ const newTrail = (): EnrollTrail => ({ runId: crypto.randomUUID(), captured: 0, 
 
 /** メールに載せる参考 (NEAR) の上限 (サーバーの上限 100 の内) */
 const REPORT_NEAR_MAX = 50
-/** 失敗の報告に載せる撮った枚の上限 (撮る総数の上限と同じ。サーバーの枚ごとの判定の上限 20) */
+/** 失敗の報告に載せる撮った枚の上限 (撮る総数の上限と同じ。サーバーの枚ごとの判定の上限 20 の内) */
 export const REPORT_SHOT_IMAGES_MAX = VEIN_ENROLL_TOTAL_SHOTS_MAX
 
 /** 確かめの照合が続けて合格せず選ばせたまま返事が無ければ、登録しないで止める (ミリ秒) */
@@ -295,6 +297,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
   const silentAborts = new WeakSet<Error>()
   /** 「今の記録を残す」で止めた登録の Error (枠は今の記録に書き戻してあるので空けない。失敗の案内音・薬指の案内は出さない) */
   const keptOld = new WeakSet<Error>()
+  /** 止める前に今の記録を枠へ書き戻した登録の Error (枠を空けない。「今の記録を残す」と、確かめの不合格続きで止めたとき) */
+  const restoredOld = new WeakSet<Error>()
   /** 登録の終わりの、記録に入れていない確かめの撮影での今の記録 (無ければ null) と新しい記録の照合 (結果の画面の 1 行) */
   const baselineCompare = ref<VeinEnrollCompare | null>(null)
   /** 確かめの照合の間だけ値がある: 新しい記録が続けて合格した回数 (画面が「確かめ k/3」を出す) */
@@ -547,8 +551,8 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     }
     catch (e) {
       // 途中の 1 枚だけの記録・書きかけの記録はモジュールに残さない (消せなくても照合は対応表で外れる)。
-      // 「今の記録を残す」は今の記録を書き戻してあるので空けない
-      if (!keptOld.has(e as Error)) await veinSerial.syncClear(id).catch(() => {})
+      // 今の記録を書き戻して止めた (「今の記録を残す」・確かめの不合格続き) ときは空けない
+      if (!restoredOld.has(e as Error)) await veinSerial.syncClear(id).catch(() => {})
       throw e
     }
     let saved: VeinModuleRegistered
@@ -580,11 +584,13 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
    * 6 枚で組んだ記録を、確かめの照合 (1 回ずつ撮り、記録に入れない) で確かめる (Refs ippoan/alc-app-s3#390)。撮影ごとに新しい記録
    * (と今の記録) を記録全体として厳しい線で判定し、新しい記録が {@link VEIN_ENROLL_CONFIRM_STREAK} 回続けて合格したら組んだ記録を返す。
    * 外れたら、その撮影を候補に組み直す ({@link rebuildVeinEnrollRecord}。測りは記録に入れていない他の確かめの撮影)。入れても入れなくても
-   * 数え直す。撮る総数・置く回数の上限に届いたら選ばせる ({@link chooseAtLimit})
+   * 数え直す。撮る総数・置く回数の上限に届いたら選ばせる ({@link chooseAtLimit})。新しい記録が {@link VEIN_ENROLL_CONFIRM_FAIL_LIMIT}
+   * 回続けて不合格なら (組み直しが採られたら数え直す) 上限まで撮らずに止める ({@link stopConfirmFail})
    */
   async function confirmRecord(state: ConfirmState, id: number, employeeId: string, entries: readonly VeinModuleEntry[], baseline: Awaited<ReturnType<typeof loadBaseline>>, trail: EnrollTrail, scorer: VeinEnrollScorer): Promise<Uint8Array> {
     let record = await composeVeinEnrollRecord(state.kept)
     let streak = 0
+    let failStreak = 0
     confirmStreak.value = 0
     while (streak < VEIN_ENROLL_CONFIRM_STREAK) {
       if (!canTakeMore(state)) return await chooseAtLimit(state, id, record, baseline, trail, scorer)
@@ -626,12 +632,21 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
           state.kept = best!.kept
           record = best!.record
           trail.removed.set(best!.replaced, { id: best!.replaced, reason: 'self' })
+          // 記録が変わったので、続けての不合格は数え直す
+          failStreak = 0
         }
-        else state.checks.push(shot)
+        else {
+          state.checks.push(shot)
+          failStreak++
+        }
       }
-      else state.checks.push(shot)
+      else {
+        state.checks.push(shot)
+        failStreak = 0
+      }
       confirmStreak.value = streak
       showShots(n, state.kept, scorer, trail.removed, state.checks)
+      if (failStreak >= VEIN_ENROLL_CONFIRM_FAIL_LIMIT) await stopConfirmFail(state, id, baseline, trail)
     }
     const cmp = finishCompare(state, record, baseline, trail, scorer)
     baselineLine(cmp, 'new', state, trail)
@@ -665,12 +680,31 @@ export function useVeinEnroll(opts: { scope?: RequestTokenScope } = {}) {
     baselineLine(cmp, choice === 'keep_old' ? 'old' : 'none', state, trail)
     baselineCompare.value = cmp
     if (choice !== 'keep_old') return record
-    // 今の記録を残す: 撮った最後の 1 枚が枠に残っているので、今の記録を書き戻す (対応表も承認済みで入れ直す)
-    await writeVeinModuleServerRecord(veinSerial, id, baseline!.template, scope)
     trail.reason = 'keep_old'
     const err = scoreFailure(VEIN_ENROLL_KEEP_OLD_MESSAGE)
     keptOld.add(err)
+    await restoreBaseline(id, baseline!, err)
     throw err
+  }
+
+  /**
+   * 確かめの照合が {@link VEIN_ENROLL_CONFIRM_FAIL_LIMIT} 回続けて不合格: 登録しないで止める。今の記録がある人 (登録し直し) は
+   * 今の記録を枠に書き戻して残す。無い人 (初めての登録) は撮れなかったときと同じく枠を空けて終わる
+   */
+  async function stopConfirmFail(state: ConfirmState, id: number, baseline: Awaited<ReturnType<typeof loadBaseline>>, trail: EnrollTrail): Promise<never> {
+    recordVeinLine(`PC VEIN ENROLL FAIL run=${trail.runId} reason=confirm_fail kept=${state.kept.length} total=${state.tries} kept_old=${baseline === null ? 0 : 1}`)
+    trail.reason = 'confirm_fail'
+    const err = scoreFailure(VEIN_ENROLL_CONFIRM_FAIL_MESSAGE)
+    if (baseline !== null) await restoreBaseline(id, baseline, err)
+    throw err
+  }
+
+  /**
+   * 撮った最後の 1 枚が枠に残っているので、今の記録を枠に書き戻す (対応表も承認済みで入れ直す)。`err` で止めるときに枠を空けない印を付ける
+   */
+  async function restoreBaseline(id: number, baseline: NonNullable<Awaited<ReturnType<typeof loadBaseline>>>, err: Error): Promise<void> {
+    await writeVeinModuleServerRecord(veinSerial, id, baseline.template, scope)
+    restoredOld.add(err)
   }
 
   /**
