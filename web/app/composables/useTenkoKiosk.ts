@@ -19,6 +19,7 @@ import { useStepLog } from '~/utils/page-log'
 import { reportApiFailure } from '~/utils/equipment-failure-report'
 import type { KioskFailureType } from '~/utils/equipment-failure-report'
 import { isInPersonTenkoMethod, isResumableInAutoTab } from '~/utils/tenko-type'
+import { tenkoPhase, isTenkoPhaseOpenInterrupt } from '~/utils/tenko-phase'
 import { currentLocation } from '~/composables/useGpsFix'
 import {
   PREVIEW_EMPLOYEE_ID, PREVIEW_EMPLOYEE_NAME, previewCarryingItems, previewSchedule, previewSession,
@@ -374,14 +375,16 @@ export function useTenkoKiosk(options?: {
   async function _fetchResumableSessions(empId: string): Promise<{ resumable: TenkoSession[], interrupted: TenkoSession[] }> {
     let found: TenkoSession[]
     try {
-      found = (await listTenkoSessions({ employee_id: empId, status: 'interrupted' })).sessions
+      // 段階で絞る (中断中・再開済み。古いサーバーは無視するので下で段階で選る)
+      found = (await listTenkoSessions({ employee_id: empId, status: 'interrupted', phase: 'interrupted,resumed_waiting' })).sessions
     } catch {
       return { resumable: [], interrupted: [] }
     }
     const byStartedDesc = (a: TenkoSession, b: TenkoSession) => (b.started_at ?? '').localeCompare(a.started_at ?? '')
     // まだ続き (子) が無い中断だけ。タブと点呼の方法を合わせる (自動点呼のタブで遠隔点呼の中断を拾わない。`isResumableInAutoTab`)。
-    // 運行管理者が中断のまま終えたもの (`interrupt_closed_at`) は出さない (Refs yhonda-ohishi-alc/alc-app#676)
-    const open = found.filter(s => s.status === 'interrupted' && !s.child_session_id && !s.interrupt_closed_at && isResumableInAutoTab(s))
+    // 運行管理者が中断のまま終えたもの・子で続けたものは出さない。段階 (`tenkoPhase`) が中断中か再開済みのものだけ
+    // (Refs yhonda-ohishi-alc/alc-app#676)
+    const open = found.filter(s => isTenkoPhaseOpenInterrupt(tenkoPhase(s)) && isResumableInAutoTab(s))
     // 運行管理者が再開した中断は「続きから再開」(アルコール測定済みでも子で続けられる)、まだ再開していなければ
     // 「中断中 (再開待ち)」。運転者が続け済み (古い作りで `resume_identity_method` が入った) のものはどちらにも出さない
     return {
@@ -946,10 +949,11 @@ export function useTenkoKiosk(options?: {
    * 体温・血圧の中断の画面で乗務員が「遠隔点呼へ移行」を選んだ (Refs yhonda-ohishi-alc/alc-app#676)。
    * サーバーが同じセッションのまま遠隔点呼へ切り替え、自己申告の段から遠隔点呼で続ける。
    * 理由の語はサーバーが自分で切り替えるときと同じ規則 (血圧の項目があれば血圧の語) で選ぶ。
-   * **送れなければ中断のまま** (赤字 1 行)
+   * **送れなければ中断のまま** (赤字 1 行)。サーバーは中断中 (段階 `interrupted`) だけを受け、中断で終了・再開済み・
+   * 子で続けた中断は 409 `session_interrupted` で断るので、それらは送らない
    */
   async function escalateVitalsToRemote() {
-    if (!awaitingVitalsResume.value) return
+    if (!awaitingVitalsResume.value || tenkoPhase(session.value!) !== 'interrupted') return
     const id = session.value!.id
     // 体温・血圧の中断 (`isVitalsInterrupted`) なので安全判定の項目は必ずある
     const failed = session.value!.safety_judgment!.failed_items

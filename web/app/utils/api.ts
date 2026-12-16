@@ -3403,12 +3403,28 @@ export function apiErrorCode(e: unknown): string | null {
 }
 
 /**
+ * 中断の点呼 (中断中・再開済み・子で続けた・中断で終了) を取消・遠隔点呼へ移行しようとしたときの文言
+ * (サーバーの 409 `session_interrupted`。Refs yhonda-ohishi-alc/alc-app#676)。一覧を引いた後に別の端末で中断された、
+ * といった行き違いで起きる。中断の点呼は取消さず「再開」か「中断で終了」で扱う
+ */
+export const SESSION_INTERRUPTED_MESSAGE
+  = 'この点呼は中断されているため取り消せません。再開するか「中断で終了」にしてください (画面を更新すると最新の状態が出ます)'
+
+/** コードだけで本文の文言が無い (または画面の文言で出したい) 4xx の表示用文言 */
+const API_ERROR_CODE_MESSAGES: Record<string, string> = {
+  session_interrupted: SESSION_INTERRUPTED_MESSAGE,
+}
+
+/**
  * {@link parseApiErrorBody} の `message` (表示用文言) だけを取り出す。読めなければ `null`
  * (指静脈テンプレート登録の 422 表示用、Refs ippoan/rust-alc-api#678)。
+ * {@link API_ERROR_CODE_MESSAGES} にあるコード (409 `session_interrupted` 等) は画面の文言を優先する
  */
 export function apiErrorMessage(e: unknown): string | null {
   const body = parseApiErrorBody(e)
-  return body && typeof body.message === 'string' ? body.message : null
+  if (!body) return null
+  if (typeof body.error === 'string' && Object.hasOwn(API_ERROR_CODE_MESSAGES, body.error)) return API_ERROR_CODE_MESSAGES[body.error]!
+  return typeof body.message === 'string' ? body.message : null
 }
 
 // --- レコード ---

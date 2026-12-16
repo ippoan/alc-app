@@ -22,7 +22,7 @@ import { isKeyDeviceId } from '~/utils/device-name'
 import { tenkoMethodLabel, tenkoTypeLabel } from '~/utils/tenko-type'
 import { formatVehicleNumber } from '~/utils/vehicle-number'
 import { isTenkoAborted } from '~/utils/tenko-status'
-import { isManagerResumed } from '~/composables/useTenkoKiosk'
+import { tenkoPhase, tenkoPhaseLabel } from '~/utils/tenko-phase'
 import { jstTodayDate } from '~/utils/jst'
 import { uniqueTenkoLocation } from '~/utils/tenko-location'
 import { IDENTITY_METHOD, IT_TENKO_METHOD, NORMAL_TENKO_METHOD } from '~/utils/it-tenko'
@@ -195,14 +195,26 @@ interface SessionRow {
  * 画面が途中で止まった・離れた・読み込み直された回 (2026-11-13 の実例は体温の後で止まり、
  * 4 分後の読み込み直しで消えた)。ハブにアルコールが届いているかで、どこまで進んだかを分ける。
  */
+/** 行の点呼の段階 (点呼が結ばれていない行は status だけで決める) */
+function rowPhase(row: SessionRow) {
+  return tenkoPhase({ ...row.session, status: row.tenkoSessionStatus ?? '' })
+}
+
 /**
  * 中断中・中止・取消の点呼の表示名。それ以外 (進行中・完了等) は null。中止は取消のうち理由がアルコール検知・日常点検異常のもの。
- * 中断は運行管理者が確認済み ({@link isManagerResumed}) なら「中断 (管理者確認済み)」、まだなら「中断中」(Refs #676)
+ * 中断は段階の名前 (中断中・再開済み・再開して続けた・中断で終了。`tenkoPhase`。Refs #676)。点呼が結ばれていない行は status だけで決める
  */
 function stoppedLabel(row: SessionRow): string | null {
-  if (row.tenkoSessionStatus === 'interrupted') return row.session && isManagerResumed(row.session) ? '中断 (管理者確認済み)' : '中断中'
+  if (row.tenkoSessionStatus === 'interrupted') return tenkoPhaseLabel(rowPhase(row))
   if (row.tenkoSessionStatus === 'cancelled') return isTenkoAborted(row.tenkoSessionStatus, row.tenkoCancelReason) ? '中止' : '取消'
   return null
+}
+
+/** 札の色: 運行管理者の対応が要る中断 (中断中) と中止・取消は橙、済んだ中断 (再開済み・続けた・中断で終了) は灰色 */
+function stoppedTone(row: SessionRow): string {
+  return row.tenkoSessionStatus === 'interrupted' && rowPhase(row) !== 'interrupted'
+    ? 'bg-gray-100 text-gray-600'
+    : 'bg-orange-100 text-orange-800'
 }
 
 function incompleteReason(row: SessionRow): string | null {
@@ -1016,7 +1028,7 @@ defineExpose({ refresh: load })
                     <span v-if="row.tenkoType === 'pre_operation' || row.tenkoType === 'post_operation'" class="ml-1 text-xs text-gray-500 whitespace-nowrap" data-testid="hub-tenko-type">{{ tenkoTypeLabel(row.tenkoType) }}</span>
                   </template>
                   <template v-if="stoppedLabel(row)">
-                    <span class="ml-1 px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap" :class="stoppedLabel(row) === '中断 (管理者確認済み)' ? 'bg-gray-100 text-gray-600' : 'bg-orange-100 text-orange-800'" data-testid="hub-tenko-stopped">{{ stoppedLabel(row) }}</span>
+                    <span class="ml-1 px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap" :class="stoppedTone(row)" data-testid="hub-tenko-stopped">{{ stoppedLabel(row) }}</span>
                     <div v-if="row.tenkoCancelReason" class="mt-1 text-xs text-orange-700" data-testid="hub-tenko-stop-reason">理由: {{ row.tenkoCancelReason }}</div>
                   </template>
                 </td>

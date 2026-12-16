@@ -76,6 +76,27 @@ describe('TenkoSessionActions', () => {
     w.unmount()
   })
 
+  it('★ 子の点呼で続けた親は「再開して続けた」だけを出す (再開・中断で終了・キャンセル・中断は出さない。Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+    for (const session of [
+      { resumed_by_name: '運行 太郎', resume_identity_method: null, interrupt_closed_at: null, interrupt_closed_by_name: null, child_session_id: 'c1' },
+      // サーバーが段階を返せばそれに従う (子の id が応答に無くても)
+      { resumed_by_name: '運行 太郎', resume_identity_method: null, interrupt_closed_at: null, interrupt_closed_by_name: null, phase: 'continued' as const },
+    ]) {
+      const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted', session } })
+      expect(w.find('[data-testid="tenko-session-continued"]').text()).toBe('再開して続けた')
+      expect(w.findAll('button')).toHaveLength(0)
+      w.unmount()
+    }
+  })
+
+  it('判定待ちは中断・キャンセルを出す (取消せる段階)', async () => {
+    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'judgment_pending' } })
+    expect(btn(w, '中断')).toBeDefined()
+    expect(btn(w, 'キャンセル')).toBeDefined()
+    expect(btn(w, '再開')).toBeUndefined()
+    w.unmount()
+  })
+
   it('再開されていない中断・運転者が続け済みの中断・進行中の点呼は今まで通り', async () => {
     for (const session of [null, { resumed_by_name: null, resume_identity_method: null }, { resumed_by_name: '運行 太郎', resume_identity_method: 'vein' as const }]) {
       const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted', session } })
@@ -403,7 +424,8 @@ describe('TenkoSessionActions — 中断で終了 (Refs yhonda-ohishi-alc/alc-ap
     await closeBtn(w).trigger('click')
     await flush()
     expect(listSessionsMock).toHaveBeenCalledTimes(1)
-    expect(listSessionsMock).toHaveBeenCalledWith({ status: 'interrupted', per_page: 100 }, 'tenko-monitor')
+    // 中断で終了したものだけを引く (Refs yhonda-ohishi-alc/alc-app#676)
+    expect(listSessionsMock).toHaveBeenCalledWith({ status: 'interrupted', phase: 'interrupt_closed', per_page: 100 }, 'tenko-monitor')
     expect(optionValues(w, 'close-reason-options')).toEqual(['体温・収縮期血圧が許容外', VITALS_CANCEL_REASON_DEFAULT, '新しい理由', '古い理由', '時刻なし'])
     expect(optionValues(w, 'close-alternative-options')).toEqual([VITALS_CANCEL_ALTERNATIVE_DEFAULT, '新しい措置', '古い措置', '時刻なし措置'])
     // 欄と候補は行ごとに結ぶ (同じ画面に何行も並ぶ)

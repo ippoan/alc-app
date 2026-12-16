@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { tenkoStatusLabel, tenkoStageLabel, isTenkoSessionFinished, isTenkoAborted } from '~/utils/tenko-status'
+import { tenkoStatusLabel, tenkoStageLabel, isTenkoAborted } from '~/utils/tenko-status'
 
 describe('tenkoStatusLabel', () => {
   it('既知の status を日本語にする', () => {
@@ -31,13 +31,6 @@ describe('tenkoStageLabel (中断した段。Refs yhonda-ohishi-alc/alc-app#676)
   it('それ以外は status の表示名、知らない値は生のまま', () => {
     expect(tenkoStageLabel('judgment_pending')).toBe('判定待ち')
     expect(tenkoStageLabel('who_knows')).toBe('who_knows')
-  })
-})
-
-describe('isTenkoSessionFinished', () => {
-  it('完了・取消・中断だけが終わった点呼', () => {
-    expect(['completed', 'cancelled', 'interrupted'].map(isTenkoSessionFinished)).toEqual([true, true, true])
-    expect(['identity_verified', 'alcohol_testing', 'judgment_pending'].map(isTenkoSessionFinished)).toEqual([false, false, false])
   })
 })
 

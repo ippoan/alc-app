@@ -388,6 +388,10 @@ path = "app/utils/tenko-status.ts"
 branches = true
 
 [[files]]
+path = "app/utils/tenko-phase.ts"
+branches = true
+
+[[files]]
 path = "app/utils/it-tenko.ts"
 branches = true
 

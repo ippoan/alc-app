@@ -3,10 +3,9 @@
  * 運行管理者の確認待ちの中断 (Refs #676)。運行管理者の画面の点呼タブのいちばん上に置く。
  *
  * 中断した点呼のうち、運行管理者がまだ確認していない (再開の理由と氏名を入れて「再開」していない) ものを目立たせて出す。
- * 判定は {@link isUnconfirmedInterrupt}: status が interrupted で、再開の子の点呼を作っておらず (`child_session_id` が無い)、
- * 運行管理者の確認済み ({@link isManagerResumed}: `resumed_by_name` があり本人確認の方法が空) でなく、
- * 運行管理者が中断のまま終えていない (`interrupt_closed_at` が無い) もの。
- * 再開の子の点呼は親の `resumed_by_name` と本人確認の方法を写すので、子がまた中断すると氏名はあっても未確認になる。
+ * 判定は点呼の段階 (`tenkoPhase`) が「中断中」(`interrupted`) のもの: 中断で終了・子で続けた・運行管理者が再開済みは出さない。
+ * 再開の子の点呼は親の `resumed_by_name` と本人確認の方法を写すので、子がまた中断すると氏名はあっても未確認 (中断中) になる。
+ * 一覧は段階で絞って引く (`phase=interrupted`。終わった中断がたまって古い確認待ちが落ちないように)。古いサーバーは絞らないので画面でも選る。
  *
  * 0 件なら枠ごと出さない。1 分ごとに引き直し、行の操作が済んだら引き直して親へ `changed` を出す
  * (親は点呼の要約と一覧を引き直す)。送り方は `'tenko-monitor'` (運行管理者席の鍵でも通る口)。
@@ -15,7 +14,7 @@ import type { TenkoSession } from '~/types'
 import { getEmployees, listTenkoSessions } from '~/utils/api'
 import { tenkoMethodLabel, tenkoTypeLabel } from '~/utils/tenko-type'
 import { tenkoStageLabel } from '~/utils/tenko-status'
-import { isManagerResumed } from '~/composables/useTenkoKiosk'
+import { tenkoPhase, isTenkoPhaseAwaitingManager } from '~/utils/tenko-phase'
 import { failedItemLabels } from '~/utils/safety-judgment'
 
 /** 引き直しの間隔 */
@@ -27,9 +26,9 @@ const sessions = ref<TenkoSession[]>([])
 const error = ref<string | null>(null)
 const employees = ref<Record<string, { name: string, code: string | null }>>({})
 
-/** 確認待ちの中断か (status が interrupted・再開の子の点呼を作っていない・運行管理者の確認済みでない・中断で終了していない) */
+/** 確認待ちの中断か (段階が中断中) */
 function isUnconfirmedInterrupt(s: TenkoSession): boolean {
-  return s.status === 'interrupted' && !s.child_session_id && !isManagerResumed(s) && !s.interrupt_closed_at
+  return isTenkoPhaseAwaitingManager(tenkoPhase(s))
 }
 
 /** 確認待ち ({@link isUnconfirmedInterrupt})。中断した時刻の古い順 */
@@ -67,7 +66,7 @@ async function loadEmployees() {
 
 async function refresh() {
   try {
-    sessions.value = (await listTenkoSessions({ status: 'interrupted', per_page: 50 }, 'tenko-monitor')).sessions
+    sessions.value = (await listTenkoSessions({ status: 'interrupted', phase: 'interrupted', per_page: 50 }, 'tenko-monitor')).sessions
     error.value = null
   }
   catch (e) {

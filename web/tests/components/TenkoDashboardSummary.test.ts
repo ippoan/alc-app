@@ -2,6 +2,7 @@
 // まだ始めていない予定は予定管理と同じ deleteSchedule、点呼を始めた予定は削除できない
 // (worker が 404) ので cancelTenkoSession でその点呼を取り消す。どちらも運行管理者席の鍵で送り、
 // 済んだら表を読み直す。失敗は押した表のすぐ上に出す (一番上は取得の失敗用)。
+import { SESSION_INTERRUPTED_MESSAGE } from '~/utils/api'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 
@@ -204,6 +205,15 @@ describe('TenkoDashboardSummary 期限超過の始めた予定は点呼を取り
     w.unmount()
   })
 
+  it('行き違いで中断された点呼の 409 session_interrupted は読める文言で出す (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+    m.cancelTenkoSession.mockRejectedValue(new Error('API エラー (409): {"error":"session_interrupted"}'))
+    const w = await mountWithOverdue()
+    await w.get('[data-testid="overdue-delete"]').trigger('click')
+    await flush()
+    expect(w.get('[data-testid="overdue-error"]').text()).toBe(SESSION_INTERRUPTED_MESSAGE)
+    w.unmount()
+  })
+
   it('Error でない失敗は「取消エラー」、次に押したら前の失敗は消える', async () => {
     m.cancelTenkoSession.mockRejectedValueOnce('x')
     const w = await mountWithOverdue()
@@ -267,31 +277,33 @@ describe('TenkoDashboardSummary 期限超過の予定の状態', () => {
     w.unmount()
   })
 
-  it('中断している点呼は「中断中」を橙で出す (打ち切った中断は「中断で終了」、他は status の表示名)', async () => {
+  it('中断している点呼は段階の名前で出し、終わっていない中断 (中断中・再開済み) は橙 (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
     const closed = { ...started, id: 's2', consumed_by_session_id: 'sess-2' }
     const judging = { ...started, id: 's3', consumed_by_session_id: 'sess-3' }
-    m.getTenkoDashboard.mockResolvedValue(dash([started, closed, judging]))
+    const resumed = { ...started, id: 's4', consumed_by_session_id: 'sess-4' }
+    m.getTenkoDashboard.mockResolvedValue(dash([started, closed, judging, resumed]))
     m.getTenkoSession.mockImplementation(async (id: string) => ({
       'sess-1': { id, status: 'interrupted', interrupt_closed_at: null },
       'sess-2': { id, status: 'interrupted', interrupt_closed_at: '2026-07-15T09:00:00Z' },
       'sess-3': { id, status: 'judgment_pending' },
+      'sess-4': { id, status: 'interrupted', phase: 'resumed_waiting' },
     })[id])
     const w = await mountWithOverdue()
     const cells = w.findAll('[data-testid="overdue-state"]')
-    expect(cells.map(c => c.text())).toEqual(['中断中', '中断で終了', '判定待ち'])
-    expect(cells[0]!.classes()).toContain('text-orange-600')
+    expect(cells.map(c => c.text())).toEqual(['中断中', '中断で終了', '判定待ち', '再開済み'])
+    expect(cells.map(c => c.classes().includes('text-orange-600'))).toEqual([true, false, false, true])
     expect(cells[1]!.classes()).toContain('text-red-800')
     expect(m.getTenkoSession).toHaveBeenCalledWith('sess-1', 'tenko-monitor')
-    // 行ごとのボタン: 中断中・判定待ちは「取消」、中断で終了は出さない
+    // 行ごとのボタン: 取消せる段階 (判定待ち) だけ「取消」。中断 (中断中・再開済み・中断で終了) は出さない — ユーザー決定 2026-12-16
     const buttons = w.findAll('tbody tr').map(tr => tr.find('[data-testid="overdue-delete"]'))
-    expect(buttons.map(b => b.exists() ? b.text() : null)).toEqual(['取消', null, '取消'])
+    expect(buttons.map(b => b.exists() ? b.text() : null)).toEqual([null, null, '取消', null])
     w.unmount()
   })
 
   it('終わった点呼・中断で終了した点呼の行には操作のボタンを出さない (行ごと)', async () => {
     const row = (n: number) => ({ ...started, id: `s${n}`, consumed_by_session_id: `sess-${n}` })
     m.getTenkoDashboard.mockResolvedValue(dash([
-      row(1), row(2), row(3), row(4), row(5), row(6), { ...overdue, id: 's7' },
+      row(1), row(2), row(3), row(4), row(5), row(6), { ...overdue, id: 's7' }, row(8),
     ]))
     m.getTenkoSession.mockImplementation(async (id: string) => {
       if (id === 'sess-5') throw new Error('404')
@@ -301,16 +313,18 @@ describe('TenkoDashboardSummary 期限超過の予定の状態', () => {
         'sess-3': { id, status: 'interrupted', interrupt_closed_at: '2026-07-15T09:00:00Z' },
         'sess-4': { id, status: 'interrupted', interrupt_closed_at: null },
         'sess-6': { id, status: 'judgment_pending' },
+        'sess-8': { id, status: 'medical_pending' },
       } as Record<string, unknown>)[id]
     })
     const w = await mountWithOverdue()
     const rows = w.findAll('tbody tr')
     expect(rows.map(tr => tr.get('[data-testid="overdue-state"]').text()))
-      .toEqual(['完了', 'キャンセル', '中断で終了', '中断中', '—', '判定待ち', '未開始'])
+      .toEqual(['完了', 'キャンセル', '中断で終了', '中断中', '—', '判定待ち', '未開始', '医療測定待ち'])
+    // 中断中も取消さない (ユーザー決定 2026-12-16)。取れなかった点呼は今までどおり「取消」
     expect(rows.map((tr) => {
       const b = tr.find('[data-testid="overdue-delete"]')
       return b.exists() ? b.text() : null
-    })).toEqual([null, null, null, '取消', '取消', '取消', '削除'])
+    })).toEqual([null, null, null, null, '取消', '取消', '削除', '取消'])
     w.unmount()
   })
 

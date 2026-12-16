@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
+import { SESSION_INTERRUPTED_MESSAGE } from '~/utils/api'
 import TenkoSessionMonitor from '~/components/TenkoSessionMonitor.vue'
 
 // 「点呼記録」タブを廃止し、CSV 出力をここへ移植する (Refs #238, ippoan/alc-app-s3#135)
@@ -15,16 +16,22 @@ const resumeTenkoSessionMock = vi.fn(async () => ({}) as any)
 const cancelTenkoSessionMock = vi.fn(async () => ({}) as any)
 const findTenkoRecordForSessionMock = vi.fn(async (..._args: any[]) => null as any)
 
-vi.mock('~/utils/api', () => ({
-  listTenkoSessions: (...args: any[]) => listTenkoSessionsMock(...args),
-  getEmployees: (...args: any[]) => getEmployeesMock(...args),
-  downloadTenkoRecordsCsv: (...args: any[]) => downloadTenkoRecordsCsvMock(...args),
-  getMeasurement: (...args: any[]) => getMeasurementMock(...args),
-  interruptTenkoSession: (...args: any[]) => interruptTenkoSessionMock(...args),
-  resumeTenkoSession: (...args: any[]) => resumeTenkoSessionMock(...args),
-  cancelTenkoSession: (...args: any[]) => cancelTenkoSessionMock(...args),
-  findTenkoRecordForSession: (...args: any[]) => findTenkoRecordForSessionMock(...args),
-}))
+vi.mock('~/utils/api', async (orig) => {
+  // 失敗の文言の読み方は実物 (409 session_interrupted の文言を確かめる)
+  const { apiErrorMessage, SESSION_INTERRUPTED_MESSAGE } = await orig<typeof import('~/utils/api')>()
+  return {
+    apiErrorMessage,
+    SESSION_INTERRUPTED_MESSAGE,
+    listTenkoSessions: (...args: any[]) => listTenkoSessionsMock(...args),
+    getEmployees: (...args: any[]) => getEmployeesMock(...args),
+    downloadTenkoRecordsCsv: (...args: any[]) => downloadTenkoRecordsCsvMock(...args),
+    getMeasurement: (...args: any[]) => getMeasurementMock(...args),
+    interruptTenkoSession: (...args: any[]) => interruptTenkoSessionMock(...args),
+    resumeTenkoSession: (...args: any[]) => resumeTenkoSessionMock(...args),
+    cancelTenkoSession: (...args: any[]) => cancelTenkoSessionMock(...args),
+    findTenkoRecordForSession: (...args: any[]) => findTenkoRecordForSessionMock(...args),
+  }
+})
 
 // ログイン中の利用者 (実物の useAuth().user は readonly なのでテストでは差し替える)
 const authUser = ref<{ name: string } | null>(null)
@@ -396,15 +403,74 @@ describe('TenkoSessionMonitor — 取り消し・中断・再開は席の鍵 (te
     wrapper.unmount()
   })
 
-  it('一括キャンセルも tenko-monitor を渡す', async () => {
+  it('一括キャンセルも tenko-monitor を渡す。中断の行は選べず、送らない (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
     const wrapper = await mountMonitor()
+    const rows = wrapper.findAll('tbody > tr')
+    expect(rows[0]!.find('input[type="checkbox"]').exists()).toBe(true)
+    expect(rows[1]!.find('input[type="checkbox"]').exists()).toBe(false)
     await wrapper.find('thead input[type="checkbox"]').setValue(true)
     const bulk = wrapper.findAll('button').find(b => b.text().includes('一括キャンセル'))
     expect(bulk).toBeTruthy()
     await bulk!.trigger('click')
     await flush()
     expect(cancelTenkoSessionMock).toHaveBeenCalledWith('s-run', { reason: '' }, 'tenko-monitor')
-    expect(cancelTenkoSessionMock).toHaveBeenCalledWith('s-stop', { reason: '' }, 'tenko-monitor')
+    expect(cancelTenkoSessionMock).not.toHaveBeenCalledWith('s-stop', expect.anything(), expect.anything())
+    wrapper.unmount()
+  })
+
+  it('一括キャンセルは 1 件の失敗で残りを止めず、失敗の件数と理由を出す', async () => {
+    const JUDGING = { ...SESSION_NORMAL, id: 's-judge', status: 'judgment_pending' }
+    const RUNNING2 = { ...SESSION_NORMAL, id: 's-run2', status: 'alcohol_testing' }
+    listTenkoSessionsMock.mockResolvedValue({ sessions: [RUNNING, JUDGING, RUNNING2], total: 3, page: 1, per_page: 20 })
+    cancelTenkoSessionMock.mockImplementation((async (id: string) => {
+      if (id === 's-run') throw new Error('API エラー (409): {"error":"session_interrupted"}')
+      if (id === 's-judge') throw 'x'
+      return {}
+    }) as any)
+    const wrapper = await mountMonitor()
+    await wrapper.find('thead input[type="checkbox"]').setValue(true)
+    await wrapper.findAll('button').find(b => b.text().includes('一括キャンセル'))!.trigger('click')
+    await flush()
+    expect(cancelTenkoSessionMock).toHaveBeenCalledTimes(3)
+    expect(wrapper.text()).toContain(`2 件を取り消せませんでした: ${SESSION_INTERRUPTED_MESSAGE}`)
+    cancelTenkoSessionMock.mockImplementation(async () => ({}) as any)
+    wrapper.unmount()
+  })
+
+  it('一括キャンセルの失敗が Error でも本文が読めなければその文言、Error でなければ「一括キャンセルエラー」', async () => {
+    cancelTenkoSessionMock.mockRejectedValueOnce(new Error('network down'))
+    const wrapper = await mountMonitor()
+    await wrapper.find('thead input[type="checkbox"]').setValue(true)
+    await wrapper.findAll('button').find(b => b.text().includes('一括キャンセル'))!.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('1 件を取り消せませんでした: network down')
+    cancelTenkoSessionMock.mockRejectedValueOnce('x')
+    await wrapper.find('thead input[type="checkbox"]').setValue(true)
+    await wrapper.findAll('button').find(b => b.text().includes('一括キャンセル'))!.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('1 件を取り消せませんでした: 一括キャンセルエラー')
+    wrapper.unmount()
+  })
+
+  it('状態の札: 中断は段階の名前と色 (中断中・再開済みは橙、続けた・中断で終了は灰色)', async () => {
+    listTenkoSessionsMock.mockResolvedValue({
+      sessions: [
+        { ...SESSION_NORMAL, id: 'p-a', status: 'interrupted' },
+        { ...SESSION_NORMAL, id: 'p-b', status: 'interrupted', resumed_by_name: '鈴木', resume_identity_method: null },
+        { ...SESSION_NORMAL, id: 'p-c', status: 'interrupted', child_session_id: 'child-1' },
+        { ...SESSION_NORMAL, id: 'p-d', status: 'interrupted', interrupt_closed_at: '2026-12-15T01:00:00Z' },
+        { ...SESSION_NORMAL, id: 'p-ok', status: 'completed' },
+        { ...SESSION_NORMAL, id: 'p-x', status: 'cancelled' },
+        { ...SESSION_NORMAL, id: 'p-r', status: 'medical_pending' },
+      ],
+      total: 7, page: 1, per_page: 20,
+    })
+    const wrapper = await mountMonitor()
+    const badges = wrapper.findAll('tbody > tr').map(tr => tr.findAll('td')[5]!.find('span'))
+    expect(badges.map(b => b.text())).toEqual(['中断中', '再開済み', '再開して続けた', '中断で終了', '完了', 'キャンセル', '医療測定待ち'])
+    expect(badges.map(b => b.classes().find(c => c.startsWith('bg-')))).toEqual([
+      'bg-orange-100', 'bg-orange-100', 'bg-gray-100', 'bg-gray-100', 'bg-green-100', 'bg-red-100', 'bg-yellow-100',
+    ])
     wrapper.unmount()
   })
 })

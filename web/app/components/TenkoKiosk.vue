@@ -9,7 +9,7 @@ import type { PunchCardKind } from '~/utils/card-kind'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 import { tenkoTypeLabel, isBpInPersonSession } from '~/utils/tenko-type'
 import { PREVIEW_MEDICAL } from '~/utils/tenko-preview'
-import { isTenkoSessionFinished } from '~/utils/tenko-status'
+import { tenkoPhase, isTenkoPhaseCancellable } from '~/utils/tenko-phase'
 import type { LicenseExpiryStatus } from '~/utils/license'
 import { VEIN_NO_MATCH_MESSAGE, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
 import { reportApiFailure, reportFailure } from '~/utils/equipment-failure-report'
@@ -496,12 +496,12 @@ async function cancelAndReset(reason: string): Promise<void> {
 
 /**
  * 「最初からやり直す」: 途中の点呼は取り消してから最初の画面へ (残すと次にかざしたとき続きから再開になる)。
- * 点呼が無い・終わっている・判定待ち (IT点呼はサーバーが乗務員の取消を拒む。遠隔は「運行管理者が出ないので
- * 点呼をやめる」が受け持つ) のときは取り消さずに戻るだけ
+ * 点呼が無い・取消せない (終わっている・中断。中断の取消はサーバーが 409 で断る)・判定待ち (IT点呼はサーバーが
+ * 乗務員の取消を拒む。遠隔は「運行管理者が出ないので点呼をやめる」が受け持つ) のときは取り消さずに戻るだけ
  */
 function restartFromBeginning(): void {
   const s = session.value
-  if (!s || isTenkoSessionFinished(s.status) || s.status === 'judgment_pending') {
+  if (!s || !isTenkoPhaseCancellable(tenkoPhase(s)) || s.status === 'judgment_pending') {
     handleReset()
     return
   }

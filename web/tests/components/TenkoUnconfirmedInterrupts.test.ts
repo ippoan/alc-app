@@ -64,10 +64,13 @@ describe('TenkoUnconfirmedInterrupts', () => {
       // 運行管理者が中断のまま終えた (③ 中止で自動で終えたものは氏名なし)
       session({ id: 'd', interrupt_closed_at: '2026-12-15T01:00:00Z', interrupt_closed_by_name: '鈴木' }),
       session({ id: 'e', interrupt_closed_at: '2026-12-15T01:00:00Z', interrupt_closed_by_name: null }),
+      // サーバーが段階を返せばそれに従う (子の id が応答に無くても、続けた親は出さない)
+      session({ id: 'f', phase: 'continued' }),
     ]))
     const w = await mountSuspended(TenkoUnconfirmedInterrupts)
     await flush()
-    expect(listTenkoSessionsMock).toHaveBeenCalledWith({ status: 'interrupted', per_page: 50 }, 'tenko-monitor')
+    // 段階で絞って引く (古いサーバーは無視するので画面でも選る)
+    expect(listTenkoSessionsMock).toHaveBeenCalledWith({ status: 'interrupted', phase: 'interrupted', per_page: 50 }, 'tenko-monitor')
     expect(w.find('[data-testid="unconfirmed-interrupts"]').exists()).toBe(false)
     w.unmount()
   })

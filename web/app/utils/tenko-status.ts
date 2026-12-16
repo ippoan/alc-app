@@ -48,12 +48,6 @@ export function tenkoStageLabel(s: string): string {
   return TENKO_STAGE_LABELS[s as TenkoSessionStatus] ?? tenkoStatusLabel(s)
 }
 
-/** 終わった点呼 (完了・取消・中断)。運行管理者の操作ボタンとキオスクの「最初からやり直す」の取消が使う */
-const FINISHED_TENKO_STATUSES: readonly string[] = ['completed', 'cancelled', 'interrupted']
-export function isTenkoSessionFinished(s: string): boolean {
-  return FINISHED_TENKO_STATUSES.includes(s)
-}
-
 /**
  * 中止 (再開できない・乗務員の側の理由で止めた) として扱う取消の理由。サーバーの cancel_reason と同じ文字列 (Refs #983)。
  * サーバー (alc-measurements-worker) は中止も取消も status = 'cancelled' で保存し、理由で見分ける:

@@ -1054,6 +1054,11 @@ describe('TenkoKiosk — 「最初からやり直す」は途中の点呼を取�
     ['完了', { id: 'sess-1', status: 'completed' }],
     ['取消', { id: 'sess-1', status: 'cancelled' }],
     ['中断', { id: 'sess-1', status: 'interrupted' }],
+    // 中断の 4 つはどれもサーバーが 409 session_interrupted で断る (Refs yhonda-ohishi-alc/alc-app#676)
+    ['再開済みの中断', { id: 'sess-1', status: 'interrupted', resumed_by_name: '鈴木' }],
+    ['子で続けた親', { id: 'sess-1', status: 'interrupted', child_session_id: 'sess-2' }],
+    ['中断で終了', { id: 'sess-1', status: 'interrupted', interrupt_closed_at: '2026-12-16T00:00:00Z' }],
+    ['サーバーの段階が子で続けた親', { id: 'sess-1', status: 'interrupted', phase: 'continued' }],
   ] as const)('%s のときは取り消さずに最初の画面へ戻るだけ', async (_, s) => {
     session.value = s ? { ...s } : null
     const { cancelTenkoSession } = await import('~/utils/api')

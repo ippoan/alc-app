@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { TenkoSession, TenkoSessionFilter, TenkoRecordFilter, TenkoType, ApiEmployee, ApiMeasurement } from '~/types'
-import { tenkoStatusLabel } from '~/utils/tenko-status'
-import { listTenkoSessions, cancelTenkoSession, getEmployees, downloadTenkoRecordsCsv, getMeasurement } from '~/utils/api'
+import { tenkoPhase, tenkoSessionStateLabel, isTenkoPhaseCancellable, isTenkoPhaseOpenInterrupt } from '~/utils/tenko-phase'
+import { listTenkoSessions, cancelTenkoSession, apiErrorMessage, getEmployees, downloadTenkoRecordsCsv, getMeasurement } from '~/utils/api'
 import { tenkoMethodLabel, tenkoTypeLabel } from '~/utils/tenko-type'
 import { alcoholResultClass, alcoholResultLabel } from '~/utils/alcohol'
 import { expiryTone, EXPIRY_TONE_CLASS, checkLicenseExpiryFromString, type ExpiryTone } from '~/utils/license'
@@ -96,7 +96,11 @@ function onActionError(message: string) {
 const selectedIds = ref<Set<string>>(new Set())
 const isBulkCancelling = ref(false)
 
-const cancellableSessions = computed(() => sessions.value.filter(s => !['completed', 'cancelled'].includes(s.status)))
+/** 取消せる点呼 (進行中・判定待ち)。中断 (中断中・再開済み・子で続けた・中断で終了) は選べない (サーバーも 409 で断る) */
+function isCancellable(s: TenkoSession): boolean {
+  return isTenkoPhaseCancellable(tenkoPhase(s))
+}
+const cancellableSessions = computed(() => sessions.value.filter(isCancellable))
 const allCancellableSelected = computed(
   () => cancellableSessions.value.length > 0 && cancellableSessions.value.every(s => selectedIds.value.has(s.id))
 )
@@ -124,12 +128,17 @@ async function handleBulkCancel() {
   isBulkCancelling.value = true
   error.value = null
   try {
-    await Promise.all([...selectedIds.value].map(id => cancelTenkoSession(id, { reason: '' }, 'tenko-monitor')))
+    // 選んだ後に段階が変わった行 (引き直しで中断になった等) は送らない。1 件の失敗で残りを止めない
+    const ids = cancellableSessions.value.filter(s => selectedIds.value.has(s.id)).map(s => s.id)
+    const results = await Promise.allSettled(ids.map(id => cancelTenkoSession(id, { reason: '' }, 'tenko-monitor')))
+    const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
     selectedIds.value = new Set()
     await fetchData()
     emit('changed')
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '一括キャンセルエラー'
+    if (failed.length > 0) {
+      const first = failed[0]!.reason
+      error.value = `${failed.length} 件を取り消せませんでした: ${apiErrorMessage(first) ?? (first instanceof Error ? first.message : '一括キャンセルエラー')}`
+    }
   } finally {
     isBulkCancelling.value = false
   }
@@ -181,12 +190,16 @@ function formatDate(iso: string | null) {
 }
 
 // 表示名は `~/utils/tenko-status.ts` に集約 (Refs ippoan/alc-app#343)
-const statusLabel = tenkoStatusLabel
+// 中断は段階の名前 (中断中・再開済み・再開して続けた・中断で終了。`~/utils/tenko-phase.ts`)
+const statusLabel = tenkoSessionStateLabel
 
-function statusColor(s: string) {
-  if (s === 'completed') return 'bg-green-100 text-green-800'
-  if (s === 'cancelled') return 'bg-red-100 text-red-800'
-  if (s === 'interrupted') return 'bg-orange-100 text-orange-800'
+/** 札の色は段階で決める。中断のうち終わったもの (子で続けた・中断で終了) は灰色 */
+function statusColor(s: TenkoSession) {
+  const p = tenkoPhase(s)
+  if (p === 'completed') return 'bg-green-100 text-green-800'
+  if (p === 'cancelled') return 'bg-red-100 text-red-800'
+  if (isTenkoPhaseOpenInterrupt(p)) return 'bg-orange-100 text-orange-800'
+  if (p === 'continued' || p === 'interrupt_closed') return 'bg-gray-100 text-gray-700'
   return 'bg-yellow-100 text-yellow-800'
 }
 
@@ -304,7 +317,7 @@ onMounted(() => { loadEmployees(); fetchData() })
             <tr v-for="s in sessions" :key="s.id" class="hover:bg-gray-50 cursor-pointer" @click="openSessionDetail(s)">
               <td class="px-3 py-3 text-center" @click.stop>
                 <input
-                  v-if="!['completed', 'cancelled'].includes(s.status)"
+                  v-if="isCancellable(s)"
                   type="checkbox"
                   :checked="selectedIds.has(s.id)"
                   class="cursor-pointer"
@@ -323,8 +336,8 @@ onMounted(() => { loadEmployees(); fetchData() })
                 {{ tenkoMethodLabel(s.tenko_method, s.manager_judgment_method) }}
               </td>
               <td class="px-4 py-3 text-center">
-                <span class="inline-block px-2 py-1 rounded-full text-xs font-medium" :class="statusColor(s.status)">
-                  {{ statusLabel(s.status) }}
+                <span class="inline-block px-2 py-1 rounded-full text-xs font-medium" :class="statusColor(s)">
+                  {{ statusLabel(s) }}
                 </span>
               </td>
               <td class="px-4 py-3 text-center">
@@ -386,7 +399,7 @@ onMounted(() => { loadEmployees(); fetchData() })
             <div><span class="text-gray-500">種別:</span> {{ tenkoTypeLabel(selectedSession.tenko_type) }}</div>
             <div><span class="text-gray-500">区分:</span> {{ tenkoMethodLabel(selectedSession.tenko_method, selectedSession.manager_judgment_method) }}</div>
             <div><span class="text-gray-500">ステータス:</span>
-              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-medium" :class="statusColor(selectedSession.status)">{{ statusLabel(selectedSession.status) }}</span>
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-medium" :class="statusColor(selectedSession)">{{ statusLabel(selectedSession) }}</span>
             </div>
             <div><span class="text-gray-500">管理者:</span> {{ selectedSession.responsible_manager_name }}</div>
             <div><span class="text-gray-500">開始:</span> {{ formatDate(selectedSession.started_at) }}</div>
