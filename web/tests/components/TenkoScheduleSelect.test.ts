@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import TenkoScheduleSelect from '~/components/TenkoScheduleSelect.vue'
 import { noPendingSchedule } from '~/utils/employee-lookup-messages'
@@ -118,7 +118,10 @@ describe('TenkoScheduleSelect', () => {
     })
 
     expect(wrapper.text()).toContain('自動点呼の予定がありません。運行管理者に予定を入れてもらってください')
-    expect(wrapper.findAll('button')).toHaveLength(0)
+    // 押せるのは「戻る」だけ (点呼を始める導線は無い)
+    const buttons = wrapper.findAll('button')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]!.attributes('data-testid')).toBe('no-schedule-back')
 
     wrapper.unmount()
   })
@@ -244,5 +247,88 @@ describe('TenkoScheduleSelect', () => {
     const w = await mountSuspended(TenkoScheduleSelect, { props: { schedules: [], employeeName: '田中' } })
     expect(w.find('[data-testid="interrupted-session"]').exists()).toBe(false)
     expect(w.text()).not.toContain('中断中の点呼')
+  })
+})
+
+// 予定が無いと先に進めないので、戻るボタンと 10 秒で最初の画面へ (ユーザー決定 2026-12-16。Refs yhonda-ohishi-alc/alc-app#676)
+describe('TenkoScheduleSelect — 選べるものが無いときの「戻る」と 10 秒の秒読み', () => {
+  afterEach(() => vi.useRealTimers())
+
+  const back = (w: Awaited<ReturnType<typeof mountSuspended>>) => w.find('[data-testid="no-schedule-back"]')
+  const countdown = (w: Awaited<ReturnType<typeof mountSuspended>>) => w.find('[data-testid="no-schedule-back-countdown"]')
+
+  it('予定 0 件・続けられる点呼 0 件なら「戻る」と秒読みを出し、押すと back', async () => {
+    const w = await mountSuspended(TenkoScheduleSelect, { props: { schedules: [], employeeName: '田中' } })
+    expect(back(w).exists()).toBe(true)
+    expect(countdown(w).text()).toBe('10 秒で最初の画面に戻ります (残り 10 秒)')
+    await back(w).trigger('click')
+    expect(w.emitted('back')).toHaveLength(1)
+    // 押したら秒読みは止まる (二重に戻らない)
+    expect(back(w).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 10 秒たつと back を 1 回だけ発火する', async () => {
+    vi.useFakeTimers()
+    const w = await mountSuspended(TenkoScheduleSelect, { props: { schedules: [], employeeName: '田中' } })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(countdown(w).text()).toContain('残り 7 秒')
+    expect(w.emitted('back')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(w.emitted('back')).toHaveLength(1)
+    expect(back(w).exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(w.emitted('back')).toHaveLength(1)
+    w.unmount()
+  })
+
+  it('中断中 (再開待ち) だけのときも選べないので出す', async () => {
+    const w = await mountSuspended(TenkoScheduleSelect, {
+      props: { schedules: [], employeeName: '田中', interruptedSessions: [makeSession({ status: 'interrupted' })] },
+    })
+    expect(back(w).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('開発用の端末でも出す (開発用のボタンと並ぶ)', async () => {
+    const w = await mountSuspended(TenkoScheduleSelect, { props: { schedules: [], employeeName: '田中', devDevice: true } })
+    expect(w.find('[data-testid="no-schedule-pre-operation"]').exists()).toBe(true)
+    expect(back(w).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('予定があれば出さない', async () => {
+    const w = await mountSuspended(TenkoScheduleSelect, { props: { schedules: [makeSchedule()], employeeName: '田中' } })
+    expect(back(w).exists()).toBe(false)
+    expect(countdown(w).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('続けられる点呼があれば出さない', async () => {
+    const w = await mountSuspended(TenkoScheduleSelect, {
+      props: { schedules: [], employeeName: '田中', resumableSessions: [makeSession()] },
+    })
+    expect(back(w).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 予定が入って選べるようになったら秒読みを止め、back は出ない', async () => {
+    vi.useFakeTimers()
+    const w = await mountSuspended(TenkoScheduleSelect, { props: { schedules: [], employeeName: '田中' } })
+    await vi.advanceTimersByTimeAsync(5000)
+    await w.setProps({ schedules: [makeSchedule()] })
+    expect(back(w).exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(w.emitted('back')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('画面を離れたら止める', async () => {
+    vi.useFakeTimers()
+    const w = await mountSuspended(TenkoScheduleSelect, { props: { schedules: [], employeeName: '田中' } })
+    const emitted = w.emitted()
+    w.unmount()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(emitted.back).toBeUndefined()
   })
 })

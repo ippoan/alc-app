@@ -397,8 +397,8 @@ watch(managerJwtRecoveredCount, () => {
 
 <template>
   <div>
-    <!-- 点呼の企業設定 (予定超過の分数・体温・血圧が範囲外のときの動き) -->
-    <TenkoSettingsPanel />
+    <!-- 点呼の企業設定 (予定超過の分数・体温・血圧が範囲外のときの動き)。右上の設定マーク (⚙) で開閉し、最初は閉じている (Refs #676) -->
+    <TenkoSettingsToggle class="mb-4" />
 
     <!-- フィルタ -->
     <div class="bg-white rounded-xl p-4 shadow-sm mb-4">
