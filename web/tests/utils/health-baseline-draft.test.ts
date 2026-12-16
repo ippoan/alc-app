@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiMeasurement } from '~/types'
-import { DEFAULT_TOLERANCES, TEMPERATURE_DRAFT_MARGIN, baselineBody, baselineFromSamples, draftBaseline, fitTolerance } from '~/utils/health-baseline-draft'
+import {
+  DEFAULT_TOLERANCES, TEMPERATURE_DRAFT_MARGIN, baselineBody, baselineFromSamples, draftBaseline, fitTolerance,
+  isUsableBp, latestBpLabel, latestBpOf, latestBpOutOfBaseline, latestBpWarningTitle,
+} from '~/utils/health-baseline-draft'
 import { isOverTolerance } from '~/utils/medical-diffs'
 
 const NOW = new Date('2026-12-13T00:00:00Z')
@@ -159,5 +162,48 @@ describe('許容幅 — 使った記録の最大・最小が収まる幅 (Refs #
     expect(fitTolerance([36.1, 36.45], 36.3, 0.1, 0.5, 0.5)).toBe(0.7)
     expect(fitTolerance([36.3, 36.3], 36.3, 0.1, 9, 0.5)).toBe(0.5)
     expect(fitTolerance([36.3], null, 0.1, 0.5, 0.5)).toBe(0.5)
+  })
+})
+
+// 健康基準の画面で最新の血圧が基準に入るかを見る (Refs yhonda-ohishi-alc/alc-app#676)
+describe('最新の血圧', () => {
+  const base = { baseline_systolic: 120, baseline_diastolic: 80, systolic_tolerance: 30, diastolic_tolerance: 30 }
+
+  it('isUsableBp は最高・最低の両方があり外していないものだけ', () => {
+    expect(isUsableBp(m(0, { systolic: 120, diastolic: 80 }))).toBe(true)
+    expect(isUsableBp(m(0, { systolic: 120 }))).toBe(false)
+    expect(isUsableBp(m(0, { diastolic: 80 }))).toBe(false)
+    expect(isUsableBp(m(0, { systolic: 120, diastolic: 80, bp_excluded_at: '2026-12-13T00:00:00Z' }))).toBe(false)
+  })
+
+  it('latestBpOf は最初の使える血圧。時刻は bp_measured_at、無ければ measured_at。無ければ null', () => {
+    const a = m(1, { systolic: 130, diastolic: 85 })
+    expect(latestBpOf([m(0, { temperature: 36.5 }), a, m(2, { systolic: 140, diastolic: 90 })]))
+      .toEqual({ systolic: 130, diastolic: 85, at: a.measured_at })
+    expect(latestBpOf([m(0, { systolic: 130, diastolic: 85, bp_measured_at: '2026-12-12T22:00:00Z' })]))
+      .toEqual({ systolic: 130, diastolic: 85, at: '2026-12-12T22:00:00Z' })
+    expect(latestBpOf([m(0, { temperature: 36.5 })])).toBeNull()
+    expect(latestBpOf([])).toBeNull()
+  })
+
+  it('latestBpOutOfBaseline は最高・最低のどちらかが基準 ± 許容の外なら true (端ちょうどは入る)', () => {
+    const at = '2026-12-13T00:00:00Z'
+    expect(latestBpOutOfBaseline({ systolic: 150, diastolic: 110, at }, base)).toBe(false)
+    expect(latestBpOutOfBaseline({ systolic: 151, diastolic: 80, at }, base)).toBe(true)
+    expect(latestBpOutOfBaseline({ systolic: 120, diastolic: 49, at }, base)).toBe(true)
+    expect(latestBpOutOfBaseline(null, base)).toBe(false)
+    expect(latestBpOutOfBaseline(undefined, base)).toBe(false)
+    // 基準・許容が空なら判定しない
+    expect(latestBpOutOfBaseline({ systolic: 300, diastolic: 300, at }, {})).toBe(false)
+  })
+
+  it('latestBpLabel は 値 (月/日 日本時間)、無ければ —', () => {
+    expect(latestBpLabel({ systolic: 132, diastolic: 86, at: '2026-12-14T15:30:00Z' })).toBe('132/86 (12/15)')
+    expect(latestBpLabel(null)).toBe('—')
+    expect(latestBpLabel(undefined)).toBe('—')
+  })
+
+  it('latestBpWarningTitle', () => {
+    expect(latestBpWarningTitle({ systolic: 132, diastolic: 86, at: '' }, base)).toBe('最新の血圧 132/86 が基準 120/80 ±30/30 に入りません')
   })
 })
