@@ -3413,6 +3413,8 @@ export const SESSION_INTERRUPTED_MESSAGE
 /** コードだけで本文の文言が無い (または画面の文言で出したい) 4xx の表示用文言 */
 const API_ERROR_CODE_MESSAGES: Record<string, string> = {
   session_interrupted: SESSION_INTERRUPTED_MESSAGE,
+  // 企業設定の「業務後の予定の時刻」が 1〜1440 分の外 (PUT /tenko/settings の 400。Refs yhonda-ohishi-alc/alc-app#676)
+  invalid_post_operation_offset_minutes: '業務後の予定の時刻は 24 時間以内 (1 分以上) で入力してください',
 }
 
 /**

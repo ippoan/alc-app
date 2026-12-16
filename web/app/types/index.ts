@@ -424,6 +424,11 @@ export interface TenkoSchedule {
   consumed: boolean
   consumed_by_session_id: string | null
   overdue_notified_at: string | null
+  /**
+   * 予定超過を通知するか (Refs yhonda-ohishi-alc/alc-app#676。既定 true)。false の予定は予定超過の通知にも
+   * 期限超過の一覧にも入らない。古いサーバーは返さないので、無ければ true として扱う
+   */
+  overdue_notify?: boolean
   created_at: string
   updated_at: string
 }
@@ -435,6 +440,8 @@ export interface CreateTenkoSchedule {
   scheduled_at: string
   instruction?: string
   vehicle_number?: string
+  /** 予定超過を通知するか。省略はサーバーの既定 (true) */
+  overdue_notify?: boolean
 }
 
 export interface UpdateTenkoSchedule {
@@ -442,6 +449,8 @@ export interface UpdateTenkoSchedule {
   scheduled_at?: string
   instruction?: string
   vehicle_number?: string
+  /** 予定超過を通知するか。これだけを送れば消費済みの予定でも印だけを書き換える */
+  overdue_notify?: boolean
 }
 
 export interface TenkoScheduleFilter {
@@ -919,6 +928,16 @@ export interface TenkoSettings {
   vitals_cancel_reason?: string | null
   /** ③ 中止で自動で中断で終えるときの「代替措置の内容」。空 (null) なら既定文「点呼を中止。必要な場合は新規に点呼を行う」(PUT の扱いは上と同じ) */
   vitals_cancel_alternative_measure?: string | null
+  /**
+   * 業務後の予定を業務前と一緒に作るときの「予定超過を通知する」の初期値 (Refs yhonda-ohishi-alc/alc-app#676)。
+   * null・未定義は true。PUT で省略すると今の値のまま
+   */
+  post_operation_overdue_notify?: boolean | null
+  /**
+   * 業務後の予定を業務前と一緒に作るときの時刻の初期値 = 業務前の時刻 + この分数 (1〜1440)。
+   * null・未定義は 480 (8 時間)。PUT で省略すると今の値のまま
+   */
+  post_operation_offset_minutes?: number | null
 }
 
 /** 体温・血圧が平時の範囲外のときの動き (`TenkoSettings.vitals_out_of_range_action`) */
