@@ -2417,3 +2417,31 @@ describe('pages/index — 運行管理者のタブの URL 同期', () => {
     expect(wrapper.findComponent(ManagerDashboard).props('initialTab')).toBe('remote_tenko')
   })
 })
+
+describe('pages/index — 拡張 alc-cam の印は更新ボタンの横 (Refs yhonda-ohishi-alc/alc-app#676)', () => {
+  // 拡張が無い PC・カメラの無い PC で、アイコン 1 つだけの行が縦の余白を食っていたので、
+  // ロールタブ行 (更新ボタンと同じ親) の中へ入れる。部品の中身は CamExtensionStatus.test.ts
+  let wrapper: VueWrapper | null = null
+
+  beforeEach(() => {
+    landscape.on.value = false
+  })
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+  })
+
+  it('★ CamExtensionStatus はロールタブ行の中、更新ボタンの直後にあり、行は折り返せる', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    const row = wrapper.find('[data-testid="role-tab-row"]')
+    expect(row.exists()).toBe(true)
+    expect(row.classes()).toContain('flex-wrap')
+    const cam = wrapper.findComponent({ name: 'CamExtensionStatus' })
+    expect(cam.exists()).toBe(true)
+    const reload = row.find('button[title="ページ更新"]')
+    expect(reload.exists()).toBe(true)
+    expect(cam.element.parentElement).toBe(row.element)
+    expect(reload.element.nextElementSibling).toBe(cam.element)
+  })
+})

@@ -76,7 +76,14 @@ async function run(action: 'start' | 'stop' | 'update_check' | 'refetch') {
 </script>
 
 <template>
-  <div v-if="found && status && summary" ref="rootRef" class="relative w-full max-w-lg mx-auto px-4 mt-1" data-testid="cam-ext-status">
+  <!-- 置き場所はロールタブ行 (更新ボタンの横)。アイコンは行の中に並び、1 行の要約は次の行へ折り返して全幅 -->
+  <div
+    v-if="found && status && summary"
+    ref="rootRef"
+    class="relative"
+    :class="compact ? 'shrink-0' : 'basis-full'"
+    data-testid="cam-ext-status"
+  >
     <div v-if="compact" class="flex justify-end">
       <button
         class="p-1 rounded-md text-gray-300 hover:text-gray-500 hover:bg-gray-100 transition-colors"
@@ -105,7 +112,8 @@ async function run(action: 'start' | 'stop' | 'update_check' | 'refetch') {
 
     <div
       v-if="open"
-      class="absolute left-4 right-4 top-full mt-1 z-40 bg-white rounded-xl shadow-lg border p-4"
+      class="absolute top-full mt-1 z-40 bg-white rounded-xl shadow-lg border p-4"
+      :class="compact ? 'right-0 w-80 max-w-[calc(100vw-2rem)]' : 'left-0 right-0'"
       data-testid="cam-ext-detail"
     >
       <button
@@ -189,7 +197,7 @@ async function run(action: 'start' | 'stop' | 'update_check' | 'refetch') {
   </div>
 
   <!-- 拡張が入っていないパソコンの Chrome: 小さなアイコンだけ。押すと入れ方 -->
-  <div v-else-if="missing" ref="rootRef" class="relative w-full max-w-lg mx-auto px-4 mt-1 flex justify-end" data-testid="cam-ext-missing">
+  <div v-else-if="missing" ref="rootRef" class="relative shrink-0" data-testid="cam-ext-missing">
     <button
       class="p-1 rounded-md text-gray-300 hover:text-gray-500 hover:bg-gray-100 transition-colors"
       title="拡張 alc-cam が入っていません (押すと入れ方)"
@@ -205,7 +213,7 @@ async function run(action: 'start' | 'stop' | 'update_check' | 'refetch') {
 
     <div
       v-if="open"
-      class="absolute left-4 right-4 top-full mt-1 z-40 bg-white rounded-xl shadow-lg border p-4 text-sm text-gray-700 space-y-2"
+      class="absolute right-0 top-full mt-1 w-80 max-w-[calc(100vw-2rem)] z-40 bg-white rounded-xl shadow-lg border p-4 text-sm text-gray-700 space-y-2"
       data-testid="cam-ext-install"
     >
       <button
