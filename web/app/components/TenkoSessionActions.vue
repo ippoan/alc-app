@@ -3,7 +3,8 @@
  * 点呼 1 件の中断・再開・取消 (運行管理者の操作)。点呼の一覧 (`TenkoSessionMonitor`) と
  * 点呼の表 (`HubMeasurementsViewer` の運行管理者の画面) の行に置く。
  *
- * 出し分けは点呼の段階 (`tenkoPhase`) で決める。進行中・判定待ちは「中断・キャンセル」、中断中は「再開・中断で終了」
+ * 出し分けは点呼の段階 (`tenkoPhase`) で決める。進行中は「中断・キャンセル」、判定待ちは「キャンセル」だけ
+ * (サーバーは判定待ちの中断を 400 で断る。`isTenkoPhaseInterruptible`)、中断中は「再開・中断で終了」
  * (キャンセルは出さない。サーバーも中断の取消は 409 で断る)、終わった点呼 (完了・取消) は何も出さない。
  * 子の点呼で続けた親 (段階 `continued`) は「再開して続けた」だけを出す。
  * 運行管理者が再開した中断は status が `interrupted` のまま (乗務員がキオスクで続けると新しい点呼 (子) になる) なので、
@@ -27,7 +28,7 @@
 import type { CancelTenkoSession, TenkoSession } from '~/types'
 import { interruptTenkoSession, resumeTenkoSession, cancelTenkoSession, closeInterruptedTenkoSession, listTenkoSessions, getTenkoSettings, apiErrorMessage } from '~/utils/api'
 import { vitalsCancelTexts } from '~/utils/vitals-cancel-texts'
-import { tenkoPhase, tenkoPhaseLabel, isTenkoPhaseCancellable, isTenkoInterruptPhase } from '~/utils/tenko-phase'
+import { tenkoPhase, tenkoPhaseLabel, isTenkoPhaseCancellable, isTenkoPhaseInterruptible, isTenkoInterruptPhase } from '~/utils/tenko-phase'
 import { failedItemLabels } from '~/utils/safety-judgment'
 
 const props = defineProps<{
@@ -44,8 +45,10 @@ const { showInterrupt, showResume } = useManagerVitalsAction()
 
 /** 点呼の段階 (サーバーの `phase`、古いサーバーは画面で計算) */
 const phase = computed(() => tenkoPhase({ ...props.session, status: props.status }))
-/** 取消せる点呼 (進行中・判定待ち)。「中断」もここでだけ出す */
+/** 取消せる点呼 (進行中・判定待ち) */
 const isActive = computed(() => isTenkoPhaseCancellable(phase.value))
+/** 中断できる点呼 (進行中だけ。判定待ちの中断はサーバーが 400 で断る)。「中断」ボタンと中断の入力欄はここでだけ出す */
+const isInterruptible = computed(() => isTenkoPhaseInterruptible(phase.value))
 /** 中断のどれか (中断中・再開済み・子で続けた・中断で終了) */
 const isInterrupt = computed(() => isTenkoInterruptPhase(phase.value))
 /** 運行管理者が再開した中断。もう一度は再開できない (サーバーが 400 で断る) */
@@ -203,7 +206,8 @@ function handleCancel() {
 
 <template>
   <div v-if="isActive || isInterrupt" class="flex items-center gap-1" data-testid="tenko-session-actions" @click.stop>
-    <template v-if="mode === 'interrupt'">
+    <!-- 中断の欄を開いたまま判定待ちに変わったら閉じる (押しても 400 になる) -->
+    <template v-if="mode === 'interrupt' && isInterruptible">
       <input v-model="interruptReason" type="text" placeholder="理由 (任意)" class="px-2 py-1 border border-gray-300 rounded text-xs w-24">
       <button class="px-2 py-1 bg-orange-600 text-white rounded text-xs" @click="handleInterrupt">中断</button>
       <button class="px-2 py-1 bg-gray-200 text-gray-700 rounded text-xs" @click="mode = ''">取消</button>
@@ -237,7 +241,7 @@ function handleCancel() {
     </template>
     <template v-else>
       <template v-if="isActive">
-        <button v-if="showInterrupt" data-testid="tenko-session-interrupt" class="px-2 py-1 text-orange-600 hover:bg-orange-50 rounded text-xs" @click="mode = 'interrupt'">中断</button>
+        <button v-if="showInterrupt && isInterruptible" data-testid="tenko-session-interrupt" class="px-2 py-1 text-orange-600 hover:bg-orange-50 rounded text-xs" @click="mode = 'interrupt'">中断</button>
       </template>
       <span v-else-if="closed" class="px-2 py-1 text-gray-700 text-xs" data-testid="tenko-session-closed">{{ tenkoPhaseLabel('interrupt_closed') }}<template v-if="closedByName"> (運行管理者: {{ closedByName }})</template></span>
       <span v-else-if="managerResumed" class="px-2 py-1 text-green-700 text-xs" data-testid="tenko-session-resumed">{{ tenkoPhaseLabel('resumed_waiting') }} (運行管理者: {{ resumedByName }})</span>

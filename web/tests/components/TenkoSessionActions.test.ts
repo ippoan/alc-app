@@ -89,11 +89,51 @@ describe('TenkoSessionActions', () => {
     }
   })
 
-  it('判定待ちは中断・キャンセルを出す (取消せる段階)', async () => {
-    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'judgment_pending' } })
-    expect(btn(w, '中断')).toBeDefined()
+  it('★ 判定待ちはキャンセルだけを出し、中断は出さない (サーバーが判定待ちの中断を 400 で断る。Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+    for (const props of [
+      { sessionId: 's1', status: 'judgment_pending' },
+      // サーバーが段階を返せばそれに従う
+      { sessionId: 's1', status: 'judgment_pending', session: { resumed_by_name: null, resume_identity_method: null, interrupt_closed_at: null, interrupt_closed_by_name: null, phase: 'judgment_pending' as const } },
+    ]) {
+      const w = await mountSuspended(TenkoSessionActions, { props })
+      expect(btn(w, '中断')).toBeUndefined()
+      expect(w.find('[data-testid="tenko-session-interrupt"]').exists()).toBe(false)
+      expect(btn(w, 'キャンセル')).toBeDefined()
+      expect(btn(w, '再開')).toBeUndefined()
+      w.unmount()
+    }
+  })
+
+  it('★ 進行中は中断・キャンセルの両方を出す', async () => {
+    for (const status of ['identity_verified', 'medical_pending']) {
+      const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status } })
+      expect(btn(w, '中断')).toBeDefined()
+      expect(btn(w, 'キャンセル')).toBeDefined()
+      w.unmount()
+    }
+  })
+
+  it('★ 中断の段階 (中断中・再開済み・子で続けた・中断で終了) には中断を出さない', async () => {
+    for (const session of [
+      { resumed_by_name: null, resume_identity_method: null, interrupt_closed_at: null, interrupt_closed_by_name: null },
+      { resumed_by_name: '運行 太郎', resume_identity_method: null, interrupt_closed_at: null, interrupt_closed_by_name: null },
+      { resumed_by_name: null, resume_identity_method: null, interrupt_closed_at: null, interrupt_closed_by_name: null, child_session_id: 'c1' },
+      { resumed_by_name: null, resume_identity_method: null, interrupt_closed_at: '2026-12-16T00:00:00Z', interrupt_closed_by_name: '運行 太郎' },
+    ]) {
+      const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'interrupted', session } })
+      expect(w.find('[data-testid="tenko-session-interrupt"]').exists()).toBe(false)
+      w.unmount()
+    }
+  })
+
+  it('★ 中断の欄を開いたまま判定待ちに変わったら欄を閉じ、キャンセルだけを出す', async () => {
+    const w = await mountSuspended(TenkoSessionActions, { props: { sessionId: 's1', status: 'identity_verified' } })
+    await btn(w, '中断').trigger('click')
+    expect(w.find('input[placeholder="理由 (任意)"]').exists()).toBe(true)
+    await w.setProps({ status: 'judgment_pending' })
+    expect(w.find('input[placeholder="理由 (任意)"]').exists()).toBe(false)
+    expect(btn(w, '中断')).toBeUndefined()
     expect(btn(w, 'キャンセル')).toBeDefined()
-    expect(btn(w, '再開')).toBeUndefined()
     w.unmount()
   })
 

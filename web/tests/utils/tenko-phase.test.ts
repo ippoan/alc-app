@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  tenkoPhase, isTenkoPhaseFinished, isTenkoPhaseCancellable, isTenkoPhaseAwaitingManager,
+  tenkoPhase, isTenkoPhaseFinished, isTenkoPhaseCancellable, isTenkoPhaseInterruptible, isTenkoPhaseAwaitingManager,
   isTenkoInterruptPhase, isTenkoPhaseOpenInterrupt, tenkoPhaseLabel, tenkoSessionStateLabel,
 } from '~/utils/tenko-phase'
 import type { TenkoPhase } from '~/types'
@@ -62,6 +62,17 @@ describe('段階から引く判定', () => {
 
   it('取消せるか: 進行中・判定待ちだけ (中断中・再開済みも取消せない)', () => {
     expect(ALL.filter(isTenkoPhaseCancellable)).toEqual(['in_progress', 'judgment_pending'])
+  })
+
+  it('中断できるか: 進行中だけ (判定待ちはサーバーが 400 で断る = is_terminal)', () => {
+    expect(ALL.filter(isTenkoPhaseInterruptible)).toEqual(['in_progress'])
+  })
+
+  it('★ status から見ても中断できるのはサーバーの is_terminal に当たらないものだけ', () => {
+    const serverTerminal = ['completed', 'cancelled', 'interrupted', 'judgment_pending']
+    for (const status of [...serverTerminal, 'identity_verified', 'medical_pending', 'self_declaration_pending', 'daily_inspection_pending']) {
+      expect(isTenkoPhaseInterruptible(tenkoPhase({ status }))).toBe(!serverTerminal.includes(status))
+    }
   })
 
   it('確認待ちか: 中断中だけ', () => {
