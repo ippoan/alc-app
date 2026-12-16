@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 
-import { jstTodayDate, jstTodayStartIso } from '~/utils/jst'
+import { jstTodayDate, jstTodayStartIso, jstYesterdayStartIso } from '~/utils/jst'
 
 // サーバ側 (rust-alc-api の list_today_punches) と同じ境界であることを固定する。
 // ずれると「今日の打刻」がクライアントとサーバで食い違う
@@ -46,5 +46,22 @@ describe('jstTodayDate', () => {
 
   it('JST 23:59', () => {
     expect(jstTodayDate(new Date('2026-09-05T14:59:00Z'))).toBe('2026-09-05')
+  })
+})
+
+describe('jstYesterdayStartIso', () => {
+  it('JST の昨日の 0 時 (JST 00:30 でも JST の暦日で 1 日前)', () => {
+    // 2026-09-04T15:30Z = JST 09-05 00:30 → JST 09-04 の 0 時
+    expect(jstYesterdayStartIso(new Date('2026-09-04T15:30:00Z')))
+      .toBe('2026-09-03T15:00:00.000Z')
+  })
+
+  it('月をまたぐ (JST 10-01 昼 → JST 09-30 の 0 時)', () => {
+    expect(jstYesterdayStartIso(new Date('2026-10-01T03:00:00Z')))
+      .toBe('2026-09-29T15:00:00.000Z')
+  })
+
+  it('引数を省くと今の時刻で引く', () => {
+    expect(jstYesterdayStartIso()).toMatch(/T15:00:00\.000Z$/)
   })
 })

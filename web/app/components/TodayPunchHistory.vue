@@ -7,16 +7,40 @@
  * (Refs ippoan/alc-app-s3#135)。取得・購読・表示を 1 箇所にまとめておき、
  * `useTimecardWatch` のコメントが 2 実装目を禁じているのと同じ理由で、
  * この一覧も 2 実装目を作らない。
+ *
+ * 点呼受付 (`?role=tenko_desk`) でも同じ部品で「昨日・今日の点呼履歴」を出す (`days=2`・席の鍵・最小化できる)。
+ * 席の鍵の購読には打刻の合図が届かない (cf-alc-recorder は席を `watch:manager-seat` にだけ入れる) ので、
+ * 点呼受付では WS を張らず、購読の 30 秒ごとの引き直しで更新する。
  */
 import type { ApiEmployee, TimePunchWithDevice } from '~/types'
-import { listTimePunches, getEmployees } from '~/utils/api'
-import { jstTodayStartIso } from '~/utils/jst'
+import { listTimePunches, getEmployees, type RequestTokenScope } from '~/utils/api'
+import { jstTodayStartIso, jstYesterdayStartIso } from '~/utils/jst'
 import { selectSendToken } from '~/utils/token-selection'
 import { cardKindOf, type CardKind } from '~/utils/card-kind'
 import { punchTenkoOf, punchTimeSourceOf, type PunchTenko, type PunchTimeSource } from '~/utils/alcohol'
 
 const { accessToken } = useAuth()
 const { getDeviceJwt, hasDeviceJwt } = useDeviceToken()
+
+const props = withDefaults(defineProps<{
+  /** 1 = 今日だけ (運行者の通常点呼)。2 = 昨日・今日 (点呼受付)。2 のときは件数で切らず全部出す */
+  days?: 1 | 2
+  /** 送る鍵。点呼受付は `'manager-device'` (席の鍵)。既定はキオスクの鍵 */
+  scope?: RequestTokenScope
+  /** 見出しに最小化のボタンを出す (閉じたかどうかは端末に覚えておく) */
+  collapsible?: boolean
+}>(), { days: 1, scope: 'default', collapsible: false })
+
+/** 最小化の状態を端末に覚えておく鍵 */
+const COLLAPSED_STORAGE_KEY = 'punch-history-collapsed'
+/** 最小化しているか (覚えた状態は onMounted で読む) */
+const collapsed = ref(false)
+function toggleCollapsed() {
+  collapsed.value = !collapsed.value
+  localStorage.setItem(COLLAPSED_STORAGE_KEY, collapsed.value ? '1' : '0')
+}
+
+const title = computed(() => props.days === 2 ? '昨日・今日の点呼履歴' : '本日の打刻履歴')
 
 const emit = defineEmits<{
   /**
@@ -56,6 +80,7 @@ function updateScreenSize() {
 }
 
 const displayedPunches = computed(() => {
+  if (props.days === 2) return recentPunches.value
   const limit = isLargeScreen.value ? 20 : 10
   return recentPunches.value.slice(0, limit)
 })
@@ -84,11 +109,14 @@ function displayName(p: TimePunchWithDevice): string {
  */
 async function loadTodayPunches() {
   try {
-    const res = await listTimePunches({ date_from: jstTodayStartIso(), per_page: 200 })
+    const todayStart = jstTodayStartIso()
+    const dateFrom = props.days === 2 ? jstYesterdayStartIso() : todayStart
+    const res = await listTimePunches({ date_from: dateFrom, per_page: 200 }, props.scope)
     recentPunches.value = res.punches.map(p => ({
       key: p.id,
       name: displayName(p),
-      time: formatTime(p.punched_at),
+      // 昨日・今日の一覧では昨日の行に「昨日」を付ける (時刻だけだと今日の行と見分けられない)
+      time: (Date.parse(p.punched_at) < Date.parse(todayStart) ? '昨日 ' : '') + formatTime(p.punched_at),
       timeSource: punchTimeSourceOf(p),
       cardKind: cardKindOf(p.card_kind),
       // 打刻から点呼に移った行は点呼とアルコール値を添える (Refs ippoan/alc-app#436)
@@ -104,7 +132,7 @@ async function loadTodayPunches() {
 
 async function loadEmployees() {
   try {
-    employees.value = await getEmployees()
+    employees.value = await getEmployees(props.scope)
     emit('employees', employeeMap.value)
   }
   catch (e) { console.error('[TodayPunchHistory] Failed to load employees:', e) }
@@ -130,13 +158,15 @@ watch(hasDeviceJwt, (has) => {
  * 張らずポーリングに落ちる — 画面は壊さない。
  */
 const watch$ = useTimecardWatch({
-  getToken: () => selectSendToken(accessToken.value, 'kiosk', getDeviceJwt),
+  // 席の鍵では張らない (合図が届かず、張れると引き直しのポーリングが止まるため)
+  getToken: () => props.scope === 'default' ? selectSendToken(accessToken.value, 'kiosk', getDeviceJwt) : null,
   onChange: () => { void loadTodayPunches() },
 })
 
 onMounted(async () => {
   updateScreenSize()
   window.addEventListener('resize', updateScreenSize)
+  if (props.collapsible) collapsed.value = localStorage.getItem(COLLAPSED_STORAGE_KEY) === '1'
 
   await loadEmployees()
   // 購読が張れれば onopen で 1 回引き直すが、張れない場合もあるのでここでも引く
@@ -178,86 +208,104 @@ defineExpose({ reload, highlight })
 </script>
 
 <template>
-  <div v-if="recentPunches.length" class="bg-white rounded-2xl shadow-sm border overflow-hidden">
-    <div class="px-4 py-3 border-b bg-gray-50">
-      <h2 class="text-sm font-medium text-gray-600">本日の打刻履歴</h2>
+  <div class="bg-white rounded-2xl shadow-sm border overflow-hidden" data-testid="punch-history">
+    <div
+      v-if="collapsible || recentPunches.length"
+      class="px-4 py-3 bg-gray-50 flex items-center justify-between gap-2"
+      :class="{ 'border-b': !collapsed }"
+    >
+      <h2 class="text-sm font-medium text-gray-600">
+        {{ title }}<span v-if="collapsed && loadStatus === 'loaded'" class="ml-1 text-gray-400">({{ recentPunches.length }} 件)</span>
+      </h2>
+      <button
+        v-if="collapsible"
+        type="button"
+        data-testid="punch-history-toggle"
+        class="text-xs text-gray-500 hover:text-gray-800 px-2 py-1 rounded hover:bg-gray-200"
+        :aria-expanded="!collapsed"
+        @click="toggleCollapsed"
+      >
+        {{ collapsed ? '開く' : '最小化' }}
+      </button>
     </div>
-    <div class="max-h-[calc(100vh-10rem)] overflow-y-auto overflow-x-auto" data-testid="today-punch-scroll">
-      <table class="w-full text-sm">
-        <thead>
-          <tr class="border-b border-gray-200 text-gray-400">
-            <th class="text-left py-2 px-3 font-medium">名前</th>
-            <th class="text-right py-2 px-3 font-medium">時刻</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="(p, i) in displayedPunches"
-            :key="p.key"
-            class="border-b border-gray-100 transition-colors duration-1000"
-            :class="p.key === highlightedKey
-              ? 'bg-green-100 text-green-800 font-medium'
-              : (i === 0 ? 'bg-blue-50 text-gray-800 font-medium' : 'text-gray-600')"
-          >
-            <td class="py-2 px-3 whitespace-nowrap" data-testid="today-punch-name-cell">
-              <span
-                v-if="p.cardKind === 'license'"
-                class="inline-block mr-1 px-1.5 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800"
-              >免許</span><span
-                v-else-if="p.cardKind === 'other'"
-                class="inline-block mr-1 px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700"
-              >IC</span><span
-                v-else-if="p.cardKind === 'manual'"
-                class="inline-block mr-1 px-1.5 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800"
-              >手入力</span>{{ p.name }}<template v-if="p.tenko">
-                <span
-                  v-if="p.tenko.typeLabel"
-                  data-testid="today-punch-tenko-type"
-                  class="inline-block ml-1 px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700"
-                >{{ p.tenko.typeLabel }}</span><span
-                  data-testid="today-punch-tenko"
-                  class="inline-block ml-1 px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800"
-                >{{ p.tenko.methodLabel }}</span><span
-                  v-if="p.tenko.alcohol?.value"
-                  data-testid="today-punch-alcohol-value"
-                  class="ml-1 text-xs tabular-nums"
-                >{{ p.tenko.alcohol.value }}</span><span
-                  v-if="p.tenko.alcohol"
-                  data-testid="today-punch-alcohol-result"
-                  class="inline-block ml-1 px-1.5 py-0.5 rounded text-xs font-medium"
-                  :class="p.tenko.alcohol.cls"
-                >{{ p.tenko.alcohol.label }}</span><span
-                  v-if="p.tenko.statusLabel"
-                  data-testid="today-punch-tenko-status"
-                  class="inline-block ml-1 px-1.5 py-0.5 text-xs"
-                  :class="p.tenko.statusCls"
-                >{{ p.tenko.statusLabel }}</span>
-              </template>
-            </td>
-            <td
-              data-testid="today-punch-time-cell"
-              class="py-2 px-3 text-right tabular-nums whitespace-nowrap transition-colors duration-1000"
-              :class="p.key === highlightedKey ? 'text-green-700' : (i === 0 ? 'text-blue-600' : 'text-gray-400')"
+    <template v-if="!collapsed">
+      <div v-if="recentPunches.length" class="max-h-[calc(100vh-10rem)] overflow-y-auto overflow-x-auto" data-testid="today-punch-scroll">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="border-b border-gray-200 text-gray-400">
+              <th class="text-left py-2 px-3 font-medium">名前</th>
+              <th class="text-right py-2 px-3 font-medium">時刻</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="(p, i) in displayedPunches"
+              :key="p.key"
+              class="border-b border-gray-100 transition-colors duration-1000"
+              :class="p.key === highlightedKey
+                ? 'bg-green-100 text-green-800 font-medium'
+                : (i === 0 ? 'bg-blue-50 text-gray-800 font-medium' : 'text-gray-600')"
             >
-              {{ p.time }}<span
-                v-if="p.timeSource"
-                data-testid="today-punch-time-source"
-                class="ml-1 text-xs text-gray-400"
-                :title="p.timeSource.title"
-              >{{ p.timeSource.label }}</span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-  <div v-else-if="loadStatus === 'loading'" class="bg-white rounded-2xl shadow-sm border p-8 text-center text-gray-400 text-sm">
-    読み込み中…
-  </div>
-  <div v-else-if="loadStatus === 'error'" class="bg-white rounded-2xl shadow-sm border p-8 text-center text-gray-400 text-sm">
-    打刻履歴を読み込めませんでした
-  </div>
-  <div v-else class="bg-white rounded-2xl shadow-sm border p-8 text-center text-gray-400 text-sm">
-    本日の打刻はまだありません
+              <td class="py-2 px-3 whitespace-nowrap" data-testid="today-punch-name-cell">
+                <span
+                  v-if="p.cardKind === 'license'"
+                  class="inline-block mr-1 px-1.5 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800"
+                >免許</span><span
+                  v-else-if="p.cardKind === 'other'"
+                  class="inline-block mr-1 px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700"
+                >IC</span><span
+                  v-else-if="p.cardKind === 'manual'"
+                  class="inline-block mr-1 px-1.5 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800"
+                >手入力</span>{{ p.name }}<template v-if="p.tenko">
+                  <span
+                    v-if="p.tenko.typeLabel"
+                    data-testid="today-punch-tenko-type"
+                    class="inline-block ml-1 px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700"
+                  >{{ p.tenko.typeLabel }}</span><span
+                    data-testid="today-punch-tenko"
+                    class="inline-block ml-1 px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800"
+                  >{{ p.tenko.methodLabel }}</span><span
+                    v-if="p.tenko.alcohol?.value"
+                    data-testid="today-punch-alcohol-value"
+                    class="ml-1 text-xs tabular-nums"
+                  >{{ p.tenko.alcohol.value }}</span><span
+                    v-if="p.tenko.alcohol"
+                    data-testid="today-punch-alcohol-result"
+                    class="inline-block ml-1 px-1.5 py-0.5 rounded text-xs font-medium"
+                    :class="p.tenko.alcohol.cls"
+                  >{{ p.tenko.alcohol.label }}</span><span
+                    v-if="p.tenko.statusLabel"
+                    data-testid="today-punch-tenko-status"
+                    class="inline-block ml-1 px-1.5 py-0.5 text-xs"
+                    :class="p.tenko.statusCls"
+                  >{{ p.tenko.statusLabel }}</span>
+                </template>
+              </td>
+              <td
+                data-testid="today-punch-time-cell"
+                class="py-2 px-3 text-right tabular-nums whitespace-nowrap transition-colors duration-1000"
+                :class="p.key === highlightedKey ? 'text-green-700' : (i === 0 ? 'text-blue-600' : 'text-gray-400')"
+              >
+                {{ p.time }}<span
+                  v-if="p.timeSource"
+                  data-testid="today-punch-time-source"
+                  class="ml-1 text-xs text-gray-400"
+                  :title="p.timeSource.title"
+                >{{ p.timeSource.label }}</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else-if="loadStatus === 'loading'" class="p-8 text-center text-gray-400 text-sm">
+        読み込み中…
+      </div>
+      <div v-else-if="loadStatus === 'error'" class="p-8 text-center text-gray-400 text-sm">
+        打刻履歴を読み込めませんでした
+      </div>
+      <div v-else class="p-8 text-center text-gray-400 text-sm">
+        {{ days === 2 ? '昨日・今日の打刻はまだありません' : '本日の打刻はまだありません' }}
+      </div>
+    </template>
   </div>
 </template>

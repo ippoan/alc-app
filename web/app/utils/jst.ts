@@ -27,6 +27,14 @@ export function jstTodayStartIso(now: Date = new Date()): string {
 }
 
 /**
+ * JST の「昨日」の 0 時を ISO 文字列 (UTC 表記) で返す (昨日・今日の一覧の `date_from`)。
+ * 日本には夏時間が無いので、今日の 0 時から 24 時間引けば足りる。
+ */
+export function jstYesterdayStartIso(now: Date = new Date()): string {
+  return new Date(Date.parse(jstTodayStartIso(now)) - 24 * 60 * 60 * 1000).toISOString()
+}
+
+/**
  * JST の「今日」を `YYYY-MM-DD` で返す (`<input type="date">` の初期値用)。
  *
  * **`new Date().toISOString().slice(0, 10)` は UTC の日付**なので、JST の
