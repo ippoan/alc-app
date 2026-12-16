@@ -11,8 +11,11 @@
  * 中断中で運行管理者が再開していなければ「中断で終了」も出す (再開せずに中断のまま終える。③ 中止でも出す)。
  * 「中断で終了」は入力欄を開き、「従事できないと判断した理由」「代替措置の内容」と氏名がそろうまで送れない
  * (国交省の自動点呼機器認定要領 二十 タ。サーバーも空なら 400)。2 欄は前回までの入力を候補 (`<datalist>`) に出す:
- * 欄を開いたときに中断の一覧 (`status=interrupted`) を 1 回だけ引き、終えた中断の理由・代替措置を新しい順に重複なしで各 20 件。
- * 理由の候補の先頭はその点呼の中断の判定結果 (不合格項目)。理由の欄に初期値は入れない (datalist は入力済みの文字で絞るため)。
+ * 欄を開いたときに中断の一覧 (`status=interrupted`) と企業設定 (`getTenkoSettings`) を 1 回だけ引き、
+ * 理由 = [その点呼の中断の判定結果 (不合格項目)、企業設定 ③ 中止の理由、終えた中断の理由…]、
+ * 代替措置 = [企業設定 ③ 中止の代替措置、終えた中断の代替措置…] を重複なしで出す (前回までの入力は新しい順に各 20 件)。
+ * ③ 中止の文は企業設定が ③ かどうかに関係なくいつも入れる (設定の文が空・読めなければ既定文)。
+ * 理由の欄に初期値は入れない (datalist は入力済みの文字で絞るため)。
  *
  * 氏名 (再開・中断で終了) の決め方は `useResponsibleManagerName` の doc (書き換えられない表示。手入力はさせない)。
  * 終えた中断 (`interrupt_closed_at` がある。③ 中止の中断はサーバーが中断と同時に終える) は「中断で終了」
@@ -20,7 +23,8 @@
  * 送り方は `'tenko-monitor'` (運行管理者席の鍵でも通る口。auth-worker の許可表と対)。
  */
 import type { CancelTenkoSession, TenkoSession } from '~/types'
-import { interruptTenkoSession, resumeTenkoSession, cancelTenkoSession, closeInterruptedTenkoSession, listTenkoSessions, apiErrorMessage } from '~/utils/api'
+import { interruptTenkoSession, resumeTenkoSession, cancelTenkoSession, closeInterruptedTenkoSession, listTenkoSessions, getTenkoSettings, apiErrorMessage } from '~/utils/api'
+import { vitalsCancelTexts } from '~/utils/vitals-cancel-texts'
 import { isTenkoSessionFinished } from '~/utils/tenko-status'
 import { failedItemLabels } from '~/utils/safety-judgment'
 
@@ -62,20 +66,34 @@ function startResume() {
 const CLOSE_OPTIONS_SIZE = 20
 const closeReasonHistory = ref<string[]>([])
 const closeAlternativeHistory = ref<string[]>([])
+/** 企業設定 ③ 中止の理由・代替措置 (読む前・読めなければ既定文) */
+const cancelTexts = ref(vitalsCancelTexts())
 /** その点呼の中断の判定結果 (理由の候補の先頭)。判定が無い・不合格項目が無ければ出さない */
 const judgmentReason = computed(() => {
   const items = failedItemLabels(props.session?.safety_judgment)
   return items.length > 0 ? `${items.join('・')}が許容外` : ''
 })
 const closeReasonOptions = computed(() =>
-  [...new Set([judgmentReason.value, ...closeReasonHistory.value].filter(Boolean))])
+  [...new Set([judgmentReason.value, cancelTexts.value.reason, ...closeReasonHistory.value].filter(Boolean))])
+const closeAlternativeOptions = computed(() =>
+  [...new Set([cancelTexts.value.alternative, ...closeAlternativeHistory.value])])
 
 function uniqueTexts(values: (string | null | undefined)[]): string[] {
   return [...new Set(values.map(v => v?.trim()).filter((t): t is string => !!t))].slice(0, CLOSE_OPTIONS_SIZE)
 }
 
+/** 企業設定 ③ 中止の理由・代替措置。読めなければ既定文だけ (送れることは変えない) */
+async function loadCancelTexts() {
+  try {
+    cancelTexts.value = vitalsCancelTexts(await getTenkoSettings())
+  }
+  catch {
+    cancelTexts.value = vitalsCancelTexts()
+  }
+}
+
 /** 前回までの入力 = 終えた中断 (`interrupt_close_reason` がある) の理由・代替措置。取れなければ候補なしで入力だけ */
-async function loadCloseOptions() {
+async function loadCloseHistory() {
   try {
     const { sessions } = await listTenkoSessions({ status: 'interrupted', per_page: 100 }, 'tenko-monitor')
     const done = sessions
@@ -95,7 +113,8 @@ function startClose() {
   mode.value = 'close'
   closeReason.value = ''
   closeAlternative.value = ''
-  loadCloseOptions()
+  loadCloseHistory()
+  loadCancelTexts()
 }
 
 const canClose = computed(() => Boolean(closeReason.value.trim() && closeAlternative.value.trim() && managerName.value))
@@ -192,7 +211,7 @@ function handleCancel() {
       </datalist>
       <input v-model="closeAlternative" type="text" placeholder="代替措置の内容" :list="`close-alternative-options-${sessionId}`" data-testid="close-alternative" class="px-2 py-1 border border-gray-300 rounded text-xs w-40">
       <datalist :id="`close-alternative-options-${sessionId}`" data-testid="close-alternative-options">
-        <option v-for="o in closeAlternativeHistory" :key="o" :value="o" />
+        <option v-for="o in closeAlternativeOptions" :key="o" :value="o" />
       </datalist>
       <span v-if="managerName" class="px-2 py-1 text-gray-700 text-xs" data-testid="close-by-name-fixed">運行管理者: {{ managerName }}</span>
       <span v-else class="px-2 py-1 text-red-600 text-xs" data-testid="close-needs-manager">運行管理者の本人確認をしてください</span>

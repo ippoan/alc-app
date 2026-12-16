@@ -4,6 +4,7 @@ import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import TenkoSessionActions from '~/components/TenkoSessionActions.vue'
 import { useManagerVitalsAction } from '~/composables/useManagerVitalsAction'
 import { useManagerAuth } from '~/composables/useManagerAuth'
+import { VITALS_CANCEL_REASON_DEFAULT, VITALS_CANCEL_ALTERNATIVE_DEFAULT } from '~/utils/vitals-cancel-texts'
 
 // 点呼 1 件の中断・再開・取消 (運行管理者の点呼タブと点呼の一覧の行に置く部品)
 
@@ -383,7 +384,7 @@ describe('TenkoSessionActions — 中断で終了 (Refs yhonda-ohishi-alc/alc-ap
     w.unmount()
   })
 
-  it('候補は欄を開いたときに 1 回だけ引く。終えた中断の理由・代替措置を新しい順・重複なしで、判定結果を理由の先頭に', async () => {
+  it('候補は欄を開いたときに 1 回だけ引く。判定結果・③ 中止の文 (設定が空なら既定文)・終えた中断の理由・代替措置を新しい順・重複なしで', async () => {
     listSessionsMock.mockReset()
     listSessionsMock.mockResolvedValue({
       sessions: [
@@ -403,8 +404,8 @@ describe('TenkoSessionActions — 中断で終了 (Refs yhonda-ohishi-alc/alc-ap
     await flush()
     expect(listSessionsMock).toHaveBeenCalledTimes(1)
     expect(listSessionsMock).toHaveBeenCalledWith({ status: 'interrupted', per_page: 100 }, 'tenko-monitor')
-    expect(optionValues(w, 'close-reason-options')).toEqual(['体温・収縮期血圧が許容外', '新しい理由', '古い理由', '時刻なし'])
-    expect(optionValues(w, 'close-alternative-options')).toEqual(['新しい措置', '古い措置', '時刻なし措置'])
+    expect(optionValues(w, 'close-reason-options')).toEqual(['体温・収縮期血圧が許容外', VITALS_CANCEL_REASON_DEFAULT, '新しい理由', '古い理由', '時刻なし'])
+    expect(optionValues(w, 'close-alternative-options')).toEqual([VITALS_CANCEL_ALTERNATIVE_DEFAULT, '新しい措置', '古い措置', '時刻なし措置'])
     // 欄と候補は行ごとに結ぶ (同じ画面に何行も並ぶ)
     expect(field(w, 'close-reason').attributes('list')).toBe('close-reason-options-s9')
     expect(field(w, 'close-reason-options').attributes('id')).toBe('close-reason-options-s9')
@@ -423,10 +424,11 @@ describe('TenkoSessionActions — 中断で終了 (Refs yhonda-ohishi-alc/alc-ap
     const w = await held({ safety_judgment: { status: 'pass', failed_items: [], judged_at: '', medical_diffs: null } })
     await closeBtn(w).trigger('click')
     await flush()
+    // 前回までの入力は各 20 件 + ③ 中止の文 1 件
     const reasons = optionValues(w, 'close-reason-options')
-    expect(reasons).toHaveLength(20)
-    expect(reasons[0]).toBe('理由24')
-    expect(optionValues(w, 'close-alternative-options')).toHaveLength(20)
+    expect(reasons).toHaveLength(21)
+    expect(reasons.slice(0, 2)).toEqual([VITALS_CANCEL_REASON_DEFAULT, '理由24'])
+    expect(optionValues(w, 'close-alternative-options')).toHaveLength(21)
     w.unmount()
   })
 
@@ -436,13 +438,62 @@ describe('TenkoSessionActions — 中断で終了 (Refs yhonda-ohishi-alc/alc-ap
     const w = await held()
     await closeBtn(w).trigger('click')
     await flush()
-    expect(optionValues(w, 'close-reason-options')).toEqual([])
-    expect(optionValues(w, 'close-alternative-options')).toEqual([])
+    // 前回までの入力が取れなくても ③ 中止の文 (既定文) は出す
+    expect(optionValues(w, 'close-reason-options')).toEqual([VITALS_CANCEL_REASON_DEFAULT])
+    expect(optionValues(w, 'close-alternative-options')).toEqual([VITALS_CANCEL_ALTERNATIVE_DEFAULT])
     await field(w, 'close-reason').setValue('体調不良')
     await field(w, 'close-alternative').setValue('交代')
     await submit(w).trigger('click')
     await flush()
     expect(closeMock).toHaveBeenCalledWith('s9', { reason: '体調不良', alternative_measure: '交代', closed_by_name: '田中' }, 'tenko-monitor')
+    authUser.value = null
+    w.unmount()
+  })
+
+  it('③ 中止の文は企業設定が ③ 以外でもいつも候補に入れる。設定の文があればそれ (前回までの入力と重複しない)', async () => {
+    // 開く前に読む (行の描画で ① / ② の設定を読ませておく)
+    await useManagerVitalsAction().load()
+    settingsMock.mockResolvedValueOnce({
+      overdue_minutes: 60, vitals_out_of_range_action: 'auto_remote',
+      vitals_cancel_reason: ' 体温が高いので中止 ', vitals_cancel_alternative_measure: '別の運転者に交代',
+    })
+    listSessionsMock.mockResolvedValueOnce({
+      sessions: [{ interrupt_close_reason: '体温が高いので中止', alternative_measure: '別の運転者に交代', interrupt_closed_at: '2026-12-10T00:00:00Z' },
+        { interrupt_close_reason: '体調不良', alternative_measure: '翌日に延期', interrupt_closed_at: '2026-12-09T00:00:00Z' }],
+    })
+    const w = await held()
+    settingsMock.mockClear()
+    await closeBtn(w).trigger('click')
+    await flush()
+    expect(settingsMock).toHaveBeenCalledTimes(1)
+    expect(optionValues(w, 'close-reason-options')).toEqual(['体温が高いので中止', '体調不良'])
+    expect(optionValues(w, 'close-alternative-options')).toEqual(['別の運転者に交代', '翌日に延期'])
+    w.unmount()
+  })
+
+  it('設定の文が空白だけなら既定文、設定が読めなくても既定文だけを入れて送れる', async () => {
+    authUser.value = { name: '田中' }
+    const w = await held()
+    settingsMock.mockReset()
+    settingsMock.mockResolvedValueOnce({ overdue_minutes: 60, vitals_cancel_reason: '  ', vitals_cancel_alternative_measure: null })
+    await closeBtn(w).trigger('click')
+    await flush()
+    expect(optionValues(w, 'close-reason-options')).toEqual([VITALS_CANCEL_REASON_DEFAULT])
+    expect(optionValues(w, 'close-alternative-options')).toEqual([VITALS_CANCEL_ALTERNATIVE_DEFAULT])
+    await field(w, 'close-dismiss').trigger('click')
+
+    settingsMock.mockRejectedValueOnce(new Error('network'))
+    await closeBtn(w).trigger('click')
+    await flush()
+    expect(optionValues(w, 'close-reason-options')).toEqual([VITALS_CANCEL_REASON_DEFAULT])
+    expect(optionValues(w, 'close-alternative-options')).toEqual([VITALS_CANCEL_ALTERNATIVE_DEFAULT])
+    await field(w, 'close-reason').setValue('体調不良')
+    await field(w, 'close-alternative').setValue('交代')
+    await submit(w).trigger('click')
+    await flush()
+    expect(closeMock).toHaveBeenCalledWith('s9', { reason: '体調不良', alternative_measure: '交代', closed_by_name: '田中' }, 'tenko-monitor')
+    settingsMock.mockReset()
+    settingsMock.mockImplementation(async () => ({ overdue_minutes: 60 }))
     authUser.value = null
     w.unmount()
   })
