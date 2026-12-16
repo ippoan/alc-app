@@ -20,6 +20,8 @@ const vein = {
   say: vi.fn(async () => {}),
   identify: vi.fn(async (_onAgain?: () => void) => 12 as number | null),
   verify: vi.fn(async (_id: number, _onAgain?: () => void) => true),
+  // 走っている照合を機体に止めさせる (`VEIN CANCEL`)。送れた (機体が CAPS=CANCEL を名乗った) なら true
+  cancelIdentify: vi.fn(() => true),
   capture: vi.fn(async () => 'abcd'),
   onFingerPlaced: vi.fn((cb: () => void) => { fingerCb = cb; return stopFinger }),
   hasPendingRequest: vi.fn(() => false),
@@ -124,6 +126,7 @@ describe('useVeinEmployeeIdentify', () => {
     mod.identifyVeinModuleEmployee.mockResolvedValue({ kind: 'hit', employee: EMP })
     ident.identifyVeinEmployee.mockResolvedValue({ kind: 'hit', employee: EMP })
     vein.identify.mockResolvedValue(12)
+    vein.cancelIdentify.mockReturnValue(true)
     lastMatch.value = null
     anyone.authLog = null
     anyone.touched = null
@@ -824,6 +827,172 @@ describe('useVeinEmployeeIdentify', () => {
       expect(mod.prepareVeinModuleRecord).toHaveBeenCalledTimes(3)
       expect(mod.warmVeinEmployee).toHaveBeenCalledTimes(2)
       app.unmount()
+    })
+  })
+
+  describe('照合を止める (cancel、顔認証で先に通った等。Refs yhonda-ohishi-alc/alc-app#676)', () => {
+    /** 照合の応答を外から決める (指を待っている照合) */
+    function pendingRead<T>() {
+      let resolve!: (v: T) => void
+      let reject!: (e: Error) => void
+      const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+      return { promise, resolve, reject }
+    }
+
+    it('★ 1:1 の照合中に止めると VEIN CANCEL を送り、CANCELED で busy が下りる。理由も FAILED も出さず、機器の失敗にしない', async () => {
+      const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+      const read = pendingRead<{ id: number; record: Uint8Array | null } | null>()
+      mod.matchVeinModuleEmployee.mockImplementationOnce(() => read.promise)
+      const onDeviceError = vi.fn()
+      const { api, app, opts } = setup({ expectedEmployeeId: () => 'emp-test-1', onDeviceError })
+      const run = api.identify()
+      await vi.waitFor(() => expect(mod.matchVeinModuleEmployee).toHaveBeenCalled())
+      expect(api.busy.value).toBe(true)
+      api.cancel()
+      expect(vein.cancelIdentify).toHaveBeenCalledTimes(1)
+      expect(snapshotVeinLines()).toContain('PC VEIN CANCEL sent=1')
+      // 機体が照合を止め、応答が ERR VEIN CANCELED で返る (useVeinSerial は reason だけの Error にする)
+      expect(api.busy.value).toBe(true)
+      read.reject(new Error('CANCELED'))
+      await run
+      expect(api.busy.value).toBe(false)
+      expect(api.error.value).toBeNull()
+      expect(vein.say).not.toHaveBeenCalledWith('FAILED')
+      expect(onDeviceError).not.toHaveBeenCalled()
+      expect(opts.onEmployee).not.toHaveBeenCalled()
+      app.unmount()
+    })
+
+    it('★ 止めた後に届いた一致の結果で先へ進まない (古いファーム: 送らずに応答で busy が下りるまで次の照合を始めない)', async () => {
+      const { snapshotVeinLines } = await import('~/utils/vein-line-log')
+      vein.cancelIdentify.mockReturnValue(false)
+      const read = pendingRead<{ id: number; record: Uint8Array | null } | null>()
+      mod.matchVeinModuleEmployee.mockImplementationOnce(() => read.promise)
+      const { api, app, opts } = setup({ expectedEmployeeId: () => 'emp-test-1' })
+      const run = api.identify()
+      await vi.waitFor(() => expect(mod.matchVeinModuleEmployee).toHaveBeenCalled())
+      api.cancel()
+      expect(snapshotVeinLines()).toContain('PC VEIN CANCEL sent=0')
+      // 機体は照合を続けている: その応答までは次の照合を始めない
+      await api.identify()
+      expect(mod.matchVeinModuleEmployee).toHaveBeenCalledTimes(1)
+      expect(opts.onStart).toHaveBeenCalledTimes(1)
+      read.resolve({ id: 12, record: RECORD })
+      await run
+      expect(api.busy.value).toBe(false)
+      expect(opts.onEmployee).not.toHaveBeenCalled()
+      expect(mod.identifyVeinModuleEmployee).not.toHaveBeenCalled()
+      expect(api.error.value).toBeNull()
+      expect(vein.say).not.toHaveBeenCalledWith('FAILED')
+      // 入れ替えない (結果を捨てた)
+      expect(tend.enqueueVeinTend).toHaveBeenCalledWith({ employeeId: 'emp-test-1', match: null, rotate: false, others: new Set(), authLogs: [], scope: undefined })
+      app.unmount()
+    })
+
+    it('記録の用意の間に止めると、照合を送らない', async () => {
+      const prep = pendingRead<number | null>()
+      mod.prepareVeinModuleRecord.mockImplementationOnce(() => prep.promise)
+      const { api, app, opts } = setup({ expectedEmployeeId: () => 'emp-test-1' })
+      const run = api.identify()
+      api.cancel()
+      prep.resolve(12)
+      await run
+      expect(mod.matchVeinModuleEmployee).not.toHaveBeenCalled()
+      expect(api.busy.value).toBe(false)
+      expect(api.error.value).toBeNull()
+      expect(opts.onEmployee).not.toHaveBeenCalled()
+      app.unmount()
+    })
+
+    it('1:N で「指を置いて」の間に止めると照合を送らない。読み取りの後・照会の間に止めると先へ進まない', async () => {
+      const say = pendingRead<void>()
+      vein.say.mockImplementationOnce(() => say.promise)
+      const a = setup()
+      const runA = a.api.identify()
+      a.api.cancel()
+      say.resolve()
+      await runA
+      expect(vein.identify).not.toHaveBeenCalled()
+      expect(a.api.error.value).toBeNull()
+      a.app.unmount()
+
+      const lookup = pendingRead<{ kind: 'hit'; employee: typeof EMP }>()
+      mod.identifyVeinModuleEmployee.mockImplementationOnce(() => lookup.promise)
+      const b = setup()
+      const runB = b.api.identify()
+      await vi.waitFor(() => expect(mod.identifyVeinModuleEmployee).toHaveBeenCalled())
+      b.api.cancel()
+      lookup.resolve({ kind: 'hit', employee: EMP })
+      await runB
+      expect(b.opts.onEmployee).not.toHaveBeenCalled()
+      expect(b.api.busy.value).toBe(false)
+      b.app.unmount()
+    })
+
+    it('古いファームで止めた 1:N が不一致で返っても、自動のやり直しへ進まない (AGAIN を鳴らさない)', async () => {
+      vein.cancelIdentify.mockReturnValue(false)
+      const read = pendingRead<number | null>()
+      vein.identify.mockImplementationOnce(() => read.promise)
+      mod.identifyVeinModuleEmployee.mockResolvedValue({ kind: 'miss' })
+      const { api, app } = setup()
+      const run = api.identify()
+      await vi.waitFor(() => expect(vein.identify).toHaveBeenCalled())
+      api.cancel()
+      read.resolve(null)
+      await run
+      expect(vein.identify).toHaveBeenCalledTimes(1)
+      expect(vein.say).not.toHaveBeenCalledWith('AGAIN')
+      expect(api.error.value).toBeNull()
+      expect(vein.say).not.toHaveBeenCalledWith('FAILED')
+      app.unmount()
+    })
+
+    it('止めた照合の後の照合は普段どおり通る', async () => {
+      const read = pendingRead<number | null>()
+      vein.identify.mockImplementationOnce(() => read.promise)
+      const { api, app, opts } = setup()
+      const run = api.identify()
+      await vi.waitFor(() => expect(vein.identify).toHaveBeenCalled())
+      api.cancel()
+      read.reject(new Error('CANCELED'))
+      await run
+      await api.identify()
+      expect(opts.onEmployee).toHaveBeenCalledWith(EMP, null)
+      app.unmount()
+    })
+
+    it('照合が走っていなければ何もしない', () => {
+      const { api, app } = setup()
+      api.cancel()
+      expect(vein.cancelIdentify).not.toHaveBeenCalled()
+      app.unmount()
+    })
+
+    it('★ 照合中に画面が外れると VEIN CANCEL を送り、後から届いた結果で onEmployee を呼ばない', async () => {
+      vein.cancelIdentify.mockReturnValue(false)
+      const read = pendingRead<number | null>()
+      vein.identify.mockImplementationOnce(() => read.promise)
+      const { api, app, opts } = setup()
+      const run = api.identify()
+      await vi.waitFor(() => expect(vein.identify).toHaveBeenCalled())
+      app.unmount()
+      expect(vein.cancelIdentify).toHaveBeenCalledTimes(1)
+      read.resolve(12)
+      await run
+      expect(opts.onEmployee).not.toHaveBeenCalled()
+    })
+
+    it('★ 結果を画面へ渡した後に画面が外れても送らない (照合はもう終わっている)', async () => {
+      const passed = pendingRead<string | null>()
+      const onEmployee = vi.fn(() => passed.promise)
+      const { api, app } = setup({ onEmployee })
+      const run = api.identify()
+      await vi.waitFor(() => expect(onEmployee).toHaveBeenCalled())
+      app.unmount()
+      api.cancel()
+      expect(vein.cancelIdentify).not.toHaveBeenCalled()
+      passed.resolve(null)
+      await run
     })
   })
 })

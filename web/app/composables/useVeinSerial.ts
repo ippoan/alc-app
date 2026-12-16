@@ -1158,6 +1158,20 @@ export function useVeinSerial() {
     return tracked(arbiter.request(CLAIMANT_NAME, line, matchPrefix, timeoutMs, errPrefix))
   }
 
+  /**
+   * 走っている照合を機体に止めさせる (`VEIN CANCEL`、ファームは ippoan/alc-app-s3#396)。応答は待たない — 止めた照合の
+   * 応答が `ERR VEIN CANCELED` で返り ({@link identify} 等は `CANCELED` の Error で終わる。AUTO の照合なら
+   * `EVT VEIN AUTO ERR CANCELED`)、何も走っていなければ `VEIN CANCELED IDLE` が返るだけ。
+   * 送るのは名乗りの `CAPS` に `CANCEL` がある機体だけ (古いファームは `ERR VEIN: …` を返して照合を続け、PC の待ちだけが
+   * 解けてしまう)。照合のスレッドを通る命令ではない (ファームは AUTO の有効/無効を変えない) ので、AUTO の世代は進めない。
+   * 送ったら true
+   */
+  function cancelIdentify(): boolean {
+    if (!held || otaLocked || !deviceInfo.value?.caps?.includes('CANCEL')) return false
+    void writeLine(held, 'VEIN CANCEL')
+    return true
+  }
+
   // --- ファームの書き込みだけが使う口 (Refs ippoan/alc-app-s3#279, ippoan/alc-app#436) ---
 
   /**
@@ -1363,6 +1377,7 @@ export function useVeinSerial() {
     say,
     enroll,
     identify,
+    cancelIdentify,
     identifyKeep,
     verify,
     lastMatch: readonly(lastMatch),

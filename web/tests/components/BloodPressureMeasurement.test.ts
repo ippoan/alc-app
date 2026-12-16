@@ -79,6 +79,8 @@ const vein = vi.hoisted(() => ({
   capture: vi.fn(),
   identify: vi.fn(),
   verify: vi.fn(),
+  // 走っている照合を機体に止めさせる (`VEIN CANCEL`。顔認証で先に通ったとき、Refs yhonda-ohishi-alc/alc-app#676)
+  cancelIdentify: vi.fn(() => true),
   onFingerPlaced: vi.fn((cb: () => void) => { finger.cb = cb; return finger.off }),
   // 待機中の照合をファームに任せる口 (Refs ippoan/alc-app#813)。ここは AUTO を知らないファームの形 (指の合図から照合する)
   auto: { on: vi.fn(async () => false), stop: vi.fn(), remainingMs: () => 0, supported: () => false, held: () => false, waitResult: vi.fn(), onResult: vi.fn(() => () => {}) },
@@ -1633,6 +1635,40 @@ describe('BloodPressureMeasurement — カード・社員番号で選んだ人�
     expect(getBpCountMock).toHaveBeenCalledWith('emp-vein-1')
     expect(wrapper.findComponent(BleStatusStub).exists()).toBe(true)
     expect(wrapper.text()).toContain('テスト花子')
+    wrapper.unmount()
+  })
+
+  it('★ 指静脈が指を待っている間に顔で通ると、照合を止めて測定へ進む。後から届いた照合の結果では何も起きない (Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+    let captured!: (hex: string) => void
+    vein.capture.mockImplementation(() => new Promise((resolve) => { captured = resolve }))
+    vein.cancelIdentify.mockClear()
+    veinIdentify.identifyVeinEmployee.mockClear()
+    const wrapper = await mountBp()
+    await wrapper.findComponent(NfcStatusStub).vm.$emit('read', 'nfc-test-1')
+    await flush(wrapper)
+    expect(vein.capture).toHaveBeenCalledTimes(1)
+    option(wrapper).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, HANAKO)
+    await flush(wrapper)
+    expect(vein.cancelIdentify).toHaveBeenCalledTimes(1)
+    expect(wrapper.findComponent(BleStatusStub).exists()).toBe(true)
+    // 古いファームは止まらずに読み取りを返す: その結果では人を引かず、失敗の案内も鳴らさない
+    captured('chara-hex')
+    await flush(wrapper)
+    expect(veinIdentify.identifyVeinEmployee).not.toHaveBeenCalled()
+    expect(vein.say).not.toHaveBeenCalledWith('FAILED')
+    expect(wrapper.findComponent(BleStatusStub).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('★ 指静脈が指を待っている間に「別の人」で取り消すと、照合を止める', async () => {
+    vein.capture.mockImplementation(() => new Promise(() => {}))
+    vein.cancelIdentify.mockClear()
+    const wrapper = await mountBp()
+    await wrapper.findComponent(NfcStatusStub).vm.$emit('read', 'nfc-test-1')
+    await flush(wrapper)
+    await wrapper.find('[data-testid="bp-expected-clear"]').trigger('click')
+    await flush(wrapper)
+    expect(vein.cancelIdentify).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 

@@ -121,6 +121,23 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
   /** Vein Station / Vein Base が繋がっていて照合できる */
   const ready = computed(() => vein.isSupported && vein.isConnected.value)
 
+  /**
+   * 照合の世代。{@link cancel} で進め、走っている照合の結果を捨てる (照合は同時に 1 つしか走らない — `busy` で弾く)。
+   * {@link activeGeneration} は走っている照合が始まったときの世代
+   */
+  let generation = 0
+  let activeGeneration = 0
+  /** 照合の読み取り中 (結果を画面へ渡す前)。止めるのはこの間だけ */
+  let reading = false
+  /** 走っている照合が {@link cancel} で止められた */
+  function canceled(): boolean {
+    return activeGeneration !== generation
+  }
+  /** 止められていたら、次の命令 (照合・置き直しの案内) を送らずに抜ける */
+  function throwIfCanceled(): void {
+    if (canceled()) throw new Error('CANCELED')
+  }
+
   /** 照合に使う写しを取る。モジュールで照合する構成は機体のモジュールも揃える */
   function sync(syncOpts: { ifOlderThanMs?: number } = {}) {
     return syncVeinTemplates({ ...syncOpts, module: usesVeinModule() ? vein : undefined, scope: opts.scope })
@@ -140,6 +157,8 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
    * 機器は指の置き直しを黙って待つので、鳴らさないと画面が止まったように見える (2026-11-02 実機、23 秒待って NO_FINGER)
    */
   async function sayAgain(): Promise<void> {
+    // 止めた照合は置き直しを求めない (古いファームは止まらずに結果を返すので、自動のやり直しへ進ませない)
+    throwIfCanceled()
     again.value = true
     await vein.say('AGAIN').catch(() => {})
   }
@@ -228,6 +247,8 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
       // 用意は 1 回の照合で使い切る (次の回までに枠を譲っているかもしれない)
       prepared = null
     }
+    // 用意の間に止められた: 照合を送らない
+    if (canceled()) return null
     if (moduleId === null) return opts.noRecordMessage ?? opts.missMessage
     const t1 = performance.now()
     let match: VeinMatch | null
@@ -235,18 +256,22 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     const others = new Set<number>()
     try {
       if (prompt) await vein.say('PLACE')
+      throwIfCanceled()
       // 他人・不一致は 1 回だけ自動でやり直す (matchVeinModuleEmployee)
       const onAgain = () => { again.value = true }
       match = await matchVeinModuleEmployee(vein, employeeId, onAgain, sayAgain, opts.scope, id => others.add(id))
     }
     catch (e) {
       tendAfterMatch(employeeId, null, false, others)
+      if (canceled()) return null
       deviceError((e as Error).message)
       return readFailure((e as Error).message)
     }
     const t2 = performance.now()
-    if (match === null) {
+    // 止めた照合の結果は捨てる (古いファームは止まらずに結果を返す)。他人の枠に当たっていた回の手入れは残す
+    if (match === null || canceled()) {
       tendAfterMatch(employeeId, null, false, others)
+      if (canceled()) return null
       noteVeinTimes('expected', [['prep', t0, t1], ['read', t1, t2]])
       return opts.missMessage
     }
@@ -265,6 +290,10 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
 
   /** 特定の結果を `onEmployee` へ渡すか、理由にする */
   async function deliver(outcome: VeinIdentifyOutcome, viaModule: boolean): Promise<string | null> {
+    // 止めた照合の結果は捨てる (古いファームは止まらずに結果を返す)。理由も出さない
+    if (canceled()) return null
+    // ここから先は画面へ渡す (この後に画面が外れても止めない — 照合はもう終わっている)
+    reading = false
     const via = viaModule ? vein.lastMatch.value?.via ?? null : null
     switch (outcome.kind) {
       case 'hit': {
@@ -304,6 +333,7 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     try {
       // 指の合図から始めたときは、もう置かれているので「指を置いて」は鳴らさない
       if (prompt) await vein.say('PLACE')
+      throwIfCanceled()
       // モジュール自身が照合して ID を返す (Refs ippoan/alc-app#436)
       // モジュールの不一致は 1 回だけ自動でやり直す。認証ログを送るテナントは当たった回を手入れに預ける (identifyVeinModuleAnyone)
       const onAgain = () => { again.value = true }
@@ -312,9 +342,12 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
         : await vein.capture()
     }
     catch (e) {
+      if (canceled()) return null
       deviceError((e as Error).message)
       return readFailure((e as Error).message)
     }
+    // 止めた照合の読み取りでは人を引かない (古いファームは止まらずに結果を返す)
+    if (canceled()) return null
     const t1 = performance.now()
     const outcome = viaModule
       ? await identifyVeinModuleEmployee(read as number | null, opts.scope)
@@ -334,6 +367,8 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     setVeinMatchScreen(opts.label ?? null)
     console.info(`[vein] 照合開始 screen=${opts.label ?? '-'} prompt=${prompt}`)
     opts.onStart?.()
+    activeGeneration = generation
+    reading = true
     busy.value = true
     again.value = false
     error.value = null
@@ -344,7 +379,21 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
       // 案内の失敗は握り潰す (画面の理由が主)
       await vein.say('FAILED').catch(() => {})
     }
+    reading = false
     busy.value = false
+  }
+
+  /**
+   * 走っている照合をやめる (顔認証で先に通った・人を取り消した)。照合の結果は捨て、理由も失敗の案内も出さない。
+   * 機体が `VEIN CANCEL` を知っていれば止めさせ、照合の応答 (`CANCELED`) で `busy` が下りる。古いファームには送らない —
+   * 機体は照合を続け、その応答 (結果か上限) で `busy` が下りるまで次の照合は始まらない ({@link identify} の入口)。
+   * 照合が走っていない・結果を画面へ渡した後なら何もしない
+   */
+  function cancel(): void {
+    if (!reading) return
+    reading = false
+    generation++
+    recordVeinLine(`PC VEIN CANCEL sent=${vein.cancelIdentify() ? 1 : 0}`)
   }
 
   /** 待機中に、遠隔の試験の照合中でなく、照合を始めてよいか */
@@ -433,6 +482,8 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     stopAutoResult()
     clearInterval(autoTimer)
     if (armedByMe) stopAuto()
+    // 画面が外れた (顔認証で通って確認が閉じた等): 走っている照合の結果で先へ進まない
+    cancel()
   })
 
   return {
@@ -443,6 +494,7 @@ export function useVeinEmployeeIdentify(opts: VeinEmployeeIdentifyOptions) {
     error,
     reRegister,
     identify,
+    cancel,
     prewrite,
     sync,
   }

@@ -77,6 +77,8 @@ const vein = vi.hoisted(() => ({
   capture: vi.fn(),
   identify: vi.fn(),
   verify: vi.fn(),
+  // 照合中に画面が外れると、走っている照合を止めさせる (`VEIN CANCEL`。ここは CAPS=CANCEL を名乗らない機体の形)
+  cancelIdentify: vi.fn(() => false),
   // useDeviceToken が抜線でキャッシュを捨てるために登録する (Refs ippoan/alc-app#436)
   onClose: vi.fn(),
   // useSerialOta が書き込みのポートとして掴む (Refs ippoan/alc-app#436)
