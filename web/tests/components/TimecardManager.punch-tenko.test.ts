@@ -97,6 +97,26 @@ describe('TimecardManager — 打刻に結ばれた点呼の表示', () => {
     wrapper.unmount()
   })
 
+  it('★ 点呼の「中止」は赤、判定待ちは灰で添える', async () => {
+    listTimePunchesMock.mockResolvedValueOnce({
+      punches: [
+        punch('1', '2026-10-20T00:01:00Z', { measurement_id: 'm-1', tenko_method: '遠隔点呼', tenko_status: 'cancelled', tenko_recorded: true }),
+        punch('2', '2026-10-20T00:00:00Z', { measurement_id: 'm-2', tenko_method: 'IT点呼', tenko_status: 'judgment_pending', tenko_recorded: true }),
+      ],
+      total: 2,
+    })
+    const wrapper = await mountSuspended(TimecardManager)
+    await flush()
+    const rows = wrapper.findAll('tbody tr')
+    const status = (i: number) => rows[i]!.find('[data-testid="punch-tenko-status"]')
+    expect(status(0).text()).toBe('中止')
+    expect(status(0).classes()).toContain('text-red-600')
+    expect(status(0).classes()).not.toContain('text-gray-500')
+    expect(status(1).text()).toBe('判定待ち')
+    expect(status(1).classes()).toContain('text-gray-500')
+    wrapper.unmount()
+  })
+
   it('★ 打刻日時に出どころ (端末 / 受信) を添える。返さない backend では添えない', async () => {
     listTimePunchesMock.mockResolvedValueOnce({
       punches: [

@@ -418,7 +418,7 @@ async function exportCsv() {
                     :class="row.tenko.alcohol.cls"
                   >{{ row.tenko.alcohol.label }}</span>
                 </template>
-                <span v-if="row.tenko?.statusLabel" data-testid="punch-tenko-status" class="ml-1 text-xs text-gray-500">{{ row.tenko.statusLabel }}</span>
+                <span v-if="row.tenko?.statusLabel" data-testid="punch-tenko-status" class="ml-1 text-xs" :class="row.tenko.statusCls">{{ row.tenko.statusLabel }}</span>
               </td>
               <td class="px-4 py-2">
                 <span

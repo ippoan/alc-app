@@ -185,6 +185,7 @@ describe('punchTenkoOf (打刻に結ばれた点呼、Refs ippoan/alc-app#436)',
     expect(punchTenkoOf({ measurement_id: MID, alcohol_level: 0, result: 'normal', tenko_recorded: true })).toEqual({
       methodLabel: '点呼',
       statusLabel: null,
+      statusCls: null,
       alcohol: { label: '正常', cls: 'bg-green-100 text-green-800', value: '0.000 mg/L' },
     })
   })
@@ -193,6 +194,7 @@ describe('punchTenkoOf (打刻に結ばれた点呼、Refs ippoan/alc-app#436)',
     expect(punchTenkoOf({ measurement_id: MID, alcohol_level: 0.05, result: 'normal' })).toEqual({
       methodLabel: '点呼',
       statusLabel: null,
+      statusCls: null,
       alcohol: { label: '検知', cls: 'bg-red-100 text-red-800', value: '0.050 mg/L' },
     })
   })
@@ -209,6 +211,7 @@ describe('punchTenkoOf (打刻に結ばれた点呼、Refs ippoan/alc-app#436)',
     expect(punchTenkoOf({ measurement_id: MID, alcohol_level: null, result: null, tenko_recorded: false })).toEqual({
       methodLabel: '点呼',
       statusLabel: '確定待ち',
+      statusCls: 'text-gray-500',
       alcohol: null,
     })
   })
@@ -237,6 +240,18 @@ describe('punchTenkoOf (打刻に結ばれた点呼、Refs ippoan/alc-app#436)',
     expect(status('cancelled')).toBe('中止')
     expect(status('interrupted')).toBe('中止')
     expect(status('alcohol_testing')).toBe('点呼中')
+  })
+
+  it('添え書きの色: 中止は赤、それ以外の添え書きは灰、添え書きが無ければ null', () => {
+    const cls = (p: Parameters<typeof punchTenkoOf>[0]) => punchTenkoOf({ measurement_id: MID, ...p })?.statusCls
+    expect(cls({ tenko_status: 'cancelled' })).toBe('text-red-600 font-medium')
+    expect(cls({ tenko_status: 'interrupted' })).toBe('text-red-600 font-medium')
+    expect(cls({ tenko_status: 'judgment_pending' })).toBe('text-gray-500')
+    expect(cls({ tenko_status: 'alcohol_testing' })).toBe('text-gray-500')
+    expect(cls({ measurement_status: 'interrupted', measurement_interrupt_reason: 'cancel' })).toBe('text-gray-500')
+    expect(cls({ measurement_status: 'started', punched_at: new Date().toISOString() })).toBe('text-gray-500')
+    expect(cls({ tenko_status: 'completed' })).toBeNull()
+    expect(cls({ tenko_recorded: true })).toBeNull()
   })
 
   it('判定はあるが値が無い行は値を出さない (色は値 0 として決める)', () => {
