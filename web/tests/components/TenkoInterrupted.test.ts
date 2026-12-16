@@ -34,10 +34,13 @@ describe('TenkoInterrupted', () => {
     const w = await mountSuspended(TenkoInterrupted, {
       props: { employeeName: '田中', safetyJudgment: judgment, awaitingManagerResume: true },
     })
-    // 2 択の間は数えない
-    await vi.advanceTimersByTimeAsync(30_000)
+    // 2 択の間は最初の画面へ戻る数え下げはしない
+    await vi.advanceTimersByTimeAsync(5_000)
     expect(w.emitted('reset')).toBeUndefined()
+    expect(w.find('[data-testid="interrupt-ended-countdown"]').exists()).toBe(false)
+    // ボタンは機器の数え下げを待たずに早める
     await w.find('[data-testid="vitals-wait-manager"]').trigger('click')
+    expect(w.find('[data-testid="vitals-choice-countdown"]').exists()).toBe(false)
     expect(w.find('[data-testid="vitals-choice"]').exists()).toBe(false)
     expect(w.find('[data-testid="interrupt-ended"]').text())
       .toContain('点呼を中断しました。運行管理者が再開したら、もう一度免許証から始めて『続きから再開』を選んでください')
@@ -56,7 +59,7 @@ describe('TenkoInterrupted', () => {
     expect(w.emitted('reset')).toHaveLength(1)
   })
 
-  it('★ キオスクの「点呼を中断する」で中断した (ended): 最初から案内を出し、押せばすぐ戻る。画面を離れたらタイマーを止める', async () => {
+  it('★ 廃止前のキオスクの「点呼を中断する」で中断した (ended): 最初から案内を出し、押せばすぐ戻る。画面を離れたらタイマーを止める', async () => {
     vi.useFakeTimers()
     const onReset = vi.fn()
     const w = await mountSuspended(TenkoInterrupted, {
@@ -69,6 +72,58 @@ describe('TenkoInterrupted', () => {
     w.unmount()
     await vi.advanceTimersByTimeAsync(30_000)
     expect(onReset).toHaveBeenCalledTimes(1)
+  })
+
+  it('★ 2 択を出したら 10 秒数え、0 で機器が中断の案内へ進める。「遠隔点呼へ移行」は数え下げの間だけ押せる', async () => {
+    vi.useFakeTimers()
+    const w = await mountSuspended(TenkoInterrupted, {
+      props: { employeeName: '田中', safetyJudgment: judgment, awaitingManagerResume: true },
+    })
+    expect(w.find('[data-testid="vitals-choice-countdown"]').text()).toBe('あと 10 秒で中断します')
+    expect(w.find('[data-testid="vitals-choice"]').text()).not.toMatch(/試験|開発/)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(w.find('[data-testid="vitals-choice-countdown"]').text()).toBe('あと 9 秒で中断します')
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(w.find('[data-testid="vitals-escalate-remote"]').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(w.find('[data-testid="vitals-choice"]').exists()).toBe(false)
+    expect(w.find('[data-testid="vitals-escalate-remote"]').exists()).toBe(false)
+    expect(w.find('[data-testid="interrupt-ended"]').text()).toContain('点呼を中断しました')
+    expect(w.find('[data-testid="interrupt-ended-countdown"]').text()).toBe('15 秒後に最初の画面に戻ります')
+    expect(w.emitted('escalateRemote')).toBeUndefined()
+    expect(w.emitted('reset')).toBeUndefined()
+  })
+
+  it('★ 「遠隔点呼へ移行」を送っている間は数えない。送れなかったら 10 秒を数え直す', async () => {
+    vi.useFakeTimers()
+    const w = await mountSuspended(TenkoInterrupted, {
+      props: { employeeName: '田中', safetyJudgment: judgment, awaitingManagerResume: true },
+    })
+    await vi.advanceTimersByTimeAsync(7000)
+    await w.setProps({ escalating: true, escalateError: null })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(w.find('[data-testid="vitals-choice"]').exists()).toBe(true)
+    expect(w.find('[data-testid="vitals-choice-countdown"]').text()).toBe('あと 3 秒で中断します')
+    await w.setProps({ escalating: false, escalateError: '遠隔点呼へ移行できませんでした' })
+    expect(w.find('[data-testid="vitals-choice-countdown"]').text()).toBe('あと 10 秒で中断します')
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(w.find('[data-testid="vitals-choice"]').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(w.find('[data-testid="vitals-choice"]').exists()).toBe(false)
+    // 2 択を閉じた後に失敗の文言が変わっても数え直さない
+    await w.setProps({ escalateError: '別の文言' })
+    expect(w.find('[data-testid="vitals-choice"]').exists()).toBe(false)
+    expect(w.find('[data-testid="vitals-choice-countdown"]').exists()).toBe(false)
+  })
+
+  it('2 択の数え下げは画面を離れたら止める', async () => {
+    vi.useFakeTimers()
+    const w = await mountSuspended(TenkoInterrupted, {
+      props: { employeeName: '田中', safetyJudgment: judgment, awaitingManagerResume: true },
+    })
+    w.unmount()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(w.emitted('reset')).toBeUndefined()
   })
 
   it('送っている間は 2 択を押せない。送れなかったら赤字 1 行を出す', async () => {

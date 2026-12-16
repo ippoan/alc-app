@@ -6,8 +6,9 @@ const props = defineProps<{
   reason?: string
   safetyJudgment?: SafetyJudgment | null
   /**
-   * 体温・血圧が平時の範囲外で中断した (Refs ippoan/alc-app#676)。乗務員に「遠隔点呼へ移行」か「中断」を選ばせ、
-   * 「中断」ならキオスクはそこで終わる (`ended` と同じ案内を出して最初の画面へ戻る)
+   * 体温・血圧が平時の範囲外で中断した (Refs ippoan/alc-app#676)。「遠隔点呼へ移行」と「中断」の 2 択を出し、
+   * {@link VITALS_CHOICE_S} 秒で機器が「中断」に進める (本人のボタンは早めるだけ)。「中断」ならキオスクはそこで終わる
+   * (`ended` と同じ案内を出して最初の画面へ戻る)
    */
   awaitingManagerResume?: boolean
   /**
@@ -31,11 +32,48 @@ const emit = defineEmits<{
   escalateRemote: []
 }>()
 
-/** 「中断」を選んで 2 択を閉じたか */
+/** 「中断」に進んで 2 択を閉じたか (ボタンか数え下げの 0) */
 const chosenWait = ref(false)
 const showChoice = computed(() => props.awaitingManagerResume && !chosenWait.value)
 /** 終わりの案内を出しているか (2 択で「中断」を選んだ後も含む) */
 const showEnded = computed(() => !showChoice.value && (props.ended || (props.awaitingManagerResume && chosenWait.value)))
+
+/**
+ * 2 択を出してから機器が「中断」に進めるまでの秒数 (Refs yhonda-ohishi-alc/alc-app#676)。中断は機器の判断
+ * (体温・血圧の許容外) だけにし、本人の「中断」ボタンはこれを待たずに早めるだけ
+ */
+const VITALS_CHOICE_S = 10
+/** 「中断」に進むまでの残り秒数。数えていなければ null */
+const choiceLeft = ref<number | null>(null)
+let choiceTimer: ReturnType<typeof setInterval> | null = null
+function stopChoiceTimer() {
+  if (choiceTimer !== null) clearInterval(choiceTimer)
+  choiceTimer = null
+  choiceLeft.value = null
+}
+function startChoiceTimer() {
+  stopChoiceTimer()
+  choiceLeft.value = VITALS_CHOICE_S
+  choiceTimer = setInterval(() => {
+    // 「遠隔点呼へ移行」を送っている間は数えない
+    if (props.escalating) return
+    choiceLeft.value = choiceLeft.value! - 1
+    if (choiceLeft.value <= 0) {
+      stopChoiceTimer()
+      chosenWait.value = true
+    }
+  }, 1000)
+}
+watch(showChoice, (shown) => {
+  if (shown) startChoiceTimer()
+  else stopChoiceTimer()
+}, { immediate: true })
+// 「遠隔点呼へ移行」を送れなかったら、選び直せるように数え直す
+watch(() => props.escalateError, (err) => {
+  if (err && showChoice.value) startChoiceTimer()
+})
+// 画面を離れたら止める
+onBeforeUnmount(stopChoiceTimer)
 
 /** 終わりの案内から最初の画面へ自動で戻るまでの秒数 */
 const ENDED_RESET_S = 15
@@ -101,7 +139,7 @@ const failItemLabels: Record<string, string> = {
     </div>
 
     <div v-if="showChoice" data-testid="vitals-choice" class="w-full flex flex-col gap-3">
-      <p class="text-sm text-gray-700 font-medium text-center">体温・血圧が平時の範囲外のため点呼を中断しました。どちらかを選んでください</p>
+      <p class="text-sm text-gray-700 font-medium text-center">体温・血圧が平時の範囲外のため点呼を中断します。遠隔点呼へ移行する場合はボタンを押してください</p>
       <button
         data-testid="vitals-escalate-remote"
         class="w-full py-5 bg-blue-600 text-white rounded-xl text-lg font-bold hover:bg-blue-700 transition-colors disabled:opacity-50"
@@ -118,6 +156,7 @@ const failItemLabels: Record<string, string> = {
       >
         中断 (運行管理者の確認を待つ)
       </button>
+      <p v-if="choiceLeft !== null" data-testid="vitals-choice-countdown" class="text-sm text-gray-500 text-center">あと {{ choiceLeft }} 秒で中断します</p>
       <p v-if="escalateError" data-testid="vitals-escalate-error" class="text-sm text-red-600 text-center">{{ escalateError }}</p>
     </div>
     <div v-else-if="showEnded" data-testid="interrupt-ended" class="w-full bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
