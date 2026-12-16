@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import type { TenkoDashboard, TenkoSchedule, ApiEmployee } from '~/types'
-import { getTenkoDashboard, getEmployees, deleteSchedule, cancelTenkoSession } from '~/utils/api'
+import type { TenkoDashboard, TenkoSchedule, TenkoSession, ApiEmployee } from '~/types'
+import { getTenkoDashboard, getEmployees, deleteSchedule, cancelTenkoSession, getTenkoSession } from '~/utils/api'
 import { tenkoTypeLabel } from '~/utils/tenko-type'
+import { tenkoStatusLabel } from '~/utils/tenko-status'
 
 const dashboard = ref<TenkoDashboard | null>(null)
 const isLoading = ref(false)
@@ -24,11 +25,39 @@ async function refresh() {
   error.value = null
   try {
     dashboard.value = await getTenkoDashboard('tenko-monitor')
+    await loadOverdueSessions(dashboard.value.overdue_schedules)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '取得エラー'
   } finally {
     isLoading.value = false
   }
+}
+
+// 期限超過の予定を使っている点呼の今の状態 (Refs #676)。予定の consumed_by_session_id は
+// 続きの点呼を作ると続きの点呼を指すので、今生きている点呼の状態が出る。取れなかった点呼は null
+const overdueSessions = ref<Record<string, TenkoSession | null>>({})
+
+async function loadOverdueSessions(schedules: TenkoSchedule[]) {
+  const ids = schedules.filter(isStarted).map(s => s.consumed_by_session_id!)
+  const entries = await Promise.all(ids.map(id =>
+    getTenkoSession(id, 'tenko-monitor').then(
+      (sess): [string, TenkoSession | null] => [id, sess],
+      (): [string, TenkoSession | null] => [id, null],
+    )))
+  overdueSessions.value = Object.fromEntries(entries)
+}
+
+/** 状態の列。中断はこの列では「中断中」(打ち切ったものは「中断で終了」)。取れなかったら — */
+function overdueStateLabel(s: TenkoSchedule) {
+  if (!isStarted(s)) return '未開始'
+  const sess = overdueSessions.value[s.consumed_by_session_id!]
+  if (!sess) return '—'
+  if (sess.status === 'interrupted') return sess.interrupt_closed_at ? '中断で終了' : '中断中'
+  return tenkoStatusLabel(sess.status)
+}
+
+function isOverdueInterrupted(s: TenkoSchedule) {
+  return overdueStateLabel(s) === '中断中'
 }
 
 function formatDate(iso: string) {
@@ -141,6 +170,7 @@ onMounted(() => {
                 <th class="px-4 py-2 text-left font-medium">種別</th>
                 <th class="px-4 py-2 text-left font-medium">予定日時</th>
                 <th class="px-4 py-2 text-left font-medium">管理者</th>
+                <th class="px-4 py-2 text-left font-medium">状態</th>
                 <th class="px-4 py-2 text-right font-medium">超過</th>
                 <th class="px-4 py-2" />
               </tr>
@@ -151,6 +181,11 @@ onMounted(() => {
                 <td class="px-4 py-2 text-red-800">{{ tenkoTypeLabel(s.tenko_type) }}</td>
                 <td class="px-4 py-2 text-red-800">{{ formatDate(s.scheduled_at) }}</td>
                 <td class="px-4 py-2 text-red-800">{{ s.responsible_manager_name }}</td>
+                <td
+                  data-testid="overdue-state"
+                  class="px-4 py-2"
+                  :class="isOverdueInterrupted(s) ? 'text-orange-600 font-medium' : 'text-red-800'"
+                >{{ overdueStateLabel(s) }}</td>
                 <td class="px-4 py-2 text-right text-red-800 font-medium">{{ overdueMinutes(s) }}分</td>
                 <td class="px-4 py-2 text-right">
                   <button
