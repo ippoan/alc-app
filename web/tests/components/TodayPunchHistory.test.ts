@@ -126,6 +126,7 @@ describe('TodayPunchHistory — 今日の打刻の取得と表示', () => {
     expect(detected.classes()).toContain('bg-red-100')
     expect(rows[0]!.find('[data-testid="today-punch-tenko-status"]').exists()).toBe(true)
 
+    expect(rows[1]!.find('[data-testid="today-punch-alcohol-value"]').text()).toBe('0.0 mg/L')
     const normal = rows[1]!.find('[data-testid="today-punch-alcohol-result"]')
     expect(normal.text()).toBe('正常')
     expect(normal.classes()).toContain('bg-green-100')
@@ -155,7 +156,7 @@ describe('TodayPunchHistory — 今日の打刻の取得と表示', () => {
     wrapper.unmount()
   })
 
-  it('★ 点呼のバッジは区分 (IT点呼・対面・遠隔)、状態は判定待ち・中止を添える。済は添えない', async () => {
+  it('★ 点呼のバッジは区分 (IT・対面・遠隔。末尾の「点呼」は外す)、状態は判定待ち・中止を添える。済は添えない', async () => {
     const row = (id: string, extra: Record<string, unknown>) => ({
       id, employee_id: null, employee_name: id, card_id: null, measurement_id: `m-${id}`, punched_at: '2026-10-20T00:00:00Z', ...extra,
     })
@@ -171,16 +172,51 @@ describe('TodayPunchHistory — 今日の打刻の取得と表示', () => {
     const rows = wrapper.findAll('tbody tr')
     const badge = (i: number) => rows[i]!.find('[data-testid="today-punch-tenko"]').text()
     const status = (i: number) => rows[i]!.find('[data-testid="today-punch-tenko-status"]')
-    expect(badge(0)).toBe('IT点呼')
+    expect(badge(0)).toBe('IT')
     expect(status(0).text()).toBe('判定待ち')
     expect(status(0).classes()).toContain('text-gray-500')
-    expect(status(0).classes()).not.toContain('text-red-600')
-    expect(badge(1)).toBe('対面点呼')
+    expect(status(0).classes()).not.toContain('bg-red-100')
+    expect(badge(1)).toBe('対面')
     expect(status(1).exists()).toBe(false)
-    expect(badge(2)).toBe('遠隔点呼')
+    expect(badge(2)).toBe('遠隔')
     expect(status(2).text()).toBe('中止')
-    expect(status(2).classes()).toContain('text-red-600')
+    expect(status(2).classes()).toEqual(expect.arrayContaining(['bg-red-100', 'text-red-800']))
     expect(status(2).classes()).not.toContain('text-gray-500')
+    wrapper.unmount()
+  })
+
+  it('★ 種別は区分の前に灰色のバッジで「業前」「業後」。返さない backend では出さない', async () => {
+    const row = (id: string, extra: Record<string, unknown>) => ({
+      id, employee_id: null, employee_name: id, card_id: null, measurement_id: `m-${id}`, tenko_method: 'IT点呼', punched_at: '2026-10-20T00:00:00Z', ...extra,
+    })
+    listTimePunchesMock.mockResolvedValueOnce({
+      punches: [row('a', { tenko_type: 'pre_operation' }), row('b', { tenko_type: 'post_operation' }), row('c', {})],
+    })
+    const wrapper = await mountSuspended(TodayPunchHistory)
+    await flush()
+    const rows = wrapper.findAll('tbody tr')
+    const type = (i: number) => rows[i]!.find('[data-testid="today-punch-tenko-type"]')
+    expect(type(0).text()).toBe('業前')
+    expect(type(0).classes()).toEqual(expect.arrayContaining(['bg-gray-100', 'text-gray-700']))
+    expect(type(0).element.nextElementSibling?.getAttribute('data-testid')).toBe('today-punch-tenko')
+    expect(type(1).text()).toBe('業後')
+    expect(type(2).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('★ 「中止」は「正常」と同じ形のバッジ (class の差は色だけ)', async () => {
+    listTimePunchesMock.mockResolvedValueOnce({
+      punches: [
+        { id: 'p1', employee_id: null, employee_name: 'a', card_id: null, measurement_id: 'm-1', alcohol_level: 0, result: 'normal', tenko_method: '遠隔点呼', tenko_status: 'cancelled', tenko_recorded: true, punched_at: '2026-10-20T00:00:00Z' },
+      ],
+    })
+    const wrapper = await mountSuspended(TodayPunchHistory)
+    await flush()
+    const shape = (testid: string) =>
+      wrapper.find(`[data-testid="${testid}"]`).classes().filter(c => !/^(bg|text)-[a-z]+-\d+$/.test(c)).sort()
+    expect(wrapper.find('[data-testid="today-punch-alcohol-result"]').text()).toBe('正常')
+    expect(wrapper.find('[data-testid="today-punch-tenko-status"]').text()).toBe('中止')
+    expect(shape('today-punch-tenko-status')).toEqual(shape('today-punch-alcohol-result'))
     wrapper.unmount()
   })
 
@@ -198,7 +234,7 @@ describe('TodayPunchHistory — 今日の打刻の取得と表示', () => {
     wrapper.unmount()
   })
 
-  it('card_kind が license の行だけ「免許証」チップを出す (Refs ippoan/rust-alc-api#644)', async () => {
+  it('card_kind が license の行だけ「免許」チップを出す (Refs ippoan/rust-alc-api#644)', async () => {
     listTimePunchesMock.mockResolvedValueOnce({
       punches: [
         { id: 'p1', employee_id: null, employee_name: '田中太郎', card_id: null, card_kind: 'license', punched_at: '2026-09-16T00:00:00Z' },
@@ -214,9 +250,9 @@ describe('TodayPunchHistory — 今日の打刻の取得と表示', () => {
     const felicaRow = rows.find(r => r.text().includes('鈴木花子'))!
     const browserRow = rows.find(r => r.text().includes('佐藤次郎'))!
 
-    expect(licenseRow.text()).toContain('免許証')
-    expect(felicaRow.text()).not.toContain('免許証')
-    expect(browserRow.text()).not.toContain('免許証')
+    expect(licenseRow.text()).toContain('免許')
+    expect(felicaRow.text()).not.toContain('免許')
+    expect(browserRow.text()).not.toContain('免許')
     wrapper.unmount()
   })
 
@@ -241,24 +277,24 @@ describe('TodayPunchHistory — 今日の打刻の取得と表示', () => {
     const nullRow = rows.find(r => r.text().includes('四郎'))!
     const undefinedRow = rows.find(r => r.text().includes('五郎'))!
 
-    // license → 免許証チップのみ
-    expect(licenseRow.text()).toContain('免許証')
+    // license → 免許チップのみ
+    expect(licenseRow.text()).toContain('免許')
     expect(licenseRow.text()).not.toContain('IC')
 
     // felica_idm → IC チップのみ
     expect(felicaRow.text()).toContain('IC')
-    expect(felicaRow.text()).not.toContain('免許証')
+    expect(felicaRow.text()).not.toContain('免許')
 
     // nfca_uid → IC チップ
     expect(nfcaRow.text()).toContain('IC')
-    expect(nfcaRow.text()).not.toContain('免許証')
+    expect(nfcaRow.text()).not.toContain('免許')
 
     // card_kind: null → どちらのチップも出ない
-    expect(nullRow.text()).not.toContain('免許証')
+    expect(nullRow.text()).not.toContain('免許')
     expect(nullRow.text()).not.toContain('IC')
 
     // card_kind フィールドが無い (undefined) → どちらのチップも出ない
-    expect(undefinedRow.text()).not.toContain('免許証')
+    expect(undefinedRow.text()).not.toContain('免許')
     expect(undefinedRow.text()).not.toContain('IC')
 
     wrapper.unmount()

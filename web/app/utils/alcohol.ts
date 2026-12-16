@@ -96,7 +96,9 @@ export function alcoholResultClass(result: string, value: number): string {
 
 /** 打刻に結ばれた点呼の表示 (Refs ippoan/alc-app#436)。 */
 export interface PunchTenko {
-  /** 区分のバッジ (`IT点呼` / `対面点呼` / `遠隔点呼` / `自動点呼` / `通常点呼`)。サーバが区分を返さない間は「点呼」 */
+  /** 種別のバッジ (`業前` / `業後`)。サーバが種別を返さない・それ以外の種別なら null (出さない) */
+  typeLabel: string | null
+  /** 区分のバッジ (`IT` / `対面` / `遠隔` / `自動` / `通常`。区分名の末尾の「点呼」は外す)。サーバが区分を返さない間は「点呼」 */
   methodLabel: string
   /**
    * 状態の添え書き。記録まで済んだ回は null。`判定待ち` (運行管理者の判定待ち) / `中止` / `点呼中` (セッションが途中) /
@@ -104,7 +106,7 @@ export interface PunchTenko {
    * `測定中` (測定が始まって 10 分以内) / `確定待ち` (測定に点呼のセッションがまだ無い)
    */
   statusLabel: string | null
-  /** 添え書きの色。`中止` は赤 (`text-red-600 font-medium`)、それ以外の添え書きは灰、添え書きが無ければ null */
+  /** 添え書きの色。`中止` は赤いバッジ (`bg-red-100 text-red-800`。余白は画面側)、それ以外の添え書きは灰、添え書きが無ければ null */
   statusCls: string | null
   /** アルコールの結果。測定がまだ結果を持たない (測定中・取り止め) ときは null */
   alcohol: { label: string, cls: string, value: string | null } | null
@@ -118,7 +120,7 @@ export interface PunchTenko {
 export function punchTenkoOf(
   p: Pick<
     TimePunchWithDevice,
-    | 'measurement_id' | 'alcohol_level' | 'result' | 'tenko_recorded' | 'tenko_status' | 'tenko_method' | 'manager_judgment_method'
+    | 'measurement_id' | 'alcohol_level' | 'result' | 'tenko_recorded' | 'tenko_status' | 'tenko_method' | 'tenko_type' | 'manager_judgment_method'
     | 'measurement_status' | 'measurement_interrupt_reason'
   > & Partial<Pick<TimePunchWithDevice, 'punched_at'>>,
   now: number = Date.now(),
@@ -129,12 +131,13 @@ export function punchTenkoOf(
     ? {
         label: alcoholResultLabel(p.result, value ?? 0),
         cls: alcoholResultClass(p.result, value ?? 0),
-        value: p.result !== 'error' && value !== null ? `${value.toFixed(3)} mg/L` : null,
+        value: p.result !== 'error' && value !== null ? (value === 0 ? '0.0 mg/L' : `${value.toFixed(3)} mg/L`) : null,
       }
     : null
   const status = punchTenkoStatus(p, now)
   return {
-    methodLabel: p.tenko_method ? tenkoMethodLabel(p.tenko_method, p.manager_judgment_method) : '点呼',
+    typeLabel: p.tenko_type === 'pre_operation' ? '業前' : p.tenko_type === 'post_operation' ? '業後' : null,
+    methodLabel: p.tenko_method ? tenkoMethodLabel(p.tenko_method, p.manager_judgment_method).replace(/点呼$/, '') : '点呼',
     statusLabel: status?.label ?? null,
     statusCls: status ? STATUS_CLS[status.tone] : null,
     alcohol,
@@ -188,9 +191,10 @@ export function measurementInterruptedLabel(reason: string | null | undefined): 
 type PunchTenkoStatusTone = 'cancelled' | 'note'
 
 // Tailwind が拾えるよう、クラス名はリテラルで持つ (テンプレートで組み立てない)。
-// 中止は一覧で目に留まるよう赤にする (Refs yhonda-ohishi-alc/alc-app#676)
+// 中止は一覧で目に留まるよう、正常などと同じ形の赤いバッジにする。余白は画面ごとに span 側で持つ
+// (Refs yhonda-ohishi-alc/alc-app#676)
 const STATUS_CLS: Record<PunchTenkoStatusTone, string> = {
-  cancelled: 'text-red-600 font-medium',
+  cancelled: 'rounded font-medium bg-red-100 text-red-800',
   note: 'text-gray-500',
 }
 

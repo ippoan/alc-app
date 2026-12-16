@@ -407,6 +407,11 @@ async function exportCsv() {
               </td>
               <td class="px-4 py-2">
                 <span
+                  v-if="row.tenko?.typeLabel"
+                  data-testid="punch-tenko-type"
+                  class="mr-1 px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700"
+                >{{ row.tenko.typeLabel }}</span>
+                <span
                   class="px-2 py-0.5 rounded text-xs font-medium"
                   :class="row.origin === 'tenko' ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-700'"
                 >{{ row.origin === 'tenko' ? (row.tenko?.methodLabel ?? '点呼') : '打刻' }}</span>
@@ -418,13 +423,13 @@ async function exportCsv() {
                     :class="row.tenko.alcohol.cls"
                   >{{ row.tenko.alcohol.label }}</span>
                 </template>
-                <span v-if="row.tenko?.statusLabel" data-testid="punch-tenko-status" class="ml-1 text-xs" :class="row.tenko.statusCls">{{ row.tenko.statusLabel }}</span>
+                <span v-if="row.tenko?.statusLabel" data-testid="punch-tenko-status" class="ml-1 px-2 py-0.5 text-xs" :class="row.tenko.statusCls">{{ row.tenko.statusLabel }}</span>
               </td>
               <td class="px-4 py-2">
                 <span
                   v-if="row.cardKind === 'license'"
                   class="px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800"
-                >免許証</span>
+                >免許</span>
                 <span v-else-if="row.cardKind === 'other'" class="text-gray-500">ICカード</span>
                 <span v-else-if="row.cardKind === 'manual'" class="px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">手入力</span>
                 <span v-else class="text-gray-400">—</span>
