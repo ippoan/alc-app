@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { TenkoDashboard, TenkoSchedule, TenkoSession, ApiEmployee } from '~/types'
-import { getTenkoDashboard, getEmployees, deleteSchedule, cancelTenkoSession, getTenkoSession } from '~/utils/api'
+import { getTenkoDashboard, getEmployees, deleteSchedule, cancelTenkoSession, getTenkoSession, apiErrorMessage } from '~/utils/api'
 import { tenkoTypeLabel } from '~/utils/tenko-type'
-import { tenkoStatusLabel } from '~/utils/tenko-status'
+import { tenkoPhase, tenkoSessionStateLabel, isTenkoPhaseCancellable, isTenkoPhaseOpenInterrupt } from '~/utils/tenko-phase'
 
 const dashboard = ref<TenkoDashboard | null>(null)
 const isLoading = ref(false)
@@ -47,17 +47,20 @@ async function loadOverdueSessions(schedules: TenkoSchedule[]) {
   overdueSessions.value = Object.fromEntries(entries)
 }
 
-/** 状態の列。中断はこの列では「中断中」(打ち切ったものは「中断で終了」)。取れなかったら — */
+/** 状態の列。中断は段階の名前 (中断中・再開済み・再開して続けた・中断で終了)。取れなかったら — */
 function overdueStateLabel(s: TenkoSchedule) {
   if (!isStarted(s)) return '未開始'
   const sess = overdueSessions.value[s.consumed_by_session_id!]
   if (!sess) return '—'
-  if (sess.status === 'interrupted') return sess.interrupt_closed_at ? '中断で終了' : '中断中'
-  return tenkoStatusLabel(sess.status)
+  return tenkoSessionStateLabel(sess)
 }
 
+/** 中断のうちまだ終わっていないもの (中断中・再開済み) を目立たせる */
 function isOverdueInterrupted(s: TenkoSchedule) {
-  return overdueStateLabel(s) === '中断中'
+  if (!isStarted(s)) return false
+  const sess = overdueSessions.value[s.consumed_by_session_id!]
+  if (!sess) return false
+  return isTenkoPhaseOpenInterrupt(tenkoPhase(sess))
 }
 
 function formatDate(iso: string) {
@@ -83,16 +86,15 @@ function isStarted(s: TenkoSchedule) {
 }
 
 /**
- * 操作のボタン (削除・取消) を出すか。始めた予定は、その点呼が完了・取消・中断で終了なら出さない。
- * 終わった点呼・中断で終了した点呼を取消で上書きしない。サーバーの取消は状態を見ないので画面で出さない — ユーザー決定 2026-12-16
- * 点呼が取れなかった (null)・中断中・進行中は今までどおり「取消」、始めていない予定は「削除」を出す
+ * 操作のボタン (削除・取消) を出すか。始めた予定は、その点呼が取消せる段階 (進行中・判定待ち) のときだけ「取消」を出す。
+ * 終わった点呼・中断 (中断中・再開済みも) は取消さない — ユーザー決定 2026-12-16 (中断の取消はサーバーも 409 で断る)。
+ * 点呼が取れなかった (null) ときは今までどおり「取消」、始めていない予定は「削除」を出す
  */
 function canCancelOverdue(s: TenkoSchedule) {
   if (!isStarted(s)) return true
   const sess = overdueSessions.value[s.consumed_by_session_id!]
   if (!sess) return true
-  if (sess.status === 'interrupted') return !sess.interrupt_closed_at
-  return sess.status !== 'completed' && sess.status !== 'cancelled'
+  return isTenkoPhaseCancellable(tenkoPhase(sess))
 }
 
 async function handleOverdueAction(s: TenkoSchedule) {
@@ -110,7 +112,7 @@ async function handleOverdueAction(s: TenkoSchedule) {
     }
     await refresh()
   } catch (e) {
-    actionError.value = e instanceof Error ? e.message : (started ? '取消エラー' : '削除エラー')
+    actionError.value = apiErrorMessage(e) ?? (e instanceof Error ? e.message : (started ? '取消エラー' : '削除エラー'))
   } finally {
     deletingId.value = null
   }

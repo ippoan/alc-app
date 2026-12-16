@@ -1891,7 +1891,8 @@ describe('useTenkoKiosk', () => {
       const k = useTenkoKiosk({ allowResume: true })
       await k.identifyEmployee('emp-1', '田中')
       expect(listTenkoSessions).toHaveBeenCalledTimes(1)
-      expect(listTenkoSessions).toHaveBeenCalledWith({ employee_id: 'emp-1', status: 'interrupted' })
+      // 段階 (中断中・再開済み) でも絞る。古いサーバーは無視するので画面でも段階で選る
+      expect(listTenkoSessions).toHaveBeenCalledWith({ employee_id: 'emp-1', status: 'interrupted', phase: 'interrupted,resumed_waiting' })
     })
 
     it('★ 候補は運行管理者が再開し、まだ続き (子) が無い中断だけ。アルコール測定済みでも出す。新しいものから並ぶ', async () => {
@@ -1913,6 +1914,19 @@ describe('useTenkoKiosk', () => {
       await k.identifyEmployee('emp-1', '田中')
       expect(k.resumableSessions.value.map(s => s.id)).toEqual(['new', 'old', 'none'])
       expect(k.interruptedSessions.value.map(s => s.id)).toEqual(['waiting'])
+    })
+
+    it('サーバーが段階を返せばそれに従う (子の id が応答に無くても、続けた親・中断で終了は出さない)', async () => {
+      serveByStatus([
+        managedSession({ id: 'cont', status: 'interrupted', phase: 'continued' }),
+        makeSession({ id: 'closed', status: 'interrupted', phase: 'interrupt_closed' }),
+        managedSession({ id: 'ok', status: 'interrupted', phase: 'resumed_waiting' }),
+        makeSession({ id: 'wait', status: 'interrupted', phase: 'interrupted' }),
+      ])
+      const k = useTenkoKiosk({ allowResume: true })
+      await k.identifyEmployee('emp-1', '田中')
+      expect(k.resumableSessions.value.map(s => s.id)).toEqual(['ok'])
+      expect(k.interruptedSessions.value.map(s => s.id)).toEqual(['wait'])
     })
 
     it('照会が返した行に interrupted 以外が混ざっても候補にしない', async () => {
@@ -2853,6 +2867,16 @@ describe('体温・血圧の許容幅外の中断と運行管理者の再開', (
     await nextTick()
     // 中断の画面を離れたら赤字は消える
     expect(k.vitalsEscalateError.value).toBeNull()
+  })
+
+  it('中断で終了・再開済みの中断には「遠隔点呼へ移行」を送らない (サーバーは 409 で断る。Refs yhonda-ohishi-alc/alc-app#676)', async () => {
+    const k = useTenkoKiosk({ allowResume: true })
+    await interruptedAtMedical(k)
+    k.session.value = { ...k.session.value!, interrupt_closed_at: '2026-03-31T23:05:00Z' }
+    await k.escalateVitalsToRemote()
+    k.session.value = { ...k.session.value!, interrupt_closed_at: null, phase: 'resumed_waiting' }
+    await k.escalateVitalsToRemote()
+    expect(escalateTenkoSessionToRemote).not.toHaveBeenCalled()
   })
 
   it('体温・血圧の中断の画面でなければ「遠隔点呼へ移行」は何も送らない', async () => {

@@ -391,6 +391,25 @@ export type TenkoSessionStatus =
   | 'completed'
   | 'cancelled'
 
+/**
+ * 点呼の段階 (Refs yhonda-ohishi-alc/alc-app#676)。status は変えずに、`interrupted` の 4 つの場合を見分ける。
+ * サーバー (alc-measurements-worker) が一覧・1 件取得の `phase` で返す。古いサーバーは返さないので画面で
+ * 同じ優先で計算する (`tenkoPhase`)。`interrupted_stage` (中断した段) とは別物
+ * - `interrupted`: 中断中 (運行管理者の確認待ち)
+ * - `resumed_waiting`: 運行管理者が再開済み・キオスクの続き待ち
+ * - `continued`: 子の点呼で続けた親
+ * - `interrupt_closed`: 中断で終了
+ */
+export type TenkoPhase =
+  | 'in_progress'
+  | 'judgment_pending'
+  | 'completed'
+  | 'cancelled'
+  | 'interrupted'
+  | 'resumed_waiting'
+  | 'continued'
+  | 'interrupt_closed'
+
 /** 点呼スケジュール */
 export interface TenkoSchedule {
   id: string
@@ -574,6 +593,8 @@ export interface TenkoSession {
   child_session_id?: string | null
   /** 再開の元になった親の点呼の id (再開で作った子の点呼だけ。古いサーバー・それ以外は未定義か null) */
   parent_session_id?: string | null
+  /** 点呼の段階 (サーバーが決める。古いサーバーは未定義。読むときは `tenkoPhase` を通す) */
+  phase?: TenkoPhase
   /** 車両番号 (車検証 / 予定 / 入力のどれから得たかは `vehicle_number_source`) */
   vehicle_number?: string | null
   vehicle_number_source?: VehicleNumberSource | null
@@ -919,6 +940,8 @@ export interface TenkoSessionFilter {
   office_id?: string
   /** 測定の端末 (`alarm:<指紋>`) で絞る (Refs #793) */
   device_id?: string
+  /** 点呼の段階で絞る (カンマ区切りで複数。古いサーバーは無視するので、画面でも `tenkoPhase` で選り分ける) */
+  phase?: string
 }
 
 export interface TenkoSessionsResponse {
