@@ -226,8 +226,7 @@ const VITALS_ACTION_OPTIONS: { value: VitalsOutOfRangeAction, label: string, not
 ]
 // ③ 中止で自動で中断で終えるときに記録する理由・代替措置 (国交省の自動点呼機器認定要領 二十 タ)。
 // 空ならサーバーが既定文を入れる (プレースホルダで見せる)。③ を選んでいるときだけ出す
-const VITALS_CANCEL_REASON_DEFAULT = '体温・血圧が平時の値から外れたため自動で中止'
-const VITALS_CANCEL_ALTERNATIVE_DEFAULT = '点呼を中止。必要な場合は新規に点呼を行う'
+import { VITALS_CANCEL_REASON_DEFAULT, VITALS_CANCEL_ALTERNATIVE_DEFAULT } from '~/utils/vitals-cancel-texts'
 const vitalsCancelReason = ref('')
 const vitalsCancelAlternative = ref('')
 function applyVitalsCancelTexts(settings: TenkoSettings) {

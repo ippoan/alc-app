@@ -434,29 +434,27 @@ describe('TenkoSessionMonitor — 再開の氏名・代替措置・車両番号'
     w.unmount()
   })
 
-  it('再開は氏名が空だと押せず、入力した氏名が resumed_by_name で送られる', async () => {
-    authUser.value = { name: '仮' }
+  it('再開は氏名が無い (ログインも確かめた運行管理者も無い) と押せない', async () => {
+    authUser.value = null
     const w = await mountWith([INTERRUPTED])
     await btn(w, '再開')!.trigger('click')
-    const name = w.find('[data-testid="resume-by-name"]')
-    await name.setValue('')
     await w.find('input[placeholder="再開理由"]').setValue(' 復帰 ')
     expect(btn(w, '再開')!.attributes('disabled')).toBeDefined()
     await (w.findComponent({ name: 'TenkoSessionActions' }).vm as any).handleResume()
     expect(resumeTenkoSessionMock).not.toHaveBeenCalled()
-    await name.setValue(' 鈴木一郎 ')
-    await btn(w, '再開')!.trigger('click')
-    await flush()
-    expect(resumeTenkoSessionMock).toHaveBeenCalledWith('s-int', { reason: '復帰', resumed_by_name: '鈴木一郎' }, 'tenko-monitor')
-    authUser.value = null
     w.unmount()
   })
 
-  it('ログイン中の利用者名が再開の氏名の初期値になる', async () => {
-    authUser.value = { name: '田中花子' }
+  it('ログイン中の利用者名を書き換えられない表示で出し (入力欄は無い)、resumed_by_name で送る', async () => {
+    authUser.value = { name: ' 田中花子 ' }
     const w = await mountWith([INTERRUPTED])
     await btn(w, '再開')!.trigger('click')
-    expect((w.find('[data-testid="resume-by-name"]').element as HTMLInputElement).value).toBe('田中花子')
+    expect(w.find('[data-testid="resume-by-name"]').exists()).toBe(false)
+    expect(w.find('[data-testid="resume-by-name-fixed"]').text()).toBe('運行管理者: 田中花子')
+    await w.find('input[placeholder="再開理由"]').setValue(' 復帰 ')
+    await btn(w, '再開')!.trigger('click')
+    await flush()
+    expect(resumeTenkoSessionMock).toHaveBeenCalledWith('s-int', { reason: '復帰', resumed_by_name: '田中花子' }, 'tenko-monitor')
     authUser.value = null
     w.unmount()
   })

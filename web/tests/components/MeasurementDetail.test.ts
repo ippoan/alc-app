@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mountSuspended } from '@nuxt/test-utils/runtime'
+import { ref } from 'vue'
+import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import MeasurementDetail from '~/components/MeasurementDetail.vue'
+import { useManagerAuth } from '~/composables/useManagerAuth'
 import type { ApiMeasurement } from '~/types'
 
 // 録画・顔写真の表示は MeasurementFacePhoto / MeasurementVideo に分離済み
@@ -14,6 +16,9 @@ vi.mock('~/utils/api', () => ({
   fetchMeasurementVideo: vi.fn(async () => null),
   excludeMeasurementBp: excludeMeasurementBpMock,
 }))
+
+const authUser = ref<{ name: string } | null>(null)
+mockNuxtImport('useAuth', () => () => ({ user: authUser }))
 
 function baseMeasurement(overrides: Partial<ApiMeasurement> = {}): ApiMeasurement {
   return {
@@ -110,6 +115,8 @@ describe('MeasurementDetail — 血圧を外す (Refs ippoan/alc-app#676)', () =
 
   beforeEach(() => {
     excludeMeasurementBpMock.mockReset()
+    authUser.value = { name: '運行 太郎' }
+    useManagerAuth().setManagerId(null)
   })
 
   it('血圧の無い測定には外す操作を出さない', async () => {
@@ -132,7 +139,7 @@ describe('MeasurementDetail — 血圧を外す (Refs ippoan/alc-app#676)', () =
     wrapper.unmount()
   })
 
-  it('理由が空のうちは外せない。理由と氏名を送り、外した測定を updated で返して閉じる', async () => {
+  it('理由が空のうちは外せない。氏名はログイン名を書き換えられない表示で出し、理由と氏名を送り、外した測定を updated で返して閉じる', async () => {
     const updated = baseMeasurement({ ...bp, bp_excluded_at: '2026-09-12T01:00:00Z', bp_excluded_reason: 'テレコ', bp_excluded_by_name: '運行 太郎' })
     excludeMeasurementBpMock.mockResolvedValueOnce(updated)
     const wrapper = await mountDetail(bp)
@@ -146,14 +153,44 @@ describe('MeasurementDetail — 血圧を外す (Refs ippoan/alc-app#676)', () =
     await (wrapper.vm as unknown as { $: { setupState: { submitExclude: () => Promise<void> } } }).$.setupState.submitExclude()
     expect(excludeMeasurementBpMock).not.toHaveBeenCalled()
 
+    // 氏名は入力欄でなく表示だけ
+    expect(wrapper.find('[data-testid="bp-exclude-by-name"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="bp-exclude-form"] input:not([data-testid="bp-exclude-reason"])').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="bp-exclude-by-name-fixed"]').text()).toBe('運行管理者: 運行 太郎')
     await wrapper.find('[data-testid="bp-exclude-reason"]').setValue(' テレコ ')
-    await wrapper.find('[data-testid="bp-exclude-by-name"]').setValue(' 運行 太郎 ')
     expect(submit.attributes('disabled')).toBeUndefined()
     await submit.trigger('click')
     await flush()
     expect(excludeMeasurementBpMock).toHaveBeenCalledWith('m-1', { reason: 'テレコ', excluded_by_name: '運行 太郎' })
     expect(wrapper.emitted('updated')).toEqual([[updated]])
     expect(wrapper.find('[data-testid="bp-exclude-form"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('ログインしていなければ生体で確かめた運行管理者の名前を表示だけで出し、本文に入れる', async () => {
+    authUser.value = null
+    useManagerAuth().setVerifiedManager({ id: 'mgr-1', name: ' 運行 一郎 ' })
+    excludeMeasurementBpMock.mockResolvedValueOnce(baseMeasurement(bp))
+    const wrapper = await mountDetail(bp)
+    await wrapper.find('[data-testid="bp-exclude-open"]').trigger('click')
+    expect(wrapper.find('[data-testid="bp-exclude-by-name-fixed"]').text()).toBe('運行管理者: 運行 一郎')
+    await wrapper.find('[data-testid="bp-exclude-reason"]').setValue('テレコ')
+    await wrapper.find('[data-testid="bp-exclude-submit"]').trigger('click')
+    await flush()
+    expect(excludeMeasurementBpMock).toHaveBeenCalledWith('m-1', { reason: 'テレコ', excluded_by_name: '運行 一郎' })
+    wrapper.unmount()
+  })
+
+  it('ログイン名も確かめた運行管理者も無ければ「本人確認をしてください」で外せない', async () => {
+    authUser.value = null
+    const wrapper = await mountDetail(bp)
+    await wrapper.find('[data-testid="bp-exclude-open"]').trigger('click')
+    expect(wrapper.find('[data-testid="bp-exclude-by-name-fixed"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="bp-exclude-needs-manager"]').text()).toBe('運行管理者の本人確認をしてください')
+    await wrapper.find('[data-testid="bp-exclude-reason"]').setValue('テレコ')
+    expect(wrapper.find('[data-testid="bp-exclude-submit"]').attributes('disabled')).toBeDefined()
+    await (wrapper.vm as unknown as { $: { setupState: { submitExclude: () => Promise<void> } } }).$.setupState.submitExclude()
+    expect(excludeMeasurementBpMock).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

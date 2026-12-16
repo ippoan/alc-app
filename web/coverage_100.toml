@@ -43,6 +43,10 @@ path = "app/composables/useActiveRooms.ts"
 branches = true
 
 [[files]]
+path = "app/composables/useResponsibleManagerName.ts"
+branches = true
+
+[[files]]
 path = "app/composables/useItTenkoCall.ts"
 branches = true
 
@@ -556,4 +560,10 @@ branches = true
 
 [[files]]
 path = "app/utils/safety-judgment.ts"
+branches = true
+
+# --- 企業設定 ③ 中止の理由・代替措置の既定文 (Refs yhonda-ohishi-alc/alc-app#676) ---
+
+[[files]]
+path = "app/utils/vitals-cancel-texts.ts"
 branches = true
