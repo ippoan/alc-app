@@ -282,7 +282,35 @@ describe('TenkoDashboardSummary 期限超過の予定の状態', () => {
     expect(cells[0]!.classes()).toContain('text-orange-600')
     expect(cells[1]!.classes()).toContain('text-red-800')
     expect(m.getTenkoSession).toHaveBeenCalledWith('sess-1', 'tenko-monitor')
-    expect(w.get('[data-testid="overdue-delete"]').text()).toBe('取消')
+    // 行ごとのボタン: 中断中・判定待ちは「取消」、中断で終了は出さない
+    const buttons = w.findAll('tbody tr').map(tr => tr.find('[data-testid="overdue-delete"]'))
+    expect(buttons.map(b => b.exists() ? b.text() : null)).toEqual(['取消', null, '取消'])
+    w.unmount()
+  })
+
+  it('終わった点呼・中断で終了した点呼の行には操作のボタンを出さない (行ごと)', async () => {
+    const row = (n: number) => ({ ...started, id: `s${n}`, consumed_by_session_id: `sess-${n}` })
+    m.getTenkoDashboard.mockResolvedValue(dash([
+      row(1), row(2), row(3), row(4), row(5), row(6), { ...overdue, id: 's7' },
+    ]))
+    m.getTenkoSession.mockImplementation(async (id: string) => {
+      if (id === 'sess-5') throw new Error('404')
+      return ({
+        'sess-1': { id, status: 'completed' },
+        'sess-2': { id, status: 'cancelled' },
+        'sess-3': { id, status: 'interrupted', interrupt_closed_at: '2026-07-15T09:00:00Z' },
+        'sess-4': { id, status: 'interrupted', interrupt_closed_at: null },
+        'sess-6': { id, status: 'judgment_pending' },
+      } as Record<string, unknown>)[id]
+    })
+    const w = await mountWithOverdue()
+    const rows = w.findAll('tbody tr')
+    expect(rows.map(tr => tr.get('[data-testid="overdue-state"]').text()))
+      .toEqual(['完了', 'キャンセル', '中断で終了', '中断中', '—', '判定待ち', '未開始'])
+    expect(rows.map((tr) => {
+      const b = tr.find('[data-testid="overdue-delete"]')
+      return b.exists() ? b.text() : null
+    })).toEqual([null, null, null, '取消', '取消', '取消', '削除'])
     w.unmount()
   })
 
