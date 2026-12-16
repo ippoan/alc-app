@@ -2875,4 +2875,71 @@ describe('体温・血圧の許容幅外の中断と運行管理者の再開', (
     expect(k.step.value).toBe('self_declaration')
   })
 
+  describe('体温・血圧の段の数え下げから送る (Refs yhonda-ohishi-alc/alc-app#676)', () => {
+    it('★ 画面が許容外と判断して送るときは体温なしでも送り、中断になったら数え下げから来た印を立てる', async () => {
+      const k = useTenkoKiosk({ allowResume: true })
+      k.employeeId.value = 'emp-1'
+      k.session.value = makeSession({ status: 'medical_pending' })
+      vi.mocked(submitMedical).mockResolvedValue(held(['systolic']))
+      await k.onMedicalSubmit({}, { vitalsOver: true })
+      await nextTick()
+      expect(vi.mocked(submitMedical).mock.calls[0]![1]).not.toHaveProperty('temperature')
+      expect(k.step.value).toBe('interrupted')
+      expect(k.awaitingVitalsResume.value).toBe(true)
+      expect(k.vitalsDecidedOnScreen.value).toBe(true)
+      expect(escalateTenkoSessionToRemote).not.toHaveBeenCalled()
+      // 点呼を離れたら印は消える
+      k.reset()
+      expect(k.vitalsDecidedOnScreen.value).toBe(false)
+    })
+
+    it('数え下げを通らずに送った中断には印を立てない (2 択の数え下げを出す)', async () => {
+      const k = useTenkoKiosk({ allowResume: true })
+      await interruptedAtMedical(k)
+      expect(k.awaitingVitalsResume.value).toBe(true)
+      expect(k.vitalsDecidedOnScreen.value).toBe(false)
+    })
+
+    it('★ ①「遠隔点呼へ移行」: 送って中断になったら続けて遠隔点呼へ移す', async () => {
+      const k = useTenkoKiosk({ allowResume: true })
+      k.employeeId.value = 'emp-1'
+      k.session.value = makeSession({ status: 'medical_pending' })
+      vi.mocked(submitMedical).mockResolvedValue(held(['systolic']))
+      vi.mocked(escalateTenkoSessionToRemote).mockResolvedValue(escalatedByDriver())
+      await k.onMedicalSubmit({}, { vitalsOver: true, thenRemote: true })
+      await nextTick()
+      expect(escalateTenkoSessionToRemote).toHaveBeenCalledWith('sess-1', '血圧が平時の値の許容幅を超えている')
+      expect(k.isRemote.value).toBe(true)
+      expect(k.step.value).toBe('self_declaration')
+      expect(k.isLoading.value).toBe(false)
+    })
+
+    it('「遠隔点呼へ移行」でも中断にならなかった (サーバーがもう遠隔点呼にした) なら切り替えは送らない', async () => {
+      const k = useTenkoKiosk({ allowResume: true })
+      k.employeeId.value = 'emp-1'
+      k.session.value = makeSession({ status: 'medical_pending' })
+      vi.mocked(submitMedical).mockResolvedValue(escalatedByDriver())
+      await k.onMedicalSubmit({}, { vitalsOver: true, thenRemote: true })
+      expect(escalateTenkoSessionToRemote).not.toHaveBeenCalled()
+      expect(k.isRemote.value).toBe(true)
+    })
+
+    it('★ 体温なしの送信を古いサーバーが temperature_required で断ったら、この点呼では数え下げをやめる', async () => {
+      const k = useTenkoKiosk({ allowResume: true })
+      k.employeeId.value = 'emp-1'
+      k.session.value = makeSession({ status: 'medical_pending' })
+      k.step.value = 'medical'
+      vi.mocked(submitMedical).mockRejectedValue(
+        new Error(`API エラー (400): ${JSON.stringify({ error: 'temperature_required' })}`),
+      )
+      await k.onMedicalSubmit({}, { vitalsOver: true, thenRemote: true })
+      expect(k.step.value).toBe('medical')
+      expect(k.error.value).toBe(TEMPERATURE_REQUIRED_MESSAGE)
+      expect(k.vitalsCountdownBlocked.value).toBe(true)
+      expect(escalateTenkoSessionToRemote).not.toHaveBeenCalled()
+      k.reset()
+      expect(k.vitalsCountdownBlocked.value).toBe(false)
+    })
+  })
+
 })

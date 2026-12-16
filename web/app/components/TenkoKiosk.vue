@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ApiEmployee, VitalsOutOfRangeAction, FaceAuthResult, MeasurementResult, NfcReadEvent, NfcReadSource, SubmitMedicalData, TenkoRemoteEscalationReason, TenkoSession } from '~/types'
-import type { TenkoStep } from '~/composables/useTenkoKiosk'
+import type { TenkoStep, VitalsOverSubmitOptions } from '~/composables/useTenkoKiosk'
 import { TENKO_REMOTE_ESCALATION_REASONS } from '~/types'
 import { cancelTenkoSession, getEmployeeByNfcId, getEmployeeByCode, getKioskTenkoSettings, getTenkoSession, punchTimecard, startMeasurement, uploadFacePhoto } from '~/utils/api'
 import { vitalsActionOf } from '~/utils/vitals-action'
@@ -208,7 +208,7 @@ const {
   step, employeeId, employeeName, pendingSchedules, resumableSessions, selectedSchedule, selectedTenkoType, session,
   error, isLoading, safetyJudgment, tenkoType, isPreOperation,
   escalatedToRemote, escalationReason, startNotice, standBp, temperatureBaseline, isRemote, escalateToRemote,
-  awaitingVitalsResume, vitalsEscalateError, escalateVitalsToRemote,
+  awaitingVitalsResume, vitalsEscalateError, escalateVitalsToRemote, vitalsDecidedOnScreen, vitalsCountdownBlocked,
   stepLabels, currentStepIndex,
   vehicleInput, vehicleManualRequired, onVehicleSubmit,
   identifyEmployee, selectSchedule, resumeSession, proceedWithoutSchedule, onFaceAuthComplete,
@@ -880,7 +880,7 @@ async function onMeasurementResult(result: MeasurementResult) {
 }
 
 // --- BLE 医療データ → 送信 ---
-function onMedicalNext() {
+function onMedicalNext(opts?: VitalsOverSubmitOptions) {
   medicalInputSource.value = 'ble'
   medicalSourceLabel.value = thermoHub.label.value
   const data: SubmitMedicalData = {}
@@ -896,7 +896,16 @@ function onMedicalNext() {
       data.medical_measured_at = bleBloodPressure.value.measuredAt.toISOString()
     }
   }
-  onMedicalSubmit(data)
+  onMedicalSubmit(data, opts)
+}
+
+/**
+ * 体温・血圧の段で画面が許容外と判断し、数え下げ (または設定の動きのボタン・「遠隔点呼へ移行」) から送る
+ * (Refs yhonda-ohishi-alc/alc-app#676)。体温が無くても揃っている値で送り、サーバーが企業設定どおりに動かす。
+ * 「遠隔点呼へ移行」なら中断になった後に続けて遠隔点呼へ移す (送った後に外れる BleStatus ではなくここから)
+ */
+function onVitalsOverNext(thenRemote: boolean) {
+  onMedicalNext({ vitalsOver: true, thenRemote })
 }
 
 // 医療データ入力元トラッキング
@@ -935,6 +944,13 @@ watch(step, (s, prev) => {
  */
 const vitalsCancelled = computed(() => awaitingVitalsResume.value
   && (vitalsAction.value === 'cancel' || session.value?.interrupt_closed_at != null))
+/**
+ * 体温・血圧の段の数え下げから送って中断になった (Refs yhonda-ohishi-alc/alc-app#676)。乗務員はその画面で 10 秒と
+ * 「遠隔点呼へ移行」を見ているので、2 択の数え下げを重ねずにそのまま中断の案内へ。ただし「遠隔点呼へ移行」を
+ * 送れなかったときは選び直せるよう 2 択に戻す
+ */
+const vitalsEndedOnScreen = computed(() => awaitingVitalsResume.value
+  && vitalsDecidedOnScreen.value && !vitalsEscalateError.value)
 
 // --- 健康の段 (体温・血圧・自己申告) の中断は廃止 (Refs yhonda-ohishi-alc/alc-app#676) ---
 // 本人の意思だけの中断は再開できない (FAQ) ので、中断は機器の判断 (体温・血圧の許容外) だけにした。
@@ -1549,7 +1565,10 @@ onUnmounted(() => {
             :hide-bp-status="!showBpUi"
             :stand-bp="standBp"
             :temperature-baseline="temperatureBaseline"
-            @next="onMedicalNext"
+            :vitals-action="vitalsAction"
+            :vitals-countdown="!isRemote && !vitalsCountdownBlocked"
+            @next="onMedicalNext()"
+            @vitals-next="onVitalsOverNext"
           />
           <ManualMedicalInput
             v-else
@@ -1711,8 +1730,8 @@ onUnmounted(() => {
             :employee-name="employeeName"
             :safety-judgment="safetyJudgment"
             :reason="session?.cancel_reason ?? undefined"
-            :awaiting-manager-resume="awaitingVitalsResume && !vitalsCancelled"
-            :ended="healthInterruptEnded || vitalsCancelled"
+            :awaiting-manager-resume="awaitingVitalsResume && !vitalsCancelled && !vitalsEndedOnScreen"
+            :ended="healthInterruptEnded || vitalsCancelled || vitalsEndedOnScreen"
             :no-resume="vitalsCancelled"
             :escalating="isLoading"
             :escalate-error="vitalsEscalateError"

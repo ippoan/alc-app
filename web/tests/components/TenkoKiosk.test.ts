@@ -66,6 +66,10 @@ const awaitingVitalsResume = ref(false)
 // 体温・血圧の中断から「遠隔点呼へ移行」 (Refs yhonda-ohishi-alc/alc-app#676)
 const escalateVitalsToRemoteMock = vi.fn(async () => {})
 const vitalsEscalateError = ref<string | null>(null)
+// 体温・血圧の段の数え下げから送った / 体温なしの送信を断られた (Refs yhonda-ohishi-alc/alc-app#676)
+const vitalsDecidedOnScreen = ref(false)
+const vitalsCountdownBlocked = ref(false)
+const onMedicalSubmitMock = vi.fn()
 // 画面が useTenkoKiosk に渡した options (点呼の開始で呼ぶ onSessionStarted を外から呼ぶため)
 const kioskOptions: { current: { onSessionStarted?: (s: TenkoSession) => void } | undefined } = { current: undefined }
 mockNuxtImport('useTenkoKiosk', () => (opts?: { onSessionStarted?: (s: TenkoSession) => void }) => (kioskOptions.current = opts, {
@@ -87,6 +91,8 @@ mockNuxtImport('useTenkoKiosk', () => (opts?: { onSessionStarted?: (s: TenkoSess
   isRemote,
   awaitingVitalsResume,
   vitalsEscalateError,
+  vitalsDecidedOnScreen,
+  vitalsCountdownBlocked,
   escalateVitalsToRemote: escalateVitalsToRemoteMock,
   escalateToRemote: vi.fn(async () => {}),
   stepLabels: ref(['NFC']),
@@ -100,7 +106,7 @@ mockNuxtImport('useTenkoKiosk', () => (opts?: { onSessionStarted?: (s: TenkoSess
   vehicleManualRequired,
   onVehicleSubmit: onVehicleSubmitMock,
   onAlcoholMeasured: onAlcoholMeasuredMock,
-  onMedicalSubmit: vi.fn(),
+  onMedicalSubmit: onMedicalSubmitMock,
   onSelfDeclarationSubmit: vi.fn(),
   onDailyInspectionSubmit: vi.fn(),
   carryingItems: ref([]),
@@ -1660,5 +1666,71 @@ describe('TenkoKiosk — 健康の段の中断 (Refs ippoan/alc-app#676)', () =>
     interrupted.vm.$emit('reset')
     expect(resetMock).toHaveBeenCalled()
     wrapper.unmount()
+  })
+
+  describe('体温・血圧の段の数え下げ (Refs yhonda-ohishi-alc/alc-app#676)', () => {
+    afterEach(() => {
+      isRemote.value = false
+      vitalsDecidedOnScreen.value = false
+      vitalsCountdownBlocked.value = false
+      vitalsEscalateError.value = null
+      bleBloodPressure.value = null
+    })
+
+    it('★ 自動点呼では BleStatus に数え下げと設定の動きを渡し、遠隔点呼・体温なしを断られた後は数えない', async () => {
+      vi.mocked(getKioskTenkoSettings).mockResolvedValue({ overdue_minutes: 60, vitals_out_of_range_action: 'cancel' })
+      const wrapper = await startToMedical(await mountKiosk())
+      const ble = () => wrapper.findComponent({ name: 'BleStatus' })
+      expect(ble().props('vitalsCountdown')).toBe(true)
+      expect(ble().props('vitalsAction')).toBe('cancel')
+      vitalsCountdownBlocked.value = true
+      await flushPromises()
+      expect(ble().props('vitalsCountdown')).toBe(false)
+      vitalsCountdownBlocked.value = false
+      isRemote.value = true
+      await flushPromises()
+      expect(ble().props('vitalsCountdown')).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('★ 数え下げから送ると、揃っている値 (体温なし) を許容外の印付きで送る。「遠隔点呼へ移行」は続けて移す印も付ける', async () => {
+      step.value = 'medical'
+      const wrapper = await mountKiosk()
+      await flushPromises()
+      bleBloodPressure.value = { systolic: 130, diastolic: 81, pulse: 70, measuredAt: new Date('2026-12-16T00:00:00Z') } as never
+      const ble = wrapper.findComponent({ name: 'BleStatus' })
+      ble.vm.$emit('vitalsNext', false)
+      expect(onMedicalSubmitMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ systolic: 130, diastolic: 81, pulse: 70, medical_measured_at: '2026-12-16T00:00:00.000Z' }),
+        { vitalsOver: true, thenRemote: false },
+      )
+      expect(onMedicalSubmitMock.mock.lastCall![0]).not.toHaveProperty('temperature')
+      ble.vm.$emit('vitalsNext', true)
+      expect(onMedicalSubmitMock).toHaveBeenLastCalledWith(expect.anything(), { vitalsOver: true, thenRemote: true })
+      // 普通の次へは印なし
+      ble.vm.$emit('next')
+      expect(onMedicalSubmitMock).toHaveBeenLastCalledWith(expect.anything(), undefined)
+      wrapper.unmount()
+    })
+
+    it('★ 数え下げから送って ① 中断になったら、2 択の数え下げを出さずに中断の案内へ。移行を送れなかったときは 2 択に戻す', async () => {
+      vi.mocked(getKioskTenkoSettings).mockResolvedValue({ overdue_minutes: 60, vitals_out_of_range_action: 'interrupt' })
+      const wrapper = await mountKiosk()
+      session.value = { id: 'sess-1', cancel_reason: null }
+      awaitingVitalsResume.value = true
+      vitalsDecidedOnScreen.value = true
+      step.value = 'interrupted'
+      await flushPromises()
+      const interrupted = () => wrapper.findComponent({ name: 'TenkoInterrupted' })
+      expect(interrupted().props('awaitingManagerResume')).toBe(false)
+      expect(interrupted().props('ended')).toBe(true)
+      expect(interrupted().props('noResume')).toBe(false)
+      expect(wrapper.find('[data-testid="vitals-choice"]').exists()).toBe(false)
+      vitalsEscalateError.value = '遠隔点呼へ移行できませんでした'
+      await flushPromises()
+      expect(interrupted().props('awaitingManagerResume')).toBe(true)
+      expect(interrupted().props('ended')).toBe(false)
+      wrapper.unmount()
+    })
   })
 })
