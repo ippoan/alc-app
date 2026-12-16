@@ -19,6 +19,10 @@ mockNuxtImport('useAuth', () => () => ({
   accessToken: ref(null),
 }))
 
+mockNuxtImport('useManagerDeviceToken', () => () => ({
+  getManagerJwt: vi.fn(async () => 'seat-jwt'),
+}))
+
 const deviceJwtReady = ref(false)
 mockNuxtImport('useDeviceToken', () => () => ({
   getDeviceJwt: vi.fn(() => null),
@@ -495,9 +499,9 @@ describe('TodayPunchHistory — 点呼受付の「昨日・今日の点呼履歴
     wrapper.unmount()
   })
 
-  it('★ 席の鍵では購読の WS を張らない (席には打刻の合図が届かない。トークン null でポーリングに落とす)。既定はキオスクの鍵を選ぶ', async () => {
+  it('★ 点呼受付 (席の鍵) は購読も席の鍵で張る。既定はキオスクの鍵を選ぶ', async () => {
     const desk = await mountSuspended(TodayPunchHistory, { props: { days: 2, scope: 'manager-device' } })
-    expect(await watchGetToken!()).toBeNull()
+    expect(await watchGetToken!()).toBe('seat-jwt')
     desk.unmount()
     const kiosk = await mountSuspended(TodayPunchHistory)
     // キオスクの鍵 (mock は null を返す) を selectSendToken で選ぶ経路を通る

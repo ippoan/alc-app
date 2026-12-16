@@ -174,8 +174,12 @@ const KIOSK_TAG = "watch:kiosk";
 
 /**
  * 運行管理者席 (`device-tenko-manager`) の購読だけの tag。受けるのは開発用の遠隔操作の命令
- * (`kiosk_command`) と対応表の合図 (`vein_list_request`、Refs ippoan/alc-app#862) — 打刻・
- * 対応表の更新 (`vein_list_updated`) の合図の tag は付けない (Refs ippoan/alc-app-s3#352)
+ * (`kiosk_command`) と対応表の合図 (`vein_list_request`、Refs ippoan/alc-app#862)。
+ * 対応表の更新 (`vein_list_updated`) の合図の tag は付けない (Refs ippoan/alc-app-s3#352)。
+ *
+ * 打刻の合図 (`timecard_punch`) は届ける — 点呼受付の「昨日・今日の点呼履歴」が席の鍵で打刻一覧を
+ * 持つため。`watchTag` は付けずに `notifyTimecardPunch` が attachment の dev で振り分けて送る
+ * (付けると `watchTag` 宛ての他の合図 = 対応表の更新まで席に届く)
  */
 const MANAGER_SEAT_TAG = "watch:manager-seat";
 
@@ -716,6 +720,11 @@ export class RecorderHub extends DurableObject<Env> {
   private notifyTimecardPunch(dev: boolean): void {
     for (const ws of this.ctx.getWebSockets(watchTagFor(dev))) {
       this.send(ws, { type: "timecard_punch" });
+    }
+    // 運行管理者席の購読にも、打刻した側と同じ dev の席にだけ送る (点呼受付の点呼履歴)
+    for (const ws of this.ctx.getWebSockets(MANAGER_SEAT_TAG)) {
+      const attachment = ws.deserializeAttachment() as WsAttachment | null;
+      if ((attachment?.dev === true) === dev) this.send(ws, { type: "timecard_punch" });
     }
   }
 

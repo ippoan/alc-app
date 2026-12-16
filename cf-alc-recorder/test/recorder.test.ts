@@ -1535,6 +1535,25 @@ describe("dev端末の区別", () => {
     expect(calls.map((c) => c.dev)).toEqual([null, null, null]);
   });
 
+  it("★ 合図: 運行管理者席の購読にも打刻の合図が届く (同じ dev の席にだけ。点呼受付の点呼履歴)", async () => {
+    const seats: Record<string, ReturnType<typeof messageQueue>> = {};
+    for (const [key, token] of [["dev", "manager-seat-token-dev"], ["prod", "manager-seat-token-dev-prod"]] as const) {
+      const { res, ws } = await connectWatcher(token);
+      expect(res.status).toBe(101);
+      openSockets.push(ws!);
+      seats[key] = messageQueue(ws!);
+    }
+    expect((await punchWithDevHeader("1")).status).toBe(202);
+    expect(await seats.dev.next()).toEqual({ type: "timecard_punch" });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(seats.prod.pending()).toBe(0);
+
+    expect((await punchWithDevHeader(null)).status).toBe(202);
+    expect(await seats.prod.next()).toEqual({ type: "timecard_punch" });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(seats.dev.pending()).toBe(0);
+  });
+
   it("★ 購読者がヘッダーで dev を騙っても、introspect が dev でなければ本番側のまま", async () => {
     const forged = await SELF.fetch(`${BASE}/watch-timecard`, {
       headers: {
