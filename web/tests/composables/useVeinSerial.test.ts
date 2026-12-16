@@ -1775,6 +1775,73 @@ describe('useVeinSerial', () => {
     })
   })
 
+  describe('照合を止める (cancelIdentify / VEIN CANCEL、ファームは ippoan/alc-app-s3#396)', () => {
+    /** 名乗りに CAPS=CANCEL を持つ機体でつなぐ */
+    async function connectCancelable(dev: MockPortHandle): Promise<void> {
+      installSerialMock({ getPorts: vi.fn(async () => [dev.port]) })
+      await load()
+      dev.emit('DEVICE timecard VER=0.2.0 CAPS=CANCEL FLAVOR=timecard-vein\n')
+      expect(await connect()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      dev.emit('OMRON BP=0\n')
+      await vi.advanceTimersByTimeAsync(0)
+    }
+
+    it('★ CAPS に CANCEL がある機体には VEIN CANCEL を 1 行書くだけ (枠を取らない)。照合の応答 ERR VEIN CANCELED は reason CANCELED', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectCancelable(dev)
+      expect(vein.deviceInfo.value?.caps).toEqual(['CANCEL'])
+      const id = vein.identify()
+      const caught = id.catch(e => e)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.at(-1)).toBe('VEIN IDENTIFY\n')
+      expect(vein.cancelIdentify()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.at(-1)).toBe('VEIN CANCEL\n')
+      await reply(dev, 'ERR VEIN CANCELED\n')
+      expect(((await caught) as Error).message).toBe('CANCELED')
+      // 何も走っていない機体の応答は誰の待ちにも当たらない
+      await reply(dev, 'VEIN CANCELED IDLE\n')
+      expect(vein.hasPendingRequest()).toBe(false)
+    })
+
+    it('★ AUTO の世代を進めない (VEIN AUTO ON の応答を待つ間に送っても AUTO は有効のまま)。AUTO の照合の ERR CANCELED は reason CANCELED', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectCancelable(dev)
+      const on = vein.auto.on(120)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vein.cancelIdentify()).toBe(true)
+      await reply(dev, 'OK VEIN AUTO ON 120\n')
+      await expect(on).resolves.toBe(true)
+      expect(vein.auto.remainingMs()).toBe(120_000)
+      const listener = vi.fn()
+      vein.auto.onResult(listener)
+      await reply(dev, 'EVT VEIN AUTO ERR CANCELED\n')
+      expect(listener).toHaveBeenCalledWith({ kind: 'error', reason: 'CANCELED' })
+    })
+
+    it('★ CAPS の無い古いファーム・未接続・書き込みの錠の間は送らない', async () => {
+      await load()
+      expect(vein.cancelIdentify()).toBe(false)
+      const dev = createMockPort()
+      await connectDevice(dev)
+      expect(vein.deviceInfo.value?.caps).toBeUndefined()
+      const before = dev.writes.length
+      expect(vein.cancelIdentify()).toBe(false)
+      const dev2 = createMockPort()
+      vein.disconnect()
+      await connectCancelable(dev2)
+      vein.ota.begin()
+      expect(vein.cancelIdentify()).toBe(false)
+      vein.ota.end()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.length).toBe(before)
+      expect(dev2.writes).not.toContain('VEIN CANCEL\n')
+    })
+  })
+
   describe('syncReadStudy (VEIN SYNC READ <id> STUDY)', () => {
     it('★ VEIN SYNC READ <id> STUDY を送り、VEIN RECORD の行を END まで集めて 1 つの記録にする', async () => {
       const dev = createMockPort()

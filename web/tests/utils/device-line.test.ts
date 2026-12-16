@@ -32,6 +32,18 @@ describe('parseDeviceLine', () => {
     expect(parseDeviceLine('DEVICE timecard XVER=1')).toEqual({ ver: null, board: null, flavor: null })
   })
 
+  it('★ CAPS= があれば caps にカンマで分けて入れる (VEIN CANCEL を知っている機体、ippoan/alc-app-s3#396)', () => {
+    expect(parseDeviceLine('DEVICE timecard VER=0.2.0 CAPS=CANCEL FLAVOR=timecard-vein'))
+      .toEqual({ ver: '0.2.0', board: null, flavor: 'timecard-vein', caps: ['CANCEL'] })
+    expect(parseDeviceLine('DEVICE timecard CAPS=CANCEL,FOO, VER=0.2.0').caps).toEqual(['CANCEL', 'FOO'])
+  })
+
+  it('★ CAPS= の無い行 (古いファーム) は caps の欄そのものが無い', () => {
+    const parsed = parseDeviceLine('DEVICE timecard VER=0.1.0 FLAVOR=timecard-vein')
+    expect('caps' in parsed).toBe(false)
+    expect(parseDeviceLine('DEVICE timecard XCAPS=CANCEL')).not.toHaveProperty('caps')
+  })
+
   it('他のトークンの一部 (XBOARD= / XVER=) は拾わず、欄が 1 つも無ければ全部 null', () => {
     expect(parseDeviceLine('DEVICE cores3 XVER=1 XBOARD=cores3 XFLAVOR=cores3'))
       .toEqual({ ver: null, board: null, flavor: null })

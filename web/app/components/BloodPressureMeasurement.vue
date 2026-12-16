@@ -215,6 +215,8 @@ function openRegistrationForExpected() {
 
 /** カード・社員番号で決めた人を取り消す (別の人が指だけで始める) */
 function clearExpected() {
+  // 選んだ人の 1:1 の照合が指を待っていれば止める
+  vein.cancel()
   expected.value = null
   code.value = ''
   vein.error.value = null
@@ -225,6 +227,8 @@ function clearExpected() {
  * 測定へ進む (Refs ippoan/alc-app#975)
  */
 async function onFaceVerified(_result: unknown, emp: { id: string; name: string }) {
+  // 顔で本人と確かめた: 同じ人の指静脈の 1:1 の照合が指を待っていれば止める (通った後に機体が指を待ち続けない)
+  vein.cancel()
   if (await bpLimitReached(emp.id)) {
     vein.error.value = BP_LIMIT_MESSAGE
     return

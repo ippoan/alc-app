@@ -11,15 +11,23 @@ export interface DeviceLine {
   ver: string | null
   board: string | null
   flavor: string | null
+  /**
+   * 機体が知っている命令の印 (`CAPS=CANCEL,…` をカンマで分けたもの。例: `CANCEL` = `VEIN CANCEL` を知っている)。
+   * 行に `CAPS=` が無い (古いファーム) ときは欄ごと無い
+   */
+  caps?: string[]
 }
 
-/** `DEVICE cores3 VER=… BOARD=… FLAVOR=…` から VER / BOARD / FLAVOR を取り出す (無ければ null) */
+/** `DEVICE cores3 VER=… BOARD=… FLAVOR=… CAPS=…` から VER / BOARD / FLAVOR (無ければ null) と CAPS (無ければ欄なし) を取り出す */
 export function parseDeviceLine(line: string): DeviceLine {
   const field = (key: string): string | null => {
     const m = line.match(new RegExp(`(?:^|\\s)${key}=(\\S+)`))
     return m ? m[1]! : null
   }
-  return { ver: field('VER'), board: field('BOARD'), flavor: field('FLAVOR') }
+  const parsed: DeviceLine = { ver: field('VER'), board: field('BOARD'), flavor: field('FLAVOR') }
+  const caps = field('CAPS')
+  if (caps !== null) parsed.caps = caps.split(',').filter(c => c !== '')
+  return parsed
 }
 
 /**
