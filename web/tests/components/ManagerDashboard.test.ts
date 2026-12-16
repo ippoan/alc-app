@@ -281,3 +281,34 @@ describe('ManagerDashboard — 点呼タブの確認待ちの中断', () => {
     wrapper.unmount()
   })
 })
+
+// 点呼タブの右上の設定マーク (⚙) で点呼の企業設定を開閉する (Refs yhonda-ohishi-alc/alc-app#676)。
+// 中身は TenkoSettingsPanel.test.ts。ここでは開閉と、開いたときだけ出す (= そのとき読む) ことだけ
+describe('ManagerDashboard — 点呼タブの設定マーク', () => {
+  const PanelStub = { name: 'TenkoSettingsPanel', template: '<div data-testid="tenko-settings-panel" />' }
+  const stubs = { TenkoSettingsPanel: PanelStub }
+
+  beforeEach(() => vi.clearAllMocks())
+
+  it('★ 歯車を押すと点呼の設定が開き、もう一度押すと閉じる (最初は閉じている)', async () => {
+    const wrapper = await mountSuspended(ManagerDashboard, { props: { initialTab: 'tenko' }, global: { stubs } })
+    await flush()
+    const toggle = wrapper.find('[data-testid="tenko-settings-toggle"]')
+    expect(toggle.attributes('aria-label')).toBe('点呼の設定')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('[data-testid="tenko-settings-panel"]').exists()).toBe(false)
+    await toggle.trigger('click')
+    expect(wrapper.find('[data-testid="tenko-settings-panel"]').exists()).toBe(true)
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    await toggle.trigger('click')
+    expect(wrapper.find('[data-testid="tenko-settings-panel"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('点呼タブ以外には歯車を出さない', async () => {
+    const wrapper = await mountSuspended(ManagerDashboard, { props: { initialTab: 'it_guide' }, global: { stubs } })
+    await flush()
+    expect(wrapper.find('[data-testid="tenko-settings-toggle"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})

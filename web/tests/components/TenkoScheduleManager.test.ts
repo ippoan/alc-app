@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import TenkoScheduleManager from '~/components/TenkoScheduleManager.vue'
+import TenkoSettingsPanel from '~/components/TenkoSettingsPanel.vue'
 
 // #321: 業務前 (pre_operation) はサーバ側 (rust-alc-api validate_schedule()) が
 // 指示事項を必須にしているが、画面は既定 (業務前) で「(任意)」のプレースホルダを
@@ -20,14 +21,12 @@ vi.mock('~/utils/api', async importOriginal => ({
   updateTenkoSettings: vi.fn(async (d: { overdue_minutes: number }) => d),
 }))
 
-import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, batchCreateSchedules, createSchedule, deleteSchedule, listSchedules, updateSchedule, getTenkoSettings, updateTenkoSettings } from '~/utils/api'
+import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, batchCreateSchedules, createSchedule, deleteSchedule, listSchedules, updateSchedule } from '~/utils/api'
 
 // 席の鍵のトークンが、失敗の後に取れた回数 (実物は useManagerDeviceToken が数える module の ref)
 const recoveredCountRef = ref(0)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: recoveredCountRef }))
-// 「本番 / 開発用の記録」の切替 (Refs ippoan/alc-app#983)。既定は本番
-const devAxisRef = ref(false)
-mockNuxtImport('useAdminDevAxis', () => () => ({ available: ref(true), devAxis: devAxisRef, setDevAxis: vi.fn() }))
+mockNuxtImport('useAdminDevAxis', () => () => ({ available: ref(true), devAxis: ref(false), setDevAxis: vi.fn() }))
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
@@ -318,7 +317,7 @@ describe('TenkoScheduleManager — 席の鍵が取れたら一覧を読み直す
 
 
 // 自己点検表の不足を埋める: 予定に車両番号、予定超過の分数
-describe('TenkoScheduleManager — 車両番号と予定超過の分数', () => {
+describe('TenkoScheduleManager — 車両番号', () => {
   const SCHEDULE = {
     id: 's-9', employee_id: 'emp-1', tenko_type: 'pre_operation', scheduled_at: '2026-09-18T00:00:00Z',
     responsible_manager_name: '鈴木一郎', instruction: '安全運転', consumed: false, vehicle_number: '品川 100 あ 12-34',
@@ -328,8 +327,6 @@ describe('TenkoScheduleManager — 車両番号と予定超過の分数', () => 
     vi.clearAllMocks()
     vi.mocked(listSchedules).mockReset()
     vi.mocked(listSchedules).mockResolvedValue({ schedules: [SCHEDULE], total: 1, page: 1, per_page: 20 } as never)
-    vi.mocked(getTenkoSettings).mockResolvedValue({ overdue_minutes: 60 })
-    vi.mocked(updateTenkoSettings).mockImplementation(async d => d)
   })
 
   it('一覧に車両番号が出る (無い予定は「-」)', async () => {
@@ -381,130 +378,6 @@ describe('TenkoScheduleManager — 車両番号と予定超過の分数', () => 
     wrapper.unmount()
   })
 
-  it('予定超過の分数は設定から読み込まれ、保存すると updateTenkoSettings に数値で送る', async () => {
-    vi.mocked(getTenkoSettings).mockResolvedValue({ overdue_minutes: 90 })
-    const wrapper = await mountSuspended(TenkoScheduleManager)
-    await flush()
-    await wrapper.vm.$nextTick()
-    const input = wrapper.find('[data-testid="overdue-minutes"]')
-    expect((input.element as HTMLInputElement).value).toBe('90')
-    await input.setValue('120')
-    await wrapper.find('[data-testid="overdue-save"]').trigger('click')
-    await flush()
-    expect(updateTenkoSettings).toHaveBeenCalledWith({ overdue_minutes: 120, vitals_out_of_range_action: 'interrupt' })
-    expect(wrapper.find('[data-testid="overdue-saved"]').exists()).toBe(true)
-    await input.setValue('130')
-    expect(wrapper.find('[data-testid="overdue-saved"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('★ 体温・血圧の範囲外の動き: 3 択を設定から読み込み、保存ボタンで分数と一緒に vitals_out_of_range_action だけを送る', async () => {
-    vi.mocked(getTenkoSettings).mockResolvedValue({ overdue_minutes: 90, vitals_out_of_range_action: 'auto_remote' })
-    vi.mocked(updateTenkoSettings).mockImplementation(async d => d)
-    const wrapper = await mountSuspended(TenkoScheduleManager)
-    await flush()
-    await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain('体温・血圧が平時の範囲外のとき')
-    expect(wrapper.text()).toContain('中断する')
-    expect(wrapper.text()).toContain('自動で遠隔点呼に切り替える')
-    expect(wrapper.text()).toContain('中止する')
-    const radio = (v: string) => wrapper.find(`[data-testid="vitals-action-${v}"]`)
-    expect((radio('auto_remote').element as HTMLInputElement).checked).toBe(true)
-    expect((radio('interrupt').element as HTMLInputElement).checked).toBe(false)
-    expect((radio('cancel').element as HTMLInputElement).checked).toBe(false)
-    await radio('cancel').setValue(true)
-    await wrapper.find('[data-testid="overdue-save"]').trigger('click')
-    await flush()
-    expect(updateTenkoSettings).toHaveBeenCalledWith({ overdue_minutes: 90, vitals_out_of_range_action: 'cancel', vitals_cancel_reason: '', vitals_cancel_alternative_measure: '' })
-    expect(wrapper.find('[data-testid="overdue-saved"]').exists()).toBe(true)
-    await radio('interrupt').setValue(true)
-    expect(wrapper.find('[data-testid="overdue-saved"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('★ ③ 中止のときだけ「中止のときの理由・代替措置」を出し、空なら既定文をプレースホルダで見せる。保存に 2 項目が入る (空は空文字・③ 以外は送らない)', async () => {
-    vi.mocked(getTenkoSettings).mockResolvedValue({ overdue_minutes: 90, vitals_out_of_range_action: 'cancel', vitals_cancel_reason: '平時と違うため中止', vitals_cancel_alternative_measure: null })
-    vi.mocked(updateTenkoSettings).mockImplementation(async d => d)
-    const wrapper = await mountSuspended(TenkoScheduleManager)
-    await flush()
-    await wrapper.vm.$nextTick()
-    const reason = () => wrapper.find('[data-testid="vitals-cancel-reason"]')
-    const alt = () => wrapper.find('[data-testid="vitals-cancel-alternative"]')
-    expect((reason().element as HTMLInputElement).value).toBe('平時と違うため中止')
-    expect((alt().element as HTMLInputElement).value).toBe('')
-    expect(reason().attributes('placeholder')).toBe('体温・血圧が平時の値から外れたため自動で中止')
-    expect(alt().attributes('placeholder')).toBe('点呼を中止。必要な場合は新規に点呼を行う')
-    expect(wrapper.text()).toContain('中止のときの理由')
-    expect(wrapper.text()).toContain('中止のときの代替措置')
-    await alt().setValue(' 別の運転者に交代 ')
-    await reason().setValue('  ')
-    await wrapper.find('[data-testid="overdue-save"]').trigger('click')
-    await flush()
-    // 入れていた文を消して空にすると、空文字で送って既定文へ戻す (null だとサーバーは今の値のままにする)
-    expect(updateTenkoSettings).toHaveBeenCalledWith({ overdue_minutes: 90, vitals_out_of_range_action: 'cancel', vitals_cancel_reason: '', vitals_cancel_alternative_measure: '別の運転者に交代' })
-    expect(wrapper.find('[data-testid="overdue-saved"]').exists()).toBe(true)
-    await alt().setValue('x')
-    expect(wrapper.find('[data-testid="overdue-saved"]').exists()).toBe(false)
-    await reason().setValue('y')
-    // ③ 以外では出さない
-    await wrapper.find('[data-testid="vitals-action-interrupt"]').setValue(true)
-    expect(wrapper.find('[data-testid="vitals-cancel-texts"]').exists()).toBe(false)
-    // 欄を出していないときは 2 項目を送らない (サーバーは今の値のまま)
-    await wrapper.find('[data-testid="overdue-save"]').trigger('click')
-    await flush()
-    expect(updateTenkoSettings).toHaveBeenLastCalledWith({ overdue_minutes: 90, vitals_out_of_range_action: 'interrupt' })
-    wrapper.unmount()
-  })
-
-  it('応答に範囲外の動きの欄が無い (旧 bool だけ・サーバーが未対応) ときは ① 中断として出す', async () => {
-    vi.mocked(getTenkoSettings).mockResolvedValue({ overdue_minutes: 60, vitals_auto_remote: true })
-    vi.mocked(updateTenkoSettings).mockResolvedValue({ overdue_minutes: 60 })
-    const wrapper = await mountSuspended(TenkoScheduleManager)
-    await flush()
-    await wrapper.vm.$nextTick()
-    const radio = (v: string) => wrapper.find(`[data-testid="vitals-action-${v}"]`)
-    expect((radio('interrupt').element as HTMLInputElement).checked).toBe(true)
-    await radio('auto_remote').setValue(true)
-    await wrapper.find('[data-testid="overdue-save"]').trigger('click')
-    await flush()
-    await wrapper.vm.$nextTick()
-    expect(updateTenkoSettings).toHaveBeenCalledWith({ overdue_minutes: 60, vitals_out_of_range_action: 'auto_remote' })
-    expect((radio('interrupt').element as HTMLInputElement).checked).toBe(true)
-    wrapper.unmount()
-  })
-
-  it.each(['0', '1441', '1.5', ''])('範囲外の分数 (%s) は保存ボタンが無効で送らない', async v => {
-    const wrapper = await mountSuspended(TenkoScheduleManager)
-    await flush()
-    await wrapper.find('[data-testid="overdue-minutes"]').setValue(v)
-    expect(wrapper.find('[data-testid="overdue-save"]').attributes('disabled')).toBeDefined()
-    await (wrapper.vm as any).saveOverdue()
-    await flush()
-    expect(updateTenkoSettings).not.toHaveBeenCalled()
-    expect(wrapper.find('[data-testid="overdue-error"]').text()).toContain('1 〜 1440')
-    wrapper.unmount()
-  })
-
-  it('設定の取得・保存に失敗したら理由を出す (非 Error は既定文言)', async () => {
-    vi.mocked(getTenkoSettings).mockRejectedValueOnce(new Error('取得できません'))
-    const wrapper = await mountSuspended(TenkoScheduleManager)
-    await flush()
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="overdue-error"]').text()).toBe('取得できません')
-
-    vi.mocked(updateTenkoSettings).mockRejectedValueOnce('x')
-    await wrapper.find('[data-testid="overdue-minutes"]').setValue('30')
-    await wrapper.find('[data-testid="overdue-save"]').trigger('click')
-    await flush()
-    expect(wrapper.find('[data-testid="overdue-error"]').text()).toBe('設定の保存エラー')
-
-    vi.mocked(getTenkoSettings).mockRejectedValueOnce('x')
-    await (wrapper.vm as any).loadSettings()
-    await flush()
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="overdue-error"]').text()).toBe('設定の取得エラー')
-    wrapper.unmount()
-  })
 })
 
 describe('TenkoScheduleManager — 管理者名と指示事項の選択', () => {
@@ -661,23 +534,14 @@ describe('TenkoScheduleManager — 登録前の確認 (#721)', () => {
   })
 })
 
-describe('TenkoScheduleManager — 開発用の記録のときの超過の分数 (Refs ippoan/alc-app#983)', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    devAxisRef.value = false
-  })
+describe('TenkoScheduleManager — 点呼の企業設定 (Refs #676)', () => {
+  beforeEach(() => vi.clearAllMocks())
 
-  it.each([
-    [false, false],
-    [true, true],
-  ])('★ 開発用=%s → 「この設定は本番と開発用で共通です」: %s', async (dev, shown) => {
-    devAxisRef.value = dev
+  it('上に点呼の企業設定の部品 (TenkoSettingsPanel) を置く (中身は TenkoSettingsPanel.test.ts)', async () => {
     const wrapper = await mountSuspended(TenkoScheduleManager)
     await flush()
-    const note = wrapper.find('[data-testid="overdue-shared-note"]')
-    expect(note.exists()).toBe(shown)
-    if (shown) expect(note.text()).toBe('この設定は本番と開発用で共通です (変更は両方に効きます)')
+    expect(wrapper.findComponent(TenkoSettingsPanel).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overdue-settings"]').exists()).toBe(true)
     wrapper.unmount()
-    devAxisRef.value = false
   })
 })
