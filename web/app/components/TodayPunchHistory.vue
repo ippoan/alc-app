@@ -54,9 +54,11 @@ function viewRange() {
 
 const title = computed(() => {
   if (props.days !== 2) return '本日の打刻履歴'
-  if (viewDate.value === null) return '昨日・今日の点呼履歴'
+  // 日付は省かずに出す (「昨日・今日」だけだと何日のことか分からない)
   const { prev, day } = viewRange()
-  return `${jstMonthDay(prev)}・${jstMonthDay(day)} の点呼履歴`
+  return viewDate.value === null
+    ? `昨日 ${jstMonthDay(prev)}・今日 ${jstMonthDay(day)} の点呼履歴`
+    : `${jstMonthDay(prev)}・${jstMonthDay(day)} の点呼履歴`
 })
 const emptyText = computed(() => {
   if (props.days !== 2) return '本日の打刻はまだありません'
@@ -156,18 +158,16 @@ async function loadTodayPunches() {
     // 2 日の一覧: 前の日の 0 時から。過去の日を見ているときはその日の終わりまで
     const { prev, day } = viewRange()
     const following = viewDate.value === null
-    const dayStart = props.days === 2 ? jstDateStartIso(day) : jstTodayStartIso()
     const filter = props.days === 2
       ? { date_from: jstDateStartIso(prev), ...(following ? {} : { date_to: jstDateEndIso(day) }), per_page: 200 }
-      : { date_from: dayStart, per_page: 200 }
+      : { date_from: jstTodayStartIso(), per_page: 200 }
     const res = await listTimePunches(filter, props.scope)
     if (seq !== loadSeq) return
-    // 前の日の行に「昨日」(過去の日を見ているときは M/D) を付ける (時刻だけだと見ている日の行と見分けられない)
-    const prevLabel = following ? '昨日 ' : `${jstMonthDay(prev)} `
     recentPunches.value = res.punches.map(p => ({
       key: p.id,
       name: displayName(p),
-      time: (Date.parse(p.punched_at) < Date.parse(dayStart) ? prevLabel : '') + formatTime(p.punched_at),
+      // 2 日の一覧はどの行にも日付 (JST の M/D) を付ける。省かない (ユーザー指示)
+      time: (props.days === 2 ? `${jstMonthDay(jstTodayDate(new Date(p.punched_at)))} ` : '') + formatTime(p.punched_at),
       timeSource: punchTimeSourceOf(p),
       cardKind: cardKindOf(p.card_kind),
       // 打刻から点呼に移った行は点呼とアルコール値を添える (Refs ippoan/alc-app#436)
