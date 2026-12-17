@@ -2217,18 +2217,19 @@ export type AlertMailScope = 'admin' | 'manager-device'
 
 /**
  * メールの宛先の組の種類。`alcohol` = グループ「アルコール検知」、
- * `tenko-anomaly` = グループ「点呼の異常」(予定超過・日常点検の異常・安全判定の中断・遠隔点呼への切り替え)、
- * `tenko-notice` = グループ「点呼通知」(IT点呼・遠隔点呼の着信と判定、毎朝の判定待ちのまとめ)
+ * `tenko-anomaly` = グループ「点呼の異常」(予定超過・日常点検の異常・安全判定の中断・遠隔点呼への切り替え・点呼の取消・安全運転判定の不合格)、
+ * `tenko-notice` = グループ「IT点呼通知」(IT点呼・遠隔点呼の着信と判定、毎朝の判定待ちのまとめ)、
+ * `tenko-normal` = グループ「通常点呼通知」(点呼の完了。全区分)、
+ * `equipment-failure` = グループ「機器故障」(機器の故障の記録)
  */
-export type AlertMailKind = 'alcohol' | 'tenko-anomaly' | 'tenko-notice'
+export type AlertMailKind = 'alcohol' | 'tenko-anomaly' | 'tenko-notice' | 'tenko-normal' | 'equipment-failure'
 
 /**
- * 宛先の組を選ぶ query。「点呼の異常」は `?group=tenko-anomaly`、「点呼通知」は `?group=tenko-notice` (どちらも開発用の組は無い)。
+ * 宛先の組を選ぶ query。アルコール検知以外は `?group=<kind>` (`?group=tenko-anomaly` など。どれも開発用の組は無い)。
  * アルコール検知は開発用の組 (グループ「アルコール検知 (開発用)」。開発用の端末の検知はこちらへ届く) なら `?dev=1`
  */
 function alertMailQuery(dev: boolean, kind: AlertMailKind = 'alcohol'): string {
-  if (kind === 'tenko-anomaly') return '?group=tenko-anomaly'
-  if (kind === 'tenko-notice') return '?group=tenko-notice'
+  if (kind !== 'alcohol') return `?group=${kind}`
   return dev ? '?dev=1' : ''
 }
 
@@ -2237,7 +2238,7 @@ export async function getAlertMailRecipients(scope: AlertMailScope, dev = false,
   return request<{ group_exists: boolean, recipients: ApiAlertMailRecipient[] }>(`/api/notify/alert-mail${alertMailQuery(dev, kind)}`, {}, scope)
 }
 
-/** メールの宛先を足して組 (「アルコール検知」/「点呼の異常」/「点呼通知」) に入れる (同じメールの宛先が居ればそれを入れる) */
+/** メールの宛先を足して組 (「アルコール検知」/「点呼の異常」/「IT点呼通知」/「通常点呼通知」/「機器故障」) に入れる (同じメールの宛先が居ればそれを入れる) */
 export async function addAlertMailRecipient(scope: AlertMailScope, body: { name: string, email: string }, dev = false, kind: AlertMailKind = 'alcohol'): Promise<ApiAlertMailRecipient> {
   return request<ApiAlertMailRecipient>(`/api/notify/alert-mail${alertMailQuery(dev, kind)}`, {
     method: 'POST',
@@ -2245,7 +2246,7 @@ export async function addAlertMailRecipient(scope: AlertMailScope, body: { name:
   }, scope)
 }
 
-/** 宛先を組 (「アルコール検知」/「点呼の異常」/「点呼通知」) に入れる / 外す */
+/** 宛先を組 (「アルコール検知」/「点呼の異常」/「IT点呼通知」/「通常点呼通知」/「機器故障」) に入れる / 外す */
 export async function setAlertMailMember(scope: AlertMailScope, recipientId: string, member: boolean, dev = false, kind: AlertMailKind = 'alcohol'): Promise<void> {
   await request<void>(`/api/notify/alert-mail/${encodeURIComponent(recipientId)}${alertMailQuery(dev, kind)}`, {
     method: 'PUT',

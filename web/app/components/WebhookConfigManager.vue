@@ -6,25 +6,20 @@ const configs = ref<WebhookConfig[]>([])
 const isLoading = ref(false)
 const error = ref<string | null>(null)
 
-/**
- * 新しく作るときに選べる種類 = サーバーが実際に送る種類だけ。
- * 点呼完了・点呼キャンセル・安全判定不合格・機器故障はサーバーが送らないので選ばせない
- */
+/** 新しく作るときに選べる種類 (サーバーが送る 8 種) */
 const eventTypes = [
   { value: 'alcohol_detected', label: 'アルコール検出' },
   { value: 'tenko_overdue', label: '点呼遅延' },
   { value: 'tenko_interrupted', label: '点呼中断' },
   { value: 'inspection_ng', label: '日常点検NG' },
+  { value: 'tenko_completed', label: '点呼完了' },
+  { value: 'tenko_cancelled', label: '点呼キャンセル' },
+  { value: 'safety_judgment_fail', label: '安全判定不合格' },
+  { value: 'equipment_failure', label: '機器故障' },
 ]
 
-/** 一覧の表示名。選べなくなった種類で以前に作った設定も名前で出す (知らない値はそのまま) */
-const eventLabels: Record<string, string> = {
-  ...Object.fromEntries(eventTypes.map(e => [e.value, e.label])),
-  tenko_completed: '点呼完了',
-  tenko_cancelled: '点呼キャンセル',
-  safety_judgment_fail: '安全判定不合格',
-  equipment_failure: '機器故障',
-}
+/** 一覧の表示名 (知らない値はそのまま) */
+const eventLabels: Record<string, string> = Object.fromEntries(eventTypes.map(e => [e.value, e.label]))
 
 function eventLabel(t: string) {
   return eventLabels[t] ?? t
