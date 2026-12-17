@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import TodayPunchHistory from '~/components/TodayPunchHistory.vue'
@@ -561,6 +561,114 @@ describe('TodayPunchHistory — 点呼受付の「昨日・今日の点呼履歴
     await flush()
     expect(wrapper.find('[data-testid="punch-history-toggle"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('田中太郎')
+    wrapper.unmount()
+  })
+})
+
+describe('TodayPunchHistory — 点呼受付の日付の移動', () => {
+  const PROPS = { days: 2 as const, scope: 'manager-device' as const, collapsible: true }
+  beforeEach(() => {
+    listTimePunchesMock.mockReset()
+    listTimePunchesMock.mockImplementation(async () => ({ punches: [] }))
+    localStorage.removeItem('punch-history-collapsed')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-16T03:00:00Z')) // JST 12-16 12:00
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  const lastFilter = () => listTimePunchesMock.mock.calls.at(-1)![0]
+
+  it('★ 前の日へ動かすと、その日と前の日を日の終わりまでで引き、見出しと前の日の行に日付を出す', async () => {
+    const wrapper = await mountSuspended(TodayPunchHistory, { props: PROPS })
+    await flush()
+    expect(wrapper.find('[data-testid="punch-history-next"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="punch-history-today"]').exists()).toBe(false)
+    expect((wrapper.find('[data-testid="punch-history-date"]').element as HTMLInputElement).value).toBe('2026-12-16')
+
+    listTimePunchesMock.mockResolvedValueOnce({
+      punches: [
+        { id: 'a', employee_id: null, employee_name: '見ている日', card_id: null, punched_at: '2026-12-15T01:00:00Z' },
+        { id: 'b', employee_id: null, employee_name: '前の日', card_id: null, punched_at: '2026-12-14T01:00:00Z' },
+      ],
+    })
+    await wrapper.find('[data-testid="punch-history-prev"]').trigger('click')
+    await flush()
+    expect(lastFilter()).toEqual({ date_from: '2026-12-13T15:00:00.000Z', date_to: '2026-12-15T14:59:59.999Z', per_page: 200 })
+    expect(wrapper.text()).toContain('12/14・12/15 の点呼履歴')
+    const times = wrapper.findAll('[data-testid="today-punch-time-cell"]').map(c => c.text())
+    expect(times[0]).not.toContain('12/14')
+    expect(times[1]).toContain('12/14 ')
+    expect(wrapper.find('[data-testid="punch-history-next"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-testid="punch-history-today"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('次の日で今日まで戻ると「昨日・今日」に戻り、今日に付いていく (date_to を付けない)', async () => {
+    const wrapper = await mountSuspended(TodayPunchHistory, { props: PROPS })
+    await flush()
+    await wrapper.find('[data-testid="punch-history-prev"]').trigger('click')
+    await flush()
+    await wrapper.find('[data-testid="punch-history-next"]').trigger('click')
+    await flush()
+    expect(lastFilter()).toEqual({ date_from: '2026-12-14T15:00:00.000Z', per_page: 200 })
+    expect(wrapper.text()).toContain('昨日・今日の点呼履歴')
+    expect(wrapper.find('[data-testid="punch-history-today"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('日付の欄で選んだ日へ飛ぶ。「今日へ」で戻る。空・今日以降・同じ日は引き直さない (今日以降は今日扱い)', async () => {
+    const wrapper = await mountSuspended(TodayPunchHistory, { props: PROPS })
+    await flush()
+    const input = wrapper.find('[data-testid="punch-history-date"]')
+    await input.setValue('2026-12-10')
+    await flush()
+    expect(lastFilter()).toEqual({ date_from: '2026-12-08T15:00:00.000Z', date_to: '2026-12-10T14:59:59.999Z', per_page: 200 })
+    expect(wrapper.text()).toContain('この 2 日の打刻はありません')
+
+    const calls = listTimePunchesMock.mock.calls.length
+    await input.setValue('')
+    await input.setValue('2026-12-10')
+    await flush()
+    expect(listTimePunchesMock.mock.calls.length).toBe(calls)
+
+    await wrapper.find('[data-testid="punch-history-today"]').trigger('click')
+    await flush()
+    expect(lastFilter()).toEqual({ date_from: '2026-12-14T15:00:00.000Z', per_page: 200 })
+    await input.setValue('2026-12-20')
+    await flush()
+    expect(listTimePunchesMock.mock.calls.length).toBe(calls + 1)
+    wrapper.unmount()
+  })
+
+  it('★ 日付を続けて動かしたとき、古い日の応答 (成功でも失敗でも) で新しい日の一覧を上書きしない', async () => {
+    const wrapper = await mountSuspended(TodayPunchHistory, { props: PROPS })
+    await flush()
+    let resolveOld: ((v: { punches: any[] }) => void) | undefined
+    let rejectOld: ((e: Error) => void) | undefined
+    listTimePunchesMock.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))
+    listTimePunchesMock.mockImplementationOnce(() => new Promise((_, reject) => { rejectOld = reject }))
+    listTimePunchesMock.mockResolvedValueOnce({
+      punches: [{ id: 'n', employee_id: null, employee_name: '新しい日', card_id: null, punched_at: '2026-12-13T01:00:00Z' }],
+    })
+    const prev = wrapper.find('[data-testid="punch-history-prev"]')
+    await prev.trigger('click')
+    await prev.trigger('click')
+    await prev.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('新しい日')
+    resolveOld!({ punches: [{ id: 'o', employee_id: null, employee_name: '古い日', card_id: null, punched_at: '2026-12-15T01:00:00Z' }] })
+    rejectOld!(new Error('late'))
+    await flush()
+    expect(wrapper.text()).toContain('新しい日')
+    expect(wrapper.text()).not.toContain('古い日')
+    expect(wrapper.text()).not.toContain('読み込めませんでした')
+    wrapper.unmount()
+  })
+
+  it('今日だけの一覧 (通常点呼) には日付の移動を出さない', async () => {
+    const wrapper = await mountSuspended(TodayPunchHistory)
+    await flush()
+    expect(wrapper.find('[data-testid="punch-history-date-nav"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

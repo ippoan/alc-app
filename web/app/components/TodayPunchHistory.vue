@@ -13,7 +13,7 @@
  */
 import type { ApiEmployee, TimePunchWithDevice } from '~/types'
 import { listTimePunches, getEmployees, type RequestTokenScope } from '~/utils/api'
-import { jstTodayStartIso, jstYesterdayStartIso } from '~/utils/jst'
+import { jstDateEndIso, jstDateStartIso, jstMonthDay, jstTodayDate, jstTodayStartIso, shiftJstDate } from '~/utils/jst'
 import { selectSendToken } from '~/utils/token-selection'
 import { cardKindOf, type CardKind } from '~/utils/card-kind'
 import { punchTenkoOf, punchTimeSourceOf, type PunchTenko, type PunchTimeSource } from '~/utils/alcohol'
@@ -40,7 +40,47 @@ function toggleCollapsed() {
   localStorage.setItem(COLLAPSED_STORAGE_KEY, collapsed.value ? '1' : '0')
 }
 
-const title = computed(() => props.days === 2 ? '昨日・今日の点呼履歴' : '本日の打刻履歴')
+/**
+ * 点呼受付 (days=2) で見ている日 (JST の `YYYY-MM-DD`)。その日と前の日を出す。
+ * **`null` は「今日に付いていく」** — 日付で固定すると、日をまたいだ後も前の日の範囲のまま
+ * 新しい打刻が出なくなる (点呼受付は一日中開いたままの画面)
+ */
+const viewDate = ref<string | null>(null)
+/** 範囲の 2 日 (前の日・見ている日)。今日に付いていくときは今の今日から決める */
+function viewRange() {
+  const day = viewDate.value ?? jstTodayDate()
+  return { prev: shiftJstDate(day, -1), day }
+}
+
+const title = computed(() => {
+  if (props.days !== 2) return '本日の打刻履歴'
+  if (viewDate.value === null) return '昨日・今日の点呼履歴'
+  const { prev, day } = viewRange()
+  return `${jstMonthDay(prev)}・${jstMonthDay(day)} の点呼履歴`
+})
+const emptyText = computed(() => {
+  if (props.days !== 2) return '本日の打刻はまだありません'
+  return viewDate.value === null ? '昨日・今日の打刻はまだありません' : 'この 2 日の打刻はありません'
+})
+
+/** 日付の欄の値。computed にしない (今日に付いていくとき、日をまたいだら値が変わる必要がある) */
+function dateInputValue() {
+  return viewDate.value ?? jstTodayDate()
+}
+
+/** 見る日を変える。今日以降を選んだら「今日に付いていく」に戻す。空 (日付の欄を消した) は無視する */
+function setViewDate(date: string) {
+  if (!date) return
+  const next = date >= jstTodayDate() ? null : date
+  if (next === viewDate.value) return
+  viewDate.value = next
+  recentPunches.value = []
+  loadStatus.value = 'loading'
+  void loadTodayPunches()
+}
+function moveDay(delta: number) {
+  setViewDate(shiftJstDate(dateInputValue(), delta))
+}
 
 const emit = defineEmits<{
   /**
@@ -107,16 +147,27 @@ function displayName(p: TimePunchWithDevice): string {
  * Asia/Tokyo、CSV の +09:00) なので、ブラウザのローカル時刻で切ると
  * JST 以外に設定された端末でサーバと食い違う。
  */
+/** 取得の番号。日付を続けて動かしたとき、古い日の応答で新しい日の一覧を上書きしない */
+let loadSeq = 0
+
 async function loadTodayPunches() {
+  const seq = ++loadSeq
   try {
-    const todayStart = jstTodayStartIso()
-    const dateFrom = props.days === 2 ? jstYesterdayStartIso() : todayStart
-    const res = await listTimePunches({ date_from: dateFrom, per_page: 200 }, props.scope)
+    // 2 日の一覧: 前の日の 0 時から。過去の日を見ているときはその日の終わりまで
+    const { prev, day } = viewRange()
+    const following = viewDate.value === null
+    const dayStart = props.days === 2 ? jstDateStartIso(day) : jstTodayStartIso()
+    const filter = props.days === 2
+      ? { date_from: jstDateStartIso(prev), ...(following ? {} : { date_to: jstDateEndIso(day) }), per_page: 200 }
+      : { date_from: dayStart, per_page: 200 }
+    const res = await listTimePunches(filter, props.scope)
+    if (seq !== loadSeq) return
+    // 前の日の行に「昨日」(過去の日を見ているときは M/D) を付ける (時刻だけだと見ている日の行と見分けられない)
+    const prevLabel = following ? '昨日 ' : `${jstMonthDay(prev)} `
     recentPunches.value = res.punches.map(p => ({
       key: p.id,
       name: displayName(p),
-      // 昨日・今日の一覧では昨日の行に「昨日」を付ける (時刻だけだと今日の行と見分けられない)
-      time: (Date.parse(p.punched_at) < Date.parse(todayStart) ? '昨日 ' : '') + formatTime(p.punched_at),
+      time: (Date.parse(p.punched_at) < Date.parse(dayStart) ? prevLabel : '') + formatTime(p.punched_at),
       timeSource: punchTimeSourceOf(p),
       cardKind: cardKindOf(p.card_kind),
       // 打刻から点呼に移った行は点呼とアルコール値を添える (Refs ippoan/alc-app#436)
@@ -125,6 +176,7 @@ async function loadTodayPunches() {
     loadStatus.value = 'loaded'
   }
   catch (e) {
+    if (seq !== loadSeq) return
     console.error('[TodayPunchHistory] Failed to load today punches:', e)
     loadStatus.value = 'error'
   }
@@ -231,6 +283,38 @@ defineExpose({ reload, highlight })
       </button>
     </div>
     <template v-if="!collapsed">
+      <!-- 日付で移動 (点呼受付の 2 日の一覧だけ)。見ている日と前の日を出す -->
+      <div v-if="days === 2" class="px-4 py-2 border-b flex flex-wrap items-center justify-center gap-2 text-sm" data-testid="punch-history-date-nav">
+        <button type="button" data-testid="punch-history-prev" class="px-2 py-1 rounded border text-gray-600 hover:bg-gray-100" @click="moveDay(-1)">
+          ◀ 前の日
+        </button>
+        <input
+          type="date"
+          data-testid="punch-history-date"
+          class="px-2 py-1 rounded border text-gray-700"
+          :value="dateInputValue()"
+          :max="jstTodayDate()"
+          @change="setViewDate(($event.target as HTMLInputElement).value)"
+        >
+        <button
+          type="button"
+          data-testid="punch-history-next"
+          class="px-2 py-1 rounded border text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:hover:bg-transparent"
+          :disabled="viewDate === null"
+          @click="moveDay(1)"
+        >
+          次の日 ▶
+        </button>
+        <button
+          v-if="viewDate !== null"
+          type="button"
+          data-testid="punch-history-today"
+          class="px-2 py-1 rounded border text-blue-600 hover:bg-blue-50"
+          @click="setViewDate(jstTodayDate())"
+        >
+          今日へ
+        </button>
+      </div>
       <div v-if="recentPunches.length" class="max-h-[calc(100vh-10rem)] overflow-y-auto overflow-x-auto" data-testid="today-punch-scroll">
         <table class="w-full text-sm">
           <thead>
@@ -306,7 +390,7 @@ defineExpose({ reload, highlight })
         打刻履歴を読み込めませんでした
       </div>
       <div v-else class="p-8 text-center text-gray-400 text-sm">
-        {{ days === 2 ? '昨日・今日の打刻はまだありません' : '本日の打刻はまだありません' }}
+        {{ emptyText }}
       </div>
     </template>
   </div>

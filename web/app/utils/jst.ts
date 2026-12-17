@@ -27,14 +27,6 @@ export function jstTodayStartIso(now: Date = new Date()): string {
 }
 
 /**
- * JST の「昨日」の 0 時を ISO 文字列 (UTC 表記) で返す (昨日・今日の一覧の `date_from`)。
- * 日本には夏時間が無いので、今日の 0 時から 24 時間引けば足りる。
- */
-export function jstYesterdayStartIso(now: Date = new Date()): string {
-  return new Date(Date.parse(jstTodayStartIso(now)) - 24 * 60 * 60 * 1000).toISOString()
-}
-
-/**
  * JST の「今日」を `YYYY-MM-DD` で返す (`<input type="date">` の初期値用)。
  *
  * **`new Date().toISOString().slice(0, 10)` は UTC の日付**なので、JST の
@@ -43,4 +35,26 @@ export function jstYesterdayStartIso(now: Date = new Date()): string {
  */
 export function jstTodayDate(now: Date = new Date()): string {
   return new Date(now.getTime() + JST_OFFSET_MS).toISOString().slice(0, 10)
+}
+
+/** JST の暦日 `YYYY-MM-DD` の 0 時を ISO 文字列 (UTC 表記) で返す (API の `date_from` 用) */
+export function jstDateStartIso(date: string): string {
+  return new Date(`${date}T00:00:00+09:00`).toISOString()
+}
+
+/** JST の暦日 `YYYY-MM-DD` の終わり (翌日 0 時の 1 ミリ秒前) を返す (API の `date_to` は「以前」なので) */
+export function jstDateEndIso(date: string): string {
+  return new Date(Date.parse(jstDateStartIso(shiftJstDate(date, 1))) - 1).toISOString()
+}
+
+/** 暦日 `YYYY-MM-DD` を days 日ずらす (月・年をまたいでよい) */
+export function shiftJstDate(date: string, days: number): string {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number]
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
+}
+
+/** 暦日 `YYYY-MM-DD` を `M/D` で返す (画面の見出し用) */
+export function jstMonthDay(date: string): string {
+  const [, m, d] = date.split('-').map(Number)
+  return `${m}/${d}`
 }
