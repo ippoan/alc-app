@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 
-import { jstTodayDate, jstTodayStartIso, jstYesterdayStartIso } from '~/utils/jst'
+import { jstDateEndIso, jstDateStartIso, jstMonthDay, jstTodayDate, jstTodayStartIso, shiftJstDate } from '~/utils/jst'
 
 // サーバ側 (rust-alc-api の list_today_punches) と同じ境界であることを固定する。
 // ずれると「今日の打刻」がクライアントとサーバで食い違う
@@ -49,19 +49,20 @@ describe('jstTodayDate', () => {
   })
 })
 
-describe('jstYesterdayStartIso', () => {
-  it('JST の昨日の 0 時 (JST 00:30 でも JST の暦日で 1 日前)', () => {
-    // 2026-09-04T15:30Z = JST 09-05 00:30 → JST 09-04 の 0 時
-    expect(jstYesterdayStartIso(new Date('2026-09-04T15:30:00Z')))
-      .toBe('2026-09-03T15:00:00.000Z')
+describe('jstDateStartIso / jstDateEndIso / shiftJstDate / jstMonthDay', () => {
+  it('暦日の JST 0 時と、その日の終わり (翌日 0 時の 1 ミリ秒前)', () => {
+    expect(jstDateStartIso('2026-12-16')).toBe('2026-12-15T15:00:00.000Z')
+    expect(jstDateEndIso('2026-12-16')).toBe('2026-12-16T14:59:59.999Z')
   })
 
-  it('月をまたぐ (JST 10-01 昼 → JST 09-30 の 0 時)', () => {
-    expect(jstYesterdayStartIso(new Date('2026-10-01T03:00:00Z')))
-      .toBe('2026-09-29T15:00:00.000Z')
+  it('日をずらす (月・年をまたぐ)', () => {
+    expect(shiftJstDate('2026-12-16', -1)).toBe('2026-12-15')
+    expect(shiftJstDate('2026-03-01', -1)).toBe('2026-02-28')
+    expect(shiftJstDate('2026-12-31', 1)).toBe('2027-01-01')
   })
 
-  it('引数を省くと今の時刻で引く', () => {
-    expect(jstYesterdayStartIso()).toMatch(/T15:00:00\.000Z$/)
+  it('M/D で返す (先頭の 0 を落とす)', () => {
+    expect(jstMonthDay('2026-01-05')).toBe('1/5')
+    expect(jstMonthDay('2026-12-16')).toBe('12/16')
   })
 })
