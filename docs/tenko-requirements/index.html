@@ -34,7 +34,8 @@ h3{font-size:18px;margin:26px 0 8px}
 @media(max-width:720px){.stairs{grid-template-columns:minmax(0,1fr)}.step{min-height:0}.step:nth-child(2){margin-left:14px}.step:nth-child(3){margin-left:28px}.step:nth-child(4){margin-left:42px}.step:nth-child(5){margin-left:56px}}
 /* nav */
 nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
-nav .wrap{display:flex;gap:4px;align-items:center;padding:8px max(5vw,16px);max-width:none;flex-wrap:wrap}
+nav{padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+nav .wrap{display:flex;gap:4px;align-items:center;padding:8px 0;flex-wrap:wrap}
 nav a{flex:none;text-decoration:none;color:var(--ink);padding:10px 14px;border-radius:8px;font-size:15px;min-height:44px;display:inline-flex;align-items:center}
 nav a[aria-current=page]{background:var(--ink);color:var(--bg)}
 nav a:focus-visible{outline:2px solid var(--acc)}
