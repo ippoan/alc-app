@@ -81,5 +81,6 @@ nav:
   - システム管理者: admin/sysadmin.md
   - 遠隔点呼: admin/remote-tenko.md
   - 遠隔点呼 要件チェックリスト: admin/remote-tenko-checklist.md
+  - 遠隔点呼・自動点呼の要件 (法令・FAQ): https://ippoan.github.io/alc-app/tenko-requirements/
   - サポート: support/index.md
   - ダウンロード: downloads.md
