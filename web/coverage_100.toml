@@ -595,3 +595,7 @@ branches = true
 [[files]]
 path = "app/utils/legacy-alc-request.ts"
 branches = true
+
+[[files]]
+path = "app/utils/it-server-config.ts"
+branches = true
