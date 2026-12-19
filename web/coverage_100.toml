@@ -573,6 +573,10 @@ path = "app/utils/vitals-cancel-texts.ts"
 branches = true
 
 [[files]]
+path = "app/utils/last-gate-manager.ts"
+branches = true
+
+[[files]]
 path = "app/utils/legacy-alc.ts"
 branches = true
 

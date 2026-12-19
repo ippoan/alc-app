@@ -19,6 +19,7 @@ const employee = ref<{ id: string, name: string, role: string[], face_approval_s
 })
 const getEmployeeByCodeMock = vi.fn(async () => employee.value)
 const getEmployeeByNfcIdMock = vi.fn(async () => employee.value)
+const getEmployeeByIdMock = vi.fn(async (..._args: unknown[]): Promise<unknown> => { throw new Error('not registered') })
 const updateDeviceLastLoginMock = vi.fn(async () => {})
 const lookupEmployeeByCardMock = vi.fn(async (..._args: unknown[]) => employee.value)
 const getMyLinkedEmployeeMock = vi.fn(async (): Promise<{ employee: { id: string, name: string, role: string[] } | null }> => ({ employee: null }))
@@ -26,7 +27,8 @@ const getMyLinkedEmployeeMock = vi.fn(async (): Promise<{ employee: { id: string
 vi.mock('~/utils/api', () => ({
   getEmployeeByNfcId: (...args: unknown[]) => getEmployeeByNfcIdMock(...args as []),
   getEmployeeByCode: (...args: unknown[]) => getEmployeeByCodeMock(...args as []),
-  getEmployeeById: vi.fn(async () => { throw new Error('not registered') }),
+  getEmployeeById: (...args: unknown[]) => getEmployeeByIdMock(...args),
+  postFaceEvent: vi.fn(async () => {}),
   updateDeviceLastLogin: (...args: unknown[]) => updateDeviceLastLoginMock(...args as []),
   lookupEmployeeByCard: (...args: unknown[]) => lookupEmployeeByCardMock(...args),
   getMyLinkedEmployee: () => getMyLinkedEmployeeMock(),
@@ -146,6 +148,8 @@ function mountGate(requiredRole: 'manager' | 'admin') {
 }
 
 beforeEach(() => {
+  localStorage.removeItem('alc_last_gate_manager_id')
+  getEmployeeByIdMock.mockReset().mockRejectedValue(new Error('not registered'))
   auth.loggedIn = ref(false)
   auth.user = ref(null)
   managerAuth.id = ref(null)
@@ -353,7 +357,7 @@ describe('RoleAuthGate — 運行管理者は社員番号を打てない・指�
     expect(wrapper.find('input[placeholder^="社員番号"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('手動でIDを入力する')
     expect(wrapper.find('[data-testid="nfc-status"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('指静脈、NFC + 顔認証、または LINE WORKS ログインが必要です')
+    expect(wrapper.text()).toContain('指静脈、顔認証 (前にこの PC で入った人か、NFC で確かめた人)、または LINE WORKS ログインが必要です')
     wrapper.unmount()
   })
 
@@ -1004,5 +1008,292 @@ describe('RoleAuthGate — 開発者の Google ログインなら (端末は問�
     await settle(wrapper)
     expect(wrapper.find(DEV_ENTER).exists()).toBe(false)
     wrapper.unmount()
+  })
+})
+
+describe('RoleAuthGate — 前にこの PC で入った運行管理者は、顔認証だけで入れる (Refs ippoan/alc-app#1114)', () => {
+  const KEY = 'alc_last_gate_manager_id'
+  const LAST = { id: 'emp-last', name: 'テスト控え', role: ['manager'], face_approval_status: 'approved' }
+  // カメラと照合 (FaceAuth) だけを差し替え、同期・未登録の断りは実物の FaceIdentityOption を通す
+  const FaceAuthStub = { name: 'FaceAuth', props: ['employeeId', 'mode', 'logContext'], emits: ['result', 'cancel'], template: '<div data-testid="face-auth" />' }
+  const mountLast = (requiredRole: 'manager' | 'admin' = 'manager') => mountSuspended(RoleAuthGate, {
+    props: { requiredRole }, global: { stubs: { ...stubs, FaceAuth: FaceAuthStub } }, slots: { default: '<div data-testid="gate-content" />' },
+  })
+  type Wrapper = Awaited<ReturnType<typeof mountLast>>
+  const card = (w: Wrapper) => w.find('[data-testid="last-manager"]')
+  const faceAuth = (w: Wrapper) => w.findComponent(FaceAuthStub)
+  const entered = (w: Wrapper) => w.find('[data-testid="gate-content"]').exists()
+  const methodsShown = (w: Wrapper) => (w.find('[data-testid="gate-methods"]').element as HTMLElement).style.display !== 'none'
+  const httpError = (status: number) => Object.assign(new Error('x'), { status })
+  async function open(emp: unknown = LAST) {
+    localStorage.setItem(KEY, 'emp-last')
+    getEmployeeByIdMock.mockResolvedValue(emp)
+    const w = await mountLast()
+    await settle(w)
+    return w
+  }
+  async function startFace(w: Wrapper) {
+    await w.find('[data-testid="face-identity-start"]').trigger('click')
+    await settle(w)
+    await settle(w)
+  }
+
+  beforeEach(() => {
+    faceSyncMock.mockClear()
+    setVerifiedManagerMock.mockClear()
+    lookupEmployeeByCardMock.mockClear()
+    addState.adding.value = false
+    alarm.cardRead = ref(null)
+    employee.value = { id: 'emp-test-1', name: 'テスト太郎', role: ['manager'], face_approval_status: 'approved' }
+  })
+
+  describe('控え', () => {
+    it('★ 指静脈で入ると id だけを控える (氏名は残さない)。ログアウトでは消さず、入口にその人を出す', async () => {
+      const w = await mountLast()
+      await settle(w)
+      expect(card(w).exists()).toBe(false)
+      await veinOpts!.onEmployee({ ...employee.value, name: 'テスト氏名' } as never, null)
+      await settle(w)
+      expect(localStorage.getItem(KEY)).toBe('emp-test-1')
+      expect(JSON.stringify({ ...localStorage })).not.toContain('テスト氏名')
+      getEmployeeByIdMock.mockResolvedValue(employee.value)
+      await w.findAll('button').find(b => b.text() === 'ログアウト')!.trigger('click')
+      await settle(w)
+      expect(localStorage.getItem(KEY)).toBe('emp-test-1')
+      expect(card(w).text()).toContain('テスト太郎さんとして顔認証で入る')
+      w.unmount()
+    })
+
+    it('★ NFC で決めた人の顔認証・Android の指紋・LINE WORKS で入っても控える', async () => {
+      for (const pass of [
+        (w: Wrapper) => faceAuth(w).vm.$emit('result', { verified: true, similarity: 0.9 }),
+        () => window.dispatchEvent(new CustomEvent('fingerprint-result', { detail: { success: true } })),
+      ]) {
+        localStorage.removeItem(KEY)
+        const w = await mountLast()
+        await readNfcAndChooseFace(w, '0001')
+        await settle(w)
+        expect(localStorage.getItem(KEY)).toBeNull()
+        pass(w)
+        await settle(w)
+        expect(entered(w)).toBe(true)
+        expect(localStorage.getItem(KEY)).toBe('emp-test-1')
+        w.unmount()
+      }
+
+      auth.loggedIn.value = true
+      auth.user.value = { id: 'u-lw' }
+      getMyLinkedEmployeeMock.mockResolvedValueOnce({ employee: { id: 'emp-lw', name: 'テスト管理', role: ['manager'] } })
+      const lw = await mountLast()
+      await settle(lw)
+      expect(localStorage.getItem(KEY)).toBe('emp-lw')
+      lw.unmount()
+    })
+
+    it.each([['済んで', true], ['失敗して', false]])('★ LINE WORKS で入った人のログアウトが%sから、控えの人を取り直して出す', async (_name, ok) => {
+      auth.loggedIn.value = true
+      auth.user.value = { id: 'u-lw' }
+      getMyLinkedEmployeeMock.mockResolvedValueOnce({ employee: { id: 'emp-lw', name: 'テスト管理', role: ['manager'] } })
+      const w = await mountLast()
+      await settle(w)
+      getEmployeeByIdMock.mockClear().mockResolvedValue({ ...LAST, id: 'emp-lw', name: 'テスト管理' })
+      let finish!: () => void
+      logoutInPlaceMock.mockReturnValueOnce(new Promise<void>((resolve, reject) => { finish = ok ? resolve : () => reject(new Error('net')) }))
+      await w.findAll('button').find(b => b.text() === 'ログアウト')!.trigger('click')
+      await settle(w)
+      expect(getEmployeeByIdMock).not.toHaveBeenCalled()
+      finish()
+      await settle(w)
+      expect(getEmployeeByIdMock).toHaveBeenCalledWith('emp-lw', 'manager-device')
+      expect(card(w).text()).toContain('テスト管理さんとして顔認証で入る')
+      w.unmount()
+    })
+
+    it('★ 開発者として入っても控えは変わらない。顔認証を途中でやめた人も、入った人として控えない', async () => {
+      auth.loggedIn.value = true
+      auth.user.value = { id: 'u-dev', email: 'm.tama.ramu@gmail.com' }
+      const w = await open()
+      await readNfcAndChooseFace(w, '0001')
+      await settle(w)
+      faceAuth(w).vm.$emit('cancel')
+      await settle(w)
+      await w.find('[data-testid="dev-manager-enter"]').trigger('click')
+      await settle(w)
+      expect(entered(w)).toBe(true)
+      expect(localStorage.getItem(KEY)).toBe('emp-last')
+      expect(setVerifiedManagerMock).not.toHaveBeenCalled()
+      w.unmount()
+    })
+
+    it('★ システム管理者の入口では控えも出しもしない', async () => {
+      localStorage.setItem(KEY, 'emp-last')
+      getEmployeeByIdMock.mockResolvedValue(LAST)
+      const w = await mountLast('admin')
+      await settle(w)
+      expect(card(w).exists()).toBe(false)
+      expect(getEmployeeByIdMock).not.toHaveBeenCalled()
+      await veinOpts!.onEmployee({ ...employee.value, role: ['admin'] } as never, null)
+      await settle(w)
+      expect(entered(w)).toBe(true)
+      expect(localStorage.getItem(KEY)).toBe('emp-last')
+      w.unmount()
+    })
+  })
+
+  describe('入口を開いたときの取り直し', () => {
+    it('★ 席の鍵で取り直し、名前とボタンを出す。出しただけでは入れない。今までの入り方も残る (社員番号の欄は無い)', async () => {
+      const w = await open()
+      expect(getEmployeeByIdMock).toHaveBeenCalledWith('emp-last', 'manager-device')
+      expect(card(w).text()).toContain('テスト控えさんとして顔認証で入る')
+      expect(entered(w)).toBe(false)
+      expect(methodsShown(w)).toBe(true)
+      expect(w.find('[data-testid="nfc-status"]').exists()).toBe(true)
+      expect(w.find('[data-testid="lineworks-login"]').exists()).toBe(true)
+      expect(w.find('input[placeholder^="社員番号"]').exists()).toBe(false)
+      w.unmount()
+    })
+
+    it.each([
+      ['権限を失った', () => Promise.resolve({ ...LAST, role: ['driver'] }), null],
+      ['退職日を過ぎた', () => Promise.resolve({ ...LAST, retire_date: '2020-01-01' }), null],
+      ['居なくなった (404)', () => Promise.reject(httpError(404)), null],
+      ['サーバーの失敗 (500)', () => Promise.reject(httpError(500)), 'emp-last'],
+      ['通信・席の鍵の失敗', () => Promise.reject(new Error('Failed to fetch')), 'emp-last'],
+      ['中身の無い失敗', () => Promise.reject(null), 'emp-last'],
+    ])('★ %s → ボタンは出さない', async (_name, reply, kept) => {
+      localStorage.setItem(KEY, 'emp-last')
+      getEmployeeByIdMock.mockImplementation(reply)
+      const w = await mountLast()
+      await settle(w)
+      expect(card(w).exists()).toBe(false)
+      expect(localStorage.getItem(KEY)).toBe(kept)
+      w.unmount()
+    })
+
+    it.each([
+      ['ほかの人が入った', async (w: Wrapper) => { await veinOpts!.onEmployee(employee.value as never, null); await settle(w) }, 'emp-test-1'],
+      ['画面を離れた', async (w: Wrapper) => { w.unmount() }, 'emp-last'],
+    ])('取り直しを待つ間に%s → 遅れて届いた 404 で控えを消さない', async (_name, act, kept) => {
+      localStorage.setItem(KEY, 'emp-last')
+      let fail!: (e: unknown) => void
+      getEmployeeByIdMock.mockReturnValue(new Promise((_, reject) => { fail = reject }))
+      const w = await mountLast()
+      await act(w)
+      fail(httpError(404))
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(localStorage.getItem(KEY)).toBe(kept)
+    })
+
+    it('「この人の控えを消す」で消える', async () => {
+      const w = await open()
+      await w.find('[data-testid="last-manager-forget"]').trigger('click')
+      expect(card(w).exists()).toBe(false)
+      expect(localStorage.getItem(KEY)).toBeNull()
+      w.unmount()
+    })
+  })
+
+  describe('顔認証', () => {
+    it('★ 顔が一致したら入れ、生体で確かめた運行管理者として控える。履歴の画面の名前は manager・席の鍵', async () => {
+      const w = await open()
+      await startFace(w)
+      expect(faceAuth(w).props()).toMatchObject({ employeeId: 'emp-last', mode: 'verify', logContext: { screen: 'manager', scope: 'manager-device' } })
+      expect(faceSyncMock).toHaveBeenCalledWith({ force: true, scope: 'manager-device' })
+      expect(entered(w)).toBe(false)
+      faceAuth(w).vm.$emit('result', { verified: true, similarity: 0.9 })
+      await settle(w)
+      expect(entered(w)).toBe(true)
+      expect(w.text()).toContain('テスト控え (運行管理者) としてログイン中')
+      expect(setVerifiedManagerMock).toHaveBeenCalledWith(expect.objectContaining({ id: 'emp-last', name: 'テスト控え' }))
+      w.unmount()
+    })
+
+    it('★ 顔が合わなければ入れない', async () => {
+      const w = await open()
+      await startFace(w)
+      faceAuth(w).vm.$emit('result', { verified: false, similarity: 0.1 })
+      await settle(w)
+      expect(entered(w)).toBe(false)
+      expect(setVerifiedManagerMock).not.toHaveBeenCalled()
+      w.unmount()
+    })
+
+    it.each(['none', 'pending', 'rejected', undefined])('★ 顔の登録が %s なら理由を出して始めない (スキップも無い)', async (status) => {
+      const w = await open({ ...LAST, face_approval_status: status })
+      await startFace(w)
+      expect(faceAuth(w).exists()).toBe(false)
+      expect(w.find('[data-testid="face-identity-error"]').text()).not.toBe('')
+      expect(w.text()).not.toContain('スキップ')
+      expect(entered(w)).toBe(false)
+      expect(methodsShown(w)).toBe(true)
+      w.unmount()
+    })
+
+    it('★ 顔認証の間は、指静脈・カード・NFC・指紋を受けず、ほかの入り方を隠す。やめたら戻る', async () => {
+      const w = await open()
+      expect(veinOpts!.isIdle()).toBe(true)
+      await startFace(w)
+      expect(veinOpts!.isIdle()).toBe(false)
+      expect(methodsShown(w)).toBe(false)
+      expect(w.find('[data-testid="last-manager-forget"]').exists()).toBe(false)
+      alarm.cardRead.value = { seq: 1, lookupId: 'card-1' }
+      await readNfc(w, '0001')
+      window.dispatchEvent(new CustomEvent('fingerprint-result', { detail: { success: true } }))
+      await settle(w)
+      expect(lookupEmployeeByCardMock).not.toHaveBeenCalled()
+      expect(getEmployeeByNfcIdMock).not.toHaveBeenCalled()
+      expect(entered(w)).toBe(false)
+
+      await w.find('[data-testid="face-identity-back"]').trigger('click')
+      expect(faceAuth(w).exists()).toBe(false)
+      expect(veinOpts!.isIdle()).toBe(true)
+      expect(methodsShown(w)).toBe(true)
+      w.unmount()
+    })
+
+    it('★ 顔認証の間に LINE WORKS のログインが入っても通さず、やめたときに確かめる', async () => {
+      getMyLinkedEmployeeMock.mockResolvedValue({ employee: { id: 'emp-lw', name: 'テスト管理', role: ['manager'] } })
+      const w = await open()
+      await startFace(w)
+      auth.user.value = { id: 'u-lw' }
+      auth.loggedIn.value = true
+      await settle(w)
+      expect(getMyLinkedEmployeeMock).not.toHaveBeenCalled()
+      expect(entered(w)).toBe(false)
+      await w.find('[data-testid="face-identity-back"]').trigger('click')
+      await settle(w)
+      expect(entered(w)).toBe(true)
+      expect(localStorage.getItem(KEY)).toBe('emp-lw')
+      w.unmount()
+      getMyLinkedEmployeeMock.mockReset().mockResolvedValue({ employee: null })
+    })
+
+    it('★ 指静脈の照合中・指を足している間は始められない', async () => {
+      const w = await open()
+      const disabled = () => w.find('[data-testid="face-identity-start"]').attributes('disabled') !== undefined
+      expect(disabled()).toBe(false)
+      for (const s of [veinState.busy, addState.adding]) {
+        s.value = true
+        await w.vm.$nextTick()
+        expect(disabled()).toBe(true)
+        s.value = false
+        await w.vm.$nextTick()
+      }
+      w.unmount()
+    })
+
+    it('途中で別の方法で通ったら顔認証の画面は外れ (カメラが止まる)、ログアウト後は普通に始められる', async () => {
+      const w = await open()
+      await startFace(w)
+      await veinOpts!.onEmployee(employee.value as never, null)
+      await settle(w)
+      expect(entered(w)).toBe(true)
+      expect(faceAuth(w).exists()).toBe(false)
+      await w.findAll('button').find(b => b.text() === 'ログアウト')!.trigger('click')
+      await settle(w)
+      expect(methodsShown(w)).toBe(true)
+      expect(veinOpts!.isIdle()).toBe(true)
+      w.unmount()
+    })
   })
 })

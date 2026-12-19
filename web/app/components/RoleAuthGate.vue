@@ -3,11 +3,16 @@
  * 【セキュリティ要件】
  * - manager: 指静脈 (NFC は本人を決めて「この端末の指を足す」か「顔認証でやる」まで。顔認証は本人が選んだときだけ。
  *   Refs ippoan/alc-app#975)、
+ *   **前にこの PC で入った人の顔認証** — 入れた人の社員 id だけをこの PC に控え (`utils/last-gate-manager`)、次に開いたとき
+ *   「○○さんとして顔認証で入る」を出す (Refs ippoan/alc-app#1114。指静脈も NFC もつながらない PC のため)。
+ *   **控えは誰の顔と照合するかを決めるだけ**で、顔が一致しなければ通さない。名前・権限・在籍・顔の登録は開くたびに
+ *   取り直し、権限の無い人・退職した人・居ない人の控えは消す。最初の 1 回はほかの入り方が要る、
  *   または **LINE WORKS ログイン** — 血圧の通知の設定で LINE WORKS のユーザーに結び付けた社員の role に
  *   manager / admin があれば通す (`GET /api/bp-notify/me`)。指静脈は遠隔点呼の通話を始めるときに
  *   TenkoRemoteAdminView が改めて求める (LINE WORKS で入った人も、遠隔点呼だけは指静脈で本人確認する)。
  *   Google ログイン単独では通過不可 (Google の users の行には LINE WORKS の id が無く、結び付く社員が引けない)。
- *   **社員番号の手入力は出さない** (番号を知っていれば誰でも顔認証の段まで進めるため)。
+ *   **社員番号の手入力は出さない** (番号を知っていれば誰でも顔認証の段まで進めるため。控えで出るのは、前に入れた 1 人だけ)。
+ *   顔認証を出している間は、指静脈・カード・LINE WORKS・指紋では通さない (別の人として通らないように)。
  *   **指静脈で特定できたら顔認証は挟まない** — 指静脈が本人確認そのもの (血圧測定台と同じ扱い。
  *   照合の手順は useVeinEmployeeIdentify でキオスク・血圧測定台と共通)。権限は変わらず見る
  *   **顔が未登録でもスキップは認めない** — 認めると、顔写真を一切出さないまま
@@ -28,6 +33,9 @@ import { getEmployeeByNfcId, getEmployeeByCode, getEmployeeById, getMyLinkedEmpl
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 import { checkFaceApproval } from '~/utils/face-approval'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
+import { inService } from '~/utils/employee-in-service'
+import { jstTodayDate } from '~/utils/jst'
+import { clearLastGateManager, readLastGateManager, writeLastGateManager } from '~/utils/last-gate-manager'
 import { isDeveloperGoogleLogin } from '~/utils/alert-mail-developers'
 
 const props = defineProps<{
@@ -92,9 +100,52 @@ const roleLabel: Record<string, string> = {
 const fingerAdd = useVeinAddDevice({ scope: 'manager-device' })
 // 指静脈が FP の層でだけ当たったときの「この端末で撮り直す」の提案。ログインは止めない
 const refresh = useVeinRefreshSuggest({ scope: 'manager-device', label: 'manager' })
-type GateEmployee = { id: string; name: string; role: string[]; face_approval_status?: string }
+type GateEmployee = { id: string; name: string; role: string[]; face_approval_status?: string; face_embedding_at?: string | null }
 /** NFC で決まった運行管理者。ログインはしていない (この端末の指を足すか、「顔認証でやる」で入る) */
 const addFingerTarget = ref<GateEmployee | null>(null)
+
+// --- 前にこの PC で入った運行管理者の顔認証 (Refs ippoan/alc-app#1114) ---
+/** 控えの人 (取り直せて、権限があるときだけ)。null なら出さない */
+const lastManager = ref<GateEmployee | null>(null)
+/** 控えの人の顔認証の途中 (顔データの取り直しを含む)。この間はほかの方法で通さない */
+const lastManagerFaceActive = ref(false)
+/** 取り直しの世代。通った・消した後に届いた古い結果を捨てる */
+let lastManagerLoad = 0
+
+/** 控えの人の名前・権限・在籍・顔の登録を取り直す */
+async function loadLastManager() {
+  const id = props.requiredRole === 'manager' ? readLastGateManager() : null
+  if (!id) return
+  const load = ++lastManagerLoad
+  try {
+    const emp = await getEmployeeById(id, 'manager-device')
+    if (load !== lastManagerLoad) return
+    if (hasRole(emp.role) && inService(emp, jstTodayDate())) lastManager.value = emp
+    else forgetLastManager()
+  }
+  catch (e) {
+    // 居なくなった (404) ときだけ消す。通信・席の鍵の失敗では控えを残し、ボタンは出さない
+    if (load === lastManagerLoad && (e as { status?: number } | null)?.status === 404) forgetLastManager()
+  }
+}
+onMounted(loadLastManager)
+// 取り直しの途中で画面を離れたら、その結果で控えを消さない
+onUnmounted(() => { lastManagerLoad += 1 })
+
+/** 控えを消す (「この人の控えを消す」・権限を失った人) */
+function forgetLastManager() {
+  lastManagerLoad += 1
+  lastManager.value = null
+  clearLastGateManager()
+}
+
+/** 控えの人の顔が一致した (権限・在籍は出す前に見てある) */
+function onLastManagerVerified(result: FaceAuthResult, emp: GateEmployee) {
+  employeeId.value = emp.id
+  employeeName.value = emp.name
+  authenticatedEmployee.value = { id: emp.id, name: emp.name, role: emp.role }
+  onFaceAuthResult(result)
+}
 
 /**
  * 特定できた人 (NFC・社員番号) の権限を見る。運行管理者の入口は NFC ではログインせず、この端末の指を足すか
@@ -140,7 +191,7 @@ async function startFaceAuth(emp: GateEmployee): Promise<string | null> {
 
 // NFC 読み取り
 async function onNfcRead(nfcId: string) {
-  if (isSubmitting.value) return
+  if (isSubmitting.value || lastManagerFaceActive.value) return
   isSubmitting.value = true
   errorMessage.value = null
   try {
@@ -163,7 +214,7 @@ const CARD_NOT_REGISTERED = 'このカードは登録されていません。管
  * 先に始まった方が `isSubmitting` を立てるので、引くのは 1 回だけ
  */
 async function onSeatCard(lookupId: string) {
-  if (props.requiredRole !== 'manager' || isGranted.value || step.value !== 'nfc' || isSubmitting.value) return
+  if (props.requiredRole !== 'manager' || isGranted.value || step.value !== 'nfc' || isSubmitting.value || lastManagerFaceActive.value) return
   isSubmitting.value = true
   errorMessage.value = null
   try {
@@ -201,6 +252,8 @@ onMounted(() => { lwAddress.value = loadLineworksAddress() })
 /** LINE WORKS ログインで通した (ログアウトでセッションごと切る) */
 const grantedByLineworks = ref(false)
 const isCheckingLineworks = ref(false)
+/** 控えの人の顔認証を始めたときのログイン (途中で替わったかを見る) */
+let loginAtFaceStart: string | undefined
 const LINEWORKS_NOT_LINKED = 'ログイン中のアカウントに結び付いた社員がいません。LINE WORKS のアカウントを管理者画面の「血圧の通知」で社員に結び付けてください'
 
 function loginWithLineworks() {
@@ -214,7 +267,8 @@ function loginWithLineworks() {
 
 /** ログイン中のユーザーに結び付いた社員を引き、運行管理者なら通す */
 async function checkLineworksLogin() {
-  if (isGranted.value || isCheckingLineworks.value) return
+  // 控えの人の顔認証の途中は確かめない。やめたときに確かめ直す (下の watch)
+  if (isGranted.value || isCheckingLineworks.value || lastManagerFaceActive.value) return
   isCheckingLineworks.value = true
   errorMessage.value = null
   const checkedUser = user.value?.id
@@ -251,6 +305,11 @@ if (props.requiredRole === 'manager') {
     // 無操作のログアウトなどでセッションが切れたら、LINE WORKS で通した分も閉じる
     else if (grantedByLineworks.value) resetAuth()
   }, { immediate: true })
+  // 顔認証の途中で LINE WORKS のログインが入っていたら、やめたときに確かめる
+  watch(lastManagerFaceActive, (active) => {
+    if (active) loginAtFaceStart = user.value?.id
+    else if (isAuthenticated.value && user.value?.id !== loginAtFaceStart) void checkLineworksLogin()
+  })
 }
 
 // 指静脈 (照合の手順はキオスク・血圧測定台と共通)
@@ -262,7 +321,7 @@ const vein = useVeinEmployeeIdentify({
   // 指を足している間は受けない (登録で置くたびに合図が来て、ポートが登録の応答待ちのまま照合が失敗する)
   // 通った後 (中の画面を出している間) は指の合図を受けない。受けると中の画面の照合 (遠隔点呼の通話前の確認など) と
   // 同じ指を取り合い、中の側が次の指を待ったまま止まる (2026-11-02 実機)
-  isIdle: () => !isGranted.value && step.value === 'nfc' && !isSubmitting.value && !isFaceSyncing.value && !vein.busy.value && !fingerAdd.adding.value && !refresh.adding.value,
+  isIdle: () => !isGranted.value && !lastManagerFaceActive.value && step.value === 'nfc' && !isSubmitting.value && !isFaceSyncing.value && !vein.busy.value && !fingerAdd.adding.value && !refresh.adding.value,
   // 運行管理者の入口は運行管理者席の鍵で照合データを取り、当たった人を引く (キオスクの鍵が無い席がある)
   scope: props.requiredRole === 'manager' ? 'manager-device' : 'default',
   onStart: () => {
@@ -293,7 +352,12 @@ async function onManualSubmit() {
 /** 本人確認が済んだ (顔認証・指紋・指静脈) — 通して、運行管理者なら端末に控える */
 function grantAccess() {
   authState.value = 'authenticated'
+  // 控えの人の顔認証はここで終わり (画面ごと外れてカメラも止まる)
+  lastManagerLoad += 1
+  lastManagerFaceActive.value = false
   if (props.requiredRole === 'manager' && authenticatedEmployee.value) {
+    // 次にこの PC で顔認証だけで入れるように、入れた人の id を控える (ログアウトでは消さない)
+    writeLastGateManager(authenticatedEmployee.value.id)
     // 生体 (指静脈・顔・指紋) で確かめた運行管理者として控える (点呼の再開・中断で終了の責任者の氏名になる。
     // LINE WORKS で入ったときもここを通るが、そのときはログイン名が先に使われる — TenkoSessionActions の doc)
     setVerifiedManager(authenticatedEmployee.value)
@@ -316,9 +380,11 @@ const canEnterAsDeveloper = computed(() =>
 
 /**
  * 社員は特定せずに通す。前の運行管理者の ID を先に消す — 残すと開発者の操作が前の人の名前で記録されうる
- * (authenticatedEmployee は null のままなので、grantAccess は ID の控えも最終ログインの記録もしない)
+ * (authenticatedEmployee も消す — 顔認証を途中でやめた人が残っていると、grantAccess がその人として控える。null なら
+ * grantAccess は ID の控えも最終ログインの記録もせず、前に入った人の控えも変えない)
  */
 function enterAsDeveloper() {
+  authenticatedEmployee.value = null
   setManagerId(null)
   grantAccess()
 }
@@ -354,7 +420,7 @@ function requestFingerprint() {
 onMounted(() => {
   const handler = (e: Event) => {
     const detail = (e as CustomEvent).detail
-    if (detail?.success) {
+    if (detail?.success && !lastManagerFaceActive.value) {
       onFaceAuthResult({ verified: true, similarity: 1.0 })
     }
   }
@@ -365,9 +431,10 @@ onMounted(() => {
 // リセット
 function resetAuth() {
   // LINE WORKS で通した人はセッションごと切る (残すとログイン中のまま、次の表示でまた通ってしまう)
+  let loggedOut: Promise<unknown> = Promise.resolve()
   if (grantedByLineworks.value) {
     grantedByLineworks.value = false
-    void logoutInPlace()
+    loggedOut = logoutInPlace()
   }
   refresh.clear()
   addFingerTarget.value = null
@@ -385,6 +452,9 @@ function resetAuth() {
   vein.error.value = null
   vein.reRegister.value = null
   step.value = 'nfc'
+  lastManager.value = null
+  // 切れていく途中のログインの鍵で取り直さないよう、ログアウトが済んでから (失敗しても取り直す)
+  void loggedOut.catch(() => {}).then(loadLastManager)
 }
 </script>
 
@@ -408,7 +478,7 @@ function resetAuth() {
       <div class="bg-white rounded-2xl p-6 shadow-sm">
         <h2 class="text-lg font-semibold text-gray-700 mb-2">{{ roleLabel[requiredRole] }}認証</h2>
         <p class="text-sm text-gray-500 mb-4">
-          {{ roleLabel[requiredRole] }}機能にアクセスするには、{{ allowManualInput ? 'ID + 顔認証' : '指静脈、NFC + 顔認証、または LINE WORKS ログイン' }}が必要です。
+          {{ roleLabel[requiredRole] }}機能にアクセスするには、{{ allowManualInput ? 'ID + 顔認証' : '指静脈、顔認証 (前にこの PC で入った人か、NFC で確かめた人)、または LINE WORKS ログイン' }}が必要です。
         </p>
 
         <!-- デバイスに保存された管理者情報 -->
@@ -421,6 +491,29 @@ function resetAuth() {
           {{ errorMessage }}
         </div>
 
+        <!-- 前にこの PC で入った人: 顔認証だけで入る (Refs ippoan/alc-app#1114)。別の人は下の今までの入り方 -->
+        <div
+          v-if="lastManager && step === 'nfc' && !isFaceSyncing"
+          data-testid="last-manager"
+          class="mb-4 rounded-xl bg-blue-50 border border-blue-200 p-4"
+        >
+          <div v-if="!lastManagerFaceActive" class="mb-3 flex items-center justify-between gap-2 text-sm text-blue-800">
+            <span class="font-medium">{{ lastManager.name }}さん</span>
+            <button data-testid="last-manager-forget" class="underline text-xs text-blue-700" @click="forgetLastManager">
+              この人の控えを消す
+            </button>
+          </div>
+          <FaceIdentityOption
+            :employee="lastManager"
+            :label="`${lastManager.name}さんとして顔認証で入る`"
+            :disabled="vein.busy.value || fingerAdd.adding.value || isSubmitting || isCheckingLineworks"
+            back-label="ほかの方法に戻る"
+            :log-context="{ screen: 'manager', scope: 'manager-device' }"
+            @active="lastManagerFaceActive = $event"
+            @verified="result => onLastManagerVerified(result, lastManager!)"
+          />
+        </div>
+
         <!-- 顔データ同期中 -->
         <div v-if="isFaceSyncing" class="flex items-center justify-center gap-2 py-6 text-gray-500">
           <svg class="animate-spin h-5 w-5" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none" /><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
@@ -428,7 +521,7 @@ function resetAuth() {
         </div>
 
         <!-- Step 1: NFC / 手動入力 -->
-        <div v-else-if="step === 'nfc'">
+        <div v-else-if="step === 'nfc'" v-show="!lastManagerFaceActive" data-testid="gate-methods">
           <!-- NFC で決まった運行管理者: ログインせず、この端末の指を足させる (足したあとは指静脈で入る) -->
           <div v-if="addFingerTarget" data-testid="vein-add-device-card" class="mb-4 rounded-xl bg-blue-50 border border-blue-200 p-4 text-sm text-blue-800">
             <p class="font-medium">{{ addFingerTarget.name }}さん</p>
