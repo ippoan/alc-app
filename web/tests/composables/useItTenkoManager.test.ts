@@ -28,6 +28,8 @@ import {
 } from '~/composables/useItTenkoManager'
 
 const KEY = 'alc_it_tenko_manager_id'
+/** 運行管理者の入口の「○○さんとして顔認証で入る」の控え */
+const GATE_KEY = 'alc_last_gate_manager_id'
 const MANAGER = { id: 'mgr-1', code: '001', name: '運行 管理', role: ['driver', 'manager'] }
 const ADMIN = { id: 'adm-1', code: '002', name: '管理 者', role: ['admin'] }
 const DRIVER = { id: 'emp-1', code: '003', name: '山田 太郎', role: ['driver'] }
@@ -423,6 +425,51 @@ describe('useItTenkoManager', () => {
       await done
       expect(manager.value).toEqual({ id: 'mgr-1', name: '運行 管理' })
       expect(localStorage.getItem(KEY)).toBe('mgr-1')
+    })
+  })
+
+  // 運行管理者の入口の「○○さんとして顔認証で入る」の控え (Refs ippoan/alc-app#1114)
+  describe('入口の控え', () => {
+    const APPROVED = { ...MANAGER, face_approval_status: 'approved' }
+    beforeEach(() => localStorage.setItem(GATE_KEY, 'mgr-0'))
+
+    it.each(['vein', 'face'] as const)('%s で登録した人に変わる', (method) => {
+      expect(useItTenkoManager().registerByEmployee(APPROVED as never, method)).toEqual({ ok: true })
+      expect(localStorage.getItem(GATE_KEY)).toBe('mgr-1')
+    })
+
+    it('カードで登録した人に変わる。控えるのも id だけ', async () => {
+      lookupEmployeeByCardMock.mockResolvedValue(APPROVED)
+      expect(await useItTenkoManager().registerByCardId('0123456789abcdef')).toEqual({ ok: true })
+      expect({ ...localStorage }).toEqual({ [KEY]: 'mgr-1', [GATE_KEY]: 'mgr-1' })
+    })
+
+    it('★ 社員番号だけの登録では変わらない (席の登録はする)', async () => {
+      getEmployeeByCodeMock.mockResolvedValue(APPROVED)
+      expect(await useItTenkoManager().registerByCode('001')).toEqual({ ok: true })
+      expect({ ...localStorage }).toEqual({ [KEY]: 'mgr-1', [GATE_KEY]: 'mgr-0' })
+    })
+
+    it.each(['none', 'pending', 'rejected', undefined])('★ 顔が登録・承認済みでなければ変わらない (%s。席の登録はする)', (status) => {
+      expect(useItTenkoManager().registerByEmployee({ ...MANAGER, face_approval_status: status } as never)).toEqual({ ok: true })
+      expect({ ...localStorage }).toEqual({ [KEY]: 'mgr-1', [GATE_KEY]: 'mgr-0' })
+    })
+
+    it('権限の無い人では変わらない', () => {
+      expect(useItTenkoManager().registerByEmployee({ ...DRIVER, face_approval_status: 'approved' } as never).ok).toBe(false)
+      expect(localStorage.getItem(GATE_KEY)).toBe('mgr-0')
+    })
+
+    it('取り直し (load) と「変更」(clear) では変わらない', async () => {
+      localStorage.setItem(KEY, 'mgr-1')
+      getEmployeeByIdMock.mockResolvedValue(APPROVED)
+      const { manager, load, clear } = useItTenkoManager()
+      await load()
+      expect(manager.value).toEqual({ id: 'mgr-1', name: '運行 管理' })
+      expect(localStorage.getItem(GATE_KEY)).toBe('mgr-0')
+      clear()
+      expect(localStorage.getItem(KEY)).toBeNull()
+      expect(localStorage.getItem(GATE_KEY)).toBe('mgr-0')
     })
   })
 

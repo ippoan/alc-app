@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { clearLastGateManager, LAST_GATE_MANAGER_STORAGE_KEY, readLastGateManager, writeLastGateManager } from '~/utils/last-gate-manager'
+import { clearLastGateManager, LAST_GATE_MANAGER_STORAGE_KEY, readLastGateManager, rememberVerifiedManager, writeLastGateManager } from '~/utils/last-gate-manager'
 import { IT_TENKO_MANAGER_STORAGE_KEY } from '~/composables/useItTenkoManager'
 
 beforeEach(() => localStorage.clear())
@@ -17,6 +17,14 @@ describe('last-gate-manager', () => {
     expect(LAST_GATE_MANAGER_STORAGE_KEY).not.toBe(IT_TENKO_MANAGER_STORAGE_KEY)
     clearLastGateManager()
     expect(readLastGateManager()).toBeNull()
+  })
+
+  it.each([
+    ['approved', 'e2'], ['none', 'e1'], ['pending', 'e1'], ['rejected', 'e1'], [undefined, 'e1'],
+  ])('rememberVerifiedManager は顔が登録・承認済みの人だけ控える (%s)', (status, expected) => {
+    writeLastGateManager('e1')
+    rememberVerifiedManager({ id: 'e2', name: '交代 管理', face_approval_status: status })
+    expect(readLastGateManager()).toBe(expected)
   })
 
   it('localStorage が使えない環境でも投げず、控え無しになる', () => {
