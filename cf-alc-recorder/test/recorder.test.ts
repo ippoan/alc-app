@@ -1554,6 +1554,30 @@ describe("dev端末の区別", () => {
     expect(seats.dev.pending()).toBe(0);
   });
 
+  it("★ timecard-notify: 打刻を作らずに合図だけを、同じ dev の購読者と席に送る", async () => {
+    const watchers = await connectBothWatchers();
+    const { ws } = await connectWatcher("manager-seat-token-dev-prod");
+    openSockets.push(ws!);
+    const seat = messageQueue(ws!);
+    const notify = (headers: Record<string, string>) =>
+      SELF.fetch(`${BASE}/tenants/tenant-dev/timecard-notify`, { method: "POST", headers });
+
+    expect((await notify({})).status).toBe(401);
+    expect((await notify({ Authorization: SHARED_SECRET })).status).toBe(204);
+    expect(await watchers.prod.next()).toEqual({ type: "timecard_punch" });
+    expect(await seat.next()).toEqual({ type: "timecard_punch" });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(watchers.dev.pending()).toBe(0);
+
+    expect((await notify({ Authorization: SHARED_SECRET, "X-Device-Dev": "1" })).status).toBe(204);
+    expect(await watchers.dev.next()).toEqual({ type: "timecard_punch" });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(watchers.prod.pending()).toBe(0);
+    expect(seat.pending()).toBe(0);
+
+    expect(await spyIngest()).toEqual([]);
+  });
+
   it("★ 購読者がヘッダーで dev を騙っても、introspect が dev でなければ本番側のまま", async () => {
     const forged = await SELF.fetch(`${BASE}/watch-timecard`, {
       headers: {

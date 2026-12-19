@@ -23,10 +23,14 @@
  *   handler (`@ippoan/auth-client` の proxyCore) が付けるヘッダは固定なので、ここで
  *   `authWorkerFetch` を包む。値が `"1"` 以外・無しなら何も足さない。開発者かどうかの判定と
  *   書き込みの拒否は auth-worker がやる。
+ * - 点呼・測定の書き込みが成功したら、打刻一覧の引き直しの合図を recorder に頼む
+ *   (`notifyTenkoWrite`)。応答は待たせず、失敗しても書き込みの結果は変えない。
  */
 import type { H3Event } from 'h3'
 import { createAuthWorkerProxyHandler } from '@ippoan/auth-client/server'
 import { AUTH_COOKIE_NAME, selectProxyCookieName, selectProxyPrefix } from '../../utils/proxy-target'
+import { buildIntrospectForward, type IntrospectClaims } from '../../utils/print-relay'
+import { buildRecorderTimecardNotifyForward, shouldNotifyTenkoWrite } from '../../utils/timecard-relay'
 
 /** 画面のシステム管理者の「開発用の記録」の印 (Refs ippoan/alc-app#983) */
 const DEV_AXIS_HEADER = 'X-Dev-Axis'
@@ -57,6 +61,36 @@ async function resolveSecret(binding: unknown): Promise<string | null> {
   return null
 }
 
+/**
+ * 打刻一覧の引き直しの合図を recorder に出させる。テナントと dev の別は、送ったトークンの introspect の
+ * 結果だけから決める。失敗は記録だけ (合図が無くても、次の合図か購読の張り直しで一覧は揃う)
+ */
+async function notifyTenkoWrite(input: {
+  sharedSecret: string
+  authWorker: { fetch: typeof fetch }
+  recorder: { fetch: typeof fetch }
+  token: string
+  origin: string
+}): Promise<void> {
+  try {
+    const introspect = buildIntrospectForward(input)
+    const res = await input.authWorker.fetch(introspect.url, introspect.init)
+    if (!res.ok) throw new Error(`introspect ${res.status}`)
+    const claims = (await res.json()) as IntrospectClaims & { dev_device?: unknown }
+    if (!claims.active || !claims.tenant_id) return
+    const fwd = buildRecorderTimecardNotifyForward({
+      sharedSecret: input.sharedSecret,
+      tenantId: claims.tenant_id,
+      dev: claims.dev_device === true,
+    })
+    const sent = await input.recorder.fetch(fwd.url, fwd.init)
+    if (!sent.ok) throw new Error(`recorder ${sent.status}`)
+  }
+  catch (e) {
+    console.warn('[proxy] 打刻一覧の合図を出せませんでした:', e)
+  }
+}
+
 export default defineEventHandler(async (event) => {
   const env = cfEnv(event)
   const sharedSecret = await resolveSecret(env.INTERNAL_SHARED_SECRET)
@@ -78,13 +112,25 @@ export default defineEventHandler(async (event) => {
     cookieToken: getCookie(event, AUTH_COOKIE_NAME),
     bearerToken: /^Bearer\s+(.+)$/i.exec(getHeader(event, 'authorization') ?? '')?.[1],
   }
+  const cookieName = selectProxyCookieName(tokens)
   const proxy = createAuthWorkerProxyHandler({
     sharedSecret,
     authWorkerFetch: () => authWorkerFetchFor(event, authWorker),
     proxyPrefix: selectProxyPrefix(tokens),
     // handler は cookie を Bearer より優先して送る。dev端末の Bearer のときだけ
     // cookie を読ませず、prefix と送る token を揃える (Refs #387)
-    cookieName: selectProxyCookieName(tokens),
+    cookieName,
   })
-  return proxy(event)
+  const body = await proxy(event)
+
+  const recorder = env.RECORDER as { fetch: typeof fetch } | undefined
+  // handler が実際に送ったトークン (cookie が先。cookie を読ませない口では Bearer)
+  const token = (cookieName === AUTH_COOKIE_NAME ? tokens.cookieToken : undefined) || tokens.bearerToken
+  const path = getRouterParam(event, 'path') ?? ''
+  if (recorder && token && shouldNotifyTenkoWrite(event.method, path, getResponseStatus(event))) {
+    event.waitUntil(notifyTenkoWrite({
+      sharedSecret, authWorker, recorder, token, origin: getRequestURL(event).origin,
+    }))
+  }
+  return body
 })

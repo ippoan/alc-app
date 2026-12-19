@@ -139,3 +139,34 @@ export function buildRecorderTimecardPunchForward(input: {
     },
   }
 }
+
+/** 打刻一覧に出る点呼・測定の行を変えうる書き込みの path (`/api/proxy/` の後ろ) */
+const TENKO_WRITE_PATH_RE = /^(?:measurements|tenko\/sessions)(?:\/|$)/
+
+/**
+ * この書き込みのあと、打刻一覧 (点呼受付・運行者タブ・タイムカード) を引き直させるか (pure)。
+ *
+ * 打刻の合図は打刻の瞬間にしか出ない。点呼の完了・運行管理者の判定・中断・取消は同じ行の表示
+ * (判定待ち・中止・アルコールの値) を変えるので、書き込みが成功したら同じ合図を出す。
+ */
+export function shouldNotifyTenkoWrite(method: string, path: string, status: number): boolean {
+  return method !== 'GET' && method !== 'HEAD' && status >= 200 && status < 300 && TENKO_WRITE_PATH_RE.test(path)
+}
+
+/**
+ * recorder `POST /tenants/:t/timecard-notify` (打刻を作らず、合図だけを出す) への forward request。
+ * `dev` は introspect の `dev_device === true` だけから決める (同じ側の購読者にだけ届く)。
+ */
+export function buildRecorderTimecardNotifyForward(input: {
+  sharedSecret: string
+  tenantId: string
+  dev: boolean
+}): Forward {
+  return {
+    url: `${RECORDER_BASE}/tenants/${encodeURIComponent(input.tenantId)}/timecard-notify`,
+    init: {
+      method: 'POST',
+      headers: { Authorization: input.sharedSecret, ...(input.dev ? { 'X-Device-Dev': '1' } : {}) },
+    },
+  }
+}
