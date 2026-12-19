@@ -20,8 +20,9 @@ function answer(byDir: Record<string, unknown>) {
   askExtension.mockImplementation(async (m: { dir: string }) => outcome(byDir[m.dir]))
 }
 const STOPPED = (whose: string) =>
-  `${whose} の拡張 alc-cam が動いていません。Chrome で chrome://extensions を開き、「デベロッパー モード」と「alc-cam 拠点中継」が両方 ON か確かめてください`
-const TIMED_OUT = (whose: string) => `${whose} の拡張から時間内に返事がありませんでした。少し待ってからやり直してください`
+  `${whose} の拡張 alc-cam が動いていません。Chrome で chrome://extensions を開き、「デベロッパー モード」と「alc-cam 拠点中継」が両方 ON か確かめてください。両方 ON なのに直らないときは、「alc-cam 拠点中継」を一度 OFF にして ON に戻し、画面を開き直してください`
+const TIMED_OUT = (whose: string) =>
+  `${whose} の拡張から時間内に返事がありませんでした。Chrome で chrome://extensions を開き、「alc-cam 拠点中継」を一度 OFF にして ON に戻してから、${whose === 'この PC' ? 'この画面' : 'その PC の画面'}を開き直してください`
 /** 診断ログの行 (所要時間は伏せる) */
 const logged = () => vi.mocked(console.info).mock.calls.map(c => String(c[0]).replace(/ms=\d+/, 'ms=N'))
 const askedDirs = () => askExtension.mock.calls.map(c => (c[0] as { dir: string }).dir)

@@ -31,11 +31,12 @@ type Whose = 'この PC' | '旧検知機の PC'
 
 /** 拡張が無い・止まっている (OFF・異常終了) ときの案内 */
 export function extensionStoppedMessage(whose: Whose): string {
-  return `${whose} の拡張 alc-cam が動いていません。Chrome で chrome://extensions を開き、「デベロッパー モード」と「alc-cam 拠点中継」が両方 ON か確かめてください`
+  return `${whose} の拡張 alc-cam が動いていません。Chrome で chrome://extensions を開き、「デベロッパー モード」と「alc-cam 拠点中継」が両方 ON か確かめてください。両方 ON なのに直らないときは、「alc-cam 拠点中継」を一度 OFF にして ON に戻し、画面を開き直してください`
 }
-/** 拡張は動いているが、上限まで待っても返事が無いとき */
+/** 上限まで待っても返事が無いとき。拡張が ON のまま固まっていることがあり、待っても直らない (OFF → ON と画面の開き直しで直る) */
 export function extensionTimeoutMessage(whose: Whose): string {
-  return `${whose} の拡張から時間内に返事がありませんでした。少し待ってからやり直してください`
+  const page = whose === 'この PC' ? 'この画面' : 'その PC の画面'
+  return `${whose} の拡張から時間内に返事がありませんでした。Chrome で chrome://extensions を開き、「alc-cam 拠点中継」を一度 OFF にして ON に戻してから、${page}を開き直してください`
 }
 export const LEGACY_ALC_OLD_EXTENSION = '拡張の更新を待ってください'
 
