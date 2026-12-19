@@ -11,7 +11,9 @@ const { answerLegacyAlcRead, extensionSendMessage, fetchLegacyAlcReplies, saveLe
 /** 保存してあるフォルダ */
 const savedDirs = ref(['', ''])
 vi.mock('~/utils/alc-cam-extension', () => ({ extensionSendMessage }))
-vi.mock('~/utils/api', () => ({ getEmployees }))
+vi.mock('~/utils/api', async importOriginal => ({
+  apiErrorMessage: (await importOriginal<typeof import('~/utils/api')>()).apiErrorMessage, getEmployees,
+}))
 vi.mock('~/utils/legacy-alc-request', () => ({ fetchLegacyAlcReplies }))
 vi.mock('~/utils/legacy-alc-source', () => ({
   answerLegacyAlcRead, extensionStoppedMessage: (whose: string) => `${whose} の拡張が動いていません`, hasLegacyAlcDir: (d: string[]) => d.some(Boolean),
@@ -182,6 +184,10 @@ describe('記録の表', () => {
     for (const [fail, text] of [
       [() => fetchLegacyAlcReplies.mockResolvedValueOnce([failed]), '記録を読めませんでした: 拡張の更新を待ってください'],
       [() => fetchLegacyAlcReplies.mockRejectedValueOnce(Object.assign(new Error('API エラー'), { status: 500 })), '旧検知機の記録を取得できませんでした (500)'],
+      // 見られない人には、サーバーの文をそのまま出す
+      [() => fetchLegacyAlcReplies.mockRejectedValueOnce(Object.assign(new Error(`API エラー (403): ${JSON.stringify({ error: true, statusCode: 403, message: '運行管理者の LINE WORKS でログインし直してください' })}`), { status: 403 })), '運行管理者の LINE WORKS でログインし直してください'],
+      [() => fetchLegacyAlcReplies.mockRejectedValueOnce(Object.assign(new Error('API エラー (403): '), { status: 403 })), '旧検知機の記録を取得できませんでした (403)'],
+      [() => fetchLegacyAlcReplies.mockRejectedValueOnce(Object.assign(new Error('API エラー'), { status: 503 })), '運行管理者かどうかを確かめられませんでした。少し待ってから「更新」を押してください'],
       [() => fetchLegacyAlcReplies.mockRejectedValueOnce(null), '旧検知機の記録を取得できませんでした'],
     ] as const) {
       fail()

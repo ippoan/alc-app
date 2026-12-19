@@ -23,6 +23,8 @@ let reportSource: Handler
 let readSource: Handler
 let claims: unknown
 let recorderFetch: ReturnType<typeof vi.fn>
+/** 結び付いた社員を引く口 (`/alc-proxy/api/bp-notify/me`) の応答 */
+const linkedFetch = vi.fn()
 const readBody = vi.fn()
 
 beforeAll(async () => {
@@ -38,6 +40,7 @@ beforeEach(() => {
   claims = SEAT
   readBody.mockReset()
   recorderFetch = vi.fn()
+  linkedFetch.mockReset().mockImplementation(async () => Response.json({ employee: null }))
 })
 
 function event(method: string, commandId?: string): H3Event {
@@ -49,7 +52,8 @@ function event(method: string, commandId?: string): H3Event {
   e.context.params = commandId === undefined ? {} : { commandId }
   e.context.cloudflare = { env: {
     INTERNAL_SHARED_SECRET: SECRET,
-    AUTH_WORKER: { fetch: async () => new Response(JSON.stringify(claims)) },
+    AUTH_WORKER: { fetch: async (url: string, init: RequestInit) =>
+      new URL(url).pathname === '/auth/introspect' ? new Response(JSON.stringify(claims)) : linkedFetch(url, init) },
     RECORDER: { fetch: recorderFetch },
   } }
   return e
@@ -67,13 +71,74 @@ describe('誰を通すか', () => {
     [{ active: true, tenant_id: 't1' }, 403],
     [{ ...SEAT, role: 'device-kiosk' }, 403],
     [{ ...SEAT, role: 'device-bp-station' }, 403],
-    [{ ...ADMIN, role: 'viewer' }, 403],
+    [{ ...ADMIN, role: 'member' }, 403],
   ])('★ %o → %i (recorder へ送らない)', async (c, statusCode) => {
     claims = c
     await expect(read(event('POST'))).rejects.toMatchObject({ statusCode })
     await expect(result(event('GET', 'c1'))).rejects.toMatchObject({ statusCode })
     await expect(readSource(event('GET'))).rejects.toMatchObject({ statusCode })
     await expect(reportSource(event('POST'))).rejects.toMatchObject({ statusCode })
+    expect(recorderFetch).not.toHaveBeenCalled()
+    // 結び付いた社員を引くのは viewer だけ
+    expect(linkedFetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('viewer (LINE WORKS ログイン) は、結び付いた社員の権限で決める', () => {
+  const linked = (role: unknown) => async () => Response.json({ employee: { id: 'e1', name: '運行 管理', role } })
+  const views: [string, () => Promise<unknown>][] = [
+    ['read', () => read(event('POST'))],
+    ['read/:commandId', () => result(event('GET', 'c1'))],
+    ['source', () => readSource(event('GET'))],
+  ]
+  beforeEach(() => {
+    claims = { ...ADMIN, role: 'viewer' }
+    recorderFetch.mockImplementation(async () => stored({ a: DONE }))
+  })
+
+  it.each(views)('★ 運行管理者・管理者なら通す (%s)。呼び手の token で引き、tenant は introspect の値', async (_name, call) => {
+    for (const role of [['driver', 'manager'], ['admin']]) {
+      linkedFetch.mockClear().mockImplementation(linked(role))
+      recorderFetch.mockClear()
+      await call()
+      expect(linkedFetch).toHaveBeenCalledTimes(1)
+      const [url, init] = linkedFetch.mock.calls[0] as [string, RequestInit]
+      expect(new URL(url).pathname).toBe('/alc-proxy/api/bp-notify/me')
+      expect(init.method).toBe('GET')
+      expect(init.headers).toEqual({ 'Authorization': 'Bearer t', 'X-Alc-Proxy-Secret': SECRET, 'X-Alc-Proxy-Origin': 'http://alc.example.test' })
+      expect(new URL(recorderFetch.mock.calls[0]![0] as string).pathname).toMatch(/^\/tenants\/t1\//)
+    }
+  })
+
+  it.each([
+    ['乗務員だけ', linked(['driver'])],
+    ['role の形が違う', linked('manager')],
+    ['結び付きが無い', async () => Response.json({ employee: null })],
+    ['応答の形が違う', async () => Response.json(null)],
+    ['JSON でない', async () => new Response('x')],
+    ['引けない (4xx)', async () => Response.json({ employee: { role: ['manager'] } }, { status: 403 })],
+  ])('★ %s → 403。次にどうするかを伝え、recorder へ送らない', async (_name, impl) => {
+    linkedFetch.mockImplementation(impl)
+    for (const [, call] of views) {
+      await expect(call()).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining('LINE WORKS でログインし直してください') })
+    }
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['5xx', async () => new Response('{}', { status: 502 })],
+    ['通信の失敗', async () => { throw new Error('net') }],
+  ])('★ 上流の障害 (%s) → 403 でなく 503', async (_name, impl) => {
+    linkedFetch.mockImplementation(impl)
+    for (const [, call] of views) await expect(call()).rejects.toMatchObject({ statusCode: 503 })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+
+  it('★ 運行管理者でも「在る」は書けない (照会もしない)', async () => {
+    linkedFetch.mockImplementation(linked(['manager']))
+    readBody.mockResolvedValueOnce({ present: true })
+    await expect(reportSource(event('POST'))).rejects.toMatchObject({ statusCode: 403 })
+    expect(linkedFetch).not.toHaveBeenCalled()
     expect(recorderFetch).not.toHaveBeenCalled()
   })
 })
@@ -90,6 +155,7 @@ describe('POST read', () => {
     expect(JSON.parse(init.body as string)).toEqual({ device_id: '*', op: OP, args: {} })
     expect(readBody).not.toHaveBeenCalled()
     expect(getResponseStatus(e)).toBe(202)
+    expect(linkedFetch).not.toHaveBeenCalled()
     expect(getResponseHeader(e, 'Cache-Control')).toBe('no-store')
   })
 

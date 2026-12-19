@@ -8,7 +8,7 @@
  * - ほかの PC では、旧検知機の PC の画面に読ませる (`legacy-alc-request.ts`)
  */
 import { extensionSendMessage } from '~/utils/alc-cam-extension'
-import { getEmployees } from '~/utils/api'
+import { apiErrorMessage, getEmployees } from '~/utils/api'
 import { formatJst } from '~/utils/cam-clips'
 import {
   ALCOHOL_COLUMN, describeSkippedFiles, fillLegacyAlcNames, filterLegacyAlcRows, hasUnnamedLegacyAlcRow, isLegacyAlcoholAlert,
@@ -59,6 +59,10 @@ const notes = computed(() => {
 function failureText(e: unknown): string {
   const status = (e as { status?: number } | null)?.status
   if (status === undefined && e instanceof Error) return e.message
+  // 見られない人には、サーバーの文 (どうすれば見られるか) をそのまま出す
+  const denied = status === 403 ? apiErrorMessage(e) : null
+  if (denied) return denied
+  if (status === 503) return '運行管理者かどうかを確かめられませんでした。少し待ってから「更新」を押してください'
   return `旧検知機の記録を取得できませんでした${status ? ` (${status})` : ''}`
 }
 
