@@ -6,7 +6,7 @@ import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { LEGACY_IT_TENKO_ROLE, manifestRoleFromSearch, useManifestRoleOverride } from '~/composables/useRoleManifest'
-import { DEVICE_SETTINGS_ITEM, FACE_TEST_ITEM, MEDIA_TEST_ITEM, VEIN_PROFILE_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
+import { DEVICE_SETTINGS_ITEM, FACE_TEST_ITEM, IT_SERVER_ITEM, MEDIA_TEST_ITEM, VEIN_PROFILE_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
 
 const config = useRuntimeConfig()
 /** staging (alc-staging) か。staging だけ `stagingTenantId` が入っている */
@@ -366,7 +366,7 @@ const menuOpen = ref(false)
 // 点呼受付 (受ける側) の画面にも同じメニューを出す。そこでは 'dashboard' が点呼受付の画面で、
 // 「遠隔点呼の試験」('remote_trial') が足される。「拠点カメラ」('cameras') は両方の画面に出す (席の鍵で見られるカメラの一覧)
 // 「未承認の指静脈」('vein_pending') は運行管理者が席の機体で指を置いて承認する (血圧の画面と同じ画面)
-type ManagerView = 'dashboard' | 'device' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'remote_trial' | 'cameras' | 'media_test' | 'face_test'
+type ManagerView = 'dashboard' | 'device' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'remote_trial' | 'cameras' | 'media_test' | 'face_test' | 'it_server'
 const managerMenuOpen = ref(false)
 const managerView = ref<ManagerView>('dashboard')
 // 点呼受付の間だけ、「保つ」を選んだ PC の Google ログインを翌朝まで保つ。復元を試し終えてから画面を出す (一覧が未ログインで読まれないように)
@@ -387,6 +387,7 @@ const seatMenuItems = computed<MenuItem<ManagerView>[]>(() => [
   MEDIA_TEST_ITEM,
   FACE_TEST_ITEM,
   ...VEIN_TOOL_ITEMS,
+  IT_SERVER_ITEM,
 ])
 /** 運行管理者のメニューを出す画面 (運行管理者の画面と点呼受付の画面) */
 const showSeatMenu = computed(() => (activeRole.value === 'manager' && !incomingCallMode.value) || activeRole.value === 'tenko_desk')
@@ -869,6 +870,13 @@ function onRoleTabClick(role: RoleTab) {
     <!-- 顔認証の確認 (運行者の画面の ≡ と同じ画面。人の特定は席の鍵)。閉じたら席の画面へ -->
     <div v-if="showSeatMenu && managerView === 'face_test'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
       <FaceTestPanel scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
+    </div>
+    <!-- IT点呼のソフトの設定ファイル (そのソフトの在る PC で使う)。閉じたら席の画面へ -->
+    <div v-if="showSeatMenu && managerView === 'it_server'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto space-y-3" data-testid="seat-it-server">
+      <ItServerConfig />
+      <button class="w-full text-sm text-gray-500 hover:text-gray-700 underline" @click="managerView = 'dashboard'">
+        {{ seatMenuHomeLabel }}に戻る
+      </button>
     </div>
     <!-- 拠点カメラ (席の鍵で見られるカメラの一覧。管理者ログインの無い席の PC でも映るかを確かめる) -->
     <div v-if="showSeatMenu && managerView === 'cameras'" class="flex-1 min-h-0 w-full max-w-5xl mx-auto px-4 py-4 overflow-y-auto space-y-3" data-testid="seat-cameras">

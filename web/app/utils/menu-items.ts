@@ -23,6 +23,9 @@ export const MEDIA_TEST_ITEM = { key: 'media_test', label: 'マイク・カメ�
  */
 export const FACE_TEST_ITEM = { key: 'face_test', label: '顔認証の確認' } as const satisfies MenuItem
 
+/** IT点呼のソフト (`IT_Server`) の設定ファイルの控えと入れ替え。そのソフトの在る PC で使う。席の画面に出す */
+export const IT_SERVER_ITEM = { key: 'it_server', label: 'IT点呼の設定ファイル' } as const satisfies MenuItem
+
 /**
  * 指静脈の診断 (旧「個体値の計測」。照合・登録が外れる理由を 1 回ごとに確かめる。Refs ippoan/alc-app-s3#390)。
  * どの画面のハンバーガーにも出す (指静脈の道具の無いシステム管理・汎用管理の画面にもこれだけは出す)。
