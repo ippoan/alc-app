@@ -2904,6 +2904,19 @@ export async function getLegacyAlcReplies(commandId: string): Promise<{ pending?
   return bearerRequest(`/api/legacy-alc/read/${encodeURIComponent(commandId)}`, await legacyAlcToken(), { method: 'GET' })
 }
 
+/** このテナントに旧アルコール検知機の PC が在るか (「旧検知機」タブを出すかだけに使う) */
+export async function getLegacyAlcSource(): Promise<{ present: boolean }> {
+  return bearerRequest<{ present: boolean }>('/api/legacy-alc/source', await legacyAlcToken(), { method: 'GET' })
+}
+
+/** この席が旧アルコール検知機の PC である (`true`)・やめた (`false`) ことを知らせる。**席の鍵だけで送る** (どの端末かは鍵で決まる) */
+export async function reportLegacyAlcSource(present: boolean): Promise<void> {
+  await bearerRequest<unknown>('/api/legacy-alc/source', await requireDeviceJwt('manager-device'), {
+    method: 'POST',
+    body: JSON.stringify({ present }),
+  })
+}
+
 /** 認証付きプロキシ経由でバイナリを取得し、object URL にする (顔写真・録画動画で共用)。 */
 async function fetchObjectUrl(path: string, scope: RequestTokenScope, timeoutMs?: number): Promise<string | null> {
   if (!apiBase) return null

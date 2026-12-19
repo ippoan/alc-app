@@ -19,6 +19,8 @@ const STARTED = { done: false, op: OP }
 type Handler = (event: H3Event) => Promise<unknown>
 let read: Handler
 let result: Handler
+let reportSource: Handler
+let readSource: Handler
 let claims: unknown
 let recorderFetch: ReturnType<typeof vi.fn>
 const readBody = vi.fn()
@@ -27,12 +29,14 @@ beforeAll(async () => {
   for (const [name, fn] of Object.entries({ defineEventHandler, createError, getHeader, getRequestURL, setResponseHeader, readBody })) vi.stubGlobal(name, fn)
   read = (await import('../../server/api/legacy-alc/read.post')).default as unknown as Handler
   result = (await import('../../server/api/legacy-alc/read/[commandId].get')).default as unknown as Handler
+  reportSource = (await import('../../server/api/legacy-alc/source.post')).default as unknown as Handler
+  readSource = (await import('../../server/api/legacy-alc/source.get')).default as unknown as Handler
 })
 afterAll(() => vi.unstubAllGlobals())
 
 beforeEach(() => {
   claims = SEAT
-  readBody.mockClear()
+  readBody.mockReset()
   recorderFetch = vi.fn()
 })
 
@@ -68,6 +72,8 @@ describe('誰を通すか', () => {
     claims = c
     await expect(read(event('POST'))).rejects.toMatchObject({ statusCode })
     await expect(result(event('GET', 'c1'))).rejects.toMatchObject({ statusCode })
+    await expect(readSource(event('GET'))).rejects.toMatchObject({ statusCode })
+    await expect(reportSource(event('POST'))).rejects.toMatchObject({ statusCode })
     expect(recorderFetch).not.toHaveBeenCalled()
   })
 })
@@ -143,5 +149,49 @@ describe('GET read/:commandId', () => {
     const e = event('GET', 'c1')
     expect(await result(e)).toBe('{"error":"x"}')
     expect(getResponseStatus(e)).toBe(500)
+  })
+})
+
+describe('旧検知機の PC が在るか (source)', () => {
+  const sentTo = () => {
+    const [url, init] = recorderFetch.mock.calls[0] as [string, RequestInit]
+    return { path: new URL(url).pathname, method: init.method, auth: (init.headers as Record<string, string>).Authorization, body: init.body && JSON.parse(init.body as string) }
+  }
+  beforeEach(() => recorderFetch.mockImplementation(async () => new Response('{"ok":true}')))
+
+  it.each([true, false])('★ 席の鍵で知らせる (present: %s)。端末とテナントは鍵から決め、body の値は使わない', async (present) => {
+    readBody.mockResolvedValueOnce({ present, device_id: 'evil', tenant_id: 'evil', dir: 'X:\\sample' })
+    const e = event('POST')
+    expect(await reportSource(e)).toBe('{"ok":true}')
+    expect(sentTo()).toEqual({
+      path: '/tenants/t1/legacy-alc-source', method: 'POST', auth: SECRET, body: { device_id: 'alarm-0123456789abcdef', present },
+    })
+    expect(getResponseHeader(e, 'Cache-Control')).toBe('no-store')
+  })
+
+  it('★ 管理者の token では書けない (403)', async () => {
+    claims = ADMIN
+    readBody.mockResolvedValueOnce({ present: true })
+    await expect(reportSource(event('POST'))).rejects.toMatchObject({ statusCode: 403 })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+
+  it('端末の id が無い・body の形が違うなら 400', async () => {
+    for (const bad of [{ present: 'yes' }, {}, null]) {
+      readBody.mockResolvedValueOnce(bad)
+      await expect(reportSource(event('POST'))).rejects.toMatchObject({ statusCode: 400 })
+    }
+    readBody.mockRejectedValueOnce(new Error('json'))
+    await expect(reportSource(event('POST'))).rejects.toMatchObject({ statusCode: 400 })
+    claims = { ...SEAT, sub: undefined }
+    await expect(reportSource(event('POST'))).rejects.toMatchObject({ statusCode: 400 })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+
+  it.each([SEAT, ADMIN])('★ 在るかを読むのは席の鍵と管理者: %o', async (c) => {
+    claims = c
+    recorderFetch.mockResolvedValue(new Response('{"present":true}'))
+    expect(await readSource(event('GET'))).toBe('{"present":true}')
+    expect(sentTo()).toEqual({ path: '/tenants/t1/legacy-alc-source', method: 'GET', auth: SECRET, body: undefined })
   })
 })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import type { DevAxisBanner } from '~/components/DevAxisToggle.vue'
 
 type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail'
@@ -28,7 +29,18 @@ const tabs: { key: TabKey, label: string }[] = [
   // 拠点カメラ (管理者の画面と同じ 2 タブ)。カメラの登録・切り出しは管理者の画面だけ
   { key: 'cam_live', label: 'カメラ一覧' },
   { key: 'cam_clips', label: '拠点カメラの録画' },
-  // 旧アルコール検知機の直近 7 日の記録 (開くたびに旧検知機の PC の画面が読む。Refs ippoan/alc-app#1114)
+  // 旧アルコール検知機の直近 7 日の記録 (開くたびに旧検知機の PC の画面が読む。Refs ippoan/alc-app#1114)。
+  //
+  // ★ 旧検知機の無いテナントが大半なので、ふだんは隠す。次のどれかのときだけ出す (下の `showLegacyAlc`):
+  //   a. このテナントに旧検知機の PC (フォルダを保存した運行管理者席) が在る。席が知らせ、recorder が 90 日持つ
+  //   b. この PC 自身にフォルダが保存してある
+  //   c. URL で `?role=manager&tab=legacy_alc` を開いた
+  //   **新しいテナントで最初の 1 台を設定するときは c の URL で開く** — フォルダの設定欄がこのタブの中に在るため
+  // ★ **隠すのは見た目だけで、守りではない。** 記録を読む口 (`server/api/legacy-alc/read`) は、タブが出ているかに関係なく
+  //   運行管理者席の鍵と管理者を通す
+  // ★ 見える範囲: 記録・依頼・返事・a の印はテナントごとに分かれる (テナントは introspect の値だけで決まる)。
+  //   **同じテナントの中では、会社・営業所で分かれない** — 1 つのテナントに会社が複数在ると、どの会社の運行管理者にも
+  //   全部の旧検知機の記録が見える。会社ごとに分けたいときは、ここを隠すのではなく読む口の側で分けること
   { key: 'legacy_alc', label: '旧検知機' },
   // この PC の IDIS の録画機から MP4 を取り出す (拡張 alc-cam 0.5.9〜。保存先はこの PC)
   { key: 'cam_idis', label: '録画データの取り出し' },
@@ -41,6 +53,18 @@ const tabs: { key: TabKey, label: string }[] = [
   // IT点呼 の手順書 (印刷用)。常に出す
   { key: 'it_guide', label: 'IT点呼 の手順' },
 ]
+
+/** `?tab=legacy_alc` で開いた (ほかのタブへ移っても、この画面の間は出したままにする) */
+const legacyAlcByUrl = ref(false)
+watch(() => props.initialTab, (tab) => {
+  if (tab === 'legacy_alc') legacyAlcByUrl.value = true
+}, { immediate: true })
+const legacyAlcPresent = useLegacyAlcPresence()
+const legacyAlcDirs = useLegacyAlcDirs()
+/** 「旧検知機」タブを出すか (条件は上のタブの定義の所)。開いている間は、フォルダを消しても急に隠さない */
+const showLegacyAlc = computed(() =>
+  legacyAlcPresent.value || hasLegacyAlcDir(legacyAlcDirs.value) || legacyAlcByUrl.value || activeTab.value === 'legacy_alc')
+const visibleTabs = computed(() => tabs.filter(t => t.key !== 'legacy_alc' || showLegacyAlc.value))
 
 /** タブが変わったことを親へ知らせる。URL (`?role=manager&tab=`) への反映は index.vue が持つ (AdminDashboard と同じ形) */
 const emit = defineEmits<{ 'update:tab': [TabKey] }>()
@@ -86,7 +110,7 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
     <div class="px-4 pt-4 flex justify-center">
       <div class="flex flex-wrap gap-1 bg-blue-100 rounded-lg p-1 w-fit">
         <button
-          v-for="tab in tabs"
+          v-for="tab in visibleTabs"
           :key="tab.key"
           class="px-4 py-2 rounded-md text-sm font-medium transition-colors"
           :class="activeTab === tab.key ? 'bg-white text-blue-800 shadow-sm' : 'text-blue-700 hover:text-blue-900'"

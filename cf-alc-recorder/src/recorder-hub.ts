@@ -400,6 +400,17 @@ function isExpired(value: unknown, stampKey: string, ttlMs: number, now: number)
 /** 指静脈の対応表の報告 (`POST /vein-list-report`) の storage key prefix。 */
 const VEIN_LIST_PREFIX = "vein-list:";
 
+/**
+ * 旧アルコール検知機の PC が在る印 (`POST /legacy-alc-source`、Refs ippoan/alc-app#1114) の storage key prefix。
+ * 中身は端末の id と最後に知らせた時刻だけ (フォルダの場所・氏名は来ない)。この DO はテナントごとなので、別のテナントの
+ * 印は見えない。**同じテナントの中の会社・営業所では分かれない**。画面の「旧検知機」タブを出すかだけに使い、記録を読む
+ * 認可には関係しない (条件と注意は web の `ManagerDashboard.vue` のタブの定義の所)
+ */
+const LEGACY_ALC_SOURCE_PREFIX = "legacy-alc-src:";
+/** 知らせが途絶えた端末を数えなくなるまで */
+const LEGACY_ALC_SOURCE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const LEGACY_ALC_SOURCE_MAX = 50;
+
 /** 対応表の保持期間と件数の上限 (ファームの更新の報告と同じ)。 */
 const VEIN_LIST_TTL_MS = OTA_STATE_TTL_MS;
 const VEIN_LIST_MAX = OTA_STATE_MAX;
@@ -624,6 +635,13 @@ export class RecorderHub extends DurableObject<Env> {
     }
     if (url.pathname === "/vein-list-status" && request.method === "GET") {
       return this.handleVeinListStatus();
+    }
+    if (url.pathname === "/legacy-alc-source" && request.method === "POST") {
+      return this.handleLegacyAlcSourceReport(request);
+    }
+    if (url.pathname === "/legacy-alc-source" && request.method === "GET") {
+      const sources = await this.listDeviceReports(LEGACY_ALC_SOURCE_PREFIX, LEGACY_ALC_SOURCE_TTL_MS);
+      return json({ present: sources.length > 0 });
     }
     if (url.pathname === "/firmware-published" && request.method === "POST") {
       return this.handleFirmwarePublished(request);
@@ -1346,6 +1364,19 @@ export class RecorderHub extends DurableObject<Env> {
     }
     await this.pruneExpired<{ received_at_ms?: number }>(CMD_RESULT_PREFIX, CMD_RESULT_TTL_MS, "received_at_ms", now);
     await this.ctx.storage.put(CMD_RESULT_PREFIX + id, { device_id: sent.device_id, received_at_ms: now, payload });
+    return json({ ok: true });
+  }
+
+  /** 旧アルコール検知機の PC が在る (`present: true`)・やめた (`false`) の知らせ。端末は呼び手 (web の server route) が token から決める */
+  private async handleLegacyAlcSourceReport(request: Request): Promise<Response> {
+    const body = (await request.json().catch(() => null)) as { device_id?: unknown; present?: unknown } | null;
+    if (!isOtaDeviceId(body?.device_id)) return json({ error: "invalid_device_id" }, 400);
+    if (typeof body.present !== "boolean") return json({ error: "invalid_present" }, 400);
+    if (body.present) {
+      await this.putDeviceReport(LEGACY_ALC_SOURCE_PREFIX, LEGACY_ALC_SOURCE_TTL_MS, LEGACY_ALC_SOURCE_MAX, { device_id: body.device_id });
+    } else {
+      await this.ctx.storage.delete(LEGACY_ALC_SOURCE_PREFIX + body.device_id);
+    }
     return json({ ok: true });
   }
 

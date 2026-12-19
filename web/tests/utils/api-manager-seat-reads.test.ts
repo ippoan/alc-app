@@ -11,7 +11,7 @@ import {
   getMeasurement, getTenkoDashboard, listBaselines, listFailures, listTimecardCards, listTimePunches,
   listDevices, listPendingDeviceRegistrations, getCarryingItems, getVehicleCategories,
   getDtakoDrivers, getDtakoDailyHours,
-  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip, getLegacyAlcReplies, requestLegacyAlcRead,
+  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip, getLegacyAlcReplies, getLegacyAlcSource, reportLegacyAlcSource, requestLegacyAlcRead,
   downloadTenkoRecordsCsv, downloadFailuresCsv, downloadTimePunchesCsv,
   getFaceData,
 } from '~/utils/api'
@@ -433,5 +433,18 @@ describe('旧アルコール検知機の記録 (Refs ippoan/alc-app#1114)', () =
     initApi(API_BASE)
     await expect(getLegacyAlcReplies('c1')).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('★ 旧検知機の PC が在るかは席の鍵か管理者で読み、知らせるのは管理者ログインがあっても席の鍵だけ', async () => {
+    managerGetter.mockResolvedValue(PLAIN_MANAGER_JWT)
+    initWithAdmin()
+    await getLegacyAlcSource()
+    expect(sent(0)).toEqual({ url: '/api/legacy-alc/source', bearer: `Bearer ${ADMIN_JWT}` })
+    await reportLegacyAlcSource(true)
+    expect(sent(1)).toEqual({ url: '/api/legacy-alc/source', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
+    expect(JSON.parse((fetchMock.mock.calls[1]![1] as RequestInit).body as string)).toEqual({ present: true })
+    managerGetter.mockResolvedValue(null)
+    await expect(reportLegacyAlcSource(false)).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })

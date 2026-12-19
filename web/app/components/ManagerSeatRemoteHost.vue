@@ -17,10 +17,12 @@
  * 一致したときだけ預かり、席の画面が機体を使っていない (照合・登録の途中でない) ときに走らせる。
  *
  * **旧アルコール検知機のフォルダを設定した PC では、機体の種類と開いている役割に関係なく購読を張る** (Refs ippoan/alc-app#1114)。
- * 見る側の合図 `legacy_alc_read` に、この PC で読んだ記録を返すため。上の指静脈の合図・遠隔操作は今までどおり、
+ * 見る側の合図 `legacy_alc_read` に、この PC で読んだ記録を返すため。つながったら、旧検知機の PC が在ることも知らせる
+ * (`useLegacyAlcSourceReport`)。上の指静脈の合図・遠隔操作は今までどおり、
  * 運行管理者・点呼受付の役割 (`seat`) で Vein Base がつながったことのある間だけ扱う
  */
 import { reportKioskCommandResult } from '~/utils/api'
+import { hasPendingLegacyAlcRemoval, useLegacyAlcSourceReport } from '~/composables/useLegacyAlcSourceReport'
 import { reportVeinFleetTable } from '~/utils/vein-fleet-report'
 import { LEGACY_ALC_READ_OP } from '~/utils/legacy-alc'
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
@@ -78,8 +80,10 @@ const seatWatch = useTimecardWatch({
   },
 })
 
+useLegacyAlcSourceReport(seatWatch.isConnected)
+
 let subscribed = false
-watch(() => veinSeen.value || hasLegacyAlcDir(legacyAlcDirs.value), (wanted) => {
+watch(() => veinSeen.value || hasLegacyAlcDir(legacyAlcDirs.value) || hasPendingLegacyAlcRemoval(), (wanted) => {
   if (!wanted || subscribed) return
   subscribed = true
   void seatWatch.connect()

@@ -55,7 +55,9 @@
  *   - POST /tenants/:tenantId/kiosk-command-result      … キオスクの返事 (alc-app の server route から。
  *       返す端末は `X-Recorder-Device-Id`。返事は `commands/:id/result` で取る。`?take=1` なら渡した後に消す。
  *       旧検知機の記録の返事は、受け取られなくても 10 分で消す)
- *     (`/tenants/...` の 15 endpoint は `Authorization: <INTERNAL_SHARED_SECRET>` の
+ *   - GET/POST /tenants/:tenantId/legacy-alc-source     … このテナントに旧アルコール検知機の PC が在るか
+ *       (web の「旧検知機」タブを出すかだけに使う。Refs ippoan/alc-app#1114)
+ *     (`/tenants/...` の 17 endpoint は `Authorization: <INTERNAL_SHARED_SECRET>` の
  *      内部 API。auth-worker /auth/introspect と同じ server-to-server shared secret
  *      認証で、呼び手は alc-app の server route など Worker 間に限られる)
  *
@@ -719,6 +721,19 @@ export default {
         body: veinListMatch[2] === "report" ? request.body : null,
       });
       return hubStub(env, decodeURIComponent(veinListMatch[1])).fetch(fwd);
+    }
+
+    // 旧アルコール検知機の PC が在るか (Refs ippoan/alc-app#1114)。body の検査と保存は DO 側
+    const legacyAlcMatch = url.pathname.match(/^\/tenants\/([^/]+)\/legacy-alc-source$/);
+    if (legacyAlcMatch && (request.method === "GET" || request.method === "POST")) {
+      const denied = await requireInternalAuth(request, env);
+      if (denied) return denied;
+      const fwd = new Request("https://recorder-hub.internal/legacy-alc-source", {
+        method: request.method,
+        headers: { "Content-Type": "application/json" },
+        body: request.method === "POST" ? request.body : null,
+      });
+      return hubStub(env, decodeURIComponent(legacyAlcMatch[1])).fetch(fwd);
     }
 
     // 開発用の遠隔操作 (Refs ippoan/alc-app-s3#352)。body の検査と宛先の確認は DO 側
