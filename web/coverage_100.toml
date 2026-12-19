@@ -571,3 +571,15 @@ branches = true
 [[files]]
 path = "app/utils/vitals-cancel-texts.ts"
 branches = true
+
+[[files]]
+path = "app/utils/legacy-alc.ts"
+branches = true
+
+[[files]]
+path = "app/utils/legacy-alc-source.ts"
+branches = true
+
+[[files]]
+path = "app/utils/legacy-alc-request.ts"
+branches = true

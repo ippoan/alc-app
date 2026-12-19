@@ -4,6 +4,8 @@ import { effectScope, ref } from 'vue'
 import { readReloadContext, resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
 const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn(), relearn: vi.fn(), match: vi.fn(), prune: vi.fn(), screen: vi.fn() }))
+const { answerLegacyAlcRead } = vi.hoisted(() => ({ answerLegacyAlcRead: vi.fn() }))
+vi.mock('~/utils/legacy-alc-source', () => ({ answerLegacyAlcRead }))
 vi.mock('~/utils/vein-module', () => ({
   prepareVeinModuleRecord: prep.prepare,
   matchVeinModuleEmployee: prep.match,
@@ -606,6 +608,48 @@ describe('respondToKioskCommand', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     await expect(respondToKioskCommand(frame('*'), deps({ report: vi.fn(async () => { throw new Error('net') }) }))).resolves.toBeUndefined()
     expect(warn).toHaveBeenCalled()
+  })
+
+  describe('★ legacy_alc_read (旧アルコール検知機の記録。Refs ippoan/alc-app#1114)', () => {
+    const OWN = 'alarm-0123456789abcdef'
+    const PROD = jwt({ sub: 'alarm:0123456789abcdef' })
+    const read = (to = '*') => ({ ...frame(to, 'legacy_alc_read'), args: { dir: 'Z:\\evil' } })
+    const seat = (over: Partial<Parameters<typeof respondToKioskCommand>[1]> = {}) =>
+      deps({ jwt: vi.fn(async () => PROD), legacyAlcDir: () => 'X:\\sample', ...over })
+    beforeEach(() => {
+      writeKioskRemoteEnabled(false)
+      answerLegacyAlcRead.mockReset().mockResolvedValue({ done: true, ok: false, reason: '読めません' })
+    })
+
+    it('★ 本番の鍵・端末設定オフ・* 宛てでも、先に「読み始めた」を知らせてから答える。読むのは保存したフォルダ (args は見ない)', async () => {
+      for (const to of ['*', OWN]) {
+        answerLegacyAlcRead.mockClear()
+        const d = seat()
+        await respondToKioskCommand(read(to), d)
+        expect(answerLegacyAlcRead.mock.calls).toEqual([['X:\\sample']])
+        expect(d.report.mock.calls).toEqual([
+          ['c1', { done: false, op: 'legacy_alc_read' }],
+          ['c1', { op: 'legacy_alc_read', done: true, ok: false, reason: '読めません' }],
+        ])
+      }
+    })
+
+    it('「読み始めた」が送れなくても答える', async () => {
+      const report = vi.fn(async () => {}).mockRejectedValueOnce(new Error('net'))
+      await respondToKioskCommand(read(), seat({ report }))
+      expect(report).toHaveBeenCalledTimes(2)
+    })
+
+    it('★ キオスク・フォルダ未設定の席・ほかの端末宛ては黙って捨てる (遠隔操作がオンの開発用の端末でも)', async () => {
+      writeKioskRemoteEnabled(true)
+      const report = vi.fn(async () => {})
+      await respondToKioskCommand(read(), deps({ report }))
+      await respondToKioskCommand(read(OWN), deps({ report }))
+      await respondToKioskCommand(read(), seat({ report, legacyAlcDir: () => '' }))
+      await respondToKioskCommand(read('alarm-ffffffffffffffff'), seat({ report }))
+      expect(report).not.toHaveBeenCalled()
+      expect(answerLegacyAlcRead).not.toHaveBeenCalled()
+    })
   })
 
   describe('★ page_update (管理者の「画面を更新」) は本番の端末でも受ける (Refs ippoan/alc-app#813)', () => {

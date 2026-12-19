@@ -53,7 +53,7 @@
  *   - POST /tenants/:tenantId/kiosk-command             … キオスクへ開発用の遠隔操作の命令
  *       (auth-worker の MCP から。実行は端末設定でオンにしたキオスクだけ。Refs ippoan/alc-app-s3#352)
  *   - POST /tenants/:tenantId/kiosk-command-result      … キオスクの返事 (alc-app の server route から。
- *       返す端末は `X-Recorder-Device-Id`。返事は `commands/:id/result` で取る)
+ *       返す端末は `X-Recorder-Device-Id`。返事は `commands/:id/result` で取る。`?take=1` なら渡した後に消す)
  *     (`/tenants/...` の 15 endpoint は `Authorization: <INTERNAL_SHARED_SECRET>` の
  *      内部 API。auth-worker /auth/introspect と同じ server-to-server shared secret
  *      認証で、呼び手は alc-app の server route など Worker 間に限られる)
@@ -759,7 +759,7 @@ export default {
       const denied = await requireInternalAuth(request, env);
       if (denied) return denied;
       return hubStub(env, decodeURIComponent(resultMatch[1])).fetch(
-        `https://recorder-hub.internal/command-result/${resultMatch[2]}`,
+        `https://recorder-hub.internal/command-result/${resultMatch[2]}${url.searchParams.get("take") === "1" ? "?take=1" : ""}`,
       );
     }
 

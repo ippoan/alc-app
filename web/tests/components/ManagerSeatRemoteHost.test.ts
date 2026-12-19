@@ -1,10 +1,11 @@
 // 運行管理者席の、開発用の遠隔操作の受け答え (Refs ippoan/alc-app-s3#352)。
 // Vein Base が最初につながったときに席の鍵で購読を張り、命令には席の鍵で答える。
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import ManagerSeatRemoteHost from '~/components/ManagerSeatRemoteHost.vue'
+import { saveLegacyAlcDir } from '~/utils/legacy-alc-source'
 import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
 const { reportKioskCommandResult, reportVeinFleet, loadVeinModuleEntries } = vi.hoisted(() => ({
@@ -20,6 +21,12 @@ vi.mock('~/utils/api', async (importOriginal) => ({
 vi.mock('~/utils/vein-db', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/vein-db')>()),
   loadVeinModuleEntries,
+}))
+
+const requestExtension = vi.hoisted(() => vi.fn())
+vi.mock('~/utils/alc-cam-extension', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/alc-cam-extension')>()),
+  requestExtension,
 }))
 
 const timecardWatch = vi.hoisted(() => vi.fn())
@@ -59,7 +66,7 @@ describe('ManagerSeatRemoteHost', () => {
 
   it('★ 対応表の合図には席の鍵で答える (管理者の「指静脈の機体」一覧に席も出す。Refs ippoan/alc-app#862)', async () => {
     vein.isConnected.value = true
-    await mountSuspended(ManagerSeatRemoteHost)
+    await mountSuspended(ManagerSeatRemoteHost, { props: { seat: true } })
     watchOptions().onVeinListRequest()
     await flushPromises()
     expect(reportVeinFleet).toHaveBeenCalledWith({
@@ -71,7 +78,7 @@ describe('ManagerSeatRemoteHost', () => {
   })
 
   it('描くものは無く、Vein Base が最初につながったときに席の鍵で 1 回だけ購読を張る。外したら止める', async () => {
-    const wrapper = await mountSuspended(ManagerSeatRemoteHost)
+    const wrapper = await mountSuspended(ManagerSeatRemoteHost, { props: { seat: true } })
     expect(wrapper.text()).toBe('')
     expect(watchHandle.connect).not.toHaveBeenCalled()
     vein.isConnected.value = true
@@ -96,7 +103,7 @@ describe('ManagerSeatRemoteHost', () => {
       for (const noKey of [() => managerToken.getManagerJwt.mockResolvedValue(null), () => managerToken.getManagerJwt.mockRejectedValue(new Error('no key'))]) {
         noKey()
         vein.isConnected.value = true
-        const wrapper = await mountSuspended(ManagerSeatRemoteHost)
+        const wrapper = await mountSuspended(ManagerSeatRemoteHost, { props: { seat: true } })
         await flushPromises()
         expect(managerToken.getManagerJwt).toHaveBeenCalled()
         expect(sockets).not.toHaveBeenCalled()
@@ -113,7 +120,7 @@ describe('ManagerSeatRemoteHost', () => {
 
   it('★ 自分宛ての命令に、席の鍵で答える', async () => {
     vein.isConnected.value = true
-    await mountSuspended(ManagerSeatRemoteHost)
+    await mountSuspended(ManagerSeatRemoteHost, { props: { seat: true } })
     watchOptions().onKioskCommand({ type: 'kiosk_command', id: 'c1', device_id: 'alarm-0123456789abcdef', op: 'hello', args: {} })
     await flushPromises()
     expect(reportKioskCommandResult).toHaveBeenCalledWith(
@@ -125,7 +132,7 @@ describe('ManagerSeatRemoteHost', () => {
 
   it('firmware_update は Vein の target で更新して席の鍵で答える', async () => {
     vein.isConnected.value = true
-    await mountSuspended(ManagerSeatRemoteHost)
+    await mountSuspended(ManagerSeatRemoteHost, { props: { seat: true } })
     watchOptions().onKioskCommand({ type: 'kiosk_command', id: 'c2', device_id: '*', op: 'firmware_update', args: {} })
     await flushPromises()
     expect(serialOta.run).toHaveBeenCalledWith('timecard-station')
@@ -143,7 +150,7 @@ describe('ManagerSeatRemoteHost', () => {
 
     it('★ 自分 (席の鍵の id) 宛ての timecard-station の合図は預け、席が機体を使っていなければ走らせる', async () => {
       vein.isConnected.value = true
-      await mountSuspended(ManagerSeatRemoteHost)
+      await mountSuspended(ManagerSeatRemoteHost, { props: { seat: true } })
       watchOptions().onSerialOta('timecard-station', 'alarm-0123456789abcdef')
       await flushPromises()
       expect(serialOta.enqueue).toHaveBeenCalledTimes(1)
@@ -157,7 +164,7 @@ describe('ManagerSeatRemoteHost', () => {
     it('★ 照合・登録の途中 (使用中の申告あり) は預けるだけ。空いたら走らせる', async () => {
       vein.isConnected.value = true
       const busy = ref(true)
-      const wrapper = await mountSuspended(ManagerSeatRemoteHost)
+      const wrapper = await mountSuspended(ManagerSeatRemoteHost, { props: { seat: true } })
       // 席の画面 (RoleAuthGate / VeinRegistration) の申告の代わり
       const declarer = await mountSuspended({ setup() { useKioskScreen().declareDeviceBusy(busy); return () => null } })
       watchOptions().onSerialOta('timecard-station', 'alarm-0123456789abcdef')
@@ -175,7 +182,7 @@ describe('ManagerSeatRemoteHost', () => {
 
     it('★ ほかの端末宛て・device_id 無し・ほかの target・自分の id が取れないときは預からない', async () => {
       vein.isConnected.value = true
-      await mountSuspended(ManagerSeatRemoteHost)
+      await mountSuspended(ManagerSeatRemoteHost, { props: { seat: true } })
       watchOptions().onSerialOta('timecard-station', 'alarm-fedcba9876543210')
       watchOptions().onSerialOta('timecard-station')
       watchOptions().onSerialOta('cores3', 'alarm-0123456789abcdef')
@@ -188,6 +195,58 @@ describe('ManagerSeatRemoteHost', () => {
       await flushPromises()
       expect(serialOta.enqueue).not.toHaveBeenCalled()
       expect(serialOta.runQueued).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('旧アルコール検知機のフォルダを設定した PC (Refs ippoan/alc-app#1114)', () => {
+    const SEAT_ID = 'alarm-0123456789abcdef'
+    const legacyRead = { type: 'kiosk_command', id: 'l1', device_id: '*', op: 'legacy_alc_read', args: {} }
+    beforeEach(async () => {
+      localStorage.removeItem('alc-kiosk-remote')
+      requestExtension.mockResolvedValue({ ok: true, files: [], skipped: [] })
+      await saveLegacyAlcDir('')
+    })
+    afterEach(async () => { await saveLegacyAlcDir('') })
+
+    it('★ Vein Base が無く席の役割でなくても、保存した直後に購読を 1 回だけ張り、合図に答える', async () => {
+      const wrapper = await mountSuspended(ManagerSeatRemoteHost, { props: { seat: false } })
+      expect(watchHandle.connect).not.toHaveBeenCalled()
+      await saveLegacyAlcDir('X:\\sample')
+      await flushPromises()
+      vein.isConnected.value = true
+      await wrapper.setProps({ seat: true })
+      await saveLegacyAlcDir('Y:\\other')
+      await flushPromises()
+      expect(watchHandle.connect).toHaveBeenCalledTimes(1)
+      watchOptions().onKioskCommand(legacyRead)
+      await flushPromises()
+      expect(requestExtension).toHaveBeenLastCalledWith({ type: 'legacy_alc_read', dir: 'Y:\\other' }, expect.any(Number))
+      expect(reportKioskCommandResult).toHaveBeenLastCalledWith('l1', expect.objectContaining({ done: true, ok: true, op: 'legacy_alc_read' }), 'manager-device')
+      wrapper.unmount()
+    })
+
+    it('★ 席の役割で Vein Base がつながるまでは、ほかの合図を扱わない。役割を離れたらまた扱わない', async () => {
+      await saveLegacyAlcDir('X:\\sample')
+      localStorage.setItem('alc-kiosk-remote', '1')
+      const wrapper = await mountSuspended(ManagerSeatRemoteHost, { props: { seat: false } })
+      const others = async () => {
+        reportKioskCommandResult.mockClear()
+        reportVeinFleet.mockClear()
+        serialOta.enqueue.mockClear()
+        watchOptions().onKioskCommand({ ...legacyRead, op: 'hello', device_id: SEAT_ID })
+        watchOptions().onVeinListRequest()
+        watchOptions().onSerialOta('timecard-station', SEAT_ID)
+        await flushPromises()
+        return [reportKioskCommandResult, reportVeinFleet, serialOta.enqueue].map(f => f.mock.calls.length)
+      }
+      vein.isConnected.value = true
+      await flushPromises()
+      expect(await others()).toEqual([0, 0, 0])
+      await wrapper.setProps({ seat: true })
+      expect(await others()).toEqual([1, 1, 1])
+      await wrapper.setProps({ seat: false })
+      expect(await others()).toEqual([0, 0, 0])
+      wrapper.unmount()
     })
   })
 })

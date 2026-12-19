@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { DevAxisBanner } from '~/components/DevAxisToggle.vue'
 
-type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail'
+type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail'
 
 const props = defineProps<{
   initialTab?: string
@@ -28,6 +28,8 @@ const tabs: { key: TabKey, label: string }[] = [
   // 拠点カメラ (管理者の画面と同じ 2 タブ)。カメラの登録・切り出しは管理者の画面だけ
   { key: 'cam_live', label: 'カメラ一覧' },
   { key: 'cam_clips', label: '拠点カメラの録画' },
+  // 旧アルコール検知機の直近 7 日の記録 (開くたびに旧検知機の PC の画面が読む。Refs ippoan/alc-app#1114)
+  { key: 'legacy_alc', label: '旧検知機' },
   // この PC の IDIS の録画機から MP4 を取り出す (拡張 alc-cam 0.5.9〜。保存先はこの PC)
   { key: 'cam_idis', label: '録画データの取り出し' },
   // 生体認証符号・体温・血圧の取扱いへの同意の記録 (第九号)。読めるのは管理者でログインしたときだけ
@@ -66,7 +68,7 @@ const { devAxis } = useAdminDevAxis()
  * 開発用を選んでいても帯を「このタブは本番の記録です」にする (メールの宛先の編集は本番に書かれる)。
  * 予定管理は開発用のときログインの鍵で開発用の予定を読み書きするので入れない (api.ts の scheduleScope)
  */
-const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'cam_live', 'cam_clips', 'auth_log', 'alert_mail']
+const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'cam_live', 'cam_clips', 'legacy_alc', 'auth_log', 'alert_mail']
 /**
  * 開発用を選んでいるときの帯の種類。健康基準は本番と開発用で共通の表 (api.ts の健康基準の口は
  * X-Dev-Axis を付けない)、予定管理は開発用の予定を読み書きできる (api.ts の scheduleScope)
@@ -164,6 +166,8 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
 
       <!-- 録画は見るだけ (一覧と再生)。管理者ログインの無い席は席の鍵で取る。切り出しは管理者の画面だけ -->
       <CamClipEvents v-if="activeTab === 'cam_clips'" seat />
+
+      <LegacyAlcRecords v-if="activeTab === 'legacy_alc'" />
 
       <CamIdisFetch v-if="activeTab === 'cam_idis'" />
 

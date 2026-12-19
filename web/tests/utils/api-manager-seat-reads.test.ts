@@ -11,7 +11,7 @@ import {
   getMeasurement, getTenkoDashboard, listBaselines, listFailures, listTimecardCards, listTimePunches,
   listDevices, listPendingDeviceRegistrations, getCarryingItems, getVehicleCategories,
   getDtakoDrivers, getDtakoDailyHours,
-  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip,
+  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip, getLegacyAlcReplies, requestLegacyAlcRead,
   downloadTenkoRecordsCsv, downloadFailuresCsv, downloadTimePunchesCsv,
   getFaceData,
 } from '~/utils/api'
@@ -407,5 +407,31 @@ describe('顔の特徴量 (getFaceData) — 席の顔認証 (Refs ippoan/alc-app
     expect(managerGetter).toHaveBeenCalledTimes(1)
     expect(kioskGetter).not.toHaveBeenCalled()
     expect(sent()).toEqual({ url: '/api/proxy/employees/face-data', bearer: `Bearer ${DEV_MANAGER_JWT}` })
+  })
+})
+
+describe('旧アルコール検知機の記録 (Refs ippoan/alc-app#1114)', () => {
+  it('★ 頼む・返事を読む: 席の鍵で alc-app の server route へ。管理者ログインがあればその鍵', async () => {
+    managerGetter.mockResolvedValue(PLAIN_MANAGER_JWT)
+    initSeatOnly()
+    await requestLegacyAlcRead()
+    await getLegacyAlcReplies('c/1')
+    expect(sent(0)).toEqual({ url: '/api/legacy-alc/read', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).method).toBe('POST')
+    expect(sent(1)).toEqual({ url: '/api/legacy-alc/read/c%2F1', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
+    expect(kioskGetter).not.toHaveBeenCalled()
+
+    initWithAdmin()
+    await requestLegacyAlcRead()
+    expect(sent(2).bearer).toBe(`Bearer ${ADMIN_JWT}`)
+  })
+
+  it('★ 鍵が取れなければ送らずに投げる', async () => {
+    managerGetter.mockResolvedValue(null)
+    initSeatOnly()
+    await expect(requestLegacyAlcRead()).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    initApi(API_BASE)
+    await expect(getLegacyAlcReplies('c1')).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

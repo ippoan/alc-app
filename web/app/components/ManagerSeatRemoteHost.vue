@@ -15,12 +15,29 @@
  * **管理者の一覧「端末のファーム」からの 1 台指定の更新もここで受ける** (Refs ippoan/alc-app-s3#352)。
  * 合図の `device_id` が自分 (席の鍵の token の id。版の報告 `useVeinFirmwareReport` と同じ決め方) と
  * 一致したときだけ預かり、席の画面が機体を使っていない (照合・登録の途中でない) ときに走らせる。
+ *
+ * **旧アルコール検知機のフォルダを設定した PC では、機体の種類と開いている役割に関係なく購読を張る** (Refs ippoan/alc-app#1114)。
+ * 見る側の合図 `legacy_alc_read` に、この PC で読んだ記録を返すため。上の指静脈の合図・遠隔操作は今までどおり、
+ * 運行管理者・点呼受付の役割 (`seat`) で Vein Base がつながったことのある間だけ扱う
  */
 import { reportKioskCommandResult } from '~/utils/api'
 import { reportVeinFleetTable } from '~/utils/vein-fleet-report'
+import { LEGACY_ALC_READ_OP } from '~/utils/legacy-alc'
+import { useLegacyAlcDir } from '~/utils/legacy-alc-source'
 import { kioskDeviceIdFromJwt, respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
 
+const props = defineProps<{
+  /** 運行管理者・点呼受付の役割を開いているか。偽の間は旧検知機の合図だけを受ける */
+  seat: boolean
+}>()
+
 const veinSerial = useVeinSerial()
+const legacyAlcDir = useLegacyAlcDir()
+/** 席の役割の間に Vein Base がつながったことがあるか */
+const veinSeen = ref(false)
+watch([veinSerial.isConnected, () => props.seat], ([connected, seat]) => {
+  veinSeen.value = seat && (connected || veinSeen.value)
+}, { immediate: true })
 const managerToken = useManagerDeviceToken()
 /** 遠隔操作の `firmware_update` で使う (画面の更新と同じ手順・同じ「更新中」の印) */
 const serialOta = useSerialOta()
@@ -43,9 +60,10 @@ watch(isDeviceBusy, (busy) => {
 
 const seatWatch = useTimecardWatch({
   getToken: () => managerToken.getManagerJwt(),
-  onSerialOta: (target, deviceId) => { void onSerialOta(target, deviceId) },
-  onVeinListRequest: () => { void reportVeinFleetTable(veinSerial, 'manager-device') },
+  onSerialOta: (target, deviceId) => { if (veinSeen.value) void onSerialOta(target, deviceId) },
+  onVeinListRequest: () => { if (veinSeen.value) void reportVeinFleetTable(veinSerial, 'manager-device') },
   onKioskCommand: (data) => {
+    if (!veinSeen.value && (data as { op?: unknown }).op !== LEGACY_ALC_READ_OP) return
     void respondToKioskCommand(data, {
       jwt: () => managerToken.getManagerJwt(),
       port: veinSerial,
@@ -54,14 +72,15 @@ const seatWatch = useTimecardWatch({
       logUpload: reason => useVeinLogUpload().upload(reason),
       pageUpdate: $appUpdate.applyNow,
       checkUpdate: $appUpdate.checkForUpdate,
+      legacyAlcDir: () => legacyAlcDir.value,
       report: (id, payload) => reportKioskCommandResult(id, payload, 'manager-device'),
     })
   },
 })
 
 let subscribed = false
-watch(veinSerial.isConnected, (connected) => {
-  if (!connected || subscribed) return
+watch(() => veinSeen.value || !!legacyAlcDir.value, (wanted) => {
+  if (!wanted || subscribed) return
   subscribed = true
   void seatWatch.connect()
 }, { immediate: true })

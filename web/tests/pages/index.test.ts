@@ -31,6 +31,7 @@ import RoleAuthGate from '~/components/RoleAuthGate.vue'
 import ManagerAlarmBar from '~/components/ManagerAlarmBar.vue'
 import AlarmDeviceFirmwareNotice from '~/components/AlarmDeviceFirmwareNotice.vue'
 import ManagerSeatRemoteHost from '~/components/ManagerSeatRemoteHost.vue'
+import { saveLegacyAlcDir } from '~/utils/legacy-alc-source'
 import FirmwareOtaOverlay from '~/components/FirmwareOtaOverlay.vue'
 import VeinFleetHost from '~/components/VeinFleetHost.vue'
 import ManagerDashboard from '~/components/ManagerDashboard.vue'
@@ -2515,5 +2516,29 @@ describe('pages/index — 拡張 alc-cam の印は更新ボタンの横 (Refs yh
     expect(reload.exists()).toBe(true)
     expect(cam.element.parentElement).toBe(row.element)
     expect(reload.element.nextElementSibling).toBe(cam.element)
+  })
+})
+
+describe('pages/index — 旧検知機のフォルダを設定した PC (Refs ippoan/alc-app#1114)', () => {
+  afterEach(async () => { await saveLegacyAlcDir('') })
+
+  it('★ 設定した直後から、どの役割でも席の購読の部品が 1 つ在り、切り替えても作り直されない', async () => {
+    const wrapper = await mountIndex('/?role=driver')
+    expect(wrapper.findComponent(ManagerSeatRemoteHost).exists()).toBe(false)
+    await saveLegacyAlcDir('X:\\sample')
+    await wrapper.vm.$nextTick()
+    const host = () => wrapper.findComponent(ManagerSeatRemoteHost)
+    expect(host().props('seat')).toBe(false)
+    const uid = host().vm.$.uid
+    await roleButton(wrapper, '運行管理者').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAllComponents(ManagerSeatRemoteHost)).toHaveLength(1)
+    expect(host().props('seat')).toBe(true)
+    expect(host().vm.$.uid).toBe(uid)
+    await saveLegacyAlcDir('')
+    await roleButton(wrapper, '運行者').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(host().exists()).toBe(false)
+    wrapper.unmount()
   })
 })

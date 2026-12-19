@@ -88,6 +88,7 @@ const MANAGER_TABS: Record<string, Row> = {
   devices: { components: ['DeviceRegistrationManager'], declares: null, reason: '設定' },
   cam_live: { components: ['CamLiveGrid'], declares: null, reason: '視聴' },
   cam_clips: { components: ['CamClipEvents'], declares: null, reason: '視聴' },
+  legacy_alc: { components: ['LegacyAlcRecords'], declares: null, reason: 'フォルダの入力' },
   // 取り出しそのものは拡張と host が続けるが、選んだ日・時間の表と入力した範囲を失う
   cam_idis: { components: ['CamIdisFetch'], declares: null, reason: '入力' },
   consents: { components: ['BiometricConsentList'], declares: null, reason: '閲覧' },

@@ -32,6 +32,7 @@ import type {
   CamClipsCameraList, CamClipsCameraSummaryList, CamClipsCamera, CamClipsCreateBody, CamClipsPatchBody, CamClipsDeviceCandidate, CamClipsClip, CamClipsEvent, CamClipsAutoRun, CamHostKey,
   TenkoIdentityClips,
 } from '~/utils/cam-clips'
+import type { LegacyAlcReply } from '~/utils/legacy-alc'
 import type { KnownDeviceName } from '~/utils/device-name'
 import type { TestCallSeat } from '~/utils/test-call-stream'
 import type { DeviceKeyStatus } from '~/utils/device-key-status'
@@ -2881,6 +2882,26 @@ export async function reportKioskCommandResult(
     method: 'POST',
     body: JSON.stringify({ id, payload }),
   })
+}
+
+/** 旧アルコール検知機の口 (`server/api/legacy-alc`) に付ける token: 管理者ログインがあればその鍵、無ければ運行管理者席の鍵 */
+async function legacyAlcToken(): Promise<string> {
+  const jwt = await rawSendToken('manager-device')
+  if (!jwt) throw new Error(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+  return jwt
+}
+
+/**
+ * 旧アルコール検知機の PC の画面に、記録をその場で読むよう頼む (Refs ippoan/alc-app#1114)。返り値の `id` で
+ * {@link getLegacyAlcReplies} を引く。購読している画面が 1 つも無ければ 404 (`status`)
+ */
+export async function requestLegacyAlcRead(): Promise<{ id: string }> {
+  return bearerRequest<{ id: string }>('/api/legacy-alc/read', await legacyAlcToken(), { method: 'POST' })
+}
+
+/** {@link requestLegacyAlcRead} の返事。揃うまで `pending`。揃った返事を受け取るとサーバーからは消える */
+export async function getLegacyAlcReplies(commandId: string): Promise<{ pending?: boolean, replies?: LegacyAlcReply[] }> {
+  return bearerRequest(`/api/legacy-alc/read/${encodeURIComponent(commandId)}`, await legacyAlcToken(), { method: 'GET' })
 }
 
 /** 認証付きプロキシ経由でバイナリを取得し、object URL にする (顔写真・録画動画で共用)。 */

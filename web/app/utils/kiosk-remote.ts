@@ -16,6 +16,8 @@
  *   機体が使用中 (照合中・登録中) なら触らずに `error: 'device_busy'` を返す
  * ★ `page_update` (管理者の「画面を更新」) も同じ扱いで本番の端末でも受ける。生体データは扱わず、画面を新しい版へ
  *   読み込み直すだけ (判定と入れ替えは `~/plugins/app-update.client` の gate。新しい reload の経路は作らない)
+ * ★ `legacy_alc_read` (旧アルコール検知機の記録を読む。Refs ippoan/alc-app#1114) は、**フォルダを設定した運行管理者席だけ**が
+ *   本番の鍵でも・端末設定がオフでも・`*` 宛てでも受ける。命令の args は使わず、読むのはその PC に保存したフォルダだけ
  */
 import type { DeepReadonly, Ref } from 'vue'
 import type { RequestTokenScope } from '~/utils/api'
@@ -30,6 +32,8 @@ import type { VeinMatchResult } from '~/composables/useVeinSerial'
 import { holdVeinAuto } from '~/composables/useVeinSerial'
 import { holdReloadWhile, useKioskScreen } from '~/composables/useKioskScreen'
 import type { AppUpdateApplyNowResult } from '~/utils/app-update-gate'
+import { LEGACY_ALC_READ_OP } from '~/utils/legacy-alc'
+import { answerLegacyAlcRead } from '~/utils/legacy-alc-source'
 
 /** 本番の端末でも (端末設定に関係なく) 受ける、読むだけの op (Refs ippoan/alc-app#813) */
 export const KIOSK_STUDY_CHECK_OP = 'vein_study_check'
@@ -443,6 +447,8 @@ export async function respondToKioskCommand(data: unknown, deps: {
   pageUpdate: (dry: boolean) => AppUpdateApplyNowResult
   /** 新しい版をその場で見に行き、waiting になるのを待つ (`$appUpdate.checkForUpdate`)。`page_update` で新しい版がまだ無いときに使う */
   checkUpdate: () => Promise<boolean>
+  /** この PC の旧アルコール検知機のフォルダ (未設定は空)。運行管理者席だけが渡す */
+  legacyAlcDir?: () => string | null
 }): Promise<void> {
   const cmd = parseKioskCommand(data)
   if (!cmd) return
@@ -467,6 +473,17 @@ export async function respondToKioskCommand(data: unknown, deps: {
       console.warn('[kiosk-remote] 返事を送れませんでした:', e)
     }
   })
+  if (cmd.op === LEGACY_ALC_READ_OP) {
+    // 全端末に届くので、フォルダの無い席とキオスクは黙って捨てる (返事をすると見る側が待つ相手を間違える)
+    const dir = deps.legacyAlcDir?.()
+    if (!dir || (!toMe && cmd.device_id !== '*')) return
+    await reply(async () => {
+      // 読み始めたことを先に知らせる (見る側は、知らせた PC 全部の返事が揃うのを待つ)
+      await send({ done: false, op: cmd.op }).catch(() => {})
+      return { op: cmd.op, ...await answerLegacyAlcRead(dir) }
+    })
+    return
+  }
   // システム管理者の覚えの確かめ・消すは、本番の端末でも端末設定に関係なく受ける (宛先は自分 1 台だけ)。
   // それ以外は端末設定がオンの開発用の端末の鍵だけ (本番の端末は設定がオンでも受けない)
   const adminSlot = ADMIN_SLOT_OPS.has(cmd.op)
