@@ -178,6 +178,18 @@ describe('FaceAuth — 顔認証の結果を送る', () => {
     expect(await photo).toBe(BLOB)
   })
 
+  it('★ skipUnfinished (着信で自動で出した顔認証) は、照合せずに閉じても送らない。顔が合わなかった回は送る', async () => {
+    const logContext = { screen: 'it-tenko', scope: 'manager-device', skipUnfinished: true }
+    eyePhase.value = 'close'
+    ;(await mountFaceAuth({ logContext })).unmount()
+    expect(report).not.toHaveBeenCalled()
+    eyePhase.value = 'done'
+    auth.verify.mockResolvedValueOnce({ verified: false, similarity: 0.42 })
+    ;(await mountFaceAuth({ logContext })).unmount()
+    expect(report).toHaveBeenCalledTimes(1)
+    expect(report.mock.calls[0]![0]).toMatchObject({ result: 'nomatch', reason: 'low_similarity' })
+  })
+
   it('顔が 1 度も映らずに中止したら no_face', async () => {
     det.detect.mockResolvedValue(NO_FACE)
     const wrapper = await mountFaceAuth()

@@ -152,7 +152,7 @@ function resetRound() {
 
 /** 通らずに終わった (「× 中止」・画面が閉じた)。写真は合わなかった瞬間、無ければ今の顔。顔のデータが無い (照合していない) ときは送らない */
 function reportMiss() {
-  if (reported || !props.logContext || status.value === 'no_template') return
+  if (reported || !props.logContext || props.logContext.skipUnfinished || status.value === 'no_template') return
   report('nomatch', missSnapshot ?? takeSnapshotAsync())
 }
 

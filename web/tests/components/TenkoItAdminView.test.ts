@@ -78,6 +78,9 @@ mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount:
 
 // 警告デバイスが切れて 2 分たったままか (実物は useAlarmWatch が数える module の ref)
 const seatExpiredRef = ref(false)
+// 点呼受付のログインを保っているか (実物は useDeskLogin)。既定は保っていない
+const keptUntilRef = ref<number | null>(null)
+mockNuxtImport('useDeskLoginControls', () => () => ({ keptUntil: keptUntilRef }))
 mockNuxtImport('useSeatDisconnectGrace', () => () => ({ remainingSeconds: ref(null), expired: seatExpiredRef }))
 
 // 通話の録画 (中身は useCallRecording.test.ts。Refs ippoan/alc-app#870)
@@ -2931,6 +2934,80 @@ describe('TenkoItAdminView — 点呼受付の遠隔点呼 (顔か指静脈で�
     expect(w.emitted('remoteCall')).toEqual([['session-9', MANAGER]])
     expect(connectMock).not.toHaveBeenCalled()
     w.unmount()
+  })
+
+  describe('着信で自動の顔認証 (ログインを保っている PC だけ)', () => {
+    const face = (w: Wrapper) => w.findComponent(FaceOptionStub)
+    let visibility = 'visible'
+    async function setVisibility(v: string, w: Wrapper) {
+      visibility = v
+      document.dispatchEvent(new Event('visibilitychange'))
+      await w.vm.$nextTick()
+      await w.vm.$nextTick()
+    }
+    beforeEach(() => {
+      keptUntilRef.value = 1
+      visibility = 'visible'
+      vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility as DocumentVisibilityState)
+    })
+    afterEach(() => {
+      keptUntilRef.value = null
+      vi.restoreAllMocks()
+    })
+
+    it('★ 遠隔点呼の着信で、押さなくても今の運行管理者の顔認証が始まり、通ったらつながる', async () => {
+      const w = await mountDesk()
+      await ring(w, ['session-9'])
+      expect(face(w).props()).toMatchObject({ employee: MANAGER, auto: true, logContext: { screen: 'it-tenko', scope: 'manager-device', skipUnfinished: true } })
+      face(w).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, MANAGER)
+      await settle(w)
+      expect(w.emitted('remoteCall')).toEqual([['session-9', MANAGER]])
+      w.unmount()
+    })
+
+    it('★ 別のタブを見ている間は始めず、戻った時点で始める', async () => {
+      const w = await mountDesk()
+      await setVisibility('hidden', w)
+      await ring(w, ['session-9'])
+      expect(confirmModal(w).exists()).toBe(true)
+      expect(face(w).exists()).toBe(false)
+      await setVisibility('visible', w)
+      expect(face(w).exists()).toBe(true)
+      // 隠れている間に鳴りやんだ着信では始めない
+      await ring(w, [])
+      await setVisibility('hidden', w)
+      await ring(w, ['session-10'])
+      await ring(w, [])
+      await setVisibility('visible', w)
+      expect(face(w).exists()).toBe(false)
+      w.unmount()
+    })
+
+    it('★ 「選び直す」で戻ったら、その着信では自動で始め直さない。押して始めた回は途中で閉じても記録する', async () => {
+      const w = await mountDesk()
+      await ring(w, ['session-9'])
+      face(w).vm.$emit('back')
+      await w.vm.$nextTick()
+      await setVisibility('hidden', w)
+      await setVisibility('visible', w)
+      expect(face(w).exists()).toBe(false)
+      await click(confirmModal(w).find('[data-testid="it-call-confirm-keep"]'), w)
+      expect(face(w).props('logContext')).toEqual({ screen: 'it-tenko', scope: 'manager-device' })
+      w.unmount()
+    })
+
+    it('★ IT点呼 の着信と、ログインを保っていない席では始めない', async () => {
+      const w = await mountDesk()
+      await ring(w, ['it-session-1'])
+      expect(confirmModal(w).exists()).toBe(true)
+      expect(face(w).exists()).toBe(false)
+      await ring(w, [])
+      keptUntilRef.value = null
+      await ring(w, ['session-9'])
+      expect(confirmModal(w).exists()).toBe(true)
+      expect(face(w).exists()).toBe(false)
+      w.unmount()
+    })
   })
 
   it('★ 遠隔点呼の画面へ渡してから受け取る (blocked が立つ) までは「通話をつないでいます…」を出す。受け取らなければ 5 秒で下ろす', async () => {
