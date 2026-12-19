@@ -9,6 +9,12 @@ import FaceIdentityOption from '~/components/FaceIdentityOption.vue'
 const faceSyncMock = vi.fn(async (_opts?: { force?: boolean }) => {})
 mockNuxtImport('useFaceSync', () => () => ({ sync: faceSyncMock, isSyncing: ref(false) }))
 
+const isCurrentMock = vi.fn(async (..._args: unknown[]) => false)
+vi.mock('~/utils/face-db', async importOriginal => ({
+  ...await importOriginal<typeof import('~/utils/face-db')>(),
+  isFaceDescriptorCurrent: (...args: unknown[]) => isCurrentMock(...args),
+}))
+
 const FaceAuthStub = { name: 'FaceAuth', props: { employeeId: String, mode: String, logContext: Object, allowMasked: Boolean }, emits: ['result', 'cancel'], template: '<div data-testid="face-auth" />' }
 
 // 従業員はすべて合成値
@@ -63,6 +69,17 @@ describe('FaceIdentityOption', () => {
     const snapshot = new Blob(['x'])
     face.vm.$emit('result', { verified: true, similarity: 0.9, snapshot })
     expect(wrapper.emitted('verified')).toEqual([[{ verified: true, similarity: 0.9, snapshot, method: 'face' }, approved]])
+    wrapper.unmount()
+  })
+
+  it('★ 端末の顔がこの人の登録時刻より古くなければ、取り直さずに顔認証を出す', async () => {
+    isCurrentMock.mockResolvedValueOnce(true)
+    const wrapper = await mountOption({ employee: { ...approved, face_embedding_at: '2026-12-01T00:00:00Z' } })
+    await wrapper.find('[data-testid="face-identity-start"]').trigger('click')
+    await settle(wrapper)
+    expect(isCurrentMock).toHaveBeenLastCalledWith('emp-face-1', '2026-12-01T00:00:00Z', expect.any(String))
+    expect(faceSyncMock).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="face-auth"]').exists()).toBe(true)
     wrapper.unmount()
   })
 

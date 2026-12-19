@@ -7,7 +7,7 @@
  * 1. 画面が人を決めたときに引いた社員の行で顔の登録を見る (`checkFaceApproval`)。未登録・審査中・却下なら
  *    理由を出して止める (スキップで通さない。指静脈はそのまま使える)。ここでは社員を引き直さない — 血圧測定台の鍵は
  *    社員 1 人を引く口を持たない
- * 2. 顔データを最新にして (`useFaceSync` の force)、`FaceAuth` (mode="verify") を出す
+ * 2. 端末の顔がサーバーの登録時刻より古いか無ければ、顔データを最新にして (`useFaceSync` の force)、`FaceAuth` (mode="verify") を出す
  * 3. 一致したら `verified` を出す (本人確認の方法は `face`)。「指静脈に戻る」で閉じる
  *
  * 一致した後に何をするか (点呼を始める・測定へ進む・通話を始める) は画面が決める。
@@ -15,12 +15,15 @@
 import type { FaceAuthResult } from '~/types'
 import { checkFaceApproval } from '~/utils/face-approval'
 import type { FaceLogContext } from '~/utils/face-event'
+import { isFaceDescriptorCurrent } from '~/utils/face-db'
+import { FACE_MODEL_VERSION } from '~/composables/useFaceDetection'
 
 /** 確かめる人 (人を決めたときに引いた社員の行。顔の登録の状態を見る) */
 interface FaceIdentityEmployee {
   id: string
   name: string
   face_approval_status?: string
+  face_embedding_at?: string | null
 }
 
 const props = withDefaults(defineProps<{
@@ -76,7 +79,10 @@ async function start() {
   preparing.value = true
   try {
     // 古い顔データで落とさないよう、ここは間引かずに取り直す。運行管理者席では席の鍵で取る (Refs ippoan/alc-app#1015)
-    await faceSync({ force: true, scope: props.logContext?.scope })
+    // 端末の顔がこの人の登録時刻より古くなければ、全員ぶんを取り直さずに始める (点呼受付は先に取ってある)
+    if (!await isFaceDescriptorCurrent(props.employee.id, props.employee.face_embedding_at, FACE_MODEL_VERSION)) {
+      await faceSync({ force: true, scope: props.logContext?.scope })
+    }
     active.value = true
   }
   catch {

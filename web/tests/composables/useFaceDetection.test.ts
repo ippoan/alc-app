@@ -420,6 +420,22 @@ describe('useFaceDetection', () => {
   })
 
   describe('terminateAll', () => {
+    it('★ 読み込みの途中で終了しても止まったままにならず、すぐ読み直せる', async () => {
+      const fd = useFaceDetection()
+      const first = fd.load()
+      fd.terminateAll()
+      expect(fd.isLoading.value).toBe(false)
+      const second = fd.load()
+      await first
+      // 古い読み込みの後始末が、新しい読み込みの状態を触らない
+      expect(fd.isLoading.value).toBe(true)
+      expect(workerInstances).toHaveLength(2)
+      workerInstances[1]!.simulateMessage({ type: 'ready' })
+      await second
+      expect(fd.isReady.value).toBe(true)
+      expect(fd.isLoading.value).toBe(false)
+    })
+
     it('terminates worker and resets all state', async () => {
       const fd = useFaceDetection()
 

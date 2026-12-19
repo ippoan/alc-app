@@ -22,6 +22,10 @@ let refreshRequested = false
 const isReady = computed(() => workerReady.value)
 const isLoading = ref(false)
 const error = ref<string | null>(null)
+/** 読み込みの世代。読み込みの途中で terminateAll されたら進める (古い読み込みの後始末に今の状態を触らせない) */
+let loadGeneration = 0
+/** 読み込みの途中の load を終わらせる (terminate した Worker からは ready も error も来ない) */
+let abortLoad: (() => void) | null = null
 
 function createWorker() {
   return new Worker(
@@ -65,10 +69,12 @@ export function useFaceDetection() {
 
     isLoading.value = true
     error.value = null
+    const gen = ++loadGeneration
 
     try {
       worker = createWorker()
       await new Promise<void>((resolve, reject) => {
+        abortLoad = resolve
         worker!.onmessage = (e: MessageEvent) => {
           if (e.data.type === 'ready') {
             workerReady.value = true
@@ -94,7 +100,10 @@ export function useFaceDetection() {
       throw e
     }
     finally {
-      isLoading.value = false
+      if (gen === loadGeneration) {
+        isLoading.value = false
+        abortLoad = null
+      }
     }
   }
 
@@ -129,6 +138,11 @@ export function useFaceDetection() {
 
   /** Worker を terminate してメモリ解放 */
   function terminateAll() {
+    // 読み込みの途中なら終わらせる。残すと isLoading が立ったままになり、次の load が何もしない
+    loadGeneration++
+    isLoading.value = false
+    abortLoad?.()
+    abortLoad = null
     if (worker) {
       worker.terminate()
       worker = null
