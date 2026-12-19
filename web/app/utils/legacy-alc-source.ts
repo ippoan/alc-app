@@ -17,6 +17,8 @@ export const LEGACY_ALC_DIR_KEYS = ['alc-legacy-alc-dir', 'alc-legacy-alc-dir-2'
 export const LEGACY_ALC_DIR_LABELS = ['1 つ目のフォルダ', '2 つ目のフォルダ'] as const
 /** 拡張の返事を待つ上限 (1 フォルダ分。host の時間切れの 10 秒より長く、2 フォルダ続けても見る側の待ち 40 秒より短く) */
 export const LEGACY_ALC_READ_TIMEOUT_MS = 15_000
+/** フォルダを選ぶ窓の返事を待つ上限 (拡張の側の 5 分より少し長く) */
+export const LEGACY_ALC_PICK_TIMEOUT_MS = 5 * 60_000 + 15_000
 /** 返す行の JSON の長さの上限。recorder が受ける返事は 64KB までなので、ほかの項目の分を空ける */
 export const LEGACY_ALC_ROWS_MAX_LENGTH = 60_000
 
@@ -102,9 +104,11 @@ function describeRead(read: ReadResult): { ok: boolean, message: string } {
   return { ok: !!readable && !skipped, message }
 }
 
-/** 2 つのフォルダを保存し、在るものを 1 つずつ読んで結果を返す。両方空なら読む側をやめる */
-export async function saveLegacyAlcDirs(inputs: LegacyAlcDirs): Promise<LegacyAlcSaveResult> {
-  const paths: LegacyAlcDirs = [inputs[0].trim(), inputs[1].trim()]
+/** 入力の前後の空白と `""` を外す (エクスプローラーの「パスのコピー」は `""` 付きで貼り付く) */
+const cleanPath = (input: string) => input.trim().replace(/^"(.*)"$/, '$1').trim()
+
+/** 保存して、`readIndexes` のフォルダを 1 つずつ読んだ結果を返す。両方空なら読む側をやめる */
+async function store(paths: LegacyAlcDirs, readIndexes: readonly number[]): Promise<LegacyAlcSaveResult> {
   dirs.value = paths
   for (const [i, key] of LEGACY_ALC_DIR_KEYS.entries()) {
     if (paths[i]) localStorage.setItem(key, paths[i])
@@ -112,8 +116,36 @@ export async function saveLegacyAlcDirs(inputs: LegacyAlcDirs): Promise<LegacyAl
   }
   if (!hasLegacyAlcDir(paths)) return { message: '保存しました。ほかの PC からは見られなくなりました', folders: [] }
   const folders: LegacyAlcSaveResult['folders'] = []
-  for (const [i, path] of paths.entries()) {
-    if (path) folders.push({ label: LEGACY_ALC_DIR_LABELS[i]!, ...describeRead(await readFolder(path)) })
+  for (const i of readIndexes) {
+    if (paths[i]) folders.push({ label: LEGACY_ALC_DIR_LABELS[i]!, ...describeRead(await readFolder(paths[i])) })
   }
   return { message: '保存しました', folders }
+}
+
+/** 2 つのフォルダを保存し、在るものを 1 つずつ読んで結果を返す */
+export async function saveLegacyAlcDirs(inputs: LegacyAlcDirs): Promise<LegacyAlcSaveResult> {
+  return store([cleanPath(inputs[0]), cleanPath(inputs[1])], [0, 1])
+}
+
+/** 片方のフォルダだけを保存して読む。もう片方は保存してあるまま */
+export async function saveLegacyAlcDir(index: 0 | 1, input: string): Promise<LegacyAlcSaveResult> {
+  const [first, second] = useLegacyAlcDirs().value
+  const path = cleanPath(input)
+  return store(index === 0 ? [path, second] : [first, path], [index])
+}
+
+/**
+ * この PC にフォルダを選ぶ窓を出し (拡張 alc-cam 0.5.20〜)、選んだ場所を返す。取り消したら `dir: null`。
+ * `current` は窓で最初に開く場所 (空でもよい)
+ */
+export async function pickLegacyAlcDir(current: string): Promise<{ ok: true, dir: string | null } | { ok: false, error: string }> {
+  const reply = await requestExtension({ type: 'legacy_alc_pick', dir: cleanPath(current) }, LEGACY_ALC_PICK_TIMEOUT_MS) as Partial<{
+    ok: boolean
+    dir: string | null
+    error: string
+  }> | null
+  if (!reply) return { ok: false, error: LEGACY_ALC_NO_REPLY }
+  if (reply.ok) return { ok: true, dir: reply.dir || null }
+  if (reply.error === 'unknown') return { ok: false, error: `${LEGACY_ALC_OLD_EXTENSION}。場所を入力して保存することもできます` }
+  return { ok: false, error: reply.error || 'フォルダを選べませんでした' }
 }

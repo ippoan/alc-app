@@ -5,11 +5,15 @@ import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { ref } from 'vue'
 import LegacyAlcRecords from '~/components/LegacyAlcRecords.vue'
 
-const { fetchLegacyAlcReplies, saveLegacyAlcDirs, getEmployees } = vi.hoisted(() => ({ fetchLegacyAlcReplies: vi.fn(), saveLegacyAlcDirs: vi.fn(), getEmployees: vi.fn() }))
+const { fetchLegacyAlcReplies, saveLegacyAlcDirs, saveLegacyAlcDir, pickLegacyAlcDir, getEmployees } = vi.hoisted(() => ({
+  fetchLegacyAlcReplies: vi.fn(), saveLegacyAlcDirs: vi.fn(), saveLegacyAlcDir: vi.fn(), pickLegacyAlcDir: vi.fn(), getEmployees: vi.fn(),
+}))
+/** 保存してあるフォルダ */
+const savedDirs = { value: ['X:\\sample', ''] }
 vi.mock('~/utils/api', () => ({ getEmployees }))
 vi.mock('~/utils/legacy-alc-request', () => ({ fetchLegacyAlcReplies }))
 vi.mock('~/utils/legacy-alc-source', () => ({
-  LEGACY_ALC_DIR_LABELS: ['1 つ目のフォルダ', '2 つ目のフォルダ'], useLegacyAlcDirs: () => ({ value: ['X:\\sample', ''] }), saveLegacyAlcDirs,
+  LEGACY_ALC_DIR_LABELS: ['1 つ目のフォルダ', '2 つ目のフォルダ'], useLegacyAlcDirs: () => savedDirs, saveLegacyAlcDirs, saveLegacyAlcDir, pickLegacyAlcDir,
 }))
 const found = ref<boolean | null>(null)
 mockNuxtImport('useCamExtension', () => () => ({ found }))
@@ -37,6 +41,7 @@ beforeEach(() => {
   found.value = null
   fetchLegacyAlcReplies.mockResolvedValue([ok([])])
   getEmployees.mockResolvedValue([])
+  savedDirs.value = ['X:\\sample', '']
 })
 
 describe('記録の表', () => {
@@ -204,17 +209,82 @@ describe('この PC の旧検知機のフォルダ', () => {
     const w = await mount()
     found.value = true
     await w.vm.$nextTick()
-    saveLegacyAlcDirs.mockResolvedValue({ message: '保存しました', folders: [
-      { label: '1 つ目のフォルダ', ok: true, message: '7 本読めました' }, { label: '2 つ目のフォルダ', ok: false, message: '拡張の更新を待ってください' },
-    ] })
-    await w.findAll(id('dir'))[1]!.setValue('Y:\\other')
+    saveLegacyAlcDirs.mockImplementation(async () => {
+      savedDirs.value = ['X:\\sample', 'Y:\\other']
+      return { message: '保存しました', folders: [
+        { label: '1 つ目のフォルダ', ok: true, message: '7 本読めました' }, { label: '2 つ目のフォルダ', ok: false, message: '拡張の更新を待ってください' },
+      ] }
+    })
+    await w.findAll(id('dir'))[1]!.setValue('"Y:\\other"')
     await w.find(`${id('setup')} form`).trigger('submit')
     await flushPromises()
-    expect(saveLegacyAlcDirs).toHaveBeenCalledWith(['X:\\sample', 'Y:\\other'])
+    expect(saveLegacyAlcDirs).toHaveBeenCalledWith(['X:\\sample', '"Y:\\other"'])
+    // 欄には実際に保存した場所が出る
+    expect((w.findAll(id('dir'))[1]!.element as HTMLInputElement).value).toBe('Y:\\other')
     expect(w.find(id('save-result')).text()).toContain('保存しました')
     expect(w.findAll(id('save-folder')).map(f => [f.text(), f.classes()[0]])).toEqual([
       ['1 つ目のフォルダ: 7 本読めました', 'text-green-700'], ['2 つ目のフォルダ: 拡張の更新を待ってください', 'text-red-600'],
     ])
     w.unmount()
+  })
+
+  describe('フォルダを選ぶ窓', () => {
+    async function openSetup() {
+      const w = await mount()
+      expect(w.find(id('pick')).exists()).toBe(false)
+      found.value = true
+      await w.vm.$nextTick()
+      return w
+    }
+    const values = (w: Wrapper) => w.findAll(id('dir')).map(d => (d.element as HTMLInputElement).value)
+
+    it('★ 選んだ欄だけをそのまま保存して結果を出す。もう片方の、保存していない文字は残すだけで保存しない', async () => {
+      const w = await openSetup()
+      await w.findAll(id('dir'))[0]!.setValue('打ちかけ')
+      pickLegacyAlcDir.mockResolvedValue({ ok: true, dir: 'Y:\\picked' })
+      saveLegacyAlcDir.mockResolvedValue({ message: '保存しました', folders: [{ label: '2 つ目のフォルダ', ok: true, message: '7 本読めました' }] })
+      await w.findAll(id('pick'))[1]!.trigger('click')
+      await flushPromises()
+      expect(pickLegacyAlcDir).toHaveBeenCalledWith('')
+      expect(saveLegacyAlcDir.mock.calls).toEqual([[1, 'Y:\\picked']])
+      expect(saveLegacyAlcDirs).not.toHaveBeenCalled()
+      expect(values(w)).toEqual(['打ちかけ', 'Y:\\picked'])
+      expect(w.find(id('save-folder')).text()).toBe('2 つ目のフォルダ: 7 本読めました')
+      w.unmount()
+    })
+
+    it('★ 窓を出している間は全部押せず、案内を出す。取り消したら何も変えない', async () => {
+      const w = await openSetup()
+      let close!: (v: unknown) => void
+      pickLegacyAlcDir.mockReturnValue(new Promise((r) => { close = r }))
+      await w.findAll(id('pick'))[0]!.trigger('click')
+      expect(pickLegacyAlcDir).toHaveBeenCalledWith('X:\\sample')
+      const controls = () => [...w.findAll(id('pick')), ...w.findAll(id('dir')), w.find(id('save'))].map(c => c.attributes('disabled') !== undefined)
+      expect(controls()).toEqual([true, true, true, true, true])
+      expect(w.find(id('picking')).text()).toBe('フォルダを選ぶ窓を開いています。見えないときは Chrome の後ろを確かめてください')
+      close({ ok: true, dir: null })
+      await flushPromises()
+      expect(controls()).toEqual([false, false, false, false, false])
+      expect(w.find(id('picking')).exists()).toBe(false)
+      expect(values(w)).toEqual(['X:\\sample', ''])
+      expect(saveLegacyAlcDir).not.toHaveBeenCalled()
+      expect(w.find(id('save-result')).exists()).toBe(false)
+      w.unmount()
+    })
+
+    it('★ 選べなければ理由を出して何も変えない。入力して保存すれば消える', async () => {
+      const w = await openSetup()
+      pickLegacyAlcDir.mockResolvedValue({ ok: false, error: '拡張の更新を待ってください。場所を入力して保存することもできます' })
+      await w.findAll(id('pick'))[0]!.trigger('click')
+      await flushPromises()
+      expect(w.find(id('pick-error')).text()).toBe('拡張の更新を待ってください。場所を入力して保存することもできます')
+      expect(saveLegacyAlcDir).not.toHaveBeenCalled()
+      expect(values(w)).toEqual(['X:\\sample', ''])
+      saveLegacyAlcDirs.mockResolvedValue({ message: '保存しました', folders: [] })
+      await w.find(`${id('setup')} form`).trigger('submit')
+      await flushPromises()
+      expect(w.find(id('pick-error')).exists()).toBe(false)
+      w.unmount()
+    })
   })
 })

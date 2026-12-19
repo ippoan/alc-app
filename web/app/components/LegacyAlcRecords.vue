@@ -12,7 +12,9 @@ import {
   type LegacyAlcResult,
 } from '~/utils/legacy-alc'
 import { fetchLegacyAlcReplies } from '~/utils/legacy-alc-request'
-import { LEGACY_ALC_DIR_LABELS, saveLegacyAlcDirs, useLegacyAlcDirs, type LegacyAlcSaveResult } from '~/utils/legacy-alc-source'
+import {
+  LEGACY_ALC_DIR_LABELS, pickLegacyAlcDir, saveLegacyAlcDir, saveLegacyAlcDirs, useLegacyAlcDirs, type LegacyAlcSaveResult,
+} from '~/utils/legacy-alc-source'
 
 /** null = まだ 1 度も取れていない */
 const table = ref<LegacyAlcResult | null>(null)
@@ -90,7 +92,9 @@ const hasExtension = ref(false)
 watch(found, (f) => {
   if (f) hasExtension.value = true
 })
-const dirs = reactive([...useLegacyAlcDirs().value]) as [string, string]
+const savedDirs = useLegacyAlcDirs()
+/** 欄の文字 (保存するまでは使われない) */
+const dirs = reactive([...savedDirs.value]) as [string, string]
 const saving = ref(false)
 const saveResult = ref<LegacyAlcSaveResult | null>(null)
 const DIR_HINTS = [
@@ -101,7 +105,32 @@ const DIR_HINTS = [
 async function save() {
   saving.value = true
   saveResult.value = null
+  pickError.value = ''
   saveResult.value = await saveLegacyAlcDirs([dirs[0], dirs[1]])
+  // 前後の空白や "" を外した、実際に保存した場所を欄に出す
+  ;[dirs[0], dirs[1]] = savedDirs.value
+  saving.value = false
+}
+
+/** フォルダを選ぶ窓を出している */
+const picking = ref(false)
+const pickError = ref('')
+
+/** 窓でフォルダを選び、その欄だけを保存する。もう片方の、保存していない文字には触らない。取り消したら何も変えない */
+async function pick(i: 0 | 1) {
+  picking.value = true
+  pickError.value = ''
+  const picked = await pickLegacyAlcDir(dirs[i])
+  picking.value = false
+  if (!picked.ok) {
+    pickError.value = picked.error
+    return
+  }
+  if (picked.dir === null) return
+  saving.value = true
+  saveResult.value = null
+  dirs[i] = picked.dir
+  saveResult.value = await saveLegacyAlcDir(i, picked.dir)
   saving.value = false
 }
 </script>
@@ -182,23 +211,53 @@ async function save() {
         この PC の旧検知機のフォルダ
       </h2>
       <p class="text-xs text-gray-500">
-        フォルダの場所を保存すると、ほかの PC からこの PC の記録を見られるようになります。この PC の画面は開いたままにしてください。両方とも空にして保存すると見られなくなります。
+        フォルダを選ぶと、ほかの PC からこの PC の記録を見られるようになります。この PC の画面は開いたままにしてください。両方とも空にして保存すると見られなくなります。
       </p>
       <form class="space-y-3" @submit.prevent="save">
-        <label v-for="(label, i) in LEGACY_ALC_DIR_LABELS" :key="label" class="block text-sm">
-          <span class="font-medium">{{ label }}</span>
-          <span class="block text-xs text-gray-500">{{ DIR_HINTS[i] }}</span>
-          <input v-model="dirs[i]" type="text" class="mt-1 w-full border rounded px-2 py-1 text-sm" data-testid="legacy-alc-dir">
-        </label>
+        <div v-for="i in ([0, 1] as const)" :key="i" class="text-sm space-y-1">
+          <p class="font-medium">
+            {{ LEGACY_ALC_DIR_LABELS[i] }}
+          </p>
+          <p class="text-xs text-gray-500">
+            {{ DIR_HINTS[i] }}
+          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="px-3 py-1.5 rounded bg-blue-600 text-white text-sm disabled:opacity-50"
+              :disabled="picking || saving"
+              :aria-label="`${LEGACY_ALC_DIR_LABELS[i]}を選ぶ`"
+              data-testid="legacy-alc-pick"
+              @click="pick(i)"
+            >
+              フォルダを選ぶ
+            </button>
+            <input
+              v-model="dirs[i]"
+              type="text"
+              :aria-label="`${LEGACY_ALC_DIR_LABELS[i]}の場所`"
+              placeholder="場所を入力することもできます"
+              class="flex-1 min-w-60 border border-gray-200 rounded px-2 py-1 text-xs text-gray-600"
+              :disabled="picking || saving"
+              data-testid="legacy-alc-dir"
+            >
+          </div>
+        </div>
         <button
           type="submit"
-          class="px-3 py-1 rounded bg-blue-600 text-white text-sm disabled:opacity-50"
-          :disabled="saving"
+          class="px-3 py-1 rounded border border-gray-300 text-gray-700 text-sm disabled:opacity-50"
+          :disabled="picking || saving"
           data-testid="legacy-alc-save"
         >
-          {{ saving ? '確かめています…' : '保存' }}
+          {{ saving ? '確かめています…' : '入力した場所を保存' }}
         </button>
       </form>
+      <p v-if="picking" class="text-sm text-blue-700" data-testid="legacy-alc-picking">
+        フォルダを選ぶ窓を開いています。見えないときは Chrome の後ろを確かめてください
+      </p>
+      <p v-if="pickError" class="text-sm text-red-600" data-testid="legacy-alc-pick-error">
+        {{ pickError }}
+      </p>
       <div v-if="saveResult" class="text-sm" data-testid="legacy-alc-save-result">
         <p class="text-green-700">
           {{ saveResult.message }}

@@ -163,4 +163,48 @@ describe('フォルダの設定', () => {
     expect((await saveLegacyAlcDirs([A, ''])).folders).toEqual([{ label: '1 つ目のフォルダ', ok: false, message }])
     expect(useLegacyAlcDirs().value).toEqual([A, ''])
   })
+
+  it.each([
+    [`"${A}"`, A], [` "${A}" `, A], [`" ${A} "`, A], [A, A], ['""', ''], ['"', '"'],
+  ])('★ 前後の "" と空白を外して保存する: %s', async (input, saved) => {
+    const { saveLegacyAlcDirs, useLegacyAlcDirs } = await load()
+    answer({ [A]: read([]), '"': failed })
+    await saveLegacyAlcDirs([input, ''])
+    expect(useLegacyAlcDirs().value).toEqual([saved, ''])
+  })
+
+  it('★ 片方だけ保存すると、もう片方は保存してあるままで、保存した方だけ読む', async () => {
+    const { saveLegacyAlcDir, LEGACY_ALC_DIR_KEYS } = await load()
+    localStorage.setItem('alc-legacy-alc-dir', A)
+    expect(await saveLegacyAlcDir(1, `"${B}"`)).toEqual({ message: '保存しました', folders: [{ label: '2 つ目のフォルダ', ok: true, message: '1 本読めました' }] })
+    expect(askedDirs()).toEqual([B])
+    expect(LEGACY_ALC_DIR_KEYS.map(k => localStorage.getItem(k))).toEqual([A, B])
+    answer({ 'Z:\\new': read([]) })
+    await saveLegacyAlcDir(0, 'Z:\\new')
+    expect(LEGACY_ALC_DIR_KEYS.map(k => localStorage.getItem(k))).toEqual(['Z:\\new', B])
+  })
+})
+
+describe('pickLegacyAlcDir (フォルダを選ぶ窓)', () => {
+  it('★ 今の欄の場所を渡して 5 分より長く待ち、選んだ場所を返す。保存はしない', async () => {
+    const { pickLegacyAlcDir, LEGACY_ALC_PICK_TIMEOUT_MS } = await load()
+    requestExtension.mockResolvedValue({ ok: true, dir: B })
+    expect(await pickLegacyAlcDir(`"${A}"`)).toEqual({ ok: true, dir: B })
+    expect(requestExtension.mock.calls).toEqual([[{ type: 'legacy_alc_pick', dir: A }, LEGACY_ALC_PICK_TIMEOUT_MS]])
+    expect(LEGACY_ALC_PICK_TIMEOUT_MS).toBeGreaterThan(5 * 60_000)
+    expect(localStorage.length).toBe(0)
+  })
+
+  it.each([
+    ['取り消し', { ok: true, dir: null }, { ok: true, dir: null }],
+    ['空の返事', { ok: true, dir: '' }, { ok: true, dir: null }],
+    ['古い拡張', { ok: false, error: 'unknown' }, { ok: false, error: '拡張の更新を待ってください。場所を入力して保存することもできます' }],
+    ['返事が無い', null, { ok: false, error: '拡張から応答がありません。少し待ってからやり直してください' }],
+    ['理由つきの失敗', { ok: false, error: '窓を開けません' }, { ok: false, error: '窓を開けません' }],
+    ['理由の無い失敗', { ok: false }, { ok: false, error: 'フォルダを選べませんでした' }],
+  ])('★ %s', async (_name, reply, result) => {
+    const { pickLegacyAlcDir } = await load()
+    requestExtension.mockResolvedValue(reply)
+    expect(await pickLegacyAlcDir('')).toEqual(result)
+  })
 })
