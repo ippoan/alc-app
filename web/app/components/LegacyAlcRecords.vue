@@ -136,7 +136,7 @@ async function save() {
         この PC の旧検知機のフォルダ
       </h2>
       <p class="text-xs text-gray-500">
-        旧検知機の記録が入っているフォルダの場所を保存すると、この PC を開いている間、記録を自動で送ります。空にして保存すると送信を止めます。
+        tdata と tdata_old が入っている、1 つ上のフォルダの場所を保存すると、この PC を開いている間、記録を自動で送ります。空にして保存すると送信を止めます。
       </p>
       <form class="flex flex-wrap items-center gap-2" @submit.prevent="save">
         <input
