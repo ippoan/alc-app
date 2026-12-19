@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import TenkoDeskLogin from '~/components/TenkoDeskLogin.vue'
@@ -20,32 +20,40 @@ describe('TenkoDeskLogin', () => {
     keptUntil.value = user.value = null
     alarm.value = vein.value = false
   })
-  afterEach(() => { vi.useRealTimers() })
 
-  it('★ 機体の無い PC にだけ、少し待ってから案内を出す', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const icon = '[data-testid="tenko-desk-login-icon"]'
+  const panel = '[data-testid="tenko-desk-login-panel"]'
+
+  it('★ ふだんは小さなアイコンだけで、押すと説明とボタンを出す。機体のある席ではアイコンも出さない', async () => {
     const w = await mountSuspended(TenkoDeskLogin)
-    expect(w.find('[data-testid="tenko-desk-login"]').exists()).toBe(false)
-    vi.advanceTimersByTime(5000)
-    await w.vm.$nextTick()
+    expect(w.find(panel).exists()).toBe(false)
+    expect(w.text()).toBe('')
+    await w.find(icon).trigger('click')
+    expect(w.find(panel).text()).toContain('共用のパソコンでは使わないでください')
     await w.find('[data-testid="tenko-desk-login-start"]').trigger('click')
     expect(login).toHaveBeenCalledTimes(1)
+    await w.find(icon).trigger('click')
+    expect(w.find(panel).exists()).toBe(false)
     vein.value = true
     await w.vm.$nextTick()
-    expect(w.find('[data-testid="tenko-desk-login"]').exists()).toBe(false)
+    expect(w.find(icon).exists()).toBe(false)
     w.unmount()
   })
 
-  it('★ 保っている間は名前 (無ければメール) と期限 (日本時間) を出し、やめられる', async () => {
+  it('★ 保っている間は機体があってもアイコンを出し、名前 (無ければメール)・期限 (日本時間) とやめるボタンを出す', async () => {
     keptUntil.value = Date.parse('2026-12-20T04:00:00+09:00')
     user.value = { name: 'テスト太郎', email: 't@example.com' }
+    alarm.value = true
     const w = await mountSuspended(TenkoDeskLogin)
+    expect(w.find(icon).attributes('title')).toBe('ログインを 12/20 4:00 まで保っています')
+    await w.find(icon).trigger('click')
     expect(w.text()).toContain('テスト太郎さんのログインを 12/20 4:00 まで保っています')
     user.value = { name: '', email: 't@example.com' }
     await w.vm.$nextTick()
     expect(w.text()).toContain('t@example.com')
     await w.find('[data-testid="tenko-desk-login-end"]').trigger('click')
     expect(end).toHaveBeenCalledTimes(1)
+    expect(w.find(panel).exists()).toBe(false)
     w.unmount()
   })
 })

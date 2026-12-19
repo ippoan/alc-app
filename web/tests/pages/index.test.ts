@@ -25,6 +25,7 @@ import VeinPendingApproval from '~/components/VeinPendingApproval.vue'
 import FacePendingApproval from '~/components/FacePendingApproval.vue'
 import TenkoRemoteTrial from '~/components/TenkoRemoteTrial.vue'
 import TenkoSiteCameras from '~/components/TenkoSiteCameras.vue'
+import TenkoDeskLogin from '~/components/TenkoDeskLogin.vue'
 import TenkoDeskView from '~/components/TenkoDeskView.vue'
 import RoleAuthGate from '~/components/RoleAuthGate.vue'
 import ManagerAlarmBar from '~/components/ManagerAlarmBar.vue'
@@ -408,8 +409,12 @@ describe('pages/index — 本日の打刻履歴 (TodayPunchHistory) を通常点
     deskLoginReady.value = true
     await wrapper.vm.$nextTick()
     expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(true)
+    // ログインを保つ操作は、役割タブの右の小さなアイコン (点呼受付だけ)
+    const icon = () => wrapper.find('[data-testid="role-tab-row"]').findComponent(TenkoDeskLogin)
+    expect(icon().exists()).toBe(true)
     await clickRole(wrapper, '運行者')
     expect(active()).toBe(false)
+    expect(icon().exists()).toBe(false)
   })
 
   it.each([

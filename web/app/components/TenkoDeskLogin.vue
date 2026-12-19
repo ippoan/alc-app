@@ -1,52 +1,66 @@
 <script setup lang="ts">
 /**
- * 点呼受付の Google ログインの枠 (`index.vue` の点呼受付の画面の上)。
+ * 点呼受付の Google ログインを保つ操作 (`index.vue` の役割タブの右の小さなアイコン)。
  *
- * 機体 (警告デバイス・Vein Station) を挿していない PC で使うためのもの。機体のある席はログイン無しで
- * 使えるので出さない。翌朝 4 時まで保ち、毎朝 1 回ログインする (仕組みは `useDeskLogin`)
+ * 自分専用の PC でだけ使う、ふつうはしない操作なので目立たせない (2026-12-19 ユーザー指示)。押すと説明とボタンを出す。
+ * 機体 (警告デバイス・Vein Station) のある席はログイン無しで使えるので、保っていなければアイコンも出さない。
+ * 翌朝 4 時まで保ち、毎朝 1 回ログインする (仕組みは `useDeskLogin`)
  */
 const { keptUntil, login, end } = useDeskLoginControls()
 const { user } = useAuth()
 const alarm = useAlarmDevice()
 const vein = useVeinSerial()
 const hasDevice = computed(() => alarm.isConnected.value || vein.isConnected.value)
-/** 開いた直後は機体がまだつながっていないので、少し待ってから案内を出す */
-const waited = ref(false)
-let timer: ReturnType<typeof setTimeout> | undefined
-onMounted(() => { timer = setTimeout(() => { waited.value = true }, 5000) })
-onBeforeUnmount(() => clearTimeout(timer))
+const open = ref(false)
 const until = computed(() => keptUntil.value === null
   ? null
   : new Date(keptUntil.value).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))
+
+function onEnd() {
+  open.value = false
+  end()
+}
 </script>
 
 <template>
-  <div
-    v-if="until"
-    class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700"
-    data-testid="tenko-desk-login-kept"
-  >
-    <span>{{ user?.name || user?.email }}さんのログインを {{ until }} まで保っています</span>
+  <div v-if="until || !hasDevice" class="relative">
     <button
-      class="rounded-lg border border-gray-300 px-3 py-1.5 hover:bg-gray-50"
-      data-testid="tenko-desk-login-end"
-      @click="end"
+      class="block p-2 rounded-md transition-colors hover:bg-gray-200"
+      :class="until ? 'text-blue-600' : 'text-gray-300 hover:text-gray-700'"
+      :title="until ? `ログインを ${until} まで保っています` : 'この PC のログインを保つ'"
+      :aria-expanded="open"
+      data-testid="tenko-desk-login-icon"
+      @click="open = !open"
     >
-      保つのをやめる
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.74 5.74L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.59a1 1 0 01.29-.7l5.97-5.97A6 6 0 1121 9z" />
+      </svg>
     </button>
-  </div>
-  <div
-    v-else-if="waited && !hasDevice"
-    class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"
-    data-testid="tenko-desk-login"
-  >
-    <span>自分専用のパソコンなら、点呼受付のログインを翌朝4時まで保てます。共用のパソコンでは使わないでください</span>
-    <button
-      class="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700"
-      data-testid="tenko-desk-login-start"
-      @click="login"
+    <div
+      v-if="open"
+      class="absolute right-0 top-full z-30 mt-1 w-72 space-y-3 rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-700 shadow-lg"
+      data-testid="tenko-desk-login-panel"
     >
-      Google でログインして保つ
-    </button>
+      <template v-if="until">
+        <p>{{ user?.name || user?.email }}さんのログインを {{ until }} まで保っています</p>
+        <button
+          class="w-full rounded-lg border border-gray-300 px-3 py-2 hover:bg-gray-50"
+          data-testid="tenko-desk-login-end"
+          @click="onEnd"
+        >
+          保つのをやめる
+        </button>
+      </template>
+      <template v-else>
+        <p>自分専用のパソコンなら、点呼受付のログインを翌朝4時まで保てます。共用のパソコンでは使わないでください</p>
+        <button
+          class="w-full rounded-lg bg-blue-600 px-3 py-2 font-medium text-white hover:bg-blue-700"
+          data-testid="tenko-desk-login-start"
+          @click="login"
+        >
+          Google でログインして保つ
+        </button>
+      </template>
+    </div>
   </div>
 </template>
