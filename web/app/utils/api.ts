@@ -2643,7 +2643,7 @@ export async function listFirmwareDevices(): Promise<{ devices: FirmwareDevice[]
   return bearerRequest<{ devices: FirmwareDevice[] }>('/api/firmware/devices', jwt, { method: 'GET' })
 }
 
-/** 端末の登録簿 (鍵) のラベル。画面で端末に名前を付ける用。admin の token が要る。 */
+/** 端末の登録簿 (鍵) のラベル。画面で端末に名前を付ける用。管理者か、LINE WORKS でログインした運行管理者の token が要る。 */
 export async function listDeviceLabels(): Promise<{ devices: { device_id: string, label: string | null, revoked?: boolean }[] }> {
   const jwt = getAccessToken?.()
   if (!jwt) throw new Error('ログインが必要です')
@@ -4173,7 +4173,8 @@ export async function getDeviceKeyStatus(days = 7): Promise<DeviceKeyStatus> {
 }
 
 /**
- * 録画タブの端末候補に出す機体の鍵 (CoreS3・Vein Station・測定台の ATOM S3。拠点 PC の拡張に渡す cam-host の鍵の元)。admin の token が要る。
+ * 録画タブの端末候補に出す機体の鍵 (CoreS3・Vein Station・測定台の ATOM S3。拠点 PC の拡張に渡す cam-host の鍵の元)。管理者の token が要る
+ * (LINE WORKS でログインした運行管理者には `names` だけが返り、`keys` は空・`seats` は無い)。
  * 中身は auth-worker の鍵の一覧 (`server/api/cam-host-keys.get.ts` が中継する)。
  * `keys` = 担当付けの候補 (kiosk だけ) / `names` = 名前付け用 (全用途・失効済み)
  */

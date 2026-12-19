@@ -18,6 +18,8 @@ let route: Handler
 let authWorkerFetch: ReturnType<typeof vi.fn>
 let introspect: { claims: unknown, status: number }
 let keys: { body: string, status: number }
+/** 結び付いた社員を引く口 (`/alc-proxy/api/bp-notify/me`) の応答 */
+const linkedFetch = vi.fn()
 
 beforeAll(async () => {
   vi.stubGlobal('defineEventHandler', defineEventHandler)
@@ -34,6 +36,7 @@ afterAll(() => {
 
 beforeEach(() => {
   introspect = { claims: ADMIN_CLAIMS, status: 200 }
+  linkedFetch.mockReset().mockImplementation(async () => Response.json({ employee: { role: ['driver', 'manager'] } }))
   keys = {
     status: 200,
     body: JSON.stringify({ keys: [
@@ -45,6 +48,7 @@ beforeEach(() => {
     if (new URL(url).pathname === '/auth/introspect') {
       return new Response(JSON.stringify(introspect.claims), { status: introspect.status })
     }
+    if (new URL(url).pathname === '/alc-proxy/api/bp-notify/me') return linkedFetch()
     return new Response(keys.body, { status: keys.status })
   })
 })
@@ -78,6 +82,7 @@ describe('GET /api/cam-host-keys', () => {
     expect(new URL(url).pathname).toBe('/device/setup/alarm-keys')
     expect(init).toEqual({ method: 'GET', headers: { Cookie: 'logi_auth_token=admin-jwt' } })
     expect(getResponseHeader(ev, 'Cache-Control')).toBe('no-store')
+    expect(linkedFetch).not.toHaveBeenCalled()
   })
 
   it('token が無効なら 401、admin でなければ 403 (一覧は引かない)', async () => {
@@ -97,6 +102,45 @@ describe('GET /api/cam-host-keys', () => {
     const ev = event()
     expect(await route(ev)).toBe('{"error":"unauthorized"}')
     expect(getResponseStatus(ev)).toBe(401)
+  })
+})
+
+describe('GET /api/cam-host-keys — LINE WORKS でログインした運行管理者 (viewer)', () => {
+  const keysCalls = () => authWorkerFetch.mock.calls.filter(([u]) => new URL(u as string).pathname === '/device/setup/alarm-keys')
+  beforeEach(() => { introspect = { claims: { ...ADMIN_CLAIMS, role: 'viewer' }, status: 200 } })
+
+  it('★ 端末の id・名前・失効の印だけを返す (担当付けの候補・ログイン中のアカウント・鍵の用途や時刻は返さない)', async () => {
+    keys = { status: 200, body: JSON.stringify({
+      keys: [{ fingerprint: 'fp-1', sub: 'alarm:fp-1', label: '帯広の拠点 PC', usage: 'kiosk', created_at: 1, revoked_at: 2, dev_device: true, public_key: 'x' }],
+      desk_seats: [{ seat_id: 'desk-1', email: 'a@example.com', provider: 'google' }],
+    }) }
+    const ev = event('viewer-jwt')
+    expect(await route(ev)).toEqual({ keys: [], names: [{ device_id: 'alarm:fp-1', label: '帯広の拠点 PC', revoked: true }] })
+    expect(keysCalls()[0]![1]).toEqual({ method: 'GET', headers: { Cookie: 'logi_auth_token=viewer-jwt' } })
+    expect(getResponseHeader(ev, 'Cache-Control')).toBe('no-store')
+  })
+
+  it.each([
+    ['乗務員だけ', { employee: { role: ['driver'] } }],
+    ['結び付きが無い', { employee: null }],
+  ])('★ %s → 403 (一覧は引かない)', async (_name, body) => {
+    linkedFetch.mockImplementation(async () => Response.json(body))
+    await expect(route(event())).rejects.toMatchObject({ statusCode: 403 })
+    expect(keysCalls()).toHaveLength(0)
+  })
+
+  it('★ 権限を確かめられない・一覧が引けない → 503 (上流の本文は返さない)', async () => {
+    linkedFetch.mockImplementationOnce(async () => new Response('{}', { status: 502 }))
+    await expect(route(event())).rejects.toMatchObject({ statusCode: 503 })
+    expect(keysCalls()).toHaveLength(0)
+    keys = { status: 500, body: 'secret detail' }
+    await expect(route(event())).rejects.toMatchObject({ statusCode: 503, message: '端末の名前を取得できませんでした' })
+    const base = authWorkerFetch.getMockImplementation()!
+    authWorkerFetch.mockImplementation(async (url: string) => {
+      if (new URL(url).pathname === '/device/setup/alarm-keys') throw new Error('net')
+      return base(url)
+    })
+    await expect(route(event())).rejects.toMatchObject({ statusCode: 503 })
   })
 })
 
