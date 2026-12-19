@@ -14,6 +14,11 @@ export type FaceEventInput = Omit<FaceEvent, 'captured_at' | 'page_url' | 'photo
 export interface FaceLogContext {
   screen: string
   scope?: RequestTokenScope
+  /**
+   * 照合まで進まずに閉じた回を送らない。人が始めたのではない (着信で自動で出した) 顔認証用 — 席に誰も居ない着信が
+   * 不一致として残り、不一致のメールに数えられるため。顔が合わなかった回は今までどおり送る
+   */
+  skipUnfinished?: boolean
 }
 
 /**

@@ -33,6 +33,10 @@
  * 通さないこと (顔認証の一覧から選ぶか指静脈)。確かめた人を `remoteCall` で渡し、遠隔点呼の画面は確かめ直さない。
  * 遠隔点呼は席の機器 (警告デバイス・画面共有) とは関係なく受ける。
  *
+ * **ログインを保っている PC (`useDeskLogin`。自分専用の PC) では、遠隔点呼の着信で「そのまま通話」を待たずに今の運行管理者の
+ * 顔認証を始める** (2026-12-19 ユーザー指示)。ブラウザの別のタブを見ている間は始めず、この画面のタブへ移った時点で始める
+ * (見ていない間にカメラを動かさない)。共用の席では今までどおり押してから。
+ *
  * 警告デバイスに社員証か運転免許証をタッチしても登録できる (打刻はしない)。登録済みの席では
  * 確認なしでその人に切り替わる。受けるのは、点呼を開いていないときだけ。
  *
@@ -230,7 +234,33 @@ const faceActive = ref(false)
 const callConfirm = shallowRef<Target | null>(null)
 /** 遠隔点呼の「そのまま通話」で、今の運行管理者の顔認証を出している */
 const keepFace = ref(false)
-watch(callConfirm, () => { keepFace.value = false })
+/** 押されずに自動で始めた顔認証か (記録の扱いが違う。`FaceLogContext.skipUnfinished`) */
+const keepFaceAuto = ref(false)
+const { keptUntil } = useDeskLoginControls()
+/** この画面のタブが見えているか */
+const tabVisible = ref(true)
+function readTabVisible() {
+  tabVisible.value = document.visibilityState === 'visible'
+}
+onMounted(() => {
+  readTabVisible()
+  document.addEventListener('visibilitychange', readTabVisible)
+})
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', readTabVisible))
+
+/** 自動の顔認証を始めてよい着信 (「選び直す」で戻ったら、その着信ではもう自動で始めない) */
+const autoFaceFor = shallowRef<Target | null>(null)
+watch(callConfirm, (target) => {
+  keepFace.value = false
+  autoFaceFor.value = target?.kind === 'remote' && keptUntil.value !== null ? target : null
+})
+watch([autoFaceFor, tabVisible], ([target, visible]) => {
+  if (!target || !visible) return
+  autoFaceFor.value = null
+  console.log(`[seat-confirm] auto face room=${target.roomId}`)
+  keepFaceAuto.value = true
+  keepFace.value = true
+})
 /** 今の運行管理者の顔認証で使う行 (席の社員一覧の行。引けなければ名前だけ = 顔が無いので指静脈で確かめる) */
 const keepFaceEmployee = computed(() => {
   const current = manager.value!
@@ -350,6 +380,7 @@ function requestRow(s: TenkoSession) {
 function onCallConfirmKeep(target: Target) {
   console.log(`[seat-confirm] keep kind=${target.kind ?? 'it'} room=${target.roomId}`)
   if (target.kind === 'remote') {
+    keepFaceAuto.value = false
     keepFace.value = true
     return
   }
@@ -1149,7 +1180,7 @@ onUnmounted(() => {
         :employee="keepFaceEmployee"
         :label="`${managerName}さんとして顔認証で確かめる`"
         back-label="選び直す"
-        :log-context="{ screen: 'it-tenko', scope: 'manager-device' }"
+        :log-context="{ screen: 'it-tenko', scope: 'manager-device', ...(keepFaceAuto ? { skipUnfinished: true } : {}) }"
         @active="faceActive = $event"
         @verified="onKeepFaceVerified(callConfirm)"
         @back="keepFace = false"
