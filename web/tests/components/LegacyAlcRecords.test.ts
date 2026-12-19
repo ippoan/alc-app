@@ -53,12 +53,13 @@ describe('記録の表', () => {
     fetchLegacyAlcReplies.mockResolvedValue([ok([row('10:00'), row('09:00', '0.120'), row('08:00', '')])])
     const w = await mount()
     expect(w.findAll('th').map(t => t.text())).toEqual([
-      '測定日時', '種別', '社員コード', '氏名', '営業所', '業務前/後', 'アルコール値', '判定', '点呼時刻', '点呼者', '指示事項',
+      '測定日時', '種別', '社員コード', '氏名', 'アルコール値', '営業所', '業務前/後', '判定', '点呼時刻', '点呼者', '指示事項',
     ])
     const rows = w.findAll(id('row')).map(r => r.findAll('td'))
-    const [at, ...rest] = row('10:00')
-    expect(rows[0]!.map(t => t.text())).toEqual([at, 'IT点呼', ...rest.slice(0, -1)])
-    expect(rows.map(r => [r[6]!.text(), r[6]!.classes().includes('text-red-600')]))
+    expect(rows[0]!.map(t => t.text())).toEqual([
+      '2026/12/18 10:00', 'IT点呼', '1001', '見本太郎', '0.000', '見本営業所', '業務前', 'OK', '08:10', '点呼花子', '安全運転',
+    ])
+    expect(rows.map(r => [r[4]!.text(), r[4]!.classes().includes('text-red-600')]))
       .toEqual([['0.000', false], ['0.120', true], ['値なし', true]])
     expect(rows[1]!.filter(t => t.classes().includes('text-red-600'))).toHaveLength(1)
     expect(w.find(id('read-at')).text()).toBe('読み取った時刻: 2026-12-19 08:10:00')
@@ -111,7 +112,8 @@ describe('記録の表', () => {
     expect(w.findAll(`${id('date')} option`).map(o => o.text())).toEqual(['日付: 全部', '2026/12/18', '2026/12/17'])
     await w.find(id('kind')).setValue('点検')
     expect(codes()).toEqual(['99999999'])
-    expect(w.find(id('row')).findAll('td')[6]!.classes()).not.toContain('text-red-600')
+    expect(w.find(id('row')).findAll('td')[4]!.text()).toBe('0.250')
+    expect(w.find(id('row')).findAll('td')[4]!.classes()).not.toContain('text-red-600')
     await w.find(id('kind')).setValue('')
     await w.find(id('date')).setValue('2026/12/17')
     expect(codes()).toEqual(['2002'])
