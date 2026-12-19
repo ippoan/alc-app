@@ -1,6 +1,6 @@
 /**
  * 旧アルコール検知機の記録を、旧検知機の PC の画面にその場で読ませる (Refs ippoan/alc-app#1114) の純粋ロジック。
- * 副作用 (introspect / fetch) は server/api/legacy-alc/*。
+ * 副作用 (introspect / fetch) は server/api/legacy-alc/* と server/utils/legacy-alc-access.ts。
  *
  * 流れ: 見る側 `POST /api/legacy-alc/read` → recorder の `kiosk-command` (宛先 `*`) → フォルダを設定した
  * 運行管理者席の画面だけが読んで `POST /api/kiosk-remote/result` → 見る側が `GET /api/legacy-alc/read/:commandId`。
@@ -16,15 +16,21 @@ import { RECORDER_BASE } from './print-relay'
 /** 端末へ送る命令。**この 1 種類に固定する** (body から読まない)。`app/utils/legacy-alc.ts` と同じ値 */
 export const LEGACY_ALC_READ_OP = 'legacy_alc_read'
 
-/** 見てよい role (利用者の管理者と、運行管理者席の鍵) */
+/** role だけで見てよいもの (利用者の管理者と、運行管理者席の鍵)。運行管理者の LINE WORKS ログインは `legacy-alc-access.ts` */
 const LEGACY_ALC_ROLES: ReadonlySet<string> = new Set(['admin', 'device-tenko-manager'])
 
 export function decideLegacyAlcAccess(claims: IntrospectClaims): FirmwareAccess {
   if (!claims.active || !claims.tenant_id) return { ok: false, status: 401, message: 'token が無効です' }
   if (typeof claims.role !== 'string' || !LEGACY_ALC_ROLES.has(claims.role)) {
-    return { ok: false, status: 403, message: '旧検知機の記録は運行管理者と管理者のみ見られます' }
+    return { ok: false, status: 403, message: '旧検知機の記録は、運行管理者か管理者だけが見られます。運行管理者の LINE WORKS でログインし直してください' }
   }
   return { ok: true, tenantId: claims.tenant_id }
+}
+
+/** `GET /api/bp-notify/me` の応答の社員が運行管理者か管理者か (pure)。結び付きが無い・形が違うなら false */
+export function isLinkedManager(body: unknown): boolean {
+  const role = (body as { employee?: { role?: unknown } | null } | null)?.employee?.role
+  return Array.isArray(role) && (role.includes('manager') || role.includes('admin'))
 }
 
 /** 「旧検知機の PC が在る」を書いてよいか: **運行管理者席の鍵だけ** (管理者の token では書けない) */

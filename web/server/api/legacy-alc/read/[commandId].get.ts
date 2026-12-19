@@ -1,7 +1,7 @@
 /**
  * 運行管理者の画面の「旧検知機」(Refs ippoan/alc-app#1114) の返事を読む。
  *
- * 経路: 管理者か運行管理者席 (token を Bearer) → 本 route: introspect → role の判定
+ * 経路: 頼む口 (`read.post.ts`) と同じ人 → 本 route: introspect → 見てよい人か (`utils/legacy-alc-access.ts`)
  *   → cf-alc-recorder `GET /tenants/:t/commands/:commandId/result`
  *
  * 返事がまだなら `{ pending: true }`、揃ったら `{ replies }`。**先に中身を見て、この命令の返事だと確かめてから**
@@ -10,17 +10,13 @@
  */
 // setResponseStatus は h3 から明示的に取る (vein-fleet/request.post.ts と同じ理由)
 import { getRouterParam, setResponseStatus } from 'h3'
-import { introspectCaller } from '../../../utils/introspect-route'
-import { decideLegacyAlcAccess, readLegacyAlcReplies } from '../../../utils/legacy-alc-relay'
+import { introspectLegacyAlcViewer } from '../../../utils/legacy-alc-access'
+import { readLegacyAlcReplies } from '../../../utils/legacy-alc-relay'
 import { buildVeinStudyCheckResultForward } from '../../../utils/vein-fleet-relay'
 
 export default defineEventHandler(async (event) => {
-  const { claims, sharedSecret, recorder } = await introspectCaller(event)
-  const access = decideLegacyAlcAccess(claims)
-  if (!access.ok) {
-    throw createError({ statusCode: access.status, statusMessage: access.message })
-  }
-  const fwd = buildVeinStudyCheckResultForward({ sharedSecret, tenantId: access.tenantId, commandId: getRouterParam(event, 'commandId') })
+  const { tenantId, sharedSecret, recorder } = await introspectLegacyAlcViewer(event)
+  const fwd = buildVeinStudyCheckResultForward({ sharedSecret, tenantId, commandId: getRouterParam(event, 'commandId') })
   if (!fwd) {
     throw createError({ statusCode: 400, statusMessage: '命令の id がありません' })
   }
