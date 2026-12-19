@@ -30,6 +30,8 @@ export const APP_LOG_TAGS = [
   '[FaceSync:seat]',
   // 顔認証の「目を閉じて → 開けて」の段の変化・1 秒ごとの集計・照合の結果。目を閉じても進まない原因を後から追う (Refs #1015)
   '[FaceAuth:eye]',
+  // 顔認証のモデルの読み込みの所要時間と失敗。「モデル読み込み中」で止まった原因を後から追う
+  '[FaceModel]',
 ] as const
 
 const LEVELS = ['log', 'info', 'warn', 'error'] as const

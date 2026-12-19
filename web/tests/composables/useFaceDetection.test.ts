@@ -419,6 +419,47 @@ describe('useFaceDetection', () => {
     })
   })
 
+  describe('読み込みの上限', () => {
+    it('★ Worker から何も返らなければ 30 秒で失敗にして捨て、次の load で作り直す。上限は失敗のたびに倍 (4 倍まで)', async () => {
+      vi.useFakeTimers()
+      try {
+        const fd = useFaceDetection()
+        for (const [i, ms] of [30_000, 60_000, 120_000, 120_000].entries()) {
+          const p = fd.load()
+          const failed = expect(p).rejects.toThrow('顔認証の準備が終わりませんでした')
+          await vi.advanceTimersByTimeAsync(ms - 1)
+          expect(fd.isLoading.value).toBe(true)
+          await vi.advanceTimersByTimeAsync(1)
+          await failed
+          expect(fd.isLoading.value).toBe(false)
+          expect(workerInstances[i]!.terminate).toHaveBeenCalledTimes(1)
+        }
+        // 読めたら上限は元に戻る
+        const ok = fd.load()
+        workerInstances.at(-1)!.simulateMessage({ type: 'ready' })
+        await ok
+        fd.terminateAll()
+        const again = fd.load()
+        const failed = expect(again).rejects.toThrow()
+        await vi.advanceTimersByTimeAsync(30_000)
+        await failed
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('★ 先読みの途中で顔認証が load しても、同じ読み込みの失敗が伝わる', async () => {
+      const fd = useFaceDetection()
+      const preload = fd.load()
+      const faceAuth = fd.load()
+      workerInstances[0]!.simulateMessage({ type: 'error', message: 'boom' })
+      await expect(preload).rejects.toThrow('boom')
+      await expect(faceAuth).rejects.toThrow('boom')
+      expect(workerInstances).toHaveLength(1)
+    })
+  })
+
   describe('terminateAll', () => {
     it('★ 読み込みの途中で終了しても止まったままにならず、すぐ読み直せる', async () => {
       const fd = useFaceDetection()
