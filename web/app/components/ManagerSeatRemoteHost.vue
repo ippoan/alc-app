@@ -23,7 +23,7 @@
 import { reportKioskCommandResult } from '~/utils/api'
 import { reportVeinFleetTable } from '~/utils/vein-fleet-report'
 import { LEGACY_ALC_READ_OP } from '~/utils/legacy-alc'
-import { useLegacyAlcDir } from '~/utils/legacy-alc-source'
+import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { kioskDeviceIdFromJwt, respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
 
 const props = defineProps<{
@@ -32,7 +32,7 @@ const props = defineProps<{
 }>()
 
 const veinSerial = useVeinSerial()
-const legacyAlcDir = useLegacyAlcDir()
+const legacyAlcDirs = useLegacyAlcDirs()
 /** 席の役割の間に Vein Base がつながったことがあるか */
 const veinSeen = ref(false)
 watch([veinSerial.isConnected, () => props.seat], ([connected, seat]) => {
@@ -72,14 +72,14 @@ const seatWatch = useTimecardWatch({
       logUpload: reason => useVeinLogUpload().upload(reason),
       pageUpdate: $appUpdate.applyNow,
       checkUpdate: $appUpdate.checkForUpdate,
-      legacyAlcDir: () => legacyAlcDir.value,
+      legacyAlcDirs: () => legacyAlcDirs.value,
       report: (id, payload) => reportKioskCommandResult(id, payload, 'manager-device'),
     })
   },
 })
 
 let subscribed = false
-watch(() => veinSeen.value || !!legacyAlcDir.value, (wanted) => {
+watch(() => veinSeen.value || hasLegacyAlcDir(legacyAlcDirs.value), (wanted) => {
   if (!wanted || subscribed) return
   subscribed = true
   void seatWatch.connect()

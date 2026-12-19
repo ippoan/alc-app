@@ -5,14 +5,17 @@ import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { ref } from 'vue'
 import LegacyAlcRecords from '~/components/LegacyAlcRecords.vue'
 
-const { fetchLegacyAlcReplies, saveLegacyAlcDir } = vi.hoisted(() => ({ fetchLegacyAlcReplies: vi.fn(), saveLegacyAlcDir: vi.fn() }))
+const { fetchLegacyAlcReplies, saveLegacyAlcDirs, getEmployees } = vi.hoisted(() => ({ fetchLegacyAlcReplies: vi.fn(), saveLegacyAlcDirs: vi.fn(), getEmployees: vi.fn() }))
+vi.mock('~/utils/api', () => ({ getEmployees }))
 vi.mock('~/utils/legacy-alc-request', () => ({ fetchLegacyAlcReplies }))
-vi.mock('~/utils/legacy-alc-source', () => ({ useLegacyAlcDir: () => ({ value: 'X:\\sample' }), saveLegacyAlcDir }))
+vi.mock('~/utils/legacy-alc-source', () => ({
+  LEGACY_ALC_DIR_LABELS: ['1 つ目のフォルダ', '2 つ目のフォルダ'], useLegacyAlcDirs: () => ({ value: ['X:\\sample', ''] }), saveLegacyAlcDirs,
+}))
 const found = ref<boolean | null>(null)
 mockNuxtImport('useCamExtension', () => () => ({ found }))
 
-const row = (time: string, alcohol = '0.000', name = '見本太郎', code = '1001') =>
-  [`2026/12/18 ${time}`, code, name, '見本営業所', '業務前', alcohol, 'OK', '08:10', '点呼花子', '安全運転']
+const row = (time: string, alcohol = '0.000', name = '見本太郎', code = '1001', kind = 'IT点呼', day = '2026/12/18') =>
+  [`${day} ${time}`, code, name, '見本営業所', '業務前', alcohol, 'OK', '08:10', '点呼花子', '安全運転', kind]
 const ok = (rows: string[][], over = {}) =>
   ({ done: true, ok: true, result: { rows, unreadable: 0, skipped: [], dropped: 0, read_at: '2026-12-18T23:10:00.000Z', ...over } })
 const failed = { done: true, ok: false, reason: '拡張の更新を待ってください' }
@@ -33,6 +36,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   found.value = null
   fetchLegacyAlcReplies.mockResolvedValue([ok([])])
+  getEmployees.mockResolvedValue([])
 })
 
 describe('記録の表', () => {
@@ -40,11 +44,12 @@ describe('記録の表', () => {
     fetchLegacyAlcReplies.mockResolvedValue([ok([row('10:00'), row('09:00', '0.120'), row('08:00', '')])])
     const w = await mount()
     expect(w.findAll('th').map(t => t.text())).toEqual([
-      '測定日時', '社員コード', '氏名', '営業所', '業務前/後', 'アルコール値', '判定', '点呼時刻', '点呼者', '指示事項',
+      '測定日時', '種別', '社員コード', '氏名', '営業所', '業務前/後', 'アルコール値', '判定', '点呼時刻', '点呼者', '指示事項',
     ])
     const rows = w.findAll(id('row')).map(r => r.findAll('td'))
-    expect(rows[0]!.map(t => t.text())).toEqual(row('10:00'))
-    expect(rows.map(r => [r[5]!.text(), r[5]!.classes().includes('text-red-600')]))
+    const [at, ...rest] = row('10:00')
+    expect(rows[0]!.map(t => t.text())).toEqual([at, 'IT点呼', ...rest.slice(0, -1)])
+    expect(rows.map(r => [r[6]!.text(), r[6]!.classes().includes('text-red-600')]))
       .toEqual([['0.000', false], ['0.120', true], ['値なし', true]])
     expect(rows[1]!.filter(t => t.classes().includes('text-red-600'))).toHaveLength(1)
     expect(w.find(id('read-at')).text()).toBe('読み取った時刻: 2026-12-19 08:10:00')
@@ -87,11 +92,68 @@ describe('記録の表', () => {
     empty.unmount()
   })
 
+  it('★ 種別と測定日で絞り込む。点検は検知しても赤にしない', async () => {
+    fetchLegacyAlcReplies.mockResolvedValue([ok([
+      row('10:00'), row('09:00', '0.250', '', '99999999', '点検'), row('08:00', '0.000', '試験次郎', '2002', '対面', '2026/12/17'),
+    ])])
+    const w = await mount()
+    const codes = () => w.findAll(id('row')).map(r => r.findAll('td')[2]!.text())
+    expect(w.findAll(`${id('kind')} option`).map(o => o.text())).toEqual(['種別: 全部', 'IT点呼', '対面', '点検'])
+    expect(w.findAll(`${id('date')} option`).map(o => o.text())).toEqual(['日付: 全部', '2026/12/18', '2026/12/17'])
+    await w.find(id('kind')).setValue('点検')
+    expect(codes()).toEqual(['99999999'])
+    expect(w.find(id('row')).findAll('td')[6]!.classes()).not.toContain('text-red-600')
+    await w.find(id('kind')).setValue('')
+    await w.find(id('date')).setValue('2026/12/17')
+    expect(codes()).toEqual(['2002'])
+    // 選んでいた日が無くなったら全部に戻す
+    fetchLegacyAlcReplies.mockResolvedValue([ok([row('10:00')])])
+    await reload(w)
+    expect(codes()).toEqual(['1001'])
+    w.unmount()
+  })
+
+  it('★ 対面の行の氏名は社員の一覧から補う (席の鍵で 1 回だけ引く)。表は待たせず、引けなければコードだけで出す', async () => {
+    const nameless = [row('10:00', '0.000', '', '2002', '対面')]
+    fetchLegacyAlcReplies.mockResolvedValue([ok(nameless)])
+    const name = (w: Wrapper) => w.find(id('row')).findAll('td')[3]!.text()
+    getEmployees.mockRejectedValueOnce(new Error('net'))
+    const w = await mount()
+    expect(name(w)).toBe('')
+    expect(w.find(id('error')).exists()).toBe(false)
+
+    getEmployees.mockResolvedValue([{ code: ' 2002 ', name: '試験次郎', retire_date: '2026-12-01' }, { code: null, name: '番号なし' }])
+    await reload(w)
+    expect(name(w)).toBe('試験次郎')
+    await w.find(id('query')).setValue('次郎')
+    expect(w.findAll(id('row'))).toHaveLength(1)
+    await reload(w)
+    expect(getEmployees.mock.calls).toEqual([['manager-device'], ['manager-device']])
+    w.unmount()
+  })
+
+  it('氏名が揃っていれば社員の一覧は引かない (点検だけの空欄でも)', async () => {
+    fetchLegacyAlcReplies.mockResolvedValue([ok([row('10:00'), row('09:00', '0.250', '', '99999999', '点検')])])
+    const w = await mount()
+    expect(getEmployees).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ 古い画面の返事 (種別の無い 10 列) も今までどおり出す', async () => {
+    fetchLegacyAlcReplies.mockResolvedValue([ok([row('10:00').slice(0, 10)])])
+    const w = await mount()
+    expect(w.find(id('row')).findAll('td').map(t => t.text()).slice(0, 4)).toEqual(['2026/12/18 10:00', 'IT点呼', '1001', '見本太郎'])
+    await w.find(id('kind')).setValue('IT点呼')
+    expect(w.findAll(id('row'))).toHaveLength(1)
+    w.unmount()
+  })
+
   it('★ 読めなかった行・ファイル・省いた記録を知らせる', async () => {
-    fetchLegacyAlcReplies.mockResolvedValue([ok([row('10:00')], { unreadable: 1, skipped: ['32KB を超えています'], dropped: 3 })])
+    fetchLegacyAlcReplies.mockResolvedValue([ok([row('10:00')], { unreadable: 1, skipped: ['32KB を超えています'], failures: ['2 つ目のフォルダ: 読めません'], dropped: 3 })])
     const w = await mount()
     expect(w.findAll(id('note')).map(n => n.text())).toEqual([
-      '読めなかった行 1 件', '読めなかったファイルが 1 本あります (32KB を超えています)', '件数が多いため、古い記録 3 件を省いています',
+      '読めなかった行 1 件', '読めなかったファイルが 1 本あります (32KB を超えています)',
+      '読めなかったフォルダがあります (2 つ目のフォルダ: 読めません)', '件数が多いため、古い記録 3 件を省いています',
     ])
     w.unmount()
   })
@@ -129,28 +191,30 @@ describe('この PC の旧検知機のフォルダ', () => {
     expect(w.find(id('setup')).exists()).toBe(false)
     found.value = true
     await w.vm.$nextTick()
-    expect((w.find(id('dir')).element as HTMLInputElement).value).toBe('X:\\sample')
-    expect(w.find(id('setup')).text()).toContain('tdata と tdata_old が入っている、1 つ上のフォルダ')
+    expect(w.findAll(id('dir')).map(d => (d.element as HTMLInputElement).value)).toEqual(['X:\\sample', ''])
+    expect(w.find(id('setup')).text()).toContain('tdata と tdata_old が入っているフォルダ')
+    expect(w.find(id('setup')).text()).toContain('20261219.dat や 20261218.datr')
     found.value = false
     await w.vm.$nextTick()
     expect(w.find(id('setup')).exists()).toBe(true)
     w.unmount()
   })
 
-  it.each([
-    [{ ok: true, message: '保存しました。7 本読めました' }, 'text-green-700'],
-    [{ ok: false, message: '保存しました。拡張の更新を待ってください' }, 'text-red-600'],
-  ])('★ 保存の結果を出す: %o', async (result, cls) => {
+  it('★ 2 つとも渡して保存し、結果をフォルダごとに出す', async () => {
     const w = await mount()
     found.value = true
     await w.vm.$nextTick()
-    saveLegacyAlcDir.mockResolvedValue(result)
-    await w.find(id('dir')).setValue('Y:\\other')
+    saveLegacyAlcDirs.mockResolvedValue({ message: '保存しました', folders: [
+      { label: '1 つ目のフォルダ', ok: true, message: '7 本読めました' }, { label: '2 つ目のフォルダ', ok: false, message: '拡張の更新を待ってください' },
+    ] })
+    await w.findAll(id('dir'))[1]!.setValue('Y:\\other')
     await w.find(`${id('setup')} form`).trigger('submit')
     await flushPromises()
-    expect(saveLegacyAlcDir).toHaveBeenCalledWith('Y:\\other')
-    expect(w.find(id('save-result')).text()).toBe(result.message)
-    expect(w.find(id('save-result')).classes()).toContain(cls)
+    expect(saveLegacyAlcDirs).toHaveBeenCalledWith(['X:\\sample', 'Y:\\other'])
+    expect(w.find(id('save-result')).text()).toContain('保存しました')
+    expect(w.findAll(id('save-folder')).map(f => [f.text(), f.classes()[0]])).toEqual([
+      ['1 つ目のフォルダ: 7 本読めました', 'text-green-700'], ['2 つ目のフォルダ: 拡張の更新を待ってください', 'text-red-600'],
+    ])
     w.unmount()
   })
 })

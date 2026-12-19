@@ -5,7 +5,7 @@ import { ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import ManagerSeatRemoteHost from '~/components/ManagerSeatRemoteHost.vue'
-import { saveLegacyAlcDir } from '~/utils/legacy-alc-source'
+import { saveLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
 const { reportKioskCommandResult, reportVeinFleet, loadVeinModuleEntries } = vi.hoisted(() => ({
@@ -204,18 +204,18 @@ describe('ManagerSeatRemoteHost', () => {
     beforeEach(async () => {
       localStorage.removeItem('alc-kiosk-remote')
       requestExtension.mockResolvedValue({ ok: true, files: [], skipped: [] })
-      await saveLegacyAlcDir('')
+      await saveLegacyAlcDirs(['', ''])
     })
-    afterEach(async () => { await saveLegacyAlcDir('') })
+    afterEach(async () => { await saveLegacyAlcDirs(['', '']) })
 
     it('★ Vein Base が無く席の役割でなくても、保存した直後に購読を 1 回だけ張り、合図に答える', async () => {
       const wrapper = await mountSuspended(ManagerSeatRemoteHost, { props: { seat: false } })
       expect(watchHandle.connect).not.toHaveBeenCalled()
-      await saveLegacyAlcDir('X:\\sample')
+      await saveLegacyAlcDirs(['', 'X:\\sample'])
       await flushPromises()
       vein.isConnected.value = true
       await wrapper.setProps({ seat: true })
-      await saveLegacyAlcDir('Y:\\other')
+      await saveLegacyAlcDirs(['', 'Y:\\other'])
       await flushPromises()
       expect(watchHandle.connect).toHaveBeenCalledTimes(1)
       watchOptions().onKioskCommand(legacyRead)
@@ -226,7 +226,7 @@ describe('ManagerSeatRemoteHost', () => {
     })
 
     it('★ 席の役割で Vein Base がつながるまでは、ほかの合図を扱わない。役割を離れたらまた扱わない', async () => {
-      await saveLegacyAlcDir('X:\\sample')
+      await saveLegacyAlcDirs(['', 'X:\\sample'])
       localStorage.setItem('alc-kiosk-remote', '1')
       const wrapper = await mountSuspended(ManagerSeatRemoteHost, { props: { seat: false } })
       const others = async () => {

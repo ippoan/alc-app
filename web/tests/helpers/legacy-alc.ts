@@ -1,4 +1,4 @@
-// 旧アルコール検知機の .dat (Shift_JIS・CRLF・42 列) を組み立てる。氏名などは架空のもの
+// 旧アルコール検知機の .dat (Shift_JIS・CRLF。IT点呼 の 42 列と対面の 10 列) を組み立てる。氏名などは架空のもの
 
 let table: Map<string, number[]> | null = null
 
@@ -35,6 +35,12 @@ export function datLine(cols: Record<number, string> = {}): string {
     9: 'a.jpg', 10: 'a.avi', 11: '点呼花子', 32: '前', 34: 'OK', 37: 'X-1', 41: '""', 42: '"安全運転"',
   }
   return Array.from({ length: 42 }, (_, i) => cols[i + 1] ?? base[i + 1] ?? (i + 1 >= 12 && i + 1 <= 31 ? '○' : '')).join(',')
+}
+
+/** 対面の 10 列の 1 行。日付は Excel のシリアル値 (46374 = 2026-12-18)、時刻は 1 日に対する割合 */
+export function measureLine(over: { code?: string, alcohol?: string, day?: string, time?: string, photo?: string } = {}): string {
+  const { code, alcohol, day, time, photo } = { code: '2001', alcohol: '0', day: '46374', time: '.5', photo: 'm.jpg', ...over }
+  return `${code},${alcohol},${day},${time},"${photo}","",0,0,0,0`
 }
 
 export function datFile(...lines: string[]): string {
