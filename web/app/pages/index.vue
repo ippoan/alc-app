@@ -4,7 +4,7 @@ import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { useStepLog } from '~/utils/page-log'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
-import { useLegacyAlcDir } from '~/utils/legacy-alc-source'
+import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { LEGACY_IT_TENKO_ROLE, manifestRoleFromSearch, useManifestRoleOverride } from '~/composables/useRoleManifest'
 import { DEVICE_SETTINGS_ITEM, FACE_TEST_ITEM, MEDIA_TEST_ITEM, VEIN_PROFILE_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
 
@@ -116,7 +116,7 @@ useVeinSecurityLevel().start()
 // 拡張に送る口 (chrome.runtime.sendMessage) が在るブラウザでだけ動く
 useCamHostToken()
 // 旧アルコール検知機のフォルダを設定した PC では、どの役割でも席の購読を張る (Refs ippoan/alc-app#1114)
-const legacyAlcDir = useLegacyAlcDir()
+const legacyAlcDirs = useLegacyAlcDirs()
 
 // Android 横画面検出
 const { isAndroidLandscape } = useAndroidLandscape()
@@ -825,7 +825,7 @@ function onRoleTabClick(role: RoleTab) {
          2 つの役割の間の切り替えでは式が真のままなので作り直されず、購読は張ったまま続く -->
     <!-- 旧アルコール検知機のフォルダを設定した PC では、ほかの役割でも張ったままにする (Refs ippoan/alc-app#1114) -->
     <ManagerSeatRemoteHost
-      v-if="activeRole === 'manager' || activeRole === 'tenko_desk' || legacyAlcDir"
+      v-if="activeRole === 'manager' || activeRole === 'tenko_desk' || hasLegacyAlcDir(legacyAlcDirs)"
       :seat="activeRole === 'manager' || activeRole === 'tenko_desk'"
     />
     <!-- 運行管理者の画面の間は席の Vein Base に体温計へつながせない (キオスクに体温を譲る)。

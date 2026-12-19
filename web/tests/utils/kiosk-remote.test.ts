@@ -5,7 +5,10 @@ import { readReloadContext, resetReloadContext, useKioskScreen } from '~/composa
 
 const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn(), relearn: vi.fn(), match: vi.fn(), prune: vi.fn(), screen: vi.fn() }))
 const { answerLegacyAlcRead } = vi.hoisted(() => ({ answerLegacyAlcRead: vi.fn() }))
-vi.mock('~/utils/legacy-alc-source', () => ({ answerLegacyAlcRead }))
+vi.mock('~/utils/legacy-alc-source', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/legacy-alc-source')>()),
+  answerLegacyAlcRead,
+}))
 vi.mock('~/utils/vein-module', () => ({
   prepareVeinModuleRecord: prep.prepare,
   matchVeinModuleEmployee: prep.match,
@@ -615,7 +618,7 @@ describe('respondToKioskCommand', () => {
     const PROD = jwt({ sub: 'alarm:0123456789abcdef' })
     const read = (to = '*') => ({ ...frame(to, 'legacy_alc_read'), args: { dir: 'Z:\\evil' } })
     const seat = (over: Partial<Parameters<typeof respondToKioskCommand>[1]> = {}) =>
-      deps({ jwt: vi.fn(async () => PROD), legacyAlcDir: () => 'X:\\sample', ...over })
+      deps({ jwt: vi.fn(async () => PROD), legacyAlcDirs: () => ['', 'X:\\sample'] as const, ...over })
     beforeEach(() => {
       writeKioskRemoteEnabled(false)
       answerLegacyAlcRead.mockReset().mockResolvedValue({ done: true, ok: false, reason: '読めません' })
@@ -626,7 +629,7 @@ describe('respondToKioskCommand', () => {
         answerLegacyAlcRead.mockClear()
         const d = seat()
         await respondToKioskCommand(read(to), d)
-        expect(answerLegacyAlcRead.mock.calls).toEqual([['X:\\sample']])
+        expect(answerLegacyAlcRead.mock.calls).toEqual([[['', 'X:\\sample']]])
         expect(d.report.mock.calls).toEqual([
           ['c1', { done: false, op: 'legacy_alc_read' }],
           ['c1', { op: 'legacy_alc_read', done: true, ok: false, reason: '読めません' }],
@@ -645,7 +648,7 @@ describe('respondToKioskCommand', () => {
       const report = vi.fn(async () => {})
       await respondToKioskCommand(read(), deps({ report }))
       await respondToKioskCommand(read(OWN), deps({ report }))
-      await respondToKioskCommand(read(), seat({ report, legacyAlcDir: () => '' }))
+      await respondToKioskCommand(read(), seat({ report, legacyAlcDirs: () => ['', ''] as const }))
       await respondToKioskCommand(read('alarm-ffffffffffffffff'), seat({ report }))
       expect(report).not.toHaveBeenCalled()
       expect(answerLegacyAlcRead).not.toHaveBeenCalled()
