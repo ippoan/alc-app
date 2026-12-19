@@ -83,6 +83,14 @@ mockNuxtImport('useAlarmDeviceSetting', () => () => ({
 
 // 見張りと関係の無い全タブ共通の初期化は黙らせる。
 // sync/isSyncing は下の「実物を繋いだ回帰テスト」で NormalMeasurement (実物) が使う
+// 点呼受付のログインを保つ仕組みは、どの画面で働くかと、復元を待つ間の出し分けだけを見る (中身は useDeskLogin.test.ts)
+const { deskLogin } = vi.hoisted(() => ({ deskLogin: vi.fn() }))
+const deskLoginReady = ref(true)
+mockNuxtImport('useDeskLogin', () => (active: () => boolean) => {
+  deskLogin(active)
+  return { ready: deskLoginReady }
+})
+mockNuxtImport('useDeskLoginControls', () => () => ({ keptUntil: ref(null), login: vi.fn(), end: vi.fn() }))
 // 顔認証の先読みは、どの画面で何を読むかだけを見る (中身は useFacePreload.test.ts)
 const { facePreload } = vi.hoisted(() => ({ facePreload: vi.fn((_mode: () => string | null, _busy: () => boolean) => {}) }))
 mockNuxtImport('useFacePreload', () => facePreload)
@@ -389,6 +397,19 @@ describe('pages/index — 本日の打刻履歴 (TodayPunchHistory) を通常点
     Object.defineProperty(navigator, 'userAgent', { value: originalUserAgent, configurable: true })
     wrapper?.unmount()
     wrapper = null
+  })
+
+  it('★ 点呼受付の間だけログインを保ち、復元を試し終えるまで受け画面を出さない', async () => {
+    deskLoginReady.value = false
+    wrapper = await mountIndex('/?role=tenko_desk')
+    const active = deskLogin.mock.lastCall![0] as () => boolean
+    expect(active()).toBe(true)
+    expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(false)
+    deskLoginReady.value = true
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findComponent(TenkoDeskView).exists()).toBe(true)
+    await clickRole(wrapper, '運行者')
+    expect(active()).toBe(false)
   })
 
   it.each([

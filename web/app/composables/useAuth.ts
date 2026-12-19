@@ -1,6 +1,7 @@
 import type { AuthUser } from '~/types'
 import { isClient } from '~/utils/env'
 import { rePairDevice } from '~/utils/api'
+import { endDeskSession } from '~/utils/desk-session'
 import { getOrCreateWebInstallId } from '~/utils/webInstallId'
 import { decodeJwtPayload, decodeJwtPayloadFromToken, findValidAuthCookieToken, readCookieValues } from '@ippoan/auth-client'
 
@@ -30,6 +31,12 @@ const deviceId = ref<string | null>(
 const deviceSettingsToken = ref<string | null>(
   isClient ? localStorage.getItem(DEVICE_SETTINGS_TOKEN_KEY) : null,
 )
+
+/**
+ * 点呼受付の「翌朝まで保つ」ログイン (`useDeskLogin`) で入っているときの取り直し。入っていなければ null。
+ * 入っている間は、無操作の自動ログアウトは共有 cookie だけを消し、この画面のログインは残す
+ */
+let deskRefresh: (() => Promise<void>) | null = null
 
 let initialized = false
 let inactivityTimerId: ReturnType<typeof setTimeout> | null = null
@@ -103,7 +110,7 @@ export function useAuth() {
   }
 
   /** Google OAuth ログイン (Authorization Code Flow) */
-  function loginWithGoogleRedirect(redirectAfterLogin?: string): void {
+  function loginWithGoogleRedirect(redirectAfterLogin?: string, opts?: { keepDesk?: boolean }): void {
     if (!isClient) return
     const callbackUrl = getAuthCallbackUrl()
     if (redirectAfterLogin) {
@@ -115,6 +122,8 @@ export function useAuth() {
     // 交換は auth-worker が担う (HMAC state)。alc-app は戻ってきた cookie を読むだけ。
     const authWorker = (config.public.authWorkerUrl as string).replace(/\/$/, '')
     const params = new URLSearchParams({ redirect_uri: callbackUrl })
+    // 点呼受付の「翌朝まで保つ」ログイン (auth-worker の lib/desk-session.ts)
+    if (opts?.keepDesk) params.set('keep', 'tenko_desk')
     window.location.href = `${authWorker}/oauth/google/redirect?${params.toString()}`
   }
 
@@ -125,6 +134,8 @@ export function useAuth() {
    */
   function consumeAuthCookie(): boolean {
     if (!isClient) return false
+    // 点呼受付で保っているログインを、cookie の有無で消さない・上書きしない
+    if (deskRefresh) return true
     const candidates = readCookieValues(document.cookie, 'logi_auth_token')
     if (candidates.length === 0) return false
     const now = Math.floor(Date.now() / 1000)
@@ -143,6 +154,13 @@ export function useAuth() {
     // `string | undefined` になり tsconfig の noUncheckedIndexedAccess に触れる)。
     const token = decodeURIComponent(valid)
     const payload = decodeJwtPayloadFromToken(token) as Record<string, unknown>
+    applyToken(token, payload)
+    // ログイン確立 → 無操作 auto-logout の監視を開始
+    startInactivityWatch()
+    return true
+  }
+
+  function applyToken(token: string, payload: Record<string, unknown>) {
     accessToken.value = token
     const tenantId = (payload.tenant_id || payload.org || '') as string
     user.value = {
@@ -152,9 +170,23 @@ export function useAuth() {
       tenant_id: tenantId,
       role: (payload.role || 'viewer') as AuthUser['role'],
     }
-    // ログイン確立 → 無操作 auto-logout の監視を開始
-    startInactivityWatch()
-    return true
+  }
+
+  /** 点呼受付で保っているログインの token を入れる (取り直すたびに呼ぶ)。`refresh` は 401 のときの取り直し */
+  function enterDeskLogin(token: string, refresh: () => Promise<void>) {
+    // 期限切れの共有 cookie が残っていると、proxy が Bearer より先にそれを読んで 401 になる
+    if (!findValidAuthCookieToken(document.cookie, 'logi_auth_token', Math.floor(Date.now() / 1000))) clearAuthCookieClientSide()
+    deskRefresh = refresh
+    applyToken(token, decodeJwtPayloadFromToken(token) as Record<string, unknown>)
+  }
+
+  /** 点呼受付を離れた・保っていたログインが切れた: ふつうのログイン (共有 cookie が生きていれば) に戻す */
+  function leaveDeskLogin() {
+    if (!deskRefresh) return
+    deskRefresh = null
+    accessToken.value = null
+    user.value = null
+    consumeAuthCookie()
   }
 
   /**
@@ -165,6 +197,7 @@ export function useAuth() {
    * (rust の /api/auth/refresh は lockdown で到達不可になるため叩かない)。
    */
   function refreshAccessToken(): Promise<void> {
+    if (deskRefresh) return deskRefresh()
     if (!consumeAuthCookie()) {
       return Promise.reject(new Error('セッションがありません (再ログインが必要です)'))
     }
@@ -241,7 +274,9 @@ export function useAuth() {
     }
     catch { /* オフライン等。下の client 側上書きで cookie は落とす */ }
     clearAuthCookieClientSide()
-    clearClientSession()
+    // 点呼受付で保っているログインは残す (消すのは共有 cookie だけ)
+    if (deskRefresh) stopInactivityWatch()
+    else clearClientSession()
   }
 
   /** logi_auth_token を client 側でも失効させる。配布時の Domain (親ドメイン) 付きと
@@ -257,6 +292,9 @@ export function useAuth() {
 
   /** ログアウト (端末の tenant_id は保持) */
   function logout() {
+    // 点呼受付で保っているログインも終える
+    endDeskSession(config.public.authWorkerUrl as string)
+    deskRefresh = null
     // 無操作タイマー停止 + ローカル state クリア
     clearClientSession()
 
@@ -456,6 +494,8 @@ export function useAuth() {
     init,
     loginWithGoogleRedirect,
     consumeAuthCookie,
+    enterDeskLogin,
+    leaveDeskLogin,
     handleLineworksHash,
     refreshAccessToken,
     logout,

@@ -832,6 +832,62 @@ describe('useAuth', () => {
       })
     })
 
+    it('★ 点呼受付で保っているログインは、無操作でも残る (共有 cookie だけ消す)。離れたら手放す', async () => {
+      const shared = createFakeJwtWithExp(defaultPayload, 3600)
+      const kept = createFakeJwtWithExp({ ...defaultPayload, name: 'Kept User' }, 3600)
+      const writes = mockCookieJar(`logi_auth_token=${shared}`)
+      mockLocationWithSpy()
+      mockFetch.mockResolvedValue({ ok: true })
+      const { useAuth } = await import('~/composables/useAuth')
+      const auth = useAuth()
+      auth.consumeAuthCookie()
+      const refresh = vi.fn(async () => {})
+      auth.enterDeskLogin(kept, refresh)
+      // 生きている共有 cookie には触らない
+      expect(writes).toEqual([])
+      expect(auth.user.value?.name).toBe('Kept User')
+      // cookie を読み直しても上書きしない。401 の取り直しは保つログインの方へ
+      expect(auth.consumeAuthCookie()).toBe(true)
+      expect(auth.accessToken.value).toBe(kept)
+      await auth.refreshAccessToken()
+      expect(refresh).toHaveBeenCalledTimes(1)
+
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      await vi.waitFor(() => expect(document.cookie).toBe(''))
+      expect(auth.accessToken.value).toBe(kept)
+
+      auth.leaveDeskLogin()
+      expect(auth.isAuthenticated.value).toBe(false)
+      expect(auth.user.value).toBeNull()
+      await expect(auth.refreshAccessToken()).rejects.toThrow()
+      // 入っていないときは何もしない
+      auth.leaveDeskLogin()
+    })
+
+    it('★ 明示のログアウトでは、保っているログインもサーバーごと終える', async () => {
+      mockCookieJar('')
+      mockLocationWithSpy()
+      mockFetch.mockResolvedValue({ ok: true })
+      vi.spyOn(window, 'open').mockReturnValue(null)
+      localStorage.setItem('alc_desk_keep_login', '1')
+      const { useAuth } = await import('~/composables/useAuth')
+      const auth = useAuth()
+      auth.enterDeskLogin(createFakeJwtWithExp(defaultPayload, 3600), async () => {})
+      auth.logout()
+      expect(mockFetch.mock.calls[0]![0]).toContain('/desk-session/end')
+      expect(localStorage.getItem('alc_desk_keep_login')).toBeNull()
+      expect(auth.isAuthenticated.value).toBe(false)
+      await expect(auth.refreshAccessToken()).rejects.toThrow()
+    })
+
+    it('★ 期限切れの共有 cookie は、保つログインに入るときに消す (proxy が先に読んで 401 になるため)', async () => {
+      const writes = mockCookieJar(`logi_auth_token=${createFakeJwtWithExp(defaultPayload, -10)}`)
+      mockLocationWithSpy()
+      const { useAuth } = await import('~/composables/useAuth')
+      useAuth().enterDeskLogin(createFakeJwtWithExp(defaultPayload, 3600), async () => {})
+      expect(writes).toHaveLength(2)
+    })
+
     it('should not set inactivity timer when not authenticated', async () => {
       const { useAuth } = await import('~/composables/useAuth')
       const auth = useAuth()
@@ -1010,6 +1066,10 @@ describe('useAuth', () => {
       const url = hrefSetter.mock.calls[0]?.[0] as string
       expect(url).toContain('/oauth/google/redirect')
       expect(url).toContain(`redirect_uri=${encodeURIComponent('https://example.com/auth/callback')}`)
+      expect(url).not.toContain('keep=')
+      // 点呼受付の「翌朝まで保つ」ログイン
+      loginWithGoogleRedirect('/?role=tenko_desk', { keepDesk: true })
+      expect(hrefSetter.mock.calls[1]?.[0]).toContain('keep=tenko_desk')
 
       Object.defineProperty(window, 'location', { value: originalLocation, writable: true, configurable: true })
     })
