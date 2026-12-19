@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { withSetup } from '../helpers/with-setup'
+import { deskSeatId } from '~/utils/desk-session'
 import { DESK_LOGIN_RETRY_MS, useDeskLogin, useDeskLoginControls } from '~/composables/useDeskLogin'
 
 const auth = vi.hoisted(() => ({
@@ -11,7 +12,8 @@ const auth = vi.hoisted(() => ({
 }))
 mockNuxtImport('useAuth', () => () => auth)
 const api = vi.hoisted(() => ({ flag: false, fetchDeskToken: vi.fn(), endDeskSession: vi.fn() }))
-vi.mock('~/utils/desk-session', () => ({
+vi.mock('~/utils/desk-session', async () => ({
+  deskSeatId: (await import('vue')).ref(null),
   hasDeskLoginFlag: () => api.flag,
   setDeskLoginFlag: (on: boolean) => { api.flag = on },
   fetchDeskToken: api.fetchDeskToken,
@@ -28,7 +30,7 @@ describe('useDeskLogin', () => {
     unmount = () => app.unmount()
     return res
   }
-  const token = (n: number, sessionMin = 600) => ({ token: `t${n}`, ttlMs: 60 * MIN, sessionExpiresAtMs: Date.now() + sessionMin * MIN })
+  const token = (n: number, sessionMin = 600) => ({ token: `t${n}`, seatId: 'desk-1', ttlMs: 60 * MIN, sessionExpiresAtMs: Date.now() + sessionMin * MIN })
 
   beforeEach(() => {
     vi.useFakeTimers()
@@ -58,6 +60,7 @@ describe('useDeskLogin', () => {
     expect(ready.value).toBe(true)
     expect(auth.enterDeskLogin).toHaveBeenLastCalledWith('t1', expect.any(Function))
     expect(useDeskLoginControls().keptUntil.value).not.toBeNull()
+    expect(deskSeatId.value).toBe('desk-1')
     await vi.advanceTimersByTimeAsync(50 * MIN)
     expect(auth.enterDeskLogin).toHaveBeenLastCalledWith('t2', expect.any(Function))
   })
@@ -70,6 +73,7 @@ describe('useDeskLogin', () => {
     expect(api.flag).toBe(false)
     expect(auth.leaveDeskLogin).toHaveBeenCalledTimes(1)
     expect(useDeskLoginControls().keptUntil.value).toBeNull()
+    expect(deskSeatId.value).toBeNull()
   })
 
   it('★ 通信の失敗では捨てず、1 分後にやり直す', async () => {

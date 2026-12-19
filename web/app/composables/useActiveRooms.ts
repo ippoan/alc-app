@@ -38,6 +38,7 @@
  */
 import { DEV_DEVICE_MARK_EVENT, devSignalingToken, isDevDevice, lastDeviceId } from '~/utils/token-selection'
 import { kioskDeviceIdFromSub } from '~/utils/kiosk-remote'
+import { deskSeatId } from '~/utils/desk-session'
 import { isSysAdminScreenShareRoom } from '~/utils/it-tenko'
 
 /** 生存確認。signaling 側のアイドルタイムアウトより短く */
@@ -57,6 +58,8 @@ let connectGeneration = 0
 let subscribedAsDev = false
 /** 印の変化を聞く関数。最初の start() が入れ、最後の stop() が外す */
 let markListener!: () => void
+/** 名乗る席 (`deskSeatId`) の変化の見張り。最初の start() が入れ、最後の stop() が止める */
+let stopSeatWatch!: () => void
 
 export function useActiveRooms() {
   const config = useRuntimeConfig()
@@ -79,10 +82,10 @@ export function useActiveRooms() {
    * この席の運行管理者席の鍵の ID (`alarm-<指紋>`) を `seat=` で名乗る。signaling は、システム管理者の
    * 「テスト着信」がこの席を宛先にした部屋 (`seat-test-`) を、名乗った席の一覧にだけ出す。
    * 鍵の ID はこのブラウザで最後に取れた運行管理者席のトークンの sub (新しくは取りに行かない)。
-   * 一度も取れていない席は名乗らない
+   * 一度も取れていない席は名乗らない。点呼受付のログインを保っている PC は、その PC の席 (`deskSeatId`) を名乗る
    */
   function withSeat(query: string): string {
-    const seat = kioskDeviceIdFromSub(lastDeviceId('manager-device'))
+    const seat = deskSeatId.value ?? kioskDeviceIdFromSub(lastDeviceId('manager-device'))
     if (!seat) return query
     return `${query}${query ? '&' : '?'}seat=${encodeURIComponent(seat)}`
   }
@@ -210,6 +213,14 @@ export function useActiveRooms() {
     if (refCount > 1) return
     markListener = onDevMarkChanged
     window.addEventListener(DEV_DEVICE_MARK_EVENT, markListener)
+    // 最初に呼んだ画面が消えても続くよう、component から切り離す
+    const scope = effectScope(true)
+    scope.run(() => watch(deskSeatId, () => {
+      dropSocket()
+      connect()
+      void reload()
+    }))
+    stopSeatWatch = () => scope.stop()
     connect()
   }
 
@@ -220,6 +231,7 @@ export function useActiveRooms() {
     if (refCount > 0) return
 
     window.removeEventListener(DEV_DEVICE_MARK_EVENT, markListener)
+    stopSeatWatch()
     dropSocket()
   }
 

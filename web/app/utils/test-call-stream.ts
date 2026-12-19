@@ -25,6 +25,8 @@ export interface TestCallSeat {
   label: string | null
   /** 開発用の鍵 */
   dev: boolean
+  /** 鍵の席ではなく、点呼受付のログインを保っている PC (device_id は `desk-…`、label はログインしたアカウント) */
+  desk?: boolean
 }
 
 /** 宛先の席へのテスト着信の部屋 id (乱数は `_` を含まない。IT点呼 は頭に `it`) */

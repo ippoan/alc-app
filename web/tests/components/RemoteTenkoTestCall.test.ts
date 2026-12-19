@@ -143,6 +143,19 @@ describe('RemoteTenkoTestCall', () => {
     expect(find(w, 'test-call-status').text()).toBe('名前なし に着信中 (応答待ち)')
   })
 
+  it('★ ログインを覚えた PC をアカウントで出し、その PC を宛先に発信できる。「相手の画面を更新」は出さない', async () => {
+    const DESK = { device_id: 'desk-0123456789abcdef', label: 'user@example.com (LINE WORKS)', dev: false, desk: true }
+    api.listCamHostKeys.mockResolvedValue({ keys: [], seats: [SEAT, DESK] })
+    const w = await mountReady()
+    expect(find(w, 'test-call-seat').findAll('option').at(-1)!.text())
+      .toBe('user@example.com (LINE WORKS) / ログインを覚えた PC / ID desk-0123456789abcdef')
+    expect(find(w, 'test-call-page-update').exists()).toBe(true)
+    await startCall(w, 'desk-0123456789abcdef')
+    expect(rtc.connect.mock.calls[0]![1]).toBe('seat-test-desk-0123456789abcdef_r')
+    expect(find(w, 'test-call-page-update').exists()).toBe(false)
+    w.unmount()
+  })
+
   it('seats の無い古い応答は候補なし', async () => {
     api.listCamHostKeys.mockResolvedValue({ keys: [] })
     const w = await mountReady()

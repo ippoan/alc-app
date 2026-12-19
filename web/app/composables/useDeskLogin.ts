@@ -6,7 +6,7 @@
  * 移ったら手放し、今までどおりの共有 cookie のログインに戻る (他のアプリのログインも延ばさない)。
  */
 import { lineworksLoginUrl, saveLineworksAddress } from '~/utils/lineworks-login'
-import { endDeskSession, fetchDeskToken, hasDeskLoginFlag, setDeskLoginFlag } from '~/utils/desk-session'
+import { deskSeatId, endDeskSession, fetchDeskToken, hasDeskLoginFlag, setDeskLoginFlag } from '~/utils/desk-session'
 
 /** 切れる前に取り直す余裕 */
 const REFRESH_BEFORE_MS = 10 * 60 * 1000
@@ -35,7 +35,7 @@ export function useDeskLoginControls() {
     /** 保つのをやめる */
     end() {
       endDeskSession(config.public.authWorkerUrl as string)
-      keptUntil.value = null
+      keptUntil.value = deskSeatId.value = null
       leaveDeskLogin()
     },
   }
@@ -71,12 +71,13 @@ export function useDeskLogin(active: () => boolean) {
       if (!got) {
         // 朝になって切れた・終えられた
         setDeskLoginFlag(false)
-        keptUntil.value = null
+        keptUntil.value = deskSeatId.value = null
         leaveDeskLogin()
         return false
       }
       enterDeskLogin(got.token, refresh)
       keptUntil.value = got.sessionExpiresAtMs
+      deskSeatId.value = got.seatId
       // 朝の期限ちょうどにも確かめて、切れたらログインの案内に戻す
       const untilEnd = Math.max(got.sessionExpiresAtMs - Date.now(), 0) + 1000
       schedule(Math.min(got.ttlMs - REFRESH_BEFORE_MS, untilEnd))
@@ -99,7 +100,7 @@ export function useDeskLogin(active: () => boolean) {
     generation++
     clearTimeout(timer)
     inFlight = null
-    keptUntil.value = null
+    keptUntil.value = deskSeatId.value = null
     leaveDeskLogin()
   }
 
