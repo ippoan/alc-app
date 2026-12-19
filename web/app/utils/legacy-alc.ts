@@ -25,9 +25,9 @@ export const LEGACY_ALC_COLUMNS = [
   { label: '種別', index: 10 },
   { label: '社員コード', index: 1 },
   { label: '氏名', index: 2 },
+  { label: 'アルコール値', index: 5 },
   { label: '営業所', index: 3 },
   { label: '業務前/後', index: 4 },
-  { label: 'アルコール値', index: 5 },
   { label: '判定', index: 6 },
   { label: '点呼時刻', index: 7 },
   { label: '点呼者', index: 8 },
@@ -228,7 +228,10 @@ export function fitLegacyAlcRows(rows: LegacyAlcRow[], maxLength: number): { row
   return { rows: rows.slice(0, kept), dropped: rows.length - kept }
 }
 
-/** 返事を 1 つの表に合わせる (旧検知機の PC が 2 台以上のとき)。`errors` は読めなかった PC の理由 */
+/**
+ * 返事を 1 つの表に合わせる (旧検知機の PC が 2 台以上のとき)。別の返事に在る全く同じ行は足さない (同じ PC の 2 つの画面が
+ * 答えることがある)。`errors` は読めなかった PC の理由
+ */
 export function mergeLegacyAlcReplies(replies: readonly LegacyAlcReply[]): { result: LegacyAlcResult | null, errors: string[] } {
   const results: LegacyAlcResult[] = []
   const errors: string[] = []
@@ -240,7 +243,7 @@ export function mergeLegacyAlcReplies(replies: readonly LegacyAlcReply[]): { res
   if (!results.length) return { result: null, errors }
   return {
     result: {
-      rows: sortNewestFirst(results.flatMap(r => r.rows)),
+      rows: sortNewestFirst(withoutRepeatedRows(results.map(r => r.rows))),
       unreadable: results.reduce((n, r) => n + r.unreadable, 0),
       skipped: results.flatMap(r => r.skipped),
       failures: results.flatMap(r => r.failures ?? []),
@@ -250,6 +253,16 @@ export function mergeLegacyAlcReplies(replies: readonly LegacyAlcReply[]): { res
     },
     errors,
   }
+}
+
+/** 前の表に在る行を除いて並べる。1 つの表の中の同じ行はそのまま (表に出さない列が違う別々の記録) */
+function withoutRepeatedRows(tables: readonly LegacyAlcRow[][]): LegacyAlcRow[] {
+  const seen = new Set<string>()
+  return tables.flatMap((rows) => {
+    const fresh = rows.filter(r => !seen.has(JSON.stringify(r)))
+    for (const r of rows) seen.add(JSON.stringify(r))
+    return fresh
+  })
 }
 
 /** 読めなかったファイルの文言。無ければ空 */

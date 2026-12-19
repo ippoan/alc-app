@@ -8,13 +8,15 @@ import ManagerSeatRemoteHost from '~/components/ManagerSeatRemoteHost.vue'
 import { saveLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
-const { reportKioskCommandResult, reportVeinFleet, loadVeinModuleEntries } = vi.hoisted(() => ({
+const { reportLegacyAlcSource, reportKioskCommandResult, reportVeinFleet, loadVeinModuleEntries } = vi.hoisted(() => ({
+  reportLegacyAlcSource: vi.fn(),
   reportKioskCommandResult: vi.fn(),
   reportVeinFleet: vi.fn(),
   loadVeinModuleEntries: vi.fn(),
 }))
 vi.mock('~/utils/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
+  reportLegacyAlcSource,
   reportKioskCommandResult,
   reportVeinFleet,
 }))
@@ -23,10 +25,10 @@ vi.mock('~/utils/vein-db', async (importOriginal) => ({
   loadVeinModuleEntries,
 }))
 
-const requestExtension = vi.hoisted(() => vi.fn())
+const askExtension = vi.hoisted(() => vi.fn())
 vi.mock('~/utils/alc-cam-extension', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/alc-cam-extension')>()),
-  requestExtension,
+  askExtension,
 }))
 
 const timecardWatch = vi.hoisted(() => vi.fn())
@@ -42,7 +44,7 @@ const SEAT_JWT = `h.${btoa(JSON.stringify({ sub: 'alarm:0123456789abcdef', dev_d
 const managerToken = vi.hoisted(() => ({ getManagerJwt: vi.fn() }))
 mockNuxtImport('useManagerDeviceToken', () => () => managerToken)
 
-const watchHandle = vi.hoisted(() => ({ connect: vi.fn(async () => {}), stop: vi.fn() }))
+const watchHandle = vi.hoisted(() => ({ connect: vi.fn(async () => {}), stop: vi.fn(), isConnected: null as unknown as { value: boolean } }))
 interface WatchOptions {
   getToken: () => unknown
   onKioskCommand: (data: unknown) => void
@@ -56,6 +58,7 @@ describe('ManagerSeatRemoteHost', () => {
     vi.clearAllMocks()
     localStorage.setItem('alc-kiosk-remote', '1')
     vein.isConnected = ref(false)
+    watchHandle.isConnected = ref(false)
     timecardWatch.mockReturnValue(watchHandle)
     managerToken.getManagerJwt.mockResolvedValue(SEAT_JWT)
     reportKioskCommandResult.mockResolvedValue(undefined)
@@ -203,7 +206,7 @@ describe('ManagerSeatRemoteHost', () => {
     const legacyRead = { type: 'kiosk_command', id: 'l1', device_id: '*', op: 'legacy_alc_read', args: {} }
     beforeEach(async () => {
       localStorage.removeItem('alc-kiosk-remote')
-      requestExtension.mockResolvedValue({ ok: true, files: [], skipped: [] })
+      askExtension.mockResolvedValue({ kind: 'reply', reply: { ok: true, files: [], skipped: [] } })
       await saveLegacyAlcDirs(['', ''])
     })
     afterEach(async () => { await saveLegacyAlcDirs(['', '']) })
@@ -220,8 +223,33 @@ describe('ManagerSeatRemoteHost', () => {
       expect(watchHandle.connect).toHaveBeenCalledTimes(1)
       watchOptions().onKioskCommand(legacyRead)
       await flushPromises()
-      expect(requestExtension).toHaveBeenLastCalledWith({ type: 'legacy_alc_read', dir: 'Y:\\other' }, expect.any(Number))
+      expect(askExtension).toHaveBeenLastCalledWith({ type: 'legacy_alc_read', dir: 'Y:\\other' }, expect.any(Number))
       expect(reportKioskCommandResult).toHaveBeenLastCalledWith('l1', expect.objectContaining({ done: true, ok: true, op: 'legacy_alc_read' }), 'manager-device')
+      wrapper.unmount()
+    })
+
+    it('★ 設定済みの PC は、購読がつながったら自動で「在る」と知らせる。空にして保存したら「やめた」を知らせる', async () => {
+      reportLegacyAlcSource.mockResolvedValue(undefined)
+      await saveLegacyAlcDirs(['', 'X:\\sample'])
+      const wrapper = await mountSuspended(ManagerSeatRemoteHost, { props: { seat: false } })
+      expect(reportLegacyAlcSource).not.toHaveBeenCalled()
+      watchHandle.isConnected.value = true
+      await flushPromises()
+      expect(reportLegacyAlcSource.mock.calls).toEqual([[true]])
+      await saveLegacyAlcDirs(['', ''])
+      await flushPromises()
+      expect(reportLegacyAlcSource).toHaveBeenLastCalledWith(false)
+      wrapper.unmount()
+    })
+
+    it('★ 「やめた」を知らせ損ねた PC は、フォルダが無くても次に席の画面を開いたとき購読を張って知らせる', async () => {
+      localStorage.setItem('alc-legacy-alc-told', '1')
+      reportLegacyAlcSource.mockResolvedValue(undefined)
+      const wrapper = await mountSuspended(ManagerSeatRemoteHost, { props: { seat: true } })
+      expect(watchHandle.connect).toHaveBeenCalledTimes(1)
+      watchHandle.isConnected.value = true
+      await flushPromises()
+      expect(reportLegacyAlcSource.mock.calls).toEqual([[false]])
       wrapper.unmount()
     })
 

@@ -838,6 +838,7 @@ describe('DeviceSettings — 端末登録リセット', () => {
   it('2 タップ目で、IT点呼 の受け画面が席に覚えさせた運行管理者の id と、運行管理者の入口の控えも消す (Refs ippoan/alc-app#387, #1114)', async () => {
     localStorage.setItem('alc_it_tenko_manager_id', 'mgr-1')
     localStorage.setItem('alc_last_gate_manager_id', 'mgr-2')
+    localStorage.setItem('alc-legacy-alc-present', '1')
     const wrapper = await mountDeviceSettings()
     const resetButton = () => wrapper.findAll('button').find(b => b.text().includes('リセット'))!
 
@@ -850,6 +851,7 @@ describe('DeviceSettings — 端末登録リセット', () => {
     await resetButton().trigger('click')
     expect(localStorage.getItem('alc_it_tenko_manager_id')).toBeNull()
     expect(localStorage.getItem('alc_last_gate_manager_id')).toBeNull()
+    expect(localStorage.getItem('alc-legacy-alc-present')).toBeNull()
     wrapper.unmount()
   })
 })

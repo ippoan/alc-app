@@ -5,11 +5,17 @@ import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { ref } from 'vue'
 import LegacyAlcRecords from '~/components/LegacyAlcRecords.vue'
 
-const { fetchLegacyAlcReplies, saveLegacyAlcDirs, getEmployees } = vi.hoisted(() => ({ fetchLegacyAlcReplies: vi.fn(), saveLegacyAlcDirs: vi.fn(), getEmployees: vi.fn() }))
+const { answerLegacyAlcRead, extensionSendMessage, fetchLegacyAlcReplies, saveLegacyAlcDirs, saveLegacyAlcDir, pickLegacyAlcDir, getEmployees } = vi.hoisted(() => ({
+  answerLegacyAlcRead: vi.fn(), extensionSendMessage: vi.fn(), fetchLegacyAlcReplies: vi.fn(), saveLegacyAlcDirs: vi.fn(), saveLegacyAlcDir: vi.fn(), pickLegacyAlcDir: vi.fn(), getEmployees: vi.fn(),
+}))
+/** 保存してあるフォルダ */
+const savedDirs = ref(['', ''])
+vi.mock('~/utils/alc-cam-extension', () => ({ extensionSendMessage }))
 vi.mock('~/utils/api', () => ({ getEmployees }))
 vi.mock('~/utils/legacy-alc-request', () => ({ fetchLegacyAlcReplies }))
 vi.mock('~/utils/legacy-alc-source', () => ({
-  LEGACY_ALC_DIR_LABELS: ['1 つ目のフォルダ', '2 つ目のフォルダ'], useLegacyAlcDirs: () => ({ value: ['X:\\sample', ''] }), saveLegacyAlcDirs,
+  answerLegacyAlcRead, extensionStoppedMessage: (whose: string) => `${whose} の拡張が動いていません`, hasLegacyAlcDir: (d: string[]) => d.some(Boolean),
+  LEGACY_ALC_DIR_LABELS: ['1 つ目のフォルダ', '2 つ目のフォルダ'], useLegacyAlcDirs: () => savedDirs, saveLegacyAlcDirs, saveLegacyAlcDir, pickLegacyAlcDir,
 }))
 const found = ref<boolean | null>(null)
 mockNuxtImport('useCamExtension', () => () => ({ found }))
@@ -37,6 +43,9 @@ beforeEach(() => {
   found.value = null
   fetchLegacyAlcReplies.mockResolvedValue([ok([])])
   getEmployees.mockResolvedValue([])
+  savedDirs.value = ['', '']
+  extensionSendMessage.mockReturnValue(() => {})
+  answerLegacyAlcRead.mockResolvedValue(ok([]))
 })
 
 describe('記録の表', () => {
@@ -44,12 +53,13 @@ describe('記録の表', () => {
     fetchLegacyAlcReplies.mockResolvedValue([ok([row('10:00'), row('09:00', '0.120'), row('08:00', '')])])
     const w = await mount()
     expect(w.findAll('th').map(t => t.text())).toEqual([
-      '測定日時', '種別', '社員コード', '氏名', '営業所', '業務前/後', 'アルコール値', '判定', '点呼時刻', '点呼者', '指示事項',
+      '測定日時', '種別', '社員コード', '氏名', 'アルコール値', '営業所', '業務前/後', '判定', '点呼時刻', '点呼者', '指示事項',
     ])
     const rows = w.findAll(id('row')).map(r => r.findAll('td'))
-    const [at, ...rest] = row('10:00')
-    expect(rows[0]!.map(t => t.text())).toEqual([at, 'IT点呼', ...rest.slice(0, -1)])
-    expect(rows.map(r => [r[6]!.text(), r[6]!.classes().includes('text-red-600')]))
+    expect(rows[0]!.map(t => t.text())).toEqual([
+      '2026/12/18 10:00', 'IT点呼', '1001', '見本太郎', '0.000', '見本営業所', '業務前', 'OK', '08:10', '点呼花子', '安全運転',
+    ])
+    expect(rows.map(r => [r[4]!.text(), r[4]!.classes().includes('text-red-600')]))
       .toEqual([['0.000', false], ['0.120', true], ['値なし', true]])
     expect(rows[1]!.filter(t => t.classes().includes('text-red-600'))).toHaveLength(1)
     expect(w.find(id('read-at')).text()).toBe('読み取った時刻: 2026-12-19 08:10:00')
@@ -102,7 +112,8 @@ describe('記録の表', () => {
     expect(w.findAll(`${id('date')} option`).map(o => o.text())).toEqual(['日付: 全部', '2026/12/18', '2026/12/17'])
     await w.find(id('kind')).setValue('点検')
     expect(codes()).toEqual(['99999999'])
-    expect(w.find(id('row')).findAll('td')[6]!.classes()).not.toContain('text-red-600')
+    expect(w.find(id('row')).findAll('td')[4]!.text()).toBe('0.250')
+    expect(w.find(id('row')).findAll('td')[4]!.classes()).not.toContain('text-red-600')
     await w.find(id('kind')).setValue('')
     await w.find(id('date')).setValue('2026/12/17')
     expect(codes()).toEqual(['2002'])
@@ -169,7 +180,7 @@ describe('記録の表', () => {
     expect(w.find(id('error')).exists()).toBe(false)
 
     for (const [fail, text] of [
-      [() => fetchLegacyAlcReplies.mockResolvedValueOnce([failed]), '旧検知機の PC で記録を読めませんでした: 拡張の更新を待ってください'],
+      [() => fetchLegacyAlcReplies.mockResolvedValueOnce([failed]), '記録を読めませんでした: 拡張の更新を待ってください'],
       [() => fetchLegacyAlcReplies.mockRejectedValueOnce(Object.assign(new Error('API エラー'), { status: 500 })), '旧検知機の記録を取得できませんでした (500)'],
       [() => fetchLegacyAlcReplies.mockRejectedValueOnce(null), '旧検知機の記録を取得できませんでした'],
     ] as const) {
@@ -182,8 +193,106 @@ describe('記録の表', () => {
   })
 })
 
+describe('★ フォルダを保存した PC では、自分の拡張から直接読む', () => {
+  beforeEach(() => {
+    savedDirs.value = ['X:\\sample', '']
+    answerLegacyAlcRead.mockResolvedValue(ok([row('10:00')]))
+    fetchLegacyAlcReplies.mockRejectedValue(new Error('旧検知機の PC とつながりません'))
+  })
+  const title = (w: Wrapper) => w.find(id('title')).text()
+
+  it.each([
+    ['recorder が 404', new Error('旧検知機の PC とつながりません')],
+    ['席の鍵が無い', new Error('この席の端末を確認できませんでした')],
+    ['サーバーの失敗', Object.assign(new Error('x'), { status: 500 })],
+  ])('★ %sでも自分の記録は出て、エラーは出さない', async (_name, e) => {
+    fetchLegacyAlcReplies.mockRejectedValue(e)
+    const w = await mount()
+    expect(answerLegacyAlcRead.mock.calls).toEqual([[['X:\\sample', ''], 'direct']])
+    expect(w.findAll(id('row'))).toHaveLength(1)
+    expect(title(w)).toBe('この PC の記録 (直近 7 日)')
+    expect(w.find(id('error')).exists()).toBe(false)
+    expect(w.find(id('loading')).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 自分の分を先に出し、ほかの PC の分が届いたら足す。待っている間も「更新」は押せる', async () => {
+    let own!: (v: unknown) => void
+    let others!: (v: unknown) => void
+    answerLegacyAlcRead.mockReturnValue(new Promise((r) => { own = r }))
+    fetchLegacyAlcReplies.mockReturnValue(new Promise((r) => { others = r }))
+    const w = await mount()
+    expect(w.find(id('loading')).text()).toBe('この PC のフォルダから読み込んでいます')
+    expect(fetchLegacyAlcReplies).not.toHaveBeenCalled()
+    own(ok([row('10:00')]))
+    await flushPromises()
+    expect(w.findAll(id('row'))).toHaveLength(1)
+    expect(w.find(id('loading')).exists()).toBe(false)
+    expect(w.find(id('reload')).attributes('disabled')).toBeUndefined()
+    others([ok([row('10:00'), row('09:00', '0.000', '試験次郎', '2002')])])
+    await flushPromises()
+    expect(w.findAll(id('row'))).toHaveLength(2)
+    expect(title(w)).toBe('この PC とほかの旧検知機の PC の記録 (直近 7 日)')
+    w.unmount()
+  })
+
+  it('★ 「更新」を押し直したら、前の回の遅れた返事は捨てる', async () => {
+    let late!: (v: unknown) => void
+    fetchLegacyAlcReplies.mockReturnValueOnce(new Promise((r) => { late = r }))
+    const w = await mount()
+    await reload(w)
+    late([ok([row('01:00', '0.000', '前の回', '9')])])
+    await flushPromises()
+    expect(w.findAll(id('row'))).toHaveLength(1)
+    expect((fetchLegacyAlcReplies.mock.calls[0]![0] as () => boolean)()).toBe(true)
+    expect((fetchLegacyAlcReplies.mock.calls[1]![0] as () => boolean)()).toBe(false)
+    w.unmount()
+  })
+
+  it('読んでいる間にタブを離れたら、ほかの PC には頼まない', async () => {
+    let own!: (v: unknown) => void
+    answerLegacyAlcRead.mockReturnValue(new Promise((r) => { own = r }))
+    const w = await mount()
+    w.unmount()
+    own(ok([]))
+    await flushPromises()
+    expect(fetchLegacyAlcReplies).not.toHaveBeenCalled()
+  })
+
+  it('★ 自分の拡張が読めなければ直し方を出す。動き直したら「更新」で元どおり読める', async () => {
+    extensionSendMessage.mockReturnValue(null)
+    answerLegacyAlcRead.mockResolvedValueOnce({ done: true, ok: false, reason: 'この PC の拡張が動いていません' })
+    const w = await mount()
+    expect(w.find(id('error')).text()).toBe('記録を読めませんでした: この PC の拡張が動いていません')
+    expect(w.find(id('extension-stopped')).text()).toBe('この PC の拡張が動いていません')
+    expect(w.findAll(id('dir'))).toHaveLength(2)
+    extensionSendMessage.mockReturnValue(() => {})
+    await reload(w)
+    expect(w.find(id('error')).exists()).toBe(false)
+    expect(w.find(id('extension-stopped')).exists()).toBe(false)
+    expect(w.findAll(id('row'))).toHaveLength(1)
+    w.unmount()
+  })
+
+  it('★ 拡張が答えなくなっても設定欄は残り、案内を添える。答えれば案内は消える', async () => {
+    const w = await mount()
+    expect(w.find(id('setup')).exists()).toBe(true)
+    expect(w.find(id('extension-stopped')).exists()).toBe(false)
+    found.value = false
+    await w.vm.$nextTick()
+    expect(w.find(id('extension-stopped')).exists()).toBe(true)
+    found.value = true
+    await w.vm.$nextTick()
+    expect(w.find(id('extension-stopped')).exists()).toBe(false)
+    w.unmount()
+  })
+})
+
 describe('この PC の旧検知機のフォルダ', () => {
-  it('★ 拡張が見つかった PC にだけ出し、返事が 1 回途切れても消さない', async () => {
+  // 拡張が見つかった PC。1 つ目の欄に保存済みの場所が入っている
+  const withSavedDir = () => { savedDirs.value = ['X:\\sample', ''] }
+
+  it('★ フォルダの無い PC では、拡張が見つかったときにだけ出し、返事が 1 回途切れても消さない', async () => {
     const w = await mount()
     expect(w.find(id('setup')).exists()).toBe(false)
     found.value = false
@@ -191,7 +300,7 @@ describe('この PC の旧検知機のフォルダ', () => {
     expect(w.find(id('setup')).exists()).toBe(false)
     found.value = true
     await w.vm.$nextTick()
-    expect(w.findAll(id('dir')).map(d => (d.element as HTMLInputElement).value)).toEqual(['X:\\sample', ''])
+    expect(w.findAll(id('dir')).map(d => (d.element as HTMLInputElement).value)).toEqual(['', ''])
     expect(w.find(id('setup')).text()).toContain('tdata と tdata_old が入っているフォルダ')
     expect(w.find(id('setup')).text()).toContain('20261219.dat や 20261218.datr')
     found.value = false
@@ -201,20 +310,86 @@ describe('この PC の旧検知機のフォルダ', () => {
   })
 
   it('★ 2 つとも渡して保存し、結果をフォルダごとに出す', async () => {
+    withSavedDir()
     const w = await mount()
     found.value = true
     await w.vm.$nextTick()
-    saveLegacyAlcDirs.mockResolvedValue({ message: '保存しました', folders: [
-      { label: '1 つ目のフォルダ', ok: true, message: '7 本読めました' }, { label: '2 つ目のフォルダ', ok: false, message: '拡張の更新を待ってください' },
-    ] })
-    await w.findAll(id('dir'))[1]!.setValue('Y:\\other')
+    saveLegacyAlcDirs.mockImplementation(async () => {
+      savedDirs.value = ['X:\\sample', 'Y:\\other']
+      return { message: '保存しました', folders: [
+        { label: '1 つ目のフォルダ', ok: true, message: '7 本読めました' }, { label: '2 つ目のフォルダ', ok: false, message: '拡張の更新を待ってください' },
+      ] }
+    })
+    await w.findAll(id('dir'))[1]!.setValue('"Y:\\other"')
     await w.find(`${id('setup')} form`).trigger('submit')
     await flushPromises()
-    expect(saveLegacyAlcDirs).toHaveBeenCalledWith(['X:\\sample', 'Y:\\other'])
+    expect(saveLegacyAlcDirs).toHaveBeenCalledWith(['X:\\sample', '"Y:\\other"'])
+    // 欄には実際に保存した場所が出る
+    expect((w.findAll(id('dir'))[1]!.element as HTMLInputElement).value).toBe('Y:\\other')
     expect(w.find(id('save-result')).text()).toContain('保存しました')
     expect(w.findAll(id('save-folder')).map(f => [f.text(), f.classes()[0]])).toEqual([
       ['1 つ目のフォルダ: 7 本読めました', 'text-green-700'], ['2 つ目のフォルダ: 拡張の更新を待ってください', 'text-red-600'],
     ])
     w.unmount()
+  })
+
+  describe('フォルダを選ぶ窓', () => {
+    async function openSetup() {
+      withSavedDir()
+      const w = await mount()
+      found.value = true
+      await w.vm.$nextTick()
+      return w
+    }
+    const values = (w: Wrapper) => w.findAll(id('dir')).map(d => (d.element as HTMLInputElement).value)
+
+    it('★ 選んだ欄だけをそのまま保存して結果を出す。もう片方の、保存していない文字は残すだけで保存しない', async () => {
+      const w = await openSetup()
+      await w.findAll(id('dir'))[0]!.setValue('打ちかけ')
+      pickLegacyAlcDir.mockResolvedValue({ ok: true, dir: 'Y:\\picked' })
+      saveLegacyAlcDir.mockResolvedValue({ message: '保存しました', folders: [{ label: '2 つ目のフォルダ', ok: true, message: '7 本読めました' }] })
+      await w.findAll(id('pick'))[1]!.trigger('click')
+      await flushPromises()
+      expect(pickLegacyAlcDir).toHaveBeenCalledWith('')
+      expect(saveLegacyAlcDir.mock.calls).toEqual([[1, 'Y:\\picked']])
+      expect(saveLegacyAlcDirs).not.toHaveBeenCalled()
+      expect(values(w)).toEqual(['打ちかけ', 'Y:\\picked'])
+      expect(w.find(id('save-folder')).text()).toBe('2 つ目のフォルダ: 7 本読めました')
+      w.unmount()
+    })
+
+    it('★ 窓を出している間は全部押せず、案内を出す。取り消したら何も変えない', async () => {
+      const w = await openSetup()
+      let close!: (v: unknown) => void
+      pickLegacyAlcDir.mockReturnValue(new Promise((r) => { close = r }))
+      await w.findAll(id('pick'))[0]!.trigger('click')
+      expect(pickLegacyAlcDir).toHaveBeenCalledWith('X:\\sample')
+      const controls = () => [...w.findAll(id('pick')), ...w.findAll(id('dir')), w.find(id('save'))].map(c => c.attributes('disabled') !== undefined)
+      expect(controls()).toEqual([true, true, true, true, true])
+      expect(w.find(id('picking')).text()).toBe('フォルダを選ぶ窓を開いています。見えないときは Chrome の後ろを確かめてください')
+      close({ ok: true, dir: null })
+      await flushPromises()
+      expect(controls()).toEqual([false, false, false, false, false])
+      expect(w.find(id('picking')).exists()).toBe(false)
+      expect(values(w)).toEqual(['X:\\sample', ''])
+      expect(saveLegacyAlcDir).not.toHaveBeenCalled()
+      expect(w.find(id('save-result')).exists()).toBe(false)
+      w.unmount()
+    })
+
+    it('★ 選べなければ理由を出して何も変えない。入力して保存すれば消える', async () => {
+      const w = await openSetup()
+      pickLegacyAlcDir.mockResolvedValue({ ok: false, error: '拡張の更新を待ってください。場所を入力して保存することもできます' })
+      await w.findAll(id('pick'))[0]!.trigger('click')
+      await flushPromises()
+      expect(w.find(id('pick-error')).text()).toBe('拡張の更新を待ってください。場所を入力して保存することもできます')
+      expect(saveLegacyAlcDir).not.toHaveBeenCalled()
+      expect(values(w)).toEqual(['X:\\sample', ''])
+      saveLegacyAlcDirs.mockResolvedValue({ message: '保存しました', folders: [] })
+      await w.find(`${id('setup')} form`).trigger('submit')
+      await flushPromises()
+      expect(w.find(id('pick-error')).exists()).toBe(false)
+      w.unmount()
+    })
   })
 })

@@ -577,6 +577,14 @@ path = "app/utils/last-gate-manager.ts"
 branches = true
 
 [[files]]
+path = "app/composables/useLegacyAlcPresence.ts"
+branches = true
+
+[[files]]
+path = "app/composables/useLegacyAlcSourceReport.ts"
+branches = true
+
+[[files]]
 path = "app/utils/legacy-alc.ts"
 branches = true
 

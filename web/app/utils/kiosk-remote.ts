@@ -33,6 +33,7 @@ import { holdVeinAuto } from '~/composables/useVeinSerial'
 import { holdReloadWhile, useKioskScreen } from '~/composables/useKioskScreen'
 import type { AppUpdateApplyNowResult } from '~/utils/app-update-gate'
 import { LEGACY_ALC_READ_OP } from '~/utils/legacy-alc'
+import { isOwnLegacyAlcRequest } from '~/utils/legacy-alc-request'
 import { answerLegacyAlcRead, hasLegacyAlcDir, type LegacyAlcDirs } from '~/utils/legacy-alc-source'
 
 /** 本番の端末でも (端末設定に関係なく) 受ける、読むだけの op (Refs ippoan/alc-app#813) */
@@ -477,10 +478,14 @@ export async function respondToKioskCommand(data: unknown, deps: {
     // 全端末に届くので、フォルダの無い席とキオスクは黙って捨てる (返事をすると見る側が待つ相手を間違える)
     const dirs = deps.legacyAlcDirs?.()
     if (!dirs || !hasLegacyAlcDir(dirs) || (!toMe && cmd.device_id !== '*')) return
+    if (await isOwnLegacyAlcRequest(cmd.id)) {
+      console.log(`[kiosk-remote] 見送り id=${cmd.id} この画面が出した依頼`)
+      return
+    }
     await reply(async () => {
       // 読み始めたことを先に知らせる (見る側は、知らせた PC 全部の返事が揃うのを待つ)
       await send({ done: false, op: cmd.op }).catch(() => {})
-      return { op: cmd.op, ...await answerLegacyAlcRead(dirs) }
+      return { op: cmd.op, ...await answerLegacyAlcRead(dirs, 'relay') }
     })
     return
   }

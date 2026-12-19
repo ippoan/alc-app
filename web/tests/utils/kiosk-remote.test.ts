@@ -4,7 +4,8 @@ import { effectScope, ref } from 'vue'
 import { readReloadContext, resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 
 const prep = vi.hoisted(() => ({ prepare: vi.fn(), identify: vi.fn(), study: vi.fn(), relearn: vi.fn(), match: vi.fn(), prune: vi.fn(), screen: vi.fn() }))
-const { answerLegacyAlcRead } = vi.hoisted(() => ({ answerLegacyAlcRead: vi.fn() }))
+const { answerLegacyAlcRead, isOwnLegacyAlcRequest } = vi.hoisted(() => ({ answerLegacyAlcRead: vi.fn(), isOwnLegacyAlcRequest: vi.fn(async (_id: string) => false) }))
+vi.mock('~/utils/legacy-alc-request', () => ({ isOwnLegacyAlcRequest }))
 vi.mock('~/utils/legacy-alc-source', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/legacy-alc-source')>()),
   answerLegacyAlcRead,
@@ -629,12 +630,21 @@ describe('respondToKioskCommand', () => {
         answerLegacyAlcRead.mockClear()
         const d = seat()
         await respondToKioskCommand(read(to), d)
-        expect(answerLegacyAlcRead.mock.calls).toEqual([[['', 'X:\\sample']]])
+        expect(answerLegacyAlcRead.mock.calls).toEqual([[['', 'X:\\sample'], 'relay']])
         expect(d.report.mock.calls).toEqual([
           ['c1', { done: false, op: 'legacy_alc_read' }],
           ['c1', { op: 'legacy_alc_read', done: true, ok: false, reason: '読めません' }],
         ])
       }
+    })
+
+    it('★ この画面が出した依頼には答えない (自分の記録は直接読むので、二重に読まない)', async () => {
+      isOwnLegacyAlcRequest.mockResolvedValueOnce(true)
+      const d = seat()
+      await respondToKioskCommand(read(), d)
+      expect(isOwnLegacyAlcRequest).toHaveBeenLastCalledWith('c1')
+      expect(answerLegacyAlcRead).not.toHaveBeenCalled()
+      expect(d.report).not.toHaveBeenCalled()
     })
 
     it('「読み始めた」が送れなくても答える', async () => {

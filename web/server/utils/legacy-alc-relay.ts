@@ -5,6 +5,9 @@
  * 流れ: 見る側 `POST /api/legacy-alc/read` → recorder の `kiosk-command` (宛先 `*`) → フォルダを設定した
  * 運行管理者席の画面だけが読んで `POST /api/kiosk-remote/result` → 見る側が `GET /api/legacy-alc/read/:commandId`。
  * 記録はどこにも保存しない。返事は recorder に一時的に載り、渡したら消す。
+ *
+ * 見える範囲 (テナントごと。同じテナントの中の会社・営業所では分かれない) とタブを隠す条件は、
+ * `app/components/ManagerDashboard.vue` のタブの定義の所に書いてある。
  */
 import type { FirmwareAccess } from './firmware-relay'
 import type { Forward, IntrospectClaims } from './print-relay'
@@ -22,6 +25,33 @@ export function decideLegacyAlcAccess(claims: IntrospectClaims): FirmwareAccess 
     return { ok: false, status: 403, message: '旧検知機の記録は運行管理者と管理者のみ見られます' }
   }
   return { ok: true, tenantId: claims.tenant_id }
+}
+
+/** 「旧検知機の PC が在る」を書いてよいか: **運行管理者席の鍵だけ** (管理者の token では書けない) */
+export function decideLegacyAlcSourceAccess(claims: IntrospectClaims): FirmwareAccess {
+  const access = decideLegacyAlcAccess(claims)
+  if (access.ok && claims.role !== 'device-tenko-manager') {
+    return { ok: false, status: 403, message: '運行管理者席の鍵で送ってください' }
+  }
+  return access
+}
+
+/** recorder `/tenants/:t/legacy-alc-source` への forward request。`report` を渡したら書き込み、無ければ在るかを読む */
+export function buildLegacyAlcSourceForward(input: {
+  sharedSecret: string
+  tenantId: string
+  report?: { device_id: string, present: boolean }
+}): Forward {
+  const url = `${RECORDER_BASE}/tenants/${encodeURIComponent(input.tenantId)}/legacy-alc-source`
+  if (!input.report) return { url, init: { method: 'GET', headers: { Authorization: input.sharedSecret } } }
+  return {
+    url,
+    init: {
+      method: 'POST',
+      headers: { 'Authorization': input.sharedSecret, 'Content-Type': 'application/json' },
+      body: JSON.stringify(input.report),
+    },
+  }
 }
 
 /** recorder `POST /tenants/:t/kiosk-command` への forward request (op・宛先・args は固定) */

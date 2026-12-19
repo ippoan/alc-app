@@ -3007,6 +3007,56 @@ async function commandResult(tenantId: string, id: string) {
   });
 }
 
+describe("旧アルコール検知機の PC が在るか (legacy-alc-source。Refs ippoan/alc-app#1114)", () => {
+  const call = (tenant: string, body?: unknown, auth: string | null = SHARED_SECRET) =>
+    SELF.fetch(`${BASE}/tenants/${tenant}/legacy-alc-source`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json", ...(auth ? { Authorization: auth } : {}) },
+      ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
+    });
+  const present = async (tenant: string) => (await (await call(tenant)).json()) as unknown;
+
+  it("★ 知らせた端末が 1 台でも在れば present。全部やめたら消える。別テナントには見えず、端末の一覧は返さない", async () => {
+    expect(await present("tenant-las-1")).toEqual({ present: false });
+    for (const device_id of ["alarm-a", "alarm-b"]) {
+      expect((await call("tenant-las-1", { device_id, present: true })).status).toBe(200);
+    }
+    expect(await present("tenant-las-1")).toEqual({ present: true });
+    expect(await present("tenant-las-2")).toEqual({ present: false });
+    await call("tenant-las-1", { device_id: "alarm-a", present: false });
+    expect(await present("tenant-las-1")).toEqual({ present: true });
+    await call("tenant-las-1", { device_id: "alarm-b", present: false });
+    await call("tenant-las-1", { device_id: "alarm-none", present: false });
+    expect(await present("tenant-las-1")).toEqual({ present: false });
+  });
+
+  it("★ 持つのは端末の id と時刻だけ。90 日知らせが無い端末は数えない", async () => {
+    const tenant = "tenant-las-3";
+    const before = Date.now();
+    await call(tenant, { device_id: "alarm-a", present: true, dir: "X", name: "x" });
+    const DAY = 24 * 60 * 60 * 1000;
+    const age = (ms: number) =>
+      runInDurableObject(hubStub(env, tenant), (_i, state) =>
+        state.storage.put("legacy-alc-src:alarm-a", { device_id: "alarm-a", reported_at_ms: Date.now() - ms }));
+    const saved = await runInDurableObject(hubStub(env, tenant), (_i, state) => state.storage.get<{ reported_at_ms: number }>("legacy-alc-src:alarm-a"));
+    expect(Object.keys(saved!).sort()).toEqual(["device_id", "reported_at_ms"]);
+    expect(saved!.reported_at_ms).toBeGreaterThanOrEqual(before);
+    await age(89 * DAY);
+    expect(await present(tenant)).toEqual({ present: true });
+    await age(91 * DAY);
+    expect(await present(tenant)).toEqual({ present: false });
+  });
+
+  it("内部の秘密が無ければ 401、形が外れていれば 400", async () => {
+    expect((await call("tenant-las-4", undefined, null)).status).toBe(401);
+    expect((await call("tenant-las-4", { device_id: "alarm-a", present: true }, "wrong")).status).toBe(401);
+    for (const bad of ["{", "null", { present: true }, { device_id: "a b", present: true }, { device_id: "alarm-a" }]) {
+      expect((await call("tenant-las-4", bad)).status).toBe(400);
+    }
+    expect(await present("tenant-las-4")).toEqual({ present: false });
+  });
+});
+
 describe("kiosk-command の命令・返事", () => {
   it("★ 命令はキオスクの購読にだけ届き、宛先の端末の返事だけを保存する", async () => {
     const { ws: kioskWs } = await connectWatcher("kiosk-token-vein");

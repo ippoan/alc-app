@@ -1,11 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import ManagerDashboard from '~/components/ManagerDashboard.vue'
+import { saveLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { noteDeviceToken } from '~/utils/token-selection'
 import { devDeviceJwt } from '../helpers/dummy-jwt'
 
 // 「点呼」と「点呼記録」のタブを 1 つにまとめる (Refs #238, ippoan/alc-app-s3#135)。
 // 既定タブ ('tenko') が使う TenkoDashboardSummary / TenkoSessionMonitor が呼ぶ分だけ mock する。
+
+const getLegacyAlcSource = vi.hoisted(() => vi.fn(async (): Promise<{ present: boolean }> => ({ present: false })))
+// 旧検知機のフォルダの設定は拡張に読ませる (ここでは返事なし)
+vi.mock('~/utils/alc-cam-extension', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/alc-cam-extension')>()), askExtension: async () => ({ kind: 'absent' }),
+}))
 
 vi.mock('~/utils/api', () => ({
   getTenkoDashboard: vi.fn(async () => ({
@@ -18,6 +25,7 @@ vi.mock('~/utils/api', () => ({
   interruptTenkoSession: vi.fn(),
   resumeTenkoSession: vi.fn(),
   cancelTenkoSession: vi.fn(),
+  getLegacyAlcSource: () => getLegacyAlcSource(),
 }))
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
@@ -94,7 +102,7 @@ describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
   const TABS_BEFORE = [
     '乗務員', '免許証', '点呼', '遠隔点呼', '画面共有', '予定管理',
     '健康基準', '故障記録', '携行品', '労働時間', 'タイムカード', 'デバイス管理',
-    'カメラ一覧', '拠点カメラの録画', '旧検知機', '録画データの取り出し', '同意の記録', '認証の履歴', '通知メール',
+    'カメラ一覧', '拠点カメラの録画', '録画データの取り出し', '同意の記録', '認証の履歴', '通知メール',
   ]
   const GUIDE_LABEL = 'IT点呼 の手順'
   const GuideStub = { name: 'ItTenkoGuide', template: '<div data-testid="it-guide" />' }
@@ -301,5 +309,72 @@ describe('ManagerDashboard — 点呼タブの設定マーク', () => {
     await flush()
     expect(wrapper.find('[data-testid="tenko-settings-toggle-stub"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+})
+
+// 旧検知機の無いテナントではタブを隠す (Refs ippoan/alc-app#1114)。出す条件 a〜c は ManagerDashboard.vue のタブの定義の所
+describe('ManagerDashboard — 「旧検知機」タブは要る所にだけ出す', () => {
+  const stubs = { LegacyAlcRecords: { template: '<div data-testid="legacy" />' } }
+  type Wrapper = Awaited<ReturnType<typeof mountSuspended>>
+  const labels = (w: Wrapper) => w.findAll('div.bg-blue-100 > button').map(b => b.text())
+  const active = (w: Wrapper) => w.findAll('div.bg-blue-100 > button').find(b => b.classes().includes('bg-white'))?.text()
+  async function open(initialTab?: string) {
+    const w = await mountSuspended(ManagerDashboard, { props: { initialTab }, global: { stubs } })
+    await flush()
+    await w.vm.$nextTick()
+    return w
+  }
+  beforeEach(async () => {
+    localStorage.clear()
+    await saveLegacyAlcDirs(['', ''])
+    getLegacyAlcSource.mockReset().mockResolvedValue({ present: false })
+  })
+
+  it('★ どれでもなければ出ない。既定のタブは点呼のまま', async () => {
+    const w = await open()
+    expect(labels(w)).not.toContain('旧検知機')
+    expect(active(w)).toBe('点呼')
+    w.unmount()
+  })
+
+  it('★ a. テナントに旧検知機の PC が在れば、拠点カメラの録画の隣に出る。取れるまでは出さない', async () => {
+    let answer!: (v: { present: boolean }) => void
+    getLegacyAlcSource.mockReturnValue(new Promise((r) => { answer = r }))
+    const w = await open()
+    expect(labels(w)).not.toContain('旧検知機')
+    answer({ present: true })
+    await flush()
+    expect(labels(w)[labels(w).indexOf('拠点カメラの録画') + 1]).toBe('旧検知機')
+    expect(active(w)).toBe('点呼')
+    w.unmount()
+  })
+
+  it('★ b. この PC にフォルダが保存してあれば出る', async () => {
+    await saveLegacyAlcDirs(['', 'X:\\sample'])
+    const w = await open()
+    expect(labels(w)).toContain('旧検知機')
+    w.unmount()
+    await saveLegacyAlcDirs(['', ''])
+  })
+
+  it('★ c. URL の tab=legacy_alc で開けば出て、その中身で開く。ほかのタブへ移っても、この画面の間は残る', async () => {
+    const w = await open('legacy_alc')
+    expect(active(w)).toBe('旧検知機')
+    expect(w.find('[data-testid="legacy"]').exists()).toBe(true)
+    await w.findAll('div.bg-blue-100 > button').find(b => b.text() === '点呼')!.trigger('click')
+    expect(labels(w)).toContain('旧検知機')
+    w.unmount()
+  })
+
+  it('★ 開いている間にフォルダを消しても、ほかのタブへ移るまでは隠さない', async () => {
+    await saveLegacyAlcDirs(['X:\\sample', ''])
+    const w = await open()
+    await w.findAll('div.bg-blue-100 > button').find(b => b.text() === '旧検知機')!.trigger('click')
+    await saveLegacyAlcDirs(['', ''])
+    await w.vm.$nextTick()
+    expect(active(w)).toBe('旧検知機')
+    await w.findAll('div.bg-blue-100 > button').find(b => b.text() === '点呼')!.trigger('click')
+    expect(labels(w)).not.toContain('旧検知機')
+    w.unmount()
   })
 })
