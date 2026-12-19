@@ -8,6 +8,7 @@ import {
   buildRecorderTimecardPunchForward,
   decideTimecardPunchAccess,
   normalizeCardKind,
+  shouldNotifyTenkoWrite,
 } from '../../server/utils/timecard-relay'
 
 const SECRET = 'test-internal-shared-secret-32!!'
@@ -209,5 +210,21 @@ describe('server/api/timecard/punch.post.ts (route 本体の不変条件)', () =
     expect(src).toContain('env.AUTH_WORKER')
     expect(src).toContain('env.INTERNAL_SHARED_SECRET')
     expect(src).not.toMatch(/console\.(log|warn|error)/)
+  })
+})
+
+describe('shouldNotifyTenkoWrite', () => {
+  it.each([
+    ['POST', 'measurements', 201, true],
+    ['PUT', 'measurements/m1', 200, true],
+    ['POST', 'measurements/m1/tenko', 200, true],
+    ['POST', 'tenko/sessions/s1/judgment', 200, true],
+    ['GET', 'tenko/sessions/s1', 200, false],
+    ['HEAD', 'tenko/sessions/s1', 200, false],
+    ['POST', 'tenko/sessions/s1/judgment', 400, false],
+    ['POST', 'tenko/schedules', 201, false],
+    ['POST', 'measurements-x', 200, false],
+  ])('%s %s %i → %s', (method, path, status, expected) => {
+    expect(shouldNotifyTenkoWrite(method, path, status)).toBe(expected)
   })
 })

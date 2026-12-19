@@ -625,6 +625,11 @@ export class RecorderHub extends DurableObject<Env> {
     if (url.pathname === "/timecard-punch" && request.method === "POST") {
       return this.handleTimecardPunch(request);
     }
+    if (url.pathname === "/timecard-notify" && request.method === "POST") {
+      // 点呼・測定の書き込みで、打刻一覧の行の表示が変わった (打刻は増えていない)
+      this.notifyTimecardPunch(request.headers.get(RECORDER_DEV_HEADER) === DEV_HEADER_VALUE);
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === "/command" && request.method === "POST") {
       return this.handleCommand(request);
     }
@@ -694,7 +699,7 @@ export class RecorderHub extends DurableObject<Env> {
   }
 
   /**
-   * 打刻が入ったことを購読者へ知らせる (**合図のみ**)。
+   * 打刻が入った・打刻一覧の行の表示が変わったことを購読者へ知らせる (**合図のみ**)。
    *
    * # 何が通知され、何が通知されないか
    *
@@ -705,6 +710,8 @@ export class RecorderHub extends DurableObject<Env> {
    *   alc-app の server route (`POST /api/timecard/punch`) が RECORDER binding
    *   でここへ回す。**rust-alc-api を直に叩かせない**のは、直行させると
    *   この合図が鳴らないため (Refs ippoan/alc-app-s3#134)
+   * - 点呼・測定の書き込み (完了・判定・中断・取消) — `POST /timecard-notify`。
+   *   alc-app の `/api/proxy` が書き込みの成功後に呼ぶ。打刻は作らない
    *
    * 通らないのは `POST /measurements` (Wi-Fi 客の上り) だけ — Worker 側で
    * 処理して DO を経由しない。あちらは打刻端末の経路ではない。

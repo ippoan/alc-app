@@ -21,6 +21,9 @@
  *       (alc-app の server route から RECORDER binding 経由。kind はサーバが
  *        `timecard` を立て、DO で ingest 転送 + 購読者への合図を行う。
  *        caller の `X-Device-Dev: 1` で dev端末の打刻として扱う)
+ *   - POST /tenants/:tenantId/timecard-notify           … 打刻は作らず、打刻一覧の引き直しの合図
+ *       (`timecard_punch`) だけを購読者へ出す。alc-app の proxy が点呼・測定の書き込みの後に呼ぶ
+ *       (`X-Device-Dev: 1` で dev 側。本文なし)
  *   - POST /tenants/:tenantId/devices/:deviceId/command … 接続中デバイスへの下り push
  *   - GET  /tenants/:tenantId/devices                   … 接続中デバイス一覧 (debug)
  *   - GET  /tenants/:tenantId/events                    … 接続中デバイス一覧の SSE push
@@ -51,7 +54,7 @@
  *       (auth-worker の MCP から。実行は端末設定でオンにしたキオスクだけ。Refs ippoan/alc-app-s3#352)
  *   - POST /tenants/:tenantId/kiosk-command-result      … キオスクの返事 (alc-app の server route から。
  *       返す端末は `X-Recorder-Device-Id`。返事は `commands/:id/result` で取る)
- *     (`/tenants/...` の 14 endpoint は `Authorization: <INTERNAL_SHARED_SECRET>` の
+ *     (`/tenants/...` の 15 endpoint は `Authorization: <INTERNAL_SHARED_SECRET>` の
  *      内部 API。auth-worker /auth/introspect と同じ server-to-server shared secret
  *      認証で、呼び手は alc-app の server route など Worker 間に限られる)
  *
@@ -614,6 +617,15 @@ export default {
       });
       setRecorderDev(fwd, request.headers.get(DEVICE_DEV_HEADER) === DEV_HEADER_VALUE);
       return hubStub(env, decodeURIComponent(punchMatch[1])).fetch(fwd);
+    }
+
+    const notifyMatch = url.pathname.match(/^\/tenants\/([^/]+)\/timecard-notify$/);
+    if (notifyMatch && request.method === "POST") {
+      const denied = await requireInternalAuth(request, env);
+      if (denied) return denied;
+      const fwd = new Request("https://recorder-hub.internal/timecard-notify", { method: "POST" });
+      setRecorderDev(fwd, request.headers.get(DEVICE_DEV_HEADER) === DEV_HEADER_VALUE);
+      return hubStub(env, decodeURIComponent(notifyMatch[1])).fetch(fwd);
     }
 
     const commandMatch = url.pathname.match(/^\/tenants\/([^/]+)\/devices\/([^/]+)\/command$/);
