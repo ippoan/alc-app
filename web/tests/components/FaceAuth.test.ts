@@ -63,6 +63,18 @@ describe('FaceAuth の「× 中止」', () => {
     wrapper.unmount()
   })
 
+  it('★ モデルが読めなければ 3 秒後に自動でやり直し、閉じたらやめる', async () => {
+    det.load.mockRejectedValue(new Error('読めない'))
+    const wrapper = await mountFaceAuth()
+    expect(det.load).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(det.load).toHaveBeenCalledTimes(2), { timeout: 5000 })
+    wrapper.unmount()
+    det.load.mockClear()
+    await new Promise(r => setTimeout(r, 3300))
+    expect(det.load).not.toHaveBeenCalled()
+    det.load.mockReset()
+  }, 15000)
+
   it('カメラが起きなかったときも中止できる', async () => {
     cam.start.mockRejectedValue(new Error('カメラが無い'))
     const wrapper = await mountFaceAuth()

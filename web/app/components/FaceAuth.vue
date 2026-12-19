@@ -173,7 +173,7 @@ onMounted(async () => {
   preloadEyeCues()
   try {
     await start('user', deviceModel.value)
-    load()
+    void loadModel()
     startLoop()
   } catch (e) {
     cameraError.value = e instanceof Error ? e.message : 'カメラの起動に失敗しました'
@@ -185,10 +185,27 @@ onMounted(async () => {
 onBeforeUnmount(reportMiss)
 
 onUnmounted(() => {
+  cancelled = true
+  clearTimeout(modelRetryTimer)
   stopLoop()
   stop()
   terminateAll()
 })
+
+/** モデルが読めなかったときに、自動でやり直すまで */
+const MODEL_RETRY_MS = 3000
+let modelRetryTimer: ReturnType<typeof setTimeout> | undefined
+
+/** モデルを読む。失敗したら、この画面を出している間は自動でやり直す (開き直させない) */
+async function loadModel() {
+  clearTimeout(modelRetryTimer)
+  try {
+    await load()
+  }
+  catch {
+    if (!cancelled) modelRetryTimer = setTimeout(loadModel, MODEL_RETRY_MS)
+  }
+}
 
 function startLoop() {
   const loop = async () => {
@@ -526,7 +543,7 @@ function retry() {
   resetRound()
   resetChecks()
   terminateAll()
-  load()
+  void loadModel()
   startLoop()
 }
 
@@ -536,13 +553,14 @@ function fullReset() {
   resetRound()
   resetChecks()
   terminateAll()
-  load()
+  void loadModel()
   startLoop()
 }
 
 /** 「× 中止」: 検出とカメラを止めて、開いた画面に返す */
 function cancel() {
   cancelled = true
+  clearTimeout(modelRetryTimer)
   reportMiss()
   stopLoop()
   stop()
@@ -554,7 +572,7 @@ async function retryCamera() {
   cameraError.value = null
   try {
     await start('user', deviceModel.value)
-    load()
+    void loadModel()
     startLoop()
   } catch (e) {
     cameraError.value = e instanceof Error ? e.message : 'カメラの起動に失敗しました'
@@ -720,7 +738,7 @@ async function retryCamera() {
     </div>
 
     <p v-if="modelError" class="text-red-400 text-sm text-center p-2">
-      {{ modelError }}
+      {{ modelError }}。自動でやり直しています
     </p>
   </div>
 </template>
