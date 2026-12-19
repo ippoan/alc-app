@@ -119,6 +119,27 @@ describe('useDeskLogin', () => {
     expect(api.fetchDeskToken).toHaveBeenCalledTimes(3)
   })
 
+  it('★ 操作: LINE WORKS で保つログインを始める (会社を次回のために残す)', () => {
+    api.flag = false
+    const href = vi.fn()
+    const original = window.location
+    Object.defineProperty(window, 'location', { configurable: true, value: { origin: 'https://alc.example.com', set href(v: string) { href(v) } } })
+    try {
+      useDeskLoginControls().loginWithLineworks('example')
+    }
+    finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original })
+    }
+    expect(api.flag).toBe(true)
+    expect(localStorage.getItem('alc:lineworks-address')).toBe('example')
+    const url = new URL(href.mock.calls[0]![0])
+    expect(url.pathname).toBe('/oauth/lineworks/redirect')
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      address: 'example', redirect_uri: 'https://alc.example.com/?role=tenko_desk', keep: 'tenko_desk',
+    })
+    localStorage.clear()
+  })
+
   it('★ 操作: 保つログインを始める・やめる', () => {
     api.flag = false
     const c = useDeskLoginControls()

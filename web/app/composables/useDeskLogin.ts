@@ -1,10 +1,11 @@
 /**
- * 点呼受付の画面でだけ、Google ログインを翌朝 4 時まで保つ (`pages/index.vue` に 1 つ置く)。
+ * 点呼受付の画面でだけ、ログイン (Google / LINE WORKS) を翌朝 4 時まで保つ (`pages/index.vue` に 1 つ置く)。
  *
  * 点呼受付から「保つ」を選んでログインした PC では、access JWT (1 時間) を裏で取り直し、無操作 5 分の
  * 自動ログアウトでもこの画面のログインは残す。**保つのは点呼受付を開いている間だけ** — ほかの役割タブへ
  * 移ったら手放し、今までどおりの共有 cookie のログインに戻る (他のアプリのログインも延ばさない)。
  */
+import { lineworksLoginUrl, saveLineworksAddress } from '~/utils/lineworks-login'
 import { endDeskSession, fetchDeskToken, hasDeskLoginFlag, setDeskLoginFlag } from '~/utils/desk-session'
 
 /** 切れる前に取り直す余裕 */
@@ -24,6 +25,12 @@ export function useDeskLoginControls() {
     login() {
       setDeskLoginFlag(true)
       loginWithGoogleRedirect('/?role=tenko_desk', { keepDesk: true })
+    },
+    /** `address` は会社のドメインかメール (前回の値は運行管理者・汎用管理の入口と共有) */
+    loginWithLineworks(address: string) {
+      saveLineworksAddress(address)
+      setDeskLoginFlag(true)
+      window.location.href = lineworksLoginUrl(config.public.authWorkerUrl as string, window.location.origin, address, 'tenko_desk', null, true)
     },
     /** 保つのをやめる */
     end() {
