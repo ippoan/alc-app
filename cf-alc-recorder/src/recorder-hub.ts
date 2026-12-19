@@ -211,6 +211,18 @@ const CMD_RESULT_TTL_MS = 10 * 60 * 1000;
  */
 const KIOSK_CMD_PREFIX = "kcmd:";
 
+/**
+ * 返事を期限で**必ず**消す命令 (氏名が載る。Refs ippoan/alc-app#1114)。ほかの命令の返事は、次に返事を書き込んだときに
+ * 期限切れを掃除するだけなので、書き込みが無ければ残り続ける。この命令だけは DO の alarm で消す
+ */
+const EXPIRING_KIOSK_OPS: ReadonlySet<string> = new Set(["legacy_alc_read"]);
+
+/**
+ * alarm で消す命令の期限 `{ expires_at_ms }` の storage key prefix。宛先の控え (`kcmd:`) とは別に持つ —
+ * 控えは次の命令のときの掃除で先に消えることがあり、そこに期限を載せると返事だけが残りうる
+ */
+const KIOSK_EXPIRE_PREFIX = "kexp:";
+
 /** 遠隔操作の宛先「つながっている全キオスク」(返事は端末ごとに `devices` へまとめる)。 */
 const KIOSK_CMD_ALL = "*";
 
@@ -1269,11 +1281,37 @@ export class RecorderHub extends DurableObject<Env> {
     const now = Date.now();
     await this.pruneExpired<{ sent_at_ms?: number }>(KIOSK_CMD_PREFIX, CMD_RESULT_TTL_MS, "sent_at_ms", now);
     await this.ctx.storage.put(KIOSK_CMD_PREFIX + id, { device_id: deviceId, sent_at_ms: now });
+    if (EXPIRING_KIOSK_OPS.has(body.op)) await this.expireCommandAt(id, now + CMD_RESULT_TTL_MS);
     const args = body.args && typeof body.args === "object" && !Array.isArray(body.args) ? body.args : {};
     for (const ws of sockets) {
       this.send(ws, { type: "kiosk_command", id, device_id: deviceId, op: body.op, args });
     }
     return json({ id, sent: sockets.length }, 202);
+  }
+
+  /** 命令の控えと返事を `expiresAtMs` に消す予約をする。alarm は DO に 1 つなので、一番早い期限に合わせる */
+  private async expireCommandAt(id: string, expiresAtMs: number): Promise<void> {
+    await this.ctx.storage.put(KIOSK_EXPIRE_PREFIX + id, { expires_at_ms: expiresAtMs });
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || current > expiresAtMs) await this.ctx.storage.setAlarm(expiresAtMs);
+  }
+
+  /**
+   * 期限の来た命令の控えと返事を消し、残りがあれば次の期限に合わせ直す。見る側が受け取って (`take`) 先に消えていても
+   * 何も起きない。控えも消すので、期限の後に来た返事は `unknown_command` で弾かれ、残らない
+   */
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    const entries = await this.ctx.storage.list<{ expires_at_ms: number }>({ prefix: KIOSK_EXPIRE_PREFIX });
+    const due: string[] = [];
+    let next = Infinity;
+    for (const [key, { expires_at_ms }] of entries) {
+      const id = key.slice(KIOSK_EXPIRE_PREFIX.length);
+      if (expires_at_ms <= now) due.push(CMD_RESULT_PREFIX + id, KIOSK_CMD_PREFIX + id, key);
+      else next = Math.min(next, expires_at_ms);
+    }
+    await this.deleteKeys(due);
+    if (next !== Infinity) await this.ctx.storage.setAlarm(next);
   }
 
   /**
@@ -1408,7 +1446,7 @@ export class RecorderHub extends DurableObject<Env> {
   private async handleCommandResultGet(id: string, take: boolean): Promise<Response> {
     const stored = await this.ctx.storage.get(CMD_RESULT_PREFIX + id);
     if (!stored) return json({ error: "not_found" }, 404);
-    if (take) await this.deleteKeys([CMD_RESULT_PREFIX + id, KIOSK_CMD_PREFIX + id]);
+    if (take) await this.deleteKeys([CMD_RESULT_PREFIX + id, KIOSK_CMD_PREFIX + id, KIOSK_EXPIRE_PREFIX + id]);
     return json(stored);
   }
 

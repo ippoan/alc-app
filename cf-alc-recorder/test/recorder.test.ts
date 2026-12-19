@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { SELF, env, runInDurableObject } from "cloudflare:test";
+import { SELF, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import type { Env } from "../src/index";
 import { hubStub } from "../src/hub-stub";
 import {
@@ -3063,6 +3063,104 @@ describe("kiosk-command の命令・返事", () => {
     expect((await take("")).status).toBe(404);
     expect((await kioskResultViaHttp("tenant-vein", "alarm-b", { id, payload: { n: 2 } })).status).toBe(404);
     expect((await take("")).status).toBe(404);
+  });
+
+  describe("★ 旧検知機の記録の返事は、受け取られなくても 10 分で消す (Refs ippoan/alc-app#1114)", () => {
+    const tenant = "tenant-vein";
+    const TTL_MS = 10 * 60 * 1000;
+    const stub = () => hubStub(env, tenant);
+    const alarmAt = () => runInDurableObject(stub(), (_i, state) => state.storage.getAlarm());
+    /** この命令について storage に残っている key */
+    const left = (id: string) =>
+      runInDurableObject(stub(), async (_i, state) => [...(await state.storage.list()).keys()].filter((k) => k.endsWith(`:${id}`)).sort());
+    /** 期限を過去にする */
+    const expire = (id: string) =>
+      runInDurableObject(stub(), (_i, state) => state.storage.put(`kexp:${id}`, { expires_at_ms: Date.now() - 1 }));
+    async function command(id: string, op = "legacy_alc_read") {
+      expect((await kioskCommandViaHttp(tenant, { device_id: "*", op, id })).status).toBe(202);
+    }
+    const reply = (id: string, payload: unknown) => kioskResultViaHttp(tenant, "alarm-a", { id, payload });
+
+    beforeEach(async () => {
+      const { ws } = await connectWatcher("kiosk-token-vein");
+      openSockets.push(ws!);
+      await runInDurableObject(stub(), async (_i, state) => {
+        await state.storage.deleteAlarm();
+        await state.storage.delete([...(await state.storage.list({ prefix: "kexp:" })).keys()]);
+      });
+    });
+
+    it("期限は命令から 10 分。前は残り、過ぎたら返事も控えも消え、後から来た返事も残さない", async () => {
+      const before = Date.now();
+      await command("exp-1");
+      const at = (await alarmAt())!;
+      expect(at).toBeGreaterThanOrEqual(before + TTL_MS);
+      expect(at).toBeLessThanOrEqual(Date.now() + TTL_MS);
+      await reply("exp-1", { done: true });
+
+      expect(await runDurableObjectAlarm(stub())).toBe(true);
+      expect((await commandResult(tenant, "exp-1")).status).toBe(200);
+      expect(await alarmAt()).toBe(at);
+
+      await expire("exp-1");
+      expect(await runDurableObjectAlarm(stub())).toBe(true);
+      expect((await commandResult(tenant, "exp-1")).status).toBe(404);
+      expect(await left("exp-1")).toEqual([]);
+      expect(await alarmAt()).toBeNull();
+      expect((await reply("exp-1", { done: true })).status).toBe(404);
+      expect(await left("exp-1")).toEqual([]);
+    });
+
+    it("「読み始めた」のまま止まった返事も、宛先の控えが先に掃除されていても消す", async () => {
+      await command("exp-2");
+      await reply("exp-2", { done: false });
+      await runInDurableObject(stub(), (_i, state) => state.storage.delete("kcmd:exp-2"));
+      await expire("exp-2");
+      await runDurableObjectAlarm(stub());
+      expect(await left("exp-2")).toEqual([]);
+    });
+
+    it("受け取って先に消えていても alarm は失敗しない", async () => {
+      await command("exp-3");
+      await reply("exp-3", { done: true });
+      const taken = await SELF.fetch(`${BASE}/tenants/${tenant}/commands/exp-3/result?take=1`, { headers: { Authorization: SHARED_SECRET } });
+      expect(taken.status).toBe(200);
+      await taken.text();
+      expect(await left("exp-3")).toEqual([]);
+      expect(await runDurableObjectAlarm(stub())).toBe(true);
+      expect(await alarmAt()).toBeNull();
+    });
+
+    it("後から頼んでも先の期限は動かず、先の分だけ消して次の期限に合わせ直す", async () => {
+      await command("exp-4");
+      const first = (await alarmAt())!;
+      await new Promise((r) => setTimeout(r, 20));
+      await command("exp-5");
+      expect(await alarmAt()).toBe(first);
+      await reply("exp-5", { done: true });
+      await expire("exp-4");
+      await runDurableObjectAlarm(stub());
+      expect(await left("exp-4")).toEqual([]);
+      expect((await commandResult(tenant, "exp-5")).status).toBe(200);
+      expect(await alarmAt()).toBeGreaterThan(first);
+    });
+
+    it("予約より遅い alarm が入っていたら早める", async () => {
+      await runInDurableObject(stub(), (_i, state) => state.storage.setAlarm(Date.now() + 2 * TTL_MS));
+      await command("exp-6");
+      expect(await alarmAt()).toBeLessThanOrEqual(Date.now() + TTL_MS);
+    });
+
+    it("ほかの命令は期限を持たず、alarm が動いても返事は残る", async () => {
+      await command("keep-1", "hello");
+      expect(await alarmAt()).toBeNull();
+      await reply("keep-1", { done: true });
+      await command("exp-7");
+      await expire("exp-7");
+      await runDurableObjectAlarm(stub());
+      expect((await commandResult(tenant, "keep-1")).status).toBe(200);
+      expect(await left("keep-1")).toEqual(["cmdres:keep-1", "kcmd:keep-1"]);
+    });
   });
 
   it("宛先が全キオスク (*) なら、返事を端末ごとにまとめる", async () => {
