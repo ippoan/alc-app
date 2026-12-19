@@ -57,6 +57,22 @@ export async function getFaceDescriptor(employeeId: string, currentModelVersion?
   })
 }
 
+/**
+ * 端末の顔が、サーバーの登録時刻 (`face_embedding_at`) と同じか新しいか (現行のモデル・承認済みに限る)。
+ * 真なら顔データを取り直さなくてよい。時刻が無い・端末に無い・読めないときは false (取り直す側に倒す)
+ */
+export async function isFaceDescriptorCurrent(employeeId: string, serverEmbeddingAt: string | null | undefined, currentModelVersion: string): Promise<boolean> {
+  const serverTs = serverEmbeddingAt ? new Date(serverEmbeddingAt).getTime() : Number.NaN
+  if (!Number.isFinite(serverTs)) return false
+  try {
+    const record = (await getAllDescriptorsWithTimestamp()).find(r => r.employeeId === employeeId)
+    return !!record && record.approvalStatus === 'approved' && record.modelVersion === currentModelVersion && record.updatedAt >= serverTs
+  }
+  catch {
+    return false
+  }
+}
+
 /** approvalStatus を無視して descriptor を取得 (サーバーアップロード用) */
 export async function getRawFaceDescriptor(employeeId: string): Promise<number[] | null> {
   const db = await openDb()

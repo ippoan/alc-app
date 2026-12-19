@@ -83,6 +83,9 @@ mockNuxtImport('useAlarmDeviceSetting', () => () => ({
 
 // 見張りと関係の無い全タブ共通の初期化は黙らせる。
 // sync/isSyncing は下の「実物を繋いだ回帰テスト」で NormalMeasurement (実物) が使う
+// 顔認証の先読みは、どの画面で何を読むかだけを見る (中身は useFacePreload.test.ts)
+const { facePreload } = vi.hoisted(() => ({ facePreload: vi.fn((_mode: () => string | null, _busy: () => boolean) => {}) }))
+mockNuxtImport('useFacePreload', () => facePreload)
 mockNuxtImport('useFaceSync', () => () => ({
   isSyncing: ref(false),
   sync: vi.fn(async () => {}),
@@ -386,6 +389,20 @@ describe('pages/index — 本日の打刻履歴 (TodayPunchHistory) を通常点
     Object.defineProperty(navigator, 'userAgent', { value: originalUserAgent, configurable: true })
     wrapper?.unmount()
     wrapper = null
+  })
+
+  it.each([
+    ['/?role=driver&tab=normal', 'kiosk'],
+    ['/?role=driver&tab=tenko', 'kiosk'],
+    ['/?role=driver&tab=remote', 'kiosk'],
+    ['/?role=driver&tab=bp&station=bp', null],
+    ['/?role=tenko_desk', 'seat'],
+    ['/?role=manager', null],
+  ])('★ 顔認証の先読み: %s は %s', async (route, expected) => {
+    wrapper = await mountIndex(route)
+    const [mode, busy] = facePreload.mock.lastCall!
+    expect(mode()).toBe(expected)
+    expect(busy()).toBe(false)
   })
 
   it('PC (Android/iPhone/iPad でない UA) では通常点呼の below-card slot に本日の打刻履歴を出す', async () => {

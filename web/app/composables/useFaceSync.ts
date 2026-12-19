@@ -110,9 +110,10 @@ async function uploadLocalOnlyFacesFromSeat(): Promise<boolean> {
 
 /**
  * `seat` が真を返す間は、運行管理者席の同期 ({@link uploadLocalOnlyFacesFromSeat}) にする。
- * 顔のページ (`pages/index.vue`) が「席の画面で管理者ログインが無い」ときに真を返す
+ * 顔のページ (`pages/index.vue`) が「席の画面で管理者ログインが無い」ときに真を返す。
+ * `auto: false` はマウント時の自動の同期をしない (呼ぶ側が `sync` の時を決める)
  */
-export function useFaceSync(config?: { seat?: () => boolean }) {
+export function useFaceSync(config?: { seat?: () => boolean; auto?: boolean }) {
   const isSyncing = ref(false)
   const lastSyncAt = ref<number | null>(null)
   const syncError = ref<string | null>(null)
@@ -134,15 +135,17 @@ export function useFaceSync(config?: { seat?: () => boolean }) {
    * 自分の同期を走らせる — 席の画面では、席の同期 (アップロードだけ) と重なると顔を取り直さないまま
    * 顔認証へ進んでしまうため (Refs ippoan/alc-app#1015)。
    *
+   * `downloadOnly` は取るだけ (端末にだけある顔をサーバーへ上げない)。先に読んでおくための定期の同期用
+   *
    * `scope` は顔データ (`GET /api/employees/face-data`) を取る鍵。運行管理者席は `manager-device`
    */
-  async function sync(options?: { force?: boolean; scope?: RequestTokenScope }) {
+  async function sync(options?: { force?: boolean; scope?: RequestTokenScope; downloadOnly?: boolean }) {
     while (globalSyncing) {
       if (!options?.force) return
       await globalSyncing
     }
     if (!options?.force && Date.now() - readLastSyncAt() < MIN_SYNC_INTERVAL_MS) return
-    const running = run(options?.scope)
+    const running = run(options?.scope, options?.downloadOnly)
     globalSyncing = running
     try {
       await running
@@ -152,7 +155,7 @@ export function useFaceSync(config?: { seat?: () => boolean }) {
     }
   }
 
-  async function run(scope: RequestTokenScope | undefined) {
+  async function run(scope: RequestTokenScope | undefined, downloadOnly = false) {
     isSyncing.value = true
     syncError.value = null
 
@@ -212,7 +215,7 @@ export function useFaceSync(config?: { seat?: () => boolean }) {
 
       // 4. Local → Remote: サーバーに承認済みデータがない場合のみアップロード
       const downloadedIds = new Set(toDownload.map(d => d.employeeId))
-      for (const [empId, localEntry] of localMap) {
+      for (const [empId, localEntry] of downloadOnly ? [] : localMap) {
         if (!UUID_RE.test(empId)) {
           console.warn(`[FaceSync] ${empId} は UUID でないためスキップ`)
           continue
@@ -230,8 +233,9 @@ export function useFaceSync(config?: { seat?: () => boolean }) {
 
       // **成功したときだけ**刻む — 失敗を刻むと、次の呼び出しまで間引かれて
       // 「取りに行けていないのに取りに行かない」状態が続く
+      // 取るだけの同期は刻まない (端末の顔を上げる同期まで間引いてしまう)
       lastSyncAt.value = Date.now()
-      writeLastSyncAt(lastSyncAt.value)
+      if (!downloadOnly) writeLastSyncAt(lastSyncAt.value)
     } catch (e) {
       syncError.value = e instanceof Error ? e.message : '顔データ同期エラー'
       console.error('[FaceSync] sync error:', e)
@@ -247,6 +251,7 @@ export function useFaceSync(config?: { seat?: () => boolean }) {
 
   // マウント時に自動同期
   onMounted(() => {
+    if (config?.auto === false) return
     // 席の画面: 管理者ログインもキオスクの鍵 (テナント) も無いのがふつうなので、下の「認証未準備」で止めない。
     // 席の鍵は画面を開いた直後はまだ取れていないことが多いので、全員を確かめられるまで間を置いてやり直す。
     // 間引き (5 分) は全員の顔の同期のためのもので、席の同期は 1 回の読み込みで 20 人までなので force で通す

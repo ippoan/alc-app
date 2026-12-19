@@ -366,6 +366,13 @@ const menuOpen = ref(false)
 type ManagerView = 'dashboard' | 'device' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'remote_trial' | 'cameras' | 'media_test' | 'face_test'
 const managerMenuOpen = ref(false)
 const managerView = ref<ManagerView>('dashboard')
+// 顔認証の顔データとモデルを先に読んでおく (点呼受付と、運行者の点呼のタブ)。通常点呼で読んだものを遠隔・自動点呼でも使う
+useFacePreload(
+  () => activeRole.value === 'tenko_desk' && managerView.value === 'dashboard' ? 'seat'
+    : activeRole.value === 'driver' && ['normal', 'it', 'tenko', 'remote'].includes(driverSubTab.value) ? 'kiosk'
+      : null,
+  () => useKioskScreen().isDeviceBusy.value,
+)
 /** 席の画面のメニューの項目。指静脈の道具とデバイス設定は運行者の画面と共通の表から */
 const seatMenuItems = computed<MenuItem<ManagerView>[]>(() => [
   { key: 'dashboard', label: seatMenuHomeLabel.value },

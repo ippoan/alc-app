@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
 import {
   saveFaceDescriptor,
@@ -7,6 +7,7 @@ import {
   getAllDescriptors,
   getAllDescriptorsWithTimestamp,
   bulkSaveFaceDescriptors,
+  isFaceDescriptorCurrent,
   deleteFaceDescriptor,
 } from '~/utils/face-db'
 
@@ -99,6 +100,29 @@ describe('face-db', () => {
     it('should return null for non-existent employee', async () => {
       const result = await getRawFaceDescriptor('NONEXISTENT')
       expect(result).toBeNull()
+    })
+  })
+
+  describe('isFaceDescriptorCurrent', () => {
+    const at = '2026-12-01T00:00:00Z'
+    const ts = new Date(at).getTime()
+    const save = (updatedAt: number, modelVersion = 'm1') => bulkSaveFaceDescriptors([{ employeeId: 'emp-1', descriptor: [0.1], updatedAt, modelVersion }])
+
+    it('★ 登録時刻と同じか新しければ true、古ければ false', async () => {
+      await save(ts)
+      expect(await isFaceDescriptorCurrent('emp-1', at, 'm1')).toBe(true)
+      await save(ts - 1)
+      expect(await isFaceDescriptorCurrent('emp-1', at, 'm1')).toBe(false)
+    })
+
+    it('★ 時刻が無い・端末に無い・モデルが違う・読めないときは false', async () => {
+      await save(ts)
+      expect(await isFaceDescriptorCurrent('emp-1', null, 'm1')).toBe(false)
+      expect(await isFaceDescriptorCurrent('emp-2', at, 'm1')).toBe(false)
+      expect(await isFaceDescriptorCurrent('emp-1', at, 'm2')).toBe(false)
+      const open = vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new Error('blocked') })
+      expect(await isFaceDescriptorCurrent('emp-1', at, 'm1')).toBe(false)
+      open.mockRestore()
     })
   })
 

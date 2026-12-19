@@ -72,6 +72,30 @@ describe('useFaceSync', () => {
     expect(mockUpdateEmployeeFace).not.toHaveBeenCalled()
   })
 
+  it('★ downloadOnly は取るだけで、端末にだけある顔を上げず、間引きの時刻も刻まない', async () => {
+    mockGetFaceData.mockResolvedValue([
+      { id: UUID_1, face_embedding: [0.1, 0.2], face_embedding_at: '2026-03-05T10:00:00Z' },
+    ])
+    mockGetAllDescriptorsWithTimestamp.mockResolvedValue([
+      { employeeId: UUID_2, descriptor: new Float32Array([0.5]), updatedAt: 1 },
+    ])
+    const { sync } = useFaceSync()
+    await sync({ force: true, scope: 'manager-device', downloadOnly: true })
+    expect(mockGetFaceData).toHaveBeenCalledWith('manager-device')
+    expect(mockBulkSaveFaceDescriptors).toHaveBeenCalledTimes(1)
+    expect(mockUpdateEmployeeFace).not.toHaveBeenCalled()
+    // 続くふつうの同期は間引かれずに上げる
+    await sync()
+    expect(mockUpdateEmployeeFace).toHaveBeenCalledTimes(1)
+  })
+
+  it('★ auto: false はマウント時に同期しない', async () => {
+    const [, app] = withSetup(() => useFaceSync({ auto: false }))
+    await new Promise(r => setTimeout(r, 0))
+    expect(mockGetFaceData).not.toHaveBeenCalled()
+    app.unmount()
+  })
+
   it('should not upload when server already has approved data', async () => {
     mockGetFaceData.mockResolvedValue([
       { id: UUID_1, face_embedding: [0.1, 0.2], face_embedding_at: '2026-03-04T10:00:00Z' },
