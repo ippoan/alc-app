@@ -8,7 +8,7 @@ import {
   createError, createEvent, defineEventHandler, getHeader, getRequestURL, getResponseHeader,
   getResponseStatus, setResponseHeader, type H3Event,
 } from 'h3'
-import { buildAlarmKeysForward, parseAlarmKeyNames, parseCamHostKeys, parseSeatKeys } from '../../server/utils/cam-host-keys'
+import { buildAlarmKeysForward, parseAlarmKeyNames, parseCamHostKeys, parseDeskSeats, parseSeatKeys } from '../../server/utils/cam-host-keys'
 
 const SECRET = 'test-internal-shared-secret-32!!'
 const ADMIN_CLAIMS = { active: true, tenant_id: 't1', role: 'admin', sub: 'u1' }
@@ -106,6 +106,17 @@ describe('cam-host-keys の純関数', () => {
       url: 'https://auth-worker.internal/device/setup/alarm-keys',
       init: { method: 'GET', headers: { Cookie: 'logi_auth_token=t' } },
     })
+  })
+  it('★ ログインを保っている PC は、ログインしたアカウントの名前でテスト着信の宛先にする。古い auth-worker の応答では空', () => {
+    expect(parseDeskSeats({ desk_seats: [
+      { seat_id: 'desk-1', email: 'a@example.com', provider: 'google' },
+      { seat_id: 'desk-2', email: 'b@example.com', provider: 'lineworks' },
+    ] })).toEqual([
+      { device_id: 'desk-1', label: 'a@example.com (Google)', dev: false, desk: true },
+      { device_id: 'desk-2', label: 'b@example.com (LINE WORKS)', dev: false, desk: true },
+    ])
+    expect(parseDeskSeats({ keys: [] })).toEqual([])
+    expect(parseDeskSeats(null)).toEqual([])
   })
   it('形が違えば空 / sub が無い・空 label は飛ばす・null にする', () => {
     expect(parseCamHostKeys(null)).toEqual([])

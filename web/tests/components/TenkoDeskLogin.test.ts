@@ -6,7 +6,8 @@ import TenkoDeskLogin from '~/components/TenkoDeskLogin.vue'
 const keptUntil = ref<number | null>(null)
 const login = vi.fn()
 const end = vi.fn()
-mockNuxtImport('useDeskLoginControls', () => () => ({ keptUntil, login, end }))
+const loginWithLineworks = vi.fn()
+mockNuxtImport('useDeskLoginControls', () => () => ({ keptUntil, login, loginWithLineworks, end }))
 const user = ref<{ name: string, email: string } | null>(null)
 mockNuxtImport('useAuth', () => () => ({ user }))
 const alarm = ref(false)
@@ -37,6 +38,23 @@ describe('TenkoDeskLogin', () => {
     vein.value = true
     await w.vm.$nextTick()
     expect(w.find(icon).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ LINE WORKS でも始められる。会社は前回の値を出し、空なら始めない', async () => {
+    localStorage.setItem('alc:lineworks-address', 'example')
+    const w = await mountSuspended(TenkoDeskLogin)
+    await w.find(icon).trigger('click')
+    const input = w.find<HTMLInputElement>('[data-testid="tenko-desk-login-lw-address"]')
+    expect(input.element.value).toBe('example')
+    await input.setValue('  ')
+    expect(w.find('[data-testid="tenko-desk-login-lw"]').attributes('disabled')).toBeDefined()
+    await w.find('form').trigger('submit')
+    expect(loginWithLineworks).not.toHaveBeenCalled()
+    await input.setValue(' user@example ')
+    await w.find('form').trigger('submit')
+    expect(loginWithLineworks).toHaveBeenCalledWith('user@example')
+    localStorage.clear()
     w.unmount()
   })
 

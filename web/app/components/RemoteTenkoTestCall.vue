@@ -4,6 +4,7 @@
  * 選んだ運行管理者席の受け画面 (`TenkoRemoteAdminView`) にだけ着信を出す。点呼の記録は作らない。
  *
  * - 「着信の種類」で遠隔点呼か IT点呼 かを選ぶ (IT点呼 は乱数の頭に `it`。受け画面は IT点呼 の一覧に並べ、見本の点呼で全画面を開く)
+ * - 宛先は運行管理者席の鍵と、点呼受付のログインを保っている PC (ログインしたアカウントで出す。最近開いていたものだけ)
  * - 部屋は `seat-test-<席の端末 ID>_<乱数>`。signaling は宛先の席を名乗った一覧にだけ出すので、ほかの席は鳴らない
  * - 送る映像は「テスト着信」と時刻を描いた見本。「このパソコンのカメラ・マイクを使う」を入れると本物を送る
  * - 受け画面が応答すると、運行管理者の映像がここに出る
@@ -50,17 +51,20 @@ async function pageUpdate() {
 const seatName = ref('')
 let stopStream: (() => void) | null = null
 
-/** 受け画面が名乗る席の ID (`alarm:<指紋>` → `alarm-<指紋>`) */
+/** 受け画面が名乗る席の ID (`alarm:<指紋>` → `alarm-<指紋>`。覚えた PC の `desk-…` はそのまま) */
 function seatIdOf(s: TestCallSeat): string {
   return kioskDeviceIdFromSub(s.device_id)!
 }
+
+/** 選んだ宛先がログインを覚えた PC か。機体が無く「画面を更新」の命令は届かないので、ボタンを出さない */
+const deskSelected = computed(() => seats.value.some(s => s.desk && seatIdOf(s) === seatId.value))
 
 /**
  * 宛先の選択肢の文言。名前が同じ・似た席を見分けられるよう、開発用の印と鍵の ID を添える
  * (2026-12-10 ユーザー指摘「端末の ID も開発用かも出して わからん」)
  */
 function seatLabel(s: TestCallSeat): string {
-  return [s.label ?? '名前なし', ...(s.dev ? ['[開発用]'] : []), `ID ${seatIdOf(s)}`].join(' / ')
+  return [s.label ?? '名前なし', ...(s.dev ? ['[開発用]'] : []), ...(s.desk ? ['ログインを覚えた PC'] : []), `ID ${seatIdOf(s)}`].join(' / ')
 }
 
 /** 同じ名前の営業所 (本社営業所 等) が別の事業者にあるので、事業者名を前に付ける */
@@ -203,6 +207,7 @@ onUnmounted(stop)
 
     <div class="flex flex-wrap items-center gap-2">
       <button
+        v-if="!deskSelected"
         class="px-3 py-1.5 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-50"
         :disabled="!seatId || pageUpdating"
         data-testid="test-call-page-update"

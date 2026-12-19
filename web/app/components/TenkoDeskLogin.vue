@@ -1,12 +1,14 @@
 <script setup lang="ts">
 /**
- * 点呼受付の Google ログインを保つ操作 (`index.vue` の役割タブの右の小さなアイコン)。
+ * 点呼受付のログイン (Google / LINE WORKS) を保つ操作 (`index.vue` の役割タブの右の小さなアイコン)。
  *
  * 自分専用の PC でだけ使う、ふつうはしない操作なので目立たせない (2026-12-19 ユーザー指示)。押すと説明とボタンを出す。
  * 機体 (警告デバイス・Vein Station) のある席はログイン無しで使えるので、保っていなければアイコンも出さない。
  * 翌朝 4 時まで保ち、毎朝 1 回ログインする (仕組みは `useDeskLogin`)
  */
-const { keptUntil, login, end } = useDeskLoginControls()
+import { loadLineworksAddress } from '~/utils/lineworks-login'
+
+const { keptUntil, login, loginWithLineworks, end } = useDeskLoginControls()
 const { user } = useAuth()
 const alarm = useAlarmDevice()
 const vein = useVeinSerial()
@@ -15,6 +17,14 @@ const open = ref(false)
 const until = computed(() => keptUntil.value === null
   ? null
   : new Date(keptUntil.value).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))
+
+/** LINE WORKS の会社 (前回の値を出す) */
+const lwAddress = ref('')
+onMounted(() => { lwAddress.value = loadLineworksAddress() })
+function onLineworks() {
+  const address = lwAddress.value.trim()
+  if (address) loginWithLineworks(address)
+}
 
 function onEnd() {
   open.value = false
@@ -60,6 +70,23 @@ function onEnd() {
         >
           Google でログインして保つ
         </button>
+        <form class="space-y-2 border-t border-gray-100 pt-3" @submit.prevent="onLineworks">
+          <input
+            v-model="lwAddress"
+            class="w-full rounded-lg border border-gray-300 px-3 py-2"
+            placeholder="LINE WORKS の会社 (ドメインかメール)"
+            aria-label="LINE WORKS の会社 (ドメインかメール)"
+            data-testid="tenko-desk-login-lw-address"
+          >
+          <button
+            type="submit"
+            class="w-full rounded-lg bg-green-600 px-3 py-2 font-medium text-white hover:bg-green-700 disabled:opacity-50"
+            :disabled="!lwAddress.trim()"
+            data-testid="tenko-desk-login-lw"
+          >
+            LINE WORKS でログインして保つ
+          </button>
+        </form>
       </template>
     </div>
   </div>

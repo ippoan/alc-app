@@ -40,6 +40,8 @@ export const MANAGER_SEAT_USAGE = 'tenko-manager'
 export interface SeatKey extends CamHostKey {
   /** 開発用の鍵 (`dev_device`) */
   dev: boolean
+  /** 鍵の席ではなく、点呼受付のログインを保っている PC (`parseDeskSeats`) */
+  desk?: true
 }
 
 /** auth-worker `/device/setup/alarm-keys` への forward request を組む。 */
@@ -78,6 +80,21 @@ export function parseSeatKeys(json: unknown): SeatKey[] {
   return parseAlarmKeys(json)
     .filter(k => k.usage === MANAGER_SEAT_USAGE && !k.revoked)
     .map(({ device_id, label, dev }) => ({ device_id, label, dev }))
+}
+
+/**
+ * テスト着信の宛先用: 点呼受付のログインを保っている、最近開いていた PC (応答の `desk_seats`。
+ * auth-worker の lib/desk-session.ts)。名前はログインしたアカウント。古い auth-worker は返さないので空
+ */
+export function parseDeskSeats(json: unknown): SeatKey[] {
+  const seats = (json as { desk_seats?: unknown } | null | undefined)?.desk_seats
+  if (!Array.isArray(seats)) return []
+  return (seats as Array<{ seat_id: string, email: string, provider: string }>).map(s => ({
+    device_id: s.seat_id,
+    label: `${s.email} (${s.provider === 'lineworks' ? 'LINE WORKS' : 'Google'})`,
+    dev: false,
+    desk: true,
+  }))
 }
 
 /** 担当付け用: cam-host の鍵を出せる用途 (kiosk / bp-station) の鍵だけ。 */

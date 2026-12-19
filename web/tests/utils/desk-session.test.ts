@@ -13,7 +13,9 @@ describe('desk-session', () => {
 
   it('★ cookie 付きで取り直す。401 は null、ほかの失敗は投げる', async () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ access_token: 't', expires_in: 3600, session_expires_at: 2000 })))
-    expect(await fetchDeskToken(URL_)).toEqual({ token: 't', ttlMs: 3_600_000, sessionExpiresAtMs: 2_000_000 })
+    expect(await fetchDeskToken(URL_)).toEqual({ token: 't', ttlMs: 3_600_000, sessionExpiresAtMs: 2_000_000, seatId: null })
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ access_token: 't', expires_in: 3600, session_expires_at: 2000, seat_id: 'desk-1' })))
+    expect((await fetchDeskToken(URL_))?.seatId).toBe('desk-1')
     expect(fetchMock).toHaveBeenCalledWith('https://auth.example.com/desk-session/token', expect.objectContaining({ method: 'POST', credentials: 'include' }))
     fetchMock.mockResolvedValueOnce(new Response('{}', { status: 401 }))
     expect(await fetchDeskToken(URL_)).toBeNull()

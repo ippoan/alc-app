@@ -1,3 +1,4 @@
+import { nextTick } from 'vue'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { devDeviceJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
@@ -333,6 +334,24 @@ describe('useActiveRooms', () => {
       expect(lastWs().url).toBe(`ws://localhost:8787/watch-rooms${SEAT_QUERY}`)
       await reload()
       expect(fetchMock.mock.calls).toEqual([[`http://localhost:8787/active-rooms${SEAT_QUERY}`]])
+    })
+
+    it('★ 点呼受付のログインを保っている PC は、その PC の席を名乗る。席が変わったら張り直す', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ rooms: [] }) }))
+      const rooms = await loadWithSeat()
+      const { deskSeatId } = await import('~/utils/desk-session')
+      rooms.start()
+      const before = lastWs()
+      deskSeatId.value = 'desk-1'
+      await nextTick()
+      expect(lastWs()).not.toBe(before)
+      expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms?seat=desk-1')
+      const kept = lastWs()
+      rooms.stop()
+      // 購読をやめた後は張らない
+      deskSeatId.value = null
+      await nextTick()
+      expect(lastWs()).toBe(kept)
     })
 
     it('dev端末は ?token= の後ろに &seat= を付ける', async () => {
