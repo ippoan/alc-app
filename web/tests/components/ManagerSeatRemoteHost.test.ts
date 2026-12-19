@@ -25,10 +25,10 @@ vi.mock('~/utils/vein-db', async (importOriginal) => ({
   loadVeinModuleEntries,
 }))
 
-const requestExtension = vi.hoisted(() => vi.fn())
+const askExtension = vi.hoisted(() => vi.fn())
 vi.mock('~/utils/alc-cam-extension', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/alc-cam-extension')>()),
-  requestExtension,
+  askExtension,
 }))
 
 const timecardWatch = vi.hoisted(() => vi.fn())
@@ -206,7 +206,7 @@ describe('ManagerSeatRemoteHost', () => {
     const legacyRead = { type: 'kiosk_command', id: 'l1', device_id: '*', op: 'legacy_alc_read', args: {} }
     beforeEach(async () => {
       localStorage.removeItem('alc-kiosk-remote')
-      requestExtension.mockResolvedValue({ ok: true, files: [], skipped: [] })
+      askExtension.mockResolvedValue({ kind: 'reply', reply: { ok: true, files: [], skipped: [] } })
       await saveLegacyAlcDirs(['', ''])
     })
     afterEach(async () => { await saveLegacyAlcDirs(['', '']) })
@@ -223,7 +223,7 @@ describe('ManagerSeatRemoteHost', () => {
       expect(watchHandle.connect).toHaveBeenCalledTimes(1)
       watchOptions().onKioskCommand(legacyRead)
       await flushPromises()
-      expect(requestExtension).toHaveBeenLastCalledWith({ type: 'legacy_alc_read', dir: 'Y:\\other' }, expect.any(Number))
+      expect(askExtension).toHaveBeenLastCalledWith({ type: 'legacy_alc_read', dir: 'Y:\\other' }, expect.any(Number))
       expect(reportKioskCommandResult).toHaveBeenLastCalledWith('l1', expect.objectContaining({ done: true, ok: true, op: 'legacy_alc_read' }), 'manager-device')
       wrapper.unmount()
     })

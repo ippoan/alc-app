@@ -196,6 +196,11 @@ describe('mergeLegacyAlcReplies', () => {
     })
   })
 
+  it('★ 別の返事に在る全く同じ行は 1 件に。1 つの返事の中の同じ行はそのまま', () => {
+    const a = ['2026/12/18 09:00', '1'], b = ['2026/12/18 08:00', '2']
+    expect(mergeLegacyAlcReplies([ok({ rows: [a, a] }), ok({ rows: [a, b] })]).result!.rows).toEqual([a, a, b])
+  })
+
   it('どの PC も読めなければ表は無い', () => {
     expect(mergeLegacyAlcReplies([{ done: true, ok: false, reason: 'だめ' }])).toEqual({ result: null, errors: ['だめ'] })
   })

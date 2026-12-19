@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
   ALC_CAM_EXTENSION_ID,
+  askExtension,
   EXTENSION_REPLY_TIMEOUT_MS,
   extensionSendMessage,
   isDesktopChrome,
+  knownExtensionVersion,
+  noteExtensionVersion,
   requestExtension,
   swallowLastError,
 } from '~/utils/alc-cam-extension'
@@ -58,6 +61,29 @@ describe('alc-cam-extension', () => {
     const p = requestExtension({})
     await vi.advanceTimersByTimeAsync(EXTENSION_REPLY_TIMEOUT_MS)
     expect(await p).toBeNull()
+  })
+
+  it('★ askExtension は、拡張が動いていない (待たずに分かる) のと時間切れを分ける', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('chrome', undefined)
+    expect(await askExtension({})).toEqual({ kind: 'absent' })
+    stubRuntime((_id, _msg, cb) => cb(), { message: 'Could not establish connection' })
+    expect(await askExtension({})).toEqual({ kind: 'absent' })
+    stubRuntime(() => { throw new Error('x') })
+    expect(await askExtension({})).toEqual({ kind: 'absent' })
+    stubRuntime((_id, _msg, cb) => cb({ ok: false }))
+    expect(await askExtension({})).toEqual({ kind: 'reply', reply: { ok: false } })
+    stubRuntime(() => {})
+    const p = askExtension({}, 100)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await p).toEqual({ kind: 'timeout' })
+  })
+
+  it('最後に分かった拡張の版を覚える', () => {
+    expect(knownExtensionVersion()).toBeNull()
+    noteExtensionVersion('0.5.20')
+    expect(knownExtensionVersion()).toBe('0.5.20')
+    noteExtensionVersion(null)
   })
 
   it('swallowLastError は lastError を読むだけ (runtime が無くても落ちない)', () => {

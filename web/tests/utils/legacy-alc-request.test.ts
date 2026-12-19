@@ -1,6 +1,6 @@
 // 旧アルコール検知機の記録を頼んで待つ (Refs ippoan/alc-app#1114)
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { fetchLegacyAlcReplies, LEGACY_ALC_NOT_CONNECTED } from '~/utils/legacy-alc-request'
+import { fetchLegacyAlcReplies, isOwnLegacyAlcRequest, LEGACY_ALC_NOT_CONNECTED } from '~/utils/legacy-alc-request'
 
 const { requestLegacyAlcRead, getLegacyAlcReplies } = vi.hoisted(() => ({ requestLegacyAlcRead: vi.fn(), getLegacyAlcReplies: vi.fn() }))
 vi.mock('~/utils/api', () => ({ requestLegacyAlcRead, getLegacyAlcReplies }))
@@ -48,5 +48,25 @@ describe('fetchLegacyAlcReplies', () => {
     await vi.advanceTimersByTimeAsync(5_000)
     expect(await p).toBeNull()
     expect(getLegacyAlcReplies).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('isOwnLegacyAlcRequest', () => {
+  it('★ 合図が依頼の番号より先に届いても、番号が返るのを待って自分の依頼だと分かる', async () => {
+    let answer!: (v: { id: string }) => void
+    requestLegacyAlcRead.mockReturnValue(new Promise((r) => { answer = r }))
+    void fetchLegacyAlcReplies(() => true)
+    const own = isOwnLegacyAlcRequest('own-1')
+    const other = isOwnLegacyAlcRequest('other-1')
+    answer({ id: 'own-1' })
+    expect(await own).toBe(true)
+    expect(await other).toBe(false)
+  })
+
+  it('依頼が失敗しても、ほかの依頼への答えを止めない', async () => {
+    requestLegacyAlcRead.mockRejectedValueOnce(httpError(404))
+    const failed = fetchLegacyAlcReplies(() => false).catch(() => {})
+    expect(await isOwnLegacyAlcRequest('other-2')).toBe(false)
+    await failed
   })
 })

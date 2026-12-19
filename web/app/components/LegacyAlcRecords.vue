@@ -1,30 +1,43 @@
 <script setup lang="ts">
 /**
  * 運行管理者の画面の「旧検知機」タブ (Refs ippoan/alc-app#1114): 旧アルコール検知機の直近 7 日の記録の表と、
- * この PC を読む側にするフォルダの設定 (拡張 alc-cam が在る PC にだけ出す)。
- * 記録はどこにも保存せず、開いたとき・「更新」のたびに旧検知機の PC の画面に読ませる (`legacy-alc-request.ts`)。
+ * この PC を読む側にするフォルダの設定 (拡張 alc-cam が在る PC と、フォルダを保存した PC にだけ出す)。
+ * 記録はどこにも保存せず、開いたとき・「更新」のたびに読む:
+ * - フォルダを保存した PC では、**自分の拡張から直接読んで先に出す** (席の鍵や中継がつながらなくても見られる)。そのあと裏で
+ *   ほかの旧検知機の PC にも頼み、届いたら足す。ほかの PC から返事が無いのは普通なので、エラーにしない
+ * - ほかの PC では、旧検知機の PC の画面に読ませる (`legacy-alc-request.ts`)
  */
+import { extensionSendMessage } from '~/utils/alc-cam-extension'
 import { getEmployees } from '~/utils/api'
 import { formatJst } from '~/utils/cam-clips'
 import {
   ALCOHOL_COLUMN, describeSkippedFiles, fillLegacyAlcNames, filterLegacyAlcRows, hasUnnamedLegacyAlcRow, isLegacyAlcoholAlert,
   LEGACY_ALC_COLUMNS, LEGACY_ALC_KINDS, legacyAlcCell, legacyAlcDates, mergeLegacyAlcReplies,
-  type LegacyAlcResult,
+  type LegacyAlcReply, type LegacyAlcResult,
 } from '~/utils/legacy-alc'
 import { fetchLegacyAlcReplies } from '~/utils/legacy-alc-request'
 import {
-  LEGACY_ALC_DIR_LABELS, pickLegacyAlcDir, saveLegacyAlcDir, saveLegacyAlcDirs, useLegacyAlcDirs, type LegacyAlcSaveResult,
+  answerLegacyAlcRead, extensionStoppedMessage, hasLegacyAlcDir, LEGACY_ALC_DIR_LABELS, pickLegacyAlcDir, saveLegacyAlcDir,
+  saveLegacyAlcDirs, useLegacyAlcDirs, type LegacyAlcSaveResult,
 } from '~/utils/legacy-alc-source'
 
+/** この PC に保存してあるフォルダ */
+const savedDirs = useLegacyAlcDirs()
 /** null = まだ 1 度も取れていない */
 const table = ref<LegacyAlcResult | null>(null)
-const loading = ref(false)
+/** 読み込み中の文言 (空なら読み込んでいない) */
+const loadingText = ref('')
+/** 表の出どころ (見出しに出す) */
+const sourceLabel = ref('旧検知機の PC の記録')
 const error = ref('')
 const query = ref('')
 /** 種別・測定日 (空は全部) */
 const kind = ref('')
 const date = ref('')
-let left = false
+/** 読み込みの世代。「更新」を押した・タブを離れたら進め、前の回の待ちと結果を捨てる */
+let loadSeq = 0
+/** 拡張へ送る口が在るか (読むたびに見直す。止まっていたことを覚え続けない) */
+const canAskExtension = ref(extensionSendMessage() !== null)
 
 /** 社員の一覧 (コード → 氏名)。対面の行には氏名が無いので補う。1 回引けたら使い回す。取れなければ null のまま (表はコードだけで出す) */
 const employeeNames = ref<ReadonlyMap<string, string> | null>(null)
@@ -61,38 +74,59 @@ async function loadNames() {
 
 /** 失敗したら、前に取れた表は残してエラーを出す */
 async function load() {
-  loading.value = true
+  const seq = ++loadSeq
+  const isCancelled = () => seq !== loadSeq
+  canAskExtension.value = extensionSendMessage() !== null
   error.value = ''
+  if (hasLegacyAlcDir(savedDirs.value)) {
+    loadingText.value = 'この PC のフォルダから読み込んでいます'
+    const own = await answerLegacyAlcRead(savedDirs.value, 'direct')
+    if (isCancelled()) return
+    loadingText.value = ''
+    show([own], 'この PC の記録')
+    // 裏で頼む。つながらない・返事が無い・席の鍵が無いのは、自分の記録を見るのに関係ないので出さない
+    const others = await fetchLegacyAlcReplies(isCancelled).catch(() => null)
+    if (others && !isCancelled()) show([own, ...others], 'この PC とほかの旧検知機の PC の記録')
+    return
+  }
+  loadingText.value = '旧検知機の PC から読み込んでいます'
   try {
-    const replies = await fetchLegacyAlcReplies(() => left)
-    if (!replies) return
-    const { result, errors } = mergeLegacyAlcReplies(replies)
-    if (result) {
-      table.value = result
-      // 選んでいた日が 7 日の外へ出たら全部に戻す (空の表のままにしない)
-      if (!dates.value.includes(date.value)) date.value = ''
-      void loadNames()
-    }
-    if (errors.length) error.value = `旧検知機の PC で記録を読めませんでした: ${errors.join('、')}`
+    const replies = await fetchLegacyAlcReplies(isCancelled)
+    if (replies && !isCancelled()) show(replies, '旧検知機の PC の記録')
   }
   catch (e) {
-    error.value = failureText(e)
+    if (!isCancelled()) error.value = failureText(e)
   }
-  finally {
-    loading.value = false
+  if (!isCancelled()) loadingText.value = ''
+}
+
+/** 返事を表に出す。どの PC も読めなければ、前に取れた表を残してエラーを出す */
+function show(replies: LegacyAlcReply[], label: string) {
+  const { result, errors } = mergeLegacyAlcReplies(replies)
+  if (result) {
+    table.value = result
+    sourceLabel.value = label
+    // 選んでいた日が 7 日の外へ出たら全部に戻す (空の表のままにしない)
+    if (!dates.value.includes(date.value)) date.value = ''
+    void loadNames()
   }
+  error.value = errors.length ? `記録を読めませんでした: ${[...new Set(errors)].join('、')}` : ''
 }
 onMounted(load)
-onUnmounted(() => { left = true })
+onUnmounted(() => { loadSeq += 1 })
 
 // --- この PC の旧検知機のフォルダ ---
 const { found } = useCamExtension()
-/** 1 度見つかったら出したままにする (返事が 1 回遅れただけで入力中の欄を消さない) */
-const hasExtension = ref(false)
-watch(found, (f) => {
-  if (f) hasExtension.value = true
-})
-const savedDirs = useLegacyAlcDirs()
+/** 拡張が動いていない (まだ聞いていない間は偽)。動き直せば消える */
+const extensionStopped = computed(() => !canAskExtension.value || found.value === false)
+/**
+ * 設定欄を出すか。拡張が見つかった PC と、フォルダを保存した PC (拡張が止まっても直し方を出し、設定を消せるように)。
+ * 1 度出したら出したままにする (返事が 1 回遅れただけで入力中の欄を消さない)
+ */
+const showSetup = ref(false)
+watch([found, savedDirs], () => {
+  if (found.value || hasLegacyAlcDir(savedDirs.value)) showSetup.value = true
+}, { immediate: true })
 /** 欄の文字 (保存するまでは使われない) */
 const dirs = reactive([...savedDirs.value]) as [string, string]
 const saving = ref(false)
@@ -139,8 +173,8 @@ async function pick(i: 0 | 1) {
   <div class="space-y-4" data-testid="legacy-alc">
     <section class="bg-white rounded-xl p-4 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center gap-3">
-        <h2 class="font-bold text-sm">
-          旧検知機の記録 (直近 7 日)
+        <h2 class="font-bold text-sm" data-testid="legacy-alc-title">
+          {{ sourceLabel }} (直近 7 日)
         </h2>
         <input
           v-model="query"
@@ -161,17 +195,17 @@ async function pick(i: 0 | 1) {
         <button
           type="button"
           class="px-3 py-1 rounded bg-blue-600 text-white text-sm disabled:opacity-50"
-          :disabled="loading"
+          :disabled="!!loadingText"
           data-testid="legacy-alc-reload"
           @click="load"
         >
-          {{ loading ? '読み込み中…' : '更新' }}
+          {{ loadingText ? '読み込み中…' : '更新' }}
         </button>
         <span v-if="table" class="text-xs text-gray-500" data-testid="legacy-alc-read-at">読み取った時刻: {{ formatJst(table.read_at) }}</span>
       </div>
 
-      <p v-if="loading" class="text-sm text-gray-500" data-testid="legacy-alc-loading">
-        旧検知機の PC から読み込んでいます
+      <p v-if="loadingText" class="text-sm text-gray-500" data-testid="legacy-alc-loading">
+        {{ loadingText }}
       </p>
       <p v-if="error" class="text-sm text-red-600" data-testid="legacy-alc-error">
         {{ error }}
@@ -206,12 +240,15 @@ async function pick(i: 0 | 1) {
       </p>
     </section>
 
-    <section v-if="hasExtension" class="bg-white rounded-xl p-4 shadow-sm space-y-2" data-testid="legacy-alc-setup">
+    <section v-if="showSetup" class="bg-white rounded-xl p-4 shadow-sm space-y-2" data-testid="legacy-alc-setup">
       <h2 class="font-bold text-sm">
         この PC の旧検知機のフォルダ
       </h2>
       <p class="text-xs text-gray-500">
         フォルダを選ぶと、ほかの PC からこの PC の記録を見られるようになります。この PC の画面は開いたままにしてください。両方とも空にして保存すると見られなくなります。
+      </p>
+      <p v-if="extensionStopped" class="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" data-testid="legacy-alc-extension-stopped">
+        {{ extensionStoppedMessage('この PC') }}
       </p>
       <form class="space-y-3" @submit.prevent="save">
         <div v-for="i in ([0, 1] as const)" :key="i" class="text-sm space-y-1">

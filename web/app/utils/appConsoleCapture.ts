@@ -32,6 +32,11 @@ export const APP_LOG_TAGS = [
   '[FaceAuth:eye]',
   // 顔認証のモデルの読み込みの所要時間と失敗。「モデル読み込み中」で止まった原因を後から追う
   '[FaceModel]',
+  // 画面への遠隔命令の受信・見送り・実行の始まりと終わり・返事の成否。返事が来ない原因を後から追う (記録の中身は出さない)
+  '[kiosk-remote]',
+  // 旧アルコール検知機の記録を拡張に読ませた結果。拡張が黙った理由を後から追う (フォルダの場所・氏名・コードは出さない。Refs #1114)
+  '[legacy-alc]',
+  '[useLegacyAlcSourceReport]',
 ] as const
 
 const LEVELS = ['log', 'info', 'warn', 'error'] as const

@@ -11,7 +11,7 @@ import { devDeviceJwt } from '../helpers/dummy-jwt'
 const getLegacyAlcSource = vi.hoisted(() => vi.fn(async (): Promise<{ present: boolean }> => ({ present: false })))
 // 旧検知機のフォルダの設定は拡張に読ませる (ここでは返事なし)
 vi.mock('~/utils/alc-cam-extension', async importOriginal => ({
-  ...(await importOriginal<typeof import('~/utils/alc-cam-extension')>()), requestExtension: async () => null,
+  ...(await importOriginal<typeof import('~/utils/alc-cam-extension')>()), askExtension: async () => ({ kind: 'absent' }),
 }))
 
 vi.mock('~/utils/api', () => ({

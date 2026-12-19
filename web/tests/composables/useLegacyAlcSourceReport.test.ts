@@ -7,7 +7,7 @@ import { LEGACY_ALC_TOLD_KEY, REPORT_INTERVAL_MS, RETRY_MS, useLegacyAlcSourceRe
 
 const reportLegacyAlcSource = vi.hoisted(() => vi.fn())
 vi.mock('~/utils/api', () => ({ reportLegacyAlcSource }))
-vi.mock('~/utils/alc-cam-extension', () => ({ requestExtension: async () => null }))
+vi.mock('~/utils/alc-cam-extension', () => ({ askExtension: async () => ({ kind: 'absent' }), knownExtensionVersion: () => null }))
 
 const DIR = 'X:\\sample'
 const sent = () => reportLegacyAlcSource.mock.calls.map(c => c[0])

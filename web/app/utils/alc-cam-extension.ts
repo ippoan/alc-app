@@ -51,28 +51,46 @@ export function swallowLastError(): void {
 /** 応答を待つ上限 (ms)。service worker の起き上がりを含めても数秒で返る。 */
 export const EXTENSION_REPLY_TIMEOUT_MS = 5_000
 
-/**
- * 拡張に送って返事を待つ。送る口が無い・拡張が無い (lastError)・返事が無い・時間切れは null。
- */
-export function requestExtension(message: unknown, timeoutMs = EXTENSION_REPLY_TIMEOUT_MS): Promise<unknown> {
+/** 最後に `cam_status` で分かった拡張の版 (応答が無ければ null)。診断の行に添える */
+let knownVersion: string | null = null
+export function noteExtensionVersion(version: string | null): void {
+  knownVersion = version
+}
+export function knownExtensionVersion(): string | null {
+  return knownVersion
+}
+
+/** 拡張への送信の結末。`absent` = 拡張が無い・止まっている (待たずに分かる)、`timeout` = 上限まで待っても返事が無い */
+export type ExtensionOutcome = { kind: 'reply', reply: unknown } | { kind: 'absent' } | { kind: 'timeout' }
+
+/** 拡張に送って返事を待つ。返事が無いとき、拡張が動いていないのか時間切れなのかを分けて返す */
+export function askExtension(message: unknown, timeoutMs = EXTENSION_REPLY_TIMEOUT_MS): Promise<ExtensionOutcome> {
   const send = extensionSendMessage()
-  if (!send) return Promise.resolve(null)
+  if (!send) return Promise.resolve({ kind: 'absent' })
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), timeoutMs)
-    const done = (v: unknown) => {
+    const timer = setTimeout(() => resolve({ kind: 'timeout' }), timeoutMs)
+    const done = (v: ExtensionOutcome) => {
       clearTimeout(timer)
       resolve(v)
     }
     try {
       send(ALC_CAM_EXTENSION_ID, message, (response) => {
         const failed = runtime()?.lastError
-        done(failed || response === undefined ? null : response)
+        done(failed || response === undefined ? { kind: 'absent' } : { kind: 'reply', reply: response })
       })
     }
     catch {
-      done(null)
+      done({ kind: 'absent' })
     }
   })
+}
+
+/**
+ * 拡張に送って返事を待つ。送る口が無い・拡張が無い (lastError)・返事が無い・時間切れは null。
+ */
+export async function requestExtension(message: unknown, timeoutMs = EXTENSION_REPLY_TIMEOUT_MS): Promise<unknown> {
+  const outcome = await askExtension(message, timeoutMs)
+  return outcome.kind === 'reply' ? outcome.reply : null
 }
 
 /** 点呼の画面の「この拠点のカメラ」で、拠点 PC の鍵 (cam-host) がまだ取れていないときにタイルへ出す文言 */

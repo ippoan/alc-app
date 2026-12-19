@@ -14,7 +14,7 @@
  *   受け取れない状態の拡張に毎回送らないよう `RESEND_TOKEN_MIN_MS` に 1 回まで。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { extensionSendMessage, requestExtension } from '~/utils/alc-cam-extension'
+import { extensionSendMessage, noteExtensionVersion, requestExtension } from '~/utils/alc-cam-extension'
 import { resendCamHostToken } from '~/composables/useCamHostToken'
 
 /** 状態を取り直す間隔 (ms) */
@@ -121,6 +121,7 @@ export function useCamExtension() {
   async function refresh(): Promise<void> {
     if (!supported) return
     const st = parseStatusReply(await requestExtension({ type: 'cam_status' }))
+    noteExtensionVersion(st?.version ?? null)
     found.value = st !== null
     status.value = st
     // 拡張が鍵をなくしている (reload 直後など) → 持っている鍵をすぐ渡し直す
