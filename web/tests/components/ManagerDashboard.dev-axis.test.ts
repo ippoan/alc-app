@@ -20,6 +20,7 @@ const stubs = {
   AlertMailManager: { name: 'AlertMailManager', template: '<div />' },
   CamLiveGrid: { name: 'CamLiveGrid', template: '<div />' },
   CamClipEvents: { name: 'CamClipEvents', template: '<div />' },
+  LegacyAlcRecords: { name: 'LegacyAlcRecords', template: '<div />' },
   AuthLogView: { name: 'AuthLogView', template: '<div />' },
 }
 
@@ -67,6 +68,7 @@ describe('ManagerDashboard — 本番 / 開発用の記録の切替', () => {
     ['employees', true],
     ['cam_live', true],
     ['cam_clips', true],
+    ['legacy_alc', true],
     ['auth_log', true],
     ['alert_mail', true],
     ['tenko', false],

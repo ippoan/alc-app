@@ -11,7 +11,7 @@ import {
   getMeasurement, getTenkoDashboard, listBaselines, listFailures, listTimecardCards, listTimePunches,
   listDevices, listPendingDeviceRegistrations, getCarryingItems, getVehicleCategories,
   getDtakoDrivers, getDtakoDailyHours,
-  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip,
+  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip, listLegacyAlcFiles, postLegacyAlcFile,
   downloadTenkoRecordsCsv, downloadFailuresCsv, downloadTimePunchesCsv,
   getFaceData,
 } from '~/utils/api'
@@ -407,5 +407,38 @@ describe('顔の特徴量 (getFaceData) — 席の顔認証 (Refs ippoan/alc-app
     expect(managerGetter).toHaveBeenCalledTimes(1)
     expect(kioskGetter).not.toHaveBeenCalled()
     expect(sent()).toEqual({ url: '/api/proxy/employees/face-data', bearer: `Bearer ${DEV_MANAGER_JWT}` })
+  })
+})
+
+describe('旧アルコール検知機の記録 (Refs ippoan/alc-app#1114)', () => {
+  const FILE = { folder: 'tdata', date: '20261218', data: 'AA==' } as const
+
+  it('★ 一覧は席の鍵で読む。管理者ログインがあればその鍵', async () => {
+    managerGetter.mockResolvedValue(PLAIN_MANAGER_JWT)
+    initSeatOnly()
+    await listLegacyAlcFiles()
+    expect(sent(0)).toEqual({ url: '/api/proxy/cam-clips/legacy-alc', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
+    expect(kioskGetter).not.toHaveBeenCalled()
+
+    initWithAdmin()
+    await listLegacyAlcFiles()
+    expect(sent(1).bearer).toBe(`Bearer ${ADMIN_JWT}`)
+  })
+
+  it('★ 送るのは管理者ログインがあっても席の鍵', async () => {
+    managerGetter.mockResolvedValue(PLAIN_MANAGER_JWT)
+    initWithAdmin()
+    await postLegacyAlcFile(FILE)
+    expect(sent()).toEqual({ url: '/api/proxy/cam-clips/legacy-alc', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
+    const init = fetchMock.mock.calls[0]![1] as RequestInit
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body as string)).toEqual(FILE)
+  })
+
+  it('★ 席の鍵が取れなければ送らずに投げる (管理者の鍵に落とさない)', async () => {
+    managerGetter.mockResolvedValue(null)
+    initWithAdmin()
+    await expect(postLegacyAlcFile(FILE)).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

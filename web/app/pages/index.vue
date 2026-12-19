@@ -114,6 +114,8 @@ useVeinSecurityLevel().start()
 // 拠点 PC のカメラ配信の拡張 (alc-cam) へ cam-host の鍵を渡す。CoreS3 が繋がっている間だけ、
 // 拡張に送る口 (chrome.runtime.sendMessage) が在るブラウザでだけ動く
 useCamHostToken()
+// 旧アルコール検知機の PC (フォルダを設定した PC) の記録を送る (Refs ippoan/alc-app#1114)
+useLegacyAlcSync().start()
 
 // Android 横画面検出
 const { isAndroidLandscape } = useAndroidLandscape()

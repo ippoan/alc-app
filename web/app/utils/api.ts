@@ -32,6 +32,7 @@ import type {
   CamClipsCameraList, CamClipsCameraSummaryList, CamClipsCamera, CamClipsCreateBody, CamClipsPatchBody, CamClipsDeviceCandidate, CamClipsClip, CamClipsEvent, CamClipsAutoRun, CamHostKey,
   TenkoIdentityClips,
 } from '~/utils/cam-clips'
+import type { LegacyAlcFile, LegacyAlcStoredFile } from '~/utils/legacy-alc'
 import type { KnownDeviceName } from '~/utils/device-name'
 import type { TestCallSeat } from '~/utils/test-call-stream'
 import type { DeviceKeyStatus } from '~/utils/device-key-status'
@@ -4183,6 +4184,20 @@ export async function listTenkoIdentityClips(
   return request<TenkoIdentityClips[]>(
     `/api/cam-clips/tenko-identity?session_id=${encodeURIComponent(sessionId)}`, {}, scope,
   )
+}
+
+/** 旧アルコール検知機の直近 7 日のファイル (Refs ippoan/alc-app#1114)。席の鍵で読む (管理者ログインがあればその鍵) */
+export async function listLegacyAlcFiles(): Promise<{ files: LegacyAlcStoredFile[] }> {
+  return request<{ files: LegacyAlcStoredFile[] }>('/api/cam-clips/legacy-alc', {}, 'manager-device')
+}
+
+/**
+ * 旧アルコール検知機のファイル 1 本を預ける。**運行管理者席の鍵だけで送る** — サーバーは鍵の端末ごとに置き場所を
+ * 分けるので、管理者の token には落とさない (取れなければ投げる)。同じ日付は上書き
+ */
+export async function postLegacyAlcFile(file: LegacyAlcFile): Promise<void> {
+  const jwt = await requireDeviceJwt('manager-device')
+  await proxyRequest<{ ok: true }>('/api/cam-clips/legacy-alc', jwt, { method: 'POST', body: JSON.stringify(file) })
 }
 
 /** 手動の切り出し。カメラから元ファイルを取り込むので、通常の 30 秒では足りない (上限は UPLOAD と同じ 120 秒) */

@@ -212,6 +212,10 @@ mockNuxtImport('useCoreS3Serial', () => () => ({
 // 拡張への鍵の受け渡しは本体のテスト (useCamHostToken.test.ts) で見る
 mockNuxtImport('useCamHostToken', () => () => {})
 
+// 旧検知機の記録の送信は本体のテスト (useLegacyAlcSync.test.ts) で見る。ここは起動することだけ
+const { startLegacyAlcSync } = vi.hoisted(() => ({ startLegacyAlcSync: vi.fn() }))
+mockNuxtImport('useLegacyAlcSync', () => () => ({ start: startLegacyAlcSync }))
+
 // この PC のカメラ配信の拡張の状態 (≡「この拠点のカメラ」を出すか)。既定は担当カメラなし (拡張が無い端末と同じ)
 const camExt = { status: ref<{ assigned: { id: string, name: string } | null } | null>(null) }
 mockNuxtImport('useCamExtension', () => () => ({ status: camExt.status }))
@@ -2515,5 +2519,14 @@ describe('pages/index — 拡張 alc-cam の印は更新ボタンの横 (Refs yh
     expect(reload.exists()).toBe(true)
     expect(cam.element.parentElement).toBe(row.element)
     expect(reload.element.nextElementSibling).toBe(cam.element)
+  })
+})
+
+describe('pages/index — 旧検知機の記録の送信 (Refs ippoan/alc-app#1114)', () => {
+  it('運行者タブで開いても始める', async () => {
+    startLegacyAlcSync.mockClear()
+    const wrapper = await mountIndex('/?role=driver')
+    expect(startLegacyAlcSync).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
   })
 })
