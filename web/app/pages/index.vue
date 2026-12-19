@@ -366,6 +366,8 @@ const menuOpen = ref(false)
 type ManagerView = 'dashboard' | 'device' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'remote_trial' | 'cameras' | 'media_test' | 'face_test'
 const managerMenuOpen = ref(false)
 const managerView = ref<ManagerView>('dashboard')
+// 点呼受付の間だけ、「保つ」を選んだ PC の Google ログインを翌朝まで保つ。復元を試し終えてから画面を出す (一覧が未ログインで読まれないように)
+const { ready: deskLoginReady } = useDeskLogin(() => activeRole.value === 'tenko_desk')
 // 顔認証の顔データとモデルを先に読んでおく (点呼受付と、運行者の点呼のタブ)。通常点呼で読んだものを遠隔・自動点呼でも使う
 useFacePreload(
   () => activeRole.value === 'tenko_desk' && managerView.value === 'dashboard' ? 'seat'
@@ -930,7 +932,10 @@ function onRoleTabClick(role: RoleTab) {
     <div v-if="activeRole === 'tenko_desk' && managerView === 'dashboard'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
       <!-- アプリとして入れるボタンと、旧名「IT点呼」で入っているアプリの入れ直しの案内 -->
       <TenkoDeskInstall />
-      <TenkoDeskView />
+      <template v-if="deskLoginReady">
+        <TenkoDeskLogin />
+        <TenkoDeskView />
+      </template>
     </div>
     <!-- 遠隔点呼の試験 (点呼受付の画面のハンバーガーから)。相手の営業所の監視カメラと自分のカメラを確かめる -->
     <div v-if="activeRole === 'tenko_desk' && managerView === 'remote_trial'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
