@@ -399,13 +399,15 @@ const officeMenuItems = computed<MenuItem<OfficeView>[]>(() => [
   { key: 'home', label: officeMenuHomeLabel.value },
   VEIN_PROFILE_ITEM,
 ])
-// 役割を切り替えたら、開いていたメニューの画面は閉じて各役割の画面に戻す
-watch(activeRole, () => {
+/** メニューから開いた画面を閉じて、その役割の画面に戻す */
+function closeMenuViews() {
   managerView.value = 'dashboard'
   managerMenuOpen.value = false
   officeView.value = 'home'
   officeMenuOpen.value = false
-})
+}
+// 役割を切り替えたら、開いていたメニューの画面は閉じる
+watch(activeRole, closeMenuViews)
 
 // WatchdogService ステータス (Android端末のみ)
 const { isAndroidApp } = useFingerprint()
@@ -481,6 +483,7 @@ onMounted(() => {
 // 同タブ再クリックで再認証させるためのキー
 const managerAuthKey = ref(0)
 const adminAuthKey = ref(0)
+const deskKey = ref(0)
 // reload の直前に警告デバイス / CoreS3 へ grace を送り、再接続までの沈黙で鳴らさない (Refs ippoan/alc-app-s3#192)
 const alarmDevice = useAlarmDevice()
 function reloadPage() {
@@ -516,8 +519,14 @@ useHubTimecardPunch(
   async (id, name, punchCardId, punchCardKind) => (await normalMeasurement.value?.startForEmployee(id, name, punchCardId, punchCardKind)) ?? false,
 )
 
+/**
+ * 役割タブ。いまの役割をもう一度押したら、メニューから開いた画面を閉じてその役割の画面を読み直す。
+ * ページごとは読み込み直さない (警告デバイスの接続が切れて鳴るため)。点呼受付は、着信の確認・点呼の途中なら作り直さない
+ */
 function onRoleTabClick(role: RoleTab) {
   if (activeRole.value === role) {
+    if (role === 'tenko_desk' && !useKioskScreen().isDeviceBusy.value) deskKey.value++
+    closeMenuViews()
     if (role === 'manager') managerAuthKey.value++
     if (role === 'admin') adminAuthKey.value++
   }
@@ -934,7 +943,7 @@ function onRoleTabClick(role: RoleTab) {
     <div v-if="activeRole === 'tenko_desk' && managerView === 'dashboard'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
       <!-- アプリとして入れるボタンと、旧名「IT点呼」で入っているアプリの入れ直しの案内 -->
       <TenkoDeskInstall />
-      <TenkoDeskView v-if="deskLoginReady" />
+      <TenkoDeskView v-if="deskLoginReady" :key="deskKey" />
     </div>
     <!-- 遠隔点呼の試験 (点呼受付の画面のハンバーガーから)。相手の営業所の監視カメラと自分のカメラを確かめる -->
     <div v-if="activeRole === 'tenko_desk' && managerView === 'remote_trial'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">

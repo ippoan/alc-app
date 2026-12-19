@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { ref, readonly, computed, nextTick, defineComponent } from 'vue'
+import { effectScope, ref, readonly, computed, nextTick, defineComponent } from 'vue'
 import type { VueWrapper } from '@vue/test-utils'
 import { useManifestRoleOverride } from '~/composables/useRoleManifest'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
@@ -1975,6 +1975,35 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
       await clickRole(wrapper, '運行管理者')
       expect(wrapper.findComponent(DeviceSettings).exists()).toBe(false)
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
+    })
+
+    it.each([
+      ['tenko_desk', '点呼受付', TenkoDeskView],
+      ['manager', '運行管理者', RoleAuthGate],
+    ] as const)('★ %s: メニューから開いた画面にいるとき、同じ役割タブをもう一度押すとその役割の画面に戻る', async (role, label, homeComponent) => {
+      wrapper = await mountIndex(`/?role=${role}`)
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await wrapper.find('[data-testid="manager-menu-device"]').trigger('click')
+      await nextTick()
+      expect(wrapper.findComponent(homeComponent).exists()).toBe(false)
+      await clickRole(wrapper, label)
+      expect(wrapper.findComponent(DeviceSettings).exists()).toBe(false)
+      expect(wrapper.findComponent(homeComponent).exists()).toBe(true)
+    })
+
+    it('★ 点呼受付の画面で「点呼受付」をもう一度押すと画面を読み直す。点呼・着信の確認の途中なら読み直さない', async () => {
+      wrapper = await mountIndex('/?role=tenko_desk')
+      const uid = () => wrapper.findComponent(TenkoDeskView).vm.$.uid
+      const first = uid()
+      await clickRole(wrapper, '点呼受付')
+      const second = uid()
+      expect(second).not.toBe(first)
+
+      const scope = effectScope()
+      scope.run(() => useKioskScreen().declareDeviceBusy(() => true))
+      await clickRole(wrapper, '点呼受付')
+      expect(uid()).toBe(second)
+      scope.stop()
     })
 
     it('点呼受付の画面のハンバーガーから開いた指静脈の登録は「点呼受付の画面に戻る」で閉じる', async () => {
