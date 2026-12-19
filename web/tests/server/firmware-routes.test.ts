@@ -588,6 +588,45 @@ describe('GET /api/device-labels (Refs ippoan/alc-cam#2)', () => {
     introspect = { claims: ADMIN_CLAIMS, status: 200 }
   })
 
+  describe('LINE WORKS でログインした運行管理者 (viewer)', () => {
+    /** 結び付いた社員を引く口 (`/alc-proxy/api/bp-notify/me`) の応答 */
+    const linkedFetch = vi.fn()
+    beforeEach(() => {
+      introspect = { claims: { ...ADMIN_CLAIMS, role: 'viewer' }, status: 200 }
+      linkedFetch.mockReset()
+      const base = authWorkerFetch.getMockImplementation()!
+      authWorkerFetch.mockImplementation(async (url: string) =>
+        new URL(url).pathname === '/alc-proxy/api/bp-notify/me' ? linkedFetch() : base(url))
+    })
+
+    it('★ 運行管理者なら通し、端末の id・名前・失効の印だけを返す', async () => {
+      linkedFetch.mockImplementation(async () => Response.json({ employee: { role: ['manager'] } }))
+      labels = { json: { devices: [{ device_id: 'd1', label: '事務所', revoked: true, kind: 'hub', secret_hash: 'x' }] }, status: 200 }
+      expect(await deviceLabels(deviceLabelsEvent())).toEqual({ devices: [{ device_id: 'd1', label: '事務所', revoked: true }] })
+    })
+
+    it('★ 乗務員だけ・結び付き無し → 403、確かめられない → 503 (登録簿は引かない)', async () => {
+      for (const [impl, statusCode] of [
+        [async () => Response.json({ employee: { role: ['driver'] } }), 403],
+        [async () => Response.json({ employee: null }), 403],
+        [async () => new Response('{}', { status: 502 }), 503],
+        [async () => { throw new Error('net') }, 503],
+      ] as const) {
+        linkedFetch.mockImplementation(impl)
+        await expect(deviceLabels(deviceLabelsEvent())).rejects.toMatchObject({ statusCode })
+      }
+      expect(labelsCalls()).toHaveLength(0)
+    })
+
+    it('★ 管理者・端末の role では社員を照会しない', async () => {
+      introspect = { claims: ADMIN_CLAIMS, status: 200 }
+      await deviceLabels(deviceLabelsEvent())
+      introspect = { claims: KIOSK_CLAIMS, status: 200 }
+      await expect(deviceLabels(deviceLabelsEvent())).rejects.toMatchObject({ statusCode: 403 })
+      expect(linkedFetch).not.toHaveBeenCalled()
+    })
+  })
+
   it('★ admin → 登録簿 (tenant_id は introspect の値) のラベルを配列で返し、recorder は呼ばない', async () => {
     introspect = { claims: { ...ADMIN_CLAIMS, tenant_id: 't9' }, status: 200 }
     const event = deviceLabelsEvent({ headers: { 'x-tenant-id': 'evil' } })

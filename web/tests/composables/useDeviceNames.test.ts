@@ -34,6 +34,16 @@ describe('useDeviceNames', () => {
     expect(keys.value).toEqual([{ device_id: 'alarm:a', label: '事務所' }])
   })
 
+  it('★ 運行管理者向けの応答 (keys は空・seats は無い) でも名前が出る', async () => {
+    api.listCamHostKeys.mockResolvedValue({ keys: [], names: [{ device_id: 'alarm:a', label: '事務所', revoked: false }] })
+    const { nameOf, keyLabelOf, keys, ready } = useDeviceNames()
+    await ready
+    expect(nameOf('alarm:a')).toBe('事務所')
+    expect(keyLabelOf('alarm:a')).toBe('事務所')
+    expect(nameOf('cores3-a')).toBe('旧ハブ (鍵の ID 未登録)')
+    expect(keys.value).toEqual([])
+  })
+
   it('何度使っても API は 1 回ずつ (使い回す)。force で引き直す', async () => {
     await useDeviceNames().ready
     await useDeviceNames().ready

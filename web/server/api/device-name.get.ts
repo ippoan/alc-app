@@ -2,7 +2,7 @@
  * 右下の版の表示が「この画面がつかんでいる端末 1 台の名前」を読む口 (Refs ippoan/alc-app-s3#352)。
  * `GET /api/device-name?device_id=<id>` → `{ device_id, name: string | null }`。
  *
- * 名前の一覧 (`/api/cam-host-keys`・`/api/device-labels`) は管理者だけなので、運行管理者席・キオスクの画面
+ * 名前の一覧 (`/api/cam-host-keys`・`/api/device-labels`) は管理者と LINE WORKS でログインした運行管理者だけなので、運行管理者席・キオスクの画面
  * (管理者でない token) では引けず、予備の表記になって管理画面の一覧と食い違っていた。ここは 1 台ぶんだけ返す。
  *
  * 経路: 画面 (版の報告と同じ端末の token、または管理者の token を Bearer)

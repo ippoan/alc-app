@@ -6,8 +6,9 @@ import { deviceDisplayName, keyDeviceLabel, type KnownDeviceName } from '~/utils
  * 人の目に触れる端末 ID を名前にするための「名前の表」(Refs ippoan/alc-cam#2)。
  * 機体の鍵の一覧 (`/api/cam-host-keys` の keys / names) と端末の登録簿 (`/api/device-labels`) を
  * 1 回だけ取って全画面で使い回す (画面を開くたびに引き直さない)。
+ * 読めるのは管理者と、LINE WORKS でログインした運行管理者 (運行管理者には担当付けの候補 `keys` は空で返る)。
  * 取れなくても画面は出す (名前が「名前未登録の端末」/ 短い表記になるだけ)。
- * 両方失敗したときは覚えず、次に使う画面がもう一度引く (管理者でない token・一時的な失敗)。
+ * 両方失敗したときは覚えず、次に使う画面がもう一度引く (読めない token・一時的な失敗)。
  */
 
 /** 担当付けに使える機体の鍵 (kiosk / bp-station の用途) */
