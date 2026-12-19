@@ -11,6 +11,8 @@ import { openIdb } from '~/utils/idb'
  */
 export const CONFIG_FILES = ['server.ini', 'master.dat', 'tenko.dat', 'hokoku.dat'] as const
 export const BACKUP_DIR = 'alc-backup'
+/** 席の声をこの PC のマイクに渡す機器 (ESP32-S3) のファームの書き込みページ */
+export const VOICE_BRIDGE_INSTALLER_URL = 'https://ippoan.github.io/voice-bridge-fw/'
 
 const MAIN_FILE = CONFIG_FILES[0]
 const DB_NAME = 'alc-it-server'

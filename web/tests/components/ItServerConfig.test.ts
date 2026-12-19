@@ -126,5 +126,7 @@ describe('ItServerConfig', () => {
 })
 
 it('IT点呼の PC の画面に出る', async () => {
-  expect((await mountSuspended(ItServerPage)).text()).toContain('IT点呼の設定ファイル')
+  const page = await mountSuspended(ItServerPage)
+  expect(page.text()).toContain('IT点呼の設定ファイル')
+  expect(page.find('[data-testid="installer"]').attributes('href')).toBe('https://ippoan.github.io/voice-bridge-fw/')
 })

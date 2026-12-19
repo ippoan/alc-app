@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   allowConfigDir, canPickConfigDir, createBackup, isConfigDirAllowed, listBackups, loadConfigDir, micOf,
-  pickConfigDir, readServerIni, restoreBackup, saveConfigDir, swapMic,
+  pickConfigDir, readServerIni, restoreBackup, saveConfigDir, swapMic, VOICE_BRIDGE_INSTALLER_URL,
   type Backup, type ConfigDir,
 } from '~/utils/it-server-config'
 
@@ -136,5 +136,11 @@ onMounted(() => run(async () => {
       <p v-if="message" class="text-sm text-green-700" data-testid="message">{{ message }}</p>
       <p v-if="error" class="text-sm text-red-600" data-testid="error">{{ error }}</p>
     </template>
+
+    <p class="text-xs text-gray-500 border-t border-gray-100 pt-3">
+      マイクの機器 (Voice Bridge) のファームは
+      <a :href="VOICE_BRIDGE_INSTALLER_URL" target="_blank" rel="noopener" class="text-blue-600 underline" data-testid="installer">書き込みページ</a>
+      から入れます (Windows 10 以降の PC で開く)
+    </p>
   </section>
 </template>

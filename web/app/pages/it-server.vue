@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** IT点呼 (`IT_Server`) の PC で開く画面。ほかの画面からのリンクは無く、その PC で URL を開いて使う */
+/** IT点呼 (`IT_Server`) の PC で開く画面。席の画面の ≡ にも同じ物が在る */
 useHead({ title: 'IT点呼の PC' })
 </script>
 

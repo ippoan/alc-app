@@ -38,6 +38,7 @@ import ManagerDashboard from '~/components/ManagerDashboard.vue'
 import TenkoKiosk from '~/components/TenkoKiosk.vue'
 import KioskCamView from '~/components/KioskCamView.vue'
 import MediaDeviceTest from '~/components/MediaDeviceTest.vue'
+import ItServerConfig from '~/components/ItServerConfig.vue'
 import FaceTestPanel from '~/components/FaceTestPanel.vue'
 import { clearDevDeviceMark, isDevDevice, noteDeviceToken, DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
 import { devDeviceJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
@@ -1885,6 +1886,24 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
       await nextTick()
       expect(wrapper.findComponent(VeinPendingApproval).exists()).toBe(false)
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
+    })
+
+    it.each([
+      ['manager', '運行管理者の画面', RoleAuthGate],
+      ['tenko_desk', '点呼受付の画面', TenkoDeskView],
+    ] as const)('★ %s の席のハンバーガーから IT点呼の設定ファイルを開け、戻ると%s', async (role, home, homeComponent) => {
+      wrapper = await mountIndex(`/?role=${role}`)
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await wrapper.find('[data-testid="manager-menu-it-server"]').trigger('click')
+      await nextTick()
+      const view = wrapper.find('[data-testid="seat-it-server"]')
+      expect(view.findComponent(ItServerConfig).exists()).toBe(true)
+      expect(wrapper.findComponent(homeComponent).exists()).toBe(false)
+
+      const back = view.findAll('button').find(b => b.text() === `${home}に戻る`)!
+      await back.trigger('click')
+      expect(wrapper.find('[data-testid="seat-it-server"]').exists()).toBe(false)
+      expect(wrapper.findComponent(homeComponent).exists()).toBe(true)
     })
 
     it.each([
