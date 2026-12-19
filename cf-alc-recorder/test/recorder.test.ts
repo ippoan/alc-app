@@ -2929,13 +2929,17 @@ describe("GET /tenants/:t/device-log (診断ログの読み出し)", () => {
 
   it("object が 200 を超えたら新しい 200 だけ読んで truncated (list は複数ページ)", async () => {
     const t = "tenant-logread-many";
-    for (let i = 0; i < 1005; i++) await put(T0 + i * 1000, `00:00:00.000 N${i}`, DEV, t);
+    // 1 件ずつ待つと CI で 5 秒を超えることがある
+    for (let from = 0; from < 1005; from += 50) {
+      await Promise.all(Array.from({ length: Math.min(50, 1005 - from) }, (_, n) => from + n)
+        .map((i) => put(T0 + i * 1000, `00:00:00.000 N${i}`, DEV, t)));
+    }
     const body = (await (await read(`device=${DEV}&since_ms=0&limit=5000`, SHARED_SECRET, t)).json()) as Out;
     expect(body.objects).toBe(200);
     expect(body.truncated).toBe(true);
     expect(body.lines.some((l) => l.endsWith("N1004"))).toBe(true);
     expect(body.lines.some((l) => l.endsWith("N804"))).toBe(false);
-  });
+  }, 30_000);
 });
 
 describe("POST /device-log の CORS (キオスクの画面から送る)", () => {
