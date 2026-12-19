@@ -556,6 +556,8 @@ function onRoleTabClick(role: RoleTab) {
       <!-- この端末のカメラ配信の拡張 (alc-cam) の状態。ロールタブに関わらず出す。
            拡張が無い PC・カメラの無い PC は更新ボタンの横の小さなアイコン、担当カメラがある PC は次の行に 1 行の要約。
            メンテナンスは端末の鍵では入れないので、拠点 PC の状態と操作はここから -->
+      <!-- 点呼受付のログインを保つ操作 (ふつうは使わないので小さく出す) -->
+      <TenkoDeskLogin v-if="activeRole === 'tenko_desk'" />
       <CamExtensionStatus />
     </div>
 
@@ -932,10 +934,7 @@ function onRoleTabClick(role: RoleTab) {
     <div v-if="activeRole === 'tenko_desk' && managerView === 'dashboard'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
       <!-- アプリとして入れるボタンと、旧名「IT点呼」で入っているアプリの入れ直しの案内 -->
       <TenkoDeskInstall />
-      <template v-if="deskLoginReady">
-        <TenkoDeskLogin />
-        <TenkoDeskView />
-      </template>
+      <TenkoDeskView v-if="deskLoginReady" />
     </div>
     <!-- 遠隔点呼の試験 (点呼受付の画面のハンバーガーから)。相手の営業所の監視カメラと自分のカメラを確かめる -->
     <div v-if="activeRole === 'tenko_desk' && managerView === 'remote_trial'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
