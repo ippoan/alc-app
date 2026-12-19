@@ -94,6 +94,9 @@ beforeEach(() => {
   localStorage.clear()
 })
 
+/** 運行管理者の入口の「○○さんとして顔認証で入る」の控え */
+const GATE_KEY = 'alc_last_gate_manager_id'
+
 async function clickRoom(managerId: string | null = 'mgr-1') {
   useManagerAuth().setManagerId(managerId)
   const w = await mountSuspended(TenkoRemoteAdminView, { global: { stubs } })
@@ -125,6 +128,8 @@ describe('TenkoRemoteAdminView — 通話前の確認 (点呼受付と同じ流�
     expect(rtc.connect).toHaveBeenCalled()
     // 顔で確かめた人を、点呼の操作の責任者 (verifiedManager) として控える
     expect(useManagerAuth().verifiedManager.value).toEqual({ id: 'mgr-1', name: '運行 管理者' })
+    // 入口の控えもこの人に変わる (Refs ippoan/alc-app#1114)
+    expect(localStorage.getItem(GATE_KEY)).toBe('mgr-1')
     w.unmount()
   })
 
@@ -247,6 +252,7 @@ describe('TenkoRemoteAdminView — 点呼受付の席で生体で確かめた人
     (w.vm as unknown as Exposed).requestCall(...args)
 
   it('★ 社員を渡されたら指静脈の確認を出さずに、その人で通話を始める (端末の運行管理者として控える)', async () => {
+    localStorage.setItem(GATE_KEY, 'mgr-0')
     const w = await mountEmbedded()
     await requestCall(w, 'session-1', { id: 'mgr-7', name: '席 管理', role: ['manager'] })
     await flushPromises()
@@ -254,12 +260,16 @@ describe('TenkoRemoteAdminView — 点呼受付の席で生体で確かめた人
     expect(rtc.connect).toHaveBeenCalled()
     expect(useManagerAuth().authenticatedManagerId.value).toBe('mgr-7')
     expect(useManagerAuth().verifiedManager.value).toEqual({ id: 'mgr-7', name: '席 管理' })
+    // 顔が未登録の人では、入口の控えは変えない (Refs ippoan/alc-app#1114)
+    expect(localStorage.getItem(GATE_KEY)).toBe('mgr-0')
     w.unmount()
   })
 
   it('★ 渡された人に運行管理者の権限が無ければ通話を始めず、確認を開いて理由を出す', async () => {
     const w = await mountEmbedded()
-    await requestCall(w, 'session-1', { id: 'drv-7', name: '運転 者', role: ['driver'] })
+    localStorage.setItem(GATE_KEY, 'mgr-0')
+    await requestCall(w, 'session-1', { id: 'drv-7', name: '運転 者', role: ['driver'], face_approval_status: 'approved' })
+    expect(localStorage.getItem(GATE_KEY)).toBe('mgr-0')
     await flushPromises()
     expect(w.find('[data-testid="remote-vein-confirm"]').exists()).toBe(true)
     expect(w.find('[data-testid="remote-face-error"]').text()).toBe('運転 者さんには運行管理者の権限がありません')

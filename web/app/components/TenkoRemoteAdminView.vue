@@ -6,6 +6,7 @@ import { tenkoTypeLabel } from '~/utils/tenko-type'
 import { alcoholResultLabel, alcoholTone } from '~/utils/alcohol'
 import { isSeatTestRoom, sampleTenkoSession } from '~/utils/test-call-stream'
 import { isWindows7 } from '~/utils/legacy-browser'
+import { rememberVerifiedManager } from '~/utils/last-gate-manager'
 
 const props = defineProps<{
   initialRoomId?: string | null
@@ -215,6 +216,8 @@ async function onManagerVein(emp: ApiEmployee): Promise<string | null> {
   }
   console.log(`[remote-confirm] verified emp=${emp.id.slice(0, 8)} room=${pendingRoomId.value ?? '-'}`)
   setVerifiedManager(emp)
+  // 運行管理者の入口の「○○さんとして顔認証で入る」もこの人に変える (Refs ippoan/alc-app#1114)
+  rememberVerifiedManager(emp)
   deviceManagerName.value = emp.name
   deviceManager.value = emp
   veinConfirmActive.value = false

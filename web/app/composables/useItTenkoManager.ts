@@ -1,12 +1,15 @@
 import type { ApiEmployee, SeatManagerMethod } from '~/types'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, getEmployeeByCode, getEmployeeById, lookupEmployeeByCard, recordSeatManagerChange } from '~/utils/api'
 import { employeeNotFoundByCode } from '~/utils/employee-lookup-messages'
+import { rememberVerifiedManager } from '~/utils/last-gate-manager'
 
 /**
  * IT点呼 の受け画面 (`TenkoItAdminView.vue`) 専用の「この席の運行管理者」(Refs ippoan/alc-app#387)。
  *
  * 運行管理者タブの入口・遠隔点呼モニターが共有する `useManagerAuth` とは**別の状態** —
- * あちらの ID は引き継がないし、ここからあちらへも書き込まない。顔認証は社員番号のあとに確かめるときだけ (`ItTenkoManagerCodeEntry`)。
+ * あちらの ID は引き継がないし、ここからあちらへも書き込まない。ただし運行管理者の入口の「○○さんとして顔認証で入る」の控え
+ * (`utils/last-gate-manager`) は、登録した人に変える (Refs ippoan/alc-app#1114)。**社員番号だけの登録では変えない** —
+ * 番号を知っていれば誰でも、入口に別の人を出せてしまう。取り直し (`load`) と「変更」(`clear`) でも触らない。顔認証は社員番号のあとに確かめるときだけ (`ItTenkoManagerCodeEntry`)。
  *
  * 席 (ブラウザ) に覚えさせるのは**社員の id だけ** (名前・社員番号・カードの id は保存しない)。
  * 登録は「変更」(`clear`) を押すまで残り、名前と権限は `load` のたびにサーバから取り直す。
@@ -149,6 +152,7 @@ export function useItTenkoManager() {
     loading.value = false
     manager.value = { id: emp.id, name: emp.name }
     writeStored(emp.id)
+    if (method !== 'code') rememberVerifiedManager(emp)
     // 交代の記録 (待たない・失敗は捨てる)
     recordSeatManagerChange(emp.id, method).catch(() => {})
     return { ok: true }
