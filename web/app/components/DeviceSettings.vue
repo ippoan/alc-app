@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { readVeinRotateEnabled, writeVeinRotateEnabled } from '~/utils/vein-rotate-setting'
+import { clearLastGateManager } from '~/utils/last-gate-manager'
 import { readVeinEnrollLine, writeVeinEnrollLine, type VeinEnrollLine } from '~/utils/vein-enroll-line'
 import { readIdentityFaceSource, writeIdentityFaceSource, type IdentityFaceSource } from '~/utils/identity-face-setting'
 import type { DeviceSettingsResponse } from '~/types'
@@ -407,6 +408,8 @@ function resetDeviceRegistration() {
     deactivateDevice()
     // IT点呼 の受け画面が席に覚えさせた運行管理者の id (別テナントへ登録し直すと無効になる)
     clearStoredItTenkoManager()
+    // 運行管理者の入口が「○○さんとして顔認証で入る」に使う、前に入った人の控え (同上)
+    clearLastGateManager()
     // Android native 側 (SharedPreferences): device_id / settings_token / fcm 登録マーク /
     // kiosk credential を消し RoomWatcher を停止する (stale device_id 起因の WS未接続・FCM未 を解消)。
     const android = (window as unknown as { Android?: { resetDeviceRegistration?: () => void } }).Android
