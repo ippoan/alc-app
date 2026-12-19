@@ -11,7 +11,7 @@ import {
   getMeasurement, getTenkoDashboard, listBaselines, listFailures, listTimecardCards, listTimePunches,
   listDevices, listPendingDeviceRegistrations, getCarryingItems, getVehicleCategories,
   getDtakoDrivers, getDtakoDailyHours,
-  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip, listLegacyAlcFiles, postLegacyAlcFile,
+  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip, getLegacyAlcReplies, requestLegacyAlcRead,
   downloadTenkoRecordsCsv, downloadFailuresCsv, downloadTimePunchesCsv,
   getFaceData,
 } from '~/utils/api'
@@ -411,34 +411,27 @@ describe('顔の特徴量 (getFaceData) — 席の顔認証 (Refs ippoan/alc-app
 })
 
 describe('旧アルコール検知機の記録 (Refs ippoan/alc-app#1114)', () => {
-  const FILE = { folder: 'tdata', date: '20261218', data: 'AA==' } as const
-
-  it('★ 一覧は席の鍵で読む。管理者ログインがあればその鍵', async () => {
+  it('★ 頼む・返事を読む: 席の鍵で alc-app の server route へ。管理者ログインがあればその鍵', async () => {
     managerGetter.mockResolvedValue(PLAIN_MANAGER_JWT)
     initSeatOnly()
-    await listLegacyAlcFiles()
-    expect(sent(0)).toEqual({ url: '/api/proxy/cam-clips/legacy-alc', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
+    await requestLegacyAlcRead()
+    await getLegacyAlcReplies('c/1')
+    expect(sent(0)).toEqual({ url: '/api/legacy-alc/read', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).method).toBe('POST')
+    expect(sent(1)).toEqual({ url: '/api/legacy-alc/read/c%2F1', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
     expect(kioskGetter).not.toHaveBeenCalled()
 
     initWithAdmin()
-    await listLegacyAlcFiles()
-    expect(sent(1).bearer).toBe(`Bearer ${ADMIN_JWT}`)
+    await requestLegacyAlcRead()
+    expect(sent(2).bearer).toBe(`Bearer ${ADMIN_JWT}`)
   })
 
-  it('★ 送るのは管理者ログインがあっても席の鍵', async () => {
-    managerGetter.mockResolvedValue(PLAIN_MANAGER_JWT)
-    initWithAdmin()
-    await postLegacyAlcFile(FILE)
-    expect(sent()).toEqual({ url: '/api/proxy/cam-clips/legacy-alc', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
-    const init = fetchMock.mock.calls[0]![1] as RequestInit
-    expect(init.method).toBe('POST')
-    expect(JSON.parse(init.body as string)).toEqual(FILE)
-  })
-
-  it('★ 席の鍵が取れなければ送らずに投げる (管理者の鍵に落とさない)', async () => {
+  it('★ 鍵が取れなければ送らずに投げる', async () => {
     managerGetter.mockResolvedValue(null)
-    initWithAdmin()
-    await expect(postLegacyAlcFile(FILE)).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    initSeatOnly()
+    await expect(requestLegacyAlcRead()).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    initApi(API_BASE)
+    await expect(getLegacyAlcReplies('c1')).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })

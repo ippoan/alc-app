@@ -1,38 +1,62 @@
 <script setup lang="ts">
 /**
  * 運行管理者の画面の「旧検知機」タブ (Refs ippoan/alc-app#1114): 旧アルコール検知機の直近 7 日の記録の表と、
- * この PC を送る側にするフォルダの設定 (拡張 alc-cam が在る PC にだけ出す)。送るのは `useLegacyAlcSync`。
+ * この PC を読む側にするフォルダの設定 (拡張 alc-cam が在る PC にだけ出す)。
+ * 記録はどこにも保存せず、開いたとき・「更新」のたびに旧検知機の PC の画面に読ませる (`legacy-alc-request.ts`)。
  */
-import { listLegacyAlcFiles } from '~/utils/api'
-import { errorText, formatJst } from '~/utils/cam-clips'
-import { buildLegacyAlcTable, filterLegacyAlcRecords, isLegacyAlcoholAlert, lastLegacyAlcUpload, type LegacyAlcStoredFile } from '~/utils/legacy-alc'
-import { loadLegacyAlcDir, useLegacyAlcSync } from '~/composables/useLegacyAlcSync'
+import { formatJst } from '~/utils/cam-clips'
+import {
+  ALCOHOL_COLUMN, describeSkippedFiles, filterLegacyAlcRows, isLegacyAlcoholAlert, LEGACY_ALC_HEADERS, mergeLegacyAlcReplies,
+  type LegacyAlcResult,
+} from '~/utils/legacy-alc'
+import { fetchLegacyAlcReplies } from '~/utils/legacy-alc-request'
+import { saveLegacyAlcDir, useLegacyAlcDir } from '~/utils/legacy-alc-source'
 
 /** null = まだ 1 度も取れていない */
-const files = ref<LegacyAlcStoredFile[] | null>(null)
+const table = ref<LegacyAlcResult | null>(null)
 const loading = ref(false)
 const error = ref('')
 const query = ref('')
+let left = false
 
-const table = computed(() => buildLegacyAlcTable(files.value ?? []))
-const rows = computed(() => filterLegacyAlcRecords(table.value.records, query.value))
-const lastUpload = computed(() => lastLegacyAlcUpload(files.value ?? []))
+const rows = computed(() => filterLegacyAlcRows(table.value?.rows ?? [], query.value))
+/** 表が全部ではないことの知らせ */
+const notes = computed(() => {
+  const t = table.value
+  if (!t) return []
+  return [
+    t.unreadable ? `読めなかった行 ${t.unreadable} 件` : '',
+    describeSkippedFiles(t.skipped),
+    t.dropped ? `件数が多いため、古い記録 ${t.dropped} 件を省いています` : '',
+  ].filter(Boolean)
+})
 
-/** 取り直しに失敗したら、前に取れた表は残してエラーを出す */
+function failureText(e: unknown): string {
+  const status = (e as { status?: number } | null)?.status
+  if (status === undefined && e instanceof Error) return e.message
+  return `旧検知機の記録を取得できませんでした${status ? ` (${status})` : ''}`
+}
+
+/** 失敗したら、前に取れた表は残してエラーを出す */
 async function load() {
   loading.value = true
+  error.value = ''
   try {
-    files.value = (await listLegacyAlcFiles()).files
-    error.value = ''
+    const replies = await fetchLegacyAlcReplies(() => left)
+    if (!replies) return
+    const { result, errors } = mergeLegacyAlcReplies(replies)
+    if (result) table.value = result
+    if (errors.length) error.value = `旧検知機の PC で記録を読めませんでした: ${errors.join('、')}`
   }
   catch (e) {
-    error.value = errorText(e, '旧検知機の記録を取得できませんでした')
+    error.value = failureText(e)
   }
   finally {
     loading.value = false
   }
 }
 onMounted(load)
+onUnmounted(() => { left = true })
 
 // --- この PC の旧検知機のフォルダ ---
 const { found } = useCamExtension()
@@ -41,15 +65,14 @@ const hasExtension = ref(false)
 watch(found, (f) => {
   if (f) hasExtension.value = true
 })
-const { saveDir } = useLegacyAlcSync()
-const dir = ref(loadLegacyAlcDir())
+const dir = ref(useLegacyAlcDir().value ?? '')
 const saving = ref(false)
 const saveResult = ref<{ ok: boolean, message: string } | null>(null)
 
 async function save() {
   saving.value = true
   saveResult.value = null
-  saveResult.value = await saveDir(dir.value)
+  saveResult.value = await saveLegacyAlcDir(dir.value)
   saving.value = false
 }
 </script>
@@ -78,56 +101,42 @@ async function save() {
         >
           {{ loading ? '読み込み中…' : '更新' }}
         </button>
-        <span v-if="lastUpload" class="text-xs text-gray-500" data-testid="legacy-alc-last">最後に届いた時刻: {{ formatJst(lastUpload) }}</span>
+        <span v-if="table" class="text-xs text-gray-500" data-testid="legacy-alc-read-at">読み取った時刻: {{ formatJst(table.read_at) }}</span>
       </div>
 
+      <p v-if="loading" class="text-sm text-gray-500" data-testid="legacy-alc-loading">
+        旧検知機の PC から読み込んでいます
+      </p>
       <p v-if="error" class="text-sm text-red-600" data-testid="legacy-alc-error">
         {{ error }}
       </p>
-      <p v-if="table.unreadable" class="text-sm text-amber-700" data-testid="legacy-alc-unreadable">
-        読めなかった行 {{ table.unreadable }} 件
+      <p v-for="note in notes" :key="note" class="text-sm text-amber-700" data-testid="legacy-alc-note">
+        {{ note }}
       </p>
 
       <div v-if="rows.length" class="overflow-x-auto">
         <table class="w-full text-sm whitespace-nowrap">
           <thead>
             <tr class="text-left text-gray-500">
-              <th class="py-1 pr-3">測定日時</th>
-              <th class="py-1 pr-3">社員コード</th>
-              <th class="py-1 pr-3">氏名</th>
-              <th class="py-1 pr-3">営業所</th>
-              <th class="py-1 pr-3">業務前/後</th>
-              <th class="py-1 pr-3">アルコール値</th>
-              <th class="py-1 pr-3">判定</th>
-              <th class="py-1 pr-3">点呼時刻</th>
-              <th class="py-1 pr-3">点呼者</th>
-              <th class="py-1">指示事項</th>
+              <th v-for="h in LEGACY_ALC_HEADERS" :key="h" class="py-1 pr-3">{{ h }}</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="r in rows" :key="r.key" class="border-t" data-testid="legacy-alc-row">
-              <td class="py-2 pr-3">{{ r.measuredAt }}</td>
-              <td class="py-2 pr-3">{{ r.employeeCode }}</td>
-              <td class="py-2 pr-3">{{ r.name }}</td>
-              <td class="py-2 pr-3">{{ r.office }}</td>
-              <td class="py-2 pr-3">{{ r.timing }}</td>
+            <tr v-for="(row, i) in rows" :key="i" class="border-t" data-testid="legacy-alc-row">
               <td
+                v-for="(value, c) in row"
+                :key="c"
                 class="py-2 pr-3"
-                :class="isLegacyAlcoholAlert(r.alcohol) ? 'text-red-600 font-bold' : ''"
-                data-testid="legacy-alc-value"
+                :class="c === ALCOHOL_COLUMN && isLegacyAlcoholAlert(value) ? 'text-red-600 font-bold' : ''"
               >
-                {{ r.alcohol || '値なし' }}
+                {{ c === ALCOHOL_COLUMN ? value || '値なし' : value }}
               </td>
-              <td class="py-2 pr-3">{{ r.judgment }}</td>
-              <td class="py-2 pr-3">{{ r.tenkoTime }}</td>
-              <td class="py-2 pr-3">{{ r.tenkoManager }}</td>
-              <td class="py-2 whitespace-normal">{{ r.instruction }}</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <p v-else-if="files" class="text-sm text-gray-500" data-testid="legacy-alc-empty">
-        {{ table.records.length ? 'あてはまる記録はありません' : 'まだ届いていません' }}
+      <p v-else-if="table" class="text-sm text-gray-500" data-testid="legacy-alc-empty">
+        {{ table.rows.length ? 'あてはまる記録はありません' : '直近 7 日の記録はありません' }}
       </p>
     </section>
 
@@ -136,7 +145,7 @@ async function save() {
         この PC の旧検知機のフォルダ
       </h2>
       <p class="text-xs text-gray-500">
-        tdata と tdata_old が入っている、1 つ上のフォルダの場所を保存すると、この PC を開いている間、記録を自動で送ります。空にして保存すると送信を止めます。
+        tdata と tdata_old が入っている、1 つ上のフォルダの場所を入れてください。保存すると、ほかの PC からこの PC の記録を見られるようになります。この PC の画面は開いたままにしてください。空にして保存すると見られなくなります。
       </p>
       <form class="flex flex-wrap items-center gap-2" @submit.prevent="save">
         <input

@@ -641,7 +641,7 @@ export class RecorderHub extends DurableObject<Env> {
     }
     const resultMatch = url.pathname.match(/^\/command-result\/([^/]+)$/);
     if (resultMatch && request.method === "GET") {
-      return this.handleCommandResultGet(decodeURIComponent(resultMatch[1]));
+      return this.handleCommandResultGet(decodeURIComponent(resultMatch[1]), url.searchParams.get("take") === "1");
     }
     return json({ error: "not_found" }, 404);
   }
@@ -1401,9 +1401,14 @@ export class RecorderHub extends DurableObject<Env> {
     }
   }
 
-  private async handleCommandResultGet(id: string): Promise<Response> {
+  /**
+   * 命令の返事。`take` なら渡した後に消す (氏名が載る返事を残さない。Refs ippoan/alc-app#1114)。
+   * 命令の宛先の控えも消すので、後から来た返事は `unknown_command` で弾かれ、残らない
+   */
+  private async handleCommandResultGet(id: string, take: boolean): Promise<Response> {
     const stored = await this.ctx.storage.get(CMD_RESULT_PREFIX + id);
     if (!stored) return json({ error: "not_found" }, 404);
+    if (take) await this.deleteKeys([CMD_RESULT_PREFIX + id, KIOSK_CMD_PREFIX + id]);
     return json(stored);
   }
 

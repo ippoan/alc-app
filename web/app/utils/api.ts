@@ -32,7 +32,7 @@ import type {
   CamClipsCameraList, CamClipsCameraSummaryList, CamClipsCamera, CamClipsCreateBody, CamClipsPatchBody, CamClipsDeviceCandidate, CamClipsClip, CamClipsEvent, CamClipsAutoRun, CamHostKey,
   TenkoIdentityClips,
 } from '~/utils/cam-clips'
-import type { LegacyAlcFile, LegacyAlcStoredFile } from '~/utils/legacy-alc'
+import type { LegacyAlcReply } from '~/utils/legacy-alc'
 import type { KnownDeviceName } from '~/utils/device-name'
 import type { TestCallSeat } from '~/utils/test-call-stream'
 import type { DeviceKeyStatus } from '~/utils/device-key-status'
@@ -2884,6 +2884,26 @@ export async function reportKioskCommandResult(
   })
 }
 
+/** 旧アルコール検知機の口 (`server/api/legacy-alc`) に付ける token: 管理者ログインがあればその鍵、無ければ運行管理者席の鍵 */
+async function legacyAlcToken(): Promise<string> {
+  const jwt = await rawSendToken('manager-device')
+  if (!jwt) throw new Error(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+  return jwt
+}
+
+/**
+ * 旧アルコール検知機の PC の画面に、記録をその場で読むよう頼む (Refs ippoan/alc-app#1114)。返り値の `id` で
+ * {@link getLegacyAlcReplies} を引く。購読している画面が 1 つも無ければ 404 (`status`)
+ */
+export async function requestLegacyAlcRead(): Promise<{ id: string }> {
+  return bearerRequest<{ id: string }>('/api/legacy-alc/read', await legacyAlcToken(), { method: 'POST' })
+}
+
+/** {@link requestLegacyAlcRead} の返事。揃うまで `pending`。揃った返事を受け取るとサーバーからは消える */
+export async function getLegacyAlcReplies(commandId: string): Promise<{ pending?: boolean, replies?: LegacyAlcReply[] }> {
+  return bearerRequest(`/api/legacy-alc/read/${encodeURIComponent(commandId)}`, await legacyAlcToken(), { method: 'GET' })
+}
+
 /** 認証付きプロキシ経由でバイナリを取得し、object URL にする (顔写真・録画動画で共用)。 */
 async function fetchObjectUrl(path: string, scope: RequestTokenScope, timeoutMs?: number): Promise<string | null> {
   if (!apiBase) return null
@@ -4184,20 +4204,6 @@ export async function listTenkoIdentityClips(
   return request<TenkoIdentityClips[]>(
     `/api/cam-clips/tenko-identity?session_id=${encodeURIComponent(sessionId)}`, {}, scope,
   )
-}
-
-/** 旧アルコール検知機の直近 7 日のファイル (Refs ippoan/alc-app#1114)。席の鍵で読む (管理者ログインがあればその鍵) */
-export async function listLegacyAlcFiles(): Promise<{ files: LegacyAlcStoredFile[] }> {
-  return request<{ files: LegacyAlcStoredFile[] }>('/api/cam-clips/legacy-alc', {}, 'manager-device')
-}
-
-/**
- * 旧アルコール検知機のファイル 1 本を預ける。**運行管理者席の鍵だけで送る** — サーバーは鍵の端末ごとに置き場所を
- * 分けるので、管理者の token には落とさない (取れなければ投げる)。同じ日付は上書き
- */
-export async function postLegacyAlcFile(file: LegacyAlcFile): Promise<void> {
-  const jwt = await requireDeviceJwt('manager-device')
-  await proxyRequest<{ ok: true }>('/api/cam-clips/legacy-alc', jwt, { method: 'POST', body: JSON.stringify(file) })
 }
 
 /** 手動の切り出し。カメラから元ファイルを取り込むので、通常の 30 秒では足りない (上限は UPLOAD と同じ 120 秒) */

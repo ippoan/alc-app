@@ -28,7 +28,7 @@ const tabs: { key: TabKey, label: string }[] = [
   // 拠点カメラ (管理者の画面と同じ 2 タブ)。カメラの登録・切り出しは管理者の画面だけ
   { key: 'cam_live', label: 'カメラ一覧' },
   { key: 'cam_clips', label: '拠点カメラの録画' },
-  // 旧アルコール検知機の直近 7 日の記録 (旧検知機の PC の画面が送る。Refs ippoan/alc-app#1114)
+  // 旧アルコール検知機の直近 7 日の記録 (開くたびに旧検知機の PC の画面が読む。Refs ippoan/alc-app#1114)
   { key: 'legacy_alc', label: '旧検知機' },
   // この PC の IDIS の録画機から MP4 を取り出す (拡張 alc-cam 0.5.9〜。保存先はこの PC)
   { key: 'cam_idis', label: '録画データの取り出し' },

@@ -3046,6 +3046,25 @@ describe("kiosk-command の命令・返事", () => {
     expect(await got.json()).toMatchObject({ device_id: "alarm-k1", payload: { done: true, users: 1 } });
   });
 
+  it("★ take=1 は返事を渡した後に消し、後から来た返事も残さない。付けなければ今までどおり残る (Refs ippoan/alc-app#1114)", async () => {
+    const { ws } = await connectWatcher("kiosk-token-vein");
+    openSockets.push(ws!);
+    const { id } = (await (await kioskCommandViaHttp("tenant-vein", { device_id: "*", op: "legacy_alc_read" })).json()) as { id: string };
+    const take = (q: string) =>
+      SELF.fetch(`${BASE}/tenants/tenant-vein/commands/${id}/result${q}`, { headers: { Authorization: SHARED_SECRET } });
+    expect((await take("?take=1")).status).toBe(404);
+    // 返事が来る前の take は命令の控えを消さない
+    expect((await kioskResultViaHttp("tenant-vein", "alarm-a", { id, payload: { n: 1 } })).status).toBe(200);
+    expect((await take("")).status).toBe(200);
+    expect((await take("?take=0")).status).toBe(200);
+    const got = await take("?take=1");
+    expect(got.status).toBe(200);
+    expect(await got.json()).toMatchObject({ payload: { devices: { "alarm-a": { n: 1 } } } });
+    expect((await take("")).status).toBe(404);
+    expect((await kioskResultViaHttp("tenant-vein", "alarm-b", { id, payload: { n: 2 } })).status).toBe(404);
+    expect((await take("")).status).toBe(404);
+  });
+
   it("宛先が全キオスク (*) なら、返事を端末ごとにまとめる", async () => {
     const { ws } = await connectWatcher("kiosk-token-vein");
     openSockets.push(ws!);

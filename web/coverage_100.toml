@@ -577,5 +577,9 @@ path = "app/utils/legacy-alc.ts"
 branches = true
 
 [[files]]
-path = "app/composables/useLegacyAlcSync.ts"
+path = "app/utils/legacy-alc-source.ts"
+branches = true
+
+[[files]]
+path = "app/utils/legacy-alc-request.ts"
 branches = true

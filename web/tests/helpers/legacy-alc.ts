@@ -25,7 +25,7 @@ export function sjisBase64(text: string): string {
     if (!b) throw new Error(`Shift_JIS に無い文字: ${ch}`)
     return b
   })
-  return btoa(String.fromCharCode(...bytes))
+  return btoa(bytes.map(b => String.fromCharCode(b)).join(''))
 }
 
 /** 42 列の 1 行。`cols` は 1 始まりの列番号 → 値 (省いた列は既定値) */
