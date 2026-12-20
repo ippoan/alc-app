@@ -85,7 +85,7 @@ describe('PhoneCallHistory', () => {
       call({ ...employee, id: 'c5', employee_department: null, employee_office: null }),
     ])
     const offices = rows().map(r => r.find('[data-testid="phone-history-department"]'))
-    expect(offices.slice(0, 4).map(o => [o.text(), o.attributes('title')])).toEqual([['架', '架空営業所'], ['架', undefined], ['架空営業所', undefined], ['架空営業所', undefined]])
+    expect(offices.slice(0, 4).map(o => [o.text(), o.attributes('title')])).toEqual([['架', '架空営業所'], ['架', '架'], ['架空営業所', '架空営業所'], ['架空営業所', '架空営業所']])
     expect(offices[4]!.exists()).toBe(false)
     // 列の右端に寄せる
     for (const o of offices.slice(0, 4)) expect(o.classes()).toContain('ml-auto')
@@ -474,10 +474,16 @@ describe('PhoneCallHistory', () => {
     expect(shown.map(p => p.findAll('span.w-fit').map(l => l.text()))).toEqual([
       ['長崎県 佐世保市 架空町', '架空市場', '16:03 40 km/h'], ['架空市1', '16:03 0 km/h'], ['位置なし', '16:03 0 km/h'], ['架空市1', '16:03'],
     ])
-    // 場所の名前は 1 行に収めて切り、全部は title で読める。住所は切らない
+    // 住所も場所の名前も 1 行に収めて切り、全部は title で読める
     const place = shown[0]!.find('[data-testid="address-place"]')
     expect([place.classes('truncate'), place.attributes('title')]).toEqual([true, '架空市場'])
-    expect(shown[0]!.findAll('.truncate')).toHaveLength(1)
+    const main = shown[0]!.find('[data-testid="address-main"]')
+    expect([main.classes('truncate'), main.attributes('title')]).toEqual([true, '長崎県 佐世保市 架空町'])
+    // 行の高さをそろえる: 場所の名前が無くても 3 行とし、空けた行は押せない (w-fit でない)。位置の無い着信も 3 行分を空ける
+    expect(shown.map(p => p.element.children.length)).toEqual([3, 3, 3, 3])
+    expect(shown[1]!.element.children[1]!.textContent).toBe('\u00A0')
+    expect(shown[1]!.element.children[1]!.querySelector('.w-fit')).toBeNull()
+    expect(w.findAll('[data-testid="phone-history-no-position"]').map(p => p.element.textContent)).toEqual([' \n \n ', ' \n \n '])
     // 押せるのは文字の上だけ (空いた所は行の選択)
     expect(shown[0]!.classes()).toEqual(expect.arrayContaining(['pointer-events-none', '[&_.w-fit]:pointer-events-auto']))
     // 電話の瞬間の位置ではないことは title に残す
