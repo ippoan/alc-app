@@ -18,6 +18,7 @@ const stubs = {
   TenkoScheduleManager: { name: 'TenkoScheduleManager', template: '<div />' },
   HealthBaselineManager: { name: 'HealthBaselineManager', template: '<div />' },
   AlertMailManager: { name: 'AlertMailManager', template: '<div />' },
+  LineworksNoticeManager: { name: 'LineworksNoticeManager', template: '<div />' },
   CamLiveGrid: { name: 'CamLiveGrid', template: '<div />' },
   CamClipEvents: { name: 'CamClipEvents', template: '<div />' },
   LegacyAlcRecords: { name: 'LegacyAlcRecords', template: '<div />' },
@@ -71,6 +72,7 @@ describe('ManagerDashboard — 本番 / 開発用の記録の切替', () => {
     ['legacy_alc', true],
     ['auth_log', true],
     ['alert_mail', true],
+    ['lineworks_notice', true],
     ['tenko', false],
     ['license', false],
   ])('★ タブ %s → 本番のみの帯: %s', async (tab, prodOnly) => {

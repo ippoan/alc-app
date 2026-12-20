@@ -75,6 +75,14 @@ describe('AdminDashboard — 通知メールタブ', () => {
     w.unmount()
   })
 
+  it('すぐ右が「LINE WORKS 通知」で、?tab=lineworks_notice で開く (管理者の鍵)', async () => {
+    const w = await mountDashboard('lineworks_notice')
+    const labels = w.findAll('button').map(b => b.text())
+    expect(labels[labels.indexOf('通知メール') + 1]).toBe('LINE WORKS 通知')
+    expect(w.findComponent({ name: 'LineworksNoticeManager' }).props('scope')).toBe('admin')
+    w.unmount()
+  })
+
   it('★ 旧い ?tab=tenko_anomaly_mail で来たら通知メールを開き、URL も alert_mail に直す', async () => {
     const w = await mountDashboard('tenko_anomaly_mail')
     expect(w.findComponent({ name: 'AlertMailManager' }).exists()).toBe(true)

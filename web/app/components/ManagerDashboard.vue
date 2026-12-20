@@ -2,7 +2,7 @@
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import type { DevAxisBanner } from '~/components/DevAxisToggle.vue'
 
-type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'phone_calls' | 'tenko_sheet' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail'
+type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'phone_calls' | 'tenko_sheet' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail' | 'lineworks_notice'
 
 const props = defineProps<{
   initialTab?: string
@@ -54,6 +54,8 @@ const tabs: { key: TabKey, label: string }[] = [
   { key: 'auth_log', label: '認証の履歴' },
   // 通知メールの宛先 (アルコール検知・点呼の異常・点呼通知の印。席の鍵で編集できる。管理者でログインしていればその鍵)
   { key: 'alert_mail', label: '通知メール' },
+  // 名前の無い着信の LINE WORKS の知らせの宛先 (鍵は通知メールと同じ)
+  { key: 'lineworks_notice', label: 'LINE WORKS 通知' },
   // IT点呼 の手順書 (印刷用)。常に出す
   { key: 'it_guide', label: 'IT点呼 の手順' },
 ]
@@ -96,7 +98,7 @@ const { devAxis } = useAdminDevAxis()
  * 開発用を選んでいても帯を「このタブは本番の記録です」にする (メールの宛先の編集は本番に書かれる)。
  * 予定管理は開発用のときログインの鍵で開発用の予定を読み書きするので入れない (api.ts の scheduleScope)
  */
-const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'tenko_sheet', 'cam_live', 'cam_clips', 'legacy_alc', 'auth_log', 'alert_mail']
+const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'tenko_sheet', 'cam_live', 'cam_clips', 'legacy_alc', 'auth_log', 'alert_mail', 'lineworks_notice']
 /**
  * 開発用を選んでいるときの帯の種類。健康基準は本番と開発用で共通の表 (api.ts の健康基準の口は
  * X-Dev-Axis を付けない)、予定管理は開発用の予定を読み書きできる (api.ts の scheduleScope)
@@ -212,6 +214,8 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
       <ItTenkoGuide v-if="activeTab === 'it_guide'" />
 
       <AlertMailManager v-if="activeTab === 'alert_mail'" scope="manager-device" class="w-full max-w-3xl mx-auto" />
+
+      <LineworksNoticeManager v-if="activeTab === 'lineworks_notice'" scope="manager-device" class="w-full max-w-3xl mx-auto" />
     </div>
   </div>
 </template>

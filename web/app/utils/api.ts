@@ -2262,6 +2262,35 @@ export async function sendAlertMailTest(scope: AlertMailScope, dev = false): Pro
   return request<{ sent: number, failed: number }>(`/api/measurements/alert-test${alertMailQuery(dev)}`, { method: 'POST' }, scope)
 }
 
+/** 名前の無い着信の LINE WORKS の知らせの宛先 1 人 (`member` = 知らせのグループに入っているか) */
+export interface ApiLineworksNoticeRecipient {
+  lineworks_user_id: string
+  name: string
+  member: boolean
+  enabled: boolean
+}
+
+/** LINE WORKS のメンバー 1 人 (知らせの宛先に足す候補) */
+export interface ApiLineworksNoticeCandidate {
+  user_id: string
+  user_name: string
+}
+
+/** 名前の無い着信の知らせの宛先の一覧 (alc-notify-worker の `GET /api/notify/lineworks-notice`)。`bot` = 使える LINE WORKS の bot が在るか */
+export async function getLineworksNotice(scope: AlertMailScope): Promise<{ bot: boolean, recipients: ApiLineworksNoticeRecipient[] }> {
+  return request<{ bot: boolean, recipients: ApiLineworksNoticeRecipient[] }>('/api/notify/lineworks-notice', {}, scope)
+}
+
+/** 名前の無い着信の知らせの宛先に足せる LINE WORKS のメンバー */
+export async function getLineworksNoticeCandidates(scope: AlertMailScope): Promise<{ users: ApiLineworksNoticeCandidate[] }> {
+  return request<{ users: ApiLineworksNoticeCandidate[] }>('/api/notify/lineworks-notice/candidates', {}, scope)
+}
+
+/** 名前の無い着信の知らせに 1 人を入れる / 外す (宛先に居ない人は作って入れる) */
+export async function setLineworksNoticeMember(scope: AlertMailScope, body: { lineworks_user_id: string, name: string, member: boolean }): Promise<void> {
+  await request<void>('/api/notify/lineworks-notice', { method: 'PUT', body: JSON.stringify(body) }, scope)
+}
+
 /** 血圧の通知の設定を全社員分取る (管理者だけ) */
 export async function getBpNotifySettings(): Promise<{ employees: ApiBpNotifyEmployee[] }> {
   return request<{ employees: ApiBpNotifyEmployee[] }>('/api/bp-notify/settings', {}, 'admin')
