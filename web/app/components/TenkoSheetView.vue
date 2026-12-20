@@ -1,14 +1,17 @@
 <script setup lang="ts">
 /**
- * 点呼記録簿の Excel の行の順に、電話の始業・中間・終業を並べる (運行管理者の画面の「点呼簿 (Excel)」)。
+ * 点呼記録簿の Excel の行の順に、電話と検知器の測定の始業・中間・終業を並べる (運行管理者の画面の「点呼簿 (Excel)」)。
  *
  * - Excel のファイル・フォルダを複数登録する (この PC のブラウザが覚える)。元の Excel には書かず、どこへも送らない
  * - 「照合」は登録の全部を読み直して表を出す。「照合してダウンロード」は、さらに時刻を入れた写しをファイルごとに出す
- * - 行と電話は車両の番号で結び付ける (社員の名前は参考)。当たらなかった電話は下の一覧に残す (`~/utils/tenko-sheet`)
- * - 電話は 60 秒ごとに読み直す。日付を変えたときは、読んである Excel からその日のシートを出す
+ * - 行と電話・測定は車両の番号で結び付ける (社員の名前は参考)。当たらなかった物は下の一覧に残す (`~/utils/tenko-sheet`)
+ * - 測定 (`useMeasureRows`) は照合してから読む。旧検知機の PC は、照合を押すたびに読むだけで、待たない。つながらなくても、印の付いた測定は
+ *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
+ * - 電話と測定は 60 秒ごとに読み直す。日付を変えたときは、読んである Excel からその日のシートを出す
  */
 import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
 import { listPhoneCalls } from '~/utils/api'
+import { alcoholText, isMeasure, type MeasureRow } from '~/utils/measure-rows'
 import { callName } from '~/utils/phone-call-nth'
 import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
@@ -85,6 +88,18 @@ function loadCalls(): Promise<boolean> {
   })()
 }
 
+// --- 検知器の測定 ---
+
+const measuresOn = ref(false)
+const measures = useMeasureRows(measuresOn, () => ({ from: jstDateStartIso(date.value), to: jstDateStartIso(shiftJstDate(date.value, 1)) }))
+const { rows: measureRows, error: measureError, legacyError, legacyLoading, legacyPartial } = measures
+/** 測定を読む。印を読めたか。初めの 1 回は、出したことで旧検知機も読まれる */
+function readMeasures(): Promise<boolean> {
+  const first = !measuresOn.value
+  measuresOn.value = true
+  return first ? measures.refresh() : measures.update()
+}
+
 // --- 照合 ---
 
 /** 読んである Excel。まだ照合していなければ null */
@@ -97,7 +112,7 @@ const days = computed(() => (books.value ?? []).map((book): { book: TenkoBook, s
     return { book, sheets: [], error: `シートを開けませんでした (${(e as Error).message})` }
   }
 }))
-const matched = computed(() => matchCalls(days.value.flatMap(d => d.sheets), calls.value))
+const matched = computed(() => matchCalls<PhoneCall | MeasureRow>(days.value.flatMap(d => d.sheets), [...calls.value, ...measureRows.value]))
 
 /** 出した写し。`bytes` が無ければ、出さなかった理由が `note` に在る */
 const outputs = shallowRef<{ name: string, bytes: Uint8Array | null, note: string }[]>([])
@@ -105,11 +120,12 @@ const outputs = shallowRef<{ name: string, bytes: Uint8Array | null, note: strin
 /** `readSources` は、押した直後 (ほかの待ちの前) に呼ぶ。許可の確認をブラウザがその間しか出さないため */
 const check = (download: boolean) => run('読み込んでいます…', async () => {
   outputs.value = []
-  const [read, gotCalls] = await Promise.all([readSources(sources.value), loadCalls()])
+  const [read, gotCalls, gotMarks] = await Promise.all([readSources(sources.value), loadCalls(), readMeasures()])
   books.value = read.books
   sourceErrors.value = read.errors
   if (!download) return
   if (!gotCalls) throw new Error('電話の着信を読めなかったので、Excel は出していません')
+  if (!gotMarks) throw new Error('検知器の測定の印を読めなかったので、Excel は出していません')
   busy.value = '作っています…'
   for (const { book, sheets, error } of days.value) {
     // 展開と圧縮の間は画面が止まるので、先に「作っています…」を描かせる
@@ -123,7 +139,9 @@ const check = (download: boolean) => run('読み込んでいます…', async ()
 })
 
 const reload = () => {
-  if (books.value) void loadCalls()
+  if (!books.value) return
+  void loadCalls()
+  void measures.refresh()
 }
 /** 日付の欄を消したとき (空) は、今の日付のままにする */
 const setDate = (v: string) => { date.value = v || date.value }
@@ -144,7 +162,7 @@ onUnmounted(() => clearInterval(timer))
 // --- 表示 ---
 
 const callsOf = (key: string) => matched.value.byKey.get(key)!
-const unmarked = (list: PhoneCall[]) => list.filter(c => !c.tenko_kinds?.length)
+const unmarked = (list: (PhoneCall | MeasureRow)[]) => list.filter(c => !c.tenko_kinds?.length)
 const noPosition = computed(() => date.value < shiftJstDate(jstTodayDate(), -POSITION_DAYS))
 
 // 読み込み・作成の途中で新しい版への読み込み直しをさせない
@@ -183,6 +201,12 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
       </template>
       <p v-if="error" class="text-red-700" data-testid="sheet-error">{{ error }}</p>
       <p v-if="callsError" class="text-red-700" data-testid="sheet-calls-error">{{ callsError }}</p>
+      <template v-if="books">
+        <p v-if="measureError" class="text-red-700" data-testid="sheet-measures-error">{{ measureError }}</p>
+        <p v-if="legacyLoading" class="text-xs text-gray-500" data-testid="sheet-legacy-loading">旧検知機の記録を読み込んでいます…</p>
+        <p v-if="legacyError" class="text-xs text-amber-700" data-testid="sheet-legacy-error">旧検知機の、印の無い測定は出ていないことがあります (印の付いた測定は Excel に入ります): {{ legacyError }}</p>
+        <p v-if="legacyPartial" class="text-xs text-amber-700" data-testid="sheet-legacy-partial">旧検知機の記録の一部を読めていません。「旧検知機」のタブで確かめてください</p>
+      </template>
       <ul v-if="outputs.length" class="space-y-1 rounded bg-gray-50 p-3" data-testid="sheet-outputs">
         <li v-for="(o, i) in outputs" :key="i" data-testid="sheet-output">
           {{ o.name }}
@@ -193,7 +217,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
     </div>
 
     <template v-if="books">
-      <p v-if="noPosition" class="text-sm text-amber-700" data-testid="sheet-no-position">{{ POSITION_DAYS }} 日より前の電話は車両が分からないので、表に入らず下の一覧に出ます。</p>
+      <p v-if="noPosition" class="text-sm text-amber-700" data-testid="sheet-no-position">{{ POSITION_DAYS }} 日より前の電話と測定は車両が分からないので、表に入らず下の一覧に出ます。</p>
       <template v-for="(d, n) in days" :key="n">
         <p v-if="!d.sheets.length" class="text-sm text-gray-500" data-testid="sheet-none">{{ d.book.name }}: {{ d.error || 'この日のシートがありません' }}</p>
         <div v-for="s in d.sheets" :key="s.index" class="bg-white rounded-2xl shadow-sm border overflow-hidden" data-testid="sheet-table">
@@ -209,7 +233,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   <th class="py-2 px-3 font-medium">乗務員 (参考)</th>
                   <th class="py-2 px-3 font-medium">運行状況</th>
                   <th v-for="k in KINDS" :key="k.key" class="py-2 px-3 font-medium">{{ k.label }}</th>
-                  <th class="py-2 px-3 font-medium">印なしの電話</th>
+                  <th class="py-2 px-3 font-medium">印なし</th>
                 </tr>
               </thead>
               <tbody>
@@ -218,11 +242,12 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   <td class="py-2 px-3 whitespace-pre-line">{{ r.driver }}</td>
                   <td class="py-2 px-3 whitespace-pre-line">{{ r.status }}</td>
                   <td v-for="k in KINDS" :key="k.key" class="py-2 px-3 whitespace-nowrap">
-                    <p v-for="c in callsOfKind(callsOf(r.key), k.key)" :key="c.id">{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span></p>
+                    <p v-for="c in callsOfKind(callsOf(r.key), k.key)" :key="c.id">{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></p>
                   </td>
                   <td class="py-2 px-3">
                     <div v-for="c in unmarked(callsOf(r.key))" :key="c.id" class="flex flex-wrap items-center gap-x-2 text-xs text-amber-700" data-testid="sheet-unmarked">
-                      {{ callTime(c) }} {{ callName(c) }}<PhoneCallTenkoKinds :call="c" @saved="loadCalls" />
+                      {{ callTime(c) }} {{ callName(c) }}<template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>
+                      <PhoneCallTenkoKinds :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
                     </div>
                   </td>
                 </tr>
@@ -233,12 +258,13 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
       </template>
 
       <details v-if="matched.rest.length" class="bg-white rounded-2xl shadow-sm border p-4 text-sm" data-testid="sheet-rest">
-        <summary class="cursor-pointer text-gray-600">どの行の車両にも当たらなかった電話 {{ matched.rest.length }} 件</summary>
+        <summary class="cursor-pointer text-gray-600">どの行の車両にも当たらなかった電話・測定 {{ matched.rest.length }} 件</summary>
         <ul class="mt-2 divide-y">
           <li v-for="c in matched.rest" :key="c.id" class="py-1 flex flex-wrap items-center gap-x-3" data-testid="sheet-rest-row">
             <span>{{ callTime(c) }}</span><span>{{ callName(c) }}</span>
             <span class="text-xs text-gray-500">{{ c.position?.vehicle_name || '車両が分かりません' }}</span>
-            <PhoneCallTenkoKinds :call="c" @saved="loadCalls" />
+            <template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span class="text-xs" :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>
+            <PhoneCallTenkoKinds :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
           </li>
         </ul>
       </details>

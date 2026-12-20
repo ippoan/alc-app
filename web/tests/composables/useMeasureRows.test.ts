@@ -132,7 +132,8 @@ describe('useMeasureRows', () => {
     h.sessions.mockResolvedValueOnce(page([session('s1')]))
     await m.refresh()
     h.sessions.mockRejectedValueOnce(new Error('500'))
-    expect(await m.refresh()).toBe(false)
+    // 印は読めた
+    expect(await m.refresh()).toBe(true)
     expect([m.error.value, refs()]).toEqual(['検知器の測定を読めませんでした: 500', ['s1']])
     h.lookup.mockRejectedValueOnce(new Error('403'))
     expect(await m.refresh()).toBe(false)
@@ -187,7 +188,7 @@ describe('useMeasureRows', () => {
     expect(m.rows.value[0]!.tenko_kinds).toEqual([])
     await m.refresh()
     expect(h.legacy).toHaveBeenCalledTimes(1)
-    await m.update()
+    expect(await m.update()).toBe(true)
     expect([h.legacy.mock.calls.length, h.employees.mock.calls.length]).toEqual([2, 2])
 
     const isCancelled = h.legacy.mock.calls.at(-1)![1] as () => boolean

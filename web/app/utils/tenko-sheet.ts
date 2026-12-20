@@ -1,5 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
+import type { PhoneCallTenkoKind } from '~/types'
 import { allowConfigDir, loadHandle, orNullIfAborted, pickConfigDir, saveHandle, type ConfigDir, type PermissionHandle } from '~/utils/it-server-config'
 import { setXlsxCell, sharedStrings, unescapeXml, xlsxCellText } from '~/utils/tenko-forms'
 
@@ -8,6 +8,7 @@ import { setXlsxCell, sharedStrings, unescapeXml, xlsxCellText } from '~/utils/t
  *
  * - **元の Excel には書かない。** 時刻を入れるのは写しで、ブラウザのダウンロードに出す。中身はサーバーに送らない
  * - ファイルとフォルダを複数登録でき、場所は IndexedDB に覚える (読み取りの許可だけを求める)
+ * - 電話のほかに検知器の測定 (`~/utils/measure-rows`) の時刻も同じ列に入れる。アルコールの値は Excel に入れない
  * - 結び付けは車両の番号だけ: Excel の A 列の先頭の数字 = デジタコの車両名の末尾の数字。社員の名前では結び付けない
  * - 1 冊に何百枚もシートが在るので、読むときは目次と、その日のシートだけを展開する
  */
@@ -203,20 +204,27 @@ export function readTenkoSheets(book: TenkoBook, date: string): TenkoSheet[] {
 
 // ---------------------------------------------------------------- 電話と照らす
 
-/** 着信の時刻 (日本時間の HH:mm) */
-export const callTime = (c: Pick<PhoneCall, 'started_at'>) => new Date(Date.parse(c.started_at) + 9 * 60 * 60_000).toISOString().slice(11, 16)
+/** 着信・測定の時刻 (日本時間の HH:mm) */
+export const callTime = (c: Pick<TimedEntry, 'started_at'>) => new Date(Date.parse(c.started_at) + 9 * 60 * 60_000).toISOString().slice(11, 16)
 
-/** 車番ごとの電話 (早い順) と、どの行の車両にも当たらなかった電話 */
-export function matchCalls(sheets: readonly TenkoSheet[], calls: readonly PhoneCall[]): { byKey: Map<string, PhoneCall[]>, rest: PhoneCall[] } {
-  const byKey = new Map<string, PhoneCall[]>(sheets.flatMap(s => s.rows.map(r => [r.key, []])))
-  const rest: PhoneCall[] = []
+/** 照らすもの (電話・検知器の測定) の、使う欄 */
+export interface TimedEntry {
+  started_at: string
+  tenko_kinds?: PhoneCallTenkoKind[]
+  position?: { vehicle_name: string | null } | null
+}
+
+/** 車番ごとの電話・測定 (早い順) と、どの行の車両にも当たらなかった物 */
+export function matchCalls<T extends TimedEntry>(sheets: readonly TenkoSheet[], calls: readonly T[]): { byKey: Map<string, T[]>, rest: T[] } {
+  const byKey = new Map<string, T[]>(sheets.flatMap(s => s.rows.map(r => [r.key, []])))
+  const rest: T[] = []
   for (const c of [...calls].sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at))) {
     (byKey.get(dtakoVehicleKey(c.position?.vehicle_name ?? '')) ?? rest).push(c)
   }
   return { byKey, rest }
 }
 
-export const callsOfKind = (calls: readonly PhoneCall[], kind: PhoneCallTenkoKind) => calls.filter(c => c.tenko_kinds?.includes(kind))
+export const callsOfKind = <T extends TimedEntry>(calls: readonly T[], kind: PhoneCallTenkoKind) => calls.filter(c => c.tenko_kinds?.includes(kind))
 
 // ---------------------------------------------------------------- 時刻を入れた写し
 
@@ -227,7 +235,7 @@ const TIME_COLUMNS: [PhoneCallTenkoKind, string][] = [['pre', 'D'], ['mid', 'M']
  * 1 冊の写しに、その日のシート全部の時刻を入れる。時刻の付いた欄だけを置き換え、書式・ほかのセル・図形・印刷の設定は
  * そのまま残す。開いたときに、時刻を入れた最初のシートが出るようにする。入れる時刻が 1 つも無ければ null
  */
-export function fillTenkoBook(book: TenkoBook, sheets: readonly TenkoSheet[], byKey: ReadonlyMap<string, PhoneCall[]>): Uint8Array | null {
+export function fillTenkoBook(book: TenkoBook, sheets: readonly TenkoSheet[], byKey: ReadonlyMap<string, TimedEntry[]>): Uint8Array | null {
   const edits = sheets.map(s => ({
     sheet: s,
     cells: s.rows.flatMap(r => TIME_COLUMNS.map(([kind, col]) =>

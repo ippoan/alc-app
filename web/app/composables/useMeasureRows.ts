@@ -120,7 +120,7 @@ export function useMeasureRows(active: Readonly<Ref<boolean>>, range: () => { fr
     })()
   }
 
-  /** 点呼の記録・印・車両を読み直す。全部読めたか */
+  /** 点呼の記録・印・車両を読み直す。印を読めたか (印の付いた測定は、点呼の記録や旧検知機を読めなくても全部分かる) */
   async function refresh(): Promise<boolean> {
     if (!active.value) return true
     if (!employees.value.length) await loadPeople()
@@ -133,7 +133,7 @@ export function useMeasureRows(active: Readonly<Ref<boolean>>, range: () => { fr
     }
     const ok = await loadMarks()
     if (ok) error.value = failed
-    return ok && !failed
+    return ok
   }
 
   /** 印を付け替える (サーバーに残ったらすぐ行に出す)。失敗したら投げる */
@@ -177,11 +177,11 @@ export function useMeasureRows(active: Readonly<Ref<boolean>>, range: () => { fr
     else legacySeq++
   }, { immediate: true })
 
-  /** 社員と旧検知機も含めて、全部読み直す */
-  async function update() {
+  /** 社員と旧検知機も含めて、全部読み直す (旧検知機は待たない)。印を読めたか */
+  async function update(): Promise<boolean> {
     if (hasLegacy.value) void loadLegacy()
     await loadPeople()
-    await refresh()
+    return refresh()
   }
 
   onUnmounted(() => {
