@@ -1,6 +1,8 @@
 <script setup lang="ts">
 /**
  * 着信 1 件の「始業・中間・終業」の印 (「始」「中」「終」のボタン)。押したらその場で保存し、残ったら `saved` を出す (呼ぶ側が一覧を読み直す)。
+ * 印は 1 件に 1 つ: 付いていない印を押すとそれだけに入れ替わり、付いている印を押すと外れる。
+ * 前から 2 つ以上付いている着信はそのまま見せ、どれかを押したときに、押した印だけにする (外さない)。
  * 失敗したら元に戻して理由を出す。印を持たない古いサーバーの応答では何も出さない。
  */
 import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
@@ -22,7 +24,7 @@ watch(() => props.call, () => {
 })
 
 async function toggle(before: PhoneCallTenkoKind[], kind: PhoneCallTenkoKind) {
-  const tenko_kinds = KINDS.map(k => k.key).filter(k => before.includes(k) !== (k === kind))
+  const tenko_kinds = before.length === 1 && before[0] === kind ? [] : [kind]
   pressed.value = tenko_kinds
   saving.value = true
   error.value = null

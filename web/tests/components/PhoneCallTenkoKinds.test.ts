@@ -35,22 +35,38 @@ describe('PhoneCallTenkoKinds', () => {
     ])
   })
 
+  it('★ 印は 1 つだけ。別の印を押すと入れ替わり、付いている印を押すと外れる。前から 2 つ付いていれば両方見せ、押した印だけにする', async () => {
+    for (const [before, kind, after] of [
+      [[], 'mid', ['mid']], [['mid'], 'post', ['post']], [['mid'], 'mid', []],
+      [['mid', 'post'], 'post', ['post']], [['mid', 'post'], 'mid', ['mid']], [['mid', 'post'], 'pre', ['pre']],
+    ] as [PhoneCallTenkoKind[], PhoneCallTenkoKind, PhoneCallTenkoKind[]][]) {
+      const shown = (on: PhoneCallTenkoKind[]) => (['pre', 'mid', 'post'] as const).map(k => on.includes(k))
+      await mount(call(before))
+      expect(checked()).toEqual(shown(before))
+      await w.find(`[data-testid="phone-kind-${kind}"]`).trigger('click')
+      expect(h.save).toHaveBeenLastCalledWith({ ...values, tenko_kinds: after }, 'c1')
+      await flushPromises()
+      expect(checked()).toEqual(shown(after))
+      w.unmount()
+    }
+  })
+
   it('★ 押したらその場で、今の行の値と一緒に保存する。途中は 3 つとも押せず、途中の読み直しでも戻らない', async () => {
     await mount(call(['post']))
     expect(checked()).toEqual([false, false, true])
     let done!: () => void
     h.save.mockReturnValueOnce(new Promise<void>((r) => { done = r }))
     await w.find('[data-testid="phone-kind-pre"]').trigger('click')
-    expect(h.save).toHaveBeenCalledWith({ ...values, tenko_kinds: ['pre', 'post'] }, 'c1')
+    expect(h.save).toHaveBeenCalledWith({ ...values, tenko_kinds: ['pre'] }, 'c1')
     expect(disabled()).toEqual([true, true, true])
     await w.setProps({ call: call(['post']) })
-    expect(checked()).toEqual([true, false, true])
+    expect(checked()).toEqual([true, false, false])
     expect(w.emitted('saved')).toBeUndefined()
     done()
     await flushPromises()
     expect(w.emitted('saved')).toHaveLength(1)
     expect(disabled()).toEqual([false, false, false])
-    expect(checked()).toEqual([true, false, true])
+    expect(checked()).toEqual([true, false, false])
     // 読み直した着信が届いたら、サーバーの値を出す
     await w.setProps({ call: call(['mid']) })
     expect(checked()).toEqual([false, true, false])
@@ -63,7 +79,7 @@ describe('PhoneCallTenkoKinds', () => {
     expect(press('pre')).toBe(true)
     expect(press('mid')).toBe(false)
     expect(h.save).toHaveBeenCalledTimes(1)
-    expect(h.save).toHaveBeenCalledWith({ ...values, tenko_kinds: ['pre', 'post'] }, 'c1')
+    expect(h.save).toHaveBeenCalledWith({ ...values, tenko_kinds: ['pre'] }, 'c1')
     w.unmount()
     await mount(call())
     expect(press('pre')).toBe(false)
