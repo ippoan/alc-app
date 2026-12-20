@@ -611,6 +611,11 @@ branches = true
 path = "app/utils/address.ts"
 branches = true
 
+# 着信が、その人のその日の何回目か
+[[files]]
+path = "app/utils/phone-call-nth.ts"
+branches = true
+
 # 着信の位置の地図 (Google マップ) の読み込みと、鍵が断られたことの受け取り
 [[files]]
 path = "app/utils/google-map.ts"
