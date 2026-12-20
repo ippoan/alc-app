@@ -1795,3 +1795,30 @@ export interface DriverMasterSyncResult {
 // `cargo test -p alc-core --features ts-export --test export_ts` で再生成
 // 段階的に手動型からの移行を進める。まずは Backend prefix 付きで参照可能にする。
 export * as Backend from './generated'
+
+/** 携帯への電話の着信 1 件 (`/api/tenko/phone-calls`) */
+export interface PhoneCall {
+  id: string
+  /** auto = 携帯の橋渡し (ESP32) から自動で残った / manual = 手入力 */
+  source: 'auto' | 'manual'
+  /** 着信した携帯の Bluetooth の MAC */
+  phone_mac: string | null
+  /** null = 非通知・不明 */
+  caller_number: string | null
+  caller_name: string | null
+  memo: string | null
+  started_at: string
+  answered_at: string | null
+  ended_at: string | null
+  dev: boolean
+}
+
+/** 携帯の MAC に付けた名前 */
+export interface PhoneCallPhone {
+  phone_mac: string
+  name: string
+}
+
+/** 手入力・書き直しの本文 (自動の行は名前とメモだけが書き換わる) */
+export type PhoneCallInput = Pick<PhoneCall, 'started_at'>
+  & Partial<Pick<PhoneCall, 'phone_mac' | 'caller_number' | 'caller_name' | 'memo' | 'answered_at' | 'ended_at'>>

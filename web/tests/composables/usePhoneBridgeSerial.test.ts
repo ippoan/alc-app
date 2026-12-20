@@ -1,71 +1,93 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { FRAME, PhoneFrameParser, encodeFrame, type PhoneFrame } from '~/utils/phone-bridge-frame'
+import { FRAME, PHONE_COMMAND, PhoneFrameParser, encodeFrame, type PhoneFrame } from '~/utils/phone-bridge-frame'
+import type { PhoneCallRecord } from '~/composables/usePhoneBridgeSerial'
 
 const CP210X = { usbVendorId: 0x10C4, usbProductId: 0xEA60 }
+const MAC = [2, 0, 0, 0, 0, 0x0A]
+const MAC_TEXT = '02:00:00:00:00:0a'
+const MAC2 = [2, 0, 0, 0, 0, 0x0B]
+const ascii = (s: string) => [...new TextEncoder().encode(s)]
 
-/** ESP32 の代わり。`boot` = 再起動 (RTS の上げ下げ) で起動のログを出すか */
-function fakeBridge({ info = CP210X as SerialPortInfo, boot = true, noSignals = false } = {}) {
+/**
+ * ESP32 の代わり。`answers` = STATUS に答えるか (false は起動の途中・別の機器)、`boots` = 再起動 (RTS の上げ下げ) で
+ * 起動のログを出すか、`status` = STATUS の値
+ */
+function fakeBridge({ info = CP210X as SerialPortInfo, answers = true, boots = true, noSignals = false, status = 0x03, mac = MAC } = {}) {
   let ctl!: ReadableStreamDefaultController<Uint8Array>
   const parser = new PhoneFrameParser()
   const sent: PhoneFrame[] = []
   let seq = 0
   let gate: Promise<void> = Promise.resolve()
   const newReadable = () => new ReadableStream<Uint8Array>({ start(c) { ctl = c } })
-  const port = {
-    readable: null as ReadableStream<Uint8Array> | null,
-    writable: null as WritableStream<Uint8Array> | null,
-    getInfo: () => info,
-    open: vi.fn(async () => {
-      port.readable = newReadable()
-      port.writable = new WritableStream({ async write(b) { await gate; sent.push(...parser.feed(b)) } })
-    }),
-    close: vi.fn(async () => {}),
-    setSignals: vi.fn(async (s: SerialOutputSignals) => {
-      if (noSignals) throw new Error('unsupported')
-      if (boot && !s.requestToSend) {
-        ctl.enqueue(new TextEncoder().encode('ets Jun'))
-        dev.send(FRAME.LOG, new TextEncoder().encode('boot\r\n'))
-      }
-    }),
-  }
   const dev = {
-    port,
+    status,
     sent,
+    port: {
+      readable: null as ReadableStream<Uint8Array> | null,
+      writable: null as WritableStream<Uint8Array> | null,
+      getInfo: () => info,
+      open: vi.fn(async () => {
+        dev.port.readable = newReadable()
+        dev.port.writable = new WritableStream({
+          async write(b) {
+            await gate
+            for (const f of parser.feed(b)) {
+              sent.push(f)
+              if (answers && f.type === FRAME.COMMAND && f.payload[0] === PHONE_COMMAND.STATUS) dev.event(9, dev.status, ...mac)
+            }
+          },
+        })
+      }),
+      close: vi.fn(async () => {}),
+      setSignals: vi.fn(async (s: SerialOutputSignals) => {
+        if (noSignals) throw new Error('unsupported')
+        if (boots && !s.requestToSend) {
+          ctl.enqueue(new TextEncoder().encode('ets Jun'))
+          dev.send(FRAME.LOG, Uint8Array.from(ascii('boot\r\n')))
+        }
+      }),
+    },
     send: (type: number, payload: Uint8Array) => ctl.enqueue(encodeFrame(type, seq++, payload)),
     event: (...b: number[]) => dev.send(FRAME.EVENT, Uint8Array.of(...b)),
     skip: (n: number) => { seq += n },
     /** framing error: readable だけが壊れ、ポートは生きている */
-    frameError: () => { const c = ctl; port.readable = newReadable(); c.error(new Error('FramingError')) },
+    frameError: () => { const c = ctl; dev.port.readable = newReadable(); c.error(new Error('FramingError')) },
     failWrite: () => { gate = Promise.reject(new Error('NetworkError')) },
-    unplug: () => { port.readable = null; ctl.error(new Error('NetworkError')) },
-    block: () => { let open!: () => void; gate = new Promise((r) => { open = r }); return open },
+    unplug: () => { dev.port.readable = null; ctl.error(new Error('NetworkError')) },
+    commands: () => sent.filter(f => f.type === FRAME.COMMAND).map(f => f.payload[0]),
+    voice: () => sent.filter(f => f.type === FRAME.AUDIO_DOWN).map(f => f.payload),
   }
   return dev
 }
+type Dev = ReturnType<typeof fakeBridge>
 
 const flush = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 
 describe('usePhoneBridgeSerial', () => {
   let ports: unknown[]
-  let onConnect: (() => void) | undefined
+  let onConnect: ((port?: unknown) => void) | undefined
   const requestPort = vi.fn(async (_options: SerialPortRequestOptions) => ({}))
 
   async function load(enabled = true) {
     if (enabled) localStorage.setItem('alc-phone-bridge', 'on')
     vi.resetModules()
-    return await import('~/composables/usePhoneBridgeSerial')
+    return (await import('~/composables/usePhoneBridgeSerial')).usePhoneBridgeSerial()
   }
-  async function connected(dev = fakeBridge()) {
-    ports = [dev.port]
-    const bridge = (await load()).usePhoneBridgeSerial()
+  /** つないで、着信の記録を集める。記録は id ごとに最後の形 */
+  async function connected(...devs: Dev[]) {
+    const all = devs.length ? devs : [fakeBridge()]
+    ports = all.map(d => d.port)
+    const bridge = await load()
+    const log: PhoneCallRecord[] = []
+    bridge.onCall(c => log.push(c))
     bridge.start()
-    await flush(200)
-    expect(bridge.isConnected.value).toBe(true)
-    return { bridge, dev }
+    await flush(10)
+    expect(bridge.bridges.value).toHaveLength(all.length)
+    return { bridge, dev: all[0]!, log, calls: () => [...new Map(log.map(c => [c.id, c])).values()], state: () => bridge.bridges.value[0]! }
   }
 
   beforeEach(() => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ now: new Date('2026-12-20T07:00:00Z') })
     localStorage.clear()
     ports = []
     onConnect = undefined
@@ -75,7 +97,7 @@ describe('usePhoneBridgeSerial', () => {
       value: {
         getPorts: vi.fn(async () => ports),
         requestPort,
-        addEventListener: (_: string, fn: (ev: unknown) => void) => { onConnect = () => fn({ target: {} }) },
+        addEventListener: (_: string, fn: (ev: unknown) => void) => { onConnect = port => fn({ target: port ?? {} }) },
       },
     })
   })
@@ -85,268 +107,397 @@ describe('usePhoneBridgeSerial', () => {
     delete (navigator as unknown as { serial?: unknown }).serial
   })
 
-  it('★ 「この端末で使う」を入れていない PC ではポートに触らない', async () => {
-    const dev = fakeBridge()
-    ports = [dev.port]
-    const bridge = (await load(false)).usePhoneBridgeSerial()
-    bridge.start()
-    await flush(60_000)
-    expect(dev.port.open).not.toHaveBeenCalled()
-  })
-
-  it('★ 921600 bps・広い受信バッファで開き、再起動させて、起動のログで本物とみなす', async () => {
-    const { dev } = await connected()
-    expect(dev.port.open).toHaveBeenCalledWith({ baudRate: 921600, bufferSize: 16384 })
-    expect(dev.port.setSignals.mock.calls.map(c => c[0])).toEqual([
-      { dataTerminalReady: false, requestToSend: true },
-      { dataTerminalReady: false, requestToSend: false },
-    ])
-  })
-
-  it('★ 変換チップでない機器 (CoreS3・FC-1200 等) は開かない。フレームの来ない機器は閉じて試し直す', async () => {
-    const core = fakeBridge({ info: { usbVendorId: 0x303A, usbProductId: 0x1001 } })
-    const fc = fakeBridge({ info: { usbVendorId: 0x0403, usbProductId: 0x6015 } })
-    const other = fakeBridge({ boot: false })
-    ports = [core.port, fc.port, other.port]
-    const bridge = (await load()).usePhoneBridgeSerial()
-    bridge.start()
-    await flush(6000)
-    expect(core.port.open).not.toHaveBeenCalled()
-    expect(fc.port.open).not.toHaveBeenCalled()
-    expect(other.port.close).toHaveBeenCalledTimes(1)
-    expect(bridge.isConnected.value).toBe(false)
-    await flush(30_000)
-    expect(other.port.open).toHaveBeenCalledTimes(2)
-    await flush(6000)
-    bridge.setEnabled(false) // 試し直しを待っている間に切ったら、もう開かない
-    await flush(60_000)
-    expect(other.port.open).toHaveBeenCalledTimes(2)
-  })
-
-  it('開けないポート (ほかのタブが使用中) は飛ばす', async () => {
-    const busy = fakeBridge()
-    busy.port.open.mockRejectedValue(new Error('NetworkError'))
-    const dev = fakeBridge()
-    ports = [busy.port, dev.port]
-    const bridge = (await load()).usePhoneBridgeSerial()
-    bridge.start()
-    await flush(200)
-    expect(bridge.isConnected.value).toBe(true)
-  })
-
-  it('信号線を動かせないドライバでも、フレームが届けば使う', async () => {
-    const dev = fakeBridge({ noSignals: true })
-    ports = [dev.port]
-    const bridge = (await load()).usePhoneBridgeSerial()
-    bridge.start()
-    await flush()
-    dev.event(1)
-    await flush()
-    expect(bridge.isConnected.value).toBe(true)
-    expect(bridge.isPhoneConnected.value).toBe(true)
-  })
-
-  it('★ 着信 → 番号 → 通話 → 終了 の状態', async () => {
-    const { bridge, dev } = await connected()
-    dev.event(1)
-    dev.event(3)
-    dev.event(3)
-    dev.send(FRAME.EVENT, Uint8Array.of(4, ...new TextEncoder().encode('0312345678')))
-    await flush()
-    expect([bridge.callState.value, bridge.callerId.value]).toEqual(['ringing', '0312345678'])
-    dev.event(5)
-    dev.event(3) // 通話中の割り込みの着信では鳴らし直さない
-    await flush()
-    expect(bridge.callState.value).toBe('active')
-    dev.event(6)
-    await flush()
-    expect([bridge.callState.value, bridge.callerId.value]).toEqual(['idle', null])
-    dev.event(4) // 番号の無い CALLER_ID (非通知)
-    dev.event(99) // 知らないイベント
-    await flush()
-    expect(bridge.callerId.value).toBeNull()
-  })
-
-  it('★ 電話番号をログに出さない', async () => {
-    const logs = vi.spyOn(console, 'log')
-    const { dev } = await connected()
-    dev.event(3)
-    dev.send(FRAME.EVENT, Uint8Array.of(4, ...new TextEncoder().encode('0312345678')))
-    await flush()
-    expect(JSON.stringify(logs.mock.calls) + JSON.stringify({ ...localStorage })).not.toContain('0312345678')
-  })
-
-  it('通話中に携帯が切れたら終わったことにする', async () => {
-    const { bridge, dev } = await connected()
-    dev.event(1)
-    dev.event(5)
-    dev.event(7)
-    dev.event(2)
-    await flush()
-    expect([bridge.callState.value, bridge.isPhoneConnected.value]).toEqual(['idle', false])
-  })
-
-  it('★ 命令 (応答・切断) を送る', async () => {
-    const { bridge, dev } = await connected()
-    await bridge.answer()
-    await bridge.hangup()
-    expect(dev.sent.map(f => [f.type, f.seq, ...f.payload])).toEqual([[FRAME.COMMAND, 0, 1], [FRAME.COMMAND, 1, 2]])
-  })
-
-  it('★ 音声: 通り道が開いている間だけ送り、届いた音は購読した側に渡す', async () => {
-    const { bridge, dev } = await connected()
-    const heard: Uint8Array[] = []
-    const off = bridge.onAudio(p => heard.push(p))
-    const pcm = new Uint8Array(320).fill(7)
-    bridge.sendAudio(pcm)
-    dev.event(7)
-    dev.send(FRAME.AUDIO_UP, pcm)
-    await flush()
-    bridge.sendAudio(pcm)
-    await flush()
-    expect(heard).toEqual([pcm])
-    expect(dev.sent.map(f => f.type)).toEqual([FRAME.AUDIO_DOWN])
-    off()
-    dev.send(FRAME.AUDIO_UP, pcm)
-    dev.event(8)
-    await flush()
-    bridge.sendAudio(pcm)
-    await flush()
-    expect(heard).toHaveLength(1)
-    expect(dev.sent).toHaveLength(1)
-  })
-
-  it('★ 書き込みが詰まったら音声だけ捨てる (遅れをためない)。切断の命令は捨てない', async () => {
-    const { bridge, dev } = await connected()
-    dev.event(7)
-    await flush()
-    const open = dev.block()
-    for (let i = 0; i < 50; i++) bridge.sendAudio(new Uint8Array(320))
-    void bridge.hangup()
-    open()
-    await flush()
-    expect(dev.sent.filter(f => f.type === FRAME.AUDIO_DOWN)).toHaveLength(10)
-    expect(dev.sent.at(-1)!.type).toBe(FRAME.COMMAND)
-    bridge.sendAudio(new Uint8Array(320))
-    await flush()
-    expect(dev.sent.at(-1)!.type).toBe(FRAME.AUDIO_DOWN)
-  })
-
-  it('抜けたフレームを数えて、音声が閉じたときに残す', async () => {
-    const logs = vi.spyOn(console, 'log')
-    const { dev } = await connected()
-    dev.skip(3)
-    dev.event(8)
-    await flush()
-    expect(logs).toHaveBeenCalledWith('[PHONE] lost frames=3')
-  })
-
-  it('★ framing error では切れず、読み取りを取り直して続ける', async () => {
-    const { bridge, dev } = await connected()
-    dev.frameError()
-    await flush()
-    dev.event(3)
-    await flush()
-    expect([bridge.isConnected.value, bridge.callState.value]).toEqual([true, 'ringing'])
-  })
-
-  it('★ 抜かれたら状態を畳み、挿し直すとつなぎ直す', async () => {
-    const { bridge, dev } = await connected()
-    dev.event(3)
-    await flush()
-    dev.unplug()
-    await flush()
-    expect([bridge.isConnected.value, bridge.callState.value]).toEqual([false, 'idle'])
-    await bridge.hangup() // つながっていなければ何もしない
-    onConnect!()
-    await flush(1200)
-    expect(bridge.isConnected.value).toBe(true)
-  })
-
-  it('設定を切ると閉じて探すのをやめ、入れるとつなぐ', async () => {
-    const { bridge, dev } = await connected()
-    bridge.setEnabled(false)
-    await flush()
-    expect(dev.port.close).toHaveBeenCalledTimes(1)
-    expect(localStorage.getItem('alc-phone-bridge')).toBe('off')
-    onConnect!()
-    await flush(60_000)
-    expect(dev.port.open).toHaveBeenCalledTimes(1)
-    bridge.setEnabled(true)
-    await flush(200)
-    expect(bridge.isConnected.value).toBe(true)
-  })
-
-  it('確かめている途中で設定を切ったら、握らずに閉じる', async () => {
-    const dev = fakeBridge({ boot: false })
-    ports = [dev.port]
-    const bridge = (await load()).usePhoneBridgeSerial()
-    bridge.start()
-    await flush(200)
-    bridge.setEnabled(false)
-    dev.event(1)
-    await flush()
-    expect(bridge.isConnected.value).toBe(false)
-    expect(dev.port.close).toHaveBeenCalledTimes(1)
-    await flush(60_000)
-    expect(dev.port.open).toHaveBeenCalledTimes(1)
-  })
-
-  it('書き込みに失敗しても投げない', async () => {
-    const { bridge, dev } = await connected()
-    dev.failWrite()
-    await expect(bridge.answer()).resolves.toBeUndefined()
-  })
-
-  it('★ ポートの許可は変換チップだけに絞って聞く。選ばずに閉じても壊れない', async () => {
-    const bridge = (await load()).usePhoneBridgeSerial()
-    bridge.start()
-    await flush()
-    const dev = fakeBridge()
-    requestPort.mockImplementationOnce(async () => { ports = [dev.port]; return {} })
-    await bridge.requestPort()
-    await flush(200)
-    expect(bridge.isConnected.value).toBe(true)
-    expect(requestPort.mock.calls[0]![0]).toEqual({
-      filters: [{ usbVendorId: 0x1A86 }, { usbVendorId: 0x10C4 }, { usbVendorId: 0x0403, usbProductId: 0x6001 }],
+  describe('つなぐ', () => {
+    it('★ 「この端末で使う」を入れていない PC ではポートに触らない', async () => {
+      const dev = fakeBridge()
+      ports = [dev.port]
+      const bridge = await load(false)
+      bridge.start()
+      await bridge.requestPort()
+      await flush(60_000)
+      expect(dev.port.open).not.toHaveBeenCalled()
     })
-    requestPort.mockRejectedValueOnce(new Error('NotFoundError'))
-    await expect(bridge.requestPort()).resolves.toBeUndefined()
+
+    it('★ 1500000 bps・広い受信バッファで開き、状態を聞いて本物とみなす。答えるなら再起動させない', async () => {
+      const { dev, state } = await connected()
+      expect(dev.port.open).toHaveBeenCalledWith({ baudRate: 1_500_000, bufferSize: 16384 })
+      expect(dev.port.setSignals).not.toHaveBeenCalled()
+      expect(state()).toMatchObject({ phoneMac: MAC_TEXT, isPhoneConnected: true, isPairing: false, callState: 'idle' })
+    })
+
+    it('★ 答えないときだけ再起動させ、起動のログで本物とみなす', async () => {
+      const dev = fakeBridge({ answers: false })
+      ports = [dev.port]
+      const bridge = await load()
+      bridge.start()
+      await flush(2200)
+      expect(dev.port.setSignals.mock.calls.map(c => c[0])).toEqual([
+        { dataTerminalReady: false, requestToSend: true },
+        { dataTerminalReady: false, requestToSend: false },
+      ])
+      expect(bridge.bridges.value).toHaveLength(1)
+      // 起動した後の状態も聞き直す
+      expect(dev.commands()).toEqual([PHONE_COMMAND.STATUS, PHONE_COMMAND.STATUS])
+    })
+
+    it('★ ESP32 2 台を同時につなぎ、携帯の MAC で見分ける', async () => {
+      const second = fakeBridge({ mac: MAC2 })
+      const { bridge, log } = await connected(fakeBridge(), second)
+      expect(bridge.bridges.value.map(b => b.phoneMac)).toEqual([MAC_TEXT, '02:00:00:00:00:0b'])
+      second.event(3, ...MAC2)
+      await flush()
+      expect(bridge.bridges.value.map(b => b.callState)).toEqual(['idle', 'ringing'])
+      expect(log[0]!.phone_mac).toBe('02:00:00:00:00:0b')
+      await bridge.answer(bridge.bridges.value[1]!.key)
+      expect(second.commands().at(-1)).toBe(PHONE_COMMAND.ANSWER)
+    })
+
+    it('★ 2 台目を後から挿してもつなぐ (つながっている方は開き直さない)', async () => {
+      const { bridge, dev } = await connected()
+      const second = fakeBridge({ mac: MAC2 })
+      ports = [dev.port, second.port]
+      onConnect!(second.port)
+      await flush(1100)
+      expect(bridge.bridges.value).toHaveLength(2)
+      expect(dev.port.open).toHaveBeenCalledTimes(1)
+    })
+
+    it('★ 変換チップでない機器は開かない。橋渡しでない機器は閉じて、10 分は触らない (挿し直せば試す)', async () => {
+      const core = fakeBridge({ info: { usbVendorId: 0x303A, usbProductId: 0x1001 } })
+      const fc = fakeBridge({ info: { usbVendorId: 0x0403, usbProductId: 0x6015 } })
+      const other = fakeBridge({ answers: false, boots: false })
+      ports = [core.port, fc.port, other.port]
+      const bridge = await load()
+      bridge.start()
+      await flush(8000)
+      expect(core.port.open).not.toHaveBeenCalled()
+      expect(fc.port.open).not.toHaveBeenCalled()
+      expect(other.port.close).toHaveBeenCalledTimes(1)
+      expect(bridge.bridges.value).toHaveLength(0)
+      await flush(5 * 60_000)
+      expect(other.port.open).toHaveBeenCalledTimes(1)
+      onConnect!(other.port)
+      await flush(10_000)
+      expect(other.port.open).toHaveBeenCalledTimes(2)
+      await flush(11 * 60_000)
+      expect(other.port.open).toHaveBeenCalledTimes(3)
+    })
+
+    it('開けないポート (ほかのタブが使用中) は飛ばし、30 秒後に試し直す', async () => {
+      const busy = fakeBridge()
+      busy.port.open.mockRejectedValueOnce(new Error('NetworkError'))
+      const { bridge } = await connected(...[fakeBridge()])
+      ports = [...ports, busy.port]
+      await flush(30_100)
+      await flush(30_100)
+      expect(bridge.bridges.value).toHaveLength(2)
+    })
+
+    it('信号線を動かせないドライバでも、フレームが届けば使う', async () => {
+      const dev = fakeBridge({ answers: false, noSignals: true })
+      ports = [dev.port]
+      const bridge = await load()
+      bridge.start()
+      await flush(2100)
+      dev.event(1, ...MAC)
+      await flush()
+      expect(bridge.bridges.value[0]).toMatchObject({ phoneMac: MAC_TEXT, isPhoneConnected: true })
+    })
+
+    it('★ framing error では切れず、読み取りを取り直して続ける', async () => {
+      const { dev, state } = await connected()
+      dev.frameError()
+      await flush()
+      dev.event(3, ...MAC)
+      await flush()
+      expect(state().callState).toBe('ringing')
+    })
+
+    it('★ 抜かれたら一覧から外し、挿し直すとつなぎ直す。書き込みに失敗しても投げない', async () => {
+      const { bridge, dev, state } = await connected()
+      const { key } = state()
+      dev.failWrite()
+      await expect(bridge.hangup(key)).resolves.toBeUndefined()
+      dev.unplug()
+      await flush()
+      expect(bridge.bridges.value).toHaveLength(0)
+      await bridge.hangup(key) // もう居なければ何もしない
+      bridge.sendAudio(key, new Uint8Array(2))
+      const again = fakeBridge()
+      ports = [again.port]
+      onConnect!(again.port)
+      await flush(1100)
+      expect(bridge.bridges.value).toHaveLength(1)
+    })
+
+    it('設定を切ると閉じて探すのをやめ、入れるとつなぐ', async () => {
+      const { bridge, dev } = await connected()
+      bridge.setEnabled(false)
+      await flush()
+      expect(dev.port.close).toHaveBeenCalledTimes(1)
+      expect(bridge.bridges.value).toHaveLength(0)
+      expect(localStorage.getItem('alc-phone-bridge')).toBe('off')
+      onConnect!(dev.port)
+      await flush(60_000)
+      expect(dev.port.open).toHaveBeenCalledTimes(1)
+      bridge.setEnabled(true)
+      await flush(10)
+      expect(bridge.bridges.value).toHaveLength(1)
+    })
+
+    it('確かめている途中で設定を切ったら、握らずに閉じる', async () => {
+      const dev = fakeBridge({ answers: false, boots: false })
+      ports = [dev.port]
+      const bridge = await load()
+      bridge.start()
+      await flush(100)
+      bridge.setEnabled(false)
+      dev.event(1, ...MAC)
+      await flush()
+      expect(bridge.bridges.value).toHaveLength(0)
+      expect(dev.port.close).toHaveBeenCalledTimes(1)
+    })
+
+    it('★ ポートの許可は変換チップだけに絞って聞く。探している途中でも取りこぼさない。選ばずに閉じても壊れない', async () => {
+      const slow = fakeBridge({ answers: false, boots: false })
+      ports = [slow.port]
+      const bridge = await load()
+      bridge.start()
+      await flush(100)
+      const dev = fakeBridge()
+      requestPort.mockImplementationOnce(async () => { ports = [slow.port, dev.port]; return dev.port })
+      await bridge.requestPort()
+      await flush(8000)
+      expect(bridge.bridges.value).toHaveLength(1)
+      expect(requestPort.mock.calls[0]![0]).toEqual({
+        filters: [{ usbVendorId: 0x1A86 }, { usbVendorId: 0x10C4 }, { usbVendorId: 0x0403, usbProductId: 0x6001 }],
+      })
+      requestPort.mockRejectedValueOnce(new Error('NotFoundError'))
+      await expect(bridge.requestPort()).resolves.toBeUndefined()
+    })
+
+    it('Web Serial の無いブラウザ・localStorage が使えない環境でも壊れない', async () => {
+      delete (navigator as unknown as { serial?: unknown }).serial
+      const bridge = await load()
+      expect(bridge.isSupported).toBe(false)
+      bridge.start()
+      await flush(60_000)
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied') })
+      bridge.setEnabled(false)
+      expect(bridge.enabled.value).toBe(false)
+      vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied') })
+      vi.resetModules()
+      const mod = await import('~/composables/usePhoneBridgeSerial')
+      expect(mod.usePhoneBridgeSerial().enabled.value).toBe(false)
+      expect(mod.usePhoneBridgeSerial().enabled.value).toBe(false)
+    })
+
+    it('携帯の登録の受付と取りやめを送り、受付中かを状態で知る', async () => {
+      const { bridge, dev, state } = await connected()
+      await bridge.pair(state().key)
+      dev.event(9, 0x20, 0, 0, 0, 0, 0, 0)
+      await flush()
+      expect(state()).toMatchObject({ isPairing: true, isPhoneConnected: false, phoneMac: MAC_TEXT })
+      await bridge.cancelPair(state().key)
+      expect(dev.commands().slice(-2)).toEqual([PHONE_COMMAND.PAIR, PHONE_COMMAND.PAIR_CANCEL])
+      dev.event(1, ...MAC2)
+      await flush()
+      expect(state()).toMatchObject({ isPairing: false, isPhoneConnected: true, phoneMac: '02:00:00:00:00:0b' })
+      dev.event(1) // MAC の無い知らせでは、前の携帯のまま
+      await flush()
+      expect(state().phoneMac).toBe('02:00:00:00:00:0b')
+    })
   })
 
-  it('FT232R の基板 (ATOM Lite) も開く。探している途中の合図・二重の開始では 2 本目を開かない。知らない種類は捨てる', async () => {
-    const dev = fakeBridge({ info: { usbVendorId: 0x0403, usbProductId: 0x6001 } })
-    ports = [dev.port]
-    const bridge = (await load()).usePhoneBridgeSerial()
-    bridge.start()
-    bridge.start()
-    await bridge.requestPort()
-    await flush(200)
-    expect(dev.port.open).toHaveBeenCalledTimes(1)
-    dev.send(0x7F, Uint8Array.of(3))
-    await flush()
-    expect([bridge.isConnected.value, bridge.callState.value]).toEqual([true, 'idle'])
+  describe('着信の記録', () => {
+    it('★ 鳴り始め → 番号 (何度も届く) → 出た → 終わり を 1 件にまとめる', async () => {
+      const { dev, log, calls, state } = await connected()
+      dev.event(3, ...MAC)
+      dev.event(4, ...ascii('0300000000'))
+      dev.event(4, ...ascii('0300000000'))
+      dev.event(3, ...MAC)
+      await flush(5000)
+      dev.event(4, ...ascii('0300000000'))
+      dev.event(5)
+      await flush(60_000)
+      dev.event(6)
+      await flush()
+      expect(log).toHaveLength(4)
+      expect(calls()).toEqual([{
+        id: expect.any(String), phone_mac: MAC_TEXT, caller_number: '0300000000',
+        started_at: '2026-12-20T07:00:00.010Z', answered_at: '2026-12-20T07:00:05.010Z', ended_at: '2026-12-20T07:01:05.010Z',
+      }])
+      expect(state()).toMatchObject({ callState: 'idle', callerId: null })
+    })
+
+    it('★ 出ずに切れたら出た時刻なしで終わる。非通知でも、番号が先に届いても 1 件残す', async () => {
+      const { dev, calls } = await connected()
+      dev.event(3, ...MAC)
+      dev.event(4, ...ascii('非通知'))
+      dev.event(6)
+      await flush()
+      dev.event(4, ...ascii('0311111111'))
+      dev.event(3, ...MAC)
+      dev.event(6)
+      await flush()
+      expect(calls().map(c => [c.caller_number, c.answered_at, c.ended_at !== null])).toEqual([[null, null, true], ['0311111111', null, true]])
+    })
+
+    it('★ かけた通話は残さない。通話中の割り込みは、鳴り始めだけの別の 1 件にする', async () => {
+      const { dev, calls } = await connected()
+      dev.event(5)
+      dev.event(6)
+      await flush()
+      expect(calls()).toEqual([])
+      dev.event(3, ...MAC)
+      dev.event(4, ...ascii('0300000000'))
+      dev.event(5)
+      dev.event(3, ...MAC)
+      dev.event(3, ...MAC)
+      dev.event(4, ...ascii('0399999999'))
+      dev.event(6)
+      await flush()
+      expect(calls().map(c => [c.caller_number, c.ended_at !== null])).toEqual([['0300000000', true], [null, false]])
+    })
+
+    it('★ 途中で携帯が切れた・抜かれた着信は、終わりの時刻なし (結果は不明) で閉じる', async () => {
+      const { bridge, dev, calls, state } = await connected()
+      dev.event(3, ...MAC)
+      dev.event(2)
+      await flush()
+      expect(state()).toMatchObject({ callState: 'idle', isPhoneConnected: false })
+      dev.event(3, ...MAC)
+      await flush()
+      const held = state()
+      dev.unplug()
+      await flush()
+      expect(held.callState).toBe('idle')
+      expect(bridge.bridges.value).toHaveLength(0)
+      expect(calls().map(c => c.ended_at)).toEqual([null, null])
+    })
+
+    it('★ 鳴っている途中でつないでも 1 件残し、次に届く番号で埋める。通話中につないだ分は残さない', async () => {
+      const ringing = await connected(fakeBridge({ status: 0x07 }))
+      ringing.dev.event(4, ...ascii('0300000000'))
+      await flush()
+      expect(ringing.calls().map(c => c.caller_number)).toEqual(['0300000000'])
+      // 聞き直したら、もう鳴っていなかった
+      ringing.dev.event(9, 0x03, ...MAC)
+      await flush()
+      expect(ringing.state().callState).toBe('idle')
+      const talking = await connected(fakeBridge({ status: 0x1B }))
+      expect(talking.state()).toMatchObject({ callState: 'active', isAudioOn: true })
+      talking.dev.event(6)
+      await flush()
+      expect(talking.calls()).toEqual([])
+    })
+
+    it('携帯の MAC が分からないうちの着信は残せない (割り込みも)', async () => {
+      const { dev, calls } = await connected(fakeBridge({ status: 0, mac: [0, 0, 0, 0, 0, 0] }))
+      dev.event(3)
+      dev.event(5)
+      dev.event(3)
+      dev.event(6)
+      dev.event(9)
+      dev.event(99)
+      await flush()
+      expect(calls()).toEqual([])
+    })
+
+    it('★ 電話番号をコンソールにも診断ログにも出さない', async () => {
+      const logs = vi.spyOn(console, 'log')
+      const { dev } = await connected()
+      dev.event(3, ...MAC)
+      dev.event(4, ...ascii('0300000000'))
+      dev.event(10, 2, ...ascii('20261220T100000,0300000000'))
+      dev.event(11, 0, 0, 1)
+      await flush()
+      expect(JSON.stringify(logs.mock.calls) + JSON.stringify({ ...localStorage })).not.toContain('0300000000')
+    })
   })
 
-  it('Web Serial の無いブラウザでは何もしない。つなぐ前に切っても壊れない', async () => {
-    delete (navigator as unknown as { serial?: unknown }).serial
-    const mod = await load()
-    mod.usePhoneBridgeSerial()
-    const bridge = mod.usePhoneBridgeSerial() // 画面ごとに呼んでも同じもの
-    expect(bridge.isSupported).toBe(false)
-    bridge.start()
-    bridge.setEnabled(false)
-    await flush(60_000)
-    expect(bridge.isConnected.value).toBe(false)
+  describe('携帯の中の履歴', () => {
+    it('★ 携帯とつながるたびに読み、届いた分をまとめて渡す', async () => {
+      const { bridge, dev } = await connected()
+      const got: unknown[] = []
+      const off = bridge.onHistory((mac, items) => got.push([mac, items]))
+      expect(dev.commands()).toContain(PHONE_COMMAND.HISTORY)
+      dev.event(10, 1, ...ascii('20261220T150000,0300000000'))
+      dev.event(10, 2, ...ascii('20261220T140000,'))
+      dev.event(10, 2, ...ascii('こわれた'))
+      dev.event(11, 0, 1, 1)
+      await flush()
+      expect(got).toEqual([[MAC_TEXT, [
+        { started_at: '2026-12-20T06:00:00.000Z', caller_number: '0300000000', answered: true },
+        { started_at: '2026-12-20T05:00:00.000Z', caller_number: null, answered: false },
+      ]]])
+      // 読めなかった・0 件なら渡さない。つながり直したらもう一度読む
+      dev.event(11, 0, 0, 0)
+      dev.event(10, 1, ...ascii('20261220T150000,0300000000'))
+      dev.event(11, 0xFE, 1, 0)
+      const before = dev.commands().length
+      dev.event(1, ...MAC)
+      await flush()
+      expect(got).toHaveLength(1)
+      expect(dev.commands().slice(before)).toEqual([PHONE_COMMAND.HISTORY])
+      off()
+    })
   })
 
-  it('localStorage が使えない環境では使わない扱い。切り替えはそのセッションだけ効く', async () => {
-    const mod = await load(false)
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied') })
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied') })
-    const bridge = mod.usePhoneBridgeSerial()
-    expect(bridge.enabled.value).toBe(false)
-    bridge.setEnabled(true)
-    expect(bridge.enabled.value).toBe(true)
+  describe('音声 (この PC から出た通話)', () => {
+    const up = (dev: Dev, n = 320) => dev.send(FRAME.AUDIO_UP, new Uint8Array(n).fill(7))
+
+    it('★ 相手の声を 1 つ受けるたびに、同じ長さで 1 つ返す。声がたまるまでは無音', async () => {
+      const { bridge, dev, state } = await connected()
+      const heard: [number, number][] = []
+      const off = bridge.onAudio((key, pcm) => heard.push([key, pcm.length]))
+      const { key } = state()
+      bridge.sendAudio(key, new Uint8Array(320).fill(1)) // 通り道が開く前は捨てる
+      dev.event(7)
+      await flush()
+      bridge.sendAudio(key, new Uint8Array(320).fill(1))
+      await flush(100)
+      expect(dev.voice()).toHaveLength(0) // 自分の時計では送らない
+      up(dev)
+      await flush()
+      bridge.sendAudio(key, new Uint8Array(480).fill(2))
+      up(dev)
+      up(dev, 480)
+      up(dev)
+      await flush()
+      const voice = dev.voice()
+      expect(voice.map(v => v.length)).toEqual([320, 320, 480, 320])
+      expect(voice[0]!.every(v => v === 0)).toBe(true)
+      expect(voice[1]!.every(v => v === 1)).toBe(true)
+      expect(voice[2]!.every(v => v === 2)).toBe(true)
+      expect(voice[3]!.every(v => v === 0)).toBe(true) // 足りなくなったら無音
+      expect(heard.map(([k]) => k)).toEqual([key, key, key, key])
+      off()
+      up(dev)
+      await flush()
+      expect(heard).toHaveLength(4)
+    })
+
+    it('★ 200 ms を超えてたまった声は、古い方から捨てる', async () => {
+      const { bridge, dev, state } = await connected()
+      dev.event(7)
+      await flush()
+      for (let i = 1; i <= 12; i++) bridge.sendAudio(state().key, new Uint8Array(320).fill(i))
+      up(dev)
+      await flush()
+      expect(dev.voice()[0]!.every(v => v === 3)).toBe(true)
+    })
+
+    it('抜けたフレームを数えて、音声が閉じたときに残す', async () => {
+      const logs = vi.spyOn(console, 'log')
+      const { dev, state } = await connected()
+      dev.skip(3)
+      dev.event(8)
+      await flush()
+      expect(logs).toHaveBeenCalledWith(`[PHONE${state().key}] lost frames=3`)
+      dev.send(0x7F, Uint8Array.of(3)) // 知らない種類は捨てる
+      await flush()
+      expect(state().callState).toBe('idle')
+    })
   })
 })

@@ -21,8 +21,8 @@ const HANGUP_WAIT_MS = 3000
 const wsUrl = (useRuntimeConfig().public.signalingUrl as string).replace(/^http/, 'ws')
 const { activeRooms, callingRooms, start, stop, setJoined } = useActiveRooms()
 const alarm = useAlarmDevice()
-const bridge = usePhoneBridgeSerial()
-const { roomId: localRoomId } = usePhoneBridgeStatus()
+const { hangup: rejectCall } = usePhoneBridgeSerial()
+const { roomId: localRoomId, bridge: localBridge } = usePhoneBridgeStatus()
 const webRtc = useWebRtc('admin', { chat: true })
 
 const rooms = computed(() => splitRooms(activeRooms.value).phone)
@@ -136,15 +136,15 @@ onUnmounted(() => {
       <div v-for="roomId in rooms" :key="roomId" class="flex items-center justify-between gap-2" data-testid="phone-call-row">
         <p class="text-sm text-gray-800">
           着信中
-          <span v-if="roomId === localRoomId && bridge.callerId.value" class="ml-2 font-mono">{{ bridge.callerId.value }}</span>
+          <span v-if="roomId === localRoomId && localBridge?.callerId" class="ml-2 font-mono">{{ localBridge.callerId }}</span>
         </p>
         <div class="flex shrink-0 gap-2">
           <!-- 拒否は携帯をつないだ PC でだけ出す (ほかの席は、出ずに放っておけば別の席が出られる) -->
           <button
-            v-if="roomId === localRoomId && bridge.callState.value === 'ringing'"
+            v-if="roomId === localRoomId && localBridge?.callState === 'ringing'"
             class="px-4 py-2 text-sm rounded-lg bg-gray-200 hover:bg-gray-300 text-gray-800 font-medium"
             data-testid="phone-call-reject"
-            @click="bridge.hangup()"
+            @click="rejectCall(localBridge.key)"
           >
             拒否
           </button>

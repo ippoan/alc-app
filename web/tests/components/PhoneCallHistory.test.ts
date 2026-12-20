@@ -1,0 +1,161 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { nextTick, ref } from 'vue'
+import { flushPromises } from '@vue/test-utils'
+import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
+import PhoneCallHistory from '~/components/PhoneCallHistory.vue'
+import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
+
+const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn() }))
+const changes = ref(0)
+mockNuxtImport('usePhoneCallChanges', () => () => changes)
+mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
+vi.mock('~/utils/api', async importOriginal => ({
+  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, deletePhoneCall: h.remove, setPhoneName: h.name,
+}))
+
+const MAC = '02:00:00:00:00:0a'
+const call = (extra = {}) => ({
+  id: 'c1', source: 'auto', phone_mac: MAC, caller_number: '0300000000', caller_name: null, memo: null,
+  started_at: '2026-12-20T07:03:36Z', answered_at: null, ended_at: null, dev: false, ...extra,
+})
+
+describe('PhoneCallHistory', () => {
+  let w: Awaited<ReturnType<typeof mountSuspended>>
+  const ask = vi.fn()
+  const find = (id: string) => w.find(`[data-testid="${id}"]`)
+  const rows = () => w.findAll('[data-testid="phone-history-row"]')
+  const cells = (i: number) => rows()[i]!.findAll('td').map(t => t.text())
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.useFakeTimers({ now: new Date('2026-12-20T08:00:00Z'), toFake: ['Date', 'setInterval', 'clearInterval'] })
+    resetReloadContext()
+    vi.stubGlobal('confirm', ask)
+    h.list.mockResolvedValue({ calls: [], phones: [] })
+  })
+  afterEach(() => {
+    w.unmount()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  async function mount(calls: unknown[] = [], phones: unknown[] = []) {
+    h.list.mockResolvedValue({ calls, phones })
+    w = await mountSuspended(PhoneCallHistory)
+    await flushPromises()
+  }
+
+  it('★ 着信時刻 (日本時間)・番号・相手・結果・通話時間・携帯を表に出す', async () => {
+    await mount([
+      call({ answered_at: '2026-12-20T07:03:40Z', ended_at: '2026-12-20T07:05:45Z', caller_name: '架空商店', memo: '折り返す' }),
+      call({ id: 'c2', answered_at: '2026-12-20T07:03:40Z', ended_at: '2026-12-20T07:03:52Z' }),
+      call({ id: 'c3', ended_at: '2026-12-20T07:04:00Z', caller_number: null, dev: true }),
+      call({ id: 'c4', answered_at: '2026-12-20T07:03:40Z', source: 'manual', phone_mac: null }),
+      call({ id: 'c5' }),
+      call({ id: 'c6', started_at: '2026-12-20T07:59:30Z' }),
+    ], [{ phone_mac: MAC, name: '本社の携帯' }])
+    expect(cells(0).slice(0, 6)).toEqual(['12/20 16:03:36', '0300000000', '架空商店折り返す', '出た', '2 分 5 秒', '本社の携帯'])
+    expect(cells(1)[4]).toBe('12 秒')
+    expect(cells(2).slice(1, 5)).toEqual(['番号なし', '', expect.stringContaining('不在'), ''])
+    expect(cells(2)[3]).toContain('開発用')
+    expect(cells(3).slice(3, 6)).toEqual([expect.stringMatching(/出た\s*手入力/), '', ''])
+    expect(cells(4)[3]).toBe('不明')
+    expect(cells(5)[3]).toBe('着信中')
+  })
+
+  it('★ 着信が残ったとき・1 分ごとに読み直す。読めなければ理由を出し、前の一覧は残す', async () => {
+    await mount([call()])
+    changes.value++
+    await flushPromises()
+    expect(h.list).toHaveBeenCalledTimes(2)
+    h.list.mockRejectedValueOnce(new Error('席の鍵が取れません'))
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(find('phone-history-error').text()).toContain('席の鍵が取れません')
+    expect(rows()).toHaveLength(1)
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(find('phone-history-error').exists()).toBe(false)
+  })
+
+  it('★ 手入力で足せる。日時は日本時間、番号は全角・かっこ入りでも受ける', async () => {
+    await mount()
+    expect(find('phone-history-empty').text()).toBe('着信はまだありません')
+    await find('phone-history-add').trigger('click')
+    expect((find('phone-form-at').element as HTMLInputElement).value).toBe('2026-12-20T17:00')
+    expect(readReloadContext().blocked).toBe(1)
+    await find('phone-form-at').setValue('2026-12-19T09:30')
+    await find('phone-form-number').setValue('０３（００００）１１１１')
+    await find('phone-form-result').setValue('missed')
+    await find('phone-form-name').setValue('架空 太郎')
+    await find('phone-history-form').trigger('submit')
+    await flushPromises()
+    const at = '2026-12-19T00:30:00.000Z'
+    expect(h.save).toHaveBeenCalledWith({
+      started_at: at, phone_mac: null, caller_number: '0300001111', caller_name: '架空 太郎', memo: null, answered_at: null, ended_at: at,
+    }, undefined)
+    expect(find('phone-history-form').exists()).toBe(false)
+    expect(h.list).toHaveBeenCalledTimes(2)
+  })
+
+  it('番号でない文字・保存の失敗は理由を出して、入力を残す。やめれば閉じる', async () => {
+    await mount()
+    await find('phone-history-add').trigger('click')
+    await find('phone-form-number').setValue('ひみつ')
+    await find('phone-history-form').trigger('submit')
+    await flushPromises()
+    expect(find('phone-form-error').text()).toContain('数字とハイフン')
+    expect(h.save).not.toHaveBeenCalled()
+    h.save.mockRejectedValueOnce(new Error('offline'))
+    await find('phone-form-number').setValue('')
+    await find('phone-form-result').setValue('unknown')
+    await find('phone-history-form').trigger('submit')
+    await flushPromises()
+    expect(find('phone-form-error').text()).toContain('offline')
+    await find('phone-form-cancel').trigger('click')
+    expect(find('phone-history-form').exists()).toBe(false)
+  })
+
+  it('★ 自動の行は名前とメモだけ、手入力の行は全部を書き直せる', async () => {
+    await mount([
+      call({ caller_name: '旧', ended_at: '2026-12-20T07:04:00Z' }),
+      call({ id: 'm1', source: 'manual', answered_at: '2026-12-20T07:03:36Z', memo: 'メモ' }),
+    ])
+    await w.findAll('[data-testid="phone-history-edit"]')[0]!.trigger('click')
+    expect(find('phone-form-number').exists()).toBe(false)
+    await find('phone-form-memo').setValue('済')
+    await find('phone-history-form').trigger('submit')
+    await flushPromises()
+    expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ caller_name: '旧', memo: '済' }), 'c1')
+    await w.findAll('[data-testid="phone-history-edit"]')[1]!.trigger('click')
+    expect((find('phone-form-result').element as HTMLSelectElement).value).toBe('answered')
+    expect((find('phone-form-phone').element as HTMLSelectElement).value).toBe(MAC)
+  })
+
+  it('★ 1 行ずつ消せる。確かめてから消し、失敗したら理由を出す', async () => {
+    await mount([call()])
+    ask.mockReturnValueOnce(false)
+    await find('phone-history-delete').trigger('click')
+    expect(h.remove).not.toHaveBeenCalled()
+    ask.mockReturnValue(true)
+    h.remove.mockRejectedValueOnce(new Error('offline'))
+    await find('phone-history-delete').trigger('click')
+    await flushPromises()
+    expect(find('phone-history-error').text()).toContain('消せませんでした')
+    await find('phone-history-delete').trigger('click')
+    await flushPromises()
+    expect(h.remove).toHaveBeenLastCalledWith('c1')
+    expect(ask.mock.calls[0]![0]).toContain('12/20 16:03:36')
+  })
+
+  it('携帯に名前を付けられる。最小化できる', async () => {
+    await mount([call()], [{ phone_mac: '02:00:00:00:00:0b', name: '営業所' }])
+    await find('phone-names-toggle').trigger('click')
+    const inputs = w.findAll('[data-testid="phone-name"]')
+    expect(inputs.map(i => (i.element as HTMLInputElement).value)).toEqual(['営業所', ''])
+    await inputs[1]!.setValue('本社')
+    expect(h.name).toHaveBeenCalledWith(MAC, '本社')
+    await find('phone-history-toggle').trigger('click')
+    await nextTick()
+    expect(rows()).toHaveLength(0)
+  })
+})

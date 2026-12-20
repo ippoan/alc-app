@@ -16,10 +16,14 @@
  * 通話中に席との接続だけが切れたら、電話は切らずに新しい部屋で鳴らし直し、
  * {@link PHONE_REPICK_MS} のあいだ誰も出なければ切る。
  *
+ * 一度に載せるのは 1 件だけ。携帯が 2 台以上あって続けて鳴ったら、先に鳴った方が終わるまで後の着信は席に出さない
+ * (着信履歴には残り、携帯の本体では出られる)。
+ *
  * 携帯の本体で直接出た・本体からかけた通話には関わらない (部屋を閉じる)。
  *
  * 電話番号は signaling に渡さず、つながった後にデータチャネルで席へ送る。
  */
+import type { PhoneBridge } from '~/composables/usePhoneBridgeSerial'
 import { PHONE_ROOM_PREFIX } from '~/utils/it-tenko'
 import { floatToPcm, pcmToFloat } from '~/utils/phone-bridge-frame'
 
@@ -35,12 +39,14 @@ export const PHONE_REOPEN_MS = 3_000
 
 /** この PC の携帯の着信の部屋 (無ければ null)。席の画面が「この PC の携帯か」を見るのに使う */
 const roomId = ref<string | null>(null)
+/** 部屋に載せている着信の ESP32 */
+const relayed = shallowRef<Readonly<PhoneBridge> | null>(null)
 const audioBlocked = ref(false)
 const error = ref<string | null>(null)
 
 /** どの画面からでも読める状態 */
 export function usePhoneBridgeStatus() {
-  return { roomId: readonly(roomId), audioBlocked: readonly(audioBlocked), error: readonly(error) }
+  return { roomId: readonly(roomId), bridge: computed(() => relayed.value), audioBlocked: readonly(audioBlocked), error: readonly(error) }
 }
 
 export function usePhoneBridgeRelay(): void {
@@ -49,11 +55,13 @@ export function usePhoneBridgeRelay(): void {
   const httpUrl = signalingUrl.replace(/^ws/, 'http')
 
   const serial = usePhoneBridgeSerial()
-  const audio = usePhoneBridgeAudio(samples => serial.sendAudio(floatToPcm(samples)))
+  const audio = usePhoneBridgeAudio(samples => relayed.value && serial.sendAudio(relayed.value.key, floatToPcm(samples)))
   const webRtc = useWebRtc('device', { chat: true })
   const { getSignalingToken } = useSignalingToken()
   /** 部屋に入った鍵 (一覧から消すときにも使う) */
   let roomToken: string | null = null
+  const callState = computed(() => relayed.value?.callState ?? 'idle')
+  const hangup = () => relayed.value && void serial.hangup(relayed.value.key)
   /** こちらから応答を送った通話か */
   let answered = false
   let repickTimer: ReturnType<typeof setTimeout> | null = null
@@ -105,17 +113,23 @@ export function usePhoneBridgeRelay(): void {
 
   // --- 携帯の側 ---
 
-  watch(serial.isConnected, (connected) => {
+  watch(() => serial.bridges.value.length > 0, (connected) => {
     // 着信の前に用意しておく (自動再生の制限にかかっていれば、鳴る前に画面で分かる)
     if (connected) audio.start().catch(() => { error.value = '音声を用意できませんでした' })
   }, { immediate: true })
 
-  watch(serial.callState, (state) => {
-    if (state === 'ringing') void openRoom()
-    else if (state === 'idle' || !answered) closeRoom()
-  }, { immediate: true })
+  watch([() => serial.bridges.value.find(b => b.callState === 'ringing'), callState], ([ringing, state]) => {
+    if (relayed.value && (state === 'idle' || (state === 'active' && !answered))) {
+      closeRoom()
+      relayed.value = null
+    }
+    if (!relayed.value && ringing) {
+      relayed.value = ringing
+      void openRoom()
+    }
+  }, { immediate: true, flush: 'sync' })
 
-  const stopAudio = serial.onAudio((pcm) => { if (answered) audio.play(pcmToFloat(pcm)) })
+  const stopAudio = serial.onAudio((key, pcm) => { if (answered && key === relayed.value?.key) audio.play(pcmToFloat(pcm)) })
 
   // --- 席の側 ---
 
@@ -125,9 +139,9 @@ export function usePhoneBridgeRelay(): void {
     audio.setRemote(stream)
     if (!stream || !roomId.value) return
     clearTimers()
-    if (serial.callState.value === 'ringing' && !answered) {
+    if (callState.value === 'ringing' && !answered) {
       answered = true
-      void serial.answer()
+      void serial.answer(relayed.value!.key)
     }
     void fetch(`${httpUrl}/active-rooms/${roomId.value}?token=${encodeURIComponent(roomToken ?? '')}`, { method: 'DELETE' }).catch(() => {})
   })
@@ -136,7 +150,7 @@ export function usePhoneBridgeRelay(): void {
     // 同じ部屋では次の席とつなぎ直せないので、席が抜けたら新しい部屋で鳴らす
     if (connected || !was || !roomId.value) return
     if (answered && !repickTimer) {
-      repickTimer = setTimeout(() => void serial.hangup(), PHONE_REPICK_MS)
+      repickTimer = setTimeout(hangup, PHONE_REPICK_MS)
     }
     void openRoom()
   })
@@ -146,21 +160,22 @@ export function usePhoneBridgeRelay(): void {
   })
 
   watch(webRtc.receivedTexts, (texts) => {
-    if (texts.at(-1)?.text === PHONE_TEXT_HANGUP) void serial.hangup()
+    if (texts.at(-1)?.text === PHONE_TEXT_HANGUP) hangup()
   })
-  watch([webRtc.isChatOpen, serial.callerId], ([open, number]) => {
+  watch([webRtc.isChatOpen, () => relayed.value?.callerId], ([open, number]) => {
     if (open && number) webRtc.sendText(PHONE_TEXT_CALLER + number)
   })
 
   watch(audio.isBlocked, (v) => { audioBlocked.value = v }, { immediate: true })
-  useKioskScreen().declareReloadBlocked(() => serial.callState.value !== 'idle')
+  useKioskScreen().declareReloadBlocked(() => callState.value !== 'idle')
 
   onMounted(() => serial.start())
   onUnmounted(() => {
     // この先は音声を運べないので、こちらで受けた通話は切る
-    if (answered) void serial.hangup()
+    if (answered) hangup()
     stopAudio()
     closeRoom()
+    relayed.value = null
     audio.stop()
   })
 }

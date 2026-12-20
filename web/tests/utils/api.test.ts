@@ -159,6 +159,7 @@ import {
   getTenkoOffices,
   getTenkoOfficesForSeat,
   recordSeatManagerChange,
+  listPhoneCalls, putPhoneCall, sendPhoneHistory, savePhoneCall, deletePhoneCall, setPhoneName,
   listSeatManagerChanges,
   createTenkoOffice,
   updateTenkoOffice,
@@ -4330,6 +4331,29 @@ describe.skipIf(isLive)('点呼の営業所', () => {
     mockFetch.mockResolvedValueOnce(okJson({ changes: [] }))
     await listSeatManagerChanges({ office_id: 'o1', device_id: '', from: '2026-12-01T00:00:00Z', limit: 10 })
     expect(mockFetch.mock.calls[2][0]).toMatch(/\/tenko\/seat-manager-changes\?office_id=o1&from=2026-12-01T00%3A00%3A00Z&limit=10$/)
+  })
+
+  it('携帯への電話の着信履歴を読み、自動の 1 件・携帯の履歴・手入力・書き直し・削除・携帯の名前を送る', async () => {
+    const call = { started_at: '2026-12-01T00:00:00Z', caller_number: '0300000000' }
+    const item = { ...call, answered: true }
+    const cases: [() => Promise<unknown>, string, string | undefined, unknown][] = [
+      [() => listPhoneCalls(200), 'phone-calls?limit=200', undefined, undefined],
+      [() => putPhoneCall('c1', call), 'phone-calls/c1', 'PUT', call],
+      [() => sendPhoneHistory('02:00:00:00:00:0a', [item]), 'phone-calls/history', 'POST', { phone_mac: '02:00:00:00:00:0a', calls: [item] }],
+      [() => savePhoneCall(call), 'phone-calls', 'POST', call],
+      [() => savePhoneCall(call, 'c1'), 'phone-calls/c1', 'PATCH', call],
+      [() => deletePhoneCall('c1'), 'phone-calls/c1', 'DELETE', undefined],
+      [() => setPhoneName('02:00:00:00:00:0a', '本社'), 'phone-call-phones/02:00:00:00:00:0a', 'PUT', { name: '本社' }],
+    ]
+    for (const [send, path, method, body] of cases) {
+      mockFetch.mockReset()
+      mockFetch.mockResolvedValueOnce(okJson({}))
+      await send()
+      const [url, init] = mockFetch.mock.calls[0]
+      expect(url.endsWith(`/tenko/${path}`), url).toBe(true)
+      expect(init.method).toBe(method)
+      expect(init.body ? JSON.parse(init.body) : undefined).toEqual(body)
+    }
   })
 
   it('対面点呼の所属の照合を、判定する人を付けて引く', async () => {

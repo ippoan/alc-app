@@ -23,6 +23,7 @@ const stubs = {
   },
   TenkoItAdminView: { name: 'TenkoItAdminView', props: ['blocked', 'remoteRooms'], emits: ['busy', 'remoteCall'], template: '<div data-testid="it" />' },
   PhoneCallReception: { name: 'PhoneCallReception', props: ['blocked'], emits: ['busy'], template: '<div data-testid="phone" />' },
+  PhoneCallHistory: { name: 'PhoneCallHistory', template: '<div data-testid="phone-history" />' },
   TodayPunchHistory: { name: 'TodayPunchHistory', props: ['days', 'scope', 'collapsible'], template: '<div data-testid="history" />' },
 }
 
