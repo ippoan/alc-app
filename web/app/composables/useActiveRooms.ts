@@ -11,8 +11,9 @@
  *
  * **dev端末 (運行管理者席の鍵に dev の印がある) だけ**、運行管理者席の鍵のトークンを
  * `?token=` で付ける (Refs ippoan/alc-app#387)。signaling はそれを見て dev の部屋だけを返す。
- * 取れなければ**繋がない** (token なしで繋ぐと本番の部屋の一覧を受けてしまう)。
- * 印が無い席は今までどおり token を付けず、`start()` の同期の流れの中で WebSocket を作る。
+ * 取れなければ**繋がない**。印が無い席は `useSignalingToken` が選んだ鍵 (ログイン・席の鍵・キオスクの鍵) を付ける。
+ * signaling は鍵の無い接続を断り、同じ会社の部屋だけを返すので、こちらも取れなければ繋がずに試し直す
+ * (ログインした・席の鍵が取れるようになったら、待たずに繋ぐ)。
  *
  * **印は購読を張った後に変わることがある** (鍵のトークンを 1 度取ったときに立つ)。張った時の軸
  * (token 付き / なし) と今の印が食い違ったら、一覧を空にして張り直す — 古い軸の部屋を
@@ -45,6 +46,8 @@ import { isSysAdminScreenShareRoom } from '~/utils/it-tenko'
 const PING_INTERVAL = 30000
 /** 切断されたら待ってから張り直す */
 const RECONNECT_DELAY = 3000
+/** 鍵が取れなかったら待ってから試し直す (開発用の印の無い席。鍵の機体の無い PC で試し続けるので長め) */
+const NO_TOKEN_RETRY_DELAY = 10_000
 
 /** 購読は 1 本なので module スコープで持つ (start/stop は client でしか呼ばれない) */
 let ws: WebSocket | null = null
@@ -58,11 +61,13 @@ let connectGeneration = 0
 let subscribedAsDev = false
 /** 印の変化を聞く関数。最初の start() が入れ、最後の stop() が外す */
 let markListener!: () => void
-/** 名乗る席 (`deskSeatId`) の変化の見張り。最初の start() が入れ、最後の stop() が止める */
+/** 名乗る席 (`deskSeatId`) と、使える鍵の変化の見張り。最初の start() が入れ、最後の stop() が止める */
 let stopSeatWatch!: () => void
 
 export function useActiveRooms() {
   const config = useRuntimeConfig()
+  const { accessToken } = useAuth()
+  const { loginToken, getSignalingToken } = useSignalingToken()
 
   const activeRooms = useState<string[]>('active-rooms', () => [])
   /** WebSocket が open かどうか */
@@ -87,12 +92,16 @@ export function useActiveRooms() {
   function withSeat(query: string): string {
     const seat = deskSeatId.value ?? kioskDeviceIdFromSub(lastDeviceId('manager-device'))
     if (!seat) return query
-    return `${query}${query ? '&' : '?'}seat=${encodeURIComponent(seat)}`
+    return `${query}&seat=${encodeURIComponent(seat)}`
   }
 
-  /** dev端末だけが呼ぶ。運行管理者席の鍵のトークンを query にする (取れなければ throw) */
-  async function devTokenQuery(): Promise<string> {
-    return `?token=${encodeURIComponent(await devSignalingToken(useManagerDeviceToken().getManagerJwt))}`
+  /** 鍵を query にする (取れなければ throw)。dev端末は運行管理者席の鍵だけを使う */
+  async function tokenQuery(asDev: boolean): Promise<string> {
+    const token = asDev
+      ? await devSignalingToken(useManagerDeviceToken().getManagerJwt)
+      : await getSignalingToken('admin')
+    if (!token) throw new Error('no signaling token')
+    return `?token=${encodeURIComponent(token)}`
   }
 
   /** 一覧を差し替える (ここ 1 か所)。一覧から消えた部屋は「対応を終えた」の印も消す */
@@ -105,8 +114,8 @@ export function useActiveRooms() {
   async function reload(): Promise<boolean> {
     const asDev = isDevDevice('manager-device')
     try {
-      // dev端末: トークンが取れなければ throw → 下の catch で false (fetch を出さない)
-      const query = asDev ? await devTokenQuery() : ''
+      // 鍵が取れなければ throw → 下の catch で false (fetch を出さない)
+      const query = await tokenQuery(asDev)
       const res = await fetch(`${signalingHttpUrl}/active-rooms${withSeat(query)}`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = await res.json() as { rooms: string[] }
@@ -123,25 +132,27 @@ export function useActiveRooms() {
   function connect() {
     reconnectTimer = null
     subscribedAsDev = isDevDevice('manager-device')
-    if (subscribedAsDev) {
-      void connectAsDev()
+    const login = subscribedAsDev ? null : loginToken()
+    if (login) {
+      connectGeneration += 1
+      openSocket(`${signalingWsUrl}/watch-rooms${withSeat(`?token=${encodeURIComponent(login)}`)}`)
       return
     }
-    openSocket(`${signalingWsUrl}/watch-rooms${withSeat('')}`)
+    void connectWithDeviceKey(subscribedAsDev)
   }
 
-  /** dev端末の接続。トークンが取れなければ WebSocket を作らず、いつもの間隔で試し直す */
-  async function connectAsDev() {
+  /** 端末の鍵を取ってから繋ぐ。取れなければ WebSocket を作らず、間隔をおいて試し直す */
+  async function connectWithDeviceKey(asDev: boolean) {
     const generation = ++connectGeneration
     let query: string | null = null
     try {
-      query = await devTokenQuery()
+      query = await tokenQuery(asDev)
     }
     catch { /* 下で試し直しに回す */ }
     // 待つあいだに stop() された / 次の connect() が始まった
     if (generation !== connectGeneration) return
     if (query === null) {
-      reconnectTimer = setTimeout(connect, RECONNECT_DELAY)
+      reconnectTimer = setTimeout(connect, asDev ? RECONNECT_DELAY : NO_TOKEN_RETRY_DELAY)
       return
     }
     openSocket(`${signalingWsUrl}/watch-rooms${withSeat(query)}`)
@@ -219,6 +230,12 @@ export function useActiveRooms() {
       dropSocket()
       connect()
       void reload()
+    }))
+    // 使える鍵が増えた (ログインした・席の鍵が取れるようになった): 繋げずに待っていたなら、すぐ繋ぐ
+    scope.run(() => watch([accessToken, useManagerDeviceToken().managerJwtRecoveredCount], () => {
+      if (ws) return
+      dropSocket()
+      connect()
     }))
     stopSeatWatch = () => scope.stop()
     connect()

@@ -6,6 +6,8 @@ import { withSetup } from '../helpers/with-setup'
 const h = vi.hoisted(() => ({ serial: null as any, audio: null as any, rtc: null as any, onChunk: null as any }))
 mockNuxtImport('usePhoneBridgeSerial', () => () => h.serial)
 mockNuxtImport('usePhoneBridgeAudio', () => (fn: unknown) => { h.onChunk = fn; return h.audio })
+const getSignalingToken = vi.hoisted(() => vi.fn())
+mockNuxtImport('useSignalingToken', () => () => ({ getSignalingToken }))
 mockNuxtImport('useWebRtc', () => (...args: unknown[]) => { h.rtc.args = args; return h.rtc })
 
 import { PHONE_REOPEN_MS, PHONE_REPICK_MS, PHONE_TEXT_CALLER, PHONE_TEXT_HANGUP, usePhoneBridgeRelay, usePhoneBridgeStatus } from '~/composables/usePhoneBridgeRelay'
@@ -27,6 +29,7 @@ describe('usePhoneBridgeRelay', () => {
     vi.clearAllMocks()
     resetReloadContext()
     vi.stubGlobal('fetch', fetchMock)
+    getSignalingToken.mockResolvedValue('seat.jwt')
     h.serial = {
       isConnected: ref(true),
       callState: ref('idle'),
@@ -100,6 +103,8 @@ describe('usePhoneBridgeRelay', () => {
     expect(url).toMatch(/^ws/)
     expect(room).toMatch(/^phone-[0-9a-f-]+$/)
     expect(room).not.toContain('0312345678')
+    expect(getSignalingToken).toHaveBeenCalledWith('admin')
+    expect(h.rtc.connect.mock.calls[0].slice(2)).toEqual(['room', 'seat.jwt'])
     expect(h.rtc.startStreaming).toHaveBeenCalledWith(OUT)
     expect(status.roomId.value).toBe(room)
     expect(h.serial.answer).not.toHaveBeenCalled()
@@ -119,7 +124,7 @@ describe('usePhoneBridgeRelay', () => {
     expect(h.audio.setRemote).toHaveBeenLastCalledWith(VOICE)
     const [url, init] = fetchMock.mock.calls[0]!
     expect(url).toMatch(/^http/)
-    expect(url).toContain(`/active-rooms/${status.roomId.value}`)
+    expect(url).toContain(`/active-rooms/${status.roomId.value}?token=seat.jwt`)
     expect(init).toEqual({ method: 'DELETE' })
   })
 
@@ -207,6 +212,14 @@ describe('usePhoneBridgeRelay', () => {
     await seatLeaves()
     await vi.advanceTimersByTimeAsync(PHONE_REPICK_MS / 2)
     expect(h.serial.hangup).toHaveBeenCalledTimes(1)
+  })
+
+  it('鍵が取れなくても部屋に入ろうとし (失敗して入り直す)、一覧を消す口には空の鍵を送る', async () => {
+    getSignalingToken.mockResolvedValue(null)
+    await ring()
+    expect(h.rtc.connect.mock.calls[0][3]).toBeUndefined()
+    await pickUp()
+    expect(fetchMock.mock.calls[0]![0]).toMatch(/\?token=$/)
   })
 
   it('★ signaling に入れない・切れたら入り直す', async () => {

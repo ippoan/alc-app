@@ -1,4 +1,4 @@
-import { nextTick } from 'vue'
+import { nextTick, ref } from 'vue'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { devDeviceJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
@@ -9,6 +9,13 @@ const tokenMocks = vi.hoisted(() => ({
   getManagerJwt: vi.fn(),
 }))
 mockNuxtImport('useManagerDeviceToken', () => tokenMocks.useManagerDeviceToken)
+// 印の無い席の鍵 (選び方は useSignalingToken.test.ts)。既定はログイン済み = 待たずに取れる
+const signaling = vi.hoisted(() => ({ login: 'login.jwt' as string | null, get: vi.fn() }))
+mockNuxtImport('useSignalingToken', () => () => ({ loginToken: () => signaling.login, getSignalingToken: signaling.get }))
+// test ごとに作り直す (購読を止めずに終わる test の見張りが、後の test で動かないように)
+let accessToken = ref<string | null>(null)
+mockNuxtImport('useAuth', () => () => ({ accessToken }))
+let recovered = ref(0)
 
 const MANAGER_TOKEN = devDeviceJwt('dev-manager')
 const TOKEN_QUERY = `?token=${encodeURIComponent(MANAGER_TOKEN)}`
@@ -85,7 +92,11 @@ describe('useActiveRooms', () => {
 
     tokenMocks.useManagerDeviceToken.mockReset()
     tokenMocks.getManagerJwt.mockReset()
-    tokenMocks.useManagerDeviceToken.mockReturnValue({ getManagerJwt: tokenMocks.getManagerJwt })
+    recovered = ref(0)
+    tokenMocks.useManagerDeviceToken.mockReturnValue({ getManagerJwt: tokenMocks.getManagerJwt, managerJwtRecoveredCount: recovered })
+    signaling.login = 'login.jwt'
+    accessToken = ref(null)
+    signaling.get.mockReset().mockResolvedValue('login.jwt')
     localStorage.clear()
 
     // module スコープの参照カウント / socket を test ごとにリセットする
@@ -119,7 +130,7 @@ describe('useActiveRooms', () => {
     const { start } = useActiveRooms()
     start()
     expect(wsInstances).toHaveLength(1)
-    expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms')
+    expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms?token=login.jwt')
   })
 
   it('open で isWatching が true になる', () => {
@@ -258,7 +269,7 @@ describe('useActiveRooms', () => {
 
     const { reload, activeRooms } = useActiveRooms()
     await expect(reload()).resolves.toBe(true)
-    expect(fetchMock).toHaveBeenCalledWith('http://localhost:8787/active-rooms')
+    expect(fetchMock).toHaveBeenCalledWith('http://localhost:8787/active-rooms?token=login.jwt')
     expect(activeRooms.value).toEqual(['dev-1'])
   })
 
@@ -279,27 +290,65 @@ describe('useActiveRooms', () => {
 
   // --- dev端末の区別 (Refs ippoan/alc-app#387) ---
 
-  describe('dev の印が無い席は今までどおり', () => {
-    it('★ start() の同期の流れの中で、token なしの WebSocket ができている', () => {
+  describe('dev の印が無い席', () => {
+    it('★ start() の同期の流れの中で、ログインの鍵を付けた WebSocket ができている', () => {
       const { start } = useActiveRooms()
 
       start()
 
       // microtask を 1 つも流していない (変更前と同じ)
       expect(wsInstances).toHaveLength(1)
-      expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms')
-      expect(tokenMocks.useManagerDeviceToken).not.toHaveBeenCalled()
+      expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms?token=login.jwt')
+      expect(tokenMocks.getManagerJwt).not.toHaveBeenCalled()
     })
 
-    it('★ reload() を待たずに呼んだ直後に、token なしの fetch が出ている', () => {
-      const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ rooms: [] }) })
+    it('★ ログインしていなければ、端末の鍵を取ってから繋ぐ', async () => {
+      signaling.login = null
+      signaling.get.mockResolvedValue('seat.jwt')
+      const { start, stop } = useActiveRooms()
+      start()
+      expect(wsInstances).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(signaling.get).toHaveBeenCalledWith('admin')
+      expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms?token=seat.jwt')
+      stop()
+    })
+
+    it('★ 鍵が取れなければ繋がず、一覧も読まない。10 秒ごとに試し直す', async () => {
+      signaling.login = null
+      signaling.get.mockResolvedValue(null)
+      const fetchMock = vi.fn()
       vi.stubGlobal('fetch', fetchMock)
-      const { reload } = useActiveRooms()
+      const { start, stop, reload } = useActiveRooms()
+      await expect(reload()).resolves.toBe(false)
+      expect(fetchMock).not.toHaveBeenCalled()
+      start()
+      await vi.advanceTimersByTimeAsync(9999)
+      expect(wsInstances).toHaveLength(0)
+      signaling.get.mockResolvedValue('seat.jwt')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(wsInstances).toHaveLength(1)
+      stop()
+    })
 
-      void reload()
-
-      expect(fetchMock.mock.calls).toEqual([['http://localhost:8787/active-rooms']])
-      expect(tokenMocks.useManagerDeviceToken).not.toHaveBeenCalled()
+    it('★ 繋げずに待っている間にログインした・席の鍵が取れるようになったら、待たずに繋ぐ', async () => {
+      for (const change of [() => { accessToken.value = 'login.jwt' }, () => { recovered.value++ }]) {
+        wsInstances = []
+        signaling.login = null
+        signaling.get.mockResolvedValue(null)
+        const { start, stop } = useActiveRooms()
+        start()
+        await vi.advanceTimersByTimeAsync(0)
+        signaling.login = 'login.jwt'
+        change()
+        await nextTick()
+        expect(wsInstances).toHaveLength(1)
+        // もう繋がっているなら張り直さない
+        recovered.value++
+        await nextTick()
+        expect(wsInstances).toHaveLength(1)
+        stop()
+      }
     })
 
     it('キオスク・測定台の印は見ない (運行管理者席の鍵だけ)', async () => {
@@ -310,13 +359,13 @@ describe('useActiveRooms', () => {
 
       start()
 
-      expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms')
-      expect(tokenMocks.useManagerDeviceToken).not.toHaveBeenCalled()
+      expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms?token=login.jwt')
+      expect(tokenMocks.getManagerJwt).not.toHaveBeenCalled()
     })
   })
 
   describe('運行管理者席の鍵を取ったことのある席は、テスト着信の宛先として seat= を名乗る', () => {
-    const SEAT_QUERY = '?seat=alarm-0123456789abcdef'
+    const SEAT_QUERY = '?token=login.jwt&seat=alarm-0123456789abcdef'
     /** 最後に取れた運行管理者席の鍵の ID (`alarm:<指紋>`) を保存した状態で読み直す */
     async function loadWithSeat(dev = false) {
       localStorage.setItem('alc_device_id_manager-device', 'alarm:0123456789abcdef')
@@ -345,7 +394,7 @@ describe('useActiveRooms', () => {
       deskSeatId.value = 'desk-1'
       await nextTick()
       expect(lastWs()).not.toBe(before)
-      expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms?seat=desk-1')
+      expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms?token=login.jwt&seat=desk-1')
       const kept = lastWs()
       rooms.stop()
       // 購読をやめた後は張らない
@@ -693,7 +742,7 @@ describe('useActiveRooms', () => {
       stop()
     })
 
-    it('★ 印ありで張った購読は、印が外れたら token なしで張り直す', async () => {
+    it('★ 印ありで張った購読は、印が外れたらログインの鍵で張り直す', async () => {
       const { start, stop, activeRooms } = await loadAsDev()
       start()
       await flush()
@@ -708,8 +757,9 @@ describe('useActiveRooms', () => {
       expect(activeRooms.value).toEqual([])
       // 印が無い側は同期の流れの中で張る
       expect(wsInstances).toHaveLength(2)
-      expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms')
-      expect(fetchMock.mock.calls).toEqual([['http://localhost:8787/active-rooms']])
+      expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms?token=login.jwt')
+      await flush()
+      expect(fetchMock.mock.calls).toEqual([['http://localhost:8787/active-rooms?token=login.jwt']])
       stop()
     })
 
@@ -723,7 +773,7 @@ describe('useActiveRooms', () => {
       resolveToken(MANAGER_TOKEN)
       await flush()
 
-      expect(wsInstances.map(w => w.url)).toEqual(['ws://localhost:8787/watch-rooms'])
+      expect(wsInstances.map(w => w.url)).toEqual(['ws://localhost:8787/watch-rooms?token=login.jwt'])
       stop()
     })
 
@@ -735,7 +785,7 @@ describe('useActiveRooms', () => {
       await vi.advanceTimersByTimeAsync(10000)
 
       expect(wsInstances.map(w => w.url)).toEqual([
-        'ws://localhost:8787/watch-rooms',
+        'ws://localhost:8787/watch-rooms?token=login.jwt',
         `ws://localhost:8787/watch-rooms${TOKEN_QUERY}&seat=dev-manager`,
       ])
       stop()
@@ -797,9 +847,9 @@ describe('useActiveRooms', () => {
 
       expect(listen).not.toHaveBeenCalled()
       expect(wsInstances).toHaveLength(1)
-      expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms')
+      expect(lastWs().url).toBe('ws://localhost:8787/watch-rooms?token=login.jwt')
       expect(fetchMock).not.toHaveBeenCalled()
-      expect(tokenMocks.useManagerDeviceToken).not.toHaveBeenCalled()
+      expect(tokenMocks.getManagerJwt).not.toHaveBeenCalled()
       expect(activeRooms.value).toEqual(['room-a'])
       expect(callingRooms.value).toEqual(['room-a'])
       listen.mockRestore()
