@@ -31,6 +31,7 @@ describe('usePhoneCallRecorder', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.resetAllMocks()
+    localStorage.clear()
     h.bridges = ref([{ key: 1, isReading: false, phones: [CALL.phone_mac], results: {} }]);
     [, app] = withSetup(() => usePhoneCallRecorder())
   })
@@ -83,13 +84,13 @@ describe('usePhoneCallRecorder', () => {
   const states = () => h.send.mock.calls.map(c => c[0]).filter(m => m.action === 'state')
 
   it('★ 登録済みの携帯と最後の結果を、聞かれたとき・増減したとき・読み終えたときに知らせる。橋渡しの無い PC は黙る', async () => {
-    const phones = (...p: object[]) => ({ action: 'phones', phones: p })
+    const phones = (...p: object[]) => ({ action: 'phones', phones: p, log: expect.any(Array) })
     const A = CALL.phone_mac
     h.onMessage({ action: 'list' })
-    expect(h.send).toHaveBeenLastCalledWith(phones({ mac: A, code: null, count: 0 }))
-    h.bridges.value = [{ key: 1, isReading: false, phones: [A, 'b'], results: { b: { code: 0, count: 3 } } }]
+    expect(h.send).toHaveBeenLastCalledWith(phones({ mac: A, code: null, count: 0, at: null }))
+    h.bridges.value = [{ key: 1, isReading: false, phones: [A, 'b'], results: { b: { code: 0, count: 3, at: 't1', auto: true } } }]
     await nextTick()
-    const both = phones({ mac: A, code: null, count: 0 }, { mac: 'b', code: 0, count: 3 })
+    const both = phones({ mac: A, code: null, count: 0, at: null }, { mac: 'b', code: 0, count: 3, at: 't1' })
     expect(h.send).toHaveBeenLastCalledWith(both)
     h.onRead(1, { state: 'done', failed: 0 })
     await flush()
@@ -131,6 +132,40 @@ describe('usePhoneCallRecorder', () => {
     app.unmount()
     await flush()
     expect(states()).toHaveLength(2)
+  })
+
+  it('★ 読み終えるたびに、携帯ごとの結果と新しく増えた件数を記録に残す。同じ結果は 2 度残さない。この PC に覚える', async () => {
+    const A = CALL.phone_mac
+    const log = () => h.send.mock.calls.map(c => c[0]).findLast(m => m.action === 'phones').log
+    const read = async (results: object) => {
+      h.bridges.value = [{ key: 1, isReading: false, phones: [A, 'b'], results }]
+      h.onRead(1, { state: 'done', failed: 0 })
+      await flush()
+    }
+    h.history.mockResolvedValueOnce({ added: 2 })
+    h.onHistory(A, [])
+    const first = { [A]: { code: 0, count: 5, at: 't1', auto: true }, 'b': { code: 4, count: 0, at: 't2', auto: true } }
+    await read(first)
+    const rows = [{ mac: 'b', ...first.b, added: 0 }, { mac: A, ...first[A], added: 2 }]
+    expect(log()).toEqual(rows)
+    await read({ ...first, b: { code: 0, count: 1, at: 't3', auto: false } })
+    expect(log()).toEqual([{ mac: 'b', code: 0, count: 1, at: 't3', auto: false, added: 0 }, ...rows])
+    expect(JSON.parse(localStorage.getItem('alc-phone-read-log')!)).toHaveLength(3)
+
+    // 開き直しても残る。壊れた置き場・保存できない環境でも動く
+    const again = async (stored: string) => {
+      localStorage.setItem('alc-phone-read-log', stored)
+      app.unmount();
+      [, app] = withSetup(() => usePhoneCallRecorder())
+      h.onMessage({ action: 'list' })
+      return log()
+    }
+    expect(await again(JSON.stringify(rows))).toEqual(rows)
+    expect(await again('{}')).toEqual([])
+    expect(await again('{')).toEqual([])
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full') })
+    await read(first)
+    expect(log()).toHaveLength(2)
   })
 
   it('ほかの PC が読み終えたら、一覧に読み直しを合図する', () => {

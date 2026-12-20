@@ -51,13 +51,15 @@ const NO_TOKEN_RETRY_DELAY = 10_000
 /** 画面を開いた直後に鍵がまだ取れないとき、購読が繋がるのを待つ上限 (USB の端末が繋がるまで数秒かかる) */
 export const RELOAD_WAIT_MS = 15_000
 
-/** 橋渡しに登録した携帯と、最後の読み取りの結果 (`code` null = まだ読んでいない、0 = 成功) */
-export interface RegisteredPhone { mac: string, code: number | null, count: number }
+/** 橋渡しに登録した携帯と、最後の読み取りの結果 (`code` null = まだ読んでいない、0 = 成功。`at` = 読み終えた時刻) */
+export interface RegisteredPhone { mac: string, code: number | null, count: number, at: string | null }
+/** 取得の記録 1 行 (`added` = サーバーに新しく増えた件数、`auto` = 5 分おきの取得) */
+export interface PhoneReadLog extends RegisteredPhone { added: number, auto: boolean }
 /** 携帯の着信履歴の「取得」の知らせ (席 → 携帯の橋渡しをつないだ PC が `list`・`read`、その逆が `phones`・`state`) */
 export type PhoneHistoryMessage
   = | { action: 'list' }
     | { action: 'read', mac: string | null }
-    | { action: 'phones', phones: RegisteredPhone[] }
+    | { action: 'phones', phones: RegisteredPhone[], log: PhoneReadLog[] }
     | { action: 'state', state: 'reading' | 'done' | 'failed' | 'busy', left: number, failed: number }
 const phoneHistoryListeners = new Set<(m: PhoneHistoryMessage) => void>()
 

@@ -46,15 +46,17 @@ describe('usePhoneHistoryRead', () => {
   })
 
   it('★ つながったら登録済みの携帯を聞き、届いた分を足し合わせて最新にする', async () => {
-    const [A, B] = [{ mac: 'a', code: null, count: 0 }, { mac: 'b', code: 4, count: 0 }]
+    const [A, B] = [{ mac: 'a', code: null, count: 0, at: null }, { mac: 'b', code: 4, count: 0, at: 't1' }]
+    const [L1, L2] = [{ ...B, added: 0, auto: true }, { ...B, at: 't2', added: 1, auto: false }]
     expect(h.send).not.toHaveBeenCalled()
     h.watching.value = true
     await nextTick()
     expect(h.send).toHaveBeenCalledWith({ action: 'list' })
-    h.onMessage({ action: 'phones', phones: [A] })
-    h.onMessage({ action: 'phones', phones: [B] })
-    h.onMessage({ action: 'phones', phones: [{ ...A, code: 0, count: 3 }] })
-    expect(r.phones.value).toEqual([B, { mac: 'a', code: 0, count: 3 }])
+    h.onMessage({ action: 'phones', phones: [A], log: [] })
+    h.onMessage({ action: 'phones', phones: [B], log: [L1] })
+    h.onMessage({ action: 'phones', phones: [{ ...A, code: 0, count: 3 }], log: [L2, L1] })
+    expect(r.phones.value).toEqual([B, { ...A, code: 0, count: 3 }])
+    expect(r.log.value).toEqual([L2, L1])
     // つなぎ直したら聞き直す
     h.watching.value = false
     await nextTick()

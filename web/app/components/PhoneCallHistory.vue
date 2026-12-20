@@ -27,7 +27,11 @@ const error = ref<string | null>(null)
 const noKey = ref(false)
 const collapsed = ref(false)
 
-const { isReading, message: readMessage, phones: registered, read } = usePhoneHistoryRead()
+const { isReading, message: readMessage, phones: registered, log: readLog, read } = usePhoneHistoryRead()
+
+/** どれかの携帯を最後に読めた時刻 */
+const lastRead = computed(() => registered.value.reduce<string | null>((max, p) => p.code === 0 && p.at && (!max || p.at > max) ? p.at : max, null))
+const logOpen = ref(false)
 
 let seq = 0
 async function load() {
@@ -180,12 +184,22 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
     <template v-if="!collapsed">
       <!-- 橋渡し (ATOM) に登録してある携帯。つないだ PC でなくても、1 台ずつ取得して結果を見られる -->
       <ul v-if="registered.length" class="px-4 py-2 border-b space-y-1 text-xs" data-testid="phone-registered">
+        <li class="flex items-center justify-between gap-2 text-gray-500">
+          <span data-testid="phone-last-read">最終更新 {{ lastRead ? timeText(lastRead) : '—' }} (5 分おきに自動で取得)</span>
+          <button class="px-2 py-0.5 rounded border hover:bg-gray-50" :aria-expanded="logOpen" data-testid="phone-log-toggle" @click="logOpen = !logOpen">取得の記録{{ logOpen ? 'を閉じる' : '' }}</button>
+        </li>
         <li v-for="p in registered" :key="p.mac" class="flex flex-wrap items-center gap-2" data-testid="phone-registered-row">
           <button class="px-2 py-0.5 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="isReading" data-testid="phone-registered-read" @click="read(p.mac)">取得</button>
           <button class="text-blue-700 underline decoration-dotted hover:text-blue-900" title="押すと携帯の名前を変えられます" data-testid="phone-registered-name" @click="openNaming(p.mac)">{{ phoneName(p.mac) }}</button>
-          <span class="text-gray-500">{{ p.code === null ? 'まだ取得していません' : phoneReadText(p.code, p.count) }}</span>
+          <span class="text-gray-500">{{ p.code === null ? 'まだ取得していません' : phoneReadText(p.code, p.count) }}{{ p.at ? ` (${timeText(p.at)})` : '' }}</span>
         </li>
       </ul>
+      <div v-if="logOpen && registered.length" class="max-h-48 overflow-auto border-b bg-gray-50 px-4 py-2 text-xs text-gray-600" data-testid="phone-log">
+        <p v-if="readLog.length === 0">まだ記録がありません</p>
+        <p v-for="l in readLog" :key="`${l.at} ${l.mac}`" data-testid="phone-log-row">
+          {{ l.at ? timeText(l.at) : '—' }} {{ l.auto ? '自動' : '手動' }} {{ phoneName(l.mac) }}: {{ phoneReadText(l.code ?? 1, l.count) }}{{ l.added ? `、新しく ${l.added} 件` : '' }}
+        </p>
+      </div>
       <p v-if="readMessage" class="px-4 py-2 text-xs text-gray-600 border-b" data-testid="phone-read-message">{{ readMessage }}</p>
       <p v-if="error" class="px-4 py-2 text-sm text-red-700 bg-red-50" data-testid="phone-history-error">{{ error }}</p>
 
