@@ -69,12 +69,33 @@ const takenBy = computed(() => {
   return m
 })
 
-/** 他の社員に結び付いている LINE WORKS のユーザーを除いた選択肢 (自分の結び付きは残す) */
+/** 空白 (全角も) と大文字・小文字の違いを無くして比べる */
+const squash = (s: string | null | undefined) => (s ?? '').normalize('NFKC').replace(/\s/g, '').toLowerCase()
+
+/** 表の絞り込み (氏名か社員番号・結び付いていない人だけ) */
+const query = ref('')
+const onlyUnlinked = ref(false)
+const shown = computed(() => {
+  const q = squash(query.value)
+  return employees.value.filter(e =>
+    (!onlyUnlinked.value || !e.lineworks_user_id) && (squash(e.name).includes(q) || squash(e.code).includes(q)))
+})
+
+/** 選択肢の絞り込み (編集中の 1 行の分) */
+const userQuery = ref('')
+/**
+ * 他の社員に結び付いている LINE WORKS のユーザーを除いた選択肢 (自分の結び付きは残す)。
+ * 同じ氏名の人を先頭に、残りは名前の順
+ */
 function optionsFor(e: ApiBpNotifyEmployee): ApiLineworksUser[] {
+  const name = squash(e.name)
+  const q = squash(userQuery.value)
+  const rank = (u: ApiLineworksUser) => squash(u.name) === name ? 0 : 1
   return users.value.filter((u) => {
     const owner = takenBy.value.get(u.user_id)
-    return !owner || owner === e.employee_id
-  })
+    if (owner) return owner === e.employee_id
+    return squash(u.name).includes(q)
+  }).sort((a, b) => rank(a) - rank(b) || (a.name ?? '').localeCompare(b.name ?? '', 'ja'))
 }
 
 /**
@@ -83,6 +104,7 @@ function optionsFor(e: ApiBpNotifyEmployee): ApiLineworksUser[] {
  * 描き直しのたびにブラウザが固まっていた (Refs ippoan/alc-app#436)
  */
 const editingId = ref<string | null>(null)
+watch(editingId, () => { userQuery.value = '' })
 
 /** 表示用: 結び付いている LINE WORKS のユーザーの名前 */
 function linkedName(e: ApiBpNotifyEmployee): string {
@@ -255,7 +277,15 @@ function cancelLink() {
     <div class="bg-white rounded-xl p-4 shadow-sm overflow-x-auto">
       <p v-if="listError" class="text-sm text-red-600" data-testid="bp-notify-list-error">{{ listError }}</p>
       <p v-else-if="employees.length === 0" class="text-sm text-gray-500" data-testid="bp-notify-empty">社員がいません</p>
-      <table v-else class="w-full text-sm">
+      <div v-else class="mb-3 flex flex-wrap items-center gap-3 text-sm">
+        <input v-model="query" type="search" placeholder="氏名か社員番号で探す" class="border rounded px-2 py-1 w-56" data-testid="bp-notify-search">
+        <label class="flex items-center gap-1">
+          <input v-model="onlyUnlinked" type="checkbox" data-testid="bp-notify-only-unlinked">
+          結び付いていない人だけ
+        </label>
+        <span class="text-gray-500" data-testid="bp-notify-count">{{ shown.length }} 人</span>
+      </div>
+      <table v-if="!listError && employees.length" class="w-full text-sm">
         <thead>
           <tr class="text-left text-gray-500">
             <th class="py-1 pr-3">氏名</th>
@@ -265,13 +295,14 @@ function cancelLink() {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="e in employees" :key="e.employee_id" class="border-t" data-testid="bp-notify-row">
+          <tr v-for="e in shown" :key="e.employee_id" class="border-t" data-testid="bp-notify-row">
             <td class="py-2 pr-3">
               {{ e.name }}
             </td>
             <td class="py-2 pr-3">{{ e.code }}</td>
             <td class="py-2 pr-3">
               <template v-if="editingId === e.employee_id">
+                <input v-model="userQuery" type="search" placeholder="名前で絞る" class="mr-1 w-28 border rounded px-2 py-1" data-testid="bp-notify-user-search">
                 <select
                   class="border rounded px-2 py-1"
                   data-testid="bp-notify-select"
