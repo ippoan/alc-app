@@ -37,25 +37,44 @@ async function onRemoteCall(roomId: string, manager?: ApiEmployee) {
 const TEXT_SIZE_STORAGE_KEY = 'tenko-desk-text-size'
 /**
  * 文字の大きさの選択肢。大・特大は倍率のぶん場所を取るので、横に並べる幅の境目を 1536px に上げ、
- * 点呼履歴の表の高さ (画面の高さから決まる) は倍率で割って画面に収める。
+ * 画面の高さから決まる高さは倍率で割って画面に収める。
+ *
+ * 横に並ぶ幅では 2 つの枠 (`card`) の高さをそろえる: grid が高い方に伸ばし、上限 (画面の高さ) も同じにする。
+ * はみ出す分は枠の中の表 (`phoneScroll`・`punchScroll`) だけがスクロールし、表の高さの上限は縦に積む幅だけに効かせる。
+ * 編集の欄などで表の場所が残らないときは、枠ごとスクロールする。
  * クラスは Tailwind が拾えるように、組み立てずにそのまま書く
  */
-const STANDARD_SIZE = { key: 'standard', label: '標準', grid: 'xl:max-w-7xl xl:grid-cols-5', phone: 'xl:col-span-3', punch: 'xl:col-span-2' }
+const STANDARD_SIZE = {
+  key: 'standard',
+  label: '標準',
+  grid: 'xl:max-w-7xl xl:grid-cols-5',
+  card: 'xl:flex xl:flex-col xl:overflow-y-auto xl:max-h-[calc(100vh-4rem)]',
+  phone: 'xl:col-span-3',
+  phoneScroll: 'max-h-96 xl:max-h-none xl:min-h-32',
+  punch: 'xl:col-span-2',
+  punchScroll: 'max-h-[calc(100vh-10rem)] xl:max-h-none xl:min-h-32',
+}
 const TEXT_SIZES = [
   STANDARD_SIZE,
   {
     key: 'large',
     label: '大',
-    grid: '[zoom:1.2] 2xl:max-w-7xl 2xl:grid-cols-5 [&_[data-testid=today-punch-scroll]]:max-h-[calc((100vh-10rem)/1.2)]',
+    grid: '[zoom:1.2] 2xl:max-w-7xl 2xl:grid-cols-5',
+    card: '2xl:flex 2xl:flex-col 2xl:overflow-y-auto 2xl:max-h-[calc((100vh-4rem)/1.2)]',
     phone: '2xl:col-span-3',
+    phoneScroll: 'max-h-96 2xl:max-h-none 2xl:min-h-32',
     punch: '2xl:col-span-2',
+    punchScroll: 'max-h-[calc((100vh-10rem)/1.2)] 2xl:max-h-none 2xl:min-h-32',
   },
   {
     key: 'xlarge',
     label: '特大',
-    grid: '[zoom:1.4] 2xl:max-w-7xl 2xl:grid-cols-5 [&_[data-testid=today-punch-scroll]]:max-h-[calc((100vh-10rem)/1.4)]',
+    grid: '[zoom:1.4] 2xl:max-w-7xl 2xl:grid-cols-5',
+    card: '2xl:flex 2xl:flex-col 2xl:overflow-y-auto 2xl:max-h-[calc((100vh-4rem)/1.4)]',
     phone: '2xl:col-span-3',
+    phoneScroll: 'max-h-96 2xl:max-h-none 2xl:min-h-32',
     punch: '2xl:col-span-2',
+    punchScroll: 'max-h-[calc((100vh-10rem)/1.4)] 2xl:max-h-none 2xl:min-h-32',
   },
 ]
 const textSize = ref(STANDARD_SIZE)
@@ -94,10 +113,10 @@ onMounted(() => {
         {{ size.label }}
       </button>
     </div>
-    <!-- 電話の着信履歴と、昨日・今日の点呼履歴 (運行者の通常点呼の下の打刻履歴と同じ部品を席の鍵で出す)。真ん中に寄せて横に並べ、ウィンドウを半分の幅にしたとき (1280px 未満。文字が大・特大なら 1536px 未満) は縦に積む -->
-    <div class="mt-4 mx-auto max-w-4xl grid grid-cols-1 gap-4 items-start" :class="textSize.grid" data-testid="desk-histories">
-      <PhoneCallHistory class="min-w-0" :class="textSize.phone" />
-      <TodayPunchHistory :days="2" scope="manager-device" collapsible class="min-w-0" :class="textSize.punch" />
+    <!-- 電話の着信履歴と、昨日・今日の点呼履歴 (運行者の通常点呼の下の打刻履歴と同じ部品を席の鍵で出す)。真ん中に寄せて横に並べ、ウィンドウを半分の幅にしたとき (1280px 未満。文字が大・特大なら 1536px 未満) は縦に積む。最小化した枠は伸ばさない -->
+    <div class="mt-4 mx-auto max-w-4xl grid grid-cols-1 gap-4 [&>[data-collapsed=true]]:self-start" :class="textSize.grid" data-testid="desk-histories">
+      <PhoneCallHistory class="min-w-0" :class="[textSize.card, textSize.phone]" :scroll-class="textSize.phoneScroll" />
+      <TodayPunchHistory :days="2" scope="manager-device" collapsible class="min-w-0" :class="[textSize.card, textSize.punch]" :scroll-class="textSize.punchScroll" />
     </div>
   </div>
 </template>

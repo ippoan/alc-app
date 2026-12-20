@@ -29,7 +29,9 @@ const props = withDefaults(defineProps<{
   scope?: RequestTokenScope
   /** 見出しに最小化のボタンを出す (閉じたかどうかは端末に覚えておく) */
   collapsible?: boolean
-}>(), { days: 1, scope: 'default', collapsible: false })
+  /** 表の高さの決め方 (Tailwind のクラス)。点呼受付では隣の着信履歴と枠の高さをそろえるために渡す */
+  scrollClass?: string
+}>(), { days: 1, scope: 'default', collapsible: false, scrollClass: 'max-h-[calc(100vh-10rem)]' })
 
 /** 最小化の状態を端末に覚えておく鍵 */
 const COLLAPSED_STORAGE_KEY = 'punch-history-collapsed'
@@ -262,7 +264,7 @@ defineExpose({ reload, highlight })
 </script>
 
 <template>
-  <div class="bg-white rounded-2xl shadow-sm border overflow-hidden" data-testid="punch-history">
+  <div class="bg-white rounded-2xl shadow-sm border overflow-hidden" :data-collapsed="collapsed" data-testid="punch-history">
     <div
       v-if="collapsible || recentPunches.length"
       class="px-4 py-3 bg-gray-50 flex items-center justify-between gap-2"
@@ -315,7 +317,7 @@ defineExpose({ reload, highlight })
           今日へ
         </button>
       </div>
-      <div v-if="recentPunches.length" class="max-h-[calc(100vh-10rem)] overflow-y-auto overflow-x-auto" data-testid="today-punch-scroll">
+      <div v-if="recentPunches.length" class="overflow-y-auto overflow-x-auto" :class="scrollClass" data-testid="today-punch-scroll">
         <table class="w-full text-sm">
           <thead>
             <tr class="border-b border-gray-200 text-gray-400">

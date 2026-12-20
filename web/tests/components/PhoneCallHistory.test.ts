@@ -185,6 +185,8 @@ describe('PhoneCallHistory', () => {
     expect(b).not.toBe(a)
     expect(again).toBe(a)
     expect(color(find('phone-registered-name'))).toBe(b)
+    // 印は角を少し丸めた四角
+    for (const id of ['phone-history-phone', 'phone-registered-name']) expect(find(id).classes()).toContain('rounded')
     reading.phones.value = []
   })
 
@@ -241,12 +243,21 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c5' }),
       call({ id: 'c6', started_at: '2026-12-20T07:59:30Z' }),
     ], [{ phone_mac: MAC, name: '本社の携帯' }])
-    expect(cells(0).slice(0, 5)).toEqual(['12/20 16:03:36', '架空商店折り返す', '', '出た', '本社の携帯'])
+    expect(cells(0).slice(0, 5)).toEqual(['12/2016:03:36', '架空商店折り返す', '', '出た', '本社の携帯'])
+    // 着信時刻は月日と時刻の 2 行
+    expect(find('phone-history-time').findAll('span.block').map(s => s.text())).toEqual(['12/20', '16:03:36'])
     expect(cells(2).slice(1, 4)).toEqual(['番号なし', '', expect.stringContaining('不在')])
     expect(cells(2)[3]).toContain('開発用')
     expect(cells(3).slice(3, 5)).toEqual([expect.stringMatching(/出た\s*手入力/), ''])
     expect(cells(4)[3]).toBe('不明')
     expect(cells(5)[3]).toBe('着信中')
+  })
+
+  it('表の高さは渡されたクラスで決める。渡さなければ今までどおり', async () => {
+    await mount([call()])
+    expect(find('phone-history-scroll').classes()).toEqual(['overflow-auto', 'max-h-96'])
+    await w.setProps({ scrollClass: 'xl:max-h-none' })
+    expect(find('phone-history-scroll').classes()).toEqual(['overflow-auto', 'xl:max-h-none'])
   })
 
   it('★ 着信が残ったとき・1 分ごとに読み直す。読めなければ理由を出し、前の一覧は残す', async () => {
@@ -355,8 +366,10 @@ describe('PhoneCallHistory', () => {
     await flushPromises()
     expect(h.name).toHaveBeenCalledWith(MAC, '本社')
     expect(find('phone-naming').exists()).toBe(false)
+    expect(find('phone-history').attributes('data-collapsed')).toBe('false')
     await find('phone-history-toggle').trigger('click')
     await nextTick()
     expect(rows()).toHaveLength(0)
+    expect(find('phone-history').attributes('data-collapsed')).toBe('true')
   })
 })
