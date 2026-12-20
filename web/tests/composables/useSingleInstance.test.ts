@@ -176,6 +176,19 @@ describe('useSingleInstance', () => {
     app.unmount()
   })
 
+  it('システム管理者 (admin) は複数のウィンドウで開けるよう、ロックを取らず duplicate=false のまま (Refs #1130)', async () => {
+    installDisplayMode(true)
+    installHistoryLength(1)
+    const { request } = installLocks(() => false)
+    const [result, app] = withSetup(() => useSingleInstance('admin'))
+    await flush()
+    await exhaustRetries()
+    expect(request).not.toHaveBeenCalled()
+    expect(result.duplicate.value).toBe(false)
+    expect(close).not.toHaveBeenCalled()
+    app.unmount()
+  })
+
   it('運行者 (driver) は standalone + history.length===1 なら従来どおり自動で close される (回帰, Refs #314)', async () => {
     installDisplayMode(true)
     installHistoryLength(1)
