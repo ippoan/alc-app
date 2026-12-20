@@ -7,7 +7,7 @@ import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { isPhoneRoom } from '~/utils/it-tenko'
 import { LEGACY_IT_TENKO_ROLE, manifestRoleFromSearch, useManifestRoleOverride } from '~/composables/useRoleManifest'
-import { DEVICE_SETTINGS_ITEM, FACE_TEST_ITEM, IT_SERVER_ITEM, MEDIA_TEST_ITEM, VEIN_PROFILE_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
+import { DEVICE_SETTINGS_ITEM, FACE_TEST_ITEM, IT_SERVER_ITEM, MEDIA_TEST_ITEM, TEST_CALL_ITEM, VEIN_PROFILE_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
 
 const config = useRuntimeConfig()
 /** staging (alc-staging) か。staging だけ `stagingTenantId` が入っている */
@@ -148,7 +148,7 @@ onMounted(() => {
 })
 
 // --- 運行者サブタブ ---
-type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'cam_mine' | 'inspection' | 'media_test' | 'face_test'
+type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'cam_mine' | 'inspection' | 'media_test' | 'test_call' | 'face_test'
 const driverSubTab = ref<DriverSubTab>(
   route.query.tab === 'tenko' ? 'tenko'
   : route.query.tab === 'demo' ? 'demo'
@@ -180,6 +180,8 @@ const driverSubTab = ref<DriverSubTab>(
   : route.query.tab === 'face_pending' ? 'face_pending'
   // マイク・カメラのテスト (どの端末でも開ける)
   : route.query.tab === 'media_test' ? 'media_test'
+  // 席へのテスト発信 (どの端末でも開ける)
+  : route.query.tab === 'test_call' ? 'test_call'
   // 顔認証の確認 (どの端末でも開ける)
   : route.query.tab === 'face_test' ? 'face_test'
   : 'normal',
@@ -200,6 +202,7 @@ const MENU_TABS: readonly SubTabDef[] = [
   { key: 'remote_demo', label: '遠隔点呼デモ' },
   DEVICE_SETTINGS_ITEM,
   MEDIA_TEST_ITEM,
+  TEST_CALL_ITEM,
   FACE_TEST_ITEM,
 ]
 
@@ -780,6 +783,10 @@ function onRoleTabClick(role: RoleTab) {
           <!-- マイク・カメラのテスト (通話と同じ機器を開いて確かめる)。閉じたら通常点呼へ -->
           <div v-if="driverSubTab === 'media_test'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
             <MediaDeviceTest close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
+          </div>
+          <!-- 席へのテスト発信 (この端末の鍵・カメラ・マイクで、記録を作らずに席へかける)。閉じたら通常点呼へ -->
+          <div v-if="driverSubTab === 'test_call'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
+            <KioskTestCall close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
           </div>
           <!-- 顔認証の確認 (照合だけして一致度と 1 コマごとの値を見る)。閉じたら通常点呼へ -->
           <div v-if="driverSubTab === 'face_test'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
