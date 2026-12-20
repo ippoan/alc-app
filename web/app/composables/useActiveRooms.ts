@@ -48,6 +48,8 @@ const PING_INTERVAL = 30000
 const RECONNECT_DELAY = 3000
 /** 鍵が取れなかったら待ってから試し直す (開発用の印の無い席。鍵の機体の無い PC で試し続けるので長め) */
 const NO_TOKEN_RETRY_DELAY = 10_000
+/** 画面を開いた直後に鍵がまだ取れないとき、購読が繋がるのを待つ上限 (USB の端末が繋がるまで数秒かかる) */
+export const RELOAD_WAIT_MS = 15_000
 
 /** 購読は 1 本なので module スコープで持つ (start/stop は client でしか呼ばれない) */
 let ws: WebSocket | null = null
@@ -110,12 +112,35 @@ export function useActiveRooms() {
     handledRooms.value = handledRooms.value.filter(id => rooms.includes(id))
   }
 
-  /** `GET /active-rooms` を 1 回。成功したら true (エラー文言は画面ごとに違うので投げない) */
+  /** 購読が繋がったら true (一覧は繋がった直後に届く)。誰も購読していない・待っても繋がらなければ false */
+  function waitWatching(): Promise<boolean> {
+    if (isWatching.value || refCount === 0) return Promise.resolve(isWatching.value)
+    return new Promise((resolve) => {
+      const done = (ok: boolean) => {
+        clearTimeout(timer)
+        off()
+        resolve(ok)
+      }
+      const timer = setTimeout(() => done(false), RELOAD_WAIT_MS)
+      const off = watch(isWatching, on => on && done(true), { flush: 'sync' })
+    })
+  }
+
+  /**
+   * `GET /active-rooms` を 1 回。成功したら true (エラー文言は画面ごとに違うので投げない)。
+   * 鍵がまだ取れないときは、すぐ失敗にせず購読が繋がるのを待つ ({@link RELOAD_WAIT_MS}) — 画面を開いた直後は
+   * 席の端末が USB で繋がり切っておらず、後で繋がっても失敗の表示だけが残っていた
+   */
   async function reload(): Promise<boolean> {
     const asDev = isDevDevice('manager-device')
+    let query: string
     try {
-      // 鍵が取れなければ throw → 下の catch で false (fetch を出さない)
-      const query = await tokenQuery(asDev)
+      query = await tokenQuery(asDev)
+    }
+    catch {
+      return waitWatching()
+    }
+    try {
       const res = await fetch(`${signalingHttpUrl}/active-rooms${withSeat(query)}`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = await res.json() as { rooms: string[] }
