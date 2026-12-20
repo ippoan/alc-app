@@ -86,6 +86,17 @@ function resultText(c: PhoneCall): string {
   return c.source === 'auto' && Date.now() - Date.parse(c.started_at) < RINGING_MAX_MS ? '着信中' : '不明'
 }
 
+/** 携帯の色 (結果の「不在」の赤と「開発用」の黄は使わない) */
+const PHONE_COLORS = [
+  'bg-blue-100 text-blue-800', 'bg-green-100 text-green-800', 'bg-purple-100 text-purple-800', 'bg-orange-100 text-orange-800',
+  'bg-teal-100 text-teal-800', 'bg-pink-100 text-pink-800', 'bg-indigo-100 text-indigo-800', 'bg-lime-100 text-lime-800',
+]
+/** 出てくる携帯を MAC の順に並べた番目で決める (どの PC でも同じ色。8 台を超えたら同じ色が出る) */
+const colored = computed(() => [...new Set([
+  ...phones.value.map(p => p.phone_mac), ...calls.value.flatMap(c => c.phone_mac ?? []), ...registered.value.map(p => p.mac),
+])].sort())
+const phoneColor = (mac: string) => PHONE_COLORS[colored.value.indexOf(mac) % PHONE_COLORS.length]
+
 // --- 手入力・書き直し ---
 
 /** 編集中の行 (`row` が null なら新しい手入力) */
@@ -190,7 +201,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
         </li>
         <li v-for="p in registered" :key="p.mac" class="flex flex-wrap items-center gap-2" data-testid="phone-registered-row">
           <button class="px-2 py-0.5 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="isReading" data-testid="phone-registered-read" @click="read(p.mac)">取得</button>
-          <button class="text-blue-700 underline decoration-dotted hover:text-blue-900" title="押すと携帯の名前を変えられます" data-testid="phone-registered-name" @click="openNaming(p.mac)">{{ phoneName(p.mac) }}</button>
+          <button class="rounded-full px-2 py-0.5 font-medium hover:underline" :class="phoneColor(p.mac)" title="押すと携帯の名前を変えられます" data-testid="phone-registered-name" @click="openNaming(p.mac)">{{ phoneName(p.mac) }}</button>
           <span class="text-gray-500">{{ p.code === null ? 'まだ取得していません' : phoneReadText(p.code, p.count) }}{{ p.at ? ` (${timeText(p.at)})` : '' }}</span>
         </li>
       </ul>
@@ -269,7 +280,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                 <span v-if="c.dev" class="ml-1 text-xs rounded bg-amber-100 px-1.5 text-amber-700">開発用</span>
               </td>
               <td class="py-2 px-3 text-xs">
-                <button v-if="c.phone_mac" class="text-blue-700 underline decoration-dotted hover:text-blue-900" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
+                <button v-if="c.phone_mac" class="rounded-full px-2 py-0.5 font-medium hover:underline" :class="phoneColor(c.phone_mac)" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
               </td>
               <td class="py-2 px-3 text-right text-xs">
                 <button class="px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-edit" @click="openForm(c)">編集</button>

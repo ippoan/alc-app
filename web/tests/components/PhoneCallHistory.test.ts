@@ -80,6 +80,18 @@ describe('PhoneCallHistory', () => {
     reading.phones.value = []
   })
 
+  it('★ 携帯ごとに色を分ける。同じ携帯は表でも登録済みの一覧でも同じ色', async () => {
+    reading.phones.value = [{ mac: '02:00:00:00:00:0b', code: null, count: 0, at: null }]
+    await mount([call(), call({ id: 'c2', phone_mac: '02:00:00:00:00:0b' }), call({ id: 'c3' })])
+    const color = (e: { classes: () => string[] }) => e.classes().find(c => c.startsWith('bg-'))
+    const [a, b, again] = w.findAll('[data-testid="phone-history-phone"]').map(color)
+    expect(a).toMatch(/^bg-/)
+    expect(b).not.toBe(a)
+    expect(again).toBe(a)
+    expect(color(find('phone-registered-name'))).toBe(b)
+    reading.phones.value = []
+  })
+
   it('★ 最終更新と、取得の記録 (自動・手動、新しく増えた件数) を出す', async () => {
     reading.phones.value = [
       { mac: MAC, code: 0, count: 54, at: '2026-12-20T07:40:00.000Z' }, { mac: 'b', code: 0, count: 1, at: '2026-12-20T07:45:00.000Z' },
