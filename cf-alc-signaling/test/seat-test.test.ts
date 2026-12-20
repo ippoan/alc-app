@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { SELF, env } from "cloudflare:test";
 import { isSeatTestRoom, seatOfTestRoom, SEAT_HEADER } from "../src/auth";
 
@@ -122,7 +122,7 @@ describe("seat-test- の部屋の見え方", () => {
     expect(await listFor(`?seat=${SEAT}`)).toContain(room);
     expect(await listFor(`?seat=${OTHER_SEAT}`)).not.toContain(room);
     expect(await listFor("")).not.toContain(room);
-    expect(seenRoomIds(target.q!)).toContain(room);
+    await vi.waitFor(() => expect(seenRoomIds(target.q!)).toContain(room));
     expect(seenRoomIds(other.q!)).not.toContain(room);
     expect(seenRoomIds(plain.q!)).not.toContain(room);
     for (const call of (await fcmCalls()).slice(before)) expect(call.room_ids).not.toContain(room);
@@ -164,7 +164,7 @@ describe("seat-test- の部屋の見え方", () => {
     await sleep(50);
     await joinRoom(room, "device");
     await sleep(100);
-    expect(seenRoomIds(dev.q!)).toContain(room);
+    await vi.waitFor(() => expect(seenRoomIds(dev.q!)).toContain(room));
     const res = await SELF.fetch(`${BASE}/active-rooms?seat=${SEAT}&token=dev-token`);
     expect((await res.json<{ rooms: string[] }>()).rooms).toContain(room);
   });

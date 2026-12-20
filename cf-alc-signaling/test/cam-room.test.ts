@@ -194,8 +194,8 @@ describe("cam-room proto=2 (複数 viewer)", () => {
     expect(v2).toBeTruthy();
     expect(v1).not.toBe(v2);
     // admin 側へは viewer_id を出さない (v1 のまま)
-    expect(a1.all).toContainEqual({ type: "peer_joined", role: "device" });
-    expect(a2.all).toContainEqual({ type: "peer_joined", role: "device" });
+    await vi.waitFor(() => expect(a1.all).toContainEqual({ type: "peer_joined", role: "device" }));
+    await vi.waitFor(() => expect(a2.all).toContainEqual({ type: "peer_joined", role: "device" }));
 
     a1.ws.close(1000, "bye");
     // close が DO の webSocketClose に届くまでの時間は CI の負荷で揺れる (50ms 固定で落ちた)。届くまで待つ
@@ -219,8 +219,8 @@ describe("cam-room proto=2 (複数 viewer)", () => {
     send(device, { type: "sdp_offer", sdp: "lost-too" });
     await sleep(50);
 
-    expect(a2.all).toContainEqual({ type: "sdp_offer", sdp: "offer-2" });
-    expect(a1.all).toContainEqual({ type: "ice_candidate", candidate: { candidate: "c1" } });
+    await vi.waitFor(() => expect(a2.all).toContainEqual({ type: "sdp_offer", sdp: "offer-2" }));
+    await vi.waitFor(() => expect(a1.all).toContainEqual({ type: "ice_candidate", candidate: { candidate: "c1" } }));
     expect(a1.all.some((m) => m.type === "sdp_offer")).toBe(false);
     expect(a2.all.some((m) => m.type === "ice_candidate")).toBe(false);
     expect(JSON.stringify([...a1.all, ...a2.all])).not.toContain("lost");
@@ -237,8 +237,8 @@ describe("cam-room proto=2 (複数 viewer)", () => {
     send(a2, { type: "sdp_answer", sdp: "ans-2" });
     send(a1, { type: "ice_candidate", candidate: { candidate: "c-up" } });
     await sleep(50);
-    expect(device.all).toContainEqual({ type: "sdp_answer", sdp: "ans-2", viewer_id: v2 });
-    expect(device.all).toContainEqual({ type: "ice_candidate", candidate: { candidate: "c-up" }, viewer_id: v1 });
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "sdp_answer", sdp: "ans-2", viewer_id: v2 }));
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "ice_candidate", candidate: { candidate: "c-up" }, viewer_id: v1 }));
   });
 
   it("device が後から入ると、既に居る admin ごとに peer_joined が届く (hibernation 後も同じ viewer_id)", async () => {
@@ -250,12 +250,12 @@ describe("cam-room proto=2 (複数 viewer)", () => {
     const joined = device.all.filter((m) => m.type === "peer_joined");
     expect(joined).toHaveLength(1);
     expect(joined[0].viewer_id).toBeTruthy();
-    expect(a1.all).toContainEqual({ type: "peer_joined", role: "device" });
+    await vi.waitFor(() => expect(a1.all).toContainEqual({ type: "peer_joined", role: "device" }));
 
     // 先に居た admin の answer にも viewer_id が付く
     send(a1, { type: "sdp_answer", sdp: "late" });
     await sleep(50);
-    expect(device.all).toContainEqual({ type: "sdp_answer", sdp: "late", viewer_id: joined[0].viewer_id });
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "sdp_answer", sdp: "late", viewer_id: joined[0].viewer_id }));
   });
 
   it(`admin は ${MAX_VIEWERS} 本まで、超えると 409 "viewer limit"。抜ければ空く`, async () => {
@@ -279,7 +279,7 @@ describe("cam-room proto=2 (複数 viewer)", () => {
     await sleep(50);
     device.ws.close(1000, "bye");
     await sleep(50);
-    expect(a1.all).toContainEqual({ type: "peer_left", role: "device" });
+    await vi.waitFor(() => expect(a1.all).toContainEqual({ type: "peer_left", role: "device" }));
   });
 
   it("device は 2 本目を 409 で断る", async () => {
@@ -380,7 +380,7 @@ describe("cam-room 配信担当の順位 (?rank=)", () => {
     const viewerId = primary.all.find((m) => m.type === "peer_joined")!.viewer_id;
     send(primary, { type: "sdp_offer", viewer_id: viewerId, sdp: "still-primary" });
     await sleep(50);
-    expect(viewer.all).toContainEqual({ type: "sdp_offer", sdp: "still-primary" });
+    await vi.waitFor(() => expect(viewer.all).toContainEqual({ type: "sdp_offer", sdp: "still-primary" }));
     expect(await deviceAttachments(room)).toHaveLength(1);
   });
 
@@ -406,8 +406,8 @@ describe("cam-room 配信担当の順位 (?rank=)", () => {
     send(primary, { type: "sdp_offer", viewer_id: joined[0].viewer_id, sdp: "from-primary" });
     send(viewer, { type: "sdp_answer", sdp: "answer-primary" });
     await sleep(50);
-    expect(viewer.all).toContainEqual({ type: "sdp_offer", sdp: "from-primary" });
-    expect(primary.all).toContainEqual({ type: "sdp_answer", sdp: "answer-primary", viewer_id: joined[0].viewer_id });
+    await vi.waitFor(() => expect(viewer.all).toContainEqual({ type: "sdp_offer", sdp: "from-primary" }));
+    await vi.waitFor(() => expect(primary.all).toContainEqual({ type: "sdp_answer", sdp: "answer-primary", viewer_id: joined[0].viewer_id }));
     // 切られた device の answer は届かない (送れても捨てる)
     expect(backup.all.some((m) => m.type === "sdp_answer")).toBe(false);
     expect((await deviceAttachments(room)).map((a) => a.rank)).toEqual([1]);
@@ -488,14 +488,14 @@ describe("cam-room device 不在の部屋", () => {
     expect(await Promise.race([admins[1].closed, sleep(1000).then(() => 0)])).toBe(4009);
     expect(await Promise.race([admins[2].closed, sleep(1000).then(() => 0)])).toBe(4009);
     expect(device.all.filter((m) => m.type === "peer_joined")).toEqual([{ type: "peer_joined", role: "admin" }]);
-    expect(admins[0].q.all).toContainEqual({ type: "peer_joined", role: "device" });
+    await vi.waitFor(() => expect(admins[0].q.all).toContainEqual({ type: "peer_joined", role: "device" }));
     // 切られた分の peer_left は device に出ない
     expect(device.all.some((m) => m.type === "peer_left")).toBe(false);
 
     // 残った 1 本とは従来どおり中継できる
     send(device, { type: "sdp_offer", sdp: "o" });
     await sleep(50);
-    expect(admins[0].q.all).toContainEqual({ type: "sdp_offer", sdp: "o" });
+    await vi.waitFor(() => expect(admins[0].q.all).toContainEqual({ type: "sdp_offer", sdp: "o" }));
     expect(admins[1].q.all.some((m) => m.type === "sdp_offer")).toBe(false);
     // v1 device の部屋は 1 本制限に戻る
     expect((await camAdmin(room)).res.status).toBe(409);
@@ -522,21 +522,21 @@ describe("cam-room proto 無し (v1 の 1:1)", () => {
     const admin = (await camAdmin(room)).q!;
     await sleep(50);
     expect((await camAdmin(room)).res.status).toBe(409);
-    expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" });
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" }));
 
     send(device, { type: "sdp_offer", sdp: "o" });
     send(admin, { type: "sdp_answer", sdp: "a" });
     send(admin, { type: "ice_candidate", candidate: { candidate: "x" } });
     send(device, { type: "ice_candidate", candidate: { candidate: "y" } });
     await sleep(50);
-    expect(admin.all).toContainEqual({ type: "sdp_offer", sdp: "o" });
-    expect(admin.all).toContainEqual({ type: "ice_candidate", candidate: { candidate: "y" } });
-    expect(device.all).toContainEqual({ type: "sdp_answer", sdp: "a" });
-    expect(device.all).toContainEqual({ type: "ice_candidate", candidate: { candidate: "x" } });
+    await vi.waitFor(() => expect(admin.all).toContainEqual({ type: "sdp_offer", sdp: "o" }));
+    await vi.waitFor(() => expect(admin.all).toContainEqual({ type: "ice_candidate", candidate: { candidate: "y" } }));
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "sdp_answer", sdp: "a" }));
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "ice_candidate", candidate: { candidate: "x" } }));
 
     admin.ws.close(1000, "bye");
     await sleep(50);
-    expect(device.all).toContainEqual({ type: "peer_left", role: "admin" });
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "peer_left", role: "admin" }));
   });
 });
 
@@ -550,7 +550,7 @@ describe("遠隔点呼 /room の device_id", () => {
     await room(id, "device", "&device_id=kiosk-1");
     const admin = (await room(id, "admin")).q!;
     await sleep(50);
-    expect(admin.all).toContainEqual({ type: "peer_joined", role: "device", device_id: "kiosk-1" });
+    await vi.waitFor(() => expect(admin.all).toContainEqual({ type: "peer_joined", role: "device", device_id: "kiosk-1" }));
   });
 
   it("admin が先: device が入ったとき admin への peer_joined に載る", async () => {
@@ -558,7 +558,7 @@ describe("遠隔点呼 /room の device_id", () => {
     const admin = (await room(id, "admin")).q!;
     await room(id, "device", "&device_id=kiosk-2");
     await sleep(50);
-    expect(admin.all).toContainEqual({ type: "peer_joined", role: "device", device_id: "kiosk-2" });
+    await vi.waitFor(() => expect(admin.all).toContainEqual({ type: "peer_joined", role: "device", device_id: "kiosk-2" }));
   });
 
   it("device の鍵の sub が自己申告の device_id より優先される", async () => {
@@ -566,12 +566,12 @@ describe("遠隔点呼 /room の device_id", () => {
     const admin = (await room(id, "admin")).q!;
     await room(id, "device", "&token=kiosk-alarm-token&device_id=self-claimed");
     await sleep(50);
-    expect(admin.all).toContainEqual({ type: "peer_joined", role: "device", device_id: "alarm:fp-2" });
+    await vi.waitFor(() => expect(admin.all).toContainEqual({ type: "peer_joined", role: "device", device_id: "alarm:fp-2" }));
     const late = newRoom("tenko-sub-late");
     await room(late, "device", "&token=kiosk-alarm-token");
     const admin2 = (await room(late, "admin")).q!;
     await sleep(50);
-    expect(admin2.all).toContainEqual({ type: "peer_joined", role: "device", device_id: "alarm:fp-2" });
+    await vi.waitFor(() => expect(admin2.all).toContainEqual({ type: "peer_joined", role: "device", device_id: "alarm:fp-2" }));
   });
 
   it("client が付けた sub のヘッダは捨てる / admin の鍵の sub は device_id にしない", async () => {
@@ -583,7 +583,7 @@ describe("遠隔点呼 /room の device_id", () => {
     res.webSocket!.accept();
     const admin = (await room(id, "admin", "&token=prod-token")).q!;
     await sleep(50);
-    expect(admin.all).toContainEqual({ type: "peer_joined", role: "device", device_id: "kiosk-9" });
+    await vi.waitFor(() => expect(admin.all).toContainEqual({ type: "peer_joined", role: "device", device_id: "kiosk-9" }));
     expect(admin.all.some((m) => m.device_id === "prod-1")).toBe(false);
   });
 
@@ -596,8 +596,8 @@ describe("遠隔点呼 /room の device_id", () => {
     const device = (await room(id, "device")).q!;
     const admin = (await room(id, "admin", "&device_id=ignored")).q!;
     await sleep(50);
-    expect(admin.all).toContainEqual({ type: "peer_joined", role: "device" });
-    expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" });
+    await vi.waitFor(() => expect(admin.all).toContainEqual({ type: "peer_joined", role: "device" }));
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" }));
   });
 });
 

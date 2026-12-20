@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { decideDevDevice, DEV_HEADER } from "../src/auth";
 
@@ -152,8 +152,8 @@ describe("dev でない鍵の接続", () => {
     expect(device.res.status).toBe(101);
     await sleep(100);
 
-    expect(seenRoomIds(prodWatcher)).toContain(roomId);
-    expect(answeredRoomIds(prodWatcher)).toContain(roomId);
+    await vi.waitFor(() => expect(seenRoomIds(prodWatcher)).toContain(roomId));
+    await vi.waitFor(() => expect(answeredRoomIds(prodWatcher)).toContain(roomId));
     expect(seenRoomIds(devWatcher)).not.toContain(roomId);
 
     expect(await activeRooms()).toContain(roomId);
@@ -167,14 +167,14 @@ describe("dev でない鍵の接続", () => {
     const admin = await joinRoom(roomId, "admin");
     expect(admin.res.status).toBe(101);
     await sleep(50);
-    expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" });
-    expect(admin.q!.all).toContainEqual({ type: "peer_joined", role: "device" });
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" }));
+    await vi.waitFor(() => expect(admin.q!.all).toContainEqual({ type: "peer_joined", role: "device" }));
 
     device.ws.send(JSON.stringify({ type: "sdp_offer", sdp: "offer-sdp" }));
     admin.q!.ws.send(JSON.stringify({ type: "sdp_answer", sdp: "answer-sdp" }));
     await sleep(50);
-    expect(admin.q!.all).toContainEqual({ type: "sdp_offer", sdp: "offer-sdp" });
-    expect(device.all).toContainEqual({ type: "sdp_answer", sdp: "answer-sdp" });
+    await vi.waitFor(() => expect(admin.q!.all).toContainEqual({ type: "sdp_offer", sdp: "offer-sdp" }));
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "sdp_answer", sdp: "answer-sdp" }));
 
     // 同じ role の 2 本目は従来どおり 409
     expect((await joinRoom(roomId, "admin")).res.status).toBe(409);
@@ -208,8 +208,8 @@ describe("dev の device が入った部屋", () => {
     await sleep(100);
 
     // rooms_updated / room_answered
-    expect(seenRoomIds(devWatcher)).toContain(roomId);
-    expect(answeredRoomIds(devWatcher)).toContain(roomId);
+    await vi.waitFor(() => expect(seenRoomIds(devWatcher)).toContain(roomId));
+    await vi.waitFor(() => expect(answeredRoomIds(devWatcher)).toContain(roomId));
     expect(seenRoomIds(prodWatcher)).not.toContain(roomId);
 
     // GET /active-rooms
@@ -311,8 +311,8 @@ describe("dev の device が入った部屋", () => {
     const devAdmin = await joinRoom(roomId, "admin", { token: "dev-token" });
     expect(devAdmin.res.status).toBe(101);
     await sleep(50);
-    expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" });
-    expect(devAdmin.q!.all).toContainEqual({ type: "peer_joined", role: "device" });
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" }));
+    await vi.waitFor(() => expect(devAdmin.q!.all).toContainEqual({ type: "peer_joined", role: "device" }));
   });
 
   it("admin が先に居る部屋に dev の device が入ると、dev でない admin が切られる", async () => {
@@ -341,8 +341,8 @@ describe("dev の device が入った部屋", () => {
     const admin = (await joinRoom(roomId, "admin", { token: "dev-token" })).q!;
     const device = (await joinRoom(roomId, "device", { token: "dev-token" })).q!;
     await sleep(100);
-    expect(admin.all).toContainEqual({ type: "peer_joined", role: "device" });
-    expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" });
+    await vi.waitFor(() => expect(admin.all).toContainEqual({ type: "peer_joined", role: "device" }));
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" }));
     expect((await joinRoom(roomId, "admin", { token: "dev-token" })).res.status).toBe(409);
   });
 });
@@ -495,7 +495,7 @@ describe("画面共有の終了 (end_share)", () => {
 
     admin.ws.send(END);
     await sleep(50);
-    expect(device.all).toContainEqual({ type: "end_share" });
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "end_share" }));
     expect(admin.all).not.toContainEqual(UNKNOWN);
   });
 
@@ -508,7 +508,7 @@ describe("画面共有の終了 (end_share)", () => {
     device.ws.send(END);
     await sleep(50);
     expect(admin.all).not.toContainEqual({ type: "end_share" });
-    expect(device.all).toContainEqual(UNKNOWN);
+    await vi.waitFor(() => expect(device.all).toContainEqual(UNKNOWN));
   });
 
   it("screen- でない部屋 (点呼の通話) では admin が送っても届かず、error が返る", async () => {
@@ -521,7 +521,7 @@ describe("画面共有の終了 (end_share)", () => {
       admin.ws.send(END);
       await sleep(50);
       expect(device.all).not.toContainEqual({ type: "end_share" });
-      expect(admin.all).toContainEqual(UNKNOWN);
+      await vi.waitFor(() => expect(admin.all).toContainEqual(UNKNOWN));
     }
   });
 

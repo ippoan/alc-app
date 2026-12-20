@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { SELF, env } from "cloudflare:test";
 import { decideSysScreenAuth, isSysAdminScreenRoom, TENANT_HEADER } from "../src/auth";
 
@@ -196,8 +196,8 @@ describe("開発用の端末の screen-sys- の部屋 (dev の区別をしない
     const room = newRoom("screen-sys-");
     await joinRoom(room, "device", "dev-kiosk-token");
     await sleep(100);
-    expect(seenRoomIds(prod.q!)).toContain(room);
-    expect(seenRoomIds(dev.q!)).toContain(room);
+    await vi.waitFor(() => expect(seenRoomIds(prod.q!)).toContain(room));
+    await vi.waitFor(() => expect(seenRoomIds(dev.q!)).toContain(room));
     expect(seenRoomIds(other.q!)).not.toContain(room);
 
     expect(await activeRooms("prod-token")).toContain(room);
@@ -251,7 +251,7 @@ describe("/watch-rooms", () => {
     await joinRoom(room, "device", "seat-token");
     await sleep(150);
 
-    expect(seenRoomIds(mine.q!)).toContain(room);
+    await vi.waitFor(() => expect(seenRoomIds(mine.q!)).toContain(room));
     expect(seenRoomIds(other.q!)).not.toContain(room);
     expect(seenRoomIds(plain.q!)).not.toContain(room);
   });
@@ -263,7 +263,7 @@ describe("/watch-rooms", () => {
     const mine = await ws("/watch-rooms?device_id=", "prod-token");
     const plain = await ws("/watch-rooms?device_id=");
     await sleep(50);
-    expect(seenRoomIds(mine.q!)).toContain(room);
+    await vi.waitFor(() => expect(seenRoomIds(mine.q!)).toContain(room));
     expect(seenRoomIds(plain.q!)).not.toContain(room);
   });
 

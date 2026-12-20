@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { SELF, env } from "cloudflare:test";
 import { decideMemberAuth, SYSADMIN_HEADER, TENANT_HEADER } from "../src/auth";
 
@@ -110,7 +110,7 @@ describe("会社 (テナント) の一致", () => {
     expect(await list("seat-token")).not.toContain(room);
     opened.at(-1)!.send(JSON.stringify({ type: "sdp_answer", sdp: "x" }));
     await sleep(50);
-    expect(device.all).toContainEqual({ type: "sdp_answer", sdp: "x" });
+    await vi.waitFor(() => expect(device.all).toContainEqual({ type: "sdp_answer", sdp: "x" }));
   });
 
   it("送る側が抜けたら一覧から消える", async () => {
