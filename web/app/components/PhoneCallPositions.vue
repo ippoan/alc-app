@@ -181,7 +181,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
                   >
                     <td class="py-1 px-2">{{ clock(p.at).slice(0, 5) }}<span v-if="i === nearest" class="ml-1 text-xs text-red-600">{{ gapText(p) }}</span></td>
                     <td class="py-1 px-2 whitespace-normal">{{ p.address ? spacedAddress(p.address) : latLng(p) ? '' : '位置なし' }}</td>
-                    <td class="py-1 px-2 text-right">{{ p.speed === null ? '' : `${Math.round(p.speed)} km/h` }}</td>
+                    <td class="py-1 px-2 text-right"><SpeedBadge :speed="p.speed" /></td>
                     <td class="py-1 px-2">{{ p.state }}</td>
                   </tr>
                 </template>
