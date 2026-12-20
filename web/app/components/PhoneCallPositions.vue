@@ -8,6 +8,7 @@
  */
 import type { CircleMarker, CircleMarkerOptions, Map as LeafletMap } from 'leaflet'
 import type { PhoneCall, PhoneCallPoint } from '~/types'
+import { spacedAddress } from '~/utils/address'
 import { listPhoneCallPositions } from '~/utils/api'
 import { jstMonthDay, jstTodayDate } from '~/utils/jst'
 
@@ -156,7 +157,7 @@ onUnmounted(() => {
                   @click="select(i)"
                 >
                   <td class="py-1 px-2">{{ clock(p.at) }}<span v-if="i === nearest" class="ml-1 text-xs text-red-600">電話の時</span></td>
-                  <td class="py-1 px-2 whitespace-normal">{{ p.address ?? (latLng(p) ? '' : '位置なし') }}</td>
+                  <td class="py-1 px-2 whitespace-normal">{{ p.address ? spacedAddress(p.address) : latLng(p) ? '' : '位置なし' }}</td>
                   <td class="py-1 px-2 text-right">{{ p.speed === null ? '' : `${Math.round(p.speed)} km/h` }}</td>
                   <td class="py-1 px-2">{{ p.state }}</td>
                 </tr>

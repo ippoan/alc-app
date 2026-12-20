@@ -59,18 +59,28 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c2', employee_id: 'e2', employee_name: '架空 次郎' }),
       call({ id: 'c3', caller_name: '架空 商店' }),
     ])
-    expect([0, 1, 2].map(i => cells(i)[2])).toEqual(['架空 太郎(9001)折り返し待ち', '架空 次郎', '架空 商店'])
+    expect([0, 1, 2].map(i => cells(i)[1])).toEqual(['L架空 太郎(9001)折り返し待ち', 'L架空 次郎', '架空 商店'])
   })
 
-  it('★ 社員でなければ電話帳の名前に「電話帳」と付け、社員には営業所を添える。古いサーバーの応答では何も増えない', async () => {
+  it('★ 社員でなければ電話帳の名前に「電」の印を付け、社員には営業所を添える。古いサーバーの応答では何も増えない', async () => {
     await mount([
       call({ book_name: '架空 商店', employee_department: null }),
       call({ id: 'c2', caller_name: '折り返し待ち', book_name: '架空 商店' }),
       call({ id: 'c3', employee_id: 'e1', employee_name: '架空 太郎', employee_code: '9001', employee_department: '架空営業所', book_name: '架空 商店' }),
       call({ id: 'c4' }),
     ])
-    expect([0, 1, 2, 3].map(i => cells(i)[2])).toEqual(['架空 商店電話帳', '折り返し待ち架空 商店電話帳', '架空 太郎(9001)架空営業所', ''])
-    expect(rows()[3]!.find('input').exists()).toBe(false)
+    expect([0, 1, 2, 3].map(i => cells(i)[1])).toEqual(['電架空 商店', '折り返し待ち電架空 商店', 'L架空 太郎(9001)架空営業所', '0300000000'])
+    expect(cells(3)[2]).toBe('')
+  })
+
+  it('★ 名前にマウスを載せると番号が出る。印には出どころを出し、名前も番号も無ければ「番号なし」', async () => {
+    const names = [{ employee_id: 'e1', employee_name: '架空 太郎' }, { caller_name: '折り返し待ち' }, { book_name: '架空 商店' }]
+    await mount([...names.map(n => call(n)), ...names.map(n => call({ ...n, caller_number: null })), call({ caller_number: null })].map((c, i) => ({ ...c, id: `c${i}` })))
+    expect(w.findAll('th').map(t => t.text())).toEqual(['着信時刻', '相手・メモ', '点呼', '結果', '携帯', ''])
+    const first = rows().map(r => r.findAll('td')[1]!.find('p'))
+    expect(first.map(p => p.attributes('title'))).toEqual(['0300000000', '0300000000', '0300000000', undefined, undefined, undefined, undefined])
+    expect(first.slice(0, 3).map(p => p.find('span[title]').exists() && p.find('span[title]').attributes('title'))).toEqual(['LINE WORKS の番号から', false, '電話帳'])
+    expect(first[6]!.text()).toBe('番号なし')
   })
 
   it('★ 電話帳を開く・行から番号と名前を入れて登録する。保存したら着信を読み直す', async () => {
@@ -100,7 +110,7 @@ describe('PhoneCallHistory', () => {
 
   it('★ 始業・中間・終業の印を行で付けたら、着信を読み直す', async () => {
     await mount([call({ tenko_kinds: [] })])
-    await find('phone-kind-mid').setValue(true)
+    await find('phone-kind-mid').trigger('click')
     await flushPromises()
     expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ tenko_kinds: ['mid'] }), 'c1')
     expect(h.list).toHaveBeenCalledTimes(2)
@@ -130,12 +140,12 @@ describe('PhoneCallHistory', () => {
   it('★ 電話の時の住所と速度を出し、押すと前後の位置を開く。位置の無い着信には出さない', async () => {
     const position = { at: '2026-12-20T16:03:00+09:00', address: '架空市1', speed: 40.4, vehicle_name: '架空 1' }
     await mount([
-      call({ position }), call({ id: 'c2', position: { ...position, speed: 0 } }), call({ id: 'c3', position: { ...position, address: null, speed: 0 } }),
+      call({ position: { ...position, address: '架空市場長崎県佐世保市架空町' } }), call({ id: 'c2', position: { ...position, speed: 0 } }), call({ id: 'c3', position: { ...position, address: null, speed: 0 } }),
       call({ id: 'c6', position: { ...position, speed: null } }),
       call({ id: 'c4', position: null }), call({ id: 'c5' }),
     ])
     const shown = w.findAll('[data-testid="phone-history-position"]')
-    expect(shown.map(p => p.text())).toEqual(['架空市1 40 km/h', '架空市1 0 km/h', '位置なし 0 km/h', '架空市1'])
+    expect(shown.map(p => p.text())).toEqual(['架空市場 長崎県 佐世保市 架空町 40 km/h', '架空市1 0 km/h', '位置なし 0 km/h', '架空市1'])
     await shown[1]!.trigger('click')
     const modal = () => w.findComponent(PhoneCallPositions)
     expect(modal().props('call').id).toBe('c2')
@@ -231,7 +241,7 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c5' }),
       call({ id: 'c6', started_at: '2026-12-20T07:59:30Z' }),
     ], [{ phone_mac: MAC, name: '本社の携帯' }])
-    expect(cells(0).slice(0, 5)).toEqual(['12/20 16:03:36', '0300000000', '架空商店折り返す', '出た', '本社の携帯'])
+    expect(cells(0).slice(0, 5)).toEqual(['12/20 16:03:36', '架空商店折り返す', '', '出た', '本社の携帯'])
     expect(cells(2).slice(1, 4)).toEqual(['番号なし', '', expect.stringContaining('不在')])
     expect(cells(2)[3]).toContain('開発用')
     expect(cells(3).slice(3, 5)).toEqual([expect.stringMatching(/出た\s*手入力/), ''])
@@ -295,17 +305,21 @@ describe('PhoneCallHistory', () => {
   it('★ 自動の行は名前とメモだけ、手入力の行は全部を書き直せる', async () => {
     await mount([
       call({ caller_name: '旧', ended_at: '2026-12-20T07:04:00Z' }),
-      call({ id: 'm1', source: 'manual', answered_at: '2026-12-20T07:03:36Z', memo: 'メモ' }),
+      call({ id: 'm1', source: 'manual', answered_at: '2026-12-20T07:03:36Z', memo: 'メモ' }), call({ id: 'c3', caller_number: null }),
     ])
     await w.findAll('[data-testid="phone-history-edit"]')[0]!.trigger('click')
     expect(find('phone-form-number').exists()).toBe(false)
+    expect(find('phone-form-number-text').text()).toBe('電話番号 0300000000')
     await find('phone-form-memo').setValue('済')
     await find('phone-history-form').trigger('submit')
     await flushPromises()
     expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ caller_name: '旧', memo: '済' }), 'c1')
     await w.findAll('[data-testid="phone-history-edit"]')[1]!.trigger('click')
+    expect(find('phone-form-number-text').exists()).toBe(false)
     expect((find('phone-form-result').element as HTMLSelectElement).value).toBe('answered')
     expect((find('phone-form-phone').element as HTMLSelectElement).value).toBe(MAC)
+    await w.findAll('[data-testid="phone-history-edit"]')[2]!.trigger('click')
+    expect(find('phone-form-number-text').text()).toBe('電話番号 番号なし')
   })
 
   it('★ 1 行ずつ消せる。確かめてから消し、失敗したら理由を出す', async () => {

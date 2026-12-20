@@ -42,7 +42,7 @@ const point = (time: string, n: number | null, extra: Partial<PhoneCallPoint> = 
 })
 const points = [
   point('15:30:00', 1),
-  point('15:50:00', 2),
+  point('15:50:00', 2, { address: '架空市場長崎県佐世保市架空町' }),
   point('16:03:00', 3, { speed: 0, state: '停車' }),
   point('16:10:00', null, { address: null, speed: null, state: null }),
   point('16:20:00', 4, { vehicle_name: '架空 2', address: null }),
@@ -77,6 +77,7 @@ describe('PhoneCallPositions', () => {
     expect(find('phone-positions-title').text()).toBe('12/20 16:03:36 の電話の前後 1 時間 架空 太郎 架空 1 → 架空 2')
     const cells = rows().map(r => r.findAll('td').map(t => t.text()))
     expect(cells[0]).toEqual(['15:30:00', '架空市1', '40 km/h', '走行'])
+    expect(cells[1]![1]).toBe('架空市場 長崎県 佐世保市 架空町')
     expect(cells[2]).toEqual(['16:03:00電話の時', '架空市3', '0 km/h', '停車'])
     expect(cells[3]).toEqual(['16:10:00', '位置なし', '', ''])
     expect(cells[4]![1]).toBe('')
