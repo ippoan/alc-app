@@ -24,15 +24,19 @@ const MUNICIPALITY = new RegExp(`^(?:${[
 ].join('|')})`)
 
 /**
- * `場所の名前 都道府県 市区町村 残り` を半角の空白で区切る。都道府県が見つからなければそのまま返す。
+ * 場所の名前と住所に分け、住所は `都道府県 市区町村 残り` を半角の空白で区切る。場所の名前が無ければ空文字。
+ * 都道府県が見つからなければ、全部をそのまま住所として返す。
  *
  * 場所の名前の側にも県名が入ることがあるので、最後の都道府県で切る。重ならないように左から探す
  * (`lastIndexOf` だと「東京都府中市」の中の「京都府」に当たる)。
  */
-export function spacedAddress(address: string): string {
-  const prefecture = [...address.matchAll(PREFECTURE)].at(-1)
-  if (!prefecture) return address
-  const after = address.slice(prefecture.index + prefecture[0].length).trimStart()
+export function splitAddress(text: string): { place: string, address: string } {
+  const prefecture = [...text.matchAll(PREFECTURE)].at(-1)
+  if (!prefecture) return { place: '', address: text }
+  const after = text.slice(prefecture.index + prefecture[0].length).trimStart()
   const municipality = MUNICIPALITY.exec(after)?.[0] ?? ''
-  return [address.slice(0, prefecture.index), prefecture[0], municipality, after.slice(municipality.length)].map(s => s.trim()).filter(Boolean).join(' ')
+  return {
+    place: text.slice(0, prefecture.index).trim(),
+    address: [prefecture[0], municipality, after.slice(municipality.length).trim()].filter(Boolean).join(' '),
+  }
 }

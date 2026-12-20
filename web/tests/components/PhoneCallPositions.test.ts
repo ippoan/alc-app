@@ -87,7 +87,8 @@ describe('PhoneCallPositions', () => {
     expect(find('phone-positions-title').text()).toBe('12/20 16:03:36 の電話の前後 1 時間 架空 太郎 架空 1 → 架空 2')
     const cells = rows().map(r => r.findAll('td').map(t => t.text()))
     expect(cells[0]).toEqual(['15:30', '架空市1', '40 km/h', '走行'])
-    expect(cells[1]![1]).toBe('架空市場 長崎県 佐世保市 架空町')
+    // 住所の下に場所の名前
+    expect(rows()[1]!.findAll('td')[1]!.findAll('span.block').map(l => l.text())).toEqual(['長崎県 佐世保市 架空町', '架空市場'])
     expect(cells[2]).toEqual(['16:03電話とほぼ同じ時刻 (1 分以内)', '架空市3', '0 km/h', '停車'])
     expect(cells[3]).toEqual(['16:10', '位置なし', '', ''])
     expect(cells[4]![1]).toBe('')

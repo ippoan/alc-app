@@ -87,6 +87,8 @@ describe('PhoneCallHistory', () => {
     const offices = rows().map(r => r.find('[data-testid="phone-history-department"]'))
     expect(offices.slice(0, 4).map(o => [o.text(), o.attributes('title')])).toEqual([['架', '架空営業所'], ['架', undefined], ['架空営業所', undefined], ['架空営業所', undefined]])
     expect(offices[4]!.exists()).toBe(false)
+    // 列の右端に寄せる
+    for (const o of offices.slice(0, 4)) expect(o.classes()).toContain('ml-auto')
   })
 
   it('★ 営業所の略称の窓を開く。保存したら着信を読み直す', async () => {
@@ -426,10 +428,12 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c4', position: null }), call({ id: 'c5' }),
     ])
     const shown = w.findAll('[data-testid="phone-history-position"]')
-    // 1 行目に住所、2 行目に速度の印と記録の時刻
+    // 住所 → 場所の名前 (在るときだけ) → 記録の時刻と速度の印
     expect(shown.map(p => p.findAll('span.block').map(l => l.text()))).toEqual([
-      ['架空市場 長崎県 佐世保市 架空町', '40 km/h (16:03 の記録)'], ['架空市1', '0 km/h (16:03 の記録)'], ['位置なし', '0 km/h (16:03 の記録)'], ['架空市1', '(16:03 の記録)'],
+      ['長崎県 佐世保市 架空町', '架空市場', '16:03 40 km/h'], ['架空市1', '16:03 0 km/h'], ['位置なし', '16:03 0 km/h'], ['架空市1', '16:03'],
     ])
+    // 電話の瞬間の位置ではないことは title に残す
+    expect(shown[0]!.attributes('title')).toContain('電話に一番近いデジタコの記録 (約 10 分おき)')
     await shown[1]!.trigger('click')
     const modal = () => w.findComponent(PhoneCallPositions)
     expect(modal().props('call').id).toBe('c2')

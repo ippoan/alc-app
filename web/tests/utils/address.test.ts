@@ -1,15 +1,15 @@
 import { describe, it, expect } from 'vitest'
-import { spacedAddress } from '~/utils/address'
+import { splitAddress } from '~/utils/address'
 
-describe('spacedAddress', () => {
-  // 期待する形から空白を抜いたものを渡す
+describe('splitAddress', () => {
+  // `場所の名前 | 住所` (場所の名前が無ければ住所だけ)。期待する形から空白と区切りを抜いたものを渡す
   it.each([
-    '架空市場 長崎県 佐世保市 干尽町',
+    '架空市場 | 長崎県 佐世保市 干尽町',
     '長崎県 佐世保市 干尽町',
     // 場所の名前の側に県・市が入る
-    '架空県トラック協会 長崎県 大村市 架空町1',
-    '福岡県トラック協会 長崎県 諫早市 架空町',
-    '長崎市架空市場 福岡県 福岡市博多区 架空1丁目',
+    '架空県トラック協会 | 長崎県 大村市 架空町1',
+    '福岡県トラック協会 | 長崎県 諫早市 架空町',
+    '長崎市架空市場 | 福岡県 福岡市博多区 架空1丁目',
     // 政令市は区まで、東京は区か市町村
     '静岡県 静岡市清水区 架空町',
     '愛知県 名古屋市中村区 架空町',
@@ -55,13 +55,14 @@ describe('spacedAddress', () => {
     '長崎県 架空',
     '長崎県',
   ])('★ %s', (expected) => {
-    expect(spacedAddress(expected.replaceAll(' ', ''))).toBe(expected)
+    const [address, place = ''] = expected.split(' | ').reverse()
+    expect(splitAddress(expected.replace(/[ |]/g, ''))).toEqual({ place, address })
     // もう区切ってあるものは変えない
-    expect(spacedAddress(expected)).toBe(expected)
+    expect(splitAddress(`${place} ${address}`)).toEqual({ place, address })
   })
 
-  it('都道府県が見つからない文字は、そのまま返す', () => {
-    expect(spacedAddress('架空市1')).toBe('架空市1')
-    expect(spacedAddress('')).toBe('')
+  it('都道府県が見つからない文字は、全部を住所として返す', () => {
+    expect(splitAddress('架空市1')).toEqual({ place: '', address: '架空市1' })
+    expect(splitAddress('')).toEqual({ place: '', address: '' })
   })
 })
