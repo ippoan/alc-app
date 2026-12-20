@@ -87,7 +87,8 @@ describe('PhoneCallPositions', () => {
     expect(find('phone-positions-title').text()).toBe('12/20 16:03:36 の電話の前後 1 時間 架空 太郎 架空 1 → 架空 2')
     const cells = rows().map(r => r.findAll('td').map(t => t.text()))
     expect(cells[0]).toEqual(['15:30', '架空市1', '40 km/h', '走行'])
-    expect(cells[1]![1]).toBe('架空市場 長崎県 佐世保市 架空町')
+    // 住所の下に場所の名前
+    expect(rows()[1]!.findAll('td')[1]!.findAll('span.block').map(l => l.text())).toEqual(['長崎県 佐世保市 架空町', '架空市場'])
     expect(cells[2]).toEqual(['16:03電話とほぼ同じ時刻 (1 分以内)', '架空市3', '0 km/h', '停車'])
     expect(cells[3]).toEqual(['16:10', '位置なし', '', ''])
     expect(cells[4]![1]).toBe('')
@@ -183,6 +184,20 @@ describe('PhoneCallPositions', () => {
     expect(find('phone-positions-map-error').exists()).toBe(true)
     expect(rows()).toHaveLength(6)
     expect(h.createMap).not.toHaveBeenCalled()
+  })
+
+  it('★ A でも閉じる。押しっぱなし・Ctrl などと一緒・開くのに使われた A では閉じない', async () => {
+    await mount()
+    const press = (init: KeyboardEventInit, used = false) => {
+      const e = new KeyboardEvent('keydown', { code: 'KeyA', cancelable: true, ...init })
+      if (used) e.preventDefault()
+      document.dispatchEvent(e)
+    }
+    for (const init of [{ repeat: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }]) press(init)
+    press({}, true)
+    expect(w.emitted('close')).toBeUndefined()
+    press({ key: 'Process' })
+    expect(w.emitted('close')).toHaveLength(1)
   })
 
   it('閉じるボタン・背景・Esc で閉じる。読み込みの途中に閉じたら地図を作らない', async () => {
