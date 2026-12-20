@@ -346,6 +346,99 @@ describe('PhoneCallHistory', () => {
     expect(ids()).toEqual(['10:00', '14:00'])
   })
 
+  describe('未登録の着信だけに絞る', () => {
+    const toggle = () => find('phone-unregistered-toggle')
+    const empty = () => find('phone-history-unregistered-empty')
+    /** 太郎・未登録・商店・番号なし・未登録 (名前だけ書いた)・商店 */
+    const mixed = () => [
+      taro, {}, shop, { caller_number: null, caller_name: '非通知' }, { caller_number: '0300000009', caller_name: '折り返し待ち' }, shop,
+    ].map((extra, i) => call({ id: `c${i}`, started_at: `2026-12-20T0${6 - i}:00:00Z`, tenko_kinds: [], ...extra }))
+    const reload = async (calls: unknown[]) => {
+      h.list.mockResolvedValue({ calls, phones: [] })
+      vi.advanceTimersByTime(60_000)
+      await flushPromises()
+    }
+
+    it('★ 件数を出し、押すと「電話帳に登録」の出る着信だけ、もう一度で戻る。社員・電話帳・番号なしは入らない。並べ替え・何回目かは効いたまま', async () => {
+      await mountTable(mixed())
+      const all = ids()
+      const before = nths()
+      expect([toggle().text(), toggle().attributes('aria-pressed')]).toEqual(['未登録 (2)', 'false'])
+      await clickOn(toggle().element)
+      expect([toggle().text(), toggle().attributes('aria-pressed')]).toEqual(['未登録 (2)', 'true'])
+      expect(toggle().classes()).toContain('bg-blue-600')
+      expect(ids()).toEqual(['14:00', '11:00'])
+      expect(rows().every(r => r.find('[data-testid="phone-history-book-add"]').exists())).toBe(true)
+      expect(nths()).toEqual({ '14:00': before['14:00'], '11:00': before['11:00'] })
+      await clickOn(find('phone-history-sort-time').element)
+      expect(ids()).toEqual(['11:00', '14:00'])
+      await clickOn(find('phone-history-sort-time').element)
+      await clickOn(toggle().element)
+      expect([ids(), toggle().attributes('aria-pressed')]).toEqual([all, 'false'])
+    })
+
+    it('★ 名前の絞り込みとは切り替わる', async () => {
+      await mountTable(mixed())
+      await clickOn(only(0).element)
+      expect(filter().exists()).toBe(true)
+      await clickOn(toggle().element)
+      expect([ids(), filter().exists()]).toEqual([['14:00', '11:00'], false])
+      await clickOn(only(1).element)
+      expect([ids(), toggle().attributes('aria-pressed')]).toEqual([['11:00'], 'false'])
+      expect(filter().text()).toContain('折り返し待ち の着信だけ (1 件)')
+      // 戻すと全部が出る (未登録には戻らない)
+      await clickOn(only(0).element)
+      expect(rows()).toHaveLength(6)
+    })
+
+    it('★ 絞った中で ↑↓ と S が動く。絞る・戻すと、選んでいる行が見える所までスクロールする', async () => {
+      await mountTable(mixed())
+      await clickOn(toggle().element)
+      await clickOn(rows()[0]!.element)
+      await press('KeyS')
+      expect(selectedRows()).toEqual([1])
+      await press('ArrowUp')
+      expect(selectedRows()).toEqual([0])
+      await press('ArrowDown')
+      await press('KeyS')
+      expect(h.save.mock.calls.map(([, id]) => id)).toEqual(['c1', 'c4'])
+      const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+      await clickOn(toggle().element)
+      await nextTick()
+      expect(selectedRows()).toEqual([4])
+      expect(spy.mock.contexts).toEqual([rows()[4]!.element])
+      spy.mockRestore()
+    })
+
+    it('★ 登録・結び付けをした着信は読み直しで消え、0 件なら文を出す。押したまま戻せて、次の着信が入れば表に出る', async () => {
+      await mountTable(mixed())
+      await clickOn(toggle().element)
+      await clickOn(rows()[0]!.element)
+      const one = mixed().map(c => c.id === 'c1' ? { ...c, book_name: '架空 工業' } : c)
+      const none = one.map(c => c.id === 'c4' ? { ...c, ...taro } : c)
+      await reload(one)
+      expect([ids(), toggle().text(), empty().exists()]).toEqual([['11:00'], '未登録 (1)', false])
+      await reload(none)
+      expect([rows().length, toggle().text(), empty().text()]).toEqual([0, '未登録 (0)', '未登録の着信はありません'])
+      expect(find('phone-history-empty').exists()).toBe(false)
+      await reload(one)
+      expect(ids()).toEqual(['11:00'])
+      await reload(none)
+      await clickOn(toggle().element)
+      expect([rows().length, empty().exists()]).toEqual([6, false])
+      await clickOn(toggle().element)
+      expect(empty().exists()).toBe(true)
+    })
+
+    it('★ 開き直したら全部が出る', async () => {
+      await mountTable(mixed())
+      await clickOn(toggle().element)
+      w.unmount()
+      await mountTable(mixed())
+      expect([rows().length, toggle().attributes('aria-pressed')]).toEqual([6, 'false'])
+    })
+  })
+
   it('★ 戻した・並べ替えた後は、選んでいる行が見える所までスクロールする。選んでいなければ動かさず、選びもしない', async () => {
     await mountTable(people())
     const scrolled: string[] = []
@@ -996,6 +1089,21 @@ describe('PhoneCallHistory', () => {
       expect(rows()).toHaveLength(4)
       await find('phone-history-sort-caller').trigger('click')
       expect(rows().map(r => r.text().includes('次郎'))).toEqual([true, true, false, false])
+    })
+
+    it('★ 「未登録」に測定の行は入らず、件数にも数えない。着信が無く測定だけでも、押せて戻せる', async () => {
+      measures.rows.value = [measure(), measure({ id: 'legacy a', source: 'legacy', employee_id: null, employee_name: null, employee_code: null })]
+      await mount([call()])
+      const toggle = () => find('phone-unregistered-toggle')
+      expect([rows().length, toggle().text()]).toEqual([3, '未登録 (1)'])
+      await toggle().trigger('click')
+      expect([rows().length, find('phone-measure-alcohol').exists()]).toEqual([1, false])
+      w.unmount()
+      await mount()
+      await toggle().trigger('click')
+      expect([rows().length, find('phone-history-unregistered-empty').exists()]).toEqual([0, true])
+      await toggle().trigger('click')
+      expect(rows()).toHaveLength(2)
     })
 
     it('★ ↑↓ と S・D・F は測定の行でも効き、測定の保存のしかたで残す。A では何も開かない', async () => {

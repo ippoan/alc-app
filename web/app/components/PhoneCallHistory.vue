@@ -8,6 +8,7 @@
  * - 社員の決まっていない番号には、LINE WORKS に在るかを名前の下に出す。直し方はマウスを載せると出る
  * - LINE WORKS に 1 人だけ在る番号は、行の「社員と結び付ける」で、その場で社員を選べる (`PhoneCallLinkModal`)
  * - 名前 (名前が無ければ番号) を押すと、その人の着信だけに絞る。もう一度押すか「すべて表示」で戻る
+ * - 「未登録」を押すと、社員でも電話帳でもない番号の着信だけに絞る (名前の絞り込みとは同時に掛けない。この PC には覚えない)
  * - 見出しの「着信時刻」「相手・メモ」を押すと並べ替える。人の並びでは同じ人が続く
  * - 着信時刻の月日の右に、その人のその日の何回目の着信かを出す (`PhoneCallNth`)
  * - 「今すぐ取得」で、携帯の中の履歴を読ませる (携帯の橋渡しをつないだ PC でなくてもよい。`usePhoneHistoryRead`)
@@ -194,11 +195,16 @@ const all = computed<(PhoneCall | MeasureRow)[]>(() => measureRows.value.length
   : calls.value)
 /** 絞っている人の着信。押した着信が消えた・番号が無くなったときは絞っていない */
 const only = computed(() => all.value.find(c => c.id === onlyId.value && callerKey(c)))
+/** 社員でも電話帳でもない番号の着信か (行に「電話帳に登録」が出る着信) */
+const isUnregistered = (c: PhoneCall): c is PhoneCall & { caller_number: string } => !!c.caller_number && !c.employee_id && !c.book_name
+const unregistered = computed(() => calls.value.filter(isUnregistered))
+/** 未登録の着信だけに絞っているか */
+const unregisteredOnly = ref(false)
 const sort = ref<{ by: 'time' | 'caller', descending: boolean }>({ by: 'time', descending: true })
 /** 表に出す行 (`all` は新しい順) */
 const shown = computed(() => {
   const key = only.value && callerKey(only.value)
-  const list = key ? all.value.filter(c => callerKey(c) === key) : all.value
+  const list = unregisteredOnly.value ? unregistered.value : key ? all.value.filter(c => callerKey(c) === key) : all.value
   if (sort.value.by === 'caller') return sortByCaller(list, sort.value.descending)
   return sort.value.descending ? list : [...list].reverse()
 })
@@ -221,9 +227,20 @@ function nameButton(c: PhoneCall) {
   }
 }
 
-/** 絞っていなければその人に絞り、絞っていれば戻す */
+/** 絞っていなければその人に絞り、絞っていれば戻す。未登録の絞り込みは解く */
 function filterBy(c: PhoneCall | MeasureRow) {
-  void rearrange(() => { onlyId.value = only.value ? null : c.id })
+  void rearrange(() => {
+    onlyId.value = only.value ? null : c.id
+    unregisteredOnly.value = false
+  })
+}
+
+/** 未登録の着信だけに絞る・戻す。人の絞り込みは解く */
+function toggleUnregistered() {
+  void rearrange(() => {
+    unregisteredOnly.value = !unregisteredOnly.value
+    onlyId.value = null
+  })
 }
 
 function showAll() {
@@ -425,6 +442,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
       <div class="flex flex-wrap justify-end gap-2 text-xs">
         <template v-if="!collapsed && !form">
           <button class="px-2 py-1 rounded border" :class="measuresOn ? 'border-blue-600 bg-blue-600 text-white' : 'hover:bg-gray-100'" :aria-pressed="measuresOn" title="検知器の測定を、着信と一緒に時刻の順に出します" data-testid="phone-measures-toggle" @click="toggleMeasures">検知器</button>
+          <button class="px-2 py-1 rounded border" :class="unregisteredOnly ? 'border-blue-600 bg-blue-600 text-white' : 'hover:bg-gray-100'" :aria-pressed="unregisteredOnly" title="社員でも電話帳でもない番号の着信だけを出します" data-testid="phone-unregistered-toggle" @click="toggleUnregistered">未登録 ({{ unregistered.length }})</button>
           <button v-if="measuresOn" class="px-2 py-1 rounded border hover:bg-gray-100 disabled:opacity-50" :disabled="legacyLoading" data-testid="phone-measures-update" @click="measures.update()">{{ legacyLoading ? '旧検知機を読み込み中…' : '検知器を更新' }}</button>
           <button class="px-2 py-1 rounded border hover:bg-gray-100" data-testid="phone-book-open" @click="book = {}">電話帳</button>
           <button class="px-2 py-1 rounded border hover:bg-gray-100" data-testid="office-short-open" @click="officesOpen = true">営業所の略称</button>
@@ -510,6 +528,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
         <button type="button" class="ml-2 rounded border bg-white px-2 py-0.5 hover:bg-gray-100" data-testid="phone-history-show-all" @click="showAll">すべて表示</button>
       </p>
       <p v-if="all.length === 0" class="px-4 py-6 text-center text-sm text-gray-400" data-testid="phone-history-empty">{{ loaded ? '着信はまだありません' : error ? '' : noKey ? 'この PC では表示できません' : '読み込み中…' }}</p>
+      <p v-else-if="shown.length === 0" class="px-4 py-6 text-center text-sm text-gray-400" data-testid="phone-history-unregistered-empty">未登録の着信はありません</p>
       <div v-else ref="tableBox" class="overflow-auto -outline-offset-2" :class="scrollClass" :tabindex="markable ? 0 : undefined" data-testid="phone-history-scroll" @keydown="onTableKeydown">
         <!-- 枠の幅に収める (横にスクロールさせない): 列の余白を詰め、印とボタンは行の高さ (4 行分) の中で縦に積む -->
         <table class="w-full text-sm whitespace-nowrap">
@@ -570,7 +589,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                   <button v-if="c.phone_mac" class="w-max max-w-24 whitespace-normal break-words text-left rounded px-1.5 py-0.5 font-medium hover:underline" :class="phoneColor(c.phone_mac)" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
                 </td>
                 <td class="py-2 px-1.5 text-right text-xs">
-                  <button v-if="c.caller_number && !c.employee_id && !c.book_name" class="mb-1 ml-auto block px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-book-add" @click="book = { initial: { number: c.caller_number, name: c.caller_name ?? '' } }">電話帳に登録</button>
+                  <button v-if="isUnregistered(c)" class="mb-1 ml-auto block px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-book-add" @click="book = { initial: { number: c.caller_number, name: c.caller_name ?? '' } }">電話帳に登録</button>
                   <button class="px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-edit" @click="openForm(c)">編集</button>
                   <button class="ml-1 px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50" data-testid="phone-history-delete" @click="remove(c)">削除</button>
                 </td>
