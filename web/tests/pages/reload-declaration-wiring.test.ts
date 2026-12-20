@@ -79,6 +79,7 @@ const MANAGER_TABS: Record<string, Row> = {
   license: { components: ['LicenseRegistration'], declares: null, reason: '登録' },
   tenko: { components: ['TenkoSettingsToggle', 'TenkoUnconfirmedInterrupts', 'TenkoDashboardSummary', 'HubMeasurementsViewer'], declares: null, reason: '判定・設定の入力' },
   phone_calls: { components: ['PhoneCallHistory'], declares: null, reason: '手入力の途中' },
+  tenko_sheet: { components: ['TenkoSheetView'], declares: null, reason: '照合した表と、出した写しの一覧' },
   remote_tenko: { components: ['TenkoRemoteAdminView'], declares: 'safe', by: 'TenkoRemoteAdminView' },
   screen_share: { components: ['ScreenShareAdminView'], declares: null, reason: '視聴' },
   schedules: { components: ['TenkoScheduleManager'], declares: null, reason: '編集' },

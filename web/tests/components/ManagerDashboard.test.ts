@@ -100,7 +100,7 @@ describe('ManagerDashboard — IT点呼 の受け画面はここには無い (�
 // ここでは絞らずに全部のタブのボタンを集めて、並びを完全一致で固定する
 describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
   const TABS_BEFORE = [
-    '乗務員', '免許証', '点呼', '遠隔点呼', '電話の着信', '画面共有', '予定管理',
+    '乗務員', '免許証', '点呼', '遠隔点呼', '電話の着信', '点呼簿 (Excel)', '画面共有', '予定管理',
     '健康基準', '故障記録', '携行品', '労働時間', 'タイムカード', 'デバイス管理',
     'カメラ一覧', '拠点カメラの録画', '録画データの取り出し', '同意の記録', '認証の履歴', '通知メール',
   ]
@@ -135,7 +135,7 @@ describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
   it.each([
     ['印なし', false],
     ['印あり', true],
-  ])('★ %s: 全部のタブは既存の 19 個 (最後が「通知メール」) のあとに「IT点呼 の手順」が 1 つ (計 20、IT点呼 は無い)', async (_name, marked) => {
+  ])('★ %s: 全部のタブは既存の 20 個 (最後が「通知メール」) のあとに「IT点呼 の手順」が 1 つ (計 21、IT点呼 は無い)', async (_name, marked) => {
     if (marked) noteDeviceToken('manager-device', devDeviceJwt('dev-manager'))
     const wrapper = await mountDashboard()
     expect(allTabLabels(wrapper)).toEqual([...TABS_BEFORE, GUIDE_LABEL])
@@ -153,6 +153,15 @@ describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
     await wrapper.findAll('button').find(b => b.text() === GUIDE_LABEL)!.trigger('click')
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-testid="it-guide"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('「点呼簿 (Excel)」を押すと TenkoSheetView が出る', async () => {
+    const wrapper = await mountDashboard()
+    expect(wrapper.find('[data-testid="tenko-sheet"]').exists()).toBe(false)
+    await wrapper.findAll('button').find(b => b.text() === '点呼簿 (Excel)')!.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="tenko-sheet"]').exists()).toBe(true)
     wrapper.unmount()
   })
 

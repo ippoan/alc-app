@@ -57,6 +57,18 @@ describe('フォルダ', () => {
     await expect(pickConfigDir()).rejects.toThrow('だめ')
   })
 
+  it('読み取りだけで選び、読み取りの許可だけを求められる (点呼簿の Excel)', async () => {
+    const dir = new FakeDir('x')
+    const pick = w.showDirectoryPicker = vi.fn(async () => dir)
+    await pickConfigDir()
+    await pickConfigDir('other', 'read')
+    expect(pick.mock.calls).toEqual([[{ id: 'it-server', mode: 'readwrite' }], [{ id: 'other', mode: 'read' }]])
+    const query = vi.spyOn(dir, 'queryPermission').mockResolvedValue('prompt')
+    const request = vi.spyOn(dir, 'requestPermission')
+    expect(await allowConfigDir(asDir(dir), 'read')).toBe(true)
+    expect([query.mock.calls, request.mock.calls]).toEqual([[[{ mode: 'read' }]], [[{ mode: 'read' }]]])
+  })
+
   it('選んだフォルダを覚える', async () => {
     expect(await loadConfigDir()).toBeUndefined()
     await saveConfigDir({ name: 'Server' } as ConfigDir)

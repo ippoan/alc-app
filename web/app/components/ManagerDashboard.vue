@@ -2,7 +2,7 @@
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import type { DevAxisBanner } from '~/components/DevAxisToggle.vue'
 
-type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'phone_calls' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail'
+type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'phone_calls' | 'tenko_sheet' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail'
 
 const props = defineProps<{
   initialTab?: string
@@ -20,6 +20,8 @@ const tabs: { key: TabKey, label: string }[] = [
   { key: 'remote_tenko', label: '遠隔点呼' },
   // 携帯への電話の着信履歴 (点呼受付の画面と同じ表)
   { key: 'phone_calls', label: '電話の着信' },
+  // この PC に在る点呼記録簿の Excel の行の順に、電話の始業・中間・終業を並べる
+  { key: 'tenko_sheet', label: '点呼簿 (Excel)' },
   { key: 'screen_share', label: '画面共有' },
   { key: 'schedules', label: '予定管理' },
   { key: 'baselines', label: '健康基準' },
@@ -94,7 +96,7 @@ const { devAxis } = useAdminDevAxis()
  * 開発用を選んでいても帯を「このタブは本番の記録です」にする (メールの宛先の編集は本番に書かれる)。
  * 予定管理は開発用のときログインの鍵で開発用の予定を読み書きするので入れない (api.ts の scheduleScope)
  */
-const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'cam_live', 'cam_clips', 'legacy_alc', 'auth_log', 'alert_mail']
+const PROD_ONLY_TABS: readonly TabKey[] = ['employees', 'tenko_sheet', 'cam_live', 'cam_clips', 'legacy_alc', 'auth_log', 'alert_mail']
 /**
  * 開発用を選んでいるときの帯の種類。健康基準は本番と開発用で共通の表 (api.ts の健康基準の口は
  * X-Dev-Axis を付けない)、予定管理は開発用の予定を読み書きできる (api.ts の scheduleScope)
@@ -159,6 +161,8 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
       <div v-if="activeTab === 'phone_calls'">
         <PhoneCallHistory />
       </div>
+
+      <TenkoSheetView v-if="activeTab === 'tenko_sheet'" />
 
       <div v-if="activeTab === 'screen_share'">
         <ScreenShareAdminView />

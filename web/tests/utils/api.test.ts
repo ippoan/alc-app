@@ -4339,6 +4339,7 @@ describe.skipIf(isLive)('点呼の営業所', () => {
     const item = { ...call, answered: true }
     const cases: [() => Promise<unknown>, string, string | undefined, unknown][] = [
       [() => listPhoneCalls(200), 'phone-calls?limit=200', undefined, undefined],
+      [() => listPhoneCalls(1000, { from: '2026-12-01T00:00:00Z', to: '2026-12-02T00:00:00Z' }), 'phone-calls?limit=1000&from=2026-12-01T00%3A00%3A00Z&to=2026-12-02T00%3A00%3A00Z', undefined, undefined],
       [() => putPhoneCall('c1', call), 'phone-calls/c1', 'PUT', call],
       [() => relinkPhoneCalls(), 'phone-calls/history', 'POST', { relink: true }],
       [() => sendPhoneHistory('02:00:00:00:00:0a', [item]), 'phone-calls/history', 'POST', { phone_mac: '02:00:00:00:00:0a', calls: [item] }],

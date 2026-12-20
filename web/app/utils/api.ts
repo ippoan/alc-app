@@ -2550,9 +2550,12 @@ export async function recordSeatManagerChange(
 
 const PHONE_CALLS_PATH = '/api/tenko/phone-calls'
 
-/** 着信履歴 (新しい順) と、携帯の名前、デジタコの一番新しい記録の時刻 (記録が無ければ null。古いサーバーの応答には無い) */
-export async function listPhoneCalls(limit: number): Promise<{ calls: PhoneCall[], phones: PhoneCallPhone[], dtako_updated_at?: string | null }> {
-  return request(`${PHONE_CALLS_PATH}?limit=${limit}`, {}, 'manager-device')
+/**
+ * 着信履歴 (新しい順) と、携帯の名前、デジタコの一番新しい記録の時刻 (記録が無ければ null。古いサーバーの応答には無い)。
+ * `range` は鳴り始めの時刻 (ISO) の `from` 以上・`to` 未満。`limit` は 1000 まで
+ */
+export async function listPhoneCalls(limit: number, range?: { from: string, to: string }): Promise<{ calls: PhoneCall[], phones: PhoneCallPhone[], dtako_updated_at?: string | null }> {
+  return request(`${PHONE_CALLS_PATH}?${new URLSearchParams({ limit: String(limit), ...range })}`, {}, 'manager-device')
 }
 
 /** 自動の 1 件を残す (同じ id で、分かったことが増えるたびに送る) */

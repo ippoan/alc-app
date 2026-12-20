@@ -20,13 +20,16 @@ const STORE = 'handles'
 const DIR_KEY = 'config-dir'
 
 type Bytes = Uint8Array<ArrayBuffer>
-type Permission = { mode: 'readwrite' }
-export type ConfigDir = FileSystemDirectoryHandle & {
-  queryPermission(o: Permission): Promise<PermissionState>
-  requestPermission(o: Permission): Promise<PermissionState>
+type Mode = 'read' | 'readwrite'
+/** 許可を確かめられるハンドル (ファイルかフォルダ) */
+export interface PermissionHandle {
+  queryPermission(o: { mode: Mode }): Promise<PermissionState>
+  requestPermission(o: { mode: Mode }): Promise<PermissionState>
+}
+export type ConfigDir = FileSystemDirectoryHandle & PermissionHandle & {
   keys(): AsyncIterable<string>
 }
-type Picker = (o: { id: string, mode: 'readwrite' }) => Promise<ConfigDir>
+type Picker = (o: { id: string, mode: Mode }) => Promise<ConfigDir>
 
 // --- ini (バイトのまま) ---
 
@@ -88,25 +91,31 @@ async function withStore<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => 
   }
 }
 
-export const loadConfigDir = () => withStore<ConfigDir | undefined>('readonly', s => s.get(DIR_KEY))
-export const saveConfigDir = (dir: ConfigDir) => withStore('readwrite', s => s.put(dir, DIR_KEY))
+/** ハンドル (かその配列) を、鍵を付けてブラウザに覚える。点呼簿の Excel の登録 (`tenko-sheet.ts`) も使う */
+export const loadHandle = <T>(key: string) => withStore<T | undefined>('readonly', s => s.get(key))
+export const saveHandle = (value: unknown, key: string) => withStore('readwrite', s => s.put(value, key))
+export const loadConfigDir = () => loadHandle<ConfigDir>(DIR_KEY)
+export const saveConfigDir = (dir: ConfigDir) => saveHandle(dir, DIR_KEY)
 
-/** フォルダを選ぶ。やめたら null */
-export async function pickConfigDir(): Promise<ConfigDir | null> {
+/** 選ぶ窓を開く。やめたら null */
+export async function orNullIfAborted<T>(pick: () => Promise<T>): Promise<T | null> {
   try {
-    return await picker()!({ id: 'it-server', mode: 'readwrite' })
+    return await pick()
   } catch (e) {
     if ((e as Error).name === 'AbortError') return null
     throw e
   }
 }
 
-export const isConfigDirAllowed = async (dir: ConfigDir) =>
-  await dir.queryPermission({ mode: 'readwrite' }) === 'granted'
+/** フォルダを選ぶ。やめたら null。`id` はブラウザが前に開いた場所を覚える単位 */
+export const pickConfigDir = (id = 'it-server', mode: Mode = 'readwrite') => orNullIfAborted(() => picker()!({ id, mode }))
+
+export const isConfigDirAllowed = async (dir: PermissionHandle, mode: Mode = 'readwrite') =>
+  await dir.queryPermission({ mode }) === 'granted'
 
 /** 許可を求める。ブラウザはボタンを押した直後にしか確認を出せないので、押したら最初に呼ぶ */
-export const allowConfigDir = async (dir: ConfigDir) =>
-  await isConfigDirAllowed(dir) || await dir.requestPermission({ mode: 'readwrite' }) === 'granted'
+export const allowConfigDir = async (dir: PermissionHandle, mode: Mode = 'readwrite') =>
+  await isConfigDirAllowed(dir, mode) || await dir.requestPermission({ mode }) === 'granted'
 
 async function read(dir: FileSystemDirectoryHandle, name: string): Promise<Bytes | null> {
   try {
