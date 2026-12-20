@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { nthCallsOfDay } from '~/utils/phone-call-nth'
+import { callName, nthCallsOfDay, sortByCaller } from '~/utils/phone-call-nth'
 import type { PhoneCall } from '~/types'
 
 let id = 0
@@ -61,5 +61,47 @@ describe('nthCallsOfDay', () => {
   it('同じ時刻なら、一覧で下に在る方を先に数える。並びが時刻の順でなくても合う', () => {
     expect(nth([call('20T09:00:00'), call('20T09:00:00')])).toEqual([1, '新 2'])
     expect(nth([call('20T12:00:00'), call('20T09:00:00')])).toEqual(['新 2', 1])
+  })
+})
+
+describe('callName', () => {
+  it('★ 社員 → 人が書いた名前 → 電話帳 → 番号の順。どれも無ければ「番号なし」', () => {
+    const names = { employee_name: '架空 太郎', caller_name: '折り返し待ち', book_name: '架空 商店' }
+    expect([
+      names, { ...names, employee_name: null }, { book_name: '架空 商店' }, {}, { caller_number: null },
+    ].map(extra => callName(call('20T09:00:00', extra)))).toEqual(['架空 太郎', '折り返し待ち', '架空 商店', '0300000000', '番号なし'])
+  })
+})
+
+describe('sortByCaller', () => {
+  /** 新しい順に渡し、渡した番目で答える */
+  const order = (extras: Partial<PhoneCall>[], descending = false) => {
+    const calls = extras.map((extra, i) => call(`20T${20 - i}:00:00`, extra))
+    return sortByCaller(calls, descending).map(c => calls.indexOf(c))
+  }
+  const taro = { employee_id: 'e1', employee_name: 'Bさん' }
+
+  it('★ 名前の順にまとめ、同じ社員は番号が違っても続く。降順でも 1 人の中は新しい順', () => {
+    const list = [taro, { caller_number: '1', caller_name: 'Cさん' }, { caller_number: '2', book_name: 'Aさん' }, { ...taro, caller_number: '3' }]
+    expect(order(list)).toEqual([2, 0, 3, 1])
+    expect(order(list, true)).toEqual([1, 0, 3, 2])
+  })
+
+  it('★ 1 件だけ名前を書いた番号でも離れない。その人の一番新しい着信の名前で比べる', () => {
+    const b = { caller_number: '2', caller_name: 'B' }
+    expect(order([{ caller_number: '1' }, b, { caller_number: '1', caller_name: 'Z' }])).toEqual([0, 2, 1])
+    expect(order([{ caller_number: '1', caller_name: 'Z' }, b, { caller_number: '1' }])).toEqual([1, 0, 2])
+  })
+
+  it('★ 同じ名前の別の人は混ざらない', () => {
+    const same = (n: string) => ({ caller_number: n, caller_name: '架空' })
+    expect(order([same('2'), same('1'), same('2'), same('1')])).toEqual([1, 3, 0, 2])
+    expect(order([same('2'), same('1'), same('2'), same('1')], true)).toEqual([0, 2, 1, 3])
+  })
+
+  it('★ 番号の無い着信は、名前が在っても、昇順でも降順でも最後', () => {
+    const list = [{ caller_number: null }, { caller_number: '1', caller_name: 'B' }, { caller_number: null, caller_name: 'A' }, { caller_number: '2', caller_name: 'C' }]
+    expect(order(list)).toEqual([1, 3, 0, 2])
+    expect(order(list, true)).toEqual([3, 1, 0, 2])
   })
 })
