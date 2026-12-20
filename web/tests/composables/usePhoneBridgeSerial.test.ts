@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { takeDiagOutbox } from '~/utils/serialDiagLog'
 import { FRAME, PHONE_COMMAND, PhoneFrameParser, encodeFrame, type PhoneFrame } from '~/utils/phone-bridge-frame'
 import { PHONE_HISTORY_INTERVAL_MS, PHONE_HISTORY_QUICK_MS, PHONE_HISTORY_RETRY_MS, PHONE_HISTORY_STALL_MS, PHONE_VERSION_WAIT_MS, type PhoneCallRecord } from '~/composables/usePhoneBridgeSerial'
 
@@ -446,6 +447,7 @@ describe('usePhoneBridgeSerial', () => {
       await flush()
       expect(got).toEqual([[MAC_TEXT, [item('0300000000', true), item(null, false)]]])
       expect(progress).toEqual([{ state: 'reading', left: 1 }, { state: 'done', failed: 1 }])
+      expect(state().results).toEqual({ [MAC_TEXT]: { code: 0, count: 2 }, '02:00:00:00:00:0b': { code: 5, count: 0 } })
       expect(state().isReading).toBe(false)
     })
 
@@ -506,6 +508,18 @@ describe('usePhoneBridgeSerial', () => {
       expect(bridge.readHistory(key, null)).toBe('busy')
       expect(bridge.readHistory(key, '02:00:00:00:00:0f')).toBe('none')
       expect(bridge.readHistory(99, null)).toBe('none')
+    })
+
+    it('★ 結果の番号と、ESP32 の履歴の行は、遠隔で読める診断ログへ送る', async () => {
+      const { dev } = await connected()
+      dev.send(FRAME.LOG, Uint8Array.from(ascii('I (100) history: connected 0, reason 0x04\r\n')))
+      dev.send(FRAME.LOG, Uint8Array.from(ascii('I (101) hfp: other\r\n')))
+      dev.event(11, 4, 0, 0, ...MAC, 0)
+      await flush()
+      const sent = takeDiagOutbox().join('\n')
+      expect(sent).toContain('history: connected 0, reason 0x04')
+      expect(sent).toContain('history result=4 items=0 left=0')
+      expect(sent).not.toContain('hfp: other')
     })
 
     it('知らせが途切れた・抜かれたら、読み取りは失敗で終わる', async () => {

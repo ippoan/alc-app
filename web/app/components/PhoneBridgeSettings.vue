@@ -9,7 +9,7 @@ import type { PhoneCallPhone } from '~/types'
 
 const WRITE_PAGE = 'https://ippoan.github.io/hfp-webrtc-bridge/'
 
-const { enabled, bridges, setEnabled, requestPort, pair, cancelPair, setLive, removePhone } = usePhoneBridgeSerial()
+const { enabled, bridges, setEnabled, requestPort, pair, cancelPair, setLive, removePhone, readHistory } = usePhoneBridgeSerial()
 
 /** 携帯に付けた名前 (着信履歴の表で付ける)。読めなければ MAC アドレスで出す */
 const names = ref<PhoneCallPhone[]>([])
@@ -21,6 +21,18 @@ const phoneName = (mac: string) => names.value.find(p => p.phone_mac === mac)?.n
 function statusText(b: Readonly<PhoneBridge>): string {
   if (b.isPairing) return '携帯の登録を待っています (携帯の Bluetooth の設定で HFP-Bridge を選び、連絡先と通話履歴を許可する)'
   return b.phones.length ? `登録済みの携帯 ${b.phones.length} 台` : '携帯が登録されていません'
+}
+
+/** 携帯が断った (許可していない): 認証の失敗・401・403 に当たる番号 */
+const REFUSED = [0x06, 0xC1, 0xC3]
+/** その携帯の最後の読み取りの結果 */
+function resultText(b: Readonly<PhoneBridge>, mac: string): string {
+  const r = b.results[mac]
+  if (!r) return ''
+  if (r.code === 0) return r.count ? `${r.count} 件読めました` : '0 件でした。携帯で電話帳へのアクセスを許可しているか確かめてください'
+  return REFUSED.includes(r.code)
+    ? `携帯に断られました。電話帳へのアクセスを許可してください (番号 ${r.code})`
+    : `読めませんでした。携帯を近づけ、Bluetooth がオンか確かめてください (番号 ${r.code})`
 }
 
 function onRemove(b: Readonly<PhoneBridge>, mac: string) {
@@ -80,7 +92,9 @@ function onRemove(b: Readonly<PhoneBridge>, mac: string) {
                 <input type="checkbox" :checked="b.liveMac === mac" data-testid="phone-bridge-live" @change="setLive(b.key, ($event.target as HTMLInputElement).checked ? mac : null)">
                 着信をすぐ受ける{{ b.liveMac === mac ? (b.isPhoneConnected ? ' (つながっています)' : ' (つないでいます)') : '' }}
               </label>
+              <button class="px-2 py-1 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="b.isReading || b.callState !== 'idle'" data-testid="phone-bridge-read" @click="readHistory(b.key, mac)">{{ b.isReading ? '取得中…' : '取得' }}</button>
               <button class="px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50" data-testid="phone-bridge-remove" @click="onRemove(b, mac)">削除</button>
+              <p v-if="resultText(b, mac)" class="w-full text-gray-500" data-testid="phone-bridge-result">{{ resultText(b, mac) }}</p>
             </div>
             <p v-if="b.phones.length" class="text-xs text-gray-400">「着信をすぐ受ける」は ESP32 1 台につき 1 台だけ。鳴った時に知らせ、席から出られます</p>
           </template>

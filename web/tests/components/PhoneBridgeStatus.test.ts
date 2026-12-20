@@ -8,12 +8,12 @@ import PhoneBridgeSettings from '~/components/PhoneBridgeSettings.vue'
 const MAC = '02:00:00:00:00:0a'
 const MAC2 = '02:00:00:00:00:0b'
 const bridge = (extra = {}) => ({
-  key: 1, phones: [MAC], liveMac: null as string | null, isOutdated: false, isReading: false, phoneMac: null as string | null,
+  key: 1, phones: [MAC], liveMac: null as string | null, isOutdated: false, isReading: false, results: {} as Record<string, { code: number, count: number }>, phoneMac: null as string | null,
   isPhoneConnected: false, isPairing: false, callState: 'idle', callerId: null, isAudioOn: false, ...extra,
 })
 const serial = {
   enabled: ref(false), bridges: ref<ReturnType<typeof bridge>[]>([]), setEnabled: vi.fn(), requestPort: vi.fn(),
-  pair: vi.fn(), cancelPair: vi.fn(), setLive: vi.fn(), removePhone: vi.fn(),
+  pair: vi.fn(), cancelPair: vi.fn(), setLive: vi.fn(), removePhone: vi.fn(), readHistory: vi.fn(),
 }
 const status = { audioBlocked: ref(true), error: ref<string | null>('音声を用意できませんでした') }
 const list = vi.hoisted(() => vi.fn())
@@ -75,6 +75,28 @@ describe('携帯の橋渡しの表示と設定', () => {
     await phones()[0]!.find('[data-testid="phone-bridge-remove"]').trigger('click')
     expect(serial.setLive).toHaveBeenCalledWith(1, null)
     expect(serial.removePhone.mock.calls).toEqual([[1, MAC2], [1, MAC]])
+    w.unmount()
+  })
+
+  it('★ 携帯 1 台だけを取得し、結果をその行に出す', async () => {
+    const phones = ['a', 'b', 'c', 'd', 'e']
+    serial.bridges.value = [bridge({ phones, results: {
+      a: { code: 0, count: 12 }, b: { code: 0, count: 0 }, c: { code: 0xC3, count: 0 }, d: { code: 4, count: 0 },
+    } })]
+    const w = await mountSuspended(PhoneBridgeSettings)
+    const rows = () => w.findAll('[data-testid="phone-bridge-phone"]')
+    const result = (i: number) => rows()[i]!.find('[data-testid="phone-bridge-result"]')
+    expect(result(0).text()).toBe('12 件読めました')
+    expect(result(1).text()).toContain('0 件でした')
+    expect(result(2).text()).toContain('断られました')
+    expect(result(3).text()).toContain('番号 4')
+    expect(result(4).exists()).toBe(false)
+    await rows()[1]!.find('[data-testid="phone-bridge-read"]').trigger('click')
+    expect(serial.readHistory).toHaveBeenCalledWith(1, 'b')
+    serial.bridges.value = [bridge({ phones, isReading: true })]
+    await nextTick()
+    const button = rows()[0]!.find('[data-testid="phone-bridge-read"]')
+    expect([button.text(), button.attributes('disabled') !== undefined]).toEqual(['取得中…', true])
     w.unmount()
   })
 

@@ -105,6 +105,8 @@ export interface PhoneBridge {
   isOutdated: boolean
   /** 携帯の中の履歴を読んでいる */
   isReading: boolean
+  /** 携帯ごとの最後の読み取りの結果 (`code` 0 = 成功。ほかは ESP-IDF の `esp_pbac_status_t`) */
+  results: Record<string, { code: number, count: number }>
   /** つながっている (最後につながった) 携帯の MAC。まだ分からなければ null */
   phoneMac: string | null
   isPhoneConnected: boolean
@@ -163,8 +165,9 @@ let rescan = false
 let retryTimer: ReturnType<typeof setTimeout> | null = null
 let nextKey = 1
 
+/** 診断ログへ残し、`dev ` を付けて遠隔でも読めるようにする (`useDiagUpload`)。電話番号は入れない */
 function log(key: number, message: string): void {
-  appendDiag(`[PHONE${key}] ${message}`)
+  appendDiag(`dev [PHONE${key}] ${message}`)
   console.log(`[PHONE${key}] ${message}`)
 }
 
@@ -378,6 +381,7 @@ function handleHistoryEnd(s: Session, body: Uint8Array): void {
   const items = s.history.filter(h => h.phoneMac === mac).map(h => h.item)
   s.history = []
   log(s.state.key, `history result=${body[0]} items=${items.length} left=${left}`)
+  if (mac) s.state.results[mac] = { code: body[0]!, count: items.length }
   if (mac && body[0] === 0) {
     s.readOk += 1
     if (items.length) for (const fn of historyListeners) fn(mac, items)
@@ -412,7 +416,11 @@ function handleFrame(s: Session, frame: PhoneFrame): void {
     for (const fn of audioListeners) fn(s.state.key, frame.payload)
   }
   else if (frame.type === FRAME.EVENT) handleEvent(s, frame.payload)
-  else if (frame.type === FRAME.LOG) appendDiag(`[PHONE${s.state.key}-FW] ${new TextDecoder().decode(frame.payload).trimEnd()}`)
+  else if (frame.type === FRAME.LOG) {
+    const line = new TextDecoder().decode(frame.payload).trimEnd()
+    // 履歴の読み取りの行 (つながり・断られた理由) だけは遠隔でも読めるように送る
+    appendDiag(`${line.includes(' history: ') ? 'dev ' : ''}[PHONE${s.state.key}-FW] ${line}`)
+  }
 }
 
 const wait = (ms: number) => new Promise<boolean>(resolve => setTimeout(() => resolve(false), ms))
@@ -438,7 +446,7 @@ async function tryOpen(port: SerialPort): Promise<void> {
   const session: Session = {
     // 画面に出す状態。確かめている間の知らせ (つながっている携帯など) も取りこぼさないよう、先に作っておく
     state: reactive<PhoneBridge>({
-      key, phones: [], liveMac: null, isOutdated: false, isReading: false, phoneMac: null, isPhoneConnected: false, isPairing: false, callState: 'idle', callerId: null, isAudioOn: false,
+      key, phones: [], liveMac: null, isOutdated: false, isReading: false, results: {}, phoneMac: null, isPhoneConnected: false, isPairing: false, callState: 'idle', callerId: null, isAudioOn: false,
     }),
     port,
     async send(type, payload) {
