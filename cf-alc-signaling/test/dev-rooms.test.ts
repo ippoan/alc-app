@@ -6,7 +6,7 @@ import { decideDevDevice, DEV_HEADER } from "../src/auth";
  * 通話の待ち受けに dev の区別を入れる (Refs ippoan/alc-app#387)。
  *
  * dev端末 (開発用の鍵) が入った部屋は、dev の鍵の購読者・admin にだけ見える。
- * token を付けない接続は dev でないものとして従来どおりに動く。
+ * 鍵は必須 (tenant-room.test.ts)。このファイルで鍵を書いていない接続は、dev でない鍵 (prod-token) で繋ぐ。
  */
 
 const BASE = "https://alc-signaling.test";
@@ -60,10 +60,8 @@ interface ConnectOpts {
 
 async function ws(path: string, opts: ConnectOpts = {}): Promise<{ res: Response; q: Queue | null }> {
   const sep = path.includes("?") ? "&" : "?";
-  const query = [opts.token !== undefined ? `token=${opts.token}` : "", opts.extraQuery ?? ""]
-    .filter(Boolean)
-    .join("&");
-  const res = await SELF.fetch(`${BASE}${path}${query ? sep + query : ""}`, {
+  const query = [`token=${opts.token ?? "prod-token"}`, opts.extraQuery ?? ""].filter(Boolean).join("&");
+  const res = await SELF.fetch(`${BASE}${path}${sep}${query}`, {
     headers: { Upgrade: "websocket", ...(opts.extraHeaders ?? {}) },
   });
   if (!res.webSocket) return { res, q: null };
@@ -78,7 +76,7 @@ const watch = (deviceId: string, opts: ConnectOpts = {}) =>
   ws(`/watch-rooms?device_id=${deviceId}`, opts);
 
 async function activeRooms(token?: string, headers: Record<string, string> = {}): Promise<string[]> {
-  const res = await SELF.fetch(`${BASE}/active-rooms${token !== undefined ? `?token=${token}` : ""}`, { headers });
+  const res = await SELF.fetch(`${BASE}/active-rooms?token=${token ?? "prod-token"}`, { headers });
   expect(res.status).toBe(200);
   return (await res.json<{ rooms: string[] }>()).rooms;
 }
@@ -123,7 +121,7 @@ afterEach(async () => {
     }
   }
   for (const id of rooms.splice(0)) {
-    await SELF.fetch(`${BASE}/active-rooms/${id}`, { method: "DELETE" });
+    await SELF.fetch(`${BASE}/active-rooms/${id}?token=prod-token`, { method: "DELETE" });
   }
   await sleep(50);
 });
@@ -144,8 +142,8 @@ describe("decideDevDevice (純粋関数)", () => {
   });
 });
 
-describe("token を付けない接続 (従来どおり)", () => {
-  it("token なしの device の部屋は token なしの購読者に配られ、dev の購読者には配られない", async () => {
+describe("dev でない鍵の接続", () => {
+  it("dev でない device の部屋は dev でない購読者に配られ、dev の購読者には配られない", async () => {
     const prodWatcher = (await watch("w-prod-1")).q!;
     const devWatcher = (await watch("w-dev-1", { token: "dev-token" })).q!;
     const roomId = newRoom("prod");
@@ -163,7 +161,7 @@ describe("token を付けない接続 (従来どおり)", () => {
     expect(await activeRooms("dev-token")).not.toContain(roomId);
   });
 
-  it("token なしの device と admin は従来どおり 1:1 で繋がり、SDP を中継する", async () => {
+  it("dev でない device と admin は従来どおり 1:1 で繋がり、SDP を中継する", async () => {
     const roomId = newRoom("prod-pair");
     const device = (await joinRoom(roomId, "device")).q!;
     const admin = await joinRoom(roomId, "admin");
@@ -200,7 +198,7 @@ describe("token を付けない接続 (従来どおり)", () => {
 });
 
 describe("dev の device が入った部屋", () => {
-  it("dev の購読者にだけ配られ、token なしの購読者のどの経路にも id が出ない", async () => {
+  it("dev の購読者にだけ配られ、dev でない購読者のどの経路にも id が出ない", async () => {
     const prodWatcher = (await watch("w-prod-2")).q!;
     const devWatcher = (await watch("w-dev-2", { token: "dev-token" })).q!;
     const roomId = newRoom("dev");
@@ -299,14 +297,14 @@ describe("dev の device が入った部屋", () => {
     expect(last.rooms).not.toContain(roomId);
   });
 
-  it("token なしの admin は入れない / 本番の token の admin も入れない / dev の token の admin は入れる", async () => {
+  it("dev でない admin は入れない / 別の本番の鍵の admin も入れない / dev の token の admin は入れる", async () => {
     const roomId = newRoom("dev-admin");
     const device = (await joinRoom(roomId, "device", { token: "dev-token" })).q!;
 
     const noToken = await joinRoom(roomId, "admin");
     expect(noToken.res.status).toBe(403);
     expect(noToken.q).toBeNull();
-    expect((await joinRoom(roomId, "admin", { token: "prod-token" })).res.status).toBe(403);
+    expect((await joinRoom(roomId, "admin", { token: "seat-token" })).res.status).toBe(403);
     await sleep(50);
     expect(device.all).not.toContainEqual({ type: "peer_joined", role: "admin" });
 
@@ -314,7 +312,7 @@ describe("dev の device が入った部屋", () => {
     expect(devAdmin.res.status).toBe(101);
     await sleep(50);
     expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" });
-    expect(devAdmin.q!.all).toContainEqual({ type: "peer_joined", role: "device", device_id: "dev-1" });
+    expect(devAdmin.q!.all).toContainEqual({ type: "peer_joined", role: "device" });
   });
 
   it("admin が先に居る部屋に dev の device が入ると、dev でない admin が切られる", async () => {
@@ -343,7 +341,7 @@ describe("dev の device が入った部屋", () => {
     const admin = (await joinRoom(roomId, "admin", { token: "dev-token" })).q!;
     const device = (await joinRoom(roomId, "device", { token: "dev-token" })).q!;
     await sleep(100);
-    expect(admin.all).toContainEqual({ type: "peer_joined", role: "device", device_id: "dev-1" });
+    expect(admin.all).toContainEqual({ type: "peer_joined", role: "device" });
     expect(device.all).toContainEqual({ type: "peer_joined", role: "admin" });
     expect((await joinRoom(roomId, "admin", { token: "dev-token" })).res.status).toBe(409);
   });
@@ -410,23 +408,23 @@ describe("検証に落ちる token (dev でない側に倒さない)", () => {
 });
 
 describe("旧形式 (数値) の登録値", () => {
-  it("dev でない部屋として扱われる", async () => {
+  it("★ テナントの分からない部屋なので、誰の一覧にも出さない", async () => {
     const roomId = newRoom("legacy");
     const stub = env.ROOM_REGISTRY.get(env.ROOM_REGISTRY.idFromName("registry"));
     await runInDurableObject(stub, async (_instance, state) => {
       await state.storage.put(`room:${roomId}`, Date.now());
     });
-    expect(await activeRooms()).toContain(roomId);
+    expect(await activeRooms()).not.toContain(roomId);
     expect(await activeRooms("dev-token")).not.toContain(roomId);
 
     const prodWatcher = (await watch("w-legacy")).q!;
     const devWatcher = (await watch("w-legacy-dev", { token: "dev-token" })).q!;
     await sleep(50);
-    expect(seenRoomIds(prodWatcher)).toContain(roomId);
+    expect(seenRoomIds(prodWatcher)).not.toContain(roomId);
     expect(seenRoomIds(devWatcher)).not.toContain(roomId);
   });
 
-  it("新形式は { ts, dev } で保存される", async () => {
+  it("新形式は { ts, dev, tenant } で保存される", async () => {
     const prodRoom = newRoom("shape-prod");
     const devRoom = newRoom("shape-dev");
     await joinRoom(prodRoom, "device");
@@ -436,15 +434,15 @@ describe("旧形式 (数値) の登録値", () => {
       await state.storage.get<{ ts: number; dev: boolean }>(`room:${prodRoom}`),
       await state.storage.get<{ ts: number; dev: boolean }>(`room:${devRoom}`),
     ]);
-    expect(prod).toEqual({ ts: expect.any(Number), dev: false });
-    expect(dev).toEqual({ ts: expect.any(Number), dev: true });
+    expect(prod).toEqual({ ts: expect.any(Number), dev: false, tenant: "tenant-1" });
+    expect(dev).toEqual({ ts: expect.any(Number), dev: true, tenant: "tenant-1" });
   });
 });
 
 describe("client が dev を名乗る値を付けても、検証結果が優先される", () => {
   const claim: ConnectOpts = { extraQuery: "dev=1&dev_device=true", extraHeaders: { [DEV_HEADER]: "1" } };
 
-  it("token なし + 同名ヘッダ: 購読者は dev の部屋を見られず、device は dev でない部屋として登録される", async () => {
+  it("dev でない鍵 + 同名ヘッダ: 購読者は dev の部屋を見られず、device は dev でない部屋として登録される", async () => {
     const devRoom = newRoom("claim-dev");
     await joinRoom(devRoom, "device", { token: "dev-token" });
     await sleep(50);

@@ -39,7 +39,9 @@ interface PeerAttachment {
    * (`DEVICE_SUB_HEADER`、CoreS3 の鍵なら `alarm:<fingerprint>`) を優先し、無ければ自己申告の `?device_id=`。
    */
   deviceId?: string;
-  /** dev の device が入ってきて切られた admin。close の完了までの間、居ないものとして扱う。 */
+  /** 鍵のテナント (worker が introspect の結果から決めた値) */
+  tenant?: string;
+  /** dev か別のテナントの device が入ってきて切られた admin。close の完了までの間、居ないものとして扱う。 */
   kicked?: true;
 }
 
@@ -52,7 +54,7 @@ const CLOSE_DEV_ROOM = 1008;
  */
 const SCREEN_SHARE_ROOM_PREFIX = 'screen-';
 
-/** RoomRegistry へのヘッダ: dev の印と、部屋のテナント (screen-sys- の部屋だけ) */
+/** RoomRegistry へのヘッダ: dev の印と、部屋のテナント */
 function registryHeaders(dev: boolean, tenant: string | null): Record<string, string> {
   return { [DEV_HEADER]: dev ? '1' : '0', ...(tenant ? { [TENANT_HEADER]: tenant } : {}) };
 }
@@ -80,15 +82,14 @@ export class SignalingRoom extends DurableObject<Env> {
       return new Response(`Role "${role}" is already connected to this room`, { status: 409 });
     }
 
-    // システム管理者に見せる画面共有の部屋: 見る側 (admin) は、送る側 (device) が居て、
-    // 鍵のテナントが送る側と一致するときだけ入れる (テナントは worker が鍵から決めて渡す)
+    // 見る側 (admin) は、鍵のテナントが送る側 (device) と一致するときだけ入れる (テナントは worker が鍵から決めて渡す)。
+    // システム管理者に見せる画面共有の部屋は、送る側が居るときだけ
     const roomId = this.getRoomId(request.url);
     const tenant = tenantOf(request);
-    if (role === 'admin' && isSysAdminScreenRoom(roomId)) {
-      const roomTenant = await this.ctx.storage.get<string>('tenant');
-      if (this.liveSockets('device').length === 0 || !tenant || roomTenant !== tenant) {
-        return new Response('Forbidden', { status: 403 });
-      }
+    const devices = this.liveSockets('device');
+    if (role === 'admin' && (devices.some(ws => this.getAttachment(ws).tenant !== tenant)
+      || (isSysAdminScreenRoom(roomId) && devices.length === 0))) {
+      return new Response('Forbidden', { status: 403 });
     }
 
     // dev端末が入っている部屋には、dev の鍵の admin しか入れない (Refs ippoan/alc-app#387)。
@@ -105,13 +106,14 @@ export class SignalingRoom extends DurableObject<Env> {
       role === 'device'
         ? request.headers.get(DEVICE_SUB_HEADER) || url.searchParams.get('device_id') || undefined
         : undefined;
-    pair[1].serializeAttachment({ dev, ...(deviceId ? { deviceId } : {}) } satisfies PeerAttachment);
+    pair[1].serializeAttachment({ dev, ...(tenant ? { tenant } : {}), ...(deviceId ? { deviceId } : {}) } satisfies PeerAttachment);
 
-    // admin が先に入っている部屋に dev の device が入ってきたら、dev でない admin を切る。
-    if (role === 'device' && dev) {
+    // admin が先に入っている部屋に device が入ってきたら、別のテナントの admin と、dev の device なら dev でない admin を切る。
+    if (role === 'device') {
       for (const admin of this.liveSockets('admin')) {
-        if (this.getAttachment(admin).dev) continue;
-        admin.serializeAttachment({ ...this.getAttachment(admin), dev: false, kicked: true } satisfies PeerAttachment);
+        const att = this.getAttachment(admin);
+        if (att.tenant === (tenant ?? undefined) && (att.dev || !dev)) continue;
+        admin.serializeAttachment({ ...att, kicked: true } satisfies PeerAttachment);
         try {
           admin.close(CLOSE_DEV_ROOM, 'dev room');
         } catch {
@@ -120,10 +122,8 @@ export class SignalingRoom extends DurableObject<Env> {
       }
     }
 
-    // device が接続したら RoomRegistry に登録 + 応答通知。部屋のテナント (screen-sys- の部屋だけ在る) も残す
+    // device が接続したら RoomRegistry に部屋のテナントごと登録 + 応答通知
     if (role === 'device') {
-      if (tenant) await this.ctx.storage.put('tenant', tenant);
-      else await this.ctx.storage.delete('tenant');
       await this.registryRequest('PUT', roomId, dev, tenant);
       await this.registryAnswered(roomId, dev, tenant);
     }
@@ -226,7 +226,7 @@ export class SignalingRoom extends DurableObject<Env> {
       // device が切断したら RoomRegistry から削除
       if (role === 'device') {
         const roomId = await this.getRoomIdFromStorage();
-        if (roomId) await this.registryRequest('DELETE', roomId);
+        if (roomId) await this.registryRequest('DELETE', roomId, false, this.getAttachment(ws).tenant ?? null);
       }
     }
   }
@@ -237,7 +237,7 @@ export class SignalingRoom extends DurableObject<Env> {
       this.notifyPeer(role, { type: 'peer_left', role });
       if (role === 'device') {
         const roomId = await this.getRoomIdFromStorage();
-        if (roomId) await this.registryRequest('DELETE', roomId);
+        if (roomId) await this.registryRequest('DELETE', roomId, false, this.getAttachment(ws).tenant ?? null);
       }
     }
   }
@@ -255,6 +255,7 @@ export class SignalingRoom extends DurableObject<Env> {
     const att = ws.deserializeAttachment() as Partial<PeerAttachment> | null;
     return {
       dev: att?.dev === true,
+      ...(att?.tenant ? { tenant: att.tenant } : {}),
       ...(att?.deviceId ? { deviceId: att.deviceId } : {}),
       ...(att?.kicked ? { kicked: true } : {}),
     };

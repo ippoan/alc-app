@@ -41,9 +41,9 @@ function newRoom(prefix: string): string {
   return id;
 }
 
-async function ws(path: string, token?: string, headers: Record<string, string> = {}) {
+async function ws(path: string, token = "prod-token", headers: Record<string, string> = {}) {
   const sep = path.includes("?") ? "&" : "?";
-  const res = await SELF.fetch(`${BASE}${path}${token !== undefined ? `${sep}token=${token}` : ""}`, {
+  const res = await SELF.fetch(`${BASE}${path}${sep}token=${token}`, {
     headers: { Upgrade: "websocket", ...headers },
   });
   if (!res.webSocket) return { res, q: null };
@@ -53,12 +53,6 @@ async function ws(path: string, token?: string, headers: Record<string, string> 
 
 const joinRoom = (roomId: string, role: "device" | "admin", token?: string, headers: Record<string, string> = {}) =>
   ws(`/room/${roomId}?role=${role}`, token, headers);
-
-async function activeRooms(token?: string, headers: Record<string, string> = {}): Promise<string[]> {
-  const res = await SELF.fetch(`${BASE}/active-rooms${token !== undefined ? `?token=${token}` : ""}`, { headers });
-  expect(res.status).toBe(200);
-  return (await res.json<{ rooms: string[] }>()).rooms;
-}
 
 function seenRoomIds(q: Queue): string[] {
   const ids: string[] = [];
@@ -81,7 +75,7 @@ afterEach(async () => {
     }
   }
   for (const id of rooms.splice(0)) {
-    await SELF.fetch(`${BASE}/active-rooms/${id}`, { method: "DELETE" });
+    await SELF.fetch(`${BASE}/active-rooms/${id}?token=prod-token`, { method: "DELETE" });
   }
   await sleep(50);
 });
@@ -90,7 +84,7 @@ const SEAT = "11111111-2222-3333-4444-555555555555";
 const OTHER_SEAT = "99999999-2222-3333-4444-555555555555";
 const watchRooms = (query: string, headers: Record<string, string> = {}) => ws(`/watch-rooms${query}`, undefined, headers);
 const listFor = async (query: string, headers: Record<string, string> = {}) => {
-  const res = await SELF.fetch(`${BASE}/active-rooms${query}`, { headers });
+  const res = await SELF.fetch(`${BASE}/active-rooms${query}${query ? "&" : "?"}token=seat-token`, { headers });
   expect(res.status).toBe(200);
   return (await res.json<{ rooms: string[] }>()).rooms;
 };
@@ -173,6 +167,14 @@ describe("seat-test- の部屋の見え方", () => {
     expect(seenRoomIds(dev.q!)).toContain(room);
     const res = await SELF.fetch(`${BASE}/active-rooms?seat=${SEAT}&token=dev-token`);
     expect((await res.json<{ rooms: string[] }>()).rooms).toContain(room);
+  });
+
+  it("★ 別のテナントの鍵では、宛先の席を名乗っても出ない", async () => {
+    const room = newRoom(`seat-test-${SEAT}_`);
+    await joinRoom(room, "device");
+    await sleep(50);
+    const res = await SELF.fetch(`${BASE}/active-rooms?seat=${SEAT}&token=other-seat-token`);
+    expect((await res.json<{ rooms: string[] }>()).rooms).not.toContain(room);
   });
 
   it("名乗った席にも、ふつうの点呼の部屋は今までどおり出る", async () => {

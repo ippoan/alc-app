@@ -44,7 +44,7 @@ const rooms = [
   {
     name: "SignalingRoom (/room)",
     ns: () => env.SIGNALING_ROOM,
-    path: (room: string) => `/room/${room}?role=device`,
+    path: (room: string) => `/room/${room}?role=device&token=kiosk-token`,
   },
 ];
 

@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
-import { isDevRequest, isSeatTestRoom, isSysAdminScreenRoom, resolveSecret, seatOf, seatOfTestRoom, tenantOf } from './auth';
+import { isDevRequest, isPhoneRoom, isSeatTestRoom, isSysAdminRequest, isSysAdminScreenRoom, resolveSecret, seatOf, seatOfTestRoom, tenantOf } from './auth';
 
 interface CallSchedule {
   enabled: boolean;
@@ -21,26 +21,31 @@ function isDevRoom(entry: RoomEntry | undefined): boolean {
   return typeof entry === 'object' && entry !== null && entry.dev === true;
 }
 
-/** 部屋の一覧を見る側 (dev の印以外)。tenant = システム管理者の鍵のテナント、seat = 名乗った席の端末 ID */
+function tenantOfEntry(entry: RoomEntry | undefined): string | undefined {
+  return typeof entry === 'object' && entry !== null ? entry.tenant : undefined;
+}
+
+/** 部屋の一覧を見る側 (dev の印以外)。tenant = 鍵のテナント、sysadmin = システム管理者の鍵か、seat = 名乗った席の端末 ID */
 interface Viewer {
   tenant: string | null;
+  sysadmin: boolean;
   seat: string | null;
 }
 
 /**
- * その見る側に部屋を見せるか (dev の印以外の条件)。
- * - システム管理者に見せる画面共有の部屋 (`screen-sys-`) は、部屋のテナントと見る側 (システム管理者の鍵) の
- *   テナントが一致するときだけ。テナントの無い部屋は誰にも見せない
+ * その見る側に部屋を見せるか (dev の印以外の条件)。部屋のテナントと見る側の鍵のテナントが一致するときだけ。
+ * テナントの無い部屋は誰にも見せない。さらに:
+ * - システム管理者に見せる画面共有の部屋 (`screen-sys-`) は、システム管理者の鍵だけ
  * - 運行管理者席へのテスト着信の部屋 (`seat-test-`) は、宛先の席を名乗った見る側だけ
  */
 function visibleToViewer(roomId: string, entry: RoomEntry | undefined, viewer: Viewer): boolean {
+  const roomTenant = tenantOfEntry(entry);
+  if (!roomTenant || roomTenant !== viewer.tenant) return false;
   if (isSeatTestRoom(roomId)) {
     const seat = seatOfTestRoom(roomId);
     return seat !== null && seat === viewer.seat;
   }
-  if (!isSysAdminScreenRoom(roomId)) return true;
-  const roomTenant = typeof entry === 'object' && entry !== null ? entry.tenant : undefined;
-  return !!roomTenant && roomTenant === viewer.tenant;
+  return !isSysAdminScreenRoom(roomId) || viewer.sysadmin;
 }
 
 /**
@@ -59,14 +64,13 @@ function sameDevAxis(roomId: string, entry: RoomEntry, viewerDev: boolean): bool
   return ignoresDevAxis(roomId) || isDevRoom(entry) === viewerDev;
 }
 
-/** 鍵も席の名乗りも無い見る側 (FCM・テスト着信の端末向け) */
-const NO_VIEWER: Viewer = { tenant: null, seat: null };
-
 /** 部屋の一覧の購読者の属性 (attachment。hibernation から復帰しても残る) */
 interface WatcherAttachment {
   dev?: boolean;
-  /** システム管理者の鍵で購読したときのテナント */
+  /** 購読した鍵のテナント */
   tenant?: string;
+  /** システム管理者の鍵か */
+  sysadmin?: boolean;
   /** 名乗った席の端末 ID (テスト着信の宛先) */
   seat?: string;
 }
@@ -92,13 +96,14 @@ export class RoomRegistry extends DurableObject<Env> {
       // Tag with device_id for identification after hibernation
       const tags = deviceId ? [`device:${deviceId}`] : [];
       this.ctx.acceptWebSocket(pair[1], tags);
-      // 購読者が dev端末の鍵か・システム管理者の鍵のテナントは attachment に持つ (hibernation から復帰しても残る)
+      // 購読者が dev端末の鍵か・鍵のテナントとシステム管理者かは attachment に持つ (hibernation から復帰しても残る)
       const dev = isDevRequest(request);
       const tenant = tenantOf(request);
       const seat = seatOf(request);
-      pair[1].serializeAttachment({ dev, ...(tenant ? { tenant } : {}), ...(seat ? { seat } : {}) } satisfies WatcherAttachment);
+      const sysadmin = isSysAdminRequest(request);
+      pair[1].serializeAttachment({ dev, sysadmin, ...(tenant ? { tenant } : {}), ...(seat ? { seat } : {}) } satisfies WatcherAttachment);
       // Send current state immediately on connect
-      const rooms = await this.getActiveRooms(dev, { tenant, seat });
+      const rooms = await this.getActiveRooms(dev, { tenant, sysadmin, seat });
       pair[1].send(JSON.stringify({ type: 'rooms_updated', rooms }));
       console.log(`[WS] device=${deviceId || '(none)'} connected, active_rooms=${rooms.length}, total_ws=${this.ctx.getWebSockets().length}`);
       return new Response(null, { status: 101, webSocket: pair[0] });
@@ -106,7 +111,7 @@ export class RoomRegistry extends DurableObject<Env> {
 
     // GET /rooms → list active room IDs
     if (request.method === 'GET' && url.pathname === '/rooms') {
-      const rooms = await this.getActiveRooms(isDevRequest(request), { tenant: tenantOf(request), seat: seatOf(request) });
+      const rooms = await this.getActiveRooms(isDevRequest(request), { tenant: tenantOf(request), sysadmin: isSysAdminRequest(request), seat: seatOf(request) });
       return new Response(JSON.stringify({ rooms }), {
         headers: { 'Content-Type': 'application/json' },
       });
@@ -135,6 +140,9 @@ export class RoomRegistry extends DurableObject<Env> {
     const delMatch = url.pathname.match(/^\/rooms\/([^/]+)$/);
     if (request.method === 'DELETE' && delMatch) {
       const roomId = delMatch[1];
+      const entry = await this.ctx.storage.get<RoomEntry>(`room:${roomId}`);
+      const roomTenant = tenantOfEntry(entry);
+      if (roomTenant && roomTenant !== tenantOf(request)) return new Response('Forbidden', { status: 403 });
       await this.ctx.storage.delete(`room:${roomId}`);
       await this.broadcastRooms();
       return new Response(null, { status: 204 });
@@ -435,18 +443,17 @@ export class RoomRegistry extends DurableObject<Env> {
   }
 
   /**
-   * テスト着信の `rooms_updated` を購読者ごとに組み立てる。部屋の一覧は実際の着信と同じく
-   * その購読者の dev で引き (dev の購読者に dev でない部屋を混ぜない / 逆も)、
-   * テスト部屋の id はどちらにも足す。
+   * テスト着信の `rooms_updated` を購読者ごとに組み立てる。部屋の一覧は実際の着信と同じくその購読者に
+   * 見せてよいものだけで、テスト部屋の id は全員に足す。
    */
   private async testCallMessages(): Promise<(ws: WebSocket) => string> {
     const testRoomId = `test-call-${Date.now()}`;
-    // テスト着信を受ける購読者 (端末) はシステム管理者の鍵を持たないので、screen-sys- の部屋は混ぜない
-    const build = async (viewerDev: boolean) =>
-      JSON.stringify({ type: 'rooms_updated', rooms: [...(await this.getActiveRooms(viewerDev, NO_VIEWER)), testRoomId] });
-    const msg = await build(false);
-    const devMsg = await build(true);
-    return ws => (this.isDevWatcher(ws) ? devMsg : msg);
+    const messages = new Map<WebSocket, string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      const rooms = await this.getActiveRooms(this.isDevWatcher(ws), this.watcherViewer(ws));
+      messages.set(ws, JSON.stringify({ type: 'rooms_updated', rooms: [...rooms, testRoomId] }));
+    }
+    return ws => messages.get(ws)!;
   }
 
   /** 購読者が dev端末の鍵か。attachment の無い接続は dev でない。 */
@@ -454,10 +461,10 @@ export class RoomRegistry extends DurableObject<Env> {
     return (ws.deserializeAttachment() as WatcherAttachment | null)?.dev === true;
   }
 
-  /** 購読者のテナント (システム管理者の鍵) と名乗った席 (無ければどちらも null) */
+  /** 購読者の鍵のテナント・システム管理者か・名乗った席 */
   private watcherViewer(ws: WebSocket): Viewer {
     const a = ws.deserializeAttachment() as WatcherAttachment | null;
-    return { tenant: a?.tenant ?? null, seat: a?.seat ?? null };
+    return { tenant: a?.tenant ?? null, sysadmin: a?.sysadmin === true, seat: a?.seat ?? null };
   }
 
   /**
@@ -479,18 +486,12 @@ export class RoomRegistry extends DurableObject<Env> {
   }
 
   private async broadcastRooms() {
-    // 購読者ごとに、その購読者の dev と一致する部屋だけを送る (screen-sys- の部屋はテナントの一致する
-    // システム管理者の鍵の購読者だけ)。FCM は本番の運行管理者へ届くので、鍵の無い見え方 (`rooms`) を使う
-    const rooms = await this.getActiveRooms(false, NO_VIEWER);
-    const devRooms = await this.getActiveRooms(true, NO_VIEWER);
-    const msg = JSON.stringify({ type: 'rooms_updated', rooms });
-    const devMsg = JSON.stringify({ type: 'rooms_updated', rooms: devRooms });
+    // 購読者ごとに、その購読者に見せてよい部屋だけを送る
     const viewerMsgs = new Map<string, string>();
     const messageFor = async (ws: WebSocket): Promise<string> => {
       const viewer = this.watcherViewer(ws);
       const dev = this.isDevWatcher(ws);
-      if (!viewer.tenant && !viewer.seat) return dev ? devMsg : msg;
-      const key = JSON.stringify([dev, viewer.tenant, viewer.seat]);
+      const key = JSON.stringify([dev, viewer.tenant, viewer.sysadmin, viewer.seat]);
       let m = viewerMsgs.get(key);
       if (m === undefined) {
         m = JSON.stringify({ type: 'rooms_updated', rooms: await this.getActiveRooms(dev, viewer) });
@@ -499,7 +500,8 @@ export class RoomRegistry extends DurableObject<Env> {
       return m;
     };
     const allWs = this.ctx.getWebSockets();
-    console.log(`[broadcast] rooms=${JSON.stringify(rooms)}, dev_rooms=${JSON.stringify(devRooms)}, ws_count=${allWs.length}`);
+    const rooms = await this.fcmRooms();
+    console.log(`[broadcast] fcm_rooms=${JSON.stringify(rooms)}, ws_count=${allWs.length}`);
 
     // WS broadcast (works when connection is healthy)
     let wsSent = 0;
@@ -526,7 +528,6 @@ export class RoomRegistry extends DurableObject<Env> {
     // Always send FCM to all eligible devices (Android-side dedup handles overlap)
     // ws.send() can silently succeed on stale connections, so we cannot rely on
     // WS delivery to exclude devices from FCM.
-    // FCM は本番の運行管理者へ届くので、dev の部屋は渡さない (`rooms` は dev でない部屋だけ)。
     if (rooms.length > 0 && this.env.ALC_DEVICES) {
       console.log('[broadcast] FCM requesting to alc-devices');
       this.ctx.waitUntil(
@@ -537,6 +538,18 @@ export class RoomRegistry extends DurableObject<Env> {
     } else {
       console.log(`[broadcast] FCM skipped: rooms=${rooms.length}, devices=${!!this.env.ALC_DEVICES}`);
     }
+  }
+
+  /**
+   * FCM で知らせる部屋。FCM は全テナントの本番の端末へ届くので、dev の部屋と、見る側を絞っている部屋
+   * (画面共有の screen-sys-・テスト着信・携帯への電話) は渡さない。点呼の部屋は今までどおり。
+   */
+  private async fcmRooms(): Promise<string[]> {
+    const entries = await this.ctx.storage.list<RoomEntry>({ prefix: 'room:' });
+    return [...entries]
+      .map(([k, entry]) => [k.replace('room:', ''), entry] as const)
+      .filter(([id, entry]) => !isDevRoom(entry) && !isSysAdminScreenRoom(id) && !isSeatTestRoom(id) && !isPhoneRoom(id))
+      .map(([id]) => id);
   }
 
   /**
