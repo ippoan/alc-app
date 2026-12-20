@@ -23,8 +23,8 @@ const stubs = {
   },
   TenkoItAdminView: { name: 'TenkoItAdminView', props: ['blocked', 'remoteRooms'], emits: ['busy', 'remoteCall'], template: '<div data-testid="it" />' },
   PhoneCallReception: { name: 'PhoneCallReception', props: ['blocked'], emits: ['busy'], template: '<div data-testid="phone" />' },
-  PhoneCallHistory: { name: 'PhoneCallHistory', template: '<div data-testid="phone-history" />' },
-  TodayPunchHistory: { name: 'TodayPunchHistory', props: ['days', 'scope', 'collapsible'], template: '<div data-testid="history" />' },
+  PhoneCallHistory: { name: 'PhoneCallHistory', props: ['scrollClass'], template: '<div data-testid="phone-history" />' },
+  TodayPunchHistory: { name: 'TodayPunchHistory', props: ['days', 'scope', 'collapsible', 'scrollClass'], template: '<div data-testid="history" />' },
 }
 
 const SIZE_KEY = 'tenko-desk-text-size'
@@ -34,10 +34,13 @@ function look(w: Awaited<ReturnType<typeof mountSuspended>>) {
     grid: w.find('[data-testid="desk-histories"]').classes(),
     phone: w.find('[data-testid="phone-history"]').classes(),
     punch: w.find('[data-testid="history"]').classes(),
+    phoneScroll: w.findComponent({ name: 'PhoneCallHistory' }).props('scrollClass').split(' '),
+    punchScroll: w.findComponent({ name: 'TodayPunchHistory' }).props('scrollClass').split(' '),
     pressed: w.findAll('button[aria-pressed="true"]').map(b => b.text()),
   }
 }
-const STANDARD_GRID = ['mt-4', 'mx-auto', 'max-w-4xl', 'xl:max-w-7xl', 'grid', 'grid-cols-1', 'xl:grid-cols-5', 'gap-4', 'items-start']
+const STANDARD_GRID = ['mt-4', 'mx-auto', 'max-w-4xl', 'xl:max-w-7xl', 'grid', 'grid-cols-1', 'xl:grid-cols-5', 'gap-4', '[&>[data-collapsed=true]]:self-start']
+const STANDARD_CARD = ['xl:flex', 'xl:flex-col', 'xl:overflow-y-auto', 'xl:max-h-[calc(100vh-4rem)]']
 
 describe('TenkoDeskView', () => {
   beforeEach(() => localStorage.clear())
@@ -45,14 +48,16 @@ describe('TenkoDeskView', () => {
   it.each([
     ['何も選んでいない', null],
     ['知らない値が入っている', 'huge'],
-  ])('★ 文字の大きさ: %s PC では標準 (並びのクラスは今までと同じ)', async (_, saved) => {
+  ])('★ 文字の大きさ: %s PC では標準 (2 つの枠の高さの上限は同じ。縦に積む幅の表の高さは今までと同じ)', async (_, saved) => {
     if (saved) localStorage.setItem(SIZE_KEY, saved)
     const w = await mountSuspended(TenkoDeskView, { global: { stubs } })
     const l = look(w)
     expect(l.pressed).toEqual(['標準'])
     expect([...l.grid].sort()).toEqual([...STANDARD_GRID].sort())
-    expect(l.phone).toEqual(['min-w-0', 'xl:col-span-3'])
-    expect(l.punch).toEqual(['min-w-0', 'xl:col-span-2'])
+    expect(l.phone).toEqual(['min-w-0', ...STANDARD_CARD, 'xl:col-span-3'])
+    expect(l.punch).toEqual(['min-w-0', ...STANDARD_CARD, 'xl:col-span-2'])
+    expect(l.phoneScroll).toEqual(['max-h-96', 'xl:max-h-none', 'xl:min-h-32'])
+    expect(l.punchScroll).toEqual(['max-h-[calc(100vh-10rem)]', 'xl:max-h-none', 'xl:min-h-32'])
     w.unmount()
   })
 
@@ -63,11 +68,13 @@ describe('TenkoDeskView', () => {
       const chosen = look(w)
       expect(chosen.pressed).toEqual([label])
       expect(chosen.grid).toContain(`[zoom:${zoom}]`)
-      // 表の高さは倍率で割って画面に収める
-      expect(chosen.grid).toContain(`[&_[data-testid=today-punch-scroll]]:max-h-[calc((100vh-10rem)/${zoom})]`)
+      // 画面の高さから決まる高さは倍率で割る。並ぶ幅では 2 つの枠の上限が同じで、表の上限は外す
+      expect(chosen.punchScroll).toContain(`max-h-[calc((100vh-10rem)/${zoom})]`)
+      for (const card of [chosen.phone, chosen.punch]) expect(card).toContain(`2xl:max-h-[calc((100vh-4rem)/${zoom})]`)
+      for (const scroll of [chosen.phoneScroll, chosen.punchScroll]) expect(scroll).toContain('2xl:max-h-none')
       // 横に並べる境目は 1536px だけ (1280px のクラスは残さない)
       expect(chosen.grid).toContain('2xl:grid-cols-5')
-      expect([...chosen.grid, ...chosen.phone, ...chosen.punch].filter(c => c.startsWith('xl:'))).toEqual([])
+      expect([...chosen.grid, ...chosen.phone, ...chosen.punch, ...chosen.phoneScroll, ...chosen.punchScroll].filter(c => c.startsWith('xl:'))).toEqual([])
       expect(localStorage.getItem(SIZE_KEY)).toBe(key)
       w.unmount()
 
