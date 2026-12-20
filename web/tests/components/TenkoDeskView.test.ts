@@ -22,6 +22,7 @@ const stubs = {
     template: '<div data-testid="remote" />',
   },
   TenkoItAdminView: { name: 'TenkoItAdminView', props: ['blocked', 'remoteRooms'], emits: ['busy', 'remoteCall'], template: '<div data-testid="it" />' },
+  PhoneCallReception: { name: 'PhoneCallReception', props: ['blocked'], emits: ['busy'], template: '<div data-testid="phone" />' },
   TodayPunchHistory: { name: 'TodayPunchHistory', props: ['days', 'scope', 'collapsible'], template: '<div data-testid="history" />' },
 }
 
@@ -65,6 +66,26 @@ describe('TenkoDeskView', () => {
     await w.vm.$nextTick()
     expect(requestCall).toHaveBeenCalledWith('session-2', emp)
     expect(blockedAtCall).toEqual([false])
+    w.unmount()
+  })
+
+  it('★ 携帯への電話も同じ決まり: 電話中は点呼の 2 つを、点呼中は電話を blocked にする', async () => {
+    const w = await mountSuspended(TenkoDeskView, { global: { stubs } })
+    const phone = w.findComponent({ name: 'PhoneCallReception' })
+    const remote = w.findComponent({ name: 'TenkoRemoteAdminView' })
+    const it_ = w.findComponent({ name: 'TenkoItAdminView' })
+    phone.vm.$emit('busy', true)
+    await w.vm.$nextTick()
+    expect([remote.props('blocked'), it_.props('blocked')]).toEqual([true, true])
+    phone.vm.$emit('busy', false)
+    for (const tenko of [remote, it_]) {
+      tenko.vm.$emit('busy', true)
+      await w.vm.$nextTick()
+      expect(phone.props('blocked')).toBe(true)
+      tenko.vm.$emit('busy', false)
+      await w.vm.$nextTick()
+      expect(phone.props('blocked')).toBe(false)
+    }
     w.unmount()
   })
 

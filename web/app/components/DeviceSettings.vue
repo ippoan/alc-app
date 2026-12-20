@@ -1070,6 +1070,8 @@ async function syncFc1200Date() {
         </div>
       </div>
 
+      <PhoneBridgeSettings />
+
       <!-- BLE ゲートウェイ セクション -->
       <div class="bg-white rounded-xl shadow-sm overflow-hidden">
         <div class="px-4 py-3 bg-gray-50 border-b flex items-center justify-between">

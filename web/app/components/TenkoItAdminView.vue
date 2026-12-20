@@ -60,7 +60,7 @@ import type { ApiEmployee } from '~/types'
 
 const props = defineProps<{
   /**
-   * 並べた遠隔点呼の画面 (`TenkoDeskView`) が通話中・確認中。このあいだは点呼を開かず、指の合図も受けない
+   * 並べた遠隔点呼か携帯への電話の部品 (`TenkoDeskView`) が通話中・確認中。このあいだは点呼を開かず、指の合図も受けない
    * (マイク・カメラと指静脈の機器を取り合わないため)
    */
   blocked?: boolean
@@ -858,7 +858,7 @@ onUnmounted(() => {
     </div>
 
     <div v-if="blockedByRemote" class="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800" data-testid="it-blocked-by-remote">
-      遠隔点呼の通話中です。終わってから応答してください
+      ほかの通話中です。終わってから応答してください
     </div>
 
     <div v-if="screenViewingBlocked" class="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800" data-testid="it-screen-viewing-block">

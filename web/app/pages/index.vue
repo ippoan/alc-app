@@ -5,6 +5,7 @@ import { useStepLog } from '~/utils/page-log'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
+import { isPhoneRoom } from '~/utils/it-tenko'
 import { LEGACY_IT_TENKO_ROLE, manifestRoleFromSearch, useManifestRoleOverride } from '~/composables/useRoleManifest'
 import { DEVICE_SETTINGS_ITEM, FACE_TEST_ITEM, IT_SERVER_ITEM, MEDIA_TEST_ITEM, VEIN_PROFILE_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
 
@@ -105,6 +106,8 @@ useFaceSync({ seat: () => (activeRole.value === 'manager' || activeRole.value ==
 // 警告デバイスの見張り (着信購読 + heartbeat)。ロールタブに関わらず始める —
 // 運行者タブで使う運行管理者 PC でも繋がるように (Refs #231)。ManagerAlarmBar は表示だけ
 useAlarmWatch()
+// 携帯の橋渡し (ESP32) の接続・着信・音声。どの画面を開いていても受けられるようここで持ち、受ける画面は PhoneCallReception を置く
+usePhoneBridgeRelay()
 // Vein Station の行を recorder へ上げる (診断ログ。Refs ippoan/alc-app-s3#352)
 useVeinLogUpload().start()
 // Vein がつながったら書き込んだ版を確定する (書き込みの途中の読み込み直しで前の版へ戻らないように)
@@ -574,6 +577,8 @@ function onRoleTabClick(role: RoleTab) {
       <CamExtensionStatus />
     </div>
 
+    <PhoneBridgeStatus />
+
     <!-- 運行者タブ -->
     <template v-if="activeRole === 'driver'">
       <!-- 端末未登録 (device JWT も管理者 JWT も無い) の案内 (Refs #206) -->
@@ -888,8 +893,13 @@ function onRoleTabClick(role: RoleTab) {
       </button>
     </div>
     <!-- 着信通知モード: RoleAuthGate スキップ → 直接 ManagerDashboard 表示 -->
+    <!-- 携帯への電話の着信 (部屋が `phone-`) は点呼ではないので、電話を受ける部品だけを出す -->
+    <div v-if="activeRole === 'manager' && incomingCallMode && isPhoneRoom(incomingCallRoom ?? '')" class="w-full max-w-lg mx-auto px-4 py-4">
+      <PhoneCallReception />
+      <p class="text-sm text-gray-500">携帯への電話の着信はここに出ます。出ていなければ、着信は終わっています。</p>
+    </div>
     <ManagerDashboard
-      v-if="activeRole === 'manager' && incomingCallMode"
+      v-else-if="activeRole === 'manager' && incomingCallMode"
       initial-tab="remote_tenko"
       :initial-room-id="incomingCallRoom"
       class="flex-1 min-h-0"
