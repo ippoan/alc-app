@@ -7,7 +7,7 @@
  * 48 42 | 種類 1 | 通し番号 1 | 長さ 2 (LE、最大 512) | payload | CRC-16/CCITT-FALSE 2 (LE、種類から payload の終わりまで)
  * ```
  *
- * 音声は s16le 8 kHz モノラル・20 ms = 320 バイト (毎秒 50 フレーム)。行指向の `useSerialArbiter` には載らない。
+ * 音声は s16le 8 kHz モノラル・ふつう 20 ms = 320 バイト (毎秒 50 フレーム)。行指向の `useSerialArbiter` には載らない。
  */
 
 const MAGIC0 = 0x48
@@ -31,9 +31,15 @@ export const PHONE_EVENT = {
   CALL_ENDED: 6,
   AUDIO_ON: 7,
   AUDIO_OFF: 8,
+  STATUS: 9,
+  HISTORY: 10,
+  HISTORY_END: 11,
 } as const
 
-export const PHONE_COMMAND = { ANSWER: 1, HANGUP: 2 } as const
+/** STATUS の 1 バイト目 (足し合わせ) */
+export const PHONE_STATUS = { PAIRED: 0x01, CONNECTED: 0x02, RINGING: 0x04, IN_CALL: 0x08, AUDIO: 0x10, PAIRING: 0x20 } as const
+
+export const PHONE_COMMAND = { ANSWER: 1, HANGUP: 2, RECONNECT: 3, PAIR: 4, PAIR_CANCEL: 5, STATUS: 6, HISTORY: 7 } as const
 
 export interface PhoneFrame {
   type: number
@@ -100,6 +106,37 @@ export class PhoneFrameParser {
     this.rest = buf.slice(at)
     return frames
   }
+}
+
+/** 携帯の MAC アドレス (6 バイト) を小文字・コロン区切りに。足りない・全部 0 (つながっていない) なら null */
+export function readMac(bytes: Uint8Array): string | null {
+  if (bytes.length < 6 || bytes.subarray(0, 6).every(b => b === 0)) return null
+  return [...bytes.subarray(0, 6)].map(b => b.toString(16).padStart(2, '0')).join(':')
+}
+
+/** 届いた文字を電話番号に。番号に使わない文字は除き、残らなければ null (非通知・不明) */
+export function readNumber(bytes: Uint8Array): string | null {
+  const digits = new TextDecoder().decode(bytes).replace(/[^0-9+*#-]/g, '').slice(0, 32)
+  return /\d/.test(digits) ? digits : null
+}
+
+/** 携帯の中の着信履歴 1 件 */
+export interface PhoneHistoryItem {
+  started_at: string
+  caller_number: string | null
+  answered: boolean
+}
+
+/**
+ * HISTORY の中身 (種類 1 バイト + `20261220T160336,09012345678`) を読む。日時は携帯の現地時刻 (日本時間)、末尾が `Z` なら UTC。
+ * 形が違えば null
+ */
+export function readHistory(bytes: Uint8Array): PhoneHistoryItem | null {
+  const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(Z?),/.exec(new TextDecoder().decode(bytes.subarray(1)))
+  if (!m) return null
+  const at = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${m[7] || '+09:00'}`)
+  if (Number.isNaN(at.getTime())) return null
+  return { started_at: at.toISOString(), caller_number: readNumber(bytes.subarray(1 + m[0].length)), answered: bytes[0] === 1 }
 }
 
 /** s16le のバイト列 → -1〜1 (端数の 1 バイトは捨てる) */

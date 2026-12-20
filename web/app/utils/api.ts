@@ -23,6 +23,7 @@ import type {
   DailyHealthResponse, VehicleCategories, CarInspectionLookupResponse,
   GuidanceRecord, CreateGuidanceRecord, GuidanceRecordsResponse, GuidanceRecordAttachment,
   CommunicationItem, CreateCommunicationItem, CommunicationItemsResponse,
+  PhoneCall, PhoneCallInput, PhoneCallPhone,
   // Hub measurements (CoreS3 統合ハブ)
   HubMeasurementsResponse,
   // Driver master sync (Refs ippoan/alc-app-s3#125)
@@ -34,6 +35,7 @@ import type {
 } from '~/utils/cam-clips'
 import type { LegacyAlcReply } from '~/utils/legacy-alc'
 import type { KnownDeviceName } from '~/utils/device-name'
+import type { PhoneHistoryItem } from '~/utils/phone-bridge-frame'
 import type { TestCallSeat } from '~/utils/test-call-stream'
 import type { DeviceKeyStatus } from '~/utils/device-key-status'
 import type { FilingKind, FilingSettings } from '~/utils/tenko-forms'
@@ -2537,6 +2539,40 @@ export async function recordSeatManagerChange(
     method: 'POST',
     body: JSON.stringify({ employee_id: employeeId, method }),
   }, 'manager-device')
+}
+
+// --- 携帯への電話の着信履歴 (点呼受付の席の鍵か管理者) ---
+
+const PHONE_CALLS_PATH = '/api/tenko/phone-calls'
+
+/** 着信履歴 (新しい順) と、携帯の名前 */
+export async function listPhoneCalls(limit: number): Promise<{ calls: PhoneCall[], phones: PhoneCallPhone[] }> {
+  return request(`${PHONE_CALLS_PATH}?limit=${limit}`, {}, 'manager-device')
+}
+
+/** 自動の 1 件を残す (同じ id で、分かったことが増えるたびに送る) */
+export async function putPhoneCall(id: string, call: PhoneCallInput): Promise<void> {
+  await request(`${PHONE_CALLS_PATH}/${id}`, { method: 'PUT', body: JSON.stringify(call) }, 'manager-device')
+}
+
+/** 携帯の中の着信履歴を送り、記録の無い着信だけをサーバーに足させる */
+export async function sendPhoneHistory(phoneMac: string, calls: readonly PhoneHistoryItem[]): Promise<{ added: number }> {
+  return request(`${PHONE_CALLS_PATH}/history`, { method: 'POST', body: JSON.stringify({ phone_mac: phoneMac, calls }) }, 'manager-device')
+}
+
+/** 手入力の 1 件を足す (`id` なし) か、1 件を書き直す */
+export async function savePhoneCall(call: PhoneCallInput, id?: string): Promise<void> {
+  await request(id ? `${PHONE_CALLS_PATH}/${id}` : PHONE_CALLS_PATH, { method: id ? 'PATCH' : 'POST', body: JSON.stringify(call) }, 'manager-device')
+}
+
+/** 1 件を消す (番号・名前・メモはサーバーからも消える) */
+export async function deletePhoneCall(id: string): Promise<void> {
+  await request(`${PHONE_CALLS_PATH}/${id}`, { method: 'DELETE' }, 'manager-device')
+}
+
+/** 携帯に名前を付ける (空なら消す) */
+export async function setPhoneName(phoneMac: string, name: string): Promise<void> {
+  await request(`/api/tenko/phone-call-phones/${phoneMac}`, { method: 'PUT', body: JSON.stringify({ name }) }, 'manager-device')
 }
 
 /** IT点呼の席の運行管理者の交代の記録 (管理者だけ。新しい順) */

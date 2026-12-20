@@ -99,8 +99,8 @@ mockNuxtImport('useDeskLoginControls', () => () => ({ keptUntil: ref(null), logi
 // 携帯の橋渡しは、トップ画面が接続を始めることだけを見る (中身は usePhoneBridge*.test.ts)
 const { phoneStart } = vi.hoisted(() => ({ phoneStart: vi.fn() }))
 mockNuxtImport('usePhoneBridgeSerial', () => () => ({
-  enabled: ref(false), isConnected: ref(false), isPhoneConnected: ref(false), callState: ref('idle'), callerId: ref(null),
-  start: phoneStart, hangup: vi.fn(), answer: vi.fn(), sendAudio: vi.fn(), onAudio: () => () => {},
+  enabled: ref(false), bridges: ref([]), start: phoneStart, hangup: vi.fn(), answer: vi.fn(), sendAudio: vi.fn(),
+  onAudio: () => () => {}, onCall: () => () => {}, onHistory: () => () => {},
 }))
 // 顔認証の先読みは、どの画面で何を読むかだけを見る (中身は useFacePreload.test.ts)
 const { facePreload } = vi.hoisted(() => ({ facePreload: vi.fn((_mode: () => string | null, _busy: () => boolean) => {}) }))

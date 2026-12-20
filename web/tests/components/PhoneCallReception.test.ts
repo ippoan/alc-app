@@ -4,11 +4,11 @@ import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import PhoneCallReception from '~/components/PhoneCallReception.vue'
 import { PHONE_TEXT_CALLER, PHONE_TEXT_HANGUP } from '~/composables/usePhoneBridgeRelay'
 
-const h = vi.hoisted(() => ({ rooms: null as any, alarm: null as any, bridge: null as any, local: null as any, rtc: null as any }))
+const h = vi.hoisted(() => ({ rooms: null as any, alarm: null as any, bridge: null as any, local: null as any, ringing: null as any, rtc: null as any }))
 mockNuxtImport('useActiveRooms', () => () => h.rooms)
 mockNuxtImport('useAlarmDevice', () => () => h.alarm)
 mockNuxtImport('usePhoneBridgeSerial', () => () => h.bridge)
-mockNuxtImport('usePhoneBridgeStatus', () => () => ({ roomId: h.local }))
+mockNuxtImport('usePhoneBridgeStatus', () => () => ({ roomId: h.local, bridge: h.ringing }))
 mockNuxtImport('useWebRtc', () => () => h.rtc)
 
 describe('PhoneCallReception', () => {
@@ -23,7 +23,8 @@ describe('PhoneCallReception', () => {
     const activeRooms = ref<string[]>(['it-1', 'phone-a', 'session-2'])
     h.rooms = { activeRooms, callingRooms: computed(() => activeRooms.value), start: vi.fn(), stop: vi.fn(), setJoined: vi.fn() }
     h.alarm = { buttonPressCount: ref(0) }
-    h.bridge = { callerId: ref(null), callState: ref('idle'), hangup: vi.fn() }
+    h.bridge = { hangup: vi.fn() }
+    h.ringing = ref(null)
     h.local = ref(null)
     const rtc = h.rtc = {
       isPeerConnected: ref(false),
@@ -145,8 +146,7 @@ describe('PhoneCallReception', () => {
   })
 
   it('★ 番号と「拒否」は、携帯をつないだ PC の着信にだけ出す', async () => {
-    h.bridge.callerId.value = '0312345678'
-    h.bridge.callState.value = 'ringing'
+    h.ringing.value = { key: 7, callerId: '0312345678', callState: 'ringing' }
     await mount()
     expect(find('phone-call-reject').exists()).toBe(false)
     expect(w.text()).not.toContain('0312345678')
@@ -154,7 +154,7 @@ describe('PhoneCallReception', () => {
     await flush()
     expect(w.text()).toContain('0312345678')
     await find('phone-call-reject').trigger('click')
-    expect(h.bridge.hangup).toHaveBeenCalled()
+    expect(h.bridge.hangup).toHaveBeenCalledWith(7)
   })
 
   it('マイクを待つあいだに画面が消えたら、開いたマイクを閉じる', async () => {

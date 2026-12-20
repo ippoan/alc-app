@@ -621,3 +621,7 @@ branches = true
 [[files]]
 path = "app/composables/useSignalingToken.ts"
 branches = true
+
+[[files]]
+path = "app/composables/usePhoneCallRecorder.ts"
+branches = true

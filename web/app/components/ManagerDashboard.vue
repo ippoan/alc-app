@@ -2,7 +2,7 @@
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import type { DevAxisBanner } from '~/components/DevAxisToggle.vue'
 
-type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail'
+type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'phone_calls' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail'
 
 const props = defineProps<{
   initialTab?: string
@@ -18,6 +18,8 @@ const tabs: { key: TabKey, label: string }[] = [
   { key: 'license', label: '免許証' },
   { key: 'tenko', label: '点呼' },
   { key: 'remote_tenko', label: '遠隔点呼' },
+  // 携帯への電話の着信履歴 (点呼受付の画面と同じ表)
+  { key: 'phone_calls', label: '電話の着信' },
   { key: 'screen_share', label: '画面共有' },
   { key: 'schedules', label: '予定管理' },
   { key: 'baselines', label: '健康基準' },
@@ -152,6 +154,10 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
 
       <div v-if="activeTab === 'remote_tenko'">
         <TenkoRemoteAdminView :initial-room-id="initialRoomId" />
+      </div>
+
+      <div v-if="activeTab === 'phone_calls'">
+        <PhoneCallHistory />
       </div>
 
       <div v-if="activeTab === 'screen_share'">

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { nextTick, ref, shallowRef } from 'vue'
+import { nextTick, reactive, ref, shallowRef } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { withSetup } from '../helpers/with-setup'
 
@@ -18,7 +18,10 @@ const VOICE = { id: 'voice' }
 
 describe('usePhoneBridgeRelay', () => {
   let app: ReturnType<typeof withSetup>[1]
-  let hear: (pcm: Uint8Array) => void
+  let hear: (key: number, pcm: Uint8Array) => void
+  /** つないだ ESP32 2 台 */
+  let phone: { key: number, callState: string, callerId: string | null }
+  let other: typeof phone
   const offAudio = vi.fn()
   const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 200 }))
   const status = usePhoneBridgeStatus()
@@ -30,10 +33,10 @@ describe('usePhoneBridgeRelay', () => {
     resetReloadContext()
     vi.stubGlobal('fetch', fetchMock)
     getSignalingToken.mockResolvedValue('seat.jwt')
+    phone = reactive({ key: 1, callState: 'idle', callerId: null as string | null })
+    other = reactive({ key: 2, callState: 'idle', callerId: null as string | null })
     h.serial = {
-      isConnected: ref(true),
-      callState: ref('idle'),
-      callerId: ref(null),
+      bridges: ref([phone, other]),
       start: vi.fn(),
       answer: vi.fn(async () => {}),
       hangup: vi.fn(async () => {}),
@@ -67,7 +70,7 @@ describe('usePhoneBridgeRelay', () => {
   })
 
   async function ring() {
-    h.serial.callState.value = 'ringing'
+    phone.callState = 'ringing'
     await flush()
   }
   async function pickUp() {
@@ -80,7 +83,7 @@ describe('usePhoneBridgeRelay', () => {
   async function talk() {
     await ring()
     await pickUp()
-    h.serial.callState.value = 'active'
+    phone.callState = 'active'
     await flush()
   }
   async function seatLeaves() {
@@ -97,7 +100,7 @@ describe('usePhoneBridgeRelay', () => {
   })
 
   it('★ 着信で phone- の部屋に入り、携帯の音を載せる。番号は部屋の id に入れない', async () => {
-    h.serial.callerId.value = '0312345678'
+    phone.callerId = '0312345678'
     await ring()
     const [url, room] = h.rtc.connect.mock.calls[0]
     expect(url).toMatch(/^ws/)
@@ -131,18 +134,22 @@ describe('usePhoneBridgeRelay', () => {
   it('★ 音声を両方向に渡す (応答する前の音は渡さない)', async () => {
     const pcm = Uint8Array.of(0, 0x40)
     await ring()
-    hear(pcm)
+    hear(1, pcm)
     expect(h.audio.play).not.toHaveBeenCalled()
     await pickUp()
-    hear(pcm)
+    hear(1, pcm)
     expect(h.audio.play).toHaveBeenCalledWith(Float32Array.of(0.5))
     h.onChunk(Float32Array.of(0.5))
-    expect(h.serial.sendAudio).toHaveBeenCalledWith(pcm)
+    expect(h.serial.sendAudio).toHaveBeenCalledWith(1, pcm)
+    // 別の携帯の音は混ぜない
+    h.audio.play.mockClear()
+    hear(2, pcm)
+    expect(h.audio.play).not.toHaveBeenCalled()
   })
 
   it('★ 電話番号はつながった後にデータチャネルで席へ送る (後から届いた番号も)', async () => {
     await ring()
-    h.serial.callerId.value = '0312345678'
+    phone.callerId = '0312345678'
     await flush()
     expect(h.rtc.sendText).not.toHaveBeenCalled()
     await pickUp()
@@ -152,7 +159,7 @@ describe('usePhoneBridgeRelay', () => {
   it('★ 相手が切ったら部屋を閉じる', async () => {
     await talk()
     expect(status.roomId.value).not.toBeNull()
-    h.serial.callState.value = 'idle'
+    phone.callState = 'idle'
     await flush()
     expect(status.roomId.value).toBeNull()
     expect(h.rtc.isConnected.value).toBe(false)
@@ -172,9 +179,31 @@ describe('usePhoneBridgeRelay', () => {
     expect(h.serial.hangup).toHaveBeenCalledTimes(1)
   })
 
+  it('★ 2 台目が鳴っても、先に鳴った方が終わるまで席に出さない。終わったらそちらを出す', async () => {
+    await ring()
+    const first = status.roomId.value
+    other.callState = 'ringing'
+    await flush()
+    expect(status.roomId.value).toBe(first)
+    phone.callState = 'idle'
+    await flush()
+    expect(status.roomId.value).not.toBe(first)
+    expect(status.bridge.value?.key).toBe(2)
+    await pickUp()
+    expect(h.serial.answer).toHaveBeenCalledWith(2)
+  })
+
+  it('★ 鳴っている ESP32 が抜けたら部屋を閉じる', async () => {
+    await ring()
+    phone.callState = 'idle' // 抜けたときは接続の側が鳴り終わりにする
+    h.serial.bridges.value = [other]
+    await flush()
+    expect(status.roomId.value).toBeNull()
+  })
+
   it('★ 携帯の本体で出た・本体からかけた通話には関わらない', async () => {
     await ring()
-    h.serial.callState.value = 'active'
+    phone.callState = 'active'
     await flush()
     expect(status.roomId.value).toBeNull()
     expect(h.serial.answer).not.toHaveBeenCalled()
@@ -250,7 +279,7 @@ describe('usePhoneBridgeRelay', () => {
     let release!: () => void
     h.audio.start.mockImplementationOnce(() => new Promise((r) => { release = () => r(OUT) }))
     await ring()
-    h.serial.callState.value = 'idle'
+    phone.callState = 'idle'
     await flush()
     release()
     await flush()
@@ -259,7 +288,7 @@ describe('usePhoneBridgeRelay', () => {
     for (const fail of [false, true]) {
       h.rtc.connect.mockImplementationOnce(() => new Promise<void>((r, j) => { release = () => fail ? j(new Error('x')) : r() }))
       await ring()
-      h.serial.callState.value = 'idle'
+      phone.callState = 'idle'
       await flush()
       release()
       await flush()
@@ -270,11 +299,11 @@ describe('usePhoneBridgeRelay', () => {
 
   it('音声を用意できない・止められているのを画面から読める', async () => {
     h.audio.isBlocked.value = true
-    h.serial.isConnected.value = false
+    h.serial.bridges.value = []
     await flush()
     expect(status.audioBlocked.value).toBe(true)
     h.audio.start.mockRejectedValueOnce(new Error('x'))
-    h.serial.isConnected.value = true
+    h.serial.bridges.value = [phone]
     await flush()
     expect(status.error.value).toBe('音声を用意できませんでした')
   })

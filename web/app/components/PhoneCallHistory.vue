@@ -1,0 +1,255 @@
+<script setup lang="ts">
+/**
+ * 携帯への電話の着信履歴の表 (点呼受付と運行管理者の画面)。携帯の橋渡し (ESP32) から自動で残った分と、手入力の分を新しい順に並べる。
+ *
+ * - 手入力で足せる。どの行も名前とメモを書ける (自動の行は、番号・時刻・結果は変えられない)
+ * - 1 行ずつ消せる。番号・名前・メモはサーバーからも消え、携帯の履歴を読み直しても戻らない (2026-12-20 ユーザー決定)
+ * - 携帯 (MAC アドレス) には名前を付けられる
+ */
+import type { PhoneCall, PhoneCallPhone } from '~/types'
+import { jstMonthDay } from '~/utils/jst'
+import { deletePhoneCall, listPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
+
+const LIMIT = 200
+/** ほかの席・別の PC で残った分を拾う間隔 */
+const RELOAD_MS = 60_000
+/** 終わりの知らせが無いまま、これだけたったら結果は「不明」にする */
+const RINGING_MAX_MS = 3 * 60_000
+
+const calls = ref<PhoneCall[]>([])
+const phones = ref<PhoneCallPhone[]>([])
+const loaded = ref(false)
+const error = ref<string | null>(null)
+const collapsed = ref(false)
+
+let seq = 0
+async function load() {
+  const mine = ++seq
+  try {
+    const res = await listPhoneCalls(LIMIT)
+    if (mine !== seq) return
+    calls.value = res.calls
+    phones.value = res.phones
+    loaded.value = true
+    error.value = null
+  }
+  catch (e) {
+    if (mine === seq) error.value = `着信履歴を読めませんでした: ${(e as Error).message}`
+  }
+}
+
+let timer: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  void load()
+  timer = setInterval(() => void load(), RELOAD_MS)
+})
+onUnmounted(() => {
+  seq++
+  clearInterval(timer)
+})
+// この PC で着信が残ったとき・席の鍵が取れるようになったときは、待たずに読み直す
+watch([usePhoneCallChanges(), useManagerDeviceToken().managerJwtRecoveredCount], () => void load())
+
+// --- 表示 ---
+
+const JST_MS = 9 * 60 * 60_000
+/** ISO → 日時の欄の値 (日本時間の `YYYY-MM-DDTHH:mm`) */
+const toInput = (iso: string) => new Date(Date.parse(iso) + JST_MS).toISOString().slice(0, 16)
+const fromInput = (v: string) => new Date(`${v}:00+09:00`).toISOString()
+/** 着信時刻 (日本時間の `M/D HH:mm:ss`) */
+function timeText(iso: string): string {
+  const [date, time] = new Date(Date.parse(iso) + JST_MS).toISOString().split('T') as [string, string]
+  return `${jstMonthDay(date)} ${time.slice(0, 8)}`
+}
+
+function phoneName(mac: string | null): string {
+  return mac ? phones.value.find(p => p.phone_mac === mac)?.name ?? mac : ''
+}
+
+function resultText(c: PhoneCall): string {
+  if (c.answered_at) return '出た'
+  if (c.ended_at) return '不在'
+  return c.source === 'auto' && Date.now() - Date.parse(c.started_at) < RINGING_MAX_MS ? '着信中' : '不明'
+}
+
+/** 出てから切れるまで。手入力・携帯の履歴から足した着信は長さが分からない */
+function durationText(c: PhoneCall): string {
+  if (!c.answered_at || !c.ended_at) return ''
+  const sec = Math.round((Date.parse(c.ended_at) - Date.parse(c.answered_at)) / 1000)
+  return sec >= 60 ? `${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : `${sec} 秒`
+}
+
+// --- 手入力・書き直し ---
+
+/** 編集中の行 (`row` が null なら新しい手入力) */
+const form = ref<{ row: PhoneCall | null, at: string, number: string, name: string, phone: string, result: 'answered' | 'missed' | 'unknown', memo: string } | null>(null)
+const saving = ref(false)
+const formError = ref<string | null>(null)
+/** 自動の行は名前とメモだけ */
+const factsLocked = computed(() => form.value?.row?.source === 'auto')
+/** 名前の付いた携帯と、履歴に出てくる携帯 */
+const knownPhones = computed(() => [...new Set([...phones.value.map(p => p.phone_mac), ...calls.value.flatMap(c => c.phone_mac ?? [])])])
+
+function openForm(row: PhoneCall | null) {
+  formError.value = null
+  form.value = {
+    row,
+    at: toInput(row?.started_at ?? new Date().toISOString()),
+    number: row?.caller_number ?? '',
+    name: row?.caller_name ?? '',
+    phone: row?.phone_mac ?? '',
+    result: !row ? 'answered' : row.answered_at ? 'answered' : row.ended_at ? 'missed' : 'unknown',
+    memo: row?.memo ?? '',
+  }
+}
+
+async function submit() {
+  const f = form.value!
+  saving.value = true
+  formError.value = null
+  try {
+    // 全角の数字・空白・かっこ入りでも受ける
+    const number = f.number.normalize('NFKC').replace(/[‐－ー−–—]/g, '-').replace(/[\s()]/g, '')
+    if (number && !/^[0-9+*#-]{1,32}$/.test(number)) throw new Error('電話番号は数字とハイフンで入れてください')
+    const at = fromInput(f.at)
+    await savePhoneCall({
+      started_at: at,
+      phone_mac: f.phone || null,
+      caller_number: number || null,
+      caller_name: f.name || null,
+      memo: f.memo || null,
+      // 手入力では出た時刻・終わりの時刻は聞かない (結果だけを残す)
+      answered_at: f.result === 'answered' ? at : null,
+      ended_at: f.result === 'missed' ? at : null,
+    }, f.row?.id)
+    form.value = null
+    await load()
+  }
+  catch (e) {
+    formError.value = `保存できませんでした: ${(e as Error).message}`
+  }
+  saving.value = false
+}
+
+async function run(what: string, fn: () => Promise<void>) {
+  try {
+    await fn()
+    await load()
+  }
+  catch (e) {
+    error.value = `${what}: ${(e as Error).message}`
+  }
+}
+
+function remove(c: PhoneCall) {
+  if (!confirm(`${timeText(c.started_at)} の着信を消します。電話番号・名前・メモも消え、元に戻せません。`)) return
+  void run('消せませんでした', () => deletePhoneCall(c.id))
+}
+
+const namingPhones = ref(false)
+function rename(mac: string, name: string) {
+  void run('携帯の名前を保存できませんでした', () => setPhoneName(mac, name))
+}
+
+// 入力の途中で新しい版への読み込み直しをさせない
+useKioskScreen().declareReloadBlocked(() => form.value !== null)
+</script>
+
+<template>
+  <div class="bg-white rounded-2xl shadow-sm border overflow-hidden" data-testid="phone-history">
+    <div class="px-4 py-3 bg-gray-50 flex items-center justify-between gap-2" :class="{ 'border-b': !collapsed }">
+      <h2 class="text-sm font-medium text-gray-600">電話の着信履歴</h2>
+      <div class="flex gap-2 text-xs">
+        <button v-if="!collapsed && !form" class="px-2 py-1 rounded bg-blue-600 text-white hover:bg-blue-700" data-testid="phone-history-add" @click="openForm(null)">手入力で追加</button>
+        <button class="px-2 py-1 rounded text-gray-500 hover:bg-gray-200" data-testid="phone-history-toggle" @click="collapsed = !collapsed">{{ collapsed ? '開く' : '最小化' }}</button>
+      </div>
+    </div>
+
+    <template v-if="!collapsed">
+      <p v-if="error" class="px-4 py-2 text-sm text-red-700 bg-red-50" data-testid="phone-history-error">{{ error }}</p>
+
+      <form v-if="form" class="p-4 border-b bg-blue-50 space-y-2 text-sm" data-testid="phone-history-form" @submit.prevent="submit">
+        <p v-if="factsLocked" class="text-xs text-gray-500">自動で残った着信です。名前とメモを書けます</p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <template v-if="!factsLocked">
+            <label>日時<input v-model="form.at" type="datetime-local" required class="mt-1 w-full rounded border px-2 py-1" data-testid="phone-form-at"></label>
+            <label>電話番号<input v-model="form.number" type="tel" autocomplete="off" placeholder="空なら非通知・不明" class="mt-1 w-full rounded border px-2 py-1" data-testid="phone-form-number"></label>
+            <label>結果
+              <select v-model="form.result" class="mt-1 w-full rounded border px-2 py-1" data-testid="phone-form-result">
+                <option value="answered">出た</option>
+                <option value="missed">不在</option>
+                <option value="unknown">不明</option>
+              </select>
+            </label>
+            <label>着信した携帯
+              <select v-model="form.phone" class="mt-1 w-full rounded border px-2 py-1" data-testid="phone-form-phone">
+                <option value="">指定しない</option>
+                <option v-for="mac in knownPhones" :key="mac" :value="mac">{{ phoneName(mac) }}</option>
+              </select>
+            </label>
+          </template>
+          <label>相手の名前<input v-model="form.name" maxlength="100" autocomplete="off" class="mt-1 w-full rounded border px-2 py-1" data-testid="phone-form-name"></label>
+        </div>
+        <label class="block">メモ<textarea v-model="form.memo" maxlength="2000" rows="2" class="mt-1 w-full rounded border px-2 py-1" data-testid="phone-form-memo" /></label>
+        <p v-if="formError" class="text-red-700" data-testid="phone-form-error">{{ formError }}</p>
+        <div class="flex gap-2">
+          <button type="submit" :disabled="saving" class="px-4 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">保存</button>
+          <button type="button" class="px-4 py-1.5 rounded bg-gray-200 hover:bg-gray-300" data-testid="phone-form-cancel" @click="form = null">やめる</button>
+        </div>
+      </form>
+
+      <p v-if="calls.length === 0" class="px-4 py-6 text-center text-sm text-gray-400" data-testid="phone-history-empty">{{ loaded ? '着信はまだありません' : error ? '' : '読み込み中…' }}</p>
+      <div v-else class="max-h-96 overflow-auto">
+        <table class="w-full text-sm whitespace-nowrap">
+          <thead class="sticky top-0 bg-white">
+            <tr class="border-b text-left text-gray-400">
+              <th class="py-2 px-3 font-medium">着信時刻</th>
+              <th class="py-2 px-3 font-medium">電話番号</th>
+              <th class="py-2 px-3 font-medium">相手・メモ</th>
+              <th class="py-2 px-3 font-medium">結果</th>
+              <th class="py-2 px-3 font-medium">通話時間</th>
+              <th class="py-2 px-3 font-medium">携帯</th>
+              <th class="py-2 px-3" />
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="c in calls" :key="c.id" class="border-b border-gray-100 align-top" data-testid="phone-history-row">
+              <td class="py-2 px-3 text-gray-700">{{ timeText(c.started_at) }}</td>
+              <td class="py-2 px-3 font-mono text-gray-900">{{ c.caller_number ?? '番号なし' }}</td>
+              <td class="py-2 px-3 whitespace-normal min-w-32">
+                <span v-if="c.caller_name" class="text-gray-800">{{ c.caller_name }}</span>
+                <p v-if="c.memo" class="text-xs text-gray-500 whitespace-pre-wrap break-words">{{ c.memo }}</p>
+              </td>
+              <td class="py-2 px-3" :class="resultText(c) === '不在' ? 'text-red-600 font-medium' : 'text-gray-700'">
+                {{ resultText(c) }}
+                <span v-if="c.source === 'manual'" class="ml-1 text-xs rounded bg-gray-100 px-1.5 text-gray-500">手入力</span>
+                <span v-if="c.dev" class="ml-1 text-xs rounded bg-amber-100 px-1.5 text-amber-700">開発用</span>
+              </td>
+              <td class="py-2 px-3 text-gray-700">{{ durationText(c) }}</td>
+              <td class="py-2 px-3 text-xs text-gray-500">{{ phoneName(c.phone_mac) }}</td>
+              <td class="py-2 px-3 text-right text-xs">
+                <button class="px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-edit" @click="openForm(c)">編集</button>
+                <button class="ml-1 px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50" data-testid="phone-history-delete" @click="remove(c)">削除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div v-if="knownPhones.length" class="px-4 py-2 border-t text-xs">
+        <button class="text-gray-500 underline" data-testid="phone-names-toggle" @click="namingPhones = !namingPhones">携帯の名前を付ける</button>
+        <label v-for="mac in namingPhones ? knownPhones : []" :key="mac" class="mt-2 flex items-center gap-2">
+          <span class="font-mono text-gray-500">{{ mac }}</span>
+          <input
+            :value="phones.find(p => p.phone_mac === mac)?.name ?? ''"
+            maxlength="100"
+            placeholder="例: 本社の携帯"
+            class="flex-1 rounded border px-2 py-1"
+            data-testid="phone-name"
+            @change="rename(mac, ($event.target as HTMLInputElement).value)"
+          >
+        </label>
+      </div>
+    </template>
+  </div>
+</template>
