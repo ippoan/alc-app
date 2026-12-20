@@ -17,15 +17,22 @@ const call = (tenko_kinds?: PhoneCallTenkoKind[]): PhoneCall => ({
 
 describe('PhoneCallTenkoKinds', () => {
   let w: Awaited<ReturnType<typeof mountSuspended>>
-  const boxes = () => w.findAll('input').map(i => i.element as HTMLInputElement)
-  const checked = () => boxes().map(b => b.checked)
-  const disabled = () => boxes().map(b => b.disabled)
+  const buttons = () => w.findAll('button')
+  const checked = () => buttons().map(b => b.attributes('aria-pressed') === 'true')
+  const disabled = () => buttons().map(b => (b.element as HTMLButtonElement).disabled)
   beforeEach(() => { vi.resetAllMocks() })
   const mount = async (c: PhoneCall) => { w = await mountSuspended(PhoneCallTenkoKinds, { props: { call: c } }) }
 
   it('印を持たない古いサーバーの応答では出さない', async () => {
     await mount(call())
-    expect(boxes()).toHaveLength(0)
+    expect(buttons()).toHaveLength(0)
+  })
+
+  it('★ 「始」「中」「終」のボタンで、付いているものだけ塗る。元の言葉は title に出す', async () => {
+    await mount(call(['mid']))
+    expect(buttons().map(b => [b.text(), b.attributes('title'), b.attributes('aria-pressed'), b.classes().includes('bg-blue-600')])).toEqual([
+      ['始', '始業', 'false', false], ['中', '中間', 'true', true], ['終', '終業', 'false', false],
+    ])
   })
 
   it('★ 押したらその場で、今の行の値と一緒に保存する。途中は 3 つとも押せず、途中の読み直しでも戻らない', async () => {
@@ -33,7 +40,7 @@ describe('PhoneCallTenkoKinds', () => {
     expect(checked()).toEqual([false, false, true])
     let done!: () => void
     h.save.mockReturnValueOnce(new Promise<void>((r) => { done = r }))
-    await w.find('[data-testid="phone-kind-pre"]').setValue(true)
+    await w.find('[data-testid="phone-kind-pre"]').trigger('click')
     expect(h.save).toHaveBeenCalledWith({ ...values, tenko_kinds: ['pre', 'post'] }, 'c1')
     expect(disabled()).toEqual([true, true, true])
     await w.setProps({ call: call(['post']) })
@@ -52,13 +59,13 @@ describe('PhoneCallTenkoKinds', () => {
   it('★ 失敗したら元に戻して理由を出す。次に押すと理由は消える', async () => {
     await mount(call(['pre']))
     h.save.mockRejectedValueOnce(new Error('offline'))
-    await w.find('[data-testid="phone-kind-pre"]').setValue(false)
+    await w.find('[data-testid="phone-kind-pre"]').trigger('click')
     await flushPromises()
     expect(checked()).toEqual([true, false, false])
     expect(disabled()).toEqual([false, false, false])
     expect(w.find('[data-testid="phone-kind-error"]').text()).toBe('印を保存できませんでした: offline')
     expect(w.emitted('saved')).toBeUndefined()
-    await w.find('[data-testid="phone-kind-pre"]').setValue(false)
+    await w.find('[data-testid="phone-kind-pre"]').trigger('click')
     await flushPromises()
     expect(h.save).toHaveBeenLastCalledWith({ ...values, tenko_kinds: [] }, 'c1')
     expect(w.find('[data-testid="phone-kind-error"]').exists()).toBe(false)

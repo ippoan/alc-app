@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 着信 1 件の「始業・中間・終業」の印。押したらその場で保存し、残ったら `saved` を出す (呼ぶ側が一覧を読み直す)。
+ * 着信 1 件の「始業・中間・終業」の印 (「始」「中」「終」のボタン)。押したらその場で保存し、残ったら `saved` を出す (呼ぶ側が一覧を読み直す)。
  * 失敗したら元に戻して理由を出す。印を持たない古いサーバーの応答では何も出さない。
  */
 import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
@@ -41,10 +41,20 @@ async function toggle(before: PhoneCallTenkoKind[], kind: PhoneCallTenkoKind) {
 
 <template>
   <div v-if="kinds" class="text-xs text-gray-600">
-    <div class="flex gap-2">
-      <label v-for="k in KINDS" :key="k.key" class="flex items-center gap-1 whitespace-nowrap">
-        <input type="checkbox" :checked="kinds.includes(k.key)" :disabled="saving" :data-testid="`phone-kind-${k.key}`" @change="toggle(kinds, k.key)">{{ k.label }}
-      </label>
+    <div class="flex gap-1">
+      <button
+        v-for="k in KINDS"
+        :key="k.key"
+        type="button"
+        class="shrink-0 rounded border px-2 py-1 disabled:opacity-50"
+        :class="kinds.includes(k.key) ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 bg-white hover:bg-gray-100'"
+        :aria-pressed="kinds.includes(k.key)"
+        :aria-label="k.label"
+        :title="k.label"
+        :disabled="saving"
+        :data-testid="`phone-kind-${k.key}`"
+        @click="toggle(kinds, k.key)"
+      >{{ k.label[0] }}</button>
     </div>
     <p v-if="error" class="text-red-700" data-testid="phone-kind-error">{{ error }}</p>
   </div>

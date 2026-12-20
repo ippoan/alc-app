@@ -4,14 +4,15 @@
  *
  * - 手入力で足せる。どの行も名前とメモを書ける (自動の行は、番号・時刻・結果は変えられない)
  * - 1 行ずつ消せる。番号・名前・メモはサーバーからも消え、携帯の履歴を読み直しても戻らない (2026-12-20 ユーザー決定)
- * - 番号から社員が分かれば、社員の名前と社員番号を出す (人が書いた名前はその下)
+ * - 相手は名前を 1 つ出し、マウスを載せると番号が出る (名前が無ければ番号)。社員 (印「L」) → 人が書いた名前 → 電話帳 (印「電」) の順
  * - 「今すぐ取得」で、携帯の中の履歴を読ませる (携帯の橋渡しをつないだ PC でなくてもよい。`usePhoneHistoryRead`)
- * - 社員でない番号は、電話帳 (`PhoneBookModal`) に在ればその名前を出す。行からそのまま登録できる
- * - 始業・中間・終業の印を、行のチェックボックスで付けられる (`PhoneCallTenkoKinds`)
+ * - 社員でない番号は、行からそのまま電話帳 (`PhoneBookModal`) に登録できる
+ * - 始業・中間・終業の印を、「点呼」の列のボタンで付けられる (`PhoneCallTenkoKinds`)
  * - 電話の時の車両の住所と速度を出す。押すと前後 1 時間の地図と表 (`PhoneCallPositions`)
  * - 携帯 (MAC アドレス) には、「携帯」の列を押して名前を付けられる
  */
 import type { PhoneCall, PhoneCallPhone, PhoneCallPosition } from '~/types'
+import { spacedAddress } from '~/utils/address'
 import { jstMonthDay } from '~/utils/jst'
 import { phoneReadText } from '~/utils/phone-bridge-frame'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, cleanPhoneNumber, deletePhoneCall, listPhoneCalls, relinkPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
@@ -112,6 +113,9 @@ function resultText(c: PhoneCall): string {
   return c.source === 'auto' && Date.now() - Date.parse(c.started_at) < RINGING_MAX_MS ? '着信中' : '不明'
 }
 
+/** 名前がどこから来たかの印 (「L」「電」) */
+const MARK = 'mr-1 rounded bg-gray-100 px-1 text-xs text-gray-500'
+
 /** 携帯の色 (結果の「不在」の赤と「開発用」の黄は使わない) */
 const PHONE_COLORS = [
   'bg-blue-100 text-blue-800', 'bg-green-100 text-green-800', 'bg-purple-100 text-purple-800', 'bg-orange-100 text-orange-800',
@@ -204,7 +208,7 @@ function submitNaming() {
 /** 前後 1 時間の位置を開いている着信 */
 const positionsOf = ref<PhoneCall | null>(null)
 function positionText(p: PhoneCallPosition): string {
-  return `${p.address ?? '位置なし'}${p.speed === null ? '' : ` ${Math.round(p.speed)} km/h`}`
+  return `${p.address ? spacedAddress(p.address) : '位置なし'}${p.speed === null ? '' : ` ${Math.round(p.speed)} km/h`}`
 }
 
 // --- 電話帳 ---
@@ -257,6 +261,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
 
       <form v-if="form" class="p-4 border-b bg-blue-50 space-y-2 text-sm" data-testid="phone-history-form" @submit.prevent="submit">
         <p v-if="factsLocked" class="text-xs text-gray-500">自動で残った着信です。名前とメモを書けます</p>
+        <p v-if="factsLocked" data-testid="phone-form-number-text">電話番号 <span class="font-mono">{{ form.number || '番号なし' }}</span></p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <template v-if="!factsLocked">
             <label>日時<input v-model="form.at" type="datetime-local" required class="mt-1 w-full rounded border px-2 py-1" data-testid="phone-form-at"></label>
@@ -299,8 +304,8 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
           <thead class="sticky top-0 bg-white">
             <tr class="border-b text-left text-gray-400">
               <th class="py-2 px-3 font-medium">着信時刻</th>
-              <th class="py-2 px-3 font-medium">電話番号</th>
               <th class="py-2 px-3 font-medium">相手・メモ</th>
+              <th class="py-2 px-3 font-medium">点呼</th>
               <th class="py-2 px-3 font-medium">結果</th>
               <th class="py-2 px-3 font-medium">携帯</th>
               <th class="py-2 px-3" />
@@ -309,14 +314,18 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
           <tbody>
             <tr v-for="c in calls" :key="c.id" class="border-b border-gray-100 align-top" data-testid="phone-history-row">
               <td class="py-2 px-3 text-gray-700">{{ timeText(c.started_at) }}</td>
-              <td class="py-2 px-3 font-mono text-gray-900">{{ c.caller_number ?? '番号なし' }}</td>
               <td class="py-2 px-3 whitespace-normal min-w-32">
-                <span v-if="c.employee_name" class="text-gray-800" data-testid="phone-history-employee">{{ c.employee_name }}<span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span><span v-if="c.employee_department" class="ml-1 text-xs text-gray-500" data-testid="phone-history-department">{{ c.employee_department }}</span></span>
-                <p v-if="c.caller_name" :class="c.employee_name ? 'text-xs text-gray-500' : 'text-gray-800'">{{ c.caller_name }}</p>
-                <p v-if="c.book_name && !c.employee_id" :class="c.caller_name ? 'text-xs text-gray-500' : 'text-gray-800'" data-testid="phone-history-book">{{ c.book_name }}<span class="ml-1 text-xs text-gray-400">電話帳</span></p>
+                <p v-if="c.employee_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-employee"><span :class="MARK" title="LINE WORKS の番号から">L</span>{{ c.employee_name }}<span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span><span v-if="c.employee_department" class="ml-1 text-xs text-gray-500" data-testid="phone-history-department">{{ c.employee_department }}</span></p>
+                <p v-else-if="c.caller_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-caller">{{ c.caller_name }}</p>
+                <p v-else-if="c.book_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
+                <p v-else class="font-mono text-gray-900" data-testid="phone-history-number">{{ c.caller_number ?? '番号なし' }}</p>
+                <p v-if="c.employee_name && c.caller_name" class="text-xs text-gray-500">{{ c.caller_name }}</p>
+                <p v-else-if="c.caller_name && c.book_name" class="text-xs text-gray-500" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
                 <p v-if="c.memo" class="text-xs text-gray-500 whitespace-pre-wrap break-words">{{ c.memo }}</p>
                 <button v-if="c.position" type="button" class="block text-left text-xs text-blue-700 hover:underline" title="押すと電話の前後 1 時間の位置を見られます" data-testid="phone-history-position" @click="positionsOf = c">{{ positionText(c.position) }}</button>
-                <PhoneCallTenkoKinds class="mt-1" :call="c" @saved="load" />
+              </td>
+              <td class="py-2 px-3 whitespace-normal">
+                <PhoneCallTenkoKinds :call="c" @saved="load" />
               </td>
               <td class="py-2 px-3" :class="resultText(c) === '不在' ? 'text-red-600 font-medium' : 'text-gray-700'">
                 {{ resultText(c) }}
