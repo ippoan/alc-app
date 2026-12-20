@@ -8,9 +8,7 @@ import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 
 const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn() }))
 const changes = ref(0)
-const reading = { isReading: ref(false), message: ref<string | null>(null), read: vi.fn() }
-const bridges = ref<{ phones: string[] }[]>([])
-mockNuxtImport('usePhoneBridgeSerial', () => () => ({ bridges }))
+const reading = { isReading: ref(false), message: ref<string | null>(null), phones: ref<{ mac: string, code: number | null, count: number }[]>([]), read: vi.fn() }
 mockNuxtImport('usePhoneHistoryRead', () => () => reading)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
@@ -59,25 +57,26 @@ describe('PhoneCallHistory', () => {
     expect([0, 1, 2].map(i => cells(i)[2])).toEqual(['架空 太郎(9001)折り返し待ち', '架空 次郎', '架空 商店'])
   })
 
-  it('★ 今すぐ取得: 全部か 1 台を選んで読ませ、進み具合を出す', async () => {
-    await mount([call(), call({ id: 'c2', phone_mac: '02:00:00:00:00:0b' })])
+  it('★ 今すぐ取得は全部の携帯。登録済みの携帯ごとにも取得でき、結果と名前を出す', async () => {
+    reading.phones.value = [{ mac: MAC, code: 0, count: 54 }, { mac: '02:00:00:00:00:0b', code: null, count: 0 }]
+    await mount([], [{ phone_mac: MAC, name: '本社' }])
     await find('phone-read').trigger('click')
     expect(reading.read).toHaveBeenLastCalledWith(null)
-    await find('phone-read-phone').setValue(MAC)
-    await find('phone-read').trigger('click')
-    expect(reading.read).toHaveBeenLastCalledWith(MAC)
-    // この PC の橋渡しに登録しただけの携帯も選べる
-    bridges.value = [{ phones: [MAC, '02:00:00:00:00:0c'] }]
-    await nextTick()
-    expect(find('phone-read-phone').findAll('option')).toHaveLength(4)
-    bridges.value = []
+    const list = w.findAll('[data-testid="phone-registered-row"]')
+    expect(list.map(r => r.text())).toEqual([expect.stringMatching(/本社.*54 件読めました/), expect.stringMatching(/0b.*まだ取得していません/)])
+    await list[1]!.find('[data-testid="phone-registered-read"]').trigger('click')
+    expect(reading.read).toHaveBeenLastCalledWith('02:00:00:00:00:0b')
+    await list[1]!.find('[data-testid="phone-registered-name"]').trigger('click')
+    expect(find('phone-naming').text()).toContain('02:00:00:00:00:0b')
     reading.isReading.value = true
     reading.message.value = '携帯から読んでいます'
     await nextTick()
     expect(find('phone-read').attributes('disabled')).toBeDefined()
+    expect(find('phone-registered-read').attributes('disabled')).toBeDefined()
     expect(find('phone-read-message').text()).toBe('携帯から読んでいます')
     reading.isReading.value = false
     reading.message.value = null
+    reading.phones.value = []
   })
 
   it('席の鍵もログインも無い PC では、警告を出さない', async () => {

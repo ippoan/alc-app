@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import { nextTick, ref } from 'vue'
 import { withSetup } from '../helpers/with-setup'
 
-const h = vi.hoisted(() => ({ onMessage: null as any, off: vi.fn(), start: vi.fn(), stop: vi.fn(), send: vi.fn() }))
+const h = vi.hoisted(() => ({ onMessage: null as any, watching: null as any, off: vi.fn(), start: vi.fn(), stop: vi.fn(), send: vi.fn() }))
 mockNuxtImport('useActiveRooms', () => () => ({
-  start: h.start, stop: h.stop, sendPhoneHistory: h.send, onPhoneHistory: (fn: unknown) => { h.onMessage = fn; return h.off },
+  isWatching: h.watching, start: h.start, stop: h.stop, sendPhoneHistory: h.send, onPhoneHistory: (fn: unknown) => { h.onMessage = fn; return h.off },
 }))
 
 import { PHONE_READ_ANSWER_MS, PHONE_READ_STALL_MS, usePhoneHistoryRead } from '~/composables/usePhoneHistoryRead'
@@ -16,7 +17,8 @@ describe('usePhoneHistoryRead', () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
-    vi.clearAllMocks();
+    vi.clearAllMocks()
+    h.watching = ref(false);
     [r, app] = withSetup(() => usePhoneHistoryRead())
   })
   afterEach(() => {
@@ -41,6 +43,25 @@ describe('usePhoneHistoryRead', () => {
     r.read(null)
     state('done')
     expect(r.message.value).toBe('取得しました')
+  })
+
+  it('★ つながったら登録済みの携帯を聞き、届いた分を足し合わせて最新にする', async () => {
+    const [A, B] = [{ mac: 'a', code: null, count: 0 }, { mac: 'b', code: 4, count: 0 }]
+    expect(h.send).not.toHaveBeenCalled()
+    h.watching.value = true
+    await nextTick()
+    expect(h.send).toHaveBeenCalledWith({ action: 'list' })
+    h.onMessage({ action: 'phones', phones: [A] })
+    h.onMessage({ action: 'phones', phones: [B] })
+    h.onMessage({ action: 'phones', phones: [{ ...A, code: 0, count: 3 }] })
+    expect(r.phones.value).toEqual([B, { mac: 'a', code: 0, count: 3 }])
+    // つなぎ直したら聞き直す
+    h.watching.value = false
+    await nextTick()
+    h.watching.value = true
+    await nextTick()
+    expect(r.phones.value).toEqual([])
+    expect(h.send).toHaveBeenCalledTimes(2)
   })
 
   it('★ つないだ PC が居ない・途中で途切れた・着信中・読めなかったことを伝える', () => {

@@ -6,6 +6,7 @@
 import { PHONE_MAX, type PhoneBridge } from '~/composables/usePhoneBridgeSerial'
 import { listPhoneCalls, setPhoneName } from '~/utils/api'
 import type { PhoneCallPhone } from '~/types'
+import { phoneReadText } from '~/utils/phone-bridge-frame'
 
 const WRITE_PAGE = 'https://ippoan.github.io/hfp-webrtc-bridge/'
 
@@ -35,17 +36,8 @@ function statusText(b: Readonly<PhoneBridge>): string {
   return b.phones.length ? `登録済みの携帯 ${b.phones.length} 台` : '携帯が登録されていません'
 }
 
-/** 携帯が断った (許可していない): 認証の失敗・401・403 に当たる番号 */
-const REFUSED = [0x06, 0xC1, 0xC3]
 /** その携帯の最後の読み取りの結果 */
-function resultText(b: Readonly<PhoneBridge>, mac: string): string {
-  const r = b.results[mac]
-  if (!r) return ''
-  if (r.code === 0) return r.count ? `${r.count} 件読めました` : '0 件でした。携帯で電話帳へのアクセスを許可しているか確かめてください'
-  return REFUSED.includes(r.code)
-    ? `携帯に断られました。電話帳へのアクセスを許可してください (番号 ${r.code})`
-    : `読めませんでした。携帯を近づけ、Bluetooth がオンか確かめてください (番号 ${r.code})`
-}
+const resultText = (b: Readonly<PhoneBridge>, mac: string) => b.results[mac] ? phoneReadText(b.results[mac].code, b.results[mac].count) : ''
 
 function onRemove(b: Readonly<PhoneBridge>, mac: string) {
   if (!confirm(`${phoneName(mac)} の登録を消します。着信履歴に残った分は消えません。`)) return

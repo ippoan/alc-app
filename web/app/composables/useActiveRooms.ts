@@ -51,9 +51,13 @@ const NO_TOKEN_RETRY_DELAY = 10_000
 /** 画面を開いた直後に鍵がまだ取れないとき、購読が繋がるのを待つ上限 (USB の端末が繋がるまで数秒かかる) */
 export const RELOAD_WAIT_MS = 15_000
 
-/** 携帯の着信履歴の「今すぐ取得」の知らせ (席 → 携帯の橋渡しをつないだ PC が `read`、その逆が `state`) */
+/** 橋渡しに登録した携帯と、最後の読み取りの結果 (`code` null = まだ読んでいない、0 = 成功) */
+export interface RegisteredPhone { mac: string, code: number | null, count: number }
+/** 携帯の着信履歴の「取得」の知らせ (席 → 携帯の橋渡しをつないだ PC が `list`・`read`、その逆が `phones`・`state`) */
 export type PhoneHistoryMessage
-  = | { action: 'read', mac: string | null }
+  = | { action: 'list' }
+    | { action: 'read', mac: string | null }
+    | { action: 'phones', phones: RegisteredPhone[] }
     | { action: 'state', state: 'reading' | 'done' | 'failed' | 'busy', left: number, failed: number }
 const phoneHistoryListeners = new Set<(m: PhoneHistoryMessage) => void>()
 

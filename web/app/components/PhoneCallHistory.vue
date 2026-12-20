@@ -10,6 +10,7 @@
  */
 import type { PhoneCall, PhoneCallPhone } from '~/types'
 import { jstMonthDay } from '~/utils/jst'
+import { phoneReadText } from '~/utils/phone-bridge-frame'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, deletePhoneCall, listPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
 
 const LIMIT = 200
@@ -26,9 +27,7 @@ const error = ref<string | null>(null)
 const noKey = ref(false)
 const collapsed = ref(false)
 
-const { isReading, message: readMessage, read } = usePhoneHistoryRead()
-/** 「今すぐ取得」で読む携帯 (空 = 全部) */
-const readPhone = ref('')
+const { isReading, message: readMessage, phones: registered, read } = usePhoneHistoryRead()
 
 let seq = 0
 async function load() {
@@ -92,9 +91,6 @@ const formError = ref<string | null>(null)
 /** 自動の行は名前とメモだけ */
 const factsLocked = computed(() => form.value?.row?.source === 'auto')
 /** 名前の付いた携帯と、履歴に出てくる携帯 */
-/** 読ませる携帯の選択肢。この PC の橋渡しに登録した携帯は、まだ着信が 1 件も無くても選べる */
-const { bridges } = usePhoneBridgeSerial()
-const readablePhones = computed(() => [...new Set([...knownPhones.value, ...bridges.value.flatMap(b => b.phones)])])
 const knownPhones = computed(() => [...new Set([...phones.value.map(p => p.phone_mac), ...calls.value.flatMap(c => c.phone_mac ?? [])])])
 
 function openForm(row: PhoneCall | null) {
@@ -174,11 +170,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
       <h2 class="text-sm font-medium text-gray-600">電話の着信履歴</h2>
       <div class="flex flex-wrap justify-end gap-2 text-xs">
         <template v-if="!collapsed && !form">
-          <select v-if="readablePhones.length > 1" v-model="readPhone" class="rounded border px-1 py-1" aria-label="取得する携帯" data-testid="phone-read-phone">
-            <option value="">全部の携帯</option>
-            <option v-for="mac in readablePhones" :key="mac" :value="mac">{{ phoneName(mac) }}</option>
-          </select>
-          <button class="px-2 py-1 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="isReading" data-testid="phone-read" @click="read(readPhone || null)">{{ isReading ? '取得中…' : '今すぐ取得' }}</button>
+          <button class="px-2 py-1 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="isReading" data-testid="phone-read" @click="read(null)">{{ isReading ? '取得中…' : '今すぐ取得' }}</button>
         </template>
         <button v-if="!collapsed && !form" class="px-2 py-1 rounded bg-blue-600 text-white hover:bg-blue-700" data-testid="phone-history-add" @click="openForm(null)">手入力で追加</button>
         <button class="px-2 py-1 rounded text-gray-500 hover:bg-gray-200" data-testid="phone-history-toggle" @click="collapsed = !collapsed">{{ collapsed ? '開く' : '最小化' }}</button>
@@ -186,6 +178,14 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
     </div>
 
     <template v-if="!collapsed">
+      <!-- 橋渡し (ATOM) に登録してある携帯。つないだ PC でなくても、1 台ずつ取得して結果を見られる -->
+      <ul v-if="registered.length" class="px-4 py-2 border-b space-y-1 text-xs" data-testid="phone-registered">
+        <li v-for="p in registered" :key="p.mac" class="flex flex-wrap items-center gap-2" data-testid="phone-registered-row">
+          <button class="px-2 py-0.5 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="isReading" data-testid="phone-registered-read" @click="read(p.mac)">取得</button>
+          <button class="text-blue-700 underline decoration-dotted hover:text-blue-900" title="押すと携帯の名前を変えられます" data-testid="phone-registered-name" @click="openNaming(p.mac)">{{ phoneName(p.mac) }}</button>
+          <span class="text-gray-500">{{ p.code === null ? 'まだ取得していません' : phoneReadText(p.code, p.count) }}</span>
+        </li>
+      </ul>
       <p v-if="readMessage" class="px-4 py-2 text-xs text-gray-600 border-b" data-testid="phone-read-message">{{ readMessage }}</p>
       <p v-if="error" class="px-4 py-2 text-sm text-red-700 bg-red-50" data-testid="phone-history-error">{{ error }}</p>
 

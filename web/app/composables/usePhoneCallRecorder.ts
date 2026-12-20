@@ -52,17 +52,27 @@ export function usePhoneCallRecorder(): void {
     onHistory((mac, items) => { sending.push(send('history', () => sendPhoneHistory(mac, items))) }),
     onRead((_key, p) => void report(p)),
     rooms.onPhoneHistory((m) => {
-      if (m.action !== 'read') {
-        // ほかの PC が読み終えた。この画面の一覧も読み直す
-        if (m.state === 'done') changes.value += 1
-        return
-      }
+      if (m.action === 'list') return publishPhones()
+      // ほかの PC が読み終えた。この画面の一覧も読み直す
+      if (m.action === 'state' && m.state === 'done') changes.value += 1
+      if (m.action !== 'read') return
       const results = serial.bridges.value.map(b => serial.readHistory(b.key, m.mac))
       if (results.includes('reading')) rooms.sendPhoneHistory({ action: 'state', state: 'reading', left: 0, failed: 0 })
       else if (results.includes('busy')) rooms.sendPhoneHistory({ action: 'state', state: 'busy', left: 0, failed: 0 })
       // 橋渡しの無い PC は黙っている (つないだ PC が答える)
     }),
   ]
+
+  /** 登録済みの携帯と最後の結果を、同じ会社の席へ知らせる (橋渡しの無い PC は黙っている) */
+  function publishPhones(): void {
+    const { value: bridges } = serial.bridges
+    if (bridges.length === 0) return
+    rooms.sendPhoneHistory({
+      action: 'phones',
+      phones: bridges.flatMap(b => b.phones.map(mac => ({ mac, code: b.results[mac]?.code ?? null, count: b.results[mac]?.count ?? 0 }))),
+    })
+  }
+  const stopPhones = watch(() => serial.bridges.value.map(b => b.phones.join()).join(), publishPhones)
 
   async function report(p: PhoneReadProgress): Promise<void> {
     if (p.state === 'reading') return rooms.sendPhoneHistory({ action: 'state', state: 'reading', left: p.left, failed: 0 })
@@ -73,7 +83,9 @@ export function usePhoneCallRecorder(): void {
     sending = []
     failed = 0
     await Promise.all(waiting)
-    if (!stopped) rooms.sendPhoneHistory({ action: 'state', state: p.state, left: 0, failed: count })
+    if (stopped) return
+    publishPhones()
+    rooms.sendPhoneHistory({ action: 'state', state: p.state, left: 0, failed: count })
   }
 
   // 橋渡しをつないだ PC は、どの画面を開いていても依頼を受けられるように見張る
@@ -88,6 +100,7 @@ export function usePhoneCallRecorder(): void {
   onUnmounted(() => {
     stopped = true
     stopWatch()
+    stopPhones()
     if (watching) rooms.stop()
     off.forEach(fn => fn())
   })

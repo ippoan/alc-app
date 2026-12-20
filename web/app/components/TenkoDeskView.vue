@@ -44,10 +44,10 @@ async function onRemoteCall(roomId: string, manager?: ApiEmployee) {
       @busy="itBusy = $event"
       @remote-call="onRemoteCall"
     />
-    <!-- 電話の着信履歴と、昨日・今日の点呼履歴 (運行者の通常点呼の下の打刻履歴と同じ部品を席の鍵で出す)。横に並べ、狭い画面では縦に積む -->
-    <div class="mt-4 grid grid-cols-1 lg:grid-cols-5 gap-4 items-start" data-testid="desk-histories">
-      <PhoneCallHistory class="min-w-0 lg:col-span-3" />
-      <TodayPunchHistory :days="2" scope="manager-device" collapsible class="min-w-0 lg:col-span-2" />
+    <!-- 電話の着信履歴と、昨日・今日の点呼履歴 (運行者の通常点呼の下の打刻履歴と同じ部品を席の鍵で出す)。真ん中に寄せて横に並べ、ウィンドウを半分の幅にしたとき (1280px 未満) は縦に積む -->
+    <div class="mt-4 mx-auto max-w-4xl xl:max-w-7xl grid grid-cols-1 xl:grid-cols-5 gap-4 items-start" data-testid="desk-histories">
+      <PhoneCallHistory class="min-w-0 xl:col-span-3" />
+      <TodayPunchHistory :days="2" scope="manager-device" collapsible class="min-w-0 xl:col-span-2" />
     </div>
   </div>
 </template>
