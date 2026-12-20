@@ -1837,6 +1837,13 @@ export interface PhoneCallPosition {
 /** 着信に付ける印 (始業・中間・終業) */
 export type PhoneCallTenkoKind = 'pre' | 'mid' | 'post'
 
+/** 電話の前後 1 時間のデジタコの 1 行。GPS の無い行は緯度経度が null */
+export interface PhoneCallPoint extends PhoneCallPosition {
+  latitude: number | null
+  longitude: number | null
+  state: string | null
+}
+
 /** 電話帳の 1 件 (番号はハイフンなしに揃えてある) */
 export interface PhoneBookEntry {
   id: string

@@ -4,18 +4,19 @@ import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import PhoneCallHistory from '~/components/PhoneCallHistory.vue'
 import PhoneBookModal from '~/components/PhoneBookModal.vue'
+import PhoneCallPositions from '~/components/PhoneCallPositions.vue'
 import type { PhoneReadLog, RegisteredPhone } from '~/composables/useActiveRooms'
 import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 
-const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn(), relink: vi.fn(), book: vi.fn() }))
+const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn(), relink: vi.fn(), book: vi.fn(), positions: vi.fn() }))
 const changes = ref(0)
 const reading = { isReading: ref(false), message: ref<string | null>(null), phones: ref<RegisteredPhone[]>([]), log: ref<PhoneReadLog[]>([]), read: vi.fn() }
 mockNuxtImport('usePhoneHistoryRead', () => () => reading)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
 vi.mock('~/utils/api', async importOriginal => ({
-  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, deletePhoneCall: h.remove, setPhoneName: h.name, relinkPhoneCalls: h.relink, listPhoneBook: h.book,
+  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, deletePhoneCall: h.remove, setPhoneName: h.name, relinkPhoneCalls: h.relink, listPhoneBook: h.book, listPhoneCallPositions: h.positions,
 }))
 
 const MAC = '02:00:00:00:00:0a'
@@ -39,6 +40,7 @@ describe('PhoneCallHistory', () => {
     vi.stubGlobal('confirm', ask)
     h.list.mockResolvedValue({ calls: [], phones: [] })
     h.book.mockResolvedValue({ entries: [] })
+    h.positions.mockResolvedValue({ points: [] })
   })
   afterEach(() => {
     w.unmount()
@@ -102,6 +104,22 @@ describe('PhoneCallHistory', () => {
     await flushPromises()
     expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ tenko_kinds: ['mid'] }), 'c1')
     expect(h.list).toHaveBeenCalledTimes(2)
+  })
+
+  it('★ 電話の時の住所と速度を出し、押すと前後の位置を開く。位置の無い着信には出さない', async () => {
+    const position = { at: '2026-12-20T16:03:00+09:00', address: '架空市1', speed: 40.4, vehicle_name: '架空 1' }
+    await mount([
+      call({ position }), call({ id: 'c2', position: { ...position, speed: 0 } }), call({ id: 'c3', position: { ...position, address: null, speed: null } }),
+      call({ id: 'c4', position: null }), call({ id: 'c5' }),
+    ])
+    const shown = w.findAll('[data-testid="phone-history-position"]')
+    expect(shown.map(p => p.text())).toEqual(['架空市1 40 km/h', '架空市1 0 km/h', '位置なし'])
+    await shown[1]!.trigger('click')
+    const modal = () => w.findComponent(PhoneCallPositions)
+    expect(modal().props('call').id).toBe('c2')
+    modal().vm.$emit('close')
+    await nextTick()
+    expect(modal().exists()).toBe(false)
   })
 
   it('★ 今すぐ取得は全部の携帯。登録済みの携帯ごとにも取得でき、結果と名前を出す', async () => {

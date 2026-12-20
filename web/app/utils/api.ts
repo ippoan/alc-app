@@ -23,7 +23,7 @@ import type {
   DailyHealthResponse, VehicleCategories, CarInspectionLookupResponse,
   GuidanceRecord, CreateGuidanceRecord, GuidanceRecordsResponse, GuidanceRecordAttachment,
   CommunicationItem, CreateCommunicationItem, CommunicationItemsResponse,
-  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneBookEntry,
+  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneCallPoint, PhoneBookEntry,
   // Hub measurements (CoreS3 統合ハブ)
   HubMeasurementsResponse,
   // Driver master sync (Refs ippoan/alc-app-s3#125)
@@ -2583,6 +2583,11 @@ export async function deletePhoneCall(id: string): Promise<void> {
 /** 携帯に名前を付ける (空なら消す) */
 export async function setPhoneName(phoneMac: string, name: string): Promise<void> {
   await request(`/api/tenko/phone-call-phones/${phoneMac}`, { method: 'PUT', body: JSON.stringify({ name }) }, 'manager-device')
+}
+
+/** 着信した社員の車両の、電話の前後 1 時間の位置 (時刻の順)。社員が決まっていなければ空 */
+export async function listPhoneCallPositions(id: string): Promise<{ points: PhoneCallPoint[] }> {
+  return request(`${PHONE_CALLS_PATH}/${id}/positions`, {}, 'manager-device')
 }
 
 /** 人が打った電話番号を揃える (全角の数字・空白・かっこ入りでも受ける)。番号でない文字が在れば投げる */
