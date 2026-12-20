@@ -13,6 +13,7 @@
  */
 import type { ApiEmployee, TimePunchWithDevice } from '~/types'
 import { listTimePunches, getEmployees, type RequestTokenScope } from '~/utils/api'
+import { dayLineClass } from '~/utils/day-line'
 import { jstDateEndIso, jstDateStartIso, jstMonthDay, jstTodayDate, jstTodayStartIso, shiftJstDate } from '~/utils/jst'
 import { selectSendToken } from '~/utils/token-selection'
 import { cardKindOf, type CardKind } from '~/utils/card-kind'
@@ -105,7 +106,7 @@ const employeeMap = computed(() => {
 })
 
 /** 本日の打刻 (新しい順)。**サーバから引き直したものだけ**を出す。 */
-const recentPunches = ref<{ key: string; name: string; time: string; cardKind: CardKind; tenko: PunchTenko | null; timeSource: PunchTimeSource | null }[]>([])
+const recentPunches = ref<{ key: string; at: string; name: string; time: string; cardKind: CardKind; tenko: PunchTenko | null; timeSource: PunchTimeSource | null }[]>([])
 /**
  * 直近の取得状態。**「本日の打刻はまだありません」は取得成功で 0 件のときだけ**
  * 出す (Refs ippoan/alc-app#238)。端末 JWT がまだ無い/取得に失敗した間の空を
@@ -167,6 +168,7 @@ async function loadTodayPunches() {
     if (seq !== loadSeq) return
     recentPunches.value = res.punches.map(p => ({
       key: p.id,
+      at: p.punched_at,
       name: displayName(p),
       // 2 日の一覧はどの行にも日付 (JST の M/D) を付ける。省かない (ユーザー指示)
       time: (props.days === 2 ? `${jstMonthDay(jstTodayDate(new Date(p.punched_at)))} ` : '') + formatTime(p.punched_at),
@@ -330,9 +332,9 @@ defineExpose({ reload, highlight })
               v-for="(p, i) in displayedPunches"
               :key="p.key"
               class="border-b border-gray-100 transition-colors duration-1000"
-              :class="p.key === highlightedKey
+              :class="[dayLineClass(p.at, displayedPunches[i - 1]?.at), p.key === highlightedKey
                 ? 'bg-green-100 text-green-800 font-medium'
-                : (i === 0 ? 'bg-blue-50 text-gray-800 font-medium' : 'text-gray-600')"
+                : (i === 0 ? 'bg-blue-50 text-gray-800 font-medium' : 'text-gray-600')]"
             >
               <td class="py-2 px-3 whitespace-nowrap" data-testid="today-punch-name-cell">
                 <span

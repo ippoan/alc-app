@@ -211,6 +211,15 @@ describe('PhoneCallHistory', () => {
     expect(selectedRows()).toEqual([0])
   })
 
+  it('★ 日付 (日本時間) が変わる行に太い線を引く。その行を選んでも、選んだ印と両方出る', async () => {
+    await mountTable(['2026-12-20T01:00:00Z', '2026-12-19T15:00:00Z', '2026-12-19T14:59:59Z'].map((started_at, i) => call({ id: `c${i}`, started_at, tenko_kinds: [] })))
+    const lined = () => rows().map(r => r.attributes('class')!.includes('shadow-[inset'))
+    expect(lined()).toEqual([false, false, true])
+    await clickOn(rows()[2]!.element)
+    expect(lined()).toEqual([false, false, true])
+    expect(rows()[2]!.classes()).toContain('bg-blue-100')
+  })
+
   it('★ 見出しの下・枠の外に隠れる行へ動いたら、枠の中を見える所までスクロールし、続けて画面も動かす (端に余白を空ける)', async () => {
     await mountTable(list(6))
     const size = (el: Element, sizes: Record<string, number>) => {

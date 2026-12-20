@@ -573,6 +573,19 @@ describe('TodayPunchHistory — 点呼受付の「昨日・今日の点呼履歴
   })
 })
 
+describe('TodayPunchHistory — 日付の切り替わりの太い線', () => {
+  it.each([
+    ['★ 2 日の一覧では、日付 (日本時間) が変わる行にだけ引く', { days: 2 as const }, ['2026-12-20T01:00:00Z', '2026-12-19T15:00:00Z', '2026-12-19T14:59:59Z', '2026-12-19T01:00:00Z'], [false, false, true, false]],
+    ['1 日分だけなら引かない', {}, ['2026-12-20T01:00:00Z', '2026-12-19T15:00:00Z'], [false, false]],
+  ])('%s', async (_name, props, times, expected) => {
+    listTimePunchesMock.mockResolvedValueOnce({ punches: times.map((punched_at, i) => ({ id: `p${i}`, employee_id: null, employee_name: '架空 太郎', card_id: null, punched_at })) })
+    const wrapper = await mountSuspended(TodayPunchHistory, { props })
+    await flush()
+    expect(wrapper.findAll('tbody tr').map(r => r.attributes('class')!.includes('shadow-[inset'))).toEqual(expected)
+    wrapper.unmount()
+  })
+})
+
 describe('TodayPunchHistory — 点呼受付の日付の移動', () => {
   const PROPS = { days: 2 as const, scope: 'manager-device' as const, collapsible: true }
   beforeEach(() => {

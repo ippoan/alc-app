@@ -616,6 +616,11 @@ branches = true
 path = "app/utils/phone-call-nth.ts"
 branches = true
 
+# 着信履歴・点呼履歴の、日付の切り替わりの線
+[[files]]
+path = "app/utils/day-line.ts"
+branches = true
+
 # 着信の位置の地図 (Google マップ) の読み込みと、鍵が断られたことの受け取り
 [[files]]
 path = "app/utils/google-map.ts"
