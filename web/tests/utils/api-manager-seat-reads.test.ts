@@ -11,7 +11,7 @@ import {
   getMeasurement, getTenkoDashboard, listBaselines, listFailures, listTimecardCards, listTimePunches,
   listDevices, listPendingDeviceRegistrations, getCarryingItems, getVehicleCategories,
   getDtakoDrivers, getDtakoDailyHours,
-  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip, getLegacyAlcReplies, getLegacyAlcSource, reportLegacyAlcSource, requestLegacyAlcRead,
+  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip, getLegacyAlcReplies, getLegacyAlcSource, getMapKey, reportLegacyAlcSource, requestLegacyAlcRead,
   downloadTenkoRecordsCsv, downloadFailuresCsv, downloadTimePunchesCsv,
   getFaceData,
 } from '~/utils/api'
@@ -446,5 +446,13 @@ describe('旧アルコール検知機の記録 (Refs ippoan/alc-app#1114)', () =
     managerGetter.mockResolvedValue(null)
     await expect(reportLegacyAlcSource(false)).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('★ 地図の鍵は管理者ログインがあればその鍵で読む', async () => {
+    fetchMock.mockImplementation(async () => Response.json({ key: 'dummy-map-key' }))
+    managerGetter.mockResolvedValue(PLAIN_MANAGER_JWT)
+    initWithAdmin()
+    expect(await getMapKey()).toBe('dummy-map-key')
+    expect(sent(0)).toEqual({ url: '/api/map-key', bearer: `Bearer ${ADMIN_JWT}` })
   })
 })

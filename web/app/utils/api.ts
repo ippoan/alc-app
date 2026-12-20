@@ -2970,7 +2970,7 @@ export async function reportKioskCommandResult(
   })
 }
 
-/** 旧アルコール検知機の口 (`server/api/legacy-alc`) に付ける token: 管理者ログインがあればその鍵、無ければ運行管理者席の鍵 */
+/** 旧アルコール検知機の口 (`server/api/legacy-alc`) と地図の鍵の口 (`server/api/map-key`) に付ける token: 管理者ログインがあればその鍵、無ければ運行管理者席の鍵 */
 async function legacyAlcToken(): Promise<string> {
   const jwt = await rawSendToken('manager-device')
   if (!jwt) throw new Error(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
@@ -2993,6 +2993,11 @@ export async function getLegacyAlcReplies(commandId: string): Promise<{ pending?
 /** このテナントに旧アルコール検知機の PC が在るか (「旧検知機」タブを出すかだけに使う) */
 export async function getLegacyAlcSource(): Promise<{ present: boolean }> {
   return bearerRequest<{ present: boolean }>('/api/legacy-alc/source', await legacyAlcToken(), { method: 'GET' })
+}
+
+/** 着信の位置の地図 (Google マップ) の鍵。サーバーに設定が無ければ null */
+export async function getMapKey(): Promise<string | null> {
+  return (await bearerRequest<{ key: string | null }>('/api/map-key', await legacyAlcToken(), { method: 'GET' })).key
 }
 
 /** この席が旧アルコール検知機の PC である (`true`)・やめた (`false`) ことを知らせる。**席の鍵だけで送る** (どの端末かは鍵で決まる) */
