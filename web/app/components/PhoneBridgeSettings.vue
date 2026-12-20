@@ -4,18 +4,30 @@
  * 携帯は ESP32 1 台に 15 台まで。履歴は全部の携帯から読み、「着信をすぐ受ける」を選んだ 1 台だけをつないでおく
  */
 import { PHONE_MAX, type PhoneBridge } from '~/composables/usePhoneBridgeSerial'
-import { listPhoneCalls } from '~/utils/api'
+import { listPhoneCalls, setPhoneName } from '~/utils/api'
 import type { PhoneCallPhone } from '~/types'
 
 const WRITE_PAGE = 'https://ippoan.github.io/hfp-webrtc-bridge/'
 
 const { enabled, bridges, setEnabled, requestPort, pair, cancelPair, setLive, removePhone, readHistory } = usePhoneBridgeSerial()
 
-/** 携帯に付けた名前 (着信履歴の表で付ける)。読めなければ MAC アドレスで出す */
+/** 携帯に付けた名前 (着信履歴の表と共通)。読めなければ MAC アドレスで出す */
 const names = ref<PhoneCallPhone[]>([])
 onMounted(async () => {
   names.value = await listPhoneCalls(1).then(r => r.phones).catch(() => [])
 })
+const nameError = ref<string | null>(null)
+async function rename(mac: string, value: string) {
+  const name = value.trim()
+  try {
+    await setPhoneName(mac, name)
+    names.value = [...names.value.filter(p => p.phone_mac !== mac), ...(name ? [{ phone_mac: mac, name }] : [])]
+    nameError.value = null
+  }
+  catch (e) {
+    nameError.value = `携帯の名前を保存できませんでした: ${(e as Error).message}`
+  }
+}
 const phoneName = (mac: string) => names.value.find(p => p.phone_mac === mac)?.name ?? mac
 
 function statusText(b: Readonly<PhoneBridge>): string {
@@ -69,6 +81,7 @@ function onRemove(b: Readonly<PhoneBridge>, mac: string) {
         この端末で使う
       </label>
       <template v-if="enabled">
+        <p v-if="nameError" class="text-xs text-red-700" data-testid="phone-bridge-name-error">{{ nameError }}</p>
         <p v-if="bridges.length === 0" class="text-xs text-gray-500" data-testid="phone-bridge-none">ESP32 がつながっていません</p>
         <div v-for="b in bridges" :key="b.key" class="rounded-lg border p-3 space-y-2" data-testid="phone-bridge-row">
           <p v-if="b.isOutdated" class="text-xs text-amber-700" data-testid="phone-bridge-outdated">
@@ -87,7 +100,18 @@ function onRemove(b: Readonly<PhoneBridge>, mac: string) {
               </button>
             </div>
             <div v-for="mac in b.phones" :key="mac" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-700" data-testid="phone-bridge-phone">
-              <span class="flex-1 min-w-32">{{ phoneName(mac) }}</span>
+              <label class="flex-1 min-w-40">
+                <input
+                  :value="names.find(p => p.phone_mac === mac)?.name ?? ''"
+                  maxlength="100"
+                  placeholder="名前 (例: 本社の携帯)"
+                  aria-label="携帯の名前"
+                  class="w-full rounded border px-2 py-1"
+                  data-testid="phone-bridge-name"
+                  @change="rename(mac, ($event.target as HTMLInputElement).value)"
+                >
+                <span class="font-mono text-gray-400">{{ mac }}</span>
+              </label>
               <label class="flex items-center gap-1">
                 <input type="checkbox" :checked="b.liveMac === mac" data-testid="phone-bridge-live" @change="setLive(b.key, ($event.target as HTMLInputElement).checked ? mac : null)">
                 着信をすぐ受ける{{ b.liveMac === mac ? (b.isPhoneConnected ? ' (つながっています)' : ' (つないでいます)') : '' }}

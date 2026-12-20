@@ -88,7 +88,7 @@ describe('PhoneCallHistory', () => {
     expect(find('phone-history-empty').text()).toBe('この PC では表示できません')
   })
 
-  it('★ 着信時刻 (日本時間)・番号・相手・結果・通話時間・携帯を表に出す', async () => {
+  it('★ 着信時刻 (日本時間)・番号・相手・結果・携帯を表に出す', async () => {
     await mount([
       call({ answered_at: '2026-12-20T07:03:40Z', ended_at: '2026-12-20T07:05:45Z', caller_name: '架空商店', memo: '折り返す' }),
       call({ id: 'c2', answered_at: '2026-12-20T07:03:40Z', ended_at: '2026-12-20T07:03:52Z' }),
@@ -97,11 +97,10 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c5' }),
       call({ id: 'c6', started_at: '2026-12-20T07:59:30Z' }),
     ], [{ phone_mac: MAC, name: '本社の携帯' }])
-    expect(cells(0).slice(0, 6)).toEqual(['12/20 16:03:36', '0300000000', '架空商店折り返す', '出た', '2 分 5 秒', '本社の携帯'])
-    expect(cells(1)[4]).toBe('12 秒')
-    expect(cells(2).slice(1, 5)).toEqual(['番号なし', '', expect.stringContaining('不在'), ''])
+    expect(cells(0).slice(0, 5)).toEqual(['12/20 16:03:36', '0300000000', '架空商店折り返す', '出た', '本社の携帯'])
+    expect(cells(2).slice(1, 4)).toEqual(['番号なし', '', expect.stringContaining('不在')])
     expect(cells(2)[3]).toContain('開発用')
-    expect(cells(3).slice(3, 6)).toEqual([expect.stringMatching(/出た\s*手入力/), '', ''])
+    expect(cells(3).slice(3, 5)).toEqual([expect.stringMatching(/出た\s*手入力/), ''])
     expect(cells(4)[3]).toBe('不明')
     expect(cells(5)[3]).toBe('着信中')
   })
@@ -191,13 +190,23 @@ describe('PhoneCallHistory', () => {
     expect(ask.mock.calls[0]![0]).toContain('12/20 16:03:36')
   })
 
-  it('携帯に名前を付けられる。最小化できる', async () => {
-    await mount([call()], [{ phone_mac: '02:00:00:00:00:0b', name: '営業所' }])
-    await find('phone-names-toggle').trigger('click')
-    const inputs = w.findAll('[data-testid="phone-name"]')
-    expect(inputs.map(i => (i.element as HTMLInputElement).value)).toEqual(['営業所', ''])
-    await inputs[1]!.setValue('本社')
+  it('★ 携帯の列を押して名前を付ける・やめる。入力の途中は読み込み直しをさせない。最小化できる', async () => {
+    await mount([call(), call({ id: 'c2', phone_mac: '02:00:00:00:00:0b' }), call({ id: 'c3', source: 'manual', phone_mac: null })], [{ phone_mac: '02:00:00:00:00:0b', name: '営業所' }])
+    const phones = w.findAll('[data-testid="phone-history-phone"]')
+    expect(phones.map(p => p.text())).toEqual([MAC, '営業所'])
+    const input = () => find('phone-name').element as HTMLInputElement
+    await phones[1]!.trigger('click')
+    expect(input().value).toBe('営業所')
+    expect(readReloadContext().blocked).toBe(1)
+    await find('phone-naming-cancel').trigger('click')
+    expect(find('phone-naming').exists()).toBe(false)
+    await phones[0]!.trigger('click')
+    expect(input().value).toBe('')
+    await find('phone-name').setValue(' 本社 ')
+    await find('phone-naming').trigger('submit')
+    await flushPromises()
     expect(h.name).toHaveBeenCalledWith(MAC, '本社')
+    expect(find('phone-naming').exists()).toBe(false)
     await find('phone-history-toggle').trigger('click')
     await nextTick()
     expect(rows()).toHaveLength(0)

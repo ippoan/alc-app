@@ -16,10 +16,10 @@ const serial = {
   pair: vi.fn(), cancelPair: vi.fn(), setLive: vi.fn(), removePhone: vi.fn(), readHistory: vi.fn(),
 }
 const status = { audioBlocked: ref(true), error: ref<string | null>('音声を用意できませんでした') }
-const list = vi.hoisted(() => vi.fn())
+const { list, setName } = vi.hoisted(() => ({ list: vi.fn(), setName: vi.fn() }))
 mockNuxtImport('usePhoneBridgeSerial', () => () => serial)
 mockNuxtImport('usePhoneBridgeStatus', () => () => status)
-vi.mock('~/utils/api', async importOriginal => ({ ...await importOriginal<object>(), listPhoneCalls: list }))
+vi.mock('~/utils/api', async importOriginal => ({ ...await importOriginal<object>(), listPhoneCalls: list, setPhoneName: setName }))
 
 describe('携帯の橋渡しの表示と設定', () => {
   const ask = vi.fn(() => true)
@@ -57,7 +57,22 @@ describe('携帯の橋渡しの表示と設定', () => {
     const w = await mountSuspended(PhoneBridgeSettings)
     await flushPromises()
     const phones = () => w.findAll('[data-testid="phone-bridge-phone"]')
-    expect(phones().map(p => p.text())).toEqual([expect.stringContaining('本社の携帯'), expect.stringContaining(MAC2)])
+    const name = (i: number) => phones()[i]!.find('[data-testid="phone-bridge-name"]')
+    const value = (i: number) => (name(i).element as HTMLInputElement).value
+    expect([value(0), value(1)]).toEqual(['本社の携帯', ''])
+    expect(phones()[1]!.text()).toContain(MAC2)
+    // 名前を付ける・消す。保存できなければ理由を出す
+    await name(1).setValue(' 営業の携帯 ')
+    expect(setName).toHaveBeenLastCalledWith(MAC2, '営業の携帯')
+    await flushPromises()
+    expect(value(1)).toBe('営業の携帯')
+    await name(1).setValue('')
+    await flushPromises()
+    expect([setName.mock.lastCall, value(1)]).toEqual([[MAC2, ''], ''])
+    setName.mockRejectedValueOnce(new Error('x'))
+    await name(0).setValue('別の名前')
+    await flushPromises()
+    expect(w.find('[data-testid="phone-bridge-name-error"]').text()).toContain('保存できませんでした')
     expect(phones()[0]!.text()).toContain('(つながっています)')
     await w.find('[data-testid="phone-bridge-pair"]').trigger('click')
     expect(serial.pair).toHaveBeenCalledWith(1)
