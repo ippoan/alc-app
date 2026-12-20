@@ -91,6 +91,8 @@ npm test          # @cloudflare/vitest-pool-workers (introspect モックは tes
 
 ## デプロイ
 
+URL: 本番 `https://alc-recorder.ippoan.org` / staging `https://alc-recorder-staging.ippoan.org`
+
 CI (`.github/workflows/recorder-deploy.yml`) 経由:
 main push → staging (`alc-recorder-staging`、auth-worker-staging に binding)、
 `v*` tag push → production (`alc-recorder`)。cron ([triggers]) は prod のみ
