@@ -4,33 +4,40 @@ import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import PhoneCallPositions from '~/components/PhoneCallPositions.vue'
 import type { PhoneCall, PhoneCallPoint } from '~/types'
+import { googleMapDenied } from '~/utils/google-map'
 
-interface FakeMarker { at: [number, number], style: Record<string, unknown>, click: () => void, front: boolean }
+type At = { lat: number, lng: number }
+interface FakeMarker { position: At, zIndex: number, icon: { strokeWeight: number, fillColor: string }, click: () => void }
 const h = vi.hoisted(() => ({
-  positions: vi.fn(), createMap: vi.fn(), remove: vi.fn(), fitBounds: vi.fn(), panInside: vi.fn(),
-  tiles: vi.fn(), lines: [] as [number, number][][], markers: [] as unknown[],
+  positions: vi.fn(), load: vi.fn(), createMap: vi.fn(), setOptions: vi.fn(), fitBounds: vi.fn(), panToBounds: vi.fn(),
 }))
-const markers = h.markers as FakeMarker[]
+let lines: At[][] = []
+let markers: FakeMarker[] = []
+let idle: () => void
 vi.mock('~/utils/api', async importOriginal => ({ ...await importOriginal<object>(), listPhoneCallPositions: h.positions }))
-vi.mock('leaflet/dist/leaflet.css', () => ({}))
-vi.mock('leaflet', () => ({
-  map: h.createMap,
-  latLngBounds: (points: unknown) => points,
-  tileLayer: (...args: unknown[]) => { h.tiles(...args); return { addTo: vi.fn() } },
-  polyline: (line: [number, number][]) => { h.lines.push(line); return { addTo: vi.fn() } },
-  circleMarker(at: [number, number], style: Record<string, unknown>) {
-    const mine: FakeMarker = { at, style, click: () => {}, front: false }
-    markers.push(mine)
-    const marker = {
-      on: (_: string, fn: () => void) => { mine.click = fn; return marker },
-      addTo: () => marker,
-      setStyle: (s: Record<string, unknown>) => { mine.style = s },
-      getLatLng: () => at,
-      bringToFront: () => { mine.front = true },
-    }
-    return marker
+vi.mock('~/utils/google-map', async () => ({ googleMapDenied: (await import('vue')).ref(false), loadGoogleMaps: h.load }))
+/** 地図の部品の代わり。`google.maps` のうち画面が使うものだけ */
+const maps = {
+  SymbolPath: { CIRCLE: 0 },
+  LatLngBounds: class {
+    points: At[]
+    constructor(at?: At) { this.points = at ? [at] : [] }
+    extend(at: At) { this.points.push(at) }
   },
-}))
+  Map: class {
+    constructor(...args: unknown[]) { h.createMap(...args) }
+    setOptions = h.setOptions
+    fitBounds = h.fitBounds
+    panToBounds = h.panToBounds
+  },
+  Polyline: class { constructor(o: { path: At[] }) { lines.push(o.path) } },
+  Marker: class {
+    constructor(options: FakeMarker) { Object.assign(this, options); markers.push(this as unknown as FakeMarker) }
+    setOptions(o: object) { Object.assign(this, o) }
+    addListener(_: string, click: () => void) { Object.assign(this, { click }) }
+  },
+  event: { addListenerOnce: (_: unknown, _name: string, fn: () => void) => { idle = fn } },
+}
 
 const call: PhoneCall = {
   id: 'c1', source: 'auto', phone_mac: null, caller_number: '0300000000', caller_name: null, memo: null,
@@ -55,19 +62,22 @@ describe('PhoneCallPositions', () => {
   const find = (id: string) => body.find(`[data-testid="${id}"]`)
   const rows = () => body.findAll('[data-testid="phone-positions-row"]')
   const selected = () => rows().flatMap((r, i) => r.attributes('aria-selected') === 'true' ? [i] : [])
-  const big = () => markers.flatMap((m, i) => m.style.weight === 3 ? [i] : [])
+  const big = () => markers.flatMap((m, i) => m.icon.strokeWeight === 3 ? [i] : [])
 
   beforeEach(() => {
     vi.resetAllMocks()
-    h.lines.length = 0
-    markers.length = 0
-    h.createMap.mockReturnValue({ attributionControl: { setPrefix: vi.fn() }, fitBounds: h.fitBounds, panInside: h.panInside, remove: h.remove })
+    lines = []
+    markers = []
+    googleMapDenied.value = false
+    vi.stubGlobal('google', { maps })
     h.positions.mockResolvedValue({ points })
   })
-  afterEach(() => { w.unmount() })
+  afterEach(() => {
+    w.unmount()
+    vi.unstubAllGlobals()
+  })
   async function mount() {
     w = await mountSuspended(PhoneCallPositions, { props: { call } })
-    await vi.dynamicImportSettled()
     await flushPromises()
   }
 
@@ -103,28 +113,34 @@ describe('PhoneCallPositions', () => {
     }
   })
 
-  it('★ 地図は地理院タイル。位置の無い点は出さず、車両が替わったら線を切り、電話の時の点を目立たせる', async () => {
+  it('★ 地図に位置の無い点は出さず、車両が替わったら線を切り、電話に一番近い点を目立たせて一番上に置く', async () => {
     await mount()
-    expect(h.tiles).toHaveBeenCalledWith('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', expect.objectContaining({ attribution: expect.stringContaining('国土地理院') }))
-    const at = (n: number) => [32 + n / 10, 130 + n / 10]
-    expect(markers.map(m => m.at)).toEqual([1, 2, 3, 4, 5].map(at))
-    expect(h.lines).toEqual([[at(1), at(2), at(3)], [at(4), at(5)]])
-    expect(h.fitBounds.mock.calls[0]![0]).toHaveLength(5)
-    expect(markers.map(m => m.front)).toEqual([false, false, true, false, false])
-    expect(markers[2]!.style.fillColor).not.toBe(markers[0]!.style.fillColor)
+    const at = (n: number) => ({ lat: 32 + n / 10, lng: 130 + n / 10 })
+    expect(markers.map(m => m.position)).toEqual([1, 2, 3, 4, 5].map(at))
+    expect(lines).toEqual([[at(1), at(2), at(3)], [at(4), at(5)]])
+    expect(Math.max(...markers.map(m => m.zIndex))).toBe(markers[2]!.zIndex)
+    expect(markers[2]!.icon.fillColor).not.toBe(markers[0]!.icon.fillColor)
+  })
+
+  it('★ 全部の点が入る範囲で開き、寄りすぎない。開いた後は手でもっと寄れる', async () => {
+    await mount()
+    expect(h.fitBounds).toHaveBeenCalledWith({ points: markers.map(m => m.position) }, 30)
+    expect(h.createMap).toHaveBeenCalledWith(find('phone-positions-map').element, expect.objectContaining({ maxZoom: 16 }))
+    idle()
+    expect(h.setOptions).toHaveBeenCalledWith({ maxZoom: 18 })
   })
 
   it('★ 行を押すと地図の点が、点を押すと表の行が選ばれる。位置の無い行は表だけ', async () => {
     await mount()
     await rows()[1]!.trigger('click')
     expect([selected(), big()]).toEqual([[1], [1]])
-    expect(h.panInside).toHaveBeenCalledWith(markers[1]!.at, expect.anything())
+    expect(h.panToBounds).toHaveBeenCalledWith({ points: [markers[1]!.position] }, 30)
     markers[3]!.click()
     await nextTick()
     expect([selected(), big()]).toEqual([[4], [3]])
     await rows()[3]!.trigger('click')
     expect([selected(), big()]).toEqual([[3], []])
-    expect(h.panInside).toHaveBeenCalledTimes(2)
+    expect(h.panToBounds).toHaveBeenCalledTimes(2)
   })
 
   it('記録が無い・位置の在る行が無いときは地図を出さない', async () => {
@@ -136,7 +152,7 @@ describe('PhoneCallPositions', () => {
     await mount()
     expect(find('phone-positions-no-map').exists()).toBe(true)
     expect(rows()).toHaveLength(1)
-    expect(h.createMap).not.toHaveBeenCalled()
+    expect(h.load).not.toHaveBeenCalled()
   })
 
   it('★ 読めなければ理由を出す。地図だけ出せないときは、表は出す', async () => {
@@ -144,7 +160,7 @@ describe('PhoneCallPositions', () => {
     await mount()
     expect(find('phone-positions-error').text()).toContain('位置を読めませんでした: offline')
     w.unmount()
-    h.createMap.mockImplementationOnce(() => { throw new Error('x') })
+    h.load.mockRejectedValueOnce(new Error('x'))
     await mount()
     expect(find('phone-positions-map-error').text()).toContain('地図を出せませんでした: x')
     expect(rows()).toHaveLength(6)
@@ -152,7 +168,24 @@ describe('PhoneCallPositions', () => {
     expect(selected()).toEqual([0])
   })
 
-  it('閉じるボタン・背景・Esc で閉じ、外したら地図も片付ける。読み込みの途中に閉じたら地図を作らない', async () => {
+  it('★ Google に鍵を断られたら (例外にならない)、地図の代わりに知らせ、表は使える。開き直しても同じ', async () => {
+    await mount()
+    expect(find('phone-positions-map').exists()).toBe(true)
+    googleMapDenied.value = true
+    await nextTick()
+    expect(find('phone-positions-map-error').text()).toContain('地図を出せませんでした')
+    expect(find('phone-positions-map').exists()).toBe(false)
+    await rows()[1]!.trigger('click')
+    expect(selected()).toEqual([1])
+    w.unmount()
+    h.createMap.mockClear()
+    await mount()
+    expect(find('phone-positions-map-error').exists()).toBe(true)
+    expect(rows()).toHaveLength(6)
+    expect(h.createMap).not.toHaveBeenCalled()
+  })
+
+  it('閉じるボタン・背景・Esc で閉じる。読み込みの途中に閉じたら地図を作らない', async () => {
     await mount()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
     expect(w.emitted('close')).toBeUndefined()
@@ -161,17 +194,20 @@ describe('PhoneCallPositions', () => {
     await find('phone-positions-modal').trigger('click')
     expect(w.emitted('close')).toHaveLength(3)
     w.unmount()
-    expect(h.remove).toHaveBeenCalledTimes(1)
 
     h.createMap.mockClear()
-    let done!: (v: unknown) => void
+    let done!: (v?: unknown) => void
     h.positions.mockReturnValueOnce(new Promise((r) => { done = r }))
     await mount()
     expect(find('phone-positions-empty').text()).toBe('読み込み中…')
     w.unmount()
     done({ points })
     await flushPromises()
-    await vi.dynamicImportSettled()
+    h.load.mockReturnValueOnce(new Promise((r) => { done = r }))
+    await mount()
+    w.unmount()
+    done()
+    await flushPromises()
     expect(h.createMap).not.toHaveBeenCalled()
   })
 })
