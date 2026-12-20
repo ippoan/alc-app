@@ -384,7 +384,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
             </tr>
           </thead>
           <tbody>
-            <tr v-for="c in calls" :key="c.id" class="border-b border-gray-100 align-top" :class="{ 'bg-blue-100': c.id === selected }" :aria-current="c.id === selected || undefined" data-testid="phone-history-row" @click="selectRow(c, $event)">
+            <tr v-for="c in calls" :key="c.id" class="border-b border-gray-100 align-middle" :class="{ 'bg-blue-100': c.id === selected }" :aria-current="c.id === selected || undefined" data-testid="phone-history-row" @click="selectRow(c, $event)">
               <td class="py-2 px-3 text-gray-700 border-l-4" :class="c.id === selected ? 'border-l-blue-600' : 'border-l-transparent'" data-testid="phone-history-time"><!-- 月日と時刻の 2 行 --><span v-for="t in timeText(c.started_at).split(' ')" :key="t" class="block">{{ t }}</span></td>
               <td class="py-2 px-3 whitespace-normal min-w-32">
                 <!-- 営業所は列の右端にそろえる。幅が足りなければ、名前を切らずに営業所を次の行へ送る -->
@@ -398,11 +398,12 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                 <p v-if="c.employee_name && c.caller_name" class="text-xs text-gray-500">{{ c.caller_name }}</p>
                 <p v-else-if="c.caller_name && c.book_name" class="text-xs text-gray-500" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
                 <p v-if="c.memo" class="text-xs text-gray-500 whitespace-pre-wrap break-words">{{ c.memo }}</p>
-                <!-- 電話の瞬間の位置ではないので、記録の時刻 (元が分まで) を必ず添え、約 10 分おきの記録であることを title と窓の中に書く -->
-                <button v-if="c.position" type="button" class="block text-left text-xs text-blue-700 hover:underline" title="電話に一番近いデジタコの記録 (約 10 分おき) です。押すと電話の前後 1 時間の記録を見られます" data-testid="phone-history-position" @click="positionsOf = c">
-                  <AddressLines v-if="c.position.address" :address="c.position.address" />
-                  <span v-else class="block">位置なし</span>
-                  <span class="block">{{ toInput(c.position.at).slice(11) }} <SpeedBadge :speed="c.position.speed" /></span>
+                <!-- 電話の瞬間の位置ではないので、記録の時刻 (元が分まで) を必ず添え、約 10 分おきの記録であることを title と窓の中に書く。
+                     ボタンは列の幅いっぱいだが、押せるのは文字の上 (w-fit の箱) だけにして、空いた所は行の選択に残す -->
+                <button v-if="c.position" type="button" class="pointer-events-none [&_.w-fit]:pointer-events-auto block min-w-full text-left text-xs text-blue-700 hover:underline" title="電話に一番近いデジタコの記録 (約 10 分おき) です。押すと電話の前後 1 時間の記録を見られます" data-testid="phone-history-position" @click="positionsOf = c">
+                  <AddressLines v-if="c.position.address" :address="c.position.address" truncate-place />
+                  <span v-else class="block w-fit">位置なし</span>
+                  <span class="block w-fit">{{ toInput(c.position.at).slice(11) }} <SpeedBadge :speed="c.position.speed" /></span>
                 </button>
               </td>
               <td class="py-2 px-3 whitespace-normal">
