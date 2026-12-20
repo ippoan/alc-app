@@ -116,15 +116,13 @@ describe('PhoneCallHistory', () => {
     expect(first[6]!.text()).toBe('番号なし')
   })
 
-  it('★ その日の何回目かを月日の右に同じ色で出し、一番新しい着信は「新」。次の着信が入ると数字に戻り、上限いっぱいなら古い日には出さない', async () => {
+  it('★ その日の何回目かを月日の右に出し、一番新しい着信は「新」。次の着信が入ると数字に戻り、上限いっぱいなら古い日には出さない', async () => {
     const marks = () => rows().map(r => r.find('[data-testid="phone-history-nth"]')).map(m => m.exists() ? m.text() : null)
     const first = call({ started_at: '2026-12-20T07:00:00Z' })
     const second = call({ id: 'c2', started_at: '2026-12-20T07:10:00Z', book_name: '架空 商店' })
     await mount([second, first])
     expect(marks()).toEqual(['新', '1'])
     expect(w.findAll('[data-testid="phone-history-nth"]').map(m => m.attributes('title'))).toEqual(['この日 2 回目 (一番新しい着信)', 'この日 1 回目の着信'])
-    const colors = w.findAll('[data-testid="phone-history-nth"]').map(m => m.classes().filter(c => c.startsWith('bg-')))
-    expect(colors).toEqual([['bg-violet-200'], ['bg-violet-200']])
     h.list.mockResolvedValue({ calls: [call({ id: 'c3', started_at: '2026-12-20T07:20:00Z' }), second, first], phones: [] })
     vi.advanceTimersByTime(60_000)
     await flushPromises()
