@@ -6,12 +6,14 @@
  * - 1 行ずつ消せる。番号・名前・メモはサーバーからも消え、携帯の履歴を読み直しても戻らない (2026-12-20 ユーザー決定)
  * - 番号から社員が分かれば、社員の名前と社員番号を出す (人が書いた名前はその下)
  * - 「今すぐ取得」で、携帯の中の履歴を読ませる (携帯の橋渡しをつないだ PC でなくてもよい。`usePhoneHistoryRead`)
+ * - 社員でない番号は、電話帳 (`PhoneBookModal`) に在ればその名前を出す。行からそのまま登録できる
+ * - 始業・中間・終業の印を、行のチェックボックスで付けられる (`PhoneCallTenkoKinds`)
  * - 携帯 (MAC アドレス) には、「携帯」の列を押して名前を付けられる
  */
 import type { PhoneCall, PhoneCallPhone } from '~/types'
 import { jstMonthDay } from '~/utils/jst'
 import { phoneReadText } from '~/utils/phone-bridge-frame'
-import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, deletePhoneCall, listPhoneCalls, relinkPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
+import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, cleanPhoneNumber, deletePhoneCall, listPhoneCalls, relinkPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
 
 const LIMIT = 200
 /** ほかの席・別の PC で残った分を拾う間隔 */
@@ -142,9 +144,7 @@ async function submit() {
   saving.value = true
   formError.value = null
   try {
-    // 全角の数字・空白・かっこ入りでも受ける
-    const number = f.number.normalize('NFKC').replace(/[‐－ー−–—]/g, '-').replace(/[\s()]/g, '')
-    if (number && !/^[0-9+*#-]{1,32}$/.test(number)) throw new Error('電話番号は数字とハイフンで入れてください')
+    const number = cleanPhoneNumber(f.number)
     const at = fromInput(f.at)
     await savePhoneCall({
       started_at: at,
@@ -191,6 +191,11 @@ function submitNaming() {
   void run('携帯の名前を保存できませんでした', () => setPhoneName(mac, name.trim()))
 }
 
+// --- 電話帳 ---
+
+/** 開いている電話帳。番号を持っていれば、その番号を入れた登録の欄から始める */
+const book = ref<{ initial?: { number: string, name: string } } | null>(null)
+
 // 入力の途中で新しい版への読み込み直しをさせない
 useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value !== null)
 </script>
@@ -201,6 +206,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
       <h2 class="text-sm font-medium text-gray-600">電話の着信履歴</h2>
       <div class="flex flex-wrap justify-end gap-2 text-xs">
         <template v-if="!collapsed && !form">
+          <button class="px-2 py-1 rounded border hover:bg-gray-100" data-testid="phone-book-open" @click="book = {}">電話帳</button>
           <button class="px-2 py-1 rounded border hover:bg-gray-100 disabled:opacity-50" :disabled="relinking" data-testid="phone-relink" @click="relink">{{ relinking ? '取り直し中…' : '名前を取り直す' }}</button>
           <button class="px-2 py-1 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="isReading" data-testid="phone-read" @click="read(null)">{{ isReading ? '取得中…' : '今すぐ取得' }}</button>
         </template>
@@ -288,9 +294,11 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
               <td class="py-2 px-3 text-gray-700">{{ timeText(c.started_at) }}</td>
               <td class="py-2 px-3 font-mono text-gray-900">{{ c.caller_number ?? '番号なし' }}</td>
               <td class="py-2 px-3 whitespace-normal min-w-32">
-                <span v-if="c.employee_name" class="text-gray-800" data-testid="phone-history-employee">{{ c.employee_name }}<span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span></span>
+                <span v-if="c.employee_name" class="text-gray-800" data-testid="phone-history-employee">{{ c.employee_name }}<span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span><span v-if="c.employee_department" class="ml-1 text-xs text-gray-500" data-testid="phone-history-department">{{ c.employee_department }}</span></span>
                 <p v-if="c.caller_name" :class="c.employee_name ? 'text-xs text-gray-500' : 'text-gray-800'">{{ c.caller_name }}</p>
+                <p v-if="c.book_name && !c.employee_id" :class="c.caller_name ? 'text-xs text-gray-500' : 'text-gray-800'" data-testid="phone-history-book">{{ c.book_name }}<span class="ml-1 text-xs text-gray-400">電話帳</span></p>
                 <p v-if="c.memo" class="text-xs text-gray-500 whitespace-pre-wrap break-words">{{ c.memo }}</p>
+                <PhoneCallTenkoKinds class="mt-1" :call="c" @saved="load" />
               </td>
               <td class="py-2 px-3" :class="resultText(c) === '不在' ? 'text-red-600 font-medium' : 'text-gray-700'">
                 {{ resultText(c) }}
@@ -301,6 +309,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                 <button v-if="c.phone_mac" class="rounded-full px-2 py-0.5 font-medium hover:underline" :class="phoneColor(c.phone_mac)" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
               </td>
               <td class="py-2 px-3 text-right text-xs">
+                <button v-if="c.caller_number && !c.employee_id && !c.book_name" class="mr-1 px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-book-add" @click="book = { initial: { number: c.caller_number, name: c.caller_name ?? '' } }">電話帳に登録</button>
                 <button class="px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-edit" @click="openForm(c)">編集</button>
                 <button class="ml-1 px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50" data-testid="phone-history-delete" @click="remove(c)">削除</button>
               </td>
@@ -310,5 +319,6 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
       </div>
 
     </template>
+    <PhoneBookModal v-if="book" :initial="book.initial" @changed="load" @close="book = null" />
   </div>
 </template>

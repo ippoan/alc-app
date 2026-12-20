@@ -3,18 +3,19 @@ import { nextTick, ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import PhoneCallHistory from '~/components/PhoneCallHistory.vue'
+import PhoneBookModal from '~/components/PhoneBookModal.vue'
 import type { PhoneReadLog, RegisteredPhone } from '~/composables/useActiveRooms'
 import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 
-const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn(), relink: vi.fn() }))
+const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn(), relink: vi.fn(), book: vi.fn() }))
 const changes = ref(0)
 const reading = { isReading: ref(false), message: ref<string | null>(null), phones: ref<RegisteredPhone[]>([]), log: ref<PhoneReadLog[]>([]), read: vi.fn() }
 mockNuxtImport('usePhoneHistoryRead', () => () => reading)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
 vi.mock('~/utils/api', async importOriginal => ({
-  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, deletePhoneCall: h.remove, setPhoneName: h.name, relinkPhoneCalls: h.relink,
+  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, deletePhoneCall: h.remove, setPhoneName: h.name, relinkPhoneCalls: h.relink, listPhoneBook: h.book,
 }))
 
 const MAC = '02:00:00:00:00:0a'
@@ -37,6 +38,7 @@ describe('PhoneCallHistory', () => {
     resetReloadContext()
     vi.stubGlobal('confirm', ask)
     h.list.mockResolvedValue({ calls: [], phones: [] })
+    h.book.mockResolvedValue({ entries: [] })
   })
   afterEach(() => {
     w.unmount()
@@ -56,6 +58,50 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c3', caller_name: '架空 商店' }),
     ])
     expect([0, 1, 2].map(i => cells(i)[2])).toEqual(['架空 太郎(9001)折り返し待ち', '架空 次郎', '架空 商店'])
+  })
+
+  it('★ 社員でなければ電話帳の名前に「電話帳」と付け、社員には営業所を添える。古いサーバーの応答では何も増えない', async () => {
+    await mount([
+      call({ book_name: '架空 商店', employee_department: null }),
+      call({ id: 'c2', caller_name: '折り返し待ち', book_name: '架空 商店' }),
+      call({ id: 'c3', employee_id: 'e1', employee_name: '架空 太郎', employee_code: '9001', employee_department: '架空営業所', book_name: '架空 商店' }),
+      call({ id: 'c4' }),
+    ])
+    expect([0, 1, 2, 3].map(i => cells(i)[2])).toEqual(['架空 商店電話帳', '折り返し待ち架空 商店電話帳', '架空 太郎(9001)架空営業所', ''])
+    expect(rows()[3]!.find('input').exists()).toBe(false)
+  })
+
+  it('★ 電話帳を開く・行から番号と名前を入れて登録する。保存したら着信を読み直す', async () => {
+    await mount([
+      call({ caller_name: '架空 商店' }), call({ id: 'c2', caller_number: null }), call({ id: 'c3', employee_id: 'e1', employee_name: '架空 太郎' }),
+      call({ id: 'c4', book_name: '登録済み' }), call({ id: 'c5' }),
+    ])
+    expect(rows().map(r => r.find('[data-testid="phone-history-book-add"]').exists())).toEqual([true, false, false, false, true])
+    const modal = () => w.findComponent(PhoneBookModal)
+    await find('phone-book-open').trigger('click')
+    expect(modal().props('initial')).toBeUndefined()
+    modal().vm.$emit('close')
+    await nextTick()
+    expect(modal().exists()).toBe(false)
+    const adds = w.findAll('[data-testid="phone-history-book-add"]')
+    await adds[1]!.trigger('click')
+    expect(modal().props('initial')).toEqual({ number: '0300000000', name: '' })
+    modal().vm.$emit('close')
+    await nextTick()
+    await adds[0]!.trigger('click')
+    expect(modal().props('initial')).toEqual({ number: '0300000000', name: '架空 商店' })
+    const loads = h.list.mock.calls.length
+    modal().vm.$emit('changed')
+    await flushPromises()
+    expect(h.list).toHaveBeenCalledTimes(loads + 1)
+  })
+
+  it('★ 始業・中間・終業の印を行で付けたら、着信を読み直す', async () => {
+    await mount([call({ tenko_kinds: [] })])
+    await find('phone-kind-mid').setValue(true)
+    await flushPromises()
+    expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ tenko_kinds: ['mid'] }), 'c1')
+    expect(h.list).toHaveBeenCalledTimes(2)
   })
 
   it('★ 今すぐ取得は全部の携帯。登録済みの携帯ごとにも取得でき、結果と名前を出す', async () => {

@@ -1,0 +1,51 @@
+<script setup lang="ts">
+/**
+ * 着信 1 件の「始業・中間・終業」の印。押したらその場で保存し、残ったら `saved` を出す (呼ぶ側が一覧を読み直す)。
+ * 失敗したら元に戻して理由を出す。印を持たない古いサーバーの応答では何も出さない。
+ */
+import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
+import { savePhoneCall } from '~/utils/api'
+
+const props = defineProps<{ call: PhoneCall }>()
+const emit = defineEmits<{ saved: [] }>()
+
+const KINDS: { key: PhoneCallTenkoKind, label: string }[] = [{ key: 'pre', label: '始業' }, { key: 'mid', label: '中間' }, { key: 'post', label: '終業' }]
+
+/** 押した後の印。保存の後も、読み直した着信が届くまではこれを出す */
+const pressed = ref<PhoneCallTenkoKind[] | null>(null)
+const kinds = computed(() => pressed.value ?? props.call.tenko_kinds)
+const saving = ref(false)
+const error = ref<string | null>(null)
+
+watch(() => props.call, () => {
+  if (!saving.value) pressed.value = null
+})
+
+async function toggle(before: PhoneCallTenkoKind[], kind: PhoneCallTenkoKind) {
+  const tenko_kinds = KINDS.map(k => k.key).filter(k => before.includes(k) !== (k === kind))
+  pressed.value = tenko_kinds
+  saving.value = true
+  error.value = null
+  try {
+    const { id, started_at, phone_mac, caller_number, caller_name, memo, answered_at, ended_at } = props.call
+    await savePhoneCall({ started_at, phone_mac, caller_number, caller_name, memo, answered_at, ended_at, tenko_kinds }, id)
+    emit('saved')
+  }
+  catch (e) {
+    pressed.value = null
+    error.value = `印を保存できませんでした: ${(e as Error).message}`
+  }
+  saving.value = false
+}
+</script>
+
+<template>
+  <div v-if="kinds" class="text-xs text-gray-600">
+    <div class="flex gap-2">
+      <label v-for="k in KINDS" :key="k.key" class="flex items-center gap-1 whitespace-nowrap">
+        <input type="checkbox" :checked="kinds.includes(k.key)" :disabled="saving" :data-testid="`phone-kind-${k.key}`" @change="toggle(kinds, k.key)">{{ k.label }}
+      </label>
+    </div>
+    <p v-if="error" class="text-red-700" data-testid="phone-kind-error">{{ error }}</p>
+  </div>
+</template>
