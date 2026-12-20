@@ -88,7 +88,7 @@ describe('PhoneCallHistory', () => {
     expect(find('phone-history-empty').text()).toBe('この PC では表示できません')
   })
 
-  it('★ 着信時刻 (日本時間)・番号・相手・結果・通話時間・携帯を表に出す', async () => {
+  it('★ 着信時刻 (日本時間)・番号・相手・結果・携帯を表に出す', async () => {
     await mount([
       call({ answered_at: '2026-12-20T07:03:40Z', ended_at: '2026-12-20T07:05:45Z', caller_name: '架空商店', memo: '折り返す' }),
       call({ id: 'c2', answered_at: '2026-12-20T07:03:40Z', ended_at: '2026-12-20T07:03:52Z' }),
@@ -97,11 +97,10 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c5' }),
       call({ id: 'c6', started_at: '2026-12-20T07:59:30Z' }),
     ], [{ phone_mac: MAC, name: '本社の携帯' }])
-    expect(cells(0).slice(0, 6)).toEqual(['12/20 16:03:36', '0300000000', '架空商店折り返す', '出た', '2 分 5 秒', '本社の携帯'])
-    expect(cells(1)[4]).toBe('12 秒')
-    expect(cells(2).slice(1, 5)).toEqual(['番号なし', '', expect.stringContaining('不在'), ''])
+    expect(cells(0).slice(0, 5)).toEqual(['12/20 16:03:36', '0300000000', '架空商店折り返す', '出た', '本社の携帯'])
+    expect(cells(2).slice(1, 4)).toEqual(['番号なし', '', expect.stringContaining('不在')])
     expect(cells(2)[3]).toContain('開発用')
-    expect(cells(3).slice(3, 6)).toEqual([expect.stringMatching(/出た\s*手入力/), '', ''])
+    expect(cells(3).slice(3, 5)).toEqual([expect.stringMatching(/出た\s*手入力/), ''])
     expect(cells(4)[3]).toBe('不明')
     expect(cells(5)[3]).toBe('着信中')
   })

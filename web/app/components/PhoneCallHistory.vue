@@ -83,13 +83,6 @@ function resultText(c: PhoneCall): string {
   return c.source === 'auto' && Date.now() - Date.parse(c.started_at) < RINGING_MAX_MS ? '着信中' : '不明'
 }
 
-/** 出てから切れるまで。手入力・携帯の履歴から足した着信は長さが分からない */
-function durationText(c: PhoneCall): string {
-  if (!c.answered_at || !c.ended_at) return ''
-  const sec = Math.round((Date.parse(c.ended_at) - Date.parse(c.answered_at)) / 1000)
-  return sec >= 60 ? `${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : `${sec} 秒`
-}
-
 // --- 手入力・書き直し ---
 
 /** 編集中の行 (`row` が null なら新しい手入力) */
@@ -243,7 +236,6 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
               <th class="py-2 px-3 font-medium">電話番号</th>
               <th class="py-2 px-3 font-medium">相手・メモ</th>
               <th class="py-2 px-3 font-medium">結果</th>
-              <th class="py-2 px-3 font-medium">通話時間</th>
               <th class="py-2 px-3 font-medium">携帯</th>
               <th class="py-2 px-3" />
             </tr>
@@ -262,7 +254,6 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                 <span v-if="c.source === 'manual'" class="ml-1 text-xs rounded bg-gray-100 px-1.5 text-gray-500">手入力</span>
                 <span v-if="c.dev" class="ml-1 text-xs rounded bg-amber-100 px-1.5 text-amber-700">開発用</span>
               </td>
-              <td class="py-2 px-3 text-gray-700">{{ durationText(c) }}</td>
               <td class="py-2 px-3 text-xs">
                 <button v-if="c.phone_mac" class="text-blue-700 underline decoration-dotted hover:text-blue-900" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
               </td>
