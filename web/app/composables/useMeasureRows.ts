@@ -50,7 +50,7 @@ export function useMeasureRows(active: Readonly<Ref<boolean>>, range: () => { fr
   /** 旧検知機の記録が全部ではないか */
   const legacyPartial = computed(() => {
     const l = legacy.value
-    return !!l && (l.unreadable + l.dropped + l.skipped.length + (l.failures?.length ?? 0) + legacyRows.value.unreadable > 0)
+    return !!l && [l.unreadable, l.dropped, l.skipped.length, l.failures?.length, legacyRows.value.unreadable].some(Boolean)
   })
 
   // --- 社員・点呼の記録 ---
