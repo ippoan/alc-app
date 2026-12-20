@@ -98,6 +98,7 @@ const MANAGER_TABS: Record<string, Row> = {
   auth_log: { components: ['AuthLogView'], declares: null, reason: '閲覧' },
   it_guide: { components: ['ItTenkoGuide'], declares: null, reason: '印刷' },
   alert_mail: { components: ['AlertMailManager'], declares: null, reason: '編集' },
+  lineworks_notice: { components: ['LineworksNoticeManager'], declares: null, reason: '編集' },
 }
 
 // --- ソースからの取り出し ---
