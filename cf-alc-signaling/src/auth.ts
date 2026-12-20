@@ -237,6 +237,12 @@ export function isPhoneRoom(roomId: string): boolean {
   return roomId.startsWith(PHONE_ROOM_PREFIX);
 }
 
+/**
+ * 運行者の端末からのテスト発信の部屋の id の接頭辞。web の `DEVICE_TEST_ROOM_PREFIX` (`web/app/utils/test-call-stream.ts`) と
+ * 同じ値 — 変えるときは両方。見える相手は点呼の部屋と同じで、FCM にだけ載せない
+ */
+export const DEVICE_TEST_ROOM_PREFIX = "device-test_";
+
 /** システム管理者に見せる画面共有を見る鍵の role */
 export const SYSADMIN_ROLE = "admin";
 

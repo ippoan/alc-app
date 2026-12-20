@@ -124,13 +124,17 @@ describe("会社 (テナント) の一致", () => {
   });
 });
 
-it("★ FCM は全社の端末へ届くので、電話の部屋は載せない。点呼の部屋は今までどおり載る", async () => {
+it("★ FCM は全社の端末へ届くので、電話と端末のテスト発信の部屋は載せない。点呼の部屋は今までどおり載る", async () => {
   const phone = newRoom("phone-");
   const tenko = newRoom("it-");
   await join(phone, "device", "kiosk-token");
+  const test = newRoom("device-test_it");
+  await join(test, "device", "kiosk-token");
   await join(tenko, "device", "kiosk-token");
   await sleep(100);
   const ids = (await fcm()).flatMap((c) => c.room_ids);
   expect(ids).toContain(tenko);
   expect(ids).not.toContain(phone);
+  expect(ids).not.toContain(test);
+  expect(await list("seat-token")).toContain(test);
 });

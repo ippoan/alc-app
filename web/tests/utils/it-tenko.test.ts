@@ -1,3 +1,4 @@
+import { deviceTestRoomId, isSeatTestItRoom, isSeatTestRoom } from '~/utils/test-call-stream'
 import { describe, it, expect } from 'vitest'
 import {
   IDENTITY_METHOD, IT_TENKO_ALLOW_IC_CARD, IT_TENKO_METHOD, IT_TENKO_ROOM_PREFIX, MANAGER_JUDGMENT_METHOD,
@@ -131,6 +132,11 @@ describe('utils/it-tenko', () => {
     })
 
     it('接頭辞だけの部屋 (it-) は IT点呼 の部屋ではないので remote 側', () => {
+      // 端末からのテスト発信は、本物と同じ種類の一覧に並ぶ
+      const it_ = deviceTestRoomId('it')
+      const remote_ = deviceTestRoomId('remote')
+      expect(splitRooms([it_, remote_])).toEqual({ it: [it_], screen: [], sysScreen: [], phone: [], remote: [remote_] })
+      expect([isSeatTestRoom(it_), isSeatTestRoom(remote_), isSeatTestItRoom(remote_)]).toEqual([true, true, false])
       expect(splitRooms(['phone-a', 'session-1'])).toEqual({ it: [], screen: [], sysScreen: [], phone: ['phone-a'], remote: ['session-1'] })
       expect(splitRooms(['it-'])).toEqual({ it: [], screen: [], sysScreen: [], phone: [], remote: ['it-'] })
     })

@@ -17,6 +17,9 @@ export const DEVICE_SETTINGS_ITEM = { key: 'device', label: 'デバイス設定'
 /** マイク・カメラのテスト (運転者の画面と席の画面の両方に出す。通話と同じ機器を開いて確かめる) */
 export const MEDIA_TEST_ITEM = { key: 'media_test', label: 'マイク・カメラのテスト' } as const satisfies MenuItem
 
+/** 端末から席へのテスト発信 (運転者の画面だけ。どの端末にも出す。点呼の記録は作らない) */
+export const TEST_CALL_ITEM = { key: 'test_call', label: 'テスト発信' } as const satisfies MenuItem
+
 /**
  * 顔認証の確認 (Refs ippoan/alc-app#1015)。カード・社員番号で人を決めて照合だけし (保存しない・認証の履歴に載せない)、
  * 一致度と 1 コマごとの値を見る。運転者の画面と席の画面の両方に、どの端末にも出す

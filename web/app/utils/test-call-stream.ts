@@ -8,6 +8,12 @@ import type { TenkoSession } from '~/types'
 export const SEAT_TEST_ROOM_PREFIX = 'seat-test-'
 
 /**
+ * 運行者の端末からの「テスト発信」(`KioskTestCall`) の部屋。宛先を持たず、本物の点呼と同じく同じ会社の席すべてに出る。
+ * cf-alc-signaling は FCM で知らせる部屋から外す (`DEVICE_TEST_ROOM_PREFIX`。同じ値 — 変えるときは両方)
+ */
+export const DEVICE_TEST_ROOM_PREFIX = 'device-test_'
+
+/**
  * テスト着信の種類。IT点呼 のテスト着信は乱数の頭に `it` を付ける (`seat-test-<席>_it<乱数>`)。
  * signaling は種類を見ない (宛先の席にだけ出す)。受け画面の一覧 (`splitRooms`) がこの印で IT点呼 に並べる
  */
@@ -16,7 +22,7 @@ const IT_TEST_MARK = 'it'
 
 /** テスト着信の部屋か (受け画面はこの部屋では点呼の記録を引かず、見本の点呼データを出す) */
 export function isSeatTestRoom(roomId: string): boolean {
-  return roomId.startsWith(SEAT_TEST_ROOM_PREFIX)
+  return roomId.startsWith(SEAT_TEST_ROOM_PREFIX) || roomId.startsWith(DEVICE_TEST_ROOM_PREFIX)
 }
 
 /** テスト着信の宛先 (`/api/cam-host-keys` の seats。運行管理者席の鍵・失効を除く)。device_id は `alarm:<指紋>` */
@@ -31,7 +37,17 @@ export interface TestCallSeat {
 
 /** 宛先の席へのテスト着信の部屋 id (乱数は `_` を含まない。IT点呼 は頭に `it`) */
 export function seatTestRoomId(seatId: string, kind: TestCallKind = 'remote'): string {
-  return `${SEAT_TEST_ROOM_PREFIX}${seatId}_${kind === 'it' ? IT_TEST_MARK : ''}${crypto.randomUUID().replaceAll('-', '')}`
+  return `${SEAT_TEST_ROOM_PREFIX}${seatId}_${testMark(kind)}`
+}
+
+/** 端末からのテスト発信の部屋 id */
+export function deviceTestRoomId(kind: TestCallKind): string {
+  return `${DEVICE_TEST_ROOM_PREFIX}${testMark(kind)}`
+}
+
+/** 乱数 (`_` を含まない。IT点呼 は頭に `it`) */
+function testMark(kind: TestCallKind): string {
+  return `${kind === 'it' ? IT_TEST_MARK : ''}${crypto.randomUUID().replaceAll('-', '')}`
 }
 
 /** IT点呼 のテスト着信の部屋か (乱数は 16 進なので `it` で始まるのは印を付けたものだけ) */

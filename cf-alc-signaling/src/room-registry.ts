@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
-import { isDevRequest, isPhoneRoom, isSeatTestRoom, isSysAdminRequest, isSysAdminScreenRoom, resolveSecret, seatOf, seatOfTestRoom, tenantOf } from './auth';
+import { DEVICE_TEST_ROOM_PREFIX, isDevRequest, isPhoneRoom, isSeatTestRoom, isSysAdminRequest, isSysAdminScreenRoom, resolveSecret, seatOf, seatOfTestRoom, tenantOf } from './auth';
 
 interface CallSchedule {
   enabled: boolean;
@@ -542,13 +542,14 @@ export class RoomRegistry extends DurableObject<Env> {
 
   /**
    * FCM で知らせる部屋。FCM は全テナントの本番の端末へ届くので、dev の部屋と、見る側を絞っている部屋
-   * (画面共有の screen-sys-・テスト着信・携帯への電話) は渡さない。点呼の部屋は今までどおり。
+   * (画面共有の screen-sys-・テスト着信・携帯への電話)・端末からのテスト発信は渡さない。点呼の部屋は今までどおり。
    */
   private async fcmRooms(): Promise<string[]> {
     const entries = await this.ctx.storage.list<RoomEntry>({ prefix: 'room:' });
     return [...entries]
       .map(([k, entry]) => [k.replace('room:', ''), entry] as const)
-      .filter(([id, entry]) => !isDevRoom(entry) && !isSysAdminScreenRoom(id) && !isSeatTestRoom(id) && !isPhoneRoom(id))
+      .filter(([id, entry]) => !isDevRoom(entry) && !isSysAdminScreenRoom(id) && !isSeatTestRoom(id) && !isPhoneRoom(id)
+        && !id.startsWith(DEVICE_TEST_ROOM_PREFIX))
       .map(([id]) => id);
   }
 

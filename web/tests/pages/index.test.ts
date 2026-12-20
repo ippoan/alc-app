@@ -38,6 +38,7 @@ import VeinFleetHost from '~/components/VeinFleetHost.vue'
 import ManagerDashboard from '~/components/ManagerDashboard.vue'
 import TenkoKiosk from '~/components/TenkoKiosk.vue'
 import KioskCamView from '~/components/KioskCamView.vue'
+import KioskTestCall from '~/components/KioskTestCall.vue'
 import MediaDeviceTest from '~/components/MediaDeviceTest.vue'
 import ItServerConfig from '~/components/ItServerConfig.vue'
 import FaceTestPanel from '~/components/FaceTestPanel.vue'
@@ -1412,6 +1413,20 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     await nextTick()
     expect(wrapper.findComponent(MediaDeviceTest).exists()).toBe(false)
     expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
+  })
+
+  it('★ 運行者のハンバーガーからテスト発信を開け、閉じると通常点呼に戻る (?tab=test_call でも開ける)', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    await toggleMenu(wrapper)
+    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === 'テスト発信')!.trigger('click')
+    await nextTick()
+    wrapper.findComponent(KioskTestCall).vm.$emit('close')
+    await nextTick()
+    expect(wrapper.findComponent(KioskTestCall).exists()).toBe(false)
+    expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
+    wrapper.unmount()
+    wrapper = await mountIndex('/?role=driver&tab=test_call')
+    expect(wrapper.findComponent(KioskTestCall).exists()).toBe(true)
   })
 
   it('?tab=media_test で開ける', async () => {
