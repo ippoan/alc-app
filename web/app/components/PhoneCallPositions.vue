@@ -37,11 +37,10 @@ const hasMap = computed(() => points.value.some(latLng))
 const JST_MS = 9 * 60 * 60_000
 /** 日本時間の `HH:mm:ss` */
 const clock = (iso: string) => new Date(Date.parse(iso) + JST_MS).toISOString().slice(11, 19)
-/** 記録が電話からどれだけずれているか。1 分以上は分で */
+/** 記録が電話からどれだけずれているか。記録の時刻は分までしか無いので、秒は出さない */
 function gapText(p: PhoneCallPoint): string {
-  const seconds = Math.round(distance(p) / 1000)
-  if (seconds === 0) return '電話と同じ時刻'
-  return `電話の ${seconds < 60 ? `${seconds} 秒` : `${Math.round(seconds / 60)} 分`}${Date.parse(p.at) < Date.parse(props.call.started_at) ? '前' : '後'}`
+  if (distance(p) < 60_000) return '電話とほぼ同じ時刻 (1 分以内)'
+  return `電話の約 ${Math.round(distance(p) / 60_000)} 分${Date.parse(p.at) < Date.parse(props.call.started_at) ? '前' : '後'}`
 }
 const title = computed(() => `${jstMonthDay(jstTodayDate(new Date(props.call.started_at)))} ${clock(props.call.started_at)}`)
 
