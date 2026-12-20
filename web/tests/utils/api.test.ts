@@ -160,6 +160,7 @@ import {
   getTenkoOfficesForSeat,
   recordSeatManagerChange,
   listPhoneCalls, putPhoneCall, sendPhoneHistory, relinkPhoneCalls, savePhoneCall, deletePhoneCall, setPhoneName,
+  cleanPhoneNumber, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry,
   listSeatManagerChanges,
   createTenkoOffice,
   updateTenkoOffice,
@@ -4345,6 +4346,9 @@ describe.skipIf(isLive)('点呼の営業所', () => {
       [() => savePhoneCall(call, 'c1'), 'phone-calls/c1', 'PATCH', call],
       [() => deletePhoneCall('c1'), 'phone-calls/c1', 'DELETE', undefined],
       [() => setPhoneName('02:00:00:00:00:0a', '本社'), 'phone-call-phones/02:00:00:00:00:0a', 'PUT', { name: '本社' }],
+      [() => listPhoneBook(), 'phone-calls/phone-book', undefined, undefined],
+      [() => savePhoneBookEntry('0300000000', '架空商店'), 'phone-calls/phone-book', 'POST', { number: '0300000000', name: '架空商店' }],
+      [() => deletePhoneBookEntry('b1'), 'phone-calls/phone-book/b1', 'DELETE', undefined],
     ]
     for (const [send, path, method, body] of cases) {
       mockFetch.mockReset()
@@ -4355,6 +4359,13 @@ describe.skipIf(isLive)('点呼の営業所', () => {
       expect(init.method).toBe(method)
       expect(init.body ? JSON.parse(init.body) : undefined).toEqual(body)
     }
+  })
+
+  it('打った電話番号を揃える。番号でない文字は投げ、空は空のまま', () => {
+    expect(cleanPhoneNumber('０３（００００）１１１１')).toBe('0300001111')
+    expect(cleanPhoneNumber('03ー0000 1111')).toBe('03-00001111')
+    expect(cleanPhoneNumber(' ')).toBe('')
+    expect(() => cleanPhoneNumber('ひみつ')).toThrow('数字とハイフン')
   })
 
   it('対面点呼の所属の照合を、判定する人を付けて引く', async () => {

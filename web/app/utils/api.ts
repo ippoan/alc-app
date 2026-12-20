@@ -23,7 +23,7 @@ import type {
   DailyHealthResponse, VehicleCategories, CarInspectionLookupResponse,
   GuidanceRecord, CreateGuidanceRecord, GuidanceRecordsResponse, GuidanceRecordAttachment,
   CommunicationItem, CreateCommunicationItem, CommunicationItemsResponse,
-  PhoneCall, PhoneCallInput, PhoneCallPhone,
+  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneBookEntry,
   // Hub measurements (CoreS3 統合ハブ)
   HubMeasurementsResponse,
   // Driver master sync (Refs ippoan/alc-app-s3#125)
@@ -2583,6 +2583,28 @@ export async function deletePhoneCall(id: string): Promise<void> {
 /** 携帯に名前を付ける (空なら消す) */
 export async function setPhoneName(phoneMac: string, name: string): Promise<void> {
   await request(`/api/tenko/phone-call-phones/${phoneMac}`, { method: 'PUT', body: JSON.stringify({ name }) }, 'manager-device')
+}
+
+/** 人が打った電話番号を揃える (全角の数字・空白・かっこ入りでも受ける)。番号でない文字が在れば投げる */
+export function cleanPhoneNumber(raw: string): string {
+  const number = raw.normalize('NFKC').replace(/[‐－ー−–—]/g, '-').replace(/[\s()]/g, '')
+  if (number && !/^[0-9+*#-]{1,32}$/.test(number)) throw new Error('電話番号は数字とハイフンで入れてください')
+  return number
+}
+
+/** 電話帳 (名前の順) */
+export async function listPhoneBook(): Promise<{ entries: PhoneBookEntry[] }> {
+  return request(`${PHONE_CALLS_PATH}/phone-book`, {}, 'manager-device')
+}
+
+/** 電話帳に足す。同じ番号が在れば名前を書き換える */
+export async function savePhoneBookEntry(number: string, name: string): Promise<void> {
+  await request(`${PHONE_CALLS_PATH}/phone-book`, { method: 'POST', body: JSON.stringify({ number, name }) }, 'manager-device')
+}
+
+/** 電話帳から消す */
+export async function deletePhoneBookEntry(id: string): Promise<void> {
+  await request(`${PHONE_CALLS_PATH}/phone-book/${id}`, { method: 'DELETE' }, 'manager-device')
 }
 
 /** IT点呼の席の運行管理者の交代の記録 (管理者だけ。新しい順) */

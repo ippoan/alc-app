@@ -1815,6 +1815,34 @@ export interface PhoneCall {
   employee_id: string | null
   employee_name: string | null
   employee_code: string | null
+  /** 社員の営業所。古いサーバーの応答には無い */
+  employee_department?: string | null
+  /** 番号が電話帳に在るときの名前。古いサーバーの応答には無い */
+  book_name?: string | null
+  /** 始業・中間・終業の印。古いサーバーの応答には無い */
+  tenko_kinds?: PhoneCallTenkoKind[]
+  /** 電話の時刻に一番近いデジタコの 1 行 (前後 15 分・7 日以内)。無ければ null。古いサーバーの応答には無い */
+  position?: PhoneCallPosition | null
+}
+
+/** 着信の時の車両の位置。GPS の無い行では住所・速度が null になる */
+export interface PhoneCallPosition {
+  at: string
+  address: string | null
+  /** km/h */
+  speed: number | null
+  vehicle_name: string | null
+}
+
+/** 着信に付ける印 (始業・中間・終業) */
+export type PhoneCallTenkoKind = 'pre' | 'mid' | 'post'
+
+/** 電話帳の 1 件 (番号はハイフンなしに揃えてある) */
+export interface PhoneBookEntry {
+  id: string
+  number: string
+  name: string
+  updated_at: string
 }
 
 /** 携帯の MAC に付けた名前 */
@@ -1823,6 +1851,6 @@ export interface PhoneCallPhone {
   name: string
 }
 
-/** 手入力・書き直しの本文 (自動の行は名前とメモだけが書き換わる) */
+/** 手入力・書き直しの本文 (自動の行は名前・メモ・印だけが書き換わる。印は送らなければ今のまま) */
 export type PhoneCallInput = Pick<PhoneCall, 'started_at'>
-  & Partial<Pick<PhoneCall, 'phone_mac' | 'caller_number' | 'caller_name' | 'memo' | 'answered_at' | 'ended_at'>>
+  & Partial<Pick<PhoneCall, 'phone_mac' | 'caller_number' | 'caller_name' | 'memo' | 'answered_at' | 'ended_at' | 'tenko_kinds'>>
