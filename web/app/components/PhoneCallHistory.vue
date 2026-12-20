@@ -385,21 +385,22 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
       <p v-if="markable" class="px-4 py-1 border-b text-xs text-gray-500" data-testid="phone-history-keys">行を押して選び、↑↓ で移動。A 地図・S 始業・D 中間・F 終業 (印を付けると次の行へ)</p>
       <p v-if="calls.length === 0" class="px-4 py-6 text-center text-sm text-gray-400" data-testid="phone-history-empty">{{ loaded ? '着信はまだありません' : error ? '' : noKey ? 'この PC では表示できません' : '読み込み中…' }}</p>
       <div v-else ref="tableBox" class="overflow-auto -outline-offset-2" :class="scrollClass" :tabindex="markable ? 0 : undefined" data-testid="phone-history-scroll" @keydown="onTableKeydown">
+        <!-- 枠の幅に収める (横にスクロールさせない): 列の余白を詰め、印とボタンは行の高さ (4 行分) の中で縦に積む -->
         <table class="w-full text-sm whitespace-nowrap">
           <thead class="sticky top-0 bg-white">
             <tr class="border-b text-left text-gray-400">
-              <th class="py-2 px-3 font-medium">着信時刻</th>
-              <th class="py-2 px-3 font-medium">相手・メモ</th>
-              <th class="py-2 px-3 font-medium">点呼</th>
-              <th class="py-2 px-3 font-medium">結果</th>
-              <th class="py-2 px-3 font-medium">携帯</th>
-              <th class="py-2 px-3" />
+              <th class="py-2 px-1.5 font-medium">着信時刻</th>
+              <th class="py-2 px-1.5 font-medium">相手・メモ</th>
+              <th class="py-2 px-1.5 font-medium">点呼</th>
+              <th class="py-2 px-1.5 font-medium">結果</th>
+              <th class="py-2 px-1.5 font-medium">携帯</th>
+              <th class="py-2 px-1.5" />
             </tr>
           </thead>
           <tbody>
             <tr v-for="(c, row) in calls" :key="c.id" class="border-b border-gray-100 align-middle" :class="[dayLineClass(c.started_at, calls[row - 1]?.started_at), { 'bg-blue-100': c.id === selected }]" :aria-current="c.id === selected || undefined" data-testid="phone-history-row" @click="selectRow(c, $event)">
-              <td class="py-2 px-3 text-gray-700 border-l-4" :class="c.id === selected ? 'border-l-blue-600' : 'border-l-transparent'" data-testid="phone-history-time"><!-- 月日 (右端に何回目かの印) と時刻の 2 行。w-0 min-w-full: 印で列を広げない --><span v-for="(t, i) in timeText(c.started_at).split(' ')" :key="t" class="flex items-center justify-between" :class="{ 'w-0 min-w-full': i === 0 }">{{ t }}<PhoneCallNth v-if="i === 0" :nth="nth.get(c.id)" /></span></td>
-              <td class="py-2 px-3 whitespace-normal min-w-32">
+              <td class="py-2 px-1.5 text-gray-700 border-l-4" :class="c.id === selected ? 'border-l-blue-600' : 'border-l-transparent'" data-testid="phone-history-time"><!-- 月日 (右端に何回目かの印) と時刻の 2 行。w-0 min-w-full: 印で列を広げない --><span v-for="(t, i) in timeText(c.started_at).split(' ')" :key="t" class="flex items-center justify-between" :class="{ 'w-0 min-w-full': i === 0 }">{{ t }}<PhoneCallNth v-if="i === 0" :nth="nth.get(c.id)" /></span></td>
+              <td class="py-2 px-1.5 whitespace-normal min-w-32">
                 <!-- 行の高さをそろえる: 名前・住所・場所の名前・時刻と速度の 4 行分。高くなるのはメモと 2 つ目の名前の分だけ -->
                 <!-- 営業所は列の右端にそろえる。幅が足りなければ、名前でなく営業所を切る (2 文字分は残す) -->
                 <p v-if="c.employee_name" class="flex items-baseline text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-employee">
@@ -421,19 +422,19 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                 <!-- 位置の無い着信でも、同じ text-xs の 3 行分を空ける -->
                 <p v-else class="whitespace-pre text-xs" aria-hidden="true" data-testid="phone-history-no-position">{{ ' \n \n ' }}</p>
               </td>
-              <td class="py-2 px-3 whitespace-normal">
+              <td class="py-2 px-1.5 whitespace-normal">
                 <PhoneCallTenkoKinds ref="kindButtons" :call="c" @saved="load" />
               </td>
-              <td class="py-2 px-3" :class="resultText(c) === '不在' ? 'text-red-600 font-medium' : 'text-gray-700'">
+              <td class="py-2 px-1.5" :class="resultText(c) === '不在' ? 'text-red-600 font-medium' : 'text-gray-700'">
                 {{ resultText(c) }}
-                <span v-if="c.source === 'manual'" class="ml-1 text-xs rounded bg-gray-100 px-1.5 text-gray-500">手入力</span>
-                <span v-if="c.dev" class="ml-1 text-xs rounded bg-amber-100 px-1.5 text-amber-700">開発用</span>
+                <span v-if="c.source === 'manual'" class="block w-fit text-xs rounded bg-gray-100 px-1.5 text-gray-500">手入力</span>
+                <span v-if="c.dev" class="block w-fit text-xs rounded bg-amber-100 px-1.5 text-amber-700">開発用</span>
               </td>
-              <td class="py-2 px-3 text-xs">
-                <button v-if="c.phone_mac" class="rounded px-1.5 py-0.5 font-medium hover:underline" :class="phoneColor(c.phone_mac)" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
+              <td class="py-2 px-1.5 text-xs">
+                <button v-if="c.phone_mac" class="w-max max-w-24 whitespace-normal break-words text-left rounded px-1.5 py-0.5 font-medium hover:underline" :class="phoneColor(c.phone_mac)" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
               </td>
-              <td class="py-2 px-3 text-right text-xs">
-                <button v-if="c.caller_number && !c.employee_id && !c.book_name" class="mr-1 px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-book-add" @click="book = { initial: { number: c.caller_number, name: c.caller_name ?? '' } }">電話帳に登録</button>
+              <td class="py-2 px-1.5 text-right text-xs">
+                <button v-if="c.caller_number && !c.employee_id && !c.book_name" class="mb-1 ml-auto block px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-book-add" @click="book = { initial: { number: c.caller_number, name: c.caller_name ?? '' } }">電話帳に登録</button>
                 <button class="px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-edit" @click="openForm(c)">編集</button>
                 <button class="ml-1 px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50" data-testid="phone-history-delete" @click="remove(c)">削除</button>
               </td>
