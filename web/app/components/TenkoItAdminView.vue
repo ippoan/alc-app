@@ -104,6 +104,8 @@ const {
 const alarmDevice = useAlarmDevice()
 // 警告デバイスが切れて 2 分たったまま、繋がり直していないか (数えるのは useAlarmWatch)
 const { expired: seatExpired } = useSeatDisconnectGrace()
+// 指静脈の機体 (席に登録できたときの音声の案内)
+const veinSerial = useVeinSerial()
 // 席の鍵のトークンが、失敗の後に取れた回数 (読み直しの合図)
 const { managerJwtRecoveredCount } = useManagerDeviceToken()
 const webRtc = useWebRtc('admin')
@@ -458,6 +460,8 @@ async function onVeinEmployee(emp: ApiEmployee, method: 'vein' | 'face' = 'vein'
   console.log(`[seat-confirm] ${method} emp=${emp.id.slice(0, 8)}`)
   const res = registerByEmployee(emp, method)
   if (!res.ok) return res.message
+  // 「登録完了しました」。待たない (鳴り終わり・失敗で通話の開始を遅らせない)
+  if (method === 'vein') veinSerial.say('ENROLLED').catch(() => {})
   cardError.value = null
   idError.value = null
   cardInput.value = ''
