@@ -21,9 +21,8 @@ compatibility_flags = ["nodejs_compat"]
 # error [code: 10000] で deploy が落ちる (signaling-deploy CI 実測)。
 account_id = "24b45709d060d957340180e995f0d373"
 
-# 公開の入口は custom domain。workers.dev は旧 URL を使う画面・端末が無くなるまで並走させる
-# (routes を書いて workers_dev を省略すると false になり、旧 URL が閉じる)。
-workers_dev = true
+# 公開の入口は custom domain だけ (workers.dev は WAF が効かないので開けない)。
+workers_dev = false
 preview_urls = false
 
 [[routes]]
@@ -112,13 +111,11 @@ REQUIRE_MACHINE_TOKEN = "1"
 
 [env.staging]
 name = "alc-recorder-staging"
-workers_dev = true
+# staging は外に公開しない (alc-app / auth-worker の staging からの service binding だけ)。
+# routes は env に継承されるので、空を明示しないと staging の deploy が本番の domain を取ってしまう
+workers_dev = false
 preview_urls = false
-
-# routes は env に継承される。書かないと staging の deploy が本番の domain を取ってしまう
-[[env.staging.routes]]
-pattern = "alc-recorder-staging.ippoan.org"
-custom_domain = true
+routes = []
 
 [env.staging.observability]
 enabled = true
