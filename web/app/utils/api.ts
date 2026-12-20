@@ -2280,6 +2280,11 @@ export async function getLineworksUsers(): Promise<{ users: ApiLineworksUser[] }
   return request<{ users: ApiLineworksUser[] }>('/api/bp-notify/lineworks-users', {}, 'admin')
 }
 
+/** 携帯の番号 (の一部、4 桁以上) から LINE WORKS のユーザーを探す。番号は返らない */
+export async function searchLineworksUsersByPhone(phone: string): Promise<{ user_ids: string[] }> {
+  return request<{ user_ids: string[] }>('/api/bp-notify/lineworks-users', { method: 'POST', body: JSON.stringify({ phone }) }, 'admin')
+}
+
 /** ログイン中の LINE WORKS のユーザーに結び付いた社員 (血圧の通知の設定で結び付けた人)。無ければ null */
 export interface ApiLinkedEmployee {
   id: string
@@ -2558,6 +2563,11 @@ export async function putPhoneCall(id: string, call: PhoneCallInput): Promise<vo
 /** 携帯の中の着信履歴を送り、記録の無い着信だけをサーバーに足させる */
 export async function sendPhoneHistory(phoneMac: string, calls: readonly PhoneHistoryItem[]): Promise<{ added: number }> {
   return request(`${PHONE_CALLS_PATH}/history`, { method: 'POST', body: JSON.stringify({ phone_mac: phoneMac, calls }) }, 'manager-device')
+}
+
+/** 着信の番号から、社員の名前を今すぐ引き直す (`linked` = 付いた・変わった件数) */
+export async function relinkPhoneCalls(): Promise<{ linked: number }> {
+  return request(`${PHONE_CALLS_PATH}/history`, { method: 'POST', body: JSON.stringify({ relink: true }) }, 'manager-device')
 }
 
 /** 手入力の 1 件を足す (`id` なし) か、1 件を書き直す */

@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   updateBpNotifySetting: vi.fn(),
   getLineworksUsers: vi.fn(),
   linkBpNotifyByName: vi.fn(),
+  searchLineworksUsersByPhone: vi.fn(),
 }))
 vi.mock('~/utils/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
@@ -99,6 +100,40 @@ describe('BpNotifyManager 選択とチェック', () => {
     await w.find('[data-testid="bp-notify-only-unlinked"]').setValue(true)
     expect(names()).toEqual(['試験 太郎', '別名'])
     expect(w.find('[data-testid="bp-notify-count"]').text()).toBe('2 人')
+  })
+
+  it('★ LINE WORKS の電話番号から、その人と結び付いた社員を探す', async () => {
+    const w = await mountIt([emp({ lineworks_user_id: 'u1', code: null }), emp({ employee_id: 'e2', name: '試験 花子' })])
+    const search = async (q: string) => {
+      await w.find('[data-testid="bp-notify-phone-query"]').setValue(q)
+      await w.find('[data-testid="bp-notify-phone"]').trigger('submit')
+      await flushPromises()
+    }
+    const found = () => w.findAll('[data-testid="bp-notify-phone-row"]')
+    const message = () => w.find('[data-testid="bp-notify-phone-message"]')
+    api.searchLineworksUsersByPhone.mockResolvedValueOnce({ user_ids: ['u1', 'u2', 'gone'] })
+    await search('０９０-0000-0001')
+    expect(api.searchLineworksUsersByPhone).toHaveBeenLastCalledWith('09000000001')
+    expect(found().map(r => r.text())).toEqual([
+      expect.stringContaining('試験 太郎 (コードなし)'), expect.stringContaining('まだ社員と結び付いていません'), expect.stringContaining('gone'),
+    ])
+    // 押すと表をその人に絞る
+    await w.find('[data-testid="bp-notify-phone-unlinked"]').trigger('click')
+    expect(rows(w).map(r => r.find('td').text())).toEqual(['試験 花子'])
+    await found()[0]!.find('button').trigger('click')
+    expect(rows(w).map(r => r.find('td').text())).toEqual(['試験 太郎'])
+
+    await search('001')
+    expect(message().text()).toContain('4 桁以上')
+    await search('')
+    expect(message().exists()).toBe(false)
+    expect(api.searchLineworksUsersByPhone).toHaveBeenCalledTimes(1)
+    api.searchLineworksUsersByPhone.mockResolvedValueOnce({ user_ids: [] }).mockRejectedValueOnce(new Error('lineworks_unavailable'))
+    await search('9999')
+    expect(message().text()).toContain('いません')
+    await search('9999')
+    expect(message().text()).toContain('LINE WORKS に接続できません')
+    expect(found()).toHaveLength(0)
   })
 
   it('★ 選択肢は同じ氏名の人を先頭に、残りは名前の順。名前で絞れて、開き直すと絞り込みは消える', async () => {

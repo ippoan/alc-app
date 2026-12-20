@@ -159,14 +159,14 @@ import {
   getTenkoOffices,
   getTenkoOfficesForSeat,
   recordSeatManagerChange,
-  listPhoneCalls, putPhoneCall, sendPhoneHistory, savePhoneCall, deletePhoneCall, setPhoneName,
+  listPhoneCalls, putPhoneCall, sendPhoneHistory, relinkPhoneCalls, savePhoneCall, deletePhoneCall, setPhoneName,
   listSeatManagerChanges,
   createTenkoOffice,
   updateTenkoOffice,
   deleteTenkoOffice,
   getInPersonScope,
   getVehicleCandidates,
-  getLineworksUsers,
+  getLineworksUsers, searchLineworksUsersByPhone,
   getMyLinkedEmployee,
   linkBpNotifyByName,
   listCamClipsCameras,
@@ -4339,6 +4339,7 @@ describe.skipIf(isLive)('点呼の営業所', () => {
     const cases: [() => Promise<unknown>, string, string | undefined, unknown][] = [
       [() => listPhoneCalls(200), 'phone-calls?limit=200', undefined, undefined],
       [() => putPhoneCall('c1', call), 'phone-calls/c1', 'PUT', call],
+      [() => relinkPhoneCalls(), 'phone-calls/history', 'POST', { relink: true }],
       [() => sendPhoneHistory('02:00:00:00:00:0a', [item]), 'phone-calls/history', 'POST', { phone_mac: '02:00:00:00:00:0a', calls: [item] }],
       [() => savePhoneCall(call), 'phone-calls', 'POST', call],
       [() => savePhoneCall(call, 'c1'), 'phone-calls/c1', 'PATCH', call],
@@ -4406,6 +4407,14 @@ describe.skipIf(isLive)('血圧の通知の設定 (#436)', () => {
     mockFetch.mockResolvedValueOnce(okJson({ users: [] }))
     await expect(getLineworksUsers()).resolves.toEqual({ users: [] })
     expect(mockFetch.mock.calls[0][0]).toMatch(/\/bp-notify\/lineworks-users$/)
+  })
+
+  it('電話番号からの検索は、番号を URL に載せずに POST で送る', async () => {
+    stubOk({ user_ids: ['u1'] })
+    await expect(searchLineworksUsersByPhone('0001')).resolves.toEqual({ user_ids: ['u1'] })
+    const [url, init] = mockFetch.mock.calls[0]!
+    expect(url).not.toContain('0001')
+    expect([init.method, JSON.parse(init.body)]).toEqual(['POST', { phone: '0001' }])
   })
 
   it('ログイン中の人に結び付いた社員を GET で取る', async () => {
