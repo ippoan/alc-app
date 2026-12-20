@@ -120,6 +120,16 @@ export function readMac(bytes: Uint8Array): string | null {
   return [...bytes.subarray(0, 6)].map(b => b.toString(16).padStart(2, '0')).join(':')
 }
 
+/** 携帯が断った (許可していない): `esp_pbac_status_t` の認証の失敗・401・403 */
+const REFUSED = [0x06, 0xC1, 0xC3]
+/** 携帯 1 台の履歴を読んだ結果の文 (`code` 0 = 成功) */
+export function phoneReadText(code: number, count: number): string {
+  if (code === 0) return count ? `${count} 件読めました` : '0 件でした。携帯で電話帳へのアクセスを許可しているか確かめてください'
+  return REFUSED.includes(code)
+    ? `携帯に断られました。電話帳へのアクセスを許可してください (番号 ${code})`
+    : `読めませんでした。携帯を近づけ、Bluetooth がオンか確かめてください (番号 ${code})`
+}
+
 /** 並んだ携帯の MAC アドレス (登録済みの一覧) */
 export function readMacs(bytes: Uint8Array): string[] {
   return Array.from({ length: Math.floor(bytes.length / 6) }, (_, i) => readMac(bytes.subarray(i * 6))).filter(m => m !== null)

@@ -85,6 +85,14 @@ export function phoneHistoryMessage(data: Record<string, unknown>): string | nul
     if (mac !== null && !(typeof mac === 'string' && PHONE_MAC.test(mac))) return null;
     return JSON.stringify({ type: 'phone_history', action: 'read', mac });
   }
+  if (data.action === 'list') return JSON.stringify({ type: 'phone_history', action: 'list' });
+  if (data.action === 'phones' && Array.isArray(data.phones)) {
+    const byte = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) < 256 ? v : null);
+    const phones = data.phones.slice(0, 60)
+      .filter((p) => typeof p?.mac === 'string' && PHONE_MAC.test(p.mac))
+      .map((p) => ({ mac: p.mac, code: byte(p.code), count: byte(p.count) ?? 0 }));
+    return JSON.stringify({ type: 'phone_history', action: 'phones', phones });
+  }
   if (data.action === 'state' && PHONE_READ_STATES.includes(data.state as string)) {
     const count = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) < 100 ? v : 0);
     return JSON.stringify({ type: 'phone_history', action: 'state', state: data.state, left: count(data.left), failed: count(data.failed) });
@@ -441,7 +449,8 @@ export class RoomRegistry extends DurableObject<Env> {
 
   /**
    * 携帯の着信履歴の「今すぐ取得」を、同じ会社・同じ dev のほかの購読者へ渡す (保存はしない)。
-   * 席の画面が `read` を送り、携帯の橋渡し (ATOM) をつないだ PC が `state` で進み具合を返す。番号・名前は載せない。
+   * 席の画面が `list`・`read` を送り、携帯の橋渡し (ATOM) をつないだ PC が `phones` (登録済みの携帯と最後の結果)・`state`
+   * (進み具合) を返す。電話番号・名前は載せない。
    * 決まった欄だけを組み立て直すので、知らない欄は落ちる。
    */
   private relayPhoneHistory(from: WebSocket, data: Record<string, unknown>) {

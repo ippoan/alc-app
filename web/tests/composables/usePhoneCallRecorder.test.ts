@@ -31,7 +31,7 @@ describe('usePhoneCallRecorder', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.resetAllMocks()
-    h.bridges = ref([{ key: 1, isReading: false }]);
+    h.bridges = ref([{ key: 1, isReading: false, phones: [CALL.phone_mac], results: {} }]);
     [, app] = withSetup(() => usePhoneCallRecorder())
   })
   afterEach(() => {
@@ -80,6 +80,26 @@ describe('usePhoneCallRecorder', () => {
   })
 
   const state = (s: string, left = 0, failed = 0) => ({ action: 'state', state: s, left, failed })
+  const states = () => h.send.mock.calls.map(c => c[0]).filter(m => m.action === 'state')
+
+  it('★ 登録済みの携帯と最後の結果を、聞かれたとき・増減したとき・読み終えたときに知らせる。橋渡しの無い PC は黙る', async () => {
+    const phones = (...p: object[]) => ({ action: 'phones', phones: p })
+    const A = CALL.phone_mac
+    h.onMessage({ action: 'list' })
+    expect(h.send).toHaveBeenLastCalledWith(phones({ mac: A, code: null, count: 0 }))
+    h.bridges.value = [{ key: 1, isReading: false, phones: [A, 'b'], results: { b: { code: 0, count: 3 } } }]
+    await nextTick()
+    const both = phones({ mac: A, code: null, count: 0 }, { mac: 'b', code: 0, count: 3 })
+    expect(h.send).toHaveBeenLastCalledWith(both)
+    h.onRead(1, { state: 'done', failed: 0 })
+    await flush()
+    expect(h.send.mock.calls.slice(-2).map(c => c[0])).toEqual([both, state('done')])
+    h.bridges.value = []
+    await nextTick()
+    h.send.mockClear()
+    h.onMessage({ action: 'list' })
+    expect(h.send).not.toHaveBeenCalled()
+  })
 
   it('★ ほかの PC の席の「今すぐ取得」を受けて読ませる。読めないときは busy、登録の無い携帯・橋渡しの無い PC は黙る', () => {
     h.read.mockReturnValueOnce('reading').mockReturnValueOnce('busy').mockReturnValueOnce('none')
@@ -91,18 +111,18 @@ describe('usePhoneCallRecorder', () => {
   })
 
   it('★ サーバーへ送り終えてから「終わった」を返す。ESP32 が 2 台なら両方読み終えてから', async () => {
-    h.bridges.value = [{ key: 1, isReading: false }, { key: 2, isReading: true }]
+    h.bridges.value = [{ key: 1, isReading: false, phones: [], results: {} }, { key: 2, isReading: true, phones: [], results: {} }]
     let sent!: () => void
     h.history.mockReturnValue(new Promise<void>((r) => { sent = r }))
     h.onRead(1, { state: 'reading', left: 2 })
     h.onHistory(CALL.phone_mac, [])
     h.onRead(1, { state: 'done', failed: 1 })
     await flush()
-    expect(h.send.mock.calls.map(c => c[0])).toEqual([state('reading', 2)])
+    expect(states()).toEqual([state('reading', 2)])
     h.bridges.value[1].isReading = false
     h.onRead(2, { state: 'done', failed: 1 })
     await flush()
-    expect(h.send).toHaveBeenCalledTimes(1)
+    expect(states()).toHaveLength(1)
     sent()
     await flush()
     expect(h.send).toHaveBeenLastCalledWith(state('done', 0, 2))
@@ -110,7 +130,7 @@ describe('usePhoneCallRecorder', () => {
     h.onRead(1, { state: 'failed', failed: 1 })
     app.unmount()
     await flush()
-    expect(h.send).toHaveBeenCalledTimes(2)
+    expect(states()).toHaveLength(2)
   })
 
   it('ほかの PC が読み終えたら、一覧に読み直しを合図する', () => {
@@ -122,7 +142,7 @@ describe('usePhoneCallRecorder', () => {
 
   it('橋渡しをつないでいる間だけ、依頼を見張る', async () => {
     expect(h.start).toHaveBeenCalledTimes(1)
-    h.bridges.value = [{ key: 1 }, { key: 2 }]
+    h.bridges.value = [{ key: 1, phones: [] }, { key: 2, phones: [] }]
     await nextTick()
     expect(h.start).toHaveBeenCalledTimes(1)
     h.bridges.value = []
