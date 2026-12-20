@@ -42,7 +42,8 @@ describe('PhoneCallHistory', () => {
   const ask = vi.fn()
   const find = (id: string) => w.find(`[data-testid="${id}"]`)
   const rows = () => w.findAll('[data-testid="phone-history-row"]')
-  const cells = (i: number) => rows()[i]!.findAll('td').map(t => t.text())
+  /** 列の文 (番号だけの行に必ず出る「LINE WORKS で探す」は除く) */
+  const cells = (i: number) => rows()[i]!.findAll('td').map(t => t.text().replace('LINE WORKS で探す', ''))
 
   beforeEach(() => {
     vi.resetAllMocks()
@@ -635,7 +636,7 @@ describe('PhoneCallHistory', () => {
     expect(shown.map(p => p.element.children.length)).toEqual([3, 3, 3, 3])
     expect(shown[1]!.element.children[1]!.textContent).toBe('\u00A0')
     expect(shown[1]!.element.children[1]!.querySelector('.w-fit')).toBeNull()
-    expect(w.findAll('[data-testid="phone-history-no-position"]').map(p => p.element.textContent)).toEqual([' \n \n ', ' \n \n '])
+    expect(w.findAll('[data-testid="phone-history-no-position"]').map(p => p.element.textContent)).toEqual(Array(2).fill('LINE WORKS で探す \n '))
     // 押せるのは文字の上だけ (空いた所は行の選択)
     expect(shown[0]!.classes()).toEqual(expect.arrayContaining(['pointer-events-none', '[&_.w-fit]:pointer-events-auto']))
     // 電話の瞬間の位置ではないことは title に残す
@@ -646,6 +647,56 @@ describe('PhoneCallHistory', () => {
     modal().vm.$emit('close')
     await nextTick()
     expect(modal().exists()).toBe(false)
+  })
+
+  it('★ 社員の決まっていない番号に、LINE WORKS に在るかを出す。直し方はマウスを載せると出る。社員・番号なし・まだ引いていない・古いサーバーでは出さず、行の高さは同じ', async () => {
+    const match = (id: string, lineworks_match?: string | null, extra = {}) => call({ id, lineworks_match, ...extra })
+    await mount([
+      match('c1', 'none'), match('c2', 'one', { book_name: '架空 商店' }), match('c3', 'many', { caller_name: '折り返し待ち' }),
+      match('c4', null), match('c5'), match('c6', 'one', { employee_id: 'e1', employee_name: '架空 太郎' }), match('c7', 'none', { caller_number: null }),
+    ])
+    const shown = rows().map(r => r.find('[data-testid="phone-history-lineworks"]')).map(l => l.exists() ? [l.text(), l.attributes('title')] : null)
+    expect(shown).toEqual([
+      ['LINE WORKS に無い番号', undefined],
+      ['LINE WORKS にあり (社員と未結び付け)', '管理画面の「血圧の通知」で社員と結び付けると、名前が付きます'],
+      ['LINE WORKS で 2 人以上が同じ番号', 'LINE WORKS の番号を 1 人だけに直すと、社員と結び付けられます'],
+      null, null, null, null,
+    ])
+    // 「LINE WORKS で探す」は、まだ引いていない番号にも出す
+    const links = rows().map(r => r.find('[data-testid="phone-history-lineworks-search"]').exists())
+    expect(links).toEqual([true, true, true, true, true, false, false])
+    // どの行も 3 行分: 出した行 + 残りの空き
+    const blank = (i: number) => rows()[i]!.find('[data-testid="phone-history-no-position"] [aria-hidden]').element.textContent!.split('\n').length
+    expect(rows().map((_, i) => Number(shown[i] !== null) + Number(links[i]) + blank(i))).toEqual(Array(7).fill(3))
+  })
+
+  it('★ 「LINE WORKS で探す」は番号をコピーし、アドレス帳を別のタブで開く。番号は URL に入れない。コピーできなくても開き、行が選ばれてキーが続く', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(writeText)
+    await mount([call({ tenko_kinds: [] }), call({ id: 'c2', tenko_kinds: [], started_at: '2026-12-20T06:00:00Z' })])
+    const link = () => rows()[0]!.find('[data-testid="phone-history-lineworks-search"]')
+    expect([link().text(), link().attributes('href'), link().attributes('target'), link().attributes('rel')]).toEqual(['LINE WORKS で探す', 'https://contact.worksmobile.com/', '_blank', 'noopener'])
+    // Vue は、行を作ったのと同じ時刻のイベントを親の行へ渡さない (止めた時計を進める)
+    vi.setSystemTime(new Date('2026-12-20T08:00:01Z'))
+    for (const copied of [true, false]) {
+      if (!copied) writeText.mockRejectedValue(new Error('許可が無い'))
+      const e = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })
+      // 本当には開かせない。画面の側が止めていないことは、届いた時点の印で見る
+      let stopped: boolean | undefined
+      const last = (ev: Event) => {
+        stopped = ev.defaultPrevented
+        ev.preventDefault()
+      }
+      w.element.addEventListener('click', last, { once: true })
+      link().element.dispatchEvent(e)
+      await flushPromises()
+      expect(stopped).toBe(false)
+      expect(writeText).toHaveBeenLastCalledWith('0300000000')
+    }
+    clipboard.mockRestore()
+    expect(rows()[0]!.attributes('aria-current')).toBe('true')
+    expect(rows()).toHaveLength(2)
+    expect(find('phone-history-filter').exists()).toBe(false)
   })
 
   it('★ 今すぐ取得は全部の携帯。登録済みの携帯ごとにも取得でき、結果と名前を出す', async () => {

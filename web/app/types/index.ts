@@ -1823,6 +1823,11 @@ export interface PhoneCall {
   book_name?: string | null
   /** 始業・中間・終業の印。古いサーバーの応答には無い */
   tenko_kinds?: PhoneCallTenkoKind[]
+  /**
+   * 番号が LINE WORKS のメンバーに在ったか (最後に引いた結果): none = 居ない / one = 1 人 / many = 2 人以上が同じ番号。
+   * まだ引いていなければ null。古いサーバーの応答には無い
+   */
+  lineworks_match?: 'none' | 'one' | 'many' | null
   /** 電話の時刻に一番近いデジタコの 1 行 (前後 15 分・7 日以内)。無ければ null。古いサーバーの応答には無い */
   position?: PhoneCallPosition | null
 }
