@@ -611,6 +611,19 @@ branches = true
 path = "app/utils/address.ts"
 branches = true
 
+# 着信履歴・点呼簿に混ぜる検知器の測定の行
+[[files]]
+path = "app/utils/measure-rows.ts"
+branches = true
+
+[[files]]
+path = "app/composables/useMeasureRows.ts"
+branches = true
+
+[[files]]
+path = "app/utils/legacy-alc-read.ts"
+branches = true
+
 # 着信が、その人のその日の何回目か
 [[files]]
 path = "app/utils/phone-call-nth.ts"

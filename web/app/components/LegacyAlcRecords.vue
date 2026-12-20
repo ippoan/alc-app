@@ -15,9 +15,9 @@ import {
   LEGACY_ALC_COLUMNS, LEGACY_ALC_KINDS, legacyAlcCell, legacyAlcDates, mergeLegacyAlcReplies,
   type LegacyAlcReply, type LegacyAlcResult,
 } from '~/utils/legacy-alc'
-import { fetchLegacyAlcReplies } from '~/utils/legacy-alc-request'
+import { readLegacyAlc } from '~/utils/legacy-alc-read'
 import {
-  answerLegacyAlcRead, extensionStoppedMessage, hasLegacyAlcDir, LEGACY_ALC_DIR_LABELS, pickLegacyAlcDir, saveLegacyAlcDir,
+  extensionStoppedMessage, hasLegacyAlcDir, LEGACY_ALC_DIR_LABELS, pickLegacyAlcDir, saveLegacyAlcDir,
   saveLegacyAlcDirs, useLegacyAlcDirs, type LegacyAlcSaveResult,
 } from '~/utils/legacy-alc-source'
 
@@ -82,21 +82,12 @@ async function load() {
   const isCancelled = () => seq !== loadSeq
   canAskExtension.value = extensionSendMessage() !== null
   error.value = ''
-  if (hasLegacyAlcDir(savedDirs.value)) {
-    loadingText.value = 'この PC のフォルダから読み込んでいます'
-    const own = await answerLegacyAlcRead(savedDirs.value, 'direct')
-    if (isCancelled()) return
-    loadingText.value = ''
-    show([own], 'この PC の記録')
-    // 裏で頼む。つながらない・返事が無い・席の鍵が無いのは、自分の記録を見るのに関係ないので出さない
-    const others = await fetchLegacyAlcReplies(isCancelled).catch(() => null)
-    if (others && !isCancelled()) show([own, ...others], 'この PC とほかの旧検知機の PC の記録')
-    return
-  }
-  loadingText.value = '旧検知機の PC から読み込んでいます'
+  loadingText.value = hasLegacyAlcDir(savedDirs.value) ? 'この PC のフォルダから読み込んでいます' : '旧検知機の PC から読み込んでいます'
   try {
-    const replies = await fetchLegacyAlcReplies(isCancelled)
-    if (replies && !isCancelled()) show(replies, '旧検知機の PC の記録')
+    await readLegacyAlc(savedDirs.value, isCancelled, (replies, label) => {
+      loadingText.value = ''
+      show(replies, label)
+    })
   }
   catch (e) {
     if (!isCancelled()) error.value = failureText(e)

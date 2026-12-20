@@ -23,7 +23,7 @@ import type {
   DailyHealthResponse, VehicleCategories, CarInspectionLookupResponse,
   GuidanceRecord, CreateGuidanceRecord, GuidanceRecordsResponse, GuidanceRecordAttachment,
   CommunicationItem, CreateCommunicationItem, CommunicationItemsResponse,
-  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneCallPoint, PhoneBookEntry, OfficeShortName,
+  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneCallPoint, PhoneBookEntry, OfficeShortName, MeasurementMark, MeasurementVehicle,
   // Hub measurements (CoreS3 統合ハブ)
   HubMeasurementsResponse,
   // Driver master sync (Refs ippoan/alc-app-s3#125)
@@ -2652,6 +2652,23 @@ export async function listOfficeShortNames(): Promise<{ offices: OfficeShortName
 /** 営業所の略称を付ける (20 文字まで。空なら消す) */
 export async function saveOfficeShortName({ source, code }: Pick<OfficeShortName, 'source' | 'code'>, shortName: string): Promise<void> {
   await request('/api/tenko/office-short-names', { method: 'PUT', body: JSON.stringify({ source, code, short_name: shortName }) }, 'manager-device')
+}
+
+/**
+ * 期間 (`from` 以上・`to` 未満、8 日まで) の、印の付いた測定の全部と、`rows` (500 件まで) と同じ順の車両。
+ * アルコールの値は送らない (サーバーも受けない)
+ */
+export async function lookupMeasurementMarks(body: {
+  from: string
+  to: string
+  rows: { employee_code: string | null, measured_at: string }[]
+}): Promise<{ marks: MeasurementMark[], vehicles: (MeasurementVehicle | null)[] }> {
+  return request('/api/tenko/measurement-marks/lookup', { method: 'POST', body: JSON.stringify(body) }, 'manager-device')
+}
+
+/** 測定 1 件の印を置き換える (空なら消す) */
+export async function saveMeasurementMark(mark: Pick<MeasurementMark, 'source' | 'ref' | 'employee_code' | 'measured_at' | 'tenko_kinds'>): Promise<void> {
+  await request('/api/tenko/measurement-marks', { method: 'PUT', body: JSON.stringify(mark) }, 'manager-device')
 }
 
 /** IT点呼の席の運行管理者の交代の記録 (管理者だけ。新しい順) */

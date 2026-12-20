@@ -1,6 +1,7 @@
 /** 着信の相手: 同じ人の見分け・名前・人ごとの並べ替えと、その人のその日 (日本時間) の何回目の着信か */
 import type { PhoneCall } from '~/types'
 import { jstTodayDate } from '~/utils/jst'
+import { isMeasure, type MeasureRow } from '~/utils/measure-rows'
 
 export interface NthCall {
   /** その日の何回目か (1 から) */
@@ -9,23 +10,29 @@ export interface NthCall {
   latest: boolean
 }
 
-/** 同じ人の見分け: 社員が決まっていれば社員、そうでなければ番号 (手入力のハイフンは無視)。どちらも無ければ null */
-export function callerKey(c: PhoneCall): string | null {
+/**
+ * 同じ人の見分け: 社員が決まっていれば社員、そうでなければ番号 (手入力のハイフンは無視)。どちらも無ければ null。
+ * 検知器の測定は、社員が決まっていなければ社員番号
+ */
+export function callerKey(c: PhoneCall | MeasureRow): string | null {
+  if (isMeasure(c)) return c.employee_id ? `employee ${c.employee_id}` : c.employee_code ? `code ${c.employee_code}` : null
   if (!c.caller_number) return null
   return c.employee_id ? `employee ${c.employee_id}` : `number ${c.caller_number.replaceAll('-', '')}`
 }
 
 /** 画面に出す相手の名前: 社員 → 人が書いた名前 → 電話帳 → 番号 */
-export const callName = (c: PhoneCall) => c.employee_name || c.caller_name || c.book_name || c.caller_number || '番号なし'
+export const callName = (c: PhoneCall | MeasureRow) => isMeasure(c)
+  ? c.employee_name || c.employee_code || '社員不明'
+  : c.employee_name || c.caller_name || c.book_name || c.caller_number || '番号なし'
 
 /**
  * 人ごとにまとめて、名前の順に並べる。1 人の中は渡された順 (新しい順) のまま。
  * 比べる名前はその人の一番新しい着信のもの (名前を書いた着信と書いていない着信が在っても、離れない)。
  * 誰か分からない着信 (番号なし) は、昇順でも降順でも最後
  */
-export function sortByCaller(calls: readonly PhoneCall[], descending: boolean): PhoneCall[] {
-  const people = new Map<string, PhoneCall[]>()
-  const unknown: PhoneCall[] = []
+export function sortByCaller<T extends PhoneCall | MeasureRow>(calls: readonly T[], descending: boolean): T[] {
+  const people = new Map<string, T[]>()
+  const unknown: T[] = []
   for (const c of calls) {
     const key = callerKey(c)
     if (key) people.set(key, [...people.get(key) ?? [], c])

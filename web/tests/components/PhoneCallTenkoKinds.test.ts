@@ -3,6 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import PhoneCallTenkoKinds from '~/components/PhoneCallTenkoKinds.vue'
 import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
+import type { MeasureRow } from '~/utils/measure-rows'
 
 const h = vi.hoisted(() => ({ save: vi.fn() }))
 vi.mock('~/utils/api', async importOriginal => ({ ...await importOriginal<object>(), savePhoneCall: h.save }))
@@ -99,5 +100,19 @@ describe('PhoneCallTenkoKinds', () => {
     await flushPromises()
     expect(h.save).toHaveBeenLastCalledWith({ ...values, tenko_kinds: [] }, 'c1')
     expect(w.find('[data-testid="phone-kind-error"]').exists()).toBe(false)
+  })
+
+  it('★ 検知器の測定では、渡された保存のしかたで印を残す (着信の口は呼ばない)。失敗したら戻して理由を出す', async () => {
+    const row = { id: 'session s1', source: 'session', ref: 's1', tenko_kinds: ['pre'] } as unknown as MeasureRow
+    const save = vi.fn().mockResolvedValue(undefined)
+    w = await mountSuspended(PhoneCallTenkoKinds, { props: { call: row, save } })
+    await w.find('[data-testid="phone-kind-post"]').trigger('click')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith(row, ['post'])
+    expect([h.save.mock.calls.length, w.emitted('saved')?.length, checked()]).toEqual([0, 1, [false, false, true]])
+    save.mockRejectedValue(new Error('500'))
+    await w.find('[data-testid="phone-kind-mid"]').trigger('click')
+    await flushPromises()
+    expect([checked(), w.find('[data-testid="phone-kind-error"]').text()]).toEqual([[true, false, false], '印を保存できませんでした: 500'])
   })
 })
