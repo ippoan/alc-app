@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
- * 電話の時の車両の位置の窓。着信の行 (`PhoneCallHistory`) の住所・速度を押すと開く。
+ * 電話の前後の車両の位置の窓。着信の行 (`PhoneCallHistory`) の住所・速度を押すと開く。
  *
- * 電話の前後 1 時間のデジタコの行を、上の地図 (Google マップ) と下の表に出す。電話の時刻に一番近い行を目立たせ、
+ * 電話の前後 1 時間のデジタコの行を、上の地図 (Google マップ) と下の表に出す。記録は約 10 分おきで時刻も分までなので、
+ * 電話の瞬間の位置に見せない: 電話の実際の時刻を表に 1 行はさみ、一番近い行は目立たせて電話とのずれを添える。
  * 地図の点を押すと表の行が、行を押すと地図の点が選ばれる。位置 (緯度経度) の無い行は表にだけ出す。
  * 地図は出す点が在るときだけ読み込む。読めなくても (鍵が断られても) 表は出る。
  */
@@ -28,6 +29,8 @@ const selected = ref<number | null>(null)
 const distance = (p: PhoneCallPoint) => Math.abs(Date.parse(p.at) - Date.parse(props.call.started_at))
 /** 電話の時刻に一番近い行の番目 (行が無ければ -1) */
 const nearest = computed(() => points.value.reduce((best, p, i) => best < 0 || distance(p) < distance(points.value[best]!) ? i : best, -1))
+/** 電話の行を、この番目の記録の前にはさむ (記録は時刻の順。どれよりも後なら件数と同じ) */
+const callAt = computed(() => points.value.filter(p => Date.parse(p.at) <= Date.parse(props.call.started_at)).length)
 const vehicles = computed(() => [...new Set(points.value.flatMap(p => p.vehicle_name ?? []))].join(' → '))
 const latLng = (p: PhoneCallPoint): google.maps.LatLngLiteral | null => p.latitude === null || p.longitude === null ? null : { lat: p.latitude, lng: p.longitude }
 const hasMap = computed(() => points.value.some(latLng))
@@ -35,6 +38,11 @@ const hasMap = computed(() => points.value.some(latLng))
 const JST_MS = 9 * 60 * 60_000
 /** 日本時間の `HH:mm:ss` */
 const clock = (iso: string) => new Date(Date.parse(iso) + JST_MS).toISOString().slice(11, 19)
+/** 記録が電話からどれだけずれているか。記録の時刻は分までしか無いので、秒は出さない */
+function gapText(p: PhoneCallPoint): string {
+  if (distance(p) < 60_000) return '電話とほぼ同じ時刻 (1 分以内)'
+  return `電話の約 ${Math.round(distance(p) / 60_000)} 分${Date.parse(p.at) < Date.parse(props.call.started_at) ? '前' : '後'}`
+}
 const title = computed(() => `${jstMonthDay(jstTodayDate(new Date(props.call.started_at)))} ${clock(props.call.started_at)}`)
 
 /** 線と点の、地図の端からの余白 (px) */
@@ -45,7 +53,7 @@ const markers = new Map<number, google.maps.Marker>()
 function styleOf(i: number): google.maps.MarkerOptions {
   const on = i === selected.value
   return {
-    // 電話の時の点を一番上に
+    // 電話に一番近い点を一番上に
     zIndex: i === nearest.value ? points.value.length : i,
     icon: {
       path: google.maps.SymbolPath.CIRCLE,
@@ -59,7 +67,7 @@ function styleOf(i: number): google.maps.MarkerOptions {
 }
 
 function scrollToRow(i: number) {
-  table.value?.querySelectorAll('tbody tr')[i]?.scrollIntoView({ block: 'nearest' })
+  table.value?.querySelectorAll('[data-testid="phone-positions-row"]')[i]?.scrollIntoView({ block: 'nearest' })
 }
 
 function select(i: number) {
@@ -145,6 +153,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
           <p v-if="mapError" class="px-3 py-2 rounded text-red-700 bg-red-50" data-testid="phone-positions-map-error">{{ mapError }}</p>
           <div v-else-if="hasMap" ref="mapBox" class="h-[45vh] rounded border" data-testid="phone-positions-map" />
           <p v-else class="text-gray-500" data-testid="phone-positions-no-map">地図に出せる位置がありません</p>
+          <p class="text-xs text-gray-600" data-testid="phone-positions-note">位置はデジタコの約 10 分おきの記録です。電話の瞬間の位置ではありません</p>
           <div ref="table" class="max-h-[30vh] overflow-auto">
             <table class="w-full whitespace-nowrap">
               <thead class="sticky top-0 bg-white">
@@ -156,20 +165,26 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
                 </tr>
               </thead>
               <tbody>
-                <tr
-                  v-for="(p, i) in points"
-                  :key="i"
-                  class="border-b border-gray-100 cursor-pointer"
-                  :class="[i === nearest ? 'bg-red-50 font-bold' : 'hover:bg-gray-50', { 'outline outline-2 -outline-offset-2 outline-gray-900': i === selected }]"
-                  :aria-selected="i === selected"
-                  data-testid="phone-positions-row"
-                  @click="select(i)"
-                >
-                  <td class="py-1 px-2">{{ clock(p.at) }}<span v-if="i === nearest" class="ml-1 text-xs text-red-600">電話の時</span></td>
-                  <td class="py-1 px-2 whitespace-normal">{{ p.address ? spacedAddress(p.address) : latLng(p) ? '' : '位置なし' }}</td>
-                  <td class="py-1 px-2 text-right">{{ p.speed === null ? '' : `${Math.round(p.speed)} km/h` }}</td>
-                  <td class="py-1 px-2">{{ p.state }}</td>
-                </tr>
+                <!-- 最後の null は、電話がどの記録よりも後のときに電話の行を出す場所 -->
+                <template v-for="(p, i) in [...points, null]" :key="i">
+                  <tr v-if="i === callAt" class="border-b border-gray-100 text-red-600 font-bold" data-testid="phone-positions-call">
+                    <td class="py-1 px-2">{{ clock(call.started_at) }} 電話</td>
+                    <td colspan="3" />
+                  </tr>
+                  <tr
+                    v-if="p"
+                    class="border-b border-gray-100 cursor-pointer"
+                    :class="[i === nearest ? 'bg-red-50 font-bold' : 'hover:bg-gray-50', { 'outline outline-2 -outline-offset-2 outline-gray-900': i === selected }]"
+                    :aria-selected="i === selected"
+                    data-testid="phone-positions-row"
+                    @click="select(i)"
+                  >
+                    <td class="py-1 px-2">{{ clock(p.at).slice(0, 5) }}<span v-if="i === nearest" class="ml-1 text-xs text-red-600">{{ gapText(p) }}</span></td>
+                    <td class="py-1 px-2 whitespace-normal">{{ p.address ? spacedAddress(p.address) : latLng(p) ? '' : '位置なし' }}</td>
+                    <td class="py-1 px-2 text-right">{{ p.speed === null ? '' : `${Math.round(p.speed)} km/h` }}</td>
+                    <td class="py-1 px-2">{{ p.state }}</td>
+                  </tr>
+                </template>
               </tbody>
             </table>
           </div>

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
+import OfficeShortNames from '~/components/OfficeShortNames.vue'
 import PhoneCallHistory from '~/components/PhoneCallHistory.vue'
 import PhoneBookModal from '~/components/PhoneBookModal.vue'
 import PhoneCallPositions from '~/components/PhoneCallPositions.vue'
@@ -9,14 +10,14 @@ import type { PhoneReadLog, RegisteredPhone } from '~/composables/useActiveRooms
 import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 
-const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn(), relink: vi.fn(), book: vi.fn(), positions: vi.fn() }))
+const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn(), relink: vi.fn(), book: vi.fn(), positions: vi.fn(), offices: vi.fn() }))
 const changes = ref(0)
 const reading = { isReading: ref(false), message: ref<string | null>(null), phones: ref<RegisteredPhone[]>([]), log: ref<PhoneReadLog[]>([]), read: vi.fn() }
 mockNuxtImport('usePhoneHistoryRead', () => () => reading)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
 vi.mock('~/utils/api', async importOriginal => ({
-  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, deletePhoneCall: h.remove, setPhoneName: h.name, relinkPhoneCalls: h.relink, listPhoneBook: h.book, listPhoneCallPositions: h.positions,
+  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, deletePhoneCall: h.remove, setPhoneName: h.name, relinkPhoneCalls: h.relink, listPhoneBook: h.book, listPhoneCallPositions: h.positions, listOfficeShortNames: h.offices,
 }))
 
 const MAC = '02:00:00:00:00:0a'
@@ -41,6 +42,7 @@ describe('PhoneCallHistory', () => {
     h.list.mockResolvedValue({ calls: [], phones: [] })
     h.book.mockResolvedValue({ entries: [] })
     h.positions.mockResolvedValue({ points: [] })
+    h.offices.mockResolvedValue({ offices: [] })
   })
   afterEach(() => {
     w.unmount()
@@ -71,6 +73,33 @@ describe('PhoneCallHistory', () => {
     ])
     expect([0, 1, 2, 3].map(i => cells(i)[1])).toEqual(['電架空 商店', '折り返し待ち電架空 商店', 'L架空 太郎(9001)架空営業所', '0300000000'])
     expect(cells(3)[2]).toBe('')
+  })
+
+  it('★ 営業所は略称が在れば略称を出し、マウスを載せると元の名前が出る。略称が無ければ名前のまま', async () => {
+    const employee = { employee_id: 'e1', employee_name: '架空 太郎' }
+    await mount([
+      call({ ...employee, employee_department: '架空営業所', employee_office: '架' }),
+      call({ ...employee, id: 'c2', employee_department: null, employee_office: '架' }),
+      call({ ...employee, id: 'c3', employee_department: '架空営業所', employee_office: null }),
+      call({ ...employee, id: 'c4', employee_department: '架空営業所' }),
+      call({ ...employee, id: 'c5', employee_department: null, employee_office: null }),
+    ])
+    const offices = rows().map(r => r.find('[data-testid="phone-history-department"]'))
+    expect(offices.slice(0, 4).map(o => [o.text(), o.attributes('title')])).toEqual([['架', '架空営業所'], ['架', undefined], ['架空営業所', undefined], ['架空営業所', undefined]])
+    expect(offices[4]!.exists()).toBe(false)
+  })
+
+  it('★ 営業所の略称の窓を開く。保存したら着信を読み直す', async () => {
+    await mount()
+    const modal = () => w.findComponent(OfficeShortNames)
+    expect(modal().exists()).toBe(false)
+    await find('office-short-open').trigger('click')
+    modal().vm.$emit('changed')
+    await flushPromises()
+    expect(h.list).toHaveBeenCalledTimes(2)
+    modal().vm.$emit('close')
+    await nextTick()
+    expect(modal().exists()).toBe(false)
   })
 
   it('★ 名前にマウスを載せると番号が出る。印には出どころを出し、名前も番号も無ければ「番号なし」', async () => {
@@ -137,7 +166,7 @@ describe('PhoneCallHistory', () => {
     expect(line().exists()).toBe(false)
   })
 
-  it('★ 電話の時の住所と速度を出し、押すと前後の位置を開く。位置の無い着信には出さない', async () => {
+  it('★ 電話に一番近い記録の住所と速度を、記録の時刻を添えて出し、押すと前後の位置を開く。位置の無い着信には出さない', async () => {
     const position = { at: '2026-12-20T16:03:00+09:00', address: '架空市1', speed: 40.4, vehicle_name: '架空 1' }
     await mount([
       call({ position: { ...position, address: '架空市場長崎県佐世保市架空町' } }), call({ id: 'c2', position: { ...position, speed: 0 } }), call({ id: 'c3', position: { ...position, address: null, speed: 0 } }),
@@ -145,7 +174,7 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c4', position: null }), call({ id: 'c5' }),
     ])
     const shown = w.findAll('[data-testid="phone-history-position"]')
-    expect(shown.map(p => p.text())).toEqual(['架空市場 長崎県 佐世保市 架空町 40 km/h', '架空市1 0 km/h', '位置なし 0 km/h', '架空市1'])
+    expect(shown.map(p => p.text())).toEqual(['架空市場 長崎県 佐世保市 架空町 40 km/h', '架空市1 0 km/h', '位置なし 0 km/h', '架空市1'].map(t => `${t} (16:03 の記録)`))
     await shown[1]!.trigger('click')
     const modal = () => w.findComponent(PhoneCallPositions)
     expect(modal().props('call').id).toBe('c2')
@@ -185,6 +214,8 @@ describe('PhoneCallHistory', () => {
     expect(b).not.toBe(a)
     expect(again).toBe(a)
     expect(color(find('phone-registered-name'))).toBe(b)
+    // 印は角を少し丸めた四角
+    for (const id of ['phone-history-phone', 'phone-registered-name']) expect(find(id).classes()).toContain('rounded')
     reading.phones.value = []
   })
 
@@ -241,12 +272,21 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c5' }),
       call({ id: 'c6', started_at: '2026-12-20T07:59:30Z' }),
     ], [{ phone_mac: MAC, name: '本社の携帯' }])
-    expect(cells(0).slice(0, 5)).toEqual(['12/20 16:03:36', '架空商店折り返す', '', '出た', '本社の携帯'])
+    expect(cells(0).slice(0, 5)).toEqual(['12/2016:03:36', '架空商店折り返す', '', '出た', '本社の携帯'])
+    // 着信時刻は月日と時刻の 2 行
+    expect(find('phone-history-time').findAll('span.block').map(s => s.text())).toEqual(['12/20', '16:03:36'])
     expect(cells(2).slice(1, 4)).toEqual(['番号なし', '', expect.stringContaining('不在')])
     expect(cells(2)[3]).toContain('開発用')
     expect(cells(3).slice(3, 5)).toEqual([expect.stringMatching(/出た\s*手入力/), ''])
     expect(cells(4)[3]).toBe('不明')
     expect(cells(5)[3]).toBe('着信中')
+  })
+
+  it('表の高さは渡されたクラスで決める。渡さなければ今までどおり', async () => {
+    await mount([call()])
+    expect(find('phone-history-scroll').classes()).toEqual(['overflow-auto', 'max-h-96'])
+    await w.setProps({ scrollClass: 'xl:max-h-none' })
+    expect(find('phone-history-scroll').classes()).toEqual(['overflow-auto', 'xl:max-h-none'])
   })
 
   it('★ 着信が残ったとき・1 分ごとに読み直す。読めなければ理由を出し、前の一覧は残す', async () => {
@@ -355,8 +395,10 @@ describe('PhoneCallHistory', () => {
     await flushPromises()
     expect(h.name).toHaveBeenCalledWith(MAC, '本社')
     expect(find('phone-naming').exists()).toBe(false)
+    expect(find('phone-history').attributes('data-collapsed')).toBe('false')
     await find('phone-history-toggle').trigger('click')
     await nextTick()
     expect(rows()).toHaveLength(0)
+    expect(find('phone-history').attributes('data-collapsed')).toBe('true')
   })
 })
