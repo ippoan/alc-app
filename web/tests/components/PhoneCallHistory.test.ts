@@ -17,7 +17,8 @@ vi.mock('~/utils/api', async importOriginal => ({
 const MAC = '02:00:00:00:00:0a'
 const call = (extra = {}) => ({
   id: 'c1', source: 'auto', phone_mac: MAC, caller_number: '0300000000', caller_name: null, memo: null,
-  started_at: '2026-12-20T07:03:36Z', answered_at: null, ended_at: null, dev: false, ...extra,
+  started_at: '2026-12-20T07:03:36Z', answered_at: null, ended_at: null, dev: false,
+  employee_id: null, employee_name: null, employee_code: null, ...extra,
 })
 
 describe('PhoneCallHistory', () => {
@@ -44,6 +45,15 @@ describe('PhoneCallHistory', () => {
     w = await mountSuspended(PhoneCallHistory)
     await flushPromises()
   }
+
+  it('番号から分かった社員を、人が書いた名前と並べて出す', async () => {
+    await mount([
+      call({ employee_id: 'e1', employee_name: '架空 太郎', employee_code: '9001', caller_name: '折り返し待ち' }),
+      call({ id: 'c2', employee_id: 'e2', employee_name: '架空 次郎' }),
+      call({ id: 'c3', caller_name: '架空 商店' }),
+    ])
+    expect([0, 1, 2].map(i => cells(i)[2])).toEqual(['架空 太郎(9001)折り返し待ち', '架空 次郎', '架空 商店'])
+  })
 
   it('席の鍵もログインも無い PC では、警告を出さない', async () => {
     h.list.mockRejectedValue(new Error(MANAGER_DEVICE_AUTH_FAILED_MESSAGE))

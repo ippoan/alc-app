@@ -4,6 +4,7 @@
  *
  * - 手入力で足せる。どの行も名前とメモを書ける (自動の行は、番号・時刻・結果は変えられない)
  * - 1 行ずつ消せる。番号・名前・メモはサーバーからも消え、携帯の履歴を読み直しても戻らない (2026-12-20 ユーザー決定)
+ * - 番号から社員が分かれば、社員の名前と社員番号を出す (人が書いた名前はその下)
  * - 携帯 (MAC アドレス) には名前を付けられる
  */
 import type { PhoneCall, PhoneCallPhone } from '~/types'
@@ -222,7 +223,8 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null)
               <td class="py-2 px-3 text-gray-700">{{ timeText(c.started_at) }}</td>
               <td class="py-2 px-3 font-mono text-gray-900">{{ c.caller_number ?? '番号なし' }}</td>
               <td class="py-2 px-3 whitespace-normal min-w-32">
-                <span v-if="c.caller_name" class="text-gray-800">{{ c.caller_name }}</span>
+                <span v-if="c.employee_name" class="text-gray-800" data-testid="phone-history-employee">{{ c.employee_name }}<span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span></span>
+                <p v-if="c.caller_name" :class="c.employee_name ? 'text-xs text-gray-500' : 'text-gray-800'">{{ c.caller_name }}</p>
                 <p v-if="c.memo" class="text-xs text-gray-500 whitespace-pre-wrap break-words">{{ c.memo }}</p>
               </td>
               <td class="py-2 px-3" :class="resultText(c) === '不在' ? 'text-red-600 font-medium' : 'text-gray-700'">
