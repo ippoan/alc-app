@@ -32,6 +32,41 @@ async function onRemoteCall(roomId: string, manager?: ApiEmployee) {
   await nextTick()
   remote.value?.requestCall(roomId, manager)
 }
+
+/** 2 つの表の文字の大きさを、この PC だけに覚えておく鍵 */
+const TEXT_SIZE_STORAGE_KEY = 'tenko-desk-text-size'
+/**
+ * 文字の大きさの選択肢。大・特大は倍率のぶん場所を取るので、横に並べる幅の境目を 1536px に上げ、
+ * 点呼履歴の表の高さ (画面の高さから決まる) は倍率で割って画面に収める。
+ * クラスは Tailwind が拾えるように、組み立てずにそのまま書く
+ */
+const STANDARD_SIZE = { key: 'standard', label: '標準', grid: 'xl:max-w-7xl xl:grid-cols-5', phone: 'xl:col-span-3', punch: 'xl:col-span-2' }
+const TEXT_SIZES = [
+  STANDARD_SIZE,
+  {
+    key: 'large',
+    label: '大',
+    grid: '[zoom:1.2] 2xl:max-w-7xl 2xl:grid-cols-5 [&_[data-testid=today-punch-scroll]]:max-h-[calc((100vh-10rem)/1.2)]',
+    phone: '2xl:col-span-3',
+    punch: '2xl:col-span-2',
+  },
+  {
+    key: 'xlarge',
+    label: '特大',
+    grid: '[zoom:1.4] 2xl:max-w-7xl 2xl:grid-cols-5 [&_[data-testid=today-punch-scroll]]:max-h-[calc((100vh-10rem)/1.4)]',
+    phone: '2xl:col-span-3',
+    punch: '2xl:col-span-2',
+  },
+]
+const textSize = ref(STANDARD_SIZE)
+function selectTextSize(size: typeof STANDARD_SIZE) {
+  textSize.value = size
+  localStorage.setItem(TEXT_SIZE_STORAGE_KEY, size.key)
+}
+onMounted(() => {
+  const saved = localStorage.getItem(TEXT_SIZE_STORAGE_KEY)
+  textSize.value = TEXT_SIZES.find(s => s.key === saved) ?? STANDARD_SIZE
+})
 </script>
 
 <template>
@@ -44,10 +79,25 @@ async function onRemoteCall(roomId: string, manager?: ApiEmployee) {
       @busy="itBusy = $event"
       @remote-call="onRemoteCall"
     />
-    <!-- 電話の着信履歴と、昨日・今日の点呼履歴 (運行者の通常点呼の下の打刻履歴と同じ部品を席の鍵で出す)。真ん中に寄せて横に並べ、ウィンドウを半分の幅にしたとき (1280px 未満) は縦に積む -->
-    <div class="mt-4 mx-auto max-w-4xl xl:max-w-7xl grid grid-cols-1 xl:grid-cols-5 gap-4 items-start" data-testid="desk-histories">
-      <PhoneCallHistory class="min-w-0 xl:col-span-3" />
-      <TodayPunchHistory :days="2" scope="manager-device" collapsible class="min-w-0 xl:col-span-2" />
+    <div class="mt-4 flex items-center justify-center gap-2 text-sm text-gray-600" role="group" aria-label="文字の大きさ">
+      <span>文字の大きさ:</span>
+      <button
+        v-for="size in TEXT_SIZES"
+        :key="size.key"
+        type="button"
+        :data-testid="`desk-text-size-${size.key}`"
+        :aria-pressed="textSize.key === size.key"
+        class="px-3 py-1 rounded border"
+        :class="textSize.key === size.key ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-100'"
+        @click="selectTextSize(size)"
+      >
+        {{ size.label }}
+      </button>
+    </div>
+    <!-- 電話の着信履歴と、昨日・今日の点呼履歴 (運行者の通常点呼の下の打刻履歴と同じ部品を席の鍵で出す)。真ん中に寄せて横に並べ、ウィンドウを半分の幅にしたとき (1280px 未満。文字が大・特大なら 1536px 未満) は縦に積む -->
+    <div class="mt-4 mx-auto max-w-4xl grid grid-cols-1 gap-4 items-start" :class="textSize.grid" data-testid="desk-histories">
+      <PhoneCallHistory class="min-w-0" :class="textSize.phone" />
+      <TodayPunchHistory :days="2" scope="manager-device" collapsible class="min-w-0" :class="textSize.punch" />
     </div>
   </div>
 </template>
