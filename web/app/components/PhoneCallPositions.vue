@@ -5,6 +5,7 @@
  * 電話の前後 1 時間のデジタコの行を、上の地図 (Google マップ) と下の表に出す。記録は約 10 分おきで時刻も分までなので、
  * 電話の瞬間の位置に見せない: 電話の実際の時刻を表に 1 行はさみ、一番近い行は目立たせて電話とのずれを添える。
  * 地図の点を押すと表の行が、行を押すと地図の点が選ばれる。位置 (緯度経度) の無い行は表にだけ出す。
+ * 閉じるのは閉じるボタン・背景・Esc・A (着信の表では A で開く)。
  * 地図は出す点が在るときだけ読み込む。読めなくても (鍵が断られても) 表は出る。
  */
 import type { PhoneCall, PhoneCallPoint } from '~/types'
@@ -113,7 +114,9 @@ async function drawMap() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
+  // 着信の表で開くのに使った A は、ここにも届くことがある (`defaultPrevented`)。開いてすぐ閉じない
+  const a = e.code === 'KeyA' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && !e.defaultPrevented
+  if (e.key === 'Escape' || a) emit('close')
 }
 onMounted(async () => {
   document.addEventListener('keydown', onKeydown)

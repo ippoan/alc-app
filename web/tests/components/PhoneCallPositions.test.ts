@@ -185,6 +185,20 @@ describe('PhoneCallPositions', () => {
     expect(h.createMap).not.toHaveBeenCalled()
   })
 
+  it('★ A でも閉じる。押しっぱなし・Ctrl などと一緒・開くのに使われた A では閉じない', async () => {
+    await mount()
+    const press = (init: KeyboardEventInit, used = false) => {
+      const e = new KeyboardEvent('keydown', { code: 'KeyA', cancelable: true, ...init })
+      if (used) e.preventDefault()
+      document.dispatchEvent(e)
+    }
+    for (const init of [{ repeat: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }]) press(init)
+    press({}, true)
+    expect(w.emitted('close')).toBeUndefined()
+    press({ key: 'Process' })
+    expect(w.emitted('close')).toHaveLength(1)
+  })
+
   it('閉じるボタン・背景・Esc で閉じる。読み込みの途中に閉じたら地図を作らない', async () => {
     await mount()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))

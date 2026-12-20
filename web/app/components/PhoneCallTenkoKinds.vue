@@ -37,6 +37,14 @@ async function toggle(before: PhoneCallTenkoKind[], kind: PhoneCallTenkoKind) {
   }
   saving.value = false
 }
+
+/** ボタンを押したのと同じ (着信履歴のキー操作から呼ぶ)。押せないとき (保存の途中・印を持たない応答) は何もせず false */
+function press(kind: PhoneCallTenkoKind): boolean {
+  if (saving.value || !kinds.value) return false
+  void toggle(kinds.value, kind)
+  return true
+}
+defineExpose({ press })
 </script>
 
 <template>

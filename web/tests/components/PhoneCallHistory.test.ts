@@ -145,6 +145,258 @@ describe('PhoneCallHistory', () => {
     expect(h.list).toHaveBeenCalledTimes(2)
   })
 
+  // --- 行を選んでキーで印を付ける ---
+
+  const box = () => find('phone-history-scroll').element as HTMLElement
+  const selectedRows = () => rows().flatMap((r, i) => r.attributes('aria-current') ? [i] : [])
+  const press = async (code: string, init: KeyboardEventInit = {}, on: Element = document.activeElement!) => {
+    const e = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true, ...init })
+    on.dispatchEvent(e)
+    await nextTick()
+    return e
+  }
+  const clickOn = async (el: Element) => { el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); await nextTick() }
+  const marks = () => rows().map(r => r.findAll('[aria-pressed]').map(b => b.attributes('aria-pressed') === 'true' ? b.text() : '').join(''))
+  const list = (n: number, kinds: string[][] = []) => Array.from({ length: n }, (_, i) => call({ id: `c${i}`, tenko_kinds: kinds[i] ?? [] }))
+  async function mountTable(calls: unknown[]) {
+    h.list.mockResolvedValue({ calls, phones: [] })
+    w = await mountSuspended(PhoneCallHistory, { attachTo: document.body })
+    await flushPromises()
+    // 時計が止まったままだと、Vue は登録と同じ時刻の click を親の行で捨てる
+    vi.advanceTimersByTime(1)
+  }
+
+  it('★ 行を押すと選ばれて focus が表に入り、↑↓ で前後の行へ動く。端では止まり、Shift・Ctrl と一緒なら動かない', async () => {
+    await mountTable(list(3))
+    expect(find('phone-history-keys').text()).toContain('A 地図・S 始業・D 中間・F 終業')
+    // 選んでいなければ印は付かない
+    await press('KeyS', {}, box())
+    expect(h.save).not.toHaveBeenCalled()
+    await clickOn(rows()[1]!.find('[data-testid="phone-history-number"]').element)
+    expect(document.activeElement).toBe(box())
+    expect(selectedRows()).toEqual([1])
+    expect(rows()[1]!.classes()).toContain('bg-blue-100')
+    expect((await press('ArrowDown')).defaultPrevented).toBe(true)
+    expect(selectedRows()).toEqual([2])
+    await press('ArrowDown')
+    expect(selectedRows()).toEqual([2])
+    for (const held of [{ shiftKey: true }, { ctrlKey: true }]) expect((await press('ArrowUp', held)).defaultPrevented).toBe(false)
+    expect(selectedRows()).toEqual([2])
+    // ↑↓ は押しっぱなしでも動く
+    for (let i = 0; i < 3; i++) await press('ArrowUp', { repeat: true })
+    expect(selectedRows()).toEqual([0])
+  })
+
+  it('★ 見出しの下・枠の外に隠れる行へ動いたら、表だけを見える所までスクロールする', async () => {
+    await mountTable(list(6))
+    const size = (el: Element, sizes: Record<string, number>) => {
+      for (const [k, value] of Object.entries(sizes)) Object.defineProperty(el, k, { value, configurable: true })
+    }
+    // 枠 100、見出し 20、行 30
+    size(box(), { clientHeight: 100 })
+    size(box().querySelector('thead')!, { offsetHeight: 20 })
+    rows().forEach((r, i) => size(r.element, { offsetTop: 20 + i * 30, offsetHeight: 30 }))
+    await clickOn(rows()[0]!.element)
+    const tops: number[] = []
+    for (const code of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowUp', 'ArrowUp']) {
+      await press(code)
+      tops.push(box().scrollTop)
+    }
+    expect(tops).toEqual([0, 10, 40, 40, 30, 0])
+  })
+
+  it('★ S・D・F で始業・中間・終業を付け外しし、保存を待たずに次の行へ移る。日本語入力でも効く。最後の行ではそのまま', async () => {
+    await mountTable(list(3, [[], ['mid']]))
+    await clickOn(rows()[0]!.element)
+    h.save.mockReturnValue(new Promise(() => {}))
+    await press('KeyS', { key: 'Process' })
+    expect(selectedRows()).toEqual([1])
+    await press('KeyD', { key: 'ｄ' })
+    await press('KeyF')
+    expect(h.save.mock.calls.map(([body, id]) => [id, body.tenko_kinds])).toEqual([['c0', ['pre']], ['c1', []], ['c2', ['post']]])
+    expect(selectedRows()).toEqual([2])
+    expect(marks()).toEqual(['始', '', '終'])
+    // 保存の途中の行には付けられず、選択も動かない
+    await press('ArrowUp')
+    await press('KeyS')
+    expect(h.save).toHaveBeenCalledTimes(3)
+    expect(selectedRows()).toEqual([1])
+  })
+
+  it('★ Ctrl・Alt・Meta と一緒・押しっぱなし・ほかのキーでは印を付けない', async () => {
+    await mountTable(list(2))
+    await clickOn(rows()[0]!.element)
+    for (const init of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { repeat: true }]) await press('KeyS', init)
+    await press('KeyG')
+    expect(h.save).not.toHaveBeenCalled()
+    expect(selectedRows()).toEqual([0])
+  })
+
+  it('★ 欄・窓が開いている間と、表の外の入力では効かない', async () => {
+    const position = { at: '2026-12-20T07:00:00Z', address: null, speed: null, vehicle_name: null }
+    await mountTable(list(2).map(c => ({ ...c, position })))
+    const closed = async () => {
+      await press('KeyS', {}, box())
+      await press('ArrowDown', {}, box())
+      expect(h.save).not.toHaveBeenCalled()
+      expect(selectedRows()).toEqual([0])
+    }
+    const open = async (id: string) => { await clickOn(find(id).element); await flushPromises() }
+    await open('phone-history-edit')
+    await closed()
+    await press('KeyS', {}, find('phone-form-memo').element)
+    await closed()
+    await find('phone-form-cancel').trigger('click')
+    await open('phone-history-phone')
+    await closed()
+    await find('phone-naming-cancel').trigger('click')
+    for (const [id, component] of [['phone-history-book-add', PhoneBookModal], ['phone-history-position', PhoneCallPositions], ['office-short-open', OfficeShortNames]] as const) {
+      await open(id)
+      await closed()
+      w.findComponent(component).vm.$emit('close')
+      await nextTick()
+    }
+    await press('KeyS', {}, box())
+    expect(h.save).toHaveBeenCalledTimes(1)
+  })
+
+  it('★ 行の中のボタンは今までどおり動き、その行が選ばれて続けてキーが効く。キーで押したボタンからは focus を奪わない', async () => {
+    await mountTable(list(3))
+    await clickOn(rows()[1]!.find('[data-testid="phone-kind-pre"]').element)
+    expect(h.save).toHaveBeenLastCalledWith(expect.objectContaining({ tenko_kinds: ['pre'] }), 'c1')
+    expect(selectedRows()).toEqual([1])
+    expect(document.activeElement).toBe(box())
+    await press('ArrowDown')
+    expect(selectedRows()).toEqual([2])
+    const edit = rows()[0]!.find('[data-testid="phone-history-edit"]').element as HTMLElement
+    edit.focus()
+    edit.click()
+    await nextTick()
+    expect(document.activeElement).toBe(edit)
+    expect(selectedRows()).toEqual([0])
+    expect(find('phone-history-form').exists()).toBe(true)
+  })
+
+  it('★ A で選んだ行の位置の窓を開き、もう一度 A で閉じる。1 回の A で開いてすぐ閉じない。閉じたら続けてキーが効く', async () => {
+    const position = { at: '2026-12-20T07:00:00Z', address: null, speed: null, vehicle_name: null }
+    const [first, second] = list(2)
+    await mountTable([{ ...first, position }, second])
+    const modal = () => w.findComponent(PhoneCallPositions)
+    const key = async (init: KeyboardEventInit = {}) => { await press('KeyA', init); await flushPromises() }
+    // 選んでいない
+    await press('KeyA', {}, box())
+    expect(modal().exists()).toBe(false)
+    await clickOn(rows()[0]!.element)
+    for (const init of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { repeat: true }]) await key(init)
+    expect(modal().exists()).toBe(false)
+    // ブラウザでは、表の受け手が終わった所で窓が出て、同じ A がそのまま document へ届く
+    const opening = await press('KeyA')
+    expect(modal().props('call').id).toBe('c0')
+    expect(opening.defaultPrevented).toBe(true)
+    await flushPromises()
+    document.dispatchEvent(opening)
+    await nextTick()
+    expect(modal().exists()).toBe(true)
+    // 開いている間は表のキーは効かず、押しっぱなしの A でも閉じない
+    for (const code of ['ArrowDown', 'KeyS']) await press(code, {}, box())
+    await key({ repeat: true })
+    expect([selectedRows(), h.save.mock.calls.length, modal().exists()]).toEqual([[0], 0, true])
+    await key()
+    expect(modal().exists()).toBe(false)
+    expect(selectedRows()).toEqual([0])
+
+    // マウスで開いた窓も A で閉じられる。どの閉じ方でも focus は表へ戻る
+    const closers = [
+      () => press('KeyA', {}, document.body),
+      () => press('Escape', { key: 'Escape' }, document.body),
+      () => clickOn(document.querySelector('[data-testid="phone-positions-close"]')!),
+      () => clickOn(document.querySelector('[data-testid="phone-positions-modal"]')!),
+    ]
+    for (const close of closers) {
+      await clickOn(find('phone-history-position').element)
+      await flushPromises()
+      vi.advanceTimersByTime(1)
+      box().blur()
+      expect(modal().exists()).toBe(true)
+      await close()
+      expect(modal().exists()).toBe(false)
+      expect(document.activeElement).toBe(box())
+    }
+    await press('KeyS')
+    expect(h.save).toHaveBeenCalledTimes(1)
+    // 位置の無い着信
+    expect(selectedRows()).toEqual([1])
+    expect((await press('KeyA')).defaultPrevented).toBe(false)
+    expect(modal().exists()).toBe(false)
+  })
+
+  it('★ 続けて 5 行付けても、読み直しの古い応答で印が戻らない。選択は増えた着信でずれない', async () => {
+    await mountTable(list(6))
+    // サーバー: 保存が済んだ時点の印。読み直しは、始めた時点の中身を後から返す
+    const server = new Map(list(6).map(c => [c.id, c]))
+    const saves: (() => void)[] = []
+    const loads: (() => void)[] = []
+    h.save.mockImplementation((body, id) => new Promise<void>((resolve) => {
+      saves.push(() => { server.set(id, { ...server.get(id)!, ...body }); resolve() })
+    }))
+    h.list.mockImplementation(() => {
+      const calls = [...server.values()]
+      return new Promise((resolve) => { loads.push(() => resolve({ calls, phones: [] })) })
+    })
+    const want = ['始', '始', '始', '始', '始', '']
+    await clickOn(rows()[0]!.element)
+    // 印を付ける前に始まった 1 分ごとの読み直し
+    changes.value++
+    await nextTick()
+    for (let i = 0; i < 5; i++) await press('KeyS')
+    expect([marks(), selectedRows()]).toEqual([want, [5]])
+    // 保存は順番どおりに終わらない。読み直しの応答は、保存の合間に届く・後から古いものが届く
+    loads[0]!()
+    await flushPromises()
+    expect(marks()).toEqual(want)
+    for (const i of [1, 0, 3]) {
+      saves[i]!()
+      await flushPromises()
+      expect(marks()).toEqual(want)
+    }
+    expect(loads).toHaveLength(4)
+    for (const i of [3, 1, 2]) {
+      loads[i]!()
+      await flushPromises()
+      expect(marks()).toEqual(want)
+    }
+    // ほかの PC の着信が上に増えた
+    server.clear()
+    for (const c of [call({ id: 'new', tenko_kinds: [] }), ...list(6, [['pre'], ['pre'], [], ['pre']])]) server.set(c.id, c)
+    for (const i of [4, 2]) {
+      saves[i]!()
+      await flushPromises()
+    }
+    loads.at(-1)!()
+    await flushPromises()
+    expect([marks(), selectedRows()]).toEqual([['', ...want], [6]])
+  })
+
+  it('★ 保存に失敗したら、その行に理由を出して印を戻す。選択は先へ進んだまま', async () => {
+    await mountTable(list(2))
+    h.save.mockRejectedValueOnce(new Error('offline'))
+    await clickOn(rows()[0]!.element)
+    await press('KeyS')
+    await flushPromises()
+    expect(rows()[0]!.find('[data-testid="phone-kind-error"]').text()).toContain('offline')
+    expect(rows()[1]!.find('[data-testid="phone-kind-error"]').exists()).toBe(false)
+    expect([marks(), selectedRows()]).toEqual([['', ''], [1]])
+  })
+
+  it('★ 印を持たない古いサーバーの応答では、案内を出さず、選択もキーも効かない', async () => {
+    await mountTable([call()])
+    expect(find('phone-history-keys').exists()).toBe(false)
+    expect(box().hasAttribute('tabindex')).toBe(false)
+    await clickOn(rows()[0]!.element)
+    await press('ArrowDown', {}, box())
+    expect(selectedRows()).toEqual([])
+  })
+
   it('★ デジタコの更新日時を、携帯の登録が無くても出す。60 分より古くなったら赤くして知らせる。無ければ出さない', async () => {
     // いまは 17:00 (日本時間)
     await mount()
@@ -287,9 +539,9 @@ describe('PhoneCallHistory', () => {
 
   it('表の高さは渡されたクラスで決める。渡さなければ今までどおり', async () => {
     await mount([call()])
-    expect(find('phone-history-scroll').classes()).toEqual(['overflow-auto', 'max-h-96'])
+    expect(find('phone-history-scroll').classes()).toEqual(['overflow-auto', '-outline-offset-2', 'max-h-96'])
     await w.setProps({ scrollClass: 'xl:max-h-none' })
-    expect(find('phone-history-scroll').classes()).toEqual(['overflow-auto', 'xl:max-h-none'])
+    expect(find('phone-history-scroll').classes()).toEqual(['overflow-auto', '-outline-offset-2', 'xl:max-h-none'])
   })
 
   it('★ 着信が残ったとき・1 分ごとに読み直す。読めなければ理由を出し、前の一覧は残す', async () => {

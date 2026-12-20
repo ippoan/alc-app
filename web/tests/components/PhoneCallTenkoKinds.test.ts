@@ -56,6 +56,20 @@ describe('PhoneCallTenkoKinds', () => {
     expect(checked()).toEqual([false, true, false])
   })
 
+  it('★ 外から呼んでもボタンと同じ 1 つの保存。保存の途中・印を持たない応答では何もしない', async () => {
+    await mount(call(['post']))
+    const press = (k: PhoneCallTenkoKind) => (w.vm as unknown as { press: (k: PhoneCallTenkoKind) => boolean }).press(k)
+    h.save.mockReturnValueOnce(new Promise<void>(() => {}))
+    expect(press('pre')).toBe(true)
+    expect(press('mid')).toBe(false)
+    expect(h.save).toHaveBeenCalledTimes(1)
+    expect(h.save).toHaveBeenCalledWith({ ...values, tenko_kinds: ['pre', 'post'] }, 'c1')
+    w.unmount()
+    await mount(call())
+    expect(press('pre')).toBe(false)
+    expect(h.save).toHaveBeenCalledTimes(1)
+  })
+
   it('★ 失敗したら元に戻して理由を出す。次に押すと理由は消える', async () => {
     await mount(call(['pre']))
     h.save.mockRejectedValueOnce(new Error('offline'))
