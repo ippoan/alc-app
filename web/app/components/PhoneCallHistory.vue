@@ -16,6 +16,7 @@
  */
 import type { ComponentPublicInstance } from 'vue'
 import type { PhoneCall, PhoneCallPhone, PhoneCallTenkoKind } from '~/types'
+import { dayLineClass } from '~/utils/day-line'
 import { jstMonthDay } from '~/utils/jst'
 import { phoneReadText } from '~/utils/phone-bridge-frame'
 import { nthCallsOfDay } from '~/utils/phone-call-nth'
@@ -396,7 +397,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
             </tr>
           </thead>
           <tbody>
-            <tr v-for="c in calls" :key="c.id" class="border-b border-gray-100 align-middle" :class="{ 'bg-blue-100': c.id === selected }" :aria-current="c.id === selected || undefined" data-testid="phone-history-row" @click="selectRow(c, $event)">
+            <tr v-for="(c, row) in calls" :key="c.id" class="border-b border-gray-100 align-middle" :class="[dayLineClass(c.started_at, calls[row - 1]?.started_at), { 'bg-blue-100': c.id === selected }]" :aria-current="c.id === selected || undefined" data-testid="phone-history-row" @click="selectRow(c, $event)">
               <td class="py-2 px-3 text-gray-700 border-l-4" :class="c.id === selected ? 'border-l-blue-600' : 'border-l-transparent'" data-testid="phone-history-time"><!-- 月日 (右端に何回目かの印) と時刻の 2 行。w-0 min-w-full: 印で列を広げない --><span v-for="(t, i) in timeText(c.started_at).split(' ')" :key="t" class="flex items-center justify-between" :class="{ 'w-0 min-w-full': i === 0 }">{{ t }}<PhoneCallNth v-if="i === 0" :nth="nth.get(c.id)" /></span></td>
               <td class="py-2 px-3 whitespace-normal min-w-32">
                 <!-- 行の高さをそろえる: 名前・住所・場所の名前・時刻と速度の 4 行分。高くなるのはメモと 2 つ目の名前の分だけ -->
