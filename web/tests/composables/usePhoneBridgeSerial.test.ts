@@ -467,7 +467,7 @@ describe('usePhoneBridgeSerial', () => {
       const { key } = state()
       expect(bridge.readHistory(key, MAC_TEXT)).toBe('reading')
       expect(reads(dev)).toHaveLength(1)
-      dev.event(11, 0xFE, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+      dev.event(11, 0xFE)
       await flush()
       expect(progress).toEqual([{ state: 'busy', failed: 0 }])
       expect(bridge.readHistory(key, MAC_TEXT)).toBe('reading')
@@ -521,6 +521,9 @@ describe('usePhoneBridgeSerial', () => {
       await flush()
       expect(connects(dev)).toHaveLength(3)
       expect(state()).toMatchObject({ isPhoneConnected: false, isReading: false })
+      dev.event(15, 0, ...ascii('0.1')) // 読んでいないときに起動し直しても同じ
+      await flush()
+      expect(connects(dev)).toHaveLength(4)
       vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied') })
       bridge.setLive(key, null)
       await flush()

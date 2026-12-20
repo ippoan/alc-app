@@ -125,10 +125,10 @@ interface Session {
   /** 今の読み取りで読めた・読めなかった台数 */
   readOk: number
   readFailed: number
-  readTimer: ReturnType<typeof setTimeout> | null
+  readTimer: ReturnType<typeof setTimeout> | undefined
   /** つないでから 1 度でも履歴を読ませたか */
   hasRead: boolean
-  versionTimer: ReturnType<typeof setTimeout> | null
+  versionTimer: ReturnType<typeof setTimeout> | undefined
   down: Uint8Array
   downPlaying: boolean
   rxSeq: number | null
@@ -290,7 +290,7 @@ function handleStatus(s: Session, body: Uint8Array): void {
 function handleVersion(s: Session): void {
   if (s.versionTimer) {
     clearTimeout(s.versionTimer)
-    s.versionTimer = null
+    s.versionTimer = undefined
   }
   else {
     s.state.isPhoneConnected = false
@@ -328,7 +328,7 @@ function requestHistory(s: Session, mac: string | null): 'reading' | 'busy' | 'n
 }
 
 function waitRead(s: Session): void {
-  if (s.readTimer) clearTimeout(s.readTimer)
+  clearTimeout(s.readTimer)
   s.readTimer = setTimeout(() => endRead(s, 'failed'), PHONE_HISTORY_STALL_MS)
 }
 
@@ -337,8 +337,7 @@ function emitRead(s: Session, progress: PhoneReadProgress): void {
 }
 
 function endRead(s: Session, state: 'done' | 'failed' | 'busy'): void {
-  if (s.readTimer) clearTimeout(s.readTimer)
-  s.readTimer = null
+  clearTimeout(s.readTimer)
   s.state.isReading = false
   emitRead(s, { state, failed: s.readFailed })
 }
@@ -429,9 +428,9 @@ async function tryOpen(port: SerialPort): Promise<void> {
     history: [],
     readOk: 0,
     readFailed: 0,
-    readTimer: null,
+    readTimer: undefined,
     hasRead: false,
-    versionTimer: null,
+    versionTimer: undefined,
     down: new Uint8Array(0),
     downPlaying: false,
     rxSeq: null,
@@ -483,7 +482,7 @@ async function tryOpen(port: SerialPort): Promise<void> {
   bridges.value = [...bridges.value, session.state]
   log(key, 'connected')
   session.versionTimer = setTimeout(() => {
-    session.versionTimer = null
+    session.versionTimer = undefined
     session.state.isOutdated = true
     log(key, 'no version reply')
   }, PHONE_VERSION_WAIT_MS)
@@ -506,7 +505,7 @@ function drop(s: Session): void {
   s.state.isPhoneConnected = false
   s.state.isAudioOn = false
   finish(s, false)
-  if (s.versionTimer) clearTimeout(s.versionTimer)
+  clearTimeout(s.versionTimer)
   if (s.state.isReading) endRead(s, 'failed')
 }
 
