@@ -22,8 +22,13 @@ const RELOAD_MS = 60_000
 /** 終わりの知らせが無いまま、これだけたったら結果は「不明」にする */
 const RINGING_MAX_MS = 3 * 60_000
 
+/** デジタコは 10 分おきに届く。これより古ければ止まっているかもしれない */
+const DTAKO_STALE_MS = 60 * 60_000
+
 const calls = ref<PhoneCall[]>([])
 const phones = ref<PhoneCallPhone[]>([])
+/** デジタコの一番新しい記録の時刻と、読んだ時に古すぎたか */
+const dtako = ref<{ at: string, stale: boolean } | null>(null)
 const loaded = ref(false)
 const error = ref<string | null>(null)
 /** 席の鍵もログインも無い PC。直し方は同じ画面の上の欄に出るので、ここでは警告しない (2026-12-20 ユーザー指示) */
@@ -60,6 +65,8 @@ async function load() {
     if (mine !== seq) return
     calls.value = res.calls
     phones.value = res.phones
+    const at = res.dtako_updated_at
+    dtako.value = at ? { at, stale: Date.now() - Date.parse(at) > DTAKO_STALE_MS } : null
     loaded.value = true
     error.value = null
     noKey.value = false
@@ -197,7 +204,7 @@ function submitNaming() {
 /** 前後 1 時間の位置を開いている着信 */
 const positionsOf = ref<PhoneCall | null>(null)
 function positionText(p: PhoneCallPosition): string {
-  return [p.address, p.speed === null ? null : `${Math.round(p.speed)} km/h`].filter(Boolean).join(' ') || '位置なし'
+  return `${p.address ?? '位置なし'}${p.speed === null ? '' : ` ${Math.round(p.speed)} km/h`}`
 }
 
 // --- 電話帳 ---
@@ -225,6 +232,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
     </div>
 
     <template v-if="!collapsed">
+      <p v-if="dtako" class="px-4 py-2 border-b text-xs" :class="dtako.stale ? 'text-red-600 font-medium' : 'text-gray-500'" data-testid="phone-dtako-updated">デジタコ更新 {{ timeText(dtako.at).slice(0, -3) }} (10 分おき){{ dtako.stale ? ' 止まっているかもしれません' : '' }}</p>
       <!-- 橋渡し (ATOM) に登録してある携帯。つないだ PC でなくても、1 台ずつ取得して結果を見られる -->
       <ul v-if="registered.length" class="px-4 py-2 border-b space-y-1 text-xs" data-testid="phone-registered">
         <li class="flex items-center justify-between gap-2 text-gray-500">

@@ -106,14 +106,36 @@ describe('PhoneCallHistory', () => {
     expect(h.list).toHaveBeenCalledTimes(2)
   })
 
+  it('★ デジタコの更新日時を、携帯の登録が無くても出す。60 分より古くなったら赤くして知らせる。無ければ出さない', async () => {
+    // いまは 17:00 (日本時間)
+    await mount()
+    const line = () => find('phone-dtako-updated')
+    expect(line().exists()).toBe(false)
+    h.list.mockResolvedValue({ calls: [], phones: [], dtako_updated_at: '2026-12-20T16:00:00+09:00' })
+    changes.value++
+    await flushPromises()
+    expect(line().text()).toBe('デジタコ更新 12/20 16:00 (10 分おき)')
+    expect(line().classes()).not.toContain('text-red-600')
+    // 同じ時刻のまま 1 分ごとの読み直しが来ても、古くなったことに気付く
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(line().text()).toContain('止まっているかもしれません')
+    expect(line().classes()).toContain('text-red-600')
+    h.list.mockResolvedValue({ calls: [], phones: [], dtako_updated_at: null })
+    changes.value++
+    await flushPromises()
+    expect(line().exists()).toBe(false)
+  })
+
   it('★ 電話の時の住所と速度を出し、押すと前後の位置を開く。位置の無い着信には出さない', async () => {
     const position = { at: '2026-12-20T16:03:00+09:00', address: '架空市1', speed: 40.4, vehicle_name: '架空 1' }
     await mount([
-      call({ position }), call({ id: 'c2', position: { ...position, speed: 0 } }), call({ id: 'c3', position: { ...position, address: null, speed: null } }),
+      call({ position }), call({ id: 'c2', position: { ...position, speed: 0 } }), call({ id: 'c3', position: { ...position, address: null, speed: 0 } }),
+      call({ id: 'c6', position: { ...position, speed: null } }),
       call({ id: 'c4', position: null }), call({ id: 'c5' }),
     ])
     const shown = w.findAll('[data-testid="phone-history-position"]')
-    expect(shown.map(p => p.text())).toEqual(['架空市1 40 km/h', '架空市1 0 km/h', '位置なし'])
+    expect(shown.map(p => p.text())).toEqual(['架空市1 40 km/h', '架空市1 0 km/h', '位置なし 0 km/h', '架空市1'])
     await shown[1]!.trigger('click')
     const modal = () => w.findComponent(PhoneCallPositions)
     expect(modal().props('call').id).toBe('c2')

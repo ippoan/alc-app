@@ -2550,8 +2550,8 @@ export async function recordSeatManagerChange(
 
 const PHONE_CALLS_PATH = '/api/tenko/phone-calls'
 
-/** 着信履歴 (新しい順) と、携帯の名前 */
-export async function listPhoneCalls(limit: number): Promise<{ calls: PhoneCall[], phones: PhoneCallPhone[] }> {
+/** 着信履歴 (新しい順) と、携帯の名前、デジタコの一番新しい記録の時刻 (記録が無ければ null。古いサーバーの応答には無い) */
+export async function listPhoneCalls(limit: number): Promise<{ calls: PhoneCall[], phones: PhoneCallPhone[], dtako_updated_at?: string | null }> {
   return request(`${PHONE_CALLS_PATH}?limit=${limit}`, {}, 'manager-device')
 }
 
