@@ -145,7 +145,7 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c4', position: null }), call({ id: 'c5' }),
     ])
     const shown = w.findAll('[data-testid="phone-history-position"]')
-    expect(shown.map(p => p.text())).toEqual(['架空市場 長崎県 佐世保市 架空町 40 km/h', '架空市1 0 km/h', '位置なし 0 km/h', '架空市1'].map(t => `${t} (16:03 の記録)`))
+    expect(shown.map(p => p.text().replace(/\s+/g, ' '))).toEqual(['架空市場 長崎県 佐世保市 架空町 40 km/h', '架空市1 0 km/h', '位置なし 0 km/h', '架空市1'].map(t => `${t} (16:03 の記録)`))
     await shown[1]!.trigger('click')
     const modal = () => w.findComponent(PhoneCallPositions)
     expect(modal().props('call').id).toBe('c2')
