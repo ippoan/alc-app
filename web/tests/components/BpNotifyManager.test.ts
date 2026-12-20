@@ -87,6 +87,35 @@ describe('BpNotifyManager 選択とチェック', () => {
     expect(w.findAll('option')).toHaveLength(201)
   })
 
+  it('★ 氏名か社員番号で探せる。結び付いていない人だけにできる', async () => {
+    const w = await mountIt([emp(), emp({ employee_id: 'e2', name: '試験　花子', code: '0202', lineworks_user_id: 'u2' }), emp({ employee_id: 'e3', name: '別名', code: null })])
+    const names = () => rows(w).map(r => r.find('td').text())
+    const search = w.find('[data-testid="bp-notify-search"]')
+    await search.setValue('試験 花')
+    expect(names()).toEqual(['試験　花子'])
+    await search.setValue('２０２')
+    expect(names()).toEqual(['試験　花子'])
+    await search.setValue('')
+    await w.find('[data-testid="bp-notify-only-unlinked"]').setValue(true)
+    expect(names()).toEqual(['試験 太郎', '別名'])
+    expect(w.find('[data-testid="bp-notify-count"]').text()).toBe('2 人')
+  })
+
+  it('★ 選択肢は同じ氏名の人を先頭に、残りは名前の順。名前で絞れて、開き直すと絞り込みは消える', async () => {
+    api.getLineworksUsers.mockResolvedValue({ users: [
+      { user_id: 'b', name: 'い', email: null }, { user_id: 'n', name: null, email: null }, { user_id: 'a', name: 'あ', email: null }, { user_id: 'same', name: '試験　太郎', email: null },
+    ] })
+    const w = await mountIt()
+    await edit(w, 0)
+    const options = () => w.findAll('[data-testid="bp-notify-select"] option').map(o => o.text())
+    expect(options()).toEqual(['(未設定)', '試験　太郎', '', 'あ', 'い'])
+    await w.find('[data-testid="bp-notify-user-search"]').setValue('い')
+    expect(options()).toEqual(['(未設定)', 'い'])
+    await w.find('[data-testid="bp-notify-edit-cancel"]').trigger('click')
+    await edit(w, 0)
+    expect(options()).toHaveLength(5)
+  })
+
   it('他の社員に結び付いたユーザーは選べず、自分の結び付きは残る', async () => {
     const w = await mountIt([
       emp({ employee_id: 'a', lineworks_user_id: 'u1', lineworks_name: '試験 太郎' }),
