@@ -7,6 +7,7 @@
  * - 相手は名前を 1 つ出し、マウスを載せると番号が出る (名前が無ければ番号)。社員 (印「L」) → 人が書いた名前 → 電話帳 (印「電」) の順
  * - 「今すぐ取得」で、携帯の中の履歴を読ませる (携帯の橋渡しをつないだ PC でなくてもよい。`usePhoneHistoryRead`)
  * - 社員でない番号は、行からそのまま電話帳 (`PhoneBookModal`) に登録できる
+ * - 社員の営業所は、略称 (`OfficeShortNames` で付ける) が在ればそれを出し、マウスを載せると元の名前が出る
  * - 始業・中間・終業の印を、「点呼」の列のボタンで付けられる (`PhoneCallTenkoKinds`)
  * - 電話の時の車両の住所と速度を出す。押すと前後 1 時間の地図と表 (`PhoneCallPositions`)
  * - 携帯 (MAC アドレス) には、「携帯」の列を押して名前を付けられる
@@ -216,6 +217,10 @@ function positionText(p: PhoneCallPosition): string {
 /** 開いている電話帳。番号を持っていれば、その番号を入れた登録の欄から始める */
 const book = ref<{ initial?: { number: string, name: string } } | null>(null)
 
+// --- 営業所の略称 ---
+
+const officesOpen = ref(false)
+
 // 入力の途中で新しい版への読み込み直しをさせない
 useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value !== null)
 </script>
@@ -227,6 +232,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
       <div class="flex flex-wrap justify-end gap-2 text-xs">
         <template v-if="!collapsed && !form">
           <button class="px-2 py-1 rounded border hover:bg-gray-100" data-testid="phone-book-open" @click="book = {}">電話帳</button>
+          <button class="px-2 py-1 rounded border hover:bg-gray-100" data-testid="office-short-open" @click="officesOpen = true">営業所の略称</button>
           <button class="px-2 py-1 rounded border hover:bg-gray-100 disabled:opacity-50" :disabled="relinking" data-testid="phone-relink" @click="relink">{{ relinking ? '取り直し中…' : '名前を取り直す' }}</button>
           <button class="px-2 py-1 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="isReading" data-testid="phone-read" @click="read(null)">{{ isReading ? '取得中…' : '今すぐ取得' }}</button>
         </template>
@@ -315,7 +321,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
             <tr v-for="c in calls" :key="c.id" class="border-b border-gray-100 align-top" data-testid="phone-history-row">
               <td class="py-2 px-3 text-gray-700">{{ timeText(c.started_at) }}</td>
               <td class="py-2 px-3 whitespace-normal min-w-32">
-                <p v-if="c.employee_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-employee"><span :class="MARK" title="LINE WORKS の番号から">L</span>{{ c.employee_name }}<span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span><span v-if="c.employee_department" class="ml-1 text-xs text-gray-500" data-testid="phone-history-department">{{ c.employee_department }}</span></p>
+                <p v-if="c.employee_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-employee"><span :class="MARK" title="LINE WORKS の番号から">L</span>{{ c.employee_name }}<span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span><span v-if="c.employee_office || c.employee_department" class="ml-1 text-xs text-gray-500" :title="c.employee_office ? c.employee_department ?? undefined : undefined" data-testid="phone-history-department">{{ c.employee_office || c.employee_department }}</span></p>
                 <p v-else-if="c.caller_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-caller">{{ c.caller_name }}</p>
                 <p v-else-if="c.book_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
                 <p v-else class="font-mono text-gray-900" data-testid="phone-history-number">{{ c.caller_number ?? '番号なし' }}</p>
@@ -348,5 +354,6 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
     </template>
     <PhoneCallPositions v-if="positionsOf" :call="positionsOf" @close="positionsOf = null" />
     <PhoneBookModal v-if="book" :initial="book.initial" @changed="load" @close="book = null" />
+    <OfficeShortNames v-if="officesOpen" @changed="load" @close="officesOpen = false" />
   </div>
 </template>

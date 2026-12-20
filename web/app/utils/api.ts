@@ -23,7 +23,7 @@ import type {
   DailyHealthResponse, VehicleCategories, CarInspectionLookupResponse,
   GuidanceRecord, CreateGuidanceRecord, GuidanceRecordsResponse, GuidanceRecordAttachment,
   CommunicationItem, CreateCommunicationItem, CommunicationItemsResponse,
-  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneCallPoint, PhoneBookEntry,
+  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneCallPoint, PhoneBookEntry, OfficeShortName,
   // Hub measurements (CoreS3 統合ハブ)
   HubMeasurementsResponse,
   // Driver master sync (Refs ippoan/alc-app-s3#125)
@@ -2613,6 +2613,16 @@ export async function savePhoneBookEntry(number: string, name: string): Promise<
 /** 電話帳から消す */
 export async function deletePhoneBookEntry(id: string): Promise<void> {
   await request(`${PHONE_CALLS_PATH}/phone-book/${id}`, { method: 'DELETE' }, 'manager-device')
+}
+
+/** 在籍の社員の営業所と、着信履歴に出す略称 (コードの順) */
+export async function listOfficeShortNames(): Promise<{ offices: OfficeShortName[] }> {
+  return request('/api/tenko/office-short-names', {}, 'manager-device')
+}
+
+/** 営業所の略称を付ける (20 文字まで。空なら消す) */
+export async function saveOfficeShortName({ source, code }: Pick<OfficeShortName, 'source' | 'code'>, shortName: string): Promise<void> {
+  await request('/api/tenko/office-short-names', { method: 'PUT', body: JSON.stringify({ source, code, short_name: shortName }) }, 'manager-device')
 }
 
 /** IT点呼の席の運行管理者の交代の記録 (管理者だけ。新しい順) */

@@ -160,7 +160,7 @@ import {
   getTenkoOfficesForSeat,
   recordSeatManagerChange,
   listPhoneCalls, putPhoneCall, sendPhoneHistory, relinkPhoneCalls, savePhoneCall, deletePhoneCall, setPhoneName,
-  cleanPhoneNumber, listPhoneCallPositions, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry,
+  cleanPhoneNumber, listPhoneCallPositions, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry, listOfficeShortNames, saveOfficeShortName,
   listSeatManagerChanges,
   createTenkoOffice,
   updateTenkoOffice,
@@ -4351,6 +4351,8 @@ describe.skipIf(isLive)('点呼の営業所', () => {
       [() => listPhoneBook(), 'phone-calls/phone-book', undefined, undefined],
       [() => savePhoneBookEntry('0300000000', '架空商店'), 'phone-calls/phone-book', 'POST', { number: '0300000000', name: '架空商店' }],
       [() => deletePhoneBookEntry('b1'), 'phone-calls/phone-book/b1', 'DELETE', undefined],
+      [() => listOfficeShortNames(), 'office-short-names', undefined, undefined],
+      [() => saveOfficeShortName({ source: 'ichiban_dept', code: '001' }, '本'), 'office-short-names', 'PUT', { source: 'ichiban_dept', code: '001', short_name: '本' }],
     ]
     for (const [send, path, method, body] of cases) {
       mockFetch.mockReset()
