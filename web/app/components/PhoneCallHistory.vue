@@ -384,7 +384,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
             </tr>
           </thead>
           <tbody>
-            <tr v-for="c in calls" :key="c.id" class="border-b border-gray-100 align-top" :class="{ 'bg-blue-100': c.id === selected }" :aria-current="c.id === selected || undefined" data-testid="phone-history-row" @click="selectRow(c, $event)">
+            <tr v-for="c in calls" :key="c.id" class="border-b border-gray-100 align-middle" :class="{ 'bg-blue-100': c.id === selected }" :aria-current="c.id === selected || undefined" data-testid="phone-history-row" @click="selectRow(c, $event)">
               <td class="py-2 px-3 text-gray-700 border-l-4" :class="c.id === selected ? 'border-l-blue-600' : 'border-l-transparent'" data-testid="phone-history-time"><!-- 月日と時刻の 2 行 --><span v-for="t in timeText(c.started_at).split(' ')" :key="t" class="block">{{ t }}</span></td>
               <td class="py-2 px-3 whitespace-normal min-w-32">
                 <!-- 営業所は列の右端にそろえる。幅が足りなければ、名前を切らずに営業所を次の行へ送る -->

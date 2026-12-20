@@ -108,6 +108,8 @@ describe('PhoneCallHistory', () => {
     const names = [{ employee_id: 'e1', employee_name: '架空 太郎' }, { caller_name: '折り返し待ち' }, { book_name: '架空 商店' }]
     await mount([...names.map(n => call(n)), ...names.map(n => call({ ...n, caller_number: null })), call({ caller_number: null })].map((c, i) => ({ ...c, id: `c${i}` })))
     expect(w.findAll('th').map(t => t.text())).toEqual(['着信時刻', '相手・メモ', '点呼', '結果', '携帯', ''])
+    // 行の中は上下の中央にそろえる
+    expect(rows()[0]!.classes()).toContain('align-middle')
     const first = rows().map(r => r.findAll('td')[1]!.find('p'))
     expect(first.map(p => p.attributes('title'))).toEqual(['0300000000', '0300000000', '0300000000', undefined, undefined, undefined, undefined])
     expect(first.slice(0, 3).map(p => p.find('span[title]').exists() && p.find('span[title]').attributes('title'))).toEqual(['LINE WORKS の番号から', false, '電話帳'])
