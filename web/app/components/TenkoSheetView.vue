@@ -9,6 +9,7 @@
  */
 import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
 import { listPhoneCalls } from '~/utils/api'
+import { callName } from '~/utils/phone-call-nth'
 import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { saveBytes } from '~/utils/tenko-forms'
@@ -142,7 +143,6 @@ onUnmounted(() => clearInterval(timer))
 
 // --- 表示 ---
 
-const callName = (c: PhoneCall) => c.employee_name || c.caller_name || c.book_name || c.caller_number || '番号なし'
 const callsOf = (key: string) => matched.value.byKey.get(key)!
 const unmarked = (list: PhoneCall[]) => list.filter(c => !c.tenko_kinds?.length)
 const noPosition = computed(() => date.value < shiftJstDate(jstTodayDate(), -POSITION_DAYS))

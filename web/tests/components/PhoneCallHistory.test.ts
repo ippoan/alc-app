@@ -107,7 +107,7 @@ describe('PhoneCallHistory', () => {
   it('★ 名前にマウスを載せると番号が出る。印には出どころを出し、名前も番号も無ければ「番号なし」', async () => {
     const names = [{ employee_id: 'e1', employee_name: '架空 太郎' }, { caller_name: '折り返し待ち' }, { book_name: '架空 商店' }]
     await mount([...names.map(n => call(n)), ...names.map(n => call({ ...n, caller_number: null })), call({ caller_number: null })].map((c, i) => ({ ...c, id: `c${i}` })))
-    expect(w.findAll('th').map(t => t.text())).toEqual(['着信時刻', '相手・メモ', '点呼', '結果', '携帯', ''])
+    expect(w.findAll('th').map(t => t.text())).toEqual(['着信時刻▼', '相手・メモ', '点呼', '結果', '携帯', ''])
     // 行の中は上下の中央にそろえる
     expect(rows()[0]!.classes()).toContain('align-middle')
     const first = rows().map(r => r.findAll('td')[1]!.find('p'))
@@ -211,11 +211,146 @@ describe('PhoneCallHistory', () => {
 
   it('★ 日付 (日本時間) が変わる行に太い線を引く。その行を選んでも、選んだ印と両方出る', async () => {
     await mountTable(['2026-12-20T01:00:00Z', '2026-12-19T15:00:00Z', '2026-12-19T14:59:59Z'].map((started_at, i) => call({ id: `c${i}`, started_at, tenko_kinds: [] })))
-    const lined = () => rows().map(r => r.attributes('class')!.includes('shadow-[inset'))
     expect(lined()).toEqual([false, false, true])
     await clickOn(rows()[2]!.element)
     expect(lined()).toEqual([false, false, true])
     expect(rows()[2]!.classes()).toContain('bg-blue-100')
+  })
+
+  // --- 人で絞る・並べ替える ---
+
+  /** 行の時刻 (HH:mm) */
+  const ids = () => rows().map(r => r.find('[data-testid="phone-history-time"]').text().slice(-8, -3))
+  const only = (i: number) => rows()[i]!.find('[data-testid="phone-history-only"]')
+  /** 15 時から 1 時間ずつ古くなる 5 件: 太郎・商店・太郎 (別の番号)・番号なし・商店 (前の日) */
+  const taro = { employee_id: 'e1', employee_name: '架空 太郎' }
+  const shop = { caller_number: '0300000002', book_name: 'アイウ商店' }
+  const people = () => [
+    taro, shop, { ...taro, caller_number: '0300000001' }, { caller_number: null, caller_name: '非通知' }, { ...shop, started_at: '2026-12-19T01:00:00Z' },
+  ].map((extra, i) => call({ id: `c${i}`, started_at: `2026-12-20T0${6 - i}:00:00Z`, tenko_kinds: [], ...extra }))
+  const ALL = ['15:00', '14:00', '13:00', '12:00', '10:00']
+  const filter = () => find('phone-history-filter')
+  const lined = () => rows().map(r => r.attributes('class')!.includes('shadow-[inset'))
+  const nths = () => Object.fromEntries(rows().map((r, i) => [ids()[i], r.find('[data-testid="phone-history-nth"]').exists() ? r.find('[data-testid="phone-history-nth"]').text() : '']))
+
+  it('★ 名前を押すとその人の着信だけに絞り (社員は別の番号も)、もう一度押すか「すべて表示」で戻る。番号の無い着信は押せない', async () => {
+    await mountTable(people())
+    expect(ids()).toEqual(ALL)
+    expect(filter().exists()).toBe(false)
+    expect(only(3).exists()).toBe(false)
+    const before = nths()
+    await clickOn(only(0).element)
+    expect(ids()).toEqual(['15:00', '13:00'])
+    expect(filter().text()).toContain('架空 太郎 の着信だけ (2 件)')
+    // 何回目かは、絞っても変わらない
+    expect(nths()).toEqual({ '15:00': before['15:00'], '13:00': before['13:00'] })
+    await clickOn(only(1).element)
+    expect(ids()).toEqual(ALL)
+    await clickOn(only(1).element)
+    expect(ids()).toEqual(['14:00', '10:00'])
+    expect(lined()).toEqual([false, true])
+    box().blur()
+    await clickOn(find('phone-history-show-all').element)
+    expect(ids()).toEqual(ALL)
+    expect(filter().exists()).toBe(false)
+    expect(document.activeElement).toBe(box())
+  })
+
+  it('★ 名前が無ければ番号で絞れる', async () => {
+    await mountTable([call(), call({ id: 'c2', caller_number: '0300000009' }), call({ id: 'c3', caller_name: '架空 商店' })])
+    await clickOn(only(0).element)
+    expect(rows()).toHaveLength(2)
+    expect(filter().text()).toContain('0300000000 の着信だけ (2 件)')
+  })
+
+  it('★ 絞っている間の ↑↓・S・A は、見えている行の中だけで動く', async () => {
+    const position = { at: '2026-12-20T07:00:00Z', address: null, speed: null, vehicle_name: null }
+    await mountTable(people().map(c => ({ ...c, position })))
+    await clickOn(only(0).element)
+    expect(selectedRows()).toEqual([0])
+    await press('KeyS')
+    await press('KeyS')
+    await press('ArrowDown')
+    expect(h.save.mock.calls.map(([, id]) => id)).toEqual(['c0', 'c2'])
+    expect(selectedRows()).toEqual([1])
+    await press('KeyA')
+    expect(w.findComponent(PhoneCallPositions).props('call')).toMatchObject({ id: 'c2' })
+  })
+
+  it('★ 読み直しで番号に社員が結び付いても、同じ人に絞ったまま。押した着信が消える・番号が空になると全部に戻り、次の 1 回で絞れる', async () => {
+    const reload = async (calls: unknown[]) => {
+      h.list.mockResolvedValue({ calls, phones: [] })
+      vi.advanceTimersByTime(60_000)
+      await flushPromises()
+    }
+    const plain = people().map(c => ({ ...c, employee_id: null, employee_name: null }))
+    await mountTable(plain)
+    await clickOn(only(0).element)
+    expect(ids()).toEqual(['15:00'])
+    await reload(people())
+    expect(ids()).toEqual(['15:00', '13:00'])
+    expect(filter().text()).toContain('架空 太郎')
+    await reload(people().slice(1))
+    expect(ids()).toEqual(ALL.slice(1))
+    expect(filter().exists()).toBe(false)
+    await clickOn(only(0).element)
+    expect(ids()).toEqual(['14:00', '10:00'])
+    await reload(people().map(c => c.id === 'c1' ? { ...c, caller_number: null } : c))
+    expect(ids()).toEqual(ALL)
+    await clickOn(only(0).element)
+    expect(ids()).toEqual(['15:00', '13:00'])
+  })
+
+  it('★ 見出しを押すと、時刻は新しい順 ⇄ 古い順、人は昇順 ⇄ 降順。太線は時刻の並びだけ、何回目かは変わらない。絞り込みと一緒に使え、↑↓ は見えている並びで動く', async () => {
+    await mountTable(people())
+    const before = nths()
+    const heads = () => w.findAll('th').slice(0, 2).map(t => [t.text(), t.attributes('aria-sort')])
+    const sort = (by: string) => clickOn(find(`phone-history-sort-${by}`).element)
+    expect(heads()).toEqual([['着信時刻▼', 'descending'], ['相手・メモ', undefined]])
+    expect(lined()).toEqual([false, false, false, false, true])
+    await sort('time')
+    expect(heads()).toEqual([['着信時刻▲', 'ascending'], ['相手・メモ', undefined]])
+    expect(ids()).toEqual([...ALL].reverse())
+    expect(lined()).toEqual([false, true, false, false, false])
+    await sort('caller')
+    expect(heads()).toEqual([['着信時刻', undefined], ['相手・メモ▲', 'ascending']])
+    const shopFirst = ['14:00', '10:00', '15:00', '13:00', '12:00']
+    expect(ids()).toEqual(shopFirst)
+    expect(lined()).toEqual([false, false, false, false, false])
+    expect(nths()).toEqual(before)
+    await clickOn(rows()[1]!.element)
+    await press('ArrowDown')
+    expect(selectedRows()).toEqual([2])
+    expect(ids()[2]).toBe('15:00')
+    await sort('caller')
+    expect(heads()[1]).toEqual(['相手・メモ▼', 'descending'])
+    expect(ids()).toEqual(['15:00', '13:00', '14:00', '10:00', '12:00'])
+    // ほかの並びから戻ると、時刻は新しい順から
+    await sort('time')
+    expect(ids()).toEqual(ALL)
+    await sort('time')
+    await clickOn(only(0).element)
+    expect(ids()).toEqual(['10:00', '14:00'])
+  })
+
+  it('★ 戻した・並べ替えた後は、選んでいる行が見える所までスクロールする。選んでいなければ動かさず、選びもしない', async () => {
+    await mountTable(people())
+    const scrolled: string[] = []
+    const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(ids()[rows().findIndex(r => r.element === this)]!)
+    })
+    const go = async (id: string) => { await clickOn(find(id).element); await nextTick() }
+    await go('phone-history-sort-caller')
+    expect(scrolled).toEqual([])
+    expect(selectedRows()).toEqual([])
+    await clickOn(only(2).element)
+    await nextTick()
+    expect(scrolled).toEqual(['15:00'])
+    await go('phone-history-show-all')
+    await go('phone-history-sort-time')
+    expect(scrolled).toEqual(['15:00', '15:00', '15:00'])
+    expect(selectedRows()).toEqual([0])
+    spy.mockRestore()
   })
 
   it('★ 見出しの下・枠の外に隠れる行へ動いたら、枠の中を見える所までスクロールし、続けて画面も動かす (端に余白を空ける)', async () => {

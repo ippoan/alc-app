@@ -12,7 +12,7 @@ describe('PhoneCallNth', () => {
   ])('★ %o → %s', async (nth, text, color, title) => {
     const mark = (await mountSuspended(PhoneCallNth, { props: { nth } })).find('[data-testid="phone-history-nth"]')
     expect(mark.text()).toBe(text)
-    expect(mark.classes()).toEqual(['rounded', 'px-0.5', 'text-xs', ...color])
+    expect(mark.classes()).toEqual(['min-w-[calc(1em+0.25rem)]', 'rounded', 'px-0.5', 'text-center', 'text-xs', ...color])
     expect(mark.attributes('title')).toBe(title)
   })
 
