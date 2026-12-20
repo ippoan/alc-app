@@ -5,7 +5,8 @@
  * - 手入力で足せる。どの行も名前とメモを書ける (自動の行は、番号・時刻・結果は変えられない)
  * - 1 行ずつ消せる。番号・名前・メモはサーバーからも消え、携帯の履歴を読み直しても戻らない (2026-12-20 ユーザー決定)
  * - 相手は名前を 1 つ出し、マウスを載せると番号が出る (名前が無ければ番号)。社員 (印「L」) → 人が書いた名前 → 電話帳 (印「電」) の順
- * - 社員の決まっていない番号には、LINE WORKS に在るかと、アドレス帳で探すリンク (番号をコピーして開く) を名前の下に出す。直し方はマウスを載せると出る
+ * - 社員の決まっていない番号には、LINE WORKS に在るかを名前の下に出す。直し方はマウスを載せると出る
+ * - LINE WORKS に 1 人だけ在る番号は、行の「社員と結び付ける」で、その場で社員を選べる (`PhoneCallLinkModal`)
  * - 名前 (名前が無ければ番号) を押すと、その人の着信だけに絞る。もう一度押すか「すべて表示」で戻る
  * - 見出しの「着信時刻」「相手・メモ」を押すと並べ替える。人の並びでは同じ人が続く
  * - 着信時刻の月日の右に、その人のその日の何回目の着信かを出す (`PhoneCallNth`)
@@ -159,25 +160,15 @@ function resultText(c: PhoneCall): string {
 
 const LINEWORKS_MATCH = {
   none: { text: 'LINE WORKS に無い番号', title: undefined },
-  one: { text: 'LINE WORKS にあり (社員と未結び付け)', title: '管理画面の「血圧の通知」で社員と結び付けると、名前が付きます' },
+  one: { text: 'LINE WORKS にあり (社員と未結び付け)', title: '「社員と結び付ける」で社員を選ぶと、名前が付きます' },
   many: { text: 'LINE WORKS で 2 人以上が同じ番号', title: 'LINE WORKS の番号を 1 人だけに直すと、社員と結び付けられます' },
 }
-/** 社員の決まっていない番号か */
-const isUnlinked = (c: PhoneCall) => !c.employee_id && !!c.caller_number
-/** 番号が LINE WORKS に在るか。まだ引いていない着信では出さない */
-const lineworksMatch = (c: PhoneCall) => isUnlinked(c) && c.lineworks_match ? LINEWORKS_MATCH[c.lineworks_match] : undefined
-/** 位置の無い着信で、3 行分のうち LINE WORKS の表示とリンクに使わなかった行 */
-const blankLines = (c: PhoneCall) => Array(3 - Number(!!lineworksMatch(c)) - Number(isUnlinked(c))).fill(' ').join('\n')
-
-/** LINE WORKS のアドレス帳。検索の語を URL で渡す決まりは無いので、番号はコピーして貼り付けてもらう */
-const LINEWORKS_CONTACTS_URL = 'https://contact.worksmobile.com/'
-/** 番号をコピーする。できなくても、リンクはそのまま開く */
-async function copyNumber(c: PhoneCall) {
-  try {
-    await navigator.clipboard.writeText(c.caller_number!)
-  }
-  catch { /* 許可が無いとき。番号は行に出ているので、手で打てる */ }
-}
+/** 社員の決まっていない番号が、LINE WORKS に在るか。まだ引いていない着信では出さない */
+const lineworksMatch = (c: PhoneCall) => !c.employee_id && c.caller_number && c.lineworks_match ? LINEWORKS_MATCH[c.lineworks_match] : undefined
+/** その場で社員と結び付けられる番号か (LINE WORKS に 1 人だけ在る) */
+const linkable = (c: PhoneCall) => lineworksMatch(c) === LINEWORKS_MATCH.one
+/** 位置の無い着信で、3 行分のうち LINE WORKS の表示とボタンに使わなかった行 */
+const blankLines = (c: PhoneCall) => Array(3 - Number(!!lineworksMatch(c)) - Number(linkable(c))).fill(' ').join('\n')
 
 /** 名前がどこから来たかの印 (「L」「電」) */
 const MARK = 'mr-1 rounded bg-gray-100 px-1 text-xs text-gray-500'
@@ -334,6 +325,15 @@ const positionsOf = ref<PhoneCall | null>(null)
 /** 開いている電話帳。番号を持っていれば、その番号を入れた登録の欄から始める */
 const book = ref<{ initial?: { number: string, name: string } } | null>(null)
 
+// --- LINE WORKS の人と社員の結び付け ---
+
+/** 結び付けの窓を開いている着信 */
+const linking = ref<PhoneCall | null>(null)
+function onLinked() {
+  linking.value = null
+  void load()
+}
+
 // --- 営業所の略称 ---
 
 const officesOpen = ref(false)
@@ -355,7 +355,7 @@ function selectRow(c: PhoneCall | MeasureRow, e: MouseEvent) {
   if (!markable.value) return
   selected.value = c.id
   // 行の中のボタンは保存の途中に押せなくなって focus を失うので、表へ移す。キーで押したボタン (detail = 0) からは奪わない
-  if (e.detail > 0 || !(e.target as Element).closest('button, a')) tableBox.value!.focus({ preventScroll: true })
+  if (e.detail > 0 || !(e.target as Element).closest('button')) tableBox.value!.focus({ preventScroll: true })
 }
 
 /** 選んだ行と画面の端の間に空ける幅 (px)。右下に固定の版の表示に隠れない高さ */
@@ -387,7 +387,7 @@ function scrollToSelected() {
 function onTableKeydown(e: KeyboardEvent) {
   if (!markable.value || e.ctrlKey || e.altKey || e.metaKey) return
   // 欄・窓を開いた後も focus は表に残りうる (位置の窓を A で閉じるのは、窓の側)
-  if (form.value || naming.value || positionsOf.value || book.value || officesOpen.value) return
+  if (form.value || naming.value || positionsOf.value || book.value || linking.value || officesOpen.value) return
   const step = MOVE_KEYS[e.code]
   const kind = KIND_KEYS[e.code]
   // Shift + ↑↓ は文字の選択に使う
@@ -551,10 +551,10 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                     <AddressLines :address="c.position.address || '位置なし'" fixed-lines />
                     <span class="block w-fit whitespace-nowrap">{{ toInput(c.position.at).slice(11) }} <SpeedBadge :speed="c.position.speed" /></span>
                   </button>
-                  <!-- 位置の無い着信でも、同じ text-xs の 3 行分を空ける。社員でない番号では、その中に LINE WORKS に在るかとリンクを出す (w-0 min-w-full: 列を広げない) -->
+                  <!-- 位置の無い着信でも、同じ text-xs の 3 行分を空ける。社員でない番号では、その中に LINE WORKS に在るかと、結び付けのボタンを出す (w-0 min-w-full: 列を広げない) -->
                   <div v-else class="text-xs" data-testid="phone-history-no-position">
                     <p v-if="lineworksMatch(c)" class="w-0 min-w-full truncate text-gray-500" :title="lineworksMatch(c)!.title" data-testid="phone-history-lineworks">{{ lineworksMatch(c)!.text }}</p>
-                    <p v-if="isUnlinked(c)" class="w-fit"><a :href="LINEWORKS_CONTACTS_URL" target="_blank" rel="noopener" class="text-blue-700 hover:underline" title="番号をコピーして LINE WORKS のアドレス帳を開きます。検索の欄に貼り付けてください" data-testid="phone-history-lineworks-search" @click="copyNumber(c)">LINE WORKS で探す</a></p>
+                    <p v-if="linkable(c)" class="w-fit"><button type="button" class="text-blue-700 hover:underline" data-testid="phone-history-link" @click="linking = c">社員と結び付ける</button></p>
                     <p class="whitespace-pre" aria-hidden="true">{{ blankLines(c) }}</p>
                   </div>
                 </td>
@@ -583,6 +583,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
     </template>
     <PhoneCallPositions v-if="positionsOf" :call="positionsOf" @close="closePositions" />
     <PhoneBookModal v-if="book" :initial="book.initial" @changed="load" @close="book = null" />
+    <PhoneCallLinkModal v-if="linking" :call="linking" @linked="onLinked" @close="linking = null" />
     <OfficeShortNames v-if="officesOpen" @changed="load(); measures.loadPeople()" @close="officesOpen = false" />
   </div>
 </template>

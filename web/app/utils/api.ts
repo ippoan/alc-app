@@ -2622,6 +2622,16 @@ export async function listPhoneCallPositions(id: string): Promise<{ points: Phon
   return request(`${PHONE_CALLS_PATH}/${id}/positions`, {}, 'manager-device')
 }
 
+/** 着信の番号の持ち主 (LINE WORKS の人) の名前と、もう社員と結び付いているか。1 人に決まらなければ 404 */
+export async function getPhoneCallOwner(id: string): Promise<{ name: string | null, linked: boolean }> {
+  return request(`${PHONE_CALLS_PATH}/${id}/lineworks-owner`, {}, 'manager-device')
+}
+
+/** 着信の番号の持ち主と社員を結び付ける (持ち主はサーバーが引き直す。血圧の結果の宛先にもなる) */
+export async function linkPhoneCallOwner(id: string, employeeId: string): Promise<void> {
+  await request(`${PHONE_CALLS_PATH}/${id}/link`, { method: 'POST', body: JSON.stringify({ employee_id: employeeId }) }, 'manager-device')
+}
+
 /** 人が打った電話番号を揃える (全角の数字・空白・かっこ入りでも受ける)。番号でない文字が在れば投げる */
 export function cleanPhoneNumber(raw: string): string {
   const number = raw.normalize('NFKC').replace(/[‐－ー−–—]/g, '-').replace(/[\s()]/g, '')
