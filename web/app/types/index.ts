@@ -237,6 +237,8 @@ export interface ApiEmployee {
   updated_at: string
   /** 退職日 `YYYY-MM-DD` (在籍は null)。大石は乗務員マスタの同期が一番星から埋める */
   retire_date?: string | null
+  /** 所属の部門名 (不明は null)。大石は乗務員マスタの同期が一番星の部門から埋める。点呼の営業所 (`TenkoOffice`) とは別 */
+  department?: string | null
 }
 
 /** 顔特徴量同期用データ */

@@ -27,6 +27,18 @@ const ROLES = [
   { value: 'admin', label: 'システム管理者' },
 ] as const
 
+// 絞り込み (空文字は「すべて」)。営業所は社員の部門名 (`department`) で、部門を持つ人が居ないテナントでは欄も列も出さない
+const NO_DEPARTMENT = '\0none'
+const departmentFilter = ref('')
+const roleFilter = ref('')
+const departments = computed(() =>
+  [...new Set(employees.value.flatMap(e => e.department ? [e.department] : []))].sort((a, b) => a.localeCompare(b, 'ja')),
+)
+const shownEmployees = computed(() => employees.value.filter(e =>
+  (!departmentFilter.value || (e.department || NO_DEPARTMENT) === departmentFilter.value)
+  && (!roleFilter.value || (e.role as string[]).includes(roleFilter.value)),
+))
+
 // 新規登録フォーム
 const showForm = ref(false)
 const newName = ref('')
@@ -423,7 +435,7 @@ onMounted(() => fetchData())
         </div>
         <div class="flex items-end gap-2">
           <div>
-            <label class="block text-xs text-gray-500 mb-1">ロール</label>
+            <label class="block text-xs text-gray-500 mb-1">役割</label>
             <div class="flex gap-2">
               <label v-for="r in ROLES" :key="r.value" class="flex items-center gap-1 text-xs cursor-pointer">
                 <input type="checkbox" :value="r.value" v-model="newRole" class="rounded">
@@ -455,13 +467,41 @@ onMounted(() => fetchData())
 
     <!-- テーブル -->
     <div v-else-if="employees.length > 0" class="bg-white rounded-xl shadow-sm overflow-hidden">
+      <!-- 絞り込み -->
+      <div class="flex flex-wrap items-center gap-4 px-4 py-3 border-b border-gray-100 text-sm text-gray-600">
+        <label v-if="departments.length > 0" class="flex items-center gap-2">
+          営業所
+          <select
+            v-model="departmentFilter"
+            data-testid="employee-department-filter"
+            class="px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="">すべて</option>
+            <option v-for="d in departments" :key="d" :value="d">{{ d }}</option>
+            <option :value="NO_DEPARTMENT">未設定</option>
+          </select>
+        </label>
+        <label class="flex items-center gap-2">
+          役割
+          <select
+            v-model="roleFilter"
+            data-testid="employee-role-filter"
+            class="px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="">すべて</option>
+            <option v-for="r in ROLES" :key="r.value" :value="r.value">{{ r.label }}</option>
+          </select>
+        </label>
+        <span data-testid="employee-shown-count">表示: <strong class="text-gray-800">{{ shownEmployees.length }}</strong> 名</span>
+      </div>
       <div class="overflow-x-auto">
         <table class="w-full text-sm">
           <thead class="bg-gray-50 text-gray-600">
             <tr>
               <th class="px-4 py-3 text-left font-medium">社員番号</th>
               <th class="px-4 py-3 text-left font-medium">名前</th>
-              <th class="px-4 py-3 text-left font-medium">ロール</th>
+              <th v-if="departments.length > 0" class="px-4 py-3 text-left font-medium">営業所</th>
+              <th class="px-4 py-3 text-left font-medium">役割</th>
               <th class="px-4 py-3 text-center font-medium">NFC</th>
               <th class="px-4 py-3 text-center font-medium">顔登録</th>
               <th class="px-4 py-3 text-center font-medium">中間点呼</th>
@@ -470,7 +510,7 @@ onMounted(() => fetchData())
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100">
-            <tr v-for="emp in employees" :key="emp.id" class="hover:bg-gray-50">
+            <tr v-for="emp in shownEmployees" :key="emp.id" class="hover:bg-gray-50">
               <!-- 編集モード -->
               <template v-if="editingId === emp.id">
                 <td class="px-4 py-3">
@@ -490,6 +530,7 @@ onMounted(() => fetchData())
                     @keyup.enter="handleUpdate"
                   >
                 </td>
+                <td v-if="departments.length > 0" class="px-4 py-3 text-gray-600">{{ emp.department || '-' }}</td>
                 <td class="px-4 py-3">
                   <div class="flex flex-col gap-1">
                     <label v-for="r in ROLES" :key="r.value" class="flex items-center gap-1 text-xs cursor-pointer">
@@ -554,6 +595,7 @@ onMounted(() => fetchData())
               <template v-else>
                 <td class="px-4 py-3 text-gray-800 font-mono">{{ emp.code || '-' }}</td>
                 <td class="px-4 py-3 text-gray-800 font-medium">{{ emp.name }}</td>
+                <td v-if="departments.length > 0" class="px-4 py-3 text-gray-600">{{ emp.department || '-' }}</td>
                 <td class="px-4 py-3">
                   <div class="flex flex-wrap gap-1">
                     <span
@@ -707,6 +749,7 @@ onMounted(() => fetchData())
             </tr>
           </tbody>
         </table>
+        <p v-if="shownEmployees.length === 0" class="text-center py-8 text-gray-500">条件に合う乗務員がいません</p>
       </div>
     </div>
 
