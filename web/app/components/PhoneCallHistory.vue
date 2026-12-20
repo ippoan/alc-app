@@ -399,10 +399,11 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
             <tr v-for="c in calls" :key="c.id" class="border-b border-gray-100 align-middle" :class="{ 'bg-blue-100': c.id === selected }" :aria-current="c.id === selected || undefined" data-testid="phone-history-row" @click="selectRow(c, $event)">
               <td class="py-2 px-3 text-gray-700 border-l-4" :class="c.id === selected ? 'border-l-blue-600' : 'border-l-transparent'" data-testid="phone-history-time"><!-- 月日 (右端に何回目かの印) と時刻の 2 行。w-0 min-w-full: 印で列を広げない --><span v-for="(t, i) in timeText(c.started_at).split(' ')" :key="t" class="flex items-center justify-between" :class="{ 'w-0 min-w-full': i === 0 }">{{ t }}<PhoneCallNth v-if="i === 0" :nth="nth.get(c.id)" /></span></td>
               <td class="py-2 px-3 whitespace-normal min-w-32">
-                <!-- 営業所は列の右端にそろえる。幅が足りなければ、名前を切らずに営業所を次の行へ送る -->
-                <p v-if="c.employee_name" class="flex flex-wrap items-baseline text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-employee">
+                <!-- 行の高さをそろえる: 名前・住所・場所の名前・時刻と速度の 4 行分。高くなるのはメモと 2 つ目の名前の分だけ -->
+                <!-- 営業所は列の右端にそろえる。幅が足りなければ、名前でなく営業所を切る (2 文字分は残す) -->
+                <p v-if="c.employee_name" class="flex items-baseline text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-employee">
                   <span class="whitespace-nowrap"><span :class="MARK" title="LINE WORKS の番号から">L</span>{{ c.employee_name }}<span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span></span>
-                  <span v-if="c.employee_office || c.employee_department" class="ml-auto pl-1 text-right text-xs text-gray-500" :title="c.employee_office ? c.employee_department ?? undefined : undefined" data-testid="phone-history-department">{{ c.employee_office || c.employee_department }}</span>
+                  <span v-if="c.employee_office || c.employee_department" class="ml-auto grid min-w-[1.625rem] grid-cols-1 pl-0.5 text-right text-xs text-gray-500" :title="c.employee_department || c.employee_office || undefined" data-testid="phone-history-department"><span class="truncate">{{ c.employee_office || c.employee_department }}</span></span>
                 </p>
                 <p v-else-if="c.caller_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-caller">{{ c.caller_name }}</p>
                 <p v-else-if="c.book_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
@@ -413,10 +414,11 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                 <!-- 電話の瞬間の位置ではないので、記録の時刻 (元が分まで) を必ず添え、約 10 分おきの記録であることを title と窓の中に書く。
                      ボタンは列の幅いっぱいだが、押せるのは文字の上 (w-fit の箱) だけにして、空いた所は行の選択に残す -->
                 <button v-if="c.position" type="button" class="pointer-events-none [&_.w-fit]:pointer-events-auto block min-w-full text-left text-xs text-blue-700 hover:underline" title="電話に一番近いデジタコの記録 (約 10 分おき) です。押すと電話の前後 1 時間の記録を見られます" data-testid="phone-history-position" @click="positionsOf = c">
-                  <AddressLines v-if="c.position.address" :address="c.position.address" truncate-place />
-                  <span v-else class="block w-fit">位置なし</span>
-                  <span class="block w-fit">{{ toInput(c.position.at).slice(11) }} <SpeedBadge :speed="c.position.speed" /></span>
+                  <AddressLines :address="c.position.address || '位置なし'" fixed-lines />
+                  <span class="block w-fit whitespace-nowrap">{{ toInput(c.position.at).slice(11) }} <SpeedBadge :speed="c.position.speed" /></span>
                 </button>
+                <!-- 位置の無い着信でも、同じ text-xs の 3 行分を空ける -->
+                <p v-else class="whitespace-pre text-xs" aria-hidden="true" data-testid="phone-history-no-position">{{ ' \n \n ' }}</p>
               </td>
               <td class="py-2 px-3 whitespace-normal">
                 <PhoneCallTenkoKinds ref="kindButtons" :call="c" @saved="load" />
