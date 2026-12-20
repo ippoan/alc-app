@@ -110,7 +110,7 @@ describe('TenkoSheetView', () => {
     await click('sheet-check')
     expect(all('sheet-row')).toHaveLength(3)
     expect(all('sheet-rest-row')).toHaveLength(1)
-    expect(all('sheet-rest')[0]!.find('input').exists()).toBe(false)
+    expect(all('sheet-rest')[0]!.find('button').exists()).toBe(false)
   })
 
   it('★ 照合してダウンロード: 登録を読み直し、ファイルごとに 1 つ出す。出さないファイルは理由を出し、押し直せる', async () => {
