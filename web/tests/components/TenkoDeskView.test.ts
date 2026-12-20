@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import TenkoDeskView from '~/components/TenkoDeskView.vue'
@@ -27,7 +27,60 @@ const stubs = {
   TodayPunchHistory: { name: 'TodayPunchHistory', props: ['days', 'scope', 'collapsible'], template: '<div data-testid="history" />' },
 }
 
+const SIZE_KEY = 'tenko-desk-text-size'
+/** 今の見た目 (並びのクラスと、選ばれているボタン) */
+function look(w: Awaited<ReturnType<typeof mountSuspended>>) {
+  return {
+    grid: w.find('[data-testid="desk-histories"]').classes(),
+    phone: w.find('[data-testid="phone-history"]').classes(),
+    punch: w.find('[data-testid="history"]').classes(),
+    pressed: w.findAll('button[aria-pressed="true"]').map(b => b.text()),
+  }
+}
+const STANDARD_GRID = ['mt-4', 'mx-auto', 'max-w-4xl', 'xl:max-w-7xl', 'grid', 'grid-cols-1', 'xl:grid-cols-5', 'gap-4', 'items-start']
+
 describe('TenkoDeskView', () => {
+  beforeEach(() => localStorage.clear())
+
+  it.each([
+    ['何も選んでいない', null],
+    ['知らない値が入っている', 'huge'],
+  ])('★ 文字の大きさ: %s PC では標準 (並びのクラスは今までと同じ)', async (_, saved) => {
+    if (saved) localStorage.setItem(SIZE_KEY, saved)
+    const w = await mountSuspended(TenkoDeskView, { global: { stubs } })
+    const l = look(w)
+    expect(l.pressed).toEqual(['標準'])
+    expect([...l.grid].sort()).toEqual([...STANDARD_GRID].sort())
+    expect(l.phone).toEqual(['min-w-0', 'xl:col-span-3'])
+    expect(l.punch).toEqual(['min-w-0', 'xl:col-span-2'])
+    w.unmount()
+  })
+
+  it('★ 文字の大きさ: 選ぶと倍率が付き、この PC に覚え、開き直しても効く。標準に戻せる', async () => {
+    for (const [key, label, zoom] of [['large', '大', '1.2'], ['xlarge', '特大', '1.4']] as const) {
+      const w = await mountSuspended(TenkoDeskView, { global: { stubs } })
+      await w.find(`[data-testid="desk-text-size-${key}"]`).trigger('click')
+      const chosen = look(w)
+      expect(chosen.pressed).toEqual([label])
+      expect(chosen.grid).toContain(`[zoom:${zoom}]`)
+      // 表の高さは倍率で割って画面に収める
+      expect(chosen.grid).toContain(`[&_[data-testid=today-punch-scroll]]:max-h-[calc((100vh-10rem)/${zoom})]`)
+      // 横に並べる境目は 1536px だけ (1280px のクラスは残さない)
+      expect(chosen.grid).toContain('2xl:grid-cols-5')
+      expect([...chosen.grid, ...chosen.phone, ...chosen.punch].filter(c => c.startsWith('xl:'))).toEqual([])
+      expect(localStorage.getItem(SIZE_KEY)).toBe(key)
+      w.unmount()
+
+      const reopened = await mountSuspended(TenkoDeskView, { global: { stubs } })
+      expect(look(reopened)).toEqual(chosen)
+      await reopened.find('[data-testid="desk-text-size-standard"]').trigger('click')
+      expect(look(reopened).pressed).toEqual(['標準'])
+      expect([...look(reopened).grid].sort()).toEqual([...STANDARD_GRID].sort())
+      expect(localStorage.getItem(SIZE_KEY)).toBe('standard')
+      reopened.unmount()
+    }
+  })
+
   it('★ 昨日・今日の点呼履歴を運行者の通常点呼と同じ部品で、席の鍵・最小化できる形で出す', async () => {
     const w = await mountSuspended(TenkoDeskView, { global: { stubs } })
     const history = w.findComponent({ name: 'TodayPunchHistory' })
