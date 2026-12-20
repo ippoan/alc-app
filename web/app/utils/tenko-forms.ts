@@ -259,19 +259,21 @@ function colOf(ref: string): number {
   return n
 }
 
-/** 共有文字列 (sharedStrings.xml) の i 番目の文 */
-function sharedStrings(xml: string): string[] {
+/** 共有文字列 (sharedStrings.xml) の文の一覧。番号で引くので、空の `<si/>` も 1 つと数える */
+export function sharedStrings(xml: string): string[] {
   const out: string[] = []
-  for (const si of xml.matchAll(/<si>([\s\S]*?)<\/si>/g)) {
+  for (const si of xml.matchAll(/<si\s*\/>|<si>([\s\S]*?)<\/si>/g)) {
     // ふりがな (<rPh>) は除く
-    const body = si[1]!.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '')
+    const body = (si[1] ?? '').replace(/<rPh\b[\s\S]*?<\/rPh>/g, '')
     out.push([...body.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(m => m[1]).join(''))
   }
   return out
 }
 
-function unescapeXml(s: string): string {
-  return s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, '\'').replace(/&amp;/g, '&')
+/** 数の参照 (`&#10;`・`&#xA;`) は `&amp;` より先に戻す (`&amp;#10;` は `&#10;` という文) */
+export function unescapeXml(s: string): string {
+  return s.replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (_, hex, dec) => String.fromCodePoint(hex ? parseInt(hex, 16) : Number(dec)))
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, '\'').replace(/&amp;/g, '&')
 }
 
 const CELL_RE = (ref: string) => new RegExp(`<c r="${ref}"(?:\\s[^>]*?)?(?:/>|>[\\s\\S]*?</c>)`)

@@ -629,3 +629,8 @@ path = "app/composables/usePhoneCallRecorder.ts"
 [[files]]
 path = "app/composables/usePhoneHistoryRead.ts"
 branches = true
+
+# 点呼記録簿の Excel を読んで電話と照らし、時刻入りの写しを作る
+[[files]]
+path = "app/utils/tenko-sheet.ts"
+branches = true

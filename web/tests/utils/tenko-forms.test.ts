@@ -4,7 +4,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import {
   BROCHURE_FILENAME, BROCHURE_URL, DocxBody, TENKO_FORMS, TENKO_FORMS_RAW, bessi7OfficeName, buildFilingZip, buildFilledForm, deviceLabel, deviceNameOptions, fetchProductInfo, earliestStartDate, egovCells, egovChecks,
   egovOfficeRow, emptySettings, fillBessi7, fillDocx, fillEgovXlsx, latestFormPath,
-  reiwaDate, saveBytes, setXlsxCell, slashDate, xlsxCellText,
+  reiwaDate, saveBytes, setXlsxCell, sharedStrings, slashDate, xlsxCellText,
   type FilingRequest, type FilingSettings,
 } from '~/utils/tenko-forms'
 
@@ -130,6 +130,12 @@ describe('xlsx のセル', () => {
     expect(xlsxCellText(sheet, [], 'N10')).toBe('任意')
     expect(xlsxCellText(sheet, [], 'M8')).toBe('')
     expect(xlsxCellText(sheet, [], 'Z99')).toBe('')
+  })
+
+  it('★ 共有文字列は空の <si/> も 1 つと数え、ふりがなを混ぜない。数の参照は文字に戻す', () => {
+    const shared = sharedStrings('<sst><si><t>一</t></si><si/><si><r><t>架空</t></r><r><t>太郎</t></r><rPh sb="0" eb="2"><t>カクウ</t></rPh></si><si><t>12&#10;(3)&#x41;&amp;#10;</t></si></sst>')
+    expect(shared.slice(0, 3)).toEqual(['一', '', '架空太郎'])
+    expect(xlsxCellText('<c r="A1" t="s"><v>3</v></c>', shared, 'A1')).toBe('12\n(3)A&#10;')
   })
 
   it('在るセルは書式を残して置き換え、無いセルは列の順に足す', () => {
