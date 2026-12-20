@@ -1,6 +1,8 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "alc-app",
+	// *.workers.dev は WAF が効かないので開けない (env にも継承される)
+	"workers_dev": false,
 	"account_id": "24b45709d060d957340180e995f0d373",
 	"compatibility_date": "2025-07-15",
 	"main": ".output/server/index.mjs",
@@ -123,8 +125,7 @@
 		"NUXT_PUBLIC_AUTH_WORKER_URL": "https://auth.ippoan.org",
 		"NUXT_PUBLIC_SIGNALING_URL": "https://alc-signaling.ippoan.org",
 		// 打刻更新の購読 WS (cf-alc-recorder /watch-timecard、Refs ippoan/alc-app-s3#134)。
-		// recorder は custom domain を持たないので workers.dev をそのまま指す。
-		"NUXT_PUBLIC_RECORDER_URL": "https://alc-recorder.m-tama-ramu.workers.dev",
+		"NUXT_PUBLIC_RECORDER_URL": "https://alc-recorder.ippoan.org",
 		// 点呼の届出の「申請済みの控え」で e-Gov の状況を出すか (Refs ippoan/alc-app#676)。
 		// 本番のソフトウェア ID に戻り先 https://alc.ippoan.org/api/egov/callback を登録済み (2026-11-12)
 		"NUXT_PUBLIC_EGOV_LOGIN": "on"
