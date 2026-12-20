@@ -12,7 +12,7 @@
  * - 電話に一番近いデジタコの記録 (約 10 分おき) の住所と速度を、記録の時刻を添えて出す。押すと前後 1 時間の地図と表 (`PhoneCallPositions`)
  * - 携帯 (MAC アドレス) には、「携帯」の列を押して名前を付けられる
  */
-import type { PhoneCall, PhoneCallPhone, PhoneCallPosition } from '~/types'
+import type { PhoneCall, PhoneCallPhone } from '~/types'
 import { spacedAddress } from '~/utils/address'
 import { jstMonthDay } from '~/utils/jst'
 import { phoneReadText } from '~/utils/phone-bridge-frame'
@@ -213,10 +213,6 @@ function submitNaming() {
 
 /** 前後 1 時間の位置を開いている着信 */
 const positionsOf = ref<PhoneCall | null>(null)
-/** 電話の瞬間の位置ではないので、記録の時刻 (元が分まで) を必ず添える */
-function positionText(p: PhoneCallPosition): string {
-  return `${p.address ? spacedAddress(p.address) : '位置なし'}${p.speed === null ? '' : ` ${Math.round(p.speed)} km/h`} (${toInput(p.at).slice(11)} の記録)`
-}
 
 // --- 電話帳 ---
 
@@ -334,7 +330,8 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                 <p v-if="c.employee_name && c.caller_name" class="text-xs text-gray-500">{{ c.caller_name }}</p>
                 <p v-else-if="c.caller_name && c.book_name" class="text-xs text-gray-500" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
                 <p v-if="c.memo" class="text-xs text-gray-500 whitespace-pre-wrap break-words">{{ c.memo }}</p>
-                <button v-if="c.position" type="button" class="block text-left text-xs text-blue-700 hover:underline" title="電話に一番近いデジタコの記録 (約 10 分おき) です。押すと電話の前後 1 時間の記録を見られます" data-testid="phone-history-position" @click="positionsOf = c">{{ positionText(c.position) }}</button>
+                <!-- 電話の瞬間の位置ではないので、記録の時刻 (元が分まで) を必ず添える -->
+                <button v-if="c.position" type="button" class="block text-left text-xs text-blue-700 hover:underline" title="電話に一番近いデジタコの記録 (約 10 分おき) です。押すと電話の前後 1 時間の記録を見られます" data-testid="phone-history-position" @click="positionsOf = c">{{ c.position.address ? spacedAddress(c.position.address) : '位置なし' }} <SpeedBadge :speed="c.position.speed" /> ({{ toInput(c.position.at).slice(11) }} の記録)</button>
               </td>
               <td class="py-2 px-3 whitespace-normal">
                 <PhoneCallTenkoKinds :call="c" @saved="load" />
