@@ -70,6 +70,16 @@ describe('phone-bridge-frame', () => {
     for (const s of ['', '2026-12-20,03', '20261399T160336,03']) expect(read(1, s)).toBeNull()
   })
 
+  it('★ 着信履歴の連絡先の名前: 新しい形は番号と名前を分け、古い形・空は名前を付けない', () => {
+    const read = (s: string) => readHistory(bytes(Uint8Array.of(1, 2, 0, 0, 0, 0, 0x0A), s))?.item
+    expect(read('20261220T160336,09012345678')).not.toHaveProperty('contact_name')
+    expect(read('20261220T160336,09012345678,山田 太郎')).toMatchObject({ caller_number: '09012345678', contact_name: '山田 太郎' })
+    expect(read('20261220T160336,09012345678, 田中2号-車 ')).toMatchObject({ caller_number: '09012345678', contact_name: '田中2号-車' })
+    expect(read('20261220T160336,09012345678,')).not.toHaveProperty('contact_name')
+    expect(read('20261220T160336,09012345678,  ')).not.toHaveProperty('contact_name')
+    expect(read(`20261220T160336,,${'名'.repeat(101)}`)).toMatchObject({ caller_number: null, contact_name: '名'.repeat(100) })
+  })
+
   it('携帯の MAC の並びと、命令に付ける 6 バイト', () => {
     expect(readMacs(Uint8Array.of(2, 0, 0, 0, 0, 0x0A, 2, 0, 0, 0, 0, 0x0B, 9))).toEqual(['02:00:00:00:00:0a', '02:00:00:00:00:0b'])
     expect(macBytes('02:00:00:00:00:0a')).toEqual([2, 0, 0, 0, 0, 0x0A])

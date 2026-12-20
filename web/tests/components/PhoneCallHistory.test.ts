@@ -172,6 +172,19 @@ describe('PhoneCallHistory', () => {
     expect(h.list).toHaveBeenCalledTimes(loads + 1)
   })
 
+  it('★ 「電話帳に登録」の名前の初期値は、無ければ携帯の連絡先の名前 (行には出さない)', async () => {
+    await mount([call({ phone_contact_name: '架空 携帯' }), call({ id: 'c2', caller_name: '架空 商店', phone_contact_name: '架空 携帯' })])
+    expect(w.text()).not.toContain('架空 携帯')
+    const modal = () => w.findComponent(PhoneBookModal)
+    const adds = w.findAll('[data-testid="phone-history-book-add"]')
+    await adds[0]!.trigger('click')
+    expect(modal().props('initial')).toEqual({ number: '0300000000', name: '架空 携帯' })
+    modal().vm.$emit('close')
+    await nextTick()
+    await adds[1]!.trigger('click')
+    expect(modal().props('initial')).toEqual({ number: '0300000000', name: '架空 商店' })
+  })
+
   it('★ 始業・中間・終業の印を行で付けたら、着信を読み直す', async () => {
     await mount([call({ tenko_kinds: [] })])
     await find('phone-kind-mid').trigger('click')
