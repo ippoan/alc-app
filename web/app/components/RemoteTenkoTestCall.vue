@@ -21,6 +21,7 @@ import { createTestCallStream, seatTestRoomId, type TestCallKind, type TestCallS
 
 const config = useRuntimeConfig()
 const webRtc = useWebRtc('device')
+const { getSignalingToken } = useSignalingToken()
 
 /** 宛先の候補 = 運行管理者席の鍵 (受け画面は同じ鍵の ID `alarm-<指紋>` を名乗る) */
 const seats = ref<TestCallSeat[]>([])
@@ -109,7 +110,8 @@ async function start() {
   try {
     // 営業所の点呼端末 (先頭の 1 台) を名乗る。受け画面はその端末に結び付いた監視カメラを出す
     const siteDeviceId = offices.value.find(o => o.id === officeId.value)?.device_ids[0]
-    await webRtc.connect(wsUrl, id, 'room', undefined, siteDeviceId)
+    // 発信するのはログイン済みのシステム管理者 (この PC の端末の鍵ではなく)
+    await webRtc.connect(wsUrl, id, 'room', await getSignalingToken('admin') ?? undefined, siteDeviceId)
     await webRtc.startStreaming(opened.stream)
     stopStream = opened.stop
     seatName.value = seats.value.find(s => seatIdOf(s) === seatId.value)!.label ?? '名前なし'

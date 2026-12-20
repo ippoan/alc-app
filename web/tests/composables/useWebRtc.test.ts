@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { withSetup } from '../helpers/with-setup'
 import { devDeviceJwt } from '../helpers/dummy-jwt'
+import { SIGNALING_TOKEN_UNAVAILABLE_MESSAGE } from '~/composables/useSignalingToken'
 import { useWebRtc, SIGNALING_REJECTED_MESSAGE, SHARE_IMAGE_MAX_CHARS } from '~/composables/useWebRtc'
 import {
   DEV_SIGNALING_TOKEN_UNAVAILABLE_MESSAGE, noteDeviceToken, type DeviceTokenKind,
@@ -19,6 +20,9 @@ const tokenMocks = vi.hoisted(() => ({
 mockNuxtImport('useDeviceToken', () => tokenMocks.useDeviceToken)
 mockNuxtImport('useBpStationDeviceToken', () => tokenMocks.useBpStationDeviceToken)
 mockNuxtImport('useManagerDeviceToken', () => tokenMocks.useManagerDeviceToken)
+// 印の無い端末の鍵 (選び方は useSignalingToken.test.ts)
+const signaling = vi.hoisted(() => ({ login: 'login.jwt' as string | null, get: vi.fn() }))
+mockNuxtImport('useSignalingToken', () => () => ({ loginToken: () => signaling.login, getSignalingToken: signaling.get }))
 
 // --- Mock WebSocket ---
 let wsInstances: MockWebSocket[] = []
@@ -177,6 +181,8 @@ describe('useWebRtc', () => {
     tokenMocks.useBpStationDeviceToken.mockReturnValue({ getBpStationJwt: tokenMocks.getBpStationJwt })
     tokenMocks.useManagerDeviceToken.mockReturnValue({ getManagerJwt: tokenMocks.getManagerJwt })
     camIce.fetch.mockResolvedValue([])
+    signaling.login = 'login.jwt'
+    signaling.get.mockResolvedValue('key.jwt')
   })
 
   afterEach(() => {
@@ -200,7 +206,7 @@ describe('useWebRtc', () => {
 
     await rtc.connect('wss://sig.example.com', 'room-1')
     const ws = getWs()
-    expect(ws.url).toBe('wss://sig.example.com/room/room-1?role=device')
+    expect(ws.url).toBe('wss://sig.example.com/room/room-1?role=device&token=key.jwt')
 
     // onopen 発火
     ws.onopen?.()
@@ -641,10 +647,10 @@ describe('useWebRtc', () => {
     expect(getWs().url).toBe('wss://sig.example.com/room/room-1?role=device&token=tok')
   })
 
-  it('connect: 鍵を持たない送る側 (テスト着信) は &device_id= で端末 ID を名乗れる', async () => {
+  it('connect: 端末の鍵でない送る側 (テスト着信) は &device_id= で端末 ID を名乗れる', async () => {
     const rtc = useWebRtc('device')
     await rtc.connect('wss://sig.example.com', 'room-1', 'room', undefined, 'alarm:abc')
-    expect(getWs().url).toBe('wss://sig.example.com/room/room-1?role=device&device_id=alarm%3Aabc')
+    expect(getWs().url).toBe('wss://sig.example.com/room/room-1?role=device&token=key.jwt&device_id=alarm%3Aabc')
   })
 
   it('peer_joined (role=device, device_id) → peerDeviceId に出る。peer_left・disconnect で null に戻る', async () => {
@@ -1654,31 +1660,29 @@ describe('useWebRtc', () => {
 
   // --- dev端末の区別 (Refs ippoan/alc-app#387) ---
 
-  describe('dev の印が無い端末・席は今までどおり', () => {
-    it.each(['device', 'admin'] as const)(
-      '★ %s: connect() を待たずに呼んだ直後に、token なしの WebSocket と peer connection ができている',
-      (role) => {
-        const rtc = useWebRtc(role)
-
-        // await しない = 同期の流れの中で作られる (変更前と同じ。待ちを 1 つも足していない)
-        void rtc.connect('wss://sig.example.com', 'room-1')
-
-        expect(wsInstances).toHaveLength(1)
-        expect(pcInstances).toHaveLength(1)
-        expect(getWs().url).toBe(`wss://sig.example.com/room/room-1?role=${role}`)
-        expectNoTokenComposables()
-      },
-    )
-
-    it('admin: 印がキオスク・測定台にしか無ければ token を付けない (運行管理者席の鍵だけを見る)', () => {
-      markDev('kiosk', 'bp-station')
-      const rtc = useWebRtc('admin')
-
-      void rtc.connect('wss://sig.example.com', 'room-1')
-
-      expect(wsInstances).toHaveLength(1)
-      expect(getWs().url).toBe('wss://sig.example.com/room/room-1?role=admin')
+  describe('dev の印が無い端末・席 (鍵の無い接続は signaling が断る)', () => {
+    it('★ admin: ログイン済みなら待たずに、その鍵を付けて繋ぐ', () => {
+      markDev('kiosk', 'bp-station') // 見るのは運行管理者席の印だけ
+      void useWebRtc('admin').connect('wss://sig.example.com', 'room-1')
+      expect(pcInstances).toHaveLength(1)
+      expect(getWs().url).toBe('wss://sig.example.com/room/room-1?role=admin&token=login.jwt')
+      expect(signaling.get).not.toHaveBeenCalled()
       expectNoTokenComposables()
+    })
+
+    it.each(['device', 'admin'] as const)('★ %s: 端末の鍵を取ってから繋ぐ', async (role) => {
+      signaling.login = null
+      await useWebRtc(role).connect('wss://sig.example.com', 'room-1')
+      expect(signaling.get).toHaveBeenCalledWith(role)
+      expect(getWs().url).toBe(`wss://sig.example.com/room/room-1?role=${role}&token=key.jwt`)
+    })
+
+    it('★ 鍵が取れなければ繋がず、理由を出して失敗する', async () => {
+      signaling.get.mockResolvedValue(null)
+      const rtc = useWebRtc('device')
+      await expect(rtc.connect('wss://sig.example.com', 'room-1')).rejects.toThrow(SIGNALING_TOKEN_UNAVAILABLE_MESSAGE)
+      expect([wsInstances.length, pcInstances.length]).toEqual([0, 0])
+      expect(rtc.error.value).toBe(SIGNALING_TOKEN_UNAVAILABLE_MESSAGE)
     })
   })
 

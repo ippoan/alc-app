@@ -116,6 +116,12 @@ function setDevMark(kind: DeviceTokenKind, dev: boolean): void {
   window.dispatchEvent(new Event(DEV_DEVICE_MARK_EVENT))
 }
 
+/** トークンの期限 (epoch ms)。読めなければ null (署名は見ない) */
+export function jwtExpMs(token: string): number | null {
+  const payload = decodeJwtPayloadFromToken(token) as { exp?: unknown } | null
+  return typeof payload?.exp === 'number' ? payload.exp * 1000 : null
+}
+
 /** 端末のトークンの payload に `dev_device === true` があるか (署名は見ない)。 */
 export function isDevDeviceToken(token: string | null | undefined): boolean {
   if (!token) return false

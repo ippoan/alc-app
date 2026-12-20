@@ -1,5 +1,6 @@
 import type { SignalingInMessage, SignalingOutMessage } from '~/types'
 import type { DeviceTokenKind } from '~/utils/token-selection'
+import { SIGNALING_TOKEN_UNAVAILABLE_MESSAGE } from '~/composables/useSignalingToken'
 import { fetchCamIceServers } from '~/utils/cam-ice-servers'
 import { isRemotePointer, type RemotePointer } from '~/utils/remote-pointer'
 import {
@@ -146,6 +147,8 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
       { urls: 'stun:stun1.l.google.com:19302' },
     ],
   }
+
+  const signalingToken = useSignalingToken()
 
   const log = (...args: unknown[]) => console.log(`[useWebRtc:${role}]`, ...args)
 
@@ -508,8 +511,8 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
    * **dev端末 (端末の鍵に dev の印がある) が `/room` に繋ぐときだけ**、端末の鍵のトークンを
    * 取って `token` として付ける (Refs ippoan/alc-app#387)。取れなければ接続しない
    * (fail-closed) — token なしで繋ぐと部屋が本番の側に登録されるため。
-   * 印が無い端末・`cam-room`・token を明示した呼び出しは、この分岐に入らず今までどおり
-   * (WebSocket は connect() の同期の流れの中で作られる)。
+   * 印が無い端末は `useSignalingToken` が選んだ鍵を付ける。signaling は鍵の無い接続を断るので、こちらも取れなければ
+   * 接続しない。`cam-room` と token を明示した呼び出しは、この分岐に入らない。
    *
    * 遠隔点呼の kiosk は端末の鍵を `token` に渡す。signaling は鍵の sub (`alarm:<fingerprint>`) を
    * admin への `peer_joined` の `device_id` に載せ、管理者画面がその端末の拠点カメラを引く。
@@ -529,15 +532,18 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     const generation = ++connectGeneration
 
     const devKind = path === 'room' && !token ? DEV_KINDS[role].find(isDevDevice) : undefined
-    if (devKind) {
+    if (path === 'room' && !token && !devKind && role === 'admin') token = signalingToken.loginToken() ?? undefined
+    if (path === 'room' && !token) {
       // peer connection を作る前に取る — 取れなかったときに何も残さないため
       try {
-        token = await devSignalingToken(DEV_TOKEN_GETTERS[devKind]())
+        if (devKind) token = await devSignalingToken(DEV_TOKEN_GETTERS[devKind]())
+        else token = await signalingToken.getSignalingToken(role) ?? undefined
+        if (!token) throw new Error(SIGNALING_TOKEN_UNAVAILABLE_MESSAGE)
       }
       catch (e) {
         if (generation !== connectGeneration) return
         disconnect()
-        error.value = DEV_SIGNALING_TOKEN_UNAVAILABLE_MESSAGE
+        error.value = devKind ? DEV_SIGNALING_TOKEN_UNAVAILABLE_MESSAGE : SIGNALING_TOKEN_UNAVAILABLE_MESSAGE
         throw e
       }
       // 待つあいだに disconnect() か次の connect() が来ていたら、こちらは何もしない

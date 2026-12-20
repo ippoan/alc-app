@@ -51,6 +51,9 @@ export function usePhoneBridgeRelay(): void {
   const serial = usePhoneBridgeSerial()
   const audio = usePhoneBridgeAudio(samples => serial.sendAudio(floatToPcm(samples)))
   const webRtc = useWebRtc('device', { chat: true })
+  const { getSignalingToken } = useSignalingToken()
+  /** 部屋に入った鍵 (一覧から消すときにも使う) */
+  let roomToken: string | null = null
   /** こちらから応答を送った通話か */
   let answered = false
   let repickTimer: ReturnType<typeof setTimeout> | null = null
@@ -68,8 +71,10 @@ export function usePhoneBridgeRelay(): void {
     error.value = null
     try {
       const stream = await audio.start()
+      // 携帯をつなぐのは運行管理者の PC なので、キオスクの鍵より席の鍵とログインを先に使う
+      roomToken = await getSignalingToken('admin')
       if (roomId.value !== id) return
-      await webRtc.connect(wsUrl, id)
+      await webRtc.connect(wsUrl, id, 'room', roomToken ?? undefined)
       if (roomId.value !== id) return
       await webRtc.startStreaming(stream)
     }
@@ -124,7 +129,7 @@ export function usePhoneBridgeRelay(): void {
       answered = true
       void serial.answer()
     }
-    void fetch(`${httpUrl}/active-rooms/${roomId.value}`, { method: 'DELETE' }).catch(() => {})
+    void fetch(`${httpUrl}/active-rooms/${roomId.value}?token=${encodeURIComponent(roomToken ?? '')}`, { method: 'DELETE' }).catch(() => {})
   })
 
   watch(webRtc.isPeerConnected, (connected, was) => {

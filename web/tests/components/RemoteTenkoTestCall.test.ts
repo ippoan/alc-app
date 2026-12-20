@@ -16,6 +16,8 @@ const rtcState = {
   isPeerConnected: ref(false),
   remoteStream: ref<MediaStream | null>(null),
 }
+const signalingToken = vi.hoisted(() => vi.fn(async (): Promise<string | null> => 'login.jwt'))
+mockNuxtImport('useSignalingToken', () => () => ({ getSignalingToken: signalingToken }))
 mockNuxtImport('useWebRtc', () => () => ({ ...rtc, ...rtcState }))
 
 const api = vi.hoisted(() => ({ listCamHostKeys: vi.fn(), getTenkoOffices: vi.fn() }))
@@ -82,7 +84,7 @@ describe('RemoteTenkoTestCall', () => {
     const w = await mountReady()
     await startCall(w)
 
-    expect(rtc.connect).toHaveBeenCalledWith('ws://localhost:8787', 'seat-test-alarm-0123456789abcdef_r', 'room', undefined, undefined)
+    expect(rtc.connect).toHaveBeenCalledWith('ws://localhost:8787', 'seat-test-alarm-0123456789abcdef_r', 'room', 'login.jwt', undefined)
     expect(rtc.startStreaming).toHaveBeenCalledWith(streamUtil.stream)
     expect(w.text()).toContain('seat-test-alarm-0123456789abcdef_r')
     expect(find(w, 'test-call-status').text()).toBe('接続中...')
@@ -167,7 +169,7 @@ describe('RemoteTenkoTestCall', () => {
     expect(find(w, 'test-call-office').findAll('option').map(o => o.text())).toEqual(['出さない', '大石運輸倉庫 本社営業所', '北九州'])
     await find(w, 'test-call-office').setValue('o-1')
     await startCall(w)
-    expect(rtc.connect).toHaveBeenCalledWith('ws://localhost:8787', 'seat-test-alarm-0123456789abcdef_r', 'room', undefined, 'alarm:aaaa')
+    expect(rtc.connect).toHaveBeenCalledWith('ws://localhost:8787', 'seat-test-alarm-0123456789abcdef_r', 'room', 'login.jwt', 'alarm:aaaa')
   })
 
   it('営業所を読めなくても発信できる (拠点カメラの候補が無いだけ)', async () => {
