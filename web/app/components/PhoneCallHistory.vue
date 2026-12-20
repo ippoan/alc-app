@@ -244,7 +244,10 @@ function selectRow(c: PhoneCall, e: MouseEvent) {
   if (e.detail > 0 || !(e.target as Element).closest('button')) tableBox.value!.focus({ preventScroll: true })
 }
 
-/** 選択を前・次の行へ動かし、見出しの下に隠れない所まで表だけをスクロールする (`scrollIntoView` は画面ごと動かす) */
+/** 選んだ行と画面の端の間に空ける幅 (px)。右下に固定の版の表示に隠れない高さ */
+const ROW_MARGIN = 32
+
+/** 選択を前・次の行へ動かし、見える所までスクロールする。先に表の枠の中を (見出しの下に隠れない所まで)、枠ごと画面の外なら続けて画面を動かす */
 function moveSelection(step: number) {
   const index = calls.value.findIndex(c => c.id === selected.value)
   const next = Math.min(Math.max(index + step, 0), calls.value.length - 1)
@@ -254,6 +257,11 @@ function moveSelection(step: number) {
   const top = row.offsetTop - box.querySelector('thead')!.offsetHeight
   const bottom = row.offsetTop + row.offsetHeight - box.clientHeight
   box.scrollTop = Math.min(Math.max(box.scrollTop, bottom), top)
+  row.scrollIntoView({ block: 'nearest' })
+  // 端に張り付いたら余白の分だけ動かす (`scroll-margin` は、枠からはみ出す分をブラウザが切り捨てる)
+  const rect = row.getBoundingClientRect()
+  const over = Math.max(rect.bottom + ROW_MARGIN - window.innerHeight, 0) || Math.min(rect.top - ROW_MARGIN, 0)
+  if (over) window.scrollBy(0, over)
 }
 
 function onTableKeydown(e: KeyboardEvent) {

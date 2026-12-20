@@ -191,7 +191,7 @@ describe('PhoneCallHistory', () => {
     expect(selectedRows()).toEqual([0])
   })
 
-  it('★ 見出しの下・枠の外に隠れる行へ動いたら、表だけを見える所までスクロールする', async () => {
+  it('★ 見出しの下・枠の外に隠れる行へ動いたら、枠の中を見える所までスクロールし、続けて画面も動かす (端に余白を空ける)', async () => {
     await mountTable(list(6))
     const size = (el: Element, sizes: Record<string, number>) => {
       for (const [k, value] of Object.entries(sizes)) Object.defineProperty(el, k, { value, configurable: true })
@@ -200,17 +200,37 @@ describe('PhoneCallHistory', () => {
     size(box(), { clientHeight: 100 })
     size(box().querySelector('thead')!, { offsetHeight: 20 })
     rows().forEach((r, i) => size(r.element, { offsetTop: 20 + i * 30, offsetHeight: 30 }))
+    const shown: [number, number][] = []
+    let rect = { top: 100, bottom: 130 }
+    rows().forEach((r, i) => Object.assign(r.element, {
+      scrollIntoView: (arg: unknown) => { expect(arg).toEqual({ block: 'nearest' }); shown.push([i, box().scrollTop]) },
+      getBoundingClientRect: () => rect,
+    }))
+    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
     await clickOn(rows()[0]!.element)
+    expect(shown).toEqual([])
     const tops: number[] = []
     for (const code of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowUp', 'ArrowUp']) {
       await press(code)
       tops.push(box().scrollTop)
     }
     expect(tops).toEqual([0, 10, 40, 40, 30, 0])
+    expect(shown).toEqual([[1, 0], [2, 10], [3, 40], [2, 40], [1, 30], [0, 0]])
+    // 余裕を持って見えていれば、画面は動かさない
+    expect(scrollBy).not.toHaveBeenCalled()
+    // 画面の端に張り付いた行は、32px の余白が空くまで動かす
+    const height = window.innerHeight
+    for (const [at, by] of [[{ top: height - 30, bottom: height }, 32], [{ top: 0, bottom: 30 }, -32], [{ top: 32, bottom: 62 }, null], [{ top: height - 62, bottom: height - 32 }, null]] as const) {
+      scrollBy.mockClear()
+      rect = at
+      await press('ArrowDown')
+      expect(scrollBy.mock.calls).toEqual(by === null ? [] : [[0, by]])
+    }
+    scrollBy.mockRestore()
   })
 
   it('★ S・D・F で始業・中間・終業を付け外しし、保存を待たずに次の行へ移る。日本語入力でも効く。最後の行ではそのまま', async () => {
-    await mountTable(list(3, [[], ['mid']]))
+    await mountTable(list(3, [[], ['mid'], ['pre', 'mid']]))
     await clickOn(rows()[0]!.element)
     h.save.mockReturnValue(new Promise(() => {}))
     await press('KeyS', { key: 'Process' })
