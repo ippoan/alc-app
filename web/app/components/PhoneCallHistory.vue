@@ -8,7 +8,7 @@
  */
 import type { PhoneCall, PhoneCallPhone } from '~/types'
 import { jstMonthDay } from '~/utils/jst'
-import { deletePhoneCall, listPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
+import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, deletePhoneCall, listPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
 
 const LIMIT = 200
 /** ほかの席・別の PC で残った分を拾う間隔 */
@@ -20,6 +20,8 @@ const calls = ref<PhoneCall[]>([])
 const phones = ref<PhoneCallPhone[]>([])
 const loaded = ref(false)
 const error = ref<string | null>(null)
+/** 席の鍵もログインも無い PC。直し方は同じ画面の上の欄に出るので、ここでは警告しない (2026-12-20 ユーザー指示) */
+const noKey = ref(false)
 const collapsed = ref(false)
 
 let seq = 0
@@ -32,9 +34,12 @@ async function load() {
     phones.value = res.phones
     loaded.value = true
     error.value = null
+    noKey.value = false
   }
   catch (e) {
-    if (mine === seq) error.value = `着信履歴を読めませんでした: ${(e as Error).message}`
+    if (mine !== seq) return
+    noKey.value = (e as Error).message === MANAGER_DEVICE_AUTH_FAILED_MESSAGE
+    error.value = noKey.value ? null : `着信履歴を読めませんでした: ${(e as Error).message}`
   }
 }
 
@@ -198,7 +203,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null)
         </div>
       </form>
 
-      <p v-if="calls.length === 0" class="px-4 py-6 text-center text-sm text-gray-400" data-testid="phone-history-empty">{{ loaded ? '着信はまだありません' : error ? '' : '読み込み中…' }}</p>
+      <p v-if="calls.length === 0" class="px-4 py-6 text-center text-sm text-gray-400" data-testid="phone-history-empty">{{ loaded ? '着信はまだありません' : error ? '' : noKey ? 'この PC では表示できません' : '読み込み中…' }}</p>
       <div v-else class="max-h-96 overflow-auto">
         <table class="w-full text-sm whitespace-nowrap">
           <thead class="sticky top-0 bg-white">
