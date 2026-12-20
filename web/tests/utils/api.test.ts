@@ -160,7 +160,7 @@ import {
   getTenkoOfficesForSeat,
   recordSeatManagerChange,
   listPhoneCalls, putPhoneCall, sendPhoneHistory, relinkPhoneCalls, savePhoneCall, deletePhoneCall, setPhoneName,
-  cleanPhoneNumber, listPhoneCallPositions, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry, listOfficeShortNames, saveOfficeShortName,
+  cleanPhoneNumber, listPhoneCallPositions, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry, listOfficeShortNames, saveOfficeShortName, lookupMeasurementMarks, saveMeasurementMark,
   listSeatManagerChanges,
   createTenkoOffice,
   updateTenkoOffice,
@@ -4354,6 +4354,8 @@ describe.skipIf(isLive)('点呼の営業所', () => {
       [() => listPhoneBook(), 'phone-calls/phone-book', undefined, undefined],
       [() => savePhoneBookEntry('0300000000', '架空商店'), 'phone-calls/phone-book', 'POST', { number: '0300000000', name: '架空商店' }],
       [() => deletePhoneBookEntry('b1'), 'phone-calls/phone-book/b1', 'DELETE', undefined],
+      [() => lookupMeasurementMarks({ from: 'a', to: 'b', rows: [{ employee_code: '9001', measured_at: 'a' }] }), 'measurement-marks/lookup', 'POST', { from: 'a', to: 'b', rows: [{ employee_code: '9001', measured_at: 'a' }] }],
+      [() => saveMeasurementMark({ source: 'session', ref: 's1', employee_code: null, measured_at: 'a', tenko_kinds: ['pre'] }), 'measurement-marks', 'PUT', { source: 'session', ref: 's1', employee_code: null, measured_at: 'a', tenko_kinds: ['pre'] }],
       [() => listOfficeShortNames(), 'office-short-names', undefined, undefined],
       [() => saveOfficeShortName({ source: 'ichiban_dept', code: '001' }, '本'), 'office-short-names', 'PUT', { source: 'ichiban_dept', code: '001', short_name: '本' }],
     ]

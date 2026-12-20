@@ -57,6 +57,9 @@ export function legacyAlcCell(row: LegacyAlcRow, index: number): string {
 
 const kindOf = (code: string | undefined, kind: string) => (code === INSPECTION_CODE ? KIND_INSPECTION : kind)
 
+/** 毎週の点検の測定か (人の測定ではない) */
+export const isLegacyInspection = (row: LegacyAlcRow) => legacyAlcCell(row, KIND_COLUMN) === KIND_INSPECTION
+
 /** 旧検知機の PC 1 台の返事。`done: false` は「読み始めた」 */
 export type LegacyAlcReply =
   | { done: false }
@@ -108,7 +111,7 @@ export function splitCsvLine(line: string): string[] {
 }
 
 /** アルコール値を小数 3 桁にそろえる (`.062` → `0.062`)。桁が落ちる値・数値でない値は丸めない (0 に見せない) */
-function formatAlcohol(value: string): string {
+export function formatAlcohol(value: string): string {
   const n = Number(value)
   if (value === '' || !Number.isFinite(n)) return value
   const fixed = n.toFixed(3)

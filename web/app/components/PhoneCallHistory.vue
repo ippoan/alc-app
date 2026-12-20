@@ -15,12 +15,15 @@
  * - 行を押して選ぶと、↑↓ で選択が動き、S・D・F で始業・中間・終業の印を付けて次の行へ移り、A で位置の窓を開け閉めする (表の中に focus が在るときだけ)
  * - 電話に一番近いデジタコの記録 (約 10 分おき) の住所と速度を、記録の時刻を添えて出す。押すと前後 1 時間の地図と表 (`PhoneCallPositions`)
  * - 携帯 (MAC アドレス) には、「携帯」の列を押して名前を付けられる
+ * - 「検知器」を押すと、検知器の測定 (旧検知機と新しい検知器) を時刻の順に混ぜて出す (`useMeasureRows`。この PC が覚える)。
+ *   印・絞り込み・並べ替えは着信と同じ。編集・削除・何回目かは着信だけ
  */
 import type { ComponentPublicInstance } from 'vue'
 import type { PhoneCall, PhoneCallPhone, PhoneCallTenkoKind } from '~/types'
 import { dayLineClass } from '~/utils/day-line'
 import { jstMonthDay } from '~/utils/jst'
 import { phoneReadText } from '~/utils/phone-bridge-frame'
+import { isMeasure, type MeasureRow } from '~/utils/measure-rows'
 import { callName, callerKey, nthCallsOfDay, sortByCaller } from '~/utils/phone-call-nth'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, cleanPhoneNumber, deletePhoneCall, listPhoneCalls, relinkPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
 
@@ -93,17 +96,43 @@ async function load() {
   }
 }
 
+// --- 検知器の測定 ---
+
+const MEASURES_KEY = 'alc-phone-history-measures'
+/** 検知器の測定を混ぜるか */
+const measuresOn = ref(localStorage.getItem(MEASURES_KEY) === '1')
+const HOUR_MS = 60 * 60_000
+/** 測定を混ぜるのは、一番古い着信から今まで (7 日まで。着信が無ければ 7 日)。終わりは時計のずれの分だけ先にする */
+const measures = useMeasureRows(measuresOn, () => {
+  const now = Date.now()
+  const week = now - 7 * 24 * HOUR_MS
+  const oldest = calls.value.at(-1)
+  return { from: new Date(oldest ? Math.max(Date.parse(oldest.started_at), week) : week).toISOString(), to: new Date(now + HOUR_MS).toISOString() }
+})
+const { rows: measureRows, error: measureError, legacyError, legacyLoading, legacyPartial } = measures
+
+function toggleMeasures() {
+  measuresOn.value = !measuresOn.value
+  localStorage.setItem(MEASURES_KEY, measuresOn.value ? '1' : '0')
+  void measures.refresh()
+}
+
+async function loadAll() {
+  await load()
+  await measures.refresh()
+}
+
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
-  void load()
-  timer = setInterval(() => void load(), RELOAD_MS)
+  void loadAll()
+  timer = setInterval(() => void loadAll(), RELOAD_MS)
 })
 onUnmounted(() => {
   seq++
   clearInterval(timer)
 })
 // この PC で着信が残ったとき・席の鍵が取れるようになったときは、待たずに読み直す
-watch([usePhoneCallChanges(), useManagerDeviceToken().managerJwtRecoveredCount], () => void load())
+watch([usePhoneCallChanges(), useManagerDeviceToken().managerJwtRecoveredCount], () => void loadAll())
 
 // --- 表示 ---
 
@@ -145,13 +174,17 @@ const phoneColor = (mac: string) => PHONE_COLORS[colored.value.indexOf(mac) % PH
 
 /** 名前を押した着信の id。人の見分けでなく id を持つ (読み直しで番号に社員が結び付いても、同じ人を指し続ける) */
 const onlyId = ref<string | null>(null)
+/** 着信と、混ぜている測定 (新しい順。同じ時刻なら着信が上) */
+const all = computed<(PhoneCall | MeasureRow)[]>(() => measureRows.value.length
+  ? [...calls.value, ...measureRows.value].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
+  : calls.value)
 /** 絞っている人の着信。押した着信が消えた・番号が無くなったときは絞っていない */
-const only = computed(() => calls.value.find(c => c.id === onlyId.value && callerKey(c)))
+const only = computed(() => all.value.find(c => c.id === onlyId.value && callerKey(c)))
 const sort = ref<{ by: 'time' | 'caller', descending: boolean }>({ by: 'time', descending: true })
-/** 表に出す着信 (`calls` は新しい順) */
+/** 表に出す行 (`all` は新しい順) */
 const shown = computed(() => {
   const key = only.value && callerKey(only.value)
-  const list = key ? calls.value.filter(c => callerKey(c) === key) : calls.value
+  const list = key ? all.value.filter(c => callerKey(c) === key) : all.value
   if (sort.value.by === 'caller') return sortByCaller(list, sort.value.descending)
   return sort.value.descending ? list : [...list].reverse()
 })
@@ -170,8 +203,13 @@ function nameButton(c: PhoneCall) {
     'type': 'button',
     'class': 'text-left hover:underline',
     'data-testid': 'phone-history-only',
-    'onClick': () => rearrange(() => { onlyId.value = only.value ? null : c.id }),
+    'onClick': () => filterBy(c),
   }
+}
+
+/** 絞っていなければその人に絞り、絞っていれば戻す */
+function filterBy(c: PhoneCall | MeasureRow) {
+  void rearrange(() => { onlyId.value = only.value ? null : c.id })
 }
 
 function showAll() {
@@ -284,13 +322,13 @@ const KIND_KEYS: Record<string, PhoneCallTenkoKind> = { KeyS: 'pre', KeyD: 'mid'
 const MOVE_KEYS: Record<string, number> = { ArrowUp: -1, ArrowDown: 1 }
 
 /** 印を持つサーバーの応答か (古いサーバーでは選ばせない) */
-const markable = computed(() => calls.value.some(c => c.tenko_kinds))
+const markable = computed(() => all.value.some(c => c.tenko_kinds))
 /** 選んだ着信の id (読み直しで行がずれても、同じ着信を指す) */
 const selected = ref<string | null>(null)
 const tableBox = ref<HTMLElement | null>(null)
-const kindButtons = ref<(ComponentPublicInstance<{ call: PhoneCall }> & { press: (kind: PhoneCallTenkoKind) => boolean })[]>([])
+const kindButtons = ref<(ComponentPublicInstance<{ call: PhoneCall | MeasureRow }> & { press: (kind: PhoneCallTenkoKind) => boolean })[]>([])
 
-function selectRow(c: PhoneCall, e: MouseEvent) {
+function selectRow(c: PhoneCall | MeasureRow, e: MouseEvent) {
   if (!markable.value) return
   selected.value = c.id
   // 行の中のボタンは保存の途中に押せなくなって focus を失うので、表へ移す。キーで押したボタン (detail = 0) からは奪わない
@@ -340,7 +378,7 @@ function onTableKeydown(e: KeyboardEvent) {
   }
   else if (e.code === 'KeyA' && !e.repeat) {
     const call = shown.value.find(c => c.id === selected.value)
-    if (!call?.position) return
+    if (!call?.position || isMeasure(call)) return
     // 同じ 1 回の A を、開いた窓に閉じる合図と取らせない
     e.preventDefault()
     positionsOf.value = call
@@ -360,9 +398,11 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
 <template>
   <div class="bg-white rounded-2xl shadow-sm border overflow-hidden" :data-collapsed="collapsed" data-testid="phone-history">
     <div class="px-4 py-3 bg-gray-50 flex items-center justify-between gap-2" :class="{ 'border-b': !collapsed }">
-      <h2 class="text-sm font-medium text-gray-600">電話の着信履歴</h2>
+      <h2 class="shrink-0 text-sm font-medium text-gray-600">電話の着信履歴</h2>
       <div class="flex flex-wrap justify-end gap-2 text-xs">
         <template v-if="!collapsed && !form">
+          <button class="px-2 py-1 rounded border" :class="measuresOn ? 'border-blue-600 bg-blue-600 text-white' : 'hover:bg-gray-100'" :aria-pressed="measuresOn" title="検知器の測定を、着信と一緒に時刻の順に出します" data-testid="phone-measures-toggle" @click="toggleMeasures">検知器</button>
+          <button v-if="measuresOn" class="px-2 py-1 rounded border hover:bg-gray-100 disabled:opacity-50" :disabled="legacyLoading" data-testid="phone-measures-update" @click="measures.update()">{{ legacyLoading ? '旧検知機を読み込み中…' : '検知器を更新' }}</button>
           <button class="px-2 py-1 rounded border hover:bg-gray-100" data-testid="phone-book-open" @click="book = {}">電話帳</button>
           <button class="px-2 py-1 rounded border hover:bg-gray-100" data-testid="office-short-open" @click="officesOpen = true">営業所の略称</button>
           <button class="px-2 py-1 rounded border hover:bg-gray-100 disabled:opacity-50" :disabled="relinking" data-testid="phone-relink" @click="relink">{{ relinking ? '取り直し中…' : '名前を取り直す' }}</button>
@@ -396,6 +436,11 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
       <p v-if="relinkMessage" class="px-4 py-2 text-xs text-gray-600 border-b" data-testid="phone-relink-message">{{ relinkMessage }}</p>
       <p v-if="readMessage" class="px-4 py-2 text-xs text-gray-600 border-b" data-testid="phone-read-message">{{ readMessage }}</p>
       <p v-if="error" class="px-4 py-2 text-sm text-red-700 bg-red-50" data-testid="phone-history-error">{{ error }}</p>
+      <template v-if="measuresOn">
+        <p v-if="measureError" class="px-4 py-2 text-sm text-red-700 bg-red-50" data-testid="phone-measures-error">{{ measureError }}</p>
+        <p v-if="legacyError" class="px-4 py-2 border-b text-xs text-amber-700" data-testid="phone-measures-legacy-error">旧検知機の、印の無い測定は出ていないことがあります: {{ legacyError }}</p>
+        <p v-if="legacyPartial" class="px-4 py-2 border-b text-xs text-amber-700" data-testid="phone-measures-partial">旧検知機の記録の一部を読めていません。運行管理者の画面の「旧検知機」のタブで確かめてください</p>
+      </template>
 
       <form v-if="form" class="p-4 border-b bg-blue-50 space-y-2 text-sm" data-testid="phone-history-form" @submit.prevent="submit">
         <p v-if="factsLocked" class="text-xs text-gray-500">自動で残った着信です。名前とメモを書けます</p>
@@ -438,10 +483,10 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
 
       <p v-if="markable" class="px-4 py-1 border-b text-xs text-gray-500" data-testid="phone-history-keys">行を押して選び、↑↓ で移動。A 地図・S 始業・D 中間・F 終業 (印を付けると次の行へ)</p>
       <p v-if="only" class="px-4 py-1 border-b bg-blue-50 text-xs text-gray-700" data-testid="phone-history-filter">
-        {{ callName(only) }} の着信だけ ({{ shown.length }} 件)
+        {{ callName(only) }} の{{ measuresOn ? '着信と測定' : '着信' }}だけ ({{ shown.length }} 件)
         <button type="button" class="ml-2 rounded border bg-white px-2 py-0.5 hover:bg-gray-100" data-testid="phone-history-show-all" @click="showAll">すべて表示</button>
       </p>
-      <p v-if="calls.length === 0" class="px-4 py-6 text-center text-sm text-gray-400" data-testid="phone-history-empty">{{ loaded ? '着信はまだありません' : error ? '' : noKey ? 'この PC では表示できません' : '読み込み中…' }}</p>
+      <p v-if="all.length === 0" class="px-4 py-6 text-center text-sm text-gray-400" data-testid="phone-history-empty">{{ loaded ? '着信はまだありません' : error ? '' : noKey ? 'この PC では表示できません' : '読み込み中…' }}</p>
       <div v-else ref="tableBox" class="overflow-auto -outline-offset-2" :class="scrollClass" :tabindex="markable ? 0 : undefined" data-testid="phone-history-scroll" @keydown="onTableKeydown">
         <!-- 枠の幅に収める (横にスクロールさせない): 列の余白を詰め、印とボタンは行の高さ (4 行分) の中で縦に積む -->
         <table class="w-full text-sm whitespace-nowrap">
@@ -460,44 +505,49 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
           <tbody>
             <tr v-for="(c, row) in shown" :key="c.id" class="border-b border-gray-100 align-middle" :class="[sort.by === 'time' && dayLineClass(c.started_at, shown[row - 1]?.started_at), { 'bg-blue-100': c.id === selected }]" :aria-current="c.id === selected || undefined" data-testid="phone-history-row" @click="selectRow(c, $event)">
               <td class="py-2 px-1.5 text-gray-700 border-l-4" :class="c.id === selected ? 'border-l-blue-600' : 'border-l-transparent'" data-testid="phone-history-time"><!-- 月日 (右端に何回目かの印) と時刻の 2 行。w-0 min-w-full: 印で列を広げない --><span v-for="(t, i) in timeText(c.started_at).split(' ')" :key="t" class="flex items-center justify-between" :class="{ 'w-0 min-w-full': i === 0 }">{{ t }}<PhoneCallNth v-if="i === 0" :nth="nth.get(c.id)" /></span></td>
-              <td class="py-2 px-1.5 whitespace-normal min-w-32">
-                <!-- 行の高さをそろえる: 名前・住所・場所の名前・時刻と速度の 4 行分。高くなるのはメモと 2 つ目の名前の分だけ -->
-                <!-- 営業所は列の右端にそろえる。幅が足りなければ、名前でなく営業所を切る (2 文字分は残す) -->
-                <p v-if="c.employee_name" class="flex items-baseline text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-employee">
-                  <span class="whitespace-nowrap"><span :class="MARK" title="LINE WORKS の番号から">L</span><component :is="callerKey(c) ? 'button' : 'span'" v-bind="nameButton(c)">{{ c.employee_name }}</component><span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span></span>
-                  <span v-if="c.employee_office || c.employee_department" class="ml-auto grid min-w-[1.625rem] grid-cols-1 pl-0.5 text-right text-xs text-gray-500" :title="c.employee_department || c.employee_office || undefined" data-testid="phone-history-department"><span class="truncate">{{ c.employee_office || c.employee_department }}</span></span>
-                </p>
-                <p v-else-if="c.caller_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-caller"><component :is="callerKey(c) ? 'button' : 'span'" v-bind="nameButton(c)">{{ c.caller_name }}</component></p>
-                <p v-else-if="c.book_name" class="flex items-baseline text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span><component :is="callerKey(c) ? 'button' : 'span'" v-bind="nameButton(c)">{{ c.book_name }}</component></p>
-                <p v-else class="font-mono text-gray-900" data-testid="phone-history-number"><component :is="callerKey(c) ? 'button' : 'span'" v-bind="nameButton(c)">{{ c.caller_number ?? '番号なし' }}</component></p>
-                <p v-if="c.employee_name && c.caller_name" class="text-xs text-gray-500">{{ c.caller_name }}</p>
-                <p v-else-if="c.caller_name && c.book_name" class="text-xs text-gray-500" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
-                <p v-if="c.memo" class="text-xs text-gray-500 whitespace-pre-wrap break-words">{{ c.memo }}</p>
-                <!-- 電話の瞬間の位置ではないので、記録の時刻 (元が分まで) を必ず添え、約 10 分おきの記録であることを title と窓の中に書く。
-                     ボタンは列の幅いっぱいだが、押せるのは文字の上 (w-fit の箱) だけにして、空いた所は行の選択に残す -->
-                <button v-if="c.position" type="button" class="pointer-events-none [&_.w-fit]:pointer-events-auto block min-w-full text-left text-xs text-blue-700 hover:underline" title="電話に一番近いデジタコの記録 (約 10 分おき) です。押すと電話の前後 1 時間の記録を見られます" data-testid="phone-history-position" @click="positionsOf = c">
-                  <AddressLines :address="c.position.address || '位置なし'" fixed-lines />
-                  <span class="block w-fit whitespace-nowrap">{{ toInput(c.position.at).slice(11) }} <SpeedBadge :speed="c.position.speed" /></span>
-                </button>
-                <!-- 位置の無い着信でも、同じ text-xs の 3 行分を空ける -->
-                <p v-else class="whitespace-pre text-xs" aria-hidden="true" data-testid="phone-history-no-position">{{ ' \n \n ' }}</p>
-              </td>
-              <td class="py-2 px-1.5 whitespace-normal">
-                <PhoneCallTenkoKinds ref="kindButtons" :call="c" @saved="load" />
-              </td>
-              <td class="py-2 px-1.5" :class="resultText(c) === '不在' ? 'text-red-600 font-medium' : 'text-gray-700'">
-                {{ resultText(c) }}
-                <span v-if="c.source === 'manual'" class="block w-fit text-xs rounded bg-gray-100 px-1.5 text-gray-500">手入力</span>
-                <span v-if="c.dev" class="block w-fit text-xs rounded bg-amber-100 px-1.5 text-amber-700">開発用</span>
-              </td>
-              <td class="py-2 px-1.5 text-xs">
-                <button v-if="c.phone_mac" class="w-max max-w-24 whitespace-normal break-words text-left rounded px-1.5 py-0.5 font-medium hover:underline" :class="phoneColor(c.phone_mac)" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
-              </td>
-              <td class="py-2 px-1.5 text-right text-xs">
-                <button v-if="c.caller_number && !c.employee_id && !c.book_name" class="mb-1 ml-auto block px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-book-add" @click="book = { initial: { number: c.caller_number, name: c.caller_name ?? '' } }">電話帳に登録</button>
-                <button class="px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-edit" @click="openForm(c)">編集</button>
-                <button class="ml-1 px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50" data-testid="phone-history-delete" @click="remove(c)">削除</button>
-              </td>
+              <PhoneHistoryMeasure v-if="isMeasure(c)" :row="c" @only="filterBy(c)">
+                <PhoneCallTenkoKinds ref="kindButtons" :call="c" :save="measures.saveKinds" />
+              </PhoneHistoryMeasure>
+              <template v-else>
+                <td class="py-2 px-1.5 whitespace-normal min-w-32">
+                  <!-- 行の高さをそろえる: 名前・住所・場所の名前・時刻と速度の 4 行分。高くなるのはメモと 2 つ目の名前の分だけ -->
+                  <!-- 営業所は列の右端にそろえる。幅が足りなければ、名前でなく営業所を切る (2 文字分は残す) -->
+                  <p v-if="c.employee_name" class="flex items-baseline text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-employee">
+                    <span class="whitespace-nowrap"><span :class="MARK" title="LINE WORKS の番号から">L</span><component :is="callerKey(c) ? 'button' : 'span'" v-bind="nameButton(c)">{{ c.employee_name }}</component><span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span></span>
+                    <span v-if="c.employee_office || c.employee_department" class="ml-auto grid min-w-[1.625rem] grid-cols-1 pl-0.5 text-right text-xs text-gray-500" :title="c.employee_department || c.employee_office || undefined" data-testid="phone-history-department"><span class="truncate">{{ c.employee_office || c.employee_department }}</span></span>
+                  </p>
+                  <p v-else-if="c.caller_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-caller"><component :is="callerKey(c) ? 'button' : 'span'" v-bind="nameButton(c)">{{ c.caller_name }}</component></p>
+                  <p v-else-if="c.book_name" class="flex items-baseline text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span><component :is="callerKey(c) ? 'button' : 'span'" v-bind="nameButton(c)">{{ c.book_name }}</component></p>
+                  <p v-else class="font-mono text-gray-900" data-testid="phone-history-number"><component :is="callerKey(c) ? 'button' : 'span'" v-bind="nameButton(c)">{{ c.caller_number ?? '番号なし' }}</component></p>
+                  <p v-if="c.employee_name && c.caller_name" class="text-xs text-gray-500">{{ c.caller_name }}</p>
+                  <p v-else-if="c.caller_name && c.book_name" class="text-xs text-gray-500" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
+                  <p v-if="c.memo" class="text-xs text-gray-500 whitespace-pre-wrap break-words">{{ c.memo }}</p>
+                  <!-- 電話の瞬間の位置ではないので、記録の時刻 (元が分まで) を必ず添え、約 10 分おきの記録であることを title と窓の中に書く。
+                       ボタンは列の幅いっぱいだが、押せるのは文字の上 (w-fit の箱) だけにして、空いた所は行の選択に残す -->
+                  <button v-if="c.position" type="button" class="pointer-events-none [&_.w-fit]:pointer-events-auto block min-w-full text-left text-xs text-blue-700 hover:underline" title="電話に一番近いデジタコの記録 (約 10 分おき) です。押すと電話の前後 1 時間の記録を見られます" data-testid="phone-history-position" @click="positionsOf = c">
+                    <AddressLines :address="c.position.address || '位置なし'" fixed-lines />
+                    <span class="block w-fit whitespace-nowrap">{{ toInput(c.position.at).slice(11) }} <SpeedBadge :speed="c.position.speed" /></span>
+                  </button>
+                  <!-- 位置の無い着信でも、同じ text-xs の 3 行分を空ける -->
+                  <p v-else class="whitespace-pre text-xs" aria-hidden="true" data-testid="phone-history-no-position">{{ ' \n \n ' }}</p>
+                </td>
+                <td class="py-2 px-1.5 whitespace-normal">
+                  <PhoneCallTenkoKinds ref="kindButtons" :call="c" @saved="load" />
+                </td>
+                <td class="py-2 px-1.5" :class="resultText(c) === '不在' ? 'text-red-600 font-medium' : 'text-gray-700'">
+                  {{ resultText(c) }}
+                  <span v-if="c.source === 'manual'" class="block w-fit text-xs rounded bg-gray-100 px-1.5 text-gray-500">手入力</span>
+                  <span v-if="c.dev" class="block w-fit text-xs rounded bg-amber-100 px-1.5 text-amber-700">開発用</span>
+                </td>
+                <td class="py-2 px-1.5 text-xs">
+                  <button v-if="c.phone_mac" class="w-max max-w-24 whitespace-normal break-words text-left rounded px-1.5 py-0.5 font-medium hover:underline" :class="phoneColor(c.phone_mac)" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
+                </td>
+                <td class="py-2 px-1.5 text-right text-xs">
+                  <button v-if="c.caller_number && !c.employee_id && !c.book_name" class="mb-1 ml-auto block px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-book-add" @click="book = { initial: { number: c.caller_number, name: c.caller_name ?? '' } }">電話帳に登録</button>
+                  <button class="px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-edit" @click="openForm(c)">編集</button>
+                  <button class="ml-1 px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50" data-testid="phone-history-delete" @click="remove(c)">削除</button>
+                </td>
+              </template>
             </tr>
           </tbody>
         </table>
@@ -506,6 +556,6 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
     </template>
     <PhoneCallPositions v-if="positionsOf" :call="positionsOf" @close="closePositions" />
     <PhoneBookModal v-if="book" :initial="book.initial" @changed="load" @close="book = null" />
-    <OfficeShortNames v-if="officesOpen" @changed="load" @close="officesOpen = false" />
+    <OfficeShortNames v-if="officesOpen" @changed="load(); measures.loadPeople()" @close="officesOpen = false" />
   </div>
 </template>

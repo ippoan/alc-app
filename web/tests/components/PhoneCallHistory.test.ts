@@ -9,11 +9,21 @@ import PhoneCallPositions from '~/components/PhoneCallPositions.vue'
 import type { PhoneReadLog, RegisteredPhone } from '~/composables/useActiveRooms'
 import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
+import type { MeasureRow } from '~/utils/measure-rows'
 
 const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn(), relink: vi.fn(), book: vi.fn(), positions: vi.fn(), offices: vi.fn() }))
 const changes = ref(0)
 const reading = { isReading: ref(false), message: ref<string | null>(null), phones: ref<RegisteredPhone[]>([]), log: ref<PhoneReadLog[]>([]), read: vi.fn() }
 mockNuxtImport('usePhoneHistoryRead', () => () => reading)
+const measures = {
+  rows: ref<MeasureRow[]>([]), error: ref(''), legacyError: ref(''), legacyLoading: ref(false), legacyPartial: ref(false),
+  refresh: vi.fn(), update: vi.fn(), loadPeople: vi.fn(), saveKinds: vi.fn(),
+}
+const measureArgs = vi.fn()
+mockNuxtImport('useMeasureRows', () => (...args: unknown[]) => {
+  measureArgs(...args)
+  return measures
+})
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
 vi.mock('~/utils/api', async importOriginal => ({
@@ -855,5 +865,120 @@ describe('PhoneCallHistory', () => {
     await nextTick()
     expect(rows()).toHaveLength(0)
     expect(find('phone-history').attributes('data-collapsed')).toBe('true')
+  })
+
+  describe('検知器の測定', () => {
+    const measure = (extra: Partial<MeasureRow> = {}): MeasureRow => ({
+      id: 'session s1', source: 'session', ref: 's1', started_at: '2026-12-20T07:02:00Z', employee_id: 'e1', employee_code: '9001', employee_name: '架空 太郎',
+      employee_department: '架空営業所', employee_office: '架', alcohol: '0.000', alert: false, tenko_kinds: [], position: null, ...extra,
+    })
+    const ids = () => rows().map(r => r.find('[data-testid="phone-history-time"]').text())
+    beforeEach(() => {
+      localStorage.setItem('alc-phone-history-measures', '1')
+      Object.assign(measures, { rows: ref([]), error: ref(''), legacyError: ref(''), legacyLoading: ref(false), legacyPartial: ref(false) })
+      measures.saveKinds.mockResolvedValue(undefined)
+    })
+    afterEach(() => {
+      localStorage.removeItem('alc-phone-history-measures')
+      measures.rows.value = []
+    })
+
+    it('★ ボタンで出し隠しし、この PC が覚える。出している間だけ「検知器を更新」を出す。読み直しは着信と一緒', async () => {
+      localStorage.removeItem('alc-phone-history-measures')
+      await mount([call()])
+      const on = measureArgs.mock.lastCall![0] as { value: boolean }
+      const toggle = () => find('phone-measures-toggle')
+      expect([toggle().attributes('aria-pressed'), find('phone-measures-update').exists(), on.value]).toEqual(['false', false, false])
+      measures.refresh.mockClear()
+      await toggle().trigger('click')
+      expect([toggle().attributes('aria-pressed'), on.value, localStorage.getItem('alc-phone-history-measures')]).toEqual(['true', true, '1'])
+      expect(measures.refresh).toHaveBeenCalledTimes(1)
+      await find('phone-measures-update').trigger('click')
+      expect(measures.update).toHaveBeenCalledTimes(1)
+      measures.legacyLoading.value = true
+      await nextTick()
+      expect([find('phone-measures-update').text(), find('phone-measures-update').attributes('disabled')]).toEqual(['旧検知機を読み込み中…', ''])
+      vi.advanceTimersByTime(60_000)
+      await flushPromises()
+      expect(measures.refresh).toHaveBeenCalledTimes(2)
+      await toggle().trigger('click')
+      expect([on.value, localStorage.getItem('alc-phone-history-measures')]).toEqual([false, '0'])
+    })
+
+    it('★ 期間は一番古い着信から今まで。7 日まで。着信が無ければ 7 日', async () => {
+      const from = () => (measureArgs.mock.lastCall![1] as () => { from: string, to: string })()
+      await mount([call(), call({ id: 'c2', started_at: '2026-12-18T00:00:00Z' })])
+      expect(from()).toEqual({ from: '2026-12-18T00:00:00.000Z', to: '2026-12-20T09:00:00.000Z' })
+      w.unmount()
+      await mount([call({ started_at: '2026-12-01T00:00:00Z' })])
+      expect(from().from).toBe('2026-12-13T08:00:00.000Z')
+      w.unmount()
+      await mount()
+      expect(from().from).toBe('2026-12-13T08:00:00.000Z')
+    })
+
+    it('★ 時刻の順に混ぜ、名前・営業所・車両と記録の時刻・値・出どころを出す。編集・削除・携帯・何回目かは出さない', async () => {
+      const employee = { employee_id: 'e1', employee_name: '架空 太郎' }
+      measures.rows.value = [
+        measure({ position: { at: '2026-12-20T07:10:00Z', vehicle_name: '車両 1' } }),
+        measure({ id: 'legacy a', source: 'legacy', started_at: '2026-12-20T06:00:00Z', alcohol: '0.120', alert: true, employee_office: null }),
+        measure({ id: 'legacy b', source: 'legacy', started_at: '2026-12-20T05:00:00Z', alcohol: '', alert: true, employee_id: null, employee_name: null, employee_department: null, employee_office: null }),
+        measure({ id: 'legacy c', source: 'legacy', started_at: '2026-12-20T04:00:00Z', alcohol: null, employee_id: null, employee_name: null, employee_code: null }),
+      ]
+      await mount([call({ ...employee }), call({ ...employee, id: 'c2', started_at: '2026-12-20T06:30:00Z' })])
+      expect(ids().map(t => t.replace(/^12\/20/, ''))).toEqual(['新16:03:36', '16:02:00', '115:30:00', '15:00:00', '14:00:00', '13:00:00'])
+      expect([1, 3, 4, 5].map(i => cells(i).slice(1))).toEqual([
+        ['架空 太郎(9001)架車両 1 (16:10 の記録)', '始中終', '0.000', '新検知', ''],
+        ['架空 太郎(9001)架空営業所', '始中終', '0.120', '旧検知', ''],
+        ['9001', '始中終', '値なし', '旧検知', ''],
+        ['社員不明架', '始中終', '—', '旧検知', ''],
+      ])
+      expect(rows().map(r => r.find('[data-testid="phone-measure-alcohol"]')).map(a => a.exists() && a.classes().includes('text-red-600'))).toEqual([false, false, false, true, true, false])
+      expect(rows()[5]!.find('[data-testid="phone-measure-alcohol"]').attributes('title')).toContain('旧検知機の PC')
+      for (const i of [1, 3, 4, 5]) for (const t of ['edit', 'delete', 'nth', 'phone']) expect(rows()[i]!.find(`[data-testid="phone-history-${t}"]`).exists()).toBe(false)
+      expect(rows()[5]!.find('[data-testid="phone-history-only"]').exists()).toBe(false)
+    })
+
+    it('★ 名前で絞ると、その人の着信と測定が両方残る。測定の名前からも絞れて、人の並びでも続く', async () => {
+      measures.rows.value = [measure(), measure({ id: 'session s2', started_at: '2026-12-20T07:01:00Z', employee_id: 'e2', employee_name: '架空 次郎' })]
+      await mount([call({ employee_id: 'e1', employee_name: '架空 太郎' }), call({ id: 'c2', started_at: '2026-12-20T07:00:00Z', employee_id: 'e2', employee_name: '架空 次郎' })])
+      await rows()[1]!.find('[data-testid="phone-history-only"]').trigger('click')
+      expect([rows().length, find('phone-history-filter').text()]).toEqual([2, '架空 太郎 の着信と測定だけ (2 件) すべて表示'])
+      await rows()[1]!.find('[data-testid="phone-history-only"]').trigger('click')
+      expect(rows()).toHaveLength(4)
+      await find('phone-history-sort-caller').trigger('click')
+      expect(rows().map(r => r.text().includes('次郎'))).toEqual([true, true, false, false])
+    })
+
+    it('★ ↑↓ と S・D・F は測定の行でも効き、測定の保存のしかたで残す。A では何も開かない', async () => {
+      measures.rows.value = [measure({ position: { at: '2026-12-20T07:10:00Z', vehicle_name: '車両 1' } })]
+      await mount([call({ tenko_kinds: [] })])
+      await rows()[0]!.trigger('click')
+      const press = (code: string) => find('phone-history-scroll').trigger('keydown', { code })
+      await press('ArrowDown')
+      await press('KeyA')
+      expect(w.findComponent(PhoneCallPositions).exists()).toBe(false)
+      await press('KeyF')
+      expect(measures.saveKinds).toHaveBeenCalledWith(measures.rows.value[0], ['post'])
+      expect(h.save).not.toHaveBeenCalled()
+    })
+
+    it('★ 読めなかったことを知らせる。着信が無くても測定は出す。営業所の略称を変えたら引き直す', async () => {
+      measures.rows.value = [measure()]
+      await mount()
+      expect([rows().length, find('phone-history-empty').exists()]).toEqual([1, false])
+      for (const id of ['error', 'legacy-error', 'partial']) expect(find(`phone-measures-${id}`).exists()).toBe(false)
+      measures.error.value = '読めませんでした'
+      measures.legacyError.value = 'つながりません'
+      measures.legacyPartial.value = true
+      await nextTick()
+      expect(find('phone-measures-error').text()).toBe('読めませんでした')
+      expect(find('phone-measures-legacy-error').text()).toBe('旧検知機の、印の無い測定は出ていないことがあります: つながりません')
+      expect(find('phone-measures-partial').exists()).toBe(true)
+      await find('office-short-open').trigger('click')
+      w.findComponent(OfficeShortNames).vm.$emit('changed')
+      await flushPromises()
+      expect(measures.loadPeople).toHaveBeenCalledTimes(1)
+    })
   })
 })

@@ -1863,6 +1863,26 @@ export interface OfficeShortName {
   short_name: string | null
 }
 
+/** 検知器の測定の出どころ: legacy = 旧検知機 / session = 新しい検知器 (点呼の記録) */
+export type MeasurementSource = 'legacy' | 'session'
+
+/** 測定の時に乗っていたと見る車両: その日 (日本時間) の、測定に一番近いデジタコの記録 (`at` はその時刻) */
+export interface MeasurementVehicle {
+  at: string
+  vehicle_name: string
+}
+
+/** 測定に付いている始業・中間・終業の印。`ref` は session なら点呼の id、legacy なら「社員番号 YYYY/MM/DD HH:MM:SS」 */
+export interface MeasurementMark {
+  source: MeasurementSource
+  ref: string
+  employee_code: string | null
+  employee_name: string | null
+  measured_at: string
+  tenko_kinds: PhoneCallTenkoKind[]
+  vehicle: MeasurementVehicle | null
+}
+
 /** 携帯の MAC に付けた名前 */
 export interface PhoneCallPhone {
   phone_mac: string

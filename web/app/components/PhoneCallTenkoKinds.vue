@@ -1,14 +1,16 @@
 <script setup lang="ts">
 /**
- * 着信 1 件の「始業・中間・終業」の印 (「始」「中」「終」のボタン)。押したらその場で保存し、残ったら `saved` を出す (呼ぶ側が一覧を読み直す)。
+ * 着信か検知器の測定 1 件の「始業・中間・終業」の印 (「始」「中」「終」のボタン)。押したらその場で保存し、残ったら `saved` を出す (呼ぶ側が一覧を読み直す)。
+ * 測定の行では、保存のしかたを `save` で渡す。
  * 印は 1 件に 1 つ: 付いていない印を押すとそれだけに入れ替わり、付いている印を押すと外れる。
  * 前から 2 つ以上付いている着信はそのまま見せ、どれかを押したときに、押した印だけにする (外さない)。
  * 失敗したら元に戻して理由を出す。印を持たない古いサーバーの応答では何も出さない。
  */
 import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
 import { savePhoneCall } from '~/utils/api'
+import { isMeasure, type MeasureRow } from '~/utils/measure-rows'
 
-const props = defineProps<{ call: PhoneCall }>()
+const props = defineProps<{ call: PhoneCall | MeasureRow, save?: (row: MeasureRow, kinds: PhoneCallTenkoKind[]) => Promise<void> }>()
 const emit = defineEmits<{ saved: [] }>()
 
 const KINDS: { key: PhoneCallTenkoKind, label: string }[] = [{ key: 'pre', label: '始業' }, { key: 'mid', label: '中間' }, { key: 'post', label: '終業' }]
@@ -29,8 +31,13 @@ async function toggle(before: PhoneCallTenkoKind[], kind: PhoneCallTenkoKind) {
   saving.value = true
   error.value = null
   try {
-    const { id, started_at, phone_mac, caller_number, caller_name, memo, answered_at, ended_at } = props.call
-    await savePhoneCall({ started_at, phone_mac, caller_number, caller_name, memo, answered_at, ended_at, tenko_kinds }, id)
+    if (isMeasure(props.call)) {
+      await props.save!(props.call, tenko_kinds)
+    }
+    else {
+      const { id, started_at, phone_mac, caller_number, caller_name, memo, answered_at, ended_at } = props.call
+      await savePhoneCall({ started_at, phone_mac, caller_number, caller_name, memo, answered_at, ended_at, tenko_kinds }, id)
+    }
     emit('saved')
   }
   catch (e) {
