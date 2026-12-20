@@ -5,7 +5,7 @@
  * - 手入力で足せる。どの行も名前とメモを書ける (自動の行は、番号・時刻・結果は変えられない)
  * - 1 行ずつ消せる。番号・名前・メモはサーバーからも消え、携帯の履歴を読み直しても戻らない (2026-12-20 ユーザー決定)
  * - 相手は名前を 1 つ出し、マウスを載せると番号が出る (名前が無ければ番号)。社員 (印「L」) → 人が書いた名前 → 電話帳 (印「電」) の順
- * - 名前の前に、その人のその日の何回目の着信かを出す (`PhoneCallNth`)
+ * - 着信時刻の月日の右に、その人のその日の何回目の着信かを出す (`PhoneCallNth`)
  * - 「今すぐ取得」で、携帯の中の履歴を読ませる (携帯の橋渡しをつないだ PC でなくてもよい。`usePhoneHistoryRead`)
  * - 社員でない番号は、行からそのまま電話帳 (`PhoneBookModal`) に登録できる
  * - 社員の営業所は、略称 (`OfficeShortNames` で付ける) が在ればそれを出し、マウスを載せると元の名前が出る
@@ -389,16 +389,16 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
           </thead>
           <tbody>
             <tr v-for="c in calls" :key="c.id" class="border-b border-gray-100 align-middle" :class="{ 'bg-blue-100': c.id === selected }" :aria-current="c.id === selected || undefined" data-testid="phone-history-row" @click="selectRow(c, $event)">
-              <td class="py-2 px-3 text-gray-700 border-l-4" :class="c.id === selected ? 'border-l-blue-600' : 'border-l-transparent'" data-testid="phone-history-time"><!-- 月日と時刻の 2 行 --><span v-for="t in timeText(c.started_at).split(' ')" :key="t" class="block">{{ t }}</span></td>
+              <td class="py-2 px-3 text-gray-700 border-l-4" :class="c.id === selected ? 'border-l-blue-600' : 'border-l-transparent'" data-testid="phone-history-time"><!-- 月日 (右端に何回目かの印) と時刻の 2 行。w-0 min-w-full: 印で列を広げない --><span v-for="(t, i) in timeText(c.started_at).split(' ')" :key="t" class="flex items-center justify-between" :class="{ 'w-0 min-w-full': i === 0 }">{{ t }}<PhoneCallNth v-if="i === 0" :nth="nth.get(c.id)" /></span></td>
               <td class="py-2 px-3 whitespace-normal min-w-32">
                 <!-- 営業所は列の右端にそろえる。幅が足りなければ、名前を切らずに営業所を次の行へ送る -->
                 <p v-if="c.employee_name" class="flex flex-wrap items-baseline text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-employee">
-                  <span class="whitespace-nowrap"><PhoneCallNth :nth="nth.get(c.id)" /><span :class="MARK" title="LINE WORKS の番号から">L</span>{{ c.employee_name }}<span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span></span>
+                  <span class="whitespace-nowrap"><span :class="MARK" title="LINE WORKS の番号から">L</span>{{ c.employee_name }}<span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span></span>
                   <span v-if="c.employee_office || c.employee_department" class="ml-auto pl-1 text-right text-xs text-gray-500" :title="c.employee_office ? c.employee_department ?? undefined : undefined" data-testid="phone-history-department">{{ c.employee_office || c.employee_department }}</span>
                 </p>
-                <p v-else-if="c.caller_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-caller"><PhoneCallNth :nth="nth.get(c.id)" />{{ c.caller_name }}</p>
-                <p v-else-if="c.book_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-book"><PhoneCallNth :nth="nth.get(c.id)" /><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
-                <p v-else class="font-mono text-gray-900" data-testid="phone-history-number"><PhoneCallNth :nth="nth.get(c.id)" />{{ c.caller_number ?? '番号なし' }}</p>
+                <p v-else-if="c.caller_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-caller">{{ c.caller_name }}</p>
+                <p v-else-if="c.book_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
+                <p v-else class="font-mono text-gray-900" data-testid="phone-history-number">{{ c.caller_number ?? '番号なし' }}</p>
                 <p v-if="c.employee_name && c.caller_name" class="text-xs text-gray-500">{{ c.caller_name }}</p>
                 <p v-else-if="c.caller_name && c.book_name" class="text-xs text-gray-500" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
                 <p v-if="c.memo" class="text-xs text-gray-500 whitespace-pre-wrap break-words">{{ c.memo }}</p>

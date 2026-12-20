@@ -61,7 +61,7 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c2', employee_id: 'e2', employee_name: '架空 次郎' }),
       call({ id: 'c3', caller_name: '架空 商店' }),
     ])
-    expect([0, 1, 2].map(i => cells(i)[1])).toEqual(['1L架空 太郎(9001)折り返し待ち', '1L架空 次郎', '1架空 商店'])
+    expect([0, 1, 2].map(i => cells(i)[1])).toEqual(['L架空 太郎(9001)折り返し待ち', 'L架空 次郎', '架空 商店'])
   })
 
   it('★ 社員でなければ電話帳の名前に「電」の印を付け、社員には営業所を添える。古いサーバーの応答では何も増えない', async () => {
@@ -71,7 +71,7 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c3', employee_id: 'e1', employee_name: '架空 太郎', employee_code: '9001', employee_department: '架空営業所', book_name: '架空 商店' }),
       call({ id: 'c4' }),
     ])
-    expect([0, 1, 2, 3].map(i => cells(i)[1])).toEqual(['新電架空 商店', '2折り返し待ち電架空 商店', '1L架空 太郎(9001)架空営業所', '10300000000'])
+    expect([0, 1, 2, 3].map(i => cells(i)[1])).toEqual(['電架空 商店', '折り返し待ち電架空 商店', 'L架空 太郎(9001)架空営業所', '0300000000'])
     expect(cells(3)[2]).toBe('')
   })
 
@@ -112,18 +112,17 @@ describe('PhoneCallHistory', () => {
     expect(rows()[0]!.classes()).toContain('align-middle')
     const first = rows().map(r => r.findAll('td')[1]!.find('p'))
     expect(first.map(p => p.attributes('title'))).toEqual(['0300000000', '0300000000', '0300000000', undefined, undefined, undefined, undefined])
-    expect(first.slice(0, 3).map(p => p.findAll('span[title]').map(m => m.attributes('title')))).toEqual([
-      ['この日 1 回目の着信', 'LINE WORKS の番号から'], ['この日 2 回目 (一番新しい着信)'], ['この日 1 回目の着信', '電話帳'],
-    ])
+    expect(first.slice(0, 3).map(p => p.find('span[title]').exists() && p.find('span[title]').attributes('title'))).toEqual(['LINE WORKS の番号から', false, '電話帳'])
     expect(first[6]!.text()).toBe('番号なし')
   })
 
-  it('★ その日の何回目かを名前の前に同じ色で出し、一番新しい着信は「新」。次の着信が入ると数字に戻り、上限いっぱいなら古い日には出さない', async () => {
+  it('★ その日の何回目かを月日の右に同じ色で出し、一番新しい着信は「新」。次の着信が入ると数字に戻り、上限いっぱいなら古い日には出さない', async () => {
     const marks = () => rows().map(r => r.find('[data-testid="phone-history-nth"]')).map(m => m.exists() ? m.text() : null)
     const first = call({ started_at: '2026-12-20T07:00:00Z' })
     const second = call({ id: 'c2', started_at: '2026-12-20T07:10:00Z', book_name: '架空 商店' })
     await mount([second, first])
     expect(marks()).toEqual(['新', '1'])
+    expect(w.findAll('[data-testid="phone-history-nth"]').map(m => m.attributes('title'))).toEqual(['この日 2 回目 (一番新しい着信)', 'この日 1 回目の着信'])
     const colors = w.findAll('[data-testid="phone-history-nth"]').map(m => m.classes().filter(c => c.startsWith('bg-')))
     expect(colors).toEqual([['bg-violet-200'], ['bg-violet-200']])
     h.list.mockResolvedValue({ calls: [call({ id: 'c3', started_at: '2026-12-20T07:20:00Z' }), second, first], phones: [] })
@@ -560,9 +559,9 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c5' }),
       call({ id: 'c6', started_at: '2026-12-20T07:59:30Z' }),
     ], [{ phone_mac: MAC, name: '本社の携帯' }])
-    expect(cells(0).slice(0, 5)).toEqual(['12/2016:03:36', '4架空商店折り返す', '', '出た', '本社の携帯'])
-    // 着信時刻は月日と時刻の 2 行
-    expect(find('phone-history-time').findAll('span.block').map(s => s.text())).toEqual(['12/20', '16:03:36'])
+    expect(cells(0).slice(0, 5)).toEqual(['12/20416:03:36', '架空商店折り返す', '', '出た', '本社の携帯'])
+    // 着信時刻は月日 (と何回目かの印) と時刻の 2 行
+    expect(find('phone-history-time').findAll('span.flex').map(s => s.text())).toEqual(['12/204', '16:03:36'])
     expect(cells(2).slice(1, 4)).toEqual(['番号なし', '', expect.stringContaining('不在')])
     expect(cells(2)[3]).toContain('開発用')
     expect(cells(3).slice(3, 5)).toEqual([expect.stringMatching(/出た\s*手入力/), ''])

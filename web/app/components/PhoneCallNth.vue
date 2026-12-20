@@ -6,5 +6,5 @@ defineProps<{ nth: NthCall | undefined }>()
 </script>
 
 <template>
-  <span v-if="nth" class="mr-1 inline-block rounded bg-violet-200 px-1 text-center font-sans text-xs text-violet-900" :title="nth.latest ? `この日 ${nth.n} 回目 (一番新しい着信)` : `この日 ${nth.n} 回目の着信`" data-testid="phone-history-nth">{{ nth.latest ? '新' : nth.n }}</span>
+  <span v-if="nth" class="rounded bg-violet-200 px-0.5 text-xs text-violet-900" :title="nth.latest ? `この日 ${nth.n} 回目 (一番新しい着信)` : `この日 ${nth.n} 回目の着信`" data-testid="phone-history-nth">{{ nth.latest ? '新' : nth.n }}</span>
 </template>

@@ -74,6 +74,7 @@ describe('PhoneCallPositions', () => {
   })
   afterEach(() => {
     w.unmount()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
   async function mount() {
@@ -99,7 +100,7 @@ describe('PhoneCallPositions', () => {
   })
 
   it('★ 電話の実際の時刻の行を、時刻の順の位置に 1 行はさむ', async () => {
-    const order = () => body.findAll('tbody tr').map(r => r.find('td').text())
+    const order = () => body.findAll('tbody tr:not([data-testid="phone-positions-gap"])').map(r => r.find('td').text())
     await mount()
     expect(order().slice(2, 5)).toEqual(['16:03電話とほぼ同じ時刻 (1 分以内)', '16:03:36 電話', '16:10'])
     expect(find('phone-positions-call').findAll('td').slice(1).map(t => t.text()).join('')).toBe('')
@@ -114,6 +115,25 @@ describe('PhoneCallPositions', () => {
       await mount()
       expect(order()).toEqual(expected)
     }
+  })
+
+  it.each([
+    ['前だけ無い', ['16:08:00', '16:18:00'], '18:00:00', ['15:03〜16:03 記録なし', '16:03:36 電話', '16:08', '16:18']],
+    ['後だけ無い', ['15:49:00', '15:59:00'], '17:03:36', ['15:49', '15:59', '16:03:36 電話', '16:03〜17:03 記録なし']],
+    ['後だけ無く、電話からまだ 1 時間たっていない', ['15:49:00', '15:59:00'], '17:03:35', ['15:49', '15:59', '16:03:36 電話', '16:03〜17:03 まだ記録なし']],
+    ['前後とも在る', ['15:59:00', '16:08:00'], '16:30:00', ['15:59', '16:03:36 電話', '16:08']],
+  ])('★ 電話の前後 1 時間の片側に記録が無ければ、その側に「記録なし」の行を出す (%s)', async (_name, times, now, expected) => {
+    vi.useFakeTimers({ now: new Date(`2026-12-20T${now}+09:00`), toFake: ['Date'] })
+    h.positions.mockResolvedValueOnce({ points: times.map((t, i) => point(t, i + 1)) })
+    await mount()
+    expect(body.findAll('tbody tr').map(r => r.find('td').text().replace(/電話[のと].*/, ''))).toEqual(expected)
+    // 「記録なし」を押しても何も選ばれず、記録の番目もずれない
+    if (find('phone-positions-gap').exists()) await find('phone-positions-gap').trigger('click')
+    expect(selected()).toEqual([])
+    const scroll = vi.spyOn(rows()[1]!.element, 'scrollIntoView')
+    await rows()[1]!.trigger('click')
+    expect([selected(), big()]).toEqual([[1], [1]])
+    expect(scroll).toHaveBeenCalledTimes(1)
   })
 
   it('★ 地図に位置の無い点は出さず、車両が替わったら線を切り、電話に一番近い点を目立たせて一番上に置く', async () => {

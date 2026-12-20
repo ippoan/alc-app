@@ -4,6 +4,7 @@
  *
  * 電話の前後 1 時間のデジタコの行を、上の地図 (Google マップ) と下の表に出す。記録は約 10 分おきで時刻も分までなので、
  * 電話の瞬間の位置に見せない: 電話の実際の時刻を表に 1 行はさみ、一番近い行は目立たせて電話とのずれを添える。
+ * 電話の前か後の 1 時間に記録が 1 件も無ければ、その側に「記録なし」の行を出す。
  * 地図の点を押すと表の行が、行を押すと地図の点が選ばれる。位置 (緯度経度) の無い行は表にだけ出す。
  * 閉じるのは閉じるボタン・背景・Esc・A (着信の表では A で開く)。
  * 地図は出す点が在るときだけ読み込む。読めなくても (鍵が断られても) 表は出る。
@@ -42,6 +43,13 @@ const clock = (iso: string) => new Date(Date.parse(iso) + JST_MS).toISOString().
 function gapText(p: PhoneCallPoint): string {
   if (distance(p) < 60_000) return '電話とほぼ同じ時刻 (1 分以内)'
   return `電話の約 ${Math.round(distance(p) / 60_000)} 分${Date.parse(p.at) < Date.parse(props.call.started_at) ? '前' : '後'}`
+}
+const HOUR_MS = 60 * 60_000
+/** 電話の前 (-1) か後 (1) の 1 時間に、記録が 1 件も無いことを伝える文。後の 1 時間がまだ過ぎていなければ「まだ」 */
+function gapRowText(side: -1 | 1): string {
+  const started = Date.parse(props.call.started_at)
+  const [from, to] = [started, started + side * HOUR_MS].sort((a, b) => a - b).map(ms => clock(new Date(ms).toISOString()).slice(0, 5))
+  return `${from}〜${to} ${started + side * HOUR_MS > Date.now() ? 'まだ' : ''}記録なし`
 }
 const title = computed(() => `${jstMonthDay(jstTodayDate(new Date(props.call.started_at)))} ${clock(props.call.started_at)}`)
 
@@ -169,9 +177,15 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
               <tbody>
                 <!-- 最後の null は、電話がどの記録よりも後のときに電話の行を出す場所 -->
                 <template v-for="(p, i) in [...points, null]" :key="i">
+                  <tr v-if="i === callAt && i === 0" class="border-b border-gray-100 text-xs text-gray-500" data-testid="phone-positions-gap">
+                    <td class="py-1 px-2" colspan="4">{{ gapRowText(-1) }}</td>
+                  </tr>
                   <tr v-if="i === callAt" class="border-b border-gray-100 text-red-600 font-bold" data-testid="phone-positions-call">
                     <td class="py-1 px-2">{{ clock(call.started_at) }} 電話</td>
                     <td colspan="3" />
+                  </tr>
+                  <tr v-if="i === callAt && !p" class="border-b border-gray-100 text-xs text-gray-500" data-testid="phone-positions-gap">
+                    <td class="py-1 px-2" colspan="4">{{ gapRowText(1) }}</td>
                   </tr>
                   <tr
                     v-if="p"
