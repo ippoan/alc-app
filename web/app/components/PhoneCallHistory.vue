@@ -13,7 +13,6 @@
  * - 携帯 (MAC アドレス) には、「携帯」の列を押して名前を付けられる
  */
 import type { PhoneCall, PhoneCallPhone } from '~/types'
-import { spacedAddress } from '~/utils/address'
 import { jstMonthDay } from '~/utils/jst'
 import { phoneReadText } from '~/utils/phone-bridge-frame'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, cleanPhoneNumber, deletePhoneCall, listPhoneCalls, relinkPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
@@ -330,10 +329,11 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                 <p v-if="c.employee_name && c.caller_name" class="text-xs text-gray-500">{{ c.caller_name }}</p>
                 <p v-else-if="c.caller_name && c.book_name" class="text-xs text-gray-500" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
                 <p v-if="c.memo" class="text-xs text-gray-500 whitespace-pre-wrap break-words">{{ c.memo }}</p>
-                <!-- 電話の瞬間の位置ではないので、記録の時刻 (元が分まで) を必ず添える -->
+                <!-- 電話の瞬間の位置ではないので、記録の時刻 (元が分まで) を必ず添え、約 10 分おきの記録であることを title と窓の中に書く -->
                 <button v-if="c.position" type="button" class="block text-left text-xs text-blue-700 hover:underline" title="電話に一番近いデジタコの記録 (約 10 分おき) です。押すと電話の前後 1 時間の記録を見られます" data-testid="phone-history-position" @click="positionsOf = c">
-                  <span class="block">{{ c.position.address ? spacedAddress(c.position.address) : '位置なし' }}</span>
-                  <span class="block"><SpeedBadge :speed="c.position.speed" /> ({{ toInput(c.position.at).slice(11) }} の記録)</span>
+                  <AddressLines v-if="c.position.address" :address="c.position.address" />
+                  <span v-else class="block">位置なし</span>
+                  <span class="block">{{ toInput(c.position.at).slice(11) }} <SpeedBadge :speed="c.position.speed" /></span>
                 </button>
               </td>
               <td class="py-2 px-3 whitespace-normal">

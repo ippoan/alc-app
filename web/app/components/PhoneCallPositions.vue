@@ -8,7 +8,6 @@
  * 地図は出す点が在るときだけ読み込む。読めなくても (鍵が断られても) 表は出る。
  */
 import type { PhoneCall, PhoneCallPoint } from '~/types'
-import { spacedAddress } from '~/utils/address'
 import { listPhoneCallPositions } from '~/utils/api'
 import { googleMapDenied, loadGoogleMaps } from '~/utils/google-map'
 import { jstMonthDay, jstTodayDate } from '~/utils/jst'
@@ -180,7 +179,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
                     @click="select(i)"
                   >
                     <td class="py-1 px-2">{{ clock(p.at).slice(0, 5) }}<span v-if="i === nearest" class="ml-1 text-xs text-red-600">{{ gapText(p) }}</span></td>
-                    <td class="py-1 px-2 whitespace-normal">{{ p.address ? spacedAddress(p.address) : latLng(p) ? '' : '位置なし' }}</td>
+                    <td class="py-1 px-2 whitespace-normal"><AddressLines v-if="p.address" :address="p.address" /><template v-else-if="!latLng(p)">位置なし</template></td>
                     <td class="py-1 px-2 text-right"><SpeedBadge :speed="p.speed" /></td>
                     <td class="py-1 px-2">{{ p.state }}</td>
                   </tr>
