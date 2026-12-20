@@ -331,7 +331,10 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                 <p v-else-if="c.caller_name && c.book_name" class="text-xs text-gray-500" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
                 <p v-if="c.memo" class="text-xs text-gray-500 whitespace-pre-wrap break-words">{{ c.memo }}</p>
                 <!-- 電話の瞬間の位置ではないので、記録の時刻 (元が分まで) を必ず添える -->
-                <button v-if="c.position" type="button" class="block text-left text-xs text-blue-700 hover:underline" title="電話に一番近いデジタコの記録 (約 10 分おき) です。押すと電話の前後 1 時間の記録を見られます" data-testid="phone-history-position" @click="positionsOf = c">{{ c.position.address ? spacedAddress(c.position.address) : '位置なし' }} <SpeedBadge :speed="c.position.speed" /> ({{ toInput(c.position.at).slice(11) }} の記録)</button>
+                <button v-if="c.position" type="button" class="block text-left text-xs text-blue-700 hover:underline" title="電話に一番近いデジタコの記録 (約 10 分おき) です。押すと電話の前後 1 時間の記録を見られます" data-testid="phone-history-position" @click="positionsOf = c">
+                  <span class="block">{{ c.position.address ? spacedAddress(c.position.address) : '位置なし' }}</span>
+                  <span class="block"><SpeedBadge :speed="c.position.speed" /> ({{ toInput(c.position.at).slice(11) }} の記録)</span>
+                </button>
               </td>
               <td class="py-2 px-3 whitespace-normal">
                 <PhoneCallTenkoKinds :call="c" @saved="load" />
