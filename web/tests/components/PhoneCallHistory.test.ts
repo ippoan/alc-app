@@ -87,6 +87,8 @@ describe('PhoneCallHistory', () => {
     const offices = rows().map(r => r.find('[data-testid="phone-history-department"]'))
     expect(offices.slice(0, 4).map(o => [o.text(), o.attributes('title')])).toEqual([['架', '架空営業所'], ['架', undefined], ['架空営業所', undefined], ['架空営業所', undefined]])
     expect(offices[4]!.exists()).toBe(false)
+    // 列の右端に寄せる
+    for (const o of offices.slice(0, 4)) expect(o.classes()).toContain('ml-auto')
   })
 
   it('★ 営業所の略称の窓を開く。保存したら着信を読み直す', async () => {

@@ -322,7 +322,11 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
             <tr v-for="c in calls" :key="c.id" class="border-b border-gray-100 align-top" data-testid="phone-history-row">
               <td class="py-2 px-3 text-gray-700" data-testid="phone-history-time"><!-- 月日と時刻の 2 行 --><span v-for="t in timeText(c.started_at).split(' ')" :key="t" class="block">{{ t }}</span></td>
               <td class="py-2 px-3 whitespace-normal min-w-32">
-                <p v-if="c.employee_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-employee"><span :class="MARK" title="LINE WORKS の番号から">L</span>{{ c.employee_name }}<span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span><span v-if="c.employee_office || c.employee_department" class="ml-1 text-xs text-gray-500" :title="c.employee_office ? c.employee_department ?? undefined : undefined" data-testid="phone-history-department">{{ c.employee_office || c.employee_department }}</span></p>
+                <!-- 営業所は列の右端にそろえる。幅が足りなければ、名前を切らずに営業所を次の行へ送る -->
+                <p v-if="c.employee_name" class="flex flex-wrap items-baseline text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-employee">
+                  <span class="whitespace-nowrap"><span :class="MARK" title="LINE WORKS の番号から">L</span>{{ c.employee_name }}<span v-if="c.employee_code" class="ml-1 text-xs text-gray-500">({{ c.employee_code }})</span></span>
+                  <span v-if="c.employee_office || c.employee_department" class="ml-auto pl-1 text-right text-xs text-gray-500" :title="c.employee_office ? c.employee_department ?? undefined : undefined" data-testid="phone-history-department">{{ c.employee_office || c.employee_department }}</span>
+                </p>
                 <p v-else-if="c.caller_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-caller">{{ c.caller_name }}</p>
                 <p v-else-if="c.book_name" class="text-gray-800" :title="c.caller_number ?? undefined" data-testid="phone-history-book"><span :class="MARK" title="電話帳">電</span>{{ c.book_name }}</p>
                 <p v-else class="font-mono text-gray-900" data-testid="phone-history-number">{{ c.caller_number ?? '番号なし' }}</p>
