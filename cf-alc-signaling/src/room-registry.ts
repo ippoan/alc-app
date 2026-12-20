@@ -75,6 +75,23 @@ interface WatcherAttachment {
   seat?: string;
 }
 
+const PHONE_MAC = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
+const PHONE_READ_STATES = ['reading', 'done', 'failed', 'busy'];
+
+/** `phone_history` を決まった欄だけに組み立て直す。形が違えば null */
+export function phoneHistoryMessage(data: Record<string, unknown>): string | null {
+  if (data.action === 'read') {
+    const mac = data.mac ?? null;
+    if (mac !== null && !(typeof mac === 'string' && PHONE_MAC.test(mac))) return null;
+    return JSON.stringify({ type: 'phone_history', action: 'read', mac });
+  }
+  if (data.action === 'state' && PHONE_READ_STATES.includes(data.state as string)) {
+    const count = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) < 100 ? v : 0);
+    return JSON.stringify({ type: 'phone_history', action: 'state', state: data.state, left: count(data.left), failed: count(data.failed) });
+  }
+  return null;
+}
+
 /**
  * RoomRegistry — singleton DO (name="registry")
  * Tracks which rooms currently have a device connected.
@@ -398,6 +415,10 @@ export class RoomRegistry extends DurableObject<Env> {
         await this.broadcastRoomAnswered(data.roomId, this.isDevWatcher(ws));
         return;
       }
+      if (data.type === 'phone_history') {
+        this.relayPhoneHistory(ws, data);
+        return;
+      }
       if (data.type === 'set_schedule') {
         const deviceId = this.getDeviceId(ws);
         const schedule: CallSchedule = {
@@ -416,6 +437,24 @@ export class RoomRegistry extends DurableObject<Env> {
         ws.send(JSON.stringify({ type: 'schedule_saved', schedule }));
       }
     } catch { /* ignore parse errors */ }
+  }
+
+  /**
+   * 携帯の着信履歴の「今すぐ取得」を、同じ会社・同じ dev のほかの購読者へ渡す (保存はしない)。
+   * 席の画面が `read` を送り、携帯の橋渡し (ATOM) をつないだ PC が `state` で進み具合を返す。番号・名前は載せない。
+   * 決まった欄だけを組み立て直すので、知らない欄は落ちる。
+   */
+  private relayPhoneHistory(from: WebSocket, data: Record<string, unknown>) {
+    const { tenant } = this.watcherViewer(from);
+    const message = phoneHistoryMessage(data);
+    if (!tenant || !message) return;
+    const dev = this.isDevWatcher(from);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === from || this.watcherViewer(ws).tenant !== tenant || this.isDevWatcher(ws) !== dev) continue;
+      try {
+        ws.send(message);
+      } catch { /* 閉じかけの接続 */ }
+    }
   }
 
   async webSocketClose(ws: WebSocket) {

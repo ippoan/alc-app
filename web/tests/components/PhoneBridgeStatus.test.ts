@@ -1,61 +1,99 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick, ref } from 'vue'
+import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import PhoneBridgeStatus from '~/components/PhoneBridgeStatus.vue'
 import PhoneBridgeSettings from '~/components/PhoneBridgeSettings.vue'
 
-const bridge = (extra = {}) => ({ key: 1, phoneMac: '02:00:00:00:00:0a' as string | null, isPhoneConnected: true, isPairing: false, callState: 'idle', callerId: null, isAudioOn: false, ...extra })
-const serial = { enabled: ref(false), bridges: ref<ReturnType<typeof bridge>[]>([]), setEnabled: vi.fn(), requestPort: vi.fn(), pair: vi.fn(), cancelPair: vi.fn() }
+const MAC = '02:00:00:00:00:0a'
+const MAC2 = '02:00:00:00:00:0b'
+const bridge = (extra = {}) => ({
+  key: 1, phones: [MAC], liveMac: null as string | null, isOutdated: false, isReading: false, phoneMac: null as string | null,
+  isPhoneConnected: false, isPairing: false, callState: 'idle', callerId: null, isAudioOn: false, ...extra,
+})
+const serial = {
+  enabled: ref(false), bridges: ref<ReturnType<typeof bridge>[]>([]), setEnabled: vi.fn(), requestPort: vi.fn(),
+  pair: vi.fn(), cancelPair: vi.fn(), setLive: vi.fn(), removePhone: vi.fn(),
+}
 const status = { audioBlocked: ref(true), error: ref<string | null>('音声を用意できませんでした') }
+const list = vi.hoisted(() => vi.fn())
 mockNuxtImport('usePhoneBridgeSerial', () => () => serial)
 mockNuxtImport('usePhoneBridgeStatus', () => () => status)
+vi.mock('~/utils/api', async importOriginal => ({ ...await importOriginal<object>(), listPhoneCalls: list }))
 
 describe('携帯の橋渡しの表示と設定', () => {
+  const ask = vi.fn(() => true)
+  beforeEach(() => {
+    vi.clearAllMocks()
+    list.mockResolvedValue({ calls: [], phones: [{ phone_mac: MAC, name: '本社の携帯' }] })
+    vi.stubGlobal('confirm', ask)
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+
   it('★ 使わない PC には何も出さず、使う PC には受けられない理由だけを出す', async () => {
     const w = await mountSuspended(PhoneBridgeStatus)
     const text = () => w.find('[data-testid="phone-bridge-status"]').exists() ? w.text() : null
+    const show = async (...b: ReturnType<typeof bridge>[]) => { serial.bridges.value = b; await nextTick(); return text() }
     expect(text()).toBeNull()
     serial.enabled.value = true
     await nextTick()
     expect(text()).toContain('USB')
-    serial.bridges.value = [bridge(), bridge({ key: 2, isPhoneConnected: false, isPairing: true })]
-    await nextTick()
-    expect(text()).toBe('音声を用意できませんでした')
+    expect(await show(bridge(), bridge({ key: 2, isOutdated: true }))).toContain('古いため')
+    expect(await show(bridge())).toBe('音声を用意できませんでした')
     status.error.value = null
     await nextTick()
     expect(text()).toContain('画面を 1 度押して')
     status.audioBlocked.value = false
-    await nextTick()
-    expect(text()).toContain('HFP-Bridge')
-    serial.bridges.value = [bridge(), bridge({ key: 2, isPhoneConnected: false })]
-    await nextTick()
-    expect(text()).toContain('Bluetooth でつながっていません')
-    serial.bridges.value = [bridge()]
-    await nextTick()
-    expect(text()).toBeNull()
+    expect(await show(bridge({ isPairing: true }))).toContain('HFP-Bridge')
+    expect(await show(bridge({ phones: [] }))).toContain('登録されていません')
+    expect(await show(bridge({ liveMac: MAC }))).toContain('Bluetooth でつながっていません')
+    // ふだんはどの携帯ともつながない
+    expect(await show(bridge())).toBeNull()
     w.unmount()
   })
 
-  it('★ 設定: 使う・使わない、デバイスの追加、携帯の登録とその取りやめ', async () => {
-    const ask = vi.fn(() => false)
-    vi.stubGlobal('confirm', ask)
+  it('★ 設定: 携帯の追加・削除と、着信をすぐ受ける 1 台', async () => {
+    serial.bridges.value = [bridge({ phones: [MAC, MAC2], liveMac: MAC, isPhoneConnected: true })]
     const w = await mountSuspended(PhoneBridgeSettings)
-    const rows = () => w.findAll('[data-testid="phone-bridge-row"]')
-    expect(rows()[0]!.text()).toContain('02:00:00:00:00:0a')
-    // 登録済みの携帯があるときは確かめる (登録し直すと今の携帯の登録は消える)
-    await rows()[0]!.find('button').trigger('click')
-    expect(serial.pair).not.toHaveBeenCalled()
-    ask.mockReturnValue(true)
-    await rows()[0]!.find('button').trigger('click')
+    await flushPromises()
+    const phones = () => w.findAll('[data-testid="phone-bridge-phone"]')
+    expect(phones().map(p => p.text())).toEqual([expect.stringContaining('本社の携帯'), expect.stringContaining(MAC2)])
+    expect(phones()[0]!.text()).toContain('(つながっています)')
+    await w.find('[data-testid="phone-bridge-pair"]').trigger('click')
     expect(serial.pair).toHaveBeenCalledWith(1)
-    serial.bridges.value = [bridge({ phoneMac: null, isPhoneConnected: false }), bridge({ key: 2, isPairing: true }), bridge({ key: 3, callState: 'ringing' })]
-    ask.mockClear()
-    await nextTick()
-    await rows()[0]!.find('button').trigger('click')
-    expect(ask).not.toHaveBeenCalled()
-    await rows()[1]!.find('button').trigger('click')
-    expect(serial.cancelPair).toHaveBeenCalledWith(2)
-    expect(rows()[2]!.find('button').attributes('disabled')).toBeDefined()
+    await phones()[1]!.find('[data-testid="phone-bridge-live"]').setValue(true)
+    expect(serial.setLive).toHaveBeenLastCalledWith(1, MAC2)
+    await phones()[0]!.find('[data-testid="phone-bridge-live"]').setValue(false)
+    expect(serial.setLive).toHaveBeenLastCalledWith(1, null)
+
+    serial.setLive.mockClear()
+    ask.mockReturnValueOnce(false)
+    await phones()[0]!.find('[data-testid="phone-bridge-remove"]').trigger('click')
+    expect(serial.removePhone).not.toHaveBeenCalled()
+    await phones()[1]!.find('[data-testid="phone-bridge-remove"]').trigger('click')
+    expect(serial.setLive).not.toHaveBeenCalled()
+    await phones()[0]!.find('[data-testid="phone-bridge-remove"]').trigger('click')
+    expect(serial.setLive).toHaveBeenCalledWith(1, null)
+    expect(serial.removePhone.mock.calls).toEqual([[1, MAC2], [1, MAC]])
+    w.unmount()
+  })
+
+  it('設定: 使う・使わない、デバイスの追加、登録の取りやめ、古い版の案内', async () => {
+    list.mockRejectedValue(new Error('x'))
+    serial.bridges.value = [
+      bridge({ phones: [], isPairing: true }), bridge({ key: 2, liveMac: MAC, callState: 'ringing' }),
+      bridge({ key: 3, phones: Array.from({ length: 15 }, (_, i) => `m${i}`) }), bridge({ key: 4, phones: [] }), bridge({ key: 5, isOutdated: true }),
+    ]
+    const w = await mountSuspended(PhoneBridgeSettings)
+    await flushPromises()
+    const rows = w.findAll('[data-testid="phone-bridge-row"]')
+    const pair = (i: number) => rows[i]!.find('[data-testid="phone-bridge-pair"]')
+    await pair(0).trigger('click')
+    expect(serial.cancelPair).toHaveBeenCalledWith(1)
+    expect([1, 2, 3].map(i => pair(i).attributes('disabled') !== undefined)).toEqual([true, true, false])
+    expect(rows[1]!.text()).toContain('(つないでいます)')
+    expect(rows[3]!.text()).toContain('携帯が登録されていません')
+    expect(rows[4]!.find('a').attributes('href')).toContain('hfp-webrtc-bridge')
     serial.bridges.value = []
     await nextTick()
     expect(w.find('[data-testid="phone-bridge-none"]').exists()).toBe(true)
@@ -64,6 +102,5 @@ describe('携帯の橋渡しの表示と設定', () => {
     await w.find('[data-testid="phone-bridge-enabled"]').setValue(false)
     expect(serial.setEnabled).toHaveBeenCalledWith(false)
     w.unmount()
-    vi.unstubAllGlobals()
   })
 })

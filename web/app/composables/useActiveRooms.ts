@@ -51,6 +51,12 @@ const NO_TOKEN_RETRY_DELAY = 10_000
 /** 画面を開いた直後に鍵がまだ取れないとき、購読が繋がるのを待つ上限 (USB の端末が繋がるまで数秒かかる) */
 export const RELOAD_WAIT_MS = 15_000
 
+/** 携帯の着信履歴の「今すぐ取得」の知らせ (席 → 携帯の橋渡しをつないだ PC が `read`、その逆が `state`) */
+export type PhoneHistoryMessage
+  = | { action: 'read', mac: string | null }
+    | { action: 'state', state: 'reading' | 'done' | 'failed' | 'busy', left: number, failed: number }
+const phoneHistoryListeners = new Set<(m: PhoneHistoryMessage) => void>()
+
 /** 購読は 1 本なので module スコープで持つ (start/stop は client でしか呼ばれない) */
 let ws: WebSocket | null = null
 let pingTimer: ReturnType<typeof setInterval> | null = null
@@ -193,6 +199,9 @@ export function useActiveRooms() {
         if (data.type === 'rooms_updated') {
           setRooms(data.rooms)
         }
+        else if (data.type === 'phone_history') {
+          for (const fn of phoneHistoryListeners) fn(data)
+        }
       }
       catch { /* 壊れた frame は捨てる */ }
     }
@@ -214,6 +223,17 @@ export function useActiveRooms() {
     socket.onerror = () => {
       socket.close()
     }
+  }
+
+  /** 「今すぐ取得」の知らせを、同じ会社のほかの画面と、この画面の中の両方へ渡す */
+  function sendPhoneHistory(message: PhoneHistoryMessage): void {
+    if (isWatching.value) ws?.send(JSON.stringify({ type: 'phone_history', ...message }))
+    for (const fn of phoneHistoryListeners) fn(message)
+  }
+
+  function onPhoneHistory(fn: (m: PhoneHistoryMessage) => void): () => void {
+    phoneHistoryListeners.add(fn)
+    return () => phoneHistoryListeners.delete(fn)
   }
 
   /** 張ってある (または張ろうとしている) 購読を手放す。参照カウントは触らない */
@@ -302,5 +322,7 @@ export function useActiveRooms() {
     setJoined,
     markHandled,
     reload,
+    sendPhoneHistory,
+    onPhoneHistory,
   }
 }

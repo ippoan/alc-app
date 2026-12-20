@@ -1,8 +1,8 @@
 /**
  * 携帯の橋渡し (ippoan/hfp-webrtc-bridge の ESP32) との Web Serial の接続 (アプリ全体で 1 組)。
  *
- * ESP32 は携帯のハンズフリー機器として動き、着信・通話の音声・携帯の中の履歴をこの線でやり取りする。**ESP32 1 台につながる
- * 携帯は 1 台**なので、携帯の数だけ挿す (`bridges`)。どの携帯かは携帯の MAC アドレスで見分ける。つなぎ始めるのは
+ * ESP32 は携帯のハンズフリー機器として動き、着信・通話の音声・携帯の中の履歴をこの線でやり取りする。携帯は ESP32 1 台に
+ * 15 台まで登録でき、ふだんはどれともつながない。どの携帯かは携帯の MAC アドレスで見分ける。つなぎ始めるのは
  * トップ画面 (`pages/index.vue`) の 1 か所で、各画面は状態を読むだけ。「この端末で使う」(`enabled`) を入れた PC でだけ開く。
  *
  * ## `useSerialArbiter` に載せない理由
@@ -22,6 +22,16 @@
  * 落とす (hfp-webrtc-bridge の `docs/PROTOCOL.md`)。返す音がまだ無ければ無音を返す。既定の受信バッファ (255 バイト) では
  * 画面の描画が少し詰まっただけであふれるので `bufferSize` を広げる。
  *
+ * ## 携帯の中の履歴
+ *
+ * ESP32 は自分からは読まないので、こちらが {@link PHONE_HISTORY_INTERVAL_MS} おきと、頼まれたとき (`readHistory`) に読ませる。
+ * 登録済みの携帯を 1 台ずつ順につないで読み、1 台ごとに `onHistory`、進み具合と終わりを `onRead` に渡す。
+ *
+ * ## つなぎっぱなしにする携帯 (`setLive`)
+ *
+ * 鳴った瞬間に知りたい・席から出たい携帯だけ、ESP32 1 台につき 1 台を選んでつないでおく。選んだ携帯はこの PC が覚え、
+ * ESP32 は再起動すると忘れるので、起動の知らせ (VERSION) のたびに送り直す。RINGING などはこの携帯からだけ届く。
+ *
  * ## 着信の記録
  *
  * 着信 1 件ごとに、鳴り始め・番号が分かった・出た・終わったのたびに `onCall` へ渡す (`usePhoneCallRecorder` がサーバーへ残す)。
@@ -31,13 +41,14 @@
 import { BLE_GW_DEVICES, ARBITRATED_VID } from '~/composables/useSerialArbiter'
 import { onPortConnected } from '~/composables/useSerialDeviceManager'
 import {
-  FRAME, PHONE_COMMAND, PHONE_EVENT, PHONE_STATUS, PhoneFrameParser, encodeFrame, readHistory, readMac, readNumber,
+  FRAME, PHONE_COMMAND, PHONE_EVENT, PHONE_STATUS, PhoneFrameParser, PHONE_HISTORY_BUSY, encodeFrame, macBytes, readHistory, readMac, readMacs, readNumber,
   type PhoneFrame, type PhoneHistoryItem,
 } from '~/utils/phone-bridge-frame'
 import { appendDiag } from '~/utils/serialDiagLog'
 import { isWebSerialSupported } from '~/utils/webserial'
 
 const STORAGE_KEY = 'alc-phone-bridge'
+const LIVE_KEY = 'alc-phone-bridge-live'
 const BAUD_RATE = 1_500_000
 const BUFFER_SIZE = 16384
 const RESET_PULSE_MS = 100
@@ -49,6 +60,14 @@ export const PHONE_BRIDGE_BOOT_MS = 5000
 export const PHONE_BRIDGE_RETRY_MS = 30_000
 /** 橋渡しでなかったポートをもう一度試すまでの間隔 (試すたびに相手を再起動させるので長め) */
 export const PHONE_BRIDGE_PASS_OVER_MS = 10 * 60_000
+/** 携帯の中の履歴を読む間隔 */
+export const PHONE_HISTORY_INTERVAL_MS = 5 * 60_000
+/** 履歴の知らせがこれだけ途切れたら、読み取りは終わったことにする (1 台の待ちは最長 40 秒) */
+export const PHONE_HISTORY_STALL_MS = 60_000
+/** 版の返事を待つ時間。返事が無ければ、履歴の形が違う古い版 */
+export const PHONE_VERSION_WAIT_MS = 3000
+/** ESP32 1 台に登録できる携帯の数 */
+export const PHONE_MAX = 15
 /** 返す声をためる量。これだけたまってから返し始め (40 ms)、あふれた分 (200 ms 超) は古い方から捨てる */
 const DOWN_START_BYTES = 640
 const DOWN_MAX_BYTES = 3200
@@ -68,9 +87,20 @@ export interface PhoneCallRecord {
   ended_at: string | null
 }
 
+/** 履歴の読み取りの進み具合 (`left` = 残りの台数、`failed` = 読めなかった台数) */
+export type PhoneReadProgress = { state: 'reading', left: number } | { state: 'done' | 'failed' | 'busy', failed: number }
+
 /** つながっている ESP32 1 台 */
 export interface PhoneBridge {
   key: number
+  /** 登録済みの携帯の MAC */
+  phones: string[]
+  /** つなぎっぱなしにすると決めた携帯の MAC (無ければ null) */
+  liveMac: string | null
+  /** 版の返事が無い = 仕様の違う古い版。履歴を読めない */
+  isOutdated: boolean
+  /** 携帯の中の履歴を読んでいる */
+  isReading: boolean
   /** つながっている (最後につながった) 携帯の MAC。まだ分からなければ null */
   phoneMac: string | null
   isPhoneConnected: boolean
@@ -91,7 +121,14 @@ interface Session {
   call: PhoneCallRecord | null
   /** 通話中の割り込みの着信をもう記録したか */
   interrupted: boolean
-  history: PhoneHistoryItem[]
+  history: { phoneMac: string, item: PhoneHistoryItem }[]
+  /** 今の読み取りで読めた・読めなかった台数 */
+  readOk: number
+  readFailed: number
+  readTimer: ReturnType<typeof setTimeout> | undefined
+  /** つないでから 1 度でも履歴を読ませたか */
+  hasRead: boolean
+  versionTimer: ReturnType<typeof setTimeout> | undefined
   down: Uint8Array
   downPlaying: boolean
   rxSeq: number | null
@@ -105,6 +142,10 @@ const passedOver = new Map<SerialPort, number>()
 const audioListeners = new Set<(key: number, pcm: Uint8Array) => void>()
 const callListeners = new Set<(call: PhoneCallRecord) => void>()
 const historyListeners = new Set<(phoneMac: string, items: PhoneHistoryItem[]) => void>()
+const readListeners = new Set<(key: number, progress: PhoneReadProgress) => void>()
+/** つなぎっぱなしにする携帯 (この PC の全部の ESP32 の分) */
+let livePhones: string[] = []
+let historyTimer: ReturnType<typeof setInterval> | undefined
 
 let started = false
 let scanning = false
@@ -162,8 +203,6 @@ function handleEvent(s: Session, payload: Uint8Array): void {
     case PHONE_EVENT.PHONE_CONNECTED:
       state.phoneMac = readMac(body) ?? state.phoneMac
       state.isPhoneConnected = true
-      state.isPairing = false
-      requestHistory(s)
       break
     case PHONE_EVENT.PHONE_DISCONNECTED:
       state.isPhoneConnected = false
@@ -208,19 +247,25 @@ function handleEvent(s: Session, payload: Uint8Array): void {
       handleStatus(s, body)
       break
     case PHONE_EVENT.HISTORY: {
-      const item = readHistory(body)
-      if (item) s.history.push(item)
+      const got = readHistory(body)
+      if (got) s.history.push(got)
       return
     }
-    case PHONE_EVENT.HISTORY_END: {
-      const items = s.history
-      s.history = []
-      log(state.key, `history result=${body[0]} items=${items.length}`)
-      if (body[0] === 0 && state.phoneMac && items.length) {
-        for (const fn of historyListeners) fn(state.phoneMac, items)
-      }
+    case PHONE_EVENT.HISTORY_END:
+      handleHistoryEnd(s, body)
       return
-    }
+    case PHONE_EVENT.PHONES:
+      state.phones = readMacs(body)
+      connectLive(s)
+      if (!s.hasRead && state.phones.length) requestHistory(s, null)
+      break
+    case PHONE_EVENT.PHONE_ADDED:
+      state.isPairing = false
+      requestHistory(s, readMac(body))
+      break
+    case PHONE_EVENT.VERSION:
+      handleVersion(s)
+      break
   }
   log(state.key, `event ${payload[0]}`)
 }
@@ -229,7 +274,6 @@ function handleEvent(s: Session, payload: Uint8Array): void {
 function handleStatus(s: Session, body: Uint8Array): void {
   const { state } = s
   const bits = body[0] ?? 0
-  const wasConnected = state.isPhoneConnected
   state.phoneMac = readMac(body.subarray(1)) ?? state.phoneMac
   state.isPhoneConnected = (bits & PHONE_STATUS.CONNECTED) !== 0
   state.isPairing = (bits & PHONE_STATUS.PAIRING) !== 0
@@ -237,13 +281,84 @@ function handleStatus(s: Session, body: Uint8Array): void {
   if (bits & PHONE_STATUS.IN_CALL) state.callState = 'active'
   else if (bits & PHONE_STATUS.RINGING) ring(s)
   else if (state.callState !== 'idle') finish(s, false)
-  if (state.isPhoneConnected && !wasConnected) requestHistory(s)
 }
 
-/** 携帯の中の履歴を読む (この画面が動いていなかった間の着信を埋める)。着信中・通話中は読めないので、次につながったときに任せる */
-function requestHistory(s: Session): void {
+/**
+ * 版の返事。**聞いていないのに届いたら ESP32 が起動し直した**ので、つながりと読み取りを白紙に戻す
+ * (つなぎっぱなしにする携帯も ESP32 は忘れている)
+ */
+function handleVersion(s: Session): void {
+  if (s.versionTimer) {
+    clearTimeout(s.versionTimer)
+    s.versionTimer = undefined
+  }
+  else {
+    s.state.isPhoneConnected = false
+    finish(s, false)
+    if (s.state.isReading) endRead(s, 'failed')
+  }
+  s.state.isOutdated = false
+  connectLive(s)
+}
+
+/** 選んである携帯とつなぐ。もうつながっていれば何もしない */
+function connectLive(s: Session): void {
+  const { state } = s
+  state.liveMac = state.phones.find(m => livePhones.includes(m)) ?? null
+  if (!state.liveMac || (state.isPhoneConnected && state.phoneMac === state.liveMac)) return
+  void s.send(FRAME.COMMAND, Uint8Array.of(PHONE_COMMAND.CONNECT, ...macBytes(state.liveMac)))
+}
+
+/**
+ * 携帯の中の履歴を読ませる (`mac` が null なら登録済みの全部)。
+ * @returns 始めた・もう読んでいる = `reading` / 着信中・通話中 = `busy` / その携帯の登録が無い・古い版 = `none`
+ */
+function requestHistory(s: Session, mac: string | null): 'reading' | 'busy' | 'none' {
+  const { state } = s
+  if (state.isOutdated || (mac ? !state.phones.includes(mac) : state.phones.length === 0)) return 'none'
+  if (state.isReading) return 'reading'
+  if (state.callState !== 'idle') return 'busy'
   s.history = []
-  void s.send(FRAME.COMMAND, Uint8Array.of(PHONE_COMMAND.HISTORY))
+  s.readOk = s.readFailed = 0
+  s.hasRead = true
+  state.isReading = true
+  waitRead(s)
+  void s.send(FRAME.COMMAND, Uint8Array.of(PHONE_COMMAND.HISTORY, ...(mac ? macBytes(mac) : [])))
+  return 'reading'
+}
+
+function waitRead(s: Session): void {
+  clearTimeout(s.readTimer)
+  s.readTimer = setTimeout(() => endRead(s, 'failed'), PHONE_HISTORY_STALL_MS)
+}
+
+function emitRead(s: Session, progress: PhoneReadProgress): void {
+  for (const fn of readListeners) fn(s.state.key, progress)
+}
+
+function endRead(s: Session, state: 'done' | 'failed' | 'busy'): void {
+  clearTimeout(s.readTimer)
+  s.state.isReading = false
+  emitRead(s, { state, failed: s.readFailed })
+}
+
+/** 携帯 1 台分の終わり: 結果・着信の件数・不在の件数・携帯の MAC・残りの台数 */
+function handleHistoryEnd(s: Session, body: Uint8Array): void {
+  const mac = readMac(body.subarray(3))
+  const left = body[9] ?? 0
+  const items = s.history.filter(h => h.phoneMac === mac).map(h => h.item)
+  s.history = []
+  log(s.state.key, `history result=${body[0]} items=${items.length} left=${left}`)
+  if (mac && body[0] === 0) {
+    s.readOk += 1
+    if (items.length) for (const fn of historyListeners) fn(mac, items)
+  }
+  else if (mac) s.readFailed += 1
+  if (!s.state.isReading) return
+  if (body[0] === PHONE_HISTORY_BUSY) return endRead(s, 'busy')
+  if (left === 0) return endRead(s, s.readOk ? 'done' : 'failed')
+  waitRead(s)
+  emitRead(s, { state: 'reading', left })
 }
 
 /** 受けた音 1 つに、同じ長さの声を返す (足りなければ無音を返して、ため直す) */
@@ -292,7 +407,7 @@ async function tryOpen(port: SerialPort): Promise<void> {
   const session: Session = {
     // 画面に出す状態。確かめている間の知らせ (つながっている携帯など) も取りこぼさないよう、先に作っておく
     state: reactive<PhoneBridge>({
-      key, phoneMac: null, isPhoneConnected: false, isPairing: false, callState: 'idle', callerId: null, isAudioOn: false,
+      key, phones: [], liveMac: null, isOutdated: false, isReading: false, phoneMac: null, isPhoneConnected: false, isPairing: false, callState: 'idle', callerId: null, isAudioOn: false,
     }),
     port,
     async send(type, payload) {
@@ -311,6 +426,11 @@ async function tryOpen(port: SerialPort): Promise<void> {
     call: null,
     interrupted: false,
     history: [],
+    readOk: 0,
+    readFailed: 0,
+    readTimer: undefined,
+    hasRead: false,
+    versionTimer: undefined,
     down: new Uint8Array(0),
     downPlaying: false,
     rxSeq: null,
@@ -337,10 +457,10 @@ async function tryOpen(port: SerialPort): Promise<void> {
     }
   }
   const reading = readLoop()
-  const askStatus = () => session.send(FRAME.COMMAND, Uint8Array.of(PHONE_COMMAND.STATUS))
+  const ask = (command: number) => session.send(FRAME.COMMAND, Uint8Array.of(command))
   const answered = (ms: number) => Promise.race([firstFrame, reading.then(() => false), wait(ms)])
 
-  void askStatus()
+  void ask(PHONE_COMMAND.STATUS)
   let ok = await answered(PHONE_BRIDGE_PROBE_MS)
   if (!ok) {
     try {
@@ -350,7 +470,7 @@ async function tryOpen(port: SerialPort): Promise<void> {
     }
     catch { /* 信号線を動かせないドライバでも、フレームが届けば使う */ }
     ok = await answered(PHONE_BRIDGE_BOOT_MS)
-    if (ok) void askStatus()
+    if (ok) void ask(PHONE_COMMAND.STATUS)
   }
   if (!ok || !started) {
     if (!ok) passedOver.set(port, Date.now())
@@ -361,6 +481,13 @@ async function tryOpen(port: SerialPort): Promise<void> {
   sessions.set(key, session)
   bridges.value = [...bridges.value, session.state]
   log(key, 'connected')
+  session.versionTimer = setTimeout(() => {
+    session.versionTimer = undefined
+    session.state.isOutdated = true
+    log(key, 'no version reply')
+  }, PHONE_VERSION_WAIT_MS)
+  void ask(PHONE_COMMAND.VERSION)
+  void ask(PHONE_COMMAND.PHONES)
   // 抜かれたら片付けて探し直す (自分で閉じたときは sessions から先に外れている)
   void reading.then(async () => {
     if (!sessions.has(key)) return
@@ -378,6 +505,8 @@ function drop(s: Session): void {
   s.state.isPhoneConnected = false
   s.state.isAudioOn = false
   finish(s, false)
+  clearTimeout(s.versionTimer)
+  if (s.state.isReading) endRead(s, 'failed')
 }
 
 function scheduleScan(delay = PHONE_BRIDGE_RETRY_MS): void {
@@ -412,11 +541,13 @@ async function scan(): Promise<void> {
 function start(): void {
   if (started || !enabled.value || !isWebSerialSupported()) return
   started = true
+  historyTimer = setInterval(() => sessions.forEach(s => requestHistory(s, null)), PHONE_HISTORY_INTERVAL_MS)
   void scan()
 }
 
 async function stop(): Promise<void> {
   started = false
+  clearInterval(historyTimer)
   if (retryTimer) clearTimeout(retryTimer)
   passedOver.clear()
   const open = [...sessions.values()]
@@ -430,6 +561,7 @@ function init(): void {
   initialized = true
   try {
     enabled.value = localStorage.getItem(STORAGE_KEY) === 'on'
+    livePhones = (localStorage.getItem(LIVE_KEY) ?? '').split(',').filter(Boolean)
   }
   catch { /* localStorage が使えない環境では使わない扱い */ }
   // 挿した直後は準備中で開けないことがあるので 1 秒おく
@@ -466,8 +598,21 @@ export function usePhoneBridgeSerial() {
     void scan()
   }
 
-  async function command(key: number, cmd: number): Promise<void> {
-    await sessions.get(key)?.send(FRAME.COMMAND, Uint8Array.of(cmd))
+  async function command(key: number, ...bytes: number[]): Promise<void> {
+    await sessions.get(key)?.send(FRAME.COMMAND, Uint8Array.of(...bytes))
+  }
+
+  /** つなぎっぱなしにする携帯を選ぶ (null でやめる)。この PC が覚える */
+  function setLive(key: number, mac: string | null): void {
+    const s = sessions.get(key)
+    if (!s) return
+    livePhones = [...livePhones.filter(m => !s.state.phones.includes(m)), ...(mac ? [mac] : [])]
+    try {
+      localStorage.setItem(LIVE_KEY, livePhones.join(','))
+    }
+    catch { /* 保存できなくても、このセッションのあいだは値を保つ */ }
+    if (!mac) void command(key, PHONE_COMMAND.DISCONNECT)
+    connectLive(s)
   }
 
   /** こちらの声をためる。実際に送るのは相手の声を受けたとき ({@link echoAudio}) */
@@ -496,15 +641,25 @@ export function usePhoneBridgeSerial() {
     answer: (key: number) => command(key, PHONE_COMMAND.ANSWER),
     /** 通話中なら切る、着信中なら拒否 */
     hangup: (key: number) => command(key, PHONE_COMMAND.HANGUP),
-    /** 2 分間、新しい携帯の登録を受け付ける (登録できたら前の携帯の登録は消える) */
+    setLive,
+    /** 携帯の中の履歴を読ませる ({@link requestHistory}) */
+    readHistory: (key: number, mac: string | null) => {
+      const s = sessions.get(key)
+      return s ? requestHistory(s, mac) : 'none'
+    },
+    /** 携帯の登録を消す */
+    removePhone: (key: number, mac: string) => command(key, PHONE_COMMAND.REMOVE, ...macBytes(mac)),
+    /** 2 分間、新しい携帯の登録を受け付ける (前の携帯の登録は残る) */
     pair: (key: number) => command(key, PHONE_COMMAND.PAIR),
     cancelPair: (key: number) => command(key, PHONE_COMMAND.PAIR_CANCEL),
     sendAudio,
-    /** 相手の声 (s16le 8 kHz) を受ける。止める関数を返す (下の 2 つも同じ) */
+    /** 相手の声 (s16le 8 kHz) を受ける。止める関数を返す (下の 3 つも同じ) */
     onAudio: (fn: (key: number, pcm: Uint8Array) => void) => listen(audioListeners, fn),
     /** 着信の記録を受ける (同じ id で、分かったことが増えるたびに届く) */
     onCall: (fn: (call: PhoneCallRecord) => void) => listen(callListeners, fn),
-    /** 携帯の中の履歴を受ける (携帯とつながるたびに 1 回) */
+    /** 携帯の中の履歴を受ける (携帯 1 台ごと) */
     onHistory: (fn: (phoneMac: string, items: PhoneHistoryItem[]) => void) => listen(historyListeners, fn),
+    /** 履歴の読み取りの進み具合を受ける */
+    onRead: (fn: (key: number, progress: PhoneReadProgress) => void) => listen(readListeners, fn),
   }
 }

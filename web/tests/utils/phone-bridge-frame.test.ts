@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { FRAME, FRAME_MAX_PAYLOAD, PhoneFrameParser, crc16, encodeFrame, floatToPcm, pcmToFloat, readHistory, readMac, readNumber } from '~/utils/phone-bridge-frame'
+import { FRAME, FRAME_MAX_PAYLOAD, PhoneFrameParser, crc16, encodeFrame, floatToPcm, macBytes, pcmToFloat, readHistory, readMac, readMacs, readNumber } from '~/utils/phone-bridge-frame'
 
 const hex = (b: Uint8Array) => [...b].map(v => v.toString(16).padStart(2, '0')).join('')
 const bytes = (...parts: (Uint8Array | string)[]) =>
@@ -63,10 +63,16 @@ describe('phone-bridge-frame', () => {
   })
 
   it('★ 携帯の履歴: 日本時間として読む (Z なら UTC)。形が違えば捨てる', () => {
-    const read = (kind: number, s: string) => readHistory(bytes(Uint8Array.of(kind), s))
-    expect(read(1, '20261220T160336,0300000000')).toEqual({ started_at: '2026-12-20T07:03:36.000Z', caller_number: '0300000000', answered: true })
-    expect(read(2, '20261220T160336Z,')).toEqual({ started_at: '2026-12-20T16:03:36.000Z', caller_number: null, answered: false })
+    const read = (kind: number, s: string) => readHistory(bytes(Uint8Array.of(kind, 2, 0, 0, 0, 0, 0x0A), s))
+    const of = (item: object) => ({ phoneMac: '02:00:00:00:00:0a', item })
+    expect(read(1, '20261220T160336,0300000000')).toEqual(of({ started_at: '2026-12-20T07:03:36.000Z', caller_number: '0300000000', answered: true }))
+    expect(read(2, '20261220T160336Z,')).toEqual(of({ started_at: '2026-12-20T16:03:36.000Z', caller_number: null, answered: false }))
     for (const s of ['', '2026-12-20,03', '20261399T160336,03']) expect(read(1, s)).toBeNull()
+  })
+
+  it('携帯の MAC の並びと、命令に付ける 6 バイト', () => {
+    expect(readMacs(Uint8Array.of(2, 0, 0, 0, 0, 0x0A, 2, 0, 0, 0, 0, 0x0B, 9))).toEqual(['02:00:00:00:00:0a', '02:00:00:00:00:0b'])
+    expect(macBytes('02:00:00:00:00:0a')).toEqual([2, 0, 0, 0, 0, 0x0A])
   })
 
   it('音声の変換: 往復で変わらず、はみ出しは端に丸める', () => {

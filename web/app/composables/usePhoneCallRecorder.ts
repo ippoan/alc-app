@@ -2,12 +2,15 @@
  * 携帯への電話の着信を、サーバーの着信履歴 (`/api/tenko/phone-calls`) に自動で残す。トップ画面 (`pages/index.vue`) で 1 回だけ呼ぶ。
  *
  * 着信ごとに、鳴り始め・番号・出た・終わったのたびに同じ id で送る (サーバーは空いている欄だけを埋めるので、送り直しても壊れない)。
- * 携帯とつながるたびに携帯の中の履歴も送り、この画面が動いていなかった間・送れなかった着信をサーバーが足す。
+ * 携帯の中の履歴も読むたびに送り、この画面が動いていなかった間・送れなかった着信をサーバーが足す。
+ *
+ * 履歴の「今すぐ取得」(`usePhoneHistoryRead`) の相手もここ: ほかの PC の席からの依頼を受けて携帯の橋渡しに読ませ、
+ * サーバーへ送り終えてから「終わった」を返す。
  */
 import { putPhoneCall, sendPhoneHistory } from '~/utils/api'
-import type { PhoneCallRecord } from '~/composables/usePhoneBridgeSerial'
+import type { PhoneCallRecord, PhoneReadProgress } from '~/composables/usePhoneBridgeSerial'
 
-/** 送れなかったときにやり直す間隔と回数。これで届かない分は、次に携帯とつながったときの履歴で埋まる */
+/** 送れなかったときにやり直す間隔と回数。これで届かない分は、次に履歴を読んだときに埋まる */
 export const PHONE_RECORD_RETRY_MS = 10_000
 const RETRY_MAX = 6
 
@@ -38,12 +41,54 @@ export function usePhoneCallRecorder(): void {
     }
   }
 
-  const { onCall, onHistory } = serial
-  const offCall = onCall(({ id, ...call }: PhoneCallRecord) => void send('call', () => putPhoneCall(id, call)))
-  const offHistory = onHistory((mac, items) => void send('history', () => sendPhoneHistory(mac, items)))
+  const { onCall, onHistory, onRead } = serial
+  const rooms = useActiveRooms()
+  /** 今の読み取りで、サーバーへ送っている途中の履歴と、読めなかった台数 */
+  let sending: Promise<void>[] = []
+  let failed = 0
+
+  const off = [
+    onCall(({ id, ...call }: PhoneCallRecord) => void send('call', () => putPhoneCall(id, call))),
+    onHistory((mac, items) => { sending.push(send('history', () => sendPhoneHistory(mac, items))) }),
+    onRead((_key, p) => void report(p)),
+    rooms.onPhoneHistory((m) => {
+      if (m.action !== 'read') {
+        // ほかの PC が読み終えた。この画面の一覧も読み直す
+        if (m.state === 'done') changes.value += 1
+        return
+      }
+      const results = serial.bridges.value.map(b => serial.readHistory(b.key, m.mac))
+      if (results.includes('reading')) rooms.sendPhoneHistory({ action: 'state', state: 'reading', left: 0, failed: 0 })
+      else if (results.includes('busy')) rooms.sendPhoneHistory({ action: 'state', state: 'busy', left: 0, failed: 0 })
+      // 橋渡しの無い PC は黙っている (つないだ PC が答える)
+    }),
+  ]
+
+  async function report(p: PhoneReadProgress): Promise<void> {
+    if (p.state === 'reading') return rooms.sendPhoneHistory({ action: 'state', state: 'reading', left: p.left, failed: 0 })
+    failed += p.failed
+    // ESP32 が 2 台以上なら、全部読み終えてから知らせる
+    if (serial.bridges.value.some(b => b.isReading)) return
+    const [waiting, count] = [sending, failed]
+    sending = []
+    failed = 0
+    await Promise.all(waiting)
+    if (!stopped) rooms.sendPhoneHistory({ action: 'state', state: p.state, left: 0, failed: count })
+  }
+
+  // 橋渡しをつないだ PC は、どの画面を開いていても依頼を受けられるように見張る
+  let watching = false
+  const stopWatch = watch(() => serial.bridges.value.length > 0, (on) => {
+    if (on === watching) return
+    watching = on
+    if (on) rooms.start()
+    else rooms.stop()
+  }, { immediate: true })
+
   onUnmounted(() => {
     stopped = true
-    offCall()
-    offHistory()
+    stopWatch()
+    if (watching) rooms.stop()
+    off.forEach(fn => fn())
   })
 }

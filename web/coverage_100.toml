@@ -624,4 +624,8 @@ branches = true
 
 [[files]]
 path = "app/composables/usePhoneCallRecorder.ts"
+
+# 携帯の着信履歴の「今すぐ取得」(頼む側)
+[[files]]
+path = "app/composables/usePhoneHistoryRead.ts"
 branches = true

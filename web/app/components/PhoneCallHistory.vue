@@ -5,6 +5,7 @@
  * - 手入力で足せる。どの行も名前とメモを書ける (自動の行は、番号・時刻・結果は変えられない)
  * - 1 行ずつ消せる。番号・名前・メモはサーバーからも消え、携帯の履歴を読み直しても戻らない (2026-12-20 ユーザー決定)
  * - 番号から社員が分かれば、社員の名前と社員番号を出す (人が書いた名前はその下)
+ * - 「今すぐ取得」で、携帯の中の履歴を読ませる (携帯の橋渡しをつないだ PC でなくてもよい。`usePhoneHistoryRead`)
  * - 携帯 (MAC アドレス) には名前を付けられる
  */
 import type { PhoneCall, PhoneCallPhone } from '~/types'
@@ -24,6 +25,10 @@ const error = ref<string | null>(null)
 /** 席の鍵もログインも無い PC。直し方は同じ画面の上の欄に出るので、ここでは警告しない (2026-12-20 ユーザー指示) */
 const noKey = ref(false)
 const collapsed = ref(false)
+
+const { isReading, message: readMessage, read } = usePhoneHistoryRead()
+/** 「今すぐ取得」で読む携帯 (空 = 全部) */
+const readPhone = ref('')
 
 let seq = 0
 async function load() {
@@ -165,13 +170,21 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null)
   <div class="bg-white rounded-2xl shadow-sm border overflow-hidden" data-testid="phone-history">
     <div class="px-4 py-3 bg-gray-50 flex items-center justify-between gap-2" :class="{ 'border-b': !collapsed }">
       <h2 class="text-sm font-medium text-gray-600">電話の着信履歴</h2>
-      <div class="flex gap-2 text-xs">
+      <div class="flex flex-wrap justify-end gap-2 text-xs">
+        <template v-if="!collapsed && !form">
+          <select v-if="knownPhones.length > 1" v-model="readPhone" class="rounded border px-1 py-1" aria-label="取得する携帯" data-testid="phone-read-phone">
+            <option value="">全部の携帯</option>
+            <option v-for="mac in knownPhones" :key="mac" :value="mac">{{ phoneName(mac) }}</option>
+          </select>
+          <button class="px-2 py-1 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="isReading" data-testid="phone-read" @click="read(readPhone || null)">{{ isReading ? '取得中…' : '今すぐ取得' }}</button>
+        </template>
         <button v-if="!collapsed && !form" class="px-2 py-1 rounded bg-blue-600 text-white hover:bg-blue-700" data-testid="phone-history-add" @click="openForm(null)">手入力で追加</button>
         <button class="px-2 py-1 rounded text-gray-500 hover:bg-gray-200" data-testid="phone-history-toggle" @click="collapsed = !collapsed">{{ collapsed ? '開く' : '最小化' }}</button>
       </div>
     </div>
 
     <template v-if="!collapsed">
+      <p v-if="readMessage" class="px-4 py-2 text-xs text-gray-600 border-b" data-testid="phone-read-message">{{ readMessage }}</p>
       <p v-if="error" class="px-4 py-2 text-sm text-red-700 bg-red-50" data-testid="phone-history-error">{{ error }}</p>
 
       <form v-if="form" class="p-4 border-b bg-blue-50 space-y-2 text-sm" data-testid="phone-history-form" @submit.prevent="submit">

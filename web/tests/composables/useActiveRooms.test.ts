@@ -311,6 +311,25 @@ describe('useActiveRooms', () => {
     stop()
   })
 
+  it('★ 「今すぐ取得」の知らせは、繋がっていればサーバーへも送り、この画面の中にも渡す。届いた知らせも渡す', () => {
+    const { start, sendPhoneHistory, onPhoneHistory } = useActiveRooms()
+    const got = vi.fn()
+    const off = onPhoneHistory(got)
+    const read = { action: 'read' as const, mac: null }
+    sendPhoneHistory(read)
+    expect(got).toHaveBeenCalledTimes(1)
+    start()
+    lastWs().simulateOpen()
+    sendPhoneHistory(read)
+    expect(lastWs().sent).toContain(JSON.stringify({ type: 'phone_history', ...read }))
+    const state = { type: 'phone_history', action: 'state', state: 'done', left: 0, failed: 0 }
+    lastWs().simulateMessage(JSON.stringify(state))
+    expect(got).toHaveBeenLastCalledWith(state)
+    off()
+    sendPhoneHistory(read)
+    expect(got).toHaveBeenCalledTimes(3)
+  })
+
   it('reload が通信エラーなら false を返す', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
 
