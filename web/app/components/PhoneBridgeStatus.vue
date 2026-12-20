@@ -6,10 +6,12 @@ const { audioBlocked, error } = usePhoneBridgeStatus()
 const text = computed(() => {
   if (!enabled.value) return null
   if (bridges.value.length === 0) return '携帯の橋渡し (ESP32) がつながっていません。USB を確かめてください'
+  if (bridges.value.some(b => b.isOutdated)) return '携帯の橋渡し (ESP32) のファームが古いため使えません。デバイス設定から更新してください'
   if (error.value) return error.value
   if (audioBlocked.value) return '携帯の電話の音が止まっています。画面を 1 度押してください'
   if (bridges.value.some(b => b.isPairing)) return '携帯の登録を待っています。携帯の Bluetooth の設定で HFP-Bridge を選んでください'
-  if (bridges.value.some(b => !b.isPhoneConnected)) return '携帯が Bluetooth でつながっていません'
+  if (bridges.value.some(b => b.phones.length === 0)) return '携帯が登録されていません。デバイス設定の「携帯の橋渡し」で追加してください'
+  if (bridges.value.some(b => b.liveMac && !b.isPhoneConnected)) return '着信をすぐ受ける携帯が Bluetooth でつながっていません'
   return null
 })
 </script>

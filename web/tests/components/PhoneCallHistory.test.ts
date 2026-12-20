@@ -8,6 +8,8 @@ import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 
 const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn() }))
 const changes = ref(0)
+const reading = { isReading: ref(false), message: ref<string | null>(null), read: vi.fn() }
+mockNuxtImport('usePhoneHistoryRead', () => () => reading)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
 vi.mock('~/utils/api', async importOriginal => ({
@@ -53,6 +55,22 @@ describe('PhoneCallHistory', () => {
       call({ id: 'c3', caller_name: '架空 商店' }),
     ])
     expect([0, 1, 2].map(i => cells(i)[2])).toEqual(['架空 太郎(9001)折り返し待ち', '架空 次郎', '架空 商店'])
+  })
+
+  it('★ 今すぐ取得: 全部か 1 台を選んで読ませ、進み具合を出す', async () => {
+    await mount([call(), call({ id: 'c2', phone_mac: '02:00:00:00:00:0b' })])
+    await find('phone-read').trigger('click')
+    expect(reading.read).toHaveBeenLastCalledWith(null)
+    await find('phone-read-phone').setValue(MAC)
+    await find('phone-read').trigger('click')
+    expect(reading.read).toHaveBeenLastCalledWith(MAC)
+    reading.isReading.value = true
+    reading.message.value = '携帯から読んでいます'
+    await nextTick()
+    expect(find('phone-read').attributes('disabled')).toBeDefined()
+    expect(find('phone-read-message').text()).toBe('携帯から読んでいます')
+    reading.isReading.value = false
+    reading.message.value = null
   })
 
   it('席の鍵もログインも無い PC では、警告を出さない', async () => {

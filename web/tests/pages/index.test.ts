@@ -78,6 +78,8 @@ mockNuxtImport('useActiveRooms', () => () => ({
   stop: () => { calls.push('stop') },
   setJoined: vi.fn(),
   reload: vi.fn(async () => true),
+  sendPhoneHistory: vi.fn(),
+  onPhoneHistory: () => () => {},
 }))
 
 const enabled = ref<boolean | null>(true)
@@ -100,7 +102,7 @@ mockNuxtImport('useDeskLoginControls', () => () => ({ keptUntil: ref(null), logi
 const { phoneStart } = vi.hoisted(() => ({ phoneStart: vi.fn() }))
 mockNuxtImport('usePhoneBridgeSerial', () => () => ({
   enabled: ref(false), bridges: ref([]), start: phoneStart, hangup: vi.fn(), answer: vi.fn(), sendAudio: vi.fn(),
-  onAudio: () => () => {}, onCall: () => () => {}, onHistory: () => () => {},
+  onAudio: () => () => {}, onCall: () => () => {}, onHistory: () => () => {}, onRead: () => () => {},
 }))
 // 顔認証の先読みは、どの画面で何を読むかだけを見る (中身は useFacePreload.test.ts)
 const { facePreload } = vi.hoisted(() => ({ facePreload: vi.fn((_mode: () => string | null, _busy: () => boolean) => {}) }))

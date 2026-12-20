@@ -34,12 +34,18 @@ export const PHONE_EVENT = {
   STATUS: 9,
   HISTORY: 10,
   HISTORY_END: 11,
+  PHONES: 12,
+  PHONE_ADDED: 13,
+  VERSION: 15,
 } as const
 
 /** STATUS の 1 バイト目 (足し合わせ) */
 export const PHONE_STATUS = { PAIRED: 0x01, CONNECTED: 0x02, RINGING: 0x04, IN_CALL: 0x08, AUDIO: 0x10, PAIRING: 0x20 } as const
 
-export const PHONE_COMMAND = { ANSWER: 1, HANGUP: 2, RECONNECT: 3, PAIR: 4, PAIR_CANCEL: 5, STATUS: 6, HISTORY: 7 } as const
+export const PHONE_COMMAND = { ANSWER: 1, HANGUP: 2, CONNECT: 3, PAIR: 4, PAIR_CANCEL: 5, STATUS: 6, HISTORY: 7, PHONES: 8, REMOVE: 9, DISCONNECT: 10, VERSION: 11 } as const
+
+/** HISTORY_END の結果: 今は読めない (登録の受付中・着信中・通話中・前の読み取り中) */
+export const PHONE_HISTORY_BUSY = 0xFE
 
 export interface PhoneFrame {
   type: number
@@ -114,6 +120,14 @@ export function readMac(bytes: Uint8Array): string | null {
   return [...bytes.subarray(0, 6)].map(b => b.toString(16).padStart(2, '0')).join(':')
 }
 
+/** 並んだ携帯の MAC アドレス (登録済みの一覧) */
+export function readMacs(bytes: Uint8Array): string[] {
+  return Array.from({ length: Math.floor(bytes.length / 6) }, (_, i) => readMac(bytes.subarray(i * 6))).filter(m => m !== null)
+}
+
+/** `02:00:…` を 6 バイトに (命令に付ける) */
+export const macBytes = (mac: string): number[] => mac.split(':').map(h => Number.parseInt(h, 16))
+
 /** 届いた文字を電話番号に。番号に使わない文字は除き、残らなければ null (非通知・不明) */
 export function readNumber(bytes: Uint8Array): string | null {
   const digits = new TextDecoder().decode(bytes).replace(/[^0-9+*#-]/g, '').slice(0, 32)
@@ -128,15 +142,19 @@ export interface PhoneHistoryItem {
 }
 
 /**
- * HISTORY の中身 (種類 1 バイト + `20261220T160336,09012345678`) を読む。日時は携帯の現地時刻 (日本時間)、末尾が `Z` なら UTC。
+ * HISTORY の中身 (種類 1 バイト + 携帯の MAC 6 バイト + `20261220T160336,09012345678`) を読む。日時は携帯の現地時刻 (日本時間)、末尾が `Z` なら UTC。
  * 形が違えば null
  */
-export function readHistory(bytes: Uint8Array): PhoneHistoryItem | null {
-  const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(Z?),/.exec(new TextDecoder().decode(bytes.subarray(1)))
-  if (!m) return null
+export function readHistory(bytes: Uint8Array): { phoneMac: string, item: PhoneHistoryItem } | null {
+  const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(Z?),/.exec(new TextDecoder().decode(bytes.subarray(7)))
+  const phoneMac = readMac(bytes.subarray(1))
+  if (!m || !phoneMac) return null
   const at = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${m[7] || '+09:00'}`)
   if (Number.isNaN(at.getTime())) return null
-  return { started_at: at.toISOString(), caller_number: readNumber(bytes.subarray(1 + m[0].length)), answered: bytes[0] === 1 }
+  return {
+    phoneMac,
+    item: { started_at: at.toISOString(), caller_number: readNumber(bytes.subarray(7 + m[0].length)), answered: bytes[0] === 1 },
+  }
 }
 
 /** s16le のバイト列 → -1〜1 (端数の 1 バイトは捨てる) */

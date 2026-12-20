@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { FRAME, PHONE_COMMAND, PhoneFrameParser, encodeFrame, type PhoneFrame } from '~/utils/phone-bridge-frame'
-import type { PhoneCallRecord } from '~/composables/usePhoneBridgeSerial'
+import { PHONE_HISTORY_INTERVAL_MS, PHONE_HISTORY_STALL_MS, PHONE_VERSION_WAIT_MS, type PhoneCallRecord } from '~/composables/usePhoneBridgeSerial'
 
 const CP210X = { usbVendorId: 0x10C4, usbProductId: 0xEA60 }
 const MAC = [2, 0, 0, 0, 0, 0x0A]
@@ -10,9 +10,9 @@ const ascii = (s: string) => [...new TextEncoder().encode(s)]
 
 /**
  * ESP32 の代わり。`answers` = STATUS に答えるか (false は起動の途中・別の機器)、`boots` = 再起動 (RTS の上げ下げ) で
- * 起動のログを出すか、`status` = STATUS の値
+ * 起動のログを出すか、`status` = STATUS の値、`phones` = 登録済みの携帯、`versioned` = VERSION に答えるか (false は古い版)
  */
-function fakeBridge({ info = CP210X as SerialPortInfo, answers = true, boots = true, noSignals = false, status = 0x03, mac = MAC } = {}) {
+function fakeBridge({ info = CP210X as SerialPortInfo, answers = true, boots = true, noSignals = false, status = 0x03, mac = MAC, phones = [mac], versioned = true } = {}) {
   let ctl!: ReadableStreamDefaultController<Uint8Array>
   const parser = new PhoneFrameParser()
   const sent: PhoneFrame[] = []
@@ -34,6 +34,8 @@ function fakeBridge({ info = CP210X as SerialPortInfo, answers = true, boots = t
             for (const f of parser.feed(b)) {
               sent.push(f)
               if (answers && f.type === FRAME.COMMAND && f.payload[0] === PHONE_COMMAND.STATUS) dev.event(9, dev.status, ...mac)
+              if (answers && versioned && f.payload[0] === PHONE_COMMAND.VERSION) dev.event(15, 0, ...ascii('0.1'))
+              if (answers && f.payload[0] === PHONE_COMMAND.PHONES) dev.event(12, ...phones.flat())
             }
           },
         })
@@ -137,7 +139,7 @@ describe('usePhoneBridgeSerial', () => {
       ])
       expect(bridge.bridges.value).toHaveLength(1)
       // 起動した後の状態も聞き直す
-      expect(dev.commands()).toEqual([PHONE_COMMAND.STATUS, PHONE_COMMAND.STATUS])
+      expect(dev.commands()).toEqual([PHONE_COMMAND.STATUS, PHONE_COMMAND.STATUS, PHONE_COMMAND.VERSION, PHONE_COMMAND.PHONES])
     })
 
     it('★ ESP32 2 台を同時につなぎ、携帯の MAC で見分ける', async () => {
@@ -300,9 +302,11 @@ describe('usePhoneBridgeSerial', () => {
       expect(state()).toMatchObject({ isPairing: true, isPhoneConnected: false, phoneMac: MAC_TEXT })
       await bridge.cancelPair(state().key)
       expect(dev.commands().slice(-2)).toEqual([PHONE_COMMAND.PAIR, PHONE_COMMAND.PAIR_CANCEL])
+      dev.event(13, ...MAC2, ...ascii('携帯'))
+      dev.event(12, ...MAC, ...MAC2)
       dev.event(1, ...MAC2)
       await flush()
-      expect(state()).toMatchObject({ isPairing: false, isPhoneConnected: true, phoneMac: '02:00:00:00:00:0b' })
+      expect(state()).toMatchObject({ isPairing: false, isPhoneConnected: true, phoneMac: '02:00:00:00:00:0b', phones: [MAC_TEXT, '02:00:00:00:00:0b'] })
       dev.event(1) // MAC の無い知らせでは、前の携帯のまま
       await flush()
       expect(state().phoneMac).toBe('02:00:00:00:00:0b')
@@ -409,38 +413,128 @@ describe('usePhoneBridgeSerial', () => {
       const { dev } = await connected()
       dev.event(3, ...MAC)
       dev.event(4, ...ascii('0300000000'))
-      dev.event(10, 2, ...ascii('20261220T100000,0300000000'))
-      dev.event(11, 0, 0, 1)
+      dev.event(10, 2, ...MAC, ...ascii('20261220T100000,0300000000'))
+      dev.event(11, 0, 0, 1, ...MAC, 0)
       await flush()
       expect(JSON.stringify(logs.mock.calls) + JSON.stringify({ ...localStorage })).not.toContain('0300000000')
     })
   })
 
   describe('携帯の中の履歴', () => {
-    it('★ 携帯とつながるたびに読み、届いた分をまとめて渡す', async () => {
-      const { bridge, dev } = await connected()
+    const item = (number: string | null, answered: boolean) => ({ started_at: '2026-12-20T06:00:00.000Z', caller_number: number, answered })
+    /** 履歴の命令 (付けた携帯の MAC) */
+    const reads = (dev: Dev) => dev.sent.filter(f => f.type === FRAME.COMMAND && f.payload[0] === PHONE_COMMAND.HISTORY).map(f => [...f.payload.slice(1)])
+    async function reading(...args: Parameters<typeof connected>) {
+      const c = await connected(...args)
       const got: unknown[] = []
-      const off = bridge.onHistory((mac, items) => got.push([mac, items]))
-      expect(dev.commands()).toContain(PHONE_COMMAND.HISTORY)
-      dev.event(10, 1, ...ascii('20261220T150000,0300000000'))
-      dev.event(10, 2, ...ascii('20261220T140000,'))
-      dev.event(10, 2, ...ascii('こわれた'))
-      dev.event(11, 0, 1, 1)
+      const progress: unknown[] = []
+      c.bridge.onHistory((mac, items) => got.push([mac, items]))
+      c.bridge.onRead((_key, p) => progress.push(p))
+      return { ...c, got, progress }
+    }
+
+    it('★ つないだら 1 度読み、携帯 1 台ごとにまとめて渡す。読めない携帯があっても次へ進む', async () => {
+      const { dev, got, progress, state } = await reading(fakeBridge({ phones: [MAC, MAC2] }))
+      expect(reads(dev)).toEqual([[]])
+      expect(state().isReading).toBe(true)
+      dev.event(10, 1, ...MAC, ...ascii('20261220T150000,0300000000'))
+      dev.event(10, 2, ...MAC, ...ascii('20261220T150000,'))
+      dev.event(10, 2, ...MAC, ...ascii('こわれた'))
+      dev.event(11, 0, 1, 1, ...MAC, 1)
+      dev.event(11, 5, 0, 0, ...MAC2, 0)
       await flush()
-      expect(got).toEqual([[MAC_TEXT, [
-        { started_at: '2026-12-20T06:00:00.000Z', caller_number: '0300000000', answered: true },
-        { started_at: '2026-12-20T05:00:00.000Z', caller_number: null, answered: false },
-      ]]])
-      // 読めなかった・0 件なら渡さない。つながり直したらもう一度読む
-      dev.event(11, 0, 0, 0)
-      dev.event(10, 1, ...ascii('20261220T150000,0300000000'))
-      dev.event(11, 0xFE, 1, 0)
-      const before = dev.commands().length
-      dev.event(1, ...MAC)
+      expect(got).toEqual([[MAC_TEXT, [item('0300000000', true), item(null, false)]]])
+      expect(progress).toEqual([{ state: 'reading', left: 1 }, { state: 'done', failed: 1 }])
+      expect(state().isReading).toBe(false)
+    })
+
+    it('★ 5 分おきに読む。0 件なら渡さない。全部読めなければ failed', async () => {
+      const { dev, got, progress } = await reading()
+      dev.event(11, 0, 0, 0, ...MAC, 0)
+      await flush(PHONE_HISTORY_INTERVAL_MS)
+      expect(reads(dev)).toHaveLength(2)
+      dev.event(11, 5, 0, 0, ...MAC, 0)
       await flush()
-      expect(got).toHaveLength(1)
-      expect(dev.commands().slice(before)).toEqual([PHONE_COMMAND.HISTORY])
-      off()
+      expect(got).toEqual([])
+      expect(progress).toEqual([{ state: 'done', failed: 0 }, { state: 'failed', failed: 1 }])
+      dev.event(11, 0, 0, 0, ...MAC, 0) // 頼んでいない終わりの知らせ
+      await flush()
+      expect(progress).toHaveLength(2)
+    })
+
+    it('★ 頼まれた携帯だけを読む。読んでいる間は重ねて送らず、着信中・登録の無い携帯は断る', async () => {
+      const { bridge, dev, progress, state } = await reading()
+      const { key } = state()
+      expect(bridge.readHistory(key, MAC_TEXT)).toBe('reading')
+      expect(reads(dev)).toHaveLength(1)
+      dev.event(11, 0xFE, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+      await flush()
+      expect(progress).toEqual([{ state: 'busy', failed: 0 }])
+      expect(bridge.readHistory(key, MAC_TEXT)).toBe('reading')
+      await flush()
+      expect(reads(dev).at(-1)).toEqual(MAC)
+      dev.event(11, 0, 0, 0, ...MAC, 0)
+      dev.event(3, ...MAC)
+      await flush()
+      expect(bridge.readHistory(key, null)).toBe('busy')
+      expect(bridge.readHistory(key, '02:00:00:00:00:0f')).toBe('none')
+      expect(bridge.readHistory(99, null)).toBe('none')
+    })
+
+    it('知らせが途切れた・抜かれたら、読み取りは失敗で終わる', async () => {
+      const stalled = await reading()
+      await flush(PHONE_HISTORY_STALL_MS)
+      expect(stalled.progress).toEqual([{ state: 'failed', failed: 0 }])
+      const pulled = await reading()
+      pulled.dev.unplug()
+      await flush()
+      expect(pulled.progress).toEqual([{ state: 'failed', failed: 0 }])
+    })
+
+    it('★ 版に答えない古いファームには、履歴を頼まない', async () => {
+      const { bridge, dev, state } = await connected(fakeBridge({ versioned: false, phones: [] }))
+      await flush(PHONE_VERSION_WAIT_MS)
+      expect(state().isOutdated).toBe(true)
+      expect(bridge.readHistory(state().key, null)).toBe('none')
+      expect(reads(dev)).toEqual([])
+    })
+  })
+
+  describe('つなぎっぱなしにする携帯', () => {
+    const connects = (dev: Dev) => dev.sent.filter(f => f.type === FRAME.COMMAND && f.payload[0] === PHONE_COMMAND.CONNECT).map(f => [...f.payload.slice(1)])
+
+    it('★ 選んだ 1 台だけをつなぐ。この PC が覚え、ESP32 が起動し直したら送り直す。やめたら切る', async () => {
+      const { bridge, dev, state } = await connected(fakeBridge({ status: 0x01, mac: [0, 0, 0, 0, 0, 0], phones: [MAC, MAC2] }))
+      const { key } = state()
+      expect(connects(dev)).toEqual([])
+      bridge.setLive(key, MAC_TEXT)
+      bridge.setLive(key, '02:00:00:00:00:0b')
+      dev.event(1, ...MAC2)
+      await flush()
+      expect(connects(dev)).toEqual([MAC, MAC2])
+      expect(state()).toMatchObject({ liveMac: '02:00:00:00:00:0b', isPhoneConnected: true })
+      expect(localStorage.getItem('alc-phone-bridge-live')).toBe('02:00:00:00:00:0b')
+      dev.event(12, ...MAC, ...MAC2) // つながっていれば送り直さない
+      await flush()
+      expect(connects(dev)).toHaveLength(2)
+      dev.event(15, 0, ...ascii('0.1'))
+      await flush()
+      expect(connects(dev)).toHaveLength(3)
+      expect(state()).toMatchObject({ isPhoneConnected: false, isReading: false })
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied') })
+      bridge.setLive(key, null)
+      await flush()
+      expect(state().liveMac).toBeNull()
+      expect(dev.commands().at(-1)).toBe(PHONE_COMMAND.DISCONNECT)
+      bridge.setLive(99, MAC_TEXT)
+    })
+
+    it('覚えている携帯は、つないだときにすぐつなぐ。登録は消せる', async () => {
+      localStorage.setItem('alc-phone-bridge-live', MAC_TEXT)
+      const { bridge, dev, state } = await connected(fakeBridge({ status: 0x01 }))
+      expect(connects(dev)).toEqual([MAC])
+      await bridge.removePhone(state().key, MAC_TEXT)
+      expect([...dev.sent.at(-1)!.payload]).toEqual([PHONE_COMMAND.REMOVE, ...MAC])
     })
   })
 

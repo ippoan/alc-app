@@ -1,11 +1,21 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import { nextTick, ref } from 'vue'
 import { withSetup } from '../helpers/with-setup'
 
-const h = vi.hoisted(() => ({ onCall: null as any, onHistory: null as any, off: vi.fn(), put: vi.fn(), history: vi.fn() }))
+const h = vi.hoisted(() => ({
+  onCall: null as any, onHistory: null as any, onRead: null as any, onMessage: null as any, bridges: null as any,
+  off: vi.fn(), put: vi.fn(), history: vi.fn(), read: vi.fn(), start: vi.fn(), stop: vi.fn(), send: vi.fn(),
+}))
 mockNuxtImport('usePhoneBridgeSerial', () => () => ({
+  bridges: h.bridges,
+  readHistory: h.read,
   onCall: (fn: unknown) => { h.onCall = fn; return h.off },
   onHistory: (fn: unknown) => { h.onHistory = fn; return h.off },
+  onRead: (fn: unknown) => { h.onRead = fn; return h.off },
+}))
+mockNuxtImport('useActiveRooms', () => () => ({
+  start: h.start, stop: h.stop, sendPhoneHistory: h.send, onPhoneHistory: (fn: unknown) => { h.onMessage = fn; return h.off },
 }))
 vi.mock('~/utils/api', async importOriginal => ({ ...await importOriginal<object>(), putPhoneCall: h.put, sendPhoneHistory: h.history }))
 
@@ -20,7 +30,8 @@ describe('usePhoneCallRecorder', () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
-    vi.resetAllMocks();
+    vi.resetAllMocks()
+    h.bridges = ref([{ key: 1, isReading: false }]);
     [, app] = withSetup(() => usePhoneCallRecorder())
   })
   afterEach(() => {
@@ -53,7 +64,7 @@ describe('usePhoneCallRecorder', () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain('0300000000')
   })
 
-  it('直らなければ 6 回で諦める (次に携帯とつながったときの履歴で埋まる)。画面が消えたら止める', async () => {
+  it('直らなければ 6 回で諦める (次に履歴を読んだときに埋まる)。画面が消えたら止める', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     h.put.mockRejectedValue(null)
     h.onCall(CALL)
@@ -64,6 +75,60 @@ describe('usePhoneCallRecorder', () => {
     app.unmount()
     await flush(PHONE_RECORD_RETRY_MS * 20)
     expect(h.put).toHaveBeenCalledTimes(7)
-    expect(h.off).toHaveBeenCalledTimes(2)
+    expect(h.off).toHaveBeenCalledTimes(4)
+    expect(h.stop).toHaveBeenCalledTimes(1)
+  })
+
+  const state = (s: string, left = 0, failed = 0) => ({ action: 'state', state: s, left, failed })
+
+  it('★ ほかの PC の席の「今すぐ取得」を受けて読ませる。読めないときは busy、登録の無い携帯・橋渡しの無い PC は黙る', () => {
+    h.read.mockReturnValueOnce('reading').mockReturnValueOnce('busy').mockReturnValueOnce('none')
+    h.onMessage({ action: 'read', mac: CALL.phone_mac })
+    expect(h.read).toHaveBeenCalledWith(1, CALL.phone_mac)
+    h.onMessage({ action: 'read', mac: null })
+    h.onMessage({ action: 'read', mac: null })
+    expect(h.send.mock.calls.map(c => c[0])).toEqual([state('reading'), state('busy')])
+  })
+
+  it('★ サーバーへ送り終えてから「終わった」を返す。ESP32 が 2 台なら両方読み終えてから', async () => {
+    h.bridges.value = [{ key: 1, isReading: false }, { key: 2, isReading: true }]
+    let sent!: () => void
+    h.history.mockReturnValue(new Promise<void>((r) => { sent = r }))
+    h.onRead(1, { state: 'reading', left: 2 })
+    h.onHistory(CALL.phone_mac, [])
+    h.onRead(1, { state: 'done', failed: 1 })
+    await flush()
+    expect(h.send.mock.calls.map(c => c[0])).toEqual([state('reading', 2)])
+    h.bridges.value[1].isReading = false
+    h.onRead(2, { state: 'done', failed: 1 })
+    await flush()
+    expect(h.send).toHaveBeenCalledTimes(1)
+    sent()
+    await flush()
+    expect(h.send).toHaveBeenLastCalledWith(state('done', 0, 2))
+    // 画面が消えた後は知らせない
+    h.onRead(1, { state: 'failed', failed: 1 })
+    app.unmount()
+    await flush()
+    expect(h.send).toHaveBeenCalledTimes(2)
+  })
+
+  it('ほかの PC が読み終えたら、一覧に読み直しを合図する', () => {
+    const before = changes.value
+    h.onMessage(state('reading'))
+    h.onMessage(state('done'))
+    expect(changes.value).toBe(before + 1)
+  })
+
+  it('橋渡しをつないでいる間だけ、依頼を見張る', async () => {
+    expect(h.start).toHaveBeenCalledTimes(1)
+    h.bridges.value = [{ key: 1 }, { key: 2 }]
+    await nextTick()
+    expect(h.start).toHaveBeenCalledTimes(1)
+    h.bridges.value = []
+    await nextTick()
+    expect(h.stop).toHaveBeenCalledTimes(1)
+    app.unmount()
+    expect(h.stop).toHaveBeenCalledTimes(1)
   })
 })
