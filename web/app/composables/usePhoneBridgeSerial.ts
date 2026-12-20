@@ -64,6 +64,10 @@ export const PHONE_BRIDGE_PASS_OVER_MS = 10 * 60_000
 export const PHONE_HISTORY_INTERVAL_MS = 5 * 60_000
 /** 履歴の知らせがこれだけ途切れたら、読み取りは終わったことにする (1 台の待ちは最長 40 秒) */
 export const PHONE_HISTORY_STALL_MS = 60_000
+/** つながる前にすぐ断られたとみなす時間。これより長くかかった失敗 (近くに無い・許可待ち) は読み直さない */
+export const PHONE_HISTORY_QUICK_MS = 10_000
+/** すぐ断られた携帯を読み直すまでの間。ESP32 は前の携帯を切った直後に次へつなぐので、断られることがある */
+export const PHONE_HISTORY_RETRY_MS = 3000
 /** 版の返事を待つ時間。返事が無ければ、履歴の形が違う古い版 */
 export const PHONE_VERSION_WAIT_MS = 3000
 /** ESP32 1 台に登録できる携帯の数 */
@@ -126,6 +130,12 @@ interface Session {
   readOk: number
   readFailed: number
   readTimer: ReturnType<typeof setTimeout> | undefined
+  /** 今の携帯を読み始めた時刻 */
+  readFrom: number
+  /** 1 台ずつ読み直す携帯 */
+  retry: string[]
+  retrying: boolean
+  retryTimer: ReturnType<typeof setTimeout> | undefined
   /** つないでから 1 度でも履歴を読ませたか */
   hasRead: boolean
   versionTimer: ReturnType<typeof setTimeout> | undefined
@@ -320,11 +330,29 @@ function requestHistory(s: Session, mac: string | null): 'reading' | 'busy' | 'n
   if (state.callState !== 'idle') return 'busy'
   s.history = []
   s.readOk = s.readFailed = 0
+  s.retry = []
+  s.retrying = false
   s.hasRead = true
   state.isReading = true
-  waitRead(s)
-  void s.send(FRAME.COMMAND, Uint8Array.of(PHONE_COMMAND.HISTORY, ...(mac ? macBytes(mac) : [])))
+  sendHistory(s, mac)
   return 'reading'
+}
+
+function sendHistory(s: Session, mac: string | null): void {
+  waitRead(s)
+  s.readFrom = Date.now()
+  void s.send(FRAME.COMMAND, Uint8Array.of(PHONE_COMMAND.HISTORY, ...(mac ? macBytes(mac) : [])))
+}
+
+/** すぐ断られた携帯を、間を空けて 1 台ずつ読み直す。もう無ければ false */
+function retryNext(s: Session): boolean {
+  const mac = s.retry.shift()
+  if (!mac) return false
+  s.retrying = true
+  waitRead(s)
+  s.retryTimer = setTimeout(() => sendHistory(s, mac), PHONE_HISTORY_RETRY_MS)
+  emitRead(s, { state: 'reading', left: s.retry.length + 1 })
+  return true
 }
 
 function waitRead(s: Session): void {
@@ -338,8 +366,9 @@ function emitRead(s: Session, progress: PhoneReadProgress): void {
 
 function endRead(s: Session, state: 'done' | 'failed' | 'busy'): void {
   clearTimeout(s.readTimer)
+  clearTimeout(s.retryTimer)
   s.state.isReading = false
-  emitRead(s, { state, failed: s.readFailed })
+  emitRead(s, { state, failed: s.readFailed + s.retry.length })
 }
 
 /** 携帯 1 台分の終わり: 結果・着信の件数・不在の件数・携帯の MAC・残りの台数 */
@@ -353,10 +382,12 @@ function handleHistoryEnd(s: Session, body: Uint8Array): void {
     s.readOk += 1
     if (items.length) for (const fn of historyListeners) fn(mac, items)
   }
+  else if (mac && !s.retrying && Date.now() - s.readFrom < PHONE_HISTORY_QUICK_MS) s.retry.push(mac)
   else if (mac) s.readFailed += 1
+  s.readFrom = Date.now()
   if (!s.state.isReading) return
   if (body[0] === PHONE_HISTORY_BUSY) return endRead(s, 'busy')
-  if (left === 0) return endRead(s, s.readOk ? 'done' : 'failed')
+  if (left === 0) return retryNext(s) ? undefined : endRead(s, s.readOk ? 'done' : 'failed')
   waitRead(s)
   emitRead(s, { state: 'reading', left })
 }
@@ -429,6 +460,10 @@ async function tryOpen(port: SerialPort): Promise<void> {
     readOk: 0,
     readFailed: 0,
     readTimer: undefined,
+    readFrom: 0,
+    retry: [],
+    retrying: false,
+    retryTimer: undefined,
     hasRead: false,
     versionTimer: undefined,
     down: new Uint8Array(0),

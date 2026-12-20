@@ -99,6 +99,9 @@ const formError = ref<string | null>(null)
 /** 自動の行は名前とメモだけ */
 const factsLocked = computed(() => form.value?.row?.source === 'auto')
 /** 名前の付いた携帯と、履歴に出てくる携帯 */
+/** 読ませる携帯の選択肢。この PC の橋渡しに登録した携帯は、まだ着信が 1 件も無くても選べる */
+const { bridges } = usePhoneBridgeSerial()
+const readablePhones = computed(() => [...new Set([...knownPhones.value, ...bridges.value.flatMap(b => b.phones)])])
 const knownPhones = computed(() => [...new Set([...phones.value.map(p => p.phone_mac), ...calls.value.flatMap(c => c.phone_mac ?? [])])])
 
 function openForm(row: PhoneCall | null) {
@@ -172,9 +175,9 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null)
       <h2 class="text-sm font-medium text-gray-600">電話の着信履歴</h2>
       <div class="flex flex-wrap justify-end gap-2 text-xs">
         <template v-if="!collapsed && !form">
-          <select v-if="knownPhones.length > 1" v-model="readPhone" class="rounded border px-1 py-1" aria-label="取得する携帯" data-testid="phone-read-phone">
+          <select v-if="readablePhones.length > 1" v-model="readPhone" class="rounded border px-1 py-1" aria-label="取得する携帯" data-testid="phone-read-phone">
             <option value="">全部の携帯</option>
-            <option v-for="mac in knownPhones" :key="mac" :value="mac">{{ phoneName(mac) }}</option>
+            <option v-for="mac in readablePhones" :key="mac" :value="mac">{{ phoneName(mac) }}</option>
           </select>
           <button class="px-2 py-1 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="isReading" data-testid="phone-read" @click="read(readPhone || null)">{{ isReading ? '取得中…' : '今すぐ取得' }}</button>
         </template>

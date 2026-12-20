@@ -9,6 +9,8 @@ import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn() }))
 const changes = ref(0)
 const reading = { isReading: ref(false), message: ref<string | null>(null), read: vi.fn() }
+const bridges = ref<{ phones: string[] }[]>([])
+mockNuxtImport('usePhoneBridgeSerial', () => () => ({ bridges }))
 mockNuxtImport('usePhoneHistoryRead', () => () => reading)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
@@ -64,6 +66,11 @@ describe('PhoneCallHistory', () => {
     await find('phone-read-phone').setValue(MAC)
     await find('phone-read').trigger('click')
     expect(reading.read).toHaveBeenLastCalledWith(MAC)
+    // この PC の橋渡しに登録しただけの携帯も選べる
+    bridges.value = [{ phones: [MAC, '02:00:00:00:00:0c'] }]
+    await nextTick()
+    expect(find('phone-read-phone').findAll('option')).toHaveLength(4)
+    bridges.value = []
     reading.isReading.value = true
     reading.message.value = '携帯から読んでいます'
     await nextTick()
