@@ -6,7 +6,7 @@
  * - 1 行ずつ消せる。番号・名前・メモはサーバーからも消え、携帯の履歴を読み直しても戻らない (2026-12-20 ユーザー決定)
  * - 番号から社員が分かれば、社員の名前と社員番号を出す (人が書いた名前はその下)
  * - 「今すぐ取得」で、携帯の中の履歴を読ませる (携帯の橋渡しをつないだ PC でなくてもよい。`usePhoneHistoryRead`)
- * - 携帯 (MAC アドレス) には名前を付けられる
+ * - 携帯 (MAC アドレス) には、「携帯」の列を押して名前を付けられる
  */
 import type { PhoneCall, PhoneCallPhone } from '~/types'
 import { jstMonthDay } from '~/utils/jst'
@@ -160,13 +160,19 @@ function remove(c: PhoneCall) {
   void run('消せませんでした', () => deletePhoneCall(c.id))
 }
 
-const namingPhones = ref(false)
-function rename(mac: string, name: string) {
-  void run('携帯の名前を保存できませんでした', () => setPhoneName(mac, name))
+/** 名前を付けている携帯 (表の「携帯」の列を押すと開く) */
+const naming = ref<{ mac: string, name: string } | null>(null)
+function openNaming(mac: string) {
+  naming.value = { mac, name: phones.value.find(p => p.phone_mac === mac)?.name ?? '' }
+}
+function submitNaming() {
+  const { mac, name } = naming.value!
+  naming.value = null
+  void run('携帯の名前を保存できませんでした', () => setPhoneName(mac, name.trim()))
 }
 
 // 入力の途中で新しい版への読み込み直しをさせない
-useKioskScreen().declareReloadBlocked(() => form.value !== null)
+useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value !== null)
 </script>
 
 <template>
@@ -220,6 +226,14 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null)
         </div>
       </form>
 
+      <form v-if="naming" class="px-4 py-3 border-b bg-blue-50 flex flex-wrap items-end gap-2 text-sm" data-testid="phone-naming" @submit.prevent="submitNaming">
+        <label class="flex-1 min-w-48">この携帯の名前 <span class="font-mono text-xs text-gray-400">{{ naming.mac }}</span>
+          <input v-model="naming.name" maxlength="100" placeholder="例: 本社の携帯" autocomplete="off" class="mt-1 w-full rounded border px-2 py-1" data-testid="phone-name">
+        </label>
+        <button type="submit" class="px-4 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700">保存</button>
+        <button type="button" class="px-4 py-1.5 rounded bg-gray-200 hover:bg-gray-300" data-testid="phone-naming-cancel" @click="naming = null">やめる</button>
+      </form>
+
       <p v-if="calls.length === 0" class="px-4 py-6 text-center text-sm text-gray-400" data-testid="phone-history-empty">{{ loaded ? '着信はまだありません' : error ? '' : noKey ? 'この PC では表示できません' : '読み込み中…' }}</p>
       <div v-else class="max-h-96 overflow-auto">
         <table class="w-full text-sm whitespace-nowrap">
@@ -249,7 +263,9 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null)
                 <span v-if="c.dev" class="ml-1 text-xs rounded bg-amber-100 px-1.5 text-amber-700">開発用</span>
               </td>
               <td class="py-2 px-3 text-gray-700">{{ durationText(c) }}</td>
-              <td class="py-2 px-3 text-xs text-gray-500">{{ phoneName(c.phone_mac) }}</td>
+              <td class="py-2 px-3 text-xs">
+                <button v-if="c.phone_mac" class="text-blue-700 underline decoration-dotted hover:text-blue-900" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
+              </td>
               <td class="py-2 px-3 text-right text-xs">
                 <button class="px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-edit" @click="openForm(c)">編集</button>
                 <button class="ml-1 px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50" data-testid="phone-history-delete" @click="remove(c)">削除</button>
@@ -259,20 +275,6 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null)
         </table>
       </div>
 
-      <div v-if="knownPhones.length" class="px-4 py-2 border-t text-xs">
-        <button class="text-gray-500 underline" data-testid="phone-names-toggle" @click="namingPhones = !namingPhones">携帯の名前を付ける</button>
-        <label v-for="mac in namingPhones ? knownPhones : []" :key="mac" class="mt-2 flex items-center gap-2">
-          <span class="font-mono text-gray-500">{{ mac }}</span>
-          <input
-            :value="phones.find(p => p.phone_mac === mac)?.name ?? ''"
-            maxlength="100"
-            placeholder="例: 本社の携帯"
-            class="flex-1 rounded border px-2 py-1"
-            data-testid="phone-name"
-            @change="rename(mac, ($event.target as HTMLInputElement).value)"
-          >
-        </label>
-      </div>
     </template>
   </div>
 </template>
