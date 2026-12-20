@@ -1811,6 +1811,10 @@ export interface PhoneCall {
   answered_at: string | null
   ended_at: string | null
   dev: boolean
+  /** 番号から分かった社員 (LINE WORKS のメンバーの番号と、血圧の通知の設定の結び付き)。分からなければ null */
+  employee_id: string | null
+  employee_name: string | null
+  employee_code: string | null
 }
 
 /** 携帯の MAC に付けた名前 */
