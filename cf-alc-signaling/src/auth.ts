@@ -208,9 +208,8 @@ export const DEVICE_SUB_HEADER = "X-Alc-Signaling-Device-Sub";
  * システム管理者に見せる画面共有の部屋の id の接頭辞。web の `SYSADMIN_SCREEN_SHARE_ROOM_PREFIX`
  * (`web/app/utils/it-tenko.ts`) と同じ値 — 別 package で import できないので、変えるときは両方。
  *
- * この部屋だけは鍵とテナントで絞る: 送る側 (device) は端末の鍵 (`device-` で始まる role)、
- * 見る側 (admin・部屋の一覧) はシステム管理者の鍵 (`admin`) で、どちらもテナントが一致したときだけ。
- * 運行管理者席向けの `screen-` の部屋・点呼の部屋は今までどおり (鍵を求めない)。
+ * どの部屋も鍵とテナントの一致を求める (`decideMemberAuth`) が、この部屋はさらに鍵の種類も絞る: 送る側 (device) は端末の鍵 (`device-` で始まる role)、
+ * 見る側 (admin・部屋の一覧) はシステム管理者の鍵 (`admin`)。
  */
 export const SYSADMIN_SCREEN_ROOM_PREFIX = "screen-sys-";
 
@@ -219,9 +218,7 @@ export function isSysAdminScreenRoom(roomId: string): boolean {
 }
 
 /**
- * worker が introspect の結果から組み立てて DO へ渡すテナント。
- * - `/room/screen-sys-…`: 入る鍵のテナント (device も admin も)
- * - `/active-rooms` `/watch-rooms`: 見る側がシステム管理者の鍵のときだけ、そのテナント
+ * worker が introspect の結果から組み立てて DO へ渡す、鍵のテナント (部屋に入る側も、一覧を見る側も)。
  * client が同名のヘッダを付けてきても worker が必ず消す / 上書きするので、DO はこの値だけを信じてよい。
  */
 export const TENANT_HEADER = "X-Alc-Signaling-Tenant";
@@ -229,6 +226,15 @@ export const TENANT_HEADER = "X-Alc-Signaling-Tenant";
 /** DO 側: worker が組み立てた TENANT_HEADER を読む (無ければ null)。 */
 export function tenantOf(request: Request): string | null {
   return request.headers.get(TENANT_HEADER) || null;
+}
+
+/**
+ * 携帯への電話の部屋の id の接頭辞。web の `PHONE_ROOM_PREFIX` (`web/app/utils/it-tenko.ts`) と同じ値 — 変えるときは両方。
+ */
+export const PHONE_ROOM_PREFIX = "phone-";
+
+export function isPhoneRoom(roomId: string): boolean {
+  return roomId.startsWith(PHONE_ROOM_PREFIX);
 }
 
 /** システム管理者に見せる画面共有を見る鍵の role */
@@ -250,9 +256,21 @@ export function decideSysScreenAuth(
   return ok ? result.tenant_id : 403;
 }
 
-/** 部屋の一覧を見る側のテナント。システム管理者の鍵のときだけ (それ以外は null = screen-sys- の部屋を見せない) */
-export function viewerTenantOf(result: IntrospectResult | null | undefined): string | null {
-  return result?.active && result.role === SYSADMIN_ROLE && result.tenant_id ? result.tenant_id : null;
+/**
+ * 部屋・部屋の一覧に入れる鍵か (純粋関数)。登録済みの端末でもログイン済みの人でもよい。入れるならその鍵のテナントを返す。
+ * 鍵が無い・検証に落ちた → 401、テナントの無い鍵 → 403
+ */
+export function decideMemberAuth(result: IntrospectResult | null | undefined): 401 | 403 | string {
+  if (!result || !result.active) return 401;
+  return result.tenant_id || 403;
+}
+
+/** 一覧を見る側がシステム管理者の鍵か ("1")。screen-sys- の部屋を見せるかに使う。TENANT_HEADER と同じく worker だけが書く */
+export const SYSADMIN_HEADER = "X-Alc-Signaling-Sysadmin";
+
+/** DO 側: worker が組み立てた SYSADMIN_HEADER を読む */
+export function isSysAdminRequest(request: Request): boolean {
+  return request.headers.get(SYSADMIN_HEADER) === "1";
 }
 
 /**

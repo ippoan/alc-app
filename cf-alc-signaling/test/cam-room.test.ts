@@ -541,7 +541,9 @@ describe("cam-room proto 無し (v1 の 1:1)", () => {
 });
 
 describe("遠隔点呼 /room の device_id", () => {
-  const room = (id: string, role: string, extra = "") => connect(`/room/${id}?role=${role}${extra}`);
+  // 鍵は必須。書いていなければログインした人の鍵 (sub を端末の ID として渡さない) で繋ぐ
+  const room = (id: string, role: string, extra = "") =>
+    connect(`/room/${id}?role=${role}${extra.includes("token=") ? "" : "&token=prod-token"}${extra}`);
 
   it("device が先: 後から入った admin の peer_joined に device_id が載る", async () => {
     const id = newRoom("tenko-dev-first");
@@ -574,7 +576,7 @@ describe("遠隔点呼 /room の device_id", () => {
 
   it("client が付けた sub のヘッダは捨てる / admin の鍵の sub は device_id にしない", async () => {
     const id = newRoom("tenko-forged");
-    const res = await SELF.fetch(`${BASE}/room/${id}?role=device&device_id=kiosk-9`, {
+    const res = await SELF.fetch(`${BASE}/room/${id}?role=device&device_id=kiosk-9&token=prod-token`, {
       headers: { Upgrade: "websocket", "X-Alc-Signaling-Device-Sub": "alarm:forged" },
     });
     opened.push(res.webSocket!);

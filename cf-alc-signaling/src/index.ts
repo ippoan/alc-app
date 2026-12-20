@@ -10,9 +10,12 @@ import {
   CAM_DEVICE_ROLE,
   headersFor,
   DEVICE_SUB_HEADER,
+  TENANT_HEADER,
   isSysAdminScreenRoom,
   decideSysScreenAuth,
-  viewerTenantOf,
+  decideMemberAuth,
+  SYSADMIN_HEADER,
+  SYSADMIN_ROLE,
   SEAT_HEADER,
   type IntrospectResult,
 } from './auth';
@@ -44,16 +47,14 @@ export interface Env {
 const CORS_ORIGIN = { 'Access-Control-Allow-Origin': '*' };
 
 /**
- * 任意の query `token` から「dev端末の鍵か」と鍵の sub を得る (Refs ippoan/alc-app#387)。
- * - token が無い → dev でない・sub 無し (Android 端末や既存のブラウザは付けていない。従来どおり)
- * - token があって検証に落ちた → 拒否の Response (dev でない側に倒さない)
+ * 必須の query `token` から、鍵のテナント・「dev端末の鍵か」・introspect の結果を得る。
+ * token が無い・検証に落ちた・テナントが無い → 拒否の Response。部屋と部屋の一覧の口はすべてここを通す
  */
 async function resolveToken(
   url: URL,
   env: Env,
-): Promise<{ dev: boolean; sub?: string; result?: IntrospectResult } | Response> {
+): Promise<{ dev: boolean; tenant: string; result: IntrospectResult } | Response> {
   const token = url.searchParams.get('token');
-  if (token === null) return { dev: false };
   const sharedSecret = await resolveSecret(env.INTERNAL_SHARED_SECRET);
   if (!sharedSecret) {
     return new Response('Server misconfigured', { status: 503, headers: CORS_ORIGIN });
@@ -63,17 +64,22 @@ async function resolveToken(
   if (decided === 401) {
     return new Response('Unauthorized', { status: 401, headers: CORS_ORIGIN });
   }
-  return { dev: decided, ...(result?.sub ? { sub: result.sub } : {}), ...(result ? { result } : {}) };
+  const tenant = decideMemberAuth(result);
+  if (typeof tenant !== 'string') {
+    return new Response('Unauthorized', { status: tenant, headers: CORS_ORIGIN });
+  }
+  return { dev: decided, tenant, result: result! };
 }
 
 /**
- * 部屋の一覧を見る経路 (`/active-rooms` `/watch-rooms`) の DO へのヘッダ。dev の印と、
- * システム管理者の鍵ならそのテナント (screen-sys- の部屋はテナントの一致する見る側にだけ出す)。
+ * 部屋の一覧を見る経路 (`/active-rooms` `/watch-rooms`) の DO へのヘッダ。dev の印・鍵のテナント・
+ * システム管理者の鍵か。
  */
 async function viewerHeaders(request: Request, url: URL, env: Env): Promise<Headers | Response> {
   const resolved = await resolveToken(url, env);
   if (resolved instanceof Response) return resolved;
-  const headers = headersFor(request, resolved.dev, viewerTenantOf(resolved.result));
+  const headers = headersFor(request, resolved.dev, resolved.tenant);
+  headers.set(SYSADMIN_HEADER, resolved.result.role === SYSADMIN_ROLE ? '1' : '0');
   // テスト着信 (seat-test-) の宛先を見るための席の名乗り。client のヘッダは信じず、query からだけ写す
   headers.delete(SEAT_HEADER);
   const seat = url.searchParams.get('seat');
@@ -271,8 +277,14 @@ export default {
     if (request.method === 'DELETE' && delRoomMatch) {
       const id = env.ROOM_REGISTRY.idFromName('registry');
       const stub = env.ROOM_REGISTRY.get(id);
-      await stub.fetch(`https://registry/rooms/${delRoomMatch[1]}`, { method: 'DELETE' });
-      return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': '*' } });
+      const resolved = await resolveToken(url, env);
+      if (resolved instanceof Response) return resolved;
+      // 自分のテナントの部屋だけ消せる (DO が比べる)
+      const res = await stub.fetch(`https://registry/rooms/${delRoomMatch[1]}`, {
+        method: 'DELETE',
+        headers: { [TENANT_HEADER]: resolved.tenant },
+      });
+      return new Response(null, { status: res.status, headers: CORS_ORIGIN });
     }
 
     // GET /watch-rooms → WebSocket for real-time room list updates
@@ -370,14 +382,10 @@ export default {
     const resolved = await resolveToken(url, env);
     if (resolved instanceof Response) return resolved;
 
-    // システム管理者に見せる画面共有の部屋: 鍵が必須。送る側は端末の鍵、見る側はシステム管理者の鍵。
-    // 鍵のテナントを DO へ渡し、DO は見る側のテナントが送る側と一致するときだけ入れる
-    let tenant: string | null = null;
+    // システム管理者に見せる画面共有の部屋: 送る側は端末の鍵、見る側はシステム管理者の鍵だけ
     if (isSysAdminScreenRoom(roomId)) {
-      if (!resolved.result) return new Response('Unauthorized', { status: 401 });
       const decided = decideSysScreenAuth(resolved.result, role);
       if (typeof decided !== 'string') return new Response('Unauthorized', { status: decided });
-      tenant = decided;
     }
 
     // Route to Durable Object by room ID
@@ -385,10 +393,11 @@ export default {
     const stub = env.SIGNALING_ROOM.get(id);
 
     // device の鍵の sub は自己申告の `?device_id=` より優先して admin へ渡す。client が付けてきた
-    // 同名のヘッダは消す (DO はこのヘッダだけを信じる)
-    const headers = headersFor(request, resolved.dev, tenant);
+    // 同名のヘッダは消す (DO はこのヘッダだけを信じる)。ログインした人の鍵の sub は端末の ID ではないので渡さない
+    const headers = headersFor(request, resolved.dev, resolved.tenant);
     headers.delete(DEVICE_SUB_HEADER);
-    if (role === 'device' && resolved.sub) headers.set(DEVICE_SUB_HEADER, resolved.sub);
+    const { sub, role: keyRole } = resolved.result;
+    if (role === 'device' && sub && keyRole?.startsWith('device-')) headers.set(DEVICE_SUB_HEADER, sub);
     return stub.fetch(new Request(request, { headers }));
   },
 } satisfies ExportedHandler<Env>;

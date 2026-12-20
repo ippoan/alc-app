@@ -1,7 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { SELF, env, runInDurableObject } from "cloudflare:test";
-import { decideSysScreenAuth, viewerTenantOf, isSysAdminScreenRoom, TENANT_HEADER } from "../src/auth";
-import type { SignalingRoom } from "../src/signaling-room";
+import { SELF, env } from "cloudflare:test";
+import { decideSysScreenAuth, isSysAdminScreenRoom, TENANT_HEADER } from "../src/auth";
 
 /**
  * システム管理者に見せる画面共有の部屋 (`screen-sys-`) の鍵とテナント。
@@ -9,7 +8,7 @@ import type { SignalingRoom } from "../src/signaling-room";
  * - 送る側 (device) は端末の鍵 (`device-…`) が必須。鍵のテナントを部屋に残す
  * - 見る側 (admin) はシステム管理者の鍵 (`admin`) が必須で、テナントが送る側と一致するときだけ入れる
  * - 部屋の一覧 (`/active-rooms` `/watch-rooms`) には、テナントの一致するシステム管理者の鍵にだけ出す
- * - 運行管理者席向けの `screen-` の部屋・点呼の部屋は今までどおり (鍵を求めない)
+ * - ほかの部屋の鍵とテナントは tenant-room.test.ts。このファイルで鍵を書いていない一覧は、同じテナントの席の鍵 (seat-token) で見る
  *
  * 鍵は test/mocks/auth-worker.mjs の表: prod-token = admin/tenant-1、other-tenant-token = admin/tenant-2、
  * kiosk-token・seat-token = 端末/tenant-1、other-seat-token = 端末/tenant-2、viewer-token = viewer/tenant-1
@@ -47,9 +46,9 @@ function newRoom(prefix: string): string {
   return id;
 }
 
-async function ws(path: string, token?: string, headers: Record<string, string> = {}) {
+async function ws(path: string, token = "seat-token", headers: Record<string, string> = {}) {
   const sep = path.includes("?") ? "&" : "?";
-  const res = await SELF.fetch(`${BASE}${path}${token !== undefined ? `${sep}token=${token}` : ""}`, {
+  const res = await SELF.fetch(`${BASE}${path}${sep}token=${token}`, {
     headers: { Upgrade: "websocket", ...headers },
   });
   if (!res.webSocket) return { res, q: null };
@@ -60,8 +59,8 @@ async function ws(path: string, token?: string, headers: Record<string, string> 
 const joinRoom = (roomId: string, role: "device" | "admin", token?: string, headers: Record<string, string> = {}) =>
   ws(`/room/${roomId}?role=${role}`, token, headers);
 
-async function activeRooms(token?: string, headers: Record<string, string> = {}): Promise<string[]> {
-  const res = await SELF.fetch(`${BASE}/active-rooms${token !== undefined ? `?token=${token}` : ""}`, { headers });
+async function activeRooms(token = "seat-token", headers: Record<string, string> = {}): Promise<string[]> {
+  const res = await SELF.fetch(`${BASE}/active-rooms?token=${token}`, { headers });
   expect(res.status).toBe(200);
   return (await res.json<{ rooms: string[] }>()).rooms;
 }
@@ -87,12 +86,12 @@ afterEach(async () => {
     }
   }
   for (const id of rooms.splice(0)) {
-    await SELF.fetch(`${BASE}/active-rooms/${id}`, { method: "DELETE" });
+    await SELF.fetch(`${BASE}/active-rooms/${id}?token=prod-token`, { method: "DELETE" });
   }
   await sleep(50);
 });
 
-describe("decideSysScreenAuth / viewerTenantOf (純粋関数)", () => {
+describe("decideSysScreenAuth (純粋関数)", () => {
   it("active でなければ 401", () => {
     expect(decideSysScreenAuth(null, "device")).toBe(401);
     expect(decideSysScreenAuth(undefined, "admin")).toBe(401);
@@ -113,14 +112,6 @@ describe("decideSysScreenAuth / viewerTenantOf (純粋関数)", () => {
     expect(decideSysScreenAuth({ active: true, role: "viewer", tenant_id: "t" }, "admin")).toBe(403);
   });
 
-  it("一覧を見る側のテナントはシステム管理者の鍵のときだけ", () => {
-    expect(viewerTenantOf(null)).toBeNull();
-    expect(viewerTenantOf({ active: false, role: "admin", tenant_id: "t" })).toBeNull();
-    expect(viewerTenantOf({ active: true, role: "device-tenko-manager", tenant_id: "t" })).toBeNull();
-    expect(viewerTenantOf({ active: true, role: "admin" })).toBeNull();
-    expect(viewerTenantOf({ active: true, role: "admin", tenant_id: "t" })).toBe("t");
-  });
-
   it("screen-sys- で始まる部屋だけ", () => {
     expect(isSysAdminScreenRoom("screen-sys-a")).toBe(true);
     expect(isSysAdminScreenRoom("screen-a")).toBe(false);
@@ -130,7 +121,7 @@ describe("decideSysScreenAuth / viewerTenantOf (純粋関数)", () => {
 describe("screen-sys- の部屋に入る (送る側)", () => {
   it("★ 鍵が無い・端末の鍵でない・切れた鍵は入れない", async () => {
     const room = newRoom("screen-sys-");
-    expect((await joinRoom(room, "device")).res.status).toBe(401);
+    expect((await joinRoom(room, "device", "")).res.status).toBe(401);
     expect((await joinRoom(room, "device", "prod-token")).res.status).toBe(403);
     expect((await joinRoom(room, "device", "unknown-token")).res.status).toBe(401);
     expect(await activeRooms("prod-token")).not.toContain(room);
@@ -170,7 +161,7 @@ describe("screen-sys- の部屋を見る (見る側)", () => {
     const room = newRoom("screen-sys-");
     await joinRoom(room, "device", "seat-token");
 
-    expect((await joinRoom(room, "admin")).res.status).toBe(401);
+    expect((await joinRoom(room, "admin", "")).res.status).toBe(401);
     expect((await joinRoom(room, "admin", "seat-token")).res.status).toBe(403);
     expect((await joinRoom(room, "admin", "other-tenant-token")).res.status).toBe(403);
     // client がテナントのヘッダを偽っても、worker が鍵のテナントで上書きする
@@ -192,24 +183,6 @@ describe("screen-sys- の部屋を見る (見る側)", () => {
     await joinRoom(room, "device", "other-seat-token");
     expect((await joinRoom(room, "admin", "prod-token")).res.status).toBe(403);
     expect((await joinRoom(room, "admin", "other-tenant-token")).res.status).toBe(101);
-  });
-
-  it("同じ部屋に、テナントの無い送る側が入り直したら、前のテナントは残さない", async () => {
-    const room = newRoom("screen-sys-");
-    const stub = env.SIGNALING_ROOM.get(env.SIGNALING_ROOM.idFromName(room));
-    await runInDurableObject(stub, async (_i, state) => {
-      await state.storage.put("tenant", "tenant-1");
-    });
-    // 運行管理者席向けの部屋と同じ道 (鍵なし) では screen-sys- に入れないので、DO を直に叩いて確かめる
-    await runInDurableObject(stub, async (instance) => {
-      const res = await (instance as unknown as SignalingRoom).fetch(new Request(`${BASE}/room/${room}?role=device`, { headers: { Upgrade: "websocket" } }));
-      expect(res.status).toBe(101);
-      res.webSocket?.accept();
-      res.webSocket?.close();
-    });
-    await runInDurableObject(stub, async (_i, state) => {
-      expect(await state.storage.get("tenant")).toBeUndefined();
-    });
   });
 });
 
@@ -264,17 +237,6 @@ describe("開発用の端末の screen-sys- の部屋 (dev の区別をしない
     const room = newRoom("tenko-devonly-");
     await joinRoom(room, "device", "dev-kiosk-token");
     expect((await joinRoom(room, "admin", "prod-token")).res.status).toBe(403);
-  });
-});
-
-describe("運行管理者席向けの screen- の部屋は今までどおり", () => {
-  it("鍵なしで入れ、鍵なしの一覧にも出る", async () => {
-    const room = newRoom("screen-");
-    expect((await joinRoom(room, "device")).res.status).toBe(101);
-    await sleep(50);
-    expect(await activeRooms()).toContain(room);
-    expect(await activeRooms("prod-token")).toContain(room);
-    expect((await joinRoom(room, "admin")).res.status).toBe(101);
   });
 });
 
