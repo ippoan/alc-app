@@ -5,7 +5,7 @@
  */
 import { callTime } from '~/utils/tenko-sheet'
 import { callName, callerKey } from '~/utils/phone-call-nth'
-import type { MeasureRow } from '~/utils/measure-rows'
+import { alcoholText, type MeasureRow } from '~/utils/measure-rows'
 
 defineProps<{ row: MeasureRow }>()
 /** 名前を押した (その人だけに絞る・戻す) */
@@ -21,7 +21,7 @@ const emit = defineEmits<{ only: [] }>()
     <p v-if="row.position" class="break-words text-xs text-gray-500" title="この日の、測定に一番近いデジタコの記録の車両と、その記録の時刻です" data-testid="phone-measure-vehicle">{{ row.position.vehicle_name }} <span class="whitespace-nowrap">({{ callTime({ started_at: row.position.at }) }} の記録)</span></p>
   </td>
   <td class="py-2 px-1.5 whitespace-normal"><slot /></td>
-  <td class="py-2 px-1.5" :class="row.alert ? 'text-red-600 font-bold' : 'text-gray-700'" :title="row.alcohol === null ? '旧検知機の PC から読めたときに値が出ます' : 'アルコール値'" data-testid="phone-measure-alcohol">{{ row.alcohol === null ? '—' : row.alcohol || '値なし' }}</td>
-  <td class="py-2 px-1.5 text-xs"><span class="rounded px-1.5 py-0.5" :class="row.source === 'legacy' ? 'bg-stone-200 text-stone-700' : 'bg-cyan-100 text-cyan-800'" data-testid="phone-measure-source">{{ row.source === 'legacy' ? '旧検知' : '新検知' }}</span></td>
+  <td class="py-2 px-1.5" :class="row.alert ? 'text-red-600 font-bold' : 'text-gray-700'" :title="row.alcohol === null ? '旧検知機の PC から読めたときに値が出ます' : 'アルコール値'" data-testid="phone-measure-alcohol">{{ alcoholText(row) }}</td>
+  <td class="py-2 px-1.5 text-xs"><MeasureSource :source="row.source" /></td>
   <td class="py-2 px-1.5" />
 </template>

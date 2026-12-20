@@ -9,11 +9,18 @@ import PhoneCallTenkoKinds from '~/components/PhoneCallTenkoKinds.vue'
 import type { PhoneCall } from '~/types'
 import { fakeBook, fakeCall, fakeFile, onVehicle } from '../helpers/tenko-book'
 
-const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn() }))
+const h = vi.hoisted(() => ({
+  list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn(), employees: vi.fn(), offices: vi.fn(), sessions: vi.fn(), lookup: vi.fn(), mark: vi.fn(), legacy: vi.fn(),
+}))
 const changes = ref(0)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
-vi.mock('~/utils/api', async o => ({ ...await o<object>(), listPhoneCalls: h.list }))
+const legacyPresent = ref(false)
+mockNuxtImport('useLegacyAlcPresence', () => () => legacyPresent)
+vi.mock('~/utils/legacy-alc-read', () => ({ readLegacyAlc: h.legacy }))
+vi.mock('~/utils/api', async o => ({
+  ...await o<object>(), listPhoneCalls: h.list, getEmployees: h.employees, listOfficeShortNames: h.offices, listTenkoSessions: h.sessions, lookupMeasurementMarks: h.lookup, saveMeasurementMark: h.mark,
+}))
 vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: h.save }))
 // ハンドルの代わりは関数を持つので、IndexedDB には入らない
 vi.mock('~/utils/tenko-sheet', async o => ({ ...await o<object>(), loadSources: h.load, saveSources: h.store }))
@@ -50,6 +57,12 @@ describe('TenkoSheetView', () => {
     vi.resetAllMocks()
     vi.useFakeTimers({ now: new Date('2026-12-01T08:00:00Z'), toFake: ['Date', 'setInterval', 'clearInterval'] })
     globalThis.indexedDB = new IDBFactory()
+    legacyPresent.value = false
+    h.employees.mockResolvedValue([{ id: 'e1', code: '9001', name: '架空 太郎' }, { id: 'e2', code: '9002', name: '架空 次郎' }])
+    h.offices.mockResolvedValue({ offices: [] })
+    h.sessions.mockResolvedValue({ sessions: [], total: 0, page: 1, per_page: 100 })
+    h.lookup.mockImplementation(async ({ rows }: { rows: unknown[] }) => ({ marks: [], vehicles: rows.map(() => null) }))
+    h.legacy.mockResolvedValue(undefined)
     w.showDirectoryPicker = vi.fn()
   })
   afterEach(() => {
@@ -177,5 +190,92 @@ describe('TenkoSheetView', () => {
     changes.value++
     await flushPromises()
     expect(h.list).toHaveBeenCalledTimes(3)
+  })
+
+  describe('検知器の測定', () => {
+    const car = (vehicle_name: string) => ({ at: '2026-12-01T00:30:00Z', vehicle_name })
+    const mark = (code: string, time: string, kinds: string[], vehicle: object | null) => ({
+      source: 'legacy', ref: `${code} 2026/12/01 ${time}:00`, employee_code: code, employee_name: '架空 次郎', measured_at: new Date(`2026-12-01T${time}:00+09:00`).toISOString(), tenko_kinds: kinds, vehicle,
+    })
+    const session = (id: string, time: string, value: number) => ({
+      id, employee_id: 'e1', measurement_id: id, alcohol_value: value, alcohol_tested_at: `2026-12-01T${time}:00Z`, started_at: `2026-12-01T${time}:00Z`, created_at: '',
+    })
+    const sessions = (...list: object[]) => h.sessions.mockResolvedValue({ sessions: list, total: list.length, page: 1, per_page: 100 })
+
+    it('★ 電話と同じ列に時刻を入れ、印の無い測定は行の端で付けられる。車両の分からない測定は下の一覧。アルコールの値は画面だけ', async () => {
+      sessions(session('s1', '04:00', 0.12), session('s2', '05:00', 0))
+      h.lookup.mockResolvedValue({ marks: [mark('9002', '08:30', ['pre'], car('架空100か1234'))], vehicles: [car('架空100か1234'), null] })
+      await mount([book], [at('p', '00:05', { ...onVehicle('架空100か1234'), tenko_kinds: ['pre'], employee_name: '架空 太郎' })])
+      expect(h.lookup).not.toHaveBeenCalled()
+      await click('sheet-download')
+      expect(h.lookup.mock.calls[0]![0]).toMatchObject({ from: '2026-11-30T15:00:00.000Z', to: '2026-12-01T15:00:00.000Z' })
+      expect(cells(0)[3]).toBe('08:30架空 次郎旧検知09:05架空 太郎')
+      expect(texts('sheet-unmarked')).toEqual(['13:00 架空 太郎新検知0.120始中終'])
+      expect(texts('sheet-rest-row')).toEqual(['14:00架空 太郎車両が分かりません新検知0.000始中終'])
+      expect(all('sheet-alcohol').map(a => a.classes().includes('text-red-600'))).toEqual([true, false])
+      const xml = strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)
+      expect(xml).toContain('>08:30・09:05<')
+      expect(xml).not.toContain('0.120')
+
+      h.lookup.mockResolvedValue({ marks: [mark('9002', '08:30', ['pre'], car('架空100か1234')), { ...mark('', '13:00', ['post'], car('架空100か1234')), source: 'session', ref: 's1' }], vehicles: [car('架空100か1234'), null] })
+      await all('sheet-unmarked')[0]!.find('[data-testid="phone-kind-post"]').trigger('click')
+      await flushPromises()
+      expect(h.mark).toHaveBeenCalledWith({ source: 'session', ref: 's1', employee_code: '9001', measured_at: '2026-12-01T04:00:00Z', tenko_kinds: ['post'] })
+      expect([all('sheet-unmarked').length, cells(0)[5]]).toEqual([0, '13:00架空 太郎新検知'])
+      // 測定の印では、電話は読み直さない
+      expect(h.list).toHaveBeenCalledTimes(1)
+      await all('sheet-rest-row')[0]!.find('[data-testid="phone-kind-mid"]').trigger('click')
+      await flushPromises()
+      expect([h.mark.mock.calls.length, h.list.mock.calls.length]).toEqual([2, 1])
+    })
+
+    it('★ 旧検知機の PC につながらなくても、待っている間でも、印の付いた測定の時刻で Excel を出す。つながらないことは知らせる', async () => {
+      legacyPresent.value = true
+      let fail!: (e: Error) => void
+      h.legacy.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+      h.lookup.mockResolvedValue({ marks: [mark('9002', '08:30', ['pre'], car('1234'))], vehicles: [] })
+      await mount([book])
+      expect(h.legacy).not.toHaveBeenCalled()
+      await click('sheet-download')
+      expect(h.save).toHaveBeenCalledTimes(1)
+      expect([all('sheet-legacy-loading').length, all('sheet-legacy-error').length]).toEqual([1, 0])
+      fail(new Error('つながりません'))
+      await flushPromises()
+      expect(texts('sheet-legacy-error')[0]).toContain('つながりません')
+      expect(all('sheet-legacy-loading')).toHaveLength(0)
+      // 60 秒ごとには頼まず、押したときだけ頼む
+      vi.advanceTimersByTime(60_000)
+      await flushPromises()
+      expect([h.legacy.mock.calls.length, h.sessions.mock.calls.length]).toEqual([1, 2])
+      h.legacy.mockImplementation(async (_d: unknown, _c: unknown, show: (r: unknown[], l: string) => void) =>
+        show([{ done: true, ok: true, result: { rows: [], unreadable: 1, skipped: [], dropped: 0, read_at: '' } }], ''))
+      await click('sheet-check')
+      expect(h.legacy).toHaveBeenCalledTimes(2)
+      expect([all('sheet-legacy-error').length, all('sheet-legacy-partial').length]).toEqual([0, 1])
+    })
+
+    it('★ 印を読めなければ、理由を出して Excel は出さない。点呼の記録だけが読めないときは出す', async () => {
+      h.lookup.mockRejectedValueOnce(new Error('403'))
+      await mount([book], [at('p', '00:05', { ...onVehicle('1234'), tenko_kinds: ['pre'] })])
+      await click('sheet-download')
+      expect(h.save).not.toHaveBeenCalled()
+      expect(texts('sheet-error')).toEqual(['検知器の測定の印を読めなかったので、Excel は出していません'])
+      expect(texts('sheet-measures-error')).toEqual(['検知器の測定の印を読めませんでした: 403'])
+      expect(cells(0)[3]).toContain('09:05')
+      h.sessions.mockRejectedValueOnce(new Error('500'))
+      await click('sheet-download')
+      expect(h.save).toHaveBeenCalledTimes(1)
+      expect(texts('sheet-measures-error')).toEqual(['検知器の測定を読めませんでした: 500'])
+    })
+
+    it('★ 日付を変えると、その日の測定を出す', async () => {
+      sessions(session('s1', '04:00', 0))
+      await mount([book])
+      await click('sheet-check')
+      expect(all('sheet-rest-row')).toHaveLength(1)
+      await click('sheet-next')
+      expect(all('sheet-rest-row')).toHaveLength(0)
+      expect(h.lookup.mock.lastCall![0]).toMatchObject({ from: '2026-12-01T15:00:00.000Z', rows: [] })
+    })
   })
 })
