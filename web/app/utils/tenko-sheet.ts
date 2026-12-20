@@ -59,9 +59,10 @@ function reasonOf(e: unknown): string {
 
 async function filesOf(source: TenkoSource): Promise<FileSystemFileHandle[]> {
   if (source.kind === 'file') return [source]
-  const names: string[] = []
+  const all: string[] = []
+  for await (const name of source.keys()) all.push(name)
   // `~$` で始まるのは、Excel で開いている間だけ在る一時ファイル
-  for await (const name of source.keys()) if (/\.xlsx$/i.test(name) && !name.startsWith('~$')) names.push(name)
+  const names = all.filter(name => /\.xlsx$/i.test(name) && !name.startsWith('~$'))
   if (!names.length) throw new Error('フォルダの直下に .xlsx がありません')
   return Promise.all(names.sort((a, b) => a.localeCompare(b, 'ja')).map(n => source.getFileHandle(n)))
 }

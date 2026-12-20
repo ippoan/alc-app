@@ -51,10 +51,10 @@ describe('シートを読む', () => {
     expect(sheets.map(s => s.date)).toEqual(['2026-12-02', null])
   })
 
-  it('目次に無いシートは飛ばし、共有文字列の無いブックも読む', () => {
+  it('場所の分からないシート・目次に無いシートは飛ばし、共有文字列の無いブックも読む', () => {
     const sheet = '<worksheet><sheetData><row r="12"><c r="A12"><v>12</v></c></row></sheetData></worksheet>'
     const book = open([], {
-      'xl/workbook.xml': '<workbook><sheet name="26.12.1" r:id="a"/><sheet name="26.12.1" r:id="b"/></workbook>',
+      'xl/workbook.xml': '<workbook><sheet name="26.12.1" r:id="a"/><sheet name="26.12.1" r:id="b"/><sheet name="26.12.1" r:id="none"/></workbook>',
       'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="a" Target="s.xml"/><Relationship Id="b"/></Relationships>',
       'xl/s.xml': sheet,
     })
