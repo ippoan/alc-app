@@ -66,6 +66,13 @@
 			"binding": "EGOV_CLIENT_ID",
 			"store_id": "bd7bc91a3e5f4111add4acf6cb4b8733",
 			"secret_name": "NUXT_PUBLIC_EGOV_CLIENT_ID_PROD"
+		},
+		{
+			// 着信の位置の地図 (Google マップ) の鍵。nuxt-dtako-admin と同じ entry。`server/api/map-key.get.ts` が
+			// 認証を通った相手にだけ返す。binding 名を NUXT_PUBLIC_* にしない (runtimeConfig の freeze で deploy が落ちる)
+			"binding": "GOOGLEMAP_KEY_SECRET",
+			"store_id": "bd7bc91a3e5f4111add4acf6cb4b8733",
+			"secret_name": "NUXT_PUBLIC_GOOGLEMAP_KEY"
 		}
 	],
 	"env": {
@@ -113,6 +120,11 @@
 					"binding": "INTERNAL_SHARED_SECRET",
 					"store_id": "bd7bc91a3e5f4111add4acf6cb4b8733",
 					"secret_name": "INTERNAL_SHARED_SECRET"
+				},
+				{
+					"binding": "GOOGLEMAP_KEY_SECRET",
+					"store_id": "bd7bc91a3e5f4111add4acf6cb4b8733",
+					"secret_name": "NUXT_PUBLIC_GOOGLEMAP_KEY"
 				}
 			]
 		}
