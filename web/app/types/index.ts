@@ -1817,6 +1817,8 @@ export interface PhoneCall {
   employee_code: string | null
   /** 社員の営業所。古いサーバーの応答には無い */
   employee_department?: string | null
+  /** 営業所の略称。付けていなければ null。古いサーバーの応答には無い */
+  employee_office?: string | null
   /** 番号が電話帳に在るときの名前。古いサーバーの応答には無い */
   book_name?: string | null
   /** 始業・中間・終業の印。古いサーバーの応答には無い */
@@ -1850,6 +1852,15 @@ export interface PhoneBookEntry {
   number: string
   name: string
   updated_at: string
+}
+
+/** 営業所 (一番星の部門) と、着信履歴に出す略称 */
+export interface OfficeShortName {
+  source: string
+  code: string
+  /** 部門の名前が分からなければ null */
+  name: string | null
+  short_name: string | null
 }
 
 /** 携帯の MAC に付けた名前 */

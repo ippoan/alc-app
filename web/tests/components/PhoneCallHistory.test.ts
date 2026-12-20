@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
+import OfficeShortNames from '~/components/OfficeShortNames.vue'
 import PhoneCallHistory from '~/components/PhoneCallHistory.vue'
 import PhoneBookModal from '~/components/PhoneBookModal.vue'
 import PhoneCallPositions from '~/components/PhoneCallPositions.vue'
@@ -9,14 +10,14 @@ import type { PhoneReadLog, RegisteredPhone } from '~/composables/useActiveRooms
 import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 
-const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn(), relink: vi.fn(), book: vi.fn(), positions: vi.fn() }))
+const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn(), relink: vi.fn(), book: vi.fn(), positions: vi.fn(), offices: vi.fn() }))
 const changes = ref(0)
 const reading = { isReading: ref(false), message: ref<string | null>(null), phones: ref<RegisteredPhone[]>([]), log: ref<PhoneReadLog[]>([]), read: vi.fn() }
 mockNuxtImport('usePhoneHistoryRead', () => () => reading)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
 vi.mock('~/utils/api', async importOriginal => ({
-  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, deletePhoneCall: h.remove, setPhoneName: h.name, relinkPhoneCalls: h.relink, listPhoneBook: h.book, listPhoneCallPositions: h.positions,
+  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, deletePhoneCall: h.remove, setPhoneName: h.name, relinkPhoneCalls: h.relink, listPhoneBook: h.book, listPhoneCallPositions: h.positions, listOfficeShortNames: h.offices,
 }))
 
 const MAC = '02:00:00:00:00:0a'
@@ -41,6 +42,7 @@ describe('PhoneCallHistory', () => {
     h.list.mockResolvedValue({ calls: [], phones: [] })
     h.book.mockResolvedValue({ entries: [] })
     h.positions.mockResolvedValue({ points: [] })
+    h.offices.mockResolvedValue({ offices: [] })
   })
   afterEach(() => {
     w.unmount()
@@ -71,6 +73,33 @@ describe('PhoneCallHistory', () => {
     ])
     expect([0, 1, 2, 3].map(i => cells(i)[1])).toEqual(['電架空 商店', '折り返し待ち電架空 商店', 'L架空 太郎(9001)架空営業所', '0300000000'])
     expect(cells(3)[2]).toBe('')
+  })
+
+  it('★ 営業所は略称が在れば略称を出し、マウスを載せると元の名前が出る。略称が無ければ名前のまま', async () => {
+    const employee = { employee_id: 'e1', employee_name: '架空 太郎' }
+    await mount([
+      call({ ...employee, employee_department: '架空営業所', employee_office: '架' }),
+      call({ ...employee, id: 'c2', employee_department: null, employee_office: '架' }),
+      call({ ...employee, id: 'c3', employee_department: '架空営業所', employee_office: null }),
+      call({ ...employee, id: 'c4', employee_department: '架空営業所' }),
+      call({ ...employee, id: 'c5', employee_department: null, employee_office: null }),
+    ])
+    const offices = rows().map(r => r.find('[data-testid="phone-history-department"]'))
+    expect(offices.slice(0, 4).map(o => [o.text(), o.attributes('title')])).toEqual([['架', '架空営業所'], ['架', undefined], ['架空営業所', undefined], ['架空営業所', undefined]])
+    expect(offices[4]!.exists()).toBe(false)
+  })
+
+  it('★ 営業所の略称の窓を開く。保存したら着信を読み直す', async () => {
+    await mount()
+    const modal = () => w.findComponent(OfficeShortNames)
+    expect(modal().exists()).toBe(false)
+    await find('office-short-open').trigger('click')
+    modal().vm.$emit('changed')
+    await flushPromises()
+    expect(h.list).toHaveBeenCalledTimes(2)
+    modal().vm.$emit('close')
+    await nextTick()
+    expect(modal().exists()).toBe(false)
   })
 
   it('★ 名前にマウスを載せると番号が出る。印には出どころを出し、名前も番号も無ければ「番号なし」', async () => {
