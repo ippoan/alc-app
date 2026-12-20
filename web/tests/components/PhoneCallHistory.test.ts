@@ -7,14 +7,14 @@ import type { PhoneReadLog, RegisteredPhone } from '~/composables/useActiveRooms
 import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 
-const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn() }))
+const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn(), relink: vi.fn() }))
 const changes = ref(0)
 const reading = { isReading: ref(false), message: ref<string | null>(null), phones: ref<RegisteredPhone[]>([]), log: ref<PhoneReadLog[]>([]), read: vi.fn() }
 mockNuxtImport('usePhoneHistoryRead', () => () => reading)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
 vi.mock('~/utils/api', async importOriginal => ({
-  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, deletePhoneCall: h.remove, setPhoneName: h.name,
+  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, deletePhoneCall: h.remove, setPhoneName: h.name, relinkPhoneCalls: h.relink,
 }))
 
 const MAC = '02:00:00:00:00:0a'
@@ -114,6 +114,18 @@ describe('PhoneCallHistory', () => {
     expect(find('phone-last-read').text()).toContain('最終更新 —')
     reading.phones.value = []
     reading.log.value = []
+  })
+
+  it('★ 名前を取り直す: 更新した件数を出して読み直す。失敗したら理由を出す', async () => {
+    await mount([call()])
+    const press = async () => { await find('phone-relink').trigger('click'); await flushPromises(); return find('phone-relink-message').text() }
+    const loads = h.list.mock.calls.length
+    h.relink.mockResolvedValueOnce({ linked: 4 }).mockResolvedValueOnce({ linked: 0 }).mockRejectedValueOnce(new Error('x'))
+    expect(await press()).toBe('4 件の名前を更新しました')
+    expect(h.list).toHaveBeenCalledTimes(loads + 1)
+    expect(await press()).toContain('ありません')
+    expect(await press()).toContain('取り直せませんでした: x')
+    expect(find('phone-relink').attributes('disabled')).toBeUndefined()
   })
 
   it('席の鍵もログインも無い PC では、警告を出さない', async () => {

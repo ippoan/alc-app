@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ApiBpNotifyEmployee, ApiBpNotifyLinkResult, ApiBpNotifyUpdate, ApiLineworksUser } from '~/utils/api'
-import { getBpNotifySettings, getLineworksUsers, linkBpNotifyByName, updateBpNotifySetting } from '~/utils/api'
+import { getBpNotifySettings, getLineworksUsers, linkBpNotifyByName, searchLineworksUsersByPhone, updateBpNotifySetting } from '~/utils/api'
 import { failureStatus } from '~/utils/employee-lookup-messages'
 
 /**
@@ -75,6 +75,36 @@ const squash = (s: string | null | undefined) => (s ?? '').normalize('NFKC').rep
 /** 表の絞り込み (氏名か社員番号・結び付いていない人だけ) */
 const query = ref('')
 const onlyUnlinked = ref(false)
+
+/**
+ * LINE WORKS の携帯の番号 (の一部) から探した人。番号はサーバーの中でだけ比べ、こちらには誰かだけが返る。
+ * null = 番号では探していない
+ */
+const phoneQuery = ref('')
+const phoneFound = ref<string[] | null>(null)
+const phoneMessage = ref('')
+async function searchPhone() {
+  const digits = phoneQuery.value.normalize('NFKC').replace(/[^0-9+]/g, '')
+  phoneFound.value = null
+  if (digits.replace('+', '').length < 4) {
+    phoneMessage.value = digits ? '4 桁以上入れてください' : ''
+    return
+  }
+  try {
+    phoneFound.value = (await searchLineworksUsersByPhone(digits)).user_ids
+    phoneMessage.value = phoneFound.value.length ? '' : 'その番号の人は LINE WORKS にいません'
+  }
+  catch (e) {
+    phoneMessage.value = reasonOf(e, '番号で探せませんでした')
+  }
+}
+/** 番号で見つかった人と、結び付いている社員 */
+const phoneRows = computed(() => (phoneFound.value ?? []).map(id => ({
+  id,
+  name: users.value.find(u => u.user_id === id)?.name ?? id,
+  employee: employees.value.find(e => e.employee_id === takenBy.value.get(id)),
+})))
+
 const shown = computed(() => {
   const q = squash(query.value)
   return employees.value.filter(e =>
@@ -285,6 +315,18 @@ function cancelLink() {
         </label>
         <span class="text-gray-500" data-testid="bp-notify-count">{{ shown.length }} 人</span>
       </div>
+      <form v-if="!listError && employees.length" class="mb-3 flex flex-wrap items-center gap-2 text-sm" data-testid="bp-notify-phone" @submit.prevent="searchPhone">
+        <input v-model="phoneQuery" type="search" inputmode="tel" placeholder="LINE WORKS の電話番号 (下 4 桁でも)" class="border rounded px-2 py-1 w-72" data-testid="bp-notify-phone-query">
+        <button type="submit" class="px-3 py-1 rounded bg-blue-600 text-white">電話番号で探す</button>
+        <span v-if="phoneMessage" class="text-gray-600" data-testid="bp-notify-phone-message">{{ phoneMessage }}</span>
+        <ul v-if="phoneRows.length" class="w-full rounded bg-blue-50 px-3 py-2 space-y-1">
+          <li v-for="r in phoneRows" :key="r.id" data-testid="bp-notify-phone-row">
+            {{ r.name }} →
+            <button v-if="r.employee" type="button" class="text-blue-700 underline" @click="query = r.employee.name">{{ r.employee.name }} ({{ r.employee.code ?? 'コードなし' }})</button>
+            <button v-else type="button" class="text-red-700 underline" data-testid="bp-notify-phone-unlinked" @click="query = r.name">まだ社員と結び付いていません (同じ氏名の社員を探す)</button>
+          </li>
+        </ul>
+      </form>
       <table v-if="!listError && employees.length" class="w-full text-sm">
         <thead>
           <tr class="text-left text-gray-500">

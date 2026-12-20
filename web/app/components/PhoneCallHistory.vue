@@ -11,7 +11,7 @@
 import type { PhoneCall, PhoneCallPhone } from '~/types'
 import { jstMonthDay } from '~/utils/jst'
 import { phoneReadText } from '~/utils/phone-bridge-frame'
-import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, deletePhoneCall, listPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
+import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, deletePhoneCall, listPhoneCalls, relinkPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
 
 const LIMIT = 200
 /** ほかの席・別の PC で残った分を拾う間隔 */
@@ -32,6 +32,22 @@ const { isReading, message: readMessage, phones: registered, log: readLog, read 
 /** どれかの携帯を最後に読めた時刻 */
 const lastRead = computed(() => registered.value.reduce<string | null>((max, p) => p.code === 0 && p.at && (!max || p.at > max) ? p.at : max, null))
 const logOpen = ref(false)
+
+/** 番号から社員の名前を引き直す (「血圧の通知」で社員と LINE WORKS を結び付けた後など) */
+const relinking = ref(false)
+const relinkMessage = ref<string | null>(null)
+async function relink() {
+  relinking.value = true
+  try {
+    const { linked } = await relinkPhoneCalls()
+    relinkMessage.value = linked ? `${linked} 件の名前を更新しました` : '新しく付いた名前はありません'
+    await load()
+  }
+  catch (e) {
+    relinkMessage.value = `名前を取り直せませんでした: ${(e as Error).message}`
+  }
+  relinking.value = false
+}
 
 let seq = 0
 async function load() {
@@ -185,6 +201,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
       <h2 class="text-sm font-medium text-gray-600">電話の着信履歴</h2>
       <div class="flex flex-wrap justify-end gap-2 text-xs">
         <template v-if="!collapsed && !form">
+          <button class="px-2 py-1 rounded border hover:bg-gray-100 disabled:opacity-50" :disabled="relinking" data-testid="phone-relink" @click="relink">{{ relinking ? '取り直し中…' : '名前を取り直す' }}</button>
           <button class="px-2 py-1 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="isReading" data-testid="phone-read" @click="read(null)">{{ isReading ? '取得中…' : '今すぐ取得' }}</button>
         </template>
         <button v-if="!collapsed && !form" class="px-2 py-1 rounded bg-blue-600 text-white hover:bg-blue-700" data-testid="phone-history-add" @click="openForm(null)">手入力で追加</button>
@@ -211,6 +228,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
           {{ l.at ? timeText(l.at) : '—' }} {{ l.auto ? '自動' : '手動' }} {{ phoneName(l.mac) }}: {{ phoneReadText(l.code ?? 1, l.count) }}{{ l.added ? `、新しく ${l.added} 件` : '' }}
         </p>
       </div>
+      <p v-if="relinkMessage" class="px-4 py-2 text-xs text-gray-600 border-b" data-testid="phone-relink-message">{{ relinkMessage }}</p>
       <p v-if="readMessage" class="px-4 py-2 text-xs text-gray-600 border-b" data-testid="phone-read-message">{{ readMessage }}</p>
       <p v-if="error" class="px-4 py-2 text-sm text-red-700 bg-red-50" data-testid="phone-history-error">{{ error }}</p>
 
