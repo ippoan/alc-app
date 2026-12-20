@@ -6,7 +6,7 @@ import FaceAuth from '~/components/FaceAuth.vue'
 
 /**
  * 顔認証の回の結果をサーバーへ送る (Refs ippoan/alc-app#975)。`logContext` を渡したときだけ、画面が閉じるまでを 1 回として
- * 通った (match) か通らずに終わった (nomatch: 理由・一番近かった一致度・写真) を 1 回だけ送る。
+ * 通った (match) か通らずに終わった (nomatch: 理由付き) を、一番近かった一致度・写真と一緒に 1 回だけ送る。
  * カメラ・モデル・目の確認は差し替える。社員はすべて合成値
  */
 
@@ -82,13 +82,14 @@ describe('FaceAuth — 顔認証の結果を送る', () => {
     faceDb.get.mockResolvedValue([0.1, 0.2])
   })
 
-  it('★ 通ったら match を 1 回送る (写真は送らない)。閉じてももう送らない', async () => {
+  it('★ 通ったら match を、照合のときの写真と一緒に 1 回送る。閉じてももう送らない', async () => {
     const wrapper = await mountFaceAuth()
     expect(wrapper.emitted('result')![0]![0]).toMatchObject({ verified: true, similarity: 0.81 })
     expect(report).toHaveBeenCalledTimes(1)
-    expect(report).toHaveBeenCalledWith(
-      { kind: 'auth', result: 'match', employee_id: 'emp-face-1', best_similarity: 0.81, screen: 'bp' }, 'bp-station', undefined,
-    )
+    const [event, scope, photo] = report.mock.calls[0]!
+    expect(event).toEqual({ kind: 'auth', result: 'match', employee_id: 'emp-face-1', best_similarity: 0.81, screen: 'bp' })
+    expect(scope).toBe('bp-station')
+    expect(await photo).toBe(BLOB)
     wrapper.unmount()
     expect(report).toHaveBeenCalledTimes(1)
   })

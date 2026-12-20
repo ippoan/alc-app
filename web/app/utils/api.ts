@@ -1130,7 +1130,7 @@ export type FaceEventReason = 'low_similarity' | 'liveness_timeout' | 'no_face' 
 
 /**
  * 顔認証 1 回 (1:1) か顔の登録 1 回の結果 (`POST /api/vein/face-events`、Refs ippoan/alc-app#975)。
- * `photo_url` は通らなかった回だけ付ける顔の写真 (点呼の顔写真と同じ置き場、{@link uploadFacePhoto} が返した URL)
+ * `photo_url` は照合のときの顔の写真。通った回も通らなかった回も、撮れれば付ける (点呼の顔写真と同じ置き場、{@link uploadFacePhoto} が返した URL)
  */
 export interface FaceEvent {
   kind: 'auth' | 'enroll'
@@ -1775,7 +1775,7 @@ export interface ApiVeinAuthLogEntry {
   method?: 'vein' | 'face'
   /** 顔: その回で一番近かった一致度 (0〜1) */
   best_similarity?: number | null
-  /** 照合のときの写真の URL (点呼の顔写真と同じ置き場)。顔は通らなかった回、指静脈は撮れた回すべて */
+  /** 照合のときの写真の URL (点呼の顔写真と同じ置き場)。顔・指静脈とも撮れた回すべて (顔の通った回は 2026-12-20 より前の行には無い) */
   photo_url?: string | null
 }
 
