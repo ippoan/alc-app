@@ -15,7 +15,7 @@ const props = defineProps<{
   demoMode?: boolean
   /**
    * 照合 (mode="verify") の結果をサーバーへ送る先の画面 (Refs ippoan/alc-app#975)。渡すと、この画面が閉じるまでの回を
-   * 1 回として、通った (`match`) か通らずに終わった (`nomatch`。理由・一番近かった一致度・顔の写真) を 1 回だけ送る。
+   * 1 回として、通った (`match`) か通らずに終わった (`nomatch`。理由付き) を、一番近かった一致度・顔の写真と一緒に 1 回だけ送る。
    * 省くと送らない (デモ・登録)
    */
   logContext?: FaceLogContext
@@ -127,7 +127,7 @@ function endReason(): FaceEventReason {
   return 'cancelled'
 }
 
-function report(result: 'match' | 'nomatch', photo?: Promise<Blob | null> | null) {
+function report(result: 'match' | 'nomatch', photo?: Blob | null | Promise<Blob | null>) {
   const ctx = props.logContext
   if (reported || !ctx || props.mode !== 'verify' || props.demoMode) return
   reported = true
@@ -492,7 +492,7 @@ async function doAuth() {
       if (result.verified) {
         const snapshot = await takeSnapshotAsync()
         status.value = 'success'
-        report('match')
+        report('match', snapshot)
         emit('result', { ...result, snapshot: snapshot ?? undefined })
       }
       else {
