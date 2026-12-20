@@ -460,6 +460,9 @@ describe('usePhoneBridgeSerial', () => {
       dev.event(11, 0, 0, 0, ...MAC, 0) // 頼んでいない終わりの知らせ
       await flush()
       expect(progress).toHaveLength(2)
+      dev.unplug() // 読んでいないときに抜いても、失敗とは知らせない
+      await flush()
+      expect(progress).toHaveLength(2)
     })
 
     it('★ 頼まれた携帯だけを読む。読んでいる間は重ねて送らず、着信中・登録の無い携帯は断る', async () => {
