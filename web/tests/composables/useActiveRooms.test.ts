@@ -281,6 +281,36 @@ describe('useActiveRooms', () => {
     expect(activeRooms.value).toEqual([])
   })
 
+  it('★ 鍵がまだ取れないときの reload は、後で購読が繋がれば成功にする。繋がらなければ失敗', async () => {
+    vi.useFakeTimers()
+    signaling.login = null
+    signaling.get.mockResolvedValue(null)
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const { start, stop, reload } = useActiveRooms()
+    start()
+    const early = reload()
+    const late = reload()
+    await vi.advanceTimersByTimeAsync(3000)
+    // 席の端末が繋がって鍵が取れた
+    signaling.get.mockResolvedValue('seat.jwt')
+    recovered.value += 1
+    await vi.advanceTimersByTimeAsync(0)
+    lastWs().simulateOpen()
+    await expect(Promise.all([early, late])).resolves.toEqual([true, true])
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // 繋がっていれば待たない
+    signaling.get.mockResolvedValue(null)
+    await expect(reload()).resolves.toBe(true)
+    stop()
+    start()
+    const never = reload()
+    await vi.advanceTimersByTimeAsync(15_000)
+    await expect(never).resolves.toBe(false)
+    stop()
+  })
+
   it('reload が通信エラーなら false を返す', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
 
