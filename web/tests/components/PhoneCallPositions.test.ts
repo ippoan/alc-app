@@ -76,12 +76,30 @@ describe('PhoneCallPositions', () => {
     expect(h.positions).toHaveBeenCalledWith('c1')
     expect(find('phone-positions-title').text()).toBe('12/20 16:03:36 の電話の前後 1 時間 架空 太郎 架空 1 → 架空 2')
     const cells = rows().map(r => r.findAll('td').map(t => t.text()))
-    expect(cells[0]).toEqual(['15:30:00', '架空市1', '40 km/h', '走行'])
+    expect(cells[0]).toEqual(['15:30', '架空市1', '40 km/h', '走行'])
     expect(cells[1]![1]).toBe('架空市場 長崎県 佐世保市 架空町')
-    expect(cells[2]).toEqual(['16:03:00電話の時', '架空市3', '0 km/h', '停車'])
-    expect(cells[3]).toEqual(['16:10:00', '位置なし', '', ''])
+    expect(cells[2]).toEqual(['16:03電話の 36 秒前', '架空市3', '0 km/h', '停車'])
+    expect(cells[3]).toEqual(['16:10', '位置なし', '', ''])
     expect(cells[4]![1]).toBe('')
-    expect(rows().filter(r => r.text().includes('電話の時'))).toHaveLength(1)
+    expect(rows().filter(r => r.text().includes('電話の'))).toHaveLength(1)
+    expect(find('phone-positions-note').text()).toContain('電話の瞬間の位置ではありません')
+  })
+
+  it('★ 電話の実際の時刻の行を、時刻の順の位置に 1 行はさむ', async () => {
+    const order = () => body.findAll('tbody tr').map(r => r.find('td').text())
+    await mount()
+    expect(order().slice(2, 5)).toEqual(['16:03電話の 36 秒前', '16:03:36 電話', '16:10'])
+    expect(find('phone-positions-call').findAll('td').slice(1).map(t => t.text()).join('')).toBe('')
+    for (const [times, expected] of [
+      [['16:08:00', '16:18:00'], ['16:03:36 電話', '16:08電話の 4 分後', '16:18']],
+      [['15:49:00', '15:59:00'], ['15:49', '15:59電話の 5 分前', '16:03:36 電話']],
+      [['16:03:36'], ['16:03電話と同じ時刻', '16:03:36 電話']],
+    ] as const) {
+      w.unmount()
+      h.positions.mockResolvedValueOnce({ points: times.map(t => point(t, 1)) })
+      await mount()
+      expect(order()).toEqual(expected)
+    }
   })
 
   it('★ 地図は地理院タイル。位置の無い点は出さず、車両が替わったら線を切り、電話の時の点を目立たせる', async () => {
