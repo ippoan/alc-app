@@ -4,6 +4,7 @@ import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import PhoneCallHistory from '~/components/PhoneCallHistory.vue'
 import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
+import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 
 const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn() }))
 const changes = ref(0)
@@ -43,6 +44,14 @@ describe('PhoneCallHistory', () => {
     w = await mountSuspended(PhoneCallHistory)
     await flushPromises()
   }
+
+  it('席の鍵もログインも無い PC では、警告を出さない', async () => {
+    h.list.mockRejectedValue(new Error(MANAGER_DEVICE_AUTH_FAILED_MESSAGE))
+    w = await mountSuspended(PhoneCallHistory)
+    await flushPromises()
+    expect(find('phone-history-error').exists()).toBe(false)
+    expect(find('phone-history-empty').text()).toBe('この PC では表示できません')
+  })
 
   it('★ 着信時刻 (日本時間)・番号・相手・結果・通話時間・携帯を表に出す', async () => {
     await mount([
