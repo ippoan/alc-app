@@ -51,7 +51,9 @@ const isCalling = computed(() => callingRooms.value.length > 0)
 
 /** 着信の案内。どの画面で通話すれば止まるかは部屋の種別で違う (鳴るのはどちらも同じ) */
 const callingText = computed(() => {
-  const { it, remote } = splitRooms(callingRooms.value)
+  const { it, remote, phone } = splitRooms(callingRooms.value)
+  // 電話は相手が待っているので、点呼の着信と重なっても先に案内する
+  if (phone.length > 0) return '携帯への電話の着信あり — 点呼受付の画面で応答すると止まります'
   // 画面共有だけのとき。点呼の着信が混ざるときは点呼の案内を出す (画面共有は文に足さない)
   if (it.length === 0 && remote.length === 0) return '画面共有の着信があります。画面共有を開いて見ると止まります'
   if (it.length === 0) return '着信あり — 遠隔点呼に入ると止まります'

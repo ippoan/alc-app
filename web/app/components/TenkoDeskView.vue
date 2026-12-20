@@ -11,7 +11,7 @@
  * (IT点呼 は席に登録した運行管理者、遠隔点呼は通話前に指静脈で確かめた運行管理者)。
  *
  * 2 つは同じマイク・カメラと指静脈の機器を使うので、片方が通話中・確認中の間はもう片方を止める
- * (`busy` を受けて相手に `blocked` を渡す)。
+ * (`busy` を受けて相手に `blocked` を渡す)。携帯への電話 (`PhoneCallReception`) も同じマイクを使うので、同じ決まりに入れる。
  */
 import type { ApiEmployee } from '~/types'
 import { splitRooms } from '~/utils/it-tenko'
@@ -20,6 +20,7 @@ const { activeRooms } = useActiveRooms()
 const remoteRooms = computed(() => splitRooms(activeRooms.value).remote)
 const remoteBusy = ref(false)
 const itBusy = ref(false)
+const phoneBusy = ref(false)
 const remote = ref<{ requestCall: (roomId: string, manager?: ApiEmployee) => unknown } | null>(null)
 
 /**
@@ -35,9 +36,10 @@ async function onRemoteCall(roomId: string, manager?: ApiEmployee) {
 
 <template>
   <div data-testid="tenko-desk">
-    <TenkoRemoteAdminView ref="remote" embedded :blocked="itBusy" @busy="remoteBusy = $event" />
+    <PhoneCallReception :blocked="itBusy || remoteBusy" @busy="phoneBusy = $event" />
+    <TenkoRemoteAdminView ref="remote" embedded :blocked="itBusy || phoneBusy" @busy="remoteBusy = $event" />
     <TenkoItAdminView
-      :blocked="remoteBusy"
+      :blocked="remoteBusy || phoneBusy"
       :remote-rooms="remoteRooms"
       @busy="itBusy = $event"
       @remote-call="onRemoteCall"

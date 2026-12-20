@@ -27,6 +27,7 @@ import TenkoRemoteTrial from '~/components/TenkoRemoteTrial.vue'
 import TenkoSiteCameras from '~/components/TenkoSiteCameras.vue'
 import TenkoDeskLogin from '~/components/TenkoDeskLogin.vue'
 import TenkoDeskView from '~/components/TenkoDeskView.vue'
+import PhoneCallReception from '~/components/PhoneCallReception.vue'
 import RoleAuthGate from '~/components/RoleAuthGate.vue'
 import ManagerAlarmBar from '~/components/ManagerAlarmBar.vue'
 import AlarmDeviceFirmwareNotice from '~/components/AlarmDeviceFirmwareNotice.vue'
@@ -94,6 +95,12 @@ mockNuxtImport('useDeskLogin', () => (active: () => boolean) => {
   return { ready: deskLoginReady }
 })
 mockNuxtImport('useDeskLoginControls', () => () => ({ keptUntil: ref(null), login: vi.fn(), end: vi.fn() }))
+// 携帯の橋渡しは、トップ画面が接続を始めることだけを見る (中身は usePhoneBridge*.test.ts)
+const { phoneStart } = vi.hoisted(() => ({ phoneStart: vi.fn() }))
+mockNuxtImport('usePhoneBridgeSerial', () => () => ({
+  enabled: ref(false), isConnected: ref(false), isPhoneConnected: ref(false), callState: ref('idle'), callerId: ref(null),
+  start: phoneStart, hangup: vi.fn(), answer: vi.fn(), sendAudio: vi.fn(), onAudio: () => () => {},
+}))
 // 顔認証の先読みは、どの画面で何を読むかだけを見る (中身は useFacePreload.test.ts)
 const { facePreload } = vi.hoisted(() => ({ facePreload: vi.fn((_mode: () => string | null, _busy: () => boolean) => {}) }))
 mockNuxtImport('useFacePreload', () => facePreload)
@@ -2507,6 +2514,22 @@ describe('pages/index — 運行管理者のタブの URL 同期', () => {
   it('着信通知モードは今までどおり遠隔点呼で開き、?tab= は渡さない', async () => {
     wrapper = await mountWithGate('/?mode=incoming_call&room=r1&tab=baselines')
     expect(wrapper.findComponent(ManagerDashboard).props('initialTab')).toBe('remote_tenko')
+  })
+
+  it('★ 携帯への電話の着信通知 (部屋が phone-) は、点呼の画面でなく電話を受ける部品を開く', async () => {
+    wrapper = await mountWithGate('/?mode=incoming_call&room=phone-a')
+    expect(wrapper.findComponent(PhoneCallReception).exists()).toBe(true)
+    expect(wrapper.findComponent(ManagerDashboard).exists()).toBe(false)
+  })
+
+  it('★ 携帯の橋渡しの接続は、どの役割の画面で開いてもトップ画面が始める', async () => {
+    for (const route of ['/', '/?role=admin', '/?role=tenko_desk']) {
+      phoneStart.mockClear()
+      wrapper = await mountWithGate(route)
+      expect(phoneStart).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    }
+    wrapper = null
   })
 })
 

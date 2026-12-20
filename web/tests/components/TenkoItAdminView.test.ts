@@ -782,7 +782,7 @@ describe('TenkoItAdminView — 通話', () => {
     await w.setProps({ blocked: true })
     await click(incoming(w).find('button'), w)
     expect(cameraStartMock).not.toHaveBeenCalled()
-    expect(w.find('[data-testid="it-blocked-by-remote"]').text()).toContain('遠隔点呼の通話中')
+    expect(w.find('[data-testid="it-blocked-by-remote"]').text()).toContain('ほかの通話中')
     await w.setProps({ blocked: false })
     expect(w.find('[data-testid="it-blocked-by-remote"]').exists()).toBe(false)
     await click(incoming(w).find('button'), w)

@@ -27,6 +27,17 @@ export const SCREEN_SHARE_ROOM_PREFIX = 'screen-'
  */
 export const SYSADMIN_SCREEN_SHARE_ROOM_PREFIX = `${SCREEN_SHARE_ROOM_PREFIX}sys-`
 
+/**
+ * 携帯の着信 (`usePhoneBridgeRelay`) の部屋の id の接頭辞。携帯をつないだ PC が送る側として入り、
+ * 部屋の一覧に出ることで、点呼の着信と同じく席の警告デバイスと FCM が鳴る。電話番号は id に入れない
+ */
+export const PHONE_ROOM_PREFIX = 'phone-'
+
+/** 携帯の着信の部屋か */
+export function isPhoneRoom(roomId: string): boolean {
+  return roomId.startsWith(PHONE_ROOM_PREFIX)
+}
+
 /** 画面共有の見せる先。運行管理者席 (`manager`) か、システム管理者タブ (`sysadmin`) */
 export type ScreenShareTarget = 'manager' | 'sysadmin'
 
@@ -135,23 +146,25 @@ export function defaultJudgmentMethod(viaCall: boolean): ManagerJudgmentMethod {
 }
 
 /**
- * signaling の部屋の一覧を IT点呼 の部屋・画面共有の部屋・システム管理者に見せる画面共有の部屋・
+ * signaling の部屋の一覧を IT点呼 の部屋・画面共有の部屋・システム管理者に見せる画面共有の部屋・携帯の着信の部屋・
  * それ以外に分ける (順序は保つ)。IT点呼 の受け画面は `it`、運行管理者席の画面共有は `screen`、
- * システム管理者タブの画面共有は `sysScreen`、遠隔点呼モニターは `remote` を使う
+ * システム管理者タブの画面共有は `sysScreen`、携帯の着信 (`PhoneCallReception`) は `phone`、遠隔点呼モニターは `remote` を使う
  */
-export function splitRooms(rooms: readonly string[]): { it: string[], screen: string[], sysScreen: string[], remote: string[] } {
+export function splitRooms(rooms: readonly string[]): { it: string[], screen: string[], sysScreen: string[], phone: string[], remote: string[] } {
   const it: string[] = []
   const screen: string[] = []
   const sysScreen: string[] = []
+  const phone: string[] = []
   const remote: string[] = []
   for (const room of rooms) {
     // IT点呼 のテスト着信 (システム管理者の「テスト着信」) も IT点呼 に並べる
     if (isItTenkoRoom(room) || isSeatTestItRoom(room)) it.push(room)
     else if (isSysAdminScreenShareRoom(room)) sysScreen.push(room)
     else if (isScreenShareRoom(room)) screen.push(room)
+    else if (isPhoneRoom(room)) phone.push(room)
     else remote.push(room)
   }
-  return { it, screen, sysScreen, remote }
+  return { it, screen, sysScreen, phone, remote }
 }
 
 /** その点呼の記録の IT点呼 の部屋が一覧に在ればその部屋の id、無ければ null (未完了の一覧の「通話中」) */

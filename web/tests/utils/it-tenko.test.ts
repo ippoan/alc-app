@@ -86,7 +86,7 @@ describe('utils/it-tenko', () => {
   describe('splitRooms', () => {
     it('★ IT点呼 のテスト着信 (seat-test-<席>_it…) は IT点呼 に、遠隔のテスト着信は遠隔に並べる', () => {
       expect(splitRooms(['seat-test-alarm-a_itabc', 'seat-test-alarm-a_abc'])).toEqual({
-        it: ['seat-test-alarm-a_itabc'], screen: [], sysScreen: [], remote: ['seat-test-alarm-a_abc'],
+        it: ['seat-test-alarm-a_itabc'], screen: [], sysScreen: [], phone: [], remote: ['seat-test-alarm-a_abc'],
       })
     })
 
@@ -95,6 +95,7 @@ describe('utils/it-tenko', () => {
         it: ['it-session-2', 'it-session-1'],
         screen: ['screen-abc', 'screen-def'],
         sysScreen: [],
+        phone: [],
         remote: ['session-1', 'session-3'],
       })
     })
@@ -106,6 +107,7 @@ describe('utils/it-tenko', () => {
         it: [],
         screen: ['screen-b'],
         sysScreen: ['screen-sys-a', 'screen-sys-c'],
+        phone: [],
         remote: ['session-1'],
       })
     })
@@ -125,11 +127,12 @@ describe('utils/it-tenko', () => {
     })
 
     it('空の一覧', () => {
-      expect(splitRooms([])).toEqual({ it: [], screen: [], sysScreen: [], remote: [] })
+      expect(splitRooms([])).toEqual({ it: [], screen: [], sysScreen: [], phone: [], remote: [] })
     })
 
     it('接頭辞だけの部屋 (it-) は IT点呼 の部屋ではないので remote 側', () => {
-      expect(splitRooms(['it-'])).toEqual({ it: [], screen: [], sysScreen: [], remote: ['it-'] })
+      expect(splitRooms(['phone-a', 'session-1'])).toEqual({ it: [], screen: [], sysScreen: [], phone: ['phone-a'], remote: ['session-1'] })
+      expect(splitRooms(['it-'])).toEqual({ it: [], screen: [], sysScreen: [], phone: [], remote: ['it-'] })
     })
   })
 

@@ -273,6 +273,14 @@ describe('ManagerAlarmBar', () => {
     wrapper.unmount()
   })
 
+  it('★ 携帯への電話の着信は、点呼の着信と重なっても先に案内する', async () => {
+    alarmState.isConnected.value = true
+    roomsState.callingRooms.value = ['room-a', 'phone-a']
+    const wrapper = await mountSuspended(ManagerAlarmBar)
+    expect(wrapper.text()).toContain('携帯への電話の着信あり')
+    wrapper.unmount()
+  })
+
   it('着信として数える部屋が在れば「着信あり」+ amber の枠と脈打つアイコン (台数は出さない)', async () => {
     alarmState.isConnected.value = true
     roomsState.callingRooms.value = ['room-a', 'room-b']

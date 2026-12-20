@@ -599,3 +599,21 @@ branches = true
 [[files]]
 path = "app/utils/it-server-config.ts"
 branches = true
+
+# --- 携帯の橋渡し (ippoan/hfp-webrtc-bridge) ---
+
+[[files]]
+path = "app/utils/phone-bridge-frame.ts"
+branches = true
+
+[[files]]
+path = "app/composables/usePhoneBridgeSerial.ts"
+branches = true
+
+[[files]]
+path = "app/composables/usePhoneBridgeAudio.ts"
+branches = true
+
+[[files]]
+path = "app/composables/usePhoneBridgeRelay.ts"
+branches = true

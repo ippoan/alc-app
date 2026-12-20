@@ -1,0 +1,18 @@
+<script setup lang="ts">
+/** 携帯の橋渡しを使う PC にだけ、着信を受けられない状態を 1 行で出す (受けられるときは何も出さない) */
+const { enabled, isConnected, isPhoneConnected } = usePhoneBridgeSerial()
+const { audioBlocked, error } = usePhoneBridgeStatus()
+
+const text = computed(() => {
+  if (!enabled.value) return null
+  if (!isConnected.value) return '携帯の橋渡し (ESP32) がつながっていません。USB を確かめてください'
+  if (error.value) return error.value
+  if (audioBlocked.value) return '携帯の電話の音が止まっています。画面を 1 度押してください'
+  if (!isPhoneConnected.value) return '携帯が Bluetooth でつながっていません'
+  return null
+})
+</script>
+
+<template>
+  <p v-if="text" class="w-full max-w-lg mx-auto px-4 pt-1 text-xs text-amber-700" data-testid="phone-bridge-status">{{ text }}</p>
+</template>
