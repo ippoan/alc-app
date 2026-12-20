@@ -11,7 +11,10 @@ const lines = computed(() => splitAddress(props.address))
 </script>
 
 <template>
-  <span class="block">{{ lines.address }}</span>
+  <!-- w-fit: 箱を文字の幅にする (`PhoneCallHistory` は文字の上だけを押せるようにする) -->
+  <span class="block w-fit">{{ lines.address }}</span>
   <!-- w-0 min-w-full: 幅は親に合わせ、長い名前で表の列を広げない -->
-  <span v-if="lines.place" class="block" :class="{ 'w-0 min-w-full truncate': truncatePlace }" :title="truncatePlace ? lines.place : undefined" data-testid="address-place">{{ lines.place }}</span>
+  <span v-if="lines.place" class="block" :class="{ 'w-0 min-w-full': truncatePlace }">
+    <span class="block w-fit" :class="{ 'max-w-full truncate': truncatePlace }" :title="truncatePlace ? lines.place : undefined" data-testid="address-place">{{ lines.place }}</span>
+  </span>
 </template>

@@ -431,13 +431,15 @@ describe('PhoneCallHistory', () => {
     ])
     const shown = w.findAll('[data-testid="phone-history-position"]')
     // 住所 → 場所の名前 (在るときだけ) → 記録の時刻と速度の印
-    expect(shown.map(p => p.findAll('span.block').map(l => l.text()))).toEqual([
+    expect(shown.map(p => p.findAll('span.w-fit').map(l => l.text()))).toEqual([
       ['長崎県 佐世保市 架空町', '架空市場', '16:03 40 km/h'], ['架空市1', '16:03 0 km/h'], ['位置なし', '16:03 0 km/h'], ['架空市1', '16:03'],
     ])
     // 場所の名前は 1 行に収めて切り、全部は title で読める。住所は切らない
     const place = shown[0]!.find('[data-testid="address-place"]')
     expect([place.classes('truncate'), place.attributes('title')]).toEqual([true, '架空市場'])
     expect(shown[0]!.findAll('.truncate')).toHaveLength(1)
+    // 押せるのは文字の上だけ (空いた所は行の選択)
+    expect(shown[0]!.classes()).toEqual(expect.arrayContaining(['pointer-events-none', '[&_.w-fit]:pointer-events-auto']))
     // 電話の瞬間の位置ではないことは title に残す
     expect(shown[0]!.attributes('title')).toContain('電話に一番近いデジタコの記録 (約 10 分おき)')
     await shown[1]!.trigger('click')
