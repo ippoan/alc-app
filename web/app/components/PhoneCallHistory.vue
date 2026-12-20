@@ -27,7 +27,11 @@ const error = ref<string | null>(null)
 const noKey = ref(false)
 const collapsed = ref(false)
 
-const { isReading, message: readMessage, phones: registered, read } = usePhoneHistoryRead()
+const { isReading, message: readMessage, phones: registered, log: readLog, read } = usePhoneHistoryRead()
+
+/** どれかの携帯を最後に読めた時刻 */
+const lastRead = computed(() => registered.value.reduce<string | null>((max, p) => p.code === 0 && p.at && (!max || p.at > max) ? p.at : max, null))
+const logOpen = ref(false)
 
 let seq = 0
 async function load() {
@@ -81,6 +85,17 @@ function resultText(c: PhoneCall): string {
   if (c.ended_at) return '不在'
   return c.source === 'auto' && Date.now() - Date.parse(c.started_at) < RINGING_MAX_MS ? '着信中' : '不明'
 }
+
+/** 携帯の色 (結果の「不在」の赤と「開発用」の黄は使わない) */
+const PHONE_COLORS = [
+  'bg-blue-100 text-blue-800', 'bg-green-100 text-green-800', 'bg-purple-100 text-purple-800', 'bg-orange-100 text-orange-800',
+  'bg-teal-100 text-teal-800', 'bg-pink-100 text-pink-800', 'bg-indigo-100 text-indigo-800', 'bg-lime-100 text-lime-800',
+]
+/** 出てくる携帯を MAC の順に並べた番目で決める (どの PC でも同じ色。8 台を超えたら同じ色が出る) */
+const colored = computed(() => [...new Set([
+  ...phones.value.map(p => p.phone_mac), ...calls.value.flatMap(c => c.phone_mac ?? []), ...registered.value.map(p => p.mac),
+])].sort())
+const phoneColor = (mac: string) => PHONE_COLORS[colored.value.indexOf(mac) % PHONE_COLORS.length]
 
 // --- 手入力・書き直し ---
 
@@ -180,12 +195,22 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
     <template v-if="!collapsed">
       <!-- 橋渡し (ATOM) に登録してある携帯。つないだ PC でなくても、1 台ずつ取得して結果を見られる -->
       <ul v-if="registered.length" class="px-4 py-2 border-b space-y-1 text-xs" data-testid="phone-registered">
+        <li class="flex items-center justify-between gap-2 text-gray-500">
+          <span data-testid="phone-last-read">最終更新 {{ lastRead ? timeText(lastRead) : '—' }} (5 分おきに自動で取得)</span>
+          <button class="px-2 py-0.5 rounded border hover:bg-gray-50" :aria-expanded="logOpen" data-testid="phone-log-toggle" @click="logOpen = !logOpen">取得の記録{{ logOpen ? 'を閉じる' : '' }}</button>
+        </li>
         <li v-for="p in registered" :key="p.mac" class="flex flex-wrap items-center gap-2" data-testid="phone-registered-row">
           <button class="px-2 py-0.5 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="isReading" data-testid="phone-registered-read" @click="read(p.mac)">取得</button>
-          <button class="text-blue-700 underline decoration-dotted hover:text-blue-900" title="押すと携帯の名前を変えられます" data-testid="phone-registered-name" @click="openNaming(p.mac)">{{ phoneName(p.mac) }}</button>
-          <span class="text-gray-500">{{ p.code === null ? 'まだ取得していません' : phoneReadText(p.code, p.count) }}</span>
+          <button class="rounded-full px-2 py-0.5 font-medium hover:underline" :class="phoneColor(p.mac)" title="押すと携帯の名前を変えられます" data-testid="phone-registered-name" @click="openNaming(p.mac)">{{ phoneName(p.mac) }}</button>
+          <span class="text-gray-500">{{ p.code === null ? 'まだ取得していません' : phoneReadText(p.code, p.count) }}{{ p.at ? ` (${timeText(p.at)})` : '' }}</span>
         </li>
       </ul>
+      <div v-if="logOpen && registered.length" class="max-h-48 overflow-auto border-b bg-gray-50 px-4 py-2 text-xs text-gray-600" data-testid="phone-log">
+        <p v-if="readLog.length === 0">まだ記録がありません</p>
+        <p v-for="l in readLog" :key="`${l.at} ${l.mac}`" data-testid="phone-log-row">
+          {{ l.at ? timeText(l.at) : '—' }} {{ l.auto ? '自動' : '手動' }} {{ phoneName(l.mac) }}: {{ phoneReadText(l.code ?? 1, l.count) }}{{ l.added ? `、新しく ${l.added} 件` : '' }}
+        </p>
+      </div>
       <p v-if="readMessage" class="px-4 py-2 text-xs text-gray-600 border-b" data-testid="phone-read-message">{{ readMessage }}</p>
       <p v-if="error" class="px-4 py-2 text-sm text-red-700 bg-red-50" data-testid="phone-history-error">{{ error }}</p>
 
@@ -255,7 +280,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                 <span v-if="c.dev" class="ml-1 text-xs rounded bg-amber-100 px-1.5 text-amber-700">開発用</span>
               </td>
               <td class="py-2 px-3 text-xs">
-                <button v-if="c.phone_mac" class="text-blue-700 underline decoration-dotted hover:text-blue-900" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
+                <button v-if="c.phone_mac" class="rounded-full px-2 py-0.5 font-medium hover:underline" :class="phoneColor(c.phone_mac)" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
               </td>
               <td class="py-2 px-3 text-right text-xs">
                 <button class="px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-edit" @click="openForm(c)">編集</button>

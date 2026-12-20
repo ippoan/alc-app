@@ -8,11 +8,26 @@
  * サーバーへ送り終えてから「終わった」を返す。
  */
 import { putPhoneCall, sendPhoneHistory } from '~/utils/api'
+import type { PhoneReadLog } from '~/composables/useActiveRooms'
 import type { PhoneCallRecord, PhoneReadProgress } from '~/composables/usePhoneBridgeSerial'
 
 /** 送れなかったときにやり直す間隔と回数。これで届かない分は、次に履歴を読んだときに埋まる */
 export const PHONE_RECORD_RETRY_MS = 10_000
 const RETRY_MAX = 6
+
+/** 取得の記録 (この PC に残す行数と、席へ知らせる行数) */
+const READ_LOG_KEY = 'alc-phone-read-log'
+const READ_LOG_MAX = 200
+const READ_LOG_SHARED = 30
+function loadReadLog(): PhoneReadLog[] {
+  try {
+    const log: unknown = JSON.parse(localStorage.getItem(READ_LOG_KEY) ?? '[]')
+    return Array.isArray(log) ? log : []
+  }
+  catch {
+    return []
+  }
+}
 
 /** 履歴が増えた・変わった回数 (一覧が読み直す合図。アプリ全体で 1 つ) */
 const changes = ref(0)
@@ -24,12 +39,12 @@ export function usePhoneCallRecorder(): void {
   const serial = usePhoneBridgeSerial()
   let stopped = false
 
-  async function send(what: string, fn: () => Promise<unknown>): Promise<void> {
+  async function send<T>(what: string, fn: () => Promise<T>): Promise<T | undefined> {
     for (let i = 0; i < RETRY_MAX && !stopped; i++) {
       try {
-        await fn()
+        const got = await fn()
         changes.value += 1
-        return
+        return got
       }
       catch (e) {
         // 消した着信への送り直しは 404 で断られる。やり直さない
@@ -45,11 +60,16 @@ export function usePhoneCallRecorder(): void {
   const rooms = useActiveRooms()
   /** 今の読み取りで、サーバーへ送っている途中の履歴と、読めなかった台数 */
   let sending: Promise<void>[] = []
+  /** 今の読み取りで、携帯ごとにサーバーへ新しく増えた件数 */
+  const added: Record<string, number> = {}
+  const readLog = loadReadLog()
   let failed = 0
 
   const off = [
     onCall(({ id, ...call }: PhoneCallRecord) => void send('call', () => putPhoneCall(id, call))),
-    onHistory((mac, items) => { sending.push(send('history', () => sendPhoneHistory(mac, items))) }),
+    onHistory((mac, items) => {
+      sending.push(send('history', () => sendPhoneHistory(mac, items)).then((r) => { added[mac] = r?.added ?? 0 }))
+    }),
     onRead((_key, p) => void report(p)),
     rooms.onPhoneHistory((m) => {
       if (m.action === 'list') return publishPhones()
@@ -69,8 +89,24 @@ export function usePhoneCallRecorder(): void {
     if (bridges.length === 0) return
     rooms.sendPhoneHistory({
       action: 'phones',
-      phones: bridges.flatMap(b => b.phones.map(mac => ({ mac, code: b.results[mac]?.code ?? null, count: b.results[mac]?.count ?? 0 }))),
+      phones: bridges.flatMap(b => b.phones.map((mac) => {
+        const { code = null, count = 0, at = null } = b.results[mac] ?? {}
+        return { mac, code, count, at }
+      })),
+      log: readLog.slice(0, READ_LOG_SHARED),
     })
+  }
+  /** 読み終えた携帯を記録に足す (新しい順。同じ結果を 2 度は足さない) */
+  function addReadLog(): void {
+    const rows = serial.bridges.value.flatMap(b => Object.entries(b.results).map(([mac, r]) => ({ mac, ...r, added: added[mac] ?? 0 })))
+      .filter(r => !readLog.some(l => l.mac === r.mac && l.at === r.at))
+    for (const r of rows) added[r.mac] = 0
+    readLog.unshift(...rows.sort((a, b) => b.at.localeCompare(a.at)))
+    readLog.splice(READ_LOG_MAX)
+    try {
+      localStorage.setItem(READ_LOG_KEY, JSON.stringify(readLog))
+    }
+    catch { /* 保存できなくても、開いている間は見られる */ }
   }
   const stopPhones = watch(() => serial.bridges.value.map(b => b.phones.join()).join(), publishPhones)
 
@@ -84,6 +120,7 @@ export function usePhoneCallRecorder(): void {
     failed = 0
     await Promise.all(waiting)
     if (stopped) return
+    addReadLog()
     publishPhones()
     rooms.sendPhoneHistory({ action: 'state', state: p.state, left: 0, failed: count })
   }

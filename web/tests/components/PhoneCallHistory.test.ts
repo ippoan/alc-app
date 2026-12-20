@@ -3,12 +3,13 @@ import { nextTick, ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import PhoneCallHistory from '~/components/PhoneCallHistory.vue'
+import type { PhoneReadLog, RegisteredPhone } from '~/composables/useActiveRooms'
 import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 
 const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn() }))
 const changes = ref(0)
-const reading = { isReading: ref(false), message: ref<string | null>(null), phones: ref<{ mac: string, code: number | null, count: number }[]>([]), read: vi.fn() }
+const reading = { isReading: ref(false), message: ref<string | null>(null), phones: ref<RegisteredPhone[]>([]), log: ref<PhoneReadLog[]>([]), read: vi.fn() }
 mockNuxtImport('usePhoneHistoryRead', () => () => reading)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
@@ -58,12 +59,12 @@ describe('PhoneCallHistory', () => {
   })
 
   it('★ 今すぐ取得は全部の携帯。登録済みの携帯ごとにも取得でき、結果と名前を出す', async () => {
-    reading.phones.value = [{ mac: MAC, code: 0, count: 54 }, { mac: '02:00:00:00:00:0b', code: null, count: 0 }]
+    reading.phones.value = [{ mac: MAC, code: 0, count: 54, at: '2026-12-20T07:40:00.000Z' }, { mac: '02:00:00:00:00:0b', code: null, count: 0, at: null }]
     await mount([], [{ phone_mac: MAC, name: '本社' }])
     await find('phone-read').trigger('click')
     expect(reading.read).toHaveBeenLastCalledWith(null)
     const list = w.findAll('[data-testid="phone-registered-row"]')
-    expect(list.map(r => r.text())).toEqual([expect.stringMatching(/本社.*54 件読めました/), expect.stringMatching(/0b.*まだ取得していません/)])
+    expect(list.map(r => r.text())).toEqual([expect.stringMatching(/本社.*54 件読めました.*16:40:00/), expect.stringMatching(/0b.*まだ取得していません/)])
     await list[1]!.find('[data-testid="phone-registered-read"]').trigger('click')
     expect(reading.read).toHaveBeenLastCalledWith('02:00:00:00:00:0b')
     await list[1]!.find('[data-testid="phone-registered-name"]').trigger('click')
@@ -77,6 +78,42 @@ describe('PhoneCallHistory', () => {
     reading.isReading.value = false
     reading.message.value = null
     reading.phones.value = []
+  })
+
+  it('★ 携帯ごとに色を分ける。同じ携帯は表でも登録済みの一覧でも同じ色', async () => {
+    reading.phones.value = [{ mac: '02:00:00:00:00:0b', code: null, count: 0, at: null }]
+    await mount([call(), call({ id: 'c2', phone_mac: '02:00:00:00:00:0b' }), call({ id: 'c3' })])
+    const color = (e: { classes: () => string[] }) => e.classes().find(c => c.startsWith('bg-'))
+    const [a, b, again] = w.findAll('[data-testid="phone-history-phone"]').map(color)
+    expect(a).toMatch(/^bg-/)
+    expect(b).not.toBe(a)
+    expect(again).toBe(a)
+    expect(color(find('phone-registered-name'))).toBe(b)
+    reading.phones.value = []
+  })
+
+  it('★ 最終更新と、取得の記録 (自動・手動、新しく増えた件数) を出す', async () => {
+    reading.phones.value = [
+      { mac: MAC, code: 0, count: 54, at: '2026-12-20T07:40:00.000Z' }, { mac: 'b', code: 0, count: 1, at: '2026-12-20T07:45:00.000Z' },
+      { mac: 'c', code: 4, count: 0, at: '2026-12-20T07:50:00.000Z' },
+    ]
+    await mount()
+    expect(find('phone-last-read').text()).toContain('最終更新 12/20 16:45:00')
+    expect(find('phone-log').exists()).toBe(false)
+    await find('phone-log-toggle').trigger('click')
+    expect(find('phone-log').text()).toBe('まだ記録がありません')
+    reading.log.value = [
+      { mac: MAC, code: 0, count: 54, at: '2026-12-20T07:40:00.000Z', added: 2, auto: true }, { mac: 'c', code: null, count: 0, at: null, added: 0, auto: false },
+    ]
+    await nextTick()
+    const log = w.findAll('[data-testid="phone-log-row"]').map(r => r.text())
+    expect(log[0]).toMatch(/16:40:00 自動 .*54 件読めました、新しく 2 件/)
+    expect(log[1]).toMatch(/— 手動 c: 読めませんでした/)
+    reading.phones.value = [{ mac: MAC, code: null, count: 0, at: null }]
+    await nextTick()
+    expect(find('phone-last-read').text()).toContain('最終更新 —')
+    reading.phones.value = []
+    reading.log.value = []
   })
 
   it('席の鍵もログインも無い PC では、警告を出さない', async () => {

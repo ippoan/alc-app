@@ -447,7 +447,7 @@ describe('usePhoneBridgeSerial', () => {
       await flush()
       expect(got).toEqual([[MAC_TEXT, [item('0300000000', true), item(null, false)]]])
       expect(progress).toEqual([{ state: 'reading', left: 1 }, { state: 'done', failed: 1 }])
-      expect(state().results).toEqual({ [MAC_TEXT]: { code: 0, count: 2 }, '02:00:00:00:00:0b': { code: 5, count: 0 } })
+      expect(state().results).toEqual({ [MAC_TEXT]: { code: 0, count: 2, at: expect.any(String), auto: true }, '02:00:00:00:00:0b': { code: 5, count: 0, at: expect.any(String), auto: true } })
       expect(state().isReading).toBe(false)
     })
 
@@ -503,6 +503,8 @@ describe('usePhoneBridgeSerial', () => {
       await flush()
       expect(reads(dev).at(-1)).toEqual(MAC)
       dev.event(11, 0, 0, 0, ...MAC, 0)
+      await flush()
+      expect(state().results[MAC_TEXT]!.auto).toBe(false)
       dev.event(3, ...MAC)
       await flush()
       expect(bridge.readHistory(key, null)).toBe('busy')

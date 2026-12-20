@@ -8,7 +8,7 @@ import PhoneBridgeSettings from '~/components/PhoneBridgeSettings.vue'
 const MAC = '02:00:00:00:00:0a'
 const MAC2 = '02:00:00:00:00:0b'
 const bridge = (extra = {}) => ({
-  key: 1, phones: [MAC], liveMac: null as string | null, isOutdated: false, isReading: false, results: {} as Record<string, { code: number, count: number }>, phoneMac: null as string | null,
+  key: 1, phones: [MAC], liveMac: null as string | null, isOutdated: false, isReading: false, results: {} as Record<string, { code: number, count: number, at: string, auto: boolean }>, phoneMac: null as string | null,
   isPhoneConnected: false, isPairing: false, callState: 'idle', callerId: null, isAudioOn: false, ...extra,
 })
 const serial = {
@@ -94,9 +94,10 @@ describe('携帯の橋渡しの表示と設定', () => {
   })
 
   it('★ 携帯 1 台だけを取得し、結果をその行に出す', async () => {
+    const R = { at: '2026-12-20T07:40:00.000Z', auto: true }
     const phones = ['a', 'b', 'c', 'd', 'e']
     serial.bridges.value = [bridge({ phones, results: {
-      a: { code: 0, count: 12 }, b: { code: 0, count: 0 }, c: { code: 0xC3, count: 0 }, d: { code: 4, count: 0 },
+      a: { code: 0, count: 12, ...R }, b: { code: 0, count: 0, ...R }, c: { code: 0xC3, count: 0, ...R }, d: { code: 4, count: 0, ...R },
     } })]
     const w = await mountSuspended(PhoneBridgeSettings)
     const rows = () => w.findAll('[data-testid="phone-bridge-phone"]')

@@ -4,7 +4,7 @@
  * 同じ会社の画面へ依頼を送り (`useActiveRooms` の WebSocket)、携帯の橋渡し (ESP32) をつないだ PC
  * (`usePhoneCallRecorder`) が Bluetooth で携帯から読んでサーバーに足し、進み具合を返す。
  */
-import type { PhoneHistoryMessage, RegisteredPhone } from '~/composables/useActiveRooms'
+import type { PhoneHistoryMessage, PhoneReadLog, RegisteredPhone } from '~/composables/useActiveRooms'
 
 /** 依頼に返事が無ければ、つないだ PC が居ないとみなす */
 export const PHONE_READ_ANSWER_MS = 5000
@@ -17,6 +17,8 @@ export function usePhoneHistoryRead() {
   const message = ref<string | null>(null)
   /** 橋渡しに登録してある携帯 (どの PC の橋渡しでも。つないだ PC から届く) */
   const phones = ref<RegisteredPhone[]>([])
+  /** 取得の記録 (新しい順) */
+  const log = ref<PhoneReadLog[]>([])
   let timer: ReturnType<typeof setTimeout> | undefined
 
   function end(text: string): void {
@@ -34,6 +36,9 @@ export function usePhoneHistoryRead() {
     if (m.action === 'phones') {
       // 橋渡しが 2 台以上の PC に分かれていても並ぶように足し合わせる
       phones.value = [...phones.value.filter(p => !m.phones.some(q => q.mac === p.mac)), ...m.phones]
+      const key = (l: PhoneReadLog) => `${l.at} ${l.mac}`
+      log.value = [...new Map([...log.value, ...m.log].map(l => [key(l), l])).values()]
+        .sort((a, b) => key(b).localeCompare(key(a))).slice(0, 100)
       return
     }
     if (m.action !== 'state' || !isReading.value) return
@@ -69,5 +74,5 @@ export function usePhoneHistoryRead() {
     rooms.stop()
   })
 
-  return { isReading: readonly(isReading), message: readonly(message), phones: computed(() => phones.value), read }
+  return { isReading: readonly(isReading), message: readonly(message), phones: computed(() => phones.value), log: computed(() => log.value), read }
 }

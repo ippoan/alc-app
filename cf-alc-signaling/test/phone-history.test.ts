@@ -47,7 +47,11 @@ describe("phone_history", () => {
     expect(phoneHistoryMessage({ action: "list", x: 1 })).toBe('{"type":"phone_history","action":"list"}');
     expect(JSON.parse(phoneHistoryMessage({ action: "phones", phones: [
       { mac: MAC, code: 0, count: 54, number: "0300000000" }, { mac: MAC, code: 999 }, { mac: "x" }, null,
-    ] })!).phones).toEqual([{ mac: MAC, code: 0, count: 54 }, { mac: MAC, code: null, count: 0 }]);
+    ] })!).phones).toEqual([{ mac: MAC, code: 0, count: 54, at: null }, { mac: MAC, code: null, count: 0, at: null }]);
+    const at = "2026-12-20T09:45:00.000Z";
+    const entry = { mac: MAC, code: 0, count: 54, at, added: 2, auto: true };
+    expect(JSON.parse(phoneHistoryMessage({ action: "phones", phones: [], log: [{ ...entry, x: 1 }, { mac: "x" }, { ...entry, at: "x", auto: 1 }] })!).log)
+      .toEqual([entry, { ...entry, at: null, auto: false }]);
     for (const bad of [{}, { action: "phones" }, { action: "read", mac: "x" }, { action: "read", mac: 1 }, { action: "state", state: "x" }]) {
       expect(phoneHistoryMessage(bad)).toBeNull();
     }

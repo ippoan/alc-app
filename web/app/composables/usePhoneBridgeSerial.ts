@@ -105,8 +105,8 @@ export interface PhoneBridge {
   isOutdated: boolean
   /** 携帯の中の履歴を読んでいる */
   isReading: boolean
-  /** 携帯ごとの最後の読み取りの結果 (`code` 0 = 成功。ほかは ESP-IDF の `esp_pbac_status_t`) */
-  results: Record<string, { code: number, count: number }>
+  /** 携帯ごとの最後の読み取りの結果 (`code` 0 = 成功。ほかは ESP-IDF の `esp_pbac_status_t`。`auto` = 頼まれずに読んだ) */
+  results: Record<string, { code: number, count: number, at: string, auto: boolean }>
   /** つながっている (最後につながった) 携帯の MAC。まだ分からなければ null */
   phoneMac: string | null
   isPhoneConnected: boolean
@@ -137,6 +137,8 @@ interface Session {
   /** 1 台ずつ読み直す携帯 */
   retry: string[]
   retrying: boolean
+  /** 今の読み取りは頼まれたものでない (つないだ直後・5 分おき) */
+  auto: boolean
   retryTimer: ReturnType<typeof setTimeout> | undefined
   /** つないでから 1 度でも履歴を読ませたか */
   hasRead: boolean
@@ -326,7 +328,7 @@ function connectLive(s: Session): void {
  * 携帯の中の履歴を読ませる (`mac` が null なら登録済みの全部)。
  * @returns 始めた・もう読んでいる = `reading` / 着信中・通話中 = `busy` / その携帯の登録が無い・古い版 = `none`
  */
-function requestHistory(s: Session, mac: string | null): 'reading' | 'busy' | 'none' {
+function requestHistory(s: Session, mac: string | null, auto = true): 'reading' | 'busy' | 'none' {
   const { state } = s
   if (state.isOutdated || (mac ? !state.phones.includes(mac) : state.phones.length === 0)) return 'none'
   if (state.isReading) return 'reading'
@@ -335,6 +337,7 @@ function requestHistory(s: Session, mac: string | null): 'reading' | 'busy' | 'n
   s.readOk = s.readFailed = 0
   s.retry = []
   s.retrying = false
+  s.auto = auto
   s.hasRead = true
   state.isReading = true
   sendHistory(s, mac)
@@ -381,7 +384,7 @@ function handleHistoryEnd(s: Session, body: Uint8Array): void {
   const items = s.history.filter(h => h.phoneMac === mac).map(h => h.item)
   s.history = []
   log(s.state.key, `history result=${body[0]} items=${items.length} left=${left}`)
-  if (mac) s.state.results[mac] = { code: body[0]!, count: items.length }
+  if (mac) s.state.results[mac] = { code: body[0]!, count: items.length, at: now(), auto: s.auto }
   if (mac && body[0] === 0) {
     s.readOk += 1
     if (items.length) for (const fn of historyListeners) fn(mac, items)
@@ -471,6 +474,7 @@ async function tryOpen(port: SerialPort): Promise<void> {
     readFrom: 0,
     retry: [],
     retrying: false,
+    auto: true,
     retryTimer: undefined,
     hasRead: false,
     versionTimer: undefined,
@@ -688,7 +692,7 @@ export function usePhoneBridgeSerial() {
     /** 携帯の中の履歴を読ませる ({@link requestHistory}) */
     readHistory: (key: number, mac: string | null) => {
       const s = sessions.get(key)
-      return s ? requestHistory(s, mac) : 'none'
+      return s ? requestHistory(s, mac, false) : 'none'
     },
     /** 携帯の登録を消す */
     removePhone: (key: number, mac: string) => command(key, PHONE_COMMAND.REMOVE, ...macBytes(mac)),

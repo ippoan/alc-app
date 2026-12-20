@@ -76,6 +76,7 @@ interface WatcherAttachment {
 }
 
 const PHONE_MAC = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
+const ISO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z$/;
 const PHONE_READ_STATES = ['reading', 'done', 'failed', 'busy'];
 
 /** `phone_history` を決まった欄だけに組み立て直す。形が違えば null */
@@ -88,10 +89,15 @@ export function phoneHistoryMessage(data: Record<string, unknown>): string | nul
   if (data.action === 'list') return JSON.stringify({ type: 'phone_history', action: 'list' });
   if (data.action === 'phones' && Array.isArray(data.phones)) {
     const byte = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) < 256 ? v : null);
-    const phones = data.phones.slice(0, 60)
+    const at = (v: unknown) => (typeof v === 'string' && ISO_TIME.test(v) ? v : null);
+    const rows = (list: unknown, max: number) => (Array.isArray(list) ? list : []).slice(0, max)
       .filter((p) => typeof p?.mac === 'string' && PHONE_MAC.test(p.mac))
-      .map((p) => ({ mac: p.mac, code: byte(p.code), count: byte(p.count) ?? 0 }));
-    return JSON.stringify({ type: 'phone_history', action: 'phones', phones });
+      .map((p) => ({ mac: p.mac, code: byte(p.code), count: byte(p.count) ?? 0, at: at(p.at) }));
+    const log = (Array.isArray(data.log) ? data.log : []).slice(0, 30);
+    return JSON.stringify({
+      type: 'phone_history', action: 'phones', phones: rows(data.phones, 60),
+      log: log.flatMap((p) => rows([p], 1).map((r) => ({ ...r, added: byte(p.added) ?? 0, auto: p.auto === true }))),
+    });
   }
   if (data.action === 'state' && PHONE_READ_STATES.includes(data.state as string)) {
     const count = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) < 100 ? v : 0);
@@ -449,7 +455,7 @@ export class RoomRegistry extends DurableObject<Env> {
 
   /**
    * 携帯の着信履歴の「今すぐ取得」を、同じ会社・同じ dev のほかの購読者へ渡す (保存はしない)。
-   * 席の画面が `list`・`read` を送り、携帯の橋渡し (ATOM) をつないだ PC が `phones` (登録済みの携帯と最後の結果)・`state`
+   * 席の画面が `list`・`read` を送り、携帯の橋渡し (ATOM) をつないだ PC が `phones` (登録済みの携帯と最後の結果、取得の記録)・`state`
    * (進み具合) を返す。電話番号・名前は載せない。
    * 決まった欄だけを組み立て直すので、知らない欄は落ちる。
    */
