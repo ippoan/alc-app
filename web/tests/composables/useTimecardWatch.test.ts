@@ -60,7 +60,7 @@ vi.mock('~/utils/env', () => envMock)
 type Mod = typeof import('~/composables/useTimecardWatch')
 
 /** 既定の runtime config (nuxt.config.ts) から組まれる購読 URL。 */
-const WATCH_URL = 'wss://alc-recorder.m-tama-ramu.workers.dev/watch-timecard'
+const WATCH_URL = 'wss://alc-recorder.ippoan.org/watch-timecard'
 
 describe('useTimecardWatch', () => {
   let mod: Mod
