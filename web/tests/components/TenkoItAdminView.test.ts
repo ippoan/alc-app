@@ -129,6 +129,10 @@ mockNuxtImport('useVeinEmployeeIdentify', () => (opts: VeinOpts) => {
   return { ...veinState, identify: veinIdentifyMock, sync: veinSyncMock }
 })
 
+// 指静脈の機体の音声の案内。ほかの口は実物のまま
+const veinSayMock = vi.fn(async (_x: string) => {})
+mockNuxtImport('useVeinSerial', original => () => ({ ...original(), say: veinSayMock }))
+
 // USB でつないだ機体 (席の Vein Base) の行。画面が登録した受け口を控え、行はテストが流す
 type HubEventHandler = (name: string, args: string[], source: string) => void
 let hubCardHandler: HubEventHandler | null = null
@@ -220,6 +224,7 @@ async function registerOnCard(w: Wrapper, code: string) {
 beforeEach(() => {
   vi.clearAllMocks()
   veinInstances.length = 0
+  veinSayMock.mockImplementation(async () => {})
   // 既定: 指静脈の機体はつながっていない (入口は描かれない)。指静脈の節で true にする
   veinState.ready.value = false
   veinState.busy.value = false
@@ -2338,6 +2343,106 @@ describe('TenkoItAdminView — 指静脈での登録', () => {
     w.unmount()
   })
 
+})
+
+describe('TenkoItAdminView — 指静脈で登録できたら「登録完了しました」を鳴らす', () => {
+  const MGR = { id: 'mgr-9', name: '指 管理', role: ['manager'] }
+  const DRV = { id: 'emp-1', name: '山田 太郎', role: ['driver'] }
+  const lastOpts = () => veinInstances[veinInstances.length - 1]!
+  const confirmModal = (w: Wrapper) => w.find('[data-testid="it-call-confirm"]')
+
+  async function ring(w: Wrapper, rooms: string[]) {
+    activeRoomsRef.value = rooms
+    callingRoomsRef.value = rooms
+    await flush()
+    await w.vm.$nextTick()
+  }
+
+  beforeEach(() => {
+    veinState.ready.value = true
+  })
+
+  it('★ 上部の枠で登録できたら 1 回鳴らす', async () => {
+    localStorage.clear()
+    const w = await mountView()
+    expect(await lastOpts().onEmployee(MGR as never)).toBeNull()
+    expect(veinSayMock.mock.calls).toEqual([['ENROLLED']])
+    w.unmount()
+  })
+
+  it('★ 着信の確認で指を置いたら、通話をつなぐ前に鳴らす', async () => {
+    const w = await mountView()
+    await ring(w, ['it-session-1'])
+    expect(confirmModal(w).exists()).toBe(true)
+    expect(await lastOpts().onEmployee(MGR as never)).toBeNull()
+    expect(veinSayMock.mock.calls).toEqual([['ENROLLED']])
+    expect(connectMock).toHaveBeenCalledTimes(1)
+    expect(veinSayMock.mock.invocationCallOrder[0]!).toBeLessThan(connectMock.mock.invocationCallOrder[0]!)
+    w.unmount()
+  })
+
+  it('★ 遠隔点呼の着信でも、席に登録するので鳴らす', async () => {
+    const w = await mountView()
+    activeRoomsRef.value = ['session-9']
+    callingRoomsRef.value = ['session-9']
+    await w.setProps({ remoteRooms: ['session-9'] })
+    await flush()
+    await w.vm.$nextTick()
+    expect(await lastOpts().onEmployee(MGR as never)).toBeNull()
+    expect(veinSayMock.mock.calls).toEqual([['ENROLLED']])
+    expect(w.emitted('remoteCall')).toEqual([['session-9', MGR]])
+    w.unmount()
+  })
+
+  it.each([
+    ['失敗しても', () => Promise.reject(new Error('unsupported'))],
+    ['返らなくても', () => new Promise<void>(() => {})],
+  ])('★ 音声の案内が%s、登録して通話をつなぐ', async (_label, say) => {
+    veinSayMock.mockImplementation(say)
+    const w = await mountView()
+    await ring(w, ['it-session-1'])
+    expect(await lastOpts().onEmployee(MGR as never)).toBeNull()
+    await flush()
+    expect(veinSayMock).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-9')
+    expect(confirmModal(w).exists()).toBe(false)
+    expect(connectMock).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('★ 権限が無くて登録できなかった人では鳴らさない', async () => {
+    localStorage.clear()
+    const w = await mountView()
+    expect(await lastOpts().onEmployee(DRV as never)).toContain('運行管理者の権限がありません')
+    expect(veinSayMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('★ 顔認証・社員番号・カードで登録したときは鳴らさない', async () => {
+    localStorage.clear()
+    const face = await mountView()
+    face.findComponent(ItTenkoManagerCodeEntry).vm.$emit('verified', MGR)
+    await flush()
+    expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-9')
+    face.unmount()
+
+    localStorage.clear()
+    getEmployeeByCodeMock.mockResolvedValue(MGR)
+    const code = await mountView()
+    await registerOnCard(code, '001')
+    expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-9')
+    code.unmount()
+
+    localStorage.clear()
+    lookupEmployeeByCardMock.mockResolvedValue(MGR)
+    const touch = await mountView()
+    hubCardHandler!('TIMECARD', ['card_id=0123456789abcdef', 'card_kind=felica_idm'], 'vein-station')
+    await flush()
+    expect(localStorage.getItem(MANAGER_KEY)).toBe('mgr-9')
+    touch.unmount()
+
+    expect(veinSayMock).not.toHaveBeenCalled()
+  })
 })
 
 describe('TenkoItAdminView — 未登録の席に IT点呼 の着信が来たら確認を自動で出す', () => {
