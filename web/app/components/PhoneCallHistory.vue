@@ -589,7 +589,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                   <button v-if="c.phone_mac" class="w-max max-w-24 whitespace-normal break-words text-left rounded px-1.5 py-0.5 font-medium hover:underline" :class="phoneColor(c.phone_mac)" title="押すと携帯の名前を変えられます" data-testid="phone-history-phone" @click="openNaming(c.phone_mac)">{{ phoneName(c.phone_mac) }}</button>
                 </td>
                 <td class="py-2 px-1.5 text-right text-xs">
-                  <button v-if="isUnregistered(c)" class="mb-1 ml-auto block px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-book-add" @click="book = { initial: { number: c.caller_number, name: c.caller_name ?? '' } }">電話帳に登録</button>
+                  <button v-if="isUnregistered(c)" class="mb-1 ml-auto block px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-book-add" @click="book = { initial: { number: c.caller_number, name: c.caller_name || c.phone_contact_name || '' } }">電話帳に登録</button>
                   <button class="px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-edit" @click="openForm(c)">編集</button>
                   <button class="ml-1 px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50" data-testid="phone-history-delete" @click="remove(c)">削除</button>
                 </td>

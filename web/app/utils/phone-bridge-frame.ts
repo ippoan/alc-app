@@ -149,10 +149,16 @@ export interface PhoneHistoryItem {
   started_at: string
   caller_number: string | null
   answered: boolean
+  /** 携帯が連絡先から付けてきた名前 (連絡先に無い・古いファームなら欄ごと無い) */
+  contact_name?: string
 }
 
+/** 連絡先の名前の長さの上限 (字) */
+const CONTACT_NAME_MAX = 100
+
 /**
- * HISTORY の中身 (種類 1 バイト + 携帯の MAC 6 バイト + `20261220T160336,09012345678`) を読む。日時は携帯の現地時刻 (日本時間)、末尾が `Z` なら UTC。
+ * HISTORY の中身 (種類 1 バイト + 携帯の MAC 6 バイト + `20261220T160336,09012345678,山田 太郎`) を読む。日時は携帯の現地時刻 (日本時間)、末尾が `Z` なら UTC。
+ * 名前 (UTF-8) は携帯の連絡先のもので、連絡先に無ければ空。古いファームは `日時,番号` で名前の欄ごと無い。
  * 形が違えば null
  */
 export function readHistory(bytes: Uint8Array): { phoneMac: string, item: PhoneHistoryItem } | null {
@@ -161,10 +167,13 @@ export function readHistory(bytes: Uint8Array): { phoneMac: string, item: PhoneH
   if (!m || !phoneMac) return null
   const at = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${m[7] || '+09:00'}`)
   if (Number.isNaN(at.getTime())) return null
-  return {
-    phoneMac,
-    item: { started_at: at.toISOString(), caller_number: readNumber(bytes.subarray(7 + m[0].length)), answered: bytes[0] === 1 },
-  }
+  const rest = bytes.subarray(7 + m[0].length)
+  const comma = rest.indexOf(0x2C)
+  const number = comma < 0 ? rest : rest.subarray(0, comma)
+  const name = comma < 0 ? '' : [...new TextDecoder().decode(rest.subarray(comma + 1)).trim()].slice(0, CONTACT_NAME_MAX).join('')
+  const item: PhoneHistoryItem = { started_at: at.toISOString(), caller_number: readNumber(number), answered: bytes[0] === 1 }
+  if (name) item.contact_name = name
+  return { phoneMac, item }
 }
 
 /** s16le のバイト列 → -1〜1 (端数の 1 バイトは捨てる) */

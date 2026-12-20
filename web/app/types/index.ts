@@ -1806,6 +1806,8 @@ export interface PhoneCall {
   /** null = 非通知・不明 */
   caller_number: string | null
   caller_name: string | null
+  /** 携帯が連絡先から付けてきた名前 (「電話帳に登録」の名前の初期値にだけ使う。行には出さない)。古いサーバーでは欄ごと無い */
+  phone_contact_name?: string | null
   memo: string | null
   started_at: string
   answered_at: string | null
