@@ -12,7 +12,7 @@ import { fakeBook, fakeCall, fakeFile, onVehicle } from '../helpers/tenko-book'
 
 const h = vi.hoisted(() => ({
   list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn(), employees: vi.fn(), offices: vi.fn(), sessions: vi.fn(), lookup: vi.fn(), mark: vi.fn(), legacy: vi.fn(),
-  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(),
+  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(), ops: vi.fn(),
 }))
 const changes = ref(0)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
@@ -22,7 +22,7 @@ mockNuxtImport('useLegacyAlcPresence', () => () => legacyPresent)
 vi.mock('~/utils/legacy-alc-read', () => ({ readLegacyAlc: h.legacy }))
 vi.mock('~/utils/api', async o => ({
   ...await o<object>(), listPhoneCalls: h.list, getEmployees: h.employees, listOfficeShortNames: h.offices, listTenkoSessions: h.sessions, lookupMeasurementMarks: h.lookup, saveMeasurementMark: h.mark, savePhoneCall: h.saveCall, listPhoneCallPositions: h.positions,
-  listManagerShortNames: h.managers, saveManagerShortName: h.saveManager, listManagerShifts: h.shifts, getManagerRoster: h.roster,
+  listManagerShortNames: h.managers, saveManagerShortName: h.saveManager, listManagerShifts: h.shifts, getManagerRoster: h.roster, listOperations: h.ops,
 }))
 vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: h.save }))
 // ハンドルの代わりは関数を持つので、IndexedDB には入らない
@@ -90,6 +90,7 @@ describe('TenkoSheetView', () => {
     h.setting.mockResolvedValue({ on: false, office_id: '' })
     h.shifts.mockResolvedValue({ offices: [{ id: 'o1', name: '本社', company_name: '架空運輸' }, { id: 'o2', name: '支店', company_name: null }], groups: [], shifts: [] })
     h.roster.mockResolvedValue(ROSTER)
+    h.ops.mockResolvedValue([])
     h.managers.mockResolvedValue({ managers: [{ employee_id: 'm1', name: '管理 一郎', short_name: null }, { employee_id: 'm2', name: '監督　花子', short_name: '監' }] })
     w.showDirectoryPicker = vi.fn()
   })
@@ -119,6 +120,58 @@ describe('TenkoSheetView', () => {
     w.showDirectoryPicker = vi.fn(async () => { throw new Error('だめ') })
     await click('sheet-add-dir')
     expect(texts('sheet-error')).toEqual(['だめ'])
+  })
+
+  it('★ 運行のデータで行を決め、車番の下にその日の運行を出す。運行は照合・日付の変更で読み、60 秒ごとには読まない (Refs #1214)', async () => {
+    const op = (unko_no: string, extra: object) => ({ unko_no, crew_role: 1, driver_id: 'e1', driver_name: '架空 太郎', vehicle_name: '架空100か56', departure_at: null, return_at: null, ...extra })
+    h.ops.mockResolvedValue([
+      // 日本時間 12/1 07:01〜19:00 (位置は 1234 だが、運行で 56 の行へ)
+      op('u1', { departure_at: '2026-11-30T22:01:00Z', return_at: '2026-12-01T10:00:00Z' }),
+      // 前の日に出て次の日に帰る・乗務員名なし
+      op('u2', { driver_id: 'e2', driver_name: null, vehicle_name: '架空100か1234', departure_at: '2026-11-30T10:00:00Z', return_at: '2026-12-01T16:00:00Z' }),
+      // 帰着なし
+      op('u3', { driver_id: 'e2', driver_name: '架空 次郎', vehicle_name: '架空100か78', departure_at: '2026-12-01T01:00:00Z' }),
+    ])
+    await mount([book], [at('p', '00:05', { ...onVehicle('架空100か1234'), tenko_kinds: ['pre'], employee_id: 'e1', employee_name: '架空 太郎' })])
+    expect(h.ops).not.toHaveBeenCalled()
+    await click('sheet-check')
+    // 前の日〜14 日後だが、今日 (12/1) を超えない
+    expect(h.ops).toHaveBeenCalledWith('2026-11-30', '2026-12-01')
+    expect(cells(0).slice(0, 4)).toEqual(['123411/30 19:00〜12/2 01:00', '架空 太郎', '運行', ''])
+    expect(cells(1).slice(0, 4)).toEqual(['56架空 太郎 07:01〜19:00', '', '', '09:05架空 太郎'])
+    expect(texts('sheet-row-operation')).toEqual(['11/30 19:00〜12/2 01:00', '架空 太郎 07:01〜19:00', '架空 次郎 10:00〜'])
+    expect(all('sheet-operations-error')).toHaveLength(0)
+    // 60 秒ごとの読み直しには入れない
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(h.list).toHaveBeenCalledTimes(2)
+    expect(h.ops).toHaveBeenCalledTimes(1)
+    // 日付を変えると読み直す (前の日〜14 日後。今日まで)
+    h.ops.mockResolvedValue([])
+    await click('sheet-prev')
+    expect(h.ops).toHaveBeenLastCalledWith('2026-11-29', '2026-12-01')
+    c.find<HTMLInputElement>('[data-testid="sheet-date"]').element.value = '2026-11-01'
+    await c.find('[data-testid="sheet-date"]').trigger('change')
+    await flushPromises()
+    // 11/1 なら 14 日後の 11/15 まで
+    expect(h.ops).toHaveBeenLastCalledWith('2026-10-31', '2026-11-15')
+    expect(all('sheet-row-operation')).toHaveLength(0)
+  })
+
+  it('運行を読めなければ、位置で振ってそう出す。照合の前に日付を変えても運行は読まない', async () => {
+    h.ops.mockRejectedValue(new Error('500'))
+    await mount([book], [at('p', '00:05', { ...onVehicle('架空100か1234'), tenko_kinds: ['pre'], employee_id: 'e1' })])
+    await click('sheet-next')
+    await click('sheet-prev')
+    expect(h.ops).not.toHaveBeenCalled()
+    await click('sheet-check')
+    expect(texts('sheet-operations-error')).toEqual(['運行を読めなかったので、デジタコの位置で振っています。'])
+    expect(cells(0)[3]).toBe('09:05番号なし')
+    expect(all('sheet-row-operation')).toHaveLength(0)
+    // 次に読めたら消える
+    h.ops.mockResolvedValue([])
+    await click('sheet-check')
+    expect(all('sheet-operations-error')).toHaveLength(0)
   })
 
   it('★ 照合すると、Excel の行の順に始業・中間・終業を並べる。印なしは行の端、当たらない電話は下の一覧。ダウンロードはしない', async () => {

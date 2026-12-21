@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
 import { saveHandle } from '~/utils/it-server-config'
 import { strFromU8, unzipSync, zipSync as zip } from 'fflate'
+import type { DtakoOperation, PhoneCall } from '~/types'
 import { fakeBook, fakeCall, fakeFile, fakeFolder, onVehicle, type FakeSheet } from '../helpers/tenko-book'
 import {
-  addPrefecturePlace, addSources, dtakoVehicleKey, loadManagerSetting, saveManagerSetting, surname, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
+  addPrefecturePlace, addSources, dtakoVehicleKey, loadManagerSetting, saveManagerSetting, surname, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay,
   openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey, splitOperations, rowOperations,
   type TenkoSource, type TimedEntry,
 } from '~/utils/tenko-sheet'
@@ -84,6 +85,90 @@ describe('電話と照らす', () => {
     const { byKey, rest } = matchCalls(sheets, calls)
     expect([...byKey].map(([k, v]) => [k, v.map(c => c.id)])).toEqual([['1234', ['early', 'late']], ['56', []]])
     expect(rest.map(c => c.id)).toEqual(['old', 'nopos', 'other', 'noname'])
+  })
+})
+
+const op = (unko_no: string, extra: Partial<DtakoOperation> = {}): DtakoOperation => ({
+  unko_no, crew_role: 1, driver_id: 'e1', driver_name: '架空 太郎', vehicle_name: '架空100か3728',
+  departure_at: '2026-12-01T00:00:00Z', return_at: '2026-12-01T10:00:00Z', ...extra,
+})
+
+describe('運行のデータで行を決める (Refs ippoan/alc-app#1214)', () => {
+  const sheets = readTenkoSheets(open([{ name: '26.12.1', rows: [[3728], [2536]] }]), DAY)
+  const ids = (r: ReturnType<typeof matchCalls>) => ({ byKey: [...r.byKey].map(([k, v]) => [k, v.map(c => c.id)]), rest: r.rest.map(c => c.id) })
+  // 位置は 2536 を指しているが、運行は 3728
+  const call = (id: string, at: string, extra: Partial<PhoneCall> = {}) => fakeCall(id, at, { employee_id: 'e1', ...onVehicle('架空100か2536'), ...extra })
+
+  it('★ 乗務員の運行の出発〜帰着に入る電話・測定は、位置ではなく運行の車両の行へ', () => {
+    const r = matchCalls(sheets, [call('a', '2026-12-01T05:00:00Z')], [op('u1')])
+    expect(ids(r)).toEqual({ byKey: [['3728', ['a']], ['2536', []]], rest: [] })
+  })
+  it('出発・帰着のちょうどの時刻も運行に入る', () => {
+    const r = matchCalls(sheets, [call('dep', '2026-12-01T00:00:00Z'), call('ret', '2026-12-01T10:00:00Z')], [op('u1')])
+    expect(ids(r).byKey).toEqual([['3728', ['dep', 'ret']], ['2536', []]])
+  })
+  it('運行の車両の行が Excel に無ければ位置で振り、位置も無ければ残りへ', () => {
+    const ops = [op('u1', { vehicle_name: '架空100か9999' })]
+    const r = matchCalls(sheets, [call('a', '2026-12-01T05:00:00Z'), call('b', '2026-12-01T06:00:00Z', { position: null })], ops)
+    expect(ids(r)).toEqual({ byKey: [['3728', []], ['2536', ['a']]], rest: ['b'] })
+  })
+  it('運行の車両名が無ければ位置で振る', () => {
+    const r = matchCalls(sheets, [call('a', '2026-12-01T05:00:00Z')], [op('u1', { vehicle_name: null })])
+    expect(ids(r).byKey).toEqual([['3728', []], ['2536', ['a']]])
+  })
+  it('出発より前・帰着より後の電話は位置で振る', () => {
+    const r = matchCalls(sheets, [call('before', '2026-11-30T23:59:59Z'), call('after', '2026-12-01T10:00:01Z')], [op('u1')])
+    expect(ids(r).byKey).toEqual([['3728', []], ['2536', ['before', 'after']]])
+  })
+  it('乗務員が違う運行は使わない', () => {
+    const r = matchCalls(sheets, [call('a', '2026-12-01T05:00:00Z', { employee_id: 'e2' })], [op('u1')])
+    expect(ids(r).byKey).toEqual([['3728', []], ['2536', ['a']]])
+  })
+  it('★ 複数の運行に当たれば、出発が一番遅い運行の車両', () => {
+    const ops = [
+      op('late', { vehicle_name: '架空100か2536', departure_at: '2026-12-01T04:00:00Z' }),
+      op('early', { departure_at: '2026-12-01T01:00:00Z' }),
+      op('earliest', { vehicle_name: '架空100か2536', departure_at: '2026-11-30T20:00:00Z' }),
+    ]
+    const r = matchCalls(sheets, [call('a', '2026-12-01T05:00:00Z', onVehicle('架空100か3728')), call('b', '2026-12-01T03:00:00Z', onVehicle('架空100か2536'))], ops)
+    expect(ids(r).byKey).toEqual([['3728', ['b']], ['2536', ['a']]])
+  })
+  it('電話の乗務員・運行の乗務員・出発・帰着のどれかが分からなければ運行は使わない', () => {
+    const calls = [call('noEmp', '2026-12-01T05:00:00Z', { employee_id: null })]
+    expect(ids(matchCalls(sheets, calls, [op('u1', { driver_id: null })])).byKey).toEqual([['3728', []], ['2536', ['noEmp']]])
+    for (const extra of [{ driver_id: null }, { departure_at: null }, { return_at: null }]) {
+      const r = matchCalls(sheets, [call('a', '2026-12-01T05:00:00Z')], [op('u1', extra)])
+      expect(ids(r).byKey).toEqual([['3728', []], ['2536', ['a']]])
+    }
+  })
+  it('日付を移した物も、比べるのは着信・測定の時刻', () => {
+    const r = matchCalls(sheets, [call('a', '2026-12-01T05:00:00Z', { sheet_date: '2026-11-30' })], [op('u1')])
+    expect(ids(r).byKey).toEqual([['3728', ['a']], ['2536', []]])
+  })
+})
+
+describe('その日の運行', () => {
+  const keys = (m: Map<string, DtakoOperation[]>) => [...m].map(([k, v]) => [k, v.map(o => o.unko_no)])
+  // 2026-12-01 (JST) = 2026-11-30T15:00Z 〜 2026-12-01T15:00Z
+  it('★ 点呼簿の日付 (日本時間) に少しでも重なる運行を、車番ごとに出発の早い順で返す', () => {
+    const ops = [
+      op('b', { departure_at: '2026-12-01T05:00:00Z', return_at: '2026-12-01T09:00:00Z' }),
+      op('a', { departure_at: '2026-11-30T10:00:00Z', return_at: '2026-11-30T15:00:00Z' }), // 帰着がちょうど日付の 0 時
+      op('c', { vehicle_name: '架空100か2536', departure_at: '2026-12-01T14:59:59Z', return_at: '2026-12-02T03:00:00Z' }),
+      op('before', { departure_at: '2026-11-30T05:00:00Z', return_at: '2026-11-30T14:59:59Z' }),
+      op('after', { departure_at: '2026-12-01T15:00:00Z', return_at: '2026-12-01T20:00:00Z' }),
+    ]
+    expect(keys(operationsOfDay(ops, DAY))).toEqual([['3728', ['a', 'b']], ['2536', ['c']]])
+  })
+  it('帰着が分からない運行は出発の時刻だけで見る。出発・車両が分からない運行は出さない', () => {
+    const ops = [
+      op('in', { return_at: null, departure_at: '2026-12-01T00:00:00Z' }),
+      op('out', { return_at: null, departure_at: '2026-11-30T14:00:00Z' }),
+      op('nodep', { departure_at: null }),
+      op('novehicle', { vehicle_name: null }),
+      op('noDigits', { vehicle_name: '架空' }),
+    ]
+    expect(keys(operationsOfDay(ops, DAY))).toEqual([['3728', ['in']]])
   })
 })
 
