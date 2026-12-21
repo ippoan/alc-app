@@ -4,17 +4,19 @@
  *
  * - 点呼の営業所ごとに、シフトのグループ (例: 平日 = A〜D、土日 = E・F) とシフト (名前・始まり・終わり・並び順。
  *   終わり <= 始まりなら翌日まで) を登録し、日 × シフトに運行管理者を 1 人ずつ入れる。全部の PC で共通 (サーバーに置く)
- * - 日ごとに使うグループを 1 つ選び、そのグループのシフトに人を入れる。日のグループは別に覚えず、その日の勤務割の行が
- *   指すシフトのグループで決まる (保存するとその日のほかのグループの行は消える)。グループの無いシフトは「グループなし」
- * - 月のカレンダー (月曜始まり。前月・次月で過去も見られる) は月の分を 1 回で読む。日を押すと選ぶ (もう一度で外す。複数可)
- * - 選んだ日には、シフトごとの運行管理者をまとめて入れられる (1 日だけ選んだときはその日の勤務割が初めから入る)
- * - 「前の日を写す」は、選んだ日を早い順に、前の日のグループと勤務割で上書きする (続けて選んだ日は、写した後の前の日を写す)。前の日が空の日は飛ばす
+ * - 勤務割は 2 段で入れる。「グループ」で日 (複数) にグループを割り当て (日のグループはサーバーに覚える。無い日はグループ未定)、
+ *   そのあと「人から」(人とシフトを選んで入る日を押す) か「日から」(日を選んでシフトごとに人を選ぶ) で人を入れる
+ * - 日のグループを替えると前のグループのシフトの勤務割は消える (消える件数を確かめてから)。グループなしのシフトは未定の日だけ
+ * - 月のカレンダー (月曜始まり。前月・次月で過去も見られる) は月の分を 1 回で読む。日の枠にはグループの札と、
+ *   その日のグループの全シフトの人 (居なければ「—」) を出す
+ * - 「人から」はほかのグループの日・未定の日は押せない。入っている日を押すと外し、別の人が入っている日は「前 → 後」と出す
+ * - 「日から」の「前の日を写す」は、選んだ日を早い順に、前の日のグループと勤務割で上書きする (続けて選んだ日は、写した後の前の日を写す)。前の日が未定の日は飛ばす
  * - 削除したシフト・グループは、勤務割が残っている日だけ「(削除済み)」を付けて出す
  */
 import type { ManagerRoster, ManagerRosterEntry, ManagerRosterOffice, ManagerShift, ManagerShiftGroup, ManagerShortName } from '~/types'
 import { apiErrorCode, deleteManagerShift, deleteManagerShiftGroup, getManagerRoster, listManagerShifts, listManagerShortNames, saveManagerRoster, saveManagerShift, saveManagerShiftGroup } from '~/utils/api'
 import { jstTodayDate, shiftJstDate } from '~/utils/jst'
-import { dayGroupId, isOvernight, monthRange, monthWeeks, shiftMonth } from '~/utils/manager-roster'
+import { dayGroupId, isOvernight, monthDatesOn, monthRange, monthWeeks, personDayBlock, personPlan, rosterLoss, shiftMonth } from '~/utils/manager-roster'
 import { surname } from '~/utils/tenko-sheet'
 
 const props = defineProps<{ officeId: string }>()
@@ -35,11 +37,12 @@ const officeLabel = (o: ManagerRosterOffice) => o.company_name ? `${o.name} (${o
 const managerLabel = (m: ManagerShortName) => `${m.short_name || surname(m.name)} (${m.name})`
 const shortOf = (e: Pick<ManagerRosterEntry, 'name' | 'short_name'>) => e.short_name || surname(e.name)
 
-/** 失敗の文言。時刻・名前・グループの間違いだけ分ける */
+/** 失敗の文言。時刻・名前・グループ・日のグループの間違いだけ分ける */
 const FAILED: Record<string, string> = {
   invalid_time: '始まり・終わりの時刻を確かめてください',
   invalid_text: '名前を確かめてください (空にはできません)',
   invalid_group: 'グループが見つかりません。画面を閉じて開き直してください',
+  invalid_day_group: 'その日のグループに無いシフトです。グループを確かめてください',
 }
 function failed(e: unknown) {
   error.value = FAILED[apiErrorCode(e) ?? ''] ?? '保存できませんでした'
@@ -137,7 +140,8 @@ const removeShift = (s: ManagerShift) => {
 const month = ref(jstTodayDate().slice(0, 7))
 const weeks = computed(() => monthWeeks(month.value))
 const monthLabel = computed(() => `${month.value.slice(0, 4)}年${Number(month.value.slice(5))}月`)
-const roster = ref<ManagerRoster>({ groups: [], shifts: [], entries: [] })
+const EMPTY: ManagerRoster = { groups: [], shifts: [], days: [], entries: [] }
+const roster = ref<ManagerRoster>(EMPTY)
 let seq = 0
 async function loadMonth() {
   const mine = ++seq
@@ -148,62 +152,153 @@ async function loadMonth() {
   }
   catch {
     if (mine !== seq) return
-    roster.value = { groups: [], shifts: [], entries: [] }
+    roster.value = EMPTY
     error.value = '勤務割を読めませんでした'
   }
 }
 
-/** 日の枠に出す行 (シフトの並び順)。削除したシフトは名前に「(削除済み)」 */
-function dayLines(date: string) {
-  const byId = new Map(roster.value.shifts.map(s => [s.id, s]))
-  return roster.value.entries
-    .filter(e => e.date === date)
-    .map((e) => {
-      const s = byId.get(e.shift_id)
-      return { key: e.shift_id, order: s?.sort_order ?? 0, text: `${s?.name ?? ''}${s?.deleted ? ' (削除済み)' : ''}: ${shortOf(e)}`, deleted: !!s?.deleted }
-    })
-    .sort((a, b) => a.order - b.order)
-}
-
-/** 日の枠に出すグループ名 (勤務割が無い日・グループなしのシフトだけの日は空) */
-function dayGroupName(date: string) {
-  const id = dayGroupId(roster.value, date)
-  const g = roster.value.groups.find(g => g.id === id)
-  return g ? `${g.name}${g.deleted ? ' (削除済み)' : ''}` : ''
-}
-
+/** 編集の段: グループ = 日にグループを割り当てる / 人から = 人の入る日を押す / 日から = 日ごとにシフトの人を選ぶ */
+type Mode = 'group' | 'person' | 'day'
+const MODES: { value: Mode, label: string }[] = [{ value: 'group', label: 'グループ' }, { value: 'person', label: '人から' }, { value: 'day', label: '日から' }]
+const mode = ref<Mode>('group')
+/** 選んだ日 (人からでは押した日) */
 const selected = ref<string[]>([])
+const selectedLabel = computed(() => `${selected.value.map(d => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`).join('・')} (${selected.value.length} 日)`)
 const toggle = (date: string) => {
   selected.value = selected.value.includes(date) ? selected.value.filter(d => d !== date) : [...selected.value, date].sort()
 }
-/** 選んだ日のグループの選択肢 (`''` = グループなし。グループなしのシフトがあるときだけ) */
-const groupOptions = computed(() => sections.value.map(x => ({ value: x.key, label: x.group?.name ?? 'グループなし' })))
-/** 選んだ日に使うグループ (`''` = グループなし) */
-const editGroup = ref('')
-/** 選んだグループのシフト */
-const editShifts = computed(() => shifts.value.filter(s => (s.group_id ?? '') === editGroup.value))
+
+/** グループの札の色 (営業所のグループの並びごと。削除済みは灰色) */
+const GROUP_COLORS = ['bg-blue-100 text-blue-800', 'bg-amber-100 text-amber-800', 'bg-green-100 text-green-800', 'bg-purple-100 text-purple-800', 'bg-pink-100 text-pink-800', 'bg-teal-100 text-teal-800']
+const groupName = (g: ManagerShiftGroup) => `${g.name}${g.deleted ? ' (削除済み)' : ''}`
+
+// --- グループ ---
+
+/** 選んだ日に割り当てるグループ (null = 未定に戻す、undefined = まだ選んでいない) */
+const targetGroup = ref<string | null | undefined>(undefined)
+/** 日をまとめて選ぶ (全部選んであれば外す) */
+const toggleDates = (dates: readonly string[]) => {
+  selected.value = dates.every(d => selected.value.includes(d))
+    ? selected.value.filter(d => !dates.includes(d))
+    : [...new Set([...selected.value, ...dates])].sort()
+}
+const targetLabel = computed(() => {
+  const g = groups.value.find(x => x.id === targetGroup.value)
+  return g ? `「${g.name}」にします` : targetGroup.value === null ? 'グループ未定に戻します' : 'グループを選んでください'
+})
+const saveGroupDays = () => {
+  const loss = rosterLoss(roster.value, selected.value, targetGroup.value!)
+  if (loss.entries && !confirm(`${loss.days} 日ぶん ${loss.entries} 件の勤務割が消えます。よろしいですか`)) return
+  void act(async () => {
+    await saveManagerRoster({ office_id: office.value, group_id: targetGroup.value!, dates: [...selected.value], entries: [] })
+    selected.value = []
+    await loadMonth()
+  })
+}
+
+// --- 人から ---
+
+const personId = ref('')
+const personShiftId = ref('')
+/** 選べるシフト (グループの並び・シフトの並び。グループなしのシフトは出さない) */
+const personShifts = computed(() => groups.value.flatMap(g =>
+  shifts.value.filter(s => s.group_id === g.id).map(s => ({ shift: s, label: `${g.name}: ${s.name}` }))))
+const personShift = computed(() => personShifts.value.find(x => x.shift.id === personShiftId.value)?.shift)
+const person = computed(() => managers.value.find(m => m.employee_id === personId.value))
+const personShort = (m: ManagerShortName) => m.short_name || surname(m.name)
+const personReady = computed(() => !!person.value && !!personShift.value)
+const plan = computed(() => personPlan(roster.value, personId.value, personShiftId.value, selected.value))
+const planLabel = computed(() => {
+  const { remove, overwrite } = plan.value
+  const parts = [overwrite ? `上書き ${overwrite} 日` : '', remove.length ? `外す ${remove.length} 日` : ''].filter(Boolean)
+  return `${selected.value.length} 日${parts.length ? ` (うち${parts.join('・')})` : ''}`
+})
+watch([personId, personShiftId], () => {
+  selected.value = []
+})
+const savePerson = () => act(async () => {
+  const { add, remove } = plan.value
+  const shift_id = personShiftId.value
+  if (add.length) await saveManagerRoster({ office_id: office.value, dates: add, entries: [{ shift_id, employee_id: personId.value }] })
+  if (remove.length) await saveManagerRoster({ office_id: office.value, dates: remove, entries: [{ shift_id, employee_id: null }] })
+  selected.value = []
+  await loadMonth()
+})
+
+// --- 日の枠 ---
+
+/** 日の枠の中身: グループの札・人からで押せない理由・その人が入っているか・シフトごとの行 */
+function cellOf(date: string) {
+  const r = roster.value
+  const g = r.groups.find(x => x.id === dayGroupId(r, date))
+  const i = groups.value.findIndex(x => x.id === g?.id)
+  const badge = g ? { name: groupName(g), cls: i < 0 ? 'bg-gray-100 text-gray-500' : GROUP_COLORS[i % GROUP_COLORS.length]! } : null
+  const focus = mode.value === 'person' ? personShift.value : undefined
+  const block = focus ? personDayBlock(r, date, focus) : ''
+  const here = r.entries.filter(e => e.date === date)
+  const byShift = new Map(here.map(e => [e.shift_id, e]))
+  const shiftById = new Map(r.shifts.map(s => [s.id, s]))
+  // その日のグループのシフトは全部 (人が居なければ「—」)、ほかは入っている行だけ (未定の日のグループなしのシフトなど)
+  const shown = g ? r.shifts.filter(s => s.group_id === g.id && (!s.deleted || byShift.has(s.id))) : []
+  const rows = [
+    ...shown.map(s => ({ s: s as ManagerShift | undefined, e: byShift.get(s.id) })),
+    ...here.filter(e => !shown.some(s => s.id === e.shift_id)).map(e => ({ s: shiftById.get(e.shift_id), e: e as ManagerRosterEntry | undefined })),
+  ]
+  const pressed = selected.value.includes(date)
+  const lines = rows.map(({ s, e }) => {
+    const key = s?.id ?? e!.shift_id
+    const focused = !!focus && key === focus.id
+    const who = e ? shortOf(e) : '—'
+    const text = !focused || !pressed ? who : e?.employee_id === personId.value ? `${who} (外す)` : `${who} → ${personShort(person.value!)}`
+    return { key, order: s?.sort_order ?? 0, text: `${s?.name ?? ''}${s?.deleted ? ' (削除済み)' : ''}: ${text}`, deleted: !!s?.deleted, focused }
+  }).sort((a, b) => a.order - b.order)
+  const on = !!focus && here.some(e => e.shift_id === focus.id && e.employee_id === personId.value)
+  return { badge, block, on, lines }
+}
+const cells = computed(() => new Map(weeks.value.flat().filter((d): d is string => !!d).map(d => [d, cellOf(d)])))
+/** 日を押せるか (人からは人とシフトを選んだ後の、そのシフトのグループの日だけ) */
+const canPress = (date: string) => mode.value !== 'person' || (personReady.value && !cells.value.get(date)!.block)
+function cellClass(date: string) {
+  const c = cells.value.get(date)!
+  if (selected.value.includes(date)) return 'bg-blue-100 ring-2 ring-blue-500 ring-inset'
+  if (c.block) return 'opacity-40 bg-gray-50'
+  return c.on ? 'bg-green-50' : 'hover:bg-gray-50'
+}
+const HINTS: Record<Mode, string> = {
+  group: '日を押して選び (曜日の見出しでその列)、グループを選んで保存します。',
+  person: '人とシフトを選んでから、入る日を押します (入っている日を押すと外します)。',
+  day: '日を押すと選びます (もう一度押すと外れます)。',
+}
+
+// --- 日から ---
+
+/** 選んだ日のグループ (`''` = グループ未定) */
+const selGroups = computed(() => [...new Set(selected.value.map(d => dayGroupId(roster.value, d) ?? ''))])
+const mixed = computed(() => selGroups.value.length > 1)
+const editGroup = computed(() => selGroups.value[0])
+const editGroupLabel = computed(() => {
+  const g = roster.value.groups.find(x => x.id === editGroup.value)
+  return g ? groupName(g) : 'グループ未定'
+})
+/** 選んだ日のグループのシフト (未定の日はグループなしのシフト) */
+const editShifts = computed(() => mixed.value ? [] : shifts.value.filter(s => (s.group_id ?? '') === editGroup.value))
 /** 選んだ日に入れる、シフトごとの運行管理者 (空 = 空ける) */
 const picks = ref<Record<string, string>>({})
-watch([selected, roster, shifts, groupOptions], () => {
+watch([selected, roster, shifts], () => {
   const one = selected.value.length === 1 ? selected.value[0]! : null
-  // 1 日だけならその日のグループ、それ以外 (未定も) は並びの先頭
-  const g = one ? dayGroupId(roster.value, one) : undefined
-  const keys = groupOptions.value.map(o => o.value)
-  editGroup.value = g !== undefined && keys.includes(g ?? '') ? g ?? '' : keys[0] ?? ''
   picks.value = Object.fromEntries(shifts.value.map(s =>
     [s.id, (one && roster.value.entries.find(e => e.date === one && e.shift_id === s.id)?.employee_id) || '']))
 })
 const isListed = (id: string) => managers.value.some(m => m.employee_id === id)
 /** 一覧に居ない人 (退職など) の名前 */
 const unlistedName = (shiftId: string) => {
-  const e = roster.value.entries.find(e => e.date === selected.value[0] && e.shift_id === shiftId)
-  return e ? shortOf(e) : ''
+  // 一覧にいない人は、1 日だけ選んだその日の勤務割から入る
+  return shortOf(roster.value.entries.find(e => e.date === selected.value[0] && e.shift_id === shiftId)!)
 }
 
 const saveDays = () => act(async () => {
   await saveManagerRoster({
     office_id: office.value,
-    group_id: editGroup.value || null,
     dates: [...selected.value],
     entries: editShifts.value.map(s => ({ shift_id: s.id, employee_id: picks.value[s.id] || null })),
   })
@@ -218,23 +313,29 @@ const copyPrev = () => act(async () => {
   const days = new Map<string, Map<string, string>>()
   for (const e of got.entries) days.set(e.date, (days.get(e.date) ?? new Map()).set(e.shift_id, e.employee_id))
   // 写した日のグループ (写していない日は読んだ勤務割から)
-  const copied = new Map<string, string | null>()
+  const copied = new Map<string, string>()
   for (const date of dates) {
     const prevDate = shiftJstDate(date, -1)
+    const group = copied.get(prevDate) ?? dayGroupId(got, prevDate)
+    // 前の日が未定 (か削除済みのグループ) なら飛ばす
+    if (!groups.value.some(g => g.id === group)) continue
     const prev = days.get(prevDate)
-    const group = copied.has(prevDate) ? copied.get(prevDate)! : dayGroupId(got, prevDate) ?? null
     const entries = shifts.value.filter(s => s.group_id === group).map(s => ({ shift_id: s.id, employee_id: prev?.get(s.id) ?? null }))
-    if (!entries.some(e => e.employee_id)) continue
-    await saveManagerRoster({ office_id: office.value, group_id: group, dates: [date], entries })
+    await saveManagerRoster({ office_id: office.value, group_id: group!, dates: [date], entries })
     days.set(date, new Map(entries.filter(e => e.employee_id).map(e => [e.shift_id, e.employee_id!])))
-    copied.set(date, group)
+    copied.set(date, group!)
   }
   selected.value = []
   await loadMonth()
 })
 
+watch(mode, () => {
+  selected.value = []
+})
 watch(office, () => {
   selected.value = []
+  targetGroup.value = undefined
+  personShiftId.value = ''
   draft.value = null
   groupDraft.value = null
   void loadMonth()
@@ -340,27 +441,80 @@ useKioskScreen().declareReloadBlocked(() => busy.value || editing.value || selec
           </section>
 
           <section class="space-y-2 border-t pt-3" data-testid="roster-calendar">
+            <div class="flex gap-1" role="tablist">
+              <button
+                v-for="m in MODES" :key="m.value" type="button" role="tab" class="px-4 py-1 rounded-t border-b-2"
+                :class="mode === m.value ? 'border-blue-600 font-bold text-blue-700' : 'border-transparent text-gray-500 hover:bg-gray-50'"
+                :aria-selected="mode === m.value" :disabled="busy" :data-mode="m.value" data-testid="roster-mode" @click="mode = m.value"
+              >{{ m.label }}</button>
+            </div>
             <div class="flex items-center gap-2">
               <button type="button" class="px-2 py-0.5 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="busy" data-testid="roster-prev-month" @click="month = shiftMonth(month, -1)">前の月</button>
               <span class="font-medium" data-testid="roster-month">{{ monthLabel }}</span>
               <button type="button" class="px-2 py-0.5 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="busy" data-testid="roster-next-month" @click="month = shiftMonth(month, 1)">次の月</button>
-              <span class="text-xs text-gray-500">日を押すと選びます (もう一度押すと外れます)。</span>
+              <span class="text-xs text-gray-500" data-testid="roster-hint">{{ HINTS[mode] }}</span>
             </div>
+
+            <div v-if="mode === 'group'" class="flex flex-wrap items-center gap-2" data-testid="roster-group-mode">
+              <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50 disabled:opacity-50" :disabled="busy" data-testid="roster-pick-weekdays" @click="toggleDates(monthDatesOn(month, [0, 1, 2, 3, 4]))">月〜金</button>
+              <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50 disabled:opacity-50" :disabled="busy" data-testid="roster-pick-weekend" @click="toggleDates(monthDatesOn(month, [5, 6]))">土日</button>
+              <span class="text-gray-300">|</span>
+              <button
+                v-for="g in groups" :key="g.id" type="button" class="px-3 py-0.5 rounded border"
+                :class="targetGroup === g.id ? 'bg-blue-600 text-white border-blue-600' : 'hover:bg-gray-50'"
+                :disabled="busy" data-testid="roster-target-group" @click="targetGroup = g.id"
+              >{{ g.name }}</button>
+              <button
+                type="button" class="px-3 py-0.5 rounded border"
+                :class="targetGroup === null ? 'bg-gray-600 text-white border-gray-600' : 'hover:bg-gray-50'"
+                :disabled="busy" data-testid="roster-target-none" @click="targetGroup = null"
+              >未定に戻す</button>
+              <span v-if="!groups.length" class="text-xs text-gray-500" data-testid="roster-group-mode-empty">先にグループを足してください。</span>
+            </div>
+            <div v-else-if="mode === 'person'" class="space-y-1" data-testid="roster-person-mode">
+              <div class="flex flex-wrap items-center gap-1">
+                <span class="w-14 text-gray-600">人</span>
+                <button
+                  v-for="m in managers" :key="m.employee_id" type="button" class="px-3 py-0.5 rounded border"
+                  :class="personId === m.employee_id ? 'bg-blue-600 text-white border-blue-600' : 'hover:bg-gray-50'"
+                  :disabled="busy" data-testid="roster-person" @click="personId = m.employee_id"
+                >{{ personShort(m) }}</button>
+              </div>
+              <div class="flex flex-wrap items-center gap-1">
+                <span class="w-14 text-gray-600">シフト</span>
+                <button
+                  v-for="x in personShifts" :key="x.shift.id" type="button" class="px-3 py-0.5 rounded border"
+                  :class="personShiftId === x.shift.id ? 'bg-blue-600 text-white border-blue-600' : 'hover:bg-gray-50'"
+                  :disabled="busy" data-testid="roster-person-shift" @click="personShiftId = x.shift.id"
+                >{{ x.label }}</button>
+                <span v-if="!personShifts.length" class="text-xs text-gray-500" data-testid="roster-person-no-shift">先にグループとシフトを足してください。</span>
+              </div>
+            </div>
+
             <table class="w-full table-fixed border-collapse">
               <thead>
-                <tr><th v-for="w in WEEKDAYS" :key="w" class="py-1 text-xs font-medium text-gray-500">{{ w }}</th></tr>
+                <tr>
+                  <th v-for="(w, i) in WEEKDAYS" :key="w" class="py-1 text-xs font-medium text-gray-500">
+                    <button v-if="mode === 'group'" type="button" class="w-full rounded hover:bg-gray-100 disabled:opacity-50" :disabled="busy" data-testid="roster-weekday" @click="toggleDates(monthDatesOn(month, [i]))">{{ w }}</button>
+                    <template v-else>{{ w }}</template>
+                  </th>
+                </tr>
               </thead>
               <tbody>
                 <tr v-for="(week, i) in weeks" :key="i">
                   <td v-for="(d, j) in week" :key="j" class="border align-top h-20 p-0">
                     <button
-                      v-if="d" type="button" class="w-full h-full min-h-20 p-1 text-left align-top"
-                      :class="selected.includes(d) ? 'bg-blue-100 ring-2 ring-blue-500 ring-inset' : 'hover:bg-gray-50'"
-                      :disabled="busy" :data-date="d" data-testid="roster-day" @click="toggle(d)"
+                      v-if="d" type="button" class="w-full h-full min-h-20 p-1 text-left align-top disabled:cursor-not-allowed"
+                      :class="cellClass(d)" :disabled="busy || !canPress(d)" :data-date="d" data-testid="roster-day" @click="toggle(d)"
                     >
                       <span class="text-xs text-gray-500">{{ Number(d.slice(8)) }}</span>
-                      <span v-if="dayGroupName(d)" class="ml-1 text-xs text-blue-700" data-testid="roster-day-group">{{ dayGroupName(d) }}</span>
-                      <span v-for="l in dayLines(d)" :key="l.key" class="block truncate text-xs" :class="l.deleted ? 'text-gray-400' : ''" data-testid="roster-day-line">{{ l.text }}</span>
+                      <span v-if="cells.get(d)!.badge" class="ml-1 px-1 rounded text-xs" :class="cells.get(d)!.badge!.cls" data-testid="roster-day-group">{{ cells.get(d)!.badge!.name }}</span>
+                      <span v-if="cells.get(d)!.on && !selected.includes(d)" class="ml-1 text-xs text-green-700" data-testid="roster-day-on">入っている</span>
+                      <span v-if="cells.get(d)!.block" class="block text-xs text-gray-500" data-testid="roster-day-block">{{ cells.get(d)!.block }}</span>
+                      <span
+                        v-for="l in cells.get(d)!.lines" :key="l.key" class="block truncate text-xs"
+                        :class="[l.deleted ? 'text-gray-400' : '', l.focused ? 'font-bold bg-yellow-100' : '']" data-testid="roster-day-line"
+                      >{{ l.text }}</span>
                     </button>
                   </td>
                 </tr>
@@ -368,15 +522,25 @@ useKioskScreen().declareReloadBlocked(() => busy.value || editing.value || selec
             </table>
           </section>
 
-          <section v-if="selected.length" class="space-y-2 border-t pt-3" data-testid="roster-edit">
-            <p class="font-medium text-gray-600" data-testid="roster-selected">{{ selected.map(d => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`).join('・') }} ({{ selected.length }} 日)</p>
-            <label v-if="groupOptions.length" class="flex items-center gap-2">
-              <span class="w-24">グループ</span>
-              <select v-model="editGroup" class="rounded border px-2 py-0.5" :disabled="busy" data-testid="roster-edit-group">
-                <option v-for="o in groupOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
-              </select>
-            </label>
-            <p v-if="!editShifts.length" class="text-xs text-gray-500" data-testid="roster-edit-no-shift">先にシフトを足してください。</p>
+          <section v-if="mode === 'group' && selected.length" class="space-y-2 border-t pt-3" data-testid="roster-assign">
+            <p class="font-medium text-gray-600" data-testid="roster-selected">{{ selectedLabel }} を{{ targetLabel }}</p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="px-4 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50" :disabled="busy || targetGroup === undefined" data-testid="roster-group-save" @click="saveGroupDays">保存</button>
+              <button type="button" class="px-3 py-1 rounded border hover:bg-gray-50" data-testid="roster-unselect" @click="selected = []">選ぶのをやめる</button>
+            </div>
+          </section>
+
+          <section v-if="mode === 'person' && selected.length" class="space-y-2 border-t pt-3" data-testid="roster-person-edit">
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="px-4 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50" :disabled="busy" data-testid="roster-person-save" @click="savePerson">保存 ({{ planLabel }})</button>
+              <button type="button" class="px-3 py-1 rounded border hover:bg-gray-50" data-testid="roster-unselect" @click="selected = []">選ぶのをやめる</button>
+            </div>
+          </section>
+
+          <section v-if="mode === 'day' && selected.length" class="space-y-2 border-t pt-3" data-testid="roster-edit">
+            <p class="font-medium text-gray-600" data-testid="roster-selected">{{ selectedLabel }}<span v-if="!mixed" class="ml-2" data-testid="roster-edit-group">{{ editGroupLabel }}</span></p>
+            <p v-if="mixed" class="text-xs text-red-700" data-testid="roster-edit-mixed">グループが同じ日だけ選んでください</p>
+            <p v-else-if="!editShifts.length" class="text-xs text-gray-500" data-testid="roster-edit-no-shift">{{ editGroup ? '先にシフトを足してください。' : 'グループ未定の日です。「グループ」で日にグループを割り当ててください。' }}</p>
             <div v-for="s in editShifts" :key="s.id" class="flex items-center gap-2" data-testid="roster-pick-row">
               <span class="w-24 truncate">{{ s.name }}</span>
               <select v-model="picks[s.id]" class="rounded border px-2 py-0.5" :disabled="busy" data-testid="roster-pick">
@@ -387,7 +551,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value || editing.value || selec
             </div>
             <div class="flex flex-wrap gap-2">
               <button type="button" class="px-4 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50" :disabled="busy || !editShifts.length" data-testid="roster-save" @click="saveDays">保存</button>
-              <button type="button" class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="busy || !shifts.length" data-testid="roster-copy-prev" @click="copyPrev">前の日を写す</button>
+              <button type="button" class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="busy || !groups.length" data-testid="roster-copy-prev" @click="copyPrev">前の日を写す</button>
               <button type="button" class="px-3 py-1 rounded border hover:bg-gray-50" data-testid="roster-unselect" @click="selected = []">選ぶのをやめる</button>
             </div>
           </section>

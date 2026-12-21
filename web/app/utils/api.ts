@@ -2841,9 +2841,12 @@ export async function getManagerRoster(officeId: string, from: string, to: strin
 
 /**
  * 日 (1〜62) × シフト (1〜20) の運行管理者を上書きする (`employee_id` が null なら消す)。
- * その日のグループは `group_id` (null = グループなし) になり、ほかのグループの行は消える
+ * - `group_id` を送ると (`entries` は 0 件でも可) 日のグループをそれにし、ほかのグループのシフトの勤務割を消す。
+ *   null なら未定に戻す (日のグループとグループ付きシフトの勤務割を消す)
+ * - `group_id` を省くと日のグループは変えない。シフトのグループが日のグループと違えば 400 `invalid_day_group`
+ *   (グループなしのシフトは未定の日だけ)
  */
-export async function saveManagerRoster(body: { office_id: string, group_id: string | null, dates: string[], entries: { shift_id: string, employee_id: string | null }[] }): Promise<void> {
+export async function saveManagerRoster(body: { office_id: string, group_id?: string | null, dates: string[], entries: { shift_id: string, employee_id: string | null }[] }): Promise<void> {
   await request('/api/tenko/manager-roster', { method: 'PUT', body: JSON.stringify(body) }, 'manager-device')
 }
 
