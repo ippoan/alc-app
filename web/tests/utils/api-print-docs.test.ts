@@ -79,17 +79,17 @@ describe('fetchPrintDocPdf', () => {
 describe('getDevicePrinter', () => {
   it('管理者ログインがあってもキオスクの鍵で読む', async () => {
     adminAndKiosk()
-    fetchMock.mockResolvedValue(okJson({ printer: '192.168.1.20:631', sides: 'two-sided-short-edge' }))
-    expect(await getDevicePrinter()).toEqual({ printer: '192.168.1.20:631', sides: 'two-sided-short-edge' })
+    fetchMock.mockResolvedValue(okJson({ printer: '192.168.1.20:631', sides: 'two-sided-short-edge', fit: false }))
+    expect(await getDevicePrinter()).toEqual({ printer: '192.168.1.20:631', sides: 'two-sided-short-edge', fit: false })
     expect(sent().url).toBe('/api/proxy/device/printer')
     expect((fetchMock.mock.calls[0]![1] as RequestInit).credentials).toBe('omit')
     expect(sent().bearer).toBe(`Bearer ${KIOSK_JWT}`)
   })
-  it('未設定・欄が無い は null、sides が無い・知らない値は片面', async () => {
+  it('未設定・欄が無い は null、sides が無い・知らない値は片面、fit が無い (古い auth-worker) は縮小する', async () => {
     kioskOnly()
-    fetchMock.mockResolvedValueOnce(okJson({ printer: null, sides: 'x' })).mockResolvedValueOnce(okJson({}))
-    expect(await getDevicePrinter()).toEqual({ printer: null, sides: 'one-sided' })
-    expect(await getDevicePrinter()).toEqual({ printer: null, sides: 'one-sided' })
+    fetchMock.mockResolvedValueOnce(okJson({ printer: null, sides: 'x', fit: true })).mockResolvedValueOnce(okJson({}))
+    expect(await getDevicePrinter()).toEqual({ printer: null, sides: 'one-sided', fit: true })
+    expect(await getDevicePrinter()).toEqual({ printer: null, sides: 'one-sided', fit: true })
   })
   it('キオスクの鍵が無ければ投げる (getter 無し / null)', async () => {
     initApi(API_BASE, () => ADMIN_JWT)
@@ -110,13 +110,13 @@ describe('listDevicePrinters / saveDevicePrinter', () => {
   it('保存は POST {device_id, printer}', async () => {
     adminAndKiosk()
     fetchMock.mockResolvedValue(okJson({ ok: true }))
-    await saveDevicePrinter('alarm:a', null, 'two-sided-long-edge')
+    await saveDevicePrinter('alarm:a', null, 'two-sided-long-edge', false)
     expect(sent()).toMatchObject({ url: '/api/device-printers', method: 'POST', bearer: `Bearer ${ADMIN_JWT}` })
-    expect(JSON.parse(sent().body as string)).toEqual({ device_id: 'alarm:a', printer: null, sides: 'two-sided-long-edge' })
+    expect(JSON.parse(sent().body as string)).toEqual({ device_id: 'alarm:a', printer: null, sides: 'two-sided-long-edge', fit: false })
   })
   it('ログインが無ければ投げる', async () => {
     kioskOnly()
     await expect(listDevicePrinters()).rejects.toThrow('ログインが必要です')
-    await expect(saveDevicePrinter('alarm:a', null, 'one-sided')).rejects.toThrow('ログインが必要です')
+    await expect(saveDevicePrinter('alarm:a', null, 'one-sided', true)).rejects.toThrow('ログインが必要です')
   })
 })
