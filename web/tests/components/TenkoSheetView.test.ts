@@ -570,6 +570,51 @@ describe('TenkoSheetView', () => {
     expect(h.list).toHaveBeenCalledTimes(3)
   })
 
+  it('★ 同じ車番の行が 2 つ以上あれば、印なしはその車番の全部の行に出す。印を付けると運行の分け方どおり 1 つの行にだけ出る (Refs #1214)', async () => {
+    const two = fakeFile('二.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56], [56], [1234]] }]))
+    const v = onVehicle('架空100か56')
+    const calls = [
+      at('a', '00:00', { ...v, tenko_kinds: ['pre'] }), at('b', '01:00', { ...v, tenko_kinds: ['post'] }), at('n', '01:30', { ...v, tenko_kinds: [] }),
+      at('c', '02:00', { ...v, tenko_kinds: ['pre'] }), at('d', '03:00', { ...v, tenko_kinds: ['post'] }), at('o', '04:00', { ...onVehicle('架空100か1234'), tenko_kinds: [] }),
+    ]
+    await mount([two], calls)
+    await click('sheet-check')
+    /** 行ごとの、始業・中間・終業・印なしの欄の電話 */
+    const placed = () => all('sheet-row').map(r => r.findAll('td').slice(3).map(td => td.findAllComponents(PhoneCallTenkoKinds).map(k => (k.props('call') as PhoneCall).id).join(',')))
+    expect(placed()).toEqual([['a', '', 'b', 'n'], ['c', '', 'd', 'n'], ['', '', '', 'o']])
+    // 下の行の始業に付ける
+    h.list.mockResolvedValue({ calls: calls.map(x => x.id === 'n' ? { ...x, tenko_kinds: ['pre'] } : x), phones: [] })
+    await all('sheet-row')[1]!.find('[data-testid="sheet-unmarked"] [data-testid="phone-kind-pre"]').trigger('click')
+    await flushPromises()
+    expect(h.saveCall).toHaveBeenCalledWith(expect.objectContaining({ tenko_kinds: ['pre'] }), 'n')
+    expect(placed()).toEqual([['a', '', 'b', ''], ['n,c', '', 'd', ''], ['', '', '', 'o']])
+  })
+
+  it('★ 1 台の運行が行より多ければ、Excel で挿入する行を最後の行の下に出す。1 つの行に、始業が終業より遅い組み合わせを並べない (Refs #1214)', async () => {
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+    const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.20', a3: '46376', rows: [[3728, '架空 太郎', '運行'], [2536]] }]))
+    const v = onVehicle('架空100か3728')
+    // 本番の写しと同じ形 (日本時間): 12:38 中・14:08 中・15:53 中・17:22 終・18:47 始、印なし 19:57。3728 の行は 1 つ
+    const call = (id: string, time: string, tenko_kinds: ('pre' | 'mid' | 'post')[]) => fakeCall(id, new Date(`2026-12-20T${time}:00+09:00`).toISOString(), { ...v, tenko_kinds })
+    const calls = [call('m1', '12:38', ['mid']), call('m2', '14:08', ['mid']), call('m3', '15:53', ['mid']), call('e', '17:22', ['post']), call('s', '18:47', ['pre']), call('n', '19:57', [])]
+    await mount([dayBook], calls)
+    await click('sheet-check')
+    /** 行ごとの、始業・中間・終業・印なしの欄の電話 */
+    const placed = () => all('sheet-row').map(r => r.findAll('td').slice(3).map(td => td.findAllComponents(PhoneCallTenkoKinds).map(k => (k.props('call') as PhoneCall).id).join(',')))
+    expect(placed()).toEqual([['', 'm1,m2,m3', 'e', 'n'], ['s', '', '', 'n'], ['', '', '', '']])
+    expect(all('sheet-row').map(r => r.attributes('data-inserted'))).toEqual(['false', 'true', 'false'])
+    // 挿入する行は車番と乗務員を写し、運行状況は空ける (Excel の写しと同じ)
+    expect(cells(1).slice(0, 3)).toEqual(['3728次の運行 (Excel では行を足して入れます)', '架空 太郎', ''])
+    expect(texts('sheet-row-inserted')).toHaveLength(1)
+    // Excel の写しも同じ分け方: 12 行目の下に 1 行挿入し、18:47 はその行の始業
+    await click('sheet-download')
+    const xml = strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)
+    expect(xml).toMatch(/<c r="D13"[^>]*>(?:(?!<\/c>).)*18:47/)
+    expect(xml).not.toMatch(/<c r="D12"[^>]*>(?:(?!<\/c>).)*18:47/)
+    expect(xml).toMatch(/<c r="S12"[^>]*>(?:(?!<\/c>).)*17:22/)
+    expect(xml).toContain('<row r="14"')
+  })
+
   describe('検知器の測定', () => {
     const car = (vehicle_name: string) => ({ at: '2026-12-01T00:30:00Z', vehicle_name })
     const mark = (code: string, time: string, kinds: string[], vehicle: object | null) => ({
@@ -669,4 +714,5 @@ describe('TenkoSheetView', () => {
       expect(h.lookup.mock.lastCall![0]).toMatchObject({ from: '2026-11-30T15:00:00.000Z', to: '2026-12-03T15:00:00.000Z' })
     })
   })
+
 })

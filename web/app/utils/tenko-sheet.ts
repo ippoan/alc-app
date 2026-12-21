@@ -521,43 +521,37 @@ export function splitOperations<T extends TimedEntry>(list: readonly T[]): T[][]
 }
 
 /**
- * 画面の行ごとの電話・測定 (Excel と同じ分け方)。同じ車番の行に、上の行から運行を 1 つずつ。
- * 行より運行が多ければ、残りはその車番の最後の行に出す (Excel では行を挿入する)。
- * 終業＋次の始業の 1 件は、印を 1 つに絞った写しで 2 つの行に出る
+ * 運行ごとの行の 1 つ。`row` はシートの行 (挿入する行なら、すぐ上に挿入する元の行)、`inserted` は挿入する行なら元の行の下の何番目か (1 始まり。元の行は 0)
  */
-export function rowOperations<T extends TimedEntry>(rows: readonly TenkoSheetRow[], byKey: ReadonlyMap<string, readonly T[]>): Map<number, T[]> {
-  const byVehicle = new Map<string, TenkoSheetRow[]>()
-  for (const r of rows) byVehicle.set(r.key, [...byVehicle.get(r.key) ?? [], r])
-  const lists = new Map<number, T[]>()
-  for (const [key, same] of byVehicle) {
-    const groups = splitOperations(byKey.get(key) ?? [])
-    same.forEach((r, i) => lists.set(r.row, i === same.length - 1 ? groups.slice(i).flat() : groups[i] ?? []))
-  }
-  return lists
-}
-
-/** 写しの 1 行と、そこに入れる電話・測定。`copyOf` は挿入した行 (元にした行の番号) */
-interface PlannedRow { row: number, list: TimedEntry[], copyOf?: number }
+export interface OperationRow<T> { row: TenkoSheetRow, list: T[], inserted: number }
 
 /**
- * シートの行に運行を割り当てる。同じ車番の行が在れば、上の行から順に運行を 1 つずつ入れ、
- * 行が足りなければ、その車番の最後の行のすぐ下に行を挿入する。`row` は挿入した後の行の番号
+ * シートの行ごとの電話・測定 (画面と Excel の写しで同じ分け方)。同じ車番の行に、上の行から運行を 1 つずつ入れ、運行の無い行は空。
+ * 行より運行が多ければ、その車番の最後の行のすぐ下に行を挿入して 1 つずつ入れる (Excel の写しでは行を挿入し、画面でも別の行に出す)。
+ * 並びはシートの行の順で、挿入する行は元の行のすぐ後。終業＋次の始業の 1 件は、印を 1 つに絞った写しで 2 つの行に出る
  */
-function planRows(sheet: TenkoSheet, byKey: ReadonlyMap<string, TimedEntry[]>): { rows: PlannedRow[], inserts: Map<number, number> } {
+export function rowOperations<T extends TimedEntry>(rows: readonly TenkoSheetRow[], byKey: ReadonlyMap<string, readonly T[]>): OperationRow<T>[] {
   const byVehicle = new Map<string, TenkoSheetRow[]>()
-  for (const r of sheet.rows) byVehicle.set(r.key, [...byVehicle.get(r.key) ?? [], r])
-  const planned: PlannedRow[] = []
-  /** 元の行の番号 → その下に挿入する行の数 */
-  const inserts = new Map<number, number>()
-  for (const [key, rows] of byVehicle) {
-    const groups = splitOperations(byKey.get(key) ?? [])
-    rows.forEach((r, i) => planned.push({ row: r.row, list: groups[i] ?? [] }))
-    const last = rows.at(-1)!.row
-    groups.slice(rows.length).forEach((list, i) => planned.push({ row: last + i + 1, list, copyOf: last }))
-    if (groups.length > rows.length) inserts.set(last, groups.length - rows.length)
-  }
+  for (const r of rows) byVehicle.set(r.key, [...byVehicle.get(r.key) ?? [], r])
+  const groups = new Map([...byVehicle.keys()].map(key => [key, splitOperations(byKey.get(key) ?? [])]))
+  return rows.flatMap((r) => {
+    const same = byVehicle.get(r.key)!
+    const mine = groups.get(r.key)!
+    const i = same.indexOf(r)
+    const extra = i === same.length - 1 ? mine.slice(same.length) : []
+    return [{ row: r, list: mine[i] ?? [], inserted: 0 }, ...extra.map((list, n) => ({ row: r, list, inserted: n + 1 }))]
+  })
+}
+
+/** 写しの 1 行 (`row` は挿入した後の行の番号) と、そこに入れる電話・測定 */
+interface PlannedRow { row: number, list: TimedEntry[] }
+
+/** 写しの行に運行を割り当てる (`rowOperations`)。`inserts` は元の行の番号 → その下に挿入する行の数 */
+function planRows(sheet: TenkoSheet, byKey: ReadonlyMap<string, TimedEntry[]>): { rows: PlannedRow[], inserts: Map<number, number> } {
+  const planned = rowOperations(sheet.rows, byKey)
+  const inserts = new Map(planned.filter(p => p.inserted).map(p => [p.row.row, p.inserted]))
   const moved = rowMover(inserts)
-  return { rows: planned.map(p => p.copyOf ? { ...p, row: moved(p.copyOf) + p.row - p.copyOf } : { ...p, row: moved(p.row) }), inserts }
+  return { rows: planned.map(p => ({ row: moved(p.row.row) + p.inserted, list: p.list })), inserts }
 }
 
 /** 挿入した後の行の番号 (1 始まり)。挿入した行より下の行が、その数だけ下がる */

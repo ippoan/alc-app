@@ -12,7 +12,8 @@
  *   勤務割は照合した電話・測定の日付の前の日から最後の日までを読む。読めなければ点呼者は空で Excel を出す
  * - 場所の欄には電話を受けた所の市区町村を入れる (検知器の測定は Excel にだけ「S」)。県名で書く市区町村は、この PC のブラウザに登録する。
  *   表の電話の場所を押すと、電話の前後の位置の地図 (`PhoneCallPositions`。電話に一番近い記録が目立つ) を開く
- * - 始業・中間・終業の欄の電話・測定にも印の切り替えを出し、照合した後に外せる (印を消すと「印なし」へ移る)
+ * - 始業・中間・終業の欄の電話・測定にも印の切り替えを出し、照合した後に外せる (印を消すと「印なし」へ移る)。
+ *   印の無い物は、その車番の行の全部の「印なし」に出す (同じ車番の行が 2 つ以上あっても、どの行の運行に付けるか行を見て選べるように)
  * - 印の付いた電話・測定は「前の日へ」「次の日へ」で載せる点呼簿の日付を移せる (サーバーに残る。「戻す」で着信・測定の日へ)。
  *   移した物も拾うため、電話と測定は前後 1 日を足して読み、載せる日付 (`sheetDateOf`) で絞る
  * - 電話と測定は 60 秒ごとに読み直す。日付を変えたときは、読んである Excel からその日のシートを出す
@@ -21,6 +22,8 @@
  *   表の行の車番の下に、その日に重なる、その車両の運行 (乗務員と出発〜帰着) を出す
  * - 「<M/D> に読んだ運行を取り込む」は、その読取日 (JST) にカードを読んだ運行を今すぐ取り込ませ、終わったら運行だけ読み直す
  *   (Excel は読み直さない)。運行は毎日 1:00 に前の日の分しか入らないため (Refs #1214)
+ * - 1 台の運行 (`splitOperations`) が行より多ければ、Excel の写しと同じ分け方 (`rowOperations`) で、その車番の最後の行の下に Excel で挿入する行を出す
+ *   (1 つの行に、始業が終業より遅い組み合わせを並べない)
  */
 import type { DtakoOperation, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
 import { getManagerRoster, listManagerShifts, listOperations, listPhoneCalls, savePhoneCall } from '~/utils/api'
@@ -341,13 +344,14 @@ onUnmounted(() => {
 
 // --- 表示 ---
 
-/** シートごとの、行の番号 → その行の運行の電話・測定 (Excel と同じ分け方) */
+/** シートごとの、表の行 (Excel と同じ分け方。行より運行が多ければ、Excel で挿入する行も出す) */
 const rowLists = computed(() => new Map(days.value.flatMap(d => d.sheets).map(s => [s, rowOperations(s.rows, matched.value.byKey)])))
 const byId = computed(() => new Map([...matched.value.byKey.values()].flat().map(c => [c.id, c])))
 /** その行の、印の欄に出す電話・測定。終業＋次の始業は欄だけ絞った写しなので、ボタンには元の 1 件 (印は全部) を渡す */
-const marksOf = (s: TenkoSheet, row: number, kind: PhoneCallTenkoKind) =>
-  callsOfKind(rowLists.value.get(s)!.get(row)!, kind).map(c => byId.value.get(c.id)!)
-const unmarkedOf = (s: TenkoSheet, row: number) => unmarked(rowLists.value.get(s)!.get(row)!)
+const marksOf = (list: (PhoneCall | MeasureRow)[], kind: PhoneCallTenkoKind) =>
+  callsOfKind(list, kind).map(c => byId.value.get(c.id)!)
+/** その車番の印なし。同じ車番の行が 2 つ以上あれば、どの行にも全部を出す (印を付けた物だけが運行の分け方で 1 つの行に入る) */
+const unmarkedOf = (key: string) => unmarked(matched.value.byKey.get(key)!)
 const placeOf = (c: PhoneCall | MeasureRow) => entryPlace(c, prefecturePlaces.value)
 /** 位置の地図を開いている電話 */
 const positionsOf = ref<PhoneCall | null>(null)
@@ -480,18 +484,20 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="r in s.rows" :key="r.row" class="border-b border-gray-100 align-top" data-testid="sheet-row">
+                <tr v-for="{ row: r, list, inserted } in rowLists.get(s)" :key="`${r.row}-${inserted}`" class="border-b border-gray-100 align-top" :class="{ 'bg-amber-50/50': inserted }" :data-inserted="!!inserted" data-testid="sheet-row">
                   <td class="py-2 px-2">
                     <div class="whitespace-pre-line">{{ r.vehicle }}</div>
-                    <div v-for="o in dayOperations.get(r.key)" :key="`${o.unko_no}-${o.crew_role}`" class="text-xs text-gray-500 whitespace-nowrap" data-testid="sheet-row-operation">
+                    <!-- 1 つの行に始業が終業より遅い組み合わせを並べないよう、余った運行は Excel と同じく行を足して出す -->
+                    <div v-if="inserted" class="text-xs text-amber-700 whitespace-nowrap" data-testid="sheet-row-inserted">次の運行 (Excel では行を足して入れます)</div>
+                    <div v-for="o in inserted ? [] : dayOperations.get(r.key)" :key="`${o.unko_no}-${o.crew_role}`" class="text-xs text-gray-500 whitespace-nowrap" data-testid="sheet-row-operation">
                       {{ operationLabel(o) }}
                     </div>
                   </td>
                   <td class="py-2 px-2 whitespace-pre-line">{{ r.driver }}</td>
-                  <td class="py-2 px-2 whitespace-pre-line">{{ r.status }}</td>
+                  <td class="py-2 px-2 whitespace-pre-line">{{ inserted ? '' : r.status }}</td>
                   <!-- 横にスクロールさせない: 時刻と名前の下の行にボタンを回し、欄の中で折り返す -->
                   <td v-for="k in KINDS" :key="k.key" class="py-2 px-2">
-                    <div v-for="c in marksOf(s, r.row, k.key)" :key="c.id" class="mb-1 space-y-0.5" data-testid="sheet-marked">
+                    <div v-for="c in marksOf(list, k.key)" :key="c.id" class="mb-1 space-y-0.5" data-testid="sheet-marked">
                       <div>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><button v-if="placeOf(c)" type="button" class="ml-1 text-xs text-blue-700 underline" title="電話の前後の位置を地図で見る" data-testid="sheet-place" @click="positionsOf = c as PhoneCall">{{ placeOf(c) }}</button><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></div>
                       <div class="flex flex-wrap items-center gap-1">
                       <!-- 照合した後も、印を消して外す・付け替えられる -->
@@ -510,7 +516,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                     </div>
                   </td>
                   <td class="py-2 px-2">
-                    <div v-for="c in unmarkedOf(s, r.row)" :key="c.id" class="flex flex-wrap items-center gap-x-2 text-xs" :class="isSkipped(c) ? 'text-gray-400' : 'text-amber-700'" :data-skipped="isSkipped(c)" data-testid="sheet-unmarked">
+                    <div v-for="c in unmarkedOf(r.key)" :key="c.id" class="flex flex-wrap items-center gap-x-2 text-xs" :class="isSkipped(c) ? 'text-gray-400' : 'text-amber-700'" :data-skipped="isSkipped(c)" data-testid="sheet-unmarked">
                       {{ callTime(c) }} {{ callName(c) }}<template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>
                       <PhoneCallTenkoKinds :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
                     </div>
