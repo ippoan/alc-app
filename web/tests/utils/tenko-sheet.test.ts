@@ -338,6 +338,12 @@ describe('運行ごとの行', () => {
     expect(ids(splitOperations(list))).toEqual(want)
   })
 
+  it('★ 終業と始業の両方の印の 1 件は、終業だけの写しで運行を終え、始業だけの写しで次の運行を始める', () => {
+    const groups = splitOperations([e(5, 'pre'), e(14, 'post', 'pre'), e(20, 'post')])
+    expect(ids(groups)).toEqual([['05', '14'], ['14', '20']])
+    expect(groups.map(g => g.map(c => c.tenko_kinds))).toEqual([[['pre'], ['post']], [['pre'], ['post']]])
+  })
+
   const CT = '<Types><Override PartName="/xl/calcChain.xml" ContentType="calc"/><Override PartName="/xl/x.xml" ContentType="x"/></Types>'
   const T = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   const insertBook = (sheet: Partial<FakeSheet>, extra: Record<string, string>) => open([{

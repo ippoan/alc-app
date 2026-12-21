@@ -2,8 +2,9 @@
 /**
  * 着信か検知器の測定 1 件の「始業・中間・終業」と「点呼簿に登録しない」の印 (「始」「中」「終」「×」のボタン)。押したらその場で保存し、残ったら `saved` を出す (呼ぶ側が一覧を読み直す)。
  * 測定の行では、保存のしかたを `save` で渡す。
- * 印は 1 件に 1 つ: 付いていない印を押すとそれだけに入れ替わり、付いている印を押すと外れる。
+ * 押すと印は 1 件に 1 つ: 付いていない印を押すとそれだけに入れ替わり、付いている印を押すと外れる。
  * 前から 2 つ以上付いている着信はそのまま見せ、どれかを押したときに、押した印だけにする (外さない)。
+ * ボタンを右クリックすると選択肢 (`CHOICES`) を出し、選んだ印にする。ボタンに無い「終業＋次の始業」(終業の測定を、そのまま次の運行の始業にも使う) はここで選ぶ。
  * 失敗したら元に戻して理由を出す。印を持たない古いサーバーの応答では何も出さない。
  */
 import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
@@ -28,8 +29,24 @@ watch(() => props.call, () => {
   if (!saving.value) pressed.value = null
 })
 
-async function toggle(before: PhoneCallTenkoKind[], kind: PhoneCallTenkoKind) {
-  const tenko_kinds = before.length === 1 && before[0] === kind ? [] : [kind]
+/** 右クリックの選択肢 */
+const CHOICES: { kinds: PhoneCallTenkoKind[], label: string }[] = [
+  { kinds: ['pre'], label: '始業' }, { kinds: ['mid'], label: '中間' }, { kinds: ['post'], label: '終業' },
+  { kinds: ['pre', 'post'], label: '終業＋次の始業' }, { kinds: ['skip'], label: '点呼簿に登録しない' }, { kinds: [], label: '印を外す' },
+]
+const sameKinds = (a: PhoneCallTenkoKind[], b: PhoneCallTenkoKind[]) => a.length === b.length && a.every(k => b.includes(k))
+/** 右クリックの選択肢を出しているか */
+const menu = ref(false)
+
+/** 選んだ印にする */
+function choose(tenko_kinds: PhoneCallTenkoKind[]) {
+  menu.value = false
+  void save(tenko_kinds)
+}
+
+const toggle = (before: PhoneCallTenkoKind[], kind: PhoneCallTenkoKind) => save(before.length === 1 && before[0] === kind ? [] : [kind])
+
+async function save(tenko_kinds: PhoneCallTenkoKind[]) {
   pressed.value = tenko_kinds
   saving.value = true
   error.value = null
@@ -60,7 +77,7 @@ defineExpose({ press })
 </script>
 
 <template>
-  <div v-if="kinds" class="text-xs text-gray-600">
+  <div v-if="kinds" class="relative text-xs text-gray-600">
     <div class="flex gap-1">
       <button
         v-for="k in KINDS"
@@ -70,12 +87,30 @@ defineExpose({ press })
         :class="kinds.includes(k.key) ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 bg-white hover:bg-gray-100'"
         :aria-pressed="kinds.includes(k.key)"
         :aria-label="k.label"
-        :title="k.label"
+        :title="`${k.label} (右クリックで選択肢)`"
         :disabled="saving"
         :data-testid="`phone-kind-${k.key}`"
         @click="toggle(kinds, k.key)"
+        @contextmenu.prevent="menu = true"
       >{{ k.mark }}</button>
     </div>
+    <template v-if="menu">
+      <!-- 外を押したら閉じる -->
+      <div class="fixed inset-0 z-40" data-testid="phone-kind-menu-close" @click="menu = false" @contextmenu.prevent="menu = false" />
+      <ul class="absolute left-0 top-full z-50 mt-1 min-w-max rounded border border-gray-300 bg-white py-1 shadow-lg" role="menu" data-testid="phone-kind-menu">
+        <li v-for="c in CHOICES" :key="c.label">
+          <button
+            type="button"
+            role="menuitemradio"
+            class="block w-full px-3 py-1 text-left hover:bg-gray-100"
+            :class="sameKinds(kinds, c.kinds) ? 'font-bold text-blue-700' : 'text-gray-700'"
+            :aria-checked="sameKinds(kinds, c.kinds)"
+            data-testid="phone-kind-choice"
+            @click="choose(c.kinds)"
+          >{{ c.label }}</button>
+        </li>
+      </ul>
+    </template>
     <p v-if="error" class="text-red-700" data-testid="phone-kind-error">{{ error }}</p>
   </div>
 </template>
