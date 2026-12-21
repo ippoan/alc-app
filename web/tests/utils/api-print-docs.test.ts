@@ -4,7 +4,8 @@
 //   3. 管理画面の一覧・保存は管理者の JWT で same-origin の server route を叩く
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
-  initApi, getDeviceVehicles, listRecentPrintDocs, fetchPrintDocPdf, getDevicePrinter, listDevicePrinters, saveDevicePrinter,
+  initApi, getDeviceVehicles, listRecentPrintDocs, fetchPrintDocPdf, getDevicePrinter,
+  requestRemotePrint, listDevicePrinters, saveDevicePrinter,
 } from '~/utils/api'
 import { browserJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
 
@@ -145,5 +146,17 @@ describe('listDevicePrinters / saveDevicePrinter', () => {
     kioskOnly()
     await expect(listDevicePrinters()).rejects.toThrow('ログインが必要です')
     await expect(saveDevicePrinter('alarm:a', null, 'one-sided', true, false)).rejects.toThrow('ログインが必要です')
+  })
+})
+
+describe('requestRemotePrint', () => {
+  it('管理者の JWT で /api/printers/remote-print に命令を出し id を返す。ログインが無ければ投げる', async () => {
+    adminAndKiosk()
+    fetchMock.mockResolvedValue(okJson({ id: 'cmd1' }))
+    expect(await requestRemotePrint('alarm:a', '12', 'etc', '佐賀100あ1')).toEqual({ id: 'cmd1' })
+    expect(sent()).toMatchObject({ url: '/api/printers/remote-print', method: 'POST', bearer: `Bearer ${ADMIN_JWT}` })
+    expect(JSON.parse(sent().body as string)).toEqual({ device_id: 'alarm:a', unko_no: '12', kind: 'etc', label: '佐賀100あ1' })
+    kioskOnly()
+    await expect(requestRemotePrint('alarm:a', '12', 'etc', 'x')).rejects.toThrow('ログインが必要です')
   })
 })

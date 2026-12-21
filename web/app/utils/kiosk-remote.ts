@@ -16,14 +16,19 @@
  *   機体が使用中 (照合中・登録中) なら触らずに `error: 'device_busy'` を返す
  * ★ `page_update` (管理者の「画面を更新」) も同じ扱いで本番の端末でも受ける。生体データは扱わず、画面を新しい版へ
  *   読み込み直すだけ (判定と入れ替えは `~/plugins/app-update.client` の gate。新しい reload の経路は作らない)
+ * ★ `print_doc` (管理者の「拠点 PC で刷る」。Refs ippoan/alc-app#1191) も同じ扱いで本番の端末でも受ける (自分 1 台宛てだけ)。
+ *   どのタブ・通常点呼の表が出ているかに関係なく、この端末の保存済みのプリンターの設定で、日報・ETC の PDF を
+ *   拠点カメラ拡張へ送るだけ (画面には何も出さない・確認も求めない)。結果は段・宛先・理由で返す
  * ★ `legacy_alc_read` (旧アルコール検知機の記録を読む。Refs ippoan/alc-app#1114) は、**フォルダを設定した運行管理者席だけ**が
  *   本番の鍵でも・端末設定がオフでも・`*` 宛てでも受ける。命令の args は使わず、読むのはその PC に保存したフォルダだけ
  */
 import type { DeepReadonly, Ref } from 'vue'
 import type { RequestTokenScope } from '~/utils/api'
+import { attemptPrintDoc } from '~/utils/print-send'
+import type { PrintDocKind } from '~/utils/print-docs'
 import { isDevDeviceToken } from '~/utils/token-selection'
 import { identifyVeinModuleEmployee, matchVeinModuleEmployee, prepareVeinModuleRecord, readVeinModuleStudy, relearnOnHit, relearnVeinModuleSlot, setVeinMatchScreen } from '~/utils/vein-module'
-import { checkVeinModuleStudy } from '~/utils/api'
+import { checkVeinModuleStudy, getDevicePrinter } from '~/utils/api'
 import { addThisDeviceFinger } from '~/composables/useVeinAddDevice'
 import type { VeinModulePort } from '~/utils/vein-module'
 import { deleteVeinModuleEntry, loadVeinModuleEntries } from '~/utils/vein-db'
@@ -51,8 +56,34 @@ export const KIOSK_STUDY_PRUNE_OP = 'vein_study_prune'
 /** 本番の端末でも (端末設定に関係なく) 受ける、画面を新しい版へ読み込み直す op (Refs ippoan/alc-app#813) */
 export const KIOSK_PAGE_UPDATE_OP = 'page_update'
 
+/** 本番の端末でも (端末設定に関係なく) 受ける、日報・ETC を自分のプリンターで刷る op (Refs ippoan/alc-app#1191) */
+export const KIOSK_PRINT_DOC_OP = 'print_doc'
+
 /** システム管理者の画面から本番の端末へ送る op (自分 1 台宛てなら端末設定・開発用の鍵に関係なく受ける) */
-const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_PRUNE_OP, KIOSK_PAGE_UPDATE_OP])
+const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_PRUNE_OP, KIOSK_PAGE_UPDATE_OP, KIOSK_PRINT_DOC_OP])
+
+/** `print_doc` の args。`unko_no` は数字だけ・`kind` は daily / etc・`label` (文書名に添える車両) は 40 字まで */
+export function parsePrintDocArgs(args: Record<string, unknown>): { unkoNo: string, kind: PrintDocKind, label: string } | null {
+  const { unko_no: unkoNo, kind, label } = args
+  if (typeof unkoNo !== 'string' || !/^[0-9]{1,20}$/.test(unkoNo)) return null
+  if (kind !== 'daily' && kind !== 'etc') return null
+  if (label !== undefined && (typeof label !== 'string' || label.length > 40)) return null
+  return { unkoNo, kind, label: label || `運行 ${unkoNo}` }
+}
+
+/**
+ * `print_doc` を実行して返事の中身を返す。投げない。
+ * `{done, ok, op, target, stage?, reason?}` (段・宛先・理由は通常点呼の表と同じ中身)。args の形が違えば `error: 'bad_args'`
+ */
+async function runPrintDoc(cmd: KioskCommand): Promise<Record<string, unknown>> {
+  const args = parsePrintDocArgs(cmd.args)
+  if (!args) return { done: true, ok: false, op: cmd.op, error: 'bad_args' }
+  const { target, outcome } = await attemptPrintDoc(getDevicePrinter, { unko_no: args.unkoNo, registration_number: null, vehicle_name: args.label }, args.kind)
+  console.log(`[kiosk-remote] 印刷 id=${cmd.id} ok=${outcome.ok}${outcome.ok ? '' : ` stage=${outcome.stage}`}`)
+  return outcome.ok
+    ? { done: true, ok: true, op: cmd.op, target }
+    : { done: true, ok: false, op: cmd.op, target, stage: outcome.stage, reason: outcome.reason }
+}
 
 /**
  * 管理者の命令を受けられる最初の画面の版 (Refs ippoan/alc-app#813)。これより古い画面は命令を知らずに黙って捨てる
@@ -424,7 +455,7 @@ function resultError(result: unknown): string {
  * 形が外れた命令・自分宛てでない命令・端末の token が無いときは何もしない。自分宛てでも端末設定がオフ・開発用の鍵でない
  * (本番の端末に来た開発用の命令・知らない op) ときは実行せず `{error: 'not_accepted', app_version}` で断る (`*` 宛ては黙って捨てる)。
  * 返事の失敗は握る。
- * ただし `vein_study_check` と `vein_relearn_reset` と `vein_study_prune` と `page_update` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
+ * ただし `vein_study_check` と `vein_relearn_reset` と `vein_study_prune` と `page_update` と `print_doc` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
  * 実行してから返事を送り終えるまで (断るときも返事を送り終えるまで)、新しい版への載せ替えを止める (`holdReloadWhile`)。
  * `page_update` だけは、その止める前に gate で判定する (自分の止めを数えないため): 新しい版が waiting でなければ
  * その場で見に行って (`checkUpdate`) 判定し直し、それでも無ければ `{ok: false, error: 'no_update'}`、いま入れ替えると失うものがあれば `{ok: false, error: 'device_busy'}`、
@@ -522,6 +553,10 @@ export async function respondToKioskCommand(data: unknown, deps: {
     await reply(async () => ({ done: true, ok: true, op: cmd.op, result: { from_version: kioskAppVersion() } }))
     // 返事を送り終えてから 1 回だけ (読み込み直すと返事ごと消えるため)。送れなかったときも管理者が押した操作なので入れ替える
     console.log(`[kiosk-remote] 画面の更新 id=${cmd.id} apply=${deps.pageUpdate(false)}`)
+    return
+  }
+  if (cmd.op === KIOSK_PRINT_DOC_OP) {
+    await reply(() => runPrintDoc(cmd))
     return
   }
   await reply(() => runKioskCommand(cmd, {

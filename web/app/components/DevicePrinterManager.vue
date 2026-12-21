@@ -7,10 +7,16 @@
  * テスト印刷: 取得済みの運行 (営業所で絞らず全車両・直近 7 日) から書類を 1 つ選び、行の「テスト印刷」で
  * その端末の**保存済み**の設定 (宛先・片面両面・縮小) のまま、**いま開いている PC の**拠点カメラ拡張へ送る。
  * 送り方は通常点呼の表と同じ (`sendPrintDoc`)。一覧と PDF は管理者の JWT で読む。
- * 結果 (失敗は止まった段・生の理由・宛先) は直近 {@link TEST_HISTORY_MAX} 件を画面に残す
+ * 結果 (失敗は止まった段・生の理由・宛先) は直近 {@link TEST_HISTORY_MAX} 件を画面に残す。
+ *
+ * 「拠点 PC で刷る」: 同じ書類を、その端末 (拠点の PC のキオスクの画面) に命令 (`print_doc`) で刷らせる
+ * (`utils/remote-print.ts`)。結果は履歴に「遠隔」と付けて出す。管理者の命令を受けられる版より古い画面・版の分からない端末
+ * (「端末のファーム」の一覧の画面の版で見る。画面の更新と同じ gate) は押させない
  */
-import { apiErrorCode, listDevicePrinters, listRecentPrintDocs, saveDevicePrinter, type DevicePrinter } from '~/utils/api'
+import { apiErrorCode, listDevicePrinters, listFirmwareDevices, listRecentPrintDocs, saveDevicePrinter, type DevicePrinter } from '~/utils/api'
 import { formatJst } from '~/utils/cam-clips'
+import { KIOSK_OP_MIN_VERSION, KIOSK_PAGE_UPDATE_OP, kioskVersionAtLeast } from '~/utils/kiosk-remote'
+import { runRemotePrint } from '~/utils/remote-print'
 import {
   INVALID_PRINTER_MESSAGE, normalizePrinterAddress, PRINT_DOC_LABELS, PRINTER_SIDES, PRINTER_SIDES_LABELS, type PrintDoc, type PrintDocKind, type PrinterSides,
 } from '~/utils/print-docs'
@@ -82,14 +88,47 @@ async function loadTestDocs() {
   }
 }
 
-async function testPrint(d: DevicePrinter) {
+/** 端末の画面の版 (「端末のファーム」の一覧。recorder の id `alarm-<指紋>` → 版)。読めなければ空 */
+const pageVersions = ref<Record<string, string>>({})
+
+async function loadPageVersions() {
+  try {
+    const { devices: list } = await listFirmwareDevices()
+    pageVersions.value = Object.fromEntries(list.filter(f => f.app_version).map(f => [f.device_id, f.app_version!]))
+  }
+  catch {
+    pageVersions.value = {}
+  }
+}
+
+/** 拠点の端末の画面の版 (鍵の端末 ID `alarm:<指紋>` → recorder の id `alarm-<指紋>`)。分からなければ null */
+function pageVersionOf(d: DevicePrinter): string | null {
+  return pageVersions.value[d.device_id.replace(/^alarm:/, 'alarm-')] ?? null
+}
+
+/** 拠点の端末の画面が、管理者の命令を受けられる版か */
+function remoteReady(d: DevicePrinter): boolean {
+  return kioskVersionAtLeast(pageVersionOf(d), KIOSK_OP_MIN_VERSION[KIOSK_PAGE_UPDATE_OP])
+}
+
+function remoteTitle(d: DevicePrinter): string | undefined {
+  if (!d.printer) return 'プリンターを保存すると押せます'
+  if (!remoteReady(d)) return `拠点の端末の画面が古いか、開いていません (画面 ${pageVersionOf(d) ?? '不明'})`
+  return undefined
+}
+
+/** `here` = この PC の拡張で刷る / `remote` = 拠点の端末に刷らせる */
+async function testPrint(d: DevicePrinter, where: 'here' | 'remote') {
   const doc = testDoc.value!
-  testing.value = d.device_id
+  testing.value = `${where}:${d.device_id}`
   const kind = testKind.value
   const target = { printer: d.printer, sides: d.sides, fit: d.fit }
-  const { ok, text } = await sendPrintDoc(async () => target, doc, kind, 'admin')
+  const { ok, text } = where === 'remote'
+    ? await runRemotePrint(d.device_id, doc, kind)
+    : await sendPrintDoc(async () => target, doc, kind, 'admin')
+  const label = `${where === 'remote' ? '遠隔 ' : ''}${testDocLabel(doc)} ${PRINT_DOC_LABELS[kind]}`
   testHistory.value = [
-    { id: ++testSeq, at: formatJst(new Date().toISOString()).slice(11), device: deviceName(d), doc: `${testDocLabel(doc)} ${PRINT_DOC_LABELS[kind]}`, ok, text },
+    { id: ++testSeq, at: formatJst(new Date().toISOString()).slice(11), device: deviceName(d), doc: label, ok, text },
     ...testHistory.value,
   ].slice(0, TEST_HISTORY_MAX)
   testing.value = null
@@ -98,6 +137,7 @@ async function testPrint(d: DevicePrinter) {
 function reload() {
   load()
   loadTestDocs()
+  loadPageVersions()
 }
 
 /** 同じ名前の機体を見分けられるよう、鍵の指紋の頭 8 桁を添える (点呼の営業所の画面と同じ) */
@@ -187,7 +227,7 @@ onMounted(reload)
           <option v-for="k in testDoc?.kinds ?? []" :key="k" :value="k">{{ PRINT_DOC_LABELS[k] }}</option>
         </select>
       </div>
-      <p class="text-gray-600">「テスト印刷」は、この PC と同じネットワークのプリンターにだけ届きます。</p>
+      <p class="text-gray-600">「この PC で刷る」は、この PC と同じネットワークのプリンターにだけ届きます。離れた拠点のプリンターは「拠点 PC で刷る」で、その拠点の端末の画面から刷ります。</p>
       <p v-if="testDocsError" class="text-red-600" data-testid="device-printers-test-error">{{ testDocsError }}</p>
       <ul v-if="testHistory.length" class="text-xs space-y-0.5" data-testid="device-printers-test-history">
         <li
@@ -267,9 +307,18 @@ onMounted(reload)
                 :disabled="!d.printer || !testDoc || testing !== null"
                 :title="d.printer ? undefined : 'プリンターを保存すると押せます'"
                 data-testid="device-printers-test-print"
-                @click="testPrint(d)"
+                @click="testPrint(d, 'here')"
               >
-                {{ testing === d.device_id ? '送信中…' : 'テスト印刷' }}
+                {{ testing === `here:${d.device_id}` ? '送信中…' : 'この PC で刷る' }}
+              </button>
+              <button
+                class="ml-2 px-3 py-1 rounded border border-blue-600 text-blue-700 disabled:opacity-50"
+                :disabled="!d.printer || !testDoc || testing !== null || !remoteReady(d)"
+                :title="remoteTitle(d)"
+                data-testid="device-printers-remote-print"
+                @click="testPrint(d, 'remote')"
+              >
+                {{ testing === `remote:${d.device_id}` ? '拠点で印刷中…' : '拠点 PC で刷る' }}
               </button>
             </td>
           </tr>

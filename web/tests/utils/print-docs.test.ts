@@ -77,6 +77,11 @@ describe('printReplyOutcome / printOutcomeText', () => {
     expect(printReplyOutcome({ ok: false, error: 'invalid_pdf' })).toMatchObject({ reason: '印刷する書類を読めませんでした (invalid_pdf)' })
     expect(printReplyOutcome({ ok: false, error: 'origin' })).toMatchObject({ reason: 'この画面からは印刷できません (origin)' })
   })
+  it('宛先が分からない段 (設定・拠点の画面) は宛先を付けない', () => {
+    expect(printOutcomeText(null, { ok: false, stage: 'setting', reason: 'x' })).toBe('失敗 (プリンターの設定): x')
+    expect(printOutcomeText(null, { ok: false, stage: 'screen', reason: '拠点の端末の画面が開いていません' })).toBe('失敗 (拠点の画面): 拠点の端末の画面が開いていません')
+    expect(printOutcomeText(null, { ok: true })).toBe(PRINT_MESSAGES.sent)
+  })
   it('段の名前: PDF の取得・拡張', () => {
     expect(printOutcomeText(P, { ok: false, stage: 'pdf', reason: 'API エラー (404): not_found' })).toBe(`失敗 (PDF の取得 ${P}): API エラー (404): not_found`)
     expect(printOutcomeText(P, { ok: false, stage: 'extension', reason: 'x' })).toBe(`失敗 (拡張 ${P}): x`)

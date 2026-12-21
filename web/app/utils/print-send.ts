@@ -1,7 +1,8 @@
 /**
  * 日報・ETC利用明細書の PDF を、拠点カメラ拡張 (alc-cam) の `print_pdf` でプリンターへ送る (Refs ippoan/alc-app#1191)。
- * 通常点呼の画面の表 (`PrintDocsTable.vue`) と管理画面「プリンター」のテスト印刷 (`DevicePrinterManager.vue`) が同じ送り方を使う。
- * 失敗は**止まった段と生の理由と宛先**を 1 行に出す (どこが悪いかを画面で見分けるため)
+ * 通常点呼の画面の表 (`PrintDocsTable.vue`)・管理画面「プリンター」のテスト印刷 (`DevicePrinterManager.vue`)・
+ * 遠隔印刷の命令を受けたキオスク (`utils/kiosk-remote.ts` の `print_doc`) が同じ送り方を使う。
+ * 失敗は**止まった段と生の理由と宛先**を出す (どこが悪いかを画面で見分けるため)
  */
 import { fetchPrintDocPdf, bytesToBase64, type RequestTokenScope } from '~/utils/api'
 import { askExtension, extensionSendMessage } from '~/utils/alc-cam-extension'
@@ -19,36 +20,52 @@ export interface PrintTarget {
   fit: boolean
 }
 
+/** 刷る書類 (文書名に登録番号、無ければ車両名を使う) */
+export type PrintDocRef = Pick<PrintDoc, 'unko_no' | 'registration_number' | 'vehicle_name'>
+
+/** 1 回の印刷の結末と宛先 (設定が読めない・未設定なら宛先は null) */
+export interface PrintAttempt {
+  target: string | null
+  outcome: PrintOutcome
+}
+
 /** 拡張が見つからない (入っていない・止まっている・この画面から届かない) ときの理由 */
 const EXTENSION_ABSENT_REASON = '拠点カメラ拡張が見つかりません (absent)'
 
 /**
- * 送り先を読み、PDF を取って拡張へ送り、結果の 1 行を返す。投げない (失敗は段と理由つきの文言にする)。
+ * 送り先を読み、PDF を取って拡張へ送る。投げない (失敗は段と理由にする)。
  * プリンターが未設定・拡張が無いときは PDF を取らない。PDF は `scope` の鍵で読む
  */
-export async function sendPrintDoc(
+export async function attemptPrintDoc(
   getTarget: () => Promise<PrintTarget>,
-  doc: Pick<PrintDoc, 'unko_no' | 'registration_number' | 'vehicle_name'>,
+  doc: PrintDocRef,
   kind: PrintDocKind,
   scope: RequestTokenScope = 'default',
-): Promise<{ ok: boolean, text: string }> {
+): Promise<PrintAttempt> {
   let target: PrintTarget
   try {
     target = await getTarget()
   }
   catch (e) {
-    return { ok: false, text: `失敗 (プリンターの設定の取得): ${(e as Error).message}` }
+    return { target: null, outcome: { ok: false, stage: 'setting', reason: (e as Error).message } }
   }
   const { printer, sides, fit } = target
-  if (!printer) return { ok: false, text: PRINT_MESSAGES.noPrinter }
-  const outcome = await deliver(printer, sides, fit, doc, kind, scope)
-  return { ok: outcome.ok, text: printOutcomeText(printer, outcome) }
+  if (!printer) return { target: null, outcome: { ok: false, stage: 'setting', reason: PRINT_MESSAGES.noPrinter } }
+  return { target: printer, outcome: await deliver(printer, sides, fit, doc, kind, scope) }
 }
 
-async function deliver(
-  printer: string, sides: PrinterSides, fit: boolean,
-  doc: Pick<PrintDoc, 'unko_no' | 'registration_number' | 'vehicle_name'>, kind: PrintDocKind, scope: RequestTokenScope,
-): Promise<PrintOutcome> {
+/** {@link attemptPrintDoc} の結果を画面の 1 行にして返す */
+export async function sendPrintDoc(
+  getTarget: () => Promise<PrintTarget>,
+  doc: PrintDocRef,
+  kind: PrintDocKind,
+  scope: RequestTokenScope = 'default',
+): Promise<{ ok: boolean, text: string }> {
+  const { target, outcome } = await attemptPrintDoc(getTarget, doc, kind, scope)
+  return { ok: outcome.ok, text: printOutcomeText(target, outcome) }
+}
+
+async function deliver(printer: string, sides: PrinterSides, fit: boolean, doc: PrintDocRef, kind: PrintDocKind, scope: RequestTokenScope): Promise<PrintOutcome> {
   if (!extensionSendMessage()) return { ok: false, stage: 'extension', reason: EXTENSION_ABSENT_REASON }
   let pdf: Uint8Array
   try {

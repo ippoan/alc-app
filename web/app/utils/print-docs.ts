@@ -136,9 +136,18 @@ const PRINT_ERROR_TEXTS: Record<string, string> = {
   origin: 'この画面からは印刷できません',
 }
 
-/** 印刷が止まった段: PDF の取得 (サーバー) / 拡張 (無い・古い・返事が無い) / プリンター (拡張の返事の error) */
-export type PrintStage = 'pdf' | 'extension' | 'printer'
-export const PRINT_STAGE_LABELS: Record<PrintStage, string> = { pdf: 'PDF の取得', extension: '拡張', printer: 'プリンター' }
+/**
+ * 印刷が止まった段: プリンターの設定 (読めない・未設定) / PDF の取得 (サーバー) / 拡張 (無い・古い・返事が無い) /
+ * プリンター (拡張の返事の error) / 拠点の画面 (遠隔印刷で、命令を受ける拠点の端末の画面が開いていない・古い)
+ */
+export type PrintStage = 'setting' | 'pdf' | 'extension' | 'printer' | 'screen'
+export const PRINT_STAGE_LABELS: Record<PrintStage, string> = {
+  setting: 'プリンターの設定',
+  pdf: 'PDF の取得',
+  extension: '拡張',
+  printer: 'プリンター',
+  screen: '拠点の画面',
+}
 
 /** 印刷の結末。失敗は段と生の理由 (英語のままのことがある) */
 export type PrintOutcome = { ok: true } | { ok: false, stage: PrintStage, reason: string }
@@ -160,11 +169,12 @@ export function printReplyOutcome(reply: unknown): PrintOutcome {
 }
 
 /**
- * 結末を画面の 1 行にする。宛先 (`a.b.c.d:631`) を必ず添える。
+ * 結末を画面の 1 行にする。宛先 (`a.b.c.d:631`) が分かっていれば添える (設定が読めない・拠点の画面の段では無い)。
  * 例: `失敗 (プリンター 192.168.1.20:631): Connection refused`
  */
-export function printOutcomeText(printer: string, outcome: PrintOutcome): string {
-  if (outcome.ok) return `${PRINT_MESSAGES.sent} (${printer})`
-  return `失敗 (${PRINT_STAGE_LABELS[outcome.stage]} ${printer}): ${outcome.reason}`
+export function printOutcomeText(printer: string | null, outcome: PrintOutcome): string {
+  const to = printer ? ` (${printer})` : ''
+  if (outcome.ok) return `${PRINT_MESSAGES.sent}${to}`
+  return `失敗 (${PRINT_STAGE_LABELS[outcome.stage]}${printer ? ` ${printer}` : ''}): ${outcome.reason}`
 }
 
