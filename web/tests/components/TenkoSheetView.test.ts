@@ -12,7 +12,7 @@ import { fakeBook, fakeCall, fakeFile, onVehicle } from '../helpers/tenko-book'
 
 const h = vi.hoisted(() => ({
   list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn(), employees: vi.fn(), offices: vi.fn(), sessions: vi.fn(), lookup: vi.fn(), mark: vi.fn(), legacy: vi.fn(),
-  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(), ops: vi.fn(), importOps: vi.fn(), logs: vi.fn(), current: vi.fn(),
+  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(), ops: vi.fn(), importOps: vi.fn(), logs: vi.fn(), current: vi.fn(), backfill: vi.fn(),
 }))
 const changes = ref(0)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
@@ -26,6 +26,7 @@ vi.mock('~/utils/api', async o => ({
   listVehicleLogs: h.logs, listCurrentVehicles: h.current,
 }))
 vi.mock('~/utils/operations-import', async o => ({ ...await o<object>(), importOperations: h.importOps }))
+vi.mock('~/utils/vehicle-log-backfill', async o => ({ ...await o<object>(), backfillVehicleLog: h.backfill }))
 vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: h.save }))
 // ハンドルの代わりは関数を持つので、IndexedDB には入らない
 vi.mock('~/utils/tenko-sheet', async o => ({
@@ -64,8 +65,8 @@ describe('TenkoSheetView', () => {
     })
     await flushPromises()
   }
-  // 印の切り替えと日付の移動のボタンの字は除く
-  const cells = (i: number) => all('sheet-row')[i]!.findAll('td').map(t => t.text().replace(/始中終×|前の日へ次の日へ/g, ''))
+  // 印の切り替え・日付の移動・動態の取り直しのボタンの字は除く
+  const cells = (i: number) => all('sheet-row')[i]!.findAll('td').map(t => t.text().replace(/始中終×|前の日へ次の日へ|\s*動態を取り直す/g, ''))
 
   async function mount(sources: unknown[], calls: PhoneCall[] = []) {
     h.load.mockResolvedValue(sources)
@@ -312,6 +313,165 @@ describe('TenkoSheetView', () => {
       release()
       await flushPromises()
       expect(all('sheet-row-vehicle-state')).toHaveLength(0)
+    })
+  })
+
+  describe('動態を取り直す (Refs #1214)', () => {
+    const log = (time: string, AllState: string) => ({ VehicleCD: 0, VehicleName: '', DataDateTime: `2026-12-01T${time}:00+09:00`, AllState, GPSLatitude: 0, GPSLongitude: 0, AddressDispP: null, AddressDispC: null, Speed: '' })
+    const DAY_LOGS = [log('06:10', '運転'), log('20:00', '運転')]
+    const MORE_LOGS = [log('05:40', '運転'), log('06:10', '運転'), log('20:00', '運転'), log('20:30', '運転')]
+    const done = (extra: object = {}) => ({
+      comp_id: 'a', read_date: '2026-12-01', vehicle_no: '56', requested_at: null, started_at: null, finished_at: null,
+      vehicle_cd: '10056', vehicle_name: '架空100か56', points: 140, sent: 4, ...extra,
+    })
+    const buttons = () => all('sheet-row-vehicle-log-backfill')
+    const deferred = <T>() => {
+      let resolve!: (v: T) => void
+      let reject!: (e: unknown) => void
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return { promise, resolve, reject }
+    }
+    /** 行: 56 (運行の CD 10056)・56 (同じ車番)・78 (運行も現在地も無い) */
+    const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56], [56], [78]] }]))
+    beforeEach(() => {
+      h.ops.mockResolvedValue([{ unko_no: 'u1', crew_role: 1, driver_id: 'e1', driver_name: null, vehicle_name: '架空100か56', vehicle_cd: '10056', departure_at: '2026-12-01T07:01:00Z', return_at: '2026-12-01T19:00:00Z', total_distance: null }])
+      h.logs.mockImplementation(async (cd: string) => cd === '10056' ? DAY_LOGS : [])
+    })
+
+    it('★ 車番の最初の行にだけ出す。運行・動態の無い車にも出す', async () => {
+      await mount([dayBook])
+      await click('sheet-check')
+      expect(all('sheet-row').map(r => r.findAll('[data-testid="sheet-row-vehicle-log-backfill"]').length)).toEqual([1, 0, 1])
+      expect(buttons().map(b => b.text())).toEqual(['動態を取り直す', '動態を取り直す'])
+      expect(all('sheet-row')[2]!.findAll('[data-testid="sheet-row-vehicle-state"]')).toHaveLength(0)
+    })
+
+    it('★ 押すと取り直し中 (その行だけ押せない)、終わるとその車の動態と電話だけ読み直して結果を出す。送るのは動態の車の CD', async () => {
+      const job = deferred<unknown>()
+      h.backfill.mockReturnValue(job.promise)
+      await mount([dayBook])
+      await click('sheet-check')
+      expect(all('sheet-row-vehicle-state').map(e => e.text())).toEqual(['動態 06:10〜20:00'])
+      h.logs.mockClear()
+      h.list.mockClear()
+      await click('sheet-row-vehicle-log-backfill')
+      expect(h.backfill.mock.calls[0]!.slice(0, 2)).toEqual(['2026-12-01', '10056'])
+      expect(buttons().map(b => [b.text(), b.attributes('disabled') !== undefined])).toEqual([['取り直しています', true], ['動態を取り直す', false]])
+      h.logs.mockImplementation(async () => MORE_LOGS)
+      job.resolve([done({ vehicle_no: '10056' })])
+      await flushPromises()
+      expect(h.logs.mock.calls).toEqual([['10056', '2026-12-01']])
+      expect(h.list).toHaveBeenCalledTimes(1)
+      expect(all('sheet-row-vehicle-state').map(e => e.text())).toEqual(['動態 05:40〜20:30'])
+      expect(texts('sheet-row-vehicle-log-backfill-result')).toEqual(['架空100か56 の動態を 140 点 取り直しました'])
+      expect(all('sheet-row-vehicle-log-backfill-result')[0]!.classes()).toContain('text-gray-700')
+      expect(buttons().map(b => [b.text(), b.attributes('disabled') !== undefined])).toEqual([['動態を取り直す', false], ['動態を取り直す', false]])
+    })
+
+    it('★ CD の決まらない車は Excel の車番を送り、取り直せた車の CD で動態を読んで出す (次からはその CD を送る)', async () => {
+      h.backfill.mockResolvedValue([done({ vehicle_no: '78', vehicle_cd: '1078', vehicle_name: '架空100か78', points: 8 })])
+      await mount([dayBook])
+      await click('sheet-check')
+      h.logs.mockImplementation(async () => DAY_LOGS)
+      await click('sheet-row-vehicle-log-backfill', 1)
+      expect(h.backfill.mock.calls[0]!.slice(0, 2)).toEqual(['2026-12-01', '78'])
+      expect(h.logs).toHaveBeenLastCalledWith('1078', '2026-12-01')
+      expect(all('sheet-row')[2]!.findAll('[data-testid="sheet-row-vehicle-state"]').map(e => e.text())).toEqual(['動態 06:10〜20:00'])
+      expect(texts('sheet-row-vehicle-log-backfill-result')).toEqual(['架空100か78 の動態を 8 点 取り直しました'])
+      await click('sheet-row-vehicle-log-backfill', 1)
+      expect(h.backfill.mock.calls[1]!.slice(0, 2)).toEqual(['2026-12-01', '1078'])
+    })
+
+    it('読み直した動態に出す行が無ければ消す。読めなければ前のまま', async () => {
+      h.backfill.mockResolvedValue([done()])
+      await mount([dayBook])
+      await click('sheet-check')
+      h.logs.mockRejectedValue(new Error('403'))
+      await click('sheet-row-vehicle-log-backfill')
+      expect(all('sheet-row-vehicle-state')).toHaveLength(1)
+      h.logs.mockReset().mockResolvedValue([log('05:00', '運行外')])
+      await click('sheet-row-vehicle-log-backfill')
+      expect(all('sheet-row-vehicle-state')).toHaveLength(0)
+    })
+
+    it.each([
+      ['全部の会社で見つからない', [done({ error: 'vehicle_not_found', vehicle_cd: null }), done({ comp_id: 'b', error: 'vehicle_not_found', vehicle_cd: null })], 'この車番の車が見つかりません', 'text-amber-700'],
+      ['2 台以上当たった', [done({ error: 'vehicle_ambiguous: 候補 架空100か56, 別100か56', vehicle_cd: null })], 'この車番の車が 2 台以上あるので取り直せませんでした (候補 架空100か56, 別100か56)', 'text-red-700'],
+    ])('★ %s → 動態は読み直さず、電話は読み直して、そう出す', async (_n, list, text, color) => {
+      h.backfill.mockResolvedValue(list)
+      await mount([dayBook])
+      await click('sheet-check')
+      h.logs.mockClear()
+      h.list.mockClear()
+      await click('sheet-row-vehicle-log-backfill')
+      expect(h.logs).not.toHaveBeenCalled()
+      expect(h.list).toHaveBeenCalledTimes(1)
+      expect(texts('sheet-row-vehicle-log-backfill-result')).toEqual([text])
+      expect(all('sheet-row-vehicle-log-backfill-result')[0]!.classes()).toContain(color)
+    })
+
+    it.each([
+      ['頼めない', Object.assign(new Error('x'), { status: 403 }), '動態を取り直せるのは運行管理者か管理者だけです。ログインし直してください'],
+      ['打ち切り', null, '動態を取り直せませんでした: 10 分たっても取り直しが終わりませんでした。しばらくしてから「照合」で読み直してください'],
+    ])('★ %s → 1 行を赤で出し、また押せる', async (_n, e, text) => {
+      const { VehicleLogBackfillTimeout } = await import('~/utils/vehicle-log-backfill')
+      h.backfill.mockRejectedValue(e ?? new VehicleLogBackfillTimeout())
+      await mount([dayBook])
+      await click('sheet-check')
+      await click('sheet-row-vehicle-log-backfill')
+      expect(texts('sheet-row-vehicle-log-backfill-result')).toEqual([text])
+      expect(all('sheet-row-vehicle-log-backfill-result')[0]!.classes()).toContain('text-red-700')
+      expect(buttons()[0]!.attributes('disabled')).toBeUndefined()
+    })
+
+    it('押し直すと前の結果を消す。画面を離れて待つのをやめたら (null) 何も出さない', async () => {
+      h.backfill.mockResolvedValueOnce([done()])
+      await mount([dayBook])
+      await click('sheet-check')
+      await click('sheet-row-vehicle-log-backfill')
+      expect(all('sheet-row-vehicle-log-backfill-result')).toHaveLength(1)
+      h.backfill.mockResolvedValueOnce(null)
+      h.list.mockClear()
+      await click('sheet-row-vehicle-log-backfill')
+      expect(all('sheet-row-vehicle-log-backfill-result')).toHaveLength(0)
+      expect(h.list).not.toHaveBeenCalled()
+      // 画面を離れたかを渡している
+      expect(h.backfill.mock.calls[1]![2]()).toBe(false)
+      c.unmount()
+      expect(h.backfill.mock.calls[1]![2]()).toBe(true)
+      c = await mountSuspended(TenkoSheetView)
+    })
+
+    it.each([
+      ['取り直しの最中', 'job'],
+      ['読み直しの最中', 'reload'],
+      ['失敗', 'fail'],
+    ])('★ %s に日付を変えたら、前の日の結果は出さない', async (_n, when) => {
+      const job = deferred<unknown>()
+      const reload = deferred<unknown>()
+      h.backfill.mockReturnValue(job.promise)
+      await mount([dayBook])
+      await click('sheet-check')
+      await click('sheet-row-vehicle-log-backfill')
+      if (when === 'reload') {
+        h.logs.mockReturnValue(reload.promise)
+        job.resolve([done()])
+        await flushPromises()
+        await click('sheet-prev')
+        h.logs.mockResolvedValue([])
+        reload.resolve(MORE_LOGS)
+      }
+      else {
+        await click('sheet-prev')
+        if (when === 'job') job.resolve([done()])
+        else job.reject(new Error('x'))
+      }
+      await flushPromises()
+      expect(all('sheet-row-vehicle-log-backfill-result')).toHaveLength(0)
+      expect(all('sheet-row-vehicle-state').map(e => e.text())).not.toContain('動態 05:40〜20:30')
     })
   })
 

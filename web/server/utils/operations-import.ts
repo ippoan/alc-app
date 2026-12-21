@@ -1,17 +1,27 @@
 /**
- * 点呼簿の「運行を取り込む」(Refs ippoan/alc-app#1214) の純粋ロジック。副作用 (introspect / relay への fetch) は
- * server/api/dtako/operations-import*.ts。乗務員マスタ同期 (`driver-master-sync.ts`) の写し。
+ * 点呼簿から relay に頼む仕事 (Refs ippoan/alc-app#1214) の純粋ロジック。副作用 (introspect / relay への fetch) は
+ * `operations-import-access.ts` と server/api/dtako/*.ts。乗務員マスタ同期 (`driver-master-sync.ts`) の写し。
  *
- * デジタコの運行は relay が毎日 JST 1:00 に前の日の分を取り込むだけなので、その日に読んだ運行は翌 1:00 まで
- * 点呼簿に出ない。画面から relay の `POST /kintai-relay/dtako-alc-upload-recent` (`{tenant_id, read_date}`) を
- * 叩いて、指定した読取日 (JST) の運行を取り込ませ、`GET /kintai-relay/dtako-alc-upload-recent-status` で待つ。
+ * - 運行を取り込む: デジタコの運行は relay が毎日 JST 1:00 に前の日の分を取り込むだけなので、その日に読んだ運行は
+ *   翌 1:00 まで点呼簿に出ない。`POST /kintai-relay/dtako-alc-upload-recent` (`{tenant_id, read_date}`) で
+ *   指定した読取日 (JST) の運行を取り込ませ、`GET /kintai-relay/dtako-alc-upload-recent-status` で待つ。
+ * - 動態を取り直す: 動態は 10 分おきにしか取らないので、始業・終業の点が抜けることがある。
+ *   `POST /kintai-relay/vehicle-log-backfill` (`{tenant_id, read_date, vehicle_no}`) で 1 台のその日の動態を
+ *   取り直させ、`GET /kintai-relay/vehicle-log-backfill-status` で待つ。
  *
- * ★ tenant_id は auth-worker introspect の結果だけを使う — ブラウザからは読取日しか読まない。
+ * ★ tenant_id は auth-worker introspect の結果だけを使う — ブラウザからは読取日 (と車番) しか読まない。
  */
 import type { FirmwareAccess } from './firmware-relay'
 import type { Forward, IntrospectClaims } from './print-relay'
 
 const RELAY_BASE = 'https://scraper-relay.internal'
+
+/** 運行を取り込む (`{read_date}`) */
+export const OPERATIONS_IMPORT_PATH = '/kintai-relay/dtako-alc-upload-recent'
+export const OPERATIONS_IMPORT_STATUS_PATH = '/kintai-relay/dtako-alc-upload-recent-status'
+/** 1 台の動態を取り直す (`{read_date, vehicle_no}`) */
+export const VEHICLE_LOG_BACKFILL_PATH = '/kintai-relay/vehicle-log-backfill'
+export const VEHICLE_LOG_BACKFILL_STATUS_PATH = '/kintai-relay/vehicle-log-backfill-status'
 
 /**
  * role だけで取り込みを起こせるもの: 管理者 (`admin`) と、管理者ログインの無い運行管理者席の鍵 (`device-tenko-manager`)。
@@ -47,22 +57,27 @@ export function parseReadDate(value: unknown, now: Date = new Date()): string | 
   return value <= jstToday(now) ? value : null
 }
 
-/** relay `POST /kintai-relay/dtako-alc-upload-recent` への forward。body は `{tenant_id, read_date}` だけ */
-export function buildOperationsImportForward(input: { sharedSecret: string, tenantId: string, readDate: string }): Forward {
+/** 車番 (数字 1〜6 桁の文字列。車輌CD の補助番号つき 13181 等も) を検査する (pure)。だめなら null */
+export function parseVehicleNo(value: unknown): string | null {
+  return typeof value === 'string' && /^\d{1,6}$/.test(value) ? value : null
+}
+
+/** relay `POST <path>` への forward。body は `{tenant_id, ...fields}` だけ */
+export function buildRelayPostForward(path: string, input: { sharedSecret: string, tenantId: string }, fields: Record<string, string>): Forward {
   return {
-    url: `${RELAY_BASE}/kintai-relay/dtako-alc-upload-recent`,
+    url: `${RELAY_BASE}${path}`,
     init: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Alc-Proxy-Secret': input.sharedSecret },
-      body: JSON.stringify({ tenant_id: input.tenantId, read_date: input.readDate }),
+      body: JSON.stringify({ tenant_id: input.tenantId, ...fields }),
     },
   }
 }
 
-/** relay `GET /kintai-relay/dtako-alc-upload-recent-status?tenant_id=…` への forward */
-export function buildOperationsImportStatusForward(input: { sharedSecret: string, tenantId: string }): Forward {
+/** relay `GET <path>?tenant_id=…` への forward */
+export function buildRelayStatusForward(path: string, input: { sharedSecret: string, tenantId: string }): Forward {
   return {
-    url: `${RELAY_BASE}/kintai-relay/dtako-alc-upload-recent-status?${new URLSearchParams({ tenant_id: input.tenantId })}`,
+    url: `${RELAY_BASE}${path}?${new URLSearchParams({ tenant_id: input.tenantId })}`,
     init: { method: 'GET', headers: { 'X-Alc-Proxy-Secret': input.sharedSecret } },
   }
 }

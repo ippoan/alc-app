@@ -1808,6 +1808,27 @@ export interface OperationsImportCompStatus {
   error?: string | null
 }
 
+/** 点呼簿の「動態を取り直す」(Refs ippoan/alc-app#1214) の、会社ごとの最後の取り直し。まだ一度も無ければ comp_id 以外 null */
+export interface VehicleLogBackfillCompStatus {
+  comp_id: string
+  /** 取り直した日 (JST の `YYYY-MM-DD`) */
+  read_date: string | null
+  /** 頼んだ車番 (送ったままの数字) */
+  vehicle_no: string | null
+  requested_at: string | null
+  started_at: string | null
+  finished_at: string | null
+  /** 当たった車 */
+  vehicle_cd: string | null
+  vehicle_name: string | null
+  /** 取り直した点の数 */
+  points: number | null
+  /** そのうち足した点の数 (無い時刻だけ足す) */
+  sent: number | null
+  /** `vehicle_not_found` / `vehicle_ambiguous: 候補 …` / その他 */
+  error?: string | null
+}
+
 // --- ts-rs 自動生成型 (Rust backend → TypeScript) ---
 // `cargo test -p alc-core --features ts-export --test export_ts` で再生成
 // 段階的に手動型からの移行を進める。まずは Backend prefix 付きで参照可能にする。

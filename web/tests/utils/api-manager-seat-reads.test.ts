@@ -11,7 +11,7 @@ import {
   getMeasurement, getTenkoDashboard, listBaselines, listFailures, listTimecardCards, listTimePunches,
   listDevices, listPendingDeviceRegistrations, getCarryingItems, getVehicleCategories,
   getDtakoDrivers, getDtakoDailyHours,
-  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip, getLegacyAlcReplies, getLegacyAlcSource, getMapKey, reportLegacyAlcSource, requestLegacyAlcRead, startOperationsImport, getOperationsImportStatus,
+  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip, getLegacyAlcReplies, getLegacyAlcSource, getMapKey, reportLegacyAlcSource, requestLegacyAlcRead, startOperationsImport, getOperationsImportStatus, startVehicleLogBackfill, getVehicleLogBackfillStatus,
   downloadTenkoRecordsCsv, downloadFailuresCsv, downloadTimePunchesCsv,
   getFaceData,
 } from '~/utils/api'
@@ -476,5 +476,23 @@ describe('旧アルコール検知機の記録 (Refs ippoan/alc-app#1114)', () =
     initSeatOnly()
     await expect(startOperationsImport('2026-12-21')).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
     expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('★ 動態の取り直し (#1214): 取り込みと同じ鍵で読取日と車番を送り、進み具合を読む', async () => {
+    fetchMock.mockImplementation(async () => Response.json({ queued: ['c1'] }, { status: 202 }))
+    managerGetter.mockResolvedValue(PLAIN_MANAGER_JWT)
+    initSeatOnly()
+    expect(await startVehicleLogBackfill('2026-12-21', '13181')).toEqual({ queued: ['c1'] })
+    expect(sent(0)).toEqual({ url: '/api/dtako/vehicle-log-backfill', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
+    const init = fetchMock.mock.calls[0]![1] as RequestInit
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body as string)).toEqual({ read_date: '2026-12-21', vehicle_no: '13181' })
+    fetchMock.mockImplementation(async () => Response.json({ results: [] }))
+    expect(await getVehicleLogBackfillStatus()).toEqual({ results: [] })
+    expect(sent(1)).toEqual({ url: '/api/dtako/vehicle-log-backfill-status', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
+    expect((fetchMock.mock.calls[1]![1] as RequestInit).method).toBe('GET')
+    initWithAdmin()
+    await getVehicleLogBackfillStatus()
+    expect(sent(2).bearer).toBe(`Bearer ${ADMIN_JWT}`)
   })
 })

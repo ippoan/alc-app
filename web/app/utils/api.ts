@@ -29,6 +29,7 @@ import type {
   // Driver master sync (Refs ippoan/alc-app-s3#125)
   DriverMasterSyncResult,
   OperationsImportCompStatus,
+  VehicleLogBackfillCompStatus,
   DtakoOperation,
   DtakoVehicleLog,
   DtakoCurrentVehicle,
@@ -3333,6 +3334,22 @@ export async function startOperationsImport(readDate: string): Promise<{ queued:
 /** {@link startOperationsImport} の進み具合 (会社ごとの最後の取り込み) */
 export async function getOperationsImportStatus(): Promise<{ results: OperationsImportCompStatus[] }> {
   return bearerRequest('/api/dtako/operations-import-status', await legacyAlcToken(), { method: 'GET' })
+}
+
+/**
+ * 点呼簿の「動態を取り直す」(Refs ippoan/alc-app#1214): 車番 `vehicleNo` (数字。車輌CD の補助番号つきも可) の車の、
+ * `readDate` (JST の `YYYY-MM-DD`) の動態を取り直させる。token は {@link startOperationsImport} と同じ
+ */
+export async function startVehicleLogBackfill(readDate: string, vehicleNo: string): Promise<{ queued: string[] }> {
+  return bearerRequest('/api/dtako/vehicle-log-backfill', await legacyAlcToken(), {
+    method: 'POST',
+    body: JSON.stringify({ read_date: readDate, vehicle_no: vehicleNo }),
+  })
+}
+
+/** {@link startVehicleLogBackfill} の進み具合 (会社ごとの最後の取り直し) */
+export async function getVehicleLogBackfillStatus(): Promise<{ results: VehicleLogBackfillCompStatus[] }> {
+  return bearerRequest('/api/dtako/vehicle-log-backfill-status', await legacyAlcToken(), { method: 'GET' })
 }
 
 /** この席が旧アルコール検知機の PC である (`true`)・やめた (`false`) ことを知らせる。**席の鍵だけで送る** (どの端末かは鍵で決まる) */

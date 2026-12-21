@@ -38,6 +38,7 @@ import { callName } from '~/utils/phone-call-nth'
 import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { importErrorMessage, importOperations } from '~/utils/operations-import'
+import { backfillErrorMessage, backfillNote, backfillVehicleLog } from '~/utils/vehicle-log-backfill'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
   addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs, mapLimit, vehicleCdOf, vehicleStateLines, type VehicleStateLine,
@@ -208,6 +209,8 @@ async function loadOperations() {
 
 /** 車番ごとの、読んだ動態と車番の下に出す行 (読めなかった車・CD が決まらない車・出す行が無い車は無い) */
 const vehicleStates = shallowRef(new Map<string, { logs: DtakoVehicleLog[], lines: VehicleStateLine[] }>())
+/** 車番ごとの、動態を読む車の CD (決まった車だけ)。「動態を取り直す」で送る */
+const vehicleCds = shallowRef(new Map<string, string>())
 /** 動態の窓を開いている車の動態 */
 const dayTrack = shallowRef<DtakoVehicleLog[] | null>(null)
 let vehicleStateSeq = 0
@@ -216,16 +219,70 @@ async function loadVehicleStates() {
   const mine = ++vehicleStateSeq
   const day = date.value
   vehicleStates.value = new Map()
+  vehicleCds.value = new Map()
   const keys = [...new Set(days.value.flatMap(d => d.sheets).flatMap(s => s.rows.map(r => r.key)))]
   const ops = dayOperations.value
   const current = keys.some(k => !vehicleCdOf(ops.get(k), k, [])) ? await listCurrentVehicles().catch(() => []) : []
   const states = await mapLimit(keys, VEHICLE_LOG_CONCURRENCY, async (key) => {
     const cd = vehicleCdOf(ops.get(key), key, current)
     const logs = cd ? await listVehicleLogs(cd, day).catch(() => []) : []
-    return [key, { logs, lines: vehicleStateLines(logs) }] as const
+    return [key, cd, { logs, lines: vehicleStateLines(logs) }] as const
   })
   if (mine !== vehicleStateSeq) return
-  vehicleStates.value = new Map(states.filter(([, v]) => v.lines.length))
+  vehicleCds.value = new Map(states.flatMap(([key, cd]) => cd ? [[key, cd] as const] : []))
+  vehicleStates.value = new Map(states.flatMap(([key, , v]) => v.lines.length ? [[key, v] as const] : []))
+}
+
+// --- 動態を取り直す ---
+
+/** 取り直している `<日付> <車番>` */
+const backfilling = shallowRef(new Set<string>())
+/** 車番ごとの、取り直しの結果・失敗の 1 行と色 (今の日付の分だけ) */
+const backfillNotes = shallowRef(new Map<string, { text: string, tone: 'ok' | 'warn' | 'error' }>())
+const backfillingOf = (key: string) => backfilling.value.has(`${date.value} ${key}`)
+function setBackfillNote(key: string, note: { text: string, tone: 'ok' | 'warn' | 'error' } | null) {
+  const next = new Map(backfillNotes.value)
+  if (note) next.set(key, note)
+  else next.delete(key)
+  backfillNotes.value = next
+}
+/** 車番 `key` の 1 台だけ、動態を読み直す (読めなければ前のまま) */
+async function reloadVehicleState(key: string, cd: string, day: string) {
+  const logs = await listVehicleLogs(cd, day).catch(() => null)
+  if (!logs || day !== date.value) return
+  const lines = vehicleStateLines(logs)
+  const next = new Map(vehicleStates.value)
+  if (lines.length) next.set(key, { logs, lines })
+  else next.delete(key)
+  vehicleStates.value = next
+  vehicleCds.value = new Map(vehicleCds.value).set(key, cd)
+}
+/**
+ * 車番 `key` の車の、点呼簿の日のデジタコの動態を取り直させる (10 分おきの間に抜けた始業・終業の点を足す)。
+ * 送る車番は動態を読んだ車の CD、決まっていなければ Excel の車番。終わったら、その車の動態と電話を読み直す
+ * (電話の位置は動態から引くので、足した点で振り分けが変わる)
+ */
+async function backfillVehicle(key: string) {
+  const day = date.value
+  const id = `${day} ${key}`
+  const vehicleNo = vehicleCds.value.get(key) ?? key
+  backfilling.value = new Set(backfilling.value).add(id)
+  setBackfillNote(key, null)
+  try {
+    const list = await backfillVehicleLog(day, vehicleNo, () => leftView)
+    if (!list || day !== date.value) return
+    const note = backfillNote(list, vehicleNo)
+    await Promise.all([note.vehicleCd && reloadVehicleState(key, note.vehicleCd, day), loadCalls()])
+    if (day === date.value) setBackfillNote(key, note)
+  }
+  catch (e) {
+    if (day === date.value) setBackfillNote(key, { text: backfillErrorMessage(e), tone: 'error' })
+  }
+  finally {
+    const next = new Set(backfilling.value)
+    next.delete(id)
+    backfilling.value = next
+  }
 }
 
 // --- 運行を取り込む ---
@@ -353,6 +410,8 @@ watch(date, (day) => {
   calls.value = []
   operations.value = []
   vehicleStates.value = new Map()
+  vehicleCds.value = new Map()
+  backfillNotes.value = new Map()
   dayTrack.value = null
   if (books.value) void loadOperations().then(loadVehicleStates)
   reload()
@@ -526,13 +585,22 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                     <div v-for="o in inserted ? [] : dayOperations.get(r.key)" :key="`${o.unko_no}-${o.crew_role}`" class="text-xs text-gray-500 whitespace-nowrap" data-testid="sheet-row-operation">
                       {{ operationLabel(o) }}
                     </div>
-                    <template v-if="!inserted && isFirstRowOf(s, r) && vehicleStates.get(r.key)">
-                      <div v-for="(v, i) in vehicleStates.get(r.key)!.lines" :key="i" class="text-xs whitespace-nowrap" :class="v.rest ? 'text-purple-700 font-medium' : 'text-gray-500'" data-testid="sheet-row-vehicle-state">
-                        {{ v.text }}
-                      </div>
-                      <button type="button" class="text-xs text-blue-700 underline whitespace-nowrap" data-testid="sheet-row-day-track" @click="dayTrack = vehicleStates.get(r.key)!.logs">
-                        その日の動態を見る
+                    <template v-if="!inserted && isFirstRowOf(s, r)">
+                      <template v-if="vehicleStates.get(r.key)">
+                        <div v-for="(v, i) in vehicleStates.get(r.key)!.lines" :key="i" class="text-xs whitespace-nowrap" :class="v.rest ? 'text-purple-700 font-medium' : 'text-gray-500'" data-testid="sheet-row-vehicle-state">
+                          {{ v.text }}
+                        </div>
+                        <button type="button" class="text-xs text-blue-700 underline whitespace-nowrap" data-testid="sheet-row-day-track" @click="dayTrack = vehicleStates.get(r.key)!.logs">
+                          その日の動態を見る
+                        </button>
+                      </template>
+                      <!-- 動態は 10 分おきなので、始業・終業の点が抜けることがある。運行・動態の無い車にも出す -->
+                      <button type="button" class="block text-xs text-blue-700 underline whitespace-nowrap disabled:text-gray-400 disabled:no-underline" :disabled="backfillingOf(r.key)" title="10 分おきの間に抜けた始業・終業の時刻を取り直します" data-testid="sheet-row-vehicle-log-backfill" @click="backfillVehicle(r.key)">
+                        {{ backfillingOf(r.key) ? '取り直しています' : '動態を取り直す' }}
                       </button>
+                      <div v-if="backfillNotes.get(r.key)" class="text-xs" :class="{ ok: 'text-gray-700', warn: 'text-amber-700', error: 'text-red-700' }[backfillNotes.get(r.key)!.tone]" data-testid="sheet-row-vehicle-log-backfill-result">
+                        {{ backfillNotes.get(r.key)!.text }}
+                      </div>
                     </template>
                   </td>
                   <td class="py-2 px-2 whitespace-pre-line">{{ r.driver }}</td>
