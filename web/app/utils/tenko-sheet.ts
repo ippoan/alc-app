@@ -399,7 +399,7 @@ export function vehicleStateRuns(logs: readonly DtakoVehicleLog[]): VehicleState
  */
 export type VehicleStateLineKind = 'span' | 'start' | 'end' | 'break' | 'rest'
 
-/** 車番の下に出す動態の 1 行 */
+/** 車番の下に出す動態の 1 行。`span` の `text` は範囲 (`HH:mm〜HH:mm`) だけ (画面が札「動態」を付ける) */
 export interface VehicleStateLine {
   text: string
   kind: VehicleStateLineKind
@@ -421,7 +421,7 @@ const KIND_ORDER: Readonly<Record<Exclude<VehicleStateLineKind, 'span'>, number>
 export function vehicleStateLines(logs: readonly DtakoVehicleLog[]): VehicleStateLine[] {
   const onDuty = byTime(logs).filter(l => l.AllState !== OFF_DUTY)
   const span: VehicleStateLine[] = onDuty.length
-    ? [{ text: `動態 ${hhmm(onDuty[0]!.DataDateTime)}〜${hhmm(onDuty.at(-1)!.DataDateTime)}`, kind: 'span' }]
+    ? [{ text: `${hhmm(onDuty[0]!.DataDateTime)}〜${hhmm(onDuty.at(-1)!.DataDateTime)}`, kind: 'span' }]
     : []
   const marks = vehicleStateRuns(logs).flatMap((r) => {
     const kind = LINE_KIND[r.state]

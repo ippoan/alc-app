@@ -142,9 +142,9 @@ describe('TenkoSheetView', () => {
     await click('sheet-check')
     // 前の日〜14 日後だが、今日 (12/1) を超えない
     expect(h.ops).toHaveBeenCalledWith('2026-11-30', '2026-12-01')
-    expect(cells(0).slice(0, 4)).toEqual(['123411/30 19:00〜12/2 01:00', '架空 太郎', '運行', ''])
-    expect(cells(1).slice(0, 4)).toEqual(['56架空 太郎 07:01〜19:00', '', '', '09:05架空 太郎'])
-    expect(texts('sheet-row-operation')).toEqual(['11/30 19:00〜12/2 01:00', '架空 太郎 07:01〜19:00', '架空 次郎 10:00〜'])
+    expect(cells(0).slice(0, 4)).toEqual(['1234日報 11/30 19:00〜12/2 01:00', '架空 太郎', '運行', ''])
+    expect(cells(1).slice(0, 4)).toEqual(['56日報 架空 太郎 07:01〜19:00', '', '', '09:05架空 太郎'])
+    expect(texts('sheet-row-operation')).toEqual(['日報 11/30 19:00〜12/2 01:00', '日報 架空 太郎 07:01〜19:00', '日報 架空 次郎 10:00〜'])
     expect(all('sheet-operations-error')).toHaveLength(0)
     // 60 秒ごとの読み直しには入れない
     vi.advanceTimersByTime(60_000)
@@ -177,10 +177,10 @@ describe('TenkoSheetView', () => {
     const call = (id: string, started_at: string) => fakeCall(id, started_at, { employee_id: 'e1', employee_name: '架空 太郎', tenko_kinds: ['mid'], position: null })
     await mount([dayBook], [call('a', '2026-12-20T03:38:25Z'), call('b', '2026-12-20T05:08:04Z'), call('c', '2026-12-20T06:53:13Z')])
     await click('sheet-check')
-    expect(texts('sheet-row-operation')).toEqual(['架空 太郎 09:45〜17:19', '架空 太郎 03:56〜09:29'])
+    expect(texts('sheet-row-operation')).toEqual(['日報 架空 太郎 09:45〜17:19', '日報 架空 太郎 03:56〜09:29'])
     // 12:38・14:08・15:53 (JST) の電話は 3728 の行。2536 の行には無い
-    expect(cells(0).slice(0, 6)).toEqual(['3728架空 太郎 09:45〜17:19', '', '', '', '12:38架空 太郎14:08架空 太郎15:53架空 太郎', ''])
-    expect(cells(1).slice(0, 6)).toEqual(['2536架空 太郎 03:56〜09:29', '', '', '', '', ''])
+    expect(cells(0).slice(0, 6)).toEqual(['3728日報 架空 太郎 09:45〜17:19', '', '', '', '12:38架空 太郎14:08架空 太郎15:53架空 太郎', ''])
+    expect(cells(1).slice(0, 6)).toEqual(['2536日報 架空 太郎 03:56〜09:29', '', '', '', '', ''])
   })
 
   describe('車番の下の動態 (Refs #1214)', () => {
@@ -207,7 +207,7 @@ describe('TenkoSheetView', () => {
         ['動態 06:10〜20:00', false], ['休憩 08:00〜08:10', false], ['休息 12:00〜20:00', true],
       ])
       // 56 の行の、運行の下
-      expect(cells(1)[0]).toBe('56架空 太郎 07:01〜19:00動態 06:10〜20:00休憩 08:00〜08:10休息 12:00〜20:00 その日の動態を見る')
+      expect(cells(1)[0]).toBe('56日報 架空 太郎 07:01〜19:00動態 06:10〜20:00 休憩 08:00〜08:10 休息 12:00〜20:00 その日の動態を見る')
       expect(all('sheet-error')).toHaveLength(0)
     })
 
@@ -244,6 +244,21 @@ describe('TenkoSheetView', () => {
         ['動態 09:45〜22:35', 'text-gray-500'], ['休憩 16:09〜16:14', 'text-gray-500'], ['運行終了 17:18', 'text-blue-700'],
         ['運行開始 18:50', 'text-blue-700'], ['休息 19:58〜22:35', 'text-purple-700'],
       ])
+    })
+
+    it('★ 日報の行には札「日報」、動態の頭には札「動態」+ 範囲。動態の行とボタン・取り直しは同じまとまり (縦線) の中', async () => {
+      h.ops.mockResolvedValue([{ unko_no: 'u1', crew_role: 1, driver_id: 'e1', driver_name: '架空 太郎', vehicle_name: '架空100か56', vehicle_cd: '56', departure_at: '2026-12-01T07:01:00Z', return_at: '2026-12-01T19:00:00Z', total_distance: null }])
+      h.logs.mockResolvedValue(DAY_LOGS)
+      const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56]] }]))
+      await mount([dayBook])
+      await click('sheet-check')
+      expect(all('sheet-row-operation').map(e => e.find('[data-testid="sheet-row-operation-badge"]').text())).toEqual(['日報'])
+      expect(all('sheet-row-vehicle-state-badge').map(e => e.text())).toEqual(['動態'])
+      expect(all('sheet-row-vehicle-state')[0]!.text()).toBe('動態 06:10〜20:00')
+      const group = all('sheet-row-vehicle-state-group')
+      expect(group).toHaveLength(1)
+      expect(group[0]!.classes()).toContain('border-l-2')
+      expect(['sheet-row-vehicle-state', 'sheet-row-day-track', 'sheet-row-vehicle-log-backfill', 'sheet-row-operation'].map(id => group[0]!.findAll(`[data-testid="${id}"]`).length)).toEqual([3, 1, 1, 0])
     })
 
     it('★ 同じ車番の行が 2 つあれば、最初の行の下にだけ出す。運行外しか無い車は出さない', async () => {

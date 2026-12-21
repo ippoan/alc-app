@@ -36,7 +36,7 @@ describe('vehicleStateLines', () => {
       log('12:00', '休息'), log('12:10', '休息'), log('20:00', '積み'), log('20:10', '休憩'), log('20:20', '降し'), log('21:00', '運行外'),
     ]
     expect(vehicleStateLines(logs)).toEqual([
-      { text: '動態 06:10〜20:20', kind: 'span' },
+      { text: '06:10〜20:20', kind: 'span' },
       { text: '休憩 08:00〜08:20', kind: 'break' },
       { text: '休息 12:00〜20:00', kind: 'rest' },
       { text: '休憩 20:10〜20:20', kind: 'break' },
@@ -48,7 +48,7 @@ describe('vehicleStateLines', () => {
       log('19:00', '運転'), log('19:58', '休息'), log('22:35', '運転'), log('22:48', '休息'), log('23:58', '休息'),
     ]
     expect(vehicleStateLines(logs)).toEqual([
-      { text: '動態 09:45〜23:58', kind: 'span' },
+      { text: '09:45〜23:58', kind: 'span' },
       { text: '休憩 16:09〜16:14', kind: 'break' },
       { text: '運行終了 17:18', kind: 'end' },
       { text: '運行開始 18:50', kind: 'start' },
@@ -67,7 +67,7 @@ describe('vehicleStateLines', () => {
   })
   it('DataDateTime は本物の時刻 (+09:00) のまま日本時間で出し、9 時間の直しはしない', () => {
     expect(vehicleStateLines([{ ...log('00:00', '休息'), DataDateTime: '2026-12-19T15:30:00Z' }, log('01:00', '運転')])).toEqual([
-      { text: '動態 00:30〜01:00', kind: 'span' },
+      { text: '00:30〜01:00', kind: 'span' },
       { text: '休息 00:30〜01:00', kind: 'rest' },
     ])
   })
