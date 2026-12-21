@@ -243,16 +243,16 @@ describe('時刻を入れた写し', () => {
   const fill = (...calls: ReturnType<typeof at>[]) => fillTenkoBook(book, sheets, matchCalls(sheets, calls).byKey)
 
   it('★ 時刻の付いた欄だけを書式を残して置き換え、2 枚とも 1 冊に入れる。ほかのファイルは元と同じ', () => {
-    const out = fill(at('a', '00:05', '1234', 'pre'), at('b', '01:05', '1234', 'pre', 'mid'), at('c', '09:00', '78', 'post'), at('d', '02:00', '56'))!
+    const out = fill(at('a', '00:05', '1234', 'pre'), at('b', '01:05', '1234', 'mid'), at('c', '09:00', '78', 'post'), at('e', '09:30', '78', 'post'), at('d', '02:00', '56'))!
     const [before, after] = [unzipSync(book.bytes), unzipSync(out)]
     const text = (z: typeof before, n: number) => strFromU8(z[`xl/worksheets/sheet${n}.xml`]!)
     const cell = (ref: string, s: number, t: string) => `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${t}</t></is></c>`
     // ✓ の欄 (免許証・車検証・確認事項) は架空のシートに無いので、書式なしで足す
     const check = (...refs: string[]) => refs.map(ref => `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">✓</t></is></c>`).join('')
     expect(text(after, 1)).toBe(text(before, 1).replace('<sheetView ', '<sheetView tabSelected="1" ')
-      .replace('<c r="D12" s="15"/>', cell('D12', 15, '09:05・10:05') + check('G12', 'H12', 'K12'))
+      .replace('<c r="D12" s="15"/>', cell('D12', 15, '09:05') + check('G12', 'H12', 'K12'))
       .replace('<c r="M12" s="16"/>', cell('M12', 16, '10:05') + check('Q12')))
-    expect(text(after, 2)).toBe(text(before, 2).replace('<c r="S12" s="17"/>', cell('S12', 17, '18:00') + check('X12')))
+    expect(text(after, 2)).toBe(text(before, 2).replace('<c r="S12" s="17"/>', cell('S12', 17, '18:00・18:30') + check('X12')))
     expect(text(after, 3)).toBe(text(before, 3).replace(' tabSelected="1"', ''))
     expect(strFromU8(after['xl/workbook.xml']!)).toContain('<workbookView firstSheet="0" activeTab="0"/>')
     expect(Object.keys(after)).toEqual(Object.keys(before))
@@ -385,13 +385,13 @@ describe('場所と丸を入れた写し', () => {
 
   it('★ 場所の欄に電話の市区町村 (県名で書くと登録した物は県名) と測定の「S」を入れ、対面①電話②・検知器使用・酒気帯びに丸を付ける。中間は 1 つ目だけ', () => {
     const z = fillOne({}, [
-      phone('00:05', '架空100か1234', '架空市場長崎県諫早市架空町', 'pre'), phone('00:10', '架空100か1234', '長崎県諫早市架空町2', 'pre'),
+      phone('00:05', '架空100か1234', '架空市場長崎県諫早市架空町', 'pre'), phone('00:10', '架空100か1234', '長崎県諫早市架空町2'),
       phone('03:00', '架空100か1234', '大阪府大阪市北区架空1', 'mid'), phone('03:30', '架空100か1234', null, 'mid'), measure('03:10', '1234', false, 'mid'),
       measure('09:00', '1234', true, 'post'),
     ], undefined, ['大阪市'])!
     expect([inline(z, 'E12'), inline(z, 'N12'), inline(z, 'T12')]).toEqual(['諫早市', '大阪府', 'S'])
     // 中間が複数なら 1 つ目 (一番早い物) だけ
-    expect([inline(z, 'D12'), inline(z, 'M12')]).toEqual(['09:05・09:10', '12:00'])
+    expect([inline(z, 'D12'), inline(z, 'M12')]).toEqual(['09:05', '12:00'])
     const drawing = z['xl/drawings/drawing1.xml']!
     // F = 5 列目 (0 始まり) の「1 ・ 2」の 2、I・J の有・無、O・P の有・無、U の 1、V・W の有。既定の列の幅 9 = 72px、行の高さ 13.5pt = 18px
     expect(ellipses(drawing)).toEqual([
@@ -414,8 +414,8 @@ describe('場所と丸を入れた写し', () => {
   it('★ 点呼者は 1 つ目の点呼の時刻の運行管理者 (着信・測定の時刻を渡す)。点呼が無ければ入れない。既定は空', () => {
     const asked: string[] = []
     const managerOf = (at: string) => { asked.push(at); return at < '2026-12-01T03:00:00Z' ? '管理' : '監督' }
-    // 始業は 2 件 (09:05・12:10) でも 1 つ目の時刻で、測定の点呼にも入れる
-    const entries = [phone('00:05', '1234', null, 'pre'), phone('03:10', '1234', null, 'pre'), measure('09:00', '1234', false, 'post')]
+    // 終業は 2 件 (18:00・18:10) でも 1 つ目の時刻で、測定の点呼にも入れる
+    const entries = [phone('00:05', '1234', null, 'pre'), measure('09:00', '1234', false, 'post'), phone('09:10', '1234', null, 'post')]
     const z = fillOne({}, entries, undefined, [], managerOf)!
     expect(['L12', 'R12', 'Y12'].map(ref => inline(z, ref))).toEqual(['管理', undefined, '監督'])
     expect(asked).toEqual(['2026-12-01T00:05:00Z', '2026-12-01T09:00:00Z'])
@@ -478,7 +478,12 @@ describe('運行ごとの行', () => {
     ['終業 → 始業 → 中間は 2 つ', [e(0, 'post'), e(1, 'pre'), e(2, 'mid')], [['00'], ['01', '02']]],
     ['始業 → 中間 → 終業は 1 つ', [e(0, 'pre'), e(1, 'mid'), e(2, 'post')], [['00', '01', '02']]],
     ['始業 → 終業 → 印なし → 始業 → 終業 → 始業は 3 つ', [e(0, 'pre'), e(1, 'post'), e(2), e(3, 'pre'), e(4, 'post'), e(5, 'pre')], [['00', '01', '02'], ['03', '04'], ['05']]],
-    ['始業 → 始業は 1 つ (終業が無い)', [e(0, 'pre'), e(1, 'pre')], [['00', '01']]],
+    ['★ 始業 → 始業は 2 つ (終業が無くても)', [e(0, 'pre'), e(1, 'pre')], [['00'], ['01']]],
+    ['★ 始業 → 終業 → 中間 (4713 の形) は 2 つ', [e(0, 'pre'), e(2, 'post'), e(10, 'mid')], [['00', '02'], ['10']]],
+    ['★ 中間 → 始業は 2 つ', [e(0, 'mid'), e(1, 'pre'), e(2, 'post')], [['00'], ['01', '02']]],
+    ['始業 → 中間 → 中間 → 終業は 1 つ', [e(0, 'pre'), e(1, 'mid'), e(2, 'mid'), e(3, 'post')], [['00', '01', '02', '03']]],
+    ['印なしは区切りに使わない (始業 → 印なし → 中間 → 印なし → 終業 → 印なしは 1 つ)', [e(0, 'pre'), e(1), e(2, 'mid'), e(3), e(4, 'post'), e(5)], [['00', '01', '02', '03', '04', '05']]],
+    ['★ 終業＋次の始業の後の中間・始業: 中間は同じ運行、始業は次', [e(0, 'pre'), e(1, 'post', 'pre'), e(2, 'mid'), e(3, 'pre')], [['00', '01'], ['01', '02'], ['03']]],
     ['無ければ空の 1 つ', [], [[]]],
   ])('%s', (_, list, want) => {
     expect(ids(splitOperations(list))).toEqual(want)
@@ -568,6 +573,19 @@ describe('運行ごとの行', () => {
     expect(z['xl/drawings/v.vml']).toBe('<xml><x:Anchor>\n 1, 0, 16, 0, 2, 0, 17, 0</x:Anchor><x:Row>12</x:Row></xml>')
     expect(z['xl/workbook.xml']).toContain('\'26.12.1\'!$A$1:$Y$17</definedName><definedName name="a">26.12.1!$A$15</definedName><definedName name="b">別!$A$1:$A$20</definedName>')
     expect(z['xl/_rels/workbook.xml.rels']).not.toContain('calcChain')
+  })
+
+  it('★ 4713 の形: 始業 → 終業 → 中間 の中間は次の運行で、行が 1 つなら挿入した行の中間の欄 (M) に入る', () => {
+    const row = { row: 12, vehicle: '4713', key: '4713', driver: '', status: '' }
+    const list = [e(0, 'pre'), e(2, 'post'), e(10, 'mid')]
+    expect(rowOperations([row], new Map([['4713', list]])).map(l => [l.row.row, l.inserted, ids([l.list])[0]])).toEqual([[12, 0, ['00', '02']], [12, 1, ['10']]])
+    const book = insertBook({ rows: [[4713, '架空 太郎', '運行A']] }, {})
+    const sheets = readTenkoSheets(book, DAY)
+    const out = fillTenkoBook(book, sheets, matchCalls(sheets, list.map(c => ({ ...c, position: { vehicle_name: '4713' } }))).byKey)!
+    expect(rowsOf(strFromU8(unzipSync(out)['xl/worksheets/sheet1.xml']!))).toEqual([
+      [12, '4713', '1', '2', '09:00', '', '11:00'],
+      [13, '4713', '1', '', '', '19:00', ''],
+    ])
   })
 
   it('運行より行が多ければ、残りの行は空のまま', () => {
