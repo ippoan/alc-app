@@ -24,6 +24,7 @@ const failureTypes = [
   { value: 'webhook_delivery_failed', label: 'Webhook配信失敗' },
   { value: 'session_state_error', label: 'セッション状態エラー' },
   { value: 'photo_storage_error', label: '写真保存エラー' },
+  { value: 'printer_error', label: '印刷のエラー' },
   { value: 'manual_report', label: '手動報告' },
 ]
 

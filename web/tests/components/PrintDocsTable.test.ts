@@ -21,6 +21,11 @@ vi.mock('~/utils/alc-cam-extension', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/alc-cam-extension')>()),
   ...ext,
 }))
+const failure = vi.hoisted(() => ({ reportFailure: vi.fn() }))
+vi.mock('~/utils/equipment-failure-report', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/equipment-failure-report')>()),
+  ...failure,
+}))
 const tokens = vi.hoisted(() => ({ lastDeviceId: vi.fn() }))
 vi.mock('~/utils/token-selection', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/token-selection')>()),
@@ -307,17 +312,38 @@ describe('自動印刷', () => {
     expect(printedJobs()).toEqual(['ETC利用明細書 佐賀100い1'])
   })
 
-  it('失敗は次の読み直しで 1 回だけ刷り直し、それも失敗したら覚えて止める', async () => {
+  it('★ 失敗は次の読み直しで 1 回だけ刷り直し、それも失敗したら覚えて止め、機器故障 (印刷のエラー) に段と宛先を残す', async () => {
     api.listRecentPrintDocs.mockResolvedValue([RECENT[1]])
     ext.askExtension.mockResolvedValue({ kind: 'reply', reply: { ok: false, error: 'Connection refused' } })
     const w = await mountIt()
     expect(w.find(t('result')).text()).toBe('失敗 (プリンター 192.168.1.20:631): Connection refused')
     expect(store()).toEqual([])
+    expect(failure.reportFailure).not.toHaveBeenCalled()
     await reload()
     expect(ext.askExtension).toHaveBeenCalledTimes(2)
     expect(store()).toEqual(['32/daily'])
+    // 生の理由・運行・時刻は入れない (同じ失敗に同じ文言)
+    expect(failure.reportFailure).toHaveBeenCalledExactlyOnceWith({
+      type: 'printer_error', description: '自動印刷に失敗しました (プリンター)', device: 'プリンター 192.168.1.20:631',
+    })
     await reload()
     expect(ext.askExtension).toHaveBeenCalledTimes(2)
+    expect(failure.reportFailure).toHaveBeenCalledTimes(1)
+  })
+
+  it('1 回目に失敗して刷り直しで刷れたら記録しない。手で押した失敗も記録しない', async () => {
+    api.listRecentPrintDocs.mockResolvedValue([RECENT[1]])
+    ext.askExtension.mockResolvedValueOnce({ kind: 'absent' })
+    const w = await mountIt()
+    expect(w.find(t('result')).text()).toBe('失敗 (拡張 192.168.1.20:631): 拠点カメラ拡張が見つかりません (absent)')
+    await reload()
+    expect(w.find(t('result')).text()).toBe('自動で印刷しました (192.168.1.20:631)')
+    ext.askExtension.mockResolvedValue({ kind: 'absent' })
+    await w.find(t('daily')).trigger('click')
+    await flushPromises()
+    await w.find(t('daily')).trigger('click')
+    await flushPromises()
+    expect(failure.reportFailure).not.toHaveBeenCalled()
   })
 
   it('auto がオフ・プリンター未設定・設定が読めないときは刷らない。オンにすると次の読み直しから刷る', async () => {
