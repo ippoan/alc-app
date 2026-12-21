@@ -389,7 +389,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                       <div>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><button v-if="placeOf(c)" type="button" class="ml-1 text-xs text-blue-700 underline" title="電話の前後の位置を地図で見る" data-testid="sheet-place" @click="positionsOf = c as PhoneCall">{{ placeOf(c) }}</button><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></div>
                       <div class="flex flex-wrap items-center gap-1">
                       <!-- 照合した後も、印を消して外す・付け替えられる -->
-                      <PhoneCallTenkoKinds :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
+                      <PhoneCallTenkoKinds :call="c" :shown-as="k.key" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
                       <span class="flex items-center gap-1 text-xs" data-testid="sheet-move">
                         <template v-if="c.sheet_date">
                           <span class="text-amber-700" data-testid="sheet-moved">{{ jstMonthDay(entryDate(c)) }} から</span>

@@ -53,6 +53,21 @@ describe('PhoneCallTenkoKinds', () => {
     }
   })
 
+  it('★ 終業＋次の始業は黄色。欄 (shownAs) の中ではその欄のボタンだけ光る。ほかの印は青のまま', async () => {
+    const color = () => buttons().map(b => b.classes().includes('bg-yellow-300') ? 'y' : b.classes().includes('bg-blue-600') ? 'b' : '-')
+    await mount(call(['pre', 'post']))
+    expect(color()).toEqual(['y', '-', 'y', '-'])
+    w.unmount()
+    for (const [shownAs, want] of [['post', ['-', '-', 'y', '-']], ['pre', ['y', '-', '-', '-']]] as [PhoneCallTenkoKind, string[]][]) {
+      w = await mountSuspended(PhoneCallTenkoKinds, { props: { call: call(['pre', 'post']), shownAs } })
+      expect(color()).toEqual(want)
+      expect(checked()).toEqual([true, false, true, false])
+      w.unmount()
+    }
+    w = await mountSuspended(PhoneCallTenkoKinds, { props: { call: call(['post']), shownAs: 'post' } })
+    expect(color()).toEqual(['-', '-', 'b', '-'])
+  })
+
   it('★ 右クリックで選択肢を出し、選んだ印にする。「終業＋次の始業」は始業と終業の両方。今の印は太字、外を押すと閉じる', async () => {
     await mount(call(['post']))
     const menu = () => w.find('[data-testid="phone-kind-menu"]')

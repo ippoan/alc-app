@@ -4,6 +4,7 @@
  * 測定の行では、保存のしかたを `save` で渡す。
  * 押すと印は 1 件に 1 つ: 付いていない印を押すとそれだけに入れ替わり、付いている印を押すと外れる。
  * 前から 2 つ以上付いている着信はそのまま見せ、どれかを押したときに、押した印だけにする (外さない)。
+ * 「終業＋次の始業」(始業と終業の両方) の印は黄色。点呼簿の始業・終業の欄 (`shownAs`) では、その欄のボタンだけを光らせる。
  * ボタンを右クリックすると選択肢 (`CHOICES`) を出し、選んだ印にする。ボタンに無い「終業＋次の始業」(終業の測定を、そのまま次の運行の始業にも使う) はここで選ぶ。
  * 失敗したら元に戻して理由を出す。印を持たない古いサーバーの応答では何も出さない。
  */
@@ -11,7 +12,11 @@ import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
 import { savePhoneCall } from '~/utils/api'
 import { isMeasure, type MeasureRow } from '~/utils/measure-rows'
 
-const props = defineProps<{ call: PhoneCall | MeasureRow, save?: (row: MeasureRow, kinds: PhoneCallTenkoKind[]) => Promise<void> }>()
+const props = defineProps<{
+  call: PhoneCall | MeasureRow, save?: (row: MeasureRow, kinds: PhoneCallTenkoKind[]) => Promise<void>
+  /** 出している点呼簿の欄 (始業・中間・終業)。無ければ一覧 */
+  shownAs?: PhoneCallTenkoKind
+}>()
 const emit = defineEmits<{ saved: [] }>()
 
 const KINDS: { key: PhoneCallTenkoKind, label: string, mark: string }[] = [
@@ -28,6 +33,17 @@ const error = ref<string | null>(null)
 watch(() => props.call, () => {
   if (!saving.value) pressed.value = null
 })
+
+/** 終業＋次の始業か */
+const both = computed(() => !!kinds.value?.includes('pre') && kinds.value.includes('post'))
+/** ボタンの色。終業＋次の始業は黄色で、欄の中ではその欄のボタンだけ */
+function colorOf(kind: PhoneCallTenkoKind) {
+  const off = 'border-gray-300 bg-white hover:bg-gray-100'
+  if (both.value && (kind === 'pre' || kind === 'post')) {
+    return props.shownAs && props.shownAs !== kind ? off : 'border-yellow-500 bg-yellow-300 text-gray-900'
+  }
+  return kinds.value!.includes(kind) ? 'border-blue-600 bg-blue-600 text-white' : off
+}
 
 /** 右クリックの選択肢 */
 const CHOICES: { kinds: PhoneCallTenkoKind[], label: string }[] = [
@@ -84,7 +100,7 @@ defineExpose({ press })
         :key="k.key"
         type="button"
         class="shrink-0 rounded border px-2 py-1 disabled:opacity-50"
-        :class="kinds.includes(k.key) ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 bg-white hover:bg-gray-100'"
+        :class="colorOf(k.key)"
         :aria-pressed="kinds.includes(k.key)"
         :aria-label="k.label"
         :title="`${k.label} (右クリックで選択肢)`"
