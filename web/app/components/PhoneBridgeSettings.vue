@@ -10,10 +10,11 @@ import { phoneReadText } from '~/utils/phone-bridge-frame'
 
 const WRITE_PAGE = 'https://ippoan.github.io/hfp-webrtc-bridge/'
 
-const { enabled, bridges, setEnabled, requestPort, pair, cancelPair, setLive, removePhone, readHistory } = usePhoneBridgeSerial()
+const { enabled, bridges, setEnabled, requestPort, pair, cancelPair, setLive, removePhone, readHistory, checkFirmware } = usePhoneBridgeSerial()
 
 /** 携帯に付けた名前 (着信履歴の表と共通)。読めなければ MAC アドレスで出す */
 const names = ref<PhoneCallPhone[]>([])
+watch(enabled, (on) => { if (on) void checkFirmware() }, { immediate: true })
 onMounted(async () => {
   names.value = await listPhoneCalls(1).then(r => r.phones).catch(() => [])
 })
@@ -80,6 +81,8 @@ function onRemove(b: Readonly<PhoneBridge>, mac: string) {
             ESP32 のファームが古いため使えません。<a :href="WRITE_PAGE" target="_blank" rel="noopener" class="underline">書き込みページ</a>で更新してください
           </p>
           <template v-else>
+            <p v-if="b.version" class="text-xs text-gray-400" data-testid="phone-bridge-version">ファームの版 {{ b.version }}</p>
+            <PhoneBridgeFirmwareUpdate :bridge="b" />
             <div class="flex items-center justify-between gap-2">
               <p class="text-xs text-gray-600">{{ statusText(b) }}</p>
               <button

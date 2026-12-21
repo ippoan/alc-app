@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { takeDiagOutbox } from '~/utils/serialDiagLog'
-import { FRAME, PHONE_COMMAND, PhoneFrameParser, encodeFrame, type PhoneFrame } from '~/utils/phone-bridge-frame'
-import { PHONE_HISTORY_INTERVAL_MS, PHONE_HISTORY_QUICK_MS, PHONE_HISTORY_RETRY_MS, PHONE_HISTORY_STALL_MS, PHONE_VERSION_WAIT_MS, type PhoneCallRecord } from '~/composables/usePhoneBridgeSerial'
+import { FRAME, PHONE_COMMAND, PhoneFrameParser, encodeFrame, u32le, type PhoneFrame } from '~/utils/phone-bridge-frame'
+import {
+  PHONE_HISTORY_INTERVAL_MS, PHONE_HISTORY_QUICK_MS, PHONE_HISTORY_RETRY_MS, PHONE_HISTORY_STALL_MS, PHONE_OTA_BOOT_MS, PHONE_OTA_RESEND_MS, PHONE_VERSION_WAIT_MS, type PhoneCallRecord,
+} from '~/composables/usePhoneBridgeSerial'
 
 const CP210X = { usbVendorId: 0x10C4, usbProductId: 0xEA60 }
 const MAC = [2, 0, 0, 0, 0, 0x0A]
@@ -638,6 +640,212 @@ describe('usePhoneBridgeSerial', () => {
       dev.send(0x7F, Uint8Array.of(3)) // 知らない種類は捨てる
       await flush()
       expect(state().callState).toBe('idle')
+    })
+  })
+
+  describe('ファームの更新', () => {
+    const NEW = '20261221-d71dbf0'
+    const IMAGE = Uint8Array.from({ length: 1200 }, (_, i) => i & 0xFF)
+    let manifest: () => Promise<Response>
+    let bin: () => Promise<Response>
+    const ok = (body: Partial<Response>) => async () => ({ ok: true, ...body }) as Response
+    beforeEach(() => {
+      manifest = ok({ json: async () => ({ version: NEW }) })
+      bin = ok({ arrayBuffer: async () => IMAGE.slice().buffer })
+      vi.stubGlobal('fetch', vi.fn((url: string) => url.endsWith('manifest.json') ? manifest() : bin()))
+    })
+    afterEach(() => { vi.unstubAllGlobals() })
+
+    /** 送った OTA_DATA の位置 */
+    const positions = (dev: Dev) => dev.sent.filter(f => f.type === FRAME.OTA_DATA).map(f => new DataView(f.payload.buffer, f.payload.byteOffset).getUint32(0, true))
+    const ota = (dev: Dev, result: number, written = 0) => dev.event(14, result, ...u32le(written))
+    /** 携帯の登録が無い ESP32 (つないだときの読み取りが走らない) */
+    async function ready(opts: Parameters<typeof fakeBridge>[0] = { phones: [] }) {
+      const c = await connected(fakeBridge(opts))
+      await c.bridge.checkFirmware()
+      return c
+    }
+
+    it('★ 版を読み、配布中の版と違うときだけ更新が必要。取れない・同じ・古い版では要らない', async () => {
+      const { bridge, state } = await ready()
+      expect(state()).toMatchObject({ version: '0.1', pendingConfirm: false, firmwareUpdate: null })
+      expect(bridge.latestFirmware.value).toBe(NEW)
+      expect(bridge.needsFirmwareUpdate(state())).toBe(true)
+      expect(fetch).toHaveBeenCalledWith('https://ippoan.github.io/hfp-webrtc-bridge/manifest.json', { cache: 'no-store' })
+      expect(bridge.needsFirmwareUpdate({ ...state(), version: NEW })).toBe(false)
+      expect(bridge.needsFirmwareUpdate({ ...state(), version: null })).toBe(false)
+      expect(bridge.needsFirmwareUpdate({ ...state(), isOutdated: true })).toBe(false)
+      for (const m of [
+        ok({ ok: false }), ok({ json: async () => ({ version: 1 }) }), ok({ json: async () => ({ version: '' }) }), async () => { throw new Error('offline') },
+      ]) {
+        manifest = m as () => Promise<Response>
+        await bridge.checkFirmware()
+        expect([bridge.latestFirmware.value, bridge.needsFirmwareUpdate(state())]).toEqual([null, false])
+      }
+    })
+
+    it('★ READY → ACK ごとに次 → DONE → 再起動して確定待ちなら確定 → 確定で完了。更新中は履歴を読ませない', async () => {
+      const { bridge, dev, state } = await ready({ phones: [MAC] })
+      dev.event(11, 0, 0, 0, ...MAC, 0) // つないだときの読み取りを終える
+      await flush()
+      const { key } = state()
+      const p = bridge.updateFirmware(key)
+      expect(state().firmwareUpdate).toEqual({ state: 'sending', percent: 0, message: '' })
+      void bridge.updateFirmware(key) // 2 度押しても 1 回
+      await p
+      await flush()
+      const begins = dev.sent.filter(f => f.payload[0] === PHONE_COMMAND.OTA_BEGIN && f.type === FRAME.COMMAND)
+      expect(begins.map(f => [...f.payload])).toEqual([[PHONE_COMMAND.OTA_BEGIN, 0xB0, 0x04, 0, 0]])
+      expect(bridge.readHistory(key, null)).toBe('busy')
+      ota(dev, 0)
+      await flush()
+      expect(positions(dev)).toEqual([0])
+      ota(dev, 1, 508)
+      await flush()
+      expect(state().firmwareUpdate).toMatchObject({ state: 'sending', percent: 42 })
+      ota(dev, 1, 1016)
+      await flush()
+      expect(positions(dev)).toEqual([0, 508, 1016])
+      expect(dev.sent.filter(f => f.type === FRAME.OTA_DATA).at(-1)!.payload.subarray(4)).toEqual(IMAGE.subarray(1016))
+      ota(dev, 2, 1200)
+      await flush()
+      expect(state().firmwareUpdate).toMatchObject({ state: 'confirming', percent: 100 })
+      ota(dev, 1, 1200) // 再起動待ちの間の OTA は見ない
+      // 再起動: ふつうの起動と同じく白紙に戻し、確定させる
+      dev.event(15, 1, ...ascii(NEW))
+      await flush()
+      expect(state()).toMatchObject({ version: NEW, pendingConfirm: true, isPhoneConnected: false })
+      expect(dev.commands().at(-1)).toBe(PHONE_COMMAND.OTA_CONFIRM)
+      dev.event(1, ...MAC)
+      dev.event(15, 1, ...ascii(NEW)) // 確定の返事がまだ確定待ち: 送り直す (つながりは消さない)
+      await flush()
+      expect(dev.commands().filter(c => c === PHONE_COMMAND.OTA_CONFIRM)).toHaveLength(2)
+      expect(state().isPhoneConnected).toBe(true)
+      dev.event(15, 0, ...ascii(NEW))
+      await flush()
+      expect(state()).toMatchObject({ version: NEW, pendingConfirm: false, isPhoneConnected: true, firmwareUpdate: { state: 'done', percent: 100, message: '更新しました' } })
+      expect(bridge.needsFirmwareUpdate(state())).toBe(false)
+      ota(dev, 1, 0) // 終わった後の OTA は見ない
+      await flush(PHONE_OTA_RESEND_MS * 10)
+      expect(dev.commands().filter(c => c === PHONE_COMMAND.OTA_CONFIRM)).toHaveLength(2)
+      expect(bridge.readHistory(key, null)).toBe('reading')
+      expect(takeDiagOutbox().join('\n')).toContain(`ota begin 0.1 -> ${NEW} size=1200`)
+    })
+
+    it('★ ACK の書けたバイト数が戻ったら、そこから送り直す', async () => {
+      const { bridge, dev, state } = await ready()
+      await bridge.updateFirmware(state().key)
+      ota(dev, 0)
+      await flush()
+      ota(dev, 1, 508)
+      await flush()
+      ota(dev, 1, 0)
+      await flush()
+      expect(positions(dev)).toEqual([0, 508, 0])
+      expect(state().firmwareUpdate).toMatchObject({ state: 'sending', percent: 0 })
+    })
+
+    it('★ 3 秒返事が無ければ同じものを送り直し、同じ位置で 5 回送って進まなければ止める', async () => {
+      const { bridge, dev, state } = await ready()
+      await bridge.updateFirmware(state().key)
+      await flush(PHONE_OTA_RESEND_MS) // OTA_BEGIN も送り直す
+      expect(dev.commands().filter(c => c === PHONE_COMMAND.OTA_BEGIN)).toHaveLength(2)
+      ota(dev, 0)
+      await flush()
+      await flush(PHONE_OTA_RESEND_MS * 4)
+      expect(positions(dev)).toEqual([0, 0, 0, 0, 0])
+      ota(dev, 1, 508)
+      await flush()
+      ota(dev, 1, 508) // 進まない返事も 1 回に数える
+      await flush(PHONE_OTA_RESEND_MS * 3)
+      expect(state().firmwareUpdate?.state).toBe('sending')
+      await flush(PHONE_OTA_RESEND_MS)
+      expect(positions(dev).slice(5)).toEqual([508, 508, 508, 508, 508])
+      expect(state().firmwareUpdate).toEqual({ state: 'failed', percent: 42, message: 'ESP32 から返事がありませんでした' })
+      await flush(PHONE_OTA_RESEND_MS * 5)
+      expect(positions(dev)).toHaveLength(10)
+    })
+
+    it('★ BUSY などの失敗で止め、もう一度押せる', async () => {
+      const { bridge, dev, state } = await ready()
+      await bridge.updateFirmware(state().key)
+      ota(dev, 0x81)
+      await flush()
+      expect(state().firmwareUpdate).toMatchObject({ state: 'failed', message: expect.stringContaining('通話中') })
+      expect(bridge.readHistory(state().key, null)).toBe('none')
+      await flush(PHONE_OTA_RESEND_MS * 2)
+      expect(dev.commands().filter(c => c === PHONE_COMMAND.OTA_BEGIN)).toHaveLength(1)
+      await bridge.updateFirmware(state().key)
+      expect(dev.commands().filter(c => c === PHONE_COMMAND.OTA_BEGIN)).toHaveLength(2)
+      ota(dev, 0)
+      await flush()
+      ota(dev, 0x83, 508)
+      await flush()
+      expect(state().firmwareUpdate).toMatchObject({ state: 'failed', message: expect.stringContaining('別の機種') })
+    })
+
+    it('★ 再起動の後に元の版が返ったら失敗。版を名乗らないまま 30 秒たっても失敗', async () => {
+      const { bridge, dev, state } = await ready()
+      const done = async () => {
+        await bridge.updateFirmware(state().key)
+        ota(dev, 0)
+        await flush()
+        ota(dev, 2, 1200)
+        await flush()
+      }
+      await done()
+      dev.event(15, 0, ...ascii('0.1'))
+      await flush()
+      expect(state().firmwareUpdate).toMatchObject({ state: 'failed', message: expect.stringContaining('元の版に戻りました') })
+      expect(dev.commands()).not.toContain(PHONE_COMMAND.OTA_CONFIRM)
+      await done()
+      await flush(PHONE_OTA_BOOT_MS)
+      expect(state().firmwareUpdate).toMatchObject({ state: 'failed', message: expect.stringContaining('起動しませんでした') })
+    })
+
+    it('★ 着信中・通話中・読み取り中は始めない。取っている間に鳴っても始めない', async () => {
+      const { bridge, dev, state } = await ready({ phones: [MAC] })
+      const { key } = state()
+      expect(state().isReading).toBe(true)
+      await bridge.updateFirmware(key)
+      expect(state().firmwareUpdate).toMatchObject({ state: 'failed', message: expect.stringContaining('着信中') })
+      dev.event(11, 0, 0, 0, ...MAC, 0)
+      await flush()
+      let release!: () => void
+      const held = manifest
+      manifest = () => new Promise(resolve => { release = () => resolve(held()) })
+      const p = bridge.updateFirmware(key)
+      dev.event(3, ...MAC)
+      await flush()
+      release()
+      await p
+      expect(state().firmwareUpdate).toMatchObject({ state: 'failed', message: expect.stringContaining('着信中') })
+      dev.event(6)
+      await flush()
+      expect(dev.commands()).not.toContain(PHONE_COMMAND.OTA_BEGIN)
+      await bridge.updateFirmware(99) // 無い ESP32
+    })
+
+    it('ファームを取れなければ始めない。抜かれたら失敗で終わる', async () => {
+      const { bridge, dev, state } = await ready()
+      const { key } = state()
+      for (const b of [ok({ ok: false }), ok({ arrayBuffer: async () => new ArrayBuffer(0) }), async () => { throw new Error('offline') }]) {
+        bin = b as () => Promise<Response>
+        await bridge.updateFirmware(key)
+        expect(state().firmwareUpdate).toMatchObject({ state: 'failed', message: expect.stringContaining('取得できませんでした') })
+      }
+      manifest = ok({ ok: false })
+      bin = ok({ arrayBuffer: async () => IMAGE.slice().buffer })
+      await bridge.updateFirmware(key)
+      expect(state().firmwareUpdate).toMatchObject({ state: 'failed', message: expect.stringContaining('取得できませんでした') })
+      expect(dev.commands()).not.toContain(PHONE_COMMAND.OTA_BEGIN)
+      manifest = ok({ json: async () => ({ version: NEW }) })
+      await bridge.updateFirmware(key)
+      const s = state()
+      dev.unplug()
+      await flush()
+      expect(s.firmwareUpdate).toMatchObject({ state: 'failed', message: 'ESP32 が外れました' })
+      expect(bridge.bridges.value).toHaveLength(0)
     })
   })
 })

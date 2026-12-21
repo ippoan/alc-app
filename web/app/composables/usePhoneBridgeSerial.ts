@@ -37,11 +37,19 @@
  * 着信 1 件ごとに、鳴り始め・番号が分かった・出た・終わったのたびに `onCall` へ渡す (`usePhoneCallRecorder` がサーバーへ残す)。
  * 番号は鳴っている間に何度も届くので 1 件にまとめる。通話中の割り込みの着信は番号も終わりも届かないので、鳴り始めだけの
  * 別の 1 件にする。かけた通話 (着信なしの通話) は記録しない。イベントに時刻は無いので、受けた PC の時刻を使う。
+ *
+ * ## ファームの更新 (`updateFirmware`)
+ *
+ * 配布中の版 (書き込みページの `manifest.json`) と ESP32 の版 (VERSION) が違えば、このポートのまま書き込む
+ * (hfp-webrtc-bridge の `docs/PROTOCOL.md`「ファームの更新」)。OTA_BEGIN → OTA_DATA を ACK ごとに 1 つ (3 秒返事が無ければ
+ * 送り直す) → DONE → ESP32 が再起動して確定待ちの版を名乗ったら OTA_CONFIRM。確定しないと 10 分か再起動で元の版に戻るので、
+ * 確定までポートは閉じない。更新の再起動で届く VERSION も、ふつうの起動と同じくつながりと読み取りを白紙に戻す。
  */
 import { BLE_GW_DEVICES, ARBITRATED_VID } from '~/composables/useSerialArbiter'
 import { onPortConnected } from '~/composables/useSerialDeviceManager'
 import {
-  FRAME, PHONE_COMMAND, PHONE_EVENT, PHONE_STATUS, PhoneFrameParser, PHONE_HISTORY_BUSY, encodeFrame, macBytes, readHistory, readMac, readMacs, readNumber,
+  FRAME, PHONE_COMMAND, PHONE_EVENT, PHONE_OTA, PHONE_STATUS, PhoneFrameParser, PHONE_HISTORY_BUSY, encodeFrame, macBytes, otaChunk, otaErrorText, readHistory, readMac, readMacs, readNumber,
+  readOta, readVersion, u32le,
   type PhoneFrame, type PhoneHistoryItem,
 } from '~/utils/phone-bridge-frame'
 import { appendDiag } from '~/utils/serialDiagLog'
@@ -70,6 +78,16 @@ export const PHONE_HISTORY_QUICK_MS = 10_000
 export const PHONE_HISTORY_RETRY_MS = 3000
 /** 版の返事を待つ時間。返事が無ければ、履歴の形が違う古い版 */
 export const PHONE_VERSION_WAIT_MS = 3000
+/** 配布中のファーム (書き込みページ。CORS が開いている) */
+export const PHONE_FIRMWARE_BASE = 'https://ippoan.github.io/hfp-webrtc-bridge/'
+/** 配布中の版を取り直す間隔 */
+export const PHONE_FIRMWARE_CHECK_MS = 60 * 60_000
+/** OTA の返事を待つ時間。過ぎたら同じものを送り直す */
+export const PHONE_OTA_RESEND_MS = 3000
+/** 同じ位置で送るのをこれだけ繰り返して進まなければ止める */
+export const PHONE_OTA_TRIES = 5
+/** DONE の後、再起動して版を名乗るまで待つ時間 */
+export const PHONE_OTA_BOOT_MS = 30_000
 /** ESP32 1 台に登録できる携帯の数 */
 export const PHONE_MAX = 15
 /** 返す声をためる量。これだけたまってから返し始め (40 ms)、あふれた分 (200 ms 超) は古い方から捨てる */
@@ -94,6 +112,13 @@ export interface PhoneCallRecord {
 /** 履歴の読み取りの進み具合 (`left` = 残りの台数、`failed` = 読めなかった台数) */
 export type PhoneReadProgress = { state: 'reading', left: number } | { state: 'done' | 'failed' | 'busy', failed: number }
 
+/** ファームの更新の進み具合 (`percent` は送れた割合) */
+export interface PhoneFirmwareUpdate {
+  state: 'sending' | 'confirming' | 'done' | 'failed'
+  percent: number
+  message: string
+}
+
 /** つながっている ESP32 1 台 */
 export interface PhoneBridge {
   key: number
@@ -103,6 +128,12 @@ export interface PhoneBridge {
   liveMac: string | null
   /** 版の返事が無い = 仕様の違う古い版。履歴を読めない */
   isOutdated: boolean
+  /** ファームの版 (まだ分からなければ null) */
+  version: string | null
+  /** 更新した版がまだ確定していない (確定しないと元の版に戻る) */
+  pendingConfirm: boolean
+  /** ファームの更新の進み具合 (更新していなければ null) */
+  firmwareUpdate: PhoneFirmwareUpdate | null
   /** 携帯の中の履歴を読んでいる */
   isReading: boolean
   /** 携帯ごとの最後の読み取りの結果 (`code` 0 = 成功。ほかは ESP-IDF の `esp_pbac_status_t`。`auto` = 頼まれずに読んだ) */
@@ -143,13 +174,31 @@ interface Session {
   /** つないでから 1 度でも履歴を読ませたか */
   hasRead: boolean
   versionTimer: ReturnType<typeof setTimeout> | undefined
+  /** ファームの更新中だけ */
+  ota: Ota | null
   down: Uint8Array
   downPlaying: boolean
   rxSeq: number | null
   lostFrames: number
 }
 
+interface Ota {
+  image: Uint8Array
+  /** 書き込む版 (manifest の version) */
+  version: string
+  /** 送るところ = ESP32 が書けたと言ったバイト数 */
+  pos: number
+  /** 今の位置で送った回数 */
+  tries: number
+  /** 再送の時計 (DONE の後は再起動を待つ時計) */
+  timer: ReturnType<typeof setTimeout> | undefined
+  /** `begin` = READY 待ち・`data` = ACK 待ち・`boot` = 再起動待ち・`confirm` = 確定の返事待ち */
+  phase: 'begin' | 'data' | 'boot' | 'confirm'
+}
+
 const enabled = ref(false)
+/** 配布中のファームの版 (取れなければ null) */
+const latestFirmware = ref<string | null>(null)
 const bridges = ref<PhoneBridge[]>([])
 const sessions = new Map<number, Session>()
 const passedOver = new Map<SerialPort, number>()
@@ -279,8 +328,11 @@ function handleEvent(s: Session, payload: Uint8Array): void {
       requestHistory(s, readMac(body))
       break
     case PHONE_EVENT.VERSION:
-      handleVersion(s)
+      handleVersion(s, body)
       break
+    case PHONE_EVENT.OTA:
+      handleOta(s, body)
+      return
   }
   log(state.key, `event ${payload[0]}`)
 }
@@ -300,20 +352,145 @@ function handleStatus(s: Session, body: Uint8Array): void {
 
 /**
  * 版の返事。**聞いていないのに届いたら ESP32 が起動し直した**ので、つながりと読み取りを白紙に戻す
- * (つなぎっぱなしにする携帯も ESP32 は忘れている)
+ * (つなぎっぱなしにする携帯も ESP32 は忘れている)。更新中なら、確かめて確定させる ({@link confirmOta})
  */
-function handleVersion(s: Session): void {
+function handleVersion(s: Session, body: Uint8Array): void {
+  const { version, pendingConfirm } = readVersion(body)
   if (s.versionTimer) {
     clearTimeout(s.versionTimer)
     s.versionTimer = undefined
   }
-  else {
+  else if (s.ota?.phase !== 'confirm') {
     s.state.isPhoneConnected = false
     finish(s, false)
     if (s.state.isReading) endRead(s, 'failed')
   }
   s.state.isOutdated = false
+  s.state.version = version
+  s.state.pendingConfirm = pendingConfirm
+  log(s.state.key, `version ${version}${pendingConfirm ? ' pending' : ''}`)
+  if (s.ota?.phase === 'boot' || s.ota?.phase === 'confirm') confirmOta(s, s.ota, version, pendingConfirm)
   connectLive(s)
+}
+
+/** OTA の命令・データを送り、返事が無ければ同じものを送り直す。同じ位置で {@link PHONE_OTA_TRIES} 回送って進まなければ止める */
+function sendOta(s: Session, ota: Ota, type: number, payload: Uint8Array): void {
+  ota.tries += 1
+  if (ota.tries > PHONE_OTA_TRIES) return failOta(s, 'ESP32 から返事がありませんでした')
+  clearTimeout(ota.timer)
+  ota.timer = setTimeout(() => sendOta(s, ota, type, payload), PHONE_OTA_RESEND_MS)
+  void s.send(type, payload)
+}
+
+function sendChunk(s: Session, ota: Ota): void {
+  ota.phase = 'data'
+  sendOta(s, ota, FRAME.OTA_DATA, otaChunk(ota.image, ota.pos))
+}
+
+function progress(s: Session, state: PhoneFirmwareUpdate['state'], percent: number, message = ''): void {
+  s.state.firmwareUpdate = { state, percent, message }
+}
+
+/** 更新を始めてから終わるまで (ファームを取っている間も) */
+const isUpdating = (s: Session) => s.state.firmwareUpdate?.state === 'sending' || s.state.firmwareUpdate?.state === 'confirming'
+
+function endOta(s: Session): void {
+  clearTimeout(s.ota?.timer)
+  s.ota = null
+}
+
+function failOta(s: Session, message: string): void {
+  log(s.state.key, `ota failed: ${message}`)
+  progress(s, 'failed', s.state.firmwareUpdate!.percent, message)
+  endOta(s)
+}
+
+/** OTA の返事: 結果と、ESP32 が書けたバイト数 */
+function handleOta(s: Session, body: Uint8Array): void {
+  const ota = s.ota
+  if (!ota || ota.phase === 'boot' || ota.phase === 'confirm') return
+  const { result, written } = readOta(body)
+  if (result >= PHONE_OTA.SIZE) return failOta(s, otaErrorText(result))
+  if (result === PHONE_OTA.DONE) {
+    log(s.state.key, 'ota done')
+    progress(s, 'confirming', 100)
+    ota.phase = 'boot'
+    clearTimeout(ota.timer)
+    ota.timer = setTimeout(() => failOta(s, 'ESP32 が新しい版で起動しませんでした'), PHONE_OTA_BOOT_MS)
+    return
+  }
+  // READY・ACK: 書けたところから続ける (返事が届かず送り直した分は、ESP32 が今の位置を教えてくれる)
+  if (result === PHONE_OTA.READY || written !== ota.pos) ota.tries = 0
+  ota.pos = Math.min(written, ota.image.length)
+  progress(s, 'sending', Math.floor(ota.pos * 100 / ota.image.length))
+  sendChunk(s, ota)
+}
+
+/** 再起動の後の版: 書いた版で確定待ちなら確定させ、確定したら終わり。元の版なら失敗 */
+function confirmOta(s: Session, ota: Ota, version: string | null, pendingConfirm: boolean): void {
+  if (version !== ota.version) return failOta(s, '新しい版で起動できず、元の版に戻りました。もう一度押してください')
+  if (!pendingConfirm) {
+    log(s.state.key, 'ota confirmed')
+    progress(s, 'done', 100, '更新しました')
+    return endOta(s)
+  }
+  if (ota.phase === 'boot') {
+    ota.phase = 'confirm'
+    ota.tries = 0
+  }
+  sendOta(s, ota, FRAME.COMMAND, Uint8Array.of(PHONE_COMMAND.OTA_CONFIRM))
+}
+
+/** 配布中のファームの版。取れなければ null */
+async function fetchFirmwareVersion(): Promise<string | null> {
+  try {
+    const res = await fetch(`${PHONE_FIRMWARE_BASE}manifest.json`, { cache: 'no-store' })
+    const version = res.ok ? (await res.json() as { version?: unknown }).version : null
+    return typeof version === 'string' && version ? version : null
+  }
+  catch {
+    return null
+  }
+}
+
+/** 配布中の版を取り直す (取れなければ「更新が必要」を出さない) */
+async function checkFirmware(): Promise<void> {
+  latestFirmware.value = await fetchFirmwareVersion()
+}
+
+/** 更新が必要: 版が分かっていて配布中の版と違う (版に答えない古い版は書き込みページで更新する) */
+function needsFirmwareUpdate(b: Readonly<PhoneBridge>): boolean {
+  return !!b.version && !!latestFirmware.value && b.version !== latestFirmware.value && !b.isOutdated
+}
+
+/**
+ * ESP32 のファームを配布中の版に書き換える。着信中・通話中・読み取り中・更新中は始めない。
+ * 進み具合は `firmwareUpdate` に出す
+ */
+async function updateFirmware(key: number): Promise<void> {
+  const s = sessions.get(key)
+  if (!s || isUpdating(s)) return
+  if (s.state.callState !== 'idle' || s.state.isReading) {
+    progress(s, 'failed', 0, '着信中・通話中・履歴の読み取り中は更新できません。少し待ってからもう一度押してください')
+    return
+  }
+  progress(s, 'sending', 0)
+  const version = await fetchFirmwareVersion()
+  let image: Uint8Array | null = null
+  try {
+    const res = await fetch(`${PHONE_FIRMWARE_BASE}hfp_bridge.bin`, { cache: 'no-store' })
+    if (res.ok) image = new Uint8Array(await res.arrayBuffer())
+  }
+  catch { /* 下で失敗にする */ }
+  if (!version || !image?.length) return failOta(s, '新しいファームを取得できませんでした。ネットワークを確かめてください')
+  // 取っている間に着信・抜かれた
+  if (!sessions.has(key) || s.state.callState !== 'idle' || s.state.isReading) {
+    return failOta(s, '着信中・通話中・履歴の読み取り中は更新できません。少し待ってからもう一度押してください')
+  }
+  log(key, `ota begin ${s.state.version} -> ${version} size=${image.length}`)
+  const ota: Ota = { image, version, pos: 0, tries: 0, timer: undefined, phase: 'begin' }
+  s.ota = ota
+  sendOta(s, ota, FRAME.COMMAND, Uint8Array.of(PHONE_COMMAND.OTA_BEGIN, ...u32le(image.length)))
 }
 
 /** 選んである携帯とつなぐ。もうつながっていれば何もしない */
@@ -332,7 +509,8 @@ function requestHistory(s: Session, mac: string | null, auto = true): 'reading' 
   const { state } = s
   if (state.isOutdated || (mac ? !state.phones.includes(mac) : state.phones.length === 0)) return 'none'
   if (state.isReading) return 'reading'
-  if (state.callState !== 'idle') return 'busy'
+  // ファームの更新中は読ませない (ESP32 は更新を BUSY で断る・再起動する)
+  if (state.callState !== 'idle' || isUpdating(s)) return 'busy'
   s.history = []
   s.readOk = s.readFailed = 0
   s.retry = []
@@ -449,7 +627,7 @@ async function tryOpen(port: SerialPort): Promise<void> {
   const session: Session = {
     // 画面に出す状態。確かめている間の知らせ (つながっている携帯など) も取りこぼさないよう、先に作っておく
     state: reactive<PhoneBridge>({
-      key, phones: [], liveMac: null, isOutdated: false, isReading: false, results: {}, phoneMac: null, isPhoneConnected: false, isPairing: false, callState: 'idle', callerId: null, isAudioOn: false,
+      key, phones: [], liveMac: null, isOutdated: false, version: null, pendingConfirm: false, firmwareUpdate: null, isReading: false, results: {}, phoneMac: null, isPhoneConnected: false, isPairing: false, callState: 'idle', callerId: null, isAudioOn: false,
     }),
     port,
     async send(type, payload) {
@@ -478,6 +656,7 @@ async function tryOpen(port: SerialPort): Promise<void> {
     retryTimer: undefined,
     hasRead: false,
     versionTimer: undefined,
+    ota: null,
     down: new Uint8Array(0),
     downPlaying: false,
     rxSeq: null,
@@ -554,6 +733,7 @@ function drop(s: Session): void {
   finish(s, false)
   clearTimeout(s.versionTimer)
   if (s.state.isReading) endRead(s, 'failed')
+  if (s.ota) failOta(s, 'ESP32 が外れました')
 }
 
 function scheduleScan(delay = PHONE_BRIDGE_RETRY_MS): void {
@@ -680,6 +860,11 @@ export function usePhoneBridgeSerial() {
   return {
     isSupported: isWebSerialSupported(),
     enabled: readonly(enabled),
+    /** 配布中のファームの版 (取れなければ null) */
+    latestFirmware: readonly(latestFirmware),
+    checkFirmware,
+    needsFirmwareUpdate,
+    updateFirmware,
     /** つながっている ESP32 (挿した順) */
     bridges: computed<readonly Readonly<PhoneBridge>[]>(() => bridges.value),
     start,

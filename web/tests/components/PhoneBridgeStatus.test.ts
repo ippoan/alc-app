@@ -9,11 +9,15 @@ const MAC = '02:00:00:00:00:0a'
 const MAC2 = '02:00:00:00:00:0b'
 const bridge = (extra = {}) => ({
   key: 1, phones: [MAC], liveMac: null as string | null, isOutdated: false, isReading: false, results: {} as Record<string, { code: number, count: number, at: string, auto: boolean }>, phoneMac: null as string | null,
-  isPhoneConnected: false, isPairing: false, callState: 'idle', callerId: null, isAudioOn: false, ...extra,
+  isPhoneConnected: false, isPairing: false, callState: 'idle', callerId: null, isAudioOn: false,
+  version: '0.1' as string | null, pendingConfirm: false, firmwareUpdate: null as { state: string, percent: number, message: string } | null, ...extra,
 })
 const serial = {
   enabled: ref(false), bridges: ref<ReturnType<typeof bridge>[]>([]), setEnabled: vi.fn(), requestPort: vi.fn(),
   pair: vi.fn(), cancelPair: vi.fn(), setLive: vi.fn(), removePhone: vi.fn(), readHistory: vi.fn(),
+  latestFirmware: ref<string | null>(null), checkFirmware: vi.fn(), updateFirmware: vi.fn(),
+  /** 本物と同じ判定 */
+  needsFirmwareUpdate: (b: ReturnType<typeof bridge>) => !!b.version && !!serial.latestFirmware.value && b.version !== serial.latestFirmware.value && !b.isOutdated,
 }
 const status = { audioBlocked: ref(true), error: ref<string | null>('音声を用意できませんでした') }
 const { list, setName } = vi.hoisted(() => ({ list: vi.fn(), setName: vi.fn() }))
@@ -25,6 +29,7 @@ describe('携帯の橋渡しの表示と設定', () => {
   const ask = vi.fn(() => true)
   beforeEach(() => {
     vi.clearAllMocks()
+    serial.latestFirmware.value = null
     list.mockResolvedValue({ calls: [], phones: [{ phone_mac: MAC, name: '本社の携帯' }] })
     vi.stubGlobal('confirm', ask)
   })
@@ -140,5 +145,80 @@ describe('携帯の橋渡しの表示と設定', () => {
     await w.find('[data-testid="phone-bridge-enabled"]').setValue(false)
     expect(serial.setEnabled).toHaveBeenCalledWith(false)
     w.unmount()
+  })
+
+  describe('ファームの更新', () => {
+    const NEW = '20261221-d71dbf0'
+    const buttons = (w: { findAll: (s: string) => { attributes: (n: string) => string | undefined }[] }) =>
+      w.findAll('[data-testid="phone-bridge-firmware-update"]').map(b => b.attributes('disabled') !== undefined)
+
+    it('★ 点呼受付: 版が配布中と違う ESP32 だけにボタン。同じ・不明・古い版・取れないなら出さない。通話中は押せない', async () => {
+      vi.useFakeTimers()
+      serial.enabled.value = false
+      serial.bridges.value = [bridge()]
+      const w = await mountSuspended(PhoneBridgeStatus)
+      expect(serial.checkFirmware).not.toHaveBeenCalled()
+      serial.enabled.value = true
+      await nextTick()
+      expect(serial.checkFirmware).toHaveBeenCalledTimes(1)
+      // 配布中の版が取れていない
+      expect(buttons(w)).toEqual([])
+      serial.latestFirmware.value = NEW
+      serial.bridges.value = [bridge({ version: NEW }), bridge({ key: 2, version: null }), bridge({ key: 3, isOutdated: true })]
+      await nextTick()
+      expect(buttons(w)).toEqual([])
+      serial.bridges.value = [bridge(), bridge({ key: 2, callState: 'active' }), bridge({ key: 3, isReading: true })]
+      await nextTick()
+      expect(buttons(w)).toEqual([false, true, true])
+      expect(w.text()).toContain('更新中 (30 秒ほど) は着信を受けられません')
+      // 1 時間ごとに取り直す (使わない設定のあいだは取らない)
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(serial.checkFirmware).toHaveBeenCalledTimes(2)
+      serial.enabled.value = false
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(serial.checkFirmware).toHaveBeenCalledTimes(2)
+      w.unmount()
+      vi.useRealTimers()
+    })
+
+    it('★ 押すと確かめてから更新し、進み具合・結果を出す', async () => {
+      serial.enabled.value = true
+      serial.latestFirmware.value = NEW
+      serial.bridges.value = [bridge()]
+      const w = await mountSuspended(PhoneBridgeStatus)
+      const show = async (firmwareUpdate: ReturnType<typeof bridge>['firmwareUpdate'], version = '0.1') => {
+        serial.bridges.value = [bridge({ firmwareUpdate, version })]
+        await nextTick()
+        return [w.find('[data-testid="phone-bridge-firmware-progress"]').text(), buttons(w).length]
+      }
+      ask.mockReturnValueOnce(false)
+      await w.find('[data-testid="phone-bridge-firmware-update"]').trigger('click')
+      expect(serial.updateFirmware).not.toHaveBeenCalled()
+      await w.find('[data-testid="phone-bridge-firmware-update"]').trigger('click')
+      expect(ask).toHaveBeenLastCalledWith(expect.stringContaining('30 秒ほど着信を受けられません'))
+      expect(serial.updateFirmware).toHaveBeenCalledWith(1)
+      expect(await show({ state: 'sending', percent: 42, message: '' })).toEqual([expect.stringContaining('42%'), 0])
+      expect(await show({ state: 'confirming', percent: 100, message: '' })).toEqual([expect.stringContaining('確かめています'), 0])
+      expect(await show({ state: 'failed', percent: 42, message: 'ESP32 から返事がありませんでした' })).toEqual(['更新できませんでした: ESP32 から返事がありませんでした', 1])
+      expect(await show({ state: 'done', percent: 100, message: '更新しました' }, NEW)).toEqual(['更新しました', 0])
+      w.unmount()
+    })
+
+    it('★ デバイス設定: 各 ESP32 の行に今の版と、同じ条件で同じボタン', async () => {
+      serial.enabled.value = true
+      serial.latestFirmware.value = NEW
+      serial.bridges.value = [bridge(), bridge({ key: 2, version: NEW }), bridge({ key: 3, version: null }), bridge({ key: 4, callState: 'ringing' })]
+      const w = await mountSuspended(PhoneBridgeSettings)
+      await flushPromises()
+      expect(serial.checkFirmware).toHaveBeenCalled()
+      const rows = w.findAll('[data-testid="phone-bridge-row"]')
+      expect(rows.map(r => r.find('[data-testid="phone-bridge-version"]').exists() ? r.find('[data-testid="phone-bridge-version"]').text() : null))
+        .toEqual(['ファームの版 0.1', `ファームの版 ${NEW}`, null, 'ファームの版 0.1'])
+      expect(rows.map(r => buttons(r))).toEqual([[false], [], [], [true]])
+      await rows[0]!.find('[data-testid="phone-bridge-firmware-update"]').trigger('click')
+      expect(serial.updateFirmware).toHaveBeenCalledWith(1)
+      w.unmount()
+    })
   })
 })
