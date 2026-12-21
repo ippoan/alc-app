@@ -1114,10 +1114,10 @@ describe('PhoneCallHistory', () => {
       await mount([call({ ...employee }), call({ ...employee, id: 'c2', started_at: '2026-12-20T06:30:00Z' })])
       expect(ids().map(t => t.replace(/^12\/20/, ''))).toEqual(['新16:03:36', '16:02:00', '115:30:00', '15:00:00', '14:00:00', '13:00:00'])
       expect([1, 3, 4, 5].map(i => cells(i).slice(1))).toEqual([
-        ['架空 太郎(9001)架車両 1 (16:10 の記録)', '始中終', '0.000', '新検知', ''],
-        ['架空 太郎(9001)架空営業所', '始中終', '0.120', '旧検知', ''],
-        ['9001', '始中終', '値なし', '旧検知', ''],
-        ['社員不明架', '始中終', '—', '旧検知', ''],
+        ['架空 太郎(9001)架車両 1 (16:10 の記録)', '始中終×', '0.000', '新検知', ''],
+        ['架空 太郎(9001)架空営業所', '始中終×', '0.120', '旧検知', ''],
+        ['9001', '始中終×', '値なし', '旧検知', ''],
+        ['社員不明架', '始中終×', '—', '旧検知', ''],
       ])
       expect(rows().map(r => r.find('[data-testid="phone-measure-alcohol"]')).map(a => a.exists() && a.classes().includes('text-red-600'))).toEqual([false, false, false, true, true, false])
       expect(rows()[5]!.find('[data-testid="phone-measure-alcohol"]').attributes('title')).toContain('旧検知機の PC')

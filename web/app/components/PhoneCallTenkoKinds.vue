@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 着信か検知器の測定 1 件の「始業・中間・終業」の印 (「始」「中」「終」のボタン)。押したらその場で保存し、残ったら `saved` を出す (呼ぶ側が一覧を読み直す)。
+ * 着信か検知器の測定 1 件の「始業・中間・終業」と「点呼簿に登録しない」の印 (「始」「中」「終」「×」のボタン)。押したらその場で保存し、残ったら `saved` を出す (呼ぶ側が一覧を読み直す)。
  * 測定の行では、保存のしかたを `save` で渡す。
  * 印は 1 件に 1 つ: 付いていない印を押すとそれだけに入れ替わり、付いている印を押すと外れる。
  * 前から 2 つ以上付いている着信はそのまま見せ、どれかを押したときに、押した印だけにする (外さない)。
@@ -13,7 +13,10 @@ import { isMeasure, type MeasureRow } from '~/utils/measure-rows'
 const props = defineProps<{ call: PhoneCall | MeasureRow, save?: (row: MeasureRow, kinds: PhoneCallTenkoKind[]) => Promise<void> }>()
 const emit = defineEmits<{ saved: [] }>()
 
-const KINDS: { key: PhoneCallTenkoKind, label: string }[] = [{ key: 'pre', label: '始業' }, { key: 'mid', label: '中間' }, { key: 'post', label: '終業' }]
+const KINDS: { key: PhoneCallTenkoKind, label: string, mark: string }[] = [
+  { key: 'pre', label: '始業', mark: '始' }, { key: 'mid', label: '中間', mark: '中' }, { key: 'post', label: '終業', mark: '終' },
+  { key: 'skip', label: '点呼簿に登録しない', mark: '×' },
+]
 
 /** 押した後の印。保存の後も、読み直した着信が届くまではこれを出す */
 const pressed = ref<PhoneCallTenkoKind[] | null>(null)
@@ -71,7 +74,7 @@ defineExpose({ press })
         :disabled="saving"
         :data-testid="`phone-kind-${k.key}`"
         @click="toggle(kinds, k.key)"
-      >{{ k.label[0] }}</button>
+      >{{ k.mark }}</button>
     </div>
     <p v-if="error" class="text-red-700" data-testid="phone-kind-error">{{ error }}</p>
   </div>
