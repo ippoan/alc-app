@@ -137,10 +137,12 @@ const initApiSpy = vi.hoisted(() => vi.fn())
 // 時点でだけ呼ばれていること / 未確定とキオスクでは呼ばれないことを固定する
 const setBpStationJwtGetterSpy = vi.hoisted(() => vi.fn())
 
+const { claimSpy } = vi.hoisted(() => ({ claimSpy: vi.fn(async (_req: unknown) => ({ message: '登録できない (テスト)' })) }))
 vi.mock('~/utils/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/utils/api')>()
   return {
     ...actual,
+    claimDeviceRegistration: claimSpy,
     initApi: (...args: Parameters<typeof actual.initApi>) => {
       initApiSpy(...args)
       return actual.initApi(...args)
@@ -2613,5 +2615,71 @@ describe('pages/index — 旧検知機のフォルダを設定した PC (Refs ip
     await wrapper.vm.$nextTick()
     expect(host().exists()).toBe(false)
     wrapper.unmount()
+  })
+})
+
+describe('pages/index — 携帯で QR を読んで PC とペアリングする (Refs ippoan/alc-app#1228)', () => {
+  let wrapper: VueWrapper | null = null
+  const pairBluetooth = vi.fn()
+  const ADDRESS = 'AA:BB:CC:00:11:22'
+  const URL_ = `https://alc.ippoan.org/bt-pair?a=${ADDRESS}&n=PC`
+  const emit = async (type: string, detail: unknown) => {
+    window.dispatchEvent(new CustomEvent(type, { detail }))
+    await nextTick()
+  }
+  const banner = () => wrapper!.find('[data-testid="bt-pair-result"]')
+
+  beforeEach(async () => {
+    pairBluetooth.mockClear()
+    claimSpy.mockClear()
+    ;(window as any).Android = { pairBluetooth }
+    wrapper = await mountIndex('/?role=driver')
+  })
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    delete (window as any).Android
+  })
+
+  it('★ ペアリング用の QR なら橋を 1 回だけ呼び、様子を出す。端末登録はしない', async () => {
+    await emit('qr-scanned', { value: URL_ })
+    expect(pairBluetooth.mock.calls).toEqual([[ADDRESS]])
+    expect(claimSpy).not.toHaveBeenCalled()
+    await emit('bt-pair-result', { ok: false, state: 'bonding', message: 'アプリの文言' })
+    expect(banner().text()).toContain('携帯の確認を押し、PC の右下の通知も押してください')
+    await emit('bt-pair-result', { ok: false, state: 'failed', message: 'できませんでした' })
+    expect(banner().text()).toContain('できませんでした')
+    expect(banner().classes()).toContain('bg-red-700')
+    // もう一度読む: ペアリング済みなら bonding 無しで終わる
+    await emit('qr-scanned', { value: URL_ })
+    expect(banner().exists()).toBe(false)
+    await emit('bt-pair-result', { ok: true, state: 'bonded', message: 'できました' })
+    expect(banner().classes()).toContain('bg-green-700')
+    await wrapper!.find('[data-testid="bt-pair-close"]').trigger('click')
+    expect(banner().exists()).toBe(false)
+  })
+
+  it('★ 橋の無い古いアプリ・アドレスの形が違う QR では呼ばず、理由を出す', async () => {
+    await emit('qr-scanned', { value: 'https://alc.ippoan.org/bt-pair?a=zz' })
+    expect(banner().text()).toContain('QR を出し直してください')
+    ;(window as any).Android = {}
+    await emit('qr-scanned', { value: URL_ })
+    expect(banner().text()).toContain('アプリを新しくしてください')
+    expect(pairBluetooth).not.toHaveBeenCalled()
+    expect(claimSpy).not.toHaveBeenCalled()
+  })
+
+  it('★ 端末登録の QR は今までどおり。画面を離れたら受けない', async () => {
+    await emit('qr-scanned', { value: 'https://alc.ippoan.org/device-claim?token=T1' })
+    await vi.waitFor(() => expect(claimSpy).toHaveBeenCalledWith(expect.objectContaining({ registration_code: 'T1' })))
+    await emit('qr-scanned', { value: 'CODE2' })
+    await vi.waitFor(() => expect(claimSpy).toHaveBeenLastCalledWith(expect.objectContaining({ registration_code: 'CODE2' })))
+    await emit('qr-scanned', { value: '' })
+    expect(pairBluetooth).not.toHaveBeenCalled()
+    wrapper!.unmount()
+    wrapper = null
+    await emit('qr-scanned', { value: 'CODE3' })
+    await new Promise(r => setTimeout(r, 20))
+    expect(claimSpy).toHaveBeenCalledTimes(2)
   })
 })
