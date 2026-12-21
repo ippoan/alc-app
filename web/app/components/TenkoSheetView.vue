@@ -7,6 +7,7 @@
  * - 行と電話・測定は車両の番号で結び付ける (社員の名前は参考)。当たらなかった物は下の一覧に残す (`~/utils/tenko-sheet`)
  * - 測定 (`useMeasureRows`) は照合してから読む。旧検知機の PC は、照合を押すたびに読むだけで、待たない。つながらなくても、印の付いた測定は
  *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
+ * - 点呼者の欄には、時間帯ごとに選んだ運行管理者の苗字を入れる (「入れる」にチェックがあり、名前を選んだ時間帯だけ。この PC に覚える)
  * - 場所の欄には電話を受けた所の市区町村を入れる (検知器の測定は Excel にだけ「S」)。県名で書く市区町村は、この PC のブラウザに登録する
  * - 始業・中間・終業の欄の電話・測定にも印の切り替えを出し、照合した後に外せる (印を消すと「印なし」へ移る)
  * - 印の付いた電話・測定は「前の日へ」「次の日へ」で載せる点呼簿の日付を移せる (サーバーに残る。「戻す」で着信・測定の日へ)。
@@ -14,14 +15,14 @@
  * - 電話と測定は 60 秒ごとに読み直す。日付を変えたときは、読んである Excel からその日のシートを出す
  */
 import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
-import { listPhoneCalls, savePhoneCall } from '~/utils/api'
+import { getEmployees, listPhoneCalls, savePhoneCall } from '~/utils/api'
 import { alcoholText, isMeasure, type MeasureRow } from '~/utils/measure-rows'
 import { callName } from '~/utils/phone-call-nth'
 import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
-  addPrefecturePlace, addSources, callTime, callsOfKind, entryDate, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
+  addPrefecturePlace, addSources, loadManagerSlots, saveManagerSlots, surname, type ManagerSlot, callTime, callsOfKind, entryDate, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
@@ -78,6 +79,21 @@ const addPlace = () => run('登録しています…', async () => {
   newPlace.value = ''
 })
 const removePlace = (name: string) => run('外しています…', () => setPrefecturePlaces(prefecturePlaces.value.filter(n => n !== name)))
+
+// --- 点呼者の自動入力 ---
+
+const managerSlots = ref<ManagerSlot[]>([])
+/** 選べる運行管理者の苗字 (退職者を除き、同じ苗字は 1 つ) */
+const managerNames = ref<string[]>([])
+const setSlot = (i: number, change: Partial<ManagerSlot>) => run('保存しています…', async () => {
+  const next = managerSlots.value.map((s, n) => n === i ? { ...s, ...change } : s)
+  await saveManagerSlots(next)
+  managerSlots.value = next
+})
+async function loadManagerNames() {
+  const list = await getEmployees('manager-device').catch(() => [])
+  managerNames.value = [...new Set(list.filter(e => e.role.includes('manager') && !e.retire_date).map(e => surname(e.name)))]
+}
 
 // --- 電話 ---
 
@@ -172,7 +188,7 @@ const check = (download: boolean) => run('読み込んでいます…', async ()
   for (const { book, sheets, error } of days.value) {
     // 展開と圧縮の間は画面が止まるので、先に「作っています…」を描かせる
     await new Promise(resolve => setTimeout(resolve, 50))
-    const bytes = fillTenkoBook(book, sheets, matched.value.byKey, prefecturePlaces.value)
+    const bytes = fillTenkoBook(book, sheets, matched.value.byKey, prefecturePlaces.value, managerSlots.value)
     const name = bytes ? filledBookName(book, date.value) : book.name
     const note = bytes ? '' : error || (sheets.length ? '入れる時刻がありません' : 'この日のシートがありません')
     if (bytes) saveBytes(bytes, name, 'xlsx')
@@ -199,7 +215,7 @@ onMounted(() => {
   supported.value = canPickConfigDir()
   if (supported.value) {
     void run('登録を読んでいます…', async () => {
-      [sources.value, prefecturePlaces.value] = await Promise.all([loadSources(), loadPrefecturePlaces()])
+      [sources.value, prefecturePlaces.value, managerSlots.value] = await Promise.all([loadSources(), loadPrefecturePlaces(), loadManagerSlots(), loadManagerNames()])
     })
   }
 })
@@ -245,6 +261,19 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           <span v-if="busy" class="text-gray-500" data-testid="sheet-busy">{{ busy }}</span>
         </div>
         <p class="text-xs text-gray-500">ファイルが 2 つ以上あると、ブラウザが複数のダウンロードの許可を聞くことがあります。「許可」を押してください。</p>
+        <div class="border-t pt-3 space-y-2" data-testid="sheet-managers">
+          <p class="text-xs text-gray-500">点呼者の欄には、点呼の時刻の時間帯の運行管理者の苗字が入ります (「入れる」にチェックがあり、名前を選んだ時間帯だけ)。時間帯は始まりの時刻から、次の時間帯の始まりまでです。</p>
+          <div v-for="(slot, i) in managerSlots" :key="i" class="flex flex-wrap items-center gap-2" data-testid="sheet-manager-slot">
+            <label class="flex items-center gap-1"><input type="checkbox" :checked="slot.on" :disabled="!!busy" data-testid="sheet-manager-on" @change="setSlot(i, { on: ($event.target as HTMLInputElement).checked })">入れる</label>
+            <input type="time" :value="slot.start" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-start" @change="setSlot(i, { start: ($event.target as HTMLInputElement).value })">
+            <span class="text-xs text-gray-500">から</span>
+            <select :value="slot.name" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-name" @change="setSlot(i, { name: ($event.target as HTMLSelectElement).value })">
+              <option value="">(選ばない)</option>
+              <option v-if="slot.name && !managerNames.includes(slot.name)" :value="slot.name">{{ slot.name }}</option>
+              <option v-for="n in managerNames" :key="n" :value="n">{{ n }}</option>
+            </select>
+          </div>
+        </div>
         <div class="border-t pt-3 space-y-2" data-testid="sheet-prefecture-places">
           <p class="text-xs text-gray-500">場所の欄には、電話を受けた所の市区町村が入ります。ここに足した市区町村 (都道府県の名前も可) は、県名で入ります。</p>
           <div class="flex flex-wrap items-center gap-2">
