@@ -49,7 +49,7 @@ describe('TenkoSheetView', () => {
     await flushPromises()
   }
   // 印の切り替えと日付の移動のボタンの字は除く
-  const cells = (i: number) => all('sheet-row')[i]!.findAll('td').map(t => t.text().replace(/始中終|前の日へ次の日へ/g, ''))
+  const cells = (i: number) => all('sheet-row')[i]!.findAll('td').map(t => t.text().replace(/始中終×|前の日へ次の日へ/g, ''))
 
   async function mount(sources: unknown[], calls: PhoneCall[] = []) {
     h.load.mockResolvedValue(sources)
@@ -272,6 +272,14 @@ describe('TenkoSheetView', () => {
     expect(texts('sheet-error')).toEqual(['点呼簿の日付を移せませんでした: 圏外'])
   })
 
+  it('★ 「×」(点呼簿に登録しない) を付けた電話は「印なし」に薄くして残し (外せる)、Excel には入れない', async () => {
+    await mount([book], [at('x', '00:05', { ...onVehicle('1234'), tenko_kinds: ['skip'] }), at('n', '01:05', { ...onVehicle('1234'), tenko_kinds: [] })])
+    await click('sheet-check')
+    expect(all('sheet-unmarked').map(u => [u.attributes('data-skipped'), u.classes().includes('text-gray-400')])).toEqual([['true', true], ['false', false]])
+    expect(cells(0).slice(3, 6)).toEqual(['', '', ''])
+    expect(all('sheet-unmarked')[0]!.find('[data-testid="phone-kind-skip"]').attributes('aria-pressed')).toBe('true')
+  })
+
   it('照合した後は 60 秒ごとと、この PC で着信が残ったときに電話を読み直す', async () => {
     await mount([book])
     vi.advanceTimersByTime(60_000)
@@ -302,8 +310,8 @@ describe('TenkoSheetView', () => {
       await click('sheet-download')
       expect(h.lookup.mock.calls[0]![0]).toMatchObject({ from: '2026-11-29T15:00:00.000Z', to: '2026-12-02T15:00:00.000Z' })
       expect(cells(0)[3]).toBe('08:30架空 次郎旧検知09:05架空 太郎')
-      expect(texts('sheet-unmarked')).toEqual(['13:00 架空 太郎新検知0.120始中終'])
-      expect(texts('sheet-rest-row')).toEqual(['14:00架空 太郎車両が分かりません新検知0.000始中終'])
+      expect(texts('sheet-unmarked')).toEqual(['13:00 架空 太郎新検知0.120始中終×'])
+      expect(texts('sheet-rest-row')).toEqual(['14:00架空 太郎車両が分かりません新検知0.000始中終×'])
       expect(all('sheet-alcohol').map(a => a.classes().includes('text-red-600'))).toEqual([true, false])
       const xml = strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)
       expect(xml).toContain('>08:30・09:05<')

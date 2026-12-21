@@ -225,7 +225,9 @@ onUnmounted(() => clearInterval(timer))
 
 const callsOf = (key: string) => matched.value.byKey.get(key)!
 const placeOf = (c: PhoneCall | MeasureRow) => entryPlace(c, prefecturePlaces.value)
-const unmarked = (list: (PhoneCall | MeasureRow)[]) => list.filter(c => !c.tenko_kinds?.length)
+/** 印なし (「×」= 点呼簿に登録しない だけの物も、外せるよう薄くして出す) */
+const unmarked = (list: (PhoneCall | MeasureRow)[]) => list.filter(c => !c.tenko_kinds?.some(k => k !== 'skip'))
+const isSkipped = (c: PhoneCall | MeasureRow) => !!c.tenko_kinds?.includes('skip')
 const noPosition = computed(() => date.value < shiftJstDate(jstTodayDate(), -POSITION_DAYS))
 
 // 読み込み・作成の途中で新しい版への読み込み直しをさせない
@@ -351,7 +353,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                     </div>
                   </td>
                   <td class="py-2 px-2">
-                    <div v-for="c in unmarked(callsOf(r.key))" :key="c.id" class="flex flex-wrap items-center gap-x-2 text-xs text-amber-700" data-testid="sheet-unmarked">
+                    <div v-for="c in unmarked(callsOf(r.key))" :key="c.id" class="flex flex-wrap items-center gap-x-2 text-xs" :class="isSkipped(c) ? 'text-gray-400' : 'text-amber-700'" :data-skipped="isSkipped(c)" data-testid="sheet-unmarked">
                       {{ callTime(c) }} {{ callName(c) }}<template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>
                       <PhoneCallTenkoKinds :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
                     </div>

@@ -32,7 +32,7 @@ describe('PhoneCallTenkoKinds', () => {
   it('★ 「始」「中」「終」のボタンで、付いているものだけ塗る。元の言葉は title に出す', async () => {
     await mount(call(['mid']))
     expect(buttons().map(b => [b.text(), b.attributes('title'), b.attributes('aria-pressed'), b.classes().includes('bg-blue-600')])).toEqual([
-      ['始', '始業', 'false', false], ['中', '中間', 'true', true], ['終', '終業', 'false', false],
+      ['始', '始業', 'false', false], ['中', '中間', 'true', true], ['終', '終業', 'false', false], ['×', '点呼簿に登録しない', 'false', false],
     ])
   })
 
@@ -41,7 +41,7 @@ describe('PhoneCallTenkoKinds', () => {
       [[], 'mid', ['mid']], [['mid'], 'post', ['post']], [['mid'], 'mid', []],
       [['mid', 'post'], 'post', ['post']], [['mid', 'post'], 'mid', ['mid']], [['mid', 'post'], 'pre', ['pre']],
     ] as [PhoneCallTenkoKind[], PhoneCallTenkoKind, PhoneCallTenkoKind[]][]) {
-      const shown = (on: PhoneCallTenkoKind[]) => (['pre', 'mid', 'post'] as const).map(k => on.includes(k))
+      const shown = (on: PhoneCallTenkoKind[]) => (['pre', 'mid', 'post', 'skip'] as const).map(k => on.includes(k))
       await mount(call(before))
       expect(checked()).toEqual(shown(before))
       await w.find(`[data-testid="phone-kind-${kind}"]`).trigger('click')
@@ -52,25 +52,25 @@ describe('PhoneCallTenkoKinds', () => {
     }
   })
 
-  it('★ 押したらその場で、今の行の値と一緒に保存する。途中は 3 つとも押せず、途中の読み直しでも戻らない', async () => {
+  it('★ 押したらその場で、今の行の値と一緒に保存する。途中はどれも押せず、途中の読み直しでも戻らない', async () => {
     await mount(call(['post']))
-    expect(checked()).toEqual([false, false, true])
+    expect(checked()).toEqual([false, false, true, false])
     let done!: () => void
     h.save.mockReturnValueOnce(new Promise<void>((r) => { done = r }))
     await w.find('[data-testid="phone-kind-pre"]').trigger('click')
     expect(h.save).toHaveBeenCalledWith({ ...values, tenko_kinds: ['pre'] }, 'c1')
-    expect(disabled()).toEqual([true, true, true])
+    expect(disabled()).toEqual([true, true, true, true])
     await w.setProps({ call: call(['post']) })
-    expect(checked()).toEqual([true, false, false])
+    expect(checked()).toEqual([true, false, false, false])
     expect(w.emitted('saved')).toBeUndefined()
     done()
     await flushPromises()
     expect(w.emitted('saved')).toHaveLength(1)
-    expect(disabled()).toEqual([false, false, false])
-    expect(checked()).toEqual([true, false, false])
+    expect(disabled()).toEqual([false, false, false, false])
+    expect(checked()).toEqual([true, false, false, false])
     // 読み直した着信が届いたら、サーバーの値を出す
     await w.setProps({ call: call(['mid']) })
-    expect(checked()).toEqual([false, true, false])
+    expect(checked()).toEqual([false, true, false, false])
   })
 
   it('★ 外から呼んでもボタンと同じ 1 つの保存。保存の途中・印を持たない応答では何もしない', async () => {
@@ -92,8 +92,8 @@ describe('PhoneCallTenkoKinds', () => {
     h.save.mockRejectedValueOnce(new Error('offline'))
     await w.find('[data-testid="phone-kind-pre"]').trigger('click')
     await flushPromises()
-    expect(checked()).toEqual([true, false, false])
-    expect(disabled()).toEqual([false, false, false])
+    expect(checked()).toEqual([true, false, false, false])
+    expect(disabled()).toEqual([false, false, false, false])
     expect(w.find('[data-testid="phone-kind-error"]').text()).toBe('印を保存できませんでした: offline')
     expect(w.emitted('saved')).toBeUndefined()
     await w.find('[data-testid="phone-kind-pre"]').trigger('click')
@@ -109,10 +109,10 @@ describe('PhoneCallTenkoKinds', () => {
     await w.find('[data-testid="phone-kind-post"]').trigger('click')
     await flushPromises()
     expect(save).toHaveBeenCalledWith(row, ['post'])
-    expect([h.save.mock.calls.length, w.emitted('saved')?.length, checked()]).toEqual([0, 1, [false, false, true]])
+    expect([h.save.mock.calls.length, w.emitted('saved')?.length, checked()]).toEqual([0, 1, [false, false, true, false]])
     save.mockRejectedValue(new Error('500'))
     await w.find('[data-testid="phone-kind-mid"]').trigger('click')
     await flushPromises()
-    expect([checked(), w.find('[data-testid="phone-kind-error"]').text()]).toEqual([[true, false, false], '印を保存できませんでした: 500'])
+    expect([checked(), w.find('[data-testid="phone-kind-error"]').text()]).toEqual([[true, false, false, false], '印を保存できませんでした: 500'])
   })
 })
