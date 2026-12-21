@@ -7,7 +7,8 @@
  * - 行と電話・測定は車両の番号で結び付ける (社員の名前は参考)。当たらなかった物は下の一覧に残す (`~/utils/tenko-sheet`)
  * - 測定 (`useMeasureRows`) は照合してから読む。旧検知機の PC は、照合を押すたびに読むだけで、待たない。つながらなくても、印の付いた測定は
  *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
- * - 点呼者の欄には、時間帯ごとに選んだ運行管理者の苗字を入れる (「入れる」にチェックがあり、名前を選んだ時間帯だけ。この PC に覚える)。
+ * - 点呼者の欄には、時間帯ごとに選んだ運行管理者の略称 (無ければ苗字) を入れる (「入れる」にチェックがあり、人を選んだ時間帯だけ)。
+ *   時間帯と人はこの PC に覚え、略称はサーバーに置く (「運行管理者の略称」の窓 `ManagerShortNames`。全部の PC で共通)。
  *   時間帯は終わりの時刻で決める (1 つ目は 0 時から、次は前の時間帯の終わりから)
  * - 場所の欄には電話を受けた所の市区町村を入れる (検知器の測定は Excel にだけ「S」)。県名で書く市区町村は、この PC のブラウザに登録する。
  *   表の電話の場所を押すと、電話の前後の位置の地図 (`PhoneCallPositions`。電話に一番近い記録が目立つ) を開く
@@ -16,15 +17,15 @@
  *   移した物も拾うため、電話と測定は前後 1 日を足して読み、載せる日付 (`sheetDateOf`) で絞る
  * - 電話と測定は 60 秒ごとに読み直す。日付を変えたときは、読んである Excel からその日のシートを出す
  */
-import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
-import { getEmployees, listPhoneCalls, savePhoneCall } from '~/utils/api'
+import type { ManagerShortName, PhoneCall, PhoneCallTenkoKind } from '~/types'
+import { listManagerShortNames, listPhoneCalls, savePhoneCall } from '~/utils/api'
 import { alcoholText, isMeasure, type MeasureRow } from '~/utils/measure-rows'
 import { callName } from '~/utils/phone-call-nth'
 import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
-  addPrefecturePlace, addSources, loadManagerSlots, saveManagerSlots, slotStarts, surname, type ManagerSlot, callTime, callsOfKind, entryDate, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
+  addPrefecturePlace, addSources, loadManagerSlots, nameSlots, saveManagerSlots, slotStarts, surname, type ManagerSlot, callTime, callsOfKind, entryDate, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
@@ -85,17 +86,28 @@ const removePlace = (name: string) => run('外しています…', () => setPref
 // --- 点呼者の自動入力 ---
 
 const managerSlots = ref<ManagerSlot[]>([])
-/** 選べる運行管理者の苗字 (退職者を除き、同じ苗字は 1 つ) */
-const managerNames = ref<string[]>([])
+/** 選べる運行管理者 (在籍の人、社員コードの順) と略称 */
+const managers = ref<ManagerShortName[]>([])
+const managersError = ref(false)
+const showShortNames = ref(false)
+/** 選択肢の表示: 略称 (無ければ苗字) と氏名 */
+const managerLabel = (m: ManagerShortName) => `${m.short_name || surname(m.name)} (${m.name})`
+const isListed = (employeeId: string) => managers.value.some(m => m.employee_id === employeeId)
 const managerStarts = computed(() => slotStarts(managerSlots.value))
 const setSlot = (i: number, change: Partial<ManagerSlot>) => run('保存しています…', async () => {
   const next = managerSlots.value.map((s, n) => n === i ? { ...s, ...change } : s)
   await saveManagerSlots(next)
   managerSlots.value = next
 })
-async function loadManagerNames() {
-  const list = await getEmployees('manager-device').catch(() => [])
-  managerNames.value = [...new Set(list.filter(e => e.role.includes('manager') && !e.retire_date).map(e => surname(e.name)))]
+async function loadManagers() {
+  try {
+    managers.value = (await listManagerShortNames()).managers
+    managersError.value = false
+  }
+  catch {
+    managers.value = []
+    managersError.value = true
+  }
 }
 
 // --- 電話 ---
@@ -191,7 +203,7 @@ const check = (download: boolean) => run('読み込んでいます…', async ()
   for (const { book, sheets, error } of days.value) {
     // 展開と圧縮の間は画面が止まるので、先に「作っています…」を描かせる
     await new Promise(resolve => setTimeout(resolve, 50))
-    const bytes = fillTenkoBook(book, sheets, matched.value.byKey, prefecturePlaces.value, managerSlots.value)
+    const bytes = fillTenkoBook(book, sheets, matched.value.byKey, prefecturePlaces.value, nameSlots(managerSlots.value, managers.value))
     const name = bytes ? filledBookName(book, date.value) : book.name
     const note = bytes ? '' : error || (sheets.length ? '入れる時刻がありません' : 'この日のシートがありません')
     if (bytes) saveBytes(bytes, name, 'xlsx')
@@ -218,7 +230,7 @@ onMounted(() => {
   supported.value = canPickConfigDir()
   if (supported.value) {
     void run('登録を読んでいます…', async () => {
-      [sources.value, prefecturePlaces.value, managerSlots.value] = await Promise.all([loadSources(), loadPrefecturePlaces(), loadManagerSlots(), loadManagerNames()])
+      [sources.value, prefecturePlaces.value, managerSlots.value] = await Promise.all([loadSources(), loadPrefecturePlaces(), loadManagerSlots(), loadManagers()])
     })
   }
 })
@@ -269,7 +281,11 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
         </div>
         <p class="text-xs text-gray-500">ファイルが 2 つ以上あると、ブラウザが複数のダウンロードの許可を聞くことがあります。「許可」を押してください。</p>
         <div class="border-t pt-3 space-y-2" data-testid="sheet-managers">
-          <p class="text-xs text-gray-500">点呼者の欄には、点呼の時刻の時間帯の運行管理者の苗字が入ります (「入れる」にチェックがあり、名前を選んだ時間帯だけ)。1 つ目の時間帯は 0 時から、次の時間帯は前の時間帯の終わりからです。終わりの時刻が空なら 24 時まで、最後の時間帯は 24 時までです。</p>
+          <div class="flex flex-wrap items-start gap-2">
+            <p class="flex-1 min-w-0 text-xs text-gray-500">点呼者の欄には、点呼の時刻の時間帯の運行管理者の略称が入ります (「入れる」にチェックがあり、人を選んだ時間帯だけ)。略称が無い人は苗字が入ります。1 つ目の時間帯は 0 時から、次の時間帯は前の時間帯の終わりからです。終わりの時刻が空なら 24 時まで、最後の時間帯は 24 時までです。</p>
+            <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50" data-testid="sheet-manager-short-open" @click="showShortNames = true">運行管理者の略称</button>
+          </div>
+          <p v-if="managersError" class="text-xs text-red-600" data-testid="sheet-managers-error">運行管理者の一覧を読めませんでした</p>
           <div v-for="(slot, i) in managerSlots" :key="i" class="flex flex-wrap items-center gap-2" data-testid="sheet-manager-slot">
             <label class="flex items-center gap-1"><input type="checkbox" :checked="slot.on" :disabled="!!busy" data-testid="sheet-manager-on" @change="setSlot(i, { on: ($event.target as HTMLInputElement).checked })">入れる</label>
             <span class="text-xs text-gray-500" data-testid="sheet-manager-from">{{ managerStarts[i] }} から</span>
@@ -279,13 +295,14 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
               <input type="time" :value="slot.end" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-end" @change="setSlot(i, { end: ($event.target as HTMLInputElement).value })">
               <span class="text-xs text-gray-500">まで</span>
             </template>
-            <select :value="slot.name" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-name" @change="setSlot(i, { name: ($event.target as HTMLSelectElement).value })">
+            <select :value="slot.employee_id" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-name" @change="setSlot(i, { employee_id: ($event.target as HTMLSelectElement).value })">
               <option value="">(選ばない)</option>
-              <option v-if="slot.name && !managerNames.includes(slot.name)" :value="slot.name">{{ slot.name }}</option>
-              <option v-for="n in managerNames" :key="n" :value="n">{{ n }}</option>
+              <option v-if="slot.employee_id && !isListed(slot.employee_id)" :value="slot.employee_id">(一覧にいない人)</option>
+              <option v-for="m in managers" :key="m.employee_id" :value="m.employee_id">{{ managerLabel(m) }}</option>
             </select>
           </div>
         </div>
+        <ManagerShortNames v-if="showShortNames" @close="showShortNames = false" @changed="loadManagers" />
         <div class="border-t pt-3 space-y-2" data-testid="sheet-prefecture-places">
           <p class="text-xs text-gray-500">場所の欄には、電話を受けた所の市区町村が入ります。ここに足した市区町村 (都道府県の名前も可) は、県名で入ります。</p>
           <div class="flex flex-wrap items-center gap-2">

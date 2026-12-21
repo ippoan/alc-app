@@ -1,5 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import type { PhoneCallTenkoKind } from '~/types'
+import type { ManagerShortName, PhoneCallTenkoKind } from '~/types'
 import { prefectureOf } from '~/utils/address'
 import { jstTodayDate } from '~/utils/jst'
 import { allowConfigDir, loadHandle, orNullIfAborted, pickConfigDir, saveHandle, type ConfigDir, type PermissionHandle } from '~/utils/it-server-config'
@@ -142,22 +142,25 @@ const MANAGER_SLOTS_KEY = 'tenko-sheet-manager-slots'
 export const MANAGER_SLOT_COUNT = 4
 
 /**
- * 時間帯 1 つ。前の時間帯の終わり (1 つ目は 0 時) から `end` (日本時間 `HH:mm`) まで。`end` が空なら 24 時まで (最後の時間帯は必ず 24 時まで)。
- * `on` で `name` (苗字) が在るときだけ埋める
+ * 覚えておく時間帯 1 つ。前の時間帯の終わり (1 つ目は 0 時) から `end` (日本時間 `HH:mm`) まで。`end` が空なら 24 時まで (最後の時間帯は必ず 24 時まで)。
+ * 点呼者は人 (`employee_id`、空 = 選ばない) で覚え、点呼簿に書くときに `nameSlots` で名前に替える (略称を変えるとすぐ効く)
  */
-export interface ManagerSlot { on: boolean, end: string, name: string }
+export interface ManagerSlot { on: boolean, end: string, employee_id: string }
+/** 点呼簿に書く形の時間帯。`on` で `name` (略称か苗字) が在るときだけ埋める */
+export interface NamedSlot { on: boolean, end: string, name: string }
 
-const emptySlot = (): ManagerSlot => ({ on: false, end: '', name: '' })
+const emptySlot = (): ManagerSlot => ({ on: false, end: '', employee_id: '' })
 /**
  * 覚えた時間帯 (足りない分は空で埋めて `MANAGER_SLOT_COUNT` 個)。
- * 始まりの時刻で覚えていた頃の物は、時刻の意味が違うので時刻を空にし「入れる」も外す (名前は残す)
+ * 名前 (苗字) で覚えていた頃の物は人を選び直してもらうので、人を空にし「入れる」も外す (終わりの時刻は残す)。
+ * 始まりの時刻で覚えていたもっと前の物は、時刻の意味が違うので時刻も空にする
  */
 export async function loadManagerSlots(): Promise<ManagerSlot[]> {
-  const saved = await loadHandle<(ManagerSlot | { on: boolean, start: string, name: string })[]>(MANAGER_SLOTS_KEY) ?? []
+  const saved = await loadHandle<(ManagerSlot | { on: boolean, end?: string, start?: string, name: string })[]>(MANAGER_SLOTS_KEY) ?? []
   return Array.from({ length: MANAGER_SLOT_COUNT }, (_, i) => {
     const s = saved[i]
     if (!s) return emptySlot()
-    return 'end' in s ? s : { on: false, end: '', name: s.name }
+    return 'employee_id' in s ? s : { on: false, end: s.end ?? '', employee_id: '' }
   })
 }
 export const saveManagerSlots = (slots: readonly ManagerSlot[]) => saveHandle(slots.map(s => ({ ...s })), MANAGER_SLOTS_KEY)
@@ -165,12 +168,20 @@ export const saveManagerSlots = (slots: readonly ManagerSlot[]) => saveHandle(sl
 /** 名前の苗字 (空白の前。空白が無ければ全部) */
 export const surname = (name: string) => name.trim().split(/\s+/)[0]!
 
+/** 覚えた時間帯を点呼簿に書く形にする。名前はその人の略称、無ければ苗字。一覧に居ない人 (退職・未選択) は空 */
+export function nameSlots(slots: readonly ManagerSlot[], managers: readonly ManagerShortName[]): NamedSlot[] {
+  return slots.map(({ on, end, employee_id }) => {
+    const m = managers.find(m => m.employee_id === employee_id)
+    return { on, end, name: m ? m.short_name || surname(m.name) : '' }
+  })
+}
+
 const isClock = (t: string) => /^\d{2}:\d{2}$/.test(t)
 /** 時刻も名前も無い (使っていない) 時間帯 */
-const unused = (s: ManagerSlot) => !isClock(s.end) && !(s.on && s.name)
+const unused = (s: NamedSlot) => !isClock(s.end) && !(s.on && s.name)
 
 /** 時間帯ごとの始まりの時刻 (`HH:mm`)。前に在る時間帯の、一番近い終わりの時刻。無ければ 0 時 */
-export function slotStarts(slots: readonly ManagerSlot[]): string[] {
+export function slotStarts(slots: readonly Pick<NamedSlot, 'end'>[]): string[] {
   let from = '00:00'
   return slots.map((s) => {
     const start = from
@@ -184,7 +195,7 @@ export function slotStarts(slots: readonly ManagerSlot[]): string[] {
  * 最後の時間帯は終わりの時刻によらず 24 時まで (どの時刻も、どれかの時間帯に入る)。
  * その時間帯が `on` で名前が在るときだけ、無ければ空
  */
-export function managerAt(slots: readonly ManagerSlot[], time: string): string {
+export function managerAt(slots: readonly NamedSlot[], time: string): string {
   const starts = slotStarts(slots)
   const last = slots.length - 1
   const slot = slots.find((s, i) => i === last || (!unused(s) && starts[i]! <= time && time < (isClock(s.end) ? s.end : '24:00')))
@@ -358,7 +369,7 @@ interface Circle { ref: string, label: string }
  * 検知器使用・酒気帯びは点呼があれば「有」、酒気帯びは測定で検知したときだけ「有」で、ほかは「無」
  * (電話は検知器を使い、検知しなかったとして扱う)
  */
-function rowEdits(row: number, cols: KindColumns, list: readonly TimedEntry[], byPrefecture: readonly string[], managers: readonly ManagerSlot[]) {
+function rowEdits(row: number, cols: KindColumns, list: readonly TimedEntry[], byPrefecture: readonly string[], managers: readonly NamedSlot[]) {
   const measures = list.filter(c => isMeasure(c))
   const phones = list.filter(c => !isMeasure(c))
   const cells: (readonly [string, string])[] = [
@@ -575,7 +586,7 @@ function moveSheetParts(zip: Record<string, Uint8Array>, sheet: TenkoSheet, move
  */
 export function fillTenkoBook(
   book: TenkoBook, sheets: readonly TenkoSheet[], byKey: ReadonlyMap<string, TimedEntry[]>, byPrefecture: readonly string[] = [],
-  managers: readonly ManagerSlot[] = [],
+  managers: readonly NamedSlot[] = [],
 ): Uint8Array | null {
   const edits = sheets.map((sheet) => {
     const { rows, inserts } = planRows(sheet, byKey)

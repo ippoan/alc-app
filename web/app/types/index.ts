@@ -1874,6 +1874,14 @@ export interface OfficeShortName {
   short_name: string | null
 }
 
+/** 在籍の運行管理者と、点呼簿 (Excel) の点呼者の欄に入れる略称 */
+export interface ManagerShortName {
+  employee_id: string
+  name: string
+  /** 略称が無ければ null (点呼簿には苗字が入る) */
+  short_name: string | null
+}
+
 /** 検知器の測定の出どころ: legacy = 旧検知機 / session = 新しい検知器 (点呼の記録) */
 export type MeasurementSource = 'legacy' | 'session'
 

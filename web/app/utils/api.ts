@@ -23,7 +23,7 @@ import type {
   DailyHealthResponse, VehicleCategories, CarInspectionLookupResponse,
   GuidanceRecord, CreateGuidanceRecord, GuidanceRecordsResponse, GuidanceRecordAttachment,
   CommunicationItem, CreateCommunicationItem, CommunicationItemsResponse,
-  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneCallPoint, PhoneBookEntry, OfficeShortName, MeasurementMark, MeasurementVehicle,
+  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneCallPoint, PhoneBookEntry, OfficeShortName, ManagerShortName, MeasurementMark, MeasurementVehicle,
   // Hub measurements (CoreS3 統合ハブ)
   HubMeasurementsResponse,
   // Driver master sync (Refs ippoan/alc-app-s3#125)
@@ -2733,6 +2733,16 @@ export async function listOfficeShortNames(): Promise<{ offices: OfficeShortName
 /** 営業所の略称を付ける (20 文字まで。空なら消す) */
 export async function saveOfficeShortName({ source, code }: Pick<OfficeShortName, 'source' | 'code'>, shortName: string): Promise<void> {
   await request('/api/tenko/office-short-names', { method: 'PUT', body: JSON.stringify({ source, code, short_name: shortName }) }, 'manager-device')
+}
+
+/** 在籍の運行管理者と、点呼簿の点呼者の欄に入れる略称 (社員コードの順) */
+export async function listManagerShortNames(): Promise<{ managers: ManagerShortName[] }> {
+  return request('/api/tenko/manager-short-names', {}, 'manager-device')
+}
+
+/** 運行管理者の略称を付ける (20 文字まで。空なら消す) */
+export async function saveManagerShortName(employeeId: string, shortName: string): Promise<void> {
+  await request('/api/tenko/manager-short-names', { method: 'PUT', body: JSON.stringify({ employee_id: employeeId, short_name: shortName }) }, 'manager-device')
 }
 
 /**
