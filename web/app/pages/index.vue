@@ -439,7 +439,7 @@ watch(menuOpen, (open) => {
   refreshDevKioskMark()
 })
 
-// QRスキャンでデバイス登録
+// QR を読む (端末の登録と、「スマホでログイン」のペアリング)
 const qrRegistering = ref(false)
 const qrResult = ref<string | null>(null)
 
@@ -647,7 +647,7 @@ function onRoleTabClick(role: RoleTab) {
           @select="driverSubTab = $event"
         >
           <template #after>
-            <!-- QRスキャンでデバイス登録 (Android のみ) -->
+            <!-- QR を読む: 端末の登録と、「スマホでログイン」のペアリング (Android のみ) -->
             <template v-if="isAndroidApp">
               <div class="border-t my-1" />
               <button
@@ -655,7 +655,8 @@ function onRoleTabClick(role: RoleTab) {
                 :disabled="qrRegistering"
                 @click="scanQrForRegistration"
               >
-                {{ qrRegistering ? 'スキャン中...' : 'QRでデバイス登録' }}
+                {{ qrRegistering ? 'スキャン中...' : 'QR を読む' }}
+                <span class="block text-xs text-gray-500">端末の登録・スマホでログイン</span>
               </button>
               <div v-if="qrResult" class="px-4 py-1 text-xs" :class="qrResult.includes('完了') ? 'text-green-600' : 'text-red-500'">
                 {{ qrResult }}
@@ -723,14 +724,15 @@ function onRoleTabClick(role: RoleTab) {
                 <MeasurementLog :sidebar="true" />
               </div>
               <div class="border-t my-1" />
-              <!-- QRスキャンでデバイス登録 (Android のみ) -->
+              <!-- QR を読む: 端末の登録と、「スマホでログイン」のペアリング (Android のみ) -->
               <template v-if="isAndroidApp">
                 <button
                   class="w-full text-left px-4 py-2 text-sm transition-colors text-gray-700 hover:bg-gray-100"
                   :disabled="qrRegistering"
                   @click="scanQrForRegistration"
                 >
-                  {{ qrRegistering ? 'スキャン中...' : 'QRでデバイス登録' }}
+                  {{ qrRegistering ? 'スキャン中...' : 'QR を読む' }}
+                  <span class="block text-xs text-gray-500">端末の登録・スマホでログイン</span>
                 </button>
                 <div v-if="qrResult" class="px-4 py-1 text-xs" :class="qrResult.includes('完了') ? 'text-green-600' : 'text-red-500'">
                   {{ qrResult }}
@@ -1016,11 +1018,12 @@ function onRoleTabClick(role: RoleTab) {
       <TenkoRemoteTrial @close="managerView = 'dashboard'" />
     </div>
 
-    <!-- PC とのペアリングの様子 (アプリで「スマホでログイン」の QR を読んだとき。QR を読むメニューは閉じているので画面の下に出す) -->
+    <!-- PC とのペアリングの様子 (アプリで「スマホでログイン」の QR を読んだとき。QR を読むメニューは閉じている。
+         右下に浮いているボタン (app.vue) と重ならないよう画面の上に、いちばん手前に出す) -->
     <div
       v-if="btPairResult"
       data-testid="bt-pair-result"
-      class="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-lg rounded-xl p-4 text-white shadow-lg flex items-center gap-3"
+      class="fixed inset-x-4 top-4 z-[70] mx-auto max-w-lg rounded-xl p-4 text-white shadow-lg flex items-center gap-3"
       :class="btPairResult.state === 'bonded' ? 'bg-green-700' : btPairResult.state === 'bonding' ? 'bg-blue-700' : 'bg-red-700'"
     >
       <p class="flex-1 font-bold">{{ btPairResult.message }}</p>

@@ -25,6 +25,8 @@ import { deviceUnregisteredMessage } from '~/utils/employee-lookup-messages'
 import type { DeviceTokenFailureStage } from '~/composables/useDeviceToken'
 
 const { hasKioskAccess, isCheckingKioskAccess, reasons } = useKioskAccess()
+// 案内 (USB の機体・F12) はパソコン向けなので、携帯のアプリでは出さない (Refs ippoan/alc-app#1228)
+const { isAndroidApp } = useFingerprint()
 const { lastFailureStage, lastFailureStatus, lastFailureDetail, failureBackoffUntil } = useDeviceToken()
 
 /** 段の日本語 (電話で読み上げる想定なので短くする) */
@@ -101,7 +103,7 @@ const actionGuidance = computed(() => {
 
 <template>
   <div
-    v-if="!hasKioskAccess && !isCheckingKioskAccess"
+    v-if="!hasKioskAccess && !isCheckingKioskAccess && !isAndroidApp"
     data-testid="device-unregistered-banner"
     class="w-full max-w-lg mx-auto px-4 mt-1"
   >

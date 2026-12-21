@@ -23,18 +23,30 @@ const { isSharing, roomId, error, isPeerConnected, isConnected, isMuted, endedBy
 
 /** システム管理者向けで、端末の鍵を取っている途中 */
 const isFetchingKey = ref(false)
-/** システム管理者向けで、端末の鍵が取れなかった */
+/** システム管理者向けで、端末の鍵が取れなかった (ボタンを押したときだけ出て、数秒で消える) */
 const keyMissing = ref(false)
+const KEY_MISSING_MS = 6000
+let keyMissingTimer: ReturnType<typeof setTimeout> | undefined
+onBeforeUnmount(() => clearTimeout(keyMissingTimer))
+/** システム管理者向けのボタンの名前。携帯の幅では絵だけなので `aria-label` にも入れる */
+const startLabel = computed(() => isFetchingKey.value ? '準備しています...' : '画面共有 システム管理者')
+// 端末として登録していない携帯のアプリでは、押しても鍵が無くて始められないので、システム管理者向けは出さない。
+// アプリには USB の機体が付かず (Web Serial が無い)、鍵の出どころは端末登録の鍵だけなので、押す前に分かる
+const { isAndroidApp } = useFingerprint()
+const { hasKioskCredential, hasDeviceJwt } = useDeviceToken()
+const hidden = computed(() => toSysadmin && isAndroidApp.value && !hasKioskCredential.value && !hasDeviceJwt.value)
 
 async function start() {
   if (!toSysadmin) return startSharing(signalingUrl)
   if (isFetchingKey.value) return
   keyMissing.value = false
+  clearTimeout(keyMissingTimer)
   isFetchingKey.value = true
   const token = await getShareKey()
   isFetchingKey.value = false
   if (!token) {
     keyMissing.value = true
+    keyMissingTimer = setTimeout(() => { keyMissing.value = false }, KEY_MISSING_MS)
     return
   }
   await startSharing(signalingUrl, 'sysadmin', token)
@@ -71,8 +83,9 @@ const statusLabel = computed(() => {
 
 <template>
   <!-- 固定フローティング UI: タブ切り替えに関係なく常時表示 -->
-  <!-- システム管理者向けは app.vue の右下の縦の並び (版の表示の上) に入るので、ここでは位置を決めない。運行管理者向けはその上 -->
-  <div :class="toSysadmin ? 'flex flex-col items-end' : ['fixed z-50', isAndroidLandscape ? 'top-1 right-14' : 'bottom-20 right-4']">
+  <!-- システム管理者向けは app.vue の右下の縦の並び (版の表示の上) に入るので、ここでは位置を決めない。運行管理者向けはその上
+       (携帯の幅では、右下に 3 つ並んでも重ならない高さ) -->
+  <div v-if="!hidden" :class="toSysadmin ? 'flex flex-col items-end' : ['fixed z-50', isAndroidLandscape ? 'top-1 right-14' : 'bottom-40 right-2 sm:bottom-20 sm:right-4']">
     <!-- 共有中: コンパクトパネル -->
     <div
       v-if="isSharing"
@@ -159,31 +172,35 @@ const statusLabel = computed(() => {
         {{ error }}
       </div>
       <div v-if="keyMissing" class="mb-2 rounded-lg shadow bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800 max-w-52" data-testid="screen-share-key-missing">
-        このパソコンは端末として登録されていないので、システム管理者に共有できません
+        この端末は登録されていないので、システム管理者に共有できません
       </div>
       <button
         v-if="toSysadmin"
-        class="flex items-center gap-1.5 px-3 py-1.5 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors disabled:opacity-50"
+        class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors disabled:opacity-50"
         :disabled="isFetchingKey"
+        :aria-label="startLabel"
+        :title="startLabel"
         data-testid="screen-share-sysadmin-start"
         @click="start"
       >
-        <svg class="w-3.5 h-3.5 text-sky-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg class="w-5 h-5 sm:w-3.5 sm:h-3.5 text-sky-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
             d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
         </svg>
-        {{ isFetchingKey ? '準備しています...' : '画面共有 システム管理者' }}
+        <span class="hidden sm:inline">{{ startLabel }}</span>
       </button>
       <button
         v-else
-        class="flex items-center gap-2 px-4 py-2.5 rounded-full shadow-lg bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 text-sm font-medium transition-colors"
+        class="flex items-center gap-2 p-2 sm:px-4 sm:py-2.5 rounded-full shadow-lg bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 text-sm font-medium transition-colors"
+        aria-label="画面共有"
+        title="画面共有"
         @click="start"
       >
-        <svg class="w-4 h-4 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg class="w-5 h-5 sm:w-4 sm:h-4 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
             d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
         </svg>
-        画面共有
+        <span class="hidden sm:inline">画面共有</span>
       </button>
     </template>
   </div>

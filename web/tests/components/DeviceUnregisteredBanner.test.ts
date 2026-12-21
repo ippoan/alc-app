@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import DeviceUnregisteredBanner from '~/components/DeviceUnregisteredBanner.vue'
@@ -44,6 +44,14 @@ describe('DeviceUnregisteredBanner', () => {
     expect(banner.text()).toContain('CoreS3 を USB でつないでください')
     expect(wrapper.find('.border-red-200').exists()).toBe(true)
     wrapper.unmount()
+  })
+
+  it('★ 携帯のアプリでは出さない (USB・F12 の案内はパソコン向け。Refs ippoan/alc-app#1228)', async () => {
+    vi.stubGlobal('Android', { getAndroidId: () => 'test' })
+    const wrapper = await mountSuspended(DeviceUnregisteredBanner)
+    expect(wrapper.find('[data-testid="device-unregistered-banner"]').exists()).toBe(false)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
   })
 
   // 案内の出し分け (Refs ippoan/alc-app-s3#135 続報)
