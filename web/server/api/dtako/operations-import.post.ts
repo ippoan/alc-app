@@ -9,22 +9,15 @@
  *
  * ★ tenant は introspect の tenant_id だけ。body からは `read_date` しか読まない
  */
-// setResponseStatus は h3 から明示的に取る (vein-fleet/request.post.ts と同じ理由)
-import { setResponseStatus } from 'h3'
-import { introspectOperationsImporter } from '../../utils/operations-import-access'
-import { buildOperationsImportForward, parseReadDate } from '../../utils/operations-import'
+import { introspectOperationsImporter, passRelay } from '../../utils/operations-import-access'
+import { OPERATIONS_IMPORT_PATH, buildRelayPostForward, parseReadDate } from '../../utils/operations-import'
 
 export default defineEventHandler(async (event) => {
-  const { tenantId, sharedSecret, relay } = await introspectOperationsImporter(event)
+  const caller = await introspectOperationsImporter(event)
   const body = (await readBody(event).catch(() => undefined)) as { read_date?: unknown } | null | undefined
   const readDate = parseReadDate(body?.read_date)
   if (!readDate) {
     throw createError({ statusCode: 400, statusMessage: '読取日は今日までの日付を YYYY-MM-DD で指定してください' })
   }
-  const fwd = buildOperationsImportForward({ sharedSecret, tenantId, readDate })
-  const res = await relay.fetch(fwd.url, fwd.init)
-  setResponseStatus(event, res.status)
-  setResponseHeader(event, 'Content-Type', 'application/json')
-  setResponseHeader(event, 'Cache-Control', 'no-store')
-  return await res.text()
+  return passRelay(event, caller.relay, buildRelayPostForward(OPERATIONS_IMPORT_PATH, caller, { read_date: readDate }))
 })

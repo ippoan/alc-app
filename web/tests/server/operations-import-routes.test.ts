@@ -6,7 +6,7 @@ import {
   createError, createEvent, defineEventHandler, getHeader, getRequestURL, getResponseHeader, getResponseStatus, setResponseHeader, type H3Event,
 } from 'h3'
 import {
-  OPERATIONS_IMPORT_ROLES, buildOperationsImportForward, buildOperationsImportStatusForward, decideOperationsImportAccess, parseReadDate,
+  OPERATIONS_IMPORT_PATH, OPERATIONS_IMPORT_ROLES, OPERATIONS_IMPORT_STATUS_PATH, buildRelayPostForward, buildRelayStatusForward, decideOperationsImportAccess, parseReadDate,
 } from '../../server/utils/operations-import'
 
 const SECRET = 'test-internal-shared-secret-32!!'
@@ -104,7 +104,7 @@ describe('parseReadDate (JST の今日まで)', () => {
 
 describe('forward', () => {
   it('取り込み: POST /kintai-relay/dtako-alc-upload-recent に secret と {tenant_id, read_date} だけ', () => {
-    const { url, init } = buildOperationsImportForward({ sharedSecret: SECRET, tenantId: 't1', readDate: '2026-12-20' })
+    const { url, init } = buildRelayPostForward(OPERATIONS_IMPORT_PATH, { sharedSecret: SECRET, tenantId: 't1' }, { read_date: '2026-12-20' })
     expect(url).toBe('https://scraper-relay.internal/kintai-relay/dtako-alc-upload-recent')
     expect(init).toEqual({
       method: 'POST',
@@ -114,7 +114,7 @@ describe('forward', () => {
   })
 
   it('進み具合: GET /kintai-relay/dtako-alc-upload-recent-status?tenant_id=…', () => {
-    const { url, init } = buildOperationsImportStatusForward({ sharedSecret: SECRET, tenantId: 't 1' })
+    const { url, init } = buildRelayStatusForward(OPERATIONS_IMPORT_STATUS_PATH, { sharedSecret: SECRET, tenantId: 't 1' })
     expect(url).toBe('https://scraper-relay.internal/kintai-relay/dtako-alc-upload-recent-status?tenant_id=t+1')
     expect(init).toEqual({ method: 'GET', headers: { 'X-Alc-Proxy-Secret': SECRET } })
   })

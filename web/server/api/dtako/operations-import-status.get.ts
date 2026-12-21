@@ -5,17 +5,10 @@
  * 経路: `operations-import.post.ts` と同じ人 → dtako-scraper-relay `GET /kintai-relay/dtako-alc-upload-recent-status`
  * ★ tenant は introspect の tenant_id だけ (query は読まない)
  */
-// setResponseStatus は h3 から明示的に取る (vein-fleet/request.post.ts と同じ理由)
-import { setResponseStatus } from 'h3'
-import { introspectOperationsImporter } from '../../utils/operations-import-access'
-import { buildOperationsImportStatusForward } from '../../utils/operations-import'
+import { introspectOperationsImporter, passRelay } from '../../utils/operations-import-access'
+import { OPERATIONS_IMPORT_STATUS_PATH, buildRelayStatusForward } from '../../utils/operations-import'
 
 export default defineEventHandler(async (event) => {
-  const { tenantId, sharedSecret, relay } = await introspectOperationsImporter(event)
-  const fwd = buildOperationsImportStatusForward({ sharedSecret, tenantId })
-  const res = await relay.fetch(fwd.url, fwd.init)
-  setResponseStatus(event, res.status)
-  setResponseHeader(event, 'Content-Type', 'application/json')
-  setResponseHeader(event, 'Cache-Control', 'no-store')
-  return await res.text()
+  const caller = await introspectOperationsImporter(event)
+  return passRelay(event, caller.relay, buildRelayStatusForward(OPERATIONS_IMPORT_STATUS_PATH, caller))
 })

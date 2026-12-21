@@ -24,6 +24,18 @@ export interface OperationsImportSummary {
 const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : Number.NaN)
 
 /**
+ * relay に頼んだ仕事の会社ごとの状態 `r` が、読取日 `readDate` で、押した時刻 `pressedAt` の後に頼まれ、その後に終わったか (pure)。
+ * 「運行を取り込む」と「動態を取り直す」で使う
+ */
+export function finishedAfter(
+  r: { read_date: string | null, requested_at: string | null, finished_at: string | null } | undefined,
+  readDate: string,
+  pressedAt: number,
+): boolean {
+  return !!r && r.read_date === readDate && ms(r.requested_at) >= pressedAt - CLOCK_SKEW_MS && ms(r.finished_at) >= ms(r.requested_at)
+}
+
+/**
  * 頼んだ会社 (`queued`) が全部、読取日 `readDate` で、押した時刻 `pressedAt` の後に頼まれ、その後に終わったか (pure)。
  * 終わっていれば集計を、まだなら null を返す
  */
@@ -34,9 +46,7 @@ export function finishedImport(
   pressedAt: number,
 ): OperationsImportSummary | null {
   const mine = queued.map(id => results.find(r => r.comp_id === id))
-  const done = mine.every(r => r && r.read_date === readDate
-    && ms(r.requested_at) >= pressedAt - CLOCK_SKEW_MS && ms(r.finished_at) >= ms(r.requested_at))
-  if (!done) return null
+  if (!mine.every(r => finishedAfter(r, readDate, pressedAt))) return null
   const list = mine as OperationsImportCompStatus[]
   return {
     finishedAt: new Date(Math.max(...list.map(r => ms(r.finished_at)))).toISOString(),
@@ -44,6 +54,25 @@ export function finishedImport(
     failed: list.reduce((n, r) => n + (r.failed ?? 0), 0),
     failedComps: list.filter(r => r.error).length,
   }
+}
+
+/**
+ * `pollMs` ごとに `check` を呼び、null でない値が返ったらそれを返す。`stopped()` が true になったら (画面を離れた) null。
+ * `timeoutMs` 待っても終わらなければ `timeout()` を投げる。「運行を取り込む」と「動態を取り直す」で使う
+ */
+export async function pollRelayJob<T>(
+  check: () => Promise<T | null>,
+  stopped: () => boolean,
+  opts: { pollMs: number, timeoutMs: number, timeout: () => Error },
+): Promise<T | null> {
+  for (let waited = 0; waited < opts.timeoutMs;) {
+    await new Promise(resolve => setTimeout(resolve, opts.pollMs))
+    waited += opts.pollMs
+    if (stopped()) return null
+    const done = await check()
+    if (done) return done
+  }
+  throw opts.timeout()
 }
 
 /** 取り込みを頼めなかった・進み具合を読めなかったときに出す 1 行 */
@@ -71,13 +100,9 @@ export async function importOperations(readDate: string, stopped: () => boolean)
   const pressedAt = Date.now()
   const { queued } = await startOperationsImport(readDate)
   if (!queued.length) return { finishedAt: new Date().toISOString(), uploaded: 0, failed: 0, failedComps: 0 }
-  for (let waited = 0; waited < OPERATIONS_IMPORT_TIMEOUT_MS;) {
-    await new Promise(resolve => setTimeout(resolve, OPERATIONS_IMPORT_POLL_MS))
-    waited += OPERATIONS_IMPORT_POLL_MS
-    if (stopped()) return null
-    const { results } = await getOperationsImportStatus()
-    const summary = finishedImport(results, queued, readDate, pressedAt)
-    if (summary) return summary
-  }
-  throw new OperationsImportTimeout()
+  return pollRelayJob(
+    async () => finishedImport((await getOperationsImportStatus()).results, queued, readDate, pressedAt),
+    stopped,
+    { pollMs: OPERATIONS_IMPORT_POLL_MS, timeoutMs: OPERATIONS_IMPORT_TIMEOUT_MS, timeout: () => new OperationsImportTimeout() },
+  )
 }
