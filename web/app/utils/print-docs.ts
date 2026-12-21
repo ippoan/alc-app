@@ -99,15 +99,35 @@ const PRINT_ERROR_TEXTS: Record<string, string> = {
   origin: 'この画面からは印刷できません',
 }
 
+/** 印刷が止まった段: PDF の取得 (サーバー) / 拡張 (無い・古い・返事が無い) / プリンター (拡張の返事の error) */
+export type PrintStage = 'pdf' | 'extension' | 'printer'
+export const PRINT_STAGE_LABELS: Record<PrintStage, string> = { pdf: 'PDF の取得', extension: '拡張', printer: 'プリンター' }
+
+/** 印刷の結末。失敗は段と生の理由 (英語のままのことがある) */
+export type PrintOutcome = { ok: true } | { ok: false, stage: PrintStage, reason: string }
+
 /**
- * 拡張の `print_pdf` の返事を画面の文言にする。`{ ok: true }` は送れた。
- * 返事が無い (拡張が無い・止まっている) と、知らない種類のメッセージへの返事 (`unknown` = 古い拡張) は更新の案内
+ * 拡張の `print_pdf` の返事を結末にする。`{ ok: true }` は送れた。
+ * 知らない種類のメッセージへの返事 (`unknown`)・形の違う返事は古い拡張 (段は拡張)。それ以外の error は段をプリンターにし、
+ * 言い換えのある語は言い換えに生の語を添え、無い文字列 (host・プリンターからの文言) はそのまま出す
  */
-export function printReplyMessage(reply: unknown): { ok: boolean, message: string } {
+export function printReplyOutcome(reply: unknown): PrintOutcome {
   const r = reply as { ok?: unknown, error?: unknown } | null
-  if (r?.ok === true) return { ok: true, message: PRINT_MESSAGES.sent }
-  if (r === null || typeof r !== 'object' || r.error === 'unknown') return { ok: false, message: PRINT_MESSAGES.extensionOld }
+  if (r?.ok === true) return { ok: true }
+  if (r === null || typeof r !== 'object' || r.error === 'unknown') {
+    return { ok: false, stage: 'extension', reason: `${PRINT_MESSAGES.extensionOld} (${r === null || typeof r !== 'object' ? 'bad reply' : 'unknown'})` }
+  }
   const error = typeof r.error === 'string' && r.error ? r.error : ''
-  return { ok: false, message: `印刷できませんでした: ${PRINT_ERROR_TEXTS[error] ?? (error || '理由が分かりません')}` }
+  const text = PRINT_ERROR_TEXTS[error]
+  return { ok: false, stage: 'printer', reason: text ? `${text} (${error})` : (error || '理由が分かりません') }
+}
+
+/**
+ * 結末を画面の 1 行にする。宛先 (`a.b.c.d:631`) を必ず添える。
+ * 例: `失敗 (プリンター 192.168.1.20:631): Connection refused`
+ */
+export function printOutcomeText(printer: string, outcome: PrintOutcome): string {
+  if (outcome.ok) return `${PRINT_MESSAGES.sent} (${printer})`
+  return `失敗 (${PRINT_STAGE_LABELS[outcome.stage]} ${printer}): ${outcome.reason}`
 }
 

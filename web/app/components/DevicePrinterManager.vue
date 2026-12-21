@@ -2,10 +2,26 @@
 /**
  * 管理画面「プリンター」(Refs ippoan/alc-app#1191): 点呼端末 (用途 kiosk の機体の鍵) ごとに、
  * 通常点呼の画面の「日報」「ETC」ボタンで印刷するプリンターの IP アドレスを入れる。
- * 宛先の規則は auth-worker と同じ (`normalizePrinterAddress`)。保存前に画面でも弾き、サーバーの 400 も出す
+ * 宛先の規則は auth-worker と同じ (`normalizePrinterAddress`)。保存前に画面でも弾き、サーバーの 400 も出す。
+ *
+ * テスト印刷: 取得済みの運行 (営業所で絞らず全車両・直近 7 日) から書類を 1 つ選び、行の「テスト印刷」で
+ * その端末の**保存済み**の設定 (宛先・片面両面・縮小) のまま、**いま開いている PC の**拠点カメラ拡張へ送る。
+ * 送り方は通常点呼の表と同じ (`sendPrintDoc`)。一覧と PDF は管理者の JWT で読む。
+ * 結果 (失敗は止まった段・生の理由・宛先) は直近 {@link TEST_HISTORY_MAX} 件を画面に残す
  */
-import { apiErrorCode, listDevicePrinters, saveDevicePrinter, type DevicePrinter } from '~/utils/api'
-import { INVALID_PRINTER_MESSAGE, normalizePrinterAddress, PRINTER_SIDES, PRINTER_SIDES_LABELS, type PrinterSides } from '~/utils/print-docs'
+import { apiErrorCode, listDevicePrinters, listRecentPrintDocs, saveDevicePrinter, type DevicePrinter } from '~/utils/api'
+import { formatJst } from '~/utils/cam-clips'
+import {
+  INVALID_PRINTER_MESSAGE, normalizePrinterAddress, PRINT_DOC_LABELS, PRINTER_SIDES, PRINTER_SIDES_LABELS, type PrintDoc, type PrintDocKind, type PrinterSides,
+} from '~/utils/print-docs'
+import { sendPrintDoc } from '~/utils/print-send'
+
+/** テスト印刷の書類を探す期間 (分)。7 日 */
+const TEST_DOCS_MINUTES = 10_080
+/** 上の期間を受け付けない (400) 版のサーバーで読み直す期間 (分)。2 日 */
+const TEST_DOCS_FALLBACK_MINUTES = 2_880
+/** 画面に残すテスト印刷の結果の件数 */
+const TEST_HISTORY_MAX = 5
 
 const devices = ref<DevicePrinter[]>([])
 /** 入力欄の文字 (端末 ID → 文字) */
@@ -18,6 +34,69 @@ const rowMessage = reactive<Record<string, { ok: boolean, text: string }>>({})
 const saving = ref<string | null>(null)
 const loading = ref(false)
 const loadError = ref('')
+
+/** テスト印刷に選べる運行 (新しい順) */
+const testDocs = ref<PrintDoc[]>([])
+/** 選んだ運行 (unko_no) と書類の種類。既定はいちばん新しい運行 */
+const testUnkoNo = ref('')
+const testKind = ref<PrintDocKind>('daily')
+const testDocsError = ref('')
+/** テスト印刷を送っている行 (端末 ID) */
+const testing = ref<string | null>(null)
+/** テスト印刷の結果 (新しい順) */
+const testHistory = ref<Array<{ id: number, at: string, device: string, doc: string, ok: boolean, text: string }>>([])
+let testSeq = 0
+
+const testDoc = computed(() => testDocs.value.find(d => d.unko_no === testUnkoNo.value) ?? null)
+
+/** 書類の選択肢の文言: 車両 (登録番号、無ければ車両名) と読取日時 */
+function testDocLabel(d: PrintDoc): string {
+  return `${d.registration_number ?? d.vehicle_name} ${formatJst(d.read_at)}`
+}
+
+/** 運行を選び直したら、その運行に無い種類は在る方へ寄せる */
+function pickTestDoc(unkoNo: string) {
+  testUnkoNo.value = unkoNo
+  const kinds = testDoc.value?.kinds ?? []
+  if (!kinds.includes(testKind.value) && kinds.length) testKind.value = kinds[0]!
+}
+
+async function loadTestDocs() {
+  testDocsError.value = ''
+  try {
+    let list: PrintDoc[]
+    try {
+      list = await listRecentPrintDocs(TEST_DOCS_MINUTES, 'admin')
+    }
+    catch (e) {
+      if ((e as { status?: number }).status !== 400) throw e
+      list = await listRecentPrintDocs(TEST_DOCS_FALLBACK_MINUTES, 'admin')
+    }
+    testDocs.value = list
+    pickTestDoc(list.some(d => d.unko_no === testUnkoNo.value) ? testUnkoNo.value : (list[0]?.unko_no ?? ''))
+  }
+  catch (e) {
+    testDocsError.value = `印刷する書類の一覧を取得できませんでした: ${(e as Error).message}`
+  }
+}
+
+async function testPrint(d: DevicePrinter) {
+  const doc = testDoc.value!
+  testing.value = d.device_id
+  const kind = testKind.value
+  const target = { printer: d.printer, sides: d.sides, fit: d.fit }
+  const { ok, text } = await sendPrintDoc(async () => target, doc, kind, 'admin')
+  testHistory.value = [
+    { id: ++testSeq, at: formatJst(new Date().toISOString()).slice(11), device: deviceName(d), doc: `${testDocLabel(doc)} ${PRINT_DOC_LABELS[kind]}`, ok, text },
+    ...testHistory.value,
+  ].slice(0, TEST_HISTORY_MAX)
+  testing.value = null
+}
+
+function reload() {
+  load()
+  loadTestDocs()
+}
 
 /** 同じ名前の機体を見分けられるよう、鍵の指紋の頭 8 桁を添える (点呼の営業所の画面と同じ) */
 function deviceName(d: DevicePrinter): string {
@@ -68,14 +147,14 @@ async function save(d: DevicePrinter) {
   saving.value = null
 }
 
-onMounted(load)
+onMounted(reload)
 </script>
 
 <template>
   <div class="space-y-4" data-testid="device-printers">
     <div class="flex flex-wrap items-center gap-3">
       <h2 class="text-lg font-bold text-gray-800">プリンター</h2>
-      <button class="text-sm text-blue-600 hover:underline" data-testid="device-printers-reload" @click="load">再読み込み</button>
+      <button class="text-sm text-blue-600 hover:underline" data-testid="device-printers-reload" @click="reload">再読み込み</button>
     </div>
     <p class="text-sm text-gray-600">
       通常点呼の画面の「日報」「ETC」ボタンで印刷するプリンターを、点呼端末ごとに入れます。
@@ -85,6 +164,38 @@ onMounted(load)
     <p v-if="loadError" class="text-sm text-red-600" role="alert" data-testid="device-printers-error">{{ loadError }}</p>
     <p v-else-if="loading && !devices.length" class="text-sm text-gray-500" data-testid="device-printers-loading">読み込み中…</p>
     <p v-else-if="!devices.length" class="text-sm text-gray-500" data-testid="device-printers-empty">点呼端末がありません。</p>
+
+    <div class="space-y-1 text-sm" data-testid="device-printers-test">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-gray-700">テスト印刷する書類</span>
+        <select
+          class="border rounded px-2 py-1"
+          :value="testUnkoNo"
+          :disabled="!testDocs.length"
+          data-testid="device-printers-test-doc"
+          @change="pickTestDoc(($event.target as HTMLSelectElement).value)"
+        >
+          <option v-if="!testDocs.length" value="">直近 7 日の運行がありません</option>
+          <option v-for="doc in testDocs" :key="doc.unko_no" :value="doc.unko_no">{{ testDocLabel(doc) }}</option>
+        </select>
+        <select v-model="testKind" class="border rounded px-2 py-1" :disabled="!testDoc" data-testid="device-printers-test-kind">
+          <option v-for="k in testDoc?.kinds ?? []" :key="k" :value="k">{{ PRINT_DOC_LABELS[k] }}</option>
+        </select>
+      </div>
+      <p class="text-gray-600">「テスト印刷」は、この PC と同じネットワークのプリンターにだけ届きます。</p>
+      <p v-if="testDocsError" class="text-red-600" data-testid="device-printers-test-error">{{ testDocsError }}</p>
+      <ul v-if="testHistory.length" class="text-xs space-y-0.5" data-testid="device-printers-test-history">
+        <li
+          v-for="h in testHistory"
+          :key="h.id"
+          class="break-all"
+          :class="h.ok ? 'text-green-700' : 'text-red-600'"
+          data-testid="device-printers-test-result"
+        >
+          {{ h.at }} {{ h.device }} / {{ h.doc }} — {{ h.text }}
+        </li>
+      </ul>
+    </div>
 
     <div v-if="devices.length" class="overflow-x-auto">
       <table class="min-w-full text-sm border">
@@ -138,6 +249,15 @@ onMounted(load)
                 @click="save(d)"
               >
                 保存
+              </button>
+              <button
+                class="ml-2 px-3 py-1 rounded border border-blue-600 text-blue-700 disabled:opacity-50"
+                :disabled="!d.printer || !testDoc || testing !== null"
+                :title="d.printer ? undefined : 'プリンターを保存すると押せます'"
+                data-testid="device-printers-test-print"
+                @click="testPrint(d)"
+              >
+                {{ testing === d.device_id ? '送信中…' : 'テスト印刷' }}
               </button>
             </td>
           </tr>

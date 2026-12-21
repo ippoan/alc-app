@@ -2568,9 +2568,12 @@ export async function getTenkoOffices(scope: RequestTokenScope = 'admin'): Promi
 
 // --- 日報・ETC利用明細書の印刷 (通常点呼の画面の表。Refs ippoan/alc-app#1191) ---
 
-/** 直近 `minutes` 分に読み取った運行の PDF の一覧 (read_at の新しい順)。キオスクはキオスクの鍵で読む */
-export async function listRecentPrintDocs(minutes = 60): Promise<PrintDoc[]> {
-  const res = await request<{ docs: PrintDoc[] }>(`/api/dtako/print-docs/recent?minutes=${minutes}`)
+/**
+ * 直近 `minutes` 分に読み取った運行の PDF の一覧 (read_at の新しい順)。キオスクはキオスクの鍵で読む。
+ * 管理画面のテスト印刷は `scope: 'admin'` (管理者の JWT)
+ */
+export async function listRecentPrintDocs(minutes = 60, scope: RequestTokenScope = 'default'): Promise<PrintDoc[]> {
+  const res = await request<{ docs: PrintDoc[] }>(`/api/dtako/print-docs/recent?minutes=${minutes}`, {}, scope)
   return res.docs
 }
 
@@ -2580,10 +2583,20 @@ export async function getDeviceVehicles(): Promise<string[]> {
   return res.registration_numbers
 }
 
-/** 運行 1 件の日報 / ETC利用明細書の PDF (バイト列) */
-export async function fetchPrintDocPdf(unkoNo: string, kind: PrintDocKind): Promise<Uint8Array> {
-  const res = await proxyRawFetch(`/api/dtako/print-docs/${encodeURIComponent(unkoNo)}/${kind}`)
-  if (!res.ok) throw Object.assign(new Error(`API エラー (${res.status})`), { status: res.status })
+/** 運行 1 件の日報 / ETC利用明細書の PDF (バイト列)。管理画面のテスト印刷は `scope: 'admin'` */
+export async function fetchPrintDocPdf(unkoNo: string, kind: PrintDocKind, scope: RequestTokenScope = 'default'): Promise<Uint8Array> {
+  const res = await proxyRawFetch(`/api/dtako/print-docs/${encodeURIComponent(unkoNo)}/${kind}`, {}, undefined, scope)
+  if (!res.ok) {
+    // 失敗の理由 (本文の `error`、JSON でなければ本文の頭) を添える (テスト印刷でどこが悪いかを見るため)
+    const body = (await res.text().catch(() => '')).trim()
+    let detail = body.slice(0, 200)
+    try {
+      const error = (JSON.parse(body) as { error?: unknown } | null)?.error
+      if (typeof error === 'string' && error) detail = error
+    }
+    catch { /* JSON でなければ本文の頭のまま */ }
+    throw Object.assign(new Error(`API エラー (${res.status})${detail ? `: ${detail}` : ''}`), { status: res.status })
+  }
   return new Uint8Array(await res.arrayBuffer())
 }
 
