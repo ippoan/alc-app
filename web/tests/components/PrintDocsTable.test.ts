@@ -198,7 +198,7 @@ describe('印刷', () => {
     const w = await mountIt()
     await w.find(t('etc')).trigger('click')
     await flushPromises()
-    expect(api.fetchPrintDocPdf).toHaveBeenCalledWith('11', 'etc')
+    expect(api.fetchPrintDocPdf).toHaveBeenCalledWith('11', 'etc', 'default')
     expect(ext.requestExtension).toHaveBeenCalledWith({
       type: 'print_pdf', printer: '192.168.1.20:631', sides: 'two-sided-long-edge', fit: false, pdf_base64: 'JVBERg==', job_name: 'ETC利用明細書 佐賀100あ6572',
     }, 60_000)

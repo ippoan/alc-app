@@ -49,6 +49,13 @@ describe('listRecentPrintDocs', () => {
     expect(await listRecentPrintDocs(30)).toEqual([])
     expect(sent().url).toBe('/api/proxy/dtako/print-docs/recent?minutes=30')
   })
+  it('管理画面 (scope admin) は管理者の JWT で読む', async () => {
+    adminAndKiosk()
+    fetchMock.mockResolvedValue(okJson({ docs: [] }))
+    expect(await listRecentPrintDocs(10080, 'admin')).toEqual([])
+    expect(sent().url).toBe('/api/proxy/dtako/print-docs/recent?minutes=10080')
+    expect(sent().bearer).toBe(`Bearer ${ADMIN_JWT}`)
+  })
 })
 
 describe('getDeviceVehicles', () => {
@@ -68,6 +75,12 @@ describe('fetchPrintDocPdf', () => {
     expect(await fetchPrintDocPdf('123', 'etc')).toEqual(new Uint8Array([0x25, 0x50]))
     expect(sent().url).toBe('/api/proxy/dtako/print-docs/123/etc')
     expect(sent().bearer).toBe(`Bearer ${KIOSK_JWT}`)
+  })
+  it('管理画面 (scope admin) は管理者の JWT で読む', async () => {
+    adminAndKiosk()
+    fetchMock.mockResolvedValue(new Response(new Uint8Array([0x25]), { status: 200 }))
+    expect(await fetchPrintDocPdf('123', 'daily', 'admin')).toEqual(new Uint8Array([0x25]))
+    expect(sent().bearer).toBe(`Bearer ${ADMIN_JWT}`)
   })
   it('失敗は status 付きの Error', async () => {
     kioskOnly()

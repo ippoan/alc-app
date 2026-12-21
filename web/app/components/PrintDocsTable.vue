@@ -10,18 +10,16 @@
  * - 端末 ID が無い・営業所の車両が 0 台 (所属していないも含む)・読めない → 表ごと出さない
  * - 一覧は 3 分ごとに読み直す。表に無い種類のボタンは出さない
  */
-import { getDeviceVehicles, listRecentPrintDocs, fetchPrintDocPdf, getDevicePrinter, bytesToBase64 } from '~/utils/api'
-import { extensionSendMessage, requestExtension } from '~/utils/alc-cam-extension'
+import { getDeviceVehicles, listRecentPrintDocs, getDevicePrinter } from '~/utils/api'
 import {
-  filterPrintDocs, normalizeRegistrationNumber, parseRangeHours, PRINT_DOC_JOB_NAMES, PRINT_DOC_LABELS, PRINT_DOCS_RANGE_HOURS, PRINT_DOCS_RANGE_KEY, PRINT_MESSAGES, printReplyMessage,
+  filterPrintDocs, normalizeRegistrationNumber, parseRangeHours, PRINT_DOC_LABELS, PRINT_DOCS_RANGE_HOURS, PRINT_DOCS_RANGE_KEY,
   type PrintDoc, type PrintDocKind,
 } from '~/utils/print-docs'
+import { sendPrintDoc } from '~/utils/print-send'
 import { lastDeviceId } from '~/utils/token-selection'
 
 /** 一覧を読み直す間隔 */
 const RELOAD_MS = 3 * 60_000
-/** 拡張の返事を待つ上限 (PDF をプリンターへ送り終えるまで) */
-const PRINT_REPLY_TIMEOUT_MS = 60_000
 const KINDS: PrintDocKind[] = ['daily', 'etc']
 
 /** 営業所の車両の登録番号 (揃えた形)。null = 表を出さない */
@@ -75,30 +73,8 @@ function changeRange(event: Event) {
 
 async function print(doc: PrintDoc, kind: PrintDocKind) {
   sending.value = `${doc.unko_no}/${kind}`
-  results[doc.unko_no] = await sendPrint(doc, kind)
+  results[doc.unko_no] = await sendPrintDoc(getDevicePrinter, doc, kind)
   sending.value = null
-}
-
-async function sendPrint(doc: PrintDoc, kind: PrintDocKind): Promise<{ ok: boolean, text: string }> {
-  try {
-    const { printer, sides, fit } = await getDevicePrinter()
-    if (!printer) return { ok: false, text: PRINT_MESSAGES.noPrinter }
-    if (!extensionSendMessage()) return { ok: false, text: PRINT_MESSAGES.extensionOld }
-    const pdf = await fetchPrintDocPdf(doc.unko_no, kind)
-    const reply = await requestExtension({
-      type: 'print_pdf',
-      printer,
-      sides,
-      fit,
-      pdf_base64: bytesToBase64(pdf),
-      job_name: `${PRINT_DOC_JOB_NAMES[kind]} ${doc.registration_number}`,
-    }, PRINT_REPLY_TIMEOUT_MS)
-    const { ok, message } = printReplyMessage(reply)
-    return { ok, text: message }
-  }
-  catch (e) {
-    return { ok: false, text: `印刷できませんでした: ${(e as Error).message}` }
-  }
 }
 
 onMounted(init)

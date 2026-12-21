@@ -3,12 +3,17 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import DevicePrinterManager from '~/components/DevicePrinterManager.vue'
-import { INVALID_PRINTER_MESSAGE } from '~/utils/print-docs'
+import { INVALID_PRINTER_MESSAGE, PRINT_MESSAGES, type PrintDoc } from '~/utils/print-docs'
 
-const api = vi.hoisted(() => ({ listDevicePrinters: vi.fn(), saveDevicePrinter: vi.fn() }))
+const api = vi.hoisted(() => ({ listDevicePrinters: vi.fn(), saveDevicePrinter: vi.fn(), listRecentPrintDocs: vi.fn(), fetchPrintDocPdf: vi.fn() }))
 vi.mock('~/utils/api', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
   ...api,
+}))
+const ext = vi.hoisted(() => ({ extensionSendMessage: vi.fn(), requestExtension: vi.fn() }))
+vi.mock('~/utils/alc-cam-extension', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/alc-cam-extension')>()),
+  ...ext,
 }))
 
 const t = (id: string) => `[data-testid="device-printers-${id}"]`
@@ -16,6 +21,11 @@ const DEVICES = [
   { device_id: 'alarm:abcdef0123456789', label: '本社の機体', printer: '192.168.1.20:631', sides: 'two-sided-short-edge', fit: false },
   { device_id: 'alarm:9876543210fedcba', label: null, printer: null, sides: 'one-sided', fit: true },
 ]
+
+const doc = (unko_no: string, registration_number: string | null, kinds: PrintDoc['kinds']): PrintDoc => ({
+  unko_no, read_at: '2026-12-21T01:02:03Z', vehicle_cd: '1', vehicle_name: '3号車', registration_number, branch_cd: '9', kinds,
+})
+const DOCS = [doc('21', '佐賀100あ6572', ['daily', 'etc']), doc('22', null, ['etc'])]
 
 async function mountIt() {
   const w = await mountSuspended(DevicePrinterManager)
@@ -27,6 +37,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   api.listDevicePrinters.mockResolvedValue(DEVICES.map(d => ({ ...d })))
   api.saveDevicePrinter.mockResolvedValue(undefined)
+  api.listRecentPrintDocs.mockResolvedValue(DOCS)
+  api.fetchPrintDocPdf.mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46]))
+  ext.extensionSendMessage.mockReturnValue(() => {})
+  ext.requestExtension.mockResolvedValue({ ok: true })
 })
 
 describe('DevicePrinterManager', () => {
@@ -104,5 +118,72 @@ describe('DevicePrinterManager', () => {
     api.listDevicePrinters.mockReturnValueOnce(new Promise(() => {}))
     const w = await mountSuspended(DevicePrinterManager)
     expect(w.find(t('loading')).exists()).toBe(true)
+  })
+})
+
+describe('テスト印刷', () => {
+  it('★ 直近 7 日の全車両の運行を管理者の JWT で読み、いちばん新しい運行を既定に選ぶ', async () => {
+    const w = await mountIt()
+    expect(api.listRecentPrintDocs).toHaveBeenCalledWith(10080, 'admin')
+    const docSel = w.find(t('test-doc'))
+    expect(docSel.findAll('option').map(o => o.text())).toEqual(['佐賀100あ6572 2026-12-21 10:02:03', '3号車 2026-12-21 10:02:03'])
+    expect((docSel.element as HTMLSelectElement).value).toBe('21')
+    expect(w.find(t('test-kind')).findAll('option').map(o => o.text())).toEqual(['日報', 'ETC'])
+    expect(w.find(t('test')).text()).toContain('この PC と同じネットワークのプリンターにだけ届きます')
+  })
+
+  it('★ 行の保存済みの設定で、選んだ書類を拡張へ送る。プリンター未設定の行は押せない', async () => {
+    let reply!: (v: unknown) => void
+    ext.requestExtension.mockReturnValueOnce(new Promise(r => { reply = r }))
+    const w = await mountIt()
+    const buttons = w.findAll(t('test-print'))
+    expect(buttons[1]!.attributes('disabled')).toBeDefined()
+    await w.find(t('test-kind')).setValue('etc')
+    await buttons[0]!.trigger('click')
+    await flushPromises()
+    expect(api.fetchPrintDocPdf).toHaveBeenCalledWith('21', 'etc', 'admin')
+    expect(ext.requestExtension).toHaveBeenCalledWith({
+      type: 'print_pdf', printer: '192.168.1.20:631', sides: 'two-sided-short-edge', fit: false, pdf_base64: 'JVBERg==', job_name: 'ETC利用明細書 佐賀100あ6572',
+    }, 60_000)
+    expect(w.findAll(t('test-print'))[0]!.text()).toBe('送信中…')
+    expect(w.findAll(t('test-print')).every(b => b.attributes('disabled') !== undefined)).toBe(true)
+    reply({ ok: true })
+    await flushPromises()
+    expect(w.find(t('test-message')).text()).toBe(PRINT_MESSAGES.sent)
+    expect(w.find(t('test-message')).classes()).toContain('text-green-700')
+  })
+
+  it('運行を選び直すと、その運行に無い種類は在る方へ寄せる。失敗の文言は通常点呼の表と同じ', async () => {
+    ext.extensionSendMessage.mockReturnValue(null)
+    const w = await mountIt()
+    await w.find(t('test-doc')).setValue('22')
+    expect((w.find(t('test-kind')).element as HTMLSelectElement).value).toBe('etc')
+    await w.findAll(t('test-print'))[0]!.trigger('click')
+    await flushPromises()
+    expect(w.find(t('test-message')).text()).toBe(PRINT_MESSAGES.extensionOld)
+    expect(w.find(t('test-message')).classes()).toContain('text-red-600')
+    // 種類が在る運行へ戻しても選んだ種類はそのまま
+    await w.find(t('test-doc')).setValue('21')
+    expect((w.find(t('test-kind')).element as HTMLSelectElement).value).toBe('etc')
+  })
+
+  it('7 日を受け付けない (400) サーバーは 2 日で読み直す。再読み込みでは選んだ運行を保つ', async () => {
+    api.listRecentPrintDocs.mockRejectedValueOnce(Object.assign(new Error('API エラー (400)'), { status: 400 }))
+    const w = await mountIt()
+    expect(api.listRecentPrintDocs).toHaveBeenNthCalledWith(2, 2880, 'admin')
+    await w.find(t('test-doc')).setValue('22')
+    await w.find(t('reload')).trigger('click')
+    await flushPromises()
+    expect((w.find(t('test-doc')).element as HTMLSelectElement).value).toBe('22')
+  })
+
+  it('運行が 0 件なら選べず押せない。読めなければ理由を出す', async () => {
+    api.listRecentPrintDocs.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('API エラー (500)'))
+    const w = await mountIt()
+    expect(w.find(t('test-doc')).text()).toBe('直近 7 日の運行がありません')
+    expect(w.findAll(t('test-print'))[0]!.attributes('disabled')).toBeDefined()
+    await w.find(t('reload')).trigger('click')
+    await flushPromises()
+    expect(w.find(t('test-error')).text()).toBe('印刷する書類の一覧を取得できませんでした: API エラー (500)')
   })
 })
