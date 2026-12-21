@@ -160,7 +160,7 @@ import {
   getTenkoOfficesForSeat,
   recordSeatManagerChange,
   listPhoneCalls, putPhoneCall, sendPhoneHistory, relinkPhoneCalls, savePhoneCall, deletePhoneCall, setPhoneName, getPhoneCallOwner, linkPhoneCallOwner,
-  cleanPhoneNumber, listPhoneCallPositions, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry, listOfficeShortNames, saveOfficeShortName, lookupMeasurementMarks, saveMeasurementMark,
+  cleanPhoneNumber, listPhoneCallPositions, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry, listOfficeShortNames, saveOfficeShortName, listManagerShortNames, saveManagerShortName, lookupMeasurementMarks, saveMeasurementMark,
   listSeatManagerChanges,
   createTenkoOffice,
   updateTenkoOffice,
@@ -4363,6 +4363,8 @@ describe.skipIf(isLive)('点呼の営業所', () => {
       [() => saveMeasurementMark({ source: 'session', ref: 's1', employee_code: null, measured_at: 'a', tenko_kinds: ['pre'] }), 'measurement-marks', 'PUT', { source: 'session', ref: 's1', employee_code: null, measured_at: 'a', tenko_kinds: ['pre'] }],
       [() => listOfficeShortNames(), 'office-short-names', undefined, undefined],
       [() => saveOfficeShortName({ source: 'ichiban_dept', code: '001' }, '本'), 'office-short-names', 'PUT', { source: 'ichiban_dept', code: '001', short_name: '本' }],
+      [() => listManagerShortNames(), 'manager-short-names', undefined, undefined],
+      [() => saveManagerShortName('e1', '本'), 'manager-short-names', 'PUT', { employee_id: 'e1', short_name: '本' }],
     ]
     for (const [send, path, method, body] of cases) {
       mockFetch.mockReset()

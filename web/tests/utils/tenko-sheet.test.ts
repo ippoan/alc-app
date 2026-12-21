@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { strFromU8, unzipSync, zipSync as zip } from 'fflate'
 import { fakeBook, fakeCall, fakeFile, fakeFolder, onVehicle, type FakeSheet } from '../helpers/tenko-book'
 import {
-  addPrefecturePlace, addSources, dtakoVehicleKey, loadManagerSlots, managerAt, saveManagerSlots, slotStarts, surname, type ManagerSlot, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
+  addPrefecturePlace, addSources, dtakoVehicleKey, loadManagerSlots, managerAt, nameSlots, saveManagerSlots, slotStarts, surname, type ManagerSlot, type NamedSlot, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
   openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey, splitOperations,
   type TenkoSource, type TimedEntry,
 } from '~/utils/tenko-sheet'
@@ -224,7 +224,7 @@ describe('場所と丸を入れた写し', () => {
   const measure = (time: string, v: string, alert: boolean, ...tenko_kinds: ('pre' | 'mid' | 'post')[]): TimedEntry =>
     ({ started_at: `2026-12-01T${time}:00Z`, source: 'session', alert, tenko_kinds, position: { vehicle_name: v } })
   const fillOne = (
-    sheet: Partial<FakeSheet>, entries: TimedEntry[], extra: Record<string, string> = { '[Content_Types].xml': CT }, byPref: string[] = [], managers: ManagerSlot[] = [],
+    sheet: Partial<FakeSheet>, entries: TimedEntry[], extra: Record<string, string> = { '[Content_Types].xml': CT }, byPref: string[] = [], managers: NamedSlot[] = [],
   ) => {
     const book = open([{ name: '26.12.1', rows: [[1234]], choices: true, ...sheet }], extra)
     const sheets = readTenkoSheets(book, DAY)
@@ -441,13 +441,23 @@ describe('点呼者の時間帯', () => {
 
   it('覚えた時間帯を 4 つに揃えて読む', async () => {
     vi.stubGlobal('indexedDB', new IDBFactory())
-    const empty = { on: false, end: '', name: '' }
+    const empty = { on: false, end: '', employee_id: '' }
     expect(await loadManagerSlots()).toEqual([empty, empty, empty, empty])
-    await saveManagerSlots([{ on: true, end: '06:00', name: '管理' }])
-    expect(await loadManagerSlots()).toEqual([{ on: true, end: '06:00', name: '管理' }, empty, empty, empty])
-    // 始まりの時刻で覚えていた頃の物は、時刻を空にして「入れる」を外す
-    await saveManagerSlots([{ on: true, start: '06:00', name: '前' } as unknown as ManagerSlot])
-    expect(await loadManagerSlots()).toEqual([{ on: false, end: '', name: '前' }, empty, empty, empty])
+    await saveManagerSlots([{ on: true, end: '06:00', employee_id: 'm1' }])
+    expect(await loadManagerSlots()).toEqual([{ on: true, end: '06:00', employee_id: 'm1' }, empty, empty, empty])
+    // 名前で覚えていた頃の物は人を選び直してもらう (終わりの時刻は残し「入れる」を外す)。始まりの時刻で覚えていた頃の物は時刻も空
+    const old = [{ on: true, end: '06:00', name: '管理' }, { on: true, start: '06:00', name: '前' }]
+    await saveManagerSlots(old as unknown as ManagerSlot[])
+    expect(await loadManagerSlots()).toEqual([{ on: false, end: '06:00', employee_id: '' }, { on: false, end: '', employee_id: '' }, empty, empty])
     vi.unstubAllGlobals()
+  })
+
+  it('★ 覚えた人を名前に替える。略称、無ければ苗字。一覧に居ない人・選ばない時間帯は空', () => {
+    const managers = [{ employee_id: 'm1', name: '管理 一郎', short_name: null }, { employee_id: 'm2', name: '監督　花子', short_name: '監' }]
+    const slots = [{ on: true, end: '06:00', employee_id: 'm1' }, { on: false, end: '12:00', employee_id: 'm2' }, { on: true, end: '', employee_id: 'gone' }, { on: true, end: '', employee_id: '' }]
+    expect(nameSlots(slots, managers)).toEqual([
+      { on: true, end: '06:00', name: '管理' }, { on: false, end: '12:00', name: '監' }, { on: true, end: '', name: '' }, { on: true, end: '', name: '' },
+    ])
+    expect(nameSlots(slots, [])).toEqual(slots.map(({ on, end }) => ({ on, end, name: '' })))
   })
 })
