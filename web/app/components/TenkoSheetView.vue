@@ -240,8 +240,8 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           <button class="px-2 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-prev" @click="date = shiftJstDate(date, -1)">前の日</button>
           <input :value="date" type="date" class="rounded border px-2 py-1" :disabled="!!busy" data-testid="sheet-date" @change="setDate(($event.target as HTMLInputElement).value)">
           <button class="px-2 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-next" @click="date = shiftJstDate(date, 1)">次の日</button>
-          <button class="px-4 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50" :disabled="!!busy || !sources.length" data-testid="sheet-download" @click="check(true)">照合してダウンロード</button>
           <button class="px-4 py-1.5 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="!!busy || !sources.length" data-testid="sheet-check" @click="check(false)">照合</button>
+          <button class="px-4 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50" :disabled="!!busy || !sources.length" data-testid="sheet-download" @click="check(true)">照合してダウンロード</button>
           <span v-if="busy" class="text-gray-500" data-testid="sheet-busy">{{ busy }}</span>
         </div>
         <p class="text-xs text-gray-500">ファイルが 2 つ以上あると、ブラウザが複数のダウンロードの許可を聞くことがあります。「許可」を押してください。</p>
