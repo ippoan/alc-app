@@ -1825,6 +1825,8 @@ export interface PhoneCall {
   book_name?: string | null
   /** 始業・中間・終業の印。古いサーバーの応答には無い */
   tenko_kinds?: PhoneCallTenkoKind[]
+  /** 点呼簿に載せる日付 `YYYY-MM-DD` (前の日・次の日へ移したとき)。null = 着信の日のまま。古いサーバーの応答には無い */
+  sheet_date?: string | null
   /**
    * 番号が LINE WORKS のメンバーに在ったか (最後に引いた結果): none = 居ない / one = 1 人 / many = 2 人以上が同じ番号。
    * まだ引いていなければ null。古いサーバーの応答には無い
@@ -1887,6 +1889,8 @@ export interface MeasurementMark {
   employee_name: string | null
   measured_at: string
   tenko_kinds: PhoneCallTenkoKind[]
+  /** 点呼簿に載せる日付 `YYYY-MM-DD`。null = 測った日のまま。古いサーバーの応答には無い */
+  sheet_date?: string | null
   vehicle: MeasurementVehicle | null
 }
 
@@ -1896,6 +1900,10 @@ export interface PhoneCallPhone {
   name: string
 }
 
-/** 手入力・書き直しの本文 (自動の行は名前・メモ・印だけが書き換わる。印は送らなければ今のまま) */
+/**
+ * 手入力・書き直しの本文 (自動の行は名前・メモ・印・載せる日付だけが書き換わる。印と載せる日付は送らなければ今のまま。
+ * 載せる日付は `""` で外す)
+ */
 export type PhoneCallInput = Pick<PhoneCall, 'started_at'>
   & Partial<Pick<PhoneCall, 'phone_mac' | 'caller_number' | 'caller_name' | 'memo' | 'answered_at' | 'ended_at' | 'tenko_kinds'>>
+  & { sheet_date?: string }

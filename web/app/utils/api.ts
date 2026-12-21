@@ -2676,8 +2676,10 @@ export async function lookupMeasurementMarks(body: {
   return request('/api/tenko/measurement-marks/lookup', { method: 'POST', body: JSON.stringify(body) }, 'manager-device')
 }
 
-/** 測定 1 件の印を置き換える (空なら消す) */
-export async function saveMeasurementMark(mark: Pick<MeasurementMark, 'source' | 'ref' | 'employee_code' | 'measured_at' | 'tenko_kinds'>): Promise<void> {
+/** 測定 1 件の印を置き換える (空なら消す)。載せる日付は送らなければ今のまま、`""` で外す */
+export async function saveMeasurementMark(
+  mark: Pick<MeasurementMark, 'source' | 'ref' | 'employee_code' | 'measured_at' | 'tenko_kinds'> & { sheet_date?: string },
+): Promise<void> {
   await request('/api/tenko/measurement-marks', { method: 'PUT', body: JSON.stringify(mark) }, 'manager-device')
 }
 

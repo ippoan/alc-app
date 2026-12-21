@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { strFromU8, unzipSync, zipSync as zip } from 'fflate'
 import { fakeBook, fakeCall, fakeFile, fakeFolder, onVehicle, type FakeSheet } from '../helpers/tenko-book'
 import {
-  addPrefecturePlace, addSources, dtakoVehicleKey, entryPlace, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
+  addPrefecturePlace, addSources, dtakoVehicleKey, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
   openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey, splitOperations,
   type TenkoSource, type TimedEntry,
 } from '~/utils/tenko-sheet'
@@ -398,5 +398,14 @@ describe('運行ごとの行', () => {
   it('Y より右のセル (様式の右の注意書き) は挿入した行に写さない。図形の rels が無いシートにも挿入する', () => {
     const z = fillInsert(insertBook({ rows: [[56]], aa: '注意' }, {}))
     expect(z['xl/worksheets/sheet1.xml']).toMatch(/<row r="12">.*<c r="AA12" s="3" t="s">.*<\/row><row r="13">((?!AA13).)*<\/row>/)
+  })
+})
+
+describe('載せる日付', () => {
+  it('移していなければ着信・測定の日 (日本時間)、移していればその日', () => {
+    const late = '2026-12-18T15:56:00Z'
+    expect(entryDate({ started_at: late })).toBe('2026-12-19')
+    expect([sheetDateOf({ started_at: late }), sheetDateOf({ started_at: late, sheet_date: null })]).toEqual(['2026-12-19', '2026-12-19'])
+    expect(sheetDateOf({ started_at: late, sheet_date: '2026-12-18' })).toBe('2026-12-18')
   })
 })

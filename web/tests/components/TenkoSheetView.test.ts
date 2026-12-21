@@ -11,7 +11,7 @@ import { fakeBook, fakeCall, fakeFile, onVehicle } from '../helpers/tenko-book'
 
 const h = vi.hoisted(() => ({
   list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn(), employees: vi.fn(), offices: vi.fn(), sessions: vi.fn(), lookup: vi.fn(), mark: vi.fn(), legacy: vi.fn(),
-  places: vi.fn(), storePlaces: vi.fn(),
+  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(),
 }))
 const changes = ref(0)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
@@ -20,7 +20,7 @@ const legacyPresent = ref(false)
 mockNuxtImport('useLegacyAlcPresence', () => () => legacyPresent)
 vi.mock('~/utils/legacy-alc-read', () => ({ readLegacyAlc: h.legacy }))
 vi.mock('~/utils/api', async o => ({
-  ...await o<object>(), listPhoneCalls: h.list, getEmployees: h.employees, listOfficeShortNames: h.offices, listTenkoSessions: h.sessions, lookupMeasurementMarks: h.lookup, saveMeasurementMark: h.mark,
+  ...await o<object>(), listPhoneCalls: h.list, getEmployees: h.employees, listOfficeShortNames: h.offices, listTenkoSessions: h.sessions, lookupMeasurementMarks: h.lookup, saveMeasurementMark: h.mark, savePhoneCall: h.saveCall,
 }))
 vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: h.save }))
 // ハンドルの代わりは関数を持つので、IndexedDB には入らない
@@ -47,8 +47,8 @@ describe('TenkoSheetView', () => {
     })
     await flushPromises()
   }
-  // 印の切り替えのボタンの字 (始中終) は除く
-  const cells = (i: number) => all('sheet-row')[i]!.findAll('td').map(t => t.text().replace(/始中終/g, ''))
+  // 印の切り替えと日付の移動のボタンの字は除く
+  const cells = (i: number) => all('sheet-row')[i]!.findAll('td').map(t => t.text().replace(/始中終|前の日へ次の日へ/g, ''))
 
   async function mount(sources: unknown[], calls: PhoneCall[] = []) {
     h.load.mockResolvedValue(sources)
@@ -108,7 +108,7 @@ describe('TenkoSheetView', () => {
     ])
     expect(h.list).not.toHaveBeenCalled()
     await click('sheet-check')
-    expect(h.list).toHaveBeenCalledWith(1000, { from: '2026-11-30T15:00:00.000Z', to: '2026-12-01T15:00:00.000Z' })
+    expect(h.list).toHaveBeenCalledWith(1000, { from: '2026-11-29T15:00:00.000Z', to: '2026-12-02T15:00:00.000Z' })
     expect(cells(0).slice(0, 6)).toEqual(['1234', '架空 太郎', '運行', '09:05架空 太郎', '12:00手入力', '12:00手入力'])
     expect(cells(0)[6]).toContain('13:00 架空 商店')
     expect(cells(1)).toEqual(['56', '', '', '', '', '', ''])
@@ -216,6 +216,31 @@ describe('TenkoSheetView', () => {
     expect(getFile).toHaveBeenCalledTimes(1)
   })
 
+  it('★ 載せる日付で絞り、前の日へ・次の日へ移せる。移した物は「M/D から」と出し、戻せる', async () => {
+    await mount([book], [
+      at('p', '00:05', { ...onVehicle('1234'), tenko_kinds: ['pre'], caller_name: '架空 太郎' }),
+      // 次の日 (12/2) の 0:56 の終業を、12/1 の点呼簿に載せてある
+      fakeCall('late', '2026-12-01T15:56:00Z', { ...onVehicle('1234'), tenko_kinds: ['post'], sheet_date: '2026-12-01' }),
+      // 12/1 の電話を 11/30 へ移してある / 載せる日付が違う前後の日の電話
+      at('away', '01:00', { ...onVehicle('1234'), tenko_kinds: ['mid'], sheet_date: '2026-11-30' }),
+      fakeCall('next', '2026-12-01T16:00:00Z', { ...onVehicle('1234'), tenko_kinds: ['mid'] }),
+    ])
+    await click('sheet-check')
+    expect(cells(0).slice(3, 6)).toEqual(['09:05架空 太郎', '', '00:56番号なし12/2 から戻す'])
+    expect(all('sheet-rest')).toHaveLength(0)
+    await click('sheet-move-prev')
+    expect(h.saveCall).toHaveBeenLastCalledWith(expect.objectContaining({ started_at: '2026-12-01T00:05:00Z', sheet_date: '2026-11-30' }), 'p')
+    expect(h.list).toHaveBeenCalledTimes(2)
+    await click('sheet-move-next')
+    expect(h.saveCall.mock.lastCall![0].sheet_date).toBe('2026-12-02')
+    // 着信の日へ戻すときは外す
+    await click('sheet-move-back')
+    expect(h.saveCall).toHaveBeenLastCalledWith(expect.objectContaining({ sheet_date: '' }), 'late')
+    h.saveCall.mockRejectedValue(new Error('圏外'))
+    await click('sheet-move-prev')
+    expect(texts('sheet-error')).toEqual(['点呼簿の日付を移せませんでした: 圏外'])
+  })
+
   it('照合した後は 60 秒ごとと、この PC で着信が残ったときに電話を読み直す', async () => {
     await mount([book])
     vi.advanceTimersByTime(60_000)
@@ -244,7 +269,7 @@ describe('TenkoSheetView', () => {
       await mount([book], [at('p', '00:05', { ...onVehicle('架空100か1234'), tenko_kinds: ['pre'], employee_name: '架空 太郎' })])
       expect(h.lookup).not.toHaveBeenCalled()
       await click('sheet-download')
-      expect(h.lookup.mock.calls[0]![0]).toMatchObject({ from: '2026-11-30T15:00:00.000Z', to: '2026-12-01T15:00:00.000Z' })
+      expect(h.lookup.mock.calls[0]![0]).toMatchObject({ from: '2026-11-29T15:00:00.000Z', to: '2026-12-02T15:00:00.000Z' })
       expect(cells(0)[3]).toBe('08:30架空 次郎旧検知09:05架空 太郎')
       expect(texts('sheet-unmarked')).toEqual(['13:00 架空 太郎新検知0.120始中終'])
       expect(texts('sheet-rest-row')).toEqual(['14:00架空 太郎車両が分かりません新検知0.000始中終'])
@@ -304,14 +329,27 @@ describe('TenkoSheetView', () => {
       expect(texts('sheet-measures-error')).toEqual(['検知器の測定を読めませんでした: 500'])
     })
 
+    it('★ 測定も印を残したまま載せる日付を移せる', async () => {
+      h.lookup.mockResolvedValue({ marks: [mark('9002', '08:30', ['pre'], car('架空100か1234'))], vehicles: [] })
+      await mount([book])
+      await click('sheet-check')
+      // サーバーは移した日付を返す
+      h.lookup.mockResolvedValue({ marks: [{ ...mark('9002', '08:30', ['pre'], null), sheet_date: '2026-12-02' }], vehicles: [] })
+      await click('sheet-move-next')
+      expect(h.mark).toHaveBeenLastCalledWith(expect.objectContaining({ ref: '9002 2026/12/01 08:30:00', tenko_kinds: ['pre'], sheet_date: '2026-12-02' }))
+      // 移した測定は、この日の点呼簿から外れる
+      expect(all('sheet-marked')).toHaveLength(0)
+    })
+
     it('★ 日付を変えると、その日の測定を出す', async () => {
       sessions(session('s1', '04:00', 0))
       await mount([book])
       await click('sheet-check')
       expect(all('sheet-rest-row')).toHaveLength(1)
       await click('sheet-next')
+      // 前後 1 日を読むので前の日の測定も読むが、載せる日付が違うので出さない
       expect(all('sheet-rest-row')).toHaveLength(0)
-      expect(h.lookup.mock.lastCall![0]).toMatchObject({ from: '2026-12-01T15:00:00.000Z', rows: [] })
+      expect(h.lookup.mock.lastCall![0]).toMatchObject({ from: '2026-11-30T15:00:00.000Z', to: '2026-12-03T15:00:00.000Z' })
     })
   })
 })

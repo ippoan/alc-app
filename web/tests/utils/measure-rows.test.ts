@@ -90,6 +90,11 @@ describe('buildMeasureRows', () => {
     ])
   })
 
+  it('印の載せる日付を行に付ける (無ければ null)', () => {
+    const marks = new Map([mark({ ref: 'a', sheet_date: '2026-12-19' }), mark({ ref: 'b', measured_at: '2026-12-19T21:00:00Z' })].map(m => [`${m.source} ${m.ref}`, m]))
+    expect(buildMeasureRows([], marks, new Map(), people).map(r => [r.ref, r.sheet_date])).toEqual([['a', '2026-12-19'], ['b', null]])
+  })
+
   it('★ 同じ人の着信と測定は同じ人とみなす。社員が決まらなければ社員番号、それも無ければ誰か分からない', () => {
     const call = { source: 'auto', id: 'c1', caller_number: '0300000000', employee_id: 'e1', employee_name: '架空 太郎' } as PhoneCall
     const rows = buildMeasureRows([
