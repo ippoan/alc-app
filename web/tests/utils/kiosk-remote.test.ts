@@ -677,11 +677,11 @@ describe('respondToKioskCommand', () => {
 
     beforeEach(() => printSend.attempt.mockReset())
 
-    it('★ 自分のプリンターの設定で刷り、宛先を返す (画面は問わない・確認しない)', async () => {
+    it('★ 自分のプリンターの設定で刷り、宛先を返す (画面は問わない・確認しない)。theearth の 22 桁の運行NO も受ける', async () => {
       printSend.attempt.mockResolvedValueOnce({ target: '192.168.1.20:631', outcome: { ok: true } })
       const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
-      await respondToKioskCommand(print(OWN), d)
-      expect(printSend.attempt).toHaveBeenCalledWith(api.printer, { unko_no: '123', registration_number: null, vehicle_name: '佐賀100あ1' }, 'etc')
+      await respondToKioskCommand(print(OWN, { unko_no: '2612131033340000000264', kind: 'etc', label: '佐賀100あ1' }), d)
+      expect(printSend.attempt).toHaveBeenCalledWith(api.printer, { unko_no: '2612131033340000000264', registration_number: null, vehicle_name: '佐賀100あ1' }, 'etc')
       expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: true, op: 'print_doc', target: '192.168.1.20:631' })
     })
 
@@ -697,13 +697,13 @@ describe('respondToKioskCommand', () => {
 
     it('args の形が違えば刷らずに bad_args。全端末宛て (*)・他の端末宛ては黙って捨てる', async () => {
       const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
-      for (const args of [{ unko_no: '12a', kind: 'etc' }, { unko_no: 12, kind: 'etc' }, { unko_no: '1', kind: 'x' }, { unko_no: '1', kind: 'etc', label: 3 }, { unko_no: '1', kind: 'etc', label: 'x'.repeat(41) }]) {
+      for (const args of [{ unko_no: '12a', kind: 'etc' }, { unko_no: 12, kind: 'etc' }, { unko_no: '9'.repeat(33), kind: 'etc' }, { unko_no: '1', kind: 'x' }, { unko_no: '1', kind: 'etc', label: 3 }, { unko_no: '1', kind: 'etc', label: 'x'.repeat(41) }]) {
         await respondToKioskCommand(print(OWN, args), d)
       }
-      expect(d.report.mock.calls.map(c => c[1])).toEqual(Array(5).fill({ done: true, ok: false, op: 'print_doc', error: 'bad_args' }))
+      expect(d.report.mock.calls.map(c => c[1])).toEqual(Array(6).fill({ done: true, ok: false, op: 'print_doc', error: 'bad_args' }))
       await respondToKioskCommand(print('*'), d)
       await respondToKioskCommand(print('alarm-ffffffffffffffff'), d)
-      expect(d.report).toHaveBeenCalledTimes(5)
+      expect(d.report).toHaveBeenCalledTimes(6)
       expect(printSend.attempt).not.toHaveBeenCalled()
     })
   })
