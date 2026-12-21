@@ -16,7 +16,7 @@
  */
 import type { Forward, IntrospectClaims } from './print-relay'
 import { RECORDER_BASE } from './print-relay'
-import type { FirmwareAccess } from './firmware-relay'
+import type { FirmwareAccess, PRINTER_INFO_OP } from './firmware-relay'
 import { isFirmwareDeviceId } from './firmware-relay'
 
 /** 一覧を見る・合図を出してよい利用者の role。 */
@@ -104,10 +104,10 @@ export const VEIN_STUDY_PRUNE_OP = 'vein_study_prune'
 export const VEIN_PAGE_UPDATE_OP = 'page_update'
 
 /** 管理者の命令の op (body から op を読まないため、route ごとにどれかを固定で渡す) */
-type VeinFleetAdminOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP | typeof VEIN_STUDY_PRUNE_OP | typeof VEIN_PAGE_UPDATE_OP
+type VeinFleetAdminOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP | typeof VEIN_STUDY_PRUNE_OP | typeof VEIN_PAGE_UPDATE_OP | typeof PRINTER_INFO_OP
 
-/** recorder `POST /tenants/:t/kiosk-command` への forward request (`{device_id, op, args}`) */
-function buildVeinAdminCommandForward(op: VeinFleetAdminOp, input: {
+/** recorder `POST /tenants/:t/kiosk-command` への forward request (`{device_id, op, args}`)。プリンターの「機種を調べる」も使う */
+export function buildVeinAdminCommandForward(op: VeinFleetAdminOp, input: {
   sharedSecret: string
   tenantId: string
   deviceId: string

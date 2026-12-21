@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   initApi, getDeviceVehicles, listRecentPrintDocs, fetchPrintDocPdf, getDevicePrinter,
   requestRemotePrint, listDevicePrinters, saveDevicePrinter,
+  requestPrinterInfo, getPrinterModelSetting, savePrinterModelSetting,
 } from '~/utils/api'
 import { browserJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
 
@@ -158,5 +159,43 @@ describe('requestRemotePrint', () => {
     expect(JSON.parse(sent().body as string)).toEqual({ device_id: 'alarm:a', unko_no: '12', kind: 'etc', label: '佐賀100あ1' })
     kioskOnly()
     await expect(requestRemotePrint('alarm:a', '12', 'etc', 'x')).rejects.toThrow('ログインが必要です')
+  })
+})
+
+describe('requestPrinterInfo', () => {
+  it('管理者の JWT で /api/printers/printer-info に命令を出し id を返す (宛先は送らない)。ログインが無ければ投げる', async () => {
+    adminAndKiosk()
+    fetchMock.mockResolvedValue(okJson({ id: 'cmd2' }))
+    expect(await requestPrinterInfo('alarm:a')).toEqual({ id: 'cmd2' })
+    expect(sent()).toMatchObject({ url: '/api/printers/printer-info', method: 'POST', bearer: `Bearer ${ADMIN_JWT}` })
+    expect(JSON.parse(sent().body as string)).toEqual({ device_id: 'alarm:a' })
+    kioskOnly()
+    await expect(requestPrinterInfo('alarm:a')).rejects.toThrow('ログインが必要です')
+  })
+})
+
+describe('getPrinterModelSetting / savePrinterModelSetting (機種ごとの共有設定)', () => {
+  it('★ 管理者の JWT で機種名を query に読み、端末の設定と同じ正規化で返す。無ければ null', async () => {
+    adminAndKiosk()
+    fetchMock
+      .mockResolvedValueOnce(okJson({ model: 'iR-ADV C3530 III', setting: { protocol: 'lpr', sides: 'two-sided-long-edge', fit: false, updated_at: 'x' } }))
+      .mockResolvedValueOnce(okJson({ model: 'x', setting: { protocol: 'smb', sides: 'x' } }))
+      .mockResolvedValueOnce(okJson({ model: 'x', setting: null }))
+    expect(await getPrinterModelSetting('iR-ADV C3530 III')).toEqual({ protocol: 'lpr', sides: 'two-sided-long-edge', fit: false })
+    expect(sent()).toMatchObject({ url: '/api/printer-models?model=iR-ADV+C3530+III', method: 'GET', bearer: `Bearer ${ADMIN_JWT}` })
+    expect(await getPrinterModelSetting('x')).toEqual({ protocol: 'ipp', sides: 'one-sided', fit: true })
+    expect(await getPrinterModelSetting('x')).toBeNull()
+  })
+  it('保存は POST {model, protocol, sides, fit}', async () => {
+    adminAndKiosk()
+    fetchMock.mockResolvedValue(okJson({ ok: true }))
+    await savePrinterModelSetting('M1', { protocol: 'lpr', sides: 'one-sided', fit: false })
+    expect(sent()).toMatchObject({ url: '/api/printer-models', method: 'POST', bearer: `Bearer ${ADMIN_JWT}` })
+    expect(JSON.parse(sent().body as string)).toEqual({ model: 'M1', protocol: 'lpr', sides: 'one-sided', fit: false })
+  })
+  it('ログインが無ければ投げる', async () => {
+    kioskOnly()
+    await expect(getPrinterModelSetting('M1')).rejects.toThrow('ログインが必要です')
+    await expect(savePrinterModelSetting('M1', { protocol: 'ipp', sides: 'one-sided', fit: true })).rejects.toThrow('ログインが必要です')
   })
 })

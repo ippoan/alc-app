@@ -178,16 +178,75 @@ export const REMOTE_PRINT_OP = 'print_doc'
 export function parseRemotePrintBody(body: unknown):
   | { ok: true, deviceId: string, args: { unko_no: string, kind: 'daily' | 'etc', label?: string } }
   | { ok: false, message: string } {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, message: 'body がありません' }
-  const b = body as Record<string, unknown>
-  const m = typeof b.device_id === 'string' ? /^alarm:([0-9a-f]{16})$/.exec(b.device_id) : null
-  if (!m) return { ok: false, message: '端末を 1 台選んでください' }
+  const device = parseAlarmDeviceBody(body)
+  if (!device.ok) return device
+  const b = device.body
   if (typeof b.unko_no !== 'string' || !/^[0-9]{1,32}$/.test(b.unko_no)) return { ok: false, message: 'unko_no は数字です' }
   if (b.kind !== 'daily' && b.kind !== 'etc') return { ok: false, message: 'kind は daily か etc です' }
   if (b.label !== undefined && (typeof b.label !== 'string' || b.label.length > 40)) return { ok: false, message: 'label は 40 字までの文字列です' }
   const kind: 'daily' | 'etc' = b.kind
   const args = b.label === undefined ? { unko_no: b.unko_no, kind } : { unko_no: b.unko_no, kind, label: b.label }
-  return { ok: true, deviceId: `alarm-${m[1]}`, args }
+  return { ok: true, deviceId: device.deviceId, args }
+}
+
+/**
+ * 管理者が点呼端末 1 台へ出す命令の body の `device_id` を読む (pure)。鍵の端末 ID (`alarm:<指紋>`) 1 台だけ (`*` 不可)。
+ * recorder の宛先は `alarm-<指紋>` (キオスクの購読が名乗る id。`utils/kiosk-remote.ts` の kioskDeviceIdFromSub と同じ)
+ */
+export function parseAlarmDeviceBody(body: unknown):
+  | { ok: true, deviceId: string, body: Record<string, unknown> }
+  | { ok: false, message: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, message: 'body がありません' }
+  const b = body as Record<string, unknown>
+  const m = typeof b.device_id === 'string' ? /^alarm:([0-9a-f]{16})$/.exec(b.device_id) : null
+  if (!m) return { ok: false, message: '端末を 1 台選んでください' }
+  return { ok: true, deviceId: `alarm-${m[1]}`, body: b }
+}
+
+/**
+ * 「機種を調べる」の命令 (Refs ippoan/alc-app#1191)。**この 1 種類に固定する** — 端末は本番の鍵でもこの op は端末設定に関係なく受け、
+ * 端末の保存済みのプリンターの機種を拡張に問い合わせるだけ (args は使わない)
+ */
+export const PRINTER_INFO_OP = 'printer_info'
+
+/** 機種名の長さの上限 (形だけ見る。中身の判定は auth-worker) */
+const PRINTER_MODEL_MAX = 200
+
+/** 機種名の形 (空でない 200 字までの文字列) を見る (pure) */
+export function isPrinterModel(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '' && value.length <= PRINTER_MODEL_MAX
+}
+
+/**
+ * auth-worker の機種ごとの共有設定を読む `GET /internal/printer-models` への forward request (Refs ippoan/alc-app#1191)。
+ * shared secret の生の値で叩き、tenant は introspect の値。応答は `{model, setting: {protocol, sides, fit, updated_at} | null}`
+ */
+export function buildPrinterModelGetForward(input: { sharedSecret: string, tenantId: string, model: string }): Forward {
+  const q = new URLSearchParams({ tenant_id: input.tenantId, model: input.model })
+  return {
+    url: `${AUTH_WORKER_BASE}/internal/printer-models?${q}`,
+    init: { method: 'GET', headers: { Authorization: input.sharedSecret } },
+  }
+}
+
+/** 同じく書き換える `POST /internal/printer-models` への forward request。値の判定は auth-worker (400) */
+export function buildPrinterModelSaveForward(input: {
+  sharedSecret: string
+  tenantId: string
+  model: string
+  protocol: string
+  sides: string
+  fit: boolean
+}): Forward {
+  const { sharedSecret, tenantId, model, protocol, sides, fit } = input
+  return {
+    url: `${AUTH_WORKER_BASE}/internal/printer-models`,
+    init: {
+      method: 'POST',
+      headers: { 'Authorization': sharedSecret, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tenant_id: tenantId, model, protocol, sides, fit }),
+    },
+  }
 }
 
 /** recorder `POST /tenants/:t/kiosk-command` への forward request (op は {@link REMOTE_PRINT_OP} 固定) */

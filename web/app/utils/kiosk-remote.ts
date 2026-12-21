@@ -19,13 +19,16 @@
  * ★ `print_doc` (管理者の「拠点 PC で刷る」。Refs ippoan/alc-app#1191) も同じ扱いで本番の端末でも受ける (自分 1 台宛てだけ)。
  *   どのタブ・通常点呼の表が出ているかに関係なく、この端末の保存済みのプリンターの設定で、日報・ETC の PDF を
  *   拠点カメラ拡張へ送るだけ (画面には何も出さない・確認も求めない)。結果は段・宛先・理由で返す
+ * ★ `printer_info` (管理者の「機種を調べる」。Refs ippoan/alc-app#1191) も同じ扱い (自分 1 台宛てだけ)。宛先は命令から運ばず、
+ *   この端末の保存済みのプリンターを拠点カメラ拡張に問い合わせ、機種名と受ける形式を返すだけ
  * ★ `legacy_alc_read` (旧アルコール検知機の記録を読む。Refs ippoan/alc-app#1114) は、**フォルダを設定した運行管理者席だけ**が
  *   本番の鍵でも・端末設定がオフでも・`*` 宛てでも受ける。命令の args は使わず、読むのはその PC に保存したフォルダだけ
  */
 import type { DeepReadonly, Ref } from 'vue'
 import type { RequestTokenScope } from '~/utils/api'
 import { attemptPrintDoc } from '~/utils/print-send'
-import { pickPrintFormat, type PrintDocKind } from '~/utils/print-docs'
+import { PRINT_MESSAGES, pickPrintFormat, printReplyOutcome, type PrintDocKind } from '~/utils/print-docs'
+import { askExtension } from '~/utils/alc-cam-extension'
 import { isDevDeviceToken } from '~/utils/token-selection'
 import { identifyVeinModuleEmployee, matchVeinModuleEmployee, prepareVeinModuleRecord, readVeinModuleStudy, relearnOnHit, relearnVeinModuleSlot, setVeinMatchScreen } from '~/utils/vein-module'
 import { checkVeinModuleStudy, getDevicePrinter } from '~/utils/api'
@@ -59,8 +62,14 @@ export const KIOSK_PAGE_UPDATE_OP = 'page_update'
 /** 本番の端末でも (端末設定に関係なく) 受ける、日報・ETC を自分のプリンターで刷る op (Refs ippoan/alc-app#1191) */
 export const KIOSK_PRINT_DOC_OP = 'print_doc'
 
+/** 本番の端末でも (端末設定に関係なく) 受ける、自分のプリンターの機種を拡張に問い合わせる op (Refs ippoan/alc-app#1191) */
+export const KIOSK_PRINTER_INFO_OP = 'printer_info'
+
 /** システム管理者の画面から本番の端末へ送る op (自分 1 台宛てなら端末設定・開発用の鍵に関係なく受ける) */
-const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_PRUNE_OP, KIOSK_PAGE_UPDATE_OP, KIOSK_PRINT_DOC_OP])
+const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_PRUNE_OP, KIOSK_PAGE_UPDATE_OP, KIOSK_PRINT_DOC_OP, KIOSK_PRINTER_INFO_OP])
+
+/** 拡張の `printer_info` の返事を待つ上限 (拡張がプリンターへ問い合わせる上限 15 秒より少し長く) */
+export const PRINTER_INFO_TIMEOUT_MS = 20_000
 
 /** `print_doc` の args。`unko_no` は数字だけ 32 桁まで (theearth の運行NO は 22 桁)・`kind` は daily / etc・`label` (文書名に添える車両) は 40 字まで */
 export function parsePrintDocArgs(args: Record<string, unknown>): { unkoNo: string, kind: PrintDocKind, label: string } | null {
@@ -83,6 +92,35 @@ async function runPrintDoc(cmd: KioskCommand): Promise<Record<string, unknown>> 
   return outcome.ok
     ? { done: true, ok: true, op: cmd.op, target, ...pickPrintFormat(outcome.format) }
     : { done: true, ok: false, op: cmd.op, target, stage: outcome.stage, reason: outcome.reason }
+}
+
+/**
+ * `printer_info` を実行して返事の中身を返す。投げない。宛先は {@link runPrintDoc} と同じく端末の保存済みのプリンター。
+ * 拡張の返事は `{ok: true, model, formats}` か `{ok: false, error}` (旧拡張は `{error: 'unknown'}`)。
+ * 成功は `{done, ok: true, op, target, model, formats}` (機種名はプリンターが名乗らなければ null)、
+ * 失敗は `{done, ok: false, op, target, stage, reason}` (段は印刷と同じ: 設定 / 拡張 (無い・古い・返事が無い) / プリンター)
+ */
+async function runPrinterInfo(cmd: KioskCommand): Promise<Record<string, unknown>> {
+  const fail = (target: string | null, stage: string, reason: string) => ({ done: true, ok: false, op: cmd.op, target, stage, reason })
+  let printer: string | null
+  try {
+    printer = (await getDevicePrinter()).printer
+  }
+  catch (e) {
+    return fail(null, 'setting', (e as Error).message)
+  }
+  if (!printer) return fail(null, 'setting', PRINT_MESSAGES.noPrinter)
+  const sent = await askExtension({ type: 'printer_info', printer }, PRINTER_INFO_TIMEOUT_MS)
+  if (sent.kind === 'absent') return fail(printer, 'extension', '拠点カメラ拡張が見つかりません (absent)')
+  if (sent.kind === 'timeout') return fail(printer, 'extension', `${PRINTER_INFO_TIMEOUT_MS / 1000} 秒待っても返事がありません (timeout)`)
+  const r = sent.reply as { ok?: unknown, model?: unknown, formats?: unknown } | null
+  const outcome = printReplyOutcome(r)
+  // 古い拡張 (`{error: 'unknown'}`)・形の違う返事・`{ok: false, error}` (宛先が不正・古い host・プリンターの失敗) は、印刷の返事と同じ段と理由にする
+  if (!outcome.ok) return fail(printer, outcome.stage, outcome.reason)
+  const model = typeof r!.model === 'string' && r!.model ? r!.model : null
+  const formats = Array.isArray(r!.formats) ? r!.formats.filter(f => typeof f === 'string') : []
+  console.log(`[kiosk-remote] 機種 id=${cmd.id} model=${model ?? '(none)'}`)
+  return { done: true, ok: true, op: cmd.op, target: printer, model, formats }
 }
 
 /**
@@ -557,6 +595,10 @@ export async function respondToKioskCommand(data: unknown, deps: {
   }
   if (cmd.op === KIOSK_PRINT_DOC_OP) {
     await reply(() => runPrintDoc(cmd))
+    return
+  }
+  if (cmd.op === KIOSK_PRINTER_INFO_OP) {
+    await reply(() => runPrinterInfo(cmd))
     return
   }
   await reply(() => runKioskCommand(cmd, {

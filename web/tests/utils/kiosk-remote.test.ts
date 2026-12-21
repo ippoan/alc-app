@@ -23,6 +23,8 @@ const api = vi.hoisted(() => ({ check: vi.fn(), printer: vi.fn() }))
 vi.mock('~/utils/api', () => ({ checkVeinModuleStudy: api.check, getDevicePrinter: api.printer }))
 const printSend = vi.hoisted(() => ({ attempt: vi.fn() }))
 vi.mock('~/utils/print-send', () => ({ attemptPrintDoc: printSend.attempt }))
+const ext = vi.hoisted(() => ({ ask: vi.fn() }))
+vi.mock('~/utils/alc-cam-extension', () => ({ askExtension: ext.ask }))
 const db = vi.hoisted(() => ({ load: vi.fn(), remove: vi.fn(async (_employeeId: string) => {}) }))
 vi.mock('~/utils/vein-db', () => ({ loadVeinModuleEntries: db.load, deleteVeinModuleEntry: db.remove }))
 const add = vi.hoisted(() => ({ fn: vi.fn() }))
@@ -38,6 +40,8 @@ vi.mock('~/utils/vein-line-log', () => ({
 import {
   KIOSK_OP_MIN_VERSION,
   KIOSK_PRINT_DOC_OP,
+  KIOSK_PRINTER_INFO_OP,
+  PRINTER_INFO_TIMEOUT_MS,
   KIOSK_REMOTE_KEY,
   kioskAppVersion,
   kioskVersionAtLeast,
@@ -712,6 +716,58 @@ describe('respondToKioskCommand', () => {
       await respondToKioskCommand(print('alarm-ffffffffffffffff'), d)
       expect(d.report).toHaveBeenCalledTimes(6)
       expect(printSend.attempt).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('★ printer_info (管理者の「機種を調べる」) は本番の端末でも端末設定がオフでも受ける (Refs ippoan/alc-app#1191)', () => {
+    const PROD_JWT = jwt({ sub: 'alarm:0123456789abcdef' })
+    const OWN = 'alarm-0123456789abcdef'
+    const P = '192.168.1.20:631'
+    const info = (deviceId: string) => frame(deviceId, 'printer_info')
+    const run = async (reply: unknown) => {
+      ext.ask.mockResolvedValueOnce(reply)
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(info(OWN), d)
+      return (d.report.mock.calls as unknown as [string, unknown][])[0]![1]
+    }
+
+    beforeEach(() => {
+      ext.ask.mockReset()
+      api.printer.mockReset()
+      api.printer.mockResolvedValue({ printer: P, sides: 'one-sided', fit: true, auto: false, protocol: 'ipp' })
+    })
+
+    it('★ 端末の保存済みのプリンターを拡張に聞き、機種名と形式を返す (宛先は命令から運ばない)', async () => {
+      expect(KIOSK_PRINTER_INFO_OP).toBe('printer_info')
+      expect(await run({ kind: 'reply', reply: { ok: true, model: 'iR-ADV C3530', formats: ['application/pdf', 3] } }))
+        .toEqual({ done: true, ok: true, op: 'printer_info', target: P, model: 'iR-ADV C3530', formats: ['application/pdf'] })
+      expect(ext.ask).toHaveBeenCalledWith({ type: 'printer_info', printer: P }, PRINTER_INFO_TIMEOUT_MS)
+      // 名乗らないプリンター・形式の欄が無い返事は null と空
+      expect(await run({ kind: 'reply', reply: { ok: true, model: '' } }))
+        .toEqual({ done: true, ok: true, op: 'printer_info', target: P, model: null, formats: [] })
+    })
+
+    it('★ 拡張が無い・時間切れ・古い拡張・拡張の失敗は段と理由で返す', async () => {
+      expect(await run({ kind: 'absent' })).toEqual({ done: true, ok: false, op: 'printer_info', target: P, stage: 'extension', reason: '拠点カメラ拡張が見つかりません (absent)' })
+      expect(await run({ kind: 'timeout' })).toMatchObject({ ok: false, stage: 'extension', reason: '20 秒待っても返事がありません (timeout)' })
+      expect(await run({ kind: 'reply', reply: { error: 'unknown' } })).toMatchObject({ ok: false, stage: 'extension', reason: '拠点カメラ拡張を更新してください (unknown)' })
+      expect(await run({ kind: 'reply', reply: { ok: false, error: 'Connection refused' } })).toMatchObject({ ok: false, target: P, stage: 'printer', reason: 'Connection refused' })
+    })
+
+    it('★ プリンターが未設定・設定が読めないときは拡張に聞かない', async () => {
+      api.printer.mockResolvedValueOnce({ printer: null })
+      expect(await run(undefined)).toEqual({ done: true, ok: false, op: 'printer_info', target: null, stage: 'setting', reason: 'この端末のプリンターが未設定です' })
+      api.printer.mockRejectedValueOnce(new Error('端末の登録が必要です'))
+      expect(await run(undefined)).toMatchObject({ ok: false, stage: 'setting', reason: '端末の登録が必要です' })
+      expect(ext.ask).not.toHaveBeenCalled()
+    })
+
+    it('全端末宛て (*)・他の端末宛ては黙って捨てる', async () => {
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(info('*'), d)
+      await respondToKioskCommand(info('alarm-ffffffffffffffff'), d)
+      expect(d.report).not.toHaveBeenCalled()
+      expect(ext.ask).not.toHaveBeenCalled()
     })
   })
 

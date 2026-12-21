@@ -1,5 +1,6 @@
 import type { VeinStudyCheckReply } from '~/utils/api'
-import { getVeinStudyCheck, requestPageUpdate } from '~/utils/api'
+import { requestPageUpdate } from '~/utils/api'
+import { awaitKioskReply } from '~/utils/kiosk-reply'
 
 /**
  * 管理者の「画面を更新」(`page_update`。Refs ippoan/alc-app#813) を 1 台へ出して、返事を文言で返す。
@@ -32,12 +33,7 @@ type Payload = NonNullable<VeinStudyCheckReply['payload']>
 /** 1 台へ「画面を更新」を出し、返事の payload を待つ (来なければ null) */
 async function askPageUpdate(deviceId: string): Promise<Payload | null> {
   const { id } = await requestPageUpdate(deviceId)
-  for (let i = 0; i < PAGE_UPDATE_POLL_MAX; i++) {
-    await new Promise<void>(resolve => setTimeout(resolve, PAGE_UPDATE_POLL_MS))
-    const reply = await getVeinStudyCheck(id)
-    if (!reply.pending && reply.payload?.done) return reply.payload
-  }
-  return null
+  return awaitKioskReply(id, PAGE_UPDATE_POLL_MS, PAGE_UPDATE_POLL_MAX)
 }
 
 /**
