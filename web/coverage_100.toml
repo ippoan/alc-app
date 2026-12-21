@@ -272,6 +272,11 @@ branches = true
 path = "app/utils/api.ts"
 branches = true
 
+# 日報・ETC の印刷の照合と宛先の規則 (Refs ippoan/alc-app#1191)
+[[files]]
+path = "app/utils/print-docs.ts"
+branches = true
+
 # 送るトークンの選び方 (dev端末は端末の鍵が先、Refs ippoan/alc-app#387)
 [[files]]
 path = "app/utils/token-selection.ts"

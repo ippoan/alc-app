@@ -1,0 +1,155 @@
+// `/api/device-printers` (管理画面「プリンター」。Refs ippoan/alc-app#1191) が、誰を通し、auth-worker へ何を送るかを固定する。
+// - admin だけ (書き込みは dev ログインの token も 403)
+// - 同じ JWT を cookie に載せて `/device/setup/alarm-keys` (一覧) / `/device/setup/alarm-keys/printer` (保存) を叩く
+// - 一覧は用途 kiosk の失効していない鍵だけ・printer 付き。保存は status と本文をそのまま返す
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from 'vitest'
+import { IncomingMessage, ServerResponse } from 'node:http'
+import { Socket } from 'node:net'
+import {
+  createError, createEvent, defineEventHandler, getHeader, getRequestURL, getResponseHeader,
+  getResponseStatus, setResponseHeader, type H3Event,
+} from 'h3'
+import { buildAlarmKeyPrinterForward, fingerprintOfDeviceId, parsePrinterKeys } from '../../server/utils/cam-host-keys'
+
+const SECRET = 'test-internal-shared-secret-32!!'
+const ADMIN_CLAIMS = { active: true, tenant_id: 't1', role: 'admin', sub: 'u1' }
+function jwt(payload: Record<string, unknown>): string {
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  return `${b64({ alg: 'none' })}.${b64(payload)}.sig`
+}
+const ADMIN_JWT = jwt({ sub: 'u1', role: 'admin' })
+const DEV_LOGIN_JWT = jwt({ sub: 'u1', role: 'admin', token_kind: 'dev' })
+
+type Handler = (event: H3Event) => Promise<unknown>
+let getRoute: Handler
+let postRoute: Handler
+let authWorkerFetch: ReturnType<typeof vi.fn>
+let introspect: { claims: unknown }
+let upstream: { body: string, status: number }
+let body: unknown
+
+beforeAll(async () => {
+  vi.stubGlobal('defineEventHandler', defineEventHandler)
+  vi.stubGlobal('createError', createError)
+  vi.stubGlobal('getHeader', getHeader)
+  vi.stubGlobal('getRequestURL', getRequestURL)
+  vi.stubGlobal('setResponseHeader', setResponseHeader)
+  vi.stubGlobal('readBody', async () => body)
+  getRoute = (await import('../../server/api/device-printers.get')).default as unknown as Handler
+  postRoute = (await import('../../server/api/device-printers.post')).default as unknown as Handler
+})
+afterAll(() => {
+  vi.unstubAllGlobals()
+})
+
+beforeEach(() => {
+  introspect = { claims: ADMIN_CLAIMS }
+  body = { device_id: 'alarm:fp1', printer: '192.168.1.20' }
+  upstream = { status: 200, body: JSON.stringify({ keys: [
+    { sub: 'alarm:fp1', label: '本社', usage: 'kiosk', printer: '192.168.1.20:631' },
+    { sub: 'alarm:fp2', label: null, usage: 'kiosk' },
+    { sub: 'alarm:fp3', label: '外した', usage: 'kiosk', revoked_at: 1, printer: '10.0.0.1:631' },
+    { sub: 'alarm:fp4', label: '席', usage: 'tenko-manager', printer: '10.0.0.2:631' },
+  ] }) }
+  authWorkerFetch = vi.fn(async (url: string) => {
+    if (new URL(url).pathname === '/auth/introspect') return new Response(JSON.stringify(introspect.claims), { status: 200 })
+    return new Response(upstream.body, { status: upstream.status })
+  })
+})
+
+function event(method: string, bearer: string | null = ADMIN_JWT): H3Event {
+  const req = new IncomingMessage(new Socket())
+  req.method = method
+  req.url = '/api/device-printers'
+  req.headers.host = 'alc.example.test'
+  if (bearer) req.headers.authorization = `Bearer ${bearer}`
+  const ev = createEvent(req, new ServerResponse(req))
+  ev.context.cloudflare = {
+    env: { INTERNAL_SHARED_SECRET: SECRET, AUTH_WORKER: { fetch: authWorkerFetch }, RECORDER: { fetch: vi.fn() } },
+  }
+  return ev
+}
+const upstreamCall = () => authWorkerFetch.mock.calls.find(([u]) => new URL(u as string).pathname !== '/auth/introspect') as [string, RequestInit] | undefined
+
+describe('GET /api/device-printers', () => {
+  it('★ admin → cookie で鍵の一覧を引き、kiosk の失効していない鍵だけを printer 付きで返す', async () => {
+    const ev = event('GET')
+    expect(await getRoute(ev)).toEqual({ devices: [
+      { device_id: 'alarm:fp1', label: '本社', printer: '192.168.1.20:631' },
+      { device_id: 'alarm:fp2', label: null, printer: null },
+    ] })
+    const [url, init] = upstreamCall()!
+    expect(new URL(url).pathname).toBe('/device/setup/alarm-keys')
+    expect(init).toEqual({ method: 'GET', headers: { Cookie: `logi_auth_token=${ADMIN_JWT}` } })
+    expect(getResponseHeader(ev, 'Cache-Control')).toBe('no-store')
+  })
+  it('token が無効は 401、admin でなければ 403 (一覧は引かない)', async () => {
+    introspect = { claims: { active: false } }
+    await expect(getRoute(event('GET'))).rejects.toMatchObject({ statusCode: 401 })
+    introspect = { claims: { ...ADMIN_CLAIMS, role: 'viewer' } }
+    await expect(getRoute(event('GET'))).rejects.toMatchObject({ statusCode: 403, statusMessage: '管理者のみ参照できます' })
+    expect(upstreamCall()).toBeUndefined()
+  })
+  it('一覧の失敗は status と本文をそのまま返す', async () => {
+    upstream = { status: 401, body: '{"error":"unauthorized"}' }
+    const ev = event('GET')
+    expect(await getRoute(ev)).toBe('{"error":"unauthorized"}')
+    expect(getResponseStatus(ev)).toBe(401)
+  })
+})
+
+describe('POST /api/device-printers', () => {
+  it('★ admin → {fingerprint, printer} を cookie 付きで送り、status と本文をそのまま返す', async () => {
+    upstream = { status: 400, body: '{"error":"invalid_printer"}' }
+    const ev = event('POST')
+    expect(await postRoute(ev)).toBe('{"error":"invalid_printer"}')
+    expect(getResponseStatus(ev)).toBe(400)
+    const [url, init] = upstreamCall()!
+    expect(new URL(url).pathname).toBe('/device/setup/alarm-keys/printer')
+    expect(init.method).toBe('POST')
+    expect(init.headers).toEqual({ 'Cookie': `logi_auth_token=${ADMIN_JWT}`, 'Content-Type': 'application/json' })
+    expect(JSON.parse(init.body as string)).toEqual({ fingerprint: 'fp1', printer: '192.168.1.20' })
+  })
+  it('printer の null と空文字は外す (null で送る)', async () => {
+    for (const printer of [null, '']) {
+      authWorkerFetch.mockClear()
+      body = { device_id: 'alarm:fp1', printer }
+      upstream = { status: 200, body: '{"ok":true}' }
+      expect(await postRoute(event('POST'))).toBe('{"ok":true}')
+      expect(JSON.parse(upstreamCall()![1].body as string)).toEqual({ fingerprint: 'fp1', printer: null })
+    }
+  })
+  it('admin でない・dev ログイン・device_id / printer の形が違う → 送らない', async () => {
+    introspect = { claims: { active: false } }
+    await expect(postRoute(event('POST'))).rejects.toMatchObject({ statusCode: 401 })
+    introspect = { claims: { ...ADMIN_CLAIMS, role: 'viewer' } }
+    await expect(postRoute(event('POST'))).rejects.toMatchObject({ statusCode: 403, statusMessage: 'プリンターの設定は管理者のみ変更できます' })
+    introspect = { claims: ADMIN_CLAIMS }
+    await expect(postRoute(event('POST', DEV_LOGIN_JWT))).rejects.toMatchObject({ statusCode: 403, statusMessage: 'dev_token_write_forbidden' })
+    body = { device_id: 'cores3-1', printer: null }
+    await expect(postRoute(event('POST'))).rejects.toMatchObject({ statusCode: 400 })
+    body = { device_id: 'alarm:fp1', printer: 5 }
+    await expect(postRoute(event('POST'))).rejects.toMatchObject({ statusCode: 400 })
+    body = undefined
+    await expect(postRoute(event('POST'))).rejects.toMatchObject({ statusCode: 400 })
+    expect(upstreamCall()).toBeUndefined()
+  })
+})
+
+describe('純関数', () => {
+  it('fingerprintOfDeviceId', () => {
+    expect(fingerprintOfDeviceId('alarm:abc_1-2')).toBe('abc_1-2')
+    expect(fingerprintOfDeviceId('alarm:')).toBeNull()
+    expect(fingerprintOfDeviceId('alarm:a/b')).toBeNull()
+    expect(fingerprintOfDeviceId('alarm-abc')).toBeNull()
+    expect(fingerprintOfDeviceId(1)).toBeNull()
+  })
+  it('parsePrinterKeys は形が違えば空・printer の空文字や null は未設定', () => {
+    expect(parsePrinterKeys(null)).toEqual([])
+    expect(parsePrinterKeys({ keys: [null, { sub: 'alarm:a', usage: 'kiosk', printer: '' }, { sub: 'alarm:b', usage: 'kiosk', printer: null }] }))
+      .toEqual([{ device_id: 'alarm:a', label: null, printer: null }, { device_id: 'alarm:b', label: null, printer: null }])
+  })
+  it('buildAlarmKeyPrinterForward', () => {
+    expect(buildAlarmKeyPrinterForward('t', 'fp', null).url).toBe('https://auth-worker.internal/device/setup/alarm-keys/printer')
+  })
+})

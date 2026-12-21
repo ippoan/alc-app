@@ -1,0 +1,210 @@
+// 通常点呼の画面の「日報・ETC の印刷」の表 (Refs ippoan/alc-app#1191)。
+// 端末の営業所の車両だけ・営業所が無ければ表ごと出さない・3 分ごとの読み直し・印刷の送り方と結果の文言を固定する
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { mountSuspended } from '@nuxt/test-utils/runtime'
+import PrintDocsTable from '~/components/PrintDocsTable.vue'
+import type { TenkoOfficesResponse } from '~/types'
+import type { PrintDoc } from '~/utils/print-docs'
+
+const api = vi.hoisted(() => ({
+  getTenkoOffices: vi.fn(),
+  listRecentPrintDocs: vi.fn(),
+  fetchPrintDocPdf: vi.fn(),
+  getDevicePrinter: vi.fn(),
+}))
+vi.mock('~/utils/api', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/api')>()),
+  ...api,
+}))
+const ext = vi.hoisted(() => ({ extensionSendMessage: vi.fn(), requestExtension: vi.fn() }))
+vi.mock('~/utils/alc-cam-extension', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/alc-cam-extension')>()),
+  ...ext,
+}))
+const tokens = vi.hoisted(() => ({ lastDeviceId: vi.fn() }))
+vi.mock('~/utils/token-selection', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/token-selection')>()),
+  ...tokens,
+}))
+
+const OFFICES: TenkoOfficesResponse = {
+  offices: [{ id: 'o1', name: 'A', company_id: null, company_name: null, address: null, manager_ids: [], vehicle_ids: ['v1', 'v2'], device_ids: ['alarm:me'], carins_bases: [] }],
+  vehicles: [
+    { id: 'v1', registration_number: '佐賀 100 あ 6572', display_name: null, office_id: null },
+    { id: 'v2', registration_number: '佐賀100い1', display_name: null, office_id: null },
+  ],
+  carins_bases: [],
+}
+const doc = (unko_no: string, registration_number: string | null, kinds: PrintDoc['kinds']): PrintDoc => ({
+  unko_no, read_at: '2026-12-21T10:00:00+09:00', vehicle_cd: '1', vehicle_name: 'x', registration_number, branch_cd: '1', kinds,
+})
+const DOCS = [doc('11', '佐賀100あ6572', ['daily', 'etc']), doc('12', '長崎100か1', ['daily']), doc('13', '佐賀１００い１', ['etc'])]
+const t = (id: string) => `[data-testid="print-docs-${id}"]`
+
+async function mountIt() {
+  const w = await mountSuspended(PrintDocsTable)
+  await flushPromises()
+  return w
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  tokens.lastDeviceId.mockReturnValue('alarm:me')
+  api.getTenkoOffices.mockResolvedValue(OFFICES)
+  api.listRecentPrintDocs.mockResolvedValue(DOCS)
+  api.fetchPrintDocPdf.mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46]))
+  api.getDevicePrinter.mockResolvedValue('192.168.1.20:631')
+  ext.extensionSendMessage.mockReturnValue(() => {})
+  ext.requestExtension.mockResolvedValue({ ok: true })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('表を出すか', () => {
+  it('★ 端末の営業所の車両の運行だけを並べ、無い種類のボタンは出さない', async () => {
+    const w = await mountIt()
+    expect(api.getTenkoOffices).toHaveBeenCalledWith('default')
+    expect(api.listRecentPrintDocs).toHaveBeenCalledWith(60)
+    const rows = w.findAll(t('row'))
+    expect(rows.map(r => r.find(t('vehicle')).text())).toEqual(['佐賀100あ6572', '佐賀１００い１'])
+    expect(rows[0]!.find(t('daily')).exists()).toBe(true)
+    expect(rows[0]!.find(t('etc')).exists()).toBe(true)
+    expect(rows[1]!.find(t('daily')).exists()).toBe(false)
+    expect(rows[1]!.find(t('etc')).exists()).toBe(true)
+  })
+
+  it('端末 ID が無い・営業所に所属していない・車両が 0 台・営業所が読めない → 表ごと出さない', async () => {
+    tokens.lastDeviceId.mockReturnValueOnce(null)
+    expect((await mountIt()).find('[data-testid="print-docs"]').exists()).toBe(false)
+
+    tokens.lastDeviceId.mockReturnValueOnce('alarm:other')
+    expect((await mountIt()).find('[data-testid="print-docs"]').exists()).toBe(false)
+
+    api.getTenkoOffices.mockResolvedValueOnce({ ...OFFICES, vehicles: [] })
+    expect((await mountIt()).find('[data-testid="print-docs"]').exists()).toBe(false)
+
+    api.getTenkoOffices.mockRejectedValueOnce(new Error('403'))
+    expect((await mountIt()).find('[data-testid="print-docs"]').exists()).toBe(false)
+    expect(api.listRecentPrintDocs).not.toHaveBeenCalled()
+  })
+
+  it('一致する運行が 0 件なら「直近 1 時間の運行はありません」', async () => {
+    api.listRecentPrintDocs.mockResolvedValue([doc('12', '長崎100か1', ['daily'])])
+    const w = await mountIt()
+    expect(w.find(t('empty')).text()).toBe('直近 1 時間の運行はありません')
+    expect(w.find('table').exists()).toBe(false)
+  })
+
+  it('一覧の失敗は 1 行出し、次の読み直しで消える (3 分ごと)。外したら読み直さない', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    api.listRecentPrintDocs.mockRejectedValueOnce(new Error('x'))
+    const w = await mountIt()
+    expect(w.find(t('error')).text()).toBe('一覧を取得できませんでした')
+    vi.advanceTimersByTime(3 * 60_000)
+    await flushPromises()
+    expect(w.find(t('error')).exists()).toBe(false)
+    expect(w.findAll(t('row'))).toHaveLength(2)
+    expect(api.listRecentPrintDocs).toHaveBeenCalledTimes(2)
+    w.unmount()
+    vi.advanceTimersByTime(3 * 60_000)
+    expect(api.listRecentPrintDocs).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('外した後に返ってきた結果は捨てる', () => {
+  it('営業所の応答が外した後に返っても一覧を読まない', async () => {
+    let resolve!: (v: TenkoOfficesResponse) => void
+    api.getTenkoOffices.mockReturnValueOnce(new Promise(r => { resolve = r }))
+    const w = await mountSuspended(PrintDocsTable)
+    w.unmount()
+    resolve(OFFICES)
+    await flushPromises()
+    expect(api.listRecentPrintDocs).not.toHaveBeenCalled()
+  })
+
+  it('一覧の応答・失敗が外した後に返っても何もしない (タイマーも張らない)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    let reject!: (e: Error) => void
+    api.listRecentPrintDocs.mockReturnValueOnce(new Promise((_, r) => { reject = r }))
+    const w = await mountSuspended(PrintDocsTable)
+    await flushPromises()
+    w.unmount()
+    reject(new Error('x'))
+    await flushPromises()
+    vi.advanceTimersByTime(3 * 60_000)
+    expect(api.listRecentPrintDocs).toHaveBeenCalledTimes(1)
+
+    let resolve!: (v: PrintDoc[]) => void
+    api.listRecentPrintDocs.mockReturnValueOnce(new Promise(r => { resolve = r }))
+    const w2 = await mountSuspended(PrintDocsTable)
+    await flushPromises()
+    w2.unmount()
+    resolve(DOCS)
+    await flushPromises()
+    expect(api.listRecentPrintDocs).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('印刷', () => {
+  it('★ PDF を base64 にしてプリンターと一緒に拡張へ送り、送信中は全部のボタンを止める', async () => {
+    let reply!: (v: unknown) => void
+    ext.requestExtension.mockReturnValueOnce(new Promise(r => { reply = r }))
+    const w = await mountIt()
+    await w.find(t('etc')).trigger('click')
+    await flushPromises()
+    expect(api.fetchPrintDocPdf).toHaveBeenCalledWith('11', 'etc')
+    expect(ext.requestExtension).toHaveBeenCalledWith({
+      type: 'print_pdf', printer: '192.168.1.20:631', pdf_base64: 'JVBERg==', job_name: 'ETC利用明細書 佐賀100あ6572',
+    }, 60_000)
+    expect(w.find(t('etc')).text()).toBe('送信中…')
+    expect(w.findAll('button').every(b => b.attributes('disabled') !== undefined)).toBe(true)
+    reply({ ok: true })
+    await flushPromises()
+    expect(w.find(t('result')).text()).toBe('印刷を送りました')
+    expect(w.find(t('result')).classes()).toContain('text-green-700')
+    expect(w.findAll('button').every(b => b.attributes('disabled') === undefined)).toBe(true)
+  })
+
+  it('日報の文書名は「日報 <車両番号>」、失敗の理由を出す', async () => {
+    ext.requestExtension.mockResolvedValue({ ok: false, error: 'プリンターに接続できません' })
+    const w = await mountIt()
+    await w.find(t('daily')).trigger('click')
+    await flushPromises()
+    expect(ext.requestExtension.mock.calls[0]![0]).toMatchObject({ job_name: '日報 佐賀100あ6572' })
+    expect(w.find(t('result')).text()).toBe('印刷できませんでした: プリンターに接続できません')
+    expect(w.find(t('result')).classes()).toContain('text-red-600')
+  })
+
+  it('プリンターが未設定なら PDF を取らずに案内', async () => {
+    api.getDevicePrinter.mockResolvedValue(null)
+    const w = await mountIt()
+    await w.find(t('daily')).trigger('click')
+    await flushPromises()
+    expect(w.find(t('result')).text()).toBe('この端末のプリンターが未設定です')
+    expect(api.fetchPrintDocPdf).not.toHaveBeenCalled()
+  })
+
+  it('拡張が無い・古い (unknown) なら更新の案内', async () => {
+    ext.extensionSendMessage.mockReturnValueOnce(null)
+    const w = await mountIt()
+    await w.find(t('daily')).trigger('click')
+    await flushPromises()
+    expect(w.find(t('result')).text()).toBe('拠点カメラ拡張を更新してください')
+    expect(api.fetchPrintDocPdf).not.toHaveBeenCalled()
+
+    ext.requestExtension.mockResolvedValueOnce({ ok: false, error: 'unknown' })
+    await w.find(t('daily')).trigger('click')
+    await flushPromises()
+    expect(w.find(t('result')).text()).toBe('拠点カメラ拡張を更新してください')
+  })
+
+  it('PDF・プリンターの取得の失敗は理由を出す', async () => {
+    api.fetchPrintDocPdf.mockRejectedValueOnce(new Error('API エラー (404)'))
+    const w = await mountIt()
+    await w.find(t('daily')).trigger('click')
+    await flushPromises()
+    expect(w.find(t('result')).text()).toBe('印刷できませんでした: API エラー (404)')
+  })
+})
