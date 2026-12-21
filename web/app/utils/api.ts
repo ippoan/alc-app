@@ -23,7 +23,7 @@ import type {
   DailyHealthResponse, VehicleCategories, CarInspectionLookupResponse,
   GuidanceRecord, CreateGuidanceRecord, GuidanceRecordsResponse, GuidanceRecordAttachment,
   CommunicationItem, CreateCommunicationItem, CommunicationItemsResponse,
-  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneCallPoint, PhoneBookEntry, OfficeShortName, ManagerShortName, MeasurementMark, MeasurementVehicle,
+  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneCallPoint, PhoneBookEntry, OfficeShortName, ManagerShortName, ManagerRoster, ManagerRosterOffice, ManagerShift, ManagerShiftInput, MeasurementMark, MeasurementVehicle,
   // Hub measurements (CoreS3 統合ハブ)
   HubMeasurementsResponse,
   // Driver master sync (Refs ippoan/alc-app-s3#125)
@@ -2768,6 +2768,34 @@ export async function listManagerShortNames(): Promise<{ managers: ManagerShortN
 /** 運行管理者の略称を付ける (20 文字まで。空なら消す) */
 export async function saveManagerShortName(employeeId: string, shortName: string): Promise<void> {
   await request('/api/tenko/manager-short-names', { method: 'PUT', body: JSON.stringify({ employee_id: employeeId, short_name: shortName }) }, 'manager-device')
+}
+
+/** 勤務割のシフト (論理削除を除く全営業所ぶん) と、選べる点呼の営業所 (名称順) */
+export async function listManagerShifts(): Promise<{ offices: ManagerRosterOffice[], shifts: ManagerShift[] }> {
+  return request('/api/tenko/manager-shifts', {}, 'manager-device')
+}
+
+/** シフトを足す (`id` があれば直す) */
+export async function saveManagerShift(input: ManagerShiftInput, id?: string): Promise<ManagerShift> {
+  return id
+    ? request(`/api/tenko/manager-shifts/${id}`, { method: 'PUT', body: JSON.stringify(input) }, 'manager-device')
+    : request('/api/tenko/manager-shifts', { method: 'POST', body: JSON.stringify(input) }, 'manager-device')
+}
+
+/** シフトを消す (過去の勤務割には削除済みとして残る) */
+export async function deleteManagerShift(id: string): Promise<void> {
+  await request(`/api/tenko/manager-shifts/${id}`, { method: 'DELETE' }, 'manager-device')
+}
+
+/** 営業所の、`from`〜`to` (日本時間 `YYYY-MM-DD`、両端を含み 62 日まで) の勤務割 */
+export async function getManagerRoster(officeId: string, from: string, to: string): Promise<ManagerRoster> {
+  const q = new URLSearchParams({ office_id: officeId, from, to })
+  return request(`/api/tenko/manager-roster?${q}`, {}, 'manager-device')
+}
+
+/** 日 (1〜62) × シフト (1〜20) の運行管理者を上書きする (`employee_id` が null なら消す) */
+export async function saveManagerRoster(body: { office_id: string, dates: string[], entries: { shift_id: string, employee_id: string | null }[] }): Promise<void> {
+  await request('/api/tenko/manager-roster', { method: 'PUT', body: JSON.stringify(body) }, 'manager-device')
 }
 
 /**

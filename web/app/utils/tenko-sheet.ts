@@ -1,5 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import type { ManagerShortName, PhoneCallTenkoKind } from '~/types'
+import type { PhoneCallTenkoKind } from '~/types'
 import { prefectureOf } from '~/utils/address'
 import { jstTodayDate } from '~/utils/jst'
 import { allowConfigDir, loadHandle, orNullIfAborted, pickConfigDir, saveHandle, type ConfigDir, type PermissionHandle } from '~/utils/it-server-config'
@@ -13,7 +13,7 @@ import { colOf, setXlsxCell, sharedStrings, unescapeXml, xlsxCellText } from '~/
  * - ファイルとフォルダを複数登録でき、場所は IndexedDB に覚える (読み取りの許可だけを求める)
  * - 電話のほかに検知器の測定 (`~/utils/measure-rows`) の時刻も同じ列に入れる。アルコールの値は Excel に入れない
  * - 場所の欄には電話を受けた所の市区町村 (登録した市区町村は都道府県) を、検知器 (旧・新) の測定は「S」を入れ、対面①電話②・検知器使用・酒気帯びの
- *   選択肢には楕円の図形で丸を付ける (文字はそのまま)。点呼者は時間帯ごとに決めた運行管理者の苗字 (この PC に覚える)。免許証・車検証・確認事項には ✓ を入れる
+ *   選択肢には楕円の図形で丸を付ける (文字はそのまま)。点呼者はこの PC の営業所の勤務割から、点呼の時刻に当たる運行管理者の略称 (無ければ苗字)。免許証・車検証・確認事項には ✓ を入れる
  * - 電話・測定は、載せる日付 (`sheetDateOf`。前の日・次の日へ移せる) の点呼簿に入れる
  * - 結び付けは車両の番号だけ: Excel の A 列の先頭の数字 = デジタコの車両名の末尾の数字。社員の名前では結び付けない
  * - 1 冊に何百枚もシートが在るので、読むときは目次と、その日のシートだけを展開する
@@ -135,79 +135,32 @@ export function placeName(address: string | null | undefined, byPrefecture: read
   return !municipality || byPrefecture.some(n => n === prefecture || municipality.startsWith(n)) ? prefecture : municipality
 }
 
-// ---------------------------------------------------------------- 点呼者の自動入力 (時間帯ごとの運行管理者)
+// ---------------------------------------------------------------- 点呼者の自動入力 (この PC の営業所の勤務割)
 
-const MANAGER_SLOTS_KEY = 'tenko-sheet-manager-slots'
-/** 時間帯の数 */
-export const MANAGER_SLOT_COUNT = 4
+const MANAGER_KEY = 'tenko-sheet-manager-slots'
 
 /**
- * 覚えておく時間帯 1 つ。前の時間帯の終わり (1 つ目は 0 時) から `end` (日本時間 `HH:mm`) まで。`end` が空なら 24 時まで (最後の時間帯は必ず 24 時まで)。
- * 点呼者は人 (`employee_id`、空 = 選ばない) で覚え、点呼簿に書くときに `nameSlots` で名前に替える (略称を変えるとすぐ効く)
+ * この PC に覚える点呼者の設定。`on` (「点呼者を入れる」) が外れていれば点呼者の欄は全部空。
+ * `office_id` は「この PC の営業所」(空 = 選んでいない)。点呼者はその営業所の勤務割 (`~/utils/manager-roster`) から引く
  */
-export interface ManagerSlot { end: string, employee_id: string }
-/** 覚えておく点呼者の設定。`on` (「点呼者を入れる」) が外れていれば点呼者の欄は全部空 */
-export interface ManagerSlots { on: boolean, slots: ManagerSlot[] }
-/** 点呼簿に書く形の時間帯。`name` (略称か苗字) が空なら点呼者も空 */
-export interface NamedSlot { end: string, name: string }
+export interface ManagerSetting { on: boolean, office_id: string }
 
-/** 時間帯ごとに「入れる」を覚えていた頃の形 (名前で覚えていた物と、始まりの時刻で覚えていたもっと前の物を含む) */
-type OldSlot = { on: boolean, end: string, employee_id: string } | { on: boolean, end?: string, start?: string, name: string }
+/** 時間帯の表を覚えていた頃の形: 時間帯ごとに「入れる」を覚えていた物 (配列) と、`{ on, slots }` */
+type OldSetting = { on: boolean, employee_id?: string }[] | { on: boolean, slots: unknown[] }
 
 /**
- * 覚えた点呼者の設定 (時間帯は足りない分を空で埋めて `MANAGER_SLOT_COUNT` 個)。
- * 時間帯ごとに「入れる」を覚えていた頃の物は、人を選んだ時間帯のどれかに「入れる」があれば `on` にする。
- * 名前 (苗字) で覚えていた頃の時間帯は人を選び直してもらうので、人を空にし「入れる」にも数えない (終わりの時刻は残す)。
- * 始まりの時刻で覚えていたもっと前の物は、時刻の意味が違うので時刻も空にする
+ * 覚えた点呼者の設定。時間帯の表を覚えていた頃の物からは「入れる」だけを引き継ぐ (営業所は空):
+ * 配列は、人を選んでいた時間帯のどれかに「入れる」があれば `on`。`{ on, slots }` はその `on`
  */
-export async function loadManagerSlots(): Promise<ManagerSlots> {
-  const saved = await loadHandle<OldSlot[] | ManagerSlots>(MANAGER_SLOTS_KEY)
-  const { on, slots } = Array.isArray(saved)
-    ? {
-        on: saved.some(s => 'employee_id' in s && s.on),
-        slots: saved.map(s => 'employee_id' in s ? { end: s.end, employee_id: s.employee_id } : { end: s.end ?? '', employee_id: '' }),
-      }
-    : saved ?? { on: false, slots: [] }
-  return { on, slots: Array.from({ length: MANAGER_SLOT_COUNT }, (_, i) => slots[i] ?? { end: '', employee_id: '' }) }
+export async function loadManagerSetting(): Promise<ManagerSetting> {
+  const saved = await loadHandle<OldSetting | ManagerSetting>(MANAGER_KEY)
+  if (Array.isArray(saved)) return { on: saved.some(s => 'employee_id' in s && s.on), office_id: '' }
+  return { on: saved?.on ?? false, office_id: saved && 'office_id' in saved ? saved.office_id : '' }
 }
-export const saveManagerSlots = ({ on, slots }: ManagerSlots) => saveHandle({ on, slots: slots.map(s => ({ ...s })) }, MANAGER_SLOTS_KEY)
+export const saveManagerSetting = ({ on, office_id }: ManagerSetting) => saveHandle({ on, office_id }, MANAGER_KEY)
 
 /** 名前の苗字 (空白の前。空白が無ければ全部) */
 export const surname = (name: string) => name.trim().split(/\s+/)[0]!
-
-/** 覚えた時間帯を点呼簿に書く形にする。名前はその人の略称、無ければ苗字。一覧に居ない人 (退職・未選択) は空 */
-export function nameSlots(slots: readonly ManagerSlot[], managers: readonly ManagerShortName[]): NamedSlot[] {
-  return slots.map(({ end, employee_id }) => {
-    const m = managers.find(m => m.employee_id === employee_id)
-    return { end, name: m ? m.short_name || surname(m.name) : '' }
-  })
-}
-
-const isClock = (t: string) => /^\d{2}:\d{2}$/.test(t)
-/** 時刻も名前も無い (使っていない) 時間帯 */
-const unused = (s: NamedSlot) => !isClock(s.end) && !s.name
-
-/** 時間帯ごとの始まりの時刻 (`HH:mm`)。前に在る時間帯の、一番近い終わりの時刻。無ければ 0 時 */
-export function slotStarts(slots: readonly Pick<NamedSlot, 'end'>[]): string[] {
-  let from = '00:00'
-  return slots.map((s) => {
-    const start = from
-    if (isClock(s.end)) from = s.end
-    return start
-  })
-}
-
-/**
- * 時刻 (`HH:mm`) の点呼者。上から順に、始まり (`slotStarts`) 以後で終わり (空なら 24 時) より前の、使っている時間帯。
- * 最後の時間帯は終わりの時刻によらず 24 時まで (どの時刻も、どれかの時間帯に入る)。
- * その時間帯の名前 (無ければ空)。時間帯が無ければ (「点呼者を入れる」が外れているとき) 空
- */
-export function managerAt(slots: readonly NamedSlot[], time: string): string {
-  const starts = slotStarts(slots)
-  const last = slots.length - 1
-  const slot = slots.find((s, i) => i === last || (!unused(s) && starts[i]! <= time && time < (isClock(s.end) ? s.end : '24:00')))
-  return slot?.name ?? ''
-}
 
 // ---------------------------------------------------------------- Excel を読む
 
@@ -376,15 +329,15 @@ interface Circle { ref: string, label: string }
  * 検知器使用・酒気帯びは点呼があれば「有」、酒気帯びは測定で検知したときだけ「有」で、ほかは「無」
  * (電話は検知器を使い、検知しなかったとして扱う)
  */
-function rowEdits(row: number, cols: KindColumns, list: readonly TimedEntry[], byPrefecture: readonly string[], managers: readonly NamedSlot[]) {
+function rowEdits(row: number, cols: KindColumns, list: readonly TimedEntry[], byPrefecture: readonly string[], managerOf: (startedAt: string) => string) {
   const measures = list.filter(c => isMeasure(c))
   const phones = list.filter(c => !isMeasure(c))
   const cells: (readonly [string, string])[] = [
     [`${cols.time}${row}`, list.map(callTime).join('・')],
     [`${cols.place}${row}`, [...new Set(list.map(c => isMeasure(c) ? MEASURE_PLACE : entryPlace(c, byPrefecture)).filter(Boolean))].join('・')],
     ...cols.checks.map(col => [`${col}${row}`, list.length ? '✓' : ''] as const),
-    // 点呼者は 1 つ目の点呼の時刻の時間帯
-    [`${cols.manager}${row}`, list.length ? managerAt(managers, callTime(list[0]!)) : ''],
+    // 点呼者は 1 つ目の点呼の時刻に当たる運行管理者
+    [`${cols.manager}${row}`, list.length ? managerOf(list[0]!.started_at) : ''],
   ]
   const circles: Circle[] = []
   const method = phones.length ? '2' : measures.length ? '1' : ''
@@ -589,17 +542,18 @@ function moveSheetParts(zip: Record<string, Uint8Array>, sheet: TenkoSheet, move
 
 /**
  * 1 冊の写しに、その日のシート全部の時刻・場所・✓ と選択肢の丸を入れる。1 台の運行が行より多ければ行を挿入する (`planRows`)。入れる欄だけを置き換え (丸は図形を足し)、書式・ほかのセル・
- * 図形・印刷の設定はそのまま残す。開いたときに、入れた最初のシートが出るようにする。入れる物が 1 つも無ければ null
+ * 図形・印刷の設定はそのまま残す。開いたときに、入れた最初のシートが出るようにする。入れる物が 1 つも無ければ null。
+ * `managerOf` は点呼 (着信・測定の時刻) の点呼者を返す (既定は空 = 点呼者を入れない)
  */
 export function fillTenkoBook(
   book: TenkoBook, sheets: readonly TenkoSheet[], byKey: ReadonlyMap<string, TimedEntry[]>, byPrefecture: readonly string[] = [],
-  managers: readonly NamedSlot[] = [],
+  managerOf: (startedAt: string) => string = () => '',
 ): Uint8Array | null {
   const edits = sheets.map((sheet) => {
     const { rows, inserts } = planRows(sheet, byKey)
     const parts = rows.flatMap(r => COLUMNS.map(([kind, cols]) => {
       const list = callsOfKind(r.list, kind)
-      return rowEdits(r.row, cols, cols.firstOnly ? list.slice(0, 1) : list, byPrefecture, managers)
+      return rowEdits(r.row, cols, cols.firstOnly ? list.slice(0, 1) : list, byPrefecture, managerOf)
     }))
     return { sheet, inserts, cells: parts.flatMap(p => p.cells), circles: parts.flatMap(p => p.circles) }
   }).filter(e => e.cells.length || e.circles.length)

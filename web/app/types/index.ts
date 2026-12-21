@@ -1882,6 +1882,50 @@ export interface ManagerShortName {
   short_name: string | null
 }
 
+/** 点呼の営業所 (勤務割の営業所の選択肢) */
+export interface ManagerRosterOffice {
+  id: string
+  name: string
+  company_name: string | null
+}
+
+/** 運行管理者の勤務割のシフト。`end <= start` なら翌日の `end` まで (夜勤の日またぎ)。時刻は日本時間 `HH:MM` */
+export interface ManagerShift {
+  id: string
+  office_id: string
+  name: string
+  start: string
+  end: string
+  sort_order: number
+  /** 勤務割の読み出しだけに付く。削除したシフト (勤務割が残っている日だけ返る) */
+  deleted?: boolean
+}
+
+/** シフトの登録・編集の中身 */
+export interface ManagerShiftInput {
+  office_id: string
+  name: string
+  start: string
+  end: string
+  sort_order?: number
+}
+
+/** 1 日・1 シフトの運行管理者 */
+export interface ManagerRosterEntry {
+  /** 日本時間 `YYYY-MM-DD` */
+  date: string
+  shift_id: string
+  employee_id: string
+  name: string
+  short_name: string | null
+}
+
+/** 営業所の、期間の勤務割 (シフトは削除済みも含む) */
+export interface ManagerRoster {
+  shifts: ManagerShift[]
+  entries: ManagerRosterEntry[]
+}
+
 /** 検知器の測定の出どころ: legacy = 旧検知機 / session = 新しい検知器 (点呼の記録) */
 export type MeasurementSource = 'legacy' | 'session'
 
