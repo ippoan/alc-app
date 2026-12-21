@@ -19,6 +19,8 @@
  * - 行は、まずデジタコの運行のデータ (乗務員と出発〜帰着。`listOperations`) の車両で決め、無ければ電話の前後のデジタコの位置で決める (`matchCalls`)。
  *   運行は照合したときと日付を変えたときに、読取日で点呼簿の日付の前の日〜14 日後 (今日まで) を読む (60 秒ごとには読まない)。
  *   表の行の車番の下に、その日に重なる、その車両の運行 (乗務員と出発〜帰着) を出す
+ * - 「<M/D> に読んだ運行を取り込む」は、その読取日 (JST) にカードを読んだ運行を今すぐ取り込ませ、終わったら運行だけ読み直す
+ *   (Excel は読み直さない)。運行は毎日 1:00 に前の日の分しか入らないため (Refs #1214)
  */
 import type { DtakoOperation, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
 import { getManagerRoster, listManagerShifts, listOperations, listPhoneCalls, savePhoneCall } from '~/utils/api'
@@ -27,6 +29,7 @@ import { alcoholText, isMeasure, type MeasureRow } from '~/utils/measure-rows'
 import { callName } from '~/utils/phone-call-nth'
 import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
+import { importErrorMessage, importOperations } from '~/utils/operations-import'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
   addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs,
@@ -191,6 +194,46 @@ async function loadOperations() {
   }
 }
 
+// --- 運行を取り込む ---
+
+/** 取り込む読取日。点呼簿の日付に付いて動く (今日より先なら今日) */
+const clampToday = (day: string) => {
+  const today = jstTodayDate()
+  return day > today ? today : day
+}
+const importDate = ref(clampToday(date.value))
+/** 欄を消したときは今の日付のまま、先の日は今日にする (値が変わらないと欄が描き直されないので、欄にも書き戻す) */
+function setImportDate(input: HTMLInputElement) {
+  importDate.value = clampToday(input.value || importDate.value)
+  input.value = importDate.value
+}
+/** 取り込みの最中 */
+const importing = ref(false)
+/** 取り込みの結果・失敗の 1 行と色 */
+const importNote = ref<{ text: string, tone: 'ok' | 'warn' | 'error' } | null>(null)
+let leftView = false
+async function importOperationsOfDay() {
+  const readDate = importDate.value
+  importing.value = true
+  importNote.value = null
+  try {
+    const summary = await importOperations(readDate, () => leftView)
+    if (!summary) return
+    await loadOperations()
+    const failed = summary.failed + summary.failedComps
+    importNote.value = {
+      text: `${callTime({ started_at: summary.finishedAt })} に ${summary.uploaded} 件取り込みました (失敗 ${summary.failed} 件)${summary.failedComps ? '。取り込めなかった会社があります' : ''}`,
+      tone: failed ? 'warn' : 'ok',
+    }
+  }
+  catch (e) {
+    importNote.value = { text: importErrorMessage(e), tone: 'error' }
+  }
+  finally {
+    importing.value = false
+  }
+}
+
 // --- 検知器の測定 ---
 
 const measuresOn = ref(false)
@@ -272,7 +315,8 @@ const reload = () => {
 }
 /** 日付の欄を消したとき (空) は、今の日付のままにする */
 const setDate = (v: string) => { date.value = v || date.value }
-watch(date, () => {
+watch(date, (day) => {
+  importDate.value = clampToday(day)
   calls.value = []
   operations.value = []
   if (books.value) void loadOperations()
@@ -290,7 +334,10 @@ onMounted(() => {
     })
   }
 })
-onUnmounted(() => clearInterval(timer))
+onUnmounted(() => {
+  clearInterval(timer)
+  leftView = true
+})
 
 // --- 表示 ---
 
@@ -349,6 +396,10 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           <input :value="date" type="date" class="rounded border px-2 py-1" :disabled="!!busy" data-testid="sheet-date" @change="setDate(($event.target as HTMLInputElement).value)">
           <button class="px-2 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-next" @click="date = shiftJstDate(date, 1)">次の日</button>
           <button class="px-4 py-1.5 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="!!busy || !sources.length" data-testid="sheet-check" @click="check(false)">照合</button>
+          <span class="inline-flex items-center gap-1">
+            <input :value="importDate" type="date" class="rounded border px-2 py-1" :max="jstTodayDate()" :disabled="importing" data-testid="sheet-operations-import-date" @change="setImportDate($event.target as HTMLInputElement)">
+            <button class="px-3 py-1.5 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="importing" data-testid="sheet-operations-import" @click="importOperationsOfDay">{{ jstMonthDay(importDate) }} に読んだ運行を取り込む</button>
+          </span>
           <label class="flex items-center gap-1">この PC の営業所
             <select :value="managerSetting.office_id" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-office" @change="saveSetting({ office_id: ($event.target as HTMLSelectElement).value })">
               <option value="">(選ばない)</option>
@@ -385,6 +436,11 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           </div>
         </div>
       </template>
+      <div class="text-sm space-y-0.5" data-testid="sheet-operations-import-notes">
+        <p v-if="importing" class="text-gray-600" data-testid="sheet-operations-importing">運行を取り込んでいます (数分かかります)</p>
+        <p v-if="importNote" :class="{ ok: 'text-gray-700', warn: 'text-amber-700', error: 'text-red-700' }[importNote.tone]" data-testid="sheet-operations-import-result">{{ importNote.text }}</p>
+        <p class="text-xs text-gray-500" data-testid="sheet-operations-import-hint">帰着が日付をまたいだ運行は、次の日に読んでいることがあります</p>
+      </div>
       <p v-if="error" class="text-red-700" data-testid="sheet-error">{{ error }}</p>
       <p v-if="callsError" class="text-red-700" data-testid="sheet-calls-error">{{ callsError }}</p>
       <template v-if="books">

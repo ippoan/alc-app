@@ -1793,6 +1793,21 @@ export interface DriverMasterSyncResult {
   results: DriverMasterSyncCompResult[]
 }
 
+/** `GET /api/dtako/operations-import-status` の会社 1 つ分 (最後の取り込み)。一度も取り込んでいない会社は comp_id 以外が null */
+export interface OperationsImportCompStatus {
+  comp_id: string
+  /** 取り込んだ読取日 (JST の `YYYY-MM-DD`) */
+  read_date: string | null
+  requested_at: string | null
+  started_at: string | null
+  finished_at: string | null
+  listed: number | null
+  skipped: number | null
+  uploaded: number | null
+  failed: number | null
+  error?: string | null
+}
+
 // --- ts-rs 自動生成型 (Rust backend → TypeScript) ---
 // `cargo test -p alc-core --features ts-export --test export_ts` で再生成
 // 段階的に手動型からの移行を進める。まずは Backend prefix 付きで参照可能にする。

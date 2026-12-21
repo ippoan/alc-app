@@ -28,6 +28,7 @@ import type {
   HubMeasurementsResponse,
   // Driver master sync (Refs ippoan/alc-app-s3#125)
   DriverMasterSyncResult,
+  OperationsImportCompStatus,
   DtakoOperation,
 } from '~/types'
 import type {
@@ -3271,7 +3272,7 @@ export async function reportKioskCommandResult(
   })
 }
 
-/** 旧アルコール検知機の口 (`server/api/legacy-alc`) と地図の鍵の口 (`server/api/map-key`) に付ける token: 管理者ログインがあればその鍵、無ければ運行管理者席の鍵 */
+/** 旧アルコール検知機の口 (`server/api/legacy-alc`)・地図の鍵の口 (`server/api/map-key`)・運行の取り込みの口 (`server/api/dtako`) に付ける token: 管理者ログインがあればその鍵、無ければ運行管理者席の鍵 */
 async function legacyAlcToken(): Promise<string> {
   const jwt = await rawSendToken('manager-device')
   if (!jwt) throw new Error(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
@@ -3299,6 +3300,23 @@ export async function getLegacyAlcSource(): Promise<{ present: boolean }> {
 /** 着信の位置の地図 (Google マップ) の鍵。サーバーに設定が無ければ null */
 export async function getMapKey(): Promise<string | null> {
   return (await bearerRequest<{ key: string | null }>('/api/map-key', await legacyAlcToken(), { method: 'GET' })).key
+}
+
+/**
+ * 点呼簿の「運行を取り込む」(Refs ippoan/alc-app#1214): 読取日 `readDate` (JST の `YYYY-MM-DD`) にカードを読んだ運行を
+ * 今すぐ取り込ませる。alc-app 自身の server route を same-origin で叩く。tenant は route が token から決める。
+ * token は管理者ログインがあればその鍵、無ければ運行管理者席の鍵。会社の設定が無ければ 404 (`status`)
+ */
+export async function startOperationsImport(readDate: string): Promise<{ queued: string[] }> {
+  return bearerRequest('/api/dtako/operations-import', await legacyAlcToken(), {
+    method: 'POST',
+    body: JSON.stringify({ read_date: readDate }),
+  })
+}
+
+/** {@link startOperationsImport} の進み具合 (会社ごとの最後の取り込み) */
+export async function getOperationsImportStatus(): Promise<{ results: OperationsImportCompStatus[] }> {
+  return bearerRequest('/api/dtako/operations-import-status', await legacyAlcToken(), { method: 'GET' })
 }
 
 /** この席が旧アルコール検知機の PC である (`true`)・やめた (`false`) ことを知らせる。**席の鍵だけで送る** (どの端末かは鍵で決まる) */
