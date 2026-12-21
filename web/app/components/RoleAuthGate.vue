@@ -11,6 +11,8 @@
  *   または **LINE WORKS ログイン** — 血圧の通知の設定で LINE WORKS のユーザーに結び付けた社員の role に
  *   manager / admin があれば通す (`GET /api/bp-notify/me`)。指静脈は遠隔点呼の通話を始めるときに
  *   TenkoRemoteAdminView が改めて求める (LINE WORKS で入った人も、遠隔点呼だけは指静脈で本人確認する)。
+ *   **スマホでログイン** (ペアリング済みの携帯が Bluetooth の呼び出しに応答する間だけのログイン。`useBtLogin`) も、
+ *   ログインが入った後はこの LINE WORKS ログインと同じ道 (結び付いた社員の role) で通す (Refs ippoan/alc-app#1228)。
  *   Google ログイン単独では通過不可 (Google の users の行には LINE WORKS の id が無く、結び付く社員が引けない)。
  *   **社員番号の手入力は出さない** (番号を知っていれば誰でも顔認証の段まで進めるため。控えで出るのは、最後に確かめた 1 人だけ)。
  *   顔認証を出している間は、指静脈・カード・LINE WORKS・指紋では通さない (別の人として通らないように)。
@@ -44,6 +46,8 @@ const props = defineProps<{
 }>()
 
 const { isAuthenticated, user, deviceId, logoutInPlace } = useAuth()
+// 「スマホでログイン」(運行管理者の入口だけ。見張りは pages/index.vue の useBtLogin)
+const bt = useBtLoginControls()
 const { setManagerId, setVerifiedManager, loadFromDevice, authenticatedManagerId } = useManagerAuth()
 
 // デバイスに保存された管理者情報を表示用に取得 (確かめていない控え。`verifiedManager` には入れない)
@@ -263,7 +267,8 @@ function loginWithLineworks() {
   saveLineworksAddress(address)
   // ログイン前に開いていたタブ (`?tab=`) へ戻す (Refs yhonda-ohishi-alc/alc-app#676)
   const tab = new URLSearchParams(window.location.search).get('tab')
-  window.location.href = lineworksLoginUrl(config.public.authWorkerUrl as string, window.location.origin, address, 'manager', tab)
+  // スマホでのログインの期限が切れていれば、このログインで覚え直す
+  window.location.href = lineworksLoginUrl(config.public.authWorkerUrl as string, window.location.origin, address, 'manager', tab, bt.expired.value ? 'bt_phone' : undefined)
 }
 
 /** ログイン中のユーザーに結び付いた社員を引き、運行管理者なら通す */
@@ -298,7 +303,20 @@ async function checkLineworksLogin() {
   }
 }
 
+// --- スマホでログイン (運行管理者の入口だけ。Refs ippoan/alc-app#1228) ---
+/** 有効にしてある PC で、拡張が居るときだけ出す */
+const showBtLogin = computed(() => props.requiredRole === 'manager' && !!bt.settings.value.phone && !bt.extensionAbsent.value)
+
+/** 「スマホで入る」。もう携帯で入っているのに通っていない (社員を引けなかった) ときは、引き直すだけ */
+function onBtLogin() {
+  if (bt.keptUntil.value === null) void bt.resume()
+  else void checkLineworksLogin()
+}
+
 if (props.requiredRole === 'manager') {
+  // ほかの方法で通った人の画面へ、後から携帯の持ち主のログインを入れさせない
+  watch(isGranted, passed => bt.setGatePassed(passed), { immediate: true, flush: 'sync' })
+  onUnmounted(() => bt.setGatePassed(false))
   // ログイン中かだけでなく「誰か」も見る: 前のログイン (Google 等) が cookie から先に戻り、
   // LINE WORKS から戻ったトークンが後から入っても、ログイン中のままなので isAuthenticated だけでは引き直さない
   watch(() => (isAuthenticated.value ? (user.value?.id ?? '') : null), (loggedInAs) => {
@@ -429,6 +447,12 @@ onMounted(() => {
   onUnmounted(() => window.removeEventListener('fingerprint-result', handler))
 })
 
+/** 「ログアウト」を押した。携帯が近くに在っても、自動では入り直さない */
+function onLogoutClick() {
+  if (props.requiredRole === 'manager') bt.pause()
+  resetAuth()
+}
+
 // リセット
 function resetAuth() {
   // LINE WORKS で通した人はセッションごと切る (残すとログイン中のまま、次の表示でまた通ってしまう)
@@ -465,7 +489,7 @@ function resetAuth() {
     <!-- 認証者バナー -->
     <div v-if="authenticatedEmployee" class="bg-green-50 border-b border-green-200 px-4 py-1.5 text-center text-xs text-green-700">
       {{ authenticatedEmployee.name }} ({{ roleLabel[requiredRole] }}) としてログイン中
-      <button class="ml-2 underline hover:text-green-900" @click="resetAuth">ログアウト</button>
+      <button class="ml-2 underline hover:text-green-900" @click="onLogoutClick">ログアウト</button>
     </div>
     <VeinRefreshSuggest v-if="refresh.target.value !== null" :suggest="refresh" class="mx-4 mt-2" />
     <!-- 記録の一部を管理者がこの端末で外した人: 通したうえで登録し直しを勧める (Refs ippoan/alc-app#745) -->
@@ -513,6 +537,23 @@ function resetAuth() {
             @active="lastManagerFaceActive = $event"
             @verified="result => onLastManagerVerified(result, lastManager!)"
           />
+        </div>
+
+        <!-- スマホでログイン: 有効にしてある PC だけ (Refs ippoan/alc-app#1228) -->
+        <div v-if="showBtLogin" data-testid="bt-login" class="mb-4 space-y-3 rounded-xl bg-blue-50 border border-blue-200 p-4 text-sm text-blue-800">
+          <p v-if="bt.checking.value" data-testid="bt-login-checking">携帯を確認しています</p>
+          <template v-else>
+            <p v-if="bt.message.value" data-testid="bt-login-message" >{{ bt.message.value }}</p>
+            <button
+              v-if="!bt.expired.value"
+              data-testid="bt-login-start"
+              :disabled="isCheckingLineworks || lastManagerFaceActive"
+              class="w-full px-4 py-3 bg-blue-600 text-white rounded-xl font-medium disabled:opacity-50 hover:bg-blue-700 transition-colors"
+              @click="onBtLogin"
+            >
+              スマホで入る
+            </button>
+          </template>
         </div>
 
         <!-- 顔データ同期中 -->

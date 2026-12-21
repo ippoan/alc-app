@@ -11,14 +11,15 @@ const TAB_KEY_PATTERN = /^[A-Za-z0-9_]+$/
  * auth-worker は戻り先の origin だけを見てクエリはそのまま返すので、認証の仕組みは変わらない。
  * 値がタブの key の形 (英数字と `_`) でなければ足さない。
  *
- * `keepDesk` は点呼受付の「翌朝まで保つ」ログイン (auth-worker の lib/desk-session.ts)
+ * `keep` は auth-worker に覚えさせるログインの種類。`tenko_desk` = 点呼受付の「翌朝まで保つ」(`useDeskLogin`)、
+ * `bt_phone` = 携帯が呼び出しに応答する間だけ (`useBtLogin`)。無ければふつうのログイン
  */
-export function lineworksLoginUrl(authWorkerUrl: string, origin: string, address: string, role: string, tab?: string | null, keepDesk = false): string {
+export function lineworksLoginUrl(authWorkerUrl: string, origin: string, address: string, role: string, tab?: string | null, keep?: 'tenko_desk' | 'bt_phone'): string {
   const query = new URLSearchParams({ role })
   if (tab && TAB_KEY_PATTERN.test(tab)) query.set('tab', tab)
   const redirectUri = encodeURIComponent(`${origin}/?${query.toString()}`)
   const base = (authWorkerUrl || 'https://auth.ippoan.org').replace(/\/$/, '')
-  return `${base}/oauth/lineworks/redirect?address=${encodeURIComponent(address)}&redirect_uri=${redirectUri}${keepDesk ? '&keep=tenko_desk' : ''}`
+  return `${base}/oauth/lineworks/redirect?address=${encodeURIComponent(address)}&redirect_uri=${redirectUri}${keep ? `&keep=${keep}` : ''}`
 }
 
 /** 前回入れた LINE WORKS のドメイン/メールを置く場所 (この端末のブラウザだけ。運行管理者と汎用管理で共有) */

@@ -33,7 +33,8 @@ const deviceSettingsToken = ref<string | null>(
 )
 
 /**
- * 点呼受付の「翌朝まで保つ」ログイン (`useDeskLogin`) で入っているときの取り直し。入っていなければ null。
+ * この画面の中だけに入れたログイン (点呼受付の「翌朝まで保つ」`useDeskLogin`・運行管理者の画面の「スマホでログイン」
+ * `useBtLogin`。同時には動かない) の取り直し。入っていなければ null。
  * 入っている間は、無操作の自動ログアウトは共有 cookie だけを消し、この画面のログインは残す
  */
 let deskRefresh: (() => Promise<void>) | null = null
@@ -181,13 +182,17 @@ export function useAuth() {
     applyToken(token, decodeJwtPayloadFromToken(token) as Record<string, unknown>)
   }
 
-  /** 点呼受付を離れた・保っていたログインが切れた: ふつうのログイン (共有 cookie が生きていれば) に戻す */
-  function leaveDeskLogin() {
+  /**
+   * 点呼受付を離れた・保っていたログインが切れた: ふつうのログイン (共有 cookie が生きていれば) に戻す。
+   * `restoreCookie: false` は戻さずにログアウトの状態にする (cookie は続けて `logoutInPlace` で消す。
+   * 先に戻すと、/logout の返事が来るまで共有 cookie のログインが生き返る)
+   */
+  function leaveDeskLogin(opts?: { restoreCookie?: boolean }) {
     if (!deskRefresh) return
     deskRefresh = null
     accessToken.value = null
     user.value = null
-    consumeAuthCookie()
+    if (opts?.restoreCookie !== false) consumeAuthCookie()
   }
 
   /**

@@ -97,6 +97,9 @@ mockNuxtImport('useDeskLogin', () => (active: () => boolean) => {
   deskLogin(active)
   return { ready: deskLoginReady }
 })
+// 「スマホでログイン」も、どの画面で働くかだけを見る (中身は useBtLogin.test.ts)
+const { btLogin } = vi.hoisted(() => ({ btLogin: vi.fn() }))
+mockNuxtImport('useBtLogin', () => btLogin)
 mockNuxtImport('useDeskLoginControls', () => () => ({ keptUntil: ref(null), login: vi.fn(), end: vi.fn() }))
 // 携帯の橋渡しは、トップ画面が接続を始めることだけを見る (中身は usePhoneBridge*.test.ts)
 const { phoneStart } = vi.hoisted(() => ({ phoneStart: vi.fn() }))
@@ -427,6 +430,17 @@ describe('pages/index — 本日の打刻履歴 (TodayPunchHistory) を通常点
     await clickRole(wrapper, '運行者')
     expect(active()).toBe(false)
     expect(icon().exists()).toBe(false)
+  })
+
+  it('★ スマホでログインは運行管理者の画面の間だけ働く (点呼受付の保つログインとは同時に動かない。Refs ippoan/alc-app#1228)', async () => {
+    wrapper = await mountIndex('/?role=manager')
+    const bt = btLogin.mock.lastCall![0] as () => boolean
+    const desk = deskLogin.mock.lastCall![0] as () => boolean
+    expect([bt(), desk()]).toEqual([true, false])
+    await clickRole(wrapper, '点呼受付')
+    expect([bt(), desk()]).toEqual([false, true])
+    await clickRole(wrapper, '運行者')
+    expect([bt(), desk()]).toEqual([false, false])
   })
 
   it.each([
