@@ -28,6 +28,7 @@ import type {
   HubMeasurementsResponse,
   // Driver master sync (Refs ippoan/alc-app-s3#125)
   DriverMasterSyncResult,
+  DtakoOperation,
 } from '~/types'
 import type {
   CamClipsCameraList, CamClipsCameraSummaryList, CamClipsCamera, CamClipsCreateBody, CamClipsPatchBody, CamClipsDeviceCandidate, CamClipsClip, CamClipsEvent, CamClipsAutoRun, CamHostKey,
@@ -2581,6 +2582,23 @@ export async function listRecentPrintDocs(minutes = 60, scope: RequestTokenScope
 export async function getDeviceVehicles(): Promise<string[]> {
   const res = await request<{ registration_numbers: string[] }>('/api/tenko/device-vehicles')
   return res.registration_numbers
+}
+
+/** 運行一覧の 1 ページの件数 (サーバーの上限) */
+const OPERATIONS_PER_PAGE = 200
+
+/**
+ * 読取日 (帰着してカードを読んだ日、`YYYY-MM-DD`) が `readFrom`〜`readTo` の運行を全部読む (点呼簿の行の振り分け用。Refs ippoan/alc-app#1214)。
+ * 1 ページ 200 件ずつ、`total` に達するか空のページが返るまで読み足す。鍵は電話の一覧と同じ席の鍵
+ */
+export async function listOperations(readFrom: string, readTo: string): Promise<DtakoOperation[]> {
+  const all: DtakoOperation[] = []
+  for (let page = 1; ; page++) {
+    const q = new URLSearchParams({ date_from: readFrom, date_to: readTo, page: String(page), per_page: String(OPERATIONS_PER_PAGE) })
+    const res = await request<{ operations: DtakoOperation[], total: number }>(`/api/operations?${q}`, {}, 'manager-device')
+    all.push(...res.operations)
+    if (!res.operations.length || all.length >= res.total) return all
+  }
 }
 
 /** 運行 1 件の日報 / ETC利用明細書の PDF (バイト列)。管理画面のテスト印刷は `scope: 'admin'` */

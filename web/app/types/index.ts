@@ -1993,3 +1993,18 @@ export interface PhoneCallPhone {
 export type PhoneCallInput = Pick<PhoneCall, 'started_at'>
   & Partial<Pick<PhoneCall, 'phone_mac' | 'caller_number' | 'caller_name' | 'memo' | 'answered_at' | 'ended_at' | 'tenko_kinds'>>
   & { sheet_date?: string }
+
+/**
+ * デジタコの運行 1 件 (alc-dtako-worker の `/api/operations` の 1 行。使う項目だけ)。
+ * `driver_id` は employees.id (電話・測定の `employee_id` と同じ)。時刻は UTC
+ */
+export interface DtakoOperation {
+  unko_no: string
+  /** 1 = 主乗務員、2 以降は二人乗務の相方 */
+  crew_role: number
+  driver_id: string | null
+  driver_name: string | null
+  vehicle_name: string | null
+  departure_at: string | null
+  return_at: string | null
+}

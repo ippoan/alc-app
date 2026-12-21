@@ -1,7 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import type { PhoneCallTenkoKind } from '~/types'
+import type { DtakoOperation, PhoneCallTenkoKind } from '~/types'
 import { prefectureOf } from '~/utils/address'
-import { jstTodayDate } from '~/utils/jst'
+import { jstDateStartIso, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { allowConfigDir, loadHandle, orNullIfAborted, pickConfigDir, saveHandle, type ConfigDir, type PermissionHandle } from '~/utils/it-server-config'
 import { isMeasure } from '~/utils/measure-rows'
 import { colOf, setXlsxCell, sharedStrings, unescapeXml, xlsxCellText } from '~/utils/tenko-forms'
@@ -277,16 +277,54 @@ export interface TimedEntry {
   position?: { vehicle_name: string | null, address?: string | null } | null
   /** 点呼簿に載せる日付 (前の日・次の日へ移したとき)。無ければ着信・測定の日 */
   sheet_date?: string | null
+  /** 乗務員 (employees.id)。運行のデータの `driver_id` と照らす */
+  employee_id?: string | null
 }
 
-/** 車番ごとの電話・測定 (早い順) と、どの行の車両にも当たらなかった物 */
-export function matchCalls<T extends TimedEntry>(sheets: readonly TenkoSheet[], calls: readonly T[]): { byKey: Map<string, T[]>, rest: T[] } {
+/**
+ * その乗務員の、着信・測定の時刻 (`started_at`) が出発〜帰着の中に在る運行 (複数なら出発が一番遅い物)。
+ * 乗務員・出発・帰着のどれかが分からない物は当てない
+ */
+function operationOf(c: TimedEntry, operations: readonly DtakoOperation[]): DtakoOperation | undefined {
+  const at = Date.parse(c.started_at)
+  return operations
+    .filter(o => c.employee_id && o.driver_id === c.employee_id && o.departure_at && o.return_at
+      && Date.parse(o.departure_at) <= at && at <= Date.parse(o.return_at))
+    .sort((a, b) => Date.parse(b.departure_at!) - Date.parse(a.departure_at!))[0]
+}
+
+/**
+ * 車番ごとの電話・測定 (早い順) と、どの行の車両にも当たらなかった物。
+ * 行は、まずデジタコの運行のデータ (乗務員と出発〜帰着) の車両で決め、運行が無い・その車両の行が無いときは電話の前後のデジタコの位置の車両で決める
+ */
+export function matchCalls<T extends TimedEntry>(sheets: readonly TenkoSheet[], calls: readonly T[], operations: readonly DtakoOperation[] = []): { byKey: Map<string, T[]>, rest: T[] } {
   const byKey = new Map<string, T[]>(sheets.flatMap(s => s.rows.map(r => [r.key, []])))
   const rest: T[] = []
   for (const c of [...calls].sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at))) {
-    (byKey.get(dtakoVehicleKey(c.position?.vehicle_name ?? '')) ?? rest).push(c)
+    const byOperation = byKey.get(dtakoVehicleKey(operationOf(c, operations)?.vehicle_name ?? ''))
+    const list = byOperation ?? byKey.get(dtakoVehicleKey(c.position?.vehicle_name ?? '')) ?? rest
+    list.push(c)
   }
   return { byKey, rest }
+}
+
+/**
+ * 点呼簿の日付 `date` (日本時間の 1 日) に出発〜帰着が少しでも重なる運行を、車番 (`dtakoVehicleKey`) ごとに出発の早い順で返す。
+ * 帰着が分からない物は出発の時刻だけで見る。出発が分からない物・車両が分からない物は出さない
+ */
+export function operationsOfDay(operations: readonly DtakoOperation[], date: string): Map<string, DtakoOperation[]> {
+  const start = Date.parse(jstDateStartIso(date))
+  const end = Date.parse(jstDateStartIso(shiftJstDate(date, 1)))
+  const byKey = new Map<string, DtakoOperation[]>()
+  const sorted = operations.filter(o => o.departure_at).sort((a, b) => Date.parse(a.departure_at!) - Date.parse(b.departure_at!))
+  for (const o of sorted) {
+    const from = Date.parse(o.departure_at!)
+    const to = o.return_at ? Date.parse(o.return_at) : from
+    const key = dtakoVehicleKey(o.vehicle_name ?? '')
+    if (!key || from >= end || to < start) continue
+    byKey.set(key, [...byKey.get(key) ?? [], o])
+  }
+  return byKey
 }
 
 export const callsOfKind = <T extends TimedEntry>(calls: readonly T[], kind: PhoneCallTenkoKind) => calls.filter(c => c.tenko_kinds?.includes(kind))

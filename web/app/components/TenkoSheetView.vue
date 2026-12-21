@@ -16,9 +16,12 @@
  * - 印の付いた電話・測定は「前の日へ」「次の日へ」で載せる点呼簿の日付を移せる (サーバーに残る。「戻す」で着信・測定の日へ)。
  *   移した物も拾うため、電話と測定は前後 1 日を足して読み、載せる日付 (`sheetDateOf`) で絞る
  * - 電話と測定は 60 秒ごとに読み直す。日付を変えたときは、読んである Excel からその日のシートを出す
+ * - 行は、まずデジタコの運行のデータ (乗務員と出発〜帰着。`listOperations`) の車両で決め、無ければ電話の前後のデジタコの位置で決める (`matchCalls`)。
+ *   運行は照合したときと日付を変えたときに、読取日で点呼簿の日付の前の日〜14 日後 (今日まで) を読む (60 秒ごとには読まない)。
+ *   表の行の車番の下に、その日に重なる、その車両の運行 (乗務員と出発〜帰着) を出す
  */
-import type { ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
-import { getManagerRoster, listManagerShifts, listPhoneCalls, savePhoneCall } from '~/utils/api'
+import type { DtakoOperation, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
+import { getManagerRoster, listManagerShifts, listOperations, listPhoneCalls, savePhoneCall } from '~/utils/api'
 import { managerOnDuty, mergeRosters, rosterChunks } from '~/utils/manager-roster'
 import { alcoholText, isMeasure, type MeasureRow } from '~/utils/measure-rows'
 import { callName } from '~/utils/phone-call-nth'
@@ -26,7 +29,7 @@ import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
-  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
+  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
@@ -35,6 +38,8 @@ const LIMIT = 1000
 const RELOAD_MS = 60_000
 /** デジタコの位置 (= 車両) が電話に付くのは、この日数まで */
 const POSITION_DAYS = 7
+/** 運行は読取日 (帰着の日) で引くので、点呼簿の日付からこの日数後まで読む */
+const OPERATION_DAYS = 14
 const KINDS: { key: PhoneCallTenkoKind, label: string }[] = [{ key: 'pre', label: '始業' }, { key: 'mid', label: '中間' }, { key: 'post', label: '終業' }]
 
 const supported = ref(true)
@@ -161,6 +166,31 @@ function loadCalls(): Promise<boolean> {
   })()
 }
 
+// --- デジタコの運行 ---
+
+const operations = ref<DtakoOperation[]>([])
+/** 運行を読めなかった (最後に読んだとき) */
+const operationsError = ref(false)
+let operationSeq = 0
+/** その日の点呼簿に掛かる運行を読む (読取日で前の日〜14 日後。今日より先は読まない)。読めなければ空のまま */
+async function loadOperations() {
+  const mine = ++operationSeq
+  const day = date.value
+  const today = jstTodayDate()
+  const to = shiftJstDate(day, OPERATION_DAYS)
+  try {
+    const list = await listOperations(shiftJstDate(day, -1), to < today ? to : today)
+    if (mine !== operationSeq) return
+    operations.value = list
+    operationsError.value = false
+  }
+  catch {
+    if (mine !== operationSeq) return
+    operations.value = []
+    operationsError.value = true
+  }
+}
+
 // --- 検知器の測定 ---
 
 const measuresOn = ref(false)
@@ -188,6 +218,7 @@ const days = computed(() => (books.value ?? []).map((book): { book: TenkoBook, s
 const matched = computed(() => matchCalls<PhoneCall | MeasureRow>(
   days.value.flatMap(d => d.sheets),
   [...calls.value, ...measureRows.value].filter(c => sheetDateOf(c) === date.value),
+  operations.value,
 ))
 
 /** 載せる点呼簿の日付を移す (着信・測定の日へ戻すときは外す)。印は今のまま */
@@ -215,7 +246,7 @@ const outputs = shallowRef<{ name: string, bytes: Uint8Array | null, note: strin
 /** `readSources` は、押した直後 (ほかの待ちの前) に呼ぶ。許可の確認をブラウザがその間しか出さないため */
 const check = (download: boolean) => run('読み込んでいます…', async () => {
   outputs.value = []
-  const [read, gotCalls, gotMarks] = await Promise.all([readSources(sources.value), loadCalls(), readMeasures()])
+  const [read, gotCalls, gotMarks] = await Promise.all([readSources(sources.value), loadCalls(), readMeasures(), loadOperations()])
   books.value = read.books
   sourceErrors.value = read.errors
   if (!download) return
@@ -243,6 +274,8 @@ const reload = () => {
 const setDate = (v: string) => { date.value = v || date.value }
 watch(date, () => {
   calls.value = []
+  operations.value = []
+  if (books.value) void loadOperations()
   reload()
 })
 watch([usePhoneCallChanges(), useManagerDeviceToken().managerJwtRecoveredCount], reload)
@@ -274,6 +307,16 @@ const positionsOf = ref<PhoneCall | null>(null)
 /** 印なし (「×」= 点呼簿に登録しない だけの物も、外せるよう薄くして出す) */
 const unmarked = (list: (PhoneCall | MeasureRow)[]) => list.filter(c => !c.tenko_kinds?.some(k => k !== 'skip'))
 const isSkipped = (c: PhoneCall | MeasureRow) => !!c.tenko_kinds?.includes('skip')
+/** 車番ごとの、点呼簿の日付に重なる運行 */
+const dayOperations = computed(() => operationsOfDay(operations.value, date.value))
+/** 運行の出発・帰着の時刻。点呼簿の日付と違う日なら日付も付ける */
+function operationTime(at: string) {
+  const day = jstTodayDate(new Date(at))
+  return day === date.value ? callTime({ started_at: at }) : `${jstMonthDay(day)} ${callTime({ started_at: at })}`
+}
+/** 行に出す運行 1 件: `乗務員 出発〜帰着` (乗務員が分からなければ時刻だけ、帰着が無ければ `〜` まで) */
+const operationLabel = (o: DtakoOperation) =>
+  [o.driver_name, `${operationTime(o.departure_at!)}〜${o.return_at ? operationTime(o.return_at) : ''}`].filter(Boolean).join(' ')
 const noPosition = computed(() => date.value < shiftJstDate(jstTodayDate(), -POSITION_DAYS))
 
 // 読み込み・作成の途中で新しい版への読み込み直しをさせない
@@ -359,6 +402,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
     </div>
 
     <template v-if="books">
+      <p v-if="operationsError" class="text-sm text-amber-700" data-testid="sheet-operations-error">運行を読めなかったので、デジタコの位置で振っています。</p>
       <p v-if="noPosition" class="text-sm text-amber-700" data-testid="sheet-no-position">{{ POSITION_DAYS }} 日より前の電話と測定は車両が分からないので、表に入らず下の一覧に出ます。</p>
       <template v-for="(d, n) in days" :key="n">
         <p v-if="!d.sheets.length" class="text-sm text-gray-500" data-testid="sheet-none">{{ d.book.name }}: {{ d.error || 'この日のシートがありません' }}</p>
@@ -380,7 +424,12 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
               </thead>
               <tbody>
                 <tr v-for="r in s.rows" :key="r.row" class="border-b border-gray-100 align-top" data-testid="sheet-row">
-                  <td class="py-2 px-2 whitespace-pre-line">{{ r.vehicle }}</td>
+                  <td class="py-2 px-2">
+                    <div class="whitespace-pre-line">{{ r.vehicle }}</div>
+                    <div v-for="o in dayOperations.get(r.key)" :key="`${o.unko_no}-${o.crew_role}`" class="text-xs text-gray-500 whitespace-nowrap" data-testid="sheet-row-operation">
+                      {{ operationLabel(o) }}
+                    </div>
+                  </td>
                   <td class="py-2 px-2 whitespace-pre-line">{{ r.driver }}</td>
                   <td class="py-2 px-2 whitespace-pre-line">{{ r.status }}</td>
                   <!-- 横にスクロールさせない: 時刻と名前の下の行にボタンを回し、欄の中で折り返す -->
