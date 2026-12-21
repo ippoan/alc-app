@@ -672,3 +672,8 @@ branches = true
 [[files]]
 path = "app/utils/tenko-sheet.ts"
 branches = true
+
+# 運行管理者の勤務割から点呼の時刻の点呼者を引く
+[[files]]
+path = "app/utils/manager-roster.ts"
+branches = true
