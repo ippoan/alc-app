@@ -751,6 +751,31 @@ describe('TenkoSheetView', () => {
     expect(xml).toContain('<row r="14"')
   })
 
+  it('★ 終業＋次の始業の次の始業は、乗り換えた車の行の始業に出し、ボタンには元の 1 件 (印は全部) を渡す (Refs #1214)', async () => {
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+    const op = (unko_no: string, extra: object) => ({ unko_no, crew_role: 1, driver_id: 'e1', driver_name: '架空 太郎', total_distance: 100.2, ...extra })
+    // 本番の実測 (井上 卓) と同じ形: 2536 が 03:56〜09:29 (JST)、3728 が 09:45〜17:19 (JST)。壁時計 + Z
+    h.ops.mockResolvedValue([
+      op('2536', { vehicle_name: '架空100か2536', departure_at: '2026-12-20T03:56:54Z', return_at: '2026-12-20T09:29:41Z' }),
+      op('3728', { vehicle_name: '架空100か3728', departure_at: '2026-12-20T09:45:09Z', return_at: '2026-12-20T17:19:35Z' }),
+    ])
+    const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.20', a3: '46376', rows: [[3728], [2536]] }]))
+    await mount([dayBook], [fakeCall('x', '2026-12-20T00:42:00Z', { ...onVehicle('架空100か2536'), employee_id: 'e1', tenko_kinds: ['post', 'pre'] })])
+    await click('sheet-check')
+    /** 行ごとの、始業・中間・終業・印なしの欄の電話と、ボタンに渡した印 */
+    const placed = () => all('sheet-row').map(r => r.findAll('td').slice(3).map(td => td.findAllComponents(PhoneCallTenkoKinds).map((k) => {
+      const call = k.props('call') as PhoneCall
+      return `${call.id} ${call.tenko_kinds!.join('+')}`
+    }).join(',')))
+    expect(placed()).toEqual([['x post+pre', '', '', ''], ['', '', 'x post+pre', '']])
+    await click('sheet-download')
+    const xml = strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)
+    expect(xml).toMatch(/<c r="D12"[^>]*>(?:(?!<\/c>).)*09:42/)
+    // 2536 の行の始業の欄は空のまま
+    expect(xml).toContain('<c r="D13" s="15"/>')
+    expect(xml).toMatch(/<c r="S13"[^>]*>(?:(?!<\/c>).)*09:42/)
+  })
+
   describe('検知器の測定', () => {
     const car = (vehicle_name: string) => ({ at: '2026-12-01T00:30:00Z', vehicle_name })
     const mark = (code: string, time: string, kinds: string[], vehicle: object | null) => ({

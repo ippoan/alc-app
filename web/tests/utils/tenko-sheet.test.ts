@@ -183,6 +183,63 @@ describe('デジタコの運行の時刻は日本時間の壁時計 (Refs ippoan
   })
 })
 
+describe('終業＋次の始業の次の始業は、乗り換えた車の行へ (Refs ippoan/alc-app#1214)', () => {
+  // 本番の実測 (2026-12-20 の井上 卓) と同じ形: 2536 が 03:56〜09:29 (JST)、3728 が 09:45〜17:19 (JST)。壁時計 + Z
+  const ops = [
+    op('2536', { vehicle_name: '架空100か2536', departure_at: '2026-12-20T03:56:54Z', return_at: '2026-12-20T09:29:41Z' }),
+    op('3728', { vehicle_name: '架空100か3728', departure_at: '2026-12-20T09:45:09Z', return_at: '2026-12-20T17:19:35Z' }),
+  ]
+  const book = open([{ name: '26.12.20', a3: '46376', rows: [[3728], [2536]] }])
+  const sheets = readTenkoSheets(book, '2026-12-20')
+  // 09:42 (JST) の旧検知の測定。2536 を降りて 3728 に乗る前。位置は 2536
+  const at0942 = (extra: Partial<PhoneCall> = {}) => fakeCall('09:42', '2026-12-20T00:42:00Z', { employee_id: 'e1', tenko_kinds: ['post', 'pre'], ...onVehicle('架空100か2536'), ...extra })
+  const kinds = (r: ReturnType<typeof matchCalls>) => [...r.byKey].map(([k, v]) => [k, v.map(c => `${c.id} ${c.tenko_kinds!.join('+')}`)])
+
+  it('★ 2536 の行の終業と、3728 の行の始業に 09:42。2536 の始業には入らない', () => {
+    const r = matchCalls(sheets, [at0942()], ops)
+    expect(kinds(r)).toEqual([['3728', ['09:42 pre']], ['2536', ['09:42 post']]])
+    const rows = rowOperations(sheets[0]!.rows, r.byKey)
+    expect(rows.map(o => [o.row.key, o.list.map(c => c.tenko_kinds)])).toEqual([['3728', [['pre']]], ['2536', [['post']]]])
+  })
+  it('★ Excel の写しでも 3728 の行 (12 行目) の始業の欄 (D) に 09:42、2536 の行 (13 行目) は終業の欄 (S) だけ', () => {
+    const xml = strFromU8(unzipSync(fillTenkoBook(book, sheets, matchCalls(sheets, [at0942()], ops).byKey)!)['xl/worksheets/sheet1.xml']!)
+    const cell = (ref: string) => new RegExp(`<c r="${ref}"(?:\\s[^>]*?)?(?:/>|>([\\s\\S]*?)</c>)`).exec(xml)?.[1]?.replace(/<[^>]+>/g, '') ?? ''
+    expect([cell('D12'), cell('S12'), cell('D13'), cell('S13')]).toEqual(['09:42', '', '', '09:42'])
+    expect(xml).not.toContain('<row r="14"')
+  })
+  it('次の運行が同じ車両なら今まで通り (1 件のまま同じ行に入り、運行を分ける)', () => {
+    const same = [ops[0]!, op('3728', { vehicle_name: '架空100か2536', departure_at: '2026-12-20T09:45:09Z', return_at: '2026-12-20T17:19:35Z' })]
+    const r = matchCalls(sheets, [at0942()], same)
+    expect(kinds(r)).toEqual([['3728', []], ['2536', ['09:42 post+pre']]])
+  })
+  it.each([
+    ['次の運行が無い', [ops[0]!]],
+    ['次の運行が 12 時間より後', [ops[0]!, { ...ops[1]!, departure_at: '2026-12-20T21:42:01Z' }]],
+    ['次の運行が空 (0 km)', [ops[0]!, { ...ops[1]!, total_distance: 0 }]],
+    ['次の運行の出発が分からない', [ops[0]!, { ...ops[1]!, departure_at: null }]],
+    ['次の運行の乗務員が違う', [ops[0]!, { ...ops[1]!, driver_id: 'e2' }]],
+    ['次の運行の車両の行が無い', [ops[0]!, { ...ops[1]!, vehicle_name: '架空100か9999' }]],
+    ['次の運行の車両名が無い', [ops[0]!, { ...ops[1]!, vehicle_name: null }]],
+  ])('%s なら今まで通り', (_, list) => {
+    expect(kinds(matchCalls(sheets, [at0942()], list))).toEqual([['3728', []], ['2536', ['09:42 post+pre']]])
+  })
+  it('ちょうど 12 時間後の出発は次の運行', () => {
+    const r = matchCalls(sheets, [at0942()], [ops[0]!, { ...ops[1]!, departure_at: '2026-12-20T21:42:00Z' }])
+    expect(kinds(r)).toEqual([['3728', ['09:42 pre']], ['2536', ['09:42 post']]])
+  })
+  it('次の運行が 2 つあれば出発が一番早い方。終業だけ・始業だけの印や乗務員が分からない物は分けない', () => {
+    const two = [ops[0]!, { ...ops[1]!, vehicle_name: '架空100か2536', departure_at: '2026-12-20T11:00:00Z' }, ops[1]!]
+    expect(kinds(matchCalls(sheets, [at0942()], two))).toEqual([['3728', ['09:42 pre']], ['2536', ['09:42 post']]])
+    const others = [at0942({ tenko_kinds: ['post'] }), { ...at0942({ tenko_kinds: ['pre'] }), id: 'pre' }, { ...at0942({ employee_id: null }), id: 'noEmp' }]
+    expect(kinds(matchCalls(sheets, others, ops))).toEqual([['3728', []], ['2536', ['09:42 post', 'pre pre', 'noEmp post+pre']]])
+  })
+  it('元の 1 件がどの行にも当たらなければ分けずに残りへ', () => {
+    const r = matchCalls(sheets, [at0942({ position: null })], ops)
+    expect(kinds(r)).toEqual([['3728', []], ['2536', []]])
+    expect(r.rest.map(c => c.tenko_kinds)).toEqual([['post', 'pre']])
+  })
+})
+
 describe('空の運行 (Refs ippoan/alc-app#1214)', () => {
   it.each([[0, true], [0.9, true], [1, false], [100.2, false], [null, false]])('走行距離 %j km は空 %j', (km, empty) => {
     expect(isEmptyOperation({ total_distance: km })).toBe(empty)
