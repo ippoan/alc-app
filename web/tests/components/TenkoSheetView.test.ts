@@ -75,7 +75,7 @@ describe('TenkoSheetView', () => {
     h.lookup.mockImplementation(async ({ rows }: { rows: unknown[] }) => ({ marks: [], vehicles: rows.map(() => null) }))
     h.legacy.mockResolvedValue(undefined)
     h.places.mockResolvedValue([])
-    h.slots.mockResolvedValue(Array.from({ length: 4 }, () => ({ on: false, end: '', employee_id: '' })))
+    h.slots.mockResolvedValue({ on: false, slots: Array.from({ length: 4 }, () => ({ end: '', employee_id: '' })) })
     h.managers.mockResolvedValue({ managers: [{ employee_id: 'm1', name: '管理 一郎', short_name: null }, { employee_id: 'm2', name: '監督　花子', short_name: '監' }] })
     w.showDirectoryPicker = vi.fn()
   })
@@ -171,11 +171,15 @@ describe('TenkoSheetView', () => {
     expect(sheet).toContain('<c r="N12" t="inlineStr"><is><t xml:space="preserve">神戸市中央区</t>')
   })
 
-  it('★ 時間帯ごとに「入れる」・終わりの時刻・運行管理者 (人) を選び、その都度覚える。Excel の点呼者には略称、無ければ苗字が入る', async () => {
-    h.slots.mockResolvedValue([{ on: true, end: '12:00', employee_id: 'gone' }, ...Array.from({ length: 3 }, () => ({ on: false, end: '', employee_id: '' }))])
+  it('★ 時間帯ごとに終わりの時刻・運行管理者 (人) を選び、その都度覚える。「点呼者を入れる」は表の上に 1 つで、Excel の点呼者には略称、無ければ苗字が入る', async () => {
+    h.slots.mockResolvedValue({ on: true, slots: [{ end: '12:00', employee_id: 'gone' }, ...Array.from({ length: 3 }, () => ({ end: '', employee_id: '' }))] })
     await mount([book], [at('p', '00:05', { ...onVehicle('1234'), tenko_kinds: ['pre'] }), at('q', '05:00', { ...onVehicle('56'), tenko_kinds: ['pre'] })])
     expect(all('sheet-manager-slot')).toHaveLength(4)
     expect(all('sheet-managers-error')).toHaveLength(0)
+    // 「点呼者を入れる」は 1 つだけで、行の中には無い
+    expect(all('sheet-manager-on')).toHaveLength(1)
+    expect(all('sheet-manager-slot').every(row => !row.find('input[type="checkbox"]').exists())).toBe(true)
+    expect((all('sheet-manager-on')[0]!.element as HTMLInputElement).checked).toBe(true)
     // 覚えた人が一覧に居なければ「一覧にいない人」を出す。表示は略称 (無ければ苗字) と氏名
     const names = (i: number) => all('sheet-manager-name')[i]!.findAll('option').map(o => o.text())
     expect([names(0), names(1)]).toEqual([['(選ばない)', '(一覧にいない人)', '管理 (管理 一郎)', '監 (監督　花子)'], ['(選ばない)', '管理 (管理 一郎)', '監 (監督　花子)']])
@@ -189,14 +193,30 @@ describe('TenkoSheetView', () => {
     await all('sheet-manager-end')[1]!.trigger('change')
     await flushPromises()
     expect(texts('sheet-manager-from')).toEqual(['00:00 から', '12:00 から', '18:00 から', '18:00 から'])
-    await all('sheet-manager-on')[1]!.setValue(true)
     await all('sheet-manager-name')[1]!.setValue('m2')
     await flushPromises()
-    expect(h.storeSlots.mock.lastCall![0].slice(0, 2)).toEqual([{ on: true, end: '12:00', employee_id: 'm1' }, { on: true, end: '18:00', employee_id: 'm2' }])
+    expect(h.storeSlots.mock.lastCall![0]).toEqual({ on: true, slots: [{ end: '12:00', employee_id: 'm1' }, { end: '18:00', employee_id: 'm2' }, { end: '', employee_id: '' }, { end: '', employee_id: '' }] })
     await click('sheet-download')
     const sheet = strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)
     expect(sheet).toContain('<c r="L12" t="inlineStr"><is><t xml:space="preserve">管理</t>')
     expect(sheet).toContain('<c r="L13" t="inlineStr"><is><t xml:space="preserve">監</t>')
+  })
+
+  it('★ 「点呼者を入れる」を外すと覚え、Excel の点呼者の欄は全部空。付け直すと入る', async () => {
+    h.slots.mockResolvedValue({ on: true, slots: [{ end: '', employee_id: 'm1' }, ...Array.from({ length: 3 }, () => ({ end: '', employee_id: '' }))] })
+    await mount([book], [at('p', '00:05', { ...onVehicle('1234'), tenko_kinds: ['pre'] })])
+    await all('sheet-manager-on')[0]!.setValue(false)
+    await flushPromises()
+    expect(h.storeSlots.mock.lastCall![0]).toEqual({ on: false, slots: [{ end: '', employee_id: 'm1' }, ...Array.from({ length: 3 }, () => ({ end: '', employee_id: '' }))] })
+    await click('sheet-download')
+    const unfilled = strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)
+    expect(unfilled).not.toContain('<c r="L12" t="inlineStr">')
+    await all('sheet-manager-on')[0]!.setValue(true)
+    await flushPromises()
+    expect(h.storeSlots.mock.lastCall![0].on).toBe(true)
+    await click('sheet-download')
+    const filled = strFromU8(unzipSync(h.save.mock.lastCall![0])['xl/worksheets/sheet1.xml']!)
+    expect(filled).toContain('<c r="L12" t="inlineStr"><is><t xml:space="preserve">管理</t>')
   })
 
   it('★ 「運行管理者の略称」の窓で略称を変えると、一覧を読み直して選択肢に出る', async () => {

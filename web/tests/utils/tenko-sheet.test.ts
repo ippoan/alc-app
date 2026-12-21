@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
+import { saveHandle } from '~/utils/it-server-config'
 import { strFromU8, unzipSync, zipSync as zip } from 'fflate'
 import { fakeBook, fakeCall, fakeFile, fakeFolder, onVehicle, type FakeSheet } from '../helpers/tenko-book'
 import {
-  addPrefecturePlace, addSources, dtakoVehicleKey, loadManagerSlots, managerAt, nameSlots, saveManagerSlots, slotStarts, surname, type ManagerSlot, type NamedSlot, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
+  addPrefecturePlace, addSources, dtakoVehicleKey, loadManagerSlots, managerAt, nameSlots, saveManagerSlots, slotStarts, surname, type NamedSlot, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
   openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey, splitOperations,
   type TenkoSource, type TimedEntry,
 } from '~/utils/tenko-sheet'
@@ -265,7 +266,7 @@ describe('場所と丸を入れた写し', () => {
   })
 
   it('★ 点呼者は 1 つ目の点呼の時刻の時間帯の運行管理者。点呼が無ければ入れない', () => {
-    const managers = [{ on: true, end: '12:00', name: '管理' }, { on: true, end: '', name: '監督' }]
+    const managers = [{ end: '12:00', name: '管理' }, { end: '', name: '監督' }]
     // 始業は 2 件 (09:05・12:10) でも 1 つ目の時刻で、測定の点呼にも入れる
     const z = fillOne({}, [phone('00:05', '1234', null, 'pre'), phone('03:10', '1234', null, 'pre'), measure('09:00', '1234', false, 'post')], undefined, [], managers)!
     expect(['L12', 'R12', 'Y12'].map(ref => inline(z, ref))).toEqual(['管理', undefined, '監督'])
@@ -425,39 +426,55 @@ describe('点呼者の時間帯', () => {
     expect(surname(name)).toBe(want)
   })
 
-  it('★ 1 つ目は 0 時から、次は前の時間帯の終わりから、終わりの時刻まで (空と最後は 24 時まで)。「入れる」で名前が在るときだけ', () => {
-    const slots = [{ on: true, end: '08:00', name: '夜' }, { on: true, end: '12:00', name: '昼' }, { on: false, end: '18:00', name: '外' }, { on: true, end: '', name: '夕' }]
+  it('★ 1 つ目は 0 時から、次は前の時間帯の終わりから、終わりの時刻まで (空と最後は 24 時まで)。名前が在るときだけ', () => {
+    const slots = [{ end: '08:00', name: '夜' }, { end: '12:00', name: '昼' }, { end: '18:00', name: '' }, { end: '', name: '夕' }]
     expect(slotStarts(slots)).toEqual(['00:00', '08:00', '12:00', '18:00'])
     expect(['00:00', '07:59', '08:00', '11:59', '12:00', '18:00', '23:59'].map(t => managerAt(slots, t))).toEqual(['夜', '夜', '昼', '昼', '', '夕', '夕'])
     // 使っていない時間帯 (時刻も名前も無い) は飛ばし、終わりの後は誰も入れない
-    const gap = [{ on: false, end: '', name: '' }, { on: true, end: '', name: '' }, { on: true, end: '06:00', name: '早' }, { on: false, end: '', name: '残' }]
+    const gap = [{ end: '', name: '' }, { end: '', name: '' }, { end: '06:00', name: '早' }, { end: '', name: '' }]
     expect(slotStarts(gap)).toEqual(['00:00', '00:00', '00:00', '06:00'])
     expect(['05:59', '06:00'].map(t => managerAt(gap, t))).toEqual(['早', ''])
     // 最後の時間帯は、覚えた終わりの時刻によらず 24 時まで
-    expect(['05:59', '09:00', '23:59'].map(t => managerAt([{ on: true, end: '06:00', name: '早' }, { on: true, end: '09:00', name: '遅' }], t))).toEqual(['早', '遅', '遅'])
-    expect(managerAt([{ on: true, end: '06:00', name: '' }], '05:00')).toBe('')
+    expect(['05:59', '09:00', '23:59'].map(t => managerAt([{ end: '06:00', name: '早' }, { end: '09:00', name: '遅' }], t))).toEqual(['早', '遅', '遅'])
+    expect(managerAt([{ end: '06:00', name: '' }], '05:00')).toBe('')
+    // 「点呼者を入れる」が外れているときは時間帯を渡さないので、どの時刻も空
     expect(managerAt([], '07:00')).toBe('')
   })
 
-  it('覚えた時間帯を 4 つに揃えて読む', async () => {
-    vi.stubGlobal('indexedDB', new IDBFactory())
-    const empty = { on: false, end: '', employee_id: '' }
-    expect(await loadManagerSlots()).toEqual([empty, empty, empty, empty])
-    await saveManagerSlots([{ on: true, end: '06:00', employee_id: 'm1' }])
-    expect(await loadManagerSlots()).toEqual([{ on: true, end: '06:00', employee_id: 'm1' }, empty, empty, empty])
-    // 名前で覚えていた頃の物は人を選び直してもらう (終わりの時刻は残し「入れる」を外す)。始まりの時刻で覚えていた頃の物は時刻も空
-    const old = [{ on: true, end: '06:00', name: '管理' }, { on: true, start: '06:00', name: '前' }]
-    await saveManagerSlots(old as unknown as ManagerSlot[])
-    expect(await loadManagerSlots()).toEqual([{ on: false, end: '06:00', employee_id: '' }, { on: false, end: '', employee_id: '' }, empty, empty])
-    vi.unstubAllGlobals()
+  describe('覚えた点呼者の設定', () => {
+    const empty = { end: '', employee_id: '' }
+    // 時間帯ごとに「入れる」を覚えていた頃の保存 (配列)
+    const saveOld = (old: unknown[]) => saveHandle(old, 'tenko-sheet-manager-slots')
+    beforeEach(() => { vi.stubGlobal('indexedDB', new IDBFactory()) })
+    afterEach(() => { vi.unstubAllGlobals() })
+
+    it('保存が無ければ「入れる」は外れ、時間帯は空 4 つ', async () => {
+      expect(await loadManagerSlots()).toEqual({ on: false, slots: [empty, empty, empty, empty] })
+    })
+    it('★ 新しい形はそのまま読み、時間帯を 4 つに揃える', async () => {
+      await saveManagerSlots({ on: true, slots: [{ end: '06:00', employee_id: 'm1' }] })
+      expect(await loadManagerSlots()).toEqual({ on: true, slots: [{ end: '06:00', employee_id: 'm1' }, empty, empty, empty] })
+      await saveManagerSlots({ on: false, slots: [{ end: '', employee_id: 'm2' }] })
+      expect(await loadManagerSlots()).toEqual({ on: false, slots: [{ end: '', employee_id: 'm2' }, empty, empty, empty] })
+    })
+    it('★ 時間帯ごとに「入れる」を覚えていた頃の物は、人を選んだ時間帯のどれかに「入れる」があれば入れる。時刻と人はそのまま', async () => {
+      await saveOld([{ on: false, end: '06:00', employee_id: 'm1' }, { on: true, end: '', employee_id: 'm2' }])
+      expect(await loadManagerSlots()).toEqual({ on: true, slots: [{ end: '06:00', employee_id: 'm1' }, { end: '', employee_id: 'm2' }, empty, empty] })
+      await saveOld([{ on: false, end: '06:00', employee_id: 'm1' }, { on: false, end: '', employee_id: '' }])
+      expect(await loadManagerSlots()).toEqual({ on: false, slots: [{ end: '06:00', employee_id: 'm1' }, empty, empty, empty] })
+    })
+    it('名前で覚えていた頃の時間帯は人を選び直してもらい、「入れる」にも数えない。始まりの時刻で覚えていた頃の物は時刻も空', async () => {
+      await saveOld([{ on: true, end: '06:00', name: '管理' }, { on: true, start: '06:00', name: '前' }, { on: false, end: '', employee_id: 'm1' }])
+      expect(await loadManagerSlots()).toEqual({ on: false, slots: [{ end: '06:00', employee_id: '' }, empty, { end: '', employee_id: 'm1' }, empty] })
+    })
   })
 
   it('★ 覚えた人を名前に替える。略称、無ければ苗字。一覧に居ない人・選ばない時間帯は空', () => {
     const managers = [{ employee_id: 'm1', name: '管理 一郎', short_name: null }, { employee_id: 'm2', name: '監督　花子', short_name: '監' }]
-    const slots = [{ on: true, end: '06:00', employee_id: 'm1' }, { on: false, end: '12:00', employee_id: 'm2' }, { on: true, end: '', employee_id: 'gone' }, { on: true, end: '', employee_id: '' }]
+    const slots = [{ end: '06:00', employee_id: 'm1' }, { end: '12:00', employee_id: 'm2' }, { end: '', employee_id: 'gone' }, { end: '', employee_id: '' }]
     expect(nameSlots(slots, managers)).toEqual([
-      { on: true, end: '06:00', name: '管理' }, { on: false, end: '12:00', name: '監' }, { on: true, end: '', name: '' }, { on: true, end: '', name: '' },
+      { end: '06:00', name: '管理' }, { end: '12:00', name: '監' }, { end: '', name: '' }, { end: '', name: '' },
     ])
-    expect(nameSlots(slots, [])).toEqual(slots.map(({ on, end }) => ({ on, end, name: '' })))
+    expect(nameSlots(slots, [])).toEqual(slots.map(({ end }) => ({ end, name: '' })))
   })
 })

@@ -145,40 +145,47 @@ export const MANAGER_SLOT_COUNT = 4
  * 覚えておく時間帯 1 つ。前の時間帯の終わり (1 つ目は 0 時) から `end` (日本時間 `HH:mm`) まで。`end` が空なら 24 時まで (最後の時間帯は必ず 24 時まで)。
  * 点呼者は人 (`employee_id`、空 = 選ばない) で覚え、点呼簿に書くときに `nameSlots` で名前に替える (略称を変えるとすぐ効く)
  */
-export interface ManagerSlot { on: boolean, end: string, employee_id: string }
-/** 点呼簿に書く形の時間帯。`on` で `name` (略称か苗字) が在るときだけ埋める */
-export interface NamedSlot { on: boolean, end: string, name: string }
+export interface ManagerSlot { end: string, employee_id: string }
+/** 覚えておく点呼者の設定。`on` (「点呼者を入れる」) が外れていれば点呼者の欄は全部空 */
+export interface ManagerSlots { on: boolean, slots: ManagerSlot[] }
+/** 点呼簿に書く形の時間帯。`name` (略称か苗字) が空なら点呼者も空 */
+export interface NamedSlot { end: string, name: string }
 
-const emptySlot = (): ManagerSlot => ({ on: false, end: '', employee_id: '' })
+/** 時間帯ごとに「入れる」を覚えていた頃の形 (名前で覚えていた物と、始まりの時刻で覚えていたもっと前の物を含む) */
+type OldSlot = { on: boolean, end: string, employee_id: string } | { on: boolean, end?: string, start?: string, name: string }
+
 /**
- * 覚えた時間帯 (足りない分は空で埋めて `MANAGER_SLOT_COUNT` 個)。
- * 名前 (苗字) で覚えていた頃の物は人を選び直してもらうので、人を空にし「入れる」も外す (終わりの時刻は残す)。
+ * 覚えた点呼者の設定 (時間帯は足りない分を空で埋めて `MANAGER_SLOT_COUNT` 個)。
+ * 時間帯ごとに「入れる」を覚えていた頃の物は、人を選んだ時間帯のどれかに「入れる」があれば `on` にする。
+ * 名前 (苗字) で覚えていた頃の時間帯は人を選び直してもらうので、人を空にし「入れる」にも数えない (終わりの時刻は残す)。
  * 始まりの時刻で覚えていたもっと前の物は、時刻の意味が違うので時刻も空にする
  */
-export async function loadManagerSlots(): Promise<ManagerSlot[]> {
-  const saved = await loadHandle<(ManagerSlot | { on: boolean, end?: string, start?: string, name: string })[]>(MANAGER_SLOTS_KEY) ?? []
-  return Array.from({ length: MANAGER_SLOT_COUNT }, (_, i) => {
-    const s = saved[i]
-    if (!s) return emptySlot()
-    return 'employee_id' in s ? s : { on: false, end: s.end ?? '', employee_id: '' }
-  })
+export async function loadManagerSlots(): Promise<ManagerSlots> {
+  const saved = await loadHandle<OldSlot[] | ManagerSlots>(MANAGER_SLOTS_KEY)
+  const { on, slots } = Array.isArray(saved)
+    ? {
+        on: saved.some(s => 'employee_id' in s && s.on),
+        slots: saved.map(s => 'employee_id' in s ? { end: s.end, employee_id: s.employee_id } : { end: s.end ?? '', employee_id: '' }),
+      }
+    : saved ?? { on: false, slots: [] }
+  return { on, slots: Array.from({ length: MANAGER_SLOT_COUNT }, (_, i) => slots[i] ?? { end: '', employee_id: '' }) }
 }
-export const saveManagerSlots = (slots: readonly ManagerSlot[]) => saveHandle(slots.map(s => ({ ...s })), MANAGER_SLOTS_KEY)
+export const saveManagerSlots = ({ on, slots }: ManagerSlots) => saveHandle({ on, slots: slots.map(s => ({ ...s })) }, MANAGER_SLOTS_KEY)
 
 /** 名前の苗字 (空白の前。空白が無ければ全部) */
 export const surname = (name: string) => name.trim().split(/\s+/)[0]!
 
 /** 覚えた時間帯を点呼簿に書く形にする。名前はその人の略称、無ければ苗字。一覧に居ない人 (退職・未選択) は空 */
 export function nameSlots(slots: readonly ManagerSlot[], managers: readonly ManagerShortName[]): NamedSlot[] {
-  return slots.map(({ on, end, employee_id }) => {
+  return slots.map(({ end, employee_id }) => {
     const m = managers.find(m => m.employee_id === employee_id)
-    return { on, end, name: m ? m.short_name || surname(m.name) : '' }
+    return { end, name: m ? m.short_name || surname(m.name) : '' }
   })
 }
 
 const isClock = (t: string) => /^\d{2}:\d{2}$/.test(t)
 /** 時刻も名前も無い (使っていない) 時間帯 */
-const unused = (s: NamedSlot) => !isClock(s.end) && !(s.on && s.name)
+const unused = (s: NamedSlot) => !isClock(s.end) && !s.name
 
 /** 時間帯ごとの始まりの時刻 (`HH:mm`)。前に在る時間帯の、一番近い終わりの時刻。無ければ 0 時 */
 export function slotStarts(slots: readonly Pick<NamedSlot, 'end'>[]): string[] {
@@ -193,13 +200,13 @@ export function slotStarts(slots: readonly Pick<NamedSlot, 'end'>[]): string[] {
 /**
  * 時刻 (`HH:mm`) の点呼者。上から順に、始まり (`slotStarts`) 以後で終わり (空なら 24 時) より前の、使っている時間帯。
  * 最後の時間帯は終わりの時刻によらず 24 時まで (どの時刻も、どれかの時間帯に入る)。
- * その時間帯が `on` で名前が在るときだけ、無ければ空
+ * その時間帯の名前 (無ければ空)。時間帯が無ければ (「点呼者を入れる」が外れているとき) 空
  */
 export function managerAt(slots: readonly NamedSlot[], time: string): string {
   const starts = slotStarts(slots)
   const last = slots.length - 1
   const slot = slots.find((s, i) => i === last || (!unused(s) && starts[i]! <= time && time < (isClock(s.end) ? s.end : '24:00')))
-  return slot?.on && slot.name ? slot.name : ''
+  return slot?.name ?? ''
 }
 
 // ---------------------------------------------------------------- Excel を読む
