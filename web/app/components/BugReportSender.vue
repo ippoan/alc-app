@@ -4,8 +4,9 @@ import { BUG_REPORT_MAX_IMAGES, bugReportToken, imagesFromClipboard, sendBugRepo
 
 /**
  * 全画面の右下の「報告 システム管理者」。押した瞬間の画面を自動で撮り、文字と一緒にシステム管理者へ送る
- * (`utils/bug-report`。recorder が R2 に残してメールで知らせる)。画像は貼り付け (Ctrl+V)・ファイル選択で足せる。
- * 端末・ログインを問わず全画面に出す (画面共有のボタンの上に縦に並ぶ。`app.vue`)
+ * (`utils/bug-report`。recorder が R2 に残してメールで知らせ、報告者の LINE WORKS のグループ「alc報告 ○○」にも届ける)。
+ * 画像は貼り付け (Ctrl+V)・ファイル選択で足せる。
+ * LINE WORKS でログインした人の全画面に出す (画面共有のボタンの上に縦に並ぶ。`app.vue`)
  */
 const open = ref(false)
 const capturing = ref(false)
@@ -84,7 +85,7 @@ async function send() {
   sending.value = true
   error.value = ''
   try {
-    const r = await sendBugReport(String(useRuntimeConfig().public.recorderUrl), await bugReportToken(), {
+    const r = await sendBugReport(String(useRuntimeConfig().public.recorderUrl), bugReportToken(), {
       text: text.value,
       reporter: reporter.value,
       images: images.value.map(i => i.blob),

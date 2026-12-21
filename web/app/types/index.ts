@@ -276,6 +276,8 @@ export interface AuthUser {
   name: string
   tenant_id: string
   role: 'admin' | 'viewer'
+  /** ログインの方法 (JWT の idp)。LINE WORKS でログインした人だけ「報告 システム管理者」を出す */
+  idp?: 'google' | 'lineworks'
 }
 
 /** ログインレスポンス */

@@ -235,8 +235,9 @@ onUnmounted(() => stopWatchingRooms())
         <AlertMailManager scope="admin" />
       </div>
 
-      <div v-if="activeTab === 'lineworks_notice'">
+      <div v-if="activeTab === 'lineworks_notice'" class="space-y-6">
         <LineworksNoticeManager scope="admin" />
+        <LineworksNoticeManager scope="admin" group="bug-report" />
       </div>
 
       <div v-if="activeTab === 'tenko_filing'">

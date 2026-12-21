@@ -12,7 +12,7 @@ const shot = vi.hoisted(() => ({ capture: vi.fn(async (): Promise<Blob> => new B
 vi.mock('~/utils/device-screenshot', () => ({ captureViewport: shot.capture }))
 const api = vi.hoisted(() => ({
   send: vi.fn(async (): Promise<{ ok: true } | { ok: false, reason: string }> => ({ ok: true })),
-  token: vi.fn(async (): Promise<string | null> => 'tok'),
+  token: vi.fn((): string | null => 'tok'),
 }))
 vi.mock('~/utils/bug-report', async (orig) => ({
   ...(await orig<typeof import('~/utils/bug-report')>()),

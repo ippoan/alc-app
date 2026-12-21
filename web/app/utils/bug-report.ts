@@ -1,19 +1,16 @@
 /**
  * 不具合の報告を recorder の `POST /bug-report` へ送る (全画面の右下の「報告 システム管理者」`BugReportSender`)。
  *
- * recorder は R2 に残してシステム管理者へメールで知らせる。鍵は任意 (ログイン前の画面・鍵の無い端末からも送れる)。
- * 鍵は ログインの鍵 → この PC の端末の鍵 (`getShareKey`) の順に取り、あれば付ける (送り主がメールに出る)。
+ * recorder は R2 に残してシステム管理者へメールで知らせ、LINE WORKS のログインなら
+ * 報告者のグループ「alc報告 <報告者名>」にも届ける。ボタンは LINE WORKS でログインした人にだけ出る。
  */
-import { getShareKey } from '~/composables/useShareKeyResponder'
 
 /** 画像の枚数の上限 (recorder と同じ) */
 export const BUG_REPORT_MAX_IMAGES = 5
 
-/** 付ける鍵。取れなければ null (鍵なしで送る) */
-export async function bugReportToken(): Promise<string | null> {
-  const login = useAuth().accessToken.value
-  if (login) return login
-  return getShareKey().catch(() => null)
+/** 付ける鍵 (ログインの鍵)。無ければ null */
+export function bugReportToken(): string | null {
+  return useAuth().accessToken.value
 }
 
 export interface BugReportInput {

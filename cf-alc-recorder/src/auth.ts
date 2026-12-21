@@ -18,6 +18,11 @@ export interface IntrospectResult {
   email?: string;
   exp?: number;
   /**
+   * ログインの方法 (auth-worker の claim `idp`。`"google"` / `"lineworks"`)。端末の鍵には無い。
+   * 不具合の報告を LINE WORKS のグループにも届けるかの判定に使う (`bug-report.ts`)
+   */
+  idp?: string;
+  /**
    * 開発用の鍵 (「dev端末」) で発行された device JWT なら `true`
    * (auth-worker の claim `dev_device`、Refs ippoan/alc-app#387)。
    * 読むときは必ず `isDevIntrospect` を通す。

@@ -300,6 +300,25 @@ const TOKENS = {
     email: "",
     exp: 9999999999,
   },
+  // 不具合の報告 (POST /bug-report) 専用。ログインの鍵 (LINE WORKS / Google) の idp を返す
+  "lineworks-user-token": {
+    active: true,
+    tenant_id: "tenant-bug",
+    role: "viewer",
+    sub: "user-lw-1",
+    email: "",
+    exp: 9999999999,
+    idp: "lineworks",
+  },
+  "google-user-token": {
+    active: true,
+    tenant_id: "tenant-bug",
+    role: "admin",
+    sub: "user-g-1",
+    email: "",
+    exp: 9999999999,
+    idp: "google",
+  },
   // 期限切れ / 署名不正 / ACL 不許可テナントは実物では区別なく active:false になる。
   "expired-token": { active: false },
 };

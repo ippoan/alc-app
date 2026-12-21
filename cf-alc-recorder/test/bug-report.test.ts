@@ -7,7 +7,9 @@ import {
   bugReportMailBody,
   bugReportPrefix,
   formatJst,
+  isLineworksSender,
   notifyBugReportByEmail,
+  notifyBugReportByLineworks,
   senderFromIntrospect,
   toBase64,
   type BugReport,
@@ -66,7 +68,7 @@ describe("POST /bug-report (不具合の報告)", () => {
     const body = (await res.json()) as { stored: string };
     expect(body.stored).toMatch(/^bug-report\/tenant-dev\/\d{13}\/$/);
     const json = JSON.parse(await (await env.CRASH_LOGS.get(`${body.stored}report.json`))!.text());
-    expect(json.sender).toEqual({ tenantId: "tenant-dev", sub: "device-kiosk-dev", role: "device-kiosk", email: null });
+    expect(json.sender).toEqual({ tenantId: "tenant-dev", sub: "device-kiosk-dev", role: "device-kiosk", email: null, idp: null });
     expect(json.images).toEqual([]);
 
     const anon = (await (await post(form({ text: "y" }), "expired-token")).json()) as { stored: string };
@@ -109,6 +111,59 @@ describe("POST /bug-report (不具合の報告)", () => {
   });
 });
 
+describe("POST /bug-report → LINE WORKS のグループ (alc-notify の内部口)", () => {
+  const spy = async () =>
+    (await (await env.ALC_NOTIFY!.fetch("https://alc-notify.internal/__spy/bug-report")).json()) as Array<{
+      tenantId: string | null;
+      body: Record<string, unknown>;
+    }>;
+  const reset = () => env.ALC_NOTIFY!.fetch("https://alc-notify.internal/__spy/reset", { method: "POST" });
+
+  it("★ LINE WORKS のログインなら、tenant と送り主・名乗り・文字・画面・画像を渡し、lineworks: true", async () => {
+    await reset();
+    const res = await post(
+      form({ text: "表示が崩れる", path: "/?tab=tenko", reporter: "山田" }, [new Blob([PNG], { type: "image/png" })]),
+      "lineworks-user-token",
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { stored: string; lineworks: boolean };
+    expect(body.lineworks).toBe(true);
+    expect(body.stored).toMatch(/^bug-report\/tenant-bug\//);
+    expect(await spy()).toEqual([
+      {
+        tenantId: "tenant-bug",
+        body: {
+          reporter_user_id: "user-lw-1",
+          reporter_name: "山田",
+          text: "表示が崩れる",
+          path: "/?tab=tenko",
+          images: [{ content_type: "image/png", data_base64: toBase64(PNG.buffer) }],
+        },
+      },
+    ]);
+    const json = JSON.parse(await (await env.CRASH_LOGS.get(`${body.stored}report.json`))!.text());
+    expect(json.sender.idp).toBe("lineworks");
+  });
+
+  it("★ Google のログイン・端末の鍵・鍵なし・無効な鍵では渡さない (lineworks: false)", async () => {
+    await reset();
+    for (const token of ["google-user-token", "kiosk-token", undefined, "expired-token"]) {
+      const res = await post(form({ text: "x" }), token);
+      expect(res.status, String(token)).toBe(200);
+      expect(((await res.json()) as { lineworks: boolean }).lineworks, String(token)).toBe(false);
+    }
+    expect(await spy()).toEqual([]);
+  });
+
+  it("★ alc-notify が失敗しても受付は 200 のまま", async () => {
+    await reset();
+    const res = await post(form({ text: "notify-500" }), "lineworks-user-token");
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { lineworks: boolean }).lineworks).toBe(true);
+    expect((await spy()).length).toBe(1);
+  });
+});
+
 describe("bug-report の部品", () => {
   const report: BugReport = {
     text: "一行目\n二行目",
@@ -128,7 +183,24 @@ describe("bug-report の部品", () => {
       sub: null,
       role: null,
       email: "a@b",
+      idp: null,
     });
+    expect(senderFromIntrospect({ active: true, tenant_id: "t", sub: "u", idp: "lineworks" }).idp).toBe("lineworks");
+  });
+
+  it("isLineworksSender: LINE WORKS のログインで tenant と sub があるときだけ", () => {
+    const lw = { tenantId: "t", sub: "u", role: "viewer", email: null, idp: "lineworks" };
+    expect(isLineworksSender(lw)).toBe(true);
+    expect(isLineworksSender({ ...lw, idp: "google" })).toBe(false);
+    expect(isLineworksSender({ ...lw, idp: null })).toBe(false);
+    expect(isLineworksSender({ ...lw, sub: null })).toBe(false);
+    expect(isLineworksSender({ ...lw, sub: "" })).toBe(false);
+    expect(isLineworksSender({ ...lw, tenantId: null })).toBe(false);
+  });
+
+  it("notifyBugReportByLineworks: 投げても false (受付は止めない)", async () => {
+    const boom = { fetch: async () => { throw new Error("down"); } } as unknown as Fetcher;
+    expect(await notifyBugReportByLineworks(boom, report, { tenantId: "t", sub: "u", role: null, email: null, idp: "lineworks" })).toBe(false);
   });
 
   it("prefix・日本時間・本文", () => {
@@ -142,7 +214,7 @@ describe("bug-report の部品", () => {
     expect(body.endsWith("一行目\n二行目")).toBe(true);
     const named = bugReportMailBody(
       { ...report, path: "", version: "", userAgent: "", reporter: "田中" },
-      { tenantId: "t", sub: "s", role: "admin", email: "e@x" },
+      { tenantId: "t", sub: "s", role: "admin", email: "e@x", idp: null },
       "p/",
       0,
     );

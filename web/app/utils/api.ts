@@ -2276,19 +2276,30 @@ export interface ApiLineworksNoticeCandidate {
   user_name: string
 }
 
-/** 名前の無い着信の知らせの宛先の一覧 (alc-notify-worker の `GET /api/notify/lineworks-notice`)。`bot` = 使える LINE WORKS の bot が在るか */
-export async function getLineworksNotice(scope: AlertMailScope): Promise<{ bot: boolean, recipients: ApiLineworksNoticeRecipient[] }> {
-  return request<{ bot: boolean, recipients: ApiLineworksNoticeRecipient[] }>('/api/notify/lineworks-notice', {}, scope)
+/**
+ * LINE WORKS の知らせのグループ (alc-notify-worker の `?group=`)。
+ * `phone-unnamed` = 名前の無い着信 (既定)、`bug-report` = 不具合報告 (システム管理者の画面だけ)
+ */
+export type LineworksNoticeGroup = 'phone-unnamed' | 'bug-report'
+
+/** 既定 (名前の無い着信) は `?group=` を付けない (運行管理者席の鍵の口を今のまま通す) */
+function lineworksNoticeQuery(group: LineworksNoticeGroup): string {
+  return group === 'phone-unnamed' ? '' : `?group=${group}`
 }
 
-/** 名前の無い着信の知らせの宛先に足せる LINE WORKS のメンバー */
-export async function getLineworksNoticeCandidates(scope: AlertMailScope): Promise<{ users: ApiLineworksNoticeCandidate[] }> {
-  return request<{ users: ApiLineworksNoticeCandidate[] }>('/api/notify/lineworks-notice/candidates', {}, scope)
+/** LINE WORKS の知らせの宛先の一覧 (alc-notify-worker の `GET /api/notify/lineworks-notice`)。`bot` = 使える LINE WORKS の bot が在るか */
+export async function getLineworksNotice(scope: AlertMailScope, group: LineworksNoticeGroup = 'phone-unnamed'): Promise<{ bot: boolean, recipients: ApiLineworksNoticeRecipient[] }> {
+  return request<{ bot: boolean, recipients: ApiLineworksNoticeRecipient[] }>(`/api/notify/lineworks-notice${lineworksNoticeQuery(group)}`, {}, scope)
 }
 
-/** 名前の無い着信の知らせに 1 人を入れる / 外す (宛先に居ない人は作って入れる) */
-export async function setLineworksNoticeMember(scope: AlertMailScope, body: { lineworks_user_id: string, name: string, member: boolean }): Promise<void> {
-  await request<void>('/api/notify/lineworks-notice', { method: 'PUT', body: JSON.stringify(body) }, scope)
+/** LINE WORKS の知らせの宛先に足せる LINE WORKS のメンバー */
+export async function getLineworksNoticeCandidates(scope: AlertMailScope, group: LineworksNoticeGroup = 'phone-unnamed'): Promise<{ users: ApiLineworksNoticeCandidate[] }> {
+  return request<{ users: ApiLineworksNoticeCandidate[] }>(`/api/notify/lineworks-notice/candidates${lineworksNoticeQuery(group)}`, {}, scope)
+}
+
+/** LINE WORKS の知らせに 1 人を入れる / 外す (宛先に居ない人は作って入れる) */
+export async function setLineworksNoticeMember(scope: AlertMailScope, body: { lineworks_user_id: string, name: string, member: boolean }, group: LineworksNoticeGroup = 'phone-unnamed'): Promise<void> {
+  await request<void>(`/api/notify/lineworks-notice${lineworksNoticeQuery(group)}`, { method: 'PUT', body: JSON.stringify(body) }, scope)
 }
 
 /** 血圧の通知の設定を全社員分取る (管理者だけ) */

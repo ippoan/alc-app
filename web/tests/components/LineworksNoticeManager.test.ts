@@ -1,4 +1,4 @@
-// 名前の無い着信の LINE WORKS の知らせの宛先 (システム管理者・運行管理者の画面のタブ「LINE WORKS 通知」)
+// LINE WORKS の知らせの宛先 (システム管理者・運行管理者の画面のタブ「LINE WORKS 通知」)。名前の無い着信 (既定) と不具合報告 (システム管理者の画面だけ)
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
@@ -47,7 +47,7 @@ describe('LineworksNoticeManager', () => {
 
   it('★ 開いただけでは一覧を引くだけで、候補を取らず何も保存しない', async () => {
     const w = await mountIt([rec(), rec({ lineworks_user_id: 'u2', name: '佐藤', member: false, enabled: false })], 'manager-device')
-    expect(api.getLineworksNotice).toHaveBeenCalledExactlyOnceWith('manager-device')
+    expect(api.getLineworksNotice).toHaveBeenCalledExactlyOnceWith('manager-device', 'phone-unnamed')
     expect(api.getLineworksNoticeCandidates).not.toHaveBeenCalled()
     expect(api.setLineworksNoticeMember).not.toHaveBeenCalled()
     expect(w.text()).toContain('名前の無い着信')
@@ -55,6 +55,22 @@ describe('LineworksNoticeManager', () => {
     expect(w.findAll('[data-testid="lineworks-notice-row"]').map(r => r.text())).toEqual(['山田', '佐藤(無効)'])
     expect([checked(w, 'u1'), checked(w, 'u2')]).toEqual([true, false])
     expect($(w, 'nobody').exists()).toBe(false)
+  })
+
+  it('不具合報告: 見出しと説明を替え、一覧・保存・候補をそのグループで引く', async () => {
+    api.getLineworksNotice.mockResolvedValue({ bot: true, recipients: [rec()] })
+    const w = await mountSuspended(LineworksNoticeManager, { props: { scope: 'admin', group: 'bug-report' } })
+    await flushPromises()
+    expect(api.getLineworksNotice).toHaveBeenCalledExactlyOnceWith('admin', 'bug-report')
+    expect(w.find('[data-testid="lineworks-notice"]').attributes('data-group')).toBe('bug-report')
+    expect(w.text()).toContain('不具合報告')
+    expect(w.text()).toContain('alc の画面の「報告 システム管理者」の報告が、ここに入れた人と報告者のグループ「alc報告 ○○」に LINE WORKS で届きます。')
+    expect(w.text()).not.toContain('名前の無い着信')
+    await $(w, 'member-u1').setValue(false)
+    await flushPromises()
+    expect(api.setLineworksNoticeMember).toHaveBeenCalledExactlyOnceWith('admin', { lineworks_user_id: 'u1', name: '山田', member: false }, 'bug-report')
+    await pick(w)
+    expect(api.getLineworksNoticeCandidates).toHaveBeenCalledExactlyOnceWith('admin', 'bug-report')
   })
 
   it('bot が無ければその旨だけを出す', async () => {
@@ -75,7 +91,7 @@ describe('LineworksNoticeManager', () => {
     const w = await mountIt()
     await $(w, 'member-u1').setValue(false)
     await flushPromises()
-    expect(api.setLineworksNoticeMember).toHaveBeenCalledExactlyOnceWith('admin', { lineworks_user_id: 'u1', name: '山田', member: false })
+    expect(api.setLineworksNoticeMember).toHaveBeenCalledExactlyOnceWith('admin', { lineworks_user_id: 'u1', name: '山田', member: false }, 'phone-unnamed')
     expect($(w, 'nobody').exists()).toBe(true)
     expect($(w, 'member-u1').attributes('disabled')).toBeUndefined()
   })
@@ -102,7 +118,7 @@ describe('LineworksNoticeManager', () => {
   it('人を足す: 入っている人を除いた候補を名前で絞り込み、選ぶと保存して一覧を引き直す', async () => {
     const w = await mountIt()
     await pick(w)
-    expect(api.getLineworksNoticeCandidates).toHaveBeenCalledExactlyOnceWith('admin')
+    expect(api.getLineworksNoticeCandidates).toHaveBeenCalledExactlyOnceWith('admin', 'phone-unnamed')
     expect(candidateNames(w)).toEqual(['佐藤 花子', 'Suzuki'])
     await $(w, 'filter').setValue('suzu')
     expect(candidateNames(w)).toEqual(['Suzuki'])
@@ -113,7 +129,7 @@ describe('LineworksNoticeManager', () => {
     api.getLineworksNotice.mockResolvedValue({ bot: true, recipients: [rec(), rec({ lineworks_user_id: 'u2', name: '佐藤 花子' })] })
     await $(w, 'candidate').trigger('click')
     await flushPromises()
-    expect(api.setLineworksNoticeMember).toHaveBeenCalledExactlyOnceWith('admin', { lineworks_user_id: 'u2', name: '佐藤 花子', member: true })
+    expect(api.setLineworksNoticeMember).toHaveBeenCalledExactlyOnceWith('admin', { lineworks_user_id: 'u2', name: '佐藤 花子', member: true }, 'phone-unnamed')
     expect(checked(w, 'u2')).toBe(true)
     expect(candidateNames(w)).toEqual([])
 
