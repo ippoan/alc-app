@@ -2,7 +2,7 @@
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import type { DevAxisBanner } from '~/components/DevAxisToggle.vue'
 
-type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'phone_calls' | 'tenko_sheet' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail' | 'lineworks_notice'
+type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'phone_calls' | 'tenko_sheet' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'printers' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail' | 'lineworks_notice'
 
 const props = defineProps<{
   initialTab?: string
@@ -30,6 +30,7 @@ const tabs: { key: TabKey, label: string }[] = [
   { key: 'work_hours', label: '労働時間' },
   { key: 'timecard', label: 'タイムカード' },
   { key: 'devices', label: 'デバイス管理' },
+  { key: 'printers', label: 'プリンター' },
   // 拠点カメラ (管理者の画面と同じ 2 タブ)。カメラの登録・切り出しは管理者の画面だけ
   { key: 'cam_live', label: 'カメラ一覧' },
   { key: 'cam_clips', label: '拠点カメラの録画' },
@@ -197,6 +198,9 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
       <div v-if="activeTab === 'devices'" class="space-y-4">
         <DeviceRegistrationManager />
       </div>
+
+      <!-- 点呼端末ごとのプリンター (保存はシステム管理者のログインだけ。Refs ippoan/alc-app#1191) -->
+      <DevicePrinterManager v-if="activeTab === 'printers'" />
 
       <CamLiveGrid v-if="activeTab === 'cam_live'" seat />
 

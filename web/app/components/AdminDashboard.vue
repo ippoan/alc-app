@@ -47,6 +47,7 @@ const TABS = [
   { key: 'cam_idis', label: '録画データの取り出し' },
   { key: 'timecard', label: 'タイムカード' },
   { key: 'devices', label: 'デバイス管理' },
+  { key: 'printers', label: 'プリンター' },
   { key: 'tenko', label: '点呼' },
   { key: 'hub_measurements', label: 'ハブ測定値' },
   { key: 'vein_fleet', label: '端末の指静脈' },
@@ -205,6 +206,11 @@ onUnmounted(() => stopWatchingRooms())
 
       <div v-if="activeTab === 'devices'">
         <DeviceRegistrationManager />
+      </div>
+
+      <!-- 点呼端末ごとのプリンター (通常点呼の画面の日報・ETC の印刷。Refs ippoan/alc-app#1191) -->
+      <div v-if="activeTab === 'printers'">
+        <DevicePrinterManager />
       </div>
 
       <!-- 点呼だけ (打刻を除く)。打刻は 1 タップ 1 行で数が多く、混ぜると

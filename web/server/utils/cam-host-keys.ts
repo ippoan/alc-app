@@ -103,3 +103,45 @@ export function parseCamHostKeys(json: unknown): CamHostKey[] {
     .filter(k => CAM_HOST_SIGNER_USAGES.includes(k.usage))
     .map(({ device_id, label }) => ({ device_id, label }))
 }
+
+/** 管理画面「プリンター」の 1 行 (Refs ippoan/alc-app#1191) */
+export interface PrinterKey extends CamHostKey {
+  /** 保存済みの宛先 (`a.b.c.d:631`)。未設定は null */
+  printer: string | null
+}
+
+/** プリンターを設定する端末: 用途 kiosk (通常点呼の画面を開く機体) の、失効していない鍵 */
+export function parsePrinterKeys(json: unknown): PrinterKey[] {
+  const keys = (json as { keys?: unknown } | null | undefined)?.keys
+  const printers = new Map<string, string>()
+  if (Array.isArray(keys)) {
+    for (const k of keys as Array<{ sub?: unknown, printer?: unknown } | null>) {
+      if (typeof k?.sub === 'string' && typeof k.printer === 'string' && k.printer) printers.set(k.sub, k.printer)
+    }
+  }
+  return parseAlarmKeys(json)
+    .filter(k => k.usage === 'kiosk' && !k.revoked)
+    .map(({ device_id, label }) => ({ device_id, label, printer: printers.get(device_id) ?? null }))
+}
+
+/** 鍵の端末 ID の頭 (`alarm:<fingerprint>`) */
+const ALARM_SUB_PREFIX = 'alarm:'
+
+/** 端末 ID (`alarm:<fingerprint>`) から指紋を取り出す。形が違えば null */
+export function fingerprintOfDeviceId(deviceId: unknown): string | null {
+  if (typeof deviceId !== 'string' || !deviceId.startsWith(ALARM_SUB_PREFIX)) return null
+  const fp = deviceId.slice(ALARM_SUB_PREFIX.length)
+  return /^[0-9A-Za-z_-]{1,128}$/.test(fp) ? fp : null
+}
+
+/** auth-worker `POST /device/setup/alarm-keys/printer` (`{fingerprint, printer}`。printer が null なら外す) への forward request を組む */
+export function buildAlarmKeyPrinterForward(token: string, fingerprint: string, printer: string | null): { url: string, init: RequestInit } {
+  return {
+    url: `${AUTH_WORKER_BASE}/device/setup/alarm-keys/printer`,
+    init: {
+      method: 'POST',
+      headers: { 'Cookie': `${AUTH_COOKIE_NAME}=${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fingerprint, printer }),
+    },
+  }
+}

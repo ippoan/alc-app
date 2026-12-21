@@ -89,6 +89,7 @@ const MANAGER_TABS: Record<string, Row> = {
   work_hours: { components: ['WorkHoursViewer'], declares: null, reason: '閲覧' },
   timecard: { components: ['TimecardManager'], declares: null, reason: '編集' },
   devices: { components: ['DeviceRegistrationManager'], declares: null, reason: '設定' },
+  printers: { components: ['DevicePrinterManager'], declares: null, reason: '設定' },
   cam_live: { components: ['CamLiveGrid'], declares: null, reason: '視聴' },
   cam_clips: { components: ['CamClipEvents'], declares: null, reason: '視聴' },
   legacy_alc: { components: ['LegacyAlcRecords'], declares: null, reason: 'フォルダの入力' },

@@ -746,6 +746,8 @@ function onRoleTabClick(role: RoleTab) {
                 :class="isAndroidLandscape ? 'w-full max-w-md mx-auto mt-4' : 'w-full max-w-md'"
                 @employees="employeeNames = $event"
               />
+              <!-- 日報・ETC の印刷 (Refs ippoan/alc-app#1191)。端末が点呼の営業所に所属していなければ何も出さない -->
+              <PrintDocsTable :class="isAndroidLandscape ? 'w-full max-w-md mx-auto mt-4' : 'w-full max-w-md'" />
             </template>
           </NormalMeasurement>
           <!-- IT点呼 (Refs ippoan/alc-app#387)。運行者のメニューのハンバーガーから入る (どの端末にも出る)。

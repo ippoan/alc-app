@@ -1,0 +1,111 @@
+// api.ts — 日報・ETC の印刷とプリンターの口 (Refs ippoan/alc-app#1191)。固定するのは:
+//   1. 一覧・PDF は /api/proxy 経由 (キオスクはキオスクの鍵)
+//   2. この端末のプリンターは管理者ログインがあっても**キオスクの鍵だけ**で読む
+//   3. 管理画面の一覧・保存は管理者の JWT で same-origin の server route を叩く
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+  initApi, listRecentPrintDocs, fetchPrintDocPdf, getDevicePrinter, listDevicePrinters, saveDevicePrinter,
+} from '~/utils/api'
+import { browserJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
+
+const API_BASE = 'https://api.example.test'
+const ADMIN_JWT = browserJwt()
+const KIOSK_JWT = plainDeviceJwt('alarm:kiosk')
+
+let fetchMock: ReturnType<typeof vi.fn>
+const okJson = (body: unknown) => ({
+  ok: true, status: 200, statusText: 'OK',
+  text: async () => JSON.stringify(body), json: async () => body,
+})
+
+function sent(n = 0) {
+  const [url, init] = fetchMock.mock.calls[n] as [string, RequestInit | undefined]
+  return { url, method: init?.method, bearer: new Headers(init?.headers).get('Authorization'), body: init?.body }
+}
+
+beforeEach(() => {
+  fetchMock = vi.fn()
+  vi.stubGlobal('fetch', fetchMock)
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  localStorage.clear()
+})
+
+const kioskOnly = () => initApi(API_BASE, () => null, () => 'tenant', undefined, async () => KIOSK_JWT)
+const adminAndKiosk = () => initApi(API_BASE, () => ADMIN_JWT, () => 'tenant', undefined, async () => KIOSK_JWT)
+
+describe('listRecentPrintDocs', () => {
+  it('キオスクの鍵で /api/proxy/api/dtako/print-docs/recent?minutes=60 を読み docs を返す', async () => {
+    kioskOnly()
+    fetchMock.mockResolvedValue(okJson({ docs: [{ unko_no: '1' }] }))
+    expect(await listRecentPrintDocs()).toEqual([{ unko_no: '1' }])
+    expect(sent().url).toBe('/api/proxy/dtako/print-docs/recent?minutes=60')
+    expect(sent().bearer).toBe(`Bearer ${KIOSK_JWT}`)
+  })
+  it('分数を渡せる', async () => {
+    kioskOnly()
+    fetchMock.mockResolvedValue(okJson({ docs: [] }))
+    expect(await listRecentPrintDocs(30)).toEqual([])
+    expect(sent().url).toBe('/api/proxy/dtako/print-docs/recent?minutes=30')
+  })
+})
+
+describe('fetchPrintDocPdf', () => {
+  it('PDF をバイト列で返す', async () => {
+    kioskOnly()
+    fetchMock.mockResolvedValue(new Response(new Uint8Array([0x25, 0x50]), { status: 200 }))
+    expect(await fetchPrintDocPdf('123', 'etc')).toEqual(new Uint8Array([0x25, 0x50]))
+    expect(sent().url).toBe('/api/proxy/dtako/print-docs/123/etc')
+    expect(sent().bearer).toBe(`Bearer ${KIOSK_JWT}`)
+  })
+  it('失敗は status 付きの Error', async () => {
+    kioskOnly()
+    fetchMock.mockResolvedValue(new Response('x', { status: 404 }))
+    await expect(fetchPrintDocPdf('123', 'daily')).rejects.toMatchObject({ status: 404, message: 'API エラー (404)' })
+  })
+})
+
+describe('getDevicePrinter', () => {
+  it('管理者ログインがあってもキオスクの鍵で読む', async () => {
+    adminAndKiosk()
+    fetchMock.mockResolvedValue(okJson({ printer: '192.168.1.20:631' }))
+    expect(await getDevicePrinter()).toBe('192.168.1.20:631')
+    expect(sent().url).toBe('/api/proxy/device/printer')
+    expect(sent().bearer).toBe(`Bearer ${KIOSK_JWT}`)
+  })
+  it('未設定・欄が無い は null', async () => {
+    kioskOnly()
+    fetchMock.mockResolvedValueOnce(okJson({ printer: null })).mockResolvedValueOnce(okJson({}))
+    expect(await getDevicePrinter()).toBeNull()
+    expect(await getDevicePrinter()).toBeNull()
+  })
+  it('キオスクの鍵が無ければ投げる (getter 無し / null)', async () => {
+    initApi(API_BASE, () => ADMIN_JWT)
+    await expect(getDevicePrinter()).rejects.toThrow('端末の登録が必要です')
+    initApi(API_BASE, () => ADMIN_JWT, undefined, undefined, async () => null)
+    await expect(getDevicePrinter()).rejects.toThrow('端末の登録が必要です')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('listDevicePrinters / saveDevicePrinter', () => {
+  it('管理者の JWT で /api/device-printers を読み devices を返す', async () => {
+    adminAndKiosk()
+    fetchMock.mockResolvedValue(okJson({ devices: [{ device_id: 'alarm:a', label: null, printer: null }] }))
+    expect(await listDevicePrinters()).toEqual([{ device_id: 'alarm:a', label: null, printer: null }])
+    expect(sent()).toMatchObject({ url: '/api/device-printers', method: 'GET', bearer: `Bearer ${ADMIN_JWT}` })
+  })
+  it('保存は POST {device_id, printer}', async () => {
+    adminAndKiosk()
+    fetchMock.mockResolvedValue(okJson({ ok: true }))
+    await saveDevicePrinter('alarm:a', null)
+    expect(sent()).toMatchObject({ url: '/api/device-printers', method: 'POST', bearer: `Bearer ${ADMIN_JWT}` })
+    expect(JSON.parse(sent().body as string)).toEqual({ device_id: 'alarm:a', printer: null })
+  })
+  it('ログインが無ければ投げる', async () => {
+    kioskOnly()
+    await expect(listDevicePrinters()).rejects.toThrow('ログインが必要です')
+    await expect(saveDevicePrinter('alarm:a', null)).rejects.toThrow('ログインが必要です')
+  })
+})
