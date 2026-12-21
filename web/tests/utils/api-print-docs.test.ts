@@ -4,7 +4,7 @@
 //   3. 管理画面の一覧・保存は管理者の JWT で same-origin の server route を叩く
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
-  initApi, listRecentPrintDocs, fetchPrintDocPdf, getDevicePrinter, listDevicePrinters, saveDevicePrinter,
+  initApi, getDeviceVehicles, listRecentPrintDocs, fetchPrintDocPdf, getDevicePrinter, listDevicePrinters, saveDevicePrinter,
 } from '~/utils/api'
 import { browserJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
 
@@ -48,6 +48,16 @@ describe('listRecentPrintDocs', () => {
     fetchMock.mockResolvedValue(okJson({ docs: [] }))
     expect(await listRecentPrintDocs(30)).toEqual([])
     expect(sent().url).toBe('/api/proxy/dtako/print-docs/recent?minutes=30')
+  })
+})
+
+describe('getDeviceVehicles', () => {
+  it('キオスクの鍵で /api/proxy/tenko/device-vehicles を読み登録番号を返す', async () => {
+    kioskOnly()
+    fetchMock.mockResolvedValue(okJson({ registration_numbers: ['佐賀100あ6572'] }))
+    expect(await getDeviceVehicles()).toEqual(['佐賀100あ6572'])
+    expect(sent().url).toBe('/api/proxy/tenko/device-vehicles')
+    expect(sent().bearer).toBe(`Bearer ${KIOSK_JWT}`)
   })
 })
 

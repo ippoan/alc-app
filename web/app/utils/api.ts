@@ -2574,6 +2574,12 @@ export async function listRecentPrintDocs(minutes = 60): Promise<PrintDoc[]> {
   return res.docs
 }
 
+/** この端末 (キオスクの鍵) が所属する点呼の営業所の車両の登録番号。端末が営業所に無ければ空 */
+export async function getDeviceVehicles(): Promise<string[]> {
+  const res = await request<{ registration_numbers: string[] }>('/api/tenko/device-vehicles')
+  return res.registration_numbers
+}
+
 /** 運行 1 件の日報 / ETC利用明細書の PDF (バイト列) */
 export async function fetchPrintDocPdf(unkoNo: string, kind: PrintDocKind): Promise<Uint8Array> {
   const res = await proxyRawFetch(`/api/dtako/print-docs/${encodeURIComponent(unkoNo)}/${kind}`)

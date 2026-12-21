@@ -2,8 +2,6 @@
  * 通常点呼の画面の「日報・ETC利用明細書の印刷」の表と、端末ごとのプリンターの宛先 (Refs ippoan/alc-app#1191)。
  * 画面 (`PrintDocsTable.vue` / `DevicePrinterManager.vue`) に置かない純粋な部品だけをここに置く。
  */
-import type { TenkoOfficesResponse } from '~/types'
-
 /** PDF の種類 (日報 / ETC利用明細書)。alc-dtako-worker の保存の key と同じ綴り */
 export type PrintDocKind = 'daily' | 'etc'
 
@@ -33,22 +31,15 @@ export function normalizeRegistrationNumber(value: string): string {
   return value.normalize('NFKC').replace(/[\s・\-‐‑–—.]+/g, '')
 }
 
-/**
- * この端末 (`deviceId`) が所属する営業所の車両の登録番号 (揃えた形)。
- * 車両は営業所の `vehicle_ids` (手で選んだ車両) と、車両マスタの `office_id` が営業所を指す車両の両方。
- * 端末がどの営業所にも所属していなければ空
- */
-export function officeRegistrationNumbers(res: TenkoOfficesResponse, deviceId: string): Set<string> {
-  const offices = res.offices.filter(o => o.device_ids.includes(deviceId))
-  const officeIds = new Set(offices.map(o => o.id))
-  const vehicleIds = new Set(offices.flatMap(o => o.vehicle_ids))
-  const out = new Set<string>()
-  for (const v of res.vehicles) {
-    if (!vehicleIds.has(v.id) && !(v.office_id && officeIds.has(v.office_id))) continue
-    const reg = normalizeRegistrationNumber(v.registration_number)
-    if (reg) out.add(reg)
-  }
-  return out
+/** 表示の期間の選択肢 (時間)。先頭が既定 */
+export const PRINT_DOCS_RANGE_HOURS = [1, 3, 6, 12, 24, 48] as const
+/** 選んだ期間を覚える localStorage のキー */
+export const PRINT_DOCS_RANGE_KEY = 'print-docs-range-hours'
+
+/** 覚えた期間 (選択肢に無い・読めない値は既定の 1 時間) */
+export function parseRangeHours(value: string | null): number {
+  const n = Number(value)
+  return (PRINT_DOCS_RANGE_HOURS as readonly number[]).includes(n) ? n : PRINT_DOCS_RANGE_HOURS[0]
 }
 
 /** 一覧のうち、登録番号が営業所の車両と一致する行だけ (並びは保つ) */

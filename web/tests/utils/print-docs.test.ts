@@ -1,8 +1,7 @@
-// 日報・ETC の印刷の純粋な部品 (Refs ippoan/alc-app#1191): 登録番号の揃え方・営業所の車両・宛先の規則・拡張の返事
+// 日報・ETC の印刷の純粋な部品 (Refs ippoan/alc-app#1191): 登録番号の揃え方・表示の期間・宛先の規則・拡張の返事
 import { describe, it, expect } from 'vitest'
-import type { TenkoOfficesResponse } from '~/types'
 import {
-  filterPrintDocs, normalizePrinterAddress, normalizeRegistrationNumber, officeRegistrationNumbers, printReplyMessage,
+  filterPrintDocs, normalizePrinterAddress, normalizeRegistrationNumber, parseRangeHours, printReplyMessage,
   PRINT_MESSAGES, toPrinterSides, type PrintDoc,
 } from '~/utils/print-docs'
 
@@ -18,26 +17,13 @@ describe('normalizeRegistrationNumber', () => {
   })
 })
 
-const OFFICES: TenkoOfficesResponse = {
-  offices: [
-    { id: 'o1', name: 'A', company_id: null, company_name: null, address: null, manager_ids: [], vehicle_ids: ['v1'], device_ids: ['alarm:me'], carins_bases: [] },
-    { id: 'o2', name: 'B', company_id: null, company_name: null, address: null, manager_ids: [], vehicle_ids: ['v3'], device_ids: ['alarm:other'], carins_bases: [] },
-  ],
-  vehicles: [
-    { id: 'v1', registration_number: '佐賀 100 あ 6572', display_name: null, office_id: null },
-    { id: 'v2', registration_number: '佐賀100い1', display_name: null, office_id: 'o1' },
-    { id: 'v3', registration_number: '長崎100か1', display_name: null, office_id: 'o2' },
-    { id: 'v4', registration_number: '  ', display_name: null, office_id: 'o1' },
-  ],
-  carins_bases: [],
-}
-
-describe('officeRegistrationNumbers', () => {
-  it('端末の営業所の、手で選んだ車両と office_id が営業所の車両 (空の番号は除く)', () => {
-    expect([...officeRegistrationNumbers(OFFICES, 'alarm:me')]).toEqual(['佐賀100あ6572', '佐賀100い1'])
-  })
-  it('どの営業所にも所属していない端末は空', () => {
-    expect(officeRegistrationNumbers(OFFICES, 'alarm:none').size).toBe(0)
+describe('parseRangeHours', () => {
+  it('選択肢 (1・3・6・12・24・48) はそのまま、無い・読めない値は 1', () => {
+    expect([1, 3, 6, 12, 24, 48].map(h => parseRangeHours(String(h)))).toEqual([1, 3, 6, 12, 24, 48])
+    expect(parseRangeHours(null)).toBe(1)
+    expect(parseRangeHours('5')).toBe(1)
+    expect(parseRangeHours('abc')).toBe(1)
+    expect(parseRangeHours('72')).toBe(1)
   })
 })
 
