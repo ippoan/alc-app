@@ -20,7 +20,7 @@
 import { getDeviceVehicles, listRecentPrintDocs, getDevicePrinter } from '~/utils/api'
 import {
   AUTO_PRINT_WITHIN_MS, filterPrintDocs, loadAutoPrinted, normalizeRegistrationNumber, parseRangeHours, printDocKey, PRINT_DOC_LABELS,
-  PRINT_DOCS_RANGE_HOURS, PRINT_DOCS_RANGE_KEY, PRINT_STAGE_LABELS, printOutcomeText, rememberAutoPrinted,
+  PRINT_DOCS_RANGE_HOURS, PRINT_DOCS_RANGE_KEY, PRINT_STAGE_LABELS, printOutcomeText, printSentDetail, rememberAutoPrinted,
   type PrintDoc, type PrintDocKind,
 } from '~/utils/print-docs'
 import { attemptPrintDoc, sendPrintDoc } from '~/utils/print-send'
@@ -91,7 +91,7 @@ async function autoPrint(seq: number) {
       const { target: to, outcome } = await attemptPrintDoc(async () => target, d, kind)
       sending.value = AUTO_BUSY
       results[d.unko_no] = outcome.ok
-        ? { ok: true, text: `自動で印刷しました (${target.printer})` }
+        ? { ok: true, text: `自動で印刷しました${printSentDetail(to, outcome.format)}` }
         : { ok: false, text: printOutcomeText(to, outcome) }
       if (outcome.ok || retryOnce.has(key)) {
         retryOnce.delete(key)

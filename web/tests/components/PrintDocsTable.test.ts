@@ -298,6 +298,12 @@ describe('自動印刷', () => {
     expect(ext.askExtension).toHaveBeenCalledTimes(3)
   })
 
+  it('★ 拡張が送った形式があれば「自動で印刷しました」に宛先と並べて出す', async () => {
+    ext.askExtension.mockResolvedValue({ kind: 'reply', reply: { ok: true, format: 'application/pdf' } })
+    const w = await mountIt()
+    expect(w.findAll(t('result')).map(r => r.text())).toEqual(['自動で印刷しました (192.168.1.20:631・形式: application/pdf)', '自動で印刷しました (192.168.1.20:631・形式: application/pdf)'])
+  })
+
   it('★ 画面を開き直しても覚えにあるものは刷らない。新しく現れた 1 時間以内は刷る、1 時間より古いものは期間 48 時間でも刷らない', async () => {
     localStorage.setItem('print-docs-range-hours', '48')
     localStorage.setItem('print-docs-auto-printed', JSON.stringify({ '31/daily': NOW.getTime(), '31/etc': NOW.getTime(), '32/daily': NOW.getTime() }))

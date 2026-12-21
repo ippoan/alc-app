@@ -25,7 +25,7 @@
 import type { DeepReadonly, Ref } from 'vue'
 import type { RequestTokenScope } from '~/utils/api'
 import { attemptPrintDoc } from '~/utils/print-send'
-import type { PrintDocKind } from '~/utils/print-docs'
+import { pickPrintFormat, type PrintDocKind } from '~/utils/print-docs'
 import { isDevDeviceToken } from '~/utils/token-selection'
 import { identifyVeinModuleEmployee, matchVeinModuleEmployee, prepareVeinModuleRecord, readVeinModuleStudy, relearnOnHit, relearnVeinModuleSlot, setVeinMatchScreen } from '~/utils/vein-module'
 import { checkVeinModuleStudy, getDevicePrinter } from '~/utils/api'
@@ -73,7 +73,7 @@ export function parsePrintDocArgs(args: Record<string, unknown>): { unkoNo: stri
 
 /**
  * `print_doc` を実行して返事の中身を返す。投げない。
- * `{done, ok, op, target, stage?, reason?}` (段・宛先・理由は通常点呼の表と同じ中身)。args の形が違えば `error: 'bad_args'`
+ * `{done, ok, op, target, format?, stage?, reason?}` (段・宛先・理由・送った形式は通常点呼の表と同じ中身)。args の形が違えば `error: 'bad_args'`
  */
 async function runPrintDoc(cmd: KioskCommand): Promise<Record<string, unknown>> {
   const args = parsePrintDocArgs(cmd.args)
@@ -81,7 +81,7 @@ async function runPrintDoc(cmd: KioskCommand): Promise<Record<string, unknown>> 
   const { target, outcome } = await attemptPrintDoc(getDevicePrinter, { unko_no: args.unkoNo, registration_number: null, vehicle_name: args.label }, args.kind)
   console.log(`[kiosk-remote] 印刷 id=${cmd.id} ok=${outcome.ok}${outcome.ok ? '' : ` stage=${outcome.stage}`}`)
   return outcome.ok
-    ? { done: true, ok: true, op: cmd.op, target }
+    ? { done: true, ok: true, op: cmd.op, target, ...pickPrintFormat(outcome.format) }
     : { done: true, ok: false, op: cmd.op, target, stage: outcome.stage, reason: outcome.reason }
 }
 

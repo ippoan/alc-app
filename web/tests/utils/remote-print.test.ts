@@ -54,6 +54,8 @@ describe('remotePrintText', () => {
     expect(remotePrintText({ done: true, ok: false, stage: 'toString' }).text).toBe('失敗 (拠点の画面): 理由が分かりません')
     expect(remotePrintText({ done: true, ok: false }).text).toBe('失敗 (拠点の画面): 理由が分かりません')
     expect(remotePrintText({ done: true, ok: true }).text).toBe('印刷を送りました')
+    expect(remotePrintText({ done: true, ok: true, target: P, format: 'application/octet-stream (自動判別)' }))
+      .toEqual({ ok: true, text: `印刷を送りました (${P}・形式: application/octet-stream (自動判別))` })
   })
   it('古い画面 (not_accepted)・ほかの error は拠点の画面の段', () => {
     expect(remotePrintText({ done: true, ok: false, error: 'not_accepted', app_version: 'v0.0.700' }).text)
