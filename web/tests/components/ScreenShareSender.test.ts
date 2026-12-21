@@ -40,6 +40,8 @@ mockNuxtImport('useScreenShare', () => () => ({
 const shareKey = vi.hoisted(() => ({ get: vi.fn(async (): Promise<string | null> => null), forward: vi.fn() }))
 vi.mock('~/composables/useShareKeyResponder', () => ({ getShareKey: shareKey.get, forwardSharePointer: shareKey.forward }))
 
+const kioskKey = { hasKioskCredential: ref(false), hasDeviceJwt: ref(false) }
+mockNuxtImport('useDeviceToken', () => () => kioskKey)
 const chime = vi.hoisted(() => ({ play: vi.fn() }))
 vi.mock('~/utils/chime', () => ({ playChime: chime.play }))
 
@@ -176,7 +178,60 @@ describe('ScreenShareSender to="sysadmin" — 全画面の右下の「画面共�
     await startButton(w).trigger('click')
     await flushPromises()
     expect(startSharingMock).not.toHaveBeenCalled()
-    expect(w.find('[data-testid="screen-share-key-missing"]').text()).toContain('端末として登録されていない')
+    expect(w.find('[data-testid="screen-share-key-missing"]').text()).toContain('この端末は登録されていない')
+    w.unmount()
+  })
+
+  it('★ 鍵が取れない案内は数秒で消える。押し直したら数え直す', async () => {
+    vi.useFakeTimers()
+    try {
+      const w = await mountSys()
+      const shown = () => w.find('[data-testid="screen-share-key-missing"]').exists()
+      const press = async () => {
+        await startButton(w).trigger('click')
+        await flushPromises()
+      }
+      await press()
+      await vi.advanceTimersByTimeAsync(4000)
+      await press()
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(shown()).toBe(true)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(shown()).toBe(false)
+      w.unmount()
+    }
+    finally { vi.useRealTimers() }
+  })
+
+  it('★ 携帯のアプリでは、端末の鍵が無ければボタンごと出さない。登録した端末では出す (Refs ippoan/alc-app#1228)', async () => {
+    vi.stubGlobal('Android', { getAndroidId: () => 'test' })
+    try {
+      const w = await mountSys()
+      expect(startButton(w).exists()).toBe(false)
+      kioskKey.hasKioskCredential.value = true
+      await w.vm.$nextTick()
+      expect(startButton(w).exists()).toBe(true)
+      kioskKey.hasKioskCredential.value = false
+      kioskKey.hasDeviceJwt.value = true
+      await w.vm.$nextTick()
+      expect(startButton(w).exists()).toBe(true)
+      kioskKey.hasDeviceJwt.value = false
+      w.unmount()
+      // 運行管理者に見せる方は今までどおり
+      const manager = await mountSuspended(ScreenShareSender)
+      expect(manager.find('button[aria-label="画面共有"]').exists()).toBe(true)
+      manager.unmount()
+    }
+    finally {
+      kioskKey.hasKioskCredential.value = kioskKey.hasDeviceJwt.value = false
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('★ 携帯の幅では絵だけにし、名前は aria-label に残す', async () => {
+    const w = await mountSys()
+    expect(startButton(w).attributes('aria-label')).toBe('画面共有 システム管理者')
+    expect(startButton(w).find('span').classes()).toEqual(['hidden', 'sm:inline'])
     w.unmount()
   })
 

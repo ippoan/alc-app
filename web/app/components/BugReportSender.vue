@@ -23,6 +23,8 @@ const open = ref(false)
 const capturing = ref(false)
 const sending = ref(false)
 const text = ref('')
+/** ボタンの名前。携帯の幅では絵だけなので `aria-label` にも入れる */
+const startLabel = computed(() => capturing.value ? '画面を撮っています...' : label.value.button)
 const reporter = ref('')
 const images = ref<{ blob: Blob, url: string }[]>([])
 const error = ref('')
@@ -131,16 +133,23 @@ async function send() {
     </div>
     <button
       type="button"
-      class="flex items-center gap-1.5 px-3 py-1.5 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors disabled:opacity-50"
+      class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors disabled:opacity-50"
       :disabled="capturing"
+      :aria-label="startLabel"
+      :title="startLabel"
       :data-testid="`bug-report-start-${channel}`"
       @click="start"
     >
-      <svg class="w-3.5 h-3.5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <!-- 携帯の幅では絵だけにする。2 つ並ぶと見分けが付かないので、LINE WORKS は吹き出しにする -->
+      <svg v-if="channel === 'lineworks'" class="sm:hidden w-5 h-5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+          d="M8 10h8M8 14h5M21 12a8 8 0 01-8 8H4l2.2-3.3A8 8 0 1121 12z" />
+      </svg>
+      <svg :class="['w-5 h-5 sm:w-3.5 sm:h-3.5 text-amber-600', channel === 'lineworks' && 'hidden sm:block']" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
           d="M12 9v3.75m0 3.75h.008M10.34 3.94L1.82 18a1.875 1.875 0 001.6 2.82h17.16a1.875 1.875 0 001.6-2.82L13.66 3.94a1.875 1.875 0 00-3.32 0z" />
       </svg>
-      {{ capturing ? '画面を撮っています...' : label.button }}
+      <span class="hidden sm:inline">{{ startLabel }}</span>
     </button>
 
     <Teleport to="body">

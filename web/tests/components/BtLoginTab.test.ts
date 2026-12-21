@@ -171,7 +171,7 @@ describe('BtLoginTab QR で携帯を登録する', () => {
     const w = await open()
     expect(toDataURL).toHaveBeenCalledWith(`https://alc.ippoan.org/bt-pair?a=${PC}&n=PC`, expect.anything())
     expect(w.findAll(`${id('qr')} li`).map(li => li.text())).toEqual([
-      '携帯の AlcoholChecker で、この QR を読む',
+      '携帯のアプリ「アルコールチェッカー」で、運行者 → ☰ →「QR を読む」を押し、この QR を読む',
       '携帯に出る確認で「ペア設定する」を押す',
       'PC の右下に出る「デバイスの追加」の通知を押し、番号が同じなら「はい」を押す',
     ])

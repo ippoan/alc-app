@@ -56,9 +56,13 @@ describe('BugReportSender', () => {
   it('ボタンの文言は channel ごと (「報告 メール」「報告 LINE WORKS」)', async () => {
     const mail = await mountSuspended(BugReportSender, { props: { channel: 'mail' } })
     expect(mail.find('[data-testid="bug-report-start-mail"]').text()).toBe('報告 メール')
+    // 携帯の幅では絵だけにし、名前は aria-label に残す
+    expect(mail.find('[data-testid="bug-report-start-mail"]').attributes('aria-label')).toBe('報告 メール')
+    expect(mail.find('[data-testid="bug-report-start-mail"] span').classes()).toEqual(['hidden', 'sm:inline'])
     mail.unmount()
     const lw = await mountSuspended(BugReportSender, { props: { channel: 'lineworks' } })
     expect(lw.find('[data-testid="bug-report-start-lineworks"]').text()).toBe('報告 LINE WORKS')
+    expect(lw.find('[data-testid="bug-report-start-lineworks"]').attributes('aria-label')).toBe('報告 LINE WORKS')
     lw.unmount()
   })
 

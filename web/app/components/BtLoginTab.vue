@@ -183,7 +183,7 @@ onMounted(() => {
           <img :src="qrImage" alt="携帯で読む QR" class="w-56 h-56">
           <div class="flex-1 min-w-64 space-y-3">
             <ol class="list-decimal pl-5 space-y-1">
-              <li>携帯の AlcoholChecker で、この QR を読む</li>
+              <li>携帯のアプリ「アルコールチェッカー」で、運行者 → ☰ →「QR を読む」を押し、この QR を読む</li>
               <li>携帯に出る確認で「ペア設定する」を押す</li>
               <li>PC の右下に出る「デバイスの追加」の通知を押し、番号が同じなら「はい」を押す</li>
             </ol>
