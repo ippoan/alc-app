@@ -1,14 +1,13 @@
 // 通常点呼の画面の「日報・ETC の印刷」の表 (Refs ippoan/alc-app#1191)。
-// 端末の営業所の車両だけ・営業所が無ければ表ごと出さない・3 分ごとの読み直し・印刷の送り方と結果の文言を固定する
+// 端末の営業所の車両だけ・営業所が無ければ表ごと出さない・期間の選択 (覚える)・3 分ごとの読み直し・印刷の送り方と結果の文言を固定する
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import PrintDocsTable from '~/components/PrintDocsTable.vue'
-import type { TenkoOfficesResponse } from '~/types'
 import type { PrintDoc } from '~/utils/print-docs'
 
 const api = vi.hoisted(() => ({
-  getTenkoOffices: vi.fn(),
+  getDeviceVehicles: vi.fn(),
   listRecentPrintDocs: vi.fn(),
   fetchPrintDocPdf: vi.fn(),
   getDevicePrinter: vi.fn(),
@@ -28,14 +27,7 @@ vi.mock('~/utils/token-selection', async importOriginal => ({
   ...tokens,
 }))
 
-const OFFICES: TenkoOfficesResponse = {
-  offices: [{ id: 'o1', name: 'A', company_id: null, company_name: null, address: null, manager_ids: [], vehicle_ids: ['v1', 'v2'], device_ids: ['alarm:me'], carins_bases: [] }],
-  vehicles: [
-    { id: 'v1', registration_number: '佐賀 100 あ 6572', display_name: null, office_id: null },
-    { id: 'v2', registration_number: '佐賀100い1', display_name: null, office_id: null },
-  ],
-  carins_bases: [],
-}
+const VEHICLES = ['佐賀 100 あ 6572', '佐賀100い1', '  ']
 const doc = (unko_no: string, registration_number: string | null, kinds: PrintDoc['kinds']): PrintDoc => ({
   unko_no, read_at: '2026-12-21T10:00:00+09:00', vehicle_cd: '1', vehicle_name: 'x', registration_number, branch_cd: '1', kinds,
 })
@@ -51,7 +43,7 @@ async function mountIt() {
 beforeEach(() => {
   vi.clearAllMocks()
   tokens.lastDeviceId.mockReturnValue('alarm:me')
-  api.getTenkoOffices.mockResolvedValue(OFFICES)
+  api.getDeviceVehicles.mockResolvedValue(VEHICLES)
   api.listRecentPrintDocs.mockResolvedValue(DOCS)
   api.fetchPrintDocPdf.mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46]))
   api.getDevicePrinter.mockResolvedValue({ printer: '192.168.1.20:631', sides: 'two-sided-long-edge' })
@@ -60,12 +52,13 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+  localStorage.clear()
 })
 
 describe('表を出すか', () => {
   it('★ 端末の営業所の車両の運行だけを並べ、無い種類のボタンは出さない', async () => {
     const w = await mountIt()
-    expect(api.getTenkoOffices).toHaveBeenCalledWith('default')
+    expect(api.getDeviceVehicles).toHaveBeenCalledTimes(1)
     expect(api.listRecentPrintDocs).toHaveBeenCalledWith(60)
     const rows = w.findAll(t('row'))
     expect(rows.map(r => r.find(t('vehicle')).text())).toEqual(['佐賀100あ6572', '佐賀１００い１'])
@@ -75,17 +68,18 @@ describe('表を出すか', () => {
     expect(rows[1]!.find(t('etc')).exists()).toBe(true)
   })
 
-  it('端末 ID が無い・営業所に所属していない・車両が 0 台・営業所が読めない → 表ごと出さない', async () => {
+  it('端末 ID が無い・車両が 0 台 (空の番号だけも)・読めない → 表ごと出さない', async () => {
     tokens.lastDeviceId.mockReturnValueOnce(null)
     expect((await mountIt()).find('[data-testid="print-docs"]').exists()).toBe(false)
+    expect(api.getDeviceVehicles).not.toHaveBeenCalled()
 
-    tokens.lastDeviceId.mockReturnValueOnce('alarm:other')
+    api.getDeviceVehicles.mockResolvedValueOnce([])
     expect((await mountIt()).find('[data-testid="print-docs"]').exists()).toBe(false)
 
-    api.getTenkoOffices.mockResolvedValueOnce({ ...OFFICES, vehicles: [] })
+    api.getDeviceVehicles.mockResolvedValueOnce([' '])
     expect((await mountIt()).find('[data-testid="print-docs"]').exists()).toBe(false)
 
-    api.getTenkoOffices.mockRejectedValueOnce(new Error('403'))
+    api.getDeviceVehicles.mockRejectedValueOnce(new Error('403'))
     expect((await mountIt()).find('[data-testid="print-docs"]').exists()).toBe(false)
     expect(api.listRecentPrintDocs).not.toHaveBeenCalled()
   })
@@ -113,13 +107,63 @@ describe('表を出すか', () => {
   })
 })
 
+describe('表示の期間', () => {
+  it('★ 既定は 1 時間。選ぶと N×60 分で読み直し、文言も替わり、端末に覚える', async () => {
+    api.listRecentPrintDocs.mockResolvedValue([])
+    const w = await mountIt()
+    const sel = w.find(t('range'))
+    expect(sel.findAll('option').map(o => o.text())).toEqual(['1 時間', '3 時間', '6 時間', '12 時間', '24 時間', '48 時間'])
+    expect((sel.element as HTMLSelectElement).value).toBe('1')
+    await sel.setValue('48')
+    await flushPromises()
+    expect(api.listRecentPrintDocs).toHaveBeenLastCalledWith(2880)
+    expect(w.find(t('empty')).text()).toBe('直近 48 時間の運行はありません')
+    expect(localStorage.getItem('print-docs-range-hours')).toBe('48')
+  })
+
+  it('覚えた期間で読み始める。選択肢に無い値は 1 時間', async () => {
+    localStorage.setItem('print-docs-range-hours', '12')
+    await mountIt()
+    expect(api.listRecentPrintDocs).toHaveBeenCalledWith(720)
+
+    localStorage.setItem('print-docs-range-hours', '5')
+    vi.clearAllMocks()
+    await mountIt()
+    expect(api.listRecentPrintDocs).toHaveBeenCalledWith(60)
+  })
+
+  it('期間を変えた直後に前の読み込みが遅れて返っても上書きしない (成功も失敗も)', async () => {
+    let resolveOld!: (v: PrintDoc[]) => void
+    let rejectOld!: (e: Error) => void
+    const w2 = await mountIt()
+    // 3 時間の読み込み (成功) が返る前に 6 時間へ変える
+    api.listRecentPrintDocs.mockReturnValueOnce(new Promise(r => { resolveOld = r }))
+    await w2.find(t('range')).setValue('3')
+    api.listRecentPrintDocs.mockResolvedValueOnce([doc('13', '佐賀100い1', ['etc'])])
+    await w2.find(t('range')).setValue('6')
+    await flushPromises()
+    resolveOld(DOCS)
+    await flushPromises()
+    expect(w2.findAll(t('row')).map(r => r.find(t('vehicle')).text())).toEqual(['佐賀100い1'])
+
+    // 12 時間の読み込み (失敗) が返る前に 24 時間へ変える
+    api.listRecentPrintDocs.mockReturnValueOnce(new Promise((_, r) => { rejectOld = r }))
+    await w2.find(t('range')).setValue('12')
+    await w2.find(t('range')).setValue('24')
+    await flushPromises()
+    rejectOld(new Error('x'))
+    await flushPromises()
+    expect(w2.find(t('error')).exists()).toBe(false)
+  })
+})
+
 describe('外した後に返ってきた結果は捨てる', () => {
   it('営業所の応答が外した後に返っても一覧を読まない', async () => {
-    let resolve!: (v: TenkoOfficesResponse) => void
-    api.getTenkoOffices.mockReturnValueOnce(new Promise(r => { resolve = r }))
+    let resolve!: (v: string[]) => void
+    api.getDeviceVehicles.mockReturnValueOnce(new Promise(r => { resolve = r }))
     const w = await mountSuspended(PrintDocsTable)
     w.unmount()
-    resolve(OFFICES)
+    resolve(VEHICLES)
     await flushPromises()
     expect(api.listRecentPrintDocs).not.toHaveBeenCalled()
   })
