@@ -84,8 +84,22 @@ describe('fetchPrintDocPdf', () => {
   })
   it('失敗は status 付きの Error', async () => {
     kioskOnly()
-    fetchMock.mockResolvedValue(new Response('x', { status: 404 }))
-    await expect(fetchPrintDocPdf('123', 'daily')).rejects.toMatchObject({ status: 404, message: 'API エラー (404)' })
+    fetchMock.mockResolvedValueOnce(new Response('x', { status: 404 }))
+    await expect(fetchPrintDocPdf('123', 'daily')).rejects.toMatchObject({ status: 404, message: 'API エラー (404): x' })
+    // 本文の error を理由にする。error が無い JSON・空の本文
+    fetchMock.mockResolvedValueOnce(new Response('{"error":"not_found"}', { status: 404 }))
+    await expect(fetchPrintDocPdf('123', 'daily')).rejects.toMatchObject({ status: 404, message: 'API エラー (404): not_found' })
+    fetchMock.mockResolvedValueOnce(new Response('{"error":""}', { status: 502 }))
+    await expect(fetchPrintDocPdf('123', 'daily')).rejects.toMatchObject({ message: 'API エラー (502): {"error":""}' })
+    fetchMock.mockResolvedValueOnce(new Response('null', { status: 500 }))
+    await expect(fetchPrintDocPdf('123', 'daily')).rejects.toMatchObject({ message: 'API エラー (500): null' })
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 503 }))
+    await expect(fetchPrintDocPdf('123', 'daily')).rejects.toMatchObject({ message: 'API エラー (503)' })
+    // 本文が読めなくても status だけで投げる
+    const broken = new Response('x', { status: 504 })
+    vi.spyOn(broken, 'text').mockRejectedValueOnce(new Error('aborted'))
+    fetchMock.mockResolvedValueOnce(broken)
+    await expect(fetchPrintDocPdf('123', 'daily')).rejects.toMatchObject({ status: 504, message: 'API エラー (504)' })
   })
 })
 

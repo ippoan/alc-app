@@ -1,7 +1,7 @@
 // 日報・ETC の印刷の純粋な部品 (Refs ippoan/alc-app#1191): 登録番号の揃え方・表示の期間・宛先の規則・拡張の返事
 import { describe, it, expect } from 'vitest'
 import {
-  filterPrintDocs, normalizePrinterAddress, normalizeRegistrationNumber, parseRangeHours, printReplyMessage,
+  filterPrintDocs, normalizePrinterAddress, normalizeRegistrationNumber, parseRangeHours, printOutcomeText, printReplyOutcome,
   PRINT_MESSAGES, toPrinterSides, type PrintDoc,
 } from '~/utils/print-docs'
 
@@ -55,22 +55,30 @@ describe('normalizePrinterAddress', () => {
   })
 })
 
-describe('printReplyMessage', () => {
-  it('ok は「印刷を送りました」', () => {
-    expect(printReplyMessage({ ok: true })).toEqual({ ok: true, message: PRINT_MESSAGES.sent })
+describe('printReplyOutcome / printOutcomeText', () => {
+  const P = '192.168.1.20:631'
+  it('ok は「印刷を送りました」に宛先を添える', () => {
+    expect(printReplyOutcome({ ok: true })).toEqual({ ok: true })
+    expect(printOutcomeText(P, { ok: true })).toBe(`${PRINT_MESSAGES.sent} (${P})`)
   })
-  it('返事が無い・形が違う・unknown (古い拡張) は更新の案内', () => {
-    for (const r of [null, 'x', { ok: false, error: 'unknown' }]) {
-      expect(printReplyMessage(r)).toEqual({ ok: false, message: PRINT_MESSAGES.extensionOld })
-    }
+  it('形が違う・unknown (古い拡張) は段を拡張にして更新の案内', () => {
+    expect(printReplyOutcome(null)).toEqual({ ok: false, stage: 'extension', reason: `${PRINT_MESSAGES.extensionOld} (bad reply)` })
+    expect(printReplyOutcome('x')).toEqual({ ok: false, stage: 'extension', reason: `${PRINT_MESSAGES.extensionOld} (bad reply)` })
+    expect(printReplyOutcome({ ok: false, error: 'unknown' })).toEqual({ ok: false, stage: 'extension', reason: `${PRINT_MESSAGES.extensionOld} (unknown)` })
   })
-  it('失敗は理由を添える (理由が無ければ分からない旨)', () => {
-    expect(printReplyMessage({ ok: false, error: 'プリンターに接続できません' }).message).toBe('印刷できませんでした: プリンターに接続できません')
-    expect(printReplyMessage({ ok: false }).message).toBe('印刷できませんでした: 理由が分かりません')
-    expect(printReplyMessage({ ok: false, error: 'invalid_printer' }).message)
-      .toBe('印刷できませんでした: この端末のプリンターの IP アドレスが正しくありません。管理者に連絡してください')
-    expect(printReplyMessage({ ok: false, error: 'invalid_pdf' }).message).toBe('印刷できませんでした: 印刷する書類を読めませんでした')
-    expect(printReplyMessage({ ok: false, error: 'origin' }).message).toBe('印刷できませんでした: この画面からは印刷できません')
+  it('★ ほかの error は段をプリンターにし、生の文言をそのまま (言い換えのある語は言い換え + 生の語)', () => {
+    expect(printOutcomeText(P, printReplyOutcome({ ok: false, error: 'プリンター (192.168.1.20) に繋がりません: Connection refused' })))
+      .toBe('失敗 (プリンター 192.168.1.20:631): プリンター (192.168.1.20) に繋がりません: Connection refused')
+    expect(printReplyOutcome({ ok: false })).toEqual({ ok: false, stage: 'printer', reason: '理由が分かりません' })
+    expect(printReplyOutcome({ ok: false, error: 'invalid_printer' })).toMatchObject({
+      reason: 'この端末のプリンターの IP アドレスが正しくありません。管理者に連絡してください (invalid_printer)',
+    })
+    expect(printReplyOutcome({ ok: false, error: 'invalid_pdf' })).toMatchObject({ reason: '印刷する書類を読めませんでした (invalid_pdf)' })
+    expect(printReplyOutcome({ ok: false, error: 'origin' })).toMatchObject({ reason: 'この画面からは印刷できません (origin)' })
+  })
+  it('段の名前: PDF の取得・拡張', () => {
+    expect(printOutcomeText(P, { ok: false, stage: 'pdf', reason: 'API エラー (404): not_found' })).toBe(`失敗 (PDF の取得 ${P}): API エラー (404): not_found`)
+    expect(printOutcomeText(P, { ok: false, stage: 'extension', reason: 'x' })).toBe(`失敗 (拡張 ${P}): x`)
   })
 })
 

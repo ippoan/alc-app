@@ -2586,7 +2586,17 @@ export async function getDeviceVehicles(): Promise<string[]> {
 /** 運行 1 件の日報 / ETC利用明細書の PDF (バイト列)。管理画面のテスト印刷は `scope: 'admin'` */
 export async function fetchPrintDocPdf(unkoNo: string, kind: PrintDocKind, scope: RequestTokenScope = 'default'): Promise<Uint8Array> {
   const res = await proxyRawFetch(`/api/dtako/print-docs/${encodeURIComponent(unkoNo)}/${kind}`, {}, undefined, scope)
-  if (!res.ok) throw Object.assign(new Error(`API エラー (${res.status})`), { status: res.status })
+  if (!res.ok) {
+    // 失敗の理由 (本文の `error`、JSON でなければ本文の頭) を添える (テスト印刷でどこが悪いかを見るため)
+    const body = (await res.text().catch(() => '')).trim()
+    let detail = body.slice(0, 200)
+    try {
+      const error = (JSON.parse(body) as { error?: unknown } | null)?.error
+      if (typeof error === 'string' && error) detail = error
+    }
+    catch { /* JSON でなければ本文の頭のまま */ }
+    throw Object.assign(new Error(`API エラー (${res.status})${detail ? `: ${detail}` : ''}`), { status: res.status })
+  }
   return new Uint8Array(await res.arrayBuffer())
 }
 

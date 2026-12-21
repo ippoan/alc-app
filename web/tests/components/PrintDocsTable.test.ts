@@ -16,7 +16,7 @@ vi.mock('~/utils/api', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
   ...api,
 }))
-const ext = vi.hoisted(() => ({ extensionSendMessage: vi.fn(), requestExtension: vi.fn() }))
+const ext = vi.hoisted(() => ({ extensionSendMessage: vi.fn(), askExtension: vi.fn() }))
 vi.mock('~/utils/alc-cam-extension', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/alc-cam-extension')>()),
   ...ext,
@@ -48,7 +48,7 @@ beforeEach(() => {
   api.fetchPrintDocPdf.mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46]))
   api.getDevicePrinter.mockResolvedValue({ printer: '192.168.1.20:631', sides: 'two-sided-long-edge', fit: false })
   ext.extensionSendMessage.mockReturnValue(() => {})
-  ext.requestExtension.mockResolvedValue({ ok: true })
+  ext.askExtension.mockResolvedValue({ kind: 'reply', reply: { ok: true } })
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -194,30 +194,30 @@ describe('外した後に返ってきた結果は捨てる', () => {
 describe('印刷', () => {
   it('★ PDF を base64 にしてプリンターと一緒に拡張へ送り、送信中は全部のボタンを止める', async () => {
     let reply!: (v: unknown) => void
-    ext.requestExtension.mockReturnValueOnce(new Promise(r => { reply = r }))
+    ext.askExtension.mockReturnValueOnce(new Promise(r => { reply = (v: unknown) => r({ kind: 'reply', reply: v }) }))
     const w = await mountIt()
     await w.find(t('etc')).trigger('click')
     await flushPromises()
     expect(api.fetchPrintDocPdf).toHaveBeenCalledWith('11', 'etc', 'default')
-    expect(ext.requestExtension).toHaveBeenCalledWith({
+    expect(ext.askExtension).toHaveBeenCalledWith({
       type: 'print_pdf', printer: '192.168.1.20:631', sides: 'two-sided-long-edge', fit: false, pdf_base64: 'JVBERg==', job_name: 'ETC利用明細書 佐賀100あ6572',
     }, 60_000)
     expect(w.find(t('etc')).text()).toBe('送信中…')
     expect(w.findAll('button').every(b => b.attributes('disabled') !== undefined)).toBe(true)
     reply({ ok: true })
     await flushPromises()
-    expect(w.find(t('result')).text()).toBe('印刷を送りました')
+    expect(w.find(t('result')).text()).toBe('印刷を送りました (192.168.1.20:631)')
     expect(w.find(t('result')).classes()).toContain('text-green-700')
     expect(w.findAll('button').every(b => b.attributes('disabled') === undefined)).toBe(true)
   })
 
   it('日報の文書名は「日報 <車両番号>」、失敗の理由を出す', async () => {
-    ext.requestExtension.mockResolvedValue({ ok: false, error: 'プリンターに接続できません' })
+    ext.askExtension.mockResolvedValue({ kind: 'reply', reply: { ok: false, error: 'プリンターに接続できません' } })
     const w = await mountIt()
     await w.find(t('daily')).trigger('click')
     await flushPromises()
-    expect(ext.requestExtension.mock.calls[0]![0]).toMatchObject({ job_name: '日報 佐賀100あ6572' })
-    expect(w.find(t('result')).text()).toBe('印刷できませんでした: プリンターに接続できません')
+    expect(ext.askExtension.mock.calls[0]![0]).toMatchObject({ job_name: '日報 佐賀100あ6572' })
+    expect(w.find(t('result')).text()).toBe('失敗 (プリンター 192.168.1.20:631): プリンターに接続できません')
     expect(w.find(t('result')).classes()).toContain('text-red-600')
   })
 
@@ -230,25 +230,29 @@ describe('印刷', () => {
     expect(api.fetchPrintDocPdf).not.toHaveBeenCalled()
   })
 
-  it('拡張が無い・古い (unknown) なら更新の案内', async () => {
+  it('拡張が無い・古い (unknown) は段を拡張にして出す', async () => {
     ext.extensionSendMessage.mockReturnValueOnce(null)
     const w = await mountIt()
     await w.find(t('daily')).trigger('click')
     await flushPromises()
-    expect(w.find(t('result')).text()).toBe('拠点カメラ拡張を更新してください')
+    expect(w.find(t('result')).text()).toBe('失敗 (拡張 192.168.1.20:631): 拠点カメラ拡張が見つかりません (absent)')
     expect(api.fetchPrintDocPdf).not.toHaveBeenCalled()
 
-    ext.requestExtension.mockResolvedValueOnce({ ok: false, error: 'unknown' })
+    ext.askExtension.mockResolvedValueOnce({ kind: 'reply', reply: { ok: false, error: 'unknown' } })
     await w.find(t('daily')).trigger('click')
     await flushPromises()
-    expect(w.find(t('result')).text()).toBe('拠点カメラ拡張を更新してください')
+    expect(w.find(t('result')).text()).toBe('失敗 (拡張 192.168.1.20:631): 拠点カメラ拡張を更新してください (unknown)')
   })
 
-  it('PDF・プリンターの取得の失敗は理由を出す', async () => {
-    api.fetchPrintDocPdf.mockRejectedValueOnce(new Error('API エラー (404)'))
+  it('PDF の取得・プリンターの設定の取得の失敗は段と理由を出す', async () => {
+    api.fetchPrintDocPdf.mockRejectedValueOnce(new Error('API エラー (404): not_found'))
     const w = await mountIt()
     await w.find(t('daily')).trigger('click')
     await flushPromises()
-    expect(w.find(t('result')).text()).toBe('印刷できませんでした: API エラー (404)')
+    expect(w.find(t('result')).text()).toBe('失敗 (PDF の取得 192.168.1.20:631): API エラー (404): not_found')
+    api.getDevicePrinter.mockRejectedValueOnce(new Error('端末の登録が必要です'))
+    await w.find(t('daily')).trigger('click')
+    await flushPromises()
+    expect(w.find(t('result')).text()).toBe('失敗 (プリンターの設定の取得): 端末の登録が必要です')
   })
 })
