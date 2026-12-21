@@ -1889,10 +1889,29 @@ export interface ManagerRosterOffice {
   company_name: string | null
 }
 
+/** 勤務割のシフトのグループ (営業所ごと。例: 平日 = A〜D、土日 = E・F)。1 日の勤務割は 1 グループのシフトだけ */
+export interface ManagerShiftGroup {
+  id: string
+  office_id: string
+  name: string
+  sort_order: number
+  /** 勤務割の読み出しだけに付く。削除したグループ (勤務割が残っている日だけ返る) */
+  deleted?: boolean
+}
+
+/** グループの登録・編集の中身 (編集では `office_id` は送らない) */
+export interface ManagerShiftGroupInput {
+  office_id: string
+  name: string
+  sort_order?: number
+}
+
 /** 運行管理者の勤務割のシフト。`end <= start` なら翌日の `end` まで (夜勤の日またぎ)。時刻は日本時間 `HH:MM` */
 export interface ManagerShift {
   id: string
   office_id: string
+  /** null = グループなし */
+  group_id: string | null
   name: string
   start: string
   end: string
@@ -1904,6 +1923,8 @@ export interface ManagerShift {
 /** シフトの登録・編集の中身 */
 export interface ManagerShiftInput {
   office_id: string
+  /** null = グループなし */
+  group_id: string | null
   name: string
   start: string
   end: string
@@ -1922,6 +1943,8 @@ export interface ManagerRosterEntry {
 
 /** 営業所の、期間の勤務割 (シフトは削除済みも含む) */
 export interface ManagerRoster {
+  /** 削除済みも含む */
+  groups: ManagerShiftGroup[]
   shifts: ManagerShift[]
   entries: ManagerRosterEntry[]
 }

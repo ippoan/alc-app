@@ -23,7 +23,7 @@ import type {
   DailyHealthResponse, VehicleCategories, CarInspectionLookupResponse,
   GuidanceRecord, CreateGuidanceRecord, GuidanceRecordsResponse, GuidanceRecordAttachment,
   CommunicationItem, CreateCommunicationItem, CommunicationItemsResponse,
-  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneCallPoint, PhoneBookEntry, OfficeShortName, ManagerShortName, ManagerRoster, ManagerRosterOffice, ManagerShift, ManagerShiftInput, MeasurementMark, MeasurementVehicle,
+  PhoneCall, PhoneCallInput, PhoneCallPhone, PhoneCallPoint, PhoneBookEntry, OfficeShortName, ManagerShortName, ManagerRoster, ManagerRosterOffice, ManagerShift, ManagerShiftGroup, ManagerShiftGroupInput, ManagerShiftInput, MeasurementMark, MeasurementVehicle,
   // Hub measurements (CoreS3 統合ハブ)
   HubMeasurementsResponse,
   // Driver master sync (Refs ippoan/alc-app-s3#125)
@@ -2773,8 +2773,8 @@ export async function saveManagerShortName(employeeId: string, shortName: string
   await request('/api/tenko/manager-short-names', { method: 'PUT', body: JSON.stringify({ employee_id: employeeId, short_name: shortName }) }, 'manager-device')
 }
 
-/** 勤務割のシフト (論理削除を除く全営業所ぶん) と、選べる点呼の営業所 (名称順) */
-export async function listManagerShifts(): Promise<{ offices: ManagerRosterOffice[], shifts: ManagerShift[] }> {
+/** 勤務割のシフトとグループ (論理削除を除く全営業所ぶん) と、選べる点呼の営業所 (名称順) */
+export async function listManagerShifts(): Promise<{ offices: ManagerRosterOffice[], groups: ManagerShiftGroup[], shifts: ManagerShift[] }> {
   return request('/api/tenko/manager-shifts', {}, 'manager-device')
 }
 
@@ -2790,14 +2790,29 @@ export async function deleteManagerShift(id: string): Promise<void> {
   await request(`/api/tenko/manager-shifts/${id}`, { method: 'DELETE' }, 'manager-device')
 }
 
+/** シフトのグループを足す (`id` があれば名前と並び順を直す) */
+export async function saveManagerShiftGroup({ office_id, name, sort_order }: ManagerShiftGroupInput, id?: string): Promise<ManagerShiftGroup> {
+  return id
+    ? request(`/api/tenko/manager-shift-groups/${id}`, { method: 'PUT', body: JSON.stringify({ name, sort_order }) }, 'manager-device')
+    : request('/api/tenko/manager-shift-groups', { method: 'POST', body: JSON.stringify({ office_id, name, sort_order }) }, 'manager-device')
+}
+
+/** シフトのグループを消す (グループのシフトも消える。過去の勤務割には削除済みとして残る) */
+export async function deleteManagerShiftGroup(id: string): Promise<void> {
+  await request(`/api/tenko/manager-shift-groups/${id}`, { method: 'DELETE' }, 'manager-device')
+}
+
 /** 営業所の、`from`〜`to` (日本時間 `YYYY-MM-DD`、両端を含み 62 日まで) の勤務割 */
 export async function getManagerRoster(officeId: string, from: string, to: string): Promise<ManagerRoster> {
   const q = new URLSearchParams({ office_id: officeId, from, to })
   return request(`/api/tenko/manager-roster?${q}`, {}, 'manager-device')
 }
 
-/** 日 (1〜62) × シフト (1〜20) の運行管理者を上書きする (`employee_id` が null なら消す) */
-export async function saveManagerRoster(body: { office_id: string, dates: string[], entries: { shift_id: string, employee_id: string | null }[] }): Promise<void> {
+/**
+ * 日 (1〜62) × シフト (1〜20) の運行管理者を上書きする (`employee_id` が null なら消す)。
+ * その日のグループは `group_id` (null = グループなし) になり、ほかのグループの行は消える
+ */
+export async function saveManagerRoster(body: { office_id: string, group_id: string | null, dates: string[], entries: { shift_id: string, employee_id: string | null }[] }): Promise<void> {
   await request('/api/tenko/manager-roster', { method: 'PUT', body: JSON.stringify(body) }, 'manager-device')
 }
 

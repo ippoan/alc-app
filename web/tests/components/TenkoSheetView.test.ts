@@ -40,9 +40,10 @@ const other = fakeFile('別.xlsx', fakeBook([{ name: '㈱26.12.2', a3: '46358', 
 const at = (id: string, time: string, extra: Partial<PhoneCall> = {}) => fakeCall(id, `2026-12-01T${time}:00Z`, extra)
 /** 日本時間 8〜12 時は「管理 一郎」(略称なし)、12 時〜翌 8 時は「監」 */
 const ROSTER = {
+  groups: [],
   shifts: [
-    { id: 'A', office_id: 'o1', name: 'A', start: '08:00', end: '12:00', sort_order: 1, deleted: false },
-    { id: 'B', office_id: 'o1', name: 'B', start: '12:00', end: '08:00', sort_order: 2, deleted: false },
+    { id: 'A', office_id: 'o1', group_id: null, name: 'A', start: '08:00', end: '12:00', sort_order: 1, deleted: false },
+    { id: 'B', office_id: 'o1', group_id: null, name: 'B', start: '12:00', end: '08:00', sort_order: 2, deleted: false },
   ],
   entries: [
     { date: '2026-12-01', shift_id: 'A', employee_id: 'm1', name: '管理 一郎', short_name: null },
@@ -87,7 +88,7 @@ describe('TenkoSheetView', () => {
     h.legacy.mockResolvedValue(undefined)
     h.places.mockResolvedValue([])
     h.setting.mockResolvedValue({ on: false, office_id: '' })
-    h.shifts.mockResolvedValue({ offices: [{ id: 'o1', name: '本社', company_name: '架空運輸' }, { id: 'o2', name: '支店', company_name: null }], shifts: [] })
+    h.shifts.mockResolvedValue({ offices: [{ id: 'o1', name: '本社', company_name: '架空運輸' }, { id: 'o2', name: '支店', company_name: null }], groups: [], shifts: [] })
     h.roster.mockResolvedValue(ROSTER)
     h.managers.mockResolvedValue({ managers: [{ employee_id: 'm1', name: '管理 一郎', short_name: null }, { employee_id: 'm2', name: '監督　花子', short_name: '監' }] })
     w.showDirectoryPicker = vi.fn()
@@ -252,7 +253,7 @@ describe('TenkoSheetView', () => {
     expect(body.find('[data-testid="roster-modal"]').exists()).toBe(true)
     // 窓の初めの営業所は、この PC の営業所
     expect((body.find('[data-testid="roster-office"]').element as HTMLSelectElement).value).toBe('o2')
-    h.shifts.mockResolvedValue({ offices: [{ id: 'o3', name: '新営業所', company_name: null }], shifts: [] })
+    h.shifts.mockResolvedValue({ offices: [{ id: 'o3', name: '新営業所', company_name: null }], groups: [], shifts: [] })
     await body.find('[data-testid="roster-close"]').trigger('click')
     await flushPromises()
     expect(body.find('[data-testid="roster-modal"]').exists()).toBe(false)
