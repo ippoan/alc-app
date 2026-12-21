@@ -3,12 +3,10 @@ import { ref } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { bugReportForm, bugReportToken, imagesFromClipboard, sendBugReport, type BugReportInput } from '~/utils/bug-report'
 
-// 不具合の報告の送り口。鍵は任意 (ログイン → 端末の鍵 → 無し)
+// 不具合の報告の送り口。鍵はログインの鍵だけ (無ければ null)
 
 const accessToken = ref<string | null>(null)
 mockNuxtImport('useAuth', () => () => ({ accessToken }))
-const shareKey = vi.hoisted(() => ({ get: vi.fn(async (): Promise<string | null> => null) }))
-vi.mock('~/composables/useShareKeyResponder', () => ({ getShareKey: shareKey.get }))
 
 const input = (over: Partial<BugReportInput> = {}): BugReportInput => ({
   text: '動かない',
@@ -22,20 +20,15 @@ const input = (over: Partial<BugReportInput> = {}): BugReportInput => ({
 
 beforeEach(() => {
   accessToken.value = null
-  shareKey.get.mockReset().mockResolvedValue(null)
 })
 afterEach(() => vi.unstubAllGlobals())
 
 describe('bugReportToken', () => {
-  it('ログインの鍵があればそれ、無ければ端末の鍵、どちらも無ければ null (取れなくても null)', async () => {
+  it('ログインの鍵があればそれ、無ければ null', () => {
     accessToken.value = 'login'
-    expect(await bugReportToken()).toBe('login')
+    expect(bugReportToken()).toBe('login')
     accessToken.value = null
-    shareKey.get.mockResolvedValueOnce('device')
-    expect(await bugReportToken()).toBe('device')
-    expect(await bugReportToken()).toBeNull()
-    shareKey.get.mockRejectedValueOnce(new Error('x'))
-    expect(await bugReportToken()).toBeNull()
+    expect(bugReportToken()).toBeNull()
   })
 })
 

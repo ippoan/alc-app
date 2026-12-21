@@ -169,6 +169,7 @@ export function useAuth() {
       name: (payload.name || '') as string,
       tenant_id: tenantId,
       role: (payload.role || 'viewer') as AuthUser['role'],
+      ...(payload.idp === 'google' || payload.idp === 'lineworks' ? { idp: payload.idp } : {}),
     }
   }
 
@@ -430,15 +431,7 @@ export function useAuth() {
     try {
       const parts = token.split('.')
       if (!parts[1]) throw new Error('Invalid JWT')
-      const payload = decodeJwtPayload(parts[1]) as Record<string, unknown>
-      const tenantId = (payload.tenant_id || payload.org || '') as string
-      user.value = {
-        id: (payload.sub || payload.user_id || '') as string,
-        email: (payload.email || '') as string,
-        name: (payload.name || '') as string,
-        tenant_id: tenantId,
-        role: (payload.role || 'viewer') as AuthUser['role'],
-      }
+      applyToken(token, decodeJwtPayload(parts[1]) as Record<string, unknown>)
     } catch { /* デコード失敗してもログイン状態は維持 */ }
     // ログイン確立 → 無操作 auto-logout の監視を開始
     startInactivityWatch()

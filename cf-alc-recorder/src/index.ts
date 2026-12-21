@@ -105,7 +105,14 @@ import {
 import { DEVICE_SCREENSHOT_MAX_BYTES, parseScreenshotRequest, storeDeviceScreenshot } from "./device-screenshot";
 import { type AuthRpc, DEVICE_LOG_BUTTON_REASON, notifyDeviceUpload, scheduleNotify } from "./device-upload-notify";
 import { hubStub } from "./hub-stub";
-import { notifyBugReportByEmail, parseBugReport, senderFromIntrospect, storeBugReport } from "./bug-report";
+import {
+  isLineworksSender,
+  notifyBugReportByEmail,
+  notifyBugReportByLineworks,
+  parseBugReport,
+  senderFromIntrospect,
+  storeBugReport,
+} from "./bug-report";
 
 export { RecorderHub } from "./recorder-hub";
 import { isOtaDeviceId, WATCH_SUBPROTOCOL } from "./recorder-hub";
@@ -143,6 +150,11 @@ export interface Env {
    * 鍵が通れば送り主ごと、通らなければ送り元の IP ごとに数える。無ければ制限しない
    */
   BUG_REPORT_LIMIT?: RateLimit;
+  /**
+   * alc-notify (Service Binding)。LINE WORKS でログインした人の不具合の報告を、報告者のグループ
+   * 「alc報告 <報告者名>」にも届ける (`bug-report.ts`)。無ければ送らない
+   */
+  ALC_NOTIFY?: Fetcher;
 }
 
 function json(data: unknown, status = 200): Response {
@@ -474,9 +486,10 @@ async function handleDeviceScreenshotPost(request: Request, env: Env, url: URL, 
 /**
  * POST /bug-report — 不具合の報告 (文字と画面の写し) を R2 に残し、システム管理者へメールで知らせる (`bug-report.ts`)。
  * 鍵は任意 (ログイン前の画面からも送れる)。鍵があれば introspect して送り主を本文に書く。
+ * LINE WORKS でログインした人の報告は alc-notify へも渡す (応答は待たない。`lineworks` = 渡そうとしたか)。
  * 本文は multipart/form-data (`text` 必須・`image` 0〜5 枚・`path` / `version` / `user_agent` / `reporter`)
  */
-async function handleBugReportPost(request: Request, env: Env, url: URL): Promise<Response> {
+async function handleBugReportPost(request: Request, env: Env, url: URL, ctx?: ExecutionContext): Promise<Response> {
   const token = bearerToken(request.headers.get("Authorization"));
   let introspect = null;
   if (token) {
@@ -502,7 +515,12 @@ async function handleBugReportPost(request: Request, env: Env, url: URL): Promis
     return json({ error: "storage_error" }, 502);
   }
   const mailed = await notifyBugReportByEmail(env, parsed.report, sender, prefix, receivedAtMs);
-  return json({ stored: prefix, mailed });
+  let lineworks = false;
+  if (isLineworksSender(sender) && env.ALC_NOTIFY) {
+    lineworks = true;
+    await scheduleNotify(ctx, notifyBugReportByLineworks(env.ALC_NOTIFY, parsed.report, sender).then(() => undefined));
+  }
+  return json({ stored: prefix, mailed, lineworks });
 }
 
 /** POST /measurements 1 リクエストの item 数上限 (WS の 64KB message 上限に相当する暴走ガード)。 */
@@ -631,7 +649,7 @@ export default {
       const cors = deviceLogCorsHeaders(request.headers.get("Origin"));
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
       if (request.method === "POST") {
-        const res = await handleBugReportPost(request, env, url);
+        const res = await handleBugReportPost(request, env, url, ctx);
         for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
         return res;
       }

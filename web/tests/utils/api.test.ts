@@ -860,6 +860,8 @@ describe.skipIf(isLive)('api', () => {
       ['getAlertMailRecipients (tenko-notice)', () => getAlertMailRecipients('admin', false, 'tenko-notice'), '/api/notify/alert-mail?group=tenko-notice'],
       ['getLineworksNotice', () => getLineworksNotice('admin'), '/api/notify/lineworks-notice'],
       ['getLineworksNoticeCandidates', () => getLineworksNoticeCandidates('admin'), '/api/notify/lineworks-notice/candidates'],
+      ['getLineworksNotice (bug-report)', () => getLineworksNotice('admin', 'bug-report'), '/api/notify/lineworks-notice?group=bug-report'],
+      ['getLineworksNoticeCandidates (bug-report)', () => getLineworksNoticeCandidates('admin', 'bug-report'), '/api/notify/lineworks-notice/candidates?group=bug-report'],
     ] as [string, () => Promise<unknown>, string][]))(
       '%s → GET %s',
       async (_name, fn, expectedPath) => {
@@ -1198,6 +1200,7 @@ describe.skipIf(isLive)('api', () => {
       ['setAlertMailMember (tenko-anomaly)', () => setAlertMailMember('admin', UUID1, false, false, 'tenko-anomaly'), `/api/notify/alert-mail/${UUID1}?group=tenko-anomaly`],
       ['setAlertMailMember (tenko-notice)', () => setAlertMailMember('admin', UUID1, true, false, 'tenko-notice'), `/api/notify/alert-mail/${UUID1}?group=tenko-notice`],
       ['setLineworksNoticeMember', () => setLineworksNoticeMember('admin', { lineworks_user_id: 'u1', name: 'a', member: true }), '/api/notify/lineworks-notice'],
+      ['setLineworksNoticeMember (bug-report)', () => setLineworksNoticeMember('admin', { lineworks_user_id: 'u1', name: 'a', member: true }, 'bug-report'), '/api/notify/lineworks-notice?group=bug-report'],
       ['updateEmployee', () => updateEmployee(TEST_EMPLOYEE_ID, { name: 'B' }), `/api/employees/${TEST_EMPLOYEE_ID}`],
       ['updateEmployeeFace', () => updateEmployeeFace(TEST_EMPLOYEE_ID, 'url', [1, 2], 'v1'), `/api/employees/${TEST_EMPLOYEE_ID}/face`],
       ['approveFace', () => approveFace(TEST_EMPLOYEE_ID), `/api/employees/${TEST_EMPLOYEE_ID}/face/approve`],

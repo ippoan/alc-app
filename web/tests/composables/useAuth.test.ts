@@ -423,6 +423,17 @@ describe('useAuth', () => {
       expect(user.value?.email).toBe('test@example.com')
     })
 
+    it('keeps idp only when it is google or lineworks', async () => {
+      const { useAuth } = await import('~/composables/useAuth')
+      const { refreshAccessToken, user } = useAuth()
+      setDocCookie(`logi_auth_token=${createFakeJwtWithExp({ ...defaultPayload, idp: 'google' }, 3600)}`)
+      await refreshAccessToken()
+      expect(user.value?.idp).toBe('google')
+      setDocCookie(`logi_auth_token=${createFakeJwtWithExp({ ...defaultPayload, idp: 'other' }, 3600)}`)
+      await refreshAccessToken()
+      expect(user.value).not.toHaveProperty('idp')
+    })
+
     it('rejects when no session cookie is present', async () => {
       setDocCookie('other=1')
       const { useAuth } = await import('~/composables/useAuth')
@@ -1283,6 +1294,7 @@ describe('useAuth', () => {
         name: 'LW User',
         tenant_id: 'lw-tenant',
         role: 'viewer',
+        idp: 'lineworks',
       })
       const replaceStateSpy = vi.spyOn(window.history, 'replaceState')
 
@@ -1304,6 +1316,8 @@ describe('useAuth', () => {
       expect(result).toBe(true)
       expect(auth.accessToken.value).toBe(fakeJwt)
       expect(auth.user.value?.email).toBe('lw@example.com')
+      // JWT の idp を保つ (「報告 システム管理者」は LINE WORKS ログインの人だけ)
+      expect(auth.user.value?.idp).toBe('lineworks')
       // LINE WORKS ログインでも端末を「登録済み」にしない (#234)
       expect(auth.deviceTenantId.value).toBeNull()
       expect(localStorage.getItem('alc_refresh_token')).toBe('rt_lw')

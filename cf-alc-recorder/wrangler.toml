@@ -61,6 +61,12 @@ binding = "AUTH_RPC"
 service = "auth-worker"
 entrypoint = "InternalEntrypoint"
 
+# LINE WORKS でログインした人の不具合の報告 (POST /bug-report) を、報告者のグループ「alc報告 <報告者名>」にも
+# 届ける alc-notify の内部口 (/api/internal/notify/bug-report。binding からしか届かない口。src/bug-report.ts)
+[[services]]
+binding = "ALC_NOTIFY"
+service = "alc-notify"
+
 # /auth/introspect の consumer proof + /alc-internal-proxy の X-Alc-Proxy-Secret
 # (web/ の kiosk proxy と同じ CF Secrets Store entry を物理共有)。
 [[secrets_store_secrets]]
@@ -140,6 +146,10 @@ service = "auth-worker-staging"
 binding = "AUTH_RPC"
 service = "auth-worker-staging"
 entrypoint = "InternalEntrypoint"
+
+[[env.staging.services]]
+binding = "ALC_NOTIFY"
+service = "alc-notify-staging"
 
 [[env.staging.secrets_store_secrets]]
 binding = "INTERNAL_SHARED_SECRET"

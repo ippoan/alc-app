@@ -9,6 +9,10 @@
  * tenant・送り主 (sub / role / email) を本文に書く。鍵が無い (または無効な) ときは匿名として受け、
  * 送り元の IP ごとの回数制限 (`BUG_REPORT_LIMIT`) で連打を止める。
  * 送り主の名乗り (本文の `reporter`) は表示用で、身元の判定には使わない。
+ *
+ * LINE WORKS でログインした人の報告 (introspect の `idp === "lineworks"`) は、R2 とメールの後に
+ * alc-notify の内部口 (Service Binding `ALC_NOTIFY`) へも渡し、報告者のグループ「alc報告 <報告者名>」に届ける。
+ * 応答は待たせず (waitUntil)、失敗してもログだけで受付は成功のまま。
  */
 import type { IntrospectResult } from "./auth";
 import type { CrashEmailEnv } from "./measurements";
@@ -105,9 +109,11 @@ export interface BugReportSender {
   sub: string | null;
   role: string | null;
   email: string | null;
+  /** ログインの方法 (`"google"` / `"lineworks"`)。端末の鍵・鍵なしは null */
+  idp: string | null;
 }
 
-export const ANONYMOUS_SENDER: BugReportSender = { tenantId: null, sub: null, role: null, email: null };
+export const ANONYMOUS_SENDER: BugReportSender = { tenantId: null, sub: null, role: null, email: null, idp: null };
 
 /** introspect の結果から送り主を作る (無効な鍵は匿名) */
 export function senderFromIntrospect(result: IntrospectResult | null): BugReportSender {
@@ -117,6 +123,7 @@ export function senderFromIntrospect(result: IntrospectResult | null): BugReport
     sub: result.sub ?? null,
     role: typeof result.role === "string" ? result.role : null,
     email: result.email ? result.email : null,
+    idp: typeof result.idp === "string" ? result.idp : null,
   };
 }
 
@@ -220,6 +227,54 @@ export async function notifyBugReportByEmail(
     return true;
   } catch (e) {
     console.log(`[bug_report] email notify failed prefix=${prefix}`, e);
+    return false;
+  }
+}
+
+/** alc-notify の内部口 (Service Binding 専用。auth-worker の振り分けには載っていない) */
+export const NOTIFY_BUG_REPORT_URL = "https://alc-notify.internal/api/internal/notify/bug-report";
+
+/** LINE WORKS のグループにも届けるか (LINE WORKS でログインした人の鍵だけ) */
+export function isLineworksSender(
+  sender: BugReportSender,
+): sender is BugReportSender & { tenantId: string; sub: string; idp: "lineworks" } {
+  return sender.idp === "lineworks" && sender.tenantId !== null && !!sender.sub;
+}
+
+/** alc-notify の内部口へ渡す本文 */
+export function bugReportNotifyBody(report: BugReport, sender: BugReportSender & { sub: string }) {
+  return {
+    reporter_user_id: sender.sub,
+    reporter_name: report.reporter,
+    text: report.text,
+    path: report.path,
+    images: report.images.map((i) => ({ content_type: i.contentType, data_base64: toBase64(i.data) })),
+  };
+}
+
+/**
+ * 報告者の LINE WORKS のグループ「alc報告 <報告者名>」に届ける (alc-notify が送る)。
+ * 失敗はログ (固定の語と status だけ。本文は出さない) に残して false を返す
+ */
+export async function notifyBugReportByLineworks(
+  notify: Fetcher,
+  report: BugReport,
+  sender: BugReportSender & { tenantId: string; sub: string },
+): Promise<boolean> {
+  try {
+    const res = await notify.fetch(NOTIFY_BUG_REPORT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Tenant-ID": sender.tenantId },
+      body: JSON.stringify(bugReportNotifyBody(report, sender)),
+    });
+    if (!res.ok) {
+      console.log(`[bug_report] lineworks notify failed status=${res.status}`);
+      return false;
+    }
+    console.log(`[bug_report] lineworks notify sent`);
+    return true;
+  } catch {
+    console.log(`[bug_report] lineworks notify failed status=fetch_error`);
     return false;
   }
 }
