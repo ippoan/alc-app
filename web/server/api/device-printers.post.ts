@@ -3,19 +3,25 @@
  *
  * 経路: 管理者 (browser JWT を Bearer + `{device_id: "alarm:<指紋>", printer: string | null}`)
  *   → 本 route: introspect → **role が `admin` の token だけ** → dev ログインの token は 403
- *   → auth-worker `POST /device/setup/alarm-keys/printer` (`{fingerprint, printer, sides?}`。同じ JWT を cookie に載せる)
+ *   → auth-worker `POST /internal/alarm-keys/printer` (`{tenant_id, fingerprint, printer, sides?}`。shared secret)
  *
- * ★ 宛先の規則の判定は auth-worker が持つ (400 `invalid_printer`)。画面も保存前に同じ規則で弾く。
- * ★ auth-worker の応答は status と本文をそのまま返す (400 の `error` を画面が読む)。
+ * ★ tenant_id は introspect の結果だけを使う (body から受けない)。cookie 版の
+ *   `/device/setup/alarm-keys/printer` は非 GET で Origin を検査するので、サーバー間の転送では 403 `bad_origin` になる。
+ * ★ 宛先の規則の判定は auth-worker が持つ (400 `invalid_printer` / `invalid_sides`)。画面も保存前に同じ規則で弾く。
+ * ★ auth-worker の 200 は本文をそのまま、400 / 404 / 409 (`revoked`) は status と `error` を返す (画面が `error` を読む)。
+ *   それ以外の失敗は 502 (詳細は返さない)。
  */
 import { setResponseStatus } from 'h3'
-import { buildAlarmKeyPrinterForward, fingerprintOfDeviceId } from '../utils/cam-host-keys'
-import { decideFirmwareAdminAccess } from '../utils/firmware-relay'
+import { fingerprintOfDeviceId } from '../utils/cam-host-keys'
+import { buildAlarmKeyPrinterForward, decideFirmwareAdminAccess } from '../utils/firmware-relay'
 import { introspectCaller } from '../utils/introspect-route'
 import { isDevLoginToken } from '../utils/print-relay'
 
+/** auth-worker の失敗のうち、status と `error` を画面へそのまま返すもの (`error` が無いときの既定値) */
+const PASS_THROUGH_ERRORS: Readonly<Record<number, string>> = { 400: 'bad_request', 404: 'not_found', 409: 'conflict' }
+
 export default defineEventHandler(async (event) => {
-  const { token, claims, authWorker } = await introspectCaller(event)
+  const { token, claims, sharedSecret, authWorker } = await introspectCaller(event)
   const access = decideFirmwareAdminAccess(claims)
   if (!access.ok) {
     throw createError({ statusCode: access.status, statusMessage: access.status === 401 ? access.message : 'プリンターの設定は管理者のみ変更できます' })
@@ -37,10 +43,18 @@ export default defineEventHandler(async (event) => {
   if (sides !== undefined && typeof sides !== 'string') {
     throw createError({ statusCode: 400, statusMessage: 'sides は文字列です' })
   }
-  const fwd = buildAlarmKeyPrinterForward(token, fingerprint, printer === '' ? null : printer, sides)
-  const res = await authWorker.fetch(fwd.url, fwd.init)
+  const fwd = buildAlarmKeyPrinterForward({
+    sharedSecret, tenantId: access.tenantId, fingerprint, printer: printer === '' ? null : printer, sides,
+  })
+  const res = await authWorker.fetch(fwd.url, fwd.init).catch(() => null)
   setResponseHeader(event, 'Content-Type', 'application/json')
   setResponseHeader(event, 'Cache-Control', 'no-store')
-  setResponseStatus(event, res.status)
-  return await res.text()
+  if (res?.status === 200) return await res.text()
+  const fallback = res && PASS_THROUGH_ERRORS[res.status]
+  if (fallback) {
+    const json = (await res.json().catch(() => null)) as { error?: unknown } | null
+    setResponseStatus(event, res.status)
+    return { error: typeof json?.error === 'string' ? json.error : fallback }
+  }
+  throw createError({ statusCode: 502, statusMessage: 'プリンターを保存できませんでした' })
 })
