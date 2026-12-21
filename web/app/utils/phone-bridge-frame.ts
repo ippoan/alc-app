@@ -20,7 +20,7 @@ export const PHONE_SAMPLE_RATE = 8000
 /** 20 ms ぶんのサンプル数 */
 export const PHONE_CHUNK_SAMPLES = 160
 
-export const FRAME = { AUDIO_UP: 0x01, EVENT: 0x02, LOG: 0x03, AUDIO_DOWN: 0x81, COMMAND: 0x82 } as const
+export const FRAME = { AUDIO_UP: 0x01, EVENT: 0x02, LOG: 0x03, AUDIO_DOWN: 0x81, COMMAND: 0x82, OTA_DATA: 0x83 } as const
 
 export const PHONE_EVENT = {
   PHONE_CONNECTED: 1,
@@ -36,16 +36,23 @@ export const PHONE_EVENT = {
   HISTORY_END: 11,
   PHONES: 12,
   PHONE_ADDED: 13,
+  OTA: 14,
   VERSION: 15,
 } as const
 
 /** STATUS の 1 バイト目 (足し合わせ) */
 export const PHONE_STATUS = { PAIRED: 0x01, CONNECTED: 0x02, RINGING: 0x04, IN_CALL: 0x08, AUDIO: 0x10, PAIRING: 0x20 } as const
 
-export const PHONE_COMMAND = { ANSWER: 1, HANGUP: 2, CONNECT: 3, PAIR: 4, PAIR_CANCEL: 5, STATUS: 6, HISTORY: 7, PHONES: 8, REMOVE: 9, DISCONNECT: 10, VERSION: 11 } as const
+export const PHONE_COMMAND = { ANSWER: 1, HANGUP: 2, CONNECT: 3, PAIR: 4, PAIR_CANCEL: 5, STATUS: 6, HISTORY: 7, PHONES: 8, REMOVE: 9, DISCONNECT: 10, VERSION: 11, OTA_BEGIN: 12, OTA_CONFIRM: 13 } as const
 
 /** HISTORY_END の結果: 今は読めない (登録の受付中・着信中・通話中・前の読み取り中) */
 export const PHONE_HISTORY_BUSY = 0xFE
+
+/** OTA の結果 (0x80 から上は失敗。失敗したら OTA_BEGIN からやり直す) */
+export const PHONE_OTA = { READY: 0, ACK: 1, DONE: 2, SIZE: 0x80, BUSY: 0x81, WRITE: 0x82, VERIFY: 0x83, STATE: 0x84 } as const
+
+/** OTA_DATA 1 つに入れるファームの中身の上限 (位置の 4 バイトを除く) */
+export const OTA_CHUNK = FRAME_MAX_PAYLOAD - 4
 
 export interface PhoneFrame {
   type: number
@@ -174,6 +181,46 @@ export function readHistory(bytes: Uint8Array): { phoneMac: string, item: PhoneH
   const item: PhoneHistoryItem = { started_at: at.toISOString(), caller_number: readNumber(number), answered: bytes[0] === 1 }
   if (name) item.contact_name = name
   return { phoneMac, item }
+}
+
+/** VERSION の中身 (確定待ちなら 1 の 1 バイト + 版の ASCII) を読む */
+export function readVersion(bytes: Uint8Array): { version: string | null, pendingConfirm: boolean } {
+  const version = new TextDecoder().decode(bytes.subarray(1)).replace(/\0.*$/s, '').trim()
+  return { version: version || null, pendingConfirm: bytes[0] === 1 }
+}
+
+/** OTA の中身 (結果 1 バイト + 書けたバイト数 4 バイト LE) を読む。書けたバイト数が無ければ 0 */
+export function readOta(bytes: Uint8Array): { result: number, written: number } {
+  const written = bytes.length >= 5 ? new DataView(bytes.buffer, bytes.byteOffset + 1, 4).getUint32(0, true) : 0
+  return { result: bytes[0] ?? 0, written }
+}
+
+/** OTA の失敗の結果を画面の文に */
+export function otaErrorText(code: number): string {
+  switch (code) {
+    case PHONE_OTA.SIZE: return 'ファームの大きさが合いませんでした'
+    case PHONE_OTA.BUSY: return '着信中・通話中・履歴の読み取り中のため始められませんでした。少し待ってからもう一度押してください'
+    case PHONE_OTA.WRITE: return 'ESP32 に書き込めませんでした'
+    case PHONE_OTA.VERIFY: return 'ファームが壊れているか、別の機種用でした'
+    case PHONE_OTA.STATE: return '書き込みが途中で止まりました'
+    default: return `更新できませんでした (番号 ${code})`
+  }
+}
+
+/** 4 バイトの little endian */
+export function u32le(n: number): Uint8Array {
+  const out = new Uint8Array(4)
+  new DataView(out.buffer).setUint32(0, n, true)
+  return out
+}
+
+/** OTA_DATA の中身: 位置 (4 バイト LE) + `image` の `offset` から {@link OTA_CHUNK} バイトまで */
+export function otaChunk(image: Uint8Array, offset: number): Uint8Array {
+  const body = image.subarray(offset, offset + OTA_CHUNK)
+  const out = new Uint8Array(4 + body.length)
+  out.set(u32le(offset))
+  out.set(body, 4)
+  return out
 }
 
 /** s16le のバイト列 → -1〜1 (端数の 1 バイトは捨てる) */

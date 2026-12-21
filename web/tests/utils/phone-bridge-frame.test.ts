@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { FRAME, FRAME_MAX_PAYLOAD, PhoneFrameParser, crc16, encodeFrame, floatToPcm, macBytes, pcmToFloat, readHistory, readMac, readMacs, readNumber } from '~/utils/phone-bridge-frame'
+import { FRAME, FRAME_MAX_PAYLOAD, OTA_CHUNK, PHONE_OTA, PhoneFrameParser, crc16, encodeFrame, floatToPcm, macBytes, otaChunk, otaErrorText, pcmToFloat, readHistory, readMac, readMacs, readNumber, readOta, readVersion, u32le } from '~/utils/phone-bridge-frame'
 
 const hex = (b: Uint8Array) => [...b].map(v => v.toString(16).padStart(2, '0')).join('')
 const bytes = (...parts: (Uint8Array | string)[]) =>
@@ -92,5 +92,41 @@ describe('phone-bridge-frame', () => {
     expect(floatToPcm(Float32Array.of(2, -2))).toEqual(Uint8Array.of(0xFF, 0x7F, 0, 0x80))
     // 途中から切り出したバイト列・端数の 1 バイト
     expect(pcmToFloat(Uint8Array.of(9, 0, 0x40, 1).subarray(1))).toEqual(Float32Array.of(0.5))
+  })
+
+  describe('ファームの更新', () => {
+    it('★ VERSION の 1 バイト目は確定待ち、続けて版', () => {
+      const v = (pending: number, text: string) => readVersion(Uint8Array.of(pending, ...new TextEncoder().encode(text)))
+      expect(v(1, '20261221-d71dbf0')).toEqual({ version: '20261221-d71dbf0', pendingConfirm: true })
+      expect(v(0, '0.1\0\0')).toEqual({ version: '0.1', pendingConfirm: false })
+      expect(v(0, '')).toEqual({ version: null, pendingConfirm: false })
+    })
+
+    it('★ OTA は結果 1 バイト + 書けたバイト数 (4 バイト LE)。途中から切り出しても読める', () => {
+      expect(readOta(Uint8Array.of(PHONE_OTA.ACK, 0xFC, 0x01, 0, 0))).toEqual({ result: 1, written: 508 })
+      expect(readOta(Uint8Array.of(9, PHONE_OTA.DONE, 0, 0, 0x0A, 0).subarray(1))).toEqual({ result: 2, written: 0x0A0000 })
+      expect(readOta(Uint8Array.of(PHONE_OTA.BUSY))).toEqual({ result: 0x81, written: 0 })
+      expect(readOta(new Uint8Array(0))).toEqual({ result: 0, written: 0 })
+    })
+
+    it('★ OTA_DATA は位置 (4 バイト LE) + 508 バイトまで。1 フレームに収まる', () => {
+      const image = Uint8Array.from({ length: 1200 }, (_, i) => i & 0xFF)
+      expect(OTA_CHUNK).toBe(508)
+      const first = otaChunk(image, 0)
+      expect([first.length, ...first.subarray(0, 6)]).toEqual([512, 0, 0, 0, 0, 0, 1])
+      const last = otaChunk(image, 1016)
+      expect([last.length, ...last.subarray(0, 5)]).toEqual([188, 0xF8, 0x03, 0, 0, 1016 & 0xFF])
+      expect(() => encodeFrame(FRAME.OTA_DATA, 0, first)).not.toThrow()
+      expect([...u32le(660_000)]).toEqual([0x20, 0x12, 0x0A, 0])
+    })
+
+    it('失敗の結果を画面の文に', () => {
+      expect(otaErrorText(PHONE_OTA.SIZE)).toContain('大きさ')
+      expect(otaErrorText(PHONE_OTA.BUSY)).toContain('通話中')
+      expect(otaErrorText(PHONE_OTA.WRITE)).toContain('書き込めません')
+      expect(otaErrorText(PHONE_OTA.VERIFY)).toContain('別の機種')
+      expect(otaErrorText(PHONE_OTA.STATE)).toContain('途中で止まり')
+      expect(otaErrorText(0x90)).toContain('番号 144')
+    })
   })
 })
