@@ -838,6 +838,38 @@ describe('PhoneCallHistory', () => {
     reading.phones.value = []
   })
 
+  it('★ 見出しの携帯のボタンで、その携帯の着信を隠す・戻す。携帯の無い手入力の着信はいつも出し、ほかの絞り込みと一緒に掛かる', async () => {
+    const B = '02:00:00:00:00:0b'
+    await mount([
+      call({ id: 'a1' }), call({ id: 'b1', phone_mac: B, started_at: '2026-12-20T06:00:00Z' }),
+      call({ id: 'm1', source: 'manual', phone_mac: null, caller_number: '0300000009', started_at: '2026-12-20T05:00:00Z' }),
+    ], [{ phone_mac: MAC, name: '株' }, { phone_mac: B, name: '有' }])
+    const buttons = () => w.findAll('[data-testid="phone-filter-phone"]')
+    expect(buttons().map(b => [b.text(), b.attributes('aria-pressed')])).toEqual([['株', 'true'], ['有', 'true']])
+    const before = rows().length
+    await buttons()[0]!.trigger('click')
+    expect(buttons()[0]!.attributes('aria-pressed')).toBe('false')
+    expect(buttons()[0]!.classes()).toContain('line-through')
+    expect(rows()).toHaveLength(before - 1)
+    // 未登録の絞り込みとも一緒に掛かる (株の着信は未登録でも出ない)
+    await find('phone-unregistered-toggle').trigger('click')
+    expect(rows()).toHaveLength(2)
+    await buttons()[1]!.trigger('click')
+    expect(rows()).toHaveLength(1)
+    await find('phone-unregistered-toggle').trigger('click')
+    // 手入力 (携帯なし) だけが残る
+    expect(rows()).toHaveLength(1)
+    await buttons()[0]!.trigger('click')
+    await buttons()[1]!.trigger('click')
+    expect(rows()).toHaveLength(before)
+  })
+
+  it('選んだ携帯の着信が無ければそう出す', async () => {
+    await mount([call()], [{ phone_mac: MAC, name: '株' }])
+    await find('phone-filter-phone').trigger('click')
+    expect(find('phone-history-unregistered-empty').text()).toBe('選んだ携帯の着信はありません')
+  })
+
   it('★ 最終更新と、取得の記録 (自動・手動、新しく増えた件数) を出す', async () => {
     reading.phones.value = [
       { mac: MAC, code: 0, count: 54, at: '2026-12-20T07:40:00.000Z' }, { mac: 'b', code: 0, count: 1, at: '2026-12-20T07:45:00.000Z' },

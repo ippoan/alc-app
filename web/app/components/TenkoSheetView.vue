@@ -318,21 +318,23 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
             <table class="w-full text-sm">
               <thead>
                 <tr class="border-b text-left text-gray-400 whitespace-nowrap">
-                  <th class="py-2 px-3 font-medium">車番</th>
-                  <th class="py-2 px-3 font-medium">乗務員 (参考)</th>
-                  <th class="py-2 px-3 font-medium">運行状況</th>
-                  <th v-for="k in KINDS" :key="k.key" class="py-2 px-3 font-medium">{{ k.label }}</th>
-                  <th class="py-2 px-3 font-medium">印なし</th>
+                  <th class="py-2 px-2 font-medium">車番</th>
+                  <th class="py-2 px-2 font-medium">乗務員 (参考)</th>
+                  <th class="py-2 px-2 font-medium">運行状況</th>
+                  <th v-for="k in KINDS" :key="k.key" class="py-2 px-2 font-medium">{{ k.label }}</th>
+                  <th class="py-2 px-2 font-medium">印なし</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="r in s.rows" :key="r.row" class="border-b border-gray-100 align-top" data-testid="sheet-row">
-                  <td class="py-2 px-3 whitespace-pre-line">{{ r.vehicle }}</td>
-                  <td class="py-2 px-3 whitespace-pre-line">{{ r.driver }}</td>
-                  <td class="py-2 px-3 whitespace-pre-line">{{ r.status }}</td>
-                  <td v-for="k in KINDS" :key="k.key" class="py-2 px-3 whitespace-nowrap">
-                    <div v-for="c in callsOfKind(callsOf(r.key), k.key)" :key="c.id" class="flex items-center gap-1" data-testid="sheet-marked">
-                      <span>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><span v-if="placeOf(c)" class="ml-1 text-xs text-gray-500" data-testid="sheet-place">{{ placeOf(c) }}</span><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></span>
+                  <td class="py-2 px-2 whitespace-pre-line">{{ r.vehicle }}</td>
+                  <td class="py-2 px-2 whitespace-pre-line">{{ r.driver }}</td>
+                  <td class="py-2 px-2 whitespace-pre-line">{{ r.status }}</td>
+                  <!-- 横にスクロールさせない: 時刻と名前の下の行にボタンを回し、欄の中で折り返す -->
+                  <td v-for="k in KINDS" :key="k.key" class="py-2 px-2">
+                    <div v-for="c in callsOfKind(callsOf(r.key), k.key)" :key="c.id" class="mb-1 space-y-0.5" data-testid="sheet-marked">
+                      <div>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><span v-if="placeOf(c)" class="ml-1 text-xs text-gray-500" data-testid="sheet-place">{{ placeOf(c) }}</span><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></div>
+                      <div class="flex flex-wrap items-center gap-1">
                       <!-- 照合した後も、印を消して外す・付け替えられる -->
                       <PhoneCallTenkoKinds :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
                       <span class="flex items-center gap-1 text-xs" data-testid="sheet-move">
@@ -345,9 +347,10 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                           <button class="rounded border px-1.5 py-0.5 hover:bg-gray-50" title="次の日の点呼簿に載せる" data-testid="sheet-move-next" @click="moveSheet(c, shiftJstDate(date, 1))">次の日へ</button>
                         </template>
                       </span>
+                      </div>
                     </div>
                   </td>
-                  <td class="py-2 px-3">
+                  <td class="py-2 px-2">
                     <div v-for="c in unmarked(callsOf(r.key))" :key="c.id" class="flex flex-wrap items-center gap-x-2 text-xs text-amber-700" data-testid="sheet-unmarked">
                       {{ callTime(c) }} {{ callName(c) }}<template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>
                       <PhoneCallTenkoKinds :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />

@@ -9,6 +9,8 @@
  * - LINE WORKS に 1 人だけ在る番号は、行の「社員と結び付ける」で、その場で社員を選べる (`PhoneCallLinkModal`)
  * - 名前 (名前が無ければ番号) を押すと、その人の着信だけに絞る。もう一度押すか「すべて表示」で戻る
  * - 「未登録」を押すと、社員でも電話帳でもない番号の着信だけに絞る (名前の絞り込みとは同時に掛けない。この PC には覚えない)
+ * - 見出しの携帯の名前のボタンで、その携帯の着信を出す・隠すを切り替える (ほかの絞り込みと一緒に掛かる。測定と携帯の無い手入力の着信はいつも出す。
+ *   この PC には覚えない)
  * - 見出しの「着信時刻」「相手・メモ」を押すと並べ替える。人の並びでは同じ人が続く
  * - 着信時刻の月日の右に、その人のその日の何回目の着信かを出す (`PhoneCallNth`)
  * - 「今すぐ取得」で、携帯の中の履歴を読ませる (携帯の橋渡しをつないだ PC でなくてもよい。`usePhoneHistoryRead`)
@@ -201,10 +203,17 @@ const unregistered = computed(() => calls.value.filter(isUnregistered))
 /** 未登録の着信だけに絞っているか */
 const unregisteredOnly = ref(false)
 const sort = ref<{ by: 'time' | 'caller', descending: boolean }>({ by: 'time', descending: true })
+/** 隠している携帯 (MAC) */
+const hiddenPhones = ref<string[]>([])
+const togglePhone = (mac: string) => rearrange(() => {
+  hiddenPhones.value = hiddenPhones.value.includes(mac) ? hiddenPhones.value.filter(m => m !== mac) : [...hiddenPhones.value, mac]
+})
+/** 隠した携帯の着信でないか (測定と携帯の無い着信は出す) */
+const onShownPhone = (c: PhoneCall | MeasureRow) => isMeasure(c) || !c.phone_mac || !hiddenPhones.value.includes(c.phone_mac)
 /** 表に出す行 (`all` は新しい順) */
 const shown = computed(() => {
   const key = only.value && callerKey(only.value)
-  const list = unregisteredOnly.value ? unregistered.value : key ? all.value.filter(c => callerKey(c) === key) : all.value
+  const list = (unregisteredOnly.value ? unregistered.value : key ? all.value.filter(c => callerKey(c) === key) : all.value).filter(onShownPhone)
   if (sort.value.by === 'caller') return sortByCaller(list, sort.value.descending)
   return sort.value.descending ? list : [...list].reverse()
 })
@@ -443,6 +452,16 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
         <template v-if="!collapsed && !form">
           <button class="px-2 py-1 rounded border" :class="measuresOn ? 'border-blue-600 bg-blue-600 text-white' : 'hover:bg-gray-100'" :aria-pressed="measuresOn" title="検知器の測定を、着信と一緒に時刻の順に出します" data-testid="phone-measures-toggle" @click="toggleMeasures">検知器</button>
           <button class="px-2 py-1 rounded border" :class="unregisteredOnly ? 'border-blue-600 bg-blue-600 text-white' : 'hover:bg-gray-100'" :aria-pressed="unregisteredOnly" title="社員でも電話帳でもない番号の着信だけを出します" data-testid="phone-unregistered-toggle" @click="toggleUnregistered">未登録 ({{ unregistered.length }})</button>
+          <button
+            v-for="mac in knownPhones"
+            :key="mac"
+            class="px-2 py-1 rounded border font-medium"
+            :class="hiddenPhones.includes(mac) ? 'bg-white text-gray-400 line-through' : phoneColor(mac)"
+            :aria-pressed="!hiddenPhones.includes(mac)"
+            title="この携帯の着信を出す・隠す"
+            data-testid="phone-filter-phone"
+            @click="togglePhone(mac)"
+          >{{ phoneName(mac) }}</button>
           <button v-if="measuresOn" class="px-2 py-1 rounded border hover:bg-gray-100 disabled:opacity-50" :disabled="legacyLoading" data-testid="phone-measures-update" @click="measures.update()">{{ legacyLoading ? '旧検知機を読み込み中…' : '検知器を更新' }}</button>
           <button class="px-2 py-1 rounded border hover:bg-gray-100" data-testid="phone-book-open" @click="book = {}">電話帳</button>
           <button class="px-2 py-1 rounded border hover:bg-gray-100" data-testid="office-short-open" @click="officesOpen = true">営業所の略称</button>
@@ -528,7 +547,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
         <button type="button" class="ml-2 rounded border bg-white px-2 py-0.5 hover:bg-gray-100" data-testid="phone-history-show-all" @click="showAll">すべて表示</button>
       </p>
       <p v-if="all.length === 0" class="px-4 py-6 text-center text-sm text-gray-400" data-testid="phone-history-empty">{{ loaded ? '着信はまだありません' : error ? '' : noKey ? 'この PC では表示できません' : '読み込み中…' }}</p>
-      <p v-else-if="shown.length === 0" class="px-4 py-6 text-center text-sm text-gray-400" data-testid="phone-history-unregistered-empty">未登録の着信はありません</p>
+      <p v-else-if="shown.length === 0" class="px-4 py-6 text-center text-sm text-gray-400" data-testid="phone-history-unregistered-empty">{{ unregisteredOnly ? '未登録の着信はありません' : '選んだ携帯の着信はありません' }}</p>
       <div v-else ref="tableBox" class="overflow-auto -outline-offset-2" :class="scrollClass" :tabindex="markable ? 0 : undefined" data-testid="phone-history-scroll" @keydown="onTableKeydown">
         <!-- 枠の幅に収める (横にスクロールさせない): 列の余白を詰め、印とボタンは行の高さ (4 行分) の中で縦に積む -->
         <table class="w-full text-sm whitespace-nowrap">
