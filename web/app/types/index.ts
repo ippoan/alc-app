@@ -2020,8 +2020,34 @@ export interface DtakoOperation {
   driver_id: string | null
   driver_name: string | null
   vehicle_name: string | null
+  /** デジタコの車両の CD (補助番号つきの車は車番と違う。例: 佐賀800か3181 は 13181)。古い応答には無い */
+  vehicle_cd?: string | null
   departure_at: string | null
   return_at: string | null
   /** 走行距離 (km)。分からなければ null */
   total_distance: number | null
+}
+
+/** デジタコの動態 (位置のログ) 1 点のうち、点呼簿で使う項目 (alc-dtako-worker `GET /api/dtako-logs/by-date-range`) */
+export interface DtakoVehicleLog {
+  VehicleCD: number
+  VehicleName: string
+  /** 本物の時刻 (`+09:00` のオフセット付き)。運行の壁時計とは違う */
+  DataDateTime: string
+  /** `運行外` `運転` `停車` `休憩` `休息` 等 */
+  AllState: string
+  /** 緯度・経度 (度分の整数。`32156675` = 32 度 15.6675 分)。0 は位置なし */
+  GPSLatitude: number
+  GPSLongitude: number
+  /** 住所 (都道府県・市区町村以下) */
+  AddressDispP: string | null
+  AddressDispC: string | null
+  /** km/h。0 は空の文字列 */
+  Speed: number | ''
+}
+
+/** 全車の現在地 1 台のうち、車の CD を引くのに使う項目 (`GET /api/dtako-logs/current`) */
+export interface DtakoCurrentVehicle {
+  VehicleCD: number
+  VehicleName: string
 }

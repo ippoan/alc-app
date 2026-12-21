@@ -24,9 +24,13 @@
  *   (Excel は読み直さない)。運行は毎日 1:00 に前の日の分しか入らないため (Refs #1214)
  * - 1 台の運行 (`splitOperations`) が行より多ければ、Excel の写しと同じ分け方 (`rowOperations`) で、その車番の最後の行の下に Excel で挿入する行を出す
  *   (1 つの行に、始業が終業より遅い組み合わせを並べない)
+ * - 車番の下 (運行の下) に、その日の動態 (位置のログ。約 10 分ごとに入る) を出す: 動態で取れている範囲と、休息 (目立たせる)・休憩の区間。
+ *   運行は帰着してカードを読むまで無いが、動態はその日のうちに在るため。照合したときと日付を変えたときに、車ごとに同時 4 本まで読む。
+ *   車の CD はその日の運行の CD、無ければ全車の現在地で車番が 1 台だけ一致した車。読めなかった車は出さない。挿入する行には出さない (Refs #1214)
+ *   横の「その日の動態を見る」で、読んだ動態をそのまま地図と表の窓 (`VehicleDayTrack`) に出す
  */
-import type { DtakoOperation, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
-import { getManagerRoster, listManagerShifts, listOperations, listPhoneCalls, savePhoneCall } from '~/utils/api'
+import type { DtakoOperation, DtakoVehicleLog, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
+import { getManagerRoster, listCurrentVehicles, listManagerShifts, listOperations, listPhoneCalls, listVehicleLogs, savePhoneCall } from '~/utils/api'
 import { managerOnDuty, mergeRosters, rosterChunks } from '~/utils/manager-roster'
 import { alcoholText, isMeasure, type MeasureRow } from '~/utils/measure-rows'
 import { callName } from '~/utils/phone-call-nth'
@@ -35,7 +39,7 @@ import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/util
 import { importErrorMessage, importOperations } from '~/utils/operations-import'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
-  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs,
+  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs, mapLimit, vehicleCdOf, vehicleStateLines, type VehicleStateLine,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
@@ -46,6 +50,8 @@ const RELOAD_MS = 60_000
 const POSITION_DAYS = 7
 /** 運行は読取日 (帰着の日) で引くので、点呼簿の日付からこの日数後まで読む */
 const OPERATION_DAYS = 14
+/** 動態を同時に読む車の数 */
+const VEHICLE_LOG_CONCURRENCY = 4
 const KINDS: { key: PhoneCallTenkoKind, label: string }[] = [{ key: 'pre', label: '始業' }, { key: 'mid', label: '中間' }, { key: 'post', label: '終業' }]
 
 const supported = ref(true)
@@ -197,6 +203,30 @@ async function loadOperations() {
   }
 }
 
+// --- デジタコの動態 ---
+
+/** 車番ごとの、読んだ動態と車番の下に出す行 (読めなかった車・CD が決まらない車・出す行が無い車は無い) */
+const vehicleStates = shallowRef(new Map<string, { logs: DtakoVehicleLog[], lines: VehicleStateLine[] }>())
+/** 動態の窓を開いている車の動態 */
+const dayTrack = shallowRef<DtakoVehicleLog[] | null>(null)
+let vehicleStateSeq = 0
+/** 点呼簿の行の車ごとに、その日の動態を読む。運行 (`loadOperations`) を読んだ後に呼ぶ */
+async function loadVehicleStates() {
+  const mine = ++vehicleStateSeq
+  const day = date.value
+  vehicleStates.value = new Map()
+  const keys = [...new Set(days.value.flatMap(d => d.sheets).flatMap(s => s.rows.map(r => r.key)))]
+  const ops = dayOperations.value
+  const current = keys.some(k => !vehicleCdOf(ops.get(k), k, [])) ? await listCurrentVehicles().catch(() => []) : []
+  const states = await mapLimit(keys, VEHICLE_LOG_CONCURRENCY, async (key) => {
+    const cd = vehicleCdOf(ops.get(key), key, current)
+    const logs = cd ? await listVehicleLogs(cd, day).catch(() => []) : []
+    return [key, { logs, lines: vehicleStateLines(logs) }] as const
+  })
+  if (mine !== vehicleStateSeq) return
+  vehicleStates.value = new Map(states.filter(([, v]) => v.lines.length))
+}
+
 // --- 運行を取り込む ---
 
 /** 取り込む読取日。点呼簿の日付に付いて動く (今日より先なら今日) */
@@ -295,6 +325,7 @@ const check = (download: boolean) => run('読み込んでいます…', async ()
   const [read, gotCalls, gotMarks] = await Promise.all([readSources(sources.value), loadCalls(), readMeasures(), loadOperations()])
   books.value = read.books
   sourceErrors.value = read.errors
+  void loadVehicleStates()
   if (!download) return
   if (!gotCalls) throw new Error('電話の着信を読めなかったので、Excel は出していません')
   if (!gotMarks) throw new Error('検知器の測定の印を読めなかったので、Excel は出していません')
@@ -322,7 +353,9 @@ watch(date, (day) => {
   importDate.value = clampToday(day)
   calls.value = []
   operations.value = []
-  if (books.value) void loadOperations()
+  vehicleStates.value = new Map()
+  dayTrack.value = null
+  if (books.value) void loadOperations().then(loadVehicleStates)
   reload()
 })
 watch([usePhoneCallChanges(), useManagerDeviceToken().managerJwtRecoveredCount], reload)
@@ -369,6 +402,8 @@ function operationTime(wallClock: string) {
 /** 行に出す運行 1 件: `乗務員 出発〜帰着` (乗務員が分からなければ時刻だけ、帰着が無ければ `〜` まで) */
 const operationLabel = (o: DtakoOperation) =>
   [o.driver_name, `${operationTime(o.departure_at!)}〜${o.return_at ? operationTime(o.return_at) : ''}`].filter(Boolean).join(' ')
+/** 同じ車番の行が 2 つ以上あるとき、動態はその車番の最初の (元の) 行の下にだけ出す (挿入する行には出さない) */
+const isFirstRowOf = (s: TenkoSheet, r: TenkoSheet['rows'][number]) => s.rows.find(x => x.key === r.key) === r
 const noPosition = computed(() => date.value < shiftJstDate(jstTodayDate(), -POSITION_DAYS))
 
 // 読み込み・作成の途中で新しい版への読み込み直しをさせない
@@ -492,6 +527,14 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                     <div v-for="o in inserted ? [] : dayOperations.get(r.key)" :key="`${o.unko_no}-${o.crew_role}`" class="text-xs text-gray-500 whitespace-nowrap" data-testid="sheet-row-operation">
                       {{ operationLabel(o) }}
                     </div>
+                    <template v-if="!inserted && isFirstRowOf(s, r) && vehicleStates.get(r.key)">
+                      <div v-for="(v, i) in vehicleStates.get(r.key)!.lines" :key="i" class="text-xs whitespace-nowrap" :class="v.rest ? 'text-purple-700 font-medium' : 'text-gray-500'" data-testid="sheet-row-vehicle-state">
+                        {{ v.text }}
+                      </div>
+                      <button type="button" class="text-xs text-blue-700 underline whitespace-nowrap" data-testid="sheet-row-day-track" @click="dayTrack = vehicleStates.get(r.key)!.logs">
+                        その日の動態を見る
+                      </button>
+                    </template>
                   </td>
                   <td class="py-2 px-2 whitespace-pre-line">{{ r.driver }}</td>
                   <td class="py-2 px-2 whitespace-pre-line">{{ inserted ? '' : r.status }}</td>
@@ -541,5 +584,6 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
       </details>
     </template>
     <PhoneCallPositions v-if="positionsOf" :call="positionsOf" @close="positionsOf = null" />
+    <VehicleDayTrack v-if="dayTrack" :date="date" :logs="dayTrack" @close="dayTrack = null" />
   </section>
 </template>

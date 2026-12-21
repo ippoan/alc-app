@@ -1,5 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import type { DtakoOperation, PhoneCallTenkoKind } from '~/types'
+import type { DtakoCurrentVehicle, DtakoOperation, DtakoVehicleLog, PhoneCallPoint, PhoneCallTenkoKind } from '~/types'
 import { prefectureOf } from '~/utils/address'
 import { jstDateStartIso, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { allowConfigDir, loadHandle, orNullIfAborted, pickConfigDir, saveHandle, type ConfigDir, type PermissionHandle } from '~/utils/it-server-config'
@@ -339,6 +339,99 @@ export function operationsOfDay(operations: readonly DtakoOperation[], date: str
     byKey.set(key, [...byKey.get(key) ?? [], o])
   }
   return byKey
+}
+
+// ---------------------------------------------------------------- 動態 (位置のログ)
+
+/** 同じ状態 (`AllState`) が続いた区間。`from`・`to` は本物の時刻 (ISO) */
+export interface VehicleStateRun {
+  state: string
+  from: string
+  to: string
+}
+
+/** 動態を時刻の早い順に */
+const byTime = (logs: readonly DtakoVehicleLog[]) => [...logs].sort((a, b) => Date.parse(a.DataDateTime) - Date.parse(b.DataDateTime))
+
+/**
+ * 動態を時刻順に並べ、同じ状態が続く区間にまとめる。区間は最初の点の時刻〜次の別の状態の点の時刻
+ * (最後の区間は最後の点の時刻まで)。`DataDateTime` は本物の時刻なので、運行の壁時計のような直しはしない
+ */
+export function vehicleStateRuns(logs: readonly DtakoVehicleLog[]): VehicleStateRun[] {
+  const runs: VehicleStateRun[] = []
+  for (const l of byTime(logs)) {
+    const last = runs.at(-1)
+    if (last) last.to = l.DataDateTime
+    if (last?.state !== l.AllState) runs.push({ state: l.AllState, from: l.DataDateTime, to: l.DataDateTime })
+  }
+  return runs
+}
+
+/** 車番の下に出す動態の 1 行。`rest` は休息 (目立たせる) */
+export interface VehicleStateLine {
+  text: string
+  rest: boolean
+}
+
+const OFF_DUTY = '運行外'
+const hhmm = (iso: string) => callTime({ started_at: iso })
+
+/**
+ * 車番の下に出す動態の行: 1 行目に動態で取れている範囲 (運行外でない最初の点〜最後の点。運行外しか無ければ出さない)、
+ * 続けて休息・休憩の区間を全部、時刻順に
+ */
+export function vehicleStateLines(logs: readonly DtakoVehicleLog[]): VehicleStateLine[] {
+  const onDuty = byTime(logs).filter(l => l.AllState !== OFF_DUTY)
+  const span: VehicleStateLine[] = onDuty.length
+    ? [{ text: `動態 ${hhmm(onDuty[0]!.DataDateTime)}〜${hhmm(onDuty.at(-1)!.DataDateTime)}`, rest: false }]
+    : []
+  return [
+    ...span,
+    ...vehicleStateRuns(logs).filter(r => r.state === '休息' || r.state === '休憩').map(r => ({ text: `${r.state} ${hhmm(r.from)}〜${hhmm(r.to)}`, rest: r.state === '休息' })),
+  ]
+}
+
+/** 動態の緯度・経度 (度分の整数。`32156675` = 32 度 15.6675 分) を十進度に。0 は位置なし (null)。alc-tenko-worker の `degrees` と同じ */
+export function dtakoDegrees(v: number): number | null {
+  const deg = Math.trunc(v / 1e6)
+  return v ? deg + (v - deg * 1e6) / 1e4 / 60 : null
+}
+
+/** 動態を、位置の窓 (`PositionTrack`) の点に (時刻順) */
+export const vehicleLogPoints = (logs: readonly DtakoVehicleLog[]): PhoneCallPoint[] => byTime(logs).map(l => ({
+  at: l.DataDateTime,
+  latitude: dtakoDegrees(l.GPSLatitude),
+  longitude: dtakoDegrees(l.GPSLongitude),
+  address: `${l.AddressDispP ?? ''}${l.AddressDispC ?? ''}` || null,
+  speed: l.Speed === '' ? 0 : l.Speed,
+  state: l.AllState || null,
+  vehicle_name: l.VehicleName,
+}))
+
+/**
+ * 点呼簿の行の車番 (`sheetVehicleKey`) の、デジタコの車の CD。
+ * その日の運行の `vehicle_cd` が在ればそれ (補助番号つきの車でも正しい)、無ければ全車の現在地で車番が一致する車が 1 台だけのときその CD。
+ * どちらでも決まらなければ null (動態は出さない)
+ */
+export function vehicleCdOf(dayOperations: readonly DtakoOperation[] | undefined, key: string, current: readonly DtakoCurrentVehicle[]): string | null {
+  const fromOperation = dayOperations?.find(o => o.vehicle_cd)?.vehicle_cd
+  if (fromOperation) return fromOperation
+  const hits = current.filter(v => dtakoVehicleKey(v.VehicleName) === key)
+  return hits.length === 1 ? String(hits[0]!.VehicleCD) : null
+}
+
+/** `items` を `limit` 本ずつ同時に `fn` へ通す (結果は `items` の順) */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++
+      results[i] = await fn(items[i]!)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return results
 }
 
 export const callsOfKind = <T extends TimedEntry>(calls: readonly T[], kind: PhoneCallTenkoKind) => calls.filter(c => c.tenko_kinds?.includes(kind))
