@@ -1,7 +1,8 @@
 // `/api/device-printers` (管理画面「プリンター」。Refs ippoan/alc-app#1191) が、誰を通し、auth-worker へ何を送るかを固定する。
 // - admin だけ (書き込みは dev ログインの token も 403)
-// - 同じ JWT を cookie に載せて `/device/setup/alarm-keys` (一覧) / `/device/setup/alarm-keys/printer` (保存) を叩く
-// - 一覧は用途 kiosk の失効していない鍵だけ・printer 付き。保存は status と本文をそのまま返す
+// - 一覧は同じ JWT を cookie に載せて `/device/setup/alarm-keys` を叩く。用途 kiosk の失効していない鍵だけ・printer 付き
+// - 保存は shared secret + introspect の tenant_id で `/internal/alarm-keys/printer` を叩く (cookie 版は Origin 検査で 403)。
+//   200 は本文そのまま、400 / 404 / 409 は status と error、それ以外は 502
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from 'vitest'
 import { IncomingMessage, ServerResponse } from 'node:http'
 import { Socket } from 'node:net'
@@ -9,7 +10,7 @@ import {
   createError, createEvent, defineEventHandler, getHeader, getRequestURL, getResponseHeader,
   getResponseStatus, setResponseHeader, type H3Event,
 } from 'h3'
-import { buildAlarmKeyPrinterForward, fingerprintOfDeviceId, parsePrinterKeys } from '../../server/utils/cam-host-keys'
+import { fingerprintOfDeviceId, parsePrinterKeys } from '../../server/utils/cam-host-keys'
 
 const SECRET = 'test-internal-shared-secret-32!!'
 const ADMIN_CLAIMS = { active: true, tenant_id: 't1', role: 'admin', sub: 'u1' }
@@ -99,16 +100,46 @@ describe('GET /api/device-printers', () => {
 })
 
 describe('POST /api/device-printers', () => {
-  it('★ admin → {fingerprint, printer} を cookie 付きで送り、status と本文をそのまま返す', async () => {
-    upstream = { status: 400, body: '{"error":"invalid_printer"}' }
+  it('★ admin → shared secret と introspect の tenant_id で internal の口へ送り、200 は本文をそのまま返す', async () => {
+    upstream = { status: 200, body: '{"ok":true,"printer":"192.168.1.20:631"}' }
+    body = { device_id: 'alarm:fp1', printer: '192.168.1.20', sides: 'two-sided-long-edge', tenant_id: 'other' }
     const ev = event('POST')
-    expect(await postRoute(ev)).toBe('{"error":"invalid_printer"}')
-    expect(getResponseStatus(ev)).toBe(400)
+    expect(await postRoute(ev)).toBe('{"ok":true,"printer":"192.168.1.20:631"}')
+    expect(getResponseStatus(ev)).toBe(200)
+    expect(getResponseHeader(ev, 'Cache-Control')).toBe('no-store')
     const [url, init] = upstreamCall()!
-    expect(new URL(url).pathname).toBe('/device/setup/alarm-keys/printer')
+    expect(url).toBe('https://auth-worker.internal/internal/alarm-keys/printer')
     expect(init.method).toBe('POST')
-    expect(init.headers).toEqual({ 'Cookie': `logi_auth_token=${ADMIN_JWT}`, 'Content-Type': 'application/json' })
-    expect(JSON.parse(init.body as string)).toEqual({ fingerprint: 'fp1', printer: '192.168.1.20', sides: 'two-sided-long-edge' })
+    expect(init.headers).toEqual({ 'Authorization': SECRET, 'Content-Type': 'application/json' })
+    expect(JSON.parse(init.body as string)).toEqual({ tenant_id: 't1', fingerprint: 'fp1', printer: '192.168.1.20', sides: 'two-sided-long-edge' })
+  })
+  it('400 / 404 / 409 は status と error をそのまま返す (error が無ければ既定値)', async () => {
+    const cases: Array<[number, string, string]> = [
+      [400, '{"error":"invalid_printer"}', 'invalid_printer'],
+      [400, '{"error":"invalid_sides"}', 'invalid_sides'],
+      [404, '{"error":"not_found"}', 'not_found'],
+      [409, '{"error":"revoked"}', 'revoked'],
+      [400, 'not json', 'bad_request'],
+      [404, '{}', 'not_found'],
+      [409, '{"error":1}', 'conflict'],
+    ]
+    for (const [status, text, error] of cases) {
+      upstream = { status, body: text }
+      const ev = event('POST')
+      expect(await postRoute(ev)).toEqual({ error })
+      expect(getResponseStatus(ev)).toBe(status)
+    }
+  })
+  it('それ以外の status・届かない → 502', async () => {
+    upstream = { status: 403, body: '{"error":"bad_origin"}' }
+    await expect(postRoute(event('POST'))).rejects.toMatchObject({ statusCode: 502, statusMessage: 'プリンターを保存できませんでした' })
+    upstream = { status: 500, body: '' }
+    await expect(postRoute(event('POST'))).rejects.toMatchObject({ statusCode: 502 })
+    authWorkerFetch.mockImplementation(async (url: string) => {
+      if (new URL(url).pathname === '/auth/introspect') return new Response(JSON.stringify(introspect.claims), { status: 200 })
+      throw new Error('down')
+    })
+    await expect(postRoute(event('POST'))).rejects.toMatchObject({ statusCode: 502 })
   })
   it('printer の null と空文字は外す (null で送る)。sides を省けば送らない', async () => {
     for (const printer of [null, '']) {
@@ -116,7 +147,7 @@ describe('POST /api/device-printers', () => {
       body = { device_id: 'alarm:fp1', printer }
       upstream = { status: 200, body: '{"ok":true}' }
       expect(await postRoute(event('POST'))).toBe('{"ok":true}')
-      expect(JSON.parse(upstreamCall()![1].body as string)).toEqual({ fingerprint: 'fp1', printer: null })
+      expect(JSON.parse(upstreamCall()![1].body as string)).toEqual({ tenant_id: 't1', fingerprint: 'fp1', printer: null })
     }
   })
   it('admin でない・dev ログイン・device_id / printer の形が違う → 送らない', async () => {
@@ -150,8 +181,5 @@ describe('純関数', () => {
     expect(parsePrinterKeys(null)).toEqual([])
     expect(parsePrinterKeys({ keys: [null, { sub: 'alarm:a', usage: 'kiosk', printer: '' }, { sub: 'alarm:b', usage: 'kiosk', printer: null }] }))
       .toEqual([{ device_id: 'alarm:a', label: null, printer: null, sides: 'one-sided' }, { device_id: 'alarm:b', label: null, printer: null, sides: 'one-sided' }])
-  })
-  it('buildAlarmKeyPrinterForward', () => {
-    expect(buildAlarmKeyPrinterForward('t', 'fp', null).url).toBe('https://auth-worker.internal/device/setup/alarm-keys/printer')
   })
 })

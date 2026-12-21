@@ -147,6 +147,28 @@ export function buildAlarmKeyRenameForward(input: { sharedSecret: string, tenant
 }
 
 /**
+ * auth-worker の機体の鍵のプリンターの宛先を保存する `POST /internal/alarm-keys/printer` への forward request を組む
+ * (Refs ippoan/alc-app#1191)。{@link buildAlarmKeyRenameForward} と同じく shared secret の生の値で叩き、
+ * tenant は introspect の値。printer が null なら外す。sides を省くと変えない。
+ * cookie 版の `/device/setup/alarm-keys/printer` は非 GET で Origin を検査するため、サーバー間の転送では通らない。
+ */
+export function buildAlarmKeyPrinterForward(
+  input: { sharedSecret: string, tenantId: string, fingerprint: string, printer: string | null, sides?: string },
+): Forward {
+  const { sharedSecret, tenantId, fingerprint, printer, sides } = input
+  return {
+    url: `${AUTH_WORKER_BASE}/internal/alarm-keys/printer`,
+    init: {
+      method: 'POST',
+      headers: { Authorization: sharedSecret, 'Content-Type': 'application/json' },
+      body: JSON.stringify(sides === undefined
+        ? { tenant_id: tenantId, fingerprint, printer }
+        : { tenant_id: tenantId, fingerprint, printer, sides }),
+    },
+  }
+}
+
+/**
  * auth-worker の機体の鍵 1 本の名前を読む `GET /internal/alarm-keys/label` への forward request を組む
  * (Refs ippoan/alc-app-s3#352。右下の版の表示が「自分の端末の名前だけ」を読む口 `/api/device-name` 用)。
  * shared secret の生の値で叩き、tenant は introspect の値。応答は `{fingerprint, label, revoked}` / 404。

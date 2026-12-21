@@ -142,20 +142,3 @@ export function fingerprintOfDeviceId(deviceId: unknown): string | null {
   const fp = deviceId.slice(ALARM_SUB_PREFIX.length)
   return /^[0-9A-Za-z_-]{1,128}$/.test(fp) ? fp : null
 }
-
-/**
- * auth-worker `POST /device/setup/alarm-keys/printer` (`{fingerprint, printer, sides?}`。printer が null なら外す。
- * sides を省くと変えない) への forward request を組む
- */
-export function buildAlarmKeyPrinterForward(
-  token: string, fingerprint: string, printer: string | null, sides?: string,
-): { url: string, init: RequestInit } {
-  return {
-    url: `${AUTH_WORKER_BASE}/device/setup/alarm-keys/printer`,
-    init: {
-      method: 'POST',
-      headers: { 'Cookie': `${AUTH_COOKIE_NAME}=${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(sides === undefined ? { fingerprint, printer } : { fingerprint, printer, sides }),
-    },
-  }
-}
