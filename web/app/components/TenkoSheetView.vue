@@ -29,7 +29,7 @@ import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
-  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay,
+  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
@@ -309,8 +309,9 @@ const unmarked = (list: (PhoneCall | MeasureRow)[]) => list.filter(c => !c.tenko
 const isSkipped = (c: PhoneCall | MeasureRow) => !!c.tenko_kinds?.includes('skip')
 /** 車番ごとの、点呼簿の日付に重なる運行 */
 const dayOperations = computed(() => operationsOfDay(operations.value, date.value))
-/** 運行の出発・帰着の時刻。点呼簿の日付と違う日なら日付も付ける */
-function operationTime(at: string) {
+/** 運行の出発・帰着の時刻 (デジタコの壁時計を本物の時刻に直してから)。点呼簿の日付と違う日なら日付も付ける */
+function operationTime(wallClock: string) {
+  const at = new Date(dtakoWallClockMs(wallClock)).toISOString()
   const day = jstTodayDate(new Date(at))
   return day === date.value ? callTime({ started_at: at }) : `${jstMonthDay(day)} ${callTime({ started_at: at })}`
 }

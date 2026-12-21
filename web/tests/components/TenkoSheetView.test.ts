@@ -123,14 +123,14 @@ describe('TenkoSheetView', () => {
   })
 
   it('★ 運行のデータで行を決め、車番の下にその日の運行を出す。運行は照合・日付の変更で読み、60 秒ごとには読まない (Refs #1214)', async () => {
-    const op = (unko_no: string, extra: object) => ({ unko_no, crew_role: 1, driver_id: 'e1', driver_name: '架空 太郎', vehicle_name: '架空100か56', departure_at: null, return_at: null, ...extra })
+    const op = (unko_no: string, extra: object) => ({ unko_no, crew_role: 1, driver_id: 'e1', driver_name: '架空 太郎', vehicle_name: '架空100か56', departure_at: null, return_at: null, total_distance: null, ...extra })
     h.ops.mockResolvedValue([
       // 日本時間 12/1 07:01〜19:00 (位置は 1234 だが、運行で 56 の行へ)
-      op('u1', { departure_at: '2026-11-30T22:01:00Z', return_at: '2026-12-01T10:00:00Z' }),
+      op('u1', { departure_at: '2026-12-01T07:01:00Z', return_at: '2026-12-01T19:00:00Z' }),
       // 前の日に出て次の日に帰る・乗務員名なし
-      op('u2', { driver_id: 'e2', driver_name: null, vehicle_name: '架空100か1234', departure_at: '2026-11-30T10:00:00Z', return_at: '2026-12-01T16:00:00Z' }),
+      op('u2', { driver_id: 'e2', driver_name: null, vehicle_name: '架空100か1234', departure_at: '2026-11-30T19:00:00Z', return_at: '2026-12-02T01:00:00Z' }),
       // 帰着なし
-      op('u3', { driver_id: 'e2', driver_name: '架空 次郎', vehicle_name: '架空100か78', departure_at: '2026-12-01T01:00:00Z' }),
+      op('u3', { driver_id: 'e2', driver_name: '架空 次郎', vehicle_name: '架空100か78', departure_at: '2026-12-01T10:00:00Z' }),
     ])
     await mount([book], [at('p', '00:05', { ...onVehicle('架空100か1234'), tenko_kinds: ['pre'], employee_id: 'e1', employee_name: '架空 太郎' })])
     expect(h.ops).not.toHaveBeenCalled()
@@ -156,6 +156,26 @@ describe('TenkoSheetView', () => {
     // 11/1 なら 14 日後の 11/15 まで
     expect(h.ops).toHaveBeenLastCalledWith('2026-10-31', '2026-11-15')
     expect(all('sheet-row-operation')).toHaveLength(0)
+  })
+
+  it('★ 運行の時刻は日本時間の壁時計で読み、空の運行 (0 km) は出さない (Refs #1214)', async () => {
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+    const op = (unko_no: string, extra: object) => ({ unko_no, crew_role: 1, driver_id: 'e1', driver_name: '架空 太郎', vehicle_name: '架空100か2536', total_distance: 100.2, ...extra })
+    h.ops.mockResolvedValue([
+      // 本番の実測と同じ形: 2536 が 03:56〜09:29 (JST)、3728 が 09:45〜17:19 (JST)
+      op('2612200356540000002536', { departure_at: '2026-12-20T03:56:54Z', return_at: '2026-12-20T09:29:41Z' }),
+      op('2612200945090000003728', { vehicle_name: '架空100か3728', departure_at: '2026-12-20T09:45:09Z', return_at: '2026-12-20T17:19:35Z' }),
+      // 10/19 からカードを読むまでの、乗務員名なし・0 km の空の運行
+      op('2610190818010000002536', { driver_name: '', total_distance: 0, departure_at: '2026-10-19T17:18:01Z', return_at: '2026-12-20T09:27:00Z' }),
+    ])
+    const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.20', a3: '46376', rows: [[3728], [2536]] }]))
+    const call = (id: string, started_at: string) => fakeCall(id, started_at, { employee_id: 'e1', employee_name: '架空 太郎', tenko_kinds: ['mid'], position: null })
+    await mount([dayBook], [call('a', '2026-12-20T03:38:25Z'), call('b', '2026-12-20T05:08:04Z'), call('c', '2026-12-20T06:53:13Z')])
+    await click('sheet-check')
+    expect(texts('sheet-row-operation')).toEqual(['架空 太郎 09:45〜17:19', '架空 太郎 03:56〜09:29'])
+    // 12:38・14:08・15:53 (JST) の電話は 3728 の行。2536 の行には無い
+    expect(cells(0).slice(0, 6)).toEqual(['3728架空 太郎 09:45〜17:19', '', '', '', '12:38架空 太郎14:08架空 太郎15:53架空 太郎', ''])
+    expect(cells(1).slice(0, 6)).toEqual(['2536架空 太郎 03:56〜09:29', '', '', '', '', ''])
   })
 
   it('運行を読めなければ、位置で振ってそう出す。照合の前に日付を変えても運行は読まない', async () => {

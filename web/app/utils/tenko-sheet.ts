@@ -282,15 +282,29 @@ export interface TimedEntry {
 }
 
 /**
+ * デジタコの運行の時刻 (`departure_at`・`return_at`) を本物の時刻 (ミリ秒) に直す。
+ * 中身は日本時間の壁時計で、末尾に Z が付いているだけ (本物の UTC ではない) なので 9 時間引く。
+ * 同じ扱い: ohishi-exp/rust-tenko-book-worker `crates/tenko-book/src/book.rs:464`
+ */
+export const dtakoWallClockMs = (iso: string): number => Date.parse(iso) - 9 * 3600_000
+
+/**
+ * 走っていない空の運行 (走行距離が 1 km 未満)。点呼簿の振り分けにも表示にも使わない。
+ * カードを読み忘れた日から次に読んだ日までの、乗務員名の無い 0 km の運行が本番に在る (Refs ippoan/alc-app#1214)。
+ * 距離が分からない (null) 物は空とみなさない
+ */
+export const isEmptyOperation = (o: Pick<DtakoOperation, 'total_distance'>) => o.total_distance != null && o.total_distance < 1
+
+/**
  * その乗務員の、着信・測定の時刻 (`started_at`) が出発〜帰着の中に在る運行 (複数なら出発が一番遅い物)。
- * 乗務員・出発・帰着のどれかが分からない物は当てない
+ * 乗務員・出発・帰着のどれかが分からない物と、空の運行 (`isEmptyOperation`) は当てない
  */
 function operationOf(c: TimedEntry, operations: readonly DtakoOperation[]): DtakoOperation | undefined {
   const at = Date.parse(c.started_at)
   return operations
-    .filter(o => c.employee_id && o.driver_id === c.employee_id && o.departure_at && o.return_at
-      && Date.parse(o.departure_at) <= at && at <= Date.parse(o.return_at))
-    .sort((a, b) => Date.parse(b.departure_at!) - Date.parse(a.departure_at!))[0]
+    .filter(o => c.employee_id && o.driver_id === c.employee_id && !isEmptyOperation(o) && o.departure_at && o.return_at
+      && dtakoWallClockMs(o.departure_at) <= at && at <= dtakoWallClockMs(o.return_at))
+    .sort((a, b) => dtakoWallClockMs(b.departure_at!) - dtakoWallClockMs(a.departure_at!))[0]
 }
 
 /**
@@ -310,16 +324,16 @@ export function matchCalls<T extends TimedEntry>(sheets: readonly TenkoSheet[], 
 
 /**
  * 点呼簿の日付 `date` (日本時間の 1 日) に出発〜帰着が少しでも重なる運行を、車番 (`dtakoVehicleKey`) ごとに出発の早い順で返す。
- * 帰着が分からない物は出発の時刻だけで見る。出発が分からない物・車両が分からない物は出さない
+ * 帰着が分からない物は出発の時刻だけで見る。出発が分からない物・車両が分からない物・空の運行 (`isEmptyOperation`) は出さない
  */
 export function operationsOfDay(operations: readonly DtakoOperation[], date: string): Map<string, DtakoOperation[]> {
   const start = Date.parse(jstDateStartIso(date))
   const end = Date.parse(jstDateStartIso(shiftJstDate(date, 1)))
   const byKey = new Map<string, DtakoOperation[]>()
-  const sorted = operations.filter(o => o.departure_at).sort((a, b) => Date.parse(a.departure_at!) - Date.parse(b.departure_at!))
+  const sorted = operations.filter(o => o.departure_at && !isEmptyOperation(o)).sort((a, b) => dtakoWallClockMs(a.departure_at!) - dtakoWallClockMs(b.departure_at!))
   for (const o of sorted) {
-    const from = Date.parse(o.departure_at!)
-    const to = o.return_at ? Date.parse(o.return_at) : from
+    const from = dtakoWallClockMs(o.departure_at!)
+    const to = o.return_at ? dtakoWallClockMs(o.return_at) : from
     const key = dtakoVehicleKey(o.vehicle_name ?? '')
     if (!key || from >= end || to < start) continue
     byKey.set(key, [...byKey.get(key) ?? [], o])

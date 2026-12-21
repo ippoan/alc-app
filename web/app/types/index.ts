@@ -2007,4 +2007,6 @@ export interface DtakoOperation {
   vehicle_name: string | null
   departure_at: string | null
   return_at: string | null
+  /** 走行距離 (km)。分からなければ null */
+  total_distance: number | null
 }
