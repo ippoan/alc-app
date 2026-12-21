@@ -9,17 +9,19 @@
  *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
  * - 場所の欄には電話を受けた所の市区町村を入れる。県名で書く市区町村は、この PC のブラウザに登録する
  * - 始業・中間・終業の欄の電話・測定にも印の切り替えを出し、照合した後に外せる (印を消すと「印なし」へ移る)
+ * - 印の付いた電話・測定は「前の日へ」「次の日へ」で載せる点呼簿の日付を移せる (サーバーに残る。「戻す」で着信・測定の日へ)。
+ *   移した物も拾うため、電話と測定は前後 1 日を足して読み、載せる日付 (`sheetDateOf`) で絞る
  * - 電話と測定は 60 秒ごとに読み直す。日付を変えたときは、読んである Excel からその日のシートを出す
  */
 import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
-import { listPhoneCalls } from '~/utils/api'
+import { listPhoneCalls, savePhoneCall } from '~/utils/api'
 import { alcoholText, isMeasure, type MeasureRow } from '~/utils/measure-rows'
 import { callName } from '~/utils/phone-call-nth'
 import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
-  addPrefecturePlace, addSources, callTime, callsOfKind, entryPlace, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
+  addPrefecturePlace, addSources, callTime, callsOfKind, entryDate, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
@@ -80,6 +82,8 @@ const removePlace = (name: string) => run('外しています…', () => setPref
 // --- 電話 ---
 
 const date = ref(jstTodayDate())
+/** 読む範囲。前の日・次の日へ移した電話・測定も拾うため、前後 1 日を足す */
+const readRange = (day: string) => ({ from: jstDateStartIso(shiftJstDate(day, -1)), to: jstDateStartIso(shiftJstDate(day, 2)) })
 const calls = ref<PhoneCall[]>([])
 const callsError = ref('')
 let seq = 0
@@ -90,7 +94,7 @@ function loadCalls(): Promise<boolean> {
     const mine = ++seq
     const day = date.value
     try {
-      const res = await listPhoneCalls(LIMIT, { from: jstDateStartIso(day), to: jstDateStartIso(shiftJstDate(day, 1)) })
+      const res = await listPhoneCalls(LIMIT, readRange(day))
       if (mine !== seq) return latest
       calls.value = res.calls
       callsError.value = ''
@@ -107,7 +111,7 @@ function loadCalls(): Promise<boolean> {
 // --- 検知器の測定 ---
 
 const measuresOn = ref(false)
-const measures = useMeasureRows(measuresOn, () => ({ from: jstDateStartIso(date.value), to: jstDateStartIso(shiftJstDate(date.value, 1)) }))
+const measures = useMeasureRows(measuresOn, () => readRange(date.value))
 const { rows: measureRows, error: measureError, legacyError, legacyLoading, legacyPartial } = measures
 /** 測定を読む。印を読めたか。初めの 1 回は、出したことで旧検知機も読まれる */
 function readMeasures(): Promise<boolean> {
@@ -128,7 +132,29 @@ const days = computed(() => (books.value ?? []).map((book): { book: TenkoBook, s
     return { book, sheets: [], error: `シートを開けませんでした (${(e as Error).message})` }
   }
 }))
-const matched = computed(() => matchCalls<PhoneCall | MeasureRow>(days.value.flatMap(d => d.sheets), [...calls.value, ...measureRows.value]))
+const matched = computed(() => matchCalls<PhoneCall | MeasureRow>(
+  days.value.flatMap(d => d.sheets),
+  [...calls.value, ...measureRows.value].filter(c => sheetDateOf(c) === date.value),
+))
+
+/** 載せる点呼簿の日付を移す (着信・測定の日へ戻すときは外す)。印は今のまま */
+async function moveSheet(c: PhoneCall | MeasureRow, to: string) {
+  const sheet_date = to === entryDate(c) ? '' : to
+  error.value = ''
+  try {
+    if (isMeasure(c)) {
+      await measures.saveKinds(c, c.tenko_kinds ?? [], sheet_date)
+    }
+    else {
+      const { id, started_at, phone_mac, caller_number, caller_name, memo, answered_at, ended_at } = c
+      await savePhoneCall({ started_at, phone_mac, caller_number, caller_name, memo, answered_at, ended_at, sheet_date }, id)
+      await loadCalls()
+    }
+  }
+  catch (e) {
+    error.value = `点呼簿の日付を移せませんでした: ${(e as Error).message}`
+  }
+}
 
 /** 出した写し。`bytes` が無ければ、出さなかった理由が `note` に在る */
 const outputs = shallowRef<{ name: string, bytes: Uint8Array | null, note: string }[]>([])
@@ -280,6 +306,16 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                       <span>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><span v-if="placeOf(c)" class="ml-1 text-xs text-gray-500" data-testid="sheet-place">{{ placeOf(c) }}</span><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></span>
                       <!-- 照合した後も、印を消して外す・付け替えられる -->
                       <PhoneCallTenkoKinds :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
+                      <span class="flex items-center gap-1 text-xs" data-testid="sheet-move">
+                        <template v-if="c.sheet_date">
+                          <span class="text-amber-700" data-testid="sheet-moved">{{ jstMonthDay(entryDate(c)) }} から</span>
+                          <button class="rounded border px-1.5 py-0.5 hover:bg-gray-50" data-testid="sheet-move-back" @click="moveSheet(c, entryDate(c))">戻す</button>
+                        </template>
+                        <template v-else>
+                          <button class="rounded border px-1.5 py-0.5 hover:bg-gray-50" title="前の日の点呼簿に載せる" data-testid="sheet-move-prev" @click="moveSheet(c, shiftJstDate(date, -1))">前の日へ</button>
+                          <button class="rounded border px-1.5 py-0.5 hover:bg-gray-50" title="次の日の点呼簿に載せる" data-testid="sheet-move-next" @click="moveSheet(c, shiftJstDate(date, 1))">次の日へ</button>
+                        </template>
+                      </span>
                     </div>
                   </td>
                   <td class="py-2 px-3">

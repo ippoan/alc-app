@@ -1,6 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import type { PhoneCallTenkoKind } from '~/types'
 import { prefectureOf } from '~/utils/address'
+import { jstTodayDate } from '~/utils/jst'
 import { allowConfigDir, loadHandle, orNullIfAborted, pickConfigDir, saveHandle, type ConfigDir, type PermissionHandle } from '~/utils/it-server-config'
 import { isMeasure } from '~/utils/measure-rows'
 import { colOf, setXlsxCell, sharedStrings, unescapeXml, xlsxCellText } from '~/utils/tenko-forms'
@@ -13,6 +14,7 @@ import { colOf, setXlsxCell, sharedStrings, unescapeXml, xlsxCellText } from '~/
  * - 電話のほかに検知器の測定 (`~/utils/measure-rows`) の時刻も同じ列に入れる。アルコールの値は Excel に入れない
  * - 場所の欄には電話を受けた所の市区町村 (登録した市区町村は都道府県) を入れ、対面①電話②・検知器使用・酒気帯びの
  *   選択肢には楕円の図形で丸を付ける (文字はそのまま)。免許証・車検証・確認事項には ✓ を入れる
+ * - 電話・測定は、載せる日付 (`sheetDateOf`。前の日・次の日へ移せる) の点呼簿に入れる
  * - 結び付けは車両の番号だけ: Excel の A 列の先頭の数字 = デジタコの車両名の末尾の数字。社員の名前では結び付けない
  * - 1 冊に何百枚もシートが在るので、読むときは目次と、その日のシートだけを展開する
  */
@@ -246,6 +248,8 @@ export interface TimedEntry {
   tenko_kinds?: PhoneCallTenkoKind[]
   /** 住所は電話だけ */
   position?: { vehicle_name: string | null, address?: string | null } | null
+  /** 点呼簿に載せる日付 (前の日・次の日へ移したとき)。無ければ着信・測定の日 */
+  sheet_date?: string | null
 }
 
 /** 車番ごとの電話・測定 (早い順) と、どの行の車両にも当たらなかった物 */
@@ -259,6 +263,11 @@ export function matchCalls<T extends TimedEntry>(sheets: readonly TenkoSheet[], 
 }
 
 export const callsOfKind = <T extends TimedEntry>(calls: readonly T[], kind: PhoneCallTenkoKind) => calls.filter(c => c.tenko_kinds?.includes(kind))
+
+/** 着信・測定の日 (日本時間 `YYYY-MM-DD`) */
+export const entryDate = (c: Pick<TimedEntry, 'started_at'>) => jstTodayDate(new Date(c.started_at))
+/** 電話・測定を載せる点呼簿の日付 (移していなければ着信・測定の日) */
+export const sheetDateOf = (c: Pick<TimedEntry, 'started_at' | 'sheet_date'>) => c.sheet_date || entryDate(c)
 
 /** 電話・測定の場所の名前 (測定は住所が無いので空) */
 export const entryPlace = (c: TimedEntry, byPrefecture: readonly string[]) => isMeasure(c) ? '' : placeName(c.position?.address, byPrefecture)
