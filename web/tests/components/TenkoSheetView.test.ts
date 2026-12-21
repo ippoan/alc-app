@@ -11,7 +11,7 @@ import { fakeBook, fakeCall, fakeFile, onVehicle } from '../helpers/tenko-book'
 
 const h = vi.hoisted(() => ({
   list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn(), employees: vi.fn(), offices: vi.fn(), sessions: vi.fn(), lookup: vi.fn(), mark: vi.fn(), legacy: vi.fn(),
-  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(),
+  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), slots: vi.fn(), storeSlots: vi.fn(),
 }))
 const changes = ref(0)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
@@ -26,6 +26,7 @@ vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: h.
 // ハンドルの代わりは関数を持つので、IndexedDB には入らない
 vi.mock('~/utils/tenko-sheet', async o => ({
   ...await o<object>(), loadSources: h.load, saveSources: h.store, loadPrefecturePlaces: h.places, savePrefecturePlaces: h.storePlaces,
+  loadManagerSlots: h.slots, saveManagerSlots: h.storeSlots,
 }))
 
 const w = window as unknown as { showDirectoryPicker?: unknown, showOpenFilePicker?: unknown }
@@ -62,12 +63,17 @@ describe('TenkoSheetView', () => {
     vi.useFakeTimers({ now: new Date('2026-12-01T08:00:00Z'), toFake: ['Date', 'setInterval', 'clearInterval'] })
     globalThis.indexedDB = new IDBFactory()
     legacyPresent.value = false
-    h.employees.mockResolvedValue([{ id: 'e1', code: '9001', name: '架空 太郎' }, { id: 'e2', code: '9002', name: '架空 次郎' }])
+    h.employees.mockResolvedValue([
+      { id: 'e1', code: '9001', name: '架空 太郎', role: ['driver'] }, { id: 'e2', code: '9002', name: '架空 次郎', role: ['driver'] },
+      { id: 'm1', code: '8001', name: '管理 一郎', role: ['manager'] }, { id: 'm2', code: '8002', name: '監督　花子', role: ['manager', 'admin'] },
+      { id: 'm3', code: '8003', name: '管理 退職', role: ['manager'], retire_date: '2026-01-01' },
+    ])
     h.offices.mockResolvedValue({ offices: [] })
     h.sessions.mockResolvedValue({ sessions: [], total: 0, page: 1, per_page: 100 })
     h.lookup.mockImplementation(async ({ rows }: { rows: unknown[] }) => ({ marks: [], vehicles: rows.map(() => null) }))
     h.legacy.mockResolvedValue(undefined)
     h.places.mockResolvedValue([])
+    h.slots.mockResolvedValue(Array.from({ length: 4 }, () => ({ on: false, start: '', name: '' })))
     w.showDirectoryPicker = vi.fn()
   })
   afterEach(() => {
@@ -152,6 +158,31 @@ describe('TenkoSheetView', () => {
     const sheet = strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)
     expect(sheet).toContain('<c r="E12" t="inlineStr"><is><t xml:space="preserve">大阪府</t>')
     expect(sheet).toContain('<c r="N12" t="inlineStr"><is><t xml:space="preserve">神戸市中央区</t>')
+  })
+
+  it('★ 時間帯ごとに「入れる」・始まりの時刻・運行管理者 (退職者を除く苗字) を選び、その都度覚える。Excel の点呼者に入る', async () => {
+    h.slots.mockResolvedValue([{ on: true, start: '06:00', name: '前任' }, ...Array.from({ length: 3 }, () => ({ on: false, start: '', name: '' }))])
+    await mount([book], [at('p', '00:05', { ...onVehicle('1234'), tenko_kinds: ['pre'] })])
+    expect(all('sheet-manager-slot')).toHaveLength(4)
+    // 覚えた名前が選べる人に居なければ、その名前も出す
+    const names = (i: number) => all('sheet-manager-name')[i]!.findAll('option').map(o => o.text())
+    expect([names(0), names(1)]).toEqual([['(選ばない)', '前任', '管理', '監督'], ['(選ばない)', '管理', '監督']])
+    await all('sheet-manager-name')[0]!.setValue('管理')
+    await flushPromises()
+    await all('sheet-manager-start')[1]!.setValue('12:00')
+    await all('sheet-manager-start')[1]!.trigger('change')
+    await flushPromises()
+    await all('sheet-manager-on')[1]!.setValue(true)
+    await flushPromises()
+    expect(h.storeSlots.mock.lastCall![0].slice(0, 2)).toEqual([{ on: true, start: '06:00', name: '管理' }, { on: true, start: '12:00', name: '' }])
+    await click('sheet-download')
+    expect(strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)).toContain('<c r="L12" t="inlineStr"><is><t xml:space="preserve">管理</t>')
+  })
+
+  it('社員の一覧を読めなくても、点呼者の時間帯は出す (選べる名前が無いだけ)', async () => {
+    h.employees.mockRejectedValue(new Error('500'))
+    await mount([book])
+    expect(all('sheet-manager-name')[0]!.findAll('option').map(o => o.text())).toEqual(['(選ばない)'])
   })
 
   it('★ 古いサーバー (印も位置も無い応答) でも表は出て、電話は下の一覧に出る', async () => {

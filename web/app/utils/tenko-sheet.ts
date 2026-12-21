@@ -13,7 +13,7 @@ import { colOf, setXlsxCell, sharedStrings, unescapeXml, xlsxCellText } from '~/
  * - ファイルとフォルダを複数登録でき、場所は IndexedDB に覚える (読み取りの許可だけを求める)
  * - 電話のほかに検知器の測定 (`~/utils/measure-rows`) の時刻も同じ列に入れる。アルコールの値は Excel に入れない
  * - 場所の欄には電話を受けた所の市区町村 (登録した市区町村は都道府県) を、検知器 (旧・新) の測定は「S」を入れ、対面①電話②・検知器使用・酒気帯びの
- *   選択肢には楕円の図形で丸を付ける (文字はそのまま)。免許証・車検証・確認事項には ✓ を入れる
+ *   選択肢には楕円の図形で丸を付ける (文字はそのまま)。点呼者は時間帯ごとに決めた運行管理者の苗字 (この PC に覚える)。免許証・車検証・確認事項には ✓ を入れる
  * - 電話・測定は、載せる日付 (`sheetDateOf`。前の日・次の日へ移せる) の点呼簿に入れる
  * - 結び付けは車両の番号だけ: Excel の A 列の先頭の数字 = デジタコの車両名の末尾の数字。社員の名前では結び付けない
  * - 1 冊に何百枚もシートが在るので、読むときは目次と、その日のシートだけを展開する
@@ -133,6 +133,36 @@ export function placeName(address: string | null | undefined, byPrefecture: read
   if (!p) return ''
   const { prefecture, municipality } = p
   return !municipality || byPrefecture.some(n => n === prefecture || municipality.startsWith(n)) ? prefecture : municipality
+}
+
+// ---------------------------------------------------------------- 点呼者の自動入力 (時間帯ごとの運行管理者)
+
+const MANAGER_SLOTS_KEY = 'tenko-sheet-manager-slots'
+/** 時間帯の数 */
+export const MANAGER_SLOT_COUNT = 4
+
+/** 時間帯 1 つ。`start` (日本時間 `HH:mm`) から次の時間帯の始まりまで。`on` で `name` (苗字) が在るときだけ埋める */
+export interface ManagerSlot { on: boolean, start: string, name: string }
+
+const emptySlot = (): ManagerSlot => ({ on: false, start: '', name: '' })
+/** 覚えた時間帯 (足りない分は空で埋めて `MANAGER_SLOT_COUNT` 個) */
+export async function loadManagerSlots(): Promise<ManagerSlot[]> {
+  const saved = await loadHandle<ManagerSlot[]>(MANAGER_SLOTS_KEY) ?? []
+  return Array.from({ length: MANAGER_SLOT_COUNT }, (_, i) => saved[i] ?? emptySlot())
+}
+export const saveManagerSlots = (slots: readonly ManagerSlot[]) => saveHandle(slots.map(s => ({ ...s })), MANAGER_SLOTS_KEY)
+
+/** 名前の苗字 (空白の前。空白が無ければ全部) */
+export const surname = (name: string) => name.trim().split(/\s+/)[0]!
+
+/**
+ * 時刻 (`HH:mm`) の点呼者。始まりの時刻が入った時間帯のうち、その時刻以前で一番遅く始まる物
+ * (どれより早ければ、一番遅く始まる物 = 前の日からの続き)。その時間帯が `on` で名前が在るときだけ、無ければ空
+ */
+export function managerAt(slots: readonly ManagerSlot[], time: string): string {
+  const timed = slots.filter(s => /^\d{2}:\d{2}$/.test(s.start)).sort((a, b) => a.start.localeCompare(b.start))
+  const slot = timed.filter(s => s.start <= time).at(-1) ?? timed.at(-1)
+  return slot?.on && slot.name ? slot.name : ''
 }
 
 // ---------------------------------------------------------------- Excel を読む
@@ -279,13 +309,15 @@ export const entryPlace = (c: TimedEntry, byPrefecture: readonly string[]) => is
  */
 interface KindColumns {
   time: string, place: string, method?: string, checks: string[], detector: string, drunk: string
+  /** 点呼者 */
+  manager: string
   /** 複数あれば 1 つ目 (一番早い物) だけを入れる */
   firstOnly?: boolean
 }
 const COLUMNS: [PhoneCallTenkoKind, KindColumns][] = [
-  ['pre', { time: 'D', place: 'E', method: 'F', checks: ['G', 'H', 'K'], detector: 'I', drunk: 'J' }],
-  ['mid', { time: 'M', place: 'N', checks: ['Q'], detector: 'O', drunk: 'P', firstOnly: true }],
-  ['post', { time: 'S', place: 'T', method: 'U', checks: ['X'], detector: 'V', drunk: 'W' }],
+  ['pre', { time: 'D', place: 'E', method: 'F', checks: ['G', 'H', 'K'], detector: 'I', drunk: 'J', manager: 'L' }],
+  ['mid', { time: 'M', place: 'N', checks: ['Q'], detector: 'O', drunk: 'P', manager: 'R', firstOnly: true }],
+  ['post', { time: 'S', place: 'T', method: 'U', checks: ['X'], detector: 'V', drunk: 'W', manager: 'Y' }],
 ]
 
 /** 検知器 (旧・新) の測定の場所の欄 (測定には住所が無い) */
@@ -300,13 +332,15 @@ interface Circle { ref: string, label: string }
  * 検知器使用・酒気帯びは点呼があれば「有」、酒気帯びは測定で検知したときだけ「有」で、ほかは「無」
  * (電話は検知器を使い、検知しなかったとして扱う)
  */
-function rowEdits(row: number, cols: KindColumns, list: readonly TimedEntry[], byPrefecture: readonly string[]) {
+function rowEdits(row: number, cols: KindColumns, list: readonly TimedEntry[], byPrefecture: readonly string[], managers: readonly ManagerSlot[]) {
   const measures = list.filter(c => isMeasure(c))
   const phones = list.filter(c => !isMeasure(c))
   const cells: (readonly [string, string])[] = [
     [`${cols.time}${row}`, list.map(callTime).join('・')],
     [`${cols.place}${row}`, [...new Set(list.map(c => isMeasure(c) ? MEASURE_PLACE : entryPlace(c, byPrefecture)).filter(Boolean))].join('・')],
     ...cols.checks.map(col => [`${col}${row}`, list.length ? '✓' : ''] as const),
+    // 点呼者は 1 つ目の点呼の時刻の時間帯
+    [`${cols.manager}${row}`, list.length ? managerAt(managers, callTime(list[0]!)) : ''],
   ]
   const circles: Circle[] = []
   const method = phones.length ? '2' : measures.length ? '1' : ''
@@ -515,12 +549,13 @@ function moveSheetParts(zip: Record<string, Uint8Array>, sheet: TenkoSheet, move
  */
 export function fillTenkoBook(
   book: TenkoBook, sheets: readonly TenkoSheet[], byKey: ReadonlyMap<string, TimedEntry[]>, byPrefecture: readonly string[] = [],
+  managers: readonly ManagerSlot[] = [],
 ): Uint8Array | null {
   const edits = sheets.map((sheet) => {
     const { rows, inserts } = planRows(sheet, byKey)
     const parts = rows.flatMap(r => COLUMNS.map(([kind, cols]) => {
       const list = callsOfKind(r.list, kind)
-      return rowEdits(r.row, cols, cols.firstOnly ? list.slice(0, 1) : list, byPrefecture)
+      return rowEdits(r.row, cols, cols.firstOnly ? list.slice(0, 1) : list, byPrefecture, managers)
     }))
     return { sheet, inserts, cells: parts.flatMap(p => p.cells), circles: parts.flatMap(p => p.circles) }
   }).filter(e => e.cells.length || e.circles.length)
