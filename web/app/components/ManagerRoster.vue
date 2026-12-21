@@ -395,8 +395,8 @@ useKioskScreen().declareReloadBlocked(() => busy.value || editing.value || selec
             <p v-if="!sections.length && !editing" class="text-xs text-gray-500" data-testid="roster-shift-empty">グループがありません。「グループを足す」で名前 (例: 平日・土日) を入れ、その下にシフトを足してください。</p>
             <div v-for="x in sections" :key="x.key" class="rounded border" data-testid="roster-group">
               <div class="px-3 py-1.5 flex items-center gap-2 bg-gray-50 border-b">
-                <span class="font-medium" data-testid="roster-group-name">{{ x.group?.name ?? 'グループなし' }}</span>
-                <span v-if="x.group" class="text-xs text-gray-500" data-testid="roster-group-order">表示順 {{ x.group.sort_order }}</span>
+                <span class="w-20 shrink-0 truncate font-medium" :title="x.group?.name ?? 'グループなし'" data-testid="roster-group-name">{{ x.group?.name ?? 'グループなし' }}</span>
+                <span v-if="x.group" class="w-14 shrink-0 text-xs text-gray-500" data-testid="roster-group-order">表示順 {{ x.group.sort_order }}</span>
                 <span class="flex-1" />
                 <template v-if="x.group">
                   <button type="button" class="px-2 py-0.5 rounded border bg-white text-xs hover:bg-gray-50 disabled:opacity-50" :disabled="busy || editing" data-testid="roster-group-edit" @click="startEditGroup(x.group)">直す</button>
@@ -407,9 +407,9 @@ useKioskScreen().declareReloadBlocked(() => busy.value || editing.value || selec
               <p v-if="!x.shifts.length" class="px-3 py-1.5 text-xs text-gray-500" data-testid="roster-group-empty">シフトがありません。「シフトを足す」で名前と時刻を入れてください。</p>
               <ul class="divide-y">
                 <li v-for="s in x.shifts" :key="s.id" class="px-3 py-1.5 flex items-center gap-2" data-testid="roster-shift">
-                  <span class="font-medium">{{ s.name }}</span>
-                  <span class="text-xs text-gray-500" data-testid="roster-shift-order-label">表示順 {{ s.sort_order }}</span>
-                  <span class="text-gray-600">{{ s.start }}〜{{ s.end }}</span>
+                  <span class="w-20 shrink-0 truncate font-medium" :title="s.name">{{ s.name }}</span>
+                  <span class="w-14 shrink-0 text-xs text-gray-500" data-testid="roster-shift-order-label">表示順 {{ s.sort_order }}</span>
+                  <span class="shrink-0 tabular-nums text-gray-600">{{ s.start }}〜{{ s.end }}</span>
                   <span v-if="isOvernight(s)" class="text-xs text-amber-700" data-testid="roster-shift-overnight">翌日まで</span>
                   <span class="flex-1" />
                   <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50 disabled:opacity-50" :disabled="busy || editing" data-testid="roster-shift-edit" @click="startEdit(s)">直す</button>
