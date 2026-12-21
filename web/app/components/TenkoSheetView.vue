@@ -8,6 +8,7 @@
  * - 測定 (`useMeasureRows`) は照合してから読む。旧検知機の PC は、照合を押すたびに読むだけで、待たない。つながらなくても、印の付いた測定は
  *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
  * - 場所の欄には電話を受けた所の市区町村を入れる。県名で書く市区町村は、この PC のブラウザに登録する
+ * - 始業・中間・終業の欄の電話・測定にも印の切り替えを出し、照合した後に外せる (印を消すと「印なし」へ移る)
  * - 電話と測定は 60 秒ごとに読み直す。日付を変えたときは、読んである Excel からその日のシートを出す
  */
 import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
@@ -275,7 +276,11 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   <td class="py-2 px-3 whitespace-pre-line">{{ r.driver }}</td>
                   <td class="py-2 px-3 whitespace-pre-line">{{ r.status }}</td>
                   <td v-for="k in KINDS" :key="k.key" class="py-2 px-3 whitespace-nowrap">
-                    <p v-for="c in callsOfKind(callsOf(r.key), k.key)" :key="c.id">{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><span v-if="placeOf(c)" class="ml-1 text-xs text-gray-500" data-testid="sheet-place">{{ placeOf(c) }}</span><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></p>
+                    <div v-for="c in callsOfKind(callsOf(r.key), k.key)" :key="c.id" class="flex items-center gap-1" data-testid="sheet-marked">
+                      <span>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><span v-if="placeOf(c)" class="ml-1 text-xs text-gray-500" data-testid="sheet-place">{{ placeOf(c) }}</span><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></span>
+                      <!-- 照合した後も、印を消して外す・付け替えられる -->
+                      <PhoneCallTenkoKinds :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
+                    </div>
                   </td>
                   <td class="py-2 px-3">
                     <div v-for="c in unmarked(callsOf(r.key))" :key="c.id" class="flex flex-wrap items-center gap-x-2 text-xs text-amber-700" data-testid="sheet-unmarked">

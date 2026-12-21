@@ -12,7 +12,7 @@ import { colOf, setXlsxCell, sharedStrings, unescapeXml, xlsxCellText } from '~/
  * - ファイルとフォルダを複数登録でき、場所は IndexedDB に覚える (読み取りの許可だけを求める)
  * - 電話のほかに検知器の測定 (`~/utils/measure-rows`) の時刻も同じ列に入れる。アルコールの値は Excel に入れない
  * - 場所の欄には電話を受けた所の市区町村 (登録した市区町村は都道府県) を入れ、対面①電話②・検知器使用・酒気帯びの
- *   選択肢には楕円の図形で丸を付ける (文字はそのまま)
+ *   選択肢には楕円の図形で丸を付ける (文字はそのまま)。免許証・車検証・確認事項には ✓ を入れる
  * - 結び付けは車両の番号だけ: Excel の A 列の先頭の数字 = デジタコの車両名の末尾の数字。社員の名前では結び付けない
  * - 1 冊に何百枚もシートが在るので、読むときは目次と、その日のシートだけを展開する
  */
@@ -169,6 +169,7 @@ export interface TenkoSheet {
 const WORKBOOK = 'xl/workbook.xml'
 const RELS = 'xl/_rels/workbook.xml.rels'
 const SHARED = 'xl/sharedStrings.xml'
+const CALC_CHAIN = 'xl/calcChain.xml'
 const FIRST_ROW = 12
 
 const attr = (tag: string, name: string) => unescapeXml(new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1] ?? '')
@@ -264,20 +265,25 @@ export const entryPlace = (c: TimedEntry, byPrefecture: readonly string[]) => is
 
 // ---------------------------------------------------------------- 時刻を入れた写し
 
-/** 点呼ごとの欄 (様式の列)。中間には対面①電話②の欄が無い */
-interface KindColumns { time: string, place: string, method?: string, detector: string, drunk: string }
+/**
+ * 点呼ごとの欄 (様式の列)。`checks` は ✓ を入れる欄 (免許証・車検証は始業だけ、確認事項は 3 つとも)。中間には対面①電話②の欄が無い。
+ * `phoneAlcohol` の点呼は、電話だけでもアルコールの欄に丸を付ける
+ */
+interface KindColumns { time: string, place: string, method?: string, checks: string[], detector: string, drunk: string, phoneAlcohol?: boolean }
 const COLUMNS: [PhoneCallTenkoKind, KindColumns][] = [
-  ['pre', { time: 'D', place: 'E', method: 'F', detector: 'I', drunk: 'J' }],
-  ['mid', { time: 'M', place: 'N', detector: 'O', drunk: 'P' }],
-  ['post', { time: 'S', place: 'T', method: 'U', detector: 'V', drunk: 'W' }],
+  ['pre', { time: 'D', place: 'E', method: 'F', checks: ['G', 'H', 'K'], detector: 'I', drunk: 'J' }],
+  ['mid', { time: 'M', place: 'N', checks: ['Q'], detector: 'O', drunk: 'P', phoneAlcohol: true }],
+  ['post', { time: 'S', place: 'T', method: 'U', checks: ['X'], detector: 'V', drunk: 'W', phoneAlcohol: true }],
 ]
 
 /** 丸を付ける選択肢 1 つ (`label` は欄の文の中の字。「1」「2」「有」「無」) */
 interface Circle { ref: string, label: string }
 
 /**
- * 1 行・1 つの点呼の欄。時刻・場所は文字で、選択肢は丸で入れる。
- * 対面①電話② は電話があれば 2、測定だけなら 1。検知器使用・酒気帯びは測定がある点呼だけ (電話からは分からない)
+ * 1 行・1 つの点呼の欄。時刻・場所・✓ は文字で、選択肢は丸で入れる。
+ * 対面①電話② は電話があれば 2、測定だけなら 1。免許証・車検証・確認事項は点呼があれば ✓。
+ * 検知器使用・酒気帯びは測定がある点呼と、中間・終業の電話 (検知器を使い、検知しなかったとして「有」「無」)。
+ * 始業の電話だけの点呼には付けない
  */
 function rowEdits(row: number, cols: KindColumns, list: readonly TimedEntry[], byPrefecture: readonly string[]) {
   const measures = list.filter(c => isMeasure(c))
@@ -285,11 +291,12 @@ function rowEdits(row: number, cols: KindColumns, list: readonly TimedEntry[], b
   const cells: (readonly [string, string])[] = [
     [`${cols.time}${row}`, list.map(callTime).join('・')],
     [`${cols.place}${row}`, [...new Set(phones.map(c => entryPlace(c, byPrefecture)).filter(Boolean))].join('・')],
+    ...cols.checks.map(col => [`${col}${row}`, list.length ? '✓' : ''] as const),
   ]
   const circles: Circle[] = []
   const method = phones.length ? '2' : measures.length ? '1' : ''
   if (cols.method && method) circles.push({ ref: `${cols.method}${row}`, label: method })
-  if (measures.length) {
+  if (measures.length || (cols.phoneAlcohol && phones.length)) {
     circles.push({ ref: `${cols.detector}${row}`, label: '有' })
     circles.push({ ref: `${cols.drunk}${row}`, label: measures.some(c => c.alert) ? '有' : '無' })
   }
@@ -377,7 +384,6 @@ function drawingOf(zip: Record<string, Uint8Array>, sheetPath: string): string {
 
 /** シートの選択肢に丸を重ねる (`xml` は文字を入れた後のシート) */
 function addCircles(zip: Record<string, Uint8Array>, sheetPath: string, xml: string, shared: string[], circles: readonly Circle[]) {
-  if (!circles.length) return
   // 欄の文に字が無ければ (手で書き換えてあるなど) 付けない
   const placed = circles.map(c => ({ c, text: xlsxCellText(xml, shared, c.ref) })).filter(p => p.text.includes(p.c.label))
   if (!placed.length) return
@@ -388,22 +394,129 @@ function addCircles(zip: Record<string, Uint8Array>, sheetPath: string, xml: str
   zip[path] = strToU8(drawing.replace('</xdr:wsDr>', `${anchors}</xdr:wsDr>`))
 }
 
+// ---------------------------------------------------------------- 運行ごとの行 (行の挿入)
+
 /**
- * 1 冊の写しに、その日のシート全部の時刻・場所と選択肢の丸を入れる。入れる欄だけを置き換え (丸は図形を足し)、書式・ほかのセル・
+ * 1 台の電話・測定 (早い順) を運行ごとに分ける。終業の後に始業が来たら、そこから次の運行。
+ * 例: 終業 00:56 → 始業 06:28 → 中間 は [終業 00:56] と [始業 06:28, 中間]。分けなければ 1 つ
+ */
+export function splitOperations<T extends TimedEntry>(list: readonly T[]): T[][] {
+  const groups: T[][] = [[]]
+  let ended = false
+  for (const c of list) {
+    const kinds = c.tenko_kinds ?? []
+    if (ended && kinds.includes('pre')) {
+      groups.push([])
+      ended = false
+    }
+    groups.at(-1)!.push(c)
+    if (kinds.includes('post')) ended = true
+  }
+  return groups
+}
+
+/** 写しの 1 行と、そこに入れる電話・測定。`copyOf` は挿入した行 (元にした行の番号) */
+interface PlannedRow { row: number, list: TimedEntry[], copyOf?: number }
+
+/**
+ * シートの行に運行を割り当てる。同じ車番の行が在れば、上の行から順に運行を 1 つずつ入れ、
+ * 行が足りなければ、その車番の最後の行のすぐ下に行を挿入する。`row` は挿入した後の行の番号
+ */
+function planRows(sheet: TenkoSheet, byKey: ReadonlyMap<string, TimedEntry[]>): { rows: PlannedRow[], inserts: Map<number, number> } {
+  const byVehicle = new Map<string, TenkoSheetRow[]>()
+  for (const r of sheet.rows) byVehicle.set(r.key, [...byVehicle.get(r.key) ?? [], r])
+  const planned: PlannedRow[] = []
+  /** 元の行の番号 → その下に挿入する行の数 */
+  const inserts = new Map<number, number>()
+  for (const [key, rows] of byVehicle) {
+    const groups = splitOperations(byKey.get(key) ?? [])
+    rows.forEach((r, i) => planned.push({ row: r.row, list: groups[i] ?? [] }))
+    const last = rows.at(-1)!.row
+    groups.slice(rows.length).forEach((list, i) => planned.push({ row: last + i + 1, list, copyOf: last }))
+    if (groups.length > rows.length) inserts.set(last, groups.length - rows.length)
+  }
+  const moved = rowMover(inserts)
+  return { rows: planned.map(p => p.copyOf ? { ...p, row: moved(p.copyOf) + p.row - p.copyOf } : { ...p, row: moved(p.row) }), inserts }
+}
+
+/** 挿入した後の行の番号 (1 始まり)。挿入した行より下の行が、その数だけ下がる */
+const rowMover = (inserts: ReadonlyMap<number, number>) => (row: number) =>
+  row + [...inserts].reduce((n, [after, count]) => after < row ? n + count : n, 0)
+
+/** 番地・範囲の文 (`A70`・`$A$1:$Y$71`・空白区切り) の行を動かす */
+const moveRefs = (text: string, move: (row: number) => number) =>
+  text.replace(/(\$?[A-Z]{1,3}\$?)(\d+)/g, (_, col: string, row: string) => `${col}${move(Number(row))}`)
+
+const MAX_COLUMN = colOf('Y')
+
+/** シートの行を挿入する。下の行の番地・結合・選択・改ページを動かし、元の行の A〜Y を写す (運行状況は空ける) */
+function insertSheetRows(xml: string, inserts: ReadonlyMap<number, number>, move: (row: number) => number): string {
+  const [head, data, tail] = xml.split(/(?=<sheetData)|(?<=<\/sheetData>)/) as [string, string, string]
+  const outside = (s: string) => s
+    .replace(/\s(ref|sqref|activeCell|topLeftCell)="([^"]*)"/g, (_, name: string, v: string) => ` ${name}="${moveRefs(v, move)}"`)
+    .replace(/<rowBreaks\b[\s\S]*?<\/rowBreaks>/, breaks => breaks.replace(/(<brk\b[^>]*?\sid=")(\d+)/g, (_, tag: string, row: string) => `${tag}${move(Number(row))}`))
+  const rowXml = (row: number) => new RegExp(`<row r="${row}"(?:\\s[^>]*)?(?:/>|>[\\s\\S]*?</row>)`).exec(data)![0]
+  const copies = new Map([...inserts].map(([after, count]) => {
+    // 運行状況は書式だけを残して空ける
+    const source = rowXml(after).replace(/<c r="([A-Z]+)\d+"(?:\s[^>]*?)?(?:\/>|>[\s\S]*?<\/c>)/g, (cell, col: string) =>
+      colOf(col) > MAX_COLUMN ? '' : col === 'C' ? `<c r="C0"${[...cell.matchAll(/\ss="\d+"/g)].map(m => m[0]).join('')}/>` : cell)
+    return [after, Array.from({ length: count }, (_, i) => source.replace(/(<row r="|<c r="[A-Z]+)\d+/g, `$1${move(after) + i + 1}`)).join('')] as const
+  }))
+  const moved = data.replace(/<row r="(\d+)"(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/row>)/g, (row, n: string) =>
+    row.replace(/(<row r="|<c r="[A-Z]+)\d+/g, `$1${move(Number(n))}`) + (copies.get(Number(n)) ?? ''))
+  return outside(head) + moved + outside(tail)
+}
+
+/** 図形の置き場 (drawing・vml) の行を動かす。番号は 0 始まり */
+function moveAnchors(xml: string, move: (row: number) => number): string {
+  const zero = (row: number) => move(row + 1) - 1
+  return xml
+    .replace(/(<xdr:row>)(\d+)(<\/xdr:row>)/g, (_, a: string, row: string, b: string) => `${a}${zero(Number(row))}${b}`)
+    .replace(/(<x:Row>)(\d+)(<\/x:Row>)/g, (_, a: string, row: string, b: string) => `${a}${zero(Number(row))}${b}`)
+    .replace(/(<x:Anchor>)([^<]*)(<\/x:Anchor>)/g, (_, a: string, v: string, b: string) =>
+      a + v.split(',').map((n, i) => i === 2 || i === 6 ? n.replace(/\d+/, d => String(zero(Number(d)))) : n).join(',') + b)
+}
+
+/** 行を挿入したシートに結ぶ図形・名前 (印刷の範囲)・計算の順の記録を直す */
+function moveSheetParts(zip: Record<string, Uint8Array>, sheet: TenkoSheet, move: (row: number) => number) {
+  const rels = zip[relsPath(sheet.path)]
+  for (const [rel] of rels ? strFromU8(rels).matchAll(/<Relationship\s[^>]*>/g) : []) {
+    if (!/\/(?:drawing|vmlDrawing)$/.test(attr(rel, 'Type'))) continue
+    const part = resolvePart(sheet.path, attr(rel, 'Target'))
+    if (zip[part]) zip[part] = strToU8(moveAnchors(strFromU8(zip[part]), move))
+  }
+  const name = sheet.name.replace(/'/g, '\'\'')
+  zip[WORKBOOK] = strToU8(strFromU8(zip[WORKBOOK]!).replace(/(<definedName\b[^>]*>)([^<]*)(<\/definedName>)/g, (all, open: string, body: string, close: string) =>
+    unescapeXml(body).includes(`'${name}'!`) || unescapeXml(body).startsWith(`${name}!`) ? open + moveRefs(body, move) + close : all))
+  // 計算の順の記録は番地で持つので、行を動かしたら捨てる (Excel が開くときに作り直す)
+  delete zip[CALC_CHAIN]
+  zip[RELS] = strToU8(strFromU8(zip[RELS]!).replace(/<Relationship\s[^>]*calcChain[^>]*>/g, ''))
+  zip[CONTENT_TYPES] = strToU8(strFromU8(zip[CONTENT_TYPES]!).replace(/<Override\s[^>]*calcChain[^>]*>/g, ''))
+}
+
+/**
+ * 1 冊の写しに、その日のシート全部の時刻・場所・✓ と選択肢の丸を入れる。1 台の運行が行より多ければ行を挿入する (`planRows`)。入れる欄だけを置き換え (丸は図形を足し)、書式・ほかのセル・
  * 図形・印刷の設定はそのまま残す。開いたときに、入れた最初のシートが出るようにする。入れる物が 1 つも無ければ null
  */
 export function fillTenkoBook(
   book: TenkoBook, sheets: readonly TenkoSheet[], byKey: ReadonlyMap<string, TimedEntry[]>, byPrefecture: readonly string[] = [],
 ): Uint8Array | null {
   const edits = sheets.map((sheet) => {
-    const parts = sheet.rows.flatMap(r => COLUMNS.map(([kind, cols]) => rowEdits(r.row, cols, callsOfKind(byKey.get(r.key) ?? [], kind), byPrefecture)))
-    return { sheet, cells: parts.flatMap(p => p.cells), circles: parts.flatMap(p => p.circles) }
+    const { rows, inserts } = planRows(sheet, byKey)
+    const parts = rows.flatMap(r => COLUMNS.map(([kind, cols]) => rowEdits(r.row, cols, callsOfKind(r.list, kind), byPrefecture)))
+    return { sheet, inserts, cells: parts.flatMap(p => p.cells), circles: parts.flatMap(p => p.circles) }
   }).filter(e => e.cells.length || e.circles.length)
   const first = edits[0]?.sheet
   if (!first) return null
   const zip = unzipSync(book.bytes)
-  for (const { sheet, cells, circles } of edits) {
-    const xml = cells.reduce((x, [ref, text]) => setXlsxCell(x, ref, text), strFromU8(zip[sheet.path]!))
+  for (const { sheet, inserts, cells, circles } of edits) {
+    let before = strFromU8(zip[sheet.path]!)
+    if (inserts.size) {
+      const move = rowMover(inserts)
+      before = insertSheetRows(before, inserts, move)
+      moveSheetParts(zip, sheet, move)
+    }
+    const xml = cells.reduce((x, [ref, text]) => setXlsxCell(x, ref, text), before)
     zip[sheet.path] = strToU8(xml)
     addCircles(zip, sheet.path, xml, book.shared, circles)
   }

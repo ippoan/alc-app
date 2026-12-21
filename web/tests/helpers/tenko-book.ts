@@ -4,11 +4,11 @@ import type { PhoneCall } from '~/types'
 /**
  * 架空の点呼記録簿を組む。`rows` は 12 行目から (A 列・B 列・C 列)。A 列が数なら数のセルにする。
  * `choices` なら各行に選択肢の欄 (対面①電話② = 「1 ・ 2」、アルコール = 「有・無」) を置く。
- * `root` は worksheet の属性、`head` は sheetData の前、`tail` は後ろ、`rowAttrs` は行の属性
+ * `root` は worksheet の属性、`head` は sheetData の前、`tail` は後ろ、`rowAttrs` は行の属性、`aa` は各行の AA 列 (様式の右の注意書き)
  */
 export interface FakeSheet {
   name: string, a3?: string, rows?: [string | number, string?, string?][], selected?: boolean, path?: string
-  choices?: boolean, root?: string, head?: string, tail?: string, rowAttrs?: string
+  choices?: boolean, root?: string, head?: string, tail?: string, rowAttrs?: string, aa?: string
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/\n/g, '&#10;')
@@ -28,7 +28,7 @@ export function fakeBook(sheets: FakeSheet[], extra: Record<string, string> = {}
         const r = 12 + n
         const choice = (cols: string, text: string) => s.choices ? [...cols].map(col => cell(`${col}${r}`, text)).join('') : ''
         return `<row r="${r}"${s.rowAttrs ?? ''}>${cell(`A${r}`, a)}${cell(`B${r}`, b)}${cell(`C${r}`, c)}<c r="D${r}" s="15"/>${choice('F', '1 ・ 2')}${choice('IJ', '有・無')}`
-          + `<c r="M${r}" s="16"/>${choice('OP', '有・無')}<c r="S${r}" s="17"/>${choice('U', '1 ・ 2')}${choice('VW', '有・無')}</row>`
+          + `<c r="M${r}" s="16"/>${choice('OP', '有・無')}<c r="S${r}" s="17"/>${choice('U', '1 ・ 2')}${choice('VW', '有・無')}${s.aa ? cell(`AA${r}`, s.aa) : ''}</row>`
       }).join('')
       + `</sheetData>${s.tail ?? ''}</worksheet>`
   })
