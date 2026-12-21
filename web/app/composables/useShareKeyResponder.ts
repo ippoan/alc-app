@@ -13,7 +13,7 @@ export const SHARE_POINTER_LOCK = 'alc-share-pointer-forwarder'
 
 /**
  * この PC の端末の鍵を、運行管理者席 → キオスク → 測定台 の順に取る (画面共有の screen-sys- の部屋に入る鍵)。
- * どれも取れなければ null。画面共有のアプリへの受け渡し (下) と、alc の画面の右下の「システム管理者に共有」
+ * どれも取れなければ null。画面共有のアプリへの受け渡し (下) と、alc の画面の右下の「画面共有 システム管理者」
  * (`ScreenShareSender to="sysadmin"`) の両方が使う
  */
 export async function getShareKey(): Promise<string | null> {

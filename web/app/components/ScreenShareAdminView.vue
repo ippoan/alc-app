@@ -304,7 +304,7 @@ onUnmounted(() => {
     <div class="rounded-lg bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-800">
       <div class="font-semibold mb-1">{{ isSysAdmin ? '画面を見せる側の操作手順' : '運行者側の操作手順' }}</div>
       <ol v-if="isSysAdmin" class="list-decimal list-inside space-y-0.5 text-blue-700" data-testid="screen-steps-sysadmin">
-        <li>alc の画面の右下の「システム管理者に共有」を押す (画面共有のアプリ <a :href="SHARE_APP_ORIGIN" target="_blank" rel="noopener" class="underline">{{ SHARE_APP_ORIGIN.replace('https://', '') }}</a> の「システム管理者に画面を見せる」でもよい)</li>
+        <li>alc の画面の右下の「画面共有 システム管理者」を押す (画面共有のアプリ <a :href="SHARE_APP_ORIGIN" target="_blank" rel="noopener" class="underline">{{ SHARE_APP_ORIGIN.replace('https://', '') }}</a> の「システム管理者に画面を見せる」でもよい)</li>
         <li>ブラウザの画面選択ダイアログで「画面全体」を選択して共有</li>
         <li>このページの一覧に表示される (届くと音とバッジで知らせる)</li>
       </ol>

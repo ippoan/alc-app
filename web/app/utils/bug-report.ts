@@ -1,0 +1,71 @@
+/**
+ * 不具合の報告を recorder の `POST /bug-report` へ送る (全画面の右下の「報告 システム管理者」`BugReportSender`)。
+ *
+ * recorder は R2 に残してシステム管理者へメールで知らせる。鍵は任意 (ログイン前の画面・鍵の無い端末からも送れる)。
+ * 鍵は ログインの鍵 → この PC の端末の鍵 (`getShareKey`) の順に取り、あれば付ける (送り主がメールに出る)。
+ */
+import { getShareKey } from '~/composables/useShareKeyResponder'
+
+/** 画像の枚数の上限 (recorder と同じ) */
+export const BUG_REPORT_MAX_IMAGES = 5
+
+/** 付ける鍵。取れなければ null (鍵なしで送る) */
+export async function bugReportToken(): Promise<string | null> {
+  const login = useAuth().accessToken.value
+  if (login) return login
+  return getShareKey().catch(() => null)
+}
+
+export interface BugReportInput {
+  text: string
+  reporter: string
+  images: Blob[]
+  path: string
+  version: string
+  userAgent: string
+}
+
+/** multipart/form-data の本文 */
+export function bugReportForm(input: BugReportInput): FormData {
+  const f = new FormData()
+  f.append('text', input.text)
+  f.append('reporter', input.reporter)
+  f.append('path', input.path)
+  f.append('version', input.version)
+  f.append('user_agent', input.userAgent)
+  input.images.slice(0, BUG_REPORT_MAX_IMAGES).forEach((img, i) => f.append('image', img, `image${i + 1}`))
+  return f
+}
+
+export type BugReportResult = { ok: true } | { ok: false, reason: string }
+
+const REASONS: Record<string, string> = {
+  rate_limited: '続けて送りすぎです。1 分ほど待ってください',
+  images_too_large: '画像が大きすぎます。枚数を減らしてください',
+  empty_text: '内容を入力してください',
+}
+
+export async function sendBugReport(recorderUrl: string, token: string | null, input: BugReportInput): Promise<BugReportResult> {
+  const headers: Record<string, string> = {}
+  if (token) headers.Authorization = `Bearer ${token}`
+  try {
+    const res = await fetch(`${recorderUrl.replace(/\/$/, '')}/bug-report`, {
+      method: 'POST',
+      headers,
+      body: bugReportForm(input),
+    })
+    if (res.ok) return { ok: true }
+    const body = (await res.json().catch(() => ({}))) as { error?: unknown }
+    const code = typeof body.error === 'string' ? body.error : `HTTP ${res.status}`
+    return { ok: false, reason: REASONS[code] ?? code }
+  }
+  catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** 貼り付け (Ctrl+V) の中の画像を取り出す */
+export function imagesFromClipboard(data: DataTransfer | null): File[] {
+  if (!data) return []
+  return Array.from(data.files).filter(f => f.type.startsWith('image/'))
+}

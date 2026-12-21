@@ -105,6 +105,7 @@ import {
 import { DEVICE_SCREENSHOT_MAX_BYTES, parseScreenshotRequest, storeDeviceScreenshot } from "./device-screenshot";
 import { type AuthRpc, DEVICE_LOG_BUTTON_REASON, notifyDeviceUpload, scheduleNotify } from "./device-upload-notify";
 import { hubStub } from "./hub-stub";
+import { notifyBugReportByEmail, parseBugReport, senderFromIntrospect, storeBugReport } from "./bug-report";
 
 export { RecorderHub } from "./recorder-hub";
 import { isOtaDeviceId, WATCH_SUBPROTOCOL } from "./recorder-hub";
@@ -137,6 +138,11 @@ export interface Env {
    * (接続は受ける。Refs ippoan/alc-cam#2)。全台のファームが証明を送るようになってから立てる。既定は無し
    */
   REQUIRE_MACHINE_TOKEN?: string;
+  /**
+   * 不具合の報告 (`POST /bug-report`) の回数制限 (Workers Rate Limiting binding)。
+   * 鍵が通れば送り主ごと、通らなければ送り元の IP ごとに数える。無ければ制限しない
+   */
+  BUG_REPORT_LIMIT?: RateLimit;
 }
 
 function json(data: unknown, status = 200): Response {
@@ -465,6 +471,40 @@ async function handleDeviceScreenshotPost(request: Request, env: Env, url: URL, 
   }
 }
 
+/**
+ * POST /bug-report — 不具合の報告 (文字と画面の写し) を R2 に残し、システム管理者へメールで知らせる (`bug-report.ts`)。
+ * 鍵は任意 (ログイン前の画面からも送れる)。鍵があれば introspect して送り主を本文に書く。
+ * 本文は multipart/form-data (`text` 必須・`image` 0〜5 枚・`path` / `version` / `user_agent` / `reporter`)
+ */
+async function handleBugReportPost(request: Request, env: Env, url: URL): Promise<Response> {
+  const token = bearerToken(request.headers.get("Authorization"));
+  let introspect = null;
+  if (token) {
+    const sharedSecret = await resolveSecret(env.INTERNAL_SHARED_SECRET);
+    if (sharedSecret) introspect = await introspectToken(env.AUTH_WORKER, sharedSecret, token, url.origin);
+  }
+  const sender = senderFromIntrospect(introspect);
+  if (env.BUG_REPORT_LIMIT) {
+    const key = sender.sub
+      ? `sub:${sender.tenantId}:${sender.sub}`
+      : `ip:${request.headers.get("CF-Connecting-IP") ?? "unknown"}`;
+    const { success } = await env.BUG_REPORT_LIMIT.limit({ key });
+    if (!success) return json({ error: "rate_limited" }, 429);
+  }
+  const parsed = await parseBugReport(request);
+  if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+  const receivedAtMs = Date.now();
+  let prefix: string;
+  try {
+    prefix = await storeBugReport(env.CRASH_LOGS, parsed.report, sender, receivedAtMs);
+  } catch (e) {
+    console.log(`[bug_report] R2 put failed tenant=${sender.tenantId ?? "anonymous"}`, e);
+    return json({ error: "storage_error" }, 502);
+  }
+  const mailed = await notifyBugReportByEmail(env, parsed.report, sender, prefix, receivedAtMs);
+  return json({ stored: prefix, mailed });
+}
+
 /** POST /measurements 1 リクエストの item 数上限 (WS の 64KB message 上限に相当する暴走ガード)。 */
 const MAX_BATCH_ITEMS = 100;
 
@@ -583,6 +623,15 @@ export default {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
       if (request.method === "POST") {
         const res = await handleDeviceScreenshotPost(request, env, url, ctx);
+        for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+        return res;
+      }
+    }
+    if (url.pathname === "/bug-report") {
+      const cors = deviceLogCorsHeaders(request.headers.get("Origin"));
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+      if (request.method === "POST") {
+        const res = await handleBugReportPost(request, env, url);
         for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
         return res;
       }

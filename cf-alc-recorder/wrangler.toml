@@ -102,6 +102,12 @@ bucket_name = "alc-battery-history"
 name = "CRASH_EMAIL"
 destination_address = "m.tama.ramu@gmail.com"
 
+# 不具合の報告 (POST /bug-report) の回数制限。送り主 (鍵なしは IP) ごとに 1 分 5 回
+[[ratelimits]]
+name = "BUG_REPORT_LIMIT"
+namespace_id = "7311"
+simple = { limit = 5, period = 60 }
+
 [vars]
 NOTIFY_EMAIL_FROM = "alc-crash@mtamaramu.com"
 NOTIFY_EMAIL_TO = "m.tama.ramu@gmail.com"
@@ -158,6 +164,11 @@ bucket_name = "alc-battery-history"
 [[env.staging.send_email]]
 name = "CRASH_EMAIL"
 destination_address = "m.tama.ramu@gmail.com"
+
+[[env.staging.ratelimits]]
+name = "BUG_REPORT_LIMIT"
+namespace_id = "7312"
+simple = { limit = 5, period = 60 }
 
 [env.staging.vars]
 NOTIFY_EMAIL_FROM = "alc-crash@mtamaramu.com"
