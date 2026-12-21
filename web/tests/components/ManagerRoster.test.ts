@@ -93,9 +93,12 @@ describe('ManagerRoster', () => {
     expect(h.roster.mock.calls).toEqual([['o1', '2026-12-01', '2026-12-31']])
     expect(groupNames()).toEqual(['平日', '土日'])
     expect(all('roster-group').map(g => g.findAll('[data-testid="roster-shift"]').map(r => r.text()))).toEqual([
-      ['A08:00〜17:00直す消す', 'B17:00〜08:00翌日まで直す消す'],
-      ['E09:00〜18:00直す消す'],
+      ['A表示順 108:00〜17:00直す消す', 'B表示順 217:00〜08:00翌日まで直す消す'],
+      ['E表示順 309:00〜18:00直す消す'],
     ])
+    // グループの見出しとシフトの行に表示順を出す
+    expect(all('roster-group-order').map(g => g.text())).toEqual(['表示順 1', '表示順 2'])
+    expect(all('roster-shift-order-label').map(r => r.text())).toEqual(['表示順 1', '表示順 2', '表示順 3'])
     // グループなしのシフトが無ければ「グループなし」の見出しは出さない
     expect(all('roster-group-edit')).toHaveLength(2)
     expect(all('roster-group-empty')).toHaveLength(0)
@@ -110,6 +113,9 @@ describe('ManagerRoster', () => {
     await mount()
     expect(groupNames()).toEqual(['平日', '土日', 'グループなし'])
     expect(all('roster-group')[2]!.findAll('[data-testid="roster-shift"]').map(r => r.find('span').text())).toEqual(['N'])
+    // グループなしの見出しには表示順を出さない (シフトの行には出す)
+    expect(all('roster-group')[2]!.findAll('[data-testid="roster-group-order"]')).toHaveLength(0)
+    expect(all('roster-group')[2]!.find('[data-testid="roster-shift-order-label"]').text()).toBe('表示順 4')
     expect(all('roster-group-edit')).toHaveLength(2)
     expect(all('roster-group-delete')).toHaveLength(2)
     expect(all('roster-shift-add')).toHaveLength(3)

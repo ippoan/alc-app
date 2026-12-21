@@ -299,24 +299,22 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           <input :value="date" type="date" class="rounded border px-2 py-1" :disabled="!!busy" data-testid="sheet-date" @change="setDate(($event.target as HTMLInputElement).value)">
           <button class="px-2 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-next" @click="date = shiftJstDate(date, 1)">次の日</button>
           <button class="px-4 py-1.5 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="!!busy || !sources.length" data-testid="sheet-check" @click="check(false)">照合</button>
+          <label class="flex items-center gap-1">この PC の営業所
+            <select :value="managerSetting.office_id" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-office" @change="saveSetting({ office_id: ($event.target as HTMLSelectElement).value })">
+              <option value="">(選ばない)</option>
+              <option v-if="managerSetting.office_id && !offices.some(o => o.id === managerSetting.office_id)" :value="managerSetting.office_id">(一覧にない営業所)</option>
+              <option v-for="o in offices" :key="o.id" :value="o.id">{{ officeLabel(o) }}</option>
+            </select>
+          </label>
+          <label class="flex items-center gap-1"><input type="checkbox" :checked="managerSetting.on" :disabled="!!busy" data-testid="sheet-manager-on" @change="saveSetting({ on: ($event.target as HTMLInputElement).checked })">点呼者を入れる</label>
+          <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50" data-testid="sheet-manager-roster-open" @click="showRoster = true">勤務割</button>
+          <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50" data-testid="sheet-manager-short-open" @click="showShortNames = true">運行管理者の略称</button>
           <button class="px-4 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50" :disabled="!!busy || !sources.length" data-testid="sheet-download" @click="check(true)">照合してダウンロード</button>
           <span v-if="busy" class="text-gray-500" data-testid="sheet-busy">{{ busy }}</span>
         </div>
         <p class="text-xs text-gray-500">ファイルが 2 つ以上あると、ブラウザが複数のダウンロードの許可を聞くことがあります。「許可」を押してください。</p>
         <div class="border-t pt-3 space-y-2" data-testid="sheet-managers">
           <p class="text-xs text-gray-500">「点呼者を入れる」にチェックがあると、点呼者の欄に、この PC の営業所の勤務割から、点呼の時刻に当たるシフトの運行管理者の略称が入ります。略称が無い人は苗字が入ります。勤務割が無い時刻は空です。</p>
-          <div class="flex flex-wrap items-center gap-2">
-            <label class="flex items-center gap-1">この PC の営業所
-              <select :value="managerSetting.office_id" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-office" @change="saveSetting({ office_id: ($event.target as HTMLSelectElement).value })">
-                <option value="">(選ばない)</option>
-                <option v-if="managerSetting.office_id && !offices.some(o => o.id === managerSetting.office_id)" :value="managerSetting.office_id">(一覧にない営業所)</option>
-                <option v-for="o in offices" :key="o.id" :value="o.id">{{ officeLabel(o) }}</option>
-              </select>
-            </label>
-            <label class="flex items-center gap-1"><input type="checkbox" :checked="managerSetting.on" :disabled="!!busy" data-testid="sheet-manager-on" @change="saveSetting({ on: ($event.target as HTMLInputElement).checked })">点呼者を入れる</label>
-            <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50" data-testid="sheet-manager-roster-open" @click="showRoster = true">勤務割</button>
-            <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50" data-testid="sheet-manager-short-open" @click="showShortNames = true">運行管理者の略称</button>
-          </div>
           <p v-if="officesError" class="text-xs text-red-600" data-testid="sheet-offices-error">営業所の一覧を読めませんでした</p>
           <p v-if="managerSetting.on && !managerSetting.office_id" class="text-xs text-amber-700" data-testid="sheet-manager-no-office">この PC の営業所を選ぶと、点呼者が入ります</p>
           <p v-if="rosterError" class="text-xs text-red-600" data-testid="sheet-roster-error">勤務割を読めませんでした (点呼者は空で出しました)</p>

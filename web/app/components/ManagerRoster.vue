@@ -295,6 +295,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value || editing.value || selec
             <div v-for="x in sections" :key="x.key" class="rounded border" data-testid="roster-group">
               <div class="px-3 py-1.5 flex items-center gap-2 bg-gray-50 border-b">
                 <span class="font-medium" data-testid="roster-group-name">{{ x.group?.name ?? 'グループなし' }}</span>
+                <span v-if="x.group" class="text-xs text-gray-500" data-testid="roster-group-order">表示順 {{ x.group.sort_order }}</span>
                 <span class="flex-1" />
                 <template v-if="x.group">
                   <button type="button" class="px-2 py-0.5 rounded border bg-white text-xs hover:bg-gray-50 disabled:opacity-50" :disabled="busy || editing" data-testid="roster-group-edit" @click="startEditGroup(x.group)">直す</button>
@@ -306,6 +307,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value || editing.value || selec
               <ul class="divide-y">
                 <li v-for="s in x.shifts" :key="s.id" class="px-3 py-1.5 flex items-center gap-2" data-testid="roster-shift">
                   <span class="font-medium">{{ s.name }}</span>
+                  <span class="text-xs text-gray-500" data-testid="roster-shift-order-label">表示順 {{ s.sort_order }}</span>
                   <span class="text-gray-600">{{ s.start }}〜{{ s.end }}</span>
                   <span v-if="isOvernight(s)" class="text-xs text-amber-700" data-testid="roster-shift-overnight">翌日まで</span>
                   <span class="flex-1" />
@@ -316,7 +318,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value || editing.value || selec
             </div>
             <form v-if="groupDraft" class="flex flex-wrap items-center gap-2 rounded border bg-gray-50 p-2" data-testid="roster-group-form" @submit.prevent="saveGroupDraft">
               <label class="flex items-center gap-1">グループの名前 <input v-model="groupDraft.name" maxlength="20" placeholder="例: 平日" class="w-28 rounded border px-2 py-0.5" data-testid="roster-group-form-name"></label>
-              <label class="flex items-center gap-1">並び順 <input v-model.number="groupDraft.sort_order" type="number" min="0" class="w-16 rounded border px-2 py-0.5" data-testid="roster-group-form-order"></label>
+              <label class="flex items-center gap-1">表示順 <input v-model.number="groupDraft.sort_order" type="number" min="0" class="w-16 rounded border px-2 py-0.5" data-testid="roster-group-form-order"></label>
               <button type="submit" class="px-3 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50" :disabled="busy || !groupDraft.name.trim()" data-testid="roster-group-form-save">保存</button>
               <button type="button" class="px-3 py-0.5 rounded border" data-testid="roster-group-form-cancel" @click="groupDraft = null">やめる</button>
             </form>
@@ -331,7 +333,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value || editing.value || selec
               <label class="flex items-center gap-1">始まり <input v-model="draft.start" type="time" class="rounded border px-2 py-0.5" data-testid="roster-shift-start"></label>
               <label class="flex items-center gap-1">終わり <input v-model="draft.end" type="time" class="rounded border px-2 py-0.5" data-testid="roster-shift-end"></label>
               <span v-if="draft.start && draft.end && isOvernight(draft)" class="text-xs text-amber-700" data-testid="roster-shift-form-overnight">翌日まで</span>
-              <label class="flex items-center gap-1">並び順 <input v-model.number="draft.sort_order" type="number" min="0" class="w-16 rounded border px-2 py-0.5" data-testid="roster-shift-order"></label>
+              <label class="flex items-center gap-1">表示順 <input v-model.number="draft.sort_order" type="number" min="0" class="w-16 rounded border px-2 py-0.5" data-testid="roster-shift-order"></label>
               <button type="submit" class="px-3 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50" :disabled="busy || !draft.name.trim() || !draft.start || !draft.end" data-testid="roster-shift-save">保存</button>
               <button type="button" class="px-3 py-0.5 rounded border" data-testid="roster-shift-cancel" @click="draft = null">やめる</button>
             </form>
