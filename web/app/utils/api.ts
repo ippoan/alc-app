@@ -40,8 +40,8 @@ import type { TestCallSeat } from '~/utils/test-call-stream'
 import type { DeviceKeyStatus } from '~/utils/device-key-status'
 import type { FilingKind, FilingSettings } from '~/utils/tenko-forms'
 import type { PunchCardKind } from '~/utils/card-kind'
-import type { PrintDoc, PrintDocKind, PrinterSides } from '~/utils/print-docs'
-import { toPrinterSides } from '~/utils/print-docs'
+import type { PrintDoc, PrintDocKind, PrinterProtocol, PrinterSides } from '~/utils/print-docs'
+import { toPrinterProtocol, toPrinterSides } from '~/utils/print-docs'
 import { createAuthFetch } from '@ippoan/auth-client'
 import {
   withTimeout, asTimeoutError, fetchWithTimeout, UPLOAD_FETCH_TIMEOUT_MS,
@@ -2604,15 +2604,16 @@ export async function fetchPrintDocPdf(unkoNo: string, kind: PrintDocKind, scope
  * この端末のプリンターの宛先 (未設定は null)。auth-worker (`/device-data-proxy/api/device/printer`) が
  * **送ってきた鍵の端末の記録**から返すので、管理者ログインがあっても**キオスクの鍵だけ**で送る
  */
-export async function getDevicePrinter(): Promise<{ printer: string | null, sides: PrinterSides, fit: boolean, auto: boolean }> {
+export async function getDevicePrinter(): Promise<{ printer: string | null, sides: PrinterSides, fit: boolean, auto: boolean, protocol: PrinterProtocol }> {
   const jwt = await getKioskDeviceJwt?.()
   if (!jwt) throw new Error('端末の登録が必要です')
   // cookie を送らない: 管理者ログインの cookie が残った PC でも、proxy が鍵の経路 (`/device-data-proxy`) へ振るように
   // (cookie があると `/alc-proxy` へ行き、この口は無い)
-  const res = await proxyRequest<{ printer?: string | null, sides?: unknown, fit?: unknown, auto?: unknown }>('/api/device/printer', jwt, { method: 'GET', credentials: 'omit' })
+  const res = await proxyRequest<{ printer?: string | null, sides?: unknown, fit?: unknown, auto?: unknown, protocol?: unknown }>('/api/device/printer', jwt, { method: 'GET', credentials: 'omit' })
   // 用紙に合わせて縮小: 未設定 (欄が無い) は縮小する
   // 自動印刷: 未設定 (欄が無い) は刷らない
-  return { printer: res.printer ?? null, sides: toPrinterSides(res.sides), fit: res.fit !== false, auto: res.auto === true }
+  // 送り方: 未設定 (欄が無い・古い auth-worker) は IPP
+  return { printer: res.printer ?? null, sides: toPrinterSides(res.sides), fit: res.fit !== false, auto: res.auto === true, protocol: toPrinterProtocol(res.protocol) }
 }
 
 /** 管理画面「プリンター」の 1 行 (用途 kiosk の失効していない鍵) */
@@ -2626,6 +2627,8 @@ export interface DevicePrinter {
   fit: boolean
   /** 通常点呼の画面で新しい運行を自動で印刷する (未設定は false) */
   auto: boolean
+  /** プリンターへの送り方 (未設定は IPP) */
+  protocol: PrinterProtocol
 }
 
 /** 端末ごとのプリンターの宛先の一覧 (管理者だけ。`server/api/device-printers.get.ts` が auth-worker の鍵の一覧を中継する) */
@@ -2637,15 +2640,15 @@ export async function listDevicePrinters(): Promise<DevicePrinter[]> {
 }
 
 /**
- * 端末のプリンターの宛先 (`null` で外す)・片面・両面・用紙に合わせて縮小するか・自動印刷を保存する。
+ * 端末のプリンターの宛先 (`null` で外す)・片面・両面・用紙に合わせて縮小するか・自動印刷・送り方 (IPP / LPR) を保存する。
  * 宛先が規則に合わなければ 400 `invalid_printer`、片面・両面が 3 値でなければ 400 `invalid_sides`
  */
-export async function saveDevicePrinter(deviceId: string, printer: string | null, sides: PrinterSides, fit: boolean, auto: boolean): Promise<void> {
+export async function saveDevicePrinter(deviceId: string, printer: string | null, sides: PrinterSides, fit: boolean, auto: boolean, protocol: PrinterProtocol): Promise<void> {
   const jwt = getAccessToken?.()
   if (!jwt) throw new Error('ログインが必要です')
   await bearerRequest<unknown>('/api/device-printers', jwt, {
     method: 'POST',
-    body: JSON.stringify({ device_id: deviceId, printer, sides, fit, auto }),
+    body: JSON.stringify({ device_id: deviceId, printer, sides, fit, auto, protocol }),
   })
 }
 

@@ -5,7 +5,7 @@
  * 宛先の規則は auth-worker と同じ (`normalizePrinterAddress`)。保存前に画面でも弾き、サーバーの 400 も出す。
  *
  * テスト印刷: 取得済みの運行 (営業所で絞らず全車両・直近 7 日) から書類を 1 つ選び、行の「テスト印刷」で
- * その端末の**保存済み**の設定 (宛先・片面両面・縮小) のまま、**いま開いている PC の**拠点カメラ拡張へ送る。
+ * その端末の**保存済み**の設定 (宛先・片面両面・縮小・送り方) のまま、**いま開いている PC の**拠点カメラ拡張へ送る。
  * 送り方は通常点呼の表と同じ (`sendPrintDoc`)。一覧と PDF は管理者の JWT で読む。
  * 結果 (失敗は止まった段・生の理由・宛先) は直近 {@link TEST_HISTORY_MAX} 件を画面に残す。
  *
@@ -18,7 +18,8 @@ import { formatJst } from '~/utils/cam-clips'
 import { KIOSK_OP_MIN_VERSION, KIOSK_PAGE_UPDATE_OP, kioskVersionAtLeast } from '~/utils/kiosk-remote'
 import { runRemotePrint } from '~/utils/remote-print'
 import {
-  INVALID_PRINTER_MESSAGE, normalizePrinterAddress, PRINT_DOC_LABELS, PRINTER_SIDES, PRINTER_SIDES_LABELS, type PrintDoc, type PrintDocKind, type PrinterSides,
+  INVALID_PRINTER_MESSAGE, LPR_NOTE, normalizePrinterAddress, PRINT_DOC_LABELS, PRINTER_PROTOCOL_LABELS, PRINTER_PROTOCOLS, PRINTER_SIDES, PRINTER_SIDES_LABELS,
+  type PrintDoc, type PrintDocKind, type PrinterProtocol, type PrinterSides,
 } from '~/utils/print-docs'
 import { sendPrintDoc } from '~/utils/print-send'
 
@@ -38,6 +39,8 @@ const sidesInputs = reactive<Record<string, PrinterSides>>({})
 const fitInputs = reactive<Record<string, boolean>>({})
 /** 自動印刷 (端末 ID → 値) */
 const autoInputs = reactive<Record<string, boolean>>({})
+/** 送り方 (端末 ID → 値) */
+const protocolInputs = reactive<Record<string, PrinterProtocol>>({})
 const rowMessage = reactive<Record<string, { ok: boolean, text: string }>>({})
 const saving = ref<string | null>(null)
 const loading = ref(false)
@@ -122,7 +125,7 @@ async function testPrint(d: DevicePrinter, where: 'here' | 'remote') {
   const doc = testDoc.value!
   testing.value = `${where}:${d.device_id}`
   const kind = testKind.value
-  const target = { printer: d.printer, sides: d.sides, fit: d.fit }
+  const target = { printer: d.printer, sides: d.sides, fit: d.fit, protocol: d.protocol }
   const { ok, text } = where === 'remote'
     ? await runRemotePrint(d.device_id, doc, kind)
     : await sendPrintDoc(async () => target, doc, kind, 'admin')
@@ -155,6 +158,7 @@ async function load() {
       sidesInputs[d.device_id] = d.sides
       fitInputs[d.device_id] = d.fit
       autoInputs[d.device_id] = d.auto
+      protocolInputs[d.device_id] = d.protocol
     }
   }
   catch (e) {
@@ -175,11 +179,13 @@ async function save(d: DevicePrinter) {
     const sides = sidesInputs[d.device_id]!
     const fit = fitInputs[d.device_id]!
     const auto = autoInputs[d.device_id]!
-    await saveDevicePrinter(d.device_id, printer, sides, fit, auto)
+    const protocol = protocolInputs[d.device_id]!
+    await saveDevicePrinter(d.device_id, printer, sides, fit, auto, protocol)
     d.printer = printer
     d.sides = sides
     d.fit = fit
     d.auto = auto
+    d.protocol = protocol
     inputs[d.device_id] = printer ?? ''
     rowMessage[d.device_id] = { ok: true, text: printer ? '保存しました' : 'プリンターを外しました' }
   }
@@ -203,7 +209,7 @@ onMounted(reload)
     </div>
     <p class="text-sm text-gray-600">
       通常点呼の画面の「日報」「ETC」ボタンで印刷するプリンターを、点呼端末ごとに入れます。
-      プリンターの IP アドレス (例: 192.168.1.20)・片面・両面・用紙に合わせて縮小するか・自動で印刷するかを選んで「保存」を押してください。IP アドレスを空にして保存すると外れます。
+      プリンターの IP アドレス (例: 192.168.1.20)・片面・両面・用紙に合わせて縮小するか・自動で印刷するか・送り方を選んで「保存」を押してください。IP アドレスを空にして保存すると外れます。
     </p>
 
     <p v-if="loadError" class="text-sm text-red-600" role="alert" data-testid="device-printers-error">{{ loadError }}</p>
@@ -251,6 +257,7 @@ onMounted(reload)
             <th class="px-2 py-1">片面・両面</th>
             <th class="px-2 py-1">用紙に合わせて縮小</th>
             <th class="px-2 py-1" title="通常点呼の画面で、新しく読み取った運行を自動で印刷します">自動印刷</th>
+            <th class="px-2 py-1">送り方</th>
             <th class="px-2 py-1" />
           </tr>
         </thead>
@@ -292,6 +299,12 @@ onMounted(reload)
                 <input v-model="autoInputs[d.device_id]" type="checkbox" data-testid="device-printers-auto">
                 自動で印刷
               </label>
+            </td>
+            <td class="px-2 py-1">
+              <select v-model="protocolInputs[d.device_id]" class="border rounded px-2 py-1" data-testid="device-printers-protocol">
+                <option v-for="p in PRINTER_PROTOCOLS" :key="p" :value="p">{{ PRINTER_PROTOCOL_LABELS[p] }}</option>
+              </select>
+              <p v-if="protocolInputs[d.device_id] === 'lpr'" class="text-xs mt-1 text-gray-600" data-testid="device-printers-lpr-note">{{ LPR_NOTE }}</p>
             </td>
             <td class="px-2 py-1">
               <button

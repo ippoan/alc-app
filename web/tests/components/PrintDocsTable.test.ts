@@ -51,7 +51,7 @@ beforeEach(() => {
   api.getDeviceVehicles.mockResolvedValue(VEHICLES)
   api.listRecentPrintDocs.mockResolvedValue(DOCS)
   api.fetchPrintDocPdf.mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46]))
-  api.getDevicePrinter.mockResolvedValue({ printer: '192.168.1.20:631', sides: 'two-sided-long-edge', fit: false })
+  api.getDevicePrinter.mockResolvedValue({ printer: '192.168.1.20:631', sides: 'two-sided-long-edge', fit: false, protocol: 'lpr' })
   ext.extensionSendMessage.mockReturnValue(() => {})
   ext.askExtension.mockResolvedValue({ kind: 'reply', reply: { ok: true } })
 })
@@ -205,7 +205,7 @@ describe('印刷', () => {
     await flushPromises()
     expect(api.fetchPrintDocPdf).toHaveBeenCalledWith('11', 'etc', 'default')
     expect(ext.askExtension).toHaveBeenCalledWith({
-      type: 'print_pdf', printer: '192.168.1.20:631', sides: 'two-sided-long-edge', fit: false, pdf_base64: 'JVBERg==', job_name: 'ETC利用明細書 佐賀100あ6572',
+      type: 'print_pdf', printer: '192.168.1.20:631', sides: 'two-sided-long-edge', fit: false, protocol: 'lpr', pdf_base64: 'JVBERg==', job_name: 'ETC利用明細書 佐賀100あ6572',
     }, 60_000)
     expect(w.find(t('etc')).text()).toBe('送信中…')
     expect(w.findAll('button').every(b => b.attributes('disabled') !== undefined)).toBe(true)
@@ -227,7 +227,7 @@ describe('印刷', () => {
   })
 
   it('プリンターが未設定なら PDF を取らずに案内', async () => {
-    api.getDevicePrinter.mockResolvedValue({ printer: null, sides: 'one-sided', fit: true })
+    api.getDevicePrinter.mockResolvedValue({ printer: null, sides: 'one-sided', fit: true, protocol: 'ipp' })
     const w = await mountIt()
     await w.find(t('daily')).trigger('click')
     await flushPromises()
@@ -271,7 +271,7 @@ describe('自動印刷', () => {
     at('32', '佐賀100い1', '2026-12-21T09:40:00+09:00', ['daily']),
     at('33', '佐賀100あ6572', '2026-12-21T09:20:00+09:00', ['etc']),
   ]
-  const AUTO = { printer: '192.168.1.20:631', sides: 'one-sided', fit: true, auto: true }
+  const AUTO = { printer: '192.168.1.20:631', sides: 'one-sided', fit: true, auto: true, protocol: 'ipp' }
   const printedJobs = () => ext.askExtension.mock.calls.map(c => (c[0] as { job_name: string }).job_name)
   const store = () => Object.keys(JSON.parse(localStorage.getItem('print-docs-auto-printed') ?? '{}')).sort()
   const reload = async () => {

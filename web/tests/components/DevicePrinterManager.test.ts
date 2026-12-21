@@ -20,8 +20,8 @@ vi.mock('~/utils/alc-cam-extension', async importOriginal => ({
 
 const t = (id: string) => `[data-testid="device-printers-${id}"]`
 const DEVICES = [
-  { device_id: 'alarm:abcdef0123456789', label: '本社の機体', printer: '192.168.1.20:631', sides: 'two-sided-short-edge', fit: false, auto: true },
-  { device_id: 'alarm:9876543210fedcba', label: null, printer: null, sides: 'one-sided', fit: true, auto: false },
+  { device_id: 'alarm:abcdef0123456789', label: '本社の機体', printer: '192.168.1.20:631', sides: 'two-sided-short-edge', fit: false, auto: true, protocol: 'lpr' },
+  { device_id: 'alarm:9876543210fedcba', label: null, printer: null, sides: 'one-sided', fit: true, auto: false, protocol: 'ipp' },
 ]
 
 const doc = (unko_no: string, registration_number: string | null, kinds: PrintDoc['kinds']): PrintDoc => ({
@@ -64,6 +64,11 @@ describe('DevicePrinterManager', () => {
     expect(sides[1]!.findAll('option').map(o => o.text())).toEqual(['片面', '両面 (長辺とじ)', '両面 (短辺とじ)'])
     expect(w.findAll(t('fit')).map(c => (c.element as HTMLInputElement).checked)).toEqual([false, true])
     expect(w.findAll(t('auto')).map(c => (c.element as HTMLInputElement).checked)).toEqual([true, false])
+    const protocols = w.findAll(t('protocol'))
+    expect(protocols.map(p => (p.element as HTMLSelectElement).value)).toEqual(['lpr', 'ipp'])
+    expect(protocols[1]!.findAll('option').map(o => o.text())).toEqual(['IPP', 'LPR (Canon のダイレクトプリント向け)'])
+    // LPR の行にだけ注意を出す
+    expect(w.findAll(t('lpr-note')).map(n => n.text())).toEqual(['LPR では片面・両面と縮小は送れません (プリンターの既定)'])
   })
 
   it('★ 入れた宛先を正規形で保存し、欄も正規形にする。送信中はボタンを止める', async () => {
@@ -74,8 +79,10 @@ describe('DevicePrinterManager', () => {
     await w.findAll(t('sides'))[1]!.setValue('two-sided-long-edge')
     await w.findAll(t('fit'))[1]!.setValue(false)
     await w.findAll(t('auto'))[1]!.setValue(true)
+    await w.findAll(t('protocol'))[1]!.setValue('lpr')
+    expect(w.findAll(t('lpr-note'))).toHaveLength(2)
     await w.findAll(t('save'))[1]!.trigger('click')
-    expect(api.saveDevicePrinter).toHaveBeenCalledWith('alarm:9876543210fedcba', '10.0.0.5:631', 'two-sided-long-edge', false, true)
+    expect(api.saveDevicePrinter).toHaveBeenCalledWith('alarm:9876543210fedcba', '10.0.0.5:631', 'two-sided-long-edge', false, true, 'lpr')
     expect(w.findAll(t('save')).every(b => b.attributes('disabled') !== undefined)).toBe(true)
     done()
     await flushPromises()
@@ -88,7 +95,7 @@ describe('DevicePrinterManager', () => {
     await w.findAll(t('input'))[0]!.setValue('')
     await w.findAll(t('input'))[0]!.trigger('keydown.enter')
     await flushPromises()
-    expect(api.saveDevicePrinter).toHaveBeenCalledWith('alarm:abcdef0123456789', null, 'two-sided-short-edge', false, true)
+    expect(api.saveDevicePrinter).toHaveBeenCalledWith('alarm:abcdef0123456789', null, 'two-sided-short-edge', false, true, 'lpr')
     expect(w.find(t('message')).text()).toBe('プリンターを外しました')
   })
 
@@ -154,7 +161,7 @@ describe('テスト印刷', () => {
     await flushPromises()
     expect(api.fetchPrintDocPdf).toHaveBeenCalledWith('21', 'etc', 'admin')
     expect(ext.askExtension).toHaveBeenCalledWith({
-      type: 'print_pdf', printer: '192.168.1.20:631', sides: 'two-sided-short-edge', fit: false, pdf_base64: 'JVBERg==', job_name: 'ETC利用明細書 佐賀100あ6572',
+      type: 'print_pdf', printer: '192.168.1.20:631', sides: 'two-sided-short-edge', fit: false, protocol: 'lpr', pdf_base64: 'JVBERg==', job_name: 'ETC利用明細書 佐賀100あ6572',
     }, 60_000)
     expect(w.findAll(t('test-print'))[0]!.text()).toBe('送信中…')
     expect(w.findAll(t('remote-print'))[0]!.attributes('disabled')).toBeDefined()
@@ -232,8 +239,8 @@ describe('テスト印刷', () => {
   it('★ 拠点の画面が古い・版が分からない・プリンター未設定の行は拠点 PC で刷らせない', async () => {
     api.listDevicePrinters.mockResolvedValue([
       ...DEVICES.map(d => ({ ...d })),
-      { device_id: 'alarm:1111111111111111', label: '大阪', printer: '10.0.0.9:631', sides: 'one-sided', fit: true, auto: false },
-      { device_id: 'alarm:9876543210fedcbb', label: '古い', printer: '10.0.0.8:631', sides: 'one-sided', fit: true, auto: false },
+      { device_id: 'alarm:1111111111111111', label: '大阪', printer: '10.0.0.9:631', sides: 'one-sided', fit: true, auto: false, protocol: 'ipp' },
+      { device_id: 'alarm:9876543210fedcbb', label: '古い', printer: '10.0.0.8:631', sides: 'one-sided', fit: true, auto: false, protocol: 'ipp' },
     ])
     api.listFirmwareDevices.mockResolvedValue({ devices: [
       { device_id: 'alarm-abcdef0123456789', app_version: 'v0.0.980' },
