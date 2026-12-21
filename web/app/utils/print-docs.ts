@@ -118,6 +118,27 @@ export function toPrinterSides(value: unknown): PrinterSides {
   return PRINTER_SIDES.find(s => s === value) ?? 'one-sided'
 }
 
+/**
+ * プリンターへの送り方 (auth-worker の `printer_protocol`・拡張 `print_pdf` の `protocol` と同じ 2 値)。
+ * LPR は Canon の PDF ダイレクトプリント向け (IPP で送ると #861 で刷れない機種がある)
+ */
+export const PRINTER_PROTOCOLS = ['ipp', 'lpr'] as const
+export type PrinterProtocol = typeof PRINTER_PROTOCOLS[number]
+
+/** 管理画面の選択肢の文言 */
+export const PRINTER_PROTOCOL_LABELS: Record<PrinterProtocol, string> = {
+  ipp: 'IPP',
+  lpr: 'LPR (Canon のダイレクトプリント向け)',
+}
+
+/** LPR を選んだ行に出す注意 */
+export const LPR_NOTE = 'LPR では片面・両面と縮小は送れません (プリンターの既定)'
+
+/** 応答の値を 2 値に揃える。無い・知らない値は IPP */
+export function toPrinterProtocol(value: unknown): PrinterProtocol {
+  return PRINTER_PROTOCOLS.find(s => s === value) ?? 'ipp'
+}
+
 /** 入力欄の宛先が保存できない形のときの文言 */
 export const INVALID_PRINTER_MESSAGE = 'プリンターの IP アドレスは、社内の LAN のアドレス (例: 192.168.1.20) で入力してください'
 

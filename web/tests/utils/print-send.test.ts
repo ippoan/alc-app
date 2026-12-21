@@ -17,7 +17,7 @@ vi.mock('~/utils/alc-cam-extension', async importOriginal => ({
 
 const DOC = { unko_no: '7', registration_number: null, vehicle_name: '3号車' }
 const P = '10.0.0.5:631'
-const target = (printer: string | null) => async () => ({ printer, sides: 'one-sided' as const, fit: true })
+const target = (printer: string | null, protocol: 'ipp' | 'lpr' = 'ipp') => async () => ({ printer, sides: 'one-sided' as const, fit: true, protocol })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -31,8 +31,12 @@ describe('sendPrintDoc', () => {
     expect(await sendPrintDoc(target(P), DOC, 'daily', 'admin')).toEqual({ ok: true, text: `${PRINT_MESSAGES.sent} (${P})` })
     expect(api.fetchPrintDocPdf).toHaveBeenCalledWith('7', 'daily', 'admin')
     expect(ext.askExtension).toHaveBeenCalledWith({
-      type: 'print_pdf', printer: P, sides: 'one-sided', fit: true, pdf_base64: 'JVBERg==', job_name: '日報 3号車',
+      type: 'print_pdf', printer: P, sides: 'one-sided', fit: true, protocol: 'ipp', pdf_base64: 'JVBERg==', job_name: '日報 3号車',
     }, PRINT_REPLY_TIMEOUT_MS)
+  })
+  it('★ 送り方 LPR は print_pdf の protocol に載せる (宛先はそのまま)', async () => {
+    expect((await sendPrintDoc(target(P, 'lpr'), DOC, 'etc')).ok).toBe(true)
+    expect(ext.askExtension).toHaveBeenCalledWith(expect.objectContaining({ type: 'print_pdf', printer: P, protocol: 'lpr' }), PRINT_REPLY_TIMEOUT_MS)
   })
   it('プリンター未設定・拡張なしは PDF を取らない', async () => {
     expect(await sendPrintDoc(target(null), DOC, 'etc')).toEqual({ ok: false, text: `失敗 (プリンターの設定): ${PRINT_MESSAGES.noPrinter}` })

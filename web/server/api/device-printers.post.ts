@@ -3,11 +3,11 @@
  *
  * 経路: 管理者 (browser JWT を Bearer + `{device_id: "alarm:<指紋>", printer: string | null}`)
  *   → 本 route: introspect → **role が `admin` の token だけ** → dev ログインの token は 403
- *   → auth-worker `POST /internal/alarm-keys/printer` (`{tenant_id, fingerprint, printer, sides?, fit?, auto?}`。shared secret)
+ *   → auth-worker `POST /internal/alarm-keys/printer` (`{tenant_id, fingerprint, printer, sides?, fit?, auto?, protocol?}`。shared secret)
  *
  * ★ tenant_id は introspect の結果だけを使う (body から受けない)。cookie 版の
  *   `/device/setup/alarm-keys/printer` は非 GET で Origin を検査するので、サーバー間の転送では 403 `bad_origin` になる。
- * ★ 宛先の規則の判定は auth-worker が持つ (400 `invalid_printer` / `invalid_sides` / `invalid_fit` / `invalid_auto`)。画面も保存前に同じ規則で弾く。
+ * ★ 宛先の規則の判定は auth-worker が持つ (400 `invalid_printer` / `invalid_sides` / `invalid_fit` / `invalid_auto` / `invalid_protocol`)。画面も保存前に同じ規則で弾く。
  * ★ auth-worker の 200 は本文をそのまま、400 / 404 / 409 (`revoked`) は status と `error` を返す (画面が `error` を読む)。
  *   それ以外の失敗は 502 (詳細は返さない)。
  */
@@ -29,7 +29,7 @@ export default defineEventHandler(async (event) => {
   if (isDevLoginToken(token)) {
     throw createError({ statusCode: 403, statusMessage: 'dev_token_write_forbidden' })
   }
-  const body = (await readBody(event).catch(() => undefined)) as { device_id?: unknown, printer?: unknown, sides?: unknown, fit?: unknown, auto?: unknown } | null | undefined
+  const body = (await readBody(event).catch(() => undefined)) as { device_id?: unknown, printer?: unknown, sides?: unknown, fit?: unknown, auto?: unknown, protocol?: unknown } | null | undefined
   const fingerprint = fingerprintOfDeviceId(body?.device_id)
   if (!fingerprint) {
     throw createError({ statusCode: 400, statusMessage: 'device_id がありません' })
@@ -53,8 +53,13 @@ export default defineEventHandler(async (event) => {
   if (auto !== undefined && typeof auto !== 'boolean') {
     throw createError({ statusCode: 400, statusMessage: 'auto は真偽値です' })
   }
+  // 送り方 (IPP / LPR) の値の判定は auth-worker (400 `invalid_protocol`)。ここは形 (省略か文字列) だけ見る
+  const protocol = body?.protocol
+  if (protocol !== undefined && typeof protocol !== 'string') {
+    throw createError({ statusCode: 400, statusMessage: 'protocol は文字列です' })
+  }
   const fwd = buildAlarmKeyPrinterForward({
-    sharedSecret, tenantId: access.tenantId, fingerprint, printer: printer === '' ? null : printer, sides, fit, auto,
+    sharedSecret, tenantId: access.tenantId, fingerprint, printer: printer === '' ? null : printer, sides, fit, auto, protocol,
   })
   const res = await authWorker.fetch(fwd.url, fwd.init).catch(() => null)
   setResponseHeader(event, 'Content-Type', 'application/json')

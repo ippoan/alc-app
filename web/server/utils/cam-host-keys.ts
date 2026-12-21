@@ -107,6 +107,9 @@ export function parseCamHostKeys(json: unknown): CamHostKey[] {
 /** 片面・両面 (auth-worker の `printer_sides`・拡張の `sides` と同じ 3 値。画面側は `app/utils/print-docs.ts` の PRINTER_SIDES) */
 const PRINTER_SIDES: ReadonlyArray<string> = ['one-sided', 'two-sided-long-edge', 'two-sided-short-edge']
 
+/** 送り方 (auth-worker の `printer_protocol`・拡張の `protocol` と同じ 2 値。画面側は `app/utils/print-docs.ts` の PRINTER_PROTOCOLS) */
+const PRINTER_PROTOCOLS: ReadonlyArray<string> = ['ipp', 'lpr']
+
 /** 管理画面「プリンター」の 1 行 (Refs ippoan/alc-app#1191) */
 export interface PrinterKey extends CamHostKey {
   /** 保存済みの宛先 (`a.b.c.d:631`)。未設定は null */
@@ -117,20 +120,23 @@ export interface PrinterKey extends CamHostKey {
   fit: boolean
   /** 通常点呼の画面で新しい運行を自動で印刷する (auth-worker の `printer_auto`)。true のときだけ true */
   auto: boolean
+  /** 送り方 (auth-worker の `printer_protocol`)。無い・知らない値は IPP */
+  protocol: string
 }
 
 /** プリンターを設定する端末: 用途 kiosk (通常点呼の画面を開く機体) の、失効していない鍵 */
 export function parsePrinterKeys(json: unknown): PrinterKey[] {
   const keys = (json as { keys?: unknown } | null | undefined)?.keys
-  const extra = new Map<string, { printer: string | null, sides: string, fit: boolean, auto: boolean }>()
+  const extra = new Map<string, { printer: string | null, sides: string, fit: boolean, auto: boolean, protocol: string }>()
   if (Array.isArray(keys)) {
-    for (const k of keys as Array<{ sub?: unknown, printer?: unknown, printer_sides?: unknown, printer_fit?: unknown, printer_auto?: unknown } | null>) {
+    for (const k of keys as Array<{ sub?: unknown, printer?: unknown, printer_sides?: unknown, printer_fit?: unknown, printer_auto?: unknown, printer_protocol?: unknown } | null>) {
       if (typeof k?.sub !== 'string') continue
       extra.set(k.sub, {
         printer: typeof k.printer === 'string' && k.printer ? k.printer : null,
         sides: PRINTER_SIDES.find(s => s === k.printer_sides) ?? 'one-sided',
         fit: k.printer_fit !== false,
         auto: k.printer_auto === true,
+        protocol: PRINTER_PROTOCOLS.find(p => p === k.printer_protocol) ?? 'ipp',
       })
     }
   }

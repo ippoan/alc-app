@@ -7,7 +7,7 @@
 import { fetchPrintDocPdf, bytesToBase64, type RequestTokenScope } from '~/utils/api'
 import { askExtension, extensionSendMessage } from '~/utils/alc-cam-extension'
 import {
-  PRINT_DOC_JOB_NAMES, PRINT_MESSAGES, printOutcomeText, printReplyOutcome, type PrintDoc, type PrintDocKind, type PrinterSides, type PrintOutcome,
+  PRINT_DOC_JOB_NAMES, PRINT_MESSAGES, printOutcomeText, printReplyOutcome, type PrintDoc, type PrintDocKind, type PrinterProtocol, type PrinterSides, type PrintOutcome,
 } from '~/utils/print-docs'
 
 /** 拡張の返事を待つ上限 (PDF をプリンターへ送り終えるまで) */
@@ -18,6 +18,8 @@ export interface PrintTarget {
   printer: string | null
   sides: PrinterSides
   fit: boolean
+  /** 送り方 (IPP / LPR)。LPR では片面・両面と縮小はプリンターの既定になる */
+  protocol: PrinterProtocol
 }
 
 /** 刷る書類 (文書名に登録番号、無ければ車両名を使う) */
@@ -49,9 +51,8 @@ export async function attemptPrintDoc(
   catch (e) {
     return { target: null, outcome: { ok: false, stage: 'setting', reason: (e as Error).message } }
   }
-  const { printer, sides, fit } = target
-  if (!printer) return { target: null, outcome: { ok: false, stage: 'setting', reason: PRINT_MESSAGES.noPrinter } }
-  return { target: printer, outcome: await deliver(printer, sides, fit, doc, kind, scope) }
+  if (!target.printer) return { target: null, outcome: { ok: false, stage: 'setting', reason: PRINT_MESSAGES.noPrinter } }
+  return { target: target.printer, outcome: await deliver({ ...target, printer: target.printer }, doc, kind, scope) }
 }
 
 /** {@link attemptPrintDoc} の結果を画面の 1 行にして返す */
@@ -65,7 +66,7 @@ export async function sendPrintDoc(
   return { ok: outcome.ok, text: printOutcomeText(target, outcome) }
 }
 
-async function deliver(printer: string, sides: PrinterSides, fit: boolean, doc: PrintDocRef, kind: PrintDocKind, scope: RequestTokenScope): Promise<PrintOutcome> {
+async function deliver({ printer, sides, fit, protocol }: PrintTarget & { printer: string }, doc: PrintDocRef, kind: PrintDocKind, scope: RequestTokenScope): Promise<PrintOutcome> {
   if (!extensionSendMessage()) return { ok: false, stage: 'extension', reason: EXTENSION_ABSENT_REASON }
   let pdf: Uint8Array
   try {
@@ -79,6 +80,7 @@ async function deliver(printer: string, sides: PrinterSides, fit: boolean, doc: 
     printer,
     sides,
     fit,
+    protocol,
     pdf_base64: bytesToBase64(pdf),
     job_name: `${PRINT_DOC_JOB_NAMES[kind]} ${doc.registration_number ?? doc.vehicle_name}`,
   }, PRINT_REPLY_TIMEOUT_MS)

@@ -149,20 +149,20 @@ export function buildAlarmKeyRenameForward(input: { sharedSecret: string, tenant
 /**
  * auth-worker の機体の鍵のプリンターの宛先を保存する `POST /internal/alarm-keys/printer` への forward request を組む
  * (Refs ippoan/alc-app#1191)。{@link buildAlarmKeyRenameForward} と同じく shared secret の生の値で叩き、
- * tenant は introspect の値。printer が null なら外す。sides・fit・auto を省くと変えない。
+ * tenant は introspect の値。printer が null なら外す。sides・fit・auto・protocol を省くと変えない。
  * cookie 版の `/device/setup/alarm-keys/printer` は非 GET で Origin を検査するため、サーバー間の転送では通らない。
  */
 export function buildAlarmKeyPrinterForward(
-  input: { sharedSecret: string, tenantId: string, fingerprint: string, printer: string | null, sides?: string, fit?: boolean, auto?: boolean },
+  input: { sharedSecret: string, tenantId: string, fingerprint: string, printer: string | null, sides?: string, fit?: boolean, auto?: boolean, protocol?: string },
 ): Forward {
-  const { sharedSecret, tenantId, fingerprint, printer, sides, fit, auto } = input
+  const { sharedSecret, tenantId, fingerprint, printer, sides, fit, auto, protocol } = input
   return {
     url: `${AUTH_WORKER_BASE}/internal/alarm-keys/printer`,
     init: {
       method: 'POST',
       headers: { Authorization: sharedSecret, 'Content-Type': 'application/json' },
       // 省いた欄は JSON.stringify が落とす (auth-worker は欄が無ければ変えない)
-      body: JSON.stringify({ tenant_id: tenantId, fingerprint, printer, sides, fit, auto }),
+      body: JSON.stringify({ tenant_id: tenantId, fingerprint, printer, sides, fit, auto, protocol }),
     },
   }
 }
