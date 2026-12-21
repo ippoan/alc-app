@@ -12,7 +12,7 @@ import { fakeBook, fakeCall, fakeFile, onVehicle } from '../helpers/tenko-book'
 
 const h = vi.hoisted(() => ({
   list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn(), employees: vi.fn(), offices: vi.fn(), sessions: vi.fn(), lookup: vi.fn(), mark: vi.fn(), legacy: vi.fn(),
-  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(), ops: vi.fn(), importOps: vi.fn(),
+  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(), ops: vi.fn(), importOps: vi.fn(), logs: vi.fn(), current: vi.fn(),
 }))
 const changes = ref(0)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
@@ -23,6 +23,7 @@ vi.mock('~/utils/legacy-alc-read', () => ({ readLegacyAlc: h.legacy }))
 vi.mock('~/utils/api', async o => ({
   ...await o<object>(), listPhoneCalls: h.list, getEmployees: h.employees, listOfficeShortNames: h.offices, listTenkoSessions: h.sessions, lookupMeasurementMarks: h.lookup, saveMeasurementMark: h.mark, savePhoneCall: h.saveCall, listPhoneCallPositions: h.positions,
   listManagerShortNames: h.managers, saveManagerShortName: h.saveManager, listManagerShifts: h.shifts, getManagerRoster: h.roster, listOperations: h.ops,
+  listVehicleLogs: h.logs, listCurrentVehicles: h.current,
 }))
 vi.mock('~/utils/operations-import', async o => ({ ...await o<object>(), importOperations: h.importOps }))
 vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: h.save }))
@@ -92,6 +93,8 @@ describe('TenkoSheetView', () => {
     h.shifts.mockResolvedValue({ offices: [{ id: 'o1', name: '本社', company_name: '架空運輸' }, { id: 'o2', name: '支店', company_name: null }], groups: [], shifts: [] })
     h.roster.mockResolvedValue(ROSTER)
     h.ops.mockResolvedValue([])
+    h.logs.mockResolvedValue([])
+    h.current.mockResolvedValue([])
     h.managers.mockResolvedValue({ managers: [{ employee_id: 'm1', name: '管理 一郎', short_name: null }, { employee_id: 'm2', name: '監督　花子', short_name: '監' }] })
     w.showDirectoryPicker = vi.fn()
   })
@@ -177,6 +180,139 @@ describe('TenkoSheetView', () => {
     // 12:38・14:08・15:53 (JST) の電話は 3728 の行。2536 の行には無い
     expect(cells(0).slice(0, 6)).toEqual(['3728架空 太郎 09:45〜17:19', '', '', '', '12:38架空 太郎14:08架空 太郎15:53架空 太郎', ''])
     expect(cells(1).slice(0, 6)).toEqual(['2536架空 太郎 03:56〜09:29', '', '', '', '', ''])
+  })
+
+  describe('車番の下の動態 (Refs #1214)', () => {
+    /** 12/1 の `HH:mm` (日本時間) の点 */
+    const log = (time: string, AllState: string) => ({ VehicleCD: 0, VehicleName: '', DataDateTime: `2026-12-01T${time}:00+09:00`, AllState, GPSLatitude: 0, GPSLongitude: 0, AddressDispP: null, AddressDispC: null, Speed: '' })
+    const DAY_LOGS = [log('05:00', '運行外'), log('06:10', '運転'), log('08:00', '休憩'), log('08:10', '運転'), log('12:00', '休息'), log('12:10', '休息'), log('20:00', '運転'), log('21:00', '運行外')]
+    const states = () => all('sheet-row-vehicle-state').map(e => [e.text(), e.classes().includes('text-purple-700')])
+
+    it('★ 運行の CD、無ければ全車の現在地で 1 台だけ一致した車の動態を、範囲・休憩・休息 (目立つ色) で出す。2 台一致・読めない車は出さない', async () => {
+      // 56 は運行の CD (補助番号つき)、1234 は現在地で 1 台、78 は現在地で 2 台
+      h.ops.mockResolvedValue([{ unko_no: 'u1', crew_role: 1, driver_id: 'e1', driver_name: '架空 太郎', vehicle_name: '架空100か56', vehicle_cd: '10056', departure_at: '2026-12-01T07:01:00Z', return_at: '2026-12-01T19:00:00Z', total_distance: null }])
+      h.current.mockResolvedValue([
+        { VehicleCD: 1234, VehicleName: '架空100か1234' }, { VehicleCD: 56, VehicleName: '架空100か56' },
+        { VehicleCD: 78, VehicleName: '架空100か78' }, { VehicleCD: 1078, VehicleName: '別100か78' },
+      ])
+      h.logs.mockImplementation(async (cd: string) => {
+        if (cd === '1234') throw new Error('403')
+        return DAY_LOGS
+      })
+      await mount([book])
+      await click('sheet-check')
+      expect(h.logs.mock.calls.map(([cd, day]) => [cd, day]).sort()).toEqual([['10056', '2026-12-01'], ['1234', '2026-12-01']])
+      expect(states()).toEqual([
+        ['動態 06:10〜20:00', false], ['休憩 08:00〜08:10', false], ['休息 12:00〜20:00', true],
+      ])
+      // 56 の行の、運行の下
+      expect(cells(1)[0]).toBe('56架空 太郎 07:01〜19:00動態 06:10〜20:00休憩 08:00〜08:10休息 12:00〜20:00 その日の動態を見る')
+      expect(all('sheet-error')).toHaveLength(0)
+    })
+
+    it('全車の現在地が要らなければ読まず、読めなければ運行の CD の車だけ出す。日付を変えると読み直す', async () => {
+      const opOf = (vehicle: string, cd: string) => ({ unko_no: cd, crew_role: 1, driver_id: 'e1', driver_name: null, vehicle_name: vehicle, vehicle_cd: cd, departure_at: '2026-12-01T07:01:00Z', return_at: '2026-12-01T19:00:00Z', total_distance: null })
+      const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[1234], [56]] }, { name: '㈱26.11.30', a3: '46356', rows: [[56], [78]] }]))
+      h.ops.mockResolvedValue([opOf('架空100か1234', '1234'), opOf('架空100か56', '56')])
+      h.logs.mockResolvedValue(DAY_LOGS)
+      await mount([dayBook])
+      await click('sheet-check')
+      expect(h.current).not.toHaveBeenCalled()
+      expect(all('sheet-row-vehicle-state')).toHaveLength(6)
+      // 11/30: 78 は運行が無く、現在地も読めない
+      h.current.mockRejectedValue(new Error('403'))
+      h.ops.mockResolvedValue([{ ...opOf('架空100か56', '56'), departure_at: '2026-11-30T07:01:00Z', return_at: '2026-11-30T19:00:00Z' }])
+      h.logs.mockClear()
+      await click('sheet-prev')
+      await flushPromises()
+      expect(h.current).toHaveBeenCalledTimes(1)
+      expect(h.logs.mock.calls).toEqual([['56', '2026-11-30']])
+      expect(all('sheet-row-vehicle-state')).toHaveLength(3)
+    })
+
+    it('★ 同じ車番の行が 2 つあれば、最初の行の下にだけ出す。運行外しか無い車は出さない', async () => {
+      const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56], [56], [78]] }]))
+      h.current.mockResolvedValue([{ VehicleCD: 56, VehicleName: '架空100か56' }, { VehicleCD: 78, VehicleName: '架空100か78' }])
+      h.logs.mockImplementation(async (cd: string) => cd === '56' ? DAY_LOGS : [log('05:00', '運行外')])
+      await mount([dayBook])
+      await click('sheet-check')
+      expect(all('sheet-row')[0]!.findAll('[data-testid="sheet-row-vehicle-state"]')).toHaveLength(3)
+      expect(all('sheet-row')[1]!.findAll('[data-testid="sheet-row-vehicle-state"]')).toHaveLength(0)
+      expect(all('sheet-row')[2]!.findAll('[data-testid="sheet-row-vehicle-state"]')).toHaveLength(0)
+    })
+
+    it('★ 運行が行より多く挿入する行が出ても、動態とボタンは元の行の下にだけ出す', async () => {
+      vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+      const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.20', a3: '46376', rows: [[3728, '架空 太郎', '運行']] }]))
+      const v = onVehicle('架空100か3728')
+      const call = (id: string, time: string, tenko_kinds: ('pre' | 'post')[]) => fakeCall(id, new Date(`2026-12-20T${time}:00+09:00`).toISOString(), { ...v, tenko_kinds })
+      h.current.mockResolvedValue([{ VehicleCD: 3728, VehicleName: '架空100か3728' }])
+      h.logs.mockResolvedValue(DAY_LOGS)
+      await mount([dayBook], [call('e', '17:22', ['post']), call('s', '18:47', ['pre'])])
+      await click('sheet-check')
+      expect(all('sheet-row').map(r => r.attributes('data-inserted'))).toEqual(['false', 'true'])
+      expect(all('sheet-row').map(r => [r.findAll('[data-testid="sheet-row-vehicle-state"]').length, r.findAll('[data-testid="sheet-row-day-track"]').length])).toEqual([[3, 1], [0, 0]])
+    })
+
+    it('★ 車ごとの読み込みは同時 4 本まで', async () => {
+      const keys = [11, 12, 13, 14, 15, 16]
+      const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: keys.map(k => [k]) }]))
+      h.current.mockResolvedValue(keys.map(k => ({ VehicleCD: k, VehicleName: `架空100か${k}` })))
+      const waiting: (() => void)[] = []
+      let running = 0
+      let peak = 0
+      h.logs.mockImplementation(() => {
+        running++
+        peak = Math.max(peak, running)
+        return new Promise((resolve) => {
+          waiting.push(() => {
+            running--
+            resolve(DAY_LOGS)
+          })
+        })
+      })
+      await mount([dayBook])
+      await click('sheet-check')
+      expect(h.logs).toHaveBeenCalledTimes(4)
+      while (waiting.length) {
+        waiting.shift()!()
+        await flushPromises()
+      }
+      expect(h.logs).toHaveBeenCalledTimes(6)
+      expect(peak).toBe(4)
+      expect(all('sheet-row-vehicle-state')).toHaveLength(18)
+    })
+
+    it('★ 「その日の動態を見る」で、読んだ動態をそのまま (読み直さず) 窓に出し、閉じる。日付を変えると窓も閉じる', async () => {
+      h.current.mockResolvedValue([{ VehicleCD: 56, VehicleName: '架空100か56' }])
+      h.logs.mockResolvedValue(DAY_LOGS.map(l => ({ ...l, VehicleName: '架空100か56' })))
+      await mount([book])
+      await click('sheet-check')
+      const body = new DOMWrapper(document.body)
+      expect(all('sheet-row-day-track').map(b => b.text())).toEqual(['その日の動態を見る'])
+      await click('sheet-row-day-track')
+      expect(body.find('[data-testid="vehicle-day-track-title"]').text()).toBe('12/1 架空100か56 の動態')
+      expect(body.findAll('[data-testid="phone-positions-row"]')).toHaveLength(DAY_LOGS.length)
+      expect(h.logs).toHaveBeenCalledTimes(1)
+      await body.find('[data-testid="vehicle-day-track-close"]').trigger('click')
+      expect(body.find('[data-testid="vehicle-day-track-modal"]').exists()).toBe(false)
+      await click('sheet-row-day-track')
+      await click('sheet-prev')
+      expect(body.find('[data-testid="vehicle-day-track-modal"]').exists()).toBe(false)
+    })
+
+    it('日付を変えている間に前の日の読み込みが終わっても、前の日の動態は出さない', async () => {
+      h.current.mockResolvedValue([{ VehicleCD: 56, VehicleName: '架空100か56' }])
+      let release!: () => void
+      h.logs.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(DAY_LOGS) }))
+      await mount([book])
+      await click('sheet-check')
+      h.logs.mockResolvedValue([])
+      await click('sheet-prev')
+      release()
+      await flushPromises()
+      expect(all('sheet-row-vehicle-state')).toHaveLength(0)
+    })
   })
 
   describe('運行を取り込む (Refs #1214)', () => {

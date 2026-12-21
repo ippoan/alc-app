@@ -30,6 +30,8 @@ import type {
   DriverMasterSyncResult,
   OperationsImportCompStatus,
   DtakoOperation,
+  DtakoVehicleLog,
+  DtakoCurrentVehicle,
 } from '~/types'
 import type {
   CamClipsCameraList, CamClipsCameraSummaryList, CamClipsCamera, CamClipsCreateBody, CamClipsPatchBody, CamClipsDeviceCandidate, CamClipsClip, CamClipsEvent, CamClipsAutoRun, CamHostKey,
@@ -2600,6 +2602,20 @@ export async function listOperations(readFrom: string, readTo: string): Promise<
     all.push(...res.operations)
     if (!res.operations.length || all.length >= res.total) return all
   }
+}
+
+/**
+ * 1 台の、日本時間の `date` (YYYY-MM-DD) 1 日分の動態 (位置のログ。約 10 分ごと)。点呼簿の車番の下に出す (Refs ippoan/alc-app#1214)。
+ * 鍵は運行の一覧と同じ席の鍵
+ */
+export async function listVehicleLogs(vehicleCd: string, date: string): Promise<DtakoVehicleLog[]> {
+  const q = new URLSearchParams({ start_date_time: `${date}T00:00:00+09:00`, end_date_time: `${date}T23:59:59+09:00`, vehicle_cd: vehicleCd })
+  return request<DtakoVehicleLog[]>(`/api/dtako-logs/by-date-range?${q}`, {}, 'manager-device')
+}
+
+/** 全車の現在地 (車番から車の CD を引くのに使う)。鍵は運行の一覧と同じ席の鍵 */
+export async function listCurrentVehicles(): Promise<DtakoCurrentVehicle[]> {
+  return request<DtakoCurrentVehicle[]>('/api/dtako-logs/current', {}, 'manager-device')
 }
 
 /** 運行 1 件の日報 / ETC利用明細書の PDF (バイト列)。管理画面のテスト印刷は `scope: 'admin'` */
