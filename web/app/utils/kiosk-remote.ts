@@ -62,10 +62,10 @@ export const KIOSK_PRINT_DOC_OP = 'print_doc'
 /** システム管理者の画面から本番の端末へ送る op (自分 1 台宛てなら端末設定・開発用の鍵に関係なく受ける) */
 const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_PRUNE_OP, KIOSK_PAGE_UPDATE_OP, KIOSK_PRINT_DOC_OP])
 
-/** `print_doc` の args。`unko_no` は数字だけ・`kind` は daily / etc・`label` (文書名に添える車両) は 40 字まで */
+/** `print_doc` の args。`unko_no` は数字だけ 32 桁まで (theearth の運行NO は 22 桁)・`kind` は daily / etc・`label` (文書名に添える車両) は 40 字まで */
 export function parsePrintDocArgs(args: Record<string, unknown>): { unkoNo: string, kind: PrintDocKind, label: string } | null {
   const { unko_no: unkoNo, kind, label } = args
-  if (typeof unkoNo !== 'string' || !/^[0-9]{1,20}$/.test(unkoNo)) return null
+  if (typeof unkoNo !== 'string' || !/^[0-9]{1,32}$/.test(unkoNo)) return null
   if (kind !== 'daily' && kind !== 'etc') return null
   if (label !== undefined && (typeof label !== 'string' || label.length > 40)) return null
   return { unkoNo, kind, label: label || `運行 ${unkoNo}` }

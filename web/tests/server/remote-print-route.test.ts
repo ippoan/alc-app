@@ -98,6 +98,10 @@ describe('parseRemotePrintBody', () => {
     expect(REMOTE_PRINT_OP).toBe('print_doc')
     expect(parseRemotePrintBody({ device_id: 'alarm:abcdef0123456789', unko_no: '9', kind: 'daily' }))
       .toEqual({ ok: true, deviceId: 'alarm-abcdef0123456789', args: { unko_no: '9', kind: 'daily' } })
+    // theearth の運行NO は 22 桁。上限は 32 桁 (alc-dtako-worker・auth-worker と同じ)
+    for (const unko_no of ['2612131033340000000264', '9'.repeat(32)]) {
+      expect(parseRemotePrintBody({ device_id: 'alarm:abcdef0123456789', unko_no, kind: 'etc' })).toMatchObject({ ok: true, args: { unko_no } })
+    }
     for (const [b, message] of [
       [null, 'body がありません'],
       [[], 'body がありません'],
@@ -105,6 +109,7 @@ describe('parseRemotePrintBody', () => {
       [{ device_id: 3, unko_no: '1', kind: 'etc' }, '端末を 1 台選んでください'],
       [{ device_id: 'alarm:abcdef0123456789', unko_no: '1a', kind: 'etc' }, 'unko_no は数字です'],
       [{ device_id: 'alarm:abcdef0123456789', unko_no: 1, kind: 'etc' }, 'unko_no は数字です'],
+      [{ device_id: 'alarm:abcdef0123456789', unko_no: '9'.repeat(33), kind: 'etc' }, 'unko_no は数字です'],
       [{ device_id: 'alarm:abcdef0123456789', unko_no: '1', kind: 'x' }, 'kind は daily か etc です'],
       [{ device_id: 'alarm:abcdef0123456789', unko_no: '1', kind: 'etc', label: 1 }, 'label は 40 字までの文字列です'],
       [{ device_id: 'alarm:abcdef0123456789', unko_no: '1', kind: 'etc', label: 'x'.repeat(41) }, 'label は 40 字までの文字列です'],

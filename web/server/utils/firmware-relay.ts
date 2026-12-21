@@ -172,7 +172,7 @@ export const REMOTE_PRINT_OP = 'print_doc'
 
 /**
  * 「拠点 PC で刷る」の body を読む (pure)。`device_id` は鍵の端末 ID (`alarm:<指紋>`) 1 台だけ、
- * `unko_no` は数字だけ、`kind` は daily / etc、`label` (文書名に添える車両) は省略か 40 字までの文字列。
+ * `unko_no` は数字だけ 32 桁まで (theearth の運行NO は 22 桁。alc-dtako-worker・auth-worker と同じ)、`kind` は daily / etc、`label` (文書名に添える車両) は省略か 40 字までの文字列。
  * recorder の宛先は `alarm-<指紋>` (キオスクの購読が名乗る id。`utils/kiosk-remote.ts` の kioskDeviceIdFromSub と同じ)
  */
 export function parseRemotePrintBody(body: unknown):
@@ -182,7 +182,7 @@ export function parseRemotePrintBody(body: unknown):
   const b = body as Record<string, unknown>
   const m = typeof b.device_id === 'string' ? /^alarm:([0-9a-f]{16})$/.exec(b.device_id) : null
   if (!m) return { ok: false, message: '端末を 1 台選んでください' }
-  if (typeof b.unko_no !== 'string' || !/^[0-9]{1,20}$/.test(b.unko_no)) return { ok: false, message: 'unko_no は数字です' }
+  if (typeof b.unko_no !== 'string' || !/^[0-9]{1,32}$/.test(b.unko_no)) return { ok: false, message: 'unko_no は数字です' }
   if (b.kind !== 'daily' && b.kind !== 'etc') return { ok: false, message: 'kind は daily か etc です' }
   if (b.label !== undefined && (typeof b.label !== 'string' || b.label.length > 40)) return { ok: false, message: 'label は 40 字までの文字列です' }
   const kind: 'daily' | 'etc' = b.kind
