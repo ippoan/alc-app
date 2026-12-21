@@ -12,7 +12,7 @@ import { fakeBook, fakeCall, fakeFile, onVehicle } from '../helpers/tenko-book'
 
 const h = vi.hoisted(() => ({
   list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn(), employees: vi.fn(), offices: vi.fn(), sessions: vi.fn(), lookup: vi.fn(), mark: vi.fn(), legacy: vi.fn(),
-  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(), ops: vi.fn(),
+  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(), ops: vi.fn(), importOps: vi.fn(),
 }))
 const changes = ref(0)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
@@ -24,6 +24,7 @@ vi.mock('~/utils/api', async o => ({
   ...await o<object>(), listPhoneCalls: h.list, getEmployees: h.employees, listOfficeShortNames: h.offices, listTenkoSessions: h.sessions, lookupMeasurementMarks: h.lookup, saveMeasurementMark: h.mark, savePhoneCall: h.saveCall, listPhoneCallPositions: h.positions,
   listManagerShortNames: h.managers, saveManagerShortName: h.saveManager, listManagerShifts: h.shifts, getManagerRoster: h.roster, listOperations: h.ops,
 }))
+vi.mock('~/utils/operations-import', async o => ({ ...await o<object>(), importOperations: h.importOps }))
 vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: h.save }))
 // ハンドルの代わりは関数を持つので、IndexedDB には入らない
 vi.mock('~/utils/tenko-sheet', async o => ({
@@ -176,6 +177,123 @@ describe('TenkoSheetView', () => {
     // 12:38・14:08・15:53 (JST) の電話は 3728 の行。2536 の行には無い
     expect(cells(0).slice(0, 6)).toEqual(['3728架空 太郎 09:45〜17:19', '', '', '', '12:38架空 太郎14:08架空 太郎15:53架空 太郎', ''])
     expect(cells(1).slice(0, 6)).toEqual(['2536架空 太郎 03:56〜09:29', '', '', '', '', ''])
+  })
+
+  describe('運行を取り込む (Refs #1214)', () => {
+    const importDate = () => c.find<HTMLInputElement>('[data-testid="sheet-operations-import-date"]')
+    const button = () => c.find('[data-testid="sheet-operations-import"]')
+    const summary = { finishedAt: '2026-12-01T03:05:00.000Z', uploaded: 3, failed: 0, failedComps: 0 }
+
+    it('★ 初期値は点呼簿の日付で、上限は JST の今日。点呼簿の日付に付いて動き、今日より先は今日にする', async () => {
+      await mount([book])
+      expect(importDate().element.value).toBe('2026-12-01')
+      expect(importDate().attributes('max')).toBe('2026-12-01')
+      expect(button().text()).toBe('12/1 に読んだ運行を取り込む')
+      expect(texts('sheet-operations-import-hint')).toEqual(['帰着が日付をまたいだ運行は、次の日に読んでいることがあります'])
+      await click('sheet-prev')
+      expect(importDate().element.value).toBe('2026-11-30')
+      expect(button().text()).toBe('11/30 に読んだ運行を取り込む')
+      await click('sheet-next')
+      await click('sheet-next')
+      // 点呼簿は 12/2 だが、まだ読んでいない日なので今日
+      expect(importDate().element.value).toBe('2026-12-01')
+      // 入力でも先の日は今日に、消したら今のまま
+      importDate().element.value = '2026-11-20'
+      await importDate().trigger('change')
+      expect(button().text()).toBe('11/20 に読んだ運行を取り込む')
+      importDate().element.value = '2026-12-05'
+      await importDate().trigger('change')
+      expect(importDate().element.value).toBe('2026-12-01')
+      importDate().element.value = ''
+      await importDate().trigger('change')
+      expect(importDate().element.value).toBe('2026-12-01')
+    })
+
+    it.each([
+      ['2026-12-01T14:59:59Z', '2026-12-01', '12/1'],
+      ['2026-12-01T15:00:00Z', '2026-12-02', '12/2'],
+    ])('★ JST の境界: %s なら今日は %s', async (now, today, md) => {
+      vi.setSystemTime(new Date(now))
+      await mount([book])
+      expect(importDate().element.value).toBe(today)
+      expect(importDate().attributes('max')).toBe(today)
+      expect(button().text()).toBe(`${md} に読んだ運行を取り込む`)
+    })
+
+    it('★ 押すと取り込み中を出して押せなくし、終わったら運行だけ読み直して「HH:mm に N 件」を出す (Excel・電話は読み直さない)', async () => {
+      let finish!: (v: unknown) => void
+      h.importOps.mockReturnValue(new Promise((r) => { finish = r }))
+      await mount([book])
+      await click('sheet-check')
+      const calls = h.list.mock.calls.length
+      expect(h.ops).toHaveBeenCalledTimes(1)
+      await button().trigger('click')
+      await flushPromises()
+      expect(h.importOps).toHaveBeenCalledWith('2026-12-01', expect.any(Function))
+      expect(h.importOps.mock.calls[0]![1]()).toBe(false)
+      expect(texts('sheet-operations-importing')).toEqual(['運行を取り込んでいます (数分かかります)'])
+      expect(button().attributes('disabled')).toBeDefined()
+      expect(importDate().attributes('disabled')).toBeDefined()
+      finish(summary)
+      await flushPromises()
+      expect(h.ops).toHaveBeenCalledTimes(2)
+      expect(h.ops).toHaveBeenLastCalledWith('2026-11-30', '2026-12-01')
+      expect(h.list.mock.calls.length).toBe(calls)
+      expect(all('sheet-operations-importing')).toHaveLength(0)
+      expect(button().attributes('disabled')).toBeUndefined()
+      const result = c.find('[data-testid="sheet-operations-import-result"]')
+      expect(result.text()).toBe('12:05 に 3 件取り込みました (失敗 0 件)')
+      expect(result.classes()).toContain('text-gray-700')
+    })
+
+    it.each([
+      [{ ...summary, failed: 2 }, '12:05 に 3 件取り込みました (失敗 2 件)'],
+      [{ ...summary, failedComps: 1 }, '12:05 に 3 件取り込みました (失敗 0 件)。取り込めなかった会社があります'],
+    ])('★ 失敗が 1 件以上なら amber (%o)', async (s, text) => {
+      h.importOps.mockResolvedValue(s)
+      await mount([book])
+      await button().trigger('click')
+      await flushPromises()
+      const result = c.find('[data-testid="sheet-operations-import-result"]')
+      expect(result.text()).toBe(text)
+      expect(result.classes()).toContain('text-amber-700')
+    })
+
+    it('★ 頼めない (404) は理由を 1 行、赤で出し、運行は読み直さない。押し直せる', async () => {
+      h.importOps.mockRejectedValue(Object.assign(new Error('x'), { status: 404 }))
+      await mount([book])
+      await button().trigger('click')
+      await flushPromises()
+      const result = c.find('[data-testid="sheet-operations-import-result"]')
+      expect(result.text()).toBe('この会社はデジタコの運行を取り込む設定がありません')
+      expect(result.classes()).toContain('text-red-700')
+      expect(h.ops).not.toHaveBeenCalled()
+      expect(button().attributes('disabled')).toBeUndefined()
+    })
+
+    it('15 分で打ち切られたらそう出す', async () => {
+      const { OperationsImportTimeout } = await import('~/utils/operations-import')
+      h.importOps.mockRejectedValue(new OperationsImportTimeout())
+      await mount([book])
+      await button().trigger('click')
+      await flushPromises()
+      expect(texts('sheet-operations-import-result')).toEqual(['運行を取り込めませんでした: 15 分たっても取り込みが終わりませんでした。しばらくしてから「照合」で読み直してください'])
+    })
+
+    it('★ 画面を離れたら待つのをやめさせる。やめた (null) ときは何も出さない', async () => {
+      let finish!: (v: unknown) => void
+      h.importOps.mockReturnValue(new Promise((r) => { finish = r }))
+      await mount([book])
+      await button().trigger('click')
+      await flushPromises()
+      const stopped = h.importOps.mock.calls[0]![1] as () => boolean
+      c.unmount()
+      expect(stopped()).toBe(true)
+      finish(null)
+      await flushPromises()
+      expect(h.ops).not.toHaveBeenCalled()
+      c = await mountSuspended(TenkoSheetView)
+    })
   })
 
   it('運行を読めなければ、位置で振ってそう出す。照合の前に日付を変えても運行は読まない', async () => {

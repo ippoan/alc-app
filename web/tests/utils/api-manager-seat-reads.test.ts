@@ -11,7 +11,7 @@ import {
   getMeasurement, getTenkoDashboard, listBaselines, listFailures, listTimecardCards, listTimePunches,
   listDevices, listPendingDeviceRegistrations, getCarryingItems, getVehicleCategories,
   getDtakoDrivers, getDtakoDailyHours,
-  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip, getLegacyAlcReplies, getLegacyAlcSource, getMapKey, reportLegacyAlcSource, requestLegacyAlcRead,
+  fetchFacePhoto, fetchMeasurementVideo, listCamClipsEvents, fetchCamClip, getLegacyAlcReplies, getLegacyAlcSource, getMapKey, reportLegacyAlcSource, requestLegacyAlcRead, startOperationsImport, getOperationsImportStatus,
   downloadTenkoRecordsCsv, downloadFailuresCsv, downloadTimePunchesCsv,
   getFaceData,
 } from '~/utils/api'
@@ -454,5 +454,27 @@ describe('旧アルコール検知機の記録 (Refs ippoan/alc-app#1114)', () =
     initWithAdmin()
     expect(await getMapKey()).toBe('dummy-map-key')
     expect(sent(0)).toEqual({ url: '/api/map-key', bearer: `Bearer ${ADMIN_JWT}` })
+  })
+
+  it('★ 運行の取り込み (#1214): 席の鍵で読取日を送り、進み具合を読む。管理者ログインがあればその鍵。鍵が無ければ送らない', async () => {
+    fetchMock.mockImplementation(async () => Response.json({ queued: ['c1'] }, { status: 202 }))
+    managerGetter.mockResolvedValue(PLAIN_MANAGER_JWT)
+    initSeatOnly()
+    expect(await startOperationsImport('2026-12-21')).toEqual({ queued: ['c1'] })
+    expect(sent(0)).toEqual({ url: '/api/dtako/operations-import', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
+    const init = fetchMock.mock.calls[0]![1] as RequestInit
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body as string)).toEqual({ read_date: '2026-12-21' })
+    fetchMock.mockImplementation(async () => Response.json({ results: [] }))
+    expect(await getOperationsImportStatus()).toEqual({ results: [] })
+    expect(sent(1)).toEqual({ url: '/api/dtako/operations-import-status', bearer: `Bearer ${PLAIN_MANAGER_JWT}` })
+    expect((fetchMock.mock.calls[1]![1] as RequestInit).method).toBe('GET')
+    initWithAdmin()
+    await getOperationsImportStatus()
+    expect(sent(2).bearer).toBe(`Bearer ${ADMIN_JWT}`)
+    managerGetter.mockResolvedValue(null)
+    initSeatOnly()
+    await expect(startOperationsImport('2026-12-21')).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 })
