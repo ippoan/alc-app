@@ -46,7 +46,7 @@ beforeEach(() => {
   api.getDeviceVehicles.mockResolvedValue(VEHICLES)
   api.listRecentPrintDocs.mockResolvedValue(DOCS)
   api.fetchPrintDocPdf.mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46]))
-  api.getDevicePrinter.mockResolvedValue({ printer: '192.168.1.20:631', sides: 'two-sided-long-edge' })
+  api.getDevicePrinter.mockResolvedValue({ printer: '192.168.1.20:631', sides: 'two-sided-long-edge', fit: false })
   ext.extensionSendMessage.mockReturnValue(() => {})
   ext.requestExtension.mockResolvedValue({ ok: true })
 })
@@ -200,7 +200,7 @@ describe('印刷', () => {
     await flushPromises()
     expect(api.fetchPrintDocPdf).toHaveBeenCalledWith('11', 'etc')
     expect(ext.requestExtension).toHaveBeenCalledWith({
-      type: 'print_pdf', printer: '192.168.1.20:631', sides: 'two-sided-long-edge', pdf_base64: 'JVBERg==', job_name: 'ETC利用明細書 佐賀100あ6572',
+      type: 'print_pdf', printer: '192.168.1.20:631', sides: 'two-sided-long-edge', fit: false, pdf_base64: 'JVBERg==', job_name: 'ETC利用明細書 佐賀100あ6572',
     }, 60_000)
     expect(w.find(t('etc')).text()).toBe('送信中…')
     expect(w.findAll('button').every(b => b.attributes('disabled') !== undefined)).toBe(true)
@@ -222,7 +222,7 @@ describe('印刷', () => {
   })
 
   it('プリンターが未設定なら PDF を取らずに案内', async () => {
-    api.getDevicePrinter.mockResolvedValue({ printer: null, sides: 'one-sided' })
+    api.getDevicePrinter.mockResolvedValue({ printer: null, sides: 'one-sided', fit: true })
     const w = await mountIt()
     await w.find(t('daily')).trigger('click')
     await flushPromises()
