@@ -6,6 +6,7 @@
  * 応答したら auth-worker の `/bt-login/token` から短い token (10 分) を貰う。
  *
  * 拡張とのメッセージ (失敗はどれも `{ ok: false, error: '<日本語>' }`、知らない type は `error: 'unknown'` = 古い拡張):
+ * - `{ type: 'bt_local' }` → `{ ok: true, address, name }` (この PC)
  * - `{ type: 'bt_paired' }` → `{ ok: true, devices: [{ address, name }] }`
  * - `{ type: 'bt_probe', address }` → `{ ok: true, reachable, ms }`
  *
@@ -21,8 +22,8 @@ import { isWindows7 } from '~/utils/legacy-browser'
 export const BT_LOGIN_EXTENSION_ID = 'lianbigglihkamponggnblemkpjfdomp'
 /** 拡張の入れ方 */
 export const BT_LOGIN_INSTALL_URL = 'https://github.com/ippoan/ble-presence-pc#readme'
-/** `bt_paired` の待ち時間 (host の起動を含む) */
-export const BT_PAIRED_TIMEOUT_MS = 10_000
+/** `bt_local`・`bt_paired` の待ち時間 (host の起動を含む) */
+export const BT_INFO_TIMEOUT_MS = 10_000
 /** `bt_probe` の待ち時間 (host の側の上限は 10 秒) */
 export const BT_PROBE_TIMEOUT_MS = 20_000
 
@@ -74,6 +75,33 @@ export function saveBtSettings(settings: BtLoginSettings): void {
   catch { /* 保存できなければ、次に開いたとき自動で入らないだけ */ }
 }
 
+/** やめた試作 (電波の強さで確かめる「スマホの近さ」) が残した設定。組の鍵が平文で入っているので消す */
+export function removePrototypeSettings(): void {
+  try { localStorage.removeItem('ble-presence:v1') }
+  catch { /* localStorage が使えない環境には残っていない */ }
+}
+
+// --- QR でのペアリング (PC が出し、携帯の AlcoholChecker が読む) ---
+
+const BT_PAIR_ORIGIN = 'https://alc.ippoan.org'
+const BT_PAIR_PATH = '/bt-pair'
+/** 大文字・コロン区切り */
+const BT_ADDRESS_PATTERN = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/
+const BT_LOCAL_FAILED_MESSAGE = 'この PC の Bluetooth を読めませんでした'
+
+/**
+ * 読んだ QR がペアリング用なら PC のアドレス。`address` が null = ペアリング用だがアドレスの形が違う。
+ * ペアリング用でなければ (端末登録の QR など) null
+ */
+export function parseBtPairQr(value: string): { address: string | null } | null {
+  let url: URL
+  try { url = new URL(value) }
+  catch { return null }
+  if (url.origin !== BT_PAIR_ORIGIN || url.pathname !== BT_PAIR_PATH) return null
+  const address = url.searchParams.get('a') ?? ''
+  return { address: BT_ADDRESS_PATTERN.test(address) ? address : null }
+}
+
 // --- 拡張 ---
 
 /** この PC で使えないときの文言 (使えれば null) */
@@ -97,9 +125,18 @@ async function askBt<T>(message: unknown, timeoutMs: number, fallback: string): 
   return { ok: false, absent: false, message: reply?.error === 'unknown' ? BT_EXTENSION_OLD_MESSAGE : reply?.error || fallback }
 }
 
+/** この PC のアドレスと名前を入れた、携帯に読ませる QR の中身 (秘密は載せない) */
+export async function fetchBtPairUrl(): Promise<{ ok: true, url: string } | BtFailure> {
+  const got = await askBt<{ address?: string, name?: string }>({ type: 'bt_local' }, BT_INFO_TIMEOUT_MS, BT_LOCAL_FAILED_MESSAGE)
+  if (!got.ok) return got
+  const { address, name } = got.reply
+  if (!address || !BT_ADDRESS_PATTERN.test(address)) return { ok: false, absent: false, message: BT_LOCAL_FAILED_MESSAGE }
+  return { ok: true, url: `${BT_PAIR_ORIGIN}${BT_PAIR_PATH}?a=${address}&n=${encodeURIComponent(name ?? '')}` }
+}
+
 /** この PC とペアリング済みの機器の一覧 */
 export async function fetchBtPaired(): Promise<{ ok: true, devices: BtPhone[] } | BtFailure> {
-  const got = await askBt<{ devices?: BtPhone[] }>({ type: 'bt_paired' }, BT_PAIRED_TIMEOUT_MS, 'ペアリング済みの機器を読めませんでした')
+  const got = await askBt<{ devices?: BtPhone[] }>({ type: 'bt_paired' }, BT_INFO_TIMEOUT_MS, 'ペアリング済みの機器を読めませんでした')
   return got.ok ? { ok: true, devices: got.reply.devices ?? [] } : got
 }
 

@@ -1,5 +1,5 @@
 // 運行管理者の画面の「スマホでログイン」タブ (Refs ippoan/alc-app#1228)。アドレスはでたらめな値
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
@@ -9,6 +9,8 @@ import type { BtLoginSettings } from '~/utils/bt-login'
 const { askExtension, isWindows7 } = vi.hoisted(() => ({ askExtension: vi.fn(), isWindows7: vi.fn(() => false) }))
 vi.mock('~/utils/alc-cam-extension', () => ({ askExtension }))
 vi.mock('~/utils/legacy-browser', () => ({ isWindows7 }))
+const { toDataURL } = vi.hoisted(() => ({ toDataURL: vi.fn(async (_text: string) => 'data:image/png;base64,') }))
+vi.mock('qrcode', () => ({ default: { toDataURL } }))
 
 const bt = {
   settings: ref<BtLoginSettings>({ phone: null, intervalSec: 60, maxMisses: 2 }),
@@ -136,6 +138,109 @@ describe('BtLoginTab', () => {
     await w.find(id('numbers')).trigger('submit')
     expect(bt.saveNumbers).toHaveBeenCalledWith({ intervalSec: 90, maxMisses: 3 })
     expect(w.find(id('numbers-message')).text()).toBe('保存しました')
+    w.unmount()
+  })
+})
+
+describe('BtLoginTab QR で携帯を登録する', () => {
+  const PC = 'AA:BB:CC:00:11:99'
+  /** `bt_paired` が返す機器 */
+  let paired: unknown
+  const count = (type: string) => askExtension.mock.calls.filter(c => c[0].type === type).length
+  const wait = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms)
+    await flushPromises()
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    paired = ok({ devices: [B] })
+    askExtension.mockImplementation(async (m: { type: string }) =>
+      m.type === 'bt_paired' ? paired : m.type === 'bt_local' ? ok({ address: PC, name: 'PC' }) : ok({ reachable: true }))
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  async function open() {
+    const w = await mount()
+    await w.find(id('qr-start')).trigger('click')
+    await flushPromises()
+    return w
+  }
+
+  it('★ QR と案内を出し、始める前に無かった機器が出たら閉じて、選んで呼び出す', async () => {
+    const w = await open()
+    expect(toDataURL).toHaveBeenCalledWith(`https://alc.ippoan.org/bt-pair?a=${PC}&n=PC`, expect.anything())
+    expect(w.findAll(`${id('qr')} li`).map(li => li.text())).toEqual([
+      '携帯の AlcoholChecker で、この QR を読む',
+      '携帯に出る確認で「ペア設定する」を押す',
+      'PC の右下に出る「デバイスの追加」の通知を押し、番号が同じなら「はい」を押す',
+    ])
+    expect(w.find(id('qr-hurry')).text()).toContain('30 秒以内に両方を押してください')
+    const before = count('bt_paired')
+    await wait(3000)
+    // 読めなかった回は、次の回でやり直す
+    paired = { kind: 'timeout' }
+    await wait(3000)
+    expect(count('bt_paired')).toBe(before + 2)
+    expect(count('bt_probe')).toBe(0)
+    paired = ok({ devices: [B, A] })
+    await wait(3000)
+    expect(w.find(id('qr')).exists()).toBe(false)
+    expect(askExtension).toHaveBeenLastCalledWith({ type: 'bt_probe', address: A.address }, expect.any(Number), expect.any(String))
+    expect(w.find(id('reachable')).exists()).toBe(true)
+    expect(w.findAll(id('device'))).toHaveLength(2)
+    await wait(10 * 60_000)
+    expect(count('bt_paired')).toBe(before + 3)
+    expect(w.find(id('qr-message')).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 3 分で止める', async () => {
+    const w = await open()
+    await wait(3 * 60_000)
+    expect(w.find(id('qr')).exists()).toBe(false)
+    expect(w.find(id('qr-message')).text()).toContain('3 分たった')
+    const stopped = count('bt_paired')
+    await wait(60_000)
+    expect(count('bt_paired')).toBe(stopped)
+    w.unmount()
+  })
+
+  it.each([
+    ['閉じる', (w: Awaited<ReturnType<typeof mount>>) => w.find(id('qr-close')).trigger('click')],
+    ['一覧から選ぶ', (w: Awaited<ReturnType<typeof mount>>) => w.find(id('device')).trigger('click')],
+    ['タブを離れる', async (w: Awaited<ReturnType<typeof mount>>) => { w.unmount() }],
+  ])('★ %sと止める。待っていた返事も使わない', async (_name, act) => {
+    const w = await open()
+    let late!: (v: unknown) => void
+    paired = new Promise((r) => { late = r })
+    await wait(3000)
+    const asked = count('bt_paired')
+    await act(w)
+    late(ok({ devices: [B, A] }))
+    await wait(10 * 60_000)
+    expect(count('bt_paired')).toBe(asked)
+    expect(askExtension).not.toHaveBeenCalledWith({ type: 'bt_probe', address: A.address }, expect.any(Number), expect.any(String))
+    w.unmount()
+  })
+
+  it('PC のアドレスか機器の一覧を読めなければ、QR を出さず理由を出す', async () => {
+    askExtension.mockImplementation(async (m: { type: string }) => m.type === 'bt_paired' ? paired : { kind: 'reply', reply: { ok: false, error: 'この PC の Bluetooth がオフです' } })
+    const w = await open()
+    expect(w.find(id('qr-message')).text()).toBe('この PC の Bluetooth がオフです')
+    expect(w.find(id('qr')).exists()).toBe(false)
+    paired = { kind: 'timeout' }
+    askExtension.mockImplementation(async (m: { type: string }) => m.type === 'bt_paired' ? paired : ok({ address: PC, name: 'PC' }))
+    await w.find(id('qr-start')).trigger('click')
+    await flushPromises()
+    expect(w.find(id('qr-message')).text()).toContain('時間内に返事がありません')
+    w.unmount()
+  })
+
+  it('★ タブを開いたら、試作が残した鍵を消す', async () => {
+    localStorage.setItem('ble-presence:v1', '{}')
+    const w = await mount()
+    expect(localStorage.getItem('ble-presence:v1')).toBeNull()
     w.unmount()
   })
 })

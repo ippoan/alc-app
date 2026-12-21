@@ -3,6 +3,7 @@ import type { PunchCardKind } from '~/utils/card-kind'
 import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { useStepLog } from '~/utils/page-log'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
+import { parseBtPairQr } from '~/utils/bt-login'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { isPhoneRoom } from '~/utils/it-tenko'
@@ -454,11 +455,32 @@ function scanQrForRegistration() {
   }
 }
 
+/** PC の「スマホでログイン」の QR を読んだときの、ペアリングの様子 (Refs ippoan/alc-app#1228) */
+const btPairResult = ref<{ state: string, message: string } | null>(null)
+function startBtPair(address: string | null) {
+  const android = (window as any).Android
+  btPairResult.value = null
+  if (!address) btPairResult.value = { state: 'failed', message: 'QR の中身が違います。PC で QR を出し直してください' }
+  else if (!android?.pairBluetooth) btPairResult.value = { state: 'failed', message: 'アプリを新しくしてください' }
+  else android.pairBluetooth(address)
+}
+/** アプリからの返事。始められなかったとき・ペアリング済みのときは `bonding` 無しで終わりの状態が来る */
+function onBtPairResult(e: Event) {
+  const { state, message } = (e as CustomEvent<{ state: string, message: string }>).detail
+  btPairResult.value = { state, message: state === 'bonding' ? '携帯の確認を押し、PC の右下の通知も押してください' : message }
+}
+
 onMounted(() => {
   if (typeof window !== 'undefined') {
-    window.addEventListener('qr-scanned', async (e: any) => {
+    const onQrScanned = async (e: any) => {
       const value = e.detail?.value
       if (!value) { qrRegistering.value = false; return }
+      const pair = parseBtPairQr(value)
+      if (pair) {
+        qrRegistering.value = false
+        startBtPair(pair.address)
+        return
+      }
       try {
         // URLからtokenを抽出 (/device-claim?token=xxx or コード直接)
         let code = value
@@ -489,6 +511,12 @@ onMounted(() => {
       } finally {
         qrRegistering.value = false
       }
+    }
+    window.addEventListener('qr-scanned', onQrScanned)
+    window.addEventListener('bt-pair-result', onBtPairResult)
+    onUnmounted(() => {
+      window.removeEventListener('qr-scanned', onQrScanned)
+      window.removeEventListener('bt-pair-result', onBtPairResult)
     })
   }
 })
@@ -986,6 +1014,17 @@ function onRoleTabClick(role: RoleTab) {
     <!-- 遠隔点呼の試験 (点呼受付の画面のハンバーガーから)。相手の営業所の監視カメラと自分のカメラを確かめる -->
     <div v-if="activeRole === 'tenko_desk' && managerView === 'remote_trial'" class="flex-1 min-h-0 overflow-y-auto px-4 py-4">
       <TenkoRemoteTrial @close="managerView = 'dashboard'" />
+    </div>
+
+    <!-- PC とのペアリングの様子 (アプリで「スマホでログイン」の QR を読んだとき。QR を読むメニューは閉じているので画面の下に出す) -->
+    <div
+      v-if="btPairResult"
+      data-testid="bt-pair-result"
+      class="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-lg rounded-xl p-4 text-white shadow-lg flex items-center gap-3"
+      :class="btPairResult.state === 'bonded' ? 'bg-green-700' : btPairResult.state === 'bonding' ? 'bg-blue-700' : 'bg-red-700'"
+    >
+      <p class="flex-1 font-bold">{{ btPairResult.message }}</p>
+      <button data-testid="bt-pair-close" class="underline text-sm" @click="btPairResult = null">閉じる</button>
     </div>
 
     <!-- 「更新中」の幕。役割に依らず 1 つだけ (運行者の機体にも、席の警告デバイスにも出す) -->

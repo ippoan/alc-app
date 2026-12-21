@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   BT_EXTENSION_ABSENT_MESSAGE, BT_EXTENSION_OLD_MESSAGE, BT_EXTENSION_TIMEOUT_MESSAGE, BT_LOGIN_EXTENSION_ID, BT_LOGIN_STORAGE_KEY,
-  btLoginUnsupportedMessage, endBtSession, fetchBtPaired, fetchBtToken, loadBtSettings, probeBtPhone, saveBtSettings, validateBtNumbers,
+  btLoginUnsupportedMessage, endBtSession, fetchBtPaired, fetchBtPairUrl, fetchBtToken, loadBtSettings, parseBtPairQr, probeBtPhone, removePrototypeSettings, saveBtSettings, validateBtNumbers,
 } from '~/utils/bt-login'
 
 const { askExtension } = vi.hoisted(() => ({ askExtension: vi.fn() }))
@@ -50,6 +50,53 @@ describe('bt-login 設定', () => {
     const got = validateBtNumbers({ intervalSec, maxMisses })
     if (error) expect(got).toContain(error)
     else expect(got).toBeNull()
+  })
+})
+
+describe('bt-login QR でのペアリング', () => {
+  it('★ この PC のアドレスと名前から QR の中身を作り、読み戻せる', async () => {
+    reply({ ok: true, address: ADDRESS, name: '事務所 PC&1' })
+    const got = await fetchBtPairUrl()
+    expect(got).toEqual({ ok: true, url: `https://alc.ippoan.org/bt-pair?a=${ADDRESS}&n=${encodeURIComponent('事務所 PC&1')}` })
+    expect(askExtension).toHaveBeenCalledWith({ type: 'bt_local' }, 10_000, BT_LOGIN_EXTENSION_ID)
+    expect(parseBtPairQr((got as { url: string }).url)).toEqual({ address: ADDRESS })
+    reply({ ok: true, address: ADDRESS })
+    expect(await fetchBtPairUrl()).toEqual({ ok: true, url: `https://alc.ippoan.org/bt-pair?a=${ADDRESS}&n=` })
+  })
+
+  it('PC のアドレスが読めない・形が違うときは失敗にする', async () => {
+    const message = 'この PC の Bluetooth を読めませんでした'
+    reply({ ok: true })
+    expect(await fetchBtPairUrl()).toEqual({ ok: false, absent: false, message })
+    reply({ ok: true, address: 'aabbcc' })
+    expect(await fetchBtPairUrl()).toMatchObject({ ok: false, message })
+    reply({ ok: false, error: 'この PC の Bluetooth がオフです' })
+    expect(await fetchBtPairUrl()).toMatchObject({ ok: false, message: 'この PC の Bluetooth がオフです' })
+  })
+
+  it.each([
+    ['コードだけ', 'ABC123'],
+    ['端末登録の QR', 'https://alc.ippoan.org/device-claim?token=x'],
+    ['ほかのサイト', `https://example.com/bt-pair?a=${ADDRESS}`],
+    ['http', `http://alc.ippoan.org/bt-pair?a=${ADDRESS}`],
+    ['下の階層', `https://alc.ippoan.org/bt-pair/x?a=${ADDRESS}`],
+  ])('★ %sはペアリング用と見ない', (_name, value) => {
+    expect(parseBtPairQr(value)).toBeNull()
+  })
+
+  it.each(['', '?a=', '?a=aa:bb:cc:00:11:22', `?a=${ADDRESS}:33`, `?a=x${ADDRESS}`])('★ アドレスの形が違う (%s)', (query) => {
+    expect(parseBtPairQr(`https://alc.ippoan.org/bt-pair${query}`)).toEqual({ address: null })
+  })
+
+  it('★ 試作の鍵を消す。今の設定は残す。localStorage が使えなくても投げない', () => {
+    localStorage.setItem('ble-presence:v1', '{}')
+    localStorage.setItem(BT_LOGIN_STORAGE_KEY, '{}')
+    removePrototypeSettings()
+    expect(localStorage.getItem('ble-presence:v1')).toBeNull()
+    expect(localStorage.getItem(BT_LOGIN_STORAGE_KEY)).toBe('{}')
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('denied') })
+    expect(() => removePrototypeSettings()).not.toThrow()
+    remove.mockRestore()
   })
 })
 
