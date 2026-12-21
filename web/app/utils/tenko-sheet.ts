@@ -141,27 +141,51 @@ const MANAGER_SLOTS_KEY = 'tenko-sheet-manager-slots'
 /** 時間帯の数 */
 export const MANAGER_SLOT_COUNT = 4
 
-/** 時間帯 1 つ。`start` (日本時間 `HH:mm`) から次の時間帯の始まりまで。`on` で `name` (苗字) が在るときだけ埋める */
-export interface ManagerSlot { on: boolean, start: string, name: string }
+/**
+ * 時間帯 1 つ。前の時間帯の終わり (1 つ目は 0 時) から `end` (日本時間 `HH:mm`) まで。`end` が空なら 24 時まで。
+ * `on` で `name` (苗字) が在るときだけ埋める
+ */
+export interface ManagerSlot { on: boolean, end: string, name: string }
 
-const emptySlot = (): ManagerSlot => ({ on: false, start: '', name: '' })
-/** 覚えた時間帯 (足りない分は空で埋めて `MANAGER_SLOT_COUNT` 個) */
+const emptySlot = (): ManagerSlot => ({ on: false, end: '', name: '' })
+/**
+ * 覚えた時間帯 (足りない分は空で埋めて `MANAGER_SLOT_COUNT` 個)。
+ * 始まりの時刻で覚えていた頃の物は、時刻の意味が違うので時刻を空にし「入れる」も外す (名前は残す)
+ */
 export async function loadManagerSlots(): Promise<ManagerSlot[]> {
-  const saved = await loadHandle<ManagerSlot[]>(MANAGER_SLOTS_KEY) ?? []
-  return Array.from({ length: MANAGER_SLOT_COUNT }, (_, i) => saved[i] ?? emptySlot())
+  const saved = await loadHandle<(ManagerSlot | { on: boolean, start: string, name: string })[]>(MANAGER_SLOTS_KEY) ?? []
+  return Array.from({ length: MANAGER_SLOT_COUNT }, (_, i) => {
+    const s = saved[i]
+    if (!s) return emptySlot()
+    return 'end' in s ? s : { on: false, end: '', name: s.name }
+  })
 }
 export const saveManagerSlots = (slots: readonly ManagerSlot[]) => saveHandle(slots.map(s => ({ ...s })), MANAGER_SLOTS_KEY)
 
 /** 名前の苗字 (空白の前。空白が無ければ全部) */
 export const surname = (name: string) => name.trim().split(/\s+/)[0]!
 
+const isClock = (t: string) => /^\d{2}:\d{2}$/.test(t)
+/** 時刻も名前も無い (使っていない) 時間帯 */
+const unused = (s: ManagerSlot) => !isClock(s.end) && !(s.on && s.name)
+
+/** 時間帯ごとの始まりの時刻 (`HH:mm`)。前に在る時間帯の、一番近い終わりの時刻。無ければ 0 時 */
+export function slotStarts(slots: readonly ManagerSlot[]): string[] {
+  let from = '00:00'
+  return slots.map((s) => {
+    const start = from
+    if (isClock(s.end)) from = s.end
+    return start
+  })
+}
+
 /**
- * 時刻 (`HH:mm`) の点呼者。始まりの時刻が入った時間帯のうち、その時刻以前で一番遅く始まる物
- * (どれより早ければ、一番遅く始まる物 = 前の日からの続き)。その時間帯が `on` で名前が在るときだけ、無ければ空
+ * 時刻 (`HH:mm`) の点呼者。上から順に、始まり (`slotStarts`) 以後で終わり (空なら 24 時) より前の、使っている時間帯。
+ * その時間帯が `on` で名前が在るときだけ、無ければ空
  */
 export function managerAt(slots: readonly ManagerSlot[], time: string): string {
-  const timed = slots.filter(s => /^\d{2}:\d{2}$/.test(s.start)).sort((a, b) => a.start.localeCompare(b.start))
-  const slot = timed.filter(s => s.start <= time).at(-1) ?? timed.at(-1)
+  const starts = slotStarts(slots)
+  const slot = slots.find((s, i) => !unused(s) && starts[i]! <= time && time < (isClock(s.end) ? s.end : '24:00'))
   return slot?.on && slot.name ? slot.name : ''
 }
 

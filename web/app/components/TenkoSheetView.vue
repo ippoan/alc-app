@@ -7,8 +7,10 @@
  * - 行と電話・測定は車両の番号で結び付ける (社員の名前は参考)。当たらなかった物は下の一覧に残す (`~/utils/tenko-sheet`)
  * - 測定 (`useMeasureRows`) は照合してから読む。旧検知機の PC は、照合を押すたびに読むだけで、待たない。つながらなくても、印の付いた測定は
  *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
- * - 点呼者の欄には、時間帯ごとに選んだ運行管理者の苗字を入れる (「入れる」にチェックがあり、名前を選んだ時間帯だけ。この PC に覚える)
- * - 場所の欄には電話を受けた所の市区町村を入れる (検知器の測定は Excel にだけ「S」)。県名で書く市区町村は、この PC のブラウザに登録する
+ * - 点呼者の欄には、時間帯ごとに選んだ運行管理者の苗字を入れる (「入れる」にチェックがあり、名前を選んだ時間帯だけ。この PC に覚える)。
+ *   時間帯は終わりの時刻で決める (1 つ目は 0 時から、次は前の時間帯の終わりから)
+ * - 場所の欄には電話を受けた所の市区町村を入れる (検知器の測定は Excel にだけ「S」)。県名で書く市区町村は、この PC のブラウザに登録する。
+ *   表の電話の場所を押すと、電話の前後の位置の地図 (`PhoneCallPositions`。電話に一番近い記録が目立つ) を開く
  * - 始業・中間・終業の欄の電話・測定にも印の切り替えを出し、照合した後に外せる (印を消すと「印なし」へ移る)
  * - 印の付いた電話・測定は「前の日へ」「次の日へ」で載せる点呼簿の日付を移せる (サーバーに残る。「戻す」で着信・測定の日へ)。
  *   移した物も拾うため、電話と測定は前後 1 日を足して読み、載せる日付 (`sheetDateOf`) で絞る
@@ -22,7 +24,7 @@ import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
-  addPrefecturePlace, addSources, loadManagerSlots, saveManagerSlots, surname, type ManagerSlot, callTime, callsOfKind, entryDate, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
+  addPrefecturePlace, addSources, loadManagerSlots, saveManagerSlots, slotStarts, surname, type ManagerSlot, callTime, callsOfKind, entryDate, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
@@ -85,6 +87,7 @@ const removePlace = (name: string) => run('外しています…', () => setPref
 const managerSlots = ref<ManagerSlot[]>([])
 /** 選べる運行管理者の苗字 (退職者を除き、同じ苗字は 1 つ) */
 const managerNames = ref<string[]>([])
+const managerStarts = computed(() => slotStarts(managerSlots.value))
 const setSlot = (i: number, change: Partial<ManagerSlot>) => run('保存しています…', async () => {
   const next = managerSlots.value.map((s, n) => n === i ? { ...s, ...change } : s)
   await saveManagerSlots(next)
@@ -225,6 +228,8 @@ onUnmounted(() => clearInterval(timer))
 
 const callsOf = (key: string) => matched.value.byKey.get(key)!
 const placeOf = (c: PhoneCall | MeasureRow) => entryPlace(c, prefecturePlaces.value)
+/** 位置の地図を開いている電話 */
+const positionsOf = ref<PhoneCall | null>(null)
 /** 印なし (「×」= 点呼簿に登録しない だけの物も、外せるよう薄くして出す) */
 const unmarked = (list: (PhoneCall | MeasureRow)[]) => list.filter(c => !c.tenko_kinds?.some(k => k !== 'skip'))
 const isSkipped = (c: PhoneCall | MeasureRow) => !!c.tenko_kinds?.includes('skip')
@@ -264,11 +269,12 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
         </div>
         <p class="text-xs text-gray-500">ファイルが 2 つ以上あると、ブラウザが複数のダウンロードの許可を聞くことがあります。「許可」を押してください。</p>
         <div class="border-t pt-3 space-y-2" data-testid="sheet-managers">
-          <p class="text-xs text-gray-500">点呼者の欄には、点呼の時刻の時間帯の運行管理者の苗字が入ります (「入れる」にチェックがあり、名前を選んだ時間帯だけ)。時間帯は始まりの時刻から、次の時間帯の始まりまでです。</p>
+          <p class="text-xs text-gray-500">点呼者の欄には、点呼の時刻の時間帯の運行管理者の苗字が入ります (「入れる」にチェックがあり、名前を選んだ時間帯だけ)。1 つ目の時間帯は 0 時から、次の時間帯は前の時間帯の終わりからです。終わりの時刻が空なら 24 時までです。</p>
           <div v-for="(slot, i) in managerSlots" :key="i" class="flex flex-wrap items-center gap-2" data-testid="sheet-manager-slot">
             <label class="flex items-center gap-1"><input type="checkbox" :checked="slot.on" :disabled="!!busy" data-testid="sheet-manager-on" @change="setSlot(i, { on: ($event.target as HTMLInputElement).checked })">入れる</label>
-            <input type="time" :value="slot.start" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-start" @change="setSlot(i, { start: ($event.target as HTMLInputElement).value })">
-            <span class="text-xs text-gray-500">から</span>
+            <span class="text-xs text-gray-500" data-testid="sheet-manager-from">{{ managerStarts[i] }} から</span>
+            <input type="time" :value="slot.end" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-end" @change="setSlot(i, { end: ($event.target as HTMLInputElement).value })">
+            <span class="text-xs text-gray-500">まで</span>
             <select :value="slot.name" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-name" @change="setSlot(i, { name: ($event.target as HTMLSelectElement).value })">
               <option value="">(選ばない)</option>
               <option v-if="slot.name && !managerNames.includes(slot.name)" :value="slot.name">{{ slot.name }}</option>
@@ -335,7 +341,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   <!-- 横にスクロールさせない: 時刻と名前の下の行にボタンを回し、欄の中で折り返す -->
                   <td v-for="k in KINDS" :key="k.key" class="py-2 px-2">
                     <div v-for="c in callsOfKind(callsOf(r.key), k.key)" :key="c.id" class="mb-1 space-y-0.5" data-testid="sheet-marked">
-                      <div>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><span v-if="placeOf(c)" class="ml-1 text-xs text-gray-500" data-testid="sheet-place">{{ placeOf(c) }}</span><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></div>
+                      <div>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><button v-if="placeOf(c)" type="button" class="ml-1 text-xs text-blue-700 underline" title="電話の前後の位置を地図で見る" data-testid="sheet-place" @click="positionsOf = c as PhoneCall">{{ placeOf(c) }}</button><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></div>
                       <div class="flex flex-wrap items-center gap-1">
                       <!-- 照合した後も、印を消して外す・付け替えられる -->
                       <PhoneCallTenkoKinds :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
@@ -377,5 +383,6 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
         </ul>
       </details>
     </template>
+    <PhoneCallPositions v-if="positionsOf" :call="positionsOf" @close="positionsOf = null" />
   </section>
 </template>

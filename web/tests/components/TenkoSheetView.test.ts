@@ -6,12 +6,13 @@ import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { strFromU8, unzipSync } from 'fflate'
 import TenkoSheetView from '~/components/TenkoSheetView.vue'
 import PhoneCallTenkoKinds from '~/components/PhoneCallTenkoKinds.vue'
+import PhoneCallPositions from '~/components/PhoneCallPositions.vue'
 import type { PhoneCall } from '~/types'
 import { fakeBook, fakeCall, fakeFile, onVehicle } from '../helpers/tenko-book'
 
 const h = vi.hoisted(() => ({
   list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn(), employees: vi.fn(), offices: vi.fn(), sessions: vi.fn(), lookup: vi.fn(), mark: vi.fn(), legacy: vi.fn(),
-  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), slots: vi.fn(), storeSlots: vi.fn(),
+  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), slots: vi.fn(), storeSlots: vi.fn(), positions: vi.fn(),
 }))
 const changes = ref(0)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
@@ -20,7 +21,7 @@ const legacyPresent = ref(false)
 mockNuxtImport('useLegacyAlcPresence', () => () => legacyPresent)
 vi.mock('~/utils/legacy-alc-read', () => ({ readLegacyAlc: h.legacy }))
 vi.mock('~/utils/api', async o => ({
-  ...await o<object>(), listPhoneCalls: h.list, getEmployees: h.employees, listOfficeShortNames: h.offices, listTenkoSessions: h.sessions, lookupMeasurementMarks: h.lookup, saveMeasurementMark: h.mark, savePhoneCall: h.saveCall,
+  ...await o<object>(), listPhoneCalls: h.list, getEmployees: h.employees, listOfficeShortNames: h.offices, listTenkoSessions: h.sessions, lookupMeasurementMarks: h.lookup, saveMeasurementMark: h.mark, savePhoneCall: h.saveCall, listPhoneCallPositions: h.positions,
 }))
 vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: h.save }))
 // ハンドルの代わりは関数を持つので、IndexedDB には入らない
@@ -73,7 +74,7 @@ describe('TenkoSheetView', () => {
     h.lookup.mockImplementation(async ({ rows }: { rows: unknown[] }) => ({ marks: [], vehicles: rows.map(() => null) }))
     h.legacy.mockResolvedValue(undefined)
     h.places.mockResolvedValue([])
-    h.slots.mockResolvedValue(Array.from({ length: 4 }, () => ({ on: false, start: '', name: '' })))
+    h.slots.mockResolvedValue(Array.from({ length: 4 }, () => ({ on: false, end: '', name: '' })))
     w.showDirectoryPicker = vi.fn()
   })
   afterEach(() => {
@@ -144,6 +145,14 @@ describe('TenkoSheetView', () => {
     expect(texts('sheet-prefecture-place')).toEqual(['兵庫県 ×'])
     await click('sheet-check')
     expect(texts('sheet-place')).toEqual(['大阪市北区', '兵庫県'])
+    // 場所を押すと、その電話の前後の位置の地図を開く
+    h.positions.mockResolvedValue({ points: [] })
+    expect(c.findComponent(PhoneCallPositions).exists()).toBe(false)
+    await all('sheet-place')[1]!.trigger('click')
+    expect(c.findComponent(PhoneCallPositions).props('call').id).toBe('q')
+    c.findComponent(PhoneCallPositions).vm.$emit('close')
+    await flushPromises()
+    expect(c.findComponent(PhoneCallPositions).exists()).toBe(false)
     expect(all('sheet-prefecture-add')[0]!.attributes('disabled')).toBeDefined()
     await all('sheet-prefecture-input')[0]!.setValue(' 大阪市 ')
     await c.find('[data-testid="sheet-prefecture-places"] form').trigger('submit')
@@ -160,8 +169,8 @@ describe('TenkoSheetView', () => {
     expect(sheet).toContain('<c r="N12" t="inlineStr"><is><t xml:space="preserve">神戸市中央区</t>')
   })
 
-  it('★ 時間帯ごとに「入れる」・始まりの時刻・運行管理者 (退職者を除く苗字) を選び、その都度覚える。Excel の点呼者に入る', async () => {
-    h.slots.mockResolvedValue([{ on: true, start: '06:00', name: '前任' }, ...Array.from({ length: 3 }, () => ({ on: false, start: '', name: '' }))])
+  it('★ 時間帯ごとに「入れる」・終わりの時刻・運行管理者 (退職者を除く苗字) を選び、その都度覚える。Excel の点呼者に入る', async () => {
+    h.slots.mockResolvedValue([{ on: true, end: '12:00', name: '前任' }, ...Array.from({ length: 3 }, () => ({ on: false, end: '', name: '' }))])
     await mount([book], [at('p', '00:05', { ...onVehicle('1234'), tenko_kinds: ['pre'] })])
     expect(all('sheet-manager-slot')).toHaveLength(4)
     // 覚えた名前が選べる人に居なければ、その名前も出す
@@ -169,12 +178,14 @@ describe('TenkoSheetView', () => {
     expect([names(0), names(1)]).toEqual([['(選ばない)', '前任', '管理', '監督'], ['(選ばない)', '管理', '監督']])
     await all('sheet-manager-name')[0]!.setValue('管理')
     await flushPromises()
-    await all('sheet-manager-start')[1]!.setValue('12:00')
-    await all('sheet-manager-start')[1]!.trigger('change')
+    expect(texts('sheet-manager-from')).toEqual(['00:00 から', '12:00 から', '12:00 から', '12:00 から'])
+    await all('sheet-manager-end')[1]!.setValue('18:00')
+    await all('sheet-manager-end')[1]!.trigger('change')
     await flushPromises()
+    expect(texts('sheet-manager-from')).toEqual(['00:00 から', '12:00 から', '18:00 から', '18:00 から'])
     await all('sheet-manager-on')[1]!.setValue(true)
     await flushPromises()
-    expect(h.storeSlots.mock.lastCall![0].slice(0, 2)).toEqual([{ on: true, start: '06:00', name: '管理' }, { on: true, start: '12:00', name: '' }])
+    expect(h.storeSlots.mock.lastCall![0].slice(0, 2)).toEqual([{ on: true, end: '12:00', name: '管理' }, { on: true, end: '18:00', name: '' }])
     await click('sheet-download')
     expect(strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)).toContain('<c r="L12" t="inlineStr"><is><t xml:space="preserve">管理</t>')
   })
