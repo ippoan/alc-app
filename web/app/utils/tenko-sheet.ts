@@ -445,12 +445,19 @@ function addCircles(zip: Record<string, Uint8Array>, sheetPath: string, xml: str
 /**
  * 1 台の電話・測定 (早い順) を運行ごとに分ける。終業の後に始業が来たら、そこから次の運行。
  * 例: 終業 00:56 → 始業 06:28 → 中間 は [終業 00:56] と [始業 06:28, 中間]。分けなければ 1 つ
+ * 終業と始業の両方の印が付いた 1 件 (終業の測定をそのまま次の始業にも使う) は、終業だけの写しでその運行を終え、始業だけの写しで次の運行を始める
  */
 export function splitOperations<T extends TimedEntry>(list: readonly T[]): T[][] {
   const groups: T[][] = [[]]
   let ended = false
   for (const c of list) {
     const kinds = c.tenko_kinds ?? []
+    if (kinds.includes('pre') && kinds.includes('post')) {
+      groups.at(-1)!.push({ ...c, tenko_kinds: kinds.filter(k => k !== 'pre') })
+      groups.push([{ ...c, tenko_kinds: ['pre'] }])
+      ended = false
+      continue
+    }
     if (ended && kinds.includes('pre')) {
       groups.push([])
       ended = false

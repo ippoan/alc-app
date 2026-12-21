@@ -32,7 +32,8 @@ describe('PhoneCallTenkoKinds', () => {
   it('★ 「始」「中」「終」のボタンで、付いているものだけ塗る。元の言葉は title に出す', async () => {
     await mount(call(['mid']))
     expect(buttons().map(b => [b.text(), b.attributes('title'), b.attributes('aria-pressed'), b.classes().includes('bg-blue-600')])).toEqual([
-      ['始', '始業', 'false', false], ['中', '中間', 'true', true], ['終', '終業', 'false', false], ['×', '点呼簿に登録しない', 'false', false],
+      ['始', '始業 (右クリックで、ほかの印を残したまま足す・外す)', 'false', false], ['中', '中間 (右クリックで、ほかの印を残したまま足す・外す)', 'true', true],
+      ['終', '終業 (右クリックで、ほかの印を残したまま足す・外す)', 'false', false], ['×', '点呼簿に登録しない (右クリックで、ほかの印を残したまま足す・外す)', 'false', false],
     ])
   })
 
@@ -48,6 +49,18 @@ describe('PhoneCallTenkoKinds', () => {
       expect(h.save).toHaveBeenLastCalledWith({ ...values, tenko_kinds: after }, 'c1')
       await flushPromises()
       expect(checked()).toEqual(shown(after))
+      w.unmount()
+    }
+  })
+
+  it('★ 右クリックは、ほかの印を残したまま足す・外す。「×」はほかの印と並ばない', async () => {
+    for (const [before, kind, after] of [
+      [['post'], 'pre', ['pre', 'post']], [['pre', 'post'], 'pre', ['post']], [[], 'post', ['post']],
+      [['post'], 'skip', ['skip']], [['skip'], 'pre', ['pre']], [['skip'], 'skip', []],
+    ] as [PhoneCallTenkoKind[], PhoneCallTenkoKind, PhoneCallTenkoKind[]][]) {
+      await mount(call(before))
+      await w.find(`[data-testid="phone-kind-${kind}"]`).trigger('contextmenu')
+      expect(h.save).toHaveBeenLastCalledWith({ ...values, tenko_kinds: after }, 'c1')
       w.unmount()
     }
   })
