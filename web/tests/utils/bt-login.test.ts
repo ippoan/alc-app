@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   BT_EXTENSION_ABSENT_MESSAGE, BT_EXTENSION_OLD_MESSAGE, BT_EXTENSION_TIMEOUT_MESSAGE, BT_LOGIN_EXTENSION_ID, BT_LOGIN_STORAGE_KEY,
-  btLoginUnsupportedMessage, endBtSession, fetchBtPaired, fetchBtPairUrl, fetchBtToken, loadBtSettings, parseBtPairQr, probeBtPhone, removePrototypeSettings, saveBtSettings, validateBtNumbers,
+  btLoginUnsupportedMessage, btSignalTarget, endBtSession, fetchBtPaired, fetchBtPairUrl, fetchBtToken, isBtProbing, loadBtSettings, measureBtSignal, parseBtPairQr, probeBtPhone, removePrototypeSettings, saveBtSettings, validateBtNumbers,
 } from '~/utils/bt-login'
 
 const { askExtension } = vi.hoisted(() => ({ askExtension: vi.fn() }))
@@ -138,6 +138,71 @@ describe('bt-login 拡張', () => {
   it('Windows 7 では使えない', () => {
     expect(btLoginUnsupportedMessage('Mozilla/5.0 (Windows NT 6.1; Win64; x64) Chrome/109.0.0.0')).toBe('この PC では使えません')
     expect(btLoginUnsupportedMessage('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0')).toBeNull()
+  })
+})
+
+describe('bt-login 呼び出しの重なり', () => {
+  it('★ 同じ携帯なら動いている呼び出しの結果を使い、別の携帯なら終わってから呼び出す', async () => {
+    const OTHER = 'AA:BB:CC:00:11:33'
+    const answers: ((v: unknown) => void)[] = []
+    askExtension.mockImplementation(() => new Promise((r) => { answers.push(r) }))
+    expect(isBtProbing()).toBe(false)
+    const first = probeBtPhone(ADDRESS)
+    expect(isBtProbing()).toBe(true)
+    const same = probeBtPhone(ADDRESS)
+    const other = probeBtPhone(OTHER)
+    await new Promise(r => setTimeout(r, 0))
+    expect(askExtension).toHaveBeenCalledTimes(1)
+    answers[0]!({ kind: 'reply', reply: { ok: true, reachable: true } })
+    expect(await first).toEqual({ ok: true, reachable: true })
+    expect(await same).toEqual({ ok: true, reachable: true })
+    await new Promise(r => setTimeout(r, 0))
+    expect(askExtension.mock.calls.map(c => c[0].address)).toEqual([ADDRESS, OTHER])
+    expect(isBtProbing()).toBe(true)
+    answers[1]!({ kind: 'absent' })
+    expect(await other).toMatchObject({ ok: false, absent: true })
+    expect(isBtProbing()).toBe(false)
+  })
+})
+
+describe('bt-login 電波の強さ', () => {
+  /** Python: hashlib.sha256(b'AA:BB:CC:00:11:22').digest()[:8].hex() */
+  const TARGET = '8581fe8e4c696a04'
+  const advert = (rssi: number, target = TARGET, head = '414c4350') => ({ t_ms: 1, address: ADDRESS, rssi, data: `${head}0011223344556677${target}` })
+  function answers(ping: unknown, probe: unknown) {
+    askExtension.mockImplementation(async (m: { type: string }) => m.type === 'ble_ping' ? ping : probe)
+  }
+  const ok = (r: object) => ({ kind: 'reply', reply: { ok: true, ...r } })
+  const measure = () => measureBtSignal(ADDRESS, TARGET)
+
+  it('★ 宛先は PC のアドレスの SHA-256 の先頭 8B', async () => {
+    expect(await btSignalTarget(ADDRESS)).toBe(TARGET)
+  })
+
+  it('★ 待ちながら呼び出し、自分の PC あての電波だけで集計する。nonce は毎回変える', async () => {
+    answers(ok({ responses: [
+      advert(-60), advert(-50, TARGET.toUpperCase()), advert(-71), advert(-62),
+      advert(-1, 'ffffffffffffffff'), advert(-1, TARGET, '414c4351'), { ...advert(-1), data: '414c4350' },
+    ] }), ok({ reachable: true }))
+    expect(await measure()).toEqual({ kind: 'received', reachable: true, strength: { median: -61, min: -71, max: -50, count: 4 }, message: null })
+    const calls = askExtension.mock.calls.filter(c => c[0].type === 'ble_ping')
+    expect(calls[0]).toEqual([{ type: 'ble_ping', nonce: expect.stringMatching(/^[0-9a-f]{16}$/), seconds: 12 }, 27_000, BT_LOGIN_EXTENSION_ID])
+    answers(ok({ responses: [advert(-60), advert(-50), advert(-55)] }), { kind: 'timeout' })
+    expect(await measure()).toMatchObject({ kind: 'received', reachable: null, strength: { median: -55 } })
+    const again = askExtension.mock.calls.filter(c => c[0].type === 'ble_ping')[1]!
+    expect(again[0].nonce).not.toBe(calls[0]![0].nonce)
+  })
+
+  it('★ 受けられなかったときの分け方: 応答なし / 応答したが電波なし / 確かめられない', async () => {
+    const none = { strength: null, message: null }
+    answers(ok({ responses: [] }), ok({ reachable: false }))
+    expect(await measure()).toEqual({ ...none, kind: 'unreachable', reachable: false })
+    answers(ok({}), ok({ reachable: true }))
+    expect(await measure()).toEqual({ ...none, kind: 'silent', reachable: true })
+    answers(ok({}), { kind: 'reply', reply: { ok: false, error: 'Bluetooth がオフです' } })
+    expect(await measure()).toEqual({ ...none, kind: 'error', reachable: null, message: 'Bluetooth がオフです' })
+    answers({ kind: 'reply', reply: { ok: false } }, ok({ reachable: true }))
+    expect(await measure()).toEqual({ ...none, kind: 'error', reachable: true, message: '電波を測れませんでした' })
   })
 })
 

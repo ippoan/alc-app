@@ -115,11 +115,14 @@ describe('BtLoginTab', () => {
   it('有効にしてある携帯・期限・知らせを出し、やめられる', async () => {
     const w = await mount()
     expect(w.find(id('enabled')).exists()).toBe(false)
+    expect(w.find(id('signal')).exists()).toBe(false)
     bt.settings.value = { ...bt.settings.value, phone: A }
     bt.keptUntil.value = Date.UTC(2030, 0, 1, 15)
     bt.message.value = '知らせ'
     await w.vm.$nextTick()
     expect(w.find(id('enabled')).text()).toContain('テストの携帯')
+    // 電波の強さは、有効にしてある携帯があるときだけ
+    expect(w.find(id('signal')).exists()).toBe(true)
     expect(w.find(id('until')).text()).toContain('2030/1/2')
     expect(w.find(id('message')).text()).toBe('知らせ')
     await w.find(id('disable')).trigger('click')

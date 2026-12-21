@@ -164,6 +164,8 @@ onMounted(() => {
         </button>
       </section>
 
+      <BtSignalPanel v-if="settings.phone" :address="settings.phone.address" />
+
       <section class="bg-white rounded-lg shadow p-4 space-y-3">
         <div class="flex items-center gap-2">
           <h3 class="font-semibold">

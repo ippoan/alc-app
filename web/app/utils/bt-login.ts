@@ -9,6 +9,7 @@
  * - `{ type: 'bt_local' }` → `{ ok: true, address, name }` (この PC)
  * - `{ type: 'bt_paired' }` → `{ ok: true, devices: [{ address, name }] }`
  * - `{ type: 'bt_probe', address }` → `{ ok: true, reachable, ms }`
+ * - `{ type: 'ble_ping', nonce, seconds }` → `{ ok: true, started_at, responses: [{ t_ms, address, rssi, data }] }` (電波の強さの目安だけに使う)
  *
  * ★ 「応答した」の判断は PC の中の host がする。サーバーは確かめない (ユーザー了承済みの強さ =
  * 「この PC のログインを覚え、携帯が離れたら鍵を掛ける」)。取り直しの鍵は auth-worker の HttpOnly cookie に在り、
@@ -125,13 +126,19 @@ async function askBt<T>(message: unknown, timeoutMs: number, fallback: string): 
   return { ok: false, absent: false, message: reply?.error === 'unknown' ? BT_EXTENSION_OLD_MESSAGE : reply?.error || fallback }
 }
 
-/** この PC のアドレスと名前を入れた、携帯に読ませる QR の中身 (秘密は載せない) */
-export async function fetchBtPairUrl(): Promise<{ ok: true, url: string } | BtFailure> {
+/** この PC の Bluetooth のアドレスと名前 */
+export async function fetchBtLocal(): Promise<{ ok: true, address: string, name: string } | BtFailure> {
   const got = await askBt<{ address?: string, name?: string }>({ type: 'bt_local' }, BT_INFO_TIMEOUT_MS, BT_LOCAL_FAILED_MESSAGE)
   if (!got.ok) return got
   const { address, name } = got.reply
   if (!address || !BT_ADDRESS_PATTERN.test(address)) return { ok: false, absent: false, message: BT_LOCAL_FAILED_MESSAGE }
-  return { ok: true, url: `${BT_PAIR_ORIGIN}${BT_PAIR_PATH}?a=${address}&n=${encodeURIComponent(name ?? '')}` }
+  return { ok: true, address, name: name ?? '' }
+}
+
+/** この PC のアドレスと名前を入れた、携帯に読ませる QR の中身 (秘密は載せない) */
+export async function fetchBtPairUrl(): Promise<{ ok: true, url: string } | BtFailure> {
+  const got = await fetchBtLocal()
+  return got.ok ? { ok: true, url: `${BT_PAIR_ORIGIN}${BT_PAIR_PATH}?a=${got.address}&n=${encodeURIComponent(got.name)}` } : got
 }
 
 /** この PC とペアリング済みの機器の一覧 */
@@ -140,10 +147,80 @@ export async function fetchBtPaired(): Promise<{ ok: true, devices: BtPhone[] } 
   return got.ok ? { ok: true, devices: got.reply.devices ?? [] } : got
 }
 
-/** 携帯を 1 回呼び出す */
-export async function probeBtPhone(address: string): Promise<{ ok: true, reachable: boolean } | BtFailure> {
+export type BtProbe = { ok: true, reachable: boolean } | BtFailure
+/** 動いている呼び出し */
+let probing: { address: string, result: Promise<BtProbe> } | null = null
+
+/** いま携帯を呼び出しているか */
+export const isBtProbing = () => probing !== null
+
+/**
+ * 携帯を 1 回呼び出す。**host に同時に 2 つ以上の呼び出しをさせない** — 同じ携帯を呼び出している途中なら
+ * その結果を使い (ログインの見張りと電波の測定が重なったとき)、別の携帯なら終わるのを待ってから呼び出す
+ */
+export function probeBtPhone(address: string): Promise<BtProbe> {
+  if (probing?.address === address) return probing.result
+  const result = Promise.resolve(probing?.result)
+    .then(() => probeOnce(address))
+    .finally(() => { if (probing?.result === result) probing = null })
+  probing = { address, result }
+  return result
+}
+
+async function probeOnce(address: string): Promise<BtProbe> {
   const got = await askBt<{ reachable?: boolean }>({ type: 'bt_probe', address }, BT_PROBE_TIMEOUT_MS, '携帯を呼び出せませんでした')
   return got.ok ? { ok: true, reachable: got.reply.reachable === true } : got
+}
+
+// --- 電波の強さ (目安。ログイン・ログアウトの判定には使わない) ---
+
+/** 1 回に電波を待つ秒数 (携帯は呼び出されてから 8 秒間、電波を出す) */
+const BT_SIGNAL_SECONDS = 12
+/** `ble_ping` は待つ秒数にこれを足して待つ (拡張の側の待ちは +10 秒) */
+const BT_PING_EXTRA_MS = 15_000
+/** 携帯の電波の中身: `ALCP` (4B) + 携帯の ID (8B) + 宛先 (8B)。16 進 */
+const BT_ADVERT_PATTERN = /^414c4350[0-9a-f]{16}([0-9a-f]{16})$/
+
+const bytesToHex = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+
+/** 携帯の電波に入る宛先: PC のアドレスの SHA-256 の先頭 8B (近くのほかの人の携帯を混ぜないため) */
+export async function btSignalTarget(pcAddress: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pcAddress))
+  return bytesToHex(new Uint8Array(digest).slice(0, 8))
+}
+
+export type BtSignal = {
+  /** 電波を受けた / 呼び出しには応答したが電波が無い / 呼び出しに応答しない / 確かめられなかった */
+  kind: 'received' | 'silent' | 'unreachable' | 'error'
+  /** 呼び出しに応答したか (確かめられなければ null) */
+  reachable: boolean | null
+  /** 受けた電波の強さ (dBm)。無ければ null */
+  strength: { median: number, min: number, max: number, count: number } | null
+  /** `error` の理由 */
+  message: string | null
+}
+
+/** 電波を待ちながら携帯を呼び出し、自分の PC あての電波だけで強さを出す */
+export async function measureBtSignal(phoneAddress: string, target: string): Promise<BtSignal> {
+  const nonce = bytesToHex(crypto.getRandomValues(new Uint8Array(8)))
+  const [ping, probe] = await Promise.all([
+    askBt<{ responses?: { rssi: number, data: string }[] }>({ type: 'ble_ping', nonce, seconds: BT_SIGNAL_SECONDS }, BT_SIGNAL_SECONDS * 1000 + BT_PING_EXTRA_MS, '電波を測れませんでした'),
+    probeBtPhone(phoneAddress),
+  ])
+  const reachable = probe.ok ? probe.reachable : null
+  const rssi = (ping.ok ? ping.reply.responses ?? [] : [])
+    .filter(r => BT_ADVERT_PATTERN.exec(r.data.toLowerCase())?.[1] === target)
+    .map(r => r.rssi)
+    .sort((a, b) => a - b)
+  if (rssi.length) {
+    const median = (rssi[Math.floor((rssi.length - 1) / 2)]! + rssi[Math.floor(rssi.length / 2)]!) / 2
+    return { kind: 'received', reachable, strength: { median, min: rssi[0]!, max: rssi.at(-1)!, count: rssi.length }, message: null }
+  }
+  const none = { reachable, strength: null }
+  if (!probe.ok) return { ...none, kind: 'error', message: probe.message }
+  if (!probe.reachable) return { ...none, kind: 'unreachable', message: null }
+  if (!ping.ok) return { ...none, kind: 'error', message: ping.message }
+  return { ...none, kind: 'silent', message: null }
 }
 
 // --- auth-worker (`/bt-login/*`) ---
