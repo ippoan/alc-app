@@ -1,7 +1,9 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import type { PhoneCallTenkoKind } from '~/types'
+import { prefectureOf } from '~/utils/address'
 import { allowConfigDir, loadHandle, orNullIfAborted, pickConfigDir, saveHandle, type ConfigDir, type PermissionHandle } from '~/utils/it-server-config'
-import { setXlsxCell, sharedStrings, unescapeXml, xlsxCellText } from '~/utils/tenko-forms'
+import { isMeasure } from '~/utils/measure-rows'
+import { colOf, setXlsxCell, sharedStrings, unescapeXml, xlsxCellText } from '~/utils/tenko-forms'
 
 /**
  * 社内の点呼記録簿 (Excel。1 日 1 シート) を読み、行の車両と電話の車両を照らす (運行管理者の画面の「点呼簿 (Excel)」)。
@@ -9,6 +11,8 @@ import { setXlsxCell, sharedStrings, unescapeXml, xlsxCellText } from '~/utils/t
  * - **元の Excel には書かない。** 時刻を入れるのは写しで、ブラウザのダウンロードに出す。中身はサーバーに送らない
  * - ファイルとフォルダを複数登録でき、場所は IndexedDB に覚える (読み取りの許可だけを求める)
  * - 電話のほかに検知器の測定 (`~/utils/measure-rows`) の時刻も同じ列に入れる。アルコールの値は Excel に入れない
+ * - 場所の欄には電話を受けた所の市区町村 (登録した市区町村は都道府県) を入れ、対面①電話②・検知器使用・酒気帯びの
+ *   選択肢には楕円の図形で丸を付ける (文字はそのまま)
  * - 結び付けは車両の番号だけ: Excel の A 列の先頭の数字 = デジタコの車両名の末尾の数字。社員の名前では結び付けない
  * - 1 冊に何百枚もシートが在るので、読むときは目次と、その日のシートだけを展開する
  */
@@ -103,6 +107,30 @@ export async function readSources(sources: readonly TenkoSource[]): Promise<{ bo
     }
   }
   return { books, errors }
+}
+
+// ---------------------------------------------------------------- 県名で書く市区町村 (登録)
+
+const PREFECTURE_PLACES_KEY = 'tenko-sheet-prefecture-places'
+
+export const loadPrefecturePlaces = async () => await loadHandle<string[]>(PREFECTURE_PLACES_KEY) ?? []
+export const savePrefecturePlaces = (names: readonly string[]) => saveHandle([...names], PREFECTURE_PLACES_KEY)
+
+/** 登録に足す。前後の空白は除き、空と同じ物は足さない */
+export function addPrefecturePlace(now: readonly string[], name: string): string[] {
+  const n = name.trim()
+  return !n || now.includes(n) ? [...now] : [...now, n]
+}
+
+/**
+ * 場所の欄に書く名前。ふつうは市区町村。県名で書くと登録した物 (市区町村の頭と一致。都道府県の名前も可) と、
+ * 市区町村の分からない住所は都道府県。都道府県の分からない住所・住所が無ければ空
+ */
+export function placeName(address: string | null | undefined, byPrefecture: readonly string[]): string {
+  const p = prefectureOf(address ?? '')
+  if (!p) return ''
+  const { prefecture, municipality } = p
+  return !municipality || byPrefecture.some(n => n === prefecture || municipality.startsWith(n)) ? prefecture : municipality
 }
 
 // ---------------------------------------------------------------- Excel を読む
@@ -210,8 +238,13 @@ export const callTime = (c: Pick<TimedEntry, 'started_at'>) => new Date(Date.par
 /** 照らすもの (電話・検知器の測定) の、使う欄 */
 export interface TimedEntry {
   started_at: string
+  /** 検知器の測定なら legacy・session。ほかは電話 */
+  source: string
+  /** 測定で検知したか (測定だけ) */
+  alert?: boolean
   tenko_kinds?: PhoneCallTenkoKind[]
-  position?: { vehicle_name: string | null } | null
+  /** 住所は電話だけ */
+  position?: { vehicle_name: string | null, address?: string | null } | null
 }
 
 /** 車番ごとの電話・測定 (早い順) と、どの行の車両にも当たらなかった物 */
@@ -226,26 +259,153 @@ export function matchCalls<T extends TimedEntry>(sheets: readonly TenkoSheet[], 
 
 export const callsOfKind = <T extends TimedEntry>(calls: readonly T[], kind: PhoneCallTenkoKind) => calls.filter(c => c.tenko_kinds?.includes(kind))
 
+/** 電話・測定の場所の名前 (測定は住所が無いので空) */
+export const entryPlace = (c: TimedEntry, byPrefecture: readonly string[]) => isMeasure(c) ? '' : placeName(c.position?.address, byPrefecture)
+
 // ---------------------------------------------------------------- 時刻を入れた写し
 
-/** 時刻を入れる列 */
-const TIME_COLUMNS: [PhoneCallTenkoKind, string][] = [['pre', 'D'], ['mid', 'M'], ['post', 'S']]
+/** 点呼ごとの欄 (様式の列)。中間には対面①電話②の欄が無い */
+interface KindColumns { time: string, place: string, method?: string, detector: string, drunk: string }
+const COLUMNS: [PhoneCallTenkoKind, KindColumns][] = [
+  ['pre', { time: 'D', place: 'E', method: 'F', detector: 'I', drunk: 'J' }],
+  ['mid', { time: 'M', place: 'N', detector: 'O', drunk: 'P' }],
+  ['post', { time: 'S', place: 'T', method: 'U', detector: 'V', drunk: 'W' }],
+]
+
+/** 丸を付ける選択肢 1 つ (`label` は欄の文の中の字。「1」「2」「有」「無」) */
+interface Circle { ref: string, label: string }
 
 /**
- * 1 冊の写しに、その日のシート全部の時刻を入れる。時刻の付いた欄だけを置き換え、書式・ほかのセル・図形・印刷の設定は
- * そのまま残す。開いたときに、時刻を入れた最初のシートが出るようにする。入れる時刻が 1 つも無ければ null
+ * 1 行・1 つの点呼の欄。時刻・場所は文字で、選択肢は丸で入れる。
+ * 対面①電話② は電話があれば 2、測定だけなら 1。検知器使用・酒気帯びは測定がある点呼だけ (電話からは分からない)
  */
-export function fillTenkoBook(book: TenkoBook, sheets: readonly TenkoSheet[], byKey: ReadonlyMap<string, TimedEntry[]>): Uint8Array | null {
-  const edits = sheets.map(s => ({
-    sheet: s,
-    cells: s.rows.flatMap(r => TIME_COLUMNS.map(([kind, col]) =>
-      [`${col}${r.row}`, callsOfKind(byKey.get(r.key) ?? [], kind).map(callTime).join('・')] as const)).filter(([, text]) => text),
-  })).filter(e => e.cells.length)
+function rowEdits(row: number, cols: KindColumns, list: readonly TimedEntry[], byPrefecture: readonly string[]) {
+  const measures = list.filter(c => isMeasure(c))
+  const phones = list.filter(c => !isMeasure(c))
+  const cells: (readonly [string, string])[] = [
+    [`${cols.time}${row}`, list.map(callTime).join('・')],
+    [`${cols.place}${row}`, [...new Set(phones.map(c => entryPlace(c, byPrefecture)).filter(Boolean))].join('・')],
+  ]
+  const circles: Circle[] = []
+  const method = phones.length ? '2' : measures.length ? '1' : ''
+  if (cols.method && method) circles.push({ ref: `${cols.method}${row}`, label: method })
+  if (measures.length) {
+    circles.push({ ref: `${cols.detector}${row}`, label: '有' })
+    circles.push({ ref: `${cols.drunk}${row}`, label: measures.some(c => c.alert) ? '有' : '無' })
+  }
+  return { cells: cells.filter(([, text]) => text), circles }
+}
+
+const EMU_PX = 9525
+const EMU_PT = 12700
+/** 既定の文字 (游ゴシック 11) の、列の幅 1 の px */
+const COLUMN_UNIT_PX = 8
+/** 選択肢の欄の文字 (9pt) の全角 1 字の px。半角はその半分 */
+const CHOICE_FONT_PX = 12
+const charPx = (ch: string) => /[\x20-\x7e]/.test(ch) ? CHOICE_FONT_PX / 2 : CHOICE_FONT_PX
+
+const numAttr = (tag: string | undefined, name: string) => Number(tag && attr(tag, name))
+function columnPx(xml: string, col: number): number {
+  const tag = [...xml.matchAll(/<col\s[^>]*>/g)].map(m => m[0]).find(t => numAttr(t, 'min') <= col && col <= numAttr(t, 'max'))
+  return (numAttr(tag, 'width') || numAttr(/<sheetFormatPr\b[^>]*>/.exec(xml)?.[0], 'defaultColWidth') || 9) * COLUMN_UNIT_PX
+}
+function rowPx(xml: string, row: number): number {
+  const pt = numAttr(new RegExp(`<row r="${row}"[^>]*>`).exec(xml)?.[0], 'ht') || numAttr(/<sheetFormatPr\b[^>]*>/.exec(xml)?.[0], 'defaultRowHeight') || 13.5
+  return pt * EMU_PT / EMU_PX
+}
+
+/**
+ * 選択肢の字に重ねる楕円 (位置は欄の文から測る。中央揃えの文として、字の幅は全角・半角の 2 通りで見積もる)。
+ * 欄の文にその字が在ること
+ */
+function ellipseAnchor(xml: string, text: string, { ref, label }: Circle, id: number): string {
+  const at = text.indexOf(label)
+  const width = (s: string) => [...s].reduce((n, ch) => n + charPx(ch), 0)
+  const col = colOf(ref)
+  const row = Number(/\d+$/.exec(ref)![0])
+  const [cellW, cellH] = [columnPx(xml, col), rowPx(xml, row)]
+  const w = charPx(label) + 6
+  const h = Math.min(CHOICE_FONT_PX + 4, cellH)
+  const center = cellW / 2 - width(text) / 2 + width(text.slice(0, at)) + charPx(label) / 2
+  const x = Math.round(Math.max(0, center - w / 2) * EMU_PX)
+  const y = Math.round((cellH - h) / 2 * EMU_PX)
+  const [cx, cy] = [Math.round(w * EMU_PX), Math.round(h * EMU_PX)]
+  const point = (tag: string, dx: number, dy: number) =>
+    `<xdr:${tag}><xdr:col>${col - 1}</xdr:col><xdr:colOff>${x + dx}</xdr:colOff><xdr:row>${row - 1}</xdr:row><xdr:rowOff>${y + dy}</xdr:rowOff></xdr:${tag}>`
+  return `<xdr:twoCellAnchor editAs="oneCell">${point('from', 0, 0)}${point('to', cx, cy)}`
+    + `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${id}" name="丸 ${id}"/><xdr:cNvSpPr/></xdr:nvSpPr>`
+    + `<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>`
+    + '<a:noFill/><a:ln w="9525"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></xdr:spPr></xdr:sp><xdr:clientData/></xdr:twoCellAnchor>'
+}
+
+const DRAWING_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing'
+const CONTENT_TYPES = '[Content_Types].xml'
+const relsPath = (path: string) => path.replace(/([^/]+)$/, '_rels/$1.rels')
+/** シートの rels の Target (シートの置き場からの相対か、/ で始まる絶対) → zip の中の場所 */
+function resolvePart(from: string, target: string): string {
+  if (target.startsWith('/')) return target.slice(1)
+  const parts = from.split('/').slice(0, -1)
+  for (const p of target.split('/')) {
+    if (p === '..') parts.pop()
+    else parts.push(p)
+  }
+  return parts.join('/')
+}
+
+/** シートの図形の置き場。無ければ作る (rels・シートの `<drawing>`・Content_Types も足す) */
+function drawingOf(zip: Record<string, Uint8Array>, sheetPath: string): string {
+  const rels = relsPath(sheetPath)
+  const relsXml = zip[rels] ? strFromU8(zip[rels]) : ''
+  const rel = [...relsXml.matchAll(/<Relationship\s[^>]*>/g)].map(m => m[0]).find(r => attr(r, 'Type') === DRAWING_TYPE)
+  if (rel) return resolvePart(sheetPath, attr(rel, 'Target'))
+  const n = Math.max(0, ...Object.keys(zip).map(k => Number(/^xl\/drawings\/drawing(\d+)\.xml$/.exec(k)?.[1] ?? 0))) + 1
+  const path = `xl/drawings/drawing${n}.xml`
+  const id = 'rIdTenkoCircles'
+  const relTag = `<Relationship Id="${id}" Type="${DRAWING_TYPE}" Target="../drawings/drawing${n}.xml"/>`
+  zip[rels] = strToU8(relsXml ? relsXml.replace('</Relationships>', `${relTag}</Relationships>`)
+    : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relTag}</Relationships>`)
+  const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  zip[sheetPath] = strToU8(strFromU8(zip[sheetPath]!)
+    .replace(/<worksheet\b[^>]*>/, tag => tag.includes('xmlns:r=') ? tag : tag.replace(/>$/, ` xmlns:r="${R}">`))
+    .replace(/<(?:legacyDrawing|legacyDrawingHF|drawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b|<\/worksheet>/,
+      m => `<drawing r:id="${id}"/>${m}`))
+  zip[path] = strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"></xdr:wsDr>')
+  zip[CONTENT_TYPES] = strToU8(strFromU8(zip[CONTENT_TYPES]!).replace('</Types>',
+    `<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>`))
+  return path
+}
+
+/** シートの選択肢に丸を重ねる (`xml` は文字を入れた後のシート) */
+function addCircles(zip: Record<string, Uint8Array>, sheetPath: string, xml: string, shared: string[], circles: readonly Circle[]) {
+  if (!circles.length) return
+  // 欄の文に字が無ければ (手で書き換えてあるなど) 付けない
+  const placed = circles.map(c => ({ c, text: xlsxCellText(xml, shared, c.ref) })).filter(p => p.text.includes(p.c.label))
+  if (!placed.length) return
+  const path = drawingOf(zip, sheetPath)
+  const drawing = strFromU8(zip[path]!)
+  let id = Math.max(0, ...[...drawing.matchAll(/<xdr:cNvPr\b[^>]*?\sid="(\d+)"/g)].map(m => Number(m[1])))
+  const anchors = placed.map(({ c, text }) => ellipseAnchor(xml, text, c, ++id)).join('')
+  zip[path] = strToU8(drawing.replace('</xdr:wsDr>', `${anchors}</xdr:wsDr>`))
+}
+
+/**
+ * 1 冊の写しに、その日のシート全部の時刻・場所と選択肢の丸を入れる。入れる欄だけを置き換え (丸は図形を足し)、書式・ほかのセル・
+ * 図形・印刷の設定はそのまま残す。開いたときに、入れた最初のシートが出るようにする。入れる物が 1 つも無ければ null
+ */
+export function fillTenkoBook(
+  book: TenkoBook, sheets: readonly TenkoSheet[], byKey: ReadonlyMap<string, TimedEntry[]>, byPrefecture: readonly string[] = [],
+): Uint8Array | null {
+  const edits = sheets.map((sheet) => {
+    const parts = sheet.rows.flatMap(r => COLUMNS.map(([kind, cols]) => rowEdits(r.row, cols, callsOfKind(byKey.get(r.key) ?? [], kind), byPrefecture)))
+    return { sheet, cells: parts.flatMap(p => p.cells), circles: parts.flatMap(p => p.circles) }
+  }).filter(e => e.cells.length || e.circles.length)
   const first = edits[0]?.sheet
   if (!first) return null
   const zip = unzipSync(book.bytes)
-  for (const { sheet, cells } of edits) {
-    zip[sheet.path] = strToU8(cells.reduce((xml, [ref, text]) => setXlsxCell(xml, ref, text), strFromU8(zip[sheet.path]!)))
+  for (const { sheet, cells, circles } of edits) {
+    const xml = cells.reduce((x, [ref, text]) => setXlsxCell(x, ref, text), strFromU8(zip[sheet.path]!))
+    zip[sheet.path] = strToU8(xml)
+    addCircles(zip, sheet.path, xml, book.shared, circles)
   }
   zip[WORKBOOK] = strToU8(strFromU8(zip[WORKBOOK]!).replace(/<workbookView\b[^>]*?(?=\/?>)/, tag =>
     `${tag.replace(/\sactiveTab="\d+"/, '')} activeTab="${first.index}"`))

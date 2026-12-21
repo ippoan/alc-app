@@ -3,8 +3,9 @@ import { IDBFactory } from 'fake-indexeddb'
 import { strFromU8, unzipSync, zipSync as zip } from 'fflate'
 import { fakeBook, fakeCall, fakeFile, fakeFolder, onVehicle, type FakeSheet } from '../helpers/tenko-book'
 import {
-  addSources, dtakoVehicleKey, fillTenkoBook, filledBookName, loadSources, matchCalls, openTenkoBook, pickSheetDir, pickSheetFiles,
-  readSources, readTenkoSheets, saveSources, sheetVehicleKey, type TenkoSource,
+  addPrefecturePlace, addSources, dtakoVehicleKey, entryPlace, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
+  openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey,
+  type TenkoSource, type TimedEntry,
 } from '~/utils/tenko-sheet'
 
 // 46357 = 2026-12-01
@@ -175,5 +176,127 @@ describe('登録', () => {
       [], [expect.stringMatching(/^b\.xlsx: 開けませんでした \(.+\)$/)], ['見つかりません (移動したか、消した物です)'],
       ['読み取りが許可されませんでした'], ['開けませんでした (だめ)'], ['開けませんでした (フォルダの直下に .xlsx がありません)'], [],
     ])
+  })
+})
+
+describe('場所', () => {
+  const BY_PREF = ['大阪市', '兵庫県']
+  it.each([
+    ['架空市場長崎県諫早市架空町1', '諫早市'],
+    ['福岡県福岡市博多区架空1丁目', '福岡市博多区'],
+    // 県名で書くと登録した物: 市区町村の頭と一致 (政令市の区も)・都道府県の名前
+    ['大阪府大阪市北区架空1', '大阪府'],
+    ['兵庫県神戸市中央区架空1', '兵庫県'],
+    ['大阪府堺市堺区架空1', '堺市堺区'],
+    // 市区町村の分からない住所は都道府県、都道府県の分からない住所と住所なしは空
+    ['北海道', '北海道'],
+    ['架空市場', ''],
+    [null, ''],
+    [undefined, ''],
+  ])('%j → %j', (address, want) => {
+    expect(placeName(address, BY_PREF)).toBe(want)
+  })
+
+  it('測定には住所が無いので空', () => {
+    expect(entryPlace(fakeCall('a', '', onVehicle('1', '長崎県諫早市架空町')), [])).toBe('諫早市')
+    expect(entryPlace({ started_at: '', source: 'session', position: { vehicle_name: '1', address: '長崎県諫早市' } }, [])).toBe('')
+  })
+
+  it('★ 県名で書く市区町村は、空白を除いて足し、空と同じ物は足さない。配列のまま覚える', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    expect(addPrefecturePlace(['大阪市'], ' 兵庫県 ')).toEqual(['大阪市', '兵庫県'])
+    expect(addPrefecturePlace(['大阪市'], '大阪市')).toEqual(['大阪市'])
+    expect(addPrefecturePlace(['大阪市'], '  ')).toEqual(['大阪市'])
+    expect(await loadPrefecturePlaces()).toEqual([])
+    await savePrefecturePlaces(['大阪市'])
+    expect(await loadPrefecturePlaces()).toEqual(['大阪市'])
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('場所と丸を入れた写し', () => {
+  const CT = '<Types><Default Extension="xml" ContentType="application/xml"/></Types>'
+  const phone = (time: string, v: string, address: string | null, ...tenko_kinds: ('pre' | 'mid' | 'post')[]) =>
+    fakeCall(`p${time}`, `2026-12-01T${time}:00Z`, { ...onVehicle(v, address), tenko_kinds })
+  const measure = (time: string, v: string, alert: boolean, ...tenko_kinds: ('pre' | 'mid' | 'post')[]): TimedEntry =>
+    ({ started_at: `2026-12-01T${time}:00Z`, source: 'session', alert, tenko_kinds, position: { vehicle_name: v } })
+  const fillOne = (sheet: Partial<FakeSheet>, entries: TimedEntry[], extra: Record<string, string> = { '[Content_Types].xml': CT }, byPref: string[] = []) => {
+    const book = open([{ name: '26.12.1', rows: [[1234]], choices: true, ...sheet }], extra)
+    const sheets = readTenkoSheets(book, DAY)
+    const out = fillTenkoBook(book, sheets, matchCalls(sheets, entries).byKey, byPref)
+    return out && Object.fromEntries(Object.entries(unzipSync(out)).map(([k, v]) => [k, strFromU8(v)]))
+  }
+  /** 楕円の [列, 列の中の左端 px, 行, 行の中の上端 px, 幅 px, 高さ px] */
+  const ellipses = (drawing: string) => [...drawing.matchAll(/<xdr:from><xdr:col>(\d+)<\/xdr:col><xdr:colOff>(\d+)<\/xdr:colOff><xdr:row>(\d+)<\/xdr:row><xdr:rowOff>(\d+)<\/xdr:rowOff><\/xdr:from><xdr:to><xdr:col>\d+<\/xdr:col><xdr:colOff>(\d+)<\/xdr:colOff><xdr:row>\d+<\/xdr:row><xdr:rowOff>(\d+)</g)]
+    .map(([, c, x, r, y, x2, y2]) => [Number(c), Number(x) / 9525, Number(r), Number(y) / 9525, (Number(x2) - Number(x)) / 9525, (Number(y2) - Number(y)) / 9525])
+  const inline = (z: Record<string, string>, ref: string) => new RegExp(`<c r="${ref}"[^>]*><is><t xml:space="preserve">([^<]*)<`).exec(z['xl/worksheets/sheet1.xml']!)?.[1]
+
+  it('★ 場所の欄に電話の市区町村 (県名で書くと登録した物は県名) を入れ、対面①電話②・検知器使用・酒気帯びに丸を付ける', () => {
+    const z = fillOne({}, [
+      phone('00:05', '架空100か1234', '架空市場長崎県諫早市架空町', 'pre'), phone('00:10', '架空100か1234', '長崎県諫早市架空町2', 'pre'),
+      phone('03:00', '架空100か1234', '大阪府大阪市北区架空1', 'mid'), phone('03:30', '架空100か1234', null, 'mid'), measure('03:10', '1234', false, 'mid'),
+      measure('09:00', '1234', true, 'post'),
+    ], undefined, ['大阪市'])!
+    expect([inline(z, 'E12'), inline(z, 'N12'), inline(z, 'T12')]).toEqual(['諫早市', '大阪府', undefined])
+    expect(inline(z, 'M12')).toBe('12:00・12:10・12:30')
+    const drawing = z['xl/drawings/drawing1.xml']!
+    // F = 5 列目 (0 始まり) の「1 ・ 2」の 2、O・P の有・無、U の 1、V・W の有。既定の列の幅 9 = 72px、行の高さ 13.5pt = 18px
+    expect(ellipses(drawing)).toEqual([
+      [5, 72 / 2 + 15 - 6, 11, 1, 12, 16], [14, 36 - 12 - 9, 11, 1, 18, 16], [15, 36 + 12 - 9, 11, 1, 18, 16],
+      [20, 36 - 15 - 6, 11, 1, 12, 16], [21, 36 - 12 - 9, 11, 1, 18, 16], [22, 36 - 12 - 9, 11, 1, 18, 16],
+    ])
+    expect([...drawing.matchAll(/cNvPr id="(\d+)" name="丸 \d+"/g)].map(m => m[1])).toEqual(['1', '2', '3', '4', '5', '6'])
+    expect(drawing).toContain('prst="ellipse"')
+    // 図形の置き場を作り、シート・rels・Content_Types に結ぶ
+    expect(z['xl/worksheets/_rels/sheet1.xml.rels']).toContain('Id="rIdTenkoCircles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"')
+    expect(z['xl/worksheets/sheet1.xml']).toMatch(/^<worksheet xmlns:r="[^"]+">.*<\/sheetData><drawing r:id="rIdTenkoCircles"\/><\/worksheet>$/)
+    expect(z['[Content_Types].xml']).toContain('<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>')
+  })
+
+  it('★ 電話だけの点呼は対面①電話②の 2 だけ。検知器使用・酒気帯びには付けない (電話からは分からない)', () => {
+    const z = fillOne({}, [phone('00:05', '1234', null, 'pre')])!
+    expect(ellipses(z['xl/drawings/drawing1.xml']!).map(e => e[0])).toEqual([5])
+  })
+
+  it('列の幅と行の高さはシートの値で測る。既に在る図形の置き場に足し、図形の番号は続きから', () => {
+    const z = fillOne({
+      root: ' xmlns:r="R"',
+      head: '<sheetFormatPr defaultColWidth="10" defaultRowHeight="15"/><cols><col min="1" max="8" width="5"/><col min="9" max="9" width="6.5"/></cols>',
+      rowAttrs: ' ht="24"',
+      tail: '<drawing r:id="d"/><extLst/>',
+    }, [measure('00:00', '1234', false, 'pre')], {
+      'xl/worksheets/_rels/sheet1.xml.rels': '<Relationships><Relationship Id="v" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/v.vml"/>'
+        + '<Relationship Id="d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing7.xml"/></Relationships>',
+      'xl/drawings/drawing7.xml': '<xdr:wsDr><xdr:pic><xdr:cNvPr id="4" name="図 1"/></xdr:pic></xdr:wsDr>',
+    })!
+    // F は 5×8 = 40px (1 の丸は左にはみ出すので 0 から)、I は 6.5×8 = 52px、J は既定の 10×8 = 80px。行は 24pt = 32px
+    expect(ellipses(z['xl/drawings/drawing7.xml']!)).toEqual([[5, 0, 11, 8, 12, 16], [8, 26 - 12 - 9, 11, 8, 18, 16], [9, 40 + 12 - 9, 11, 8, 18, 16]])
+    expect(z['xl/drawings/drawing7.xml']).toMatch(/^<xdr:wsDr><xdr:pic><xdr:cNvPr id="4" name="図 1"\/><\/xdr:pic><xdr:twoCellAnchor.*cNvPr id="5".*cNvPr id="6".*cNvPr id="7"/)
+    expect(Object.keys(z).filter(k => k.startsWith('xl/drawings/'))).toEqual(['xl/drawings/drawing7.xml'])
+  })
+
+  it('置き場の場所は / で始まる絶対でも読む。rels は在るが図形が無ければ、rels に足して新しい番号で作り、extLst の前に結ぶ', () => {
+    const abs = fillOne({ tail: '<drawing r:id="d"/>' }, [measure('00:00', '1234', false, 'pre')], {
+      'xl/worksheets/_rels/sheet1.xml.rels': '<Relationships><Relationship Id="d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="/xl/drawings/drawing2.xml"/></Relationships>',
+      'xl/drawings/drawing2.xml': '<xdr:wsDr></xdr:wsDr>',
+    })!
+    expect(ellipses(abs['xl/drawings/drawing2.xml']!)).toHaveLength(3)
+    const made = fillOne({ root: ' xmlns:r="R"', tail: '<extLst/>' }, [measure('00:00', '1234', false, 'pre')], {
+      '[Content_Types].xml': CT,
+      'xl/worksheets/_rels/sheet1.xml.rels': '<Relationships><Relationship Id="p" Type="printer" Target="../p.bin"/></Relationships>',
+      'xl/drawings/drawing3.xml': '<xdr:wsDr></xdr:wsDr>',
+    })!
+    expect(made['xl/worksheets/_rels/sheet1.xml.rels']).toBe('<Relationships><Relationship Id="p" Type="printer" Target="../p.bin"/>'
+      + '<Relationship Id="rIdTenkoCircles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing4.xml"/></Relationships>')
+    // r の名前空間が在れば足さない
+    expect(made['xl/worksheets/sheet1.xml']).toMatch(/^<worksheet xmlns:r="R">.*<\/sheetData><drawing r:id="rIdTenkoCircles"\/><extLst\/><\/worksheet>$/)
+    expect(ellipses(made['xl/drawings/drawing4.xml']!)).toHaveLength(3)
+    expect(made['xl/drawings/drawing3.xml']).toBe('<xdr:wsDr></xdr:wsDr>')
+  })
+
+  it('欄の文に字が無ければ (手で書き換えてあるなど) 丸は付けず、図形の置き場も作らない', () => {
+    const z = fillOne({ choices: false }, [measure('00:00', '1234', true, 'pre'), phone('09:00', '1234', null, 'post')])!
+    expect(Object.keys(z).some(k => k.includes('drawing'))).toBe(false)
+    expect(inline(z, 'D12')).toBe('09:00')
   })
 })

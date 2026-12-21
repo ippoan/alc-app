@@ -1,8 +1,15 @@
 import { strToU8, zipSync } from 'fflate'
 import type { PhoneCall } from '~/types'
 
-/** 架空の点呼記録簿を組む。`rows` は 12 行目から (A 列・B 列・C 列)。A 列が数なら数のセルにする */
-export interface FakeSheet { name: string, a3?: string, rows?: [string | number, string?, string?][], selected?: boolean, path?: string }
+/**
+ * 架空の点呼記録簿を組む。`rows` は 12 行目から (A 列・B 列・C 列)。A 列が数なら数のセルにする。
+ * `choices` なら各行に選択肢の欄 (対面①電話② = 「1 ・ 2」、アルコール = 「有・無」) を置く。
+ * `root` は worksheet の属性、`head` は sheetData の前、`tail` は後ろ、`rowAttrs` は行の属性
+ */
+export interface FakeSheet {
+  name: string, a3?: string, rows?: [string | number, string?, string?][], selected?: boolean, path?: string
+  choices?: boolean, root?: string, head?: string, tail?: string, rowAttrs?: string
+}
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/\n/g, '&#10;')
 
@@ -15,13 +22,15 @@ export function fakeBook(sheets: FakeSheet[], extra: Record<string, string> = {}
   const path = (s: FakeSheet, i: number) => s.path ?? `worksheets/sheet${i + 1}.xml`
   const files: Record<string, string> = {}
   sheets.forEach((s, i) => {
-    files[`xl/worksheets/sheet${i + 1}.xml`] = `<worksheet><sheetViews><sheetView${s.selected ? ' tabSelected="1"' : ''} workbookViewId="0"/></sheetViews><sheetData>`
+    files[`xl/worksheets/sheet${i + 1}.xml`] = `<worksheet${s.root ?? ''}>${s.head ?? ''}<sheetViews><sheetView${s.selected ? ' tabSelected="1"' : ''} workbookViewId="0"/></sheetViews><sheetData>`
       + `<row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="3"><c r="A3"><v>${s.a3 ?? 46357}</v></c></row><row r="11">${cell('A11', 999)}</row>`
       + (s.rows ?? []).map(([a, b, c], n) => {
         const r = 12 + n
-        return `<row r="${r}">${cell(`A${r}`, a)}${cell(`B${r}`, b)}${cell(`C${r}`, c)}<c r="D${r}" s="15"/><c r="M${r}" s="16"/><c r="S${r}" s="17"/></row>`
+        const choice = (cols: string, text: string) => s.choices ? [...cols].map(col => cell(`${col}${r}`, text)).join('') : ''
+        return `<row r="${r}"${s.rowAttrs ?? ''}>${cell(`A${r}`, a)}${cell(`B${r}`, b)}${cell(`C${r}`, c)}<c r="D${r}" s="15"/>${choice('F', '1 ・ 2')}${choice('IJ', '有・無')}`
+          + `<c r="M${r}" s="16"/>${choice('OP', '有・無')}<c r="S${r}" s="17"/>${choice('U', '1 ・ 2')}${choice('VW', '有・無')}</row>`
       }).join('')
-      + '</sheetData></worksheet>'
+      + `</sheetData>${s.tail ?? ''}</worksheet>`
   })
   return zipSync(Object.fromEntries(Object.entries({
     'xl/workbook.xml': '<workbook><bookViews><workbookView firstSheet="0" activeTab="0"/></bookViews><sheets>'
@@ -69,4 +78,4 @@ export const fakeCall = (id: string, started_at: string, extra: Partial<PhoneCal
   id, source: 'auto', phone_mac: null, caller_number: null, caller_name: null, memo: null, started_at, answered_at: null, ended_at: null,
   dev: false, employee_id: null, employee_name: null, employee_code: null, ...extra,
 })
-export const onVehicle = (vehicle_name: string | null) => ({ position: { at: '', address: null, speed: null, vehicle_name } })
+export const onVehicle = (vehicle_name: string | null, address: string | null = null) => ({ position: { at: '', address, speed: null, vehicle_name } })

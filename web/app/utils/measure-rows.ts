@@ -33,7 +33,7 @@ export interface MeasureRow extends Measured {
   position: MeasurementVehicle | null
 }
 
-export const isMeasure = (row: Pick<PhoneCall, 'source'> | Pick<Measured, 'source'>): row is MeasureRow => row.source === 'legacy' || row.source === 'session'
+export const isMeasure = (row: { source: string }): row is MeasureRow => row.source === 'legacy' || row.source === 'session'
 
 /** アルコールの値の文字。旧検知機の PC を読めずに印だけが分かっている測定は「—」 */
 export const alcoholText = (row: Pick<Measured, 'alcohol'>) => row.alcohol === null ? '—' : row.alcohol || '値なし'

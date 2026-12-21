@@ -11,6 +11,7 @@ import { fakeBook, fakeCall, fakeFile, onVehicle } from '../helpers/tenko-book'
 
 const h = vi.hoisted(() => ({
   list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn(), employees: vi.fn(), offices: vi.fn(), sessions: vi.fn(), lookup: vi.fn(), mark: vi.fn(), legacy: vi.fn(),
+  places: vi.fn(), storePlaces: vi.fn(),
 }))
 const changes = ref(0)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
@@ -23,7 +24,9 @@ vi.mock('~/utils/api', async o => ({
 }))
 vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: h.save }))
 // ハンドルの代わりは関数を持つので、IndexedDB には入らない
-vi.mock('~/utils/tenko-sheet', async o => ({ ...await o<object>(), loadSources: h.load, saveSources: h.store }))
+vi.mock('~/utils/tenko-sheet', async o => ({
+  ...await o<object>(), loadSources: h.load, saveSources: h.store, loadPrefecturePlaces: h.places, savePrefecturePlaces: h.storePlaces,
+}))
 
 const w = window as unknown as { showDirectoryPicker?: unknown, showOpenFilePicker?: unknown }
 // 46357 = 2026-12-01
@@ -63,6 +66,7 @@ describe('TenkoSheetView', () => {
     h.sessions.mockResolvedValue({ sessions: [], total: 0, page: 1, per_page: 100 })
     h.lookup.mockImplementation(async ({ rows }: { rows: unknown[] }) => ({ marks: [], vehicles: rows.map(() => null) }))
     h.legacy.mockResolvedValue(undefined)
+    h.places.mockResolvedValue([])
     w.showDirectoryPicker = vi.fn()
   })
   afterEach(() => {
@@ -116,6 +120,32 @@ describe('TenkoSheetView', () => {
     // 印を付けたら読み直す
     c.findComponent(PhoneCallTenkoKinds).vm.$emit('saved')
     expect(h.list).toHaveBeenCalledTimes(2)
+  })
+
+  it('★ 電話の横に場所 (市区町村) を出し、県名で書く市区町村を足す・外すと、表と Excel の場所が県名になる。その都度覚える', async () => {
+    h.places.mockResolvedValue(['兵庫県'])
+    await mount([book], [
+      at('p', '00:05', { ...onVehicle('1234', '架空市場大阪府大阪市北区架空1'), tenko_kinds: ['pre'] }),
+      at('q', '03:00', { ...onVehicle('1234', '兵庫県神戸市中央区架空1'), tenko_kinds: ['mid'] }),
+      at('r', '04:00', { ...onVehicle('1234'), tenko_kinds: ['post'] }),
+    ])
+    expect(texts('sheet-prefecture-place')).toEqual(['兵庫県 ×'])
+    await click('sheet-check')
+    expect(texts('sheet-place')).toEqual(['大阪市北区', '兵庫県'])
+    expect(all('sheet-prefecture-add')[0]!.attributes('disabled')).toBeDefined()
+    await all('sheet-prefecture-input')[0]!.setValue(' 大阪市 ')
+    await c.find('[data-testid="sheet-prefecture-places"] form').trigger('submit')
+    await flushPromises()
+    expect(texts('sheet-prefecture-place')).toEqual(['兵庫県 ×', '大阪市 ×'])
+    expect((all('sheet-prefecture-input')[0]!.element as HTMLInputElement).value).toBe('')
+    expect(texts('sheet-place')).toEqual(['大阪府', '兵庫県'])
+    await click('sheet-prefecture-remove')
+    expect(texts('sheet-prefecture-place')).toEqual(['大阪市 ×'])
+    expect(h.storePlaces.mock.calls.map(([n]) => n)).toEqual([['兵庫県', '大阪市'], ['大阪市']])
+    await click('sheet-download')
+    const sheet = strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)
+    expect(sheet).toContain('<c r="E12" t="inlineStr"><is><t xml:space="preserve">大阪府</t>')
+    expect(sheet).toContain('<c r="N12" t="inlineStr"><is><t xml:space="preserve">神戸市中央区</t>')
   })
 
   it('★ 古いサーバー (印も位置も無い応答) でも表は出て、電話は下の一覧に出る', async () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { splitAddress } from '~/utils/address'
+import { prefectureOf, splitAddress } from '~/utils/address'
 
 describe('splitAddress', () => {
   // `場所の名前 | 住所` (場所の名前が無ければ住所だけ)。期待する形から空白と区切りを抜いたものを渡す
@@ -64,5 +64,18 @@ describe('splitAddress', () => {
   it('都道府県が見つからない文字は、全部を住所として返す', () => {
     expect(splitAddress('架空市1')).toEqual({ place: '', address: '架空市1' })
     expect(splitAddress('')).toEqual({ place: '', address: '' })
+  })
+})
+
+describe('prefectureOf', () => {
+  it.each([
+    ['架空市場長崎県佐世保市干尽町', { prefecture: '長崎県', municipality: '佐世保市' }],
+    ['福岡県福岡市博多区架空1丁目', { prefecture: '福岡県', municipality: '福岡市博多区' }],
+    ['北海道', { prefecture: '北海道', municipality: '' }],
+  ])('%j の都道府県と市区町村', (text, want) => {
+    expect(prefectureOf(text)).toEqual(want)
+  })
+  it('都道府県が無ければ null', () => {
+    expect(prefectureOf('架空市場')).toBeNull()
   })
 })

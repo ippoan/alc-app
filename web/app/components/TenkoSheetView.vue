@@ -7,6 +7,7 @@
  * - 行と電話・測定は車両の番号で結び付ける (社員の名前は参考)。当たらなかった物は下の一覧に残す (`~/utils/tenko-sheet`)
  * - 測定 (`useMeasureRows`) は照合してから読む。旧検知機の PC は、照合を押すたびに読むだけで、待たない。つながらなくても、印の付いた測定は
  *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
+ * - 場所の欄には電話を受けた所の市区町村を入れる。県名で書く市区町村は、この PC のブラウザに登録する
  * - 電話と測定は 60 秒ごとに読み直す。日付を変えたときは、読んである Excel からその日のシートを出す
  */
 import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
@@ -17,8 +18,8 @@ import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
-  addSources, callTime, callsOfKind, fillTenkoBook, filledBookName, loadSources, matchCalls, pickSheetDir, pickSheetFiles,
-  readSources, readTenkoSheets, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
+  addPrefecturePlace, addSources, callTime, callsOfKind, entryPlace, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
+  pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
 /** 1 日分が欠けないよう、サーバーの上限まで引く */
@@ -60,6 +61,20 @@ const remove = (i: number) => run('外しています…', async () => {
   await setSources(sources.value.filter((_, n) => n !== i))
   sourceErrors.value = sourceErrors.value.filter((_, n) => n !== i)
 })
+
+// --- 県名で書く市区町村 ---
+
+const prefecturePlaces = ref<string[]>([])
+const newPlace = ref('')
+async function setPrefecturePlaces(next: string[]) {
+  await savePrefecturePlaces(next)
+  prefecturePlaces.value = next
+}
+const addPlace = () => run('登録しています…', async () => {
+  await setPrefecturePlaces(addPrefecturePlace(prefecturePlaces.value, newPlace.value))
+  newPlace.value = ''
+})
+const removePlace = (name: string) => run('外しています…', () => setPrefecturePlaces(prefecturePlaces.value.filter(n => n !== name)))
 
 // --- 電話 ---
 
@@ -130,7 +145,7 @@ const check = (download: boolean) => run('読み込んでいます…', async ()
   for (const { book, sheets, error } of days.value) {
     // 展開と圧縮の間は画面が止まるので、先に「作っています…」を描かせる
     await new Promise(resolve => setTimeout(resolve, 50))
-    const bytes = fillTenkoBook(book, sheets, matched.value.byKey)
+    const bytes = fillTenkoBook(book, sheets, matched.value.byKey, prefecturePlaces.value)
     const name = bytes ? filledBookName(book, date.value) : book.name
     const note = bytes ? '' : error || (sheets.length ? '入れる時刻がありません' : 'この日のシートがありません')
     if (bytes) saveBytes(bytes, name, 'xlsx')
@@ -155,13 +170,18 @@ let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   timer = setInterval(reload, RELOAD_MS)
   supported.value = canPickConfigDir()
-  if (supported.value) void run('登録を読んでいます…', async () => { sources.value = await loadSources() })
+  if (supported.value) {
+    void run('登録を読んでいます…', async () => {
+      [sources.value, prefecturePlaces.value] = await Promise.all([loadSources(), loadPrefecturePlaces()])
+    })
+  }
 })
 onUnmounted(() => clearInterval(timer))
 
 // --- 表示 ---
 
 const callsOf = (key: string) => matched.value.byKey.get(key)!
+const placeOf = (c: PhoneCall | MeasureRow) => entryPlace(c, prefecturePlaces.value)
 const unmarked = (list: (PhoneCall | MeasureRow)[]) => list.filter(c => !c.tenko_kinds?.length)
 const noPosition = computed(() => date.value < shiftJstDate(jstTodayDate(), -POSITION_DAYS))
 
@@ -198,6 +218,19 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           <span v-if="busy" class="text-gray-500" data-testid="sheet-busy">{{ busy }}</span>
         </div>
         <p class="text-xs text-gray-500">ファイルが 2 つ以上あると、ブラウザが複数のダウンロードの許可を聞くことがあります。「許可」を押してください。</p>
+        <div class="border-t pt-3 space-y-2" data-testid="sheet-prefecture-places">
+          <p class="text-xs text-gray-500">場所の欄には、電話を受けた所の市区町村が入ります。ここに足した市区町村 (都道府県の名前も可) は、県名で入ります。</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <span v-for="name in prefecturePlaces" :key="name" class="inline-flex items-center gap-1 rounded border px-2 py-0.5" data-testid="sheet-prefecture-place">
+              {{ name }}
+              <button class="text-xs text-gray-500 hover:text-red-600 disabled:opacity-50" :disabled="!!busy" :aria-label="`${name} を外す`" data-testid="sheet-prefecture-remove" @click="removePlace(name)">×</button>
+            </span>
+            <form class="flex items-center gap-1" @submit.prevent="addPlace">
+              <input v-model="newPlace" class="rounded border px-2 py-0.5 w-40" placeholder="例: 大阪市・兵庫県" :disabled="!!busy" data-testid="sheet-prefecture-input">
+              <button type="submit" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy || !newPlace.trim()" data-testid="sheet-prefecture-add">県名で書く</button>
+            </form>
+          </div>
+        </div>
       </template>
       <p v-if="error" class="text-red-700" data-testid="sheet-error">{{ error }}</p>
       <p v-if="callsError" class="text-red-700" data-testid="sheet-calls-error">{{ callsError }}</p>
@@ -242,7 +275,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   <td class="py-2 px-3 whitespace-pre-line">{{ r.driver }}</td>
                   <td class="py-2 px-3 whitespace-pre-line">{{ r.status }}</td>
                   <td v-for="k in KINDS" :key="k.key" class="py-2 px-3 whitespace-nowrap">
-                    <p v-for="c in callsOfKind(callsOf(r.key), k.key)" :key="c.id">{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></p>
+                    <p v-for="c in callsOfKind(callsOf(r.key), k.key)" :key="c.id">{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><span v-if="placeOf(c)" class="ml-1 text-xs text-gray-500" data-testid="sheet-place">{{ placeOf(c) }}</span><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></p>
                   </td>
                   <td class="py-2 px-3">
                     <div v-for="c in unmarked(callsOf(r.key))" :key="c.id" class="flex flex-wrap items-center gap-x-2 text-xs text-amber-700" data-testid="sheet-unmarked">
