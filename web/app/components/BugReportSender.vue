@@ -1,13 +1,24 @@
 <script setup lang="ts">
 import { captureViewport } from '~/utils/device-screenshot'
-import { BUG_REPORT_MAX_IMAGES, bugReportToken, imagesFromClipboard, sendBugReport } from '~/utils/bug-report'
+import { BUG_REPORT_MAX_IMAGES, bugReportToken, imagesFromClipboard, sendBugReport, type BugReportChannel } from '~/utils/bug-report'
 
 /**
- * 全画面の右下の「報告 システム管理者」。押した瞬間の画面を自動で撮り、文字と一緒にシステム管理者へ送る
- * (`utils/bug-report`。recorder が R2 に残してメールで知らせ、報告者の LINE WORKS のグループ「alc報告 ○○」にも届ける)。
+ * 全画面の右下の「報告 メール」「報告 LINE WORKS」(同じ部品を `channel` 違いで 2 回置く。`app.vue`)。
+ * 押した瞬間の画面を自動で撮り、文字と一緒に送る (`utils/bug-report`。recorder が R2 に残し、
+ * `mail` はシステム管理者へメールで、`lineworks` は報告者の LINE WORKS のグループ「alc報告 ○○」に届ける)。
  * 画像は貼り付け (Ctrl+V)・ファイル選択で足せる。
- * LINE WORKS でログインした人の全画面に出す (画面共有のボタンの上に縦に並ぶ。`app.vue`)
+ * 「報告 メール」は全画面に、「報告 LINE WORKS」は LINE WORKS でログインした人にだけ出す
  */
+const props = defineProps<{ channel: BugReportChannel }>()
+const LABELS: Record<BugReportChannel, { button: string, title: string, done: string }> = {
+  mail: { button: '報告 メール', title: 'システム管理者にメールで報告', done: 'システム管理者にメールで報告しました' },
+  lineworks: {
+    button: '報告 LINE WORKS',
+    title: 'LINE WORKS で報告 (alc報告 <名前> のグループに届きます)',
+    done: 'LINE WORKS で報告しました',
+  },
+}
+const label = computed(() => LABELS[props.channel])
 const open = ref(false)
 const capturing = ref(false)
 const sending = ref(false)
@@ -85,7 +96,8 @@ async function send() {
   sending.value = true
   error.value = ''
   try {
-    const r = await sendBugReport(String(useRuntimeConfig().public.recorderUrl), bugReportToken(), {
+    const r = await sendBugReport(String(useRuntimeConfig().public.recorderUrl), await bugReportToken(props.channel), {
+      channel: props.channel,
       text: text.value,
       reporter: reporter.value,
       images: images.value.map(i => i.blob),
@@ -115,20 +127,20 @@ async function send() {
       class="mb-1 rounded-lg shadow bg-green-50 border border-green-200 px-3 py-2 text-xs text-green-800"
       data-testid="bug-report-done"
     >
-      システム管理者に報告しました
+      {{ label.done }}
     </div>
     <button
       type="button"
       class="flex items-center gap-1.5 px-3 py-1.5 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors disabled:opacity-50"
       :disabled="capturing"
-      data-testid="bug-report-start"
+      :data-testid="`bug-report-start-${channel}`"
       @click="start"
     >
       <svg class="w-3.5 h-3.5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
           d="M12 9v3.75m0 3.75h.008M10.34 3.94L1.82 18a1.875 1.875 0 001.6 2.82h17.16a1.875 1.875 0 001.6-2.82L13.66 3.94a1.875 1.875 0 00-3.32 0z" />
       </svg>
-      {{ capturing ? '画面を撮っています...' : '報告 システム管理者' }}
+      {{ capturing ? '画面を撮っています...' : label.button }}
     </button>
 
     <Teleport to="body">
@@ -139,7 +151,7 @@ async function send() {
         @paste="onPaste"
       >
         <div class="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-white shadow-xl p-5 space-y-3">
-          <h2 class="text-lg font-bold text-gray-900">システム管理者に報告</h2>
+          <h2 class="text-lg font-bold text-gray-900" data-testid="bug-report-title">{{ label.title }}</h2>
           <label class="block text-sm text-gray-700">
             内容 <span class="text-red-600">*</span>
             <textarea

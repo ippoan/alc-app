@@ -7,7 +7,7 @@ import { installVeinDevPort } from '~/composables/useVeinDevPort'
 import { dropDevMarksWithoutOwnDevice, reloadDevMarksFromStorage } from '~/utils/token-selection'
 
 const { init, isLoading, user } = useAuth()
-// 「報告 システム管理者」は LINE WORKS でログインした人だけ (報告者のグループ「alc報告 ○○」に届けるため)
+// 「報告 LINE WORKS」は LINE WORKS でログインした人だけ (報告者のグループ「alc報告 ○○」に届けるため)。「報告 メール」は誰にでも出す
 const isLineworksLogin = computed(() => user.value?.idp === 'lineworks')
 const { isAndroidApp } = useFingerprint()
 // CoreS3 が USB で繋がっていれば管理者ログイン無しで端末登録する (#213)。
@@ -174,10 +174,11 @@ useHead({
     </div>
     <NuxtPage v-else />
     <!-- 全画面の右下 (版の表示の上) に縦に並べる (画面共有のアプリのドメインには出さない):
-         「報告 システム管理者」(LINE WORKS でログインした人だけ) と、「画面共有 システム管理者」(画面を共有できるブラウザだけ) -->
+         「報告 メール」(全端末)・「報告 LINE WORKS」(LINE WORKS でログインした人だけ)・「画面共有 システム管理者」(画面を共有できるブラウザだけ) -->
     <ClientOnly>
       <div v-if="!isShareApp && !duplicate" class="fixed z-50 bottom-6 right-2 flex flex-col items-end gap-1" data-testid="sysadmin-corner">
-        <BugReportSender v-if="isLineworksLogin" />
+        <BugReportSender channel="mail" />
+        <BugReportSender v-if="isLineworksLogin" channel="lineworks" />
         <ScreenShareSender v-if="canDisplayShare" to="sysadmin" />
       </div>
     </ClientOnly>

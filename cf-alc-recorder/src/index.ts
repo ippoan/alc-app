@@ -107,6 +107,7 @@ import { type AuthRpc, DEVICE_LOG_BUTTON_REASON, notifyDeviceUpload, scheduleNot
 import { hubStub } from "./hub-stub";
 import {
   isLineworksSender,
+  bugReportDestinations,
   notifyBugReportByEmail,
   notifyBugReportByLineworks,
   parseBugReport,
@@ -487,6 +488,8 @@ async function handleDeviceScreenshotPost(request: Request, env: Env, url: URL, 
  * POST /bug-report — 不具合の報告 (文字と画面の写し) を R2 に残し、システム管理者へメールで知らせる (`bug-report.ts`)。
  * 鍵は任意 (ログイン前の画面からも送れる)。鍵があれば introspect して送り主を本文に書く。
  * LINE WORKS でログインした人の報告は alc-notify へも渡す (応答は待たない。`lineworks` = 渡そうとしたか)。
+ * 届け先は form の `channel` で分ける: `mail` = メールだけ / `lineworks` = alc-notify だけ (LINE WORKS のログインで
+ * なければ 400 `lineworks_login_required`) / 無し = 両方 (古い版の画面)。`mailed` / `lineworks` は実際にやったこと。
  * 本文は multipart/form-data (`text` 必須・`image` 0〜5 枚・`path` / `version` / `user_agent` / `reporter`)
  */
 async function handleBugReportPost(request: Request, env: Env, url: URL, ctx?: ExecutionContext): Promise<Response> {
@@ -506,6 +509,11 @@ async function handleBugReportPost(request: Request, env: Env, url: URL, ctx?: E
   }
   const parsed = await parseBugReport(request);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+  const dest = bugReportDestinations(parsed.report.channel);
+  // 「報告 LINE WORKS」は LINE WORKS のログインの人だけ (グループが報告者の LINE WORKS の id で決まるため)
+  if (parsed.report.channel === "lineworks" && !isLineworksSender(sender)) {
+    return json({ error: "lineworks_login_required" }, 400);
+  }
   const receivedAtMs = Date.now();
   let prefix: string;
   try {
@@ -514,9 +522,9 @@ async function handleBugReportPost(request: Request, env: Env, url: URL, ctx?: E
     console.log(`[bug_report] R2 put failed tenant=${sender.tenantId ?? "anonymous"}`, e);
     return json({ error: "storage_error" }, 502);
   }
-  const mailed = await notifyBugReportByEmail(env, parsed.report, sender, prefix, receivedAtMs);
+  const mailed = dest.mail && (await notifyBugReportByEmail(env, parsed.report, sender, prefix, receivedAtMs));
   let lineworks = false;
-  if (isLineworksSender(sender) && env.ALC_NOTIFY) {
+  if (dest.lineworks && isLineworksSender(sender) && env.ALC_NOTIFY) {
     lineworks = true;
     await scheduleNotify(ctx, notifyBugReportByLineworks(env.ALC_NOTIFY, parsed.report, sender).then(() => undefined));
   }

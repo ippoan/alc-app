@@ -13,6 +13,9 @@
  * LINE WORKS でログインした人の報告 (introspect の `idp === "lineworks"`) は、R2 とメールの後に
  * alc-notify の内部口 (Service Binding `ALC_NOTIFY`) へも渡し、報告者のグループ「alc報告 <報告者名>」に届ける。
  * 応答は待たせず (waitUntil)、失敗してもログだけで受付は成功のまま。
+ *
+ * 届け先は画面のボタンごとに分かれる (form の `channel`): `mail` = メールだけ、`lineworks` = LINE WORKS の
+ * グループだけ (LINE WORKS のログインが要る)、無し = 両方 (ボタンが 1 つだった古い版の画面)。R2 にはどれも残す。
  */
 import type { IntrospectResult } from "./auth";
 import type { CrashEmailEnv } from "./measurements";
@@ -41,7 +44,11 @@ export interface BugReportImage {
   data: ArrayBuffer;
 }
 
+/** 届け先 (画面のボタン)。null = 指定なし (両方) */
+export type BugReportChannel = "mail" | "lineworks";
+
 export interface BugReport {
+  channel: BugReportChannel | null;
   text: string;
   path: string;
   version: string;
@@ -55,7 +62,7 @@ export type ParseBugReportResult =
   | {
       ok: false;
       status: 400 | 413;
-      error: "invalid_form" | "empty_text" | "text_too_long" | "too_many_images" | "invalid_image" | "images_too_large";
+      error: "invalid_form" | "invalid_channel" | "empty_text" | "text_too_long" | "too_many_images" | "invalid_image" | "images_too_large";
     };
 
 function field(form: FormData, name: string): string {
@@ -71,6 +78,9 @@ export async function parseBugReport(request: Request): Promise<ParseBugReportRe
   } catch {
     return { ok: false, status: 400, error: "invalid_form" };
   }
+  const rawChannel = field(form, "channel");
+  const channel: BugReportChannel | null = rawChannel === "mail" || rawChannel === "lineworks" ? rawChannel : null;
+  if (rawChannel && !channel) return { ok: false, status: 400, error: "invalid_channel" };
   const rawText = form.get("text");
   const text = typeof rawText === "string" ? rawText.trim() : "";
   if (!text) return { ok: false, status: 400, error: "empty_text" };
@@ -93,6 +103,7 @@ export async function parseBugReport(request: Request): Promise<ParseBugReportRe
   return {
     ok: true,
     report: {
+      channel,
       text,
       path: field(form, "path"),
       version: field(form, "version"),
@@ -145,6 +156,7 @@ export async function storeBugReport(
   }
   const json = {
     received_at: new Date(receivedAtMs).toISOString(),
+    channel: report.channel,
     sender,
     text: report.text,
     path: report.path,
@@ -158,6 +170,11 @@ export async function storeBugReport(
   });
   console.log(`[bug_report] stored prefix=${prefix} images=${report.images.length}`);
   return prefix;
+}
+
+/** 届け先ごとに、メールと LINE WORKS のどちらへ送るか (指定なしは両方) */
+export function bugReportDestinations(channel: BugReportChannel | null): { mail: boolean; lineworks: boolean } {
+  return { mail: channel !== "lineworks", lineworks: channel !== "mail" };
 }
 
 /** 日本時間の「YYYY-MM-DD HH:MM:SS」 */
