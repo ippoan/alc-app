@@ -244,12 +244,12 @@ describe('場所と丸を入れた写し', () => {
     // 中間が複数なら 1 つ目 (一番早い物) だけ
     expect([inline(z, 'D12'), inline(z, 'M12')]).toEqual(['09:05・09:10', '12:00'])
     const drawing = z['xl/drawings/drawing1.xml']!
-    // F = 5 列目 (0 始まり) の「1 ・ 2」の 2、O・P の有・無、U の 1、V・W の有。既定の列の幅 9 = 72px、行の高さ 13.5pt = 18px
+    // F = 5 列目 (0 始まり) の「1 ・ 2」の 2、I・J の有・無、O・P の有・無、U の 1、V・W の有。既定の列の幅 9 = 72px、行の高さ 13.5pt = 18px
     expect(ellipses(drawing)).toEqual([
-      [5, 72 / 2 + 15 - 6, 11, 1, 12, 16], [14, 36 - 12 - 9, 11, 1, 18, 16], [15, 36 + 12 - 9, 11, 1, 18, 16],
+      [5, 72 / 2 + 15 - 6, 11, 1, 12, 16], [8, 36 - 12 - 9, 11, 1, 18, 16], [9, 36 + 12 - 9, 11, 1, 18, 16], [14, 36 - 12 - 9, 11, 1, 18, 16], [15, 36 + 12 - 9, 11, 1, 18, 16],
       [20, 36 - 15 - 6, 11, 1, 12, 16], [21, 36 - 12 - 9, 11, 1, 18, 16], [22, 36 - 12 - 9, 11, 1, 18, 16],
     ])
-    expect([...drawing.matchAll(/cNvPr id="(\d+)" name="丸 \d+"/g)].map(m => m[1])).toEqual(['1', '2', '3', '4', '5', '6'])
+    expect([...drawing.matchAll(/cNvPr id="(\d+)" name="丸 \d+"/g)].map(m => m[1])).toEqual(['1', '2', '3', '4', '5', '6', '7', '8'])
     expect(drawing).toContain('prst="ellipse"')
     // 図形の置き場を作り、シート・rels・Content_Types に結ぶ
     expect(z['xl/worksheets/_rels/sheet1.xml.rels']).toContain('Id="rIdTenkoCircles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"')
@@ -257,9 +257,9 @@ describe('場所と丸を入れた写し', () => {
     expect(z['[Content_Types].xml']).toContain('<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>')
   })
 
-  it('★ 電話だけの始業は対面①電話②の 2 だけ。中間・終業の電話は検知器使用「有」・酒気帯び「無」にも付ける', () => {
+  it('★ 電話は始業・中間・終業とも、検知器使用「有」・酒気帯び「無」にも丸を付ける', () => {
     const z = fillOne({}, [phone('00:05', '1234', null, 'pre'), phone('03:00', '1234', null, 'mid'), phone('09:00', '1234', null, 'post')])!
-    expect(ellipses(z['xl/drawings/drawing1.xml']!).map(e => [e[0], e[1]])).toEqual([[5, 45], [14, 15], [15, 39], [20, 45], [21, 15], [22, 39]])
+    expect(ellipses(z['xl/drawings/drawing1.xml']!).map(e => [e[0], e[1]])).toEqual([[5, 45], [8, 15], [9, 39], [14, 15], [15, 39], [20, 45], [21, 15], [22, 39]])
   })
 
   it('★ 点呼があれば免許証・車検証 (始業だけ) と確認事項に ✓ を入れる', () => {
