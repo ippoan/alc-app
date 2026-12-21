@@ -3,7 +3,7 @@
  * 画面共有を始める浮きボタンと、共有中の小さなパネル。
  *
  * - `to="manager"` (既定): 運行者の画面 (`pages/index.vue`) から運行管理者に見せる。ボタンは「画面共有」
- * - `to="sysadmin"`: alc の全画面の右下 (`app.vue`) からシステム管理者に見せる。ボタンは「システム管理者に共有」。
+ * - `to="sysadmin"`: alc の全画面の右下 (`app.vue`) からシステム管理者に見せる。ボタンは「画面共有 システム管理者」。
  *   この PC の端末の鍵 (`getShareKey`) を付けて入る (signaling が screen-sys- の部屋に鍵を求める)。鍵が無ければ始めない。
  *   管理者が映像の上で動かした・押したマウスは、画面共有のアプリから届いたときと同じ道で拡張へ渡す
  *   (`forwardSharePointer`)。見る側はシステム管理者タブの「画面共有」(`ScreenShareAdminView target="sysadmin"`)
@@ -71,8 +71,8 @@ const statusLabel = computed(() => {
 
 <template>
   <!-- 固定フローティング UI: タブ切り替えに関係なく常時表示 -->
-  <!-- システム管理者向けは画面の一番右下 (版の表示の上)。運行管理者向けはその上 -->
-  <div :class="['fixed z-50', toSysadmin ? 'bottom-6 right-2' : isAndroidLandscape ? 'top-1 right-14' : 'bottom-20 right-4']">
+  <!-- システム管理者向けは app.vue の右下の縦の並び (版の表示の上) に入るので、ここでは位置を決めない。運行管理者向けはその上 -->
+  <div :class="toSysadmin ? 'flex flex-col items-end' : ['fixed z-50', isAndroidLandscape ? 'top-1 right-14' : 'bottom-20 right-4']">
     <!-- 共有中: コンパクトパネル -->
     <div
       v-if="isSharing"
@@ -172,7 +172,7 @@ const statusLabel = computed(() => {
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
             d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
         </svg>
-        {{ isFetchingKey ? '準備しています...' : 'システム管理者に共有' }}
+        {{ isFetchingKey ? '準備しています...' : '画面共有 システム管理者' }}
       </button>
       <button
         v-else

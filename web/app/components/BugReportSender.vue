@@ -1,0 +1,209 @@
+<script setup lang="ts">
+import { captureViewport } from '~/utils/device-screenshot'
+import { BUG_REPORT_MAX_IMAGES, bugReportToken, imagesFromClipboard, sendBugReport } from '~/utils/bug-report'
+
+/**
+ * 全画面の右下の「報告 システム管理者」。押した瞬間の画面を自動で撮り、文字と一緒にシステム管理者へ送る
+ * (`utils/bug-report`。recorder が R2 に残してメールで知らせる)。画像は貼り付け (Ctrl+V)・ファイル選択で足せる。
+ * 端末・ログインを問わず全画面に出す (画面共有のボタンの上に縦に並ぶ。`app.vue`)
+ */
+const open = ref(false)
+const capturing = ref(false)
+const sending = ref(false)
+const text = ref('')
+const reporter = ref('')
+const images = ref<{ blob: Blob, url: string }[]>([])
+const error = ref('')
+const done = ref(false)
+const fileInput = ref<HTMLInputElement | null>(null)
+
+function addImages(blobs: Blob[]) {
+  for (const blob of blobs) {
+    if (images.value.length >= BUG_REPORT_MAX_IMAGES) {
+      error.value = `画像は ${BUG_REPORT_MAX_IMAGES} 枚までです`
+      return
+    }
+    images.value.push({ blob, url: URL.createObjectURL(blob) })
+  }
+}
+
+function removeImage(i: number) {
+  URL.revokeObjectURL(images.value.splice(i, 1)[0]!.url)
+}
+
+function clearImages() {
+  for (const img of images.value) URL.revokeObjectURL(img.url)
+  images.value = []
+}
+
+async function start() {
+  error.value = ''
+  done.value = false
+  clearImages()
+  capturing.value = true
+  try {
+    // 窓を開く前に撮る (窓が写らないように)
+    addImages([await captureViewport()])
+  }
+  catch {
+    error.value = '画面を撮れませんでした。画像は貼り付けかファイルで足せます'
+  }
+  finally {
+    capturing.value = false
+  }
+  const name = useAuth().user.value?.name
+  if (name && !reporter.value) reporter.value = name
+  open.value = true
+}
+
+function close() {
+  open.value = false
+  clearImages()
+  text.value = ''
+  error.value = ''
+}
+
+function onPaste(e: ClipboardEvent) {
+  const files = imagesFromClipboard(e.clipboardData)
+  if (files.length === 0) return
+  e.preventDefault()
+  addImages(files)
+}
+
+function onFiles(e: Event) {
+  const input = e.target as HTMLInputElement
+  addImages(Array.from(input.files ?? []))
+  input.value = ''
+}
+
+async function send() {
+  if (!text.value.trim()) {
+    error.value = '内容を入力してください'
+    return
+  }
+  sending.value = true
+  error.value = ''
+  try {
+    const r = await sendBugReport(String(useRuntimeConfig().public.recorderUrl), await bugReportToken(), {
+      text: text.value,
+      reporter: reporter.value,
+      images: images.value.map(i => i.blob),
+      path: `${location.pathname}${location.search}`,
+      version: String(useRuntimeConfig().public.appVersion),
+      userAgent: navigator.userAgent,
+    })
+    if (r.ok) {
+      close()
+      done.value = true
+      setTimeout(() => { done.value = false }, 4000)
+    }
+    else {
+      error.value = `送れませんでした (${r.reason})`
+    }
+  }
+  finally {
+    sending.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="flex flex-col items-end">
+    <div
+      v-if="done"
+      class="mb-1 rounded-lg shadow bg-green-50 border border-green-200 px-3 py-2 text-xs text-green-800"
+      data-testid="bug-report-done"
+    >
+      システム管理者に報告しました
+    </div>
+    <button
+      type="button"
+      class="flex items-center gap-1.5 px-3 py-1.5 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors disabled:opacity-50"
+      :disabled="capturing"
+      data-testid="bug-report-start"
+      @click="start"
+    >
+      <svg class="w-3.5 h-3.5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+          d="M12 9v3.75m0 3.75h.008M10.34 3.94L1.82 18a1.875 1.875 0 001.6 2.82h17.16a1.875 1.875 0 001.6-2.82L13.66 3.94a1.875 1.875 0 00-3.32 0z" />
+      </svg>
+      {{ capturing ? '画面を撮っています...' : '報告 システム管理者' }}
+    </button>
+
+    <Teleport to="body">
+      <div
+        v-if="open"
+        class="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"
+        data-testid="bug-report-dialog"
+        @paste="onPaste"
+      >
+        <div class="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-white shadow-xl p-5 space-y-3">
+          <h2 class="text-lg font-bold text-gray-900">システム管理者に報告</h2>
+          <label class="block text-sm text-gray-700">
+            内容 <span class="text-red-600">*</span>
+            <textarea
+              v-model="text"
+              rows="5"
+              maxlength="4000"
+              class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              placeholder="何をしたら、どうなったか"
+              data-testid="bug-report-text"
+            />
+          </label>
+          <label class="block text-sm text-gray-700">
+            お名前 (任意)
+            <input
+              v-model="reporter"
+              type="text"
+              maxlength="100"
+              class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              data-testid="bug-report-reporter"
+            >
+          </label>
+          <div>
+            <p class="text-sm text-gray-700">画像 ({{ images.length }}/{{ BUG_REPORT_MAX_IMAGES }})<span class="text-xs text-gray-500"> — 貼り付け (Ctrl+V) でも足せます</span></p>
+            <div class="mt-1 flex flex-wrap gap-2">
+              <div v-for="(img, i) in images" :key="img.url" class="relative">
+                <img :src="img.url" alt="添付する画像" class="h-24 rounded border border-gray-200 object-contain bg-gray-50" data-testid="bug-report-image">
+                <button
+                  type="button"
+                  class="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-gray-700 text-white text-xs"
+                  aria-label="この画像を外す"
+                  data-testid="bug-report-image-remove"
+                  @click="removeImage(i)"
+                >
+                  ×
+                </button>
+              </div>
+              <button
+                v-if="images.length < BUG_REPORT_MAX_IMAGES"
+                type="button"
+                class="h-24 w-24 rounded border-2 border-dashed border-gray-300 text-xs text-gray-500 hover:bg-gray-50"
+                data-testid="bug-report-add-image"
+                @click="fileInput?.click()"
+              >
+                ＋ 画像を追加
+              </button>
+              <input ref="fileInput" type="file" accept="image/*" multiple class="hidden" data-testid="bug-report-file" @change="onFiles">
+            </div>
+          </div>
+          <p v-if="error" class="text-sm text-red-600" data-testid="bug-report-error">{{ error }}</p>
+          <div class="flex justify-end gap-2 pt-1">
+            <button type="button" class="px-4 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-sm" data-testid="bug-report-cancel" @click="close">
+              やめる
+            </button>
+            <button
+              type="button"
+              class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium disabled:opacity-50"
+              :disabled="sending"
+              data-testid="bug-report-send"
+              @click="send"
+            >
+              {{ sending ? '送信中...' : '送信' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+  </div>
+</template>

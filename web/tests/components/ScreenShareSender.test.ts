@@ -150,7 +150,7 @@ describe('ScreenShareSender — 管理者からの画像', () => {
 })
 
 // alc の全画面の右下 (app.vue) に置く、システム管理者に見せる版
-describe('ScreenShareSender to="sysadmin" — 全画面の右下の「システム管理者に共有」', () => {
+describe('ScreenShareSender to="sysadmin" — 全画面の右下の「画面共有 システム管理者」', () => {
   const mountSys = () => mountSuspended(ScreenShareSender, { props: { to: 'sysadmin' } })
   const startButton = (w: Awaited<ReturnType<typeof mountSuspended>>) => w.find('[data-testid="screen-share-sysadmin-start"]')
 
@@ -158,7 +158,7 @@ describe('ScreenShareSender to="sysadmin" — 全画面の右下の「システ�
     let resolveKey: (v: string | null) => void = () => {}
     shareKey.get.mockImplementation(() => new Promise(r => { resolveKey = r }))
     const w = await mountSys()
-    expect(startButton(w).text()).toBe('システム管理者に共有')
+    expect(startButton(w).text()).toBe('画面共有 システム管理者')
     await startButton(w).trigger('click')
     expect(startButton(w).text()).toBe('準備しています...')
     // 鍵を取っている間にもう一度押しても 1 回だけ

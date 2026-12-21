@@ -160,7 +160,7 @@ describe('installShareKeyResponder', () => {
   })
 })
 
-describe('getShareKey — 全画面の右下の「システム管理者に共有」が使う端末の鍵', () => {
+describe('getShareKey — 全画面の右下の「画面共有 システム管理者」が使う端末の鍵', () => {
   it('運行管理者席 → キオスク → 測定台 の順に取り、最初に取れたものを返す', async () => {
     getters.kiosk.mockImplementation(async () => 'kiosk-jwt')
     getters.bp.mockImplementation(async () => 'bp-jwt')

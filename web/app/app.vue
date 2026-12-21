@@ -133,7 +133,7 @@ const { manifestHref, themeColor } = useRoleManifest(computed(() => manifestRole
 // OS からの PWA 起動は manifest の launch_handler (focus-existing) が既存ウィンドウへ寄せる。
 const { duplicate, closeWindow } = useSingleInstance(manifestRole)
 
-// 全画面の右下の「システム管理者に共有」(`ScreenShareSender to="sysadmin"`)。画面を共有できるブラウザ
+// 全画面の右下の「画面共有 システム管理者」(`ScreenShareSender to="sysadmin"`)。画面を共有できるブラウザ
 // (パソコンの Chrome・Edge) だけに出す。スマホ・タブレット・キオスクのアプリには getDisplayMedia が無い
 const canDisplayShare = ref(false)
 onMounted(() => {
@@ -171,8 +171,14 @@ useHead({
       <div class="animate-spin h-8 w-8 border-4 border-blue-500 border-t-transparent rounded-full" />
     </div>
     <NuxtPage v-else />
-    <!-- 全画面の右下: この PC の画面をシステム管理者に見せる (画面共有のアプリのドメインには出さない) -->
-    <ClientOnly><ScreenShareSender v-if="canDisplayShare && !isShareApp && !duplicate" to="sysadmin" /></ClientOnly>
+    <!-- 全画面の右下 (版の表示の上) に縦に並べる (画面共有のアプリのドメインには出さない):
+         「報告 システム管理者」(全端末) と、「画面共有 システム管理者」(画面を共有できるブラウザだけ) -->
+    <ClientOnly>
+      <div v-if="!isShareApp && !duplicate" class="fixed z-50 bottom-6 right-2 flex flex-col items-end gap-1" data-testid="sysadmin-corner">
+        <BugReportSender />
+        <ScreenShareSender v-if="canDisplayShare" to="sysadmin" />
+      </div>
+    </ClientOnly>
     <!-- 開発用の端末だけ: 指静脈の置いた指と登録の平面 (Refs ippoan/alc-app-s3#352) -->
     <ClientOnly><VeinShiftView /></ClientOnly>
     <StagingFooter :api-base="apiBase" :tenant-id="stagingTenantId" :staging-api-key="stagingApiKey" />

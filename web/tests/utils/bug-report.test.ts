@@ -1,0 +1,91 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { ref } from 'vue'
+import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import { bugReportForm, bugReportToken, imagesFromClipboard, sendBugReport, type BugReportInput } from '~/utils/bug-report'
+
+// 不具合の報告の送り口。鍵は任意 (ログイン → 端末の鍵 → 無し)
+
+const accessToken = ref<string | null>(null)
+mockNuxtImport('useAuth', () => () => ({ accessToken }))
+const shareKey = vi.hoisted(() => ({ get: vi.fn(async (): Promise<string | null> => null) }))
+vi.mock('~/composables/useShareKeyResponder', () => ({ getShareKey: shareKey.get }))
+
+const input = (over: Partial<BugReportInput> = {}): BugReportInput => ({
+  text: '動かない',
+  reporter: '山田',
+  images: [],
+  path: '/?tab=bp',
+  version: '0.0.1',
+  userAgent: 'UA',
+  ...over,
+})
+
+beforeEach(() => {
+  accessToken.value = null
+  shareKey.get.mockReset().mockResolvedValue(null)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+describe('bugReportToken', () => {
+  it('ログインの鍵があればそれ、無ければ端末の鍵、どちらも無ければ null (取れなくても null)', async () => {
+    accessToken.value = 'login'
+    expect(await bugReportToken()).toBe('login')
+    accessToken.value = null
+    shareKey.get.mockResolvedValueOnce('device')
+    expect(await bugReportToken()).toBe('device')
+    expect(await bugReportToken()).toBeNull()
+    shareKey.get.mockRejectedValueOnce(new Error('x'))
+    expect(await bugReportToken()).toBeNull()
+  })
+})
+
+describe('bugReportForm', () => {
+  it('欄を詰め、画像は 5 枚まで', () => {
+    const img = new Blob(['a'], { type: 'image/png' })
+    const f = bugReportForm(input({ images: Array.from({ length: 7 }, () => img) }))
+    expect(f.get('text')).toBe('動かない')
+    expect(f.get('reporter')).toBe('山田')
+    expect(f.get('path')).toBe('/?tab=bp')
+    expect(f.get('version')).toBe('0.0.1')
+    expect(f.get('user_agent')).toBe('UA')
+    expect(f.getAll('image')).toHaveLength(5)
+  })
+})
+
+describe('sendBugReport', () => {
+  it('鍵があれば Bearer を付けて /bug-report へ送る (末尾の / は詰める)', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"stored":"x"}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await sendBugReport('https://rec.example/', 'tok', input())).toEqual({ ok: true })
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://rec.example/bug-report')
+    expect(init.headers).toEqual({ Authorization: 'Bearer tok' })
+    await sendBugReport('https://rec.example', null, input())
+    expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].headers).toEqual({})
+  })
+
+  it('断られたら理由を日本語に (知らない理由・本文なしはそのまま)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"rate_limited"}', { status: 429 })))
+    expect(await sendBugReport('u', null, input())).toEqual({ ok: false, reason: '続けて送りすぎです。1 分ほど待ってください' })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"odd"}', { status: 400 })))
+    expect(await sendBugReport('u', null, input())).toEqual({ ok: false, reason: 'odd' })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('x', { status: 502 })))
+    expect(await sendBugReport('u', null, input())).toEqual({ ok: false, reason: 'HTTP 502' })
+  })
+
+  it('通信の失敗は理由を返す', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
+    expect(await sendBugReport('u', null, input())).toEqual({ ok: false, reason: 'offline' })
+    vi.stubGlobal('fetch', vi.fn(async () => { throw 'raw' }))
+    expect(await sendBugReport('u', null, input())).toEqual({ ok: false, reason: 'raw' })
+  })
+})
+
+describe('imagesFromClipboard', () => {
+  it('画像のファイルだけ取り出す', () => {
+    expect(imagesFromClipboard(null)).toEqual([])
+    const png = new File(['a'], 'a.png', { type: 'image/png' })
+    const txt = new File(['a'], 'a.txt', { type: 'text/plain' })
+    expect(imagesFromClipboard({ files: [png, txt] } as unknown as DataTransfer)).toEqual([png])
+  })
+})
