@@ -252,7 +252,8 @@ function escapeXml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
-function colOf(ref: string): number {
+/** セルの番地の列 (A = 1) */
+export function colOf(ref: string): number {
   const letters = /^[A-Z]+/.exec(ref)![0]
   let n = 0
   for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64)
