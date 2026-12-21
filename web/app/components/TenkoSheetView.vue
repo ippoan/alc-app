@@ -41,7 +41,7 @@ import { importErrorMessage, importOperations } from '~/utils/operations-import'
 import { backfillErrorMessage, backfillNote, backfillVehicleLog } from '~/utils/vehicle-log-backfill'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
-  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs, mapLimit, vehicleCdOf, vehicleStateLines, type VehicleStateLine,
+  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs, mapLimit, vehicleCdOf, vehicleStateLines, type VehicleStateLine, type VehicleStateLineKind,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
@@ -208,6 +208,10 @@ async function loadOperations() {
 // --- デジタコの動態 ---
 
 /** 車番ごとの、読んだ動態と車番の下に出す行 (読めなかった車・CD が決まらない車・出す行が無い車は無い) */
+/** 車番の下の動態の行の色: 運行開始・運行終了は青、休息は紫の太字 */
+const STATE_LINE_CLASS: Readonly<Record<VehicleStateLineKind, string>> = {
+  span: 'text-gray-500', break: 'text-gray-500', start: 'text-blue-700 font-medium', end: 'text-blue-700 font-medium', rest: 'text-purple-700 font-medium',
+}
 const vehicleStates = shallowRef(new Map<string, { logs: DtakoVehicleLog[], lines: VehicleStateLine[] }>())
 /** 車番ごとの、動態を読む車の CD (決まった車だけ)。「動態を取り直す」で送る */
 const vehicleCds = shallowRef(new Map<string, string>())
@@ -582,13 +586,14 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                     <div class="whitespace-pre-line">{{ r.vehicle }}</div>
                     <!-- 1 つの行に始業が終業より遅い組み合わせを並べないよう、余った運行は Excel と同じく行を足して出す -->
                     <div v-if="inserted" class="text-xs text-amber-700 whitespace-nowrap" data-testid="sheet-row-inserted">次の運行 (Excel では行を足して入れます)</div>
+                    <!-- 日報 (運行) と動態は札で見分ける。動態のまとまりは左の縦線の中に -->
                     <div v-for="o in inserted ? [] : dayOperations.get(r.key)" :key="`${o.unko_no}-${o.crew_role}`" class="text-xs text-gray-500 whitespace-nowrap" data-testid="sheet-row-operation">
-                      {{ operationLabel(o) }}
+                      <span class="rounded border px-1 text-[10px] text-gray-600" data-testid="sheet-row-operation-badge">日報</span> {{ operationLabel(o) }}
                     </div>
-                    <template v-if="!inserted && isFirstRowOf(s, r)">
+                    <div v-if="!inserted && isFirstRowOf(s, r)" class="mt-1.5 border-l-2 border-gray-300 pl-2" data-testid="sheet-row-vehicle-state-group">
                       <template v-if="vehicleStates.get(r.key)">
-                        <div v-for="(v, i) in vehicleStates.get(r.key)!.lines" :key="i" class="text-xs whitespace-nowrap" :class="v.rest ? 'text-purple-700 font-medium' : 'text-gray-500'" data-testid="sheet-row-vehicle-state">
-                          {{ v.text }}
+                        <div v-for="(v, i) in vehicleStates.get(r.key)!.lines" :key="i" class="text-xs whitespace-nowrap" :class="STATE_LINE_CLASS[v.kind]" data-testid="sheet-row-vehicle-state">
+                          <span v-if="v.kind === 'span'" class="rounded border px-1 text-[10px] text-gray-600" data-testid="sheet-row-vehicle-state-badge">動態</span> {{ v.text }}
                         </div>
                         <button type="button" class="text-xs text-blue-700 underline whitespace-nowrap" data-testid="sheet-row-day-track" @click="dayTrack = vehicleStates.get(r.key)!.logs">
                           その日の動態を見る
@@ -601,7 +606,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                       <div v-if="backfillNotes.get(r.key)" class="text-xs" :class="{ ok: 'text-gray-700', warn: 'text-amber-700', error: 'text-red-700' }[backfillNotes.get(r.key)!.tone]" data-testid="sheet-row-vehicle-log-backfill-result">
                         {{ backfillNotes.get(r.key)!.text }}
                       </div>
-                    </template>
+                    </div>
                   </td>
                   <td class="py-2 px-2 whitespace-pre-line">{{ r.driver }}</td>
                   <td class="py-2 px-2 whitespace-pre-line">{{ inserted ? '' : r.status }}</td>

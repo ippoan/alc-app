@@ -36,11 +36,30 @@ describe('vehicleStateLines', () => {
       log('12:00', '休息'), log('12:10', '休息'), log('20:00', '積み'), log('20:10', '休憩'), log('20:20', '降し'), log('21:00', '運行外'),
     ]
     expect(vehicleStateLines(logs)).toEqual([
-      { text: '動態 06:10〜20:20', rest: false },
-      { text: '休憩 08:00〜08:20', rest: false },
-      { text: '休息 12:00〜20:00', rest: true },
-      { text: '休憩 20:10〜20:20', rest: false },
+      { text: '06:10〜20:20', kind: 'span' },
+      { text: '休憩 08:00〜08:20', kind: 'break' },
+      { text: '休息 12:00〜20:00', kind: 'rest' },
+      { text: '休憩 20:10〜20:20', kind: 'break' },
     ])
+  })
+  it('★ 運行終了・運行開始の点も 1 点ずつ、休憩・休息と混ぜて時刻順に (続いた運行終了は最初の 1 点だけ)', () => {
+    const logs = [
+      log('09:45', '運転'), log('16:09', '休憩'), log('16:14', '運転'), log('17:18', '運行終了'), log('17:19', '運行終了'), log('18:50', '運行開始'),
+      log('19:00', '運転'), log('19:58', '休息'), log('22:35', '運転'), log('22:48', '休息'), log('23:58', '休息'),
+    ]
+    expect(vehicleStateLines(logs)).toEqual([
+      { text: '09:45〜23:58', kind: 'span' },
+      { text: '休憩 16:09〜16:14', kind: 'break' },
+      { text: '運行終了 17:18', kind: 'end' },
+      { text: '運行開始 18:50', kind: 'start' },
+      { text: '休息 19:58〜22:35', kind: 'rest' },
+      { text: '休息 22:48〜23:58', kind: 'rest' },
+    ])
+  })
+  it('同じ時刻なら 運行終了 → 運行開始 → 休憩・休息 の順 (時刻順に並べ替える)', () => {
+    const at = (state: string) => ({ ...log('10:00', state), DataDateTime: '2026-12-20T10:00:00+09:00' })
+    // 休憩 → 運行開始 → 運行終了 の順で入った同じ時刻の点
+    expect(vehicleStateLines([at('休憩'), at('運行開始'), at('運行終了'), log('11:00', '運転')]).map(l => l.kind)).toEqual(['span', 'end', 'start', 'break'])
   })
   it('運行外しか無ければ何も出さない。空も同じ', () => {
     expect(vehicleStateLines([log('01:00', '運行外'), log('02:00', '運行外')])).toEqual([])
@@ -48,8 +67,8 @@ describe('vehicleStateLines', () => {
   })
   it('DataDateTime は本物の時刻 (+09:00) のまま日本時間で出し、9 時間の直しはしない', () => {
     expect(vehicleStateLines([{ ...log('00:00', '休息'), DataDateTime: '2026-12-19T15:30:00Z' }, log('01:00', '運転')])).toEqual([
-      { text: '動態 00:30〜01:00', rest: false },
-      { text: '休息 00:30〜01:00', rest: true },
+      { text: '00:30〜01:00', kind: 'span' },
+      { text: '休息 00:30〜01:00', kind: 'rest' },
     ])
   })
 })
