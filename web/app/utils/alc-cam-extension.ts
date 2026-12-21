@@ -63,8 +63,11 @@ export function knownExtensionVersion(): string | null {
 /** 拡張への送信の結末。`absent` = 拡張が無い・止まっている (待たずに分かる)、`timeout` = 上限まで待っても返事が無い */
 export type ExtensionOutcome = { kind: 'reply', reply: unknown } | { kind: 'absent' } | { kind: 'timeout' }
 
-/** 拡張に送って返事を待つ。返事が無いとき、拡張が動いていないのか時間切れなのかを分けて返す */
-export function askExtension(message: unknown, timeoutMs = EXTENSION_REPLY_TIMEOUT_MS): Promise<ExtensionOutcome> {
+/**
+ * 拡張に送って返事を待つ。返事が無いとき、拡張が動いていないのか時間切れなのかを分けて返す。
+ * 送り先は既定で alc-cam。別の拡張 (スマホの近さ ble-presence-pc 等) へは `extensionId` で
+ */
+export function askExtension(message: unknown, timeoutMs = EXTENSION_REPLY_TIMEOUT_MS, extensionId = ALC_CAM_EXTENSION_ID): Promise<ExtensionOutcome> {
   const send = extensionSendMessage()
   if (!send) return Promise.resolve({ kind: 'absent' })
   return new Promise((resolve) => {
@@ -74,7 +77,7 @@ export function askExtension(message: unknown, timeoutMs = EXTENSION_REPLY_TIMEO
       resolve(v)
     }
     try {
-      send(ALC_CAM_EXTENSION_ID, message, (response) => {
+      send(extensionId, message, (response) => {
         const failed = runtime()?.lastError
         done(failed || response === undefined ? { kind: 'absent' } : { kind: 'reply', reply: response })
       })
@@ -88,8 +91,8 @@ export function askExtension(message: unknown, timeoutMs = EXTENSION_REPLY_TIMEO
 /**
  * 拡張に送って返事を待つ。送る口が無い・拡張が無い (lastError)・返事が無い・時間切れは null。
  */
-export async function requestExtension(message: unknown, timeoutMs = EXTENSION_REPLY_TIMEOUT_MS): Promise<unknown> {
-  const outcome = await askExtension(message, timeoutMs)
+export async function requestExtension(message: unknown, timeoutMs = EXTENSION_REPLY_TIMEOUT_MS, extensionId = ALC_CAM_EXTENSION_ID): Promise<unknown> {
+  const outcome = await askExtension(message, timeoutMs, extensionId)
   return outcome.kind === 'reply' ? outcome.reply : null
 }
 

@@ -99,6 +99,7 @@ const MANAGER_TABS: Record<string, Row> = {
   it_guide: { components: ['ItTenkoGuide'], declares: null, reason: '印刷' },
   alert_mail: { components: ['AlertMailManager'], declares: null, reason: '編集' },
   lineworks_notice: { components: ['LineworksNoticeManager'], declares: null, reason: '編集' },
+  ble_presence: { components: ['BlePresenceTab'], declares: null, reason: 'スマホの組の設定の入力・呼びかけの途中' },
 }
 
 // --- ソースからの取り出し ---

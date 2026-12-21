@@ -44,6 +44,13 @@ describe('alc-cam-extension', () => {
     expect(self).toBe(runtime)
   })
 
+  it('別の拡張 ID を渡せばそこへ送る (askExtension・requestExtension とも)', async () => {
+    const runtime = stubRuntime((_id, _msg, cb) => cb({ ok: true }))
+    expect(await askExtension({ type: 'ble_status' }, 1_000, 'other-extension-id')).toEqual({ kind: 'reply', reply: { ok: true } })
+    expect(await requestExtension({ type: 'ble_status' }, 1_000, 'other-extension-id')).toEqual({ ok: true })
+    expect(runtime.sendMessage.mock.calls.map(c => c[0])).toEqual(['other-extension-id', 'other-extension-id'])
+  })
+
   it('lastError・返事なし・送信の throw は null', async () => {
     stubRuntime((_id, _msg, cb) => cb({ ok: true }), { message: 'Could not establish connection' })
     expect(await requestExtension({})).toBeNull()
