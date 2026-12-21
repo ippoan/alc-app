@@ -1,7 +1,8 @@
 // 日報・ETC の印刷の純粋な部品 (Refs ippoan/alc-app#1191): 登録番号の揃え方・表示の期間・宛先の規則・拡張の返事
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import {
   filterPrintDocs, normalizePrinterAddress, normalizeRegistrationNumber, parseRangeHours, printOutcomeText, printReplyOutcome,
+  loadAutoPrinted, rememberAutoPrinted, printDocKey, PRINT_DOCS_AUTO_PRINTED_KEY, AUTO_PRINT_WITHIN_MS,
   PRINT_MESSAGES, toPrinterSides, type PrintDoc,
 } from '~/utils/print-docs'
 
@@ -86,5 +87,30 @@ describe('toPrinterSides', () => {
   it('3 値はそのまま、無い・知らない値は片面', () => {
     for (const v of ['one-sided', 'two-sided-long-edge', 'two-sided-short-edge']) expect(toPrinterSides(v)).toBe(v)
     for (const v of [undefined, null, 'two-sided', true]) expect(toPrinterSides(v)).toBe('one-sided')
+  })
+})
+
+describe('自動印刷の覚え', () => {
+  const DAY = 24 * 60 * 60_000
+  afterEach(() => localStorage.clear())
+  it('鍵は <unko_no>/<kind>、自動で刷るのは読取から 1 時間以内', () => {
+    expect(printDocKey('12', 'etc')).toBe('12/etc')
+    expect(AUTO_PRINT_WITHIN_MS).toBe(60 * 60_000)
+  })
+  it('★ 覚えて読む。2 日より古い覚え・数でない値は捨てる', () => {
+    const now = 10 * DAY
+    localStorage.setItem(PRINT_DOCS_AUTO_PRINTED_KEY, JSON.stringify({ old: now - 2 * DAY, keep: now - DAY, bad: 'x' }))
+    rememberAutoPrinted('1/daily', now)
+    expect(loadAutoPrinted(now)).toEqual({ 'keep': now - DAY, '1/daily': now })
+    expect(JSON.parse(localStorage.getItem(PRINT_DOCS_AUTO_PRINTED_KEY)!)).toEqual({ 'keep': now - DAY, '1/daily': now })
+  })
+  it('無い・壊れた・形の違う値は空', () => {
+    expect(loadAutoPrinted()).toEqual({})
+    localStorage.setItem(PRINT_DOCS_AUTO_PRINTED_KEY, '{')
+    expect(loadAutoPrinted()).toEqual({})
+    localStorage.setItem(PRINT_DOCS_AUTO_PRINTED_KEY, 'null')
+    expect(loadAutoPrinted()).toEqual({})
+    localStorage.setItem(PRINT_DOCS_AUTO_PRINTED_KEY, '5')
+    expect(loadAutoPrinted()).toEqual({})
   })
 })

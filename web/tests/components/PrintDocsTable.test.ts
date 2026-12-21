@@ -256,3 +256,106 @@ describe('印刷', () => {
     expect(w.find(t('result')).text()).toBe('失敗 (プリンターの設定の取得): 端末の登録が必要です')
   })
 })
+
+describe('自動印刷', () => {
+  const NOW = new Date('2026-12-21T10:30:00+09:00')
+  const at = (unko_no: string, reg: string, read_at: string, kinds: PrintDoc['kinds']): PrintDoc => ({ ...doc(unko_no, reg, kinds), read_at })
+  // 1 時間以内: 31 (10:20, daily+etc)・32 (09:40, daily)。1 時間より古い: 33 (09:20)
+  const RECENT = [
+    at('31', '佐賀100あ6572', '2026-12-21T10:20:00+09:00', ['daily', 'etc']),
+    at('32', '佐賀100い1', '2026-12-21T09:40:00+09:00', ['daily']),
+    at('33', '佐賀100あ6572', '2026-12-21T09:20:00+09:00', ['etc']),
+  ]
+  const AUTO = { printer: '192.168.1.20:631', sides: 'one-sided', fit: true, auto: true }
+  const printedJobs = () => ext.askExtension.mock.calls.map(c => (c[0] as { job_name: string }).job_name)
+  const store = () => Object.keys(JSON.parse(localStorage.getItem('print-docs-auto-printed') ?? '{}')).sort()
+  const reload = async () => {
+    vi.advanceTimersByTime(3 * 60_000)
+    await flushPromises()
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now: NOW })
+    api.listRecentPrintDocs.mockResolvedValue(RECENT)
+    api.getDevicePrinter.mockResolvedValue(AUTO)
+  })
+
+  it('★ 最初の読み込みで、1 時間以内のまだ刷っていない書類を読取の古い順に刷り、覚える。1 時間より古いものは刷らない', async () => {
+    const w = await mountIt()
+    expect(printedJobs()).toEqual(['日報 佐賀100い1', '日報 佐賀100あ6572', 'ETC利用明細書 佐賀100あ6572'])
+    expect(api.fetchPrintDocPdf.mock.calls.map(c => `${c[0]}/${c[1]}`)).toEqual(['32/daily', '31/daily', '31/etc'])
+    expect(store()).toEqual(['31/daily', '31/etc', '32/daily'])
+    expect(w.findAll(t('result')).map(r => r.text())).toEqual(['自動で印刷しました (192.168.1.20:631)', '自動で印刷しました (192.168.1.20:631)'])
+    // 読み直し・期間の切り替え (48 時間) でも同じ書類は刷らない
+    await reload()
+    await w.find(t('range')).setValue('48')
+    await flushPromises()
+    expect(ext.askExtension).toHaveBeenCalledTimes(3)
+  })
+
+  it('★ 画面を開き直しても覚えにあるものは刷らない。新しく現れた 1 時間以内は刷る、1 時間より古いものは期間 48 時間でも刷らない', async () => {
+    localStorage.setItem('print-docs-range-hours', '48')
+    localStorage.setItem('print-docs-auto-printed', JSON.stringify({ '31/daily': NOW.getTime(), '31/etc': NOW.getTime(), '32/daily': NOW.getTime() }))
+    await mountIt()
+    expect(ext.askExtension).not.toHaveBeenCalled()
+    api.listRecentPrintDocs.mockResolvedValue([
+      ...RECENT,
+      at('34', '佐賀100い1', '2026-12-21T10:25:00+09:00', ['etc']),
+      at('35', '佐賀100い1', '2026-12-21T08:00:00+09:00', ['daily']),
+    ])
+    await reload()
+    expect(printedJobs()).toEqual(['ETC利用明細書 佐賀100い1'])
+  })
+
+  it('失敗は次の読み直しで 1 回だけ刷り直し、それも失敗したら覚えて止める', async () => {
+    api.listRecentPrintDocs.mockResolvedValue([RECENT[1]])
+    ext.askExtension.mockResolvedValue({ kind: 'reply', reply: { ok: false, error: 'Connection refused' } })
+    const w = await mountIt()
+    expect(w.find(t('result')).text()).toBe('失敗 (プリンター 192.168.1.20:631): Connection refused')
+    expect(store()).toEqual([])
+    await reload()
+    expect(ext.askExtension).toHaveBeenCalledTimes(2)
+    expect(store()).toEqual(['32/daily'])
+    await reload()
+    expect(ext.askExtension).toHaveBeenCalledTimes(2)
+  })
+
+  it('auto がオフ・プリンター未設定・設定が読めないときは刷らない。オンにすると次の読み直しから刷る', async () => {
+    api.getDevicePrinter.mockResolvedValueOnce({ ...AUTO, auto: false })
+      .mockResolvedValueOnce({ ...AUTO, printer: null })
+      .mockRejectedValueOnce(new Error('x'))
+    await mountIt()
+    await reload()
+    await reload()
+    expect(ext.askExtension).not.toHaveBeenCalled()
+    await reload()
+    expect(printedJobs()).toHaveLength(3)
+  })
+
+  it('刷っている間の読み直しは飛ばし、送信中はボタンを止める。外したら残りは刷らない', async () => {
+    let reply!: (v: unknown) => void
+    ext.askExtension.mockReturnValueOnce(new Promise(r => { reply = (v: unknown) => r({ kind: 'reply', reply: v }) }))
+    const w = await mountIt()
+    expect(w.find(t('daily')).text()).toBe('日報')
+    expect(w.findAll('button').every(b => b.attributes('disabled') !== undefined)).toBe(true)
+    await reload()
+    expect(api.getDevicePrinter).toHaveBeenCalledTimes(1)
+    w.unmount()
+    reply({ ok: true })
+    await flushPromises()
+    expect(ext.askExtension).toHaveBeenCalledTimes(1)
+  })
+
+  it('設定を読む間に期間を変えたら、その読み込みでは刷らない (変えた後の読み込みで刷る)', async () => {
+    let resolveTarget!: (v: unknown) => void
+    api.getDevicePrinter.mockReturnValueOnce(new Promise(r => { resolveTarget = r }))
+    const w = await mountIt()
+    await w.find(t('range')).setValue('3')
+    resolveTarget(AUTO)
+    await flushPromises()
+    expect(ext.askExtension).not.toHaveBeenCalled()
+    await reload()
+    expect(printedJobs()).toHaveLength(3)
+    expect(w.findAll(t('result'))).toHaveLength(2)
+  })
+})

@@ -115,19 +115,22 @@ export interface PrinterKey extends CamHostKey {
   sides: string
   /** 用紙に合わせて縮小する (auth-worker の `printer_fit`)。false 以外は true */
   fit: boolean
+  /** 通常点呼の画面で新しい運行を自動で印刷する (auth-worker の `printer_auto`)。true のときだけ true */
+  auto: boolean
 }
 
 /** プリンターを設定する端末: 用途 kiosk (通常点呼の画面を開く機体) の、失効していない鍵 */
 export function parsePrinterKeys(json: unknown): PrinterKey[] {
   const keys = (json as { keys?: unknown } | null | undefined)?.keys
-  const extra = new Map<string, { printer: string | null, sides: string, fit: boolean }>()
+  const extra = new Map<string, { printer: string | null, sides: string, fit: boolean, auto: boolean }>()
   if (Array.isArray(keys)) {
-    for (const k of keys as Array<{ sub?: unknown, printer?: unknown, printer_sides?: unknown, printer_fit?: unknown } | null>) {
+    for (const k of keys as Array<{ sub?: unknown, printer?: unknown, printer_sides?: unknown, printer_fit?: unknown, printer_auto?: unknown } | null>) {
       if (typeof k?.sub !== 'string') continue
       extra.set(k.sub, {
         printer: typeof k.printer === 'string' && k.printer ? k.printer : null,
         sides: PRINTER_SIDES.find(s => s === k.printer_sides) ?? 'one-sided',
         fit: k.printer_fit !== false,
+        auto: k.printer_auto === true,
       })
     }
   }

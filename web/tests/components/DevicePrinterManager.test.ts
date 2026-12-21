@@ -18,8 +18,8 @@ vi.mock('~/utils/alc-cam-extension', async importOriginal => ({
 
 const t = (id: string) => `[data-testid="device-printers-${id}"]`
 const DEVICES = [
-  { device_id: 'alarm:abcdef0123456789', label: '本社の機体', printer: '192.168.1.20:631', sides: 'two-sided-short-edge', fit: false },
-  { device_id: 'alarm:9876543210fedcba', label: null, printer: null, sides: 'one-sided', fit: true },
+  { device_id: 'alarm:abcdef0123456789', label: '本社の機体', printer: '192.168.1.20:631', sides: 'two-sided-short-edge', fit: false, auto: true },
+  { device_id: 'alarm:9876543210fedcba', label: null, printer: null, sides: 'one-sided', fit: true, auto: false },
 ]
 
 const doc = (unko_no: string, registration_number: string | null, kinds: PrintDoc['kinds']): PrintDoc => ({
@@ -54,6 +54,7 @@ describe('DevicePrinterManager', () => {
     expect((sides[0]!.element as HTMLSelectElement).value).toBe('two-sided-short-edge')
     expect(sides[1]!.findAll('option').map(o => o.text())).toEqual(['片面', '両面 (長辺とじ)', '両面 (短辺とじ)'])
     expect(w.findAll(t('fit')).map(c => (c.element as HTMLInputElement).checked)).toEqual([false, true])
+    expect(w.findAll(t('auto')).map(c => (c.element as HTMLInputElement).checked)).toEqual([true, false])
   })
 
   it('★ 入れた宛先を正規形で保存し、欄も正規形にする。送信中はボタンを止める', async () => {
@@ -63,8 +64,9 @@ describe('DevicePrinterManager', () => {
     await w.findAll(t('input'))[1]!.setValue(' 10.0.0.5 ')
     await w.findAll(t('sides'))[1]!.setValue('two-sided-long-edge')
     await w.findAll(t('fit'))[1]!.setValue(false)
+    await w.findAll(t('auto'))[1]!.setValue(true)
     await w.findAll(t('save'))[1]!.trigger('click')
-    expect(api.saveDevicePrinter).toHaveBeenCalledWith('alarm:9876543210fedcba', '10.0.0.5:631', 'two-sided-long-edge', false)
+    expect(api.saveDevicePrinter).toHaveBeenCalledWith('alarm:9876543210fedcba', '10.0.0.5:631', 'two-sided-long-edge', false, true)
     expect(w.findAll(t('save')).every(b => b.attributes('disabled') !== undefined)).toBe(true)
     done()
     await flushPromises()
@@ -77,7 +79,7 @@ describe('DevicePrinterManager', () => {
     await w.findAll(t('input'))[0]!.setValue('')
     await w.findAll(t('input'))[0]!.trigger('keydown.enter')
     await flushPromises()
-    expect(api.saveDevicePrinter).toHaveBeenCalledWith('alarm:abcdef0123456789', null, 'two-sided-short-edge', false)
+    expect(api.saveDevicePrinter).toHaveBeenCalledWith('alarm:abcdef0123456789', null, 'two-sided-short-edge', false, true)
     expect(w.find(t('message')).text()).toBe('プリンターを外しました')
   })
 

@@ -9,10 +9,17 @@
  *
  * - 端末 ID が無い・営業所の車両が 0 台 (所属していないも含む)・読めない → 表ごと出さない
  * - 一覧は 3 分ごとに読み直す。表に無い種類のボタンは出さない
+ *
+ * 自動印刷 (端末の設定の `auto`。読み込みのたび (最初の読み込みを含む) に端末の設定を読む):
+ * - 一覧のうち、読取から {@link AUTO_PRINT_WITHIN_MS} 以内で、まだ刷っていない (運行, 種類) を読取の古い順に 1 件ずつ刷る
+ *   (画面を閉じていた間の分も、開いたときに刷る)
+ * - 刷った・諦めたものは localStorage に覚え (2 日)、画面の読み込み直し・期間の切り替えでも二重に刷らない。
+ *   二重印刷を防ぐのはこの覚えだけ。失敗は 1 回だけ次の読み直しで刷り直し、それも失敗したら覚えて止める
  */
 import { getDeviceVehicles, listRecentPrintDocs, getDevicePrinter } from '~/utils/api'
 import {
-  filterPrintDocs, normalizeRegistrationNumber, parseRangeHours, PRINT_DOC_LABELS, PRINT_DOCS_RANGE_HOURS, PRINT_DOCS_RANGE_KEY,
+  AUTO_PRINT_WITHIN_MS, filterPrintDocs, loadAutoPrinted, normalizeRegistrationNumber, parseRangeHours, printDocKey, PRINT_DOC_LABELS,
+  PRINT_DOCS_RANGE_HOURS, PRINT_DOCS_RANGE_KEY, rememberAutoPrinted,
   type PrintDoc, type PrintDocKind,
 } from '~/utils/print-docs'
 import { sendPrintDoc } from '~/utils/print-send'
@@ -28,14 +35,18 @@ const docs = ref<PrintDoc[]>([])
 /** 表示の期間 (時間) */
 const rangeHours = ref(parseRangeHours(localStorage.getItem(PRINT_DOCS_RANGE_KEY)))
 const loadError = ref('')
-/** 送信中のボタン (`<unko_no>/<kind>`) */
+/** 送信中のボタン (`<unko_no>/<kind>`)。自動印刷の間は {@link AUTO_BUSY} か刷っている書類 */
 const sending = ref<string | null>(null)
+/** 自動印刷が端末の設定を読んでいる間 (ボタンを止める) */
+const AUTO_BUSY = 'auto'
 /** 運行ごとの結果の 1 行 */
 const results = reactive<Record<string, { ok: boolean, text: string }>>({})
 let timer: ReturnType<typeof setInterval> | null = null
 let alive = true
 /** 最後に出した読み込みの番号 (期間を変えた直後に古い応答で上書きしない) */
 let loadSeq = 0
+/** 自動印刷で 1 回失敗した鍵 (次の読み直しで 1 回だけ刷り直す) */
+const retryOnce = new Set<string>()
 
 async function loadDocs() {
   const seq = ++loadSeq
@@ -47,6 +58,48 @@ async function loadDocs() {
   }
   catch {
     if (alive && seq === loadSeq) loadError.value = '一覧を取得できませんでした'
+    return
+  }
+  await autoPrint(seq)
+}
+
+/** まだ刷っていない新しい書類を自動で刷る (端末の設定が auto のときだけ) */
+async function autoPrint(seq: number) {
+  const current = docs.value
+  // 手で刷っている・前の自動印刷が続いている: 次の読み直しで拾う
+  if (sending.value !== null) return
+  sending.value = AUTO_BUSY
+  try {
+    const target = await getDevicePrinter().catch(() => null)
+    if (!target || !alive || seq !== loadSeq) return
+    // プリンターが未設定なら刷らない (刷り直しの回数も使わない)
+    if (!target.auto || !target.printer) {
+      retryOnce.clear()
+      return
+    }
+    const printed = loadAutoPrinted()
+    const now = Date.now()
+    const jobs = [...current]
+      .sort((a, b) => Date.parse(a.read_at) - Date.parse(b.read_at))
+      .flatMap(d => d.kinds.map(kind => ({ d, kind, key: printDocKey(d.unko_no, kind) })))
+      .filter(j => !printed[j.key] && now - Date.parse(j.d.read_at) <= AUTO_PRINT_WITHIN_MS)
+    for (const { d, kind, key } of jobs) {
+      if (!alive) return
+      sending.value = key
+      const r = await sendPrintDoc(async () => target, d, kind)
+      sending.value = AUTO_BUSY
+      results[d.unko_no] = r.ok ? { ok: true, text: `自動で印刷しました (${target.printer})` } : r
+      if (r.ok || retryOnce.has(key)) {
+        retryOnce.delete(key)
+        rememberAutoPrinted(key)
+      }
+      else {
+        retryOnce.add(key)
+      }
+    }
+  }
+  finally {
+    sending.value = null
   }
 }
 
@@ -72,7 +125,7 @@ function changeRange(event: Event) {
 }
 
 async function print(doc: PrintDoc, kind: PrintDocKind) {
-  sending.value = `${doc.unko_no}/${kind}`
+  sending.value = printDocKey(doc.unko_no, kind)
   results[doc.unko_no] = await sendPrintDoc(getDevicePrinter, doc, kind)
   sending.value = null
 }

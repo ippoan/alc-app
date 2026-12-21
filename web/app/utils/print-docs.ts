@@ -42,6 +42,43 @@ export function parseRangeHours(value: string | null): number {
   return (PRINT_DOCS_RANGE_HOURS as readonly number[]).includes(n) ? n : PRINT_DOCS_RANGE_HOURS[0]
 }
 
+/** 自動印刷で刷った (諦めたものも含む) 運行の書類を覚える localStorage のキー。値は `{ "<unko_no>/<kind>": 覚えた時刻 (ms) }` */
+export const PRINT_DOCS_AUTO_PRINTED_KEY = 'print-docs-auto-printed'
+/** 覚えを残す期間 (これより古い覚えは読むときに捨てる) */
+const AUTO_PRINTED_KEEP_MS = 2 * 24 * 60 * 60_000
+/** 自動で刷る運行の読取からの上限 (表の期間とは別。新しい端末で古い運行をまとめて刷らないため) */
+export const AUTO_PRINT_WITHIN_MS = 60 * 60_000
+
+/** 運行の書類 1 つの鍵 (`<unko_no>/<kind>`) */
+export function printDocKey(unkoNo: string, kind: PrintDocKind): string {
+  return `${unkoNo}/${kind}`
+}
+
+/** 覚えを読む (2 日より古いもの・読めない値は捨てる) */
+export function loadAutoPrinted(now = Date.now()): Record<string, number> {
+  let raw: unknown
+  try {
+    raw = JSON.parse(localStorage.getItem(PRINT_DOCS_AUTO_PRINTED_KEY) ?? '{}')
+  }
+  catch {
+    raw = {}
+  }
+  const out: Record<string, number> = {}
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === 'number' && now - v < AUTO_PRINTED_KEEP_MS) out[k] = v
+    }
+  }
+  return out
+}
+
+/** 1 つ覚える (古い覚えはこのときに捨てる) */
+export function rememberAutoPrinted(key: string, now = Date.now()): void {
+  const map = loadAutoPrinted(now)
+  map[key] = now
+  localStorage.setItem(PRINT_DOCS_AUTO_PRINTED_KEY, JSON.stringify(map))
+}
+
 /** 一覧のうち、登録番号が営業所の車両と一致する行だけ (並びは保つ) */
 export function filterPrintDocs(docs: readonly PrintDoc[], registrations: ReadonlySet<string>): PrintDoc[] {
   return docs.filter(d => d.registration_number !== null && registrations.has(normalizeRegistrationNumber(d.registration_number)))
