@@ -5,7 +5,9 @@ import { mountSuspended } from '@nuxt/test-utils/runtime'
 import DevicePrinterManager from '~/components/DevicePrinterManager.vue'
 import { INVALID_PRINTER_MESSAGE, type PrintDoc } from '~/utils/print-docs'
 
-const api = vi.hoisted(() => ({ listDevicePrinters: vi.fn(), saveDevicePrinter: vi.fn(), listRecentPrintDocs: vi.fn(), fetchPrintDocPdf: vi.fn() }))
+const api = vi.hoisted(() => ({ listDevicePrinters: vi.fn(), saveDevicePrinter: vi.fn(), listRecentPrintDocs: vi.fn(), fetchPrintDocPdf: vi.fn(), listFirmwareDevices: vi.fn() }))
+const remote = vi.hoisted(() => ({ runRemotePrint: vi.fn() }))
+vi.mock('~/utils/remote-print', () => remote)
 vi.mock('~/utils/api', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
   ...api,
@@ -38,6 +40,13 @@ beforeEach(() => {
   api.listDevicePrinters.mockResolvedValue(DEVICES.map(d => ({ ...d })))
   api.saveDevicePrinter.mockResolvedValue(undefined)
   api.listRecentPrintDocs.mockResolvedValue(DOCS)
+  // 1 台目は管理者の命令を受けられる版、2 台目は古い版
+  api.listFirmwareDevices.mockResolvedValue({ devices: [
+    { device_id: 'alarm-abcdef0123456789', app_version: 'v0.0.980' },
+    { device_id: 'alarm-9876543210fedcba', app_version: 'v0.0.600' },
+    { device_id: 'cores3-1' },
+  ] })
+  remote.runRemotePrint.mockResolvedValue({ ok: true, text: '印刷を送りました (192.168.1.20:631)' })
   api.fetchPrintDocPdf.mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46]))
   ext.extensionSendMessage.mockReturnValue(() => {})
   ext.askExtension.mockResolvedValue({ kind: 'reply', reply: { ok: true } })
@@ -148,6 +157,7 @@ describe('テスト印刷', () => {
       type: 'print_pdf', printer: '192.168.1.20:631', sides: 'two-sided-short-edge', fit: false, pdf_base64: 'JVBERg==', job_name: 'ETC利用明細書 佐賀100あ6572',
     }, 60_000)
     expect(w.findAll(t('test-print'))[0]!.text()).toBe('送信中…')
+    expect(w.findAll(t('remote-print'))[0]!.attributes('disabled')).toBeDefined()
     expect(w.findAll(t('test-print')).every(b => b.attributes('disabled') !== undefined)).toBe(true)
     reply({ ok: true })
     await flushPromises()
@@ -200,5 +210,46 @@ describe('テスト印刷', () => {
     const items = w.findAll(t('test-result'))
     expect(items).toHaveLength(5)
     expect(items[0]!.text()).toContain('失敗 (プリンター 192.168.1.20:631): Connection refused')
+  })
+
+  it('★ 拠点 PC で刷る: 選んだ書類をその端末に刷らせ、履歴に「遠隔」と付けて出す', async () => {
+    let done!: (v: { ok: boolean, text: string }) => void
+    remote.runRemotePrint.mockReturnValueOnce(new Promise(r => { done = r }))
+    const w = await mountIt()
+    const btn = () => w.findAll(t('remote-print'))[0]!
+    expect(btn().text()).toBe('拠点 PC で刷る')
+    expect(btn().attributes('title')).toBeUndefined()
+    await btn().trigger('click')
+    expect(remote.runRemotePrint).toHaveBeenCalledWith('alarm:abcdef0123456789', DOCS[0], 'daily')
+    expect(btn().text()).toBe('拠点で印刷中…')
+    expect(w.findAll(t('test-print')).every(b => b.attributes('disabled') !== undefined)).toBe(true)
+    done({ ok: false, text: '失敗 (拠点の画面): 拠点の端末の画面が開いていません' })
+    await flushPromises()
+    expect(w.find(t('test-result')).text()).toContain('本社の機体 abcdef01 / 遠隔 佐賀100あ6572 2026-12-21 10:02:03 日報 — 失敗 (拠点の画面): 拠点の端末の画面が開いていません')
+    expect(w.find(t('test-result')).classes()).toContain('text-red-600')
+  })
+
+  it('★ 拠点の画面が古い・版が分からない・プリンター未設定の行は拠点 PC で刷らせない', async () => {
+    api.listDevicePrinters.mockResolvedValue([
+      ...DEVICES.map(d => ({ ...d })),
+      { device_id: 'alarm:1111111111111111', label: '大阪', printer: '10.0.0.9:631', sides: 'one-sided', fit: true, auto: false },
+      { device_id: 'alarm:9876543210fedcbb', label: '古い', printer: '10.0.0.8:631', sides: 'one-sided', fit: true, auto: false },
+    ])
+    api.listFirmwareDevices.mockResolvedValue({ devices: [
+      { device_id: 'alarm-abcdef0123456789', app_version: 'v0.0.980' },
+      { device_id: 'alarm-9876543210fedcbb', app_version: 'v0.0.600' },
+    ] })
+    const w = await mountIt()
+    const btns = w.findAll(t('remote-print'))
+    expect(btns.map(b => b.attributes('disabled') !== undefined)).toEqual([false, true, true, true])
+    expect(btns[1]!.attributes('title')).toBe('プリンターを保存すると押せます')
+    expect(btns[2]!.attributes('title')).toBe('拠点の端末の画面が古いか、開いていません (画面 不明)')
+    expect(btns[3]!.attributes('title')).toBe('拠点の端末の画面が古いか、開いていません (画面 v0.0.600)')
+  })
+
+  it('端末の画面の版が読めなければ拠点 PC で刷らせない', async () => {
+    api.listFirmwareDevices.mockRejectedValueOnce(new Error('x'))
+    const w = await mountIt()
+    expect(w.findAll(t('remote-print'))[0]!.attributes('disabled')).toBeDefined()
   })
 })

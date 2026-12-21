@@ -226,7 +226,7 @@ describe('印刷', () => {
     const w = await mountIt()
     await w.find(t('daily')).trigger('click')
     await flushPromises()
-    expect(w.find(t('result')).text()).toBe('この端末のプリンターが未設定です')
+    expect(w.find(t('result')).text()).toBe('失敗 (プリンターの設定): この端末のプリンターが未設定です')
     expect(api.fetchPrintDocPdf).not.toHaveBeenCalled()
   })
 
@@ -253,7 +253,7 @@ describe('印刷', () => {
     api.getDevicePrinter.mockRejectedValueOnce(new Error('端末の登録が必要です'))
     await w.find(t('daily')).trigger('click')
     await flushPromises()
-    expect(w.find(t('result')).text()).toBe('失敗 (プリンターの設定の取得): 端末の登録が必要です')
+    expect(w.find(t('result')).text()).toBe('失敗 (プリンターの設定): 端末の登録が必要です')
   })
 })
 

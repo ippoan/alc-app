@@ -167,6 +167,46 @@ export function buildAlarmKeyPrinterForward(
   }
 }
 
+/** 遠隔印刷の命令 (Refs ippoan/alc-app#1191)。**この 1 種類に固定する** — 端末は本番の鍵でもこの op は端末設定に関係なく受ける */
+export const REMOTE_PRINT_OP = 'print_doc'
+
+/**
+ * 「拠点 PC で刷る」の body を読む (pure)。`device_id` は鍵の端末 ID (`alarm:<指紋>`) 1 台だけ、
+ * `unko_no` は数字だけ、`kind` は daily / etc、`label` (文書名に添える車両) は省略か 40 字までの文字列。
+ * recorder の宛先は `alarm-<指紋>` (キオスクの購読が名乗る id。`utils/kiosk-remote.ts` の kioskDeviceIdFromSub と同じ)
+ */
+export function parseRemotePrintBody(body: unknown):
+  | { ok: true, deviceId: string, args: { unko_no: string, kind: 'daily' | 'etc', label?: string } }
+  | { ok: false, message: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, message: 'body がありません' }
+  const b = body as Record<string, unknown>
+  const m = typeof b.device_id === 'string' ? /^alarm:([0-9a-f]{16})$/.exec(b.device_id) : null
+  if (!m) return { ok: false, message: '端末を 1 台選んでください' }
+  if (typeof b.unko_no !== 'string' || !/^[0-9]{1,20}$/.test(b.unko_no)) return { ok: false, message: 'unko_no は数字です' }
+  if (b.kind !== 'daily' && b.kind !== 'etc') return { ok: false, message: 'kind は daily か etc です' }
+  if (b.label !== undefined && (typeof b.label !== 'string' || b.label.length > 40)) return { ok: false, message: 'label は 40 字までの文字列です' }
+  const kind: 'daily' | 'etc' = b.kind
+  const args = b.label === undefined ? { unko_no: b.unko_no, kind } : { unko_no: b.unko_no, kind, label: b.label }
+  return { ok: true, deviceId: `alarm-${m[1]}`, args }
+}
+
+/** recorder `POST /tenants/:t/kiosk-command` への forward request (op は {@link REMOTE_PRINT_OP} 固定) */
+export function buildRemotePrintForward(input: {
+  sharedSecret: string
+  tenantId: string
+  deviceId: string
+  args: Record<string, unknown>
+}): Forward {
+  return {
+    url: recorderTenantUrl(input.tenantId, 'kiosk-command'),
+    init: {
+      method: 'POST',
+      headers: { 'Authorization': input.sharedSecret, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_id: input.deviceId, op: REMOTE_PRINT_OP, args: input.args }),
+    },
+  }
+}
+
 /**
  * auth-worker の機体の鍵 1 本の名前を読む `GET /internal/alarm-keys/label` への forward request を組む
  * (Refs ippoan/alc-app-s3#352。右下の版の表示が「自分の端末の名前だけ」を読む口 `/api/device-name` 用)。

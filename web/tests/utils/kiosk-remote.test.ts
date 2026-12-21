@@ -19,8 +19,10 @@ vi.mock('~/utils/vein-module', () => ({
   relearnOnHit: prep.prune,
   setVeinMatchScreen: prep.screen,
 }))
-const api = vi.hoisted(() => ({ check: vi.fn() }))
-vi.mock('~/utils/api', () => ({ checkVeinModuleStudy: api.check }))
+const api = vi.hoisted(() => ({ check: vi.fn(), printer: vi.fn() }))
+vi.mock('~/utils/api', () => ({ checkVeinModuleStudy: api.check, getDevicePrinter: api.printer }))
+const printSend = vi.hoisted(() => ({ attempt: vi.fn() }))
+vi.mock('~/utils/print-send', () => ({ attemptPrintDoc: printSend.attempt }))
 const db = vi.hoisted(() => ({ load: vi.fn(), remove: vi.fn(async (_employeeId: string) => {}) }))
 vi.mock('~/utils/vein-db', () => ({ loadVeinModuleEntries: db.load, deleteVeinModuleEntry: db.remove }))
 const add = vi.hoisted(() => ({ fn: vi.fn() }))
@@ -35,6 +37,7 @@ vi.mock('~/utils/vein-line-log', () => ({
 
 import {
   KIOSK_OP_MIN_VERSION,
+  KIOSK_PRINT_DOC_OP,
   KIOSK_REMOTE_KEY,
   kioskAppVersion,
   kioskVersionAtLeast,
@@ -148,6 +151,7 @@ describe('画面の版 (Refs ippoan/alc-app#813)', () => {
   })
 
   it('命令ごとに要る版を持つ', () => {
+    expect(KIOSK_PRINT_DOC_OP).toBe('print_doc')
     expect(KIOSK_OP_MIN_VERSION).toEqual({ vein_study_check: 'v0.0.637', vein_relearn_reset: 'v0.0.639', vein_study_prune: 'v0.0.686', page_update: 'v0.0.646' })
   })
 
@@ -662,6 +666,45 @@ describe('respondToKioskCommand', () => {
       await respondToKioskCommand(read('alarm-ffffffffffffffff'), seat({ report }))
       expect(report).not.toHaveBeenCalled()
       expect(answerLegacyAlcRead).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('★ print_doc (管理者の「拠点 PC で刷る」) は本番の端末でも端末設定がオフでも受ける (Refs ippoan/alc-app#1191)', () => {
+    const PROD_JWT = jwt({ sub: 'alarm:0123456789abcdef' })
+    const OWN = 'alarm-0123456789abcdef'
+    const print = (deviceId: string, args: Record<string, unknown> = { unko_no: '123', kind: 'etc', label: '佐賀100あ1' }) =>
+      ({ ...frame(deviceId, 'print_doc'), args })
+
+    beforeEach(() => printSend.attempt.mockReset())
+
+    it('★ 自分のプリンターの設定で刷り、宛先を返す (画面は問わない・確認しない)', async () => {
+      printSend.attempt.mockResolvedValueOnce({ target: '192.168.1.20:631', outcome: { ok: true } })
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(print(OWN), d)
+      expect(printSend.attempt).toHaveBeenCalledWith(api.printer, { unko_no: '123', registration_number: null, vehicle_name: '佐賀100あ1' }, 'etc')
+      expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: true, op: 'print_doc', target: '192.168.1.20:631' })
+    })
+
+    it('★ 失敗は段・宛先・理由をそのまま返す。label が無ければ運行の番号を文書名に', async () => {
+      printSend.attempt.mockResolvedValueOnce({ target: '192.168.1.20:631', outcome: { ok: false, stage: 'printer', reason: 'Connection refused' } })
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(print(OWN, { unko_no: '9', kind: 'daily' }), d)
+      expect(printSend.attempt.mock.calls[0]![1]).toMatchObject({ vehicle_name: '運行 9' })
+      expect(d.report).toHaveBeenCalledWith('c1', {
+        done: true, ok: false, op: 'print_doc', target: '192.168.1.20:631', stage: 'printer', reason: 'Connection refused',
+      })
+    })
+
+    it('args の形が違えば刷らずに bad_args。全端末宛て (*)・他の端末宛ては黙って捨てる', async () => {
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      for (const args of [{ unko_no: '12a', kind: 'etc' }, { unko_no: 12, kind: 'etc' }, { unko_no: '1', kind: 'x' }, { unko_no: '1', kind: 'etc', label: 3 }, { unko_no: '1', kind: 'etc', label: 'x'.repeat(41) }]) {
+        await respondToKioskCommand(print(OWN, args), d)
+      }
+      expect(d.report.mock.calls.map(c => c[1])).toEqual(Array(5).fill({ done: true, ok: false, op: 'print_doc', error: 'bad_args' }))
+      await respondToKioskCommand(print('*'), d)
+      await respondToKioskCommand(print('alarm-ffffffffffffffff'), d)
+      expect(d.report).toHaveBeenCalledTimes(5)
+      expect(printSend.attempt).not.toHaveBeenCalled()
     })
   })
 

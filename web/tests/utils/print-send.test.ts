@@ -35,14 +35,14 @@ describe('sendPrintDoc', () => {
     }, PRINT_REPLY_TIMEOUT_MS)
   })
   it('プリンター未設定・拡張なしは PDF を取らない', async () => {
-    expect(await sendPrintDoc(target(null), DOC, 'etc')).toEqual({ ok: false, text: PRINT_MESSAGES.noPrinter })
+    expect(await sendPrintDoc(target(null), DOC, 'etc')).toEqual({ ok: false, text: `失敗 (プリンターの設定): ${PRINT_MESSAGES.noPrinter}` })
     ext.extensionSendMessage.mockReturnValueOnce(null)
     expect(await sendPrintDoc(target(P), DOC, 'etc')).toEqual({ ok: false, text: `失敗 (拡張 ${P}): 拠点カメラ拡張が見つかりません (absent)` })
     expect(api.fetchPrintDocPdf).not.toHaveBeenCalled()
   })
   it('★ 段ごとの失敗: 設定の取得・PDF の取得・拡張 (absent / timeout)・プリンター', async () => {
     expect(await sendPrintDoc(async () => { throw new Error('端末の登録が必要です') }, DOC, 'etc'))
-      .toEqual({ ok: false, text: '失敗 (プリンターの設定の取得): 端末の登録が必要です' })
+      .toEqual({ ok: false, text: '失敗 (プリンターの設定): 端末の登録が必要です' })
     api.fetchPrintDocPdf.mockRejectedValueOnce(new Error('API エラー (404): not_found'))
     expect((await sendPrintDoc(target(P), DOC, 'etc')).text).toBe(`失敗 (PDF の取得 ${P}): API エラー (404): not_found`)
     ext.askExtension.mockResolvedValueOnce({ kind: 'absent' })

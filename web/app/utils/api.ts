@@ -3035,6 +3035,11 @@ export interface VeinStudyCheckReply {
     error?: string
     /** `not_accepted` のときの端末の画面の版 */
     app_version?: string
+    /** 遠隔印刷 (`print_doc`) の宛先のプリンター (設定が読めない・未設定なら null) */
+    target?: string | null
+    /** 遠隔印刷の失敗の段 (`utils/print-docs.ts` の PrintStage) と生の理由 */
+    stage?: string
+    reason?: string
   } | null
 }
 
@@ -3087,6 +3092,20 @@ export async function requestPageUpdate(deviceId: string): Promise<{ id: string 
   return bearerRequest<{ id: string }>('/api/vein-fleet/page-update', jwt, {
     method: 'POST',
     body: JSON.stringify({ device_id: deviceId }),
+  })
+}
+
+/**
+ * 管理画面「プリンター」の「拠点 PC で刷る」(Refs ippoan/alc-app#1191): 1 台の点呼端末へ、その端末のプリンターで
+ * 日報・ETC を刷る命令を送る (`device_id` は鍵の端末 ID `alarm:<指紋>`)。命令の id を返す (返事は {@link getVeinStudyCheck})。
+ * 端末の画面が開いていない (購読 0 本) と 404 の Error (`status` 付き)
+ */
+export async function requestRemotePrint(deviceId: string, unkoNo: string, kind: PrintDocKind, label: string): Promise<{ id: string }> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return bearerRequest<{ id: string }>('/api/printers/remote-print', jwt, {
+    method: 'POST',
+    body: JSON.stringify({ device_id: deviceId, unko_no: unkoNo, kind, label }),
   })
 }
 
