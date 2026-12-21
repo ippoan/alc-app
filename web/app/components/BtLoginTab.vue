@@ -52,6 +52,8 @@ const QR_LIMIT_MS = 3 * 60 * 1000
 const qrImage = ref<string | null>(null)
 const qrStarting = ref(false)
 const qrMessage = ref<string | null>(null)
+/** 3 分たって閉じた (読み直しなら登録は済んでいるので、失敗の色にしない) */
+const qrTimedOut = ref(false)
 let qrPollTimer: ReturnType<typeof setTimeout> | undefined
 let qrLimitTimer: ReturnType<typeof setTimeout> | undefined
 /** 閉じた・出し直したら進める (待っていた古い返事を捨てる) */
@@ -64,6 +66,7 @@ function closeQr() {
   qrImage.value = null
   qrStarting.value = false
   qrMessage.value = null
+  qrTimedOut.value = false
 }
 
 /** QR を出し、出している間だけ、始める前に無かった機器が増えるのを見る */
@@ -87,7 +90,8 @@ async function startQr() {
   qrPollTimer = setTimeout(() => { void pollQr(gen, known) }, QR_POLL_MS)
   qrLimitTimer = setTimeout(() => {
     closeQr()
-    qrMessage.value = '3 分たったので QR を閉じました。携帯が下の一覧に出ていればそれを選び、無ければもう一度 QR を出してください'
+    qrTimedOut.value = true
+    qrMessage.value = '3 分たったので QR を閉じました。携帯に「ペアリングできました」と出ていれば、登録は済んでいます。まだ有効にしていなければ、下の一覧から携帯を選んでください。出ていなければ、もう一度 QR を出してください'
   }, QR_LIMIT_MS)
 }
 
@@ -178,7 +182,7 @@ onMounted(() => {
             QR で携帯を登録する
           </button>
         </div>
-        <p v-if="qrMessage" data-testid="bt-qr-message" class="text-red-600">
+        <p v-if="qrMessage" data-testid="bt-qr-message" :class="qrTimedOut ? 'text-gray-700' : 'text-red-600'">
           {{ qrMessage }}
         </p>
         <div v-if="qrImage" data-testid="bt-qr" class="flex flex-wrap items-start gap-4 rounded-lg border border-blue-200 bg-blue-50 p-4">
@@ -194,6 +198,10 @@ onMounted(() => {
             </p>
             <p class="text-sm text-gray-600">
               ペアリングできると、自動で次へ進みます
+            </p>
+            <!-- 前からある機器の読み直しは、PC からは分からない -->
+            <p data-testid="bt-qr-reread" class="text-sm text-gray-600">
+              前に登録した携帯で読み直したときは、自動では進みません。携帯に「ペアリングできました」と出たら、「閉じる」を押してください
             </p>
             <button data-testid="bt-qr-close" class="px-3 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50" @click="closeQr">
               閉じる
