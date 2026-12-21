@@ -685,3 +685,7 @@ branches = true
 [[files]]
 path = "app/utils/manager-roster.ts"
 branches = true
+
+[[files]]
+path = "app/utils/ble-presence.ts"
+branches = true

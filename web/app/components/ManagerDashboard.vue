@@ -2,7 +2,7 @@
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import type { DevAxisBanner } from '~/components/DevAxisToggle.vue'
 
-type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'phone_calls' | 'tenko_sheet' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail' | 'lineworks_notice'
+type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'phone_calls' | 'tenko_sheet' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail' | 'lineworks_notice' | 'ble_presence'
 
 const props = defineProps<{
   initialTab?: string
@@ -56,6 +56,8 @@ const tabs: { key: TabKey, label: string }[] = [
   { key: 'alert_mail', label: '通知メール' },
   // 名前の無い着信の LINE WORKS の知らせの宛先 (鍵は通知メールと同じ)
   { key: 'lineworks_notice', label: 'LINE WORKS 通知' },
+  // この PC の近くに本人のスマホがあるかを BLE の電波の強さで確かめる (試作。拡張 ble-presence-pc が要る。Refs ippoan/alc-app#1228)
+  { key: 'ble_presence', label: 'スマホの近さ (試作)' },
   // IT点呼 の手順書 (印刷用)。常に出す
   { key: 'it_guide', label: 'IT点呼 の手順' },
 ]
@@ -216,6 +218,8 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
       <AlertMailManager v-if="activeTab === 'alert_mail'" scope="manager-device" class="w-full max-w-3xl mx-auto" />
 
       <LineworksNoticeManager v-if="activeTab === 'lineworks_notice'" scope="manager-device" class="w-full max-w-3xl mx-auto" />
+
+      <BlePresenceTab v-if="activeTab === 'ble_presence'" />
     </div>
   </div>
 </template>
