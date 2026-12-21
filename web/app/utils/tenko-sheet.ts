@@ -393,28 +393,44 @@ export function vehicleStateRuns(logs: readonly DtakoVehicleLog[]): VehicleState
   return runs
 }
 
-/** 車番の下に出す動態の 1 行。`rest` は休息 (目立たせる) */
+/**
+ * 車番の下に出す動態の行の種類: `span` は動態で取れている範囲 (1 行目)、`start`・`end` は運行開始・運行終了の点、
+ * `break` は休憩、`rest` は休息 (画面は種類で色を変える)
+ */
+export type VehicleStateLineKind = 'span' | 'start' | 'end' | 'break' | 'rest'
+
+/** 車番の下に出す動態の 1 行 */
 export interface VehicleStateLine {
   text: string
-  rest: boolean
+  kind: VehicleStateLineKind
 }
 
 const OFF_DUTY = '運行外'
 const hhmm = (iso: string) => callTime({ started_at: iso })
 
+/** 動態の状態 → 車番の下の行の種類 (行にしない状態は無い) */
+const LINE_KIND: Readonly<Record<string, Exclude<VehicleStateLineKind, 'span'>>> = { 運行開始: 'start', 運行終了: 'end', 休憩: 'break', 休息: 'rest' }
+/** 同じ時刻の行の順: 運行終了 → 運行開始 → 休憩・休息 */
+const KIND_ORDER: Readonly<Record<Exclude<VehicleStateLineKind, 'span'>, number>> = { end: 0, start: 1, break: 2, rest: 2 }
+
 /**
  * 車番の下に出す動態の行: 1 行目に動態で取れている範囲 (運行外でない最初の点〜最後の点。運行外しか無ければ出さない)、
- * 続けて休息・休憩の区間を全部、時刻順に
+ * 続けて運行開始・運行終了の点 (同じ状態が続いたら最初の 1 点) と休息・休憩の区間を全部、時刻順に
+ * (同じ時刻なら 運行終了 → 運行開始 → 休憩・休息)
  */
 export function vehicleStateLines(logs: readonly DtakoVehicleLog[]): VehicleStateLine[] {
   const onDuty = byTime(logs).filter(l => l.AllState !== OFF_DUTY)
   const span: VehicleStateLine[] = onDuty.length
-    ? [{ text: `動態 ${hhmm(onDuty[0]!.DataDateTime)}〜${hhmm(onDuty.at(-1)!.DataDateTime)}`, rest: false }]
+    ? [{ text: `動態 ${hhmm(onDuty[0]!.DataDateTime)}〜${hhmm(onDuty.at(-1)!.DataDateTime)}`, kind: 'span' }]
     : []
-  return [
-    ...span,
-    ...vehicleStateRuns(logs).filter(r => r.state === '休息' || r.state === '休憩').map(r => ({ text: `${r.state} ${hhmm(r.from)}〜${hhmm(r.to)}`, rest: r.state === '休息' })),
-  ]
+  const marks = vehicleStateRuns(logs).flatMap((r) => {
+    const kind = LINE_KIND[r.state]
+    if (!kind) return []
+    const text = kind === 'start' || kind === 'end' ? `${r.state} ${hhmm(r.from)}` : `${r.state} ${hhmm(r.from)}〜${hhmm(r.to)}`
+    return [{ at: Date.parse(r.from), line: { text, kind } }]
+  })
+  marks.sort((a, b) => a.at - b.at || KIND_ORDER[a.line.kind] - KIND_ORDER[b.line.kind])
+  return [...span, ...marks.map(m => m.line)]
 }
 
 /** 動態の緯度・経度 (度分の整数。`32156675` = 32 度 15.6675 分) を十進度に。0 は位置なし (null)。alc-tenko-worker の `degrees` と同じ */

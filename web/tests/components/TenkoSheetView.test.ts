@@ -231,6 +231,21 @@ describe('TenkoSheetView', () => {
       expect(all('sheet-row-vehicle-state')).toHaveLength(3)
     })
 
+    it('★ 運行終了・運行開始の点も時刻順に出し、青で目立たせる (休息は紫・ほかは灰)', async () => {
+      const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56]] }]))
+      h.current.mockResolvedValue([{ VehicleCD: 56, VehicleName: '架空100か56' }])
+      h.logs.mockResolvedValue([
+        log('09:45', '運転'), log('16:09', '休憩'), log('16:14', '運転'), log('17:18', '運行終了'), log('18:50', '運行開始'), log('19:58', '休息'), log('22:35', '運転'),
+      ])
+      await mount([dayBook])
+      await click('sheet-check')
+      const color = (e: ReturnType<typeof all>[number]) => ['text-blue-700', 'text-purple-700', 'text-gray-500'].find(c => e.classes().includes(c))
+      expect(all('sheet-row-vehicle-state').map(e => [e.text(), color(e)])).toEqual([
+        ['動態 09:45〜22:35', 'text-gray-500'], ['休憩 16:09〜16:14', 'text-gray-500'], ['運行終了 17:18', 'text-blue-700'],
+        ['運行開始 18:50', 'text-blue-700'], ['休息 19:58〜22:35', 'text-purple-700'],
+      ])
+    })
+
     it('★ 同じ車番の行が 2 つあれば、最初の行の下にだけ出す。運行外しか無い車は出さない', async () => {
       const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56], [56], [78]] }]))
       h.current.mockResolvedValue([{ VehicleCD: 56, VehicleName: '架空100か56' }, { VehicleCD: 78, VehicleName: '架空100か78' }])

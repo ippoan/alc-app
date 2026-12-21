@@ -41,7 +41,7 @@ import { importErrorMessage, importOperations } from '~/utils/operations-import'
 import { backfillErrorMessage, backfillNote, backfillVehicleLog } from '~/utils/vehicle-log-backfill'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
-  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs, mapLimit, vehicleCdOf, vehicleStateLines, type VehicleStateLine,
+  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs, mapLimit, vehicleCdOf, vehicleStateLines, type VehicleStateLine, type VehicleStateLineKind,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
@@ -208,6 +208,10 @@ async function loadOperations() {
 // --- デジタコの動態 ---
 
 /** 車番ごとの、読んだ動態と車番の下に出す行 (読めなかった車・CD が決まらない車・出す行が無い車は無い) */
+/** 車番の下の動態の行の色: 運行開始・運行終了は青、休息は紫の太字 */
+const STATE_LINE_CLASS: Readonly<Record<VehicleStateLineKind, string>> = {
+  span: 'text-gray-500', break: 'text-gray-500', start: 'text-blue-700 font-medium', end: 'text-blue-700 font-medium', rest: 'text-purple-700 font-medium',
+}
 const vehicleStates = shallowRef(new Map<string, { logs: DtakoVehicleLog[], lines: VehicleStateLine[] }>())
 /** 車番ごとの、動態を読む車の CD (決まった車だけ)。「動態を取り直す」で送る */
 const vehicleCds = shallowRef(new Map<string, string>())
@@ -587,7 +591,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                     </div>
                     <template v-if="!inserted && isFirstRowOf(s, r)">
                       <template v-if="vehicleStates.get(r.key)">
-                        <div v-for="(v, i) in vehicleStates.get(r.key)!.lines" :key="i" class="text-xs whitespace-nowrap" :class="v.rest ? 'text-purple-700 font-medium' : 'text-gray-500'" data-testid="sheet-row-vehicle-state">
+                        <div v-for="(v, i) in vehicleStates.get(r.key)!.lines" :key="i" class="text-xs whitespace-nowrap" :class="STATE_LINE_CLASS[v.kind]" data-testid="sheet-row-vehicle-state">
                           {{ v.text }}
                         </div>
                         <button type="button" class="text-xs text-blue-700 underline whitespace-nowrap" data-testid="sheet-row-day-track" @click="dayTrack = vehicleStates.get(r.key)!.logs">
