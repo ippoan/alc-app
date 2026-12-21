@@ -5,7 +5,7 @@ import { strFromU8, unzipSync, zipSync as zip } from 'fflate'
 import { fakeBook, fakeCall, fakeFile, fakeFolder, onVehicle, type FakeSheet } from '../helpers/tenko-book'
 import {
   addPrefecturePlace, addSources, dtakoVehicleKey, loadManagerSetting, saveManagerSetting, surname, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
-  openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey, splitOperations,
+  openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey, splitOperations, rowOperations,
   type TenkoSource, type TimedEntry,
 } from '~/utils/tenko-sheet'
 
@@ -336,6 +336,21 @@ describe('運行ごとの行', () => {
     ['無ければ空の 1 つ', [], [[]]],
   ])('%s', (_, list, want) => {
     expect(ids(splitOperations(list))).toEqual(want)
+  })
+
+  it('★ 画面の行: 同じ車番の行に上から運行を 1 つずつ。余った運行は最後の行、運行の無い行は空', () => {
+    const row = (n: number, key: string) => ({ row: n, vehicle: key, key, driver: '', status: '' })
+    const rows = [row(10, 'A'), row(11, 'A'), row(12, 'B'), row(13, 'B'), row(14, 'C'), row(15, 'D'), row(16, 'D'), row(17, 'D')]
+    const byKey = new Map([
+      ['A', [e(5, 'pre'), e(14, 'post', 'pre'), e(16), e(20, 'post')]],
+      ['B', [e(6, 'pre'), e(7, 'post'), e(8, 'pre'), e(9, 'post'), e(10, 'pre')]],
+      ['D', [e(3, 'pre')]],
+    ])
+    const lists = rowOperations(rows, byKey)
+    expect([...lists].map(([n, l]) => [n, ids([l])[0]])).toEqual([
+      [10, ['05', '14']], [11, ['14', '16', '20']], [12, ['06', '07']], [13, ['08', '09', '10']], [14, []], [15, ['03']], [16, []], [17, []],
+    ])
+    expect(lists.get(11)![0]!.tenko_kinds).toEqual(['pre'])
   })
 
   it('★ 終業と始業の両方の印の 1 件は、終業だけの写しで運行を終え、始業だけの写しで次の運行を始める', () => {

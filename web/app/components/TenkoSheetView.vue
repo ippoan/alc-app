@@ -26,7 +26,7 @@ import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { saveBytes } from '~/utils/tenko-forms'
 import {
-  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
+  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
@@ -261,7 +261,13 @@ onUnmounted(() => clearInterval(timer))
 
 // --- 表示 ---
 
-const callsOf = (key: string) => matched.value.byKey.get(key)!
+/** シートごとの、行の番号 → その行の運行の電話・測定 (Excel と同じ分け方) */
+const rowLists = computed(() => new Map(days.value.flatMap(d => d.sheets).map(s => [s, rowOperations(s.rows, matched.value.byKey)])))
+const byId = computed(() => new Map([...matched.value.byKey.values()].flat().map(c => [c.id, c])))
+/** その行の、印の欄に出す電話・測定。終業＋次の始業は欄だけ絞った写しなので、ボタンには元の 1 件 (印は全部) を渡す */
+const marksOf = (s: TenkoSheet, row: number, kind: PhoneCallTenkoKind) =>
+  callsOfKind(rowLists.value.get(s)!.get(row)!, kind).map(c => byId.value.get(c.id)!)
+const unmarkedOf = (s: TenkoSheet, row: number) => unmarked(rowLists.value.get(s)!.get(row)!)
 const placeOf = (c: PhoneCall | MeasureRow) => entryPlace(c, prefecturePlaces.value)
 /** 位置の地図を開いている電話 */
 const positionsOf = ref<PhoneCall | null>(null)
@@ -379,7 +385,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   <td class="py-2 px-2 whitespace-pre-line">{{ r.status }}</td>
                   <!-- 横にスクロールさせない: 時刻と名前の下の行にボタンを回し、欄の中で折り返す -->
                   <td v-for="k in KINDS" :key="k.key" class="py-2 px-2">
-                    <div v-for="c in callsOfKind(callsOf(r.key), k.key)" :key="c.id" class="mb-1 space-y-0.5" data-testid="sheet-marked">
+                    <div v-for="c in marksOf(s, r.row, k.key)" :key="c.id" class="mb-1 space-y-0.5" data-testid="sheet-marked">
                       <div>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><button v-if="placeOf(c)" type="button" class="ml-1 text-xs text-blue-700 underline" title="電話の前後の位置を地図で見る" data-testid="sheet-place" @click="positionsOf = c as PhoneCall">{{ placeOf(c) }}</button><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></div>
                       <div class="flex flex-wrap items-center gap-1">
                       <!-- 照合した後も、印を消して外す・付け替えられる -->
@@ -398,7 +404,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                     </div>
                   </td>
                   <td class="py-2 px-2">
-                    <div v-for="c in unmarked(callsOf(r.key))" :key="c.id" class="flex flex-wrap items-center gap-x-2 text-xs" :class="isSkipped(c) ? 'text-gray-400' : 'text-amber-700'" :data-skipped="isSkipped(c)" data-testid="sheet-unmarked">
+                    <div v-for="c in unmarkedOf(s, r.row)" :key="c.id" class="flex flex-wrap items-center gap-x-2 text-xs" :class="isSkipped(c) ? 'text-gray-400' : 'text-amber-700'" :data-skipped="isSkipped(c)" data-testid="sheet-unmarked">
                       {{ callTime(c) }} {{ callName(c) }}<template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>
                       <PhoneCallTenkoKinds :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
                     </div>
