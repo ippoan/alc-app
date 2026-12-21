@@ -104,24 +104,33 @@ export function parseCamHostKeys(json: unknown): CamHostKey[] {
     .map(({ device_id, label }) => ({ device_id, label }))
 }
 
+/** 片面・両面 (auth-worker の `printer_sides`・拡張の `sides` と同じ 3 値。画面側は `app/utils/print-docs.ts` の PRINTER_SIDES) */
+const PRINTER_SIDES: ReadonlyArray<string> = ['one-sided', 'two-sided-long-edge', 'two-sided-short-edge']
+
 /** 管理画面「プリンター」の 1 行 (Refs ippoan/alc-app#1191) */
 export interface PrinterKey extends CamHostKey {
   /** 保存済みの宛先 (`a.b.c.d:631`)。未設定は null */
   printer: string | null
+  /** 片面・両面。無い・知らない値は片面 */
+  sides: string
 }
 
 /** プリンターを設定する端末: 用途 kiosk (通常点呼の画面を開く機体) の、失効していない鍵 */
 export function parsePrinterKeys(json: unknown): PrinterKey[] {
   const keys = (json as { keys?: unknown } | null | undefined)?.keys
-  const printers = new Map<string, string>()
+  const extra = new Map<string, { printer: string | null, sides: string }>()
   if (Array.isArray(keys)) {
-    for (const k of keys as Array<{ sub?: unknown, printer?: unknown } | null>) {
-      if (typeof k?.sub === 'string' && typeof k.printer === 'string' && k.printer) printers.set(k.sub, k.printer)
+    for (const k of keys as Array<{ sub?: unknown, printer?: unknown, printer_sides?: unknown } | null>) {
+      if (typeof k?.sub !== 'string') continue
+      extra.set(k.sub, {
+        printer: typeof k.printer === 'string' && k.printer ? k.printer : null,
+        sides: PRINTER_SIDES.find(s => s === k.printer_sides) ?? 'one-sided',
+      })
     }
   }
   return parseAlarmKeys(json)
     .filter(k => k.usage === 'kiosk' && !k.revoked)
-    .map(({ device_id, label }) => ({ device_id, label, printer: printers.get(device_id) ?? null }))
+    .map(({ device_id, label }) => ({ device_id, label, ...extra.get(device_id)! }))
 }
 
 /** 鍵の端末 ID の頭 (`alarm:<fingerprint>`) */
@@ -134,14 +143,19 @@ export function fingerprintOfDeviceId(deviceId: unknown): string | null {
   return /^[0-9A-Za-z_-]{1,128}$/.test(fp) ? fp : null
 }
 
-/** auth-worker `POST /device/setup/alarm-keys/printer` (`{fingerprint, printer}`。printer が null なら外す) への forward request を組む */
-export function buildAlarmKeyPrinterForward(token: string, fingerprint: string, printer: string | null): { url: string, init: RequestInit } {
+/**
+ * auth-worker `POST /device/setup/alarm-keys/printer` (`{fingerprint, printer, sides?}`。printer が null なら外す。
+ * sides を省くと変えない) への forward request を組む
+ */
+export function buildAlarmKeyPrinterForward(
+  token: string, fingerprint: string, printer: string | null, sides?: string,
+): { url: string, init: RequestInit } {
   return {
     url: `${AUTH_WORKER_BASE}/device/setup/alarm-keys/printer`,
     init: {
       method: 'POST',
       headers: { 'Cookie': `${AUTH_COOKIE_NAME}=${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fingerprint, printer }),
+      body: JSON.stringify(sides === undefined ? { fingerprint, printer } : { fingerprint, printer, sides }),
     },
   }
 }
