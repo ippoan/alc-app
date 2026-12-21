@@ -179,6 +179,8 @@ describe('TenkoSheetView', () => {
     await all('sheet-manager-name')[0]!.setValue('管理')
     await flushPromises()
     expect(texts('sheet-manager-from')).toEqual(['00:00 から', '12:00 から', '12:00 から', '12:00 から'])
+    // 最後の時間帯は 24 時まで (終わりの時刻を選ばせない)
+    expect([all('sheet-manager-end').length, texts('sheet-manager-last')]).toEqual([3, ['24:00 まで']])
     await all('sheet-manager-end')[1]!.setValue('18:00')
     await all('sheet-manager-end')[1]!.trigger('change')
     await flushPromises()

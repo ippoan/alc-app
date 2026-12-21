@@ -269,12 +269,16 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
         </div>
         <p class="text-xs text-gray-500">ファイルが 2 つ以上あると、ブラウザが複数のダウンロードの許可を聞くことがあります。「許可」を押してください。</p>
         <div class="border-t pt-3 space-y-2" data-testid="sheet-managers">
-          <p class="text-xs text-gray-500">点呼者の欄には、点呼の時刻の時間帯の運行管理者の苗字が入ります (「入れる」にチェックがあり、名前を選んだ時間帯だけ)。1 つ目の時間帯は 0 時から、次の時間帯は前の時間帯の終わりからです。終わりの時刻が空なら 24 時までです。</p>
+          <p class="text-xs text-gray-500">点呼者の欄には、点呼の時刻の時間帯の運行管理者の苗字が入ります (「入れる」にチェックがあり、名前を選んだ時間帯だけ)。1 つ目の時間帯は 0 時から、次の時間帯は前の時間帯の終わりからです。終わりの時刻が空なら 24 時まで、最後の時間帯は 24 時までです。</p>
           <div v-for="(slot, i) in managerSlots" :key="i" class="flex flex-wrap items-center gap-2" data-testid="sheet-manager-slot">
             <label class="flex items-center gap-1"><input type="checkbox" :checked="slot.on" :disabled="!!busy" data-testid="sheet-manager-on" @change="setSlot(i, { on: ($event.target as HTMLInputElement).checked })">入れる</label>
             <span class="text-xs text-gray-500" data-testid="sheet-manager-from">{{ managerStarts[i] }} から</span>
-            <input type="time" :value="slot.end" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-end" @change="setSlot(i, { end: ($event.target as HTMLInputElement).value })">
-            <span class="text-xs text-gray-500">まで</span>
+            <!-- 最後の時間帯は 24 時まで (終わりの時刻は選ばせない) -->
+            <span v-if="i === managerSlots.length - 1" class="text-xs text-gray-500" data-testid="sheet-manager-last">24:00 まで</span>
+            <template v-else>
+              <input type="time" :value="slot.end" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-end" @change="setSlot(i, { end: ($event.target as HTMLInputElement).value })">
+              <span class="text-xs text-gray-500">まで</span>
+            </template>
             <select :value="slot.name" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-name" @change="setSlot(i, { name: ($event.target as HTMLSelectElement).value })">
               <option value="">(選ばない)</option>
               <option v-if="slot.name && !managerNames.includes(slot.name)" :value="slot.name">{{ slot.name }}</option>
