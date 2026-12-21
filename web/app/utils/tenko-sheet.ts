@@ -276,17 +276,16 @@ export const entryPlace = (c: TimedEntry, byPrefecture: readonly string[]) => is
 
 /**
  * 点呼ごとの欄 (様式の列)。`checks` は ✓ を入れる欄 (免許証・車検証は始業だけ、確認事項は 3 つとも)。中間には対面①電話②の欄が無い。
- * `phoneAlcohol` の点呼は、電話だけでもアルコールの欄に丸を付ける
  */
 interface KindColumns {
-  time: string, place: string, method?: string, checks: string[], detector: string, drunk: string, phoneAlcohol?: boolean
+  time: string, place: string, method?: string, checks: string[], detector: string, drunk: string
   /** 複数あれば 1 つ目 (一番早い物) だけを入れる */
   firstOnly?: boolean
 }
 const COLUMNS: [PhoneCallTenkoKind, KindColumns][] = [
   ['pre', { time: 'D', place: 'E', method: 'F', checks: ['G', 'H', 'K'], detector: 'I', drunk: 'J' }],
-  ['mid', { time: 'M', place: 'N', checks: ['Q'], detector: 'O', drunk: 'P', phoneAlcohol: true, firstOnly: true }],
-  ['post', { time: 'S', place: 'T', method: 'U', checks: ['X'], detector: 'V', drunk: 'W', phoneAlcohol: true }],
+  ['mid', { time: 'M', place: 'N', checks: ['Q'], detector: 'O', drunk: 'P', firstOnly: true }],
+  ['post', { time: 'S', place: 'T', method: 'U', checks: ['X'], detector: 'V', drunk: 'W' }],
 ]
 
 /** 検知器 (旧・新) の測定の場所の欄 (測定には住所が無い) */
@@ -298,8 +297,8 @@ interface Circle { ref: string, label: string }
 /**
  * 1 行・1 つの点呼の欄。時刻・場所 (電話の市区町村・測定の「S」。1 つの点呼に両方が在ることは無い)・✓ は文字で、選択肢は丸で入れる。
  * 対面①電話② は電話があれば 2、測定だけなら 1。免許証・車検証・確認事項は点呼があれば ✓。
- * 検知器使用・酒気帯びは測定がある点呼と、中間・終業の電話 (検知器を使い、検知しなかったとして「有」「無」)。
- * 始業の電話だけの点呼には付けない
+ * 検知器使用・酒気帯びは点呼があれば「有」、酒気帯びは測定で検知したときだけ「有」で、ほかは「無」
+ * (電話は検知器を使い、検知しなかったとして扱う)
  */
 function rowEdits(row: number, cols: KindColumns, list: readonly TimedEntry[], byPrefecture: readonly string[]) {
   const measures = list.filter(c => isMeasure(c))
@@ -312,7 +311,7 @@ function rowEdits(row: number, cols: KindColumns, list: readonly TimedEntry[], b
   const circles: Circle[] = []
   const method = phones.length ? '2' : measures.length ? '1' : ''
   if (cols.method && method) circles.push({ ref: `${cols.method}${row}`, label: method })
-  if (measures.length || (cols.phoneAlcohol && phones.length)) {
+  if (list.length) {
     circles.push({ ref: `${cols.detector}${row}`, label: '有' })
     circles.push({ ref: `${cols.drunk}${row}`, label: measures.some(c => c.alert) ? '有' : '無' })
   }
