@@ -62,6 +62,18 @@ describe('printReplyOutcome / printOutcomeText', () => {
     expect(printReplyOutcome({ ok: true })).toEqual({ ok: true })
     expect(printOutcomeText(P, { ok: true })).toBe(`${PRINT_MESSAGES.sent} (${P})`)
   })
+  it('★ 拡張が送った形式 (format) を宛先の後に添える。空・文字列でない format は無いのと同じ', () => {
+    expect(printReplyOutcome({ ok: true, format: 'application/pdf' })).toEqual({ ok: true, format: 'application/pdf' })
+    expect(printReplyOutcome({ ok: true, format: '' })).toEqual({ ok: true })
+    expect(printReplyOutcome({ ok: true, format: 3 })).toEqual({ ok: true })
+    expect(printOutcomeText(P, { ok: true, format: 'application/pdf' })).toBe(`${PRINT_MESSAGES.sent} (${P}・形式: application/pdf)`)
+    expect(printOutcomeText(P, printReplyOutcome({ ok: true, format: 'application/octet-stream (自動判別)' })))
+      .toBe(`${PRINT_MESSAGES.sent} (${P}・形式: application/octet-stream (自動判別))`)
+    expect(printOutcomeText(null, { ok: true, format: 'application/pdf' })).toBe(`${PRINT_MESSAGES.sent} (形式: application/pdf)`)
+    // 失敗の文の形式は host が error の末尾に付けるので、そのまま出る
+    expect(printOutcomeText(P, printReplyOutcome({ ok: false, error: 'client-error-document-format-not-supported (形式: application/pdf)' })))
+      .toBe(`失敗 (プリンター ${P}): client-error-document-format-not-supported (形式: application/pdf)`)
+  })
   it('形が違う・unknown (古い拡張) は段を拡張にして更新の案内', () => {
     expect(printReplyOutcome(null)).toEqual({ ok: false, stage: 'extension', reason: `${PRINT_MESSAGES.extensionOld} (bad reply)` })
     expect(printReplyOutcome('x')).toEqual({ ok: false, stage: 'extension', reason: `${PRINT_MESSAGES.extensionOld} (bad reply)` })

@@ -149,17 +149,34 @@ export const PRINT_STAGE_LABELS: Record<PrintStage, string> = {
   screen: '拠点の画面',
 }
 
-/** 印刷の結末。失敗は段と生の理由 (英語のままのことがある) */
-export type PrintOutcome = { ok: true } | { ok: false, stage: PrintStage, reason: string }
+/**
+ * 印刷の結末。失敗は段と生の理由 (英語のままのことがある)。
+ * 成功の `format` は拡張が送った形式 (alc-cam 0.5.25 から。`application/pdf` か `application/octet-stream (自動判別)`。古い拡張は無い)
+ */
+export type PrintOutcome = { ok: true, format?: string } | { ok: false, stage: PrintStage, reason: string }
+
+/** 拡張の返事の `format` を拾う (空でない文字列だけ)。無ければ空のオブジェクト */
+export function pickPrintFormat(value: unknown): { format?: string } {
+  return typeof value === 'string' && value ? { format: value } : {}
+}
 
 /**
- * 拡張の `print_pdf` の返事を結末にする。`{ ok: true }` は送れた。
+ * 成功の文の括弧 (宛先・送った形式)。どちらも無ければ空文字。
+ * 例: ` (192.168.1.20:631・形式: application/pdf)`
+ */
+export function printSentDetail(printer: string | null, format?: string): string {
+  const parts = [printer, format ? `形式: ${format}` : null].filter(Boolean)
+  return parts.length ? ` (${parts.join('・')})` : ''
+}
+
+/**
+ * 拡張の `print_pdf` の返事を結末にする。`{ ok: true }` は送れた (`format` があれば送った形式として載せる)。
  * 知らない種類のメッセージへの返事 (`unknown`)・形の違う返事は古い拡張 (段は拡張)。それ以外の error は段をプリンターにし、
  * 言い換えのある語は言い換えに生の語を添え、無い文字列 (host・プリンターからの文言) はそのまま出す
  */
 export function printReplyOutcome(reply: unknown): PrintOutcome {
-  const r = reply as { ok?: unknown, error?: unknown } | null
-  if (r?.ok === true) return { ok: true }
+  const r = reply as { ok?: unknown, error?: unknown, format?: unknown } | null
+  if (r?.ok === true) return { ok: true, ...pickPrintFormat(r.format) }
   if (r === null || typeof r !== 'object' || r.error === 'unknown') {
     return { ok: false, stage: 'extension', reason: `${PRINT_MESSAGES.extensionOld} (${r === null || typeof r !== 'object' ? 'bad reply' : 'unknown'})` }
   }
@@ -170,11 +187,11 @@ export function printReplyOutcome(reply: unknown): PrintOutcome {
 
 /**
  * 結末を画面の 1 行にする。宛先 (`a.b.c.d:631`) が分かっていれば添える (設定が読めない・拠点の画面の段では無い)。
- * 例: `失敗 (プリンター 192.168.1.20:631): Connection refused`
+ * 成功で送った形式が分かっていれば宛先の後に添える (現地で PDF かプリンター任せかを見分けるため)。
+ * 例: `印刷を送りました (192.168.1.20:631・形式: application/pdf)` / `失敗 (プリンター 192.168.1.20:631): Connection refused`
  */
 export function printOutcomeText(printer: string | null, outcome: PrintOutcome): string {
-  const to = printer ? ` (${printer})` : ''
-  if (outcome.ok) return `${PRINT_MESSAGES.sent}${to}`
+  if (outcome.ok) return `${PRINT_MESSAGES.sent}${printSentDetail(printer, outcome.format)}`
   return `失敗 (${PRINT_STAGE_LABELS[outcome.stage]}${printer ? ` ${printer}` : ''}): ${outcome.reason}`
 }
 

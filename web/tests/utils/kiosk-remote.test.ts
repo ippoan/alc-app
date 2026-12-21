@@ -685,6 +685,13 @@ describe('respondToKioskCommand', () => {
       expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: true, op: 'print_doc', target: '192.168.1.20:631' })
     })
 
+    it('★ 拡張が送った形式があれば返事に format を添える', async () => {
+      printSend.attempt.mockResolvedValueOnce({ target: '192.168.1.20:631', outcome: { ok: true, format: 'application/pdf' } })
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(print(OWN), d)
+      expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: true, op: 'print_doc', target: '192.168.1.20:631', format: 'application/pdf' })
+    })
+
     it('★ 失敗は段・宛先・理由をそのまま返す。label が無ければ運行の番号を文書名に', async () => {
       printSend.attempt.mockResolvedValueOnce({ target: '192.168.1.20:631', outcome: { ok: false, stage: 'printer', reason: 'Connection refused' } })
       const d = deps({ jwt: vi.fn(async () => PROD_JWT) })

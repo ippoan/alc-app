@@ -3065,6 +3065,8 @@ export interface VeinStudyCheckReply {
     app_version?: string
     /** 遠隔印刷 (`print_doc`) の宛先のプリンター (設定が読めない・未設定なら null) */
     target?: string | null
+    /** 遠隔印刷の成功で拡張が送った形式 (古い拡張・古い端末の画面は無い) */
+    format?: string
     /** 遠隔印刷の失敗の段 (`utils/print-docs.ts` の PrintStage) と生の理由 */
     stage?: string
     reason?: string

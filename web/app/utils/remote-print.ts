@@ -1,5 +1,5 @@
 import { getVeinStudyCheck, requestRemotePrint, type VeinStudyCheckReply } from '~/utils/api'
-import { PRINT_STAGE_LABELS, printOutcomeText, type PrintDoc, type PrintDocKind, type PrintStage } from '~/utils/print-docs'
+import { PRINT_STAGE_LABELS, pickPrintFormat, printOutcomeText, type PrintDoc, type PrintDocKind, type PrintStage } from '~/utils/print-docs'
 
 /**
  * 管理画面「プリンター」の「拠点 PC で刷る」(Refs ippoan/alc-app#1191): 1 台の点呼端末へ `print_doc` を出し、
@@ -20,7 +20,7 @@ export function remotePrintText(payload: Payload): { ok: boolean, text: string }
   if (payload.error === 'not_accepted') return screenFail(`拠点の端末の画面が古く、受けませんでした (画面 ${payload.app_version ?? '不明'})。画面を更新してください`)
   if (payload.error) return screenFail(`拠点の端末が受けませんでした (${payload.error})`)
   const target = payload.target ?? null
-  if (payload.ok) return { ok: true, text: printOutcomeText(target, { ok: true }) }
+  if (payload.ok) return { ok: true, text: printOutcomeText(target, { ok: true, ...pickPrintFormat(payload.format) }) }
   const stage: PrintStage = payload.stage && Object.hasOwn(PRINT_STAGE_LABELS, payload.stage) ? payload.stage as PrintStage : 'screen'
   return { ok: false, text: printOutcomeText(target, { ok: false, stage, reason: payload.reason || '理由が分かりません' }) }
 }
