@@ -5,7 +5,7 @@ import { strFromU8, unzipSync, zipSync as zip } from 'fflate'
 import type { DtakoOperation, PhoneCall } from '~/types'
 import { fakeBook, fakeCall, fakeFile, fakeFolder, onVehicle, type FakeSheet } from '../helpers/tenko-book'
 import {
-  addPrefecturePlace, addSources, dtakoVehicleKey, loadManagerSetting, saveManagerSetting, surname, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay,
+  addPrefecturePlace, addSources, dtakoVehicleKey, dtakoWallClockMs, isEmptyOperation, loadManagerSetting, saveManagerSetting, surname, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay,
   openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey, splitOperations, rowOperations,
   type TenkoSource, type TimedEntry,
 } from '~/utils/tenko-sheet'
@@ -90,7 +90,7 @@ describe('電話と照らす', () => {
 
 const op = (unko_no: string, extra: Partial<DtakoOperation> = {}): DtakoOperation => ({
   unko_no, crew_role: 1, driver_id: 'e1', driver_name: '架空 太郎', vehicle_name: '架空100か3728',
-  departure_at: '2026-12-01T00:00:00Z', return_at: '2026-12-01T10:00:00Z', ...extra,
+  departure_at: '2026-12-01T09:00:00Z', return_at: '2026-12-01T19:00:00Z', total_distance: null, ...extra,
 })
 
 describe('運行のデータで行を決める (Refs ippoan/alc-app#1214)', () => {
@@ -126,9 +126,9 @@ describe('運行のデータで行を決める (Refs ippoan/alc-app#1214)', () =
   })
   it('★ 複数の運行に当たれば、出発が一番遅い運行の車両', () => {
     const ops = [
-      op('late', { vehicle_name: '架空100か2536', departure_at: '2026-12-01T04:00:00Z' }),
-      op('early', { departure_at: '2026-12-01T01:00:00Z' }),
-      op('earliest', { vehicle_name: '架空100か2536', departure_at: '2026-11-30T20:00:00Z' }),
+      op('late', { vehicle_name: '架空100か2536', departure_at: '2026-12-01T13:00:00Z' }),
+      op('early', { departure_at: '2026-12-01T10:00:00Z' }),
+      op('earliest', { vehicle_name: '架空100か2536', departure_at: '2026-12-01T05:00:00Z' }),
     ]
     const r = matchCalls(sheets, [call('a', '2026-12-01T05:00:00Z', onVehicle('架空100か3728')), call('b', '2026-12-01T03:00:00Z', onVehicle('架空100か2536'))], ops)
     expect(ids(r).byKey).toEqual([['3728', ['b']], ['2536', ['a']]])
@@ -147,23 +147,84 @@ describe('運行のデータで行を決める (Refs ippoan/alc-app#1214)', () =
   })
 })
 
+describe('デジタコの運行の時刻は日本時間の壁時計 (Refs ippoan/alc-app#1214)', () => {
+  it('★ 末尾の Z を UTC と読まず、9 時間引いて本物の時刻にする', () => {
+    expect(new Date(dtakoWallClockMs('2026-12-20T03:56:54Z')).toISOString()).toBe('2026-12-19T18:56:54.000Z')
+  })
+
+  // 本番の実測 (2026-12-20 の井上 卓) と同じ形: 2536 が 03:56〜09:29 (JST)、3728 が 09:45〜17:19 (JST)
+  const ops = [
+    op('2612200356540000002536', { vehicle_name: '架空100か2536', departure_at: '2026-12-20T03:56:54Z', return_at: '2026-12-20T09:29:41Z' }),
+    op('2612200945090000003728', { vehicle_name: '架空100か3728', departure_at: '2026-12-20T09:45:09Z', return_at: '2026-12-20T17:19:35Z' }),
+  ]
+  it('★ 12:38・14:08・15:53 (JST) の電話は 3728 の行、03:40 (JST) の測定は 2536 の行', () => {
+    const sheets = readTenkoSheets(open([{ name: '26.12.20', a3: '46376', rows: [[3728], [2536]] }]), '2026-12-20')
+    const calls = [
+      fakeCall('12:38', '2026-12-20T03:38:25Z', { employee_id: 'e1', position: null }),
+      fakeCall('14:08', '2026-12-20T05:08:04Z', { employee_id: 'e1', position: null }),
+      fakeCall('15:53', '2026-12-20T06:53:13Z', { employee_id: 'e1', position: null }),
+      // 出発 (03:56) の前の測定。運行には入らず、位置の 2536 で振る
+      fakeCall('03:40', '2026-12-19T18:40:00Z', { employee_id: 'e1', ...onVehicle('架空100か2536') }),
+    ]
+    const r = matchCalls(sheets, calls, ops)
+    expect([...r.byKey].map(([k, v]) => [k, v.map(c => c.id)])).toEqual([['3728', ['12:38', '14:08', '15:53']], ['2536', ['03:40']]])
+    expect(r.rest).toEqual([])
+  })
+  it('★ 03:56〜09:29 の 2536 の中の電話は 2536 の行 (UTC と読むと 12:56〜18:29 になり外れる)', () => {
+    const sheets = readTenkoSheets(open([{ name: '26.12.20', a3: '46376', rows: [[3728], [2536]] }]), '2026-12-20')
+    const r = matchCalls(sheets, [fakeCall('05:00', '2026-12-19T20:00:00Z', { employee_id: 'e1', position: null })], ops)
+    expect([...r.byKey].map(([k, v]) => [k, v.map(c => c.id)])).toEqual([['3728', []], ['2536', ['05:00']]])
+  })
+  it('その日の運行も壁時計で日付に重ねる', () => {
+    const keys = [...operationsOfDay(ops, '2026-12-20')].map(([k, v]) => [k, v.map(o => o.unko_no)])
+    expect(keys).toEqual([['2536', ['2612200356540000002536']], ['3728', ['2612200945090000003728']]])
+    expect([...operationsOfDay(ops, '2026-12-19')]).toEqual([])
+    expect([...operationsOfDay(ops, '2026-12-21')]).toEqual([])
+  })
+})
+
+describe('空の運行 (Refs ippoan/alc-app#1214)', () => {
+  it.each([[0, true], [0.9, true], [1, false], [100.2, false], [null, false]])('走行距離 %j km は空 %j', (km, empty) => {
+    expect(isEmptyOperation({ total_distance: km })).toBe(empty)
+  })
+
+  // 本番の実測と同じ形: カードを読み忘れた 10/19 から 12/20 09:27 に読むまでの 0 km・乗務員名なしの運行と、その日に走った 100.2 km の運行
+  const ops = [
+    op('2610190818010000002536', { vehicle_name: '架空100か2536', driver_name: '', total_distance: 0, departure_at: '2026-10-19T17:18:00Z', return_at: '2026-12-20T09:27:00Z' }),
+    op('2612200356540000002536', { vehicle_name: '架空100か2536', total_distance: 100.2, departure_at: '2026-12-20T03:56:54Z', return_at: '2026-12-20T09:29:41Z' }),
+  ]
+  it('★ 0 km の運行は振り分けに使わず、100.2 km の運行は使う', () => {
+    const sheets = readTenkoSheets(open([{ name: '26.12.20', a3: '46376', rows: [[3728], [2536]] }]), '2026-12-20')
+    // 05:00 (JST) は両方の運行の中。空の運行は 3728 ではないが、走った運行の 2536 へ
+    const inBoth = fakeCall('05:00', '2026-12-19T20:00:00Z', { employee_id: 'e1', ...onVehicle('架空100か3728') })
+    expect([...matchCalls(sheets, [inBoth], ops).byKey].map(([k, v]) => [k, v.map(c => c.id)])).toEqual([['3728', []], ['2536', ['05:00']]])
+    // 11/1 (空の運行だけの中) は運行に入らず位置で振る
+    const onlyEmpty = fakeCall('11/1', '2026-11-01T03:00:00Z', { employee_id: 'e1', ...onVehicle('架空100か3728') })
+    expect([...matchCalls(sheets, [onlyEmpty], ops).byKey].map(([k, v]) => [k, v.map(c => c.id)])).toEqual([['3728', ['11/1']], ['2536', []]])
+  })
+  it('★ 0 km の運行はその日の運行に出さず、100.2 km の運行は出す', () => {
+    expect([...operationsOfDay(ops, '2026-12-20')].map(([k, v]) => [k, v.map(o => o.unko_no)])).toEqual([['2536', ['2612200356540000002536']]])
+    expect([...operationsOfDay(ops, '2026-11-01')]).toEqual([])
+  })
+})
+
 describe('その日の運行', () => {
   const keys = (m: Map<string, DtakoOperation[]>) => [...m].map(([k, v]) => [k, v.map(o => o.unko_no)])
-  // 2026-12-01 (JST) = 2026-11-30T15:00Z 〜 2026-12-01T15:00Z
+  // 運行の時刻は日本時間の壁時計 + Z。2026-12-01 (JST) = 壁時計の 2026-12-01T00:00Z 〜 2026-12-02T00:00Z
   it('★ 点呼簿の日付 (日本時間) に少しでも重なる運行を、車番ごとに出発の早い順で返す', () => {
     const ops = [
-      op('b', { departure_at: '2026-12-01T05:00:00Z', return_at: '2026-12-01T09:00:00Z' }),
-      op('a', { departure_at: '2026-11-30T10:00:00Z', return_at: '2026-11-30T15:00:00Z' }), // 帰着がちょうど日付の 0 時
-      op('c', { vehicle_name: '架空100か2536', departure_at: '2026-12-01T14:59:59Z', return_at: '2026-12-02T03:00:00Z' }),
-      op('before', { departure_at: '2026-11-30T05:00:00Z', return_at: '2026-11-30T14:59:59Z' }),
-      op('after', { departure_at: '2026-12-01T15:00:00Z', return_at: '2026-12-01T20:00:00Z' }),
+      op('b', { departure_at: '2026-12-01T14:00:00Z', return_at: '2026-12-01T18:00:00Z' }),
+      op('a', { departure_at: '2026-11-30T19:00:00Z', return_at: '2026-12-01T00:00:00Z' }), // 帰着がちょうど日付の 0 時
+      op('c', { vehicle_name: '架空100か2536', departure_at: '2026-12-01T23:59:59Z', return_at: '2026-12-02T12:00:00Z' }),
+      op('before', { departure_at: '2026-11-30T14:00:00Z', return_at: '2026-11-30T23:59:59Z' }),
+      op('after', { departure_at: '2026-12-02T00:00:00Z', return_at: '2026-12-02T05:00:00Z' }),
     ]
     expect(keys(operationsOfDay(ops, DAY))).toEqual([['3728', ['a', 'b']], ['2536', ['c']]])
   })
   it('帰着が分からない運行は出発の時刻だけで見る。出発・車両が分からない運行は出さない', () => {
     const ops = [
-      op('in', { return_at: null, departure_at: '2026-12-01T00:00:00Z' }),
-      op('out', { return_at: null, departure_at: '2026-11-30T14:00:00Z' }),
+      op('in', { return_at: null, departure_at: '2026-12-01T09:00:00Z' }),
+      op('out', { return_at: null, departure_at: '2026-11-30T23:00:00Z' }),
       op('nodep', { departure_at: null }),
       op('novehicle', { vehicle_name: null }),
       op('noDigits', { vehicle_name: '架空' }),
