@@ -47,7 +47,8 @@ describe('TenkoSheetView', () => {
     })
     await flushPromises()
   }
-  const cells = (i: number) => all('sheet-row')[i]!.findAll('td').map(t => t.text())
+  // 印の切り替えのボタンの字 (始中終) は除く
+  const cells = (i: number) => all('sheet-row')[i]!.findAll('td').map(t => t.text().replace(/始中終/g, ''))
 
   async function mount(sources: unknown[], calls: PhoneCall[] = []) {
     h.load.mockResolvedValue(sources)
@@ -120,6 +121,11 @@ describe('TenkoSheetView', () => {
     // 印を付けたら読み直す
     c.findComponent(PhoneCallTenkoKinds).vm.$emit('saved')
     expect(h.list).toHaveBeenCalledTimes(2)
+    // 照合した欄の電話にも印の切り替えがあり、外したら読み直す
+    const marked = all('sheet-marked')
+    expect(marked.map(m => m.findComponent(PhoneCallTenkoKinds).props('call').id)).toEqual(['p', 'm', 'm'])
+    marked[0]!.findComponent(PhoneCallTenkoKinds).vm.$emit('saved')
+    expect(h.list).toHaveBeenCalledTimes(3)
   })
 
   it('★ 電話の横に場所 (市区町村) を出し、県名で書く市区町村を足す・外すと、表と Excel の場所が県名になる。その都度覚える', async () => {

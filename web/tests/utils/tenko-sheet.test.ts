@@ -4,7 +4,7 @@ import { strFromU8, unzipSync, zipSync as zip } from 'fflate'
 import { fakeBook, fakeCall, fakeFile, fakeFolder, onVehicle, type FakeSheet } from '../helpers/tenko-book'
 import {
   addPrefecturePlace, addSources, dtakoVehicleKey, entryPlace, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls,
-  openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey,
+  openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey, splitOperations,
   type TenkoSource, type TimedEntry,
 } from '~/utils/tenko-sheet'
 
@@ -100,9 +100,12 @@ describe('時刻を入れた写し', () => {
     const [before, after] = [unzipSync(book.bytes), unzipSync(out)]
     const text = (z: typeof before, n: number) => strFromU8(z[`xl/worksheets/sheet${n}.xml`]!)
     const cell = (ref: string, s: number, t: string) => `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${t}</t></is></c>`
+    // ✓ の欄 (免許証・車検証・確認事項) は架空のシートに無いので、書式なしで足す
+    const check = (...refs: string[]) => refs.map(ref => `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">✓</t></is></c>`).join('')
     expect(text(after, 1)).toBe(text(before, 1).replace('<sheetView ', '<sheetView tabSelected="1" ')
-      .replace('<c r="D12" s="15"/>', cell('D12', 15, '09:05・10:05')).replace('<c r="M12" s="16"/>', cell('M12', 16, '10:05')))
-    expect(text(after, 2)).toBe(text(before, 2).replace('<c r="S12" s="17"/>', cell('S12', 17, '18:00')))
+      .replace('<c r="D12" s="15"/>', cell('D12', 15, '09:05・10:05') + check('G12', 'H12', 'K12'))
+      .replace('<c r="M12" s="16"/>', cell('M12', 16, '10:05') + check('Q12')))
+    expect(text(after, 2)).toBe(text(before, 2).replace('<c r="S12" s="17"/>', cell('S12', 17, '18:00') + check('X12')))
     expect(text(after, 3)).toBe(text(before, 3).replace(' tabSelected="1"', ''))
     expect(strFromU8(after['xl/workbook.xml']!)).toContain('<workbookView firstSheet="0" activeTab="0"/>')
     expect(Object.keys(after)).toEqual(Object.keys(before))
@@ -253,9 +256,14 @@ describe('場所と丸を入れた写し', () => {
     expect(z['[Content_Types].xml']).toContain('<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>')
   })
 
-  it('★ 電話だけの点呼は対面①電話②の 2 だけ。検知器使用・酒気帯びには付けない (電話からは分からない)', () => {
-    const z = fillOne({}, [phone('00:05', '1234', null, 'pre')])!
-    expect(ellipses(z['xl/drawings/drawing1.xml']!).map(e => e[0])).toEqual([5])
+  it('★ 電話だけの始業は対面①電話②の 2 だけ。中間・終業の電話は検知器使用「有」・酒気帯び「無」にも付ける', () => {
+    const z = fillOne({}, [phone('00:05', '1234', null, 'pre'), phone('03:00', '1234', null, 'mid'), phone('09:00', '1234', null, 'post')])!
+    expect(ellipses(z['xl/drawings/drawing1.xml']!).map(e => [e[0], e[1]])).toEqual([[5, 45], [14, 15], [15, 39], [20, 45], [21, 15], [22, 39]])
+  })
+
+  it('★ 点呼があれば免許証・車検証 (始業だけ) と確認事項に ✓ を入れる', () => {
+    const z = fillOne({}, [phone('00:05', '1234', null, 'pre'), measure('09:00', '1234', false, 'post')])!
+    expect(['G12', 'H12', 'K12', 'Q12', 'X12'].map(ref => inline(z, ref))).toEqual(['✓', '✓', '✓', undefined, '✓'])
   })
 
   it('列の幅と行の高さはシートの値で測る。既に在る図形の置き場に足し、図形の番号は続きから', () => {
@@ -298,5 +306,97 @@ describe('場所と丸を入れた写し', () => {
     const z = fillOne({ choices: false }, [measure('00:00', '1234', true, 'pre'), phone('09:00', '1234', null, 'post')])!
     expect(Object.keys(z).some(k => k.includes('drawing'))).toBe(false)
     expect(inline(z, 'D12')).toBe('09:00')
+  })
+})
+
+describe('運行ごとの行', () => {
+  const e = (h: number, ...tenko_kinds: ('pre' | 'mid' | 'post')[]): TimedEntry => ({ started_at: `2026-12-01T${String(h).padStart(2, '0')}:00:00Z`, source: 'auto', tenko_kinds })
+  const ids = (groups: TimedEntry[][]) => groups.map(g => g.map(c => c.started_at.slice(11, 13)))
+
+  it.each([
+    ['終業 → 始業 → 中間は 2 つ', [e(0, 'post'), e(1, 'pre'), e(2, 'mid')], [['00'], ['01', '02']]],
+    ['始業 → 中間 → 終業は 1 つ', [e(0, 'pre'), e(1, 'mid'), e(2, 'post')], [['00', '01', '02']]],
+    ['始業 → 終業 → 印なし → 始業 → 終業 → 始業は 3 つ', [e(0, 'pre'), e(1, 'post'), e(2), e(3, 'pre'), e(4, 'post'), e(5, 'pre')], [['00', '01', '02'], ['03', '04'], ['05']]],
+    ['始業 → 始業は 1 つ (終業が無い)', [e(0, 'pre'), e(1, 'pre')], [['00', '01']]],
+    ['無ければ空の 1 つ', [], [[]]],
+  ])('%s', (_, list, want) => {
+    expect(ids(splitOperations(list))).toEqual(want)
+  })
+
+  const CT = '<Types><Override PartName="/xl/calcChain.xml" ContentType="calc"/><Override PartName="/xl/x.xml" ContentType="x"/></Types>'
+  const T = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const insertBook = (sheet: Partial<FakeSheet>, extra: Record<string, string>) => open([{
+    name: '26.12.1', rows: [[1234, '架空 太郎', '運行A'], [56], [1234, '架空 次郎', '運行B'], [78]], ...sheet,
+  }], { '[Content_Types].xml': CT, ...extra })
+  const fillInsert = (book: ReturnType<typeof insertBook>) => {
+    const sheets = readTenkoSheets(book, DAY)
+    const entries = [
+      e(0, 'post'), e(1, 'pre'), e(2, 'post'), e(3, 'pre'), e(4, 'mid'),
+    ].map(c => ({ ...c, position: { vehicle_name: '1234' } }))
+      .concat([{ ...e(5, 'pre'), position: { vehicle_name: '78' } }, { ...e(6, 'post'), position: { vehicle_name: '56' } }, { ...e(7, 'pre'), position: { vehicle_name: '56' } }])
+    return Object.fromEntries(Object.entries(unzipSync(fillTenkoBook(book, sheets, matchCalls(sheets, entries).byKey)!)).map(([k, v]) => [k, strFromU8(v)]))
+  }
+  const rowsOf = (xml: string) => [...xml.matchAll(/<row r="(\d+)"[^>]*>([\s\S]*?)<\/row>/g)].filter(([, r]) => Number(r) >= 12)
+    .map(([, r, body]) => [Number(r), ...['A', 'B', 'C', 'D', 'M', 'S'].map(col => {
+      const cell = new RegExp(`<c r="${col}${r}"(?:\\s[^>]*?)?(?:/>|>([\\s\\S]*?)</c>)`).exec(body!)
+      return cell ? (cell[1] ?? '').replace(/<[^>]+>/g, '') : null
+    })])
+
+  it('★ 同じ車番の行が在ればそこへ上から順に入れ、足りなければ最後の行の下に挿入する。挿入した行は車番と乗務員を写し、運行状況は空ける', () => {
+    const z = fillInsert(insertBook({}, {}))
+    // 共有文字列: 1 架空 太郎 / 2 運行A / 3 架空 次郎 / 4 運行B
+    expect(rowsOf(z['xl/worksheets/sheet1.xml']!)).toEqual([
+      [12, '1234', '1', '2', '', '', '09:00'],
+      [13, '56', '', '', '', '', '15:00'],
+      [14, '56', '', '', '16:00', '', ''],
+      [15, '1234', '3', '4', '10:00', '', '11:00'],
+      [16, '1234', '3', '', '12:00', '13:00', ''],
+      [17, '78', '', '', '14:00', '', ''],
+    ])
+    expect(z['xl/worksheets/sheet1.xml']).toContain('<c r="C16" s="3"/>')
+    // 計算の順の記録は捨てる
+    expect(z['xl/calcChain.xml']).toBeUndefined()
+    expect(z['[Content_Types].xml']).toBe('<Types><Override PartName="/xl/x.xml" ContentType="x"/></Types>')
+  })
+
+  it('★ 下の行の番地・結合・改ページ・図形・印刷の範囲を動かす。列の改ページ・ほかのシートの名前・Y より右のセルは動かさない/写さない', () => {
+    const book = insertBook({
+      head: '<dimension ref="A1:AA15"/>',
+      tail: '<mergeCells><mergeCell ref="A15:C15"/><mergeCell ref="A1:B2"/></mergeCells><dataValidations><dataValidation sqref="C5 A14:A15"/></dataValidations>'
+        + '<rowBreaks><brk id="14" max="16383"/></rowBreaks><colBreaks><brk id="14" max="1048575"/></colBreaks><drawing r:id="d"/>',
+    }, {
+      'xl/worksheets/_rels/sheet1.xml.rels': `<Relationships><Relationship Id="p" Type="${T}/printerSettings" Target="../p.bin"/>`
+        + `<Relationship Id="d" Type="${T}/drawing" Target="../drawings/drawing7.xml"/><Relationship Id="v" Type="${T}/vmlDrawing" Target="../drawings/v.vml"/>`
+        + `<Relationship Id="x" Type="${T}/vmlDrawing" Target="../drawings/none.vml"/></Relationships>`,
+      'xl/drawings/drawing7.xml': '<xdr:wsDr><xdr:from><xdr:row>2</xdr:row></xdr:from><xdr:to><xdr:row>13</xdr:row></xdr:to></xdr:wsDr>',
+      'xl/drawings/v.vml': '<xml><x:Anchor>\n 1, 0, 14, 0, 2, 0, 15, 0</x:Anchor><x:Row>12</x:Row></xml>',
+      'xl/workbook.xml': '<workbook><bookViews><workbookView activeTab="0"/></bookViews><sheets><sheet name="26.12.1" sheetId="1" r:id="rId1"/></sheets><definedNames>'
+        + '<definedName name="_xlnm.Print_Area" localSheetId="0">\'26.12.1\'!$A$1:$Y$15</definedName><definedName name="a">26.12.1!$A$14</definedName>'
+        + '<definedName name="b">別!$A$1:$A$20</definedName></definedNames></workbook>',
+      'xl/_rels/workbook.xml.rels': `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="c" Type="${T}/calcChain" Target="calcChain.xml"/></Relationships>`,
+      'xl/calcChain.xml': '<calcChain/>',
+    })
+    const z = fillInsert(book)
+    const sheet = z['xl/worksheets/sheet1.xml']!
+    expect(sheet).toContain('<dimension ref="A1:AA17"/>')
+    expect(sheet).toContain('<mergeCell ref="A17:C17"/><mergeCell ref="A1:B2"/>')
+    expect(sheet).toContain('<dataValidation sqref="C5 A15:A17"/>')
+    expect(sheet).toContain('<rowBreaks><brk id="15" max="16383"/></rowBreaks><colBreaks><brk id="14" max="1048575"/></colBreaks>')
+    expect(z['xl/drawings/drawing7.xml']).toBe('<xdr:wsDr><xdr:from><xdr:row>2</xdr:row></xdr:from><xdr:to><xdr:row>14</xdr:row></xdr:to></xdr:wsDr>')
+    expect(z['xl/drawings/v.vml']).toBe('<xml><x:Anchor>\n 1, 0, 16, 0, 2, 0, 17, 0</x:Anchor><x:Row>12</x:Row></xml>')
+    expect(z['xl/workbook.xml']).toContain('\'26.12.1\'!$A$1:$Y$17</definedName><definedName name="a">26.12.1!$A$15</definedName><definedName name="b">別!$A$1:$A$20</definedName>')
+    expect(z['xl/_rels/workbook.xml.rels']).not.toContain('calcChain')
+  })
+
+  it('運行より行が多ければ、残りの行は空のまま', () => {
+    const book = insertBook({}, {})
+    const sheets = readTenkoSheets(book, DAY)
+    const out = fillTenkoBook(book, sheets, matchCalls(sheets, [{ ...e(1, 'pre'), position: { vehicle_name: '1234' } }]).byKey)!
+    expect(rowsOf(strFromU8(unzipSync(out)['xl/worksheets/sheet1.xml']!)).map(r => r.slice(0, 2).concat(r[4]!))).toEqual([[12, '1234', '10:00'], [13, '56', ''], [14, '1234', ''], [15, '78', '']])
+  })
+
+  it('Y より右のセル (様式の右の注意書き) は挿入した行に写さない。図形の rels が無いシートにも挿入する', () => {
+    const z = fillInsert(insertBook({ rows: [[56]], aa: '注意' }, {}))
+    expect(z['xl/worksheets/sheet1.xml']).toMatch(/<row r="12">.*<c r="AA12" s="3" t="s">.*<\/row><row r="13">((?!AA13).)*<\/row>/)
   })
 })
