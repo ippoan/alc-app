@@ -484,7 +484,7 @@ describe('運行ごとの行', () => {
     expect(ids(splitOperations(list))).toEqual(want)
   })
 
-  it('★ 画面の行: 同じ車番の行に上から運行を 1 つずつ。余った運行は最後の行、運行の無い行は空', () => {
+  it('★ 画面と写しの行: 同じ車番の行に上から運行を 1 つずつ。余った運行は最後の行の下に挿入する行、運行の無い行は空', () => {
     const row = (n: number, key: string) => ({ row: n, vehicle: key, key, driver: '', status: '' })
     const rows = [row(10, 'A'), row(11, 'A'), row(12, 'B'), row(13, 'B'), row(14, 'C'), row(15, 'D'), row(16, 'D'), row(17, 'D')]
     const byKey = new Map([
@@ -493,10 +493,10 @@ describe('運行ごとの行', () => {
       ['D', [e(3, 'pre')]],
     ])
     const lists = rowOperations(rows, byKey)
-    expect([...lists].map(([n, l]) => [n, ids([l])[0]])).toEqual([
-      [10, ['05', '14']], [11, ['14', '16', '20']], [12, ['06', '07']], [13, ['08', '09', '10']], [14, []], [15, ['03']], [16, []], [17, []],
+    expect(lists.map(l => [l.row.row, l.inserted, ids([l.list])[0]])).toEqual([
+      [10, 0, ['05', '14']], [11, 0, ['14', '16', '20']], [12, 0, ['06', '07']], [13, 0, ['08', '09']], [13, 1, ['10']], [14, 0, []], [15, 0, ['03']], [16, 0, []], [17, 0, []],
     ])
-    expect(lists.get(11)![0]!.tenko_kinds).toEqual(['pre'])
+    expect(lists[1]!.list[0]!.tenko_kinds).toEqual(['pre'])
   })
 
   it('★ 終業と始業の両方の印の 1 件は、終業だけの写しで運行を終え、始業だけの写しで次の運行を始める', () => {
