@@ -160,7 +160,7 @@ import {
   getTenkoOfficesForSeat,
   recordSeatManagerChange,
   listPhoneCalls, putPhoneCall, sendPhoneHistory, relinkPhoneCalls, savePhoneCall, deletePhoneCall, setPhoneName, getPhoneCallOwner, linkPhoneCallOwner,
-  cleanPhoneNumber, listPhoneCallPositions, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry, listOfficeShortNames, saveOfficeShortName, listManagerShortNames, saveManagerShortName, listManagerShifts, saveManagerShift, deleteManagerShift, getManagerRoster, saveManagerRoster, lookupMeasurementMarks, saveMeasurementMark,
+  cleanPhoneNumber, listPhoneCallPositions, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry, listOfficeShortNames, saveOfficeShortName, listManagerShortNames, saveManagerShortName, listManagerShifts, saveManagerShift, deleteManagerShift, saveManagerShiftGroup, deleteManagerShiftGroup, getManagerRoster, saveManagerRoster, lookupMeasurementMarks, saveMeasurementMark,
   listSeatManagerChanges,
   createTenkoOffice,
   updateTenkoOffice,
@@ -4366,11 +4366,15 @@ describe.skipIf(isLive)('点呼の営業所', () => {
       [() => listManagerShortNames(), 'manager-short-names', undefined, undefined],
       [() => saveManagerShortName('e1', '本'), 'manager-short-names', 'PUT', { employee_id: 'e1', short_name: '本' }],
       [() => listManagerShifts(), 'manager-shifts', undefined, undefined],
-      [() => saveManagerShift({ office_id: 'o1', name: 'A', start: '08:00', end: '17:00' }), 'manager-shifts', 'POST', { office_id: 'o1', name: 'A', start: '08:00', end: '17:00' }],
-      [() => saveManagerShift({ office_id: 'o1', name: 'B', start: '17:00', end: '08:00', sort_order: 2 }, 's1'), 'manager-shifts/s1', 'PUT', { office_id: 'o1', name: 'B', start: '17:00', end: '08:00', sort_order: 2 }],
+      [() => saveManagerShift({ office_id: 'o1', group_id: null, name: 'A', start: '08:00', end: '17:00' }), 'manager-shifts', 'POST', { office_id: 'o1', group_id: null, name: 'A', start: '08:00', end: '17:00' }],
+      [() => saveManagerShift({ office_id: 'o1', group_id: 'g1', name: 'B', start: '17:00', end: '08:00', sort_order: 2 }, 's1'), 'manager-shifts/s1', 'PUT', { office_id: 'o1', group_id: 'g1', name: 'B', start: '17:00', end: '08:00', sort_order: 2 }],
       [() => deleteManagerShift('s1'), 'manager-shifts/s1', 'DELETE', undefined],
+      [() => saveManagerShiftGroup({ office_id: 'o1', name: '平日' }), 'manager-shift-groups', 'POST', { office_id: 'o1', name: '平日' }],
+      [() => saveManagerShiftGroup({ office_id: 'o1', name: '土日', sort_order: 2 }, 'g1'), 'manager-shift-groups/g1', 'PUT', { name: '土日', sort_order: 2 }],
+      [() => deleteManagerShiftGroup('g1'), 'manager-shift-groups/g1', 'DELETE', undefined],
       [() => getManagerRoster('o1', '2026-12-01', '2026-12-31'), 'manager-roster?office_id=o1&from=2026-12-01&to=2026-12-31', undefined, undefined],
-      [() => saveManagerRoster({ office_id: 'o1', dates: ['2026-12-01'], entries: [{ shift_id: 's1', employee_id: null }] }), 'manager-roster', 'PUT', { office_id: 'o1', dates: ['2026-12-01'], entries: [{ shift_id: 's1', employee_id: null }] }],
+      [() => saveManagerRoster({ office_id: 'o1', group_id: 'g1', dates: ['2026-12-01'], entries: [{ shift_id: 's1', employee_id: null }] }), 'manager-roster', 'PUT', { office_id: 'o1', group_id: 'g1', dates: ['2026-12-01'], entries: [{ shift_id: 's1', employee_id: null }] }],
+      [() => saveManagerRoster({ office_id: 'o1', group_id: null, dates: ['2026-12-01'], entries: [] }), 'manager-roster', 'PUT', { office_id: 'o1', group_id: null, dates: ['2026-12-01'], entries: [] }],
     ]
     for (const [send, path, method, body] of cases) {
       mockFetch.mockReset()

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ManagerRoster, ManagerRosterEntry, ManagerShift } from '~/types'
-import { isOvernight, managerOnDuty, mergeRosters, monthRange, monthWeeks, rosterChunks, shiftMonth } from '~/utils/manager-roster'
+import { dayGroupId, isOvernight, managerOnDuty, mergeRosters, monthRange, monthWeeks, rosterChunks, shiftMonth } from '~/utils/manager-roster'
 
 const shift = (id: string, start: string, end: string, sort_order = 1, deleted = false): ManagerShift =>
-  ({ id, office_id: 'o1', name: id, start, end, sort_order, deleted })
+  ({ id, office_id: 'o1', group_id: null, name: id, start, end, sort_order, deleted })
 const entry = (date: string, shift_id: string, name: string, short_name: string | null = null): ManagerRosterEntry =>
   ({ date, shift_id, employee_id: `e-${name}`, name, short_name })
 /** 日本時間の `YYYY-MM-DD HH:MM` の ISO */
@@ -13,6 +13,7 @@ describe('点呼の時刻の運行管理者', () => {
   const day = shift('A', '08:00', '17:00', 1)
   const night = shift('B', '17:00', '08:00', 2)
   const roster: ManagerRoster = {
+    groups: [],
     shifts: [day, night],
     entries: [
       entry('2026-12-01', 'B', '夜勤 一郎', '夜'),
@@ -35,23 +36,37 @@ describe('点呼の時刻の運行管理者', () => {
   it('★ 勤務割が無い時刻は空 (前日の夜勤が終わった後・前日の日勤は翌日に掛からない)', () => {
     expect(managerOnDuty(roster, at('2026-12-01 10:00'))).toBe('')
     expect(managerOnDuty(roster, at('2026-12-03 09:00'))).toBe('')
-    expect(managerOnDuty({ shifts: [day], entries: [entry('2026-12-01', 'A', '日勤 花子')] }, at('2026-12-02 07:00'))).toBe('')
-    expect(managerOnDuty({ shifts: [], entries: [entry('2026-12-02', 'X', '不明 太郎')] }, at('2026-12-02 09:00'))).toBe('')
-    expect(managerOnDuty({ shifts: [], entries: [] }, at('2026-12-02 09:00'))).toBe('')
+    expect(managerOnDuty({ groups: [], shifts: [day], entries: [entry('2026-12-01', 'A', '日勤 花子')] }, at('2026-12-02 07:00'))).toBe('')
+    expect(managerOnDuty({ groups: [], shifts: [], entries: [entry('2026-12-02', 'X', '不明 太郎')] }, at('2026-12-02 09:00'))).toBe('')
+    expect(managerOnDuty({ groups: [], shifts: [], entries: [] }, at('2026-12-02 09:00'))).toBe('')
   })
   it('★ 重なれば並び順の小さい方 (削除済みのシフトも過去の勤務割として当てる)', () => {
     const r: ManagerRoster = {
+      groups: [],
       shifts: [shift('late', '09:00', '18:00', 5), shift('early', '06:00', '12:00', 2, true)],
       entries: [entry('2026-12-02', 'late', '遅い 人', '遅'), entry('2026-12-02', 'early', '早い 人', '早')],
     }
     expect(managerOnDuty(r, at('2026-12-02 10:00'))).toBe('早')
     expect(managerOnDuty(r, at('2026-12-02 13:00'))).toBe('遅')
     // 当日に当たれば前日の夜勤は見ない
-    const both: ManagerRoster = { shifts: [night, shift('C', '00:00', '09:00', 9)], entries: [entry('2026-12-01', 'B', '夜勤 一郎', '夜'), entry('2026-12-02', 'C', '朝 番', '朝')] }
+    const both: ManagerRoster = { groups: [], shifts: [night, shift('C', '00:00', '09:00', 9)], entries: [entry('2026-12-01', 'B', '夜勤 一郎', '夜'), entry('2026-12-02', 'C', '朝 番', '朝')] }
     expect(managerOnDuty(both, at('2026-12-02 07:00'))).toBe('朝')
   })
   it('終わり <= 始まりは翌日まで', () => {
     expect([isOvernight(day), isOvernight(night), isOvernight({ start: '00:00', end: '00:00' })]).toEqual([false, true, true])
+  })
+})
+
+describe('日のグループ', () => {
+  it('★ その日の勤務割が指すシフトのグループ。グループなしのシフトだけなら null、勤務割が無い (知らないシフトだけも) なら undefined', () => {
+    const roster = {
+      shifts: [{ ...shift('A', '08:00', '17:00'), group_id: 'g1' }, shift('N', '08:00', '17:00')],
+      entries: [entry('2026-12-01', 'X', 'x'), entry('2026-12-01', 'A', 'a'), entry('2026-12-02', 'N', 'n'), entry('2026-12-03', 'X', 'x')],
+    }
+    expect(dayGroupId(roster, '2026-12-01')).toBe('g1')
+    expect(dayGroupId(roster, '2026-12-02')).toBeNull()
+    expect(dayGroupId(roster, '2026-12-03')).toBeUndefined()
+    expect(dayGroupId(roster, '2026-12-04')).toBeUndefined()
   })
 })
 
@@ -61,9 +76,11 @@ describe('読む範囲とカレンダー', () => {
     expect(rosterChunks('2026-01-01', '2026-03-03')).toEqual([['2026-01-01', '2026-03-03']])
     expect(rosterChunks('2026-01-01', '2026-03-04')).toEqual([['2026-01-01', '2026-03-03'], ['2026-03-04', '2026-03-04']])
   })
-  it('分けて読んだ勤務割を 1 つにする (シフトは同じ id を 1 つ)', () => {
+  it('分けて読んだ勤務割を 1 つにする (グループ・シフトは同じ id を 1 つ)', () => {
     const a = shift('A', '08:00', '17:00')
-    const m = mergeRosters([{ shifts: [a], entries: [entry('2026-12-01', 'A', 'x')] }, { shifts: [a], entries: [entry('2026-12-02', 'A', 'y')] }])
+    const g = { id: 'g1', office_id: 'o1', name: '平日', sort_order: 1, deleted: false }
+    const m = mergeRosters([{ groups: [g], shifts: [a], entries: [entry('2026-12-01', 'A', 'x')] }, { groups: [g], shifts: [a], entries: [entry('2026-12-02', 'A', 'y')] }])
+    expect(m.groups).toEqual([g])
     expect(m.shifts).toEqual([a])
     expect(m.entries.map(e => e.date)).toEqual(['2026-12-01', '2026-12-02'])
   })

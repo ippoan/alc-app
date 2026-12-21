@@ -49,10 +49,24 @@ export function rosterChunks(from: string, to: string): [string, string][] {
   return out
 }
 
-/** 分けて読んだ勤務割を 1 つにする (シフトは同じ id を 1 つに) */
+/** 分けて読んだ勤務割を 1 つにする (グループ・シフトは同じ id を 1 つに) */
 export function mergeRosters(parts: readonly ManagerRoster[]): ManagerRoster {
+  const groups = new Map(parts.flatMap(p => p.groups).map(g => [g.id, g]))
   const shifts = new Map(parts.flatMap(p => p.shifts).map(s => [s.id, s]))
-  return { shifts: [...shifts.values()], entries: parts.flatMap(p => p.entries) }
+  return { groups: [...groups.values()], shifts: [...shifts.values()], entries: parts.flatMap(p => p.entries) }
+}
+
+/**
+ * その日のグループ (勤務割の行が指すシフトのグループ。1 日の勤務割は 1 グループに収まる)。
+ * null = グループなしのシフトだけ / undefined = 勤務割が無い (未定)
+ */
+export function dayGroupId(roster: Pick<ManagerRoster, 'shifts' | 'entries'>, date: string): string | null | undefined {
+  const byId = new Map(roster.shifts.map(s => [s.id, s]))
+  for (const e of roster.entries) {
+    const s = e.date === date ? byId.get(e.shift_id) : undefined
+    if (s) return s.group_id
+  }
+  return undefined
 }
 
 /** 月 (`YYYY-MM`) の初日と末日 */
