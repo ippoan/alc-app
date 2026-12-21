@@ -5,7 +5,7 @@ import { withSetup } from '../helpers/with-setup'
 import { dummyJwt } from '../helpers/dummy-jwt'
 import { useAuth } from '~/composables/useAuth'
 import { BT_LOGIN_MESSAGES, useBtLogin, useBtLoginControls } from '~/composables/useBtLogin'
-import { BT_EXTENSION_ABSENT_MESSAGE, BT_LOGIN_STORAGE_KEY, loadBtSettings } from '~/utils/bt-login'
+import { BT_EXTENSION_ABSENT_MESSAGE, BT_LOGIN_STORAGE_KEY, loadBtSettings, measureBtSignal } from '~/utils/bt-login'
 
 const { askExtension } = vi.hoisted(() => ({ askExtension: vi.fn() }))
 vi.mock('~/utils/alc-cam-extension', () => ({ askExtension }))
@@ -252,6 +252,27 @@ describe('useBtLogin ログイン中', () => {
     await tick()
     expect(auth().isAuthenticated.value).toBe(false)
     expect(controls().message.value).toBe('この PC の Bluetooth がオフです。携帯を確かめられないためログアウトしました')
+  })
+
+  it('★ 電波を測っている間に確認の番が来たら、測定の呼び出しの結果を使う (呼び出しは 1 つ。電波の有無は見ない)', async () => {
+    configure({ maxMisses: 1 })
+    await mount()
+    let answer!: (v: unknown) => void
+    askExtension.mockImplementation((m: { type: string }) => m.type === 'ble_ping'
+      ? Promise.resolve({ kind: 'reply', reply: { ok: true, responses: [] } })
+      : new Promise((r) => { answer = r }))
+    await tick(59)
+    const measured = measureBtSignal(PHONE.address, 'x')
+    await tick(5)
+    expect(askExtension.mock.calls.filter(c => c[0].type === 'bt_probe')).toHaveLength(2)
+    answer(here)
+    expect((await measured).kind).toBe('silent')
+    await tick(0)
+    expect(auth().isAuthenticated.value).toBe(true)
+    // 次の確認は、またいつもの間隔で
+    askExtension.mockResolvedValue(away)
+    await tick(60)
+    expect(auth().isAuthenticated.value).toBe(false)
   })
 
   it('★ 無操作 5 分の自動ログアウトでは残る', async () => {
