@@ -19,7 +19,8 @@
  * - 電話と測定は 60 秒ごとに読み直す。日付を変えたときは、読んである Excel からその日のシートを出す
  * - 行は、まずデジタコの運行のデータ (乗務員と出発〜帰着。`listOperations`) の車両で決め、無ければ電話の前後のデジタコの位置で決める (`matchCalls`)。
  *   運行は照合したときと日付を変えたときに、読取日で点呼簿の日付の前の日〜14 日後 (今日まで) を読む (60 秒ごとには読まない)。
- *   表の行の車番の下に、その日に重なる、その車両の運行 (乗務員と出発〜帰着) を出す
+ *   表の行の車番の下に、その日に重なる、その車両の運行 (乗務員と出発〜帰着) を出す。
+ *   終業＋次の始業の 1 件は、その乗務員の次の運行が別の車両なら、次の始業をその車両の行に出す (ボタンには元の 1 件を渡す)
  * - 「<M/D> に読んだ運行を取り込む」は、その読取日 (JST) にカードを読んだ運行を今すぐ取り込ませ、終わったら運行だけ読み直す
  *   (Excel は読み直さない)。運行は毎日 1:00 に前の日の分しか入らないため (Refs #1214)
  * - 1 台の運行 (`splitOperations`) が行より多ければ、Excel の写しと同じ分け方 (`rowOperations`) で、その車番の最後の行の下に Excel で挿入する行を出す
@@ -291,11 +292,9 @@ const days = computed(() => (books.value ?? []).map((book): { book: TenkoBook, s
     return { book, sheets: [], error: `シートを開けませんでした (${(e as Error).message})` }
   }
 }))
-const matched = computed(() => matchCalls<PhoneCall | MeasureRow>(
-  days.value.flatMap(d => d.sheets),
-  [...calls.value, ...measureRows.value].filter(c => sheetDateOf(c) === date.value),
-  operations.value,
-))
+/** その日の点呼簿に載せる電話・測定 (印は全部の、元の 1 件) */
+const entries = computed(() => [...calls.value, ...measureRows.value].filter(c => sheetDateOf(c) === date.value))
+const matched = computed(() => matchCalls<PhoneCall | MeasureRow>(days.value.flatMap(d => d.sheets), entries.value, operations.value))
 
 /** 載せる点呼簿の日付を移す (着信・測定の日へ戻すときは外す)。印は今のまま */
 async function moveSheet(c: PhoneCall | MeasureRow, to: string) {
@@ -379,7 +378,7 @@ onUnmounted(() => {
 
 /** シートごとの、表の行 (Excel と同じ分け方。行より運行が多ければ、Excel で挿入する行も出す) */
 const rowLists = computed(() => new Map(days.value.flatMap(d => d.sheets).map(s => [s, rowOperations(s.rows, matched.value.byKey)])))
-const byId = computed(() => new Map([...matched.value.byKey.values()].flat().map(c => [c.id, c])))
+const byId = computed(() => new Map(entries.value.map(c => [c.id, c])))
 /** その行の、印の欄に出す電話・測定。終業＋次の始業は欄だけ絞った写しなので、ボタンには元の 1 件 (印は全部) を渡す */
 const marksOf = (list: (PhoneCall | MeasureRow)[], kind: PhoneCallTenkoKind) =>
   callsOfKind(list, kind).map(c => byId.value.get(c.id)!)
