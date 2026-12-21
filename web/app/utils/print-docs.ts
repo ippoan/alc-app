@@ -84,6 +84,14 @@ export const PRINT_MESSAGES = {
   extensionOld: '拠点カメラ拡張を更新してください',
 } as const
 
+/** 拡張の `print_pdf` が返す語の言い換え。ここに無い文字列 (host・プリンターからの文言) はそのまま出す */
+const PRINT_ERROR_TEXTS: Record<string, string> = {
+  invalid_printer: 'この端末のプリンターの IP アドレスが正しくありません。管理者に連絡してください',
+  invalid_pdf: '印刷する書類を読めませんでした',
+  invalid_job_name: '印刷する書類を読めませんでした',
+  origin: 'この画面からは印刷できません',
+}
+
 /**
  * 拡張の `print_pdf` の返事を画面の文言にする。`{ ok: true }` は送れた。
  * 返事が無い (拡張が無い・止まっている) と、知らない種類のメッセージへの返事 (`unknown` = 古い拡張) は更新の案内
@@ -92,6 +100,7 @@ export function printReplyMessage(reply: unknown): { ok: boolean, message: strin
   const r = reply as { ok?: unknown, error?: unknown } | null
   if (r?.ok === true) return { ok: true, message: PRINT_MESSAGES.sent }
   if (r === null || typeof r !== 'object' || r.error === 'unknown') return { ok: false, message: PRINT_MESSAGES.extensionOld }
-  return { ok: false, message: `印刷できませんでした: ${typeof r.error === 'string' && r.error ? r.error : '理由が分かりません'}` }
+  const error = typeof r.error === 'string' && r.error ? r.error : ''
+  return { ok: false, message: `印刷できませんでした: ${PRINT_ERROR_TEXTS[error] ?? (error || '理由が分かりません')}` }
 }
 

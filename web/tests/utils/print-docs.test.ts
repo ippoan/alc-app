@@ -81,5 +81,9 @@ describe('printReplyMessage', () => {
   it('失敗は理由を添える (理由が無ければ分からない旨)', () => {
     expect(printReplyMessage({ ok: false, error: 'プリンターに接続できません' }).message).toBe('印刷できませんでした: プリンターに接続できません')
     expect(printReplyMessage({ ok: false }).message).toBe('印刷できませんでした: 理由が分かりません')
+    expect(printReplyMessage({ ok: false, error: 'invalid_printer' }).message)
+      .toBe('印刷できませんでした: この端末のプリンターの IP アドレスが正しくありません。管理者に連絡してください')
+    expect(printReplyMessage({ ok: false, error: 'invalid_pdf' }).message).toBe('印刷できませんでした: 印刷する書類を読めませんでした')
+    expect(printReplyMessage({ ok: false, error: 'origin' }).message).toBe('印刷できませんでした: この画面からは印刷できません')
   })
 })

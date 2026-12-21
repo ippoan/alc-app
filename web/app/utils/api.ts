@@ -2581,13 +2581,15 @@ export async function fetchPrintDocPdf(unkoNo: string, kind: PrintDocKind): Prom
 }
 
 /**
- * この端末のプリンターの宛先 (未設定は null)。auth-worker が**送ってきた鍵の端末の記録**から返すので、
- * 管理者ログインがあっても**キオスクの鍵だけ**で送る
+ * この端末のプリンターの宛先 (未設定は null)。auth-worker (`/device-data-proxy/api/device/printer`) が
+ * **送ってきた鍵の端末の記録**から返すので、管理者ログインがあっても**キオスクの鍵だけ**で送る
  */
 export async function getDevicePrinter(): Promise<string | null> {
   const jwt = await getKioskDeviceJwt?.()
   if (!jwt) throw new Error('端末の登録が必要です')
-  const res = await proxyRequest<{ printer?: string | null }>('/api/device/printer', jwt, { method: 'GET' })
+  // cookie を送らない: 管理者ログインの cookie が残った PC でも、proxy が鍵の経路 (`/device-data-proxy`) へ振るように
+  // (cookie があると `/alc-proxy` へ行き、この口は無い)
+  const res = await proxyRequest<{ printer?: string | null }>('/api/device/printer', jwt, { method: 'GET', credentials: 'omit' })
   return res.printer ?? null
 }
 

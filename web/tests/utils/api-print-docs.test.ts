@@ -72,6 +72,7 @@ describe('getDevicePrinter', () => {
     fetchMock.mockResolvedValue(okJson({ printer: '192.168.1.20:631' }))
     expect(await getDevicePrinter()).toBe('192.168.1.20:631')
     expect(sent().url).toBe('/api/proxy/device/printer')
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).credentials).toBe('omit')
     expect(sent().bearer).toBe(`Bearer ${KIOSK_JWT}`)
   })
   it('未設定・欄が無い は null', async () => {
