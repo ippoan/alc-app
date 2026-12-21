@@ -2616,6 +2616,37 @@ export async function getDevicePrinter(): Promise<{ printer: string | null, side
   return { printer: res.printer ?? null, sides: toPrinterSides(res.sides), fit: res.fit !== false, auto: res.auto === true, protocol: toPrinterProtocol(res.protocol) }
 }
 
+/** 機種ごとにテナント内で共有するプリンターの設定 (送り方・片面両面・縮小) */
+export interface PrinterModelSetting {
+  protocol: PrinterProtocol
+  sides: PrinterSides
+  fit: boolean
+}
+
+/**
+ * 機種 `model` の共有設定を読む (管理者だけ。Refs ippoan/alc-app#1191)。まだ無ければ null。
+ * 値は端末の設定と同じ正規化 (知らない値は IPP・片面、縮小は false でなければ縮小する) で揃える
+ */
+export async function getPrinterModelSetting(model: string): Promise<PrinterModelSetting | null> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  const res = await bearerRequest<{ setting?: { protocol?: unknown, sides?: unknown, fit?: unknown } | null }>(
+    `/api/printer-models?${new URLSearchParams({ model })}`, jwt, { method: 'GET' },
+  )
+  const s = res.setting
+  return s ? { protocol: toPrinterProtocol(s.protocol), sides: toPrinterSides(s.sides), fit: s.fit !== false } : null
+}
+
+/** 機種 `model` の共有設定を書き換える (管理者だけ。テスト印刷が通った端末の保存済みの値を渡す) */
+export async function savePrinterModelSetting(model: string, setting: PrinterModelSetting): Promise<void> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  await bearerRequest<unknown>('/api/printer-models', jwt, {
+    method: 'POST',
+    body: JSON.stringify({ model, ...setting }),
+  })
+}
+
 /** 管理画面「プリンター」の 1 行 (用途 kiosk の失効していない鍵) */
 export interface DevicePrinter {
   device_id: string
@@ -3088,6 +3119,10 @@ export interface VeinStudyCheckReply {
     /** 遠隔印刷の失敗の段 (`utils/print-docs.ts` の PrintStage) と生の理由 */
     stage?: string
     reason?: string
+    /** 機種を調べる (`printer_info`) の成功で、プリンターが名乗った機種名 (名乗らなければ null) */
+    model?: string | null
+    /** 同じく、プリンターが受ける形式 (IPP の document-format-supported) */
+    formats?: string[]
   } | null
 }
 
@@ -3154,6 +3189,20 @@ export async function requestRemotePrint(deviceId: string, unkoNo: string, kind:
   return bearerRequest<{ id: string }>('/api/printers/remote-print', jwt, {
     method: 'POST',
     body: JSON.stringify({ device_id: deviceId, unko_no: unkoNo, kind, label }),
+  })
+}
+
+/**
+ * 管理画面「プリンター」の「機種を調べる」(Refs ippoan/alc-app#1191): 1 台の点呼端末へ、その端末の保存済みのプリンターの
+ * 機種名を拠点カメラ拡張に問い合わせる命令を送る。命令の id を返す (返事は {@link getVeinStudyCheck})。
+ * 端末の画面が開いていない (購読 0 本) と 404 の Error (`status` 付き)
+ */
+export async function requestPrinterInfo(deviceId: string): Promise<{ id: string }> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return bearerRequest<{ id: string }>('/api/printers/printer-info', jwt, {
+    method: 'POST',
+    body: JSON.stringify({ device_id: deviceId }),
   })
 }
 

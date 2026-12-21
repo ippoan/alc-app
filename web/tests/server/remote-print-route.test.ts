@@ -23,6 +23,7 @@ const DEV_LOGIN_JWT = jwt({ sub: 'u1', role: 'admin', token_kind: 'dev' })
 
 type Handler = (event: H3Event) => Promise<unknown>
 let route: Handler
+let infoRoute: Handler
 let authWorkerFetch: ReturnType<typeof vi.fn>
 let recorderFetch: ReturnType<typeof vi.fn>
 let introspect: { claims: unknown }
@@ -36,6 +37,7 @@ beforeAll(async () => {
   vi.stubGlobal('setResponseHeader', setResponseHeader)
   vi.stubGlobal('readBody', async () => body)
   route = (await import('../../server/api/printers/remote-print.post')).default as unknown as Handler
+  infoRoute = (await import('../../server/api/printers/printer-info.post')).default as unknown as Handler
 })
 afterAll(() => {
   vi.unstubAllGlobals()
@@ -89,6 +91,39 @@ describe('POST /api/printers/remote-print', () => {
     await expect(route(event(DEV_LOGIN_JWT))).rejects.toMatchObject({ statusCode: 403, statusMessage: 'dev_token_write_forbidden' })
     body = { device_id: '*', unko_no: '1', kind: 'etc' }
     await expect(route(event())).rejects.toMatchObject({ statusCode: 400, statusMessage: '端末を 1 台選んでください' })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/printers/printer-info (機種を調べる)', () => {
+  it('★ admin → introspect の tenant で recorder へ printer_info を 1 台宛てに送る (args は空・宛先は運ばない)', async () => {
+    body = { device_id: 'alarm:abcdef0123456789', printer: '192.0.2.1', op: 'print_doc', tenant_id: 'other' }
+    const ev = event()
+    expect(await infoRoute(ev)).toBe('{"id":"cmd1"}')
+    expect(getResponseStatus(ev)).toBe(200)
+    expect(getResponseHeader(ev, 'Cache-Control')).toBe('no-store')
+    const [url, init] = recorderFetch.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('https://alc-recorder.internal/tenants/t1/kiosk-command')
+    expect(init.headers).toEqual({ 'Authorization': SECRET, 'Content-Type': 'application/json' })
+    expect(JSON.parse(init.body as string)).toEqual({ device_id: 'alarm-abcdef0123456789', op: 'printer_info', args: {} })
+  })
+  it('購読 0 本の 404 は status ごと返す', async () => {
+    recorderFetch.mockResolvedValueOnce(new Response('{"error":"no_subscribers"}', { status: 404 }))
+    const ev = event()
+    expect(await infoRoute(ev)).toBe('{"error":"no_subscribers"}')
+    expect(getResponseStatus(ev)).toBe(404)
+  })
+  it('admin でない・dev ログイン・端末が 1 台でない → 送らない', async () => {
+    introspect = { claims: { active: false } }
+    await expect(infoRoute(event())).rejects.toMatchObject({ statusCode: 401 })
+    introspect = { claims: { ...ADMIN_CLAIMS, role: 'viewer' } }
+    await expect(infoRoute(event())).rejects.toMatchObject({ statusCode: 403, statusMessage: 'プリンターの機種は管理者のみ調べられます' })
+    introspect = { claims: ADMIN_CLAIMS }
+    await expect(infoRoute(event(DEV_LOGIN_JWT))).rejects.toMatchObject({ statusCode: 403, statusMessage: 'dev_token_write_forbidden' })
+    body = { device_id: '*' }
+    await expect(infoRoute(event())).rejects.toMatchObject({ statusCode: 400, statusMessage: '端末を 1 台選んでください' })
+    body = undefined
+    await expect(infoRoute(event())).rejects.toMatchObject({ statusCode: 400, statusMessage: 'body がありません' })
     expect(recorderFetch).not.toHaveBeenCalled()
   })
 })

@@ -1,4 +1,5 @@
-import { getVeinStudyCheck, requestRemotePrint, type VeinStudyCheckReply } from '~/utils/api'
+import { requestPrinterInfo, requestRemotePrint, type VeinStudyCheckReply } from '~/utils/api'
+import { awaitKioskReply } from '~/utils/kiosk-reply'
 import { PRINT_STAGE_LABELS, pickPrintFormat, printOutcomeText, type PrintDoc, type PrintDocKind, type PrintStage } from '~/utils/print-docs'
 
 /**
@@ -13,7 +14,7 @@ export const REMOTE_PRINT_POLL_MAX = 45
 
 type Payload = NonNullable<VeinStudyCheckReply['payload']>
 
-const screenFail = (reason: string) => ({ ok: false, text: printOutcomeText(null, { ok: false, stage: 'screen', reason }) })
+const screenFail = (reason: string) => ({ ok: false as const, text: printOutcomeText(null, { ok: false, stage: 'screen', reason }) })
 
 /** 端末の返事を結果の 1 行にする */
 export function remotePrintText(payload: Payload): { ok: boolean, text: string } {
@@ -36,15 +37,45 @@ export async function runRemotePrint(deviceId: string, doc: Pick<PrintDoc, 'unko
     if ((e as { status?: number }).status === 404) return screenFail('拠点の端末の画面が開いていません')
     return screenFail(`命令を送れませんでした: ${(e as Error).message}`)
   }
+  let payload: Payload | null
   try {
-    for (let i = 0; i < REMOTE_PRINT_POLL_MAX; i++) {
-      await new Promise<void>(resolve => setTimeout(resolve, REMOTE_PRINT_POLL_MS))
-      const reply = await getVeinStudyCheck(id)
-      if (!reply.pending && reply.payload?.done) return remotePrintText(reply.payload)
-    }
+    payload = await awaitKioskReply(id, REMOTE_PRINT_POLL_MS, REMOTE_PRINT_POLL_MAX)
   }
   catch (e) {
     return screenFail(`返事を読めませんでした: ${(e as Error).message}`)
   }
-  return screenFail('拠点の端末の画面から返事がありません (画面が開いていない・古い可能性)')
+  return payload ? remotePrintText(payload) : screenFail('拠点の端末の画面から返事がありません (画面が開いていない・古い可能性)')
+}
+
+/** 「機種を調べる」の返事を待つ回数 (2 秒おき。合わせて 30 秒。端末が拡張の返事を待つ上限 20 秒より長く) */
+export const PRINTER_INFO_POLL_MAX = 15
+
+/** 「機種を調べる」の結果。分かったときは機種名 (プリンターが名乗らなければ null) と受ける形式 */
+export type PrinterInfoResult = { ok: true, model: string | null, formats: string[] } | { ok: false, text: string }
+
+/**
+ * 1 台の点呼端末へ「保存済みのプリンターの機種を調べて」(`printer_info`) を出し、結果を返す。投げない。
+ * 古い画面は命令を受けない (断るか黙って捨てる) ので、時間内に返事が無ければ「調べられません」にする
+ */
+export async function runPrinterInfo(deviceId: string): Promise<PrinterInfoResult> {
+  let id: string
+  try {
+    id = (await requestPrinterInfo(deviceId)).id
+  }
+  catch (e) {
+    if ((e as { status?: number }).status === 404) return screenFail('拠点の端末の画面が開いていません')
+    return screenFail(`命令を送れませんでした: ${(e as Error).message}`)
+  }
+  let payload: Payload | null
+  try {
+    payload = await awaitKioskReply(id, REMOTE_PRINT_POLL_MS, PRINTER_INFO_POLL_MAX)
+  }
+  catch (e) {
+    return screenFail(`返事を読めませんでした: ${(e as Error).message}`)
+  }
+  if (!payload) return screenFail('拠点の端末の画面から返事がありません。画面が古いと調べられません')
+  if (!payload.ok) return { ok: false, text: remotePrintText(payload).text }
+  const model = typeof payload.model === 'string' && payload.model ? payload.model : null
+  const formats = Array.isArray(payload.formats) ? payload.formats.filter((f): f is string => typeof f === 'string') : []
+  return { ok: true, model, formats }
 }

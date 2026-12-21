@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { VeinFleetDevice, VeinStudyCheckReply } from '~/utils/api'
-import { getEmployees, getVeinModuleTemplates, getVeinStudyCheck, listVeinFleet, requestVeinFleet, requestVeinRelearnReset, requestVeinStudyCheck, requestVeinStudyPrune } from '~/utils/api'
+import { getEmployees, getVeinModuleTemplates, listVeinFleet, requestVeinFleet, requestVeinRelearnReset, requestVeinStudyCheck, requestVeinStudyPrune } from '~/utils/api'
 import type { VeinFleetEntry } from '~/utils/api'
 import { sameVeinDevice, veinDeviceLabel } from '~/utils/vein-device-label'
 import { appVersionText } from '~/utils/vein-device-matrix'
 import { fleetGenerationView } from '~/utils/vein-generations'
 import { KIOSK_OP_MIN_VERSION, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_CHECK_OP, KIOSK_STUDY_PRUNE_OP, kioskVersionAtLeast } from '~/utils/kiosk-remote'
+import { awaitKioskReply } from '~/utils/kiosk-reply'
 
 /**
  * 全端末の指静脈の一覧 (Refs ippoan/alc-app#436)。各キオスクのモジュールの ID ↔ 乗務員の対応表を並べる。
@@ -171,13 +172,8 @@ function studyView(payload: DevicePayload): StudyView {
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
 /** 命令の返事を 2 秒おきに最大 60 秒待つ。返事が来なければ null */
-async function awaitCommand(commandId: string): Promise<DevicePayload | null> {
-  for (let i = 0; i < STUDY_POLL_MAX; i++) {
-    await sleep(STUDY_POLL_MS)
-    const reply = await getVeinStudyCheck(commandId)
-    if (!reply.pending && reply.payload?.done) return reply.payload
-  }
-  return null
+function awaitCommand(commandId: string): Promise<DevicePayload | null> {
+  return awaitKioskReply(commandId, STUDY_POLL_MS, STUDY_POLL_MAX)
 }
 
 const NO_REPLY = '端末から返事がありません (画面が開いていない可能性)'

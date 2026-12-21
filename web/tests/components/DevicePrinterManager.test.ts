@@ -5,8 +5,11 @@ import { mountSuspended } from '@nuxt/test-utils/runtime'
 import DevicePrinterManager from '~/components/DevicePrinterManager.vue'
 import { INVALID_PRINTER_MESSAGE, type PrintDoc } from '~/utils/print-docs'
 
-const api = vi.hoisted(() => ({ listDevicePrinters: vi.fn(), saveDevicePrinter: vi.fn(), listRecentPrintDocs: vi.fn(), fetchPrintDocPdf: vi.fn(), listFirmwareDevices: vi.fn() }))
-const remote = vi.hoisted(() => ({ runRemotePrint: vi.fn() }))
+const api = vi.hoisted(() => ({
+  listDevicePrinters: vi.fn(), saveDevicePrinter: vi.fn(), listRecentPrintDocs: vi.fn(), fetchPrintDocPdf: vi.fn(), listFirmwareDevices: vi.fn(),
+  getPrinterModelSetting: vi.fn(), savePrinterModelSetting: vi.fn(),
+}))
+const remote = vi.hoisted(() => ({ runRemotePrint: vi.fn(), runPrinterInfo: vi.fn() }))
 vi.mock('~/utils/remote-print', () => remote)
 vi.mock('~/utils/api', async importOriginal => ({
   ...(await importOriginal<typeof import('~/utils/api')>()),
@@ -47,6 +50,9 @@ beforeEach(() => {
     { device_id: 'cores3-1' },
   ] })
   remote.runRemotePrint.mockResolvedValue({ ok: true, text: '印刷を送りました (192.168.1.20:631)' })
+  remote.runPrinterInfo.mockResolvedValue({ ok: true, model: 'iR-ADV C3530', formats: ['application/pdf'] })
+  api.getPrinterModelSetting.mockResolvedValue({ protocol: 'ipp', sides: 'one-sided', fit: true })
+  api.savePrinterModelSetting.mockResolvedValue(undefined)
   api.fetchPrintDocPdf.mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46]))
   ext.extensionSendMessage.mockReturnValue(() => {})
   ext.askExtension.mockResolvedValue({ kind: 'reply', reply: { ok: true } })
@@ -258,5 +264,146 @@ describe('テスト印刷', () => {
     api.listFirmwareDevices.mockRejectedValueOnce(new Error('x'))
     const w = await mountIt()
     expect(w.findAll(t('remote-print'))[0]!.attributes('disabled')).toBeDefined()
+  })
+})
+
+describe('機種ごとの共有設定', () => {
+  const inspect = () => w0.findAll(t('inspect'))[0]!
+  const share = () => w0.findAll(t('share'))[0]!
+  let w0: Awaited<ReturnType<typeof mountIt>>
+  const values = (id: string) => w0.findAll(t(id)).map(e => id === 'fit' ? (e.element as HTMLInputElement).checked : (e.element as HTMLSelectElement).value)
+
+  it('★ 機種を調べ、共有設定を入力欄にだけ入れる (端末の設定は保存しない)', async () => {
+    let done!: (v: unknown) => void
+    remote.runPrinterInfo.mockReturnValueOnce(new Promise(r => { done = r }))
+    w0 = await mountIt()
+    expect(inspect().text()).toBe('機種を調べる')
+    await inspect().trigger('click')
+    expect(remote.runPrinterInfo).toHaveBeenCalledWith('alarm:abcdef0123456789')
+    expect(inspect().text()).toBe('調べています…')
+    expect(inspect().attributes('disabled')).toBeDefined()
+    expect(w0.find(t('model-message')).text()).toBe('機種を調べています…')
+    done({ ok: true, model: 'iR-ADV C3530', formats: [] })
+    await flushPromises()
+    expect(api.getPrinterModelSetting).toHaveBeenCalledWith('iR-ADV C3530')
+    expect(w0.find(t('model')).text()).toBe('機種: iR-ADV C3530')
+    expect(w0.find(t('model-message')).text()).toBe('共有設定を入れました。「保存」を押すとこの端末に反映されます')
+    expect(values('sides')[0]).toBe('one-sided')
+    expect(values('fit')[0]).toBe(true)
+    expect(values('protocol')[0]).toBe('ipp')
+    expect(api.saveDevicePrinter).not.toHaveBeenCalled()
+  })
+
+  it('★ 「この機種の設定として保存」はテスト印刷が通ってから。保存するのは端末の保存済みの値', async () => {
+    w0 = await mountIt()
+    expect(share().attributes('disabled')).toBeDefined()
+    await inspect().trigger('click')
+    await flushPromises()
+    // 機種は分かったがまだ刷っていない
+    expect(share().attributes('disabled')).toBeDefined()
+    await w0.findAll(t('test-print'))[0]!.trigger('click')
+    await flushPromises()
+    expect(share().attributes('disabled')).toBeUndefined()
+    let done!: () => void
+    api.savePrinterModelSetting.mockReturnValueOnce(new Promise<void>(r => { done = r }))
+    await share().trigger('click')
+    // 入力欄 (共有設定を入れた値) ではなく、刷った端末の保存済みの値
+    expect(api.savePrinterModelSetting).toHaveBeenCalledWith('iR-ADV C3530', { protocol: 'lpr', sides: 'two-sided-short-edge', fit: false })
+    expect(share().text()).toBe('保存中…')
+    done()
+    await flushPromises()
+    expect(w0.find(t('model-message')).text()).toBe('この機種の設定として保存しました')
+    expect(share().text()).toBe('この機種の設定として保存')
+    // 保存し直すと、もう一度刷るまで押せない (IP は同じなので機種は聞き直さない)
+    await w0.findAll(t('save'))[0]!.trigger('click')
+    await flushPromises()
+    expect(share().attributes('disabled')).toBeDefined()
+    expect(remote.runPrinterInfo).toHaveBeenCalledTimes(1)
+    expect(w0.find(t('model')).text()).toBe('機種: iR-ADV C3530')
+  })
+
+  it('テスト印刷の失敗・刷っている間の保存し直しでは押せない。共有設定の保存の失敗は理由を出す', async () => {
+    remote.runRemotePrint.mockResolvedValueOnce({ ok: false, text: '失敗' })
+    w0 = await mountIt()
+    await inspect().trigger('click')
+    await flushPromises()
+    await w0.findAll(t('remote-print'))[0]!.trigger('click')
+    await flushPromises()
+    expect(share().attributes('disabled')).toBeDefined()
+    let printed!: (v: unknown) => void
+    remote.runRemotePrint.mockReturnValueOnce(new Promise(r => { printed = r }))
+    await w0.findAll(t('remote-print'))[0]!.trigger('click')
+    await w0.findAll(t('sides'))[0]!.setValue('two-sided-long-edge')
+    await w0.findAll(t('save'))[0]!.trigger('click')
+    await flushPromises()
+    printed({ ok: true, text: '印刷を送りました' })
+    await flushPromises()
+    expect(share().attributes('disabled')).toBeDefined()
+    // 保存し直した設定で刷り直せば押せる
+    await w0.findAll(t('remote-print'))[0]!.trigger('click')
+    await flushPromises()
+    api.savePrinterModelSetting.mockRejectedValueOnce(new Error('API エラー (400): invalid_sides'))
+    await share().trigger('click')
+    await flushPromises()
+    expect(api.savePrinterModelSetting).toHaveBeenCalledWith('iR-ADV C3530', { protocol: 'ipp', sides: 'two-sided-long-edge', fit: true })
+    expect(w0.find(t('model-message')).text()).toBe('この機種の設定として保存できませんでした: API エラー (400): invalid_sides')
+    expect(w0.find(t('model-message')).classes()).toContain('text-red-600')
+  })
+
+  it('共有設定が無い・機種名が無い・調べられない・共有設定が読めない', async () => {
+    api.getPrinterModelSetting.mockResolvedValueOnce(null)
+    w0 = await mountIt()
+    await inspect().trigger('click')
+    await flushPromises()
+    expect(w0.find(t('model-message')).text()).toBe('この機種の共有設定はまだありません')
+    expect(values('protocol')[0]).toBe('lpr')
+    remote.runPrinterInfo.mockResolvedValueOnce({ ok: true, model: null, formats: [] })
+    await inspect().trigger('click')
+    await flushPromises()
+    expect(w0.find(t('model')).exists()).toBe(false)
+    expect(w0.find(t('model-message')).text()).toBe('プリンターが機種名を返しませんでした')
+    remote.runPrinterInfo.mockResolvedValueOnce({ ok: false, text: '失敗 (拡張 192.168.1.20:631): 拠点カメラ拡張を更新してください (unknown)' })
+    await inspect().trigger('click')
+    await flushPromises()
+    expect(w0.find(t('model-message')).text()).toBe('機種を調べられませんでした。失敗 (拡張 192.168.1.20:631): 拠点カメラ拡張を更新してください (unknown)')
+    api.getPrinterModelSetting.mockRejectedValueOnce(new Error('API エラー (502)'))
+    await inspect().trigger('click')
+    await flushPromises()
+    expect(w0.find(t('model')).text()).toBe('機種: iR-ADV C3530')
+    expect(w0.find(t('model-message')).text()).toBe('共有設定を読めませんでした: API エラー (502)')
+  })
+
+  it('★ IP を変えて保存したら自動で調べ直す (古い画面・プリンターを外した行は聞かない)', async () => {
+    w0 = await mountIt()
+    await inspect().trigger('click')
+    await flushPromises()
+    let done!: (v: unknown) => void
+    remote.runPrinterInfo.mockReturnValueOnce(new Promise(r => { done = r }))
+    await w0.findAll(t('input'))[0]!.setValue('192.168.1.21')
+    await w0.findAll(t('save'))[0]!.trigger('click')
+    await flushPromises()
+    expect(remote.runPrinterInfo).toHaveBeenCalledTimes(2)
+    expect(w0.find(t('model')).exists()).toBe(false)
+    done({ ok: true, model: 'M2', formats: [] })
+    await flushPromises()
+    expect(w0.find(t('model')).text()).toBe('機種: M2')
+    // 外したら機種の表示も消し、聞かない
+    await w0.findAll(t('input'))[0]!.setValue('')
+    await w0.findAll(t('save'))[0]!.trigger('click')
+    await flushPromises()
+    expect(w0.find(t('model-message')).exists()).toBe(false)
+    // 古い画面の端末は IP を入れても聞かない
+    await w0.findAll(t('input'))[1]!.setValue('10.0.0.5')
+    await w0.findAll(t('save'))[1]!.trigger('click')
+    await flushPromises()
+    expect(remote.runPrinterInfo).toHaveBeenCalledTimes(2)
+  })
+
+  it('プリンター未設定・画面が古い行は「機種を調べる」を押せない', async () => {
+    w0 = await mountIt()
+    const b = w0.findAll(t('inspect'))
+    expect(b[0]!.attributes('disabled')).toBeUndefined()
+    expect(b[1]!.attributes('disabled')).toBeDefined()
+    expect(b[1]!.attributes('title')).toBe('プリンターを保存すると押せます')
   })
 })

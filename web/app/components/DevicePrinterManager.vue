@@ -12,11 +12,18 @@
  * 「拠点 PC で刷る」: 同じ書類を、その端末 (拠点の PC のキオスクの画面) に命令 (`print_doc`) で刷らせる
  * (`utils/remote-print.ts`)。結果は履歴に「遠隔」と付けて出す。管理者の命令を受けられる版より古い画面・版の分からない端末
  * (「端末のファーム」の一覧の画面の版で見る。画面の更新と同じ gate) は押させない
+ *
+ * 機種ごとの共有設定: 「機種を調べる」(IP を変えて保存したときも自動で) で、その端末 (拠点の PC) から保存済みのプリンターの
+ * 機種名を聞く (`printer_info`)。その機種の共有設定 (テナント内で共有) があれば、片面・両面・縮小・送り方の**入力欄だけ**に入れる
+ * (端末の設定は「保存」を押すまで変わらない)。「この機種の設定として保存」は、機種名が分かっていて、保存した後の直近のテスト印刷が
+ * 通ったときだけ押せ、端末の**保存済み**の値 (= 実際に刷った設定) を共有設定として書き換える
  */
-import { apiErrorCode, listDevicePrinters, listFirmwareDevices, listRecentPrintDocs, saveDevicePrinter, type DevicePrinter } from '~/utils/api'
+import {
+  apiErrorCode, getPrinterModelSetting, listDevicePrinters, listFirmwareDevices, listRecentPrintDocs, saveDevicePrinter, savePrinterModelSetting, type DevicePrinter,
+} from '~/utils/api'
 import { formatJst } from '~/utils/cam-clips'
 import { KIOSK_OP_MIN_VERSION, KIOSK_PAGE_UPDATE_OP, kioskVersionAtLeast } from '~/utils/kiosk-remote'
-import { runRemotePrint } from '~/utils/remote-print'
+import { runPrinterInfo, runRemotePrint } from '~/utils/remote-print'
 import {
   INVALID_PRINTER_MESSAGE, LPR_NOTE, normalizePrinterAddress, PRINT_DOC_LABELS, PRINTER_PROTOCOL_LABELS, PRINTER_PROTOCOLS, PRINTER_SIDES, PRINTER_SIDES_LABELS,
   type PrintDoc, type PrintDocKind, type PrinterProtocol, type PrinterSides,
@@ -42,6 +49,12 @@ const autoInputs = reactive<Record<string, boolean>>({})
 /** 送り方 (端末 ID → 値) */
 const protocolInputs = reactive<Record<string, PrinterProtocol>>({})
 const rowMessage = reactive<Record<string, { ok: boolean, text: string }>>({})
+/** 「機種を調べる」の結果 (端末 ID → 状態)。`model` は分かった機種名 */
+const modelInfo = reactive<Record<string, { running: boolean, model: string | null, ok: boolean, text: string }>>({})
+/** 保存した後の直近のテスト印刷が通ったか (端末 ID → 値)。保存すると外す */
+const testedOk = reactive<Record<string, boolean>>({})
+/** 共有設定を保存している行 (端末 ID) */
+const sharing = ref<string | null>(null)
 const saving = ref<string | null>(null)
 const loading = ref(false)
 const loadError = ref('')
@@ -129,12 +142,73 @@ async function testPrint(d: DevicePrinter, where: 'here' | 'remote') {
   const { ok, text } = where === 'remote'
     ? await runRemotePrint(d.device_id, doc, kind)
     : await sendPrintDoc(async () => target, doc, kind, 'admin')
+  // 刷っている間に保存し直したら、その結果は今の設定の確かめにならない
+  testedOk[d.device_id] = ok && settingKey(d) === settingKey(target)
   const label = `${where === 'remote' ? '遠隔 ' : ''}${testDocLabel(doc)} ${PRINT_DOC_LABELS[kind]}`
   testHistory.value = [
     { id: ++testSeq, at: formatJst(new Date().toISOString()).slice(11), device: deviceName(d), doc: label, ok, text },
     ...testHistory.value,
   ].slice(0, TEST_HISTORY_MAX)
   testing.value = null
+}
+
+/** 端末の保存済みの設定を比べる形 */
+function settingKey(t: Pick<DevicePrinter, 'printer' | 'sides' | 'fit' | 'protocol'>): string {
+  return JSON.stringify([t.printer, t.sides, t.fit, t.protocol])
+}
+
+/**
+ * その端末から保存済みのプリンターの機種を聞き、共有設定があれば入力欄に入れる (端末の設定は保存まで変えない)
+ */
+async function inspectModel(d: DevicePrinter) {
+  const id = d.device_id
+  modelInfo[id] = { running: true, model: null, ok: true, text: '機種を調べています…' }
+  const r = await runPrinterInfo(id)
+  if (!r.ok) {
+    modelInfo[id] = { running: false, model: null, ok: false, text: `機種を調べられませんでした。${r.text}` }
+    return
+  }
+  if (!r.model) {
+    modelInfo[id] = { running: false, model: null, ok: false, text: 'プリンターが機種名を返しませんでした' }
+    return
+  }
+  try {
+    const shared = await getPrinterModelSetting(r.model)
+    if (shared) {
+      sidesInputs[id] = shared.sides
+      fitInputs[id] = shared.fit
+      protocolInputs[id] = shared.protocol
+    }
+    modelInfo[id] = {
+      running: false,
+      model: r.model,
+      ok: true,
+      text: shared ? '共有設定を入れました。「保存」を押すとこの端末に反映されます' : 'この機種の共有設定はまだありません',
+    }
+  }
+  catch (e) {
+    modelInfo[id] = { running: false, model: r.model, ok: false, text: `共有設定を読めませんでした: ${(e as Error).message}` }
+  }
+}
+
+/** 機種名が分かっていて、保存した後の直近のテスト印刷が通ったときだけ共有設定にできる */
+function canShareSetting(d: DevicePrinter): boolean {
+  return !!modelInfo[d.device_id]?.model && testedOk[d.device_id] === true && sharing.value === null
+}
+
+/** 端末の保存済みの値 (= 実際に刷った設定) を、その機種の共有設定として書き換える */
+async function shareSetting(d: DevicePrinter) {
+  const id = d.device_id
+  const info = modelInfo[id]!
+  sharing.value = id
+  try {
+    await savePrinterModelSetting(info.model!, { protocol: d.protocol, sides: d.sides, fit: d.fit })
+    modelInfo[id] = { ...info, ok: true, text: 'この機種の設定として保存しました' }
+  }
+  catch (e) {
+    modelInfo[id] = { ...info, ok: false, text: `この機種の設定として保存できませんでした: ${(e as Error).message}` }
+  }
+  sharing.value = null
 }
 
 function reload() {
@@ -181,6 +255,7 @@ async function save(d: DevicePrinter) {
     const auto = autoInputs[d.device_id]!
     const protocol = protocolInputs[d.device_id]!
     await saveDevicePrinter(d.device_id, printer, sides, fit, auto, protocol)
+    const printerChanged = d.printer !== printer
     d.printer = printer
     d.sides = sides
     d.fit = fit
@@ -188,6 +263,12 @@ async function save(d: DevicePrinter) {
     d.protocol = protocol
     inputs[d.device_id] = printer ?? ''
     rowMessage[d.device_id] = { ok: true, text: printer ? '保存しました' : 'プリンターを外しました' }
+    testedOk[d.device_id] = false
+    if (printerChanged) {
+      delete modelInfo[d.device_id]
+      // IP を変えたら、その端末からプリンターの機種を聞き直す (画面が古い・開いていない端末には聞かない)
+      if (printer && remoteReady(d)) void inspectModel(d)
+    }
   }
   catch (e) {
     rowMessage[d.device_id] = {
@@ -210,6 +291,10 @@ onMounted(reload)
     <p class="text-sm text-gray-600">
       通常点呼の画面の「日報」「ETC」ボタンで印刷するプリンターを、点呼端末ごとに入れます。
       プリンターの IP アドレス (例: 192.168.1.20)・片面・両面・用紙に合わせて縮小するか・自動で印刷するか・送り方を選んで「保存」を押してください。IP アドレスを空にして保存すると外れます。
+    </p>
+    <p class="text-sm text-gray-600">
+      「機種を調べる」で、その拠点の端末からプリンターの機種を調べます。同じ機種の共有設定があれば、片面・両面・縮小・送り方に入れます (「保存」を押すまで端末の設定は変わりません)。
+      テスト印刷がうまくいった設定は「この機種の設定として保存」で、同じ機種のプリンターの共有設定にできます。
     </p>
 
     <p v-if="loadError" class="text-sm text-red-600" role="alert" data-testid="device-printers-error">{{ loadError }}</p>
@@ -263,7 +348,18 @@ onMounted(reload)
         </thead>
         <tbody>
           <tr v-for="d in devices" :key="d.device_id" class="border-t align-top" data-testid="device-printers-row">
-            <td class="px-2 py-1" :title="d.device_id" data-testid="device-printers-name">{{ deviceName(d) }}</td>
+            <td class="px-2 py-1">
+              <span :title="d.device_id" data-testid="device-printers-name">{{ deviceName(d) }}</span>
+              <p v-if="modelInfo[d.device_id]?.model" class="text-xs mt-1 text-gray-700" data-testid="device-printers-model">機種: {{ modelInfo[d.device_id]!.model }}</p>
+              <p
+                v-if="modelInfo[d.device_id]"
+                class="text-xs mt-1"
+                :class="modelInfo[d.device_id]!.ok ? 'text-gray-600' : 'text-red-600'"
+                data-testid="device-printers-model-message"
+              >
+                {{ modelInfo[d.device_id]!.text }}
+              </p>
+            </td>
             <td class="px-2 py-1">
               <input
                 v-model="inputs[d.device_id]"
@@ -332,6 +428,24 @@ onMounted(reload)
                 @click="testPrint(d, 'remote')"
               >
                 {{ testing === `remote:${d.device_id}` ? '拠点で印刷中…' : '拠点 PC で刷る' }}
+              </button>
+              <button
+                class="ml-2 px-3 py-1 rounded border border-gray-500 text-gray-700 disabled:opacity-50"
+                :disabled="!d.printer || !remoteReady(d) || !!modelInfo[d.device_id]?.running"
+                :title="remoteTitle(d)"
+                data-testid="device-printers-inspect"
+                @click="inspectModel(d)"
+              >
+                {{ modelInfo[d.device_id]?.running ? '調べています…' : '機種を調べる' }}
+              </button>
+              <button
+                class="ml-2 px-3 py-1 rounded border border-gray-500 text-gray-700 disabled:opacity-50"
+                :disabled="!canShareSetting(d)"
+                title="機種を調べて、保存した設定でテスト印刷が通ると押せます"
+                data-testid="device-printers-share"
+                @click="shareSetting(d)"
+              >
+                {{ sharing === d.device_id ? '保存中…' : 'この機種の設定として保存' }}
               </button>
             </td>
           </tr>
