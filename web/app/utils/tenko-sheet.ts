@@ -12,7 +12,7 @@ import { colOf, setXlsxCell, sharedStrings, unescapeXml, xlsxCellText } from '~/
  * - **元の Excel には書かない。** 時刻を入れるのは写しで、ブラウザのダウンロードに出す。中身はサーバーに送らない
  * - ファイルとフォルダを複数登録でき、場所は IndexedDB に覚える (読み取りの許可だけを求める)
  * - 電話のほかに検知器の測定 (`~/utils/measure-rows`) の時刻も同じ列に入れる。アルコールの値は Excel に入れない
- * - 場所の欄には電話を受けた所の市区町村 (登録した市区町村は都道府県) を入れ、対面①電話②・検知器使用・酒気帯びの
+ * - 場所の欄には電話を受けた所の市区町村 (登録した市区町村は都道府県) を、検知器 (旧・新) の測定は「S」を入れ、対面①電話②・検知器使用・酒気帯びの
  *   選択肢には楕円の図形で丸を付ける (文字はそのまま)。免許証・車検証・確認事項には ✓ を入れる
  * - 電話・測定は、載せる日付 (`sheetDateOf`。前の日・次の日へ移せる) の点呼簿に入れる
  * - 結び付けは車両の番号だけ: Excel の A 列の先頭の数字 = デジタコの車両名の末尾の数字。社員の名前では結び付けない
@@ -278,18 +278,25 @@ export const entryPlace = (c: TimedEntry, byPrefecture: readonly string[]) => is
  * 点呼ごとの欄 (様式の列)。`checks` は ✓ を入れる欄 (免許証・車検証は始業だけ、確認事項は 3 つとも)。中間には対面①電話②の欄が無い。
  * `phoneAlcohol` の点呼は、電話だけでもアルコールの欄に丸を付ける
  */
-interface KindColumns { time: string, place: string, method?: string, checks: string[], detector: string, drunk: string, phoneAlcohol?: boolean }
+interface KindColumns {
+  time: string, place: string, method?: string, checks: string[], detector: string, drunk: string, phoneAlcohol?: boolean
+  /** 複数あれば 1 つ目 (一番早い物) だけを入れる */
+  firstOnly?: boolean
+}
 const COLUMNS: [PhoneCallTenkoKind, KindColumns][] = [
   ['pre', { time: 'D', place: 'E', method: 'F', checks: ['G', 'H', 'K'], detector: 'I', drunk: 'J' }],
-  ['mid', { time: 'M', place: 'N', checks: ['Q'], detector: 'O', drunk: 'P', phoneAlcohol: true }],
+  ['mid', { time: 'M', place: 'N', checks: ['Q'], detector: 'O', drunk: 'P', phoneAlcohol: true, firstOnly: true }],
   ['post', { time: 'S', place: 'T', method: 'U', checks: ['X'], detector: 'V', drunk: 'W', phoneAlcohol: true }],
 ]
+
+/** 検知器 (旧・新) の測定の場所の欄 (測定には住所が無い) */
+const MEASURE_PLACE = 'S'
 
 /** 丸を付ける選択肢 1 つ (`label` は欄の文の中の字。「1」「2」「有」「無」) */
 interface Circle { ref: string, label: string }
 
 /**
- * 1 行・1 つの点呼の欄。時刻・場所・✓ は文字で、選択肢は丸で入れる。
+ * 1 行・1 つの点呼の欄。時刻・場所 (電話の市区町村・測定の「S」。1 つの点呼に両方が在ることは無い)・✓ は文字で、選択肢は丸で入れる。
  * 対面①電話② は電話があれば 2、測定だけなら 1。免許証・車検証・確認事項は点呼があれば ✓。
  * 検知器使用・酒気帯びは測定がある点呼と、中間・終業の電話 (検知器を使い、検知しなかったとして「有」「無」)。
  * 始業の電話だけの点呼には付けない
@@ -299,7 +306,7 @@ function rowEdits(row: number, cols: KindColumns, list: readonly TimedEntry[], b
   const phones = list.filter(c => !isMeasure(c))
   const cells: (readonly [string, string])[] = [
     [`${cols.time}${row}`, list.map(callTime).join('・')],
-    [`${cols.place}${row}`, [...new Set(phones.map(c => entryPlace(c, byPrefecture)).filter(Boolean))].join('・')],
+    [`${cols.place}${row}`, [...new Set(list.map(c => isMeasure(c) ? MEASURE_PLACE : entryPlace(c, byPrefecture)).filter(Boolean))].join('・')],
     ...cols.checks.map(col => [`${col}${row}`, list.length ? '✓' : ''] as const),
   ]
   const circles: Circle[] = []
@@ -512,7 +519,10 @@ export function fillTenkoBook(
 ): Uint8Array | null {
   const edits = sheets.map((sheet) => {
     const { rows, inserts } = planRows(sheet, byKey)
-    const parts = rows.flatMap(r => COLUMNS.map(([kind, cols]) => rowEdits(r.row, cols, callsOfKind(r.list, kind), byPrefecture)))
+    const parts = rows.flatMap(r => COLUMNS.map(([kind, cols]) => {
+      const list = callsOfKind(r.list, kind)
+      return rowEdits(r.row, cols, cols.firstOnly ? list.slice(0, 1) : list, byPrefecture)
+    }))
     return { sheet, inserts, cells: parts.flatMap(p => p.cells), circles: parts.flatMap(p => p.circles) }
   }).filter(e => e.cells.length || e.circles.length)
   const first = edits[0]?.sheet

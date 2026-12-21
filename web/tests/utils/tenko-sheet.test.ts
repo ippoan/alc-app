@@ -234,14 +234,15 @@ describe('場所と丸を入れた写し', () => {
     .map(([, c, x, r, y, x2, y2]) => [Number(c), Number(x) / 9525, Number(r), Number(y) / 9525, (Number(x2) - Number(x)) / 9525, (Number(y2) - Number(y)) / 9525])
   const inline = (z: Record<string, string>, ref: string) => new RegExp(`<c r="${ref}"[^>]*><is><t xml:space="preserve">([^<]*)<`).exec(z['xl/worksheets/sheet1.xml']!)?.[1]
 
-  it('★ 場所の欄に電話の市区町村 (県名で書くと登録した物は県名) を入れ、対面①電話②・検知器使用・酒気帯びに丸を付ける', () => {
+  it('★ 場所の欄に電話の市区町村 (県名で書くと登録した物は県名) と測定の「S」を入れ、対面①電話②・検知器使用・酒気帯びに丸を付ける。中間は 1 つ目だけ', () => {
     const z = fillOne({}, [
       phone('00:05', '架空100か1234', '架空市場長崎県諫早市架空町', 'pre'), phone('00:10', '架空100か1234', '長崎県諫早市架空町2', 'pre'),
       phone('03:00', '架空100か1234', '大阪府大阪市北区架空1', 'mid'), phone('03:30', '架空100か1234', null, 'mid'), measure('03:10', '1234', false, 'mid'),
       measure('09:00', '1234', true, 'post'),
     ], undefined, ['大阪市'])!
-    expect([inline(z, 'E12'), inline(z, 'N12'), inline(z, 'T12')]).toEqual(['諫早市', '大阪府', undefined])
-    expect(inline(z, 'M12')).toBe('12:00・12:10・12:30')
+    expect([inline(z, 'E12'), inline(z, 'N12'), inline(z, 'T12')]).toEqual(['諫早市', '大阪府', 'S'])
+    // 中間が複数なら 1 つ目 (一番早い物) だけ
+    expect([inline(z, 'D12'), inline(z, 'M12')]).toEqual(['09:05・09:10', '12:00'])
     const drawing = z['xl/drawings/drawing1.xml']!
     // F = 5 列目 (0 始まり) の「1 ・ 2」の 2、O・P の有・無、U の 1、V・W の有。既定の列の幅 9 = 72px、行の高さ 13.5pt = 18px
     expect(ellipses(drawing)).toEqual([
