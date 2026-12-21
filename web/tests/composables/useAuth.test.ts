@@ -875,6 +875,22 @@ describe('useAuth', () => {
       auth.leaveDeskLogin()
     })
 
+    it('★ restoreCookie: false で手放すと、共有 cookie が生きていてもそのログインに戻らない', async () => {
+      mockCookieJar(`logi_auth_token=${createFakeJwtWithExp(defaultPayload, 3600)}`)
+      mockLocationWithSpy()
+      const { useAuth } = await import('~/composables/useAuth')
+      const auth = useAuth()
+      const kept = createFakeJwtWithExp(defaultPayload, 3600)
+      auth.enterDeskLogin(kept, async () => {})
+      auth.leaveDeskLogin({ restoreCookie: false })
+      expect(auth.isAuthenticated.value).toBe(false)
+      expect(auth.user.value).toBeNull()
+      // 既定では今までどおり戻る
+      auth.enterDeskLogin(kept, async () => {})
+      auth.leaveDeskLogin()
+      expect(auth.isAuthenticated.value).toBe(true)
+    })
+
     it('★ 明示のログアウトでは、保っているログインもサーバーごと終える', async () => {
       mockCookieJar('')
       mockLocationWithSpy()

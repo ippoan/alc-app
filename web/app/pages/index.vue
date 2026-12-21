@@ -379,6 +379,8 @@ const managerMenuOpen = ref(false)
 const managerView = ref<ManagerView>('dashboard')
 // 点呼受付の間だけ、「保つ」を選んだ PC の Google ログインを翌朝まで保つ。復元を試し終えてから画面を出す (一覧が未ログインで読まれないように)
 const { ready: deskLoginReady } = useDeskLogin(() => activeRole.value === 'tenko_desk')
+// 運行管理者の画面の「スマホでログイン」。入口 (RoleAuthGate) はメニューの画面を開くと外れるので、ここに置く (Refs ippoan/alc-app#1228)
+useBtLogin(() => activeRole.value === 'manager')
 // 顔認証の顔データとモデルを先に読んでおく (点呼受付と、運行者の点呼のタブ)。通常点呼で読んだものを遠隔・自動点呼でも使う
 useFacePreload(
   () => activeRole.value === 'tenko_desk' && managerView.value === 'dashboard' ? 'seat'

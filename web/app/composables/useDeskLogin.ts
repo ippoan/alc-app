@@ -30,7 +30,7 @@ export function useDeskLoginControls() {
     loginWithLineworks(address: string) {
       saveLineworksAddress(address)
       setDeskLoginFlag(true)
-      window.location.href = lineworksLoginUrl(config.public.authWorkerUrl as string, window.location.origin, address, 'tenko_desk', null, true)
+      window.location.href = lineworksLoginUrl(config.public.authWorkerUrl as string, window.location.origin, address, 'tenko_desk', null, 'tenko_desk')
     },
     /** 保つのをやめる */
     end() {

@@ -65,7 +65,7 @@ export type ExtensionOutcome = { kind: 'reply', reply: unknown } | { kind: 'abse
 
 /**
  * 拡張に送って返事を待つ。返事が無いとき、拡張が動いていないのか時間切れなのかを分けて返す。
- * 送り先は既定で alc-cam。別の拡張 (スマホの近さ ble-presence-pc 等) へは `extensionId` で
+ * 送り先は既定で alc-cam。別の拡張 (スマホでログインの ble-presence-pc 等) へは `extensionId` で
  */
 export function askExtension(message: unknown, timeoutMs = EXTENSION_REPLY_TIMEOUT_MS, extensionId = ALC_CAM_EXTENSION_ID): Promise<ExtensionOutcome> {
   const send = extensionSendMessage()

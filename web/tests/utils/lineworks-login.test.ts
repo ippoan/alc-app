@@ -28,6 +28,13 @@ describe('lineworksLoginUrl', () => {
     )
   })
 
+  it('★ keep を渡したときだけ、覚えさせるログインの種類を付ける', () => {
+    const url = (keep?: 'tenko_desk' | 'bt_phone') => new URL(lineworksLoginUrl('', 'https://alc.example.test', 'example.test', 'manager', null, keep))
+    expect(url().searchParams.has('keep')).toBe(false)
+    expect(url('tenko_desk').searchParams.get('keep')).toBe('tenko_desk')
+    expect(url('bt_phone').searchParams.get('keep')).toBe('bt_phone')
+  })
+
   it('auth-worker の URL が未設定なら本番の auth-worker を使う', () => {
     expect(lineworksLoginUrl('', 'https://alc.example.test', 'example.test', 'general'))
       .toMatch(/^https:\/\/auth\.ippoan\.org\/oauth\/lineworks\/redirect\?address=example\.test&redirect_uri=/)

@@ -687,5 +687,9 @@ path = "app/utils/manager-roster.ts"
 branches = true
 
 [[files]]
-path = "app/utils/ble-presence.ts"
+path = "app/utils/bt-login.ts"
+branches = true
+
+[[files]]
+path = "app/composables/useBtLogin.ts"
 branches = true

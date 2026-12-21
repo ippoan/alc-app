@@ -64,6 +64,20 @@ mockNuxtImport('useAuth', () => () => ({
   logoutInPlace: logoutInPlaceMock,
 }))
 
+// スマホでログイン (見張りの中身は useBtLogin.test.ts)。既定は設定の無い PC
+const bt = {
+  settings: ref<{ phone: { address: string, name: string } | null }>({ phone: null }),
+  keptUntil: ref<number | null>(null),
+  checking: ref(false),
+  message: ref<string | null>(null),
+  extensionAbsent: ref(false),
+  expired: ref(false),
+  resume: vi.fn(async () => {}),
+  pause: vi.fn(),
+  setGatePassed: vi.fn(),
+}
+mockNuxtImport('useBtLoginControls', () => () => bt)
+
 // 控えた運行管理者の ID。setManagerId は実物と同じく書き換える (前の ID を消したかを見るため)
 const managerAuth = vi.hoisted(() => ({ id: null as unknown as import('vue').Ref<string | null> }))
 const setManagerIdMock = vi.fn((id: string | null) => { managerAuth.id.value = id })
@@ -900,6 +914,117 @@ describe('RoleAuthGate — 運行管理者は LINE WORKS ログインでも入�
     resolve({ employee: null })
     await settle(wrapper)
     expect(wrapper.find('[data-testid="lineworks-address"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('RoleAuthGate — スマホでログイン (Refs ippoan/alc-app#1228)', () => {
+  const linked = { id: 'emp-test-bt', name: 'テスト管理', role: ['manager'] }
+  const card = '[data-testid="bt-login"]'
+  const start = '[data-testid="bt-login-start"]'
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    bt.settings.value = { phone: { address: 'AA:BB:CC:00:11:22', name: 'テストの携帯' } }
+  })
+  afterEach(() => {
+    bt.settings.value = { phone: null }
+    bt.keptUntil.value = null
+    bt.checking.value = false
+    bt.message.value = null
+    bt.extensionAbsent.value = false
+    bt.expired.value = false
+  })
+
+  it('★ 設定が無い・拡張が無い PC と、システム管理者の入口には何も出さない', async () => {
+    const admin = await mountGate('admin')
+    expect(admin.find(card).exists()).toBe(false)
+    expect(bt.setGatePassed).not.toHaveBeenCalled()
+    admin.unmount()
+    const wrapper = await mountGate('manager')
+    expect(wrapper.find(card).exists()).toBe(true)
+    bt.extensionAbsent.value = true
+    await settle(wrapper)
+    expect(wrapper.find(card).exists()).toBe(false)
+    bt.extensionAbsent.value = false
+    bt.settings.value = { phone: null }
+    await settle(wrapper)
+    expect(wrapper.find(card).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([[true, 'bt_phone'], [false, null]])('★ 期限切れ (%s) のときだけ、LINE WORKS ログインで覚え直す', async (expired, keep) => {
+    bt.expired.value = expired
+    bt.message.value = '期限が切れました'
+    const original = window.location
+    const loc = { href: '', origin: 'https://alc.example.test' }
+    Object.defineProperty(window, 'location', { configurable: true, value: loc })
+    try {
+      const wrapper = await mountGate('manager')
+      expect(wrapper.find(start).exists()).toBe(!expired)
+      await wrapper.find('[data-testid="lineworks-address"]').setValue('example.test')
+      await wrapper.find('[data-testid="lineworks-login-button"]').trigger('click')
+      expect(new URL(loc.href).searchParams.get('keep')).toBe(keep)
+      wrapper.unmount()
+    }
+    finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original })
+      localStorage.removeItem('alc:lineworks-address')
+    }
+  })
+
+  it('★ 確認中は「携帯を確認しています」、済んだら理由と「スマホで入る」', async () => {
+    bt.checking.value = true
+    const wrapper = await mountGate('manager')
+    expect(wrapper.find(card).text()).toBe('携帯を確認しています')
+    bt.checking.value = false
+    bt.message.value = '携帯が応答しませんでした'
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="bt-login-message"]').text()).toBe('携帯が応答しませんでした')
+    await wrapper.find(start).trigger('click')
+    expect(bt.resume).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('★ ログインが入ったら LINE WORKS と同じ道で通し、切れたら入口に戻す (手動のログアウト扱いにはしない)', async () => {
+    getMyLinkedEmployeeMock.mockResolvedValueOnce({ employee: linked })
+    const wrapper = await mountGate('manager')
+    expect(bt.setGatePassed).toHaveBeenLastCalledWith(false)
+    auth.user.value = { id: 'owner' }
+    auth.loggedIn.value = true
+    await settle(wrapper)
+    expect(wrapper.text()).toContain('テスト管理 (運行管理者) としてログイン中')
+    expect(bt.setGatePassed).toHaveBeenLastCalledWith(true)
+    auth.user.value = null
+    auth.loggedIn.value = false
+    await settle(wrapper)
+    expect(wrapper.text()).toContain('運行管理者認証')
+    expect(bt.setGatePassed).toHaveBeenLastCalledWith(false)
+    expect(bt.pause).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('★ 「ログアウト」を押したら、自動で入り直さないように止める', async () => {
+    getMyLinkedEmployeeMock.mockResolvedValueOnce({ employee: linked })
+    auth.loggedIn.value = true
+    const wrapper = await mountGate('manager')
+    await settle(wrapper)
+    await wrapper.findAll('button').find(b => b.text() === 'ログアウト')!.trigger('click')
+    expect(bt.pause).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('携帯で入っているのに社員を引けなかったときは、押すと引き直す', async () => {
+    bt.keptUntil.value = Date.now()
+    getMyLinkedEmployeeMock.mockRejectedValueOnce(new Error(AUTH_FAILED)).mockResolvedValueOnce({ employee: linked })
+    auth.loggedIn.value = true
+    const wrapper = await mountGate('manager')
+    await settle(wrapper)
+    expect(wrapper.text()).toContain(AUTH_FAILED)
+    await wrapper.find(start).trigger('click')
+    await settle(wrapper)
+    expect(bt.resume).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('としてログイン中')
     wrapper.unmount()
   })
 })

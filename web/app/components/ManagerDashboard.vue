@@ -56,8 +56,8 @@ const tabs: { key: TabKey, label: string }[] = [
   { key: 'alert_mail', label: '通知メール' },
   // 名前の無い着信の LINE WORKS の知らせの宛先 (鍵は通知メールと同じ)
   { key: 'lineworks_notice', label: 'LINE WORKS 通知' },
-  // この PC の近くに本人のスマホがあるかを BLE の電波の強さで確かめる (試作。拡張 ble-presence-pc が要る。Refs ippoan/alc-app#1228)
-  { key: 'ble_presence', label: 'スマホの近さ (試作)' },
+  // ペアリング済みの携帯が Bluetooth の呼び出しに応答する間だけログインを保つ設定 (拡張 ble-presence-pc が要る。Refs ippoan/alc-app#1228)
+  { key: 'ble_presence', label: 'スマホでログイン' },
   // IT点呼 の手順書 (印刷用)。常に出す
   { key: 'it_guide', label: 'IT点呼 の手順' },
 ]
@@ -219,7 +219,7 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
 
       <LineworksNoticeManager v-if="activeTab === 'lineworks_notice'" scope="manager-device" class="w-full max-w-3xl mx-auto" />
 
-      <BlePresenceTab v-if="activeTab === 'ble_presence'" />
+      <BtLoginTab v-if="activeTab === 'ble_presence'" />
     </div>
   </div>
 </template>
