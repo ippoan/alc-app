@@ -425,14 +425,16 @@ describe('点呼者の時間帯', () => {
     expect(surname(name)).toBe(want)
   })
 
-  it('★ 1 つ目は 0 時から、次は前の時間帯の終わりから、終わりの時刻まで (空なら 24 時まで)。「入れる」で名前が在るときだけ', () => {
+  it('★ 1 つ目は 0 時から、次は前の時間帯の終わりから、終わりの時刻まで (空と最後は 24 時まで)。「入れる」で名前が在るときだけ', () => {
     const slots = [{ on: true, end: '08:00', name: '夜' }, { on: true, end: '12:00', name: '昼' }, { on: false, end: '18:00', name: '外' }, { on: true, end: '', name: '夕' }]
     expect(slotStarts(slots)).toEqual(['00:00', '08:00', '12:00', '18:00'])
     expect(['00:00', '07:59', '08:00', '11:59', '12:00', '18:00', '23:59'].map(t => managerAt(slots, t))).toEqual(['夜', '夜', '昼', '昼', '', '夕', '夕'])
     // 使っていない時間帯 (時刻も名前も無い) は飛ばし、終わりの後は誰も入れない
-    const gap = [{ on: false, end: '', name: '' }, { on: true, end: '06:00', name: '早' }, { on: false, end: '', name: '残' }]
-    expect(slotStarts(gap)).toEqual(['00:00', '00:00', '06:00'])
+    const gap = [{ on: false, end: '', name: '' }, { on: true, end: '', name: '' }, { on: true, end: '06:00', name: '早' }, { on: false, end: '', name: '残' }]
+    expect(slotStarts(gap)).toEqual(['00:00', '00:00', '00:00', '06:00'])
     expect(['05:59', '06:00'].map(t => managerAt(gap, t))).toEqual(['早', ''])
+    // 最後の時間帯は、覚えた終わりの時刻によらず 24 時まで
+    expect(['05:59', '09:00', '23:59'].map(t => managerAt([{ on: true, end: '06:00', name: '早' }, { on: true, end: '09:00', name: '遅' }], t))).toEqual(['早', '遅', '遅'])
     expect(managerAt([{ on: true, end: '06:00', name: '' }], '05:00')).toBe('')
     expect(managerAt([], '07:00')).toBe('')
   })

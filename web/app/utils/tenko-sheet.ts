@@ -142,7 +142,7 @@ const MANAGER_SLOTS_KEY = 'tenko-sheet-manager-slots'
 export const MANAGER_SLOT_COUNT = 4
 
 /**
- * 時間帯 1 つ。前の時間帯の終わり (1 つ目は 0 時) から `end` (日本時間 `HH:mm`) まで。`end` が空なら 24 時まで。
+ * 時間帯 1 つ。前の時間帯の終わり (1 つ目は 0 時) から `end` (日本時間 `HH:mm`) まで。`end` が空なら 24 時まで (最後の時間帯は必ず 24 時まで)。
  * `on` で `name` (苗字) が在るときだけ埋める
  */
 export interface ManagerSlot { on: boolean, end: string, name: string }
@@ -181,11 +181,13 @@ export function slotStarts(slots: readonly ManagerSlot[]): string[] {
 
 /**
  * 時刻 (`HH:mm`) の点呼者。上から順に、始まり (`slotStarts`) 以後で終わり (空なら 24 時) より前の、使っている時間帯。
+ * 最後の時間帯は終わりの時刻によらず 24 時まで (どの時刻も、どれかの時間帯に入る)。
  * その時間帯が `on` で名前が在るときだけ、無ければ空
  */
 export function managerAt(slots: readonly ManagerSlot[], time: string): string {
   const starts = slotStarts(slots)
-  const slot = slots.find((s, i) => !unused(s) && starts[i]! <= time && time < (isClock(s.end) ? s.end : '24:00'))
+  const last = slots.length - 1
+  const slot = slots.find((s, i) => i === last || (!unused(s) && starts[i]! <= time && time < (isClock(s.end) ? s.end : '24:00')))
   return slot?.on && slot.name ? slot.name : ''
 }
 
