@@ -30,6 +30,8 @@ const inputs = reactive<Record<string, string>>({})
 const sidesInputs = reactive<Record<string, PrinterSides>>({})
 /** 用紙に合わせて縮小する (端末 ID → 値) */
 const fitInputs = reactive<Record<string, boolean>>({})
+/** 自動印刷 (端末 ID → 値) */
+const autoInputs = reactive<Record<string, boolean>>({})
 const rowMessage = reactive<Record<string, { ok: boolean, text: string }>>({})
 const saving = ref<string | null>(null)
 const loading = ref(false)
@@ -112,6 +114,7 @@ async function load() {
       inputs[d.device_id] = d.printer ?? ''
       sidesInputs[d.device_id] = d.sides
       fitInputs[d.device_id] = d.fit
+      autoInputs[d.device_id] = d.auto
     }
   }
   catch (e) {
@@ -131,10 +134,12 @@ async function save(d: DevicePrinter) {
   try {
     const sides = sidesInputs[d.device_id]!
     const fit = fitInputs[d.device_id]!
-    await saveDevicePrinter(d.device_id, printer, sides, fit)
+    const auto = autoInputs[d.device_id]!
+    await saveDevicePrinter(d.device_id, printer, sides, fit, auto)
     d.printer = printer
     d.sides = sides
     d.fit = fit
+    d.auto = auto
     inputs[d.device_id] = printer ?? ''
     rowMessage[d.device_id] = { ok: true, text: printer ? '保存しました' : 'プリンターを外しました' }
   }
@@ -158,7 +163,7 @@ onMounted(reload)
     </div>
     <p class="text-sm text-gray-600">
       通常点呼の画面の「日報」「ETC」ボタンで印刷するプリンターを、点呼端末ごとに入れます。
-      プリンターの IP アドレス (例: 192.168.1.20)・片面・両面・用紙に合わせて縮小するかを選んで「保存」を押してください。IP アドレスを空にして保存すると外れます。
+      プリンターの IP アドレス (例: 192.168.1.20)・片面・両面・用紙に合わせて縮小するか・自動で印刷するかを選んで「保存」を押してください。IP アドレスを空にして保存すると外れます。
     </p>
 
     <p v-if="loadError" class="text-sm text-red-600" role="alert" data-testid="device-printers-error">{{ loadError }}</p>
@@ -205,6 +210,7 @@ onMounted(reload)
             <th class="px-2 py-1">プリンターの IP アドレス</th>
             <th class="px-2 py-1">片面・両面</th>
             <th class="px-2 py-1">用紙に合わせて縮小</th>
+            <th class="px-2 py-1" title="通常点呼の画面で、新しく読み取った運行を自動で印刷します">自動印刷</th>
             <th class="px-2 py-1" />
           </tr>
         </thead>
@@ -239,6 +245,12 @@ onMounted(reload)
               <label class="inline-flex items-center gap-1">
                 <input v-model="fitInputs[d.device_id]" type="checkbox" data-testid="device-printers-fit">
                 縮小する
+              </label>
+            </td>
+            <td class="px-2 py-1">
+              <label class="inline-flex items-center gap-1">
+                <input v-model="autoInputs[d.device_id]" type="checkbox" data-testid="device-printers-auto">
+                自動で印刷
               </label>
             </td>
             <td class="px-2 py-1">
