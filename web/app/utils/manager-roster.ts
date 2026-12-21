@@ -53,20 +53,63 @@ export function rosterChunks(from: string, to: string): [string, string][] {
 export function mergeRosters(parts: readonly ManagerRoster[]): ManagerRoster {
   const groups = new Map(parts.flatMap(p => p.groups).map(g => [g.id, g]))
   const shifts = new Map(parts.flatMap(p => p.shifts).map(s => [s.id, s]))
-  return { groups: [...groups.values()], shifts: [...shifts.values()], entries: parts.flatMap(p => p.entries) }
+  return { groups: [...groups.values()], shifts: [...shifts.values()], days: parts.flatMap(p => p.days), entries: parts.flatMap(p => p.entries) }
+}
+
+/** その日のグループ (日のグループの行)。undefined = グループ未定 */
+export function dayGroupId(roster: Pick<ManagerRoster, 'days'>, date: string): string | undefined {
+  return roster.days.find(d => d.date === date)?.group_id
 }
 
 /**
- * その日のグループ (勤務割の行が指すシフトのグループ。1 日の勤務割は 1 グループに収まる)。
- * null = グループなしのシフトだけ / undefined = 勤務割が無い (未定)
+ * 日のグループを `groupId` (null = 未定に戻す) にすると消える勤務割 (読み込み済みの分)。
+ * グループを替えるとほかのグループ (グループなしも) のシフトの行が、未定に戻すとグループ付きのシフトの行が消える
  */
-export function dayGroupId(roster: Pick<ManagerRoster, 'shifts' | 'entries'>, date: string): string | null | undefined {
-  const byId = new Map(roster.shifts.map(s => [s.id, s]))
-  for (const e of roster.entries) {
-    const s = e.date === date ? byId.get(e.shift_id) : undefined
-    if (s) return s.group_id
+export function rosterLoss(roster: Pick<ManagerRoster, 'shifts' | 'entries'>, dates: readonly string[], groupId: string | null): { days: number, entries: number } {
+  const groupOf = new Map(roster.shifts.map(s => [s.id, s.group_id]))
+  const lost = roster.entries.filter((e) => {
+    if (!dates.includes(e.date)) return false
+    const g = groupOf.get(e.shift_id)
+    return groupId === null ? g != null : g !== groupId
+  })
+  return { days: new Set(lost.map(e => e.date)).size, entries: lost.length }
+}
+
+/** 「人から」で、その日にシフトを入れられない理由 (`''` = 入れられる)。グループ未定の日と、ほかのグループの日は入れられない */
+export function personDayBlock(roster: Pick<ManagerRoster, 'days' | 'groups'>, date: string, shift: Pick<ManagerShift, 'group_id'>): string {
+  const g = dayGroupId(roster, date)
+  if (g === undefined) return 'グループ未定'
+  if (g === shift.group_id) return ''
+  const name = roster.groups.find(x => x.id === g)?.name
+  return name ? `${name}の日` : 'ほかのグループの日'
+}
+
+/** 「人から」の保存の中身。押した日のうち、その人がもうそのシフトに入っている日は外し、ほかは入れる (別の人が入っていれば上書き) */
+export function personPlan(roster: Pick<ManagerRoster, 'entries'>, employeeId: string, shiftId: string, dates: readonly string[]): { add: string[], remove: string[], overwrite: number } {
+  const add: string[] = []
+  const remove: string[] = []
+  let overwrite = 0
+  for (const d of [...dates].sort()) {
+    const e = roster.entries.find(x => x.date === d && x.shift_id === shiftId)
+    if (e?.employee_id === employeeId) {
+      remove.push(d)
+      continue
+    }
+    add.push(d)
+    if (e) overwrite++
   }
-  return undefined
+  return { add, remove, overwrite }
+}
+
+/** 曜日 (月曜 = 0 … 日曜 = 6) */
+export const weekdayIndex = (date: string) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7
+
+/** 月 (`YYYY-MM`) の、曜日 (月曜 = 0) が `days` のどれかに当たる日 */
+export function monthDatesOn(month: string, days: readonly number[]): string[] {
+  const { from, to } = monthRange(month)
+  const out: string[] = []
+  for (let d = from; d <= to; d = shiftJstDate(d, 1)) if (days.includes(weekdayIndex(d))) out.push(d)
+  return out
 }
 
 /** 月 (`YYYY-MM`) の初日と末日 */
@@ -84,7 +127,7 @@ export function shiftMonth(month: string, n: number): string {
 /** 月曜始まりの週の格子。月の外の日は null */
 export function monthWeeks(month: string): (string | null)[][] {
   const { from, to } = monthRange(month)
-  const lead = (new Date(`${from}T00:00:00Z`).getUTCDay() + 6) % 7
+  const lead = weekdayIndex(from)
   const days: (string | null)[] = Array.from({ length: lead }, () => null)
   for (let d = from; d <= to; d = shiftJstDate(d, 1)) days.push(d)
   while (days.length % 7) days.push(null)

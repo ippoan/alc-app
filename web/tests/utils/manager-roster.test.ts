@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ManagerRoster, ManagerRosterEntry, ManagerShift } from '~/types'
-import { dayGroupId, isOvernight, managerOnDuty, mergeRosters, monthRange, monthWeeks, rosterChunks, shiftMonth } from '~/utils/manager-roster'
+import { dayGroupId, isOvernight, managerOnDuty, mergeRosters, monthDatesOn, monthRange, monthWeeks, personDayBlock, personPlan, rosterChunks, rosterLoss, shiftMonth, weekdayIndex } from '~/utils/manager-roster'
 
 const shift = (id: string, start: string, end: string, sort_order = 1, deleted = false): ManagerShift =>
   ({ id, office_id: 'o1', group_id: null, name: id, start, end, sort_order, deleted })
@@ -58,15 +58,39 @@ describe('点呼の時刻の運行管理者', () => {
 })
 
 describe('日のグループ', () => {
-  it('★ その日の勤務割が指すシフトのグループ。グループなしのシフトだけなら null、勤務割が無い (知らないシフトだけも) なら undefined', () => {
-    const roster = {
-      shifts: [{ ...shift('A', '08:00', '17:00'), group_id: 'g1' }, shift('N', '08:00', '17:00')],
-      entries: [entry('2026-12-01', 'X', 'x'), entry('2026-12-01', 'A', 'a'), entry('2026-12-02', 'N', 'n'), entry('2026-12-03', 'X', 'x')],
-    }
+  const g1 = { id: 'g1', office_id: 'o1', name: '平日', sort_order: 1 }
+  const roster = {
+    groups: [g1],
+    days: [{ date: '2026-12-01', group_id: 'g1' }, { date: '2026-12-02', group_id: 'gx' }],
+    shifts: [{ ...shift('A', '08:00', '17:00'), group_id: 'g1' }, { ...shift('E', '09:00', '18:00'), group_id: 'g2' }, shift('N', '08:00', '17:00')],
+    entries: [
+      entry('2026-12-01', 'A', 'a'), entry('2026-12-01', 'E', 'e'), entry('2026-12-01', 'N', 'n'), entry('2026-12-01', 'X', 'x'),
+      entry('2026-12-02', 'A', 'a'), entry('2026-12-03', 'N', 'n'), entry('2026-12-04', 'E', 'e'),
+    ],
+  }
+  it('★ 日のグループの行から引く (勤務割からは推定しない)。行が無い日は undefined (未定)', () => {
     expect(dayGroupId(roster, '2026-12-01')).toBe('g1')
-    expect(dayGroupId(roster, '2026-12-02')).toBeNull()
     expect(dayGroupId(roster, '2026-12-03')).toBeUndefined()
-    expect(dayGroupId(roster, '2026-12-04')).toBeUndefined()
+  })
+  it('★ グループを替えると消えるのは、選んだ日のほかのグループ・グループなし・知らないシフトの行', () => {
+    expect(rosterLoss(roster, ['2026-12-01', '2026-12-02'], 'g1')).toEqual({ days: 1, entries: 3 })
+    expect(rosterLoss(roster, ['2026-12-01', '2026-12-04'], 'g2')).toEqual({ days: 1, entries: 3 })
+    expect(rosterLoss(roster, ['2026-12-05'], 'g1')).toEqual({ days: 0, entries: 0 })
+  })
+  it('★ 未定に戻すと消えるのは、グループ付きのシフトの行 (グループなし・知らないシフトは残る)', () => {
+    expect(rosterLoss(roster, ['2026-12-01', '2026-12-03', '2026-12-04'], null)).toEqual({ days: 2, entries: 3 })
+  })
+  it('★ 人からで押せないのは、未定の日と、ほかのグループの日 (名前の分からないグループも)', () => {
+    expect(personDayBlock(roster, '2026-12-01', { group_id: 'g1' })).toBe('')
+    expect(personDayBlock(roster, '2026-12-03', { group_id: 'g1' })).toBe('グループ未定')
+    expect(personDayBlock(roster, '2026-12-01', { group_id: 'g2' })).toBe('平日の日')
+    expect(personDayBlock(roster, '2026-12-02', { group_id: 'g1' })).toBe('ほかのグループの日')
+  })
+  it('★ 人からの保存の中身: その人が入っている日は外し、ほかは入れる (別の人が入っていれば上書き)。日は早い順', () => {
+    const r = { entries: [entry('2026-12-01', 'A', 'm1'), entry('2026-12-02', 'A', 'm2'), entry('2026-12-03', 'B', 'm1')] }
+    expect(personPlan(r, 'e-m1', 'A', ['2026-12-03', '2026-12-02', '2026-12-01', '2026-12-04'])).toEqual({
+      add: ['2026-12-02', '2026-12-03', '2026-12-04'], remove: ['2026-12-01'], overwrite: 1,
+    })
   })
 })
 
@@ -79,8 +103,12 @@ describe('読む範囲とカレンダー', () => {
   it('分けて読んだ勤務割を 1 つにする (グループ・シフトは同じ id を 1 つ)', () => {
     const a = shift('A', '08:00', '17:00')
     const g = { id: 'g1', office_id: 'o1', name: '平日', sort_order: 1, deleted: false }
-    const m = mergeRosters([{ groups: [g], shifts: [a], entries: [entry('2026-12-01', 'A', 'x')] }, { groups: [g], shifts: [a], entries: [entry('2026-12-02', 'A', 'y')] }])
+    const m = mergeRosters([
+      { groups: [g], shifts: [a], days: [{ date: '2026-12-01', group_id: 'g1' }], entries: [entry('2026-12-01', 'A', 'x')] },
+      { groups: [g], shifts: [a], days: [{ date: '2026-12-02', group_id: 'g1' }], entries: [entry('2026-12-02', 'A', 'y')] },
+    ])
     expect(m.groups).toEqual([g])
+    expect(m.days.map(d => d.date)).toEqual(['2026-12-01', '2026-12-02'])
     expect(m.shifts).toEqual([a])
     expect(m.entries.map(e => e.date)).toEqual(['2026-12-01', '2026-12-02'])
   })
@@ -97,5 +125,10 @@ describe('読む範囲とカレンダー', () => {
     expect(w[4]).toEqual(['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', null, null, null])
     // 2026-06-01 は月曜
     expect(monthWeeks('2026-06')[0]![0]).toBe('2026-06-01')
+  })
+  it('★ 曜日 (月曜 = 0) と、月の中のその曜日の日', () => {
+    expect([weekdayIndex('2026-12-07'), weekdayIndex('2026-12-13')]).toEqual([0, 6])
+    expect(monthDatesOn('2026-12', [5, 6])).toEqual(['2026-12-05', '2026-12-06', '2026-12-12', '2026-12-13', '2026-12-19', '2026-12-20', '2026-12-26', '2026-12-27'])
+    expect(monthDatesOn('2026-12', [0])).toEqual(['2026-12-07', '2026-12-14', '2026-12-21', '2026-12-28'])
   })
 })

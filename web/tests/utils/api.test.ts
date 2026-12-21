@@ -4375,6 +4375,7 @@ describe.skipIf(isLive)('点呼の営業所', () => {
       [() => getManagerRoster('o1', '2026-12-01', '2026-12-31'), 'manager-roster?office_id=o1&from=2026-12-01&to=2026-12-31', undefined, undefined],
       [() => saveManagerRoster({ office_id: 'o1', group_id: 'g1', dates: ['2026-12-01'], entries: [{ shift_id: 's1', employee_id: null }] }), 'manager-roster', 'PUT', { office_id: 'o1', group_id: 'g1', dates: ['2026-12-01'], entries: [{ shift_id: 's1', employee_id: null }] }],
       [() => saveManagerRoster({ office_id: 'o1', group_id: null, dates: ['2026-12-01'], entries: [] }), 'manager-roster', 'PUT', { office_id: 'o1', group_id: null, dates: ['2026-12-01'], entries: [] }],
+      [() => saveManagerRoster({ office_id: 'o1', dates: ['2026-12-01'], entries: [{ shift_id: 's1', employee_id: 'm1' }] }), 'manager-roster', 'PUT', { office_id: 'o1', dates: ['2026-12-01'], entries: [{ shift_id: 's1', employee_id: 'm1' }] }],
     ]
     for (const [send, path, method, body] of cases) {
       mockFetch.mockReset()

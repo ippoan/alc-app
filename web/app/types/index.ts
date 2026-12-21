@@ -1941,11 +1941,20 @@ export interface ManagerRosterEntry {
   short_name: string | null
 }
 
+/** 日のグループ (1 営業所 1 日 1 グループ。行が無い日 = グループ未定) */
+export interface ManagerRosterDay {
+  /** 日本時間 `YYYY-MM-DD` */
+  date: string
+  group_id: string
+}
+
 /** 営業所の、期間の勤務割 (シフトは削除済みも含む) */
 export interface ManagerRoster {
-  /** 削除済みも含む */
+  /** 削除済みも含む (日が指す削除済みのグループも返る) */
   groups: ManagerShiftGroup[]
   shifts: ManagerShift[]
+  /** 日のグループ。行が無い日はグループ未定 */
+  days: ManagerRosterDay[]
   entries: ManagerRosterEntry[]
 }
 
