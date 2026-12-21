@@ -468,6 +468,22 @@ export function splitOperations<T extends TimedEntry>(list: readonly T[]): T[][]
   return groups
 }
 
+/**
+ * 画面の行ごとの電話・測定 (Excel と同じ分け方)。同じ車番の行に、上の行から運行を 1 つずつ。
+ * 行より運行が多ければ、残りはその車番の最後の行に出す (Excel では行を挿入する)。
+ * 終業＋次の始業の 1 件は、印を 1 つに絞った写しで 2 つの行に出る
+ */
+export function rowOperations<T extends TimedEntry>(rows: readonly TenkoSheetRow[], byKey: ReadonlyMap<string, readonly T[]>): Map<number, T[]> {
+  const byVehicle = new Map<string, TenkoSheetRow[]>()
+  for (const r of rows) byVehicle.set(r.key, [...byVehicle.get(r.key) ?? [], r])
+  const lists = new Map<number, T[]>()
+  for (const [key, same] of byVehicle) {
+    const groups = splitOperations(byKey.get(key) ?? [])
+    same.forEach((r, i) => lists.set(r.row, i === same.length - 1 ? groups.slice(i).flat() : groups[i] ?? []))
+  }
+  return lists
+}
+
 /** 写しの 1 行と、そこに入れる電話・測定。`copyOf` は挿入した行 (元にした行の番号) */
 interface PlannedRow { row: number, list: TimedEntry[], copyOf?: number }
 
