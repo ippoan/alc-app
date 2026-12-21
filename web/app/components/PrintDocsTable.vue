@@ -14,15 +14,17 @@
  * - 一覧のうち、読取から {@link AUTO_PRINT_WITHIN_MS} 以内で、まだ刷っていない (運行, 種類) を読取の古い順に 1 件ずつ刷る
  *   (画面を閉じていた間の分も、開いたときに刷る)
  * - 刷った・諦めたものは localStorage に覚え (2 日)、画面の読み込み直し・期間の切り替えでも二重に刷らない。
- *   二重印刷を防ぐのはこの覚えだけ。失敗は 1 回だけ次の読み直しで刷り直し、それも失敗したら覚えて止める
+ *   二重印刷を防ぐのはこの覚えだけ。失敗は 1 回だけ次の読み直しで刷り直し、それも失敗したら覚えて止め、
+ *   機器故障の記録 (`printer_error`。通知メールの「機器故障」の宛先へ届く) に止まった段と宛先を残す
  */
 import { getDeviceVehicles, listRecentPrintDocs, getDevicePrinter } from '~/utils/api'
 import {
   AUTO_PRINT_WITHIN_MS, filterPrintDocs, loadAutoPrinted, normalizeRegistrationNumber, parseRangeHours, printDocKey, PRINT_DOC_LABELS,
-  PRINT_DOCS_RANGE_HOURS, PRINT_DOCS_RANGE_KEY, rememberAutoPrinted,
+  PRINT_DOCS_RANGE_HOURS, PRINT_DOCS_RANGE_KEY, PRINT_STAGE_LABELS, printOutcomeText, rememberAutoPrinted,
   type PrintDoc, type PrintDocKind,
 } from '~/utils/print-docs'
-import { sendPrintDoc } from '~/utils/print-send'
+import { attemptPrintDoc, sendPrintDoc } from '~/utils/print-send'
+import { reportFailure } from '~/utils/equipment-failure-report'
 import { lastDeviceId } from '~/utils/token-selection'
 
 /** 一覧を読み直す間隔 */
@@ -86,12 +88,18 @@ async function autoPrint(seq: number) {
     for (const { d, kind, key } of jobs) {
       if (!alive) return
       sending.value = key
-      const r = await sendPrintDoc(async () => target, d, kind)
+      const { target: to, outcome } = await attemptPrintDoc(async () => target, d, kind)
       sending.value = AUTO_BUSY
-      results[d.unko_no] = r.ok ? { ok: true, text: `自動で印刷しました (${target.printer})` } : r
-      if (r.ok || retryOnce.has(key)) {
+      results[d.unko_no] = outcome.ok
+        ? { ok: true, text: `自動で印刷しました (${target.printer})` }
+        : { ok: false, text: printOutcomeText(to, outcome) }
+      if (outcome.ok || retryOnce.has(key)) {
         retryOnce.delete(key)
         rememberAutoPrinted(key)
+        // 刷り直しても失敗して止めた: 機器故障として残す (同じ失敗は同じ文言 = 運行・時刻・生の理由を入れない)
+        if (!outcome.ok) {
+          reportFailure({ type: 'printer_error', description: `自動印刷に失敗しました (${PRINT_STAGE_LABELS[outcome.stage]})`, device: `プリンター ${target.printer}` })
+        }
       }
       else {
         retryOnce.add(key)

@@ -28,6 +28,7 @@ export type KioskFailureType =
   | 'kiosk_offline'
   | 'database_sync_error'
   | 'photo_storage_error'
+  | 'printer_error'
 
 /** 同じ失敗を再度送るまでの間隔 */
 export const DEDUP_WINDOW_MS = 5 * 60 * 1000
