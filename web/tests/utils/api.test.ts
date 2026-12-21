@@ -160,7 +160,7 @@ import {
   getTenkoOfficesForSeat,
   recordSeatManagerChange,
   listPhoneCalls, putPhoneCall, sendPhoneHistory, relinkPhoneCalls, savePhoneCall, deletePhoneCall, setPhoneName, getPhoneCallOwner, linkPhoneCallOwner,
-  cleanPhoneNumber, listPhoneCallPositions, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry, listOfficeShortNames, saveOfficeShortName, listManagerShortNames, saveManagerShortName, lookupMeasurementMarks, saveMeasurementMark,
+  cleanPhoneNumber, listPhoneCallPositions, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry, listOfficeShortNames, saveOfficeShortName, listManagerShortNames, saveManagerShortName, listManagerShifts, saveManagerShift, deleteManagerShift, getManagerRoster, saveManagerRoster, lookupMeasurementMarks, saveMeasurementMark,
   listSeatManagerChanges,
   createTenkoOffice,
   updateTenkoOffice,
@@ -4365,6 +4365,12 @@ describe.skipIf(isLive)('点呼の営業所', () => {
       [() => saveOfficeShortName({ source: 'ichiban_dept', code: '001' }, '本'), 'office-short-names', 'PUT', { source: 'ichiban_dept', code: '001', short_name: '本' }],
       [() => listManagerShortNames(), 'manager-short-names', undefined, undefined],
       [() => saveManagerShortName('e1', '本'), 'manager-short-names', 'PUT', { employee_id: 'e1', short_name: '本' }],
+      [() => listManagerShifts(), 'manager-shifts', undefined, undefined],
+      [() => saveManagerShift({ office_id: 'o1', name: 'A', start: '08:00', end: '17:00' }), 'manager-shifts', 'POST', { office_id: 'o1', name: 'A', start: '08:00', end: '17:00' }],
+      [() => saveManagerShift({ office_id: 'o1', name: 'B', start: '17:00', end: '08:00', sort_order: 2 }, 's1'), 'manager-shifts/s1', 'PUT', { office_id: 'o1', name: 'B', start: '17:00', end: '08:00', sort_order: 2 }],
+      [() => deleteManagerShift('s1'), 'manager-shifts/s1', 'DELETE', undefined],
+      [() => getManagerRoster('o1', '2026-12-01', '2026-12-31'), 'manager-roster?office_id=o1&from=2026-12-01&to=2026-12-31', undefined, undefined],
+      [() => saveManagerRoster({ office_id: 'o1', dates: ['2026-12-01'], entries: [{ shift_id: 's1', employee_id: null }] }), 'manager-roster', 'PUT', { office_id: 'o1', dates: ['2026-12-01'], entries: [{ shift_id: 's1', employee_id: null }] }],
     ]
     for (const [send, path, method, body] of cases) {
       mockFetch.mockReset()

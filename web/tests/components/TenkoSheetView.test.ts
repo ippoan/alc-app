@@ -12,7 +12,7 @@ import { fakeBook, fakeCall, fakeFile, onVehicle } from '../helpers/tenko-book'
 
 const h = vi.hoisted(() => ({
   list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn(), employees: vi.fn(), offices: vi.fn(), sessions: vi.fn(), lookup: vi.fn(), mark: vi.fn(), legacy: vi.fn(),
-  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), slots: vi.fn(), storeSlots: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(),
+  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(),
 }))
 const changes = ref(0)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
@@ -22,13 +22,13 @@ mockNuxtImport('useLegacyAlcPresence', () => () => legacyPresent)
 vi.mock('~/utils/legacy-alc-read', () => ({ readLegacyAlc: h.legacy }))
 vi.mock('~/utils/api', async o => ({
   ...await o<object>(), listPhoneCalls: h.list, getEmployees: h.employees, listOfficeShortNames: h.offices, listTenkoSessions: h.sessions, lookupMeasurementMarks: h.lookup, saveMeasurementMark: h.mark, savePhoneCall: h.saveCall, listPhoneCallPositions: h.positions,
-  listManagerShortNames: h.managers, saveManagerShortName: h.saveManager,
+  listManagerShortNames: h.managers, saveManagerShortName: h.saveManager, listManagerShifts: h.shifts, getManagerRoster: h.roster,
 }))
 vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: h.save }))
 // ハンドルの代わりは関数を持つので、IndexedDB には入らない
 vi.mock('~/utils/tenko-sheet', async o => ({
   ...await o<object>(), loadSources: h.load, saveSources: h.store, loadPrefecturePlaces: h.places, savePrefecturePlaces: h.storePlaces,
-  loadManagerSlots: h.slots, saveManagerSlots: h.storeSlots,
+  loadManagerSetting: h.setting, saveManagerSetting: h.storeSetting,
 }))
 
 const w = window as unknown as { showDirectoryPicker?: unknown, showOpenFilePicker?: unknown }
@@ -38,6 +38,17 @@ const book = fakeFile('架空.xlsx', fakeBook([
 ]))
 const other = fakeFile('別.xlsx', fakeBook([{ name: '㈱26.12.2', a3: '46358', rows: [[5]] }]))
 const at = (id: string, time: string, extra: Partial<PhoneCall> = {}) => fakeCall(id, `2026-12-01T${time}:00Z`, extra)
+/** 日本時間 8〜12 時は「管理 一郎」(略称なし)、12 時〜翌 8 時は「監」 */
+const ROSTER = {
+  shifts: [
+    { id: 'A', office_id: 'o1', name: 'A', start: '08:00', end: '12:00', sort_order: 1, deleted: false },
+    { id: 'B', office_id: 'o1', name: 'B', start: '12:00', end: '08:00', sort_order: 2, deleted: false },
+  ],
+  entries: [
+    { date: '2026-12-01', shift_id: 'A', employee_id: 'm1', name: '管理 一郎', short_name: null },
+    { date: '2026-12-01', shift_id: 'B', employee_id: 'm2', name: '監督　花子', short_name: '監' },
+  ],
+}
 
 describe('TenkoSheetView', () => {
   let c: Awaited<ReturnType<typeof mountSuspended>>
@@ -75,7 +86,9 @@ describe('TenkoSheetView', () => {
     h.lookup.mockImplementation(async ({ rows }: { rows: unknown[] }) => ({ marks: [], vehicles: rows.map(() => null) }))
     h.legacy.mockResolvedValue(undefined)
     h.places.mockResolvedValue([])
-    h.slots.mockResolvedValue({ on: false, slots: Array.from({ length: 4 }, () => ({ end: '', employee_id: '' })) })
+    h.setting.mockResolvedValue({ on: false, office_id: '' })
+    h.shifts.mockResolvedValue({ offices: [{ id: 'o1', name: '本社', company_name: '架空運輸' }, { id: 'o2', name: '支店', company_name: null }], shifts: [] })
+    h.roster.mockResolvedValue(ROSTER)
     h.managers.mockResolvedValue({ managers: [{ employee_id: 'm1', name: '管理 一郎', short_name: null }, { employee_id: 'm2', name: '監督　花子', short_name: '監' }] })
     w.showDirectoryPicker = vi.fn()
   })
@@ -171,78 +184,91 @@ describe('TenkoSheetView', () => {
     expect(sheet).toContain('<c r="N12" t="inlineStr"><is><t xml:space="preserve">神戸市中央区</t>')
   })
 
-  it('★ 時間帯ごとに終わりの時刻・運行管理者 (人) を選び、その都度覚える。「点呼者を入れる」は表の上に 1 つで、Excel の点呼者には略称、無ければ苗字が入る', async () => {
-    h.slots.mockResolvedValue({ on: true, slots: [{ end: '12:00', employee_id: 'gone' }, ...Array.from({ length: 3 }, () => ({ end: '', employee_id: '' }))] })
-    await mount([book], [at('p', '00:05', { ...onVehicle('1234'), tenko_kinds: ['pre'] }), at('q', '05:00', { ...onVehicle('56'), tenko_kinds: ['pre'] })])
-    expect(all('sheet-manager-slot')).toHaveLength(4)
-    expect(all('sheet-managers-error')).toHaveLength(0)
-    // 「点呼者を入れる」は 1 つだけで、行の中には無い
-    expect(all('sheet-manager-on')).toHaveLength(1)
-    expect(all('sheet-manager-slot').every(row => !row.find('input[type="checkbox"]').exists())).toBe(true)
-    expect((all('sheet-manager-on')[0]!.element as HTMLInputElement).checked).toBe(true)
-    // 覚えた人が一覧に居なければ「一覧にいない人」を出す。表示は略称 (無ければ苗字) と氏名
-    const names = (i: number) => all('sheet-manager-name')[i]!.findAll('option').map(o => o.text())
-    expect([names(0), names(1)]).toEqual([['(選ばない)', '(一覧にいない人)', '管理 (管理 一郎)', '監 (監督　花子)'], ['(選ばない)', '管理 (管理 一郎)', '監 (監督　花子)']])
-    await all('sheet-manager-name')[0]!.setValue('m1')
-    await flushPromises()
-    expect(names(0)).toEqual(['(選ばない)', '管理 (管理 一郎)', '監 (監督　花子)'])
-    expect(texts('sheet-manager-from')).toEqual(['00:00 から', '12:00 から', '12:00 から', '12:00 から'])
-    // 最後の時間帯は 24 時まで (終わりの時刻を選ばせない)
-    expect([all('sheet-manager-end').length, texts('sheet-manager-last')]).toEqual([3, ['24:00 まで']])
-    await all('sheet-manager-end')[1]!.setValue('18:00')
-    await all('sheet-manager-end')[1]!.trigger('change')
-    await flushPromises()
-    expect(texts('sheet-manager-from')).toEqual(['00:00 から', '12:00 から', '18:00 から', '18:00 から'])
-    await all('sheet-manager-name')[1]!.setValue('m2')
-    await flushPromises()
-    expect(h.storeSlots.mock.lastCall![0]).toEqual({ on: true, slots: [{ end: '12:00', employee_id: 'm1' }, { end: '18:00', employee_id: 'm2' }, { end: '', employee_id: '' }, { end: '', employee_id: '' }] })
-    await click('sheet-download')
-    const sheet = strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)
-    expect(sheet).toContain('<c r="L12" t="inlineStr"><is><t xml:space="preserve">管理</t>')
-    expect(sheet).toContain('<c r="L13" t="inlineStr"><is><t xml:space="preserve">監</t>')
-  })
+  const sheetXml = (n = 0) => strFromU8(unzipSync(h.save.mock.calls.at(n)![0])['xl/worksheets/sheet1.xml']!)
 
-  it('★ 「点呼者を入れる」を外すと覚え、Excel の点呼者の欄は全部空。付け直すと入る', async () => {
-    h.slots.mockResolvedValue({ on: true, slots: [{ end: '', employee_id: 'm1' }, ...Array.from({ length: 3 }, () => ({ end: '', employee_id: '' }))] })
-    await mount([book], [at('p', '00:05', { ...onVehicle('1234'), tenko_kinds: ['pre'] })])
-    await all('sheet-manager-on')[0]!.setValue(false)
-    await flushPromises()
-    expect(h.storeSlots.mock.lastCall![0]).toEqual({ on: false, slots: [{ end: '', employee_id: 'm1' }, ...Array.from({ length: 3 }, () => ({ end: '', employee_id: '' }))] })
-    await click('sheet-download')
-    const unfilled = strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)
-    expect(unfilled).not.toContain('<c r="L12" t="inlineStr">')
+  it('★ この PC の営業所と「点呼者を入れる」を選んで覚え、Excel の点呼者には営業所の勤務割から、点呼の時刻のシフトの略称 (無ければ苗字) が入る', async () => {
+    await mount([book], [at('p', '00:05', { ...onVehicle('1234'), tenko_kinds: ['pre'] }), at('q', '05:00', { ...onVehicle('56'), tenko_kinds: ['pre'] })])
+    expect(all('sheet-manager-slot')).toHaveLength(0)
+    expect(all('sheet-manager-office')[0]!.findAll('option').map(o => o.text())).toEqual(['(選ばない)', '本社 (架空運輸)', '支店'])
+    expect(all('sheet-manager-no-office')).toHaveLength(0)
     await all('sheet-manager-on')[0]!.setValue(true)
     await flushPromises()
-    expect(h.storeSlots.mock.lastCall![0].on).toBe(true)
+    expect(h.storeSetting.mock.lastCall![0]).toEqual({ on: true, office_id: '' })
+    // 営業所を選ぶまでは、選ぶよう案内する
+    expect(all('sheet-manager-no-office')).toHaveLength(1)
+    await all('sheet-manager-office')[0]!.setValue('o1')
+    await flushPromises()
+    expect(h.storeSetting.mock.lastCall![0]).toEqual({ on: true, office_id: 'o1' })
+    expect(all('sheet-manager-no-office')).toHaveLength(0)
     await click('sheet-download')
-    const filled = strFromU8(unzipSync(h.save.mock.lastCall![0])['xl/worksheets/sheet1.xml']!)
-    expect(filled).toContain('<c r="L12" t="inlineStr"><is><t xml:space="preserve">管理</t>')
+    // 着信の日付の前の日から最後の日まで
+    expect(h.roster.mock.calls).toEqual([['o1', '2026-11-30', '2026-12-01']])
+    expect(sheetXml()).toContain('<c r="L12" t="inlineStr"><is><t xml:space="preserve">管理</t>')
+    expect(sheetXml()).toContain('<c r="L13" t="inlineStr"><is><t xml:space="preserve">監</t>')
+    expect(all('sheet-roster-error')).toHaveLength(0)
   })
 
-  it('★ 「運行管理者の略称」の窓で略称を変えると、一覧を読み直して選択肢に出る', async () => {
+  it('★ 「点呼者を入れる」が外れている・営業所が無いときは勤務割を読まず、点呼者の欄は空', async () => {
+    h.setting.mockResolvedValue({ on: false, office_id: 'o1' })
+    await mount([book], [at('p', '00:05', { ...onVehicle('1234'), tenko_kinds: ['pre'] })])
+    expect((all('sheet-manager-office')[0]!.element as HTMLSelectElement).value).toBe('o1')
+    await click('sheet-download')
+    expect(sheetXml()).not.toContain('<c r="L12" t="inlineStr">')
+    await all('sheet-manager-on')[0]!.setValue(true)
+    await all('sheet-manager-office')[0]!.setValue('')
+    await flushPromises()
+    await click('sheet-download')
+    expect(sheetXml(-1)).not.toContain('<c r="L12" t="inlineStr">')
+    expect(h.roster).not.toHaveBeenCalled()
+  })
+
+  it('照合した電話・測定が無ければ勤務割を読まない。覚えた営業所が一覧に無ければそう出す', async () => {
+    h.setting.mockResolvedValue({ on: true, office_id: 'gone' })
     await mount([book])
-    expect(all('sheet-manager-short-open')).toHaveLength(1)
+    expect(all('sheet-manager-office')[0]!.findAll('option').map(o => o.text())).toEqual(['(選ばない)', '(一覧にない営業所)', '本社 (架空運輸)', '支店'])
+    await click('sheet-download')
+    expect(h.roster).not.toHaveBeenCalled()
+  })
+
+  it('★ 勤務割を読めなかったら、点呼者は空で Excel を出し、読めなかったと出す', async () => {
+    h.setting.mockResolvedValue({ on: true, office_id: 'o1' })
+    h.roster.mockRejectedValue(new Error('500'))
+    await mount([book], [at('p', '00:05', { ...onVehicle('1234'), tenko_kinds: ['pre'] })])
+    await click('sheet-download')
+    expect(h.save).toHaveBeenCalled()
+    expect(sheetXml()).not.toContain('<c r="L12" t="inlineStr">')
+    expect(c.find('[data-testid="sheet-roster-error"]').text()).toContain('勤務割を読めませんでした')
+    h.roster.mockResolvedValue(ROSTER)
+    await click('sheet-download')
+    expect(all('sheet-roster-error')).toHaveLength(0)
+  })
+
+  it('★ 「勤務割」で窓を開き、閉じると営業所の一覧を読み直す。「運行管理者の略称」の窓も開ける', async () => {
+    h.setting.mockResolvedValue({ on: true, office_id: 'o2' })
+    await mount([book])
     const body = new DOMWrapper(document.body)
-    expect(body.find('[data-testid="manager-short-modal"]').exists()).toBe(false)
+    expect(body.find('[data-testid="roster-modal"]').exists()).toBe(false)
+    await click('sheet-manager-roster-open')
+    expect(body.find('[data-testid="roster-modal"]').exists()).toBe(true)
+    // 窓の初めの営業所は、この PC の営業所
+    expect((body.find('[data-testid="roster-office"]').element as HTMLSelectElement).value).toBe('o2')
+    h.shifts.mockResolvedValue({ offices: [{ id: 'o3', name: '新営業所', company_name: null }], shifts: [] })
+    await body.find('[data-testid="roster-close"]').trigger('click')
+    await flushPromises()
+    expect(body.find('[data-testid="roster-modal"]').exists()).toBe(false)
+    expect(all('sheet-manager-office')[0]!.findAll('option').map(o => o.text())).toEqual(['(選ばない)', '(一覧にない営業所)', '新営業所'])
     await click('sheet-manager-short-open')
     expect(body.find('[data-testid="manager-short-modal"]').exists()).toBe(true)
-    h.managers.mockResolvedValue({ managers: [{ employee_id: 'm1', name: '管理 一郎', short_name: '一' }] })
-    const row = body.findAll('[data-testid="manager-short-row"]')[0]!
-    await row.find('input').setValue('一')
-    await row.find('form').trigger('submit')
-    await flushPromises()
-    expect(h.saveManager).toHaveBeenCalledWith('m1', '一')
-    expect(all('sheet-manager-name')[0]!.findAll('option').map(o => o.text())).toEqual(['(選ばない)', '一 (管理 一郎)'])
     await body.find('[data-testid="manager-short-close"]').trigger('click')
     await flushPromises()
     expect(body.find('[data-testid="manager-short-modal"]').exists()).toBe(false)
   })
 
-  it('運行管理者の一覧を読めなくても、点呼者の時間帯は出す (選べる人が無く、読めなかったと出る)', async () => {
-    h.managers.mockRejectedValue(new Error('500'))
+  it('営業所の一覧を読めなければ、そう出す', async () => {
+    h.shifts.mockRejectedValue(new Error('500'))
     await mount([book])
-    expect(all('sheet-manager-name')[0]!.findAll('option').map(o => o.text())).toEqual(['(選ばない)'])
-    expect(c.find('[data-testid="sheet-managers"] [data-testid="sheet-managers-error"]').text()).toBe('運行管理者の一覧を読めませんでした')
+    expect(all('sheet-manager-office')[0]!.findAll('option').map(o => o.text())).toEqual(['(選ばない)'])
+    expect(c.find('[data-testid="sheet-offices-error"]').text()).toBe('営業所の一覧を読めませんでした')
   })
 
   it('★ 古いサーバー (印も位置も無い応答) でも表は出て、電話は下の一覧に出る', async () => {
