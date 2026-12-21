@@ -866,7 +866,7 @@ describe('TenkoSheetView', () => {
     expect(h.list).toHaveBeenCalledTimes(3)
   })
 
-  it('★ 同じ車番の行が 2 つ以上あれば、印なしはその車番の全部の行に出す。印を付けると運行の分け方どおり 1 つの行にだけ出る (Refs #1214)', async () => {
+  it('★ 同じ車番の行が 2 つ以上あれば、印なしはその車番の全部の行に出す。印を付けると運行の分け方どおり 1 つの行にだけ出る。終業の後の始業・始業の後の始業はそれぞれ次の運行 (Refs #1214)', async () => {
     const two = fakeFile('二.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56], [56], [1234]] }]))
     const v = onVehicle('架空100か56')
     const calls = [
@@ -883,7 +883,7 @@ describe('TenkoSheetView', () => {
     await all('sheet-row')[1]!.find('[data-testid="sheet-unmarked"] [data-testid="phone-kind-pre"]').trigger('click')
     await flushPromises()
     expect(h.saveCall).toHaveBeenCalledWith(expect.objectContaining({ tenko_kinds: ['pre'] }), 'n')
-    expect(placed()).toEqual([['a', '', 'b', ''], ['n,c', '', 'd', ''], ['', '', '', 'o']])
+    expect(placed()).toEqual([['a', '', 'b', ''], ['n', '', '', ''], ['c', '', 'd', ''], ['', '', '', 'o']])
   })
 
   it('★ 1 台の運行が行より多ければ、Excel で挿入する行を最後の行の下に出す。1 つの行に、始業が終業より遅い組み合わせを並べない (Refs #1214)', async () => {
@@ -949,16 +949,16 @@ describe('TenkoSheetView', () => {
     it('★ 電話と同じ列に時刻を入れ、印の無い測定は行の端で付けられる。車両の分からない測定は下の一覧。アルコールの値は画面だけ', async () => {
       sessions(session('s1', '04:00', 0.12), session('s2', '05:00', 0))
       h.lookup.mockResolvedValue({ marks: [mark('9002', '08:30', ['pre'], car('架空100か1234'))], vehicles: [car('架空100か1234'), null] })
-      await mount([book], [at('p', '00:05', { ...onVehicle('架空100か1234'), tenko_kinds: ['pre'], employee_name: '架空 太郎' })])
+      await mount([book], [at('p', '00:05', { ...onVehicle('架空100か1234'), tenko_kinds: ['mid'], employee_name: '架空 太郎' })])
       expect(h.lookup).not.toHaveBeenCalled()
       await click('sheet-download')
       expect(h.lookup.mock.calls[0]![0]).toMatchObject({ from: '2026-11-29T15:00:00.000Z', to: '2026-12-02T15:00:00.000Z' })
-      expect(cells(0)[3]).toBe('08:30架空 次郎旧検知09:05架空 太郎')
+      expect(cells(0).slice(3, 5)).toEqual(['08:30架空 次郎旧検知', '09:05架空 太郎'])
       expect(texts('sheet-unmarked')).toEqual(['13:00 架空 太郎新検知0.120始中終×'])
       expect(texts('sheet-rest-row')).toEqual(['14:00架空 太郎車両が分かりません新検知0.000始中終×'])
       expect(all('sheet-alcohol').map(a => a.classes().includes('text-red-600'))).toEqual([true, false])
       const xml = strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)
-      expect(xml).toContain('>08:30・09:05<')
+      expect(xml).toMatch(/>08:30<.*>09:05</)
       expect(xml).not.toContain('0.120')
 
       h.lookup.mockResolvedValue({ marks: [mark('9002', '08:30', ['pre'], car('架空100か1234')), { ...mark('', '13:00', ['post'], car('架空100か1234')), source: 'session', ref: 's1' }], vehicles: [car('架空100か1234'), null] })

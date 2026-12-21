@@ -614,26 +614,35 @@ function addCircles(zip: Record<string, Uint8Array>, sheetPath: string, xml: str
 // ---------------------------------------------------------------- 運行ごとの行 (行の挿入)
 
 /**
- * 1 台の電話・測定 (早い順) を運行ごとに分ける。終業の後に始業が来たら、そこから次の運行。
- * 例: 終業 00:56 → 始業 06:28 → 中間 は [終業 00:56] と [始業 06:28, 中間]。分けなければ 1 つ
+ * 1 台の電話・測定 (早い順) を運行ごとに分ける。1 つの運行の中は 始業 → 中間 → 終業 の順で、それを崩す印が来たらそこから次の運行。
+ * - 終業の後に中間か始業が来た (例: 始業 00:53 → 終業 02:15 → 中間 10:29 は [始業, 終業] と [中間])
+ * - 中間か始業が既にあるのに始業が来た (中間 → 始業、始業 → 始業)
+ * 印の無い物 (と skip) は区切りに使わず、今の運行に入れる。例: 終業 00:56 → 始業 06:28 → 中間 は [終業 00:56] と [始業 06:28, 中間]
  * 終業と始業の両方の印が付いた 1 件 (終業の測定をそのまま次の始業にも使う) は、終業だけの写しでその運行を終え、始業だけの写しで次の運行を始める
  */
 export function splitOperations<T extends TimedEntry>(list: readonly T[]): T[][] {
   const groups: T[][] = [[]]
   let ended = false
+  let started = false
+  const next = () => {
+    groups.push([])
+    ended = false
+    started = false
+  }
   for (const c of list) {
     const kinds = c.tenko_kinds ?? []
     if (kinds.includes('pre') && kinds.includes('post')) {
       groups.at(-1)!.push({ ...c, tenko_kinds: kinds.filter(k => k !== 'pre') })
-      groups.push([{ ...c, tenko_kinds: ['pre'] }])
-      ended = false
+      next()
+      groups.at(-1)!.push({ ...c, tenko_kinds: ['pre'] })
+      started = true
       continue
     }
-    if (ended && kinds.includes('pre')) {
-      groups.push([])
-      ended = false
-    }
+    const pre = kinds.includes('pre')
+    const mid = kinds.includes('mid')
+    if ((ended && (pre || mid)) || (started && pre)) next()
     groups.at(-1)!.push(c)
+    if (pre || mid) started = true
     if (kinds.includes('post')) ended = true
   }
   return groups
