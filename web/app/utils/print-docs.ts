@@ -74,6 +74,22 @@ export function normalizePrinterAddress(value: string): string | null {
   return isPrivate ? `${parts.join('.')}:631` : null
 }
 
+/** 片面・両面 (IPP の `sides` と同じ綴り。auth-worker・拡張と同じ 3 値) */
+export const PRINTER_SIDES = ['one-sided', 'two-sided-long-edge', 'two-sided-short-edge'] as const
+export type PrinterSides = typeof PRINTER_SIDES[number]
+
+/** 管理画面の選択肢の文言 */
+export const PRINTER_SIDES_LABELS: Record<PrinterSides, string> = {
+  'one-sided': '片面',
+  'two-sided-long-edge': '両面 (長辺とじ)',
+  'two-sided-short-edge': '両面 (短辺とじ)',
+}
+
+/** 応答の値を 3 値に揃える。無い・知らない値は片面 */
+export function toPrinterSides(value: unknown): PrinterSides {
+  return PRINTER_SIDES.find(s => s === value) ?? 'one-sided'
+}
+
 /** 入力欄の宛先が保存できない形のときの文言 */
 export const INVALID_PRINTER_MESSAGE = 'プリンターの IP アドレスは、社内の LAN のアドレス (例: 192.168.1.20) で入力してください'
 

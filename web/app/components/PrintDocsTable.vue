@@ -69,13 +69,14 @@ async function print(doc: PrintDoc, kind: PrintDocKind) {
 
 async function sendPrint(doc: PrintDoc, kind: PrintDocKind): Promise<{ ok: boolean, text: string }> {
   try {
-    const printer = await getDevicePrinter()
+    const { printer, sides } = await getDevicePrinter()
     if (!printer) return { ok: false, text: PRINT_MESSAGES.noPrinter }
     if (!extensionSendMessage()) return { ok: false, text: PRINT_MESSAGES.extensionOld }
     const pdf = await fetchPrintDocPdf(doc.unko_no, kind)
     const reply = await requestExtension({
       type: 'print_pdf',
       printer,
+      sides,
       pdf_base64: bytesToBase64(pdf),
       job_name: `${PRINT_DOC_JOB_NAMES[kind]} ${doc.registration_number}`,
     }, PRINT_REPLY_TIMEOUT_MS)

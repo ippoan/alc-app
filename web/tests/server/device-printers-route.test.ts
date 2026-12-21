@@ -44,10 +44,10 @@ afterAll(() => {
 
 beforeEach(() => {
   introspect = { claims: ADMIN_CLAIMS }
-  body = { device_id: 'alarm:fp1', printer: '192.168.1.20' }
+  body = { device_id: 'alarm:fp1', printer: '192.168.1.20', sides: 'two-sided-long-edge' }
   upstream = { status: 200, body: JSON.stringify({ keys: [
-    { sub: 'alarm:fp1', label: '本社', usage: 'kiosk', printer: '192.168.1.20:631' },
-    { sub: 'alarm:fp2', label: null, usage: 'kiosk' },
+    { sub: 'alarm:fp1', label: '本社', usage: 'kiosk', printer: '192.168.1.20:631', printer_sides: 'two-sided-short-edge' },
+    { sub: 'alarm:fp2', label: null, usage: 'kiosk', printer_sides: 'bogus' },
     { sub: 'alarm:fp3', label: '外した', usage: 'kiosk', revoked_at: 1, printer: '10.0.0.1:631' },
     { sub: 'alarm:fp4', label: '席', usage: 'tenko-manager', printer: '10.0.0.2:631' },
   ] }) }
@@ -75,8 +75,8 @@ describe('GET /api/device-printers', () => {
   it('★ admin → cookie で鍵の一覧を引き、kiosk の失効していない鍵だけを printer 付きで返す', async () => {
     const ev = event('GET')
     expect(await getRoute(ev)).toEqual({ devices: [
-      { device_id: 'alarm:fp1', label: '本社', printer: '192.168.1.20:631' },
-      { device_id: 'alarm:fp2', label: null, printer: null },
+      { device_id: 'alarm:fp1', label: '本社', printer: '192.168.1.20:631', sides: 'two-sided-short-edge' },
+      { device_id: 'alarm:fp2', label: null, printer: null, sides: 'one-sided' },
     ] })
     const [url, init] = upstreamCall()!
     expect(new URL(url).pathname).toBe('/device/setup/alarm-keys')
@@ -108,9 +108,9 @@ describe('POST /api/device-printers', () => {
     expect(new URL(url).pathname).toBe('/device/setup/alarm-keys/printer')
     expect(init.method).toBe('POST')
     expect(init.headers).toEqual({ 'Cookie': `logi_auth_token=${ADMIN_JWT}`, 'Content-Type': 'application/json' })
-    expect(JSON.parse(init.body as string)).toEqual({ fingerprint: 'fp1', printer: '192.168.1.20' })
+    expect(JSON.parse(init.body as string)).toEqual({ fingerprint: 'fp1', printer: '192.168.1.20', sides: 'two-sided-long-edge' })
   })
-  it('printer の null と空文字は外す (null で送る)', async () => {
+  it('printer の null と空文字は外す (null で送る)。sides を省けば送らない', async () => {
     for (const printer of [null, '']) {
       authWorkerFetch.mockClear()
       body = { device_id: 'alarm:fp1', printer }
@@ -130,6 +130,8 @@ describe('POST /api/device-printers', () => {
     await expect(postRoute(event('POST'))).rejects.toMatchObject({ statusCode: 400 })
     body = { device_id: 'alarm:fp1', printer: 5 }
     await expect(postRoute(event('POST'))).rejects.toMatchObject({ statusCode: 400 })
+    body = { device_id: 'alarm:fp1', printer: null, sides: 2 }
+    await expect(postRoute(event('POST'))).rejects.toMatchObject({ statusCode: 400 })
     body = undefined
     await expect(postRoute(event('POST'))).rejects.toMatchObject({ statusCode: 400 })
     expect(upstreamCall()).toBeUndefined()
@@ -147,7 +149,7 @@ describe('純関数', () => {
   it('parsePrinterKeys は形が違えば空・printer の空文字や null は未設定', () => {
     expect(parsePrinterKeys(null)).toEqual([])
     expect(parsePrinterKeys({ keys: [null, { sub: 'alarm:a', usage: 'kiosk', printer: '' }, { sub: 'alarm:b', usage: 'kiosk', printer: null }] }))
-      .toEqual([{ device_id: 'alarm:a', label: null, printer: null }, { device_id: 'alarm:b', label: null, printer: null }])
+      .toEqual([{ device_id: 'alarm:a', label: null, printer: null, sides: 'one-sided' }, { device_id: 'alarm:b', label: null, printer: null, sides: 'one-sided' }])
   })
   it('buildAlarmKeyPrinterForward', () => {
     expect(buildAlarmKeyPrinterForward('t', 'fp', null).url).toBe('https://auth-worker.internal/device/setup/alarm-keys/printer')

@@ -40,7 +40,8 @@ import type { TestCallSeat } from '~/utils/test-call-stream'
 import type { DeviceKeyStatus } from '~/utils/device-key-status'
 import type { FilingKind, FilingSettings } from '~/utils/tenko-forms'
 import type { PunchCardKind } from '~/utils/card-kind'
-import type { PrintDoc, PrintDocKind } from '~/utils/print-docs'
+import type { PrintDoc, PrintDocKind, PrinterSides } from '~/utils/print-docs'
+import { toPrinterSides } from '~/utils/print-docs'
 import { createAuthFetch } from '@ippoan/auth-client'
 import {
   withTimeout, asTimeoutError, fetchWithTimeout, UPLOAD_FETCH_TIMEOUT_MS,
@@ -2584,13 +2585,13 @@ export async function fetchPrintDocPdf(unkoNo: string, kind: PrintDocKind): Prom
  * この端末のプリンターの宛先 (未設定は null)。auth-worker (`/device-data-proxy/api/device/printer`) が
  * **送ってきた鍵の端末の記録**から返すので、管理者ログインがあっても**キオスクの鍵だけ**で送る
  */
-export async function getDevicePrinter(): Promise<string | null> {
+export async function getDevicePrinter(): Promise<{ printer: string | null, sides: PrinterSides }> {
   const jwt = await getKioskDeviceJwt?.()
   if (!jwt) throw new Error('端末の登録が必要です')
   // cookie を送らない: 管理者ログインの cookie が残った PC でも、proxy が鍵の経路 (`/device-data-proxy`) へ振るように
   // (cookie があると `/alc-proxy` へ行き、この口は無い)
-  const res = await proxyRequest<{ printer?: string | null }>('/api/device/printer', jwt, { method: 'GET', credentials: 'omit' })
-  return res.printer ?? null
+  const res = await proxyRequest<{ printer?: string | null, sides?: unknown }>('/api/device/printer', jwt, { method: 'GET', credentials: 'omit' })
+  return { printer: res.printer ?? null, sides: toPrinterSides(res.sides) }
 }
 
 /** 管理画面「プリンター」の 1 行 (用途 kiosk の失効していない鍵) */
@@ -2598,6 +2599,8 @@ export interface DevicePrinter {
   device_id: string
   label: string | null
   printer: string | null
+  /** 片面・両面 (未設定は片面) */
+  sides: PrinterSides
 }
 
 /** 端末ごとのプリンターの宛先の一覧 (管理者だけ。`server/api/device-printers.get.ts` が auth-worker の鍵の一覧を中継する) */
@@ -2608,13 +2611,16 @@ export async function listDevicePrinters(): Promise<DevicePrinter[]> {
   return res.devices
 }
 
-/** 端末のプリンターの宛先を保存する (`null` で外す)。宛先が規則に合わなければ 400 `invalid_printer` */
-export async function saveDevicePrinter(deviceId: string, printer: string | null): Promise<void> {
+/**
+ * 端末のプリンターの宛先 (`null` で外す) と片面・両面を保存する。
+ * 宛先が規則に合わなければ 400 `invalid_printer`、片面・両面が 3 値でなければ 400 `invalid_sides`
+ */
+export async function saveDevicePrinter(deviceId: string, printer: string | null, sides: PrinterSides): Promise<void> {
   const jwt = getAccessToken?.()
   if (!jwt) throw new Error('ログインが必要です')
   await bearerRequest<unknown>('/api/device-printers', jwt, {
     method: 'POST',
-    body: JSON.stringify({ device_id: deviceId, printer }),
+    body: JSON.stringify({ device_id: deviceId, printer, sides }),
   })
 }
 

@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest'
 import type { TenkoOfficesResponse } from '~/types'
 import {
   filterPrintDocs, normalizePrinterAddress, normalizeRegistrationNumber, officeRegistrationNumbers, printReplyMessage,
-  PRINT_MESSAGES, type PrintDoc,
+  PRINT_MESSAGES, toPrinterSides, type PrintDoc,
 } from '~/utils/print-docs'
 
 describe('normalizeRegistrationNumber', () => {
@@ -85,5 +85,12 @@ describe('printReplyMessage', () => {
       .toBe('印刷できませんでした: この端末のプリンターの IP アドレスが正しくありません。管理者に連絡してください')
     expect(printReplyMessage({ ok: false, error: 'invalid_pdf' }).message).toBe('印刷できませんでした: 印刷する書類を読めませんでした')
     expect(printReplyMessage({ ok: false, error: 'origin' }).message).toBe('印刷できませんでした: この画面からは印刷できません')
+  })
+})
+
+describe('toPrinterSides', () => {
+  it('3 値はそのまま、無い・知らない値は片面', () => {
+    for (const v of ['one-sided', 'two-sided-long-edge', 'two-sided-short-edge']) expect(toPrinterSides(v)).toBe(v)
+    for (const v of [undefined, null, 'two-sided', true]) expect(toPrinterSides(v)).toBe('one-sided')
   })
 })
