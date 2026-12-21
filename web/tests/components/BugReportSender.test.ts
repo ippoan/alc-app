@@ -4,7 +4,7 @@ import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import BugReportSender from '~/components/BugReportSender.vue'
 
-// 全画面の右下の「報告 システム管理者」。押した瞬間の画面を撮り、文字と画像をシステム管理者へ送る
+// 全画面の右下の「報告 メール」「報告 LINE WORKS」(同じ部品を channel 違いで置く)。押した瞬間の画面を撮り、文字と画像を送る
 
 const user = ref<{ name: string } | null>(null)
 mockNuxtImport('useAuth', () => () => ({ user }))
@@ -12,7 +12,7 @@ const shot = vi.hoisted(() => ({ capture: vi.fn(async (): Promise<Blob> => new B
 vi.mock('~/utils/device-screenshot', () => ({ captureViewport: shot.capture }))
 const api = vi.hoisted(() => ({
   send: vi.fn(async (): Promise<{ ok: true } | { ok: false, reason: string }> => ({ ok: true })),
-  token: vi.fn((): string | null => 'tok'),
+  token: vi.fn(async (_channel: string): Promise<string | null> => 'tok'),
 }))
 vi.mock('~/utils/bug-report', async (orig) => ({
   ...(await orig<typeof import('~/utils/bug-report')>()),
@@ -23,9 +23,9 @@ vi.mock('~/utils/bug-report', async (orig) => ({
 const $ = (sel: string) => document.body.querySelector(`[data-testid="${sel}"]`) as HTMLElement | null
 const $$ = (sel: string) => document.body.querySelectorAll(`[data-testid="${sel}"]`)
 
-async function openDialog() {
-  const w = await mountSuspended(BugReportSender, { attachTo: document.body })
-  await w.find('[data-testid="bug-report-start"]').trigger('click')
+async function openDialog(channel: 'mail' | 'lineworks' = 'mail') {
+  const w = await mountSuspended(BugReportSender, { props: { channel }, attachTo: document.body })
+  await w.find(`[data-testid="bug-report-start-${channel}"]`).trigger('click')
   await flushPromises()
   return w
 }
@@ -53,10 +53,25 @@ beforeEach(() => {
 })
 
 describe('BugReportSender', () => {
-  it('ボタンの文言は「報告 システム管理者」。押すと画面を撮って窓を開き、撮った 1 枚が並ぶ', async () => {
-    const w = await mountSuspended(BugReportSender)
-    expect(w.find('[data-testid="bug-report-start"]').text()).toBe('報告 システム管理者')
+  it('ボタンの文言は channel ごと (「報告 メール」「報告 LINE WORKS」)', async () => {
+    const mail = await mountSuspended(BugReportSender, { props: { channel: 'mail' } })
+    expect(mail.find('[data-testid="bug-report-start-mail"]').text()).toBe('報告 メール')
+    mail.unmount()
+    const lw = await mountSuspended(BugReportSender, { props: { channel: 'lineworks' } })
+    expect(lw.find('[data-testid="bug-report-start-lineworks"]').text()).toBe('報告 LINE WORKS')
+    lw.unmount()
+  })
+
+  it('窓の見出しは channel ごと', async () => {
+    let w = await openDialog('mail')
+    expect($('bug-report-title')!.textContent).toBe('システム管理者にメールで報告')
     w.unmount()
+    document.body.innerHTML = ''
+    w = await openDialog('lineworks')
+    expect($('bug-report-title')!.textContent).toBe('LINE WORKS で報告 (alc報告 <名前> のグループに届きます)')
+  })
+
+  it('押すと画面を撮って窓を開き、撮った 1 枚が並ぶ', async () => {
     await openDialog()
     expect(shot.capture).toHaveBeenCalledOnce()
     expect($('bug-report-dialog')).not.toBeNull()
@@ -97,15 +112,29 @@ describe('BugReportSender', () => {
     expect(api.send).toHaveBeenCalledOnce()
     const [, token, input] = api.send.mock.calls[0] as unknown as [string, string, { text: string, images: Blob[], path: string }]
     expect(token).toBe('tok')
+    expect(api.token).toHaveBeenCalledWith('mail')
+    expect((input as unknown as { channel: string }).channel).toBe('mail')
     expect(input.text).toBe('止まった')
     expect((input as unknown as { reporter: string }).reporter).toBe('佐藤')
     expect(input.images).toHaveLength(1)
     expect(input.path).toBe(`${location.pathname}${location.search}`)
     expect($('bug-report-dialog')).toBeNull()
-    expect(w.find('[data-testid="bug-report-done"]').exists()).toBe(true)
+    expect(w.find('[data-testid="bug-report-done"]').text()).toBe('システム管理者にメールで報告しました')
     vi.advanceTimersByTime(4000)
     await flushPromises()
     expect(w.find('[data-testid="bug-report-done"]').exists()).toBe(false)
+  })
+
+  it('LINE WORKS のボタンは channel=lineworks で送り、送れたら「LINE WORKS で報告しました」', async () => {
+    const w = await openDialog('lineworks')
+    setText('止まった')
+    await flushPromises()
+    $('bug-report-send')!.click()
+    await flushPromises()
+    expect(api.token).toHaveBeenCalledWith('lineworks')
+    const [, , input] = api.send.mock.calls[0] as unknown as [string, string, { channel: string }]
+    expect(input.channel).toBe('lineworks')
+    expect(w.find('[data-testid="bug-report-done"]').text()).toBe('LINE WORKS で報告しました')
   })
 
   it('断られたら理由を出して窓は残す', async () => {

@@ -1,19 +1,29 @@
 /**
- * 不具合の報告を recorder の `POST /bug-report` へ送る (全画面の右下の「報告 システム管理者」`BugReportSender`)。
+ * 不具合の報告を recorder の `POST /bug-report` へ送る (全画面の右下の「報告 メール」「報告 LINE WORKS」`BugReportSender`)。
  *
- * recorder は R2 に残してシステム管理者へメールで知らせ、LINE WORKS のログインなら
- * 報告者のグループ「alc報告 <報告者名>」にも届ける。ボタンは LINE WORKS でログインした人にだけ出る。
+ * 届け先はボタンごとに分かれる (form の `channel`):
+ * - `mail` — recorder が R2 に残してシステム管理者へメールで知らせる。誰でも送れる (ログイン前・端末の画面も)。
+ *   鍵は ログインの鍵 → この PC の端末の鍵 (`getShareKey`) の順に取り、あれば付ける (送り主がメールに出る)
+ * - `lineworks` — R2 に残して報告者の LINE WORKS のグループ「alc報告 <報告者名>」に届ける。
+ *   LINE WORKS でログインした人だけ (鍵はログインの鍵だけ)
  */
+import { getShareKey } from '~/composables/useShareKeyResponder'
 
 /** 画像の枚数の上限 (recorder と同じ) */
 export const BUG_REPORT_MAX_IMAGES = 5
 
-/** 付ける鍵 (ログインの鍵)。無ければ null */
-export function bugReportToken(): string | null {
-  return useAuth().accessToken.value
+/** 届け先 (ボタン) */
+export type BugReportChannel = 'mail' | 'lineworks'
+
+/** 付ける鍵。メールはログインの鍵 → 端末の鍵、LINE WORKS はログインの鍵だけ。取れなければ null */
+export async function bugReportToken(channel: BugReportChannel): Promise<string | null> {
+  const login = useAuth().accessToken.value
+  if (login || channel === 'lineworks') return login
+  return getShareKey().catch(() => null)
 }
 
 export interface BugReportInput {
+  channel: BugReportChannel
   text: string
   reporter: string
   images: Blob[]
@@ -25,6 +35,7 @@ export interface BugReportInput {
 /** multipart/form-data の本文 */
 export function bugReportForm(input: BugReportInput): FormData {
   const f = new FormData()
+  f.append('channel', input.channel)
   f.append('text', input.text)
   f.append('reporter', input.reporter)
   f.append('path', input.path)
@@ -40,6 +51,7 @@ const REASONS: Record<string, string> = {
   rate_limited: '続けて送りすぎです。1 分ほど待ってください',
   images_too_large: '画像が大きすぎます。枚数を減らしてください',
   empty_text: '内容を入力してください',
+  lineworks_login_required: 'LINE WORKS でログインしてください',
 }
 
 export async function sendBugReport(recorderUrl: string, token: string | null, input: BugReportInput): Promise<BugReportResult> {

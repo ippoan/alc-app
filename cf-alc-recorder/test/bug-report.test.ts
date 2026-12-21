@@ -4,6 +4,7 @@ import type { Env } from "../src/index";
 import {
   ANONYMOUS_SENDER,
   BUG_REPORT_MAX_IMAGES,
+  bugReportDestinations,
   bugReportMailBody,
   bugReportPrefix,
   formatJst,
@@ -59,6 +60,7 @@ describe("POST /bug-report (不具合の報告)", () => {
       user_agent: "UA",
       reporter: "山田",
       images: ["1.png"],
+      channel: null,
       sender: ANONYMOUS_SENDER,
     });
   });
@@ -155,6 +157,50 @@ describe("POST /bug-report → LINE WORKS のグループ (alc-notify の内部�
     expect(await spy()).toEqual([]);
   });
 
+  it("★ channel=mail はメールだけ: LINE WORKS のログインでも alc-notify へ渡さず、report.json に channel を残す", async () => {
+    await reset();
+    const res = await post(form({ text: "x", channel: "mail" }), "lineworks-user-token");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { stored: string; mailed: boolean; lineworks: boolean };
+    expect(body.lineworks).toBe(false);
+    expect(await spy()).toEqual([]);
+    const json = JSON.parse(await (await env.CRASH_LOGS.get(`${body.stored}report.json`))!.text());
+    expect(json.channel).toBe("mail");
+    // 鍵なしでも受ける (ログイン前の画面・端末から)
+    const anon = await post(form({ text: "y", channel: "mail" }));
+    expect(anon.status).toBe(200);
+    expect(((await anon.json()) as { stored: string }).stored).toMatch(/^bug-report\/anonymous\//);
+  });
+
+  it("★ channel=lineworks は LINE WORKS だけ: alc-notify へ渡し、mailed: false。report.json に channel を残す", async () => {
+    await reset();
+    const res = await post(form({ text: "x", channel: "lineworks" }), "lineworks-user-token");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { stored: string; mailed: boolean; lineworks: boolean };
+    expect(body).toMatchObject({ mailed: false, lineworks: true });
+    expect((await spy()).length).toBe(1);
+    const json = JSON.parse(await (await env.CRASH_LOGS.get(`${body.stored}report.json`))!.text());
+    expect(json.channel).toBe("lineworks");
+  });
+
+  it("★ channel=lineworks で LINE WORKS のログインでなければ 400 lineworks_login_required (R2 にも残さない)", async () => {
+    await reset();
+    for (const token of ["google-user-token", "kiosk-token", undefined, "expired-token"]) {
+      const res = await post(form({ text: "x", channel: "lineworks" }), token);
+      expect(res.status, String(token)).toBe(400);
+      expect(await res.json(), String(token)).toEqual({ error: "lineworks_login_required" });
+    }
+    expect(await spy()).toEqual([]);
+  });
+
+  it("★ channel が mail / lineworks / 無し 以外は 400 invalid_channel", async () => {
+    for (const channel of ["both", "MAIL", "line"]) {
+      const res = await post(form({ text: "x", channel }), "lineworks-user-token");
+      expect(res.status, channel).toBe(400);
+      expect(await res.json(), channel).toEqual({ error: "invalid_channel" });
+    }
+  });
+
   it("★ alc-notify が失敗しても受付は 200 のまま", async () => {
     await reset();
     const res = await post(form({ text: "notify-500" }), "lineworks-user-token");
@@ -166,6 +212,7 @@ describe("POST /bug-report → LINE WORKS のグループ (alc-notify の内部�
 
 describe("bug-report の部品", () => {
   const report: BugReport = {
+    channel: null,
     text: "一行目\n二行目",
     path: "/x",
     version: "1",
@@ -186,6 +233,12 @@ describe("bug-report の部品", () => {
       idp: null,
     });
     expect(senderFromIntrospect({ active: true, tenant_id: "t", sub: "u", idp: "lineworks" }).idp).toBe("lineworks");
+  });
+
+  it("bugReportDestinations: mail はメールだけ・lineworks は LINE WORKS だけ・指定なしは両方", () => {
+    expect(bugReportDestinations("mail")).toEqual({ mail: true, lineworks: false });
+    expect(bugReportDestinations("lineworks")).toEqual({ mail: false, lineworks: true });
+    expect(bugReportDestinations(null)).toEqual({ mail: true, lineworks: true });
   });
 
   it("isLineworksSender: LINE WORKS のログインで tenant と sub があるときだけ", () => {
