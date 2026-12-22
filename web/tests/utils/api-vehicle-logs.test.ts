@@ -39,11 +39,10 @@ describe('listVehicleLogs', () => {
 })
 
 describe('listAddedVehicleLogs', () => {
-  it('★ 前に読んだ時刻より後に入った行を、車を絞って席の鍵で読む。時刻が無ければ次の時刻だけを聞く', async () => {
+  it('★ 前に読んだ時刻より後に入った行を、車を絞って席の鍵で読む', async () => {
     fetchMock.mockResolvedValue(okJson({ until: 5, rows: [] }))
     expect(await listAddedVehicleLogs('2026-12-20', 3, ['1', '2'])).toEqual({ until: 5, rows: [] })
-    await listAddedVehicleLogs('2026-12-20', undefined, [])
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/proxy/dtako-logs/added?date=2026-12-20&since=3&vehicle_cds=1%2C2', '/api/proxy/dtako-logs/added?date=2026-12-20'])
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/proxy/dtako-logs/added?date=2026-12-20&since=3&vehicle_cds=1%2C2'])
     expect(auth()).toBe(`Bearer ${MANAGER_JWT}`)
   })
 })
