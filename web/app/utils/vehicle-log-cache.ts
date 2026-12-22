@@ -3,7 +3,7 @@
  *
  * 動態は積み上げで、足されるのは 10 分ごとの新しい点と、「動態を取り直す」で後から入る過去の点だけ。だから手元に在る車は、
  * 前に読んだ後に**サーバーへ入った**行だけを、全車まとめて 1 回で読んで継ぎ足す (`listAddedVehicleLogs`。点の時刻でなく、入った時刻で選ぶ)。
- * どの PC で取り直した分も、次に開いたときに入る。手元に無い車だけ 1 日分を読む。
+ * どの PC で取り直した分も、次に開いたときに入る。手元に無い車の 1 日分も、同じ口で全車まとめて読む (初めから = 0 より後)。
  *
  * 置くのは今日を入れて `KEEP_DAYS` 日分だけ。それより古い日は消し、読むときも毎回 1 日分を読む
  * (サーバーの表は 7 日より前の日をアーカイブへ移し、継ぎ足しでは読めなくなるため、これより長くしない)
@@ -15,7 +15,7 @@ import { jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { mapLimit } from '~/utils/tenko-sheet'
 
 const STORE = 'days'
-/** 1 日分を同時に読む車の数 */
+/** 1 台ずつ読むとき (置かない古い日・まとめて読めないとき) に、同時に読む車の数 */
 const CONCURRENCY = 4
 const KEEP_DAYS = 7
 
@@ -62,33 +62,30 @@ function merge(logs: readonly DtakoVehicleLog[], added: readonly DtakoVehicleLog
 
 /**
  * `date` の 1 日分の、車 (`cds`) ごとの動態。読めなかった車は入らない。手元に在る分は、サーバーに聞く前に `onCached` へ渡す。
- * 足された分を聞けなければ (サーバーが古い・つながらない) 手元の分は使わず、全部の車の 1 日分を読む。ブラウザに置けなくても続ける。
+ * まとめて読めなければ (サーバーが古い・つながらない) 1 台ずつ読む。ブラウザに置けなくても続ける。
  * `force` なら手元の分を使わずに全部の車の 1 日分を読み、置き直す
  */
 export async function loadVehicleDay(date: string, cds: readonly string[], onCached: (logs: Map<string, DtakoVehicleLog[]>) => void = () => {}, force = false): Promise<Map<string, DtakoVehicleLog[]>> {
-  if (!cds.length) return new Map()
   const keep = date >= oldestDay()
   const cached = force || !keep ? new Map<string, Entry>() : await readEntries(date, cds).catch(() => new Map<string, Entry>())
   if (cached.size) onCached(new Map([...cached].map(([cd, e]) => [cd, e.logs])))
 
-  const known = [...cached.keys()]
-  const since = known.length ? Math.min(...[...cached.values()].map(e => e.since)) : undefined
-  // 1 日分より先に聞く: 読んでいる間に入った行は、次の継ぎ足しで入る
-  const added = keep ? await listAddedVehicleLogs(date, since, known).catch(() => null) : null
   const next = new Map<string, Entry>()
-  if (added) {
-    for (const [cd, e] of cached) {
-      const mine = added.rows.filter(r => String(r.VehicleCD) === cd)
-      next.set(cd, { logs: merge(e.logs, mine), since: added.until ?? e.since })
-    }
+  /** `group` の車の、`since` より後に入った行を継ぎ足す */
+  const addTo = async (group: readonly string[], since: number) => {
+    const added = group.length ? await listAddedVehicleLogs(date, since, group).catch(() => null) : null
+    if (!added) return
+    const rows = new Map<string, DtakoVehicleLog[]>(group.map(cd => [cd, []]))
+    for (const r of added.rows) rows.get(String(r.VehicleCD))?.push(r)
+    for (const [cd, mine] of rows) next.set(cd, { logs: merge(cached.get(cd)?.logs ?? [], mine), since: added.until ?? since })
   }
-  const read = await mapLimit(cds.filter(cd => !next.has(cd)), CONCURRENCY, async cd => [cd, await listVehicleLogs(cd, date).catch(() => null)] as const)
-  const result = new Map([...next].map(([cd, e]) => [cd, e.logs]))
-  for (const [cd, logs] of read) {
-    if (!logs) continue
-    result.set(cd, logs)
-    if (added) next.set(cd, { logs, since: added.until ?? 0 })
-  }
+  if (keep) await Promise.all([addTo([...cached.keys()], Math.min(...[...cached.values()].map(e => e.since))), addTo(cds.filter(cd => !cached.has(cd)), 0)])
   if (next.size) await writeEntries(date, next).catch(() => {})
+
+  const result = new Map([...next].map(([cd, e]) => [cd, e.logs]))
+  await mapLimit(cds.filter(cd => !next.has(cd)), CONCURRENCY, async (cd) => {
+    const logs = await listVehicleLogs(cd, date).catch(() => null)
+    if (logs) result.set(cd, logs)
+  })
   return result
 }
