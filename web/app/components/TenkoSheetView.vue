@@ -4,7 +4,8 @@
  *
  * - Excel のファイル・フォルダを複数登録する (この PC のブラウザが覚える)。元の Excel には書かず、どこへも送らない
  * - 「照合」は登録の全部を読み直して表を出す。「照合してダウンロード」は、さらに時刻を入れた写しをファイルごとに出す
- * - 登録ごとの「照合」は、全部を読んで照らすのは同じで、表と動態をその登録の分だけにする (`only`。当たらなかった物の一覧を正しく保つため)
+ * - 登録ごとの「照合」は、全部を読んで照らすのは同じで、表と動態をその登録の分だけにする (`only`。当たらなかった物の一覧を正しく保つため)。
+ *   表の上のタブで、読み直さずに出す登録を切り替える (まだ読んでいない車の動態だけを読む)。「グラフを消す」は帯グラフを全部の行から消し、この PC が覚える
  * - 行と電話・測定は車両の番号で結び付ける (社員の名前は参考)。当たらなかった物は下の一覧に残す (`~/utils/tenko-sheet`)
  * - 測定 (`useMeasureRows`) は照合してから読む。旧検知機の PC は、照合を押すたびに読むだけで、待たない。つながらなくても、印の付いた測定は
  *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
@@ -32,7 +33,8 @@
  *   横の「その日の動態を見る」で、読んだ動態をそのまま地図と表の窓 (`VehicleDayTrack`) に出す
  * - 車ごとに、その日の電話・測定の時刻と動態・日報を 0〜24 時の帯グラフ (`TenkoDayTimeline`) で行の下に出す。
  *   「前の日のグラフ」「次の日のグラフ」を押した行だけ、その行の乗務員の前後の日の帯 (`TenkoNeighborDay`) を上下に足す
- * - 着信履歴と同じく、電話・測定を押して選び、↑↓ で前後へ、S・D・F で印を付けて次へ、A で位置の地図を開ける
+ * - 着信履歴と同じく、電話・測定を押して選び、↑↓ で前後へ、S・D・F で印を付けて次へ、A で位置の地図を開ける。
+ *   何も選んでいないときの ↓ は画面のスクロールで、電話・測定が画面に入ったら、そこから選び始める。一番上で ↑ を押すとスクロールに戻る
  */
 import type { DtakoOperation, DtakoVehicleLog, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
 import { getManagerRoster, listCurrentVehicles, listManagerShifts, listOperations, listPhoneCalls, listVehicleLogs, savePhoneCall } from '~/utils/api'
@@ -88,7 +90,7 @@ const sourceErrors = ref<string[][]>([])
 async function setSources(next: TenkoSource[]) {
   await saveSources(next)
   sources.value = next
-  if (only.value && !next.includes(only.value)) showAll()
+  if (only.value && !next.includes(only.value)) showOnly(null)
 }
 const add = (pick: () => Promise<TenkoSource[]>) => run('登録しています…', async () => setSources(await addSources(sources.value, await pick())))
 const remove = (i: number) => run('外しています…', async () => {
@@ -225,13 +227,18 @@ const vehicleCds = shallowRef(new Map<string, string>())
 /** 動態の窓を開いている車の動態 */
 const dayTrack = shallowRef<DtakoVehicleLog[] | null>(null)
 let vehicleStateSeq = 0
-/** 点呼簿の行の車ごとに、その日の動態を読む。運行 (`loadOperations`) を読んだ後に呼ぶ */
-async function loadVehicleStates() {
+/** 動態を読み終えた車番 */
+let vehicleLoaded = new Set<string>()
+/** 出している点呼簿の行の車ごとに、その日の動態を読む。運行 (`loadOperations`) を読んだ後に呼ぶ。`more` なら、読み終えた車はそのままにして残りだけ */
+async function loadVehicleStates(more = false) {
   const mine = ++vehicleStateSeq
   const day = date.value
-  vehicleStates.value = new Map()
-  vehicleCds.value = new Map()
-  const keys = [...new Set(shownDays.value.flatMap(d => d.sheets).flatMap(s => s.rows.map(r => r.key)))]
+  if (!more) {
+    vehicleStates.value = new Map()
+    vehicleCds.value = new Map()
+    vehicleLoaded = new Set()
+  }
+  const keys = [...new Set(shownDays.value.flatMap(d => d.sheets).flatMap(s => s.rows.map(r => r.key)))].filter(key => !vehicleLoaded.has(key))
   const ops = dayOperations.value
   const current = keys.some(k => !vehicleCdOf(ops.get(k), k, [])) ? await listCurrentVehicles().catch(() => []) : []
   const states = await mapLimit(keys, VEHICLE_LOG_CONCURRENCY, async (key) => {
@@ -240,8 +247,9 @@ async function loadVehicleStates() {
     return [key, cd, { logs, lines: vehicleStateLines(logs) }] as const
   })
   if (mine !== vehicleStateSeq) return
-  vehicleCds.value = new Map(states.flatMap(([key, cd]) => cd ? [[key, cd] as const] : []))
-  vehicleStates.value = new Map(states.flatMap(([key, , v]) => v.lines.length ? [[key, v] as const] : []))
+  for (const key of keys) vehicleLoaded.add(key)
+  vehicleCds.value = new Map([...vehicleCds.value, ...states.flatMap(([key, cd]) => cd ? [[key, cd] as const] : [])])
+  vehicleStates.value = new Map([...vehicleStates.value, ...states.flatMap(([key, , v]) => v.lines.length ? [[key, v] as const] : [])])
 }
 
 // --- 動態を取り直す ---
@@ -365,9 +373,12 @@ const days = computed(() => (books.value ?? []).map((book): { book: TenkoBook, s
   }
 }))
 const shownDays = computed(() => days.value.filter((_, n) => !only.value || bookOwners.value[n]!.includes(only.value)))
-function showAll() {
-  only.value = null
-  void loadVehicleStates()
+/** タブに出す登録 (本を読めた物) */
+const tabs = computed(() => sources.value.filter(s => bookOwners.value.some(o => o.includes(s))))
+/** 読み直さずに、出す登録を切り替える (null なら全部) */
+function showOnly(source: TenkoSource | null) {
+  only.value = source
+  void loadVehicleStates(true)
 }
 /** その日の点呼簿に載せる電話・測定 (印は全部の、元の 1 件) */
 const entries = computed(() => [...calls.value, ...measureRows.value].filter(c => sheetDateOf(c) === date.value))
@@ -436,7 +447,7 @@ watch(date, (day) => {
   backfillNotes.value = new Map()
   dayTrack.value = null
   openNeighbors.value = new Set()
-  if (books.value) void loadOperations().then(loadVehicleStates)
+  if (books.value) void loadOperations().then(() => loadVehicleStates())
   reload()
 })
 watch([usePhoneCallChanges(), useManagerDeviceToken().managerJwtRecoveredCount], reload)
@@ -444,6 +455,7 @@ watch([usePhoneCallChanges(), useManagerDeviceToken().managerJwtRecoveredCount],
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   timer = setInterval(reload, RELOAD_MS)
+  graphHidden.value = localStorage.getItem(GRAPH_HIDDEN_KEY) === '1'
   supported.value = canPickConfigDir()
   if (supported.value) {
     void run('登録を読んでいます…', async () => {
@@ -485,9 +497,16 @@ const operationLabel = (o: DtakoOperation) =>
   [o.driver_name, `${operationTime(o.departure_at!)}〜${o.return_at ? operationTime(o.return_at) : ''}`].filter(Boolean).join(' ')
 /** 同じ車番の行が 2 つ以上あるとき、動態はその車番の最初の (元の) 行の下にだけ出す (挿入する行には出さない) */
 const isFirstRowOf = (s: TenkoSheet, r: TenkoSheet['rows'][number]) => s.rows.find(x => x.key === r.key) === r
+/** 帯グラフを全部の行から消しているか (この PC のブラウザが覚える) */
+const GRAPH_HIDDEN_KEY = 'tenko-sheet-graph-hidden'
+const graphHidden = ref(false)
+function toggleGraph() {
+  graphHidden.value = !graphHidden.value
+  localStorage.setItem(GRAPH_HIDDEN_KEY, graphHidden.value ? '1' : '0')
+}
 /** 1 日の帯グラフを下に出す行 (動態と同じく車ごとに 1 つ。出す物が何も無い車には出さない) */
 const hasTimeline = (s: TenkoSheet, r: TenkoSheet['rows'][number], inserted: number) =>
-  !inserted && isFirstRowOf(s, r) && (matched.value.byKey.get(r.key)!.length > 0 || vehicleStates.value.has(r.key) || dayOperations.value.has(r.key))
+  !graphHidden.value && !inserted && isFirstRowOf(s, r) && (matched.value.byKey.get(r.key)!.length > 0 || vehicleStates.value.has(r.key) || dayOperations.value.has(r.key))
 
 // --- 前の日・次の日の帯グラフ (押した行だけ) ---
 
@@ -534,7 +553,8 @@ async function moveSelection(step: number) {
   selected.value = list[Math.min(Math.max(index + step, 0), list.length - 1)]!
   await nextTick()
   const entry = tableBox.value!.querySelector<HTMLElement>('[data-selected="true"]')!
-  scrollToRow(entry.closest('tbody')!.querySelector<HTMLElement>(`[data-timeline-of="${selected.value.key}"]`)!)
+  const graph = entry.closest('tbody')!.querySelector<HTMLElement>(`[data-timeline-of="${selected.value.key}"]`)
+  if (graph) scrollToRow(graph)
   scrollToRow(entry)
 }
 
@@ -544,6 +564,12 @@ function onTableKeydown(e: KeyboardEvent) {
   if (positionsOf.value || dayTrack.value) return
   const step = MOVE_KEYS[e.code]
   const kind = KIND_KEYS[e.code]
+  // 一番上で ↑: 選ぶのをやめて、画面のスクロールに戻す
+  if (step === -1 && !e.shiftKey && selected.value && isSelected(selectable.value[0]?.key ?? '', selectable.value[0]?.id ?? '')) {
+    selected.value = null
+    tableBox.value!.blur()
+    return
+  }
   // Shift + ↑↓ は文字の選択に使う
   if (step && !e.shiftKey) {
     e.preventDefault()
@@ -562,6 +588,29 @@ function onTableKeydown(e: KeyboardEvent) {
   }
 }
 
+const root = ref<HTMLElement | null>(null)
+/** 全体が画面に入っている、一番上の電話・測定 */
+const firstInView = () => selectable.value.find(({ key, id }) => {
+  const rect = tableBox.value!.querySelector(`[data-entry="${key} ${id}"]`)!.getBoundingClientRect()
+  return rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight
+})
+/** 表の外での ↓: 電話・測定が画面に入るまではスクロールのまま、入ったらそこから選び始める */
+function onPageKeydown(e: KeyboardEvent) {
+  const target = e.target as HTMLElement
+  if (e.code !== 'ArrowDown' || e.defaultPrevented || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || !tableBox.value) return
+  if (positionsOf.value || dayTrack.value || showRoster.value || showShortNames.value) return
+  // 欄の ↓ と、ほかの部品・窓の中の ↓ は取らない。表の中は `onTableKeydown`
+  if (target !== document.body && (!root.value!.contains(target) || tableBox.value.contains(target) || target.closest('input, select, textarea'))) return
+  const entry = firstInView()
+  if (!entry) return
+  e.preventDefault()
+  selected.value = entry
+  tableBox.value.focus({ preventScroll: true })
+  void moveSelection(0)
+}
+onMounted(() => document.addEventListener('keydown', onPageKeydown))
+onUnmounted(() => document.removeEventListener('keydown', onPageKeydown))
+
 /** 位置の窓を閉じ、続けてキーで選べるように focus を表へ戻す */
 function closePositions() {
   positionsOf.value = null
@@ -575,7 +624,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
 </script>
 
 <template>
-  <section class="space-y-4" data-testid="tenko-sheet">
+  <section ref="root" class="space-y-4" data-testid="tenko-sheet">
     <div class="bg-white rounded-2xl shadow-sm border p-4 space-y-3 text-sm">
       <h2 class="font-medium text-gray-600">点呼簿 (Excel)</h2>
       <p v-if="!supported" class="text-red-600" data-testid="sheet-unsupported">このブラウザでは使えません。PC の Chrome か Edge で開いてください</p>
@@ -665,10 +714,15 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
     </div>
 
     <template v-if="books">
-      <p v-if="only" class="text-sm text-gray-600" data-testid="sheet-only">
-        「{{ only.name }}」の表だけを出しています
-        <button type="button" class="ml-2 text-blue-700 underline disabled:opacity-50" :disabled="!!busy" data-testid="sheet-show-all" @click="showAll">全部の表を出す</button>
-      </p>
+      <div class="flex flex-wrap items-center gap-1 text-sm">
+        <template v-if="only || tabs.length > 1">
+          <button
+            v-for="t in [null, ...tabs]" :key="t ? tabs.indexOf(t) : 'all'" type="button" class="rounded border px-3 py-1 disabled:opacity-50"
+            :class="only === t ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white hover:bg-gray-50'" :aria-pressed="only === t" :disabled="!!busy" data-testid="sheet-tab" @click="showOnly(t)"
+          >{{ t ? t.name.replace(/\.xlsx$/i, '') : '全部' }}</button>
+        </template>
+        <button type="button" class="ml-auto rounded border bg-white px-3 py-1 hover:bg-gray-50" data-testid="sheet-graph-toggle" @click="toggleGraph">{{ graphHidden ? 'グラフを出す' : 'グラフを消す' }}</button>
+      </div>
       <p v-if="operationsError" class="text-sm text-amber-700" data-testid="sheet-operations-error">運行を読めなかったので、デジタコの位置で振っています。</p>
       <p v-if="noPosition" class="text-sm text-amber-700" data-testid="sheet-no-position">{{ POSITION_DAYS }} 日より前の電話と測定は車両が分からないので、表に入らず下の一覧に出ます。</p>
       <div ref="tableBox" class="space-y-4 outline-none" tabindex="0" data-testid="sheet-tables" @keydown="onTableKeydown">
@@ -679,7 +733,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
             {{ s.company }} <span class="ml-1 text-gray-500">{{ s.name }}</span> <span class="ml-1 text-xs text-gray-400">{{ d.book.name }}</span>
             <span v-if="s.date && s.date !== date" class="ml-2 text-xs text-amber-700" data-testid="sheet-other-date">シートの日付は {{ jstMonthDay(s.date) }}</span>
           </h3>
-          <TenkoTimelineLegend class="px-4 pt-2" />
+          <TenkoTimelineLegend v-if="!graphHidden" class="px-4 pt-2" />
           <p class="px-4 pt-1 text-xs text-gray-500" data-testid="sheet-key-hint">電話・測定を押して選ぶと、キーで動かせます: ↑↓ 前後へ / S 始業 / D 中間 / F 終業 / A 地図</p>
           <div class="overflow-x-auto">
             <table class="w-full text-sm">
@@ -725,7 +779,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   <td class="py-2 px-2 whitespace-pre-line">{{ inserted ? '' : r.status }}</td>
                   <!-- 横にスクロールさせない: 時刻と名前の下の行にボタンを回し、欄の中で折り返す -->
                   <td v-for="k in KINDS" :key="k.key" class="py-2 px-2">
-                    <div v-for="c in marksOf(list, k.key)" :key="c.id" class="mb-1 space-y-0.5 rounded" :class="{ 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-marked" @click="selectEntry(r.key, c.id, $event)">
+                    <div v-for="c in marksOf(list, k.key)" :key="c.id" class="mb-1 space-y-0.5 rounded" :class="{ 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }" :data-entry="`${r.key} ${c.id}`" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-marked" @click="selectEntry(r.key, c.id, $event)">
                       <div>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><button v-if="placeOf(c)" type="button" class="ml-1 text-xs text-blue-700 underline" title="電話の前後の位置を地図で見る" data-testid="sheet-place" @click="positionsOf = c as PhoneCall">{{ placeOf(c) }}</button><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></div>
                       <div class="flex flex-wrap items-center gap-1">
                       <!-- 照合した後も、印を消して外す・付け替えられる -->
@@ -744,7 +798,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                     </div>
                   </td>
                   <td class="py-2 px-2">
-                    <div v-for="c in unmarkedOf(r.key)" :key="c.id" class="flex flex-wrap items-center gap-x-2 rounded text-xs" :class="[isSkipped(c) ? 'text-gray-400' : 'text-amber-700', { 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }]" :data-skipped="isSkipped(c)" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-unmarked" @click="selectEntry(r.key, c.id, $event)">
+                    <div v-for="c in unmarkedOf(r.key)" :key="c.id" class="flex flex-wrap items-center gap-x-2 rounded text-xs" :class="[isSkipped(c) ? 'text-gray-400' : 'text-amber-700', { 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }]" :data-skipped="isSkipped(c)" :data-entry="`${r.key} ${c.id}`" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-unmarked" @click="selectEntry(r.key, c.id, $event)">
                       {{ callTime(c) }} {{ callName(c) }}<template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>
                       <PhoneCallTenkoKinds ref="kindButtons" :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
                     </div>
