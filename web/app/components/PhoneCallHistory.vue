@@ -30,6 +30,7 @@ import { jstMonthDay } from '~/utils/jst'
 import { phoneReadText } from '~/utils/phone-bridge-frame'
 import { isMeasure, type MeasureRow } from '~/utils/measure-rows'
 import { callName, callerKey, nthCallsOfDay, sortByCaller } from '~/utils/phone-call-nth'
+import { KIND_KEYS, MOVE_KEYS, scrollToRow } from '~/utils/tenko-mark-keys'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, cleanPhoneNumber, deletePhoneCall, listPhoneCalls, relinkPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
 
 const { scrollClass = 'max-h-96' } = defineProps<{
@@ -366,10 +367,6 @@ const officesOpen = ref(false)
 
 // --- 行を選んで、キーで印を付ける・位置の窓を開く ---
 
-/** `e.code` で見る (日本語入力が入っていても同じ値) */
-const KIND_KEYS: Record<string, PhoneCallTenkoKind> = { KeyS: 'pre', KeyD: 'mid', KeyF: 'post' }
-const MOVE_KEYS: Record<string, number> = { ArrowUp: -1, ArrowDown: 1 }
-
 /** 印を持つサーバーの応答か (古いサーバーでは選ばせない) */
 const markable = computed(() => all.value.some(c => c.tenko_kinds))
 /** 選んだ着信の id (読み直しで行がずれても、同じ着信を指す) */
@@ -383,9 +380,6 @@ function selectRow(c: PhoneCall | MeasureRow, e: MouseEvent) {
   // 行の中のボタンは保存の途中に押せなくなって focus を失うので、表へ移す。キーで押したボタン (detail = 0) からは奪わない
   if (e.detail > 0 || !(e.target as Element).closest('button')) tableBox.value!.focus({ preventScroll: true })
 }
-
-/** 選んだ行と画面の端の間に空ける幅 (px)。右下に固定の版の表示に隠れない高さ */
-const ROW_MARGIN = 32
 
 /** 選択を前・次の行へ動かし、見える所までスクロールする */
 function moveSelection(step: number) {
@@ -403,11 +397,7 @@ function scrollToSelected() {
   const top = row.offsetTop - box.querySelector('thead')!.offsetHeight
   const bottom = row.offsetTop + row.offsetHeight - box.clientHeight
   box.scrollTop = Math.min(Math.max(box.scrollTop, bottom), top)
-  row.scrollIntoView({ block: 'nearest' })
-  // 端に張り付いたら余白の分だけ動かす (`scroll-margin` は、枠からはみ出す分をブラウザが切り捨てる)
-  const rect = row.getBoundingClientRect()
-  const over = Math.max(rect.bottom + ROW_MARGIN - window.innerHeight, 0) || Math.min(rect.top - ROW_MARGIN, 0)
-  if (over) window.scrollBy(0, over)
+  scrollToRow(row)
 }
 
 function onTableKeydown(e: KeyboardEvent) {
