@@ -586,6 +586,17 @@ describe('運行ごとの行', () => {
     expect(ids(splitOperations(list))).toEqual(want)
   })
 
+  it('★ 2 マン (終わる前に別の乗務員が始業) は 1 つの運行のまま。同じ人・分からない人の 2 回目の始業と、終業の後の始業は次の運行', () => {
+    const by = (hour: number, kind: 'pre' | 'mid' | 'post', employee_id: string | null) => ({ ...e(hour, kind), employee_id })
+    expect(ids(splitOperations([by(5, 'pre', 'a'), by(6, 'pre', 'b'), by(9, 'mid', 'a'), by(10, 'post', 'a'), by(11, 'post', 'b'), by(12, 'pre', 'b')]))).toEqual([['05', '06', '09', '10', '11'], ['12']])
+    expect(ids(splitOperations([by(5, 'pre', 'a'), by(6, 'pre', 'b'), by(7, 'pre', 'a')]))).toEqual([['05', '06'], ['07']])
+    expect(ids(splitOperations([by(5, 'pre', null), by(6, 'pre', 'b'), by(7, 'pre', null)]))).toEqual([['05'], ['06'], ['07']])
+    expect(ids(splitOperations([by(5, 'mid', 'a'), by(6, 'pre', 'b')]))).toEqual([['05'], ['06']])
+    const both = { ...by(5, 'pre', 'a'), tenko_kinds: ['pre' as const, 'post' as const] }
+    expect(ids(splitOperations([both, by(6, 'pre', 'b')]))).toEqual([['05'], ['05', '06']])
+    expect(ids(splitOperations([{ ...both, employee_id: null }, by(6, 'pre', 'b')]))).toEqual([['05'], ['05'], ['06']])
+  })
+
   it('★ 画面と写しの行: 同じ車番の行に上から運行を 1 つずつ。余った運行は最後の行の下に挿入する行、運行の無い行は空', () => {
     const row = (n: number, key: string) => ({ row: n, vehicle: key, key, driver: '', status: '' })
     const rows = [row(10, 'A'), row(11, 'A'), row(12, 'B'), row(13, 'B'), row(14, 'C'), row(15, 'D'), row(16, 'D'), row(17, 'D')]

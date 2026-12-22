@@ -79,3 +79,12 @@ export const fakeCall = (id: string, started_at: string, extra: Partial<PhoneCal
   dev: false, employee_id: null, employee_name: null, employee_code: null, ...extra,
 })
 export const onVehicle = (vehicle_name: string | null, address: string | null = null) => ({ position: { at: '', address, speed: null, vehicle_name } })
+
+/** 動態は約 10 分おきに入るので、間を同じ状態の点で埋める */
+export function everyTenMinutes<T extends { DataDateTime: string }>(logs: readonly T[]): T[] {
+  return logs.flatMap((l, i) => {
+    const [from, to] = [Date.parse(l.DataDateTime), Date.parse(logs[i + 1]?.DataDateTime ?? l.DataDateTime)]
+    const at = (ms: number) => `${new Date(ms + 9 * 3600_000).toISOString().slice(0, 19)}+09:00`
+    return [l, ...Array.from({ length: Math.max(0, Math.ceil((to - from) / 600_000) - 1) }, (_, n) => ({ ...l, DataDateTime: at(from + (n + 1) * 600_000) }))]
+  })
+}
