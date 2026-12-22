@@ -4,13 +4,9 @@
  * 既定はオフ。オフの間は拡張に何も聞かない。基準を合わせるまでは、点呼の画面に出ない
  */
 import { BT_FIT_ROUNDS } from '~/utils/bt-login'
-import { fetchPhoneTenkoStatus, loadPhoneTenkoSettings, savePhoneTenkoSettings, type PhoneTenkoSettings } from '~/utils/phone-tenko'
+import { fetchPhoneTenkoStatus } from '~/utils/phone-tenko'
 
-const settings = ref(loadPhoneTenkoSettings())
-function save(next: Partial<PhoneTenkoSettings>) {
-  settings.value = { ...settings.value, ...next }
-  savePhoneTenkoSettings(settings.value)
-}
+const { settings, save } = usePhoneTenkoSettings()
 
 const checking = ref(false)
 /** この PC で使えるか (確かめるまで null) */

@@ -4294,6 +4294,8 @@ export interface PhoneTenkoPerson {
   employee_id: string
   name: string
   nfc_id: string | null
+  /** 携帯の見分けの印 (16 進 16 桁)。同じ携帯なら要求をまたいで同じ。携帯の ID ではない */
+  handle: string
 }
 
 /** 携帯の答えの検算 (1 回 100 件まで)。通った分だけ、送った順の番号 `index` 付きで返る */

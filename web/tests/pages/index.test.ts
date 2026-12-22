@@ -114,7 +114,15 @@ mockNuxtImport('useFaceSync', () => () => ({
   isSyncing: ref(false),
   sync: vi.fn(async () => {}),
 }))
+// 「携帯で点呼」の入れ物は、どの画面で動かすかだけを見る (中身は usePhoneTenkoRadio.test.ts)
+const phoneRadio = vi.hoisted(() => ({ wanted: () => false, resetAccount: vi.fn() }))
+mockNuxtImport('usePhoneTenkoRadio', () => () => ({
+  bursts: new Map(), nearby: ref([]), offline: ref(false), message: ref(null), forget: vi.fn(), resetAccount: phoneRadio.resetAccount,
+  hold: (wanted: () => boolean) => { phoneRadio.wanted = wanted },
+}))
+const authUser = ref<{ id: string, tenant_id: string } | null>(null)
 mockNuxtImport('useAuth', () => () => ({
+  user: authUser,
   accessToken: ref(null),
   isAuthenticated: ref(false),
   deviceTenantId: ref(null),
@@ -2730,5 +2738,56 @@ describe('pages/index — 携帯で QR を読んで「携帯で点呼」に登�
     expect(banner().text()).toContain('アプリを新しくしてから')
     expect(claims()).toEqual([])
     expect(claimSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('pages/index — 「携帯で点呼」の電波を出す画面 (Refs ippoan/alc-app#1237)', () => {
+  let wrapper: VueWrapper | null = null
+  const save = (enabled: boolean, deskMin: number | null) => localStorage.setItem('phone-tenko:v1', JSON.stringify({ enabled, deskMin }))
+  const vm = () => wrapper!.vm as any
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    localStorage.removeItem('phone-tenko:v1')
+    authUser.value = null
+  })
+
+  it.each([['既定', null], ['合わせていない', [true, null]], ['オフ', [false, -55]]] as const)('★ 有効でない端末 (%s) では出さない', async (_n, saved) => {
+    if (saved) save(...saved)
+    wrapper = await mountIndex('/?role=driver')
+    expect(phoneRadio.wanted()).toBe(false)
+  })
+
+  it('★ 運行者の画面なら、どのタブへ移っても出し続ける。運行管理者・管理者の画面では出さない', async () => {
+    save(true, -55)
+    wrapper = await mountIndex('/?role=driver')
+    for (const tab of ['normal', 'device', 'it', 'tenko', 'normal']) {
+      vm().driverSubTab = tab
+      await nextTick()
+      expect(phoneRadio.wanted()).toBe(true)
+    }
+    for (const role of ['manager', 'admin', 'tenko_desk']) {
+      vm().activeRole = role
+      await nextTick()
+      expect(phoneRadio.wanted()).toBe(false)
+    }
+  })
+
+  it('★ デモでは出さない', async () => {
+    save(true, -55)
+    wrapper = await mountIndex('/?role=driver&demo=1')
+    expect(phoneRadio.wanted()).toBe(false)
+  })
+
+  it('★ 会社・ログインが変わったら、ためた答えを捨てさせる', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    phoneRadio.resetAccount.mockClear()
+    authUser.value = { id: 'u1', tenant_id: 't1' }
+    await nextTick()
+    expect(phoneRadio.resetAccount).toHaveBeenCalledTimes(1)
+    // 同じ人の token の取り直しでは捨てない
+    authUser.value = { id: 'u1', tenant_id: 't1' }
+    await nextTick()
+    expect(phoneRadio.resetAccount).toHaveBeenCalledTimes(1)
   })
 })

@@ -138,25 +138,32 @@ export async function verifyPhoneAnswers(answers: readonly PhoneAnswer[]): Promi
   const people = new Map<string, PhoneTenkoPerson>()
   for (let i = 0; i < tries.length; i += VERIFY_MAX) {
     const part = tries.slice(i, i + VERIFY_MAX)
-    for (const { index, employee_id, name, nfc_id } of await verifyPhoneTenkoAnswers(part)) {
+    for (const { index, ...person } of await verifyPhoneTenkoAnswers(part)) {
       const answer = part[index]
-      if (answer) people.set(answer.mac, { employee_id, name, nfc_id })
+      if (answer) people.set(answer.mac, person)
     }
   }
   return people
 }
 
-// --- 点呼の画面に名前を出す判定 ---
+// --- ためた答えから、近くの人と机の上の人を決める ---
 
-/** 最後に答えてからこれだけの間は「机の上にある」と見る (答えの間隔は長くて 30 秒ほど。その間に名前を消さない) */
+/** 最後に答えてからこれだけの間は「まだ居る」と見る (答えの間隔は長くて 30 秒ほど。その間に名前を消さない) */
 const KEEP_MS = 40_000
 /** 強さは、最後のこれだけの間の中央値で見る */
 const LEVEL_MS = 3000
+/** 机の上と見た携帯は、基準をこれだけ下回るか、基準未満がこれだけ続くまで、机の上のままにする (名前をちらつかせない) */
+const LEAVE_DB = 3
+const LEAVE_MS = 2000
+/** 待っている人の携帯を「机に置いた」と見るのに要る標本の数 (1 秒に 1 つ) */
+const STEADY_SAMPLES = 3
+
+type Sample = { at: number, rssi: number }
 
 /** 1 回の答え (約 8 秒続く) */
 export type PhoneBurst = {
   answer: PhoneAnswer
-  heard: { at: number, rssi: number }[]
+  heard: Sample[]
   /** 検算の結果。まだなら undefined、通らなかったら null */
   person?: PhoneTenkoPerson | null
 }
@@ -168,57 +175,131 @@ export function addPhoneAnswers(bursts: Map<string, PhoneBurst>, answers: readon
     burst.heard.push({ at: answer.last_ms, rssi: answer.rssi })
     bursts.set(answer.mac, burst)
   }
-  for (const [mac, burst] of bursts) if (now - lastHeard(burst) > KEEP_MS) bursts.delete(mac)
+  for (const [mac, burst] of bursts) if (now - lastHeard(burst.heard) > KEEP_MS) bursts.delete(mac)
 }
 
-export const lastHeard = ({ heard }: PhoneBurst) => Math.max(...heard.map(h => h.at))
+const lastHeard = (heard: readonly Sample[]) => Math.max(...heard.map(h => h.at))
 
-/** いちばん新しい強さ */
-export function phoneLevel(burst: PhoneBurst): number {
-  const from = lastHeard(burst) - LEVEL_MS
-  return median(burst.heard.filter(h => h.at >= from).map(h => h.rssi))!
+/** 最後の 3 秒の標本 */
+function latestSamples(heard: readonly Sample[]): Sample[] {
+  const from = lastHeard(heard) - LEVEL_MS
+  return heard.filter(h => h.at >= from)
 }
 
-const onDesk = (burst: PhoneBurst, deskMin: number, now: number) => now - lastHeard(burst) <= KEEP_MS && phoneLevel(burst) >= deskMin
+const levelOf = (samples: readonly Sample[]) => median(samples.map(h => h.rssi))!
 
-/** まだ確かめていない、机の上の答え。★ 弱い答え (通りかかった人) はサーバーに送らない */
-export function unverifiedOnDesk(bursts: ReadonlyMap<string, PhoneBurst>, deskMin: number, now: number): PhoneBurst[] {
-  return [...bursts.values()].filter(b => b.person === undefined && onDesk(b, deskMin, now))
+/** まだ持ち主を確かめていない答え。離れた所の答えも先に確かめておき、置いた時点で通信を待たずに名前を出す */
+export function unverifiedAnswers(bursts: ReadonlyMap<string, PhoneBurst>, now: number): PhoneBurst[] {
+  return [...bursts.values()].filter(b => b.person === undefined && now - lastHeard(b.heard) <= KEEP_MS)
+}
+
+/** 携帯 1 台のいまの様子 */
+export type NearbyPhone = {
+  person: PhoneTenkoPerson
+  /** いちばん新しい答え */
+  burst: PhoneBurst
+  lastMs: number
+  level: number
+  onDesk: boolean
+  /** 基準を下回り始めた時刻。基準以上なら null */
+  belowSince: number | null
 }
 
 /**
- * 机の上にある人 → その人のいちばん新しい答え。いちばん新しい答えが弱くなった人は入れない。
- * 弱いだけの答えは持ち主を確かめないので、同じ人がもう 1 台を離れた所に持っていても、机の上の 1 台で決まる
+ * 近くの携帯 (印 `handle` → 様子)。携帯ごとにいちばん新しい答えだけを見る。
+ * `onDesk` (名前を出すか) は、基準以上で入り、出るのは「基準 − 3 dB 未満」か基準未満が 2 秒続いたとき。
+ * ★ この余裕は表示だけに使う。進んでよいかは `level` で見る
+ * @param before 前の様子 (机の上から出る側の余裕に使う)
  */
-export function phonesOnDesk(bursts: ReadonlyMap<string, PhoneBurst>, deskMin: number, now: number): Map<string, { person: PhoneTenkoPerson, burst: PhoneBurst }> {
-  const newest = new Map<string, { person: PhoneTenkoPerson, burst: PhoneBurst }>()
+export function trackPhones(before: ReadonlyMap<string, NearbyPhone>, bursts: ReadonlyMap<string, PhoneBurst>, deskMin: number, now: number): Map<string, NearbyPhone> {
+  const phones = new Map<string, NearbyPhone>()
   for (const burst of bursts.values()) {
-    if (!burst.person) continue
-    const known = newest.get(burst.person.employee_id)
-    if (!known || lastHeard(burst) >= lastHeard(known.burst)) newest.set(burst.person.employee_id, { person: burst.person, burst })
+    const { person, heard } = burst
+    const lastMs = lastHeard(heard)
+    if (!person || now - lastMs > KEEP_MS || lastMs < (phones.get(person.handle)?.lastMs ?? 0)) continue
+    const was = before.get(person.handle)
+    const level = levelOf(latestSamples(heard))
+    const belowSince = level >= deskMin ? null : was?.belowSince ?? now
+    const stays = was?.onDesk === true && belowSince !== null && level >= deskMin - LEAVE_DB && now - belowSince < LEAVE_MS
+    phones.set(person.handle, { person, burst, lastMs, level, onDesk: belowSince === null || stays, belowSince })
   }
-  for (const [id, { burst }] of newest) if (!onDesk(burst, deskMin, now)) newest.delete(id)
-  return newest
+  return phones
 }
 
-const seconds = (ms: number) => (ms / 1000).toFixed(1)
+/** 近くの人を、携帯でなく人で数える。2 台以上持つ人は、机の上の携帯・強い携帯の順に 1 台を採る */
+export function nearbyPeople(phones: ReadonlyMap<string, NearbyPhone>): NearbyPhone[] {
+  const people = new Map<string, NearbyPhone>()
+  for (const phone of phones.values()) {
+    const best = people.get(phone.person.employee_id)
+    const better = !best || (phone.onDesk === best.onDesk ? phone.level > best.level : phone.onDesk)
+    if (better) people.set(phone.person.employee_id, phone)
+  }
+  return [...people.values()]
+}
 
-/** 名前を押したときの答え (診断ログ用) */
+/** 待っている人の携帯の `since` 以後の様子 */
+export type WaitedPhone = {
+  /** 机に置いたと見てよいか: 同じ携帯の、3 秒の間の標本 3 つ以上の中央値が基準以上 (そばを通っただけでは進めない) */
+  steady: boolean
+  /** 受けた最大の強さ。受けていなければ null */
+  max: number | null
+}
+
+export function waitedPhone(bursts: ReadonlyMap<string, PhoneBurst>, employeeId: string, deskMin: number, since: number): WaitedPhone {
+  const phones = new Map<string, Sample[]>()
+  for (const { person, heard } of bursts.values()) {
+    if (person?.employee_id !== employeeId) continue
+    const fresh = heard.filter(h => h.at >= since)
+    if (fresh.length) phones.set(person.handle, [...(phones.get(person.handle) ?? []), ...fresh])
+  }
+  const all = [...phones.values()]
+  return {
+    steady: all.map(latestSamples).some(s => s.length >= STEADY_SAMPLES && levelOf(s) >= deskMin),
+    max: all.length ? Math.max(...all.flat().map(h => h.rssi)) : null,
+  }
+}
+
+// --- 診断ログ。★ `/device-log` は認証が無いので、人・携帯の ID や印・名前・署名は書かない ---
+
+const seconds = (ms: number | null) => ms === null ? '-' : (ms / 1000).toFixed(1)
+
+/** 進もうとしたときの答え */
 export type PhonePress = {
-  /** 最初に電波を受けてから、名前が出るまで (ms) */
-  nameMs: number
-  /** 押したときの答えの古さ (ms) */
+  /** 置いて出た名前から押したか、「探す」からか */
+  from: 'desk' | 'find'
+  /** 最初に電波を受けてから名前が出るまで (ms)。「探す」からは null */
+  nameMs: number | null
+  /** 答えの古さ (ms) */
   ageMs: number
   level: number
   status: number
 }
 
-/** 押したとき 1 回の診断ログの 1 行。★ `/device-log` は認証が無いので、人・携帯の ID・名前・署名は書かない */
-export function phonePressLogLine(result: 'ok' | 'gone' | 'offline' | 'closed', { nameMs, ageMs, level, status }: PhonePress): string {
-  return `PC PHONE-TENKO result=${result} name_s=${seconds(nameMs)} age_s=${seconds(ageMs)} rssi=${level} screen=${status & 0x80 ? 'on' : 'off'} battery=${status & 0x7F}`
+/** 進んだ / 登録が無かった / 通信できなかった / 途中で弱くなり待ちに戻った / やめた */
+export type PhonePressResult = 'ok' | 'gone' | 'offline' | 'weak' | 'closed'
+
+/** 進もうとしたとき 1 回に 1 行 */
+export function phonePressLogLine(result: PhonePressResult, { from, nameMs, ageMs, level, status }: PhonePress): string {
+  return `PC PHONE-TENKO result=${result} from=${from} name_s=${seconds(nameMs)} age_s=${seconds(ageMs)} rssi=${level} screen=${status & 0x80 ? 'on' : 'off'} battery=${status & 0x7F}`
 }
 
-/** 画面を開いてから最初の答えを受けるまでの診断ログの 1 行 (1 度も受けずに閉じたら null) */
+/** 「探す」から選んで待った結果 */
+export function phoneWaitLogLine(result: 'ok' | 'timeout' | 'closed', waitMs: number, max: number | null): string {
+  return `PC PHONE-TENKO wait=${result} wait_s=${seconds(waitMs)} max_rssi=${max ?? '-'}`
+}
+
+/** 電波を出し始めてから最初の答えを受けるまで (1 度も受けずに止まったら null) */
 export function phoneFirstAnswerLogLine(ms: number | null): string {
-  return `PC PHONE-TENKO first_answer_s=${ms === null ? '-' : seconds(ms)}`
+  return `PC PHONE-TENKO first_answer_s=${seconds(ms)}`
+}
+
+/** 通常点呼の画面を開いてから最初の名前が出るまで (1 度も出ずに離れたら null) */
+export function phoneFirstNameLogLine(ms: number | null): string {
+  return `PC PHONE-TENKO first_name_s=${seconds(ms)}`
+}
+
+/** ためた答えを捨てた理由: PC の時計が変わった / 使う画面が無くなった / 会社・ログインが変わった */
+export type PhoneResetReason = 'clock' | 'stop' | 'account'
+export function phoneResetLogLine(reason: PhoneResetReason, dropped: number): string {
+  return `PC PHONE-TENKO reset=${reason} dropped=${dropped}`
 }
