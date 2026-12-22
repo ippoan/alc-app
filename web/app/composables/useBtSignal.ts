@@ -1,12 +1,12 @@
 /**
  * 「スマホでログイン」のタブで、携帯の電波の強さを続けて測る (Refs ippoan/alc-app#1228)。
- * **目安を見るだけ。ログイン・ログアウトの判定 (`useBtLogin`) には使わない。**
+ * ここは見るだけで、判定は `useBtLogin` がする (「机の上に限る」を使う人だけ)。
  *
  * 携帯は PC の呼び出し (Classic) で起きて 8 秒間だけ電波 (BLE) を出すので、待ちながら呼び出す (`measureBtSignal`)。
- * ログインの見張りが呼び出している途中なら、その回は測らない (携帯はもう起きていて、電波を取りこぼすため)。
- * 測っている途中に見張りの番が来たら、見張りの側が測定の呼び出しの結果を使う (`probeBtPhone`)
+ * ログインの見張りが電波も測っている途中なら、その結果を使う (`measureBtSignal`)。呼び出しだけをしている途中なら、
+ * その回は測らない (携帯はもう起きていて、電波を取りこぼすため)
  */
-import { btSignalTarget, fetchBtLocal, isBtProbing, measureBtSignal, type BtSignal } from '~/utils/bt-login'
+import { btSignalTarget, fetchBtLocal, isBtMeasuring, isBtProbing, measureBtSignal, type BtSignal } from '~/utils/bt-login'
 
 /** 測りはじめから次の測りはじめまで */
 export const BT_SIGNAL_INTERVAL_MS = 15_000
@@ -54,7 +54,7 @@ export function useBtSignal(phoneAddress: () => string) {
 
   async function round(gen: number, target: string) {
     const at = Date.now()
-    if (!isBtProbing()) {
+    if (isBtMeasuring() || !isBtProbing()) {
       const label = place.value.trim()
       const got = await measureBtSignal(phoneAddress(), target)
       if (gen !== generation) return

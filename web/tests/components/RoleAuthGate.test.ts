@@ -72,6 +72,7 @@ const bt = {
   message: ref<string | null>(null),
   extensionAbsent: ref(false),
   expired: ref(false),
+  deskMin: ref<number | null>(null),
   resume: vi.fn(async () => {}),
   pause: vi.fn(),
   setGatePassed: vi.fn(),
@@ -934,6 +935,7 @@ describe('RoleAuthGate — スマホでログイン (Refs ippoan/alc-app#1228)',
     bt.message.value = null
     bt.extensionAbsent.value = false
     bt.expired.value = false
+    bt.deskMin.value = null
   })
 
   it('★ 設定が無い・拡張が無い PC と、システム管理者の入口には何も出さない', async () => {
@@ -971,6 +973,20 @@ describe('RoleAuthGate — スマホでログイン (Refs ippoan/alc-app#1228)',
       Object.defineProperty(window, 'location', { configurable: true, value: original })
       localStorage.removeItem('alc:lineworks-address')
     }
+  })
+
+  it('★ 「机の上に限る」人には、確認中も・理由が無いときも、携帯を机の上に置くように書く', async () => {
+    bt.deskMin.value = -55
+    bt.checking.value = true
+    const wrapper = await mountGate('manager')
+    expect(wrapper.find(card).text()).toContain('携帯を机の上に置いてください')
+    bt.checking.value = false
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="bt-login-message"]').text()).toContain('携帯を机の上に置いて')
+    bt.message.value = '理由'
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="bt-login-message"]').text()).toBe('理由')
+    wrapper.unmount()
   })
 
   it('★ 確認中は「携帯を確認しています」、済んだら理由と「スマホで入る」', async () => {

@@ -1,7 +1,8 @@
 /**
  * 「スマホでログイン」の通信と設定 (Refs ippoan/alc-app#1228)。見張りの本体は `useBtLogin`。
  *
- * 個人の Windows PC で、ペアリング済みの携帯が Bluetooth の呼び出しに応答する間だけログインを保つ。
+ * 個人の Windows PC で、ペアリング済みの携帯が机の上にある間 (「机の上に限る」を使わない人は、Bluetooth の呼び出しに
+ * 応答する間) だけログインを保つ。
  * 流れ: この画面 → 拡張 ble-presence-pc (`BT_LOGIN_EXTENSION_ID`) → 同じ PC の host が携帯を呼び出す →
  * 応答したら auth-worker の `/bt-login/token` から短い token (10 分) を貰う。
  *
@@ -9,7 +10,7 @@
  * - `{ type: 'bt_local' }` → `{ ok: true, address, name }` (この PC)
  * - `{ type: 'bt_paired' }` → `{ ok: true, devices: [{ address, name }] }`
  * - `{ type: 'bt_probe', address }` → `{ ok: true, reachable, ms }`
- * - `{ type: 'ble_ping', nonce, seconds }` → `{ ok: true, started_at, responses: [{ t_ms, address, rssi, data }] }` (電波の強さの目安だけに使う)
+ * - `{ type: 'ble_ping', nonce, seconds }` → `{ ok: true, started_at, responses: [{ t_ms, address, rssi, data }] }` (電波の強さ)
  *
  * ★ 「応答した」の判断は PC の中の host がする。サーバーは確かめない (ユーザー了承済みの強さ =
  * 「この PC のログインを覚え、携帯が離れたら鍵を掛ける」)。取り直しの鍵は auth-worker の HttpOnly cookie に在り、
@@ -39,10 +40,18 @@ export const BT_LOGIN_RANGES = {
   maxMisses: { min: 1, max: 5, initial: 2 },
 } as const
 
+/** 「机の上」の基準 (dBm) を手で直すときの範囲 */
+export const BT_DESK_RANGE = { min: -100, max: 0 } as const
+
 export type BtPhone = { address: string, name: string }
 export type BtLoginSettings = {
   /** この PC で「有効にする」を押してある携帯。null なら何もしない */
   phone: BtPhone | null
+  /**
+   * 「机の上」と見る電波の強さ (dBm、これ以上)。携帯のアドレスごと (携帯 = その人。ログインの前に人を見分けられるのは
+   * 携帯だけ)。ほかの携帯に替えても消さず、混ぜない。無い携帯は「机の上に限る」を使わない (応答すれば入れる)
+   */
+  deskMins: Record<string, number>
   intervalSec: number
   maxMisses: number
 }
@@ -58,6 +67,11 @@ export function validateBtNumbers(s: Pick<BtLoginSettings, 'intervalSec' | 'maxM
   return null
 }
 
+/** 「机の上」の基準の確かめ。だめなら利用者向けの文言、よければ null */
+export function validateBtDeskMin(value: unknown): string | null {
+  return inRange(value, BT_DESK_RANGE) ? null : `基準は ${BT_DESK_RANGE.min}〜${BT_DESK_RANGE.max} の整数 (dBm) で入れてください`
+}
+
 /** 保存してある設定。無い・読めない・範囲の外の値は既定にする */
 export function loadBtSettings(): BtLoginSettings {
   let saved: Partial<BtLoginSettings> | null = null
@@ -66,9 +80,15 @@ export function loadBtSettings(): BtLoginSettings {
   const { intervalSec, maxMisses } = BT_LOGIN_RANGES
   return {
     phone: saved?.phone?.address ? { address: saved.phone.address, name: saved.phone.name ?? '' } : null,
+    deskMins: Object.fromEntries(Object.entries(saved?.deskMins ?? {}).filter(([, value]) => inRange(value, BT_DESK_RANGE))),
     intervalSec: inRange(saved?.intervalSec, intervalSec) ? saved.intervalSec : intervalSec.initial,
     maxMisses: inRange(saved?.maxMisses, maxMisses) ? saved.maxMisses : maxMisses.initial,
   }
+}
+
+/** いま選んである携帯の「机の上」の基準。使わなければ null */
+export function btDeskMin({ phone, deskMins }: BtLoginSettings): number | null {
+  return phone ? deskMins[phone.address] ?? null : null
 }
 
 export function saveBtSettings(settings: BtLoginSettings): void {
@@ -111,16 +131,24 @@ export function btLoginUnsupportedMessage(userAgent?: string): string | null {
 }
 
 export const BT_EXTENSION_ABSENT_MESSAGE = 'スマホを確かめる拡張が入っていないか、止まっています'
+/** 1 回だけの時間切れ (次の回で自然に戻ることがある) */
+export const BT_EXTENSION_SLOW_MESSAGE = '拡張から時間内に返事がありませんでした。少し待ってもう一度お試しください'
+/** 時間切れが続いた */
 export const BT_EXTENSION_TIMEOUT_MESSAGE = '拡張から時間内に返事がありませんでした。Chrome で chrome://extensions を開き、拡張を一度 OFF にして ON に戻してから、この画面を開き直してください'
 export const BT_EXTENSION_OLD_MESSAGE = '拡張を新しくしてください (0.0.2 以上)'
 
 /** 拡張の失敗。`absent` = 拡張が入っていない・止まっている */
 export type BtFailure = { ok: false, absent: boolean, message: string }
 
+/** 続けて時間切れになった回数 (同時に送った分は 1 回と数える) */
+let timeouts = 0
+
 async function askBt<T>(message: unknown, timeoutMs: number, fallback: string): Promise<{ ok: true, reply: T } | BtFailure> {
+  const before = timeouts
   const outcome = await askExtension(message, timeoutMs, BT_LOGIN_EXTENSION_ID)
+  timeouts = outcome.kind === 'timeout' ? before + 1 : 0
   if (outcome.kind === 'absent') return { ok: false, absent: true, message: BT_EXTENSION_ABSENT_MESSAGE }
-  if (outcome.kind === 'timeout') return { ok: false, absent: false, message: BT_EXTENSION_TIMEOUT_MESSAGE }
+  if (outcome.kind === 'timeout') return { ok: false, absent: false, message: before ? BT_EXTENSION_TIMEOUT_MESSAGE : BT_EXTENSION_SLOW_MESSAGE }
   const reply = outcome.reply as { ok?: boolean, error?: string } | null
   if (reply?.ok) return { ok: true, reply: reply as T }
   return { ok: false, absent: false, message: reply?.error === 'unknown' ? BT_EXTENSION_OLD_MESSAGE : reply?.error || fallback }
@@ -172,7 +200,7 @@ async function probeOnce(address: string): Promise<BtProbe> {
   return got.ok ? { ok: true, reachable: got.reply.reachable === true } : got
 }
 
-// --- 電波の強さ (目安。ログイン・ログアウトの判定には使わない) ---
+// --- 電波の強さ (「机の上に限る」を使う人では、ログインの判定に使う) ---
 
 /** 1 回に電波を待つ秒数 (携帯は呼び出されてから 8 秒間、電波を出す) */
 const BT_SIGNAL_SECONDS = 12
@@ -203,10 +231,30 @@ export type BtSignal = {
   screenOn: boolean | null
   /** `error` の理由 */
   message: string | null
+  /** 拡張が居なかった */
+  absent: boolean
 }
 
-/** 電波を待ちながら携帯を呼び出し、自分の PC あての電波だけで強さを出す */
-export async function measureBtSignal(phoneAddress: string, target: string): Promise<BtSignal> {
+/** 動いている測定 */
+let measuring: { address: string, result: Promise<BtSignal> } | null = null
+
+/** いま携帯の電波を測っているか */
+export const isBtMeasuring = () => measuring !== null
+
+/**
+ * 電波を待ちながら携帯を呼び出し、自分の PC あての電波だけで強さを出す (約 12 秒)。
+ * 同時には 1 つだけ — 重なり方は {@link probeBtPhone} と同じ (同じ携帯なら結果を使い、別の携帯なら待つ)
+ */
+export function measureBtSignal(phoneAddress: string, target: string): Promise<BtSignal> {
+  if (measuring?.address === phoneAddress) return measuring.result
+  const result = Promise.resolve(measuring?.result)
+    .then(() => measureOnce(phoneAddress, target))
+    .finally(() => { if (measuring?.result === result) measuring = null })
+  measuring = { address: phoneAddress, result }
+  return result
+}
+
+async function measureOnce(phoneAddress: string, target: string): Promise<BtSignal> {
   const nonce = bytesToHex(crypto.getRandomValues(new Uint8Array(8)))
   const [ping, probe] = await Promise.all([
     askBt<{ responses?: { rssi: number, data: string }[] }>({ type: 'ble_ping', nonce, seconds: BT_SIGNAL_SECONDS }, BT_SIGNAL_SECONDS * 1000 + BT_PING_EXTRA_MS, '電波を測れませんでした'),
@@ -223,13 +271,57 @@ export async function measureBtSignal(phoneAddress: string, target: string): Pro
     // 受けた順に並んでいるので、途中で画面が変わったら最後の状態
     const state = own.at(-1)!.state
     const screenOn = state === undefined ? null : (Number.parseInt(state, 16) & 1) === 1
-    return { kind: 'received', reachable, strength: { median, min: rssi[0]!, max: rssi.at(-1)!, count: rssi.length }, screenOn, message: null }
+    return { kind: 'received', reachable, strength: { median, min: rssi[0]!, max: rssi.at(-1)!, count: rssi.length }, screenOn, message: null, absent: false }
   }
-  const none = { reachable, strength: null, screenOn: null }
-  if (!probe.ok) return { ...none, kind: 'error', message: probe.message }
+  const none = { reachable, strength: null, screenOn: null, absent: false }
+  if (!probe.ok) return { ...none, kind: 'error', message: probe.message, absent: probe.absent }
   if (!probe.reachable) return { ...none, kind: 'unreachable', message: null }
   if (!ping.ok) return { ...none, kind: 'error', message: ping.message }
   return { ...none, kind: 'silent', message: null }
+}
+
+/** この PC の宛先 (分かっていれば)。受けられなかったら、Bluetooth の部品が替わったかもしれないので読み直す */
+let pcTarget: string | null = null
+
+/** この PC の宛先を調べるところから、携帯の電波を測る */
+export async function measureBtPhone(phoneAddress: string): Promise<BtSignal> {
+  if (!pcTarget) {
+    const local = await fetchBtLocal()
+    if (!local.ok) return { kind: 'error', reachable: null, strength: null, screenOn: null, message: local.message, absent: local.absent }
+    pcTarget = await btSignalTarget(local.address)
+  }
+  const got = await measureBtSignal(phoneAddress, pcTarget)
+  if (!got.strength) pcTarget = null
+  return got
+}
+
+export const BT_SILENT_MESSAGE = '携帯は応答しましたが、電波を受けられませんでした。机の上に置いても続くときは、携帯のアプリを新しくしてください'
+
+/** 携帯の場所。`desk` = 机の上、`near` = 応答はあるが机の上ではない、`gone` = 不在・確かめられない */
+export type BtPlace = { place: 'desk' | 'near' | 'gone', message: string | null, absent: boolean }
+
+/** 測った結果を、基準 (dBm) で分ける。呼び出しに応答が無くても、電波を受けていればその強さで決める */
+export function judgeBtPlace(signal: BtSignal, deskMin: number): BtPlace {
+  const { strength, reachable, message, absent } = signal
+  if (strength) return { place: strength.median >= deskMin ? 'desk' : 'near', message: null, absent }
+  return reachable
+    ? { place: 'near', message: message ?? BT_SILENT_MESSAGE, absent }
+    : { place: 'gone', message, absent }
+}
+
+// --- 「机の上に置いて合わせる」 ---
+
+/** 測る回数と、要る「受けられた回」の数 */
+export const BT_FIT_ROUNDS = 4
+export const BT_FIT_NEEDED = 3
+/** 一番低い中央値から引く余裕 (dB) */
+const BT_FIT_MARGIN_DB = 3
+
+/** 机の上で測った中央値から基準を決める。受けられた回が足りなければ null */
+export function fitBtDeskMin(medians: readonly number[]): number | null {
+  if (medians.length < BT_FIT_NEEDED) return null
+  const value = Math.floor(Math.min(...medians) - BT_FIT_MARGIN_DB)
+  return Math.min(BT_DESK_RANGE.max, Math.max(BT_DESK_RANGE.min, value))
 }
 
 // --- auth-worker (`/bt-login/*`) ---

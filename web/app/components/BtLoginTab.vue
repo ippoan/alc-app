@@ -12,7 +12,7 @@ import {
 } from '~/utils/bt-login'
 
 const unsupported = btLoginUnsupportedMessage()
-const { settings, keptUntil, message, saveNumbers, enable, disable } = useBtLoginControls()
+const { settings, deskMin, keptUntil, message, saveNumbers, saveDeskMin, enable, disable } = useBtLoginControls()
 
 const until = computed(() => keptUntil.value === null
   ? null
@@ -152,7 +152,7 @@ onMounted(() => {
 
     <template v-else>
       <p class="text-sm text-gray-600">
-        自分専用のパソコンなら、携帯が近くにある間 (およそ 10m)、運行管理者の画面に自動で入れます。携帯が離れるとログアウトします。共用のパソコンでは使わないでください
+        自分専用のパソコンなら、{{ deskMin === null ? '携帯が近くにある間 (およそ 10m)、運行管理者の画面に自動で入れます。携帯が離れるとログアウトします' : '携帯を机の上に置いている間、運行管理者の画面に自動で入れます' }}。共用のパソコンでは使わないでください
       </p>
 
       <section v-if="settings.phone" data-testid="bt-enabled" class="bg-white rounded-lg shadow p-4 space-y-2">
@@ -168,7 +168,10 @@ onMounted(() => {
         </button>
       </section>
 
-      <BtSignalPanel v-if="settings.phone" :address="settings.phone.address" />
+      <template v-if="settings.phone">
+        <BtDeskPanel :address="settings.phone.address" :desk-min="deskMin" @save="saveDeskMin" />
+        <BtSignalPanel :address="settings.phone.address" :desk-min="deskMin" />
+      </template>
 
       <section class="bg-white rounded-lg shadow p-4 space-y-3">
         <div class="flex items-center gap-2">

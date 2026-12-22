@@ -1,8 +1,8 @@
 <script setup lang="ts">
-/** 「スマホでログイン」のタブの「電波の強さ」(目安。ログインには使わない。仕組みは `useBtSignal`)。画面を閉じたら消える */
+/** 「スマホでログイン」のタブの「電波の強さ」(仕組みは `useBtSignal`)。画面を閉じたら消える */
 import type { BtSignalRow } from '~/composables/useBtSignal'
 
-const props = defineProps<{ address: string }>()
+const props = defineProps<{ address: string, deskMin: number | null }>()
 const { running, error, rows, place, start, stop } = useBtSignal(() => props.address)
 
 const latest = computed(() => rows.value[0] ?? null)
@@ -34,7 +34,7 @@ const screen = (on: boolean | null) => on === null ? '—' : on ? 'オン' : '�
       </button>
     </div>
     <p class="text-sm text-gray-600">
-      目安です。ログインには使っていません
+      {{ deskMin === null ? '目安です。ログインには使っていません' : `${deskMin} dBm 以上のときを「机の上」と見て、ログインに使っています` }}
     </p>
     <p v-if="error" data-testid="bt-signal-error" class="text-sm text-red-600">
       {{ error }}

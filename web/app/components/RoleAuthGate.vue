@@ -11,7 +11,7 @@
  *   または **LINE WORKS ログイン** — 血圧の通知の設定で LINE WORKS のユーザーに結び付けた社員の role に
  *   manager / admin があれば通す (`GET /api/bp-notify/me`)。指静脈は遠隔点呼の通話を始めるときに
  *   TenkoRemoteAdminView が改めて求める (LINE WORKS で入った人も、遠隔点呼だけは指静脈で本人確認する)。
- *   **スマホでログイン** (ペアリング済みの携帯が Bluetooth の呼び出しに応答する間だけのログイン。`useBtLogin`) も、
+ *   **スマホでログイン** (ペアリング済みの携帯が机の上にある・呼び出しに応答する間だけのログイン。`useBtLogin`) も、
  *   ログインが入った後はこの LINE WORKS ログインと同じ道 (結び付いた社員の role) で通す (Refs ippoan/alc-app#1228)。
  *   Google ログイン単独では通過不可 (Google の users の行には LINE WORKS の id が無く、結び付く社員が引けない)。
  *   **社員番号の手入力は出さない** (番号を知っていれば誰でも顔認証の段まで進めるため。控えで出るのは、最後に確かめた 1 人だけ)。
@@ -307,6 +307,9 @@ async function checkLineworksLogin() {
 /** 有効にしてある PC で、拡張が居るときだけ出す */
 const showBtLogin = computed(() => props.requiredRole === 'manager' && !!bt.settings.value.phone && !bt.extensionAbsent.value)
 
+/** 入口の案内。「机の上に限る」人には、理由が無いときも置くように書く */
+const btHint = computed(() => bt.message.value ?? (bt.deskMin.value === null ? null : '携帯を机の上に置いて、「スマホで入る」を押してください'))
+
 /** 「スマホで入る」。もう携帯で入っているのに通っていない (社員を引けなかった) ときは、引き直すだけ */
 function onBtLogin() {
   if (bt.keptUntil.value === null) void bt.resume()
@@ -541,9 +544,9 @@ function resetAuth() {
 
         <!-- スマホでログイン: 有効にしてある PC だけ (Refs ippoan/alc-app#1228) -->
         <div v-if="showBtLogin" data-testid="bt-login" class="mb-4 space-y-3 rounded-xl bg-blue-50 border border-blue-200 p-4 text-sm text-blue-800">
-          <p v-if="bt.checking.value" data-testid="bt-login-checking">携帯を確認しています</p>
+          <p v-if="bt.checking.value" data-testid="bt-login-checking">{{ bt.deskMin.value === null ? '携帯を確認しています' : '携帯を机の上に置いてください。確認しています (15 秒ほどかかります)' }}</p>
           <template v-else>
-            <p v-if="bt.message.value" data-testid="bt-login-message" >{{ bt.message.value }}</p>
+            <p v-if="btHint" data-testid="bt-login-message">{{ btHint }}</p>
             <button
               v-if="!bt.expired.value"
               data-testid="bt-login-start"
