@@ -674,7 +674,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-add-dir" @click="add(pickSheetDir)">フォルダを足す</button>
           <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy || !sources.length" title="Excel の車番の並びだけを、この PC のブラウザが覚えます" data-testid="sheet-vehicles-import" @click="importVehicles">{{ jstMonthDay(date) }} の車番を取り込む</button>
         </div>
-        <TipsBox title="車番を取り込む" data-testid="sheet-vehicles-tips">
+        <TipsBox title="車番を取り込む" since="2026-12-22" data-testid="sheet-vehicles-tips">
           <ol>
             <li>「{{ jstMonthDay(date) }} の車番を取り込む」を押します。日付は、下で選んでいる点呼簿の日付です。</li>
             <li>その日のシートから、車番の行の順番だけを覚えます。同じ車番が 2 行あれば、最初の行の位置に 1 行で覚えます。</li>
