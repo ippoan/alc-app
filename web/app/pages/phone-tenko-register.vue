@@ -4,6 +4,8 @@
  * 登録はアプリの QR 読み取り (`pages/index.vue` の `qr-scanned`) だけが始める。コードは 1 回しか使えないので、ここでは何も送らない
  */
 useHead({ title: '携帯で点呼の登録' })
+// まだ使えるコードを、アドレス欄・履歴・「報告 メール」の本文 (URL を載せる) に残さない
+onMounted(() => window.history.replaceState(window.history.state, '', window.location.pathname))
 </script>
 
 <template>

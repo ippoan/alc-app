@@ -14,3 +14,12 @@ it('★ アプリで読むように案内するだけで、コードをどこに
   delete (window as any).Android
   fetchSpy.mockRestore()
 })
+
+it('★ 開いたら URL からコードを落とす (履歴の状態は変えない)', async () => {
+  window.history.replaceState({ kept: 1 }, '', '/phone-tenko-register?c=CODE')
+  const w = await mountSuspended(Page, { route: false })
+  expect(window.location.pathname + window.location.search).toBe('/phone-tenko-register')
+  expect(window.history.state).toEqual({ kept: 1 })
+  w.unmount()
+  window.history.replaceState({}, '', '/')
+})

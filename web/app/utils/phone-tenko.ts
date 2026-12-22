@@ -8,6 +8,7 @@
 import { verifyPhoneTenkoAnswers, type PhoneTenkoPerson, type PhoneTenkoValue } from '~/utils/api'
 import { requestExtension } from '~/utils/alc-cam-extension'
 import { BT_DESK_RANGE } from '~/utils/bt-login'
+import { median } from '~/utils/median'
 
 // --- 設定 (この PC) ---
 
@@ -143,4 +144,79 @@ export async function verifyPhoneAnswers(answers: readonly PhoneAnswer[]): Promi
     }
   }
   return people
+}
+
+// --- 点呼の画面のリストと、進んでよいかの判定 ---
+
+/** 直近これだけの間に答えた人をリストに出す */
+export const PHONE_LIST_MS = 40_000
+/** 選ぶ前に受けた答えは、これより新しいものだけを使う */
+export const PHONE_FRESH_MS = 10_000
+/** 強さは、最後のこれだけの間の中央値で見る */
+const LEVEL_MS = 3000
+
+/** 1 回の答え (約 8 秒続く) */
+export type PhoneBurst = {
+  answer: PhoneAnswer
+  heard: { at: number, rssi: number }[]
+  /** 検算の結果。まだなら undefined、通らなかったら null */
+  person?: PhoneTenkoPerson | null
+}
+
+/** 受けた答えを足し、古くなった分を捨てる */
+export function addPhoneAnswers(bursts: Map<string, PhoneBurst>, answers: readonly PhoneAnswer[], now: number): void {
+  for (const answer of answers) {
+    const burst = bursts.get(answer.mac) ?? { answer, heard: [] }
+    burst.heard.push({ at: answer.last_ms, rssi: answer.rssi })
+    bursts.set(answer.mac, burst)
+  }
+  for (const [mac, burst] of bursts) if (now - lastHeard(burst) > PHONE_LIST_MS) bursts.delete(mac)
+}
+
+const lastHeard = ({ heard }: PhoneBurst) => Math.max(...heard.map(h => h.at))
+
+/** `since` 以後に受けた分の、いちばん新しい強さ。受けていなければ null */
+export function phoneLevel(burst: PhoneBurst, since: number): number | null {
+  const from = Math.max(since, lastHeard(burst) - LEVEL_MS)
+  return median(burst.heard.filter(h => h.at >= from).map(h => h.rssi))
+}
+
+export type PhonePerson = PhoneTenkoPerson & { onDesk: boolean }
+
+/** リストに出す人 (携帯でなく人で数える)。並びは最初に答えた順のまま変えない */
+export function phonePeople(bursts: ReadonlyMap<string, PhoneBurst>, deskMin: number, now: number): PhonePerson[] {
+  const people = new Map<string, { person: PhoneTenkoPerson, bursts: PhoneBurst[] }>()
+  for (const burst of bursts.values()) {
+    if (!burst.person || now - lastHeard(burst) > PHONE_LIST_MS) continue
+    const row = people.get(burst.person.employee_id) ?? { person: burst.person, bursts: [] }
+    row.bursts.push(burst)
+    people.set(burst.person.employee_id, row)
+  }
+  return [...people.values()].map(({ person, bursts: own }) => {
+    // 同じ人の 2 台は強いほう。前の答えの強さは、いまの場所ではないので見ない
+    const since = Math.max(...own.map(lastHeard)) - PHONE_FRESH_MS
+    return { ...person, onDesk: own.some(b => (phoneLevel(b, since) ?? -Infinity) >= deskMin) }
+  })
+}
+
+/** `since` 以後の強さが基準以上の答えのうち、その人のもの (持ち主をまだ確かめていない答えも入れる) */
+export function deskBursts(bursts: ReadonlyMap<string, PhoneBurst>, employeeId: string, deskMin: number, since: number): PhoneBurst[] {
+  return [...bursts.values()].filter(b =>
+    (b.person === undefined || b.person?.employee_id === employeeId) && (phoneLevel(b, since) ?? -Infinity) >= deskMin)
+}
+
+/** 診断ログの 1 行。★ `/device-log` は認証が無いので、人・携帯の ID・名前・署名は書かない */
+export function phoneTenkoLogLine(got: {
+  result: 'ok' | 'timeout' | 'closed'
+  /** ボタンを押してから、最初の名前が出るまで / 選んでから進む (やめる) まで (ms)。無ければ null */
+  listMs: number | null
+  waitMs: number | null
+  /** 進むのに使った答え */
+  used: { level: number, status: number } | null
+}): string {
+  const sec = (ms: number | null) => ms === null ? '-' : (ms / 1000).toFixed(1)
+  const used = got.used
+    ? ` rssi=${got.used.level} screen=${got.used.status & 0x80 ? 'on' : 'off'} battery=${got.used.status & 0x7F}`
+    : ''
+  return `PC PHONE-TENKO result=${got.result} list_s=${sec(got.listMs)} wait_s=${sec(got.waitMs)}${used}`
 }

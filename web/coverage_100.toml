@@ -727,3 +727,7 @@ branches = true
 [[files]]
 path = "app/composables/usePhoneTenkoRegister.ts"
 branches = true
+
+[[files]]
+path = "app/composables/usePhoneTenko.ts"
+branches = true

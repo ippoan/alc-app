@@ -143,14 +143,15 @@ describe('utils/it-tenko', () => {
   })
 
   describe('本人確認の方法 (identity_method)', () => {
-    // ★ backend はこの 5 つに完全一致しない値を 400 で断る (測定の保存ごと失敗する)。綴りを固定する
-    it('★ 値は backend と同じ 5 つの綴り', () => {
+    // ★ backend はこの 6 つに完全一致しない値を 400 で断る (測定の保存ごと失敗する)。綴りを固定する
+    it('★ 値は backend と同じ 6 つの綴り', () => {
       expect(IDENTITY_METHOD).toEqual({
         LICENSE: 'license',
         IC_CARD: 'ic_card',
         REMOTE_PUNCH: 'remote_punch',
         NFC_CARD: 'nfc_card',
         MANUAL: 'manual',
+        PHONE: 'phone',
       })
     })
 
@@ -160,6 +161,7 @@ describe('utils/it-tenko', () => {
       ['remote_punch', '社員証 (別の端末で打刻)'],
       ['nfc_card', 'カード'],
       ['manual', '手入力'],
+      ['phone', '携帯'],
     ])('表示の文: %s → %s', (value, label) => {
       expect(identityMethodLabel(value)).toBe(label)
     })

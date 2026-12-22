@@ -6,9 +6,9 @@ import { withSetup } from '../helpers/with-setup'
 import { usePhoneTenkoFit } from '~/composables/usePhoneTenkoFit'
 import type { PhoneAnswer } from '~/utils/phone-tenko'
 
-const beacon = vi.hoisted(() => ({ message: null as any, active: () => false, heard: (_: any[]) => {} }))
-mockNuxtImport('usePhoneTenkoBeacon', () => (active: () => boolean, heard: (a: any[]) => void) => {
-  Object.assign(beacon, { active, heard })
+const beacon = vi.hoisted(() => ({ message: null as any, active: () => false, heard: (_: any[]) => {}, jump: () => {} }))
+mockNuxtImport('usePhoneTenkoBeacon', () => (active: () => boolean, heard: (a: any[]) => void, jump: () => void) => {
+  Object.assign(beacon, { active, heard, jump })
   return { on: ref(true), message: beacon.message }
 })
 const m = vi.hoisted(() => ({ verify: vi.fn() }))
@@ -103,6 +103,19 @@ describe('usePhoneTenkoFit', () => {
     f.start()
     expect(f.error.value).toBeNull()
     expect(f.rounds.value).toBe(0)
+  })
+
+  it('★ PC の時計が変わったら、合わせずにやめて理由を出す', async () => {
+    const f = mount()
+    beacon.jump()
+    expect(f.error.value).toBeNull()
+    f.start()
+    await burst(['a', -50])
+    beacon.jump()
+    await wait(4 * 60_000)
+    expect(f.running.value).toBe(false)
+    expect(f.error.value).toContain('時計が変わった')
+    expect(onFit).not.toHaveBeenCalled()
   })
 
   it('★ 途中でやめたら、確かめている途中の返事も捨てる', async () => {
