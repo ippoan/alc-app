@@ -88,6 +88,20 @@ describe('リスト', () => {
     expect(names(t)).toEqual([])
   })
 
+  it('★ 開いている間ずっとためても、40 秒より古い答えは捨てる (押したときに、いま近くにいる人の分だけを確かめる)', async () => {
+    const t = mount()
+    hear('a1', -50)
+    await wait(1000)
+    hear('b1', -50)
+    // ちょうど 40 秒前の答えは残り、それより古い答えは消える
+    await wait(40_000)
+    hear('b2', -50)
+    t.open()
+    await wait(0)
+    expect(m.verify.mock.calls.map(c => c[0].map((x: PhoneAnswer) => x.mac))).toEqual([['b1', 'b2']])
+    expect(names(t)).toEqual(['Bさん'])
+  })
+
   it('★ 同じ人の 2 台は 1 行にまとめ、強いほうを見る。前の強さは残さない', async () => {
     const t = mount()
     hear('a1', -80)
