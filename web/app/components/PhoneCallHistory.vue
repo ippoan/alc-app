@@ -3,7 +3,7 @@
  * 携帯への電話の着信履歴の表 (点呼受付と運行管理者の画面)。携帯の橋渡し (ESP32) から自動で残った分と、手入力の分を並べる (初めは新しい順)。
  *
  * - 手入力で足せる。どの行も名前とメモを書ける (自動の行は、番号・時刻・結果は変えられない)
- * - 1 行ずつ消せる。番号・名前・メモはサーバーからも消え、携帯の履歴を読み直しても戻らない (2026-12-20 ユーザー決定)
+ * - 1 行ずつ「除外」にできる (「点呼」の列の「×」と同じ印。消さずに取り消し線で出し、「未登録」に数えない。もう一度押すと戻る。2026-12-23 ユーザー決定)
  * - 相手は名前を 1 つ出し、マウスを載せると番号が出る (名前が無ければ番号)。社員 (印「L」) → 人が書いた名前 → 電話帳 (印「電」) の順
  * - 社員の決まっていない番号には、LINE WORKS に在るかを名前の下に出す。直し方はマウスを載せると出る
  * - LINE WORKS に 1 人だけ在る番号は、行の「社員と結び付ける」で、その場で社員を選べる (`PhoneCallLinkModal`)
@@ -21,7 +21,7 @@
  * - 電話に一番近いデジタコの記録 (約 10 分おき) の住所と速度を、記録の時刻を添えて出す。押すと前後 1 時間の地図と表 (`PhoneCallPositions`)
  * - 携帯 (MAC アドレス) には、「携帯」の列を押して名前を付けられる
  * - 「検知器」を押すと、検知器の測定 (旧検知機と新しい検知器) を時刻の順に混ぜて出す (`useMeasureRows`。この PC が覚える)。
- *   印・絞り込み・並べ替えは着信と同じ。編集・削除・何回目かは着信だけ
+ *   印・絞り込み・並べ替えは着信と同じ。編集・除外・何回目かは着信だけ
  */
 import type { ComponentPublicInstance } from 'vue'
 import type { PhoneCall, PhoneCallPhone, PhoneCallTenkoKind } from '~/types'
@@ -31,7 +31,7 @@ import { phoneReadText } from '~/utils/phone-bridge-frame'
 import { isMeasure, type MeasureRow } from '~/utils/measure-rows'
 import { callName, callerKey, nthCallsOfDay, sortByCaller } from '~/utils/phone-call-nth'
 import { KIND_KEYS, MOVE_KEYS, scrollToRow } from '~/utils/tenko-mark-keys'
-import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, cleanPhoneNumber, deletePhoneCall, listPhoneCalls, relinkPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
+import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, cleanPhoneNumber, listPhoneCalls, relinkPhoneCalls, savePhoneCall, setPhoneName } from '~/utils/api'
 
 const { scrollClass = 'max-h-96' } = defineProps<{
   /** 表の高さの決め方 (Tailwind のクラス)。点呼受付では隣の点呼履歴と枠の高さをそろえるために渡す */
@@ -198,8 +198,10 @@ const all = computed<(PhoneCall | MeasureRow)[]>(() => measureRows.value.length
   : calls.value)
 /** 絞っている人の着信。押した着信が消えた・番号が無くなったときは絞っていない */
 const only = computed(() => all.value.find(c => c.id === onlyId.value && callerKey(c)))
-/** 社員でも電話帳でもない番号の着信か (行に「電話帳に登録」が出る着信) */
-const isUnregistered = (c: PhoneCall): c is PhoneCall & { caller_number: string } => !!c.caller_number && !c.employee_id && !c.book_name
+/** 除外した (点呼簿に登録しない) 着信か */
+const isExcluded = (c: PhoneCall | MeasureRow) => !!c.tenko_kinds?.includes('skip')
+/** 社員でも電話帳でもない番号の着信か (行に「電話帳に登録」が出る着信)。除外した物は数えない */
+const isUnregistered = (c: PhoneCall): c is PhoneCall & { caller_number: string } => !!c.caller_number && !c.employee_id && !c.book_name && !isExcluded(c)
 const unregistered = computed(() => calls.value.filter(isUnregistered))
 /** 未登録の着信だけに絞っているか */
 const unregisteredOnly = ref(false)
@@ -326,10 +328,15 @@ async function run(what: string, fn: () => Promise<void>) {
   }
 }
 
-function remove(c: PhoneCall) {
-  if (!confirm(`${timeText(c.started_at)} の着信を消します。電話番号・名前・メモも消え、元に戻せません。`)) return
-  void run('消せませんでした', () => deletePhoneCall(c.id))
+/** 除外する・戻す */
+function toggleExcluded(c: PhoneCall) {
+  const { id, started_at, phone_mac, caller_number, caller_name, memo, answered_at, ended_at } = c
+  const tenko_kinds: PhoneCallTenkoKind[] = isExcluded(c) ? [] : ['skip']
+  void run('除外を保存できませんでした', () => savePhoneCall({ started_at, phone_mac, caller_number, caller_name, memo, answered_at, ended_at, tenko_kinds }, id))
 }
+
+/** 除外した行: 時刻・相手・結果を薄くして取り消し線 (中のボタンには線が引き継がれないので、中の物にも付ける) */
+const EXCLUDED_CLASS = '[&>td:nth-child(-n+2)]:opacity-50 [&>td:nth-child(-n+2)]:line-through [&>td:nth-child(-n+2)_*]:line-through [&>td:nth-child(4)]:opacity-50 [&>td:nth-child(4)]:line-through'
 
 /** 名前を付けている携帯 (表の「携帯」の列を押すと開く) */
 const naming = ref<{ mac: string, name: string } | null>(null)
@@ -554,7 +561,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(c, row) in shown" :key="c.id" class="border-b border-gray-100 align-middle" :class="[sort.by === 'time' && dayLineClass(c.started_at, shown[row - 1]?.started_at), { 'bg-blue-100': c.id === selected }]" :aria-current="c.id === selected || undefined" data-testid="phone-history-row" @click="selectRow(c, $event)">
+            <tr v-for="(c, row) in shown" :key="c.id" class="border-b border-gray-100 align-middle" :class="[sort.by === 'time' && dayLineClass(c.started_at, shown[row - 1]?.started_at), { 'bg-blue-100': c.id === selected }, isExcluded(c) && EXCLUDED_CLASS]" :data-excluded="isExcluded(c)" :aria-current="c.id === selected || undefined" data-testid="phone-history-row" @click="selectRow(c, $event)">
               <td class="py-2 px-1.5 text-gray-700 border-l-4" :class="c.id === selected ? 'border-l-blue-600' : 'border-l-transparent'" data-testid="phone-history-time"><!-- 月日 (右端に何回目かの印) と時刻の 2 行。w-0 min-w-full: 印で列を広げない --><span v-for="(t, i) in timeText(c.started_at).split(' ')" :key="t" class="flex items-center justify-between" :class="{ 'w-0 min-w-full': i === 0 }">{{ t }}<PhoneCallNth v-if="i === 0" :nth="nth.get(c.id)" /></span></td>
               <PhoneHistoryMeasure v-if="isMeasure(c)" :row="c" @only="filterBy(c)">
                 <PhoneCallTenkoKinds ref="kindButtons" :call="c" :save="measures.saveKinds" />
@@ -600,7 +607,7 @@ useKioskScreen().declareReloadBlocked(() => form.value !== null || naming.value 
                 <td class="py-2 px-1.5 text-right text-xs">
                   <button v-if="isUnregistered(c)" class="mb-1 ml-auto block px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-book-add" @click="book = { initial: { number: c.caller_number, name: c.caller_name || c.phone_contact_name || '' } }">電話帳に登録</button>
                   <button class="px-2 py-1 rounded border hover:bg-gray-50" data-testid="phone-history-edit" @click="openForm(c)">編集</button>
-                  <button class="ml-1 px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50" data-testid="phone-history-delete" @click="remove(c)">削除</button>
+                  <button class="ml-1 px-2 py-1 rounded border hover:bg-gray-50" :title="isExcluded(c) ? '除外をやめて、普通の着信に戻します' : '点呼と関係の無い着信にします。消さずに取り消し線で残り、「未登録」に数えません'" data-testid="phone-history-exclude" @click="toggleExcluded(c)">{{ isExcluded(c) ? '戻す' : '除外' }}</button>
                 </td>
               </template>
             </tr>
