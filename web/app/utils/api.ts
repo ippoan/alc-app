@@ -2783,11 +2783,6 @@ export async function savePhoneCall(call: PhoneCallInput, id?: string): Promise<
   await request(id ? `${PHONE_CALLS_PATH}/${id}` : PHONE_CALLS_PATH, { method: id ? 'PATCH' : 'POST', body: JSON.stringify(call) }, 'manager-device')
 }
 
-/** 1 件を消す (番号・名前・メモはサーバーからも消える) */
-export async function deletePhoneCall(id: string): Promise<void> {
-  await request(`${PHONE_CALLS_PATH}/${id}`, { method: 'DELETE' }, 'manager-device')
-}
-
 /** 携帯に名前を付ける (空なら消す) */
 export async function setPhoneName(phoneMac: string, name: string): Promise<void> {
   await request(`/api/tenko/phone-call-phones/${phoneMac}`, { method: 'PUT', body: JSON.stringify({ name }) }, 'manager-device')
