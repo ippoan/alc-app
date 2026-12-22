@@ -7,7 +7,7 @@ import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMes
 import { evtArg } from '~/composables/useCoreS3Serial'
 import { deviceSendsPunch } from '~/utils/device-line'
 import type { PunchCardKind } from '~/utils/card-kind'
-import { loadPhoneTenkoSettings, phoneTenkoDeskMin } from '~/utils/phone-tenko'
+import { phoneTenkoDeskMin } from '~/utils/phone-tenko'
 import { IDENTITY_METHOD, IT_TENKO_ALLOW_IC_CARD, IT_TENKO_METHOD, type IdentityMethod } from '~/utils/it-tenko'
 
 const { isDemoMode: isDemoModeFromUrl } = useDemoMode()
@@ -660,9 +660,9 @@ async function startManual(
 
 /**
  * 携帯で点呼 (Refs ippoan/alc-app#1237): この端末の「机の上」の基準。使わない端末 (既定)・基準を合わせていない端末・
- * IT点呼 は null で、部品ごと置かない (拡張にもサーバーにも何も送らない)
+ * IT点呼 は null で、部品ごと置かない。ビーコンを出すのは `pages/index.vue` (画面全体で 1 本)
  */
-const phoneDeskMin = props.itMode ? null : phoneTenkoDeskMin(loadPhoneTenkoSettings())
+const phoneDeskMin = props.itMode ? null : phoneTenkoDeskMin(usePhoneTenkoSettings().settings.value)
 
 /**
  * 携帯の名前を押した後に、社員番号を打った・カードや手入力の照会が始まったら、携帯のほうをやめる。別の人が
@@ -1198,12 +1198,12 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
          横画面時は display:contents で透過し、既存の3カラム flex (左列/main/below-card) をそのまま保つ -->
     <div :class="landscape ? 'contents' : 'tenko-below-card-area'">
     <main :class="['flex-1', landscape ? 'w-full min-h-0 overflow-y-auto' : 'w-full max-w-md']">
-      <!-- 携帯で点呼。名前は nfc の段だけ。段が進んでも、次の人のためにビーコンは出し続ける -->
+      <!-- 携帯で点呼。名前は nfc の段だけ。オフラインの間は名前を出さないが、部品は置いたまま -->
       <PhoneTenko
-        v-if="phoneDeskMin !== null && !isDemoMode && isOnline"
+        v-if="phoneDeskMin !== null && !isDemoMode"
         ref="phoneTenko"
         :desk-min="phoneDeskMin"
-        :ready="step === 'nfc'"
+        :ready="step === 'nfc' && isOnline"
         @pick="onPhonePick"
       />
 

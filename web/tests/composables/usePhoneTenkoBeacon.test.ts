@@ -204,6 +204,21 @@ describe('usePhoneTenkoBeacon', () => {
     expect(ports).toHaveLength(1)
   })
 
+  it('★ 会社・ログインが変わったら、値から取り直す。使っていなければ何もしない', async () => {
+    const b = mount()
+    await wait(0)
+    b.restart()
+    await wait(0)
+    expect(ports[0]!.disconnected).toBe(true)
+    expect(ports).toHaveLength(2)
+    expect(api.getPhoneTenkoValues).toHaveBeenCalledTimes(2)
+    active.value = false
+    await nextTick()
+    b.restart()
+    await wait(MIN)
+    expect(ports).toHaveLength(2)
+  })
+
   it('★ 待っている間にやめたら、返事 (成功も失敗も) を捨てる', async () => {
     const replies: { resolve: (v: unknown) => void, reject: (e: unknown) => void }[] = []
     api.getPhoneTenkoValues.mockImplementation(() => new Promise((resolve, reject) => { replies.push({ resolve, reject }) }))

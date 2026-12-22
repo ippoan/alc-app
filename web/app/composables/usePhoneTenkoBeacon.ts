@@ -1,6 +1,6 @@
 /**
  * 「携帯で点呼」のビーコン (Refs ippoan/alc-app#1237)。使う間だけ、サーバーの 1 分ごとの値を拡張 alc-cam に渡して
- * 出し続け、携帯の答えを受け取る。拡張は port `phone-tenko` がつながっている間だけ電波を出す。
+ * 出し続け、携帯の答えを受け取る。使うのは `usePhoneTenkoRadio` だけ (画面全体で 1 本)。拡張は port `phone-tenko` がつながっている間だけ電波を出す。
  *
  * ★ `active` が false の間は、値も取らず、拡張にもつながない (有効にしていない端末は今までと 1 つも変わらない)
  */
@@ -143,7 +143,14 @@ export function usePhoneTenkoBeacon(active: () => boolean, onHeard: (answers: Ph
     stop()
     if (use) start()
   }, { immediate: true })
-  onUnmounted(stop)
+  onScopeDispose(stop)
 
-  return { on: readonly(on), message: readonly(message) }
+  /** 値から取り直す (会社・ログインが変わったとき) */
+  function restart() {
+    if (!active()) return
+    stop()
+    start()
+  }
+
+  return { on: readonly(on), message: readonly(message), restart }
 }

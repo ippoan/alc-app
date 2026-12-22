@@ -4,7 +4,7 @@ import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { useStepLog } from '~/utils/page-log'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 import { parseBtPairQr } from '~/utils/bt-login'
-import { parsePhoneTenkoQr } from '~/utils/phone-tenko'
+import { parsePhoneTenkoQr, phoneTenkoDeskMin } from '~/utils/phone-tenko'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { isPhoneRoom } from '~/utils/it-tenko'
@@ -17,7 +17,7 @@ const isStaging = !!config.public.stagingTenantId
 const route = useRoute()
 
 // Auth + API init (全タブ共通)
-const { accessToken, isAuthenticated, deviceTenantId, refreshAccessToken, handleLineworksHash, activateFromRegistration } = useAuth()
+const { user, accessToken, isAuthenticated, deviceTenantId, refreshAccessToken, handleLineworksHash, activateFromRegistration } = useAuth()
 
 // LINE WORKS コールバック処理 (hash fragment からトークン取得)
 onMounted(() => { handleLineworksHash() })
@@ -383,6 +383,14 @@ const managerView = ref<ManagerView>('dashboard')
 const { ready: deskLoginReady } = useDeskLogin(() => activeRole.value === 'tenko_desk')
 // 運行管理者の画面の「スマホでログイン」。入口 (RoleAuthGate) はメニューの画面を開くと外れるので、ここに置く (Refs ippoan/alc-app#1228)
 useBtLogin(() => activeRole.value === 'manager')
+// 「携帯で点呼」を使う端末 (既定はオフ) では、運行者のどのタブを開いていてもビーコンを出し、携帯の答えをためておく。
+// 名前を出して進むのは通常点呼の画面だけ (Refs ippoan/alc-app#1237)
+const { settings: phoneTenkoSettings } = usePhoneTenkoSettings()
+const { isDemoMode } = useDemoMode()
+const phoneTenkoRadio = usePhoneTenkoRadio()
+phoneTenkoRadio.hold(() => activeRole.value === 'driver' && !isDemoMode.value && phoneTenkoDeskMin(phoneTenkoSettings.value) !== null)
+// 会社・ログインが変わったら、前の会社の人の名前を残さない
+watch(() => [user.value?.id, user.value?.tenant_id, deviceTenantId.value].join(), () => phoneTenkoRadio.resetAccount())
 // 顔認証の顔データとモデルを先に読んでおく (点呼受付と、運行者の点呼のタブ)。通常点呼で読んだものを遠隔・自動点呼でも使う
 useFacePreload(
   () => activeRole.value === 'tenko_desk' && managerView.value === 'dashboard' ? 'seat'

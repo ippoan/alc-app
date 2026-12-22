@@ -90,7 +90,7 @@ it('サーバーの値の期間を PC の時計に直す', () => {
 
 describe('検算', () => {
   const answer = (mac: string, prev: string | null = null): PhoneAnswer => ({ value: 'new', prev_value: prev, status: 200, nonce: 'n', mac, count: 1, rssi: -50, last_ms: 1 })
-  const person = (id: string) => ({ employee_id: id, name: `社員${id}`, nfc_id: null })
+  const person = (id: string) => ({ employee_id: id, name: `社員${id}`, nfc_id: null, handle: `h${id}` })
   it('★ 値を替えた直後の答えは 2 通りを試し、通った分だけ返す', async () => {
     m.verify.mockResolvedValue([{ index: 1, ...person('A') }, { index: 9, ...person('X') }])
     const got = await verifyPhoneAnswers([answer('m1', 'old'), answer('m2')])
