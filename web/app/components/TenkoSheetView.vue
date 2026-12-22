@@ -518,8 +518,9 @@ const entries = computed(() => saved.value.map((c) => {
 }))
 const matched = computed(() => matchEntries(entries.value))
 const autoCount = computed(() => entries.value.filter(c => c.tenko_auto).length)
-/** 自動で決められなかった電話・旧検知機の測定 */
+/** 自動で決められなかった電話・旧検知機の測定。行の車両に当たらない測定は、事務員などの物なので数えない */
 const isUndecided = (c: PhoneCall | MeasureRow) => autoOn.value && !!sideLogs.value && !c.tenko_kinds?.length && c.source !== 'session'
+const isRestUndecided = (c: PhoneCall | MeasureRow) => !isMeasure(c) && isUndecided(c)
 
 /**
  * この PC が最後に送った自動の印 (id → 印)。同じ印は 1 回しか送らない: 動態の新しさが違う PC が 2 台で開いていても、互いに書き換え続けない
@@ -559,27 +560,37 @@ function onKindSaved(c: PhoneCall | MeasureRow) {
 
 /** 過去の日ごとの、印の無い電話・旧検知機の測定の件数。過去の日を出している間は、その日だけを数え直す */
 const backlog = ref(new Map<string, number>())
-watch([calls, entries], () => {
+watch([calls, matched], () => {
   // 日付を変えて、電話をまだ読んでいない間は数えない
   if (callsDate.value !== date.value) return
   const today = jstTodayDate()
   const next = new Map(date.value === today ? [] : backlog.value)
-  const count = (list: (PhoneCall | MeasureRow)[]) => list.filter(c => c.tenko_kinds?.length === 0 && c.source !== 'session').length
+  const count = ({ byKey, rest }: ReturnType<typeof matchEntries>) =>
+    [...[...byKey.values()].flat(), ...rest.filter(c => !isMeasure(c))].filter(c => c.tenko_kinds?.length === 0 && c.source !== 'session').length
   if (date.value === today) {
     const all = [...calls.value, ...measureRows.value]
-    for (let day = backlogStart(today); day < today; day = shiftJstDate(day, 1)) next.set(day, count(all.filter(c => sheetDateOf(c) === day)))
+    for (let day = backlogStart(today); day < today; day = shiftJstDate(day, 1)) next.set(day, count(matchEntries(all.filter(c => sheetDateOf(c) === day))))
   }
   else if (next.has(date.value)) {
-    next.set(date.value, count(entries.value))
+    next.set(date.value, count(matched.value))
   }
   backlog.value = next
 })
 /** 残っている日 (古い順) */
 const backlogShown = computed(() => [...backlog.value].filter(([, n]) => n))
-/** その日を開いて、自動で振り分ける */
+/** その日を開いて、自動で振り分ける。出している日なら、もう一度振り分ける */
 function openBacklog(day: string) {
   if (!autoOn.value) setAuto(true)
-  date.value = day
+  if (day === date.value) void sortAgain()
+  else date.value = day
+}
+/** 電話・測定・運行・動態を全部読み直して、もう一度振り分ける (人が付けた印は変えない) */
+async function sortAgain() {
+  sentAuto.clear()
+  reloadingLogs.value = true
+  await Promise.all([loadCalls(), measures.refresh(), loadOperations()])
+  await loadVehicleStates({ force: true })
+  reloadingLogs.value = false
 }
 
 /** 載せる点呼簿の日付を移す (着信・測定の日へ戻すときは外す)。印は今のまま (測定は印と一緒に残すので、自動の印は人の印になる) */
@@ -972,8 +983,8 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
         <b class="text-red-700">まだ振り分けていない電話・旧検知があります</b>
         <button
           v-for="[day, n] in backlogShown" :key="day" type="button" class="rounded border px-2 py-0.5 disabled:opacity-50" :class="day === date ? 'border-blue-600 bg-blue-600 text-white' : 'border-yellow-600 bg-white hover:bg-yellow-50'"
-          :disabled="!!busy" title="この日の点呼簿を開いて、自動で振り分けます" data-testid="sheet-backlog-day" @click="openBacklog(day)"
-        >{{ jstMonthDay(day) }} <b>{{ n }} 件</b>{{ day === date ? ' (表示中)' : 'を振り分ける' }}</button>
+          :disabled="!!busy || reloadingLogs" title="この日の点呼簿を開いて、自動で振り分けます" data-testid="sheet-backlog-day" @click="openBacklog(day)"
+        >{{ jstMonthDay(day) }} <b>{{ n }} 件</b>{{ day === date ? 'をもう一度振り分ける' : 'を振り分ける' }}</button>
         <span class="text-xs text-gray-600">残った物は、手で印を付けるか「×」を押してください</span>
       </div>
       <div class="flex flex-wrap items-center gap-1 text-sm">
@@ -983,7 +994,8 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
             :class="only === t ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white hover:bg-gray-50'" :aria-pressed="only === t" :disabled="!!busy" data-testid="sheet-tab" @click="showOnly(t)"
           >{{ t ? t.name.replace(/\.xlsx$/i, '') : '全部' }}</button>
         </template>
-        <div class="ml-auto">
+        <button v-if="autoOn" type="button" class="ml-auto rounded border bg-white px-3 py-1 hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy || reloadingLogs" title="車の動きを読み直して、「要確認」と自動の印を付け直します。手で付けた印は変えません" data-testid="sheet-auto-again" @click="sortAgain">{{ reloadingLogs ? '読み直しています…' : 'もう一度振り分ける' }}</button>
+        <div :class="{ 'ml-auto': !autoOn }">
           <TipsBox title="自動で振り分ける" since="2026-12-23" align="right">
             <label class="flex items-center gap-1 rounded border bg-white px-3 py-1"><input type="checkbox" :checked="autoOn" data-testid="sheet-auto" @change="setAuto(($event.target as HTMLInputElement).checked)">自動で振り分ける<span v-if="autoOn" class="text-xs text-gray-500" data-testid="sheet-auto-count">{{ autoCount }} 件</span></label>
             <template #tips>
@@ -995,7 +1007,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                 <li>始業と終業は、1 つの運行に 1 人 1 つだけ付けます (2 マンは 2 人とも)。</li>
                 <li>自動の印は<b>点線と「自動」</b>、手で付けた印は<b>青の塗りつぶし</b>です。自動の印を押すと、手で付けた印になります。</li>
                 <li>点呼でない電話は「×」を押すと外れます。</li>
-                <li>決められなかった物は振り分けず、「印なし」に<b>黄色の「要確認」</b>で出します。</li>
+                <li>決められなかった物は振り分けず、「印なし」に<b>黄色の「要確認」</b>で出します。車両と結び付かない旧検知機の測定 (事務員など) は対象外です。</li>
               </ul>
             </template>
           </TipsBox>
@@ -1113,10 +1125,10 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
       </div>
 
       <details v-if="matched.rest.length" class="bg-white rounded-2xl shadow-sm border p-4 text-sm" data-testid="sheet-rest">
-        <summary class="cursor-pointer text-gray-600">どの行の車両にも当たらなかった電話・測定 {{ matched.rest.length }} 件<span v-if="matched.rest.some(isUndecided)" class="ml-2 rounded bg-red-600 px-1 text-xs text-white" data-testid="sheet-rest-undecided">要確認 {{ matched.rest.filter(isUndecided).length }} 件</span></summary>
+        <summary class="cursor-pointer text-gray-600">どの行の車両にも当たらなかった電話・測定 {{ matched.rest.length }} 件<span v-if="matched.rest.some(isRestUndecided)" class="ml-2 rounded bg-red-600 px-1 text-xs text-white" data-testid="sheet-rest-undecided">要確認 {{ matched.rest.filter(isRestUndecided).length }} 件</span></summary>
         <ul class="mt-2 divide-y">
-          <li v-for="c in matched.rest" :key="c.id" class="py-1 flex flex-wrap items-center gap-x-3" :class="isUndecided(c) && UNDECIDED_CLASS" data-testid="sheet-rest-row">
-              <span v-if="isUndecided(c)" class="rounded bg-red-600 px-1 text-[10px] text-white" title="自動では決められませんでした" data-testid="sheet-undecided">要確認</span>
+          <li v-for="c in matched.rest" :key="c.id" class="py-1 flex flex-wrap items-center gap-x-3" :class="isRestUndecided(c) && UNDECIDED_CLASS" data-testid="sheet-rest-row">
+              <span v-if="isRestUndecided(c)" class="rounded bg-red-600 px-1 text-[10px] text-white" title="自動では決められませんでした" data-testid="sheet-undecided">要確認</span>
             <span>{{ callTime(c) }}</span><span>{{ callName(c) }}</span>
             <span class="text-xs text-gray-500">{{ c.position?.vehicle_name || '車両が分かりません' }}</span>
             <template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span class="text-xs" :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>

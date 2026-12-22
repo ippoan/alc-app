@@ -1527,7 +1527,19 @@ describe('TenkoSheetView', () => {
       expect(c.find<HTMLInputElement>('[data-testid="sheet-date"]').element.value).toBe('2026-11-30')
       expect(c.find<HTMLInputElement>('[data-testid="sheet-auto"]').element.checked).toBe(true)
       expect(autoSaves().map(([id, x]) => [id, x.tenko_kinds])).toEqual([['a', ['pre']]])
-      expect(texts('sheet-backlog-day')).toEqual(['11/27 1 件を振り分ける', '11/30 1 件 (表示中)'])
+      expect(texts('sheet-backlog-day')).toEqual(['11/27 1 件を振り分ける', '11/30 1 件をもう一度振り分ける'])
+      // 出している日のボタンは、読み直してもう一度振り分ける。前に送った印も送り直せる
+      h.logs.mockClear()
+      h.ops.mockClear()
+      await click('sheet-backlog-day', 1)
+      await flushPromises()
+      expect(h.ops).toHaveBeenCalledTimes(1)
+      expect(h.logs.mock.calls.map(([, day]) => day)).toEqual(['2026-11-30', '2026-11-29', '2026-12-01'])
+      expect(autoSaves()).toHaveLength(2)
+      await click('sheet-auto-again')
+      await flushPromises()
+      expect(h.ops).toHaveBeenCalledTimes(2)
+      expect(texts('sheet-auto-again')).toEqual(['もう一度振り分ける'])
       // 数えていない日を開いても変わらない
       await click('sheet-prev')
       await click('sheet-prev')
@@ -1537,15 +1549,20 @@ describe('TenkoSheetView', () => {
       expect(texts('sheet-backlog-day')).toEqual(['11/27 1 件を振り分ける', '11/30 1 件を振り分ける'])
     })
 
-    it('★ 旧検知機の測定にも付けて、自動の印として保存する。車両の分からない測定は下の一覧で目立たせる', async () => {
+    it('★ 旧検知機の測定にも付けて、自動の印として保存する。車両の分からない電話は下の一覧で目立たせ、車両の分からない測定 (事務員など) は要確認にも件数にも入れない', async () => {
       const row = (code: string, time: string, kinds: string[], vehicle: object | null, extra = {}) => ({ source: 'legacy', ref: `${code} 2026/12/01 ${time}:00`, employee_code: code, employee_name: '架空 次郎', measured_at: new Date(`2026-12-01T${time}:00+09:00`).toISOString(), tenko_kinds: kinds, vehicle, ...extra })
       const car = { at: '2026-12-01T00:30:00Z', vehicle_name: '架空100か56' }
-      h.lookup.mockResolvedValue({ marks: [row('9002', '14:20', ['pre'], car, { tenko_auto: true })], vehicles: [] })
+      h.lookup.mockResolvedValue({ marks: [row('9002', '14:20', ['pre'], car, { tenko_auto: true })], vehicles: [null, car, null] })
+      legacyPresent.value = true
+      h.legacy.mockImplementation(async (_d: unknown, _c: unknown, show: (r: unknown[], l: string) => void) => show([{ done: true, ok: true, result: { rows: [
+        ['2026/11/30 14:20:00', '9002', '架空 次郎', '', '', '0.000'], ['2026/11/30 09:00:00', '7001', '架空 事務', '', '', '0.000'], ['2026/12/01 09:00:00', '7001', '架空 事務', '', '', '0.000'],
+      ], unreadable: 0, skipped: [], dropped: 0, read_at: '' } }], ''))
       await mount([book], [fakeCall('r', '2026-12-01T01:00:00Z', { tenko_kinds: [] })])
       await click('sheet-check')
       expect(h.mark).toHaveBeenCalledWith(expect.objectContaining({ ref: '9002 2026/12/01 14:20:00', tenko_kinds: ['post'], tenko_auto: true }))
       expect(texts('sheet-rest-undecided')).toEqual(['要確認 1 件'])
-      expect(all('sheet-rest-row')[0]!.classes()).toContain('bg-yellow-200')
+      expect(all('sheet-rest-row').map(e => [e.text().includes('旧検知'), e.classes().includes('bg-yellow-200')])).toEqual([[true, false], [false, true]])
+      expect(texts('sheet-backlog-day')).toEqual(['11/30 1 件を振り分ける'])
     })
   })
 
