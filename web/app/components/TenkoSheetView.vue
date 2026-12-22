@@ -29,6 +29,7 @@
  *   運行は帰着してカードを読むまで無いが、動態はその日のうちに在るため。照合したときと日付を変えたときに、車ごとに同時 4 本まで読む。
  *   車の CD はその日の運行の CD、無ければ全車の現在地で車番が 1 台だけ一致した車。読めなかった車は出さない。挿入する行には出さない (Refs #1214)
  *   横の「その日の動態を見る」で、読んだ動態をそのまま地図と表の窓 (`VehicleDayTrack`) に出す
+ * - 車ごとに、その日の電話・測定の時刻と動態・日報を 0〜24 時の帯グラフ (`TenkoDayTimeline`) で行の下に出す
  */
 import type { DtakoOperation, DtakoVehicleLog, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
 import { getManagerRoster, listCurrentVehicles, listManagerShifts, listOperations, listPhoneCalls, listVehicleLogs, savePhoneCall } from '~/utils/api'
@@ -466,6 +467,9 @@ const operationLabel = (o: DtakoOperation) =>
   [o.driver_name, `${operationTime(o.departure_at!)}〜${o.return_at ? operationTime(o.return_at) : ''}`].filter(Boolean).join(' ')
 /** 同じ車番の行が 2 つ以上あるとき、動態はその車番の最初の (元の) 行の下にだけ出す (挿入する行には出さない) */
 const isFirstRowOf = (s: TenkoSheet, r: TenkoSheet['rows'][number]) => s.rows.find(x => x.key === r.key) === r
+/** 1 日の帯グラフを下に出す行 (動態と同じく車ごとに 1 つ。出す物が何も無い車には出さない) */
+const hasTimeline = (s: TenkoSheet, r: TenkoSheet['rows'][number], inserted: number) =>
+  !inserted && isFirstRowOf(s, r) && (matched.value.byKey.get(r.key)!.length > 0 || vehicleStates.value.has(r.key) || dayOperations.value.has(r.key))
 const noPosition = computed(() => date.value < shiftJstDate(jstTodayDate(), -POSITION_DAYS))
 
 // 読み込み・作成の途中で新しい版への読み込み直しをさせない
@@ -569,6 +573,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
             {{ s.company }} <span class="ml-1 text-gray-500">{{ s.name }}</span> <span class="ml-1 text-xs text-gray-400">{{ d.book.name }}</span>
             <span v-if="s.date && s.date !== date" class="ml-2 text-xs text-amber-700" data-testid="sheet-other-date">シートの日付は {{ jstMonthDay(s.date) }}</span>
           </h3>
+          <TenkoTimelineLegend class="px-4 pt-2" />
           <div class="overflow-x-auto">
             <table class="w-full text-sm">
               <thead>
@@ -581,8 +586,9 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="{ row: r, list, inserted } in rowLists.get(s)" :key="`${r.row}-${inserted}`" class="border-b border-gray-100 align-top" :class="{ 'bg-amber-50/50': inserted }" :data-inserted="!!inserted" data-testid="sheet-row">
-                  <td class="py-2 px-2">
+                <template v-for="{ row: r, list, inserted } in rowLists.get(s)" :key="`${r.row}-${inserted}`">
+                <tr class="align-top" :class="{ 'bg-amber-50/50': inserted, 'border-b border-gray-100': !hasTimeline(s, r, inserted) }" :data-inserted="!!inserted" data-testid="sheet-row">
+                  <td class="py-2 px-2" :rowspan="hasTimeline(s, r, inserted) ? 2 : 1">
                     <div class="whitespace-pre-line">{{ r.vehicle }}</div>
                     <!-- 1 つの行に始業が終業より遅い組み合わせを並べないよう、余った運行は Excel と同じく行を足して出す -->
                     <div v-if="inserted" class="text-xs text-amber-700 whitespace-nowrap" data-testid="sheet-row-inserted">次の運行 (Excel では行を足して入れます)</div>
@@ -637,6 +643,11 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                     </div>
                   </td>
                 </tr>
+                <!-- 車番の欄は 2 行ぶち抜きなので、動態の文字の右の空きに帯が入る -->
+                <tr v-if="hasTimeline(s, r, inserted)" class="border-b border-gray-100 align-top" data-testid="sheet-row-timeline">
+                  <td colspan="6"><TenkoDayTimeline :date="date" :entries="matched.byKey.get(r.key)!" :logs="vehicleStates.get(r.key)?.logs ?? []" :operations="dayOperations.get(r.key) ?? []" /></td>
+                </tr>
+                </template>
               </tbody>
             </table>
           </div>

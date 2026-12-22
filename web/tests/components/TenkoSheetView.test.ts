@@ -285,6 +285,23 @@ describe('TenkoSheetView', () => {
       expect(all('sheet-row').map(r => [r.findAll('[data-testid="sheet-row-vehicle-state"]').length, r.findAll('[data-testid="sheet-row-day-track"]').length])).toEqual([[3, 1], [0, 0]])
     })
 
+    it('★ 電話の時刻と動態・日報を、車ごとに 1 つの帯グラフで行の下に出す。出す物の無い車・挿入する行には出さない', async () => {
+      vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+      const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.20', a3: '46376', rows: [[3728], [56]] }]))
+      const v = onVehicle('架空100か3728')
+      const call = (id: string, time: string, tenko_kinds: ('pre' | 'post')[]) => fakeCall(id, new Date(`2026-12-20T${time}:00+09:00`).toISOString(), { ...v, tenko_kinds })
+      h.current.mockResolvedValue([{ VehicleCD: 3728, VehicleName: '架空100か3728' }])
+      h.logs.mockResolvedValue(DAY_LOGS.map(l => ({ ...l, DataDateTime: l.DataDateTime.replace('12-01', '12-20') })))
+      await mount([dayBook], [call('e', '12:00', ['post']), call('s', '18:00', ['pre'])])
+      await click('sheet-check')
+      expect(all('sheet-row').map(r => [r.attributes('data-inserted'), r.find('td').attributes('rowspan')])).toEqual([['false', '2'], ['true', '1'], ['false', '1']])
+      expect(all('sheet-row-timeline')).toHaveLength(1)
+      expect(all('tenko-timeline-mark').map(m => [m.text(), m.attributes('style')])).toEqual([['☎始18:00', 'left: 75%; top: 0px;'], ['☎終12:00', 'left: 50%; top: 0px;']])
+      expect(all('tenko-timeline-state').map(b => b.attributes('title'))).toEqual(['運転 06:10〜08:00', '休憩 08:00〜08:10', '運転 08:10〜12:00', '休息 12:00〜20:00', '運転 20:00〜21:00'])
+      expect(all('tenko-timeline-operation')).toHaveLength(0)
+      expect(all('tenko-timeline-legend')).toHaveLength(1)
+    })
+
     it('★ 車ごとの読み込みは同時 4 本まで', async () => {
       const keys = [11, 12, 13, 14, 15, 16]
       const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: keys.map(k => [k]) }]))

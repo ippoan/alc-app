@@ -681,6 +681,11 @@ branches = true
 path = "app/utils/tenko-sheet.ts"
 branches = true
 
+# 点呼簿の車の 1 日の帯グラフの位置
+[[files]]
+path = "app/utils/tenko-timeline.ts"
+branches = true
+
 # 運行管理者の勤務割から点呼の時刻の点呼者を引く
 [[files]]
 path = "app/utils/manager-roster.ts"
