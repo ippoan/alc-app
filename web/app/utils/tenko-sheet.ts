@@ -75,14 +75,15 @@ async function filesOf(source: TenkoSource): Promise<FileSystemFileHandle[]> {
 }
 
 /**
- * 登録の全部を読み直す。`errors[i]` は i 番目の登録で読めなかった物の理由 (ほかは進める)。
+ * 登録の全部を読み直す。`errors[i]` は i 番目の登録で読めなかった物の理由 (ほかは進める)。`owners[n]` は n 番目の本が入っている登録 (ファイルとフォルダの両方のことがある)。
  * 許可の確認はボタンを押した直後にしか出せないので、押したら最初に呼ぶ。
  */
-export async function readSources(sources: readonly TenkoSource[]): Promise<{ books: TenkoBook[], errors: string[][] }> {
+export async function readSources(sources: readonly TenkoSource[]): Promise<{ books: TenkoBook[], owners: TenkoSource[][], errors: string[][] }> {
   const denied = await Promise.all(sources.map(s =>
     allowConfigDir(s, 'read').then(ok => ok ? null : '読み取りが許可されませんでした', reasonOf)))
   const books: TenkoBook[] = []
-  const seen: FileSystemFileHandle[] = []
+  const owners: TenkoSource[][] = []
+  const seen: { file: FileSystemFileHandle, owners: TenkoSource[] }[] = []
   const errors: string[][] = []
   for (const [i, source] of sources.entries()) {
     const mine: string[] = []
@@ -94,10 +95,16 @@ export async function readSources(sources: readonly TenkoSource[]): Promise<{ bo
     try {
       for (const file of await filesOf(source)) {
         // ファイルとしても、その入ったフォルダとしても登録してあるとき
-        if (await hasEntry(seen, file)) continue
-        seen.push(file)
+        const same = seen[(await Promise.all(seen.map(s => s.file.isSameEntry(file)))).indexOf(true)]
+        if (same) {
+          same.owners.push(source)
+          continue
+        }
+        const mineOf = [source]
+        seen.push({ file, owners: mineOf })
         try {
           books.push(openTenkoBook(file.name, new Uint8Array(await (await file.getFile()).arrayBuffer())))
+          owners.push(mineOf)
         }
         catch (e) {
           mine.push(source.kind === 'file' ? reasonOf(e) : `${file.name}: ${reasonOf(e)}`)
@@ -108,7 +115,7 @@ export async function readSources(sources: readonly TenkoSource[]): Promise<{ bo
       mine.push(reasonOf(e))
     }
   }
-  return { books, errors }
+  return { books, owners, errors }
 }
 
 // ---------------------------------------------------------------- 県名で書く市区町村 (登録)
