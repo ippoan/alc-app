@@ -29,7 +29,8 @@
  *   運行は帰着してカードを読むまで無いが、動態はその日のうちに在るため。照合したときと日付を変えたときに、車ごとに同時 4 本まで読む。
  *   車の CD はその日の運行の CD、無ければ全車の現在地で車番が 1 台だけ一致した車。読めなかった車は出さない。挿入する行には出さない (Refs #1214)
  *   横の「その日の動態を見る」で、読んだ動態をそのまま地図と表の窓 (`VehicleDayTrack`) に出す
- * - 車ごとに、その日の電話・測定の時刻と動態・日報を 0〜24 時の帯グラフ (`TenkoDayTimeline`) で行の下に出す
+ * - 車ごとに、その日の電話・測定の時刻と動態・日報を 0〜24 時の帯グラフ (`TenkoDayTimeline`) で行の下に出す。
+ *   「前の日のグラフ」「次の日のグラフ」を押した行だけ、その行の乗務員の前後の日の帯 (`TenkoNeighborDay`) を上下に足す
  * - 着信履歴と同じく、電話・測定を押して選び、↑↓ で前後へ、S・D・F で印を付けて次へ、A で位置の地図を開ける
  */
 import type { DtakoOperation, DtakoVehicleLog, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
@@ -42,6 +43,7 @@ import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/util
 import { importErrorMessage, importOperations } from '~/utils/operations-import'
 import { backfillErrorMessage, backfillNote, backfillVehicleLog } from '~/utils/vehicle-log-backfill'
 import { saveBytes } from '~/utils/tenko-forms'
+import { neighborStrips } from '~/utils/tenko-timeline'
 import { KIND_KEYS, MOVE_KEYS, scrollToRow } from '~/utils/tenko-mark-keys'
 import {
   addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs, mapLimit, vehicleCdOf, vehicleStateLines, type VehicleStateLine, type VehicleStateLineKind,
@@ -420,6 +422,7 @@ watch(date, (day) => {
   vehicleCds.value = new Map()
   backfillNotes.value = new Map()
   dayTrack.value = null
+  openNeighbors.value = new Set()
   if (books.value) void loadOperations().then(loadVehicleStates)
   reload()
 })
@@ -472,6 +475,27 @@ const isFirstRowOf = (s: TenkoSheet, r: TenkoSheet['rows'][number]) => s.rows.fi
 /** 1 日の帯グラフを下に出す行 (動態と同じく車ごとに 1 つ。出す物が何も無い車には出さない) */
 const hasTimeline = (s: TenkoSheet, r: TenkoSheet['rows'][number], inserted: number) =>
   !inserted && isFirstRowOf(s, r) && (matched.value.byKey.get(r.key)!.length > 0 || vehicleStates.value.has(r.key) || dayOperations.value.has(r.key))
+
+// --- 前の日・次の日の帯グラフ (押した行だけ) ---
+
+/** 開いている `<車番> <-1 か 1>` */
+const openNeighbors = ref(new Set<string>())
+const NEIGHBORS = [{ step: -1, label: '前の日' }, { step: 1, label: '次の日' }] as const
+const isNeighborOpen = (key: string, step: number) => openNeighbors.value.has(`${key} ${step}`)
+function toggleNeighbor(key: string, step: number) {
+  const id = `${key} ${step}`
+  if (!openNeighbors.value.delete(id)) openNeighbors.value.add(id)
+}
+/** その行の乗務員 (その日の電話・測定と運行から) の、前後の日の帯。電話・測定と運行は前後の日も読んである */
+function neighborsOf(key: string, step: number) {
+  const people = new Set([...matched.value.byKey.get(key)!.map(c => c.employee_id), ...(dayOperations.value.get(key) ?? []).map(o => o.driver_id)].flatMap(id => id ?? []))
+  return neighborStrips(key, shiftJstDate(date.value, step), people, [...calls.value, ...measureRows.value], operations.value)
+}
+/** 前後の日の、車番 `key` の車の動態。車の CD が決まらなければ空 */
+async function loadNeighborLogs(key: string, day: string): Promise<DtakoVehicleLog[]> {
+  const cd = vehicleCds.value.get(key) ?? vehicleCdOf(operationsOfDay(operations.value, day).get(key), key, await listCurrentVehicles().catch(() => []))
+  return cd ? listVehicleLogs(cd, day) : []
+}
 
 // --- 電話・測定を選んで、キーで印を付ける・位置の地図を開く ---
 
@@ -706,7 +730,19 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                 </tr>
                 <!-- 車番の欄は 2 行ぶち抜きなので、動態の文字の右の空きに帯が入る -->
                 <tr v-if="hasTimeline(s, r, inserted)" class="border-b border-gray-100 align-top" data-testid="sheet-row-timeline">
-                  <td colspan="6"><TenkoDayTimeline :date="date" :selected="selected?.key === r.key ? selected.id : undefined" :entries="matched.byKey.get(r.key)!" :logs="vehicleStates.get(r.key)?.logs ?? []" :operations="dayOperations.get(r.key) ?? []" /></td>
+                  <td colspan="6">
+                    <TenkoNeighborDay v-if="isNeighborOpen(r.key, -1)" :day="shiftJstDate(date, -1)" :strips="neighborsOf(r.key, -1)" :load-logs="loadNeighborLogs" />
+                    <p v-if="isNeighborOpen(r.key, -1) || isNeighborOpen(r.key, 1)" class="px-2 pt-1 text-xs text-gray-600" data-testid="sheet-timeline-day"><b>{{ jstMonthDay(date) }}</b> {{ r.key }}</p>
+                    <TenkoDayTimeline :date="date" :selected="selected?.key === r.key ? selected.id : undefined" :entries="matched.byKey.get(r.key)!" :logs="vehicleStates.get(r.key)?.logs ?? []" :operations="dayOperations.get(r.key) ?? []" />
+                    <TenkoNeighborDay v-if="isNeighborOpen(r.key, 1)" :day="shiftJstDate(date, 1)" :strips="neighborsOf(r.key, 1)" :load-logs="loadNeighborLogs" />
+                    <div class="flex gap-1 px-2 pb-2 text-xs">
+                      <button
+                        v-for="n in NEIGHBORS" :key="n.step" type="button" class="rounded border px-1.5 py-0.5 disabled:opacity-40"
+                        :class="isNeighborOpen(r.key, n.step) ? 'border-blue-600 bg-blue-600 text-white' : 'hover:bg-gray-50'" :aria-pressed="isNeighborOpen(r.key, n.step)"
+                        :disabled="shiftJstDate(date, n.step) > jstTodayDate()" :title="`この乗務員の${n.label}の帯を${isNeighborOpen(r.key, n.step) ? '閉じます' : '並べて出します'}`" data-testid="sheet-neighbor" @click="toggleNeighbor(r.key, n.step)"
+                      >{{ n.label }}のグラフ</button>
+                    </div>
+                  </td>
                 </tr>
                 </template>
               </tbody>
