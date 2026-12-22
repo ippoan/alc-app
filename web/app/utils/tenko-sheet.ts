@@ -267,6 +267,47 @@ export function readTenkoSheets(book: TenkoBook, date: string): TenkoSheet[] {
   })
 }
 
+// ---------------------------------------------------------------- 覚えた車番の並び (Excel を読まずに表を出す)
+
+const VEHICLE_ORDER_KEY = 'tenko-sheet-vehicle-order'
+
+/** Excel から取り込んだ車番の並び。乗務員・運行状況は覚えない */
+export interface VehicleOrder {
+  /** 取り込んだシートの日付 (YYYY-MM-DD) */
+  date: string
+  /** `keys` は行の順の車番。同じ車番の行が 2 つ以上あっても 1 つ (最初の行の所) */
+  sheets: { book: string, company: string, name: string, keys: string[] }[]
+}
+
+export const loadVehicleOrder = async () => await loadHandle<VehicleOrder | null>(VEHICLE_ORDER_KEY) ?? null
+/** null なら忘れる */
+export const saveVehicleOrder = (order: VehicleOrder | null) => saveHandle(order, VEHICLE_ORDER_KEY)
+
+/** シートの車番の並び。シートの名前は、ほかの日にも使うので日付を除く (会社の印・支店などは残す) */
+export const vehicleOrderOf = (sheets: readonly TenkoSheet[], date: string): VehicleOrder => ({
+  date,
+  sheets: sheets.filter(s => s.rows.length).map(s => ({
+    book: s.book.name,
+    company: s.company,
+    name: s.name.normalize('NFKC').replace(/\s/g, '').replace(/\d+\.[\d.]+/, ''),
+    keys: [...new Set(s.rows.map(r => r.key))],
+  })),
+})
+
+/** 覚えた並びを、表に出すシートの形にする (ファイルごと)。Excel の写しは作れない (中身が無い) */
+export function sheetsOfOrder(order: VehicleOrder): { book: TenkoBook, sheets: TenkoSheet[] }[] {
+  const byBook = new Map<string, { book: TenkoBook, sheets: TenkoSheet[] }>()
+  for (const [index, s] of order.sheets.entries()) {
+    const entry = byBook.get(s.book) ?? { book: { name: s.book, bytes: new Uint8Array(), sheets: [], shared: [] }, sheets: [] }
+    byBook.set(s.book, entry)
+    entry.sheets.push({
+      book: entry.book, index, name: s.name, path: '', company: s.company, date: null,
+      rows: s.keys.map((key, i) => ({ row: FIRST_ROW + i, vehicle: key, key, driver: '', status: '' })),
+    })
+  }
+  return [...byBook.values()]
+}
+
 // ---------------------------------------------------------------- 電話と照らす
 
 /** 着信・測定の時刻 (日本時間の HH:mm) */
