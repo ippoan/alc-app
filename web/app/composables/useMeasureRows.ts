@@ -138,15 +138,15 @@ export function useMeasureRows(active: Readonly<Ref<boolean>>, range: () => { fr
 
   /**
    * 印を付け替える (サーバーに残ったらすぐ行に出す)。`sheet_date` を渡せば点呼簿に載せる日付も替える (`""` で外す。
-   * 渡さなければ今のまま)。失敗したら投げる
+   * 渡さなければ今のまま)。`tenko_auto` は点呼簿の自動の印 (人が付けた印は、サーバーが変えない)。失敗したら投げる
    */
-  async function saveKinds(row: MeasureRow, tenko_kinds: PhoneCallTenkoKind[], sheet_date?: string) {
+  async function saveKinds(row: MeasureRow, tenko_kinds: PhoneCallTenkoKind[], sheet_date?: string, tenko_auto = false) {
     const { source, ref: key, employee_code, employee_name, started_at: measured_at, position: vehicle } = row
-    await saveMeasurementMark({ source, ref: key, employee_code, measured_at, tenko_kinds, sheet_date })
+    await saveMeasurementMark({ source, ref: key, employee_code, measured_at, tenko_kinds, sheet_date, ...(tenko_auto && { tenko_auto }) })
     // 保存の前に読み始めた応答には、この印が無い
     markSeq++
     const date = sheet_date === undefined ? row.sheet_date ?? null : sheet_date || null
-    marks.value = new Map([...marks.value, [row.id, { source, ref: key, employee_code, employee_name, measured_at, tenko_kinds, sheet_date: date, vehicle }]])
+    marks.value = new Map([...marks.value, [row.id, { source, ref: key, employee_code, employee_name, measured_at, tenko_kinds, tenko_auto, sheet_date: date, vehicle }]])
     void loadMarks()
   }
 

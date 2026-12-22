@@ -19,6 +19,8 @@ export interface TimelineMark {
   symbol: '☎' | '◆'
   /** 印の字 (始・中・終)。印なしは空 */
   kinds: string
+  /** 自動で付いた印か */
+  auto: boolean
   time: string
   left: number
   /** 名札の段 (0 が帯に一番近い) */
@@ -40,8 +42,8 @@ function barOf(from: number, to: number, date: string): { left: number, width: n
 /** 帯を出さない状態 */
 const NO_BAR: readonly string[] = ['', '運行外', '運行終了']
 const BAR_KIND: Readonly<Record<string, TimelineBarKind>> = { 運転: 'drive', 積み: 'load', 降し: 'unload', 休憩: 'break', 休息: 'rest' }
-/** 状態の帯の種類。「積み開始」等の開始の点は、その状態の始まり。「積み終了」等の終了の点の後は、次の点まで `work`。高速道の出入りは走っている間の点 */
-const barKindOf = (state: string): TimelineBarKind => state.startsWith('高速道') ? 'drive' : BAR_KIND[state.replace(/開始$/, '')] ?? 'work'
+/** 状態の帯の種類。「積み開始」等の開始の点は、その状態の始まり。「積み終了」等の終了の点の後は、次の点まで `work`。高速道・専用道の出入りは走っている間の点 */
+export const barKindOf = (state: string): TimelineBarKind => /^(高速|専用)道/.test(state) ? 'drive' : BAR_KIND[state.replace(/開始$/, '')] ?? 'work'
 /** 帯の色と凡例の字。運転・積み・降し・休息はデジタコの画面の色に合わせる */
 export const TIMELINE_BARS: Readonly<Record<TimelineBarKind, { label: string, color: string }>> = {
   drive: { label: '運転', color: 'bg-gray-600' },
@@ -89,6 +91,7 @@ export function timelineMarks(entries: readonly (TimedEntry & { id: string })[],
       id: c.id,
       symbol: isMeasure(c) ? '◆' : '☎',
       kinds: KIND_CHARS.filter(([k]) => c.tenko_kinds?.includes(k)).map(([, char]) => char).join(''),
+      auto: !!c.tenko_auto,
       time: day === date ? callTime(c) : `${jstMonthDay(day)} ${callTime(c)}`,
       left, lane, toLeft,
     }

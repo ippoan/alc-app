@@ -19,10 +19,10 @@ describe('stateBars', () => {
 })
 
 describe('stateBars の種類', () => {
-  it('★ 開始の点はその状態、終了の点の後は停車など。高速道の出入りは運転、知らない状態は停車など', () => {
-    const states = ['運転', '積み開始', '積み', '積み終了', '高速道開始', '高速道終了', '停車', '降し開始', '降し', '降し終了', '休憩開始', '休息開始', '運行開始', '知らない']
+  it('★ 開始の点はその状態、終了の点の後は停車など。高速道・専用道の出入りは運転、知らない状態は停車など', () => {
+    const states = ['運転', '積み開始', '積み', '積み終了', '高速道開始', '高速道終了', '専用道開始', '停車', '降し開始', '降し', '降し終了', '休憩開始', '休息開始', '運行開始', '知らない']
     const logs = [...states, '運行外'].map((s, i) => log(`20T${String(i).padStart(2, '0')}:00`, s))
-    expect(stateBars(logs, DAY).map(b => b.kind)).toEqual(['drive', 'load', 'load', 'work', 'drive', 'drive', 'work', 'unload', 'unload', 'work', 'break', 'rest', 'work', 'work'])
+    expect(stateBars(logs, DAY).map(b => b.kind)).toEqual(['drive', 'load', 'load', 'work', 'drive', 'drive', 'drive', 'work', 'unload', 'unload', 'work', 'break', 'rest', 'work', 'work'])
   })
 })
 

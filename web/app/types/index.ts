@@ -1863,6 +1863,8 @@ export interface PhoneCall {
   book_name?: string | null
   /** 始業・中間・終業の印。古いサーバーの応答には無い */
   tenko_kinds?: PhoneCallTenkoKind[]
+  /** 印は点呼簿が動態から自動で付けた物か (false = 人が付けた)。古いサーバーの応答には無い */
+  tenko_auto?: boolean
   /** 点呼簿に載せる日付 `YYYY-MM-DD` (前の日・次の日へ移したとき)。null = 着信の日のまま。古いサーバーの応答には無い */
   sheet_date?: string | null
   /**
@@ -2011,6 +2013,8 @@ export interface MeasurementMark {
   employee_name: string | null
   measured_at: string
   tenko_kinds: PhoneCallTenkoKind[]
+  /** 印は点呼簿が動態から自動で付けた物か (false = 人が付けた)。古いサーバーの応答には無い */
+  tenko_auto?: boolean
   /** 点呼簿に載せる日付 `YYYY-MM-DD`。null = 測った日のまま。古いサーバーの応答には無い */
   sheet_date?: string | null
   vehicle: MeasurementVehicle | null
@@ -2028,7 +2032,7 @@ export interface PhoneCallPhone {
  */
 export type PhoneCallInput = Pick<PhoneCall, 'started_at'>
   & Partial<Pick<PhoneCall, 'phone_mac' | 'caller_number' | 'caller_name' | 'memo' | 'answered_at' | 'ended_at' | 'tenko_kinds'>>
-  & { sheet_date?: string }
+  & { sheet_date?: string, /** 自動の印。サーバーは印だけを書き、人が付けた印は変えない */ tenko_auto?: boolean }
 
 /**
  * デジタコの運行 1 件 (alc-dtako-worker の `/api/operations` の 1 行。使う項目だけ)。
@@ -2053,6 +2057,8 @@ export interface DtakoOperation {
 export interface DtakoVehicleLog {
   VehicleCD: number
   VehicleName: string
+  /** `(社員番号)氏名`。カードを入れていなければ空 */
+  DriverName?: string | null
   /** 本物の時刻 (`+09:00` のオフセット付き)。運行の壁時計とは違う */
   DataDateTime: string
   /** `運行外` `運転` `停車` `休憩` `休息` 等 */
