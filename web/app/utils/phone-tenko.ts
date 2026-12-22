@@ -207,7 +207,8 @@ export type NearbyPhone = {
 
 /**
  * 近くの携帯 (印 `handle` → 様子)。携帯ごとにいちばん新しい答えだけを見る。
- * 机の上に入るのは基準以上のとき、出るのは「基準 − 3 dB 未満」か基準未満が 2 秒続いたとき
+ * `onDesk` (名前を出すか) は、基準以上で入り、出るのは「基準 − 3 dB 未満」か基準未満が 2 秒続いたとき。
+ * ★ この余裕は表示だけに使う。進んでよいかは `level` で見る
  * @param before 前の様子 (机の上から出る側の余裕に使う)
  */
 export function trackPhones(before: ReadonlyMap<string, NearbyPhone>, bursts: ReadonlyMap<string, PhoneBurst>, deskMin: number, now: number): Map<string, NearbyPhone> {
@@ -274,8 +275,11 @@ export type PhonePress = {
   status: number
 }
 
+/** 進んだ / 登録が無かった / 通信できなかった / 途中で弱くなり待ちに戻った / やめた */
+export type PhonePressResult = 'ok' | 'gone' | 'offline' | 'weak' | 'closed'
+
 /** 進もうとしたとき 1 回に 1 行 */
-export function phonePressLogLine(result: 'ok' | 'gone' | 'offline' | 'closed', { from, nameMs, ageMs, level, status }: PhonePress): string {
+export function phonePressLogLine(result: PhonePressResult, { from, nameMs, ageMs, level, status }: PhonePress): string {
   return `PC PHONE-TENKO result=${result} from=${from} name_s=${seconds(nameMs)} age_s=${seconds(ageMs)} rssi=${level} screen=${status & 0x80 ? 'on' : 'off'} battery=${status & 0x7F}`
 }
 

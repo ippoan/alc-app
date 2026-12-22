@@ -4,12 +4,14 @@
  * 流れは 1 本: 名前を選ぶ → 机の上ならすぐ確かめて進む、でなければ机に置くのを待つ。
  * - `idle`: **机の上にある人の名前だけ**を自動で出す
  * - `list` (「探す」): 近くの人を全員出す。★ 机の上でない人の名前を出すのはここだけ
- * - `waiting`: 選んだ人が机に置くのを待つ (最長 35 秒)。そばを通っただけでは進まない
- * - `confirm`: ほかにも机の上の人・もっと強い人が居るとき、名前を 1 回確かめる
+ * - `waiting`: 選んだ人が机に置くのを待つ (最長 35 秒)。そばを通っただけでは進まない。ほかの段で弱くなった人もここに入る
+ * - `confirm`: ほかにも机の上の人 (選んだ人より強い人を含む) が居るとき、名前を 1 回確かめる
  * - `checking`: 登録が消されていないかをサーバーで確かめ直す。通れば進む
+ *
+ * ★ 名前を消すときの余裕 (`onDesk`) は表示だけ。進んでよいかは、必ず「いちばん新しい答えが基準以上」(`strong`) で見る
  */
 import type { PhoneTenkoPerson } from '~/utils/api'
-import { phoneFirstNameLogLine, phonePressLogLine, phoneWaitLogLine, verifyPhoneAnswers, waitedPhone, type NearbyPhone, type PhonePress } from '~/utils/phone-tenko'
+import { phoneFirstNameLogLine, phonePressLogLine, phoneWaitLogLine, verifyPhoneAnswers, waitedPhone, type NearbyPhone, type PhonePress, type PhonePressResult } from '~/utils/phone-tenko'
 import { recordVeinLine } from '~/utils/vein-line-log'
 
 /** 選んだ人が机に置くのを待つ上限 (答えの間隔は長くて 30 秒ほど) */
@@ -51,6 +53,11 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
   let since = 0
 
   const find = (id: string): NearbyPhone | undefined => nearby.value.find(p => p.person.employee_id === id)
+  /** 選んだ人の携帯が、いま机の上と言い切れるか (進む判定) */
+  function strong(): NearbyPhone | undefined {
+    const phone = find(chosen.value!.employee_id)
+    return phone && phone.level >= deskMin ? phone : undefined
+  }
 
   function enter(next: PhoneTenkoPhase) {
     generation++
@@ -62,10 +69,14 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
     recordVeinLine(phoneWaitLogLine(result, Date.now() - since, waitedPhone(bursts, chosen.value!.employee_id, deskMin, since).max))
   }
 
-  /** 最初の画面に戻る */
-  function finish(result: 'ok' | 'gone' | 'offline' | 'closed', why: string | null = null) {
+  function notePress(result: PhonePressResult) {
     if (press) recordVeinLine(phonePressLogLine(result, press))
     press = null
+  }
+
+  /** 最初の画面に戻る */
+  function finish(result: PhonePressResult, why: string | null = null) {
+    notePress(result)
     enter('idle')
     chosen.value = null
     notice.value = why
@@ -97,26 +108,31 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
     notice.value = null
     from = phase.value === 'list' ? 'find' : 'desk'
     chosen.value = person
-    if (find(person.employee_id)?.onDesk) return proceed()
-    // 置いて出た名前を押した瞬間に、もう無かった
-    if (from === 'desk') return finish('gone', PHONE_GONE_MESSAGE)
+    if (strong()) proceed()
+    else wait()
+  }
+
+  /** 机に置くのを待つ。進む途中で弱くなっていたら、そこまでの 1 回はログに残す */
+  function wait() {
+    notePress('weak')
     enter('waiting')
     secondsLeft.value = PHONE_WAIT_MS / 1000
   }
 
   /** 机の上と分かった。まぎらわしい人が居るときだけ、名前を 1 回確かめる */
   function proceed() {
-    const { person, burst, lastMs, level } = find(chosen.value!.employee_id)!
+    const { person, burst, lastMs, level } = strong()!
     press = { from, nameMs: from === 'desk' ? nameMs.get(person.employee_id)! : null, ageMs: Date.now() - lastMs, level, status: burst.answer.status }
-    if (nearby.value.some(p => p.person.employee_id !== person.employee_id && (p.onDesk || p.level > level))) enter('confirm')
+    // 選んだ人は基準以上なので、それより強い人も必ず机の上に数えられている
+    if (onDesk.value.some(p => p.employee_id !== person.employee_id)) enter('confirm')
     else void start()
   }
 
   /** 選んだ人のいちばん新しい答えを検算し直し、通れば進む */
   async function start() {
     const id = chosen.value!.employee_id
-    const phone = find(id)
-    if (!phone?.onDesk) return finish('gone', PHONE_GONE_MESSAGE)
+    const phone = strong()
+    if (!phone) return wait()
     enter('checking')
     const gen = generation
     const got = await verifyPhoneAnswers([phone.burst.answer]).catch(() => null)
@@ -127,6 +143,8 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
       forget(id)
       return finish('gone', PHONE_GONE_MESSAGE)
     }
+    // 通信の間に弱くなった
+    if (!strong()) return wait()
     finish('ok')
     onPick(person)
   }
@@ -135,7 +153,7 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
   function watchWait() {
     if (phase.value !== 'waiting' || !waitedPhone(bursts, chosen.value!.employee_id, deskMin, since).steady) return
     // 標本はそろっても、いちばん新しい強さがもう弱ければ待ち続ける
-    if (!find(chosen.value!.employee_id)?.onDesk) return
+    if (!strong()) return
     noteWait('ok')
     proceed()
   }
@@ -144,7 +162,7 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
     const elapsed = Date.now() - since
     if (phase.value === 'list' && elapsed >= LIST_MS) cancel()
     if (phase.value === 'confirm') {
-      if (!find(chosen.value!.employee_id)?.onDesk) finish('gone', PHONE_GONE_MESSAGE)
+      if (!strong()) wait()
       else if (elapsed >= CONFIRM_MS) cancel()
     }
     if (phase.value === 'waiting') {
