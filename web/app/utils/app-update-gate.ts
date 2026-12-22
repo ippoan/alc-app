@@ -48,6 +48,13 @@
  * {@link isSafeToReload} を見て**、まだ安全なときだけ入れ替える。安全でなくなっていたら
  * 告知を消して待ちに戻り、次に安全になったときにまた告知から始める。
  *
+ * ## 別のタブが使用中なら待つ (Refs ippoan/alc-app#1228)
+ *
+ * Service Worker は origin で 1 つなので、どれか 1 つのタブが入れ替えると**開いている全部のタブが
+ * 読み直される**。触っているタブ (点呼簿など) の判定はそこでは通らない。なので使っているタブが
+ * {@link APP_UPDATE_CHANNEL} で合図を送り、受けたタブは {@link APP_UPDATE_OTHER_TAB_MS} の間入れ替えない。
+ * 合図を送るかは**自分のタブの材料だけ**で決める (`otherTabInUse` を含めると、安全なタブどうしが止め合う)。
+ *
  * DOM / Nuxt に触る wiring は `~/plugins/app-update.client.ts` 側。ここは副作用を
  * すべて {@link AppUpdateGateDeps} で受け取る純ロジックに保つ。
  */
@@ -66,6 +73,20 @@ export const APP_UPDATE_NOTICE_MESSAGE = '新しいバージョンがありま�
 
 /** リロード理由の記録に使う種別 (`[RELOAD-DETECT]` のログに出る)。 */
 export const APP_UPDATE_RELOAD_REASON = 'pwa-update'
+
+/** 使用中の合図を送り合う BroadcastChannel の名前。中身は合図の種類 ({@link AppUpdateSignal}) だけ。 */
+export const APP_UPDATE_CHANNEL = 'alc-app-update'
+
+/** `in-use` = このタブは使用中 / `query` = 使用中のタブは居るか (読み込み直後に 1 回聞く) */
+export interface AppUpdateSignal {
+  type: 'in-use' | 'query'
+}
+
+/** 別のタブから使用中の合図を受けてから、入れ替えを待つ長さ (ms)。 */
+export const APP_UPDATE_OTHER_TAB_MS = 5 * 60 * 1000
+
+/** 操作のたびに送る合図の間引き (ms)。 */
+export const APP_UPDATE_SIGNAL_THROTTLE_MS = 10 * 1000
 
 /** キオスク画面の現在地。載っていなければ `null` で表す。 */
 export interface KioskScreen {
@@ -96,11 +117,13 @@ export interface ReloadContext {
   safe: number
   /** 「いまリロードされると困る」と申告している component の数 (Refs #345)。 */
   blocked: number
+  /** 同じ PC の別のタブが使用中か。plugin だけが足す (無ければ使用中でない扱い)。 */
+  otherTabInUse?: boolean
 }
 
 /**
  * {@link isSafeToReload} の答え。安全でないときは**どの条件で止めたか**を持つ
- * (`blocked` / `screen=<step>` (+ ` busy`) / `no-safe`)。理由はログにだけ使う。
+ * (`blocked` / `screen=<step>` (+ ` busy`) / `no-safe` / `other-tab`)。理由はログにだけ使う。
  */
 export type ReloadVerdict = { safe: true } | { safe: false, reason: string }
 
@@ -112,8 +135,16 @@ export type ReloadVerdict = { safe: true } | { safe: false, reason: string }
  *   (誰も申告していない画面は従来どおり対象外)
  * - **どちらでも、拒否が 1 件でもあれば止める** — 拒否はキオスクの外からも立つ
  *   (待機中のキオスクの端末が画面共有をしている、など。Refs ippoan/alc-app#387)
+ * - 自分のタブが安全でも、**別のタブが使用中なら止める**。最後に見る
+ *   (先に見ると `no-safe` が隠れ、`applyNow` の `unsupported_screen` が `not_safe` に変わる)
  */
 export function isSafeToReload(context: ReloadContext): ReloadVerdict {
+  const own = ownVerdict(context)
+  return own.safe && context.otherTabInUse ? { safe: false, reason: 'other-tab' } : own
+}
+
+/** 自分のタブの材料だけの判定。 */
+function ownVerdict(context: ReloadContext): ReloadVerdict {
   if (context.blocked > 0) return { safe: false, reason: 'blocked' }
   const screen = context.screen
   if (screen !== null) {

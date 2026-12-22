@@ -125,6 +125,16 @@ describe('utils/app-update-gate', () => {
       expect(isSafeToReload(offKiosk(0, 0))).toEqual({ safe: false, reason: 'no-safe' })
       expect(isSafeToReload(offKiosk(1, 0))).toEqual({ safe: true })
     })
+
+    it('別のタブが使用中なら other-tab で止める。自分のタブの理由があればそちらを先に返す', () => {
+      const other = (own: ReloadContext) => isSafeToReload({ ...own, otherTabInUse: true })
+      expect(other(offKiosk(1, 0))).toEqual({ safe: false, reason: 'other-tab' })
+      expect(other(onKiosk({ step: KIOSK_FIRST_STEP, busy: false }))).toEqual({ safe: false, reason: 'other-tab' })
+      expect(other(offKiosk(1, 1))).toEqual({ safe: false, reason: 'blocked' })
+      expect(other(onKiosk({ step: 'medical', busy: false }))).toEqual({ safe: false, reason: 'screen=medical' })
+      expect(other(offKiosk(0, 0))).toEqual({ safe: false, reason: 'no-safe' })
+      expect(isSafeToReload({ ...offKiosk(1, 0), otherTabInUse: false })).toEqual({ safe: true })
+    })
   })
 
   it('新版が無ければ、最初の画面に居ても何もしない', () => {
@@ -258,6 +268,11 @@ describe('utils/app-update-gate', () => {
       // どの画面も「安全」を申告していない (運行管理者の点呼タブなど) は画面が違う
       context = { screen: null, safe: 0, blocked: 0 }
       expect(gate.applyNow(false)).toBe('unsupported_screen')
+      // 別のタブが使用中でも、画面が違うことを先に伝える。安全な画面なら使用中
+      context = { screen: null, safe: 0, blocked: 0, otherTabInUse: true }
+      expect(gate.applyNow(false)).toBe('unsupported_screen')
+      context = { screen: null, safe: 1, blocked: 0, otherTabInUse: true }
+      expect(gate.applyNow(false)).toBe('not_safe')
       // 拒否があれば、画面に関係なく使用中
       context = { screen: null, safe: 0, blocked: 1 }
       expect(gate.applyNow(false)).toBe('not_safe')

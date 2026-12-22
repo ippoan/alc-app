@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { reactive, ref, type Ref } from 'vue'
 import plugin, { APP_UPDATE_CHECK_MAX_MS, APP_UPDATE_CHECK_POLL_MS, APP_UPDATE_FRESH_LOAD_MS } from '~/plugins/app-update.client'
-import { APP_UPDATE_NOTICE_MESSAGE, APP_UPDATE_NOTICE_MS, APP_UPDATE_STUCK_WARN_MS, APP_UPDATE_TICK_MS, KIOSK_FIRST_STEP, type KioskScreen, type ReloadContext } from '~/utils/app-update-gate'
+import { APP_UPDATE_CHANNEL, APP_UPDATE_NOTICE_MESSAGE, APP_UPDATE_NOTICE_MS, APP_UPDATE_OTHER_TAB_MS, APP_UPDATE_SIGNAL_THROTTLE_MS, APP_UPDATE_STUCK_WARN_MS, APP_UPDATE_TICK_MS, KIOSK_FIRST_STEP, type KioskScreen, type ReloadContext } from '~/utils/app-update-gate'
 import { RELOAD_REASON_KEY } from '~/utils/reload-reason'
 
 const notifyIntentionalReload = vi.fn()
@@ -14,6 +14,24 @@ vi.mock('~/composables/useKioskScreen', () => ({ readReloadContext: () => contex
 /** キオスクが載っている画面の材料 (申告は無し)。 */
 function onKiosk(screen: KioskScreen): ReloadContext {
   return { screen, safe: 0, blocked: 0 }
+}
+
+class FakeChannel {
+  static instances: FakeChannel[] = []
+  onmessage: ((e: MessageEvent) => void) | null = null
+  posted: unknown[] = []
+  constructor(public name: string) {
+    FakeChannel.instances.push(this)
+  }
+
+  postMessage(data: unknown) {
+    this.posted.push(data)
+  }
+}
+
+const originalChannel = globalThis.BroadcastChannel
+function setChannel(value: unknown) {
+  ;(globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = value
 }
 
 /**
@@ -34,6 +52,8 @@ describe('plugins/app-update.client', () => {
     sessionStorage.clear()
     document.getElementById('app-update-notice')?.remove()
 
+    FakeChannel.instances = []
+    setChannel(FakeChannel)
     timers = []
     tick = () => {}
     context.mockReturnValue(onKiosk({ step: KIOSK_FIRST_STEP, busy: false }))
@@ -64,6 +84,7 @@ describe('plugins/app-update.client', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    setChannel(originalChannel)
   })
 
   it('新版が出ていないかを定期的に見に行く', () => {
@@ -276,6 +297,148 @@ describe('plugins/app-update.client', () => {
       expect(updateServiceWorker).not.toHaveBeenCalled()
       expect(document.getElementById('app-update-notice')?.textContent).toBe(APP_UPDATE_NOTICE_MESSAGE)
       expect(timers).toHaveLength(1)
+    })
+  })
+
+  describe('別のタブが使用中の合図 (Refs ippoan/alc-app#1228)', () => {
+    const IN_USE = { type: 'in-use' }
+    const NO_SAFE: ReloadContext = { screen: null, safe: 0, blocked: 0 }
+    const SAFE: ReloadContext = { screen: null, safe: 1, blocked: 0 }
+    let now: ReturnType<typeof vi.spyOn>
+    let channel: FakeChannel
+
+    /** 時刻 0 に読み込んだタブを作り直す。起動時の問い合わせは数えない */
+    function load() {
+      provided = (plugin as unknown as (app: typeof nuxtApp) => typeof provided)(nuxtApp)
+      channel = FakeChannel.instances.at(-1)!
+    }
+    const receive = (data: unknown) => channel.onmessage!({ data } as MessageEvent)
+    /** 起動時の問い合わせより後に送ったもの */
+    const sent = () => channel.posted.slice(1)
+
+    beforeEach(() => {
+      now = vi.spyOn(Date, 'now').mockReturnValue(0)
+      load()
+      context.mockReturnValue(SAFE)
+    })
+
+    it('専用のチャネルを開き、起動時に問い合わせを 1 回だけ送る', () => {
+      expect(channel.name).toBe(APP_UPDATE_CHANNEL)
+      expect(channel.posted).toEqual([{ type: 'query' }])
+    })
+
+    it('★ 合図から 5 分以内は tick も applyNow も入れ替えず、過ぎたら入れ替える', () => {
+      needRefresh.value = true
+      now.mockReturnValue(1000)
+      receive(IN_USE)
+
+      // 読み込み直した直後の入れ替え (告知なし) も止まる
+      tick()
+      now.mockReturnValue(1000 + APP_UPDATE_OTHER_TAB_MS)
+      tick()
+      expect(provided.provide.appUpdate.applyNow(false)).toBe('not_safe')
+      expect(updateServiceWorker).not.toHaveBeenCalled()
+      expect(timers).toHaveLength(0)
+
+      now.mockReturnValue(1000 + APP_UPDATE_OTHER_TAB_MS + 1)
+      expect(provided.provide.appUpdate.applyNow(true)).toBe('ready')
+      tick()
+      timers[0]!.fn()
+      expect(updateServiceWorker).toHaveBeenCalledTimes(1)
+    })
+
+    it('告知の猶予の間に合図が来たら、告知を消して入れ替えない', () => {
+      needRefresh.value = true
+      now.mockReturnValue(APP_UPDATE_FRESH_LOAD_MS + 1)
+      tick()
+      expect(document.getElementById('app-update-notice')).not.toBeNull()
+
+      receive(IN_USE)
+      timers[0]!.fn()
+      expect(document.getElementById('app-update-notice')).toBeNull()
+      expect(updateServiceWorker).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, ReloadContext]>([
+      ['blocked', { screen: null, safe: 1, blocked: 1 }],
+      ['screen=medical', onKiosk({ step: 'medical', busy: false })],
+    ])('★ %s は操作が無くても tick のたびに送る (新版が無くても)', (_name, own) => {
+      context.mockReturnValue(own)
+      tick()
+      tick()
+      expect(sent()).toEqual([IN_USE, IN_USE])
+    })
+
+    it('★ no-safe は操作があったときだけ、10 秒に 1 回まで送る', () => {
+      context.mockReturnValue(NO_SAFE)
+      tick()
+      expect(sent()).toEqual([])
+
+      window.dispatchEvent(new Event('mousedown'))
+      now.mockReturnValue(APP_UPDATE_SIGNAL_THROTTLE_MS - 1)
+      window.dispatchEvent(new Event('keydown'))
+      expect(sent()).toEqual([IN_USE])
+
+      now.mockReturnValue(APP_UPDATE_SIGNAL_THROTTLE_MS)
+      window.dispatchEvent(new Event('touchstart'))
+      expect(sent()).toEqual([IN_USE, IN_USE])
+    })
+
+    it('表の中のスクロール (bubble しない) も操作に数える', () => {
+      context.mockReturnValue(NO_SAFE)
+      const table = document.createElement('div')
+      document.body.appendChild(table)
+      table.dispatchEvent(new Event('scroll', { bubbles: false }))
+      table.remove()
+      expect(sent()).toEqual([IN_USE])
+    })
+
+    it('★ 安全なタブは操作・tick・問い合わせ・合図のどれでも送らない (送り返して止め合わない)', () => {
+      window.dispatchEvent(new Event('mousedown'))
+      receive(IN_USE)
+      tick()
+      window.dispatchEvent(new Event('keydown'))
+      receive({ type: 'query' })
+      expect(sent()).toEqual([])
+    })
+
+    it('★ 問い合わせには、途中の仕事があるタブと 5 分以内に操作した安全でないタブが返す', () => {
+      context.mockReturnValue(NO_SAFE)
+      receive({ type: 'query' })
+      expect(sent()).toEqual([])
+
+      window.dispatchEvent(new Event('mousedown'))
+      now.mockReturnValue(APP_UPDATE_OTHER_TAB_MS)
+      receive({ type: 'query' })
+      expect(sent()).toEqual([IN_USE, IN_USE])
+
+      now.mockReturnValue(APP_UPDATE_OTHER_TAB_MS + 1)
+      receive({ type: 'query' })
+      expect(sent()).toHaveLength(2)
+
+      context.mockReturnValue(onKiosk({ step: 'medical', busy: false }))
+      receive({ type: 'query' })
+      expect(sent()).toHaveLength(3)
+    })
+
+    it('知らない合図は無視する', () => {
+      needRefresh.value = true
+      receive(null)
+      receive({ type: 'other' })
+      expect(provided.provide.appUpdate.applyNow(true)).toBe('ready')
+      expect(sent()).toEqual([])
+    })
+
+    it.each<[string, unknown]>([
+      ['無い', undefined],
+      ['作れない', class { constructor() { throw new Error('denied') } }],
+    ])('BroadcastChannel が%s環境では今までどおり動く', (_name, value) => {
+      setChannel(value)
+      load()
+      needRefresh.value = true
+      window.dispatchEvent(new Event('mousedown'))
+      tick()
+      expect(updateServiceWorker).toHaveBeenCalledTimes(1)
     })
   })
 
