@@ -4,8 +4,8 @@ import { ref } from 'vue'
 import { withSetup } from '../helpers/with-setup'
 import { dummyJwt } from '../helpers/dummy-jwt'
 import { useAuth } from '~/composables/useAuth'
-import { BT_LOGIN_MESSAGES, useBtLogin, useBtLoginControls } from '~/composables/useBtLogin'
-import { BT_EXTENSION_ABSENT_MESSAGE, BT_LOGIN_STORAGE_KEY, loadBtSettings, measureBtSignal } from '~/utils/bt-login'
+import { BT_AWAY_IDLE_MS, BT_LOGIN_MESSAGES, useBtLogin, useBtLoginControls } from '~/composables/useBtLogin'
+import { BT_EXTENSION_ABSENT_MESSAGE, BT_EXTENSION_SLOW_MESSAGE, BT_LOGIN_STORAGE_KEY, BT_SILENT_MESSAGE, loadBtSettings, measureBtSignal } from '~/utils/bt-login'
 
 const { askExtension } = vi.hoisted(() => ({ askExtension: vi.fn() }))
 vi.mock('~/utils/alc-cam-extension', () => ({ askExtension }))
@@ -155,7 +155,7 @@ describe('useBtLogin 開いたとき', () => {
     await mount()
     await tick(600)
     expect(count('/bt-login/token')).toBe(1)
-    expect(loadBtSettings()).toEqual({ phone: PHONE, intervalSec: 90, maxMisses: 2 })
+    expect(loadBtSettings()).toEqual({ phone: PHONE, deskMins: {}, intervalSec: 90, maxMisses: 2 })
     expect(controls().message.value).toBe(BT_LOGIN_MESSAGES.none)
     expect(controls().expired.value).toBe(true)
     controls().disable()
@@ -232,7 +232,7 @@ describe('useBtLogin ログイン中', () => {
     await tick(90)
     expect(auth().isAuthenticated.value).toBe(true)
     controls().saveNumbers({ intervalSec: 60, maxMisses: 3 })
-    expect(loadBtSettings()).toEqual({ phone: PHONE, intervalSec: 60, maxMisses: 3 })
+    expect(loadBtSettings()).toEqual({ phone: PHONE, deskMins: {}, intervalSec: 60, maxMisses: 3 })
     askExtension.mockResolvedValue({ kind: 'absent' })
     await tick(30)
     expect(auth().isAuthenticated.value).toBe(true)
@@ -386,6 +386,331 @@ describe('useBtLogin 離れる・止める', () => {
     unmount!()
     unmount = null
     controls().pause()
+  })
+})
+
+describe('useBtLogin 机の上に限る', () => {
+  const MIN = 60
+  /** 机の上 / 隣の机 (基準 -55) */
+  const DESK = -50
+  const NEXT_DESK = -59
+  /** 携帯の様子: 電波の強さ (null = 受けられない) と、呼び出しに応答するか */
+  let rssi: number | null
+  let answers: boolean
+  const count1 = (type: string) => askExtension.mock.calls.filter(c => c[0].type === type).length
+  const loggedIn = () => auth().isAuthenticated.value
+  const operate = () => window.dispatchEvent(new Event('keydown'))
+  const ok = (r: object) => ({ kind: 'reply', reply: { ok: true, ...r } })
+  const phoneReply = async (m: { type: string }) => {
+    if (m.type === 'bt_local') return ok({ address: 'AA:BB:CC:00:11:99', name: 'PC' })
+    if (m.type === 'bt_probe') return ok({ reachable: answers })
+    return ok({ responses: rssi === null ? [] : [{ t_ms: 1, address: 'x', rssi, data: `414c4350${'11'.repeat(8)}${'00'.repeat(8)}` }] })
+  }
+  function put(strength: number | null, responds = true) {
+    rssi = strength
+    answers = responds
+  }
+
+  beforeEach(() => {
+    // 宛先の計算は本物の時間で進むので、その場で返す (SHA-256 = 全部 0)
+    vi.spyOn(crypto.subtle, 'digest').mockResolvedValue(new ArrayBuffer(32))
+    askExtension.mockImplementation(phoneReply)
+    put(DESK)
+    configure({ deskMins: { [PHONE.address]: -55 } })
+  })
+
+  it('★ 合わせていない人は動きが変わらない: 電波は測らず、応答すれば入れ、離れて無操作でも切れない', async () => {
+    configure()
+    put(NEXT_DESK)
+    await mount()
+    expect(loggedIn()).toBe(true)
+    await tick(20 * MIN)
+    expect(loggedIn()).toBe(true)
+    expect(count1('ble_ping')).toBe(0)
+    // 応答なしは確かめ直さずに数える
+    put(null, false)
+    const before = count1('bt_probe')
+    await tick(MIN)
+    expect(count1('bt_probe')).toBe(before + 1)
+    await tick(MIN)
+    expect(controls().message.value).toBe(BT_LOGIN_MESSAGES.left)
+  })
+
+  it('★ 弱い電波では入れない (自動も「スマホで入る」も)。机に置けば自動で入る', async () => {
+    put(NEXT_DESK)
+    await mount()
+    await controls().resume()
+    await tick(3 * MIN)
+    expect(loggedIn()).toBe(false)
+    expect(count('/bt-login/token')).toBe(0)
+    expect(controls().message.value).toBe(BT_LOGIN_MESSAGES.placeOnDesk)
+    put(null)
+    await tick(MIN)
+    expect(controls().message.value).toBe(BT_SILENT_MESSAGE)
+    // 入っていない間は、応答なしを確かめ直さない
+    put(null, false)
+    const before = count1('bt_probe')
+    await tick(MIN)
+    expect(count1('bt_probe')).toBe(before + 1)
+    expect(controls().message.value).toBe(BT_LOGIN_MESSAGES.unreachable)
+    // 呼び出しに応答しなくても、受けた電波が強ければ机の上
+    put(-55, false)
+    await tick(MIN)
+    expect(loggedIn()).toBe(true)
+    expect(controls().message.value).toBeNull()
+  })
+
+  it('★ 机の上なら 5 分無操作でも切れない', async () => {
+    await mount()
+    await tick(30 * MIN)
+    expect(loggedIn()).toBe(true)
+    expect(count('/logout')).toBe(0)
+  })
+
+  it('★ 離しただけでは切れず、離したまま 5 分操作が無ければ切れる。理由は残り、机へ戻すと自動で入る', async () => {
+    cookie = `logi_auth_token=${jwt('owner')}`
+    await mount()
+    put(NEXT_DESK)
+    await tick(MIN)
+    expect(controls().message.value).toBe(BT_LOGIN_MESSAGES.away)
+    await tick(BT_AWAY_IDLE_MS / SEC - 1)
+    expect(loggedIn()).toBe(true)
+    await tick(1)
+    expect(loggedIn()).toBe(false)
+    expect(cookie).toBe('')
+    expect(controls().message.value).toBe(BT_LOGIN_MESSAGES.idle)
+    await tick(3 * MIN)
+    expect(controls().message.value).toBe(BT_LOGIN_MESSAGES.idle)
+    // 「スマホで入る」を押したら、いまの理由を出す
+    await controls().resume()
+    expect(controls().message.value).toBe(BT_LOGIN_MESSAGES.placeOnDesk)
+    put(DESK)
+    await tick(MIN)
+    expect(loggedIn()).toBe(true)
+    expect(controls().message.value).toBeNull()
+  })
+
+  it.each(['mousedown', 'keydown', 'touchstart', 'scroll'])('★ 離していても、途中で操作 (%s) すればそこから 5 分に延びる', async (event) => {
+    await mount()
+    put(NEXT_DESK)
+    await tick(MIN)
+    await tick(4 * MIN)
+    window.dispatchEvent(new Event(event))
+    await tick(5 * MIN - 1)
+    expect(loggedIn()).toBe(true)
+    await tick(1)
+    expect(loggedIn()).toBe(false)
+  })
+
+  it('★ 離しても 5 分以内に机へ戻せば切れない (間隔の合間に戻しても、切る前に確かめる)', async () => {
+    configure({ deskMins: { [PHONE.address]: -55 }, intervalSec: 180 })
+    await mount()
+    put(NEXT_DESK)
+    await tick(180)
+    // 次の確認 (180 秒後) の後に戻す
+    await tick(200)
+    put(DESK)
+    await tick(20 * MIN)
+    expect(loggedIn()).toBe(true)
+  })
+
+  it('★ 離している間も token は取り直す。不在・不明の間は取り直さない', async () => {
+    await mount()
+    put(NEXT_DESK)
+    for (let i = 0; i < 8; i++) {
+      await tick(MIN)
+      operate()
+    }
+    expect(count('/bt-login/token')).toBe(2)
+    expect(loggedIn()).toBe(true)
+    configure({ deskMins: { [PHONE.address]: -55 }, maxMisses: 5 })
+    unmount!()
+    put(DESK)
+    await mount()
+    expect(loggedIn()).toBe(true)
+    put(null, false)
+    const before = count('/bt-login/token')
+    await tick(4 * MIN)
+    expect(loggedIn()).toBe(true)
+    expect(count('/bt-login/token')).toBe(before)
+  })
+
+  it('★ 不在が続けば操作中でも切れる。1 回ごとに 5 秒後の確かめ直しも失敗したときだけ数える', async () => {
+    await mount()
+    put(null, false)
+    await tick(MIN)
+    const first = count1('bt_probe')
+    operate()
+    await tick(5)
+    expect(count1('bt_probe')).toBe(first + 1)
+    expect(controls().message.value).toBe(BT_LOGIN_MESSAGES.unreachable)
+    // 2 回目は、確かめ直したら居た: 数えない
+    await tick(MIN)
+    put(DESK)
+    await tick(5)
+    expect(controls().message.value).toBeNull()
+    put(null, false)
+    for (const alive of [true, false]) {
+      await tick(MIN)
+      operate()
+      await tick(5)
+      expect(loggedIn()).toBe(alive)
+    }
+    expect(controls().message.value).toBe(BT_LOGIN_MESSAGES.leftDesk)
+    await tick(2 * MIN)
+    expect(controls().message.value).toBe(BT_LOGIN_MESSAGES.leftDesk)
+    put(DESK)
+    await tick(MIN)
+    expect(loggedIn()).toBe(true)
+  })
+
+  it('★ 不在・不明の間も無操作の 5 分は数える', async () => {
+    configure({ deskMins: { [PHONE.address]: -55 }, intervalSec: 180, maxMisses: 5 })
+    await mount()
+    put(null, false)
+    await tick(180 + 5)
+    await tick(5 * MIN - 1)
+    expect(loggedIn()).toBe(true)
+    await tick(1)
+    expect(loggedIn()).toBe(false)
+    expect(controls().message.value).toBe(BT_LOGIN_MESSAGES.idle)
+  })
+
+  it('★ 拡張が居なければ確かめ直さずに数え、理由を出す', async () => {
+    await mount()
+    askExtension.mockResolvedValue({ kind: 'absent' })
+    await tick(MIN)
+    const first = askExtension.mock.calls.length
+    await tick(5)
+    expect(askExtension.mock.calls.length).toBe(first)
+    await tick(MIN)
+    expect(loggedIn()).toBe(false)
+    expect(controls().message.value).toBe(BT_EXTENSION_ABSENT_MESSAGE + BT_LOGIN_MESSAGES.leftSuffix)
+  })
+
+  it('★ 1 回だけの時間切れでは、拡張の入れ直しを案内しない', async () => {
+    await mount()
+    askExtension.mockResolvedValue({ kind: 'timeout' })
+    await tick(MIN)
+    askExtension.mockImplementation(phoneReply)
+    await tick(5)
+    expect(loggedIn()).toBe(true)
+    expect(controls().message.value).toBeNull()
+    configure()
+    unmount!()
+    await mount()
+    askExtension.mockResolvedValueOnce({ kind: 'timeout' })
+    await tick(MIN)
+    expect(controls().message.value).toBe(BT_EXTENSION_SLOW_MESSAGE)
+  })
+
+  it('★ 手動のログアウトの後は、机の上でも自動で入らない', async () => {
+    await mount()
+    controls().pause()
+    await tick(10 * MIN)
+    expect(loggedIn()).toBe(false)
+    await controls().resume()
+    expect(loggedIn()).toBe(true)
+  })
+
+  it('★ 401 の取り直しは、直前の結果が新しければ測り直さない。離していても延び、不在なら延びない', async () => {
+    await mount()
+    const measured = count1('ble_ping')
+    const before = auth().accessToken.value
+    await Promise.all([auth().refreshAccessToken(), auth().refreshAccessToken()])
+    expect(auth().accessToken.value).not.toBe(before)
+    expect(count1('ble_ping')).toBe(measured)
+    expect(count('/bt-login/token')).toBe(2)
+    put(NEXT_DESK)
+    await tick(MIN)
+    await auth().refreshAccessToken()
+    expect(count('/bt-login/token')).toBe(3)
+    put(null, false)
+    await tick(MIN + 5)
+    const probes = count1('bt_probe')
+    await expect(auth().refreshAccessToken()).rejects.toThrow('再ログイン')
+    expect(count1('bt_probe')).toBe(probes)
+    expect(count('/bt-login/token')).toBe(3)
+  })
+
+  it('★ 401 の取り直しは、直前の結果が古ければ確かめてから', async () => {
+    configure({ deskMins: { [PHONE.address]: -55 }, intervalSec: 180 })
+    await mount()
+    await tick(100)
+    const measured = count1('ble_ping')
+    await auth().refreshAccessToken()
+    expect(count1('ble_ping')).toBe(measured + 1)
+    expect(count('/bt-login/token')).toBe(2)
+  })
+
+  it('★ 離している間の取り直しを待つうちに 5 分で切れたら、遅れて来た token で入れない', async () => {
+    await mount()
+    put(NEXT_DESK)
+    await tick(MIN)
+    await tick(5 * MIN - 1)
+    let give!: (r: Response) => void
+    const late = await tokenReply()
+    tokenReply = () => new Promise((r) => { give = r })
+    const refreshed = auth().refreshAccessToken().catch(() => 'だめ')
+    await tick(1)
+    expect(loggedIn()).toBe(false)
+    give(late)
+    expect(await refreshed).toBe('だめ')
+    expect(loggedIn()).toBe(false)
+  })
+
+  it('★ 確かめ直しを待つ間に画面を離れたら、それ以上呼び出さない', async () => {
+    await mount()
+    put(null, false)
+    await tick(MIN)
+    const probes = count1('bt_probe')
+    active.value = false
+    await tick(MIN)
+    expect(count1('bt_probe')).toBe(probes)
+  })
+
+  it('★ 基準は携帯 (その人) ごと: B に替えると B は合わせていない扱いで、A に戻すと A の基準が効く', async () => {
+    const A = PHONE
+    const B = { address: 'AA:BB:CC:00:11:33', name: 'B の携帯' }
+    const original = window.location
+    const choose = (phone: typeof A) => {
+      Object.defineProperty(window, 'location', { configurable: true, value: { origin: 'https://alc.example.com', hostname: 'alc.example.com', href: '' } })
+      controls().enable(phone, 'example')
+      Object.defineProperty(window, 'location', { configurable: true, value: original })
+    }
+    localStorage.clear()
+    put(NEXT_DESK)
+    await mount()
+    choose(A)
+    controls().saveDeskMin(-55)
+    await controls().resume()
+    expect(loggedIn()).toBe(false)
+    choose(B)
+    expect(controls().deskMin.value).toBeNull()
+    await controls().resume()
+    expect(loggedIn()).toBe(true)
+    controls().disable()
+    choose(A)
+    expect(controls().deskMin.value).toBe(-55)
+    await controls().resume()
+    expect(loggedIn()).toBe(false)
+    // A だけが「机の上に限る」をやめる
+    choose(B)
+    controls().saveDeskMin(-60)
+    choose(A)
+    controls().saveDeskMin(null)
+    expect(loadBtSettings().deskMins).toEqual({ [B.address]: -60 })
+    await controls().resume()
+    expect(loggedIn()).toBe(true)
+  })
+
+  it('★ 離している間に「机の上に限る」をやめたら、無操作では切らない', async () => {
+    await mount()
+    put(NEXT_DESK)
+    await tick(5 * MIN + 50)
+    controls().saveDeskMin(null)
+    await tick(20 * MIN)
+    expect(loggedIn()).toBe(true)
   })
 })
 

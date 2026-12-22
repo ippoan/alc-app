@@ -9,7 +9,7 @@ mockNuxtImport('useBtSignal', () => (address: () => string) => {
   return s
 })
 const id = (name: string) => `[data-testid="bt-signal${name}"]`
-const row = (n: number, over: object) => ({ id: n, at: Date.UTC(2030, 0, 1, 0, 0, n), place: '', kind: 'received', reachable: true, strength: null, screenOn: null, message: null, ...over })
+const row = (n: number, over: object) => ({ id: n, at: Date.UTC(2030, 0, 1, 0, 0, n), place: '', kind: 'received', reachable: true, strength: null, screenOn: null, message: null, absent: false, ...over })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -21,7 +21,7 @@ beforeEach(() => {
 
 describe('BtSignalPanel', () => {
   it('★ ログインに使わない目安だと書き、測りはじめる・止めるを切り替える', async () => {
-    const w = await mountSuspended(BtSignalPanel, { props: { address: 'AA:BB:CC:00:11:22' } })
+    const w = await mountSuspended(BtSignalPanel, { props: { address: 'AA:BB:CC:00:11:22', deskMin: null } })
     expect(s.address()).toBe('AA:BB:CC:00:11:22')
     expect(w.text()).toContain('目安です。ログインには使っていません')
     expect(w.find(id('-toggle')).text()).toBe('測りはじめる')
@@ -49,7 +49,10 @@ describe('BtSignalPanel', () => {
       row(2, { kind: 'unreachable', reachable: false }),
       row(1, { kind: 'error', reachable: null, message: 'Bluetooth がオフです' }),
     ]
-    const w = await mountSuspended(BtSignalPanel, { props: { address: 'x' } })
+    const w = await mountSuspended(BtSignalPanel, { props: { address: 'x', deskMin: -55 } })
+    // 基準を合わせた後は、ログインに使っていると書く
+    expect(w.text()).not.toContain('目安です')
+    expect(w.text()).toContain('-55 dBm 以上のときを「机の上」と見て、ログインに使っています')
     expect(w.find(id('-latest')).text()).toContain('-61.5 dBm')
     const cells = w.findAll(id('-row')).map(r => r.findAll('td').map(c => c.text()))
     expect(cells).toEqual([

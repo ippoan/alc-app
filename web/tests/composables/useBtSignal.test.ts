@@ -5,12 +5,12 @@ import { withSetup } from '../helpers/with-setup'
 import { BT_SIGNAL_MAX_ROWS, useBtSignal } from '~/composables/useBtSignal'
 
 const bt = vi.hoisted(() => ({
-  fetchBtLocal: vi.fn(), btSignalTarget: vi.fn(async () => 'target'), isBtProbing: vi.fn(() => false), measureBtSignal: vi.fn(),
+  fetchBtLocal: vi.fn(), btSignalTarget: vi.fn(async () => 'target'), isBtProbing: vi.fn(() => false), isBtMeasuring: vi.fn(() => false), measureBtSignal: vi.fn(),
 }))
 vi.mock('~/utils/bt-login', async importOriginal => ({ ...await importOriginal<typeof import('~/utils/bt-login')>(), ...bt }))
 
 const PHONE = 'AA:BB:CC:00:11:22'
-const got = (median: number) => ({ kind: 'received', reachable: true, strength: { median, min: median, max: median, count: 1 }, screenOn: null, message: null })
+const got = (median: number) => ({ kind: 'received', reachable: true, strength: { median, min: median, max: median, count: 1 }, screenOn: null, message: null, absent: false })
 /** 1 回 12 秒かかる測定 */
 const slow = (value: unknown, ms = 12_000) => () => new Promise((r) => { setTimeout(() => r(value), ms) })
 
@@ -70,6 +70,14 @@ describe('useBtSignal', () => {
     await wait(14_999)
     expect(bt.measureBtSignal).not.toHaveBeenCalled()
     await wait(1)
+    expect(bt.measureBtSignal).toHaveBeenCalledTimes(1)
+  })
+
+  it('★ 見張りが電波も測っている途中なら、その結果を使う', async () => {
+    const s = mount()
+    bt.isBtProbing.mockReturnValue(true)
+    bt.isBtMeasuring.mockReturnValueOnce(true)
+    await s.start()
     expect(bt.measureBtSignal).toHaveBeenCalledTimes(1)
   })
 

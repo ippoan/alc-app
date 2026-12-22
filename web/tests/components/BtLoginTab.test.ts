@@ -13,7 +13,9 @@ const { toDataURL } = vi.hoisted(() => ({ toDataURL: vi.fn(async (_text: string)
 vi.mock('qrcode', () => ({ default: { toDataURL } }))
 
 const bt = {
-  settings: ref<BtLoginSettings>({ phone: null, intervalSec: 60, maxMisses: 2 }),
+  settings: ref<BtLoginSettings>({ phone: null, deskMins: {}, intervalSec: 60, maxMisses: 2 }),
+  deskMin: ref<number | null>(null),
+  saveDeskMin: vi.fn(),
   keptUntil: ref<number | null>(null),
   message: ref<string | null>(null),
   saveNumbers: vi.fn(),
@@ -37,7 +39,8 @@ beforeEach(() => {
   localStorage.clear()
   isWindows7.mockReturnValue(false)
   askExtension.mockReset().mockImplementation(async (m: { type: string }) => m.type === 'bt_paired' ? ok({ devices: [A, B] }) : ok({ reachable: true }))
-  bt.settings.value = { phone: null, intervalSec: 60, maxMisses: 2 }
+  bt.settings.value = { phone: null, deskMins: {}, intervalSec: 60, maxMisses: 2 }
+  bt.deskMin.value = null
   bt.keptUntil.value = null
   bt.message.value = null
 })
@@ -123,6 +126,13 @@ describe('BtLoginTab', () => {
     expect(w.find(id('enabled')).text()).toContain('テストの携帯')
     // 電波の強さは、有効にしてある携帯があるときだけ
     expect(w.find(id('signal')).exists()).toBe(true)
+    // 「机の上に限る」を使うと、上の説明も変わる
+    expect(w.text()).toContain('携帯が近くにある間')
+    bt.deskMin.value = -55
+    await w.vm.$nextTick()
+    expect(w.text()).toContain('携帯を机の上に置いている間')
+    await w.find(id('desk-off')).trigger('click')
+    expect(bt.saveDeskMin).toHaveBeenCalledWith(null)
     expect(w.find(id('until')).text()).toContain('2030/1/2')
     expect(w.find(id('message')).text()).toBe('知らせ')
     await w.find(id('disable')).trigger('click')
