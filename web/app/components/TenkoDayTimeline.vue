@@ -7,7 +7,7 @@ import type { DtakoOperation, DtakoVehicleLog } from '~/types'
 import type { TimedEntry } from '~/utils/tenko-sheet'
 import { operationBars, stateBars, timelineMarks, TIMELINE_BARS } from '~/utils/tenko-timeline'
 
-const props = defineProps<{ date: string, entries: (TimedEntry & { id: string })[], logs: DtakoVehicleLog[], operations: DtakoOperation[], /** 表で選んでいる電話・測定の id */ selected?: string }>()
+const props = defineProps<{ date: string, entries: (TimedEntry & { id: string })[], logs: DtakoVehicleLog[], operations: DtakoOperation[], /** 表で選んでいる電話・測定の id */ selected?: string, /** 出す物が無くても、空の帯を出す */ always?: boolean }>()
 
 const LANE_PX = 18
 const HOURS = [0, 3, 6, 9, 12, 15, 18, 21, 24]
@@ -18,7 +18,7 @@ const lanes = computed(() => Math.max(0, ...marks.value.map(m => m.lane + 1)))
 </script>
 
 <template>
-  <div v-if="bars.length || reports.length || marks.length" class="min-w-[36rem] pl-2 pr-4 pb-2 text-[11px] leading-none text-gray-500" data-testid="tenko-timeline">
+  <div v-if="always || bars.length || reports.length || marks.length" class="min-w-[36rem] pl-2 pr-4 pb-2 text-[11px] leading-none text-gray-500" data-testid="tenko-timeline">
     <div class="relative" :style="{ paddingTop: `${lanes * LANE_PX}px` }">
       <div class="relative h-4 rounded-sm bg-gray-100">
         <div v-for="(b, i) in bars" :key="i" class="absolute inset-y-0" :class="TIMELINE_BARS[b.kind].color" :style="{ left: `${b.left}%`, width: `${b.width}%` }" :title="b.title" data-testid="tenko-timeline-state" />

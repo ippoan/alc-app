@@ -4,7 +4,7 @@
 import type { DtakoOperation, DtakoVehicleLog } from '~/types'
 import { jstDateStartIso, jstMonthDay } from '~/utils/jst'
 import { isMeasure } from '~/utils/measure-rows'
-import { callTime, dtakoWallClockMs, entryDate, vehicleStateRuns, type TimedEntry } from '~/utils/tenko-sheet'
+import { callTime, dtakoWallClockMs, entryDate, operationsOfDay, sheetDateOf, vehicleKeyOf, vehicleStateRuns, type TimedEntry } from '~/utils/tenko-sheet'
 
 const DAY_MS = 24 * 60 * 60_000
 /** 名札 1 枚の幅 (1 日を 100 とした割合)。重なる名札は段を分ける */
@@ -42,9 +42,9 @@ const NO_BAR: readonly string[] = ['', '運行外', '運行終了']
 const BAR_KIND: Readonly<Record<string, TimelineBarKind>> = { 運転: 'drive', 休憩: 'break', 休息: 'rest' }
 /** 帯の色と凡例の字 */
 export const TIMELINE_BARS: Readonly<Record<TimelineBarKind, { label: string, color: string }>> = {
-  drive: { label: '運転', color: 'bg-sky-400' },
-  work: { label: '停車など', color: 'bg-sky-200' },
-  break: { label: '休憩', color: 'bg-amber-300' },
+  drive: { label: '運転', color: 'bg-emerald-400' },
+  work: { label: '停車など', color: 'bg-emerald-200' },
+  break: { label: '休憩', color: 'bg-blue-500' },
   rest: { label: '休息', color: 'bg-purple-500' },
 }
 const hhmm = (iso: string) => callTime({ started_at: iso })
@@ -89,4 +89,33 @@ export function timelineMarks(entries: readonly (TimedEntry & { id: string })[],
       left, lane, toLeft,
     }
   })
+}
+
+/** 前の日・次の日の帯 1 本: その日に乗っていた車と、その車での電話・測定と運行 */
+export interface NeighborStrip { key: string, entries: (TimedEntry & { id: string })[], operations: DtakoOperation[] }
+
+/**
+ * 点呼簿の行 (車番 `key`) の乗務員 `people` (employees.id) の、別の日 `day` の帯。その日に乗っていた車ごとに 1 本 (日によって車が違うことがある)。
+ * 乗務員が分からない行 (`people` が空) は同じ車の物を、乗っていた車が分からない日は同じ車を出す。車の分からない電話・測定は 1 本目に入れる
+ */
+export function neighborStrips(key: string, day: string, people: ReadonlySet<string>, entries: readonly (TimedEntry & { id: string })[], operations: readonly DtakoOperation[]): NeighborStrip[] {
+  const isMine = (person: string | null | undefined, vehicle: string) => people.size ? people.has(person ?? '') : vehicle === key
+  const strips = new Map<string, NeighborStrip>()
+  const stripOf = (vehicle: string) => {
+    const strip = strips.get(vehicle) ?? { key: vehicle, entries: [], operations: [] }
+    strips.set(vehicle, strip)
+    return strip
+  }
+  for (const [vehicle, list] of operationsOfDay(operations, day)) {
+    for (const o of list) if (isMine(o.driver_id, vehicle)) stripOf(vehicle).operations.push(o)
+  }
+  const unknown: NeighborStrip['entries'] = []
+  for (const c of entries.filter(c => sheetDateOf(c) === day)) {
+    const vehicle = vehicleKeyOf(c, operations)
+    if (isMine(c.employee_id, vehicle)) (vehicle ? stripOf(vehicle).entries : unknown).push(c)
+  }
+  if (!strips.size) stripOf(key)
+  const all = [...strips.values()]
+  all[0]!.entries.push(...unknown)
+  return all
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DtakoOperation, DtakoVehicleLog } from '~/types'
-import { operationBars, stateBars, timelineMarks } from '~/utils/tenko-timeline'
+import { neighborStrips, operationBars, stateBars, timelineMarks } from '~/utils/tenko-timeline'
 import { fakeCall } from '../helpers/tenko-book'
 
 const DAY = '2026-12-20'
@@ -44,5 +44,25 @@ describe('timelineMarks', () => {
 
   it('別の日から移した物は、端に日付を付けて出す', () => {
     expect(marks([entry('p', '19T23:50'), entry('q', '21T00:10')])).toEqual([['q', '☎ 12/21 00:10', 100, 0, true], ['p', '☎ 12/19 23:50', 0, 0, false]])
+  })
+})
+
+describe('neighborStrips', () => {
+  const run = (driver_id: string, car: number, from: string, to: string) => ({ ...op(`2026-12-${from}:00Z`, `2026-12-${to}:00Z`), driver_id, vehicle_name: `架空100か${car}`, total_distance: 100 })
+  const on = (car: number) => ({ position: { vehicle_name: `架空100か${car}`, at: '', address: null, speed: null } })
+  const ops = [run('e1', 78, '19T06:00', '19T18:00'), run('e2', 56, '19T06:00', '19T18:00')]
+  const strips = (people: string[], entries: Parameters<typeof neighborStrips>[3], operations = ops) =>
+    neighborStrips('56', '2026-12-19', new Set(people), entries, operations).map(s => [s.key, s.entries.map(c => c.id), s.operations.length])
+
+  it('★ その乗務員が、その日に乗っていた車ごとに出す。ほかの人・ほかの日の物は入れず、車の分からない電話は 1 本目に', () => {
+    expect(strips(['e1'], [
+      entry('a', '19T07:00', { employee_id: 'e1', ...on(56) }), entry('b', '19T20:00', { employee_id: 'e1', ...on(90) }), entry('c', '19T21:00', { employee_id: 'e1' }),
+      entry('x', '19T07:00', { employee_id: 'e2', ...on(56) }), entry('n', '19T07:00', on(56)), entry('y', '20T07:00', { employee_id: 'e1', ...on(56) }),
+    ])).toEqual([['78', ['a', 'c'], 1], ['90', ['b'], 0]])
+  })
+
+  it('乗務員が分からない行は同じ車の物を出し、何も無い日も同じ車の 1 本を出す', () => {
+    expect(strips([], [entry('x', '19T07:00', { employee_id: 'e2', ...on(56) }), entry('z', '19T07:00', on(78))])).toEqual([['56', ['x'], 1]])
+    expect(strips(['e9'], [])).toEqual([['56', [], 0]])
   })
 })

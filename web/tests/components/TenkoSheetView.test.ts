@@ -382,6 +382,59 @@ describe('TenkoSheetView', () => {
       expect(all('tenko-timeline-legend')).toHaveLength(1)
     })
 
+    it('★ 押した行だけ、その乗務員の前の日・次の日の帯を出す。別の車に乗っていればその車で。先の日は押せない', async () => {
+      vi.setSystemTime(new Date('2026-12-02T08:00:00Z'))
+      h.current.mockResolvedValue([{ VehicleCD: 56, VehicleName: '架空100か56' }, { VehicleCD: 78, VehicleName: '架空100か78' }])
+      h.logs.mockResolvedValue(DAY_LOGS)
+      const mine = { employee_id: 'e1', employee_name: '架空 太郎' }
+      await mount([book], [
+        at('today', '01:00', { ...mine, ...onVehicle('架空100か56'), tenko_kinds: ['pre'] }),
+        fakeCall('before', '2026-11-30T03:00:00Z', { ...mine, ...onVehicle('架空100か78'), tenko_kinds: ['post'] }),
+      ])
+      c.find<HTMLInputElement>('[data-testid="sheet-date"]').element.value = '2026-12-01'
+      await c.find('[data-testid="sheet-date"]').trigger('change')
+      await click('sheet-check')
+      const row = () => all('sheet-row-timeline')[0]!
+      const inRow = (id: string) => row().findAll(`[data-testid="${id}"]`)
+      expect(inRow('sheet-neighbor').map(b => [b.text(), b.attributes('disabled')])).toEqual([['前の日のグラフ', undefined], ['次の日のグラフ', undefined]])
+      expect(all('sheet-timeline-day')).toHaveLength(0)
+      h.logs.mockClear()
+      let done!: (v: unknown[]) => void
+      h.logs.mockReturnValueOnce(new Promise((resolve) => { done = resolve }))
+      await inRow('sheet-neighbor')[0]!.trigger('click')
+      expect(inRow('tenko-neighbor-loading')).toHaveLength(1)
+      done(DAY_LOGS.map(l => ({ ...l, DataDateTime: l.DataDateTime.replace('12-01', '11-30') })))
+      await flushPromises()
+      expect(h.logs.mock.calls).toEqual([['78', '2026-11-30']])
+      expect(texts('tenko-neighbor-strip')[0]).toMatch(/^11\/30 78 ☎終12:00/)
+      expect(all('tenko-neighbor-strip')[0]!.findAll('[data-testid="tenko-timeline-state"]')).toHaveLength(5)
+      expect(texts('sheet-timeline-day')).toEqual(['12/1 56'])
+      // 次の日: 記録の無い日は同じ車。動態を読めなければそう出す
+      h.logs.mockRejectedValueOnce(new Error('500'))
+      await inRow('sheet-neighbor')[1]!.trigger('click')
+      await flushPromises()
+      expect(h.logs).toHaveBeenLastCalledWith('56', '2026-12-02')
+      expect(texts('tenko-neighbor-error')).toEqual(['動態を読めませんでした'])
+      expect(all('tenko-neighbor-day')).toHaveLength(2)
+      // もう一度押すと閉じる。日付を変えると全部閉じる
+      await inRow('sheet-neighbor')[1]!.trigger('click')
+      expect(all('tenko-neighbor-day')).toHaveLength(1)
+      await click('sheet-next')
+      await flushPromises()
+      expect(all('tenko-neighbor-day')).toHaveLength(0)
+    })
+
+    it('前の日の車の CD が決まらなければ動態は読まず、空の帯を出す', async () => {
+      h.current.mockRejectedValue(new Error('403'))
+      await mount([book], [at('p', '01:00', { ...onVehicle('架空100か56'), tenko_kinds: ['pre'] })])
+      await click('sheet-check')
+      // 今日の点呼簿では、次の日は押せない
+      expect(all('sheet-neighbor').map(b => b.attributes('disabled'))).toEqual([undefined, ''])
+      await click('sheet-neighbor')
+      expect(h.logs).not.toHaveBeenCalled()
+      expect([all('tenko-neighbor-strip').length, all('tenko-neighbor-error').length, all('tenko-neighbor-loading').length]).toEqual([1, 0, 0])
+    })
+
     it('★ 車ごとの読み込みは同時 4 本まで', async () => {
       const keys = [11, 12, 13, 14, 15, 16]
       const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: keys.map(k => [k]) }]))

@@ -307,6 +307,10 @@ function operationOf(c: TimedEntry, operations: readonly DtakoOperation[]): Dtak
     .sort((a, b) => dtakoWallClockMs(b.departure_at!) - dtakoWallClockMs(a.departure_at!))[0]
 }
 
+/** 電話・測定の時の車番: まず運行の車両、無ければ電話の前後のデジタコの位置の車両。どちらも分からなければ空 */
+export const vehicleKeyOf = (c: TimedEntry, operations: readonly DtakoOperation[]) =>
+  dtakoVehicleKey(operationOf(c, operations)?.vehicle_name ?? '') || dtakoVehicleKey(c.position?.vehicle_name ?? '')
+
 /** 終業＋次の始業の「次の運行」を探す範囲 (着信・測定の時刻から) */
 const NEXT_OPERATION_MS = 12 * 3600_000
 
