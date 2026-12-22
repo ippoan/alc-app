@@ -59,7 +59,7 @@ async function onToggle(event: Event) {
         <p data-testid="phone-tenko-state" :class="settings.deskMin === null || reason ? 'text-amber-700' : 'text-green-700'">
           {{ settings.deskMin === null
             ? 'まだ使えません。机の上に携帯を置いて合わせてください'
-            : `${reason ? '合わせてありますが、いまは使えません' : '使えます。通常点呼の画面に「携帯で点呼」のボタンが出ます'} (基準 ${settings.deskMin} dBm)。端末や机の場所を変えたら、合わせ直してください` }}
+            : `${reason ? '合わせてありますが、いまは使えません' : '使えます。通常点呼の画面で、登録した携帯を机に置くと名前が出ます'} (基準 ${settings.deskMin} dBm)。端末や机の場所を変えたら、合わせ直してください` }}
         </p>
         <template v-if="running">
           <p data-testid="phone-tenko-progress" class="text-blue-700">

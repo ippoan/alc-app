@@ -82,7 +82,7 @@ describe('PhoneTenkoSetting', () => {
   it('★ 合わせてあっても、Bluetooth がオフ等の間は「使えます」と言わない', async () => {
     savePhoneTenkoSettings({ enabled: true, deskMin: -55 })
     await mount()
-    expect(w.find(id('state')).text()).toContain('使えます。通常点呼の画面に「携帯で点呼」のボタンが出ます')
+    expect(w.find(id('state')).text()).toContain('使えます。通常点呼の画面で、登録した携帯を机に置くと名前が出ます')
     w.unmount()
     m.status.mockResolvedValue({ usable: true, message: 'Bluetooth がオフです' })
     await mount()

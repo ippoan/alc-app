@@ -146,12 +146,10 @@ export async function verifyPhoneAnswers(answers: readonly PhoneAnswer[]): Promi
   return people
 }
 
-// --- 点呼の画面のリストと、進んでよいかの判定 ---
+// --- 点呼の画面に名前を出す判定 ---
 
-/** 直近これだけの間に答えた人をリストに出す */
-export const PHONE_LIST_MS = 40_000
-/** 選ぶ前に受けた答えは、これより新しいものだけを使う */
-export const PHONE_FRESH_MS = 10_000
+/** 最後に答えてからこれだけの間は「机の上にある」と見る (答えの間隔は長くて 30 秒ほど。その間に名前を消さない) */
+const KEEP_MS = 40_000
 /** 強さは、最後のこれだけの間の中央値で見る */
 const LEVEL_MS = 3000
 
@@ -170,53 +168,57 @@ export function addPhoneAnswers(bursts: Map<string, PhoneBurst>, answers: readon
     burst.heard.push({ at: answer.last_ms, rssi: answer.rssi })
     bursts.set(answer.mac, burst)
   }
-  for (const [mac, burst] of bursts) if (now - lastHeard(burst) > PHONE_LIST_MS) bursts.delete(mac)
+  for (const [mac, burst] of bursts) if (now - lastHeard(burst) > KEEP_MS) bursts.delete(mac)
 }
 
-const lastHeard = ({ heard }: PhoneBurst) => Math.max(...heard.map(h => h.at))
+export const lastHeard = ({ heard }: PhoneBurst) => Math.max(...heard.map(h => h.at))
 
-/** `since` 以後に受けた分の、いちばん新しい強さ。受けていなければ null */
-export function phoneLevel(burst: PhoneBurst, since: number): number | null {
-  const from = Math.max(since, lastHeard(burst) - LEVEL_MS)
-  return median(burst.heard.filter(h => h.at >= from).map(h => h.rssi))
+/** いちばん新しい強さ */
+export function phoneLevel(burst: PhoneBurst): number {
+  const from = lastHeard(burst) - LEVEL_MS
+  return median(burst.heard.filter(h => h.at >= from).map(h => h.rssi))!
 }
 
-export type PhonePerson = PhoneTenkoPerson & { onDesk: boolean }
+const onDesk = (burst: PhoneBurst, deskMin: number, now: number) => now - lastHeard(burst) <= KEEP_MS && phoneLevel(burst) >= deskMin
 
-/** リストに出す人 (携帯でなく人で数える)。並びは最初に答えた順のまま変えない */
-export function phonePeople(bursts: ReadonlyMap<string, PhoneBurst>, deskMin: number, now: number): PhonePerson[] {
-  const people = new Map<string, { person: PhoneTenkoPerson, bursts: PhoneBurst[] }>()
+/** まだ確かめていない、机の上の答え。★ 弱い答え (通りかかった人) はサーバーに送らない */
+export function unverifiedOnDesk(bursts: ReadonlyMap<string, PhoneBurst>, deskMin: number, now: number): PhoneBurst[] {
+  return [...bursts.values()].filter(b => b.person === undefined && onDesk(b, deskMin, now))
+}
+
+/**
+ * 机の上にある人 → その人のいちばん新しい答え。いちばん新しい答えが弱くなった人は入れない。
+ * 弱いだけの答えは持ち主を確かめないので、同じ人がもう 1 台を離れた所に持っていても、机の上の 1 台で決まる
+ */
+export function phonesOnDesk(bursts: ReadonlyMap<string, PhoneBurst>, deskMin: number, now: number): Map<string, { person: PhoneTenkoPerson, burst: PhoneBurst }> {
+  const newest = new Map<string, { person: PhoneTenkoPerson, burst: PhoneBurst }>()
   for (const burst of bursts.values()) {
-    if (!burst.person || now - lastHeard(burst) > PHONE_LIST_MS) continue
-    const row = people.get(burst.person.employee_id) ?? { person: burst.person, bursts: [] }
-    row.bursts.push(burst)
-    people.set(burst.person.employee_id, row)
+    if (!burst.person) continue
+    const known = newest.get(burst.person.employee_id)
+    if (!known || lastHeard(burst) >= lastHeard(known.burst)) newest.set(burst.person.employee_id, { person: burst.person, burst })
   }
-  return [...people.values()].map(({ person, bursts: own }) => {
-    // 同じ人の 2 台は強いほう。前の答えの強さは、いまの場所ではないので見ない
-    const since = Math.max(...own.map(lastHeard)) - PHONE_FRESH_MS
-    return { ...person, onDesk: own.some(b => (phoneLevel(b, since) ?? -Infinity) >= deskMin) }
-  })
+  for (const [id, { burst }] of newest) if (!onDesk(burst, deskMin, now)) newest.delete(id)
+  return newest
 }
 
-/** `since` 以後の強さが基準以上の答えのうち、その人のもの (持ち主をまだ確かめていない答えも入れる) */
-export function deskBursts(bursts: ReadonlyMap<string, PhoneBurst>, employeeId: string, deskMin: number, since: number): PhoneBurst[] {
-  return [...bursts.values()].filter(b =>
-    (b.person === undefined || b.person?.employee_id === employeeId) && (phoneLevel(b, since) ?? -Infinity) >= deskMin)
+const seconds = (ms: number) => (ms / 1000).toFixed(1)
+
+/** 名前を押したときの答え (診断ログ用) */
+export type PhonePress = {
+  /** 最初に電波を受けてから、名前が出るまで (ms) */
+  nameMs: number
+  /** 押したときの答えの古さ (ms) */
+  ageMs: number
+  level: number
+  status: number
 }
 
-/** 診断ログの 1 行。★ `/device-log` は認証が無いので、人・携帯の ID・名前・署名は書かない */
-export function phoneTenkoLogLine(got: {
-  result: 'ok' | 'timeout' | 'closed'
-  /** ボタンを押してから、最初の名前が出るまで / 選んでから進む (やめる) まで (ms)。無ければ null */
-  listMs: number | null
-  waitMs: number | null
-  /** 進むのに使った答え */
-  used: { level: number, status: number } | null
-}): string {
-  const sec = (ms: number | null) => ms === null ? '-' : (ms / 1000).toFixed(1)
-  const used = got.used
-    ? ` rssi=${got.used.level} screen=${got.used.status & 0x80 ? 'on' : 'off'} battery=${got.used.status & 0x7F}`
-    : ''
-  return `PC PHONE-TENKO result=${got.result} list_s=${sec(got.listMs)} wait_s=${sec(got.waitMs)}${used}`
+/** 押したとき 1 回の診断ログの 1 行。★ `/device-log` は認証が無いので、人・携帯の ID・名前・署名は書かない */
+export function phonePressLogLine(result: 'ok' | 'gone' | 'offline' | 'closed', { nameMs, ageMs, level, status }: PhonePress): string {
+  return `PC PHONE-TENKO result=${result} name_s=${seconds(nameMs)} age_s=${seconds(ageMs)} rssi=${level} screen=${status & 0x80 ? 'on' : 'off'} battery=${status & 0x7F}`
+}
+
+/** 画面を開いてから最初の答えを受けるまでの診断ログの 1 行 (1 度も受けずに閉じたら null) */
+export function phoneFirstAnswerLogLine(ms: number | null): string {
+  return `PC PHONE-TENKO first_answer_s=${ms === null ? '-' : seconds(ms)}`
 }

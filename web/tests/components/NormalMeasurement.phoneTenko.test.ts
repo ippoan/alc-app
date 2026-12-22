@@ -43,8 +43,11 @@ async function mount(props: Record<string, unknown> = { itSelectable: true }) {
   w = await mountSuspended(NormalMeasurement, { props, global: { stubs: { NfcStatus, AlcMeasurement, BleStatus, StrayAlcoholModal: true, EmployeeCodePicker: true, ResultCard: true, TenkoVideoCall: true } } })
   await flushPromises()
 }
-const button = () => w.find('[data-testid="phone-tenko-open"]')
-const hear = (mac = 'm1', rssi = -40) => port.message({ type: 'heard', answers: [{ value: 'v', prev_value: null, status: 200, nonce: 'n', mac, count: 1, rssi, last_ms: Date.now() }] })
+const person = () => w.find('[data-testid="phone-tenko-person"]')
+const hear = async (mac = 'm1', rssi = -40) => {
+  port.message({ type: 'heard', answers: [{ value: 'v', prev_value: null, status: 200, nonce: 'n', mac, count: 1, rssi, last_ms: Date.now() }] })
+  await flushPromises()
+}
 const click = async (name: string) => {
   await w.find(`[data-testid="${name}"]`).trigger('click')
   await flushPromises()
@@ -80,7 +83,7 @@ describe('有効でない端末', () => {
     ['IT点呼 のタブ', on, { itMode: true }, () => {}],
     ['デモ', on, { demoMode: true }, () => {}],
     ['オフライン', on, {}, () => { online.value = false }],
-  ])('★ %s: ボタンを出さず、値も取らず、拡張にもつながない', async (_n, settings, props, setup) => {
+  ])('★ %s: 何も出さず、値も取らず、拡張にもつながない', async (_n, settings, props, setup) => {
     if (settings) savePhoneTenkoSettings(settings)
     setup()
     await mount(props)
@@ -112,21 +115,22 @@ describe('有効でない端末', () => {
 describe('有効な端末', () => {
   beforeEach(() => { savePhoneTenkoSettings({ enabled: true, deskMin: -55 }) })
 
-  it('★ 開いている間ビーコンを出し、選んだ人で始める。打刻は手入力と同じ種別、記録は携帯', async () => {
+  it('★ 携帯を置くと名前が出て、押すとその人で始める。打刻は手入力と同じ種別、記録は携帯', async () => {
     await mount()
     expect(connect).toHaveBeenCalledTimes(1)
     expect(port.posted[0]).toMatchObject({ type: 'beacon', value: 'v' })
-    hear()
-    await click('phone-tenko-open')
-    expect(w.find('[data-testid="phone-tenko-person"]').text()).toBe('テスト太郎')
-    // 探している間も、カードと手入力の口は残る
+    expect(w.find('[data-testid="phone-tenko-hint"]').text()).toContain('登録した携帯を机に置くと、名前が出ます')
+    await hear()
+    expect(person().text()).toBe('テスト太郎')
+    // 名前が出ていても、カードと手入力の口は残る
     expect(w.find('[data-testid="nfc-stub"]').exists()).toBe(true)
     expect(w.text()).toContain('手動でIDを入力する')
+    expect(api.startMeasurement).not.toHaveBeenCalled()
     await click('phone-tenko-person')
     expect(api.startMeasurement.mock.calls).toEqual([['emp-1']])
     expect(api.punchTimecard.mock.calls).toEqual([['CARD-1', 'measurement-1', 'manual']])
     expect(w.find('[data-testid="choice-alcohol"]').exists()).toBe(true)
-    // 段が進んだらボタンは消え、次の人のためにつないだまま
+    // 段が進んだら名前は消え、次の人のためにつないだまま
     expect(w.find('[data-testid="phone-tenko"]').exists()).toBe(false)
     expect(port.disconnect).not.toHaveBeenCalled()
 
@@ -143,14 +147,14 @@ describe('有効な端末', () => {
     expect(port.disconnect).toHaveBeenCalled()
   })
 
-  it('★ 免許証が先に決まったら免許証で進み、リストは閉じる', async () => {
+  it('★ 押した後に免許証が先に決まったら、免許証で進む', async () => {
     api.getEmployeeByNfcId.mockResolvedValue({ id: 'emp-2', name: 'テスト花子' })
     await mount()
-    hear()
-    await click('phone-tenko-open')
+    await hear()
     let reply = (_: unknown) => {}
     api.verifyPhoneTenkoAnswers.mockImplementation(() => new Promise((r) => { reply = r }))
     await click('phone-tenko-person')
+    expect(w.find('[data-testid="phone-tenko-checking"]').text()).toContain('テスト太郎さん')
     w.findComponent({ name: 'NfcStatus' }).vm.$emit('read', 'CARD-2', undefined, undefined, 'driver_license')
     await flushPromises()
     reply([{ index: 0, employee_id: 'emp-1', name: 'テスト太郎', nfc_id: 'CARD-1' }])
@@ -159,65 +163,72 @@ describe('有効な端末', () => {
     expect(w.text()).toContain('テスト花子')
   })
 
-  it('★ 待っている間に社員番号を打ち始めたら、待ちを閉じる。その後に机に置かれても進まない', async () => {
+  it('★ カードの照会が先に始まっていたら、名前を押しても携帯では進まない', async () => {
+    let found = (_: unknown) => {}
+    api.getEmployeeByNfcId.mockImplementation(() => new Promise((r) => { found = r }))
     await mount()
-    hear('m1', -80)
-    await click('phone-tenko-open')
+    await hear()
+    w.findComponent({ name: 'NfcStatus' }).vm.$emit('read', 'CARD-2', undefined, undefined, 'driver_license')
+    await flushPromises()
+    await click('phone-tenko-person')
+    expect(api.startMeasurement).not.toHaveBeenCalled()
+    found({ id: 'emp-2', name: 'テスト花子' })
+    await flushPromises()
+    expect(api.startMeasurement.mock.calls).toEqual([['emp-2']])
+  })
+
+  it('★ 押した後に社員番号を打ったら携帯のほうをやめる。打ちかけの番号が残っていても、名前を押せば進む', async () => {
+    await mount()
+    await hear()
+    let reply = (_: unknown) => {}
+    api.verifyPhoneTenkoAnswers.mockImplementationOnce(() => new Promise((r) => { reply = r }))
     await click('phone-tenko-person')
     await w.findAll('button').find(b => b.text() === '手動でIDを入力する')!.trigger('click')
-    expect(w.find('[data-testid="phone-tenko-wait"]').exists()).toBe(true)
     w.findComponent({ name: 'EmployeeCodePicker' }).vm.$emit('update:modelValue', '1')
-    hear('m2')
+    reply([{ index: 0, employee_id: 'emp-1', name: 'テスト太郎', nfc_id: 'CARD-1' }])
     await flushPromises()
-    expect(button().exists()).toBe(true)
-    await new Promise(r => setTimeout(r, 1200))
     expect(api.startMeasurement).not.toHaveBeenCalled()
-    // 打ちかけの番号が残っていても、携帯に切り替えられる
-    await click('phone-tenko-open')
     await click('phone-tenko-person')
     expect(api.startMeasurement.mock.calls).toEqual([['emp-1']])
   })
 
-  it('★ カードの照会が始まったら待ちを閉じる。照会が失敗しても待ちには戻らない', async () => {
-    let fail = (_: unknown) => {}
-    api.getEmployeeByNfcId.mockImplementation(() => new Promise((_, reject) => { fail = reject }))
+  it('★ 通りかかった携帯 (弱い電波) では名前を出さず、サーバーにも送らない', async () => {
     await mount()
-    hear('m1', -80)
-    await click('phone-tenko-open')
-    await click('phone-tenko-person')
-    w.findComponent({ name: 'NfcStatus' }).vm.$emit('read', 'CARD-2', undefined, undefined, 'driver_license')
-    await flushPromises()
-    expect(button().exists()).toBe(true)
-    fail(Object.assign(new Error('x'), { status: 404 }))
-    hear('m2')
-    await new Promise(r => setTimeout(r, 1200))
-    expect(button().exists()).toBe(true)
-    expect(api.startMeasurement).not.toHaveBeenCalled()
+    await hear('m1', -80)
+    expect(person().exists()).toBe(false)
+    expect(api.verifyPhoneTenkoAnswers).not.toHaveBeenCalled()
   })
 
-  it('★ 机の上に無い人は薄く出し、選ぶと置くように案内して待つ。選び直せる', async () => {
+  it('★ 2 人以上なら名前を 1 回確かめる。選び直せる', async () => {
+    api.verifyPhoneTenkoAnswers.mockImplementation(async (answers: { mac: string }[]) => answers.map((a, index) => ({ index, employee_id: a.mac, name: `社員${a.mac}`, nfc_id: null })))
     await mount()
-    hear('m1', -80)
-    await click('phone-tenko-open')
-    expect(w.find('[data-testid="phone-tenko-person"]').text()).toContain('机の上にありません')
+    await hear('m1')
+    await hear('m2')
+    expect(w.findAll('[data-testid="phone-tenko-person"]').map(b => b.text())).toEqual(['社員m1', '社員m2'])
     await click('phone-tenko-person')
-    expect(w.find('[data-testid="phone-tenko-wait"]').text()).toContain('携帯を机に置いてください')
-    expect(api.startMeasurement).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="phone-tenko-confirm"]').text()).toContain('社員m1さんで始めますか')
     await click('phone-tenko-back')
-    expect(w.find('[data-testid="phone-tenko-person"]').exists()).toBe(true)
-    await click('phone-tenko-close')
-    expect(button().exists()).toBe(true)
+    await click('phone-tenko-person')
+    expect(api.startMeasurement).not.toHaveBeenCalled()
+    await click('phone-tenko-start')
+    expect(api.startMeasurement.mock.calls).toEqual([['m1']])
   })
 
-  it('★ 0 件の案内と、使えないときの案内。内部の言葉は出さない', async () => {
+  it('★ 確かめられなかったときと、使えないときの案内。内部の言葉は出さない', async () => {
     await mount()
-    await click('phone-tenko-open')
-    expect(w.find('[data-testid="phone-tenko-empty"]').text()).toBe('まだ見つかりません。携帯の画面をつけると早く見つかります')
+    await hear()
+    api.verifyPhoneTenkoAnswers.mockResolvedValue([])
+    await click('phone-tenko-person')
+    expect(person().exists()).toBe(false)
+    expect(w.find('[data-testid="phone-tenko-notice"]').text()).toBe('携帯を確かめられませんでした。もう一度置いてください')
+    w.unmount()
+    await mount()
     port.message({ type: 'state', on: false, message: 'host に繋がりません: Error' })
     await flushPromises()
-    expect(w.find('[data-testid="phone-tenko-trouble"]').text()).toBe('今は使えません。免許証・社員証・手入力をお使いください')
-    await click('phone-tenko-close')
-    expect(button().attributes('disabled')).toBeDefined()
-    expect(w.find('[data-testid="phone-tenko-unavailable"]').text()).toContain('免許証・社員証・手入力をお使いください')
+    expect(w.find('[data-testid="phone-tenko-hint"]').text()).toBe('携帯は今は使えません。免許証・社員証・手入力をお使いください')
+    port.message({ type: 'state', on: true, message: null })
+    api.verifyPhoneTenkoAnswers.mockRejectedValue(new Error('x'))
+    await hear('m9')
+    expect(w.find('[data-testid="phone-tenko-hint"]').text()).toBe('通信できないため、携帯を確かめられません')
   })
 })

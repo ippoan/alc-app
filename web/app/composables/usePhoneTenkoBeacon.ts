@@ -9,6 +9,11 @@ import { connectExtension, swallowLastError, type ExtensionPort } from '~/utils/
 import { PHONE_TENKO_EXTENSION_MESSAGE, phoneTenkoReason, toPcClock, type PhoneAnswer } from '~/utils/phone-tenko'
 
 const TICK_MS = 1000
+/**
+ * 拡張へ渡す期限を、値の期限よりこれだけ延ばす。次の値は境目の後の巡りで送るので、期限ちょうどを渡すと
+ * 拡張が先に電波も受信も止め、毎分答えを取りこぼす。画面の中で値を選ぶ期間は変えない
+ */
+const UNTIL_GRACE_MS = 5000
 /** 値の残りがこれを切ったら取り直す */
 const REFILL_MS = 120_000
 /** 取れなかった・つながらなかったときに空ける間 (続くほど長く) */
@@ -111,7 +116,7 @@ export function usePhoneTenkoBeacon(active: () => boolean, onHeard: (answers: Ph
     if (!port && now >= connectAt) connect()
     if (!port || sent === current.value) return
     sent = current.value
-    port.postMessage({ type: 'beacon', value: current.value, until_ms: Math.floor(current.until_ms) })
+    port.postMessage({ type: 'beacon', value: current.value, until_ms: Math.floor(current.until_ms) + UNTIL_GRACE_MS })
   }
 
   function stop() {
