@@ -275,13 +275,33 @@ const VEHICLE_ORDER_KEY = 'tenko-sheet-vehicle-order'
 export interface VehicleOrder {
   /** 取り込んだシートの日付 (YYYY-MM-DD) */
   date: string
+  /** Excel の中身も覚えた時刻 (ISO)。無ければ並びだけ (中身を覚える前の版で取り込んだ物) */
+  excelAt?: string
   /** `keys` は行の順の車番。同じ車番の行が 2 つ以上あっても 1 つ (最初の行の所) */
   sheets: { book: string, company: string, name: string, keys: string[] }[]
 }
 
 export const loadVehicleOrder = async () => await loadHandle<VehicleOrder | null>(VEHICLE_ORDER_KEY) ?? null
-/** null なら忘れる */
-export const saveVehicleOrder = (order: VehicleOrder | null) => saveHandle(order, VEHICLE_ORDER_KEY)
+
+const REMEMBERED_BOOKS_KEY = 'tenko-sheet-remembered-books'
+
+/**
+ * 並びと、その並びを取った Excel の中身を覚える (ファイル無しで写しを出すため。大きいので別の鍵に置き、写しを出すときだけ読む)。
+ * 中身が入り切らなければ失敗し、並びは前のまま
+ */
+export async function rememberVehicles(order: VehicleOrder, books: readonly TenkoBook[], now = new Date()): Promise<VehicleOrder> {
+  const names = new Set(order.sheets.map(s => s.book))
+  await saveHandle(books.filter(b => names.has(b.name)).map(({ name, bytes }) => ({ name, bytes })), REMEMBERED_BOOKS_KEY)
+  const next = { ...order, excelAt: now.toISOString() }
+  await saveHandle(next, VEHICLE_ORDER_KEY)
+  return next
+}
+export async function forgetVehicleOrder() {
+  await saveHandle(null, VEHICLE_ORDER_KEY)
+  await saveHandle(null, REMEMBERED_BOOKS_KEY)
+}
+export const loadRememberedBooks = async () =>
+  (await loadHandle<Pick<TenkoBook, 'name' | 'bytes'>[] | null>(REMEMBERED_BOOKS_KEY) ?? []).map(b => openTenkoBook(b.name, b.bytes))
 
 /** シートの車番の並び。シートの名前は、ほかの日にも使うので日付を除く (会社の印・支店などは残す) */
 export const vehicleOrderOf = (sheets: readonly TenkoSheet[], date: string): VehicleOrder => ({

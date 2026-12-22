@@ -7,7 +7,8 @@
  * - 登録ごとの「照合」は、全部を読んで照らすのは同じで、表と動態をその登録の分だけにする (`only`。当たらなかった物の一覧を正しく保つため)。
  *   表の上のタブで、読み直さずに出す登録を切り替える (まだ読んでいない車の動態だけを読む)。「グラフを消す」は帯グラフを全部の行から消し、この PC が覚える
  * - 「<M/D> の車番を取り込む」は、登録の Excel のその日のシートから車番の並びだけを覚える (同じ車番の行は 1 つに。この PC のブラウザ)。
- *   覚えている間、「照合」は Excel を読まずにその並びで表を出す。許可も要らないので、画面を開いたときと取り込んだ直後は、押さなくても出す。登録ごとの「照合」と「照合してダウンロード」は Excel を読む
+ *   覚えている間、「照合」は Excel を読まずにその並びで表を出す。許可も要らないので、画面を開いたときと取り込んだ直後は、押さなくても出す。登録ごとの「照合」は Excel を読む。
+ *   取り込むときに Excel の中身も覚え、「照合してダウンロード」はそれから写しを作る (ファイルも許可も要らない)
  * - 行と電話・測定は車両の番号で結び付ける (社員の名前は参考)。当たらなかった物は下の一覧に残す (`~/utils/tenko-sheet`)
  * - 測定 (`useMeasureRows`) は照合してから読む。旧検知機の PC は、照合を押すたびに読むだけで、待たない。つながらなくても、印の付いた測定は
  *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
@@ -52,7 +53,7 @@ import { neighborStrips } from '~/utils/tenko-timeline'
 import { KIND_KEYS, MOVE_KEYS, scrollToRow } from '~/utils/tenko-mark-keys'
 import {
   addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs, mapLimit, vehicleCdOf, vehicleStateLines, type VehicleStateLine, type VehicleStateLineKind,
-  loadVehicleOrder, saveVehicleOrder, sheetsOfOrder, vehicleOrderOf, type VehicleOrder,
+  loadVehicleOrder, rememberVehicles, forgetVehicleOrder, loadRememberedBooks, sheetsOfOrder, vehicleOrderOf, type VehicleOrder,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
@@ -108,10 +109,6 @@ const vehicleOrder = shallowRef<VehicleOrder | null>(null)
 /** 覚えているファイルごとの台数 (ファイル名 → 台数) */
 const vehicleCounts = computed(() => new Map((vehicleOrder.value ? sheetsOfOrder(vehicleOrder.value) : [])
   .map(d => [d.book.name, new Set(d.sheets.flatMap(s => s.rows.map(r => r.key))).size])))
-async function setVehicleOrder(next: VehicleOrder | null) {
-  await saveVehicleOrder(next)
-  vehicleOrder.value = next
-}
 /** 登録の Excel の、点呼簿の日付のシートから覚え、その並びで表を出す。1 つでも読めなければ、前に覚えた物を残す */
 const importVehicles = async () => {
   await run('車番を取り込んでいます…', async () => {
@@ -120,13 +117,14 @@ const importVehicles = async () => {
     if (read.errors.some(e => e.length)) throw new Error('読めない Excel があるので、車番は取り込んでいません')
     const next = vehicleOrderOf(read.books.flatMap(b => readTenkoSheets(b, date.value)), date.value)
     if (!next.sheets.length) throw new Error(`${jstMonthDay(date.value)} のシートに車番が無いので、取り込んでいません`)
-    await setVehicleOrder(next)
+    vehicleOrder.value = await rememberVehicles(next, read.books)
   })
   if (!error.value) await check(false)
 }
 /** 忘れる。その並びで出している表も消す */
 const forgetVehicles = () => run('消しています…', async () => {
-  await setVehicleOrder(null)
+  await forgetVehicleOrder()
+  vehicleOrder.value = null
   if (!shownOrder.value) return
   shownOrder.value = null
   books.value = null
@@ -445,8 +443,14 @@ const outputs = shallowRef<{ name: string, bytes: Uint8Array | null, note: strin
 /** `readSources` は、押した直後 (ほかの待ちの前) に呼ぶ。許可の確認をブラウザがその間しか出さないため */
 const check = (download: boolean, source: TenkoSource | null = null) => run('読み込んでいます…', async () => {
   outputs.value = []
-  const order = download || source ? null : vehicleOrder.value
-  const [read, gotCalls, gotMarks] = await Promise.all([readSources(order ? [] : sources.value), loadCalls(), readMeasures(), loadOperations()])
+  const remembered = source ? null : vehicleOrder.value
+  const order = download ? null : remembered
+  const readBooks = async () => {
+    if (!download || !remembered?.excelAt) return readSources(order ? [] : sources.value)
+    const kept = await loadRememberedBooks()
+    return { books: kept, owners: kept.map(() => []), errors: [] }
+  }
+  const [read, gotCalls, gotMarks] = await Promise.all([readBooks(), loadCalls(), readMeasures(), loadOperations()])
   shownOrder.value = order
   books.value = read.books
   bookOwners.value = read.owners
@@ -689,18 +693,20 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
         <div class="flex flex-wrap gap-2">
           <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-add-file" @click="add(pickSheetFiles)">ファイルを足す</button>
           <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-add-dir" @click="add(pickSheetDir)">フォルダを足す</button>
-          <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy || !sources.length" title="Excel の車番の並びだけを、この PC のブラウザが覚えます" data-testid="sheet-vehicles-import" @click="importVehicles">{{ jstMonthDay(date) }} の車番を取り込む</button>
+          <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy || !sources.length" title="Excel の車番の並びと中身を、この PC のブラウザが覚えます" data-testid="sheet-vehicles-import" @click="importVehicles">{{ jstMonthDay(date) }} の車番を取り込む</button>
         </div>
         <TipsBox title="車番を取り込む" since="2026-12-22" data-testid="sheet-vehicles-tips">
           <ol>
             <li>「{{ jstMonthDay(date) }} の車番を取り込む」を押します。日付は、下で選んでいる点呼簿の日付です。</li>
-            <li>その日のシートから、車番の行の順番だけを覚えます。同じ車番が 2 行あれば、最初の行の位置に 1 行で覚えます。</li>
+            <li>その日のシートから車番の行の順番を、いっしょに Excel の中身も、この PC に覚えます。同じ車番が 2 行あれば、最初の行の位置に 1 行で覚えます。</li>
             <li>次からは、この画面を開くだけで、覚えた順番で点呼の表が下に出ます。Excel は読みません。ほかの日付でも同じ順番です。</li>
           </ol>
-          <p>順番が変わったら、もう一度取り込みます。「照合してダウンロード」とファイルごとの「照合」は、Excel を読みます。</p>
+          <p>「照合してダウンロード」は、覚えた Excel から作ります。ファイルは要りません。元の Excel を直したら、もう一度取り込んでください。取り込むまで、直した所は入りません。</p>
         </TipsBox>
         <p v-if="vehicleOrder" class="text-xs text-gray-600" data-testid="sheet-vehicles">
           {{ jstMonthDay(vehicleOrder.date) }} のシートの車番の並びを覚えています ({{ [...vehicleCounts].map(([name, n]) => `${name}: ${n} 台`).join('、') }})。この画面を開くと、Excel を読まずに、この並びで点呼の表を出します。
+          <span v-if="vehicleOrder.excelAt" data-testid="sheet-remembered-at">ダウンロードは、{{ jstMonthDay(jstTodayDate(new Date(vehicleOrder.excelAt))) }} {{ callTime({ started_at: vehicleOrder.excelAt }) }} に取り込んだ Excel から作ります。</span>
+          <span v-else class="text-amber-700" data-testid="sheet-remembered-at">もう一度取り込むと、ファイル無しでダウンロードできます。</span>
           <button class="ml-1 px-2 py-0.5 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-vehicles-forget" @click="forgetVehicles">覚えた車番を消す</button>
         </p>
         <div class="flex flex-wrap items-center gap-2 border-t pt-3">
@@ -722,7 +728,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           <label class="flex items-center gap-1"><input type="checkbox" :checked="managerSetting.on" :disabled="!!busy" data-testid="sheet-manager-on" @change="saveSetting({ on: ($event.target as HTMLInputElement).checked })">点呼者を入れる</label>
           <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50" data-testid="sheet-manager-roster-open" @click="showRoster = true">勤務割</button>
           <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50" data-testid="sheet-manager-short-open" @click="showShortNames = true">運行管理者の略称</button>
-          <button class="px-4 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50" :disabled="!!busy || !sources.length" data-testid="sheet-download" @click="check(true)">照合してダウンロード</button>
+          <button class="px-4 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50" :disabled="!!busy || !(sources.length || vehicleOrder?.excelAt)" data-testid="sheet-download" @click="check(true)">照合してダウンロード</button>
           <span v-if="busy" class="text-gray-500" data-testid="sheet-busy">{{ busy }}</span>
         </div>
         <p class="text-xs text-gray-500">ファイルが 2 つ以上あると、ブラウザが複数のダウンロードの許可を聞くことがあります。「許可」を押してください。</p>

@@ -7,7 +7,7 @@ import { fakeBook, fakeCall, fakeFile, fakeFolder, onVehicle, type FakeSheet } f
 import {
   addPrefecturePlace, addSources, dtakoVehicleKey, dtakoWallClockMs, isEmptyOperation, loadManagerSetting, saveManagerSetting, surname, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay,
   openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey, splitOperations, rowOperations,
-  loadVehicleOrder, saveVehicleOrder, sheetsOfOrder, vehicleOrderOf,
+  loadVehicleOrder, rememberVehicles, forgetVehicleOrder, loadRememberedBooks, sheetsOfOrder, vehicleOrderOf,
   type TenkoSource, type TimedEntry,
 } from '~/utils/tenko-sheet'
 
@@ -27,18 +27,21 @@ describe('車番', () => {
 })
 
 describe('覚えた車番の並び', () => {
-  it('★ 同じ車番は最初の行の所に 1 つ。IndexedDB に覚え、null で忘れる。シートの名前の日付は除く', async () => {
+  it('★ 同じ車番は最初の行の所に 1 つ。Excel の中身と一緒に IndexedDB に覚え、忘れられる。シートの名前の日付は除く', async () => {
     globalThis.indexedDB = new IDBFactory()
     expect(await loadVehicleOrder()).toBeNull()
     const book = open([{ name: '㈱26.12.1', rows: [[56, '架空 太郎', '運行'], [1234], ['５６'], ['予備']] }, { name: '26.1201 支店', rows: [[78]] }, { name: '26.12.1(2)' }])
-    await saveVehicleOrder(vehicleOrderOf(readTenkoSheets(book, DAY), DAY))
+    expect(await loadRememberedBooks()).toEqual([])
+    const unused = openTenkoBook('別.xlsx', fakeBook([{ name: '26.12.2' }]))
+    await rememberVehicles(vehicleOrderOf(readTenkoSheets(book, DAY), DAY), [book, unused], new Date('2026-12-01T08:00:00Z'))
+    expect(await loadRememberedBooks()).toEqual([book])
     const order = (await loadVehicleOrder())!
     const common = { book: '架空.xlsx', company: '架空運輸 点呼記録簿' }
-    expect(order).toEqual({ date: DAY, sheets: [{ ...common, name: '(株)', keys: ['56', '1234'] }, { ...common, name: '支店', keys: ['78'] }] })
+    expect(order).toEqual({ date: DAY, excelAt: '2026-12-01T08:00:00.000Z', sheets: [{ ...common, name: '(株)', keys: ['56', '1234'] }, { ...common, name: '支店', keys: ['78'] }] })
     const shown = sheetsOfOrder(order)
     expect(shown.map(d => [d.book.name, d.sheets.map(s => s.rows.map(r => r.key))])).toEqual([['架空.xlsx', [['56', '1234'], ['78']]]])
-    await saveVehicleOrder(null)
-    expect(await loadVehicleOrder()).toBeNull()
+    await forgetVehicleOrder()
+    expect([await loadVehicleOrder(), await loadRememberedBooks()]).toEqual([null, []])
   })
 })
 
