@@ -13,6 +13,8 @@ const T0 = 1_800_000_000_000
 /** サーバーの時計は PC より 7 秒進んでいる */
 const AHEAD = 7000
 const MIN = 60_000
+/** 次の値が届くまで電波が途切れないよう、拡張に渡す期限だけ延ばしてある */
+const GRACE = 5000
 
 class Port {
   posted: any[] = []
@@ -89,11 +91,11 @@ describe('usePhoneTenkoBeacon', () => {
   it('★ 時計のずれを直して渡し、分の境目で替え、残り 2 分を切ったら取り直す', async () => {
     mount()
     await wait(0)
-    expect(last().posted).toEqual([{ type: 'beacon', value: 'v0', until_ms: T0 + MIN - AHEAD }])
+    expect(last().posted).toEqual([{ type: 'beacon', value: 'v0', until_ms: T0 + MIN - AHEAD + GRACE }])
     await wait(MIN - AHEAD - 1000)
     expect(last().posted).toHaveLength(1)
     await wait(1000)
-    expect(last().posted[1]).toEqual({ type: 'beacon', value: 'v1', until_ms: T0 + 2 * MIN - AHEAD })
+    expect(last().posted[1]).toEqual({ type: 'beacon', value: 'v1', until_ms: T0 + 2 * MIN - AHEAD + GRACE })
     expect(api.getPhoneTenkoValues).toHaveBeenCalledTimes(1)
     await wait(3 * MIN)
     expect(api.getPhoneTenkoValues).toHaveBeenCalledTimes(2)
@@ -180,7 +182,7 @@ describe('usePhoneTenkoBeacon', () => {
     expect(b.on.value).toBe(false)
     expect(ports).toHaveLength(2)
     // 同じ値でも、期限は新しい時計で渡し直す
-    expect(last().posted).toEqual([{ type: 'beacon', value: 'v0', until_ms: T0 + jump + 1000 + MIN - AHEAD }])
+    expect(last().posted).toEqual([{ type: 'beacon', value: 'v0', until_ms: T0 + jump + 1000 + MIN - AHEAD + GRACE }])
   })
 
   it('★ 時計が変わる前に取りに行った値は使わない。取り直せるまで電波は出さない', async () => {

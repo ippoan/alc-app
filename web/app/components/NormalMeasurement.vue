@@ -665,11 +665,11 @@ async function startManual(
 const phoneDeskMin = props.itMode ? null : phoneTenkoDeskMin(loadPhoneTenkoSettings())
 
 /**
- * 社員番号を打ち始めた・カードや手入力の照会が始まったら、携帯のリストと待ちを閉じる。待つ間に別の人が始めても、
- * 選んであった携帯の人で先へ進まないように。照会が失敗しても待ちには戻さない (もう一度押してもらう)
+ * 携帯の名前を押した後に、社員番号を打った・カードや手入力の照会が始まったら、携帯のほうをやめる。別の人が
+ * 始めたのに、押してあった携帯の人で先へ進まないように。照会が失敗しても戻さない (もう一度押してもらう)
  */
-const phoneTenko = ref<{ close: () => void } | null>(null)
-watch([manualIdInput, identityLookups], () => phoneTenko.value?.close(), { flush: 'sync' })
+const phoneTenko = ref<{ cancel: () => void } | null>(null)
+watch([manualIdInput, identityLookups], () => phoneTenko.value?.cancel(), { flush: 'sync' })
 
 /** 本人の携帯が机の上に在ると確かめられた。カード・手入力の照会が先に始まっていれば、そちらで進む (`startManual` のガード) */
 function onPhonePick(person: { employee_id: string, name: string, nfc_id: string | null }) {
@@ -1198,7 +1198,7 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
          横画面時は display:contents で透過し、既存の3カラム flex (左列/main/below-card) をそのまま保つ -->
     <div :class="landscape ? 'contents' : 'tenko-below-card-area'">
     <main :class="['flex-1', landscape ? 'w-full min-h-0 overflow-y-auto' : 'w-full max-w-md']">
-      <!-- 携帯で点呼。ボタンは nfc の段だけ。段が進んでも、次の人のためにビーコンは出し続ける -->
+      <!-- 携帯で点呼。名前は nfc の段だけ。段が進んでも、次の人のためにビーコンは出し続ける -->
       <PhoneTenko
         v-if="phoneDeskMin !== null && !isDemoMode && isOnline"
         ref="phoneTenko"
