@@ -7,7 +7,7 @@
  * - 登録ごとの「照合」は、全部を読んで照らすのは同じで、表と動態をその登録の分だけにする (`only`。当たらなかった物の一覧を正しく保つため)。
  *   表の上のタブで、読み直さずに出す登録を切り替える (まだ読んでいない車の動態だけを読む)。「グラフを消す」は帯グラフを全部の行から消し、この PC が覚える
  * - 「<M/D> の車番を取り込む」は、登録の Excel のその日のシートから車番の並びだけを覚える (同じ車番の行は 1 つに。この PC のブラウザ)。
- *   覚えている間、「照合」は Excel を読まずにその並びで表を出す。登録ごとの「照合」と「照合してダウンロード」は Excel を読む
+ *   覚えている間、「照合」は Excel を読まずにその並びで表を出す。許可も要らないので、画面を開いたときと取り込んだ直後は、押さなくても出す。登録ごとの「照合」と「照合してダウンロード」は Excel を読む
  * - 行と電話・測定は車両の番号で結び付ける (社員の名前は参考)。当たらなかった物は下の一覧に残す (`~/utils/tenko-sheet`)
  * - 測定 (`useMeasureRows`) は照合してから読む。旧検知機の PC は、照合を押すたびに読むだけで、待たない。つながらなくても、印の付いた測定は
  *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
@@ -112,16 +112,25 @@ async function setVehicleOrder(next: VehicleOrder | null) {
   await saveVehicleOrder(next)
   vehicleOrder.value = next
 }
-/** 登録の Excel の、点呼簿の日付のシートから覚える。1 つでも読めなければ、前に覚えた物を残す */
-const importVehicles = () => run('車番を取り込んでいます…', async () => {
-  const read = await readSources(sources.value)
-  sourceErrors.value = read.errors
-  if (read.errors.some(e => e.length)) throw new Error('読めない Excel があるので、車番は取り込んでいません')
-  const next = vehicleOrderOf(read.books.flatMap(b => readTenkoSheets(b, date.value)), date.value)
-  if (!next.sheets.length) throw new Error(`${jstMonthDay(date.value)} のシートに車番が無いので、取り込んでいません`)
-  await setVehicleOrder(next)
+/** 登録の Excel の、点呼簿の日付のシートから覚え、その並びで表を出す。1 つでも読めなければ、前に覚えた物を残す */
+const importVehicles = async () => {
+  await run('車番を取り込んでいます…', async () => {
+    const read = await readSources(sources.value)
+    sourceErrors.value = read.errors
+    if (read.errors.some(e => e.length)) throw new Error('読めない Excel があるので、車番は取り込んでいません')
+    const next = vehicleOrderOf(read.books.flatMap(b => readTenkoSheets(b, date.value)), date.value)
+    if (!next.sheets.length) throw new Error(`${jstMonthDay(date.value)} のシートに車番が無いので、取り込んでいません`)
+    await setVehicleOrder(next)
+  })
+  if (!error.value) await check(false)
+}
+/** 忘れる。その並びで出している表も消す */
+const forgetVehicles = () => run('消しています…', async () => {
+  await setVehicleOrder(null)
+  if (!shownOrder.value) return
+  shownOrder.value = null
+  books.value = null
 })
-const forgetVehicles = () => run('消しています…', () => setVehicleOrder(null))
 
 // --- 県名で書く市区町村 ---
 
@@ -489,6 +498,8 @@ onMounted(() => {
   if (supported.value) {
     void run('登録を読んでいます…', async () => {
       [sources.value, prefecturePlaces.value, managerSetting.value, vehicleOrder.value] = await Promise.all([loadSources(), loadPrefecturePlaces(), loadManagerSetting(), loadVehicleOrder(), loadOffices()])
+    }).then(() => {
+      if (vehicleOrder.value && !leftView) void check(false)
     })
   }
 })
@@ -684,12 +695,12 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           <ol>
             <li>「{{ jstMonthDay(date) }} の車番を取り込む」を押します。日付は、下で選んでいる点呼簿の日付です。</li>
             <li>その日のシートから、車番の行の順番だけを覚えます。同じ車番が 2 行あれば、最初の行の位置に 1 行で覚えます。</li>
-            <li>次からの「照合」は Excel を読まず、覚えた順番で表を出します。ほかの日付でも同じ順番です。</li>
+            <li>次からは、この画面を開くだけで、覚えた順番で点呼の表が下に出ます。Excel は読みません。ほかの日付でも同じ順番です。</li>
           </ol>
           <p>順番が変わったら、もう一度取り込みます。「照合してダウンロード」とファイルごとの「照合」は、Excel を読みます。</p>
         </TipsBox>
         <p v-if="vehicleOrder" class="text-xs text-gray-600" data-testid="sheet-vehicles">
-          {{ jstMonthDay(vehicleOrder.date) }} のシートの車番の並びを覚えています ({{ [...vehicleCounts].map(([name, n]) => `${name}: ${n} 台`).join('、') }})。「照合」は Excel を読まずに、この並びで出します。
+          {{ jstMonthDay(vehicleOrder.date) }} のシートの車番の並びを覚えています ({{ [...vehicleCounts].map(([name, n]) => `${name}: ${n} 台`).join('、') }})。この画面を開くと、Excel を読まずに、この並びで点呼の表を出します。
           <button class="ml-1 px-2 py-0.5 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-vehicles-forget" @click="forgetVehicles">覚えた車番を消す</button>
         </p>
         <div class="flex flex-wrap items-center gap-2 border-t pt-3">

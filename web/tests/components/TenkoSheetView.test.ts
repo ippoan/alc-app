@@ -166,6 +166,8 @@ describe('TenkoSheetView', () => {
     expect(texts('sheet-vehicles-import')).toEqual(['12/1 の車番を取り込む'])
     expect(texts('sheet-vehicles-tips')[0]).toContain('「12/1 の車番を取り込む」を押します')
     await click('sheet-vehicles-import')
+    // 取り込んだら、そのまま表が出る
+    expect(all('sheet-row')).toHaveLength(4)
     const order = h.storeOrder.mock.calls[0]![0]
     expect(order.sheets.map((s: { name: string, keys: string[] }) => [s.name, s.keys])).toEqual([['(株)', ['56', '1234']], ['(株)支店', ['78']]])
     expect(texts('sheet-vehicles')[0]).toContain('12/1 のシートの車番の並びを覚えています (架空.xlsx: 3 台)')
@@ -174,6 +176,8 @@ describe('TenkoSheetView', () => {
     getFile.mockClear()
     h.order.mockResolvedValue(order)
     await mount([twice], calls)
+    // 「照合」を押さなくても出る
+    expect(all('sheet-row')).toHaveLength(4)
     await click('sheet-check')
     expect(getFile).not.toHaveBeenCalled()
     expect(all('sheet-row').map(r => r.find('td div').text())).toEqual(['56', '56', '1234', '78'])
@@ -187,8 +191,10 @@ describe('TenkoSheetView', () => {
     expect(getFile).toHaveBeenCalledTimes(1)
     expect(h.save).toHaveBeenCalledTimes(1)
     expect(all('sheet-row-inserted')).toHaveLength(0)
-    // 消すと、照合は Excel に戻る
+    // 消すと、その並びの表も消え、照合は Excel に戻る
+    await click('sheet-check')
     await click('sheet-vehicles-forget')
+    expect(all('sheet-row')).toHaveLength(0)
     expect(h.storeOrder).toHaveBeenLastCalledWith(null)
     expect(all('sheet-vehicles')).toHaveLength(0)
     await click('sheet-check')
@@ -205,6 +211,22 @@ describe('TenkoSheetView', () => {
     await click('sheet-vehicles-import')
     expect(texts('sheet-source-vehicles')).toEqual(['車番 1 台を記憶中', '車番 1 台を記憶中'])
     expect(texts('sheet-vehicles')[0]).toContain('(架空.xlsx: 1 台、別.xlsx: 1 台)')
+  })
+
+  it('Excel から出した表は、覚えた車番を消しても残る。読んでいる間に画面を離れたら照合しない', async () => {
+    h.order.mockResolvedValue({ date: '2026-12-01', sheets: [{ book: '架空.xlsx', company: '架空運輸', name: '', keys: ['56'] }] })
+    await mount([book])
+    await click('sheet-check-one')
+    await click('sheet-vehicles-forget')
+    expect(all('sheet-row')).toHaveLength(3)
+    c.unmount()
+    h.list.mockClear()
+    h.load.mockResolvedValue([])
+    c = await mountSuspended(TenkoSheetView)
+    c.unmount()
+    await flushPromises()
+    expect(h.list).not.toHaveBeenCalled()
+    c = await mountSuspended(TenkoSheetView)
   })
 
   it('★ 車番を取り込めないとき (読めない Excel・その日のシートが無い) は、前に覚えた並びを残す。登録が無くても、覚えていれば照合できる', async () => {
