@@ -7,7 +7,7 @@ import { fakeBook, fakeCall, fakeFile, fakeFolder, onVehicle, type FakeSheet } f
 import {
   addPrefecturePlace, addSources, dtakoVehicleKey, dtakoWallClockMs, isEmptyOperation, loadManagerSetting, saveManagerSetting, surname, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay,
   openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey, splitOperations, rowOperations,
-  loadVehicleOrder, rememberVehicles, forgetVehicleOrder, loadRememberedBooks, sheetsOfOrder, vehicleOrderOf,
+  loadVehicleMemory, rememberVehicles, forgetVehicles, loadRememberedBooks, sheetsOfMemory, vehicleSheetsOf,
   type TenkoSource, type TimedEntry,
 } from '~/utils/tenko-sheet'
 
@@ -27,21 +27,39 @@ describe('車番', () => {
 })
 
 describe('覚えた車番の並び', () => {
-  it('★ 同じ車番は最初の行の所に 1 つ。Excel の中身と一緒に IndexedDB に覚え、忘れられる。シートの名前の日付は除く', async () => {
-    globalThis.indexedDB = new IDBFactory()
-    expect(await loadVehicleOrder()).toBeNull()
+  beforeEach(() => { globalThis.indexedDB = new IDBFactory() })
+  const names = async (source: string) => (await loadRememberedBooks(source)).map(b => b.name)
+
+  it('★ 登録ごとに、並びと Excel の中身を覚えて忘れる。同じ車番は最初の行の所に 1 つ。シートの名前の日付は除く', async () => {
+    expect([await loadVehicleMemory(), await names('架空.xlsx')]).toEqual([[], []])
     const book = open([{ name: '㈱26.12.1', rows: [[56, '架空 太郎', '運行'], [1234], ['５６'], ['予備']] }, { name: '26.1201 支店', rows: [[78]] }, { name: '26.12.1(2)' }])
-    expect(await loadRememberedBooks()).toEqual([])
     const unused = openTenkoBook('別.xlsx', fakeBook([{ name: '26.12.2' }]))
-    await rememberVehicles(vehicleOrderOf(readTenkoSheets(book, DAY), DAY), [book, unused], new Date('2026-12-01T08:00:00Z'))
-    expect(await loadRememberedBooks()).toEqual([book])
-    const order = (await loadVehicleOrder())!
+    const sheets = vehicleSheetsOf(readTenkoSheets(book, DAY))
     const common = { book: '架空.xlsx', company: '架空運輸 点呼記録簿' }
-    expect(order).toEqual({ date: DAY, excelAt: '2026-12-01T08:00:00.000Z', sheets: [{ ...common, name: '(株)', keys: ['56', '1234'] }, { ...common, name: '支店', keys: ['78'] }] })
-    const shown = sheetsOfOrder(order)
-    expect(shown.map(d => [d.book.name, d.sheets.map(s => s.rows.map(r => r.key))])).toEqual([['架空.xlsx', [['56', '1234'], ['78']]]])
-    await forgetVehicleOrder()
-    expect([await loadVehicleOrder(), await loadRememberedBooks()]).toEqual([null, []])
+    expect(sheets).toEqual([{ ...common, name: '(株)', keys: ['56', '1234'] }, { ...common, name: '支店', keys: ['78'] }])
+    const one = await rememberVehicles([], { source: 'フォルダ', date: DAY, sheets }, [book, unused])
+    const both = await rememberVehicles(one, { source: '架空.xlsx', date: DAY, sheets }, [book])
+    expect(await loadVehicleMemory()).toEqual(both)
+    expect(both.map(m => [m.source, m.hasExcel])).toEqual([['フォルダ', true], ['架空.xlsx', true]])
+    expect(await loadRememberedBooks('フォルダ')).toEqual([book])
+    expect(sheetsOfMemory(both[0]!).map(d => [d.book.name, d.sheets.map(s => s.rows.map(r => r.key))])).toEqual([['架空.xlsx', [['56', '1234'], ['78']]]])
+    expect((await forgetVehicles(both, 'フォルダ')).map(m => m.source)).toEqual(['架空.xlsx'])
+    expect([(await loadVehicleMemory()).length, await names('フォルダ'), await names('架空.xlsx')]).toEqual([1, [], ['架空.xlsx']])
+  })
+
+  it('★ 登録の全部をまとめて覚えていた頃の物を、ファイルごとに引き継ぐ。1 つを取り込み直す・忘れても、ほかは残る', async () => {
+    const sheet = (book: string, keys: string[]) => ({ book, company: '架空運輸', name: '', keys })
+    const old = { date: DAY, sheets: [sheet('有.xlsx', ['1']), sheet('株.xlsx', ['2']), sheet('有.xlsx', ['3'])] }
+    await saveHandle(old, 'tenko-sheet-vehicle-order')
+    expect((await loadVehicleMemory()).map(m => m.hasExcel)).toEqual([false, false])
+    await saveHandle({ ...old, excelAt: '2026-12-01T08:00:00Z' }, 'tenko-sheet-vehicle-order')
+    const bytes = fakeBook([{ name: '㈱26.12.1', rows: [[1]] }])
+    await saveHandle(['有.xlsx', '株.xlsx'].map(name => ({ name, bytes })), 'tenko-sheet-remembered-books')
+    const now = await loadVehicleMemory()
+    expect(now.map(m => [m.source, m.date, m.hasExcel, m.sheets.map(s => s.keys)])).toEqual([['有.xlsx', DAY, true, [['1'], ['3']]], ['株.xlsx', DAY, true, [['2']]]])
+    expect(await names('有.xlsx')).toEqual(['有.xlsx'])
+    await forgetVehicles(now, '有.xlsx')
+    expect([(await loadVehicleMemory()).map(m => m.source), await names('有.xlsx'), await names('株.xlsx')]).toEqual([['株.xlsx'], [], ['株.xlsx']])
   })
 })
 
