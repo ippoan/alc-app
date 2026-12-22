@@ -271,53 +271,76 @@ export function readTenkoSheets(book: TenkoBook, date: string): TenkoSheet[] {
 
 const VEHICLE_ORDER_KEY = 'tenko-sheet-vehicle-order'
 
-/** Excel から取り込んだ車番の並び。乗務員・運行状況は覚えない */
-export interface VehicleOrder {
+/** 登録 1 つ (ファイルかフォルダ) から取り込んだ車番の並び。乗務員・運行状況は覚えない */
+export interface VehicleMemory {
+  /** 登録の名前 */
+  source: string
   /** 取り込んだシートの日付 (YYYY-MM-DD) */
   date: string
-  /** Excel の中身も覚えた時刻 (ISO)。無ければ並びだけ (中身を覚える前の版で取り込んだ物) */
-  excelAt?: string
+  /** Excel の中身も覚えたか (前の版で取り込んだ物は並びだけのことがある) */
+  hasExcel: boolean
   /** `keys` は行の順の車番。同じ車番の行が 2 つ以上あっても 1 つ (最初の行の所) */
   sheets: { book: string, company: string, name: string, keys: string[] }[]
 }
 
-export const loadVehicleOrder = async () => await loadHandle<VehicleOrder | null>(VEHICLE_ORDER_KEY) ?? null
+/** 登録の全部をまとめて 1 つに覚えていた頃の形 */
+interface OldVehicleOrder { date: string, excelAt?: string, sheets: VehicleMemory['sheets'] }
 
-const REMEMBERED_BOOKS_KEY = 'tenko-sheet-remembered-books'
+export async function loadVehicleMemory(): Promise<VehicleMemory[]> {
+  const saved = await loadHandle<VehicleMemory[] | OldVehicleOrder | null>(VEHICLE_ORDER_KEY)
+  if (!saved || Array.isArray(saved)) return saved ?? []
+  return [...new Set(saved.sheets.map(s => s.book))].map(book =>
+    ({ source: book, date: saved.date, hasExcel: !!saved.excelAt, sheets: saved.sheets.filter(s => s.book === book) }))
+}
+
+type SavedBook = Pick<TenkoBook, 'name' | 'bytes'>
+/** 中身を登録の全部でまとめて置いていた頃の鍵 */
+const OLD_BOOKS_KEY = 'tenko-sheet-remembered-books'
+const booksKey = (source: string) => `${OLD_BOOKS_KEY}:${source}`
+
+/** 登録 1 つの Excel の中身を置き換える (null なら消す)。まとめて置いていた頃の分からも除く */
+async function saveBooks(source: string, books: SavedBook[] | null) {
+  await saveHandle(books, booksKey(source))
+  const old = await loadHandle<SavedBook[] | null>(OLD_BOOKS_KEY)
+  if (old?.some(b => b.name === source)) await saveHandle(old.filter(b => b.name !== source), OLD_BOOKS_KEY)
+}
 
 /**
- * 並びと、その並びを取った Excel の中身を覚える (ファイル無しで写しを出すため。大きいので別の鍵に置き、写しを出すときだけ読む)。
- * 中身が入り切らなければ失敗し、並びは前のまま
+ * 登録 1 つの並びと、その Excel の中身を覚える (ほかの登録の分はそのまま)。
+ * 中身は大きいので登録ごとに別の鍵に置き、写しを出すときだけ読む。入り切らなければ失敗し、並びは前のまま
  */
-export async function rememberVehicles(order: VehicleOrder, books: readonly TenkoBook[], now = new Date()): Promise<VehicleOrder> {
-  const names = new Set(order.sheets.map(s => s.book))
-  await saveHandle(books.filter(b => names.has(b.name)).map(({ name, bytes }) => ({ name, bytes })), REMEMBERED_BOOKS_KEY)
-  const next = { ...order, excelAt: now.toISOString() }
+export async function rememberVehicles(now: readonly VehicleMemory[], add: Omit<VehicleMemory, 'hasExcel'>, books: readonly TenkoBook[]): Promise<VehicleMemory[]> {
+  const names = new Set(add.sheets.map(s => s.book))
+  await saveBooks(add.source, books.filter(b => names.has(b.name)).map(({ name, bytes }) => ({ name, bytes })))
+  const next = [...now.filter(m => m.source !== add.source), { ...add, hasExcel: true }]
   await saveHandle(next, VEHICLE_ORDER_KEY)
   return next
 }
-export async function forgetVehicleOrder() {
-  await saveHandle(null, VEHICLE_ORDER_KEY)
-  await saveHandle(null, REMEMBERED_BOOKS_KEY)
+export async function forgetVehicles(now: readonly VehicleMemory[], source: string): Promise<VehicleMemory[]> {
+  const next = now.filter(m => m.source !== source)
+  await saveHandle(next, VEHICLE_ORDER_KEY)
+  await saveBooks(source, null)
+  return next
 }
-export const loadRememberedBooks = async () =>
-  (await loadHandle<Pick<TenkoBook, 'name' | 'bytes'>[] | null>(REMEMBERED_BOOKS_KEY) ?? []).map(b => openTenkoBook(b.name, b.bytes))
+export async function loadRememberedBooks(source: string): Promise<TenkoBook[]> {
+  const saved = await loadHandle<SavedBook[] | null>(booksKey(source))
+    ?? (await loadHandle<SavedBook[] | null>(OLD_BOOKS_KEY) ?? []).filter(b => b.name === source)
+  return saved.map(b => openTenkoBook(b.name, b.bytes))
+}
 
 /** シートの車番の並び。シートの名前は、ほかの日にも使うので日付を除く (会社の印・支店などは残す) */
-export const vehicleOrderOf = (sheets: readonly TenkoSheet[], date: string): VehicleOrder => ({
-  date,
-  sheets: sheets.filter(s => s.rows.length).map(s => ({
+export const vehicleSheetsOf = (sheets: readonly TenkoSheet[]): VehicleMemory['sheets'] =>
+  sheets.filter(s => s.rows.length).map(s => ({
     book: s.book.name,
     company: s.company,
     name: s.name.normalize('NFKC').replace(/\s/g, '').replace(/\d+\.[\d.]+/, ''),
     keys: [...new Set(s.rows.map(r => r.key))],
-  })),
-})
+  }))
 
 /** 覚えた並びを、表に出すシートの形にする (ファイルごと)。Excel の写しは作れない (中身が無い) */
-export function sheetsOfOrder(order: VehicleOrder): { book: TenkoBook, sheets: TenkoSheet[] }[] {
+export function sheetsOfMemory(memory: VehicleMemory): { book: TenkoBook, sheets: TenkoSheet[] }[] {
   const byBook = new Map<string, { book: TenkoBook, sheets: TenkoSheet[] }>()
-  for (const [index, s] of order.sheets.entries()) {
+  for (const [index, s] of memory.sheets.entries()) {
     const entry = byBook.get(s.book) ?? { book: { name: s.book, bytes: new Uint8Array(), sheets: [], shared: [] }, sheets: [] }
     byBook.set(s.book, entry)
     entry.sheets.push({

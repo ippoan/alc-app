@@ -9,7 +9,12 @@
 import { jstTodayDate, shiftJstDate } from '~/utils/jst'
 
 const NEW_DAYS = 7
-const props = defineProps<{ title: string, since?: string }>()
+const props = defineProps<{
+  title: string
+  since?: string
+  /** 説明をどちらの端に揃えるか。画面の右の方に置くボタンは right (既定は左) */
+  align?: 'left' | 'right'
+}>()
 
 const isNew = ref(false)
 const storageKey = () => `tips-new-hidden:${props.since}:${props.title}`
@@ -27,7 +32,7 @@ function hideNew() {
     <slot />
     <span v-if="isNew" class="pointer-events-none absolute -right-2 -top-2 rounded-full bg-red-600 px-1.5 text-[10px] font-bold leading-4 text-white" data-testid="tips-new">NEW</span>
     <!-- すき間を空けると、説明へマウスを移す間に閉じるので、余白 (pt) で離す -->
-    <div class="absolute left-0 top-full z-30 hidden w-96 max-w-[90vw] pt-1 group-hover/tips:block group-has-[:focus-visible]/tips:block" data-testid="tips-body">
+    <div class="absolute top-full z-30 hidden w-96 max-w-[90vw] pt-1 group-hover/tips:block group-has-[:focus-visible]/tips:block" :class="align === 'right' ? 'right-0' : 'left-0'" data-testid="tips-body">
       <div class="space-y-1 rounded-lg border bg-white p-3 text-xs text-gray-700 shadow-lg [&_ol]:list-decimal [&_ol]:space-y-0.5 [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:space-y-0.5 [&_ul]:pl-5">
         <p class="font-medium text-gray-800">{{ title }}</p>
         <slot name="tips" />

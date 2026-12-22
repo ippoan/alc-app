@@ -4,6 +4,7 @@ import { ref } from 'vue'
 import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { strFromU8, unzipSync } from 'fflate'
+import { openTenkoBook } from '~/utils/tenko-sheet'
 import TenkoSheetView from '~/components/TenkoSheetView.vue'
 import PhoneCallTenkoKinds from '~/components/PhoneCallTenkoKinds.vue'
 import PhoneCallPositions from '~/components/PhoneCallPositions.vue'
@@ -31,7 +32,7 @@ vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: h.
 // ハンドルの代わりは関数を持つので、IndexedDB には入らない
 vi.mock('~/utils/tenko-sheet', async o => ({
   ...await o<object>(), loadSources: h.load, saveSources: h.store, loadPrefecturePlaces: h.places, savePrefecturePlaces: h.storePlaces,
-  loadManagerSetting: h.setting, saveManagerSetting: h.storeSetting, loadVehicleOrder: h.order, rememberVehicles: h.storeOrder, forgetVehicleOrder: h.forget, loadRememberedBooks: h.kept,
+  loadManagerSetting: h.setting, saveManagerSetting: h.storeSetting, loadVehicleMemory: h.order, rememberVehicles: h.storeOrder, forgetVehicles: h.forget, loadRememberedBooks: h.kept,
 }))
 
 const w = window as unknown as { showDirectoryPicker?: unknown, showOpenFilePicker?: unknown }
@@ -91,8 +92,9 @@ describe('TenkoSheetView', () => {
     h.lookup.mockImplementation(async ({ rows }: { rows: unknown[] }) => ({ marks: [], vehicles: rows.map(() => null) }))
     h.legacy.mockResolvedValue(undefined)
     h.places.mockResolvedValue([])
-    h.order.mockResolvedValue(null)
-    h.storeOrder.mockImplementation(async (order: object) => ({ ...order, excelAt: '2026-12-01T08:05:00Z' }))
+    h.order.mockResolvedValue([])
+    h.storeOrder.mockImplementation(async (now: { source: string }[], add: { source: string }) => [...now.filter(m => m.source !== add.source), { ...add, hasExcel: true }])
+    h.forget.mockImplementation(async (now: { source: string }[], source: string) => now.filter(m => m.source !== source))
     h.setting.mockResolvedValue({ on: false, office_id: '' })
     h.shifts.mockResolvedValue({ offices: [{ id: 'o1', name: '本社', company_name: '架空運輸' }, { id: 'o2', name: '支店', company_name: null }], groups: [], shifts: [] })
     h.roster.mockResolvedValue(ROSTER)
@@ -117,13 +119,14 @@ describe('TenkoSheetView', () => {
   })
 
   it('★ ファイルとフォルダを足し、1 つずつ外せて、その都度覚える。失敗は画面に出す', async () => {
+    const rows = () => all('sheet-source').map(r => r.find('div').text().replace(/\s+/g, ' ').replace(/ ?未記憶$/, ''))
     await mount([])
     expect(all('sheet-check')[0]!.attributes('disabled')).toBeDefined()
     w.showOpenFilePicker = vi.fn(async () => [book, other, book])
     await click('sheet-add-file')
-    expect(texts('sheet-source')).toEqual(['ファイル架空.xlsx 照合外す', 'ファイル別.xlsx 照合外す'])
+    expect(rows()).toEqual(['ファイル架空.xlsx', 'ファイル別.xlsx'])
     await click('sheet-remove')
-    expect(texts('sheet-source')).toEqual(['ファイル別.xlsx 照合外す'])
+    expect(rows()).toEqual(['ファイル別.xlsx'])
     expect(h.store.mock.calls.map(([s]) => s)).toEqual([[book, other], [other]])
     w.showDirectoryPicker = vi.fn(async () => { throw new Error('だめ') })
     await click('sheet-add-dir')
@@ -157,118 +160,113 @@ describe('TenkoSheetView', () => {
     expect(tabs()).toEqual([])
   })
 
-  it('★ 車番の並びだけを取り込み (同じ車番は 1 行)、覚えている間の「照合」は Excel を読まずにその並びで出す。中身を覚える前の物なら、ダウンロードは Excel を読む', async () => {
-    const twice = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56, '架空 太郎', '運行'], [1234], [56]] }, { name: '㈱26.12.1支店', rows: [[78]] }]))
-    const getFile = vi.spyOn(twice, 'getFile')
-    const v = onVehicle('架空100か56')
-    const calls = [at('p', '01:00', { ...v, tenko_kinds: ['pre'] }), at('q', '02:00', { ...v, tenko_kinds: ['post'] }), at('r', '03:00', { ...v, tenko_kinds: ['pre'] })]
-    await mount([twice], calls)
-    expect(all('sheet-vehicles')).toHaveLength(0)
-    expect(texts('sheet-vehicles-import')).toEqual(['12/1 の車番を取り込む'])
-    expect(texts('tips-body')[0]).toContain('「12/1 の車番を取り込む」を押します')
-    await click('sheet-vehicles-import')
-    // 取り込んだら、そのまま表が出る
-    expect(all('sheet-row')).toHaveLength(4)
-    const order = h.storeOrder.mock.calls[0]![0]
-    expect(order.sheets.map((s: { name: string, keys: string[] }) => [s.name, s.keys])).toEqual([['(株)', ['56', '1234']], ['(株)支店', ['78']]])
-    expect(texts('sheet-vehicles')[0]).toContain('12/1 のシートの車番の並びを覚えています (架空.xlsx: 3 台)')
-    // 開き直しても、登録が無くても出せる。2 つ目の運行は行を足して出す
-    c.unmount()
-    getFile.mockClear()
-    h.order.mockResolvedValue(order)
-    await mount([twice], calls)
-    // 「照合」を押さなくても出る
-    expect(all('sheet-row')).toHaveLength(4)
-    await click('sheet-check')
-    expect(getFile).not.toHaveBeenCalled()
-    expect(all('sheet-row').map(r => r.find('td div').text())).toEqual(['56', '56', '1234', '78'])
-    expect(texts('sheet-row-inserted')).toEqual(['次の運行'])
-    expect(cells(0).slice(1, 3)).toEqual(['', ''])
-    // ほかの日も同じ並び
-    await click('sheet-next')
-    expect(all('sheet-row')).toHaveLength(3)
-    await click('sheet-prev')
-    await click('sheet-download')
-    expect(getFile).toHaveBeenCalledTimes(1)
-    expect(h.save).toHaveBeenCalledTimes(1)
-    expect(all('sheet-row-inserted')).toHaveLength(0)
-    // 消すと、その並びの表も消え、照合は Excel に戻る
-    await click('sheet-check')
-    await click('sheet-vehicles-forget')
-    expect(all('sheet-row')).toHaveLength(0)
-    expect(h.forget).toHaveBeenCalledTimes(1)
-    expect(all('sheet-vehicles')).toHaveLength(0)
-    await click('sheet-check')
-    expect(getFile).toHaveBeenCalledTimes(2)
-  })
+  describe('登録ごとに車番と Excel を記憶する (Refs #1214)', () => {
+    const memory = (source: string, keys: string[], extra: object = {}) =>
+      ({ source, date: '2026-12-01', hasExcel: true, sheets: [{ book: source, company: '架空運輸', name: '', keys }], ...extra })
+    const two = fakeFile('別.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[5]] }]))
+    const vehicles = () => all('sheet-row').map(r => r.find('td div').text())
+    const call = () => at('p', '01:00', { ...onVehicle('架空100か56'), tenko_kinds: ['pre'] })
 
-  it('★ 取り込むと Excel の中身も覚え、登録が無くても・ファイルを読まずに、写しをダウンロードできる', async () => {
-    const getFile = vi.spyOn(book, 'getFile')
-    const calls = [at('p', '01:00', { ...onVehicle('架空100か56'), tenko_kinds: ['pre'] })]
-    await mount([book], calls)
-    await click('sheet-vehicles-import')
-    const [order, books] = h.storeOrder.mock.calls[0]!
-    expect(books.map((b: { name: string }) => b.name)).toEqual(['架空.xlsx'])
-    expect(texts('sheet-remembered-at')).toEqual(['ダウンロードは、12/1 17:05 に取り込んだ Excel から作ります。'])
-    c.unmount()
-    getFile.mockClear()
-    h.order.mockResolvedValue({ ...order, excelAt: '2026-12-01T08:05:00Z' })
-    h.kept.mockResolvedValue(books)
-    await mount([], calls)
-    expect(h.kept).not.toHaveBeenCalled()
-    await click('sheet-download')
-    expect(getFile).not.toHaveBeenCalled()
-    expect(h.save.mock.calls.map(([, name]) => name)).toEqual(['架空_2026-12-01.xlsx'])
-    const bytes = h.save.mock.calls[0]![0]
-    expect(strFromU8(unzipSync(bytes)['xl/worksheets/sheet1.xml']!)).toContain('10:00')
-    getFile.mockRestore()
-  })
+    it('★ 押した登録だけを取り込み (同じ車番は 1 行)、記憶した分の表をすぐ出す。どれを記憶しているかが行で分かる', async () => {
+      const twice = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56, '架空 太郎', '運行'], [1234], [56]] }, { name: '㈱26.12.1支店', rows: [[78]] }]))
+      const v = onVehicle('架空100か56')
+      const read = vi.spyOn(two, 'getFile')
+      await mount([twice, two], [at('p', '01:00', { ...v, tenko_kinds: ['pre'] }), at('q', '02:00', { ...v, tenko_kinds: ['post'] }), at('r', '03:00', { ...v, tenko_kinds: ['pre'] })])
+      expect(all('sheet-row')).toHaveLength(0)
+      expect(texts('sheet-source-memory')).toEqual(['未記憶', '未記憶'])
+      expect(texts('sheet-vehicles-import')).toEqual(['12/1 を取り込む', '12/1 を取り込む'])
+      expect(all('tips-new')).toHaveLength(1)
+      await click('sheet-vehicles-import')
+      expect(read).not.toHaveBeenCalled()
+      expect(texts('sheet-source-memory')).toEqual(['記憶済み 3 台 (12/1)', '未記憶'])
+      const [, saved, books] = h.storeOrder.mock.calls[0]!
+      expect([saved.source, saved.date, saved.sheets.map((x: { name: string, keys: string[] }) => [x.name, x.keys])]).toEqual(['架空.xlsx', '2026-12-01', [['(株)', ['56', '1234']], ['(株)支店', ['78']]]])
+      expect(books.map((b: { name: string }) => b.name)).toEqual(['架空.xlsx'])
+      // 2 つ目の運行は行を足して出す。乗務員・運行状況は無い
+      expect(vehicles()).toEqual(['56', '56', '1234', '78'])
+      expect(texts('sheet-row-inserted')).toEqual(['次の運行'])
+      expect(cells(0).slice(1, 3)).toEqual(['', ''])
+      // 「照合」は、記憶していない登録だけ Excel を読む
+      await click('sheet-check')
+      expect(read).toHaveBeenCalledTimes(1)
+      expect(vehicles()).toEqual(['56', '56', '1234', '78', '5'])
+      read.mockRestore()
+    })
 
-  it('★ どのファイルの車番を覚えているかを、登録の行ごとに出す。その日のシートが無かったファイルは「記憶していません」', async () => {
-    // `other` は 12/2 のシートだけ。フォルダの行には出さず、下の一覧で分かる
-    await mount([book, other])
-    expect(all('sheet-source-vehicles')).toHaveLength(0)
-    await click('sheet-vehicles-import')
-    expect(texts('sheet-source-vehicles')).toEqual(['車番 3 台を記憶中', '車番は記憶していません'])
-    await click('sheet-next')
-    await click('sheet-vehicles-import')
-    expect(texts('sheet-source-vehicles')).toEqual(['車番 1 台を記憶中', '車番 1 台を記憶中'])
-    expect(texts('sheet-vehicles')[0]).toContain('(架空.xlsx: 1 台、別.xlsx: 1 台)')
-  })
+    it('★ 開くだけで記憶した登録の表が出て、ファイルは読まない。タブと行の「照合」で切り替えられ、ほかの日も同じ並び', async () => {
+      const read = [book, two].map(f => vi.spyOn(f, 'getFile'))
+      h.order.mockResolvedValue([memory('別.xlsx', ['5']), memory('架空.xlsx', ['56', '1234'])])
+      await mount([book, two], [call()])
+      // 登録の順
+      expect(vehicles()).toEqual(['56', '1234', '5'])
+      expect(all('sheet-tab').map(t => t.text())).toEqual(['全部', '架空', '別'])
+      await click('sheet-tab', 2)
+      expect(vehicles()).toEqual(['5'])
+      await click('sheet-check-one', 0)
+      expect(vehicles()).toEqual(['56', '1234'])
+      await click('sheet-next')
+      expect(vehicles()).toEqual(['56', '1234'])
+      expect(read.map(r => r.mock.calls.length)).toEqual([0, 0])
+      read.forEach(r => r.mockRestore())
+    })
 
-  it('Excel から出した表は、覚えた車番を消しても残る。読んでいる間に画面を離れたら照合しない', async () => {
-    h.order.mockResolvedValue({ date: '2026-12-01', sheets: [{ book: '架空.xlsx', company: '架空運輸', name: '', keys: ['56'] }] })
-    await mount([book])
-    await click('sheet-check-one')
-    await click('sheet-vehicles-forget')
-    expect(all('sheet-row')).toHaveLength(3)
-    c.unmount()
-    h.list.mockClear()
-    h.load.mockResolvedValue([])
-    c = await mountSuspended(TenkoSheetView)
-    c.unmount()
-    await flushPromises()
-    expect(h.list).not.toHaveBeenCalled()
-    c = await mountSuspended(TenkoSheetView)
-  })
+    it('★ ダウンロードは、記憶した登録は中身から、中身の無い登録・未記憶の登録はファイルから作る', async () => {
+      const files = [book, two, fakeFile('三.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[7]] }]))]
+      const read = files.map(f => vi.spyOn(f, 'getFile'))
+      h.order.mockResolvedValue([memory('架空.xlsx', ['56']), memory('別.xlsx', ['5'], { hasExcel: false })])
+      h.kept.mockResolvedValue([openTenkoBook('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56]] }]))])
+      await mount(files, [call(), at('q', '02:00', { ...onVehicle('架空100か5'), tenko_kinds: ['pre'] }), at('r', '03:00', { ...onVehicle('架空100か7'), tenko_kinds: ['pre'] })])
+      expect(h.kept).not.toHaveBeenCalled()
+      await click('sheet-download')
+      expect(h.kept.mock.calls).toEqual([['架空.xlsx']])
+      expect(read.map(r => r.mock.calls.length)).toEqual([0, 1, 1])
+      expect(h.save.mock.calls.map(([, name]) => name)).toEqual(['架空_2026-12-01.xlsx', '別_2026-12-01.xlsx', '三_2026-12-01.xlsx'])
+      expect(strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)).toContain('10:00')
+      read.forEach(r => r.mockRestore())
+    })
 
-  it('★ 車番を取り込めないとき (読めない Excel・その日のシートが無い) は、前に覚えた並びを残す。登録が無くても、覚えていれば照合できる', async () => {
-    const order = { date: '2026-11-30', sheets: [{ book: '架空.xlsx', company: '架空運輸', name: '', keys: ['56'] }] }
-    h.order.mockResolvedValue(order)
-    await mount([book, fakeFile('壊れ.xlsx', new Error('だめ'))])
-    await click('sheet-vehicles-import')
-    expect(texts('sheet-error')).toEqual(['読めない Excel があるので、車番は取り込んでいません'])
-    expect(all('sheet-source-error')).toHaveLength(1)
-    await click('sheet-remove', 1)
-    await click('sheet-prev')
-    await click('sheet-vehicles-import')
-    expect(texts('sheet-error')).toEqual(['11/30 のシートに車番が無いので、取り込んでいません'])
-    expect(h.storeOrder).not.toHaveBeenCalled()
-    await click('sheet-remove')
-    expect(all('sheet-vehicles-import')[0]!.attributes('disabled')).toBeDefined()
-    expect(all('sheet-check')[0]!.attributes('disabled')).toBeUndefined()
-    await click('sheet-check')
-    expect(all('sheet-row')).toHaveLength(1)
+    it('★ 「記憶を消す」「外す」は、その登録の記憶と表だけを消す。Excel から出した表は残る', async () => {
+      h.order.mockResolvedValue([memory('架空.xlsx', ['56']), memory('別.xlsx', ['5'])])
+      await mount([book, two])
+      await click('sheet-tab', 1)
+      await click('sheet-vehicles-forget', 0)
+      expect(h.forget).toHaveBeenLastCalledWith(expect.anything(), '架空.xlsx')
+      expect([vehicles(), texts('sheet-source-memory')]).toEqual([['5'], ['未記憶', '記憶済み 1 台 (12/1)']])
+      await click('sheet-remove', 1)
+      expect(h.forget).toHaveBeenLastCalledWith(expect.anything(), '別.xlsx')
+      expect(all('sheet-tables')).toHaveLength(0)
+      // 記憶の表に出ていない登録の記憶を消しても、表は変わらない
+      c.unmount()
+      h.kept.mockResolvedValue([openTenkoBook('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56]] }]))])
+      await mount([book])
+      await click('sheet-download')
+      await click('sheet-vehicles-forget')
+      expect(vehicles()).toEqual(['56'])
+    })
+
+    it('★ 取り込めないとき (読めない・その日のシートが無い・同じ名前の登録が 2 つ) は、前の記憶を残して理由を出す', async () => {
+      h.order.mockResolvedValue([memory('壊れ.xlsx', ['9'])])
+      await mount([fakeFile('壊れ.xlsx', new Error('だめ')), other, book, fakeFile('架空.xlsx', new Error('別の場所'))])
+      await click('sheet-vehicles-import', 0)
+      expect(texts('sheet-error')).toEqual(['「壊れ.xlsx」を読めないので、取り込んでいません'])
+      expect(all('sheet-source')[0]!.findAll('[data-testid="sheet-source-error"]')).toHaveLength(1)
+      await click('sheet-vehicles-import', 1)
+      expect(texts('sheet-error')).toEqual(['「別.xlsx」に 12/1 の車番が無いので、取り込んでいません'])
+      await click('sheet-vehicles-import', 2)
+      expect(texts('sheet-error')[0]).toContain('という名前の登録が 2 つある')
+      expect(h.storeOrder).not.toHaveBeenCalled()
+      expect(texts('sheet-source-memory')[0]).toBe('記憶済み 1 台 (12/1)')
+    })
+
+    it('読んでいる間に画面を離れたら照合しない', async () => {
+      h.load.mockResolvedValue([book])
+      h.order.mockResolvedValue([memory('架空.xlsx', ['56'])])
+      c = await mountSuspended(TenkoSheetView)
+      c.unmount()
+      await flushPromises()
+      expect(h.list).not.toHaveBeenCalled()
+      c = await mountSuspended(TenkoSheetView)
+    })
   })
 
   it('★ 「グラフを消す」で全部の行の帯グラフと凡例を消し、開き直しても覚えている。消していても ↓ で選べる', async () => {
@@ -1018,6 +1016,19 @@ describe('TenkoSheetView', () => {
     expect(marked.map(m => m.findComponent(PhoneCallTenkoKinds).props('call').id)).toEqual(['p', 'm', 'm'])
     marked[0]!.findComponent(PhoneCallTenkoKinds).vm.$emit('saved')
     expect(h.list).toHaveBeenCalledTimes(3)
+  })
+
+  it('★ 印の無い電話にも場所を出し、押すと前後の位置の地図を開く。位置の無い電話・測定には出さない', async () => {
+    h.positions.mockResolvedValue({ points: [] })
+    await mount([book], [
+      at('p', '00:05', { ...onVehicle('1234', '兵庫県神戸市中央区架空1'), tenko_kinds: [] }),
+      at('q', '03:00', { ...onVehicle('1234'), tenko_kinds: ['skip'] }),
+    ])
+    await click('sheet-check')
+    expect(all('sheet-unmarked')).toHaveLength(2)
+    expect(texts('sheet-unmarked-place')).toEqual(['神戸市中央区'])
+    await click('sheet-unmarked-place')
+    expect(c.findComponent(PhoneCallPositions).props('call').id).toBe('p')
   })
 
   it('★ 電話の横に場所 (市区町村) を出し、県名で書く市区町村を足す・外すと、表と Excel の場所が県名になる。その都度覚える', async () => {
