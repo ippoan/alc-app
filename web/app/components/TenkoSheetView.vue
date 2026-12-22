@@ -6,6 +6,8 @@
  * - 「照合」は登録の全部を読み直して表を出す。「照合してダウンロード」は、さらに時刻を入れた写しをファイルごとに出す
  * - 登録ごとの「照合」は、全部を読んで照らすのは同じで、表と動態をその登録の分だけにする (`only`。当たらなかった物の一覧を正しく保つため)。
  *   表の上のタブで、読み直さずに出す登録を切り替える (まだ読んでいない車の動態だけを読む)。「グラフを消す」は帯グラフを全部の行から消し、この PC が覚える
+ * - 「<M/D> の車番を取り込む」は、登録の Excel のその日のシートから車番の並びだけを覚える (同じ車番の行は 1 つに。この PC のブラウザ)。
+ *   覚えている間、「照合」は Excel を読まずにその並びで表を出す。登録ごとの「照合」と「照合してダウンロード」は Excel を読む
  * - 行と電話・測定は車両の番号で結び付ける (社員の名前は参考)。当たらなかった物は下の一覧に残す (`~/utils/tenko-sheet`)
  * - 測定 (`useMeasureRows`) は照合してから読む。旧検知機の PC は、照合を押すたびに読むだけで、待たない。つながらなくても、印の付いた測定は
  *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
@@ -50,6 +52,7 @@ import { neighborStrips } from '~/utils/tenko-timeline'
 import { KIND_KEYS, MOVE_KEYS, scrollToRow } from '~/utils/tenko-mark-keys'
 import {
   addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs, mapLimit, vehicleCdOf, vehicleStateLines, type VehicleStateLine, type VehicleStateLineKind,
+  loadVehicleOrder, saveVehicleOrder, sheetsOfOrder, vehicleOrderOf, type VehicleOrder,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
 
@@ -97,6 +100,26 @@ const remove = (i: number) => run('外しています…', async () => {
   await setSources(sources.value.filter((_, n) => n !== i))
   sourceErrors.value = sourceErrors.value.filter((_, n) => n !== i)
 })
+
+// --- 車番の並びを覚える ---
+
+/** 覚えた車番の並び。無ければ null */
+const vehicleOrder = shallowRef<VehicleOrder | null>(null)
+const vehicleCount = computed(() => new Set(vehicleOrder.value?.sheets.flatMap(s => s.keys)).size)
+async function setVehicleOrder(next: VehicleOrder | null) {
+  await saveVehicleOrder(next)
+  vehicleOrder.value = next
+}
+/** 登録の Excel の、点呼簿の日付のシートから覚える。1 つでも読めなければ、前に覚えた物を残す */
+const importVehicles = () => run('車番を取り込んでいます…', async () => {
+  const read = await readSources(sources.value)
+  sourceErrors.value = read.errors
+  if (read.errors.some(e => e.length)) throw new Error('読めない Excel があるので、車番は取り込んでいません')
+  const next = vehicleOrderOf(read.books.flatMap(b => readTenkoSheets(b, date.value)), date.value)
+  if (!next.sheets.length) throw new Error(`${jstMonthDay(date.value)} のシートに車番が無いので、取り込んでいません`)
+  await setVehicleOrder(next)
+})
+const forgetVehicles = () => run('消しています…', () => setVehicleOrder(null))
 
 // --- 県名で書く市区町村 ---
 
@@ -364,7 +387,9 @@ const books = shallowRef<TenkoBook[] | null>(null)
 const bookOwners = shallowRef<TenkoSource[][]>([])
 /** この登録の表だけを出す。null なら全部 */
 const only = shallowRef<TenkoSource | null>(null)
-const days = computed(() => (books.value ?? []).map((book): { book: TenkoBook, sheets: TenkoSheet[], error: string } => {
+/** 今の表を、覚えた車番の並びで出しているなら、その並び (このとき `books` は空) */
+const shownOrder = shallowRef<VehicleOrder | null>(null)
+const days = computed(() => shownOrder.value ? sheetsOfOrder(shownOrder.value).map(d => ({ ...d, error: '' })) : (books.value ?? []).map((book): { book: TenkoBook, sheets: TenkoSheet[], error: string } => {
   try {
     return { book, sheets: readTenkoSheets(book, date.value), error: '' }
   }
@@ -409,7 +434,9 @@ const outputs = shallowRef<{ name: string, bytes: Uint8Array | null, note: strin
 /** `readSources` は、押した直後 (ほかの待ちの前) に呼ぶ。許可の確認をブラウザがその間しか出さないため */
 const check = (download: boolean, source: TenkoSource | null = null) => run('読み込んでいます…', async () => {
   outputs.value = []
-  const [read, gotCalls, gotMarks] = await Promise.all([readSources(sources.value), loadCalls(), readMeasures(), loadOperations()])
+  const order = download || source ? null : vehicleOrder.value
+  const [read, gotCalls, gotMarks] = await Promise.all([readSources(order ? [] : sources.value), loadCalls(), readMeasures(), loadOperations()])
+  shownOrder.value = order
   books.value = read.books
   bookOwners.value = read.owners
   only.value = source
@@ -459,7 +486,7 @@ onMounted(() => {
   supported.value = canPickConfigDir()
   if (supported.value) {
     void run('登録を読んでいます…', async () => {
-      [sources.value, prefecturePlaces.value, managerSetting.value] = await Promise.all([loadSources(), loadPrefecturePlaces(), loadManagerSetting(), loadOffices()])
+      [sources.value, prefecturePlaces.value, managerSetting.value, vehicleOrder.value] = await Promise.all([loadSources(), loadPrefecturePlaces(), loadManagerSetting(), loadVehicleOrder(), loadOffices()])
     })
   }
 })
@@ -645,12 +672,17 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
         <div class="flex flex-wrap gap-2">
           <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-add-file" @click="add(pickSheetFiles)">ファイルを足す</button>
           <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-add-dir" @click="add(pickSheetDir)">フォルダを足す</button>
+          <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy || !sources.length" title="Excel の車番の並びだけを、この PC のブラウザが覚えます" data-testid="sheet-vehicles-import" @click="importVehicles">{{ jstMonthDay(date) }} の車番を取り込む</button>
         </div>
+        <p v-if="vehicleOrder" class="text-xs text-gray-600" data-testid="sheet-vehicles">
+          {{ jstMonthDay(vehicleOrder.date) }} のシートの車番 {{ vehicleCount }} 台の並びを覚えています。「照合」は Excel を読まずに、この並びで出します。
+          <button class="ml-1 px-2 py-0.5 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-vehicles-forget" @click="forgetVehicles">覚えた車番を消す</button>
+        </p>
         <div class="flex flex-wrap items-center gap-2 border-t pt-3">
           <button class="px-2 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-prev" @click="date = shiftJstDate(date, -1)">前の日</button>
           <input :value="date" type="date" class="rounded border px-2 py-1" :disabled="!!busy" data-testid="sheet-date" @change="setDate(($event.target as HTMLInputElement).value)">
           <button class="px-2 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-next" @click="date = shiftJstDate(date, 1)">次の日</button>
-          <button class="px-4 py-1.5 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="!!busy || !sources.length" data-testid="sheet-check" @click="check(false)">照合</button>
+          <button class="px-4 py-1.5 rounded border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="!!busy || !(sources.length || vehicleOrder)" data-testid="sheet-check" @click="check(false)">照合</button>
           <span class="inline-flex items-center gap-1">
             <input :value="importDate" type="date" class="rounded border px-2 py-1" :max="jstTodayDate()" :disabled="importing" data-testid="sheet-operations-import-date" @change="setImportDate($event.target as HTMLInputElement)">
             <button class="px-3 py-1.5 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="importing" data-testid="sheet-operations-import" @click="importOperationsOfDay">{{ jstMonthDay(importDate) }} に読んだ運行を取り込む</button>
@@ -752,7 +784,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   <td class="py-2 px-2" :rowspan="hasTimeline(s, r, inserted) ? 2 : 1">
                     <div class="whitespace-pre-line">{{ r.vehicle }}</div>
                     <!-- 1 つの行に始業が終業より遅い組み合わせを並べないよう、余った運行は Excel と同じく行を足して出す -->
-                    <div v-if="inserted" class="text-xs text-amber-700 whitespace-nowrap" data-testid="sheet-row-inserted">次の運行 (Excel では行を足して入れます)</div>
+                    <div v-if="inserted" class="text-xs text-amber-700 whitespace-nowrap" data-testid="sheet-row-inserted">{{ shownOrder ? '次の運行' : '次の運行 (Excel では行を足して入れます)' }}</div>
                     <!-- 日報 (運行) と動態は札で見分ける。動態のまとまりは左の縦線の中に -->
                     <div v-for="o in inserted ? [] : dayOperations.get(r.key)" :key="`${o.unko_no}-${o.crew_role}`" class="text-xs text-gray-500 whitespace-nowrap" data-testid="sheet-row-operation">
                       <span class="rounded border px-1 text-[10px] text-gray-600" data-testid="sheet-row-operation-badge">日報</span> {{ operationLabel(o) }}

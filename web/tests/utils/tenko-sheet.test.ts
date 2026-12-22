@@ -7,6 +7,7 @@ import { fakeBook, fakeCall, fakeFile, fakeFolder, onVehicle, type FakeSheet } f
 import {
   addPrefecturePlace, addSources, dtakoVehicleKey, dtakoWallClockMs, isEmptyOperation, loadManagerSetting, saveManagerSetting, surname, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay,
   openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey, splitOperations, rowOperations,
+  loadVehicleOrder, saveVehicleOrder, sheetsOfOrder, vehicleOrderOf,
   type TenkoSource, type TimedEntry,
 } from '~/utils/tenko-sheet'
 
@@ -22,6 +23,22 @@ describe('車番', () => {
   })
   it.each([['架空100か1234', '1234'], ['架空100か12-34', '1234'], ['架空100か・・12', '12'], ['架空１００か００１２', '12'], ['架空', ''], ['', '']])('デジタコの %j は末尾の数字 %j', (name, key) => {
     expect(dtakoVehicleKey(name)).toBe(key)
+  })
+})
+
+describe('覚えた車番の並び', () => {
+  it('★ 同じ車番は最初の行の所に 1 つ。IndexedDB に覚え、null で忘れる。シートの名前の日付は除く', async () => {
+    globalThis.indexedDB = new IDBFactory()
+    expect(await loadVehicleOrder()).toBeNull()
+    const book = open([{ name: '㈱26.12.1', rows: [[56, '架空 太郎', '運行'], [1234], ['５６'], ['予備']] }, { name: '26.1201 支店', rows: [[78]] }, { name: '26.12.1(2)' }])
+    await saveVehicleOrder(vehicleOrderOf(readTenkoSheets(book, DAY), DAY))
+    const order = (await loadVehicleOrder())!
+    const common = { book: '架空.xlsx', company: '架空運輸 点呼記録簿' }
+    expect(order).toEqual({ date: DAY, sheets: [{ ...common, name: '(株)', keys: ['56', '1234'] }, { ...common, name: '支店', keys: ['78'] }] })
+    const shown = sheetsOfOrder(order)
+    expect(shown.map(d => [d.book.name, d.sheets.map(s => s.rows.map(r => r.key))])).toEqual([['架空.xlsx', [['56', '1234'], ['78']]]])
+    await saveVehicleOrder(null)
+    expect(await loadVehicleOrder()).toBeNull()
   })
 })
 
