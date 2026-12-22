@@ -2615,6 +2615,15 @@ export async function listVehicleLogs(vehicleCd: string, date: string): Promise<
   return request<DtakoVehicleLog[]>(`/api/dtako-logs/by-date-range?${q}`, {}, 'manager-device')
 }
 
+/**
+ * 日本時間の `date` の動態のうち、`since` (前の応答の `until`) より後にサーバーへ入った行だけ (車は `vehicleCds`)。`since` が無ければ `until` だけ。
+ * `until` は、その日の行がサーバーの表に無ければ null。手元の分への継ぎ足しに使う (`~/utils/vehicle-log-cache`。Refs ippoan/alc-app#1214)
+ */
+export async function listAddedVehicleLogs(date: string, since: number | undefined, vehicleCds: readonly string[]): Promise<{ until: number | null, rows: DtakoVehicleLog[] }> {
+  const q = new URLSearchParams({ date, ...(since === undefined ? {} : { since: String(since), vehicle_cds: vehicleCds.join(',') }) })
+  return request(`/api/dtako-logs/added?${q}`, {}, 'manager-device')
+}
+
 /** 全車の現在地 (車番から車の CD を引くのに使う)。鍵は運行の一覧と同じ席の鍵 */
 export async function listCurrentVehicles(): Promise<DtakoCurrentVehicle[]> {
   return request<DtakoCurrentVehicle[]>('/api/dtako-logs/current', {}, 'manager-device')

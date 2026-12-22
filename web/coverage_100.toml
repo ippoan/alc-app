@@ -681,6 +681,11 @@ branches = true
 path = "app/utils/tenko-sheet.ts"
 branches = true
 
+# デジタコの動態をブラウザに置き、足された分だけを継ぎ足す
+[[files]]
+path = "app/utils/vehicle-log-cache.ts"
+branches = true
+
 # 点呼簿の車の 1 日の帯グラフの位置
 [[files]]
 path = "app/utils/tenko-timeline.ts"
