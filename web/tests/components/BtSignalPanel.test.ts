@@ -9,7 +9,7 @@ mockNuxtImport('useBtSignal', () => (address: () => string) => {
   return s
 })
 const id = (name: string) => `[data-testid="bt-signal${name}"]`
-const row = (n: number, over: object) => ({ id: n, at: Date.UTC(2030, 0, 1, 0, 0, n), place: '', kind: 'received', reachable: true, strength: null, message: null, ...over })
+const row = (n: number, over: object) => ({ id: n, at: Date.UTC(2030, 0, 1, 0, 0, n), place: '', kind: 'received', reachable: true, strength: null, screenOn: null, message: null, ...over })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -42,7 +42,9 @@ describe('BtSignalPanel', () => {
 
   it('★ いまの強さを大きく出し、結果の分け方を履歴の 1 行ずつに出す', async () => {
     s.rows.value = [
-      row(4, { place: '机', strength: { median: -61.5, min: -71, max: -50, count: 4 } }),
+      row(6, { place: '机', screenOn: true, strength: { median: -61.5, min: -71, max: -50, count: 4 } }),
+      row(5, { screenOn: false, strength: { median: -60, min: -60, max: -60, count: 1 } }),
+      row(4, { strength: { median: -60, min: -60, max: -60, count: 1 } }),
       row(3, { kind: 'silent' }),
       row(2, { kind: 'unreachable', reachable: false }),
       row(1, { kind: 'error', reachable: null, message: 'Bluetooth がオフです' }),
@@ -51,12 +53,14 @@ describe('BtSignalPanel', () => {
     expect(w.find(id('-latest')).text()).toContain('-61.5 dBm')
     const cells = w.findAll(id('-row')).map(r => r.findAll('td').map(c => c.text()))
     expect(cells).toEqual([
-      ['9:00:04', '机', '-61.5', '-71〜-50', '4', 'あり', '受けられた'],
-      ['9:00:03', '', '-', '-', '0', 'あり', '応答したが電波を受けられない (アプリが古いか、携帯の許可が無い)'],
-      ['9:00:02', '', '-', '-', '0', 'なし', '呼び出しに応答なし'],
-      ['9:00:01', '', '-', '-', '0', '-', '確かめられませんでした: Bluetooth がオフです'],
+      ['9:00:06', '机', '-61.5', '-71〜-50', '4', 'あり', 'オン', '受けられた'],
+      ['9:00:05', '', '-60', '-60〜-60', '1', 'あり', 'オフ', '受けられた'],
+      ['9:00:04', '', '-60', '-60〜-60', '1', 'あり', '—', '受けられた'],
+      ['9:00:03', '', '-', '-', '0', 'あり', '—', '応答したが電波を受けられない (アプリが古いか、携帯の許可が無い)'],
+      ['9:00:02', '', '-', '-', '0', 'なし', '—', '呼び出しに応答なし'],
+      ['9:00:01', '', '-', '-', '0', '-', '—', '確かめられませんでした: Bluetooth がオフです'],
     ])
-    s.rows.value = s.rows.value.slice(2)
+    s.rows.value = s.rows.value.slice(4)
     await w.vm.$nextTick()
     expect(w.find(id('-latest')).text()).toBe('呼び出しに応答なし')
     w.unmount()

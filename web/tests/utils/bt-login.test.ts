@@ -184,7 +184,7 @@ describe('bt-login 電波の強さ', () => {
       advert(-60), advert(-50, TARGET.toUpperCase()), advert(-71), advert(-62),
       advert(-1, 'ffffffffffffffff'), advert(-1, TARGET, '414c4351'), { ...advert(-1), data: '414c4350' },
     ] }), ok({ reachable: true }))
-    expect(await measure()).toEqual({ kind: 'received', reachable: true, strength: { median: -61, min: -71, max: -50, count: 4 }, message: null })
+    expect(await measure()).toEqual({ kind: 'received', reachable: true, strength: { median: -61, min: -71, max: -50, count: 4 }, screenOn: null, message: null })
     const calls = askExtension.mock.calls.filter(c => c[0].type === 'ble_ping')
     expect(calls[0]).toEqual([{ type: 'ble_ping', nonce: expect.stringMatching(/^[0-9a-f]{16}$/), seconds: 12 }, 27_000, BT_LOGIN_EXTENSION_ID])
     answers(ok({ responses: [advert(-60), advert(-50), advert(-55)] }), { kind: 'timeout' })
@@ -193,8 +193,27 @@ describe('bt-login 電波の強さ', () => {
     expect(again[0].nonce).not.toBe(calls[0]![0].nonce)
   })
 
+  it('★ 状態の 1 バイトがあれば画面のオン・オフを読む。無い 20 バイト (アプリ 1.4.34 まで) も今までどおり受け、22 バイト以上は受けない', async () => {
+    const withState = (rssi: number, state: string) => ({ ...advert(rssi), data: advert(rssi).data + state })
+    const screenOf = async (...responses: object[]) => {
+      answers(ok({ responses }), ok({ reachable: true }))
+      const { kind, screenOn, strength } = await measure()
+      return [kind, screenOn, strength?.count]
+    }
+    expect(advert(-60).data).toHaveLength(40)
+    expect(await screenOf(advert(-60), advert(-61))).toEqual(['received', null, 2])
+    expect(await screenOf(withState(-60, '01'))).toEqual(['received', true, 1])
+    expect(await screenOf(withState(-60, '00'))).toEqual(['received', false, 1])
+    // 予約の bit は見ない
+    expect(await screenOf(withState(-60, 'FE'))).toEqual(['received', false, 1])
+    // 途中で変わったら最後に受けたもの (強さの順ではない)
+    expect(await screenOf(withState(-50, '00'), withState(-70, '01'))).toEqual(['received', true, 2])
+    expect(await screenOf(withState(-70, '01'), withState(-50, '00'))).toEqual(['received', false, 2])
+    expect(await screenOf(withState(-60, '0100'), withState(-60, '0'))).toEqual(['silent', null, undefined])
+  })
+
   it('★ 受けられなかったときの分け方: 応答なし / 応答したが電波なし / 確かめられない', async () => {
-    const none = { strength: null, message: null }
+    const none = { strength: null, screenOn: null, message: null }
     answers(ok({ responses: [] }), ok({ reachable: false }))
     expect(await measure()).toEqual({ ...none, kind: 'unreachable', reachable: false })
     answers(ok({}), ok({ reachable: true }))

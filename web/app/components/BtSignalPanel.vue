@@ -15,6 +15,7 @@ const KIND_LABELS: Record<Exclude<BtSignalRow['kind'], 'error'>, string> = {
 }
 const result = (row: Pick<BtSignalRow, 'kind' | 'message'>) => row.kind === 'error' ? `確かめられませんでした: ${row.message}` : KIND_LABELS[row.kind]
 const reached = (r: boolean | null) => r === null ? '-' : r ? 'あり' : 'なし'
+const screen = (on: boolean | null) => on === null ? '—' : on ? 'オン' : 'オフ'
 </script>
 
 <template>
@@ -65,6 +66,7 @@ const reached = (r: boolean | null) => r === null ? '-' : r ? 'あり' : 'なし
             <th class="pr-3">最小〜最大</th>
             <th class="pr-3">受けた数</th>
             <th class="pr-3">呼び出しの応答</th>
+            <th class="pr-3">携帯の画面</th>
             <th>結果</th>
           </tr>
         </thead>
@@ -76,6 +78,7 @@ const reached = (r: boolean | null) => r === null ? '-' : r ? 'あり' : 'なし
             <td class="pr-3 whitespace-nowrap">{{ row.strength ? `${row.strength.min}〜${row.strength.max}` : '-' }}</td>
             <td class="pr-3">{{ row.strength?.count ?? 0 }}</td>
             <td class="pr-3">{{ reached(row.reachable) }}</td>
+            <td class="pr-3">{{ screen(row.screenOn) }}</td>
             <td>{{ result(row) }}</td>
           </tr>
         </tbody>
