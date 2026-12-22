@@ -13,7 +13,7 @@ import { fakeBook, fakeCall, fakeFile, onVehicle } from '../helpers/tenko-book'
 
 const h = vi.hoisted(() => ({
   list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn(), employees: vi.fn(), offices: vi.fn(), sessions: vi.fn(), lookup: vi.fn(), mark: vi.fn(), legacy: vi.fn(),
-  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(), ops: vi.fn(), importOps: vi.fn(), logs: vi.fn(), current: vi.fn(), backfill: vi.fn(), order: vi.fn(), storeOrder: vi.fn(), forget: vi.fn(), kept: vi.fn(),
+  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(), ops: vi.fn(), importOps: vi.fn(), logs: vi.fn(), current: vi.fn(), backfill: vi.fn(), cached: vi.fn(), order: vi.fn(), storeOrder: vi.fn(), forget: vi.fn(), kept: vi.fn(),
 }))
 const changes = ref(0)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
@@ -24,7 +24,23 @@ vi.mock('~/utils/legacy-alc-read', () => ({ readLegacyAlc: h.legacy }))
 vi.mock('~/utils/api', async o => ({
   ...await o<object>(), listPhoneCalls: h.list, getEmployees: h.employees, listOfficeShortNames: h.offices, listTenkoSessions: h.sessions, lookupMeasurementMarks: h.lookup, saveMeasurementMark: h.mark, savePhoneCall: h.saveCall, listPhoneCallPositions: h.positions,
   listManagerShortNames: h.managers, saveManagerShortName: h.saveManager, listManagerShifts: h.shifts, getManagerRoster: h.roster, listOperations: h.ops,
-  listVehicleLogs: h.logs, listCurrentVehicles: h.current,
+  listCurrentVehicles: h.current,
+}))
+// 動態の使い回しは `vehicle-log-cache.test.ts` で見る。ここでは車ごとに `h.logs` を読み、手元に在った分は `h.cached`
+vi.mock('~/utils/vehicle-log-cache', () => ({
+  loadVehicleDay: async (day: string, cds: string[], onCached?: (logs: Map<string, unknown>) => void, force = false) => {
+    const cached = force ? new Map() : h.cached()
+    if (cached.size) onCached?.(cached)
+    const read = await Promise.all(cds.map(async (cd) => {
+      try {
+        return [[cd, await h.logs(cd, day)]] as const
+      }
+      catch {
+        return []
+      }
+    }))
+    return new Map(read.flat())
+  },
 }))
 vi.mock('~/utils/operations-import', async o => ({ ...await o<object>(), importOperations: h.importOps }))
 vi.mock('~/utils/vehicle-log-backfill', async o => ({ ...await o<object>(), backfillVehicleLog: h.backfill }))
@@ -100,6 +116,7 @@ describe('TenkoSheetView', () => {
     h.roster.mockResolvedValue(ROSTER)
     h.ops.mockResolvedValue([])
     h.logs.mockResolvedValue([])
+    h.cached.mockReturnValue(new Map())
     h.current.mockResolvedValue([])
     h.managers.mockResolvedValue({ managers: [{ employee_id: 'm1', name: '管理 一郎', short_name: null }, { employee_id: 'm2', name: '監督　花子', short_name: '監' }] })
     w.showDirectoryPicker = vi.fn()
@@ -491,6 +508,42 @@ describe('TenkoSheetView', () => {
       expect(all('sheet-error')).toHaveLength(0)
     })
 
+    it('★ 手元に在った動態を、読み終わる前に出す', async () => {
+      h.current.mockResolvedValue([{ VehicleCD: 1056, VehicleName: '架空100か56' }])
+      const log = (time: string) => ({ VehicleCD: 1056, VehicleName: '架空100か56', DataDateTime: `2026-12-01T${time}:00+09:00`, AllState: '運転' })
+      h.cached.mockReturnValue(new Map([['1056', [log('08:00'), log('09:00')]]]))
+      let done!: (v: unknown) => void
+      h.logs.mockReturnValue(new Promise((resolve) => { done = resolve }))
+      await mount([book])
+      await click('sheet-check')
+      const shown = () => all('sheet-row')[1]!.find('td').text()
+      expect(shown()).toContain('08:00〜09:00')
+      done([log('08:00'), log('10:00')])
+      await flushPromises()
+      expect(shown()).toContain('08:00〜10:00')
+    })
+
+    it('★ 「動態を全部読み直す」は、手元の分を使わずに読み直す。読んでいる間は押せない', async () => {
+      h.current.mockResolvedValue([{ VehicleCD: 1056, VehicleName: '架空100か56' }])
+      const log = (time: string) => ({ VehicleCD: 1056, VehicleName: '架空100か56', DataDateTime: `2026-12-01T${time}:00+09:00`, AllState: '運転' })
+      h.cached.mockReturnValue(new Map([['1056', [log('08:00'), log('09:00')]]]))
+      h.logs.mockResolvedValue([log('08:00'), log('10:00')])
+      await mount([book])
+      expect(all('sheet-logs-reload')).toHaveLength(0)
+      await click('sheet-check')
+      let done!: (v: unknown) => void
+      h.logs.mockReturnValue(new Promise((resolve) => { done = resolve }))
+      await click('sheet-logs-reload')
+      expect(texts('sheet-logs-reload')).toEqual(['動態を読み直しています…'])
+      expect(all('sheet-logs-reload')[0]!.attributes('disabled')).toBeDefined()
+      const shown = () => all('sheet-row')[1]!.find('td').text()
+      expect(shown()).not.toContain('09:00')
+      done([log('08:00'), log('11:00')])
+      await flushPromises()
+      expect(shown()).toContain('08:00〜11:00')
+      expect(texts('sheet-logs-reload')).toEqual(['動態を全部読み直す'])
+    })
+
     it('全車の現在地が要らなければ読まず、読めなければ運行の CD の車だけ出す。日付を変えると読み直す', async () => {
       const opOf = (vehicle: string, cd: string) => ({ unko_no: cd, crew_role: 1, driver_id: 'e1', driver_name: null, vehicle_name: vehicle, vehicle_cd: cd, departure_at: '2026-12-01T07:01:00Z', return_at: '2026-12-01T19:00:00Z', total_distance: null })
       const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[1234], [56]] }, { name: '㈱26.11.30', a3: '46356', rows: [[56], [78]] }]))
@@ -633,35 +686,6 @@ describe('TenkoSheetView', () => {
       await click('sheet-neighbor')
       expect(h.logs).not.toHaveBeenCalled()
       expect([all('tenko-neighbor-strip').length, all('tenko-neighbor-error').length, all('tenko-neighbor-loading').length]).toEqual([1, 0, 0])
-    })
-
-    it('★ 車ごとの読み込みは同時 4 本まで', async () => {
-      const keys = [11, 12, 13, 14, 15, 16]
-      const dayBook = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: keys.map(k => [k]) }]))
-      h.current.mockResolvedValue(keys.map(k => ({ VehicleCD: k, VehicleName: `架空100か${k}` })))
-      const waiting: (() => void)[] = []
-      let running = 0
-      let peak = 0
-      h.logs.mockImplementation(() => {
-        running++
-        peak = Math.max(peak, running)
-        return new Promise((resolve) => {
-          waiting.push(() => {
-            running--
-            resolve(DAY_LOGS)
-          })
-        })
-      })
-      await mount([dayBook])
-      await click('sheet-check')
-      expect(h.logs).toHaveBeenCalledTimes(4)
-      while (waiting.length) {
-        waiting.shift()!()
-        await flushPromises()
-      }
-      expect(h.logs).toHaveBeenCalledTimes(6)
-      expect(peak).toBe(4)
-      expect(all('sheet-row-vehicle-state')).toHaveLength(18)
     })
 
     it('★ 「その日の動態を見る」で、読んだ動態をそのまま (読み直さず) 窓に出し、閉じる。日付を変えると窓も閉じる', async () => {

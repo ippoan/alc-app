@@ -31,7 +31,8 @@
  * - 1 台の運行 (`splitOperations`) が行より多ければ、Excel の写しと同じ分け方 (`rowOperations`) で、その車番の最後の行の下に Excel で挿入する行を出す
  *   (1 つの行に、始業が終業より遅い組み合わせを並べない)
  * - 車番の下 (運行の下) に、その日の動態 (位置のログ。約 10 分ごとに入る) を出す: 動態で取れている範囲と、休息 (目立たせる)・休憩の区間。
- *   運行は帰着してカードを読むまで無いが、動態はその日のうちに在るため。照合したときと日付を変えたときに、車ごとに同時 4 本まで読む。
+ *   運行は帰着してカードを読むまで無いが、動態はその日のうちに在るため。照合したときと日付を変えたときに読む。
+ *   前に読んだ分はブラウザから先に出し、足された分だけを読んで継ぎ足す (`~/utils/vehicle-log-cache`)。
  *   車の CD はその日の運行の CD、無ければ全車の現在地で車番が 1 台だけ一致した車。読めなかった車は出さない。挿入する行には出さない (Refs #1214)
  *   横の「その日の動態を見る」で、読んだ動態をそのまま地図と表の窓 (`VehicleDayTrack`) に出す
  * - 車ごとに、その日の電話・測定の時刻と動態・日報を 0〜24 時の帯グラフ (`TenkoDayTimeline`) で行の下に出す。
@@ -40,7 +41,7 @@
  *   何も選んでいないときの ↓ は画面のスクロールで、電話・測定が画面に入ったら、そこから選び始める。一番上で ↑ を押すとスクロールに戻る
  */
 import type { DtakoOperation, DtakoVehicleLog, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
-import { getManagerRoster, listCurrentVehicles, listManagerShifts, listOperations, listPhoneCalls, listVehicleLogs, savePhoneCall } from '~/utils/api'
+import { getManagerRoster, listCurrentVehicles, listManagerShifts, listOperations, listPhoneCalls, savePhoneCall } from '~/utils/api'
 import { managerOnDuty, mergeRosters, rosterChunks } from '~/utils/manager-roster'
 import { alcoholText, isMeasure, type MeasureRow } from '~/utils/measure-rows'
 import { callName } from '~/utils/phone-call-nth'
@@ -48,11 +49,12 @@ import { canPickConfigDir } from '~/utils/it-server-config'
 import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/utils/jst'
 import { importErrorMessage, importOperations } from '~/utils/operations-import'
 import { backfillErrorMessage, backfillNote, backfillVehicleLog } from '~/utils/vehicle-log-backfill'
+import { loadVehicleDay } from '~/utils/vehicle-log-cache'
 import { saveBytes } from '~/utils/tenko-forms'
 import { neighborStrips } from '~/utils/tenko-timeline'
 import { KIND_KEYS, MOVE_KEYS, scrollToRow } from '~/utils/tenko-mark-keys'
 import {
-  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs, mapLimit, vehicleCdOf, vehicleStateLines, type VehicleStateLine, type VehicleStateLineKind,
+  addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs, vehicleCdOf, vehicleStateLines, type VehicleStateLine, type VehicleStateLineKind,
   loadVehicleMemory, rememberVehicles, forgetVehicles, loadRememberedBooks, sheetsOfMemory, vehicleSheetsOf, type VehicleMemory,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
 } from '~/utils/tenko-sheet'
@@ -64,8 +66,6 @@ const RELOAD_MS = 60_000
 const POSITION_DAYS = 7
 /** 運行は読取日 (帰着の日) で引くので、点呼簿の日付からこの日数後まで読む */
 const OPERATION_DAYS = 14
-/** 動態を同時に読む車の数 */
-const VEHICLE_LOG_CONCURRENCY = 4
 const KINDS: { key: PhoneCallTenkoKind, label: string }[] = [{ key: 'pre', label: '始業' }, { key: 'mid', label: '中間' }, { key: 'post', label: '終業' }]
 
 const supported = ref(true)
@@ -264,8 +264,8 @@ const dayTrack = shallowRef<DtakoVehicleLog[] | null>(null)
 let vehicleStateSeq = 0
 /** 動態を読み終えた車番 */
 let vehicleLoaded = new Set<string>()
-/** 出している点呼簿の行の車ごとに、その日の動態を読む。運行 (`loadOperations`) を読んだ後に呼ぶ。`more` なら、読み終えた車はそのままにして残りだけ */
-async function loadVehicleStates(more = false) {
+/** 出している点呼簿の行の車ごとに、その日の動態を読む。運行 (`loadOperations`) を読んだ後に呼ぶ。`more` なら、読み終えた車はそのままにして残りだけ。`force` なら、ブラウザに置いた分を使わずに全部読み直す */
+async function loadVehicleStates({ more = false, force = false } = {}) {
   const mine = ++vehicleStateSeq
   const day = date.value
   if (!more) {
@@ -276,15 +276,29 @@ async function loadVehicleStates(more = false) {
   const keys = [...new Set(shownDays.value.flatMap(d => d.sheets).flatMap(s => s.rows.map(r => r.key)))].filter(key => !vehicleLoaded.has(key))
   const ops = dayOperations.value
   const current = keys.some(k => !vehicleCdOf(ops.get(k), k, [])) ? await listCurrentVehicles().catch(() => []) : []
-  const states = await mapLimit(keys, VEHICLE_LOG_CONCURRENCY, async (key) => {
+  const cds = new Map(keys.flatMap((key) => {
     const cd = vehicleCdOf(ops.get(key), key, current)
-    const logs = cd ? await listVehicleLogs(cd, day).catch(() => []) : []
-    return [key, cd, { logs, lines: vehicleStateLines(logs) }] as const
-  })
-  if (mine !== vehicleStateSeq) return
-  for (const key of keys) vehicleLoaded.add(key)
-  vehicleCds.value = new Map([...vehicleCds.value, ...states.flatMap(([key, cd]) => cd ? [[key, cd] as const] : [])])
-  vehicleStates.value = new Map([...vehicleStates.value, ...states.flatMap(([key, , v]) => v.lines.length ? [[key, v] as const] : [])])
+    return cd ? [[key, cd] as const] : []
+  }))
+  const show = (logsByCd: ReadonlyMap<string, DtakoVehicleLog[]>) => {
+    if (mine !== vehicleStateSeq) return
+    vehicleCds.value = new Map([...vehicleCds.value, ...cds])
+    vehicleStates.value = new Map([...vehicleStates.value, ...[...cds].flatMap(([key, cd]) => {
+      const logs = logsByCd.get(cd) ?? []
+      const lines = vehicleStateLines(logs)
+      return lines.length ? [[key, { logs, lines }] as const] : []
+    })])
+  }
+  show(await loadVehicleDay(day, [...new Set(cds.values())], show, force))
+  if (mine === vehicleStateSeq) for (const key of keys) vehicleLoaded.add(key)
+}
+
+/** 動態を全部読み直している */
+const reloadingLogs = ref(false)
+async function reloadAllLogs() {
+  reloadingLogs.value = true
+  await loadVehicleStates({ force: true })
+  reloadingLogs.value = false
 }
 
 // --- 動態を取り直す ---
@@ -302,7 +316,7 @@ function setBackfillNote(key: string, note: { text: string, tone: 'ok' | 'warn' 
 }
 /** 車番 `key` の 1 台だけ、動態を読み直す (読めなければ前のまま) */
 async function reloadVehicleState(key: string, cd: string, day: string) {
-  const logs = await listVehicleLogs(cd, day).catch(() => null)
+  const logs = (await loadVehicleDay(day, [cd])).get(cd)
   if (!logs || day !== date.value) return
   const lines = vehicleStateLines(logs)
   const next = new Map(vehicleStates.value)
@@ -425,7 +439,7 @@ const tabs = computed(() => sources.value.filter(s => days.value.some(d => d.own
 /** 読み直さずに、出す登録を切り替える (null なら全部) */
 function showOnly(source: TenkoSource | null) {
   only.value = source
-  void loadVehicleStates(true)
+  void loadVehicleStates({ more: true })
 }
 /** その日の点呼簿に載せる電話・測定 (印は全部の、元の 1 件) */
 const entries = computed(() => [...calls.value, ...measureRows.value].filter(c => sheetDateOf(c) === date.value))
@@ -584,7 +598,10 @@ function neighborsOf(key: string, step: number) {
 /** 前後の日の、車番 `key` の車の動態。車の CD が決まらなければ空 */
 async function loadNeighborLogs(key: string, day: string): Promise<DtakoVehicleLog[]> {
   const cd = vehicleCds.value.get(key) ?? vehicleCdOf(operationsOfDay(operations.value, day).get(key), key, await listCurrentVehicles().catch(() => []))
-  return cd ? listVehicleLogs(cd, day) : []
+  if (!cd) return []
+  const logs = (await loadVehicleDay(day, [cd])).get(cd)
+  if (!logs) throw new Error('動態を読めませんでした')
+  return logs
 }
 
 // --- 電話・測定を選んで、キーで印を付ける・位置の地図を開く ---
@@ -794,7 +811,8 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
             :class="only === t ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white hover:bg-gray-50'" :aria-pressed="only === t" :disabled="!!busy" data-testid="sheet-tab" @click="showOnly(t)"
           >{{ t ? t.name.replace(/\.xlsx$/i, '') : '全部' }}</button>
         </template>
-        <button type="button" class="ml-auto rounded border bg-white px-3 py-1 hover:bg-gray-50" data-testid="sheet-graph-toggle" @click="toggleGraph">{{ graphHidden ? 'グラフを出す' : 'グラフを消す' }}</button>
+        <button type="button" class="ml-auto rounded border bg-white px-3 py-1 hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy || reloadingLogs" title="この PC に置いた動態を使わずに、この日の全部の車の動態をサーバーから読み直します" data-testid="sheet-logs-reload" @click="reloadAllLogs">{{ reloadingLogs ? '動態を読み直しています…' : '動態を全部読み直す' }}</button>
+        <button type="button" class="rounded border bg-white px-3 py-1 hover:bg-gray-50" data-testid="sheet-graph-toggle" @click="toggleGraph">{{ graphHidden ? 'グラフを出す' : 'グラフを消す' }}</button>
       </div>
       <p v-if="operationsError" class="text-sm text-amber-700" data-testid="sheet-operations-error">運行を読めなかったので、デジタコの位置で振っています。</p>
       <p v-if="noPosition" class="text-sm text-amber-700" data-testid="sheet-no-position">{{ POSITION_DAYS }} 日より前の電話と測定は車両が分からないので、表に入らず下の一覧に出ます。</p>
