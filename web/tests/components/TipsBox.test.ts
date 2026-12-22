@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { h } from 'vue'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import TipsBox from '~/components/TipsBox.vue'
 
 describe('TipsBox', () => {
-  const mount = (since?: string, title = '使い方') => mountSuspended(TipsBox, { props: { title, since }, slots: { default: () => '押します' } })
+  const mount = (since?: string, title = '使い方') =>
+    mountSuspended(TipsBox, { props: { title, since }, slots: { default: () => h('button', '取り込む'), tips: () => '押します' } })
   const isNew = async (since?: string, title?: string) => (await mount(since, title)).find('[data-testid="tips-new"]').exists()
   beforeEach(() => {
     localStorage.clear()
@@ -14,14 +16,15 @@ describe('TipsBox', () => {
     localStorage.clear()
   })
 
-  it('初めは閉じていて、見出しと中身を出す。公開日が無ければ「新機能」は出さない', async () => {
+  it('ボタンと、マウスを乗せると出る説明を出す。公開日が無ければ「NEW」は付けない', async () => {
     const c = await mount()
-    expect(c.find('details').attributes('open')).toBeUndefined()
-    expect(c.find('summary').text().replace(/\s+/g, ' ')).toBe('Tips使い方')
-    expect(c.find('details > div').text()).toBe('押します')
+    expect(c.find('button').text()).toBe('取り込む')
+    expect(c.find('[data-testid="tips-body"]').classes()).toEqual(expect.arrayContaining(['hidden', 'group-hover/tips:block']))
+    expect(c.find('[data-testid="tips-body"]').text()).toBe('使い方押します')
+    expect(c.findAll('[data-testid="tips-new"], [data-testid="tips-new-hide"]')).toHaveLength(0)
   })
 
-  it('★ 「新機能」は公開日から 7 日で消える (日本時間の日付で)', async () => {
+  it('★ 「NEW」は公開日から 7 日で消える (日本時間の日付で)', async () => {
     expect(await isNew('2026-12-22')).toBe(true)
     vi.setSystemTime(new Date('2026-12-28T14:59:59Z'))
     expect(await isNew('2026-12-22')).toBe(true)
@@ -29,12 +32,10 @@ describe('TipsBox', () => {
     expect(await isNew('2026-12-22')).toBe(false)
   })
 
-  it('★ 「×」で消すと開き直しても出ない。説明は開かず、ほかの Tips と次の公開日の印は残る', async () => {
+  it('★ 「NEW の印を消す」を押すと開き直しても出ない。説明は残り、ほかの Tips と次の公開日の印は残る', async () => {
     const c = await mount('2026-12-22')
-    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
-    c.find('[data-testid="tips-new-hide"]').element.dispatchEvent(click)
-    await c.vm.$nextTick()
-    expect(click.defaultPrevented).toBe(true)
+    await c.find('[data-testid="tips-new-hide"]').trigger('click')
+    expect(c.find('[data-testid="tips-body"]').text()).toBe('使い方押します')
     expect(c.find('[data-testid="tips-new"]').exists()).toBe(false)
     expect(await isNew('2026-12-22')).toBe(false)
     expect(await isNew('2026-12-22', '別の使い方')).toBe(true)

@@ -693,16 +693,18 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
         <div class="flex flex-wrap gap-2">
           <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-add-file" @click="add(pickSheetFiles)">ファイルを足す</button>
           <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-add-dir" @click="add(pickSheetDir)">フォルダを足す</button>
-          <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy || !sources.length" title="Excel の車番の並びと中身を、この PC のブラウザが覚えます" data-testid="sheet-vehicles-import" @click="importVehicles">{{ jstMonthDay(date) }} の車番を取り込む</button>
+          <TipsBox title="車番を取り込む" since="2026-12-22">
+            <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy || !sources.length" data-testid="sheet-vehicles-import" @click="importVehicles">{{ jstMonthDay(date) }} の車番を取り込む</button>
+            <template #tips>
+              <ol>
+                <li>「{{ jstMonthDay(date) }} の車番を取り込む」を押します。日付は、下で選んでいる点呼簿の日付です。</li>
+                <li>その日のシートから車番の行の順番を、いっしょに Excel の中身も、この PC に覚えます。同じ車番が 2 行あれば、最初の行の位置に 1 行で覚えます。</li>
+                <li>次からは、この画面を開くだけで、覚えた順番で点呼の表が下に出ます。Excel は読みません。ほかの日付でも同じ順番です。</li>
+              </ol>
+              <p>「照合してダウンロード」は、覚えた Excel から作ります。ファイルは要りません。元の Excel を直したら、もう一度取り込んでください。取り込むまで、直した所は入りません。</p>
+            </template>
+          </TipsBox>
         </div>
-        <TipsBox title="車番を取り込む" since="2026-12-22" data-testid="sheet-vehicles-tips">
-          <ol>
-            <li>「{{ jstMonthDay(date) }} の車番を取り込む」を押します。日付は、下で選んでいる点呼簿の日付です。</li>
-            <li>その日のシートから車番の行の順番を、いっしょに Excel の中身も、この PC に覚えます。同じ車番が 2 行あれば、最初の行の位置に 1 行で覚えます。</li>
-            <li>次からは、この画面を開くだけで、覚えた順番で点呼の表が下に出ます。Excel は読みません。ほかの日付でも同じ順番です。</li>
-          </ol>
-          <p>「照合してダウンロード」は、覚えた Excel から作ります。ファイルは要りません。元の Excel を直したら、もう一度取り込んでください。取り込むまで、直した所は入りません。</p>
-        </TipsBox>
         <p v-if="vehicleOrder" class="text-xs text-gray-600" data-testid="sheet-vehicles">
           {{ jstMonthDay(vehicleOrder.date) }} のシートの車番の並びを覚えています ({{ [...vehicleCounts].map(([name, n]) => `${name}: ${n} 台`).join('、') }})。この画面を開くと、Excel を読まずに、この並びで点呼の表を出します。
           <span v-if="vehicleOrder.excelAt" data-testid="sheet-remembered-at">ダウンロードは、{{ jstMonthDay(jstTodayDate(new Date(vehicleOrder.excelAt))) }} {{ callTime({ started_at: vehicleOrder.excelAt }) }} に取り込んだ Excel から作ります。</span>

@@ -165,7 +165,7 @@ describe('TenkoSheetView', () => {
     await mount([twice], calls)
     expect(all('sheet-vehicles')).toHaveLength(0)
     expect(texts('sheet-vehicles-import')).toEqual(['12/1 の車番を取り込む'])
-    expect(texts('sheet-vehicles-tips')[0]).toContain('「12/1 の車番を取り込む」を押します')
+    expect(texts('tips-body')[0]).toContain('「12/1 の車番を取り込む」を押します')
     await click('sheet-vehicles-import')
     // 取り込んだら、そのまま表が出る
     expect(all('sheet-row')).toHaveLength(4)

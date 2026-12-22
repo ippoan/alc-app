@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /**
- * 画面の部品のそばに置く、使い方の説明 (Tips)。ふだんは見出しだけを出し、押すと中身 (slot) が開く。
- * 中身の `<ol>`・`<ul>` には番号・点が付く。
+ * ボタンなど (既定の slot) にマウスを乗せると出る説明 (slot `tips`)。キーで移ったときも出る。
+ * 説明の `<ol>`・`<ul>` には番号・点が付く。中の部品が押せない (disabled) ときも出る。
  *
- * `since` (公開日 YYYY-MM-DD、日本時間) を渡すと「新機能」の印を出す。印は公開日から 7 日で自動で消え、
- * その前でも「×」で消せる (見出しと公開日ごとに、この PC のブラウザが覚える)。説明は印が消えても残る
+ * `since` (公開日 YYYY-MM-DD、日本時間) を渡すと、角に「NEW」の印を付ける。印は公開日から 7 日で自動で消え、
+ * その前でも説明の中のボタンで消せる (見出しと公開日ごとに、この PC のブラウザが覚える)。説明は印が消えても出る
  */
 import { jstTodayDate, shiftJstDate } from '~/utils/jst'
 
@@ -23,14 +23,16 @@ function hideNew() {
 </script>
 
 <template>
-  <details class="text-xs text-gray-600" data-testid="tips">
-    <summary class="w-fit cursor-pointer rounded text-blue-700">
-      <span class="mr-1 rounded bg-blue-50 px-1.5 py-0.5 font-medium">Tips</span>{{ title }}
-      <!-- 見出しの中のボタンなので、押しても説明を開け閉めしない -->
-      <span v-if="isNew" class="ml-1 inline-flex items-center rounded bg-red-600 pl-1.5 font-medium text-white" data-testid="tips-new">新機能<button type="button" class="px-1.5 py-0.5 hover:bg-red-700" aria-label="新機能の表示を消す" title="新機能の表示を消す" data-testid="tips-new-hide" @click.prevent="hideNew">×</button></span>
-    </summary>
-    <div class="mt-1 space-y-1 rounded bg-blue-50/50 p-2 [&_ol]:list-decimal [&_ol]:space-y-0.5 [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:space-y-0.5 [&_ul]:pl-5">
-      <slot />
+  <div class="group/tips relative inline-flex" data-testid="tips">
+    <slot />
+    <span v-if="isNew" class="pointer-events-none absolute -right-2 -top-2 rounded-full bg-red-600 px-1.5 text-[10px] font-bold leading-4 text-white" data-testid="tips-new">NEW</span>
+    <!-- すき間を空けると、説明へマウスを移す間に閉じるので、余白 (pt) で離す -->
+    <div class="absolute left-0 top-full z-30 hidden w-96 max-w-[90vw] pt-1 group-hover/tips:block group-has-[:focus-visible]/tips:block" data-testid="tips-body">
+      <div class="space-y-1 rounded-lg border bg-white p-3 text-xs text-gray-700 shadow-lg [&_ol]:list-decimal [&_ol]:space-y-0.5 [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:space-y-0.5 [&_ul]:pl-5">
+        <p class="font-medium text-gray-800">{{ title }}</p>
+        <slot name="tips" />
+        <button v-if="isNew" type="button" class="rounded border px-2 py-0.5 text-gray-600 hover:bg-gray-50" data-testid="tips-new-hide" @click="hideNew">NEW の印を消す</button>
+      </div>
     </div>
-  </details>
+  </div>
 </template>
