@@ -8,7 +8,7 @@ const iso = (at: string) => new Date(`2026-12-${at}:00+09:00`).toISOString()
 const log = (at: string, AllState: string) => ({ DataDateTime: iso(at), AllState }) as DtakoVehicleLog
 const call = (id: string, at: string, extra: object = {}) => fakeCall(id, iso(at), { tenko_kinds: [], ...extra })
 const legacy = { source: 'legacy' as never }
-const kinds = (entries: Parameters<typeof autoTenkoKinds>[0], logs = DAY, now = Date.parse(iso('21T06:25'))) => Object.fromEntries(autoTenkoKinds(entries, logs, now))
+const kinds = (entries: Parameters<typeof autoTenkoKinds>[0], logs = DAY, now = Date.parse(iso('21T06:25'))) => Object.fromEntries(autoTenkoKinds(entries, logs, now).kinds)
 
 /** 前の日から休息 → 7:00 運転 → 積み → 途中の休憩 → 運転 → 17:00 停車 → 休憩 → 20:00 休息 → 次の日 6:00 運転 */
 const DAY = everyTenMinutes([
@@ -72,5 +72,17 @@ describe('autoTenkoKinds', () => {
     expect(kinds([call('h', '20T17:10', hand('post')), call('a', '20T17:30'), call('b', '21T05:30')])).toEqual({ a: null, b: 'pre' })
     expect(kinds([call('a', '20T08:00'), call('h', '20T09:30', hand('mid')), call('b', '20T11:30')])).toEqual({ a: null, b: 'mid' })
     expect(kinds([call('a', '20T17:10', { tenko_kinds: ['mid'], tenko_auto: true }), call('s', '20T18:00', hand('skip'))])).toEqual({ a: 'post' })
+  })
+
+  it('★ 付けなかった物の理由を返す。付けた物・人の印・新しい検知器には無い', () => {
+    const why = (entries: Parameters<typeof autoTenkoKinds>[0], logs = DAY, now = Date.parse(iso('21T06:25'))) => Object.fromEntries(autoTenkoKinds(entries, logs, now).reasons)
+    expect(why([call('a', '20T06:00'), call('b', '20T06:30'), call('m', '20T10:30', legacy), call('far', '20T22:30'), call('s', '20T22:30', { source: 'session' })])).toEqual({
+      a: '同じ運行の始業は、別の電話・測定に付けました', m: '運行の途中の測定です', far: '運行の前後 4 時間より離れています',
+    })
+    expect(why([call('h', '20T17:10', { tenko_kinds: ['post'] }), call('a', '20T17:30'), call('c', '20T08:00'), call('n', '20T09:30', { tenko_kinds: ['mid'] })])).toEqual({
+      a: '同じ運行に、手で付けた終業があります', c: 'この後に、手で付けた中間があります',
+    })
+    expect(why([call('a', '20T07:31')], [log('20T07:00', '運転')], Date.parse(iso('20T07:35')))).toEqual({ a: 'その後の車の動きが、まだ届いていません' })
+    expect(why([call('a', '20T07:31')], [])).toEqual({ a: '前後の日に、この車の運行がありません' })
   })
 })
