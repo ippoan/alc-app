@@ -104,6 +104,7 @@ export const NORMAL_TENKO_METHOD = '通常点呼'
  * - `remote_punch` = 別の端末の打刻の案内から始めた (今は作らない。過去の記録の表示にだけ残す)
  * - `nfc_card` = この端末で免許証でないカードを読んだ
  * - `manual` = 社員番号の手入力
+ * - `phone` = 机に置いた本人の携帯 (携帯で点呼。Refs ippoan/alc-app#1237)
  */
 export const IDENTITY_METHOD = {
   LICENSE: 'license',
@@ -111,6 +112,7 @@ export const IDENTITY_METHOD = {
   REMOTE_PUNCH: 'remote_punch',
   NFC_CARD: 'nfc_card',
   MANUAL: 'manual',
+  PHONE: 'phone',
 } as const
 export type IdentityMethod = (typeof IDENTITY_METHOD)[keyof typeof IDENTITY_METHOD]
 
@@ -121,6 +123,7 @@ const IDENTITY_METHOD_LABEL: Record<IdentityMethod, string> = {
   remote_punch: '社員証 (別の端末で打刻)',
   nfc_card: 'カード',
   manual: '手入力',
+  phone: '携帯',
 }
 
 /** 本人確認の方法の表示の文。値が無い・知らない値は null (呼び手は行ごと出さない) */

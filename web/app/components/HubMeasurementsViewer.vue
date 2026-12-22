@@ -25,7 +25,7 @@ import { isTenkoAborted } from '~/utils/tenko-status'
 import { tenkoPhase, tenkoPhaseLabel } from '~/utils/tenko-phase'
 import { jstTodayDate } from '~/utils/jst'
 import { uniqueTenkoLocation } from '~/utils/tenko-location'
-import { IDENTITY_METHOD, IT_TENKO_METHOD, NORMAL_TENKO_METHOD } from '~/utils/it-tenko'
+import { IDENTITY_METHOD, identityMethodLabel, IT_TENKO_METHOD, NORMAL_TENKO_METHOD } from '~/utils/it-tenko'
 
 const PAGE_SIZE = 50
 
@@ -1058,6 +1058,8 @@ defineExpose({ refresh: load })
                     {{ formatLicenseDate(row.license.expiry) }}
                     <span class="text-gray-400 text-xs">交付 {{ formatLicenseDate(row.license.issue) }}</span>
                   </template>
+                  <!-- 免許証の代わりに本人の携帯で始めた点呼 (Refs ippoan/alc-app#1237) -->
+                  <span v-else-if="row.session?.identity_method === IDENTITY_METHOD.PHONE" data-testid="hub-identity-phone">{{ identityMethodLabel(IDENTITY_METHOD.PHONE) }}で点呼</span>
                   <span v-else class="text-gray-400">—</span>
                 </td>
                 <td class="px-2 py-2 whitespace-nowrap">

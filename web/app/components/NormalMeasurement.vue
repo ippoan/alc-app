@@ -7,6 +7,7 @@ import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMes
 import { evtArg } from '~/composables/useCoreS3Serial'
 import { deviceSendsPunch } from '~/utils/device-line'
 import type { PunchCardKind } from '~/utils/card-kind'
+import { loadPhoneTenkoSettings, phoneTenkoDeskMin } from '~/utils/phone-tenko'
 import { IDENTITY_METHOD, IT_TENKO_ALLOW_IC_CARD, IT_TENKO_METHOD, type IdentityMethod } from '~/utils/it-tenko'
 
 const { isDemoMode: isDemoModeFromUrl } = useDemoMode()
@@ -59,7 +60,7 @@ const IT_LICENSE_ONLY_MESSAGE = 'IT点呼は免許証で本人確認してくだ
 /** 何も押されないまま通常点呼として確定するまでの秒数 */
 const IT_OFFER_TIMEOUT_S = 30
 /**
- * 今回の本人確認の方法。入口 (免許証 / 免許証でないカード / 機体で読んだ社員証 / 手入力) が 1 つ入れ、
+ * 今回の本人確認の方法。入口 (免許証 / 免許証でないカード / 機体で読んだ社員証 / 手入力 / 携帯) が 1 つ入れ、
  * `reset` で消す。読むのは IT点呼 を選べるかの判定と、測定の保存の `identity_method`
  */
 const identityMethod = ref<IdentityMethod | null>(null)
@@ -84,7 +85,7 @@ const itActive = computed(() => itCall !== null && (props.itMode || itChosen.val
 /**
  * IT点呼 を選べる回か。**1 つでも欠けたら確定待ちにせず、今までどおり保存で点呼まで記録する。**
  * 本人確認は運転免許証・社員番号の手入力か、(`IT_TENKO_ALLOW_IC_CARD` のあいだ) この端末に繋いだ機体で読んだ
- * 社員証。別の端末の打刻から始めた回・免許証でないカードでは選べない。
+ * 社員証。別の端末の打刻から始めた回・免許証でないカード・携帯で点呼 (対象外) では選べない。
  * 測定の開始レコードが無い回 (`activeMeasurementId` が null) は保存が端末のキューへ回り、
  * IT点呼 を選んでも成立しないので選べない
  */
@@ -630,7 +631,12 @@ function onManualSubmit() {
   return startManual(() => getEmployeeByCode(input), input)
 }
 
-async function startManual(find: () => Promise<ApiEmployee>, input: string) {
+/** `method` は手入力か、携帯で点呼 (打刻の種別はどちらも手入力) */
+async function startManual(
+  find: () => Promise<Pick<ApiEmployee, 'id' | 'name'> & { nfc_id?: string | null }>,
+  input: string,
+  method: IdentityMethod = IDENTITY_METHOD.MANUAL,
+) {
   if (step.value !== 'nfc' || isIdentifying()) return
   manualError.value = null
   approvalError.value = null
@@ -639,7 +645,7 @@ async function startManual(find: () => Promise<ApiEmployee>, input: string) {
   try {
     const emp = await find()
     await prepareMeasurementFor(emp)
-    identityMethod.value = IDENTITY_METHOD.MANUAL
+    identityMethod.value = method
     // 打刻は手入力として残す。打刻はカードで社員を引くので、その人の免許証 (nfc_id) を名目にして
     // 種別を `manual` にする。免許証が未登録の人は打刻できない
     if (emp.nfc_id) await tryPunch(emp.nfc_id, 'manual')
@@ -650,6 +656,17 @@ async function startManual(find: () => Promise<ApiEmployee>, input: string) {
   } finally {
     identityLookups.value -= 1
   }
+}
+
+/**
+ * 携帯で点呼 (Refs ippoan/alc-app#1237): この端末の「机の上」の基準。使わない端末 (既定)・基準を合わせていない端末・
+ * IT点呼 は null で、部品ごと置かない (拡張にもサーバーにも何も送らない)
+ */
+const phoneDeskMin = props.itMode ? null : phoneTenkoDeskMin(loadPhoneTenkoSettings())
+
+/** 本人の携帯が机の上に在ると確かめられた。カード・手入力の照会が先に始まっていれば、そちらで進む (`startManual` のガード) */
+function onPhonePick(person: { employee_id: string, name: string, nfc_id: string | null }) {
+  return startManual(async () => ({ id: person.employee_id, name: person.name, nfc_id: person.nfc_id }), '', IDENTITY_METHOD.PHONE)
 }
 
 // BLE Medical Gateway
@@ -1174,6 +1191,14 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
          横画面時は display:contents で透過し、既存の3カラム flex (左列/main/below-card) をそのまま保つ -->
     <div :class="landscape ? 'contents' : 'tenko-below-card-area'">
     <main :class="['flex-1', landscape ? 'w-full min-h-0 overflow-y-auto' : 'w-full max-w-md']">
+      <!-- 携帯で点呼。ボタンは nfc の段だけ。段が進んでも、次の人のためにビーコンは出し続ける -->
+      <PhoneTenko
+        v-if="phoneDeskMin !== null && !isDemoMode && isOnline"
+        :desk-min="phoneDeskMin"
+        :ready="step === 'nfc'"
+        @pick="onPhonePick"
+      />
+
       <!-- Step 1: NFC / 手動入力 -->
       <div v-if="step === 'nfc'" class="flex flex-col gap-4">
         <div class="bg-white rounded-2xl p-6 shadow-sm">
