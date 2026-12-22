@@ -79,6 +79,7 @@ describe('TenkoSheetView', () => {
     vi.resetAllMocks()
     vi.useFakeTimers({ now: new Date('2026-12-01T08:00:00Z'), toFake: ['Date', 'setInterval', 'clearInterval'] })
     globalThis.indexedDB = new IDBFactory()
+    localStorage.removeItem('tenko-sheet-graph-hidden')
     legacyPresent.value = false
     h.employees.mockResolvedValue([
       { id: 'e1', code: '9001', name: '架空 太郎', role: ['driver'] }, { id: 'e2', code: '9002', name: '架空 次郎', role: ['driver'] },
@@ -127,29 +128,51 @@ describe('TenkoSheetView', () => {
     expect(texts('sheet-error')).toEqual(['だめ'])
   })
 
-  it('★ 登録ごとの「照合」で、その表と動態だけを出す。ほかの表の車に当たる電話は「当たらなかった」に出さない。「全部の表を出す」・その登録を外す・ふつうの照合で全部に戻る', async () => {
+  it('★ 登録ごとの「照合」とタブで、その表だけを出す。タブは Excel・電話を読み直さず、まだの車の動態だけを読む。ほかの表の車に当たる電話は「当たらなかった」に出さない', async () => {
     const two = fakeFile('別.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[5]] }]))
     h.current.mockResolvedValue([{ VehicleCD: 5, VehicleName: '架空100か5' }, { VehicleCD: 56, VehicleName: '架空100か56' }])
     await mount([book, two], [at('p', '01:00', { ...onVehicle('架空100か56'), tenko_kinds: ['pre'] }), at('q', '02:00', { ...onVehicle('架空100か5'), tenko_kinds: ['pre'] })])
     const tables = () => all('sheet-heading').map(t => t.text().match(/\S+\.xlsx/)![0])
+    const tabs = () => all('sheet-tab').map(t => `${t.text()}${t.attributes('aria-pressed') === 'true' ? '*' : ''}`)
+    const read = () => h.logs.mock.calls.map(([cd]) => cd)
     await click('sheet-check-one', 1)
-    expect(tables()).toEqual(['別.xlsx'])
-    expect(texts('sheet-only')).toEqual(['「別.xlsx」の表だけを出しています 全部の表を出す'])
-    expect(h.logs.mock.calls.map(([cd]) => cd)).toEqual(['5'])
+    expect([tables(), tabs(), read()]).toEqual([['別.xlsx'], ['全部', '架空', '別*'], ['5']])
     expect(all('sheet-rest')).toHaveLength(0)
-    await click('sheet-show-all')
-    expect(tables()).toEqual(['架空.xlsx', '架空.xlsx', '別.xlsx'])
-    expect(h.logs.mock.calls.map(([cd]) => cd).slice(1).sort()).toEqual(['5', '56'])
-    await click('sheet-check-one', 0)
-    expect(tables()).toEqual(['架空.xlsx', '架空.xlsx'])
+    await click('sheet-tab', 1)
+    expect([tables(), tabs(), read()]).toEqual([['架空.xlsx', '架空.xlsx'], ['全部', '架空*', '別'], ['5', '56']])
+    await click('sheet-tab', 0)
+    expect([tables(), read()]).toEqual([['架空.xlsx', '架空.xlsx', '別.xlsx'], ['5', '56']])
+    expect(h.list).toHaveBeenCalledTimes(1)
+    // ふつうの照合は全部。読み直す
+    await click('sheet-tab', 2)
     await click('sheet-check')
-    expect([tables().length, all('sheet-only').length]).toEqual([3, 0])
+    expect([tabs(), h.list.mock.calls.length, read().length]).toEqual([['全部*', '架空', '別'], 2, 4])
     // 絞ったまま別の登録を外しても絞ったまま、その登録を外すと全部に戻る
-    await click('sheet-check-one', 1)
+    await click('sheet-tab', 2)
     await click('sheet-remove', 0)
-    expect(all('sheet-only')).toHaveLength(1)
+    expect(tabs()).toEqual(['全部', '別*'])
     await click('sheet-remove', 0)
-    expect(all('sheet-only')).toHaveLength(0)
+    expect(tabs()).toEqual([])
+  })
+
+  it('★ 「グラフを消す」で全部の行の帯グラフと凡例を消し、開き直しても覚えている。消していても ↓ で選べる', async () => {
+    const calls = [at('p', '01:00', { ...onVehicle('架空100か56'), tenko_kinds: ['pre'] })]
+    const shown = () => [all('sheet-row-timeline').length, all('tenko-timeline-legend').length, texts('sheet-graph-toggle')[0]]
+    await mount([book], calls)
+    await click('sheet-check')
+    expect(shown()).toEqual([1, 2, 'グラフを消す'])
+    await click('sheet-graph-toggle')
+    expect(shown()).toEqual([0, 0, 'グラフを出す'])
+    expect(all('sheet-row')[1]!.find('td').attributes('rowspan')).toBe('1')
+    c.unmount()
+    await mount([book], calls)
+    await click('sheet-check')
+    expect(shown()).toEqual([0, 0, 'グラフを出す'])
+    await all('sheet-tables')[0]!.trigger('keydown', { code: 'ArrowDown' })
+    await flushPromises()
+    expect(all('sheet-marked')[0]!.attributes('data-selected')).toBe('true')
+    await click('sheet-graph-toggle')
+    expect(shown()).toEqual([1, 2, 'グラフを消す'])
   })
 
   it('★ 運行のデータで行を決め、車番の下にその日の運行を出す。運行は照合・日付の変更で読み、60 秒ごとには読まない (Refs #1214)', async () => {
