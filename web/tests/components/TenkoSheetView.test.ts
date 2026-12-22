@@ -270,6 +270,42 @@ describe('TenkoSheetView', () => {
       expect(selected()).toEqual(['12:00', '12:00'])
     })
 
+    it('★ 表の外の ↓ は、電話・測定が画面に入るまではスクロールのまま、入ったら一番上の物から選ぶ。一番上で ↑ を押すとスクロールに戻る', async () => {
+      await mount([book], three())
+      const page = async (init: KeyboardEventInit = {}, target: Element = document.body) => {
+        const e = new KeyboardEvent('keydown', { code: 'ArrowDown', bubbles: true, cancelable: true, ...init })
+        target.dispatchEvent(e)
+        await flushPromises()
+        return e.defaultPrevented
+      }
+      // まだ照合していない
+      expect(await page()).toBe(false)
+      await click('sheet-check')
+      // 1 つ目 (10:00) は画面の上に出ていて、2 つ目 (12:00) から見えている
+      const tops: Record<string, number> = { '1234 a': 5000, '1234 b': 5000, '56 z': 5000 }
+      const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        const top = tops[this.dataset.entry ?? ''] ?? 0
+        return { top, bottom: top + 40, height: 40 } as DOMRect
+      })
+      expect([await page(), selected()]).toEqual([false, []])
+      Object.assign(tops, { '1234 a': -10, '1234 b': 100, '56 z': 300 })
+      for (const init of [{ code: 'ArrowUp' }, { shiftKey: true }, { ctrlKey: true }]) expect(await page(init)).toBe(false)
+      // 日付の欄・この画面の外の部品の ↓ は取らない
+      const outside = document.body.appendChild(document.createElement('button'))
+      expect(await page({}, outside)).toBe(false)
+      outside.remove()
+      expect([await page(), selected()]).toEqual([true, ['12:00', '12:00']])
+      // 続きは表のキー。一番上でさらに ↑ なら選ぶのをやめ、スクロールに任せる
+      await press('ArrowUp')
+      expect(selected()).toEqual(['10:00', '10:00'])
+      expect((await press('ArrowUp')).defaultPrevented).toBe(false)
+      expect(selected()).toEqual([])
+      // 窓を開いている間は取らない
+      await all('sheet-manager-short-open')[0]!.trigger('click')
+      expect(await page()).toBe(false)
+      rect.mockRestore()
+    })
+
     it('★ A で位置の地図を開き、開いている間は表のキーを効かせない。位置の無い電話では開かない', async () => {
       h.positions.mockResolvedValue({ points: [] })
       await mount([book], [...three(), at('n', '04:00', { employee_id: 'e1', position: null })])
