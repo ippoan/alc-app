@@ -55,7 +55,7 @@ import { HEARTBEAT_INTERVAL, OTA_GRACE_SEC, RELOAD_GRACE_SEC } from '~/composabl
 import { requestWhenFree } from '~/utils/serial-request-when-free'
 import { createLineDispatch } from '~/utils/serial-line-dispatch'
 import { devTiming } from '~/utils/dev-timing'
-import { findDeviceLine } from '~/utils/device-line'
+import { findDeviceLine, hasHceCap } from '~/utils/device-line'
 import { onGpsLine } from '~/composables/useGpsFix'
 import { appendDiag } from '~/utils/serialDiagLog'
 import type { DeviceLine } from '~/utils/device-line'
@@ -1172,6 +1172,17 @@ export function useVeinSerial() {
     return true
   }
 
+  /**
+   * 携帯をかざして点呼 (Refs ippoan/alc-app#1250): 携帯に聞くときの値を機体へ渡す (`HCE VALUE <値> <残り秒>`)。
+   * {@link cancelIdentify} と同じく応答は待たない (枠を取らないので、指静脈の照合とぶつからない)。機体は値を持つ間だけ
+   * 携帯に聞き、残り秒が過ぎたら自分で捨てる。送るのは名乗りの `CAPS` に `HCE` がある機体だけ。送ったら true
+   */
+  function sendHceValue(value: string, seconds: number): boolean {
+    if (!held || otaLocked || !hasHceCap(deviceInfo.value)) return false
+    void writeLine(held, `HCE VALUE ${value} ${seconds}`)
+    return true
+  }
+
   // --- ファームの書き込みだけが使う口 (Refs ippoan/alc-app-s3#279, ippoan/alc-app#436) ---
 
   /**
@@ -1378,6 +1389,7 @@ export function useVeinSerial() {
     enroll,
     identify,
     cancelIdentify,
+    sendHceValue,
     identifyKeep,
     verify,
     lastMatch: readonly(lastMatch),

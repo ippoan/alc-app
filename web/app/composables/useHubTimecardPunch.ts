@@ -1,10 +1,14 @@
 import type { UsbHubKind } from '~/composables/useUsbHub'
-import { lookupEmployeeByCard, punchTimecard } from '~/utils/api'
+import { lookupEmployeeByCard, punchTimecard, verifyPhoneTenkoAnswers, type PhoneTenkoPerson } from '~/utils/api'
 import { deviceSendsPunch } from '~/utils/device-line'
 import { usesAdminToken } from '~/utils/token-selection'
 import { failureStatus } from '~/utils/employee-lookup-messages'
 import { evtArg } from '~/composables/useCoreS3Serial'
 import { punchCardKindOf, type PunchCardKind } from '~/utils/card-kind'
+import {
+  isPhoneCard, judgeCompanions, parsePhoneNfcAnswer, rememberPhoneCard, PHONE_NFC_AGAIN_MESSAGE, PHONE_NFC_COMPANION_MS,
+  PHONE_NFC_FAILED_MESSAGE, PHONE_NFC_HOLD_MS, PHONE_NFC_MISMATCH_MESSAGE, PHONE_NFC_VERIFY_MS, type PhoneNfcAnswer,
+} from '~/utils/phone-nfc'
 
 /**
  * USB でつないだ機体 (CoreS3・Vein Station・血圧測定台の ATOM S3) が読んだ IC カードを、
@@ -52,6 +56,19 @@ import { punchCardKindOf, type PunchCardKind } from '~/utils/card-kind'
  *
  * **照会と打刻の body にだけ載せる**。ログ・診断・警告には出さない (社員の ID・氏名も)。
  * 引けなかったときは、黙って倒れると気づけない (Refs ippoan/alc-app#387) ので理由だけを 1 行 warn に残す。
+ *
+ * # 携帯をかざして点呼 (`EVT PHONE`、Refs ippoan/alc-app#1250)
+ *
+ * 設定がオンの端末だけ、機体が受けた携帯の答えを検算し、通ればその人で測定へ進む。**カードと同じ世代に載せる** —
+ * 次の読み取り・別の入口 (`supersede`) が始まれば、古い返事では始めない。
+ *
+ * 携帯の中の Suica も前後して読める (`EVT TIMECARD`)。携帯の答えと一緒に読めたカードは**預かり** ({@link PhoneRun})、
+ * すぐには使わない:
+ * - 検算が 2 秒以内に通った → 携帯の人で始める。預かったカードは台帳で見て、別の人の登録済みなら取り消す。
+ *   同じ人の登録済みなら打刻に使い、未登録なら携帯の中のカードとして覚える
+ * - 落ちた・間に合わない → 預かったカードを今までどおり処理する (測定を始めるのは読んでから 3 秒以内だけ)
+ *
+ * 打刻は、一緒に読めたカードを見きわめてから書く (取り消した回の打刻を残さない)。それまで画面のリロードを止める。
  */
 
 /**
@@ -70,6 +87,56 @@ interface CardRead {
   cardKind: PunchCardKind | undefined
   /** 機体が自分で打刻を送る構成か (`deviceSendsPunch`)。false なら画面が書く */
   deviceSends: boolean
+}
+
+/** 届いたカード 1 枚と、その持ち主の照会 */
+interface CardTask {
+  read: CardRead
+  at: number
+  lookup: Promise<LookupOutcome>
+  /** `lookup` の結果 (まだなら undefined) */
+  result?: LookupOutcome
+  /** この時刻を過ぎたら測定は始めず、打刻だけ書く (検算を待つ間に預かったカード。ふつうは無期限) */
+  startUntil: number
+  /** 別の入口が先に始まった。測定は始めず、打刻だけ書く */
+  superseded: boolean
+  /** もう処理した (検算が落ちても、もう一度は処理しない) */
+  done: boolean
+}
+
+/** かざした携帯 1 回分。検算を始めてから、一緒に読めたカードを見きわめるまで */
+interface PhoneRun {
+  cards: CardTask[]
+  /** 新しいカードを預かるか */
+  open: boolean
+  /** 検算が通ったか。通った後は、別の入口が始まっても捨てない (打刻が残っている) */
+  verified: boolean
+  /** 預かったカードの様子が変わった */
+  check: () => void
+  /** もう待たずに見きわめる (unmount) */
+  finish: () => void
+}
+
+/** 携帯で始めた測定の、後始末の口。別の測定に替わった後に呼んでも、替わった測定には触らない */
+export interface PhoneStart {
+  /** 打刻する。`card` = 同じ人の登録済みカード。無ければ「携帯で点呼」と同じ (その人の免許証を名目に、手入力として) */
+  punch: (card: { cardId: string, cardKind: PunchCardKind | undefined } | null) => Promise<void>
+  /** 測定を取り消して最初の画面へ戻し、理由を出す */
+  abort: (message: string) => void
+}
+
+/** 携帯をかざして点呼の、画面の側の口 (`NormalMeasurement`) */
+export interface PhoneNfcScreen {
+  /** この端末で使うか (設定) */
+  enabled: () => boolean
+  /** 通常点呼の最初の段で、本人確認を待っているか */
+  ready: () => boolean
+  /** カードか携帯の読み取りが始まった (設定に関係なく呼ぶ)。Bluetooth の「携帯で点呼」の途中ならやめる */
+  onRead: () => void
+  /** この人で始める。始められない・本人が「始めますか」に応じなければ null */
+  start: (person: PhoneTenkoPerson) => Promise<PhoneStart | null>
+  /** 最初の画面に案内を出す (「始めますか」を出していれば閉じる) */
+  notice: (message: string) => void
 }
 
 /** 持ち主が引けたカードで測定を始める口。`punchCardId` を渡したら測定に載せて打刻する。始められたかを返す */
@@ -92,6 +159,7 @@ function warnUnresolved(reason: string): void {
 export function useHubTimecardPunch(
   resolveName: (employeeId: string) => string | null,
   startIc: StartIcMeasurement,
+  phone: PhoneNfcScreen,
 ) {
   // USB でつないだ NFC を読める機体ならどれでも受ける (Refs ippoan/alc-app#436)
   const nfc = useUsbHub().nfc
@@ -109,7 +177,13 @@ export function useHubTimecardPunch(
    * 新しい読み取りで世代が替わったときは、その読み取りが持ち直す (オフラインなら下ろす)
    */
   const lookingUp = ref(false)
-  useKioskScreen().declareReloadBlocked(lookingUp)
+  /** 打刻をまだ書いていない携帯の回。測定が始まった後も、書くまではリロードを止める */
+  const phoneRuns = reactive(new Set<PhoneRun>())
+  /** いまカードを預かる携帯の回 */
+  let phoneRun: PhoneRun | null = null
+  /** いちばん新しいカード。携帯の答えより先に Suica が届いた回に、一緒に読めたものとして拾う */
+  let lastCard: CardTask | null = null
+  useKioskScreen().declareReloadBlocked(computed(() => lookingUp.value || phoneRuns.size > 0))
   let unsubscribe: (() => void) | null = null
 
   /**
@@ -139,11 +213,25 @@ export function useHubTimecardPunch(
     if (!read.deviceSends) await punchOnly(read)
   }
 
+  /**
+   * 台帳に無いカードが、覚えてある携帯の中の Suica なら、打刻せずに「もう一度」と案内する。
+   * ★ 必ず台帳を見た後に呼ぶ (後から登録されたカードを取りこぼさない)
+   */
+  async function skipPhoneCard(task: CardTask, gen: number): Promise<boolean> {
+    if (!(await isPhoneCard(task.read.cardId, Date.now()))) return false
+    if (gen === generation) phone.notice(PHONE_NFC_AGAIN_MESSAGE)
+    return true
+  }
+
   /** 手元の写し (カード台帳 + 社員の一覧) で引く。オフライン・照会の失敗のときの倒れ先 */
-  async function resolveFromLocal(read: CardRead): Promise<void> {
+  async function resolveFromLocal(task: CardTask, gen: number): Promise<void> {
+    const { read } = task
     const employeeId = cards.resolve(read.cardId)
     if (!employeeId) {
-      warnUnresolved(cards.isFresh() ? '台帳に無い' : '台帳が古い')
+      const fresh = cards.isFresh()
+      // 古い写しに無いだけなら、登録済みかもしれない。携帯の中のカードと決めつけない
+      if (fresh && phone.enabled() && await skipPhoneCard(task, gen)) return
+      warnUnresolved(fresh ? '台帳に無い' : '台帳が古い')
       return punchUnresolved(read)
     }
     const name = resolveName(employeeId)
@@ -151,7 +239,7 @@ export function useHubTimecardPunch(
       warnUnresolved('名前が無い')
       return punchUnresolved(read)
     }
-    return startFor(read, employeeId, name)
+    return startOwner(task, employeeId, name)
   }
 
   /**
@@ -181,8 +269,14 @@ export function useHubTimecardPunch(
     }
   }
 
-  /** 照会の決着を待って、測定を始める / 打刻だけ書く */
-  async function resolveFromServer(read: CardRead, gen: number): Promise<void> {
+  /** 持ち主が引けた: 測定を始める。別の入口が先に始まった・預かってから時間が経ったカードでは始めず、打刻だけ書く */
+  function startOwner(task: CardTask, employeeId: string, name: string): Promise<void> {
+    if (task.superseded || Date.now() > task.startUntil) return punchUnresolved(task.read)
+    return startFor(task.read, employeeId, name)
+  }
+
+  /** 上限を付けて照会する。`stillWanted` は {@link lookupOnServer} のもの */
+  async function lookupWithin(cardId: string, stillWanted: () => boolean): Promise<LookupOutcome> {
     let timer: ReturnType<typeof setTimeout> | undefined
     let timedOut = false
     const timeout = new Promise<LookupOutcome>((resolve) => {
@@ -193,46 +287,183 @@ export function useHubTimecardPunch(
     })
     // 上限で決着した後に遅れて届いた応答は、ここで誰にも読まれずに捨てられる
     const outcome = await Promise.race([
-      lookupOnServer(read.cardId, () => !timedOut && gen === generation),
+      lookupOnServer(cardId, () => !timedOut && stillWanted()),
       timeout,
     ])
     clearTimeout(timer)
-    // 新しい読み取りが来た / unmount された (`lookingUp` はそちらが持つ)
-    if (gen !== generation) return
-    lookingUp.value = false
+    return outcome
+  }
+
+  /** カードの照会を始める。`stillWanted` = まだ結果を使うか */
+  function lookupTask(read: CardRead, stillWanted: (task: CardTask) => boolean): CardTask {
+    const task: CardTask = { read, at: Date.now(), startUntil: Infinity, superseded: false, done: false, lookup: Promise.resolve({ kind: 'unavailable', reason: 'オフライン' }) }
+    if (navigator.onLine) task.lookup = lookupWithin(read.cardId, () => stillWanted(task))
+    void task.lookup.then((outcome) => { task.result = outcome })
+    return task
+  }
+
+  /** 照会の決着を待って、測定を始める / 打刻だけ書く */
+  async function resolveFromServer(task: CardTask, gen: number): Promise<void> {
+    const outcome = await task.lookup
+    // 新しい読み取りが来た / unmount された (`lookingUp` はそちらが持つ)。別の入口が始まった回は打刻だけ書く
+    if (gen !== generation && !task.superseded) return
+    if (gen === generation) lookingUp.value = false
+    task.done = true
 
     if (outcome.kind === 'not-found') {
+      if (phone.enabled() && await skipPhoneCard(task, gen)) return
       console.warn('[HubTimecardPunch] サーバーの照会で持ち主が見つからないカード (測定は始めない)')
-      return punchUnresolved(read)
+      return punchUnresolved(task.read)
     }
     if (outcome.kind === 'unavailable') {
       console.warn(`[HubTimecardPunch] サーバーに照会できない (${outcome.reason}。手元の写しで引く)`)
-      return resolveFromLocal(read)
+      return resolveFromLocal(task, gen)
     }
-    return startFor(read, outcome.employeeId, outcome.name)
+    return startOwner(task, outcome.employeeId, outcome.name)
+  }
+
+  /** 携帯の答えを検算する。通らない・通信できない・{@link PHONE_NFC_VERIFY_MS} を過ぎたら null (遅れた返事は捨てる) */
+  async function verifyPhone(answer: PhoneNfcAnswer): Promise<PhoneTenkoPerson | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const person = await Promise.race([
+      verifyPhoneTenkoAnswers([answer]).then(([found]) => found ?? null).catch(() => null),
+      new Promise<null>((resolve) => { timer = setTimeout(resolve, PHONE_NFC_VERIFY_MS, null) }),
+    ])
+    clearTimeout(timer)
+    return person
+  }
+
+  /** 検算の通った携帯と一緒に読めたカードを見きわめる。別の人のカードと分かれば、待たずに決まる */
+  function judgeRun(run: PhoneRun, employeeId: string): Promise<'mismatch' | number> {
+    return new Promise((resolve) => {
+      const settle = (abandoned: boolean) => {
+        const results = run.cards.map(c => c.result ?? (abandoned ? { kind: 'unavailable' as const } : undefined))
+        const verdict = judgeCompanions(employeeId, results, !run.open)
+        if (verdict === 'wait') return
+        clearTimeout(timer)
+        run.open = false
+        resolve(verdict)
+      }
+      const close = (abandoned: boolean) => {
+        run.open = false
+        settle(abandoned)
+      }
+      const timer = setTimeout(close, PHONE_NFC_COMPANION_MS, false)
+      run.check = () => settle(false)
+      run.finish = () => close(true)
+      run.check()
+    })
+  }
+
+  /** 検算の通った人で始め、一緒に読めたカードを見きわめてから打刻する (別の人のカードなら取り消す) */
+  async function startPhone(run: PhoneRun, person: PhoneTenkoPerson): Promise<void> {
+    run.verified = true
+    phoneRuns.add(run)
+    const judging = judgeRun(run, person.employee_id)
+    // もう別の人のカードと分かっているなら、始めない
+    const known = judgeCompanions(person.employee_id, run.cards.map(c => c.result), false) === 'mismatch'
+    const starting = known ? Promise.resolve(null) : phone.start(person)
+    const verdict = await judging
+    if (verdict === 'mismatch') {
+      phone.notice(PHONE_NFC_MISMATCH_MESSAGE)
+      ;(await starting)?.abort(PHONE_NFC_MISMATCH_MESSAGE)
+    }
+    else {
+      const own = run.cards[verdict]?.read ?? null
+      const started = await starting
+      // 機体が自分で打刻を送る構成なら、そのカードの打刻はもう入っている
+      if (!own?.deviceSends) {
+        if (started) await started.punch(own)
+        else if (own) await punchOnly(own)
+      }
+    }
+    phoneRuns.delete(run)
+    if (phoneRun === run) phoneRun = null
+    if (verdict === 'mismatch') return
+    for (const { read, result } of run.cards) if (result?.kind === 'not-found') await rememberPhoneCard(read.cardId, Date.now())
+  }
+
+  /** 機体が携帯の答えを受けた */
+  async function onPhone(args: string[]): Promise<void> {
+    if (!phone.enabled() || !phone.ready() || !navigator.onLine) return
+    const answer = parsePhoneNfcAnswer(args)
+    if (!answer) return
+    const gen = ++generation
+    phone.onRead()
+    lookingUp.value = true
+    const run: PhoneRun = { cards: [], open: true, verified: false, check: () => {}, finish: () => {} }
+    phoneRun = run
+    // Suica が先に届いていた回
+    if (lastCard && !lastCard.superseded && Date.now() - lastCard.at < PHONE_NFC_HOLD_MS) holdCard(run, lastCard)
+    lastCard = null
+    const person = await verifyPhone(answer)
+    if (gen !== generation) return
+    if (person) {
+      lookingUp.value = false
+      return startPhone(run, person)
+    }
+    phoneRun = null
+    const card = run.cards.filter(c => !c.done).at(-1)
+    if (card) {
+      card.startUntil = card.at + PHONE_NFC_HOLD_MS
+      // ここからは普通のカードと同じ (別の入口が始まったら、打刻だけ書く)
+      lastCard = card
+      return resolveFromServer(card, gen)
+    }
+    lookingUp.value = false
+    phone.notice(PHONE_NFC_FAILED_MESSAGE)
+  }
+
+  /** 携帯と一緒に読めたカードとして預かる */
+  function holdCard(run: PhoneRun, task: CardTask): void {
+    run.cards.push(task)
+    void task.lookup.then(() => run.check())
+  }
+
+  /**
+   * 別の入口 (免許証・手入力・Bluetooth の「携帯で点呼」) が始まった。検算中の携帯は捨て、照会中のカードは
+   * 打刻だけ書く。設定がオフの端末では何もしない (今までどおり)
+   */
+  function supersede(): void {
+    if (!phone.enabled() || phoneRun?.verified) return
+    if (lastCard) lastCard.superseded = true
+    generation += 1
+    phoneRun = null
+    lookingUp.value = false
   }
 
   function onEvent(name: string, args: string[], source: UsbHubKind): void {
+    if (name === 'PHONE') return void onPhone(args)
     if (name !== 'TIMECARD') return
     // 免許証は `EVT NFC_LICENSE` の流れが処理する (二重にしない)
     if (evtArg(args, 'card_kind') === 'license') return
     const cardId = evtArg(args, 'card_id')
     if (!cardId) return
-    const gen = ++generation
     const read: CardRead = {
       cardId,
       cardKind: punchCardKindOf(evtArg(args, 'card_kind')),
       deviceSends: deviceSendsPunch(source, vein.deviceInfo.value?.flavor),
     }
+    const run = phoneRun
+    if (run?.open) {
+      // 置いている間は同じカードが何度も届きうる
+      if (!run.cards.some(c => c.read.cardId === cardId)) holdCard(run, lookupTask(read, () => true))
+      return
+    }
+    const gen = ++generation
+    phone.onRead()
+    const task = lookupTask(read, t => gen === generation || t.superseded || phoneRun?.cards.includes(t) === true)
+    lastCard = task
     // オフラインなら照会しない (`navigator.onLine` は疎通の保証ではないが、false なら確実に届かない)
     if (!navigator.onLine) {
       // 前の読み取りの照会を待っていたなら、その結果はもう使わない
       lookingUp.value = false
-      void resolveFromLocal(read)
+      task.done = true
+      void resolveFromLocal(task, gen)
       return
     }
     lookingUp.value = true
-    void resolveFromServer(read, gen)
+    void resolveFromServer(task, gen)
   }
 
   onMounted(() => {
@@ -245,8 +476,12 @@ export function useHubTimecardPunch(
   onUnmounted(() => {
     generation += 1
     lookingUp.value = false
+    // 始めた回の打刻は、待たずに書く
+    for (const run of phoneRuns) run.finish()
     cards.stopPeriodicRefresh()
     unsubscribe?.()
     unsubscribe = null
   })
+
+  return { supersede }
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PunchCardKind } from '~/utils/card-kind'
+import type { PhoneNfcScreen } from '~/composables/useHubTimecardPunch'
 import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { useStepLog } from '~/utils/page-log'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
@@ -569,17 +570,32 @@ function reloadPage() {
 const normalMeasurement = ref<{
   isIdle: boolean
   startForEmployee: (id: string, name: string, punchCardId?: string | null, punchCardKind?: PunchCardKind) => Promise<boolean>
+  phoneNfcReady: boolean
+  startForPhone: PhoneNfcScreen['start']
+  showPhoneNotice: PhoneNfcScreen['notice']
+  onHubRead: PhoneNfcScreen['onRead']
 } | null>(null)
 /**
  * 社員 ID → 表示名。`TodayPunchHistory` が取った一覧を受け取る
  * (2 本目の `getEmployees()` を叩かない)。
  */
 const employeeNames = ref<Record<string, string>>({})
-/** IC 打刻。機体で読んだカードは即測定へ (通常点呼のタブが待機中でなければ始めない) */
-useHubTimecardPunch(
+/** この端末の「携帯をかざして点呼」(既定はオフ。Refs ippoan/alc-app#1250) */
+const { enabled: phoneNfcEnabled } = usePhoneNfcSetting()
+/** IC 打刻と、かざした携帯。機体で読んだカード・携帯は即測定へ (通常点呼のタブが待機中でなければ始めない) */
+const { supersede: supersedeHubRead } = useHubTimecardPunch(
   id => employeeNames.value[id] ?? null,
   async (id, name, punchCardId, punchCardKind) => (await normalMeasurement.value?.startForEmployee(id, name, punchCardId, punchCardKind)) ?? false,
+  {
+    enabled: () => phoneNfcEnabled.value && !isDemoMode.value,
+    ready: () => normalMeasurement.value?.phoneNfcReady === true,
+    onRead: () => normalMeasurement.value?.onHubRead(),
+    start: async person => (await normalMeasurement.value?.startForPhone(person)) ?? null,
+    notice: message => normalMeasurement.value?.showPhoneNotice(message),
+  },
 )
+// 値を読み取り機へ渡すのは、通常点呼のタブを開いている間だけ (ほかの画面では、かざしても何も始まらない)
+usePhoneNfcValue(() => phoneNfcEnabled.value && !isDemoMode.value && activeRole.value === 'driver' && driverSubTab.value === 'normal')
 
 /**
  * 役割タブ。いまの役割をもう一度押したら、メニューから開いた画面を閉じてその役割の画面を読み直す。
@@ -789,7 +805,7 @@ function onRoleTabClick(role: RoleTab) {
                リンクより上 (= 画面最下部はリンクのまま) に置かれ、NormalMeasurement 自身が
                持つ flex-1 + overflow-y-auto で一緒にスクロールする。ラッパーの特別な class 分岐は
                不要 (#248 の overflow-y-auto トリックは NormalMeasurement 側に既にあるため) -->
-          <NormalMeasurement v-if="driverSubTab === 'normal'" ref="normalMeasurement" :landscape="isAndroidLandscape" :it-selectable="true" class="flex-1 min-h-0">
+          <NormalMeasurement v-if="driverSubTab === 'normal'" ref="normalMeasurement" :landscape="isAndroidLandscape" :it-selectable="true" class="flex-1 min-h-0" @identify="supersedeHubRead">
             <template #below-card>
               <!-- 縦画面では NormalMeasurement 側の tenko-below-card-area に乗る (縦の余裕が無いときだけ
                    横並び2列、幅は CSS 側で上書きされる)。横画面 (isAndroidLandscape) は既存の3カラム flex

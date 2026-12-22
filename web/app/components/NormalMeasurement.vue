@@ -5,9 +5,12 @@ import { useStepLog } from '~/utils/page-log'
 import { checkLicenseExpiry, checkLicenseExpiryFromString, daysUntilExpiry, formatExpiryDate, expiryTone, EXPIRY_TONE_CLASS, type LicenseExpiryStatus, type ExpiryTone } from '~/utils/license'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage, deviceUnregisteredMessage } from '~/utils/employee-lookup-messages'
 import { evtArg } from '~/composables/useCoreS3Serial'
-import { deviceSendsPunch } from '~/utils/device-line'
 import type { PunchCardKind } from '~/utils/card-kind'
 import { phoneTenkoDeskMin } from '~/utils/phone-tenko'
+import { needsPhoneNfcConfirm } from '~/utils/phone-nfc'
+import { deviceSendsPunch, hasHceCap } from '~/utils/device-line'
+import type { PhoneStart } from '~/composables/useHubTimecardPunch'
+import type { PhoneTenkoPerson } from '~/utils/api'
 import { IDENTITY_METHOD, IT_TENKO_ALLOW_IC_CARD, IT_TENKO_METHOD, type IdentityMethod } from '~/utils/it-tenko'
 
 const { isDemoMode: isDemoModeFromUrl } = useDemoMode()
@@ -36,6 +39,10 @@ const props = defineProps<{
    * 1 つも変わらない。** 本人確認の入口 (社員証・手入力) は `itMode` と違って狭めない。
    */
   itSelectable?: boolean
+}>()
+const emit = defineEmits<{
+  /** 機体のカード以外の入口 (免許証・手入力・携帯で点呼) で本人確認が始まった。検算中の携帯 (`useHubTimecardPunch`) を捨てる合図 */
+  identify: []
 }>()
 
 const isDemoMode = computed(() => props.demoMode || isDemoModeFromUrl.value)
@@ -455,7 +462,7 @@ const {
 
 /** 測定開始レコードを作成 (best-effort: 失敗しても測定フローは続行) */
 async function tryStartMeasurement(empId: string) {
-  console.log('[Measurement] tryStartMeasurement called, empId:', empId, 'isOnline:', isOnline.value)
+  console.log('[Measurement] tryStartMeasurement called, isOnline:', isOnline.value)
   if (!isOnline.value) return
   try {
     const m = await startMeasurement(empId)
@@ -527,6 +534,7 @@ async function onNfcRead(nfcId: string, expiryDate?: Date, source?: NfcReadSourc
   // **測定中のタップで段が巻き戻らないようにする。このガードを外さない**
   // (Refs ippoan/alc-app-s3#135)
   if (step.value !== 'nfc' || isIdentifying()) return
+  beginIdentify()
   approvalError.value = null
   clearPunchState()
   // IT点呼 の本人確認は免許証だけ。`cardType` は**その読み取り自身**が運んできた値で、
@@ -614,7 +622,94 @@ async function startForEmployee(id: string, name: string, punchCardId: string | 
   return true
 }
 
-defineExpose({ isIdle, startForEmployee })
+// --- 携帯をかざして点呼 (Refs ippoan/alc-app#1250)。検算とカードの見きわめは `useHubTimecardPunch` ---
+
+const phoneNfcEnabled = usePhoneNfcSetting().enabled
+/** かざした携帯で始めてよいか (通常点呼の最初の段で、まだ誰も始めていない) */
+const phoneNfcReady = computed(() => phoneNfcEnabled.value && !props.itMode && !isDemoMode.value && isOnline.value
+  && step.value === 'nfc' && identityLookups.value === 0)
+/** 「携帯をかざしても始められます」を出すか (読み取り機も対応している端末だけ) */
+const showPhoneNfcHint = computed(() => phoneNfcReady.value && hasHceCap(veinSerial.deviceInfo.value))
+
+/** 直前に測定が終わった人。携帯を置いたままでも、続けて自動では始めない */
+let lastMeasured: { employeeId: string, at: number } | null = null
+
+/** 「〇〇さんで始めますか」を閉じるまで */
+const PHONE_ASK_MS = 30_000
+/** 「〇〇さんで始めますか」を出している人 */
+const phoneAsk = ref<{ name: string, answer: (yes: boolean) => void } | null>(null)
+
+/** 自動で始めずに、名前を確かめる。触らない・別の読み取りや入口が始まったら false */
+function askPhone(name: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const answer = (yes: boolean) => {
+      clearTimeout(timer)
+      phoneAsk.value = null
+      resolve(yes)
+    }
+    const timer = setTimeout(answer, PHONE_ASK_MS, false)
+    phoneAsk.value = { name, answer }
+  })
+}
+const closePhoneAsk = () => phoneAsk.value?.answer(false)
+onUnmounted(closePhoneAsk)
+
+/** 機体のカード以外の入口で始まった */
+function beginIdentify() {
+  closePhoneAsk()
+  emit('identify')
+}
+
+/** 携帯で始めた今の測定の印。`reset` で外れる */
+let phoneSession: object | null = null
+
+/** 検算の通った携帯の人で始める。打刻は、一緒に読めたカードを見きわめた後に `punch` で書く */
+async function startForPhone(person: PhoneTenkoPerson): Promise<PhoneStart | null> {
+  if (!phoneNfcReady.value) return null
+  approvalError.value = null
+  if (needsPhoneNfcConfirm(lastMeasured, person.employee_id, Date.now()) && !(await askPhone(person.name))) return null
+  if (!phoneNfcReady.value) return null
+  clearPunchState()
+  identityLookups.value += 1
+  await prepareMeasurementFor({ id: person.employee_id, name: person.name })
+  identityLookups.value -= 1
+  identityMethod.value = IDENTITY_METHOD.PHONE
+  step.value = 'choice'
+  const session = phoneSession = {}
+  const measurementId = activeMeasurementId.value
+  return {
+    async punch(card) {
+      const cardId = card?.cardId ?? person.nfc_id
+      const kind = card ? card.cardKind : 'manual'
+      if (phoneSession === session) {
+        if (cardId) await tryPunch(cardId, kind)
+        else punchSkipReason.value = 'manual'
+      }
+      // もう次の人の画面なので、結果は出さずに打刻だけ残す
+      else if (cardId) await punchTimecard(cardId, measurementId, kind).catch(() => console.warn('[Measurement] 携帯で始めた測定の打刻に失敗'))
+    },
+    abort(message) {
+      if (phoneSession !== session || !INTERRUPTIBLE_STEPS.has(step.value)) return
+      reset('phone-mismatch')
+      approvalError.value = message
+    },
+  }
+}
+
+/** 最初の画面に、携帯の読み取りの案内を出す */
+function showPhoneNotice(message: string) {
+  closePhoneAsk()
+  // 測定中に読めた分は出さない (次の人の最初の画面に残ってしまう)
+  if (step.value === 'nfc') approvalError.value = message
+}
+
+/** 機体でカードか携帯の読み取りが始まった: 選びかけの「携帯で点呼」と「始めますか」をやめる */
+function onHubRead() {
+  phoneTenko.value?.cancel()
+  closePhoneAsk()
+}
+
+defineExpose({ isIdle, startForEmployee, phoneNfcReady, startForPhone, showPhoneNotice, onHubRead })
 
 // 手動入力 (社員番号のキーパッド + 氏名の候補、`EmployeeCodePicker`)。通常点呼・IT点呼 のどちらでも使える
 const manualError = ref<string | null>(null)
@@ -638,6 +733,7 @@ async function startManual(
   method: IdentityMethod = IDENTITY_METHOD.MANUAL,
 ) {
   if (step.value !== 'nfc' || isIdentifying()) return
+  beginIdentify()
   manualError.value = null
   approvalError.value = null
   clearPunchState()
@@ -670,6 +766,8 @@ const phoneDeskMin = props.itMode ? null : phoneTenkoDeskMin(usePhoneTenkoSettin
  */
 const phoneTenko = ref<{ cancel: () => void } | null>(null)
 watch([manualIdInput, identityLookups], () => phoneTenko.value?.cancel(), { flush: 'sync' })
+// 社員番号を打ち始めたら、検算中の携帯でも始めない
+watch(manualIdInput, (typed) => { if (typed) beginIdentify() }, { flush: 'sync' })
 
 /** 本人の携帯が机の上に在ると確かめられた。カード・手入力の照会が先に始まっていれば、そちらで進む (`startManual` のガード) */
 function onPhonePick(person: { employee_id: string, name: string, nfc_id: string | null }) {
@@ -977,9 +1075,10 @@ const showCancel = computed(() => step.value !== 'nfc' && step.value !== 'result
  * 待機画面へ戻る口がどこから呼ばれたか (診断ログに出す)。
  * - `next`: 結果の画面の「次の測定へ」 / `finish`: 「IT点呼 / 終了」の「終了」 /
  *   `cancel`: 測定途中の「キャンセル」 — **ボタン由来**。IT点呼 の通話中は受けない
+ * - `phone-mismatch`: 携帯で始めた直後に、別の人のカードが重なっていたと分かった
  * - `it-call-end`: 判定待ちの画面の「未完了のまま終了」 / `it-judged-timeout`: 判定の後の自動戻り
  */
-type ResetBy = 'next' | 'finish' | 'cancel' | 'it-call-end' | 'it-judged-timeout'
+type ResetBy = 'phone-mismatch' | 'next' | 'finish' | 'cancel' | 'it-call-end' | 'it-judged-timeout'
 const RESET_BLOCKED_DURING_IT_CALL: ReadonlySet<ResetBy> = new Set(['next', 'finish', 'cancel'])
 
 /**
@@ -1028,7 +1127,10 @@ function reset(by: ResetBy) {
   // 通話中に「次の測定へ」等が届いても切らない (判定待ちの画面には出していない口。念のための守り)
   if (itCallLive.value && RESET_BLOCKED_DURING_IT_CALL.has(by)) return
   // 結果を持たない段の「キャンセル」は「中断」として送る (下で id が null に戻る前に)
-  if (by === 'cancel') sendInterrupted('cancel')
+  if (by === 'cancel' || by === 'phone-mismatch') sendInterrupted('cancel')
+  // 取り違えで取り消した回は「終わった」に数えない (本人がすぐかざし直せる)
+  if (by !== 'phone-mismatch') lastMeasured = { employeeId: employeeId.value, at: Date.now() }
+  phoneSession = null
   stopItJudgedReset()
   itCallEndConfirming.value = false
   itCall?.stop()
@@ -1205,6 +1307,7 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
         :desk-min="phoneDeskMin"
         :ready="step === 'nfc' && isOnline"
         @pick="onPhonePick"
+        @begin="beginIdentify"
       />
 
       <!-- Step 1: NFC / 手動入力 -->
@@ -1215,6 +1318,15 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
           <!-- 承認エラー -->
           <div v-if="approvalError" class="bg-red-50 border border-red-200 rounded-xl p-3 mb-4 text-sm text-red-700">
             {{ approvalError }}
+          </div>
+
+          <!-- 携帯をかざして点呼: 測定が終わったばかりの人は、名前を 1 回確かめる -->
+          <div v-if="phoneAsk" data-testid="phone-nfc-ask" class="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-4">
+            <p class="text-lg text-gray-800 mb-2">{{ phoneAsk.name }}さんで始めますか</p>
+            <div class="grid grid-cols-2 gap-2">
+              <button data-testid="phone-nfc-ask-no" class="px-4 py-3 border border-gray-300 bg-white rounded-xl text-gray-700" @click="phoneAsk.answer(false)">やめる</button>
+              <button data-testid="phone-nfc-ask-yes" class="px-4 py-3 bg-blue-600 text-white rounded-xl font-medium" @click="phoneAsk.answer(true)">始める</button>
+            </div>
           </div>
 
           <!-- IT点呼 はデモモードでは使えない (デモは手入力だけで、免許証の本人確認が無い) -->
@@ -1229,6 +1341,7 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
           <!-- NFC モード -->
           <div v-else-if="!useManualInput && !isDemoMode">
             <NfcStatus @read="onNfcRead" />
+            <p v-if="showPhoneNfcHint" data-testid="phone-nfc-hint" class="mt-2 text-center text-xs text-gray-500">携帯をかざしても始められます</p>
             <!-- 手入力 (社員番号) は 通常点呼・IT点呼 のどちらでも使える。カードで来るときは IT点呼 は免許証だけ -->
             <button
               class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"

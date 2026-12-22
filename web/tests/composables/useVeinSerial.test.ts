@@ -1775,6 +1775,46 @@ describe('useVeinSerial', () => {
     })
   })
 
+  describe('携帯をかざして点呼の値 (sendHceValue、Refs ippoan/alc-app#1250)', () => {
+    async function connectWith(dev: MockPortHandle, caps: string): Promise<void> {
+      installSerialMock({ getPorts: vi.fn(async () => [dev.port]) })
+      await load()
+      dev.emit(`DEVICE timecard VER=0.2.0 ${caps}FLAVOR=timecard-vein-gps\n`)
+      expect(await connect()).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      dev.emit('OMRON BP=0\n')
+      await vi.advanceTimersByTimeAsync(0)
+    }
+
+    it('★ CAPS に HCE がある機体へ 1 行書くだけ (枠を取らないので、指静脈の照合とぶつからない)', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const dev = createMockPort()
+      await connectWith(dev, 'CAPS=CANCEL,HCE ')
+      const id = vein.identify()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vein.sendHceValue('0011223344556677', 65)).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes.at(-1)).toBe('HCE VALUE 0011223344556677 65\n')
+      await reply(dev, 'VEIN NOMATCH\n')
+      expect(await id).toBeNull()
+      // ファームの書き込み中は送らない
+      vein.ota.begin()
+      expect(vein.sendHceValue('0011223344556677', 65)).toBe(false)
+      vein.ota.end()
+    })
+
+    it('★ CAPS に HCE が無い機体・つながっていないときは送らない', async () => {
+      const dev = createMockPort()
+      await connectWith(dev, '')
+      const before = dev.writes.length
+      expect(vein.sendHceValue('0011223344556677', 65)).toBe(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes).toHaveLength(before)
+      await load()
+      expect(vein.sendHceValue('0011223344556677', 65)).toBe(false)
+    })
+  })
+
   describe('照合を止める (cancelIdentify / VEIN CANCEL、ファームは ippoan/alc-app-s3#396)', () => {
     /** 名乗りに CAPS=CANCEL を持つ機体でつなぐ */
     async function connectCancelable(dev: MockPortHandle): Promise<void> {

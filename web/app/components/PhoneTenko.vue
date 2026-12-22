@@ -8,12 +8,17 @@ import type { PhoneTenkoPerson } from '~/utils/api'
 import { PHONE_OFFLINE_MESSAGE } from '~/composables/usePhoneTenko'
 
 const props = defineProps<{ deskMin: number, ready: boolean }>()
-const emit = defineEmits<{ pick: [person: PhoneTenkoPerson] }>()
+const emit = defineEmits<{
+  pick: [person: PhoneTenkoPerson]
+  /** 名前を選んだ (本人かを確かめ始めた) */
+  begin: []
+}>()
 
 const { phase, people, chosen, secondsLeft, notice, offline, beaconMessage, openList, choose, start, back, cancel }
   = usePhoneTenko(props.deskMin, () => props.ready, person => emit('pick', person))
 // カードの照会・手入力が始まったら、置いた側がやめさせる
 defineExpose({ cancel })
+watch(phase, (now) => { if (now !== 'idle' && now !== 'list') emit('begin') }, { flush: 'sync' })
 
 /** 使えない・通信できないときの 1 行。拡張やサーバーの詳しい理由は、管理者の設定の画面にだけ出す */
 const trouble = computed(() => {
