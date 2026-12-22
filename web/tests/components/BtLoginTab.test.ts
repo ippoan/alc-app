@@ -179,6 +179,8 @@ describe('BtLoginTab QR で携帯を登録する', () => {
       'PC の右下に出る「デバイスの追加」の通知を押し、番号が同じなら「はい」を押す',
     ])
     expect(w.find(id('qr-hurry')).text()).toContain('30 秒以内に両方を押してください')
+    // 前からある機器の読み直しは検知できないので、閉じるように案内する
+    expect(w.find(id('qr-reread')).text()).toContain('携帯に「ペアリングできました」と出たら、「閉じる」を押してください')
     const before = count('bt_paired')
     await wait(3000)
     // 読めなかった回は、次の回でやり直す
@@ -202,7 +204,9 @@ describe('BtLoginTab QR で携帯を登録する', () => {
     const w = await open()
     await wait(3 * 60_000)
     expect(w.find(id('qr')).exists()).toBe(false)
-    expect(w.find(id('qr-message')).text()).toContain('3 分たった')
+    // 読み直しで成功していた人が、失敗と受け取らないように
+    expect(w.find(id('qr-message')).text()).toContain('「ペアリングできました」と出ていれば、登録は済んでいます')
+    expect(w.find(id('qr-message')).classes()).not.toContain('text-red-600')
     const stopped = count('bt_paired')
     await wait(60_000)
     expect(count('bt_paired')).toBe(stopped)
@@ -231,6 +235,7 @@ describe('BtLoginTab QR で携帯を登録する', () => {
     askExtension.mockImplementation(async (m: { type: string }) => m.type === 'bt_paired' ? paired : { kind: 'reply', reply: { ok: false, error: 'この PC の Bluetooth がオフです' } })
     const w = await open()
     expect(w.find(id('qr-message')).text()).toBe('この PC の Bluetooth がオフです')
+    expect(w.find(id('qr-message')).classes()).toContain('text-red-600')
     expect(w.find(id('qr')).exists()).toBe(false)
     paired = { kind: 'timeout' }
     askExtension.mockImplementation(async (m: { type: string }) => m.type === 'bt_paired' ? paired : ok({ address: PC, name: 'PC' }))
