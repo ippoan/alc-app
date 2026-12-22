@@ -178,8 +178,11 @@ async function probeOnce(address: string): Promise<BtProbe> {
 const BT_SIGNAL_SECONDS = 12
 /** `ble_ping` は待つ秒数にこれを足して待つ (拡張の側の待ちは +10 秒) */
 const BT_PING_EXTRA_MS = 15_000
-/** 携帯の電波の中身: `ALCP` (4B) + 携帯の ID (8B) + 宛先 (8B)。16 進 */
-const BT_ADVERT_PATTERN = /^414c4350[0-9a-f]{16}([0-9a-f]{16})$/
+/**
+ * 携帯の電波の中身: `ALCP` (4B) + 携帯の ID (8B) + 宛先 (8B) + 状態 (1B。アプリ 1.4.35 から。bit0 = 画面がついている)。16 進。
+ * 状態の無い 20B (1.4.34 まで) も受ける
+ */
+const BT_ADVERT_PATTERN = /^414c4350[0-9a-f]{16}([0-9a-f]{16})([0-9a-f]{2})?$/
 
 const bytesToHex = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
 
@@ -196,6 +199,8 @@ export type BtSignal = {
   reachable: boolean | null
   /** 受けた電波の強さ (dBm)。無ければ null */
   strength: { median: number, min: number, max: number, count: number } | null
+  /** 携帯の画面がついているか (古いアプリ・受けられなかったときは null) */
+  screenOn: boolean | null
   /** `error` の理由 */
   message: string | null
 }
@@ -208,15 +213,19 @@ export async function measureBtSignal(phoneAddress: string, target: string): Pro
     probeBtPhone(phoneAddress),
   ])
   const reachable = probe.ok ? probe.reachable : null
-  const rssi = (ping.ok ? ping.reply.responses ?? [] : [])
-    .filter(r => BT_ADVERT_PATTERN.exec(r.data.toLowerCase())?.[1] === target)
-    .map(r => r.rssi)
-    .sort((a, b) => a - b)
+  const own = (ping.ok ? ping.reply.responses ?? [] : []).flatMap((r) => {
+    const found = BT_ADVERT_PATTERN.exec(r.data.toLowerCase())
+    return found?.[1] === target ? [{ rssi: r.rssi, state: found[2] }] : []
+  })
+  const rssi = own.map(r => r.rssi).sort((a, b) => a - b)
   if (rssi.length) {
     const median = (rssi[Math.floor((rssi.length - 1) / 2)]! + rssi[Math.floor(rssi.length / 2)]!) / 2
-    return { kind: 'received', reachable, strength: { median, min: rssi[0]!, max: rssi.at(-1)!, count: rssi.length }, message: null }
+    // 受けた順に並んでいるので、途中で画面が変わったら最後の状態
+    const state = own.at(-1)!.state
+    const screenOn = state === undefined ? null : (Number.parseInt(state, 16) & 1) === 1
+    return { kind: 'received', reachable, strength: { median, min: rssi[0]!, max: rssi.at(-1)!, count: rssi.length }, screenOn, message: null }
   }
-  const none = { reachable, strength: null }
+  const none = { reachable, strength: null, screenOn: null }
   if (!probe.ok) return { ...none, kind: 'error', message: probe.message }
   if (!probe.reachable) return { ...none, kind: 'unreachable', message: null }
   if (!ping.ok) return { ...none, kind: 'error', message: ping.message }

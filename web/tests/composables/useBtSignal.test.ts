@@ -10,7 +10,7 @@ const bt = vi.hoisted(() => ({
 vi.mock('~/utils/bt-login', async importOriginal => ({ ...await importOriginal<typeof import('~/utils/bt-login')>(), ...bt }))
 
 const PHONE = 'AA:BB:CC:00:11:22'
-const got = (median: number) => ({ kind: 'received', reachable: true, strength: { median, min: median, max: median, count: 1 }, message: null })
+const got = (median: number) => ({ kind: 'received', reachable: true, strength: { median, min: median, max: median, count: 1 }, screenOn: null, message: null })
 /** 1 回 12 秒かかる測定 */
 const slow = (value: unknown, ms = 12_000) => () => new Promise((r) => { setTimeout(() => r(value), ms) })
 
