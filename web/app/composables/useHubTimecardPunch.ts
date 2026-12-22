@@ -65,8 +65,12 @@ import {
  * 携帯の中の Suica も前後して読める (`EVT TIMECARD`)。携帯の答えと一緒に読めたカードは**預かり** ({@link PhoneRun})、
  * すぐには使わない:
  * - 検算が 2 秒以内に通った → 携帯の人で始める。預かったカードは台帳で見て、別の人の登録済みなら取り消す。
- *   同じ人の登録済みなら打刻に使い、未登録なら携帯の中のカードとして覚える
+ *   同じ人の登録済みなら打刻に使う。未登録のカードは、2 回目に一緒に読めたときから携帯の中のカードとみなす
+ *   (1 回目は今までどおり未登録のカードとして打刻を残す)
  * - 落ちた・間に合わない → 預かったカードを今までどおり処理する (測定を始めるのは読んでから 3 秒以内だけ)
+ * - 検算中に別の入口・次の携帯が始まった → 預かったカードは打刻だけ書く ({@link CardTask.superseded})
+ *
+ * **1 回の読み取りの打刻は 1 件だけ。** どの道を通っても、書く前に {@link CardTask.punched} を見る。
  *
  * 打刻は、一緒に読めたカードを見きわめてから書く (取り消した回の打刻を残さない)。それまで画面のリロードを止める。
  */
@@ -102,6 +106,8 @@ interface CardTask {
   superseded: boolean
   /** もう処理した (検算が落ちても、もう一度は処理しない) */
   done: boolean
+  /** 打刻をもう書いた (機体が自分で送る構成なら初めから true)。1 回の読み取りで 2 件書かない */
+  punched: boolean
 }
 
 /** かざした携帯 1 回分。検算を始めてから、一緒に読めたカードを見きわめるまで */
@@ -187,13 +193,14 @@ export function useHubTimecardPunch(
   let unsubscribe: (() => void) | null = null
 
   /**
-   * 打刻だけを書く (測定と結ばない)。オフラインなら見送る (今の免許証と同じくキューは無い)。
+   * 打刻だけを書く (測定と結ばない)。機体が自分で送る構成・もう書いた読み取りでは書かない。オフラインなら見送る (今の免許証と同じくキューは無い)。
    * 失敗は投げない — 理由だけを warn に残す (番号は出さない)
    */
-  async function punchOnly(read: CardRead): Promise<void> {
-    if (!navigator.onLine) return
+  async function punchOnly(task: CardTask): Promise<void> {
+    if (task.punched || !navigator.onLine) return
+    task.punched = true
     try {
-      await punchTimecard(read.cardId, null, read.cardKind)
+      await punchTimecard(task.read.cardId, null, task.read.cardKind)
     }
     catch (e) {
       const status = failureStatus(e)
@@ -202,15 +209,11 @@ export function useHubTimecardPunch(
   }
 
   /** 持ち主が引けた: 測定を始める。画面が書く構成では打刻も (始められなければ打刻だけ) */
-  async function startFor(read: CardRead, employeeId: string, name: string): Promise<void> {
-    const punchCardId = read.deviceSends ? null : read.cardId
-    const started = await startIc(employeeId, name, punchCardId, read.cardKind)
-    if (!started && punchCardId !== null) await punchOnly(read)
-  }
-
-  /** 持ち主が引けない: 画面が書く構成なら打刻だけ書く (機体が送る構成でも未登録のカードは打刻に残る) */
-  async function punchUnresolved(read: CardRead): Promise<void> {
-    if (!read.deviceSends) await punchOnly(read)
+  async function startFor(task: CardTask, employeeId: string, name: string): Promise<void> {
+    const { read } = task
+    const started = await startIc(employeeId, name, task.punched ? null : read.cardId, read.cardKind)
+    if (started) task.punched = true
+    else await punchOnly(task)
   }
 
   /**
@@ -225,19 +228,18 @@ export function useHubTimecardPunch(
 
   /** 手元の写し (カード台帳 + 社員の一覧) で引く。オフライン・照会の失敗のときの倒れ先 */
   async function resolveFromLocal(task: CardTask, gen: number): Promise<void> {
-    const { read } = task
-    const employeeId = cards.resolve(read.cardId)
+    const employeeId = cards.resolve(task.read.cardId)
     if (!employeeId) {
       const fresh = cards.isFresh()
       // 古い写しに無いだけなら、登録済みかもしれない。携帯の中のカードと決めつけない
       if (fresh && phone.enabled() && await skipPhoneCard(task, gen)) return
       warnUnresolved(fresh ? '台帳に無い' : '台帳が古い')
-      return punchUnresolved(read)
+      return punchOnly(task)
     }
     const name = resolveName(employeeId)
     if (!name) {
       warnUnresolved('名前が無い')
-      return punchUnresolved(read)
+      return punchOnly(task)
     }
     return startOwner(task, employeeId, name)
   }
@@ -271,8 +273,8 @@ export function useHubTimecardPunch(
 
   /** 持ち主が引けた: 測定を始める。別の入口が先に始まった・預かってから時間が経ったカードでは始めず、打刻だけ書く */
   function startOwner(task: CardTask, employeeId: string, name: string): Promise<void> {
-    if (task.superseded || Date.now() > task.startUntil) return punchUnresolved(task.read)
-    return startFor(task.read, employeeId, name)
+    if (task.superseded || Date.now() > task.startUntil) return punchOnly(task)
+    return startFor(task, employeeId, name)
   }
 
   /** 上限を付けて照会する。`stillWanted` は {@link lookupOnServer} のもの */
@@ -296,7 +298,7 @@ export function useHubTimecardPunch(
 
   /** カードの照会を始める。`stillWanted` = まだ結果を使うか */
   function lookupTask(read: CardRead, stillWanted: (task: CardTask) => boolean): CardTask {
-    const task: CardTask = { read, at: Date.now(), startUntil: Infinity, superseded: false, done: false, lookup: Promise.resolve({ kind: 'unavailable', reason: 'オフライン' }) }
+    const task: CardTask = { read, at: Date.now(), startUntil: Infinity, superseded: false, done: false, punched: read.deviceSends, lookup: Promise.resolve({ kind: 'unavailable', reason: 'オフライン' }) }
     if (navigator.onLine) task.lookup = lookupWithin(read.cardId, () => stillWanted(task))
     void task.lookup.then((outcome) => { task.result = outcome })
     return task
@@ -308,12 +310,14 @@ export function useHubTimecardPunch(
     // 新しい読み取りが来た / unmount された (`lookingUp` はそちらが持つ)。別の入口が始まった回は打刻だけ書く
     if (gen !== generation && !task.superseded) return
     if (gen === generation) lookingUp.value = false
+    // 検算が落ちて処理し直した後に、初めの照会の続きがここへ来ることがある
+    if (task.done) return
     task.done = true
 
     if (outcome.kind === 'not-found') {
       if (phone.enabled() && await skipPhoneCard(task, gen)) return
       console.warn('[HubTimecardPunch] サーバーの照会で持ち主が見つからないカード (測定は始めない)')
-      return punchUnresolved(task.read)
+      return punchOnly(task)
     }
     if (outcome.kind === 'unavailable') {
       console.warn(`[HubTimecardPunch] サーバーに照会できない (${outcome.reason}。手元の写しで引く)`)
@@ -369,18 +373,37 @@ export function useHubTimecardPunch(
       ;(await starting)?.abort(PHONE_NFC_MISMATCH_MESSAGE)
     }
     else {
-      const own = run.cards[verdict]?.read ?? null
+      const own = run.cards[verdict]
       const started = await starting
-      // 機体が自分で打刻を送る構成なら、そのカードの打刻はもう入っている
-      if (!own?.deviceSends) {
-        if (started) await started.punch(own)
-        else if (own) await punchOnly(own)
+      if (!started) {
+        if (own) await punchOnly(own)
+      }
+      else if (!own?.punched) {
+        if (own) own.punched = true
+        await started.punch(own?.read ?? null)
+      }
+      for (const card of run.cards) {
+        // 2 回目に一緒に読めたら携帯の中のカード。1 回目はまだ分からないので、未登録のカードとして打刻を残す
+        if (card.result?.kind === 'not-found' && !(await rememberPhoneCard(card.read.cardId, Date.now()))) await punchOnly(card)
       }
     }
     phoneRuns.delete(run)
     if (phoneRun === run) phoneRun = null
-    if (verdict === 'mismatch') return
-    for (const { read, result } of run.cards) if (result?.kind === 'not-found') await rememberPhoneCard(read.cardId, Date.now())
+  }
+
+  /** 使わなくなったカードは、測定を始めずに打刻だけ書く (覚えてある携帯の中のカードなら書かない) */
+  function punchDropped(dropped: readonly CardTask[]): void {
+    for (const task of dropped) {
+      if (task.done) continue
+      task.superseded = true
+      void resolveFromServer(task, -1)
+    }
+  }
+
+  /** 検算中の携帯の回を捨てる。検算が通った回は、打刻まで済ませるので捨てない */
+  function dropPhoneRun(): void {
+    if (phoneRun && !phoneRun.verified) punchDropped(phoneRun.cards)
+    phoneRun = null
   }
 
   /** 機体が携帯の答えを受けた */
@@ -389,12 +412,14 @@ export function useHubTimecardPunch(
     const answer = parsePhoneNfcAnswer(args)
     if (!answer) return
     const gen = ++generation
+    dropPhoneRun()
     phone.onRead()
     lookingUp.value = true
     const run: PhoneRun = { cards: [], open: true, verified: false, check: () => {}, finish: () => {} }
     phoneRun = run
     // Suica が先に届いていた回
     if (lastCard && !lastCard.superseded && Date.now() - lastCard.at < PHONE_NFC_HOLD_MS) holdCard(run, lastCard)
+    else if (lastCard) punchDropped([lastCard])
     lastCard = null
     const person = await verifyPhone(answer)
     if (gen !== generation) return
@@ -403,7 +428,10 @@ export function useHubTimecardPunch(
       return startPhone(run, person)
     }
     phoneRun = null
-    const card = run.cards.filter(c => !c.done).at(-1)
+    const waiting = run.cards.filter(c => !c.done)
+    const card = waiting.pop()
+    // 測定を始めるのは、いちばん新しい 1 枚だけ
+    punchDropped(waiting)
     if (card) {
       card.startUntil = card.at + PHONE_NFC_HOLD_MS
       // ここからは普通のカードと同じ (別の入口が始まったら、打刻だけ書く)
@@ -421,14 +449,14 @@ export function useHubTimecardPunch(
   }
 
   /**
-   * 別の入口 (免許証・手入力・Bluetooth の「携帯で点呼」) が始まった。検算中の携帯は捨て、照会中のカードは
+   * 別の入口 (免許証・手入力・Bluetooth の「携帯で点呼」) が始まった。検算中の携帯は捨て、照会中・預かり中のカードは
    * 打刻だけ書く。設定がオフの端末では何もしない (今までどおり)
    */
   function supersede(): void {
     if (!phone.enabled() || phoneRun?.verified) return
-    if (lastCard) lastCard.superseded = true
     generation += 1
-    phoneRun = null
+    if (lastCard) punchDropped([lastCard])
+    dropPhoneRun()
     lookingUp.value = false
   }
 
@@ -478,6 +506,7 @@ export function useHubTimecardPunch(
     lookingUp.value = false
     // 始めた回の打刻は、待たずに書く
     for (const run of phoneRuns) run.finish()
+    dropPhoneRun()
     cards.stopPeriodicRefresh()
     unsubscribe?.()
     unsubscribe = null

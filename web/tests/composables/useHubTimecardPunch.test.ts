@@ -932,6 +932,10 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
     }
     await vi.advanceTimersByTimeAsync(0)
   }
+  /** 携帯の中のカードとして覚えてある (別々の 2 回、一緒に読めた) */
+  const learn = async (id: string) => {
+    for (let i = 0; i < 2; i++) await rememberPhoneCard(id, Date.now())
+  }
   /** 台帳: カードの番号 → 社員。無ければ 404 */
   const ledger = (owners: Record<string, string>) => lookupMock.mockImplementation(async (id: string) => {
     if (!owners[id]) throw httpError(404)
@@ -988,8 +992,16 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
     await wait(2000)
     expect(lookupMock).toHaveBeenCalledTimes(1)
     expect(startIcMock).not.toHaveBeenCalled()
-    expect(punchMock).not.toHaveBeenCalled()
     expect(started.punch.mock.calls).toEqual([[null]])
+    // 1 回目はまだ携帯の中のカードと決めつけず、未登録のカードの打刻を残す
+    expect(punchMock.mock.calls).toEqual([['SUICA', null, 'felica_idm']])
+    expect(await isPhoneCard('SUICA', Date.now())).toBe(false)
+    // 別の回にもう一度一緒に読めたら覚え、もう打刻しない
+    verifyMock.mockResolvedValue([found])
+    phoneRead()
+    card('SUICA')
+    await wait(2000)
+    expect(punchMock).toHaveBeenCalledTimes(1)
     expect(await isPhoneCard('SUICA', Date.now())).toBe(true)
   })
 
@@ -1011,6 +1023,11 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
     card('SUICA-2')
     await wait(0)
     expect(punchMock).toHaveBeenCalledTimes(1)
+    phoneRead()
+    await wait(2000)
+    // もう書いた打刻は、見きわめの後にもう一度書かない
+    expect(punchMock).toHaveBeenCalledTimes(1)
+    card('SUICA-2')
     phoneRead()
     await wait(2000)
     expect(punchMock).toHaveBeenCalledTimes(1)
@@ -1179,7 +1196,7 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
   })
 
   it('★ 覚えた Suica だけなら、打刻せずに案内する。登録済みになっていれば今までどおり', async () => {
-    await rememberPhoneCard('SUICA', Date.now())
+    await learn('SUICA')
     card('SUICA')
     await wait(0)
     expect(phoneScreen.notice.mock.calls).toEqual([[PHONE_NFC_AGAIN_MESSAGE]])
@@ -1193,7 +1210,7 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
   })
 
   it('★ サーバーに照会できないとき: 手元の写しが新しければ覚えた Suica と見る。古ければ登録済みかもしれないので打刻する', async () => {
-    await rememberPhoneCard('SUICA', Date.now())
+    await learn('SUICA')
     lookupMock.mockRejectedValue(httpError(503))
     resolveMock.mockReturnValue(null)
     card('SUICA')
@@ -1232,7 +1249,7 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
     expect(startIcMock).not.toHaveBeenCalled()
     expect(punchMock.mock.calls).toEqual([['CARD', null, 'felica_idm']])
 
-    await rememberPhoneCard('SUICA', Date.now())
+    await learn('SUICA')
     card('SUICA')
     hub.supersede()
     // 打刻だけになったカードは、次の携帯と一緒に読めたものとはみなさない
@@ -1241,6 +1258,73 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
     expect(phoneScreen.notice).not.toHaveBeenCalled()
     expect(punchMock).toHaveBeenCalledTimes(1)
     expect(started.punch.mock.calls).toEqual([[null]])
+  })
+
+  // 免許証・手入力・BLE の「携帯で点呼」は、どれも `supersede` で届く (NormalMeasurement.phoneNfc.test.ts)
+  it.each([
+    ['別の入口 (免許証・手入力・BLE)', () => hub.supersede()],
+    ['次の携帯', () => phoneRead()],
+    ['画面を離れた', () => app.unmount()],
+  ])('★ 検算中に割り込み (%s): 後から・先に届いたカードの打刻を 1 件ずつ残す。測定は始めず、覚えた Suica は書かない', async (_n, interrupt) => {
+    await learn('SUICA')
+    ledger({ BEFORE: 'emp-2', AFTER: 'emp-2' })
+    const slow = deferred<void>()
+    const reply = lookupMock.getMockImplementation()!
+    lookupMock.mockImplementation(async (id: string) => {
+      await slow.promise
+      return reply(id)
+    })
+    verifyMock.mockReturnValue(new Promise(() => {}))
+    card('BEFORE')
+    phoneRead()
+    card('AFTER')
+    card('SUICA')
+    card('UNKNOWN')
+    await wait(100)
+    interrupt()
+    slow.resolve()
+    await wait(0)
+    expect(startIcMock).not.toHaveBeenCalled()
+    expect(punchMock.mock.calls.map(c => c[0]).sort()).toEqual(['AFTER', 'BEFORE', 'UNKNOWN'])
+    await wait(3000)
+    expect(punchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('★ 照会が遅いカードの後、3 秒を過ぎて次の携帯が来ても、カードの打刻は残す', async () => {
+    const slow = deferred<unknown>()
+    lookupMock.mockReturnValue(slow.promise)
+    card('CARD')
+    await wait(3500)
+    phoneRead()
+    slow.resolve({ id: 'emp-2', name: '佐藤花子' })
+    await wait(0)
+    expect(startIcMock).not.toHaveBeenCalled()
+    expect(punchMock.mock.calls).toEqual([['CARD', null, 'felica_idm']])
+  })
+
+  it('★ 2 枚預かって検算が落ちたら、新しい 1 枚で始め、もう 1 枚は打刻だけ書く', async () => {
+    verifyMock.mockResolvedValue([])
+    ledger({ A: 'emp-1', B: 'emp-2' })
+    phoneRead()
+    card('A')
+    card('B')
+    await wait(0)
+    expect(startIcMock.mock.calls).toEqual([['emp-2', '佐藤花子', 'B', 'felica_idm']])
+    expect(punchMock.mock.calls).toEqual([['A', null, 'felica_idm']])
+  })
+
+  it('★ 先に届いた Suica の照会中に検算が落ち、別の入口が始まっても、打刻は 1 件', async () => {
+    const slow = deferred<unknown>()
+    lookupMock.mockReturnValue(slow.promise)
+    verifyMock.mockResolvedValue([])
+    card('CARD')
+    phoneRead()
+    await wait(0)
+    hub.supersede()
+    slow.resolve({ id: 'emp-2', name: '佐藤花子' })
+    await wait(0)
+    expect(startIcMock).not.toHaveBeenCalled()
+    expect(punchMock).toHaveBeenCalledTimes(1)
   })
 
   it('★ 検算が通った後は、別の入口が始まっても打刻を捨てない', async () => {
@@ -1281,7 +1365,7 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
   })
 
   it('★ 設定がオフなら検算は 0 件。覚えたカードも見ず、別の入口が始まっても今までどおり', async () => {
-    await rememberPhoneCard('SUICA', Date.now())
+    await learn('SUICA')
     phoneOn.enabled = false
     phoneRead()
     card('SUICA')

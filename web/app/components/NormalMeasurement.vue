@@ -7,7 +7,7 @@ import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMes
 import { evtArg } from '~/composables/useCoreS3Serial'
 import type { PunchCardKind } from '~/utils/card-kind'
 import { phoneTenkoDeskMin } from '~/utils/phone-tenko'
-import { needsPhoneNfcConfirm } from '~/utils/phone-nfc'
+import { needsPhoneNfcConfirm, notePhoneNfcMeasured } from '~/utils/phone-nfc'
 import { deviceSendsPunch, hasHceCap } from '~/utils/device-line'
 import type { PhoneStart } from '~/composables/useHubTimecardPunch'
 import type { PhoneTenkoPerson } from '~/utils/api'
@@ -631,8 +631,8 @@ const phoneNfcReady = computed(() => phoneNfcEnabled.value && !props.itMode && !
 /** 「携帯をかざしても始められます」を出すか (読み取り機も対応している端末だけ) */
 const showPhoneNfcHint = computed(() => phoneNfcReady.value && hasHceCap(veinSerial.deviceInfo.value))
 
-/** 直前に測定が終わった人。携帯を置いたままでも、続けて自動では始めない */
-let lastMeasured: { employeeId: string, at: number } | null = null
+// 結果の画面や測定の途中でタブを移った回も「終わった」に数える (置いたままの携帯で、続けて自動では始めない)
+onUnmounted(() => { if (employeeId.value) notePhoneNfcMeasured(employeeId.value, Date.now()) })
 
 /** 「〇〇さんで始めますか」を閉じるまで */
 const PHONE_ASK_MS = 30_000
@@ -667,7 +667,7 @@ let phoneSession: object | null = null
 async function startForPhone(person: PhoneTenkoPerson): Promise<PhoneStart | null> {
   if (!phoneNfcReady.value) return null
   approvalError.value = null
-  if (needsPhoneNfcConfirm(lastMeasured, person.employee_id, Date.now()) && !(await askPhone(person.name))) return null
+  if (needsPhoneNfcConfirm(person.employee_id, Date.now()) && !(await askPhone(person.name))) return null
   if (!phoneNfcReady.value) return null
   clearPunchState()
   identityLookups.value += 1
@@ -1129,7 +1129,7 @@ function reset(by: ResetBy) {
   // 結果を持たない段の「キャンセル」は「中断」として送る (下で id が null に戻る前に)
   if (by === 'cancel' || by === 'phone-mismatch') sendInterrupted('cancel')
   // 取り違えで取り消した回は「終わった」に数えない (本人がすぐかざし直せる)
-  if (by !== 'phone-mismatch') lastMeasured = { employeeId: employeeId.value, at: Date.now() }
+  if (by !== 'phone-mismatch') notePhoneNfcMeasured(employeeId.value, Date.now())
   phoneSession = null
   stopItJudgedReset()
   itCallEndConfirming.value = false

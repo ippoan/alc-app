@@ -4,7 +4,7 @@ import { defineComponent, nextTick, readonly, ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import NormalMeasurement from '~/components/NormalMeasurement.vue'
-import { savePhoneNfcEnabled } from '~/utils/phone-nfc'
+import { notePhoneNfcMeasured, savePhoneNfcEnabled } from '~/utils/phone-nfc'
 import { savePhoneTenkoSettings } from '~/utils/phone-tenko'
 import type { PhoneNfcScreen } from '~/composables/useHubTimecardPunch'
 
@@ -66,6 +66,7 @@ const identified = () => w.emitted('identify') ?? []
 beforeEach(() => {
   localStorage.clear()
   savePhoneNfcEnabled(true)
+  notePhoneNfcMeasured('', 0)
   demo.value = false
   online.value = true
   deviceInfo.value = { caps: ['HCE'] }
@@ -185,6 +186,24 @@ it('★ 置きっぱなし: 測定が終わって 60 秒は「〇〇さんで始
   expect(await begin({ ...PERSON, employee_id: 'emp-2' })).not.toBeNull()
 })
 
+it('★ 置きっぱなし: 測定の途中や結果の画面からタブを移って戻っても、60 秒は確かめる', async () => {
+  await mount()
+  await begin()
+  w.unmount()
+  await mount()
+  const waiting = screen().startForPhone(PERSON)
+  await flushPromises()
+  expect(el('phone-nfc-ask').exists()).toBe(true)
+  await click('phone-nfc-ask-no')
+  expect(await waiting).toBeNull()
+  // 何もせずにタブを移っても、前の人の控えは消えない
+  w.unmount()
+  await mount()
+  void screen().startForPhone(PERSON)
+  await flushPromises()
+  expect(el('phone-nfc-ask').exists()).toBe(true)
+})
+
 it('★ 「始めますか」は、次の読み取り・別の入口・案内・30 秒で閉じる', async () => {
   await mount()
   await begin()
@@ -208,6 +227,12 @@ it('★ 「始めますか」は、次の読み取り・別の入口・案内・
 })
 
 it('★ 免許証・手入力が始まったら、検算中の携帯を捨てる合図を出す', async () => {
+  api.getEmployeeByNfcId.mockRejectedValue(new Error('x'))
+  await mount()
+  w.findComponent({ name: 'NfcStatus' }).vm.$emit('read', 'CARD-2', undefined, undefined, 'driver_license')
+  await flushPromises()
+  expect(identified()).toHaveLength(1)
+  w.unmount()
   await mount()
   expect(identified()).toHaveLength(0)
   await w.findAll('button').find(b => b.text() === '手動でIDを入力する')!.trigger('click')
