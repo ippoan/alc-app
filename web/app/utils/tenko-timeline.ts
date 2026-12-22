@@ -43,7 +43,7 @@ const BAR_KIND: Readonly<Record<string, TimelineBarKind>> = { 運転: 'drive', �
 /** 帯の色と凡例の字 */
 export const TIMELINE_BARS: Readonly<Record<TimelineBarKind, { label: string, color: string }>> = {
   drive: { label: '運転', color: 'bg-emerald-400' },
-  work: { label: '停車など', color: 'bg-emerald-200' },
+  work: { label: '停車など', color: 'bg-blue-200' },
   break: { label: '休憩', color: 'bg-blue-500' },
   rest: { label: '休息', color: 'bg-purple-500' },
 }

@@ -207,7 +207,9 @@ describe('TenkoSheetView', () => {
         // 表と、帯グラフの名札
         expect(selected()).toEqual([time, time])
       }
-      expect(scroll).toHaveBeenCalledTimes(5)
+      // その車の帯グラフ → 選んだ電話の順に、見える所まで動かす
+      const targets = scroll.mock.contexts.map(e => (e as HTMLElement).dataset.timelineOf ?? (e as HTMLElement).dataset.testid)
+      expect(targets).toEqual(['1234', 'sheet-unmarked', '1234', 'sheet-marked', '56', 'sheet-unmarked', '56', 'sheet-unmarked', '1234', 'sheet-marked'])
       scroll.mockRestore()
       // Shift・Ctrl と一緒では動かない
       await press('ArrowUp', { shiftKey: true })
