@@ -3,11 +3,12 @@
  * 名前だけ**を自動で出す。本人が名前を押したら、登録が消されていないかをもう一度サーバーで確かめて進む。
  *
  * 机の上 = いちばん新しい答えが 40 秒以内で、強さが基準以上。携帯を取った後も、長くて 40 秒は名前が残る (ユーザー了承済み)。
- * 検算は、基準以上の答え 1 回につき 1 回だけ (と、押したとき)
+ * 検算は、受けた答え 1 回につき 1 回だけ (と、押したとき)。離れているうちに持ち主を確かめておくので、机に置いて強くなった
+ * 時点で、通信を待たずに名前が出る。★ 机の上にない人の名前は、この関数の外 (画面・ログ) に出さない
  */
 import type { PhoneTenkoPerson } from '~/utils/api'
 import {
-  addPhoneAnswers, lastHeard, phoneFirstAnswerLogLine, phoneLevel, phonePressLogLine, phonesOnDesk, unverifiedOnDesk, verifyPhoneAnswers,
+  addPhoneAnswers, lastHeard, phoneFirstAnswerLogLine, phoneLevel, phonePressLogLine, phonesOnDesk, unverifiedAnswers, verifyPhoneAnswers,
   type PhoneBurst, type PhonePress,
 } from '~/utils/phone-tenko'
 import { recordVeinLine } from '~/utils/vein-line-log'
@@ -73,11 +74,11 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
     return found
   }
 
-  /** 机の上の、まだ確かめていない答えの持ち主を確かめて、名前を出す */
+  /** まだ確かめていない答えの持ち主を、まとめて確かめる */
   async function verify() {
     const now = Date.now()
     if (verifying || !ready() || now < retryAt) return
-    const asking = unverifiedOnDesk(bursts, deskMin, now)
+    const asking = unverifiedAnswers(bursts, now)
     if (!asking.length) return
     verifying = true
     const got = await verifyPhoneAnswers(asking.map(b => b.answer)).catch(() => null)

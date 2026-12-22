@@ -67,14 +67,25 @@ afterEach(() => {
 })
 
 describe('名前を出す', () => {
-  it('★ 机の上の、登録の在る人だけが自動で出る。通りかかった人 (弱い電波) は出さず、サーバーにも送らない', async () => {
+  it('★ 机の上の、登録の在る人だけが自動で出る。離れた人 (弱い電波) の名前は、画面の値にもログにも出さない', async () => {
     const t = mount()
     await hear('a1', ON)
     await hear('b1', FAR)
     await hear('z1', ON)
     await wait(5000)
+    expect(asked()).toEqual([['a1'], ['b1'], ['z1']])
     expect(names(t)).toEqual(['aさん'])
-    expect(asked()).toEqual([['a1'], ['z1']])
+    await press(t, 'b')
+    expect(picked()).toEqual([])
+    expect(JSON.stringify([t.people.value, t.chosen.value, t.notice.value, snapshotVeinLines()])).not.toMatch(/bさん|id-b/)
+  })
+
+  it('★ 同時に受けた答えは、まとめて 1 回で確かめる', async () => {
+    mount()
+    const at = { value: 'v', prev_value: null, status: 77, nonce: 'n', count: 1, last_ms: Date.now() }
+    beacon.heard([{ ...at, mac: 'a1', rssi: ON }, { ...at, mac: 'b1', rssi: FAR }])
+    await wait(3000)
+    expect(asked()).toEqual([['a1', 'b1']])
   })
 
   it('★ 検算は答え 1 回につき 1 回だけ。置きっぱなしでも 1 秒ごとには送らない', async () => {
@@ -131,24 +142,48 @@ describe('名前を出す', () => {
     expect(names(t)).toEqual(['aさん'])
   })
 
-  it('★ 弱い答えが途中で強くなったら (近づいて置いた)、そこで確かめて出す', async () => {
+  it('★ 離れているうちに確かめておき、同じ答えの途中で机に置いて強くなった時点で、通信なしで名前が出る', async () => {
     const t = mount()
     await hear('a1', FAR)
     await wait(4000)
-    expect(asked()).toEqual([])
+    expect(asked()).toEqual([['a1']])
+    expect(names(t)).toEqual([])
+    m.verify.mockRejectedValue(new Error('通信しない'))
     await hear('a1', ON)
+    expect(names(t)).toEqual(['aさん'])
+    expect(m.verify).toHaveBeenCalledTimes(1)
+  })
+
+  it('★ 机から取った後の弱い答えで、すぐ消える (前の強い答えが残っていても)', async () => {
+    const t = mount()
+    await hear('a1', ON)
+    await wait(10_000)
+    expect(names(t)).toEqual(['aさん'])
+    await hear('a2', FAR)
+    expect(names(t)).toEqual([])
+    await press(t)
+    expect(picked()).toEqual([])
+    await wait(10_000)
+    await hear('a3', ON)
     expect(names(t)).toEqual(['aさん'])
   })
 
-  it('★ 同じ人の 2 台は 1 つにまとめる。もう 1 台が離れていても消えない', async () => {
+  it.each([
+    ['電池の残りが違う', 9000, { status: 40 }],
+    ['同時に答えている', 0, {}],
+  ])('★ 2 台持ちの人は、もう 1 台が離れた所で答えても、机の上の 1 台で決まる (%s)', async (_n, gap, extra) => {
     const t = mount()
     await hear('a1', ON)
-    await hear('A1', ON)
-    expect(names(t)).toEqual(['aさん'])
-    await wait(5000)
-    await hear('A2', FAR)
+    await hear('A1', FAR, extra)
     await wait(1000)
+    await hear('a1', ON)
+    await wait(gap)
+    await hear('A1', FAR, extra)
+    if (gap) await hear('A2', FAR, extra)
     expect(names(t)).toEqual(['aさん'])
+    await press(t)
+    expect(asked().at(-1)).toEqual(['a1'])
+    expect(picked()).toEqual(['id-a'])
   })
 
   it('★ 2 台とも机の上なら、後から答えたほうで見る (先に答え始めた携帯が後まで答えていても)', async () => {

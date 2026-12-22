@@ -192,11 +192,15 @@ describe('有効な端末', () => {
     expect(api.startMeasurement.mock.calls).toEqual([['emp-1']])
   })
 
-  it('★ 通りかかった携帯 (弱い電波) では名前を出さず、サーバーにも送らない', async () => {
+  it('★ 離れた携帯 (弱い電波) は、持ち主を確かめても名前を画面のどこにも出さない。強くなったら通信なしで出す', async () => {
     await mount()
     await hear('m1', -80)
-    expect(person().exists()).toBe(false)
-    expect(api.verifyPhoneTenkoAnswers).not.toHaveBeenCalled()
+    expect(api.verifyPhoneTenkoAnswers).toHaveBeenCalledTimes(1)
+    expect(w.html()).not.toContain('テスト太郎')
+    await new Promise(r => setTimeout(r, 5))
+    for (let i = 0; i < 2; i++) await hear('m1', -40)
+    expect(person().text()).toBe('テスト太郎')
+    expect(api.verifyPhoneTenkoAnswers).toHaveBeenCalledTimes(1)
   })
 
   it('★ 2 人以上なら名前を 1 回確かめる。選び直せる', async () => {

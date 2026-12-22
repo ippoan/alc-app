@@ -179,26 +179,48 @@ export function phoneLevel(burst: PhoneBurst): number {
   return median(burst.heard.filter(h => h.at >= from).map(h => h.rssi))!
 }
 
-const onDesk = (burst: PhoneBurst, deskMin: number, now: number) => now - lastHeard(burst) <= KEEP_MS && phoneLevel(burst) >= deskMin
+const isRecent = (burst: PhoneBurst, now: number) => now - lastHeard(burst) <= KEEP_MS
 
-/** まだ確かめていない、机の上の答え。★ 弱い答え (通りかかった人) はサーバーに送らない */
-export function unverifiedOnDesk(bursts: ReadonlyMap<string, PhoneBurst>, deskMin: number, now: number): PhoneBurst[] {
-  return [...bursts.values()].filter(b => b.person === undefined && onDesk(b, deskMin, now))
+/**
+ * まだ持ち主を確かめていない答え。離れた所の答えも先に確かめておき、机に置いて強くなった時点で、通信を待たずに名前を出す。
+ * ★ 名前を画面やログに出してよいのは {@link phonesOnDesk} の人だけ
+ */
+export function unverifiedAnswers(bursts: ReadonlyMap<string, PhoneBurst>, now: number): PhoneBurst[] {
+  return [...bursts.values()].filter(b => b.person === undefined && isRecent(b, now))
+}
+
+/** 40 秒の間に、同じ携帯の電池がこれより大きく変わることは無い (%) */
+const SAME_PHONE_BATTERY = 2
+const battery = ({ answer }: PhoneBurst) => answer.status & 0x7F
+
+/**
+ * 同じ人の `later` が、`earlier` と同じ携帯の次の答えか。携帯の区別は電波に載っていないので、違う携帯と言い切れるとき
+ * (同時に答えていた・電池の残りが違う) だけ別と見る。1 台の携帯が同時に 2 つ答えることは無い
+ */
+function isNextAnswer(earlier: PhoneBurst, later: PhoneBurst): boolean {
+  return later.heard[0]!.at > lastHeard(earlier) && Math.abs(battery(later) - battery(earlier)) <= SAME_PHONE_BATTERY
 }
 
 /**
- * 机の上にある人 → その人のいちばん新しい答え。いちばん新しい答えが弱くなった人は入れない。
- * 弱いだけの答えは持ち主を確かめないので、同じ人がもう 1 台を離れた所に持っていても、机の上の 1 台で決まる
+ * 机の上にある人 → 机の上の携帯の、いちばん新しい答え。同じ携帯の次の答えが弱ければ、前の強い答えは使わない。
+ * 2 台持ちの人は、もう 1 台が離れた所で答えていても、机の上の 1 台で決まる
  */
 export function phonesOnDesk(bursts: ReadonlyMap<string, PhoneBurst>, deskMin: number, now: number): Map<string, { person: PhoneTenkoPerson, burst: PhoneBurst }> {
-  const newest = new Map<string, { person: PhoneTenkoPerson, burst: PhoneBurst }>()
+  const people = new Map<string, { person: PhoneTenkoPerson, own: PhoneBurst[] }>()
   for (const burst of bursts.values()) {
     if (!burst.person) continue
-    const known = newest.get(burst.person.employee_id)
-    if (!known || lastHeard(burst) >= lastHeard(known.burst)) newest.set(burst.person.employee_id, { person: burst.person, burst })
+    const row = people.get(burst.person.employee_id) ?? { person: burst.person, own: [] }
+    row.own.push(burst)
+    people.set(burst.person.employee_id, row)
   }
-  for (const [id, { burst }] of newest) if (!onDesk(burst, deskMin, now)) newest.delete(id)
-  return newest
+  const found = new Map<string, { person: PhoneTenkoPerson, burst: PhoneBurst }>()
+  for (const [id, { person, own }] of people) {
+    const burst = own
+      .filter(b => isRecent(b, now) && phoneLevel(b) >= deskMin && !own.some(later => isNextAnswer(b, later)))
+      .sort((a, b) => lastHeard(b) - lastHeard(a))[0]
+    if (burst) found.set(id, { person, burst })
+  }
+  return found
 }
 
 const seconds = (ms: number) => (ms / 1000).toFixed(1)
