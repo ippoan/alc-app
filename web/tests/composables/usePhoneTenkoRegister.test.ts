@@ -55,10 +55,10 @@ describe('usePhoneTenkoRegister', () => {
     Object.assign(state, { registered: true, message: 'Bluetooth をオンにしてください' })
     ;(window as any).Android.getDeviceModel = undefined
     await r.register('CODE')
-    expect(api.claimEmployeePhone).toHaveBeenCalledWith('CODE', 'スマホ')
+    expect(api.claimEmployeePhone).toHaveBeenCalledWith('CODE', '')
   })
 
-  it.each([[410, 'この QR は使えません'], [503, '通信できませんでした'], [undefined, '通信できませんでした']])('★ 受け取れなければ理由を出し、もう一度読める (%s)', async (status, shown) => {
+  it.each([[404, 'この QR は使えません'], [400, 'QR の中身が違います'], [503, '準備中'], [500, '通信できませんでした'], [undefined, '通信できませんでした']])('★ 受け取れなければ理由を出し、もう一度読める (%s)', async (status, shown) => {
     api.claimEmployeePhone.mockRejectedValueOnce(Object.assign(new Error('x'), { status }))
     const r = usePhoneTenkoRegister()
     await r.register('CODE')

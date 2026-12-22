@@ -9,7 +9,7 @@ vi.mock('~/utils/api', async o => ({ ...(await o() as object), ...api }))
 const qr = vi.hoisted(() => ({ toDataURL: vi.fn(async () => 'data:image/png;base64,x') }))
 vi.mock('qrcode', () => ({ default: qr }))
 
-const row = (id: string, label: string | null = `機種${id}`, registered_at: string | null = '2026-12-22T00:00:00Z') => ({ id, label, registered_at })
+const row = (id: string) => ({ id, label: `機種${id}`, registered_at: '2026-12-22T00:00:00Z' })
 const id = (name: string) => `[data-testid="employee-phones${name}"]`
 let w: Awaited<ReturnType<typeof mountSuspended>>
 async function mount() {
@@ -23,7 +23,7 @@ const click = async (name: string) => {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  api.listEmployeePhones.mockReset().mockResolvedValue([row('1'), row('2', null), row('unread', null, null)])
+  api.listEmployeePhones.mockReset().mockResolvedValue([row('1'), row('2')])
   api.createEmployeePhoneCode.mockReset().mockResolvedValue({ code: 'CODE' })
   api.deleteEmployeePhone.mockReset().mockResolvedValue(undefined)
   qr.toDataURL.mockClear()
@@ -34,7 +34,7 @@ afterEach(() => {
 })
 
 describe('EmployeePhones', () => {
-  it('★ 登録の済んだ携帯だけを並べる (読まれていない QR は出さない)', async () => {
+  it('★ 登録済みの携帯を機種と登録日で並べる', async () => {
     await mount()
     expect(api.listEmployeePhones).toHaveBeenCalledWith('emp-1')
     expect(w.findAll(id('-row'))).toHaveLength(2)
@@ -55,6 +55,13 @@ describe('EmployeePhones', () => {
     expect(api.deleteEmployeePhone.mock.calls).toEqual([['1']])
     expect(w.findAll(id('-row'))).toHaveLength(1)
     expect(w.find(id('-notice')).text()).toContain('機種1 の登録を消しました')
+    // もう無ければ (本人が先に消した等) 一覧を読み直す
+    api.deleteEmployeePhone.mockRejectedValueOnce(Object.assign(new Error('x'), { status: 404 }))
+    api.listEmployeePhones.mockResolvedValueOnce([row('3')])
+    await click('-delete')
+    await click('-delete-yes')
+    expect(w.find(id('-notice')).text()).toContain('もう消えています')
+    expect(w.findAll(id('-row')).map(r => r.text())).toEqual([expect.stringContaining('機種3')])
     api.deleteEmployeePhone.mockRejectedValue(new Error('x'))
     await click('-delete')
     await click('-delete-yes')
@@ -70,7 +77,7 @@ describe('EmployeePhones', () => {
     expect(api.createEmployeePhoneCode).toHaveBeenCalledWith('emp-1')
     expect((qr.toDataURL.mock.calls[0] as unknown[])[0]).toBe('https://alc.ippoan.org/phone-tenko-register?c=CODE')
     expect(w.find(id('-qr')).text()).toContain('10 分間、1 回だけ')
-    api.listEmployeePhones.mockResolvedValueOnce([row('n', null, null)]).mockRejectedValueOnce(new Error('x')).mockResolvedValueOnce([row('n')])
+    api.listEmployeePhones.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('x')).mockResolvedValueOnce([row('n')])
     await vi.advanceTimersByTimeAsync(6000)
     expect(w.find(id('-qr')).exists()).toBe(true)
     await vi.advanceTimersByTimeAsync(3000)
@@ -97,9 +104,11 @@ describe('EmployeePhones', () => {
     await mount()
     expect(w.find(id('-error')).text()).toBe('管理者でログインし直してください')
     expect(w.find(id('-empty')).exists()).toBe(false)
-    api.createEmployeePhoneCode.mockRejectedValue(new Error('x'))
-    await click('-qr-start')
-    expect(w.find(id('-error')).text()).toContain('QR を出せませんでした')
+    for (const [status, shown] of [[undefined, '通信を確かめて'], [503, '準備中'], [404, '在籍していない人']] as const) {
+      api.createEmployeePhoneCode.mockRejectedValueOnce(Object.assign(new Error('x'), { status }))
+      await click('-qr-start')
+      expect(w.find(id('-error')).text()).toContain(shown)
+    }
     expect(w.find(id('-qr')).exists()).toBe(false)
   })
 })

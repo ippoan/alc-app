@@ -4244,13 +4244,13 @@ export async function claimDeviceRegistration(data: ClaimRegistrationRequest): P
 
 // ============ 携帯で点呼 (Refs ippoan/alc-app#1237) ============
 
-/** 登録した携帯。`registered_at` が null は、QR がまだ読まれていない行 */
 export interface ApiEmployeePhone {
   id: string
-  label: string | null
-  registered_at: string | null
+  label: string
+  registered_at: string
 }
 
+/** 登録の済んだ携帯だけが返る (QR を出しただけの行は出ない) */
 export async function listEmployeePhones(employeeId: string): Promise<ApiEmployeePhone[]> {
   return request<ApiEmployeePhone[]>(`/api/employee-phones?employee_id=${encodeURIComponent(employeeId)}`, {}, 'admin')
 }

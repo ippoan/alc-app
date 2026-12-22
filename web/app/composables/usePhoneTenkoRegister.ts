@@ -11,8 +11,12 @@ import { phoneTenkoBridge, readPhoneTenkoState, type PhoneTenkoResult } from '~/
 /** `attention` = 登録は済んだが、まだ使えない (許可を断った・Bluetooth がオフ) */
 export type PhoneRegisterResult = { state: 'working' | 'done' | 'attention' | 'failed', message: string }
 
-/** サーバーが受ける機種名の長さ */
-const LABEL_MAX = 64
+/** 鍵を受け取れなかった理由 (サーバーの本文は空なので status で分ける) */
+const CLAIM_FAILURE: Record<number, string> = {
+  400: 'QR の中身が違います。管理者に QR を出し直してもらってください',
+  404: 'この QR は使えません (期限が切れたか、もう使われています)。管理者に QR を出し直してもらってください',
+  503: 'まだ準備中で登録できません。時間をおいて、もう一度 QR を読んでください',
+}
 
 export function usePhoneTenkoRegister() {
   const result = ref<PhoneRegisterResult | null>(null)
@@ -32,15 +36,14 @@ export function usePhoneTenkoRegister() {
     claiming = true
     result.value = { state: 'working', message: '登録しています。「付近のデバイス」の許可を求められたら、許可を押してください' }
     try {
-      const { tenant_id, phone_id, key } = await claimEmployeePhone(code, bridge.getDeviceModel?.().trim().slice(0, LABEL_MAX) || 'スマホ')
+      const { tenant_id, phone_id, key } = await claimEmployeePhone(code, bridge.getDeviceModel?.() ?? '')
       // 結果は `phone-tenko-result` で届く
       bridge.setPhoneTenkoKey(tenant_id, phone_id, key)
     }
     catch (e) {
-      const status = (e as { status?: number }).status ?? 0
-      failed(status >= 400 && status < 500
-        ? 'この QR は使えません (期限が切れたか、もう使われています)。管理者に QR を出し直してもらってください'
-        : '通信できませんでした。もう一度 QR を読んでください。それでもできないときは、管理者に QR を出し直してもらってください')
+      const { status } = e as { status?: number }
+      failed((status !== undefined && CLAIM_FAILURE[status])
+        || '通信できませんでした。もう一度 QR を読んでください。それでもできないときは、管理者に QR を出し直してもらってください')
     }
     finally {
       claiming = false

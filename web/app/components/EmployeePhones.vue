@@ -19,18 +19,18 @@ const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
 let closed = false
 
-/** 登録の済んだ携帯だけ (読まれていない QR の行は出さない。10 分で使えなくなる) */
-async function fetchRegistered() {
-  return (await listEmployeePhones(props.employee.id)).filter(p => p.registered_at)
+const statusOf = (e: unknown) => (e as { status?: number })?.status
+function failure(e: unknown, action: string): string {
+  const status = statusOf(e)
+  if (status === 403) return '管理者でログインし直してください'
+  if (status === 503) return `${action}。まだ準備中です。時間をおいて、もう一度お試しください`
+  return `${action}。通信を確かめて、もう一度お試しください`
 }
-const failure = (e: unknown, action: string) => (e as { status?: number })?.status === 403
-  ? '管理者でログインし直してください'
-  : `${action}。通信を確かめて、もう一度お試しください`
 
 async function load() {
   error.value = null
   try {
-    phones.value = await fetchRegistered()
+    phones.value = await listEmployeePhones(props.employee.id)
     loaded.value = true
   }
   catch (e) { error.value = failure(e, '登録済みの携帯を読めませんでした') }
@@ -54,7 +54,7 @@ async function startQr() {
   error.value = notice.value = null
   try {
     // 始める前の一覧。これに無い携帯が増えたら登録できた
-    const known = new Set((await fetchRegistered()).map(p => p.id))
+    const known = new Set((await listEmployeePhones(props.employee.id)).map(p => p.id))
     const { code } = await createEmployeePhoneCode(props.employee.id)
     const image = await QRCode.toDataURL(phoneTenkoRegisterUrl(code), { width: 280, margin: 2 })
     if (closed) return
@@ -65,19 +65,19 @@ async function startQr() {
       notice.value = '10 分たったので QR を閉じました。登録するときは、もう一度 QR を出してください'
     }, QR_LIFETIME_MS)
   }
-  catch (e) { error.value = failure(e, 'QR を出せませんでした') }
+  catch (e) { error.value = statusOf(e) === 404 ? '在籍していない人の携帯は登録できません' : failure(e, 'QR を出せませんでした') }
   finally { qrStarting.value = false }
 }
 
 async function poll(known: Set<string>, image: string) {
-  const now = await fetchRegistered().catch(() => null)
+  const now = await listEmployeePhones(props.employee.id).catch(() => null)
   // 待っている間に閉じた・出し直した
   if (qrImage.value !== image) return
   const added = now?.find(p => !known.has(p.id))
   if (now && added) {
     closeQr()
     phones.value = now
-    notice.value = `${added.label || '携帯'} を登録しました`
+    notice.value = `${added.label} を登録しました`
     return
   }
   pollTimer = setTimeout(() => { void poll(known, image) }, QR_POLL_MS)
@@ -97,9 +97,16 @@ async function remove(phone: ApiEmployeePhone) {
   try {
     await deleteEmployeePhone(phone.id)
     phones.value = phones.value.filter(p => p.id !== phone.id)
-    notice.value = `${phone.label || '携帯'} の登録を消しました`
+    notice.value = `${phone.label} の登録を消しました`
   }
-  catch (e) { error.value = failure(e, '消せませんでした') }
+  catch (e) {
+    if (statusOf(e) === 404) {
+      // 本人が先に消した等
+      await load()
+      notice.value = 'この携帯の登録は、もう消えています'
+    }
+    else error.value = failure(e, '消せませんでした')
+  }
   finally {
     deleting.value = false
     confirmingId.value = null
@@ -122,7 +129,7 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString('ja-JP', { year
         <p v-if="loaded && phones.length === 0" data-testid="employee-phones-empty" class="text-gray-500">まだありません</p>
         <ul class="divide-y divide-gray-100">
           <li v-for="p in phones" :key="p.id" data-testid="employee-phones-row" class="py-2 flex items-center justify-between gap-2">
-            <span>{{ p.label || '機種不明' }}<span class="block text-xs text-gray-500">{{ formatDate(p.registered_at!) }} に登録</span></span>
+            <span>{{ p.label }}<span class="block text-xs text-gray-500">{{ formatDate(p.registered_at) }} に登録</span></span>
             <span v-if="confirmingId === p.id" class="flex items-center gap-2 text-xs">
               この携帯の登録を消しますか？
               <button data-testid="employee-phones-delete-yes" class="px-2 py-1 bg-red-600 text-white rounded disabled:opacity-50" :disabled="deleting" @click="remove(p)">消す</button>

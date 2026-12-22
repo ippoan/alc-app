@@ -11,7 +11,7 @@ mockNuxtImport('setResponseStatus', () => (event: H3Event, status: number) => { 
 type Handler = (event: H3Event) => Promise<unknown>
 const handlers: Record<string, Handler> = {}
 let upstream: ReturnType<typeof vi.fn>
-const body = { any: 'thing' }
+let body: Record<string, unknown>
 
 beforeAll(async () => {
   vi.stubGlobal('defineEventHandler', defineEventHandler)
@@ -25,7 +25,10 @@ beforeAll(async () => {
   handlers.unregister = (await import('../../server/api/employee-phones/unregister.post')).default as unknown as Handler
 })
 afterAll(() => { vi.unstubAllGlobals() })
-beforeEach(() => { upstream = vi.fn() })
+beforeEach(() => {
+  upstream = vi.fn()
+  body = { code: 'CODE', label: 'Model X' }
+})
 
 function call(name: string) {
   const req = new IncomingMessage(new Socket())
@@ -48,6 +51,18 @@ describe('server/api/employee-phones', () => {
     expect(init.method).toBe('POST')
     expect(init.body).toBe(JSON.stringify(body))
     expect(Object.keys(init.headers).sort()).toEqual(['Content-Type', 'X-Alc-Proxy-Secret'])
+  })
+
+  it.each([
+    ['  Model\u0000X\n', 'Model X'],
+    ['あ'.repeat(70), 'あ'.repeat(64)],
+    ['', 'Android'],
+    [undefined, 'Android'],
+  ])('★ claim は機種名をサーバーが受ける形にして送る (%j)', async (label, sent) => {
+    body = { code: 'CODE', label, extra: 1 }
+    upstream.mockResolvedValue(new Response('{}', { status: 200 }))
+    await call('claim').result
+    expect(JSON.parse(upstream.mock.calls[0]![1].body)).toEqual({ code: 'CODE', label: sent })
   })
 
   it('★ unregister は上流の 204 をそのまま返す (アプリは 204 だけを成功とみなす)。失敗も成功に見せない', async () => {
