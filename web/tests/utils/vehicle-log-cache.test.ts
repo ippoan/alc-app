@@ -53,24 +53,6 @@ describe('loadVehicleDay', () => {
     expect(h.logs.mock.calls).toEqual([['2', DAY]])
   })
 
-  it('★ 途中まで読んだ日がサーバーの表から無くなったら 1 日分を読み直し、その後は使い回す。取り直した分は入る', async () => {
-    await loadVehicleDay(DAY, ['1'])
-    vi.setSystemTime(new Date('2026-12-26T03:00:00Z'))
-    await loadVehicleDay(DAY, ['1'])
-    expect(h.logs).toHaveBeenCalledTimes(1)
-    vi.setSystemTime(new Date('2026-12-27T03:00:00Z'))
-    h.added.mockResolvedValue({ until: null, rows: [] })
-    h.logs.mockResolvedValue([log(1, '08:00'), log(1, '18:00')])
-    const onCached = vi.fn()
-    expect(times(await loadVehicleDay(DAY, ['1'], onCached))).toEqual({ 1: ['08:00', '18:00'] })
-    expect(onCached).not.toHaveBeenCalled()
-    await loadVehicleDay(DAY, ['1'])
-    expect(h.logs).toHaveBeenCalledTimes(2)
-    h.added.mockResolvedValue({ until: 900, rows: [log(1, '19:00')] })
-    expect(times(await loadVehicleDay(DAY, ['1']))).toEqual({ 1: ['08:00', '18:00', '19:00'] })
-    expect(h.added).toHaveBeenLastCalledWith(DAY, 0, ['1'])
-  })
-
   it('★ 強制なら手元の分を使わずに全部の車を読み、置き直す', async () => {
     await loadVehicleDay(DAY, ['1'])
     h.logs.mockResolvedValue([log(1, '12:00')])
@@ -95,16 +77,30 @@ describe('loadVehicleDay', () => {
     expect(most).toBe(4)
   })
 
-  it('31 日より古い日の分は消す', async () => {
+  it('★ 置くのは今日を入れて 7 日分。古い日の分は消し、読むときは毎回 1 日分を読む', async () => {
+    const keys = async () => {
+      const db = await new Promise<IDBDatabase>((resolve) => {
+        const r = indexedDB.open('dtako-vehicle-logs', 1)
+        r.onsuccess = () => resolve(r.result)
+      })
+      const all = await new Promise(resolve => db.transaction('days').objectStore('days').getAllKeys().onsuccess = e => resolve((e.target as IDBRequest).result))
+      db.close()
+      return all
+    }
+    // その日の行がまだ無い (until が null) ときは、次は初めから聞く
+    h.added.mockResolvedValue({ until: null, rows: [] })
     await loadVehicleDay(DAY, ['1'])
-    vi.setSystemTime(new Date('2027-01-21T03:00:00Z'))
-    await loadVehicleDay('2027-01-21', ['1'])
-    const db = await new Promise<IDBDatabase>((resolve) => {
-      const r = indexedDB.open('dtako-vehicle-logs', 1)
-      r.onsuccess = () => resolve(r.result)
-    })
-    const keys = await new Promise(resolve => db.transaction('days').objectStore('days').getAllKeys().onsuccess = e => resolve((e.target as IDBRequest).result))
-    expect(keys).toEqual(['2027-01-21 1'])
+    vi.setSystemTime(new Date('2026-12-26T03:00:00Z'))
+    await loadVehicleDay(DAY, ['1'])
+    expect(h.added).toHaveBeenLastCalledWith(DAY, 0, ['1'])
+    expect(h.logs).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(new Date('2026-12-27T03:00:00Z'))
+    h.added.mockClear()
+    await loadVehicleDay(DAY, ['1'])
+    await loadVehicleDay(DAY, ['1'])
+    expect([h.logs.mock.calls.length, h.added.mock.calls.length]).toEqual([3, 0])
+    await loadVehicleDay('2026-12-27', ['1'])
+    expect(await keys()).toEqual(['2026-12-27 1'])
   })
 
   it('ブラウザに置けなくても読める。車が無ければ何も聞かない', async () => {
