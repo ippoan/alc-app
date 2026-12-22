@@ -32,7 +32,8 @@
  *   横の「その日の動態を見る」で、読んだ動態をそのまま地図と表の窓 (`VehicleDayTrack`) に出す
  * - 車ごとに、その日の電話・測定の時刻と動態・日報を 0〜24 時の帯グラフ (`TenkoDayTimeline`) で行の下に出す。
  *   「前の日のグラフ」「次の日のグラフ」を押した行だけ、その行の乗務員の前後の日の帯 (`TenkoNeighborDay`) を上下に足す
- * - 着信履歴と同じく、電話・測定を押して選び、↑↓ で前後へ、S・D・F で印を付けて次へ、A で位置の地図を開ける
+ * - 着信履歴と同じく、電話・測定を押して選び、↑↓ で前後へ、S・D・F で印を付けて次へ、A で位置の地図を開ける。
+ *   何も選んでいないときの ↓ は画面のスクロールで、電話・測定が画面に入ったら、そこから選び始める。一番上で ↑ を押すとスクロールに戻る
  */
 import type { DtakoOperation, DtakoVehicleLog, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
 import { getManagerRoster, listCurrentVehicles, listManagerShifts, listOperations, listPhoneCalls, listVehicleLogs, savePhoneCall } from '~/utils/api'
@@ -544,6 +545,12 @@ function onTableKeydown(e: KeyboardEvent) {
   if (positionsOf.value || dayTrack.value) return
   const step = MOVE_KEYS[e.code]
   const kind = KIND_KEYS[e.code]
+  // 一番上で ↑: 選ぶのをやめて、画面のスクロールに戻す
+  if (step === -1 && !e.shiftKey && selected.value && isSelected(selectable.value[0]?.key ?? '', selectable.value[0]?.id ?? '')) {
+    selected.value = null
+    tableBox.value!.blur()
+    return
+  }
   // Shift + ↑↓ は文字の選択に使う
   if (step && !e.shiftKey) {
     e.preventDefault()
@@ -562,6 +569,29 @@ function onTableKeydown(e: KeyboardEvent) {
   }
 }
 
+const root = ref<HTMLElement | null>(null)
+/** 全体が画面に入っている、一番上の電話・測定 */
+const firstInView = () => selectable.value.find(({ key, id }) => {
+  const rect = tableBox.value!.querySelector(`[data-entry="${key} ${id}"]`)!.getBoundingClientRect()
+  return rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight
+})
+/** 表の外での ↓: 電話・測定が画面に入るまではスクロールのまま、入ったらそこから選び始める */
+function onPageKeydown(e: KeyboardEvent) {
+  const target = e.target as HTMLElement
+  if (e.code !== 'ArrowDown' || e.defaultPrevented || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || !tableBox.value) return
+  if (positionsOf.value || dayTrack.value || showRoster.value || showShortNames.value) return
+  // 欄の ↓ と、ほかの部品・窓の中の ↓ は取らない。表の中は `onTableKeydown`
+  if (target !== document.body && (!root.value!.contains(target) || tableBox.value.contains(target) || target.closest('input, select, textarea'))) return
+  const entry = firstInView()
+  if (!entry) return
+  e.preventDefault()
+  selected.value = entry
+  tableBox.value.focus({ preventScroll: true })
+  void moveSelection(0)
+}
+onMounted(() => document.addEventListener('keydown', onPageKeydown))
+onUnmounted(() => document.removeEventListener('keydown', onPageKeydown))
+
 /** 位置の窓を閉じ、続けてキーで選べるように focus を表へ戻す */
 function closePositions() {
   positionsOf.value = null
@@ -575,7 +605,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
 </script>
 
 <template>
-  <section class="space-y-4" data-testid="tenko-sheet">
+  <section ref="root" class="space-y-4" data-testid="tenko-sheet">
     <div class="bg-white rounded-2xl shadow-sm border p-4 space-y-3 text-sm">
       <h2 class="font-medium text-gray-600">点呼簿 (Excel)</h2>
       <p v-if="!supported" class="text-red-600" data-testid="sheet-unsupported">このブラウザでは使えません。PC の Chrome か Edge で開いてください</p>
@@ -725,7 +755,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   <td class="py-2 px-2 whitespace-pre-line">{{ inserted ? '' : r.status }}</td>
                   <!-- 横にスクロールさせない: 時刻と名前の下の行にボタンを回し、欄の中で折り返す -->
                   <td v-for="k in KINDS" :key="k.key" class="py-2 px-2">
-                    <div v-for="c in marksOf(list, k.key)" :key="c.id" class="mb-1 space-y-0.5 rounded" :class="{ 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-marked" @click="selectEntry(r.key, c.id, $event)">
+                    <div v-for="c in marksOf(list, k.key)" :key="c.id" class="mb-1 space-y-0.5 rounded" :class="{ 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }" :data-entry="`${r.key} ${c.id}`" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-marked" @click="selectEntry(r.key, c.id, $event)">
                       <div>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><button v-if="placeOf(c)" type="button" class="ml-1 text-xs text-blue-700 underline" title="電話の前後の位置を地図で見る" data-testid="sheet-place" @click="positionsOf = c as PhoneCall">{{ placeOf(c) }}</button><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></div>
                       <div class="flex flex-wrap items-center gap-1">
                       <!-- 照合した後も、印を消して外す・付け替えられる -->
@@ -744,7 +774,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                     </div>
                   </td>
                   <td class="py-2 px-2">
-                    <div v-for="c in unmarkedOf(r.key)" :key="c.id" class="flex flex-wrap items-center gap-x-2 rounded text-xs" :class="[isSkipped(c) ? 'text-gray-400' : 'text-amber-700', { 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }]" :data-skipped="isSkipped(c)" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-unmarked" @click="selectEntry(r.key, c.id, $event)">
+                    <div v-for="c in unmarkedOf(r.key)" :key="c.id" class="flex flex-wrap items-center gap-x-2 rounded text-xs" :class="[isSkipped(c) ? 'text-gray-400' : 'text-amber-700', { 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }]" :data-skipped="isSkipped(c)" :data-entry="`${r.key} ${c.id}`" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-unmarked" @click="selectEntry(r.key, c.id, $event)">
                       {{ callTime(c) }} {{ callName(c) }}<template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>
                       <PhoneCallTenkoKinds ref="kindButtons" :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
                     </div>
