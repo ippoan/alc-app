@@ -999,7 +999,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           <TipsBox title="自動で振り分ける" since="2026-12-23" align="right">
             <label class="flex items-center gap-1 rounded border bg-white px-3 py-1"><input type="checkbox" :checked="autoOn" data-testid="sheet-auto" @change="setAuto(($event.target as HTMLInputElement).checked)">自動で振り分ける<span v-if="autoOn" class="text-xs text-gray-500" data-testid="sheet-auto-count">{{ autoCount }} 件</span></label>
             <template #tips>
-              <p>手で印を付けていない電話と旧検知機の測定に、車の動きから印を付けて保存します。Excel にも入ります。</p>
+              <p>手で印を付けていない電話と旧検知機の測定に、車の動きから印を付けて保存します。ダウンロードする Excel に、手で付けた印と同じように時刻・場所などが入ります。</p>
               <ul>
                 <li><b>始業</b>: 休息・運行外から、運転を始める前</li>
                 <li><b>中間</b>: 運転・積み・降しの間と、その途中の停車・休憩 (電話だけ)</li>
