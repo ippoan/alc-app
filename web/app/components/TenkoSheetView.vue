@@ -513,14 +513,16 @@ function selectEntry(key: string, id: string, e: MouseEvent) {
   if (e.detail > 0 || !(e.target as Element).closest('button')) tableBox.value!.focus({ preventScroll: true })
 }
 
-/** 選択を前・次へ動かし、見える所までスクロールする */
+/** 選択を前・次へ動かし、その車の帯グラフごと見える所までスクロールする (両方は入らなければ、選んだ電話・測定を優先する) */
 async function moveSelection(step: number) {
   const list = selectable.value
   if (!list.length) return
   const index = list.findIndex(x => isSelected(x.key, x.id))
   selected.value = list[Math.min(Math.max(index + step, 0), list.length - 1)]!
   await nextTick()
-  scrollToRow(tableBox.value!.querySelector<HTMLElement>('[data-selected="true"]')!)
+  const entry = tableBox.value!.querySelector<HTMLElement>('[data-selected="true"]')!
+  scrollToRow(entry.closest('tbody')!.querySelector<HTMLElement>(`[data-timeline-of="${selected.value.key}"]`)!)
+  scrollToRow(entry)
 }
 
 function onTableKeydown(e: KeyboardEvent) {
@@ -729,7 +731,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   </td>
                 </tr>
                 <!-- 車番の欄は 2 行ぶち抜きなので、動態の文字の右の空きに帯が入る -->
-                <tr v-if="hasTimeline(s, r, inserted)" class="border-b border-gray-100 align-top" data-testid="sheet-row-timeline">
+                <tr v-if="hasTimeline(s, r, inserted)" class="border-b border-gray-100 align-top" :data-timeline-of="r.key" data-testid="sheet-row-timeline">
                   <td colspan="6">
                     <TenkoNeighborDay v-if="isNeighborOpen(r.key, -1)" :day="shiftJstDate(date, -1)" :strips="neighborsOf(r.key, -1)" :load-logs="loadNeighborLogs" />
                     <p v-if="isNeighborOpen(r.key, -1) || isNeighborOpen(r.key, 1)" class="px-2 pt-1 text-xs text-gray-600" data-testid="sheet-timeline-day"><b>{{ jstMonthDay(date) }}</b> {{ r.key }}</p>
