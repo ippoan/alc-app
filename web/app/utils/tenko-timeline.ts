@@ -10,8 +10,8 @@ const DAY_MS = 24 * 60 * 60_000
 /** 名札 1 枚の幅 (1 日を 100 とした割合)。重なる名札は段を分ける */
 const LABEL_WIDTH = 11
 
-/** 帯の種類: `work` は停車・積み・降し等 */
-export type TimelineBarKind = 'drive' | 'work' | 'break' | 'rest'
+/** 帯の種類: `work` は停車と、ほかのどれでもない状態 */
+export type TimelineBarKind = 'drive' | 'load' | 'unload' | 'work' | 'break' | 'rest'
 export interface TimelineBar { kind: TimelineBarKind, left: number, width: number, title: string }
 export interface TimelineMark {
   id: string
@@ -39,10 +39,14 @@ function barOf(from: number, to: number, date: string): { left: number, width: n
 
 /** 帯を出さない状態 */
 const NO_BAR: readonly string[] = ['', '運行外', '運行終了']
-const BAR_KIND: Readonly<Record<string, TimelineBarKind>> = { 運転: 'drive', 休憩: 'break', 休息: 'rest' }
-/** 帯の色と凡例の字 */
+const BAR_KIND: Readonly<Record<string, TimelineBarKind>> = { 運転: 'drive', 積み: 'load', 降し: 'unload', 休憩: 'break', 休息: 'rest' }
+/** 状態の帯の種類。「積み開始」等の開始の点は、その状態の始まり。「積み終了」等の終了の点の後は、次の点まで `work`。高速道の出入りは走っている間の点 */
+const barKindOf = (state: string): TimelineBarKind => state.startsWith('高速道') ? 'drive' : BAR_KIND[state.replace(/開始$/, '')] ?? 'work'
+/** 帯の色と凡例の字。運転・積み・降し・休息はデジタコの画面の色に合わせる */
 export const TIMELINE_BARS: Readonly<Record<TimelineBarKind, { label: string, color: string }>> = {
-  drive: { label: '運転', color: 'bg-emerald-400' },
+  drive: { label: '運転', color: 'bg-gray-600' },
+  load: { label: '積み', color: 'bg-green-500' },
+  unload: { label: '降し', color: 'bg-orange-400' },
   work: { label: '停車など', color: 'bg-blue-200' },
   break: { label: '休憩', color: 'bg-blue-500' },
   rest: { label: '休息', color: 'bg-purple-500' },
@@ -52,7 +56,7 @@ const hhmm = (iso: string) => callTime({ started_at: iso })
 /** 動態の帯 (運行外・運行終了の間は空ける) */
 export const stateBars = (logs: readonly DtakoVehicleLog[], date: string): TimelineBar[] => vehicleStateRuns(logs).flatMap((r) => {
   const bar = NO_BAR.includes(r.state) ? null : barOf(Date.parse(r.from), Date.parse(r.to), date)
-  return bar ? [{ ...bar, kind: BAR_KIND[r.state] ?? 'work', title: `${r.state} ${hhmm(r.from)}〜${hhmm(r.to)}` }] : []
+  return bar ? [{ ...bar, kind: barKindOf(r.state), title: `${r.state} ${hhmm(r.from)}〜${hhmm(r.to)}` }] : []
 })
 
 /** 日報 (運行) の帯。帰着が分からない運行は出さない */

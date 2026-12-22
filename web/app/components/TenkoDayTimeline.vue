@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 点呼簿の車の 1 日 (0〜24 時) の帯グラフ。上に電話 (☎)・検知器の測定 (◆) の時刻と始・中・終の印、
- * 太い帯に動態 (運転・停車など・休憩・休息)、下の細い帯に日報 (運行) を出す。見るだけで、押す所は無い。凡例は表に 1 つ (`TenkoTimelineLegend`) (Refs ippoan/alc-app#1214)
+ * 太い帯に動態 (運転・積み・降し・停車など・休憩・休息)、下の細い帯に日報 (運行) を出す。見るだけで、押す所は無い。凡例は表に 1 つ (`TenkoTimelineLegend`) (Refs ippoan/alc-app#1214)
  */
 import type { DtakoOperation, DtakoVehicleLog } from '~/types'
 import type { TimedEntry } from '~/utils/tenko-sheet'
@@ -24,7 +24,7 @@ const lanes = computed(() => Math.max(0, ...marks.value.map(m => m.lane + 1)))
         <div v-for="(b, i) in bars" :key="i" class="absolute inset-y-0" :class="TIMELINE_BARS[b.kind].color" :style="{ left: `${b.left}%`, width: `${b.width}%` }" :title="b.title" data-testid="tenko-timeline-state" />
       </div>
       <div v-if="reports.length" class="relative mt-0.5 h-1">
-        <div v-for="(b, i) in reports" :key="i" class="absolute inset-y-0 rounded-sm bg-gray-500" :style="{ left: `${b.left}%`, width: `${b.width}%` }" title="日報" data-testid="tenko-timeline-operation" />
+        <div v-for="(b, i) in reports" :key="i" class="absolute inset-y-0 rounded-sm bg-gray-400" :style="{ left: `${b.left}%`, width: `${b.width}%` }" title="日報" data-testid="tenko-timeline-operation" />
       </div>
       <!-- 名札は線の横に付け、重なる分は上の段へ。線は帯の下まで引く -->
       <div
