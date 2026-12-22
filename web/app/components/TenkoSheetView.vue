@@ -4,6 +4,7 @@
  *
  * - Excel のファイル・フォルダを複数登録する (この PC のブラウザが覚える)。元の Excel には書かず、どこへも送らない
  * - 「照合」は登録の全部を読み直して表を出す。「照合してダウンロード」は、さらに時刻を入れた写しをファイルごとに出す
+ * - 登録ごとの「照合」は、全部を読んで照らすのは同じで、表と動態をその登録の分だけにする (`only`。当たらなかった物の一覧を正しく保つため)
  * - 行と電話・測定は車両の番号で結び付ける (社員の名前は参考)。当たらなかった物は下の一覧に残す (`~/utils/tenko-sheet`)
  * - 測定 (`useMeasureRows`) は照合してから読む。旧検知機の PC は、照合を押すたびに読むだけで、待たない。つながらなくても、印の付いた測定は
  *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
@@ -87,6 +88,7 @@ const sourceErrors = ref<string[][]>([])
 async function setSources(next: TenkoSource[]) {
   await saveSources(next)
   sources.value = next
+  if (only.value && !next.includes(only.value)) showAll()
 }
 const add = (pick: () => Promise<TenkoSource[]>) => run('登録しています…', async () => setSources(await addSources(sources.value, await pick())))
 const remove = (i: number) => run('外しています…', async () => {
@@ -229,7 +231,7 @@ async function loadVehicleStates() {
   const day = date.value
   vehicleStates.value = new Map()
   vehicleCds.value = new Map()
-  const keys = [...new Set(days.value.flatMap(d => d.sheets).flatMap(s => s.rows.map(r => r.key)))]
+  const keys = [...new Set(shownDays.value.flatMap(d => d.sheets).flatMap(s => s.rows.map(r => r.key)))]
   const ops = dayOperations.value
   const current = keys.some(k => !vehicleCdOf(ops.get(k), k, [])) ? await listCurrentVehicles().catch(() => []) : []
   const states = await mapLimit(keys, VEHICLE_LOG_CONCURRENCY, async (key) => {
@@ -350,6 +352,10 @@ function readMeasures(): Promise<boolean> {
 
 /** 読んである Excel。まだ照合していなければ null */
 const books = shallowRef<TenkoBook[] | null>(null)
+/** `books` の順の、その本が入っている登録 */
+const bookOwners = shallowRef<TenkoSource[][]>([])
+/** この登録の表だけを出す。null なら全部 */
+const only = shallowRef<TenkoSource | null>(null)
 const days = computed(() => (books.value ?? []).map((book): { book: TenkoBook, sheets: TenkoSheet[], error: string } => {
   try {
     return { book, sheets: readTenkoSheets(book, date.value), error: '' }
@@ -358,6 +364,11 @@ const days = computed(() => (books.value ?? []).map((book): { book: TenkoBook, s
     return { book, sheets: [], error: `シートを開けませんでした (${(e as Error).message})` }
   }
 }))
+const shownDays = computed(() => days.value.filter((_, n) => !only.value || bookOwners.value[n]!.includes(only.value)))
+function showAll() {
+  only.value = null
+  void loadVehicleStates()
+}
 /** その日の点呼簿に載せる電話・測定 (印は全部の、元の 1 件) */
 const entries = computed(() => [...calls.value, ...measureRows.value].filter(c => sheetDateOf(c) === date.value))
 const matched = computed(() => matchCalls<PhoneCall | MeasureRow>(days.value.flatMap(d => d.sheets), entries.value, operations.value))
@@ -385,10 +396,12 @@ async function moveSheet(c: PhoneCall | MeasureRow, to: string) {
 const outputs = shallowRef<{ name: string, bytes: Uint8Array | null, note: string }[]>([])
 
 /** `readSources` は、押した直後 (ほかの待ちの前) に呼ぶ。許可の確認をブラウザがその間しか出さないため */
-const check = (download: boolean) => run('読み込んでいます…', async () => {
+const check = (download: boolean, source: TenkoSource | null = null) => run('読み込んでいます…', async () => {
   outputs.value = []
   const [read, gotCalls, gotMarks] = await Promise.all([readSources(sources.value), loadCalls(), readMeasures(), loadOperations()])
   books.value = read.books
+  bookOwners.value = read.owners
+  only.value = source
   sourceErrors.value = read.errors
   void loadVehicleStates()
   if (!download) return
@@ -500,7 +513,7 @@ async function loadNeighborLogs(key: string, day: string): Promise<DtakoVehicleL
 // --- 電話・測定を選んで、キーで印を付ける・位置の地図を開く ---
 
 /** 選べる電話・測定。表の車の順、車の中は時刻の順 (印を付けて欄が移っても順は変わらない)。2 台の行に出る 1 件は、車ごとに選べる */
-const selectable = computed(() => [...new Set(days.value.flatMap(d => d.sheets).flatMap(s => s.rows.map(r => r.key)))].flatMap(key =>
+const selectable = computed(() => [...new Set(shownDays.value.flatMap(d => d.sheets).flatMap(s => s.rows.map(r => r.key)))].flatMap(key =>
   [...matched.value.byKey.get(key)!].sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at)).map(c => ({ key, id: c.id }))))
 const selected = ref<{ key: string, id: string } | null>(null)
 const isSelected = (key: string, id: string) => selected.value?.key === key && selected.value.id === id
@@ -513,14 +526,16 @@ function selectEntry(key: string, id: string, e: MouseEvent) {
   if (e.detail > 0 || !(e.target as Element).closest('button')) tableBox.value!.focus({ preventScroll: true })
 }
 
-/** 選択を前・次へ動かし、見える所までスクロールする */
+/** 選択を前・次へ動かし、その車の帯グラフごと見える所までスクロールする (両方は入らなければ、選んだ電話・測定を優先する) */
 async function moveSelection(step: number) {
   const list = selectable.value
   if (!list.length) return
   const index = list.findIndex(x => isSelected(x.key, x.id))
   selected.value = list[Math.min(Math.max(index + step, 0), list.length - 1)]!
   await nextTick()
-  scrollToRow(tableBox.value!.querySelector<HTMLElement>('[data-selected="true"]')!)
+  const entry = tableBox.value!.querySelector<HTMLElement>('[data-selected="true"]')!
+  scrollToRow(entry.closest('tbody')!.querySelector<HTMLElement>(`[data-timeline-of="${selected.value.key}"]`)!)
+  scrollToRow(entry)
 }
 
 function onTableKeydown(e: KeyboardEvent) {
@@ -572,7 +587,10 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
               <span class="mr-2 text-xs rounded bg-gray-100 px-1.5 text-gray-500">{{ s.kind === 'file' ? 'ファイル' : 'フォルダ' }}</span>{{ s.name }}
               <p v-for="e in sourceErrors[i]" :key="e" class="text-xs text-red-700" data-testid="sheet-source-error">{{ e }}</p>
             </div>
-            <button class="px-2 py-0.5 rounded border text-xs whitespace-nowrap hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-remove" @click="remove(i)">外す</button>
+            <div class="flex gap-1">
+              <button class="px-2 py-0.5 rounded border border-blue-600 text-xs text-blue-700 whitespace-nowrap hover:bg-blue-50 disabled:opacity-50" :disabled="!!busy" :title="`${s.name} の表だけを出します`" data-testid="sheet-check-one" @click="check(false, s)">照合</button>
+              <button class="px-2 py-0.5 rounded border text-xs whitespace-nowrap hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-remove" @click="remove(i)">外す</button>
+            </div>
           </li>
         </ul>
         <div class="flex flex-wrap gap-2">
@@ -647,10 +665,14 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
     </div>
 
     <template v-if="books">
+      <p v-if="only" class="text-sm text-gray-600" data-testid="sheet-only">
+        「{{ only.name }}」の表だけを出しています
+        <button type="button" class="ml-2 text-blue-700 underline disabled:opacity-50" :disabled="!!busy" data-testid="sheet-show-all" @click="showAll">全部の表を出す</button>
+      </p>
       <p v-if="operationsError" class="text-sm text-amber-700" data-testid="sheet-operations-error">運行を読めなかったので、デジタコの位置で振っています。</p>
       <p v-if="noPosition" class="text-sm text-amber-700" data-testid="sheet-no-position">{{ POSITION_DAYS }} 日より前の電話と測定は車両が分からないので、表に入らず下の一覧に出ます。</p>
       <div ref="tableBox" class="space-y-4 outline-none" tabindex="0" data-testid="sheet-tables" @keydown="onTableKeydown">
-      <template v-for="(d, n) in days" :key="n">
+      <template v-for="(d, n) in shownDays" :key="n">
         <p v-if="!d.sheets.length" class="text-sm text-gray-500" data-testid="sheet-none">{{ d.book.name }}: {{ d.error || 'この日のシートがありません' }}</p>
         <div v-for="s in d.sheets" :key="s.index" class="bg-white rounded-2xl shadow-sm border overflow-hidden" data-testid="sheet-table">
           <h3 class="px-4 py-3 bg-gray-50 border-b text-sm font-medium text-gray-700" data-testid="sheet-heading">
@@ -729,7 +751,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   </td>
                 </tr>
                 <!-- 車番の欄は 2 行ぶち抜きなので、動態の文字の右の空きに帯が入る -->
-                <tr v-if="hasTimeline(s, r, inserted)" class="border-b border-gray-100 align-top" data-testid="sheet-row-timeline">
+                <tr v-if="hasTimeline(s, r, inserted)" class="border-b border-gray-100 align-top" :data-timeline-of="r.key" data-testid="sheet-row-timeline">
                   <td colspan="6">
                     <TenkoNeighborDay v-if="isNeighborOpen(r.key, -1)" :day="shiftJstDate(date, -1)" :strips="neighborsOf(r.key, -1)" :load-logs="loadNeighborLogs" />
                     <p v-if="isNeighborOpen(r.key, -1) || isNeighborOpen(r.key, 1)" class="px-2 pt-1 text-xs text-gray-600" data-testid="sheet-timeline-day"><b>{{ jstMonthDay(date) }}</b> {{ r.key }}</p>

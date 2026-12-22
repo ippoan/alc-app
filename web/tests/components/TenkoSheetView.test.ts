@@ -118,13 +118,38 @@ describe('TenkoSheetView', () => {
     expect(all('sheet-check')[0]!.attributes('disabled')).toBeDefined()
     w.showOpenFilePicker = vi.fn(async () => [book, other, book])
     await click('sheet-add-file')
-    expect(texts('sheet-source')).toEqual(['ファイル架空.xlsx 外す', 'ファイル別.xlsx 外す'])
+    expect(texts('sheet-source')).toEqual(['ファイル架空.xlsx 照合外す', 'ファイル別.xlsx 照合外す'])
     await click('sheet-remove')
-    expect(texts('sheet-source')).toEqual(['ファイル別.xlsx 外す'])
+    expect(texts('sheet-source')).toEqual(['ファイル別.xlsx 照合外す'])
     expect(h.store.mock.calls.map(([s]) => s)).toEqual([[book, other], [other]])
     w.showDirectoryPicker = vi.fn(async () => { throw new Error('だめ') })
     await click('sheet-add-dir')
     expect(texts('sheet-error')).toEqual(['だめ'])
+  })
+
+  it('★ 登録ごとの「照合」で、その表と動態だけを出す。ほかの表の車に当たる電話は「当たらなかった」に出さない。「全部の表を出す」・その登録を外す・ふつうの照合で全部に戻る', async () => {
+    const two = fakeFile('別.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[5]] }]))
+    h.current.mockResolvedValue([{ VehicleCD: 5, VehicleName: '架空100か5' }, { VehicleCD: 56, VehicleName: '架空100か56' }])
+    await mount([book, two], [at('p', '01:00', { ...onVehicle('架空100か56'), tenko_kinds: ['pre'] }), at('q', '02:00', { ...onVehicle('架空100か5'), tenko_kinds: ['pre'] })])
+    const tables = () => all('sheet-heading').map(t => t.text().match(/\S+\.xlsx/)![0])
+    await click('sheet-check-one', 1)
+    expect(tables()).toEqual(['別.xlsx'])
+    expect(texts('sheet-only')).toEqual(['「別.xlsx」の表だけを出しています 全部の表を出す'])
+    expect(h.logs.mock.calls.map(([cd]) => cd)).toEqual(['5'])
+    expect(all('sheet-rest')).toHaveLength(0)
+    await click('sheet-show-all')
+    expect(tables()).toEqual(['架空.xlsx', '架空.xlsx', '別.xlsx'])
+    expect(h.logs.mock.calls.map(([cd]) => cd).slice(1).sort()).toEqual(['5', '56'])
+    await click('sheet-check-one', 0)
+    expect(tables()).toEqual(['架空.xlsx', '架空.xlsx'])
+    await click('sheet-check')
+    expect([tables().length, all('sheet-only').length]).toEqual([3, 0])
+    // 絞ったまま別の登録を外しても絞ったまま、その登録を外すと全部に戻る
+    await click('sheet-check-one', 1)
+    await click('sheet-remove', 0)
+    expect(all('sheet-only')).toHaveLength(1)
+    await click('sheet-remove', 0)
+    expect(all('sheet-only')).toHaveLength(0)
   })
 
   it('★ 運行のデータで行を決め、車番の下にその日の運行を出す。運行は照合・日付の変更で読み、60 秒ごとには読まない (Refs #1214)', async () => {
@@ -207,7 +232,9 @@ describe('TenkoSheetView', () => {
         // 表と、帯グラフの名札
         expect(selected()).toEqual([time, time])
       }
-      expect(scroll).toHaveBeenCalledTimes(5)
+      // その車の帯グラフ → 選んだ電話の順に、見える所まで動かす
+      const targets = scroll.mock.contexts.map(e => (e as HTMLElement).dataset.timelineOf ?? (e as HTMLElement).dataset.testid)
+      expect(targets).toEqual(['1234', 'sheet-unmarked', '1234', 'sheet-marked', '56', 'sheet-unmarked', '56', 'sheet-unmarked', '1234', 'sheet-marked'])
       scroll.mockRestore()
       // Shift・Ctrl と一緒では動かない
       await press('ArrowUp', { shiftKey: true })
