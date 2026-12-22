@@ -691,6 +691,16 @@ branches = true
 path = "app/utils/tenko-timeline.ts"
 branches = true
 
+# 点呼簿の印を動態から自動で付ける
+[[files]]
+path = "app/utils/tenko-auto-kinds.ts"
+branches = true
+
+# 日本の祝日の計算
+[[files]]
+path = "app/utils/jp-holiday.ts"
+branches = true
+
 # 着信履歴と点呼簿で共通の、印を付けるキー
 [[files]]
 path = "app/utils/tenko-mark-keys.ts"

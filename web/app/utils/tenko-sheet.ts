@@ -364,6 +364,8 @@ export interface TimedEntry {
   /** 測定で検知したか (測定だけ) */
   alert?: boolean
   tenko_kinds?: PhoneCallTenkoKind[]
+  /** `tenko_kinds` が、動態から自動で付けた印か (`~/utils/tenko-auto-kinds`) */
+  tenko_auto?: boolean
   /** 住所は電話だけ */
   position?: { vehicle_name: string | null, address?: string | null } | null
   /** 点呼簿に載せる日付 (前の日・次の日へ移したとき)。無ければ着信・測定の日 */
@@ -527,6 +529,10 @@ export function vehicleStateLines(logs: readonly DtakoVehicleLog[]): VehicleStat
   marks.sort((a, b) => a.at - b.at || KIND_ORDER[a.line.kind] - KIND_ORDER[b.line.kind])
   return [...span, ...marks.map(m => m.line)]
 }
+
+/** 動態の乗務員の名前 (乗った順。社員番号は除く) */
+export const vehicleDrivers = (logs: readonly DtakoVehicleLog[]): string[] =>
+  [...new Set(byTime(logs).map(l => (l.DriverName ?? '').replace(/^\(\d*\)/, '').trim()).filter(Boolean))]
 
 /** 動態の緯度・経度 (度分の整数。`32156675` = 32 度 15.6675 分) を十進度に。0 は位置なし (null)。alc-tenko-worker の `degrees` と同じ */
 export function dtakoDegrees(v: number): number | null {

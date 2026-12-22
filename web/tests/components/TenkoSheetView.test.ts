@@ -97,6 +97,8 @@ describe('TenkoSheetView', () => {
     vi.useFakeTimers({ now: new Date('2026-12-01T08:00:00Z'), toFake: ['Date', 'setInterval', 'clearInterval'] })
     globalThis.indexedDB = new IDBFactory()
     localStorage.removeItem('tenko-sheet-graph-hidden')
+    // 自動の振り分けは「自動で振り分ける」の中だけで入れる
+    localStorage.setItem('tenko-sheet-auto-kinds', '0')
     legacyPresent.value = false
     h.employees.mockResolvedValue([
       { id: 'e1', code: '9001', name: '架空 太郎', role: ['driver'] }, { id: 'e2', code: '9002', name: '架空 次郎', role: ['driver'] },
@@ -200,13 +202,13 @@ describe('TenkoSheetView', () => {
       expect([saved.source, saved.date, saved.sheets.map((x: { name: string, keys: string[] }) => [x.name, x.keys])]).toEqual(['架空.xlsx', '2026-12-01', [['(株)', ['56', '1234']], ['(株)支店', ['78']]]])
       expect(books.map((b: { name: string }) => b.name)).toEqual(['架空.xlsx'])
       // 2 つ目の運行は行を足して出す。乗務員・運行状況は無い
-      expect(vehicles()).toEqual(['56', '56', '1234', '78'])
+      expect(vehicles()).toEqual(['56', '次の運行', '1234', '78'])
       expect(texts('sheet-row-inserted')).toEqual(['次の運行'])
       expect(cells(0).slice(1, 3)).toEqual(['', ''])
       // 「照合」は、記憶していない登録だけ Excel を読む
       await click('sheet-check')
       expect(read).toHaveBeenCalledTimes(1)
-      expect(vehicles()).toEqual(['56', '56', '1234', '78', '5'])
+      expect(vehicles()).toEqual(['56', '次の運行', '1234', '78', '5'])
       read.mockRestore()
     })
 
@@ -627,7 +629,9 @@ describe('TenkoSheetView', () => {
       h.logs.mockResolvedValue(DAY_LOGS.map(l => ({ ...l, DataDateTime: l.DataDateTime.replace('12-01', '12-20') })))
       await mount([dayBook], [call('e', '12:00', ['post']), call('s', '18:00', ['pre'])])
       await click('sheet-check')
-      expect(all('sheet-row').map(r => [r.attributes('data-inserted'), r.find('td').attributes('rowspan')])).toEqual([['false', '2'], ['true', '1'], ['false', '1']])
+      expect(all('sheet-row').map(r => [r.attributes('data-inserted'), r.find('td').attributes('rowspan')])).toEqual([['false', '3'], ['true', undefined], ['false', '1']])
+      // グラフは、挿入する行の下
+      expect(c.findAll('tbody tr').map(r => r.attributes('data-testid'))).toEqual(['sheet-row', 'sheet-row', 'sheet-row-timeline', 'sheet-row'])
       expect(all('sheet-row-timeline')).toHaveLength(1)
       expect(all('tenko-timeline-mark').map(m => [m.text(), m.attributes('style')])).toEqual([['☎始18:00', 'left: 75%; top: 0px;'], ['☎終12:00', 'left: 50%; top: 0px;']])
       expect(all('tenko-timeline-state').map(b => b.attributes('title'))).toEqual(['運転 06:10〜08:00', '休憩 08:00〜08:10', '運転 08:10〜12:00', '休息 12:00〜20:00', '運転 20:00〜21:00'])
@@ -1022,7 +1026,7 @@ describe('TenkoSheetView', () => {
     ])
     expect(h.list).not.toHaveBeenCalled()
     await click('sheet-check')
-    expect(h.list).toHaveBeenCalledWith(1000, { from: '2026-11-29T15:00:00.000Z', to: '2026-12-02T15:00:00.000Z' })
+    expect(h.list).toHaveBeenCalledWith(1000, { from: '2026-11-25T15:00:00.000Z', to: '2026-12-02T15:00:00.000Z' })
     expect(cells(0).slice(0, 6)).toEqual(['1234', '架空 太郎', '運行', '09:05架空 太郎', '12:00手入力', '12:00手入力'])
     expect(cells(0)[6]).toContain('13:00 架空 商店')
     expect(cells(1)).toEqual(['56', '', '', '', '', '', ''])
@@ -1293,7 +1297,7 @@ describe('TenkoSheetView', () => {
     await mount([two], calls)
     await click('sheet-check')
     /** 行ごとの、始業・中間・終業・印なしの欄の電話 */
-    const placed = () => all('sheet-row').map(r => r.findAll('td').slice(3).map(td => td.findAllComponents(PhoneCallTenkoKinds).map(k => (k.props('call') as PhoneCall).id).join(',')))
+    const placed = () => all('sheet-row').map(r => r.findAll('td').slice(-4).map(td => td.findAllComponents(PhoneCallTenkoKinds).map(k => (k.props('call') as PhoneCall).id).join(',')))
     expect(placed()).toEqual([['a', '', 'b', 'n'], ['c', '', 'd', 'n'], ['', '', '', 'o']])
     // 下の行の始業に付ける
     h.list.mockResolvedValue({ calls: calls.map(x => x.id === 'n' ? { ...x, tenko_kinds: ['pre'] } : x), phones: [] })
@@ -1313,11 +1317,15 @@ describe('TenkoSheetView', () => {
     await mount([dayBook], calls)
     await click('sheet-check')
     /** 行ごとの、始業・中間・終業・印なしの欄の電話 */
-    const placed = () => all('sheet-row').map(r => r.findAll('td').slice(3).map(td => td.findAllComponents(PhoneCallTenkoKinds).map(k => (k.props('call') as PhoneCall).id).join(',')))
+    const placed = () => all('sheet-row').map(r => r.findAll('td').slice(-4).map(td => td.findAllComponents(PhoneCallTenkoKinds).map(k => (k.props('call') as PhoneCall).id).join(',')))
     expect(placed()).toEqual([['', 'm1,m2,m3', 'e', 'n'], ['s', '', '', 'n'], ['', '', '', '']])
     expect(all('sheet-row').map(r => r.attributes('data-inserted'))).toEqual(['false', 'true', 'false'])
-    // 挿入する行は車番と乗務員を写し、運行状況は空ける (Excel の写しと同じ)
+    // 挿入する行は乗務員を写し、運行状況は空ける (Excel の写しと同じ)。車番の欄は上の行からぶち抜き
+    expect(cells(1).slice(0, 2)).toEqual(['次の運行 (Excel では行を足して入れます)架空 太郎', ''])
+    // グラフを消すと、車番の欄は行ごと
+    await click('sheet-graph-toggle')
     expect(cells(1).slice(0, 3)).toEqual(['3728次の運行 (Excel では行を足して入れます)', '架空 太郎', ''])
+    await click('sheet-graph-toggle')
     expect(texts('sheet-row-inserted')).toHaveLength(1)
     // Excel の写しも同じ分け方: 12 行目の下に 1 行挿入し、18:47 はその行の始業
     await click('sheet-download')
@@ -1340,7 +1348,7 @@ describe('TenkoSheetView', () => {
     await mount([dayBook], [fakeCall('x', '2026-12-20T00:42:00Z', { ...onVehicle('架空100か2536'), employee_id: 'e1', tenko_kinds: ['post', 'pre'] })])
     await click('sheet-check')
     /** 行ごとの、始業・中間・終業・印なしの欄の電話と、ボタンに渡した印 */
-    const placed = () => all('sheet-row').map(r => r.findAll('td').slice(3).map(td => td.findAllComponents(PhoneCallTenkoKinds).map((k) => {
+    const placed = () => all('sheet-row').map(r => r.findAll('td').slice(-4).map(td => td.findAllComponents(PhoneCallTenkoKinds).map((k) => {
       const call = k.props('call') as PhoneCall
       return `${call.id} ${call.tenko_kinds!.join('+')}`
     }).join(',')))
@@ -1351,6 +1359,181 @@ describe('TenkoSheetView', () => {
     // 2536 の行の始業の欄は空のまま
     expect(xml).toContain('<c r="D13" s="15"/>')
     expect(xml).toMatch(/<c r="S13"[^>]*>(?:(?!<\/c>).)*09:42/)
+  })
+
+  describe('自動で振り分ける (Refs #1214)', () => {
+    const log = (day: string, time: string, AllState: string) => ({ VehicleCD: 56, VehicleName: '架空100か56', DriverName: '(9001)架空　太郎', DataDateTime: `2026-${day}T${time}:00+09:00`, AllState, GPSLatitude: 0, GPSLongitude: 0, AddressDispP: null, AddressDispC: null, Speed: '' })
+    let logs: ReturnType<typeof log>[]
+    const v = onVehicle('架空100か56')
+    /** 日本時間の 12/1 */
+    const jst = (id: string, time: string, extra: Partial<PhoneCall> = {}) => fakeCall(id, new Date(`2026-12-01T${time}:00+09:00`).toISOString(), { ...v, tenko_kinds: [], ...extra })
+    const kindsOf = () => c.findAllComponents(PhoneCallTenkoKinds).map((k) => {
+      const call = k.props('call') as PhoneCall
+      return `${call.id} ${call.tenko_kinds!.join('+')}${call.tenko_auto ? ' 自動' : ''}`
+    })
+    const autoSaves = () => h.saveCall.mock.calls.filter(([x]) => x.tenko_auto).map(([x, id]) => [id, x])
+
+    beforeEach(() => {
+      localStorage.removeItem('tenko-sheet-auto-kinds')
+      logs = [log('11-30', '20:00', '休息'), log('12-01', '05:50', '休息'), log('12-01', '06:00', '運転'), log('12-01', '14:00', '休憩'), log('12-01', '15:00', '休息'), log('12-01', '16:50', '休息')]
+      h.current.mockResolvedValue([{ VehicleCD: 56, VehicleName: '架空100か56' }])
+      h.logs.mockImplementation(async (_cd: string, day: string) => logs.filter(l => l.DataDateTime.startsWith(day)))
+    })
+
+    it('★ 照合すると前の日の動態も読み、印の無い電話に印を付けて、自動の印として保存する。人の印は変えない。乗務員の名前を出す', async () => {
+      const calls = [jst('a', '05:30'), jst('b', '10:00'), jst('h', '11:00', { tenko_kinds: ['mid'], memo: 'x' }), jst('p', '14:10'), jst('q', '16:00')]
+      await mount([book], calls)
+      await click('sheet-check')
+      expect(h.logs.mock.calls).toEqual([['56', '2026-12-01'], ['56', '2026-11-30']])
+      expect(kindsOf()).toEqual(['a pre 自動', 'h mid', 'p post 自動', 'b ', 'q '])
+      expect(texts('sheet-auto-count')).toEqual(['2 件'])
+      expect(texts('sheet-row-vehicle-driver')).toEqual(['架空 太郎'])
+      expect(autoSaves()).toEqual([
+        ['p', { started_at: calls[3]!.started_at, tenko_kinds: ['post'], tenko_auto: true }],
+        ['a', { started_at: calls[0]!.started_at, tenko_kinds: ['pre'], tenko_auto: true }],
+      ].sort((x, y) => String(x[0]).localeCompare(String(y[0]))))
+      // 決められなかった物は振り分けず、印なしで目立たせる
+      expect(texts('sheet-undecided')).toEqual(['要確認', '要確認'])
+      expect(all('sheet-unmarked').map(e => e.classes().includes('bg-yellow-200'))).toEqual([true, true])
+      // グラフの印も自動と人の物を分ける
+      expect(all('tenko-timeline-mark').filter(m => m.find('[data-auto="true"]').exists()).map(m => m.text())).toEqual(['☎終14:10', '☎始05:30'])
+      // 読み直しても、同じ印は 2 回送らない
+      vi.advanceTimersByTime(60_000)
+      await flushPromises()
+      expect(autoSaves()).toHaveLength(2)
+      await click('sheet-download')
+      expect(strFromU8(unzipSync(h.save.mock.calls[0]![0])['xl/worksheets/sheet1.xml']!)).toMatch(/>05:30<.*>11:00<.*>14:10</)
+    })
+
+    it('★ 自動の印を押すと人の印になる。人が外すと、また自動の印を付けて送る', async () => {
+      await mount([book], [jst('a', '05:30')])
+      await click('sheet-check')
+      h.list.mockResolvedValue({ calls: [jst('a', '05:30', { tenko_kinds: ['pre'] })], phones: [] })
+      await all('phone-kind-pre')[0]!.trigger('click')
+      await flushPromises()
+      expect(h.saveCall.mock.lastCall![0]).toMatchObject({ tenko_kinds: ['pre'] })
+      expect(h.saveCall.mock.lastCall![0].tenko_auto).toBeUndefined()
+      expect(kindsOf()).toEqual(['a pre'])
+      h.list.mockResolvedValue({ calls: [jst('a', '05:30')], phones: [] })
+      await all('phone-kind-pre')[0]!.trigger('click')
+      await flushPromises()
+      expect(kindsOf()).toEqual(['a pre 自動'])
+      expect(autoSaves()).toHaveLength(2)
+    })
+
+    it('★ 今日の動態は 5 分ごとに読み足して付け直す。もう付けない物は外す', async () => {
+      logs = logs.slice(0, 3)
+      h.saveCall.mockResolvedValue(undefined)
+      await mount([book], [jst('a', '05:20', { tenko_kinds: ['pre'], tenko_auto: true }), jst('b', '05:30'), jst('c', '06:20')])
+      await click('sheet-check')
+      expect(autoSaves().map(([id, x]) => [id, x.tenko_kinds])).toEqual([['a', []], ['b', ['pre']], ['c', ['mid']]])
+      logs.push(log('12-01', '06:25', '停車'), log('12-01', '06:40', '休息'))
+      h.logs.mockClear()
+      vi.advanceTimersByTime(5 * 60_000)
+      await flushPromises()
+      expect(h.logs.mock.calls).toEqual([['56', '2026-12-01']])
+      expect(autoSaves().at(-1)).toMatchObject(['c', { tenko_kinds: ['post'] }])
+      // 読めなければ前のまま
+      h.logs.mockRejectedValue(new Error('500'))
+      vi.advanceTimersByTime(5 * 60_000)
+      await flushPromises()
+      expect(kindsOf()).toContain('c post 自動')
+      // 今日でない日は読み足さない。読んでいる間に日付を変えたら捨てる
+      let done!: (x: unknown[]) => void
+      h.logs.mockReturnValueOnce(new Promise((resolve) => { done = resolve }))
+      vi.advanceTimersByTime(5 * 60_000)
+      h.logs.mockResolvedValue([])
+      await click('sheet-prev')
+      done(logs)
+      await flushPromises()
+      expect(all('sheet-row-vehicle-state')).toHaveLength(0)
+      h.logs.mockClear()
+      vi.advanceTimersByTime(5 * 60_000)
+      await flushPromises()
+      expect(h.logs).not.toHaveBeenCalled()
+    })
+
+    it('★ 照合し直している間は、前後の日の動態だけで決めて送らない', async () => {
+      await mount([book], [jst('m', '10:00')])
+      await click('sheet-check')
+      const before = autoSaves().length
+      let done!: (x: unknown[]) => void
+      h.logs.mockImplementationOnce(() => new Promise((resolve) => { done = resolve }))
+      await click('sheet-check')
+      expect(autoSaves()).toHaveLength(before)
+      expect(all('sheet-undecided')).toHaveLength(0)
+      done(logs)
+      await flushPromises()
+      expect(kindsOf()).toEqual(['m mid 自動'])
+    })
+
+    it('★ 保存できなければそう出し、次に電話を読み直したときに送り直す', async () => {
+      h.saveCall.mockRejectedValueOnce(new Error('offline'))
+      await mount([book], [jst('a', '05:30')])
+      await click('sheet-check')
+      expect(texts('sheet-auto-error')).toEqual(['自動の印を保存できませんでした: offline'])
+      h.list.mockResolvedValue({ calls: [jst('a', '05:30')], phones: [] })
+      vi.advanceTimersByTime(60_000)
+      await flushPromises()
+      expect(autoSaves()).toHaveLength(2)
+      expect(all('sheet-auto-error')).toHaveLength(0)
+    })
+
+    it('★ 切ると、保存済みの印だけを出して何も送らない (この PC が覚える)。入れると前後の日の動態を読んで付ける', async () => {
+      localStorage.setItem('tenko-sheet-auto-kinds', '0')
+      await mount([book], [jst('a', '05:30'), jst('s', '14:10', { tenko_kinds: ['post'], tenko_auto: true })])
+      await click('sheet-check')
+      expect(kindsOf()).toEqual(['s post 自動', 'a '])
+      expect([h.logs.mock.calls.length, all('sheet-undecided').length, h.saveCall.mock.calls.length]).toEqual([1, 0, 0])
+      const toggle = async (on: boolean) => {
+        await c.find<HTMLInputElement>('[data-testid="sheet-auto"]').setValue(on)
+        await flushPromises()
+      }
+      await toggle(true)
+      expect([localStorage.getItem('tenko-sheet-auto-kinds'), kindsOf()]).toEqual(['1', ['a pre 自動', 's post 自動']])
+      await toggle(false)
+      expect([localStorage.getItem('tenko-sheet-auto-kinds'), kindsOf()]).toEqual(['0', ['s post 自動', 'a ']])
+    })
+
+    it('★ 今日を開くと過去の日の振り残しの件数を出す (3 日前が土日祝なら前の平日まで)。押すとその日を開いて自動で振り分け、件数が減る', async () => {
+      // 12/1 は火曜: 3 日前の 11/28 は土曜なので、金曜の 11/27 まで
+      localStorage.setItem('tenko-sheet-auto-kinds', '0')
+      const past = (id: string, day: string, time: string, extra: Partial<PhoneCall> = {}) => fakeCall(id, new Date(`2026-${day}T${time}:00+09:00`).toISOString(), { ...v, tenko_kinds: [], ...extra })
+      const calls = [
+        past('old', '11-26', '10:00'), past('f', '11-27', '10:00'), past('a', '11-30', '05:30'), past('b', '11-30', '14:00'),
+        past('k', '11-30', '12:00', { tenko_kinds: ['mid'] }), past('x', '11-29', '10:00', { tenko_kinds: ['skip'] }), jst('t', '05:30'),
+      ]
+      logs = [log('11-30', '05:00', '休息'), log('11-30', '06:00', '運転'), log('11-30', '07:00', '休息')]
+      await mount([fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56]] }, { name: '㈱26.11.30', a3: '46356', rows: [[56]] }]))], calls)
+      await click('sheet-check')
+      expect(texts('sheet-backlog-day')).toEqual(['11/27 1 件を振り分ける', '11/30 2 件を振り分ける'])
+      // 押すまでは、過去の日の印を付けない
+      expect(h.saveCall).not.toHaveBeenCalled()
+      await click('sheet-backlog-day', 1)
+      await flushPromises()
+      expect(c.find<HTMLInputElement>('[data-testid="sheet-date"]').element.value).toBe('2026-11-30')
+      expect(c.find<HTMLInputElement>('[data-testid="sheet-auto"]').element.checked).toBe(true)
+      expect(autoSaves().map(([id, x]) => [id, x.tenko_kinds])).toEqual([['a', ['pre']]])
+      expect(texts('sheet-backlog-day')).toEqual(['11/27 1 件を振り分ける', '11/30 1 件 (表示中)'])
+      // 数えていない日を開いても変わらない
+      await click('sheet-prev')
+      await click('sheet-prev')
+      await click('sheet-prev')
+      await click('sheet-prev')
+      await flushPromises()
+      expect(texts('sheet-backlog-day')).toEqual(['11/27 1 件を振り分ける', '11/30 1 件を振り分ける'])
+    })
+
+    it('★ 旧検知機の測定にも付けて、自動の印として保存する。車両の分からない測定は下の一覧で目立たせる', async () => {
+      const row = (code: string, time: string, kinds: string[], vehicle: object | null, extra = {}) => ({ source: 'legacy', ref: `${code} 2026/12/01 ${time}:00`, employee_code: code, employee_name: '架空 次郎', measured_at: new Date(`2026-12-01T${time}:00+09:00`).toISOString(), tenko_kinds: kinds, vehicle, ...extra })
+      const car = { at: '2026-12-01T00:30:00Z', vehicle_name: '架空100か56' }
+      h.lookup.mockResolvedValue({ marks: [row('9002', '14:20', ['pre'], car, { tenko_auto: true })], vehicles: [] })
+      await mount([book], [fakeCall('r', '2026-12-01T01:00:00Z', { tenko_kinds: [] })])
+      await click('sheet-check')
+      expect(h.mark).toHaveBeenCalledWith(expect.objectContaining({ ref: '9002 2026/12/01 14:20:00', tenko_kinds: ['post'], tenko_auto: true }))
+      expect(texts('sheet-rest-undecided')).toEqual(['要確認 1 件'])
+      expect(all('sheet-rest-row')[0]!.classes()).toContain('bg-yellow-200')
+    })
   })
 
   describe('検知器の測定', () => {
@@ -1369,7 +1552,7 @@ describe('TenkoSheetView', () => {
       await mount([book], [at('p', '00:05', { ...onVehicle('架空100か1234'), tenko_kinds: ['mid'], employee_name: '架空 太郎' })])
       expect(h.lookup).not.toHaveBeenCalled()
       await click('sheet-download')
-      expect(h.lookup.mock.calls[0]![0]).toMatchObject({ from: '2026-11-29T15:00:00.000Z', to: '2026-12-02T15:00:00.000Z' })
+      expect(h.lookup.mock.calls[0]![0]).toMatchObject({ from: '2026-11-25T15:00:00.000Z', to: '2026-12-02T15:00:00.000Z' })
       expect(cells(0).slice(3, 5)).toEqual(['08:30架空 次郎旧検知', '09:05架空 太郎'])
       expect(texts('sheet-unmarked')).toEqual(['13:00 架空 太郎新検知0.120始中終×'])
       expect(texts('sheet-rest-row')).toEqual(['14:00架空 太郎車両が分かりません新検知0.000始中終×'])

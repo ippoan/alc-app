@@ -127,6 +127,20 @@ describe('PhoneCallTenkoKinds', () => {
     expect(h.save).toHaveBeenCalledTimes(1)
   })
 
+  it('★ 自動の印は点線と「自動」で出し、押すと外れずに人の印になる。選択肢に「印を外す」は出さない', async () => {
+    await mount({ ...call(['pre']), tenko_auto: true })
+    const pre = w.find('[data-testid="phone-kind-pre"]')
+    expect([pre.classes().includes('border-dashed'), pre.classes().includes('bg-blue-600'), pre.attributes('title')]).toEqual([true, false, '始業 (自動。押すと手動の印にします)'])
+    expect(w.find('[data-testid="phone-kind-auto"]').text()).toBe('自動')
+    await pre.trigger('contextmenu')
+    expect(w.findAll('[data-testid="phone-kind-choice"]').map(b => b.text())).toEqual(['始業', '中間', '終業', '終業＋次の始業', '点呼簿に登録しない'])
+    await w.find('[data-testid="phone-kind-menu-close"]').trigger('click')
+    await pre.trigger('click')
+    await flushPromises()
+    expect(h.save).toHaveBeenCalledWith({ ...values, tenko_kinds: ['pre'] }, 'c1')
+    expect([w.find('[data-testid="phone-kind-auto"]').exists(), pre.classes().includes('bg-blue-600')]).toEqual([false, true])
+  })
+
   it('★ 失敗したら元に戻して理由を出す。次に押すと理由は消える', async () => {
     await mount(call(['pre']))
     h.save.mockRejectedValueOnce(new Error('offline'))
