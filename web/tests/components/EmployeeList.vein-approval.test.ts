@@ -291,3 +291,20 @@ describe('EmployeeList の顔登録 (Refs ippoan/alc-app#975)', () => {
     expect(wrapper.text()).not.toContain('顔登録: ')
   })
 })
+
+describe('EmployeeList の「携帯で点呼」(Refs ippoan/alc-app#1237)', () => {
+  it('★ 管理者にだけ出し、押した乗務員の画面を開く', async () => {
+    api.getEmployees.mockReset().mockResolvedValue([EMP])
+    user.value = { role: 'manager' }
+    const other = await mountList()
+    expect(other.find('[data-testid="employee-phones-open"]').exists()).toBe(false)
+    user.value = { role: 'admin' }
+    const w = await mountList()
+    await w.find('[data-testid="employee-phones-open"]').trigger('click')
+    const dialog = w.findComponent({ name: 'EmployeePhones' })
+    expect(dialog.props('employee')).toMatchObject({ id: EMP.id })
+    dialog.vm.$emit('close')
+    await flushPromises()
+    expect(w.findComponent({ name: 'EmployeePhones' }).exists()).toBe(false)
+  })
+})

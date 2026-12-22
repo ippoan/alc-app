@@ -233,6 +233,9 @@ async function handleReject(id: string) {
   }
 }
 
+// 「携帯で点呼」の携帯の登録を開いている乗務員 (Refs ippoan/alc-app#1237)。サーバーは管理者だけを受けるので、管理者にだけ出す
+const phoneEmployee = ref<ApiEmployee | null>(null)
+
 // 指静脈の承認 (Refs ippoan/alc-app#436)。登録は管理者が承認するまで照合に使われない。
 // 承認待ちの一覧は管理者のログインでしか取れない (端末の鍵や他の役割では 403) ので、管理者のときだけ呼ぶ
 const { user } = useAuth()
@@ -383,6 +386,8 @@ onMounted(() => fetchData())
         </p>
       </div>
     </div>
+
+    <EmployeePhones v-if="phoneEmployee" :key="phoneEmployee.id" :employee="phoneEmployee" @close="phoneEmployee = null" />
 
     <!-- サマリ -->
     <div class="bg-white rounded-xl p-4 shadow-sm mb-4">
@@ -721,6 +726,14 @@ onMounted(() => fetchData())
                       @click="startFaceReg(emp)"
                     >
                       顔登録
+                    </button>
+                    <button
+                      v-if="isAdmin"
+                      data-testid="employee-phones-open"
+                      class="px-2 py-1 text-blue-600 hover:bg-blue-50 rounded text-xs"
+                      @click="phoneEmployee = emp"
+                    >
+                      携帯で点呼
                     </button>
                     <button
                       class="px-2 py-1 text-blue-600 hover:bg-blue-50 rounded text-xs"

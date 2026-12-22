@@ -8,6 +8,8 @@
  * - `{ type: 'cam_status' }` → `{ ok, status }` (v0.4.2〜)
  * - `{ type: 'cam_control', action }` → `{ ok, message, status }` (v0.4.2〜)
  *
+ * つなぎ続ける口 `phone-tenko` (v0.5.28〜) は {@link connectExtension} (usePhoneTenkoBeacon)。
+ *
  * 古い拡張 (v0.4.1 まで) は cam_status / cam_control に `{ ok: false }` を返す。
  */
 
@@ -33,7 +35,7 @@ export const ALC_CAM_EXTENSION_ID = 'icmmpdjddlphkbokdalofdjpkcgfiggd'
 
 export type ExtensionSendMessage = (extensionId: string, message: unknown, callback: (response?: unknown) => void) => void
 
-type ChromeRuntime = { sendMessage?: unknown, lastError?: unknown }
+type ChromeRuntime = { sendMessage?: unknown, connect?: unknown, lastError?: unknown }
 const runtime = (): ChromeRuntime | undefined => (globalThis as { chrome?: { runtime?: ChromeRuntime } }).chrome?.runtime
 
 /** 拡張へ送る口。無ければ null (拡張が無い / Chrome 以外では `chrome.runtime.sendMessage` が生えない)。 */
@@ -41,6 +43,22 @@ export function extensionSendMessage(): ExtensionSendMessage | null {
   const rt = runtime()
   if (typeof rt?.sendMessage !== 'function') return null
   return (id, message, callback) => (rt.sendMessage as ExtensionSendMessage).call(rt, id, message, callback)
+}
+
+/** つなぎ続ける口 (画面が閉じるか `disconnect` するまで生きる) */
+export type ExtensionPort = {
+  postMessage: (message: unknown) => void
+  disconnect: () => void
+  onMessage: { addListener: (listener: (message: unknown) => void) => void }
+  onDisconnect: { addListener: (listener: () => void) => void }
+}
+
+/** 拡張 alc-cam へつなぎ続ける。つなぐ口が無ければ null (拡張が無い・古いときは、つないだ直後に `onDisconnect` が来る) */
+export function connectExtension(name: string): ExtensionPort | null {
+  const rt = runtime()
+  if (typeof rt?.connect !== 'function') return null
+  try { return (rt.connect as (id: string, info: { name: string }) => ExtensionPort).call(rt, ALC_CAM_EXTENSION_ID, { name }) }
+  catch { return null }
 }
 
 /** 拡張が無い・応答しないときの lastError を読んで捨てる (Chrome がコンソールに出さないように)。 */

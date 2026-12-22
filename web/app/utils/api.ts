@@ -229,7 +229,8 @@ export type RequestTokenScope = 'default' | 'manager-device' | 'bp-station' | 't
  * 規則: 管理者の JWT で送ることになる場面 (`usesAdminToken`) でも、**端末の鍵の JWT が取れれば
  * そちらで送る** (auth-worker が検証済みの sub を `X-Device-Id` に付けるため。ブラウザは端末 ID を
  * 名乗らない)。取れない・端末の鍵が拒まれた (401/403) ときは今までどおり管理者の経路で送る
- * (測定を止めない)。dev 端末 (管理者へ戻さない側) の規則と、測定以外の口には触れない。
+ * (測定を止めない)。dev 端末 (管理者へ戻さない側) の規則と、測定以外の口には触れない
+ * (例外: 携帯で点呼の値と検算 {@link getPhoneTenkoValues} はキオスクの鍵の口なので `'measurement'` を使う)。
  */
 const MEASUREMENT_BASE_SCOPE: Record<'measurement' | 'measurement-bp', 'default' | 'bp-station'> = {
   'measurement': 'default',
@@ -485,7 +486,7 @@ async function publicIngestRequest<T>(path: string, options: RequestInit = {}): 
   const res = await fetchWithTimeout(path, { ...options, headers })
   if (!res.ok) {
     const body = await res.text()
-    throw new Error(`API エラー (${res.status}): ${body || res.statusText}`)
+    throw Object.assign(new Error(`API エラー (${res.status}): ${body || res.statusText}`), { status: res.status })
   }
   if (res.status === 204) return undefined as T
   return (await res.json()) as T
@@ -4239,6 +4240,70 @@ export async function claimDeviceRegistration(data: ClaimRegistrationRequest): P
     method: 'POST',
     body: JSON.stringify(data),
   })
+}
+
+// ============ 携帯で点呼 (Refs ippoan/alc-app#1237) ============
+
+/** 登録した携帯。`registered_at` が null は、QR がまだ読まれていない行 */
+export interface ApiEmployeePhone {
+  id: string
+  label: string | null
+  registered_at: string | null
+}
+
+export async function listEmployeePhones(employeeId: string): Promise<ApiEmployeePhone[]> {
+  return request<ApiEmployeePhone[]>(`/api/employee-phones?employee_id=${encodeURIComponent(employeeId)}`, {}, 'admin')
+}
+
+/** 登録の QR に入れる 1 回限りのコード (10 分) */
+export async function createEmployeePhoneCode(employeeId: string): Promise<{ code: string }> {
+  return request<{ code: string }>('/api/employee-phones/register-codes', {
+    method: 'POST',
+    body: JSON.stringify({ employee_id: employeeId }),
+  }, 'admin')
+}
+
+export async function deleteEmployeePhone(id: string): Promise<void> {
+  await request<void>(`/api/employee-phones/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'admin')
+}
+
+/** 本人の携帯が、QR のコードで鍵を受け取る。★ 返った鍵は橋へ渡すだけにし、残さない・ログに出さない */
+export async function claimEmployeePhone(code: string, label: string): Promise<{ tenant_id: string, phone_id: string, key: string }> {
+  return publicIngestRequest('/api/employee-phones/claim', {
+    method: 'POST',
+    body: JSON.stringify({ code, label }),
+  })
+}
+
+/** ビーコンに載せる 1 分ごとの値 (16 進 16 桁) と、その期間 (unix ミリ秒) */
+export interface PhoneTenkoValue {
+  value: string
+  from_ms: number
+  until_ms: number
+}
+
+/**
+ * いまの分から 5 分ぶんの値。下の検算と合わせて、キオスクの鍵の口。
+ * scope は測定と同じ — 管理者のログインが残った点呼端末でも、端末の鍵を先に使う
+ */
+export async function getPhoneTenkoValues(): Promise<{ now_ms: number, values: PhoneTenkoValue[] }> {
+  return request('/api/phone-tenko/values', {}, 'measurement')
+}
+
+export interface PhoneTenkoPerson {
+  employee_id: string
+  name: string
+  nfc_id: string | null
+}
+
+/** 携帯の答えの検算 (1 回 100 件まで)。通った分だけ、送った順の番号 `index` 付きで返る */
+export async function verifyPhoneTenkoAnswers(
+  answers: { value: string, status: number, nonce: string, mac: string }[],
+): Promise<(PhoneTenkoPerson & { index: number })[]> {
+  return (await request<{ results: (PhoneTenkoPerson & { index: number })[] }>('/api/phone-tenko/verify', {
+    method: 'POST',
+    body: JSON.stringify({ answers }),
+  }, 'measurement')).results
 }
 
 // テナント認証付きAPI

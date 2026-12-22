@@ -701,3 +701,19 @@ branches = true
 [[files]]
 path = "app/composables/useBtDeskFit.ts"
 branches = true
+
+[[files]]
+path = "app/utils/phone-tenko.ts"
+branches = true
+
+[[files]]
+path = "app/composables/usePhoneTenkoBeacon.ts"
+branches = true
+
+[[files]]
+path = "app/composables/usePhoneTenkoFit.ts"
+branches = true
+
+[[files]]
+path = "app/composables/usePhoneTenkoRegister.ts"
+branches = true

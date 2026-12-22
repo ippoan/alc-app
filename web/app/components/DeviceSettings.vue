@@ -867,6 +867,10 @@ async function syncFc1200Date() {
       </div>
     </div>
 
+    <!-- 携帯で点呼 (Refs ippoan/alc-app#1237)。点呼端末の PC の設定と、本人の携帯の登録の状態 -->
+    <PhoneTenkoSetting v-if="!isAndroidApp && !managerSeat" />
+    <PhoneTenkoPhone />
+
     <!-- Windows GW (alc-gw) 確認 (#124)。GW 未検出環境では折りたたまれる -->
     <GwStatusCard />
 

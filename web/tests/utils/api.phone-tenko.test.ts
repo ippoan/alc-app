@@ -1,0 +1,55 @@
+// 「携帯で点呼」の口 (Refs ippoan/alc-app#1237): どの鍵で・どの道を通るか。値はすべて合成値
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  claimEmployeePhone, createEmployeePhoneCode, deleteEmployeePhone, getPhoneTenkoValues, initApi, listEmployeePhones, verifyPhoneTenkoAnswers,
+} from '~/utils/api'
+
+const fetchSpy = vi.fn()
+const json = (body: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status })
+/** 管理者のログインが残った点呼端末 */
+const init = (admin: string | null, kiosk: string | null) =>
+  initApi('https://api.test', () => admin, () => 't1', async () => {}, async () => kiosk)
+const sent = () => fetchSpy.mock.calls.map(([url, i]) => ({
+  url: String(url).replace(/^https?:\/\/[^/]+/, ''), method: i?.method ?? 'GET', auth: new Headers(i?.headers).get('authorization'), body: i?.body ? JSON.parse(i.body) : undefined,
+}))
+
+beforeEach(() => {
+  fetchSpy.mockReset()
+  vi.stubGlobal('fetch', fetchSpy)
+})
+afterEach(() => { vi.unstubAllGlobals() })
+
+describe('携帯で点呼の口', () => {
+  it('★ 登録の QR・一覧・削除は、管理者のログインで送る', async () => {
+    init('ADMIN', 'KIOSK')
+    fetchSpy.mockResolvedValueOnce(json([])).mockResolvedValueOnce(json({ code: 'C' })).mockResolvedValueOnce(json(null, 204))
+    expect(await listEmployeePhones('e/1')).toEqual([])
+    expect(await createEmployeePhoneCode('e1')).toEqual({ code: 'C' })
+    await deleteEmployeePhone('p1')
+    expect(sent()).toMatchObject([
+      { url: '/api/proxy/employee-phones?employee_id=e%2F1', method: 'GET', auth: 'Bearer ADMIN' },
+      { url: '/api/proxy/employee-phones/register-codes', method: 'POST', auth: 'Bearer ADMIN', body: { employee_id: 'e1' } },
+      { url: '/api/proxy/employee-phones/p1', method: 'DELETE', auth: 'Bearer ADMIN' },
+    ])
+  })
+
+  it('★ 値と検算は、管理者のログインが残っていても端末の鍵で送る', async () => {
+    init('ADMIN', 'KIOSK')
+    fetchSpy.mockResolvedValueOnce(json({ now_ms: 1, values: [] })).mockResolvedValueOnce(json({ results: [{ index: 0 }] }))
+    expect(await getPhoneTenkoValues()).toEqual({ now_ms: 1, values: [] })
+    const answers = [{ value: 'v', status: 1, nonce: 'n', mac: 'm' }]
+    expect(await verifyPhoneTenkoAnswers(answers)).toEqual([{ index: 0 }])
+    expect(sent()).toMatchObject([
+      { url: '/api/proxy/phone-tenko/values', auth: 'Bearer KIOSK' },
+      { url: '/api/proxy/phone-tenko/verify', method: 'POST', auth: 'Bearer KIOSK', body: { answers } },
+    ])
+  })
+
+  it('★ 携帯の受け取りは proxy も鍵も使わない。失敗は status を載せて投げる', async () => {
+    init('ADMIN', 'KIOSK')
+    fetchSpy.mockResolvedValueOnce(json({ tenant_id: 'T', phone_id: 'P', key: 'K' })).mockResolvedValueOnce(json('gone', 410))
+    expect(await claimEmployeePhone('C', 'Model X')).toEqual({ tenant_id: 'T', phone_id: 'P', key: 'K' })
+    expect(sent()).toEqual([{ url: '/api/employee-phones/claim', method: 'POST', auth: null, body: { code: 'C', label: 'Model X' } }])
+    await expect(claimEmployeePhone('C', 'Model X')).rejects.toMatchObject({ status: 410 })
+  })
+})

@@ -2683,3 +2683,52 @@ describe('pages/index — 携帯で QR を読んで PC とペアリングする 
     expect(claimSpy).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('pages/index — 携帯で QR を読んで「携帯で点呼」に登録する (Refs ippoan/alc-app#1237)', () => {
+  let wrapper: VueWrapper | null = null
+  const setPhoneTenkoKey = vi.fn()
+  const fetchSpy = vi.fn()
+  const QR = 'https://alc.ippoan.org/phone-tenko-register?c=CODE'
+  const banner = () => wrapper!.find('[data-testid="phone-register-result"]')
+  const claims = () => fetchSpy.mock.calls.filter(c => String(c[0]).includes('/api/employee-phones/claim'))
+  const emit = async (type: string, detail: unknown) => {
+    window.dispatchEvent(new CustomEvent(type, { detail }))
+    await nextTick()
+  }
+
+  beforeEach(async () => {
+    setPhoneTenkoKey.mockClear()
+    claimSpy.mockClear()
+    fetchSpy.mockReset().mockImplementation(async () => new Response(JSON.stringify({ tenant_id: 'T', phone_id: 'P', key: 'K' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchSpy)
+    ;(window as any).Android = { setPhoneTenkoKey, unregisterPhoneTenko: vi.fn(), getPhoneTenkoState: () => '{"registered":false,"message":null}', getDeviceModel: () => 'Model X' }
+    wrapper = await mountIndex('/?role=driver')
+  })
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    vi.unstubAllGlobals()
+    delete (window as any).Android
+  })
+
+  it('★ 登録の QR なら鍵を受け取って橋へ渡し、結果を出す。端末の登録はしない', async () => {
+    await emit('qr-scanned', { value: QR })
+    expect(banner().classes()).toContain('bg-blue-700')
+    await vi.waitFor(() => expect(setPhoneTenkoKey.mock.calls).toEqual([['T', 'P', 'K']]))
+    expect(claims().map(c => JSON.parse(c[1].body))).toEqual([{ code: 'CODE', label: 'Model X' }])
+    expect(claimSpy).not.toHaveBeenCalled()
+    await emit('phone-tenko-result', { action: 'register', ok: true, message: 'この携帯を登録しました' })
+    expect(banner().text()).toContain('この携帯を登録しました')
+    expect(banner().classes()).toContain('bg-green-700')
+    await wrapper!.find('[data-testid="phone-register-close"]').trigger('click')
+    expect(banner().exists()).toBe(false)
+  })
+
+  it('★ 橋の無い古いアプリでは、コードを使わずに止める', async () => {
+    ;(window as any).Android = {}
+    await emit('qr-scanned', { value: QR })
+    expect(banner().text()).toContain('アプリを新しくしてから')
+    expect(claims()).toEqual([])
+    expect(claimSpy).not.toHaveBeenCalled()
+  })
+})

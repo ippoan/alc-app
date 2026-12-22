@@ -28,7 +28,7 @@
  */
 import type { H3Event } from 'h3'
 import { createAuthWorkerProxyHandler } from '@ippoan/auth-client/server'
-import { AUTH_COOKIE_NAME, selectProxyCookieName, selectProxyPrefix } from '../../utils/proxy-target'
+import { AUTH_COOKIE_NAME, BEARER_ONLY_COOKIE_NAME, isDeviceOnlyPath, selectProxyCookieName, selectProxyPrefix } from '../../utils/proxy-target'
 import { buildIntrospectForward, type IntrospectClaims } from '../../utils/print-relay'
 import { buildRecorderTimecardNotifyForward, shouldNotifyTenkoWrite } from '../../utils/timecard-relay'
 
@@ -108,16 +108,18 @@ export default defineEventHandler(async (event) => {
     })
   }
 
+  const path = getRouterParam(event, 'path') ?? ''
+  const deviceOnly = isDeviceOnlyPath(path)
   const tokens = {
-    cookieToken: getCookie(event, AUTH_COOKIE_NAME),
+    cookieToken: deviceOnly ? undefined : getCookie(event, AUTH_COOKIE_NAME),
     bearerToken: /^Bearer\s+(.+)$/i.exec(getHeader(event, 'authorization') ?? '')?.[1],
   }
-  const cookieName = selectProxyCookieName(tokens)
+  const cookieName = deviceOnly ? BEARER_ONLY_COOKIE_NAME : selectProxyCookieName(tokens)
   const proxy = createAuthWorkerProxyHandler({
     sharedSecret,
     authWorkerFetch: () => authWorkerFetchFor(event, authWorker),
     proxyPrefix: selectProxyPrefix(tokens),
-    // handler は cookie を Bearer より優先して送る。dev端末の Bearer のときだけ
+    // handler は cookie を Bearer より優先して送る。dev端末の Bearer と端末の鍵だけの口のときは
     // cookie を読ませず、prefix と送る token を揃える (Refs #387)
     cookieName,
   })
@@ -126,7 +128,6 @@ export default defineEventHandler(async (event) => {
   const recorder = env.RECORDER as { fetch: typeof fetch } | undefined
   // handler が実際に送ったトークン (cookie が先。cookie を読ませない口では Bearer)
   const token = (cookieName === AUTH_COOKIE_NAME ? tokens.cookieToken : undefined) || tokens.bearerToken
-  const path = getRouterParam(event, 'path') ?? ''
   if (recorder && token && shouldNotifyTenkoWrite(event.method, path, getResponseStatus(event))) {
     event.waitUntil(notifyTenkoWrite({
       sharedSecret, authWorker, recorder, token, origin: getRequestURL(event).origin,

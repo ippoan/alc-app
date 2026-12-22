@@ -108,6 +108,15 @@ describe('/api/proxy/* が auth-worker へ送る prefix とトークン (Refs #3
     })
   })
 
+  it('★ 携帯で点呼の口は、管理者の cookie が残っていても端末の鍵で送る (Refs ippoan/alc-app#1237)', async () => {
+    await handler(makeEvent({ cookie: `${AUTH_COOKIE_NAME}=${BROWSER_JWT}`, bearer: DEVICE_JWT, path: 'phone-tenko/values' }))
+
+    expect(forwarded()).toMatchObject({
+      pathname: '/device-data-proxy/api/phone-tenko/values',
+      authorization: `Bearer ${DEVICE_JWT}`,
+    })
+  })
+
   it('cookie だけ → 今までどおり /alc-proxy に cookie の token', async () => {
     await handler(makeEvent({ cookie: `${AUTH_COOKIE_NAME}=${BROWSER_JWT}` }))
 

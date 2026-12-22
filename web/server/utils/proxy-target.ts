@@ -41,6 +41,14 @@ interface ProxyTokens {
   bearerToken?: string | null
 }
 
+/**
+ * 端末の鍵だけを受ける口か (携帯で点呼の値と検算。Refs ippoan/alc-app#1237)。auth-worker は browser JWT を拒むので、
+ * 管理者ログインの cookie が残った点呼端末でも cookie を見ず、Bearer の端末の鍵で送る。
+ */
+export function isDeviceOnlyPath(path: string): boolean {
+  return path.startsWith('phone-tenko/')
+}
+
 /** Bearer が dev端末の device JWT (`aud === 'device'` かつ `dev_device === true`) か。 */
 export function isDevDeviceBearer(bearerToken?: string | null): boolean {
   if (!bearerToken) return false
