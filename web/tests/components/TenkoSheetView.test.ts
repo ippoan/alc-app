@@ -183,6 +183,86 @@ describe('TenkoSheetView', () => {
     expect(cells(1).slice(0, 6)).toEqual(['2536日報 架空 太郎 03:56〜09:29', '', '', '', '', ''])
   })
 
+  describe('電話・測定を選んで、キーで印を付ける (Refs #1214)', () => {
+    const box = () => all('sheet-tables')[0]!
+    const press = async (code: string, init: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true, ...init })
+      box().element.dispatchEvent(e)
+      await flushPromises()
+      return e
+    }
+    const selected = () => c.findAll('[data-selected="true"]').map(e => e.text().match(/\d\d:\d\d/)![0])
+    const v = { ...onVehicle('架空100か1234') }
+    // 日本時間 10:00 (印なし)・12:00 (始業) は 1234、11:00 (印なし) は 56
+    const three = () => [
+      at('b', '03:00', { ...v, tenko_kinds: ['pre'] }), at('a', '01:00', { ...v, tenko_kinds: [] }), at('z', '02:00', { ...onVehicle('架空100か56'), tenko_kinds: [] }),
+    ]
+
+    it('★ ↑↓ で車の順・時刻の順に選び、端で止まる。帯グラフの名札も目立つ。電話が無ければ何も起きない', async () => {
+      const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+      await mount([book], three())
+      await click('sheet-check')
+      for (const [code, time] of [['ArrowDown', '10:00'], ['ArrowDown', '12:00'], ['ArrowDown', '11:00'], ['ArrowDown', '11:00'], ['ArrowUp', '12:00']] as const) {
+        expect((await press(code)).defaultPrevented).toBe(true)
+        // 表と、帯グラフの名札
+        expect(selected()).toEqual([time, time])
+      }
+      expect(scroll).toHaveBeenCalledTimes(5)
+      scroll.mockRestore()
+      // Shift・Ctrl と一緒では動かない
+      await press('ArrowUp', { shiftKey: true })
+      await press('ArrowUp', { ctrlKey: true })
+      expect(selected()).toEqual(['12:00', '12:00'])
+      h.list.mockResolvedValue({ calls: [], phones: [] })
+      await click('sheet-next')
+      await press('ArrowDown')
+      expect(selected()).toEqual([])
+    })
+
+    it('★ 押して選び、S・D・F で印を付けて次へ移る。選んでいない・押しっぱなし・保存の途中では付けない', async () => {
+      await mount([book], three())
+      await click('sheet-check')
+      await press('KeyS')
+      expect(h.saveCall).not.toHaveBeenCalled()
+      h.saveCall.mockReturnValue(new Promise(() => {}))
+      const focus = vi.spyOn(box().element as HTMLElement, 'focus')
+      all('sheet-unmarked')[0]!.element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+      await flushPromises()
+      expect(selected()).toEqual(['10:00', '10:00'])
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+      await press('KeyS', { repeat: true })
+      await press('KeyS')
+      await press('KeyF')
+      await press('KeyD')
+      expect(h.saveCall.mock.calls.map(([body, id]) => [id, body.tenko_kinds])).toEqual([['a', ['pre']], ['b', ['post']], ['z', ['mid']]])
+      expect(selected()).toEqual(['11:00', '11:00'])
+      await press('KeyD')
+      expect(h.saveCall).toHaveBeenCalledTimes(3)
+      // 印の付いた物も押して選べる
+      await all('sheet-marked')[0]!.trigger('click')
+      expect(selected()).toEqual(['12:00', '12:00'])
+    })
+
+    it('★ A で位置の地図を開き、開いている間は表のキーを効かせない。位置の無い電話では開かない', async () => {
+      h.positions.mockResolvedValue({ points: [] })
+      await mount([book], [...three(), at('n', '04:00', { employee_id: 'e1', position: null })])
+      await click('sheet-check')
+      expect((await press('KeyA')).defaultPrevented).toBe(false)
+      await press('ArrowDown')
+      expect((await press('KeyA')).defaultPrevented).toBe(true)
+      const modal = () => c.findComponent(PhoneCallPositions)
+      expect(modal().props('call')).toMatchObject({ id: 'a' })
+      await press('ArrowDown')
+      await press('KeyS')
+      expect([selected(), h.saveCall.mock.calls.length]).toEqual([['10:00', '10:00'], 0])
+      modal().vm.$emit('close')
+      await flushPromises()
+      expect(modal().exists()).toBe(false)
+      await press('ArrowDown')
+      expect(selected()).toEqual(['12:00', '12:00'])
+    })
+  })
+
   describe('車番の下の動態 (Refs #1214)', () => {
     /** 12/1 の `HH:mm` (日本時間) の点 */
     const log = (time: string, AllState: string) => ({ VehicleCD: 0, VehicleName: '', DataDateTime: `2026-12-01T${time}:00+09:00`, AllState, GPSLatitude: 0, GPSLongitude: 0, AddressDispP: null, AddressDispC: null, Speed: '' })

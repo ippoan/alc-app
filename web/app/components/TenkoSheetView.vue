@@ -30,6 +30,7 @@
  *   車の CD はその日の運行の CD、無ければ全車の現在地で車番が 1 台だけ一致した車。読めなかった車は出さない。挿入する行には出さない (Refs #1214)
  *   横の「その日の動態を見る」で、読んだ動態をそのまま地図と表の窓 (`VehicleDayTrack`) に出す
  * - 車ごとに、その日の電話・測定の時刻と動態・日報を 0〜24 時の帯グラフ (`TenkoDayTimeline`) で行の下に出す
+ * - 着信履歴と同じく、電話・測定を押して選び、↑↓ で前後へ、S・D・F で印を付けて次へ、A で位置の地図を開ける
  */
 import type { DtakoOperation, DtakoVehicleLog, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
 import { getManagerRoster, listCurrentVehicles, listManagerShifts, listOperations, listPhoneCalls, listVehicleLogs, savePhoneCall } from '~/utils/api'
@@ -41,6 +42,7 @@ import { jstDateStartIso, jstMonthDay, jstTodayDate, shiftJstDate } from '~/util
 import { importErrorMessage, importOperations } from '~/utils/operations-import'
 import { backfillErrorMessage, backfillNote, backfillVehicleLog } from '~/utils/vehicle-log-backfill'
 import { saveBytes } from '~/utils/tenko-forms'
+import { KIND_KEYS, MOVE_KEYS, scrollToRow } from '~/utils/tenko-mark-keys'
 import {
   addPrefecturePlace, addSources, loadManagerSetting, saveManagerSetting, type ManagerSetting, callTime, callsOfKind, entryDate, rowOperations, entryPlace, fillTenkoBook, sheetDateOf, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay, dtakoWallClockMs, mapLimit, vehicleCdOf, vehicleStateLines, type VehicleStateLine, type VehicleStateLineKind,
   pickSheetDir, pickSheetFiles, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, type TenkoBook, type TenkoSheet, type TenkoSource,
@@ -470,6 +472,63 @@ const isFirstRowOf = (s: TenkoSheet, r: TenkoSheet['rows'][number]) => s.rows.fi
 /** 1 日の帯グラフを下に出す行 (動態と同じく車ごとに 1 つ。出す物が何も無い車には出さない) */
 const hasTimeline = (s: TenkoSheet, r: TenkoSheet['rows'][number], inserted: number) =>
   !inserted && isFirstRowOf(s, r) && (matched.value.byKey.get(r.key)!.length > 0 || vehicleStates.value.has(r.key) || dayOperations.value.has(r.key))
+
+// --- 電話・測定を選んで、キーで印を付ける・位置の地図を開く ---
+
+/** 選べる電話・測定。表の車の順、車の中は時刻の順 (印を付けて欄が移っても順は変わらない)。2 台の行に出る 1 件は、車ごとに選べる */
+const selectable = computed(() => [...new Set(days.value.flatMap(d => d.sheets).flatMap(s => s.rows.map(r => r.key)))].flatMap(key =>
+  [...matched.value.byKey.get(key)!].sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at)).map(c => ({ key, id: c.id }))))
+const selected = ref<{ key: string, id: string } | null>(null)
+const isSelected = (key: string, id: string) => selected.value?.key === key && selected.value.id === id
+const tableBox = ref<HTMLElement | null>(null)
+const kindButtons = ref<(ComponentPublicInstance<{ call: PhoneCall | MeasureRow }> & { press: (kind: PhoneCallTenkoKind) => boolean })[]>([])
+
+function selectEntry(key: string, id: string, e: MouseEvent) {
+  selected.value = { key, id }
+  // 行の中のボタンは保存の途中に押せなくなって focus を失うので、表へ移す。キーで押したボタン (detail = 0) からは奪わない
+  if (e.detail > 0 || !(e.target as Element).closest('button')) tableBox.value!.focus({ preventScroll: true })
+}
+
+/** 選択を前・次へ動かし、見える所までスクロールする */
+async function moveSelection(step: number) {
+  const list = selectable.value
+  if (!list.length) return
+  const index = list.findIndex(x => isSelected(x.key, x.id))
+  selected.value = list[Math.min(Math.max(index + step, 0), list.length - 1)]!
+  await nextTick()
+  scrollToRow(tableBox.value!.querySelector<HTMLElement>('[data-selected="true"]')!)
+}
+
+function onTableKeydown(e: KeyboardEvent) {
+  if (e.ctrlKey || e.altKey || e.metaKey) return
+  // 窓を開いた後も focus は表に残りうる (位置の窓を A で閉じるのは、窓の側)
+  if (positionsOf.value || dayTrack.value) return
+  const step = MOVE_KEYS[e.code]
+  const kind = KIND_KEYS[e.code]
+  // Shift + ↑↓ は文字の選択に使う
+  if (step && !e.shiftKey) {
+    e.preventDefault()
+    void moveSelection(step)
+  }
+  else if (kind && !e.repeat) {
+    // 保存は待たない。前の保存がまだの物には付けられないので、選択も動かさない
+    if (kindButtons.value.find(b => b.$props.call.id === selected.value?.id)?.press(kind)) void moveSelection(1)
+  }
+  else if (e.code === 'KeyA' && !e.repeat) {
+    const call = byId.value.get(selected.value?.id ?? '')
+    if (!call?.position || isMeasure(call)) return
+    // 同じ 1 回の A を、開いた窓に閉じる合図と取らせない
+    e.preventDefault()
+    positionsOf.value = call
+  }
+}
+
+/** 位置の窓を閉じ、続けてキーで選べるように focus を表へ戻す */
+function closePositions() {
+  positionsOf.value = null
+  tableBox.value?.focus({ preventScroll: true })
+}
+
 const noPosition = computed(() => date.value < shiftJstDate(jstTodayDate(), -POSITION_DAYS))
 
 // 読み込み・作成の途中で新しい版への読み込み直しをさせない
@@ -566,6 +625,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
     <template v-if="books">
       <p v-if="operationsError" class="text-sm text-amber-700" data-testid="sheet-operations-error">運行を読めなかったので、デジタコの位置で振っています。</p>
       <p v-if="noPosition" class="text-sm text-amber-700" data-testid="sheet-no-position">{{ POSITION_DAYS }} 日より前の電話と測定は車両が分からないので、表に入らず下の一覧に出ます。</p>
+      <div ref="tableBox" class="space-y-4 outline-none" tabindex="0" data-testid="sheet-tables" @keydown="onTableKeydown">
       <template v-for="(d, n) in days" :key="n">
         <p v-if="!d.sheets.length" class="text-sm text-gray-500" data-testid="sheet-none">{{ d.book.name }}: {{ d.error || 'この日のシートがありません' }}</p>
         <div v-for="s in d.sheets" :key="s.index" class="bg-white rounded-2xl shadow-sm border overflow-hidden" data-testid="sheet-table">
@@ -574,6 +634,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
             <span v-if="s.date && s.date !== date" class="ml-2 text-xs text-amber-700" data-testid="sheet-other-date">シートの日付は {{ jstMonthDay(s.date) }}</span>
           </h3>
           <TenkoTimelineLegend class="px-4 pt-2" />
+          <p class="px-4 pt-1 text-xs text-gray-500" data-testid="sheet-key-hint">電話・測定を押して選ぶと、キーで動かせます: ↑↓ 前後へ / S 始業 / D 中間 / F 終業 / A 地図</p>
           <div class="overflow-x-auto">
             <table class="w-full text-sm">
               <thead>
@@ -618,11 +679,11 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   <td class="py-2 px-2 whitespace-pre-line">{{ inserted ? '' : r.status }}</td>
                   <!-- 横にスクロールさせない: 時刻と名前の下の行にボタンを回し、欄の中で折り返す -->
                   <td v-for="k in KINDS" :key="k.key" class="py-2 px-2">
-                    <div v-for="c in marksOf(list, k.key)" :key="c.id" class="mb-1 space-y-0.5" data-testid="sheet-marked">
+                    <div v-for="c in marksOf(list, k.key)" :key="c.id" class="mb-1 space-y-0.5 rounded" :class="{ 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-marked" @click="selectEntry(r.key, c.id, $event)">
                       <div>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><button v-if="placeOf(c)" type="button" class="ml-1 text-xs text-blue-700 underline" title="電話の前後の位置を地図で見る" data-testid="sheet-place" @click="positionsOf = c as PhoneCall">{{ placeOf(c) }}</button><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></div>
                       <div class="flex flex-wrap items-center gap-1">
                       <!-- 照合した後も、印を消して外す・付け替えられる -->
-                      <PhoneCallTenkoKinds :call="c" :shown-as="k.key" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
+                      <PhoneCallTenkoKinds ref="kindButtons" :call="c" :shown-as="k.key" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
                       <span class="flex items-center gap-1 text-xs" data-testid="sheet-move">
                         <template v-if="c.sheet_date">
                           <span class="text-amber-700" data-testid="sheet-moved">{{ jstMonthDay(entryDate(c)) }} から</span>
@@ -637,15 +698,15 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                     </div>
                   </td>
                   <td class="py-2 px-2">
-                    <div v-for="c in unmarkedOf(r.key)" :key="c.id" class="flex flex-wrap items-center gap-x-2 text-xs" :class="isSkipped(c) ? 'text-gray-400' : 'text-amber-700'" :data-skipped="isSkipped(c)" data-testid="sheet-unmarked">
+                    <div v-for="c in unmarkedOf(r.key)" :key="c.id" class="flex flex-wrap items-center gap-x-2 rounded text-xs" :class="[isSkipped(c) ? 'text-gray-400' : 'text-amber-700', { 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }]" :data-skipped="isSkipped(c)" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-unmarked" @click="selectEntry(r.key, c.id, $event)">
                       {{ callTime(c) }} {{ callName(c) }}<template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>
-                      <PhoneCallTenkoKinds :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
+                      <PhoneCallTenkoKinds ref="kindButtons" :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
                     </div>
                   </td>
                 </tr>
                 <!-- 車番の欄は 2 行ぶち抜きなので、動態の文字の右の空きに帯が入る -->
                 <tr v-if="hasTimeline(s, r, inserted)" class="border-b border-gray-100 align-top" data-testid="sheet-row-timeline">
-                  <td colspan="6"><TenkoDayTimeline :date="date" :entries="matched.byKey.get(r.key)!" :logs="vehicleStates.get(r.key)?.logs ?? []" :operations="dayOperations.get(r.key) ?? []" /></td>
+                  <td colspan="6"><TenkoDayTimeline :date="date" :selected="selected?.key === r.key ? selected.id : undefined" :entries="matched.byKey.get(r.key)!" :logs="vehicleStates.get(r.key)?.logs ?? []" :operations="dayOperations.get(r.key) ?? []" /></td>
                 </tr>
                 </template>
               </tbody>
@@ -653,6 +714,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           </div>
         </div>
       </template>
+      </div>
 
       <details v-if="matched.rest.length" class="bg-white rounded-2xl shadow-sm border p-4 text-sm" data-testid="sheet-rest">
         <summary class="cursor-pointer text-gray-600">どの行の車両にも当たらなかった電話・測定 {{ matched.rest.length }} 件</summary>
@@ -666,7 +728,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
         </ul>
       </details>
     </template>
-    <PhoneCallPositions v-if="positionsOf" :call="positionsOf" @close="positionsOf = null" />
+    <PhoneCallPositions v-if="positionsOf" :call="positionsOf" @close="closePositions" />
     <VehicleDayTrack v-if="dayTrack" :date="date" :logs="dayTrack" @close="dayTrack = null" />
   </section>
 </template>

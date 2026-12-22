@@ -7,7 +7,7 @@ import type { DtakoOperation, DtakoVehicleLog } from '~/types'
 import type { TimedEntry } from '~/utils/tenko-sheet'
 import { operationBars, stateBars, timelineMarks, TIMELINE_BARS } from '~/utils/tenko-timeline'
 
-const props = defineProps<{ date: string, entries: (TimedEntry & { id: string })[], logs: DtakoVehicleLog[], operations: DtakoOperation[] }>()
+const props = defineProps<{ date: string, entries: (TimedEntry & { id: string })[], logs: DtakoVehicleLog[], operations: DtakoOperation[], /** 表で選んでいる電話・測定の id */ selected?: string }>()
 
 const LANE_PX = 18
 const HOURS = [0, 3, 6, 9, 12, 15, 18, 21, 24]
@@ -31,7 +31,7 @@ const lanes = computed(() => Math.max(0, ...marks.value.map(m => m.lane + 1)))
         v-for="m in marks" :key="m.id" class="pointer-events-none absolute bottom-0 border-l-2" :class="m.kinds ? 'border-blue-700 text-blue-800' : 'border-amber-600 text-amber-700'"
         :style="{ left: `${m.left}%`, top: `${(lanes - 1 - m.lane) * LANE_PX}px` }" data-testid="tenko-timeline-mark"
       >
-        <span class="absolute top-0 flex items-center gap-0.5 whitespace-nowrap bg-white/80 px-0.5" :class="m.toLeft ? 'right-0.5' : 'left-0'">
+        <span class="absolute top-0 flex items-center gap-0.5 whitespace-nowrap rounded px-0.5" :class="[m.toLeft ? 'right-0.5' : 'left-0', m.id === selected ? 'bg-blue-100 ring-2 ring-blue-400' : 'bg-white/80']" :data-selected="m.id === selected">
           <span class="text-sm leading-none">{{ m.symbol }}</span><span v-if="m.kinds" class="rounded bg-blue-600 px-0.5 py-px text-white">{{ m.kinds }}</span>{{ m.time }}
         </span>
       </div>
