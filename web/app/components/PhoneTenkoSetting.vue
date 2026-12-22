@@ -56,10 +56,10 @@ async function onToggle(event: Event) {
       <p v-if="checking" class="text-gray-500">この PC で使えるか確かめています...</p>
       <p v-if="reason" data-testid="phone-tenko-reason" class="text-amber-700">{{ reason }}</p>
       <template v-if="settings.enabled && usable">
-        <p data-testid="phone-tenko-state" :class="settings.deskMin === null ? 'text-amber-700' : 'text-green-700'">
+        <p data-testid="phone-tenko-state" :class="settings.deskMin === null || reason ? 'text-amber-700' : 'text-green-700'">
           {{ settings.deskMin === null
             ? 'まだ使えません。机の上に携帯を置いて合わせてください'
-            : `使えます (基準 ${settings.deskMin} dBm)。端末や机の場所を変えたら、合わせ直してください` }}
+            : `${reason ? '合わせてありますが、いまは使えません' : '使えます。通常点呼の画面に「携帯で点呼」のボタンが出ます'} (基準 ${settings.deskMin} dBm)。端末や机の場所を変えたら、合わせ直してください` }}
         </p>
         <template v-if="running">
           <p data-testid="phone-tenko-progress" class="text-blue-700">
