@@ -32,8 +32,8 @@ const LAST_LOOK_MS = 35 * 1000
 const LOOK_AGAIN_MS = 5000
 /** 401 の取り直しで、直前の確認の結果をそのまま使ってよい新しさ (確認し直すと 1 回 12 秒かかるため) */
 const FRESH_MS = 90 * 1000
-/** PC の操作 (`useAuth` の無操作の見張りと同じ 4 つ) */
-const ACTIVITY_EVENTS = ['mousedown', 'keydown', 'touchstart', 'scroll'] as const
+/** PC の操作 (`useAuth` の無操作の見張りと同じ 4 つ。`plugins/app-update.client.ts` も使う) */
+export const ACTIVITY_EVENTS = ['mousedown', 'keydown', 'touchstart', 'scroll'] as const
 
 export const BT_LOGIN_MESSAGES = {
   placeOnDesk: '携帯を机の上に置いてください。置くと自動で入ります',

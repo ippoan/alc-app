@@ -11,18 +11,27 @@
  * `autoUpdate` に戻してはいけない — あちらの register は新 SW の `activated` で
  * 即 `window.location.reload()` するので、**測定中・入力中でも問答無用で飛ぶ。**
  *
+ * どれか 1 つのタブが入れ替えると全部のタブが読み直されるので、使っているタブは BroadcastChannel で
+ * 合図を送り、受けたタブは入れ替えを待つ (Refs ippoan/alc-app#1228。理由は `~/utils/app-update-gate`)。
+ *
  * `$pwa` は `@vite-pwa/nuxt` が `enforce: 'post'` で provide する。plugin の登録順に
  * 依存しないよう `dependsOn` は使わず、**tick のたびに遅延で引く**。PWA が無効な
  * 環境 (dev / テスト) では `$pwa` が生えないので、その場合は何もしない。
  */
 
 import {
+  APP_UPDATE_CHANNEL,
   APP_UPDATE_NOTICE_MS,
+  APP_UPDATE_OTHER_TAB_MS,
   APP_UPDATE_RELOAD_REASON,
+  APP_UPDATE_SIGNAL_THROTTLE_MS,
   APP_UPDATE_TICK_MS,
   createAppUpdateGate,
+  isSafeToReload,
   type AppUpdateApplyNowResult,
+  type AppUpdateSignal,
 } from '~/utils/app-update-gate'
+import { ACTIVITY_EVENTS } from '~/composables/useBtLogin'
 import { readReloadContext } from '~/composables/useKioskScreen'
 import { RELOAD_REASON_KEY } from '~/utils/reload-reason'
 
@@ -74,6 +83,68 @@ function clearNotice(): void {
   document.getElementById(NOTICE_ID)?.remove()
 }
 
+/** 使用中の合図のチャネル。無い・作れない環境では `null` (合図なしで今までどおり動く)。 */
+function openChannel(): BroadcastChannel | null {
+  if (typeof BroadcastChannel === 'undefined') return null
+  try {
+    return new BroadcastChannel(APP_UPDATE_CHANNEL)
+  }
+  catch {
+    return null
+  }
+}
+
+/**
+ * 使用中の合図を別のタブと送り合う (Refs ippoan/alc-app#1228)。送るかは自分のタブの材料だけで決める。
+ *
+ * - 途中の仕事がある (`blocked` / `screen=…`) → 操作が無くても `tick` のたびに送る
+ *   (機体の読み取り・応答待ちでは画面の操作が出ない)
+ * - 安全の申告が無いだけ (`no-safe`。点呼簿の閲覧など) → 利用者の操作があったときに送る
+ * - 安全 → 送らない
+ */
+function createTabSignal(): { tick: () => void, otherTabInUse: () => boolean } {
+  const channel = openChannel()
+  if (!channel) return { tick: () => {}, otherTabInUse: () => false }
+
+  let receivedAt = -Infinity
+  let sentAt = -Infinity
+  let activeAt = -Infinity
+
+  const post = (type: AppUpdateSignal['type']) => channel.postMessage({ type } satisfies AppUpdateSignal)
+  const sendInUse = () => {
+    sentAt = Date.now()
+    post('in-use')
+  }
+  /** 操作が無くても使用中とみなす (途中の仕事がある) か */
+  const isWorking = () => {
+    const own = isSafeToReload(readReloadContext())
+    return !own.safe && own.reason !== 'no-safe'
+  }
+
+  channel.onmessage = (event: MessageEvent) => {
+    const type = (event.data as Partial<AppUpdateSignal> | null)?.type
+    if (type === 'in-use') receivedAt = Date.now()
+    if (type !== 'query' || isSafeToReload(readReloadContext()).safe) return
+    if (isWorking() || Date.now() - activeAt <= APP_UPDATE_OTHER_TAB_MS) sendInUse()
+  }
+
+  const onActivity = () => {
+    activeAt = Date.now()
+    if (activeAt - sentAt < APP_UPDATE_SIGNAL_THROTTLE_MS) return
+    if (!isSafeToReload(readReloadContext()).safe) sendInUse()
+  }
+  // scroll は bubble しないので capture で受ける (表の中のスクロールも操作に数える)
+  for (const event of ACTIVITY_EVENTS) window.addEventListener(event, onActivity, { passive: true, capture: true })
+
+  // 読み込む前から使っていたタブを知る (読み込み直後の入れ替えで飛ばさないため)
+  post('query')
+
+  return {
+    tick: () => { if (isWorking()) sendInUse() },
+    otherTabInUse: () => Date.now() - receivedAt <= APP_UPDATE_OTHER_TAB_MS,
+  }
+}
+
 export default defineNuxtPlugin({
   name: 'app-update',
   enforce: 'post',
@@ -82,8 +153,10 @@ export default defineNuxtPlugin({
     const pwaOf = (): PwaLike | undefined =>
       (nuxtApp as unknown as { $pwa?: PwaLike }).$pwa
 
+    const tabSignal = createTabSignal()
+
     const gate = createAppUpdateGate({
-      context: readReloadContext,
+      context: () => ({ ...readReloadContext(), otherTabInUse: tabSignal.otherTabInUse() }),
       noticeMs: APP_UPDATE_NOTICE_MS,
       notice: renderNotice,
       clearNotice,
@@ -109,6 +182,7 @@ export default defineNuxtPlugin({
     }
 
     window.setInterval(() => {
+      tabSignal.tick()
       syncUpdateAvailable()
       // 読み込み直した直後なら、画面はもう新しい版。裏の Service Worker だけを告知なしで入れ替える
       // (入れ替えると 1 回読み込み直る。安全でなければ applyNow は何もせず、いつもの告知の流れに任せる)
