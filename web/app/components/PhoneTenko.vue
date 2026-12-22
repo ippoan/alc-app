@@ -11,6 +11,11 @@ const emit = defineEmits<{ pick: [person: PhoneTenkoPerson] }>()
 
 const { phase, people, chosen, secondsLeft, offline, beaconMessage, open, close, choose, wait, back }
   = usePhoneTenko(props.deskMin, () => props.ready, person => emit('pick', person))
+// カードの照会・手入力が始まったら、置いた側が閉じる
+defineExpose({ close })
+
+// 拡張やサーバーの詳しい理由は、管理者の設定の画面にだけ出す
+const UNAVAILABLE = '今は使えません。免許証・社員証・手入力をお使いください'
 </script>
 
 <template>
@@ -25,7 +30,7 @@ const { phase, people, chosen, secondsLeft, offline, beaconMessage, open, close,
         携帯で点呼
       </button>
       <p v-if="beaconMessage" data-testid="phone-tenko-unavailable" class="mt-2 text-sm text-amber-700">
-        今は使えません。免許証・社員証・手入力をお使いください
+        {{ UNAVAILABLE }}
       </p>
     </template>
 
@@ -75,7 +80,7 @@ const { phase, people, chosen, secondsLeft, offline, beaconMessage, open, close,
       </div>
 
       <p v-if="beaconMessage || offline" data-testid="phone-tenko-trouble" class="mt-3 text-sm text-amber-700">
-        {{ beaconMessage ?? '通信できないため、携帯を確かめられません' }}
+        {{ beaconMessage ? UNAVAILABLE : '通信できないため、携帯を確かめられません' }}
       </p>
     </template>
   </div>

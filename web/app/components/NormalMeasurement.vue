@@ -664,6 +664,13 @@ async function startManual(
  */
 const phoneDeskMin = props.itMode ? null : phoneTenkoDeskMin(loadPhoneTenkoSettings())
 
+/**
+ * 社員番号を打ち始めた・カードや手入力の照会が始まったら、携帯のリストと待ちを閉じる。待つ間に別の人が始めても、
+ * 選んであった携帯の人で先へ進まないように。照会が失敗しても待ちには戻さない (もう一度押してもらう)
+ */
+const phoneTenko = ref<{ close: () => void } | null>(null)
+watch([manualIdInput, identityLookups], () => phoneTenko.value?.close(), { flush: 'sync' })
+
 /** 本人の携帯が机の上に在ると確かめられた。カード・手入力の照会が先に始まっていれば、そちらで進む (`startManual` のガード) */
 function onPhonePick(person: { employee_id: string, name: string, nfc_id: string | null }) {
   return startManual(async () => ({ id: person.employee_id, name: person.name, nfc_id: person.nfc_id }), '', IDENTITY_METHOD.PHONE)
@@ -1194,6 +1201,7 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
       <!-- 携帯で点呼。ボタンは nfc の段だけ。段が進んでも、次の人のためにビーコンは出し続ける -->
       <PhoneTenko
         v-if="phoneDeskMin !== null && !isDemoMode && isOnline"
+        ref="phoneTenko"
         :desk-min="phoneDeskMin"
         :ready="step === 'nfc'"
         @pick="onPhonePick"

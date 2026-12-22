@@ -37,12 +37,18 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
   /** 選ぶたび・閉じるたびに進める。待っていた古い返事では進まない */
   let generation = 0
   let checking = false
+  /** 開く・閉じるたびに進める。前に開いていたときの検算の返事は、名前にも使わない */
+  let session = 0
   let openedAt = 0
   let touchedAt = 0
   let chosenAt = 0
   let listMs: number | null = null
 
-  const beacon = usePhoneTenkoBeacon(() => true, answers => addPhoneAnswers(bursts, answers, Date.now()))
+  const beacon = usePhoneTenkoBeacon(() => true, answers => addPhoneAnswers(bursts, answers, Date.now()), () => {
+    // ためた答えの新しさが分からなくなったので、捨ててやり直してもらう
+    bursts.clear()
+    close()
+  })
 
   function refresh() {
     people.value = phonePeople(bursts, deskMin, Date.now())
@@ -52,6 +58,7 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
   async function check() {
     if (checking) return
     const gen = generation
+    const opened = session
     const target = phase.value === 'waiting' ? chosen.value : null
     const since = chosenAt - PHONE_FRESH_MS
     const onDesk = target ? deskBursts(bursts, target.employee_id, deskMin, since) : []
@@ -61,10 +68,10 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
     const levels = new Map(onDesk.map(b => [b, phoneLevel(b, since)!]))
     checking = true
     const got = await verifyPhoneAnswers(asking.map(b => b.answer)).catch(() => null)
+    if (opened !== session) return
     checking = false
     offline.value = !got
     if (got) for (const b of asking) b.person = got.get(b.answer.mac) ?? null
-    if (phase.value === 'closed') return
     refresh()
     if (gen !== generation) return void check()
     const used = got && target && onDesk.find(b => b.person?.employee_id === target.employee_id)
@@ -100,6 +107,8 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
     // 時間切れは、そのとき 1 行残してある
     if (phase.value !== 'failed') log(result, used)
     generation++
+    session++
+    checking = false
     clearInterval(timer)
     phase.value = 'closed'
     people.value = []

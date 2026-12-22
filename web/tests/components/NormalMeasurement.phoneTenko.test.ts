@@ -159,6 +159,42 @@ describe('有効な端末', () => {
     expect(w.text()).toContain('テスト花子')
   })
 
+  it('★ 待っている間に社員番号を打ち始めたら、待ちを閉じる。その後に机に置かれても進まない', async () => {
+    await mount()
+    hear('m1', -80)
+    await click('phone-tenko-open')
+    await click('phone-tenko-person')
+    await w.findAll('button').find(b => b.text() === '手動でIDを入力する')!.trigger('click')
+    expect(w.find('[data-testid="phone-tenko-wait"]').exists()).toBe(true)
+    w.findComponent({ name: 'EmployeeCodePicker' }).vm.$emit('update:modelValue', '1')
+    hear('m2')
+    await flushPromises()
+    expect(button().exists()).toBe(true)
+    await new Promise(r => setTimeout(r, 1200))
+    expect(api.startMeasurement).not.toHaveBeenCalled()
+    // 打ちかけの番号が残っていても、携帯に切り替えられる
+    await click('phone-tenko-open')
+    await click('phone-tenko-person')
+    expect(api.startMeasurement.mock.calls).toEqual([['emp-1']])
+  })
+
+  it('★ カードの照会が始まったら待ちを閉じる。照会が失敗しても待ちには戻らない', async () => {
+    let fail = (_: unknown) => {}
+    api.getEmployeeByNfcId.mockImplementation(() => new Promise((_, reject) => { fail = reject }))
+    await mount()
+    hear('m1', -80)
+    await click('phone-tenko-open')
+    await click('phone-tenko-person')
+    w.findComponent({ name: 'NfcStatus' }).vm.$emit('read', 'CARD-2', undefined, undefined, 'driver_license')
+    await flushPromises()
+    expect(button().exists()).toBe(true)
+    fail(Object.assign(new Error('x'), { status: 404 }))
+    hear('m2')
+    await new Promise(r => setTimeout(r, 1200))
+    expect(button().exists()).toBe(true)
+    expect(api.startMeasurement).not.toHaveBeenCalled()
+  })
+
   it('★ 机の上に無い人は薄く出し、選ぶと置くように案内して待つ。選び直せる', async () => {
     await mount()
     hear('m1', -80)
@@ -179,7 +215,7 @@ describe('有効な端末', () => {
     expect(w.find('[data-testid="phone-tenko-empty"]').text()).toBe('まだ見つかりません。携帯の画面をつけると早く見つかります')
     port.message({ type: 'state', on: false, message: 'host に繋がりません: Error' })
     await flushPromises()
-    expect(w.find('[data-testid="phone-tenko-trouble"]').text()).not.toContain('host')
+    expect(w.find('[data-testid="phone-tenko-trouble"]').text()).toBe('今は使えません。免許証・社員証・手入力をお使いください')
     await click('phone-tenko-close')
     expect(button().attributes('disabled')).toBeDefined()
     expect(w.find('[data-testid="phone-tenko-unavailable"]').text()).toContain('免許証・社員証・手入力をお使いください')

@@ -28,9 +28,10 @@ let ports: Port[]
 const connect = vi.fn()
 const active = ref(false)
 const onHeard = vi.fn()
+const onClockJump = vi.fn()
 let unmount: (() => void) | null
 function mount() {
-  const [res, app] = withSetup(() => usePhoneTenkoBeacon(() => active.value, onHeard))
+  const [res, app] = withSetup(() => usePhoneTenkoBeacon(() => active.value, onHeard, onClockJump))
   unmount = () => app.unmount()
   return res
 }
@@ -48,6 +49,7 @@ beforeEach(() => {
   ports = []
   active.value = true
   onHeard.mockReset()
+  onClockJump.mockReset()
   api.getPhoneTenkoValues.mockReset().mockImplementation(async () => serverValues())
   connect.mockReset().mockImplementation(() => { ports.push(new Port()); return last() })
   vi.stubGlobal('chrome', { runtime: { connect } })
@@ -164,13 +166,40 @@ describe('usePhoneTenkoBeacon', () => {
     expect(b.message.value).toBe(PHONE_TENKO_EXTENSION_MESSAGE)
   })
 
-  it('★ スリープ・時計の直しの後は、待たずに時計のずれを測り直す', async () => {
-    mount()
+  it.each([['進む', 60 * MIN], ['戻る', -60 * MIN], ['少し進む', 20_000], ['少し戻る', -20_000]])('★ PC の時計が%sと、電波を止めて手元の値を捨て、すぐ取り直す', async (_n, jump) => {
+    const b = mount()
     await wait(0)
-    vi.setSystemTime(T0 + 60 * MIN)
+    last().message({ type: 'state', on: true, message: null })
+    const server = serverValues()
+    api.getPhoneTenkoValues.mockImplementation(async () => server)
+    vi.setSystemTime(T0 + jump)
     await wait(1000)
+    expect(onClockJump).toHaveBeenCalledTimes(1)
     expect(api.getPhoneTenkoValues).toHaveBeenCalledTimes(2)
-    expect(last().posted.at(-1)!.value).toBe('v60')
+    expect(ports[0]!.disconnected).toBe(true)
+    expect(b.on.value).toBe(false)
+    expect(ports).toHaveLength(2)
+    // 同じ値でも、期限は新しい時計で渡し直す
+    expect(last().posted).toEqual([{ type: 'beacon', value: 'v0', until_ms: T0 + jump + 1000 + MIN - AHEAD }])
+  })
+
+  it('★ 時計が変わる前に取りに行った値は使わない。取り直せるまで電波は出さない', async () => {
+    let reply = (_: unknown) => {}
+    api.getPhoneTenkoValues.mockImplementationOnce(() => new Promise((r) => { reply = r })).mockRejectedValue(new Error('down'))
+    mount()
+    const old = serverValues()
+    vi.setSystemTime(T0 - 60 * MIN)
+    await wait(1000)
+    reply(old)
+    await wait(MIN)
+    expect(connect).not.toHaveBeenCalled()
+  })
+
+  it('時計が普通に進むだけなら (巡りが遅れても) やり直さない', async () => {
+    mount()
+    await wait(10 * MIN)
+    expect(onClockJump).not.toHaveBeenCalled()
+    expect(ports).toHaveLength(1)
   })
 
   it('★ 待っている間にやめたら、返事 (成功も失敗も) を捨てる', async () => {

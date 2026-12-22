@@ -8,9 +8,9 @@ import { readReloadContext } from '~/composables/useKioskScreen'
 import type { PhoneAnswer } from '~/utils/phone-tenko'
 import { clearVeinLines, snapshotVeinLines } from '~/utils/vein-line-log'
 
-const beacon = vi.hoisted(() => ({ heard: (_: any[]) => {} }))
-mockNuxtImport('usePhoneTenkoBeacon', () => (_active: () => boolean, heard: (a: any[]) => void) => {
-  beacon.heard = heard
+const beacon = vi.hoisted(() => ({ heard: (_: any[]) => {}, jump: () => {} }))
+mockNuxtImport('usePhoneTenkoBeacon', () => (_active: () => boolean, heard: (a: any[]) => void, jump: () => void) => {
+  Object.assign(beacon, { heard, jump })
   return { on: ref(true), message: ref(null) }
 })
 const m = vi.hoisted(() => ({ verify: vi.fn() }))
@@ -284,6 +284,38 @@ describe('やめる・別の方法で決まる', () => {
     await wait(60_000)
     expect(picked()).toEqual([])
     expect(t.phase.value).toBe('closed')
+    expect(names(t)).toEqual([])
+  })
+
+  it('★ 閉じて開き直した後に届いた前の返事は、名前にも進む判定にも使わない', async () => {
+    const replies: ((v: unknown) => void)[] = []
+    m.verify.mockImplementation(() => new Promise((r) => { replies.push(r) }))
+    const t = mount()
+    hear('a1', -50)
+    t.open()
+    t.close()
+    t.open()
+    // 前の返事を待たずに、確かめ直している
+    expect(replies).toHaveLength(2)
+    replies[0]!(new Map([['a1', personOf('a')]]))
+    await wait(0)
+    expect(names(t)).toEqual([])
+    // 新しいほうでは、もう登録が無い
+    replies[1]!(new Map())
+    await wait(1000)
+    expect(names(t)).toEqual([])
+    expect(replies).toHaveLength(2)
+  })
+
+  it('★ PC の時計が変わったら、ためた答えを捨てて閉じる (古い答えが新しく見えないように)', async () => {
+    const t = mount()
+    hear('a1', -50)
+    t.open()
+    await wait(0)
+    beacon.jump()
+    expect(t.phase.value).toBe('closed')
+    t.open()
+    await wait(1000)
     expect(names(t)).toEqual([])
   })
 

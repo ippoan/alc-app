@@ -38,6 +38,10 @@ export function usePhoneTenkoFit(onFit: (deskMin: number) => void) {
       burst.lastMs = Math.max(burst.lastMs, a.last_ms)
       bursts.set(a.mac, burst)
     }
+  }, () => {
+    if (!running.value) return
+    stop()
+    error.value = 'この PC の時計が変わったため、やめました。もう一度お試しください'
   })
 
   function stop() {

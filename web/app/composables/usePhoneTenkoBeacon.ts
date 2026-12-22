@@ -13,14 +13,17 @@ const TICK_MS = 1000
 const REFILL_MS = 120_000
 /** 取れなかった・つながらなかったときに空ける間 (続くほど長く) */
 const RETRY_MS = [1000, 2000, 5000, 10_000, 30_000] as const
-/** 巡りがこれ以上飛んだら (スリープ・PC の時計の直し)、時計のずれを測り直す */
-const CLOCK_JUMP_MS = 30_000
+/** PC の時計が、経った時間とこれ以上ずれたら、時計が直された (スリープで止まった) とみなす */
+const CLOCK_JUMP_MS = 2000
 export const PHONE_TENKO_VALUES_MESSAGE = 'サーバーにつながりません。通信と、この端末の登録を確かめてください'
 
 const retryDelay = (failures: number) => RETRY_MS[Math.min(failures, RETRY_MS.length) - 1]!
 
-/** @param onHeard 携帯の答え (約 1 秒ごと。答えが無い回は呼ばない) */
-export function usePhoneTenkoBeacon(active: () => boolean, onHeard: (answers: PhoneAnswer[]) => void) {
+/**
+ * @param onHeard 携帯の答え (約 1 秒ごと。答えが無い回は呼ばない)
+ * @param onClockJump PC の時計が進んだ・戻った。それまでの答えの時刻は、いまの時計と比べられない
+ */
+export function usePhoneTenkoBeacon(active: () => boolean, onHeard: (answers: PhoneAnswer[]) => void, onClockJump: () => void) {
   /** 電波が出ているか */
   const on = ref(false)
   /** 出ていない理由 (出ている・始めている途中は null) */
@@ -29,7 +32,8 @@ export function usePhoneTenkoBeacon(active: () => boolean, onHeard: (answers: Ph
   let timer: ReturnType<typeof setInterval> | undefined
   /** 止めたら進める (待っていた古い返事を捨てる) */
   let generation = 0
-  let lastTick = 0
+  /** `Date.now()` と、時計の直しに動かされない `performance.now()` の差 */
+  let clockBase = 0
   /** この PC の時計に直した値 */
   let values: PhoneTenkoValue[] = []
   let fetching = false
@@ -93,8 +97,14 @@ export function usePhoneTenkoBeacon(active: () => boolean, onHeard: (answers: Ph
 
   function tick() {
     const now = Date.now()
-    if (Math.abs(now - lastTick) > CLOCK_JUMP_MS) fetchAt = connectAt = now
-    lastTick = now
+    const base = now - performance.now()
+    if (Math.abs(base - clockBase) > CLOCK_JUMP_MS) {
+      // 手元の値の期間・待っている返事・拡張に渡した期限は、どれも前の時計のもの。電波も止めて、初めからやり直す
+      stop()
+      start()
+      onClockJump()
+      return
+    }
     if (!fetching && now >= fetchAt && (values.at(-1)?.until_ms ?? 0) - now < REFILL_MS) void refill(generation)
     const current = values.find(v => v.from_ms <= now && now < v.until_ms)
     if (!current) return
@@ -118,12 +128,15 @@ export function usePhoneTenkoBeacon(active: () => boolean, onHeard: (answers: Ph
     message.value = null
   }
 
-  watch(active, (use) => {
-    stop()
-    if (!use) return
-    lastTick = Date.now()
+  function start() {
+    clockBase = Date.now() - performance.now()
     timer = setInterval(tick, TICK_MS)
     tick()
+  }
+
+  watch(active, (use) => {
+    stop()
+    if (use) start()
   }, { immediate: true })
   onUnmounted(stop)
 
