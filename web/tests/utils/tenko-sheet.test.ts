@@ -369,7 +369,7 @@ describe('登録', () => {
   it('★ 読めない物は理由を返し、ほかは進める。フォルダは直下の .xlsx だけを名前の順に読み、同じファイルは 1 回だけ', async () => {
     const good = (name: string) => fakeFile(name, fakeBook([{ name }]))
     const shared = good('a.xlsx')
-    const { books, errors } = await readSources(asSources([
+    const { books, owners, errors } = await readSources(asSources([
       shared,
       fakeFolder('点呼', [good('c.XLSX'), shared, fakeFile('b.xlsx', new Uint8Array([1])), good('~$a.xlsx'), good('memo.txt')]),
       fakeFile('消えた.xlsx', new DOMException('x', 'NotFoundError') as unknown as Error),
@@ -379,6 +379,8 @@ describe('登録', () => {
       good('z.xlsx'),
     ]))
     expect(books.map(b => b.name)).toEqual(['a.xlsx', 'c.XLSX', 'z.xlsx'])
+    // ファイルとしてもフォルダの中にも在る物は、両方の登録に入る
+    expect(owners.map(o => o.map(s => s.name))).toEqual([['a.xlsx', '点呼'], ['点呼'], ['z.xlsx']])
     expect(errors).toEqual([
       [], [expect.stringMatching(/^b\.xlsx: 開けませんでした \(.+\)$/)], ['見つかりません (移動したか、消した物です)'],
       ['読み取りが許可されませんでした'], ['開けませんでした (だめ)'], ['開けませんでした (フォルダの直下に .xlsx がありません)'], [],
