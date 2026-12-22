@@ -368,6 +368,8 @@ export function useHubTimecardPunch(
     const known = judgeCompanions(person.employee_id, run.cards.map(c => c.result), false) === 'mismatch'
     const starting = known ? Promise.resolve(null) : phone.start(person)
     const verdict = await judging
+    // 締め切った時点の結果で決める (打刻を待つ間に遅れて届いた照会で変えない)
+    const judged = run.cards.map(card => ({ card, kind: card.result?.kind }))
     if (verdict === 'mismatch') {
       phone.notice(PHONE_NFC_MISMATCH_MESSAGE)
       ;(await starting)?.abort(PHONE_NFC_MISMATCH_MESSAGE)
@@ -382,9 +384,18 @@ export function useHubTimecardPunch(
         if (own) own.punched = true
         await started.punch(own?.read ?? null)
       }
-      for (const card of run.cards) {
+      /** 携帯の人の打刻が済んだか (始めた測定の打刻か、本人のカード) */
+      let personPunched = started !== null || own !== undefined
+      for (const { card, kind } of judged) {
+        if (kind === undefined || kind === 'unavailable') {
+          // 照会できなかった・結果を待たずに締め切った: 手元の写しで本人のカードと分かれば、打刻は 1 件でよい
+          const mine = cards.resolve(card.read.cardId) === person.employee_id
+          if ((mine && personPunched) || await isPhoneCard(card.read.cardId, Date.now())) continue
+          if (mine) personPunched = true
+          await punchOnly(card)
+        }
         // 2 回目に一緒に読めたら携帯の中のカード。1 回目はまだ分からないので、未登録のカードとして打刻を残す
-        if (card.result?.kind === 'not-found' && !(await rememberPhoneCard(card.read.cardId, Date.now()))) await punchOnly(card)
+        else if (kind === 'not-found' && !(await rememberPhoneCard(card.read.cardId, Date.now()))) await punchOnly(card)
       }
     }
     phoneRuns.delete(run)

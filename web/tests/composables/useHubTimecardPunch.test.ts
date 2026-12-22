@@ -1167,6 +1167,87 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
     expect(await isPhoneCard('CARD', Date.now())).toBe(false)
   })
 
+  describe('照会できないまま測定を続けた回のカード', () => {
+    /** 手元の写し: カードの番号 → 社員 */
+    const local = (owners: Record<string, string>) => resolveMock.mockImplementation(id => owners[id] ?? null)
+    beforeEach(() => { lookupMock.mockRejectedValue(httpError(503)) })
+
+    it('★ 別の人・写しに無いカードは打刻だけ残し、測定は止めない。本人のカードと覚えた Suica は書かない (新しくも覚えない)', async () => {
+      await learn('SUICA')
+      local({ OWN: 'emp-1', OTHER: 'emp-2' })
+      phoneRead()
+      for (const id of ['OWN', 'OTHER', 'UNKNOWN', 'SUICA']) card(id)
+      await wait(2000)
+      expect(started.punch.mock.calls).toEqual([[null]])
+      expect(started.abort).not.toHaveBeenCalled()
+      expect(punchMock.mock.calls.map(c => c[0])).toEqual(['OTHER', 'UNKNOWN'])
+      expect(readReloadContext().blocked).toBe(0)
+      phoneRead()
+      card('UNKNOWN')
+      await wait(2000)
+      expect(await isPhoneCard('UNKNOWN', Date.now())).toBe(false)
+    })
+
+    it('★ 先に届いて打刻まで済んだカードは、もう書かない', async () => {
+      local({})
+      card('UNKNOWN')
+      await wait(0)
+      expect(punchMock).toHaveBeenCalledTimes(1)
+      phoneRead()
+      await wait(2000)
+      expect(started.punch).toHaveBeenCalledTimes(1)
+      expect(punchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('★ 始められなかった回は、本人のカードの打刻を 1 件だけ残す', async () => {
+      phoneScreen.start.mockResolvedValue(null)
+      local({ OWN: 'emp-1', OWN2: 'emp-1' })
+      phoneRead()
+      card('OWN')
+      card('OWN2')
+      await wait(2000)
+      expect(punchMock.mock.calls).toEqual([['OWN', null, 'felica_idm']])
+    })
+
+    it('★ 始められず、登録済みと分かった本人のカードで打刻した回は、照会できない本人のカードを書かない', async () => {
+      phoneScreen.start.mockResolvedValue(null)
+      local({ OWN2: 'emp-1' })
+      lookupMock.mockImplementation(async (id: string) => {
+        if (id === 'OWN') return { id: 'emp-1', name: '山田太郎' }
+        throw httpError(503)
+      })
+      phoneRead()
+      card('OWN2')
+      card('OWN')
+      await wait(2000)
+      expect(punchMock.mock.calls).toEqual([['OWN', null, 'felica_idm']])
+    })
+
+    it('★ 結果がまだ無いまま画面を離れたら、遅れて届く照会を待たずに決める', async () => {
+      await learn('SUICA')
+      local({ OWN: 'emp-1', OTHER: 'emp-2' })
+      const slow = deferred<unknown>()
+      lookupMock.mockReturnValue(slow.promise)
+      phoneRead()
+      await wait(0)
+      for (const id of ['OWN', 'OTHER', 'UNKNOWN', 'SUICA']) card(id)
+      const punching = deferred<void>()
+      started.punch.mockReturnValueOnce(punching.promise)
+      app.unmount()
+      await wait(0)
+      expect(started.punch.mock.calls).toEqual([[null]])
+      // 本人の打刻を待つ間に遅れて届いても、決め方は変わらない
+      slow.resolve({ id: 'emp-2', name: '佐藤花子' })
+      await wait(0)
+      punching.resolve()
+      await wait(0)
+      expect(punchMock.mock.calls.map(c => c[0])).toEqual(['OTHER', 'UNKNOWN'])
+      await wait(0)
+      expect(punchMock).toHaveBeenCalledTimes(2)
+      expect(startIcMock).not.toHaveBeenCalled()
+    })
+  })
+
   it('★ 同じ人の登録済みカードなら、それで打刻する。機体が自分で送る構成では書かない', async () => {
     ledger({ CARD: 'emp-1' })
     phoneRead()
