@@ -168,7 +168,7 @@ describe('TenkoSheetView', () => {
     await click('sheet-vehicles-import')
     const order = h.storeOrder.mock.calls[0]![0]
     expect(order.sheets.map((s: { name: string, keys: string[] }) => [s.name, s.keys])).toEqual([['(株)', ['56', '1234']], ['(株)支店', ['78']]])
-    expect(texts('sheet-vehicles')[0]).toContain('12/1 のシートの車番 3 台')
+    expect(texts('sheet-vehicles')[0]).toContain('12/1 のシートの車番の並びを覚えています (架空.xlsx: 3 台)')
     // 開き直しても、登録が無くても出せる。2 つ目の運行は行を足して出す
     c.unmount()
     getFile.mockClear()
@@ -193,6 +193,18 @@ describe('TenkoSheetView', () => {
     expect(all('sheet-vehicles')).toHaveLength(0)
     await click('sheet-check')
     expect(getFile).toHaveBeenCalledTimes(2)
+  })
+
+  it('★ どのファイルの車番を覚えているかを、登録の行ごとに出す。その日のシートが無かったファイルは「記憶していません」', async () => {
+    // `other` は 12/2 のシートだけ。フォルダの行には出さず、下の一覧で分かる
+    await mount([book, other])
+    expect(all('sheet-source-vehicles')).toHaveLength(0)
+    await click('sheet-vehicles-import')
+    expect(texts('sheet-source-vehicles')).toEqual(['車番 3 台を記憶中', '車番は記憶していません'])
+    await click('sheet-next')
+    await click('sheet-vehicles-import')
+    expect(texts('sheet-source-vehicles')).toEqual(['車番 1 台を記憶中', '車番 1 台を記憶中'])
+    expect(texts('sheet-vehicles')[0]).toContain('(架空.xlsx: 1 台、別.xlsx: 1 台)')
   })
 
   it('★ 車番を取り込めないとき (読めない Excel・その日のシートが無い) は、前に覚えた並びを残す。登録が無くても、覚えていれば照合できる', async () => {

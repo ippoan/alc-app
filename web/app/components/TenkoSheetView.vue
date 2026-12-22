@@ -105,7 +105,9 @@ const remove = (i: number) => run('外しています…', async () => {
 
 /** 覚えた車番の並び。無ければ null */
 const vehicleOrder = shallowRef<VehicleOrder | null>(null)
-const vehicleCount = computed(() => new Set(vehicleOrder.value?.sheets.flatMap(s => s.keys)).size)
+/** 覚えているファイルごとの台数 (ファイル名 → 台数) */
+const vehicleCounts = computed(() => new Map((vehicleOrder.value ? sheetsOfOrder(vehicleOrder.value) : [])
+  .map(d => [d.book.name, new Set(d.sheets.flatMap(s => s.rows.map(r => r.key))).size])))
 async function setVehicleOrder(next: VehicleOrder | null) {
   await saveVehicleOrder(next)
   vehicleOrder.value = next
@@ -661,6 +663,10 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           <li v-for="(s, i) in sources" :key="i" class="px-3 py-2 flex items-start justify-between gap-2" data-testid="sheet-source">
             <div>
               <span class="mr-2 text-xs rounded bg-gray-100 px-1.5 text-gray-500">{{ s.kind === 'file' ? 'ファイル' : 'フォルダ' }}</span>{{ s.name }}
+              <template v-if="vehicleOrder && s.kind === 'file'">
+                <span v-if="vehicleCounts.has(s.name)" class="ml-2 rounded bg-green-100 px-1.5 text-xs text-green-800" data-testid="sheet-source-vehicles">車番 {{ vehicleCounts.get(s.name) }} 台を記憶中</span>
+                <span v-else class="ml-2 rounded bg-amber-100 px-1.5 text-xs text-amber-800" data-testid="sheet-source-vehicles">車番は記憶していません</span>
+              </template>
               <p v-for="e in sourceErrors[i]" :key="e" class="text-xs text-red-700" data-testid="sheet-source-error">{{ e }}</p>
             </div>
             <div class="flex gap-1">
@@ -683,7 +689,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           <p>順番が変わったら、もう一度取り込みます。「照合してダウンロード」とファイルごとの「照合」は、Excel を読みます。</p>
         </TipsBox>
         <p v-if="vehicleOrder" class="text-xs text-gray-600" data-testid="sheet-vehicles">
-          {{ jstMonthDay(vehicleOrder.date) }} のシートの車番 {{ vehicleCount }} 台の並びを覚えています。「照合」は Excel を読まずに、この並びで出します。
+          {{ jstMonthDay(vehicleOrder.date) }} のシートの車番の並びを覚えています ({{ [...vehicleCounts].map(([name, n]) => `${name}: ${n} 台`).join('、') }})。「照合」は Excel を読まずに、この並びで出します。
           <button class="ml-1 px-2 py-0.5 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-vehicles-forget" @click="forgetVehicles">覚えた車番を消す</button>
         </p>
         <div class="flex flex-wrap items-center gap-2 border-t pt-3">
