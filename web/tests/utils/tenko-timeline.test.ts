@@ -13,8 +13,16 @@ describe('stateBars', () => {
     const logs = [log('20T00:00', '休息'), log('20T06:00', '運転'), log('20T12:00', '積み'), log('20T15:00', '休憩'), log('20T18:00', '運行終了'), log('20T19:00', ''), log('20T20:00', '運行外'), log('20T21:00', '運転')]
     expect(stateBars(logs, DAY)).toEqual([
       { kind: 'rest', left: 0, width: 25, title: '休息 00:00〜06:00' }, { kind: 'drive', left: 25, width: 25, title: '運転 06:00〜12:00' },
-      { kind: 'work', left: 50, width: 12.5, title: '積み 12:00〜15:00' }, { kind: 'break', left: 62.5, width: 12.5, title: '休憩 15:00〜18:00' },
+      { kind: 'load', left: 50, width: 12.5, title: '積み 12:00〜15:00' }, { kind: 'break', left: 62.5, width: 12.5, title: '休憩 15:00〜18:00' },
     ])
+  })
+})
+
+describe('stateBars の種類', () => {
+  it('★ 開始の点はその状態、終了の点の後は停車など。高速道の出入りは運転、知らない状態は停車など', () => {
+    const states = ['運転', '積み開始', '積み', '積み終了', '高速道開始', '高速道終了', '停車', '降し開始', '降し', '降し終了', '休憩開始', '休息開始', '運行開始', '知らない']
+    const logs = [...states, '運行外'].map((s, i) => log(`20T${String(i).padStart(2, '0')}:00`, s))
+    expect(stateBars(logs, DAY).map(b => b.kind)).toEqual(['drive', 'load', 'load', 'work', 'drive', 'drive', 'work', 'unload', 'unload', 'work', 'break', 'rest', 'work', 'work'])
   })
 })
 
