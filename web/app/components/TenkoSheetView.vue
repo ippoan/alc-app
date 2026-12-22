@@ -872,7 +872,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   </td>
                   <td class="py-2 px-2">
                     <div v-for="c in unmarkedOf(r.key)" :key="c.id" class="flex flex-wrap items-center gap-x-2 rounded text-xs" :class="[isSkipped(c) ? 'text-gray-400' : 'text-amber-700', { 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }]" :data-skipped="isSkipped(c)" :data-entry="`${r.key} ${c.id}`" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-unmarked" @click="selectEntry(r.key, c.id, $event)">
-                      {{ callTime(c) }} {{ callName(c) }}<template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>
+                      {{ callTime(c) }} {{ callName(c) }}<button v-if="placeOf(c)" type="button" class="text-blue-700 underline" title="電話の前後の位置を地図で見る" data-testid="sheet-unmarked-place" @click="positionsOf = c as PhoneCall">{{ placeOf(c) }}</button><template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>
                       <PhoneCallTenkoKinds ref="kindButtons" :call="c" :save="measures.saveKinds" @saved="isMeasure(c) || loadCalls()" />
                     </div>
                   </td>

@@ -1018,6 +1018,19 @@ describe('TenkoSheetView', () => {
     expect(h.list).toHaveBeenCalledTimes(3)
   })
 
+  it('★ 印の無い電話にも場所を出し、押すと前後の位置の地図を開く。位置の無い電話・測定には出さない', async () => {
+    h.positions.mockResolvedValue({ points: [] })
+    await mount([book], [
+      at('p', '00:05', { ...onVehicle('1234', '兵庫県神戸市中央区架空1'), tenko_kinds: [] }),
+      at('q', '03:00', { ...onVehicle('1234'), tenko_kinds: ['skip'] }),
+    ])
+    await click('sheet-check')
+    expect(all('sheet-unmarked')).toHaveLength(2)
+    expect(texts('sheet-unmarked-place')).toEqual(['神戸市中央区'])
+    await click('sheet-unmarked-place')
+    expect(c.findComponent(PhoneCallPositions).props('call').id).toBe('p')
+  })
+
   it('★ 電話の横に場所 (市区町村) を出し、県名で書く市区町村を足す・外すと、表と Excel の場所が県名になる。その都度覚える', async () => {
     h.places.mockResolvedValue(['兵庫県'])
     await mount([book], [
