@@ -84,7 +84,7 @@ async function resolveSecret(binding: unknown): Promise<string | null> {
  */
 export function createInternalIngestHandler(
   rustPathInput: string | ((event: H3Event) => string),
-  opts: { forwardInternalSecret?: boolean } = {},
+  opts: { forwardInternalSecret?: boolean, /** 本文を送る前に整える */ mapBody?: (body: Record<string, unknown>) => unknown } = {},
 ) {
   return defineEventHandler(async (event) => {
     const rustPath = typeof rustPathInput === 'function' ? rustPathInput(event) : rustPathInput
@@ -110,7 +110,7 @@ export function createInternalIngestHandler(
     if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
       const parsed = await readBody(event).catch(() => undefined)
       if (parsed) {
-        body = JSON.stringify(parsed)
+        body = JSON.stringify(opts.mapBody ? opts.mapBody(parsed) : parsed)
         contentType = 'application/json'
       }
     }

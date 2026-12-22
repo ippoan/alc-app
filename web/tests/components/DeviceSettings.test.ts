@@ -855,3 +855,15 @@ describe('DeviceSettings — 端末登録リセット', () => {
     wrapper.unmount()
   })
 })
+
+describe('DeviceSettings の「携帯で点呼」(Refs ippoan/alc-app#1237)', () => {
+  it('★ 点呼端末の PC にだけ設定を出し、既定はオフ。運行管理者の席には出さない', async () => {
+    const seat = await mountSuspended(DeviceSettings, { props: { managerSeat: true } })
+    expect(seat.find('[data-testid="phone-tenko-setting"]').exists()).toBe(false)
+    seat.unmount()
+    const w = await mountSuspended(DeviceSettings)
+    expect((w.find('[data-testid="phone-tenko-enabled"]').element as HTMLInputElement).checked).toBe(false)
+    expect(w.find('[data-testid="phone-tenko-phone"]').exists()).toBe(false)
+    w.unmount()
+  })
+})

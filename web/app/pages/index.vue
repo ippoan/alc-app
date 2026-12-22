@@ -4,6 +4,7 @@ import { initApi, setBpStationJwtGetter } from '~/utils/api'
 import { useStepLog } from '~/utils/page-log'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 import { parseBtPairQr } from '~/utils/bt-login'
+import { parsePhoneTenkoQr } from '~/utils/phone-tenko'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { isPhoneRoom } from '~/utils/it-tenko'
@@ -470,6 +471,9 @@ function onBtPairResult(e: Event) {
   btPairResult.value = { state, message: state === 'bonding' ? '携帯の確認を押し、PC の右下の通知も押してください' : message }
 }
 
+/** 管理者が出した「携帯で点呼」の QR を読んだときの、この携帯の登録 (Refs ippoan/alc-app#1237) */
+const { result: phoneRegisterResult, register: registerPhoneTenko, onResult: onPhoneTenkoResult, close: closePhoneRegister } = usePhoneTenkoRegister()
+
 onMounted(() => {
   if (typeof window !== 'undefined') {
     const onQrScanned = async (e: any) => {
@@ -479,6 +483,12 @@ onMounted(() => {
       if (pair) {
         qrRegistering.value = false
         startBtPair(pair.address)
+        return
+      }
+      const phone = parsePhoneTenkoQr(value)
+      if (phone) {
+        qrRegistering.value = false
+        void registerPhoneTenko(phone.code)
         return
       }
       try {
@@ -514,9 +524,11 @@ onMounted(() => {
     }
     window.addEventListener('qr-scanned', onQrScanned)
     window.addEventListener('bt-pair-result', onBtPairResult)
+    window.addEventListener('phone-tenko-result', onPhoneTenkoResult)
     onUnmounted(() => {
       window.removeEventListener('qr-scanned', onQrScanned)
       window.removeEventListener('bt-pair-result', onBtPairResult)
+      window.removeEventListener('phone-tenko-result', onPhoneTenkoResult)
     })
   }
 })
@@ -647,7 +659,7 @@ function onRoleTabClick(role: RoleTab) {
           @select="driverSubTab = $event"
         >
           <template #after>
-            <!-- QR を読む: 端末の登録と、「スマホでログイン」のペアリング (Android のみ) -->
+            <!-- QR を読む: 端末の登録・「スマホでログイン」のペアリング・「携帯で点呼」の登録 (Android のみ) -->
             <template v-if="isAndroidApp">
               <div class="border-t my-1" />
               <button
@@ -656,7 +668,7 @@ function onRoleTabClick(role: RoleTab) {
                 @click="scanQrForRegistration"
               >
                 {{ qrRegistering ? 'スキャン中...' : 'QR を読む' }}
-                <span class="block text-xs text-gray-500">端末の登録・スマホでログイン</span>
+                <span class="block text-xs text-gray-500">端末の登録・スマホでログイン・携帯で点呼</span>
               </button>
               <div v-if="qrResult" class="px-4 py-1 text-xs" :class="qrResult.includes('完了') ? 'text-green-600' : 'text-red-500'">
                 {{ qrResult }}
@@ -724,7 +736,7 @@ function onRoleTabClick(role: RoleTab) {
                 <MeasurementLog :sidebar="true" />
               </div>
               <div class="border-t my-1" />
-              <!-- QR を読む: 端末の登録と、「スマホでログイン」のペアリング (Android のみ) -->
+              <!-- QR を読む: 端末の登録・「スマホでログイン」のペアリング・「携帯で点呼」の登録 (Android のみ) -->
               <template v-if="isAndroidApp">
                 <button
                   class="w-full text-left px-4 py-2 text-sm transition-colors text-gray-700 hover:bg-gray-100"
@@ -732,7 +744,7 @@ function onRoleTabClick(role: RoleTab) {
                   @click="scanQrForRegistration"
                 >
                   {{ qrRegistering ? 'スキャン中...' : 'QR を読む' }}
-                  <span class="block text-xs text-gray-500">端末の登録・スマホでログイン</span>
+                  <span class="block text-xs text-gray-500">端末の登録・スマホでログイン・携帯で点呼</span>
                 </button>
                 <div v-if="qrResult" class="px-4 py-1 text-xs" :class="qrResult.includes('完了') ? 'text-green-600' : 'text-red-500'">
                   {{ qrResult }}
@@ -1028,6 +1040,17 @@ function onRoleTabClick(role: RoleTab) {
     >
       <p class="flex-1 font-bold">{{ btPairResult.message }}</p>
       <button data-testid="bt-pair-close" class="underline text-sm" @click="btPairResult = null">閉じる</button>
+    </div>
+
+    <!-- 「携帯で点呼」の登録の様子 (アプリで登録の QR を読んだとき)。置き方は上と同じ -->
+    <div
+      v-if="phoneRegisterResult"
+      data-testid="phone-register-result"
+      class="fixed inset-x-4 top-4 z-[70] mx-auto max-w-lg rounded-xl p-4 text-white shadow-lg flex items-center gap-3"
+      :class="{ working: 'bg-blue-700', done: 'bg-green-700', attention: 'bg-amber-700', failed: 'bg-red-700' }[phoneRegisterResult.state]"
+    >
+      <p class="flex-1 font-bold">{{ phoneRegisterResult.message }}</p>
+      <button v-if="phoneRegisterResult.state !== 'working'" data-testid="phone-register-close" class="underline text-sm" @click="closePhoneRegister">閉じる</button>
     </div>
 
     <!-- 「更新中」の幕。役割に依らず 1 つだけ (運行者の機体にも、席の警告デバイスにも出す) -->
