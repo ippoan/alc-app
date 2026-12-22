@@ -674,6 +674,15 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
           <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-add-dir" @click="add(pickSheetDir)">フォルダを足す</button>
           <button class="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy || !sources.length" title="Excel の車番の並びだけを、この PC のブラウザが覚えます" data-testid="sheet-vehicles-import" @click="importVehicles">{{ jstMonthDay(date) }} の車番を取り込む</button>
         </div>
+        <details class="text-xs text-gray-600" data-testid="sheet-vehicles-tips">
+          <summary class="w-fit cursor-pointer text-blue-700">Tips: 車番を取り込む</summary>
+          <ol class="mt-1 list-decimal space-y-0.5 pl-5">
+            <li>「{{ jstMonthDay(date) }} の車番を取り込む」を押します。日付は、下で選んでいる点呼簿の日付です。</li>
+            <li>その日のシートから、車番の行の順番だけを覚えます。同じ車番が 2 行あれば、最初の行の位置に 1 行で覚えます。</li>
+            <li>次からの「照合」は Excel を読まず、覚えた順番で表を出します。ほかの日付でも同じ順番です。</li>
+          </ol>
+          <p class="mt-1">順番が変わったら、もう一度取り込みます。「照合してダウンロード」とファイルごとの「照合」は、Excel を読みます。</p>
+        </details>
         <p v-if="vehicleOrder" class="text-xs text-gray-600" data-testid="sheet-vehicles">
           {{ jstMonthDay(vehicleOrder.date) }} のシートの車番 {{ vehicleCount }} 台の並びを覚えています。「照合」は Excel を読まずに、この並びで出します。
           <button class="ml-1 px-2 py-0.5 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy" data-testid="sheet-vehicles-forget" @click="forgetVehicles">覚えた車番を消す</button>

@@ -164,6 +164,7 @@ describe('TenkoSheetView', () => {
     await mount([twice], calls)
     expect(all('sheet-vehicles')).toHaveLength(0)
     expect(texts('sheet-vehicles-import')).toEqual(['12/1 の車番を取り込む'])
+    expect(texts('sheet-vehicles-tips')[0]).toContain('「12/1 の車番を取り込む」を押します')
     await click('sheet-vehicles-import')
     const order = h.storeOrder.mock.calls[0]![0]
     expect(order.sheets.map((s: { name: string, keys: string[] }) => [s.name, s.keys])).toEqual([['(株)', ['56', '1234']], ['(株)支店', ['78']]])
