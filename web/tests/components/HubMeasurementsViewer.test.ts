@@ -709,6 +709,8 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
       { ...S_KITAKYUSHU, id: 'ts-ic', identity_method: 'ic_card' },
       // 携帯で点呼した回は、免許証の代わりにそう出す (Refs ippoan/alc-app#1237)
       { ...S_KITAKYUSHU, id: 'ts-phone', identity_method: 'phone' },
+      // 社員番号を打って始めた回は「ID 手入力」
+      { ...S_KITAKYUSHU, id: 'ts-manual', identity_method: 'manual' },
       { ...vein, id: 'ts-card', employee_id: 'emp-2' },
       { ...vein, id: 'ts-x', employee_id: 'emp-x' },
       // ハブに免許証があればそちらを採る
@@ -717,7 +719,7 @@ describe('HubMeasurementsViewer — 点呼タブは点呼 (tenko_sessions) 軸�
     getEmployeesMock.mockResolvedValue([{ ...EMPLOYEE, nfc_id: '2023092620281116' }, EMP2])
     const wrapper = await mountTenko()
     const lic = mainRows(wrapper).map((tr: any) => tr.findAll('td')[8].text())
-    expect(lic).toEqual(['2028-11-16 交付 2023-09-26', '—', '携帯で点呼', '—', '—', '2030-01-01 交付 2020-01-01'])
+    expect(lic).toEqual(['2028-11-16 交付 2023-09-26', '—', '携帯で点呼', 'ID 手入力', '—', '—', '2030-01-01 交付 2020-01-01'])
     wrapper.unmount()
   })
 

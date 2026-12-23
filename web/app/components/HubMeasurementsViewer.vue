@@ -1060,6 +1060,8 @@ defineExpose({ refresh: load })
                   </template>
                   <!-- 免許証の代わりに本人の携帯で始めた点呼 (Refs ippoan/alc-app#1237) -->
                   <span v-else-if="row.session?.identity_method === IDENTITY_METHOD.PHONE" data-testid="hub-identity-phone">{{ identityMethodLabel(IDENTITY_METHOD.PHONE) }}で点呼</span>
+                  <!-- 免許証を読まず、社員番号 (ID) を打って始めた点呼 -->
+                  <span v-else-if="row.session?.identity_method === IDENTITY_METHOD.MANUAL" class="px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800" data-testid="hub-identity-manual">ID {{ identityMethodLabel(IDENTITY_METHOD.MANUAL) }}</span>
                   <span v-else class="text-gray-400">—</span>
                 </td>
                 <td class="px-2 py-2 whitespace-nowrap">

@@ -443,6 +443,9 @@ describe('NormalMeasurement — itSelectable: 即保存と、IT点呼 を選べ�
 
     expect(updateMeasurementMock.mock.calls.map(c => c[0])).toEqual(['measurement-1'])
     expect(completedBodies()).toHaveLength(1)
+    // 戻ったときに消える値も、始めた回のものが載る (2026-12-23 に本人確認の方法が空で残った)
+    expect(completedBodies()[0]!.identity_method).toBe('license')
+    expect(completedBodies()[0]!.medical_skipped).toBe(true)
     expect(offlineSaveMock).not.toHaveBeenCalled()
     wrapper.unmount()
   })
