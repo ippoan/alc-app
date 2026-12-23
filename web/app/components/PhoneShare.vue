@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import QRCode from 'qrcode'
 import { canSendScreenshot } from '~/utils/device-screenshot'
-import { CAMERA_STEP, PHONE_GUIDE, PHONE_STEPS, loadPhoneWifi, phoneEventText, phoneNumberDigits, phoneShotName, savePhoneWifi, wifiQrText, type PhoneStep } from '~/utils/phone-share'
+import { CAMERA_STEP, PHONE_GUIDE, PHONE_LOCATION_TEXT, PHONE_STEPS, loadPhoneWifi, phoneEventText, phoneNumberDigits, phoneShotName, savePhoneWifi, wifiQrText, type PhoneStep } from '~/utils/phone-share'
 import { getShareKey } from '~/composables/useShareKeyResponder'
 import { createPointerSender, type PhoneInputId } from '~/utils/remote-pointer'
 import { DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
@@ -229,7 +229,7 @@ const phaseText = computed(() => ({
   live: '',
 }[phase.value]))
 
-watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, phase, keyText, () => status.value?.wifiConnected, () => record.value?.phone_number], () => {
+watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, phase, keyText, () => status.value?.wifiConnected, () => status.value?.location, () => record.value?.phone_number], () => {
   if (!cast.isChatOpen.value) return
   cast.sendPhoneInfo({
     model: phase.value === 'live' ? model.value : '(まだつながっていません)',
@@ -238,6 +238,7 @@ watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, phase, key
     hint: error.value || (phase.value === 'live' ? recordError.value || hint.value : phaseText.value || keyText.value),
     ssid: wifiSaved.value ? ssid.value : '',
     wifiConnected: status.value?.wifiConnected,
+    location: status.value?.location,
     phoneNumber: record.value?.phone_number ?? '',
   })
 })
@@ -467,6 +468,7 @@ function wheel(e: WheelEvent) {
               <div v-if="status" class="p-2 rounded bg-gray-50" data-testid="phone-share-status">
                 <p>管理ツール: {{ status.managerVersion || '入っていません' }}</p>
                 <p>通話転送: {{ status.redirectSet ? '設定済み' : '未設定' }}</p>
+                <p>位置情報: <span :class="{ 'text-red-700 font-medium': status.location !== 'always' }">{{ PHONE_LOCATION_TEXT[status.location] }}</span></p>
                 <p>Wi-Fi: {{ status.wifiConnected ? '接続中' : 'つながっていません' }}</p>
                 <button type="button" class="underline text-teal-700" @click="share.refreshStatus()">読み直す</button>
               </div>

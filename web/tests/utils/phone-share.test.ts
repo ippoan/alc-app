@@ -76,13 +76,27 @@ describe('phone-share', () => {
       manager: '    versionName=10.6.0.6\n',
       role: `name=android.app.role.CALL_REDIRECTION\n        holders=${SAFETY_MANAGER_PACKAGE}\n      }`,
       network,
-    })).toEqual({ managerVersion: '10.6.0.6', redirectSet: true, wifiConnected: true })
+      location: '3\n',
+    })).toEqual({ managerVersion: '10.6.0.6', redirectSet: true, wifiConnected: true, location: 'denied' })
     // 通話転送が空のとき、次の役割 (ブラウザー) の持ち主を拾わない
     expect(parsePhoneStatus({
       manager: '',
       role: `name=android.app.role.CALL_REDIRECTION\n      }\n      {\n        name=android.app.role.BROWSER\n        holders=${SAFETY_MANAGER_PACKAGE}`,
       network: 'ni{[type: MOBILE[LTE], state: CONNECTED',
-    })).toEqual({ managerVersion: '', redirectSet: false, wifiConnected: false })
+      location: '3\n',
+    })).toEqual({ managerVersion: '', redirectSet: false, wifiConnected: false, location: 'denied' })
+  })
+
+  it('★ 管理ツールが位置を取れるかを、本体のスイッチと許可の両方から決める', () => {
+    const at = (fine: boolean, background: boolean | null, mode = '3\n') => parsePhoneStatus({
+      manager: `android.permission.ACCESS_FINE_LOCATION: granted=${fine}, flags=[ ]\n${background === null ? '' : `android.permission.ACCESS_BACKGROUND_LOCATION: granted=${background}, flags=[ ]`}`,
+      role: '', network: '', location: mode,
+    }).location
+    expect(at(true, true)).toBe('always')
+    expect(at(true, null)).toBe('always')
+    expect(at(true, false)).toBe('foreground')
+    expect(at(false, false)).toBe('denied')
+    expect(at(true, true, '0\n')).toBe('off')
   })
 
   it('映像の上の位置を携帯の位置にし、外は端に寄せる', () => {

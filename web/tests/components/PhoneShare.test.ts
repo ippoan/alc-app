@@ -135,8 +135,9 @@ describe('PhoneShare', () => {
     expect(m.share.openWifiScanner).toHaveBeenCalledOnce()
     // つながったら QR を消して、欄を閉じる
     expect(($('phone-wifi') as HTMLDetailsElement).open).toBe(true)
-    m.share.status.value = { managerVersion: '1', redirectSet: true, wifiConnected: true }
+    m.share.status.value = { managerVersion: '1', redirectSet: true, wifiConnected: true, location: 'foreground' }
     await flushPromises()
+    expect($('phone-share-status')!.textContent).toContain('位置情報: アプリを開いている間だけ')
     expect($('phone-wifi-qr-image')).toBeNull()
     expect(($('phone-wifi') as HTMLDetailsElement).open).toBe(false)
     expect($('phone-wifi')!.textContent).toContain('接続済み')
