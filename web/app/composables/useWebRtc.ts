@@ -2,6 +2,7 @@ import type { SignalingInMessage, SignalingOutMessage } from '~/types'
 import type { DeviceTokenKind } from '~/utils/token-selection'
 import { SIGNALING_TOKEN_UNAVAILABLE_MESSAGE } from '~/composables/useSignalingToken'
 import { fetchCamIceServers } from '~/utils/cam-ice-servers'
+import { SYSADMIN_SCREEN_SHARE_ROOM_PREFIX } from '~/utils/it-tenko'
 import { isPhoneShareInfo, isRemotePointer, type PhoneShareInfo, type RemotePointer } from '~/utils/remote-pointer'
 import {
   DEV_SIGNALING_TOKEN_UNAVAILABLE_MESSAGE,
@@ -84,6 +85,8 @@ export const SHARE_REBUILD_MS = 3000
 export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = {}) {
   const isConnected = ref(false)
   const isPeerConnected = ref(false)
+  /** 映像・操作の通り道 (P2P か中継) がつながっているか。`isPeerConnected` は相手が部屋に入っただけでも true */
+  const isMediaConnected = ref(false)
   const remoteStream = ref<MediaStream | null>(null)
   const error = ref<string | null>(null)
   /**
@@ -331,8 +334,11 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   }
 
 
-  /** extraIceServers = cam-room の見る側が signaling から受け取った TURN の中継 (無ければ STUN だけ) */
-  function createPeerConnection(extraIceServers: RTCIceServer[] = []) {
+  /** 見る側 (cam-room・システム管理者向けの画面共有) が signaling から受け取った TURN の中継。作り直しでも使う */
+  let extraIceServers: RTCIceServer[] = []
+
+  function createPeerConnection() {
+    isMediaConnected.value = false
     pc = new RTCPeerConnection(extraIceServers.length
       ? { ...rtcConfig, iceServers: [...rtcConfig.iceServers!, ...extraIceServers] }
       : rtcConfig)
@@ -377,6 +383,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
 
     pc.onconnectionstatechange = () => {
       log('connectionState:', pc?.connectionState)
+      isMediaConnected.value = pc?.connectionState === 'connected'
       if (options.chat && pc?.connectionState === 'connected') {
         // 作り直した接続がつながった
         isPeerConnected.value = true
@@ -538,6 +545,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
       case 'peer_left':
         log('peer_left')
         isPeerConnected.value = false
+        isMediaConnected.value = false
         peerPresent = false
         remoteStream.value = null
         peerDeviceId.value = null
@@ -613,21 +621,22 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
       if (generation !== connectGeneration) return
     }
 
-    // 拠点カメラを見る側は、拠点の NAT を越えられるよう TURN の中継を受け取ってから PeerConnection を作る
-    // (受け取れなければ STUN だけ。cf-alc-signaling の turn.ts)
-    let extraIceServers: RTCIceServer[] = []
-    if (path === 'cam-room' && role === 'admin' && token) {
-      extraIceServers = await fetchCamIceServers(signalingUrl, roomId, token)
-      log('cam-room ice servers: TURN', extraIceServers.length ? 'あり' : 'なし')
+    // 拠点カメラ・システム管理者向けの画面共有を見る側は、直接つながらない回線でも届くよう TURN の中継を受け取ってから
+    // PeerConnection を作る (受け取れなければ STUN だけ。cf-alc-signaling の turn.ts)
+    let relays: RTCIceServer[] = []
+    if ((path === 'cam-room' || roomId.startsWith(SYSADMIN_SCREEN_SHARE_ROOM_PREFIX)) && role === 'admin' && token) {
+      relays = await fetchCamIceServers(signalingUrl, roomId, token, path)
+      log(`${path} ice servers: TURN`, relays.length ? 'あり' : 'なし')
       if (generation !== connectGeneration) return
     }
 
     disconnect()
+    extraIceServers = relays
 
     camRoom = path === 'cam-room'
     waitForGatheringBeforeAnswer = camRoom
     capsWaiting.value = camRoom
-    createPeerConnection(extraIceServers)
+    createPeerConnection()
 
     const tokenParam = token ? `&token=${encodeURIComponent(token)}` : ''
     const deviceParam = deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : ''
@@ -741,6 +750,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     }
     isConnected.value = false
     isPeerConnected.value = false
+    isMediaConnected.value = false
     remoteStream.value = null
     peerDeviceId.value = null
     ptzChannel.value = null
@@ -758,6 +768,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   return {
     isConnected: readonly(isConnected),
     isPeerConnected: readonly(isPeerConnected),
+    isMediaConnected: readonly(isMediaConnected),
     remoteStream: readonly(remoteStream),
     error: readonly(error),
     endShareCount: readonly(endShareCount),

@@ -233,10 +233,31 @@ describe('useWebRtc', () => {
     camIce.fetch.mockResolvedValueOnce([turn])
     const rtc = useWebRtc('admin')
     await rtc.connect('wss://sig.example.com', 'site-1', 'cam-room', 'jwt.x')
-    expect(camIce.fetch).toHaveBeenCalledWith('wss://sig.example.com', 'site-1', 'jwt.x')
+    expect(camIce.fetch).toHaveBeenCalledWith('wss://sig.example.com', 'site-1', 'jwt.x', 'cam-room')
     const servers = pcInstances[0]!.config.iceServers
     expect(servers[servers.length - 1]).toEqual(turn)
     expect(servers.length).toBeGreaterThan(1)
+  })
+
+  it('★ connect: システム管理者向けの画面共有の見る側も中継を受け取り、作り直した接続でも使う。通り道がつながったかも出す', async () => {
+    const turn = { urls: ['turn:turn.example.com:3478?transport=udp'], username: 'u', credential: 'c' }
+    camIce.fetch.mockResolvedValueOnce([turn])
+    const rtc = useWebRtc('admin', { chat: true })
+    await rtc.connect('wss://sig.example.com', 'screen-sys-1', 'room', 'jwt.x')
+    expect(camIce.fetch).toHaveBeenCalledWith('wss://sig.example.com', 'screen-sys-1', 'jwt.x', 'room')
+    getWs().onmessage?.({ data: JSON.stringify({ type: 'peer_joined', role: 'device' }) })
+    expect(rtc.isPeerConnected.value).toBe(true)
+    expect(rtc.isMediaConnected.value).toBe(false)
+    pcInstances[0]!.remoteDescription = { sdp: 'v=0\na=fingerprint:A' }
+    getWs().onmessage?.({ data: JSON.stringify({ type: 'sdp_offer', sdp: 'v=0\na=fingerprint:B' }) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pcInstances).toHaveLength(2)
+    for (const pc of pcInstances) expect(pc.config.iceServers.at(-1)).toEqual(turn)
+    pcInstances[1]!.connectionState = 'connected'
+    pcInstances[1]!.onconnectionstatechange()
+    expect(rtc.isMediaConnected.value).toBe(true)
+    getWs().onmessage?.({ data: JSON.stringify({ type: 'peer_left' }) })
+    expect(rtc.isMediaConnected.value).toBe(false)
   })
 
   it('connect: 受け取れなかったら STUN だけ。/room・token 無し・device 側は受け取りに行かない', async () => {

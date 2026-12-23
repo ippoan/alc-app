@@ -423,10 +423,10 @@ onUnmounted(() => {
             <div class="flex items-center gap-2 text-sm">
               <span
                 class="w-2 h-2 rounded-full"
-                :class="webRtc.isPeerConnected.value ? 'bg-green-500 animate-pulse' : 'bg-yellow-400 animate-pulse'"
+                :class="webRtc.isMediaConnected.value ? 'bg-green-500 animate-pulse' : 'bg-yellow-400 animate-pulse'"
               />
               <span class="text-gray-600">
-                {{ webRtc.isPeerConnected.value ? '画面受信中' : '接続待機中...' }}
+                {{ webRtc.isMediaConnected.value ? '画面受信中' : webRtc.isPeerConnected.value ? '相手はいます。映像をつないでいます...' : '接続待機中...' }}
               </span>
             </div>
             <div class="flex items-center gap-2">
@@ -518,8 +518,8 @@ onUnmounted(() => {
                並びはユーザーが見本で決めたもの (2026-12-23) -->
           <template v-if="phone">
             <div v-if="phone.buttons.length" class="lg:w-64 min-h-0 overflow-y-auto flex flex-col gap-2 text-sm" data-testid="screen-phone-setup">
-              <!-- つながっていれば閉じておく (押すと開く) -->
-              <details :open="!phone.wifiConnected" data-testid="screen-phone-wifi">
+              <!-- つながっていれば閉じておく (押すと開く)。社員アプリの携帯には、Wi-Fi・管理ツールの設定は無い -->
+              <details v-if="phoneButtons('tool').length" :open="!phone.wifiConnected" data-testid="screen-phone-wifi">
                 <summary class="cursor-pointer font-medium">Wi-Fi<span v-if="phone.wifiConnected" class="font-normal text-teal-700">: 接続済み</span></summary>
                 <form class="mt-1 flex flex-col gap-1" autocomplete="off" @submit.prevent="sendPhoneInput('wifi')">
                   <input v-model="phoneSsid" :maxlength="PHONE_INPUT_MAX" class="border rounded px-2 py-1" placeholder="Wi-Fi の名前" autocomplete="off" data-testid="screen-phone-ssid">
@@ -528,7 +528,12 @@ onUnmounted(() => {
                   <button type="button" class="px-2 py-2 rounded-lg border disabled:opacity-40" :disabled="!phoneSecret" data-testid="screen-phone-type" @click="sendPhoneInput('type')">携帯の入力欄に打ち込む</button>
                 </form>
               </details>
-              <p class="font-medium border-t pt-2">カメラ</p>
+              <!-- 社員アプリの携帯 (操作できるとき)。選んでいる入力欄に文字を入れる -->
+              <form v-if="!phoneButtons('tool').length && phoneButtons('nav').length" class="flex flex-col gap-1" autocomplete="off" @submit.prevent="sendPhoneInput('type')">
+                <input v-model="phoneSecret" :maxlength="PHONE_INPUT_MAX" class="border rounded px-2 py-1" placeholder="携帯に入れる文字" autocomplete="off" data-testid="screen-phone-text">
+                <button type="submit" class="px-2 py-2 rounded-lg border disabled:opacity-40" :disabled="!phoneSecret" data-testid="screen-phone-text-send">携帯の入力欄に打ち込む</button>
+              </form>
+              <p v-if="phoneButtons('camera').length" class="font-medium border-t pt-2">カメラ</p>
               <button
                 v-for="b in phoneButtons('camera')"
                 :key="b.id"
@@ -539,7 +544,7 @@ onUnmounted(() => {
               >
                 {{ b.label }}
               </button>
-              <p class="font-medium border-t pt-2">管理ツール</p>
+              <p v-if="phoneButtons('tool').length" class="font-medium border-t pt-2">管理ツール</p>
               <button
                 v-for="b in phoneButtons('tool')"
                 :key="b.id"
@@ -579,7 +584,7 @@ onUnmounted(() => {
                 {{ b.label }}
               </button>
               <button type="button" class="px-2 py-2 rounded-lg border" title="いまの映像をこのパソコンに保存します" data-testid="screen-phone-shot" @click="saveShot">スクショ</button>
-              <form class="flex flex-col gap-1" @submit.prevent="sendPhoneInput('memo')">
+              <form v-if="phoneButtons('tool').length" class="flex flex-col gap-1" @submit.prevent="sendPhoneInput('memo')">
                 <textarea v-model="phoneMemo" :maxlength="PHONE_INPUT_MAX" rows="2" class="border rounded px-2 py-1" placeholder="対処のメモ" data-testid="screen-phone-memo" />
                 <button type="submit" class="px-2 py-1 rounded border disabled:opacity-40" :disabled="!phoneMemo.trim()">メモを残す</button>
               </form>

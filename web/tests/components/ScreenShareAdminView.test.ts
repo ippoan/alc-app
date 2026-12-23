@@ -49,6 +49,8 @@ const isChatOpenRef = ref(true)
 const sendTextMock = vi.fn((_text: string) => true)
 const sendImageMock = vi.fn((_src: string) => true)
 const phoneInfoRef = ref<unknown>(null)
+const mediaConnectedRef = ref(false)
+const peerConnectedRef = ref(false)
 const sendPointerMock = vi.fn((_p: unknown) => true)
 // 画像の縮小 (canvas) は差し替える
 const shrink = vi.hoisted(() => ({ fn: vi.fn(async (_b: Blob): Promise<string | null> => 'data:image/jpeg;base64,SMALL') }))
@@ -60,7 +62,8 @@ mockNuxtImport('useWebRtc', () => (role: string, options?: unknown) => {
   webRtcOptions.push(options)
   return {
     isConnected: ref(false),
-    isPeerConnected: ref(false),
+    isPeerConnected: peerConnectedRef,
+    isMediaConnected: mediaConnectedRef,
     remoteStream: remoteStreamRef,
     error: ref(null),
     connect: connectMock,
@@ -853,6 +856,39 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
     phoneInfoRef.value = { ...phoneInfoRef.value as object, buttons: [{ id: 'back', label: '戻る', group: 'nav' }] }
     await nextTick()
     expect(w.find('[data-testid="screen-phone-guide"]').exists()).toBe(false)
+    phoneInfoRef.value = null
+    w.unmount()
+  })
+
+  it('★ 相手が部屋に居るだけでは「受信中」と言わない。通り道がつながったら言う', async () => {
+    const { w } = await viewingVideo()
+    const text = () => w.find('[data-testid="screen-modal"]').text()
+    expect(text()).toContain('接続待機中')
+    peerConnectedRef.value = true
+    await nextTick()
+    expect(text()).toContain('映像をつないでいます')
+    expect(text()).not.toContain('画面受信中')
+    mediaConnectedRef.value = true
+    await nextTick()
+    expect(text()).toContain('画面受信中')
+    peerConnectedRef.value = mediaConnectedRef.value = false
+    w.unmount()
+  })
+
+  it('★ 社員アプリの携帯には、Wi-Fi・管理ツール・メモの欄を出さず、文字を入れる欄を出す', async () => {
+    const { w } = await viewingVideo()
+    const has = (id: string) => w.find(`[data-testid="screen-phone-${id}"]`).exists()
+    const end = { id: 'end', label: '共有を終わる', group: 'end' }
+    phoneInfoRef.value = { model: 'Pixel', hint: '', ssid: '', phoneNumber: '', wifiConnected: true, buttons: [end] }
+    await nextTick()
+    expect(['wifi', 'memo', 'text'].map(has)).toEqual([false, false, false])
+    expect(w.find('[data-testid="screen-phone-setup"]').text()).not.toMatch(/カメラ|管理ツール/)
+    phoneInfoRef.value = { ...phoneInfoRef.value as object, buttons: [{ id: 'back', label: '戻る', group: 'nav' }, { id: 'camera', label: 'カメラを開く', group: 'camera' }, end] }
+    await nextTick()
+    expect(['wifi', 'memo', 'text', 'camera'].map(has)).toEqual([false, false, true, true])
+    await w.find('[data-testid="screen-phone-text"]').setValue('あいう')
+    await w.find('[data-testid="screen-phone-text"]').trigger('submit')
+    expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'input', id: 'type', text: '', secret: 'あいう' })
     phoneInfoRef.value = null
     w.unmount()
   })

@@ -1,11 +1,14 @@
 import { resolveSecret } from './auth';
 
 /**
- * 拠点カメラ (cam-room) の見る側に渡す TURN の中継 (Cloudflare Realtime TURN)。
+ * 拠点カメラ (cam-room) と、システム管理者に見せる画面共有 (screen-sys-) の見る側に渡す TURN の中継
+ * (Cloudflare Realtime TURN)。
  *
  * 拠点の回線の NAT が厳しいと、STUN だけでは見る側と拠点 PC の P2P が通らない (北九州で、同じ LAN では映るのに
  * よそからは繋がらなかった)。見る側が TURN の中継先 (relay 候補) を持てば、拠点 PC (alc-cam host。TURN を持たない)
  * は自分の回線から中継先へ送るだけで繋がる。中継になった接続だけ映像が Cloudflare を通り、P2P で通る拠点は今までどおり。
+ *
+ * 画面共有も同じ: 社員アプリの携帯は、同じ Wi-Fi でも直接つながらないことがある (Refs ippoan/alc-app#1250)。
  *
  * 認証情報は TURN キー (`TURN_KEY_ID` / `TURN_KEY_API_TOKEN`) から都度、短い期限で発行する
  * (`POST https://rtc.live.cloudflare.com/v1/turn/keys/{id}/credentials/generate-ice-servers`)。
