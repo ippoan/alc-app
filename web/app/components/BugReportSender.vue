@@ -133,7 +133,7 @@ async function send() {
     </div>
     <button
       type="button"
-      class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors disabled:opacity-50"
+      class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-0 sm:w-48 sm:h-8 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors disabled:opacity-50"
       :disabled="capturing"
       :aria-label="startLabel"
       :title="startLabel"

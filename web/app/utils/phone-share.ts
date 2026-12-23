@@ -47,6 +47,24 @@ export const PHONE_STEPS: readonly PhoneStep[] = [
   },
 ]
 
+/** 鍵が渡ってから携帯をつなぐまでの手順。キオスクと、待っている管理者の画面の両方に出す */
+export const PHONE_GUIDE: readonly { title: string, lines: readonly string[] }[] = [
+  { title: '指静脈の機体の USB を抜く', lines: ['終わったら、元の口に差し直してください'] },
+  { title: '空いた口に携帯を差す', lines: ['データ通信できる USB ケーブルを使います (充電専用では映りません)'] },
+  {
+    title: '携帯の USB デバッグをオンにする',
+    lines: [
+      '設定 → システム → 端末情報 →「ビルド番号」を 7 回押す',
+      '設定 → システム → 開発者向けオプション →「USB デバッグ」をオンにする',
+      '前に済ませた携帯でも、終わるときにオフにしているので、もう一度オンにします',
+    ],
+  },
+  {
+    title: '「携帯につなぐ」を押す',
+    lines: ['出てきた窓で携帯を選んで「接続」を押す', '携帯に「USB デバッグを許可しますか？」が出たら「許可」を押す'],
+  },
+]
+
 /** カメラを開く (手順とは別のボタン) */
 export const CAMERA_STEP: PhoneStep = {
   id: 'camera',

@@ -85,7 +85,7 @@ const statusLabel = computed(() => {
   <!-- 固定フローティング UI: タブ切り替えに関係なく常時表示 -->
   <!-- システム管理者向けは app.vue の右下の縦の並び (版の表示の上) に入るので、ここでは位置を決めない。運行管理者向けはその上
        (携帯の幅では、右下に 3 つ並んでも重ならない高さ) -->
-  <div v-if="!hidden" :class="toSysadmin ? 'flex flex-col items-end' : ['fixed z-50', isAndroidLandscape ? 'top-1 right-14' : 'bottom-40 right-2 sm:bottom-32 sm:right-4']">
+  <div v-if="!hidden" :class="toSysadmin ? 'flex flex-col items-end' : ['fixed z-50', isAndroidLandscape ? 'top-1 right-14' : 'right-2']" :style="toSysadmin || isAndroidLandscape ? undefined : { bottom: 'calc(1.75rem + var(--corner-height, 8.5rem))' }">
     <!-- 共有中: コンパクトパネル -->
     <div
       v-if="isSharing"
@@ -176,7 +176,7 @@ const statusLabel = computed(() => {
       </div>
       <button
         v-if="toSysadmin"
-        class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors disabled:opacity-50"
+        class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-0 sm:w-48 sm:h-8 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors disabled:opacity-50"
         :disabled="isFetchingKey"
         :aria-label="startLabel"
         :title="startLabel"
@@ -191,12 +191,12 @@ const statusLabel = computed(() => {
       </button>
       <button
         v-else
-        class="flex items-center gap-2 p-2 sm:px-4 sm:py-2.5 rounded-full shadow-lg bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 text-sm font-medium transition-colors"
+        class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-0 sm:w-48 sm:h-8 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors"
         aria-label="画面共有"
         title="画面共有"
         @click="start"
       >
-        <svg class="w-5 h-5 sm:w-4 sm:h-4 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg class="w-5 h-5 sm:w-3.5 sm:h-3.5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
             d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
         </svg>

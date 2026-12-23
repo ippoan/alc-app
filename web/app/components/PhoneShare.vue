@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import QRCode from 'qrcode'
 import { canSendScreenshot } from '~/utils/device-screenshot'
-import { CAMERA_STEP, PHONE_STEPS, loadPhoneWifi, phoneEventText, phoneNumberDigits, phoneShotName, savePhoneWifi, wifiQrText, type PhoneStep } from '~/utils/phone-share'
+import { CAMERA_STEP, PHONE_GUIDE, PHONE_STEPS, loadPhoneWifi, phoneEventText, phoneNumberDigits, phoneShotName, savePhoneWifi, wifiQrText, type PhoneStep } from '~/utils/phone-share'
 import { getShareKey } from '~/composables/useShareKeyResponder'
 import { createPointerSender, type PhoneInputId } from '~/utils/remote-pointer'
 import { DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
@@ -163,16 +163,6 @@ const buttons = computed(() => phase.value !== 'live' ? [] : [
   ...PHONE_STEPS.map(s => ({ id: s.id, group: 'tool' as const, label: s.label, run: () => step(s) })),
   { id: 'finish', group: 'end' as const, label: 'USB デバッグをオフにして終わる', run: () => share.finish() },
 ])
-watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, phase, () => record.value?.phone_number], () => {
-  if (!cast.isChatOpen.value) return
-  cast.sendPhoneInfo({
-    model: phase.value === 'live' ? model.value : '(まだつながっていません)',
-    buttons: buttons.value.map(({ id, label, group }) => ({ id, label, group })),
-    hint: error.value || recordError.value || hint.value,
-    ssid: wifiSaved.value ? ssid.value : '',
-    phoneNumber: record.value?.phone_number ?? '',
-  })
-})
 
 const castText = computed(() => {
   if (castError.value || cast.error.value) return castError.value || cast.error.value
@@ -217,23 +207,6 @@ const keyText = computed(() => {
   return keyProblem.value || (obtaining.value ? '鍵を受け取っています' : '管理者を待っています')
 })
 
-/** 2 枚目の手順 */
-const GUIDE = [
-  { title: '指静脈の機体の USB を抜く', lines: ['終わったら、元の口に差し直してください'] },
-  { title: '空いた口に携帯を差す', lines: ['データ通信できる USB ケーブルを使います (充電専用では映りません)'] },
-  {
-    title: '携帯の USB デバッグをオンにする',
-    lines: [
-      '設定 → システム → 端末情報 →「ビルド番号」を 7 回押す',
-      '設定 → システム → 開発者向けオプション →「USB デバッグ」をオンにする',
-      '前に済ませた携帯でも、終わるときにオフにしているので、もう一度オンにします',
-    ],
-  },
-  {
-    title: '下の「携帯につなぐ」を押す',
-    lines: ['出てきた窓で携帯を選んで「接続」を押す', '携帯に「USB デバッグを許可しますか？」が出たら「許可」を押す'],
-  },
-]
 onMounted(() => {
   refresh()
   readWifi()
@@ -245,6 +218,9 @@ onUnmounted(() => {
   void share.stop()
 })
 
+// つながったら、パスワードの入った QR は用が済んでいるので消す
+watch(() => status.value?.wifiConnected, (on) => { if (on) qr.value = '' })
+
 const phaseText = computed(() => ({
   idle: '',
   connecting: 'Chrome の窓で携帯を選んでください',
@@ -252,6 +228,19 @@ const phaseText = computed(() => ({
   starting: '携帯の画面を映しています...',
   live: '',
 }[phase.value]))
+
+watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, phase, keyText, () => status.value?.wifiConnected, () => record.value?.phone_number], () => {
+  if (!cast.isChatOpen.value) return
+  cast.sendPhoneInfo({
+    model: phase.value === 'live' ? model.value : '(まだつながっていません)',
+    buttons: buttons.value.map(({ id, label, group }) => ({ id, label, group })),
+    // つなぐ前は、鍵を渡せたか・いま何を待っているかを管理者にも出す
+    hint: error.value || (phase.value === 'live' ? recordError.value || hint.value : phaseText.value || keyText.value),
+    ssid: wifiSaved.value ? ssid.value : '',
+    wifiConnected: status.value?.wifiConnected,
+    phoneNumber: record.value?.phone_number ?? '',
+  })
+})
 
 async function close() {
   open.value = false
@@ -354,11 +343,16 @@ function wheel(e: WheelEvent) {
   <div v-if="shown">
     <button
       type="button"
-      class="px-3 py-1.5 rounded-full bg-teal-700 text-white text-xs font-medium shadow hover:bg-teal-800"
+      class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-0 sm:w-48 sm:h-8 rounded-full shadow bg-teal-700 text-white text-xs font-medium hover:bg-teal-800 transition-colors"
+      aria-label="スマホの画面を共有"
+      title="スマホの画面を共有"
       data-testid="phone-share-open"
       @click="openGuide"
     >
-      スマホの画面を共有
+      <svg class="w-5 h-5 sm:w-3.5 sm:h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+      </svg>
+      <span class="hidden sm:inline">スマホの画面を共有</span>
     </button>
     <Teleport to="body">
       <div v-if="open" class="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-3" data-testid="phone-share">
@@ -384,7 +378,7 @@ function wheel(e: WheelEvent) {
           <div v-else data-testid="phone-share-steps">
             <p v-if="keyText" class="mt-4 p-3 rounded bg-green-50 text-green-800 font-medium" data-testid="phone-share-key">{{ keyText }}</p>
             <ol class="mt-4 space-y-4">
-              <li v-for="(g, n) in GUIDE" :key="g.title" class="flex gap-3">
+              <li v-for="(g, n) in PHONE_GUIDE" :key="g.title" class="flex gap-3">
                 <span class="shrink-0 w-8 h-8 rounded-full bg-teal-700 text-white font-bold flex items-center justify-center">{{ n + 1 }}</span>
                 <div>
                   <p class="text-lg font-bold">{{ g.title }}</p>
@@ -442,18 +436,22 @@ function wheel(e: WheelEvent) {
 
             <template v-if="phase === 'live'">
               <p v-if="hint" class="p-2 rounded bg-yellow-50 text-yellow-900" data-testid="phone-share-hint">{{ hint }}</p>
-              <form class="flex flex-col gap-2" autocomplete="off" @submit.prevent="showWifiQr">
-                <div class="flex items-center justify-between">
-                  <p class="font-medium">Wi-Fi <span v-if="wifiSaved" class="font-normal text-gray-500">(この PC に保存済み)</span></p>
-                  <button v-if="wifiSaved" type="button" class="underline text-gray-500" data-testid="phone-wifi-forget" @click="forgetWifi">保存を消す</button>
-                </div>
-                <input v-model="ssid" class="border rounded px-2 py-1.5" placeholder="Wi-Fi の名前" autocomplete="off" data-testid="phone-wifi-ssid">
-                <input v-model="password" type="password" class="border rounded px-2 py-1.5" placeholder="パスワード" autocomplete="new-password" data-testid="phone-wifi-password">
-                <div class="grid grid-cols-2 gap-2">
-                  <button type="submit" class="px-2 py-2 rounded-lg bg-teal-700 text-white disabled:opacity-40" :disabled="!ssid" data-testid="phone-wifi-qr">QR で入れる</button>
-                  <button type="button" class="px-2 py-2 rounded-lg border disabled:opacity-40" :disabled="!password" data-testid="phone-wifi-type" @click="sendPassword">入力欄に打ち込む</button>
-                </div>
-              </form>
+              <!-- つながっていれば閉じておく (押すと開く) -->
+              <details :open="!status?.wifiConnected" data-testid="phone-wifi">
+                <summary class="cursor-pointer font-medium">Wi-Fi<span v-if="status?.wifiConnected" class="font-normal text-teal-700">: 接続済み</span></summary>
+                <form class="mt-2 flex flex-col gap-2" autocomplete="off" @submit.prevent="showWifiQr">
+                  <div v-if="wifiSaved" class="flex items-center justify-between text-gray-500">
+                    <span>この PC に保存済み</span>
+                    <button type="button" class="underline" data-testid="phone-wifi-forget" @click="forgetWifi">保存を消す</button>
+                  </div>
+                  <input v-model="ssid" class="border rounded px-2 py-1.5" placeholder="Wi-Fi の名前" autocomplete="off" data-testid="phone-wifi-ssid">
+                  <input v-model="password" type="password" class="border rounded px-2 py-1.5" placeholder="パスワード" autocomplete="new-password" data-testid="phone-wifi-password">
+                  <div class="grid grid-cols-2 gap-2">
+                    <button type="submit" class="px-2 py-2 rounded-lg bg-teal-700 text-white disabled:opacity-40" :disabled="!ssid" data-testid="phone-wifi-qr">QR で入れる</button>
+                    <button type="button" class="px-2 py-2 rounded-lg border disabled:opacity-40" :disabled="!password" data-testid="phone-wifi-type" @click="sendPassword">入力欄に打ち込む</button>
+                  </div>
+                </form>
+              </details>
               <div v-if="qr" class="flex flex-col items-center gap-1" data-testid="phone-wifi-qr-image">
                 <img :src="qr" alt="Wi-Fi の QR" class="w-56 h-56">
                 <p>携帯のカメラをこの QR に向けてください</p>

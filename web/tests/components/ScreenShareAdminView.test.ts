@@ -1,3 +1,4 @@
+import { PHONE_GUIDE } from '~/utils/phone-share'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
@@ -841,6 +842,21 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
     w.unmount()
   })
 
+  it('★ 携帯がつながるまでは、キオスクと同じ手順と、鍵を渡せたかを出す', async () => {
+    const { w } = await viewingVideo()
+    phoneInfoRef.value = { model: '(まだつながっていません)', hint: '鍵を受け取りました (15:20 まで使えます)', ssid: '', phoneNumber: '', buttons: [] }
+    await nextTick()
+    const guide = w.find('[data-testid="screen-phone-guide"]').text()
+    for (const g of PHONE_GUIDE) expect(guide).toContain(g.title)
+    expect(w.find('[data-testid="screen-phone-hint"]').text()).toContain('鍵を受け取りました')
+    expect(w.find('[data-testid="screen-phone-setup"]').exists()).toBe(false)
+    phoneInfoRef.value = { ...phoneInfoRef.value as object, buttons: [{ id: 'back', label: '戻る', group: 'nav' }] }
+    await nextTick()
+    expect(w.find('[data-testid="screen-phone-guide"]').exists()).toBe(false)
+    phoneInfoRef.value = null
+    w.unmount()
+  })
+
   it('★ 相手が携帯なら、マウスを指として送り (置く・動かす・離す)、携帯のボタンを出す', async () => {
     const { w, video } = await viewingVideo()
     phoneInfoRef.value = { model: 'SHV43', hint: '案内', ssid: 'office', phoneNumber: '', buttons: [{ id: 'back', label: '戻る', group: 'nav' }, { id: 'camera', label: 'カメラを開く', group: 'camera' }, { id: 'sync', label: '管理ツールを同期' }, { id: 'finish', label: '終える', group: 'end' }] }
@@ -877,6 +893,15 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
     inOrder(columns[1]!.text(), ['案内', '戻る', 'スクショ', 'メモを残す'])
     expect(w.find('[data-testid="screen-phone-number"]').exists()).toBe(false)
     for (const c of columns) expect(c.classes()).toContain('overflow-y-auto')
+    // Wi-Fi はつながっていれば閉じておく。分からない (前の版のキオスク)・切れたら開く
+    const wifi = () => w.find('[data-testid="screen-phone-wifi"]').element as HTMLDetailsElement
+    expect(wifi().open).toBe(true)
+    for (const wifiConnected of [true, false]) {
+      phoneInfoRef.value = { ...phoneInfoRef.value as object, wifiConnected }
+      await nextTick()
+      expect(wifi().open).toBe(!wifiConnected)
+      expect(wifi().textContent!.includes('接続済み')).toBe(wifiConnected)
+    }
     await w.find('[data-testid="screen-phone-sync"]').trigger('click')
     expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'button', id: 'sync' })
 

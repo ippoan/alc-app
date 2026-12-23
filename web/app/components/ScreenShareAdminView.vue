@@ -15,7 +15,7 @@
 import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils/it-tenko'
 import { shrinkImage } from '~/utils/share-image'
 import { containPos, createPointerSender, PHONE_INPUT_MAX, POINTER_GAP_MS, type PhoneButtonGroup } from '~/utils/remote-pointer'
-import { formatShotTime } from '~/utils/phone-share'
+import { formatShotTime, PHONE_GUIDE } from '~/utils/phone-share'
 import { SHARE_APP_ORIGIN } from '~/composables/useRoleManifest'
 
 /** 「画面共有を終了」を押してから、部屋が消えるのを待つ時間。過ぎたら失敗の文を出す */
@@ -518,13 +518,16 @@ onUnmounted(() => {
                並びはユーザーが見本で決めたもの (2026-12-23) -->
           <template v-if="phone">
             <div v-if="phone.buttons.length" class="lg:w-64 min-h-0 overflow-y-auto flex flex-col gap-2 text-sm" data-testid="screen-phone-setup">
-              <form class="flex flex-col gap-1" autocomplete="off" @submit.prevent="sendPhoneInput('wifi')">
-                <p class="font-medium">Wi-Fi</p>
-                <input v-model="phoneSsid" :maxlength="PHONE_INPUT_MAX" class="border rounded px-2 py-1" placeholder="Wi-Fi の名前" autocomplete="off" data-testid="screen-phone-ssid">
-                <input v-model="phoneSecret" :maxlength="PHONE_INPUT_MAX" type="password" class="border rounded px-2 py-1" :placeholder="phone.ssid ? 'パスワード (空なら保存済みを使う)' : 'パスワード'" autocomplete="new-password" data-testid="screen-phone-secret">
-                <button type="submit" class="px-2 py-2 rounded-lg bg-teal-700 text-white disabled:opacity-40" :disabled="!phoneSsid.trim()">キオスクに QR を出す</button>
-                <button type="button" class="px-2 py-2 rounded-lg border disabled:opacity-40" :disabled="!phoneSecret" data-testid="screen-phone-type" @click="sendPhoneInput('type')">携帯の入力欄に打ち込む</button>
-              </form>
+              <!-- つながっていれば閉じておく (押すと開く) -->
+              <details :open="!phone.wifiConnected" data-testid="screen-phone-wifi">
+                <summary class="cursor-pointer font-medium">Wi-Fi<span v-if="phone.wifiConnected" class="font-normal text-teal-700">: 接続済み</span></summary>
+                <form class="mt-1 flex flex-col gap-1" autocomplete="off" @submit.prevent="sendPhoneInput('wifi')">
+                  <input v-model="phoneSsid" :maxlength="PHONE_INPUT_MAX" class="border rounded px-2 py-1" placeholder="Wi-Fi の名前" autocomplete="off" data-testid="screen-phone-ssid">
+                  <input v-model="phoneSecret" :maxlength="PHONE_INPUT_MAX" type="password" class="border rounded px-2 py-1" :placeholder="phone.ssid ? 'パスワード (空なら保存済みを使う)' : 'パスワード'" autocomplete="new-password" data-testid="screen-phone-secret">
+                  <button type="submit" class="px-2 py-2 rounded-lg bg-teal-700 text-white disabled:opacity-40" :disabled="!phoneSsid.trim()">キオスクに QR を出す</button>
+                  <button type="button" class="px-2 py-2 rounded-lg border disabled:opacity-40" :disabled="!phoneSecret" data-testid="screen-phone-type" @click="sendPhoneInput('type')">携帯の入力欄に打ち込む</button>
+                </form>
+              </details>
               <p class="font-medium border-t pt-2">カメラ</p>
               <button
                 v-for="b in phoneButtons('camera')"
@@ -559,7 +562,7 @@ onUnmounted(() => {
                 {{ b.label }}
               </button>
             </div>
-            <div class="lg:w-56 min-h-0 overflow-y-auto flex flex-col gap-2 text-sm" data-testid="screen-phone">
+            <div class="min-h-0 overflow-y-auto flex flex-col gap-2 text-sm" :class="phone.buttons.length ? 'lg:w-56' : 'lg:w-96'" data-testid="screen-phone">
               <p class="font-bold">スマホ {{ phone.model }}</p>
               <p v-if="phone.hint" class="p-2 rounded bg-yellow-50 text-yellow-900" data-testid="screen-phone-hint">{{ phone.hint }}</p>
               <template v-if="phone.buttons.length">
@@ -579,6 +582,19 @@ onUnmounted(() => {
                 <button type="submit" class="px-2 py-1 rounded border disabled:opacity-40" :disabled="!phoneMemo.trim()">メモを残す</button>
               </form>
               </template>
+              <!-- まだつながっていない: キオスクに出ているのと同じ手順。現場の人に案内できるように -->
+              <div v-else data-testid="screen-phone-guide">
+                <p class="text-gray-600">キオスクにも同じ手順が出ています</p>
+                <ol class="mt-2 space-y-3">
+                  <li v-for="(g, n) in PHONE_GUIDE" :key="g.title" class="flex gap-2">
+                    <span class="shrink-0 w-6 h-6 rounded-full bg-teal-700 text-white font-bold flex items-center justify-center">{{ n + 1 }}</span>
+                    <div>
+                      <p class="font-bold">{{ g.title }}</p>
+                      <p v-for="line in g.lines" :key="line" class="text-gray-700">{{ line }}</p>
+                    </div>
+                  </li>
+                </ol>
+              </div>
             </div>
           </template>
           <TenkoSiteCameras

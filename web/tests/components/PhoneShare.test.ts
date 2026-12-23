@@ -96,8 +96,14 @@ describe('PhoneShare', () => {
     cast.key.mockResolvedValueOnce(null)
     cast.value.isPeerConnected.value = true
     await flushPromises()
+    // 管理者にも同じことを知らせる
+    cast.value.isChatOpen.value = true
+    await flushPromises()
+    const told = () => cast.value.sendPhoneInfo.mock.calls.at(-1)![0]
+    expect(told()).toMatchObject({ buttons: [], hint: expect.stringContaining('受け取れませんでした') })
     expect($('phone-share-waiting')!.textContent).toContain('受け取れませんでした')
     await press('phone-share-key-retry')
+    expect(told().hint).toContain('鍵を受け取りました')
     expect($('phone-share-waiting')).toBeNull()
     const steps = $('phone-share-steps')!.textContent!
     expect(steps).toContain('鍵を受け取りました')
@@ -127,6 +133,13 @@ describe('PhoneShare', () => {
     await vi.waitFor(() => expect($('phone-wifi-qr-image')).not.toBeNull())
     expect(JSON.parse(localStorage.getItem(PHONE_WIFI_KEY)!)).toEqual({ ssid: 'office', password: 'pw' })
     expect(m.share.openWifiScanner).toHaveBeenCalledOnce()
+    // つながったら QR を消して、欄を閉じる
+    expect(($('phone-wifi') as HTMLDetailsElement).open).toBe(true)
+    m.share.status.value = { managerVersion: '1', redirectSet: true, wifiConnected: true }
+    await flushPromises()
+    expect($('phone-wifi-qr-image')).toBeNull()
+    expect(($('phone-wifi') as HTMLDetailsElement).open).toBe(false)
+    expect($('phone-wifi')!.textContent).toContain('接続済み')
     await press('phone-wifi-forget')
     expect(localStorage.getItem(PHONE_WIFI_KEY)).toBeNull()
   })
