@@ -2024,6 +2024,16 @@ export interface MeasurementMark {
   vehicle: MeasurementVehicle | null
 }
 
+/** 点呼簿 (Excel) の振り分けの、日ごとの最後の実行 */
+export interface TenkoSheetRun {
+  /** 点呼簿の日付 `YYYY-MM-DD` */
+  sheet_date: string
+  ran_at: string
+  auto_count: number
+  /** 決められずに残った「要確認」の件数 */
+  undecided_count: number
+}
+
 /** 携帯の MAC に付けた名前 */
 export interface PhoneCallPhone {
   phone_mac: string

@@ -7,7 +7,7 @@ import type {
   SubmitManagerJudgment, UpdateTenkoSessionVehicle, TenkoSettings,
   TenkoOffice, TenkoOfficeInput, TenkoOfficesResponse, SeatManagerMethod, SeatManagerChangesQuery, SeatManagerChangesResponse, TenkoCompany, TenkoCompanyInput, TenkoConsignment, TenkoConsignmentInput, InPersonScope, VehicleCandidate,
   TenkoRemoteEscalationReason, TenkoVitalsEscalationReason,
-  TenkoSessionFilter, TenkoSessionsResponse,
+  TenkoSessionFilter, TenkoSheetRun, TenkoSessionsResponse,
   TenkoRecordFilter, TenkoRecord,
   WebhookConfig, CreateWebhookConfig, WebhookDelivery,
   TenkoDashboard,
@@ -2908,6 +2908,16 @@ export async function saveMeasurementMark(
   mark: Pick<MeasurementMark, 'source' | 'ref' | 'employee_code' | 'measured_at' | 'tenko_kinds'> & { sheet_date?: string, sheet_vehicle?: string, tenko_auto?: boolean },
 ): Promise<void> {
   await request('/api/tenko/measurement-marks', { method: 'PUT', body: JSON.stringify(mark) }, 'manager-device')
+}
+
+/** 点呼簿 (Excel) の振り分けの実行の記録 (点呼簿の日付の `from`〜`to`、両端を含む) */
+export async function listTenkoSheetRuns(from: string, to: string): Promise<TenkoSheetRun[]> {
+  return (await request<{ runs: TenkoSheetRun[] }>(`/api/tenko/sheet-runs?${new URLSearchParams({ from, to })}`, {}, 'manager-device')).runs
+}
+
+/** 点呼簿の 1 日を振り分けたことを、今の時刻で残す */
+export async function saveTenkoSheetRun(run: Omit<TenkoSheetRun, 'ran_at'>): Promise<void> {
+  await request('/api/tenko/sheet-runs', { method: 'PUT', body: JSON.stringify(run) }, 'manager-device')
 }
 
 /** IT点呼の席の運行管理者の交代の記録 (管理者だけ。新しい順) */

@@ -160,7 +160,7 @@ import {
   getTenkoOfficesForSeat,
   recordSeatManagerChange,
   listPhoneCalls, putPhoneCall, sendPhoneHistory, relinkPhoneCalls, savePhoneCall, setPhoneName, getPhoneCallOwner, linkPhoneCallOwner,
-  cleanPhoneNumber, listPhoneCallPositions, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry, listOfficeShortNames, saveOfficeShortName, listManagerShortNames, saveManagerShortName, listManagerShifts, saveManagerShift, deleteManagerShift, saveManagerShiftGroup, deleteManagerShiftGroup, getManagerRoster, saveManagerRoster, lookupMeasurementMarks, saveMeasurementMark,
+  cleanPhoneNumber, listPhoneCallPositions, listPhoneBook, savePhoneBookEntry, deletePhoneBookEntry, listOfficeShortNames, saveOfficeShortName, listManagerShortNames, saveManagerShortName, listManagerShifts, saveManagerShift, deleteManagerShift, saveManagerShiftGroup, deleteManagerShiftGroup, getManagerRoster, saveManagerRoster, lookupMeasurementMarks, saveMeasurementMark, listTenkoSheetRuns, saveTenkoSheetRun,
   listSeatManagerChanges,
   createTenkoOffice,
   updateTenkoOffice,
@@ -4340,6 +4340,13 @@ describe.skipIf(isLive)('点呼の営業所', () => {
     expect(mockFetch.mock.calls[2][0]).toMatch(/\/tenko\/seat-manager-changes\?office_id=o1&from=2026-12-01T00%3A00%3A00Z&limit=10$/)
   })
 
+  it('点呼簿の振り分けの実行の記録を読む', async () => {
+    const runs = [{ sheet_date: '2026-12-22', ran_at: '2026-12-23T00:00:00Z', auto_count: 3, undecided_count: 1 }]
+    mockFetch.mockResolvedValueOnce(okJson({ runs }))
+    expect(await listTenkoSheetRuns('2026-12-18', '2026-12-23')).toEqual(runs)
+    expect(mockFetch.mock.calls[0][0]).toMatch(/\/tenko\/sheet-runs\?from=2026-12-18&to=2026-12-23$/)
+  })
+
   it('携帯への電話の着信履歴を読み、自動の 1 件・携帯の履歴・手入力・書き直し・削除・携帯の名前を送る', async () => {
     const call = { started_at: '2026-12-01T00:00:00Z', caller_number: '0300000000' }
     const item = { ...call, answered: true }
@@ -4359,6 +4366,7 @@ describe.skipIf(isLive)('点呼の営業所', () => {
       [() => savePhoneBookEntry('0300000000', '架空商店'), 'phone-calls/phone-book', 'POST', { number: '0300000000', name: '架空商店' }],
       [() => deletePhoneBookEntry('b1'), 'phone-calls/phone-book/b1', 'DELETE', undefined],
       [() => lookupMeasurementMarks({ from: 'a', to: 'b', rows: [{ employee_code: '9001', measured_at: 'a' }] }), 'measurement-marks/lookup', 'POST', { from: 'a', to: 'b', rows: [{ employee_code: '9001', measured_at: 'a' }] }],
+      [() => saveTenkoSheetRun({ sheet_date: '2026-12-22', auto_count: 3, undecided_count: 1 }), 'sheet-runs', 'PUT', { sheet_date: '2026-12-22', auto_count: 3, undecided_count: 1 }],
       [() => saveMeasurementMark({ source: 'session', ref: 's1', employee_code: null, measured_at: 'a', tenko_kinds: ['pre'] }), 'measurement-marks', 'PUT', { source: 'session', ref: 's1', employee_code: null, measured_at: 'a', tenko_kinds: ['pre'] }],
       [() => listOfficeShortNames(), 'office-short-names', undefined, undefined],
       [() => saveOfficeShortName({ source: 'ichiban_dept', code: '001' }, '本'), 'office-short-names', 'PUT', { source: 'ichiban_dept', code: '001', short_name: '本' }],

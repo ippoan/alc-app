@@ -13,7 +13,7 @@ import { everyTenMinutes, fakeBook, fakeCall, fakeFile, onVehicle } from '../hel
 
 const h = vi.hoisted(() => ({
   list: vi.fn(), save: vi.fn(), load: vi.fn(), store: vi.fn(), employees: vi.fn(), offices: vi.fn(), sessions: vi.fn(), lookup: vi.fn(), mark: vi.fn(), legacy: vi.fn(),
-  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(), ops: vi.fn(), importOps: vi.fn(), logs: vi.fn(), current: vi.fn(), backfill: vi.fn(), cached: vi.fn(), order: vi.fn(), storeOrder: vi.fn(), forget: vi.fn(), kept: vi.fn(),
+  places: vi.fn(), storePlaces: vi.fn(), saveCall: vi.fn(), setting: vi.fn(), storeSetting: vi.fn(), positions: vi.fn(), managers: vi.fn(), saveManager: vi.fn(), shifts: vi.fn(), roster: vi.fn(), ops: vi.fn(), importOps: vi.fn(), logs: vi.fn(), current: vi.fn(), backfill: vi.fn(), cached: vi.fn(), order: vi.fn(), storeOrder: vi.fn(), forget: vi.fn(), kept: vi.fn(), runs: vi.fn(), run: vi.fn(),
 }))
 const changes = ref(0)
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
@@ -24,7 +24,7 @@ vi.mock('~/utils/legacy-alc-read', () => ({ readLegacyAlc: h.legacy }))
 vi.mock('~/utils/api', async o => ({
   ...await o<object>(), listPhoneCalls: h.list, getEmployees: h.employees, listOfficeShortNames: h.offices, listTenkoSessions: h.sessions, lookupMeasurementMarks: h.lookup, saveMeasurementMark: h.mark, savePhoneCall: h.saveCall, listPhoneCallPositions: h.positions,
   listManagerShortNames: h.managers, saveManagerShortName: h.saveManager, listManagerShifts: h.shifts, getManagerRoster: h.roster, listOperations: h.ops,
-  listCurrentVehicles: h.current,
+  listCurrentVehicles: h.current, listTenkoSheetRuns: h.runs, saveTenkoSheetRun: h.run,
 }))
 // 動態の使い回しは `vehicle-log-cache.test.ts` で見る。ここでは車ごとに `h.logs` を読み、手元に在った分は `h.cached`
 vi.mock('~/utils/vehicle-log-cache', () => ({
@@ -120,6 +120,7 @@ describe('TenkoSheetView', () => {
     h.logs.mockResolvedValue([])
     h.cached.mockReturnValue(new Map())
     h.current.mockResolvedValue([])
+    h.runs.mockRejectedValue(new Error('404'))
     h.managers.mockResolvedValue({ managers: [{ employee_id: 'm1', name: '管理 一郎', short_name: null }, { employee_id: 'm2', name: '監督　花子', short_name: '監' }] })
     w.showDirectoryPicker = vi.fn()
   })
@@ -1498,6 +1499,41 @@ describe('TenkoSheetView', () => {
       await click('sheet-check')
       expect(texts('sheet-backlog-title')).toEqual(['電話か検知器の記録を読めていないので、残りはまだ分かりません'])
       expect(texts('sheet-backlog-day')[0]).toBe('11/27 0 件')
+    })
+
+    it('★ 振り分けるたびに実行の時刻と件数を残し、その日が終わってから実行していない日は「未実行」と出す', async () => {
+      const run = (sheet_date: string, ran_at: string) => ({ sheet_date, ran_at, auto_count: 0, undecided_count: 0 })
+      // 11/29 は当日だけ、11/30 は記録なし。今は 12/1 17:00
+      h.runs.mockResolvedValue([run('2026-11-27', '2026-11-30T00:00:00Z'), run('2026-11-28', '2026-11-28T15:00:00Z'), run('2026-11-29', '2026-11-29T14:59:59Z')])
+      localStorage.setItem('tenko-sheet-auto-kinds', '0')
+      const week = fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56]] }, { name: '㈱26.11.30', a3: '46356', rows: [[56]] }]))
+      await mount([week], [jst('a', '05:30')])
+      await click('sheet-check')
+      expect(h.runs).toHaveBeenCalledWith('2026-11-27', '2026-12-01')
+      expect(texts('sheet-backlog-day')).toEqual(['11/27 残りなし11/30 09:00 実行', '11/28 残りなし11/29 00:00 実行', '11/29 残りなし未実行', '11/30 残りなし未実行'])
+      expect(texts('sheet-backlog-title')).toEqual(['まだ振り分けを実行していない日があります'])
+      // 自動を切っている間は残さない
+      expect(h.run).not.toHaveBeenCalled()
+      // 未実行の日を押すと、自動を入れて振り分け、残す
+      h.run.mockRejectedValueOnce(new Error('offline'))
+      await click('sheet-backlog-day', 3)
+      await flushPromises()
+      expect(h.run.mock.lastCall![0]).toEqual({ sheet_date: '2026-11-30', auto_count: 0, undecided_count: 0 })
+      expect(texts('sheet-not-run')).toHaveLength(2)
+      // 残せなかったら、次に読み直したときに残し直す
+      const failed = h.run.mock.calls.length
+      vi.advanceTimersByTime(60_000)
+      await flushPromises()
+      expect(h.run).toHaveBeenCalledTimes(failed + 1)
+      expect(texts('sheet-not-run')).toHaveLength(1)
+      expect(texts('sheet-last-run')).toEqual(['最後の実行 12/1 17:01'])
+      // 同じ件数なら残し直さないが、「もう一度振り分ける」では残す
+      vi.advanceTimersByTime(60_000)
+      await flushPromises()
+      expect(h.run).toHaveBeenCalledTimes(failed + 1)
+      await click('sheet-auto-again')
+      await flushPromises()
+      expect(h.run).toHaveBeenCalledTimes(failed + 2)
     })
 
     it('★ 保存できなければそう出し、次に電話を読み直したときに送り直す', async () => {
