@@ -7,6 +7,8 @@
  * 形は OpenID4VCI の credential offer。コードは pre-authorized code として渡し、社員アプリが
  * `/api/employee-phones/claim` で鍵に替える (token・credential の口は持たない。受けるのは自社のアプリだけ)
  */
+import { recordVeinLine } from '~/utils/vein-line-log'
+
 const PROTOCOL = 'openid4vci-v1'
 /** 社員アプリが候補に出る条件 (アプリの `EmployeeCredential.ISSUER` と同じ値) */
 const ISSUER = 'https://alc.ippoan.org'
@@ -27,15 +29,18 @@ export function phoneCredentialOffer(code: string) {
   }
 }
 
-/** 携帯へ渡す。携帯が登録を終えたら true、やめた・時間切れなら false。押した操作の直後に呼ぶ (Chrome の決まり) */
+/**
+ * 携帯へ渡す。携帯が登録を終えたと返せば true。押した操作の直後に呼ぶ (Chrome の決まり)。
+ * **false は「登録されていない」ではない**: 携帯が登録を終えた後で、返事だけが届かないことがある
+ */
 export async function issuePhoneCredential(code: string, signal: AbortSignal): Promise<boolean> {
   try {
     const options = { signal, digital: { requests: [{ protocol: PROTOCOL, data: phoneCredentialOffer(code) }] } }
     return !!await navigator.credentials.create(options as CredentialCreationOptions)
   }
   catch (e) {
-    // 中身 (コード) が混じりうるので、名前だけ残す
-    console.warn('[phone-credential] 渡せなかった:', (e as Error).name)
+    // 中身 (コード) が混じりうるので、名前だけを端末のログに残す
+    recordVeinLine(`PC PHONE ISSUE FAILED ${(e as Error).name}`)
     return false
   }
 }

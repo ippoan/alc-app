@@ -106,7 +106,7 @@ async function registerPhone() {
       step.value = 'done'
       return
     }
-    error.value = '登録できませんでした。携帯をこの PC のそばに置き、携帯の Bluetooth をオンにして、もう一度押してください'
+    error.value = '携帯からの返事が届きませんでした。社員アプリに「社員証」と出ていれば、登録は済んでいます。出ていなければ、携帯の Bluetooth をオンにしてこの PC のそばに置き、もう一度押してください'
   }
   catch (e) {
     error.value = failureStatus(e) === 404

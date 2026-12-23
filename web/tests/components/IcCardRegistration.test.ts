@@ -266,7 +266,7 @@ describe('IcCardRegistration (携帯)', () => {
     vi.useFakeTimers()
     credential.issuePhoneCredential.mockResolvedValueOnce(false)
     await press()
-    expect(errorText()).toContain('Bluetooth をオンにして')
+    expect(errorText()).toContain('「社員証」と出ていれば、登録は済んでいます')
     expect(start().attributes('disabled')).toBeUndefined()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(errorText()).toContain('時間が過ぎた')
