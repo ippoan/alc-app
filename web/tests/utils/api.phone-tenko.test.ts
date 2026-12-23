@@ -39,9 +39,14 @@ describe('携帯で点呼の口', () => {
     expect(await getPhoneTenkoValues()).toEqual({ now_ms: 1, values: [] })
     const answers = [{ value: 'v', status: 1, nonce: 'n', mac: 'm' }]
     expect(await verifyPhoneTenkoAnswers(answers)).toEqual([{ index: 0 }])
+    expect(sent()[1]!.body).toEqual({ answers })
+    fetchSpy.mockResolvedValueOnce(json({ results: [] }))
+    await verifyPhoneTenkoAnswers(answers, 'CARD')
+    expect(sent()[2]!.body).toEqual({ answers, card_id: 'CARD' })
     expect(sent()).toMatchObject([
       { url: '/api/proxy/phone-tenko/values', auth: 'Bearer KIOSK' },
       { url: '/api/proxy/phone-tenko/verify', method: 'POST', auth: 'Bearer KIOSK', body: { answers } },
+      { url: '/api/proxy/phone-tenko/verify' },
     ])
   })
 

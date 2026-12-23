@@ -11,7 +11,8 @@
  * **カードの番号は画面にもログにも出さない。**
  *
  * 携帯 (Refs ippoan/alc-app#1250) は `utils/phone-credential.ts`。Chrome の QR を本人の携帯で読み、携帯がこの PC の近くに
- * あることを Chrome が Bluetooth で確かめる。Chrome の画面はボタンを押した直後にしか出せない
+ * あることを Chrome が Bluetooth で確かめる。Chrome の画面はボタンを押した直後にしか出せない。
+ * 登録できたら、携帯に聞ける読み取り機の端末では、その場でかざして確かめる (`usePhoneRegisterCheck`)
  */
 import type { ApiEmployee, FaceAuthResult, NfcReadEvent, NfcReadSource } from '~/types'
 import { createEmployeePhoneCode, createTimecardCard, getEmployeeByNfcId, lookupEmployeeByCard } from '~/utils/api'
@@ -19,7 +20,9 @@ import { checkFaceApproval } from '~/utils/face-approval'
 import { employeeLookupFailureMessage, employeeNotFoundByNfc, failureStatus } from '~/utils/employee-lookup-messages'
 import { useStepLog } from '~/utils/page-log'
 import { canIssuePhoneCredential, issuePhoneCredential } from '~/utils/phone-credential'
+import { hasHceCap } from '~/utils/device-line'
 import { cardEventLookupId } from '~/composables/useAlarmDevice'
+import type { PhoneCheckResult } from '~/composables/usePhoneRegisterCheck'
 
 const props = withDefaults(defineProps<{
   /** 閉じるボタンの文言 (開いた画面に戻る) */
@@ -34,7 +37,7 @@ const PHONE_WAIT_MS = 180_000
 /** 顔認証の後、IC カード (携帯はボタン) を待つ上限。離れた後に次の人のカードが前の人に付かないように最初へ戻す */
 const CARD_WAIT_MS = 60_000
 
-const step = ref<'license' | 'face' | 'card' | 'done'>('license')
+const step = ref<'license' | 'face' | 'card' | 'check' | 'done'>('license')
 useStepLog(props.kind === 'phone' ? 'phone_register' : 'card_register', step)
 
 const employee = ref<ApiEmployee | null>(null)
@@ -43,6 +46,9 @@ const error = ref<string | null>(null)
 /** 登録済みだった (このカードは前からこの人のもの) */
 const alreadyMine = ref(false)
 
+/** 携帯を確かめた結果 (まだ・確かめずに終えたら null) */
+const checked = ref<PhoneCheckResult | null>(null)
+
 let cardTimer: ReturnType<typeof setTimeout> | undefined
 
 function reset(message: string | null = null) {
@@ -50,6 +56,7 @@ function reset(message: string | null = null) {
   step.value = 'license'
   employee.value = null
   alreadyMine.value = false
+  checked.value = null
   error.value = message
 }
 
@@ -103,7 +110,7 @@ async function registerPhone() {
   try {
     const { code } = await createEmployeePhoneCode(employee.value!.id)
     if (await issuePhoneCredential(code, current.signal)) {
-      step.value = 'done'
+      startCheck()
       return
     }
     error.value = '携帯からの返事が届きませんでした。社員アプリに「社員証」と出ていれば、登録は済んでいます。出ていなければ、携帯の Bluetooth をオンにしてこの PC のそばに置き、もう一度押してください'
@@ -119,6 +126,33 @@ async function registerPhone() {
     // 閉じた後に、最初へ戻す待ちを始めない
     if (step.value === 'card' && issuing) waitForTouch()
   }
+}
+
+// --- 携帯の確認 ---
+const vein = useVeinSerial()
+const { checking, message: checkMessage } = usePhoneRegisterCheck(
+  () => step.value === 'check',
+  () => employee.value!.id,
+  finishCheck,
+)
+
+const CHECK_RESULT: Record<PhoneCheckResult, string> = {
+  none: '社員証として読めました。Suica などは付いていませんでした',
+  ignored: '社員証として読めました。一緒に読めた Suica などは、次から無視します',
+  own: '社員証として読めました。一緒に読めたカードは、本人の IC カードとして登録済みです',
+}
+
+/** 登録は済んでいるので、かざさずに離れたら確かめずに終える */
+function startCheck() {
+  if (!hasHceCap(vein.deviceInfo.value)) return finishCheck(null)
+  step.value = 'check'
+  cardTimer = setTimeout(finishCheck, CARD_WAIT_MS, null)
+}
+
+function finishCheck(result: PhoneCheckResult | null) {
+  clearTimeout(cardTimer)
+  checked.value = result
+  step.value = 'done'
 }
 
 /** 409 のとき、カードの持ち主が本人かを確かめる (ほかの人の名前は出さない) */
@@ -232,11 +266,28 @@ onUnmounted(() => {
       <p v-if="busy" class="mt-3 text-sm text-gray-500">登録中...</p>
     </div>
 
-    <!-- 4: 登録できた -->
+    <!-- 4: 携帯をかざして確かめる -->
+    <div v-else-if="step === 'check'" data-testid="phone-check">
+      <p class="mb-1 text-green-700 font-medium">携帯を登録しました</p>
+      <p class="mb-3 text-xl font-bold text-gray-900">続けて、携帯を読み取り機にかざしてください</p>
+      <p class="mb-3 text-sm text-gray-600">社員証として読めるかを確かめます。携帯の中の Suica なども一緒に見つけて、次から無視します。打刻は残りません</p>
+      <p v-if="checking" data-testid="phone-check-busy" class="text-sm text-gray-500">確かめています。携帯はそのまま置いてください...</p>
+      <p v-else-if="checkMessage" data-testid="phone-check-message" class="text-sm text-red-600">{{ checkMessage }}</p>
+      <button
+        data-testid="phone-check-skip"
+        class="w-full mt-4 px-4 py-2 border border-gray-300 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-50 transition-colors"
+        @click="finishCheck(null)"
+      >
+        確かめずに終える
+      </button>
+    </div>
+
+    <!-- 5: 登録できた -->
     <div v-else data-testid="ic-card-done" class="text-center">
       <p class="text-green-700 font-medium">
         {{ alreadyMine ? 'このカードはすでに登録されています' : kind === 'phone' ? '携帯を登録しました' : 'ICカードを登録しました' }}
       </p>
+      <p v-if="checked" data-testid="phone-check-result" class="mt-2 text-sm text-gray-700">{{ CHECK_RESULT[checked] }}</p>
       <button
         data-testid="ic-card-next"
         class="w-full mt-6 px-4 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors"

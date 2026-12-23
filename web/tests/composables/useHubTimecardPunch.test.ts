@@ -58,7 +58,7 @@ mockNuxtImport('useAuth', () => () => ({ accessToken: adminToken }))
 mockNuxtImport('useDeviceToken', () => () => ({ getDeviceJwt: getDeviceJwtMock }))
 
 import { useHubTimecardPunch, type PhoneNfcScreen } from '~/composables/useHubTimecardPunch'
-import { isPhoneCard, rememberPhoneCard, PHONE_NFC_AGAIN_MESSAGE, PHONE_NFC_FAILED_MESSAGE, PHONE_NFC_MISMATCH_MESSAGE } from '~/utils/phone-nfc'
+import { isPhoneCard, rememberPhoneCard, PHONE_CARD_ONLY_MESSAGE, PHONE_NFC_AGAIN_MESSAGE, PHONE_NFC_FAILED_MESSAGE, PHONE_NFC_MISMATCH_MESSAGE } from '~/utils/phone-nfc'
 import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
 
 // USB の機体で読んだ IC カードを直接受けて、そのまま測定へ進める (Refs ippoan/rust-alc-api#644,
@@ -967,12 +967,17 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
     }
     await vi.advanceTimersByTimeAsync(0)
   }
-  /** 携帯の中のカードとして覚えてある (別々の 2 回、一緒に読めた) */
+  /** サーバーが携帯の中のカードとして覚えている番号 */
+  const known = new Set<string>()
+  /** 携帯の中のカードとして、この PC もサーバーも覚えてある (別々の 2 回、一緒に読めた) */
   const learn = async (id: string) => {
+    known.add(id)
     for (let i = 0; i < 2; i++) await rememberPhoneCard(id, Date.now())
   }
+  const ANSWER = { value: '0011223344556677', status: 0x5A, nonce: '01020304', mac: '1a664f74fa377b48d065d762' }
   /** 台帳: カードの番号 → 社員。無ければ 404 */
   const ledger = (owners: Record<string, string>) => lookupMock.mockImplementation(async (id: string) => {
+    if (!owners[id] && known.has(id)) throw new Error('API エラー (404): {"phone_card":true}')
     if (!owners[id]) throw httpError(404)
     return { id: owners[id], name: NAMES[owners[id]] }
   })
@@ -988,6 +993,7 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
     started.abort.mockClear()
     phoneScreen.start.mockResolvedValue(started)
     verifyMock.mockResolvedValue([found])
+    known.clear()
     ledger({})
     ;[hub, app] = setup()
   })
@@ -1038,6 +1044,52 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
     await wait(2000)
     expect(punchMock).not.toHaveBeenCalled()
     expect(await isPhoneCard('SUICA', Date.now())).toBe(true)
+    // 2 回目に、その携帯の中のカードとしてサーバーにも覚えさせる
+    expect(verifyMock.mock.calls.filter(c => c.length > 1)).toEqual([[[ANSWER], 'SUICA']])
+    // サーバーが覚えた後は、もう送らない
+    known.add('SUICA')
+    phoneRead()
+    card('SUICA')
+    await wait(2000)
+    expect(verifyMock.mock.calls.filter(c => c.length > 1)).toHaveLength(1)
+  })
+
+  it('★ サーバーが覚えている携帯の中のカードだけが読めたら、どの端末でも打刻せずに案内する', async () => {
+    known.add('SUICA')
+    card('SUICA')
+    await wait(0)
+    phoneOn.enabled = false
+    card('SUICA')
+    await wait(0)
+    expect(phoneScreen.notice.mock.calls).toEqual([[PHONE_NFC_AGAIN_MESSAGE], [PHONE_CARD_ONLY_MESSAGE]])
+    // 照会の間に次のカードが来た回は、案内を出さない
+    card('SUICA')
+    card('SUICA')
+    await wait(0)
+    expect(phoneScreen.notice).toHaveBeenCalledTimes(3)
+    expect(punchMock).not.toHaveBeenCalled()
+    expect(startIcMock).not.toHaveBeenCalled()
+  })
+
+  it('★ 携帯の登録を消した後は、覚えていた Suica も普通のカードに戻る', async () => {
+    await learn('SUICA')
+    known.clear()
+    card('SUICA')
+    await wait(0)
+    expect(phoneScreen.notice).not.toHaveBeenCalled()
+    expect(punchMock.mock.calls).toEqual([['SUICA', null, 'felica_idm']])
+    expect(await isPhoneCard('SUICA', Date.now())).toBe(false)
+  })
+
+  it('サーバーに覚えさせられなくても、打刻と測定は変わらない', async () => {
+    await rememberPhoneCard('SUICA', Date.now())
+    verifyMock.mockResolvedValueOnce([found]).mockRejectedValueOnce(httpError(500))
+    phoneRead()
+    card('SUICA')
+    await wait(2000)
+    expect(started.punch.mock.calls).toEqual([[null]])
+    expect(punchMock).not.toHaveBeenCalled()
+    expect(w.text()).not.toContain('SUICA')
   })
 
   it('★ Suica が携帯の答えより先に届いた回も、一緒に読めたものとして覚える', async () => {
@@ -1480,8 +1532,9 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
     expect(phoneScreen.onRead).not.toHaveBeenCalled()
   })
 
-  it('★ 設定がオフなら検算は 0 件。覚えたカードも見ず、別の入口が始まっても今までどおり', async () => {
+  it('★ 設定がオフなら検算は 0 件。この PC の控えも見ず、別の入口が始まっても今までどおり', async () => {
     await learn('SUICA')
+    known.clear()
     phoneOn.enabled = false
     phoneRead()
     card('SUICA')

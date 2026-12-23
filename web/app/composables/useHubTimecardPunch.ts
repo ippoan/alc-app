@@ -2,11 +2,11 @@ import type { UsbHubKind } from '~/composables/useUsbHub'
 import { lookupEmployeeByCard, punchTimecard, verifyPhoneTenkoAnswers, type PhoneTenkoPerson } from '~/utils/api'
 import { deviceSendsPunch } from '~/utils/device-line'
 import { usesAdminToken } from '~/utils/token-selection'
-import { failureStatus } from '~/utils/employee-lookup-messages'
+import { failureStatus, isPhoneCardResponse } from '~/utils/employee-lookup-messages'
 import { evtArg } from '~/composables/useCoreS3Serial'
 import { punchCardKindOf, type PunchCardKind } from '~/utils/card-kind'
 import {
-  isPhoneCard, judgeCompanions, parsePhoneNfcAnswer, rememberPhoneCard, PHONE_NFC_AGAIN_MESSAGE, PHONE_NFC_COMPANION_MS,
+  forgetPhoneCard, isPhoneCard, judgeCompanions, parsePhoneNfcAnswer, rememberPhoneCard, PHONE_CARD_ONLY_MESSAGE, PHONE_NFC_AGAIN_MESSAGE, PHONE_NFC_COMPANION_MS,
   PHONE_NFC_FAILED_MESSAGE, PHONE_NFC_HOLD_MS, PHONE_NFC_MISMATCH_MESSAGE, PHONE_NFC_VERIFY_MS, type PhoneNfcAnswer,
 } from '~/utils/phone-nfc'
 
@@ -65,10 +65,13 @@ import {
  * 携帯の中の Suica も前後して読める (`EVT TIMECARD`)。携帯の答えと一緒に読めたカードは**預かり** ({@link PhoneRun})、
  * すぐには使わない:
  * - 検算が 2 秒以内に通った → 携帯の人で始める。預かったカードは台帳で見て、別の人の登録済みなら取り消す。
- *   同じ人の登録済みなら打刻に使う。未登録のカードは、2 回目に一緒に読めたときから携帯の中のカードとみなす
- *   (1 回目は今までどおり未登録のカードとして打刻を残す)
+ *   同じ人の登録済みなら打刻に使う。未登録のカードは打刻に残さず、別々の 2 回で一緒に読めたら携帯の中のカードとして
+ *   サーバーに覚えさせる (携帯の登録の直後の確認 `usePhoneRegisterCheck` は 1 回で覚えさせる)
  * - 落ちた・間に合わない → 預かったカードを今までどおり処理する (測定を始めるのは読んでから 3 秒以内だけ)
  * - 検算中に別の入口・次の携帯が始まった → 預かったカードは打刻だけ書く ({@link CardTask.superseded})
+ *
+ * 携帯の中のカードだけが読めた回は、照会の 404 の本文で分かる ({@link isPhoneCardResponse})。設定がオフの端末でも
+ * 打刻を残さず、案内だけを出す。携帯の登録を消すと、サーバーの答えが普通の 404 に戻る (手元の控えもそのとき忘れる)。
  *
  * **1 回の読み取りの打刻は 1 件だけ。** どの道を通っても、書く前に {@link CardTask.punched} を見る。
  *
@@ -112,6 +115,7 @@ interface CardTask {
 
 /** かざした携帯 1 回分。検算を始めてから、一緒に読めたカードを見きわめるまで */
 interface PhoneRun {
+  answer: PhoneNfcAnswer
   cards: CardTask[]
   /** 新しいカードを預かるか */
   open: boolean
@@ -151,7 +155,8 @@ export type StartIcMeasurement = (employeeId: string, name: string, punchCardId:
 /** サーバーへの照会の結果。`reason` は警告に出す語 (番号・社員の ID・氏名を含めない)。 */
 type LookupOutcome
   = | { kind: 'found', employeeId: string, name: string }
-    | { kind: 'not-found' }
+    /** `phoneCard` = 登録済みの携帯の中のカード */
+    | { kind: 'not-found', phoneCard: boolean }
     | { kind: 'unavailable', reason: string }
 
 /**
@@ -268,7 +273,7 @@ export function useHubTimecardPunch(
     }
     catch (e) {
       const status = failureStatus(e)
-      if (status === 404 || status === 400) return { kind: 'not-found' }
+      if (status === 404 || status === 400) return { kind: 'not-found', phoneCard: isPhoneCardResponse(e) }
       return { kind: 'unavailable', reason: status === null ? '通信の失敗' : `http ${status}` }
     }
   }
@@ -317,7 +322,11 @@ export function useHubTimecardPunch(
     task.done = true
 
     if (outcome.kind === 'not-found') {
-      if (phone.enabled() && await skipPhoneCard(task, gen)) return
+      if (outcome.phoneCard) {
+        if (gen === generation) phone.notice(phone.enabled() ? PHONE_NFC_AGAIN_MESSAGE : PHONE_CARD_ONLY_MESSAGE)
+        return
+      }
+      void forgetPhoneCard(task.read.cardId, Date.now())
       console.warn('[HubTimecardPunch] サーバーの照会で持ち主が見つからないカード (測定は始めない)')
       return punchOnly(task)
     }
@@ -371,7 +380,7 @@ export function useHubTimecardPunch(
     const starting = known ? Promise.resolve(null) : phone.start(person)
     const verdict = await judging
     // 締め切った時点の結果で決める (打刻を待つ間に遅れて届いた照会で変えない)
-    const judged = run.cards.map(card => ({ card, kind: card.result?.kind }))
+    const judged = run.cards.map(card => ({ card, kind: card.result?.kind, known: card.result?.kind === 'not-found' && card.result.phoneCard }))
     if (verdict === 'mismatch') {
       phone.notice(PHONE_NFC_MISMATCH_MESSAGE)
       ;(await starting)?.abort(PHONE_NFC_MISMATCH_MESSAGE)
@@ -388,7 +397,7 @@ export function useHubTimecardPunch(
       }
       /** 携帯の人の打刻が済んだか (始めた測定の打刻か、本人のカード) */
       let personPunched = started !== null || own !== undefined
-      for (const { card, kind } of judged) {
+      for (const { card, kind, known } of judged) {
         if (kind === undefined || kind === 'unavailable') {
           // 照会できなかった・結果を待たずに締め切った: 手元の写しで本人のカードと分かれば、打刻は 1 件でよい
           const mine = cards.resolve(card.read.cardId) === person.employee_id
@@ -397,8 +406,10 @@ export function useHubTimecardPunch(
           await punchOnly(card)
         }
         // 携帯の中の Suica など。誰の打刻かは携帯で分かっているので、未登録のカードとしては残さない。
-        // それだけが読めた回にも見分けられるよう、控えておく (別々の 2 回で覚える)
-        else if (kind === 'not-found') await rememberPhoneCard(card.read.cardId, Date.now())
+        // それだけが読めた回にも見分けられるよう控え、別々の 2 回でサーバーにも覚えさせる (失敗したら、また次の回に)
+        else if (kind === 'not-found' && await rememberPhoneCard(card.read.cardId, Date.now()) && !known) {
+          await verifyPhoneTenkoAnswers([run.answer], card.read.cardId).catch(() => console.warn('[HubTimecardPunch] 携帯の中のカードを覚えさせられない'))
+        }
       }
     }
     phoneRuns.delete(run)
@@ -429,7 +440,7 @@ export function useHubTimecardPunch(
     dropPhoneRun()
     phone.onRead()
     lookingUp.value = true
-    const run: PhoneRun = { cards: [], open: true, verified: false, check: () => {}, finish: () => {} }
+    const run: PhoneRun = { answer, cards: [], open: true, verified: false, check: () => {}, finish: () => {} }
     phoneRun = run
     // Suica が先に届いていた回
     if (lastCard && !lastCard.superseded && Date.now() - lastCard.at < PHONE_NFC_HOLD_MS) holdCard(run, lastCard)

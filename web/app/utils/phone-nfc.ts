@@ -35,6 +35,8 @@ export const PHONE_NFC_REST_MS = 60_000
 
 export const PHONE_NFC_MISMATCH_MESSAGE = 'カードと携帯の人が違います。もう一度、1 人ずつかざしてください'
 export const PHONE_NFC_AGAIN_MESSAGE = '携帯をもう一度かざしてください'
+/** 携帯をかざして点呼を使わない端末で、携帯の中のカードだけが読めた */
+export const PHONE_CARD_ONLY_MESSAGE = 'この携帯の交通系 IC は登録されていません。免許証か、登録済みのカードをかざしてください'
 export const PHONE_NFC_FAILED_MESSAGE = '携帯を確かめられませんでした。もう一度かざしてください'
 
 /** 直前に測定が終わった人。タブを移ると点呼の部品は作り直されるので、部品の外で持つ (保存はしない。読み直しで消えてよい) */
@@ -95,6 +97,7 @@ export function judgeCompanions(employeeId: string, results: readonly CompanionR
 // --- 携帯の中の Suica を覚える ---
 // 検算の通った携帯と一緒に、別々の 2 回読めた、台帳に無いカード。次からそれだけが読めても、未登録のカードとして打刻しない。
 // 1 回だけでは覚えない (たまたま重なった、ふつうの未登録のカードかもしれない)。1 回目の控えも同じ上限・期限で持つ。
+// 覚えたらサーバーにも送る (`useHubTimecardPunch`)。ふだんの見分けはサーバーの答えで、ここは照会できないときの控え。
 // 番号そのものは残さず、この PC だけの塩を混ぜたハッシュで残す。★ 使う側は、必ず先に台帳を見る
 
 export const PHONE_CARDS_STORAGE_KEY = 'phone-nfc:cards:v1'
@@ -144,6 +147,14 @@ export async function rememberPhoneCard(cardId: string, now: number): Promise<bo
   cards.seen[hash] = [now, Math.min(times + 1, 2)]
   savePhoneCards(cards)
   return times >= 1
+}
+
+/** 携帯の中のカードではなくなった (携帯の登録を消した) ので、覚えたものだけ忘れる。1 回目の控えは残す */
+export async function forgetPhoneCard(cardId: string, now: number): Promise<void> {
+  const { cards, hash, times } = await readPhoneCard(cardId, now)
+  if (times < 2) return
+  delete cards.seen[hash]
+  savePhoneCards(cards)
 }
 
 /** 覚えてある携帯の中のカードか。覚えていれば、使った日を今日にする */
