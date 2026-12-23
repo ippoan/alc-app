@@ -343,7 +343,7 @@ function wheel(e: WheelEvent) {
   <div v-if="shown">
     <button
       type="button"
-      class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-0 sm:w-48 sm:h-8 rounded-full shadow bg-teal-700 text-white text-xs font-medium hover:bg-teal-800 transition-colors"
+      class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-0 sm:w-48 sm:h-8 rounded-full shadow bg-white/90 border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium transition-colors"
       aria-label="スマホの画面を共有"
       title="スマホの画面を共有"
       data-testid="phone-share-open"
