@@ -40,7 +40,7 @@
  * - 「自動で振り分ける」が入っていると、人が印を付けていない電話・旧検知機の測定に、前後の日も含めた動態から始業・中間・終業を付け (`~/utils/tenko-auto-kinds`)、
  *   自動の印 (`tenko_auto`) としてサーバーに残す。人が付けた印とは見た目を分け、押すと人の印になる。今日の動態は 5 分ごとに読み足して付け直す。
  *   決められなかった電話・旧検知機の測定は振り分けず、「印なし」で目立たせる
- * - 今日の点呼簿を出すと、過去 3 日 (その端が土日祝なら、休みの前の平日まで。5 日まで) の、印の無い電話・旧検知機の測定の件数を日ごとに出す。
+ * - 今日の点呼簿を出すと、過去 3 日 (その端が土日祝なら、休みの前の平日まで。5 日まで) の、印の無い電話・旧検知機の測定の件数を日ごとに出す (残りの無い日も「残りなし」と出す)。
  *   過去の日の印は、件数を押してその日を開くまで付けない
  * - 車両の分からない人 (2 マンの 2 人目など) は、その人の日報が出てから、その車の行に入る。
  *   他営業所 (車が Excel に無い) の電話・測定も同じように振り分け、表のタブの「他」を選んだときだけ出す。日ごとの件数には数えない
@@ -623,15 +623,20 @@ watch([calls, matched], () => {
   }
   backlog.value = next
 })
-/** 残っている日 (古い順) */
-const backlogShown = computed(() => [...backlog.value].filter(([, n]) => n))
+/** 残っている日があるか */
+const hasBacklog = computed(() => [...backlog.value.values()].some(Boolean))
+/** 電話か検知器の記録を読めていない (残りが無いとは言い切れない) */
+const backlogUnsure = computed(() => legacyLoading.value || !!(legacyError.value || measureError.value || callsError.value))
+const backlogTitle = computed(() => hasBacklog.value ? 'まだ振り分けていない電話・旧検知があります'
+  : backlogUnsure.value ? '電話か検知器の記録を読めていないので、残りはまだ分かりません' : '過去の日の振り分けは終わっています')
 /** 日付を変えた後の読み込み */
 let dayLoaded: Promise<unknown> = Promise.resolve()
 /** 振り分けの結果の 1 行 */
 const sortNote = ref('')
 /** その日を開いて、自動で振り分ける。出している日なら、もう一度振り分ける */
 async function openBacklog(day: string) {
-  if (!autoOn.value) setAuto(true)
+  // 残りの無い日は見るだけなので、切ってある自動は入れない
+  if (backlog.value.get(day) && !autoOn.value) setAuto(true)
   if (day === date.value) return sortAgain()
   date.value = day
   await nextTick()
@@ -1059,13 +1064,13 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
     </div>
 
     <template v-if="books">
-      <div v-if="backlogShown.length" class="flex flex-wrap items-center gap-2 rounded-lg bg-yellow-100 p-3 text-sm ring-1 ring-yellow-500" data-testid="sheet-backlog">
-        <b class="text-red-700">まだ振り分けていない電話・旧検知があります</b>
+      <div v-if="backlog.size" class="flex flex-wrap items-center gap-2 rounded-lg p-3 text-sm ring-1" :class="hasBacklog ? 'bg-yellow-100 ring-yellow-500' : backlogUnsure ? 'bg-gray-50 ring-gray-300' : 'bg-green-50 ring-green-300'" data-testid="sheet-backlog">
+        <b :class="hasBacklog ? 'text-red-700' : backlogUnsure ? 'text-gray-600' : 'text-green-800'" data-testid="sheet-backlog-title">{{ backlogTitle }}</b>
         <button
-          v-for="[day, n] in backlogShown" :key="day" type="button" class="rounded border px-2 py-0.5 disabled:opacity-50" :class="day === date ? 'border-blue-600 bg-blue-600 text-white' : 'border-yellow-600 bg-white hover:bg-yellow-50'"
-          :disabled="!!busy || reloadingLogs" title="この日の点呼簿を開いて、自動で振り分けます" data-testid="sheet-backlog-day" @click="openBacklog(day)"
-        >{{ jstMonthDay(day) }} <b>{{ n }} 件</b>{{ day === date ? 'をもう一度振り分ける' : 'を振り分ける' }}</button>
-        <span class="text-xs text-gray-600">残った物は、手で印を付けるか「×」を押してください</span>
+          v-for="[day, n] in backlog" :key="day" type="button" class="rounded border px-2 py-0.5 disabled:opacity-50" :class="day === date ? 'border-blue-600 bg-blue-600 text-white' : n ? 'border-yellow-600 bg-white hover:bg-yellow-50' : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'"
+          :disabled="!!busy || reloadingLogs" :title="n ? 'この日の点呼簿を開いて、自動で振り分けます' : 'この日の点呼簿を開きます'" data-testid="sheet-backlog-day" @click="openBacklog(day)"
+        >{{ jstMonthDay(day) }} <template v-if="n"><b>{{ n }} 件</b>{{ day === date ? 'をもう一度振り分ける' : 'を振り分ける' }}</template><template v-else>{{ backlogUnsure ? '0 件' : '残りなし' }}</template></button>
+        <span v-if="hasBacklog" class="text-xs text-gray-600">残った物は、手で印を付けるか「×」を押してください</span>
       </div>
       <div class="flex flex-wrap items-center gap-1 text-sm">
         <template v-if="only || tabs.length > 1 || others.length">
