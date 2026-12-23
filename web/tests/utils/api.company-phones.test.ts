@@ -1,7 +1,7 @@
 // 会社の携帯の台帳と対処の記録の口: どの鍵で送るか。値はすべて合成値
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  addCompanyPhoneEvent, initApi, listCompanyPhoneEvents, listCompanyPhones, reportCompanyPhone,
+  addCompanyPhoneEvent, initApi, listCompanyPhoneEvents, listCompanyPhones, reportCompanyPhone, setPhoneShareKeyGetter,
 } from '~/utils/api'
 
 const fetchSpy = vi.fn()
@@ -34,6 +34,18 @@ describe('会社の携帯の口', () => {
       { url: '/api/proxy/company-phones/p1/events', method: 'POST', body: { kind: 'memo', detail: '画面割れ' } },
       { url: '/api/proxy/company-phones/p1/events', method: 'POST', body: { kind: 'debugging_off', detail: null } },
     ])
+  })
+
+  it('★ 一時鍵があれば、1 台の読み書きはその鍵で送る。一覧と管理画面の記録は管理者のログインのまま', async () => {
+    init('ADMIN', 'KIOSK')
+    setPhoneShareKeyGetter(() => 'TEMP')
+    fetchSpy.mockImplementation(async () => json([]))
+    await listCompanyPhoneEvents('p1')
+    await addCompanyPhoneEvent('p1', 'synced')
+    await listCompanyPhoneEvents('p1', 'admin')
+    await listCompanyPhones()
+    expect(sent().map(s => s.auth)).toEqual(['Bearer TEMP', 'Bearer TEMP', 'Bearer ADMIN', 'Bearer ADMIN'])
+    setPhoneShareKeyGetter(() => null)
   })
 
   it('★ 電話番号の並ぶ一覧は、管理者のログインで読む', async () => {

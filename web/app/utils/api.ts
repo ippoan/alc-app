@@ -4803,17 +4803,30 @@ export interface CompanyPhoneReport {
   connected: boolean
 }
 
-/** 携帯の今の状態を書く。版の変化などはサーバーが前回と比べて記録する */
-export async function reportCompanyPhone(body: CompanyPhoneReport): Promise<ApiCompanyPhone> {
-  return request<ApiCompanyPhone>('/api/company-phones', { method: 'POST', body: JSON.stringify(body) })
+let getPhoneShareKey: (() => string | null) | null = null
+/** 「スマホの画面を共有」の一時鍵の出どころ (`usePhoneShareKey`) */
+export function setPhoneShareKeyGetter(get: () => string | null): void {
+  getPhoneShareKey = get
 }
 
-export async function listCompanyPhoneEvents(id: string, scope: RequestTokenScope = 'default'): Promise<ApiCompanyPhoneEvent[]> {
-  return request<ApiCompanyPhoneEvent[]>(`/api/company-phones/${encodeURIComponent(id)}/events`, {}, scope)
+/** つないだ 1 台の読み書き。一時鍵があればそれで (機体の USB を抜いていて、端末の鍵が無いため)、無ければ今までの鍵で送る */
+async function phoneShareRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const key = getPhoneShareKey?.()
+  return key ? await proxyRequest<T>(path, key, withTimeout(init)) : await request<T>(path, init)
+}
+
+/** 携帯の今の状態を書く。版の変化などはサーバーが前回と比べて記録する */
+export async function reportCompanyPhone(body: CompanyPhoneReport): Promise<ApiCompanyPhone> {
+  return phoneShareRequest<ApiCompanyPhone>('/api/company-phones', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export async function listCompanyPhoneEvents(id: string, scope: 'default' | 'admin' = 'default'): Promise<ApiCompanyPhoneEvent[]> {
+  const path = `/api/company-phones/${encodeURIComponent(id)}/events`
+  return scope === 'admin' ? request<ApiCompanyPhoneEvent[]>(path, {}, scope) : phoneShareRequest<ApiCompanyPhoneEvent[]>(path)
 }
 
 export async function addCompanyPhoneEvent(id: string, kind: 'synced' | 'debugging_off' | 'memo', detail?: string): Promise<void> {
-  await request<void>(`/api/company-phones/${encodeURIComponent(id)}/events`, {
+  await phoneShareRequest<void>(`/api/company-phones/${encodeURIComponent(id)}/events`, {
     method: 'POST',
     body: JSON.stringify({ kind, detail: detail ?? null }),
   })
