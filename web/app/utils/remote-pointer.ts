@@ -11,17 +11,69 @@
  * `{t:'move'|'click', x, y}` (共有画面に対する割合 0..1) / `{t:'hide'}` (host はカーソルに何もしない)。
  */
 
-export type RemotePointer = { t: 'move' | 'click', x: number, y: number } | { t: 'hide' }
+export type RemotePointer =
+  | { t: 'move' | 'click', x: number, y: number }
+  | { t: 'hide' }
+  // 下の 3 つは、USB でつないだ携帯の共有 (`PhoneShare`) だけが使う。PC の拡張へは渡さない (`isPcPointer`)
+  /** ホイール (下 = 正) */
+  | { t: 'wheel', x: number, y: number, d: number }
+  /** 指: 0 = 置いた / 1 = 離した / 2 = 動かした。長押しとなぞる操作のため、押した・離したを分けて送る */
+  | { t: 'touch', a: 0 | 1 | 2, x: number, y: number }
+  /** 携帯の側が出したボタン ({@link PhoneShareInfo}) を押した */
+  | { t: 'button', id: string }
+  /**
+   * 見る側で入れた文字。wifi = 名前 (`text`) とパスワード (`secret`) で QR を出す / type = 携帯の入力欄に打ち込む (`secret`) /
+   * number = 電話番号 / memo = 対処のメモ。`secret` はログ・台帳に残さない
+   */
+  | { t: 'input', id: PhoneInputId, text: string, secret: string }
+
+export const PHONE_INPUT_IDS = ['wifi', 'type', 'number', 'memo'] as const
+export type PhoneInputId = typeof PHONE_INPUT_IDS[number]
+/** 1 つの欄の長さの上限 (台帳のメモと同じ) */
+export const PHONE_INPUT_MAX = 500
+
+/** 携帯の共有の側 → 見る側: 携帯であることと、押せるボタン */
+export interface PhoneShareInfo {
+  model: string
+  buttons: { id: string, label: string }[]
+  /** 最後に押したボタンの案内・結果 */
+  hint: string
+  /** キオスクに保存してある Wi-Fi の名前 (無ければ空)。パスワードは送らない */
+  ssid: string
+  /** 台帳の電話番号 (未登録・台帳がまだなら空) */
+  phoneNumber: string
+}
+
+export function isPhoneShareInfo(v: unknown): v is PhoneShareInfo {
+  const p = v as Partial<PhoneShareInfo> | null
+  return !!p && typeof p === 'object' && [p.model, p.hint, p.ssid, p.phoneNumber].every(v => typeof v === 'string') && Array.isArray(p.buttons)
+    && p.buttons.every(b => typeof b?.id === 'string' && typeof b.label === 'string')
+}
+
+/** PC の拡張の取り決めにある形か (`docs/host-protocol.md`「画面共有のマウス」) */
+export function isPcPointer(v: unknown): boolean {
+  return ['move', 'click', 'hide'].includes(String((v as { t?: unknown } | null)?.t))
+}
 
 /** move の最短の間 (30Hz)。host も同じ間隔に間引く */
 export const POINTER_GAP_MS = 33
 
+/** wheel の最短の間 */
+export const WHEEL_GAP_MS = 60
+
 /** 受けた値がポインタの形か (中継の途中で形の違うものは捨てる) */
 export function isRemotePointer(v: unknown): v is RemotePointer {
-  const p = v as { t?: unknown, x?: unknown, y?: unknown } | null
+  const p = v as { t?: unknown, x?: unknown, y?: unknown, d?: unknown, a?: unknown, id?: unknown, text?: unknown, secret?: unknown } | null
   if (!p || typeof p !== 'object') return false
   if (p.t === 'hide') return true
-  return (p.t === 'move' || p.t === 'click') && Number.isFinite(p.x) && Number.isFinite(p.y)
+  if (p.t === 'button') return typeof p.id === 'string'
+  if (p.t === 'input') {
+    return PHONE_INPUT_IDS.includes(p.id as PhoneInputId)
+      && [p.text, p.secret].every(v => typeof v === 'string' && v.length <= PHONE_INPUT_MAX)
+  }
+  if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return false
+  return p.t === 'move' || p.t === 'click' || (p.t === 'wheel' && Number.isFinite(p.d))
+    || (p.t === 'touch' && [0, 1, 2].includes(p.a as number))
 }
 
 /**
@@ -49,6 +101,8 @@ export interface PointerSender {
   /** マウスが映像の上で動いた (null = 黒帯の上・外 → 出していれば hide) */
   move: (p: { x: number, y: number } | null) => void
   click: (p: { x: number, y: number } | null) => void
+  /** ホイールを回した (向きだけ使う。{@link WHEEL_GAP_MS} より細かい分は捨てる) */
+  wheel: (p: { x: number, y: number } | null, delta: number) => void
   /** 映像から外れた・見るのをやめた */
   hide: () => void
 }
@@ -69,6 +123,7 @@ export function createPointerSender(
   let pending: { x: number, y: number } | null = null
   let timer: unknown = null
   let shown = false
+  let lastWheelAt = -Infinity
 
   const flush = () => {
     timer = null
@@ -109,6 +164,11 @@ export function createPointerSender(
       shown = true
       lastAt = now()
       send({ t: 'click', ...p })
+    },
+    wheel(p, delta) {
+      if (!p || !delta || now() - lastWheelAt < WHEEL_GAP_MS) return
+      lastWheelAt = now()
+      send({ t: 'wheel', ...p, d: Math.sign(delta) })
     },
     hide,
   }

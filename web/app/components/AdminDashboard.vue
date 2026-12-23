@@ -206,6 +206,7 @@ onUnmounted(() => stopWatchingRooms())
 
       <div v-if="activeTab === 'devices'">
         <DeviceRegistrationManager />
+        <CompanyPhones class="mt-6" />
       </div>
 
       <!-- 点呼端末ごとのプリンター (通常点呼の画面の日報・ETC の印刷。Refs ippoan/alc-app#1191) -->

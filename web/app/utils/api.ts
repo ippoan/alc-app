@@ -4764,3 +4764,62 @@ export async function runCamClipsAuto(cameraId: string, date?: string): Promise<
     signal: AbortSignal.timeout(UPLOAD_FETCH_TIMEOUT_MS),
   }, 'admin')
 }
+
+// ============ 会社の携帯の台帳と対処の記録 (「スマホの画面を共有」) ============
+
+export interface ApiCompanyPhone {
+  id: string
+  phone_number: string | null
+  model: string
+  os_version: string
+  build: string
+  manager_version: string
+  redirect_set: boolean
+  wifi_connected: boolean
+  first_connected_at: string
+  last_connected_at: string
+}
+
+export interface ApiCompanyPhoneEvent {
+  id: string
+  kind: 'connected' | 'os_updated' | 'manager_updated' | 'redirect_set' | 'wifi_connected' | 'synced' | 'debugging_off' | 'memo'
+  before_value: string | null
+  after_value: string | null
+  detail: string | null
+  created_at: string
+}
+
+export interface CompanyPhoneReport {
+  /** 携帯の製造番号の SHA-256 (hex)。製造番号そのものは送らない */
+  device_key: string
+  phone_number: string | null
+  model: string
+  os_version: string
+  build: string
+  manager_version: string
+  redirect_set: boolean
+  wifi_connected: boolean
+  /** つないだ直後の 1 回だけ true */
+  connected: boolean
+}
+
+/** 携帯の今の状態を書く。版の変化などはサーバーが前回と比べて記録する */
+export async function reportCompanyPhone(body: CompanyPhoneReport): Promise<ApiCompanyPhone> {
+  return request<ApiCompanyPhone>('/api/company-phones', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export async function listCompanyPhoneEvents(id: string, scope: RequestTokenScope = 'default'): Promise<ApiCompanyPhoneEvent[]> {
+  return request<ApiCompanyPhoneEvent[]>(`/api/company-phones/${encodeURIComponent(id)}/events`, {}, scope)
+}
+
+export async function addCompanyPhoneEvent(id: string, kind: 'synced' | 'debugging_off' | 'memo', detail?: string): Promise<void> {
+  await request<void>(`/api/company-phones/${encodeURIComponent(id)}/events`, {
+    method: 'POST',
+    body: JSON.stringify({ kind, detail: detail ?? null }),
+  })
+}
+
+/** 電話番号が並ぶので、ログインした管理画面だけ (端末の鍵では開けない) */
+export async function listCompanyPhones(): Promise<ApiCompanyPhone[]> {
+  return request<ApiCompanyPhone[]>('/api/company-phones', {}, 'admin')
+}

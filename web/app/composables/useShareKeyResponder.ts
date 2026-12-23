@@ -1,3 +1,4 @@
+import { isPcPointer } from '~/utils/remote-pointer'
 import { SHARE_KEY_CHANNEL } from '~/utils/share-app'
 import { isRemotePointer } from '~/utils/remote-pointer'
 import { requestExtension } from '~/utils/alc-cam-extension'
@@ -37,6 +38,7 @@ export async function getShareKey(): Promise<string | null> {
  * Web Lock {@link SHARE_POINTER_LOCK} を持つ alc のウィンドウ (自分のこともある) が拡張へ渡す (click が 2 回押されない)
  */
 export function forwardSharePointer(pointer: unknown): void {
+  if (!isPcPointer(pointer)) return
   if (typeof BroadcastChannel === 'undefined') return
   const channel = new BroadcastChannel(SHARE_KEY_CHANNEL)
   channel.postMessage({ type: 'pointer', pointer })
