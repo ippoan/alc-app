@@ -4312,13 +4312,18 @@ export interface PhoneTenkoPerson {
   handle: string
 }
 
-/** 携帯の答えの検算 (1 回 100 件まで)。通った分だけ、送った順の番号 `index` 付きで返る */
+/**
+ * 携帯の答えの検算 (1 回 100 件まで)。通った分だけ、送った順の番号 `index` 付きで返る。
+ * `cardId` = 一緒に読めた、台帳に無いカード。答えが 1 つだけ通れば、サーバーがその携帯の中のカードとして覚える
+ * (次からの照会は `isPhoneCardResponse`。携帯の登録を消すと忘れる)
+ */
 export async function verifyPhoneTenkoAnswers(
   answers: { value: string, status: number, nonce: string, mac: string }[],
+  cardId?: string,
 ): Promise<(PhoneTenkoPerson & { index: number })[]> {
   return (await request<{ results: (PhoneTenkoPerson & { index: number })[] }>('/api/phone-tenko/verify', {
     method: 'POST',
-    body: JSON.stringify({ answers }),
+    body: JSON.stringify({ answers, card_id: cardId }),
   }, 'measurement')).results
 }
 

@@ -23,6 +23,14 @@ export function failureStatus(e: unknown): number | null {
 }
 
 /**
+ * カードの照会の 404 が「登録済みの携帯の中のカード (Suica など)」か。サーバー (alc-people-worker) は 404 の本文でだけ
+ * 知らせる。どの経路の Error も message の末尾が応答の本文
+ */
+export function isPhoneCardResponse(e: unknown): boolean {
+  return failureStatus(e) === 404 && e instanceof Error && e.message.endsWith('{"phone_card":true}')
+}
+
+/**
  * 乗務員の照会が失敗したときに画面へ出す文言。**本当に 404 (未登録) のときだけ**
  * `notFoundMessage` を出し、それ以外 (端末の鍵が取れない・通信失敗・5xx 等) は
  * Error の message をそのまま出す — どの失敗も「未登録」と出すと、鍵の不調を

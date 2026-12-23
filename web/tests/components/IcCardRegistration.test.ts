@@ -18,13 +18,19 @@ mockNuxtImport('useUsbHub', () => () => ({
   },
 }))
 
-const api = vi.hoisted(() => ({ byNfc: vi.fn(), create: vi.fn(), lookup: vi.fn(), code: vi.fn() }))
+const vein = vi.hoisted(() => ({ deviceInfo: { value: null as { caps: string[] } | null } }))
+mockNuxtImport('useVeinSerial', () => () => vein)
+const phoneValue = vi.hoisted(() => ({ wanted: (() => false) as () => boolean }))
+mockNuxtImport('usePhoneNfcValue', () => (wanted: () => boolean) => { phoneValue.wanted = wanted })
+
+const api = vi.hoisted(() => ({ byNfc: vi.fn(), create: vi.fn(), lookup: vi.fn(), code: vi.fn(), verify: vi.fn() }))
 vi.mock('~/utils/api', async importOriginal => ({
   ...await importOriginal<typeof import('~/utils/api')>(),
   getEmployeeByNfcId: api.byNfc,
   createTimecardCard: api.create,
   lookupEmployeeByCard: api.lookup,
   createEmployeePhoneCode: api.code,
+  verifyPhoneTenkoAnswers: api.verify,
 }))
 const credential = vi.hoisted(() => ({ canIssuePhoneCredential: vi.fn(() => true), issuePhoneCredential: vi.fn() }))
 vi.mock('~/utils/phone-credential', () => credential)
@@ -308,5 +314,107 @@ describe('IcCardRegistration (携帯)', () => {
     await toPhoneStep()
     expect(start().attributes('disabled')).toBeDefined()
     expect(has('phone-register-unsupported')).toBe(true)
+  })
+
+  describe('登録の直後に、かざして確かめる', () => {
+    const HEX = '0011223344556677' + '5a' + '01020304' + '1a664f74fa377b48d065d762'
+    const ANSWER = { value: '0011223344556677', status: 0x5A, nonce: '01020304', mac: '1a664f74fa377b48d065d762' }
+    const emit = (name: string, args: string[]) => hub.handlers.forEach(h => h(name, args))
+    const suica = (id = CARD, kind = 'felica_idm') => emit('TIMECARD', [`card_id=${id}`, `card_kind=${kind}`])
+    const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+    const text = (id: string) => wrapper.find(`[data-testid="${id}"]`).text()
+    /** 携帯を置いて、見きわめが終わるまで */
+    async function tapPhone() {
+      emit('PHONE', [HEX])
+      await wait(2000)
+    }
+    beforeEach(async () => {
+      vein.deviceInfo.value = { caps: ['HCE'] }
+      api.verify.mockReset().mockResolvedValue([{ index: 0, employee_id: 'emp-1' }])
+      api.lookup.mockReset().mockRejectedValue(httpError(404))
+      await toPhoneStep()
+      vi.useFakeTimers()
+      await press()
+      expect(has('phone-check')).toBe(true)
+      expect(phoneValue.wanted()).toBe(true)
+    })
+    afterEach(() => { vein.deviceInfo.value = null })
+
+    it('★ 一緒に読めた Suica を 1 回で覚えさせる。先に届いても後に届いてもよい。カードは登録しない', async () => {
+      suica()
+      emit('PHONE', ['壊れた行'])
+      emit('PHONE', [HEX])
+      await wait(1000)
+      expect(has('phone-check-busy')).toBe(true)
+      // 置いたまま何度届いても 1 回ぶん
+      emit('PHONE', [HEX])
+      suica()
+      suica(LICENSE, 'license')
+      emit('TIMECARD', [])
+      emit('BOOT', [])
+      await wait(1000)
+      expect(api.verify.mock.calls).toEqual([[[ANSWER]], [[ANSWER], CARD]])
+      expect(api.lookup.mock.calls).toEqual([[CARD, 'default']])
+      expect(api.create).not.toHaveBeenCalled()
+      expect(text('ic-card-done')).toContain('携帯を登録しました')
+      expect(text('phone-check-result')).toContain('次から無視します')
+      expect(phoneValue.wanted()).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+      // 終わった後の読み取りは使わない
+      suica()
+      await tapPhone()
+      expect(api.verify).toHaveBeenCalledTimes(2)
+      await wrapper.find('[data-testid="ic-card-next"]').trigger('click')
+      expect(has('phone-check-result')).toBe(false)
+    })
+
+    it('Suica が無い携帯・ずっと前に読めたカードは、何も覚えない', async () => {
+      suica()
+      await wait(3001)
+      await tapPhone()
+      expect(text('phone-check-result')).toContain('付いていませんでした')
+      expect(api.verify).toHaveBeenCalledTimes(1)
+    })
+
+    it('本人の登録済みカードは、そのまま使える', async () => {
+      api.lookup.mockResolvedValue({ id: 'emp-1' })
+      suica()
+      await tapPhone()
+      expect(text('phone-check-result')).toContain('登録済み')
+      expect(api.verify).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['検算が通らない', () => api.verify.mockResolvedValue([]), '確かめられませんでした'],
+      ['別の人の携帯', () => api.verify.mockResolvedValue([{ index: 0, employee_id: 'emp-2' }]), '登録した人の携帯ではありません'],
+      ['別の人の登録済みカード', () => api.lookup.mockResolvedValue({ id: 'emp-2' }), '人が違います'],
+      ['カードを照会できない', () => api.lookup.mockRejectedValue(httpError(503)), '通信を確かめて'],
+      ['カードが 2 枚', () => suica('ffff'), '2 枚以上'],
+    ])('★ %s → 覚えずに、もう一度かざしてもらう', async (_name, arrange, message) => {
+      arrange()
+      suica()
+      await tapPhone()
+      expect(text('phone-check-message')).toContain(message)
+      expect(api.verify).toHaveBeenCalledTimes(1)
+      // やり直せる。前の回のカードは持ち越さない
+      api.verify.mockResolvedValue([{ index: 0, employee_id: 'emp-1' }])
+      await tapPhone()
+      expect(text('phone-check-result')).toContain('付いていませんでした')
+    })
+
+    it('★ かざさなければ 1 分で終える。確かめずに終えてもよい。登録は済んでいる', async () => {
+      await wait(60_000)
+      expect(text('ic-card-done')).toContain('携帯を登録しました')
+      expect(has('phone-check-result')).toBe(false)
+    })
+
+    it('確かめる途中で終えたら、後から結果で上書きしない', async () => {
+      emit('PHONE', [HEX])
+      await wait(100)
+      await wrapper.find('[data-testid="phone-check-skip"]').trigger('click')
+      await wait(5000)
+      expect(has('ic-card-done')).toBe(true)
+      expect(has('phone-check-result')).toBe(false)
+    })
   })
 })

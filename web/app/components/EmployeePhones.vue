@@ -74,7 +74,7 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString('ja-JP', { year
           <li v-for="p in phones" :key="p.id" data-testid="employee-phones-row" class="py-2 flex items-center justify-between gap-2">
             <span>{{ p.label }}<span class="block text-xs text-gray-500">{{ formatDate(p.registered_at) }} に登録</span></span>
             <span v-if="confirmingId === p.id" class="flex items-center gap-2 text-xs">
-              この携帯の登録を消しますか？
+              この携帯の登録を消しますか？ 無視していた携帯の中の Suica なども、普通のカードに戻ります
               <button data-testid="employee-phones-delete-yes" class="px-2 py-1 bg-red-600 text-white rounded disabled:opacity-50" :disabled="deleting" @click="remove(p)">消す</button>
               <button data-testid="employee-phones-delete-no" class="px-2 py-1 border border-gray-300 rounded" :disabled="deleting" @click="confirmingId = null">やめる</button>
             </span>
