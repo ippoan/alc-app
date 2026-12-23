@@ -10,7 +10,10 @@
 import { recordVeinLine } from '~/utils/vein-line-log'
 
 const PROTOCOL = 'openid4vci-v1'
-/** 社員アプリが候補に出る条件 (アプリの `EmployeeCredential.ISSUER` と同じ値) */
+/**
+ * 会社のサーバーの住所。社員アプリはここの `/.well-known/employee-phone.json` (`public/`) から残りの行き先を読む
+ * (ippoan/AlcoholChecker の `phone/docs/protocol-v1.md`)
+ */
 const ISSUER = 'https://alc.ippoan.org'
 const CONFIGURATION_ID = 'org.ippoan.employee-phone'
 const PRE_AUTHORIZED = 'urn:ietf:params:oauth:grant-type:pre-authorized_code'
@@ -36,7 +39,11 @@ export function phoneCredentialOffer(code: string) {
 export async function issuePhoneCredential(code: string, signal: AbortSignal): Promise<boolean> {
   try {
     const options = { signal, digital: { requests: [{ protocol: PROTOCOL, data: phoneCredentialOffer(code) }] } }
-    return !!await navigator.credentials.create(options as CredentialCreationOptions)
+    const issued = await navigator.credentials.create(options as CredentialCreationOptions) as { data?: { has_origin?: unknown } } | null
+    if (!issued) return false
+    // このページの住所が携帯に届いたか (届くなら、アプリで発行元と突き合わせられる)。前のアプリは返さない
+    recordVeinLine(`PC PHONE ISSUED origin=${issued.data?.has_origin ?? '-'}`)
+    return true
   }
   catch (e) {
     // 中身 (コード) が混じりうるので、名前だけを端末のログに残す

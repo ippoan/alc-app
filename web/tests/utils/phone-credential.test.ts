@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { canIssuePhoneCredential, issuePhoneCredential, phoneCredentialOffer } from '~/utils/phone-credential'
 
@@ -27,7 +28,7 @@ describe('phone-credential', () => {
 
   it('★ コードは pre-authorized code として、社員アプリが見る発行元で渡す', async () => {
     stubCreate()
-    create.mockResolvedValue({ data: {} })
+    create.mockResolvedValue({ data: { has_origin: true } })
     const signal = new AbortController().signal
     expect(await issuePhoneCredential('CODE', signal)).toBe(true)
     expect(create).toHaveBeenCalledWith({ signal, digital: { requests: [{ protocol: 'openid4vci-v1', data: phoneCredentialOffer('CODE') }] } })
@@ -38,8 +39,23 @@ describe('phone-credential', () => {
     })
   })
 
+  it('このページの住所が携帯に届いたかを記録する。返さない前のアプリは -', async () => {
+    stubCreate()
+    create.mockResolvedValueOnce({ data: { has_origin: false } }).mockResolvedValueOnce({ data: {} }).mockResolvedValueOnce({})
+    line.record.mockClear()
+    for (let i = 0; i < 3; i++) expect(await issuePhoneCredential('CODE', new AbortController().signal)).toBe(true)
+    expect(line.record.mock.calls.flat()).toEqual(['PC PHONE ISSUED origin=false', 'PC PHONE ISSUED origin=-', 'PC PHONE ISSUED origin=-'])
+  })
+
+  it('案内のファイルは、申し出の発行元のもの', () => {
+    const guide = JSON.parse(readFileSync('public/.well-known/employee-phone.json', 'utf8'))
+    expect(guide.issuer).toBe(phoneCredentialOffer('CODE').credential_issuer)
+    expect(guide.versions).toContain(1)
+  })
+
   it('★ やめた・失敗は false。コードをログに出さない', async () => {
     stubCreate()
+    line.record.mockClear()
     create.mockRejectedValueOnce(Object.assign(new Error('CODE'), { name: 'NotAllowedError' })).mockResolvedValueOnce(null)
     expect(await issuePhoneCredential('CODE', new AbortController().signal)).toBe(false)
     expect(await issuePhoneCredential('CODE', new AbortController().signal)).toBe(false)
