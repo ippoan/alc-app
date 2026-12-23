@@ -240,6 +240,8 @@ function cardKindLabel(k: string | null): string {
   if (k === 'felica_idm') return '交通系IC等'
   if (k === 'license') return '免許証'
   if (k === 'nfca_uid') return 'NFC-A'
+  if (k === 'manual') return '手入力'
+  if (k === 'phone') return '携帯'
   return k ?? 'カード'
 }
 

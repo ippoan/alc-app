@@ -346,7 +346,10 @@ defineExpose({ reload, highlight })
                 >IC</span><span
                   v-else-if="p.cardKind === 'manual'"
                   class="inline-block mr-1 px-1.5 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800"
-                >手入力</span>{{ p.name }}<template v-if="p.tenko">
+                >手入力</span><span
+                  v-else-if="p.cardKind === 'phone'"
+                  class="inline-block mr-1 px-1.5 py-0.5 rounded text-xs font-medium bg-indigo-100 text-indigo-800"
+                >携帯</span>{{ p.name }}<template v-if="p.tenko">
                   <span
                     v-if="p.tenko.typeLabel"
                     data-testid="today-punch-tenko-type"

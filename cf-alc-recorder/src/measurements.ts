@@ -124,8 +124,8 @@ export interface TimecardPunchInput {
 /** 測定の id (UUID) の形。大文字小文字どちらも受け、残すときは小文字にする。 */
 const MEASUREMENT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** 打刻に残してよいカードの種別 (端末が WS の打刻に載せる `card_kind` と同じ語)。 */
-const PUNCH_CARD_KINDS: ReadonlySet<string> = new Set(["license", "felica_idm", "nfca_uid", "manual"]);
+/** 打刻に残してよいカードの種別 (web の `server/utils/timecard-relay.ts` の同名の表と揃える)。 */
+const PUNCH_CARD_KINDS: ReadonlySet<string> = new Set(["license", "felica_idm", "nfca_uid", "manual", "phone"]);
 
 export type BuildTimecardPunchResult =
   | { ok: true; item: ParsedMeasurement }
