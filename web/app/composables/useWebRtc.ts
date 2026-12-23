@@ -78,6 +78,9 @@ function isImageDataUrl(src: unknown): src is string {
   return typeof src === 'string' && src.startsWith('data:image/') && src.length <= SHARE_IMAGE_MAX_CHARS
 }
 
+/** 画面共有の P2P が切れてから、接続を作り直すまで */
+export const SHARE_REBUILD_MS = 3000
+
 export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = {}) {
   const isConnected = ref(false)
   const isPeerConnected = ref(false)
@@ -122,6 +125,9 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   /** 相手から届いたリモートポインタを受ける関数 (最大 30Hz で来るので ref に溜めない) */
   const pointerListeners = new Set<(p: RemotePointer) => void>()
 
+  /** 相手が signaling の部屋に居るか (P2P が切れても、部屋に居る間は true) */
+  let peerPresent = false
+  let rebuildTimer: ReturnType<typeof setTimeout> | null = null
   let ws: WebSocket | null = null
   let pc: RTCPeerConnection | null = null
   let localStream: MediaStream | null = null
@@ -371,6 +377,11 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
 
     pc.onconnectionstatechange = () => {
       log('connectionState:', pc?.connectionState)
+      if (options.chat && pc?.connectionState === 'connected') {
+        // 作り直した接続がつながった
+        isPeerConnected.value = true
+        error.value = null
+      }
       if (pc?.connectionState === 'failed' || pc?.connectionState === 'disconnected') {
         error.value = 'P2P 接続が切断されました'
         isPeerConnected.value = false
@@ -378,6 +389,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
         ptzChannel.value = null
         camAudioSender.value = null
         stopStatsLogging()
+        scheduleRebuild()
       }
     }
 
@@ -390,6 +402,38 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     }
 
     return pc
+  }
+
+  /**
+   * 接続を新しく作り直す (画面共有 = `options.chat` だけ。点呼の通話には使わない)。
+   *
+   * 見る側が開き直すと、相手は新しい接続になる。前の接続のまま申し込み直すと映像は届くが、データチャネル
+   * (文字・マウス・携帯のボタン) は前の相手につながったままで開かない (2026-12-23 本番)
+   */
+  function rebuildPeer() {
+    log('rebuildPeer')
+    pc?.close()
+    chatChannel.value = null
+    isChatOpen.value = false
+    createPeerConnection()
+  }
+
+  /** 途中で切れたら、見る側が部屋に居る間は、送る側が接続を作り直して申し込む (見る側は届いた申し込みで作り直す) */
+  function scheduleRebuild() {
+    if (!options.chat || role !== 'device' || rebuildTimer) return
+    rebuildTimer = setTimeout(() => {
+      rebuildTimer = null
+      if (!peerPresent || !pc) return
+      rebuildPeer()
+      void createAndSendOffer()
+    }, SHARE_REBUILD_MS)
+  }
+
+  /** 申し込みが前と別の接続からか (接続ごとに証明書の指紋が変わる) */
+  function isFromNewPeer(sdp: string): boolean {
+    const print = (s?: string) => s?.match(/^a=fingerprint:(.+)$/m)?.[1]?.trim()
+    const before = print(pc?.remoteDescription?.sdp)
+    return !!before && before !== print(sdp)
   }
 
   /** pc.iceGatheringState が 'complete' になるまで待つ (タイムアウト付き)。 */
@@ -423,6 +467,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     for (const line of sdp.split(/\r?\n/)) {
       if (line.startsWith('a=candidate:') || line === 'a=ice-lite') log('handleOffer: remote', line)
     }
+    if (options.chat && isFromNewPeer(sdp)) rebuildPeer()
     // 今の socket から届く間は pc が在る (connect() が socket より先に作り、切ると socket ごと替わる)
     await pc!.setRemoteDescription({ type: 'offer', sdp })
     if (camRoom) {
@@ -481,15 +526,19 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
       case 'peer_joined':
         log('peer_joined')
         isPeerConnected.value = true
+        peerPresent = true
         if (data.role === 'device') peerDeviceId.value = data.device_id ?? null
         // Device 側: peer(admin)が来たら offer を作成
         if (role === 'device' && pc) {
+          // 一度つないだ接続なら、見る側が開き直した = 相手は別の接続
+          if (options.chat && pc.remoteDescription) rebuildPeer()
           createAndSendOffer()
         }
         break
       case 'peer_left':
         log('peer_left')
         isPeerConnected.value = false
+        peerPresent = false
         remoteStream.value = null
         peerDeviceId.value = null
         ptzChannel.value = null
@@ -509,8 +558,12 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   }
 
   async function createAndSendOffer() {
-    const offer = await pc!.createOffer()
-    await pc!.setLocalDescription(offer)
+    // 待つ間に接続が作り直された・切られたら、その申し込みは捨てる
+    const conn = pc
+    const offer = await conn!.createOffer()
+    if (!conn || conn !== pc) return
+    await conn.setLocalDescription(offer)
+    if (conn !== pc) return
     log('createAndSendOffer: offer created, length=', offer.sdp?.length)
     sendSignaling({ type: 'sdp_offer', sdp: offer.sdp! })
   }
@@ -668,6 +721,11 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   function disconnect() {
     log('disconnect')
     connectGeneration += 1
+    peerPresent = false
+    if (rebuildTimer) {
+      clearTimeout(rebuildTimer)
+      rebuildTimer = null
+    }
     stopStatsLogging()
     if (pingTimer) {
       clearInterval(pingTimer)

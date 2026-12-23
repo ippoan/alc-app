@@ -96,6 +96,20 @@ async function receiveKey() {
   obtaining.value = false
 }
 watch(cast.isPeerConnected, (on) => { if (on) void receiveKey() })
+
+/** サーバーとの接続が切れたら、自動で一覧に出し直す */
+const RECAST_MS = 3000
+let recastTimer: ReturnType<typeof setTimeout> | null = null
+watch(cast.isConnected, (on) => {
+  if (on || !cast.isSharing.value) return
+  if (recastTimer) clearTimeout(recastTimer)
+  recastTimer = setTimeout(() => {
+    if (!open.value || cast.isConnected.value) return
+    stopCast()
+    void startCast()
+  }, RECAST_MS)
+})
+onUnmounted(() => { if (recastTimer) clearTimeout(recastTimer) })
 watch(cast.remoteStream, (stream) => { if (audio.value) audio.value.srcObject = stream })
 /** 管理者が画面に置いている指 (離す前に切れたら、こちらで離す) */
 let adminFinger: { x: number, y: number } | null = null

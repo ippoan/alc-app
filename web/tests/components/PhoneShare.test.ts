@@ -51,7 +51,7 @@ beforeEach(() => {
     return 'key'
   })
   Object.assign(cast.value, {
-    isSharing: ref(false), isStarting: ref(false), isPeerConnected: ref(false), endedByAdmin: ref(false), error: ref(null), remoteStream: ref(null), isChatOpen: ref(false), sendPhoneInfo: vi.fn(),
+    isSharing: ref(false), isStarting: ref(false), isConnected: ref(true), isPeerConnected: ref(false), endedByAdmin: ref(false), error: ref(null), remoteStream: ref(null), isChatOpen: ref(false), sendPhoneInfo: vi.fn(),
     startSharing: vi.fn(async () => { cast.value.isSharing.value = true }), stopSharing: vi.fn(),
     onPointer: (fn: (p: any) => void) => { cast.pointer = fn; return () => {} },
   })
@@ -184,6 +184,16 @@ describe('PhoneShare — システム管理者へ', () => {
     m.share.phase.value = 'idle'
     await flushPromises()
     expect(cast.value.stopSharing).not.toHaveBeenCalled()
+  })
+
+  it('★ サーバーとの接続が切れたら、開いている間は自動で出し直す', async () => {
+    await opened('idle')
+    vi.useFakeTimers()
+    cast.value.stopSharing.mockImplementation(() => { cast.value.isSharing.value = false })
+    cast.value.isConnected.value = false
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(cast.value.startSharing).toHaveBeenCalledTimes(2)
+    vi.useRealTimers()
   })
 
   it('★ 管理者にボタンを知らせ、表にある id だけを実行し、結果の言葉を返す', async () => {
