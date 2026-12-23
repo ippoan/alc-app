@@ -152,7 +152,7 @@ onMounted(() => {
 })
 
 // --- 運行者サブタブ ---
-type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'cam_mine' | 'inspection' | 'media_test' | 'test_call' | 'face_test'
+type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'cam_mine' | 'inspection' | 'card_register' | 'media_test' | 'test_call' | 'face_test'
 const driverSubTab = ref<DriverSubTab>(
   route.query.tab === 'tenko' ? 'tenko'
   : route.query.tab === 'demo' ? 'demo'
@@ -172,6 +172,8 @@ const driverSubTab = ref<DriverSubTab>(
   : route.query.tab === 'it' ? 'it'
   // 検知器の点検 (点検用の乗務員でアルコールだけ測る)。どの端末でも開ける
   : route.query.tab === 'inspection' ? 'inspection'
+  // IC カードの登録 (免許証と顔で確かめた本人に付ける)。どの端末でも開ける
+  : route.query.tab === 'card_register' ? 'card_register'
   // 顔の登録 (Refs #975。どの端末でも開ける)
   : route.query.tab === 'face_register' ? 'face_register'
   // 指静脈の登録 (Vein Station がつながっていなければ画面がそう案内する)
@@ -217,6 +219,9 @@ const IT_TENKO_TAB: SubTabDef = { key: 'it', label: 'IT点呼' }
 // 検知器の点検 (点検用の乗務員 99999 の名義でアルコールだけを測り、実際に検知させる。検知すると既存の
 // アルコール検知メールが飛ぶ)。**どの端末にも**ハンバーガーへ出す (開発用の端末でも本番の端末でも同じ)。選んでもハンバーガーに留まる
 const INSPECTION_TAB: SubTabDef = { key: 'inspection', label: '点検' }
+
+// IC カードの登録 (免許証 → 顔認証 → カードをかざす)。どの端末にもハンバーガーへ出す。選んでもハンバーガーに留まる
+const CARD_REGISTER_TAB: SubTabDef = { key: 'card_register', label: 'ICカードの登録' }
 
 // 指静脈の道具 (登録・診断・未承認の承認) は席の画面と共通の表 (`VEIN_TOOL_ITEMS`) から出す。
 // 血圧計を使わない端末では血圧測定の画面の下の入口を見つけにくいので、どの端末にもハンバーガーに直接出す
@@ -283,6 +288,7 @@ const menuTabs = computed(() => [
   ...(bpInVisible.value ? [] : [BP_TAB]),
   IT_TENKO_TAB,
   INSPECTION_TAB,
+  CARD_REGISTER_TAB,
   ...VEIN_TOOL_ITEMS,
   ...(hasOwnCamera.value ? [CAM_MINE_TAB] : []),
   ...(devKioskMark.value ? [DEV_RECORDS_TAB, VEIN_TEST_TAB] : []),
@@ -394,7 +400,7 @@ watch(() => [user.value?.id, user.value?.tenant_id, deviceTenantId.value].join()
 // 顔認証の顔データとモデルを先に読んでおく (点呼受付と、運行者の点呼のタブ)。通常点呼で読んだものを遠隔・自動点呼でも使う
 useFacePreload(
   () => activeRole.value === 'tenko_desk' && managerView.value === 'dashboard' ? 'seat'
-    : activeRole.value === 'driver' && ['normal', 'it', 'tenko', 'remote'].includes(driverSubTab.value) ? 'kiosk'
+    : activeRole.value === 'driver' && ['normal', 'it', 'tenko', 'remote', 'card_register'].includes(driverSubTab.value) ? 'kiosk'
       : null,
   () => useKioskScreen().isDeviceBusy.value,
 )
@@ -579,6 +585,8 @@ const employeeNames = ref<Record<string, string>>({})
 useHubTimecardPunch(
   id => employeeNames.value[id] ?? null,
   async (id, name, punchCardId, punchCardKind) => (await normalMeasurement.value?.startForEmployee(id, name, punchCardId, punchCardKind)) ?? false,
+  // 登録のためにかざしたカードを打刻にしない
+  () => activeRole.value === 'driver' && driverSubTab.value === 'card_register',
 )
 
 /**
@@ -816,6 +824,10 @@ function onRoleTabClick(role: RoleTab) {
           <!-- 血圧測定タブ。血圧だけを測る端末はこのタブを start_url に持つ manifest で
                インストールする (Refs ippoan/alc-app-s3#135) -->
           <BloodPressureMeasurement v-if="driverSubTab === 'bp'" class="flex-1 min-h-0" />
+          <!-- IC カードの登録 (免許証と顔で確かめた本人に付ける)。閉じたら通常点呼へ -->
+          <div v-if="driverSubTab === 'card_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
+            <IcCardRegistration close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
+          </div>
           <!-- 顔の登録 (Refs #975)。閉じたら通常点呼へ -->
           <div v-if="driverSubTab === 'face_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
             <FaceRegistration close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />

@@ -50,6 +50,7 @@ const DRIVER_TABS: Record<string, Row> = {
   face_pending: { components: ['FacePendingApproval'], declares: null, reason: '承認の途中' },
   cam_mine: { components: ['KioskCamView'], declares: null, reason: '見ているカメラの映像' },
   inspection: { components: ['AlcoholInspection'], declares: null, reason: '点検の測定の途中' },
+  card_register: { components: ['IcCardRegistration'], declares: null, reason: '登録' },
   media_test: { components: ['MediaDeviceTest'], declares: null, reason: 'マイク・カメラを試している途中' },
   test_call: { components: ['KioskTestCall'], declares: null, reason: '席を呼び出している途中' },
   face_test: { components: ['FaceTestPanel'], declares: null, reason: '顔認証を試している途中' },

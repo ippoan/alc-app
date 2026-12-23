@@ -467,6 +467,33 @@ describe('useHubTimecardPunch (打刻を画面が書くか)', () => {
 
 // オンライン = まずサーバーに持ち主を照会する (Refs ippoan/alc-app#387)。
 // リロードの直後は手元の写しが揃っておらず、直後のタッチが引けなかった。
+describe('useHubTimecardPunch (カードの登録中は止める)', () => {
+  beforeEach(() => {
+    resetMocks()
+    setOnline(true)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('★ paused のあいだは照会も打刻も測定もせず、下りたら受ける', async () => {
+    let paused = true
+    lookupMock.mockResolvedValue({ id: 'emp-1', name: '山田太郎' })
+    const [, app] = withSetup(() => useHubTimecardPunch(resolveName, startIcMock, () => paused))
+    emitEvent('TIMECARD', ['card_id=0A1B2C3D4E5F6071', 'card_kind=felica_idm'])
+    await settle()
+    expect(lookupMock).not.toHaveBeenCalled()
+    expect(punchMock).not.toHaveBeenCalled()
+    expect(startIcMock).not.toHaveBeenCalled()
+
+    paused = false
+    emitEvent('TIMECARD', ['card_id=0A1B2C3D4E5F6071', 'card_kind=felica_idm'])
+    await settle()
+    expect(lookupMock).toHaveBeenCalledTimes(1)
+    app.unmount()
+  })
+})
+
 describe('useHubTimecardPunch (オンライン: まずサーバーに照会する)', () => {
   const CARD = '0A1B2C3D4E5F6071'
   const EVT = [`card_id=${CARD}`, 'card_kind=felica_idm']
