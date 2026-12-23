@@ -218,6 +218,9 @@ onUnmounted(() => {
   void share.stop()
 })
 
+// つながったら、パスワードの入った QR は用が済んでいるので消す
+watch(() => status.value?.wifiConnected, (on) => { if (on) qr.value = '' })
+
 const phaseText = computed(() => ({
   idle: '',
   connecting: 'Chrome の窓で携帯を選んでください',
@@ -226,7 +229,7 @@ const phaseText = computed(() => ({
   live: '',
 }[phase.value]))
 
-watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, phase, keyText, () => record.value?.phone_number], () => {
+watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, phase, keyText, () => status.value?.wifiConnected, () => record.value?.phone_number], () => {
   if (!cast.isChatOpen.value) return
   cast.sendPhoneInfo({
     model: phase.value === 'live' ? model.value : '(まだつながっていません)',
@@ -234,6 +237,7 @@ watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, phase, key
     // つなぐ前は、鍵を渡せたか・いま何を待っているかを管理者にも出す
     hint: error.value || (phase.value === 'live' ? recordError.value || hint.value : phaseText.value || keyText.value),
     ssid: wifiSaved.value ? ssid.value : '',
+    wifiConnected: status.value?.wifiConnected,
     phoneNumber: record.value?.phone_number ?? '',
   })
 })
@@ -427,18 +431,22 @@ function wheel(e: WheelEvent) {
 
             <template v-if="phase === 'live'">
               <p v-if="hint" class="p-2 rounded bg-yellow-50 text-yellow-900" data-testid="phone-share-hint">{{ hint }}</p>
-              <form class="flex flex-col gap-2" autocomplete="off" @submit.prevent="showWifiQr">
-                <div class="flex items-center justify-between">
-                  <p class="font-medium">Wi-Fi <span v-if="wifiSaved" class="font-normal text-gray-500">(この PC に保存済み)</span></p>
-                  <button v-if="wifiSaved" type="button" class="underline text-gray-500" data-testid="phone-wifi-forget" @click="forgetWifi">保存を消す</button>
-                </div>
-                <input v-model="ssid" class="border rounded px-2 py-1.5" placeholder="Wi-Fi の名前" autocomplete="off" data-testid="phone-wifi-ssid">
-                <input v-model="password" type="password" class="border rounded px-2 py-1.5" placeholder="パスワード" autocomplete="new-password" data-testid="phone-wifi-password">
-                <div class="grid grid-cols-2 gap-2">
-                  <button type="submit" class="px-2 py-2 rounded-lg bg-teal-700 text-white disabled:opacity-40" :disabled="!ssid" data-testid="phone-wifi-qr">QR で入れる</button>
-                  <button type="button" class="px-2 py-2 rounded-lg border disabled:opacity-40" :disabled="!password" data-testid="phone-wifi-type" @click="sendPassword">入力欄に打ち込む</button>
-                </div>
-              </form>
+              <!-- つながっていれば閉じておく (押すと開く) -->
+              <details :open="!status?.wifiConnected" data-testid="phone-wifi">
+                <summary class="cursor-pointer font-medium">Wi-Fi<span v-if="status?.wifiConnected" class="font-normal text-teal-700">: 接続済み</span></summary>
+                <form class="mt-2 flex flex-col gap-2" autocomplete="off" @submit.prevent="showWifiQr">
+                  <div v-if="wifiSaved" class="flex items-center justify-between text-gray-500">
+                    <span>この PC に保存済み</span>
+                    <button type="button" class="underline" data-testid="phone-wifi-forget" @click="forgetWifi">保存を消す</button>
+                  </div>
+                  <input v-model="ssid" class="border rounded px-2 py-1.5" placeholder="Wi-Fi の名前" autocomplete="off" data-testid="phone-wifi-ssid">
+                  <input v-model="password" type="password" class="border rounded px-2 py-1.5" placeholder="パスワード" autocomplete="new-password" data-testid="phone-wifi-password">
+                  <div class="grid grid-cols-2 gap-2">
+                    <button type="submit" class="px-2 py-2 rounded-lg bg-teal-700 text-white disabled:opacity-40" :disabled="!ssid" data-testid="phone-wifi-qr">QR で入れる</button>
+                    <button type="button" class="px-2 py-2 rounded-lg border disabled:opacity-40" :disabled="!password" data-testid="phone-wifi-type" @click="sendPassword">入力欄に打ち込む</button>
+                  </div>
+                </form>
+              </details>
               <div v-if="qr" class="flex flex-col items-center gap-1" data-testid="phone-wifi-qr-image">
                 <img :src="qr" alt="Wi-Fi の QR" class="w-56 h-56">
                 <p>携帯のカメラをこの QR に向けてください</p>

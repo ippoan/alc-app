@@ -518,13 +518,16 @@ onUnmounted(() => {
                並びはユーザーが見本で決めたもの (2026-12-23) -->
           <template v-if="phone">
             <div v-if="phone.buttons.length" class="lg:w-64 min-h-0 overflow-y-auto flex flex-col gap-2 text-sm" data-testid="screen-phone-setup">
-              <form class="flex flex-col gap-1" autocomplete="off" @submit.prevent="sendPhoneInput('wifi')">
-                <p class="font-medium">Wi-Fi</p>
-                <input v-model="phoneSsid" :maxlength="PHONE_INPUT_MAX" class="border rounded px-2 py-1" placeholder="Wi-Fi の名前" autocomplete="off" data-testid="screen-phone-ssid">
-                <input v-model="phoneSecret" :maxlength="PHONE_INPUT_MAX" type="password" class="border rounded px-2 py-1" :placeholder="phone.ssid ? 'パスワード (空なら保存済みを使う)' : 'パスワード'" autocomplete="new-password" data-testid="screen-phone-secret">
-                <button type="submit" class="px-2 py-2 rounded-lg bg-teal-700 text-white disabled:opacity-40" :disabled="!phoneSsid.trim()">キオスクに QR を出す</button>
-                <button type="button" class="px-2 py-2 rounded-lg border disabled:opacity-40" :disabled="!phoneSecret" data-testid="screen-phone-type" @click="sendPhoneInput('type')">携帯の入力欄に打ち込む</button>
-              </form>
+              <!-- つながっていれば閉じておく (押すと開く) -->
+              <details :open="!phone.wifiConnected" data-testid="screen-phone-wifi">
+                <summary class="cursor-pointer font-medium">Wi-Fi<span v-if="phone.wifiConnected" class="font-normal text-teal-700">: 接続済み</span></summary>
+                <form class="mt-1 flex flex-col gap-1" autocomplete="off" @submit.prevent="sendPhoneInput('wifi')">
+                  <input v-model="phoneSsid" :maxlength="PHONE_INPUT_MAX" class="border rounded px-2 py-1" placeholder="Wi-Fi の名前" autocomplete="off" data-testid="screen-phone-ssid">
+                  <input v-model="phoneSecret" :maxlength="PHONE_INPUT_MAX" type="password" class="border rounded px-2 py-1" :placeholder="phone.ssid ? 'パスワード (空なら保存済みを使う)' : 'パスワード'" autocomplete="new-password" data-testid="screen-phone-secret">
+                  <button type="submit" class="px-2 py-2 rounded-lg bg-teal-700 text-white disabled:opacity-40" :disabled="!phoneSsid.trim()">キオスクに QR を出す</button>
+                  <button type="button" class="px-2 py-2 rounded-lg border disabled:opacity-40" :disabled="!phoneSecret" data-testid="screen-phone-type" @click="sendPhoneInput('type')">携帯の入力欄に打ち込む</button>
+                </form>
+              </details>
               <p class="font-medium border-t pt-2">カメラ</p>
               <button
                 v-for="b in phoneButtons('camera')"

@@ -133,6 +133,13 @@ describe('PhoneShare', () => {
     await vi.waitFor(() => expect($('phone-wifi-qr-image')).not.toBeNull())
     expect(JSON.parse(localStorage.getItem(PHONE_WIFI_KEY)!)).toEqual({ ssid: 'office', password: 'pw' })
     expect(m.share.openWifiScanner).toHaveBeenCalledOnce()
+    // つながったら QR を消して、欄を閉じる
+    expect(($('phone-wifi') as HTMLDetailsElement).open).toBe(true)
+    m.share.status.value = { managerVersion: '1', redirectSet: true, wifiConnected: true }
+    await flushPromises()
+    expect($('phone-wifi-qr-image')).toBeNull()
+    expect(($('phone-wifi') as HTMLDetailsElement).open).toBe(false)
+    expect($('phone-wifi')!.textContent).toContain('接続済み')
     await press('phone-wifi-forget')
     expect(localStorage.getItem(PHONE_WIFI_KEY)).toBeNull()
   })

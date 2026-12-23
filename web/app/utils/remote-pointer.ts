@@ -44,6 +44,8 @@ export interface PhoneShareInfo {
   hint: string
   /** キオスクに保存してある Wi-Fi の名前 (無ければ空)。パスワードは送らない */
   ssid: string
+  /** 携帯が Wi-Fi につながっているか (前の版のキオスクは送らない = 分からない) */
+  wifiConnected?: boolean
   /** 台帳の電話番号 (未登録・台帳がまだなら空) */
   phoneNumber: string
 }
