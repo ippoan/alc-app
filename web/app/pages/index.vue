@@ -10,7 +10,7 @@ import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { isPhoneRoom } from '~/utils/it-tenko'
 import { LEGACY_IT_TENKO_ROLE, manifestRoleFromSearch, useManifestRoleOverride } from '~/composables/useRoleManifest'
-import { DEVICE_SETTINGS_ITEM, FACE_TEST_ITEM, IT_SERVER_ITEM, MEDIA_TEST_ITEM, TEST_CALL_ITEM, VEIN_PROFILE_ITEM, VEIN_TOOL_ITEMS, type MenuItem } from '~/utils/menu-items'
+import { BIOMETRIC_REGISTER_ITEMS, DEVICE_SETTINGS_ITEM, FACE_TEST_ITEM, flatMenuItems, IT_SERVER_ITEM, MEDIA_TEST_ITEM, PENDING_ITEMS, TEST_CALL_ITEM, VEIN_PROFILE_ITEM, type MenuEntry, type MenuItem } from '~/utils/menu-items'
 
 const config = useRuntimeConfig()
 /** staging (alc-staging) か。staging だけ `stagingTenantId` が入っている */
@@ -205,13 +205,9 @@ const VISIBLE_TABS: readonly SubTabDef[] = [
   { key: 'tenko', label: '自動点呼' },
   { key: 'remote', label: '遠隔点呼' },
 ]
-const MENU_TABS: readonly SubTabDef[] = [
+const DEMO_TABS: readonly SubTabDef[] = [
   { key: 'demo', label: '自動点呼デモ' },
   { key: 'remote_demo', label: '遠隔点呼デモ' },
-  DEVICE_SETTINGS_ITEM,
-  MEDIA_TEST_ITEM,
-  TEST_CALL_ITEM,
-  FACE_TEST_ITEM,
 ]
 
 // IT点呼 (通常点呼の最後に運行管理者と通話し、判定が付いたら完了)。**どの端末にも**ハンバーガーへ
@@ -227,7 +223,7 @@ const CARD_REGISTER_TAB: SubTabDef = { key: 'card_register', label: 'ICカード
 // 携帯の登録 (免許証 → 顔認証 → Chrome から社員アプリへ。携帯をかざして点呼。Refs ippoan/alc-app#1250)
 const PHONE_REGISTER_TAB: SubTabDef = { key: 'phone_register', label: '携帯の登録' }
 
-// 指静脈の道具 (登録・診断・未承認の承認) は席の画面と共通の表 (`VEIN_TOOL_ITEMS`) から出す。
+// 指静脈の道具 (登録・診断・未承認の承認) は席の画面と共通の表 (`menu-items.ts`) から、組に分けて出す。
 // 血圧計を使わない端末では血圧測定の画面の下の入口を見つけにくいので、どの端末にもハンバーガーに直接出す
 // (Vein Station がつながっていなければ各画面がそう案内する)
 // この拠点のカメラ (この PC のカメラ配信の拡張が受け持つカメラを、管理者ログインなしで見る)。
@@ -287,21 +283,27 @@ const bpInVisible = computed(() =>
   showBpUi.value || (driverSubTab.value === 'bp' && bpUiState.value === 'checking'),
 )
 const visibleTabs = computed(() => bpInVisible.value ? [...VISIBLE_TABS, BP_TAB] : VISIBLE_TABS)
-const menuTabs = computed(() => [
-  ...MENU_TABS,
-  ...(bpInVisible.value ? [] : [BP_TAB]),
-  IT_TENKO_TAB,
-  INSPECTION_TAB,
-  CARD_REGISTER_TAB,
-  PHONE_REGISTER_TAB,
-  ...VEIN_TOOL_ITEMS,
-  ...(hasOwnCamera.value ? [CAM_MINE_TAB] : []),
-  ...(devKioskMark.value ? [DEV_RECORDS_TAB, VEIN_TEST_TAB] : []),
-  ...(devKioskMark.value || isStaging ? [TENKO_PREVIEW_TAB, REMOTE_PREVIEW_TAB] : []),
-])
+// 項目が増えて縦に長くなったので、点呼に使う物とデバイス設定のほかは組に分ける
+const menuTabs = computed<MenuEntry<DriverSubTab>[]>(() => {
+  const dev = [
+    ...(devKioskMark.value ? [DEV_RECORDS_TAB, VEIN_TEST_TAB] : []),
+    ...(devKioskMark.value || isStaging ? [TENKO_PREVIEW_TAB, REMOTE_PREVIEW_TAB] : []),
+  ]
+  return [
+    IT_TENKO_TAB,
+    ...(bpInVisible.value ? [] : [BP_TAB]),
+    ...(hasOwnCamera.value ? [CAM_MINE_TAB] : []),
+    { label: '登録', children: [...BIOMETRIC_REGISTER_ITEMS, CARD_REGISTER_TAB, PHONE_REGISTER_TAB] },
+    { label: '承認待ち', children: PENDING_ITEMS },
+    { label: '確認・テスト', children: [INSPECTION_TAB, MEDIA_TEST_ITEM, TEST_CALL_ITEM, FACE_TEST_ITEM, VEIN_PROFILE_ITEM] },
+    { label: 'デモ', children: DEMO_TABS },
+    ...(dev.length ? [{ label: '開発用', children: dev }] : []),
+    DEVICE_SETTINGS_ITEM,
+  ]
+})
 // ハンバーガーのアイコンを点灯するか (= 今選んでいるタブがメニュー側にあるか)。
 // 配列から導出するので、可視側へ移った `bp` を選んでもアイコンは点かない
-const isMenuTabActive = computed(() => menuTabs.value.some(t => t.key === driverSubTab.value))
+const isMenuTabActive = computed(() => flatMenuItems(menuTabs.value).some(t => t.key === driverSubTab.value))
 
 // URL クエリ同期。`?station=bp` (測定台として起動した印) が元々付いていれば引き継ぐ —
 // 落としても測定台の判定自体は変わらないので詰まりはしないが、リロードするたびに
@@ -410,14 +412,18 @@ useFacePreload(
   () => useKioskScreen().isDeviceBusy.value,
 )
 /** 席の画面のメニューの項目。指静脈の道具とデバイス設定は運行者の画面と共通の表から */
-const seatMenuItems = computed<MenuItem<ManagerView>[]>(() => [
+const seatMenuItems = computed<MenuEntry<ManagerView>[]>(() => [
   { key: 'dashboard', label: seatMenuHomeLabel.value },
-  ...(activeRole.value === 'tenko_desk' ? [{ key: 'remote_trial' as const, label: '遠隔点呼の試験' }] : []),
   { key: 'cameras', label: '拠点カメラ' },
+  { label: '登録', children: BIOMETRIC_REGISTER_ITEMS },
+  { label: '承認待ち', children: PENDING_ITEMS },
+  { label: '確認・テスト', children: [
+    ...(activeRole.value === 'tenko_desk' ? [{ key: 'remote_trial' as const, label: '遠隔点呼の試験' }] : []),
+    MEDIA_TEST_ITEM,
+    FACE_TEST_ITEM,
+    VEIN_PROFILE_ITEM,
+  ] },
   DEVICE_SETTINGS_ITEM,
-  MEDIA_TEST_ITEM,
-  FACE_TEST_ITEM,
-  ...VEIN_TOOL_ITEMS,
   IT_SERVER_ITEM,
 ])
 /** 運行管理者のメニューを出す画面 (運行管理者の画面と点呼受付の画面) */

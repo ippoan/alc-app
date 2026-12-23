@@ -1,15 +1,16 @@
 <script setup lang="ts" generic="K extends string">
-import type { MenuItem } from '~/utils/menu-items'
+import type { MenuEntry } from '~/utils/menu-items'
 
 /**
  * 画面右上のハンバーガーメニュー (運行者の画面の縦・横と、運行管理者・点呼受付の席の画面で共通)。
  *
  * 出す項目は呼び手が `items` で選ぶ (共通の項目は `~/utils/menu-items` の表から取る)。
+ * 項目の組 (`MenuGroup`) は1 回押すとその場で開く。開くのは 1 つだけで、メニューを開いたときはいつも全部閉じている。
  * 項目の前後に置く物 (役割の切り替え・QR 登録・ページ更新など、その画面だけの物) は `before` / `after` の slot。
  * 開閉は `v-model:open` (開いた瞬間に何か読み直したい呼び手のため)。外側をクリックすると閉じる
  */
 const props = withDefaults(defineProps<{
-  items: readonly MenuItem<K>[]
+  items: readonly MenuEntry<K>[]
   /** いま開いている項目 (一覧の中で強調する) */
   activeKey?: K | null
   /** アイコンを点灯する (いまメニュー側の画面に居る) */
@@ -36,6 +37,10 @@ function testid(suffix: string): string | undefined {
   return props.testidPrefix ? `${props.testidPrefix}-${suffix.replaceAll('_', '-')}` : undefined
 }
 
+/** 開いている組の名前 */
+const openGroup = ref<string | null>(null)
+watch(open, () => { openGroup.value = null })
+
 function select(key: K) {
   open.value = false
   emit('select', key)
@@ -60,16 +65,32 @@ function select(key: K) {
       :class="panelClass"
     >
       <slot name="before" />
-      <button
-        v-for="item in items"
-        :key="item.key"
-        class="w-full text-left px-4 py-2 text-sm transition-colors"
-        :class="activeKey === item.key ? 'bg-blue-50 text-blue-800 font-medium' : 'text-gray-700 hover:bg-gray-100'"
-        :data-testid="testid(item.key)"
-        @click="select(item.key)"
-      >
-        {{ item.label }}
-      </button>
+      <template v-for="entry in items" :key="entry.label">
+        <button
+          v-if="'children' in entry"
+          class="w-full flex items-center justify-between px-4 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100"
+          :aria-expanded="openGroup === entry.label"
+          data-menu-group
+          @click="openGroup = openGroup === entry.label ? null : entry.label"
+        >
+          <span>{{ entry.label }}</span>
+          <svg class="w-4 h-4 text-gray-400 transition-transform" :class="{ 'rotate-90': openGroup === entry.label }" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+        <template v-if="!('children' in entry) || openGroup === entry.label">
+          <button
+            v-for="item in 'children' in entry ? entry.children : [entry]"
+            :key="item.key"
+            class="w-full text-left py-2 pr-4 text-sm transition-colors"
+            :class="['children' in entry ? 'pl-8 bg-gray-50' : 'pl-4', activeKey === item.key ? 'bg-blue-50 text-blue-800 font-medium' : 'text-gray-700 hover:bg-gray-100']"
+            :data-testid="testid(item.key)"
+            @click="select(item.key)"
+          >
+            {{ item.label }}
+          </button>
+        </template>
+      </template>
       <slot name="after" />
     </div>
   </div>
