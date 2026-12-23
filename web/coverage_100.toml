@@ -759,3 +759,7 @@ branches = true
 [[files]]
 path = "app/composables/usePhoneTenkoSettings.ts"
 branches = true
+
+[[files]]
+path = "app/components/IcCardRegistration.vue"
+branches = true

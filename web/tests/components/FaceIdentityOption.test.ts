@@ -149,6 +149,14 @@ describe('FaceIdentityOption', () => {
     wrapper.unmount()
   })
 
+  it('理由の後に添える次の操作を画面が替えられる (指静脈の無い画面)', async () => {
+    const wrapper = await mountOption({ employee: { ...approved, face_approval_status: 'none' }, failureHint: 'もう一度お試しください' })
+    await wrapper.find('[data-testid="face-identity-start"]').trigger('click')
+    await settle(wrapper)
+    expect(wrapper.find('[data-testid="face-identity-error"]').text()).toBe('テスト太郎さん: 顔データが未登録です。もう一度お試しください')
+    wrapper.unmount()
+  })
+
   it('★ 顔データの同期の途中から active=true を出す。FaceAuth は同期が終わってから出す (Refs ippoan/alc-app#1015)', async () => {
     let release!: () => void
     faceSyncMock.mockImplementation(() => new Promise<void>((resolve) => { release = resolve }))

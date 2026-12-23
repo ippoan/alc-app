@@ -42,6 +42,7 @@ import KioskTestCall from '~/components/KioskTestCall.vue'
 import MediaDeviceTest from '~/components/MediaDeviceTest.vue'
 import ItServerConfig from '~/components/ItServerConfig.vue'
 import FaceTestPanel from '~/components/FaceTestPanel.vue'
+import IcCardRegistration from '~/components/IcCardRegistration.vue'
 import { clearDevDeviceMark, isDevDevice, noteDeviceToken, DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
 import { devDeviceJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
 
@@ -245,9 +246,11 @@ mockNuxtImport('useCamExtension', () => () => ({ status: camExt.status }))
 // (Refs ippoan/alc-app#436)
 const hubPunch = vi.hoisted(() => ({
   startIc: null as null | ((employeeId: string, name: string, punchCardId: string | null) => Promise<boolean>),
+  paused: null as null | (() => boolean),
 }))
 mockNuxtImport('useHubTimecardPunch', original => (...args: Parameters<typeof original>) => {
   hubPunch.startIc = args[1]
+  hubPunch.paused = args[2] ?? null
   return original(...args)
 })
 
@@ -1478,6 +1481,27 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
   it('?tab=face_test で開ける', async () => {
     wrapper = await mountIndex('/?role=driver&tab=face_test')
     expect(wrapper.findComponent(FaceTestPanel).exists()).toBe(true)
+  })
+
+  it('★ ICカードの登録をメニューから開くと、その間だけカードを打刻にしない。閉じると通常点呼に戻る', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    expect(hubPunch.paused!()).toBe(false)
+    await toggleMenu(wrapper)
+    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === 'ICカードの登録')!.trigger('click')
+    await nextTick()
+    const panel = wrapper.findComponent(IcCardRegistration)
+    expect(panel.exists()).toBe(true)
+    expect(hubPunch.paused!()).toBe(true)
+    panel.vm.$emit('close')
+    await nextTick()
+    expect(wrapper.findComponent(IcCardRegistration).exists()).toBe(false)
+    expect(hubPunch.paused!()).toBe(false)
+    expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
+  })
+
+  it('?tab=card_register で開ける', async () => {
+    wrapper = await mountIndex('/?role=driver&tab=card_register')
+    expect(wrapper.findComponent(IcCardRegistration).exists()).toBe(true)
   })
 
   it('★ この拠点のカメラは、拡張に担当カメラがある PC のメニューにだけ出て、選ぶと KioskCamView', async () => {
