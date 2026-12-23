@@ -10,6 +10,10 @@ export default defineVitestConfig({
     // 全体を並列に回したときだけ起き、単体では再現しにくい (Refs #385)。
     // unhandled error を無視する設定ではない: 出力は worker の標準出力へそのまま出る。
     disableConsoleIntercept: true,
+    // Nuxt の起動 (`setupNuxt`) は test-utils の beforeAll で走り、画面全体の変換を待つ。単独でも約 5 秒、
+    // CI の遅い worker では既定の 10 秒を超え、試験が 1 件も始まらずに「Hook timed out」で落ちる。
+    // 試験 1 件ずつの制限 (testTimeout) は変えない
+    hookTimeout: 60_000,
     environment: 'nuxt',
     environmentOptions: {
       nuxt: {
