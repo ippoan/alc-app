@@ -733,6 +733,10 @@ path = "app/composables/useBtDeskFit.ts"
 branches = true
 
 [[files]]
+path = "app/utils/phone-credential.ts"
+branches = true
+
+[[files]]
 path = "app/utils/phone-tenko.ts"
 branches = true
 

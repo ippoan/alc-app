@@ -7,7 +7,7 @@ it('★ アプリで読むように案内するだけで、コードをどこに
   const setPhoneTenkoKey = vi.fn()
   ;(window as any).Android = { setPhoneTenkoKey }
   const w = await mountSuspended(Page, { route: '/phone-tenko-register?c=CODE' })
-  expect(w.text()).toContain('「QR を読む」で、この QR をもう一度読んでください')
+  expect(w.text()).toContain('この QR では登録できなくなりました')
   expect(fetchSpy.mock.calls.filter(c => String(c[0]).includes('employee-phones'))).toEqual([])
   expect(setPhoneTenkoKey).not.toHaveBeenCalled()
   w.unmount()

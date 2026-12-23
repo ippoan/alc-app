@@ -1,23 +1,18 @@
 <script setup lang="ts">
 /**
- * 乗務員 1 人の「携帯で点呼」の携帯: 登録の QR・登録済みの一覧・1 台ずつの削除 (管理者だけ。Refs ippoan/alc-app#1237)。
- * 1 人が何台でも登録できる。QR は 10 分・1 回だけ使える
+ * 乗務員 1 人の「携帯で点呼」の携帯: 登録・登録済みの一覧・1 台ずつの削除 (管理者だけ。Refs ippoan/alc-app#1237)。
+ * 1 人が何台でも登録できる。登録は Chrome から社員アプリへ渡す (`utils/phone-credential.ts`。携帯がこの PC の近くに要る)
  */
-import QRCode from 'qrcode'
 import { createEmployeePhoneCode, deleteEmployeePhone, listEmployeePhones, type ApiEmployeePhone } from '~/utils/api'
-import { phoneTenkoRegisterUrl } from '~/utils/phone-tenko'
+import { canIssuePhoneCredential, issuePhoneCredential } from '~/utils/phone-credential'
 
 const props = defineProps<{ employee: { id: string, name: string } }>()
 const emit = defineEmits<{ close: [] }>()
-
-const QR_LIFETIME_MS = 10 * 60_000
-const QR_POLL_MS = 3000
 
 const phones = ref<ApiEmployeePhone[]>([])
 const loaded = ref(false)
 const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
-let closed = false
 
 const statusOf = (e: unknown) => (e as { status?: number })?.status
 function failure(e: unknown, action: string): string {
@@ -37,56 +32,34 @@ async function load() {
 }
 onMounted(load)
 
-// --- 登録の QR ---
-const qrImage = ref<string | null>(null)
-const qrStarting = ref(false)
-let pollTimer: ReturnType<typeof setTimeout> | undefined
-let limitTimer: ReturnType<typeof setTimeout> | undefined
+// --- 登録 ---
+const canIssue = canIssuePhoneCredential()
+const issuing = ref(false)
+const abort = new AbortController()
 
-function closeQr() {
-  clearTimeout(pollTimer)
-  clearTimeout(limitTimer)
-  qrImage.value = null
-}
-
-async function startQr() {
-  qrStarting.value = true
+async function register() {
+  issuing.value = true
   error.value = notice.value = null
   try {
     // 始める前の一覧。これに無い携帯が増えたら登録できた
-    const known = new Set((await listEmployeePhones(props.employee.id)).map(p => p.id))
+    const known = new Set(phones.value.map(p => p.id))
     const { code } = await createEmployeePhoneCode(props.employee.id)
-    const image = await QRCode.toDataURL(phoneTenkoRegisterUrl(code), { width: 280, margin: 2 })
-    if (closed) return
-    qrImage.value = image
-    pollTimer = setTimeout(() => { void poll(known, image) }, QR_POLL_MS)
-    limitTimer = setTimeout(() => {
-      closeQr()
-      notice.value = '10 分たったので QR を閉じました。登録するときは、もう一度 QR を出してください'
-    }, QR_LIFETIME_MS)
+    const accepted = await issuePhoneCredential(code, abort.signal)
+    await load()
+    const added = phones.value.find(p => !known.has(p.id))
+    if (added) notice.value = `${added.label} を登録しました`
+    // 一覧を読めなかったときは load が理由を出している
+    else if (!error.value) {
+      error.value = accepted
+        ? '携帯は受け取りましたが、登録を確かめられません。この画面を開き直して、一覧を見てください'
+        : '登録できませんでした。携帯をこの PC のそばに置き、両方の Bluetooth をオンにして、もう一度押してください'
+    }
   }
-  catch (e) { error.value = statusOf(e) === 404 ? '在籍していない人の携帯は登録できません' : failure(e, 'QR を出せませんでした') }
-  finally { qrStarting.value = false }
+  catch (e) { error.value = statusOf(e) === 404 ? '在籍していない人の携帯は登録できません' : failure(e, '登録を始められませんでした') }
+  finally { issuing.value = false }
 }
 
-async function poll(known: Set<string>, image: string) {
-  const now = await listEmployeePhones(props.employee.id).catch(() => null)
-  // 待っている間に閉じた・出し直した
-  if (qrImage.value !== image) return
-  const added = now?.find(p => !known.has(p.id))
-  if (now && added) {
-    closeQr()
-    phones.value = now
-    notice.value = `${added.label} を登録しました`
-    return
-  }
-  pollTimer = setTimeout(() => { void poll(known, image) }, QR_POLL_MS)
-}
-
-onUnmounted(() => {
-  closed = true
-  closeQr()
-})
+onUnmounted(() => abort.abort())
 
 // --- 削除 ---
 const confirmingId = ref<string | null>(null)
@@ -141,19 +114,16 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString('ja-JP', { year
       </section>
 
       <section class="space-y-2">
-        <button v-if="!qrImage" data-testid="employee-phones-qr-start" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white disabled:opacity-50" :disabled="qrStarting" @click="startQr">
-          {{ qrStarting ? 'QR を作っています...' : '携帯を登録する QR を出す' }}
+        <button data-testid="employee-phones-register" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white disabled:opacity-50" :disabled="!loaded || !canIssue || issuing" @click="register">
+          {{ issuing ? 'Chrome の画面で進めてください...' : '携帯を登録する' }}
         </button>
-        <div v-else data-testid="employee-phones-qr" class="rounded-lg border border-blue-200 bg-blue-50 p-4 space-y-3">
-          <img :src="qrImage" alt="本人の携帯で読む QR" class="w-56 h-56 mx-auto">
-          <ol class="list-decimal pl-5 space-y-1">
-            <li>{{ employee.name }} さん本人の携帯 (Android 12 以上) で、アプリ「アルコールチェッカー」を開く</li>
-            <li>運行者 → ☰ →「QR を読む」で、この QR を読む</li>
-            <li>「付近のデバイス」の許可を求められたら、許可を押す</li>
-          </ol>
-          <p class="font-medium text-amber-800">この QR は 10 分間、1 回だけ使えます。本人以外には見せないでください</p>
-          <button data-testid="employee-phones-qr-close" class="px-3 py-1 rounded border border-gray-300 bg-white" @click="closeQr">QR を閉じる</button>
-        </div>
+        <p v-if="!canIssue" data-testid="employee-phones-unsupported" class="text-amber-800">この PC の Chrome では登録できません。Chrome を最新にしてください</p>
+        <ol v-else class="list-decimal pl-5 space-y-1">
+          <li>{{ employee.name }} さん本人の携帯に「社員アプリ」を入れ、一度開いておく</li>
+          <li>携帯とこの PC の Bluetooth をオンにして、携帯をこの PC のそばに置く</li>
+          <li>「携帯を登録する」を押し、Chrome が出した QR を携帯のカメラで読む</li>
+          <li>携帯で「社員アプリ」を選ぶ</li>
+        </ol>
       </section>
 
       <p v-if="notice" data-testid="employee-phones-notice" class="text-green-700">{{ notice }}</p>

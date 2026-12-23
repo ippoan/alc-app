@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   PHONE_TENKO_EXTENSION_MESSAGE, PHONE_TENKO_STORAGE_KEY, fetchPhoneTenkoStatus, loadPhoneTenkoSettings, parsePhoneTenkoQr,
-  phoneTenkoBridge, phoneTenkoDeskMin, phoneTenkoReason, phoneTenkoRegisterUrl, readPhoneTenkoState, savePhoneTenkoSettings,
+  phoneTenkoBridge, phoneTenkoDeskMin, phoneTenkoReason, readPhoneTenkoState, savePhoneTenkoSettings,
   toPcClock, verifyPhoneAnswers, type PhoneAnswer,
 } from '~/utils/phone-tenko'
 
@@ -41,7 +41,7 @@ describe('設定', () => {
 
 describe('登録の QR', () => {
   it('★ 出した QR だけを見分ける', () => {
-    expect(parsePhoneTenkoQr(phoneTenkoRegisterUrl('a+/b='))).toEqual({ code: 'a+/b=' })
+    expect(parsePhoneTenkoQr('https://alc.ippoan.org/phone-tenko-register?c=a%2B%2Fb%3D')).toEqual({ code: 'a+/b=' })
     expect(parsePhoneTenkoQr('https://alc.ippoan.org/phone-tenko-register')).toEqual({ code: '' })
     for (const other of ['CODE', 'https://example.com/phone-tenko-register?c=x', 'https://alc.ippoan.org/device-claim?token=x']) expect(parsePhoneTenkoQr(other)).toBeNull()
   })
