@@ -47,10 +47,6 @@ export function phoneTenkoDeskMin({ enabled, deskMin }: PhoneTenkoSettings): num
 const REGISTER_ORIGIN = 'https://alc.ippoan.org'
 const REGISTER_PATH = '/phone-tenko-register'
 
-export function phoneTenkoRegisterUrl(code: string): string {
-  return `${REGISTER_ORIGIN}${REGISTER_PATH}?c=${encodeURIComponent(code)}`
-}
-
 /** 読んだ QR が登録用ならコード (`code` が空 = 登録用だが中身が無い)。登録用でなければ null */
 export function parsePhoneTenkoQr(value: string): { code: string } | null {
   let url: URL
