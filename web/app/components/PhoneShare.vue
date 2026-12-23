@@ -343,11 +343,16 @@ function wheel(e: WheelEvent) {
   <div v-if="shown">
     <button
       type="button"
-      class="px-3 py-1.5 rounded-full bg-teal-700 text-white text-xs font-medium shadow hover:bg-teal-800"
+      class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-0 sm:w-48 sm:h-8 rounded-full shadow bg-teal-700 text-white text-xs font-medium hover:bg-teal-800 transition-colors"
+      aria-label="スマホの画面を共有"
+      title="スマホの画面を共有"
       data-testid="phone-share-open"
       @click="openGuide"
     >
-      スマホの画面を共有
+      <svg class="w-5 h-5 sm:w-3.5 sm:h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+      </svg>
+      <span class="hidden sm:inline">スマホの画面を共有</span>
     </button>
     <Teleport to="body">
       <div v-if="open" class="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-3" data-testid="phone-share">
