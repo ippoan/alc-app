@@ -10,6 +10,6 @@ onMounted(() => window.history.replaceState(window.history.state, '', window.loc
 
 <template>
   <main class="min-h-screen bg-gray-50 p-6">
-    <p class="max-w-md mx-auto text-gray-700">この QR では登録できなくなりました。システム管理者に、乗務員の一覧の「携帯を登録する」から登録してもらってください</p>
+    <p class="max-w-md mx-auto text-gray-700">この QR では登録できなくなりました。キオスクのメニュー「携帯の登録」から登録してください</p>
   </main>
 </template>

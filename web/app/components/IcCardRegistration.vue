@@ -1,32 +1,41 @@
 <script setup lang="ts">
 /**
- * ハンバーガーの「ICカードの登録」。運行者が自分の IC カード (社員証など) を、ログインなしでキオスクから登録する。
+ * ハンバーガーの「ICカードの登録」と「携帯の登録」(`kind`)。運行者が自分の IC カード (社員証など) か携帯を、
+ * ログインなしでキオスクから登録する。
  *
- * **免許証をかざす → 顔認証 (1:1) → IC カードをかざす → 登録** の順。登録先は免許証と顔で確かめた本人だけで、
+ * **免許証をかざす → 顔認証 (1:1) → IC カードをかざす (携帯は Chrome から社員アプリへ渡す) → 登録** の順。登録先は免許証と顔で確かめた本人だけで、
  * 人を選ぶ欄は無い (別の人に付けられない)。社員番号での特定・指静脈・顔認証の省略も用意しない。
  *
  * IC カードの受け口は 2 つ: USB の機体の `EVT TIMECARD` (`useUsbHub().nfc`) と、NFC ブリッジの素の読み取り (`NfcStatus`)。
  * この画面を出している間は、かざしたカードを打刻にしない (`pages/index.vue` が `useHubTimecardPunch` を止める)。
  * **カードの番号は画面にもログにも出さない。**
+ *
+ * 携帯 (Refs ippoan/alc-app#1250) は `utils/phone-credential.ts`。Chrome の QR を本人の携帯で読み、携帯がこの PC の近くに
+ * あることを Chrome が Bluetooth で確かめる。Chrome の画面はボタンを押した直後にしか出せない
  */
 import type { ApiEmployee, FaceAuthResult, NfcReadEvent, NfcReadSource } from '~/types'
-import { createTimecardCard, getEmployeeByNfcId, lookupEmployeeByCard } from '~/utils/api'
+import { createEmployeePhoneCode, createTimecardCard, getEmployeeByNfcId, lookupEmployeeByCard } from '~/utils/api'
 import { checkFaceApproval } from '~/utils/face-approval'
 import { employeeLookupFailureMessage, employeeNotFoundByNfc, failureStatus } from '~/utils/employee-lookup-messages'
 import { useStepLog } from '~/utils/page-log'
+import { canIssuePhoneCredential, issuePhoneCredential } from '~/utils/phone-credential'
 import { cardEventLookupId } from '~/composables/useAlarmDevice'
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   /** 閉じるボタンの文言 (開いた画面に戻る) */
   closeLabel?: string
-}>(), { closeLabel: '通常点呼に戻る' })
+  /** 登録する物 */
+  kind?: 'card' | 'phone'
+}>(), { closeLabel: '通常点呼に戻る', kind: 'card' })
 const emit = defineEmits<{ close: [] }>()
 
-/** 顔認証の後、IC カードを待つ上限。離れた後に次の人のカードが前の人に付かないように最初へ戻す */
+/** Chrome の画面で携帯を待つ上限 */
+const PHONE_WAIT_MS = 180_000
+/** 顔認証の後、IC カード (携帯はボタン) を待つ上限。離れた後に次の人のカードが前の人に付かないように最初へ戻す */
 const CARD_WAIT_MS = 60_000
 
 const step = ref<'license' | 'face' | 'card' | 'done'>('license')
-useStepLog('card_register', step)
+useStepLog(props.kind === 'phone' ? 'phone_register' : 'card_register', step)
 
 const employee = ref<ApiEmployee | null>(null)
 const busy = ref(false)
@@ -74,7 +83,42 @@ async function onLicenseStepRead(nfcId: string, _expiry?: Date, _source?: NfcRea
 function onFaceVerified(_result: FaceAuthResult) {
   error.value = null
   step.value = 'card'
+  waitForTouch()
+}
+
+function waitForTouch() {
   cardTimer = setTimeout(() => reset('時間が過ぎたので最初に戻りました。もう一度、免許証からやり直してください'), CARD_WAIT_MS)
+}
+
+// --- 携帯 ---
+const canIssue = canIssuePhoneCredential()
+let issuing: AbortController | null = null
+
+async function registerPhone() {
+  clearTimeout(cardTimer)
+  busy.value = true
+  error.value = null
+  const current = issuing = new AbortController()
+  const limit = setTimeout(() => current.abort(), PHONE_WAIT_MS)
+  try {
+    const { code } = await createEmployeePhoneCode(employee.value!.id)
+    if (await issuePhoneCredential(code, current.signal)) {
+      step.value = 'done'
+      return
+    }
+    error.value = '登録できませんでした。携帯をこの PC のそばに置き、携帯の Bluetooth をオンにして、もう一度押してください'
+  }
+  catch (e) {
+    error.value = failureStatus(e) === 404
+      ? '在籍していない人の携帯は登録できません'
+      : '登録を始められませんでした。通信を確かめて、もう一度押してください'
+  }
+  finally {
+    clearTimeout(limit)
+    busy.value = false
+    // 閉じた後に、最初へ戻す待ちを始めない
+    if (step.value === 'card' && issuing) waitForTouch()
+  }
 }
 
 /** 409 のとき、カードの持ち主が本人かを確かめる (ほかの人の名前は出さない) */
@@ -88,7 +132,7 @@ async function isMine(cardId: string, employeeId: string): Promise<boolean> {
 }
 
 async function registerCard(cardId: string) {
-  if (step.value !== 'card' || busy.value) return
+  if (props.kind !== 'card' || step.value !== 'card' || busy.value) return
   const employeeId = employee.value!.id
   clearTimeout(cardTimer)
   busy.value = true
@@ -132,12 +176,14 @@ const offCard = useUsbHub().nfc.onEvent((name, args) => {
 onUnmounted(() => {
   offCard()
   clearTimeout(cardTimer)
+  issuing?.abort()
+  issuing = null
 })
 </script>
 
 <template>
   <div class="bg-white rounded-2xl p-4 shadow-sm" data-testid="ic-card-registration">
-    <h2 class="text-lg font-semibold text-gray-700 mb-2">ICカードの登録</h2>
+    <h2 class="text-lg font-semibold text-gray-700 mb-2">{{ kind === 'phone' ? '携帯の登録' : 'ICカードの登録' }}</h2>
     <p v-if="employee" data-testid="ic-card-name" class="text-lg font-bold text-gray-900 mb-2">{{ employee.name }}さん</p>
 
     <!-- 1: 免許証 -->
@@ -160,6 +206,25 @@ onUnmounted(() => {
       @back="reset()"
     />
 
+    <!-- 3: 携帯 -->
+    <div v-else-if="step === 'card' && kind === 'phone'" data-testid="phone-register">
+      <ol class="mb-3 list-decimal pl-5 space-y-1 text-gray-700">
+        <li>携帯の Bluetooth をオンにして、この PC のそばに置く</li>
+        <li>下のボタンを押す。QR が出る</li>
+        <li>携帯で「社員アプリ」を開き、「登録用カメラ起動」で読む</li>
+        <li>携帯で「社員アプリ」を選ぶ</li>
+      </ol>
+      <button
+        data-testid="phone-register-start"
+        :disabled="busy || !canIssue"
+        class="w-full px-4 py-4 bg-blue-600 text-white rounded-xl text-lg font-bold hover:bg-blue-700 disabled:opacity-50 transition-colors"
+        @click="registerPhone"
+      >
+        {{ busy ? '携帯を待っています...' : '携帯を登録する' }}
+      </button>
+      <p v-if="!canIssue" data-testid="phone-register-unsupported" class="mt-2 text-sm text-red-600">この PC の Chrome では登録できません。Chrome を最新にしてください</p>
+    </div>
+
     <!-- 3: IC カード -->
     <div v-else-if="step === 'card'" data-testid="ic-card-touch">
       <p class="mb-3 text-xl font-bold text-gray-900">登録する IC カードをタッチしてください</p>
@@ -170,7 +235,7 @@ onUnmounted(() => {
     <!-- 4: 登録できた -->
     <div v-else data-testid="ic-card-done" class="text-center">
       <p class="text-green-700 font-medium">
-        {{ alreadyMine ? 'このカードはすでに登録されています' : 'ICカードを登録しました' }}
+        {{ alreadyMine ? 'このカードはすでに登録されています' : kind === 'phone' ? '携帯を登録しました' : 'ICカードを登録しました' }}
       </p>
       <button
         data-testid="ic-card-next"

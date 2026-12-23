@@ -1,10 +1,9 @@
 <script setup lang="ts">
 /**
- * 乗務員 1 人の「携帯で点呼」の携帯: 登録・登録済みの一覧・1 台ずつの削除 (管理者だけ。Refs ippoan/alc-app#1237)。
- * 1 人が何台でも登録できる。登録は Chrome から社員アプリへ渡す (`utils/phone-credential.ts`。携帯がこの PC の近くに要る)
+ * 乗務員 1 人の「携帯で点呼」の携帯: 登録済みの一覧・1 台ずつの削除 (管理者だけ。Refs ippoan/alc-app#1237)。
+ * 1 人が何台でも登録できる。登録は本人がキオスクでする (`IcCardRegistration.vue`)
  */
-import { createEmployeePhoneCode, deleteEmployeePhone, listEmployeePhones, type ApiEmployeePhone } from '~/utils/api'
-import { canIssuePhoneCredential, issuePhoneCredential } from '~/utils/phone-credential'
+import { deleteEmployeePhone, listEmployeePhones, type ApiEmployeePhone } from '~/utils/api'
 
 const props = defineProps<{ employee: { id: string, name: string } }>()
 const emit = defineEmits<{ close: [] }>()
@@ -31,35 +30,6 @@ async function load() {
   catch (e) { error.value = failure(e, '登録済みの携帯を読めませんでした') }
 }
 onMounted(load)
-
-// --- 登録 ---
-const canIssue = canIssuePhoneCredential()
-const issuing = ref(false)
-const abort = new AbortController()
-
-async function register() {
-  issuing.value = true
-  error.value = notice.value = null
-  try {
-    // 始める前の一覧。これに無い携帯が増えたら登録できた
-    const known = new Set(phones.value.map(p => p.id))
-    const { code } = await createEmployeePhoneCode(props.employee.id)
-    const accepted = await issuePhoneCredential(code, abort.signal)
-    await load()
-    const added = phones.value.find(p => !known.has(p.id))
-    if (added) notice.value = `${added.label} を登録しました`
-    // 一覧を読めなかったときは load が理由を出している
-    else if (!error.value) {
-      error.value = accepted
-        ? '携帯は受け取りましたが、登録を確かめられません。この画面を開き直して、一覧を見てください'
-        : '登録できませんでした。携帯をこの PC のそばに置き、両方の Bluetooth をオンにして、もう一度押してください'
-    }
-  }
-  catch (e) { error.value = statusOf(e) === 404 ? '在籍していない人の携帯は登録できません' : failure(e, '登録を始められませんでした') }
-  finally { issuing.value = false }
-}
-
-onUnmounted(() => abort.abort())
 
 // --- 削除 ---
 const confirmingId = ref<string | null>(null)
@@ -113,18 +83,7 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString('ja-JP', { year
         </ul>
       </section>
 
-      <section class="space-y-2">
-        <button data-testid="employee-phones-register" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white disabled:opacity-50" :disabled="!loaded || !canIssue || issuing" @click="register">
-          {{ issuing ? 'Chrome の画面で進めてください...' : '携帯を登録する' }}
-        </button>
-        <p v-if="!canIssue" data-testid="employee-phones-unsupported" class="text-amber-800">この PC の Chrome では登録できません。Chrome を最新にしてください</p>
-        <ol v-else class="list-decimal pl-5 space-y-1">
-          <li>{{ employee.name }} さん本人の携帯に「社員アプリ」を入れ、一度開いておく</li>
-          <li>携帯とこの PC の Bluetooth をオンにして、携帯をこの PC のそばに置く</li>
-          <li>「携帯を登録する」を押し、Chrome が出した QR を携帯のカメラで読む</li>
-          <li>携帯で「社員アプリ」を選ぶ</li>
-        </ol>
-      </section>
+      <p data-testid="employee-phones-guide" class="text-gray-600">登録は、本人がキオスクのメニュー「携帯の登録」からします (免許証 → 顔認証 → 携帯)</p>
 
       <p v-if="notice" data-testid="employee-phones-notice" class="text-green-700">{{ notice }}</p>
       <p v-if="error" data-testid="employee-phones-error" class="text-red-600">{{ error }}</p>
