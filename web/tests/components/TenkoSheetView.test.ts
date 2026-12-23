@@ -1394,7 +1394,7 @@ describe('TenkoSheetView', () => {
       await click('sheet-check')
       expect(h.logs.mock.calls).toEqual([['56', '2026-12-01'], ['56', '2026-11-30']])
       expect(kindsOf()).toEqual(['a pre 自動', 'h mid', 'p post 自動', 'b ', 'q '])
-      expect(texts('sheet-auto-count')).toEqual(['付いた印 2 件'])
+      expect(texts('sheet-sort-note')).toEqual(['自動の印 2 件'])
       expect(texts('sheet-row-vehicle-driver')).toEqual(['架空 太郎'])
       expect(autoSaves()).toEqual([
         ['p', { started_at: calls[3]!.started_at, tenko_kinds: ['post'], tenko_auto: true }],
@@ -1512,7 +1512,10 @@ describe('TenkoSheetView', () => {
       }
       await toggle(true)
       expect([localStorage.getItem('tenko-sheet-auto-kinds'), kindsOf()]).toEqual(['1', ['a pre 自動', 's post 自動']])
+      expect([all('sheet-auto-again').length, texts('sheet-sort-note')]).toEqual([1, ['自動の印 2 件']])
       await toggle(false)
+      // 切れていることを出し、「もう一度振り分ける」は出さない
+      expect([all('sheet-auto-again').length, texts('sheet-sort-note')]).toEqual([0, ['自動の振り分けは切れています (上の設定)']])
       expect([localStorage.getItem('tenko-sheet-auto-kinds'), kindsOf()]).toEqual(['0', ['s post 自動', 'a ']])
     })
 
@@ -1587,7 +1590,7 @@ describe('TenkoSheetView', () => {
       await click('sheet-prev')
       done([])
       await flushPromises()
-      expect(all('sheet-sort-note')).toHaveLength(0)
+      expect(texts('sheet-sort-note')).toEqual(['自動の印 0 件'])
     })
 
     it('★ 2 マンの 2 人目 (車両が分からない) は、日報が出るまで振り分けず、出たらその車の行に入れて振り分ける', async () => {

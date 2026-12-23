@@ -1006,6 +1006,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
             </select>
           </label>
           <label class="flex items-center gap-1"><input type="checkbox" :checked="managerSetting.on" :disabled="!!busy" data-testid="sheet-manager-on" @change="saveSetting({ on: ($event.target as HTMLInputElement).checked })">点呼者を入れる</label>
+          <label class="flex items-center gap-1" title="電話と旧検知機の測定に、車の動きから始業・中間・終業を付けます"><input type="checkbox" :checked="autoOn" :disabled="!!busy" data-testid="sheet-auto" @change="setAuto(($event.target as HTMLInputElement).checked)">自動で振り分ける</label>
           <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50" data-testid="sheet-manager-roster-open" @click="showRoster = true">勤務割</button>
           <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50" data-testid="sheet-manager-short-open" @click="showShortNames = true">運行管理者の略称</button>
           <button class="px-4 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50" :disabled="!!busy || !sources.length" data-testid="sheet-download" @click="check({ download: true })">照合してダウンロード</button>
@@ -1076,25 +1077,24 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
             :aria-pressed="othersShown" :disabled="!!busy" title="他営業所の電話・測定だけを出します" data-testid="sheet-others-tab" @click="showOthers = true"
           >他 ({{ others.length }}){{ othersCount ? ` 要確認 ${othersCount} 件` : '' }}</button>
         </template>
-        <span v-if="sortNote && autoOn" class="ml-auto text-gray-700" role="status" data-testid="sheet-sort-note">{{ sortNote }}</span>
-        <button v-if="autoOn" type="button" :class="{ 'ml-auto': !sortNote }" class="rounded border bg-white px-3 py-1 hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy || reloadingLogs" title="車の動きを読み直して、「要確認」と自動の印を付け直します。手で付けた印は変えません" data-testid="sheet-auto-again" @click="sortAgain">{{ reloadingLogs ? '読み直しています…' : 'もう一度振り分ける' }}</button>
-        <div :class="{ 'ml-auto': !autoOn }">
-          <TipsBox title="自動で振り分ける" since="2026-12-23" align="right">
-            <label class="flex items-center gap-1 rounded border bg-white px-3 py-1"><input type="checkbox" :checked="autoOn" data-testid="sheet-auto" @change="setAuto(($event.target as HTMLInputElement).checked)">自動で振り分ける<span v-if="autoOn" class="text-xs text-gray-500" data-testid="sheet-auto-count">付いた印 {{ autoCount }} 件</span></label>
-            <template #tips>
-              <p>手で印を付けていない電話と旧検知機の測定に、車の動きから印を付けて保存します。ダウンロードする Excel に、手で付けた印と同じように時刻・場所などが入ります。</p>
-              <ul>
-                <li><b>始業</b>: 休息・運行外から、運転を始める前</li>
-                <li><b>中間</b>: 運転・積み・降しの間と、その途中の停車・休憩 (電話だけ)。検知器で始業を取った後、出発前にかけた電話も中間です</li>
-                <li><b>終業</b>: 運行が終わって、休息・運行外に入る前と後</li>
-                <li>始業と終業は、1 つの運行に 1 人 1 つだけ付けます (2 マンは 2 人とも)。</li>
-                <li>自動の印は<b>点線と「自動」</b>、手で付けた印は<b>青の塗りつぶし</b>です。自動の印を押すと、手で付けた印になります。</li>
-                <li>点呼でない電話は「×」を押すと外れます。</li>
-                <li>決められなかった物は振り分けず、「印なし」に<b>黄色の「要確認」</b>で出します。車両と結び付かない旧検知機の測定 (事務員など) は対象外です。</li>
-              </ul>
-            </template>
-          </TipsBox>
-        </div>
+        <!-- 件数は押せない文字。入・切は間違えて押さないよう、上の設定に置く -->
+        <span class="ml-auto text-gray-700" role="status" data-testid="sheet-sort-note">{{ !autoOn ? '自動の振り分けは切れています (上の設定)' : sortNote || `自動の印 ${autoCount} 件` }}</span>
+        <TipsBox v-if="autoOn" title="自動で振り分ける" since="2026-12-23" align="right">
+          <button type="button" class="rounded border border-blue-600 bg-white px-3 py-1 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="!!busy || reloadingLogs" data-testid="sheet-auto-again" @click="sortAgain">{{ reloadingLogs ? '読み直しています…' : 'もう一度振り分ける' }}</button>
+          <template #tips>
+            <p>押すと、車の動きを読み直して付け直します。手で付けた印は変えません。</p>
+            <p>手で印を付けていない電話と旧検知機の測定に、車の動きから印を付けて保存します。ダウンロードする Excel に、手で付けた印と同じように時刻・場所などが入ります。</p>
+            <ul>
+              <li><b>始業</b>: 休息・運行外から、運転を始める前</li>
+              <li><b>中間</b>: 運転・積み・降しの間と、その途中の停車・休憩 (電話だけ)。検知器で始業を取った後、出発前にかけた電話も中間です</li>
+              <li><b>終業</b>: 運行が終わって、休息・運行外に入る前と後</li>
+              <li>始業と終業は、1 つの運行に 1 人 1 つだけ付けます (2 マンは 2 人とも)。</li>
+              <li>自動の印は<b>点線と「自動」</b>、手で付けた印は<b>青の塗りつぶし</b>です。自動の印を押すと、手で付けた印になります。</li>
+              <li>点呼でない電話は「×」を押すと外れます。</li>
+              <li>決められなかった物は振り分けず、「印なし」に<b>黄色の「要確認」</b>で出します。車両と結び付かない旧検知機の測定 (事務員など) は対象外です。</li>
+            </ul>
+          </template>
+        </TipsBox>
         <button type="button" class="rounded border bg-white px-3 py-1 hover:bg-gray-50 disabled:opacity-50" :disabled="!!busy || reloadingLogs" title="この PC に置いた動態を使わずに、この日の全部の車の動態をサーバーから読み直します" data-testid="sheet-logs-reload" @click="reloadAllLogs">{{ reloadingLogs ? '動態を読み直しています…' : '動態を全部読み直す' }}</button>
         <button type="button" class="rounded border bg-white px-3 py-1 hover:bg-gray-50" data-testid="sheet-graph-toggle" @click="toggleGraph">{{ graphHidden ? 'グラフを出す' : 'グラフを消す' }}</button>
       </div>
