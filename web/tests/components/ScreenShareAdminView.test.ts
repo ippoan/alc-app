@@ -1,3 +1,4 @@
+import { PHONE_GUIDE } from '~/utils/phone-share'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
@@ -838,6 +839,21 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
     expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'click', x: 0.25, y: 0 })
     await video.trigger('mouseleave')
     expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'hide' })
+    w.unmount()
+  })
+
+  it('★ 携帯がつながるまでは、キオスクと同じ手順と、鍵を渡せたかを出す', async () => {
+    const { w } = await viewingVideo()
+    phoneInfoRef.value = { model: '(まだつながっていません)', hint: '鍵を受け取りました (15:20 まで使えます)', ssid: '', phoneNumber: '', buttons: [] }
+    await nextTick()
+    const guide = w.find('[data-testid="screen-phone-guide"]').text()
+    for (const g of PHONE_GUIDE) expect(guide).toContain(g.title)
+    expect(w.find('[data-testid="screen-phone-hint"]').text()).toContain('鍵を受け取りました')
+    expect(w.find('[data-testid="screen-phone-setup"]').exists()).toBe(false)
+    phoneInfoRef.value = { ...phoneInfoRef.value as object, buttons: [{ id: 'back', label: '戻る', group: 'nav' }] }
+    await nextTick()
+    expect(w.find('[data-testid="screen-phone-guide"]').exists()).toBe(false)
+    phoneInfoRef.value = null
     w.unmount()
   })
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import QRCode from 'qrcode'
 import { canSendScreenshot } from '~/utils/device-screenshot'
-import { CAMERA_STEP, PHONE_STEPS, loadPhoneWifi, phoneEventText, phoneNumberDigits, phoneShotName, savePhoneWifi, wifiQrText, type PhoneStep } from '~/utils/phone-share'
+import { CAMERA_STEP, PHONE_GUIDE, PHONE_STEPS, loadPhoneWifi, phoneEventText, phoneNumberDigits, phoneShotName, savePhoneWifi, wifiQrText, type PhoneStep } from '~/utils/phone-share'
 import { getShareKey } from '~/composables/useShareKeyResponder'
 import { createPointerSender, type PhoneInputId } from '~/utils/remote-pointer'
 import { DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
@@ -163,16 +163,6 @@ const buttons = computed(() => phase.value !== 'live' ? [] : [
   ...PHONE_STEPS.map(s => ({ id: s.id, group: 'tool' as const, label: s.label, run: () => step(s) })),
   { id: 'finish', group: 'end' as const, label: 'USB デバッグをオフにして終わる', run: () => share.finish() },
 ])
-watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, phase, () => record.value?.phone_number], () => {
-  if (!cast.isChatOpen.value) return
-  cast.sendPhoneInfo({
-    model: phase.value === 'live' ? model.value : '(まだつながっていません)',
-    buttons: buttons.value.map(({ id, label, group }) => ({ id, label, group })),
-    hint: error.value || recordError.value || hint.value,
-    ssid: wifiSaved.value ? ssid.value : '',
-    phoneNumber: record.value?.phone_number ?? '',
-  })
-})
 
 const castText = computed(() => {
   if (castError.value || cast.error.value) return castError.value || cast.error.value
@@ -217,23 +207,6 @@ const keyText = computed(() => {
   return keyProblem.value || (obtaining.value ? '鍵を受け取っています' : '管理者を待っています')
 })
 
-/** 2 枚目の手順 */
-const GUIDE = [
-  { title: '指静脈の機体の USB を抜く', lines: ['終わったら、元の口に差し直してください'] },
-  { title: '空いた口に携帯を差す', lines: ['データ通信できる USB ケーブルを使います (充電専用では映りません)'] },
-  {
-    title: '携帯の USB デバッグをオンにする',
-    lines: [
-      '設定 → システム → 端末情報 →「ビルド番号」を 7 回押す',
-      '設定 → システム → 開発者向けオプション →「USB デバッグ」をオンにする',
-      '前に済ませた携帯でも、終わるときにオフにしているので、もう一度オンにします',
-    ],
-  },
-  {
-    title: '下の「携帯につなぐ」を押す',
-    lines: ['出てきた窓で携帯を選んで「接続」を押す', '携帯に「USB デバッグを許可しますか？」が出たら「許可」を押す'],
-  },
-]
 onMounted(() => {
   refresh()
   readWifi()
@@ -252,6 +225,18 @@ const phaseText = computed(() => ({
   starting: '携帯の画面を映しています...',
   live: '',
 }[phase.value]))
+
+watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, phase, keyText, () => record.value?.phone_number], () => {
+  if (!cast.isChatOpen.value) return
+  cast.sendPhoneInfo({
+    model: phase.value === 'live' ? model.value : '(まだつながっていません)',
+    buttons: buttons.value.map(({ id, label, group }) => ({ id, label, group })),
+    // つなぐ前は、鍵を渡せたか・いま何を待っているかを管理者にも出す
+    hint: error.value || (phase.value === 'live' ? recordError.value || hint.value : phaseText.value || keyText.value),
+    ssid: wifiSaved.value ? ssid.value : '',
+    phoneNumber: record.value?.phone_number ?? '',
+  })
+})
 
 async function close() {
   open.value = false
@@ -384,7 +369,7 @@ function wheel(e: WheelEvent) {
           <div v-else data-testid="phone-share-steps">
             <p v-if="keyText" class="mt-4 p-3 rounded bg-green-50 text-green-800 font-medium" data-testid="phone-share-key">{{ keyText }}</p>
             <ol class="mt-4 space-y-4">
-              <li v-for="(g, n) in GUIDE" :key="g.title" class="flex gap-3">
+              <li v-for="(g, n) in PHONE_GUIDE" :key="g.title" class="flex gap-3">
                 <span class="shrink-0 w-8 h-8 rounded-full bg-teal-700 text-white font-bold flex items-center justify-center">{{ n + 1 }}</span>
                 <div>
                   <p class="text-lg font-bold">{{ g.title }}</p>
