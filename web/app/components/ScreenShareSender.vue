@@ -55,13 +55,6 @@ async function start() {
 // システム管理者のマウス → 拡張 (この PC のカーソル)
 if (toSysadmin) onBeforeUnmount(onPointer(forwardSharePointer))
 
-// システム管理者が見始めたら、「スマホの画面を共有」の一時鍵を受け取っておく。このあと機体の USB を抜いて
-// 携帯をつないでも、管理者に見せ続けられる (鍵がある間は、この PC に「スマホの画面を共有」のボタンも出る)
-if (toSysadmin) {
-  const phoneKey = usePhoneShareKey()
-  watch(isPeerConnected, (on) => { if (on) void phoneKey.obtain() })
-}
-
 // 管理者から文字・画像が届いたら音で知らせる (中身はパネルに出す)
 watch(() => receivedTexts.value.length + receivedImages.value.length, (now, before) => {
   if (now > before) playChime()

@@ -2,12 +2,14 @@
 import QRCode from 'qrcode'
 import { canSendScreenshot } from '~/utils/device-screenshot'
 import { CAMERA_STEP, PHONE_STEPS, loadPhoneWifi, phoneEventText, phoneNumberDigits, phoneShotName, savePhoneWifi, wifiQrText, type PhoneStep } from '~/utils/phone-share'
+import { getShareKey } from '~/composables/useShareKeyResponder'
 import { createPointerSender, type PhoneInputId } from '~/utils/remote-pointer'
 import { DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
 
 /**
  * 右下の「スマホの画面を共有」。USB でつないだ会社の携帯の画面を映して操作し、決まった手順の画面をボタンで開く
- * (`usePhoneShare`)。**開発用の端末 (と手元の開発サーバー) にだけ出す**試験版。
+ * (`usePhoneShare`)。指静脈の機体がつながっている PC・開発用の端末と、一時鍵 (`usePhoneShareKey`) がある間に出す。
+ * 流れ: このボタンを押す → システム管理者が画面を開く → 一時鍵を受け取る → 機体を抜いて携帯をつなぐ。
  * Wi-Fi の名前とパスワードはこの PC の localStorage にだけ覚える (`loadPhoneWifi`)
  */
 const share = usePhoneShare()
@@ -21,11 +23,14 @@ const password = ref('')
 const memo = ref('')
 const number = ref('')
 
-// --- 映ったら、押さなくてもシステム管理者に見せる (システム管理者タブの「画面共有」に出る) ---
+// --- ボタンを押すと、システム管理者タブの「画面共有」にこの PC が出る。管理者が開いた時点で一時鍵を受け取り、
+// 機体の USB を抜いて携帯をつなぐと、管理者が見ている同じ画面に携帯が映る ---
 const cast = useScreenShare()
 /** 機体の USB を抜いた後に使う鍵 */
 const phoneKey = usePhoneShareKey()
 const obtaining = ref(false)
+const keyFailed = ref(false)
+const vein = useVeinSerial()
 const signalingUrl = String(useRuntimeConfig().public.signalingUrl)
 const castError = ref('')
 const audio = ref<HTMLAudioElement | null>(null)
@@ -33,14 +38,28 @@ let copyTimer: ReturnType<typeof setInterval> | null = null
 /** 管理者へ送るコマの間隔 */
 const COPY_MS = 66
 
-/** 映っている画面の写しを送る。携帯の画面が動かない間も、後から見始めた人に届くように描き直し続ける */
-function phoneStream(src: HTMLCanvasElement): MediaStream {
+/**
+ * 管理者へ送る映像。携帯が映っていればその写し、まだなら待っている旨の絵。携帯の画面が動かない間も、
+ * 後から見始めた人に届くように描き直し続ける
+ */
+function castStream(): MediaStream {
   const copy = document.createElement('canvas')
   const ctx = copy.getContext('2d')
   const draw = () => {
-    if (!src.width || !src.height) return
-    if (copy.width !== src.width || copy.height !== src.height) Object.assign(copy, { width: src.width, height: src.height })
-    ctx?.drawImage(src, 0, 0)
+    const src = phase.value === 'live' ? canvas.value : null
+    const { width, height } = src?.width && src.height ? src : { width: 360, height: 720 }
+    if (copy.width !== width || copy.height !== height) Object.assign(copy, { width, height })
+    if (!ctx) return
+    if (src) {
+      ctx.drawImage(src, 0, 0)
+      return
+    }
+    ctx.fillStyle = '#111827'
+    ctx.fillRect(0, 0, width, height)
+    ctx.fillStyle = '#ffffff'
+    ctx.font = '20px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.fillText('携帯をつなぐのを待っています', width / 2, height / 2)
   }
   draw()
   copyTimer = setInterval(draw, COPY_MS)
@@ -53,23 +72,30 @@ function stopCast() {
   cast.stopSharing()
 }
 
+/** 管理者の一覧にこの PC を出す。機体がつながっていればその鍵、抜いた後なら一時鍵で入る */
 async function startCast() {
+  if (cast.isSharing.value || cast.isStarting.value) return
   castError.value = ''
-  const token = phoneKey.current() ?? await phoneKey.obtain()
-  if (phase.value !== 'live' || !canvas.value) return
+  const token = phoneKey.current() ?? await getShareKey()
+  if (!open.value) return
   if (!token) {
-    castError.value = '一時鍵が無いので、システム管理者には見せていません。機体をつないで、説明ページを開き直してください'
+    castError.value = 'この PC の鍵が読めないので、システム管理者には出していません。指静脈の機体をつないで、開き直してください'
     return
   }
-  await cast.startSharing(signalingUrl, 'sysadmin', token, phoneStream(canvas.value))
-  // 始めている間に「やめる」を押された
-  if (phase.value !== 'live') stopCast()
+  if (copyTimer) clearInterval(copyTimer)
+  await cast.startSharing(signalingUrl, 'sysadmin', token, castStream())
+  // 始めている間に閉じられた
+  if (!open.value) stopCast()
 }
 
-watch(phase, (now, before) => {
-  if (now === 'live') void startCast()
-  else if (before === 'live') stopCast()
-})
+/** ★ 一時鍵は、システム管理者が画面を開いてから受け取る (機体がつながっている間に) */
+async function receiveKey() {
+  if (phoneKey.current() || obtaining.value) return
+  obtaining.value = true
+  keyFailed.value = !await phoneKey.obtain()
+  obtaining.value = false
+}
+watch(cast.isPeerConnected, (on) => { if (on) void receiveKey() })
 watch(cast.remoteStream, (stream) => { if (audio.value) audio.value.srcObject = stream })
 /** 管理者が画面に置いている指 (離す前に切れたら、こちらで離す) */
 let adminFinger: { x: number, y: number } | null = null
@@ -114,7 +140,7 @@ async function adminInput(id: PhoneInputId, text: string, secret: string) {
 }
 
 /** 管理者の画面にも出すボタン。管理者から届くのはこの id だけで、することはこちらで決める */
-const buttons = computed(() => [
+const buttons = computed(() => phase.value !== 'live' ? [] : [
   { id: 'back', label: '戻る', run: () => share.key(4) },
   { id: 'home', label: 'ホーム', run: () => share.key(3) },
   { id: 'recents', label: '履歴', run: () => share.key(187) },
@@ -123,10 +149,10 @@ const buttons = computed(() => [
   ...[CAMERA_STEP, ...PHONE_STEPS].map(s => ({ id: s.id, label: s.label, run: () => step(s) })),
   { id: 'finish', label: 'USB デバッグをオフにして終わる', run: () => share.finish() },
 ])
-watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, () => record.value?.phone_number], () => {
+watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, phase, () => record.value?.phone_number], () => {
   if (!cast.isChatOpen.value) return
   cast.sendPhoneInfo({
-    model: model.value,
+    model: phase.value === 'live' ? model.value : '(まだつながっていません)',
     buttons: buttons.value.map(({ id, label }) => ({ id, label })),
     hint: error.value || recordError.value || hint.value,
     ssid: wifiSaved.value ? ssid.value : '',
@@ -148,24 +174,52 @@ const qr = ref('')
 let touching = false
 
 function refresh() {
-  // 一時鍵がある = システム管理者がこの PC の画面共有を開いた (または開発用の端末で説明ページを開いた)
-  shown.value = import.meta.dev || canSendScreenshot() || !!phoneKey.current()
+  // 指静脈の機体がつながっている PC に出す。機体を抜いた後は、一時鍵がある間だけ出す
+  shown.value = import.meta.dev || canSendScreenshot() || vein.isConnected.value || !!phoneKey.current()
 }
-watch(phoneKey.until, refresh)
+watch([phoneKey.until, vein.isConnected], refresh)
 
-/** 説明ページを開く。機体がつながっているうちに一時鍵を受け取る */
-async function openGuide() {
+/** 説明ページを開き、システム管理者を待つ */
+function openGuide() {
   open.value = true
-  obtaining.value = true
-  await phoneKey.obtain()
-  obtaining.value = false
+  void startCast()
 }
-const keyText = computed(() => {
-  if (obtaining.value) return '一時鍵を受け取っています...'
-  const until = phoneKey.until.value
-  if (!until || !phoneKey.current()) return ''
-  return `一時鍵があります (${new Date(until).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })} まで)。指静脈の機体の USB を抜いて大丈夫です`
+/** 開発用の端末だけ、管理者を待たずに 2 枚目へ進める */
+const canSkip = import.meta.dev || canSendScreenshot()
+const skipped = ref(false)
+const hasKey = computed(() => !!phoneKey.until.value && !!phoneKey.current())
+const ready = computed(() => hasKey.value || skipped.value)
+/** 待っても進まない理由 */
+const keyProblem = computed(() => {
+  if (castError.value || cast.error.value || cast.endedByAdmin.value) return castText.value
+  return keyFailed.value ? '鍵を受け取れませんでした' : ''
 })
+const keyText = computed(() => {
+  if (hasKey.value) {
+    const at = new Date(phoneKey.until.value).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
+    return `鍵を受け取りました (${at} まで使えます)`
+  }
+  if (skipped.value) return ''
+  return keyProblem.value || (obtaining.value ? '鍵を受け取っています' : '管理者を待っています')
+})
+
+/** 2 枚目の手順 */
+const GUIDE = [
+  { title: '指静脈の機体の USB を抜く', lines: ['終わったら、元の口に差し直してください'] },
+  { title: '空いた口に携帯を差す', lines: ['データ通信できる USB ケーブルを使います (充電専用では映りません)'] },
+  {
+    title: '携帯の USB デバッグをオンにする',
+    lines: [
+      '設定 → システム → 端末情報 →「ビルド番号」を 7 回押す',
+      '設定 → システム → 開発者向けオプション →「USB デバッグ」をオンにする',
+      '前に済ませた携帯でも、終わるときにオフにしているので、もう一度オンにします',
+    ],
+  },
+  {
+    title: '下の「携帯につなぐ」を押す',
+    lines: ['出てきた窓で携帯を選んで「接続」を押す', '携帯に「USB デバッグを許可しますか？」が出たら「許可」を押す'],
+  },
+]
 onMounted(() => {
   refresh()
   readWifi()
@@ -173,6 +227,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   window.removeEventListener(DEV_DEVICE_MARK_EVENT, refresh)
+  stopCast()
   void share.stop()
 })
 
@@ -185,8 +240,11 @@ const phaseText = computed(() => ({
 }[phase.value]))
 
 async function close() {
-  await share.stop()
   open.value = false
+  skipped.value = false
+  keyFailed.value = false
+  stopCast()
+  await share.stop()
   hint.value = ''
   qr.value = ''
 }
@@ -298,39 +356,39 @@ function wheel(e: WheelEvent) {
           <p class="mt-2">会社の携帯を USB でつなぐと、携帯の画面をここに映して、Wi-Fi の設定や管理ツール (KDDI Safety Manager) の更新ができます。</p>
           <p v-if="error" class="mt-3 p-3 rounded bg-red-50 text-red-700" data-testid="phone-share-error">{{ error }}</p>
 
-          <h3 class="mt-5 font-bold">1. 携帯の準備 (USB デバッグをオンにする)</h3>
-          <ol class="mt-1 list-decimal pl-6 space-y-1">
-            <li>設定 → システム → 端末情報 → 「ビルド番号」を 7 回押す</li>
-            <li>設定 → システム → 開発者向けオプション → 「USB デバッグ」をオンにする</li>
-          </ol>
+          <!-- 1 枚目: 管理者が開いて鍵が渡るまで。機体を抜かせない -->
+          <div v-if="!ready" class="mt-6 flex flex-col items-center gap-4 text-center" data-testid="phone-share-waiting">
+            <div v-if="!keyProblem" class="animate-spin h-12 w-12 border-4 border-teal-600 border-t-transparent rounded-full" />
+            <p class="text-2xl font-bold" :class="keyProblem ? 'text-red-700' : ''" data-testid="phone-share-key">{{ keyText }}</p>
+            <p v-if="!keyProblem">システム管理者に、「画面共有」の一覧からこの PC を開いてもらってください。</p>
+            <p class="p-3 rounded bg-yellow-50 text-yellow-900 font-medium">指静脈の機体の USB は、まだ抜かないでください</p>
+            <button v-if="keyFailed" type="button" class="px-6 py-3 rounded-xl bg-teal-700 text-white font-medium" data-testid="phone-share-key-retry" @click="receiveKey">もう一度</button>
+            <button v-if="canSkip" type="button" class="text-sm underline text-gray-500" data-testid="phone-share-skip" @click="skipped = true">管理者を待たずにつなぐ (開発用の端末だけ)</button>
+          </div>
 
-          <h3 class="mt-4 font-bold">2. つなぐ</h3>
-          <p v-if="keyText" class="mt-1 p-2 rounded bg-green-50 text-green-800" data-testid="phone-share-key">{{ keyText }}</p>
-          <p v-else class="mt-1 p-2 rounded bg-red-50 text-red-700" data-testid="phone-share-key">一時鍵を受け取れていません。指静脈の機体を<strong>抜かずに</strong>、この画面を閉じて開き直してください (鍵が無くても携帯はつなげますが、システム管理者には見えず、記録も残りません)</p>
-          <ol class="mt-1 list-decimal pl-6 space-y-1">
-            <li>USB の口が足りなければ、指静脈の機体を抜く (終わったら差し直す)</li>
-            <li>データ通信できる USB ケーブルで、携帯をこのパソコンにつなぐ</li>
-            <li>下の「携帯につなぐ」を押し、出てきた窓で携帯を選んで「接続」を押す</li>
-            <li>携帯に「USB デバッグを許可しますか？」が出たら「許可」を押す</li>
-          </ol>
-
-          <h3 class="mt-4 font-bold">3. つないだ後にすること</h3>
-          <ol class="mt-1 list-decimal pl-6 space-y-1">
-            <li>Wi-Fi: 名前とパスワードを入れて「QR で入れる」→ 携帯のカメラを QR に向ける</li>
-            <li>「管理ツールの更新」→「通話転送の設定」→「管理ツールを同期」の順に押す</li>
-            <li>終わったら「USB デバッグをオフにして終わる」を押し、指静脈の機体を差し直す</li>
-          </ol>
-
-          <p class="mt-4 p-3 rounded bg-yellow-50 text-yellow-900">つないでいる間は、携帯の通知や開いているアプリが、ここと<strong>システム管理者の画面</strong>に映り、システム管理者も操作できます。声もつながります。映像は保存しません。「スクショ」を押したときだけ、その 1 枚をこのパソコンに保存します。つないだ携帯の機種・OS・電話番号と、したことは記録に残ります。</p>
-          <p class="mt-2 text-sm text-gray-500">携帯が窓に出ないとき: 充電専用のケーブルでないか、USB デバッグがオンか、ほかの adb・scrcpy が動いていないかを確かめてください。</p>
-          <button
-            type="button"
-            class="mt-5 w-full px-4 py-4 rounded-xl bg-teal-700 text-white text-lg font-medium hover:bg-teal-800"
-            data-testid="phone-share-start"
-            @click="canvas && share.start(canvas)"
-          >
-            携帯につなぐ
-          </button>
+          <!-- 2 枚目: 鍵が渡ったら、つなぐまでの手順 -->
+          <div v-else data-testid="phone-share-steps">
+            <p v-if="keyText" class="mt-4 p-3 rounded bg-green-50 text-green-800 font-medium" data-testid="phone-share-key">{{ keyText }}</p>
+            <ol class="mt-4 space-y-4">
+              <li v-for="(g, n) in GUIDE" :key="g.title" class="flex gap-3">
+                <span class="shrink-0 w-8 h-8 rounded-full bg-teal-700 text-white font-bold flex items-center justify-center">{{ n + 1 }}</span>
+                <div>
+                  <p class="text-lg font-bold">{{ g.title }}</p>
+                  <p v-for="line in g.lines" :key="line">{{ line }}</p>
+                </div>
+              </li>
+            </ol>
+            <button
+              type="button"
+              class="mt-5 w-full px-4 py-4 rounded-xl bg-teal-700 text-white text-lg font-medium hover:bg-teal-800"
+              data-testid="phone-share-start"
+              @click="canvas && share.start(canvas)"
+            >
+              携帯につなぐ
+            </button>
+            <p class="mt-3 p-3 rounded bg-yellow-50 text-yellow-900 text-sm">つないでいる間は、携帯の通知や開いているアプリが、ここと<strong>システム管理者の画面</strong>に映り、システム管理者も操作できます。声もつながります。映像は保存しません (「スクショ」を押した 1 枚だけ保存します)。つないだ携帯の機種・OS・電話番号と、したことは記録に残ります。</p>
+            <p class="mt-2 text-sm text-gray-500">携帯が窓に出ないとき: 充電専用のケーブルでないか、USB デバッグがオンか、ほかの adb・scrcpy が動いていないかを確かめてください。</p>
+          </div>
         </div>
         <div v-show="phase !== 'idle'" class="bg-white rounded-xl shadow-xl max-h-full overflow-auto p-4 flex flex-wrap gap-4">
           <div class="flex flex-col items-center gap-2">

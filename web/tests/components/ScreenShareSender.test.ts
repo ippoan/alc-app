@@ -43,8 +43,6 @@ vi.mock('~/composables/useShareKeyResponder', () => ({ getShareKey: shareKey.get
 const kioskKey = { hasKioskCredential: ref(false), hasDeviceJwt: ref(false) }
 mockNuxtImport('useDeviceToken', () => () => kioskKey)
 const chime = vi.hoisted(() => ({ play: vi.fn() }))
-const phoneKey = vi.hoisted(() => ({ obtain: vi.fn(async () => 'TEMP') }))
-vi.mock('~/composables/usePhoneShareKey', () => ({ usePhoneShareKey: () => phoneKey }))
 vi.mock('~/utils/chime', () => ({ playChime: chime.play }))
 
 // 「機体を使用中」の申告 (Refs ippoan/alc-app#425)。渡された source をそのまま取っておく
@@ -265,20 +263,5 @@ describe('ScreenShareSender to="sysadmin" — 全画面の右下の「画面共�
     expect(w.text()).toContain('管理者が視聴中')
     expect(w.text()).not.toContain('システム管理者')
     w.unmount()
-  })
-})
-
-describe('ScreenShareSender — スマホ共有の一時鍵', () => {
-  it('★ システム管理者が見始めたら受け取る。運行管理者向けでは受け取らない', async () => {
-    for (const [to, times] of [['manager', 0], ['sysadmin', 1]] as const) {
-      phoneKey.obtain.mockClear()
-      peerConnected.value = false
-      const w = await mountSuspended(ScreenShareSender, { props: { to } })
-      peerConnected.value = true
-      await w.vm.$nextTick()
-      expect(phoneKey.obtain).toHaveBeenCalledTimes(times)
-      w.unmount()
-    }
-    peerConnected.value = false
   })
 })

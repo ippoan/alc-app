@@ -181,7 +181,7 @@ useHead({
         <BugReportSender v-if="isLineworksLogin" channel="lineworks" />
         <ScreenShareSender v-if="canDisplayShare" to="sysadmin" />
       </div>
-      <!-- 開発用の端末だけ: USB でつないだ会社の携帯の画面を映して操作する (試験版)。縦に積むと運行者の「画面共有」に重なるので左隣に置く -->
+      <!-- 指静脈の機体がつながっている PC: USB でつないだ会社の携帯の画面を映して操作する。縦に積むと運行者の「画面共有」に重なるので左隣に置く -->
       <div v-if="!isShareApp && !duplicate" class="fixed z-50 bottom-6 right-56">
         <PhoneShare />
       </div>

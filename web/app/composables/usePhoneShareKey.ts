@@ -6,7 +6,7 @@ import { withTimeout } from '~/utils/fetch-timeout'
  * 「スマホの画面を共有」の一時鍵 (auth-worker の `/device/phone-share-token`、1 時間)。
  *
  * 携帯をつなぐために機体 (Vein Station など) の USB を抜くと、機体の鍵で取った JWT は捨てられる。抜く前に
- * (説明ページを開いたとき・システム管理者がこの PC の画面共有を見始めたとき) 引き換えておき、このタブの sessionStorage に置く (読み込み直しても残り、タブを閉じると消える)。
+ * (システム管理者が「スマホの画面を共有」のこの PC を開いたとき) 引き換えておき、このタブの sessionStorage に置く (読み込み直しても残り、タブを閉じると消える)。
  * 使えるのは、携帯の画面をシステム管理者に見せることと、つないだ 1 台の記録だけ
  */
 const STORAGE_KEY = 'alc-phone-share-key'

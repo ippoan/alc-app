@@ -11,10 +11,13 @@ const m = vi.hoisted(() => ({
   can: vi.fn(), list: vi.fn(), events: vi.fn(),
   share: {} as Record<string, any>,
 }))
+const veinState = vi.hoisted(() => ({ connected: null as any }))
+vi.mock('~/composables/useVeinSerial', async o => ({ ...await o<object>(), useVeinSerial: () => ({ isConnected: veinState.connected }) }))
 vi.mock('~/utils/device-screenshot', async o => ({ ...await o<object>(), canSendScreenshot: m.can }))
 vi.mock('~/utils/api', async o => ({ ...await o<object>(), listCompanyPhones: m.list, listCompanyPhoneEvents: m.events }))
-const cast = vi.hoisted(() => ({ key: vi.fn(), value: {} as Record<string, any>, pointer: null as null | ((p: any) => void) }))
+const cast = vi.hoisted(() => ({ key: vi.fn(), device: vi.fn(), value: {} as Record<string, any>, pointer: null as null | ((p: any) => void) }))
 const temp = vi.hoisted(() => ({ until: null as any, value: null as string | null }))
+vi.mock('~/composables/useShareKeyResponder', async o => ({ ...await o<object>(), getShareKey: cast.device }))
 vi.mock('~/composables/usePhoneShareKey', () => ({ usePhoneShareKey: () => ({ current: () => temp.value, obtain: cast.key, until: temp.until }) }))
 vi.mock('~/composables/useScreenShare', () => ({ useScreenShare: () => cast.value }))
 vi.mock('~/composables/usePhoneShare', () => ({ usePhoneShare: () => m.share }))
@@ -38,15 +41,17 @@ beforeEach(() => {
   document.body.innerHTML = ''
   localStorage.removeItem(PHONE_WIFI_KEY)
   m.can.mockReturnValue(true)
+  cast.device.mockReset().mockResolvedValue('device')
   temp.value = null
   temp.until = ref(0)
+  veinState.connected = ref(false)
   cast.key.mockReset().mockImplementation(async () => {
     temp.value = 'key'
     temp.until.value = Date.now() + 3600_000
     return 'key'
   })
   Object.assign(cast.value, {
-    isSharing: ref(false), isPeerConnected: ref(false), endedByAdmin: ref(false), error: ref(null), remoteStream: ref(null), isChatOpen: ref(false), sendPhoneInfo: vi.fn(),
+    isSharing: ref(false), isStarting: ref(false), isPeerConnected: ref(false), endedByAdmin: ref(false), error: ref(null), remoteStream: ref(null), isChatOpen: ref(false), sendPhoneInfo: vi.fn(),
     startSharing: vi.fn(async () => { cast.value.isSharing.value = true }), stopSharing: vi.fn(),
     onPointer: (fn: (p: any) => void) => { cast.pointer = fn; return () => {} },
   })
@@ -69,35 +74,41 @@ async function opened(phase = 'live') {
 }
 
 describe('PhoneShare', () => {
-  it('ボタンで説明ページが開き、「携帯につなぐ」でつなぐ', async () => {
+  it('開発用の端末は管理者を待たずに進め、「携帯につなぐ」でつなぐ', async () => {
     await opened('idle')
-    expect($('phone-share-guide')!.textContent).toContain('USB デバッグ')
+    expect($('phone-share-start')).toBeNull()
+    await press('phone-share-skip')
     await press('phone-share-start')
     expect(m.share.start).toHaveBeenCalledOnce()
     await press('phone-share-close')
     expect($('phone-share')).toBeNull()
   })
 
-  it('★ 説明ページを開くと一時鍵を受け取り、機体を抜いてよいと出す。取れなければ抜かないよう出す', async () => {
-    const w = await opened('idle')
-    expect($('phone-share-key')!.textContent).toContain('抜いて大丈夫')
-    w.unmount()
-    document.body.innerHTML = ''
-    temp.value = null
-    temp.until.value = 0
-    cast.key.mockReset().mockResolvedValue(null)
-    await opened('idle')
-    expect($('phone-share-key')!.textContent).toContain('抜かずに')
-  })
-
-  it('★ 開発用の端末でなくても、一時鍵がある間はボタンを出す', async () => {
+  it('★ ボタンを押すと管理者の一覧に出て、管理者が開いてから鍵を受け取る。それまで機体を抜かせない', async () => {
     m.can.mockReturnValue(false)
-    const w = await mountSuspended(PhoneShare, { attachTo: document.body })
-    if (!import.meta.dev) expect($('phone-share-open')).toBeNull()
-    temp.value = 'key'
-    temp.until.value = Date.now() + 3600_000
+    veinState.connected.value = true
+    const w = await opened('idle')
+    expect(cast.value.startSharing.mock.calls[0]!.slice(1)).toEqual(['sysadmin', 'device', 'phone-stream'])
+    expect(cast.key).not.toHaveBeenCalled()
+    expect($('phone-share-waiting')!.textContent).toContain('管理者を待っています')
+    expect($('phone-share-waiting')!.textContent).toContain('まだ抜かないで')
+    if (!import.meta.dev) expect($('phone-share-skip')).toBeNull()
+    cast.key.mockResolvedValueOnce(null)
+    cast.value.isPeerConnected.value = true
+    await flushPromises()
+    expect($('phone-share-waiting')!.textContent).toContain('受け取れませんでした')
+    await press('phone-share-key-retry')
+    expect($('phone-share-waiting')).toBeNull()
+    const steps = $('phone-share-steps')!.textContent!
+    expect(steps).toContain('鍵を受け取りました')
+    const order = ['USB を抜く', '携帯を差す', 'USB デバッグをオン', '「携帯につなぐ」を押す'].map(t => steps.indexOf(t))
+    expect(order.every((at, n) => at > (order[n - 1] ?? -1))).toBe(true)
+    // 機体を抜いても、鍵がある間はボタンを出す
+    veinState.connected.value = false
     await flushPromises()
     expect($('phone-share-open')).not.toBeNull()
+    await press('phone-share-close')
+    expect(cast.value.stopSharing).toHaveBeenCalled()
     w.unmount()
   })
 
@@ -155,9 +166,8 @@ describe('PhoneShare', () => {
 })
 
 describe('PhoneShare — システム管理者へ', () => {
-  it('★ 映ったら押さなくても携帯の画面を共有し、管理者のクリックとホイールを携帯へ送る。やめたら共有も止める', async () => {
+  it('★ 管理者のクリックとホイールを携帯へ送り、「やめる」では共有を続ける (次の携帯をつなげる)', async () => {
     await opened()
-    expect(cast.value.startSharing.mock.calls[0]!.slice(1)).toEqual(['sysadmin', 'key', 'phone-stream'])
     expect($('phone-share-cast')!.textContent).toContain('待っています')
     cast.value.isPeerConnected.value = true
     await flushPromises()
@@ -170,9 +180,10 @@ describe('PhoneShare — システム管理者へ', () => {
     cast.value.isPeerConnected.value = false
     await flushPromises()
     expect(m.share.touchAt.mock.calls.map((c: any[]) => c[0])).toEqual([0, 2, 1])
+    cast.value.stopSharing.mockClear()
     m.share.phase.value = 'idle'
     await flushPromises()
-    expect(cast.value.stopSharing).toHaveBeenCalled()
+    expect(cast.value.stopSharing).not.toHaveBeenCalled()
   })
 
   it('★ 管理者にボタンを知らせ、表にある id だけを実行し、結果の言葉を返す', async () => {
@@ -218,10 +229,10 @@ describe('PhoneShare — システム管理者へ', () => {
   })
 
   it('端末の鍵が無ければ共有せず、見せていないことを出す', async () => {
-    cast.key.mockReset().mockResolvedValue(null)
+    cast.device.mockResolvedValue(null)
     await opened()
     expect(cast.value.startSharing).not.toHaveBeenCalled()
-    expect($('phone-share-cast')!.textContent).toContain('見せていません')
+    expect($('phone-share-cast')!.textContent).toContain('出していません')
   })
 })
 
