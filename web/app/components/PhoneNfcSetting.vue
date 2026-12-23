@@ -29,7 +29,7 @@ const state = computed(() => {
       </label>
       <template v-if="enabled">
         <p data-testid="phone-nfc-state" :class="state.ok ? 'text-green-700' : 'text-amber-700'">{{ state.text }}</p>
-        <p class="text-xs text-gray-500">携帯は画面が消えたままで使えます。携帯を再起動した直後だけは、一度ロックを解除してからかざしてください</p>
+        <p class="text-xs text-gray-500">携帯は画面をつけてかざしてください (Android 12 以上は消えたままでも使えます)。携帯を再起動した直後だけは、一度ロックを解除してからかざしてください</p>
       </template>
     </div>
   </div>
