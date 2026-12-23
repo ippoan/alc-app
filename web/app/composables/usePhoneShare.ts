@@ -2,8 +2,8 @@ import type { Adb } from '@yume-chan/adb'
 import type { AdbScrcpyClient, AdbScrcpyOptionsLatest } from '@yume-chan/adb-scrcpy'
 import type { WebCodecsVideoDecoder } from '@yume-chan/scrcpy-decoder-webcodecs'
 import {
-  DISABLE_USB_DEBUGGING, DUMP_SCREEN, OPEN_WIFI_QR_SCANNER, PHONE_STATUS_COMMANDS, SCRCPY_SERVER_URL, WAKE_SCREEN,
-  amStartError, findSyncButton, lastSyncedAt, phoneDeviceKey, parseLauncherComponent, parsePhoneStatus, phoneShareErrorText, resolveLauncherCommand, toPhonePoint, type PhoneStatus, type PhoneStep,
+  DISABLE_USB_DEBUGGING, DUMP_SCREEN, OPEN_WIFI_QR_SCANNER, PHONE_STATUS_COMMANDS, READ_SIM_NUMBER, SCRCPY_SERVER_URL, WAKE_SCREEN,
+  amStartError, findSyncButton, lastSyncedAt, phoneDeviceKey, parseLauncherComponent, parsePhoneStatus, parseSimNumber, phoneShareErrorText, resolveLauncherCommand, toPhonePoint, type PhoneStatus, type PhoneStep,
 } from '~/utils/phone-share'
 import {
   addCompanyPhoneEvent, listCompanyPhoneEvents, reportCompanyPhone, type ApiCompanyPhone, type ApiCompanyPhoneEvent,
@@ -18,7 +18,7 @@ const STATUS_WATCH_MS = 20_000
  *
  * - パソコンに adb は要らない。ただし同じパソコンで adb や scrcpy が動いていると、携帯を取り合ってつながらない
  * - 携帯の側で USB デバッグをオンにし、最初の 1 回は「許可」を押す必要がある
- * - 映像は録らない。診断ログに残すのは段階と機種名だけ (Wi-Fi の名前・パスワード・打った文字は残さない)
+ * - 映像は録らない。診断ログに残すのは段階と機種名だけ (電話番号・Wi-Fi の名前・パスワード・打った文字は残さない)
  */
 export function usePhoneShare() {
   const phase = ref<'idle' | 'connecting' | 'authorizing' | 'starting' | 'live'>('idle')
@@ -35,6 +35,8 @@ export function usePhoneShare() {
   const events = ref<ApiCompanyPhoneEvent[]>([])
   const recordError = ref('')
   let identity: { device_key: string, os_version: string, build: string } | null = null
+  /** 携帯から読んだ電話番号。読めない機種は null で、手入力に頼る */
+  let simNumber: string | null = null
   /** 最後に台帳へ書いた状態。変わっていなければ書かない */
   let reported = ''
   let watchTimer: ReturnType<typeof setInterval> | null = null
@@ -61,6 +63,7 @@ export function usePhoneShare() {
     events.value = []
     recordError.value = ''
     identity = null
+    simNumber = null
     reported = ''
     await c?.close().catch(() => {})
     d?.dispose()
@@ -106,7 +109,8 @@ export function usePhoneShare() {
         os_version: await prop('ro.build.version.release'),
         build: await prop('ro.build.display.id'),
       }
-      appendDiag(`[phone-share] つながった ${model.value}`)
+      simNumber = parseSimNumber(await run(READ_SIM_NUMBER).catch(() => ''))
+      appendDiag(`[phone-share] つながった ${model.value} (電話番号: ${simNumber ? '読めた' : '読めない'})`)
       await startMirror(canvas, mine)
       if (mine !== session) return
       phase.value = 'live'
@@ -195,7 +199,7 @@ export function usePhoneShare() {
     if (state === reported && !phoneNumber) return
     await recorded(async () => {
       record.value = await reportCompanyPhone({
-        ...identity!, model: model.value || '不明', phone_number: phoneNumber,
+        ...identity!, model: model.value || '不明', phone_number: phoneNumber ?? simNumber,
         manager_version: s.managerVersion, redirect_set: s.redirectSet, wifi_connected: s.wifiConnected,
         connected: !reported,
       })

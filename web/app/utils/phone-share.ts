@@ -40,6 +40,12 @@ export const PHONE_STEPS: readonly PhoneStep[] = [
     command: ['am', 'start', '-a', 'android.settings.MANAGE_DEFAULT_APPS_SETTINGS'],
   },
   {
+    id: 'location',
+    label: '位置情報の許可',
+    hint: '「位置情報」を押し、「常に許可」を選びます。終わったら「管理ツールを同期」を押します',
+    command: ['am', 'start', '-a', 'android.intent.action.MANAGE_APP_PERMISSIONS', '--es', 'android.intent.extra.PACKAGE_NAME', SAFETY_MANAGER_PACKAGE],
+  },
+  {
     id: 'sync',
     label: '管理ツールを同期',
     hint: '同期しています... (携帯には触らないでください)',
@@ -174,6 +180,18 @@ export function phoneEventText(e: Pick<ApiCompanyPhoneEvent, 'kind' | 'before_va
 export function phoneNumberDigits(text: string): string | null {
   const digits = text.replace(/[\s-]/g, '')
   return /^\d{10,15}$/.test(digits) ? digits : null
+}
+
+/** 携帯に入っている SIM の電話番号を読む命令。番号と差し込み口だけを読み、ほかの番号 (IMEI・ICCID など) は取らない */
+export const READ_SIM_NUMBER = ['content', 'query', '--uri', 'content://telephony/siminfo', '--projection', 'number:sim_id'] as const
+
+/** いま差さっている SIM (差し込み口が 0 以上) の番号。前に差していた SIM は使わない。読めなければ null */
+export function parseSimNumber(out: string): string | null {
+  for (const m of out.matchAll(/number=([^,\n]*), sim_id=(\d+)/g)) {
+    const digits = phoneNumberDigits(m[1]!.replace(/^\+81/, '0'))
+    if (digits) return digits
+  }
+  return null
 }
 
 /** 製造番号を、同じ携帯かの見分けにだけ使う値にする (番号そのものは送らない) */
