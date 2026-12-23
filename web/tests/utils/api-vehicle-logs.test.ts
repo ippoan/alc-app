@@ -2,7 +2,7 @@
 //   1. 1 台の、日本時間のその日 00:00:00+09:00〜23:59:59+09:00 を vehicle_cd 付きで /api/proxy 経由・席の鍵で読む
 //   2. 全車の現在地を同じ鍵で読む
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { initApi, listCurrentVehicles, listVehicleLogs } from '~/utils/api'
+import { initApi, listAddedVehicleLogs, listCurrentVehicles, listVehicleLogs } from '~/utils/api'
 import { plainDeviceJwt } from '../helpers/dummy-jwt'
 
 const MANAGER_JWT = plainDeviceJwt('manager')
@@ -35,6 +35,15 @@ describe('listVehicleLogs', () => {
   it('読めなければ投げる', async () => {
     fetchMock.mockResolvedValueOnce({ ok: false, status: 403, statusText: 'x', text: async () => 'no', json: async () => ({}) })
     await expect(listVehicleLogs('3728', '2026-12-20')).rejects.toThrow()
+  })
+})
+
+describe('listAddedVehicleLogs', () => {
+  it('★ 前に読んだ時刻より後に入った行を、車を絞って席の鍵で読む', async () => {
+    fetchMock.mockResolvedValue(okJson({ until: 5, rows: [] }))
+    expect(await listAddedVehicleLogs('2026-12-20', 3, ['1', '2'])).toEqual({ until: 5, rows: [] })
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/proxy/dtako-logs/added?date=2026-12-20&since=3&vehicle_cds=1%2C2'])
+    expect(auth()).toBe(`Bearer ${MANAGER_JWT}`)
   })
 })
 

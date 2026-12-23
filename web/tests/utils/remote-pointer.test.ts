@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { containPos, createPointerSender, isRemotePointer, POINTER_GAP_MS, type RemotePointer } from '~/utils/remote-pointer'
+import { containPos, createPointerSender, isPcPointer, isPhoneShareInfo, isRemotePointer, POINTER_GAP_MS, WHEEL_GAP_MS, type RemotePointer } from '~/utils/remote-pointer'
 
 // 画面共有のリモートポインタ: 映像 (object-fit: contain) の上の位置 → 共有画面の割合、送る間隔の間引き
 
@@ -11,6 +11,26 @@ describe('isRemotePointer', () => {
     expect(isRemotePointer({ t: 'move', x: '0.5', y: 0.5 })).toBe(false)
     expect(isRemotePointer({ t: 'click', x: Number.NaN, y: 0.5 })).toBe(false)
     expect(isRemotePointer({ t: 'wheel', x: 0.5, y: 0.5 })).toBe(false)
+    expect(isRemotePointer({ t: 'wheel', x: 0.5, y: 0.5, d: 1 })).toBe(true)
+    expect(isRemotePointer({ t: 'other', x: 0.5, y: 0.5 })).toBe(false)
+    expect(isRemotePointer({ t: 'touch', a: 2, x: 0.5, y: 0.5 })).toBe(true)
+    expect(isRemotePointer({ t: 'touch', a: 3, x: 0.5, y: 0.5 })).toBe(false)
+    expect(isRemotePointer({ t: 'button', id: 'back' })).toBe(true)
+    expect(isRemotePointer({ t: 'button' })).toBe(false)
+    const input = { t: 'input', id: 'memo', text: 'x', secret: '' }
+    expect(isRemotePointer(input)).toBe(true)
+    for (const bad of [{ id: 'shell' }, { text: 1 }, { secret: undefined }, { text: 'x'.repeat(501) }]) expect(isRemotePointer({ ...input, ...bad })).toBe(false)
+  })
+
+  it('★ PC の拡張へ渡してよいのは move / click / hide だけ', () => {
+    expect(['move', 'click', 'hide', 'wheel', 'touch', 'button'].filter(t => isPcPointer({ t }))).toEqual(['move', 'click', 'hide'])
+    expect(isPcPointer(null)).toBe(false)
+  })
+
+  it('携帯の機種とボタンの形', () => {
+    const ok = { model: 'SHV43', hint: '', ssid: '', phoneNumber: '', buttons: [{ id: 'back', label: '戻る' }] }
+    expect(isPhoneShareInfo(ok)).toBe(true)
+    for (const bad of [null, 'x', { ...ok, model: 1 }, { ...ok, hint: null }, { ...ok, buttons: {} }, { ...ok, buttons: [null] }, { ...ok, buttons: [{ id: 'a' }] }]) expect(isPhoneShareInfo(bad)).toBe(false)
     expect(isRemotePointer(null)).toBe(false)
     expect(isRemotePointer('move')).toBe(false)
   })
@@ -150,5 +170,21 @@ describe('createPointerSender', () => {
     sender.hide()
     expect(sent.map(p => p.t)).toEqual(['move', 'move', 'hide'])
     vi.useRealTimers()
+  })
+})
+
+describe('createPointerSender の wheel', () => {
+  it('向きだけを送り、細かい分・黒帯の上・動きなしは捨てる', () => {
+    let t = 0
+    const send = vi.fn(() => true)
+    const s = createPointerSender(send, () => t)
+    const at = { x: 0.5, y: 0.5 }
+    s.wheel(at, 120)
+    s.wheel(at, 120)
+    t = WHEEL_GAP_MS
+    s.wheel(null, 120)
+    s.wheel(at, 0)
+    s.wheel(at, -3)
+    expect(send.mock.calls).toEqual([[{ t: 'wheel', ...at, d: 1 }], [{ t: 'wheel', ...at, d: -1 }]])
   })
 })

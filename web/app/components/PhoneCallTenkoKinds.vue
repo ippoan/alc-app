@@ -6,6 +6,7 @@
  * 前から 2 つ以上付いている着信はそのまま見せ、どれかを押したときに、押した印だけにする (外さない)。
  * 「終業＋次の始業」(始業と終業の両方) の印は黄色。点呼簿の始業・終業の欄 (`shownAs`) では、その欄のボタンだけを光らせる。
  * ボタンを右クリックすると選択肢 (`CHOICES`) を出し、選んだ印にする。ボタンに無い「終業＋次の始業」(終業の測定を、そのまま次の運行の始業にも使う) はここで選ぶ。
+ * 点呼簿が動態から自動で付けた印 (`tenko_auto`) は点線の薄い青と「自動」の札で出し、押すとその印を人が付けた物として残す。
  * 失敗したら元に戻して理由を出す。印を持たない古いサーバーの応答では何も出さない。
  */
 import type { PhoneCall, PhoneCallTenkoKind } from '~/types'
@@ -36,13 +37,16 @@ watch(() => props.call, () => {
 
 /** 終業＋次の始業か */
 const both = computed(() => !!kinds.value?.includes('pre') && kinds.value.includes('post'))
+/** 今出している印は自動の物か (押した後は人の印) */
+const auto = computed(() => !pressed.value && !!props.call.tenko_auto && !!kinds.value?.length)
 /** ボタンの色。終業＋次の始業は黄色で、欄の中ではその欄のボタンだけ */
 function colorOf(kind: PhoneCallTenkoKind) {
   const off = 'border-gray-300 bg-white hover:bg-gray-100'
   if (both.value && (kind === 'pre' || kind === 'post')) {
     return props.shownAs && props.shownAs !== kind ? off : 'border-yellow-500 bg-yellow-300 text-gray-900'
   }
-  return kinds.value!.includes(kind) ? 'border-blue-600 bg-blue-600 text-white' : off
+  if (!kinds.value!.includes(kind)) return off
+  return auto.value ? 'border-dashed border-blue-500 bg-blue-50 font-bold text-blue-700' : 'border-blue-600 bg-blue-600 text-white'
 }
 
 /** 右クリックの選択肢 */
@@ -60,7 +64,7 @@ function choose(tenko_kinds: PhoneCallTenkoKind[]) {
   void save(tenko_kinds)
 }
 
-const toggle = (before: PhoneCallTenkoKind[], kind: PhoneCallTenkoKind) => save(before.length === 1 && before[0] === kind ? [] : [kind])
+const toggle = (before: PhoneCallTenkoKind[], kind: PhoneCallTenkoKind) => save(!auto.value && before.length === 1 && before[0] === kind ? [] : [kind])
 
 async function save(tenko_kinds: PhoneCallTenkoKind[]) {
   pressed.value = tenko_kinds
@@ -103,18 +107,20 @@ defineExpose({ press })
         :class="colorOf(k.key)"
         :aria-pressed="kinds.includes(k.key)"
         :aria-label="k.label"
-        :title="`${k.label} (右クリックで選択肢)`"
+        :title="auto && kinds.includes(k.key) ? `${k.label} (自動。押すと手動の印にします)` : `${k.label} (右クリックで選択肢)`"
         :disabled="saving"
         :data-testid="`phone-kind-${k.key}`"
         @click="toggle(kinds, k.key)"
         @contextmenu.prevent="menu = true"
       >{{ k.mark }}</button>
+      <span v-if="auto" class="self-center whitespace-nowrap rounded bg-gray-100 px-1 text-[10px] text-gray-500" data-testid="phone-kind-auto">自動</span>
     </div>
     <template v-if="menu">
       <!-- 外を押したら閉じる -->
       <div class="fixed inset-0 z-40" data-testid="phone-kind-menu-close" @click="menu = false" @contextmenu.prevent="menu = false" />
       <ul class="absolute left-0 top-full z-50 mt-1 min-w-max rounded border border-gray-300 bg-white py-1 shadow-lg" role="menu" data-testid="phone-kind-menu">
-        <li v-for="c in CHOICES" :key="c.label">
+        <!-- 自動の印は外しても付け直されるので、外すときは「点呼簿に登録しない」 -->
+        <li v-for="c in CHOICES.filter(c => c.kinds.length || !auto)" :key="c.label">
           <button
             type="button"
             role="menuitemradio"

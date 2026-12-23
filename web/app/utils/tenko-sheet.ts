@@ -148,9 +148,10 @@ const MANAGER_KEY = 'tenko-sheet-manager-slots'
 
 /**
  * この PC に覚える点呼者の設定。`on` (「点呼者を入れる」) が外れていれば点呼者の欄は全部空。
- * `office_id` は「この PC の営業所」(空 = 選んでいない)。点呼者はその営業所の勤務割 (`~/utils/manager-roster`) から引く
+ * `offices` は登録 (ファイル・フォルダの名前) ごとに選んだ点呼の営業所 (空 = 選んでいない)。点呼者はその営業所の勤務割 (`~/utils/manager-roster`) から引く。
+ * `office_id` は、登録ごとに選ぶ前の「この PC の営業所」。まだ選んでいない登録の点呼者にだけ使う
  */
-export interface ManagerSetting { on: boolean, office_id: string }
+export interface ManagerSetting { on: boolean, office_id: string, offices: Readonly<Record<string, string>> }
 
 /** 時間帯の表を覚えていた頃の形: 時間帯ごとに「入れる」を覚えていた物 (配列) と、`{ on, slots }` */
 type OldSetting = { on: boolean, employee_id?: string }[] | { on: boolean, slots: unknown[] }
@@ -161,10 +162,10 @@ type OldSetting = { on: boolean, employee_id?: string }[] | { on: boolean, slots
  */
 export async function loadManagerSetting(): Promise<ManagerSetting> {
   const saved = await loadHandle<OldSetting | ManagerSetting>(MANAGER_KEY)
-  if (Array.isArray(saved)) return { on: saved.some(s => 'employee_id' in s && s.on), office_id: '' }
-  return { on: saved?.on ?? false, office_id: saved && 'office_id' in saved ? saved.office_id : '' }
+  if (Array.isArray(saved)) return { on: saved.some(s => 'employee_id' in s && s.on), office_id: '', offices: {} }
+  return { on: saved?.on ?? false, office_id: saved && 'office_id' in saved ? saved.office_id : '', offices: saved && 'offices' in saved ? saved.offices : {} }
 }
-export const saveManagerSetting = ({ on, office_id }: ManagerSetting) => saveHandle({ on, office_id }, MANAGER_KEY)
+export const saveManagerSetting = ({ on, office_id, offices }: ManagerSetting) => saveHandle({ on, office_id, offices: { ...offices } }, MANAGER_KEY)
 
 /** 名前の苗字 (空白の前。空白が無ければ全部) */
 export const surname = (name: string) => name.trim().split(/\s+/)[0]!
@@ -267,6 +268,90 @@ export function readTenkoSheets(book: TenkoBook, date: string): TenkoSheet[] {
   })
 }
 
+// ---------------------------------------------------------------- 覚えた車番の並び (Excel を読まずに表を出す)
+
+const VEHICLE_ORDER_KEY = 'tenko-sheet-vehicle-order'
+
+/** 登録 1 つ (ファイルかフォルダ) から取り込んだ車番の並び。乗務員・運行状況は覚えない */
+export interface VehicleMemory {
+  /** 登録の名前 */
+  source: string
+  /** 取り込んだシートの日付 (YYYY-MM-DD) */
+  date: string
+  /** Excel の中身も覚えたか (前の版で取り込んだ物は並びだけのことがある) */
+  hasExcel: boolean
+  /** `keys` は行の順の車番。同じ車番の行が 2 つ以上あっても 1 つ (最初の行の所) */
+  sheets: { book: string, company: string, name: string, keys: string[] }[]
+}
+
+/** 登録の全部をまとめて 1 つに覚えていた頃の形 */
+interface OldVehicleOrder { date: string, excelAt?: string, sheets: VehicleMemory['sheets'] }
+
+export async function loadVehicleMemory(): Promise<VehicleMemory[]> {
+  const saved = await loadHandle<VehicleMemory[] | OldVehicleOrder | null>(VEHICLE_ORDER_KEY)
+  if (!saved || Array.isArray(saved)) return saved ?? []
+  return [...new Set(saved.sheets.map(s => s.book))].map(book =>
+    ({ source: book, date: saved.date, hasExcel: !!saved.excelAt, sheets: saved.sheets.filter(s => s.book === book) }))
+}
+
+type SavedBook = Pick<TenkoBook, 'name' | 'bytes'>
+/** 中身を登録の全部でまとめて置いていた頃の鍵 */
+const OLD_BOOKS_KEY = 'tenko-sheet-remembered-books'
+const booksKey = (source: string) => `${OLD_BOOKS_KEY}:${source}`
+
+/** 登録 1 つの Excel の中身を置き換える (null なら消す)。まとめて置いていた頃の分からも除く */
+async function saveBooks(source: string, books: SavedBook[] | null) {
+  await saveHandle(books, booksKey(source))
+  const old = await loadHandle<SavedBook[] | null>(OLD_BOOKS_KEY)
+  if (old?.some(b => b.name === source)) await saveHandle(old.filter(b => b.name !== source), OLD_BOOKS_KEY)
+}
+
+/**
+ * 登録 1 つの並びと、その Excel の中身を覚える (ほかの登録の分はそのまま)。
+ * 中身は大きいので登録ごとに別の鍵に置き、写しを出すときだけ読む。入り切らなければ失敗し、並びは前のまま
+ */
+export async function rememberVehicles(now: readonly VehicleMemory[], add: Omit<VehicleMemory, 'hasExcel'>, books: readonly TenkoBook[]): Promise<VehicleMemory[]> {
+  const names = new Set(add.sheets.map(s => s.book))
+  await saveBooks(add.source, books.filter(b => names.has(b.name)).map(({ name, bytes }) => ({ name, bytes })))
+  const next = [...now.filter(m => m.source !== add.source), { ...add, hasExcel: true }]
+  await saveHandle(next, VEHICLE_ORDER_KEY)
+  return next
+}
+export async function forgetVehicles(now: readonly VehicleMemory[], source: string): Promise<VehicleMemory[]> {
+  const next = now.filter(m => m.source !== source)
+  await saveHandle(next, VEHICLE_ORDER_KEY)
+  await saveBooks(source, null)
+  return next
+}
+export async function loadRememberedBooks(source: string): Promise<TenkoBook[]> {
+  const saved = await loadHandle<SavedBook[] | null>(booksKey(source))
+    ?? (await loadHandle<SavedBook[] | null>(OLD_BOOKS_KEY) ?? []).filter(b => b.name === source)
+  return saved.map(b => openTenkoBook(b.name, b.bytes))
+}
+
+/** シートの車番の並び。シートの名前は、ほかの日にも使うので日付を除く (会社の印・支店などは残す) */
+export const vehicleSheetsOf = (sheets: readonly TenkoSheet[]): VehicleMemory['sheets'] =>
+  sheets.filter(s => s.rows.length).map(s => ({
+    book: s.book.name,
+    company: s.company,
+    name: s.name.normalize('NFKC').replace(/\s/g, '').replace(/\d+\.[\d.]+/, ''),
+    keys: [...new Set(s.rows.map(r => r.key))],
+  }))
+
+/** 覚えた並びを、表に出すシートの形にする (ファイルごと)。Excel の写しは作れない (中身が無い) */
+export function sheetsOfMemory(memory: VehicleMemory): { book: TenkoBook, sheets: TenkoSheet[] }[] {
+  const byBook = new Map<string, { book: TenkoBook, sheets: TenkoSheet[] }>()
+  for (const [index, s] of memory.sheets.entries()) {
+    const entry = byBook.get(s.book) ?? { book: { name: s.book, bytes: new Uint8Array(), sheets: [], shared: [] }, sheets: [] }
+    byBook.set(s.book, entry)
+    entry.sheets.push({
+      book: entry.book, index, name: s.name, path: '', company: s.company, date: null,
+      rows: s.keys.map((key, i) => ({ row: FIRST_ROW + i, vehicle: key, key, driver: '', status: '' })),
+    })
+  }
+  return [...byBook.values()]
+}
+
 // ---------------------------------------------------------------- 電話と照らす
 
 /** 着信・測定の時刻 (日本時間の HH:mm) */
@@ -280,10 +365,14 @@ export interface TimedEntry {
   /** 測定で検知したか (測定だけ) */
   alert?: boolean
   tenko_kinds?: PhoneCallTenkoKind[]
+  /** `tenko_kinds` が、動態から自動で付けた印か (`~/utils/tenko-auto-kinds`) */
+  tenko_auto?: boolean
   /** 住所は電話だけ */
   position?: { vehicle_name: string | null, address?: string | null } | null
   /** 点呼簿に載せる日付 (前の日・次の日へ移したとき)。無ければ着信・測定の日 */
   sheet_date?: string | null
+  /** 手で選んだ車番。在れば、運行・位置より優先する */
+  sheet_vehicle?: string | null
   /** 乗務員 (employees.id)。運行のデータの `driver_id` と照らす */
   employee_id?: string | null
 }
@@ -314,9 +403,21 @@ function operationOf(c: TimedEntry, operations: readonly DtakoOperation[]): Dtak
     .sort((a, b) => dtakoWallClockMs(b.departure_at!) - dtakoWallClockMs(a.departure_at!))[0]
 }
 
-/** 電話・測定の時の車番: まず運行の車両、無ければ電話の前後のデジタコの位置の車両。どちらも分からなければ空 */
+/** 出発の前・帰着の後の点呼を、その運行の物とみなす時間 */
+const AROUND_MS = 2 * 3600_000
+
+/** 位置の無い着信・測定の、出発の前・帰着の後 `AROUND_MS` 以内の、その乗務員の運行 (一番近い物)。日報だけで車が分かる人 (2 マンの 2 人目など) に使う */
+function aroundOperationOf(c: TimedEntry, operations: readonly DtakoOperation[]): DtakoOperation | undefined {
+  const at = Date.parse(c.started_at)
+  const gap = (o: DtakoOperation) => Math.max(dtakoWallClockMs(o.departure_at!) - at, at - dtakoWallClockMs(o.return_at!))
+  return operations
+    .filter(o => c.employee_id && !c.position?.vehicle_name && o.driver_id === c.employee_id && !isEmptyOperation(o) && o.departure_at && o.return_at && gap(o) <= AROUND_MS)
+    .sort((a, b) => gap(a) - gap(b))[0]
+}
+
+/** 電話・測定の時の車番: 手で選んだ車番が在ればそれ。無ければ、まず運行の車両、無ければ電話の前後のデジタコの位置の車両、それも無ければ直前・直後の運行の車両。どれも分からなければ空 */
 export const vehicleKeyOf = (c: TimedEntry, operations: readonly DtakoOperation[]) =>
-  dtakoVehicleKey(operationOf(c, operations)?.vehicle_name ?? '') || dtakoVehicleKey(c.position?.vehicle_name ?? '')
+  c.sheet_vehicle || dtakoVehicleKey(operationOf(c, operations)?.vehicle_name ?? '') || dtakoVehicleKey(c.position?.vehicle_name ?? '') || dtakoVehicleKey(aroundOperationOf(c, operations)?.vehicle_name ?? '')
 
 /** 終業＋次の始業の「次の運行」を探す範囲 (着信・測定の時刻から) */
 const NEXT_OPERATION_MS = 12 * 3600_000
@@ -337,6 +438,7 @@ const isPostAndPre = (c: TimedEntry) => !!c.tenko_kinds?.includes('post') && !!c
 
 /**
  * 車番ごとの電話・測定 (早い順) と、どの行の車両にも当たらなかった物。
+ * 手で選んだ車番 (`sheet_vehicle`) が在れば、その車の行に入れる。無ければ、
  * 行は、まずデジタコの運行のデータ (乗務員と出発〜帰着) の車両で決め、運行が無い・その車両の行が無いときは電話の前後のデジタコの位置の車両で決める。
  * 終業＋次の始業の 1 件は、その乗務員の次の運行 (`nextOperationOf`) が別の車両でその行が在れば、終業だけの写しを今の行に、
  * 始業だけの写しを次の運行の車両の行に入れる (車両を乗り換える前の測定。Refs ippoan/alc-app#1214)。写しの元の 1 件は `byKey` に入らない
@@ -346,7 +448,7 @@ export function matchCalls<T extends TimedEntry>(sheets: readonly TenkoSheet[], 
   const rest: T[] = []
   for (const c of [...calls].sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at))) {
     const byOperation = byKey.get(dtakoVehicleKey(operationOf(c, operations)?.vehicle_name ?? ''))
-    const list = byOperation ?? byKey.get(dtakoVehicleKey(c.position?.vehicle_name ?? '')) ?? rest
+    const list = c.sheet_vehicle ? byKey.get(c.sheet_vehicle) ?? rest : byOperation ?? byKey.get(dtakoVehicleKey(c.position?.vehicle_name ?? '')) ?? byKey.get(vehicleKeyOf(c, operations)) ?? rest
     const next = isPostAndPre(c) && list !== rest ? byKey.get(dtakoVehicleKey(nextOperationOf(c, operations)?.vehicle_name ?? '')) : undefined
     if (next && next !== list) {
       list.push({ ...c, tenko_kinds: c.tenko_kinds!.filter(k => k !== 'pre') })
@@ -443,6 +545,10 @@ export function vehicleStateLines(logs: readonly DtakoVehicleLog[]): VehicleStat
   marks.sort((a, b) => a.at - b.at || KIND_ORDER[a.line.kind] - KIND_ORDER[b.line.kind])
   return [...span, ...marks.map(m => m.line)]
 }
+
+/** 動態の乗務員の名前 (乗った順。社員番号は除く) */
+export const vehicleDrivers = (logs: readonly DtakoVehicleLog[]): string[] =>
+  [...new Set(byTime(logs).map(l => (l.DriverName ?? '').replace(/^\(\d*\)/, '').trim()).filter(Boolean))]
 
 /** 動態の緯度・経度 (度分の整数。`32156675` = 32 度 15.6675 分) を十進度に。0 は位置なし (null)。alc-tenko-worker の `degrees` と同じ */
 export function dtakoDegrees(v: number): number | null {
@@ -644,6 +750,7 @@ function addCircles(zip: Record<string, Uint8Array>, sheetPath: string, xml: str
  * 1 台の電話・測定 (早い順) を運行ごとに分ける。1 つの運行の中は 始業 → 中間 → 終業 の順で、それを崩す印が来たらそこから次の運行。
  * - 終業の後に中間か始業が来た (例: 始業 00:53 → 終業 02:15 → 中間 10:29 は [始業, 終業] と [中間])
  * - 中間か始業が既にあるのに始業が来た (中間 → 始業、始業 → 始業)
+ * ただし 2 マン (運行が終わる前に、別の乗務員が始業した) は車両ごとに 1 行のままにし、始業を 2 人分並べる (点呼簿は車両ごと。Refs ippoan/alc-app#1214)。
  * 印の無い物 (と skip) は区切りに使わず、今の運行に入れる。例: 終業 00:56 → 始業 06:28 → 中間 は [終業 00:56] と [始業 06:28, 中間]
  * 終業と始業の両方の印が付いた 1 件 (終業の測定をそのまま次の始業にも使う) は、終業だけの写しでその運行を終え、始業だけの写しで次の運行を始める
  */
@@ -651,10 +758,13 @@ export function splitOperations<T extends TimedEntry>(list: readonly T[]): T[][]
   const groups: T[][] = [[]]
   let ended = false
   let started = false
+  /** 今の運行で始業した乗務員 (分からなければ空) */
+  let crew: string[] = []
   const next = () => {
     groups.push([])
     ended = false
     started = false
+    crew = []
   }
   for (const c of list) {
     const kinds = c.tenko_kinds ?? []
@@ -663,11 +773,14 @@ export function splitOperations<T extends TimedEntry>(list: readonly T[]): T[][]
       next()
       groups.at(-1)!.push({ ...c, tenko_kinds: ['pre'] })
       started = true
+      crew = [c.employee_id ?? '']
       continue
     }
     const pre = kinds.includes('pre')
     const mid = kinds.includes('mid')
-    if ((ended && (pre || mid)) || (started && pre)) next()
+    const joins = pre && !!c.employee_id && crew.length > 0 && !crew.includes('') && !crew.includes(c.employee_id)
+    if ((ended && (pre || mid)) || (started && pre && !joins)) next()
+    if (pre) crew.push(c.employee_id ?? '')
     groups.at(-1)!.push(c)
     if (pre || mid) started = true
     if (kinds.includes('post')) ended = true

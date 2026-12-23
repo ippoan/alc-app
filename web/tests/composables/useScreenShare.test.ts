@@ -151,6 +151,17 @@ describe('useScreenShare', () => {
 
   // --- startSharing: 画面共有拒否 ---
 
+  it('startSharing: 映像を渡すと、画面を選ぶ窓を出さずにそれを送る', async () => {
+    const ss = useScreenShare()
+    const track = createMockVideoTrack()
+    await ss.startSharing('https://sig.example', 'sysadmin', 'key', createMockStream([track]))
+    expect(mockGetDisplayMedia).not.toHaveBeenCalled()
+    expect(mockConnect.mock.calls[0]!.slice(2)).toEqual(['room', 'key'])
+    expect(ss.isSharing.value).toBe(true)
+    ss.stopSharing()
+    expect(track.stop).toHaveBeenCalled()
+  })
+
   it('startSharing: getDisplayMedia 拒否 → error 設定、接続しない', async () => {
     mockGetDisplayMedia.mockRejectedValue(new Error('Permission denied'))
 

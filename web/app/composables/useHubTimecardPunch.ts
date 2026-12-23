@@ -166,6 +166,8 @@ export function useHubTimecardPunch(
   resolveName: (employeeId: string) => string | null,
   startIc: StartIcMeasurement,
   phone: PhoneNfcScreen,
+  /** 真のあいだは読み取りを無視する (打刻も測定もしない)。IC カードを登録する画面を出しているとき */
+  paused: () => boolean = () => false,
 ) {
   // USB でつないだ NFC を読める機体ならどれでも受ける (Refs ippoan/alc-app#436)
   const nfc = useUsbHub().nfc
@@ -472,6 +474,7 @@ export function useHubTimecardPunch(
   }
 
   function onEvent(name: string, args: string[], source: UsbHubKind): void {
+    if (paused()) return
     if (name === 'PHONE') return void onPhone(args)
     if (name !== 'TIMECARD') return
     // 免許証は `EVT NFC_LICENSE` の流れが処理する (二重にしない)

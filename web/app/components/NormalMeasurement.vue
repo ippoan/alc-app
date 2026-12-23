@@ -881,6 +881,10 @@ async function onMeasurementResult(result: MeasurementResult) {
   // 完了の PUT が `/measurements/null` (404) になり、作り直しの経路で別の測定に点呼が付いて、
   // 始めた測定は started のまま残っていた (2026-11-12 に 2 件。Refs #676)
   const savingId = activeMeasurementId.value
+  // 本人確認の方法・体温の入れ方も同じ理由で控える (`reset` が消すので、後から読むと点呼の記録で空になる)
+  const savingIdentityMethod = identityMethod.value
+  const savingMedicalSkipped = medicalSkipped.value
+  const savingMedicalManual = medicalInputSource.value === 'manual'
   // 吹き込みの写真。FC-1200 が測定中 (measuring) に入った瞬間に撮った控えを使う
   // (顔がまだ機器の前にある)。控えが無ければここで撮る — 録画を止めるとカメラが落ちるので
   // その前に。upload は保存の中で行う (中断された測定の写真をサーバーに残さないため)
@@ -957,7 +961,7 @@ async function onMeasurementResult(result: MeasurementResult) {
         pulse: result.pulse,
         medical_measured_at: result.medicalMeasuredAt?.toISOString(),
         face_verified: null,
-        medical_manual_input: medicalInputSource.value === 'manual' ? true : undefined,
+        medical_manual_input: savingMedicalManual ? true : undefined,
         record_as_tenko: true,
         tenko_type: result.tenkoType ?? 'normal',
         carins_cert_no: result.carinsCertNo,
@@ -968,9 +972,9 @@ async function onMeasurementResult(result: MeasurementResult) {
       // IT点呼 を選べる回は点呼の記録を確定待ちにする (`tenko_method` は確定のときに送る)
       if (canOfferItChoice()) updateData.defer_tenko = true
       // 本人確認の方法は IT点呼 に限らず送る。**値が無い回は key ごと足さない**
-      if (identityMethod.value) updateData.identity_method = identityMethod.value
+      if (savingIdentityMethod) updateData.identity_method = savingIdentityMethod
       // 体温の段をスキップした回だけ送る。**スキップしていない回は key ごと足さない**
-      if (medicalSkipped.value) updateData.medical_skipped = true
+      if (savingMedicalSkipped) updateData.medical_skipped = true
       // carins の番号は console に出さない (simplify-reviewer の検査点、Refs ippoan/alc-app-s3#110)
       const loggableUpdateData: Record<string, unknown> = { ...updateData }
       delete loggableUpdateData.carins_cert_no

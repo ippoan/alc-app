@@ -1,3 +1,4 @@
+import { PHONE_GUIDE } from '~/utils/phone-share'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
@@ -47,6 +48,7 @@ const peerDeviceIdRef = ref<string | null>(null)
 const isChatOpenRef = ref(true)
 const sendTextMock = vi.fn((_text: string) => true)
 const sendImageMock = vi.fn((_src: string) => true)
+const phoneInfoRef = ref<unknown>(null)
 const sendPointerMock = vi.fn((_p: unknown) => true)
 // 画像の縮小 (canvas) は差し替える
 const shrink = vi.hoisted(() => ({ fn: vi.fn(async (_b: Blob): Promise<string | null> => 'data:image/jpeg;base64,SMALL') }))
@@ -68,6 +70,7 @@ mockNuxtImport('useWebRtc', () => (role: string, options?: unknown) => {
     sendText: sendTextMock,
     sendImage: sendImageMock,
     sendPointer: sendPointerMock,
+    phoneInfo: phoneInfoRef,
     peerDeviceId: peerDeviceIdRef,
     disconnect: disconnectMock,
   }
@@ -836,6 +839,102 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
     expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'click', x: 0.25, y: 0 })
     await video.trigger('mouseleave')
     expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'hide' })
+    w.unmount()
+  })
+
+  it('★ 携帯がつながるまでは、キオスクと同じ手順と、鍵を渡せたかを出す', async () => {
+    const { w } = await viewingVideo()
+    phoneInfoRef.value = { model: '(まだつながっていません)', hint: '鍵を受け取りました (15:20 まで使えます)', ssid: '', phoneNumber: '', buttons: [] }
+    await nextTick()
+    const guide = w.find('[data-testid="screen-phone-guide"]').text()
+    for (const g of PHONE_GUIDE) expect(guide).toContain(g.title)
+    expect(w.find('[data-testid="screen-phone-hint"]').text()).toContain('鍵を受け取りました')
+    expect(w.find('[data-testid="screen-phone-setup"]').exists()).toBe(false)
+    phoneInfoRef.value = { ...phoneInfoRef.value as object, buttons: [{ id: 'back', label: '戻る', group: 'nav' }] }
+    await nextTick()
+    expect(w.find('[data-testid="screen-phone-guide"]').exists()).toBe(false)
+    phoneInfoRef.value = null
+    w.unmount()
+  })
+
+  it('★ 相手が携帯なら、マウスを指として送り (置く・動かす・離す)、携帯のボタンを出す', async () => {
+    const { w, video } = await viewingVideo()
+    phoneInfoRef.value = { model: 'SHV43', hint: '案内', ssid: 'office', phoneNumber: '', buttons: [{ id: 'back', label: '戻る', group: 'nav' }, { id: 'camera', label: 'カメラを開く', group: 'camera' }, { id: 'sync', label: '管理ツールを同期' }, { id: 'finish', label: '終える', group: 'end' }] }
+    await nextTick()
+    sendPointerMock.mockClear()
+    const fire = (type: string, clientX: number, clientY: number) => {
+      const e = new Event(type)
+      Object.assign(e, { clientX, clientY, pointerId: 1 })
+      video.element.dispatchEvent(e)
+    }
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    fire('pointermove', 320, 240)
+    fire('pointerdown', 320, 240)
+    fire('pointermove', 330, 240)
+    now.mockReturnValue(2000)
+    fire('pointermove', 160, 240)
+    fire('pointerup', 160, 5)
+    fire('pointerdown', 160, 5)
+    await video.trigger('click', { clientX: 160, clientY: 240 })
+    await video.trigger('mousemove', { clientX: 160, clientY: 240 })
+    expect(sendPointerMock.mock.calls.map(c => c[0])).toEqual([
+      { t: 'touch', a: 0, x: 0.5, y: 0.5 }, { t: 'touch', a: 2, x: 0.25, y: 0.5 }, { t: 'touch', a: 1, x: 0.25, y: 0.5 },
+    ])
+    now.mockRestore()
+    expect(w.find('[data-testid="screen-phone-hint"]').text()).toBe('案内')
+    // 並びはユーザーが見本で決めたもの。長い列はその中でスクロールする
+    const columns = ['screen-phone-setup', 'screen-phone'].map(c => w.find(`[data-testid="${c}"]`))
+    const inOrder = (text: string, words: string[]) => {
+      const at = words.map(v => text.indexOf(v))
+      expect(at).not.toContain(-1)
+      expect(at).toEqual([...at].sort((a, b) => a - b))
+    }
+    inOrder(columns[0]!.text(), ['Wi-Fi', 'カメラを開く', '管理ツールを同期', '終わる', '終える'])
+    inOrder(columns[1]!.text(), ['案内', '戻る', 'スクショ', 'メモを残す'])
+    // 番号は、キオスクが携帯から読めたか、手で入れてあるときだけ出す
+    const phoneNumber = () => w.find('[data-testid="screen-phone-number"]')
+    expect(phoneNumber().exists()).toBe(false)
+    phoneInfoRef.value = { ...phoneInfoRef.value as object, phoneNumber: '09000000000' }
+    await nextTick()
+    expect(phoneNumber().text()).toContain('09000000000')
+    // 管理ツールが位置を取れないときは赤で出す。分からない (前の版のキオスク) ときは出さない
+    const location = () => w.find('[data-testid="screen-phone-location"]')
+    expect(location().exists()).toBe(false)
+    for (const [value, text, red] of [['always', '常に許可', false], ['off', '携帯の位置情報がオフ', true]] as const) {
+      phoneInfoRef.value = { ...phoneInfoRef.value as object, location: value }
+      await nextTick()
+      expect(location().text()).toBe(`位置情報: ${text}`)
+      expect(location().find('span').classes('text-red-700')).toBe(red)
+    }
+    for (const c of columns) expect(c.classes()).toContain('overflow-y-auto')
+    // Wi-Fi はつながっていれば閉じておく。分からない (前の版のキオスク)・切れたら開く
+    const wifi = () => w.find('[data-testid="screen-phone-wifi"]').element as HTMLDetailsElement
+    expect(wifi().open).toBe(true)
+    for (const wifiConnected of [true, false]) {
+      phoneInfoRef.value = { ...phoneInfoRef.value as object, wifiConnected }
+      await nextTick()
+      expect(wifi().open).toBe(!wifiConnected)
+      expect(wifi().textContent!.includes('接続済み')).toBe(wifiConnected)
+    }
+    await w.find('[data-testid="screen-phone-sync"]').trigger('click')
+    expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'button', id: 'sync' })
+
+    const field = (id: string) => w.find(`[data-testid="screen-phone-${id}"]`)
+    const value = (id: string) => (field(id).element as HTMLInputElement).value
+    expect(value('ssid')).toBe('office')
+    await field('secret').setValue('pw')
+    await field('type').trigger('click')
+    expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'input', id: 'type', text: '', secret: 'pw' })
+    await field('secret').trigger('submit')
+    expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'input', id: 'wifi', text: 'office', secret: 'pw' })
+    expect(value('secret')).toBe('')
+    for (const [id, text] of [['memo', '画面割れ']] as const) {
+      await field(id).setValue(text)
+      await field(id).trigger('submit')
+      expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'input', id, text, secret: '' })
+      expect(value(id)).toBe('')
+    }
+    phoneInfoRef.value = null
     w.unmount()
   })
 

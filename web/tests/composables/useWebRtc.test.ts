@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { withSetup } from '../helpers/with-setup'
 import { devDeviceJwt } from '../helpers/dummy-jwt'
 import { SIGNALING_TOKEN_UNAVAILABLE_MESSAGE } from '~/composables/useSignalingToken'
-import { useWebRtc, SIGNALING_REJECTED_MESSAGE, SHARE_IMAGE_MAX_CHARS } from '~/composables/useWebRtc'
+import { useWebRtc, SHARE_REBUILD_MS, SIGNALING_REJECTED_MESSAGE, SHARE_IMAGE_MAX_CHARS } from '~/composables/useWebRtc'
 import {
   DEV_SIGNALING_TOKEN_UNAVAILABLE_MESSAGE, noteDeviceToken, type DeviceTokenKind,
 } from '~/utils/token-selection'
@@ -729,6 +730,104 @@ describe('useWebRtc', () => {
       expect(ch.send).toHaveBeenCalledTimes(1)
     })
 
+    describe('つなぎ直し', () => {
+      const joined = (ws: any, type = 'peer_joined') => ws.onmessage?.({ data: JSON.stringify({ type, role: 'admin' }) })
+      const answered = (print: string) => ({ type: 'answer', sdp: `v=0\r\na=fingerprint:sha-256 ${print}\r\n` })
+
+      it('★ 見る側が開き直したら、送る側は接続を作り直して申し込む。初めての相手・点呼の通話では作り直さない', async () => {
+        for (const [chat, made] of [[true, 1], [false, 0]] as const) {
+          const rtc = useWebRtc('device', { chat })
+          await rtc.connect('wss://sig.example.com', 'screen-a')
+          const ws = getWs()
+          const first = getPc()
+          const before = pcInstances.length
+          joined(ws)
+          expect(pcInstances.length).toBe(before)
+          first.remoteDescription = answered('AA')
+          if (chat) first.chatChannels[0]!.onopen()
+          joined(ws, 'peer_left')
+          joined(ws)
+          await flushPromises()
+          expect(pcInstances.length - before).toBe(made)
+          expect(getPc().createOffer).toHaveBeenCalled()
+          if (!chat) continue
+          expect(first.close).toHaveBeenCalled()
+          expect(rtc.isChatOpen.value).toBe(false)
+          getPc().chatChannels[0]!.onopen()
+          expect(rtc.isChatOpen.value).toBe(true)
+        }
+      })
+
+      it('★ 途中で切れたら、相手が部屋に居る間は送る側が作り直す。居なければ何もしない', async () => {
+        vi.useFakeTimers()
+        const rtc = useWebRtc('device', { chat: true })
+        await rtc.connect('wss://sig.example.com', 'screen-a')
+        const ws = getWs()
+        joined(ws)
+        const drop = () => {
+          getPc().connectionState = 'failed'
+          getPc().onconnectionstatechange?.()
+        }
+        const before = pcInstances.length
+        drop()
+        drop()
+        await vi.advanceTimersByTimeAsync(SHARE_REBUILD_MS)
+        expect(pcInstances.length - before).toBe(1)
+        expect(getPc().createOffer).toHaveBeenCalledOnce()
+        getPc().connectionState = 'connected'
+        getPc().onconnectionstatechange?.()
+        expect(rtc.isPeerConnected.value).toBe(true)
+        expect(rtc.error.value).toBeNull()
+
+        drop()
+        joined(ws, 'peer_left')
+        await vi.advanceTimersByTimeAsync(SHARE_REBUILD_MS)
+        expect(pcInstances.length - before).toBe(1)
+        joined(ws)
+        drop()
+        rtc.disconnect()
+        await vi.advanceTimersByTimeAsync(SHARE_REBUILD_MS)
+        expect(pcInstances.length - before).toBe(1)
+        vi.useRealTimers()
+      })
+
+      it('申し込みを作っている間に作り直された・切られたら、その申し込みは送らない', async () => {
+        for (const step of ['createOffer', 'setLocalDescription'] as const) {
+          const rtc = useWebRtc('device', { chat: true })
+          await rtc.connect('wss://sig.example.com', 'screen-a')
+          const ws = getWs()
+          let release = (_: any) => {}
+          getPc()[step].mockImplementationOnce(() => new Promise((r) => { release = r }))
+          joined(ws)
+          await flushPromises()
+          const sent = () => ws.send.mock.calls.filter(([m]: any) => String(m).includes('sdp_offer')).length
+          rtc.disconnect()
+          release({ type: 'offer', sdp: 'old' })
+          await flushPromises()
+          expect(sent()).toBe(0)
+        }
+      })
+
+      it('★ 見る側は、別の接続からの申し込みなら作り直して答え、同じ接続の申し込み直しでは作り直さない', async () => {
+        const rtc = useWebRtc('admin', { chat: true })
+        await rtc.connect('wss://sig.example.com', 'screen-a')
+        const ws = getWs()
+        const offer = async (print: string) => {
+          ws.onmessage?.({ data: JSON.stringify({ type: 'sdp_offer', sdp: answered(print).sdp }) } as any)
+          await flushPromises()
+          getPc().remoteDescription = answered(print)
+        }
+        const before = pcInstances.length
+        await offer('AA')
+        await offer('AA')
+        expect(pcInstances.length).toBe(before)
+        await offer('BB')
+        expect(pcInstances.length - before).toBe(1)
+        expect(getPc().createAnswer).toHaveBeenCalledOnce()
+        rtc.disconnect()
+      })
+    })
+
     it('chat を付けていなければ sendText は false', () => {
       expect(useWebRtc('admin').sendText('x')).toBe(false)
     })
@@ -819,6 +918,7 @@ describe('useWebRtc', () => {
       const ch = getPc().chatChannels[0]!
       expect(rtc.sendPointer({ t: 'move', x: 0.5, y: 0.25 })).toBe(false)
       ch.onopen()
+      expect(rtc.sendPhoneInfo({ model: 'M', hint: '', ssid: '', phoneNumber: '', buttons: [] })).toBe(true)
       expect(rtc.sendPointer({ t: 'move', x: 0.5, y: 0.25 })).toBe(true)
       expect(ch.send).toHaveBeenCalledWith(JSON.stringify({ type: 'pointer', pointer: { t: 'move', x: 0.5, y: 0.25 } }))
     })
@@ -829,6 +929,11 @@ describe('useWebRtc', () => {
       const ch = getPc().chatChannels[0]!
       const got: unknown[] = []
       const stop = rtc.onPointer(p => got.push(p))
+      const phone = { model: 'SHV43', hint: '', ssid: '', phoneNumber: '', buttons: [{ id: 'back', label: '戻る' }] }
+      ch.onmessage({ data: JSON.stringify({ type: 'phone', phone: { model: 1 } }) })
+      expect(rtc.phoneInfo.value).toBeNull()
+      ch.onmessage({ data: JSON.stringify({ type: 'phone', phone }) })
+      expect(rtc.phoneInfo.value).toEqual(phone)
       ch.onmessage({ data: JSON.stringify({ type: 'pointer', pointer: { t: 'click', x: 0.1, y: 0.9 } }) })
       ch.onmessage({ data: JSON.stringify({ type: 'pointer', pointer: { t: 'move', x: 'a', y: 0 } }) })
       ch.onmessage({ data: JSON.stringify({ type: 'pointer' }) })

@@ -1863,8 +1863,12 @@ export interface PhoneCall {
   book_name?: string | null
   /** 始業・中間・終業の印。古いサーバーの応答には無い */
   tenko_kinds?: PhoneCallTenkoKind[]
+  /** 印は点呼簿が動態から自動で付けた物か (false = 人が付けた)。古いサーバーの応答には無い */
+  tenko_auto?: boolean
   /** 点呼簿に載せる日付 `YYYY-MM-DD` (前の日・次の日へ移したとき)。null = 着信の日のまま。古いサーバーの応答には無い */
   sheet_date?: string | null
+  /** 点呼簿で手で選んだ車番 (数字)。null = 運行・位置から決まる車のまま。古いサーバーの応答には無い */
+  sheet_vehicle?: string | null
   /**
    * 番号が LINE WORKS のメンバーに在ったか (最後に引いた結果): none = 居ない / one = 1 人 / many = 2 人以上が同じ番号。
    * まだ引いていなければ null。古いサーバーの応答には無い
@@ -2011,9 +2015,27 @@ export interface MeasurementMark {
   employee_name: string | null
   measured_at: string
   tenko_kinds: PhoneCallTenkoKind[]
+  /** 印は点呼簿が動態から自動で付けた物か (false = 人が付けた)。古いサーバーの応答には無い */
+  tenko_auto?: boolean
   /** 点呼簿に載せる日付 `YYYY-MM-DD`。null = 測った日のまま。古いサーバーの応答には無い */
   sheet_date?: string | null
+  /** 点呼簿で手で選んだ車番 (数字)。印が空でも残る。古いサーバーの応答には無い */
+  sheet_vehicle?: string | null
   vehicle: MeasurementVehicle | null
+}
+
+/** 点呼簿 (Excel) の振り分けの、営業所ごと・日ごとの最後の実行 */
+export interface TenkoSheetRun {
+  /** 点呼の営業所 (`tenko_offices`) */
+  office_id: string
+  /** 点呼簿の日付 `YYYY-MM-DD` */
+  sheet_date: string
+  ran_at: string
+  auto_count: number
+  /** 決められずに残った「要確認」の件数 */
+  undecided_count: number
+  /** 車両が分からず、どの営業所の表にも入らない「要確認」の件数 */
+  unknown_count: number
 }
 
 /** 携帯の MAC に付けた名前 */
@@ -2028,7 +2050,7 @@ export interface PhoneCallPhone {
  */
 export type PhoneCallInput = Pick<PhoneCall, 'started_at'>
   & Partial<Pick<PhoneCall, 'phone_mac' | 'caller_number' | 'caller_name' | 'memo' | 'answered_at' | 'ended_at' | 'tenko_kinds'>>
-  & { sheet_date?: string }
+  & { sheet_date?: string, /** `""` で外す */ sheet_vehicle?: string, /** 自動の印。サーバーは印だけを書き、人が付けた印は変えない */ tenko_auto?: boolean }
 
 /**
  * デジタコの運行 1 件 (alc-dtako-worker の `/api/operations` の 1 行。使う項目だけ)。
@@ -2053,6 +2075,8 @@ export interface DtakoOperation {
 export interface DtakoVehicleLog {
   VehicleCD: number
   VehicleName: string
+  /** `(社員番号)氏名`。カードを入れていなければ空 */
+  DriverName?: string | null
   /** 本物の時刻 (`+09:00` のオフセット付き)。運行の壁時計とは違う */
   DataDateTime: string
   /** `運行外` `運転` `停車` `休憩` `休息` 等 */

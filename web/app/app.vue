@@ -142,6 +142,18 @@ onMounted(() => {
   canDisplayShare.value = typeof navigator.mediaDevices?.getDisplayMedia === 'function'
 })
 
+// 右下の並びの高さ。運行者の「画面共有」(`ScreenShareSender`) が、この並びのすぐ上に乗るのに使う
+// (ボタンの数・共有中の枠で高さが変わるので、決め打ちにすると重なる)
+const corner = ref<HTMLElement | null>(null)
+watch(corner, (el, _, onCleanup) => {
+  if (!el) return
+  const observer = new ResizeObserver(() => {
+    document.documentElement.style.setProperty('--corner-height', `${el.offsetHeight}px`)
+  })
+  observer.observe(el)
+  onCleanup(() => observer.disconnect())
+})
+
 useHead({
   htmlAttrs: {
     class: computed(() => isAndroidApp.value ? 'android-app' : ''),
@@ -176,7 +188,9 @@ useHead({
     <!-- 全画面の右下 (版の表示の上) に縦に並べる (画面共有のアプリのドメインには出さない):
          「報告 メール」(全端末)・「報告 LINE WORKS」(LINE WORKS でログインした人だけ)・「画面共有 システム管理者」(画面を共有できるブラウザだけ) -->
     <ClientOnly>
-      <div v-if="!isShareApp && !duplicate" class="fixed z-50 bottom-6 right-2 flex flex-col items-end gap-1" data-testid="sysadmin-corner">
+      <div v-if="!isShareApp && !duplicate" ref="corner" class="fixed z-50 bottom-6 right-2 flex flex-col items-end gap-1" data-testid="sysadmin-corner">
+        <!-- 指静脈の機体がつながっている PC: USB でつないだ会社の携帯の画面を映して操作する -->
+        <PhoneShare />
         <BugReportSender channel="mail" />
         <BugReportSender v-if="isLineworksLogin" channel="lineworks" />
         <ScreenShareSender v-if="canDisplayShare" to="sysadmin" />

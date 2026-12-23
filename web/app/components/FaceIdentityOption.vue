@@ -39,12 +39,15 @@ const props = withDefaults(defineProps<{
   auto?: boolean
   /** 顔認証をやめて戻るボタンの文言 */
   backLabel?: string
+  /** 顔で確かめられないときに理由の後へ添える、次の操作 (指静脈の無い画面で替える) */
+  failureHint?: string
 }>(), {
   label: '顔認証でやる',
   disabled: false,
   logContext: undefined,
   auto: false,
   backLabel: '指静脈に戻る',
+  failureHint: '指静脈で本人確認してください',
 })
 
 const emit = defineEmits<{
@@ -70,7 +73,7 @@ async function start() {
   const approval = checkFaceApproval(props.employee)
   if (approval.kind !== 'require_face') {
     // 顔で確かめられない人では親に知らせない (キオスクのカメラ・指静脈を止めて戻すだけになる)
-    error.value = `${approval.message}。指静脈で本人確認してください`
+    error.value = `${approval.message}。${props.failureHint}`
     return
   }
   // 顔データの同期 (「確認中…」) の間から、親に指静脈の照合を止めさせる (Refs ippoan/alc-app#1015)。
@@ -87,7 +90,7 @@ async function start() {
   }
   catch {
     // 同期が throw した: 顔認証を出さずに終わる (下で指静脈の照合を戻させる)
-    error.value = '顔データを取り直せませんでした。指静脈で本人確認してください'
+    error.value = `顔データを取り直せませんでした。${props.failureHint}`
   }
   finally {
     preparing.value = false

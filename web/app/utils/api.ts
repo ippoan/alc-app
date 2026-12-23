@@ -7,7 +7,7 @@ import type {
   SubmitManagerJudgment, UpdateTenkoSessionVehicle, TenkoSettings,
   TenkoOffice, TenkoOfficeInput, TenkoOfficesResponse, SeatManagerMethod, SeatManagerChangesQuery, SeatManagerChangesResponse, TenkoCompany, TenkoCompanyInput, TenkoConsignment, TenkoConsignmentInput, InPersonScope, VehicleCandidate,
   TenkoRemoteEscalationReason, TenkoVitalsEscalationReason,
-  TenkoSessionFilter, TenkoSessionsResponse,
+  TenkoSessionFilter, TenkoSheetRun, TenkoSessionsResponse,
   TenkoRecordFilter, TenkoRecord,
   WebhookConfig, CreateWebhookConfig, WebhookDelivery,
   TenkoDashboard,
@@ -2615,6 +2615,15 @@ export async function listVehicleLogs(vehicleCd: string, date: string): Promise<
   return request<DtakoVehicleLog[]>(`/api/dtako-logs/by-date-range?${q}`, {}, 'manager-device')
 }
 
+/**
+ * 日本時間の `date` の動態のうち、`since` (前の応答の `until`) より後にサーバーへ入った行だけ (車は `vehicleCds`)。0 なら 1 日分の全部。
+ * `until` は、その日の行がサーバーの表に無ければ null。手元の分への継ぎ足しに使う (`~/utils/vehicle-log-cache`。Refs ippoan/alc-app#1214)
+ */
+export async function listAddedVehicleLogs(date: string, since: number, vehicleCds: readonly string[]): Promise<{ until: number | null, rows: DtakoVehicleLog[] }> {
+  const q = new URLSearchParams({ date, since: String(since), vehicle_cds: vehicleCds.join(',') })
+  return request(`/api/dtako-logs/added?${q}`, {}, 'manager-device')
+}
+
 /** 全車の現在地 (車番から車の CD を引くのに使う)。鍵は運行の一覧と同じ席の鍵 */
 export async function listCurrentVehicles(): Promise<DtakoCurrentVehicle[]> {
   return request<DtakoCurrentVehicle[]>('/api/dtako-logs/current', {}, 'manager-device')
@@ -2774,11 +2783,6 @@ export async function savePhoneCall(call: PhoneCallInput, id?: string): Promise<
   await request(id ? `${PHONE_CALLS_PATH}/${id}` : PHONE_CALLS_PATH, { method: id ? 'PATCH' : 'POST', body: JSON.stringify(call) }, 'manager-device')
 }
 
-/** 1 件を消す (番号・名前・メモはサーバーからも消える) */
-export async function deletePhoneCall(id: string): Promise<void> {
-  await request(`${PHONE_CALLS_PATH}/${id}`, { method: 'DELETE' }, 'manager-device')
-}
-
 /** 携帯に名前を付ける (空なら消す) */
 export async function setPhoneName(phoneMac: string, name: string): Promise<void> {
   await request(`/api/tenko/phone-call-phones/${phoneMac}`, { method: 'PUT', body: JSON.stringify({ name }) }, 'manager-device')
@@ -2899,11 +2903,21 @@ export async function lookupMeasurementMarks(body: {
   return request('/api/tenko/measurement-marks/lookup', { method: 'POST', body: JSON.stringify(body) }, 'manager-device')
 }
 
-/** 測定 1 件の印を置き換える (空なら消す)。載せる日付は送らなければ今のまま、`""` で外す */
+/** 測定 1 件の印を置き換える (空なら消す)。載せる日付と手で選んだ車番は送らなければ今のまま、`""` で外す。`tenko_auto` なら、人が付けた印は変えない */
 export async function saveMeasurementMark(
-  mark: Pick<MeasurementMark, 'source' | 'ref' | 'employee_code' | 'measured_at' | 'tenko_kinds'> & { sheet_date?: string },
+  mark: Pick<MeasurementMark, 'source' | 'ref' | 'employee_code' | 'measured_at' | 'tenko_kinds'> & { sheet_date?: string, sheet_vehicle?: string, tenko_auto?: boolean },
 ): Promise<void> {
   await request('/api/tenko/measurement-marks', { method: 'PUT', body: JSON.stringify(mark) }, 'manager-device')
+}
+
+/** 点呼簿 (Excel) の振り分けの実行の記録 (点呼簿の日付の `from`〜`to`、両端を含む) */
+export async function listTenkoSheetRuns(from: string, to: string): Promise<TenkoSheetRun[]> {
+  return (await request<{ runs: TenkoSheetRun[] }>(`/api/tenko/sheet-runs?${new URLSearchParams({ from, to })}`, {}, 'manager-device')).runs
+}
+
+/** 点呼簿の 1 日を振り分けたことを、今の時刻で残す */
+export async function saveTenkoSheetRun(run: Omit<TenkoSheetRun, 'ran_at'>): Promise<void> {
+  await request('/api/tenko/sheet-runs', { method: 'PUT', body: JSON.stringify(run) }, 'manager-device')
 }
 
 /** IT点呼の席の運行管理者の交代の記録 (管理者だけ。新しい順) */
@@ -4749,4 +4763,76 @@ export async function runCamClipsAuto(cameraId: string, date?: string): Promise<
     body: JSON.stringify(date ? { camera_id: cameraId, date } : { camera_id: cameraId }),
     signal: AbortSignal.timeout(UPLOAD_FETCH_TIMEOUT_MS),
   }, 'admin')
+}
+
+// ============ 会社の携帯の台帳と対処の記録 (「スマホの画面を共有」) ============
+
+export interface ApiCompanyPhone {
+  id: string
+  phone_number: string | null
+  model: string
+  os_version: string
+  build: string
+  manager_version: string
+  redirect_set: boolean
+  wifi_connected: boolean
+  first_connected_at: string
+  last_connected_at: string
+}
+
+export interface ApiCompanyPhoneEvent {
+  id: string
+  kind: 'connected' | 'os_updated' | 'manager_updated' | 'redirect_set' | 'wifi_connected' | 'synced' | 'debugging_off' | 'memo'
+  before_value: string | null
+  after_value: string | null
+  detail: string | null
+  created_at: string
+}
+
+export interface CompanyPhoneReport {
+  /** 携帯の製造番号の SHA-256 (hex)。製造番号そのものは送らない */
+  device_key: string
+  phone_number: string | null
+  model: string
+  os_version: string
+  build: string
+  manager_version: string
+  redirect_set: boolean
+  wifi_connected: boolean
+  /** つないだ直後の 1 回だけ true */
+  connected: boolean
+}
+
+let getPhoneShareKey: (() => string | null) | null = null
+/** 「スマホの画面を共有」の一時鍵の出どころ (`usePhoneShareKey`) */
+export function setPhoneShareKeyGetter(get: () => string | null): void {
+  getPhoneShareKey = get
+}
+
+/** つないだ 1 台の読み書き。一時鍵があればそれで (機体の USB を抜いていて、端末の鍵が無いため)、無ければ今までの鍵で送る */
+async function phoneShareRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const key = getPhoneShareKey?.()
+  return key ? await proxyRequest<T>(path, key, withTimeout(init)) : await request<T>(path, init)
+}
+
+/** 携帯の今の状態を書く。版の変化などはサーバーが前回と比べて記録する */
+export async function reportCompanyPhone(body: CompanyPhoneReport): Promise<ApiCompanyPhone> {
+  return phoneShareRequest<ApiCompanyPhone>('/api/company-phones', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export async function listCompanyPhoneEvents(id: string, scope: 'default' | 'admin' = 'default'): Promise<ApiCompanyPhoneEvent[]> {
+  const path = `/api/company-phones/${encodeURIComponent(id)}/events`
+  return scope === 'admin' ? request<ApiCompanyPhoneEvent[]>(path, {}, scope) : phoneShareRequest<ApiCompanyPhoneEvent[]>(path)
+}
+
+export async function addCompanyPhoneEvent(id: string, kind: 'synced' | 'debugging_off' | 'memo', detail?: string): Promise<void> {
+  await phoneShareRequest<void>(`/api/company-phones/${encodeURIComponent(id)}/events`, {
+    method: 'POST',
+    body: JSON.stringify({ kind, detail: detail ?? null }),
+  })
+}
+
+/** 電話番号が並ぶので、ログインした管理画面だけ (端末の鍵では開けない) */
+export async function listCompanyPhones(): Promise<ApiCompanyPhone[]> {
+  return request<ApiCompanyPhone[]>('/api/company-phones', {}, 'admin')
 }

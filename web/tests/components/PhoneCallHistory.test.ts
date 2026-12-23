@@ -12,7 +12,7 @@ import { readReloadContext, resetReloadContext } from '~/composables/useKioskScr
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE } from '~/utils/api'
 import type { MeasureRow } from '~/utils/measure-rows'
 
-const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn(), name: vi.fn(), relink: vi.fn(), book: vi.fn(), positions: vi.fn(), offices: vi.fn(), owner: vi.fn(), employees: vi.fn() }))
+const h = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), name: vi.fn(), relink: vi.fn(), book: vi.fn(), positions: vi.fn(), offices: vi.fn(), owner: vi.fn(), employees: vi.fn() }))
 const changes = ref(0)
 const reading = { isReading: ref(false), message: ref<string | null>(null), phones: ref<RegisteredPhone[]>([]), log: ref<PhoneReadLog[]>([]), read: vi.fn() }
 mockNuxtImport('usePhoneHistoryRead', () => () => reading)
@@ -28,7 +28,7 @@ mockNuxtImport('useMeasureRows', () => (...args: unknown[]) => {
 mockNuxtImport('usePhoneCallChanges', () => () => changes)
 mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount: ref(0) }))
 vi.mock('~/utils/api', async importOriginal => ({
-  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, deletePhoneCall: h.remove, setPhoneName: h.name, relinkPhoneCalls: h.relink, listPhoneBook: h.book, listPhoneCallPositions: h.positions, listOfficeShortNames: h.offices, getPhoneCallOwner: h.owner, getEmployees: h.employees,
+  ...await importOriginal<object>(), listPhoneCalls: h.list, savePhoneCall: h.save, setPhoneName: h.name, relinkPhoneCalls: h.relink, listPhoneBook: h.book, listPhoneCallPositions: h.positions, listOfficeShortNames: h.offices, getPhoneCallOwner: h.owner, getEmployees: h.employees,
 }))
 
 const MAC = '02:00:00:00:00:0a'
@@ -40,7 +40,6 @@ const call = (extra = {}) => ({
 
 describe('PhoneCallHistory', () => {
   let w: Awaited<ReturnType<typeof mountSuspended>>
-  const ask = vi.fn()
   const find = (id: string) => w.find(`[data-testid="${id}"]`)
   const rows = () => w.findAll('[data-testid="phone-history-row"]')
   const cells = (i: number) => rows()[i]!.findAll('td').map(t => t.text())
@@ -49,7 +48,6 @@ describe('PhoneCallHistory', () => {
     vi.resetAllMocks()
     vi.useFakeTimers({ now: new Date('2026-12-20T08:00:00Z'), toFake: ['Date', 'setInterval', 'clearInterval'] })
     resetReloadContext()
-    vi.stubGlobal('confirm', ask)
     h.list.mockResolvedValue({ calls: [], phones: [] })
     h.book.mockResolvedValue({ entries: [] })
     h.positions.mockResolvedValue({ points: [] })
@@ -1013,20 +1011,23 @@ describe('PhoneCallHistory', () => {
     expect(find('phone-form-number-text').text()).toBe('電話番号 番号なし')
   })
 
-  it('★ 1 行ずつ消せる。確かめてから消し、失敗したら理由を出す', async () => {
-    await mount([call()])
-    ask.mockReturnValueOnce(false)
-    await find('phone-history-delete').trigger('click')
-    expect(h.remove).not.toHaveBeenCalled()
-    ask.mockReturnValue(true)
-    h.remove.mockRejectedValueOnce(new Error('offline'))
-    await find('phone-history-delete').trigger('click')
+  it('★ 1 行ずつ除外でき、消さずに取り消し線で出して「未登録」に数えない。もう一度押すと戻る。失敗したら理由を出す', async () => {
+    await mount([call({ tenko_kinds: [] })])
+    const button = () => find('phone-history-exclude')
+    const state = () => [button().text(), find('phone-history-row').attributes('data-excluded'), find('phone-history-row').classes().some(x => x.includes('line-through')), find('phone-unregistered-toggle').text(), find('phone-history-book-add').exists()]
+    expect(state()).toEqual(['除外', 'false', false, '未登録 (1)', true])
+    h.save.mockRejectedValueOnce(new Error('offline'))
+    await button().trigger('click')
     await flushPromises()
-    expect(find('phone-history-error').text()).toContain('消せませんでした')
-    await find('phone-history-delete').trigger('click')
+    expect(find('phone-history-error').text()).toContain('除外を保存できませんでした')
+    h.list.mockResolvedValue({ calls: [call({ tenko_kinds: ['skip'] })], phones: [] })
+    await button().trigger('click')
     await flushPromises()
-    expect(h.remove).toHaveBeenLastCalledWith('c1')
-    expect(ask.mock.calls[0]![0]).toContain('12/20 16:03:36')
+    expect(h.save).toHaveBeenLastCalledWith(expect.objectContaining({ started_at: '2026-12-20T07:03:36Z', caller_number: '0300000000', tenko_kinds: ['skip'] }), 'c1')
+    expect(state()).toEqual(['戻す', 'true', true, '未登録 (0)', false])
+    await button().trigger('click')
+    await flushPromises()
+    expect(h.save).toHaveBeenLastCalledWith(expect.objectContaining({ tenko_kinds: [] }), 'c1')
   })
 
   it('★ 携帯の列を押して名前を付ける・やめる。入力の途中は読み込み直しをさせない。最小化できる', async () => {
@@ -1103,7 +1104,7 @@ describe('PhoneCallHistory', () => {
       expect(from().from).toBe('2026-12-13T08:00:00.000Z')
     })
 
-    it('★ 時刻の順に混ぜ、名前・営業所・車両と記録の時刻・値・出どころを出す。編集・削除・携帯・何回目かは出さない', async () => {
+    it('★ 時刻の順に混ぜ、名前・営業所・車両と記録の時刻・値・出どころを出す。編集・除外・携帯・何回目かは出さない', async () => {
       const employee = { employee_id: 'e1', employee_name: '架空 太郎' }
       measures.rows.value = [
         measure({ position: { at: '2026-12-20T07:10:00Z', vehicle_name: '車両 1' } }),

@@ -7,6 +7,7 @@ import { fakeBook, fakeCall, fakeFile, fakeFolder, onVehicle, type FakeSheet } f
 import {
   addPrefecturePlace, addSources, dtakoVehicleKey, dtakoWallClockMs, isEmptyOperation, loadManagerSetting, saveManagerSetting, surname, entryDate, entryPlace, sheetDateOf, fillTenkoBook, filledBookName, loadPrefecturePlaces, loadSources, matchCalls, operationsOfDay,
   openTenkoBook, pickSheetDir, pickSheetFiles, placeName, readSources, readTenkoSheets, savePrefecturePlaces, saveSources, sheetVehicleKey, splitOperations, rowOperations,
+  loadVehicleMemory, rememberVehicles, forgetVehicles, loadRememberedBooks, sheetsOfMemory, vehicleSheetsOf,
   type TenkoSource, type TimedEntry,
 } from '~/utils/tenko-sheet'
 
@@ -22,6 +23,43 @@ describe('車番', () => {
   })
   it.each([['架空100か1234', '1234'], ['架空100か12-34', '1234'], ['架空100か・・12', '12'], ['架空１００か００１２', '12'], ['架空', ''], ['', '']])('デジタコの %j は末尾の数字 %j', (name, key) => {
     expect(dtakoVehicleKey(name)).toBe(key)
+  })
+})
+
+describe('覚えた車番の並び', () => {
+  beforeEach(() => { globalThis.indexedDB = new IDBFactory() })
+  const names = async (source: string) => (await loadRememberedBooks(source)).map(b => b.name)
+
+  it('★ 登録ごとに、並びと Excel の中身を覚えて忘れる。同じ車番は最初の行の所に 1 つ。シートの名前の日付は除く', async () => {
+    expect([await loadVehicleMemory(), await names('架空.xlsx')]).toEqual([[], []])
+    const book = open([{ name: '㈱26.12.1', rows: [[56, '架空 太郎', '運行'], [1234], ['５６'], ['予備']] }, { name: '26.1201 支店', rows: [[78]] }, { name: '26.12.1(2)' }])
+    const unused = openTenkoBook('別.xlsx', fakeBook([{ name: '26.12.2' }]))
+    const sheets = vehicleSheetsOf(readTenkoSheets(book, DAY))
+    const common = { book: '架空.xlsx', company: '架空運輸 点呼記録簿' }
+    expect(sheets).toEqual([{ ...common, name: '(株)', keys: ['56', '1234'] }, { ...common, name: '支店', keys: ['78'] }])
+    const one = await rememberVehicles([], { source: 'フォルダ', date: DAY, sheets }, [book, unused])
+    const both = await rememberVehicles(one, { source: '架空.xlsx', date: DAY, sheets }, [book])
+    expect(await loadVehicleMemory()).toEqual(both)
+    expect(both.map(m => [m.source, m.hasExcel])).toEqual([['フォルダ', true], ['架空.xlsx', true]])
+    expect(await loadRememberedBooks('フォルダ')).toEqual([book])
+    expect(sheetsOfMemory(both[0]!).map(d => [d.book.name, d.sheets.map(s => s.rows.map(r => r.key))])).toEqual([['架空.xlsx', [['56', '1234'], ['78']]]])
+    expect((await forgetVehicles(both, 'フォルダ')).map(m => m.source)).toEqual(['架空.xlsx'])
+    expect([(await loadVehicleMemory()).length, await names('フォルダ'), await names('架空.xlsx')]).toEqual([1, [], ['架空.xlsx']])
+  })
+
+  it('★ 登録の全部をまとめて覚えていた頃の物を、ファイルごとに引き継ぐ。1 つを取り込み直す・忘れても、ほかは残る', async () => {
+    const sheet = (book: string, keys: string[]) => ({ book, company: '架空運輸', name: '', keys })
+    const old = { date: DAY, sheets: [sheet('有.xlsx', ['1']), sheet('株.xlsx', ['2']), sheet('有.xlsx', ['3'])] }
+    await saveHandle(old, 'tenko-sheet-vehicle-order')
+    expect((await loadVehicleMemory()).map(m => m.hasExcel)).toEqual([false, false])
+    await saveHandle({ ...old, excelAt: '2026-12-01T08:00:00Z' }, 'tenko-sheet-vehicle-order')
+    const bytes = fakeBook([{ name: '㈱26.12.1', rows: [[1]] }])
+    await saveHandle(['有.xlsx', '株.xlsx'].map(name => ({ name, bytes })), 'tenko-sheet-remembered-books')
+    const now = await loadVehicleMemory()
+    expect(now.map(m => [m.source, m.date, m.hasExcel, m.sheets.map(s => s.keys)])).toEqual([['有.xlsx', DAY, true, [['1'], ['3']]], ['株.xlsx', DAY, true, [['2']]]])
+    expect(await names('有.xlsx')).toEqual(['有.xlsx'])
+    await forgetVehicles(now, '有.xlsx')
+    expect([(await loadVehicleMemory()).map(m => m.source), await names('有.xlsx'), await names('株.xlsx')]).toEqual([['株.xlsx'], [], ['株.xlsx']])
   })
 })
 
@@ -98,6 +136,17 @@ describe('運行のデータで行を決める (Refs ippoan/alc-app#1214)', () =
   const ids = (r: ReturnType<typeof matchCalls>) => ({ byKey: [...r.byKey].map(([k, v]) => [k, v.map(c => c.id)]), rest: r.rest.map(c => c.id) })
   // 位置は 2536 を指しているが、運行は 3728
   const call = (id: string, at: string, extra: Partial<PhoneCall> = {}) => fakeCall(id, at, { employee_id: 'e1', ...onVehicle('架空100か2536'), ...extra })
+  it('★ 手で選んだ車番が在れば、運行・位置より優先する。その車の行が無ければ残りへ', () => {
+    const r = matchCalls(sheets, [call('a', '2026-12-01T05:00:00Z', { sheet_vehicle: '2536' }), call('b', '2026-12-01T05:00:00Z', { sheet_vehicle: '99' })], [op('u1')])
+    expect(ids(r)).toEqual({ byKey: [['3728', []], ['2536', ['a']]], rest: ['b'] })
+  })
+  it('★ 位置の無い人は、日報の出発の前・帰着の後 2 時間以内なら、近い方の日報の車。位置が在ればそちら', () => {
+    // 日本時間 9:00〜19:00 に 3728、21:00〜22:00 に 2536
+    const list = [op('u1'), op('u2', { vehicle_name: '架空100か2536', departure_at: '2026-12-01T21:00:00Z', return_at: '2026-12-01T22:00:00Z' })]
+    const at = (id: string, time: string, extra: Partial<PhoneCall> = {}) => call(id, new Date(`2026-12-01T${time}:00+09:00`).toISOString(), { position: null, ...extra })
+    const r = matchCalls(sheets, [at('a', '07:00'), at('far', '06:59'), at('b', '19:30'), at('c', '20:30'), at('pos', '08:00', onVehicle('架空100か2536')), at('open', '08:00', { employee_id: 'e9' })], [...list, op('u3', { driver_id: 'e9', return_at: null })])
+    expect(ids(r)).toEqual({ byKey: [['3728', ['a', 'b']], ['2536', ['pos', 'c']]], rest: ['far', 'open'] })
+  })
 
   it('★ 乗務員の運行の出発〜帰着に入る電話・測定は、位置ではなく運行の車両の行へ', () => {
     const r = matchCalls(sheets, [call('a', '2026-12-01T05:00:00Z')], [op('u1')])
@@ -234,7 +283,7 @@ describe('終業＋次の始業の次の始業は、乗り換えた車の行へ 
     expect(kinds(matchCalls(sheets, others, ops))).toEqual([['3728', []], ['2536', ['09:42 post', 'pre pre', 'noEmp post+pre']]])
   })
   it('元の 1 件がどの行にも当たらなければ分けずに残りへ', () => {
-    const r = matchCalls(sheets, [at0942({ position: null })], ops)
+    const r = matchCalls(sheets, [at0942({ position: null, employee_id: null })], ops)
     expect(kinds(r)).toEqual([['3728', []], ['2536', []]])
     expect(r.rest.map(c => c.tenko_kinds)).toEqual([['post', 'pre']])
   })
@@ -548,6 +597,17 @@ describe('運行ごとの行', () => {
     expect(ids(splitOperations(list))).toEqual(want)
   })
 
+  it('★ 2 マン (終わる前に別の乗務員が始業) は 1 つの運行のまま。同じ人・分からない人の 2 回目の始業と、終業の後の始業は次の運行', () => {
+    const by = (hour: number, kind: 'pre' | 'mid' | 'post', employee_id: string | null) => ({ ...e(hour, kind), employee_id })
+    expect(ids(splitOperations([by(5, 'pre', 'a'), by(6, 'pre', 'b'), by(9, 'mid', 'a'), by(10, 'post', 'a'), by(11, 'post', 'b'), by(12, 'pre', 'b')]))).toEqual([['05', '06', '09', '10', '11'], ['12']])
+    expect(ids(splitOperations([by(5, 'pre', 'a'), by(6, 'pre', 'b'), by(7, 'pre', 'a')]))).toEqual([['05', '06'], ['07']])
+    expect(ids(splitOperations([by(5, 'pre', null), by(6, 'pre', 'b'), by(7, 'pre', null)]))).toEqual([['05'], ['06'], ['07']])
+    expect(ids(splitOperations([by(5, 'mid', 'a'), by(6, 'pre', 'b')]))).toEqual([['05'], ['06']])
+    const both = { ...by(5, 'pre', 'a'), tenko_kinds: ['pre' as const, 'post' as const] }
+    expect(ids(splitOperations([both, by(6, 'pre', 'b')]))).toEqual([['05'], ['05', '06']])
+    expect(ids(splitOperations([{ ...both, employee_id: null }, by(6, 'pre', 'b')]))).toEqual([['05'], ['05'], ['06']])
+  })
+
   it('★ 画面と写しの行: 同じ車番の行に上から運行を 1 つずつ。余った運行は最後の行の下に挿入する行、運行の無い行は空', () => {
     const row = (n: number, key: string) => ({ row: n, vehicle: key, key, driver: '', status: '' })
     const rows = [row(10, 'A'), row(11, 'A'), row(12, 'B'), row(13, 'B'), row(14, 'C'), row(15, 'D'), row(16, 'D'), row(17, 'D')]
@@ -680,25 +740,25 @@ describe('点呼者の設定', () => {
     afterEach(() => { vi.unstubAllGlobals() })
 
     it('保存が無ければ「入れる」は外れ、営業所は空', async () => {
-      expect(await loadManagerSetting()).toEqual({ on: false, office_id: '' })
+      expect(await loadManagerSetting()).toEqual({ on: false, office_id: '', offices: {} })
     })
     it('★ 新しい形はそのまま読む', async () => {
-      await saveManagerSetting({ on: true, office_id: 'o1' })
-      expect(await loadManagerSetting()).toEqual({ on: true, office_id: 'o1' })
-      await saveManagerSetting({ on: false, office_id: '' })
-      expect(await loadManagerSetting()).toEqual({ on: false, office_id: '' })
+      await saveManagerSetting({ on: true, office_id: 'o1', offices: { 'a.xlsx': 'o2' } })
+      expect(await loadManagerSetting()).toEqual({ on: true, office_id: 'o1', offices: { 'a.xlsx': 'o2' } })
+      await saveManagerSetting({ on: false, office_id: '', offices: {} })
+      expect(await loadManagerSetting()).toEqual({ on: false, office_id: '', offices: {} })
     })
     it('★ 時間帯の表を覚えていた頃の { on, slots } からは「入れる」だけを引き継ぐ', async () => {
       await saveOld({ on: true, slots: [{ end: '06:00', employee_id: 'm1' }] })
-      expect(await loadManagerSetting()).toEqual({ on: true, office_id: '' })
+      expect(await loadManagerSetting()).toEqual({ on: true, office_id: '', offices: {} })
       await saveOld({ on: false, slots: [] })
-      expect(await loadManagerSetting()).toEqual({ on: false, office_id: '' })
+      expect(await loadManagerSetting()).toEqual({ on: false, office_id: '', offices: {} })
     })
     it('★ 時間帯ごとに「入れる」を覚えていた頃の配列は、人を選んだ時間帯のどれかに「入れる」があれば入れる (名前で覚えていた時間帯は数えない)', async () => {
       await saveOld([{ on: false, end: '06:00', employee_id: 'm1' }, { on: true, end: '', employee_id: 'm2' }])
-      expect(await loadManagerSetting()).toEqual({ on: true, office_id: '' })
+      expect(await loadManagerSetting()).toEqual({ on: true, office_id: '', offices: {} })
       await saveOld([{ on: true, end: '06:00', name: '管理' }, { on: false, end: '', employee_id: 'm1' }])
-      expect(await loadManagerSetting()).toEqual({ on: false, office_id: '' })
+      expect(await loadManagerSetting()).toEqual({ on: false, office_id: '', offices: {} })
     })
   })
 })

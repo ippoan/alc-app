@@ -32,7 +32,7 @@ const lanes = computed(() => Math.max(0, ...marks.value.map(m => m.lane + 1)))
         :style="{ left: `${m.left}%`, top: `${(lanes - 1 - m.lane) * LANE_PX}px` }" data-testid="tenko-timeline-mark"
       >
         <span class="absolute top-0 flex items-center gap-0.5 whitespace-nowrap rounded px-0.5" :class="[m.toLeft ? 'right-0.5' : 'left-0', m.id === selected ? 'bg-blue-100 ring-2 ring-blue-400' : 'bg-white/80']" :data-selected="m.id === selected">
-          <span class="text-sm leading-none">{{ m.symbol }}</span><span v-if="m.kinds" class="rounded bg-blue-600 px-0.5 py-px text-white">{{ m.kinds }}</span>{{ m.time }}
+          <span class="text-sm leading-none">{{ m.symbol }}</span><span v-if="m.kinds" class="rounded border px-0.5" :class="m.auto ? 'border-dashed border-blue-500 bg-blue-50 text-blue-700' : 'border-blue-600 bg-blue-600 text-white'" :title="m.auto ? '自動' : undefined" :data-auto="m.auto">{{ m.kinds }}</span>{{ m.time }}
         </span>
       </div>
     </div>
