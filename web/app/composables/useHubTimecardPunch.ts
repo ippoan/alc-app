@@ -396,8 +396,9 @@ export function useHubTimecardPunch(
           if (mine) personPunched = true
           await punchOnly(card)
         }
-        // 2 回目に一緒に読めたら携帯の中のカード。1 回目はまだ分からないので、未登録のカードとして打刻を残す
-        else if (kind === 'not-found' && !(await rememberPhoneCard(card.read.cardId, Date.now()))) await punchOnly(card)
+        // 携帯の中の Suica など。誰の打刻かは携帯で分かっているので、未登録のカードとしては残さない。
+        // それだけが読めた回にも見分けられるよう、控えておく (別々の 2 回で覚える)
+        else if (kind === 'not-found') await rememberPhoneCard(card.read.cardId, Date.now())
       }
     }
     phoneRuns.delete(run)

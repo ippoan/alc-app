@@ -680,13 +680,12 @@ async function startForPhone(person: PhoneTenkoPerson): Promise<PhoneStart | nul
   return {
     async punch(card) {
       const cardId = card?.cardId ?? person.nfc_id
-      const kind = card ? card.cardKind : 'manual'
       if (phoneSession === session) {
-        if (cardId) await tryPunch(cardId, kind)
+        if (cardId) await tryPunch(cardId, 'phone')
         else punchSkipReason.value = 'manual'
       }
       // もう次の人の画面なので、結果は出さずに打刻だけ残す
-      else if (cardId) await punchTimecard(cardId, measurementId, kind).catch(() => console.warn('[Measurement] 携帯で始めた測定の打刻に失敗'))
+      else if (cardId) await punchTimecard(cardId, measurementId, 'phone').catch(() => console.warn('[Measurement] 携帯で始めた測定の打刻に失敗'))
     },
     abort(message) {
       if (phoneSession !== session || !INTERRUPTIBLE_STEPS.has(step.value)) return
@@ -726,7 +725,7 @@ function onManualSubmit() {
   return startManual(() => getEmployeeByCode(input), input)
 }
 
-/** `method` は手入力か、携帯で点呼 (打刻の種別はどちらも手入力) */
+/** `method` は手入力か、携帯で点呼 */
 async function startManual(
   find: () => Promise<Pick<ApiEmployee, 'id' | 'name'> & { nfc_id?: string | null }>,
   input: string,
@@ -742,9 +741,9 @@ async function startManual(
     const emp = await find()
     await prepareMeasurementFor(emp)
     identityMethod.value = method
-    // 打刻は手入力として残す。打刻はカードで社員を引くので、その人の免許証 (nfc_id) を名目にして
-    // 種別を `manual` にする。免許証が未登録の人は打刻できない
-    if (emp.nfc_id) await tryPunch(emp.nfc_id, 'manual')
+    // 打刻はカードで社員を引くので、その人の免許証 (nfc_id) を名目にして、種別で手入力・携帯と分かるようにする。
+    // 免許証が未登録の人は打刻できない
+    if (emp.nfc_id) await tryPunch(emp.nfc_id, method === IDENTITY_METHOD.PHONE ? 'phone' : 'manual')
     else punchSkipReason.value = 'manual'
     step.value = 'choice'
   } catch (e) {

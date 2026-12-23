@@ -1028,15 +1028,15 @@ describe('useHubTimecardPunch (携帯をかざして点呼)', () => {
     expect(lookupMock).toHaveBeenCalledTimes(1)
     expect(startIcMock).not.toHaveBeenCalled()
     expect(started.punch.mock.calls).toEqual([[null]])
-    // 1 回目はまだ携帯の中のカードと決めつけず、未登録のカードの打刻を残す
-    expect(punchMock.mock.calls).toEqual([['SUICA', null, 'felica_idm']])
+    // 1 回目から、未登録のカードの打刻は残さない (誰の打刻かは携帯で分かっている)
+    expect(punchMock).not.toHaveBeenCalled()
     expect(await isPhoneCard('SUICA', Date.now())).toBe(false)
-    // 別の回にもう一度一緒に読めたら覚え、もう打刻しない
+    // 別の回にもう一度一緒に読めたら覚える (それだけが読めた回にも見分けられる)
     verifyMock.mockResolvedValue([found])
     phoneRead()
     card('SUICA')
     await wait(2000)
-    expect(punchMock).toHaveBeenCalledTimes(1)
+    expect(punchMock).not.toHaveBeenCalled()
     expect(await isPhoneCard('SUICA', Date.now())).toBe(true)
   })
 

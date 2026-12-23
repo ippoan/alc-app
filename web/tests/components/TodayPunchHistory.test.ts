@@ -280,6 +280,29 @@ describe('TodayPunchHistory — 今日の打刻の取得と表示', () => {
     wrapper.unmount()
   })
 
+  it('★ 携帯での打刻は「携帯」、社員番号を打った打刻は「手入力」と出す (Refs ippoan/alc-app#1250)', async () => {
+    listTimePunchesMock.mockResolvedValueOnce({
+      punches: [
+        { id: 'p1', employee_id: null, employee_name: '田中太郎', card_id: null, card_kind: 'phone', punched_at: '2026-09-16T00:00:00Z' },
+        { id: 'p2', employee_id: null, employee_name: '鈴木花子', card_id: null, card_kind: 'manual', punched_at: '2026-09-16T00:01:00Z' },
+        { id: 'p3', employee_id: null, employee_name: '佐藤次郎', card_id: null, card_kind: null, punched_at: '2026-09-16T00:02:00Z' },
+      ],
+    })
+    const wrapper = await mountSuspended(TodayPunchHistory)
+    await flush()
+
+    const rows = wrapper.findAll('tbody tr')
+    const phoneRow = rows.find(r => r.text().includes('田中太郎'))!
+    const manualRow = rows.find(r => r.text().includes('鈴木花子'))!
+    const browserRow = rows.find(r => r.text().includes('佐藤次郎'))!
+
+    expect(phoneRow.text()).toContain('携帯')
+    expect(phoneRow.text()).not.toContain('手入力')
+    expect(manualRow.text()).toContain('手入力')
+    expect(browserRow.text()).not.toContain('携帯')
+    wrapper.unmount()
+  })
+
   it('card_kind の 3 値 (license / IC / チップ無し) で表示するチップが分かれる (Refs ippoan/rust-alc-api#644)', async () => {
     listTimePunchesMock.mockResolvedValueOnce({
       punches: [

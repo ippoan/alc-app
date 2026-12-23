@@ -141,7 +141,7 @@ describe('有効な端末', () => {
     expect(api.startMeasurement).not.toHaveBeenCalled()
     await click('phone-tenko-person')
     expect(api.startMeasurement.mock.calls).toEqual([['emp-1']])
-    expect(api.punchTimecard.mock.calls).toEqual([['CARD-1', 'measurement-1', 'manual']])
+    expect(api.punchTimecard.mock.calls).toEqual([['CARD-1', 'measurement-1', 'phone']])
     expect(w.find('[data-testid="choice-alcohol"]').exists()).toBe(true)
     // 段が進んだら名前は消え、次の人のためにつないだまま
     expect(w.find('[data-testid="phone-tenko"]').exists()).toBe(false)
