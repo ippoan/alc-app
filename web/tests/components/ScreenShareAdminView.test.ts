@@ -843,7 +843,7 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
 
   it('★ 相手が携帯なら、マウスを指として送り (置く・動かす・離す)、携帯のボタンを出す', async () => {
     const { w, video } = await viewingVideo()
-    phoneInfoRef.value = { model: 'SHV43', hint: '案内', ssid: 'office', phoneNumber: '', buttons: [{ id: 'sync', label: '管理ツールを同期' }] }
+    phoneInfoRef.value = { model: 'SHV43', hint: '案内', ssid: 'office', phoneNumber: '', buttons: [{ id: 'back', label: '戻る', group: 'nav' }, { id: 'camera', label: 'カメラを開く', group: 'camera' }, { id: 'sync', label: '管理ツールを同期' }, { id: 'finish', label: '終える', group: 'end' }] }
     await nextTick()
     sendPointerMock.mockClear()
     const fire = (type: string, clientX: number, clientY: number) => {
@@ -866,6 +866,17 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
     ])
     now.mockRestore()
     expect(w.find('[data-testid="screen-phone-hint"]').text()).toBe('案内')
+    // 並びはユーザーが見本で決めたもの。長い列はその中でスクロールする
+    const columns = ['screen-phone-setup', 'screen-phone'].map(c => w.find(`[data-testid="${c}"]`))
+    const inOrder = (text: string, words: string[]) => {
+      const at = words.map(v => text.indexOf(v))
+      expect(at).not.toContain(-1)
+      expect(at).toEqual([...at].sort((a, b) => a - b))
+    }
+    inOrder(columns[0]!.text(), ['Wi-Fi', 'カメラを開く', '管理ツールを同期', '終わる', '終える'])
+    inOrder(columns[1]!.text(), ['案内', '戻る', 'スクショ', 'メモを残す'])
+    expect(w.find('[data-testid="screen-phone-number"]').exists()).toBe(false)
+    for (const c of columns) expect(c.classes()).toContain('overflow-y-auto')
     await w.find('[data-testid="screen-phone-sync"]').trigger('click')
     expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'button', id: 'sync' })
 
@@ -878,7 +889,7 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
     await field('secret').trigger('submit')
     expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'input', id: 'wifi', text: 'office', secret: 'pw' })
     expect(value('secret')).toBe('')
-    for (const [id, text] of [['number', '09000000000'], ['memo', '画面割れ']] as const) {
+    for (const [id, text] of [['memo', '画面割れ']] as const) {
       await field(id).setValue(text)
       await field(id).trigger('submit')
       expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'input', id, text, secret: '' })

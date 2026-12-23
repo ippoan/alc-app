@@ -32,10 +32,14 @@ export type PhoneInputId = typeof PHONE_INPUT_IDS[number]
 /** 1 つの欄の長さの上限 (台帳のメモと同じ) */
 export const PHONE_INPUT_MAX = 500
 
+/** nav = 携帯の操作 (戻るなど) / camera / tool = 管理ツールの手順 / end = 終わる */
+export type PhoneButtonGroup = 'nav' | 'camera' | 'tool' | 'end'
+
 /** 携帯の共有の側 → 見る側: 携帯であることと、押せるボタン */
 export interface PhoneShareInfo {
   model: string
-  buttons: { id: string, label: string }[]
+  /** group = 見る側での置き場所 (無ければ管理ツールの並び) */
+  buttons: { id: string, label: string, group?: PhoneButtonGroup }[]
   /** 最後に押したボタンの案内・結果 */
   hint: string
   /** キオスクに保存してある Wi-Fi の名前 (無ければ空)。パスワードは送らない */
