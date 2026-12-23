@@ -17,6 +17,9 @@ describe('isRemotePointer', () => {
     expect(isRemotePointer({ t: 'touch', a: 3, x: 0.5, y: 0.5 })).toBe(false)
     expect(isRemotePointer({ t: 'button', id: 'back' })).toBe(true)
     expect(isRemotePointer({ t: 'button' })).toBe(false)
+    const input = { t: 'input', id: 'memo', text: 'x', secret: '' }
+    expect(isRemotePointer(input)).toBe(true)
+    for (const bad of [{ id: 'shell' }, { text: 1 }, { secret: undefined }, { text: 'x'.repeat(501) }]) expect(isRemotePointer({ ...input, ...bad })).toBe(false)
   })
 
   it('★ PC の拡張へ渡してよいのは move / click / hide だけ', () => {
@@ -25,7 +28,7 @@ describe('isRemotePointer', () => {
   })
 
   it('携帯の機種とボタンの形', () => {
-    const ok = { model: 'SHV43', hint: '', buttons: [{ id: 'back', label: '戻る' }] }
+    const ok = { model: 'SHV43', hint: '', ssid: '', phoneNumber: '', buttons: [{ id: 'back', label: '戻る' }] }
     expect(isPhoneShareInfo(ok)).toBe(true)
     for (const bad of [null, 'x', { ...ok, model: 1 }, { ...ok, hint: null }, { ...ok, buttons: {} }, { ...ok, buttons: [null] }, { ...ok, buttons: [{ id: 'a' }] }]) expect(isPhoneShareInfo(bad)).toBe(false)
     expect(isRemotePointer(null)).toBe(false)

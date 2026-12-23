@@ -843,7 +843,7 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
 
   it('★ 相手が携帯なら、マウスを指として送り (置く・動かす・離す)、携帯のボタンを出す', async () => {
     const { w, video } = await viewingVideo()
-    phoneInfoRef.value = { model: 'SHV43', hint: '案内', buttons: [{ id: 'sync', label: '管理ツールを同期' }] }
+    phoneInfoRef.value = { model: 'SHV43', hint: '案内', ssid: 'office', phoneNumber: '', buttons: [{ id: 'sync', label: '管理ツールを同期' }] }
     await nextTick()
     sendPointerMock.mockClear()
     const fire = (type: string, clientX: number, clientY: number) => {
@@ -868,6 +868,22 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
     expect(w.find('[data-testid="screen-phone-hint"]').text()).toBe('案内')
     await w.find('[data-testid="screen-phone-sync"]').trigger('click')
     expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'button', id: 'sync' })
+
+    const field = (id: string) => w.find(`[data-testid="screen-phone-${id}"]`)
+    const value = (id: string) => (field(id).element as HTMLInputElement).value
+    expect(value('ssid')).toBe('office')
+    await field('secret').setValue('pw')
+    await field('type').trigger('click')
+    expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'input', id: 'type', text: '', secret: 'pw' })
+    await field('secret').trigger('submit')
+    expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'input', id: 'wifi', text: 'office', secret: 'pw' })
+    expect(value('secret')).toBe('')
+    for (const [id, text] of [['number', '09000000000'], ['memo', '画面割れ']] as const) {
+      await field(id).setValue(text)
+      await field(id).trigger('submit')
+      expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'input', id, text, secret: '' })
+      expect(value(id)).toBe('')
+    }
     phoneInfoRef.value = null
     w.unmount()
   })

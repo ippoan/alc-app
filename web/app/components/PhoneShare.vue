@@ -2,7 +2,7 @@
 import QRCode from 'qrcode'
 import { canSendScreenshot } from '~/utils/device-screenshot'
 import { CAMERA_STEP, PHONE_STEPS, loadPhoneWifi, phoneEventText, phoneNumberDigits, phoneShotName, savePhoneWifi, wifiQrText, type PhoneStep } from '~/utils/phone-share'
-import { createPointerSender } from '~/utils/remote-pointer'
+import { createPointerSender, type PhoneInputId } from '~/utils/remote-pointer'
 import { getShareKey } from '~/composables/useShareKeyResponder'
 import { DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
 
@@ -17,6 +17,10 @@ const { phase, error, model, status, lastTap, phoneLog, record, events, recordEr
 const hint = ref('')
 const busy = ref(false)
 const wifiSaved = ref(false)
+const ssid = ref('')
+const password = ref('')
+const memo = ref('')
+const number = ref('')
 
 // --- 映ったら、押さなくてもシステム管理者に見せる (システム管理者タブの「画面共有」に出る) ---
 const cast = useScreenShare()
@@ -74,12 +78,38 @@ onUnmounted(cast.onPointer((p) => {
   }
   else if (p.t === 'wheel') share.scrollAt(p, p.d)
   else if (p.t === 'button') void buttons.value.find(b => b.id === p.id)?.run()
+  else if (p.t === 'input') void adminInput(p.id, p.text, p.secret)
 }))
 watch(cast.isPeerConnected, (on) => {
   if (on || !adminFinger) return
   share.touchAt(1, adminFinger)
   adminFinger = null
 })
+
+/** 管理者が自分の画面で入れた文字。キオスクの欄で入れたのと同じことをする */
+async function adminInput(id: PhoneInputId, text: string, secret: string) {
+  if (phase.value !== 'live') return
+  if (id === 'wifi') {
+    if (!text) return
+    // 名前が同じでパスワードが空なら、保存してあるパスワードのまま
+    if (secret || text !== ssid.value) password.value = secret
+    ssid.value = text
+    await showWifiQr()
+    hint.value = 'キオスクに Wi-Fi の QR を出しました。携帯のカメラを向けてもらってください'
+  }
+  else if (id === 'type') {
+    await share.typeText(secret)
+    hint.value = '携帯で選んでいる入力欄に打ち込みました'
+  }
+  else if (id === 'number') {
+    number.value = text
+    await saveNumber()
+  }
+  else {
+    memo.value = text
+    await saveMemo()
+  }
+}
 
 /** 管理者の画面にも出すボタン。管理者から届くのはこの id だけで、することはこちらで決める */
 const buttons = computed(() => [
@@ -91,9 +121,15 @@ const buttons = computed(() => [
   ...[CAMERA_STEP, ...PHONE_STEPS].map(s => ({ id: s.id, label: s.label, run: () => step(s) })),
   { id: 'finish', label: 'USB デバッグをオフにして終わる', run: () => share.finish() },
 ])
-watch([cast.isChatOpen, buttons, () => hint.value, () => error.value], () => {
+watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, () => record.value?.phone_number], () => {
   if (!cast.isChatOpen.value) return
-  cast.sendPhoneInfo({ model: model.value, buttons: buttons.value.map(({ id, label }) => ({ id, label })), hint: error.value || hint.value })
+  cast.sendPhoneInfo({
+    model: model.value,
+    buttons: buttons.value.map(({ id, label }) => ({ id, label })),
+    hint: error.value || recordError.value || hint.value,
+    ssid: wifiSaved.value ? ssid.value : '',
+    phoneNumber: record.value?.phone_number ?? '',
+  })
 })
 
 const castText = computed(() => {
@@ -106,11 +142,7 @@ const castText = computed(() => {
 const shown = ref(false)
 const open = ref(false)
 const canvas = ref<HTMLCanvasElement | null>(null)
-const ssid = ref('')
-const password = ref('')
 const qr = ref('')
-const memo = ref('')
-const number = ref('')
 let touching = false
 
 function refresh() {
@@ -179,10 +211,13 @@ async function saveNumber() {
   }
   await share.setPhoneNumber(digits)
   number.value = ''
+  if (!recordError.value) hint.value = '電話番号を保存しました'
 }
 
 async function saveMemo() {
-  if (memo.value.trim() && await share.addMemo(memo.value)) memo.value = ''
+  if (!memo.value.trim() || !await share.addMemo(memo.value)) return
+  memo.value = ''
+  hint.value = 'メモを残しました'
 }
 
 /** 映っている画面を PNG で保存する (手順書用) */

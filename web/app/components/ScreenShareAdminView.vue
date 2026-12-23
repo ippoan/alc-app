@@ -14,7 +14,7 @@
  */
 import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils/it-tenko'
 import { shrinkImage } from '~/utils/share-image'
-import { containPos, createPointerSender, POINTER_GAP_MS } from '~/utils/remote-pointer'
+import { containPos, createPointerSender, PHONE_INPUT_MAX, POINTER_GAP_MS, type PhoneInputId } from '~/utils/remote-pointer'
 import { formatShotTime } from '~/utils/phone-share'
 import { SHARE_APP_ORIGIN } from '~/composables/useRoleManifest'
 
@@ -55,6 +55,24 @@ function pointerAt(event: MouseEvent) {
 }
 /** 相手が共有しているのは USB でつないだ携帯か。携帯なら、マウスは指として送る (長押し・なぞる操作のため) */
 const phone = computed(() => webRtc.phoneInfo.value)
+// 携帯の Wi-Fi・電話番号・メモ (キオスクの欄と同じ)。送ったら消す
+const phoneSsid = ref('')
+const phoneSecret = ref('')
+const phoneNumber = ref('')
+const phoneMemo = ref('')
+watch(() => phone.value?.ssid, (v) => { phoneSsid.value = v ?? '' })
+watch(() => !!phone.value, (on) => {
+  if (!on) for (const r of [phoneSecret, phoneNumber, phoneMemo]) r.value = ''
+})
+function sendPhoneInput(id: PhoneInputId) {
+  const text = { wifi: phoneSsid, type: phoneSsid, number: phoneNumber, memo: phoneMemo }[id]
+  const secret = id === 'wifi' || id === 'type' ? phoneSecret.value : ''
+  if (!webRtc.sendPointer({ t: 'input', id, text: id === 'type' ? '' : text.value.trim(), secret })) return
+  if (id === 'number' || id === 'memo') text.value = ''
+  // 打ち込みは、欄を選び直してもう一度押せるよう残す
+  if (id === 'wifi') phoneSecret.value = ''
+}
+
 /** 映像の上に置いている指の、最後の位置 */
 let finger: { x: number, y: number } | null = null
 let fingerAt = 0
@@ -506,6 +524,22 @@ onUnmounted(() => {
             >
               {{ b.label }}
             </button>
+            <form class="flex flex-col gap-1 border-t pt-2" autocomplete="off" @submit.prevent="sendPhoneInput('wifi')">
+              <p class="font-medium">Wi-Fi</p>
+              <input v-model="phoneSsid" :maxlength="PHONE_INPUT_MAX" class="border rounded px-2 py-1" placeholder="Wi-Fi の名前" autocomplete="off" data-testid="screen-phone-ssid">
+              <input v-model="phoneSecret" :maxlength="PHONE_INPUT_MAX" type="password" class="border rounded px-2 py-1" :placeholder="phone.ssid ? 'パスワード (空なら保存済みを使う)' : 'パスワード'" autocomplete="new-password" data-testid="screen-phone-secret">
+              <button type="submit" class="px-2 py-1 rounded border disabled:opacity-40" :disabled="!phoneSsid.trim()">キオスクに QR を出す</button>
+              <button type="button" class="px-2 py-1 rounded border disabled:opacity-40" :disabled="!phoneSecret" data-testid="screen-phone-type" @click="sendPhoneInput('type')">携帯の入力欄に打ち込む</button>
+            </form>
+            <form class="flex flex-col gap-1 border-t pt-2" @submit.prevent="sendPhoneInput('number')">
+              <p>電話番号: {{ phone.phoneNumber || '未登録' }}</p>
+              <input v-model="phoneNumber" class="border rounded px-2 py-1" inputmode="tel" autocomplete="off" placeholder="番号を入れる" data-testid="screen-phone-number">
+              <button type="submit" class="px-2 py-1 rounded border disabled:opacity-40" :disabled="!phoneNumber.trim()">番号を保存</button>
+            </form>
+            <form class="flex flex-col gap-1 border-t pt-2" @submit.prevent="sendPhoneInput('memo')">
+              <textarea v-model="phoneMemo" :maxlength="PHONE_INPUT_MAX" rows="2" class="border rounded px-2 py-1" placeholder="対処のメモ" data-testid="screen-phone-memo" />
+              <button type="submit" class="px-2 py-1 rounded border disabled:opacity-40" :disabled="!phoneMemo.trim()">メモを残す</button>
+            </form>
             <p v-if="phone.hint" class="p-2 rounded bg-yellow-50 text-yellow-900" data-testid="screen-phone-hint">{{ phone.hint }}</p>
           </div>
           <TenkoSiteCameras

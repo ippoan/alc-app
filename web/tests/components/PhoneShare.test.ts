@@ -161,6 +161,32 @@ describe('PhoneShare — システム管理者へ', () => {
     expect(info().hint).toContain('同期できました')
   })
 
+  it('★ 管理者が入れた Wi-Fi・番号・メモを、キオスクの欄と同じに扱う。パスワードは管理者へ返さない', async () => {
+    await opened()
+    cast.value.isChatOpen.value = true
+    const input = async (id: string, text: string, secret = '') => {
+      cast.pointer!({ t: 'input', id, text, secret })
+      await flushPromises()
+    }
+    await input('wifi', '', 'pw')
+    expect(m.share.openWifiScanner).not.toHaveBeenCalled()
+    await input('wifi', 'office', 'pw')
+    await vi.waitFor(() => expect(m.share.openWifiScanner).toHaveBeenCalledOnce())
+    // 名前が同じでパスワードが空なら、保存してあるものを使う
+    await input('wifi', 'office')
+    await vi.waitFor(() => expect(m.share.openWifiScanner).toHaveBeenCalledTimes(2))
+    expect(JSON.parse(localStorage.getItem(PHONE_WIFI_KEY)!)).toEqual({ ssid: 'office', password: 'pw' })
+    await input('type', '', 'typed')
+    expect(m.share.typeText).toHaveBeenCalledWith('typed')
+    await input('number', '090-0000-0000')
+    expect(m.share.setPhoneNumber).toHaveBeenCalledWith('09000000000')
+    await input('memo', '画面割れ')
+    expect(m.share.addMemo).toHaveBeenCalledWith('画面割れ')
+    const sent = cast.value.sendPhoneInfo.mock.calls.map((c: any[]) => c[0])
+    expect(sent.at(-1)).toMatchObject({ ssid: 'office', hint: 'メモを残しました' })
+    expect(JSON.stringify(sent)).not.toMatch(/"pw"|typed/)
+  })
+
   it('端末の鍵が無ければ共有せず、見せていないことを出す', async () => {
     cast.key.mockResolvedValue(null)
     await opened()

@@ -819,7 +819,7 @@ describe('useWebRtc', () => {
       const ch = getPc().chatChannels[0]!
       expect(rtc.sendPointer({ t: 'move', x: 0.5, y: 0.25 })).toBe(false)
       ch.onopen()
-      expect(rtc.sendPhoneInfo({ model: 'M', hint: '', buttons: [] })).toBe(true)
+      expect(rtc.sendPhoneInfo({ model: 'M', hint: '', ssid: '', phoneNumber: '', buttons: [] })).toBe(true)
       expect(rtc.sendPointer({ t: 'move', x: 0.5, y: 0.25 })).toBe(true)
       expect(ch.send).toHaveBeenCalledWith(JSON.stringify({ type: 'pointer', pointer: { t: 'move', x: 0.5, y: 0.25 } }))
     })
@@ -830,7 +830,7 @@ describe('useWebRtc', () => {
       const ch = getPc().chatChannels[0]!
       const got: unknown[] = []
       const stop = rtc.onPointer(p => got.push(p))
-      const phone = { model: 'SHV43', hint: '', buttons: [{ id: 'back', label: '戻る' }] }
+      const phone = { model: 'SHV43', hint: '', ssid: '', phoneNumber: '', buttons: [{ id: 'back', label: '戻る' }] }
       ch.onmessage({ data: JSON.stringify({ type: 'phone', phone: { model: 1 } }) })
       expect(rtc.phoneInfo.value).toBeNull()
       ch.onmessage({ data: JSON.stringify({ type: 'phone', phone }) })

@@ -21,6 +21,16 @@ export type RemotePointer =
   | { t: 'touch', a: 0 | 1 | 2, x: number, y: number }
   /** 携帯の側が出したボタン ({@link PhoneShareInfo}) を押した */
   | { t: 'button', id: string }
+  /**
+   * 見る側で入れた文字。wifi = 名前 (`text`) とパスワード (`secret`) で QR を出す / type = 携帯の入力欄に打ち込む (`secret`) /
+   * number = 電話番号 / memo = 対処のメモ。`secret` はログ・台帳に残さない
+   */
+  | { t: 'input', id: PhoneInputId, text: string, secret: string }
+
+export const PHONE_INPUT_IDS = ['wifi', 'type', 'number', 'memo'] as const
+export type PhoneInputId = typeof PHONE_INPUT_IDS[number]
+/** 1 つの欄の長さの上限 (台帳のメモと同じ) */
+export const PHONE_INPUT_MAX = 500
 
 /** 携帯の共有の側 → 見る側: 携帯であることと、押せるボタン */
 export interface PhoneShareInfo {
@@ -28,11 +38,15 @@ export interface PhoneShareInfo {
   buttons: { id: string, label: string }[]
   /** 最後に押したボタンの案内・結果 */
   hint: string
+  /** キオスクに保存してある Wi-Fi の名前 (無ければ空)。パスワードは送らない */
+  ssid: string
+  /** 台帳の電話番号 (未登録・台帳がまだなら空) */
+  phoneNumber: string
 }
 
 export function isPhoneShareInfo(v: unknown): v is PhoneShareInfo {
   const p = v as Partial<PhoneShareInfo> | null
-  return !!p && typeof p === 'object' && typeof p.model === 'string' && typeof p.hint === 'string' && Array.isArray(p.buttons)
+  return !!p && typeof p === 'object' && [p.model, p.hint, p.ssid, p.phoneNumber].every(v => typeof v === 'string') && Array.isArray(p.buttons)
     && p.buttons.every(b => typeof b?.id === 'string' && typeof b.label === 'string')
 }
 
@@ -49,10 +63,14 @@ export const WHEEL_GAP_MS = 60
 
 /** 受けた値がポインタの形か (中継の途中で形の違うものは捨てる) */
 export function isRemotePointer(v: unknown): v is RemotePointer {
-  const p = v as { t?: unknown, x?: unknown, y?: unknown, d?: unknown, a?: unknown, id?: unknown } | null
+  const p = v as { t?: unknown, x?: unknown, y?: unknown, d?: unknown, a?: unknown, id?: unknown, text?: unknown, secret?: unknown } | null
   if (!p || typeof p !== 'object') return false
   if (p.t === 'hide') return true
   if (p.t === 'button') return typeof p.id === 'string'
+  if (p.t === 'input') {
+    return PHONE_INPUT_IDS.includes(p.id as PhoneInputId)
+      && [p.text, p.secret].every(v => typeof v === 'string' && v.length <= PHONE_INPUT_MAX)
+  }
   if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return false
   return p.t === 'move' || p.t === 'click' || (p.t === 'wheel' && Number.isFinite(p.d))
     || (p.t === 'touch' && [0, 1, 2].includes(p.a as number))
