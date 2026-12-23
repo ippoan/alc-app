@@ -54,14 +54,23 @@ describe('autoTenkoKinds', () => {
 
   it('★ 始業・終業は運行に 1 つ: 運行に近い方。電話より測定', () => {
     expect(kinds([call('a', '20T05:00'), call('b', '20T06:30'), call('c', '20T17:30'), call('d', '20T18:30')])).toEqual({ a: null, b: 'pre', c: 'post', d: null })
-    expect(kinds([call('m', '20T06:00', legacy), call('b', '20T06:30')])).toEqual({ m: 'pre', b: null })
+    expect(kinds([call('b', '20T05:50'), call('m', '20T06:00', legacy)])).toEqual({ b: null, m: 'pre' })
     expect(kinds([call('c', '20T17:30'), call('m', '20T18:30', legacy)])).toEqual({ c: null, m: 'post' })
+  })
+
+  it('★ 検知器で始業を取った後、運転の前の電話は中間。手で付けた始業の測定でも同じ。人の中間より前には足さない', () => {
+    const hand = (kind: string, extra: object = {}) => ({ tenko_kinds: [kind], ...extra })
+    expect(kinds([call('m', '20T06:15', legacy), call('p', '20T06:34')])).toEqual({ m: 'pre', p: 'mid' })
+    expect(kinds([call('m', '20T06:15', hand('pre', legacy)), call('p', '20T06:34')])).toEqual({ p: 'mid' })
+    expect(kinds([call('m', '20T06:15', hand('pre')), call('p', '20T06:34')])).toEqual({ p: null })
+    expect(kinds([call('m', '20T06:15', legacy), call('p', '20T06:34'), call('h', '20T08:00', hand('mid'))])).toEqual({ m: 'pre', p: null })
+    expect(autoTenkoKinds([call('m', '20T06:15', legacy), call('p', '20T06:34')], DAY).reasons.size).toBe(0)
   })
 
   it('★ 2 マンは 2 人とも始業・終業を付ける。人が付けた印も、その人の分だけに効く', () => {
     const by = (employee_id: string, extra: object = {}) => ({ ...legacy, employee_id, ...extra })
     expect(kinds([call('a', '20T06:01', by('e1')), call('b', '20T06:06', by('e2')), call('c', '20T17:10', by('e1')), call('d', '20T17:15', by('e2'))])).toEqual({ a: 'pre', b: 'pre', c: 'post', d: 'post' })
-    expect(kinds([call('a', '20T06:01', by('e1', { tenko_kinds: ['pre'] })), call('b', '20T06:06', by('e2')), call('x', '20T06:30', { employee_id: 'e1' })])).toEqual({ b: 'pre', x: null })
+    expect(kinds([call('a', '20T06:01', by('e1', { tenko_kinds: ['pre'] })), call('b', '20T06:06', by('e2')), call('x', '20T06:30', { employee_id: 'e1' })])).toEqual({ b: 'pre', x: 'mid' })
   })
 
   it('★ 人が付けた印は変えず、同じ運行の始業・終業を足さない。人の中間より前には中間を足さない。前の自動の印は付け直す', () => {

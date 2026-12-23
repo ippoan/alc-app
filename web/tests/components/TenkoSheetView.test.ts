@@ -322,7 +322,7 @@ describe('TenkoSheetView', () => {
     expect(h.ops).not.toHaveBeenCalled()
     await click('sheet-check')
     // 前の日〜14 日後だが、今日 (12/1) を超えない
-    expect(h.ops).toHaveBeenCalledWith('2026-11-21', '2026-12-01')
+    expect(h.ops).toHaveBeenCalledWith('2026-11-30', '2026-12-01')
     expect(cells(0).slice(0, 4)).toEqual(['1234日報 11/30 19:00〜12/2 01:00', '架空 太郎', '運行', ''])
     expect(cells(1).slice(0, 4)).toEqual(['56日報 架空 太郎 07:01〜19:00', '', '', '09:05架空 太郎'])
     expect(texts('sheet-row-operation')).toEqual(['日報 11/30 19:00〜12/2 01:00', '日報 架空 太郎 07:01〜19:00', '日報 架空 次郎 10:00〜'])
@@ -335,12 +335,12 @@ describe('TenkoSheetView', () => {
     // 日付を変えると読み直す (前の日〜14 日後。今日まで)
     h.ops.mockResolvedValue([])
     await click('sheet-prev')
-    expect(h.ops).toHaveBeenLastCalledWith('2026-11-20', '2026-12-01')
+    expect(h.ops).toHaveBeenLastCalledWith('2026-11-29', '2026-12-01')
     c.find<HTMLInputElement>('[data-testid="sheet-date"]').element.value = '2026-11-01'
     await c.find('[data-testid="sheet-date"]').trigger('change')
     await flushPromises()
     // 11/1 なら 14 日後の 11/15 まで
-    expect(h.ops).toHaveBeenLastCalledWith('2026-10-22', '2026-11-15')
+    expect(h.ops).toHaveBeenLastCalledWith('2026-10-31', '2026-11-15')
     expect(all('sheet-row-operation')).toHaveLength(0)
   })
 
@@ -941,7 +941,7 @@ describe('TenkoSheetView', () => {
       finish(summary)
       await flushPromises()
       expect(h.ops).toHaveBeenCalledTimes(2)
-      expect(h.ops).toHaveBeenLastCalledWith('2026-11-21', '2026-12-01')
+      expect(h.ops).toHaveBeenLastCalledWith('2026-11-30', '2026-12-01')
       expect(h.list.mock.calls.length).toBe(calls)
       expect(all('sheet-operations-importing')).toHaveLength(0)
       expect(button().attributes('disabled')).toBeUndefined()
@@ -1590,13 +1590,24 @@ describe('TenkoSheetView', () => {
       expect(all('sheet-sort-note')).toHaveLength(0)
     })
 
-    it('★ 2 マンの 2 人目 (車両が分からない) は、直近の日報の車の行に「同乗」で出して振り分ける', async () => {
-      h.ops.mockResolvedValue([{ unko_no: 'u', crew_role: 1, driver_id: 'e2', driver_name: '架空 次郎', vehicle_name: '架空100か56', vehicle_cd: '56', departure_at: '2026-11-28T06:00:00Z', return_at: '2026-11-29T06:00:00Z', total_distance: 100 }])
-      await mount([book], [jst('a', '05:30', { employee_id: 'e1' }), jst('b', '05:40', { employee_id: 'e2', position: null }), jst('n', '19:30', { employee_id: 'e2', position: null }), jst('q', '15:20', { employee_id: 'e2', position: null })])
+    it('★ 2 マンの 2 人目 (車両が分からない) は、日報が出るまで振り分けず、出たらその車の行に入れて振り分ける', async () => {
+      const calls = [jst('a', '05:30', { employee_id: 'e1' }), jst('b', '05:40', { employee_id: 'e2', position: null }), jst('m', '10:00', { employee_id: 'e2', position: null })]
+      await mount([book], calls)
       await click('sheet-check')
-      expect(kindsOf()).toEqual(['a pre 自動', 'b pre 自動', 'q post 自動', 'n '])
-      expect(texts('sheet-riding')).toEqual(['同乗', '同乗'])
-      expect(all('sheet-rest-row')).toHaveLength(1)
+      expect(kindsOf()).toEqual(['a pre 自動', 'b ', 'm '])
+      expect(texts('sheet-rest-why')).toEqual(['車両が分かりません。日報が出ると、その車に振り分けます', '車両が分かりません。日報が出ると、その車に振り分けます'])
+      h.ops.mockResolvedValue([{ unko_no: 'u', crew_role: 2, driver_id: 'e2', driver_name: '架空 次郎', vehicle_name: '架空100か56', vehicle_cd: '56', departure_at: '2026-12-01T06:00:00Z', return_at: '2026-12-01T14:00:00Z', total_distance: 100 }])
+      await click('sheet-check')
+      expect(kindsOf()).toEqual(['a pre 自動', 'b pre 自動', 'm mid 自動'])
+    })
+
+    it('★ 車が分からないのに付いている自動の印は外す。運行を読めなかったとき・車の位置が引けない古い日は外さない', async () => {
+      h.ops.mockRejectedValueOnce(new Error('500'))
+      await mount([book], [jst('x', '05:20', { position: null, tenko_kinds: ['pre'], tenko_auto: true }), fakeCall('old', '2026-11-20T01:00:00Z', { tenko_kinds: ['pre'], tenko_auto: true, sheet_date: '2026-12-01' })])
+      await click('sheet-check')
+      expect(autoSaves()).toHaveLength(0)
+      await click('sheet-check')
+      expect(autoSaves().map(([id, x]) => [id, x.tenko_kinds])).toEqual([['x', []]])
     })
 
     it('★ 「他」は保存しないので、Excel に車の行を足して取り込み直すと、表の行に移って自動の対象になる', async () => {
