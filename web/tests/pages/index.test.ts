@@ -246,11 +246,19 @@ mockNuxtImport('useCamExtension', () => () => ({ status: camExt.status }))
 // (Refs ippoan/alc-app#436)
 const hubPunch = vi.hoisted(() => ({
   startIc: null as null | ((employeeId: string, name: string, punchCardId: string | null) => Promise<boolean>),
+  /** 読み取り機へ値を渡すか (`usePhoneNfcValue` の引数) */
+  sendsValue: null as null | (() => boolean),
+  phone: null as null | import('~/composables/useHubTimecardPunch').PhoneNfcScreen,
   paused: null as null | (() => boolean),
 }))
 mockNuxtImport('useHubTimecardPunch', original => (...args: Parameters<typeof original>) => {
   hubPunch.startIc = args[1]
-  hubPunch.paused = args[2] ?? null
+  hubPunch.phone = args[2]
+  hubPunch.paused = args[3] ?? null
+  return original(...args)
+})
+mockNuxtImport('usePhoneNfcValue', original => (...args: Parameters<typeof original>) => {
+  hubPunch.sendsValue = args[0]
   return original(...args)
 })
 
@@ -914,6 +922,47 @@ describe('pages/index — IC カードからアルコールチェックへ (Refs
     startForEmployeeMock.mockResolvedValueOnce(false)
     expect(await hubPunch.startIc!('emp-1', '山田太郎', null)).toBe(false)
     expect(startForEmployeeMock).toHaveBeenLastCalledWith('emp-1', '山田太郎', null, undefined)
+  })
+
+  it('★ 携帯をかざして点呼: 設定と通常点呼の段を受け口へ渡し、別の入口の合図を返す (Refs ippoan/alc-app#1250)', async () => {
+    const started = { punch: vi.fn(), abort: vi.fn() }
+    const startForPhone = vi.fn(async () => started)
+    const showPhoneNotice = vi.fn()
+    const onHubRead = vi.fn()
+    wrapper = await mountIndex('/?role=driver', defineComponent({
+      name: 'NormalMeasurement',
+      emits: ['identify'],
+      setup(_props, { expose }) {
+        expose({ isIdle: true, startForEmployee: startForEmployeeMock, phoneNfcReady: true, startForPhone, showPhoneNotice, onHubRead })
+      },
+      template: '<div />',
+    }))
+    const phone = hubPunch.phone!
+    // 既定はオフ: 検算もせず、値も渡さない
+    expect(phone.enabled()).toBe(false)
+    expect(hubPunch.sendsValue!()).toBe(false)
+    usePhoneNfcSetting().setEnabled(true)
+    expect(phone.enabled()).toBe(true)
+    expect(hubPunch.sendsValue!()).toBe(true)
+    expect(phone.ready()).toBe(true)
+    phone.onRead()
+    expect(onHubRead).toHaveBeenCalledTimes(1)
+    const person = { employee_id: 'emp-1', name: '山田太郎', nfc_id: null, handle: 'h1' }
+    expect(await phone.start(person)).toBe(started)
+    phone.notice('案内')
+    expect(showPhoneNotice).toHaveBeenCalledWith('案内')
+    wrapper.findComponent({ name: 'NormalMeasurement' }).vm.$emit('identify')
+    wrapper.unmount()
+
+    wrapper = await mountIndex('/?role=driver&tab=tenko', NormalMeasurementExposeStub)
+    // ほかのタブでは値を渡さない
+    expect(hubPunch.sendsValue!()).toBe(false)
+    usePhoneNfcSetting().setEnabled(false)
+    const other = hubPunch.phone!
+    expect(other.ready()).toBe(false)
+    other.onRead()
+    other.notice('案内')
+    expect(await other.start(person)).toBeNull()
   })
 
   it('★ 通常点呼のタブが無いとき (点呼) は、IC カードで測定を始められない (false)', async () => {

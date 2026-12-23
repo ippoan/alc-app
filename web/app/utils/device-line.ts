@@ -67,3 +67,8 @@ export function deviceSendsPunch(kind: string | undefined, flavor: string | null
   if (kind === 'cores3') return true
   return kind === 'vein-station' && flavor === SELF_PUNCHING_TIMECARD_FLAVOR
 }
+
+/** 機体が、読み取り機にかざした携帯へ聞けるか (`CAPS` の `HCE`。Refs ippoan/alc-app#1250) */
+export function hasHceCap(info: { readonly caps?: readonly string[] } | null | undefined): boolean {
+  return info?.caps?.includes('HCE') === true
+}

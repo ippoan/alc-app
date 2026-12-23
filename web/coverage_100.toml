@@ -759,3 +759,19 @@ branches = true
 [[files]]
 path = "app/composables/usePhoneTenkoSettings.ts"
 branches = true
+
+[[files]]
+path = "app/utils/phone-tenko-values.ts"
+branches = true
+
+[[files]]
+path = "app/utils/phone-nfc.ts"
+branches = true
+
+[[files]]
+path = "app/composables/usePhoneNfcSetting.ts"
+branches = true
+
+[[files]]
+path = "app/composables/usePhoneNfcValue.ts"
+branches = true
