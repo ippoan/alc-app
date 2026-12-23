@@ -640,7 +640,8 @@ async function openBacklog(day: string) {
 }
 /** 結果を出し、残った「要確認」の 1 件目を選んで、見える所まで動かす。`note` は前との違い */
 async function showSorted(note = '') {
-  sortNote.value = `自動 ${autoCount.value} 件・要確認 ${undecidedCount.value} 件${note}${restCount.value ? `・車両の分からない電話 ${restCount.value} 件 (一番下の一覧)` : ''}`
+  // 件数はボタンに出している
+  sortNote.value = [note, restCount.value && `車両の分からない電話 ${restCount.value} 件 (一番下の一覧)`].filter(Boolean).join('・')
   const find = () => selectable.value.find(({ key, id }) => matched.value.byKey.get(key)!.some(c => c.id === id && isUndecided(c)))
   // 出していない会社の表に残っていれば、全部の表に戻す
   if (undecidedCount.value && !find()) showOnly(null)
@@ -665,7 +666,7 @@ async function sortAgain() {
   await Promise.all([loadCalls(), measures.refresh(), loadOperations()])
   await loadVehicleStates({ force: true })
   reloadingLogs.value = false
-  if (day === date.value) await showSorted(state() === before ? ' (変わりませんでした)' : ` (要確認は ${count} 件でした)`)
+  if (day === date.value) await showSorted(state() === before ? '変わりませんでした' : `振り分け直しました (要確認は ${count} 件でした)`)
 }
 
 /** 載せる点呼簿の日付を移す (着信・測定の日へ戻すときは外す)。印は今のまま (測定は印と一緒に残すので、自動の印は人の印になる) */
@@ -1077,10 +1078,10 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
             :aria-pressed="othersShown" :disabled="!!busy" title="他営業所の電話・測定だけを出します" data-testid="sheet-others-tab" @click="showOthers = true"
           >他 ({{ others.length }}){{ othersCount ? ` 要確認 ${othersCount} 件` : '' }}</button>
         </template>
-        <!-- 件数は押せない文字。入・切は間違えて押さないよう、上の設定に置く -->
-        <span class="ml-auto text-gray-700" role="status" data-testid="sheet-sort-note">{{ !autoOn ? '自動の振り分けは切れています (上の設定)' : sortNote || `自動の印 ${autoCount} 件` }}</span>
+        <!-- 入・切は間違えて押さないよう、上の設定に置く -->
+        <span class="ml-auto text-gray-700" role="status" data-testid="sheet-sort-note">{{ !autoOn ? '自動の振り分けは切れています (上の設定)' : sortNote }}</span>
         <TipsBox v-if="autoOn" title="自動で振り分ける" since="2026-12-23" align="right">
-          <button type="button" class="rounded border border-blue-600 bg-white px-3 py-1 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="!!busy || reloadingLogs" data-testid="sheet-auto-again" @click="sortAgain">{{ reloadingLogs ? '読み直しています…' : 'もう一度振り分ける' }}</button>
+          <button type="button" class="rounded border border-blue-600 bg-white px-3 py-1 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="!!busy || reloadingLogs" data-testid="sheet-auto-again" @click="sortAgain">{{ reloadingLogs ? '読み直しています…' : `もう一度振り分ける (自動 ${autoCount} 件・要確認 ${undecidedCount} 件)` }}</button>
           <template #tips>
             <p>押すと、車の動きを読み直して付け直します。手で付けた印は変えません。</p>
             <p>手で印を付けていない電話と旧検知機の測定に、車の動きから印を付けて保存します。ダウンロードする Excel に、手で付けた印と同じように時刻・場所などが入ります。</p>
