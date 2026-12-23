@@ -214,7 +214,7 @@ describe('PhoneShare — システム管理者へ', () => {
     cast.value.isChatOpen.value = true
     await flushPromises()
     const info = () => cast.value.sendPhoneInfo.mock.calls.at(-1)![0]
-    expect(info().buttons.map((b: any) => b.id)).toEqual(['back', 'home', 'recents', 'wake', 'camera', 'update', 'redirect', 'sync', 'finish'])
+    expect(info().buttons.map((b: any) => b.id)).toEqual(['back', 'home', 'recents', 'wake', 'camera', 'update', 'redirect', 'location', 'sync', 'finish'])
     cast.pointer!({ t: 'button', id: 'reboot' })
     expect(m.share.openStep).not.toHaveBeenCalled()
     cast.pointer!({ t: 'button', id: 'back' })

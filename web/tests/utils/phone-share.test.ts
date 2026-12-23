@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { CAMERA_STEP, PHONE_STEPS, PHONE_WIFI_KEY, SAFETY_MANAGER_PACKAGE, amStartError, findSyncButton, lastSyncedAt, loadPhoneWifi, phoneDeviceKey, phoneEventText, phoneNumberDigits, phoneShotName, parseLauncherComponent, parsePhoneStatus, phoneShareErrorText, savePhoneWifi, toPhonePoint, wifiQrText } from '~/utils/phone-share'
+import { CAMERA_STEP, PHONE_STEPS, PHONE_WIFI_KEY, SAFETY_MANAGER_PACKAGE, amStartError, findSyncButton, lastSyncedAt, loadPhoneWifi, phoneDeviceKey, phoneEventText, phoneNumberDigits, phoneShotName, parseLauncherComponent, parsePhoneStatus, parseSimNumber, phoneShareErrorText, savePhoneWifi, toPhonePoint, wifiQrText } from '~/utils/phone-share'
 
 describe('phone-share', () => {
   it('Wi-Fi の QR は記号を逃がし、パスワードが空なら暗号なしにする', () => {
@@ -17,6 +17,12 @@ describe('phone-share', () => {
     expect(key).toMatch(/^[0-9a-f]{64}$/)
     expect(await phoneDeviceKey('ABC124')).not.toBe(key)
     expect(phoneShotName('SHV43', new Date(2026, 11, 23, 14, 5, 9))).toBe('スマホ_SHV43_20261223-140509.png')
+  })
+
+  it('★ 電話番号は、いま差さっている SIM のものだけを読む。読めなければ null', () => {
+    expect(parseSimNumber('Row: 0 number=09000000001, sim_id=-1\nRow: 1 number=+819000000002, sim_id=0\n')).toBe('09000000002')
+    expect(parseSimNumber('Row: 0 number=, sim_id=0\nRow: 1 number=090-0000-0003, sim_id=1')).toBe('09000000003')
+    for (const out of ['', 'No result found.', 'Row: 0 number=NULL, sim_id=0', 'Error while accessing provider:telephony']) expect(parseSimNumber(out)).toBeNull()
   })
 
   it('Wi-Fi はこの PC にだけ覚え、消せる。壊れた値は無いのと同じ', () => {

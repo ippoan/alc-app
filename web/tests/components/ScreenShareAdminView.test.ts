@@ -891,7 +891,12 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
     }
     inOrder(columns[0]!.text(), ['Wi-Fi', 'カメラを開く', '管理ツールを同期', '終わる', '終える'])
     inOrder(columns[1]!.text(), ['案内', '戻る', 'スクショ', 'メモを残す'])
-    expect(w.find('[data-testid="screen-phone-number"]').exists()).toBe(false)
+    // 番号は、キオスクが携帯から読めたか、手で入れてあるときだけ出す
+    const phoneNumber = () => w.find('[data-testid="screen-phone-number"]')
+    expect(phoneNumber().exists()).toBe(false)
+    phoneInfoRef.value = { ...phoneInfoRef.value as object, phoneNumber: '09000000000' }
+    await nextTick()
+    expect(phoneNumber().text()).toContain('09000000000')
     for (const c of columns) expect(c.classes()).toContain('overflow-y-auto')
     // Wi-Fi はつながっていれば閉じておく。分からない (前の版のキオスク)・切れたら開く
     const wifi = () => w.find('[data-testid="screen-phone-wifi"]').element as HTMLDetailsElement

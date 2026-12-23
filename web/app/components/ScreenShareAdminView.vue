@@ -564,6 +564,7 @@ onUnmounted(() => {
             </div>
             <div class="min-h-0 overflow-y-auto flex flex-col gap-2 text-sm" :class="phone.buttons.length ? 'lg:w-56' : 'lg:w-96'" data-testid="screen-phone">
               <p class="font-bold">スマホ {{ phone.model }}</p>
+              <p v-if="phone.phoneNumber" data-testid="screen-phone-number">電話番号: {{ phone.phoneNumber }}</p>
               <p v-if="phone.hint" class="p-2 rounded bg-yellow-50 text-yellow-900" data-testid="screen-phone-hint">{{ phone.hint }}</p>
               <template v-if="phone.buttons.length">
               <button
