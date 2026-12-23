@@ -314,6 +314,18 @@ export default {
       return Response.json({ iceServers }, { headers: { ...CORS_ORIGIN, 'Cache-Control': 'no-store' } });
     }
 
+    // GET /room/:roomId/ice-servers?token= → システム管理者に見せる画面共有の見る側に、同じ中継を渡す。
+    // 入れる鍵は WebSocket の見る側と同じ (decideSysScreenAuth)。ほかの部屋には渡さない
+    const screenIceMatch = url.pathname.match(/^\/room\/([a-zA-Z0-9_-]+)\/ice-servers$/);
+    if (screenIceMatch && request.method === 'GET' && isSysAdminScreenRoom(screenIceMatch[1])) {
+      const resolved = await resolveToken(url, env);
+      if (resolved instanceof Response) return resolved;
+      const decided = decideSysScreenAuth(resolved.result, 'admin');
+      if (typeof decided !== 'string') return new Response('Unauthorized', { status: decided, headers: CORS_ORIGIN });
+      const iceServers = await fetchTurnIceServers(env.TURN_KEY_ID, env.TURN_KEY_API_TOKEN);
+      return Response.json({ iceServers }, { headers: { ...CORS_ORIGIN, 'Cache-Control': 'no-store' } });
+    }
+
     // WebSocket endpoint: /cam-room/:siteId → 拠点カメラ中継 (RoomRegistryを
     // 経由しない独立系統、ippoan/alc-app#129)
     const camMatch = url.pathname.match(/^\/cam-room\/([a-zA-Z0-9_-]+)$/);

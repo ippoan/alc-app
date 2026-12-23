@@ -9,6 +9,7 @@ describe('cam-ice-servers', () => {
   it('camIceServersUrl: wss→https・ws→http にして部屋と鍵を付ける', () => {
     expect(camIceServersUrl('wss://sig.example.com/', 'cam 1', 'a b')).toBe('https://sig.example.com/cam-room/cam%201/ice-servers?token=a%20b')
     expect(camIceServersUrl('ws://localhost:8787', 'c', 't')).toBe('http://localhost:8787/cam-room/c/ice-servers?token=t')
+    expect(camIceServersUrl('wss://sig', 'screen-sys-1', 't', 'room')).toBe('https://sig/room/screen-sys-1/ice-servers?token=t')
   })
 
   it('fetchCamIceServers: 受け取った iceServers を返す (待つ上限付き)', async () => {

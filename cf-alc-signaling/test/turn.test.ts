@@ -79,3 +79,28 @@ describe("GET /cam-room/:id/ice-servers", () => {
     expect((await get("cam-other", "cam-host-token")).status).toBe(403);
   });
 });
+
+describe("GET /room/:id/ice-servers (システム管理者に見せる画面共有)", () => {
+  const get = (room: string, token?: string) =>
+    SELF.fetch(`${BASE}/room/${room}/ice-servers${token === undefined ? "" : `?token=${token}`}`);
+
+  it("システム管理者の鍵にだけ iceServers を返す。CORS 付き・キャッシュしない", async () => {
+    const res = await get("screen-sys-1", "prod-token");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.json()).toEqual({ iceServers: [] });
+    expect((await get("screen-sys-1")).status).toBe(401);
+    expect((await get("screen-sys-1", "nope")).status).toBe(401);
+    for (const token of ["kiosk-token", "viewer-token"]) {
+      const refused = await get("screen-sys-1", token);
+      expect(refused.status).toBe(403);
+      expect(refused.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    }
+  });
+
+  it("ほかの部屋には無い", async () => {
+    expect((await get("screen-1", "prod-token")).status).toBe(404);
+    expect((await get("room-1", "prod-token")).status).toBe(404);
+  });
+});
