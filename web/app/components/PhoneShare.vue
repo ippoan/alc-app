@@ -96,6 +96,20 @@ async function receiveKey() {
   obtaining.value = false
 }
 watch(cast.isPeerConnected, (on) => { if (on) void receiveKey() })
+
+/** サーバーとの接続が切れたら、自動で一覧に出し直す */
+const RECAST_MS = 3000
+let recastTimer: ReturnType<typeof setTimeout> | null = null
+watch(cast.isConnected, (on) => {
+  if (on || !cast.isSharing.value) return
+  if (recastTimer) clearTimeout(recastTimer)
+  recastTimer = setTimeout(() => {
+    if (!open.value || cast.isConnected.value) return
+    stopCast()
+    void startCast()
+  }, RECAST_MS)
+})
+onUnmounted(() => { if (recastTimer) clearTimeout(recastTimer) })
 watch(cast.remoteStream, (stream) => { if (audio.value) audio.value.srcObject = stream })
 /** 管理者が画面に置いている指 (離す前に切れたら、こちらで離す) */
 let adminFinger: { x: number, y: number } | null = null
@@ -141,19 +155,19 @@ async function adminInput(id: PhoneInputId, text: string, secret: string) {
 
 /** 管理者の画面にも出すボタン。管理者から届くのはこの id だけで、することはこちらで決める */
 const buttons = computed(() => phase.value !== 'live' ? [] : [
-  { id: 'back', label: '戻る', run: () => share.key(4) },
-  { id: 'home', label: 'ホーム', run: () => share.key(3) },
-  { id: 'recents', label: '履歴', run: () => share.key(187) },
-  { id: 'wake', label: '画面をつける', run: () => share.wake() },
-  ...(wifiSaved.value ? [{ id: 'wifi', label: 'Wi-Fi の QR を出す', run: () => showWifiQr() }] : []),
-  ...[CAMERA_STEP, ...PHONE_STEPS].map(s => ({ id: s.id, label: s.label, run: () => step(s) })),
-  { id: 'finish', label: 'USB デバッグをオフにして終わる', run: () => share.finish() },
+  { id: 'back', group: 'nav' as const, label: '戻る', run: () => share.key(4) },
+  { id: 'home', group: 'nav' as const, label: 'ホーム', run: () => share.key(3) },
+  { id: 'recents', group: 'nav' as const, label: '履歴', run: () => share.key(187) },
+  { id: 'wake', group: 'nav' as const, label: '画面をつける', run: () => share.wake() },
+  { id: CAMERA_STEP.id, group: 'camera' as const, label: 'カメラを開く', run: () => step(CAMERA_STEP) },
+  ...PHONE_STEPS.map(s => ({ id: s.id, group: 'tool' as const, label: s.label, run: () => step(s) })),
+  { id: 'finish', group: 'end' as const, label: 'USB デバッグをオフにして終わる', run: () => share.finish() },
 ])
 watch([cast.isChatOpen, buttons, hint, error, recordError, wifiSaved, phase, () => record.value?.phone_number], () => {
   if (!cast.isChatOpen.value) return
   cast.sendPhoneInfo({
     model: phase.value === 'live' ? model.value : '(まだつながっていません)',
-    buttons: buttons.value.map(({ id, label }) => ({ id, label })),
+    buttons: buttons.value.map(({ id, label, group }) => ({ id, label, group })),
     hint: error.value || recordError.value || hint.value,
     ssid: wifiSaved.value ? ssid.value : '',
     phoneNumber: record.value?.phone_number ?? '',

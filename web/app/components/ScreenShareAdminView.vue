@@ -14,7 +14,7 @@
  */
 import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils/it-tenko'
 import { shrinkImage } from '~/utils/share-image'
-import { containPos, createPointerSender, PHONE_INPUT_MAX, POINTER_GAP_MS, type PhoneInputId } from '~/utils/remote-pointer'
+import { containPos, createPointerSender, PHONE_INPUT_MAX, POINTER_GAP_MS, type PhoneButtonGroup } from '~/utils/remote-pointer'
 import { formatShotTime } from '~/utils/phone-share'
 import { SHARE_APP_ORIGIN } from '~/composables/useRoleManifest'
 
@@ -55,20 +55,22 @@ function pointerAt(event: MouseEvent) {
 }
 /** 相手が共有しているのは USB でつないだ携帯か。携帯なら、マウスは指として送る (長押し・なぞる操作のため) */
 const phone = computed(() => webRtc.phoneInfo.value)
-// 携帯の Wi-Fi・電話番号・メモ (キオスクの欄と同じ)。送ったら消す
+function phoneButtons(group: PhoneButtonGroup) {
+  return phone.value?.buttons.filter(b => (b.group ?? 'tool') === group) ?? []
+}
+// 携帯の Wi-Fi・メモ (キオスクの欄と同じ)。送ったら消す
 const phoneSsid = ref('')
 const phoneSecret = ref('')
-const phoneNumber = ref('')
 const phoneMemo = ref('')
 watch(() => phone.value?.ssid, (v) => { phoneSsid.value = v ?? '' })
 watch(() => !!phone.value, (on) => {
-  if (!on) for (const r of [phoneSecret, phoneNumber, phoneMemo]) r.value = ''
+  if (!on) for (const r of [phoneSecret, phoneMemo]) r.value = ''
 })
-function sendPhoneInput(id: PhoneInputId) {
-  const text = { wifi: phoneSsid, type: phoneSsid, number: phoneNumber, memo: phoneMemo }[id]
+function sendPhoneInput(id: 'wifi' | 'type' | 'memo') {
+  const text = { wifi: phoneSsid, type: phoneSsid, memo: phoneMemo }[id]
   const secret = id === 'wifi' || id === 'type' ? phoneSecret.value : ''
   if (!webRtc.sendPointer({ t: 'input', id, text: id === 'type' ? '' : text.value.trim(), secret })) return
-  if (id === 'number' || id === 'memo') text.value = ''
+  if (id === 'memo') text.value = ''
   // 打ち込みは、欄を選び直してもう一度押せるよう残す
   if (id === 'wifi') phoneSecret.value = ''
 }
@@ -460,7 +462,8 @@ onUnmounted(() => {
           </div>
 
           <!-- 画面映像 (システム管理者は、共有している端末に紐づいた拠点カメラを横に並べる) -->
-          <div class="flex-1 min-h-[60vh] flex flex-col lg:flex-row gap-3" data-testid="screen-media">
+          <!-- 携帯のときは高さを決め、長い列はその中でスクロールさせる (下のメッセージ欄の裏に回り込ませない) -->
+          <div class="flex flex-col lg:flex-row gap-3" :class="phone ? 'shrink-0 lg:h-[72vh]' : 'flex-1 min-h-[60vh]'" data-testid="screen-media">
           <div ref="videoContainer" class="relative group bg-black rounded-xl overflow-hidden flex items-center justify-center lg:flex-[3] min-w-0 min-h-0">
             <video
               v-show="webRtc.remoteStream.value"
@@ -487,7 +490,7 @@ onUnmounted(() => {
               接続待機中...
             </div>
             <button
-              v-if="isSysAdmin && webRtc.remoteStream.value"
+              v-if="isSysAdmin && !phone && webRtc.remoteStream.value"
               type="button"
               class="absolute top-2 right-12 px-2 py-1 rounded-lg bg-black/60 hover:bg-black/80 text-white text-xs"
               title="いまの映像をこのパソコンに保存します"
@@ -511,39 +514,75 @@ onUnmounted(() => {
               </svg>
             </button>
           </div>
-          <!-- 相手が携帯のとき: 携帯の側が出しているボタン (することは携帯の側が決める) -->
-          <div v-if="phone" class="lg:w-56 flex flex-col gap-2 text-sm" data-testid="screen-phone">
-            <p class="font-medium">スマホ {{ phone.model }}</p>
-            <button
-              v-for="b in phone.buttons"
-              :key="b.id"
-              type="button"
-              class="px-2 py-2 rounded-lg bg-teal-50 border border-teal-200 text-teal-900"
-              :data-testid="`screen-phone-${b.id}`"
-              @click="webRtc.sendPointer({ t: 'button', id: b.id })"
-            >
-              {{ b.label }}
-            </button>
-            <form class="flex flex-col gap-1 border-t pt-2" autocomplete="off" @submit.prevent="sendPhoneInput('wifi')">
-              <p class="font-medium">Wi-Fi</p>
-              <input v-model="phoneSsid" :maxlength="PHONE_INPUT_MAX" class="border rounded px-2 py-1" placeholder="Wi-Fi の名前" autocomplete="off" data-testid="screen-phone-ssid">
-              <input v-model="phoneSecret" :maxlength="PHONE_INPUT_MAX" type="password" class="border rounded px-2 py-1" :placeholder="phone.ssid ? 'パスワード (空なら保存済みを使う)' : 'パスワード'" autocomplete="new-password" data-testid="screen-phone-secret">
-              <button type="submit" class="px-2 py-1 rounded border disabled:opacity-40" :disabled="!phoneSsid.trim()">キオスクに QR を出す</button>
-              <button type="button" class="px-2 py-1 rounded border disabled:opacity-40" :disabled="!phoneSecret" data-testid="screen-phone-type" @click="sendPhoneInput('type')">携帯の入力欄に打ち込む</button>
-            </form>
-            <form class="flex flex-col gap-1 border-t pt-2" @submit.prevent="sendPhoneInput('number')">
-              <p>電話番号: {{ phone.phoneNumber || '未登録' }}</p>
-              <input v-model="phoneNumber" class="border rounded px-2 py-1" inputmode="tel" autocomplete="off" placeholder="番号を入れる" data-testid="screen-phone-number">
-              <button type="submit" class="px-2 py-1 rounded border disabled:opacity-40" :disabled="!phoneNumber.trim()">番号を保存</button>
-            </form>
-            <form class="flex flex-col gap-1 border-t pt-2" @submit.prevent="sendPhoneInput('memo')">
-              <textarea v-model="phoneMemo" :maxlength="PHONE_INPUT_MAX" rows="2" class="border rounded px-2 py-1" placeholder="対処のメモ" data-testid="screen-phone-memo" />
-              <button type="submit" class="px-2 py-1 rounded border disabled:opacity-40" :disabled="!phoneMemo.trim()">メモを残す</button>
-            </form>
-            <p v-if="phone.hint" class="p-2 rounded bg-yellow-50 text-yellow-900" data-testid="screen-phone-hint">{{ phone.hint }}</p>
-          </div>
+          <!-- 相手が携帯のとき: 携帯の側が出しているボタン (することは携帯の側が決める)。
+               並びはユーザーが見本で決めたもの (2026-12-23) -->
+          <template v-if="phone">
+            <div v-if="phone.buttons.length" class="lg:w-64 min-h-0 overflow-y-auto flex flex-col gap-2 text-sm" data-testid="screen-phone-setup">
+              <form class="flex flex-col gap-1" autocomplete="off" @submit.prevent="sendPhoneInput('wifi')">
+                <p class="font-medium">Wi-Fi</p>
+                <input v-model="phoneSsid" :maxlength="PHONE_INPUT_MAX" class="border rounded px-2 py-1" placeholder="Wi-Fi の名前" autocomplete="off" data-testid="screen-phone-ssid">
+                <input v-model="phoneSecret" :maxlength="PHONE_INPUT_MAX" type="password" class="border rounded px-2 py-1" :placeholder="phone.ssid ? 'パスワード (空なら保存済みを使う)' : 'パスワード'" autocomplete="new-password" data-testid="screen-phone-secret">
+                <button type="submit" class="px-2 py-2 rounded-lg bg-teal-700 text-white disabled:opacity-40" :disabled="!phoneSsid.trim()">キオスクに QR を出す</button>
+                <button type="button" class="px-2 py-2 rounded-lg border disabled:opacity-40" :disabled="!phoneSecret" data-testid="screen-phone-type" @click="sendPhoneInput('type')">携帯の入力欄に打ち込む</button>
+              </form>
+              <p class="font-medium border-t pt-2">カメラ</p>
+              <button
+                v-for="b in phoneButtons('camera')"
+                :key="b.id"
+                type="button"
+                class="px-2 py-2 rounded-lg bg-teal-50 border border-teal-200 text-teal-900"
+                :data-testid="`screen-phone-${b.id}`"
+                @click="webRtc.sendPointer({ t: 'button', id: b.id })"
+              >
+                {{ b.label }}
+              </button>
+              <p class="font-medium border-t pt-2">管理ツール</p>
+              <button
+                v-for="b in phoneButtons('tool')"
+                :key="b.id"
+                type="button"
+                class="px-2 py-2 rounded-lg bg-teal-50 border border-teal-200 text-teal-900"
+                :data-testid="`screen-phone-${b.id}`"
+                @click="webRtc.sendPointer({ t: 'button', id: b.id })"
+              >
+                {{ b.label }}
+              </button>
+              <p class="font-medium border-t pt-2">終わる</p>
+              <button
+                v-for="b in phoneButtons('end')"
+                :key="b.id"
+                type="button"
+                class="px-2 py-2 rounded-lg bg-teal-50 border border-teal-200 text-teal-900"
+                :data-testid="`screen-phone-${b.id}`"
+                @click="webRtc.sendPointer({ t: 'button', id: b.id })"
+              >
+                {{ b.label }}
+              </button>
+            </div>
+            <div class="lg:w-56 min-h-0 overflow-y-auto flex flex-col gap-2 text-sm" data-testid="screen-phone">
+              <p class="font-bold">スマホ {{ phone.model }}</p>
+              <p v-if="phone.hint" class="p-2 rounded bg-yellow-50 text-yellow-900" data-testid="screen-phone-hint">{{ phone.hint }}</p>
+              <template v-if="phone.buttons.length">
+              <button
+                v-for="b in phoneButtons('nav')"
+                :key="b.id"
+                type="button"
+                class="px-2 py-2 rounded-lg bg-teal-50 border border-teal-200 text-teal-900"
+                :data-testid="`screen-phone-${b.id}`"
+                @click="webRtc.sendPointer({ t: 'button', id: b.id })"
+              >
+                {{ b.label }}
+              </button>
+              <button type="button" class="px-2 py-2 rounded-lg border" title="いまの映像をこのパソコンに保存します" data-testid="screen-phone-shot" @click="saveShot">スクショ</button>
+              <form class="flex flex-col gap-1" @submit.prevent="sendPhoneInput('memo')">
+                <textarea v-model="phoneMemo" :maxlength="PHONE_INPUT_MAX" rows="2" class="border rounded px-2 py-1" placeholder="対処のメモ" data-testid="screen-phone-memo" />
+                <button type="submit" class="px-2 py-1 rounded border disabled:opacity-40" :disabled="!phoneMemo.trim()">メモを残す</button>
+              </form>
+              </template>
+            </div>
+          </template>
           <TenkoSiteCameras
-            v-if="sharerDeviceId"
+            v-if="sharerDeviceId && !phone"
             :device-id="sharerDeviceId"
             stacked
             class="lg:flex-[2] min-w-0 min-h-0 overflow-y-auto"
@@ -551,7 +590,7 @@ onUnmounted(() => {
           />
           </div>
 
-          <div class="rounded-lg bg-blue-50 border border-blue-200 px-4 py-2 text-xs font-mono text-blue-600 truncate">
+          <div class="shrink-0 rounded-lg bg-blue-50 border border-blue-200 px-4 py-2 text-xs font-mono text-blue-600 truncate">
             {{ selectedRoomId }}
           </div>
 
