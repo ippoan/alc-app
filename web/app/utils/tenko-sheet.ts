@@ -148,9 +148,10 @@ const MANAGER_KEY = 'tenko-sheet-manager-slots'
 
 /**
  * この PC に覚える点呼者の設定。`on` (「点呼者を入れる」) が外れていれば点呼者の欄は全部空。
- * `office_id` は「この PC の営業所」(空 = 選んでいない)。点呼者はその営業所の勤務割 (`~/utils/manager-roster`) から引く
+ * `offices` は登録 (ファイル・フォルダの名前) ごとに選んだ点呼の営業所 (空 = 選んでいない)。点呼者はその営業所の勤務割 (`~/utils/manager-roster`) から引く。
+ * `office_id` は、登録ごとに選ぶ前の「この PC の営業所」。まだ選んでいない登録の点呼者にだけ使う
  */
-export interface ManagerSetting { on: boolean, office_id: string }
+export interface ManagerSetting { on: boolean, office_id: string, offices: Readonly<Record<string, string>> }
 
 /** 時間帯の表を覚えていた頃の形: 時間帯ごとに「入れる」を覚えていた物 (配列) と、`{ on, slots }` */
 type OldSetting = { on: boolean, employee_id?: string }[] | { on: boolean, slots: unknown[] }
@@ -161,10 +162,10 @@ type OldSetting = { on: boolean, employee_id?: string }[] | { on: boolean, slots
  */
 export async function loadManagerSetting(): Promise<ManagerSetting> {
   const saved = await loadHandle<OldSetting | ManagerSetting>(MANAGER_KEY)
-  if (Array.isArray(saved)) return { on: saved.some(s => 'employee_id' in s && s.on), office_id: '' }
-  return { on: saved?.on ?? false, office_id: saved && 'office_id' in saved ? saved.office_id : '' }
+  if (Array.isArray(saved)) return { on: saved.some(s => 'employee_id' in s && s.on), office_id: '', offices: {} }
+  return { on: saved?.on ?? false, office_id: saved && 'office_id' in saved ? saved.office_id : '', offices: saved && 'offices' in saved ? saved.offices : {} }
 }
-export const saveManagerSetting = ({ on, office_id }: ManagerSetting) => saveHandle({ on, office_id }, MANAGER_KEY)
+export const saveManagerSetting = ({ on, office_id, offices }: ManagerSetting) => saveHandle({ on, office_id, offices: { ...offices } }, MANAGER_KEY)
 
 /** 名前の苗字 (空白の前。空白が無ければ全部) */
 export const surname = (name: string) => name.trim().split(/\s+/)[0]!

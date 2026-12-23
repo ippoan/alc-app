@@ -2024,14 +2024,18 @@ export interface MeasurementMark {
   vehicle: MeasurementVehicle | null
 }
 
-/** 点呼簿 (Excel) の振り分けの、日ごとの最後の実行 */
+/** 点呼簿 (Excel) の振り分けの、営業所ごと・日ごとの最後の実行 */
 export interface TenkoSheetRun {
+  /** 点呼の営業所 (`tenko_offices`) */
+  office_id: string
   /** 点呼簿の日付 `YYYY-MM-DD` */
   sheet_date: string
   ran_at: string
   auto_count: number
   /** 決められずに残った「要確認」の件数 */
   undecided_count: number
+  /** 車両が分からず、どの営業所の表にも入らない「要確認」の件数 */
+  unknown_count: number
 }
 
 /** 携帯の MAC に付けた名前 */

@@ -12,8 +12,9 @@
  * - 行と電話・測定は車両の番号で結び付ける (社員の名前は参考)。当たらなかった物は下の一覧に残す (`~/utils/tenko-sheet`)
  * - 測定 (`useMeasureRows`) は照合してから読む。旧検知機の PC は、照合を押すたびに読むだけで、待たない。つながらなくても、印の付いた測定は
  *   サーバーから分かるので Excel に入る。アルコールの値は画面に出すだけで、Excel には入れない
- * - 「点呼者を入れる」にチェックがあると、点呼者の欄に、この PC の営業所の勤務割 (「勤務割」の窓 `ManagerRoster`。サーバーに置き全部の PC で共通) から、
- *   点呼の時刻に当たるシフトの運行管理者の略称 (無ければ苗字) を入れる (`managerOnDuty`)。「入れる」と営業所はこの PC に覚える。
+ * - 登録ごとに点呼の営業所を選ぶ (この PC に覚える)。点呼者の勤務割と、実行の記録に使う
+ * - 「点呼者を入れる」にチェックがあると、点呼者の欄に、その登録の営業所の勤務割 (「勤務割」の窓 `ManagerRoster`。サーバーに置き全部の PC で共通) から、
+ *   点呼の時刻に当たるシフトの運行管理者の略称 (無ければ苗字) を入れる (`managerOnDuty`)。「入れる」もこの PC に覚える。
  *   勤務割は照合した電話・測定の日付の前の日から最後の日までを読む。読めなければ点呼者は空で Excel を出す
  * - 場所の欄には電話を受けた所の市区町村を入れる (検知器の測定は Excel にだけ「S」)。県名で書く市区町村は、この PC のブラウザに登録する。
  *   表の電話の場所を押すと、電話の前後の位置の地図 (`PhoneCallPositions`。電話に一番近い記録が目立つ) を開く
@@ -42,7 +43,7 @@
  *   決められなかった電話・旧検知機の測定は振り分けず、「印なし」で目立たせる
  * - 今日の点呼簿を出すと、過去 3 日 (その端が土日祝なら、休みの前の平日まで。5 日まで) の、印の無い電話・旧検知機の測定の件数を日ごとに出す (残りの無い日も「残りなし」と出す)。
  *   過去の日の印は、件数を押してその日を開くまで付けない
- * - 振り分けるたびに、その日の実行の時刻と件数をサーバーに残す (`saveTenkoSheetRun`)。その日が終わった後に実行していない過去の日は「未実行」と出す。
+ * - 振り分けるたびに、出している表の営業所ごとに、その日の実行の時刻と件数をサーバーに残す (`saveTenkoSheetRun`)。その日が終わった後に実行していない過去の日は「未実行」と出す。
  *   13 時の LINE WORKS の知らせ (alc-tenko-worker の `sheet_runs`) も、この記録を見る
  * - 車両の分からない人 (2 マンの 2 人目など) は、その人の日報が出てから、その車の行に入る。
  *   同じ日に 2 台以上に乗った人の物は、「3882 へ」で手で別の車の行へ移せる (サーバーに残る。`TenkoSheetVehicleMove`)。
@@ -165,7 +166,7 @@ const removePlace = (name: string) => run('外しています…', () => setPref
 
 // --- 点呼者の自動入力 ---
 
-const managerSetting = ref<ManagerSetting>({ on: false, office_id: '' })
+const managerSetting = ref<ManagerSetting>({ on: false, office_id: '', offices: {} })
 /** 選べる点呼の営業所 */
 const offices = ref<ManagerRosterOffice[]>([])
 const officesError = ref(false)
@@ -177,6 +178,11 @@ const saveSetting = (change: Partial<ManagerSetting>) => run('保存していま
   await saveManagerSetting(next)
   managerSetting.value = next
 })
+/** 登録に選んだ営業所 (選んでいなければ空) */
+const officeOf = (s: TenkoSource | undefined) => managerSetting.value.offices[s?.name ?? ''] ?? ''
+/** 点呼者を引く営業所。まだ選んでいない登録では、前に選んだ「この PC の営業所」 */
+const managerOfficeOf = (s: TenkoSource | undefined) => managerSetting.value.offices[s?.name ?? ''] ?? managerSetting.value.office_id
+const setOffice = (s: TenkoSource, id: string) => saveSetting({ offices: { ...managerSetting.value.offices, [s.name]: id } })
 async function loadOffices() {
   try {
     offices.value = (await listManagerShifts()).offices
@@ -195,20 +201,22 @@ async function loadRoster(officeId: string, dates: readonly string[]): Promise<M
   const parts = await Promise.all(rosterChunks(shiftJstDate(sorted[0]!, -1), sorted.at(-1)!).map(([from, to]) => getManagerRoster(officeId, from, to)))
   return mergeRosters(parts)
 }
-/** 点呼者を返す関数。入れないとき・勤務割を読めなかったときは undefined (空) */
-async function managerOf(): Promise<((startedAt: string) => string) | undefined> {
+/** 営業所ごとの、点呼者を返す関数 (`officeIds` の分)。入れないとき・勤務割を読めなかった営業所は入らない (点呼者は空) */
+async function managersOf(officeIds: readonly string[]): Promise<Map<string, (startedAt: string) => string>> {
   rosterError.value = false
-  const { on, office_id } = managerSetting.value
   const dates = [...matched.value.byKey.values()].flat().map(entryDate)
-  if (!on || !office_id || !dates.length) return undefined
-  try {
-    const roster = await loadRoster(office_id, dates)
-    return startedAt => managerOnDuty(roster, startedAt)
-  }
-  catch {
-    rosterError.value = true
-    return undefined
-  }
+  const managers = new Map<string, (startedAt: string) => string>()
+  if (!managerSetting.value.on || !dates.length) return managers
+  await Promise.all([...new Set(officeIds)].filter(Boolean).map(async (id) => {
+    try {
+      const roster = await loadRoster(id, dates)
+      managers.set(id, startedAt => managerOnDuty(roster, startedAt))
+    }
+    catch {
+      rosterError.value = true
+    }
+  }))
+  return managers
 }
 
 // --- 電話 ---
@@ -562,15 +570,20 @@ const own = computed(() => ownDepartments(matchEntries([...calls.value, ...measu
 /** 表の車両に当たらなかった物を、他営業所の物と、ほかに分ける (表が 1 つも無ければ分けない) */
 const others = computed(() => shownRows.value ? matched.value.rest.filter(c => isOtherOffice(c, own.value, operations.value)) : [])
 const rest = computed(() => matched.value.rest.filter(c => !others.value.includes(c)))
-const autoCount = computed(() => entries.value.filter(c => c.tenko_auto).length)
+/** 出している表の車番 */
+const shownKeys = computed(() => new Set(shownDays.value.flatMap(d => d.sheets).flatMap(s => s.rows.map(r => r.key))))
+/** 車番 `keys` の行に在る、`test` に当たる物の件数 */
+const countIn = (keys: Iterable<string>, test: (c: PhoneCall | MeasureRow) => boolean) => [...keys].reduce((n, key) => n + matched.value.byKey.get(key)!.filter(test).length, 0)
+const isAuto = (c: PhoneCall | MeasureRow) => !!c.tenko_auto
+const autoCount = computed(() => countIn(shownKeys.value, isAuto))
 /** 自動で決められなかった電話・旧検知機の測定。行の車両に当たらない測定は、事務員などの物なので数えない */
 const isUndecided = (c: PhoneCall | MeasureRow) => autoOn.value && !!sideLogs.value && !c.tenko_kinds?.length && c.source !== 'session'
 const isRestUndecided = (c: PhoneCall | MeasureRow) => isUndecided(c) && (!isMeasure(c) || !!c.position)
 const othersCount = computed(() => others.value.filter(isRestUndecided).length)
 /** 車両が分からず、一番下の一覧に出ている「要確認」の件数 */
 const restCount = computed(() => rest.value.filter(isRestUndecided).length)
-/** 「要確認」と付いた物の全部 (表と一番下の一覧。「他」は含めず、そのタブに出す) */
-const undecidedCount = computed(() => [...matched.value.byKey.values()].flat().filter(isUndecided).length + restCount.value)
+/** 「要確認」と付いた物の全部 (出している表と一番下の一覧。「他」は含めず、そのタブに出す) */
+const undecidedCount = computed(() => countIn(shownKeys.value, isUndecided) + restCount.value)
 
 /**
  * この PC が最後に送った自動の印 (id → 印)。同じ印は 1 回しか送らない: 動態の新しさが違う PC が 2 台で開いていても、互いに書き換え続けない
@@ -608,16 +621,20 @@ function onKindSaved(c: PhoneCall | MeasureRow) {
 
 // --- 過去の日の振り残し ---
 
-/** 過去の日ごとの、印の無い電話・旧検知機の測定の件数。過去の日を出している間は、その日だけを数え直す */
-const backlog = ref(new Map<string, number>())
+/** 印の無い電話・旧検知機の測定の件数 (「要確認」と同じ物): 車番ごとと、車両の分からない物 */
+interface Backlog { byKey: Map<string, number>, rest: number }
+/** 過去の日ごとの件数 (全部の表の分)。過去の日を出している間は、その日だけを数え直す */
+const backlogs = shallowRef(new Map<string, Backlog>())
 watch([calls, matched], () => {
   // 日付を変えて、電話をまだ読んでいない間は数えない
   if (callsDate.value !== date.value) return
   const today = jstTodayDate()
-  const next = new Map(date.value === today ? [] : backlog.value)
-  // 「要確認」(`undecidedCount`) と同じ物を数える
-  const count = ({ byKey, rest }: ReturnType<typeof matchEntries>) =>
-    [...[...byKey.values()].flat(), ...rest.filter(c => !isMeasure(c) && !isOtherOffice(c, own.value, operations.value))].filter(c => c.tenko_kinds?.length === 0 && c.source !== 'session').length
+  const next = new Map(date.value === today ? [] : backlogs.value)
+  const left = (list: readonly (PhoneCall | MeasureRow)[]) => list.filter(c => c.tenko_kinds?.length === 0 && c.source !== 'session').length
+  const count = ({ byKey, rest }: ReturnType<typeof matchEntries>): Backlog => ({
+    byKey: new Map([...byKey].map(([key, list]) => [key, left(list)])),
+    rest: left(rest.filter(c => !isMeasure(c) && !isOtherOffice(c, own.value, operations.value))),
+  })
   if (date.value === today) {
     const all = [...calls.value, ...measureRows.value]
     for (let day = backlogStart(today); day < today; day = shiftJstDate(day, 1)) next.set(day, count(matchEntries(all.filter(c => sheetDateOf(c) === day))))
@@ -626,52 +643,72 @@ watch([calls, matched], () => {
   else if (next.has(date.value) && days.value.some(d => d.sheets.length)) {
     next.set(date.value, count(matched.value))
   }
-  backlog.value = next
+  backlogs.value = next
 })
+/** 過去の日ごとの、出している表の件数 (古い順)。出している日のシートが無くて車が分からなければ、全部の表の件数 */
+const backlog = computed(() => new Map([...backlogs.value].map(([day, b]) => [day, [...shownKeys.value.size ? shownKeys.value : b.byKey.keys()].reduce((n, key) => n + (b.byKey.get(key) ?? 0), b.rest)])))
 // --- 実行の記録 ---
 
-/** 日ごとの最後の実行。読めていなければ null (「未実行」とは言わない) */
+/** `<営業所> <日>` ごとの最後の実行。読めていなければ null (「未実行」とは言わない) */
 const runs = shallowRef<ReadonlyMap<string, TenkoSheetRun> | null>(null)
+const runKey = (r: Pick<TenkoSheetRun, 'office_id' | 'sheet_date'>) => `${r.office_id} ${r.sheet_date}`
 async function loadRuns() {
   const today = jstTodayDate()
   const list = await listTenkoSheetRuns(backlogStart(today), today).catch(() => null)
-  if (list) runs.value = new Map(list.map(r => [r.sheet_date, r]))
+  if (list) runs.value = new Map(list.map(r => [runKey(r), r]))
 }
-/** 過去の `day` を、その日が終わった後に振り分けていないか (当日の実行だけでは、その後の電話が残る) */
+/** 出している表の営業所 → 車番。同じ営業所の別の登録を出していないときは、一部だけなので入れない */
+const shownOffices = computed(() => {
+  const map = new Map<string, Set<string>>()
+  const officeOfDay = (d: Day) => d.owners.map(officeOf).find(Boolean) ?? ''
+  const hidden = new Set(days.value.filter(d => d.sheets.length && !shownDays.value.includes(d)).map(officeOfDay))
+  for (const d of shownDays.value) {
+    const id = officeOfDay(d)
+    if (!id || !d.sheets.length || hidden.has(id)) continue
+    map.set(id, new Set([...map.get(id) ?? [], ...d.sheets.flatMap(s => s.rows.map(r => r.key))]))
+  }
+  return map
+})
+/** 過去の `day` を、その日が終わった後に振り分けていない営業所があるか (当日の実行だけでは、その後の電話が残る) */
 function isNotRun(day: string) {
-  if (!runs.value) return false
-  const run = runs.value.get(day)
-  return !run || Date.parse(run.ran_at) < Date.parse(jstDateStartIso(shiftJstDate(day, 1)))
+  const end = Date.parse(jstDateStartIso(shiftJstDate(day, 1)))
+  return !!runs.value && [...shownOffices.value.keys()].some((office_id) => {
+    const run = runs.value!.get(runKey({ office_id, sheet_date: day }))
+    return !run || Date.parse(run.ran_at) < end
+  })
 }
-/** 実行の時刻 `12/22 08:40`。記録が無ければ空 */
+/** 実行の時刻 `12/22 08:40` (営業所が 2 つ以上なら古い方)。実行していない営業所があれば空 */
 function ranAt(day: string) {
-  const at = runs.value?.get(day)?.ran_at
-  return at ? `${jstMonthDay(jstTodayDate(new Date(at)))} ${callTime({ started_at: at })}` : ''
+  const list = [...shownOffices.value.keys()].map(office_id => runs.value?.get(runKey({ office_id, sheet_date: day }))?.ran_at ?? '').sort()
+  return list[0] ? `${jstMonthDay(jstTodayDate(new Date(list[0])))} ${callTime({ started_at: list[0] })}` : ''
 }
-/** 最後に残した実行 (同じ中身は残し直さない) */
-let recorded = ''
-/** 振り分け終えたら残す。件数が変わったときと、日が変わったときも残す。`again` なら同じ中身でも残す */
-async function recordRun(again = false) {
+/** 営業所ごとの、最後に残した実行 (同じ中身は残し直さない) */
+const recorded = new Map<string, string>()
+/** 振り分け終えたら、出している表の営業所ごとに残す。件数が変わったときと、日が変わったときも残す。`again` なら同じ中身でも残す */
+async function recordRuns(again = false) {
   const today = jstTodayDate()
   const sheet_date = date.value
   // 全部を読み終えるまで・読めなかったときは、実行したことにしない (旧検知機は、つながらない PC でも残せるよう、読めなくてもよい)
-  if (!autoOn.value || !sideLogs.value || !shownRows.value || callsDate.value !== sheet_date || sheet_date > today || callsError.value || measureError.value || legacyLoading.value) return
-  const run = { sheet_date, auto_count: autoCount.value, undecided_count: undecidedCount.value }
-  const key = JSON.stringify([today, run])
-  if (key === recorded && !again) return
-  recorded = key
-  try {
-    await saveTenkoSheetRun(run)
-    // 一覧を読めていないのに 1 日分だけ入れると、ほかの日が「未実行」に見える
-    if (runs.value) runs.value = new Map([...runs.value, [sheet_date, { ...run, ran_at: new Date().toISOString() }]])
-    else void loadRuns()
-  }
-  catch {
-    // 次に数え直したときに、もう一度残す
-    recorded = ''
-  }
+  if (!autoOn.value || !sideLogs.value || callsDate.value !== sheet_date || sheet_date > today || callsError.value || measureError.value || legacyLoading.value) return
+  const list = [...shownOffices.value].filter(([, keys]) => [...keys].every(key => vehicleLoaded.has(key)))
+    .map(([office_id, keys]) => ({ office_id, sheet_date, auto_count: countIn(keys, isAuto), undecided_count: countIn(keys, isUndecided), unknown_count: restCount.value }))
+  await Promise.all(list.map(async (run) => {
+    const key = JSON.stringify([today, run])
+    if (key === recorded.get(run.office_id) && !again) return
+    recorded.set(run.office_id, key)
+    try {
+      await saveTenkoSheetRun(run)
+      // 一覧を読めていないのに 1 日分だけ入れると、ほかの日が「未実行」に見える
+      if (runs.value) runs.value = new Map([...runs.value, [runKey(run), { ...run, ran_at: new Date().toISOString() }]])
+      else void loadRuns()
+    }
+    catch {
+      // 次に数え直したときに、もう一度残す
+      recorded.delete(run.office_id)
+    }
+  }))
 }
-watch([entries, sideLogs, legacyLoading], () => void recordRun(), { flush: 'post' })
+watch([entries, sideLogs, legacyLoading, shownOffices], () => void recordRuns(), { flush: 'post' })
 
 /** 残っているか、まだ実行していない日があるか */
 const hasNotRun = computed(() => [...backlog.value.keys()].some(isNotRun))
@@ -698,14 +735,12 @@ async function openBacklog(day: string) {
 async function showSorted(note = '') {
   // 件数はボタンに出している
   sortNote.value = note
-  const find = () => selectable.value.find(({ key, id }) => matched.value.byKey.get(key)!.some(c => c.id === id && isUndecided(c)))
-  // 出していない会社の表に残っていれば、全部の表に戻す
-  if (undecidedCount.value > restCount.value && !find()) showOnly(null)
+  const first = () => selectable.value.find(({ key, id }) => matched.value.byKey.get(key)!.some(c => c.id === id && isUndecided(c)))
   showOthers.value = false
   await nextTick()
-  const first = find()
-  if (first) {
-    selected.value = first
+  const target = first()
+  if (target) {
+    selected.value = target
     tableBox.value!.focus({ preventScroll: true })
     await moveSelection(0)
   }
@@ -729,7 +764,7 @@ async function sortAgain() {
   await loadVehicleStates({ force: true })
   reloadingLogs.value = false
   if (day !== date.value) return
-  void recordRun(true)
+  void recordRuns(true)
   await showSorted(state() === before ? '変わりませんでした' : `振り分け直しました (要確認は ${count} 件でした)`)
 }
 
@@ -808,11 +843,11 @@ const check = ({ download = false, source = null, memoryOnly = false }: { downlo
   busy.value = '作っています…'
   // 自動の印は動態で決まる
   if (autoOn.value) await states
-  const manager = await managerOf()
-  for (const { book, sheets, error } of days.value) {
+  const managers = await managersOf(days.value.map(d => managerOfficeOf(d.owners[0])))
+  for (const { book, sheets, owners, error } of days.value) {
     // 展開と圧縮の間は画面が止まるので、先に「作っています…」を描かせる
     await new Promise(resolve => setTimeout(resolve, 50))
-    const bytes = fillTenkoBook(book, sheets, matched.value.byKey, prefecturePlaces.value, manager)
+    const bytes = fillTenkoBook(book, sheets, matched.value.byKey, prefecturePlaces.value, managers.get(managerOfficeOf(owners[0])))
     const name = bytes ? filledBookName(book, date.value) : book.name
     const note = bytes ? '' : error || (sheets.length ? '入れる時刻がありません' : 'この日のシートがありません')
     if (bytes) saveBytes(bytes, name, 'xlsx')
@@ -1057,6 +1092,14 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
               <span class="mr-2 text-xs rounded bg-gray-100 px-1.5 text-gray-500">{{ s.kind === 'file' ? 'ファイル' : 'フォルダ' }}</span>{{ s.name }}
               <span v-if="memoryOf(s)" class="ml-2 whitespace-nowrap rounded bg-green-100 px-1.5 text-xs text-green-800" data-testid="sheet-source-memory">記憶済み {{ vehicleCount(memoryOf(s)!) }} 台 ({{ jstMonthDay(memoryOf(s)!.date) }})</span>
               <span v-else class="ml-2 whitespace-nowrap rounded bg-gray-100 px-1.5 text-xs text-gray-500" data-testid="sheet-source-memory">未記憶</span>
+              <label class="mt-1 flex items-center gap-1 text-xs text-gray-600">営業所
+                <select :value="officeOf(s)" class="rounded border px-1 py-0.5" :class="{ 'border-red-500': !officeOf(s) }" :disabled="!!busy" data-testid="sheet-source-office" @change="setOffice(s, ($event.target as HTMLSelectElement).value)">
+                  <option value="">(選んでください)</option>
+                  <option v-if="officeOf(s) && !offices.some(o => o.id === officeOf(s))" :value="officeOf(s)">(一覧にない営業所)</option>
+                  <option v-for="o in offices" :key="o.id" :value="o.id">{{ officeLabel(o) }}</option>
+                </select>
+                <span v-if="!officeOf(s)" class="text-red-600" data-testid="sheet-source-no-office">選ぶと、点呼者と実行の記録が、この営業所の物になります</span>
+              </label>
               <p v-for="e in sourceErrors[i]" :key="e" class="text-xs text-red-700" data-testid="sheet-source-error">{{ e }}</p>
             </div>
             <div class="flex shrink-0 gap-1">
@@ -1091,13 +1134,6 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
             <input :value="importDate" type="date" class="rounded border px-2 py-1" :max="jstTodayDate()" :disabled="importing" data-testid="sheet-operations-import-date" @change="setImportDate($event.target as HTMLInputElement)">
             <button class="px-3 py-1.5 rounded border hover:bg-gray-50 disabled:opacity-50" :disabled="importing" data-testid="sheet-operations-import" @click="importOperationsOfDay">{{ jstMonthDay(importDate) }} に読んだ運行を取り込む</button>
           </span>
-          <label class="flex items-center gap-1">この PC の営業所
-            <select :value="managerSetting.office_id" class="rounded border px-2 py-0.5" :disabled="!!busy" data-testid="sheet-manager-office" @change="saveSetting({ office_id: ($event.target as HTMLSelectElement).value })">
-              <option value="">(選ばない)</option>
-              <option v-if="managerSetting.office_id && !offices.some(o => o.id === managerSetting.office_id)" :value="managerSetting.office_id">(一覧にない営業所)</option>
-              <option v-for="o in offices" :key="o.id" :value="o.id">{{ officeLabel(o) }}</option>
-            </select>
-          </label>
           <label class="flex items-center gap-1"><input type="checkbox" :checked="managerSetting.on" :disabled="!!busy" data-testid="sheet-manager-on" @change="saveSetting({ on: ($event.target as HTMLInputElement).checked })">点呼者を入れる</label>
           <label class="flex items-center gap-1" title="電話と旧検知機の測定に、車の動きから始業・中間・終業を付けます"><input type="checkbox" :checked="autoOn" :disabled="!!busy" data-testid="sheet-auto" @change="setAuto(($event.target as HTMLInputElement).checked)">自動で振り分ける</label>
           <button type="button" class="px-2 py-0.5 rounded border text-xs hover:bg-gray-50" data-testid="sheet-manager-roster-open" @click="showRoster = true">勤務割</button>
@@ -1107,12 +1143,11 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
         </div>
         <p class="text-xs text-gray-500">ファイルが 2 つ以上あると、ブラウザが複数のダウンロードの許可を聞くことがあります。「許可」を押してください。</p>
         <div class="border-t pt-3 space-y-2" data-testid="sheet-managers">
-          <p class="text-xs text-gray-500">「点呼者を入れる」にチェックがあると、点呼者の欄に、この PC の営業所の勤務割から、点呼の時刻に当たるシフトの運行管理者の略称が入ります。略称が無い人は苗字が入ります。勤務割が無い時刻は空です。</p>
+          <p class="text-xs text-gray-500">「点呼者を入れる」にチェックがあると、点呼者の欄に、ファイルごとに選んだ営業所の勤務割から、点呼の時刻に当たるシフトの運行管理者の略称が入ります。略称が無い人は苗字が入ります。勤務割が無い時刻は空です。</p>
           <p v-if="officesError" class="text-xs text-red-600" data-testid="sheet-offices-error">営業所の一覧を読めませんでした</p>
-          <p v-if="managerSetting.on && !managerSetting.office_id" class="text-xs text-amber-700" data-testid="sheet-manager-no-office">この PC の営業所を選ぶと、点呼者が入ります</p>
           <p v-if="rosterError" class="text-xs text-red-600" data-testid="sheet-roster-error">勤務割を読めませんでした (点呼者は空で出しました)</p>
         </div>
-        <ManagerRoster v-if="showRoster" :office-id="managerSetting.office_id" @close="showRoster = false; loadOffices()" />
+        <ManagerRoster v-if="showRoster" :office-id="managerOfficeOf(only ?? sources[0])" @close="showRoster = false; loadOffices()" />
         <ManagerShortNames v-if="showShortNames" @close="showShortNames = false" />
         <div class="border-t pt-3 space-y-2" data-testid="sheet-prefecture-places">
           <p class="text-xs text-gray-500">場所の欄には、電話を受けた所の市区町村が入ります。ここに足した市区町村 (都道府県の名前も可) は、県名で入ります。</p>
