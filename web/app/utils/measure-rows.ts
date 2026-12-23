@@ -34,6 +34,8 @@ export interface MeasureRow extends Measured {
   tenko_auto?: boolean
   /** 点呼簿に載せる日付 (印に付く)。null = 測った日のまま */
   sheet_date?: string | null
+  /** 点呼簿で手で選んだ車番 */
+  sheet_vehicle?: string | null
   position: MeasurementVehicle | null
 }
 
@@ -137,6 +139,7 @@ export function buildMeasureRows(
       tenko_kinds: mark ? mark.tenko_kinds : vehicles.has(m.id) ? [] : undefined,
       tenko_auto: !!mark?.tenko_auto,
       sheet_date: mark?.sheet_date ?? null,
+      sheet_vehicle: mark?.sheet_vehicle ?? null,
       position: mark?.vehicle ?? vehicles.get(m.id) ?? null,
     }
   }).sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))

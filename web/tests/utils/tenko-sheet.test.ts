@@ -136,6 +136,10 @@ describe('運行のデータで行を決める (Refs ippoan/alc-app#1214)', () =
   const ids = (r: ReturnType<typeof matchCalls>) => ({ byKey: [...r.byKey].map(([k, v]) => [k, v.map(c => c.id)]), rest: r.rest.map(c => c.id) })
   // 位置は 2536 を指しているが、運行は 3728
   const call = (id: string, at: string, extra: Partial<PhoneCall> = {}) => fakeCall(id, at, { employee_id: 'e1', ...onVehicle('架空100か2536'), ...extra })
+  it('★ 手で選んだ車番が在れば、運行・位置より優先する。その車の行が無ければ残りへ', () => {
+    const r = matchCalls(sheets, [call('a', '2026-12-01T05:00:00Z', { sheet_vehicle: '2536' }), call('b', '2026-12-01T05:00:00Z', { sheet_vehicle: '99' })], [op('u1')])
+    expect(ids(r)).toEqual({ byKey: [['3728', []], ['2536', ['a']]], rest: ['b'] })
+  })
   it('★ 位置の無い人は、日報の出発の前・帰着の後 2 時間以内なら、近い方の日報の車。位置が在ればそちら', () => {
     // 日本時間 9:00〜19:00 に 3728、21:00〜22:00 に 2536
     const list = [op('u1'), op('u2', { vehicle_name: '架空100か2536', departure_at: '2026-12-01T21:00:00Z', return_at: '2026-12-01T22:00:00Z' })]

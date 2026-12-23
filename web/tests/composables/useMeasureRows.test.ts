@@ -135,16 +135,27 @@ describe('useMeasureRows', () => {
       marks: [{ source: 'session', ref: 's1', employee_code: '9001', employee_name: '架空 太郎', measured_at: '2026-12-20T00:00:00Z', tenko_kinds: ['post'], sheet_date, vehicle: null }], vehicles: [null],
     })
     answer('2026-12-19')
-    await m.saveKinds(m.rows.value[0]!, ['post'], '2026-12-19')
+    await m.saveKinds(m.rows.value[0]!, ['post'], { sheet_date: '2026-12-19' })
     expect(h.save.mock.lastCall![0]).toMatchObject({ tenko_kinds: ['post'], sheet_date: '2026-12-19' })
     expect(m.rows.value[0]!.sheet_date).toBe('2026-12-19')
     await m.saveKinds(m.rows.value[0]!, ['post'])
     expect(h.save.mock.lastCall![0].sheet_date).toBeUndefined()
     expect(m.rows.value[0]!.sheet_date).toBe('2026-12-19')
     answer(null)
-    await m.saveKinds(m.rows.value[0]!, ['post'], '')
+    await m.saveKinds(m.rows.value[0]!, ['post'], { sheet_date: '' })
     expect(h.save.mock.lastCall![0].sheet_date).toBe('')
     expect(m.rows.value[0]!.sheet_date).toBeNull()
+    // 手で選んだ車番も同じ: 渡さなければ今のまま、"" で外す。印が空でも残る
+    const picked = () => [m.rows.value[0]!.tenko_kinds, m.rows.value[0]!.sheet_vehicle]
+    h.lookup.mockReturnValue(new Promise(() => {}))
+    await m.saveKinds(m.rows.value[0]!, [], { sheet_vehicle: '3882' })
+    expect(h.save).toHaveBeenLastCalledWith(expect.objectContaining({ tenko_kinds: [], sheet_vehicle: '3882' }))
+    expect(picked()).toEqual([[], '3882'])
+    await m.saveKinds(m.rows.value[0]!, ['pre'], { tenko_auto: true })
+    expect(h.save.mock.lastCall![0]).not.toHaveProperty('sheet_vehicle')
+    expect(picked()).toEqual([['pre'], '3882'])
+    await m.saveKinds(m.rows.value[0]!, ['pre'], { sheet_vehicle: '' })
+    expect(picked()).toEqual([['pre'], null])
   })
 
   it('★ 点呼の記録・印を読めなければ理由を出し、読めた分は残す。次に読めたら消える', async () => {

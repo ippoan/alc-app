@@ -360,7 +360,7 @@ describe('TenkoSheetView', () => {
     await click('sheet-check')
     expect(texts('sheet-row-operation')).toEqual(['日報 架空 太郎 09:45〜17:19', '日報 架空 太郎 03:56〜09:29'])
     // 12:38・14:08・15:53 (JST) の電話は 3728 の行。2536 の行には無い
-    expect(cells(0).slice(0, 6)).toEqual(['3728日報 架空 太郎 09:45〜17:19', '', '', '', '12:38架空 太郎14:08架空 太郎15:53架空 太郎', ''])
+    expect(cells(0).slice(0, 6)).toEqual(['3728日報 架空 太郎 09:45〜17:19', '', '', '', '12:38架空 太郎2536 へ14:08架空 太郎2536 へ15:53架空 太郎2536 へ', ''])
     expect(cells(1).slice(0, 6)).toEqual(['2536日報 架空 太郎 03:56〜09:29', '', '', '', '', ''])
   })
 
@@ -1538,13 +1538,13 @@ describe('TenkoSheetView', () => {
       const calls = [
         past('old', '11-26', '10:00'), past('f', '11-27', '10:00'), past('a', '11-30', '05:30'), past('b', '11-30', '14:00'),
         past('k', '11-30', '12:00', { tenko_kinds: ['mid'] }), past('x', '11-29', '10:00', { tenko_kinds: ['skip'] }), jst('t', '05:30'),
-        // 車両の分からない電話は、表に出ないので日ごとの件数に数えない
+        // 車両の分からない電話も、一番下の一覧に「要確認」で出るので数える
         past('z', '11-30', '09:00', { position: null }),
       ]
       logs = [log('11-30', '05:00', '休息'), log('11-30', '06:00', '運転'), log('11-30', '07:00', '休息')]
       await mount([fakeFile('架空.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[56]] }, { name: '㈱26.11.30', a3: '46356', rows: [[56]] }]))], calls)
       await click('sheet-check')
-      expect(texts('sheet-backlog-day')).toEqual(['11/27 1 件を振り分ける', '11/28 残りなし', '11/29 残りなし', '11/30 2 件を振り分ける'])
+      expect(texts('sheet-backlog-day')).toEqual(['11/27 1 件を振り分ける', '11/28 残りなし', '11/29 残りなし', '11/30 3 件を振り分ける'])
       expect(texts('sheet-backlog-title')).toEqual(['まだ振り分けていない電話・旧検知があります'])
       // 残りの無い日を開いても、切ってある自動は入れない
       await click('sheet-backlog-day', 1)
@@ -1557,7 +1557,7 @@ describe('TenkoSheetView', () => {
       expect(c.find<HTMLInputElement>('[data-testid="sheet-date"]').element.value).toBe('2026-11-30')
       expect(c.find<HTMLInputElement>('[data-testid="sheet-auto"]').element.checked).toBe(true)
       expect(autoSaves().map(([id, x]) => [id, x.tenko_kinds])).toEqual([['a', ['pre']]])
-      expect(texts('sheet-backlog-day')).toEqual(['11/27 1 件を振り分ける', '11/28 残りなし', '11/29 残りなし', '11/30 1 件をもう一度振り分ける'])
+      expect(texts('sheet-backlog-day')).toEqual(['11/27 1 件を振り分ける', '11/28 残りなし', '11/29 残りなし', '11/30 2 件をもう一度振り分ける'])
       // 出している日のボタンは、読み直してもう一度振り分ける。前に送った印も送り直せる
       h.logs.mockClear()
       h.ops.mockClear()
@@ -1569,8 +1569,8 @@ describe('TenkoSheetView', () => {
       await click('sheet-auto-again')
       await flushPromises()
       expect(h.ops).toHaveBeenCalledTimes(2)
-      expect(texts('sheet-auto-again')).toEqual(['もう一度振り分ける (自動 1 件・要確認 1 件)'])
-      expect(texts('sheet-sort-note')).toEqual(['変わりませんでした・車両の分からない電話 1 件 (一番下の一覧)'])
+      expect(texts('sheet-auto-again')).toEqual(['もう一度振り分ける (自動 1 件・要確認 2 件)'])
+      expect(texts('sheet-sort-note')).toEqual(['変わりませんでした'])
       // 残った物を選び、理由を出す
       expect(all('sheet-unmarked').filter(e => e.attributes('data-selected') === 'true').map(e => e.attributes('data-entry'))).toEqual(['56 b'])
       expect(texts('sheet-undecided-why')).toEqual(['運行の前後 4 時間より離れています'])
@@ -1578,7 +1578,10 @@ describe('TenkoSheetView', () => {
       logs.push(log('11-30', '14:20', '運転'), log('11-30', '14:40', '休息'))
       await click('sheet-auto-again')
       await flushPromises()
-      expect(texts('sheet-sort-note')).toEqual(['振り分け直しました (要確認は 1 件でした)・車両の分からない電話 1 件 (一番下の一覧)'])
+      expect(texts('sheet-sort-note')).toEqual(['振り分け直しました (要確認は 2 件でした)'])
+      // 残りは一番下の一覧だけなので、開いて見せる
+      expect(texts('sheet-auto-again')).toEqual(['もう一度振り分ける (自動 2 件・要確認 1 件)'])
+      expect((all('sheet-rest')[0]!.element as HTMLDetailsElement).open).toBe(true)
       logs.splice(-2)
       await click('sheet-auto-again')
       await flushPromises()
@@ -1588,7 +1591,7 @@ describe('TenkoSheetView', () => {
       await click('sheet-prev')
       await click('sheet-prev')
       await flushPromises()
-      expect(texts('sheet-backlog-day')).toEqual(['11/27 1 件を振り分ける', '11/28 残りなし', '11/29 残りなし', '11/30 1 件を振り分ける'])
+      expect(texts('sheet-backlog-day')).toEqual(['11/27 1 件を振り分ける', '11/28 残りなし', '11/29 残りなし', '11/30 2 件を振り分ける'])
     })
 
     it('★ 出していない会社の表に「要確認」が残っていれば、全部の表に戻して見せる。途中で日付を変えたら結果は出さない', async () => {
@@ -1628,6 +1631,49 @@ describe('TenkoSheetView', () => {
       expect(autoSaves()).toHaveLength(0)
       await click('sheet-check')
       expect(autoSaves().map(([id, x]) => [id, x.tenko_kinds])).toEqual([['x', []]])
+    })
+
+    it('★ 同じ日に 2 台に乗った人の測定を「78 へ」で移すと、移した先の車の動きで振り分け直す。「戻す」で戻せる', async () => {
+      // 56 に 10:00 まで、78 に 10:10 から乗る。9:26 の測定は 78 の始業
+      h.current.mockResolvedValue([{ VehicleCD: 56, VehicleName: '架空100か56' }, { VehicleCD: 78, VehicleName: '架空100か78' }])
+      const of = (list: ReturnType<typeof log>[], driver: string) => everyTenMinutes(list).map(l => ({ ...l, DriverName: driver }))
+      const days: Record<string, ReturnType<typeof log>[]> = {
+        56: of([log('12-01', '05:00', '休息'), log('12-01', '06:30', '運転'), log('12-01', '10:00', '運行終了')], '(9002)架空　次郎'),
+        78: of([log('12-01', '10:10', '運転'), log('12-01', '12:00', '運転')], '(9002)架空　次郎'),
+      }
+      h.logs.mockImplementation(async (cd: string, day: string) => day === '2026-12-01' ? days[cd] ?? [] : [])
+      const ref = '9002 2026/12/01 09:26:00'
+      const row = (extra: object) => ({ source: 'legacy', ref, employee_code: '9002', employee_name: '架空 次郎', measured_at: '2026-12-01T00:26:00Z', tenko_kinds: [], vehicle: { at: '', vehicle_name: '架空100か56' }, ...extra })
+      h.lookup.mockResolvedValue({ marks: [row({})], vehicles: [] })
+      await mount([book], [jst('p', '09:30', { employee_code: '9002', employee_id: 'e2' }), jst('o', '09:30', { employee_code: '9001', employee_id: 'e1' })])
+      await click('sheet-check')
+      expect(texts('sheet-undecided-why')).toEqual(['運行の途中の測定です'])
+      // 1 台にしか乗っていない人には出さない
+      expect(texts('sheet-vehicle-to')).toEqual(['78 へ', '78 へ'])
+
+      h.lookup.mockResolvedValue({ marks: [row({ sheet_vehicle: '78' })], vehicles: [] })
+      await all('sheet-unmarked')[0]!.find('[data-testid="sheet-vehicle-to"]').trigger('click')
+      await flushPromises()
+      expect(h.mark.mock.calls.map(([x]) => [x.tenko_kinds, x.sheet_vehicle, x.tenko_auto])).toEqual([[[], '78', undefined], [['pre'], undefined, true]])
+      const moved = () => all('sheet-marked').find(e => e.attributes('data-entry') === `78 legacy ${ref}`)!
+      expect(moved().find('[data-testid="sheet-vehicle-moved"]').text()).toBe('56 から')
+
+      h.lookup.mockResolvedValue({ marks: [row({})], vehicles: [] })
+      await moved().find('[data-testid="sheet-vehicle-back"]').trigger('click')
+      await flushPromises()
+      expect(h.mark.mock.calls[2]![0]).toMatchObject({ sheet_vehicle: '' })
+      expect(texts('sheet-undecided-why')).toEqual(['運行の途中の測定です'])
+
+      // 電話も移せる。失敗したら理由を出す
+      h.saveCall.mockRejectedValueOnce(new Error('offline'))
+      const phone = () => all('sheet-marked').find(e => e.attributes('data-entry') === '56 p')!
+      await phone().find('[data-testid="sheet-vehicle-to"]').trigger('click')
+      await flushPromises()
+      expect(texts('sheet-error')).toEqual(['車番を変えられませんでした: offline'])
+      await phone().find('[data-testid="sheet-vehicle-to"]').trigger('click')
+      await flushPromises()
+      expect(h.saveCall).toHaveBeenLastCalledWith(expect.objectContaining({ sheet_vehicle: '78' }), 'p')
+      expect(h.saveCall.mock.lastCall![0]).not.toHaveProperty('tenko_kinds')
     })
 
     it('★ 「他」は保存しないので、Excel に車の行を足して取り込み直すと、表の行に移って自動の対象になる', async () => {

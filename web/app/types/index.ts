@@ -1867,6 +1867,8 @@ export interface PhoneCall {
   tenko_auto?: boolean
   /** 点呼簿に載せる日付 `YYYY-MM-DD` (前の日・次の日へ移したとき)。null = 着信の日のまま。古いサーバーの応答には無い */
   sheet_date?: string | null
+  /** 点呼簿で手で選んだ車番 (数字)。null = 運行・位置から決まる車のまま。古いサーバーの応答には無い */
+  sheet_vehicle?: string | null
   /**
    * 番号が LINE WORKS のメンバーに在ったか (最後に引いた結果): none = 居ない / one = 1 人 / many = 2 人以上が同じ番号。
    * まだ引いていなければ null。古いサーバーの応答には無い
@@ -2017,6 +2019,8 @@ export interface MeasurementMark {
   tenko_auto?: boolean
   /** 点呼簿に載せる日付 `YYYY-MM-DD`。null = 測った日のまま。古いサーバーの応答には無い */
   sheet_date?: string | null
+  /** 点呼簿で手で選んだ車番 (数字)。印が空でも残る。古いサーバーの応答には無い */
+  sheet_vehicle?: string | null
   vehicle: MeasurementVehicle | null
 }
 
@@ -2032,7 +2036,7 @@ export interface PhoneCallPhone {
  */
 export type PhoneCallInput = Pick<PhoneCall, 'started_at'>
   & Partial<Pick<PhoneCall, 'phone_mac' | 'caller_number' | 'caller_name' | 'memo' | 'answered_at' | 'ended_at' | 'tenko_kinds'>>
-  & { sheet_date?: string, /** 自動の印。サーバーは印だけを書き、人が付けた印は変えない */ tenko_auto?: boolean }
+  & { sheet_date?: string, /** `""` で外す */ sheet_vehicle?: string, /** 自動の印。サーバーは印だけを書き、人が付けた印は変えない */ tenko_auto?: boolean }
 
 /**
  * デジタコの運行 1 件 (alc-dtako-worker の `/api/operations` の 1 行。使う項目だけ)。
