@@ -366,6 +366,8 @@ export interface TimedEntry {
   tenko_kinds?: PhoneCallTenkoKind[]
   /** `tenko_kinds` が、動態から自動で付けた印か (`~/utils/tenko-auto-kinds`) */
   tenko_auto?: boolean
+  /** 車両が分からない人が、同乗しているとみなした車番 (`~/utils/tenko-crew`) */
+  riding_key?: string
   /** 住所は電話だけ */
   position?: { vehicle_name: string | null, address?: string | null } | null
   /** 点呼簿に載せる日付 (前の日・次の日へ移したとき)。無ければ着信・測定の日 */
@@ -424,6 +426,7 @@ const isPostAndPre = (c: TimedEntry) => !!c.tenko_kinds?.includes('post') && !!c
 /**
  * 車番ごとの電話・測定 (早い順) と、どの行の車両にも当たらなかった物。
  * 行は、まずデジタコの運行のデータ (乗務員と出発〜帰着) の車両で決め、運行が無い・その車両の行が無いときは電話の前後のデジタコの位置の車両で決める。
+ * 車両が分からず、同乗とみなした物 (`riding_key`) はその車の行に入れる。
  * 終業＋次の始業の 1 件は、その乗務員の次の運行 (`nextOperationOf`) が別の車両でその行が在れば、終業だけの写しを今の行に、
  * 始業だけの写しを次の運行の車両の行に入れる (車両を乗り換える前の測定。Refs ippoan/alc-app#1214)。写しの元の 1 件は `byKey` に入らない
  */
@@ -432,7 +435,7 @@ export function matchCalls<T extends TimedEntry>(sheets: readonly TenkoSheet[], 
   const rest: T[] = []
   for (const c of [...calls].sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at))) {
     const byOperation = byKey.get(dtakoVehicleKey(operationOf(c, operations)?.vehicle_name ?? ''))
-    const list = byOperation ?? byKey.get(dtakoVehicleKey(c.position?.vehicle_name ?? '')) ?? rest
+    const list = byOperation ?? byKey.get(dtakoVehicleKey(c.position?.vehicle_name ?? '')) ?? byKey.get(c.riding_key ?? '') ?? rest
     const next = isPostAndPre(c) && list !== rest ? byKey.get(dtakoVehicleKey(nextOperationOf(c, operations)?.vehicle_name ?? '')) : undefined
     if (next && next !== list) {
       list.push({ ...c, tenko_kinds: c.tenko_kinds!.filter(k => k !== 'pre') })

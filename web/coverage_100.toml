@@ -696,6 +696,11 @@ branches = true
 path = "app/utils/tenko-auto-kinds.ts"
 branches = true
 
+# 点呼簿の 2 マンの 2 人目・他営業所の見分け
+[[files]]
+path = "app/utils/tenko-crew.ts"
+branches = true
+
 # 日本の祝日の計算
 [[files]]
 path = "app/utils/jp-holiday.ts"
