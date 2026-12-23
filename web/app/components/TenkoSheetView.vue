@@ -42,14 +42,16 @@
  *   決められなかった電話・旧検知機の測定は振り分けず、「印なし」で目立たせる
  * - 今日の点呼簿を出すと、過去 3 日 (その端が土日祝なら、休みの前の平日まで。5 日まで) の、印の無い電話・旧検知機の測定の件数を日ごとに出す (残りの無い日も「残りなし」と出す)。
  *   過去の日の印は、件数を押してその日を開くまで付けない
+ * - 振り分けるたびに、その日の実行の時刻と件数をサーバーに残す (`saveTenkoSheetRun`)。その日が終わった後に実行していない過去の日は「未実行」と出す。
+ *   13 時の LINE WORKS の知らせ (alc-tenko-worker の `sheet_runs`) も、この記録を見る
  * - 車両の分からない人 (2 マンの 2 人目など) は、その人の日報が出てから、その車の行に入る。
  *   同じ日に 2 台以上に乗った人の物は、「3882 へ」で手で別の車の行へ移せる (サーバーに残る。`TenkoSheetVehicleMove`)。
  *   他営業所 (車が Excel に無い) の電話・測定も同じように振り分け、表のタブの「他」を選んだときだけ出す。日ごとの件数には数えない
  * - 着信履歴と同じく、電話・測定を押して選び、↑↓ で前後へ、S・D・F で印を付けて次へ、A で位置の地図を開ける。
  *   何も選んでいないときの ↓ は画面のスクロールで、電話・測定が画面に入ったら、そこから選び始める。一番上で ↑ を押すとスクロールに戻る
  */
-import type { DtakoOperation, DtakoVehicleLog, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind } from '~/types'
-import { getManagerRoster, listCurrentVehicles, listManagerShifts, listOperations, listPhoneCalls, savePhoneCall } from '~/utils/api'
+import type { DtakoOperation, DtakoVehicleLog, ManagerRoster, ManagerRosterOffice, PhoneCall, PhoneCallTenkoKind, TenkoSheetRun } from '~/types'
+import { getManagerRoster, listCurrentVehicles, listManagerShifts, listOperations, listPhoneCalls, listTenkoSheetRuns, savePhoneCall, saveTenkoSheetRun } from '~/utils/api'
 import { managerOnDuty, mergeRosters, rosterChunks } from '~/utils/manager-roster'
 import { alcoholText, isMeasure, type MeasureRow } from '~/utils/measure-rows'
 import { callName } from '~/utils/phone-call-nth'
@@ -626,11 +628,57 @@ watch([calls, matched], () => {
   }
   backlog.value = next
 })
-/** 残っている日があるか */
-const hasBacklog = computed(() => [...backlog.value.values()].some(Boolean))
+// --- 実行の記録 ---
+
+/** 日ごとの最後の実行。読めていなければ null (「未実行」とは言わない) */
+const runs = shallowRef<ReadonlyMap<string, TenkoSheetRun> | null>(null)
+async function loadRuns() {
+  const today = jstTodayDate()
+  const list = await listTenkoSheetRuns(backlogStart(today), today).catch(() => null)
+  if (list) runs.value = new Map(list.map(r => [r.sheet_date, r]))
+}
+/** 過去の `day` を、その日が終わった後に振り分けていないか (当日の実行だけでは、その後の電話が残る) */
+function isNotRun(day: string) {
+  if (!runs.value) return false
+  const run = runs.value.get(day)
+  return !run || Date.parse(run.ran_at) < Date.parse(jstDateStartIso(shiftJstDate(day, 1)))
+}
+/** 実行の時刻 `12/22 08:40`。記録が無ければ空 */
+function ranAt(day: string) {
+  const at = runs.value?.get(day)?.ran_at
+  return at ? `${jstMonthDay(jstTodayDate(new Date(at)))} ${callTime({ started_at: at })}` : ''
+}
+/** 最後に残した実行 (同じ中身は残し直さない) */
+let recorded = ''
+/** 振り分け終えたら残す。件数が変わったときと、日が変わったときも残す。`again` なら同じ中身でも残す */
+async function recordRun(again = false) {
+  const today = jstTodayDate()
+  const sheet_date = date.value
+  // 全部を読み終えるまで・読めなかったときは、実行したことにしない (旧検知機は、つながらない PC でも残せるよう、読めなくてもよい)
+  if (!autoOn.value || !sideLogs.value || !shownRows.value || callsDate.value !== sheet_date || sheet_date > today || callsError.value || measureError.value || legacyLoading.value) return
+  const run = { sheet_date, auto_count: autoCount.value, undecided_count: undecidedCount.value }
+  const key = JSON.stringify([today, run])
+  if (key === recorded && !again) return
+  recorded = key
+  try {
+    await saveTenkoSheetRun(run)
+    // 一覧を読めていないのに 1 日分だけ入れると、ほかの日が「未実行」に見える
+    if (runs.value) runs.value = new Map([...runs.value, [sheet_date, { ...run, ran_at: new Date().toISOString() }]])
+    else void loadRuns()
+  }
+  catch {
+    // 次に数え直したときに、もう一度残す
+    recorded = ''
+  }
+}
+watch([entries, sideLogs, legacyLoading], () => void recordRun(), { flush: 'post' })
+
+/** 残っているか、まだ実行していない日があるか */
+const hasNotRun = computed(() => [...backlog.value.keys()].some(isNotRun))
+const hasBacklog = computed(() => [...backlog.value.values()].some(Boolean) || hasNotRun.value)
 /** 電話か検知器の記録を読めていない (残りが無いとは言い切れない) */
 const backlogUnsure = computed(() => legacyLoading.value || !!(legacyError.value || measureError.value || callsError.value))
-const backlogTitle = computed(() => hasBacklog.value ? 'まだ振り分けていない電話・旧検知があります'
+const backlogTitle = computed(() => hasNotRun.value ? 'まだ振り分けを実行していない日があります' : hasBacklog.value ? 'まだ振り分けていない電話・旧検知があります'
   : backlogUnsure.value ? '電話か検知器の記録を読めていないので、残りはまだ分かりません' : '過去の日の振り分けは終わっています')
 /** 日付を変えた後の読み込み */
 let dayLoaded: Promise<unknown> = Promise.resolve()
@@ -639,7 +687,7 @@ const sortNote = ref('')
 /** その日を開いて、自動で振り分ける。出している日なら、もう一度振り分ける */
 async function openBacklog(day: string) {
   // 残りの無い日は見るだけなので、切ってある自動は入れない
-  if (backlog.value.get(day) && !autoOn.value) setAuto(true)
+  if ((backlog.value.get(day) || isNotRun(day)) && !autoOn.value) setAuto(true)
   if (day === date.value) return sortAgain()
   date.value = day
   await nextTick()
@@ -680,7 +728,9 @@ async function sortAgain() {
   await Promise.all([loadCalls(), measures.refresh(), loadOperations()])
   await loadVehicleStates({ force: true })
   reloadingLogs.value = false
-  if (day === date.value) await showSorted(state() === before ? '変わりませんでした' : `振り分け直しました (要確認は ${count} 件でした)`)
+  if (day !== date.value) return
+  void recordRun(true)
+  await showSorted(state() === before ? '変わりませんでした' : `振り分け直しました (要確認は ${count} 件でした)`)
 }
 
 /** 載せる点呼簿の日付を移す (着信・測定の日へ戻すときは外す)。印は今のまま (測定は印と一緒に残すので、自動の印は人の印になる) */
@@ -743,7 +793,7 @@ const check = ({ download = false, source = null, memoryOnly = false }: { downlo
   const kept = sources.value.filter(usable)
   const files = memoryOnly ? [] : sources.value.filter(s => !usable(s))
   const [read, keptBooks, gotCalls, gotMarks] = await Promise.all([
-    readSources(files), Promise.all(download ? kept.map(s => loadRememberedBooks(s.name)) : []), loadCalls(), readMeasures(), loadOperations(),
+    readSources(files), Promise.all(download ? kept.map(s => loadRememberedBooks(s.name)) : []), loadCalls(), readMeasures(), loadOperations(), loadRuns(),
   ])
   shownMemories.value = download ? [] : kept.map(s => memoryOf(s)!)
   books.value = [...keptBooks.flat(), ...read.books]
@@ -1104,9 +1154,9 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
       <div v-if="backlog.size" class="flex flex-wrap items-center gap-2 rounded-lg p-3 text-sm ring-1" :class="hasBacklog ? 'bg-yellow-100 ring-yellow-500' : backlogUnsure ? 'bg-gray-50 ring-gray-300' : 'bg-green-50 ring-green-300'" data-testid="sheet-backlog">
         <b :class="hasBacklog ? 'text-red-700' : backlogUnsure ? 'text-gray-600' : 'text-green-800'" data-testid="sheet-backlog-title">{{ backlogTitle }}</b>
         <button
-          v-for="[day, n] in backlog" :key="day" type="button" class="rounded border px-2 py-0.5 disabled:opacity-50" :class="day === date ? 'border-blue-600 bg-blue-600 text-white' : n ? 'border-yellow-600 bg-white hover:bg-yellow-50' : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'"
+          v-for="[day, n] in backlog" :key="day" type="button" class="rounded border px-2 py-0.5 disabled:opacity-50" :class="day === date ? 'border-blue-600 bg-blue-600 text-white' : n || isNotRun(day) ? 'border-yellow-600 bg-white hover:bg-yellow-50' : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'"
           :disabled="!!busy || reloadingLogs" :title="n ? 'この日の点呼簿を開いて、自動で振り分けます' : 'この日の点呼簿を開きます'" data-testid="sheet-backlog-day" @click="openBacklog(day)"
-        >{{ jstMonthDay(day) }} <template v-if="n"><b>{{ n }} 件</b>{{ day === date ? 'をもう一度振り分ける' : 'を振り分ける' }}</template><template v-else>{{ backlogUnsure ? '0 件' : '残りなし' }}</template></button>
+        >{{ jstMonthDay(day) }} <template v-if="n"><b>{{ n }} 件</b>{{ day === date ? 'をもう一度振り分ける' : 'を振り分ける' }}</template><template v-else>{{ backlogUnsure ? '0 件' : '残りなし' }}</template><span v-if="isNotRun(day)" class="ml-1 rounded bg-red-600 px-1 text-[10px] text-white" title="その日が終わってから、まだ振り分けていません" data-testid="sheet-not-run">未実行</span><span v-else-if="ranAt(day)" class="ml-1 text-[10px] opacity-80" data-testid="sheet-ran-at">{{ ranAt(day) }} 実行</span></button>
         <span v-if="hasBacklog" class="text-xs text-gray-600">残った物は、手で印を付けるか「×」を押してください</span>
       </div>
       <div class="flex flex-wrap items-center gap-1 text-sm">
@@ -1122,6 +1172,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
         </template>
         <!-- 入・切は間違えて押さないよう、上の設定に置く -->
         <span class="ml-auto text-gray-700" role="status" data-testid="sheet-sort-note">{{ !autoOn ? '自動の振り分けは切れています (上の設定)' : sortNote }}</span>
+        <span v-if="autoOn && ranAt(date)" class="text-xs text-gray-500" data-testid="sheet-last-run">最後の実行 {{ ranAt(date) }}</span>
         <TipsBox v-if="autoOn" title="自動で振り分ける" since="2026-12-23" align="right">
           <button type="button" class="rounded border border-blue-600 bg-white px-3 py-1 text-blue-700 hover:bg-blue-50 disabled:opacity-50" :disabled="!!busy || reloadingLogs" data-testid="sheet-auto-again" @click="sortAgain">{{ reloadingLogs ? '読み直しています…' : `もう一度振り分ける (自動 ${autoCount} 件・要確認 ${undecidedCount} 件)` }}</button>
           <template #tips>
