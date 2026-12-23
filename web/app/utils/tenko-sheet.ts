@@ -370,6 +370,8 @@ export interface TimedEntry {
   position?: { vehicle_name: string | null, address?: string | null } | null
   /** 点呼簿に載せる日付 (前の日・次の日へ移したとき)。無ければ着信・測定の日 */
   sheet_date?: string | null
+  /** 手で選んだ車番。在れば、運行・位置より優先する */
+  sheet_vehicle?: string | null
   /** 乗務員 (employees.id)。運行のデータの `driver_id` と照らす */
   employee_id?: string | null
 }
@@ -412,9 +414,9 @@ function aroundOperationOf(c: TimedEntry, operations: readonly DtakoOperation[])
     .sort((a, b) => gap(a) - gap(b))[0]
 }
 
-/** 電話・測定の時の車番: まず運行の車両、無ければ電話の前後のデジタコの位置の車両、それも無ければ直前・直後の運行の車両。どれも分からなければ空 */
+/** 電話・測定の時の車番: 手で選んだ車番が在ればそれ。無ければ、まず運行の車両、無ければ電話の前後のデジタコの位置の車両、それも無ければ直前・直後の運行の車両。どれも分からなければ空 */
 export const vehicleKeyOf = (c: TimedEntry, operations: readonly DtakoOperation[]) =>
-  dtakoVehicleKey(operationOf(c, operations)?.vehicle_name ?? '') || dtakoVehicleKey(c.position?.vehicle_name ?? '') || dtakoVehicleKey(aroundOperationOf(c, operations)?.vehicle_name ?? '')
+  c.sheet_vehicle || dtakoVehicleKey(operationOf(c, operations)?.vehicle_name ?? '') || dtakoVehicleKey(c.position?.vehicle_name ?? '') || dtakoVehicleKey(aroundOperationOf(c, operations)?.vehicle_name ?? '')
 
 /** 終業＋次の始業の「次の運行」を探す範囲 (着信・測定の時刻から) */
 const NEXT_OPERATION_MS = 12 * 3600_000
@@ -435,6 +437,7 @@ const isPostAndPre = (c: TimedEntry) => !!c.tenko_kinds?.includes('post') && !!c
 
 /**
  * 車番ごとの電話・測定 (早い順) と、どの行の車両にも当たらなかった物。
+ * 手で選んだ車番 (`sheet_vehicle`) が在れば、その車の行に入れる。無ければ、
  * 行は、まずデジタコの運行のデータ (乗務員と出発〜帰着) の車両で決め、運行が無い・その車両の行が無いときは電話の前後のデジタコの位置の車両で決める。
  * 終業＋次の始業の 1 件は、その乗務員の次の運行 (`nextOperationOf`) が別の車両でその行が在れば、終業だけの写しを今の行に、
  * 始業だけの写しを次の運行の車両の行に入れる (車両を乗り換える前の測定。Refs ippoan/alc-app#1214)。写しの元の 1 件は `byKey` に入らない
@@ -444,7 +447,7 @@ export function matchCalls<T extends TimedEntry>(sheets: readonly TenkoSheet[], 
   const rest: T[] = []
   for (const c of [...calls].sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at))) {
     const byOperation = byKey.get(dtakoVehicleKey(operationOf(c, operations)?.vehicle_name ?? ''))
-    const list = byOperation ?? byKey.get(dtakoVehicleKey(c.position?.vehicle_name ?? '')) ?? byKey.get(vehicleKeyOf(c, operations)) ?? rest
+    const list = c.sheet_vehicle ? byKey.get(c.sheet_vehicle) ?? rest : byOperation ?? byKey.get(dtakoVehicleKey(c.position?.vehicle_name ?? '')) ?? byKey.get(vehicleKeyOf(c, operations)) ?? rest
     const next = isPostAndPre(c) && list !== rest ? byKey.get(dtakoVehicleKey(nextOperationOf(c, operations)?.vehicle_name ?? '')) : undefined
     if (next && next !== list) {
       list.push({ ...c, tenko_kinds: c.tenko_kinds!.filter(k => k !== 'pre') })
