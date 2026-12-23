@@ -136,6 +136,13 @@ describe('運行のデータで行を決める (Refs ippoan/alc-app#1214)', () =
   const ids = (r: ReturnType<typeof matchCalls>) => ({ byKey: [...r.byKey].map(([k, v]) => [k, v.map(c => c.id)]), rest: r.rest.map(c => c.id) })
   // 位置は 2536 を指しているが、運行は 3728
   const call = (id: string, at: string, extra: Partial<PhoneCall> = {}) => fakeCall(id, at, { employee_id: 'e1', ...onVehicle('架空100か2536'), ...extra })
+  it('★ 位置の無い人は、日報の出発の前・帰着の後 2 時間以内なら、近い方の日報の車。位置が在ればそちら', () => {
+    // 日本時間 9:00〜19:00 に 3728、21:00〜22:00 に 2536
+    const list = [op('u1'), op('u2', { vehicle_name: '架空100か2536', departure_at: '2026-12-01T21:00:00Z', return_at: '2026-12-01T22:00:00Z' })]
+    const at = (id: string, time: string, extra: Partial<PhoneCall> = {}) => call(id, new Date(`2026-12-01T${time}:00+09:00`).toISOString(), { position: null, ...extra })
+    const r = matchCalls(sheets, [at('a', '07:00'), at('far', '06:59'), at('b', '19:30'), at('c', '20:30'), at('pos', '08:00', onVehicle('架空100か2536')), at('open', '08:00', { employee_id: 'e9' })], [...list, op('u3', { driver_id: 'e9', return_at: null })])
+    expect(ids(r)).toEqual({ byKey: [['3728', ['a', 'b']], ['2536', ['pos', 'c']]], rest: ['far', 'open'] })
+  })
 
   it('★ 乗務員の運行の出発〜帰着に入る電話・測定は、位置ではなく運行の車両の行へ', () => {
     const r = matchCalls(sheets, [call('a', '2026-12-01T05:00:00Z')], [op('u1')])
@@ -272,7 +279,7 @@ describe('終業＋次の始業の次の始業は、乗り換えた車の行へ 
     expect(kinds(matchCalls(sheets, others, ops))).toEqual([['3728', []], ['2536', ['09:42 post', 'pre pre', 'noEmp post+pre']]])
   })
   it('元の 1 件がどの行にも当たらなければ分けずに残りへ', () => {
-    const r = matchCalls(sheets, [at0942({ position: null })], ops)
+    const r = matchCalls(sheets, [at0942({ position: null, employee_id: null })], ops)
     expect(kinds(r)).toEqual([['3728', []], ['2536', []]])
     expect(r.rest.map(c => c.tenko_kinds)).toEqual([['post', 'pre']])
   })

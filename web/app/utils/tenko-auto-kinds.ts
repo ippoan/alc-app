@@ -3,7 +3,8 @@
  *
  * 自動の印は `tenko_auto` を付けてサーバーに残し、人が付けた印と見分ける。動態が足されたら付け直すが、人が付けた印は変えない。
  * 運行は、休息・運行外・運行終了で区切られた、運転・積み・降しの続き。動態は運行の間だけ約 10 分おきに入るので、長く途切れた間も運行外とみなす。
- * - 中間: 電話が運行の中 (運転・積み・降しの間と、その合間の停車・休憩)。旧検知機の測定には付けない
+ * - 中間: 電話が運行の中 (運転・積み・降しの間と、その合間の停車・休憩)。旧検知機の測定には付けない。
+ *   検知器で始業を取った後、運転の前にかけた電話 (車庫からの電話) も中間
  * - 始業: 運行と運行の間で、次の運行の方が近い
  * - 終業: 運行と運行の間で、終わった運行の方が近い (休息に入る前の停車・休憩も含む)
  * 始業・終業は 1 つの運行に、乗務員 1 人につき 1 つ (2 マンなら 2 人とも)。その運行に、その人の印で人が付けた始業・終業があれば、自動では足さない。
@@ -105,10 +106,13 @@ export function autoTenkoKinds(entries: readonly (TimedEntry & { id: string })[]
   const keyOf = (c: TimedEntry, kind: PhoneCallTenkoKind, place: Place) => `${kind} ${runOf(kind, place)} ${c.employee_id ?? ''}`
   /** 人が付けた印の `keyOf` → 一番遅い時刻 */
   const byHand = new Map<string, number>()
+  /** 検知器の測定で始業にした物の `keyOf` → 時刻 */
+  const measuredPre = new Map<string, number>()
   for (const { c, at, place } of placed) {
     for (const kind of isByHand(c) ? c.tenko_kinds! : []) {
       const key = keyOf(c, kind, place)
       byHand.set(key, Math.max(at, byHand.get(key) ?? 0))
+      if (kind === 'pre' && isMeasure(c)) measuredPre.set(key, at)
     }
   }
   const kinds = new Map<string, PhoneCallTenkoKind | null>()
@@ -142,9 +146,17 @@ export function autoTenkoKinds(entries: readonly (TimedEntry & { id: string })[]
     const better = !before || (measure === before.measure ? (kind === 'pre' ? at >= before.at : at < before.at) : measure)
     if (better) edges.set(key, { id: c.id, kind, measure, at })
   }
-  for (const { id, kind } of edges.values()) {
+  for (const [key, { id, kind, measure, at }] of edges) {
     kinds.set(id, kind)
     reasons.delete(id)
+    if (kind === 'pre' && measure) measuredPre.set(key, at)
+  }
+  for (const { c, at, place } of placed) {
+    if (place.kind !== 'pre' || isMeasure(c) || kinds.get(c.id) !== null) continue
+    const measured = measuredPre.get(keyOf(c, 'pre', place))
+    if (measured === undefined || at < measured || at < (byHand.get(keyOf(c, 'mid', place)) ?? 0)) continue
+    kinds.set(c.id, 'mid')
+    reasons.delete(c.id)
   }
   return { kinds, reasons }
 }
