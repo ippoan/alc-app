@@ -10,6 +10,7 @@
  * `pointer` の形は alc-cam の `docs/host-protocol.md`「画面共有のマウス」:
  * `{t:'move'|'click', x, y}` (共有画面に対する割合 0..1) / `{t:'hide'}` (host はカーソルに何もしない)。
  */
+import type { PhoneLocation } from '~/utils/phone-share'
 
 export type RemotePointer =
   | { t: 'move' | 'click', x: number, y: number }
@@ -46,6 +47,8 @@ export interface PhoneShareInfo {
   ssid: string
   /** 携帯が Wi-Fi につながっているか (前の版のキオスクは送らない = 分からない) */
   wifiConnected?: boolean
+  /** 管理ツールが位置を取れるか (つなぐ前・前の版のキオスクは無し) */
+  location?: PhoneLocation
   /** 台帳の電話番号 (未登録・台帳がまだなら空) */
   phoneNumber: string
 }

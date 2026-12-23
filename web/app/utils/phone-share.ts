@@ -159,6 +159,17 @@ export interface PhoneStatus {
   /** 通話転送アプリが管理ツールか */
   redirectSet: boolean
   wifiConnected: boolean
+  location: PhoneLocation
+}
+
+/** 管理ツールが位置を取れるか。always 以外は、持っている人が設定で変えたか、まだ設定していない */
+export type PhoneLocation = 'always' | 'foreground' | 'denied' | 'off'
+
+export const PHONE_LOCATION_TEXT: Readonly<Record<PhoneLocation, string>> = {
+  always: '常に許可',
+  foreground: 'アプリを開いている間だけ',
+  denied: '許可されていません',
+  off: '携帯の位置情報がオフ',
 }
 
 /** 記録の 1 行を読める言葉にする */
@@ -216,15 +227,24 @@ export const PHONE_STATUS_COMMANDS = {
   manager: ['dumpsys', 'package', SAFETY_MANAGER_PACKAGE],
   role: ['dumpsys', 'role'],
   network: ['dumpsys', 'connectivity'],
+  location: ['settings', 'get', 'secure', 'location_mode'],
 } as const
 
-export function parsePhoneStatus(out: { manager: string, role: string, network: string }): PhoneStatus {
+export function parsePhoneStatus(out: { manager: string, role: string, network: string, location: string }): PhoneStatus {
   const role = out.role.match(/name=android\.app\.role\.CALL_REDIRECTION\s*(?:holders=(\S+))?/)
   return {
     managerVersion: out.manager.match(/versionName=(\S+)/)?.[1] ?? '',
     redirectSet: role?.[1] === SAFETY_MANAGER_PACKAGE,
     wifiConnected: /type: WIFI\[[^\]]*\], state: CONNECTED/.test(out.network),
+    location: parsePhoneLocation(out.manager, out.location),
   }
+}
+
+/** Android 9 までは「常に」の区別が無い (許可があれば常に取れる) */
+function parsePhoneLocation(manager: string, mode: string): PhoneLocation {
+  if (mode.trim() === '0') return 'off'
+  if (!/ACCESS_(FINE|COARSE)_LOCATION: granted=true/.test(manager)) return 'denied'
+  return /ACCESS_BACKGROUND_LOCATION: granted=false/.test(manager) ? 'foreground' : 'always'
 }
 
 /** 映像の上の位置を携帯の画面の位置にする。映像の外は端に寄せる */

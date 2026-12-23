@@ -897,6 +897,15 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
     phoneInfoRef.value = { ...phoneInfoRef.value as object, phoneNumber: '09000000000' }
     await nextTick()
     expect(phoneNumber().text()).toContain('09000000000')
+    // 管理ツールが位置を取れないときは赤で出す。分からない (前の版のキオスク) ときは出さない
+    const location = () => w.find('[data-testid="screen-phone-location"]')
+    expect(location().exists()).toBe(false)
+    for (const [value, text, red] of [['always', '常に許可', false], ['off', '携帯の位置情報がオフ', true]] as const) {
+      phoneInfoRef.value = { ...phoneInfoRef.value as object, location: value }
+      await nextTick()
+      expect(location().text()).toBe(`位置情報: ${text}`)
+      expect(location().find('span').classes('text-red-700')).toBe(red)
+    }
     for (const c of columns) expect(c.classes()).toContain('overflow-y-auto')
     // Wi-Fi はつながっていれば閉じておく。分からない (前の版のキオスク)・切れたら開く
     const wifi = () => w.find('[data-testid="screen-phone-wifi"]').element as HTMLDetailsElement

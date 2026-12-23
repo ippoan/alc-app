@@ -15,7 +15,7 @@
 import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils/it-tenko'
 import { shrinkImage } from '~/utils/share-image'
 import { containPos, createPointerSender, PHONE_INPUT_MAX, POINTER_GAP_MS, type PhoneButtonGroup } from '~/utils/remote-pointer'
-import { formatShotTime, PHONE_GUIDE } from '~/utils/phone-share'
+import { formatShotTime, PHONE_GUIDE, PHONE_LOCATION_TEXT } from '~/utils/phone-share'
 import { SHARE_APP_ORIGIN } from '~/composables/useRoleManifest'
 
 /** 「画面共有を終了」を押してから、部屋が消えるのを待つ時間。過ぎたら失敗の文を出す */
@@ -565,6 +565,7 @@ onUnmounted(() => {
             <div class="min-h-0 overflow-y-auto flex flex-col gap-2 text-sm" :class="phone.buttons.length ? 'lg:w-56' : 'lg:w-96'" data-testid="screen-phone">
               <p class="font-bold">スマホ {{ phone.model }}</p>
               <p v-if="phone.phoneNumber" data-testid="screen-phone-number">電話番号: {{ phone.phoneNumber }}</p>
+              <p v-if="phone.location" data-testid="screen-phone-location">位置情報: <span :class="{ 'text-red-700 font-medium': phone.location !== 'always' }">{{ PHONE_LOCATION_TEXT[phone.location] }}</span></p>
               <p v-if="phone.hint" class="p-2 rounded bg-yellow-50 text-yellow-900" data-testid="screen-phone-hint">{{ phone.hint }}</p>
               <template v-if="phone.buttons.length">
               <button

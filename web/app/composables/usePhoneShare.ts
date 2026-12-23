@@ -183,11 +183,12 @@ export function usePhoneShare() {
 
   async function refreshStatus(): Promise<void> {
     if (!adb) return
-    const [manager, role, network] = await Promise.all([
+    const [manager, role, network, location] = await Promise.all([
       run(PHONE_STATUS_COMMANDS.manager), run(PHONE_STATUS_COMMANDS.role), run(PHONE_STATUS_COMMANDS.network),
+      run(PHONE_STATUS_COMMANDS.location),
     ])
     if (!adb) return
-    status.value = parsePhoneStatus({ manager, role, network })
+    status.value = parsePhoneStatus({ manager, role, network, location })
     await report(null)
   }
 
