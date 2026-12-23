@@ -14,7 +14,8 @@ const m = vi.hoisted(() => ({
 vi.mock('~/utils/device-screenshot', async o => ({ ...await o<object>(), canSendScreenshot: m.can }))
 vi.mock('~/utils/api', async o => ({ ...await o<object>(), listCompanyPhones: m.list, listCompanyPhoneEvents: m.events }))
 const cast = vi.hoisted(() => ({ key: vi.fn(), value: {} as Record<string, any>, pointer: null as null | ((p: any) => void) }))
-vi.mock('~/composables/useShareKeyResponder', async o => ({ ...await o<object>(), getShareKey: cast.key }))
+const temp = vi.hoisted(() => ({ until: null as any, value: null as string | null }))
+vi.mock('~/composables/usePhoneShareKey', () => ({ usePhoneShareKey: () => ({ current: () => temp.value, obtain: cast.key, until: temp.until }) }))
 vi.mock('~/composables/useScreenShare', () => ({ useScreenShare: () => cast.value }))
 vi.mock('~/composables/usePhoneShare', () => ({ usePhoneShare: () => m.share }))
 
@@ -37,7 +38,13 @@ beforeEach(() => {
   document.body.innerHTML = ''
   localStorage.removeItem(PHONE_WIFI_KEY)
   m.can.mockReturnValue(true)
-  cast.key.mockResolvedValue('key')
+  temp.value = null
+  temp.until = ref(0)
+  cast.key.mockReset().mockImplementation(async () => {
+    temp.value = 'key'
+    temp.until.value = Date.now() + 3600_000
+    return 'key'
+  })
   Object.assign(cast.value, {
     isSharing: ref(false), isPeerConnected: ref(false), endedByAdmin: ref(false), error: ref(null), remoteStream: ref(null), isChatOpen: ref(false), sendPhoneInfo: vi.fn(),
     startSharing: vi.fn(async () => { cast.value.isSharing.value = true }), stopSharing: vi.fn(),
@@ -69,6 +76,29 @@ describe('PhoneShare', () => {
     expect(m.share.start).toHaveBeenCalledOnce()
     await press('phone-share-close')
     expect($('phone-share')).toBeNull()
+  })
+
+  it('★ 説明ページを開くと一時鍵を受け取り、機体を抜いてよいと出す。取れなければ抜かないよう出す', async () => {
+    const w = await opened('idle')
+    expect($('phone-share-key')!.textContent).toContain('抜いて大丈夫')
+    w.unmount()
+    document.body.innerHTML = ''
+    temp.value = null
+    temp.until.value = 0
+    cast.key.mockReset().mockResolvedValue(null)
+    await opened('idle')
+    expect($('phone-share-key')!.textContent).toContain('抜かずに')
+  })
+
+  it('★ 開発用の端末でなくても、一時鍵がある間はボタンを出す', async () => {
+    m.can.mockReturnValue(false)
+    const w = await mountSuspended(PhoneShare, { attachTo: document.body })
+    if (!import.meta.dev) expect($('phone-share-open')).toBeNull()
+    temp.value = 'key'
+    temp.until.value = Date.now() + 3600_000
+    await flushPromises()
+    expect($('phone-share-open')).not.toBeNull()
+    w.unmount()
   })
 
   it('手順のボタンは結果の言葉を出す', async () => {
@@ -188,7 +218,7 @@ describe('PhoneShare — システム管理者へ', () => {
   })
 
   it('端末の鍵が無ければ共有せず、見せていないことを出す', async () => {
-    cast.key.mockResolvedValue(null)
+    cast.key.mockReset().mockResolvedValue(null)
     await opened()
     expect(cast.value.startSharing).not.toHaveBeenCalled()
     expect($('phone-share-cast')!.textContent).toContain('見せていません')

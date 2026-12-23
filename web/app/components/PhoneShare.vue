@@ -3,7 +3,6 @@ import QRCode from 'qrcode'
 import { canSendScreenshot } from '~/utils/device-screenshot'
 import { CAMERA_STEP, PHONE_STEPS, loadPhoneWifi, phoneEventText, phoneNumberDigits, phoneShotName, savePhoneWifi, wifiQrText, type PhoneStep } from '~/utils/phone-share'
 import { createPointerSender, type PhoneInputId } from '~/utils/remote-pointer'
-import { getShareKey } from '~/composables/useShareKeyResponder'
 import { DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
 
 /**
@@ -24,6 +23,9 @@ const number = ref('')
 
 // --- 映ったら、押さなくてもシステム管理者に見せる (システム管理者タブの「画面共有」に出る) ---
 const cast = useScreenShare()
+/** 機体の USB を抜いた後に使う鍵 */
+const phoneKey = usePhoneShareKey()
+const obtaining = ref(false)
 const signalingUrl = String(useRuntimeConfig().public.signalingUrl)
 const castError = ref('')
 const audio = ref<HTMLAudioElement | null>(null)
@@ -53,10 +55,10 @@ function stopCast() {
 
 async function startCast() {
   castError.value = ''
-  const token = await getShareKey()
+  const token = phoneKey.current() ?? await phoneKey.obtain()
   if (phase.value !== 'live' || !canvas.value) return
   if (!token) {
-    castError.value = 'この端末の鍵が無いので、システム管理者には見せていません'
+    castError.value = '一時鍵が無いので、システム管理者には見せていません。機体をつないで、説明ページを開き直してください'
     return
   }
   await cast.startSharing(signalingUrl, 'sysadmin', token, phoneStream(canvas.value))
@@ -146,8 +148,24 @@ const qr = ref('')
 let touching = false
 
 function refresh() {
-  shown.value = import.meta.dev || canSendScreenshot()
+  // 一時鍵がある = システム管理者がこの PC の画面共有を開いた (または開発用の端末で説明ページを開いた)
+  shown.value = import.meta.dev || canSendScreenshot() || !!phoneKey.current()
 }
+watch(phoneKey.until, refresh)
+
+/** 説明ページを開く。機体がつながっているうちに一時鍵を受け取る */
+async function openGuide() {
+  open.value = true
+  obtaining.value = true
+  await phoneKey.obtain()
+  obtaining.value = false
+}
+const keyText = computed(() => {
+  if (obtaining.value) return '一時鍵を受け取っています...'
+  const until = phoneKey.until.value
+  if (!until || !phoneKey.current()) return ''
+  return `一時鍵があります (${new Date(until).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })} まで)。指静脈の機体の USB を抜いて大丈夫です`
+})
 onMounted(() => {
   refresh()
   readWifi()
@@ -266,7 +284,7 @@ function wheel(e: WheelEvent) {
       type="button"
       class="px-3 py-1.5 rounded-full bg-teal-700 text-white text-xs font-medium shadow hover:bg-teal-800"
       data-testid="phone-share-open"
-      @click="open = true"
+      @click="openGuide"
     >
       スマホの画面を共有
     </button>
@@ -287,7 +305,10 @@ function wheel(e: WheelEvent) {
           </ol>
 
           <h3 class="mt-4 font-bold">2. つなぐ</h3>
+          <p v-if="keyText" class="mt-1 p-2 rounded bg-green-50 text-green-800" data-testid="phone-share-key">{{ keyText }}</p>
+          <p v-else class="mt-1 p-2 rounded bg-red-50 text-red-700" data-testid="phone-share-key">一時鍵を受け取れていません。指静脈の機体を<strong>抜かずに</strong>、この画面を閉じて開き直してください (鍵が無くても携帯はつなげますが、システム管理者には見えず、記録も残りません)</p>
           <ol class="mt-1 list-decimal pl-6 space-y-1">
+            <li>USB の口が足りなければ、指静脈の機体を抜く (終わったら差し直す)</li>
             <li>データ通信できる USB ケーブルで、携帯をこのパソコンにつなぐ</li>
             <li>下の「携帯につなぐ」を押し、出てきた窓で携帯を選んで「接続」を押す</li>
             <li>携帯に「USB デバッグを許可しますか？」が出たら「許可」を押す</li>
@@ -297,7 +318,7 @@ function wheel(e: WheelEvent) {
           <ol class="mt-1 list-decimal pl-6 space-y-1">
             <li>Wi-Fi: 名前とパスワードを入れて「QR で入れる」→ 携帯のカメラを QR に向ける</li>
             <li>「管理ツールの更新」→「通話転送の設定」→「管理ツールを同期」の順に押す</li>
-            <li>終わったら「USB デバッグをオフにして終わる」を押す</li>
+            <li>終わったら「USB デバッグをオフにして終わる」を押し、指静脈の機体を差し直す</li>
           </ol>
 
           <p class="mt-4 p-3 rounded bg-yellow-50 text-yellow-900">つないでいる間は、携帯の通知や開いているアプリが、ここと<strong>システム管理者の画面</strong>に映り、システム管理者も操作できます。声もつながります。映像は保存しません。「スクショ」を押したときだけ、その 1 枚をこのパソコンに保存します。つないだ携帯の機種・OS・電話番号と、したことは記録に残ります。</p>
