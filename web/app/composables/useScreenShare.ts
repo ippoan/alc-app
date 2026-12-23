@@ -153,6 +153,9 @@ export function useScreenShare() {
     receivedImages: webRtc.receivedImages,
     /** 管理者のリモートポインタを受ける (`utils/remote-pointer.ts`)。止める関数を返す */
     onPointer: webRtc.onPointer,
+    /** 文字の口が開いているか (開いたら携帯のボタンを知らせる。`PhoneShare`) */
+    isChatOpen: webRtc.isChatOpen,
+    sendPhoneInfo: webRtc.sendPhoneInfo,
     startSharing,
     stopSharing,
     toggleMute,

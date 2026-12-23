@@ -14,7 +14,7 @@
  */
 import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils/it-tenko'
 import { shrinkImage } from '~/utils/share-image'
-import { containPos, createPointerSender } from '~/utils/remote-pointer'
+import { containPos, createPointerSender, POINTER_GAP_MS } from '~/utils/remote-pointer'
 import { formatShotTime } from '~/utils/phone-share'
 import { SHARE_APP_ORIGIN } from '~/composables/useRoleManifest'
 
@@ -53,11 +53,33 @@ function pointerAt(event: MouseEvent) {
   const video = event.currentTarget as HTMLVideoElement
   return containPos(video, video.getBoundingClientRect(), event.clientX, event.clientY)
 }
+/** 相手が共有しているのは USB でつないだ携帯か。携帯なら、マウスは指として送る (長押し・なぞる操作のため) */
+const phone = computed(() => webRtc.phoneInfo.value)
+/** 映像の上に置いている指の、最後の位置 */
+let finger: { x: number, y: number } | null = null
+let fingerAt = 0
+function onFinger(a: 0 | 1 | 2, event: PointerEvent) {
+  if (!phone.value || (a !== 0 && !finger)) return
+  const pos = pointerAt(event)
+  if (a === 0) {
+    if (!pos) return
+    ;(event.currentTarget as Element).setPointerCapture?.(event.pointerId)
+  }
+  if (a === 2 && (!pos || performance.now() - fingerAt < POINTER_GAP_MS)) return
+  fingerAt = performance.now()
+  // 映像の外で離したら、最後の位置で離す
+  const at = pos ?? finger!
+  webRtc.sendPointer({ t: 'touch', a, ...at })
+  finger = a === 1 ? null : at
+}
+
 function onVideoMouseMove(event: MouseEvent) {
+  if (phone.value) return
   pointer.move(pointerAt(event))
 }
-/** 携帯 (キオスクの「スマホの画面を共有」) ならスクロールになる。PC の画面では相手が捨てる */
+/** 携帯のスクロール */
 function onVideoWheel(event: WheelEvent) {
+  if (!phone.value) return
   pointer.wheel(pointerAt(event), event.deltaY)
 }
 
@@ -75,6 +97,7 @@ async function saveShot() {
 }
 
 function onVideoClick(event: MouseEvent) {
+  if (phone.value) return
   pointer.click(pointerAt(event))
 }
 
@@ -432,7 +455,11 @@ onUnmounted(() => {
               data-testid="screen-video"
               @mousemove="onVideoMouseMove"
               @click="onVideoClick"
-              @wheel.prevent="onVideoWheel"
+              @wheel="onVideoWheel"
+              @pointerdown="onFinger(0, $event)"
+              @pointermove="onFinger(2, $event)"
+              @pointerup="onFinger(1, $event)"
+              @pointercancel="onFinger(1, $event)"
               @mouseleave="pointer.hide()"
             />
             <div
@@ -465,6 +492,21 @@ onUnmounted(() => {
                   d="M9 9V4m0 5H4m16 0h-5m5 0V4M9 15v5m0-5H4m16 0h-5m5 0v5" />
               </svg>
             </button>
+          </div>
+          <!-- 相手が携帯のとき: 携帯の側が出しているボタン (することは携帯の側が決める) -->
+          <div v-if="phone" class="lg:w-56 flex flex-col gap-2 text-sm" data-testid="screen-phone">
+            <p class="font-medium">スマホ {{ phone.model }}</p>
+            <button
+              v-for="b in phone.buttons"
+              :key="b.id"
+              type="button"
+              class="px-2 py-2 rounded-lg bg-teal-50 border border-teal-200 text-teal-900"
+              :data-testid="`screen-phone-${b.id}`"
+              @click="webRtc.sendPointer({ t: 'button', id: b.id })"
+            >
+              {{ b.label }}
+            </button>
+            <p v-if="phone.hint" class="p-2 rounded bg-yellow-50 text-yellow-900" data-testid="screen-phone-hint">{{ phone.hint }}</p>
           </div>
           <TenkoSiteCameras
             v-if="sharerDeviceId"

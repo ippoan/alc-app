@@ -326,11 +326,9 @@ export function usePhoneShare() {
     }).catch((e) => { error.value = `タップを送れませんでした (${e instanceof Error ? e.message : String(e)})` })
   }
 
-  /** 管理者のクリック (映像に対する割合) を、携帯のタップにする */
-  function tapAt(p: { x: number, y: number }): void {
-    const unit = { left: 0, top: 0, width: 1, height: 1 } as DOMRect
-    touch(0, p, unit)
-    touch(1, p, unit)
+  /** 管理者の指 (映像に対する割合) */
+  function touchAt(action: 0 | 1 | 2, p: { x: number, y: number }): void {
+    touch(action, p, { left: 0, top: 0, width: 1, height: 1 } as DOMRect)
   }
 
   /** ホイール (下 = 正) を、その位置のスクロールにする */
@@ -361,6 +359,6 @@ export function usePhoneShare() {
     lastTap: readonly(lastTap), phoneLog: readonly(phoneLog),
     record: readonly(record), events: readonly(events), recordError: readonly(recordError),
     setPhoneNumber: (digits: string) => report(digits), addMemo, screenshot,
-    start, stop, finish, touch, tapAt, scrollAt, key, wake, typeText, openStep, openWifiScanner, refreshStatus: () => guarded(refreshStatus),
+    start, stop, finish, touch, touchAt, scrollAt, key, wake, typeText, openStep, openWifiScanner, refreshStatus: () => guarded(refreshStatus),
   }
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { containPos, createPointerSender, isRemotePointer, POINTER_GAP_MS, WHEEL_GAP_MS, type RemotePointer } from '~/utils/remote-pointer'
+import { containPos, createPointerSender, isPcPointer, isPhoneShareInfo, isRemotePointer, POINTER_GAP_MS, WHEEL_GAP_MS, type RemotePointer } from '~/utils/remote-pointer'
 
 // 画面共有のリモートポインタ: 映像 (object-fit: contain) の上の位置 → 共有画面の割合、送る間隔の間引き
 
@@ -13,6 +13,21 @@ describe('isRemotePointer', () => {
     expect(isRemotePointer({ t: 'wheel', x: 0.5, y: 0.5 })).toBe(false)
     expect(isRemotePointer({ t: 'wheel', x: 0.5, y: 0.5, d: 1 })).toBe(true)
     expect(isRemotePointer({ t: 'other', x: 0.5, y: 0.5 })).toBe(false)
+    expect(isRemotePointer({ t: 'touch', a: 2, x: 0.5, y: 0.5 })).toBe(true)
+    expect(isRemotePointer({ t: 'touch', a: 3, x: 0.5, y: 0.5 })).toBe(false)
+    expect(isRemotePointer({ t: 'button', id: 'back' })).toBe(true)
+    expect(isRemotePointer({ t: 'button' })).toBe(false)
+  })
+
+  it('★ PC の拡張へ渡してよいのは move / click / hide だけ', () => {
+    expect(['move', 'click', 'hide', 'wheel', 'touch', 'button'].filter(t => isPcPointer({ t }))).toEqual(['move', 'click', 'hide'])
+    expect(isPcPointer(null)).toBe(false)
+  })
+
+  it('携帯の機種とボタンの形', () => {
+    const ok = { model: 'SHV43', hint: '', buttons: [{ id: 'back', label: '戻る' }] }
+    expect(isPhoneShareInfo(ok)).toBe(true)
+    for (const bad of [null, 'x', { ...ok, model: 1 }, { ...ok, hint: null }, { ...ok, buttons: {} }, { ...ok, buttons: [null] }, { ...ok, buttons: [{ id: 'a' }] }]) expect(isPhoneShareInfo(bad)).toBe(false)
     expect(isRemotePointer(null)).toBe(false)
     expect(isRemotePointer('move')).toBe(false)
   })

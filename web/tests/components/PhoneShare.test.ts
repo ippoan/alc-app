@@ -39,7 +39,7 @@ beforeEach(() => {
   m.can.mockReturnValue(true)
   cast.key.mockResolvedValue('key')
   Object.assign(cast.value, {
-    isSharing: ref(false), isPeerConnected: ref(false), endedByAdmin: ref(false), error: ref(null), remoteStream: ref(null),
+    isSharing: ref(false), isPeerConnected: ref(false), endedByAdmin: ref(false), error: ref(null), remoteStream: ref(null), isChatOpen: ref(false), sendPhoneInfo: vi.fn(),
     startSharing: vi.fn(async () => { cast.value.isSharing.value = true }), stopSharing: vi.fn(),
     onPointer: (fn: (p: any) => void) => { cast.pointer = fn; return () => {} },
   })
@@ -47,7 +47,7 @@ beforeEach(() => {
   Object.assign(m.share, {
     phase: ref('idle'), error: ref(''), model: ref('SHV43'), status: ref(null), lastTap: ref(''), phoneLog: ref(''),
     record: ref(phone), events: ref([event]), recordError: ref(''),
-    ...Object.fromEntries(['tapAt', 'scrollAt', 'start', 'finish', 'touch', 'key', 'wake', 'typeText', 'openWifiScanner', 'refreshStatus', 'setPhoneNumber'].map(k => [k, vi.fn()])),
+    ...Object.fromEntries(['touchAt', 'scrollAt', 'start', 'finish', 'touch', 'key', 'wake', 'typeText', 'openWifiScanner', 'refreshStatus', 'setPhoneNumber'].map(k => [k, vi.fn()])),
     stop: vi.fn().mockResolvedValue(undefined), openStep: vi.fn().mockResolvedValue('同期できました (日時)'),
     addMemo: vi.fn().mockResolvedValue(true), screenshot: vi.fn().mockResolvedValue(null),
   })
@@ -132,14 +132,33 @@ describe('PhoneShare — システム管理者へ', () => {
     cast.value.isPeerConnected.value = true
     await flushPromises()
     expect($('phone-share-cast')!.textContent).toContain('見ています')
-    cast.pointer!({ t: 'move', x: 0.1, y: 0.1 })
-    cast.pointer!({ t: 'click', x: 0.5, y: 0.25 })
+    cast.pointer!({ t: 'touch', a: 0, x: 0.5, y: 0.25 })
+    cast.pointer!({ t: 'touch', a: 2, x: 0.5, y: 0.5 })
     cast.pointer!({ t: 'wheel', x: 0.5, y: 0.25, d: 1 })
-    expect(m.share.tapAt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ x: 0.5, y: 0.25 }))
     expect(m.share.scrollAt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ x: 0.5 }), 1)
+    // 指を置いたまま切れたら、こちらで離す
+    cast.value.isPeerConnected.value = false
+    await flushPromises()
+    expect(m.share.touchAt.mock.calls.map((c: any[]) => c[0])).toEqual([0, 2, 1])
     m.share.phase.value = 'idle'
     await flushPromises()
     expect(cast.value.stopSharing).toHaveBeenCalled()
+  })
+
+  it('★ 管理者にボタンを知らせ、表にある id だけを実行し、結果の言葉を返す', async () => {
+    await opened()
+    cast.value.isChatOpen.value = true
+    await flushPromises()
+    const info = () => cast.value.sendPhoneInfo.mock.calls.at(-1)![0]
+    expect(info().buttons.map((b: any) => b.id)).toEqual(['back', 'home', 'recents', 'wake', 'camera', 'update', 'redirect', 'sync', 'finish'])
+    cast.pointer!({ t: 'button', id: 'reboot' })
+    expect(m.share.openStep).not.toHaveBeenCalled()
+    cast.pointer!({ t: 'button', id: 'back' })
+    expect(m.share.key).toHaveBeenCalledWith(4)
+    cast.pointer!({ t: 'button', id: 'sync' })
+    await flushPromises()
+    expect(m.share.openStep.mock.calls[0]![0].id).toBe('sync')
+    expect(info().hint).toContain('同期できました')
   })
 
   it('端末の鍵が無ければ共有せず、見せていないことを出す', async () => {

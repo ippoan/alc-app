@@ -14,6 +14,10 @@ import { DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
 const share = usePhoneShare()
 const { phase, error, model, status, lastTap, phoneLog, record, events, recordError } = share
 
+const hint = ref('')
+const busy = ref(false)
+const wifiSaved = ref(false)
+
 // --- 映ったら、押さなくてもシステム管理者に見せる (システム管理者タブの「画面共有」に出る) ---
 const cast = useScreenShare()
 const signalingUrl = String(useRuntimeConfig().public.signalingUrl)
@@ -61,10 +65,36 @@ watch(phase, (now, before) => {
   else if (before === 'live') stopCast()
 })
 watch(cast.remoteStream, (stream) => { if (audio.value) audio.value.srcObject = stream })
+/** 管理者が画面に置いている指 (離す前に切れたら、こちらで離す) */
+let adminFinger: { x: number, y: number } | null = null
 onUnmounted(cast.onPointer((p) => {
-  if (p.t === 'click') share.tapAt(p)
+  if (p.t === 'touch') {
+    share.touchAt(p.a, p)
+    adminFinger = p.a === 1 ? null : p
+  }
   else if (p.t === 'wheel') share.scrollAt(p, p.d)
+  else if (p.t === 'button') void buttons.value.find(b => b.id === p.id)?.run()
 }))
+watch(cast.isPeerConnected, (on) => {
+  if (on || !adminFinger) return
+  share.touchAt(1, adminFinger)
+  adminFinger = null
+})
+
+/** 管理者の画面にも出すボタン。管理者から届くのはこの id だけで、することはこちらで決める */
+const buttons = computed(() => [
+  { id: 'back', label: '戻る', run: () => share.key(4) },
+  { id: 'home', label: 'ホーム', run: () => share.key(3) },
+  { id: 'recents', label: '履歴', run: () => share.key(187) },
+  { id: 'wake', label: '画面をつける', run: () => share.wake() },
+  ...(wifiSaved.value ? [{ id: 'wifi', label: 'Wi-Fi の QR を出す', run: () => showWifiQr() }] : []),
+  ...[CAMERA_STEP, ...PHONE_STEPS].map(s => ({ id: s.id, label: s.label, run: () => step(s) })),
+  { id: 'finish', label: 'USB デバッグをオフにして終わる', run: () => share.finish() },
+])
+watch([cast.isChatOpen, buttons, () => hint.value, () => error.value], () => {
+  if (!cast.isChatOpen.value) return
+  cast.sendPhoneInfo({ model: model.value, buttons: buttons.value.map(({ id, label }) => ({ id, label })), hint: error.value || hint.value })
+})
 
 const castText = computed(() => {
   if (castError.value || cast.error.value) return castError.value || cast.error.value
@@ -76,12 +106,9 @@ const castText = computed(() => {
 const shown = ref(false)
 const open = ref(false)
 const canvas = ref<HTMLCanvasElement | null>(null)
-const hint = ref('')
-const busy = ref(false)
 const ssid = ref('')
 const password = ref('')
 const qr = ref('')
-const wifiSaved = ref(false)
 const memo = ref('')
 const number = ref('')
 let touching = false

@@ -14,8 +14,32 @@
 export type RemotePointer =
   | { t: 'move' | 'click', x: number, y: number }
   | { t: 'hide' }
-  /** ホイール (下 = 正)。USB でつないだ携帯の共有だけが使う (`PhoneShare`)。PC の拡張へは渡さない */
+  // 下の 3 つは、USB でつないだ携帯の共有 (`PhoneShare`) だけが使う。PC の拡張へは渡さない (`isPcPointer`)
+  /** ホイール (下 = 正) */
   | { t: 'wheel', x: number, y: number, d: number }
+  /** 指: 0 = 置いた / 1 = 離した / 2 = 動かした。長押しとなぞる操作のため、押した・離したを分けて送る */
+  | { t: 'touch', a: 0 | 1 | 2, x: number, y: number }
+  /** 携帯の側が出したボタン ({@link PhoneShareInfo}) を押した */
+  | { t: 'button', id: string }
+
+/** 携帯の共有の側 → 見る側: 携帯であることと、押せるボタン */
+export interface PhoneShareInfo {
+  model: string
+  buttons: { id: string, label: string }[]
+  /** 最後に押したボタンの案内・結果 */
+  hint: string
+}
+
+export function isPhoneShareInfo(v: unknown): v is PhoneShareInfo {
+  const p = v as Partial<PhoneShareInfo> | null
+  return !!p && typeof p === 'object' && typeof p.model === 'string' && typeof p.hint === 'string' && Array.isArray(p.buttons)
+    && p.buttons.every(b => typeof b?.id === 'string' && typeof b.label === 'string')
+}
+
+/** PC の拡張の取り決めにある形か (`docs/host-protocol.md`「画面共有のマウス」) */
+export function isPcPointer(v: unknown): boolean {
+  return ['move', 'click', 'hide'].includes(String((v as { t?: unknown } | null)?.t))
+}
 
 /** move の最短の間 (30Hz)。host も同じ間隔に間引く */
 export const POINTER_GAP_MS = 33
@@ -25,11 +49,13 @@ export const WHEEL_GAP_MS = 60
 
 /** 受けた値がポインタの形か (中継の途中で形の違うものは捨てる) */
 export function isRemotePointer(v: unknown): v is RemotePointer {
-  const p = v as { t?: unknown, x?: unknown, y?: unknown } | null
+  const p = v as { t?: unknown, x?: unknown, y?: unknown, d?: unknown, a?: unknown, id?: unknown } | null
   if (!p || typeof p !== 'object') return false
   if (p.t === 'hide') return true
+  if (p.t === 'button') return typeof p.id === 'string'
   if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return false
-  return p.t === 'move' || p.t === 'click' || (p.t === 'wheel' && Number.isFinite((p as { d?: unknown }).d))
+  return p.t === 'move' || p.t === 'click' || (p.t === 'wheel' && Number.isFinite(p.d))
+    || (p.t === 'touch' && [0, 1, 2].includes(p.a as number))
 }
 
 /**

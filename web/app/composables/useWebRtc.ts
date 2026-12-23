@@ -2,7 +2,7 @@ import type { SignalingInMessage, SignalingOutMessage } from '~/types'
 import type { DeviceTokenKind } from '~/utils/token-selection'
 import { SIGNALING_TOKEN_UNAVAILABLE_MESSAGE } from '~/composables/useSignalingToken'
 import { fetchCamIceServers } from '~/utils/cam-ice-servers'
-import { isRemotePointer, type RemotePointer } from '~/utils/remote-pointer'
+import { isPhoneShareInfo, isRemotePointer, type PhoneShareInfo, type RemotePointer } from '~/utils/remote-pointer'
 import {
   DEV_SIGNALING_TOKEN_UNAVAILABLE_MESSAGE,
   devSignalingToken,
@@ -117,6 +117,8 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   const receivedTexts = ref<ShareText[]>([])
   /** 相手から届いた画像 (古い順)。切断で空にする */
   const receivedImages = ref<ShareImage[]>([])
+  /** 相手が USB でつないだ携帯を共有しているなら、その機種と押せるボタン。切断で null */
+  const phoneInfo = shallowRef<PhoneShareInfo | null>(null)
   /** 相手から届いたリモートポインタを受ける関数 (最大 30Hz で来るので ref に溜めない) */
   const pointerListeners = new Set<(p: RemotePointer) => void>()
 
@@ -269,12 +271,15 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     ch.onmessage = (event) => {
       if (chatChannel.value !== ch) return
       try {
-        const data = JSON.parse(String(event.data)) as { type?: unknown, text?: unknown, src?: unknown }
+        const data = JSON.parse(String(event.data)) as { type?: unknown, text?: unknown, src?: unknown, phone?: unknown }
         if (data.type === 'text' && typeof data.text === 'string' && data.text) {
           receivedTexts.value = [...receivedTexts.value, { text: data.text, at: Date.now() }]
         }
         else if (data.type === 'pointer' && isRemotePointer((data as { pointer?: unknown }).pointer)) {
           for (const fn of pointerListeners) fn((data as { pointer: RemotePointer }).pointer)
+        }
+        else if (data.type === 'phone' && isPhoneShareInfo(data.phone)) {
+          phoneInfo.value = data.phone
         }
         else if (data.type === 'image' && isImageDataUrl(data.src)) {
           receivedImages.value = [...receivedImages.value, { src: data.src, at: Date.now() }]
@@ -306,6 +311,11 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   /** 画面共有の見る側 → 共有している側へリモートポインタを 1 通 (`utils/remote-pointer.ts`)。口が開いていなければ false */
   function sendPointer(pointer: RemotePointer): boolean {
     return sendChat({ type: 'pointer', pointer })
+  }
+
+  /** 携帯を共有している側 → 見る側へ、機種と押せるボタン。口が開いていなければ false */
+  function sendPhoneInfo(phone: PhoneShareInfo): boolean {
+    return sendChat({ type: 'phone', phone })
   }
 
   /** 相手から届くリモートポインタを受ける。止める関数を返す */
@@ -682,6 +692,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     isChatOpen.value = false
     receivedTexts.value = []
     receivedImages.value = []
+    phoneInfo.value = null
   }
 
   onUnmounted(() => disconnect())
@@ -702,6 +713,8 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     receivedImages: readonly(receivedImages),
     sendText,
     sendImage,
+    phoneInfo: computed(() => phoneInfo.value),
+    sendPhoneInfo,
     sendPointer,
     onPointer,
     connect,
