@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { containPos, createPointerSender, isRemotePointer, POINTER_GAP_MS, type RemotePointer } from '~/utils/remote-pointer'
+import { containPos, createPointerSender, isRemotePointer, POINTER_GAP_MS, WHEEL_GAP_MS, type RemotePointer } from '~/utils/remote-pointer'
 
 // 画面共有のリモートポインタ: 映像 (object-fit: contain) の上の位置 → 共有画面の割合、送る間隔の間引き
 
@@ -11,6 +11,8 @@ describe('isRemotePointer', () => {
     expect(isRemotePointer({ t: 'move', x: '0.5', y: 0.5 })).toBe(false)
     expect(isRemotePointer({ t: 'click', x: Number.NaN, y: 0.5 })).toBe(false)
     expect(isRemotePointer({ t: 'wheel', x: 0.5, y: 0.5 })).toBe(false)
+    expect(isRemotePointer({ t: 'wheel', x: 0.5, y: 0.5, d: 1 })).toBe(true)
+    expect(isRemotePointer({ t: 'other', x: 0.5, y: 0.5 })).toBe(false)
     expect(isRemotePointer(null)).toBe(false)
     expect(isRemotePointer('move')).toBe(false)
   })
@@ -150,5 +152,21 @@ describe('createPointerSender', () => {
     sender.hide()
     expect(sent.map(p => p.t)).toEqual(['move', 'move', 'hide'])
     vi.useRealTimers()
+  })
+})
+
+describe('createPointerSender の wheel', () => {
+  it('向きだけを送り、細かい分・黒帯の上・動きなしは捨てる', () => {
+    let t = 0
+    const send = vi.fn(() => true)
+    const s = createPointerSender(send, () => t)
+    const at = { x: 0.5, y: 0.5 }
+    s.wheel(at, 120)
+    s.wheel(at, 120)
+    t = WHEEL_GAP_MS
+    s.wheel(null, 120)
+    s.wheel(at, 0)
+    s.wheel(at, -3)
+    expect(send.mock.calls).toEqual([[{ t: 'wheel', ...at, d: 1 }], [{ t: 'wheel', ...at, d: -1 }]])
   })
 })

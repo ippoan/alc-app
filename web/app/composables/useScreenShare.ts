@@ -30,24 +30,25 @@ export function useScreenShare() {
 
   /**
    * 共有を始める。`token` はシステム管理者に見せる共有 (`sysadmin`) で送る端末の鍵
-   * (signaling は screen-sys- の部屋に鍵を求める)。運行管理者席向けは付けない (今までどおり)
+   * (signaling は screen-sys- の部屋に鍵を求める)。運行管理者席向けは付けない (今までどおり)。
+   * `source` を渡すと、共有する画面を選ぶ窓を出さずにその映像を送る (USB でつないだ携帯の画面。`PhoneShare`)
    */
-  async function startSharing(signalingUrl: string, to: ScreenShareTarget = 'manager', token?: string) {
+  async function startSharing(signalingUrl: string, to: ScreenShareTarget = 'manager', token?: string, source?: MediaStream) {
     if (isStarting.value || isSharing.value) return
     target.value = to
     isStarting.value = true
     try {
-      await beginSharing(signalingUrl, token)
+      await beginSharing(signalingUrl, token, source)
     } finally {
       isStarting.value = false
     }
   }
 
-  async function beginSharing(signalingUrl: string, token: string | undefined) {
+  async function beginSharing(signalingUrl: string, token: string | undefined, source: MediaStream | undefined) {
     error.value = null
     clearEndedNotice()
     try {
-      screenStream = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor' }, audio: false })
+      screenStream = source ?? await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor' }, audio: false })
     } catch {
       error.value = '画面共有の許可が得られませんでした'
       return

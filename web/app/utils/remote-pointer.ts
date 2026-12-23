@@ -11,17 +11,25 @@
  * `{t:'move'|'click', x, y}` (共有画面に対する割合 0..1) / `{t:'hide'}` (host はカーソルに何もしない)。
  */
 
-export type RemotePointer = { t: 'move' | 'click', x: number, y: number } | { t: 'hide' }
+export type RemotePointer =
+  | { t: 'move' | 'click', x: number, y: number }
+  | { t: 'hide' }
+  /** ホイール (下 = 正)。USB でつないだ携帯の共有だけが使う (`PhoneShare`)。PC の拡張へは渡さない */
+  | { t: 'wheel', x: number, y: number, d: number }
 
 /** move の最短の間 (30Hz)。host も同じ間隔に間引く */
 export const POINTER_GAP_MS = 33
+
+/** wheel の最短の間 */
+export const WHEEL_GAP_MS = 60
 
 /** 受けた値がポインタの形か (中継の途中で形の違うものは捨てる) */
 export function isRemotePointer(v: unknown): v is RemotePointer {
   const p = v as { t?: unknown, x?: unknown, y?: unknown } | null
   if (!p || typeof p !== 'object') return false
   if (p.t === 'hide') return true
-  return (p.t === 'move' || p.t === 'click') && Number.isFinite(p.x) && Number.isFinite(p.y)
+  if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return false
+  return p.t === 'move' || p.t === 'click' || (p.t === 'wheel' && Number.isFinite((p as { d?: unknown }).d))
 }
 
 /**
@@ -49,6 +57,8 @@ export interface PointerSender {
   /** マウスが映像の上で動いた (null = 黒帯の上・外 → 出していれば hide) */
   move: (p: { x: number, y: number } | null) => void
   click: (p: { x: number, y: number } | null) => void
+  /** ホイールを回した (向きだけ使う。{@link WHEEL_GAP_MS} より細かい分は捨てる) */
+  wheel: (p: { x: number, y: number } | null, delta: number) => void
   /** 映像から外れた・見るのをやめた */
   hide: () => void
 }
@@ -69,6 +79,7 @@ export function createPointerSender(
   let pending: { x: number, y: number } | null = null
   let timer: unknown = null
   let shown = false
+  let lastWheelAt = -Infinity
 
   const flush = () => {
     timer = null
@@ -109,6 +120,11 @@ export function createPointerSender(
       shown = true
       lastAt = now()
       send({ t: 'click', ...p })
+    },
+    wheel(p, delta) {
+      if (!p || !delta || now() - lastWheelAt < WHEEL_GAP_MS) return
+      lastWheelAt = now()
+      send({ t: 'wheel', ...p, d: Math.sign(delta) })
     },
     hide,
   }

@@ -15,6 +15,7 @@
 import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils/it-tenko'
 import { shrinkImage } from '~/utils/share-image'
 import { containPos, createPointerSender } from '~/utils/remote-pointer'
+import { formatShotTime } from '~/utils/phone-share'
 import { SHARE_APP_ORIGIN } from '~/composables/useRoleManifest'
 
 /** 「画面共有を終了」を押してから、部屋が消えるのを待つ時間。過ぎたら失敗の文を出す */
@@ -55,6 +56,24 @@ function pointerAt(event: MouseEvent) {
 function onVideoMouseMove(event: MouseEvent) {
   pointer.move(pointerAt(event))
 }
+/** 携帯 (キオスクの「スマホの画面を共有」) ならスクロールになる。PC の画面では相手が捨てる */
+function onVideoWheel(event: WheelEvent) {
+  pointer.wheel(pointerAt(event), event.deltaY)
+}
+
+/** いまの映像を 1 枚、この PC に PNG で保存する (手順書用) */
+async function saveShot() {
+  const video = videoRef.value
+  if (!video?.videoWidth) return
+  const canvas = document.createElement('canvas')
+  Object.assign(canvas, { width: video.videoWidth, height: video.videoHeight })
+  canvas.getContext('2d')?.drawImage(video, 0, 0)
+  const a = document.createElement('a')
+  a.href = canvas.toDataURL('image/png')
+  a.download = `画面_${formatShotTime(new Date())}.png`
+  a.click()
+}
+
 function onVideoClick(event: MouseEvent) {
   pointer.click(pointerAt(event))
 }
@@ -413,6 +432,7 @@ onUnmounted(() => {
               data-testid="screen-video"
               @mousemove="onVideoMouseMove"
               @click="onVideoClick"
+              @wheel.prevent="onVideoWheel"
               @mouseleave="pointer.hide()"
             />
             <div
@@ -421,6 +441,16 @@ onUnmounted(() => {
             >
               接続待機中...
             </div>
+            <button
+              v-if="isSysAdmin && webRtc.remoteStream.value"
+              type="button"
+              class="absolute top-2 right-12 px-2 py-1 rounded-lg bg-black/60 hover:bg-black/80 text-white text-xs"
+              title="いまの映像をこのパソコンに保存します"
+              data-testid="screen-shot"
+              @click="saveShot"
+            >
+              スクショ
+            </button>
             <button
               class="absolute top-2 right-2 p-1.5 rounded-lg bg-black/40 hover:bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
               :title="isFullscreen ? '全画面解除' : '全画面表示'"

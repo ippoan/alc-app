@@ -85,7 +85,7 @@ const statusLabel = computed(() => {
   <!-- 固定フローティング UI: タブ切り替えに関係なく常時表示 -->
   <!-- システム管理者向けは app.vue の右下の縦の並び (版の表示の上) に入るので、ここでは位置を決めない。運行管理者向けはその上
        (携帯の幅では、右下に 3 つ並んでも重ならない高さ) -->
-  <div v-if="!hidden" :class="toSysadmin ? 'flex flex-col items-end' : ['fixed z-50', isAndroidLandscape ? 'top-1 right-14' : 'bottom-40 right-2 sm:bottom-20 sm:right-4']">
+  <div v-if="!hidden" :class="toSysadmin ? 'flex flex-col items-end' : ['fixed z-50', isAndroidLandscape ? 'top-1 right-14' : 'bottom-40 right-2 sm:bottom-32 sm:right-4']">
     <!-- 共有中: コンパクトパネル -->
     <div
       v-if="isSharing"

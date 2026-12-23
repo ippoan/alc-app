@@ -37,6 +37,8 @@ export async function getShareKey(): Promise<string | null> {
  * Web Lock {@link SHARE_POINTER_LOCK} を持つ alc のウィンドウ (自分のこともある) が拡張へ渡す (click が 2 回押されない)
  */
 export function forwardSharePointer(pointer: unknown): void {
+  // ホイールは USB でつないだ携帯の共有だけのもの。PC の拡張の取り決めには無い
+  if ((pointer as { t?: unknown } | null)?.t === 'wheel') return
   if (typeof BroadcastChannel === 'undefined') return
   const channel = new BroadcastChannel(SHARE_KEY_CHANNEL)
   channel.postMessage({ type: 'pointer', pointer })

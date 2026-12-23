@@ -185,6 +185,11 @@ describe('forwardSharePointer — alc のウィンドウで共有していると
     expect(ch.closed).toBe(true)
   })
 
+  it('ホイール (携帯の共有だけのもの) は PC の拡張へ渡さない', () => {
+    forwardSharePointer({ t: 'wheel', x: 0.5, y: 0.5, d: 1 })
+    expect(FakeChannel.instances).toHaveLength(0)
+  })
+
   it('BroadcastChannel が無いブラウザでは何もしない', () => {
     ;(globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = undefined
     forwardSharePointer({ t: 'hide' })
