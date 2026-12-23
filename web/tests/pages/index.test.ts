@@ -42,7 +42,9 @@ import KioskTestCall from '~/components/KioskTestCall.vue'
 import MediaDeviceTest from '~/components/MediaDeviceTest.vue'
 import ItServerConfig from '~/components/ItServerConfig.vue'
 import FaceTestPanel from '~/components/FaceTestPanel.vue'
+import AppHamburgerMenu from '~/components/AppHamburgerMenu.vue'
 import IcCardRegistration from '~/components/IcCardRegistration.vue'
+import { flatMenuItems, type MenuEntry } from '~/utils/menu-items'
 import { clearDevDeviceMark, isDevDevice, noteDeviceToken, DEV_DEVICE_MARK_EVENT } from '~/utils/token-selection'
 import { devDeviceJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
 
@@ -362,6 +364,29 @@ async function clickRole(wrapper: VueWrapper, label: string) {
   await nextTick()
 }
 
+/** メニューの項目。閉じている組の中も含め、組の見出しは含めない */
+function menuLabels(w: VueWrapper) {
+  const panel = w.find('.absolute.right-0')
+  const items = flatMenuItems(w.findAllComponents(AppHamburgerMenu).find(m => m.props('open'))!.props('items') as MenuEntry[]).map(i => i.label)
+  const others = panel.findAll('button:not([data-menu-group])').map(b => b.text()).filter(t => !items.includes(t))
+  return [...others, ...items]
+}
+
+async function openMenuGroup(w: VueWrapper, label: string) {
+  await w.findAll('[data-menu-group]').find(b => b.text() === label)!.trigger('click')
+}
+
+/** メニューの項目を押す。組に入っていれば、先に組を開く */
+async function clickMenu(w: VueWrapper, label: string) {
+  const button = () => w.find('.absolute.right-0').findAll('button').find(b => b.text() === label)
+  if (!button()) {
+    const items = w.findAllComponents(AppHamburgerMenu).find(m => m.props('open'))!.props('items') as MenuEntry[]
+    const group = items.find(e => 'children' in e && e.children.some(c => c.label === label))!
+    await openMenuGroup(w, group.label)
+  }
+  await button()!.trigger('click')
+}
+
 describe('pages/index — 警告デバイスの見張り', () => {
   let wrapper: VueWrapper | null = null
 
@@ -656,8 +681,7 @@ describe('pages/index — 血圧測定を可視タブに出す (Refs ippoan/alc-
   async function menuTabLabels(w: VueWrapper) {
     await hamburgerButton(w).trigger('click')
     await nextTick()
-    const menu = w.find('.absolute.right-0')
-    return menu.findAll('button').map(b => b.text()).filter(t => ['自動点呼デモ', '遠隔点呼デモ', 'デバイス設定', '血圧測定'].includes(t))
+    return menuLabels(w).filter(t => ['自動点呼デモ', '遠隔点呼デモ', 'デバイス設定', '血圧測定'].includes(t))
   }
 
   describe.each([
@@ -680,7 +704,7 @@ describe('pages/index — 血圧測定を可視タブに出す (Refs ippoan/alc-
       wrapper = await mountIndex('/?role=driver')
 
       expect(visibleTabLabels(wrapper)).toEqual(['通常点呼', '自動点呼', '遠隔点呼'])
-      expect(await menuTabLabels(wrapper)).toEqual(['自動点呼デモ', '遠隔点呼デモ', 'デバイス設定', '血圧測定'])
+      expect(await menuTabLabels(wrapper)).toEqual(['血圧測定', '自動点呼デモ', '遠隔点呼デモ', 'デバイス設定'])
     })
 
     it('可視の「血圧測定」を選ぶと血圧測定が開き、ハンバーガーのアイコンは点灯しない (選択中に見えない)', async () => {
@@ -743,7 +767,7 @@ describe('pages/index — 血圧測定を可視タブに出す (Refs ippoan/alc-
 
       expect(wrapper.findComponent(BloodPressureMeasurement).exists()).toBe(false)
       expect(visibleTabLabels(wrapper)).toEqual(['通常点呼', '自動点呼', '遠隔点呼'])
-      expect(await menuTabLabels(wrapper)).toEqual(['自動点呼デモ', '遠隔点呼デモ', 'デバイス設定', '血圧測定'])
+      expect(await menuTabLabels(wrapper)).toEqual(['血圧測定', '自動点呼デモ', '遠隔点呼デモ', 'デバイス設定'])
     })
   })
 })
@@ -1051,10 +1075,6 @@ describe('pages/index — dev端末の記録 (Refs ippoan/alc-app#387)', () => {
     await nextTick()
   }
 
-  function menuLabels(w: VueWrapper) {
-    return w.find('.absolute.right-0').findAll('button').map(b => b.text())
-  }
-
   function visibleTabLabels(w: VueWrapper) {
     const row = w.find(landscape.on.value ? '.border-b.bg-gray-50' : '.bg-blue-100')
     return row.findAll('button').map(b => b.text())
@@ -1086,9 +1106,7 @@ describe('pages/index — dev端末の記録 (Refs ippoan/alc-app#387)', () => {
       expect(visibleTabLabels(wrapper)).not.toContain(LABEL)
 
       await toggleMenu(wrapper)
-      const item = wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === LABEL)
-      expect(item).toBeTruthy()
-      await item!.trigger('click')
+      await clickMenu(wrapper, LABEL)
       await nextTick()
 
       expect(wrapper.findComponent(DevDeviceRecords).exists()).toBe(true)
@@ -1189,10 +1207,6 @@ describe('pages/index — 指静脈の確認タブ (Refs ippoan/alc-app#436)', (
     await nextTick()
   }
 
-  function menuLabels(w: VueWrapper) {
-    return w.find('.absolute.right-0').findAll('button').map(b => b.text())
-  }
-
   it('dev の印が無い端末ではメニューに出ない', async () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
@@ -1205,7 +1219,7 @@ describe('pages/index — 指静脈の確認タブ (Refs ippoan/alc-app#436)', (
     await toggleMenu(wrapper)
     const labels = menuLabels(wrapper)
     expect(labels.indexOf('開発用の記録')).toBeLessThan(labels.indexOf(LABEL))
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === LABEL)!.trigger('click')
+    await clickMenu(wrapper, LABEL)
     await nextTick()
 
     expect(wrapper.findComponent(VeinTestPanel).exists()).toBe(true)
@@ -1272,10 +1286,6 @@ describe('pages/index — 自動点呼・遠隔点呼の画面確認 (dev の印
     await nextTick()
   }
 
-  function menuLabels(w: VueWrapper) {
-    return w.find('.absolute.right-0').findAll('button').map(b => b.text())
-  }
-
   function previewKiosk(w: VueWrapper) {
     return w.findAllComponents(TenkoKiosk).find(c => !!c.props('previewMode'))
   }
@@ -1291,7 +1301,7 @@ describe('pages/index — 自動点呼・遠隔点呼の画面確認 (dev の印
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
     for (const l of LABELS) expect(menuLabels(wrapper)).toContain(l)
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === LABELS[0])!.trigger('click')
+    await clickMenu(wrapper, LABELS[0])
     await nextTick()
     const k = previewKiosk(wrapper)
     expect(k?.props('remoteMode')).toBeFalsy()
@@ -1378,14 +1388,10 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     await nextTick()
   }
 
-  function menuLabels(w: VueWrapper) {
-    return w.find('.absolute.right-0').findAll('button').map(b => b.text())
-  }
-
   it('★ メニューに出て、選ぶと登録の画面が開き、閉じると通常点呼へ戻る', async () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === LABEL)!.trigger('click')
+    await clickMenu(wrapper, LABEL)
     await nextTick()
     expect(wrapper.findComponent(VeinRegistration).exists()).toBe(true)
     expect(wrapper.findComponent(BloodPressureMeasurement).exists()).toBe(false)
@@ -1405,7 +1411,7 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     await toggleMenu(wrapper)
     const labels = menuLabels(wrapper)
     expect(labels.indexOf('顔の登録')).toBe(labels.indexOf(LABEL) - 1)
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '顔の登録')!.trigger('click')
+    await clickMenu(wrapper, '顔の登録')
     await nextTick()
     const face = wrapper.findComponent(FaceRegistration)
     expect(face.exists()).toBe(true)
@@ -1427,7 +1433,7 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
     expect(menuLabels(wrapper)).toContain('指静脈の診断')
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '指静脈の診断')!.trigger('click')
+    await clickMenu(wrapper, '指静脈の診断')
     await nextTick()
     expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(true)
     wrapper.findComponent(VeinDeviceProfilePanel).vm.$emit('close')
@@ -1445,7 +1451,7 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
     expect(menuLabels(wrapper)).toContain('未承認の指静脈')
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '未承認の指静脈')!.trigger('click')
+    await clickMenu(wrapper, '未承認の指静脈')
     await nextTick()
     const panel = wrapper.findComponent(VeinPendingApproval)
     expect(panel.exists()).toBe(true)
@@ -1465,7 +1471,7 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
     expect(menuLabels(wrapper)).toContain('未承認の顔')
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '未承認の顔')!.trigger('click')
+    await clickMenu(wrapper, '未承認の顔')
     await nextTick()
     const panel = wrapper.findComponent(FacePendingApproval)
     expect(panel.exists()).toBe(true)
@@ -1482,7 +1488,7 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
   it('★ 運行者のハンバーガーからマイク・カメラのテストを開け、閉じると通常点呼に戻る', async () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === 'マイク・カメラのテスト')!.trigger('click')
+    await clickMenu(wrapper, 'マイク・カメラのテスト')
     await nextTick()
     const panel = wrapper.findComponent(MediaDeviceTest)
     expect(panel.exists()).toBe(true)
@@ -1496,7 +1502,7 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
   it('★ 運行者のハンバーガーからテスト発信を開け、閉じると通常点呼に戻る (?tab=test_call でも開ける)', async () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === 'テスト発信')!.trigger('click')
+    await clickMenu(wrapper, 'テスト発信')
     await nextTick()
     wrapper.findComponent(KioskTestCall).vm.$emit('close')
     await nextTick()
@@ -1515,7 +1521,7 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
   it('★ 運行者のハンバーガーから顔認証の確認を開け、閉じると通常点呼に戻る (Refs ippoan/alc-app#1015)', async () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '顔認証の確認')!.trigger('click')
+    await clickMenu(wrapper, '顔認証の確認')
     await nextTick()
     const panel = wrapper.findComponent(FaceTestPanel)
     expect(panel.exists()).toBe(true)
@@ -1536,7 +1542,7 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     wrapper = await mountIndex('/?role=driver')
     expect(hubPunch.paused!()).toBe(false)
     await toggleMenu(wrapper)
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === 'ICカードの登録')!.trigger('click')
+    await clickMenu(wrapper, 'ICカードの登録')
     await nextTick()
     const panel = wrapper.findComponent(IcCardRegistration)
     expect(panel.exists()).toBe(true)
@@ -1551,7 +1557,7 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
   it('★ 携帯の登録もメニューから開け、その間は免許証・カードを打刻にしない', async () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '携帯の登録')!.trigger('click')
+    await clickMenu(wrapper, '携帯の登録')
     await nextTick()
     const panel = wrapper.findComponent(IcCardRegistration)
     expect(panel.props('kind')).toBe('phone')
@@ -1577,7 +1583,7 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     camExt.status.value = { assigned: { id: 'cam-1', name: '北九州' } }
     await nextTick()
     expect(menuLabels(wrapper)).toContain('この拠点のカメラ')
-    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === 'この拠点のカメラ')!.trigger('click')
+    await clickMenu(wrapper, 'この拠点のカメラ')
     await nextTick()
     expect(wrapper.findComponent(KioskCamView).exists()).toBe(true)
     camExt.status.value = null
@@ -1620,10 +1626,6 @@ describe('pages/index — IT点呼タブ (Refs ippoan/alc-app#387)', () => {
   async function toggleMenu(w: VueWrapper) {
     await hamburgerButton(w).trigger('click')
     await nextTick()
-  }
-
-  function menuLabels(w: VueWrapper) {
-    return w.find('.absolute.right-0').findAll('button').map(b => b.text())
   }
 
   function visibleTabLabels(w: VueWrapper) {
@@ -1774,10 +1776,6 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
     if (!b) throw new Error('hamburger not found')
     await b.trigger('click')
     await nextTick()
-  }
-
-  function menuLabels(w: VueWrapper) {
-    return w.find('.absolute.right-0').findAll('button').map(b => b.text())
   }
 
   describe('(a) どの端末にも出る', () => {
@@ -1947,6 +1945,7 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
     it('★ 運行管理者タブのハンバーガーから指静脈の登録を開け、閉じると RoleAuthGate に戻る', async () => {
       wrapper = await mountIndex('/?role=manager')
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await openMenuGroup(wrapper, '登録')
       expect(wrapper.find('[data-testid="manager-menu-vein-register"]').text()).toBe('指静脈の登録')
       await wrapper.find('[data-testid="manager-menu-vein-register"]').trigger('click')
       await nextTick()
@@ -1963,6 +1962,7 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
     it('★ 運行管理者タブのハンバーガーから顔の登録を開け (運行管理者席の鍵。Refs #975)、閉じると RoleAuthGate に戻る', async () => {
       wrapper = await mountIndex('/?role=manager')
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await openMenuGroup(wrapper, '登録')
       expect(wrapper.find('[data-testid="manager-menu-face-register"]').text()).toBe('顔の登録')
       await wrapper.find('[data-testid="manager-menu-face-register"]').trigger('click')
       await nextTick()
@@ -1980,6 +1980,7 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
     it('★ 運行管理者タブのハンバーガーから指静脈の診断を開け (運行管理者席の鍵)、閉じると RoleAuthGate に戻る', async () => {
       wrapper = await mountIndex('/?role=manager')
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await openMenuGroup(wrapper, '確認・テスト')
       expect(wrapper.find('[data-testid="manager-menu-vein-profile"]').text()).toBe('指静脈の診断')
       await wrapper.find('[data-testid="manager-menu-vein-profile"]').trigger('click')
       await nextTick()
@@ -1996,6 +1997,7 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
     it('★ 運行管理者タブのハンバーガーから未承認の顔を開け (運行管理者席の鍵)、閉じると RoleAuthGate に戻る (Refs ippoan/alc-app#1033)', async () => {
       wrapper = await mountIndex('/?role=manager')
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await openMenuGroup(wrapper, '承認待ち')
       expect(wrapper.find('[data-testid="manager-menu-face-pending"]').text()).toBe('未承認の顔')
       await wrapper.find('[data-testid="manager-menu-face-pending"]').trigger('click')
       await nextTick()
@@ -2012,6 +2014,7 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
     it('★ 運行管理者タブのハンバーガーから未承認の指静脈を開け (運行管理者席の鍵)、閉じると RoleAuthGate に戻る', async () => {
       wrapper = await mountIndex('/?role=manager')
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await openMenuGroup(wrapper, '承認待ち')
       expect(wrapper.find('[data-testid="manager-menu-vein-pending"]').text()).toBe('未承認の指静脈')
       await wrapper.find('[data-testid="manager-menu-vein-pending"]').trigger('click')
       await nextTick()
@@ -2050,6 +2053,7 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
     ] as const)('★ %s の席のハンバーガーからマイク・カメラのテストを開け、戻ると%s', async (role, home, homeComponent) => {
       wrapper = await mountIndex(`/?role=${role}`)
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await openMenuGroup(wrapper, '確認・テスト')
       expect(wrapper.find('[data-testid="manager-menu-media-test"]').text()).toBe('マイク・カメラのテスト')
       await wrapper.find('[data-testid="manager-menu-media-test"]').trigger('click')
       await nextTick()
@@ -2070,6 +2074,7 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
     ] as const)('★ %s の席のハンバーガーから顔認証の確認を開け (席の鍵)、戻ると%s (Refs ippoan/alc-app#1015)', async (role, home, homeComponent) => {
       wrapper = await mountIndex(`/?role=${role}`)
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await openMenuGroup(wrapper, '確認・テスト')
       expect(wrapper.find('[data-testid="manager-menu-face-test"]').text()).toBe('顔認証の確認')
       await wrapper.find('[data-testid="manager-menu-face-test"]').trigger('click')
       await nextTick()
@@ -2111,6 +2116,7 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
       wrapper = await mountIndex('/?role=tenko_desk')
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
       expect(wrapper.find('[data-testid="manager-menu-dashboard"]').text()).toBe('点呼受付の画面')
+      await openMenuGroup(wrapper, '確認・テスト')
       await wrapper.find('[data-testid="manager-menu-remote-trial"]').trigger('click')
       await nextTick()
       expect(wrapper.findComponent(TenkoRemoteTrial).exists()).toBe(true)
@@ -2167,6 +2173,7 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
     it('点呼受付の画面のハンバーガーから開いた指静脈の登録は「点呼受付の画面に戻る」で閉じる', async () => {
       wrapper = await mountIndex('/?role=tenko_desk')
       await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await openMenuGroup(wrapper, '登録')
       await wrapper.find('[data-testid="manager-menu-vein-register"]').trigger('click')
       await nextTick()
       expect(wrapper.findComponent(VeinRegistration).props('closeLabel')).toBe('点呼受付の画面に戻る')
@@ -2294,10 +2301,6 @@ describe('pages/index — 開発用の端末であることの帯 (Refs ippoan/a
     if (!b) throw new Error('hamburger not found')
     await b.trigger('click')
     await nextTick()
-  }
-
-  function menuLabels(w: VueWrapper) {
-    return w.find('.absolute.right-0').findAll('button').map(b => b.text())
   }
 
   beforeEach(() => {
@@ -2430,9 +2433,7 @@ describe('pages/index — この端末に血圧計が無くても自動点呼は
     if (!hamburger) throw new Error('hamburger not found')
     await hamburger.trigger('click')
     await nextTick()
-    const item = w.find('.absolute.right-0').findAll('button').find(x => x.text() === label)
-    if (!item) throw new Error(`menu item not found: ${label}`)
-    await item.trigger('click')
+    await clickMenu(w, label)
     await nextTick()
   }
 

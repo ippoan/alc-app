@@ -11,6 +11,19 @@ export interface MenuItem<K extends string = string> {
   label: string
 }
 
+/** 押すとその場で開く、項目の組 */
+export interface MenuGroup<K extends string = string> {
+  label: string
+  children: readonly MenuItem<K>[]
+}
+
+export type MenuEntry<K extends string = string> = MenuItem<K> | MenuGroup<K>
+
+/** 組の中も含めた全部の項目 */
+export function flatMenuItems<K extends string>(entries: readonly MenuEntry<K>[]): MenuItem<K>[] {
+  return entries.flatMap(e => 'children' in e ? [...e.children] : [e])
+}
+
 /** デバイス設定 (どの画面のメニューにも出す) */
 export const DEVICE_SETTINGS_ITEM = { key: 'device', label: 'デバイス設定' } as const satisfies MenuItem
 
@@ -37,15 +50,16 @@ export const IT_SERVER_ITEM = { key: 'it_server', label: 'IT点呼の設定フ�
 export const VEIN_PROFILE_ITEM = { key: 'vein_profile', label: '指静脈の診断' } as const satisfies MenuItem
 
 /**
- * 指静脈の道具 (登録・診断・未承認の承認) と、その先頭に顔の登録 (Refs #975)、末尾に未承認の顔の承認 (Refs #1033)。運行者の画面と席の画面の両方に、この順で出す。
+ * 顔・指静脈の登録 (「登録」の組。Refs #975)。運行者の画面と席の画面の両方に出す。
  * 足すときはここに 1 行足し、各画面でその項目の中身 (開く画面) を置く
  */
-export const VEIN_TOOL_ITEMS = [
+export const BIOMETRIC_REGISTER_ITEMS = [
   { key: 'face_register', label: '顔の登録' },
   { key: 'vein_register', label: '指静脈の登録' },
-  VEIN_PROFILE_ITEM,
+] as const satisfies readonly MenuItem[]
+
+/** 承認待ちの登録 (「承認待ち」の組。Refs #1033)。両方の画面に出す */
+export const PENDING_ITEMS = [
   { key: 'vein_pending', label: '未承認の指静脈' },
   { key: 'face_pending', label: '未承認の顔' },
 ] as const satisfies readonly MenuItem[]
-
-export type VeinToolKey = typeof VEIN_TOOL_ITEMS[number]['key']
