@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { canIssuePhoneCredential, issuePhoneCredential, phoneCredentialOffer } from '~/utils/phone-credential'
 
+const line = vi.hoisted(() => ({ record: vi.fn() }))
+vi.mock('~/utils/vein-line-log', async o => ({ ...(await o() as object), recordVeinLine: line.record }))
+
 const create = vi.fn()
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -37,10 +40,9 @@ describe('phone-credential', () => {
 
   it('★ やめた・失敗は false。コードをログに出さない', async () => {
     stubCreate()
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     create.mockRejectedValueOnce(Object.assign(new Error('CODE'), { name: 'NotAllowedError' })).mockResolvedValueOnce(null)
     expect(await issuePhoneCredential('CODE', new AbortController().signal)).toBe(false)
     expect(await issuePhoneCredential('CODE', new AbortController().signal)).toBe(false)
-    expect(warn.mock.calls).toEqual([['[phone-credential] 渡せなかった:', 'NotAllowedError']])
+    expect(line.record.mock.calls.flat().filter(l => l.startsWith('PC PHONE'))).toEqual(['PC PHONE ISSUE FAILED NotAllowedError'])
   })
 })
