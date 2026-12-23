@@ -18,13 +18,16 @@ mockNuxtImport('useUsbHub', () => () => ({
   },
 }))
 
-const api = vi.hoisted(() => ({ byNfc: vi.fn(), create: vi.fn(), lookup: vi.fn() }))
+const api = vi.hoisted(() => ({ byNfc: vi.fn(), create: vi.fn(), lookup: vi.fn(), code: vi.fn() }))
 vi.mock('~/utils/api', async importOriginal => ({
   ...await importOriginal<typeof import('~/utils/api')>(),
   getEmployeeByNfcId: api.byNfc,
   createTimecardCard: api.create,
   lookupEmployeeByCard: api.lookup,
+  createEmployeePhoneCode: api.code,
 }))
+const credential = vi.hoisted(() => ({ canIssuePhoneCredential: vi.fn(() => true), issuePhoneCredential: vi.fn() }))
+vi.mock('~/utils/phone-credential', () => credential)
 
 const NfcStub = { name: 'NfcStatus', props: { licenseOnly: Boolean, compact: Boolean }, emits: ['read'], template: '<div />' }
 const FaceStub = { name: 'FaceIdentityOption', props: ['employee', 'logContext', 'auto', 'failureHint'], emits: ['verified', 'back'], template: '<div data-testid="face" />' }
@@ -213,5 +216,97 @@ describe('IcCardRegistration', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
     wrapper.unmount()
     expect(hub.handlers.size).toBe(0)
+  })
+})
+
+describe('IcCardRegistration (携帯)', () => {
+  const start = () => wrapper.find('[data-testid="phone-register-start"]')
+  const press = async () => {
+    await start().trigger('click')
+    await flushPromises()
+  }
+  async function toPhoneStep() {
+    await mountIt({ kind: 'phone' })
+    await toCardStep()
+  }
+  beforeEach(() => {
+    api.byNfc.mockReset().mockResolvedValue(EMP)
+    api.create.mockReset()
+    api.code.mockReset().mockResolvedValue({ code: 'CODE' })
+    credential.canIssuePhoneCredential.mockReset().mockReturnValue(true)
+    credential.issuePhoneCredential.mockReset().mockResolvedValue(true)
+  })
+  afterEach(() => {
+    wrapper.unmount()
+    vi.useRealTimers()
+  })
+
+  it('★ 免許証 → 顔認証の後にだけ、確かめた本人のコードを出して携帯へ渡す', async () => {
+    await mountIt({ kind: 'phone' })
+    expect(wrapper.find('h2').text()).toBe('携帯の登録')
+    expect(start().exists()).toBe(false)
+    await toCardStep()
+    expect(api.code).not.toHaveBeenCalled()
+    await press()
+    expect(api.code).toHaveBeenCalledExactlyOnceWith('emp-1')
+    expect(credential.issuePhoneCredential).toHaveBeenCalledWith('CODE', expect.any(AbortSignal))
+    expect(wrapper.find('[data-testid="ic-card-done"]').text()).toContain('携帯を登録しました')
+    expect(wrapper.text()).not.toContain('CODE')
+  })
+
+  it('★ 携帯の段でカードをかざしても、カードを登録しない', async () => {
+    await toPhoneStep()
+    await tapUsb()
+    expect(api.create).not.toHaveBeenCalled()
+    expect(start().exists()).toBe(true)
+  })
+
+  it('★ 渡せなかったら登録したと言わず、もう一度押せる。1 分押さなければ最初に戻る', async () => {
+    await toPhoneStep()
+    vi.useFakeTimers()
+    credential.issuePhoneCredential.mockResolvedValueOnce(false)
+    await press()
+    expect(errorText()).toContain('Bluetooth をオンにして')
+    expect(start().attributes('disabled')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(errorText()).toContain('時間が過ぎた')
+    expect(has('ic-card-license')).toBe(true)
+  })
+
+  it.each([[404, '在籍していない人'], [500, '通信を確かめて']])('コードを出せない (%i) ときは理由を出す', async (status, text) => {
+    api.code.mockRejectedValue(httpError(status))
+    await toPhoneStep()
+    await press()
+    expect(errorText()).toContain(text)
+    expect(credential.issuePhoneCredential).not.toHaveBeenCalled()
+  })
+
+  it('★ 携帯を待つのは 3 分まで。画面を閉じたら Chrome の画面も閉じ、後から戻さない', async () => {
+    const signals: AbortSignal[] = []
+    credential.issuePhoneCredential.mockImplementation((_code: string, signal: AbortSignal) => {
+      signals.push(signal)
+      return new Promise<boolean>(resolve => signal.addEventListener('abort', () => resolve(false)))
+    })
+    await toPhoneStep()
+    vi.useFakeTimers()
+    await press()
+    // 待っている間は、1 分で最初に戻さない
+    await vi.advanceTimersByTimeAsync(179_000)
+    expect(signals[0]!.aborted).toBe(false)
+    expect(start().text()).toContain('待っています')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(signals[0]!.aborted).toBe(true)
+    await press()
+    wrapper.unmount()
+    await flushPromises()
+    expect(signals[1]!.aborted).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('古い Chrome では押せず、最新にするよう案内する', async () => {
+    credential.canIssuePhoneCredential.mockReturnValue(false)
+    await toPhoneStep()
+    expect(start().attributes('disabled')).toBeDefined()
+    expect(has('phone-register-unsupported')).toBe(true)
   })
 })

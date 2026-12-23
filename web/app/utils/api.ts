@@ -4269,12 +4269,12 @@ export async function listEmployeePhones(employeeId: string): Promise<ApiEmploye
   return request<ApiEmployeePhone[]>(`/api/employee-phones?employee_id=${encodeURIComponent(employeeId)}`, {}, 'admin')
 }
 
-/** 登録の QR に入れる 1 回限りのコード (10 分) */
+/** 携帯の登録に使う 1 回限りのコード (10 分)。キオスクが、免許証と顔認証で本人を確かめた後にだけ呼ぶ */
 export async function createEmployeePhoneCode(employeeId: string): Promise<{ code: string }> {
   return request<{ code: string }>('/api/employee-phones/register-codes', {
     method: 'POST',
     body: JSON.stringify({ employee_id: employeeId }),
-  }, 'admin')
+  })
 }
 
 export async function deleteEmployeePhone(id: string): Promise<void> {

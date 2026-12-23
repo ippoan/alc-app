@@ -1548,6 +1548,23 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
   })
 
+  it('★ 携帯の登録もメニューから開け、その間は免許証・カードを打刻にしない', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    await toggleMenu(wrapper)
+    await wrapper.find('.absolute.right-0').findAll('button').find(b => b.text() === '携帯の登録')!.trigger('click')
+    await nextTick()
+    const panel = wrapper.findComponent(IcCardRegistration)
+    expect(panel.props('kind')).toBe('phone')
+    expect(hubPunch.paused!()).toBe(true)
+    panel.vm.$emit('close')
+    await nextTick()
+    expect(hubPunch.paused!()).toBe(false)
+    expect(wrapper.find('.normal-measurement-stub').exists()).toBe(true)
+    wrapper.unmount()
+    wrapper = await mountIndex('/?role=driver&tab=phone_register')
+    expect(wrapper.findComponent(IcCardRegistration).props('kind')).toBe('phone')
+  })
+
   it('?tab=card_register で開ける', async () => {
     wrapper = await mountIndex('/?role=driver&tab=card_register')
     expect(wrapper.findComponent(IcCardRegistration).exists()).toBe(true)
