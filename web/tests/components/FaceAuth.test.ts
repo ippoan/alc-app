@@ -56,6 +56,8 @@ describe('FaceAuth の「× 中止」', () => {
     const wrapper = await mountFaceAuth()
     const button = wrapper.find('[data-testid="face-auth-cancel"]')
     expect(button.text()).toBe('× 中止')
+    // app.vue の style が、この印のある間は右下のボタンを隠す
+    expect(wrapper.find('.face-auth-checks').exists()).toBe(true)
     await button.trigger('click')
     expect(cam.stop).toHaveBeenCalled()
     expect(det.terminateAll).toHaveBeenCalled()
