@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 点呼端末の「携帯をかざして点呼」(Refs ippoan/alc-app#1250)。既定はオフ。Bluetooth の「携帯で点呼」
+ * 点呼端末の「携帯をかざして点呼」(Refs ippoan/alc-app#1250)。既定はオン。Bluetooth の「携帯で点呼」
  * (`PhoneTenkoSetting`) とは別の設定で、拡張 alc-cam も「机の上」の基準も要らない
  */
 import { hasHceCap } from '~/utils/device-line'

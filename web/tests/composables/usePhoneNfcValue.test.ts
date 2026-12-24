@@ -112,9 +112,21 @@ it('値が取れなければ、間を空けて試す', async () => {
 
 it('設定は画面をまたいで 1 つ。保存した値を読み直す', () => {
   const a = usePhoneNfcSetting()
-  expect(a.enabled.value).toBe(false)
-  a.setEnabled(true)
-  expect(usePhoneNfcSetting().enabled.value).toBe(true)
+  expect(a.enabled.value).toBe(true)
   a.setEnabled(false)
-  expect(a.enabled.value).toBe(false)
+  expect(usePhoneNfcSetting().enabled.value).toBe(false)
+  a.setEnabled(true)
+  expect(a.enabled.value).toBe(true)
+})
+
+it('★ 使うのは、設定がオンで、携帯に聞ける読み取り機がつながっているときだけ', () => {
+  const { active, setEnabled } = usePhoneNfcSetting()
+  expect(active.value).toBe(true)
+  deviceInfo.value = { caps: ['CANCEL'] }
+  expect(active.value).toBe(false)
+  deviceInfo.value = null
+  expect(active.value).toBe(false)
+  deviceInfo.value = { caps: ['HCE'] }
+  setEnabled(false)
+  expect(active.value).toBe(false)
 })

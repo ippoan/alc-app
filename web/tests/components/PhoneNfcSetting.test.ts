@@ -17,13 +17,10 @@ beforeEach(async () => {
 })
 afterEach(() => { w.unmount() })
 
-it('★ 既定はオフ。拡張が無くてもオンにでき、読み取り機の様子と再起動の直後の注意を出す', async () => {
+it('★ 既定はオン。オフにもでき、読み取り機の様子と再起動の直後の注意を出す', async () => {
   const box = w.find('[data-testid="phone-nfc-enabled"]')
   const state = () => w.find('[data-testid="phone-nfc-state"]')
-  expect((box.element as HTMLInputElement).checked).toBe(false)
-  expect(state().exists()).toBe(false)
-  await box.setValue(true)
-  expect(loadPhoneNfcEnabled()).toBe(true)
+  expect((box.element as HTMLInputElement).checked).toBe(true)
   expect(state().text()).toContain('つながっていません')
   expect(w.text()).toContain('一度ロックを解除してからかざしてください')
   isConnected.value = true
@@ -36,4 +33,6 @@ it('★ 既定はオフ。拡張が無くてもオンにでき、読み取り機
   await box.setValue(false)
   expect(loadPhoneNfcEnabled()).toBe(false)
   expect(state().exists()).toBe(false)
+  await box.setValue(true)
+  expect(loadPhoneNfcEnabled()).toBe(true)
 })

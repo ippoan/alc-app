@@ -596,14 +596,14 @@ const normalMeasurement = ref<{
  * (2 本目の `getEmployees()` を叩かない)。
  */
 const employeeNames = ref<Record<string, string>>({})
-/** この端末の「携帯をかざして点呼」(既定はオフ。Refs ippoan/alc-app#1250) */
-const { enabled: phoneNfcEnabled } = usePhoneNfcSetting()
+/** この端末の「携帯をかざして点呼」(Refs ippoan/alc-app#1250) */
+const { active: phoneNfcActive } = usePhoneNfcSetting()
 /** IC 打刻と、かざした携帯。機体で読んだカード・携帯は即測定へ (通常点呼のタブが待機中でなければ始めない) */
 const { supersede: supersedeHubRead } = useHubTimecardPunch(
   id => employeeNames.value[id] ?? null,
   async (id, name, punchCardId, punchCardKind) => (await normalMeasurement.value?.startForEmployee(id, name, punchCardId, punchCardKind)) ?? false,
   {
-    enabled: () => phoneNfcEnabled.value && !isDemoMode.value,
+    enabled: () => phoneNfcActive.value && !isDemoMode.value,
     ready: () => normalMeasurement.value?.phoneNfcReady === true,
     onRead: () => normalMeasurement.value?.onHubRead(),
     start: async person => (await normalMeasurement.value?.startForPhone(person)) ?? null,
@@ -613,7 +613,7 @@ const { supersede: supersedeHubRead } = useHubTimecardPunch(
   () => activeRole.value === 'driver' && ['card_register', 'phone_register'].includes(driverSubTab.value),
 )
 // 値を読み取り機へ渡すのは、通常点呼のタブを開いている間だけ (ほかの画面では、かざしても何も始まらない)
-usePhoneNfcValue(() => phoneNfcEnabled.value && !isDemoMode.value && activeRole.value === 'driver' && driverSubTab.value === 'normal')
+usePhoneNfcValue(() => phoneNfcActive.value && !isDemoMode.value && activeRole.value === 'driver' && driverSubTab.value === 'normal')
 
 /**
  * 役割タブ。いまの役割をもう一度押したら、メニューから開いた画面を閉じてその役割の画面を読み直す。

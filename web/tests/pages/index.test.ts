@@ -259,6 +259,9 @@ mockNuxtImport('useHubTimecardPunch', original => (...args: Parameters<typeof or
   hubPunch.paused = args[3] ?? null
   return original(...args)
 })
+/** つながっている読み取り機 (Vein Station) の名乗り。ふだんは無し */
+const veinInfo = ref<{ caps: string[] } | null>(null)
+mockNuxtImport('useVeinSerial', original => (...args: Parameters<typeof original>) => ({ ...original(...args), deviceInfo: veinInfo }))
 mockNuxtImport('usePhoneNfcValue', original => (...args: Parameters<typeof original>) => {
   hubPunch.sendsValue = args[0]
   return original(...args)
@@ -962,10 +965,10 @@ describe('pages/index — IC カードからアルコールチェックへ (Refs
       template: '<div />',
     }))
     const phone = hubPunch.phone!
-    // 既定はオフ: 検算もせず、値も渡さない
+    // 携帯に聞ける読み取り機が無ければ、設定がオン (既定) でも検算せず、値も渡さない
     expect(phone.enabled()).toBe(false)
     expect(hubPunch.sendsValue!()).toBe(false)
-    usePhoneNfcSetting().setEnabled(true)
+    veinInfo.value = { caps: ['HCE'] }
     expect(phone.enabled()).toBe(true)
     expect(hubPunch.sendsValue!()).toBe(true)
     expect(phone.ready()).toBe(true)
@@ -981,7 +984,7 @@ describe('pages/index — IC カードからアルコールチェックへ (Refs
     wrapper = await mountIndex('/?role=driver&tab=tenko', NormalMeasurementExposeStub)
     // ほかのタブでは値を渡さない
     expect(hubPunch.sendsValue!()).toBe(false)
-    usePhoneNfcSetting().setEnabled(false)
+    veinInfo.value = null
     const other = hubPunch.phone!
     expect(other.ready()).toBe(false)
     other.onRead()
