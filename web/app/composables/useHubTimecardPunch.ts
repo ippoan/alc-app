@@ -475,7 +475,7 @@ export function useHubTimecardPunch(
 
   /**
    * 別の入口 (免許証・手入力・Bluetooth の「携帯で点呼」) が始まった。検算中の携帯は捨て、照会中・預かり中のカードは
-   * 打刻だけ書く。設定がオフの端末では何もしない (今までどおり)
+   * 打刻だけ書く。「かざして点呼」を使わない端末では何もしない
    */
   function supersede(): void {
     if (!phone.enabled() || phoneRun?.verified) return

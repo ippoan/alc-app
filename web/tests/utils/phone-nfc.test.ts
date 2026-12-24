@@ -12,19 +12,18 @@ beforeEach(() => localStorage.clear())
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('設定', () => {
-  it('★ 既定はオフ。オンを保存すると戻る', () => {
+  it('★ 既定はオン。オフを保存したときだけオフ', () => {
+    expect(loadPhoneNfcEnabled()).toBe(true)
+    savePhoneNfcEnabled(false)
+    expect(localStorage.getItem(PHONE_NFC_STORAGE_KEY)).toBe('off')
     expect(loadPhoneNfcEnabled()).toBe(false)
     savePhoneNfcEnabled(true)
     expect(loadPhoneNfcEnabled()).toBe(true)
-    savePhoneNfcEnabled(false)
-    expect(loadPhoneNfcEnabled()).toBe(false)
-    localStorage.setItem(PHONE_NFC_STORAGE_KEY, 'true')
-    expect(loadPhoneNfcEnabled()).toBe(false)
   })
   it('読み書きできない環境でも投げない', () => {
     vi.stubGlobal('localStorage', { getItem: () => { throw new Error('x') }, setItem: () => { throw new Error('x') } })
-    savePhoneNfcEnabled(true)
-    expect(loadPhoneNfcEnabled()).toBe(false)
+    savePhoneNfcEnabled(false)
+    expect(loadPhoneNfcEnabled()).toBe(true)
     vi.unstubAllGlobals()
   })
 })

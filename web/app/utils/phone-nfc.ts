@@ -8,18 +8,18 @@
  * ★ 値・乱数・署名・カードの番号とそのハッシュ・社員の ID・名前は、ログにも警告にも出さない
  */
 
-// --- 設定 (この PC。既定はオフ) ---
+// --- 設定 (この PC。既定はオン。効くのは、携帯に聞ける読み取り機がつながっているときだけ: `usePhoneNfcSetting` の `active`) ---
 
 export const PHONE_NFC_STORAGE_KEY = 'phone-nfc:v1'
 
 export function loadPhoneNfcEnabled(): boolean {
-  try { return localStorage.getItem(PHONE_NFC_STORAGE_KEY) === 'on' }
-  catch { return false }
+  try { return localStorage.getItem(PHONE_NFC_STORAGE_KEY) !== 'off' }
+  catch { return true }
 }
 
 export function savePhoneNfcEnabled(enabled: boolean): void {
   try { localStorage.setItem(PHONE_NFC_STORAGE_KEY, enabled ? 'on' : 'off') }
-  catch { /* 保存できなければ、次に開いたときオフに戻るだけ */ }
+  catch { /* 保存できなければ、次に開いたときオンに戻るだけ */ }
 }
 
 // --- 時間 ---

@@ -872,6 +872,18 @@ describe('respondToKioskCommand', () => {
       expect(d.report).not.toHaveBeenCalled()
     })
 
+    it('★ log_upload は、本番の端末でも自分宛てなら上げる。全端末宛て・他の端末宛ては上げない', async () => {
+      const logUpload = vi.fn(async () => true)
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT), logUpload })
+      await respondToKioskCommand(frame('*', 'log_upload'), d)
+      await respondToKioskCommand(frame('alarm-ffffffffffffffff', 'log_upload'), d)
+      expect(logUpload).not.toHaveBeenCalled()
+      expect(d.report).not.toHaveBeenCalled()
+      await respondToKioskCommand(frame(OWN, 'log_upload'), d)
+      expect(logUpload).toHaveBeenCalledExactlyOnceWith('on_demand')
+      expect(d.report).toHaveBeenCalledExactlyOnceWith('c1', { done: true, ok: true, op: 'log_upload', result: { uploaded: true } })
+    })
+
     it('★ ほかの op・知らない op は本番の端末では実行せず、自分宛てなら not_accepted と画面の版で断る', async () => {
       const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
       const ops = ['hello', 'vein_clear', 'vein_prepare', 'serial', 'vein_future_op']

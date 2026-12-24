@@ -78,6 +78,7 @@ const veinNoteOmronBpMock = vi.fn()
 const veinSecurityMock = vi.fn(async (level?: number) => level ?? 1)
 mockNuxtImport('useVeinSerial', () => () => ({
   isConnected: veinConnected,
+  deviceInfo: ref(null),
   request: veinRequestMock,
   security: veinSecurityMock,
   connect: veinConnectMock,

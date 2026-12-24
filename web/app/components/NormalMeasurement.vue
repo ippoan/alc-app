@@ -624,12 +624,10 @@ async function startForEmployee(id: string, name: string, punchCardId: string | 
 
 // --- 携帯をかざして点呼 (Refs ippoan/alc-app#1250)。検算とカードの見きわめは `useHubTimecardPunch` ---
 
-const phoneNfcEnabled = usePhoneNfcSetting().enabled
+const phoneNfcActive = usePhoneNfcSetting().active
 /** かざした携帯で始めてよいか (通常点呼の最初の段で、まだ誰も始めていない) */
-const phoneNfcReady = computed(() => phoneNfcEnabled.value && !props.itMode && !isDemoMode.value && isOnline.value
+const phoneNfcReady = computed(() => phoneNfcActive.value && !props.itMode && !isDemoMode.value && isOnline.value
   && step.value === 'nfc' && identityLookups.value === 0)
-/** 「携帯をかざしても始められます」を出すか (読み取り機も対応している端末だけ) */
-const showPhoneNfcHint = computed(() => phoneNfcReady.value && hasHceCap(veinSerial.deviceInfo.value))
 
 // 結果の画面や測定の途中でタブを移った回も「終わった」に数える (置いたままの携帯で、続けて自動では始めない)
 onUnmounted(() => { if (employeeId.value) notePhoneNfcMeasured(employeeId.value, Date.now()) })
@@ -1344,7 +1342,7 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
           <!-- NFC モード -->
           <div v-else-if="!useManualInput && !isDemoMode">
             <NfcStatus @read="onNfcRead" />
-            <p v-if="showPhoneNfcHint" data-testid="phone-nfc-hint" class="mt-2 text-center text-xs text-gray-500">携帯をかざしても始められます</p>
+            <p v-if="phoneNfcReady" data-testid="phone-nfc-hint" class="mt-2 text-center text-xs text-gray-500">携帯をかざしても始められます</p>
             <!-- 手入力 (社員番号) は 通常点呼・IT点呼 のどちらでも使える。カードで来るときは IT点呼 は免許証だけ -->
             <button
               class="w-full mt-4 text-sm text-gray-500 hover:text-gray-700 underline"
