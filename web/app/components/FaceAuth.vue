@@ -670,10 +670,11 @@ async function retryCamera() {
         モデル読み込み中...
       </div>
       <!-- 確認項目 (押しても何も起きない表示)。横長の窓は右端に縦 1 列の大きい札、
-           縦長の窓 (画面の半分に寄せたとき等) は顔にかぶらないよう下端に小さく横並び -->
+           縦長の窓 (画面の半分に寄せたとき等) は顔にかぶらないよう下端に小さく横並び。
+           `face-auth-checks` が出ている間は、重なる右下のボタンを隠す (`app.vue` の style) -->
       <div
         v-if="status !== 'no_template'"
-        class="absolute flex gap-2 pointer-events-none landscape:right-2 landscape:top-56 landscape:bottom-2 landscape:flex-col landscape:justify-center portrait:inset-x-2 portrait:bottom-2 portrait:flex-wrap portrait:justify-center portrait:gap-1"
+        class="face-auth-checks absolute flex gap-2 pointer-events-none landscape:right-2 landscape:top-56 landscape:bottom-2 landscape:flex-col landscape:justify-center portrait:inset-x-2 portrait:bottom-2 portrait:flex-wrap portrait:justify-center portrait:gap-1"
       >
         <div
           v-for="(check, key) in checks"

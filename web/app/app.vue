@@ -188,7 +188,7 @@ useHead({
     <!-- 全画面の右下 (版の表示の上) に縦に並べる (画面共有のアプリのドメインには出さない):
          「報告 メール」(全端末)・「報告 LINE WORKS」(LINE WORKS でログインした人だけ)・「画面共有 システム管理者」(画面を共有できるブラウザだけ) -->
     <ClientOnly>
-      <div v-if="!isShareApp && !duplicate" ref="corner" class="fixed z-50 bottom-6 right-2 flex flex-col items-end gap-1" data-testid="sysadmin-corner">
+      <div v-if="!isShareApp && !duplicate" ref="corner" class="corner-buttons fixed z-50 bottom-6 right-2 flex flex-col items-end gap-1" data-testid="sysadmin-corner">
         <!-- 指静脈の機体がつながっている PC: USB でつないだ会社の携帯の画面を映して操作する -->
         <PhoneShare />
         <BugReportSender channel="mail" />
@@ -219,5 +219,13 @@ useHead({
   .android-app {
     font-size: 24px;
   }
+}
+/* 顔認証の確認項目の札 (`FaceAuth`) が出ている間は、同じ場所に重なる右下のボタン (報告・画面共有) を隠す。
+   `display: none` にすると並びの高さ (`--corner-height`) が 0 になるので、見えなくするだけ。画面を共有中の枠 (`corner-keep`) は残す */
+body:has(.face-auth-checks) .corner-buttons {
+  visibility: hidden;
+}
+body:has(.face-auth-checks) .corner-keep {
+  visibility: visible;
 }
 </style>
