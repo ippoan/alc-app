@@ -23,6 +23,7 @@ import FaceRegistration from '~/components/FaceRegistration.vue'
 import VeinDeviceProfilePanel from '~/components/VeinDeviceProfilePanel.vue'
 import VeinPendingApproval from '~/components/VeinPendingApproval.vue'
 import FacePendingApproval from '~/components/FacePendingApproval.vue'
+import EmployeePhonesOverview from '~/components/EmployeePhonesOverview.vue'
 import TenkoRemoteTrial from '~/components/TenkoRemoteTrial.vue'
 import TenkoSiteCameras from '~/components/TenkoSiteCameras.vue'
 import TenkoDeskLogin from '~/components/TenkoDeskLogin.vue'
@@ -1994,6 +1995,19 @@ describe('pages/index — 役割タブ「点呼受付」(運行管理者側の�
       panel.vm.$emit('close')
       await nextTick()
       expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(false)
+      expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
+    })
+
+    it('★ 運行管理者タブのハンバーガーから登録済みの携帯を開け、閉じると RoleAuthGate に戻る (Refs ippoan/alc-app#1250)', async () => {
+      wrapper = await mountIndex('/?role=manager')
+      await wrapper.find('[data-testid="manager-menu-button"]').trigger('click')
+      await wrapper.find('[data-testid="manager-menu-phones"]').trigger('click')
+      await nextTick()
+      const panel = wrapper.findComponent(EmployeePhonesOverview)
+      expect(panel.props('closeLabel')).toBe('運行管理者の画面に戻る')
+      expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(false)
+      panel.vm.$emit('close')
+      await nextTick()
       expect(wrapper.findComponent(RoleAuthGate).exists()).toBe(true)
     })
 

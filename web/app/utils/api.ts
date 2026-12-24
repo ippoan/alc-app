@@ -4281,6 +4281,11 @@ export async function listEmployeePhones(employeeId: string): Promise<ApiEmploye
   return request<ApiEmployeePhone[]>(`/api/employee-phones?employee_id=${encodeURIComponent(employeeId)}`, {}, 'admin')
 }
 
+/** 在籍の人の登録済みの携帯の全部。運行管理者席の鍵でも読める (見るだけ) */
+export async function listAllEmployeePhones(): Promise<(ApiEmployeePhone & { employee_name: string })[]> {
+  return request('/api/employee-phones/overview', {}, 'manager-device')
+}
+
 /** 携帯の登録に使う 1 回限りのコード (10 分)。キオスクが、免許証と顔認証で本人を確かめた後にだけ呼ぶ */
 export async function createEmployeePhoneCode(employeeId: string): Promise<{ code: string }> {
   return request<{ code: string }>('/api/employee-phones/register-codes', {

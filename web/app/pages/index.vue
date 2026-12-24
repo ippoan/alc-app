@@ -389,7 +389,7 @@ const menuOpen = ref(false)
 // 点呼受付 (受ける側) の画面にも同じメニューを出す。そこでは 'dashboard' が点呼受付の画面で、
 // 「遠隔点呼の試験」('remote_trial') が足される。「拠点カメラ」('cameras') は両方の画面に出す (席の鍵で見られるカメラの一覧)
 // 「未承認の指静脈」('vein_pending') は運行管理者が席の機体で指を置いて承認する (血圧の画面と同じ画面)
-type ManagerView = 'dashboard' | 'device' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'remote_trial' | 'cameras' | 'media_test' | 'face_test' | 'it_server'
+type ManagerView = 'dashboard' | 'device' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'remote_trial' | 'cameras' | 'media_test' | 'face_test' | 'it_server' | 'phones'
 const managerMenuOpen = ref(false)
 const managerView = ref<ManagerView>('dashboard')
 // 点呼受付の間だけ、「保つ」を選んだ PC の Google ログインを翌朝まで保つ。復元を試し終えてから画面を出す (一覧が未ログインで読まれないように)
@@ -415,6 +415,7 @@ useFacePreload(
 const seatMenuItems = computed<MenuEntry<ManagerView>[]>(() => [
   { key: 'dashboard', label: seatMenuHomeLabel.value },
   { key: 'cameras', label: '拠点カメラ' },
+  { key: 'phones', label: '登録済みの携帯' },
   { label: '登録', children: BIOMETRIC_REGISTER_ITEMS },
   { label: '承認待ち', children: PENDING_ITEMS },
   { label: '確認・テスト', children: [
@@ -971,6 +972,10 @@ function onRoleTabClick(role: RoleTab) {
     <!-- 未承認の顔 (運行管理者が席の機体の指か顔で確かめて承認。Refs ippoan/alc-app#1033)。閉じたら運行管理者の画面へ -->
     <div v-if="showSeatMenu && managerView === 'face_pending'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
       <FacePendingApproval scope="manager-device" :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
+    </div>
+    <!-- 登録済みの携帯の全員分 (席の鍵で見るだけ。Refs ippoan/alc-app#1250)。閉じたら席の画面へ -->
+    <div v-if="showSeatMenu && managerView === 'phones'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
+      <EmployeePhonesOverview :close-label="`${seatMenuHomeLabel}に戻る`" @close="managerView = 'dashboard'" />
     </div>
     <!-- マイク・カメラのテスト (通話と同じ機器を開いて確かめる)。閉じたら席の画面へ -->
     <div v-if="showSeatMenu && managerView === 'media_test'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">

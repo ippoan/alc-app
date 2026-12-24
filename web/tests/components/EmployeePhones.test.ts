@@ -47,7 +47,7 @@ describe('EmployeePhones', () => {
       { ...row('3'), status: null, status_at: null },
     ])
     await mount()
-    const [ok, off, none] = w.findAll(id('-status')).map(s => s.text())
+    const [ok, off, none] = w.findAll('[data-testid="phone-app-status"]').map(s => s.text())
     expect(ok).toContain('アプリ 0.1.31・Android 11 (2026/12/24')
     expect(ok).toContain('サポートで操作できます')
     expect(ok).not.toContain('オフ')
