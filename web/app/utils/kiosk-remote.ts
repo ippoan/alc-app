@@ -21,6 +21,8 @@
  *   拠点カメラ拡張へ送るだけ (画面には何も出さない・確認も求めない)。結果は段・宛先・理由で返す
  * ★ `printer_info` (管理者の「機種を調べる」。Refs ippoan/alc-app#1191) も同じ扱い (自分 1 台宛てだけ)。宛先は命令から運ばず、
  *   この端末の保存済みのプリンターを拠点カメラ拡張に問い合わせ、機種名と受ける形式を返すだけ
+ * ★ `log_upload` (溜めた行を今すぐ上げる) も、自分 1 台宛てなら本番の端末でも受ける。中身は 10 分ごとに自動で上げている
+ *   ものと同じ (生体の中身は `redactVeinLine` で伏せてある)。`*` 宛ては今までどおり開発用の端末だけ
  * ★ `legacy_alc_read` (旧アルコール検知機の記録を読む。Refs ippoan/alc-app#1114) は、**フォルダを設定した運行管理者席だけ**が
  *   本番の鍵でも・端末設定がオフでも・`*` 宛てでも受ける。命令の args は使わず、読むのはその PC に保存したフォルダだけ
  */
@@ -254,6 +256,9 @@ export interface KioskRemoteDeps {
   isBusy?: () => boolean
 }
 
+/** 自分 1 台宛てなら本番の端末でも受ける、溜めた行を今すぐ上げる op (Refs ippoan/alc-app#1250) */
+const KIOSK_LOG_UPLOAD_OP = 'log_upload'
+
 /** `log_upload` で上げるときの理由 (R2 の記録の `reason`) */
 export const KIOSK_REMOTE_LOG_REASON = 'on_demand'
 
@@ -414,7 +419,7 @@ export async function runKioskCommand(cmd: KioskCommand, deps: KioskRemoteDeps):
         result = { added: true }
         break
       }
-      case 'log_upload': {
+      case KIOSK_LOG_UPLOAD_OP: {
         if (!deps.logUpload) throw new Error('この画面ではログを上げられません')
         result = { uploaded: await deps.logUpload(KIOSK_REMOTE_LOG_REASON) }
         break
@@ -493,7 +498,7 @@ function resultError(result: unknown): string {
  * 形が外れた命令・自分宛てでない命令・端末の token が無いときは何もしない。自分宛てでも端末設定がオフ・開発用の鍵でない
  * (本番の端末に来た開発用の命令・知らない op) ときは実行せず `{error: 'not_accepted', app_version}` で断る (`*` 宛ては黙って捨てる)。
  * 返事の失敗は握る。
- * ただし `vein_study_check` と `vein_relearn_reset` と `vein_study_prune` と `page_update` と `print_doc` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
+ * ただし `vein_study_check` と `vein_relearn_reset` と `vein_study_prune` と `page_update` と `print_doc` と `log_upload` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
  * 実行してから返事を送り終えるまで (断るときも返事を送り終えるまで)、新しい版への載せ替えを止める (`holdReloadWhile`)。
  * `page_update` だけは、その止める前に gate で判定する (自分の止めを数えないため): 新しい版が waiting でなければ
  * その場で見に行って (`checkUpdate`) 判定し直し、それでも無ければ `{ok: false, error: 'no_update'}`、いま入れ替えると失うものがあれば `{ok: false, error: 'device_busy'}`、
@@ -560,7 +565,7 @@ export async function respondToKioskCommand(data: unknown, deps: {
   }
   // システム管理者の覚えの確かめ・消すは、本番の端末でも端末設定に関係なく受ける (宛先は自分 1 台だけ)。
   // それ以外は端末設定がオンの開発用の端末の鍵だけ (本番の端末は設定がオンでも受けない)
-  const adminSlot = ADMIN_SLOT_OPS.has(cmd.op)
+  const adminSlot = ADMIN_SLOT_OPS.has(cmd.op) || (cmd.op === KIOSK_LOG_UPLOAD_OP && toMe)
   const refusal = adminSlot ? null : !readKioskRemoteEnabled() ? '端末設定がオフ' : !isDevDeviceToken(token) ? '開発用の鍵でない' : null
   if (refusal) {
     console.log(`[kiosk-remote] 見送り id=${cmd.id} ${refusal}`)
