@@ -23,6 +23,8 @@ const DESK = -55
 const ON = -50
 const FAR = -80
 let registered: string
+/** 検算の応答の状態。届いた 1 バイト (`phoneAnswer`) とは別の値にしておく。undefined = 古いサーバー */
+let opened: number | undefined
 const ready = ref(true)
 const onPick = vi.fn()
 const apps: { unmount: () => void }[] = []
@@ -65,9 +67,10 @@ beforeEach(() => {
   apps.push(app)
   ready.value = true
   registered = 'abcA'
+  opened = 0x80 | 90
   onPick.mockReset()
   m.verify.mockReset().mockImplementation(async (answers: PhoneAnswer[]) => new Map(answers
-    .filter(x => registered.includes(x.mac[0]!)).map(x => [x.mac, phoneOwner(x.mac)])))
+    .filter(x => registered.includes(x.mac[0]!)).map(x => [x.mac, { ...phoneOwner(x.mac), status: opened }])))
   clearVeinLines()
 })
 afterEach(async () => {
@@ -91,7 +94,7 @@ describe('待機: 置いて出た名前', () => {
     await wait(30_000)
     await press(t)
     expect(m.verify.mock.calls.map(c => c[0].map((x: PhoneAnswer) => x.mac))).toEqual([['a1'], ['a1']])
-    expect(onPick.mock.calls).toEqual([[phoneOwner('a')]])
+    expect(onPick.mock.calls).toEqual([[{ ...phoneOwner('a'), status: opened }]])
     expect(t.phase.value).toBe('idle')
   })
 
@@ -406,9 +409,11 @@ describe('診断ログ', () => {
     await wait(6000)
     m.verify.mockRejectedValueOnce(new Error('x'))
     await press(t)
-    await hear('a2', -51, { status: 40 })
+    opened = 40
+    await hear('a2', -51)
     await wait(2000)
     await press(t)
+    opened = 0x80 | 90
     await hear('b1', FAR)
     await wait(1000)
     t.openList()
@@ -431,13 +436,30 @@ describe('診断ログ', () => {
     apps.pop()!.unmount()
     expect(lines()).toEqual([
       'first_name_s=9.0',
-      'result=offline from=desk name_s=4.0 age_s=6.0 rssi=-50 screen=on battery=77',
+      'result=offline from=desk name_s=4.0 age_s=6.0 rssi=-50 screen=on battery=90',
       'result=ok from=desk name_s=4.0 age_s=2.0 rssi=-51 screen=off battery=40',
       'wait=timeout wait_s=35.0 max_rssi=-',
       'wait=ok wait_s=2.0 max_rssi=-48',
-      'result=ok from=find name_s=- age_s=0.0 rssi=-48 screen=on battery=77',
+      'result=ok from=find name_s=- age_s=0.0 rssi=-48 screen=on battery=90',
       'wait=closed wait_s=0.0 max_rssi=-75',
       'first_name_s=-',
     ])
+  })
+
+  it('★ 状態は検算の応答の値だけを書く。応答に無い・検算し直して通らなかったら「-」(届いた 1 バイトは書かない)', async () => {
+    const t = mount()
+    const state = () => lines().at(-1)!.replace(/ from=.* screen=/, ' screen=')
+    await hear('a1', ON)
+    await press(t)
+    expect(state()).toBe('result=ok screen=on battery=90')
+    opened = undefined
+    await hear('a2', ON)
+    await press(t)
+    expect(state()).toBe('result=ok screen=- battery=-')
+    opened = 0x80 | 90
+    await hear('a3', ON)
+    registered = ''
+    await press(t)
+    expect(state()).toBe('result=gone screen=- battery=-')
   })
 })

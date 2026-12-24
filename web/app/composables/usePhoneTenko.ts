@@ -121,8 +121,8 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
 
   /** 机の上と分かった。まぎらわしい人が居るときだけ、名前を 1 回確かめる */
   function proceed() {
-    const { person, burst, lastMs, level } = strong()!
-    press = { from, nameMs: from === 'desk' ? nameMs.get(person.employee_id)! : null, ageMs: Date.now() - lastMs, level, status: burst.answer.status }
+    const { person, lastMs, level } = strong()!
+    press = { from, nameMs: from === 'desk' ? nameMs.get(person.employee_id)! : null, ageMs: Date.now() - lastMs, level, status: person.status }
     // 選んだ人は基準以上なので、それより強い人も必ず机の上に数えられている
     if (onDesk.value.some(p => p.employee_id !== person.employee_id)) enter('confirm')
     else void start()
@@ -140,6 +140,7 @@ export function usePhoneTenko(deskMin: number, ready: () => boolean, onPick: (pe
     if (!got) return finish('offline', `${PHONE_OFFLINE_MESSAGE}。もう一度お試しください`)
     const person = got.get(phone.burst.answer.mac)
     if (person?.employee_id !== id) {
+      press!.status = undefined
       forget(id)
       return finish('gone', PHONE_GONE_MESSAGE)
     }

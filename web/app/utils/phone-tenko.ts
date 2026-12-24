@@ -107,7 +107,7 @@ export type PhoneAnswer = {
   value: string
   /** 値を替えた直後だけ、その前の値 (答えはどちらへのものか分からない) */
   prev_value: string | null
-  /** bit7 = 画面オン、bit0-6 = 電池 % */
+  /** 携帯の状態。★ 新しいアプリでは暗号化されているので、検算へ送るだけ。記録には検算の応答の `status` を使う */
   status: number
   nonce: string
   /** 署名。答えを出し始めるたびに変わるので、1 回の答え (約 8 秒) の見分けにも使う */
@@ -268,7 +268,8 @@ export type PhonePress = {
   /** 答えの古さ (ms) */
   ageMs: number
   level: number
-  status: number
+  /** 検算の応答の状態 (bit7 = 画面オン、bit0-6 = 電池 %)。応答に無い・検算を通らなかったら undefined */
+  status: number | undefined
 }
 
 /** 進んだ / 登録が無かった / 通信できなかった / 途中で弱くなり待ちに戻った / やめた */
@@ -276,7 +277,8 @@ export type PhonePressResult = 'ok' | 'gone' | 'offline' | 'weak' | 'closed'
 
 /** 進もうとしたとき 1 回に 1 行 */
 export function phonePressLogLine(result: PhonePressResult, { from, nameMs, ageMs, level, status }: PhonePress): string {
-  return `PC PHONE-TENKO result=${result} from=${from} name_s=${seconds(nameMs)} age_s=${seconds(ageMs)} rssi=${level} screen=${status & 0x80 ? 'on' : 'off'} battery=${status & 0x7F}`
+  const state = status === undefined ? 'screen=- battery=-' : `screen=${status & 0x80 ? 'on' : 'off'} battery=${status & 0x7F}`
+  return `PC PHONE-TENKO result=${result} from=${from} name_s=${seconds(nameMs)} age_s=${seconds(ageMs)} rssi=${level} ${state}`
 }
 
 /** 「探す」から選んで待った結果 */
