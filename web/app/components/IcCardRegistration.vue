@@ -293,6 +293,7 @@ onUnmounted(() => {
       <p class="mb-1 text-green-700 font-medium">携帯を登録しました</p>
       <p class="mb-3 text-xl font-bold text-gray-900">続けて、携帯を読み取り機にかざしてください</p>
       <p class="mb-3 text-sm text-gray-600">社員証として読めるかを確かめます。携帯の中の Suica なども一緒に見つけて、次から無視します。打刻は残りません</p>
+      <p data-testid="phone-check-no-nfc" class="mb-3 text-sm text-gray-600">NFC の無い携帯はかざせません。「確かめずに終える」を押してください (登録は済んでいます)</p>
       <p v-if="checking" data-testid="phone-check-busy" class="text-sm text-gray-500">確かめています。携帯はそのまま置いてください...</p>
       <p v-else-if="checkMessage" data-testid="phone-check-message" class="text-sm text-red-600">{{ checkMessage }}</p>
       <button

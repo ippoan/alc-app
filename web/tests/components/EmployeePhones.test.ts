@@ -45,12 +45,16 @@ describe('EmployeePhones', () => {
       { ...row('1'), ...at, status },
       { ...row('2'), ...at, status: { ...status, can_control: false, notifications: false, nfc: false, nearby: false } },
       { ...row('3'), status: null, status_at: null },
+      { ...row('4'), ...at, status: { ...status, nfc: null } },
     ])
     await mount()
-    const [ok, off, none] = w.findAll('[data-testid="phone-app-status"]').map(s => s.text())
+    const [ok, off, none, noNfc] = w.findAll('[data-testid="phone-app-status"]').map(s => s.text())
     expect(ok).toContain('アプリ 0.1.31・Android 11 (2026/12/24')
     expect(ok).toContain('サポートで操作できます')
     expect(ok).not.toContain('オフ')
+    expect(ok).not.toContain('NFC')
+    expect(noNfc).toContain('NFC の無い携帯です')
+    expect(noNfc).toContain('サポートで操作できます')
     for (const text of ['ユーザー補助がオフ', 'NFC がオフ', '「付近のデバイス」の許可なし', '通知がオフ']) expect(off).toContain(text)
     expect(none).toBe('アプリの状態はまだ届いていません')
   })

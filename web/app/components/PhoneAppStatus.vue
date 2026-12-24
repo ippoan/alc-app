@@ -14,6 +14,7 @@ const openedAt = computed(() => props.phone.status_at
   <span v-if="phone.status && openedAt" data-testid="phone-app-status" class="block text-xs text-gray-500">
     アプリ {{ phone.status.app }}・Android {{ phone.status.android }} ({{ openedAt }} に開いたとき)
     <span v-if="off.length === 0" class="block text-green-700">サポートで操作できます</span>
+    <span v-if="phone.status.nfc === null" class="block">NFC の無い携帯です (かざして点呼はできません)</span>
     <span v-for="item in off" :key="item" class="block text-amber-700">{{ item }}</span>
   </span>
   <span v-else data-testid="phone-app-status" class="block text-xs text-gray-400">アプリの状態はまだ届いていません</span>
