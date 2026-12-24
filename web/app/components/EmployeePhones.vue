@@ -56,6 +56,16 @@ async function remove(phone: ApiEmployeePhone) {
   }
 }
 
+/** オフのもの (直してもらうこと) だけを並べる */
+function offItems(s: NonNullable<ApiEmployeePhone['status']>): string[] {
+  return [
+    s.can_control ? null : 'ユーザー補助がオフ (サポートで操作できません)',
+    s.nfc === false ? 'NFC がオフ' : null,
+    s.nearby === false ? '「付近のデバイス」の許可なし' : null,
+    s.notifications ? null : '通知がオフ',
+  ].filter(item => item !== null)
+}
+
 const formatDate = (iso: string) => new Date(iso).toLocaleString('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 </script>
 
@@ -72,7 +82,14 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString('ja-JP', { year
         <p v-if="loaded && phones.length === 0" data-testid="employee-phones-empty" class="text-gray-500">まだありません</p>
         <ul class="divide-y divide-gray-100">
           <li v-for="p in phones" :key="p.id" data-testid="employee-phones-row" class="py-2 flex items-center justify-between gap-2">
-            <span>{{ p.label }}<span class="block text-xs text-gray-500">{{ formatDate(p.registered_at) }} に登録</span></span>
+            <span>{{ p.label }}<span class="block text-xs text-gray-500">{{ formatDate(p.registered_at) }} に登録</span>
+              <span v-if="p.status && p.status_at" data-testid="employee-phones-status" class="block text-xs text-gray-500">
+                アプリ {{ p.status.app }}・Android {{ p.status.android }} ({{ formatDate(p.status_at) }} に開いたとき)
+                <span v-if="offItems(p.status).length === 0" class="block text-green-700">サポートで操作できます</span>
+                <span v-for="item in offItems(p.status)" :key="item" class="block text-amber-700">{{ item }}</span>
+              </span>
+              <span v-else data-testid="employee-phones-status" class="block text-xs text-gray-400">アプリの状態はまだ届いていません</span>
+            </span>
             <span v-if="confirmingId === p.id" class="flex items-center gap-2 text-xs">
               この携帯の登録を消しますか？ 無視していた携帯の中の Suica なども、普通のカードに戻ります
               <button data-testid="employee-phones-delete-yes" class="px-2 py-1 bg-red-600 text-white rounded disabled:opacity-50" :disabled="deleting" @click="remove(p)">消す</button>

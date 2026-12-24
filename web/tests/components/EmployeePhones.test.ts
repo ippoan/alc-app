@@ -38,6 +38,23 @@ describe('EmployeePhones', () => {
     expect(w.emitted('close')).toHaveLength(1)
   })
 
+  it('★ アプリを開いたときの状態を出し、オフのものだけを並べる', async () => {
+    const status = { app: '0.1.31', android: '11', can_control: true, notifications: true, nfc: true, nearby: null }
+    const at = { status_at: '2026-12-24T01:00:00Z' }
+    api.listEmployeePhones.mockResolvedValue([
+      { ...row('1'), ...at, status },
+      { ...row('2'), ...at, status: { ...status, can_control: false, notifications: false, nfc: false, nearby: false } },
+      { ...row('3'), status: null, status_at: null },
+    ])
+    await mount()
+    const [ok, off, none] = w.findAll(id('-status')).map(s => s.text())
+    expect(ok).toContain('アプリ 0.1.31・Android 11 (2026/12/24')
+    expect(ok).toContain('サポートで操作できます')
+    expect(ok).not.toContain('オフ')
+    for (const text of ['ユーザー補助がオフ', 'NFC がオフ', '「付近のデバイス」の許可なし', '通知がオフ']) expect(off).toContain(text)
+    expect(none).toBe('アプリの状態はまだ届いていません')
+  })
+
   it('★ 1 台ずつ、1 回確かめてから消す', async () => {
     await mount()
     await click('-delete')

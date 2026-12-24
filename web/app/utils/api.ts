@@ -4262,6 +4262,18 @@ export interface ApiEmployeePhone {
   id: string
   label: string
   registered_at: string
+  /** アプリを開いたときに携帯が知らせた状態。まだ知らせていなければ null (自己申告なので、見せるだけ) */
+  status?: {
+    app: string
+    android: string
+    /** ユーザー補助がオン (サポートで管理者が操作できる) */
+    can_control: boolean
+    notifications: boolean
+    /** 無い機種・要らない Android では null */
+    nfc: boolean | null
+    nearby: boolean | null
+  } | null
+  status_at?: string | null
 }
 
 /** 登録の済んだ携帯だけが返る (QR を出しただけの行は出ない) */
