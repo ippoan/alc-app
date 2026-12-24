@@ -4327,6 +4327,8 @@ export interface PhoneTenkoPerson {
   nfc_id: string | null
   /** 携帯の見分けの印 (16 進 16 桁)。同じ携帯なら要求をまたいで同じ。携帯の ID ではない */
   handle: string
+  /** サーバーが開いた状態 (bit7 = 画面オン、bit0-6 = 電池 %)。記録にだけ使う。古いサーバーは返さない */
+  status?: number
 }
 
 /**

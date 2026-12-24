@@ -42,10 +42,10 @@ describe('携帯で点呼の口', () => {
 
   it('★ 値と検算は、管理者のログインが残っていても端末の鍵で送る', async () => {
     init('ADMIN', 'KIOSK')
-    fetchSpy.mockResolvedValueOnce(json({ now_ms: 1, values: [] })).mockResolvedValueOnce(json({ results: [{ index: 0 }] }))
+    fetchSpy.mockResolvedValueOnce(json({ now_ms: 1, values: [] })).mockResolvedValueOnce(json({ results: [{ index: 0, status: 90 }] }))
     expect(await getPhoneTenkoValues()).toEqual({ now_ms: 1, values: [] })
     const answers = [{ value: 'v', status: 1, nonce: 'n', mac: 'm' }]
-    expect(await verifyPhoneTenkoAnswers(answers)).toEqual([{ index: 0 }])
+    expect(await verifyPhoneTenkoAnswers(answers)).toEqual([{ index: 0, status: 90 }])
     expect(sent()[1]!.body).toEqual({ answers })
     fetchSpy.mockResolvedValueOnce(json({ results: [] }))
     await verifyPhoneTenkoAnswers(answers, 'CARD')
