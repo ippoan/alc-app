@@ -23,10 +23,11 @@ mockNuxtImport('useVeinSerial', () => () => vein)
 const phoneValue = vi.hoisted(() => ({ wanted: (() => false) as () => boolean }))
 mockNuxtImport('usePhoneNfcValue', () => (wanted: () => boolean) => { phoneValue.wanted = wanted })
 
-const api = vi.hoisted(() => ({ byNfc: vi.fn(), create: vi.fn(), lookup: vi.fn(), code: vi.fn(), verify: vi.fn() }))
+const api = vi.hoisted(() => ({ byNfc: vi.fn(), byCode: vi.fn(), create: vi.fn(), lookup: vi.fn(), code: vi.fn(), verify: vi.fn() }))
 vi.mock('~/utils/api', async importOriginal => ({
   ...await importOriginal<typeof import('~/utils/api')>(),
   getEmployeeByNfcId: api.byNfc,
+  getEmployeeByCode: api.byCode,
   createTimecardCard: api.create,
   lookupEmployeeByCard: api.lookup,
   createEmployeePhoneCode: api.code,
@@ -36,6 +37,7 @@ const credential = vi.hoisted(() => ({ canIssuePhoneCredential: vi.fn(() => true
 vi.mock('~/utils/phone-credential', () => credential)
 
 const NfcStub = { name: 'NfcStatus', props: { licenseOnly: Boolean, compact: Boolean }, emits: ['read'], template: '<div />' }
+const PickerStub = { name: 'EmployeeCodePicker', props: ['modelValue'], emits: ['pick', 'submit', 'update:modelValue'], template: '<div />' }
 const FaceStub = { name: 'FaceIdentityOption', props: ['employee', 'logContext', 'auto', 'failureHint'], emits: ['verified', 'back'], template: '<div data-testid="face" />' }
 
 // 従業員・番号はすべて合成値
@@ -47,7 +49,7 @@ type Wrapper = Awaited<ReturnType<typeof mountSuspended>>
 let wrapper: Wrapper
 
 async function mountIt(props = {}) {
-  wrapper = await mountSuspended(IcCardRegistration, { props, global: { stubs: { NfcStatus: NfcStub, FaceIdentityOption: FaceStub } } })
+  wrapper = await mountSuspended(IcCardRegistration, { props, global: { stubs: { NfcStatus: NfcStub, FaceIdentityOption: FaceStub, EmployeeCodePicker: PickerStub } } })
 }
 async function readNfc(id: string, cardType?: string) {
   wrapper.findComponent(NfcStub).vm.$emit('read', id, undefined, 'bridge', cardType)
@@ -80,6 +82,8 @@ describe('IcCardRegistration', () => {
   it('★ 免許証 → 顔認証 → USB で読んだカードを、確かめた本人に登録する', async () => {
     await mountIt()
     expect(wrapper.findComponent(NfcStub).props('licenseOnly')).toBe(true)
+    // 社員番号で始められるのは携帯だけ
+    expect(wrapper.findComponent(PickerStub).exists()).toBe(false)
     await readNfc(LICENSE, 'driver_license')
     expect(api.byNfc).toHaveBeenCalledWith(LICENSE, 'default')
     const face = wrapper.findComponent(FaceStub)
@@ -258,6 +262,55 @@ describe('IcCardRegistration (携帯)', () => {
     expect(credential.issuePhoneCredential).toHaveBeenCalledWith('CODE', expect.any(AbortSignal))
     expect(wrapper.find('[data-testid="ic-card-done"]').text()).toContain('携帯を登録しました')
     expect(wrapper.text()).not.toContain('CODE')
+  })
+
+  it('★ 今の社員証 (USB・NFC ブリッジ) か社員番号でも始められる。顔認証が済むまでは、携帯へ進まない', async () => {
+    const picker = () => wrapper.findComponent(PickerStub).vm
+    api.lookup.mockReset().mockResolvedValue(EMP)
+    api.byCode.mockReset().mockResolvedValue(EMP)
+    const ways: [() => unknown, typeof api.lookup, unknown[]][] = [
+      [() => tapUsb(), api.lookup, [CARD, 'default']],
+      [() => readNfc(CARD, 'other'), api.lookup, [CARD, 'default']],
+      [() => picker().$emit('submit', '1234'), api.byCode, ['1234']],
+      [() => picker().$emit('pick', { ...EMP, code: '5678' }), api.byCode, ['5678']],
+    ]
+    for (const [begin, called, args] of ways) {
+      await mountIt({ kind: 'phone' })
+      expect(wrapper.findComponent(NfcStub).props('licenseOnly')).toBe(false)
+      await begin()
+      await flushPromises()
+      expect(called).toHaveBeenLastCalledWith(...args)
+      expect(wrapper.findComponent(FaceStub).props('employee')).toEqual(EMP)
+      expect(start().exists()).toBe(false)
+      wrapper.findComponent(FaceStub).vm.$emit('verified', { verified: true, similarity: 0.9 })
+      await flushPromises()
+      await press()
+      expect(api.code).toHaveBeenLastCalledWith('emp-1')
+      wrapper.unmount()
+    }
+    expect(api.create).not.toHaveBeenCalled()
+    await mountIt({ kind: 'phone' })
+  })
+
+  it('★ 顔が承認されていない人・見つからない人は、社員番号でも社員証でも進めない', async () => {
+    await mountIt({ kind: 'phone' })
+    const submit = async () => {
+      wrapper.findComponent(PickerStub).vm.$emit('submit', '1234')
+      await flushPromises()
+    }
+    for (const status of ['pending', 'rejected', 'none']) {
+      api.byCode.mockReset().mockResolvedValue({ ...EMP, face_approval_status: status })
+      await submit()
+      expect(errorText(), status).toContain('顔が登録・承認されてから')
+      expect(has('face'), status).toBe(false)
+    }
+    api.byCode.mockRejectedValue(httpError(404))
+    await submit()
+    expect(errorText()).toContain('1234')
+    api.lookup.mockReset().mockRejectedValue(httpError(404))
+    await tapUsb()
+    expect(errorText()).toContain('このカードは登録されていません')
+    expect(has('face')).toBe(false)
   })
 
   it('★ 携帯の段でカードをかざしても、カードを登録しない', async () => {

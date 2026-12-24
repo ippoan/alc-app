@@ -85,7 +85,7 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString('ja-JP', { year
         </ul>
       </section>
 
-      <p data-testid="employee-phones-guide" class="text-gray-600">登録は、本人がキオスクのメニュー「携帯の登録」からします (免許証 → 顔認証 → 携帯)</p>
+      <p data-testid="employee-phones-guide" class="text-gray-600">登録は、本人がキオスクのメニュー「携帯の登録」からします (免許証・社員証・社員番号のどれか → 顔認証 → 携帯)</p>
 
       <p v-if="notice" data-testid="employee-phones-notice" class="text-green-700">{{ notice }}</p>
       <p v-if="error" data-testid="employee-phones-error" class="text-red-600">{{ error }}</p>
