@@ -6,6 +6,10 @@ compatibility_date = "2025-01-01"
 # deploy が落ちる (CI 実測)。
 account_id = "24b45709d060d957340180e995f0d373"
 
+# 公開の入口は custom domain だけ (workers.dev は WAF が効かないので開けない)。
+workers_dev = false
+preview_urls = false
+
 # Workers Logs を有効化 (console.log を永続化し dashboard / cf_logging MCP からクエリ可能にする)
 [observability]
 enabled = true

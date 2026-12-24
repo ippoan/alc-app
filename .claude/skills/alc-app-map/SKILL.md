@@ -126,7 +126,7 @@ description: yhonda-ohishi-alc/alc-app (業務用アルコールチェッカー�
   `wrangler deploy`)。**単一環境** (staging / 本番の分割なし) — `cf-alc-signaling/**` を変える PR が
   main に入った時点 (push) で本番に deploy される。PR では typecheck と test だけ。
   手動 fallback: `cd cf-alc-signaling && wrangler deploy`
-  - URL: https://alc-signaling.ippoan.org (custom domain) / alc-signaling.m-tama-ramu.workers.dev
+  - URL: https://alc-signaling.ippoan.org (custom domain だけ。workers.dev は閉じている)
   - シークレット不要 (STUN P2P のみ。TURN は後日対応予定)。JWT 検証用 (cam-room の admin 接続 /
     dev端末の区別の `?token=`) に AUTH_WORKER service binding + INTERNAL_SHARED_SECRET
     (既存 Secrets Store 共有) を持つ
