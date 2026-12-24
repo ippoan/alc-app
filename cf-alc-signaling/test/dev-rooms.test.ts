@@ -224,15 +224,15 @@ describe("dev の device が入った部屋", () => {
     expect(seenRoomIds(lateProd)).not.toContain(roomId);
     expect((lateDev.all[0] as { rooms: string[] }).rooms).toContain(roomId);
 
-    // /test-call* の 3 本 (テスト着信は届くが、dev の部屋 id は混ざらない)
-    for (const path of ["/test-call-all", "/test-call-all-with-fcm", "/test-call/w-prod-2"]) {
+    // /test-call* の 2 本 (テスト着信は届くが、dev の部屋 id は混ざらない)
+    for (const path of ["/test-call-all", "/test-call/w-prod-2"]) {
       const res = await SELF.fetch(`${BASE}${path}`, { method: "POST" });
       expect(res.status).toBe(200);
       await res.text();
     }
     await sleep(50);
     const testCalls = seenRoomIds(prodWatcher).filter((id) => id.startsWith("test-call-"));
-    expect(testCalls.length).toBe(3);
+    expect(testCalls.length).toBe(2);
     expect(seenRoomIds(prodWatcher)).not.toContain(roomId);
     expect(seenRoomIds(lateProd)).not.toContain(roomId);
 
@@ -259,7 +259,7 @@ describe("dev の device が入った部屋", () => {
     const prodBefore = prodWatcher.all.length;
     const devBefore = devWatcher.all.length;
 
-    for (const path of ["/test-call-all", "/test-call-all-with-fcm", "/test-call/w-tc-dev", "/test-call/w-tc-prod"]) {
+    for (const path of ["/test-call-all", "/test-call/w-tc-dev", "/test-call/w-tc-prod"]) {
       const res = await SELF.fetch(`${BASE}${path}`, { method: "POST" });
       expect(res.status).toBe(200);
       await res.text();
@@ -268,8 +268,8 @@ describe("dev の device が入った部屋", () => {
 
     const prodCalls = prodWatcher.all.slice(prodBefore) as Array<{ type: string; rooms: string[] }>;
     const devCalls = devWatcher.all.slice(devBefore) as Array<{ type: string; rooms: string[] }>;
-    expect(prodCalls.length).toBe(3);
-    expect(devCalls.length).toBe(3);
+    expect(prodCalls.length).toBe(2);
+    expect(devCalls.length).toBe(2);
     for (const call of devCalls) {
       expect(call.rooms.some((id) => id.startsWith("test-call-"))).toBe(true);
       expect(call.rooms).toContain(devRoom);
@@ -280,6 +280,17 @@ describe("dev の device が入った部屋", () => {
       expect(call.rooms).toContain(prodRoom);
       expect(call.rooms).not.toContain(devRoom);
     }
+  });
+
+  it("外した /test-call-all-with-fcm は 404 で、誰にも着信を送らない", async () => {
+    const watcher = (await watch("w-removed")).q!;
+    await sleep(50);
+    const before = watcher.all.length;
+    const res = await SELF.fetch(`${BASE}/test-call-all-with-fcm`, { method: "POST" });
+    expect(res.status).toBe(404);
+    await res.text();
+    await sleep(50);
+    expect(watcher.all.length).toBe(before);
   });
 
   it("device が抜けると dev の購読者の一覧から消える", async () => {

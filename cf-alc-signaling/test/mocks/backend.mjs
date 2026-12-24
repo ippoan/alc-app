@@ -23,7 +23,7 @@ export default {
       fcmCalls = [];
       return new Response(null, { status: 204 });
     }
-    // 他の口 (test-fcm-all-exclude 等) は body を読み捨てて空の応答を返す
+    // 他の口 は body を読み捨てて空の応答を返す
     await request.arrayBuffer();
     return Response.json({});
   },

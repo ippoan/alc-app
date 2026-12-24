@@ -453,34 +453,6 @@ async function testCallAll() {
   }
 }
 
-// 一斉テスト (WebSocket + FCM fallback)
-const testingAllWithFcm = ref(false)
-const testAllWithFcmResults = ref<{ device_id: string; sent: boolean; blocked: boolean; via: string; reason: string }[]>([])
-
-async function testCallAllWithFcm() {
-  if (!signalingUrl) {
-    error.value = 'シグナリングURLが設定されていません'
-    return
-  }
-  testingAllWithFcm.value = true
-  testAllWithFcmResults.value = []
-  try {
-    const url = signalingUrl.replace(/\/$/, '')
-    const res = await fetch(`${url}/test-call-all-with-fcm`, { method: 'POST' })
-    if (res.ok) {
-      const data = await res.json() as { ok: boolean; results: typeof testAllWithFcmResults.value }
-      testAllWithFcmResults.value = data.results
-      setTimeout(() => { testAllWithFcmResults.value = [] }, 8000)
-    } else {
-      error.value = '一斉テスト(FCM)の送信に失敗しました'
-    }
-  } catch {
-    error.value = '一斉テスト(FCM)の送信に失敗しました'
-  } finally {
-    testingAllWithFcm.value = false
-  }
-}
-
 async function testCall(deviceId: string) {
   if (!signalingUrl) {
     error.value = 'シグナリングURLが設定されていません'
@@ -943,16 +915,6 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
           <span class="text-[10px] text-gray-400">WS接続中のみ</span>
           <button
             class="px-3 py-1 text-xs rounded"
-            :class="testingAllWithFcm
-              ? 'bg-yellow-100 text-yellow-700'
-              : 'bg-teal-500 text-white hover:bg-teal-600'"
-            :disabled="testingAllWithFcm"
-            @click="testCallAllWithFcm"
-          >
-            {{ testingAllWithFcm ? '送信中...' : '一斉テスト(FCM fallback)' }}
-          </button>
-          <button
-            class="px-3 py-1 text-xs rounded"
             :class="fcmTestingAll
               ? 'bg-yellow-100 text-yellow-700'
               : 'bg-purple-500 text-white hover:bg-purple-600'"
@@ -1000,20 +962,6 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
           >
             {{ devices.find(d => d.id === r.device_id)?.device_name || r.device_id.slice(0, 8) }}:
             {{ r.sent ? '送信済' : r.reason || '失敗' }}
-          </span>
-        </div>
-      </div>
-      <!-- 一斉テスト(FCM fallback)結果 -->
-      <div v-if="testAllWithFcmResults.length > 0" class="px-4 py-2 bg-teal-50 border-b">
-        <p class="text-xs font-medium text-teal-600 mb-1">一斉テスト(FCM fallback)結果</p>
-        <div class="flex flex-wrap gap-2">
-          <span
-            v-for="r in testAllWithFcmResults" :key="r.device_id"
-            class="inline-flex items-center px-2 py-0.5 rounded text-xs"
-            :class="r.sent ? (r.via === 'FCM' ? 'bg-purple-100 text-purple-700' : 'bg-green-100 text-green-700') : r.blocked ? 'bg-yellow-100 text-yellow-700' : 'bg-gray-100 text-gray-500'"
-          >
-            {{ devices.find(d => d.id === r.device_id)?.device_name || r.device_id.slice(0, 8) }}:
-            {{ r.sent ? `${r.via}で送信済` : r.reason || '失敗' }}
           </span>
         </div>
       </div>

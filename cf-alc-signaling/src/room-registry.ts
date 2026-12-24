@@ -284,69 +284,6 @@ export class RoomRegistry extends DurableObject<Env> {
       });
     }
 
-    // POST /test-call-all-with-fcm → WebSocket + FCM fallback (実際の着信と同じ経路)
-    if (request.method === 'POST' && url.pathname === '/test-call-all-with-fcm') {
-      const messageFor = await this.testCallMessages();
-
-      const results: { device_id: string; sent: boolean; blocked: boolean; via: string; reason: string }[] = [];
-      let wsSent = 0;
-
-      // 1) WebSocket で送信
-      const deviceSockets = new Map<string, WebSocket[]>();
-      for (const ws of this.ctx.getWebSockets()) {
-        const deviceId = this.getDeviceId(ws);
-        if (!deviceId) continue;
-        const arr = deviceSockets.get(deviceId) || [];
-        arr.push(ws);
-        deviceSockets.set(deviceId, arr);
-      }
-
-      for (const [deviceId, sockets] of deviceSockets) {
-        const shouldSend = await this.shouldNotify(sockets[0]);
-        if (shouldSend) {
-          let sent = false;
-          for (const s of sockets) {
-            try { s.send(messageFor(s)); sent = true; } catch { /* ignore closed */ }
-          }
-          if (sent) {
-            wsSent++;
-            results.push({ device_id: deviceId, sent: true, blocked: false, via: 'WebSocket', reason: '' });
-          }
-        } else {
-          const reason = await this.getBlockReason(sockets[0]);
-          results.push({ device_id: deviceId, sent: false, blocked: true, via: '', reason });
-        }
-      }
-
-      // 2) FCM: 全デバイスに送信 (Android側dedupで重複排除)
-      let fcmResult: { sent?: number; errors?: number; results?: { device_id: string; device_name: string; success: boolean; error?: string }[] } = {};
-      if (this.env.ALC_DEVICES) {
-        try {
-          const res = await this.devicesPost('test-fcm-all-exclude', { exclude_device_ids: [] });
-          if (res.ok) {
-            fcmResult = await res.json() as typeof fcmResult;
-            for (const r of fcmResult.results || []) {
-              results.push({
-                device_id: r.device_id,
-                sent: r.success,
-                blocked: false,
-                via: 'FCM',
-                reason: r.error || '',
-              });
-            }
-          }
-        } catch (e) {
-          console.log('FCM fallback test failed:', e);
-        }
-      }
-
-      const fcmSent = fcmResult.sent || 0;
-      console.log(`Test call all with FCM: WS=${wsSent}, FCM=${fcmSent}, blocked=${results.filter(r => r.blocked).length}`);
-      return new Response(JSON.stringify({ ok: true, results }), {
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-
     // POST /test-call/:deviceId → send test call respecting schedule (verifies settings work correctly)
     const testCallMatch = url.pathname.match(/^\/test-call\/([^/]+)$/);
     if (request.method === 'POST' && testCallMatch) {

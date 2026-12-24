@@ -6,6 +6,10 @@ compatibility_date = "2025-01-01"
 # deploy が落ちる (CI 実測)。
 account_id = "24b45709d060d957340180e995f0d373"
 
+# 公開の入口は custom domain だけ (workers.dev は WAF が効かないので開けない)。
+workers_dev = false
+preview_urls = false
+
 # Workers Logs を有効化 (console.log を永続化し dashboard / cf_logging MCP からクエリ可能にする)
 [observability]
 enabled = true
@@ -24,7 +28,7 @@ custom_domain = true
 binding = "AUTH_WORKER"
 service = "auth-worker"
 
-# 着信の FCM (`/api/devices/fcm-notify-call`・`test-fcm-all-exclude`) の送り先。rust-alc-api の Cloud Run を URL で
+# 着信の FCM (`/api/devices/fcm-notify-call`) の送り先。rust-alc-api の Cloud Run を URL で
 # 呼んでいたのを、口の移った alc-devices-worker への Service Binding に替えた (Refs ippoan/rust-alc-api#680)。
 [[services]]
 binding = "ALC_DEVICES"

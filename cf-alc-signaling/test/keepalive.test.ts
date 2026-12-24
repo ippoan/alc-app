@@ -39,7 +39,7 @@ const rooms = [
   {
     name: "CameraSignalingRoom (/cam-room)",
     ns: () => env.CAMERA_SIGNALING_ROOM,
-    path: (room: string) => `/cam-room/${room}?role=device&proto=2`,
+    path: (room: string) => `/cam-room/${room}?role=device&proto=2&token=cam-host-token`,
   },
   {
     name: "SignalingRoom (/room)",
