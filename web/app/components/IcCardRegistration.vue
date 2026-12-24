@@ -4,7 +4,10 @@
  * ログインなしでキオスクから登録する。
  *
  * **免許証をかざす → 顔認証 (1:1) → IC カードをかざす (携帯は Chrome から社員アプリへ渡す) → 登録** の順。登録先は免許証と顔で確かめた本人だけで、
- * 人を選ぶ欄は無い (別の人に付けられない)。社員番号での特定・指静脈・顔認証の省略も用意しない。
+ * 人を選ぶ欄は無い (別の人に付けられない)。指静脈・顔認証の省略は用意しない。
+ *
+ * **携帯だけは、免許証の代わりに登録済みの IC カード (今の社員証) か社員番号でも始められる** (ユーザーの決定 2026-12-24。
+ * 免許証を持たない人・手元に無い人のため)。どれで始めても、承認済みの顔での顔認証は必ず通す。IC カードの登録は免許証だけ
  *
  * IC カードの受け口は 2 つ: USB の機体の `EVT TIMECARD` (`useUsbHub().nfc`) と、NFC ブリッジの素の読み取り (`NfcStatus`)。
  * この画面を出している間は、かざしたカードを打刻にしない (`pages/index.vue` が `useHubTimecardPunch` を止める)。
@@ -15,9 +18,9 @@
  * 登録できたら、携帯に聞ける読み取り機の端末では、その場でかざして確かめる (`usePhoneRegisterCheck`)
  */
 import type { ApiEmployee, FaceAuthResult, NfcReadEvent, NfcReadSource } from '~/types'
-import { createEmployeePhoneCode, createTimecardCard, getEmployeeByNfcId, lookupEmployeeByCard } from '~/utils/api'
+import { createEmployeePhoneCode, createTimecardCard, getEmployeeByCode, getEmployeeByNfcId, lookupEmployeeByCard } from '~/utils/api'
 import { checkFaceApproval } from '~/utils/face-approval'
-import { employeeLookupFailureMessage, employeeNotFoundByNfc, failureStatus } from '~/utils/employee-lookup-messages'
+import { employeeLookupFailureMessage, employeeNotFoundByCode, employeeNotFoundByNfc, failureStatus } from '~/utils/employee-lookup-messages'
 import { useStepLog } from '~/utils/page-log'
 import { canIssuePhoneCredential, issuePhoneCredential } from '~/utils/phone-credential'
 import { hasHceCap } from '~/utils/device-line'
@@ -41,6 +44,8 @@ const step = ref<'license' | 'face' | 'card' | 'check' | 'done'>('license')
 useStepLog(props.kind === 'phone' ? 'phone_register' : 'card_register', step)
 
 const employee = ref<ApiEmployee | null>(null)
+/** 打った社員番号 (携帯だけ) */
+const code = ref('')
 const busy = ref(false)
 const error = ref<string | null>(null)
 /** 登録済みだった (このカードは前からこの人のもの) */
@@ -55,21 +60,35 @@ function reset(message: string | null = null) {
   clearTimeout(cardTimer)
   step.value = 'license'
   employee.value = null
+  code.value = ''
   alreadyMine.value = false
   checked.value = null
   error.value = message
 }
 
 async function onLicenseStepRead(nfcId: string, _expiry?: Date, _source?: NfcReadSource, cardType?: NfcReadEvent['card_type']) {
+  if (cardType === 'driver_license') return identify(() => getEmployeeByNfcId(nfcId, 'default'), employeeNotFoundByNfc(nfcId))
+  if (props.kind === 'phone') return identifyByCard(nfcId)
+  if (!busy.value) error.value = '先に運転免許証をタッチしてください'
+}
+
+/** 携帯だけ: 登録済みの IC カード (今の社員証) で始める */
+function identifyByCard(cardId: string) {
+  return identify(() => lookupEmployeeByCard(cardId, 'default'), 'このカードは登録されていません。免許証をタッチするか、社員番号を入力してください')
+}
+
+/** 携帯だけ: 社員番号で始める */
+function identifyByCode(typed: string) {
+  return identify(() => getEmployeeByCode(typed), employeeNotFoundByCode(typed))
+}
+
+/** 人を決めて、顔認証へ進む (顔が承認済みの人だけ) */
+async function identify(find: () => Promise<ApiEmployee>, notFound: string) {
   if (busy.value) return
-  if (cardType !== 'driver_license') {
-    error.value = '先に運転免許証をタッチしてください'
-    return
-  }
   busy.value = true
   error.value = null
   try {
-    const found = await getEmployeeByNfcId(nfcId, 'default')
+    const found = await find()
     const approval = checkFaceApproval(found)
     if (approval.kind === 'require_face') {
       employee.value = found
@@ -80,7 +99,7 @@ async function onLicenseStepRead(nfcId: string, _expiry?: Date, _source?: NfcRea
     }
   }
   catch (e) {
-    error.value = employeeLookupFailureMessage(e, employeeNotFoundByNfc(nfcId))
+    error.value = employeeLookupFailureMessage(e, notFound)
   }
   finally {
     busy.value = false
@@ -94,7 +113,7 @@ function onFaceVerified(_result: FaceAuthResult) {
 }
 
 function waitForTouch() {
-  cardTimer = setTimeout(() => reset('時間が過ぎたので最初に戻りました。もう一度、免許証からやり直してください'), CARD_WAIT_MS)
+  cardTimer = setTimeout(() => reset(`時間が過ぎたので最初に戻りました。もう一度、${props.kind === 'phone' ? '最初' : '免許証'}からやり直してください`), CARD_WAIT_MS)
 }
 
 // --- 携帯 ---
@@ -205,7 +224,9 @@ function onCardStepRead(id: string, _expiry?: Date, _source?: NfcReadSource, car
 const offCard = useUsbHub().nfc.onEvent((name, args) => {
   if (name !== 'TIMECARD') return
   const cardId = cardEventLookupId(name, args)
-  if (cardId) void registerCard(cardId)
+  if (!cardId) return
+  if (props.kind === 'phone' && step.value === 'license') void identifyByCard(cardId)
+  else void registerCard(cardId)
 })
 onUnmounted(() => {
   offCard()
@@ -220,10 +241,11 @@ onUnmounted(() => {
     <h2 class="text-lg font-semibold text-gray-700 mb-2">{{ kind === 'phone' ? '携帯の登録' : 'ICカードの登録' }}</h2>
     <p v-if="employee" data-testid="ic-card-name" class="text-lg font-bold text-gray-900 mb-2">{{ employee.name }}さん</p>
 
-    <!-- 1: 免許証 -->
+    <!-- 1: 免許証 (携帯は、社員証か社員番号でもよい) -->
     <div v-if="step === 'license'" data-testid="ic-card-license">
-      <p class="mb-3 text-gray-700">運転免許証をタッチしてください。次に顔認証をします</p>
-      <NfcStatus license-only compact @read="onLicenseStepRead" />
+      <p class="mb-3 text-gray-700">{{ kind === 'phone' ? '運転免許証か社員証をタッチするか、社員番号を入力してください' : '運転免許証をタッチしてください' }}。次に顔認証をします</p>
+      <NfcStatus :license-only="kind !== 'phone'" compact @read="onLicenseStepRead" />
+      <EmployeeCodePicker v-if="kind === 'phone'" v-model="code" class="mt-3" @pick="identifyByCode($event.code!)" @submit="identifyByCode" />
       <p v-if="busy" class="mt-3 text-sm text-gray-500">確認中...</p>
     </div>
 

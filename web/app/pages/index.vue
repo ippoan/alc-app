@@ -220,7 +220,7 @@ const INSPECTION_TAB: SubTabDef = { key: 'inspection', label: '点検' }
 
 // IC カードの登録 (免許証 → 顔認証 → カードをかざす)。どの端末にもハンバーガーへ出す。選んでもハンバーガーに留まる
 const CARD_REGISTER_TAB: SubTabDef = { key: 'card_register', label: 'ICカードの登録' }
-// 携帯の登録 (免許証 → 顔認証 → Chrome から社員アプリへ。携帯をかざして点呼。Refs ippoan/alc-app#1250)
+// 携帯の登録 (免許証・社員証・社員番号のどれか → 顔認証 → Chrome から社員アプリへ。携帯をかざして点呼。Refs ippoan/alc-app#1250)
 const PHONE_REGISTER_TAB: SubTabDef = { key: 'phone_register', label: '携帯の登録' }
 
 // 指静脈の道具 (登録・診断・未承認の承認) は席の画面と共通の表 (`menu-items.ts`) から、組に分けて出す。
