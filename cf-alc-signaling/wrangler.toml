@@ -24,7 +24,7 @@ custom_domain = true
 binding = "AUTH_WORKER"
 service = "auth-worker"
 
-# 着信の FCM (`/api/devices/fcm-notify-call`・`test-fcm-all-exclude`) の送り先。rust-alc-api の Cloud Run を URL で
+# 着信の FCM (`/api/devices/fcm-notify-call`) の送り先。rust-alc-api の Cloud Run を URL で
 # 呼んでいたのを、口の移った alc-devices-worker への Service Binding に替えた (Refs ippoan/rust-alc-api#680)。
 [[services]]
 binding = "ALC_DEVICES"

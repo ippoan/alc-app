@@ -42,7 +42,9 @@ async function connect(path: string): Promise<{ res: Response; q: Queue | null }
   return { res, q: { ws, all } };
 }
 
-const camDevice = (room: string, query = "&proto=2") => connect(`/cam-room/${room}?role=device${query}`);
+/** 拠点 PC の拡張として入る。query に token が無ければ cam-host の鍵を付ける (鍵は必須) */
+const camDevice = (room: string, query = "&proto=2") =>
+  connect(`/cam-room/${room}?role=device${query}${query.includes("token=") ? "" : "&token=cam-host-token"}`);
 /** 偽の auth-worker のカメラの一覧に、そのテナントのカメラとして部屋を足す (見る側はテナントのカメラの部屋にしか入れない) */
 async function addCamera(room: string, tenant = "tenant-1"): Promise<void> {
   await env.AUTH_WORKER.fetch("https://auth-worker.test/__test/cameras", {
@@ -144,15 +146,15 @@ describe("cam-room device の鍵", () => {
     expect(decideCamDeviceAuth(null)).toBe(401);
   });
 
-  it("token 無しは移行期間の間だけ通す (フラグを true にすると 401)", () => {
-    expect(CAM_DEVICE_TOKEN_REQUIRED).toBe(false);
-    expect(decideCamDeviceWithoutToken()).toBe(101);
-    expect(decideCamDeviceWithoutToken(true)).toBe(401);
+  it("token 無しは 401 (フラグを false にすると通る)", () => {
+    expect(CAM_DEVICE_TOKEN_REQUIRED).toBe(true);
+    expect(decideCamDeviceWithoutToken()).toBe(401);
+    expect(decideCamDeviceWithoutToken(false)).toBe(101);
   });
 
-  it("WS ハンドシェイク: cam-host の鍵と token 無しは入れ、他の鍵は 403・不正は 401", async () => {
+  it("WS ハンドシェイク: cam-host の鍵だけ入れ、他の鍵は 403・token 無しと不正は 401", async () => {
     expect((await camDevice(newRoom("cam-dev-ok"), "&proto=2&token=cam-host-token")).res.status).toBe(101);
-    expect((await camDevice(newRoom("cam-dev-none"))).res.status).toBe(101);
+    expect((await connect(`/cam-room/${newRoom("cam-dev-none")}?role=device&proto=2`)).res.status).toBe(401);
     expect((await camDevice(newRoom("cam-dev-kiosk"), "&token=kiosk-token")).res.status).toBe(403);
     expect((await camDevice(newRoom("cam-dev-admin"), "&token=prod-token")).res.status).toBe(403);
     expect((await camDevice(newRoom("cam-dev-bad"), "&token=nope")).res.status).toBe(401);
@@ -349,16 +351,6 @@ describe("cam-room 配信担当の順位 (?rank=)", () => {
     expect(att).toMatchObject({ proto: 2, rank: 2, sub: "alarm:fp-1" });
     expect(typeof att.joinedAt).toBe("number");
 
-    // token 無し (移行期間) は sub を持たない。client のヘッダも信じない
-    const room2 = newRoom("cam-rank-att-none");
-    const res2 = await SELF.fetch(`${BASE}/cam-room/${room2}?role=device&proto=2&rank=1`, {
-      headers: { Upgrade: "websocket", "X-Alc-Signaling-Device-Sub": "alarm:forged" },
-    });
-    opened.push(res2.webSocket!);
-    res2.webSocket!.accept();
-    const [att2] = await deviceAttachments(room2);
-    expect(att2.sub).toBeUndefined();
-    expect(att2.rank).toBe(1);
   });
 
   it("同位・下位は一度受け入れて 4011 で閉じ、配信中の device と見る人には何も起きない", async () => {
@@ -714,7 +706,7 @@ describe("cam-room のログ (#830)", () => {
         `[cam-room] kick_viewer room=${tail6(room)} role=admin proto=1 code=4009 admins=1 devices=1 reason=v1_device_single_viewer`,
       ]);
       expect(log.lines(room, "join").at(-1)).toBe(
-        `[cam-room] join room=${tail6(room)} role=device proto=1 admins=1 devices=1`,
+        `[cam-room] join room=${tail6(room)} role=device proto=1 admins=1 devices=1 sub=m:fp-1`,
       );
     } finally {
       log.restore();

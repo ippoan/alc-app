@@ -31,7 +31,7 @@ export interface Env {
   ROOM_REGISTRY: DurableObjectNamespace;
   CAMERA_SIGNALING_ROOM: DurableObjectNamespace;
   /**
-   * alc-devices-worker への Service Binding (着信の FCM `fcm-notify-call`・試し送り `test-fcm-all-exclude`)。
+   * alc-devices-worker への Service Binding (着信の FCM `fcm-notify-call`)。
    * 以前は rust-alc-api の Cloud Run を URL で直接呼んでいたが、口は alc-devices-worker へ移った (Refs ippoan/rust-alc-api#680)。
    * 無い env では FCM を送らない。`X-Internal-Secret` には INTERNAL_SHARED_SECRET を載せる (新しい secret は作らない)
    */
@@ -228,20 +228,6 @@ export default {
       });
     }
 
-    // POST /test-call-all-with-fcm → WebSocket + FCM fallback test
-    if (request.method === 'POST' && url.pathname === '/test-call-all-with-fcm') {
-      const id = env.ROOM_REGISTRY.idFromName('registry');
-      const stub = env.ROOM_REGISTRY.get(id);
-      const res = await stub.fetch('https://registry/test-call-all-with-fcm', { method: 'POST' });
-      return new Response(res.body, {
-        status: res.status,
-        headers: {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
-        },
-      });
-    }
-
     // POST /test-call-all → send test call to all connected devices
     if (request.method === 'POST' && url.pathname === '/test-call-all') {
       const id = env.ROOM_REGISTRY.idFromName('registry');
@@ -340,8 +326,8 @@ export default {
 
       // admin (ブラウザ) は JWT の role が CAM_ADMIN_ROLES のどれかを要求する。拠点 PC の鍵 (device-cam-host) は
       // その拠点 PC の担当カメラの部屋に限って admin (見る側) にも入れる。
-      // device (拠点 PC の拡張) は token を付けて来たら role=device-cam-host を要求し、
-      // token 無しは CAM_DEVICE_TOKEN_REQUIRED が false の間 (拡張の入れ替えまで) だけ通す。
+      // device (拠点 PC の拡張) は role=device-cam-host の token を要求する
+      // (token 無しは CAM_DEVICE_TOKEN_REQUIRED が true なので 401)。
       const token = url.searchParams.get('token');
       let deviceSub: string | undefined;
       if (role === 'admin' && !token) {

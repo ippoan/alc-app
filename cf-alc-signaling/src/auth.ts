@@ -111,11 +111,10 @@ export function decideDevDevice(result: IntrospectResult | null | undefined): 40
 export const CAM_DEVICE_ROLE = "device-cam-host";
 
 /**
- * cam-room の device に token を必須にするか。拠点の拡張を token 付きの版へ入れ替え終えるまでは
- * false (token 無しの device も通す)。入れ替え後に true にするだけで必須化できる。
- * token を付けて来た device は false の間も検証する (落ちたら 401/403)。
+ * cam-room の device に token を必須にするか。拠点の拡張は token 付きの版へ入れ替え済みなので true。
+ * token 無しの device は 401。付けて来た device は検証する (落ちたら 401/403)。
  */
-export const CAM_DEVICE_TOKEN_REQUIRED: boolean = false;
+export const CAM_DEVICE_TOKEN_REQUIRED: boolean = true;
 
 /** token を付けずに来た cam-room の device の可否 (純粋関数。既定は `CAM_DEVICE_TOKEN_REQUIRED`)。 */
 export function decideCamDeviceWithoutToken(required: boolean = CAM_DEVICE_TOKEN_REQUIRED): 401 | 101 {
