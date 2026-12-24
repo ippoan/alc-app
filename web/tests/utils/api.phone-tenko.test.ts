@@ -1,7 +1,7 @@
 // 「携帯で点呼」の口 (Refs ippoan/alc-app#1237): どの鍵で・どの道を通るか。値はすべて合成値
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  claimEmployeePhone, createEmployeePhoneCode, deleteEmployeePhone, getPhoneTenkoValues, initApi, listEmployeePhones, verifyPhoneTenkoAnswers,
+  claimEmployeePhone, createEmployeePhoneCode, deleteEmployeePhone, getPhoneTenkoValues, initApi, listAllEmployeePhones, listEmployeePhones, verifyPhoneTenkoAnswers,
 } from '~/utils/api'
 
 const fetchSpy = vi.fn()
@@ -31,6 +31,13 @@ describe('携帯で点呼の口', () => {
       { url: '/api/proxy/employee-phones/register-codes', method: 'POST', auth: 'Bearer ADMIN', body: { employee_id: 'e1' } },
       { url: '/api/proxy/employee-phones/p1', method: 'DELETE', auth: 'Bearer ADMIN' },
     ])
+  })
+
+  it('★ 全員分の一覧は、運行管理者席の鍵で読める。キオスクの鍵には倒れない', async () => {
+    initApi('https://api.test', () => null, () => 't1', async () => {}, async () => 'KIOSK', async () => 'SEAT')
+    fetchSpy.mockResolvedValueOnce(json([]))
+    expect(await listAllEmployeePhones()).toEqual([])
+    expect(sent()).toMatchObject([{ url: '/api/proxy/employee-phones/overview', method: 'GET', auth: 'Bearer SEAT' }])
   })
 
   it('★ 値と検算は、管理者のログインが残っていても端末の鍵で送る', async () => {

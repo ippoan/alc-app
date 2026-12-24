@@ -4262,11 +4262,28 @@ export interface ApiEmployeePhone {
   id: string
   label: string
   registered_at: string
+  /** アプリを開いたときに携帯が知らせた状態。まだ知らせていなければ null (自己申告なので、見せるだけ) */
+  status?: {
+    app: string
+    android: string
+    /** ユーザー補助がオン (サポートで管理者が操作できる) */
+    can_control: boolean
+    notifications: boolean
+    /** 無い機種・要らない Android では null */
+    nfc: boolean | null
+    nearby: boolean | null
+  } | null
+  status_at?: string | null
 }
 
 /** 登録の済んだ携帯だけが返る (QR を出しただけの行は出ない) */
 export async function listEmployeePhones(employeeId: string): Promise<ApiEmployeePhone[]> {
   return request<ApiEmployeePhone[]>(`/api/employee-phones?employee_id=${encodeURIComponent(employeeId)}`, {}, 'admin')
+}
+
+/** 在籍の人の登録済みの携帯の全部。運行管理者席の鍵でも読める (見るだけ) */
+export async function listAllEmployeePhones(): Promise<(ApiEmployeePhone & { employee_name: string })[]> {
+  return request('/api/employee-phones/overview', {}, 'manager-device')
 }
 
 /** 携帯の登録に使う 1 回限りのコード (10 分)。キオスクが、免許証と顔認証で本人を確かめた後にだけ呼ぶ */

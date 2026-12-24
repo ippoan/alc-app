@@ -5,6 +5,7 @@
     "claim": "https://alc.ippoan.org/api/employee-phones/claim",
     "unregister": "https://alc.ippoan.org/api/employee-phones/unregister",
     "contacts": "https://auth.ippoan.org/device/phone-contacts",
+    "status": "https://auth.ippoan.org/device/phone-status",
     "support_token": "https://auth.ippoan.org/device/phone-support-token",
     "signaling": "wss://alc-signaling.ippoan.org"
   }
