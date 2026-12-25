@@ -66,6 +66,7 @@ function onKioskCommand(data: unknown): void {
     logUpload: reason => useVeinLogUpload().upload(reason),
     pageUpdate: $appUpdate.applyNow,
     checkUpdate: $appUpdate.checkForUpdate,
+    reload: $appUpdate.reloadNow,
     report: (id, payload) => reportKioskCommandResult(id, payload),
   })
 }

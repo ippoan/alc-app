@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { FirmwareDevice } from '~/utils/api'
 import { listFirmwareDevices, renameDevice, updateFirmware } from '~/utils/api'
-import { runPageUpdate } from '~/utils/page-update'
-import { KIOSK_OP_MIN_VERSION, KIOSK_PAGE_UPDATE_OP, kioskAppVersion, kioskVersionAtLeast } from '~/utils/kiosk-remote'
+import { runPageReload, runPageUpdate } from '~/utils/page-update'
+import { KIOSK_OP_MIN_VERSION, KIOSK_PAGE_RELOAD_OP, KIOSK_PAGE_UPDATE_OP, kioskAppVersion, kioskVersionAtLeast } from '~/utils/kiosk-remote'
 import { fetchAdminLatestFirmwareVersions, hasFirmwareUpdate } from '~/utils/firmware-updates'
 import { shortDeviceId } from '~/utils/short-device-id'
 import { veinDeviceLabel } from '~/utils/vein-device-label'
@@ -267,6 +267,23 @@ async function pageUpdate(d: FirmwareDevice) {
   pageUpdates.value = { ...pageUpdates.value, [d.device_id]: { running: false, message } }
 }
 
+/** 「強制で開き直す」を押せる行か: 応答のある Vein Station で、命令を知っている画面の版 (版が同じでも押せる。F5 の代わり) */
+function canPageReload(d: FirmwareDevice): boolean {
+  return d.kind === 'timecard'
+    && !isStale(d)
+    && kioskVersionAtLeast(d.app_version, KIOSK_OP_MIN_VERSION[KIOSK_PAGE_RELOAD_OP])
+    && !pageUpdates.value[d.device_id]?.running
+}
+
+/** 1 台の端末の画面を F5 と同じく開き直させる (入力途中でも。点呼・測定・通話の途中は端末が断る) */
+async function pageReload(d: FirmwareDevice) {
+  if (!canPageReload(d)) return
+  if (!confirm(`${deviceName(d)} の画面を強制で開き直します。入力途中の内容は消えます。よろしいですか?`)) return
+  pageUpdates.value = { ...pageUpdates.value, [d.device_id]: { running: true, message: '端末に問い合わせています…' } }
+  const message = await runPageReload(d.device_id)
+  pageUpdates.value = { ...pageUpdates.value, [d.device_id]: { running: false, message } }
+}
+
 /** 画面のまとめて更新の対象: 「画面を更新」を押せる行 (応答のある・命令を知っている・この画面と違う版・問い合わせ中でない) */
 const pageTargets = computed(() => sortedDevices.value.filter(canPageUpdate))
 /** 画面をまとめて更新している最中か */
@@ -439,6 +456,15 @@ async function updateAllVein() {
                   @click="pageUpdate(d)"
                 >
                   画面を更新
+                </button>
+                <button
+                  type="button"
+                  class="ml-1 px-2 py-0.5 text-xs text-red-700 border border-red-300 rounded hover:bg-red-50 disabled:opacity-50"
+                  data-testid="firmware-page-reload"
+                  :disabled="!canPageReload(d)"
+                  @click="pageReload(d)"
+                >
+                  強制で開き直す
                 </button>
                 <p v-if="pageUpdates[d.device_id]" class="text-xs text-gray-600 mt-0.5" data-testid="firmware-page-update-message">
                   {{ pageUpdates[d.device_id]!.message }}

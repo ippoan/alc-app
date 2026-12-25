@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { reactive, ref, type Ref } from 'vue'
-import plugin, { APP_UPDATE_CHECK_MAX_MS, APP_UPDATE_CHECK_POLL_MS, APP_UPDATE_FRESH_LOAD_MS } from '~/plugins/app-update.client'
+import plugin, { appReload, APP_UPDATE_CHECK_MAX_MS, APP_UPDATE_CHECK_POLL_MS, APP_UPDATE_FRESH_LOAD_MS } from '~/plugins/app-update.client'
 import { APP_UPDATE_CHANNEL, APP_UPDATE_NOTICE_MESSAGE, APP_UPDATE_NOTICE_MS, APP_UPDATE_OTHER_TAB_MS, APP_UPDATE_SIGNAL_THROTTLE_MS, APP_UPDATE_STUCK_WARN_MS, APP_UPDATE_TICK_MS, KIOSK_FIRST_STEP, type KioskScreen, type ReloadContext } from '~/utils/app-update-gate'
 import { RELOAD_REASON_KEY } from '~/utils/reload-reason'
 
@@ -45,7 +45,7 @@ describe('plugins/app-update.client', () => {
   let updateServiceWorker: ReturnType<typeof vi.fn>
   let needRefresh: Ref<boolean>
   let warn: ReturnType<typeof vi.spyOn>
-  let provided: { provide: { appUpdate: { applyNow: (dry: boolean) => string, checkForUpdate: () => Promise<boolean> } } }
+  let provided: { provide: { appUpdate: { applyNow: (dry: boolean) => string, checkForUpdate: () => Promise<boolean>, reloadNow: () => void } } }
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -519,5 +519,14 @@ describe('plugins/app-update.client', () => {
       }
       expect(await done).toBe(false)
     })
+  })
+
+  it('★ reloadNow (強制で開き直す): 理由を残し、警告デバイスを鳴らさない合図を出してから開き直す。安全かは見ない', () => {
+    const run = vi.spyOn(appReload, 'run').mockImplementation(() => {})
+    context.mockReturnValue({ screen: null, safe: 0, blocked: 1 })
+    provided.provide.appUpdate.reloadNow()
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(notifyIntentionalReload).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem(RELOAD_REASON_KEY)).toContain('remote-reload at ')
   })
 })

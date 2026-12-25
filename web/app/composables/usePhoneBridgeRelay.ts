@@ -168,6 +168,8 @@ export function usePhoneBridgeRelay(): void {
 
   watch(audio.isBlocked, (v) => { audioBlocked.value = v }, { immediate: true })
   useKioskScreen().declareReloadBlocked(() => callState.value !== 'idle')
+  // 強制の開き直し・機体の更新 (終わると画面を開き直す) でも、通話を切らせない
+  useKioskScreen().declareDeviceBusy(() => callState.value !== 'idle')
 
   onMounted(() => serial.start())
   onUnmounted(() => {

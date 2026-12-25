@@ -157,7 +157,7 @@ describe('画面の版 (Refs ippoan/alc-app#813)', () => {
 
   it('命令ごとに要る版を持つ', () => {
     expect(KIOSK_PRINT_DOC_OP).toBe('print_doc')
-    expect(KIOSK_OP_MIN_VERSION).toEqual({ vein_study_check: 'v0.0.637', vein_relearn_reset: 'v0.0.639', vein_study_prune: 'v0.0.686', page_update: 'v0.0.646' })
+    expect(KIOSK_OP_MIN_VERSION).toEqual({ vein_study_check: 'v0.0.637', vein_relearn_reset: 'v0.0.639', vein_study_prune: 'v0.0.686', page_update: 'v0.0.646', page_reload: 'v0.0.1064' })
   })
 
   it('★ タグの形の版を数で比べる (版が無い・形の外れた版は足りない扱い)', () => {
@@ -497,6 +497,7 @@ describe('respondToKioskCommand', () => {
     report: vi.fn(async () => {}),
     pageUpdate: vi.fn((_dry: boolean): AppUpdateApplyNowResult => 'no_update'),
     checkUpdate: vi.fn(async () => false),
+    reload: vi.fn(),
     ...over,
   })
 
@@ -837,6 +838,37 @@ describe('respondToKioskCommand', () => {
       await respondToKioskCommand(pageUpdate('alarm-ffffffffffffffff'), d)
       expect(d.report).not.toHaveBeenCalled()
       expect(d.pageUpdate).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('★ page_reload (管理者の「強制で開き直す」) は本番の端末でも受ける', () => {
+    const PROD_JWT = jwt({ sub: 'alarm:0123456789abcdef' })
+    const OWN = 'alarm-0123456789abcdef'
+    beforeEach(() => resetReloadContext())
+
+    it('★ 入力途中でも、返事を送り終えてから 1 回だけ開き直す (新しい版の有無は見ない)', async () => {
+      const scope = effectScope()
+      scope.run(() => useKioskScreen().declareReloadBlocked(() => true))
+      const order: string[] = []
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT), report: vi.fn(async () => { order.push('report') }), reload: vi.fn(() => { order.push('reload') }) })
+      await respondToKioskCommand(frame(OWN, 'page_reload'), d)
+      scope.stop()
+      expect(order).toEqual(['report', 'reload'])
+      expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: true, op: 'page_reload', result: { from_version: 'dev' } })
+      expect(d.pageUpdate).not.toHaveBeenCalled()
+    })
+
+    it('★ 点呼・通話などの使用中は device_busy で断り、開き直さない。* 宛て・ほかの端末宛ては受けない', async () => {
+      const scope = effectScope()
+      scope.run(() => useKioskScreen().declareDeviceBusy(() => true))
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(frame('*', 'page_reload'), d)
+      await respondToKioskCommand(frame('alarm-ffffffffffffffff', 'page_reload'), d)
+      expect(d.report).not.toHaveBeenCalled()
+      await respondToKioskCommand(frame(OWN, 'page_reload'), d)
+      scope.stop()
+      expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: false, op: 'page_reload', error: 'device_busy' })
+      expect(d.reload).not.toHaveBeenCalled()
     })
   })
 

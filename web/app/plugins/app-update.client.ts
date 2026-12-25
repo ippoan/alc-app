@@ -33,6 +33,7 @@ import {
 } from '~/utils/app-update-gate'
 import { ACTIVITY_EVENTS } from '~/composables/useBtLogin'
 import { readReloadContext } from '~/composables/useKioskScreen'
+import { reloadPage } from '~/utils/page-reload'
 import { RELOAD_REASON_KEY } from '~/utils/reload-reason'
 
 /** 「画面を更新」でその場で新しい版を見に行ったあと、waiting になるのを待つ間隔と上限 (管理画面は 60 秒待つ) */
@@ -145,6 +146,9 @@ function createTabSignal(): { tick: () => void, otherTabInUse: () => boolean } {
   }
 }
 
+/** 試験は `run` を差し替える (`location.reload` は試験の環境で呼べない) */
+export const appReload = { run: reloadPage }
+
 export default defineNuxtPlugin({
   name: 'app-update',
   enforce: 'post',
@@ -200,6 +204,14 @@ export default defineNuxtPlugin({
           applyNow: (dry: boolean): AppUpdateApplyNowResult => {
             syncUpdateAvailable()
             return gate.applyNow(dry)
+          },
+          /** 管理者の「強制で開き直す」(遠隔命令 `page_reload`)。F5 と同じ。開き直せば最新の版になる (断るかは `~/utils/kiosk-remote`) */
+          reloadNow: (): void => {
+            const at = new Date().toLocaleTimeString('ja-JP')
+            sessionStorage.setItem(RELOAD_REASON_KEY, `remote-reload at ${at}`)
+            console.warn(`[RELOAD-DETECT] ${at} remote-reload: requested by admin`)
+            void nuxtApp.runWithContext(() => useAlarmDevice().notifyIntentionalReload())
+            appReload.run()
           },
           /**
            * 定期の確認 (5 分おき) を待たずに、その場で新しい版を見に行く (Refs ippoan/alc-app#813)。
