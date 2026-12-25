@@ -3246,6 +3246,19 @@ export async function requestPageReload(deviceId: string): Promise<{ id: string 
 }
 
 /**
+ * 1 台の運行管理者席に「点呼受付に登録されている運行管理者は誰か」を聞く命令を出す (読むだけ)。admin の token が要る。
+ * 返事は {@link getVeinStudyCheck} で読む (`result.employee_id`。未登録は null)
+ */
+export async function requestSeatManagerInfo(deviceId: string): Promise<{ id: string }> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return bearerRequest<{ id: string }>('/api/vein-fleet/seat-manager-info', jwt, {
+    method: 'POST',
+    body: JSON.stringify({ device_id: deviceId }),
+  })
+}
+
+/**
  * 1 台の運行管理者席へ「点呼受付の、いまの運行管理者をログアウトして」の命令を出す。admin の token が要る。
  * 返事は {@link getVeinStudyCheck} で読む (`result.cleared` か `error: device_busy | not_accepted`)
  */

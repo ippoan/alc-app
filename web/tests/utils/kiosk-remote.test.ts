@@ -888,6 +888,16 @@ describe('respondToKioskCommand', () => {
       expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'seat_manager_logout', result: { cleared: false } })
     })
 
+    it('seat_manager_info: 登録されている社員の id を返す (未登録は null)。登録は変えない', async () => {
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(frame(OWN, 'seat_manager_info'), d)
+      expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'seat_manager_info', result: { employee_id: null } })
+      localStorage.setItem(KEY, EMP)
+      await respondToKioskCommand(frame(OWN, 'seat_manager_info'), d)
+      expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'seat_manager_info', result: { employee_id: EMP } })
+      expect(localStorage.getItem(KEY)).toBe(EMP)
+    })
+
     it('受け画面が使用中なら device_busy で断り、全端末宛て (*)・ほかの席宛ては受けない', async () => {
       localStorage.setItem(KEY, EMP)
       const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
