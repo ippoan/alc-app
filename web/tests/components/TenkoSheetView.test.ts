@@ -1657,6 +1657,9 @@ describe('TenkoSheetView', () => {
       expect(texts('sheet-sort-note')).toEqual(['変わりませんでした'])
       // 残った物を選び、理由を出す
       expect(all('sheet-unmarked').filter(e => e.attributes('data-selected') === 'true').map(e => e.attributes('data-entry'))).toEqual(['56 b'])
+      // 選んだ「要確認」は青にする (黄を残すと、CSS の順で黄が勝って選んだことが見えない)
+      const undecided = all('sheet-unmarked').filter(e => e.find('[data-testid="sheet-undecided"]').exists())
+      expect(undecided.map(e => [e.attributes('data-selected'), e.classes('ring-blue-400'), e.classes('bg-yellow-200'), e.classes('ring-yellow-500')])).toEqual([['true', true, false, false]])
       expect(texts('sheet-undecided-why')).toEqual(['運行の前後 4 時間より離れています'])
       // 動態が足されて決まれば、前の件数を出す
       logs.push(log('11-30', '14:20', '運転'), log('11-30', '14:40', '休息'))
