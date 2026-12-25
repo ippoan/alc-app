@@ -12,11 +12,13 @@
  *   乗務員の端末から来た着信と同じく、その端末の監視カメラを横に出す
  * - 「相手の画面を更新」で、宛先の席の画面を新しい版へ読み込み直させる (ファームのタブの「画面を更新」と同じ命令)。
  *   直した受け画面を試す前に、相手の席へ行かずに更新できる
+ * - 「相手の運行管理者をログアウト」で、宛先の席の点呼受付の「いまの運行管理者」を未登録に戻す (席の「変更」と同じ)
  */
 import type { TenkoOffice } from '~/types'
 import { getTenkoOffices, listCamHostKeys } from '~/utils/api'
 import { kioskDeviceIdFromSub } from '~/utils/kiosk-remote'
 import { runPageUpdate } from '~/utils/page-update'
+import { runSeatManagerLogout } from '~/utils/seat-manager-logout'
 import { createTestCallStream, seatTestRoomId, type TestCallKind, type TestCallSeat } from '~/utils/test-call-stream'
 
 const config = useRuntimeConfig()
@@ -47,6 +49,22 @@ async function pageUpdate() {
   pageUpdateMessage.value = await runPageUpdate(seatId.value, (m) => { pageUpdateMessage.value = m })
   pageUpdating.value = false
 }
+
+/** 「相手の運行管理者をログアウト」の問い合わせ中か・結果の文言 */
+const loggingOut = ref(false)
+const logoutMessage = ref<string | null>(null)
+
+async function logoutSeat() {
+  loggingOut.value = true
+  logoutMessage.value = '相手の席に問い合わせています…'
+  const target = seatId.value
+  const message = await runSeatManagerLogout(target)
+  // 待つ間に別の席を選んでいたら、その席の結果に見えないように出さない
+  if (seatId.value === target) logoutMessage.value = message
+  loggingOut.value = false
+}
+// 別の席を選んだら、前の席の結果を残さない
+watch(seatId, () => { logoutMessage.value = null })
 
 /** 発信した席の名前 (状態の文言に使う) */
 const seatName = ref('')
@@ -144,9 +162,12 @@ onUnmounted(stop)
 <template>
   <div class="space-y-4" data-testid="test-call">
     <div>
-      <h2 class="text-lg font-bold text-gray-800">遠隔点呼のテスト着信</h2>
+      <h2 class="text-lg font-bold text-gray-800">テスト着信・席のログアウト</h2>
       <p class="text-sm text-gray-500 mt-1">
         乗務員の端末の代わりに、選んだ運行管理者席の「遠隔点呼」へ着信を出します。ほかの席には出ません。点呼の記録は作りません。
+      </p>
+      <p class="text-sm text-gray-500 mt-1" data-testid="test-call-logout-guide">
+        席を選んで「相手の運行管理者をログアウト」を押すと、離れた席の点呼受付の「いまの運行管理者」をログアウトできます。
       </p>
     </div>
 
@@ -218,6 +239,20 @@ onUnmounted(stop)
         相手の画面を更新
       </button>
       <span v-if="pageUpdateMessage" class="text-sm text-gray-600" data-testid="test-call-page-update-message">{{ pageUpdateMessage }}</span>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <button
+        v-if="!deskSelected"
+        class="px-3 py-1.5 text-sm rounded-lg bg-red-100 hover:bg-red-200 text-red-700 disabled:opacity-50"
+        :disabled="!seatId || loggingOut || roomId !== null"
+        data-testid="test-call-logout"
+        @click="logoutSeat"
+      >
+        相手の運行管理者をログアウト
+      </button>
+      <span v-else class="text-sm text-gray-500" data-testid="test-call-logout-unsupported">「ログインを覚えた PC」は、ここからログアウトできません。</span>
+      <span v-if="logoutMessage" class="text-sm text-gray-600" data-testid="test-call-logout-message">{{ logoutMessage }}</span>
     </div>
 
     <div v-if="error" class="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800" data-testid="test-call-error">

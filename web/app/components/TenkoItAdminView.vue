@@ -56,6 +56,7 @@ import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, getEmployees, getTenkoSession, list
 import { IT_TENKO_METHOD, defaultJudgmentMethod, identityMethodLabel, itTenkoRoomOf, itTenkoSessionId, splitRooms } from '~/utils/it-tenko'
 import { isSeatTestItRoom, sampleTenkoSession } from '~/utils/test-call-stream'
 import { IT_TENKO_POLL_INTERVAL_MS } from '~/composables/useItTenkoCall'
+import { registerSeatManagerScreen } from '~/utils/seat-manager-logout'
 import type { ApiEmployee } from '~/types'
 
 const props = defineProps<{
@@ -518,6 +519,11 @@ const connecting = ref(false)
 const busy = () => opened.value !== null || connecting.value || waiting.value !== null || callConfirm.value !== null
 useKioskScreen().declareDeviceBusy(busy)
 watch(busy, b => emit('busy', b), { immediate: true })
+// 管理者が離れた所から押す「相手の運行管理者をログアウト」の口。「変更」と同じ処理。遠隔点呼・電話の途中や登録の照会中も断る
+onScopeDispose(registerSeatManagerScreen({
+  busy: () => busy() || !!props.blocked || registering.value > 0 || faceActive.value,
+  clear: changeManager,
+}))
 /** 並べた遠隔点呼の画面が通話中で、点呼を開けなかった */
 const blockedByRemote = ref(false)
 watch(() => props.blocked, (b) => { if (!b) blockedByRemote.value = false })
