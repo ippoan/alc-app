@@ -73,13 +73,13 @@ describe('LineworksNoticeManager', () => {
     expect(api.getLineworksNoticeCandidates).toHaveBeenCalledExactlyOnceWith('admin', 'bug-report')
   })
 
-  it('点呼簿の振り分け: 席の鍵でそのグループを引き、誰も居ない間の届き先を出す', async () => {
+  it('点呼簿の振り分け: 席の鍵でそのグループを引き、誰も居なければ届かないと出す', async () => {
     api.getLineworksNotice.mockResolvedValue({ bot: true, recipients: [rec({ member: false })] })
     const w = await mountSuspended(LineworksNoticeManager, { props: { scope: 'manager-device', group: 'tenko-sheet' } })
     await flushPromises()
     expect(api.getLineworksNotice).toHaveBeenCalledExactlyOnceWith('manager-device', 'tenko-sheet')
     expect(w.text()).toContain('点呼簿の振り分け')
-    expect($(w, 'nobody').text()).toBe('誰も選んでいない間は、「名前の無い着信」の宛先に届きます')
+    expect($(w, 'nobody').text()).toBe('誰にも届きません')
   })
 
   it('bot が無ければその旨だけを出す', async () => {
