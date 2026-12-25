@@ -657,6 +657,8 @@ async function loadRuns() {
   const list = await listTenkoSheetRuns(backlogStart(today), today).catch(() => null)
   if (list) runs.value = new Map(list.map(r => [runKey(r), r]))
 }
+/** 表があるのに営業所を選んでいない登録の名前。選ぶまで、振り分けても実行の記録が残らない */
+const noOfficeNames = computed(() => tabs.value.filter(s => !officeOf(s)).map(s => s.name))
 /** 出している表の営業所 → 車番。同じ営業所の別の登録を出していないときは、一部だけなので入れない */
 const shownOffices = computed(() => {
   const map = new Map<string, Set<string>>()
@@ -1189,6 +1191,10 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
     </div>
 
     <template v-if="books">
+      <p v-if="noOfficeNames.length" class="rounded-lg bg-red-50 p-3 text-sm font-bold text-red-700 ring-2 ring-red-500" data-testid="sheet-no-office">
+        営業所が選ばれていない点呼簿があります: {{ noOfficeNames.join('、') }}<br>
+        選ぶまで、振り分けても「実行した」と記録されません。上のファイルの一覧で営業所を選んでください
+      </p>
       <div v-if="backlog.size" class="flex flex-wrap items-center gap-2 rounded-lg p-3 text-sm ring-1" :class="hasBacklog ? 'bg-yellow-100 ring-yellow-500' : backlogUnsure ? 'bg-gray-50 ring-gray-300' : 'bg-green-50 ring-green-300'" data-testid="sheet-backlog">
         <b :class="hasBacklog ? 'text-red-700' : backlogUnsure ? 'text-gray-600' : 'text-green-800'" data-testid="sheet-backlog-title">{{ backlogTitle }}</b>
         <button
