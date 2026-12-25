@@ -6,6 +6,7 @@ import { failureStatus } from '~/utils/employee-lookup-messages'
 /**
  * LINE WORKS の知らせの宛先 (`group`)。
  * - `phone-unnamed` (既定): 名前の無い着信 (送るのは alc-tenko-worker の `phone_calls.rs`。グループ「着信の名前なし」)
+ * - `tenko-sheet`: 点呼簿の振り分け (13 時。送るのは alc-tenko-worker の `sheet_runs.rs`。誰も居なければ「着信の名前なし」へ送る)
  * - `bug-report`: 不具合報告 (画面の「報告 システム管理者」。宛先の人と報告者のグループ「alc報告 ○○」に届く。システム管理者の画面だけ)
  * 印の出し入れはその場で保存する。一覧に居ない人は「人を足す」で LINE WORKS のメンバーから選ぶ。
  *
@@ -16,9 +17,12 @@ const props = withDefaults(defineProps<{ scope: AlertMailScope, group?: Linework
 
 const TEXT: Record<LineworksNoticeGroup, { title: string, description: string }> = {
   'phone-unnamed': { title: '名前の無い着信', description: '着信のたびに届きます。電話帳に登録した番号は届きません。' },
+  'tenko-sheet': { title: '点呼簿の振り分け', description: '点呼簿に、まだ振り分けていない日か「要確認」が残っていると、13 時に届きます (日曜・祝日は届きません)。' },
   'bug-report': { title: '不具合報告', description: 'alc の画面の「報告 システム管理者」の報告が、ここに入れた人と報告者のグループ「alc報告 ○○」に LINE WORKS で届きます。' },
 }
 const text = computed(() => TEXT[props.group])
+/** 届く人が居ないときの文 */
+const nobody = computed(() => props.group === 'tenko-sheet' ? '誰も選んでいない間は、「名前の無い着信」の宛先に届きます' : '誰にも届きません')
 
 const bot = ref(false)
 const recipients = ref<ApiLineworksNoticeRecipient[]>([])
@@ -121,7 +125,7 @@ async function togglePicking() {
       <div class="bg-white rounded-xl p-4 shadow-sm space-y-2">
         <h3 class="text-sm font-semibold text-gray-700">{{ text.title }}</h3>
         <p class="text-sm text-gray-600">{{ text.description }}</p>
-        <p v-if="!reachable" data-testid="lineworks-notice-nobody" class="text-sm font-medium text-red-600">誰にも届きません</p>
+        <p v-if="!reachable" data-testid="lineworks-notice-nobody" class="text-sm font-medium text-red-600">{{ nobody }}</p>
       </div>
 
       <p v-if="saveError" data-testid="lineworks-notice-save-error" class="text-sm text-red-600">{{ saveError }}</p>

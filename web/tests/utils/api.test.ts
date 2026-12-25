@@ -863,6 +863,7 @@ describe.skipIf(isLive)('api', () => {
       ['getAlertMailRecipients (tenko-notice)', () => getAlertMailRecipients('admin', false, 'tenko-notice'), '/api/notify/alert-mail?group=tenko-notice'],
       ['getLineworksNotice', () => getLineworksNotice('admin'), '/api/notify/lineworks-notice'],
       ['getLineworksNoticeCandidates', () => getLineworksNoticeCandidates('admin'), '/api/notify/lineworks-notice/candidates'],
+      ['getLineworksNotice (tenko-sheet)', () => getLineworksNotice('admin', 'tenko-sheet'), '/api/notify/lineworks-notice?group=tenko-sheet'],
       ['getLineworksNotice (bug-report)', () => getLineworksNotice('admin', 'bug-report'), '/api/notify/lineworks-notice?group=bug-report'],
       ['getLineworksNoticeCandidates (bug-report)', () => getLineworksNoticeCandidates('admin', 'bug-report'), '/api/notify/lineworks-notice/candidates?group=bug-report'],
     ] as [string, () => Promise<unknown>, string][]))(

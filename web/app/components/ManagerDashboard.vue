@@ -217,7 +217,10 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
 
       <AlertMailManager v-if="activeTab === 'alert_mail'" scope="manager-device" class="w-full max-w-3xl mx-auto" />
 
-      <LineworksNoticeManager v-if="activeTab === 'lineworks_notice'" scope="manager-device" class="w-full max-w-3xl mx-auto" />
+      <div v-if="activeTab === 'lineworks_notice'" class="w-full max-w-3xl mx-auto space-y-6">
+        <LineworksNoticeManager scope="manager-device" />
+        <LineworksNoticeManager scope="manager-device" group="tenko-sheet" />
+      </div>
 
       <BtLoginTab v-if="activeTab === 'ble_presence'" />
     </div>

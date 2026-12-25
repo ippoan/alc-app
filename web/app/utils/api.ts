@@ -2286,9 +2286,9 @@ export interface ApiLineworksNoticeCandidate {
 
 /**
  * LINE WORKS の知らせのグループ (alc-notify-worker の `?group=`)。
- * `phone-unnamed` = 名前の無い着信 (既定)、`bug-report` = 不具合報告 (システム管理者の画面だけ)
+ * `phone-unnamed` = 名前の無い着信 (既定)、`tenko-sheet` = 点呼簿の振り分けの 13 時の知らせ、`bug-report` = 不具合報告 (システム管理者の画面だけ)
  */
-export type LineworksNoticeGroup = 'phone-unnamed' | 'bug-report'
+export type LineworksNoticeGroup = 'phone-unnamed' | 'tenko-sheet' | 'bug-report'
 
 /** 既定 (名前の無い着信) は `?group=` を付けない (運行管理者席の鍵の口を今のまま通す) */
 function lineworksNoticeQuery(group: LineworksNoticeGroup): string {

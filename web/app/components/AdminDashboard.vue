@@ -244,6 +244,7 @@ onUnmounted(() => stopWatchingRooms())
 
       <div v-if="activeTab === 'lineworks_notice'" class="space-y-6">
         <LineworksNoticeManager scope="admin" />
+        <LineworksNoticeManager scope="admin" group="tenko-sheet" />
         <LineworksNoticeManager scope="admin" group="bug-report" />
       </div>
 

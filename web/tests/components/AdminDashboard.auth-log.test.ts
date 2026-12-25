@@ -79,9 +79,9 @@ describe('AdminDashboard — 通知メールタブ', () => {
     const w = await mountDashboard('lineworks_notice')
     const labels = w.findAll('button').map(b => b.text())
     expect(labels[labels.indexOf('通知メール') + 1]).toBe('LINE WORKS 通知')
-    // 名前の無い着信 (既定) と不具合報告の 2 つ。どちらも管理者の鍵
+    // 名前の無い着信 (既定)・点呼簿の振り分け・不具合報告の 3 つ。どれも管理者の鍵
     expect(w.findAllComponents({ name: 'LineworksNoticeManager' }).map(c => [c.props('scope'), c.props('group')]))
-      .toEqual([['admin', 'phone-unnamed'], ['admin', 'bug-report']])
+      .toEqual([['admin', 'phone-unnamed'], ['admin', 'tenko-sheet'], ['admin', 'bug-report']])
     w.unmount()
   })
 
