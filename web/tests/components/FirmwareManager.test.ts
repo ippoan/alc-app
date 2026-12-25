@@ -22,8 +22,9 @@ mockNuxtImport('useSysAdminScreenRooms', () => () => ({
 // 管理者の画面のタブ「端末のファーム」(Refs ippoan/alc-app#403)。
 // api の 2 関数は mock、manifest の fetch と confirm は stubGlobal。
 
-const { listFirmwareDevices, updateFirmware, renameDevice, listCamHostKeys, listDeviceLabels, requestPageUpdate, getVeinStudyCheck } = vi.hoisted(() => ({
+const { listFirmwareDevices, updateFirmware, renameDevice, listCamHostKeys, listDeviceLabels, requestPageUpdate, requestPageReload, getVeinStudyCheck } = vi.hoisted(() => ({
   requestPageUpdate: vi.fn(),
+  requestPageReload: vi.fn(),
   getVeinStudyCheck: vi.fn(),
   listFirmwareDevices: vi.fn(),
   updateFirmware: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('~/utils/api', async (importOriginal) => ({
   updateFirmware,
   renameDevice,
   requestPageUpdate,
+  requestPageReload,
   getVeinStudyCheck,
   listCamHostKeys,
   listDeviceLabels,
@@ -890,6 +892,32 @@ describe('FirmwareManager', () => {
         expect(pageMessage(w)).toBe(text)
         w.unmount()
       }
+    })
+
+    it('★ 強制で開き直す: 確かめてから 1 台宛てに出す。版が同じでも押せ、古い画面・応答なしの行は押せない', async () => {
+      const button = (w: Awaited<ReturnType<typeof mountManager>>) => w.find('[data-testid="firmware-page-reload"]')
+      for (const over of [{ app_version: 'v0.0.1063' }, {}, { app_version: 'v0.0.1064', reported_at_ms: NOW - 11 * MIN }]) {
+        const w = await mountManager([VEIN(over)])
+        expect(button(w).attributes('disabled')).toBeDefined()
+        button(w).element.removeAttribute('disabled')
+        await button(w).trigger('click')
+        w.unmount()
+      }
+      expect(requestPageReload).not.toHaveBeenCalled()
+
+      requestPageReload.mockResolvedValue({ id: 'cmd-r' })
+      getVeinStudyCheck.mockResolvedValueOnce({ payload: { done: true, ok: true, result: {} } })
+      const w = await mountManager([VEIN({ app_version: 'v0.0.1064' })])
+      confirm.mockReturnValueOnce(false)
+      await button(w).trigger('click')
+      expect(requestPageReload).not.toHaveBeenCalled()
+      await button(w).trigger('click')
+      expect(confirm.mock.calls.at(-1)![0]).toContain('入力途中の内容は消えます')
+      expect(requestPageReload).toHaveBeenCalledWith('alarm-0123456789abcdef')
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flush()
+      expect(pageMessage(w)).toContain('開き直しています')
+      w.unmount()
     })
 
     describe('画面をまとめて更新', () => {

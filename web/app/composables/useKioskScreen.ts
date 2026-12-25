@@ -45,6 +45,8 @@ let current: KioskScreen | null = null
  */
 const safeDeclarations = new Set<object>()
 const blockedDeclarations = new Set<object>()
+/** {@link holdReloadWhile} で止めている処理。「強制で開き直す」でも途中で切らない */
+const holds = new Set<object>()
 
 /**
  * 「機体を使用中」の申告の集合 (Refs ippoan/alc-app#403)。**リロードの判定とは別物** —
@@ -71,12 +73,22 @@ export function readReloadContext(): ReloadContext {
 export async function holdReloadWhile<T>(fn: () => Promise<T>): Promise<T> {
   const token = {}
   blockedDeclarations.add(token)
+  holds.add(token)
   try {
     return await fn()
   }
   finally {
     blockedDeclarations.delete(token)
+    holds.delete(token)
   }
+}
+
+/**
+ * 管理者の「強制で開き直す」でも断る状態か: 点呼・測定・通話などで使用中 (`declareDeviceBusy`) か、指静脈の枠の書き直しなど
+ * 途中で切れない処理の最中 ({@link holdReloadWhile})。**入力欄が開いているだけなら断らない** (消えることは管理者の画面で確かめる)
+ */
+export function isForceReloadRefused(): boolean {
+  return isDeviceBusy.value || holds.size > 0
 }
 
 /** テスト用の後始末 (本番の経路からは呼ばない)。 */
@@ -84,6 +96,7 @@ export function resetReloadContext(): void {
   current = null
   safeDeclarations.clear()
   blockedDeclarations.clear()
+  holds.clear()
   deviceBusyDeclarations.clear()
 }
 

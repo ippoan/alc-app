@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const api = vi.hoisted(() => ({ requestPageUpdate: vi.fn(), getVeinStudyCheck: vi.fn() }))
+const api = vi.hoisted(() => ({ requestPageUpdate: vi.fn(), requestPageReload: vi.fn(), getVeinStudyCheck: vi.fn() }))
 vi.mock('~/utils/api', () => api)
 
 import {
-  pageUpdateText, runPageUpdate,
+  pageUpdateText, runPageReload, runPageUpdate,
   PAGE_UPDATE_POLL_MAX, PAGE_UPDATE_POLL_MS, PAGE_UPDATE_CONFIRM_DELAY_MS, PAGE_UPDATE_CONFIRM_TRIES,
 } from '~/utils/page-update'
 
@@ -92,5 +92,36 @@ describe('runPageUpdate', () => {
     await expect(runPageUpdate('alarm-x')).resolves.toBe('ログインが必要です')
     api.requestPageUpdate.mockRejectedValueOnce('x')
     await expect(runPageUpdate('alarm-x')).resolves.toBe('画面を更新できませんでした')
+  })
+})
+
+describe('runPageReload (強制で開き直す)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    api.requestPageReload.mockReset().mockResolvedValue({ id: 'cmd-2' })
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it.each([
+    [{ done: true, ok: true }, '開き直しています'],
+    [{ done: true, ok: false, error: 'device_busy' }, '点呼・測定・通話か'],
+    [{ done: true, ok: false, error: 'not_accepted', app_version: 'v1' }, 'この端末は受けませんでした (画面 v1)'],
+  ])('返事 %o', async (payload, text) => {
+    api.getVeinStudyCheck.mockReset().mockResolvedValue({ pending: false, payload })
+    const p = runPageReload('alarm-x')
+    await vi.advanceTimersByTimeAsync(PAGE_UPDATE_POLL_MS)
+    expect(await p).toContain(text)
+    expect(api.requestPageReload).toHaveBeenCalledWith('alarm-x')
+  })
+
+  it('返事なし・送れないときも投げずに文言で返す', async () => {
+    api.getVeinStudyCheck.mockReset().mockResolvedValue({ pending: true })
+    const p = runPageReload('alarm-x')
+    await vi.advanceTimersByTimeAsync(PAGE_UPDATE_POLL_MS * PAGE_UPDATE_POLL_MAX)
+    expect(await p).toContain('返事がありません')
+    api.requestPageReload.mockRejectedValueOnce(new Error('ログインが必要です'))
+    expect(await runPageReload('a')).toBe('ログインが必要です')
+    api.requestPageReload.mockRejectedValueOnce('x')
+    expect(await runPageReload('a')).toBe('画面を開き直せませんでした')
   })
 })

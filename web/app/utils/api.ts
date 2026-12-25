@@ -3233,6 +3233,19 @@ export async function requestPageUpdate(deviceId: string): Promise<{ id: string 
 }
 
 /**
+ * 1 台の端末へ「画面を F5 と同じく開き直して」の命令を出す (入力途中でも開き直す)。admin の token が要る。
+ * 返事は {@link getVeinStudyCheck} で読む (`result.from_version` か `error: device_busy | not_accepted`)
+ */
+export async function requestPageReload(deviceId: string): Promise<{ id: string }> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return bearerRequest<{ id: string }>('/api/vein-fleet/page-reload', jwt, {
+    method: 'POST',
+    body: JSON.stringify({ device_id: deviceId }),
+  })
+}
+
+/**
  * 1 台の運行管理者席へ「点呼受付の、いまの運行管理者をログアウトして」の命令を出す。admin の token が要る。
  * 返事は {@link getVeinStudyCheck} で読む (`result.cleared` か `error: device_busy | not_accepted`)
  */

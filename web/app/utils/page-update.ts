@@ -1,5 +1,5 @@
 import type { VeinStudyCheckReply } from '~/utils/api'
-import { requestPageUpdate } from '~/utils/api'
+import { requestPageReload, requestPageUpdate } from '~/utils/api'
 import { awaitKioskReply } from '~/utils/kiosk-reply'
 
 /**
@@ -60,5 +60,20 @@ export async function runPageUpdate(deviceId: string, onProgress?: (message: str
   }
   catch (e) {
     return e instanceof Error ? e.message : '画面を更新できませんでした'
+  }
+}
+
+/** 1 台へ「強制で開き直す」(F5 と同じ) を出し、結果を文言で返す。投げない */
+export async function runPageReload(deviceId: string): Promise<string> {
+  try {
+    const { id } = await requestPageReload(deviceId)
+    const payload = await awaitKioskReply(id, PAGE_UPDATE_POLL_MS, PAGE_UPDATE_POLL_MAX)
+    if (!payload) return '端末から返事がありません (画面が開いていない可能性)'
+    if (payload.ok) return '開き直しています。少し待つと、左の版が新しくなります'
+    if (payload.error === 'device_busy') return '点呼・測定・通話か、機体の更新の途中です。終わってからもう一度'
+    return pageUpdateText(payload)
+  }
+  catch (e) {
+    return e instanceof Error ? e.message : '画面を開き直せませんでした'
   }
 }

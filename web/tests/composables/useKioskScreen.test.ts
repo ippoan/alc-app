@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { effectScope, ref, type EffectScope } from 'vue'
-import { holdReloadWhile, readReloadContext, resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
+import { holdReloadWhile, isForceReloadRefused, readReloadContext, resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
 import { KIOSK_FIRST_STEP, isSafeToReload, type KioskScreen } from '~/utils/app-update-gate'
 
 /** いま「新版へ載せ替えてよい」と読めるか (plugin と同じ経路で見る)。 */
@@ -172,6 +172,24 @@ describe('composables/useKioskScreen', () => {
       nextTabScope.stop()
       shareScope.stop()
     })
+  })
+
+  it('★ isForceReloadRefused: 入力途中の拒否だけなら断らない。機体の使用中と、途中で切れない処理の最中は断る', async () => {
+    const scope = effectScope()
+    const typing = ref(true)
+    const busy = ref(false)
+    scope.run(() => {
+      useKioskScreen().declareReloadBlocked(typing)
+      useKioskScreen().declareDeviceBusy(busy)
+    })
+    expect(readReloadContext().blocked).toBe(1)
+    expect(isForceReloadRefused()).toBe(false)
+    busy.value = true
+    expect(isForceReloadRefused()).toBe(true)
+    busy.value = false
+    await holdReloadWhile(async () => { expect(isForceReloadRefused()).toBe(true) })
+    expect(isForceReloadRefused()).toBe(false)
+    scope.stop()
   })
 
   describe('holdReloadWhile (component の外からの拒否、Refs ippoan/alc-app#813)', () => {

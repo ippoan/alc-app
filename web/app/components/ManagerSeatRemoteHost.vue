@@ -74,6 +74,7 @@ const seatWatch = useTimecardWatch({
       logUpload: reason => useVeinLogUpload().upload(reason),
       pageUpdate: $appUpdate.applyNow,
       checkUpdate: $appUpdate.checkForUpdate,
+      reload: $appUpdate.reloadNow,
       legacyAlcDirs: () => legacyAlcDirs.value,
       report: (id, payload) => reportKioskCommandResult(id, payload, 'manager-device'),
     })
