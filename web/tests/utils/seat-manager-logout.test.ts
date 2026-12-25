@@ -1,10 +1,10 @@
 // 離れた所から、点呼受付の席の「いまの運行管理者」をログアウトさせる
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  SEAT_LOGOUT_POLL_MAX, SEAT_LOGOUT_POLL_MS, logoutSeatManager, registerSeatManagerScreen, runSeatManagerLogout, seatManagerLogoutText,
+  SEAT_LOGOUT_POLL_MAX, SEAT_LOGOUT_POLL_MS, logoutSeatManager, readSeatManager, registerSeatManagerScreen, runSeatManagerLogout, seatManagerLogoutText,
 } from '~/utils/seat-manager-logout'
 
-const api = vi.hoisted(() => ({ requestSeatManagerLogout: vi.fn(), getVeinStudyCheck: vi.fn() }))
+const api = vi.hoisted(() => ({ requestSeatManagerLogout: vi.fn(), requestSeatManagerInfo: vi.fn(), getEmployeeById: vi.fn(), getVeinStudyCheck: vi.fn() }))
 vi.mock('~/utils/api', () => api)
 
 const KEY = 'alc_it_tenko_manager_id'
@@ -99,5 +99,43 @@ describe('runSeatManagerLogout', () => {
     expect(await runSeatManagerLogout('a')).toBe('ログインが必要です')
     api.requestSeatManagerLogout.mockRejectedValueOnce(null)
     expect(await runSeatManagerLogout('a')).toBe('ログアウトできませんでした')
+  })
+})
+
+describe('readSeatManager (いまの運行管理者)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    api.requestSeatManagerInfo.mockReset().mockResolvedValue({ id: 'cmd-2' })
+    api.getEmployeeById.mockReset().mockResolvedValue({ id: 'm1', name: '運行 管理' })
+  })
+  const read = async (payload: object) => {
+    api.getVeinStudyCheck.mockResolvedValue({ pending: false, payload: { done: true, ...payload } })
+    const p = readSeatManager('alarm-x')
+    await vi.advanceTimersByTimeAsync(SEAT_LOGOUT_POLL_MS)
+    return p
+  }
+
+  it('★ 席が返した社員の id から名前を出す。未登録は「なし」', async () => {
+    expect(await read({ ok: true, result: { employee_id: 'm1' } })).toBe('運行 管理')
+    expect(api.getEmployeeById).toHaveBeenCalledWith('m1')
+    expect(await read({ ok: true, result: { employee_id: null } })).toBe('なし (未登録)')
+    expect(await read({ ok: true })).toBe('なし (未登録)')
+  })
+
+  it('分からないときは理由を添える', async () => {
+    expect(await read({ ok: false, error: 'not_accepted', app_version: 'v1' })).toContain('画面が古いです v1')
+    expect(await read({ ok: false, error: 'not_accepted' })).toContain('画面が古いです')
+    expect(await read({ ok: false, error: 'x' })).toBe('分かりません (x)')
+    expect(await read({ ok: false })).toBe('分かりません (理由不明)')
+    api.getVeinStudyCheck.mockResolvedValue({ pending: true })
+    const p = readSeatManager('alarm-x')
+    await vi.advanceTimersByTimeAsync(SEAT_LOGOUT_POLL_MS * SEAT_LOGOUT_POLL_MAX)
+    expect(await p).toContain('返事がありません')
+    api.requestSeatManagerInfo.mockRejectedValueOnce(Object.assign(new Error('x'), { status: 404 }))
+    expect(await readSeatManager('a')).toContain('つながりません')
+    api.requestSeatManagerInfo.mockRejectedValueOnce(new Error('ログインが必要です'))
+    expect(await readSeatManager('a')).toBe('分かりません (ログインが必要です)')
+    api.requestSeatManagerInfo.mockRejectedValueOnce(null)
+    expect(await readSeatManager('a')).toBe('分かりません (理由不明)')
   })
 })

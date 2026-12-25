@@ -29,8 +29,8 @@ const NO_COMPANY = { id: 'o-3', name: '北九州', company_name: null, device_id
 
 const streamUtil = vi.hoisted(() => ({ stop: vi.fn(), stream: { id: 'sample' } }))
 const pageUpdate = vi.hoisted(() => ({ run: vi.fn() }))
-const seatLogout = vi.hoisted(() => ({ run: vi.fn() }))
-vi.mock('~/utils/seat-manager-logout', () => ({ runSeatManagerLogout: seatLogout.run }))
+const seatLogout = vi.hoisted(() => ({ run: vi.fn(), read: vi.fn(async (_id: string) => '運行 管理') }))
+vi.mock('~/utils/seat-manager-logout', () => ({ runSeatManagerLogout: seatLogout.run, readSeatManager: seatLogout.read }))
 vi.mock('~/utils/page-update', () => ({ runPageUpdate: pageUpdate.run }))
 
 vi.mock('~/utils/test-call-stream', () => ({
@@ -217,6 +217,24 @@ describe('RemoteTenkoTestCall', () => {
     expect(find(w, 'test-call-logout-message').text()).toBe('ログアウトしました')
     await find(w, 'test-call-seat').setValue('alarm-0123456789abcdef')
     expect(find(w, 'test-call-logout-message').exists()).toBe(false)
+  })
+
+  it('★ 席を選ぶと、いまの運行管理者を席に聞いて出す。待つ間に席を替えたら古い返事は捨て、ログアウトの後は聞き直す', async () => {
+    const w = await mountReady()
+    expect(find(w, 'test-call-seat-manager').exists()).toBe(false)
+    let first!: (m: string) => void
+    seatLogout.read.mockReturnValueOnce(new Promise<string>((r) => { first = r })).mockResolvedValueOnce('B さん')
+    await find(w, 'test-call-seat').setValue('alarm-fedcba9876543210')
+    expect(find(w, 'test-call-seat-manager').text()).toBe('確認中...')
+    await find(w, 'test-call-seat').setValue('alarm-0123456789abcdef')
+    first('A さん')
+    await flushPromises()
+    expect(find(w, 'test-call-seat-manager').text()).toBe('B さん')
+    seatLogout.run.mockResolvedValue('ログアウトしました')
+    seatLogout.read.mockResolvedValueOnce('なし (未登録)')
+    await find(w, 'test-call-logout').trigger('click')
+    await flushPromises()
+    expect(find(w, 'test-call-seat-manager').text()).toBe('なし (未登録)')
   })
 
   it('★ 着信の種類で IT点呼 を選ぶと、IT点呼 のテスト着信の部屋に入る', async () => {

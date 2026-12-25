@@ -3,9 +3,10 @@
  *
  * - 席の側: 受け画面 (`TenkoItAdminView`) が {@link registerSeatManagerScreen} で口を預け、遠隔の命令
  *   (`utils/kiosk-remote`) が {@link logoutSeatManager} を呼ぶ。受け画面を開いていなければ、保存された登録だけを消す
- * - 管理者の側: {@link runSeatManagerLogout} が命令を出し、返事を文言で返す (「テスト着信・席のログアウト」のタブ)
+ * - 管理者の側: {@link runSeatManagerLogout} が命令を出し、返事を文言で返す (「テスト着信・席のログアウト」のタブ)。
+ *   押す前に見る「いまの運行管理者」は {@link readSeatManager} が席に聞く
  */
-import { requestSeatManagerLogout, type VeinStudyCheckReply } from '~/utils/api'
+import { getEmployeeById, requestSeatManagerInfo, requestSeatManagerLogout, type VeinStudyCheckReply } from '~/utils/api'
 import { awaitKioskReply } from '~/utils/kiosk-reply'
 import { IT_TENKO_MANAGER_STORAGE_KEY, clearStoredItTenkoManager } from '~/composables/useItTenkoManager'
 
@@ -26,15 +27,16 @@ export function registerSeatManagerScreen(s: SeatManagerScreen): () => void {
   return () => { if (screen === s) screen = null }
 }
 
-function hasStoredManager(): boolean {
-  try { return !!localStorage.getItem(IT_TENKO_MANAGER_STORAGE_KEY) }
-  catch { return false }
+/** この席に登録されている運行管理者 (社員の id)。未登録・読めなければ null */
+export function storedSeatManagerId(): string | null {
+  try { return localStorage.getItem(IT_TENKO_MANAGER_STORAGE_KEY) || null }
+  catch { return null }
 }
 
 /** この席の運行管理者をログアウトさせる。使用中なら何もせず `busy`、登録が無ければ `none` */
 export function logoutSeatManager(): 'done' | 'none' | 'busy' {
   if (screen?.busy()) return 'busy'
-  const had = hasStoredManager()
+  const had = storedSeatManagerId() !== null
   if (screen) screen.clear()
   else clearStoredItTenkoManager()
   return had ? 'done' : 'none'
@@ -69,5 +71,23 @@ export async function runSeatManagerLogout(deviceId: string): Promise<string> {
   catch (e) {
     if ((e as { status?: number } | null)?.status === 404) return '相手の席につながりません (点呼受付の画面が開いていない可能性)'
     return e instanceof Error ? e.message : 'ログアウトできませんでした'
+  }
+}
+
+/** 1 台の席に、いま登録されている運行管理者を聞き、画面に出す文言で返す (名前。未登録は「なし」)。投げない */
+export async function readSeatManager(deviceId: string): Promise<string> {
+  try {
+    const { id } = await requestSeatManagerInfo(deviceId)
+    const payload = await awaitKioskReply(id, SEAT_LOGOUT_POLL_MS, SEAT_LOGOUT_POLL_MAX)
+    if (!payload) return '分かりません (相手の席から返事がありません)'
+    if (payload.error === 'not_accepted') return `分かりません (相手の席の画面が古いです ${payload.app_version ?? ''})`
+    if (!payload.ok) return `分かりません (${payload.error ?? '理由不明'})`
+    const employeeId = (payload.result as { employee_id?: string | null } | undefined)?.employee_id
+    if (!employeeId) return 'なし (未登録)'
+    return (await getEmployeeById(employeeId)).name
+  }
+  catch (e) {
+    if ((e as { status?: number } | null)?.status === 404) return '分かりません (相手の席につながりません)'
+    return `分かりません (${e instanceof Error ? e.message : '理由不明'})`
   }
 }

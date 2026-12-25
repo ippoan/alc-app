@@ -13,12 +13,13 @@
  * - 「相手の画面を更新」で、宛先の席の画面を新しい版へ読み込み直させる (ファームのタブの「画面を更新」と同じ命令)。
  *   直した受け画面を試す前に、相手の席へ行かずに更新できる
  * - 「相手の運行管理者をログアウト」で、宛先の席の点呼受付の「いまの運行管理者」を未登録に戻す (席の「変更」と同じ)
+ * - 席を選ぶと、その席の点呼受付の「いまの運行管理者」を席に聞いて出す (ログアウトの後にも聞き直す)
  */
 import type { TenkoOffice } from '~/types'
 import { getTenkoOffices, listCamHostKeys } from '~/utils/api'
 import { kioskDeviceIdFromSub } from '~/utils/kiosk-remote'
 import { runPageUpdate } from '~/utils/page-update'
-import { runSeatManagerLogout } from '~/utils/seat-manager-logout'
+import { readSeatManager, runSeatManagerLogout } from '~/utils/seat-manager-logout'
 import { createTestCallStream, seatTestRoomId, type TestCallKind, type TestCallSeat } from '~/utils/test-call-stream'
 
 const config = useRuntimeConfig()
@@ -60,11 +61,37 @@ async function logoutSeat() {
   const target = seatId.value
   const message = await runSeatManagerLogout(target)
   // 待つ間に別の席を選んでいたら、その席の結果に見えないように出さない
-  if (seatId.value === target) logoutMessage.value = message
+  if (seatId.value === target) {
+    logoutMessage.value = message
+    void loadSeatManager()
+  }
   loggingOut.value = false
 }
 // 別の席を選んだら、前の席の結果を残さない
-watch(seatId, () => { logoutMessage.value = null })
+watch(seatId, () => {
+  logoutMessage.value = null
+  void loadSeatManager()
+})
+
+/** 選んだ席の「いまの運行管理者」(聞いている間は「確認中...」、席を選んでいない・聞けない席は null) */
+const seatManager = ref<string | null>(null)
+const seatManagerLoading = ref(false)
+let seatManagerSeq = 0
+async function loadSeatManager() {
+  const seq = ++seatManagerSeq
+  if (!seatId.value || deskSelected.value) {
+    seatManager.value = null
+    seatManagerLoading.value = false
+    return
+  }
+  seatManagerLoading.value = true
+  seatManager.value = '確認中...'
+  const name = await readSeatManager(seatId.value)
+  // 待つ間に席を替えた・聞き直した
+  if (seq !== seatManagerSeq) return
+  seatManager.value = name
+  seatManagerLoading.value = false
+}
 
 /** 発信した席の名前 (状態の文言に使う) */
 const seatName = ref('')
@@ -179,6 +206,18 @@ onUnmounted(stop)
           <option v-for="s in seats" :key="s.device_id" :value="seatIdOf(s)">{{ seatLabel(s) }}</option>
         </select>
       </label>
+      <p v-if="seatManager" class="text-sm text-gray-700">
+        いまの運行管理者:
+        <span class="font-semibold text-gray-900" data-testid="test-call-seat-manager">{{ seatManager }}</span>
+        <button
+          class="ml-2 px-2 py-0.5 text-xs rounded bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-50"
+          :disabled="seatManagerLoading"
+          data-testid="test-call-seat-manager-reload"
+          @click="loadSeatManager"
+        >
+          確認し直す
+        </button>
+      </p>
       <div class="text-sm text-gray-700">
         着信の種類
         <div class="mt-1 flex gap-4" data-testid="test-call-kind">
