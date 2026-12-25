@@ -1102,6 +1102,19 @@ describe('TenkoSheetView', () => {
     expect(sheet).toContain('<c r="N12" t="inlineStr"><is><t xml:space="preserve">神戸市中央区</t>')
   })
 
+  it('★ 表があるのに営業所を選んでいない登録を、記録が残らないと大きく知らせ、選ぶと消す', async () => {
+    const other = fakeFile('別.xlsx', fakeBook([{ name: '㈱26.12.1', rows: [[5]] }]))
+    await mount([book, other], [])
+    await click('sheet-check')
+    expect(texts('sheet-no-office')[0]).toContain('架空.xlsx、別.xlsx')
+    await all('sheet-source-office')[0]!.setValue('o1')
+    await flushPromises()
+    expect(texts('sheet-no-office')[0]).toContain('点呼簿があります: 別.xlsx')
+    await all('sheet-source-office')[1]!.setValue('o2')
+    await flushPromises()
+    expect(all('sheet-no-office')).toHaveLength(0)
+  })
+
   const sheetXml = (n = 0) => strFromU8(unzipSync(h.save.mock.calls.at(n)![0])['xl/worksheets/sheet1.xml']!)
 
   it('★ 登録ごとの営業所と「点呼者を入れる」を選んで覚え、Excel の点呼者には、その登録の営業所の勤務割から、点呼の時刻のシフトの略称 (無ければ苗字) が入る', async () => {
@@ -1120,6 +1133,7 @@ describe('TenkoSheetView', () => {
     expect(all('sheet-source-no-office')).toHaveLength(0)
     h.roster.mockImplementation(async (id: string) => id === 'o1' ? ROSTER : { ...ROSTER, entries: ROSTER.entries.map(e => ({ ...e, short_name: '支' })) })
     await click('sheet-download')
+    expect(all('sheet-no-office')).toHaveLength(0)
     // 着信の日付の前の日から最後の日まで
     expect(h.roster.mock.calls).toEqual([['o1', '2026-11-30', '2026-12-01'], ['o2', '2026-11-30', '2026-12-01']])
     expect(sheetXml(0)).toContain('<c r="L12" t="inlineStr"><is><t xml:space="preserve">管理</t>')
