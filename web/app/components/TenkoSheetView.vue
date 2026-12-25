@@ -933,7 +933,10 @@ const positionsOf = ref<PhoneCall | null>(null)
 /** 印なし (「×」= 点呼簿に登録しない だけの物も、外せるよう薄くして出す) */
 const unmarked = (list: (PhoneCall | MeasureRow)[]) => list.filter(c => !c.tenko_kinds?.some(k => k !== 'skip'))
 /** 自動で決められなかった物の色 */
-const UNDECIDED_CLASS = 'bg-yellow-200 px-1 font-bold text-red-700 ring-1 ring-yellow-500'
+const UNDECIDED_TEXT = 'px-1 font-bold text-red-700'
+const UNDECIDED_CLASS = `${UNDECIDED_TEXT} bg-yellow-200 ring-1 ring-yellow-500`
+/** 選んでいる物の色。Tailwind の CSS では黄が青より後ろにあって勝つので、`UNDECIDED_CLASS` と同時に付けない */
+const SELECTED_CLASS = 'bg-blue-100 ring-2 ring-blue-400'
 const isSkipped = (c: PhoneCall | MeasureRow) => !!c.tenko_kinds?.includes('skip')
 /** 車番ごとの、点呼簿の日付に重なる運行 */
 const dayOperations = computed(() => operationsOfDay(operations.value, date.value))
@@ -1287,7 +1290,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                   <td class="py-2 px-2 whitespace-pre-line">{{ inserted ? '' : r.status }}</td>
                   <!-- 横にスクロールさせない: 時刻と名前の下の行にボタンを回し、欄の中で折り返す -->
                   <td v-for="k in KINDS" :key="k.key" class="py-2 px-2">
-                    <div v-for="c in marksOf(list, k.key)" :key="c.id" class="mb-1 space-y-0.5 rounded" :class="{ 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }" :data-entry="`${r.key} ${c.id}`" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-marked" @click="selectEntry(r.key, c.id, $event)">
+                    <div v-for="c in marksOf(list, k.key)" :key="c.id" class="mb-1 space-y-0.5 rounded" :class="isSelected(r.key, c.id) && SELECTED_CLASS" :data-entry="`${r.key} ${c.id}`" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-marked" @click="selectEntry(r.key, c.id, $event)">
                       <div>{{ callTime(c) }}<span class="ml-1 text-xs text-gray-400">{{ callName(c) }}</span><button v-if="placeOf(c)" type="button" class="ml-1 text-xs text-blue-700 underline" title="電話の前後の位置を地図で見る" data-testid="sheet-place" @click="positionsOf = c as PhoneCall">{{ placeOf(c) }}</button><MeasureSource v-if="isMeasure(c)" class="ml-1" :source="c.source" /></div>
                       <div class="flex flex-wrap items-center gap-1">
                       <!-- 照合した後も、印を消して外す・付け替えられる -->
@@ -1307,7 +1310,7 @@ useKioskScreen().declareReloadBlocked(() => busy.value !== '')
                     </div>
                   </td>
                   <td class="py-2 px-2">
-                    <div v-for="c in unmarkedOf(r.key)" :key="c.id" class="flex flex-wrap items-center gap-x-2 rounded text-xs" :class="[isSkipped(c) ? 'text-gray-400' : isUndecided(c) ? UNDECIDED_CLASS : 'text-amber-700', { 'bg-blue-100 ring-2 ring-blue-400': isSelected(r.key, c.id) }]" :data-skipped="isSkipped(c)" :data-entry="`${r.key} ${c.id}`" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-unmarked" @click="selectEntry(r.key, c.id, $event)">
+                    <div v-for="c in unmarkedOf(r.key)" :key="c.id" class="flex flex-wrap items-center gap-x-2 rounded text-xs" :class="[isSkipped(c) ? 'text-gray-400' : isUndecided(c) ? (isSelected(r.key, c.id) ? UNDECIDED_TEXT : UNDECIDED_CLASS) : 'text-amber-700', isSelected(r.key, c.id) && SELECTED_CLASS]" :data-skipped="isSkipped(c)" :data-entry="`${r.key} ${c.id}`" :data-selected="isSelected(r.key, c.id)" data-testid="sheet-unmarked" @click="selectEntry(r.key, c.id, $event)">
                       <span v-if="isUndecided(c)" class="rounded bg-red-600 px-1 text-[10px] text-white" data-testid="sheet-undecided">要確認</span>{{ callTime(c) }} {{ callName(c) }}<button v-if="placeOf(c)" type="button" class="text-blue-700 underline" title="電話の前後の位置を地図で見る" data-testid="sheet-unmarked-place" @click="positionsOf = c as PhoneCall">{{ placeOf(c) }}</button><template v-if="isMeasure(c)"><MeasureSource :source="c.source" /><span :class="c.alert ? 'font-bold text-red-600' : 'text-gray-600'" title="アルコール値" data-testid="sheet-alcohol">{{ alcoholText(c) }}</span></template>
                       <PhoneCallTenkoKinds ref="kindButtons" :call="c" :save="measures.saveKinds" @saved="onKindSaved(c)" />
                       <TenkoSheetVehicleMove :cars="otherCarsOf(c, r.key)" :moved="!!c.sheet_vehicle" :from="carBefore(c)" @move="moveVehicle(c, $event)" />
