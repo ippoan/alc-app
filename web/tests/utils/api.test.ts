@@ -104,6 +104,7 @@ import {
   requestVeinRelearnReset,
   requestVeinStudyPrune,
   requestPageUpdate,
+  requestSeatManagerLogout,
   getVeinStudyCheck,
   reportVeinFleet,
   reportKioskCommandResult,
@@ -4636,6 +4637,23 @@ describe.skipIf(isLive)('端末の指静脈の一覧 (#436)', () => {
     expect(url2).toBe('/api/vein-fleet/request')
     expect(init2.method).toBe('POST')
     expect(new Headers(init2.headers).get('Authorization')).toBe('Bearer admin-jwt')
+  })
+
+  it('requestSeatManagerLogout: admin JWT を Bearer に載せ、端末だけを送る。無ければ fetch せずに throw', async () => {
+    initApi(API_BASE, () => 'admin-jwt', () => 'tid')
+    mockFetch.mockResolvedValueOnce(okJson({ id: 'cmd-4' }))
+    expect(await requestSeatManagerLogout('alarm-0123456789abcdef')).toEqual({ id: 'cmd-4' })
+    const [[url, init]] = mockFetch.mock.calls
+    expect(url).toBe('/api/vein-fleet/seat-manager-logout')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body)).toEqual({ device_id: 'alarm-0123456789abcdef' })
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer admin-jwt')
+    mockFetch.mockClear()
+    initApi(API_BASE, () => null, () => 'tid')
+    await expect(requestSeatManagerLogout('d1')).rejects.toThrow('ログインが必要です')
+    initApi(API_BASE)
+    await expect(requestSeatManagerLogout('d1')).rejects.toThrow('ログインが必要です')
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 
   it('requestVeinStudyCheck / getVeinStudyCheck: admin JWT を Bearer に載せ、端末と枠を送る (Refs ippoan/alc-app#813)', async () => {

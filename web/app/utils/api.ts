@@ -3233,6 +3233,19 @@ export async function requestPageUpdate(deviceId: string): Promise<{ id: string 
 }
 
 /**
+ * 1 台の運行管理者席へ「点呼受付の、いまの運行管理者をログアウトして」の命令を出す。admin の token が要る。
+ * 返事は {@link getVeinStudyCheck} で読む (`result.cleared` か `error: device_busy | not_accepted`)
+ */
+export async function requestSeatManagerLogout(deviceId: string): Promise<{ id: string }> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return bearerRequest<{ id: string }>('/api/vein-fleet/seat-manager-logout', jwt, {
+    method: 'POST',
+    body: JSON.stringify({ device_id: deviceId }),
+  })
+}
+
+/**
  * 管理画面「プリンター」の「拠点 PC で刷る」(Refs ippoan/alc-app#1191): 1 台の点呼端末へ、その端末のプリンターで
  * 日報・ETC を刷る命令を送る (`device_id` は鍵の端末 ID `alarm:<指紋>`)。命令の id を返す (返事は {@link getVeinStudyCheck})。
  * 端末の画面が開いていない (購読 0 本) と 404 の Error (`status` 付き)

@@ -34,7 +34,7 @@ function disconnectRtc() {
 const TABS = [
   { key: 'employees', label: '乗務員' },
   { key: 'screen_share', label: '画面共有' },
-  { key: 'test_call', label: 'テスト着信' },
+  { key: 'test_call', label: 'テスト着信・席のログアウト' },
   { key: 'license', label: '免許証' },
   { key: 'queue', label: '送信キュー' },
   { key: 'webhooks', label: 'Webhook' },

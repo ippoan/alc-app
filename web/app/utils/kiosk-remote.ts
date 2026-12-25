@@ -16,6 +16,8 @@
  *   機体が使用中 (照合中・登録中) なら触らずに `error: 'device_busy'` を返す
  * ★ `page_update` (管理者の「画面を更新」) も同じ扱いで本番の端末でも受ける。生体データは扱わず、画面を新しい版へ
  *   読み込み直すだけ (判定と入れ替えは `~/plugins/app-update.client` の gate。新しい reload の経路は作らない)
+ * ★ `seat_manager_logout` (管理者の「相手の運行管理者をログアウト」) も同じ扱い (自分 1 台宛てだけ)。点呼受付の「いまの運行管理者」を
+ *   未登録に戻すだけで、点呼・通話・確認の途中なら `error: 'device_busy'` で断る (`utils/seat-manager-logout`)
  * ★ `print_doc` (管理者の「拠点 PC で刷る」。Refs ippoan/alc-app#1191) も同じ扱いで本番の端末でも受ける (自分 1 台宛てだけ)。
  *   どのタブ・通常点呼の表が出ているかに関係なく、この端末の保存済みのプリンターの設定で、日報・ETC の PDF を
  *   拠点カメラ拡張へ送るだけ (画面には何も出さない・確認も求めない)。結果は段・宛先・理由で返す
@@ -43,6 +45,7 @@ import { holdVeinAuto } from '~/composables/useVeinSerial'
 import { holdReloadWhile, useKioskScreen } from '~/composables/useKioskScreen'
 import type { AppUpdateApplyNowResult } from '~/utils/app-update-gate'
 import { LEGACY_ALC_READ_OP } from '~/utils/legacy-alc'
+import { logoutSeatManager } from '~/utils/seat-manager-logout'
 import { isOwnLegacyAlcRequest } from '~/utils/legacy-alc-request'
 import { answerLegacyAlcRead, hasLegacyAlcDir, type LegacyAlcDirs } from '~/utils/legacy-alc-source'
 
@@ -67,8 +70,11 @@ export const KIOSK_PRINT_DOC_OP = 'print_doc'
 /** 本番の端末でも (端末設定に関係なく) 受ける、自分のプリンターの機種を拡張に問い合わせる op (Refs ippoan/alc-app#1191) */
 export const KIOSK_PRINTER_INFO_OP = 'printer_info'
 
+/** 本番の端末でも (端末設定に関係なく) 受ける、点呼受付の席の運行管理者をログアウトさせる op */
+export const KIOSK_SEAT_MANAGER_LOGOUT_OP = 'seat_manager_logout'
+
 /** システム管理者の画面から本番の端末へ送る op (自分 1 台宛てなら端末設定・開発用の鍵に関係なく受ける) */
-const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_PRUNE_OP, KIOSK_PAGE_UPDATE_OP, KIOSK_PRINT_DOC_OP, KIOSK_PRINTER_INFO_OP])
+const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_PRUNE_OP, KIOSK_PAGE_UPDATE_OP, KIOSK_PRINT_DOC_OP, KIOSK_PRINTER_INFO_OP, KIOSK_SEAT_MANAGER_LOGOUT_OP])
 
 /** 拡張の `printer_info` の返事を待つ上限 (拡張がプリンターへ問い合わせる上限 15 秒より少し長く) */
 export const PRINTER_INFO_TIMEOUT_MS = 20_000
@@ -498,7 +504,7 @@ function resultError(result: unknown): string {
  * 形が外れた命令・自分宛てでない命令・端末の token が無いときは何もしない。自分宛てでも端末設定がオフ・開発用の鍵でない
  * (本番の端末に来た開発用の命令・知らない op) ときは実行せず `{error: 'not_accepted', app_version}` で断る (`*` 宛ては黙って捨てる)。
  * 返事の失敗は握る。
- * ただし `vein_study_check` と `vein_relearn_reset` と `vein_study_prune` と `page_update` と `print_doc` と `log_upload` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
+ * ただし `vein_study_check` と `vein_relearn_reset` と `vein_study_prune` と `page_update` と `print_doc` と `seat_manager_logout` と `log_upload` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
  * 実行してから返事を送り終えるまで (断るときも返事を送り終えるまで)、新しい版への載せ替えを止める (`holdReloadWhile`)。
  * `page_update` だけは、その止める前に gate で判定する (自分の止めを数えないため): 新しい版が waiting でなければ
  * その場で見に行って (`checkUpdate`) 判定し直し、それでも無ければ `{ok: false, error: 'no_update'}`、いま入れ替えると失うものがあれば `{ok: false, error: 'device_busy'}`、
@@ -596,6 +602,16 @@ export async function respondToKioskCommand(data: unknown, deps: {
     await reply(async () => ({ done: true, ok: true, op: cmd.op, result: { from_version: kioskAppVersion() } }))
     // 返事を送り終えてから 1 回だけ (読み込み直すと返事ごと消えるため)。送れなかったときも管理者が押した操作なので入れ替える
     console.log(`[kiosk-remote] 画面の更新 id=${cmd.id} apply=${deps.pageUpdate(false)}`)
+    return
+  }
+  if (cmd.op === KIOSK_SEAT_MANAGER_LOGOUT_OP) {
+    await reply(async () => {
+      const outcome = logoutSeatManager()
+      console.log(`[kiosk-remote] 席のログアウト id=${cmd.id} outcome=${outcome}`)
+      return outcome === 'busy'
+        ? { done: true, ok: false, op: cmd.op, error: 'device_busy' }
+        : { done: true, ok: true, op: cmd.op, result: { cleared: outcome === 'done' } }
+    })
     return
   }
   if (cmd.op === KIOSK_PRINT_DOC_OP) {

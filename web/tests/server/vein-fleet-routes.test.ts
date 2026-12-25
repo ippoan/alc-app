@@ -43,6 +43,7 @@ let studyResult: Handler
 let relearnReset: Handler
 let studyPrune: Handler
 let pageUpdate: Handler
+let seatLogout: Handler
 let routerParams: Record<string, string>
 
 let authWorkerFetch: ReturnType<typeof vi.fn>
@@ -74,6 +75,7 @@ beforeAll(async () => {
   studyResult = (await import('../../server/api/vein-fleet/study-check/[commandId].get')).default as unknown as Handler
   relearnReset = (await import('../../server/api/vein-fleet/relearn-reset.post')).default as unknown as Handler
   studyPrune = (await import('../../server/api/vein-fleet/study-prune.post')).default as unknown as Handler
+  seatLogout = (await import('../../server/api/vein-fleet/seat-manager-logout.post')).default as unknown as Handler
   pageUpdate = (await import('../../server/api/vein-fleet/page-update.post')).default as unknown as Handler
 })
 
@@ -488,6 +490,42 @@ describe('画面を更新 (page-update。Refs ippoan/alc-app#813)', () => {
     }
     readBodyFails = true
     await expect(pageUpdate(updateEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: 'body がありません' })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('相手の運行管理者をログアウト (seat-manager-logout)', () => {
+  const DEV = 'alarm-0123456789abcdef'
+  const logoutEvent = () => makeEvent('POST', '/api/vein-fleet/seat-manager-logout', { bearer: ADMIN_JWT })
+
+  it('admin 以外は 403、tenant の無い token は 401 (recorder へ送らない)', async () => {
+    introspect = { claims: KIOSK_CLAIMS, status: 200 }
+    body = { device_id: DEV }
+    await expect(seatLogout(logoutEvent())).rejects.toMatchObject({ statusCode: 403, statusMessage: '席のログアウトは管理者のみ実行できます' })
+    introspect = { claims: { active: true, role: 'admin' }, status: 200 }
+    await expect(seatLogout(logoutEvent())).rejects.toMatchObject({ statusCode: 401 })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+
+  it('★ op は seat_manager_logout に固定・args は空、tenant は introspect から (body の op・tenant_id は読まない)', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    body = { device_id: DEV, op: 'vein_clear', tenant_id: 'evil', args: { id: 99 } }
+    recorderFetch.mockResolvedValueOnce(new Response('{"id":"cmd-9","sent":1}', { status: 202 }))
+    const event = logoutEvent()
+    expect(await seatLogout(event)).toBe('{"id":"cmd-9","sent":1}')
+    const f = forwarded()
+    expect(f.pathname).toBe('/tenants/t1/kiosk-command')
+    expect(JSON.parse(f.body!)).toEqual({ device_id: DEV, op: 'seat_manager_logout', args: {} })
+    expect(getResponseStatus(event)).toBe(202)
+    expectNoStore(event)
+  })
+
+  it('★ 全端末宛て (*)・body 無しは 400', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    body = { device_id: '*' }
+    await expect(seatLogout(logoutEvent())).rejects.toMatchObject({ statusCode: 400 })
+    readBodyFails = true
+    await expect(seatLogout(logoutEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: 'body がありません' })
     expect(recorderFetch).not.toHaveBeenCalled()
   })
 })

@@ -9,6 +9,7 @@ import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, recordSeatManagerChange } from '~/u
 import ItTenkoManagerCodeEntry from '~/components/ItTenkoManagerCodeEntry.vue'
 import { devDeviceJwt } from '../helpers/dummy-jwt'
 import { noteDeviceToken } from '~/utils/token-selection'
+import { logoutSeatManager } from '~/utils/seat-manager-logout'
 import { readReloadContext, resetReloadContext } from '~/composables/useKioskScreen'
 
 // 運行管理者側の IT点呼 の受け画面 (Refs ippoan/alc-app#387)。
@@ -561,6 +562,21 @@ describe('TenkoItAdminView — この席の運行管理者 (上部の枠)', () =
     expect(card(w).text()).not.toContain('いまの運行管理者')
     expect(localStorage.getItem(MANAGER_KEY)).toBeNull()
     w.unmount()
+  })
+
+  it('★ 離れた所からのログアウトで「変更」と同じく入力に戻る。遠隔点呼・電話の途中は断る。画面を閉じたら口を下ろす', async () => {
+    const w = await mountView()
+    await w.setProps({ blocked: true })
+    expect(logoutSeatManager()).toBe('busy')
+    expect(card(w).text()).toContain('いまの運行管理者')
+    await w.setProps({ blocked: false })
+    expect(logoutSeatManager()).toBe('done')
+    await w.vm.$nextTick()
+    expect(card(w).find('[data-testid="it-manager-code-entry"]').exists()).toBe(true)
+    expect(localStorage.getItem(MANAGER_KEY)).toBeNull()
+    await w.setProps({ blocked: true })
+    w.unmount()
+    expect(logoutSeatManager()).toBe('none')
   })
 
   it('点呼を開いている間 (繋いでいる途中を含む) は「変更」が押せない', async () => {

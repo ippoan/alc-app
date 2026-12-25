@@ -1,4 +1,5 @@
 // 開発用の遠隔操作 (Refs ippoan/alc-app-s3#352): 設定・宛先の見分け・命令の実行
+import { registerSeatManagerScreen } from '~/utils/seat-manager-logout'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { readReloadContext, resetReloadContext, useKioskScreen } from '~/composables/useKioskScreen'
@@ -836,6 +837,37 @@ describe('respondToKioskCommand', () => {
       await respondToKioskCommand(pageUpdate('alarm-ffffffffffffffff'), d)
       expect(d.report).not.toHaveBeenCalled()
       expect(d.pageUpdate).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('★ seat_manager_logout (管理者の「相手の運行管理者をログアウト」) は本番の席でも受ける', () => {
+    const PROD_JWT = jwt({ sub: 'alarm:0123456789abcdef' })
+    const OWN = 'alarm-0123456789abcdef'
+    const KEY = 'alc_it_tenko_manager_id'
+    const logout = (deviceId: string) => frame(deviceId, 'seat_manager_logout')
+
+    it('自分宛てなら登録を消して cleared を返す。登録が無ければ cleared: false', async () => {
+      localStorage.setItem(KEY, EMP)
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(logout(OWN), d)
+      expect(localStorage.getItem(KEY)).toBeNull()
+      expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'seat_manager_logout', result: { cleared: true } })
+      await respondToKioskCommand(logout(OWN), d)
+      expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'seat_manager_logout', result: { cleared: false } })
+    })
+
+    it('受け画面が使用中なら device_busy で断り、全端末宛て (*)・ほかの席宛ては受けない', async () => {
+      localStorage.setItem(KEY, EMP)
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(logout('*'), d)
+      await respondToKioskCommand(logout('alarm-ffffffffffffffff'), d)
+      expect(d.report).not.toHaveBeenCalled()
+      const off = registerSeatManagerScreen({ busy: () => true, clear: vi.fn() })
+      await respondToKioskCommand(logout(OWN), d)
+      off()
+      expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: false, op: 'seat_manager_logout', error: 'device_busy' })
+      expect(localStorage.getItem(KEY)).toBe(EMP)
+      localStorage.removeItem(KEY)
     })
   })
 

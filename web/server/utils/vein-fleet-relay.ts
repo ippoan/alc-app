@@ -103,8 +103,14 @@ export const VEIN_STUDY_PRUNE_OP = 'vein_study_prune'
  */
 export const VEIN_PAGE_UPDATE_OP = 'page_update'
 
+/**
+ * 管理者の「相手の運行管理者をログアウト」で運行管理者席へ送る命令。**この 1 種類に固定する** — 席は本番の鍵でもこの op は
+ * 遠隔操作の設定に関係なく受ける (`utils/kiosk-remote.ts`)。点呼受付の「いまの運行管理者」を未登録に戻すだけ
+ */
+export const SEAT_MANAGER_LOGOUT_OP = 'seat_manager_logout'
+
 /** 管理者の命令の op (body から op を読まないため、route ごとにどれかを固定で渡す) */
-type VeinFleetAdminOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP | typeof VEIN_STUDY_PRUNE_OP | typeof VEIN_PAGE_UPDATE_OP | typeof PRINTER_INFO_OP
+type VeinFleetAdminOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP | typeof VEIN_STUDY_PRUNE_OP | typeof VEIN_PAGE_UPDATE_OP | typeof PRINTER_INFO_OP | typeof SEAT_MANAGER_LOGOUT_OP
 
 /** recorder `POST /tenants/:t/kiosk-command` への forward request (`{device_id, op, args}`)。プリンターの「機種を調べる」も使う */
 export function buildVeinAdminCommandForward(op: VeinFleetAdminOp, input: {
