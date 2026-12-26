@@ -402,6 +402,16 @@ describe('useBleGateway', () => {
         expect(gw.hasMedicalData.value).toBe(true)
       })
 
+      it('blood_pressure の measured_at から測った時刻を出す。無ければ takenAt も無い', async () => {
+        const ws = await connectWs()
+        ws.simulateMessage({ type: 'blood_pressure', systolic: 120, diastolic: 80, unit: 'mmHg', measured_at: 20260915222351 })
+        const bp = gw.latestBloodPressure.value!
+        // 覚えが無い最初の 1 件は、今測ったものとして扱う
+        expect(bp.takenAt).toEqual(bp.measuredAt)
+        ws.simulateMessage({ type: 'blood_pressure', systolic: 121, diastolic: 80, unit: 'mmHg' })
+        expect(gw.latestBloodPressure.value!.takenAt).toBeUndefined()
+      })
+
       it('blood_pressure pulse=0 → undefined', async () => {
         const ws = await connectWs()
         ws.simulateMessage({ type: 'blood_pressure', systolic: 120, diastolic: 80, pulse: 0, unit: 'mmHg' })

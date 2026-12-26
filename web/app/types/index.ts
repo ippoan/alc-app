@@ -330,7 +330,10 @@ export interface BloodPressureReading {
   diastolic: number
   pulse?: number
   unit: 'mmHg'
+  /** 届いた時刻 */
   measuredAt: Date
+  /** 血圧計の時刻から求めた、測った時刻 (`bpTakenAt`)。時刻を付けない血圧計では無い */
+  takenAt?: Date
 }
 
 /** アルコール測定結果 (CoreS3 につないだ FC-1200 から、体温・血圧と同じ経路で受信)。
@@ -367,7 +370,7 @@ export type BleGatewayMessage =
   | { type: 'connected'; device: BleDeviceType }
   | { type: 'disconnected'; device: BleDeviceType }
   | { type: 'temperature'; value: number; unit: 'celsius' }
-  | { type: 'blood_pressure'; systolic: number; diastolic: number; pulse?: number; unit: 'mmHg' }
+  | { type: 'blood_pressure'; systolic: number; diastolic: number; pulse?: number; unit: 'mmHg'; measured_at?: number }
   | { type: 'alcohol'; value: number; unit: 'mg/L'; result: 'normal' | 'over' | 'error'; use_count: number }
   | { type: 'error'; message: string }
   | { type: 'heartbeat'; uptime: number; thermo: boolean; bp: boolean }

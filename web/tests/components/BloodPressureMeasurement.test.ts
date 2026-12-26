@@ -64,8 +64,9 @@ mockNuxtImport('useBpUiEnabled', () => () => ({
   showBpUi: computed(() => bpUiState.value === 'show'),
 }))
 
-const latestBloodPressure = ref<{ systolic: number, diastolic: number, pulse?: number, measuredAt: Date } | null>(null)
-mockNuxtImport('useBleGateway', () => () => ({ latestBloodPressure }))
+const latestBloodPressure = ref<{ systolic: number, diastolic: number, pulse?: number, measuredAt: Date, takenAt?: Date } | null>(null)
+const clearReadings = vi.fn(() => { latestBloodPressure.value = null })
+mockNuxtImport('useBleGateway', () => () => ({ latestBloodPressure, clearReadings }))
 
 // USB の端末。つながっているときだけ、最初の段に血圧計の設定の入口を出す
 const stationIsConnected = ref(false)
@@ -808,5 +809,117 @@ describe('BloodPressureMeasurement — 顔で確かめる', () => {
     expect(wrapper.findComponent(BleStatusStub).exists()).toBe(false)
     expect(wrapper.findComponent(NfcStatusStub).exists()).toBe(true)
     wrapper.unmount()
+  })
+})
+
+describe('BloodPressureMeasurement — 遅れて届いた血圧を次の人の値にしない', () => {
+  beforeEach(() => {
+    arrange()
+    clearReadings.mockClear()
+  })
+
+  const NOTICE_LATE = '前の人の血圧が遅れて届いたので、前の人の記録に入れます。このまま測ってください'
+  const NOTICE_UNKNOWN = '前に測った血圧が届いたので、使いませんでした。もう一度測ってください'
+  const reading = (systolic: number, takenAt: Date) => ({ systolic, diastolic: 80, measuredAt: new Date(), takenAt })
+  const skip = async (w: Wrapper) => {
+    w.findComponent(BleStatusStub).vm.$emit('skip')
+    await flush(w)
+  }
+
+  /** 花子が血圧の届かないまま離れる。花子が使っていた間の時刻を返す */
+  async function hanakoLeaves(w: Wrapper) {
+    await enter(w)
+    const at = new Date()
+    await new Promise(resolve => setTimeout(resolve, 5))
+    await skip(w)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    return at
+  }
+
+  it('★ 次の人が測っている間に前の人の値が届いたら、測った時刻で前の人に保存し、次の人はそのまま測れる', async () => {
+    const wrapper = await mountBp()
+    const at = await hanakoLeaves(wrapper)
+    getEmployeeByNfcIdMock.mockResolvedValue(TARO)
+    await enter(wrapper)
+
+    latestBloodPressure.value = reading(150, at)
+    await flush(wrapper)
+    expect(startMeasurementMock.mock.calls).toEqual([['emp-1']])
+    expect(updateMeasurementMock.mock.calls[0]![1]).toMatchObject({ systolic: 150, medical_measured_at: at.toISOString() })
+    // 前の人の値は次の人の画面から消し、段は動かさない
+    expect(clearReadings).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain(NOTICE_LATE)
+    expect(wrapper.text()).not.toContain('150')
+
+    latestBloodPressure.value = reading(120, new Date())
+    await flush(wrapper)
+    expect(startMeasurementMock.mock.calls).toEqual([['emp-1'], ['emp-2']])
+    expect(wrapper.text()).toContain('測定完了')
+    wrapper.unmount()
+  })
+
+  it('★ 次の人を待っている間に届いても前の人に保存する。同じ人に 2 件目は結ばない', async () => {
+    const wrapper = await mountBp()
+    const at = await hanakoLeaves(wrapper)
+    latestBloodPressure.value = reading(150, at)
+    await flush(wrapper)
+    latestBloodPressure.value = reading(151, at)
+    await flush(wrapper)
+    expect(startMeasurementMock.mock.calls).toEqual([['emp-1']])
+    expect(wrapper.text()).toContain('血圧を測る人')
+    wrapper.unmount()
+  })
+
+  it('次の人の測定が済んだ画面で届いても前の人に保存し、出ている結果は変えない', async () => {
+    const wrapper = await mountBp()
+    const at = await hanakoLeaves(wrapper)
+    getEmployeeByNfcIdMock.mockResolvedValue(TARO)
+    await enter(wrapper)
+    latestBloodPressure.value = reading(120, new Date())
+    await flush(wrapper)
+    latestBloodPressure.value = reading(150, at)
+    await flush(wrapper)
+    expect(startMeasurementMock.mock.calls).toEqual([['emp-2'], ['emp-1']])
+    expect(wrapper.text()).toContain('120')
+    expect(wrapper.text()).not.toContain('150')
+    wrapper.unmount()
+  })
+
+  it('★ 誰が測ったか決められない前の値は、保存せずに測り直してもらう', async () => {
+    const wrapper = await mountBp()
+    await enter(wrapper)
+    latestBloodPressure.value = reading(150, new Date(Date.now() - 600_000))
+    await flush(wrapper)
+    expect(startMeasurementMock).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain(NOTICE_UNKNOWN)
+    expect(wrapper.findComponent(BleStatusStub).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('前の人の保存に失敗したら知らせる', async () => {
+    const wrapper = await mountBp()
+    const at = await hanakoLeaves(wrapper)
+    startMeasurementMock.mockRejectedValueOnce(new Error('network'))
+    latestBloodPressure.value = reading(150, at)
+    await flush(wrapper)
+    expect(wrapper.find('[data-testid="bp-lookup-error"]').text()).toContain('前の人にもう一度測ってもらってください')
+    wrapper.unmount()
+  })
+
+  it('30 分より前に離れた人は、次に離れた人を控えるときに忘れる', async () => {
+    const wrapper = await mountBp()
+    const at = await hanakoLeaves(wrapper)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 60_000)
+    try {
+      await enter(wrapper)
+      await skip(wrapper)
+      latestBloodPressure.value = reading(150, at)
+      await flush(wrapper)
+      expect(startMeasurementMock).not.toHaveBeenCalled()
+    }
+    finally {
+      now.mockRestore()
+      wrapper.unmount()
+    }
   })
 })
