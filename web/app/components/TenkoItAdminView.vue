@@ -233,6 +233,7 @@ const cardError = ref<string | null>(null)
 const registering = ref(0)
 /** 社員番号のあとの顔認証を出している (指静脈の自動の照合と画面の読み込み直しを止める) */
 const faceActive = ref(false)
+watch(faceActive, on => console.log(`[seat-confirm] face active=${on}`))
 /** 登録済みの席に来た着信 (「そのまま通話」か「登録を変えて通話」を聞いている) */
 const callConfirm = shallowRef<Target | null>(null)
 /** 遠隔点呼の「そのまま通話」で、今の運行管理者の顔認証を出している */
@@ -523,7 +524,19 @@ useKioskScreen().declareDeviceBusy(busy)
 watch(busy, b => emit('busy', b), { immediate: true })
 // 管理者が離れた所から押す「相手の運行管理者をログアウト」の口。「変更」と同じ処理。遠隔点呼・電話の途中や登録の照会中も断る
 onScopeDispose(registerSeatManagerScreen({
-  busy: () => busy() || !!props.blocked || registering.value > 0 || faceActive.value,
+  busy: () => {
+    const using = Object.entries({
+      opened: opened.value !== null,
+      connecting: connecting.value,
+      waiting: waiting.value !== null,
+      callConfirm: callConfirm.value !== null,
+      blocked: !!props.blocked,
+      registering: registering.value > 0,
+      face: faceActive.value,
+    }).filter(([, on]) => on).map(([name]) => name)
+    if (using.length) console.log(`[seat-confirm] logout busy=${using.join(',')}`)
+    return using.length > 0
+  },
   clear: changeManager,
 }))
 /** 並べた遠隔点呼の画面が通話中で、点呼を開けなかった */

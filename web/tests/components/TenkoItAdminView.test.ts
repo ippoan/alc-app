@@ -3063,7 +3063,11 @@ describe('TenkoItAdminView — 点呼受付の遠隔点呼 (顔か指静脈で�
     await click(confirmModal(w).find('[data-testid="it-call-confirm-keep"]'), w)
     const face = w.findComponent(FaceOptionStub)
     face.vm.$emit('active', true)
+    const log = vi.spyOn(console, 'log')
     expect(logoutSeatManager()).toBe('busy')
+    // 断った理由を端末のログに残す
+    expect(log).toHaveBeenCalledWith('[seat-confirm] logout busy=callConfirm,face')
+    log.mockRestore()
     if (how === '一致した') face.vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, MANAGER)
     else await click(confirmModal(w).find('[data-testid="it-call-confirm-cancel"]'), w)
     await ring(w, [])
