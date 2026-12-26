@@ -69,13 +69,7 @@ jobs:
       staging_build_env_name: 'NUXT_PUBLIC_STAGING_API_KEY'
       install_command: 'npm install'
       use_auth_client_dev: true
-      pre_install_script: |
-        mkdir -p ../fc1200-wasm/pkg
-        echo '{"name":"fc1200-wasm","version":"0.0.0","main":"index.js","types":"index.d.ts"}' > ../fc1200-wasm/pkg/package.json
-        echo 'module.exports = {}' > ../fc1200-wasm/pkg/index.js
-        if [ -f app/types/fc1200-wasm.d.ts ]; then
-          cp app/types/fc1200-wasm.d.ts ../fc1200-wasm/pkg/index.d.ts
-        fi
+      pre_install_script: node scripts/ensure-fc1200-stub.mjs
       cache_dependency_path: web/package-lock.json
       # Release Wave の deploy 面に乗せる。frontend-ci の deploy-staging (PR) /
       # deploy-release (v* tag) が wrangler deploy 後に version 配分を
