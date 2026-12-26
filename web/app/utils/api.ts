@@ -4352,12 +4352,24 @@ export interface PhoneTenkoValue {
   until_ms: number
 }
 
+/** 携帯の値と検算を、どちらの端末の鍵で送るか */
+export type PhoneTenkoKey = 'kiosk' | 'seat'
+
 /**
- * いまの分から 5 分ぶんの値。下の検算と合わせて、キオスクの鍵の口。
- * scope は測定と同じ — 管理者のログインが残った点呼端末でも、端末の鍵を先に使う
+ * 携帯の値と検算の送り方。どちらも**端末の鍵だけの口** (ログインの鍵では auth-worker が通さない)。
+ * - `kiosk`: scope は測定と同じ — 管理者のログインが残った点呼端末でも、端末の鍵を先に使う
+ * - `seat`: 運行管理者席の鍵。ログインが残っていても席の鍵で送り、取れなければほかの鍵へ落とさず投げる
  */
-export async function getPhoneTenkoValues(): Promise<{ now_ms: number, values: PhoneTenkoValue[] }> {
-  return request('/api/phone-tenko/values', {}, 'measurement')
+async function phoneTenkoRequest<T>(path: string, options: RequestInit, key: PhoneTenkoKey): Promise<T> {
+  if (key === 'kiosk') return request<T>(path, options, 'measurement')
+  const seatJwt = await getManagerDeviceJwt?.()
+  if (!seatJwt) throw new Error(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+  return proxyRequest<T>(path, seatJwt, withTimeout(options))
+}
+
+/** いまの分から 5 分ぶんの値 */
+export async function getPhoneTenkoValues(key: PhoneTenkoKey = 'kiosk'): Promise<{ now_ms: number, values: PhoneTenkoValue[] }> {
+  return phoneTenkoRequest('/api/phone-tenko/values', {}, key)
 }
 
 export interface PhoneTenkoPerson {
@@ -4378,11 +4390,12 @@ export interface PhoneTenkoPerson {
 export async function verifyPhoneTenkoAnswers(
   answers: { value: string, status: number, nonce: string, mac: string }[],
   cardId?: string,
+  key: PhoneTenkoKey = 'kiosk',
 ): Promise<(PhoneTenkoPerson & { index: number })[]> {
-  return (await request<{ results: (PhoneTenkoPerson & { index: number })[] }>('/api/phone-tenko/verify', {
+  return (await phoneTenkoRequest<{ results: (PhoneTenkoPerson & { index: number })[] }>('/api/phone-tenko/verify', {
     method: 'POST',
     body: JSON.stringify({ answers, card_id: cardId }),
-  }, 'measurement')).results
+  }, key)).results
 }
 
 // テナント認証付きAPI

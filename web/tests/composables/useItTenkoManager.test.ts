@@ -298,6 +298,29 @@ describe('useItTenkoManager', () => {
     })
   })
 
+  // 席でかざした携帯 (社員アプリ) で登録する。id はサーバーの検算が通った人 (Refs ippoan/alc-app#1250)
+  describe('registerByPhone', () => {
+    it('★ 席の鍵の口で引いて登録する。権限が無い人は登録しない', async () => {
+      getEmployeeByIdMock.mockResolvedValue(MANAGER)
+      const { manager, registerByPhone } = useItTenkoManager()
+      expect(await registerByPhone('mgr-1')).toEqual({ ok: true })
+      expect(getEmployeeByIdMock).toHaveBeenCalledWith('mgr-1', 'manager-device')
+      expect(manager.value).toEqual({ id: 'mgr-1', name: '運行 管理' })
+      getEmployeeByIdMock.mockResolvedValue({ ...MANAGER, id: 'drv-1', role: ['driver'] })
+      expect(await registerByPhone('drv-1')).toMatchObject({ ok: false, message: expect.stringContaining('権限がありません') })
+      expect(manager.value?.id).toBe('mgr-1')
+    })
+
+    it('引けない・待つ間に要らなくなったときは登録しない', async () => {
+      const { manager, registerByPhone } = useItTenkoManager()
+      getEmployeeByIdMock.mockRejectedValueOnce(new Error('offline'))
+      expect((await registerByPhone('mgr-1')).ok).toBe(false)
+      getEmployeeByIdMock.mockResolvedValue(MANAGER)
+      expect((await registerByPhone('mgr-1', () => false)).ok).toBe(false)
+      expect(manager.value).toBeNull()
+    })
+  })
+
   // 警告デバイスにタッチしたカード (社員証の IC カード / 運転免許証) で登録する。打刻はしない
   describe('registerByCardId', () => {
     const CARD = '0123456789abcdef'

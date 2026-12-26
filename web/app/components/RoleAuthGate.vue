@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 【セキュリティ要件】
- * - manager: 指静脈 (NFC は本人を決めて「この端末の指を足す」か「顔認証でやる」まで。顔認証は本人が選んだときだけ。
+ * - manager: 指静脈 (NFC — カード・免許証・携帯の社員アプリ — は本人を決めて「この端末の指を足す」か「顔認証でやる」まで。顔認証は本人が選んだときだけ。
  *   Refs ippoan/alc-app#975)、
  *   **前にこの PC で確かめた人の顔認証** — この入口で入れた人・点呼受付で登録した人 (社員番号だけは除く)・遠隔点呼の
  *   通話前に確かめた人のうち、最後の人の社員 id だけをこの PC に控え (`utils/last-gate-manager`)、次に開いたとき
@@ -34,6 +34,7 @@
 import type { FaceAuthResult } from '~/types'
 import { getEmployeeByNfcId, getEmployeeByCode, getEmployeeById, getMyLinkedEmployee, lookupEmployeeByCard, updateDeviceLastLogin } from '~/utils/api'
 import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~/utils/lineworks-login'
+import { PHONE_NFC_FAILED_MESSAGE } from '~/utils/phone-nfc'
 import { checkFaceApproval } from '~/utils/face-approval'
 import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
 import { inService } from '~/utils/employee-in-service'
@@ -218,19 +219,28 @@ const CARD_NOT_REGISTERED = 'このカードは登録されていません。管
  * 運行管理者の入口で、NFC の段にいるあいだだけ受ける。USB の機体の免許証は `NfcStatus` にも届くが、
  * 先に始まった方が `isSubmitting` を立てるので、引くのは 1 回だけ
  */
-async function onSeatCard(lookupId: string) {
-  if (props.requiredRole !== 'manager' || isGranted.value || step.value !== 'nfc' || isSubmitting.value || lastManagerFaceActive.value) return
+const acceptsSeatTouch = () => props.requiredRole === 'manager' && !isGranted.value && step.value === 'nfc' && !lastManagerFaceActive.value
+
+async function onSeatTouch(find: () => ReturnType<typeof getEmployeeById>, notFound: string) {
+  if (!acceptsSeatTouch() || isSubmitting.value) return
   isSubmitting.value = true
   errorMessage.value = null
   try {
-    errorMessage.value = await beginFaceAuth(await lookupEmployeeByCard(lookupId, 'manager-device'))
+    errorMessage.value = await beginFaceAuth(await find())
   } catch (e) {
-    errorMessage.value = employeeLookupFailureMessage(e, CARD_NOT_REGISTERED)
+    errorMessage.value = employeeLookupFailureMessage(e, notFound)
   } finally {
     isSubmitting.value = false
   }
 }
-useSeatCardRead(lookupId => void onSeatCard(lookupId))
+useSeatCardRead(lookupId => void onSeatTouch(() => lookupEmployeeByCard(lookupId, 'manager-device'), CARD_NOT_REGISTERED), {
+  active: acceptsSeatTouch,
+  // 携帯 (社員アプリ) は、サーバーの検算が通った人。カードと同じく本人を決めるだけで、ログインはさせない
+  onPhone: (employeeId) => {
+    if (employeeId !== null) void onSeatTouch(() => getEmployeeById(employeeId, 'manager-device'), PHONE_NFC_FAILED_MESSAGE)
+    else if (acceptsSeatTouch()) errorMessage.value = PHONE_NFC_FAILED_MESSAGE
+  },
+})
 
 /**
  * 指静脈で特定できた人を通す。指静脈が本人確認そのものなので顔認証は挟まない (顔の登録も見ない)。

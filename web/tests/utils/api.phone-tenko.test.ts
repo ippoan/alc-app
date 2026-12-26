@@ -1,7 +1,7 @@
 // 「携帯で点呼」の口 (Refs ippoan/alc-app#1237): どの鍵で・どの道を通るか。値はすべて合成値
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  claimEmployeePhone, createEmployeePhoneCode, deleteEmployeePhone, getPhoneTenkoValues, initApi, listAllEmployeePhones, listEmployeePhones, verifyPhoneTenkoAnswers,
+  MANAGER_DEVICE_AUTH_FAILED_MESSAGE, claimEmployeePhone, createEmployeePhoneCode, deleteEmployeePhone, getPhoneTenkoValues, initApi, listAllEmployeePhones, listEmployeePhones, verifyPhoneTenkoAnswers,
 } from '~/utils/api'
 
 const fetchSpy = vi.fn()
@@ -55,6 +55,24 @@ describe('携帯で点呼の口', () => {
       { url: '/api/proxy/phone-tenko/verify', method: 'POST', auth: 'Bearer KIOSK', body: { answers } },
       { url: '/api/proxy/phone-tenko/verify' },
     ])
+  })
+
+  it('★ 席の値と検算は、ログインが残っていても席の鍵で送る。席の鍵が取れなければ、ほかの鍵へ落とさず投げる', async () => {
+    const seat = vi.fn<() => Promise<string | null>>(async () => 'SEAT')
+    initApi('https://api.test', () => 'ADMIN', () => 't1', async () => {}, async () => 'KIOSK', seat)
+    fetchSpy.mockResolvedValueOnce(json({ now_ms: 1, values: [] })).mockResolvedValueOnce(json({ results: [] }))
+    await getPhoneTenkoValues('seat')
+    await verifyPhoneTenkoAnswers([], undefined, 'seat')
+    expect(sent()).toMatchObject([
+      { url: '/api/proxy/phone-tenko/values', method: 'GET', auth: 'Bearer SEAT' },
+      { url: '/api/proxy/phone-tenko/verify', method: 'POST', auth: 'Bearer SEAT' },
+    ])
+    seat.mockResolvedValue(null)
+    await expect(getPhoneTenkoValues('seat')).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    // 席の鍵の取り方が渡されていない画面
+    init('ADMIN', 'KIOSK')
+    await expect(getPhoneTenkoValues('seat')).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
   })
 
   it('★ 携帯の受け取りは proxy も鍵も使わない。失敗は status を載せて投げる', async () => {

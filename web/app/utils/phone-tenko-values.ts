@@ -3,7 +3,7 @@
  * Bluetooth のビーコン (`usePhoneTenkoBeacon`) と、NFC の読み取り機へ渡す値 (`usePhoneNfcValue`) が同じものを使う。
  * タイマーは持たない — 使う側が 1 秒ごとに `clockJumped()` と `current()` を呼ぶ
  */
-import { getPhoneTenkoValues, type PhoneTenkoValue } from '~/utils/api'
+import { getPhoneTenkoValues, type PhoneTenkoKey, type PhoneTenkoValue } from '~/utils/api'
 import { toPcClock } from '~/utils/phone-tenko'
 
 /** 値の残りがこれを切ったら取り直す */
@@ -19,8 +19,11 @@ export const phoneTenkoRetryDelay = (failures: number) => RETRY_MS[Math.min(fail
 /** `Date.now()` と、時計の直しに動かされない `performance.now()` の差 */
 const clockOffset = () => Date.now() - performance.now()
 
-/** @param onSettled 取得が終わった (取れたか)。止めた後の古い返事では呼ばない */
-export function createPhoneTenkoValues(onSettled: (ok: boolean) => void) {
+/**
+ * @param onSettled 取得が終わった (取れたか)。止めた後の古い返事では呼ばない
+ * @param key どちらの端末の鍵で取るか
+ */
+export function createPhoneTenkoValues(onSettled: (ok: boolean) => void, key: PhoneTenkoKey = 'kiosk') {
   /** 止めたら進める (待っていた古い返事を捨てる) */
   let generation = 0
   let clockBase = 0
@@ -33,7 +36,7 @@ export function createPhoneTenkoValues(onSettled: (ok: boolean) => void) {
   async function refill(gen: number) {
     fetching = true
     const startedAt = Date.now()
-    const got = await getPhoneTenkoValues()
+    const got = await getPhoneTenkoValues(key)
       // サーバーの時刻は、行きと帰りの真ん中のものとみなす
       .then(({ values, now_ms }) => toPcClock(values, now_ms, (startedAt + Date.now()) / 2))
       .catch(() => null)

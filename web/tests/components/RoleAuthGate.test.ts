@@ -28,6 +28,8 @@ vi.mock('~/utils/api', () => ({
   getEmployeeByNfcId: (...args: unknown[]) => getEmployeeByNfcIdMock(...args as []),
   getEmployeeByCode: (...args: unknown[]) => getEmployeeByCodeMock(...args as []),
   getEmployeeById: (...args: unknown[]) => getEmployeeByIdMock(...args),
+  verifyPhoneTenkoAnswers: phoneVerify,
+  getPhoneTenkoValues: vi.fn(),
   postFaceEvent: vi.fn(async () => {}),
   updateDeviceLastLogin: (...args: unknown[]) => updateDeviceLastLoginMock(...args as []),
   lookupEmployeeByCard: (...args: unknown[]) => lookupEmployeeByCardMock(...args),
@@ -37,7 +39,10 @@ vi.mock('~/utils/api', () => ({
 // 運行管理者席のカード: 警告デバイスの合図 (連番 + 照会に送る id) と、USB の機体の行の受け口
 // テストごとに新しい ref を渡す (unmount しない他のテストの部品が、前の ref を見たまま残っているため)
 const alarm = { cardRead: ref<{ seq: number, lookupId: string } | null>(null) }
-mockNuxtImport('useAlarmDevice', () => () => ({ cardRead: alarm.cardRead }))
+mockNuxtImport('useAlarmDevice', () => () => ({ cardRead: alarm.cardRead, phoneRead: ref(null), deviceInfo: ref(null), sendHceValue: () => false }))
+const phoneVerify = vi.hoisted(() => vi.fn())
+/** 形だけ正しい携帯の答え (`EVT PHONE`) */
+const PHONE_ANSWER = 'ab'.repeat(25)
 type HubEventHandler = (name: string, args: string[], source: string) => void
 let hubCardHandler: HubEventHandler | null = null
 const hubOffMock = vi.fn()
@@ -622,6 +627,37 @@ describe('RoleAuthGate — NFC ではログインせず、この端末の指を�
     await wrapper.findAll('button').find(b => b.text() === 'ログアウト')!.trigger('click')
     expect(addDevice.reset).toHaveBeenCalled()
     wrapper.unmount()
+  })
+
+  describe('席でかざした携帯 (社員アプリ、Refs ippoan/alc-app#1250)', () => {
+    const tap = async (w: Awaited<ReturnType<typeof mountGate>>) => {
+      hubCardHandler!('PHONE', [PHONE_ANSWER], 'vein-station')
+      await settle(w)
+    }
+
+    it('★ 検算の通った人で本人を決める。カードと同じく、それだけではログインしない', async () => {
+      phoneVerify.mockResolvedValue([{ index: 0, employee_id: 'emp-phone' }])
+      getEmployeeByIdMock.mockResolvedValue(employee.value)
+      const wrapper = await mountGate('manager')
+      await tap(wrapper)
+      expect(getEmployeeByIdMock).toHaveBeenCalledWith('emp-phone', 'manager-device')
+      expect(wrapper.find('[data-testid="vein-add-device-card"]').exists()).toBe(true)
+      expect(wrapper.text()).not.toContain('としてログイン中')
+      wrapper.unmount()
+    })
+
+    it('★ 検算が通らなければ、かざし直しを案内する。管理者の入口では受けない', async () => {
+      phoneVerify.mockReset().mockResolvedValue([])
+      const wrapper = await mountGate('manager')
+      await tap(wrapper)
+      expect(wrapper.text()).toContain('携帯を確かめられませんでした')
+      wrapper.unmount()
+      phoneVerify.mockClear()
+      const admin = await mountGate('admin')
+      await tap(admin)
+      expect(phoneVerify).not.toHaveBeenCalled()
+      admin.unmount()
+    })
   })
 
   describe('席で読んだカード (警告デバイス / USB の機体の社員証)', () => {

@@ -56,6 +56,7 @@ import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, getEmployees, getTenkoSession, list
 import { IT_TENKO_METHOD, defaultJudgmentMethod, identityMethodLabel, itTenkoRoomOf, itTenkoSessionId, splitRooms } from '~/utils/it-tenko'
 import { isSeatTestItRoom, sampleTenkoSession } from '~/utils/test-call-stream'
 import { IT_TENKO_POLL_INTERVAL_MS } from '~/composables/useItTenkoCall'
+import { PHONE_NFC_FAILED_MESSAGE } from '~/utils/phone-nfc'
 import { registerSeatManagerScreen } from '~/utils/seat-manager-logout'
 import type { ApiEmployee } from '~/types'
 
@@ -98,6 +99,7 @@ const {
   load: loadManager,
   registerByCode,
   registerByCardId,
+  registerByPhone,
   registerByEmployee,
   clear: clearManager,
 } = useItTenkoManager()
@@ -724,29 +726,29 @@ watch(alarmDevice.buttonPressCount, () => {
   if (roomId) requestCall(roomId)
 })
 
-// 席でかざしたカード (`useSeatCardRead`。警告デバイスか、USB でつないだ機体。社員証の IC カード /
-// 運転免許証) = その人をこの席の運行管理者に登録する。**打刻はしない。** この画面が開いているときだけ効く
+// 席でかざしたカード・携帯 (`useSeatCardRead`。警告デバイスか、USB でつないだ機体。社員証の IC カード /
+// 運転免許証 / 携帯の社員アプリ) = その人をこの席の運行管理者に登録する。**打刻はしない。** この画面が開いているときだけ効く
 // (mount より前のタッチは拾わない)。入力欄が出ていなくても (登録済みで着信待ちでも) 受け、登録済みなら
 // 確認なしで切り替える。点呼を開いている / 繋いでいる途中は受けない (判定者が途中で替わる)
 let unmounted = false
 /** 受けたタッチの連番 (どちらの機体から来たかを問わず、新しいタッチが来たら前の照会の結果を捨てる) */
 let cardSeq = 0
-async function onCardTouch(lookupId: string): Promise<void> {
+async function onSeatTouch(register: (stillWanted: () => boolean) => ReturnType<typeof registerByCardId>): Promise<void> {
   const seq = ++cardSeq
   // 受けてよいのは「画面が開いていて、点呼を開いておらず、繋いでいる途中でもなく、これより新しい
   // タッチが無い」あいだ。照会の応答が返った時点でもう一度確かめ、外れていたら結果ごと捨てる
   const wanted = () => !unmounted && !opened.value && !connecting.value && cardSeq === seq
   if (!wanted()) return
-  // 遠隔点呼の確認の間はカードで受けない (遠隔点呼の判定者は顔か指静脈で確かめた人だけ)
+  // 遠隔点呼の確認の間はカード・携帯で受けない (遠隔点呼の判定者は顔か指静脈で確かめた人だけ)
   if ((waiting.value ?? callConfirm.value)?.kind === 'remote') {
     console.log('[seat-confirm] card ignored (remote)')
-    idError.value = '遠隔点呼はカードでは受けられません。顔か指静脈で確かめてください'
+    idError.value = '遠隔点呼はカード・携帯では受けられません。顔か指静脈で確かめてください'
     return
   }
   cardError.value = null
   idError.value = null
   registering.value += 1
-  const res = await registerByCardId(lookupId, wanted).finally(() => { registering.value -= 1 })
+  const res = await register(wanted).finally(() => { registering.value -= 1 })
   if (!wanted()) return
   if (!res.ok) {
     // モーダルが出ていればモーダルに、無ければ上部の枠に出す
@@ -759,7 +761,12 @@ async function onCardTouch(lookupId: string): Promise<void> {
   const target = waiting.value ?? callConfirm.value
   if (target) await proceed(target)
 }
-useSeatCardRead(lookupId => void onCardTouch(lookupId))
+useSeatCardRead(lookupId => void onSeatTouch(wanted => registerByCardId(lookupId, wanted)), {
+  active: () => true,
+  onPhone: employeeId => void onSeatTouch(async wanted => employeeId === null
+    ? { ok: false, message: PHONE_NFC_FAILED_MESSAGE }
+    : registerByPhone(employeeId, wanted)),
+})
 
 // --- 未登録の席に IT点呼 の着信が来たら、押されるのを待たずに確認を全画面で出す ---
 // 指静脈の機体がつながっていれば指を置くだけで照合し、当たればそのまま通話を開く (2026-12-10 ユーザー指示)。
