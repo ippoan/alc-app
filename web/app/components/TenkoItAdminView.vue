@@ -254,6 +254,8 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', readTabVi
 /** 自動の顔認証を始めてよい着信 (「選び直す」で戻ったら、その着信ではもう自動で始めない) */
 const autoFaceFor = shallowRef<Target | null>(null)
 watch(callConfirm, (target) => {
+  // 確認ごと消えた顔認証は active=false を出さないので、ここで下ろす (残ると席が使用中のままになる)
+  if (keepFace.value) faceActive.value = false
   keepFace.value = false
   autoFaceFor.value = target?.kind === 'remote' && keptUntil.value !== null ? target : null
 })
@@ -762,7 +764,8 @@ function autoConfirm() {
   if (unmounted || managerLoading.value) return
   // 通話がつながって開く直前 (isCallActive は立ち opened はまだ) にも出さない
   if (waiting.value || callConfirm.value || opened.value || connecting.value || isCallActive.value || registering.value > 0 || faceActive.value) return
-  if (props.blocked) return
+  // 遠隔点呼へ渡している途中は、まだ鳴っている同じ着信で確認を出し直さない
+  if (props.blocked || handingOff.value) return
   const calling = splitRooms(callingRooms.value)
   // IT点呼 の着信を先に出す。席の機器が使えない (切断・画面共有の視聴) 間は IT点呼 だけ止める
   const itRoom = screenViewing.value || seatExpired.value
@@ -786,7 +789,7 @@ function autoConfirm() {
 
 watch(
   () => [callingRooms.value, manager.value, managerLoading.value, waiting.value, callConfirm.value, opened.value, connecting.value,
-    registering.value, props.blocked, screenViewing.value, seatExpired.value],
+    registering.value, props.blocked, handingOff.value, screenViewing.value, seatExpired.value],
   autoConfirm,
 )
 

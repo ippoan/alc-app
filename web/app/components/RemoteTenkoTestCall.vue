@@ -206,18 +206,6 @@ onUnmounted(stop)
           <option v-for="s in seats" :key="s.device_id" :value="seatIdOf(s)">{{ seatLabel(s) }}</option>
         </select>
       </label>
-      <p v-if="seatManager" class="text-sm text-gray-700">
-        いまの運行管理者:
-        <span class="font-semibold text-gray-900" data-testid="test-call-seat-manager">{{ seatManager }}</span>
-        <button
-          class="ml-2 px-2 py-0.5 text-xs rounded bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-50"
-          :disabled="seatManagerLoading"
-          data-testid="test-call-seat-manager-reload"
-          @click="loadSeatManager"
-        >
-          確認し直す
-        </button>
-      </p>
       <div class="text-sm text-gray-700">
         着信の種類
         <div class="mt-1 flex gap-4" data-testid="test-call-kind">
@@ -280,18 +268,32 @@ onUnmounted(stop)
       <span v-if="pageUpdateMessage" class="text-sm text-gray-600" data-testid="test-call-page-update-message">{{ pageUpdateMessage }}</span>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2">
-      <button
-        v-if="!deskSelected"
-        class="px-3 py-1.5 text-sm rounded-lg bg-red-100 hover:bg-red-200 text-red-700 disabled:opacity-50"
-        :disabled="!seatId || loggingOut || roomId !== null"
-        data-testid="test-call-logout"
-        @click="logoutSeat"
-      >
-        相手の運行管理者をログアウト
-      </button>
-      <span v-else class="text-sm text-gray-500" data-testid="test-call-logout-unsupported">「ログインを覚えた PC」は、ここからログアウトできません。</span>
-      <span v-if="logoutMessage" class="text-sm text-gray-600" data-testid="test-call-logout-message">{{ logoutMessage }}</span>
+    <div class="space-y-2">
+      <p v-if="seatManager && !roomId" class="text-sm text-gray-700">
+        いまの運行管理者:
+        <span class="font-semibold text-gray-900" data-testid="test-call-seat-manager">{{ seatManager }}</span>
+        <button
+          class="ml-2 px-2 py-0.5 text-xs rounded bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-50"
+          :disabled="seatManagerLoading"
+          data-testid="test-call-seat-manager-reload"
+          @click="loadSeatManager"
+        >
+          確認し直す
+        </button>
+      </p>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          v-if="!deskSelected"
+          class="px-3 py-1.5 text-sm rounded-lg bg-red-100 hover:bg-red-200 text-red-700 disabled:opacity-50"
+          :disabled="!seatId || loggingOut || roomId !== null"
+          data-testid="test-call-logout"
+          @click="logoutSeat"
+        >
+          相手の運行管理者をログアウト
+        </button>
+        <span v-else class="text-sm text-gray-500" data-testid="test-call-logout-unsupported">「ログインを覚えた PC」は、ここからログアウトできません。</span>
+        <span v-if="logoutMessage" class="text-sm text-gray-600" data-testid="test-call-logout-message">{{ logoutMessage }}</span>
+      </div>
     </div>
 
     <div v-if="error" class="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800" data-testid="test-call-error">

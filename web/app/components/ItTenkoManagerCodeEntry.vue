@@ -104,7 +104,8 @@ watch(() => code.value.trim(), (c) => {
   }, LOOKUP_DELAY_MS)
 }, { immediate: true })
 
-watch(faceEmployee, e => emit('active', e !== null))
+// sync: 一致すると親は `verified` ですぐこの部品を外す。後回しにすると active=false が届かず、親が顔認証中のまま残る
+watch(faceEmployee, e => emit('active', e !== null), { flush: 'sync' })
 
 /** 「顔認証で登録」(引いておいた行で始める。引き直さない) */
 function startFace() {
