@@ -992,3 +992,82 @@ describe('BleStatus — 画面が許容外と判断したら 10 秒数えて送�
     expect(wrapper.emitted('vitalsNext')).toBeFalsy()
   })
 })
+
+describe('BleStatus — 体温が届かないときの赤い案内', () => {
+  const NOTICE_MS = 20_000
+  const NOTICE = '[data-testid="temperature-missing"]'
+
+  beforeEach(() => {
+    vi.resetModules()
+    vi.useFakeTimers()
+    bpUiState.value = 'unused'
+    isConnected.value = true
+    veinConnected.value = false
+    latestTemperature.value = null
+    latestBloodPressure.value = null
+    hasMedicalData.value = false
+    startAutoConnectMock.mockReset()
+    startAutoConnectMock.mockResolvedValue(true)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    isConnected.value = false
+    latestTemperature.value = null
+  })
+
+  async function mountWith(props: Record<string, unknown>) {
+    const { default: BleStatus } = await import('~/components/BleStatus.vue')
+    return mountSuspended(BleStatus, { props })
+  }
+
+  it('20 秒届かなければ赤で出し、体温が届いたら消す。消えた後は数え直す', async () => {
+    const wrapper = await mountWith({ temperatureNotice: true })
+    await vi.advanceTimersByTimeAsync(NOTICE_MS - 1)
+    expect(wrapper.find(NOTICE).exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(wrapper.find(NOTICE).text()).toBe('体温が届いていません。体温計に数字のエラーが出ていたら、冷えている可能性があります。暖かい所に置いてから測り直してください。')
+    expect(wrapper.find(NOTICE).classes()).toContain('text-red-700')
+
+    latestTemperature.value = { value: 36.5 }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find(NOTICE).exists()).toBe(false)
+
+    // 測り直し (値が消える) からまた 20 秒
+    latestTemperature.value = null
+    await wrapper.vm.$nextTick()
+    await vi.advanceTimersByTimeAsync(NOTICE_MS - 1)
+    expect(wrapper.find(NOTICE).exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(wrapper.find(NOTICE).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('20 秒より前に届けば出さない', async () => {
+    const wrapper = await mountWith({ temperatureNotice: true })
+    await vi.advanceTimersByTimeAsync(NOTICE_MS - 1000)
+    latestTemperature.value = { value: 36.5 }
+    await wrapper.vm.$nextTick()
+    await vi.advanceTimersByTimeAsync(NOTICE_MS)
+    expect(wrapper.find(NOTICE).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('既定 (血圧の測定台) では出さない', async () => {
+    const wrapper = await mountWith({})
+    await vi.advanceTimersByTimeAsync(NOTICE_MS * 2)
+    expect(wrapper.find(NOTICE).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('機体につながっていない間は数えず、つながってから 20 秒で出す', async () => {
+    isConnected.value = false
+    const wrapper = await mountWith({ temperatureNotice: true })
+    await vi.advanceTimersByTimeAsync(NOTICE_MS * 2)
+    expect(wrapper.find(NOTICE).exists()).toBe(false)
+    isConnected.value = true
+    await wrapper.vm.$nextTick()
+    await vi.advanceTimersByTimeAsync(NOTICE_MS)
+    expect(wrapper.find(NOTICE).exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
