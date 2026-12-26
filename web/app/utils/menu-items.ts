@@ -49,6 +49,9 @@ export const IT_SERVER_ITEM = { key: 'it_server', label: 'IT点呼の設定フ�
  */
 export const VEIN_PROFILE_ITEM = { key: 'vein_profile', label: '指静脈の診断' } as const satisfies MenuItem
 
+/** この端末の指静脈の一覧 (ID ↔ 乗務員、空き)。運行者の画面だけ */
+export const VEIN_LIST_ITEM = { key: 'vein_list', label: 'この端末の指静脈の一覧' } as const satisfies MenuItem
+
 /**
  * 顔・指静脈の登録 (「登録」の組。Refs #975)。運行者の画面と席の画面の両方に出す。
  * 足すときはここに 1 行足し、各画面でその項目の中身 (開く画面) を置く

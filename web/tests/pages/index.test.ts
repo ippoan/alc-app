@@ -1451,6 +1451,21 @@ describe('pages/index — 指静脈の登録 (メニュー)', () => {
     expect(wrapper.findComponent(VeinDeviceProfilePanel).exists()).toBe(true)
   })
 
+  it('この端末の指静脈の一覧をメニューから開き、閉じると通常点呼へ戻る (?tab=vein_list でも開ける)', async () => {
+    wrapper = await mountIndex('/?role=driver')
+    await toggleMenu(wrapper)
+    await clickMenu(wrapper, 'この端末の指静脈の一覧')
+    await nextTick()
+    const list = wrapper.findComponent({ name: 'VeinModuleList' })
+    expect(list.exists()).toBe(true)
+    list.vm.$emit('close')
+    await nextTick()
+    expect(wrapper.findComponent({ name: 'VeinModuleList' }).exists()).toBe(false)
+    wrapper.unmount()
+    wrapper = await mountIndex('/?role=driver&tab=vein_list')
+    expect(wrapper.findComponent({ name: 'VeinModuleList' }).exists()).toBe(true)
+  })
+
   it('★ 未承認の指静脈もメニューに出て (dev の印が無い端末でも)、閉じると通常点呼へ戻る', async () => {
     wrapper = await mountIndex('/?role=driver')
     await toggleMenu(wrapper)

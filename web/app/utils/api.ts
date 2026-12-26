@@ -4353,15 +4353,16 @@ export interface PhoneTenkoValue {
 }
 
 /** 携帯の値と検算を、どちらの端末の鍵で送るか */
-export type PhoneTenkoKey = 'kiosk' | 'seat'
+export type PhoneTenkoKey = 'kiosk' | 'bp' | 'seat'
 
 /**
  * 携帯の値と検算の送り方。どちらも**端末の鍵だけの口** (ログインの鍵では auth-worker が通さない)。
  * - `kiosk`: scope は測定と同じ — 管理者のログインが残った点呼端末でも、端末の鍵を先に使う
+ * - `bp`: 血圧測定台の鍵 (その鍵の無い画面ではキオスクの鍵)。選び方は `kiosk` と同じ
  * - `seat`: 運行管理者席の鍵。ログインが残っていても席の鍵で送り、取れなければほかの鍵へ落とさず投げる
  */
 async function phoneTenkoRequest<T>(path: string, options: RequestInit, key: PhoneTenkoKey): Promise<T> {
-  if (key === 'kiosk') return request<T>(path, options, 'measurement')
+  if (key !== 'seat') return request<T>(path, options, key === 'bp' ? 'measurement-bp' : 'measurement')
   const seatJwt = await getManagerDeviceJwt?.()
   if (!seatJwt) throw new Error(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
   return proxyRequest<T>(path, seatJwt, withTimeout(options))

@@ -75,6 +75,18 @@ describe('携帯で点呼の口', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2)
   })
 
+  it('★ 血圧測定台は測定台の鍵で送る。測定台の鍵の無い画面ではキオスクの鍵', async () => {
+    initApi('https://api.test', () => null, () => 't1', async () => {}, async () => 'KIOSK', async () => 'SEAT', async () => 'BP')
+    fetchSpy.mockResolvedValueOnce(json({ now_ms: 1, values: [] })).mockResolvedValueOnce(json({ results: [] }))
+    await getPhoneTenkoValues('bp')
+    await verifyPhoneTenkoAnswers([], undefined, 'bp')
+    expect(sent().map(s => s.auth)).toEqual(['Bearer BP', 'Bearer BP'])
+    init(null, 'KIOSK')
+    fetchSpy.mockResolvedValueOnce(json({ now_ms: 1, values: [] }))
+    await getPhoneTenkoValues('bp')
+    expect(sent()[2]!.auth).toBe('Bearer KIOSK')
+  })
+
   it('★ 携帯の受け取りは proxy も鍵も使わない。失敗は status を載せて投げる', async () => {
     init('ADMIN', 'KIOSK')
     fetchSpy.mockResolvedValueOnce(json({ tenant_id: 'T', phone_id: 'P', key: 'K' })).mockResolvedValueOnce(json('gone', 410))
