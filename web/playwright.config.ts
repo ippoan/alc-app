@@ -15,7 +15,8 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      // 目印: 朝の WAF 通知が、自分たちのテストの通信を見分けて別の表に分ける
+      use: { ...devices['Desktop Chrome'], userAgent: `${devices['Desktop Chrome'].userAgent} ippoan-ci/1.0` },
     },
   ],
 })
