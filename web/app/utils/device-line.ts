@@ -72,3 +72,14 @@ export function deviceSendsPunch(kind: string | undefined, flavor: string | null
 export function hasHceCap(info: { readonly caps?: readonly string[] } | null | undefined): boolean {
   return info?.caps?.includes('HCE') === true
 }
+
+/**
+ * スピーカーの無い機体の FLAVOR (ESP32-C6 の Vein Station、alc-app-s3 `crates/c6-station`)。
+ * ほかの Vein Station は、カードを読むと機体が自分で鳴らす
+ */
+const SILENT_FLAVOR = 'timecard-c6'
+
+/** 機体がカードを読んでも音を出せないか (true なら画面が代わりに鳴らす) */
+export function isSilentDevice(info: { readonly flavor?: string | null } | null | undefined): boolean {
+  return info?.flavor === SILENT_FLAVOR
+}

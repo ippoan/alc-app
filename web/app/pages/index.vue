@@ -117,6 +117,8 @@ usePhoneCallRecorder()
 useVeinLogUpload().start()
 // Vein がつながったら書き込んだ版を確定する (書き込みの途中の読み込み直しで前の版へ戻らないように)
 useVeinOtaConfirmOnConnect().start()
+// スピーカーの無い機体 (ESP32-C6) でカードを読んだ音は、画面が鳴らす
+useSilentDeviceCardSound().start()
 // 指静脈モジュールの照合の厳しさを端末設定に合わせる (Refs ippoan/alc-app-s3#352)
 useVeinSecurityLevel().start()
 

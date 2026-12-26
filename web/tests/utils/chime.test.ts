@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { playChime } from '~/utils/chime'
+import { playCardNg, playCardOk, playChime } from '~/utils/chime'
 
 // 画面の中だけの知らせの音 (システム管理者タブに画面共有が届いた・管理者から文字が届いた)
 
@@ -44,5 +44,24 @@ describe('playChime', () => {
   it('音を出せない環境 (AudioContext が無い) でも投げない', () => {
     vi.stubGlobal('AudioContext', undefined)
     expect(() => playChime()).not.toThrow()
+  })
+})
+
+describe('カードの音 (スピーカーの無い機体の代わり)', () => {
+  it('★ 読めた = 3000 Hz を短く 2 回', () => {
+    vi.useFakeTimers()
+    const { oscillators } = fakeAudioContext()
+    playCardOk()
+    expect(oscillators.map(o => o.frequency.value)).toEqual([3000, 3000])
+    expect(oscillators[0]!.stop).toHaveBeenCalledWith(10.06)
+    expect(oscillators[1]!.start).toHaveBeenCalledWith(10.1)
+  })
+
+  it('★ 2 枚重なり = 3000 Hz を長く 1 回', () => {
+    vi.useFakeTimers()
+    const { oscillators } = fakeAudioContext()
+    playCardNg()
+    expect(oscillators.map(o => o.frequency.value)).toEqual([3000])
+    expect(oscillators[0]!.stop).toHaveBeenCalledWith(10.4)
   })
 })
