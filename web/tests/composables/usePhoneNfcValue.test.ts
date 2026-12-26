@@ -10,6 +10,9 @@ const api = vi.hoisted(() => ({ getPhoneTenkoValues: vi.fn() }))
 vi.mock('~/utils/api', async o => ({ ...(await o() as object), ...api }))
 const send = vi.fn<(value: string, seconds: number) => boolean>()
 const deviceInfo = ref<{ caps?: string[] } | null>(null)
+const alarmSend = vi.fn<(value: string, seconds: number) => boolean>(() => true)
+const alarmInfo = ref<{ caps?: string[] } | null>(null)
+mockNuxtImport('useAlarmDevice', () => () => ({ deviceInfo: alarmInfo, sendHceValue: alarmSend }))
 mockNuxtImport('useVeinSerial', () => () => ({ deviceInfo, sendHceValue: send }))
 
 const T0 = 1_800_000_000_000
@@ -108,6 +111,23 @@ it('値が取れなければ、間を空けて試す', async () => {
   await wait(1000)
   expect(api.getPhoneTenkoValues).toHaveBeenCalledTimes(2)
   expect(send).toHaveBeenCalledTimes(1)
+})
+
+it('★ 運行管理者席では席の鍵で値を取り、警告デバイスへ渡す。警告デバイスが無ければ Vein Base へ渡す', async () => {
+  unmount()
+  send.mockClear()
+  api.getPhoneTenkoValues.mockClear()
+  alarmInfo.value = { caps: ['HCE'] }
+  const [, app] = withSetup(() => usePhoneNfcValue(() => true, 'seat'))
+  unmount = () => app.unmount()
+  await wait(0)
+  expect(api.getPhoneTenkoValues).toHaveBeenCalledWith('seat')
+  expect(alarmSend.mock.calls).toEqual([['v0', 65]])
+  expect(send).not.toHaveBeenCalled()
+  alarmInfo.value = null
+  await nextTick()
+  await wait(0)
+  expect(send.mock.calls).toEqual([['v0', 65]])
 })
 
 it('設定は画面をまたいで 1 つ。保存した値を読み直す', () => {

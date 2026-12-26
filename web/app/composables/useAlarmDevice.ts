@@ -18,6 +18,8 @@
  *   dev  → host `EVT ALARM state=<...> cause=<...>` … 状態遷移のたび + 5 秒ごと無条件
  *   dev  → host `EVT NFC_LOGIN card_id=<16 進> card_kind=<felica_idm|nfca_uid>` … 社員証の IC カードを読んだ
  *   dev  → host `EVT NFC_LICENSE issue=<8 桁> expiry=<8 桁>`                    … 運転免許証を読んだ
+ *   host → dev  `HCE VALUE <値> <残り秒>`   … かざした携帯に聞くときの値 (名乗りの `CAPS` に `HCE` がある機体だけ)
+ *   dev  → host `EVT PHONE <50 桁>`         … 携帯の答え (Refs ippoan/alc-app#1250。値・署名はログに出さない)
  * 末尾トークン ` call=1` / ` call=0` は任意 (無ければ 0)。` grace=<秒>` も任意 (下記)。
  *
  * `DEVICE` は名乗り専用で状態を持たない。接続直後の初期状態 (`state=`/`cause=`) は
@@ -67,7 +69,7 @@
 import type { SerialClaimant } from '~/composables/useSerialArbiter'
 import { msSinceLoad, writeLine } from '~/composables/useSerialArbiter'
 import { evtArg, OTA_LOCKED_MESSAGE } from '~/composables/useCoreS3Serial'
-import { findDeviceLine } from '~/utils/device-line'
+import { findDeviceLine, hasHceCap } from '~/utils/device-line'
 import { createLineDispatch } from '~/utils/serial-line-dispatch'
 import type { DeviceLine } from '~/utils/device-line'
 import { licenseNfcId } from '~/utils/license'
@@ -137,6 +139,8 @@ const deviceState = ref<AlarmDeviceState | null>(null)
 const buttonPressCount = ref(0)
 /** 機体が最後に読んだカード (まだ 1 枚も読んでいなければ null。読む側は watch する) */
 const cardRead = ref<AlarmCardRead | null>(null)
+/** 機体が最後に受けた携帯の答え (`EVT PHONE` の引数。読む側は watch する) */
+const phoneRead = shallowRef<{ args: string[] } | null>(null)
 /** 繋がっている機体の名乗りの欄 (CoreS3 と同形)。未接続と、名乗りを拾えなかった接続は null */
 const deviceInfo = ref<DeviceLine | null>(null)
 
@@ -148,6 +152,8 @@ const STATE_LINE = /STATUS alarm|EVT ALARM/
 
 /** カードの行の始まり (状態行と同じく、行頭とは限らない) */
 const CARD_LINE = /EVT NFC_(LOGIN|LICENSE)(?= )/
+/** 携帯の答えの行の始まり (同じく、行頭とは限らない) */
+const PHONE_LINE = /EVT PHONE (.*)/
 /** `EVT NFC_LOGIN` の `card_kind` として受ける語 */
 const CARD_KINDS = ['felica_idm', 'nfca_uid']
 /** `EVT NFC_LOGIN` の `card_id` の形 (16 進の 8〜20 桁) */
@@ -242,6 +248,12 @@ export function useAlarmDevice() {
   function handleLine(line: string): void {
     handleStateLine(line)
     if (line.startsWith('EVT ')) otaEvents.dispatchEvent(line)
+    const phone = PHONE_LINE.exec(line)
+    if (phone) {
+      phoneRead.value = { args: phone[1]!.split(' ') }
+      log('phone read')
+      return
+    }
     const lookupId = cardLookupId(line)
     if (!lookupId) return
     cardRead.value = { seq: (cardRead.value?.seq ?? 0) + 1, lookupId }
@@ -329,6 +341,16 @@ export function useAlarmDevice() {
     if (!held || otaLocked) return false
     void writeLine(held, `${heartbeatLine()} grace=${RELOAD_GRACE_SEC}`)
     log(`sent grace=${RELOAD_GRACE_SEC}`)
+    return true
+  }
+
+  /**
+   * かざした携帯に聞くときの値を機体へ渡す (Refs ippoan/alc-app#1250。形は `useVeinSerial().sendHceValue` と同じ)。
+   * 応答は待たない。送ったら true
+   */
+  function sendHceValue(value: string, seconds: number): boolean {
+    if (!held || otaLocked || !hasHceCap(deviceInfo.value)) return false
+    void writeLine(held, `HCE VALUE ${value} ${seconds}`)
     return true
   }
 
@@ -470,6 +492,8 @@ export function useAlarmDevice() {
     deviceState: readonly(deviceState),
     buttonPressCount: readonly(buttonPressCount),
     cardRead: readonly(cardRead),
+    phoneRead: readonly(phoneRead),
+    sendHceValue,
     deviceInfo: readonly(deviceInfo),
     connect,
     disconnect,

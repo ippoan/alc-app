@@ -1,5 +1,6 @@
 import type { ApiEmployee, SeatManagerMethod } from '~/types'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, getEmployeeByCode, getEmployeeById, lookupEmployeeByCard, recordSeatManagerChange } from '~/utils/api'
+import { PHONE_NFC_FAILED_MESSAGE } from '~/utils/phone-nfc'
 import { employeeNotFoundByCode } from '~/utils/employee-lookup-messages'
 import { rememberVerifiedManager } from '~/utils/last-gate-manager'
 
@@ -196,6 +197,20 @@ export function useItTenkoManager() {
   }
 
   /**
+   * 席でかざした携帯 (社員アプリ) の人で運行管理者を登録し、席に覚えさせる (Refs ippoan/alc-app#1250)。
+   * `employeeId` はサーバーの検算が通った人 (`useSeatCardRead`)。交代の記録の方法はカードと同じにする。
+   * `stillWanted` は {@link registerByCardId} と同じ
+   */
+  async function registerByPhone(
+    employeeId: string,
+    stillWanted: () => boolean = () => true,
+  ): Promise<ItTenkoManagerRegisterResult> {
+    const emp = await getEmployeeById(employeeId, 'manager-device').catch(() => null)
+    if (!emp || !stillWanted()) return { ok: false, message: PHONE_NFC_FAILED_MESSAGE }
+    return accept(emp, 'card')
+  }
+
+  /**
    * すでに特定できた社員 (指静脈で当たった人・社員番号のあと顔認証で確かめた人) を運行管理者として登録し、
    * 席に覚えさせる。照会は済んでいるので権限の確認と保存 (`accept`) だけ — 社員番号・カードと同じ成功処理
    */
@@ -210,6 +225,7 @@ export function useItTenkoManager() {
     load,
     registerByCode,
     registerByCardId,
+    registerByPhone,
     registerByEmployee,
     clear,
   }

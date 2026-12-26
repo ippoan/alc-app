@@ -424,7 +424,7 @@ describe('useAlarmDevice', () => {
   // ---------- 公開 API の形 ----------
 
   describe('公開 API', () => {
-    it('返すキーは #182 の時点 + buttonPressCount (本体のボタン) + cardRead (読んだカード、どちらも #387) + deviceInfo / ota (画面からの更新、#425) + heartbeatLine (Vein Base へ送る heartbeat) だけ', async () => {
+    it('返すキーは #182 の時点 + buttonPressCount (本体のボタン) + cardRead (読んだカード、どちらも #387) + deviceInfo / ota (画面からの更新、#425) + heartbeatLine (Vein Base へ送る heartbeat) + phoneRead / sendHceValue (かざした携帯、#1250) だけ', async () => {
       installSerialMock({ getPorts: vi.fn(async () => []) })
       await load()
       expect(Object.keys(alarm).sort()).toEqual([
@@ -439,8 +439,10 @@ describe('useAlarmDevice', () => {
         'isSupported',
         'notifyIntentionalReload',
         'ota',
+        'phoneRead',
         'request',
         'requestPort',
+        'sendHceValue',
       ])
     })
 
@@ -664,6 +666,44 @@ describe('useAlarmDevice', () => {
    * (機体は打刻しない)。ここは行を検査して「読んだカード」の合図 (連番 + 照会に送る id) を出すだけ
    * (Refs ippoan/alc-app#387)。読む側 (IT点呼 の受け画面) は watch する
    */
+  describe('かざした携帯 (phoneRead / sendHceValue、Refs ippoan/alc-app#1250)', () => {
+    async function connectWith(caps: string) {
+      const dev = createMockPort()
+      dev.emit(`DEVICE alarm VER=0.1.0 ${caps}FLAVOR=alarm\n`)
+      installSerialMock({ getPorts: vi.fn(async () => [dev.port]) })
+      await load()
+      alarm.connect(0)
+      await vi.advanceTimersByTimeAsync(0)
+      return dev
+    }
+
+    it('★ CAPS に HCE がある機体にだけ値を書く。ファームの書き込み中と未接続では書かない', async () => {
+      const dev = await connectWith('CAPS=HCE ')
+      expect(alarm.sendHceValue('0011223344556677', 65)).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.writes).toContain('HCE VALUE 0011223344556677 65\n')
+      alarm.ota.begin()
+      expect(alarm.sendHceValue('0011223344556677', 65)).toBe(false)
+      alarm.ota.end()
+
+      await connectWith('')
+      expect(alarm.sendHceValue('0011223344556677', 65)).toBe(false)
+      await load()
+      expect(alarm.sendHceValue('0011223344556677', 65)).toBe(false)
+    })
+
+    it('★ EVT PHONE は携帯の答えとして渡す。カードの合図にはせず、中身をログに出さない', async () => {
+      const dev = await connectWith('CAPS=HCE ')
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const answer = 'ab'.repeat(25)
+      dev.emit(`EVT PHONE ${answer}\n`)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(alarm.phoneRead.value).toEqual({ args: [answer] })
+      expect(alarm.cardRead.value).toBeNull()
+      expect(JSON.stringify(log.mock.calls)).not.toContain(answer)
+    })
+  })
+
   describe('カードの読み取り (cardRead)', () => {
     const IDM = '0123456789abcdef'
     const UID = '04A1B2C3'

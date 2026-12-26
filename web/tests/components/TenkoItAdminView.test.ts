@@ -33,6 +33,8 @@ vi.mock('~/utils/api', async importOriginal => ({
   MANAGER_DEVICE_AUTH_FAILED_MESSAGE: (await importOriginal<typeof import('~/utils/api')>()).MANAGER_DEVICE_AUTH_FAILED_MESSAGE,
   getEmployeeByCode: (...args: unknown[]) => getEmployeeByCodeMock(...args),
   getEmployeeById: (...args: unknown[]) => getEmployeeByIdMock(...args),
+  verifyPhoneTenkoAnswers: phoneVerify,
+  getPhoneTenkoValues: vi.fn(),
   getEmployees: (...args: unknown[]) => getEmployeesMock(...args),
   getTenkoSession: (...args: unknown[]) => getTenkoSessionMock(...args),
   listTenkoSessions: (...args: unknown[]) => listTenkoSessionsMock(...args),
@@ -61,6 +63,9 @@ mockNuxtImport('useActiveRooms', () => () => ({
   reload: reloadRoomsMock,
 }))
 
+const phoneVerify = vi.hoisted(() => vi.fn())
+/** 形だけ正しい携帯の答え (`EVT PHONE`) */
+const PHONE_ANSWER = 'ab'.repeat(25)
 // 警告デバイス本体のボタンの押下の回数 (実物はシリアルの行から数える module の ref)
 const buttonPressCountRef = ref(0)
 // 警告デバイスが NFC で読んだカード (実物はシリアルの行から作る module の ref)
@@ -71,6 +76,7 @@ mockNuxtImport('useAlarmDevice', () => () => ({
   buttonPressCount: buttonPressCountRef,
   cardRead: cardReadRef,
   isConnected: alarmConnectedRef,
+  phoneRead: ref(null), deviceInfo: ref(null), sendHceValue: () => false,
 }))
 
 // 席の鍵のトークンが、失敗の後に取れた回数 (実物は useManagerDeviceToken が数える module の ref)
@@ -1236,6 +1242,22 @@ describe('TenkoItAdminView — 警告デバイスへのカードのタッチ', (
     await flush()
     await w.vm.$nextTick()
   }
+
+  it('★ 携帯 (社員アプリ) をかざす → 検算の通った人が席の運行管理者になる。通らなければ案内を出す', async () => {
+    localStorage.removeItem(MANAGER_KEY)
+    phoneVerify.mockResolvedValueOnce([]).mockResolvedValueOnce([{ index: 0, employee_id: MANAGER.id }])
+    getEmployeeByIdMock.mockResolvedValue(MANAGER)
+    const w = await mountView()
+    hubCardHandler!('PHONE', [PHONE_ANSWER], 'vein-station')
+    await settle(w)
+    expect(w.text()).toContain('携帯を確かめられませんでした')
+    hubCardHandler!('PHONE', [PHONE_ANSWER], 'vein-station')
+    await settle(w)
+    expect(getEmployeeByIdMock).toHaveBeenCalledWith(MANAGER.id, 'manager-device')
+    expect(card(w).find('[data-testid="it-manager-name"]').text()).toBe('運行 管理')
+    expect(localStorage.getItem(MANAGER_KEY)).toBe(MANAGER.id)
+    w.unmount()
+  })
 
   it('未登録でタッチ → 席の鍵の口で引いて登録され、名前が出て席に残る (入力は要らない)', async () => {
     localStorage.removeItem(MANAGER_KEY)
@@ -3242,7 +3264,7 @@ describe('TenkoItAdminView — 点呼受付の遠隔点呼 (顔か指静脈で�
     cardReadRef.value = { seq: 1, lookupId: '04a1b2c3' }
     await settle(w)
     expect(lookupEmployeeByCardMock).not.toHaveBeenCalled()
-    expect(idModal(w).text()).toContain('遠隔点呼はカードでは受けられません')
+    expect(idModal(w).text()).toContain('遠隔点呼はカード・携帯では受けられません')
     expect(w.emitted('remoteCall')).toBeUndefined()
     w.unmount()
 
