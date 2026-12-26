@@ -165,7 +165,7 @@ export function useBtLogin(active: () => boolean) {
     clearTimeout(idleTimer)
     misses = 0
     leaveDeskLogin({ restoreCookie: false })
-    void logoutInPlace()
+    void logoutInPlace('phone_login')
   }
 
   /** 1 回確かめる (同時には 1 本)。携帯が応答し、有効な token が入っていれば true */

@@ -987,7 +987,7 @@ describe('useAuth', () => {
       expect(hrefSetter).not.toHaveBeenCalled()
       // auth-worker /logout を cookie 付きで叩く
       const [url, init] = mockFetch.mock.calls[0]
-      expect(url).toContain('/logout')
+      expect(url).toContain('/logout?reason=idle')
       expect(init).toMatchObject({ credentials: 'include', mode: 'no-cors', keepalive: true })
       // client 側でも Domain 付き / 無しの 2 通りを Max-Age=0 で上書き
       const expiries = writes.filter(w => w.includes('logi_auth_token=;') && w.includes('Max-Age=0'))
@@ -1081,7 +1081,7 @@ describe('useAuth', () => {
       // ページ遷移しない
       expect(hrefSetter).not.toHaveBeenCalled()
       // auth-worker /logout を cookie 付きで叩き、client 側でも cookie を失効させる
-      expect(mockFetch.mock.calls[0][0]).toContain('/logout')
+      expect(mockFetch.mock.calls[0][0]).toContain('/logout?reason=idle')
       expect(writes.filter(w => w.includes('logi_auth_token=;') && w.includes('Max-Age=0')))
         .toHaveLength(2)
     })
