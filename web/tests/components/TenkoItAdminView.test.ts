@@ -3057,6 +3057,26 @@ describe('TenkoItAdminView — 点呼受付の遠隔点呼 (顔か指静脈で�
     w.unmount()
   })
 
+  it.each(['一致した', 'キャンセルした'])('★ 「そのまま通話」の顔認証を %s 後は、顔認証中の印を残さない (離れた所からログアウトできる)', async (how) => {
+    const w = await mountDesk()
+    await ring(w, ['session-9'])
+    await click(confirmModal(w).find('[data-testid="it-call-confirm-keep"]'), w)
+    const face = w.findComponent(FaceOptionStub)
+    face.vm.$emit('active', true)
+    const log = vi.spyOn(console, 'log')
+    expect(logoutSeatManager()).toBe('busy')
+    // 断った理由を端末のログに残す
+    expect(log).toHaveBeenCalledWith('[seat-confirm] logout busy=callConfirm,face')
+    log.mockRestore()
+    if (how === '一致した') face.vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, MANAGER)
+    else await click(confirmModal(w).find('[data-testid="it-call-confirm-cancel"]'), w)
+    await ring(w, [])
+    await settle(w)
+    expect(confirmModal(w).exists()).toBe(false)
+    expect(logoutSeatManager()).toBe('done')
+    w.unmount()
+  })
+
   describe('着信で自動の顔認証 (ログインを保っている PC だけ)', () => {
     const face = (w: Wrapper) => w.findComponent(FaceOptionStub)
     let visibility = 'visible'

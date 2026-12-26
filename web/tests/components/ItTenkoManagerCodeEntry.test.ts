@@ -206,6 +206,22 @@ describe('ItTenkoManagerCodeEntry', () => {
     expect(getEmployeeByCodeMock).toHaveBeenCalledTimes(1)
   })
 
+  it('★ 一致したら verified より先に active=false を出す (親は verified ですぐこの部品を外すので、後では届かない)', async () => {
+    getEmployeeByCodeMock.mockResolvedValue(MANAGER)
+    const order: string[] = []
+    const w = await mountEntry({
+      modelValue: '001',
+      onActive: (on: boolean) => order.push(`active=${on}`),
+      onVerified: () => order.push('verified'),
+    })
+    await wait(LOOKUP_WAIT)
+    await settle(w)
+    await w.find('[data-testid="it-manager-face-start"]').trigger('click')
+    await settle(w)
+    w.findComponent(FaceOptionStub).vm.$emit('verified', { verified: true, similarity: 0.9, method: 'face' }, MANAGER)
+    expect(order).toEqual(['active=true', 'active=false', 'verified'])
+  })
+
   it('顔認証を出したまま外されたら active=false を出す。出していなければ何も出さない。引く前に外したら引かない', async () => {
     getEmployeeByCodeMock.mockResolvedValue(MANAGER)
     const w = await mountEntry({ modelValue: '001' })
