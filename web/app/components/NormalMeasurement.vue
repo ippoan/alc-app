@@ -1499,6 +1499,7 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
 
           <BleStatus
             v-if="medicalInputTab === 'ble'"
+            temperature-notice
             @next="onMedicalNext"
             @skip="onMedicalSkip"
           />

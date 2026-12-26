@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isWebSerialSupported } from '~/utils/webserial'
-import { MEDICAL_AUTO_NEXT_DELAY_MS } from '~/utils/medical-inputs'
+import { MEDICAL_AUTO_NEXT_DELAY_MS, TEMPERATURE_MISSING_NOTICE_MS } from '~/utils/medical-inputs'
 import { isOverTolerance } from '~/utils/medical-diffs'
 import type { VitalsOutOfRangeAction } from '~/types'
 
@@ -39,11 +39,17 @@ const props = withDefaults(defineProps<{
    * 自動点呼の体温・血圧ステップだけ `TenkoKiosk.vue` から `true` を渡す (Refs yhonda-ohishi-alc/alc-app#676)
    */
   vitalsCountdown?: boolean
+  /**
+   * 体温が {@link TEMPERATURE_MISSING_NOTICE_MS} 届かなければ赤い案内を出す。体温を測る段
+   * (自動点呼・通常の測定) だけ `true` を渡す。血圧の測定台は体温を測らないので既定 false
+   */
+  temperatureNotice?: boolean
 }>(), {
   allowSkip: true,
   hideBpStatus: false,
   vitalsAction: 'interrupt',
   vitalsCountdown: false,
+  temperatureNotice: false,
 })
 
 const emit = defineEmits<{
@@ -155,6 +161,19 @@ onMounted(async () => {
 const vitalsOver = computed(() => (showBpUi.value && Boolean(props.standBp?.over)) || temperatureOver.value)
 /** 許容外の数え下げをしているか (自動点呼のときだけ) */
 const countingDown = computed(() => props.vitalsCountdown && vitalsOver.value)
+
+/** 体温計の測定を待っている (機体につながっていて、体温がまだ無い)。数え下げの間は送る方が先なので待たない */
+const waitingTemperature = computed(() =>
+  props.temperatureNotice && gatewayConnected.value && !latestTemperature.value && !countingDown.value,
+)
+/** 体温が届かないまま時間が過ぎたか */
+const temperatureMissing = ref(false)
+watch(waitingTemperature, (waiting, _prev, onCleanup) => {
+  temperatureMissing.value = false
+  if (!waiting) return
+  const timer = setTimeout(() => { temperatureMissing.value = true }, TEMPERATURE_MISSING_NOTICE_MS)
+  onCleanup(() => clearTimeout(timer))
+}, { immediate: true })
 
 const autoNextReady = computed(() =>
   Boolean(latestTemperature.value) && (!showBpUi.value || Boolean(latestBloodPressure.value)),
@@ -401,8 +420,17 @@ function handleRescan() {
       </div>
 
       <template v-if="gatewayConnected">
+        <!-- 体温が届かないときの案内 (体温計のエラーは BLE に来ないことがあるので時間で出す) -->
         <p
-          v-if="!hasMedicalData"
+          v-if="temperatureMissing"
+          role="alert"
+          data-testid="temperature-missing"
+          class="rounded-xl border-2 border-red-300 bg-red-50 p-4 text-base font-bold text-red-700"
+        >
+          体温が届いていません。体温計に数字のエラーが出ていたら、冷えている可能性があります。暖かい所に置いてから測り直してください。
+        </p>
+        <p
+          v-else-if="!hasMedicalData"
           class="text-sm text-gray-400 text-center"
         >
           {{ standBp ? '体温計で測定するとデータが表示されます' : '医療機器で測定するとデータが表示されます' }}

@@ -303,6 +303,8 @@ describe('TenkoKiosk — 体温・血圧ステップでスキップを出さな�
     await wrapper.vm.$nextTick()
 
     expect(wrapper.findComponent({ name: 'BleStatus' }).props('allowSkip')).toBe(false)
+    // 体温が届かないときの赤い案内も点呼では出す
+    expect(wrapper.findComponent({ name: 'BleStatus' }).props('temperatureNotice')).toBe(true)
     wrapper.unmount()
   })
 

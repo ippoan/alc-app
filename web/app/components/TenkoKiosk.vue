@@ -1563,6 +1563,7 @@ onUnmounted(() => {
           <BleStatus
             v-else-if="!isDemoMode"
             :allow-skip="false"
+            temperature-notice
             :hide-bp-status="!showBpUi"
             :stand-bp="standBp"
             :temperature-baseline="temperatureBaseline"
