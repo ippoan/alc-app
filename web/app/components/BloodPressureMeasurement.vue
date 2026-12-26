@@ -31,6 +31,7 @@ import { restartVeinAndReload } from '~/utils/vein-restart'
  * - 端末がつながっていれば、最初の段に血圧計 (Bluetooth) の設定と体温計の受信テストの入口を出す。
  *   血圧計の有無とは関係しないので、血圧計が見つからない端末でも出す
  * - 血圧を受けたらすぐ完了の段へ進み、保存は裏で行う。保存中は次の人へ進ませず、失敗したら完了の段でやり直せる (Refs ippoan/alc-app#436)
+ * - 途中で切れた測定は、次の接続で遅れて届く。**今の人が決まる前に測った値は捨てる** (前の人の値を次の人の値にしない)
  * - 保存が済んだ完了の段は、結果の下に最初の画面 (カード・携帯・社員番号) も出し、{@link DONE_RETURN_SECONDS} 秒の
  *   カウントダウンで最初の画面へ戻る。「次の人へ」を押さなくても、次の人がカード・携帯をかざすとそのまま進む
  */
@@ -41,7 +42,7 @@ type FaceTarget = { id: string; name: string; face_approval_status?: string; fac
 type BpStep = 'nfc' | 'measure' | 'done' | 'bp_ble' | 'thermo_test'
 
 const { bpUiState } = useBpUiEnabled()
-const { latestBloodPressure } = useBleGateway()
+const { latestBloodPressure, clearReadings } = useBleGateway()
 // USB でつないだ端末 (Vein Station / Station C6)。血圧・カード・携帯はここから届く
 const station = useVeinSerial()
 onMounted(() => { void station.connect() })
@@ -70,6 +71,8 @@ useKioskScreen().declareSafeToReload(
 watch(step, s => devTiming('bp.step', { step: s }))
 const employeeId = ref('')
 const employeeName = ref('')
+/** 今の人がカード・携帯・社員番号で決まった時刻。前の人の測定はこれより前に終わっている */
+let pickedAt = 0
 const measureNotice = ref<string | null>(null)
 const isSaving = ref(false)
 const saveError = ref<string | null>(null)
@@ -111,7 +114,10 @@ async function lookupEmployee(find: () => Promise<FaceTarget>, notFound: string)
   try {
     const emp = await find()
     // 待つ間に別の入口で決まっていたら、先に決まった人のまま
-    if (acceptsTouch()) expected.value = emp
+    if (acceptsTouch()) {
+      expected.value = emp
+      pickedAt = Date.now()
+    }
   }
   catch (e) {
     error.value = employeeLookupFailureMessage(e, notFound)
@@ -227,7 +233,7 @@ async function save(job: SaveJob) {
       systolic: job.bp.systolic,
       diastolic: job.bp.diastolic,
       pulse: job.bp.pulse,
-      medical_measured_at: job.bp.measuredAt.toISOString(),
+      medical_measured_at: (job.bp.takenAt ?? job.bp.measuredAt).toISOString(),
     })
     devTiming('bp.save.update-done', { ms: Date.now() - t0 })
   } catch (e) {
@@ -248,6 +254,12 @@ async function save(job: SaveJob) {
 // 前の人の値では発火しない (immediate にしないのも同じ理由)。完了の段では弾くので二重に保存しない
 watch(latestBloodPressure, (bp) => {
   if (!bp || step.value !== 'measure') return
+  if (bp.takenAt && bp.takenAt.getTime() < pickedAt) {
+    // 前の人の値を、今の人の画面に出さない
+    clearReadings()
+    measureNotice.value = '前に測った血圧が届いたので、使いませんでした。このまま測ってください'
+    return
+  }
   savedReading.value = { systolic: bp.systolic, diastolic: bp.diastolic, pulse: bp.pulse }
   step.value = 'done'
   // 保存中に reset されても別の人の ID で保存しないよう、今の乗務員 ID をここで固定する

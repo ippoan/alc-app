@@ -6,6 +6,7 @@ import type {
   Fc1200State,
 } from '~/types'
 import { readAlcohol } from '~/utils/alcohol'
+import { bpTakenAt } from '~/utils/bp-clock'
 // 明示 import (別名) で呼ぶ — Nuxt の自動 import に任せた
 // `[useCoreS3Serial, useAtomS3Serial].map(f => f())` は heterogeneous な配列の
 // destructuring になり、返り値の型が両者の union + `possibly undefined` に潰れて
@@ -342,15 +343,18 @@ export function useBleGateway() {
         }
         break
 
-      case 'blood_pressure':
+      case 'blood_pressure': {
+        const receivedAt = new Date()
         latestBloodPressure.value = {
           systolic: msg.systolic,
           diastolic: msg.diastolic,
           pulse: msg.pulse && msg.pulse > 0 ? msg.pulse : undefined,
           unit: 'mmHg',
-          measuredAt: new Date(),
+          measuredAt: receivedAt,
+          takenAt: bpTakenAt(msg.measured_at, receivedAt) ?? undefined,
         }
         break
+      }
 
       case 'alcohol': {
         // useBleGateway は `JSON.parse(...) as BleGatewayMessage` で受けているだけで

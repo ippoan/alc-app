@@ -64,8 +64,9 @@ mockNuxtImport('useBpUiEnabled', () => () => ({
   showBpUi: computed(() => bpUiState.value === 'show'),
 }))
 
-const latestBloodPressure = ref<{ systolic: number, diastolic: number, pulse?: number, measuredAt: Date } | null>(null)
-mockNuxtImport('useBleGateway', () => () => ({ latestBloodPressure }))
+const latestBloodPressure = ref<{ systolic: number, diastolic: number, pulse?: number, measuredAt: Date, takenAt?: Date } | null>(null)
+const clearReadings = vi.fn(() => { latestBloodPressure.value = null })
+mockNuxtImport('useBleGateway', () => () => ({ latestBloodPressure, clearReadings }))
 
 // USB の端末。つながっているときだけ、最初の段に血圧計の設定の入口を出す
 const stationIsConnected = ref(false)
@@ -807,6 +808,29 @@ describe('BloodPressureMeasurement — 顔で確かめる', () => {
     await flush(wrapper)
     expect(wrapper.findComponent(BleStatusStub).exists()).toBe(false)
     expect(wrapper.findComponent(NfcStatusStub).exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('BloodPressureMeasurement — 遅れて届いた血圧を次の人の値にしない', () => {
+  beforeEach(arrange)
+
+  it('★ 今の人が決まる前に測った値は捨て、そのまま測れる。後に測った値は測った時刻で保存する', async () => {
+    const wrapper = await mountBp()
+    await enter(wrapper)
+    latestBloodPressure.value = { systolic: 150, diastolic: 90, measuredAt: new Date(), takenAt: new Date(Date.now() - 600_000) }
+    await flush(wrapper)
+    expect(startMeasurementMock).not.toHaveBeenCalled()
+    // 前の人の値は画面から消し、測定の段のまま
+    expect(latestBloodPressure.value).toBeNull()
+    expect(wrapper.text()).toContain('前に測った血圧が届いたので、使いませんでした。このまま測ってください')
+    expect(wrapper.findComponent(BleStatusStub).exists()).toBe(true)
+
+    const takenAt = new Date()
+    latestBloodPressure.value = { systolic: 120, diastolic: 80, measuredAt: new Date(Date.now() + 5000), takenAt }
+    await flush(wrapper)
+    expect(updateMeasurementMock.mock.calls[0]![1]).toMatchObject({ systolic: 120, medical_measured_at: takenAt.toISOString() })
+    expect(wrapper.text()).toContain('測定完了')
     wrapper.unmount()
   })
 })
