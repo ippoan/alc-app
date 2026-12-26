@@ -999,6 +999,24 @@ describe('useAuth', () => {
       expect(auth.isDeviceActivated.value).toBe(true)
     })
 
+    it('★ ほかのタブで後からログインし直した共有 cookie は消さず、このタブだけログアウトする', async () => {
+      const writes = mockCookieJar(`logi_auth_token=${createFakeJwtWithExp(defaultPayload, 3600)}`)
+      mockLocationWithSpy()
+      const { useAuth } = await import('~/composables/useAuth')
+      const auth = useAuth()
+      auth.consumeAuthCookie()
+      const newer = `logi_auth_token=${createFakeJwtWithExp(defaultPayload, 7200)}`
+      document.cookie = newer
+      writes.length = 0
+
+      vi.advanceTimersByTime(5 * 60 * 1000)
+
+      expect(auth.isAuthenticated.value).toBe(false)
+      expect(mockFetch).not.toHaveBeenCalled()
+      expect(writes).toEqual([])
+      expect(document.cookie).toBe(newer)
+    })
+
     it('does not restore the session on a later refresh (cookie is gone)', async () => {
       const fakeJwt = createFakeJwtWithExp(defaultPayload, 3600)
       mockCookieJar(`logi_auth_token=${fakeJwt}`)
