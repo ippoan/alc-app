@@ -39,6 +39,12 @@ const deviceSettingsToken = ref<string | null>(
  */
 let deskRefresh: (() => Promise<void>) | null = null
 
+/**
+ * このタブが入っている共有ログインの token (画面の中だけのログイン `deskRefresh` は含まない)。
+ * 無操作の自動ログアウトが、ほかのタブで後からログインし直した cookie を消さないために比べる
+ */
+let sharedLogin: string | null = null
+
 let initialized = false
 let inactivityTimerId: ReturnType<typeof setTimeout> | null = null
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000 // 5分
@@ -163,6 +169,7 @@ export function useAuth() {
 
   function applyToken(token: string, payload: Record<string, unknown>) {
     accessToken.value = token
+    if (!deskRefresh) sharedLogin = token
     const tenantId = (payload.tenant_id || payload.org || '') as string
     user.value = {
       id: (payload.sub || payload.user_id || '') as string,
@@ -222,7 +229,11 @@ export function useAuth() {
       // 閉じて警告デバイスへの heartbeat が切れ、沈黙として鳴ってしまう (Refs #189)。
       // 運行者端末が端末登録を通しているとは限らない (共用 PC は Google ログインのみ)
       // ため、端末登録の有無で分けない。
-      void logoutInPlace()
+      // 共有 cookie は *.ippoan.org の全アプリのログインなので、ほかのタブで後からログインし直した
+      // ものなら消さない (消すと、そのアプリでログインが 2 回要る)。このタブだけログアウトする。
+      const current = findValidAuthCookieToken(document.cookie, 'logi_auth_token', Math.floor(Date.now() / 1000))
+      if (current && decodeURIComponent(current) !== sharedLogin) endTabLogin()
+      else void logoutInPlace()
     }, INACTIVITY_TIMEOUT_MS)
   }
 
@@ -280,7 +291,11 @@ export function useAuth() {
     }
     catch { /* オフライン等。下の client 側上書きで cookie は落とす */ }
     clearAuthCookieClientSide()
-    // 点呼受付で保っているログインは残す (消すのは共有 cookie だけ)
+    endTabLogin()
+  }
+
+  /** このタブのログインだけを終える (共有 cookie は触らない)。点呼受付で保っているログインは残す */
+  function endTabLogin() {
     if (deskRefresh) stopInactivityWatch()
     else clearClientSession()
   }
