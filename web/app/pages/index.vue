@@ -10,7 +10,7 @@ import { lineworksLoginUrl, loadLineworksAddress, saveLineworksAddress } from '~
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { isPhoneRoom } from '~/utils/it-tenko'
 import { LEGACY_IT_TENKO_ROLE, manifestRoleFromSearch, useManifestRoleOverride } from '~/composables/useRoleManifest'
-import { BIOMETRIC_REGISTER_ITEMS, DEVICE_SETTINGS_ITEM, FACE_TEST_ITEM, flatMenuItems, IT_SERVER_ITEM, MEDIA_TEST_ITEM, PENDING_ITEMS, TEST_CALL_ITEM, VEIN_PROFILE_ITEM, type MenuEntry, type MenuItem } from '~/utils/menu-items'
+import { BIOMETRIC_REGISTER_ITEMS, DEVICE_SETTINGS_ITEM, FACE_TEST_ITEM, flatMenuItems, IT_SERVER_ITEM, MEDIA_TEST_ITEM, PENDING_ITEMS, TEST_CALL_ITEM, VEIN_LIST_ITEM, VEIN_PROFILE_ITEM, type MenuEntry, type MenuItem } from '~/utils/menu-items'
 
 const config = useRuntimeConfig()
 /** staging (alc-staging) か。staging だけ `stagingTenantId` が入っている */
@@ -155,7 +155,7 @@ onMounted(() => {
 })
 
 // --- 運行者サブタブ ---
-type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_pending' | 'face_pending' | 'cam_mine' | 'inspection' | 'card_register' | 'phone_register' | 'media_test' | 'test_call' | 'face_test'
+type DriverSubTab = 'normal' | 'tenko' | 'remote' | 'demo' | 'remote_demo' | 'device' | 'bp' | 'dev_records' | 'vein_test' | 'tenko_preview' | 'remote_preview' | 'it' | 'face_register' | 'vein_register' | 'vein_profile' | 'vein_list' | 'vein_pending' | 'face_pending' | 'cam_mine' | 'inspection' | 'card_register' | 'phone_register' | 'media_test' | 'test_call' | 'face_test'
 const driverSubTab = ref<DriverSubTab>(
   route.query.tab === 'tenko' ? 'tenko'
   : route.query.tab === 'demo' ? 'demo'
@@ -184,6 +184,7 @@ const driverSubTab = ref<DriverSubTab>(
   : route.query.tab === 'vein_register' ? 'vein_register'
   // 指静脈の診断 (開発用・本番用どちらの端末でも開く)
   : route.query.tab === 'vein_profile' ? 'vein_profile'
+  : route.query.tab === 'vein_list' ? 'vein_list'
   // 未承認の指静脈 (運行管理者がこの端末で指を置いて承認する)
   : route.query.tab === 'vein_pending' ? 'vein_pending'
   // 未承認の顔 (運行管理者がこの端末で指か顔で確かめて承認する。Refs ippoan/alc-app#1033)
@@ -297,7 +298,7 @@ const menuTabs = computed<MenuEntry<DriverSubTab>[]>(() => {
     ...(hasOwnCamera.value ? [CAM_MINE_TAB] : []),
     { label: '登録', children: [...BIOMETRIC_REGISTER_ITEMS, CARD_REGISTER_TAB, PHONE_REGISTER_TAB] },
     { label: '承認待ち', children: PENDING_ITEMS },
-    { label: '確認・テスト', children: [INSPECTION_TAB, MEDIA_TEST_ITEM, TEST_CALL_ITEM, FACE_TEST_ITEM, VEIN_PROFILE_ITEM] },
+    { label: '確認・テスト', children: [INSPECTION_TAB, MEDIA_TEST_ITEM, TEST_CALL_ITEM, FACE_TEST_ITEM, VEIN_PROFILE_ITEM, VEIN_LIST_ITEM] },
     { label: 'デモ', children: DEMO_TABS },
     ...(dev.length ? [{ label: '開発用', children: dev }] : []),
     DEVICE_SETTINGS_ITEM,
@@ -864,7 +865,7 @@ function onRoleTabClick(role: RoleTab) {
           <div v-if="driverSubTab === 'face_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
             <FaceRegistration close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
           </div>
-          <!-- 指静脈の登録 (血圧測定の画面の入口と同じ画面)。閉じたら通常点呼へ -->
+          <!-- 指静脈の登録。閉じたら通常点呼へ -->
           <div v-if="driverSubTab === 'vein_register'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-2 overflow-y-auto">
             <VeinRegistration close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
           </div>
@@ -872,7 +873,11 @@ function onRoleTabClick(role: RoleTab) {
           <div v-if="driverSubTab === 'vein_profile'" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-4 py-4 overflow-y-auto">
             <VeinDeviceProfilePanel @close="driverSubTab = 'normal'" />
           </div>
-          <!-- 未承認の指静脈 (血圧測定の画面の入口と同じ画面)。閉じたら通常点呼へ -->
+          <!-- この端末の指静脈の一覧 (ID ↔ 乗務員、空き、モジュールの人数)。閉じたら通常点呼へ -->
+          <div v-if="driverSubTab === 'vein_list'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
+            <VeinModuleList @close="driverSubTab = 'normal'" />
+          </div>
+          <!-- 未承認の指静脈。閉じたら通常点呼へ -->
           <div v-if="driverSubTab === 'vein_pending'" class="flex-1 min-h-0 w-full max-w-lg mx-auto px-4 py-4 overflow-y-auto">
             <VeinPendingApproval close-label="通常点呼に戻る" @close="driverSubTab = 'normal'" />
           </div>

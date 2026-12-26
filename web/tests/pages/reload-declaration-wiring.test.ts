@@ -46,6 +46,7 @@ const DRIVER_TABS: Record<string, Row> = {
   face_register: { components: ['FaceRegistration'], declares: null, reason: '登録' },
   vein_register: { components: ['VeinRegistration'], declares: null, reason: '登録' },
   vein_profile: { components: ['VeinDeviceProfilePanel'], declares: null, reason: '診断の途中の回' },
+  vein_list: { components: ['VeinModuleList'], declares: null, reason: '閲覧' },
   vein_pending: { components: ['VeinPendingApproval'], declares: null, reason: '承認の途中' },
   face_pending: { components: ['FacePendingApproval'], declares: null, reason: '承認の途中' },
   cam_mine: { components: ['KioskCamView'], declares: null, reason: '見ているカメラの映像' },
