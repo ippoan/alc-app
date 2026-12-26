@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { getBpCount, getEmployeeByCode, getEmployeeById, getEmployeeByNfcId, lookupEmployeeByCard } from '~/utils/api'
 import { cardEventLookupId } from '~/composables/useAlarmDevice'
-import type { BloodPressureReading } from '~/types'
 import { useStepLog } from '~/utils/page-log'
 import { devTiming } from '~/utils/dev-timing'
 import { employeeNotFoundByCode, employeeNotFoundByNfc, employeeLookupFailureMessage } from '~/utils/employee-lookup-messages'
@@ -32,7 +31,7 @@ import { restartVeinAndReload } from '~/utils/vein-restart'
  * - 端末がつながっていれば、最初の段に血圧計 (Bluetooth) の設定と体温計の受信テストの入口を出す。
  *   血圧計の有無とは関係しないので、血圧計が見つからない端末でも出す
  * - 血圧を受けたらすぐ完了の段へ進み、保存は裏で行う。保存中は次の人へ進ませず、失敗したら完了の段でやり直せる (Refs ippoan/alc-app#436)
- * - 途中で切れた測定は、次の接続で遅れて届く。**測った時刻で人に結び**、次の人の値にしない ({@link ownerOf})
+ * - 途中で切れた測定は、次の接続で遅れて届く。**今の人が決まる前に測った値は捨てる** (前の人の値を次の人の値にしない)
  * - 保存が済んだ完了の段は、結果の下に最初の画面 (カード・携帯・社員番号) も出し、{@link DONE_RETURN_SECONDS} 秒の
  *   カウントダウンで最初の画面へ戻る。「次の人へ」を押さなくても、次の人がカード・携帯をかざすとそのまま進む
  */
@@ -74,11 +73,6 @@ const employeeId = ref('')
 const employeeName = ref('')
 /** 今の人がカード・携帯・社員番号で決まった時刻。前の人の測定はこれより前に終わっている */
 let pickedAt = 0
-/** 血圧が届かないまま測定の段を離れた人と、その人が血圧計を使っていた間 */
-interface Waiting { employeeId: string, from: number, until: number }
-let waiting: Waiting[] = []
-/** 遅れて届いた血圧を待つ時間 (ms) */
-const WAITING_MS = 30 * 60_000
 const measureNotice = ref<string | null>(null)
 const isSaving = ref(false)
 const saveError = ref<string | null>(null)
@@ -213,32 +207,14 @@ async function onFaceVerified(_result: unknown, emp: { id: string; name: string 
 /** 保存 1 件ぶん。`measurementId` は start が通った回に控え、やり直しは update から行う */
 interface SaveJob {
   employeeId: string
-  bp: BloodPressureReading
+  bp: NonNullable<typeof latestBloodPressure.value>
   measurementId: string | null
 }
 let saveJob: SaveJob | null = null
 
 /**
- * 血圧を 1 件だけサーバーへ書く。`record_as_tenko` を送らないので点呼の記録は作られない。
- * アルコール値は無いので `alcohol_value` / `result_type` は触らない。測った時刻が分かればそれを記録する
- */
-async function persist(job: SaveJob) {
-  const t0 = Date.now()
-  if (!job.measurementId) {
-    job.measurementId = (await startMeasurement(job.employeeId)).id
-    devTiming('bp.save.start-done', { ms: Date.now() - t0 })
-  }
-  await updateMeasurement(job.measurementId, {
-    status: 'completed',
-    systolic: job.bp.systolic,
-    diastolic: job.bp.diastolic,
-    pulse: job.bp.pulse,
-    medical_measured_at: (job.bp.takenAt ?? job.bp.measuredAt).toISOString(),
-  })
-}
-
-/**
- * 今の人の血圧を保存する。
+ * 血圧を 1 件だけ保存する。`record_as_tenko` を送らないので点呼の記録は作られない。
+ * アルコール値は無いので `alcohol_value` / `result_type` は触らない。
  * 段は動かさない (完了の段は値を受けた時点で出ている)。成功・失敗は `isSaving` / `saveError` で表す。
  */
 async function save(job: SaveJob) {
@@ -248,7 +224,17 @@ async function save(job: SaveJob) {
   const t0 = Date.now()
   devTiming('bp.save.begin')
   try {
-    await persist(job)
+    if (!job.measurementId) {
+      job.measurementId = (await startMeasurement(job.employeeId)).id
+      devTiming('bp.save.start-done', { ms: Date.now() - t0 })
+    }
+    await updateMeasurement(job.measurementId, {
+      status: 'completed',
+      systolic: job.bp.systolic,
+      diastolic: job.bp.diastolic,
+      pulse: job.bp.pulse,
+      medical_measured_at: (job.bp.takenAt ?? job.bp.measuredAt).toISOString(),
+    })
     devTiming('bp.save.update-done', { ms: Date.now() - t0 })
   } catch (e) {
     devTiming('bp.save.failed', { ms: Date.now() - t0 })
@@ -264,51 +250,14 @@ async function save(job: SaveJob) {
   }
 }
 
-/**
- * 届いた血圧が誰のものか。測った時刻が、今の人が決まった後なら今の人、血圧が届かずに離れた人が
- * 使っていた間ならその人。どちらでもなければ null (誰のものか決められないので使わない)。
- * 測った時刻が分からない血圧計では、今までどおり今の人のものとする
- */
-function ownerOf(bp: BloodPressureReading): 'current' | Waiting | null {
-  const at = (bp.takenAt ?? bp.measuredAt).getTime()
-  if (step.value === 'measure' && (!bp.takenAt || at >= pickedAt)) return 'current'
-  return waiting.find(w => at >= w.from && at <= w.until) ?? null
-}
-
-/** 測定の段で「スキップ」。血圧が後から届いたらこの人に結べるように控える */
-function onMeasureSkip() {
-  const now = Date.now()
-  waiting = [...waiting.filter(w => now - w.until < WAITING_MS), { employeeId: employeeId.value, from: pickedAt, until: now }]
-  reset()
-}
-
-/** 離れた人の血圧を、その人の測定として保存する。今の人の画面 (段・結果・保存の状態) は動かさない */
-async function saveLate(owner: Waiting, bp: BloodPressureReading) {
-  waiting = waiting.filter(w => w !== owner)
-  try {
-    await persist({ employeeId: owner.employeeId, bp, measurementId: null })
-    devTiming('bp.late.saved')
-  }
-  catch {
-    devTiming('bp.late.failed')
-    error.value = '前の人の血圧が遅れて届きましたが、保存できませんでした。前の人にもう一度測ってもらってください'
-  }
-}
-
 // 血圧が届いたらすぐ完了の段へ進み、保存は裏で走らせる。BleStatus が mount 時に読み値を消すので、
 // 前の人の値では発火しない (immediate にしないのも同じ理由)。完了の段では弾くので二重に保存しない
 watch(latestBloodPressure, (bp) => {
-  if (!bp) return
-  const owner = ownerOf(bp)
-  if (owner !== 'current') {
+  if (!bp || step.value !== 'measure') return
+  if (bp.takenAt && bp.takenAt.getTime() < pickedAt) {
     // 前の人の値を、今の人の画面に出さない
     clearReadings()
-    if (owner) void saveLate(owner, bp)
-    if (step.value === 'measure') {
-      measureNotice.value = owner
-        ? '前の人の血圧が遅れて届いたので、前の人の記録に入れます。このまま測ってください'
-        : '前に測った血圧が届いたので、使いませんでした。もう一度測ってください'
-    }
+    measureNotice.value = '前に測った血圧が届いたので、使いませんでした。このまま測ってください'
     return
   }
   savedReading.value = { systolic: bp.systolic, diastolic: bp.diastolic, pulse: bp.pulse }
@@ -466,7 +415,7 @@ function reset() {
       <div v-if="step === 'measure'" class="bg-white rounded-2xl p-4 shadow-sm">
         <h2 class="text-lg font-semibold text-gray-700 mb-2">血圧測定</h2>
         <p class="text-sm text-gray-500 mb-4">{{ employeeName }}さん</p>
-        <BleStatus @next="onMeasureNext" @skip="onMeasureSkip" />
+        <BleStatus @next="onMeasureNext" @skip="reset" />
         <p v-if="measureNotice" class="mt-3 text-sm text-amber-700 text-center">{{ measureNotice }}</p>
         <div v-if="bleWatch.state.value !== 'ok'" data-testid="ble-watch-warning" class="mt-3 text-sm text-red-600 text-center">
           <p>血圧計との通信が止まっています。端末を再起動してください</p>
