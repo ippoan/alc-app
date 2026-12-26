@@ -462,7 +462,7 @@ function resetAuth() {
   let loggedOut: Promise<unknown> = Promise.resolve()
   if (grantedByLineworks.value) {
     grantedByLineworks.value = false
-    loggedOut = logoutInPlace()
+    loggedOut = logoutInPlace('lineworks_gate')
   }
   refresh.clear()
   addFingerTarget.value = null

@@ -829,6 +829,7 @@ describe('RoleAuthGate — 運行管理者は LINE WORKS ログインでも入�
     const logout = wrapper.findAll('button').find(b => b.text() === 'ログアウト')!
     await logout.trigger('click')
     expect(logoutInPlaceMock).toHaveBeenCalledTimes(1)
+    expect(logoutInPlaceMock).toHaveBeenCalledWith('lineworks_gate')
     expect(setManagerIdMock).toHaveBeenLastCalledWith(null)
     expect(wrapper.text()).toContain('運行管理者認証')
     wrapper.unmount()

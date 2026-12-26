@@ -67,7 +67,7 @@ afterEach(async () => {
   unmount = null
   cookie = ''
   fetchMock.mockImplementation(async () => new Response(''))
-  await auth().logoutInPlace()
+  await auth().logoutInPlace('phone_login')
   delete (document as { cookie?: string }).cookie
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -205,7 +205,7 @@ describe('useBtLogin ログイン中', () => {
     auth().consumeAuthCookie()
     await mount()
     let loggedOut!: (r: Response) => void
-    fetchMock.mockImplementation((url: string) => url.endsWith('/logout') ? new Promise((r) => { loggedOut = r }) : tokenReply())
+    fetchMock.mockImplementation((url: string) => url.endsWith('/logout?reason=phone_login') ? new Promise((r) => { loggedOut = r }) : tokenReply())
     askExtension.mockResolvedValue(away)
     await tick()
     expect(auth().isAuthenticated.value).toBe(true)

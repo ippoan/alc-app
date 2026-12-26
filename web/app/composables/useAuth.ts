@@ -233,7 +233,7 @@ export function useAuth() {
       // ものなら消さない (消すと、そのアプリでログインが 2 回要る)。このタブだけログアウトする。
       const current = findValidAuthCookieToken(document.cookie, 'logi_auth_token', Math.floor(Date.now() / 1000))
       if (current && decodeURIComponent(current) !== sharedLogin) endTabLogin()
-      else void logoutInPlace()
+      else void logoutInPlace('idle')
     }, INACTIVITY_TIMEOUT_MS)
   }
 
@@ -278,12 +278,15 @@ export function useAuth() {
    * cookie の失効まで行う。auth-worker /logout に Domain 付き / 無しの両 variant を
    * 消させ (Domain/Path を client で推測しない)、併せて client 側でも上書きする。
    * deviceId / deviceTenantId は保持する (端末登録は継続)。
+   *
+   * この cookie は *.ippoan.org の全アプリのログインなので、消した理由を auth-worker のログに残す
+   * (`reason` は記録だけ。auth-worker は読まない)。
    */
-  async function logoutInPlace() {
+  async function logoutInPlace(reason: 'idle' | 'lineworks_gate' | 'phone_login') {
     const authWorker = (config.public.authWorkerUrl as string).replace(/\/$/, '')
     try {
       // no-cors のためレスポンスは読めない。Set-Cookie は反映される。
-      await fetch(`${authWorker}/logout`, {
+      await fetch(`${authWorker}/logout?reason=${reason}`, {
         credentials: 'include',
         mode: 'no-cors',
         keepalive: true,
