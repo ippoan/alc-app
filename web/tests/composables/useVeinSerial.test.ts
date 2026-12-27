@@ -169,12 +169,12 @@ describe('useVeinSerial', () => {
       expect(vein.omronBp.value).toBe(true)
     })
 
-    it('startPairing は PAIR を送り OK PAIR を待つ', async () => {
+    it('startPairing は PC の時刻を添えて PAIR を送り OK PAIR を待つ', async () => {
       const dev = createMockPort()
       await connectDevice(dev)
       const p = vein.startPairing()
       await vi.advanceTimersByTimeAsync(0)
-      expect(dev.writes.at(-1)).toBe('PAIR\n')
+      expect(dev.writes.at(-1)).toBe(`PAIR ${Math.floor(Date.now() / 1000)}\n`)
       dev.emit('OK PAIR\n')
       await expect(p).resolves.toBeUndefined()
     })
