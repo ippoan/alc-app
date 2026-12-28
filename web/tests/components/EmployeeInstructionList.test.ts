@@ -99,6 +99,7 @@ describe('EmployeeInstructionList', () => {
     // 社員の一覧は 1 回だけ、席の鍵で引く。登録の一覧は保存のたびに引き直す
     expect(vi.mocked(getEmployees).mock.calls).toEqual([['manager-device']])
     expect(listEmployeeInstructions).toHaveBeenCalledTimes(3)
+    expect(w.emitted('changed')).toHaveLength(2)
     w.unmount()
   })
 
@@ -118,6 +119,7 @@ describe('EmployeeInstructionList', () => {
     expect(deleteEmployeeInstruction).not.toHaveBeenCalled()
     await click(w, 'delete')
     expect(deleteEmployeeInstruction).toHaveBeenCalledWith('i1')
+    expect(w.emitted('changed')).toHaveLength(2)
     const before = vi.mocked(listEmployeeInstructions).mock.calls.length
     recovered.value++
     await flushPromises()
@@ -141,6 +143,7 @@ describe('EmployeeInstructionList', () => {
     await click(w, 'delete')
     expect(w.find(id('error')).text()).toBe('消せません')
     expect(w.findAll(id('row'))).toHaveLength(1)
+    expect(w.emitted('changed')).toBeUndefined()
     w.unmount()
   })
 })

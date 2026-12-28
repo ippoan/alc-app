@@ -6,13 +6,11 @@
  */
 import type { ApiEmployee, EmployeeInstruction, EmployeeInstructionMode } from '~/types'
 import { listEmployeeInstructions, saveEmployeeInstruction, deleteEmployeeInstruction, getEmployees, apiErrorMessage } from '~/utils/api'
+import { EMPLOYEE_INSTRUCTION_MODES, employeeInstructionModeText } from '~/utils/employee-instruction'
 import { jstTodayDate } from '~/utils/jst'
 
-const MODES: { value: EmployeeInstructionMode, label: string }[] = [
-  { value: 'once', label: '次の 1 回だけ' },
-  { value: 'period', label: '期間' },
-  { value: 'until_deleted', label: '削除するまで' },
-]
+/** 登録・変更・削除したとき (並べた履歴を引き直すため) */
+const emit = defineEmits<{ changed: [] }>()
 
 const entries = ref<EmployeeInstruction[]>([])
 const employees = ref<ApiEmployee[]>([])
@@ -65,16 +63,15 @@ async function save() {
   }, id), '指示事項の保存エラー')
   if (!ok) return
   form.value = null
+  emit('changed')
   await reload()
 }
 
 async function remove(entry: EmployeeInstruction) {
   if (!confirm(`${entry.employee_name}さんの指示事項を削除しますか？`)) return
-  if (await run(() => deleteEmployeeInstruction(entry.id), '指示事項の削除エラー')) await reload()
-}
-
-function modeText(e: EmployeeInstruction): string {
-  return e.mode === 'period' ? `${e.starts_on} 〜 ${e.ends_on}` : MODES.find(m => m.value === e.mode)!.label
+  if (!await run(() => deleteEmployeeInstruction(entry.id), '指示事項の削除エラー')) return
+  emit('changed')
+  await reload()
 }
 
 onMounted(reload)
@@ -92,7 +89,7 @@ watch(useManagerDeviceToken().managerJwtRecoveredCount, reload)
       <EmployeeSearchSelect v-model="form.employee_id" :employees="employees" placeholder="乗務員 (名前・社員番号で検索)" />
       <textarea v-model="form.instruction" rows="2" maxlength="500" aria-label="指示事項" placeholder="指示事項" class="w-full px-2 py-1.5 border border-gray-300 rounded-lg" data-testid="employee-instruction-text" />
       <div class="flex flex-wrap items-center gap-3">
-        <label v-for="m in MODES" :key="m.value" class="flex items-center gap-1">
+        <label v-for="m in EMPLOYEE_INSTRUCTION_MODES" :key="m.value" class="flex items-center gap-1">
           <input v-model="form.mode" type="radio" name="employee-instruction-mode" :value="m.value" :data-testid="`employee-instruction-mode-${m.value}`">
           {{ m.label }}
         </label>
@@ -114,7 +111,7 @@ watch(useManagerDeviceToken().managerJwtRecoveredCount, reload)
     <ul class="mt-2 divide-y">
       <li v-for="e in entries" :key="e.id" class="flex items-start gap-2 py-2" data-testid="employee-instruction-row">
         <div class="min-w-0 flex-1">
-          <p class="text-gray-700">{{ e.employee_name }}<span class="ml-2 text-xs text-gray-500">{{ modeText(e) }}</span></p>
+          <p class="text-gray-700">{{ e.employee_name }}<span class="ml-2 text-xs text-gray-500">{{ employeeInstructionModeText(e) }}</span></p>
           <p class="whitespace-pre-wrap break-words text-gray-800">{{ e.instruction }}</p>
         </div>
         <button type="button" class="shrink-0 px-2 py-0.5 rounded border text-gray-600 hover:bg-gray-100 disabled:opacity-50" :disabled="busy || form !== null" data-testid="employee-instruction-edit" @click="open(e)">変更</button>

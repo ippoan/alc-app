@@ -16,8 +16,13 @@ mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount:
 
 import { getTenkoSettings, updateTenkoSettings } from '~/utils/api'
 
-async function mount() {
-  const w = await mountSuspended(RemoteInstructionCard, { global: { stubs: { EmployeeInstructionList: { template: '<div data-testid="employee-list" />' } } } })
+const reloadHistory = vi.fn()
+const stubs = {
+  EmployeeInstructionList: { name: 'EmployeeInstructionList', emits: ['changed'], template: '<div data-testid="employee-list" />' },
+  InstructionHistory: { setup: (_: unknown, { expose }: { expose: (o: object) => void }) => expose({ reload: reloadHistory }), template: '<div data-testid="history" />' },
+}
+async function mount(props: { history?: boolean } = {}) {
+  const w = await mountSuspended(RemoteInstructionCard, { props, global: { stubs } })
   await flushPromises()
   return w
 }
@@ -60,6 +65,24 @@ describe('RemoteInstructionCard', () => {
     await flushPromises()
     expect(updateTenkoSettings).toHaveBeenLastCalledWith({ overdue_minutes: 45, remote_instruction: '' })
     expect(w.find(id('-text')).text()).toContain(REMOTE_INSTRUCTION_DEFAULT)
+    w.unmount()
+  })
+
+  it('★ 履歴は頼まれたときだけ出し (点呼受付には出さない)、共通の文か乗務員ごとの登録が変わったら引き直す', async () => {
+    const desk = await mount()
+    expect(desk.find('[data-testid="history"]').exists()).toBe(false)
+    desk.findComponent({ name: 'EmployeeInstructionList' }).vm.$emit('changed')
+    desk.unmount()
+    reloadHistory.mockClear()
+    const w = await mount({ history: true })
+    expect(w.find('[data-testid="history"]').exists()).toBe(true)
+    await w.find(id('-edit')).trigger('click')
+    await w.find(id('-input')).setValue('速度を守る')
+    await w.find(id('-save')).trigger('click')
+    await flushPromises()
+    expect(reloadHistory).toHaveBeenCalledTimes(1)
+    w.findComponent({ name: 'EmployeeInstructionList' }).vm.$emit('changed')
+    expect(reloadHistory).toHaveBeenCalledTimes(2)
     w.unmount()
   })
 

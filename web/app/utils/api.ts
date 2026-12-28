@@ -4,7 +4,7 @@ import type {
   TenkoSchedule, CreateTenkoSchedule, UpdateTenkoSchedule, TenkoScheduleFilter, TenkoSchedulesResponse,
   TenkoSession, StartTenkoSession, SubmitMedicalData, SubmitSelfDeclaration,
   SubmitDailyInspection, SubmitOperationReport, CancelTenkoSession, InterruptSession, ResumeSession,
-  SubmitManagerJudgment, UpdateTenkoSessionVehicle, TenkoSettings, EmployeeInstruction, EmployeeInstructionInput,
+  SubmitManagerJudgment, UpdateTenkoSessionVehicle, TenkoSettings, EmployeeInstruction, EmployeeInstructionInput, InstructionHistoryRow,
   TenkoOffice, TenkoOfficeInput, TenkoOfficesResponse, SeatManagerMethod, SeatManagerChangesQuery, SeatManagerChangesResponse, TenkoCompany, TenkoCompanyInput, TenkoConsignment, TenkoConsignmentInput, InPersonScope, VehicleCandidate,
   TenkoRemoteEscalationReason, TenkoVitalsEscalationReason,
   TenkoSessionFilter, TenkoSheetRun, TenkoSessionsResponse,
@@ -2943,6 +2943,11 @@ export async function saveEmployeeInstruction(body: EmployeeInstructionInput, id
 
 export async function deleteEmployeeInstruction(id: string): Promise<void> {
   await request(`/api/tenko/employee-instructions/${id}`, { method: 'DELETE' }, 'manager-device')
+}
+
+/** 遠隔点呼の指示事項の登録の履歴 (共通・乗務員ごと。動きの新しい順に 200 件まで) */
+export async function listInstructionHistory(): Promise<InstructionHistoryRow[]> {
+  return (await request<{ history: InstructionHistoryRow[] }>('/api/tenko/instruction-history', {}, 'manager-device')).history
 }
 
 /** IT点呼の席の運行管理者の交代の記録 (管理者だけ。新しい順) */
