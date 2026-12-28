@@ -402,6 +402,16 @@ describe('useBleGateway', () => {
         expect(gw.hasMedicalData.value).toBe(true)
       })
 
+      it('blood_pressure の measured_at から測った時刻を出す。無ければ takenAt も無い', async () => {
+        const ws = await connectWs()
+        ws.simulateMessage({ type: 'blood_pressure', systolic: 120, diastolic: 80, unit: 'mmHg', measured_at: 20260915222351 })
+        const bp = gw.latestBloodPressure.value!
+        // 覚えが無い最初の 1 件は、今測ったものとして扱う
+        expect(bp.takenAt).toEqual(bp.measuredAt)
+        ws.simulateMessage({ type: 'blood_pressure', systolic: 121, diastolic: 80, unit: 'mmHg' })
+        expect(gw.latestBloodPressure.value!.takenAt).toBeUndefined()
+      })
+
       it('blood_pressure pulse=0 → undefined', async () => {
         const ws = await connectWs()
         ws.simulateMessage({ type: 'blood_pressure', systolic: 120, diastolic: 80, pulse: 0, unit: 'mmHg' })
@@ -1240,6 +1250,30 @@ describe('useBleGateway', () => {
       // それでも BLE ゲートウェイとしては繋がない
       expect(gw.isConnected.value).toBe(false)
       expect(gw.transport.value).toBeNull()
+    })
+
+    it('★ 時計が 10 分遅れたニプロをオムロンと一緒に使っても、今測った値を前の値にしない', async () => {
+      const keys = ['bp-clock-gaps:omron', 'bp-clock-gaps:other']
+      for (const k of keys) localStorage.removeItem(k)
+      const dev = createMockPort()
+      await connectVein(dev)
+      /** 今から `lagMs` 遅れた血圧計の時計 (日本時間の YYYYMMDDHHMMSS) */
+      const stamp = (lagMs: number) => new Date(Date.now() - lagMs + 9 * 3_600_000).toISOString().replace(/\D/g, '').slice(0, 14)
+      const measure = async (evt: string, lagMs: number) => {
+        dev.emit(`${evt}\n{"type":"blood_pressure","systolic":120,"diastolic":80,"unit":"mmHg","measured_at":${stamp(lagMs)}}\n`)
+        await vi.advanceTimersByTimeAsync(0)
+        return gw.latestBloodPressure.value!
+      }
+
+      for (const [evt, lagMs] of [['EVT OMRON_SUB n=5', 0], ['EVT BP_CONN try', 600_000], ['EVT OMRON_SUB n=5', 0]] as const) {
+        const bp = await measure(evt, lagMs)
+        expect(bp.takenAt).toEqual(bp.measuredAt)
+        vi.setSystemTime(Date.now() + 300_000)
+      }
+      // 遅れて届いた値は、時計が合っているオムロンでも前に測ったものと分かる
+      const late = await measure('EVT OMRON_SUB n=5', 400_000)
+      expect(late.measuredAt.getTime() - late.takenAt!.getTime()).toBeGreaterThan(390_000)
+      for (const k of keys) localStorage.removeItem(k)
     })
 
     it('血圧計の connected / blood_pressure / bp_bond / disconnected を受ける (omron_bp ON のとき Vein が中継する)', async () => {

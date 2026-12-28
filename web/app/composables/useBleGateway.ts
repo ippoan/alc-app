@@ -6,6 +6,7 @@ import type {
   Fc1200State,
 } from '~/types'
 import { readAlcohol } from '~/utils/alcohol'
+import { bpTakenAt } from '~/utils/bp-clock'
 // 明示 import (別名) で呼ぶ — Nuxt の自動 import に任せた
 // `[useCoreS3Serial, useAtomS3Serial].map(f => f())` は heterogeneous な配列の
 // destructuring になり、返り値の型が両者の union + `possibly undefined` に潰れて
@@ -62,6 +63,12 @@ const bloodPressureConnected = ref(false)
 const bpBonded = ref(false)
 const latestTemperature = ref<TemperatureReading | null>(null)
 const latestBloodPressure = ref<BloodPressureReading | null>(null)
+/**
+ * 最後につながった血圧計の種類。血圧の JSON にはどの機器の値かが無いので、その前に必ず出る
+ * `EVT OMRON_*` (オムロン) / `EVT BP_CONN` (それ以外 = ニプロ) で見分ける。時計のずれを
+ * 種類ごとに覚えるために使う (`utils/bp-clock.ts`)。オムロン同士の 2 機種は見分けない
+ */
+let bpMeter: 'unknown' | 'omron' | 'other' = 'unknown'
 const latestAlcohol = ref<AlcoholReading | null>(null)
 /** CoreS3 につないだ FC-1200 の進み (PC 直結と同じ語彙)。firmware の EVT FC1200 から */
 const alcoholStage = ref<Fc1200State | null>(null)
@@ -143,6 +150,11 @@ export function useBleGateway() {
     })
     vein.onJson((msg) => {
       if (isVeinMessage(msg)) processMessage(msg)
+    })
+    // 血圧計をつなぐのは 3 機種とも (`nfc` は全機体の組)
+    useUsbHub().nfc.onEvent((name) => {
+      if (name.startsWith('OMRON_')) bpMeter = 'omron'
+      else if (name === 'BP_CONN') bpMeter = 'other'
     })
   }
 
@@ -342,15 +354,18 @@ export function useBleGateway() {
         }
         break
 
-      case 'blood_pressure':
+      case 'blood_pressure': {
+        const receivedAt = new Date()
         latestBloodPressure.value = {
           systolic: msg.systolic,
           diastolic: msg.diastolic,
           pulse: msg.pulse && msg.pulse > 0 ? msg.pulse : undefined,
           unit: 'mmHg',
-          measuredAt: new Date(),
+          measuredAt: receivedAt,
+          takenAt: bpTakenAt(msg.measured_at, receivedAt, bpMeter) ?? undefined,
         }
         break
+      }
 
       case 'alcohol': {
         // useBleGateway は `JSON.parse(...) as BleGatewayMessage` で受けているだけで
