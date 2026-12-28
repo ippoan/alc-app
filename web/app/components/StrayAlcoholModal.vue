@@ -70,10 +70,18 @@
  * 進み (`stage`) の側は mount 時にも評価する — チェッカーが動いている途中に開き直したら
  * 進みを出すのは正しく、値は出さない (`showValue = false`) ので前の測定は見えない。
  *
+ * # 体温の段 (`medical`) では「まだ点呼は終わっていません」と出す
+ *
+ * 免許証をかざした本人が体温を測る前に吹くと、測定値「0.000 正常」を見て終わったと思い、離れてしまう
+ * (2026-12-28 北九州で 2 回。点呼の記録が残らなかった)。この段では吹きかけの案内も測定値の札も出さず、
+ * 先に体温を測ることと、後で吹き直すことを大きく出して音で知らせる (結果は点呼に使わない = ユーザー決定)。
+ * 音は吹きかけ待ちになったときと、吹き終えたとき。吹き終えた後の案内は、チェッカーが切れても消さない。
+ *
  * `NormalMeasurement` の状態機械 (段の代入) には一切触らない。
  */
 import type { StrayAlcoholReading, NormalMeasurementStep, Fc1200State } from '~/types'
 import { alcoholResultLabel, alcoholResultClass } from '~/utils/alcohol'
+import { playWarning } from '~/utils/chime'
 
 /**
  * 出しておく時間。これを過ぎたら黙って消える (ユーザー決定)。
@@ -103,6 +111,8 @@ const props = defineProps<{
 }>()
 
 const shown = ref(false)
+/** 体温を測る前か (上の doc「体温の段」) */
+const beforeTemperature = computed(() => props.step === 'medical')
 /** いま測定値を出してよいか。進みで開いたときは前回の値を出さない (上の doc) */
 const showValue = ref(false)
 let closeTimer: ReturnType<typeof setTimeout> | null = null
@@ -140,17 +150,22 @@ watch(() => props.reading?.seq, (seq) => {
   if (!SHOW_STEPS.includes(props.step)) return
   showValue.value = true
   open()
+  if (beforeTemperature.value) playWarning()
 })
 
 // 進みが変わるたびに評価する。**同じ進みが 2 回続けて届いても 1 回しか効かない**
 // (watch は値が変わったときだけ走る) — firmware は CONNECTED/WARMING を繰り返し流す
 watch(() => props.stage, (stage) => {
   if (stage == null) return                     // BLOW_TIMEOUT (null)。閉じない・引き直さない
-  if (CLOSING_STAGES.includes(stage)) { close(); return }
+  if (CLOSING_STAGES.includes(stage)) {
+    if (!(beforeTemperature.value && showValue.value)) close()
+    return
+  }
   if (!OPENING_STAGES.includes(stage)) return   // result_received は reading 側に任せる
   if (!SHOW_STEPS.includes(props.step)) return
   showValue.value = false
   open()
+  if (beforeTemperature.value && stage === 'blow_waiting') playWarning()
 }, { immediate: true })
 
 // **点呼の測定が始まったら引っ込める。** それ以外の段の動きでは消さない —
@@ -182,7 +197,23 @@ const badgeClass = computed(() => alcoholResultClass(props.reading?.result === '
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/70"
     @click.self="close"
   >
-    <div class="bg-white rounded-2xl shadow-xl p-8 text-center max-w-sm">
+    <div v-if="beforeTemperature" role="alert" data-testid="stray-alcohol-before-temperature" class="bg-white rounded-2xl border-4 border-red-500 shadow-xl p-8 text-center max-w-lg">
+      <h3 class="text-3xl font-bold text-red-700 mb-4">
+        {{ showValue ? 'まだ点呼は終わっていません' : 'まだ吹かないでください' }}
+      </h3>
+      <p class="text-2xl font-bold text-gray-800 mb-4">先に体温を測ってください</p>
+      <p class="text-lg text-gray-700 mb-6">
+        {{ showValue ? '体温を測ったあと、もう一度アルコールを吹いてください。いま吹いた結果は点呼に使われません。' : '体温を測ると、アルコールの画面に進みます。' }}
+      </p>
+      <button
+        data-testid="stray-alcohol-modal-close"
+        class="px-6 py-3 bg-gray-200 text-gray-700 rounded-lg text-lg hover:bg-gray-300"
+        @click="close"
+      >
+        閉じる
+      </button>
+    </div>
+    <div v-else class="bg-white rounded-2xl shadow-xl p-8 text-center max-w-sm">
       <h3 class="text-lg font-semibold text-gray-800 mb-1">
         アルコールチェッカーが測定しました
       </h3>

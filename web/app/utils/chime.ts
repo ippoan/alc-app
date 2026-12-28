@@ -37,6 +37,11 @@ export function playCardOk(): void {
   playTones([{ freq: 3000, at: 0, length: 0.06 }, { freq: 3000, at: 0.1, length: 0.06 }])
 }
 
+/** 手順の途中で止まってほしいときの警告音 (3 回。アルコールを体温より先に吹いたとき) */
+export function playWarning(): void {
+  playTones([0, 0.3, 0.6].map(at => ({ freq: 3000, at, length: 0.22 })))
+}
+
 /** カードを 2 枚重ねていて読まなかった音。機体の `Sound::PunchNg` と同じ */
 export function playCardNg(): void {
   playTones([{ freq: 3000, at: 0, length: 0.4 }])
