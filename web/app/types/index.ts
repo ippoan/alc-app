@@ -574,6 +574,11 @@ export interface TenkoSession {
    */
   temperature_baseline?: { baseline: number; tolerance: number } | null
   instruction_confirmed_at: string | null
+  /**
+   * 遠隔点呼で始めた業務前の点呼の指示事項 (開始のときにサーバーが写した文。Refs ippoan/alc-app#1317)。
+   * 予定のある点呼は null (予定の指示事項を使う)。古いサーバーは未定義
+   */
+  instruction?: string | null
   report_vehicle_road_status: string | null
   report_driver_alternation: string | null
   report_no_report: boolean | null
@@ -949,6 +954,30 @@ export interface TenkoSettings {
    * null・未定義は 480 (8 時間)。PUT で省略すると今の値のまま
    */
   post_operation_offset_minutes?: number | null
+  /**
+   * 遠隔点呼で始める業務前の点呼の指示事項のうち、全員に共通の文 (点呼受付で登録する。Refs ippoan/alc-app#1317)。
+   * null は未登録、未定義は古いサーバー。PUT では空文字 `""` で未登録へ戻し、null・省略は今の値のまま
+   */
+  remote_instruction?: string | null
+}
+
+/** 乗務員ごとの指示事項の出し方: 次の 1 回だけ / 開始日から期限の日まで / 削除するまで */
+export type EmployeeInstructionMode = 'once' | 'period' | 'until_deleted'
+
+/** 乗務員ごとの指示事項の登録の本文。日付 (日本時間の `YYYY-MM-DD`。両端を含む) は `period` だけ */
+export interface EmployeeInstructionInput {
+  employee_id: string
+  instruction: string
+  mode: EmployeeInstructionMode
+  starts_on: string | null
+  ends_on: string | null
+}
+
+/** 遠隔点呼で始める業務前の点呼の、乗務員ごとの指示事項 (Refs ippoan/alc-app#1317)。一覧はこれから出る分だけ */
+export interface EmployeeInstruction extends EmployeeInstructionInput {
+  id: string
+  employee_name: string
+  employee_code: string | null
 }
 
 /** 体温・血圧が平時の範囲外のときの動き (`TenkoSettings.vitals_out_of_range_action`) */

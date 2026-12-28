@@ -3061,6 +3061,8 @@ describe('TenkoItAdminView — 点呼受付の遠隔点呼 (顔か指静脈で�
     const w = await mountDesk()
     await ring(w, ['session-9'])
     expect(confirmModal(w).find('h3').text()).toBe('遠隔点呼 の着信')
+    // 運行管理者が通話の前に確かめる指示事項 (遠隔点呼の部屋の id = 点呼の id。Refs ippoan/alc-app#1317)
+    expect(confirmModal(w).findComponent({ name: 'RemoteCallInstruction' }).props('sessionId')).toBe('session-9')
     expect(confirmModal(w).find('[data-testid="it-call-confirm-remote-hint"]').exists()).toBe(true)
     expect(w.findComponent(FaceOptionStub).exists()).toBe(false)
     await click(confirmModal(w).find('[data-testid="it-call-confirm-keep"]'), w)

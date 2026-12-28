@@ -1160,6 +1160,7 @@ onUnmounted(() => {
         {{ waiting.kind === 'remote' ? '遠隔点呼 の着信' : waiting.roomId ? 'IT点呼 の着信' : '点呼開始前の確認' }}
       </h3>
       <p class="text-sm text-gray-500">運行管理者の確認ができたら、そのまま{{ waiting.roomId ? '通話をつなぎます' : '開きます' }}</p>
+      <RemoteCallInstruction v-if="waiting.kind === 'remote'" :session-id="waiting.roomId!" />
       <ItTenkoVeinRegister :on-employee="onVeinEmployee" :idle="veinIdle" auto />
       <p class="mt-4 mb-2 text-sm text-gray-500" data-testid="it-manager-id-hint">顔認証の一覧から選ぶか、指静脈をしてください</p>
       <div v-if="idError" class="mb-3 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
@@ -1207,6 +1208,7 @@ onUnmounted(() => {
       <h3 class="text-lg font-semibold text-gray-800 mb-1">{{ callConfirm.kind === 'remote' ? '遠隔点呼 の着信' : 'IT点呼 の着信' }}</h3>
       <p class="text-sm text-gray-500">いまの運行管理者</p>
       <p class="text-3xl font-bold text-gray-900 break-all my-2" data-testid="it-call-confirm-name">{{ managerName }}</p>
+      <RemoteCallInstruction v-if="callConfirm.kind === 'remote'" :session-id="callConfirm.roomId!" />
       <FaceIdentityOption
         v-if="keepFace"
         auto
