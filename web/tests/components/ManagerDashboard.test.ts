@@ -100,7 +100,7 @@ describe('ManagerDashboard — IT点呼 の受け画面はここには無い (�
 // ここでは絞らずに全部のタブのボタンを集めて、並びを完全一致で固定する
 describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
   const TABS_BEFORE = [
-    '乗務員', '免許証', '点呼', '遠隔点呼', '電話の着信', '点呼簿 (Excel)', '画面共有', '予定管理',
+    '乗務員', '免許証', '点呼', '遠隔点呼', '指示事項', '電話の着信', '点呼簿 (Excel)', '画面共有', '予定管理',
     '健康基準', '故障記録', '携行品', '労働時間', 'タイムカード', 'デバイス管理',
     'カメラ一覧', '拠点カメラの録画', '録画データの取り出し', '同意の記録', '認証の履歴', '通知メール', 'LINE WORKS 通知', 'スマホでログイン',
   ]
@@ -135,7 +135,7 @@ describe('ManagerDashboard — IT点呼 の手順タブ (常に最後)', () => {
   it.each([
     ['印なし', false],
     ['印あり', true],
-  ])('★ %s: 全部のタブは既存の 22 個 (最後が「スマホでログイン」) のあとに「IT点呼 の手順」が 1 つ (計 23、IT点呼 は無い)', async (_name, marked) => {
+  ])('★ %s: 全部のタブは既存の 23 個 (最後が「スマホでログイン」) のあとに「IT点呼 の手順」が 1 つ (計 23、IT点呼 は無い)', async (_name, marked) => {
     if (marked) noteDeviceToken('manager-device', devDeviceJwt('dev-manager'))
     const wrapper = await mountDashboard()
     expect(allTabLabels(wrapper)).toEqual([...TABS_BEFORE, GUIDE_LABEL])
@@ -399,15 +399,20 @@ describe('ManagerDashboard — 「旧検知機」タブは要る所にだけ出�
 })
 
 describe('ManagerDashboard — 遠隔点呼の指示事項 (Refs ippoan/alc-app#1317)', () => {
-  it('★ 「遠隔点呼」タブに、登録の枠を履歴付きで出す', async () => {
+  it('★ 「指示事項」タブに、登録の枠 (履歴付き) と、伝えた指示事項の一覧を出す。「遠隔点呼」タブには出さない', async () => {
     const wrapper = await mountSuspended(ManagerDashboard, {
       props: { initialTab: 'remote_tenko' },
       global: { stubs: {
         TenkoRemoteAdminView: { template: '<div />' },
         RemoteInstructionCard: { name: 'RemoteInstructionCard', props: { history: Boolean }, template: '<div />' },
+        DeliveredInstructions: { name: 'DeliveredInstructions', template: '<div />' },
       } },
     })
+    expect(wrapper.findComponent({ name: 'RemoteInstructionCard' }).exists()).toBe(false)
+    await wrapper.findAll('button').find(b => b.text() === '指示事項')!.trigger('click')
     expect(wrapper.findComponent({ name: 'RemoteInstructionCard' }).props('history')).toBe(true)
+    expect(wrapper.findComponent({ name: 'DeliveredInstructions' }).exists()).toBe(true)
+    expect(wrapper.emitted('update:tab')).toEqual([['instructions']])
     wrapper.unmount()
   })
 })

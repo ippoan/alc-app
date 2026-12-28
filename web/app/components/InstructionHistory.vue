@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * 遠隔点呼の指示事項の登録の履歴 (運行管理者の画面の「遠隔点呼」タブ。Refs ippoan/alc-app#1317)。
+ * 遠隔点呼の指示事項の登録の履歴 (運行管理者の画面の「指示事項」タブ。Refs ippoan/alc-app#1317)。
  * 登録した文 1 つにつき 1 行。変更すると前の文が「変更」で終わり、新しい文の行ができる。
- * 運転者に伝えた文と確認した時刻は点呼の記録にある (ここは登録の履歴だけ)。
+ * 運転者に伝えた文と確認した時刻は点呼の記録にある (`DeliveredInstructions`)。
  */
 import type { InstructionHistoryRow, InstructionState } from '~/types'
 import { listInstructionHistory, apiErrorMessage } from '~/utils/api'
@@ -41,7 +41,7 @@ watch(useManagerDeviceToken().managerJwtRecoveredCount, reload)
 <template>
   <div class="mt-4 border-t pt-3" data-testid="instruction-history">
     <h4 class="text-gray-600">登録の履歴</h4>
-    <p class="text-xs text-gray-500">新しい順に 200 件まで。運転者が確認した文と時刻は、点呼の測定詳細にあります。</p>
+    <p class="text-xs text-gray-500">新しい順に 200 件まで。</p>
     <p v-if="error" class="mt-2 text-xs text-red-600" data-testid="instruction-history-error">{{ error }}</p>
     <p v-else-if="rows.length === 0" class="mt-2 text-xs text-gray-500" data-testid="instruction-history-empty">{{ loading ? '読み込み中…' : '履歴はありません' }}</p>
     <div v-else class="mt-2 max-h-96 overflow-auto">
