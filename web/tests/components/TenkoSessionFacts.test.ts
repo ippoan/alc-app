@@ -134,6 +134,17 @@ describe('TenkoSessionFacts', () => {
     w.unmount()
   })
 
+  it('★ 遠隔点呼で始めた業務前は、記録がまだ無くても点呼に写した指示事項を出す。記録があれば記録の文 (Refs ippoan/alc-app#1317)', async () => {
+    findTenkoRecordForSessionMock.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'r-9', session_id: 's-9', instruction: '記録の文' })
+    const w = await mountSuspended(TenkoSessionFacts, { props: { session: { ...BASE, instruction: '点呼の文' } as any } })
+    await flush()
+    expect(w.find('[data-testid="detail-instruction"]').text()).toBe('指示事項点呼の文')
+    await w.setProps({ session: { ...BASE, id: 's-9', instruction: '点呼の文' } as any })
+    await flush()
+    expect(w.find('[data-testid="detail-instruction"]').text()).toBe('指示事項記録の文')
+    w.unmount()
+  })
+
   it('★ 点呼が変わったら引き直し、前の点呼の遅れた応答 (成功・失敗とも) で上書きしない', async () => {
     const first = deferred<any>()
     const second = deferred<any>()

@@ -119,6 +119,7 @@ describe('TenkoRemoteAdminView — テスト着信 (seat-test-)', () => {
     expect(side).toContain('見本 運転者')
     expect(side).toContain('アルコール')
     expect(side).toContain('124/78 mmHg')
+    expect(w.find('[data-testid="remote-call-instruction"]').text()).toContain('見本の指示事項')
     // 点呼データは 2 列で並べる (背を低くして映像を隠さない)
     expect(w.find('[data-testid="remote-call-side-grid"]').classes()).toContain('grid-cols-2')
     expect(w.findComponent(JudgmentStub).props('dryRun')).toBe(true)

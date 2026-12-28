@@ -68,7 +68,7 @@ export function sampleTenkoSession(id: string, location: string | null): TenkoSe
     identity_verified_at: now, identity_face_photo_url: null, measurement_id: null,
     alcohol_result: 'pass', alcohol_value: 0, alcohol_tested_at: now, alcohol_face_photo_url: null,
     temperature: 36.5, systolic: 124, diastolic: 78, pulse: 72, medical_measured_at: now, medical_manual_input: false,
-    instruction_confirmed_at: null, report_vehicle_road_status: null, report_driver_alternation: null,
+    instruction: '安全運転でお願いします (見本の指示事項)', instruction_confirmed_at: now, report_vehicle_road_status: null, report_driver_alternation: null,
     report_no_report: null, report_submitted_at: null, location,
     responsible_manager_name: null, cancel_reason: null, interrupted_at: null, resumed_at: null,
     resume_reason: null, resumed_by_user_id: null,

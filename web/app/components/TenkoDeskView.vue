@@ -98,6 +98,7 @@ onMounted(() => {
       @busy="itBusy = $event"
       @remote-call="onRemoteCall"
     />
+    <RemoteInstructionCard />
     <div class="mt-4 flex items-center justify-center gap-2 text-sm text-gray-600" role="group" aria-label="文字の大きさ">
       <span>文字の大きさ:</span>
       <button

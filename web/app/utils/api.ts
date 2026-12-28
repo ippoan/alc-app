@@ -4,7 +4,7 @@ import type {
   TenkoSchedule, CreateTenkoSchedule, UpdateTenkoSchedule, TenkoScheduleFilter, TenkoSchedulesResponse,
   TenkoSession, StartTenkoSession, SubmitMedicalData, SubmitSelfDeclaration,
   SubmitDailyInspection, SubmitOperationReport, CancelTenkoSession, InterruptSession, ResumeSession,
-  SubmitManagerJudgment, UpdateTenkoSessionVehicle, TenkoSettings,
+  SubmitManagerJudgment, UpdateTenkoSessionVehicle, TenkoSettings, EmployeeInstruction, EmployeeInstructionInput,
   TenkoOffice, TenkoOfficeInput, TenkoOfficesResponse, SeatManagerMethod, SeatManagerChangesQuery, SeatManagerChangesResponse, TenkoCompany, TenkoCompanyInput, TenkoConsignment, TenkoConsignmentInput, InPersonScope, VehicleCandidate,
   TenkoRemoteEscalationReason, TenkoVitalsEscalationReason,
   TenkoSessionFilter, TenkoSheetRun, TenkoSessionsResponse,
@@ -2929,6 +2929,20 @@ export async function listTenkoSheetRuns(from: string, to: string): Promise<Tenk
 /** 点呼簿の 1 日を振り分けたことを、今の時刻で残す */
 export async function saveTenkoSheetRun(run: Omit<TenkoSheetRun, 'ran_at'>): Promise<void> {
   await request('/api/tenko/sheet-runs', { method: 'PUT', body: JSON.stringify(run) }, 'manager-device')
+}
+
+/** 遠隔点呼の乗務員ごとの指示事項のうち、これから出る分 (登録の順。Refs ippoan/alc-app#1317) */
+export async function listEmployeeInstructions(): Promise<EmployeeInstruction[]> {
+  return (await request<{ instructions: EmployeeInstruction[] }>('/api/tenko/employee-instructions', {}, 'manager-device')).instructions
+}
+
+/** 乗務員ごとの指示事項を登録する。`id` を渡すとその登録を置き換える (id は新しくなるので、呼んだ後は一覧を引き直す) */
+export async function saveEmployeeInstruction(body: EmployeeInstructionInput, id?: string): Promise<void> {
+  await request(`/api/tenko/employee-instructions${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) }, 'manager-device')
+}
+
+export async function deleteEmployeeInstruction(id: string): Promise<void> {
+  await request(`/api/tenko/employee-instructions/${id}`, { method: 'DELETE' }, 'manager-device')
 }
 
 /** IT点呼の席の運行管理者の交代の記録 (管理者だけ。新しい順) */

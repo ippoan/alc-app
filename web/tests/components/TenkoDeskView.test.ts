@@ -23,6 +23,7 @@ const stubs = {
   },
   TenkoItAdminView: { name: 'TenkoItAdminView', props: ['blocked', 'remoteRooms'], emits: ['busy', 'remoteCall'], template: '<div data-testid="it" />' },
   PhoneCallReception: { name: 'PhoneCallReception', props: ['blocked'], emits: ['busy'], template: '<div data-testid="phone" />' },
+  RemoteInstructionCard: { name: 'RemoteInstructionCard', template: '<div data-testid="instruction-card" />' },
   PhoneCallHistory: { name: 'PhoneCallHistory', props: ['scrollClass'], template: '<div data-testid="phone-history" />' },
   TodayPunchHistory: { name: 'TodayPunchHistory', props: ['days', 'scope', 'collapsible', 'scrollClass'], template: '<div data-testid="history" />' },
 }
@@ -86,6 +87,12 @@ describe('TenkoDeskView', () => {
       expect(localStorage.getItem(SIZE_KEY)).toBe('standard')
       reopened.unmount()
     }
+  })
+
+  it('遠隔点呼の指示事項の登録の枠を出す (Refs ippoan/alc-app#1317)', async () => {
+    const w = await mountSuspended(TenkoDeskView, { global: { stubs } })
+    expect(w.find('[data-testid="instruction-card"]').exists()).toBe(true)
+    w.unmount()
   })
 
   it('★ 昨日・今日の点呼履歴を運行者の通常点呼と同じ部品で、席の鍵・最小化できる形で出す', async () => {

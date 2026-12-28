@@ -58,6 +58,7 @@ const resetMock = vi.fn()
 // 車両番号の段 (業務前 二十 ハ)
 const vehicleInput = ref('')
 const vehicleManualRequired = ref(false)
+const selectedSchedule = ref<{ instruction: string | null, responsible_manager_name: string } | null>(null)
 const onVehicleSubmitMock = vi.fn()
 // 機器が使えず続けられないときの中断 (Refs ippoan/alc-app#724)
 const interruptMock = vi.fn(async () => {})
@@ -79,7 +80,7 @@ mockNuxtImport('useTenkoKiosk', () => (opts?: { onSessionStarted?: (s: TenkoSess
   pendingSchedules: ref([]),
   resumableSessions,
   interruptedSessions,
-  selectedSchedule: ref(null),
+  selectedSchedule,
   session,
   error: kioskError,
   isLoading: ref(false),
@@ -975,6 +976,26 @@ describe('TenkoKiosk — 遠隔点呼の判定待ち', () => {
     expect(session.value?.status).toBe('judgment_pending')
     expect(webRtcDisconnectMock).not.toHaveBeenCalled()
     wrapper.unmount()
+  })
+
+  it('★ 指示確認: 遠隔点呼は点呼に写した文、自動点呼は予定の文と運行管理者名、どちらも無ければ文なし (Refs ippoan/alc-app#1317)', async () => {
+    step.value = 'instruction'
+    const shown = async (instruction: string | null | undefined, schedule: typeof selectedSchedule.value) => {
+      session.value = { id: 'sess-1', status: 'instruction_pending', instruction }
+      selectedSchedule.value = schedule
+      const w = await mountKiosk()
+      const { instruction: text, managerName } = w.findComponent({ name: 'TenkoInstruction' }).props() as { instruction: string | null, managerName: string }
+      w.unmount()
+      return [text, managerName]
+    }
+    try {
+      expect(await shown('雪道に注意', null)).toEqual(['雪道に注意', ''])
+      expect(await shown(null, { instruction: '予定の文', responsible_manager_name: '管理 花子' })).toEqual(['予定の文', '管理 花子'])
+      expect(await shown(undefined, null)).toEqual([null, ''])
+    }
+    finally {
+      selectedSchedule.value = null
+    }
   })
 
   it.each([

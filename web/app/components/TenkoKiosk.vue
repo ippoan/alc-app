@@ -1646,7 +1646,7 @@ onUnmounted(() => {
         <div class="bg-white rounded-2xl p-4 shadow-sm">
           <h2 class="text-lg font-semibold text-gray-700 mb-4">指示事項</h2>
           <TenkoInstruction
-            :instruction="selectedSchedule?.instruction ?? null"
+            :instruction="session?.instruction ?? selectedSchedule?.instruction ?? null"
             :manager-name="selectedSchedule?.responsible_manager_name ?? ''"
             @confirm="onInstructionConfirm"
           />

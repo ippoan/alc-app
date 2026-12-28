@@ -38,7 +38,7 @@ const tenkoDate = computed(() => jstTodayDate(new Date(props.session.started_at 
 
 const medicalDiffRows = computed(() => toMedicalDiffRows(props.session.safety_judgment?.medical_diffs))
 
-/** 指示事項 (点呼の記録の `instruction`)。取得中 / 取れなかった / 値 (無ければ null) */
+/** 指示事項 (点呼の記録の `instruction`。記録がまだ無い遠隔点呼は点呼に写した文)。取得中 / 取れなかった / 値 (無ければ null) */
 const instruction = ref<{ loading: boolean, error: boolean, text: string | null }>({ loading: true, error: false, text: null })
 let gen = 0
 
@@ -48,7 +48,7 @@ async function loadInstruction() {
   try {
     const record = await findTenkoRecordForSession(props.session, props.scope)
     if (mine !== gen) return
-    instruction.value = { loading: false, error: false, text: record?.instruction || null }
+    instruction.value = { loading: false, error: false, text: record?.instruction || props.session.instruction || null }
   }
   catch {
     if (mine !== gen) return

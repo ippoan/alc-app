@@ -705,6 +705,11 @@ onUnmounted(() => {
                 </div>
                 <span v-else class="text-sm text-gray-400">-</span>
               </div>
+              <!-- 指示事項 (遠隔点呼で始めた業務前。運転者が通話の前に確かめた文。Refs ippoan/alc-app#1317) -->
+              <div v-if="liveSession.instruction" class="col-span-2 px-2 py-1 flex flex-col bg-white" data-testid="remote-call-instruction">
+                <span class="text-xs text-gray-500">指示事項</span>
+                <span class="text-sm text-gray-800 whitespace-pre-wrap break-words">{{ liveSession.instruction }}</span>
+              </div>
               <!-- 直近労働時間 -->
               <div v-if="liveDriverInfo?.working_hours?.length" class="col-span-2 px-2 py-1 bg-white">
                 <span class="text-xs text-gray-500">直近労働時間</span>
