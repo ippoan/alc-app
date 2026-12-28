@@ -160,6 +160,8 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
 
       <div v-if="activeTab === 'remote_tenko'">
         <TenkoRemoteAdminView :initial-room-id="initialRoomId" />
+        <!-- 指示事項の登録 (点呼受付と同じ枠) と、その履歴 (Refs ippoan/alc-app#1317) -->
+        <RemoteInstructionCard history />
       </div>
 
       <div v-if="activeTab === 'phone_calls'">

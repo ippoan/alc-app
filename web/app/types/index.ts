@@ -980,6 +980,27 @@ export interface EmployeeInstruction extends EmployeeInstructionInput {
   employee_code: string | null
 }
 
+/** 登録の今の状態: 有効 / 開始日の前 / 期限切れ / 使用済み (1 回だけ) / 変更した / 削除した */
+export type InstructionState = 'active' | 'scheduled' | 'expired' | 'used' | 'changed' | 'deleted'
+
+/** 遠隔点呼の指示事項の登録の履歴 1 行 (登録した文 1 つ。Refs ippoan/alc-app#1317)。全員に共通の文は `employee_name`・`mode` が null */
+export interface InstructionHistoryRow {
+  id: string
+  employee_name: string | null
+  employee_code: string | null
+  instruction: string
+  mode: EmployeeInstructionMode | null
+  starts_on: string | null
+  ends_on: string | null
+  state: InstructionState
+  /** 履歴を取り始める前に登録した共通の文は null */
+  created_at: string | null
+  created_by_name: string | null
+  /** 変更・削除・使用した時刻 */
+  ended_at: string | null
+  ended_by_name: string | null
+}
+
 /** 体温・血圧が平時の範囲外のときの動き (`TenkoSettings.vitals_out_of_range_action`) */
 export type VitalsOutOfRangeAction = 'interrupt' | 'auto_remote' | 'cancel'
 

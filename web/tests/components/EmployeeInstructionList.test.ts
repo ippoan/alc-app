@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import EmployeeInstructionList from '~/components/EmployeeInstructionList.vue'
+import { readReloadContext } from '~/composables/useKioskScreen'
 import type { EmployeeInstruction } from '~/types'
 
 // 点呼受付の、遠隔点呼の乗務員ごとの指示事項 (Refs ippoan/alc-app#1317)
@@ -99,6 +100,7 @@ describe('EmployeeInstructionList', () => {
     // 社員の一覧は 1 回だけ、席の鍵で引く。登録の一覧は保存のたびに引き直す
     expect(vi.mocked(getEmployees).mock.calls).toEqual([['manager-device']])
     expect(listEmployeeInstructions).toHaveBeenCalledTimes(3)
+    expect(w.emitted('changed')).toHaveLength(2)
     w.unmount()
   })
 
@@ -118,10 +120,21 @@ describe('EmployeeInstructionList', () => {
     expect(deleteEmployeeInstruction).not.toHaveBeenCalled()
     await click(w, 'delete')
     expect(deleteEmployeeInstruction).toHaveBeenCalledWith('i1')
+    expect(w.emitted('changed')).toHaveLength(2)
     const before = vi.mocked(listEmployeeInstructions).mock.calls.length
     recovered.value++
     await flushPromises()
     expect(listEmployeeInstructions).toHaveBeenCalledTimes(before + 1)
+    w.unmount()
+  })
+
+  it('★ 入力欄を開いている間だけ、新しい版への載せ替えの読み直しを止める', async () => {
+    const w = await mount()
+    expect(readReloadContext().blocked).toBe(0)
+    await click(w, 'add')
+    expect(readReloadContext().blocked).toBe(1)
+    await click(w, 'cancel')
+    expect(readReloadContext().blocked).toBe(0)
     w.unmount()
   })
 
@@ -141,6 +154,7 @@ describe('EmployeeInstructionList', () => {
     await click(w, 'delete')
     expect(w.find(id('error')).text()).toBe('消せません')
     expect(w.findAll(id('row'))).toHaveLength(1)
+    expect(w.emitted('changed')).toBeUndefined()
     w.unmount()
   })
 })

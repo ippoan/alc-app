@@ -397,3 +397,17 @@ describe('ManagerDashboard — 「旧検知機」タブは要る所にだけ出�
     w.unmount()
   })
 })
+
+describe('ManagerDashboard — 遠隔点呼の指示事項 (Refs ippoan/alc-app#1317)', () => {
+  it('★ 「遠隔点呼」タブに、登録の枠を履歴付きで出す', async () => {
+    const wrapper = await mountSuspended(ManagerDashboard, {
+      props: { initialTab: 'remote_tenko' },
+      global: { stubs: {
+        TenkoRemoteAdminView: { template: '<div />' },
+        RemoteInstructionCard: { name: 'RemoteInstructionCard', props: { history: Boolean }, template: '<div />' },
+      } },
+    })
+    expect(wrapper.findComponent({ name: 'RemoteInstructionCard' }).props('history')).toBe(true)
+    wrapper.unmount()
+  })
+})

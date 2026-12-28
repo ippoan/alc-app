@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import RemoteInstructionCard from '~/components/RemoteInstructionCard.vue'
+import { readReloadContext } from '~/composables/useKioskScreen'
 import { REMOTE_INSTRUCTION_DEFAULT } from '~/utils/remote-instruction'
 
 // 点呼受付の「遠隔点呼の指示事項」(Refs ippoan/alc-app#1317)
@@ -16,8 +17,13 @@ mockNuxtImport('useManagerDeviceToken', () => () => ({ managerJwtRecoveredCount:
 
 import { getTenkoSettings, updateTenkoSettings } from '~/utils/api'
 
-async function mount() {
-  const w = await mountSuspended(RemoteInstructionCard, { global: { stubs: { EmployeeInstructionList: { template: '<div data-testid="employee-list" />' } } } })
+const reloadHistory = vi.fn()
+const stubs = {
+  EmployeeInstructionList: { name: 'EmployeeInstructionList', emits: ['changed'], template: '<div data-testid="employee-list" />' },
+  InstructionHistory: { setup: (_: unknown, { expose }: { expose: (o: object) => void }) => expose({ reload: reloadHistory }), template: '<div data-testid="history" />' },
+}
+async function mount(props: { history?: boolean } = {}) {
+  const w = await mountSuspended(RemoteInstructionCard, { props, global: { stubs } })
   await flushPromises()
   return w
 }
@@ -63,6 +69,24 @@ describe('RemoteInstructionCard', () => {
     w.unmount()
   })
 
+  it('★ 履歴は頼まれたときだけ出し (点呼受付には出さない)、共通の文か乗務員ごとの登録が変わったら引き直す', async () => {
+    const desk = await mount()
+    expect(desk.find('[data-testid="history"]').exists()).toBe(false)
+    desk.findComponent({ name: 'EmployeeInstructionList' }).vm.$emit('changed')
+    desk.unmount()
+    reloadHistory.mockClear()
+    const w = await mount({ history: true })
+    expect(w.find('[data-testid="history"]').exists()).toBe(true)
+    await w.find(id('-edit')).trigger('click')
+    await w.find(id('-input')).setValue('速度を守る')
+    await w.find(id('-save')).trigger('click')
+    await flushPromises()
+    expect(reloadHistory).toHaveBeenCalledTimes(1)
+    w.findComponent({ name: 'EmployeeInstructionList' }).vm.$emit('changed')
+    expect(reloadHistory).toHaveBeenCalledTimes(2)
+    w.unmount()
+  })
+
   it('保存に失敗したら理由を出し、入力を残す。Error でない失敗は既定の文言', async () => {
     const w = await mount()
     await w.find(id('-edit')).trigger('click')
@@ -86,6 +110,16 @@ describe('RemoteInstructionCard', () => {
     await flushPromises()
     expect(w.find(id('-error')).exists()).toBe(false)
     expect(w.find(id('-edit')).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('★ 入力欄を開いている間だけ、新しい版への載せ替えの読み直しを止める', async () => {
+    const w = await mount()
+    expect(readReloadContext().blocked).toBe(0)
+    await w.find(id('-edit')).trigger('click')
+    expect(readReloadContext().blocked).toBe(1)
+    await w.find(id('-cancel')).trigger('click')
+    expect(readReloadContext().blocked).toBe(0)
     w.unmount()
   })
 

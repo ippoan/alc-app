@@ -4,9 +4,13 @@
  * ここで登録しておき、運転者が運行管理者との通話の前 (指示確認の段) に確かめる。全員に共通の文 (会社に 1 つ。点呼の設定と
  * 同じ置き場) と、乗務員ごとの文 (`EmployeeInstructionList`) の両方が出る。どちらも無ければサーバーが既定の文を使う。
  * サーバーは点呼の開始で文を写すので、変更は次に始まる点呼から効く。
+ * 運行管理者の画面の「遠隔点呼」タブでは、下に登録の履歴 (`InstructionHistory`) も出す (`history`)。
  */
 import { getTenkoSettings, updateTenkoSettings, apiErrorMessage } from '~/utils/api'
 import { REMOTE_INSTRUCTION_DEFAULT } from '~/utils/remote-instruction'
+
+defineProps<{ history?: boolean }>()
+const historyRef = ref<{ reload: () => unknown } | null>(null)
 
 /** 登録した文。`null` = 未登録、`undefined` = まだ読めていない・サーバーが未対応 (枠を出さない) */
 const registered = ref<string | null | undefined>(undefined)
@@ -35,6 +39,7 @@ async function save(text: string) {
     const { overdue_minutes } = await getTenkoSettings()
     registered.value = (await updateTenkoSettings({ overdue_minutes, remote_instruction: text.trim() })).remote_instruction
     draft.value = null
+    historyRef.value?.reload()
   } catch (e) {
     fail(e, '指示事項の保存エラー')
   } finally {
@@ -43,6 +48,8 @@ async function save(text: string) {
 }
 
 onMounted(load)
+// 入力の途中で、新しい版への載せ替えに画面を読み直させない (打った文が消える)
+useKioskScreen().declareReloadBlocked(() => draft.value !== null)
 // 席の鍵が取れるようになったら読み直す
 watch(useManagerDeviceToken().managerJwtRecoveredCount, load)
 </script>
@@ -75,6 +82,9 @@ watch(useManagerDeviceToken().managerJwtRecoveredCount, load)
     </template>
     <p v-else-if="registered !== undefined" class="mt-2 whitespace-pre-wrap break-words text-gray-800" data-testid="remote-instruction-text">{{ registered || REMOTE_INSTRUCTION_DEFAULT }}<span v-if="!registered" class="ml-2 text-xs text-gray-500">(未登録。乗務員ごとの登録も無ければ、この既定の文を使います)</span></p>
     <p v-if="error" class="mt-2 text-xs text-red-600" data-testid="remote-instruction-error">{{ error }}</p>
-    <EmployeeInstructionList v-if="registered !== undefined" />
+    <template v-if="registered !== undefined">
+      <EmployeeInstructionList @changed="historyRef?.reload()" />
+      <InstructionHistory v-if="history" ref="historyRef" />
+    </template>
   </div>
 </template>
