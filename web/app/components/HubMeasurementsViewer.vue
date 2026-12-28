@@ -14,10 +14,12 @@
 // ★ 点呼タブ (`scope='tenko'`) だけは軸が違う (Refs #793): hub_measurements に書くのは CoreS3 ハブの
 // 拠点 (釧路) だけで、北九州・本社の点呼はそこに無い。だから 1 行 = 1 点呼を `GET /api/tenko/sessions`
 // から引き、ハブの測定はそのページの時間帯でまとめて引いて、結ばれた点呼の明細として付ける。
-import { downloadTenkoRecordsCsv, getEmployees, getMeasurement, getMeasurements, getTenkoOffices, listHubMeasurements, listTenkoSessions, type RequestTokenScope } from '~/utils/api'
+// 点呼の記録ができる前にやめた測定 (打刻履歴の「中断」) は tenko_sessions に無いので、打刻の一覧から拾って
+// 時刻の位置に差し込む ({@link loadAbortedRows})。
+import { downloadTenkoRecordsCsv, getEmployees, getMeasurement, getMeasurements, getTenkoOffices, listHubMeasurements, listTenkoSessions, listTimePunches, type RequestTokenScope } from '~/utils/api'
 import { toCsv, saveCsv } from '~/utils/csv'
-import { readAlcohol, alcoholResultLabel, alcoholResultClass, type AlcoholPayload } from '~/utils/alcohol'
-import { HUB_MEASUREMENT_KINDS, type ApiEmployee, type ApiMeasurement, type HubMeasurement, type HubMeasurementsResponse, type TenkoOffice, type TenkoSession, type TenkoType } from '~/types'
+import { abortedMeasurementLabel, readAlcohol, alcoholResultLabel, alcoholResultClass, type AlcoholPayload } from '~/utils/alcohol'
+import { HUB_MEASUREMENT_KINDS, type ApiEmployee, type ApiMeasurement, type HubMeasurement, type HubMeasurementsResponse, type TenkoOffice, type TenkoSession, type TenkoType, type TimePunchWithDevice } from '~/types'
 import { isKeyDeviceId } from '~/utils/device-name'
 import { tenkoMethodLabel, tenkoTypeLabel } from '~/utils/tenko-type'
 import { formatVehicleNumber } from '~/utils/vehicle-number'
@@ -65,6 +67,7 @@ const showActions = computed(() => props.manager && props.scope === 'tenko')
  */
 const TENKO_STATUS_LEGEND: ReadonlyArray<{ term: string, text: string }> = [
   { term: '中断', text: '体調の申告・体温・血圧で「安全な運転ができないおそれ」と判定された、または運行管理者が「中断」を押したとき。運行管理者が内容を確かめて「再開」すると、乗務員が本人確認して続きから進めます。「点呼の異常」メールの宛先を設定していれば、メールが届きます。' },
+  { term: '中断 (キャンセル)・中断 (画面を離れた)', text: '乗務員がアルコールを測り終える前にやめたとき。点呼の記録は作られていないので、再開はできません。もう一度はじめから点呼してください。CSV には出ません。' },
   { term: '中止', text: 'アルコールを検知した、または日常点検で異常があったとき。点呼はそこで終わり、再開できません。一覧では「中止」と表示され、理由欄に「アルコール検知」などが出ます。' },
   { term: '取消', text: '運行管理者が「キャンセル」を押した、乗務員が「最初からやり直す」を押した、運行管理者が通話に出ず乗務員がやめたとき。点呼はそこで終わり、再開できません。' },
 ]
@@ -186,6 +189,8 @@ interface SessionRow {
   executorName: string | null
   /** 点呼そのもの (点呼タブの行だけ)。測定詳細・行の展開に点呼の全項目を出す ({@link TenkoSessionFacts}) */
   session?: TenkoSession
+  /** 点呼の記録ができる前にやめた測定の行の表示名 (`中断 (キャンセル)` など)。点呼・ハブの行には無い */
+  abortedLabel?: string
 }
 
 /**
@@ -388,6 +393,36 @@ function tenkoSessionRow(s: TenkoSession, hub: HubMeasurement[]): SessionRow {
   return row
 }
 
+/** 点呼の記録ができる前にやめた測定を 1 行にする。点呼が無いので区分・点呼者などは空 */
+function abortedRow(p: TimePunchWithDevice, label: string): SessionRow {
+  const deviceId = p.device_name ?? ''
+  return {
+    key: `m:${p.measurement_id}`,
+    items: [],
+    createdAt: p.punched_at,
+    deviceId,
+    machineId: deviceId,
+    employeeId: p.employee_id,
+    license: null,
+    licenseIdentity: p.card_kind === 'license',
+    alcohol: null,
+    temperature: null,
+    medicalSkipped: false,
+    card: null,
+    tenkoMethod: null,
+    tenkoType: null,
+    reportAudio: null,
+    tenkoLocation: null,
+    measurementStatus: null,
+    tenkoSessionId: null,
+    tenkoSessionStatus: null,
+    measurementId: p.measurement_id,
+    executor: { judgedBy: null, resumedBy: null, responsible: null },
+    executorName: null,
+    abortedLabel: label,
+  }
+}
+
 // 点呼タブの免許証は乗務員の一覧が届いてから埋まる (licenseOf) ので、表示の度に当て直す
 const sessions = computed<SessionRow[]>(() => (props.scope === 'tenko'
   ? tenkoRows.value.map(r => ({ ...r, license: licenseOf(r), executorName: executorOf(r) }))
@@ -463,6 +498,57 @@ async function loadTenkoDetails(list: TenkoSession[]): Promise<Map<string, HubMe
   return bySession
 }
 
+/** 打刻を 1 回に引く数 (API の上限) と、引くページ数の上限 */
+const PUNCH_PAGE_SIZE = 200
+const PUNCH_MAX_PAGES = 10
+
+/**
+ * その時間帯の、点呼の記録ができる前にやめた測定の行 (新しい順)。端末・営業所の絞り込みは画面側で当てる。
+ * 種別・区分・状態で絞っているときは出さない (どれも点呼の値で、この行には無い)。
+ * **取れなくても点呼の一覧は出す**
+ */
+async function loadAbortedRows(dateFrom: string | undefined, dateTo: string | undefined): Promise<SessionRow[]> {
+  if (tenkoType.value || tenkoMethod.value || tenkoStatus.value) return []
+  const officeDevices = officeId.value
+    ? offices.value.find(o => o.id === officeId.value)?.device_ids ?? []
+    : null
+  // 同じ測定に結ばれた打刻が 2 つあっても 1 行にする
+  const rows = new Map<string, SessionRow>()
+  try {
+    for (let page = 1; page <= PUNCH_MAX_PAGES; page++) {
+      const res = await listTimePunches({ date_from: dateFrom, date_to: dateTo, page, per_page: PUNCH_PAGE_SIZE }, apiScope.value)
+      for (const p of res.punches) {
+        const label = p.measurement_id ? abortedMeasurementLabel(p) : null
+        if (!label) continue
+        if (deviceId.value && p.device_name !== deviceId.value) continue
+        if (officeDevices && !officeDevices.includes(p.device_name ?? '')) continue
+        const row = abortedRow(p, label)
+        if (!rows.has(row.key)) rows.set(row.key, row)
+      }
+      if (page * PUNCH_PAGE_SIZE >= res.total) break
+    }
+  }
+  catch {
+    // 取れたところまで
+  }
+  return [...rows.values()]
+}
+
+/** 点呼の行 (新しい順) の間に、中断した測定の行 (新しい順) を時刻の位置で差し込む。点呼どうしの並びは変えない */
+function mergeAborted(tenko: SessionRow[], aborted: SessionRow[]): SessionRow[] {
+  const time = (r: SessionRow) => new Date(r.createdAt).getTime()
+  const rest = [...aborted]
+  const out: SessionRow[] = []
+  for (const row of tenko) {
+    while (rest.length > 0 && time(rest[0]!) > time(row)) out.push(rest.shift()!)
+    out.push(row)
+  }
+  return [...out, ...rest]
+}
+
+/** 各ページ (1 始まり) の一番古い点呼の時刻。次のページの中断した測定をここまでにして、ページの境目で抜け・重なりを作らない */
+const pageFloors = new Map<number, string>()
+
 /** 点呼タブの 1 ページ (`page` は 1 始まり)。行と全体の点呼の数・次のページの有無 */
 async function fetchTenkoPage(page: number, perPage: number): Promise<{ rows: SessionRow[], total: number, hasMore: boolean }> {
   const res = await listTenkoSessions({
@@ -476,11 +562,17 @@ async function fetchTenkoPage(page: number, perPage: number): Promise<{ rows: Se
     page,
     per_page: perPage,
   }, apiScope.value)
-  const details = await loadTenkoDetails(res.sessions)
+  const more = res.page * res.per_page < res.total
+  const floor = more ? res.sessions.at(-1)?.created_at : undefined
+  if (floor) pageFloors.set(page, floor)
+  const [details, aborted] = await Promise.all([
+    loadTenkoDetails(res.sessions),
+    loadAbortedRows(floor ?? toIso(from.value), page > 1 ? pageFloors.get(page - 1) : toIso(to.value)),
+  ])
   return {
-    rows: res.sessions.map(s => tenkoSessionRow(s, details.get(s.id) ?? [])),
+    rows: mergeAborted(res.sessions.map(s => tenkoSessionRow(s, details.get(s.id) ?? [])), aborted),
     total: res.total,
-    hasMore: res.page * res.per_page < res.total,
+    hasMore: more,
   }
 }
 
@@ -686,7 +778,13 @@ async function openMeasurementForRow(row: SessionRow) {
 // 前後のページに分かれて出る (API は測定単位で offset を切るため)。件数表示に
 // 測定と点呼の両方を出して、行数と件数が合わないのを迷わせない。
 const pageLabel = computed(() => {
-  if (props.scope === 'tenko') return `${offset.value + 1}〜${offset.value + sessions.value.length} 点呼目 / 全 ${tenkoTotal.value} 点呼`
+  if (props.scope === 'tenko') {
+    // 中断した測定の行は点呼の数に入れない
+    const aborted = sessions.value.filter(r => r.abortedLabel).length
+    const tenko = sessions.value.length - aborted
+    const range = tenko > 0 ? `${offset.value + 1}〜${offset.value + tenko} 点呼目 / 全 ${tenkoTotal.value} 点呼` : `全 ${tenkoTotal.value} 点呼`
+    return aborted > 0 ? `${range} (ほかに中断した測定 ${aborted} 件)` : range
+  }
   // offset は点呼の数 (per_session)。API が古くて件数を返さない間は測定単位のままなので従来の出し方
   if (!total.value) return `${offset.value + 1}〜${offset.value + items.value.length} 件目 (${sessions.value.length} 点呼)`
   return `${offset.value + 1}〜${offset.value + sessions.value.length} 点呼目 / 全 ${total.value.sessions} 点呼 (測定 ${total.value.items} 件)`
@@ -1025,6 +1123,7 @@ defineExpose({ refresh: load })
                     <span class="px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 whitespace-nowrap">未完了</span>
                     <div class="mt-1 text-xs text-red-700" data-testid="hub-tenko-incomplete-reason">{{ incompleteReason(row) }}</div>
                   </template>
+                  <span v-else-if="row.abortedLabel" class="px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-100 text-gray-600" data-testid="hub-measurement-aborted">{{ row.abortedLabel }}</span>
                   <template v-else>
                     <span class="whitespace-nowrap">{{ row.tenkoMethod ?? '—' }}</span>
                     <span v-if="row.tenkoType === 'pre_operation' || row.tenkoType === 'post_operation'" class="ml-1 text-xs text-gray-500 whitespace-nowrap" data-testid="hub-tenko-type">{{ tenkoTypeLabel(row.tenkoType) }}</span>
@@ -1104,7 +1203,7 @@ defineExpose({ refresh: load })
                 </td>
                 <td class="px-2 py-2">
                   <div class="flex flex-col items-start gap-1">
-                    <button class="text-blue-600 hover:underline text-xs" @click="toggle(row.key)">
+                    <button v-if="!row.abortedLabel" class="text-blue-600 hover:underline text-xs" @click="toggle(row.key)">
                       {{ expanded.has(row.key) ? '閉じる' : row.session ? `詳細・JSON を表示 (${row.items.length})` : `JSON を表示 (${row.items.length})` }}
                     </button>
                     <button
