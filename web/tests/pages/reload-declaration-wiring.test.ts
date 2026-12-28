@@ -83,8 +83,8 @@ const MANAGER_TABS: Record<string, Row> = {
   tenko: { components: ['TenkoSettingsToggle', 'TenkoUnconfirmedInterrupts', 'TenkoDashboardSummary', 'HubMeasurementsViewer'], declares: null, reason: '判定・設定の入力' },
   phone_calls: { components: ['PhoneCallHistory'], declares: null, reason: '手入力の途中' },
   tenko_sheet: { components: ['TenkoSheetView'], declares: null, reason: '照合した表と、出した写しの一覧' },
-  // 指示事項の登録の枠は、入力欄を開いている間だけ拒否を立てる (`declareReloadBlocked`)
-  remote_tenko: { components: ['TenkoRemoteAdminView', 'RemoteInstructionCard'], declares: 'safe', by: 'TenkoRemoteAdminView' },
+  remote_tenko: { components: ['TenkoRemoteAdminView'], declares: 'safe', by: 'TenkoRemoteAdminView' },
+  instructions: { components: ['RemoteInstructionCard', 'DeliveredInstructions'], declares: null, reason: '登録の入力' },
   screen_share: { components: ['ScreenShareAdminView'], declares: null, reason: '視聴' },
   schedules: { components: ['TenkoScheduleManager'], declares: null, reason: '編集' },
   baselines: { components: ['HealthBaselineManager'], declares: null, reason: '編集' },

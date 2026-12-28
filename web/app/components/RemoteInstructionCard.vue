@@ -4,7 +4,7 @@
  * ここで登録しておき、運転者が運行管理者との通話の前 (指示確認の段) に確かめる。全員に共通の文 (会社に 1 つ。点呼の設定と
  * 同じ置き場) と、乗務員ごとの文 (`EmployeeInstructionList`) の両方が出る。どちらも無ければサーバーが既定の文を使う。
  * サーバーは点呼の開始で文を写すので、変更は次に始まる点呼から効く。
- * 運行管理者の画面の「遠隔点呼」タブでは、下に登録の履歴 (`InstructionHistory`) も出す (`history`)。
+ * 運行管理者の画面の「指示事項」タブでは、下に登録の履歴 (`InstructionHistory`) も出す (`history`)。
  */
 import { getTenkoSettings, updateTenkoSettings, apiErrorMessage } from '~/utils/api'
 import { REMOTE_INSTRUCTION_DEFAULT } from '~/utils/remote-instruction'

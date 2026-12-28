@@ -2,7 +2,7 @@
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import type { DevAxisBanner } from '~/components/DevAxisToggle.vue'
 
-type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'phone_calls' | 'tenko_sheet' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail' | 'lineworks_notice' | 'ble_presence'
+type TabKey = 'employees' | 'license' | 'tenko' | 'remote_tenko' | 'instructions' | 'phone_calls' | 'tenko_sheet' | 'screen_share' | 'schedules' | 'baselines' | 'failures' | 'carrying_items' | 'work_hours' | 'timecard' | 'devices' | 'cam_live' | 'cam_clips' | 'legacy_alc' | 'cam_idis' | 'consents' | 'auth_log' | 'it_guide' | 'alert_mail' | 'lineworks_notice' | 'ble_presence'
 
 const props = defineProps<{
   initialTab?: string
@@ -18,6 +18,8 @@ const tabs: { key: TabKey, label: string }[] = [
   { key: 'license', label: '免許証' },
   { key: 'tenko', label: '点呼' },
   { key: 'remote_tenko', label: '遠隔点呼' },
+  // 遠隔点呼の指示事項の登録 (点呼受付と同じ枠)・登録の履歴・運転者に伝えた指示事項 (Refs ippoan/alc-app#1317)
+  { key: 'instructions', label: '指示事項' },
   // 携帯への電話の着信履歴 (点呼受付の画面と同じ表)
   { key: 'phone_calls', label: '電話の着信' },
   // この PC に在る点呼記録簿の Excel の行の順に、電話の始業・中間・終業を並べる
@@ -160,8 +162,11 @@ const devAxisBanner = computed<DevAxisBanner>(() => {
 
       <div v-if="activeTab === 'remote_tenko'">
         <TenkoRemoteAdminView :initial-room-id="initialRoomId" />
-        <!-- 指示事項の登録 (点呼受付と同じ枠) と、その履歴 (Refs ippoan/alc-app#1317) -->
+      </div>
+
+      <div v-if="activeTab === 'instructions'" class="space-y-4">
         <RemoteInstructionCard history />
+        <DeliveredInstructions />
       </div>
 
       <div v-if="activeTab === 'phone_calls'">

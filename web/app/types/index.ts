@@ -1078,6 +1078,8 @@ export interface TenkoRecordFilter {
   device_id?: string
   /** 営業所 */
   office_id?: string
+  /** true なら指示事項のある記録だけ */
+  with_instruction?: boolean
   /** 期間 (点呼の開始日時で比べる) */
   date_from?: string
   date_to?: string
