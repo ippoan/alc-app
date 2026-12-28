@@ -89,8 +89,8 @@ watch(doWifiSecurity, v => localStorage.setItem('do_wifi_security', v))
 const doIncludeApk = ref(true)
 const doProvisioningQrDataUrl = ref('')
 const doRegistrationCode = ref('')
-// APK 署名証明書の SHA-256 (URL-safe base64) — 署名鍵が変わらない限り固定
-const APK_SIGNATURE_CHECKSUM = 'K8l47tzAs9fdijA5qdm8o4Duq62WWkGa97sffd3KUZk'
+// APK 署名証明書の SHA-256 (URL-safe base64)。鍵を替えたら assetlinks.json と一緒に直す (2026-12-28 に替えた)
+const APK_SIGNATURE_CHECKSUM = 'ctlqGrt2oh9msYEHueUxfNd3Nz2lUq8Xp1vH5sZ9lCc'
 const apkDownloadUrl = 'https://ippoan.github.io/AlcoholChecker/app-release.apk'
 
 // QR 拡大モーダル

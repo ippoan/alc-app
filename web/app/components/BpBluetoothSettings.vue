@@ -5,7 +5,7 @@
  *
  * - 血圧計を使う / 使わない: 機体の NVS (`OMRON BP ON|OFF`)。反映は機体の再起動の後
  *   (再起動はこの画面のボタンで、USB の信号から行う)
- * - ペアリング: `PAIR` で受付を開く。**機体の BLE のボンドを全部消してから**受け付けるので、確認を挟む
+ * - ペアリング: `PAIR` で受付を開く。登録は機種ごとに 1 台で、同じ機種は入れ替わるので、確認を挟む
  */
 
 import { restartVeinAndReload } from '~/utils/vein-restart'
@@ -60,7 +60,7 @@ function startPairing() {
   confirmingPair.value = false
   return run(
     () => vein.startPairing(),
-    'ペアリングの受付を開きました。血圧計の Bluetooth ボタンを長押しして「-P-」を点滅させてください',
+    'ペアリングの受付を開きました。血圧計の Bluetooth ボタン (⇌) を長押しして、ペアリング待ち (「-P-」の点滅など) にしてください',
   )
 }
 </script>
@@ -110,7 +110,7 @@ function startPairing() {
         </button>
       </div>
       <div v-if="confirmingPair" data-testid="bp-ble-pair-confirm" class="mt-3 text-sm bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-        <p class="text-amber-800">この機体の Bluetooth のペアリングを全部消してから受け付けます。よろしいですか</p>
+        <p class="text-amber-800">同じ機種の血圧計がもう登録されていると、新しい 1 台と入れ替わります。機体のファームが古いと、登録が全部消えます。よろしいですか</p>
         <div class="mt-2 flex gap-2">
           <button data-testid="bp-ble-pair-yes" class="px-3 py-1.5 rounded-lg bg-amber-600 text-white" @click="startPairing">始める</button>
           <button class="px-3 py-1.5 rounded-lg border border-gray-300" @click="confirmingPair = false">やめる</button>

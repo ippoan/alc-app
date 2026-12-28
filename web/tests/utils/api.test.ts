@@ -1,5 +1,7 @@
 // api.ts — mock + live coverage tests
 import { describe, it, expect, beforeEach, beforeAll, vi, afterEach } from 'vitest'
+import { clearDevDeviceMark, noteDeviceToken } from '~/utils/token-selection'
+import { devDeviceJwt } from '../helpers/dummy-jwt'
 import {
   initApi, KIOSK_DEVICE_AUTH_FAILED_MESSAGE, MANAGER_DEVICE_AUTH_FAILED_MESSAGE, BP_STATION_DEVICE_AUTH_FAILED_MESSAGE,
   // Measurements
@@ -4821,6 +4823,46 @@ describe.skipIf(isLive)('端末の指静脈の一覧 (#436)', () => {
   it('reportKioskCommandResult: 端末の token が無ければ fetch せずに throw', async () => {
     initApi(API_BASE, () => 'admin-jwt', () => 'tid', undefined, async () => null)
     await expect(reportKioskCommandResult('c1', {})).rejects.toThrow('端末の登録が必要です')
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+})
+
+describe.skipIf(isLive)('着信を自動で残す口の鍵', () => {
+  beforeEach(() => { vi.stubGlobal('fetch', mockFetch) })
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('★ 着信を自動で残す 2 口だけ、席の鍵が無い PC ではキオスクの鍵で送る', async () => {
+    const call = { started_at: '2026-12-01T00:00:00Z' }
+    const sends = [() => putPhoneCall('c1', call), () => sendPhoneHistory('02:00:00:00:00:0a', [])]
+    const init = (admin: string | null, seat: string | null, kiosk: string | null) =>
+      initApi(API_BASE, () => admin, () => 'tid', undefined, async () => kiosk, async () => seat)
+    const cases: [string | null, string | null, string | null, string][] = [
+      [null, null, 'kiosk-jwt', 'kiosk-jwt'],
+      [null, 'seat-jwt', 'kiosk-jwt', 'seat-jwt'],
+      ['admin-jwt', null, 'kiosk-jwt', 'admin-jwt'],
+    ]
+    for (const [admin, seat, kiosk, want] of cases) {
+      init(admin, seat, kiosk)
+      for (const send of sends) {
+        mockFetch.mockReset()
+        mockFetch.mockResolvedValueOnce(okJson({ added: 0 }))
+        await send()
+        const [url, sent] = mockFetch.mock.calls[0]
+        expect(url).toContain('/api/proxy/')
+        expect(new Headers(sent.headers).get('Authorization')).toBe(`Bearer ${want}`)
+      }
+    }
+    // どちらの鍵も無ければ送らずに投げる (無認証で送らない)。読む口はキオスクの鍵へ落ちない
+    mockFetch.mockReset()
+    init(null, null, null)
+    for (const send of sends) await expect(send()).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    init(null, null, 'kiosk-jwt')
+    await expect(listPhoneCalls(1)).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    await expect(relinkPhoneCalls()).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    // 開発用の席の印がある PC は、キオスクの鍵へ落とさない
+    noteDeviceToken('manager-device', devDeviceJwt())
+    await expect(putPhoneCall('c1', call)).rejects.toThrow(MANAGER_DEVICE_AUTH_FAILED_MESSAGE)
+    clearDevDeviceMark('manager-device')
     expect(mockFetch).not.toHaveBeenCalled()
   })
 })

@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import StrayAlcoholModal from '~/components/StrayAlcoholModal.vue'
+import { playWarning } from '~/utils/chime'
 import type { StrayAlcoholReading, NormalMeasurementStep, Fc1200State } from '~/types'
+
+vi.mock('~/utils/chime', () => ({ playWarning: vi.fn() }))
 
 // 本人確認の前に届いたアルコール測定を知らせるモーダル (Refs ippoan/rust-alc-api#644)。
 // 「出す条件 (段が nfc/choice)」「消える条件 (手動/60 秒/段の変化)」「保存・紐付けをしない」
@@ -454,5 +457,59 @@ describe('StrayAlcoholModal — 本人確認前のアルコール測定通知', 
       expect(wrapper.find(MODAL).exists()).toBe(false)
       wrapper.unmount()
     })
+  })
+})
+
+describe('StrayAlcoholModal — 体温の段で先に吹いたとき', () => {
+  const NOTICE = '[data-testid="stray-alcohol-before-temperature"]'
+
+  it('★ チェッカーが動き出したら「まだ吹かないでください」。吹きかけの案内は出さず、吹きかけ待ちで鳴らす', async () => {
+    vi.mocked(playWarning).mockClear()
+    const wrapper = await mountModal(null, 'medical')
+    await wrapper.setProps({ stage: 'warming_up' })
+    expect(wrapper.find(NOTICE).text()).toContain('まだ吹かないでください')
+    expect(playWarning).not.toHaveBeenCalled()
+    await wrapper.setProps({ stage: 'blow_waiting' })
+    expect(playWarning).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('先に体温を測ってください')
+    expect(wrapper.text()).not.toContain('約5秒間')
+    wrapper.unmount()
+  })
+
+  it('★ 吹き終えたら「まだ点呼は終わっていません」と吹き直しを出して鳴らす。測定値と「正常」は出さない', async () => {
+    vi.mocked(playWarning).mockClear()
+    const wrapper = await mountModal(readingOf({ value: 0 }), 'medical')
+    const text = wrapper.find(NOTICE).text()
+    expect(text).toContain('まだ点呼は終わっていません')
+    expect(text).toContain('もう一度アルコールを吹いてください')
+    expect(text).not.toContain('正常')
+    expect(text).not.toContain('0.000')
+    expect(playWarning).toHaveBeenCalledTimes(1)
+    // チェッカーが切れても案内は残す。体温が済んで測定の段へ進んだら消える
+    await wrapper.setProps({ stage: 'waiting_connection' })
+    expect(wrapper.find(NOTICE).exists()).toBe(true)
+    await wrapper.setProps({ step: 'measuring' })
+    expect(wrapper.find(MODAL).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('吹く前にチェッカーが切れたら閉じる。「閉じる」でも消える', async () => {
+    const wrapper = await mountModal(null, 'medical')
+    await wrapper.setProps({ stage: 'warming_up' })
+    await wrapper.setProps({ stage: 'waiting_connection' })
+    expect(wrapper.find(MODAL).exists()).toBe(false)
+    await wrapper.setProps({ stage: 'warming_up' })
+    await wrapper.find(CLOSE).trigger('click')
+    expect(wrapper.find(MODAL).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('体温の段より前では今までどおり (鳴らさない)', async () => {
+    vi.mocked(playWarning).mockClear()
+    const wrapper = await mountModal(readingOf(), 'choice')
+    await wrapper.setProps({ stage: 'blow_waiting' })
+    expect(wrapper.find(NOTICE).exists()).toBe(false)
+    expect(playWarning).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 })

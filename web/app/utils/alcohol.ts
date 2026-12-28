@@ -190,6 +190,23 @@ export function measurementInterruptedLabel(reason: string | null | undefined): 
  */
 type PunchTenkoStatusTone = 'cancelled' | 'note'
 
+/**
+ * 点呼のセッションが作られる前にやめた測定の添え書き (`中断 (キャンセル)` など)。やめていなければ null。
+ * 始まったまま 10 分を過ぎた測定も中断と見なす。打刻履歴と点呼の一覧で同じ切り方にする
+ */
+export function abortedMeasurementLabel(
+  p: Pick<TimePunchWithDevice, 'tenko_status' | 'measurement_status' | 'measurement_interrupt_reason'>
+    & Partial<Pick<TimePunchWithDevice, 'punched_at'>>,
+  now: number = Date.now(),
+): string | null {
+  if (p.tenko_status) return null
+  if (p.measurement_status === 'interrupted') return measurementInterruptedLabel(p.measurement_interrupt_reason)
+  // 打刻の時刻が無い・読めない行は経過が測れないので中断と見なさない (NaN の比較は false)
+  const stale = p.measurement_status === 'started'
+    && now - new Date(p.punched_at ?? '').getTime() > MEASUREMENT_STALE_AFTER_MS
+  return stale ? '中断' : null
+}
+
 // Tailwind が拾えるよう、クラス名はリテラルで持つ (テンプレートで組み立てない)。
 // 中止は一覧で目に留まるよう、正常などと同じ形の赤いバッジにする。余白は画面ごとに span 側で持つ
 // (Refs yhonda-ohishi-alc/alc-app#676)
@@ -209,12 +226,8 @@ function punchTenkoStatus(
   if (status === 'judgment_pending') return note('判定待ち')
   if (status === 'cancelled' || status === 'interrupted') return { label: '中止', tone: 'cancelled' }
   if (status) return note('点呼中')
-  if (p.measurement_status === 'interrupted') {
-    return note(measurementInterruptedLabel(p.measurement_interrupt_reason))
-  }
-  if (p.measurement_status === 'started') {
-    // 打刻の時刻が無い・読めない行は経過が測れないので「測定中」のまま (NaN の比較は false)
-    return note(now - new Date(p.punched_at ?? '').getTime() > MEASUREMENT_STALE_AFTER_MS ? '中断' : '測定中')
-  }
+  const aborted = abortedMeasurementLabel(p, now)
+  if (aborted) return note(aborted)
+  if (p.measurement_status === 'started') return note('測定中')
   return p.tenko_recorded === false ? note('確定待ち') : null
 }

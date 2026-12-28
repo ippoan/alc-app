@@ -20,6 +20,7 @@ const excludeMeasurementBpMock = vi.fn(async (..._args: any[]) => ({}) as any)
 const getTenkoOfficesMock = vi.fn(async (..._args: any[]) => ({ offices: [] as any[], vehicles: [], carins_bases: [] }))
 const interruptTenkoSessionMock = vi.fn(async (..._args: any[]) => ({}) as any)
 const listTenkoSessionsMock = vi.fn(async (..._args: any[]) => ({ sessions: [] as any[], total: 0, page: 1, per_page: 50 }))
+const listTimePunchesMock = vi.fn(async (..._args: any[]) => ({ punches: [] as any[], total: 0, page: 1, per_page: 200 }))
 const downloadTenkoRecordsCsvMock = vi.fn(async (..._args: any[]) => {})
 const findTenkoRecordForSessionMock = vi.fn(async (..._args: any[]) => null as any)
 const listTenkoIdentityClipsMock = vi.fn(async (..._args: any[]) => [] as any[])
@@ -37,6 +38,7 @@ vi.mock('~/utils/api', () => ({
   getTenkoOffices: (...args: any[]) => getTenkoOfficesMock(...args),
   interruptTenkoSession: (...args: any[]) => interruptTenkoSessionMock(...args),
   listTenkoSessions: (...args: any[]) => listTenkoSessionsMock(...args),
+  listTimePunches: (...args: any[]) => listTimePunchesMock(...args),
   downloadTenkoRecordsCsv: (...args: any[]) => downloadTenkoRecordsCsvMock(...args),
   findTenkoRecordForSession: (...args: any[]) => findTenkoRecordForSessionMock(...args),
   listTenkoIdentityClips: (...args: any[]) => listTenkoIdentityClipsMock(...args),
@@ -1319,7 +1321,7 @@ describe('HubMeasurementsViewer — 点呼タブの「中断・中止・取消�
     return wrapper
   }
 
-  it('★ 点呼タブ (運行管理者・システム管理者) では閉じた注意書きに 3 行を出す (0 件でも出る)', async () => {
+  it('★ 点呼タブ (運行管理者・システム管理者) では閉じた注意書きに 4 行を出す (0 件でも出る)', async () => {
     for (const props of [{ scope: 'tenko', manager: true }, { scope: 'tenko' }]) {
       const wrapper = await mountWith(props)
       const legend = wrapper.find('[data-testid="tenko-status-legend"]')
@@ -1328,10 +1330,10 @@ describe('HubMeasurementsViewer — 点呼タブの「中断・中止・取消�
       expect(legend.attributes('open')).toBeUndefined()
       expect(legend.find('summary').text()).toBe('中断・中止・取消の違い')
       const items = legend.findAll('[data-testid="tenko-status-legend-item"]')
-      expect(items.map(i => i.find('dt').text())).toEqual(['中断', '中止', '取消'])
+      expect(items.map(i => i.find('dt').text())).toEqual(['中断', '中断 (キャンセル)・中断 (画面を離れた)', '中止', '取消'])
       expect(items[0]!.find('dd').text()).toContain('「再開」すると、乗務員が本人確認して続きから進めます')
-      expect(items[1]!.find('dd').text()).toContain('一覧では「中止」と表示され')
-      expect(items[2]!.find('dd').text()).toContain('「最初からやり直す」')
+      expect(items[2]!.find('dd').text()).toContain('一覧では「中止」と表示され')
+      expect(items[3]!.find('dd').text()).toContain('「最初からやり直す」')
       expect(wrapper.text()).toContain('該当する測定値がありません')
     }
   })
@@ -1341,5 +1343,144 @@ describe('HubMeasurementsViewer — 点呼タブの「中断・中止・取消�
       const wrapper = await mountWith({ scope })
       expect(wrapper.find('[data-testid="tenko-status-legend"]').exists()).toBe(false)
     }
+  })
+})
+
+describe('HubMeasurementsViewer — 点呼タブに、点呼の記録ができる前にやめた測定も出す', () => {
+  const session = (id: string, at: string) => ({
+    id, tenant_id: 't-1', employee_id: 'emp-1', tenko_type: 'pre_operation', status: 'completed', tenko_method: 'IT点呼',
+    manager_judgment_method: null, location: '大阪営業所', alcohol_value: 0, alcohol_result: 'normal', temperature: 36.2,
+    started_at: at, created_at: at, device_id: 'alarm:fp-1',
+  })
+  const punch = (id: string, at: string, over: Record<string, unknown> = {}) => ({
+    id, tenant_id: 't-1', employee_id: 'emp-2', device_name: 'alarm:fp-1', card_id: 'c', card_kind: 'license', kind: 'timecard',
+    employee_name: '佐藤次郎', measurement_id: `m-${id}`, tenko_status: null, measurement_status: 'interrupted',
+    measurement_interrupt_reason: 'cancel', punched_at: at, created_at: at, ...over,
+  })
+  const NEW = session('ts-new', '2026-12-27T22:16:00.000Z')
+  const OLD = session('ts-old', '2026-12-27T18:04:00.000Z')
+
+  beforeEach(() => {
+    resetDeviceNames()
+    listCamHostKeysMock.mockReset()
+    listCamHostKeysMock.mockResolvedValue({ keys: [], names: [{ device_id: 'alarm:fp-1', label: 'vein-ohsaka' }] as any[] })
+    listTenkoSessionsMock.mockReset()
+    listTenkoSessionsMock.mockResolvedValue({ sessions: [NEW, OLD], total: 2, page: 1, per_page: 50 })
+    listHubMeasurementsMock.mockReset()
+    listHubMeasurementsMock.mockResolvedValue({ items: [], limit: 200, offset: 0, has_more: false })
+    getEmployeesMock.mockReset()
+    getEmployeesMock.mockResolvedValue([{ ...EMPLOYEE, code: 'E01' }, { ...EMPLOYEE, id: 'emp-2', nfc_id: '2023010420280227', name: '佐藤次郎', code: 'E02' }])
+    getTenkoOfficesMock.mockReset()
+    getTenkoOfficesMock.mockResolvedValue({
+      offices: [
+        { id: 'off-1', name: '大阪営業所', company_name: null, device_ids: ['alarm:fp-1'] },
+        { id: 'off-2', name: '釧路営業所', company_name: null, device_ids: ['alarm:fp-9'] },
+      ] as any[], vehicles: [], carins_bases: [],
+    })
+    getMeasurementMock.mockReset()
+    getMeasurementMock.mockResolvedValue(apiMeasurement({ id: 'm-a', employee_id: 'emp-2', status: 'interrupted' }))
+    listTimePunchesMock.mockReset()
+    listTimePunchesMock.mockResolvedValue({ punches: [punch('a', '2026-12-27T21:55:59.000Z')], total: 1, page: 1, per_page: 200 })
+  })
+
+  async function settle(w: any) {
+    await flush()
+    await flush()
+    await w.vm.$nextTick()
+  }
+  async function mountTenko(props: Record<string, unknown> = {}) {
+    const wrapper = await mountSuspended(HubMeasurementsViewer, { props: { scope: 'tenko', ...props } })
+    await settle(wrapper)
+    return wrapper
+  }
+  const methods = (w: any) => w.findAll('[data-testid="hub-tenko-method"]').map((c: any) => c.text())
+  const button = (w: any, text: string) => w.findAll('button').find((b: any) => b.text() === text)!
+
+  it('★ 時刻の位置に「中断 (キャンセル)」の行を出す。点呼の数には入れない', async () => {
+    const wrapper = await mountTenko({ manager: true })
+    expect(methods(wrapper)).toEqual(['IT点呼業務前', '中断 (キャンセル)', 'IT点呼業務前'])
+    const row = wrapper.findAll('tbody > tr')[1]!
+    expect(row.text()).toContain('佐藤次郎 (E02)')
+    expect(row.text()).toContain('vein-ohsaka')
+    expect(row.text()).toContain('2028-02-27')
+    // 点呼が無いので、展開と行の操作は出さない
+    expect(row.text()).not.toContain('JSON')
+    expect(row.find('[data-testid="hub-tenko-actions"]').text()).toBe('-')
+    expect(wrapper.text()).toContain('1〜2 点呼目 / 全 2 点呼 (ほかに中断した測定 1 件)')
+    expect(listTimePunchesMock.mock.calls[0]![1]).toBe('tenko-monitor')
+    await row.findAll('button').find(b => b.text() === '測定詳細')!.trigger('click')
+    await settle(wrapper)
+    expect(getMeasurementMock).toHaveBeenCalledWith('m-a', 'tenko-monitor')
+    wrapper.unmount()
+  })
+
+  it('点呼に進んだ打刻・測定に結ばれない打刻は出さず、同じ測定の打刻 2 つは 1 行にする。端末の無い打刻も出す', async () => {
+    listTimePunchesMock.mockResolvedValue({
+      punches: [
+        punch('done', '2026-12-27T22:15:00.000Z', { tenko_status: 'completed', measurement_status: 'completed' }),
+        punch('none', '2026-12-27T22:14:00.000Z', { measurement_id: null, measurement_status: null }),
+        punch('b1', '2026-12-27T10:01:00.000Z', { measurement_id: 'm-b', device_name: null, card_kind: 'felica_idm', measurement_interrupt_reason: 'left' }),
+        punch('b2', '2026-12-27T10:00:00.000Z', { measurement_id: 'm-b' }),
+      ], total: 4, page: 1, per_page: 200,
+    })
+    const wrapper = await mountTenko()
+    expect(methods(wrapper)).toEqual(['IT点呼業務前', 'IT点呼業務前', '中断 (画面を離れた)'])
+    wrapper.unmount()
+  })
+
+  it('点呼が 0 件でも中断した測定は出す', async () => {
+    listTenkoSessionsMock.mockResolvedValue({ sessions: [], total: 0, page: 1, per_page: 50 })
+    const wrapper = await mountTenko()
+    expect(methods(wrapper)).toEqual(['中断 (キャンセル)'])
+    expect(wrapper.text()).toContain('全 0 点呼 (ほかに中断した測定 1 件)')
+    wrapper.unmount()
+  })
+
+  it('端末・営業所で絞ると合う行だけ。状態・種別・区分で絞ると出さない (打刻も引かない)', async () => {
+    const wrapper = await mountTenko()
+    const count = async (id: string, value: string) => {
+      const select = wrapper.find(`[data-testid="${id}"]`)
+      await select.setValue(value)
+      await button(wrapper, '検索').trigger('click')
+      await settle(wrapper)
+      const n = wrapper.findAll('[data-testid="hub-measurement-aborted"]').length
+      await select.setValue('')
+      return n
+    }
+    expect(await count('hub-office-filter', 'off-1')).toBe(1)
+    expect(await count('hub-office-filter', 'off-2')).toBe(0)
+    expect(await count('hub-device-filter', 'alarm:fp-1')).toBe(1)
+    listTimePunchesMock.mockResolvedValue({ punches: [punch('a', '2026-12-27T21:55:59.000Z', { device_name: null })], total: 1, page: 1, per_page: 200 })
+    expect(await count('hub-device-filter', 'alarm:fp-1')).toBe(0)
+    expect(await count('hub-office-filter', 'off-1')).toBe(0)
+    listTimePunchesMock.mockClear()
+    expect(await count('hub-tenko-status-filter', 'cancelled')).toBe(0)
+    expect(await count('hub-tenko-type-filter', 'pre_operation')).toBe(0)
+    expect(await count('hub-tenko-method-filter', 'IT点呼')).toBe(0)
+    expect(listTimePunchesMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('ページの境目は、前のページの一番古い点呼の時刻で切る', async () => {
+    listTenkoSessionsMock.mockImplementation(async (f: any) => (f.page === 1
+      ? { sessions: [NEW], total: 51, page: 1, per_page: 50 }
+      : { sessions: [OLD], total: 51, page: 2, per_page: 50 }))
+    const wrapper = await mountTenko()
+    expect(listTimePunchesMock).toHaveBeenLastCalledWith({ date_from: NEW.created_at, date_to: undefined, page: 1, per_page: 200 }, 'default')
+    await button(wrapper, '次へ').trigger('click')
+    await settle(wrapper)
+    expect(listTimePunchesMock).toHaveBeenLastCalledWith({ date_from: undefined, date_to: NEW.created_at, page: 1, per_page: 200 }, 'default')
+    wrapper.unmount()
+  })
+
+  it('打刻が 200 件を超えたら次のページも引く。取れなくても点呼は出す', async () => {
+    listTimePunchesMock.mockImplementation(async (f: any) => {
+      if (f.page === 2) throw new Error('x')
+      return { punches: [punch('a', '2026-12-27T21:55:59.000Z')], total: 201, page: 1, per_page: 200 }
+    })
+    const wrapper = await mountTenko()
+    expect(listTimePunchesMock).toHaveBeenCalledTimes(2)
+    expect(methods(wrapper)).toHaveLength(3)
+    wrapper.unmount()
   })
 })

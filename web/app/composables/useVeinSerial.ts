@@ -705,12 +705,14 @@ export function useVeinSerial() {
   }
 
   /**
-   * 血圧計のペアリングの受付を開く (`PAIR`)。**機体の BLE のボンドを全部消してから**受け付ける。
+   * 血圧計のペアリングの受付を開く (`PAIR <Unix 秒>`)。登録は機種ごとに 1 台で、同じ機種だけが
+   * 入れ替わる (alc-app-s3#404 より前のファームは、登録を全部消してから受け付ける)。
+   * 時計の無い機体が血圧計に日時を入れられるよう、この PC の時刻を添える (古いファームは無視する)。
    * 受付の後に血圧計をペアリング待ち (`-P-` 点滅) にすると、機体がつなぎに行く
    */
   async function startPairing(): Promise<void> {
     await requestWhenFree(
-      () => request('PAIR', PAIR_REPLY, OMRON_STATUS_TIMEOUT_MS),
+      () => request(`PAIR ${Math.floor(Date.now() / 1000)}`, PAIR_REPLY, OMRON_STATUS_TIMEOUT_MS),
       { intervalMs: OMRON_STATUS_RETRY_MS, maxRetries: OMRON_STATUS_RETRY_LIMIT },
     )
   }

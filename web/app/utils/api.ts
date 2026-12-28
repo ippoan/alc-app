@@ -2763,14 +2763,25 @@ export async function listPhoneCalls(limit: number, range?: { from: string, to: 
   return request(`${PHONE_CALLS_PATH}?${new URLSearchParams({ limit: String(limit), ...range })}`, {}, 'manager-device')
 }
 
+/**
+ * 着信を自動で残す 2 口の鍵。ふだんは席の鍵 (管理者ログインがあればその JWT) で、**席の鍵が取れず、キオスクの鍵が
+ * 取れる PC だけ**キオスクの鍵で送る (携帯の橋渡しをキオスクにつないだとき)。サーバーがキオスクの鍵に開けているのは
+ * この 2 口だけなので、ほかの着信履歴の口には使わない。開発用の席の印がある PC は席の鍵のまま (本番の行にしない)
+ */
+async function phoneRecordScope(): Promise<RequestTokenScope> {
+  if (getAccessToken?.() || isDevDevice('manager-device') || !getManagerDeviceJwt) return 'manager-device'
+  if (await getManagerDeviceJwt()) return 'manager-device'
+  return await getKioskDeviceJwt?.() ? 'default' : 'manager-device'
+}
+
 /** 自動の 1 件を残す (同じ id で、分かったことが増えるたびに送る) */
 export async function putPhoneCall(id: string, call: PhoneCallInput): Promise<void> {
-  await request(`${PHONE_CALLS_PATH}/${id}`, { method: 'PUT', body: JSON.stringify(call) }, 'manager-device')
+  await request(`${PHONE_CALLS_PATH}/${id}`, { method: 'PUT', body: JSON.stringify(call) }, await phoneRecordScope())
 }
 
 /** 携帯の中の着信履歴を送り、記録の無い着信だけをサーバーに足させる */
 export async function sendPhoneHistory(phoneMac: string, calls: readonly PhoneHistoryItem[]): Promise<{ added: number }> {
-  return request(`${PHONE_CALLS_PATH}/history`, { method: 'POST', body: JSON.stringify({ phone_mac: phoneMac, calls }) }, 'manager-device')
+  return request(`${PHONE_CALLS_PATH}/history`, { method: 'POST', body: JSON.stringify({ phone_mac: phoneMac, calls }) }, await phoneRecordScope())
 }
 
 /** 着信の番号から、社員の名前を今すぐ引き直す (`linked` = 付いた・変わった件数) */
