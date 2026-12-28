@@ -75,6 +75,8 @@ async function remove(entry: EmployeeInstruction) {
 }
 
 onMounted(reload)
+// 入力の途中で、新しい版への載せ替えに画面を読み直させない (打った文が消える)
+useKioskScreen().declareReloadBlocked(() => form.value !== null)
 watch(useManagerDeviceToken().managerJwtRecoveredCount, reload)
 </script>
 

@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import RemoteInstructionCard from '~/components/RemoteInstructionCard.vue'
+import { readReloadContext } from '~/composables/useKioskScreen'
 import { REMOTE_INSTRUCTION_DEFAULT } from '~/utils/remote-instruction'
 
 // 点呼受付の「遠隔点呼の指示事項」(Refs ippoan/alc-app#1317)
@@ -109,6 +110,16 @@ describe('RemoteInstructionCard', () => {
     await flushPromises()
     expect(w.find(id('-error')).exists()).toBe(false)
     expect(w.find(id('-edit')).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('★ 入力欄を開いている間だけ、新しい版への載せ替えの読み直しを止める', async () => {
+    const w = await mount()
+    expect(readReloadContext().blocked).toBe(0)
+    await w.find(id('-edit')).trigger('click')
+    expect(readReloadContext().blocked).toBe(1)
+    await w.find(id('-cancel')).trigger('click')
+    expect(readReloadContext().blocked).toBe(0)
     w.unmount()
   })
 

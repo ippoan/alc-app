@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import EmployeeInstructionList from '~/components/EmployeeInstructionList.vue'
+import { readReloadContext } from '~/composables/useKioskScreen'
 import type { EmployeeInstruction } from '~/types'
 
 // 点呼受付の、遠隔点呼の乗務員ごとの指示事項 (Refs ippoan/alc-app#1317)
@@ -124,6 +125,16 @@ describe('EmployeeInstructionList', () => {
     recovered.value++
     await flushPromises()
     expect(listEmployeeInstructions).toHaveBeenCalledTimes(before + 1)
+    w.unmount()
+  })
+
+  it('★ 入力欄を開いている間だけ、新しい版への載せ替えの読み直しを止める', async () => {
+    const w = await mount()
+    expect(readReloadContext().blocked).toBe(0)
+    await click(w, 'add')
+    expect(readReloadContext().blocked).toBe(1)
+    await click(w, 'cancel')
+    expect(readReloadContext().blocked).toBe(0)
     w.unmount()
   })
 

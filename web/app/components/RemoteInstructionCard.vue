@@ -48,6 +48,8 @@ async function save(text: string) {
 }
 
 onMounted(load)
+// 入力の途中で、新しい版への載せ替えに画面を読み直させない (打った文が消える)
+useKioskScreen().declareReloadBlocked(() => draft.value !== null)
 // 席の鍵が取れるようになったら読み直す
 watch(useManagerDeviceToken().managerJwtRecoveredCount, load)
 </script>
