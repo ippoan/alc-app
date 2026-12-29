@@ -91,8 +91,8 @@ const itActive = computed(() => itCall !== null && (props.itMode || itChosen.val
 
 /**
  * IT点呼 を選べる回か。**1 つでも欠けたら確定待ちにせず、今までどおり保存で点呼まで記録する。**
- * 本人確認は運転免許証・社員番号の手入力か、(`IT_TENKO_ALLOW_IC_CARD` のあいだ) この端末に繋いだ機体で読んだ
- * 社員証。別の端末の打刻から始めた回・免許証でないカード・携帯で点呼 (対象外) では選べない。
+ * 本人確認は運転免許証・社員番号の手入力・本人の携帯 (かざす・机に置くのどちらも) か、(`IT_TENKO_ALLOW_IC_CARD` の
+ * あいだ) この端末に繋いだ機体で読んだ社員証。別の端末の打刻から始めた回・免許証でないカードでは選べない。
  * 測定の開始レコードが無い回 (`activeMeasurementId` が null) は保存が端末のキューへ回り、
  * IT点呼 を選んでも成立しないので選べない
  */
@@ -102,6 +102,7 @@ function canOfferItChoice(): boolean {
     && !props.itMode
     && (identityMethod.value === IDENTITY_METHOD.LICENSE
       || identityMethod.value === IDENTITY_METHOD.MANUAL
+      || identityMethod.value === IDENTITY_METHOD.PHONE
       || (IT_TENKO_ALLOW_IC_CARD && identityMethod.value === IDENTITY_METHOD.IC_CARD))
     && isOnline.value
     && !isDemoMode.value
