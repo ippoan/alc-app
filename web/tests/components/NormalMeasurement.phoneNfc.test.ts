@@ -262,3 +262,16 @@ it('★ 測定中に来た案内は出さない (次の人の画面に残さな�
   await cancelMeasurement()
   expect(w.text()).not.toContain('もう一度')
 })
+
+it('★ かざして始めた回も確定待ちにして、結果の画面で IT点呼 を選べる', async () => {
+  api.updateMeasurement.mockResolvedValue({ tenko_pending: true })
+  await mount()
+  await begin()
+  await click('choice-alcohol')
+  w.findComponent({ name: 'BleStatus' }).vm.$emit('skip')
+  await flushPromises()
+  w.findComponent({ name: 'AlcMeasurement' }).vm.$emit('result', { employeeId: 'emp-1', alcoholValue: 0, resultType: 'normal', deviceUseCount: 1, measuredAt: new Date() })
+  await vi.waitFor(() => expect(api.updateMeasurement).toHaveBeenCalled())
+  expect(api.updateMeasurement.mock.calls[0]![1]).toMatchObject({ identity_method: 'phone', defer_tenko: true })
+  await vi.waitFor(() => expect(w.findComponent({ name: 'ResultCard' }).props('itOffer')).toBeTruthy())
+})

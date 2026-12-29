@@ -147,6 +147,7 @@ describe('有効な端末', () => {
     expect(w.find('[data-testid="phone-tenko"]').exists()).toBe(false)
     expect(port.disconnect).not.toHaveBeenCalled()
 
+    api.updateMeasurement.mockResolvedValue({ tenko_pending: true })
     await click('choice-alcohol')
     w.findComponent({ name: 'BleStatus' }).vm.$emit('skip')
     await flushPromises()
@@ -154,8 +155,9 @@ describe('有効な端末', () => {
     await vi.waitFor(() => expect(api.updateMeasurement).toHaveBeenCalled())
     const body = api.updateMeasurement.mock.calls[0]![1]
     expect(body.identity_method).toBe('phone')
-    // IT点呼 は対象外なので、選ばせずに通常点呼で確定する
-    expect(body).not.toHaveProperty('defer_tenko')
+    // 免許証・手入力と同じく確定待ちにして、結果の画面で IT点呼 を選べる
+    expect(body.defer_tenko).toBe(true)
+    await vi.waitFor(() => expect(w.findComponent({ name: 'ResultCard' }).props('itOffer')).toBeTruthy())
     // ほかのタブへ移っても止めない。止まるのは運行者の画面を離れたとき
     w.unmount()
     await nextTick()
