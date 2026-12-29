@@ -38,6 +38,7 @@
  */
 
 import { isWebSerialSupported } from '~/utils/webserial'
+import { recordProbeFailure } from '~/utils/probe-failure-log'
 import { appendDiag } from '~/utils/serialDiagLog'
 import { onPortConnected } from '~/composables/useSerialDeviceManager'
 
@@ -560,7 +561,11 @@ export function useSerialArbiter() {
 
   function probe(s: PortSession): Promise<Owner | null> {
     return new Promise<Owner | null>((resolve) => {
+      const startedAt = performance.now()
       let settled = false
+      /** 書き終わった問いの数 (`DEVICE` と `STATUS` で 1 秒に 2 つ) */
+      let written = 0
+      let readEndedMs: number | null = null
       let sends = 0
       let sendTimer: ReturnType<typeof setInterval> | null = null
 
@@ -571,15 +576,23 @@ export function useSerialArbiter() {
         }
       }
 
-      function finish(owner: Owner | null): void {
+      function finish(owner: Owner | null, reason: string): void {
         if (settled) return
         settled = true
         stopSends()
         clearTimeout(timeout)
+        if (!owner) {
+          const readEnd = readEndedMs === null ? '' : ` read_end=${readEndedMs}ms`
+          recordProbeFailure(`reason=${reason} ms=${elapsed()} sends=${sends} written=${written} partial=${s.buffer.length}${readEnd}`, s.lines)
+        }
         resolve(owner)
       }
 
-      const timeout = setTimeout(() => finish(null), PROBE_TIMEOUT)
+      function elapsed(): number {
+        return Math.round(performance.now() - startedAt)
+      }
+
+      const timeout = setTimeout(() => finish(null, 'timeout'), PROBE_TIMEOUT)
 
       void pump(s, (line) => {
         // 採用後は利用側へ生のまま流す
@@ -605,19 +618,19 @@ export function useSerialArbiter() {
         if (settled) return
 
         const resolved = resolveDevice(s.lines)
-        if (resolved) finish(resolved.owner)
-      })
+        if (resolved) finish(resolved.owner, 'not_claimed')
+      }).then(() => { readEndedMs = elapsed() })
 
       // `DEVICE` (正本) と `STATUS` (配備済みファームの後方互換) の両方を撃つ。
       // 全台に DEVICE 対応の OTA が行き渡ったら STATUS 送信は撤去できる
       function sendProbe(): void {
         sends += 1
-        void writeLine(s.writer, 'DEVICE').then((ok) => {
-          if (!ok) finish(null)
-        })
-        void writeLine(s.writer, 'STATUS').then((ok) => {
-          if (!ok) finish(null)
-        })
+        for (const query of ['DEVICE', 'STATUS']) {
+          void writeLine(s.writer, query).then((ok) => {
+            if (ok) written += 1
+            else finish(null, 'write_failed')
+          })
+        }
         if (sends >= PROBE_MAX_SENDS) stopSends()
       }
 

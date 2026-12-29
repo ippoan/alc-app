@@ -369,6 +369,10 @@ path = "app/utils/diag-send.ts"
 branches = true
 
 [[files]]
+path = "app/utils/probe-failure-log.ts"
+branches = true
+
+[[files]]
 path = "app/utils/serialDiagLog.ts"
 branches = true
 

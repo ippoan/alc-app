@@ -1324,6 +1324,49 @@ describe('useSerialArbiter 診断ログ', () => {
     })
   })
 
+  // ---------- 名乗らなかった回の行 ([PROBE]) ----------
+
+  describe('名乗らなかった回は、終わり方と届いた行を送り待ちに残す', () => {
+    beforeEach(() => localStorage.removeItem('alc_serial_diag_outbox'))
+    afterEach(() => localStorage.removeItem('alc_serial_diag_outbox'))
+
+    async function probeLogs(port: any, wait: number): Promise<string[]> {
+      installSerialMock({ getPorts: vi.fn(async () => [port]) })
+      await load()
+      arbiter.register('timecard', createClaimant().claimant)
+      await vi.advanceTimersByTimeAsync(wait)
+      const { takeDiagOutbox } = await import('~/utils/serialDiagLog')
+      return takeDiagOutbox().filter(l => l.includes('[PROBE]')).map(l => l.slice(l.indexOf('[PROBE]')))
+    }
+
+    it('8 秒答えない: timeout と書けた問いの数・行の途中の文字数', async () => {
+      const dev = createMockPort()
+      dev.emit('rst:0x15 (USB_UART_HPSYS),boot:0x4\r\nhalf')
+      const logs = await probeLogs(dev.port, 8000)
+      expect(logs[0]).toMatch(/^\[PROBE\] reason=timeout ms=\d+ sends=8 written=16 partial=4 lines=1$/)
+      expect(logs[1]).toBe('[PROBE] 1: rst:0x15 (USB_UART_HPSYS),boot:0x4')
+    })
+
+    it('書けない: write_failed', async () => {
+      const logs = await probeLogs(createMockPort({ writeError: true }).port, 0)
+      expect(logs[0]).toMatch(/reason=write_failed ms=\d+ sends=1 written=0 /)
+    })
+
+    it('別の機種: not_claimed', async () => {
+      const dev = createMockPort()
+      dev.emit('DEVICE other VER=1\n')
+      const logs = await probeLogs(dev.port, 0)
+      expect(logs[0]).toContain('reason=not_claimed')
+      expect(logs[1]).toBe('[PROBE] 1: DEVICE other VER=1')
+    })
+
+    it('受信が先に終わった: read_end の時刻が付く', async () => {
+      const dev = createMockPort()
+      dev.push({ done: true })
+      expect((await probeLogs(dev.port, 8000))[0]).toMatch(/reason=timeout .* read_end=\d+ms lines=0$/)
+    })
+  })
+
   // ---------- 置き場 (alc_serial_diag、Refs ippoan/alc-app#223) ----------
 
   describe('診断ログの置き場', () => {
