@@ -1,4 +1,6 @@
 name: Release Wave
+# 題にタグを出す。PR の見張り (ippoan/gh-actions-live の bridge) が、flip の結果をタグで PR に結び付ける
+run-name: ${{ github.event.action }} ${{ github.event.client_payload.target_tag }}
 
 # Release Wave 機構の caller (薄い ~10 行 wrapper)。
 # ci-dashboard から repository_dispatch で flip / rollback event を
