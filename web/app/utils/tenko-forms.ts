@@ -562,6 +562,7 @@ const MIME = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   zip: 'application/zip',
+  bin: 'application/octet-stream',
 } as const
 
 /** ブラウザに保存させる */

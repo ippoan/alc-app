@@ -3,6 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import ScreenShareSender from '~/components/ScreenShareSender.vue'
+import type { ShareFileSend } from '~/utils/share-file'
 
 // 画面共有を始める浮きボタン。運行管理者が「画面共有を終了」を押して止まった直後だけ、
 // その旨を出す (Refs ippoan/alc-app#387)。止める処理と時間は useScreenShare の側
@@ -14,6 +15,7 @@ const state = {
   endedByAdmin: ref(false),
   error: ref<string | null>(null),
 }
+const fileState = { canSendFile: ref(false), fileSend: ref<ShareFileSend | null>(null), sendFile: vi.fn() }
 const startSharingMock = vi.fn()
 const pointer = vi.hoisted(() => ({ handler: null as ((p: unknown) => void) | null, stop: vi.fn() }))
 const peerConnected = ref(false)
@@ -32,6 +34,7 @@ mockNuxtImport('useScreenShare', () => () => ({
   remoteStream: ref(null),
   receivedTexts: state.receivedTexts,
   receivedImages: state.receivedImages,
+  ...fileState,
   startSharing: startSharingMock,
   stopSharing: vi.fn(),
   toggleMute: vi.fn(),
@@ -54,6 +57,8 @@ const notice = (w: Awaited<ReturnType<typeof mountSuspended>>) => w.find('[data-
 beforeEach(() => {
   vi.clearAllMocks()
   state.isSharing.value = false
+  fileState.canSendFile.value = false
+  fileState.fileSend.value = null
   state.receivedTexts.value = []
   state.receivedImages.value = []
   state.endedByAdmin.value = false
@@ -262,6 +267,75 @@ describe('ScreenShareSender to="sysadmin" — 全画面の右下の「画面共�
     expect(pointer.handler).toBeNull()
     expect(w.text()).toContain('管理者が視聴中')
     expect(w.text()).not.toContain('システム管理者')
+    w.unmount()
+  })
+})
+
+// システム管理者へファイルを送る
+describe('ScreenShareSender to="sysadmin" — ファイルを送る', () => {
+  const file = new File(['abc'], 'log.txt')
+  async function pick(w: Awaited<ReturnType<typeof mountSuspended>>, files: File[]) {
+    const input = w.find('[data-testid="screen-share-file-input"]')
+    Object.defineProperty(input.element, 'files', { value: files, configurable: true })
+    const cleared = vi.fn()
+    Object.defineProperty(input.element, 'value', { set: cleared, get: () => '', configurable: true })
+    await input.trigger('change')
+    expect(cleared).toHaveBeenCalledWith('')
+  }
+
+  it('★ 相手の口が届くまで押せず、届いたら選んだファイルを送る。選ぶたびに欄を空に戻す', async () => {
+    state.isSharing.value = true
+    const w = await mountSuspended(ScreenShareSender, { props: { to: 'sysadmin' } })
+    const button = () => w.find('[data-testid="screen-share-file-button"]')
+    expect(button().attributes('disabled')).toBeDefined()
+    expect(w.find('[data-testid="screen-share-file-wait"]').text()).toContain('相手が画面を見始めると送れます')
+
+    fileState.canSendFile.value = true
+    await w.vm.$nextTick()
+    expect(button().attributes('disabled')).toBeUndefined()
+    expect(w.find('[data-testid="screen-share-file-wait"]').exists()).toBe(false)
+    const open = vi.spyOn(w.find('[data-testid="screen-share-file-input"]').element as HTMLInputElement, 'click').mockImplementation(() => {})
+    await button().trigger('click')
+    expect(open).toHaveBeenCalledTimes(1)
+    await pick(w, [])
+    expect(fileState.sendFile).not.toHaveBeenCalled()
+    await pick(w, [file])
+    await pick(w, [file])
+    expect(fileState.sendFile.mock.calls).toEqual([[file], [file]])
+    w.unmount()
+  })
+
+  it('★ 名前・大きさ・進み具合と結果を出し、送っている間は押せない', async () => {
+    state.isSharing.value = true
+    fileState.canSendFile.value = true
+    fileState.fileSend.value = { name: 'log.txt', size: 2048, percent: 40, status: 'sending' }
+    const w = await mountSuspended(ScreenShareSender, { props: { to: 'sysadmin' } })
+    const status = () => w.find('[data-testid="screen-share-file-status"]').text()
+    expect(status()).toContain('log.txt (2.0 KB)')
+    expect(status()).toContain('40%')
+    expect(w.find('[data-testid="screen-share-file-button"]').attributes('disabled')).toBeDefined()
+    fileState.fileSend.value = { name: 'log.txt', size: 2048, percent: 100, status: 'done' }
+    await w.vm.$nextTick()
+    expect(status()).toContain('届きました')
+    expect(w.find('[data-testid="screen-share-file-button"]').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('★ 運行管理者向けの共有には出さない', async () => {
+    state.isSharing.value = true
+    fileState.canSendFile.value = true
+    const w = await mountSuspended(ScreenShareSender)
+    expect(w.find('[data-testid="screen-share-file"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 届いた文字の本文だけをコピーできる (時刻は入らない)', async () => {
+    state.isSharing.value = true
+    const w = await mountSuspended(ScreenShareSender)
+    state.receivedTexts.value = [{ text: ' a\nb ', at: 1 }]
+    await w.vm.$nextTick()
+    expect(w.find('[data-testid="share-text-body"]').element.textContent).toBe(' a\nb ')
+    expect(w.find('[data-testid="share-text-copy"]').exists()).toBe(true)
     w.unmount()
   })
 })

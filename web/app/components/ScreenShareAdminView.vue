@@ -16,6 +16,8 @@ import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils
 import { shrinkImage } from '~/utils/share-image'
 import { containPos, createPointerSender, PHONE_INPUT_MAX, POINTER_GAP_MS, type PhoneButtonGroup } from '~/utils/remote-pointer'
 import { formatShotTime, PHONE_GUIDE, PHONE_LOCATION_TEXT } from '~/utils/phone-share'
+import { formatFileSize } from '~/utils/share-file'
+import { saveBytes } from '~/utils/tenko-forms'
 import { SHARE_APP_ORIGIN } from '~/composables/useRoleManifest'
 
 /** 「画面共有を終了」を押してから、部屋が消えるのを待つ時間。過ぎたら失敗の文を出す */
@@ -123,13 +125,17 @@ function onVideoClick(event: MouseEvent) {
 
 // --- 共有している側へ送る文字・画像 ---
 const SEND_FAILED = '送れませんでした。相手の画面がつながってからもう一度お試しください'
+/** 1 度に送れる文字数。貼り付けた長い文を黙って切らないよう、欄では切らずに送信を止める */
+const TEXT_MAX = 4000
 const textDraft = ref('')
+const isTextTooLong = computed(() => textDraft.value.length > TEXT_MAX)
 /** 自分が送った文字・画像 (この視聴のあいだだけ。古い順) */
 const sentTexts = ref<{ text: string | null, src: string | null, at: number }[]>([])
 const textError = ref<string | null>(null)
 function sendText() {
-  const text = textDraft.value.trim()
-  if (!text) return
+  // 改行と前後の空白はそのまま送る (コマンドを貼って渡すため)
+  const text = textDraft.value
+  if (!text.trim() || isTextTooLong.value) return
   if (!webRtc.sendText(text)) {
     textError.value = SEND_FAILED
     return
@@ -627,16 +633,16 @@ onUnmounted(() => {
                 <template v-else>{{ m.text }}</template>
               </div>
             </div>
-            <form class="flex gap-2" @submit.prevent="sendText">
-              <input
+            <form class="flex items-end gap-2" @submit.prevent="sendText">
+              <textarea
                 v-model="textDraft"
-                type="text"
-                maxlength="500"
-                placeholder="例: 右上の「デバイス設定」を押してください (画像は貼り付けでも送れます)"
+                rows="3"
+                placeholder="例: 右上の「デバイス設定」を押してください (Ctrl+Enter で送信。画像は貼り付けでも送れます)"
                 class="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 data-testid="screen-text-input"
                 @paste="onPaste"
-              >
+                @keydown.ctrl.enter.prevent="sendText"
+              />
               <label
                 class="px-3 py-2 rounded-lg border border-gray-300 text-sm text-gray-700 hover:bg-gray-50"
                 :class="!webRtc.isChatOpen.value || isSendingImage ? 'opacity-50 pointer-events-none' : 'cursor-pointer'"
@@ -648,13 +654,39 @@ onUnmounted(() => {
               <button
                 type="submit"
                 class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
-                :disabled="!textDraft.trim() || !webRtc.isChatOpen.value"
+                :disabled="!textDraft.trim() || isTextTooLong || !webRtc.isChatOpen.value"
                 data-testid="screen-text-send"
               >
-                送信
+                送る
               </button>
             </form>
+            <div v-if="isTextTooLong" class="text-xs text-red-600" data-testid="screen-text-too-long">1 度に送れるのは 4,000 字までです (いま {{ textDraft.length.toLocaleString() }} 字)</div>
             <div v-if="textError" class="text-xs text-red-600" data-testid="screen-text-error">{{ textError }}</div>
+          </div>
+
+          <!-- 共有している側から届いたファイル (保存するだけ。中身はここに出さない) -->
+          <div
+            v-if="isSysAdmin && (webRtc.receivedFiles.value.length > 0 || webRtc.isFileStoreFull.value)"
+            class="shrink-0 rounded-lg border border-gray-200 bg-white p-3 space-y-2"
+            data-testid="screen-files"
+          >
+            <div class="text-xs font-semibold text-gray-600">相手から届いたファイル (視聴をやめると消えます)</div>
+            <div v-for="(f, i) in webRtc.receivedFiles.value" :key="i" class="flex items-center gap-2 text-sm text-gray-800" data-testid="screen-file">
+              <span class="text-xs text-gray-400">{{ formatShareTextTime(f.at) }}</span>
+              <span class="min-w-0 break-all">{{ f.name }}</span>
+              <span class="shrink-0 text-xs text-gray-500">{{ formatFileSize(f.bytes.byteLength) }}</span>
+              <button
+                type="button"
+                class="shrink-0 px-3 py-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
+                data-testid="screen-file-save"
+                @click="saveBytes(f.bytes, f.name, 'bin')"
+              >
+                保存
+              </button>
+            </div>
+            <div v-if="webRtc.isFileStoreFull.value" class="text-xs text-red-600" data-testid="screen-files-full">
+              これ以上は受け取れません。必要なファイルを保存してから、視聴をやめてもう一度見始めてください
+            </div>
           </div>
 
           <div v-if="endError" class="rounded-lg bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-700" data-testid="screen-end-error">

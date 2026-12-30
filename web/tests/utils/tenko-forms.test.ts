@@ -384,5 +384,7 @@ describe('saveBytes', () => {
     expect(document.querySelector('a[download]')).toBeNull()
     vi.advanceTimersByTime(1000)
     expect(revoke).toHaveBeenCalledWith('blob:x')
+    saveBytes(new Uint8Array([1]), 'a.html', 'bin')
+    expect((create.mock.calls[1]![0] as Blob).type).toBe('application/octet-stream')
   })
 })
