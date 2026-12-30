@@ -4,6 +4,7 @@ import {
   EXTENSION_UPDATE_POLL_MAX, EXTENSION_UPDATE_POLL_MS, extensionUpdateReplyText, requestExtensionUpdateText,
   WINDOWS_LOG_EXTENSION_TIMEOUT_MS, WINDOWS_LOG_POLL_MAX, WINDOWS_LOG_POLL_MS, requestWindowsLogText, runWindowsLog, windowsLogReplyText, windowsLogText,
 } from '~/utils/windows-log'
+import { USB_PORTS_TIMEOUT_MS } from '~/utils/usb-ports'
 
 const api = vi.hoisted(() => ({ requestWindowsLog: vi.fn(), requestExtensionUpdate: vi.fn(), getVeinStudyCheck: vi.fn() }))
 vi.mock('~/utils/api', () => api)
@@ -25,7 +26,8 @@ beforeEach(() => {
   api.requestWindowsLog.mockReset().mockResolvedValue({ id: 'cmd-1' })
   api.getVeinStudyCheck.mockReset()
   api.requestExtensionUpdate.mockReset().mockResolvedValue({ id: 'cmd-2' })
-  ext.askExtension.mockReset()
+  // 「つながっている機械」の返事。ログの返事は reply() が 1 回分ずつ前に積む
+  ext.askExtension.mockReset().mockResolvedValue({ kind: 'reply', reply: { ok: true, ports: [] } })
   ext.startExtensionUpdate.mockReset().mockResolvedValue('started')
   report.sendBugReport.mockReset().mockResolvedValue({ ok: true, mailed: true })
 })
@@ -62,6 +64,8 @@ describe('runWindowsLog (席の側)', () => {
       '拡張の版: 0.5.33',
       '端末: alarm-0123456789abcdef',
       '命令: cmd-1',
+      '',
+      'つながっている機械: 0 台',
     ])
     expect(input.files.map(f => f.name)).toEqual(['windows-log-2026-01-02.txt'])
     expect(await input.files[0]!.text()).toBe(windowsLogText([EVENT]))
@@ -75,6 +79,54 @@ describe('runWindowsLog (席の側)', () => {
     expect(sent().text).toContain('件数: 0 件\nUSB の行が無くても、USB が止まっていないとは言えません')
     expect(sent().text).toContain('途中で切れたか: はい (古い方が入っていません)')
     expect(sent().text).toContain('拡張の版: 不明')
+  })
+
+  it('★ つながっている機械を、ログの後に聞いて 1 台 1 行で書く (席の機械・正常でないものが先)', async () => {
+    reply({ ok: true, events: [EVENT], truncated: false })
+    reply({ ok: true, ports: [
+      { port: 'COM1', vid: null, pid: null, interface: null, name: '通信ポート (COM1)', problem: 0 },
+      { port: null, vid: '0000', pid: null, interface: null, name: '', problem: null },
+      { port: 'COM5', vid: '303A', pid: '1001', interface: '00', name: 'USB シリアル\r\n デバイス (COM5)', problem: 0 },
+      { port: null, vid: '303A', pid: '1001', interface: '02', name: 'JTAG', problem: 28 },
+    ] })
+    expect(await runWindowsLog(cmd())).toMatchObject({ ok: true })
+    expect(ext.askExtension.mock.calls.map(c => [c[0].type, c[1]])).toEqual([['windows_log_read', WINDOWS_LOG_EXTENSION_TIMEOUT_MS], ['usb_ports', USB_PORTS_TIMEOUT_MS]])
+    expect(sent().text.split('\n').slice(-6)).toEqual([
+      'つながっている機械: 4 台',
+      'COM の付いた行で見てください (COM なしの行は「問題 28」でも正常なことがあります)',
+      'COM5 / 303A:1001 / Interface 00 / 正常 / USB シリアル デバイス (COM5)',
+      'COM なし / 303A:1001 / Interface 02 / 問題 28 / JTAG',
+      'COM なし / 0000:不明 / 状態不明',
+      'COM1 / 正常 / 通信ポート (COM1)',
+    ])
+  })
+
+  it('★ 機械を聞けなくてもログは送り、理由を言葉で書く。拡張の更新は始めない', async () => {
+    const line = async (r: unknown) => {
+      reply({ ok: true, events: [EVENT], truncated: false })
+      ext.askExtension.mockResolvedValueOnce(r)
+      report.sendBugReport.mockClear()
+      expect(await runWindowsLog(cmd())).toMatchObject({ ok: true })
+      return sent().text.split('\n').at(-1)
+    }
+    const failed = (error: string) => line({ kind: 'reply', reply: { ok: false, error } })
+    expect(await failed('unknown')).toBe('つながっている機械: 分かりません (拡張が古い)')
+    expect(await failed('host が古いので使えません。host を更新してください')).toBe('つながっている機械: 分かりません (拡張が古い)')
+    expect(await line({ kind: 'absent' })).toBe('つながっている機械: 分かりません (拡張が見つからない)')
+    expect(await line({ kind: 'timeout' })).toBe('つながっている機械: 分かりません (返事が無い)')
+    expect(await failed('host から答えがありません')).toBe('つながっている機械: 分かりません (返事が無い)')
+    expect(await failed(`一行目\n${'あ'.repeat(5000)}`)).toBe(`つながっている機械: 分かりません (一行目 ${'あ'.repeat(96)})`)
+    expect(ext.startExtensionUpdate).not.toHaveBeenCalled()
+  })
+
+  it('★ 長い名前の機械が 31 台あっても 4000 字を超えない (超えるとログのメールごと届かない)', async () => {
+    reply({ ok: true, events: [], truncated: true })
+    reply({ ok: true, ports: Array.from({ length: 31 }, () => ({ port: 'COM123', vid: '303A', pid: '1001', interface: '00', name: '長'.repeat(300), problem: null })) })
+    await runWindowsLog(cmd())
+    const { text } = sent()
+    expect(text.length).toBeLessThan(3600)
+    expect(text.split('\n').filter(l => l.startsWith('COM123'))).toHaveLength(30)
+    expect(text.split('\n').at(-1)).toBe('ほか 1 台')
   })
 
   it('期間が整数でなければ bad_args (拡張に聞かない)', async () => {

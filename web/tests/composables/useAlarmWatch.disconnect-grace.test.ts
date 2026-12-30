@@ -137,12 +137,13 @@ describe('useAlarmWatch — 切断の猶予', () => {
     app.unmount()
   })
 
-  it('起動直後の「まだ繋がっていない」では始めない (期限も入れず、タイマーも張らない)', async () => {
+  it('起動直後の「まだ繋がっていない」では始めない (期限も入れず、猶予のタイマーも張らない)', async () => {
     const [, app] = withSetup(() => useAlarmWatch())
     await nextTick()
     expect(calls).toEqual([])
     expect(remainingSeconds.value).toBeNull()
-    expect(vi.getTimerCount()).toBe(0)
+    // 残るのは、PC から機械が見えているかを 5 分ごとに聞くタイマーだけ (useAlarmWatch.usb-ports.test.ts)
+    expect(vi.getTimerCount()).toBe(1)
     app.unmount()
   })
 
@@ -179,7 +180,8 @@ describe('useAlarmWatch — 切断の猶予', () => {
     expect(remainingSeconds.value).toBe(1)
     vi.advanceTimersByTime(1000)
     expect(remainingSeconds.value).toBeNull()
-    expect(vi.getTimerCount()).toBe(0)
+    // 残るのは、PC から機械が見えているかを 5 分ごとに聞くタイマーだけ (useAlarmWatch.usb-ports.test.ts)
+    expect(vi.getTimerCount()).toBe(1)
     // 期限が来ても、ここからトークンには何もしない (期限はトークンの側が持っている)
     expect(calls).toEqual([`set(${T0 + 120_000})`])
 
@@ -207,7 +209,8 @@ describe('useAlarmWatch — 切断の猶予', () => {
     vi.setSystemTime(T0 + 500_000)
     vi.advanceTimersToNextTimer()
     expect(remainingSeconds.value).toBeNull()
-    expect(vi.getTimerCount()).toBe(0)
+    // 残るのは、PC から機械が見えているかを 5 分ごとに聞くタイマーだけ (useAlarmWatch.usb-ports.test.ts)
+    expect(vi.getTimerCount()).toBe(1)
     app.unmount()
   })
 

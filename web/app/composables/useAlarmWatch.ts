@@ -1,6 +1,7 @@
 import { isKioskTerminal } from '~/composables/useDeviceToken'
 import { isSerialOtaRunning } from '~/composables/useSerialOta'
 import { playWarning } from '~/utils/chime'
+import { readUsbPorts, usbPortsLine } from '~/utils/usb-ports'
 /**
  * 据置警告デバイス (Atom VoiceS3R / USB) の見張りを、ロールタブに関わらずアプリで 1 本だけ動かす。
  *
@@ -80,6 +81,17 @@ import { playWarning } from '~/utils/chime'
  * 警告 (`useSeatWarning().warning`) は `expired` か鍵の失効のあいだ。画面は `ManagerAlarmBar` の `warning-only`
  * (app.vue が全画面共通で 1 つ置く)、音はここが PC から繰り返し鳴らす (機体は止まっているので頼らない)。
  * 通話中・着信中と、利用者が「音を止める」を押した後は鳴らさない。直れば両方止まり、次の警告ではまた鳴る。
+ *
+ * ## PC から機械が見えているかの記録 (Refs ippoan/alc-app#1324)
+ *
+ * 機械が止まったとき「USB ごと見えなくなった」「見えているが無音」「ドライバの異常」を後から見分けるため、拡張に
+ * つながっている機械を聞いて (`utils/usb-ports`) 診断ログに `[vein] usb_ports reason=…` の 1 行を残す。
+ * - `connected` / `lost`: 席の鍵の機体がつながった・切れたとき。前と同じ文でも残す (「見えているのに無音」の証拠)。
+ *   切れた理由は、直前の `[SERIAL] close port … reason=…` の行で読む
+ * - `retry`: 1 台もつながっていないあいだ `USB_PORTS_RETRY_MS` ごと (一度もつながっていない画面でも)。前に残した文と
+ *   同じなら残さない
+ *
+ * 画面には出さず、聞けなくても `error=…` を残すだけ (ここから拡張の更新は始めさせない)。
  */
 
 /** 警告デバイスが切れてから、運行管理者の鍵のトークンを使えなくするまでの猶予 (ms) */
@@ -103,6 +115,31 @@ export const SEAT_KEY_LAPSED_MS = SEAT_DISCONNECT_GRACE_MS
 const MAX_CHECK_GAP_MS = 60_000
 /** 警告音を鳴らす間隔 (ms) */
 export const SEAT_WARNING_SOUND_INTERVAL_MS = 5000
+
+/** 1 台もつながっていないあいだ、PC から機械が見えているかを聞き直す間隔 (ms) */
+export const USB_PORTS_RETRY_MS = 5 * 60_000
+/** 同じ理由で続けて聞かない間隔 (ms)。つながる・切れるを繰り返す席で、聞きすぎない */
+export const USB_PORTS_MIN_GAP_MS = 60_000
+
+type UsbPortsReason = 'connected' | 'lost' | 'retry'
+/** 理由ごとの、最後に聞いた時刻 */
+const usbPortsAskedAt: Partial<Record<UsbPortsReason, number>> = {}
+/** 最後に残した文 (`error=…` も含む) */
+let lastUsbPortsText: string | null = null
+
+/** PC から機械が見えているかを聞いて 1 行残す。`isStale` = 返事が来たとき、もう残さなくてよいか */
+async function recordUsbPorts(reason: UsbPortsReason, isStale: () => boolean): Promise<void> {
+  // ファームの書き込み中は、切れるのもつながり直すのも正常
+  if (isSerialOtaRunning()) return
+  const now = Date.now()
+  if (now - (usbPortsAskedAt[reason] ?? -Infinity) < USB_PORTS_MIN_GAP_MS) return
+  usbPortsAskedAt[reason] = now
+  const result = await readUsbPorts()
+  const text = result.ok ? usbPortsLine(result.ports) : `error=${result.error}`
+  if (isStale() || (reason === 'retry' && text === lastUsbPortsText)) return
+  lastUsbPortsText = text
+  console.log(`[vein] usb_ports reason=${reason} ${text}`)
+}
 
 /** 警告の理由。`device` = 機体が応答しない・切れた / `network` = 機体は動いているが席の確認が通らない */
 export type SeatWarning = 'device' | 'network'
@@ -266,6 +303,7 @@ export function useAlarmWatch(): void {
     scope.run(() => watch(() => alarm.isConnected.value || vein.isConnected.value, (connected, wasConnected, onCleanup) => {
       if (connected) {
         onCleanup(startSeatCheck())
+        void recordUsbPorts('connected', () => !started)
         // 繋がり直した: 猶予をやめる (期限を外してから取りに行く)
         seat.clearDisconnectDeadline()
         stopCountdown()
@@ -281,12 +319,21 @@ export function useAlarmWatch(): void {
           }, PREFETCH_RETRY_DELAY_MS)
         })
       }
-      else if (wasConnected) {
+      else {
+        let ended = false
+        const timer = setInterval(() => void recordUsbPorts('retry', () => ended), USB_PORTS_RETRY_MS)
+        // つながった・見張りをやめた: 聞いている途中の返事も残さない
+        onCleanup(() => {
+          ended = true
+          clearInterval(timer)
+        })
+        if (!wasConnected) return
         // 繋がっていたものが切れた: 先取りの試し直しをやめ、猶予を始める
         cancelPrefetchRetry()
         const deadlineMs = Date.now() + SEAT_DISCONNECT_GRACE_MS
         seat.setDisconnectDeadline(deadlineMs)
         startCountdown(deadlineMs)
+        void recordUsbPorts('lost', () => !started)
       }
     }, { immediate: true }))
     // VoiceS3R が無い席では Vein Base が警告デバイスを兼ねる (冒頭の「Vein Base を警告デバイスにする席」節)
