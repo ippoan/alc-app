@@ -17,6 +17,7 @@
  */
 import { playChime } from '~/utils/chime'
 import { formatShareTextTime } from '~/utils/it-tenko'
+import { formatFileSize, shareFileStatusText } from '~/utils/share-file'
 import { alcOriginFor, requestShareKey, sendSharePointer } from '~/utils/share-app'
 
 useHead({ title: '画面共有' })
@@ -56,7 +57,7 @@ const GUIDE_STEPS = [
 ] as const
 
 
-const { isSharing, isStarting, error, isPeerConnected, isConnected, isMuted, endedByAdmin, receivedTexts, receivedImages, remoteStream, onPointer, startSharing, stopSharing, toggleMute } = useScreenShare()
+const { isSharing, isStarting, error, isPeerConnected, isConnected, isMuted, endedByAdmin, receivedTexts, receivedImages, remoteStream, onPointer, canSendFile, fileSend, sendFile, startSharing, stopSharing, toggleMute } = useScreenShare()
 
 // 管理者のリモートポインタ → iframe (alc のオリジン) → alc のウィンドウ → 拡張
 const stopPointer = onPointer((pointer) => {
@@ -65,6 +66,15 @@ const stopPointer = onPointer((pointer) => {
   if (frame) sendSharePointer(frame, alcOrigin.value, pointer)
 })
 onBeforeUnmount(stopPointer)
+
+/** 「ファイルを送る」で選んだファイル。同じファイルをもう一度選べるよう、欄は毎回空に戻す */
+const fileInput = ref<HTMLInputElement | null>(null)
+function onPickFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) sendFile(file)
+}
 
 /** この端末のブラウザが画面共有を出せるか (スマホ・タブレットの多くは出せない) */
 const canShare = ref(true)
@@ -161,13 +171,31 @@ const messagesNewestFirst = computed(() => [
           <div
             v-for="(m, i) in messagesNewestFirst"
             :key="m.key"
-            class="rounded-xl px-4 py-3 whitespace-pre-wrap break-words"
+            class="rounded-xl px-4 py-3"
             :class="i === 0 ? 'bg-blue-50 border border-blue-200 text-xl text-gray-900' : 'text-base text-gray-600'"
             :data-testid="m.src ? 'share-image' : 'share-text'"
           >
             <div class="text-xs text-gray-400 mb-1">{{ formatShareTextTime(m.at) }}</div>
             <img v-if="m.src" :src="m.src" alt="システム管理者から届いた画像" class="max-w-full rounded-lg border border-gray-200" :class="i === 0 ? 'max-h-[60vh]' : 'max-h-40'">
-            <template v-else>{{ m.text }}</template>
+            <ShareTextMessage v-else :text="m.text!" />
+          </div>
+        </div>
+
+        <!-- システム管理者へファイルを送る -->
+        <div class="rounded-2xl bg-white border border-gray-200 p-5 space-y-2" data-testid="share-file">
+          <button
+            class="w-full py-3 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-800 font-semibold transition-colors disabled:opacity-50"
+            :disabled="!canSendFile || fileSend?.status === 'sending'"
+            data-testid="share-file-button"
+            @click="fileInput?.click()"
+          >
+            ファイルを送る
+          </button>
+          <input ref="fileInput" type="file" class="hidden" data-testid="share-file-input" @change="onPickFile">
+          <p v-if="!canSendFile" class="text-sm text-gray-500" data-testid="share-file-wait">相手が画面を見始めると送れます。押せないままなら、相手の画面を更新してもらってください</p>
+          <div v-if="fileSend" class="text-gray-700" data-testid="share-file-status">
+            <div class="break-all">{{ fileSend.name }} ({{ formatFileSize(fileSend.size) }})</div>
+            <div class="font-semibold">{{ shareFileStatusText(fileSend) }}</div>
           </div>
         </div>
 

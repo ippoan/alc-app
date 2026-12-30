@@ -1,8 +1,9 @@
 import { PHONE_GUIDE } from '~/utils/phone-share'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import ScreenShareAdminView from '~/components/ScreenShareAdminView.vue'
+import type { ShareFile } from '~/utils/share-file'
 
 // 画面共有を見る部品 (Refs ippoan/alc-app#387)。運行管理者タブと IT点呼 の受け画面が置く。
 // - 視聴を始めた時点で、その部屋だけを着信から外す (markHandled)。setJoined は使わない
@@ -52,6 +53,10 @@ const phoneInfoRef = ref<unknown>(null)
 const mediaConnectedRef = ref(false)
 const peerConnectedRef = ref(false)
 const sendPointerMock = vi.fn((_p: unknown) => true)
+const receivedFilesRef = shallowRef<ShareFile[]>([])
+const isFileStoreFullRef = ref(false)
+const save = vi.hoisted(() => ({ bytes: vi.fn() }))
+vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: save.bytes }))
 // 画像の縮小 (canvas) は差し替える
 const shrink = vi.hoisted(() => ({ fn: vi.fn(async (_b: Blob): Promise<string | null> => 'data:image/jpeg;base64,SMALL') }))
 vi.mock('~/utils/share-image', () => ({ shrinkImage: shrink.fn }))
@@ -74,6 +79,8 @@ mockNuxtImport('useWebRtc', () => (role: string, options?: unknown) => {
     sendImage: sendImageMock,
     sendPointer: sendPointerMock,
     phoneInfo: phoneInfoRef,
+    receivedFiles: receivedFilesRef,
+    isFileStoreFull: isFileStoreFullRef,
     peerDeviceId: peerDeviceIdRef,
     disconnect: disconnectMock,
   }
@@ -124,6 +131,8 @@ beforeEach(() => {
   sysReloadMock.mockImplementation(async () => true)
   remoteStreamRef.value = null
   peerDeviceIdRef.value = null
+  receivedFilesRef.value = []
+  isFileStoreFullRef.value = false
   connectMock.mockImplementation(async () => {})
   reloadRoomsMock.mockImplementation(async () => true)
   // 既定: マイクは断られたことにする (視聴だけで続ける経路)
@@ -596,12 +605,12 @@ describe('ScreenShareAdminView — 相手の画面にメッセージを送る', 
     expect(webRtcOptions).toEqual([{ chat: true }])
     expect(sent(w).exists()).toBe(false)
 
-    await input(w).setValue('  右上の設定を押してください ')
+    await input(w).setValue('  右上の設定を\n押してください ')
     await w.find('form').trigger('submit')
-    expect(sendTextMock).toHaveBeenCalledWith('右上の設定を押してください')
+    expect(sendTextMock).toHaveBeenCalledWith('  右上の設定を\n押してください ')
     expect(sent(w).text()).toContain('09:05')
-    expect(sent(w).text()).toContain('右上の設定を押してください')
-    expect((input(w).element as HTMLInputElement).value).toBe('')
+    expect(sent(w).text()).toContain('右上の設定を\n押してください')
+    expect((input(w).element as HTMLTextAreaElement).value).toBe('')
     w.unmount()
   })
 
@@ -630,6 +639,24 @@ describe('ScreenShareAdminView — 相手の画面にメッセージを送る', 
     sendTextMock.mockImplementation(() => true)
     await w.find('form').trigger('submit')
     expect(w.find('[data-testid="screen-text-error"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('★ 欄は複数行。Enter では送らず Ctrl+Enter で送る。4,000 字を超えたら切らずに送信を止める', async () => {
+    const w = await viewing()
+    expect(input(w).element.tagName).toBe('TEXTAREA')
+    await input(w).setValue('a'.repeat(4001))
+    expect(send(w).attributes('disabled')).toBeDefined()
+    expect(w.find('[data-testid="screen-text-too-long"]').text()).toContain('4,001')
+    await input(w).trigger('keydown', { key: 'Enter', ctrlKey: true })
+    expect(sendTextMock).not.toHaveBeenCalled()
+
+    await input(w).setValue('a'.repeat(4000))
+    expect(w.find('[data-testid="screen-text-too-long"]').exists()).toBe(false)
+    await input(w).trigger('keydown', { key: 'Enter' })
+    expect(sendTextMock).not.toHaveBeenCalled()
+    await input(w).trigger('keydown', { key: 'Enter', ctrlKey: true })
+    expect(sendTextMock).toHaveBeenCalledWith('a'.repeat(4000))
     w.unmount()
   })
 
@@ -982,6 +1009,46 @@ describe('ScreenShareAdminView — リモートポインタ', () => {
     await video.trigger('click', { clientX: 320, clientY: 240 })
     await click(stopButton(w), w)
     expect(sendPointerMock).toHaveBeenLastCalledWith({ t: 'hide' })
+    w.unmount()
+  })
+})
+
+// 共有している側から届いたファイル
+describe('ScreenShareAdminView — 届いたファイル', () => {
+  const box = (w: Wrapper) => w.find('[data-testid="screen-files"]')
+  const files: ShareFile[] = [
+    { name: 'log.txt', bytes: new Uint8Array(2048), at: new Date(2026, 11, 10, 9, 5).getTime() },
+    { name: 'b.html', bytes: new Uint8Array([1]), at: 0 },
+  ]
+
+  it('★ 名前と大きさを並べ、「保存」を押したときだけ、型を決めつけずに保存する', async () => {
+    sysRoomsRef.value = ['screen-sys-a']
+    const w = await mountView({ target: 'sysadmin' })
+    await click(rooms(w)[0]!, w)
+    expect(box(w).exists()).toBe(false)
+    receivedFilesRef.value = files
+    await w.vm.$nextTick()
+    const rows = w.findAll('[data-testid="screen-file"]')
+    expect(rows).toHaveLength(2)
+    for (const part of ['09:05', 'log.txt', '2.0 KB']) expect(rows[0]!.text()).toContain(part)
+    expect(save.bytes).not.toHaveBeenCalled()
+    await rows[1]!.find('[data-testid="screen-file-save"]').trigger('click')
+    expect(save.bytes).toHaveBeenCalledTimes(1)
+    expect(save.bytes).toHaveBeenCalledWith(files[1]!.bytes, 'b.html', 'bin')
+    expect(w.find('[data-testid="screen-files-full"]').exists()).toBe(false)
+    isFileStoreFullRef.value = true
+    await w.vm.$nextTick()
+    expect(w.find('[data-testid="screen-files-full"]').text()).toContain('これ以上は受け取れません')
+    w.unmount()
+  })
+
+  it('★ 運行管理者向けには出さない', async () => {
+    activeRoomsRef.value = ['screen-a']
+    receivedFilesRef.value = files
+    const w = await mountView()
+    await click(rooms(w)[0]!, w)
+    expect(stopButton(w).exists()).toBe(true)
+    expect(box(w).exists()).toBe(false)
     w.unmount()
   })
 })

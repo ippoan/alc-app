@@ -156,6 +156,10 @@ export function useScreenShare() {
     /** 文字の口が開いているか (開いたら携帯のボタンを知らせる。`PhoneShare`) */
     isChatOpen: webRtc.isChatOpen,
     sendPhoneInfo: webRtc.sendPhoneInfo,
+    /** システム管理者へファイルを送れるか・送っている様子・送る (`utils/share-file.ts`。運行管理者向けでは送れない) */
+    canSendFile: webRtc.canSendFile,
+    fileSend: webRtc.fileSend,
+    sendFile: webRtc.sendFile,
     startSharing,
     stopSharing,
     toggleMute,

@@ -257,6 +257,10 @@ path = "app/utils/remote-pointer.ts"
 branches = true
 
 [[files]]
+path = "app/utils/share-file.ts"
+branches = true
+
+[[files]]
 path = "app/utils/share-app.ts"
 branches = true
 

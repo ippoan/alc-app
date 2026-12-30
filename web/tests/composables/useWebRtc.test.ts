@@ -742,8 +742,8 @@ describe('useWebRtc', () => {
       ch.onopen()
       expect(rtc.isChatOpen.value).toBe(true)
       expect(rtc.sendText('   ')).toBe(false)
-      expect(rtc.sendText('  設定を押してください ')).toBe(true)
-      expect(ch.send).toHaveBeenCalledWith(JSON.stringify({ type: 'text', text: '設定を押してください' }))
+      expect(rtc.sendText('  設定を押し\nてください ')).toBe(true)
+      expect(ch.send).toHaveBeenCalledWith(JSON.stringify({ type: 'text', text: '  設定を押し\nてください ' }))
 
       ch.onclose()
       expect(rtc.isChatOpen.value).toBe(false)
@@ -965,6 +965,154 @@ describe('useWebRtc', () => {
       expect(got).toHaveLength(1)
     })
 
+  })
+
+  // 見せる側 (device) からシステム管理者 (admin) へファイルを渡す口 (`utils/share-file.ts`)
+  describe('画面共有のファイルの口 (file)', () => {
+    const SYS = 'screen-sys-a'
+    const file = (size = 3, name = 'log.txt') => ({ name, size, arrayBuffer: async () => new ArrayBuffer(size) }) as unknown as File
+    const signal = (message: Record<string, unknown>) => getWs().onmessage?.({ data: JSON.stringify(message) })
+    const fileChannelOf = (pc: MockRTCPeerConnection) => pc.chatChannels.find(c => c.label === 'file') as any
+
+    /** 見る側が作って見せる側に届いたチャネル */
+    function arrived(readyState = 'open', label = 'file') {
+      return { label, readyState, bufferedAmount: 0, send: vi.fn(), onopen: null as any, onclose: null as any, onerror: null as any, onmessage: null as any }
+    }
+    async function sharing(room = SYS) {
+      const rtc = useWebRtc('device', { chat: true })
+      await rtc.connect('wss://sig.example.com', room, 'room', 'key')
+      const arrive = (ch = arrived()) => {
+        (getPc() as any).ondatachannel({ channel: ch })
+        return ch
+      }
+      return { rtc, arrive }
+    }
+    async function viewing(room = SYS) {
+      const rtc = useWebRtc('admin', { chat: true })
+      await rtc.connect('wss://sig.example.com', room, 'room', 'key')
+      return rtc
+    }
+    function receive(ch: any, id: number, size = 2) {
+      ch.onmessage({ data: JSON.stringify({ type: 'start', id, name: `${id}.txt`, size }) })
+      ch.onmessage({ data: new ArrayBuffer(size) })
+      ch.onmessage({ data: JSON.stringify({ type: 'end', id }) })
+    }
+
+    it('★ システム管理者向けの部屋の見る側だけが、negotiated でない口を作る', async () => {
+      await viewing()
+      expect(getPc().createDataChannel).toHaveBeenCalledWith('file')
+      await sharing()
+      expect(fileChannelOf(getPc())).toBeUndefined()
+      // 運行管理者向けの画面共有・電話 (chat を使う)・点呼の通話
+      for (const room of ['screen-a', 'phone-1', 'session-1']) {
+        await viewing(room)
+        expect(fileChannelOf(getPc())).toBeUndefined()
+      }
+    })
+
+    it('★ 運行管理者向けの部屋では、口が届いても受けない。別の名前の口でも送れるようにしない', async () => {
+      const manager = await sharing('screen-a')
+      manager.arrive()
+      expect(manager.rtc.canSendFile.value).toBe(false)
+      const sys = await sharing()
+      sys.arrive(arrived('open', 'other'))
+      expect(sys.rtc.canSendFile.value).toBe(false)
+    })
+
+    it('★ 対応していない相手 (chat は開いたが file が届かない) には送れない', async () => {
+      const { rtc } = await sharing()
+      getPc().chatChannels[0]!.onopen()
+      expect(rtc.isChatOpen.value).toBe(true)
+      expect(rtc.canSendFile.value).toBe(false)
+      rtc.sendFile(file())
+      expect(rtc.fileSend.value).toEqual({ name: 'log.txt', size: 3, percent: 0, status: 'failed' })
+    })
+
+    it('★ 口が届いたら送れ、相手の返事で「届いた」になる。送っている間の 2 つ目・大きすぎるものは送らない', async () => {
+      const { rtc, arrive } = await sharing()
+      const ch = arrive(arrived('connecting'))
+      expect(rtc.canSendFile.value).toBe(false)
+      ch.onopen()
+      expect(rtc.canSendFile.value).toBe(true)
+      rtc.sendFile(file(11 * 1024 * 1024, 'big.zip'))
+      expect(rtc.fileSend.value!.status).toBe('too-large')
+      expect(ch.send).not.toHaveBeenCalled()
+
+      rtc.sendFile(file())
+      rtc.sendFile(file(3, 'second.txt'))
+      await flushPromises()
+      expect(ch.send).toHaveBeenCalledTimes(3)
+      expect(rtc.fileSend.value).toMatchObject({ name: 'log.txt', status: 'sending' })
+      ch.onmessage({ data: JSON.stringify({ type: 'done', id: 1, ok: true }) })
+      expect(rtc.fileSend.value!.status).toBe('done')
+      rtc.disconnect()
+      expect(rtc.fileSend.value).toBeNull()
+    })
+
+    it.each<[string, (ch: ReturnType<typeof arrived>) => void]>([
+      ['相手が抜けた', () => signal({ type: 'peer_left' })],
+      ['接続が切れた', () => {
+        getPc().connectionState = 'disconnected'
+        getPc().onconnectionstatechange()
+      }],
+      ['口が閉じた', ch => ch.onclose()],
+      ['口の異常', ch => ch.onerror()],
+      ['つなぎ直し', () => {
+        getPc().remoteDescription = { sdp: 'x' }
+        signal({ type: 'peer_joined', role: 'admin' })
+      }],
+    ])('★ 送っている途中に%sら失敗にして、送れなくする', async (_name, cut) => {
+      const { rtc, arrive } = await sharing()
+      const ch = arrive()
+      rtc.sendFile(file())
+      await flushPromises()
+      cut(ch)
+      expect(rtc.fileSend.value!.status).toBe('failed')
+      expect(rtc.canSendFile.value).toBe(false)
+      // つなぎ直した相手の口が届けば、また送れる。前の口の出来事は効かない
+      arrive()
+      ch.onclose()
+      ch.onopen()
+      expect(rtc.canSendFile.value).toBe(true)
+      rtc.disconnect()
+    })
+
+    it('前の口が後から開いても、送れるようにはしない', async () => {
+      const { rtc, arrive } = await sharing()
+      const old = arrive(arrived('connecting'))
+      signal({ type: 'peer_left' })
+      old.onopen()
+      expect(rtc.canSendFile.value).toBe(false)
+    })
+
+    it('★ 見る側は届いたファイルをつなぎ直しでは残し、視聴をやめたら消す。途中のものは捨てる', async () => {
+      const rtc = await viewing()
+      const first = fileChannelOf(getPc())
+      receive(first, 1)
+      expect(rtc.receivedFiles.value.map(f => f.name)).toEqual(['1.txt'])
+      first.onmessage({ data: JSON.stringify({ type: 'start', id: 2, name: 'half', size: 9 }) })
+
+      getPc().remoteDescription = { sdp: 'v=0\na=fingerprint:A' }
+      signal({ type: 'sdp_offer', sdp: 'v=0\na=fingerprint:B' })
+      await flushPromises()
+      expect(first.send).toHaveBeenLastCalledWith(JSON.stringify({ type: 'done', id: 2, ok: false }))
+      expect(first.onmessage).toBeNull()
+      const second = fileChannelOf(getPc())
+      expect(second).not.toBe(first)
+      receive(second, 1)
+      expect(rtc.receivedFiles.value).toHaveLength(2)
+
+      second.onmessage({ data: JSON.stringify({ type: 'start', id: 3, name: 'half', size: 9 }) })
+      second.onclose()
+      expect(second.send).toHaveBeenLastCalledWith(JSON.stringify({ type: 'done', id: 3, ok: false }))
+
+      for (let i = 0; i < 20; i++) receive(second, 10 + i, 0)
+      expect(rtc.receivedFiles.value).toHaveLength(20)
+      expect(rtc.isFileStoreFull.value).toBe(true)
+      rtc.disconnect()
+      expect(rtc.receivedFiles.value).toEqual([])
+      expect(rtc.isFileStoreFull.value).toBe(false)
+    })
   })
 
   describe('ptz の caps を hello で求める (Refs ippoan/alc-app#824)', () => {

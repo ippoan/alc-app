@@ -5,6 +5,9 @@ import { fetchCamIceServers } from '~/utils/cam-ice-servers'
 import { SYSADMIN_SCREEN_SHARE_ROOM_PREFIX } from '~/utils/it-tenko'
 import { isPhoneShareInfo, isRemotePointer, type PhoneShareInfo, type RemotePointer } from '~/utils/remote-pointer'
 import {
+  createShareFileReceiver, createShareFileSender, SHARE_FILE_MAX_BYTES, type ShareFile, type ShareFileSend,
+} from '~/utils/share-file'
+import {
   DEV_SIGNALING_TOKEN_UNAVAILABLE_MESSAGE,
   devSignalingToken,
   isDevDevice,
@@ -45,7 +48,8 @@ export interface UseWebRtcOptions {
   /**
    * 画面共有の文字の口 (データチャネル `chat`) を作る。見る側 (admin) が打った文字を、共有している側 (device) に出す。
    * **両端で `negotiated` (id 固定) で作る** — ondatachannel を待たないので、どちらが先に作っても同じ口になり、
-   * signaling は何も中継しない。片方しか作らない (古い版の相手) と口は開かず、送れないだけ
+   * signaling は何も中継しない。**片方しか作っていなくても口は開く** (相手とつながれば open になる) ので、
+   * open は相手が受け取れる印にはならない。作っていない相手に送った分は黙って捨てられる
    */
   chat?: boolean
 }
@@ -127,6 +131,23 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   const phoneInfo = shallowRef<PhoneShareInfo | null>(null)
   /** 相手から届いたリモートポインタを受ける関数 (最大 30Hz で来るので ref に溜めない) */
   const pointerListeners = new Set<(p: RemotePointer) => void>()
+
+  /**
+   * 画面共有のファイルの口 (`utils/share-file.ts`)。システム管理者向けの部屋だけ。**見る側 (admin) だけが
+   * negotiated でないチャネル `file` を作り、見せる側 (device) は `ondatachannel` で受け取る** —
+   * 届いたこと自体が、相手がファイルを受け取れる版である証拠になる (`chat` の open では分からない)
+   */
+  let shareFileRoom = false
+  let fileSender: ReturnType<typeof createShareFileSender> | null = null
+  let fileReceiver: ReturnType<typeof createShareFileReceiver> | null = null
+  /** 見せる側: いまファイルを送れるか (見る側の口が届いて、切れていない) */
+  const canSendFile = ref(false)
+  /** 見せる側: 送っている (最後に送った) ファイルの様子。切断で null */
+  const fileSend = shallowRef<ShareFileSend | null>(null)
+  /** 見る側: 受け終わったファイル (古い順)。つなぎ直しでは残し、切断で空にする */
+  const receivedFiles = shallowRef<ShareFile[]>([])
+  /** 見る側: ためる上限に当たって、ファイルを断った */
+  const isFileStoreFull = ref(false)
 
   /** 相手が signaling の部屋に居るか (P2P が切れても、部屋に居る間は true) */
   let peerPresent = false
@@ -306,10 +327,9 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     return true
   }
 
-  /** 画面共有の文字を相手へ送る。口が開いていない・空文字なら送らずに false */
+  /** 画面共有の文字を、改行と前後の空白もそのまま相手へ送る。口が開いていない・空白だけなら送らずに false */
   function sendText(text: string): boolean {
-    const t = text.trim()
-    return !!t && sendChat({ type: 'text', text: t })
+    return !!text.trim() && sendChat({ type: 'text', text })
   }
 
   /** 画像 (data URL。縮めたもの) を相手へ送る。画像でない・大きすぎる・口が開いていなければ false */
@@ -334,6 +354,46 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
   }
 
 
+  /** ファイルの転送を失敗にする。切れた・つなぎ直す・相手が居なくなった、のどこからでも呼ぶ */
+  function failFileTransfer() {
+    canSendFile.value = false
+    fileSender?.stop()
+    fileSender = null
+    fileReceiver?.abort()
+  }
+
+  /** 見る側: ファイルを受ける口を作る */
+  function openFileChannel(conn: RTCPeerConnection) {
+    const ch = conn.createDataChannel('file')
+    const receiver = createShareFileReceiver(ch, {
+      stored: () => receivedFiles.value,
+      onFile: (file) => { receivedFiles.value = [...receivedFiles.value, file] },
+      onFull: () => { isFileStoreFull.value = true },
+    })
+    fileReceiver = receiver
+    ch.onclose = ch.onerror = () => receiver.abort()
+  }
+
+  /** 見せる側: 見る側が作った口が届いた */
+  function acceptFileChannel(ch: RTCDataChannel) {
+    failFileTransfer()
+    const sender = createShareFileSender(ch, (send) => { fileSend.value = send })
+    fileSender = sender
+    const ready = () => { if (fileSender === sender) canSendFile.value = true }
+    ch.onopen = ready
+    ch.onclose = ch.onerror = () => { if (fileSender === sender) failFileTransfer() }
+    if (ch.readyState === 'open') ready()
+  }
+
+  /** 見せる側: ファイルを 1 つ送る。様子は `fileSend` に出る */
+  function sendFile(file: File) {
+    if (fileSend.value?.status === 'sending') return
+    const refuse = (status: ShareFileSend['status']) => { fileSend.value = { name: file.name, size: file.size, percent: 0, status } }
+    if (file.size > SHARE_FILE_MAX_BYTES) return refuse('too-large')
+    if (!fileSender || !canSendFile.value) return refuse('failed')
+    void fileSender.send(file)
+  }
+
   /** 見る側 (cam-room・システム管理者向けの画面共有) が signaling から受け取った TURN の中継。作り直しでも使う */
   let extraIceServers: RTCIceServer[] = []
 
@@ -344,6 +404,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
       : rtcConfig)
 
     if (options.chat) openChatChannel(pc)
+    if (shareFileRoom && role === 'admin') openFileChannel(pc)
 
     pc.onicecandidate = (event) => {
       log('onicecandidate:', event.candidate ? event.candidate.candidate : '(gathering complete)')
@@ -379,6 +440,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     pc.ondatachannel = (event) => {
       log('ondatachannel:', event.channel.label)
       if (event.channel.label === 'ptz') ptzChannel.value = event.channel
+      if (event.channel.label === 'file' && shareFileRoom && role === 'device') acceptFileChannel(event.channel)
     }
 
     pc.onconnectionstatechange = () => {
@@ -395,6 +457,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
         remoteStream.value = null
         ptzChannel.value = null
         camAudioSender.value = null
+        failFileTransfer()
         stopStatsLogging()
         scheduleRebuild()
       }
@@ -419,6 +482,8 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
    */
   function rebuildPeer() {
     log('rebuildPeer')
+    failFileTransfer()
+    fileReceiver?.close()
     pc?.close()
     chatChannel.value = null
     isChatOpen.value = false
@@ -551,6 +616,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
         peerDeviceId.value = null
         ptzChannel.value = null
         camAudioSender.value = null
+        failFileTransfer()
         break
       case 'error':
         log('server error:', data.message)
@@ -624,7 +690,8 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     // 拠点カメラ・システム管理者向けの画面共有を見る側は、直接つながらない回線でも届くよう TURN の中継を受け取ってから
     // PeerConnection を作る (受け取れなければ STUN だけ。cf-alc-signaling の turn.ts)
     let relays: RTCIceServer[] = []
-    if ((path === 'cam-room' || roomId.startsWith(SYSADMIN_SCREEN_SHARE_ROOM_PREFIX)) && role === 'admin' && token) {
+    const isSysadminShare = path === 'room' && roomId.startsWith(SYSADMIN_SCREEN_SHARE_ROOM_PREFIX)
+    if ((path === 'cam-room' || isSysadminShare) && role === 'admin' && token) {
       relays = await fetchCamIceServers(signalingUrl, roomId, token, path)
       log(`${path} ice servers: TURN`, relays.length ? 'あり' : 'なし')
       if (generation !== connectGeneration) return
@@ -634,6 +701,7 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     extraIceServers = relays
 
     camRoom = path === 'cam-room'
+    shareFileRoom = isSysadminShare
     waitForGatheringBeforeAnswer = camRoom
     capsWaiting.value = camRoom
     createPeerConnection()
@@ -735,6 +803,12 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
       clearTimeout(rebuildTimer)
       rebuildTimer = null
     }
+    failFileTransfer()
+    fileReceiver?.close()
+    fileReceiver = null
+    fileSend.value = null
+    receivedFiles.value = []
+    isFileStoreFull.value = false
     stopStatsLogging()
     if (pingTimer) {
       clearInterval(pingTimer)
@@ -782,6 +856,12 @@ export function useWebRtc(role: 'device' | 'admin', options: UseWebRtcOptions = 
     receivedImages: readonly(receivedImages),
     sendText,
     sendImage,
+    canSendFile: readonly(canSendFile),
+    fileSend: computed(() => fileSend.value),
+    sendFile,
+    // readonly() は中身 (Uint8Array) まで Proxy にして保存できなくなるので computed にする
+    receivedFiles: computed(() => receivedFiles.value),
+    isFileStoreFull: readonly(isFileStoreFull),
     phoneInfo: computed(() => phoneInfo.value),
     sendPhoneInfo,
     sendPointer,

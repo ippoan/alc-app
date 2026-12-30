@@ -10,6 +10,7 @@
  */
 import { playChime } from '~/utils/chime'
 import { formatShareTextTime } from '~/utils/it-tenko'
+import { formatFileSize, shareFileStatusText } from '~/utils/share-file'
 import { forwardSharePointer, getShareKey } from '~/composables/useShareKeyResponder'
 import type { ScreenShareTarget } from '~/utils/it-tenko'
 
@@ -19,7 +20,7 @@ const toSysadmin = props.to === 'sysadmin'
 const config = useRuntimeConfig()
 const signalingUrl = config.public.signalingUrl as string
 
-const { isSharing, roomId, error, isPeerConnected, isConnected, isMuted, endedByAdmin, remoteStream, receivedTexts, receivedImages, onPointer, startSharing, stopSharing, toggleMute } = useScreenShare()
+const { isSharing, roomId, error, isPeerConnected, isConnected, isMuted, endedByAdmin, remoteStream, receivedTexts, receivedImages, onPointer, canSendFile, fileSend, sendFile, startSharing, stopSharing, toggleMute } = useScreenShare()
 
 /** システム管理者向けで、端末の鍵を取っている途中 */
 const isFetchingKey = ref(false)
@@ -59,6 +60,15 @@ if (toSysadmin) onBeforeUnmount(onPointer(forwardSharePointer))
 watch(() => receivedTexts.value.length + receivedImages.value.length, (now, before) => {
   if (now > before) playChime()
 })
+
+/** 「ファイルを送る」で選んだファイル。同じファイルをもう一度選べるよう、欄は毎回空に戻す */
+const fileInput = ref<HTMLInputElement | null>(null)
+function onPickFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) sendFile(file)
+}
 
 // 画面共有の最中は、端末 (CoreS3) の更新を始めさせない (Refs ippoan/alc-app#425)。
 // `useScreenShare()` は呼ぶごとに別の状態を持つので、持ち主のここで申告する
@@ -109,8 +119,9 @@ const statusLabel = computed(() => {
       <!-- 管理者から届いた文字 (新しいものが下) -->
       <div v-if="receivedTexts.length + receivedImages.length > 0" class="mx-3 mb-2 max-h-40 overflow-y-auto rounded-lg bg-blue-50 border border-blue-200 px-2 py-1.5 space-y-1" data-testid="screen-share-received-texts">
         <div class="text-[10px] font-semibold text-blue-700">管理者からのメッセージ</div>
-        <div v-for="(m, i) in receivedTexts" :key="i" class="text-sm text-gray-800 whitespace-pre-wrap break-words">
-          <span class="text-[10px] text-gray-400 mr-1">{{ formatShareTextTime(m.at) }}</span>{{ m.text }}
+        <div v-for="(m, i) in receivedTexts" :key="i" class="text-sm text-gray-800">
+          <div class="text-[10px] text-gray-400">{{ formatShareTextTime(m.at) }}</div>
+          <ShareTextMessage :text="m.text" />
         </div>
         <img
           v-for="(m, i) in receivedImages"
@@ -124,6 +135,24 @@ const statusLabel = computed(() => {
 
       <!-- エラー -->
       <div v-if="error" class="px-3 pb-2 text-xs text-red-600 text-center">{{ error }}</div>
+
+      <!-- システム管理者へファイルを送る -->
+      <div v-if="toSysadmin" class="px-3 pb-1 space-y-1 text-xs" data-testid="screen-share-file">
+        <button
+          class="w-full py-1.5 font-semibold rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-800 transition-colors disabled:opacity-50"
+          :disabled="!canSendFile || fileSend?.status === 'sending'"
+          data-testid="screen-share-file-button"
+          @click="fileInput?.click()"
+        >
+          ファイルを送る
+        </button>
+        <input ref="fileInput" type="file" class="hidden" data-testid="screen-share-file-input" @change="onPickFile">
+        <p v-if="!canSendFile" class="text-gray-500" data-testid="screen-share-file-wait">相手が画面を見始めると送れます。押せないままなら、相手の画面を更新してもらってください</p>
+        <div v-if="fileSend" class="text-gray-700" data-testid="screen-share-file-status">
+          <div class="break-all">{{ fileSend.name }} ({{ formatFileSize(fileSend.size) }})</div>
+          <div class="font-semibold">{{ shareFileStatusText(fileSend) }}</div>
+        </div>
+      </div>
 
       <!-- マイクミュート -->
       <div class="px-3 pb-1">
