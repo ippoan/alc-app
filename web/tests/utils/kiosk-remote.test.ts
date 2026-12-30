@@ -26,8 +26,7 @@ const printSend = vi.hoisted(() => ({ attempt: vi.fn() }))
 vi.mock('~/utils/print-send', () => ({ attemptPrintDoc: printSend.attempt }))
 const ext = vi.hoisted(() => ({ ask: vi.fn() }))
 vi.mock('~/utils/alc-cam-extension', () => ({ askExtension: ext.ask }))
-const winLog = vi.hoisted(() => ({ run: vi.fn() }))
-vi.mock('~/utils/windows-log', () => ({ runWindowsLog: winLog.run }))
+const winLog = { run: vi.fn() }
 const db = vi.hoisted(() => ({ load: vi.fn(), remove: vi.fn(async (_employeeId: string) => {}) }))
 vi.mock('~/utils/vein-db', () => ({ loadVeinModuleEntries: db.load, deleteVeinModuleEntry: db.remove }))
 const add = vi.hoisted(() => ({ fn: vi.fn() }))
@@ -500,6 +499,7 @@ describe('respondToKioskCommand', () => {
     pageUpdate: vi.fn((_dry: boolean): AppUpdateApplyNowResult => 'no_update'),
     checkUpdate: vi.fn(async () => false),
     reload: vi.fn(),
+    windowsLog: winLog.run,
     ...over,
   })
 

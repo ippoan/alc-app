@@ -42,6 +42,7 @@ import { startVeinTendRunner, VEIN_TEND_IDLE_MS } from '~/utils/vein-tend-queue'
 import { syncVeinModule } from '~/utils/vein-module'
 import { VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
 import { kioskDeviceIdFromJwt, respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
+import { runWindowsLog } from '~/utils/windows-log'
 
 const props = defineProps<{
   /** いまのタブがデモか。デモの間は合図を受けても報告しない */
@@ -67,6 +68,7 @@ function onKioskCommand(data: unknown): void {
     pageUpdate: $appUpdate.applyNow,
     checkUpdate: $appUpdate.checkForUpdate,
     reload: $appUpdate.reloadNow,
+    windowsLog: runWindowsLog,
     report: (id, payload) => reportKioskCommandResult(id, payload),
   })
 }

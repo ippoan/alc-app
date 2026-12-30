@@ -52,7 +52,8 @@ import { holdReloadWhile, isForceReloadRefused, useKioskScreen } from '~/composa
 import type { AppUpdateApplyNowResult } from '~/utils/app-update-gate'
 import { LEGACY_ALC_READ_OP } from '~/utils/legacy-alc'
 import { logoutSeatManager, storedSeatManagerId } from '~/utils/seat-manager-logout'
-import { runWindowsLog } from '~/utils/windows-log'
+// 型だけ。実物を import すると、報告メールの鍵 (useShareKeyResponder) から端末の鍵 (useDeviceToken) へ戻る import の輪ができる
+import type { runWindowsLog } from '~/utils/windows-log'
 import { isOwnLegacyAlcRequest } from '~/utils/legacy-alc-request'
 import { answerLegacyAlcRead, hasLegacyAlcDir, type LegacyAlcDirs } from '~/utils/legacy-alc-source'
 
@@ -545,6 +546,8 @@ export async function respondToKioskCommand(data: unknown, deps: {
   pageUpdate: (dry: boolean) => AppUpdateApplyNowResult
   /** 新しい版をその場で見に行き、waiting になるのを待つ (`$appUpdate.checkForUpdate`)。`page_update` で新しい版がまだ無いときに使う */
   checkUpdate: () => Promise<boolean>
+  /** この PC の Windows のログを報告メールで送る (`utils/windows-log` の `runWindowsLog`)。`windows_log` で使う */
+  windowsLog: typeof runWindowsLog
   /** 画面を F5 と同じく開き直す (`$appUpdate.reloadNow`)。`page_reload` で使う */
   reload: () => void
   /** この PC の旧アルコール検知機のフォルダ (未設定は空)。運行管理者席だけが渡す */
@@ -656,7 +659,7 @@ export async function respondToKioskCommand(data: unknown, deps: {
     return
   }
   if (cmd.op === KIOSK_WINDOWS_LOG_OP) {
-    await reply(async () => ({ ...await runWindowsLog(cmd) }))
+    await reply(async () => ({ ...await deps.windowsLog(cmd) }))
     return
   }
   await reply(() => runKioskCommand(cmd, {

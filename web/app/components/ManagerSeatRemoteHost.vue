@@ -27,6 +27,7 @@ import { reportVeinFleetTable } from '~/utils/vein-fleet-report'
 import { LEGACY_ALC_READ_OP } from '~/utils/legacy-alc'
 import { hasLegacyAlcDir, useLegacyAlcDirs } from '~/utils/legacy-alc-source'
 import { kioskDeviceIdFromJwt, respondToKioskCommand, VEIN_FIRMWARE_TARGET } from '~/utils/kiosk-remote'
+import { runWindowsLog } from '~/utils/windows-log'
 
 const props = defineProps<{
   /** 運行管理者・点呼受付の役割を開いているか。偽の間は旧検知機の合図だけを受ける */
@@ -75,6 +76,7 @@ const seatWatch = useTimecardWatch({
       pageUpdate: $appUpdate.applyNow,
       checkUpdate: $appUpdate.checkForUpdate,
       reload: $appUpdate.reloadNow,
+      windowsLog: runWindowsLog,
       legacyAlcDirs: () => legacyAlcDirs.value,
       report: (id, payload) => reportKioskCommandResult(id, payload, 'manager-device'),
     })
