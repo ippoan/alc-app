@@ -4,6 +4,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, type FaceEvent } from '~/utils/api'
 import { openIdb } from '~/utils/idb'
 import { reportFaceEvent } from '~/utils/face-event'
+import { clearDevDeviceMark, noteDeviceToken } from '~/utils/token-selection'
 import { KEEP_DAYS, MAX_KEPT, clearKeptSeatMatches, resendKeptSeatMatches, sendOrKeepSeatMatch, startSeatMatchResend } from '~/utils/face-event-outbox'
 
 /** 運行管理者席の通った顔認証を溜めて後から送る (Refs ippoan/alc-app#1324)。社員・写真はすべて合成値 */
@@ -14,9 +15,14 @@ vi.mock('~/utils/api', async importOriginal => ({
   ...api,
 }))
 
-const getManagerJwt = vi.fn(async (): Promise<string | null> => 'jwt')
+const jwt = (claims: object) => `h.${btoa(JSON.stringify(claims))}.s`
+/** 席の鍵 (テナント a) */
+const SEAT_JWT = jwt({ sub: 'seat', tenant_id: 'tenant-a' })
+const getManagerJwt = vi.fn(async (): Promise<string | null> => SEAT_JWT)
+/** 管理者のログイン (既定は無し) */
+let adminToken: string | null = null
 const managerJwtRecoveredCount = ref(0)
-const seat = { getManagerJwt, managerJwtRecoveredCount }
+const seat = { getManagerJwt, managerJwtRecoveredCount, getAdminToken: () => adminToken }
 
 const PHOTO_URL = 'https://example.test/face/1.jpg'
 const http = (status: number) => Object.assign(new Error(`API エラー (${status}): 本文`), { status })
@@ -28,7 +34,7 @@ async function settle() {
 }
 
 /** 溜まっている中身 (古い順) */
-async function kept(): Promise<{ id: number, event: FaceEvent, photo: unknown }[]> {
+async function kept(): Promise<{ id: number, event: FaceEvent, photo: unknown, tenant: string | null }[]> {
   const db = await openIdb('alc-face-event-outbox', 1, d => d.createObjectStore('events', { keyPath: 'id', autoIncrement: true }))
   try {
     return await new Promise((resolve) => {
@@ -72,7 +78,11 @@ beforeEach(() => {
   globalThis.indexedDB = new IDBFactory()
   api.postFaceEvent.mockReset().mockResolvedValue(undefined)
   api.uploadFacePhoto.mockReset().mockResolvedValue(PHOTO_URL)
-  getManagerJwt.mockReset().mockResolvedValue('jwt')
+  getManagerJwt.mockReset().mockResolvedValue(SEAT_JWT)
+  adminToken = null
+  localStorage.clear()
+  // 前に席の鍵が取れたときに覚えたテナント
+  localStorage.setItem('alc_seat_tenant_id', 'tenant-a')
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   scope = effectScope()
   lockedElsewhere = false
@@ -208,7 +218,7 @@ describe('送り直し', () => {
     expect(api.postFaceEvent).not.toHaveBeenCalled()
     expect(await keptIds()).toEqual(['a'])
 
-    getManagerJwt.mockResolvedValue('jwt')
+    getManagerJwt.mockResolvedValue(SEAT_JWT)
     managerJwtRecoveredCount.value++
     await nextTick()
     await settle()
@@ -330,5 +340,111 @@ describe('置き場', () => {
     expect(api.uploadFacePhoto).toHaveBeenCalledTimes(1)
     expect(api.postFaceEvent).not.toHaveBeenCalled()
     expect(await kept()).toEqual([])
+  })
+})
+
+describe('テナント (会社)', () => {
+  const ADMIN_A = jwt({ sub: 'admin', tenant_id: 'tenant-a' })
+  const ADMIN_B = jwt({ sub: 'admin', org: 'tenant-b' })
+  const photo = new Blob(['x'])
+
+  afterEach(() => clearDevDeviceMark('manager-device'))
+
+  it('★ 席の鍵が切れている間に溜めた記録には、最後に取れた席の鍵のテナントが付く', async () => {
+    localStorage.clear()
+    await openPage()
+    // 鍵が取れている間に 1 回送れて、テナントを覚える
+    await sendOrKeepSeatMatch(seatMatch('a'))
+    getManagerJwt.mockResolvedValue(null)
+    await keepOne(seatMatch('b'))
+    expect((await kept())[0]).toMatchObject({ tenant: 'tenant-a', event: { employee_id: 'b' } })
+  })
+
+  it('★ 席の鍵が戻った合図でも、テナントを覚える', async () => {
+    localStorage.clear()
+    await openPage()
+    managerJwtRecoveredCount.value++
+    await nextTick()
+    await settle()
+    getManagerJwt.mockResolvedValue(null)
+    await keepOne(seatMatch('a'))
+    expect((await kept())[0]!.tenant).toBe('tenant-a')
+  })
+
+  it('★ 別の会社の管理者がログインしている間は写真も記録も送らずに残し、同じ会社の鍵に戻ったら送る', async () => {
+    await keepOne(seatMatch('a'), photo)
+    adminToken = ADMIN_B
+    await openPage()
+    expect(api.uploadFacePhoto).not.toHaveBeenCalled()
+    expect(api.postFaceEvent).not.toHaveBeenCalled()
+    expect(await keptIds()).toEqual(['a'])
+    expect(warn).toHaveBeenLastCalledWith(expect.stringContaining('[face-event] 席のテナントと送る鍵のテナントが違うので残します'))
+
+    adminToken = null
+    await resendKeptSeatMatches()
+    expect(sentIds()).toEqual(['a'])
+    expect(await kept()).toEqual([])
+  })
+
+  it('★ 同じ会社の管理者がログインしていれば送る', async () => {
+    await keepOne(seatMatch('a'))
+    adminToken = ADMIN_A
+    await openPage()
+    expect(sentIds()).toEqual(['a'])
+  })
+
+  it('★ 開発用の席は管理者のログインを使わないので、席の鍵のテナントと比べる', async () => {
+    noteDeviceToken('manager-device', jwt({ tenant_id: 'tenant-a', dev_device: true }))
+    await keepOne(seatMatch('a'))
+    adminToken = ADMIN_B
+    await openPage()
+    expect(sentIds()).toEqual(['a'])
+  })
+
+  it('★ 席の鍵が別の会社のものに替わったら送らない。違う分を飛ばして次は送る', async () => {
+    await keepOne(seatMatch('old'))
+    getManagerJwt.mockResolvedValue(jwt({ tenant_id: 'tenant-b' }))
+    await openPage()
+    expect(sentIds()).toEqual([])
+    await keepOne(seatMatch('new'))
+    await resendKeptSeatMatches()
+    expect(sentIds()).toEqual(['new'])
+    expect(await keptIds()).toEqual(['old'])
+  })
+
+  it('★ 写真を上げている間に別の会社でログインされたら、記録は送らずに残す', async () => {
+    await keepOne(seatMatch('a'), photo)
+    api.uploadFacePhoto.mockImplementationOnce(async () => {
+      adminToken = ADMIN_B
+      return PHOTO_URL
+    })
+    await openPage()
+    expect(api.postFaceEvent).not.toHaveBeenCalled()
+    expect((await kept())[0]).toMatchObject({ photo: null, event: { photo_url: PHOTO_URL } })
+  })
+
+  it('★ 席のテナントが一度も分かっていなければ、溜めるが送らない', async () => {
+    localStorage.clear()
+    getManagerJwt.mockResolvedValue(null)
+    await keepOne(seatMatch('a'))
+    getManagerJwt.mockResolvedValue(SEAT_JWT)
+    expect(warn).toHaveBeenCalledWith('[face-event] 席のテナントが分からないので、溜めた記録は送り直せません')
+    await openPage()
+    expect(api.postFaceEvent).not.toHaveBeenCalled()
+    expect((await kept())[0]!.tenant).toBeNull()
+  })
+
+  it('テナントの無い鍵・localStorage が使えない環境では、分からない扱いにする', async () => {
+    await openPage()
+    getManagerJwt.mockResolvedValue(jwt({ sub: 'seat' }))
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('denied') } })
+    await keepOne(seatMatch('a'))
+    vi.unstubAllGlobals()
+    expect((await kept())[0]!.tenant).toBeNull()
+  })
+
+  it('★ リセットで、覚えたテナントも消す', async () => {
+    await clearKeptSeatMatches()
+    expect(localStorage.getItem('alc_seat_tenant_id')).toBeNull()
   })
 })

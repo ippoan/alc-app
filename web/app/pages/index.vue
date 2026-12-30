@@ -72,7 +72,7 @@ initApi(
 )
 
 // 運行管理者席で送れずに溜めてある、通った顔認証の記録を送り直す (Refs ippoan/alc-app#1324)
-startSeatMatchResend(useManagerDeviceToken())
+startSeatMatchResend({ ...useManagerDeviceToken(), getAdminToken: () => accessToken.value })
 
 /** 測定台の device JWT を取る (`initApi` へ渡す分と後入れする分で同じ 1 本) */
 function bpStationJwtGetter(): Promise<string | null> {
