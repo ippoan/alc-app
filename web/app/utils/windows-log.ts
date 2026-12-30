@@ -143,7 +143,7 @@ async function readAndMail(cmd: { id: string, device_id: string }, fromMs: numbe
     text: [
       '遠隔で取った Windows のログです',
       `期間: ${jst(fromMs)} 〜 ${jst(toMs)} (日本時間)`,
-      `件数: ${events.length} 件`,
+      `Windows の記録: ${events.length} 件`,
       ...(events.length ? [] : ['USB の行が無くても、USB が止まっていないとは言えません']),
       `途中で切れたか: ${truncated ? 'はい (古い方が入っていません)' : 'いいえ'}`,
       `拡張の版: ${knownExtensionVersion() ?? '不明'}`,
@@ -189,7 +189,8 @@ const SEAT_NO_REPLY = '相手の席から返事がありません。相手の画
 export function windowsLogReplyText(payload: SeatReplyPayload): string {
   if (payload.ok) {
     const { count, truncated } = payload.result as unknown as { count: number, truncated: boolean }
-    return `報告メールで送りました (${count} 件)${truncated ? '。古い方が入っていません。期間を短くしてください' : ''}`
+    const records = count ? `Windows の記録 ${count} 件` : 'この期間に Windows の記録はありません'
+    return `報告メールで送りました (${records})${truncated ? '。古い方が入っていません。期間を短くしてください' : ''}`
   }
   switch (payload.error) {
     case 'extension_updating': return '相手の席の拡張が古いため、更新を始めました。少し待ってからもう一度押してください'

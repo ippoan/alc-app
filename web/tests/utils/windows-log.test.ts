@@ -59,7 +59,7 @@ describe('runWindowsLog (席の側)', () => {
     expect(input.text.split('\n')).toEqual([
       '遠隔で取った Windows のログです',
       '期間: 2026-01-01 00:30:00 〜 2026-01-02 00:30:00 (日本時間)',
-      '件数: 1 件',
+      'Windows の記録: 1 件',
       '途中で切れたか: いいえ',
       '拡張の版: 0.5.33',
       '端末: alarm-0123456789abcdef',
@@ -76,7 +76,7 @@ describe('runWindowsLog (席の側)', () => {
     reply({ ok: true, events: [], truncated: true })
     expect(await runWindowsLog(cmd())).toEqual({ done: true, ok: true, result: { count: 0, truncated: true } })
     expect(sent().files).toEqual([])
-    expect(sent().text).toContain('件数: 0 件\nUSB の行が無くても、USB が止まっていないとは言えません')
+    expect(sent().text).toContain('Windows の記録: 0 件\nUSB の行が無くても、USB が止まっていないとは言えません')
     expect(sent().text).toContain('途中で切れたか: はい (古い方が入っていません)')
     expect(sent().text).toContain('拡張の版: 不明')
   })
@@ -190,8 +190,9 @@ describe('runWindowsLog (席の側)', () => {
 describe('windowsLogReplyText', () => {
   it('返事を文言に直す', () => {
     const text = (p: object) => windowsLogReplyText({ done: true, ...p } as never)
-    expect(text({ ok: true, result: { count: 3, truncated: false } })).toBe('報告メールで送りました (3 件)')
-    expect(text({ ok: true, result: { count: 500, truncated: true } })).toBe('報告メールで送りました (500 件)。古い方が入っていません。期間を短くしてください')
+    expect(text({ ok: true, result: { count: 3, truncated: false } })).toBe('報告メールで送りました (Windows の記録 3 件)')
+    expect(text({ ok: true, result: { count: 0, truncated: false } })).toBe('報告メールで送りました (この期間に Windows の記録はありません)')
+    expect(text({ ok: true, result: { count: 500, truncated: true } })).toBe('報告メールで送りました (Windows の記録 500 件)。古い方が入っていません。期間を短くしてください')
     expect(text({ ok: false, error: 'not_accepted', app_version: 'v0.0.1' })).toBe('相手の席の画面が古いため、取れません (画面 v0.0.1)。「相手の画面を更新」を先に押してください')
     expect(text({ ok: false, error: 'not_accepted' })).toContain('画面 不明')
     expect(text({ ok: false, error: 'absent' })).toContain('見つかりません')
@@ -210,7 +211,7 @@ describe('requestWindowsLogText (管理者の側)', () => {
     api.getVeinStudyCheck.mockResolvedValue({ payload: { done: true, ok: true, result: { count: 2, truncated: false } } })
     const p = requestWindowsLogText('alarm-x', '2026-01-02T00:30', 48)
     await vi.advanceTimersByTimeAsync(WINDOWS_LOG_POLL_MS)
-    expect(await p).toBe('報告メールで送りました (2 件)')
+    expect(await p).toBe('報告メールで送りました (Windows の記録 2 件)')
     expect(api.requestWindowsLog).toHaveBeenCalledWith('alarm-x', TO - 48 * HOUR, TO)
   })
 
