@@ -3265,6 +3265,57 @@ describe("kiosk-command の命令・返事", () => {
   });
 });
 
+describe("運行管理者席の購読に結び付ける端末 ID (席の見張り用)", () => {
+  /** 偽の `X-Recorder-Watcher-Device` を付けて購読を張り、増えた WS の attachment を返す */
+  async function attachmentOf(path: string, token: string, hub: string) {
+    const read = () =>
+      runInDurableObject(hubStub(env, hub), (_instance, state) =>
+        state.getWebSockets().map((ws) => ws.deserializeAttachment() as Record<string, unknown>),
+      );
+    const before = (await read()).length;
+    const res = await SELF.fetch(`${BASE}${path}`, {
+      headers: {
+        Upgrade: "websocket",
+        "Sec-WebSocket-Protocol": `alc.timecard.v1, ${token}`,
+        "X-Recorder-Watcher-Device": "alarm:forged",
+      },
+    });
+    expect(res.status).toBe(101);
+    res.webSocket!.accept();
+    openSockets.push(res.webSocket!);
+    const all = await read();
+    expect(all).toHaveLength(before + 1);
+    // getWebSockets の並びは決まっていないので、ほかの購読の無いテナントだけで使う
+    expect(before).toBe(0);
+    return all[0]!;
+  }
+  /** 前の test の購読が残っていれば閉じ切るまで待つ */
+  async function waitEmpty(hub: string) {
+    for (let i = 0; i < 50; i++) {
+      const n = await runInDurableObject(hubStub(env, hub), (_instance, state) => state.getWebSockets().length);
+      if (n === 0) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+
+  it("★ 席は introspect の sub で上書きし、deviceId には載せない (接続中デバイスに出ない)", async () => {
+    await waitEmpty("tenant-ota-5");
+    const attachment = await attachmentOf("/watch-timecard", "manager-seat-token-ota-5", "tenant-ota-5");
+    expect(attachment).toEqual({ tenantId: "tenant-ota-5", watcherDeviceId: "alarm:seat-ota-5" });
+    const devices = await hubStub(env, "tenant-ota-5").fetch("https://recorder-hub.internal/devices");
+    expect(await devices.json()).toEqual({ devices: [] });
+  });
+
+  it("★ キオスク・ログインの購読と、席のファームの合図の購読には付けず、クライアントの同名ヘッダーも通さない", async () => {
+    await waitEmpty("tenant-ota-5");
+    expect(await attachmentOf("/watch-timecard", "kiosk-token-ota-5", "tenant-ota-5")).toEqual({ tenantId: "tenant-ota-5" });
+    await waitEmpty("tenant-dev");
+    expect(await attachmentOf("/watch-timecard", "admin-token-dev-prod", "tenant-dev")).toEqual({ tenantId: "tenant-dev" });
+    await waitEmpty("__firmware__");
+    expect(await attachmentOf("/watch-firmware", "manager-seat-token-ota-5", "__firmware__")).toEqual({ tenantId: "__firmware__" });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // ファームの配信の合図 (Refs ippoan/alc-app-s3#352)
 //

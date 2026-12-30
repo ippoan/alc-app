@@ -3,7 +3,7 @@ import { SELF, env } from "cloudflare:test";
 import type { Env } from "../src/index";
 import {
   ANONYMOUS_SENDER,
-  attachmentDisposition,
+  attachmentHeaders,
   BUG_REPORT_FILE_EXTENSIONS,
   BUG_REPORT_MAX_FILES,
   BUG_REPORT_MAX_IMAGES,
@@ -31,6 +31,7 @@ vi.mock("mimetext", () => ({
     const mail: FakeMail = { body: "", attachments: [] };
     mails.push(mail);
     return {
+      envctx: { eol: "\n" },
       setSender: () => {},
       setRecipient: () => {},
       setSubject: () => {},
@@ -38,7 +39,8 @@ vi.mock("mimetext", () => ({
       addAttachment: (a: { filename: string; contentType: string; data: string }) => {
         const headers: Record<string, string> = {};
         mail.attachments.push({ ...a, headers });
-        return { setHeader: (k: string, v: string) => { headers[k] = v; } };
+        // 本物と同じく文字列を返す (続けて呼べない)
+        return { setHeader: (k: string, v: string) => { headers[k] = v; return k; } };
       },
       asRaw: () => "From: from@example.com\r\nTo: to@example.com\r\nMessage-ID: <1@example.com>\r\n\r\nx",
     };
@@ -390,7 +392,11 @@ describe("bug-report の部品", () => {
       ["1.png", "image/png"],
       ["file1.log", "application/octet-stream"],
     ]);
-    expect(mails[0]!.attachments[1]!.headers["Content-Disposition"]).toBe(attachmentDisposition(file));
+    const headers = attachmentHeaders(file.originalName, "\n");
+    expect(mails[0]!.attachments[1]!.headers).toEqual({
+      "Content-Disposition": headers.disposition,
+      "Content-Type": headers.contentType,
+    });
     expect(mails[0]!.attachments[1]!.data).toBe(toBase64(file.data));
     expect(mails[0]!.body).toContain("ファイル: 1 個 (添付)\n  - 記録 (1).log (1,234 バイト)");
     expect(mails[0]!.body).not.toContain("付けられませんでした");
@@ -419,9 +425,65 @@ describe("bug-report の部品", () => {
     expect(long.endsWith("あ.xlsx")).toBe(true);
   });
 
-  it("attachmentDisposition: 日本語の名前は filename* に入れ、ASCII だけにする", () => {
-    expect(attachmentDisposition(file)).toBe(
-      "attachment; filename=\"file1.log\"; filename*=UTF-8''%E8%A8%98%E9%8C%B2%20%281%29.log",
-    );
+  describe("attachmentHeaders (添付の名前)", () => {
+    /** 折り返しをほどき、encoded-word を元の文字に戻す */
+    const decodeWords = (header: string, param: string) => {
+      const quoted = header.match(new RegExp(`[; \\r\\n]${param}="([^"]*)"`))![1]!;
+      return quoted
+        .split(/\r?\n /)
+        .map((w) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+          Uint8Array.from(atob(w.match(/^=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=$/)![1]!), (c) => c.charCodeAt(0)),
+        ))
+        .join("");
+    };
+    /** `filename*` (分かれていれば `filename*0*` から) を元の文字に戻す */
+    const decodeExt = (header: string) =>
+      decodeURIComponent([...header.matchAll(/filename\*(?:\d+\*)?=(?:UTF-8'')?([^;\r\n]+)/g)].map((m) => m[1]).join(""));
+
+    it("ASCII だけの名前は、そのまま両方のヘッダーに入れる", () => {
+      expect(attachmentHeaders("app log (1).txt", "\n")).toEqual({
+        disposition: 'attachment;\n filename="app log (1).txt"',
+        contentType: 'application/octet-stream;\n name="app log (1).txt"',
+      });
+    });
+
+    it("★ 日本語の名前は encoded-word と filename* に入れ、戻すと元の名前になる", () => {
+      const { disposition, contentType } = attachmentHeaders("記録 (1).log", "\r\n");
+      expect(disposition).toBe(
+        "attachment;\r\n filename=\"=?UTF-8?B?6KiY6YyyICgxKS5sb2c=?=\";\r\n filename*=UTF-8''%E8%A8%98%E9%8C%B2%20%281%29.log",
+      );
+      expect(contentType).toBe('application/octet-stream;\r\n name="=?UTF-8?B?6KiY6YyyICgxKS5sb2c=?="');
+    });
+
+    it("★ 100 文字の名前でも、文字の途中で切らず、encoded-word は 75 文字・行は 998 文字に収まる", () => {
+      for (const name of [`${"あ".repeat(96)}.log`, `a${"🚚".repeat(95)}.log`, "=?UTF-8?B?YQ==?=.log"]) {
+        const { disposition, contentType } = attachmentHeaders(name, "\r\n");
+        expect(decodeWords(disposition, "filename")).toBe(name);
+        expect(decodeWords(contentType, "name")).toBe(name);
+        expect(decodeExt(disposition)).toBe(name);
+        for (const header of [disposition, contentType]) {
+          for (const line of header.split("\r\n")) expect(line.length).toBeLessThan(960);
+          for (const word of header.match(/=\?UTF-8\?B\?[^?]*\?=/g)!) expect(word.length).toBeLessThanOrEqual(75);
+          expect(header).toMatch(/^[\x20-\x7e\r\n]*$/);
+        }
+      }
+    });
+
+    it("★ 本物の mimetext で組み立てたメールに、両方のヘッダーがそのまま出る", async () => {
+      const { createMimeMessage } = await import("mimetext/browser");
+      const msg = createMimeMessage();
+      msg.setSender("from@example.com");
+      msg.setRecipient("to@example.com");
+      msg.setSubject("x");
+      msg.addMessage({ contentType: "text/plain", data: "x" });
+      const part = msg.addAttachment({ filename: "file1.log", contentType: "application/octet-stream", data: "eA==" });
+      const headers = attachmentHeaders(file.originalName, msg.envctx.eol);
+      part.setHeader("Content-Disposition", headers.disposition);
+      part.setHeader("Content-Type", headers.contentType);
+      const raw = msg.asRaw();
+      expect(raw).toContain(`Content-Type: ${headers.contentType}\r\n`);
+      expect(raw).toContain(`Content-Disposition: ${headers.disposition}\r\n`);
+      expect(raw).not.toContain("file1.log");
+    });
   });
 });

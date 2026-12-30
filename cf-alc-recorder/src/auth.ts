@@ -60,6 +60,12 @@ export const RECORDER_RECORD_DEVICE_HEADER = "X-Recorder-Record-Device-Id";
 /** worker → DO: 接続の hub の ID (`RecordIdentity.viaDeviceId`)。無いときは worker が必ず消す。 */
 export const RECORDER_VIA_DEVICE_HEADER = "X-Recorder-Via-Device-Id";
 
+/**
+ * worker → DO: 運行管理者席の購読の端末 ID (introspect の `sub`)。席の画面が動いているかを見るのに使う
+ * (`seat-watch.ts`)。席以外の購読では worker が必ず消す。
+ */
+export const RECORDER_WATCHER_DEVICE_HEADER = "X-Recorder-Watcher-Device";
+
 /** worker → DO: 鍵の証明が要るのに無い接続なら `"1"` (`machineTokenMissing`)。無いときは worker が必ず消す。 */
 export const RECORDER_MACHINE_MISSING_HEADER = "X-Recorder-Machine-Missing";
 
