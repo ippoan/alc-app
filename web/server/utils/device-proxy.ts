@@ -1,23 +1,22 @@
 /**
- * device JWT / browser JWT を伴う経路を auth-worker `/alc-proxy/*` に service binding で
- * thin-forward する helper + claim 時の device credential provisioning
- * (Refs ippoan/rust-alc-api#434 caller #5、Phase C 案B)。
+ * device JWT / browser JWT を伴う `/api/devices/*` の経路を、auth-worker に service binding で
+ * thin-forward する helper (Refs ippoan/rust-alc-api#434 caller #5、Phase C 案B)。
  *
- * public-ingest (internal-proxy.ts) と違い、こちらは **JWT を持つ経路**:
- *   - device 系 (#4 settings / #5 report-version / #6 report-watchdog / #7 register-fcm-token):
- *     AlcoholChecker が `/device/token` で取得した **device JWT** を Authorization: Bearer で送る。
- *   - admin 系 (#8 trigger-update): 管理画面の browser JWT を Authorization: Bearer で送る。
+ * public-ingest (internal-proxy.ts) と違い、こちらは **JWT を持つ経路**。送り先は Bearer の種類で決める
+ * (`selectProxyPrefix`、Refs ippoan/alc-app#1340):
+ *   - device 系 (settings / report-version / report-watchdog / register-fcm-token):
+ *     AlcoholChecker が `/device/token` で取得した **device JWT** → `/device-data-proxy`。
+ *     `/alc-proxy` は browser JWT 専用で、device JWT を 401 にする。
+ *   - admin 系 (trigger-update): 管理画面の browser JWT → `/alc-proxy`。
  *
- * auth-worker `/alc-proxy` が JWT introspect → X-Tenant-ID/X-User-* 注入 → OIDC mint して
- * rust に forward する。alc-app は consumer proof (X-Alc-Proxy-Secret) + 元 origin
- * (X-Alc-Proxy-Origin) を載せて service binding (AUTH_WORKER) に丸投げするだけ。
+ * JWT の検証とテナントの注入、domain worker への振り分けは auth-worker がする。alc-app は consumer proof
+ * (X-Alc-Proxy-Secret) と元 origin (X-Alc-Proxy-Origin) を載せて丸投げするだけ。
  *
- * **migration fallback**: Authorization が無い (= device JWT 未対応の旧 Android) リクエストは
- * 従来どおり rust を直叩きする。lockdown (allUsers 削除) 前は直叩きも通るので非破壊。
+ * Authorization が無い (= device JWT 未対応の旧 Android) リクエストは、`apiBase` をそのまま叩く。
  */
 import type { H3Event } from 'h3'
+import { selectProxyPrefix, type ProxyPrefix } from './proxy-target'
 
-const ALC_PROXY_PREFIX = '/alc-proxy'
 const ALC_PROXY_BASE = 'https://alc-proxy.internal'
 
 export interface AlcProxyForward {
@@ -26,7 +25,7 @@ export interface AlcProxyForward {
 }
 
 /**
- * auth-worker `/alc-proxy<rustPath>` への forward request を構築する (pure、テスト対象)。
+ * auth-worker `<prefix><rustPath>` への forward request を構築する (pure、テスト対象)。prefix の既定は `/alc-proxy`。
  * JWT (device / browser) を Bearer に載せ、consumer proof secret と origin を付ける。
  */
 export function buildAlcProxyForward(input: {
@@ -38,6 +37,7 @@ export function buildAlcProxyForward(input: {
   search?: string
   contentType?: string | null
   body?: BodyInit | null
+  prefix?: ProxyPrefix
 }): AlcProxyForward {
   const headers: Record<string, string> = {
     'X-Alc-Proxy-Secret': input.sharedSecret,
@@ -45,7 +45,7 @@ export function buildAlcProxyForward(input: {
     Authorization: `Bearer ${input.token}`,
   }
   if (input.contentType) headers['Content-Type'] = input.contentType
-  const url = `${ALC_PROXY_BASE}${ALC_PROXY_PREFIX}${input.rustPath}${input.search ?? ''}`
+  const url = `${ALC_PROXY_BASE}${input.prefix ?? '/alc-proxy'}${input.rustPath}${input.search ?? ''}`
   const init: RequestInit = { method: input.method, headers }
   if (input.body != null) init.body = input.body
   return { url, init }
@@ -86,11 +86,11 @@ async function streamJsonResponse(event: H3Event, res: Response): Promise<unknow
 }
 
 /**
- * JWT 経路を `/alc-proxy` 経由で forward する Nitro server route handler を生成する。
+ * JWT 経路を auth-worker 経由で forward する Nitro server route handler を生成する。
  * `rustPath` は固定文字列 or event から解決する関数 (settings の deviceId 埋め込み用)。
  *
- * Authorization Bearer があれば `/alc-proxy` 経由 (device/browser JWT)、無ければ
- * rust 直叩き (migration fallback、lockdown 前のみ有効)。
+ * Authorization Bearer があれば auth-worker 経由 (device JWT は `/device-data-proxy`、browser JWT は
+ * `/alc-proxy`)、無ければ `apiBase` を直接叩く。
  */
 export function createDeviceProxyHandler(rustPathInput: string | ((event: H3Event) => string)) {
   return defineEventHandler(async (event) => {
@@ -109,7 +109,7 @@ export function createDeviceProxyHandler(rustPathInput: string | ((event: H3Even
 
     const token = bearerToken(getHeader(event, 'authorization'))
 
-    // ── Bearer あり: /alc-proxy 経由 (device JWT / browser JWT) ──
+    // ── Bearer あり: auth-worker 経由 (送り先は JWT の種類で決める) ──
     if (token) {
       const env = cfEnv(event)
       const sharedSecret = await resolveSecret(env.INTERNAL_SHARED_SECRET)
@@ -123,13 +123,14 @@ export function createDeviceProxyHandler(rustPathInput: string | ((event: H3Even
           token,
           contentType: bodyContentType,
           body,
+          prefix: selectProxyPrefix({ bearerToken: token }),
         })
         return streamJsonResponse(event, await authWorker.fetch(url, init))
       }
       // binding 未設定は fallback に落とす (開発環境等)。
     }
 
-    // ── Bearer なし or binding 未設定: rust 直叩き (migration fallback) ──
+    // ── Bearer なし or binding 未設定: apiBase を直接叩く ──
     // native fetch を使う ($fetch は typed-routes 推論で動的 path に型エラーを出すため)。
     const config = useRuntimeConfig()
     const target = `${config.public.apiBase as string}${rustPath}`
