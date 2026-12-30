@@ -248,6 +248,27 @@ function handleRescan() {
   resetGateway()
   clearReadings()
 }
+
+/**
+ * Android のアプリのうち、開いただけでは体温計・血圧計を探さない端末か (Refs ippoan/alc-app#1340)。
+ * 点呼端末 (Device Owner) はアプリが自動で探すので、押す口を出さない
+ */
+const android = (window as unknown as { Android?: { isDeviceOwner?: () => boolean } }).Android
+const searchesOnPress = Boolean(android) && android?.isDeviceOwner?.() !== true
+/** 測定値がまだ無いあいだ「体温計・血圧計を探す」を出すか */
+const showSearch = computed(() => searchesOnPress && transport.value === 'websocket' && !hasMedicalData.value)
+/** 探すように頼んだ後か。アプリは裏へ回ると探すのをやめるので、そのとき戻す */
+const searching = ref(false)
+function handleSearch() {
+  searching.value = true
+  resetGateway()
+}
+function stopSearchingWhenHidden() {
+  if (document.hidden) searching.value = false
+}
+watch(showSearch, () => { searching.value = false })
+onMounted(() => document.addEventListener('visibilitychange', stopSearchingWhenHidden))
+onUnmounted(() => document.removeEventListener('visibilitychange', stopSearchingWhenHidden))
 </script>
 
 <template>
@@ -420,6 +441,20 @@ function handleRescan() {
       </div>
 
       <template v-if="gatewayConnected">
+        <!-- 携帯のアプリは、押したときだけ体温計・血圧計を探す -->
+        <div v-if="showSearch" class="flex flex-col items-center gap-2">
+          <p v-if="searching" role="status" data-testid="ble-searching" class="text-sm text-blue-600">
+            探しています。体温計・血圧計で測ってください
+          </p>
+          <button
+            data-testid="ble-search"
+            class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 transition-colors"
+            @click="handleSearch"
+          >
+            {{ searching ? 'もう一度探す' : '体温計・血圧計を探す' }}
+          </button>
+        </div>
+
         <!-- 体温が届かないときの案内 (体温計のエラーは BLE に来ないことがあるので時間で出す) -->
         <p
           v-if="temperatureMissing"
