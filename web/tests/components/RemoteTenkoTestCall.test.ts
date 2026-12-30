@@ -251,9 +251,9 @@ describe('RemoteTenkoTestCall', () => {
     expect(winLog.run).toHaveBeenLastCalledWith('alarm-fedcba9876543210', '', 24)
     expect(find(w, 'test-call-windows-log-take').attributes('disabled')).toBeDefined()
     expect(find(w, 'test-call-windows-log-message').text()).toBe('相手の席に頼んでいます…')
-    resolve('報告メールで送りました (3 件)')
+    resolve('報告メールで送りました (Windows の記録 3 件)')
     await flushPromises()
-    expect(find(w, 'test-call-windows-log-message').text()).toBe('報告メールで送りました (3 件)')
+    expect(find(w, 'test-call-windows-log-message').text()).toBe('報告メールで送りました (Windows の記録 3 件)')
 
     await find(w, 'test-call-windows-log-until').setValue('2026-01-02T00:30')
     await find(w, 'test-call-windows-log-hours').setValue('48')
@@ -263,7 +263,7 @@ describe('RemoteTenkoTestCall', () => {
     // 待つ間に別の席を選んだら、前の席の結果は出さない
     await find(w, 'test-call-seat').setValue('alarm-0123456789abcdef')
     expect(find(w, 'test-call-windows-log-message').exists()).toBe(false)
-    resolve('報告メールで送りました (9 件)')
+    resolve('報告メールで送りました (Windows の記録 9 件)')
     await flushPromises()
     expect(find(w, 'test-call-windows-log-message').exists()).toBe(false)
     expect(find(w, 'test-call-windows-log-take').attributes('disabled')).toBeUndefined()
