@@ -100,7 +100,7 @@ describe('DeviceRegistrationManager — 席の警報', () => {
     expect(wrapper.text()).toContain(text)
   })
 
-  describe('警報の記録', () => {
+  describe('警報と呼び出しの記録', () => {
     const delivery = (over: Record<string, unknown>) => ({
       id: 'r1', device_id: 'd1234567890', device_name: '携帯 1', seat_id: 'seat', label: '本社', action: 'start',
       sent_at: '2026-12-30T15:00:00.000Z', sent_ok: true, received_at: null, stopped_at: null, ...over,
@@ -113,7 +113,7 @@ describe('DeviceRegistrationManager — 席の警報', () => {
 
     it('★ 送った・届いた・止めた時刻を日本時間で、かかった秒も出す', async () => {
       expect(await rows(delivery({ received_at: '2026-12-30T15:00:02.340Z', stopped_at: '2026-12-30T15:01:00Z' }))).toEqual([
-        ['2026-12-31 00:00:00', '携帯 1', '本社', '始まり', '2026-12-31 00:00:02', '2.3 秒', '2026-12-31 00:01:00'],
+        ['2026-12-31 00:00:00', '携帯 1', '本社', '警報の始まり', '2026-12-31 00:00:02', '2.3 秒', '—', '2026-12-31 00:01:00'],
       ])
     })
 
@@ -123,10 +123,41 @@ describe('DeviceRegistrationManager — 席の警報', () => {
         delivery({ id: 'r2', sent_ok: false, seat_id: 'test', label: null, device_name: null }),
         delivery({ id: 'r3', action: 'stop', seat_id: '*', label: null, received_at: '2026-12-30T14:59:59.900Z' }),
       )).toEqual([
-        ['2026-12-31 00:00:00', '携帯 1', '本社', '始まり', '未着', '—', '—'],
-        ['2026-12-31 00:00:00', 'd1234567', '警報の試し', '始まり', '未着 (送れませんでした)', '—', '—'],
-        ['2026-12-31 00:00:00', '携帯 1', 'すべて', '停止', '2026-12-30 23:59:59', '0.0 秒', '—'],
+        ['2026-12-31 00:00:00', '携帯 1', '本社', '警報の始まり', '未着', '—', '—', '—'],
+        ['2026-12-31 00:00:00', 'd1234567', '警報の試し', '警報の始まり', '未着 (送れませんでした)', '—', '—', '—'],
+        ['2026-12-31 00:00:00', '携帯 1', 'すべて', '警報の停止', '2026-12-30 23:59:59', '0.0 秒', '—', '—'],
       ])
+    })
+
+    const call = (over: Record<string, unknown>) =>
+      delivery({ kind: 'call', seat_id: 'room-secret', label: 'IT点呼の呼び出し', result: null, ...over })
+
+    it.each([
+      ['answered', '出た'], ['answered_elsewhere', 'ほかの端末が出た'], ['rejected', '拒否'],
+      ['missed', '不在'], ['gone', '相手が切った'], [null, '結果なし'],
+    ])('★ 呼び出しの結果 %s は「%s」', async (result, text) => {
+      expect(await rows(call({ result, received_at: '2026-12-30T15:00:01Z', stopped_at: '2026-12-30T15:00:09Z' }))).toEqual([
+        ['2026-12-31 00:00:00', '携帯 1', '—', '呼び出し', '2026-12-31 00:00:01', '1.0 秒', text, '2026-12-31 00:00:09'],
+      ])
+    })
+
+    it('★ 届いた知らせの無い呼び出しは灰色の「知らせなし」。警報は赤い「未着」のまま。部屋の ID は出さない', async () => {
+      api.listSeatAlarmDeliveries.mockResolvedValue([
+        call({ label: null }),
+        call({ id: 'r2', seat_id: 'test', sent_ok: false }),
+        delivery({ id: 'r3', kind: 'seat_alarm', result: null }),
+      ])
+      const { wrapper } = await mountWith()
+      const box = wrapper.get('[data-testid="seat-alarm-deliveries"]')
+      const cells = box.findAll('tbody tr').map(r => r.findAll('td'))
+      expect(cells.map(c => [c[3]!.text(), c[4]!.text(), c[6]!.text()])).toEqual([
+        ['呼び出し', '知らせなし', '結果なし'],
+        ['呼び出しの試し', '知らせなし (送れませんでした)', '結果なし'],
+        ['警報の始まり', '未着', '—'],
+      ])
+      expect(cells.map(c => c[4]!.classes().filter(x => x.startsWith('text-')))).toEqual([['text-gray-400'], ['text-gray-400'], ['text-red-600']])
+      expect(box.text()).toContain('呼び出しの記録は、アプリ 1.4.39 から残ります')
+      expect(box.text()).not.toContain('room-secret')
     })
 
     it('★ 開いたときに 1 回だけ読み、試した後も自動では読み直さない。「読み直す」で読む', async () => {
@@ -137,10 +168,10 @@ describe('DeviceRegistrationManager — 席の警報', () => {
       expect(api.listSeatAlarmDeliveries).toHaveBeenCalledTimes(1)
       api.listSeatAlarmDeliveries.mockRejectedValueOnce(new Error('500'))
       await click('seat-alarm-reload')
-      expect(wrapper.text()).toContain('警報の記録を読めませんでした')
+      expect(wrapper.text()).toContain('記録を読めませんでした')
       api.listSeatAlarmDeliveries.mockResolvedValue([delivery({})])
       await click('seat-alarm-reload')
-      expect(wrapper.text()).not.toContain('警報の記録を読めませんでした')
+      expect(wrapper.text()).not.toContain('記録を読めませんでした')
       expect(wrapper.findAll('[data-testid="seat-alarm-deliveries"] tbody tr')).toHaveLength(1)
     })
   })

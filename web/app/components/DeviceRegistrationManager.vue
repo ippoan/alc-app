@@ -311,7 +311,7 @@ async function stopAllSeatAlarms() {
   }
 }
 
-// 警報の記録: 開いたときに 1 回読み、後は「読み直す」を押したときだけ (自動では読み直さない)
+// 警報と呼び出しの記録: 開いたときに 1 回読み、後は「読み直す」を押したときだけ (自動では読み直さない)
 const deliveries = ref<SeatAlarmDelivery[]>([])
 const deliveriesLoading = ref(false)
 const deliveriesError = ref('')
@@ -322,12 +322,39 @@ async function loadDeliveries() {
   try {
     deliveries.value = await listSeatAlarmDeliveries()
   } catch {
-    deliveriesError.value = '警報の記録を読めませんでした。「読み直す」を押してください'
+    deliveriesError.value = '記録を読めませんでした。「読み直す」を押してください'
   } finally {
     deliveriesLoading.value = false
   }
 }
 onMounted(loadDeliveries)
+
+const CALL_RESULTS: Record<NonNullable<SeatAlarmDelivery['result']>, string> = {
+  answered: '出た',
+  answered_elsewhere: 'ほかの端末が出た',
+  rejected: '拒否',
+  missed: '不在',
+  gone: '相手が切った',
+}
+
+/** 記録 1 行の、警報と呼び出しで言い方が変わる欄 */
+function deliveryView(d: SeatAlarmDelivery) {
+  const call = d.kind === 'call'
+  const seat = d.seat_id === '*' ? 'すべて' : d.seat_id === 'test' ? '警報の試し' : d.seat_id
+  const failed = d.sent_ok === false ? ' (送れませんでした)' : ''
+  return {
+    // 呼び出しの seat_id は部屋の ID なので出さない
+    seat: call ? '—' : d.label || seat,
+    kind: call
+      ? d.seat_id === 'test' ? '呼び出しの試し' : '呼び出し'
+      : d.action === 'start' ? '警報の始まり' : '警報の停止',
+    // 古いアプリは呼び出しが届いても知らせないので、「未着」と言わない
+    received: d.received_at ? formatJst(d.received_at) : (call ? '知らせなし' : '未着') + failed,
+    receivedClass: d.received_at ? '' : call ? 'text-gray-400' : 'text-red-600',
+    result: !call ? '—' : d.result ? CALL_RESULTS[d.result] : '結果なし',
+  }
+}
+const deliveryRows = computed(() => deliveries.value.map(d => ({ d, view: deliveryView(d) })))
 
 /** 送ってから届くまでの秒 */
 function deliverySeconds(d: SeatAlarmDelivery): string {
@@ -839,10 +866,10 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
       </div>
     </div>
 
-    <!-- 警報の記録 -->
+    <!-- 警報と呼び出しの記録 -->
     <div class="bg-white rounded-xl shadow-sm overflow-hidden" data-testid="seat-alarm-deliveries">
       <div class="px-4 py-3 bg-gray-50 border-b flex items-center justify-between">
-        <h3 class="text-sm font-medium text-gray-800">警報の記録</h3>
+        <h3 class="text-sm font-medium text-gray-800">警報と呼び出しの記録</h3>
         <button
           class="text-xs text-blue-600 hover:underline disabled:opacity-50"
           data-testid="seat-alarm-reload"
@@ -852,25 +879,25 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
           {{ deliveriesLoading ? '読み込み中...' : '読み直す' }}
         </button>
       </div>
+      <p class="px-4 pt-3 text-xs text-gray-500">呼び出しの記録は、アプリ 1.4.39 から残ります</p>
       <p v-if="deliveriesError" class="p-4 text-sm text-red-600">{{ deliveriesError }}</p>
       <p v-else-if="deliveries.length === 0" class="p-4 text-center text-sm text-gray-400">{{ deliveriesLoading ? '読み込み中...' : '記録なし' }}</p>
       <div v-else class="overflow-x-auto">
         <table class="w-full text-xs text-left whitespace-nowrap">
           <thead class="text-gray-500 border-b">
             <tr>
-              <th v-for="h in ['送った時刻', '携帯', '席', '種類', '届いた時刻', 'かかった時間', '止めた時刻']" :key="h" class="px-3 py-2 font-medium">{{ h }}</th>
+              <th v-for="h in ['送った時刻', '携帯', '席', '種類', '届いた時刻', 'かかった時間', '結果', '止めた・終わった時刻']" :key="h" class="px-3 py-2 font-medium">{{ h }}</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100 text-gray-800">
-            <tr v-for="d in deliveries" :key="d.id">
+            <tr v-for="{ d, view } in deliveryRows" :key="d.id">
               <td class="px-3 py-2">{{ formatJst(d.sent_at) }}</td>
               <td class="px-3 py-2">{{ d.device_name || d.device_id.slice(0, 8) }}</td>
-              <td class="px-3 py-2">{{ d.label || (d.seat_id === '*' ? 'すべて' : d.seat_id === 'test' ? '警報の試し' : d.seat_id) }}</td>
-              <td class="px-3 py-2">{{ d.action === 'start' ? '始まり' : '停止' }}</td>
-              <td class="px-3 py-2" :class="d.received_at ? '' : 'text-red-600'">
-                {{ d.received_at ? formatJst(d.received_at) : d.sent_ok === false ? '未着 (送れませんでした)' : '未着' }}
-              </td>
+              <td class="px-3 py-2">{{ view.seat }}</td>
+              <td class="px-3 py-2">{{ view.kind }}</td>
+              <td class="px-3 py-2" :class="view.receivedClass">{{ view.received }}</td>
               <td class="px-3 py-2">{{ deliverySeconds(d) }}</td>
+              <td class="px-3 py-2">{{ view.result }}</td>
               <td class="px-3 py-2">{{ formatJst(d.stopped_at) }}</td>
             </tr>
           </tbody>
