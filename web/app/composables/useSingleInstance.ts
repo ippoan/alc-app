@@ -63,6 +63,9 @@ function delay(ms: number): Promise<void> {
  * 無言で閉じると利用者は原因も復旧手段も分からない。
  *
  * - `admin` は複数のウィンドウで開けるので、ロックを取らず `duplicate` は常に false (Refs #1130)
+ * - Android のアプリ (AlcoholChecker の WebView) でも何もしない。裏に残った古い画面とロックを
+ *   共有するので後から開いた方が `duplicate` になり、利用者には古い画面を閉じる手段が無い。
+ *   古い画面を閉じるのはアプリの側の仕事 (Refs #1340)
  * - `navigator.locks` (Web Locks) が無い環境では何もしない
  * - `alc-pwa:<role>` のロックを 250 ms 間隔で最大 8 回 (2 秒) 試す。reload や chunk 復旧の
  *   自動 reload (`plugins/reload-grace.client.ts`) では旧ページの解放が新ページの mount より
@@ -76,8 +79,10 @@ function delay(ms: number): Promise<void> {
  */
 export function useSingleInstance(role: MaybeRefOrGetter<string>) {
   const duplicate = ref(false)
+  const { isAndroidApp } = useFingerprint()
 
   async function detect(): Promise<void> {
+    if (isAndroidApp.value) return
     if (!navigator.locks) return
     const resolvedRole = toValue(role)
     if (resolvedRole === MULTI_WINDOW_ROLE) return
