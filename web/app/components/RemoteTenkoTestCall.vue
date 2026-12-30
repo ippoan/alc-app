@@ -14,6 +14,7 @@
  *   直した受け画面を試す前に、相手の席へ行かずに更新できる
  * - 「相手の運行管理者をログアウト」で、宛先の席の点呼受付の「いまの運行管理者」を未登録に戻す (席の「変更」と同じ)
  * - 席を選ぶと、その席の点呼受付の「いまの運行管理者」を席に聞いて出す (ログアウトの後にも聞き直す)
+ * - 同じ返事で、その席の PC の拠点カメラ拡張の版も出す。「拡張を更新」で、離れた席の拡張に更新の確認を始めさせる
  * - 「Windows のログを取る」で、宛先の席の PC の Windows のログを報告メールで受け取る (`utils/windows-log`)
  */
 import type { TenkoOffice } from '~/types'
@@ -21,7 +22,7 @@ import { getTenkoOffices, listCamHostKeys } from '~/utils/api'
 import { kioskDeviceIdFromSub } from '~/utils/kiosk-remote'
 import { runPageUpdate } from '~/utils/page-update'
 import { readSeatManager, runSeatManagerLogout } from '~/utils/seat-manager-logout'
-import { requestWindowsLogText } from '~/utils/windows-log'
+import { requestExtensionUpdateText, requestWindowsLogText } from '~/utils/windows-log'
 import { createTestCallStream, seatTestRoomId, type TestCallKind, type TestCallSeat } from '~/utils/test-call-stream'
 
 const config = useRuntimeConfig()
@@ -85,19 +86,39 @@ async function takeWindowsLog() {
   windowsLogLoading.value = false
 }
 
+/** 「拡張を更新」の問い合わせ中か・結果の文言 */
+const extensionUpdating = ref(false)
+const extensionUpdateMessage = ref<string | null>(null)
+/** 拡張は更新で自分を読み込み直すので、ログを読んでいる途中に重ねない (片方の待ちの間は、もう片方も押せない) */
+const extensionBusy = computed(() => windowsLogLoading.value || extensionUpdating.value)
+
+async function updateExtension() {
+  extensionUpdating.value = true
+  extensionUpdateMessage.value = '相手の席に頼んでいます…'
+  const target = seatId.value
+  const message = await requestExtensionUpdateText(target)
+  // 待つ間に別の席を選んでいたら、その席の結果に見えないように出さない
+  if (seatId.value === target) extensionUpdateMessage.value = message
+  extensionUpdating.value = false
+}
+
 // 別の席を選んだら、前の席の結果を残さない
 watch(seatId, () => {
   logoutMessage.value = null
   windowsLogMessage.value = null
+  extensionUpdateMessage.value = null
   void loadSeatManager()
 })
 
 /** 選んだ席の「いまの運行管理者」(聞いている間は「確認中...」、席を選んでいない・聞けない席は null) */
 const seatManager = ref<string | null>(null)
+/** 選んだ席の拡張の版 (null = 拡張が無いか返事が無い、undefined = 聞いている間・版を返さない席で、行ごと出さない) */
+const extensionVersion = ref<string | null>()
 const seatManagerLoading = ref(false)
 let seatManagerSeq = 0
 async function loadSeatManager() {
   const seq = ++seatManagerSeq
+  extensionVersion.value = undefined
   if (!seatId.value || deskSelected.value) {
     seatManager.value = null
     seatManagerLoading.value = false
@@ -105,10 +126,11 @@ async function loadSeatManager() {
   }
   seatManagerLoading.value = true
   seatManager.value = '確認中...'
-  const name = await readSeatManager(seatId.value)
+  const info = await readSeatManager(seatId.value)
   // 待つ間に席を替えた・聞き直した
   if (seq !== seatManagerSeq) return
-  seatManager.value = name
+  seatManager.value = info.manager
+  extensionVersion.value = info.extensionVersion
   seatManagerLoading.value = false
 }
 
@@ -252,6 +274,20 @@ onUnmounted(stop)
         <span v-else class="text-gray-500" data-testid="test-call-logout-unsupported">「ログインを覚えた PC」は、ここからログアウトできません。</span>
         <span v-if="logoutMessage" class="text-gray-600" data-testid="test-call-logout-message">{{ logoutMessage }}</span>
       </div>
+      <div v-if="seatId && !deskSelected" class="flex flex-wrap items-center gap-2 text-sm text-gray-700">
+        <span v-if="extensionVersion !== undefined" data-testid="test-call-extension-version">
+          拡張の版: {{ extensionVersion ?? '分かりません (拡張が無いか、返事がありません)' }}
+        </span>
+        <button
+          class="px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-50"
+          :disabled="extensionBusy"
+          data-testid="test-call-extension-update"
+          @click="updateExtension"
+        >
+          拡張を更新
+        </button>
+        <span v-if="extensionUpdateMessage" class="text-gray-600" data-testid="test-call-extension-update-message">{{ extensionUpdateMessage }}</span>
+      </div>
       <div class="text-sm text-gray-700">
         着信の種類
         <div class="mt-1 flex gap-4" data-testid="test-call-kind">
@@ -330,7 +366,7 @@ onUnmounted(stop)
         </label>
         <button
           class="px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-50"
-          :disabled="!seatId || windowsLogLoading"
+          :disabled="!seatId || extensionBusy"
           data-testid="test-call-windows-log-take"
           @click="takeWindowsLog"
         >

@@ -107,3 +107,40 @@ describe('EquipmentFailureManager — 保存の注記と変更履歴', () => {
     w.unmount()
   })
 })
+
+describe('EquipmentFailureManager — 説明の全文', () => {
+  const DESCRIPTION = '1 行目\n2 行目 とても長い説明'
+
+  it('★ 説明を押すと、その行の下に改行つきの全文と解決の内容が出て、もう一度押すと閉じる', async () => {
+    listFailuresMock.mockResolvedValueOnce({
+      failures: [{ ...FAILURE, description: DESCRIPTION, resolved_at: '2026-09-13T00:00:00Z', resolution_notes: '線を\n交換' } as any],
+      total: 1, page: 1, per_page: 20,
+    })
+    const w = await mountIt()
+    const toggle = w.find('[data-testid="failure-detail-toggle"]')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(w.find('[data-testid="failure-detail-row"]').exists()).toBe(false)
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    const description = w.find('[data-testid="failure-detail-description"]')
+    expect(description.element.textContent).toBe(DESCRIPTION)
+    expect(description.classes()).toEqual(expect.arrayContaining(['whitespace-pre-wrap', 'break-words']))
+    expect(w.find('[data-testid="failure-detail-notes"]').element.textContent).toBe('線を\n交換')
+    await toggle.trigger('click')
+    expect(w.find('[data-testid="failure-detail-row"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('未解決なら解決の内容を出さない。別の行を押すと、そちらに切り替わる', async () => {
+    listFailuresMock.mockResolvedValueOnce({
+      failures: [FAILURE, { ...FAILURE, id: 'f-2', description: '別の故障' }], total: 2, page: 1, per_page: 20,
+    })
+    const w = await mountIt()
+    const [first, second] = w.findAll('[data-testid="failure-detail-toggle"]')
+    await first!.trigger('click')
+    expect(w.find('[data-testid="failure-detail-notes"]').exists()).toBe(false)
+    await second!.trigger('click')
+    expect(w.findAll('[data-testid="failure-detail-description"]').map(e => e.text())).toEqual(['別の故障'])
+    w.unmount()
+  })
+})

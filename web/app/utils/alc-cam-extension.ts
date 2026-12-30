@@ -114,5 +114,30 @@ export async function requestExtension(message: unknown, timeoutMs = EXTENSION_R
   return outcome.kind === 'reply' ? outcome.reply : null
 }
 
+/** 拡張の版をその場で聞く (`cam_status` の `status.version`)。拡張が無い・返事が無い・形が違うときは null */
+export async function readExtensionVersion(): Promise<string | null> {
+  const reply = await requestExtension({ type: 'cam_status' }) as { status?: { version?: unknown } | null } | null
+  const version = reply?.status?.version
+  return typeof version === 'string' ? version : null
+}
+
+/**
+ * {@link startExtensionUpdate} の結末。`not_started` = 受けたが確認を始めていない (配信の host が起動中)、
+ * `failed` = 断られた (`cam_control` を知らない古い拡張も)、`absent` / `timeout` は {@link ExtensionOutcome} と同じ
+ */
+export type ExtensionUpdateStart = 'started' | 'not_started' | 'failed' | 'absent' | 'timeout'
+
+/**
+ * 拡張に、更新の確認を今すぐ始めさせる (alc-cam 0.4.2〜)。**入れ替わるまでは待たない** (拡張は途中で自分を読み込み直す)。
+ * 確認を始めないときも `ok: true` が返るので、文の頭で見分ける (alc-cam `extension/background.js` の `checkHostUpdate`)
+ */
+export async function startExtensionUpdate(): Promise<ExtensionUpdateStart> {
+  const sent = await askExtension({ type: 'cam_control', action: 'update_check' })
+  if (sent.kind !== 'reply') return sent.kind
+  const r = sent.reply as { ok?: unknown, message?: unknown } | null
+  if (r?.ok !== true) return 'failed'
+  return typeof r.message === 'string' && r.message.startsWith('確認を始めました') ? 'started' : 'not_started'
+}
+
 /** 点呼の画面の「この拠点のカメラ」で、拠点 PC の鍵 (cam-host) がまだ取れていないときにタイルへ出す文言 */
 export const CAM_HOST_TOKEN_MISSING_MESSAGE = 'この PC の鍵がまだありません。CoreS3 などの機体が繋がっているか確かめてください'

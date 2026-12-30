@@ -5,11 +5,14 @@
  *   期間だけを渡して読ませ、テキストにして報告メールに付ける。画面には何も出さない
  * - 管理者の側: {@link requestWindowsLogText} が命令を出し、結果を文言で返す (「テスト着信・席のログアウト」のタブ)
  *
+ * - 拡張か host が古くて読めないときは、席がその場で拡張の更新を始める。管理者が自分で始めさせる「拡張を更新」の文言
+ *   ({@link requestExtensionUpdateText}) もここ
+ *
  * ★ ログの中身は返事に載せない (返事は 64 KB まで、ログは 700 KB まで)。返すのは件数と、途中で切れたかだけ
  * ★ 読む送り元 (USB・電源・ネットワーク等) は拡張が決める。範囲を広げる引数は作らない
  */
-import { requestWindowsLog, type VeinStudyCheckReply } from '~/utils/api'
-import { askExtension, knownExtensionVersion } from '~/utils/alc-cam-extension'
+import { requestExtensionUpdate, requestWindowsLog, type VeinStudyCheckReply } from '~/utils/api'
+import { askExtension, knownExtensionVersion, startExtensionUpdate } from '~/utils/alc-cam-extension'
 import { bugReportPage, bugReportToken, sendBugReport } from '~/utils/bug-report'
 import { formatJst, jstInputToIso } from '~/utils/cam-clips'
 import { awaitKioskReply } from '~/utils/kiosk-reply'
@@ -20,6 +23,13 @@ export const WINDOWS_LOG_EXTENSION_TIMEOUT_MS = 25_000
 /** 管理者の画面が返事を待つ間隔と回数 (合わせて 90 秒。拡張の待ちとメールの送信より長く) */
 export const WINDOWS_LOG_POLL_MS = 2_000
 export const WINDOWS_LOG_POLL_MAX = 45
+
+/** 「拡張を更新」の返事を待つ間隔と回数 (合わせて 30 秒。席が拡張の返事を待つ上限 5 秒より長く) */
+export const EXTENSION_UPDATE_POLL_MS = 1_000
+export const EXTENSION_UPDATE_POLL_MAX = 30
+
+/** 拡張だけ新しく host が古いときに、拡張が返す決まった文 (alc-cam `extension/background.js`) */
+const HOST_OUTDATED = 'host が古いので使えません。host を更新してください'
 
 /** Windows のログの 1 件 (拡張の `windows_log_read` の返事) */
 export interface WindowsLogEvent {
@@ -74,8 +84,11 @@ async function readAndMail(cmd: { id: string, device_id: string }, fromMs: numbe
   // 拡張が無い (absent)・返事が無い (timeout)
   if (sent.kind !== 'reply') return fail(sent.kind)
   const r = sent.reply as { ok?: unknown, events?: unknown, truncated?: unknown, error?: unknown } | null
-  // 古い拡張は `unknown`。それ以外 (host が古いときも) は拡張の文をそのまま返す
-  if (r?.ok !== true || !Array.isArray(r.events)) return fail(typeof r?.error === 'string' && r.error ? r.error : '拡張の返事を読めませんでした')
+  if (r?.ok !== true || !Array.isArray(r.events)) {
+    // 拡張 (`unknown`) か host が古いときは、その場で更新を始めさせる。始められなければ、ほかの失敗と同じく拡張の文をそのまま返す
+    if ((r?.error === 'unknown' || r?.error === HOST_OUTDATED) && await startExtensionUpdate() === 'started') return fail('extension_updating')
+    return fail(typeof r?.error === 'string' && r.error ? r.error : '拡張の返事を読めませんでした')
+  }
   const events = r.events as WindowsLogEvent[]
   const truncated = r.truncated === true
   const mail = await sendBugReport(String(useRuntimeConfig().public.recorderUrl), await bugReportToken('mail'), {
@@ -102,20 +115,38 @@ async function readAndMail(cmd: { id: string, device_id: string }, fromMs: numbe
   return { done: true, ok: true, result: { count: events.length, truncated } }
 }
 
+type SeatReplyPayload = NonNullable<VeinStudyCheckReply['payload']>
+
+/** 席のどの命令でも同じ失敗の文 (画面が古い・拡張が無い・拡張の返事が無い)。ほかは null。`cannot` は「取れません」/「更新できません」 */
+function seatFailureText(payload: SeatReplyPayload, cannot: string): string | null {
+  switch (payload.error) {
+    // この命令を知らない古い画面
+    case 'not_accepted': return `相手の席の画面が古いため、${cannot} (画面 ${payload.app_version ?? '不明'})。「相手の画面を更新」を先に押してください`
+    case 'absent': return '相手の席の PC に、拠点カメラの拡張が見つかりません'
+    case 'timeout': return '相手の席の拡張から返事がありません。少し待ってからもう一度押してください'
+    default: return null
+  }
+}
+
+/** 命令を出せなかったときの文 (席がつながっていなければ 404) */
+function seatRequestErrorText(e: unknown, cannot: string): string {
+  if ((e as { status?: number } | null)?.status === 404) return '相手の席につながりません'
+  return e instanceof Error ? e.message : `${cannot}でした`
+}
+
+const SEAT_NO_REPLY = '相手の席から返事がありません。相手の画面が開いていないか、指静脈の機械がつながっていません'
+
 /** 管理者の側: 席の返事を文言に直す */
-export function windowsLogReplyText(payload: NonNullable<VeinStudyCheckReply['payload']>): string {
+export function windowsLogReplyText(payload: SeatReplyPayload): string {
   if (payload.ok) {
     const { count, truncated } = payload.result as unknown as { count: number, truncated: boolean }
     return `報告メールで送りました (${count} 件)${truncated ? '。古い方が入っていません。期間を短くしてください' : ''}`
   }
   switch (payload.error) {
-    // この命令を知らない古い画面
-    case 'not_accepted': return `相手の席の画面が古いため、取れません (画面 ${payload.app_version ?? '不明'})。「相手の画面を更新」を先に押してください`
-    case 'absent': return '相手の席の PC に、拠点カメラの拡張が見つかりません'
-    case 'timeout': return '相手の席の拡張から返事がありません。少し待ってからもう一度押してください'
+    case 'extension_updating': return '相手の席の拡張が古いため、更新を始めました。少し待ってからもう一度押してください'
     case 'unknown': return '相手の席の拡張が古いため、取れません。拡張を更新してください'
     case 'not_mailed': return '記録は保存しましたが、メールは送れませんでした'
-    default: return `取れませんでした (${payload.error ?? '理由不明'})`
+    default: return seatFailureText(payload, '取れません') ?? `取れませんでした (${payload.error ?? '理由不明'})`
   }
 }
 
@@ -130,12 +161,34 @@ export async function requestWindowsLogText(deviceId: string, until: string, hou
   try {
     const { id } = await requestWindowsLog(deviceId, toMs - hours * 60 * 60 * 1000, toMs)
     const payload = await awaitKioskReply(id, WINDOWS_LOG_POLL_MS, WINDOWS_LOG_POLL_MAX)
-    return payload
-      ? windowsLogReplyText(payload)
-      : '相手の席から返事がありません。相手の画面が開いていないか、指静脈の機械がつながっていません。メールが届いていないかも確かめてください'
+    return payload ? windowsLogReplyText(payload) : `${SEAT_NO_REPLY}。メールが届いていないかも確かめてください`
   }
   catch (e) {
-    if ((e as { status?: number } | null)?.status === 404) return '相手の席につながりません'
-    return e instanceof Error ? e.message : '取れませんでした'
+    return seatRequestErrorText(e, '取れません')
+  }
+}
+
+/** 管理者の側: 「拡張を更新」の返事を文言に直す */
+export function extensionUpdateReplyText(payload: SeatReplyPayload): string {
+  if (payload.ok) {
+    return '相手の席で、拡張の更新の確認を始めました。少し待ってから「確認し直す」を押すと、版を確かめられます。'
+      + '版が変わらないときは、すでに最新のことがあります。カメラの映像を見ている人が居る間は、見終わってから入れ替わります'
+  }
+  switch (payload.error) {
+    case 'not_started': return '更新を始められませんでした。少し待ってからもう一度押してください'
+    case 'failed': return '相手の席の拡張が、更新を受け付けませんでした'
+    default: return seatFailureText(payload, '更新できません') ?? `更新できませんでした (${payload.error ?? '理由不明'})`
+  }
+}
+
+/** 管理者の側: 1 台の席の拡張に更新の確認を始めさせ、結果を文言で返す。入れ替わるまでは待たない。投げない */
+export async function requestExtensionUpdateText(deviceId: string): Promise<string> {
+  try {
+    const { id } = await requestExtensionUpdate(deviceId)
+    const payload = await awaitKioskReply(id, EXTENSION_UPDATE_POLL_MS, EXTENSION_UPDATE_POLL_MAX)
+    return payload ? extensionUpdateReplyText(payload) : SEAT_NO_REPLY
+  }
+  catch (e) {
+    return seatRequestErrorText(e, '更新できません')
   }
 }

@@ -24,8 +24,8 @@ const api = vi.hoisted(() => ({ check: vi.fn(), printer: vi.fn() }))
 vi.mock('~/utils/api', () => ({ checkVeinModuleStudy: api.check, getDevicePrinter: api.printer }))
 const printSend = vi.hoisted(() => ({ attempt: vi.fn() }))
 vi.mock('~/utils/print-send', () => ({ attemptPrintDoc: printSend.attempt }))
-const ext = vi.hoisted(() => ({ ask: vi.fn() }))
-vi.mock('~/utils/alc-cam-extension', () => ({ askExtension: ext.ask }))
+const ext = vi.hoisted(() => ({ ask: vi.fn(), version: vi.fn(async (): Promise<string | null> => null), update: vi.fn() }))
+vi.mock('~/utils/alc-cam-extension', () => ({ askExtension: ext.ask, readExtensionVersion: ext.version, startExtensionUpdate: ext.update }))
 const winLog = { run: vi.fn() }
 const db = vi.hoisted(() => ({ load: vi.fn(), remove: vi.fn(async (_employeeId: string) => {}) }))
 vi.mock('~/utils/vein-db', () => ({ loadVeinModuleEntries: db.load, deleteVeinModuleEntry: db.remove }))
@@ -890,13 +890,14 @@ describe('respondToKioskCommand', () => {
       expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'seat_manager_logout', result: { cleared: false } })
     })
 
-    it('seat_manager_info: 登録されている社員の id を返す (未登録は null)。登録は変えない', async () => {
+    it('seat_manager_info: 登録されている社員の id (未登録は null) と拡張の版 (無ければ null) を返す。登録は変えない', async () => {
       const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
       await respondToKioskCommand(frame(OWN, 'seat_manager_info'), d)
-      expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'seat_manager_info', result: { employee_id: null } })
+      expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'seat_manager_info', result: { employee_id: null, extension_version: null } })
       localStorage.setItem(KEY, EMP)
+      ext.version.mockResolvedValueOnce('0.5.33')
       await respondToKioskCommand(frame(OWN, 'seat_manager_info'), d)
-      expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'seat_manager_info', result: { employee_id: EMP } })
+      expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'seat_manager_info', result: { employee_id: EMP, extension_version: '0.5.33' } })
       expect(localStorage.getItem(KEY)).toBe(EMP)
     })
 
@@ -946,6 +947,38 @@ describe('respondToKioskCommand', () => {
       await respondToKioskCommand(log('alarm-ffffffffffffffff'), d)
       expect(d.report).not.toHaveBeenCalled()
       expect(winLog.run).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('★ extension_update (管理者の「拡張を更新」) は本番の端末でも端末設定がオフでも受ける (Refs ippoan/alc-app#1324)', () => {
+    const PROD_JWT = jwt({ sub: 'alarm:0123456789abcdef' })
+    const OWN = 'alarm-0123456789abcdef'
+    beforeEach(() => {
+      resetReloadContext()
+      ext.update.mockReset()
+    })
+
+    it('★ 使用中でも受け、始めたら started: true、始められなければその理由を返す', async () => {
+      const scope = effectScope()
+      scope.run(() => useKioskScreen().declareDeviceBusy(() => true))
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      ext.update.mockResolvedValueOnce('started')
+      await respondToKioskCommand(frame(OWN, 'extension_update'), d)
+      scope.stop()
+      expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: true, op: 'extension_update', result: { started: true } })
+      for (const error of ['not_started', 'failed', 'absent', 'timeout']) {
+        ext.update.mockResolvedValueOnce(error)
+        await respondToKioskCommand(frame(OWN, 'extension_update'), d)
+        expect(d.report).toHaveBeenLastCalledWith('c1', { done: true, ok: false, op: 'extension_update', error })
+      }
+    })
+
+    it('全端末宛て (*)・他の端末宛ては黙って捨てる', async () => {
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(frame('*', 'extension_update'), d)
+      await respondToKioskCommand(frame('alarm-ffffffffffffffff', 'extension_update'), d)
+      expect(d.report).not.toHaveBeenCalled()
+      expect(ext.update).not.toHaveBeenCalled()
     })
   })
 

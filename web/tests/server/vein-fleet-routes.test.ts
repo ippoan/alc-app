@@ -46,6 +46,7 @@ let pageUpdate: Handler
 let seatLogout: Handler
 let pageReload: Handler
 let seatInfo: Handler
+let extensionUpdate: Handler
 let windowsLog: Handler
 let routerParams: Record<string, string>
 
@@ -79,6 +80,7 @@ beforeAll(async () => {
   relearnReset = (await import('../../server/api/vein-fleet/relearn-reset.post')).default as unknown as Handler
   studyPrune = (await import('../../server/api/vein-fleet/study-prune.post')).default as unknown as Handler
   seatInfo = (await import('../../server/api/vein-fleet/seat-manager-info.post')).default as unknown as Handler
+  extensionUpdate = (await import('../../server/api/vein-fleet/extension-update.post')).default as unknown as Handler
   windowsLog = (await import('../../server/api/vein-fleet/windows-log.post')).default as unknown as Handler
   pageReload = (await import('../../server/api/vein-fleet/page-reload.post')).default as unknown as Handler
   seatLogout = (await import('../../server/api/vein-fleet/seat-manager-logout.post')).default as unknown as Handler
@@ -604,6 +606,42 @@ describe('いまの運行管理者を聞く (seat-manager-info)', () => {
     await expect(seatInfo(infoEvent())).rejects.toMatchObject({ statusCode: 400 })
     readBodyFails = true
     await expect(seatInfo(infoEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: 'body がありません' })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('拡張を更新 (extension-update。Refs ippoan/alc-app#1324)', () => {
+  const DEV = 'alarm-0123456789abcdef'
+  const updateEvent = () => makeEvent('POST', '/api/vein-fleet/extension-update', { bearer: ADMIN_JWT })
+
+  it('admin 以外は 403、tenant の無い token は 401 (recorder へ送らない)', async () => {
+    introspect = { claims: KIOSK_CLAIMS, status: 200 }
+    body = { device_id: DEV }
+    await expect(extensionUpdate(updateEvent())).rejects.toMatchObject({ statusCode: 403, statusMessage: '拡張の更新は管理者のみ行えます' })
+    introspect = { claims: { active: true, role: 'admin' }, status: 200 }
+    await expect(extensionUpdate(updateEvent())).rejects.toMatchObject({ statusCode: 401 })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+
+  it('★ op は extension_update に固定・args は空、tenant は introspect から (body のほかの値は運ばない)', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    body = { device_id: DEV, op: 'vein_clear', tenant_id: 'evil', args: { url: 'x' } }
+    recorderFetch.mockResolvedValueOnce(new Response('{"id":"cmd-11","sent":1}', { status: 202 }))
+    const event = updateEvent()
+    expect(await extensionUpdate(event)).toBe('{"id":"cmd-11","sent":1}')
+    const f = forwarded()
+    expect(f.pathname).toBe('/tenants/t1/kiosk-command')
+    expect(JSON.parse(f.body!)).toEqual({ device_id: DEV, op: 'extension_update', args: {} })
+    expect(getResponseStatus(event)).toBe(202)
+    expectNoStore(event)
+  })
+
+  it('★ 全端末宛て (*)・body 無しは 400', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    body = { device_id: '*' }
+    await expect(extensionUpdate(updateEvent())).rejects.toMatchObject({ statusCode: 400 })
+    readBodyFails = true
+    await expect(extensionUpdate(updateEvent())).rejects.toMatchObject({ statusCode: 400 })
     expect(recorderFetch).not.toHaveBeenCalled()
   })
 })

@@ -4,7 +4,7 @@
  * - 席の側: 受け画面 (`TenkoItAdminView`) が {@link registerSeatManagerScreen} で口を預け、遠隔の命令
  *   (`utils/kiosk-remote`) が {@link logoutSeatManager} を呼ぶ。受け画面を開いていなければ、保存された登録だけを消す
  * - 管理者の側: {@link runSeatManagerLogout} が命令を出し、返事を文言で返す (「テスト着信・席のログアウト」のタブ)。
- *   押す前に見る「いまの運行管理者」は {@link readSeatManager} が席に聞く
+ *   押す前に見る「いまの運行管理者」と拡張の版は {@link readSeatManager} が席に聞く
  */
 import { getEmployeeById, requestSeatManagerInfo, requestSeatManagerLogout, type VeinStudyCheckReply } from '~/utils/api'
 import { awaitKioskReply } from '~/utils/kiosk-reply'
@@ -74,20 +74,30 @@ export async function runSeatManagerLogout(deviceId: string): Promise<string> {
   }
 }
 
-/** 1 台の席に、いま登録されている運行管理者を聞き、画面に出す文言で返す (名前。未登録は「なし」)。投げない */
-export async function readSeatManager(deviceId: string): Promise<string> {
+/** 席の「いまの運行管理者」と拡張の版 */
+export interface SeatManagerInfo {
+  /** 画面に出す文言 (名前。未登録は「なし」、分からなければその理由) */
+  manager: string
+  /** 席の PC の拠点カメラ拡張の版。null = 拡張が無いか返事が無い、undefined = 席の返事を読めない・版を返さない古い画面 */
+  extensionVersion?: string | null
+}
+
+/** 1 台の席に、いま登録されている運行管理者と拡張の版を聞く。投げない */
+export async function readSeatManager(deviceId: string): Promise<SeatManagerInfo> {
+  let extensionVersion: string | null | undefined
   try {
     const { id } = await requestSeatManagerInfo(deviceId)
     const payload = await awaitKioskReply(id, SEAT_LOGOUT_POLL_MS, SEAT_LOGOUT_POLL_MAX)
-    if (!payload) return '分かりません (相手の席から返事がありません)'
-    if (payload.error === 'not_accepted') return `分かりません (相手の席の画面が古いです ${payload.app_version ?? ''})`
-    if (!payload.ok) return `分かりません (${payload.error ?? '理由不明'})`
-    const employeeId = (payload.result as { employee_id?: string | null } | undefined)?.employee_id
-    if (!employeeId) return 'なし (未登録)'
-    return (await getEmployeeById(employeeId)).name
+    if (!payload) return { manager: '分かりません (相手の席から返事がありません)' }
+    if (payload.error === 'not_accepted') return { manager: `分かりません (相手の席の画面が古いです ${payload.app_version ?? ''})` }
+    if (!payload.ok) return { manager: `分かりません (${payload.error ?? '理由不明'})` }
+    const result = payload.result as { employee_id?: string | null, extension_version?: string | null } | undefined
+    extensionVersion = result?.extension_version
+    if (!result?.employee_id) return { manager: 'なし (未登録)', extensionVersion }
+    return { manager: (await getEmployeeById(result.employee_id)).name, extensionVersion }
   }
   catch (e) {
-    if ((e as { status?: number } | null)?.status === 404) return '分かりません (相手の席につながりません)'
-    return `分かりません (${e instanceof Error ? e.message : '理由不明'})`
+    if ((e as { status?: number } | null)?.status === 404) return { manager: '分かりません (相手の席につながりません)', extensionVersion }
+    return { manager: `分かりません (${e instanceof Error ? e.message : '理由不明'})`, extensionVersion }
   }
 }

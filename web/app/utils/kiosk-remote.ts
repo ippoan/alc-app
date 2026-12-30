@@ -18,7 +18,10 @@
  *   読み込み直すだけ (判定と入れ替えは `~/plugins/app-update.client` の gate。新しい reload の経路は作らない)
  * ★ `seat_manager_logout` (管理者の「相手の運行管理者をログアウト」) も同じ扱い (自分 1 台宛てだけ)。点呼受付の「いまの運行管理者」を
  *   未登録に戻すだけで、点呼・通話・確認の途中なら `error: 'device_busy'` で断る (`utils/seat-manager-logout`)
- * ★ `seat_manager_info` (管理者の画面の「いまの運行管理者」) も同じ扱い (自分 1 台宛てだけ)。登録されている社員の id だけを返し、何も変えない
+ * ★ `seat_manager_info` (管理者の画面の「いまの運行管理者」) も同じ扱い (自分 1 台宛てだけ)。登録されている社員の id と、
+ *   この PC の拠点カメラ拡張の版だけを返し、何も変えない
+ * ★ `extension_update` (管理者の「拡張を更新」。Refs ippoan/alc-app#1324) も同じ扱い (自分 1 台宛てだけ)。拠点カメラ拡張に更新の確認を
+ *   始めさせるだけ (画面には何も出さない・点呼や通話の途中でも受ける)。入れ替わるのは待たない
  * ★ `page_reload` (管理者の「強制で開き直す」= F5) も同じ扱い (自分 1 台宛てだけ)。新しい版の有無・入力途中・別のタブは見ない。
  *   断るのは、点呼・測定・通話などの使用中と、機体の更新中・途中で切れない処理の最中だけ (`isForceReloadRefused`)
  * ★ `print_doc` (管理者の「拠点 PC で刷る」。Refs ippoan/alc-app#1191) も同じ扱いで本番の端末でも受ける (自分 1 台宛てだけ)。
@@ -37,7 +40,7 @@ import type { DeepReadonly, Ref } from 'vue'
 import type { RequestTokenScope } from '~/utils/api'
 import { attemptPrintDoc } from '~/utils/print-send'
 import { PRINT_MESSAGES, pickPrintFormat, printReplyOutcome, type PrintDocKind } from '~/utils/print-docs'
-import { askExtension } from '~/utils/alc-cam-extension'
+import { askExtension, readExtensionVersion, startExtensionUpdate } from '~/utils/alc-cam-extension'
 import { isDevDeviceToken } from '~/utils/token-selection'
 import { identifyVeinModuleEmployee, matchVeinModuleEmployee, prepareVeinModuleRecord, readVeinModuleStudy, relearnOnHit, relearnVeinModuleSlot, setVeinMatchScreen } from '~/utils/vein-module'
 import { checkVeinModuleStudy, getDevicePrinter } from '~/utils/api'
@@ -84,14 +87,17 @@ export const KIOSK_PRINTER_INFO_OP = 'printer_info'
 /** 本番の端末でも (端末設定に関係なく) 受ける、点呼受付の席の運行管理者をログアウトさせる op */
 export const KIOSK_SEAT_MANAGER_LOGOUT_OP = 'seat_manager_logout'
 
-/** 本番の端末でも (端末設定に関係なく) 受ける、点呼受付の席の運行管理者 (社員の id) を返す op */
+/** 本番の端末でも (端末設定に関係なく) 受ける、点呼受付の席の運行管理者 (社員の id) と拡張の版を返す op */
 export const KIOSK_SEAT_MANAGER_INFO_OP = 'seat_manager_info'
 
 /** 本番の端末でも (端末設定に関係なく) 受ける、この PC の Windows のログを報告メールで送る op (Refs ippoan/alc-app#1324) */
 export const KIOSK_WINDOWS_LOG_OP = 'windows_log'
 
+/** 本番の端末でも (端末設定に関係なく) 受ける、この PC の拠点カメラ拡張に更新の確認を始めさせる op (Refs ippoan/alc-app#1324) */
+export const KIOSK_EXTENSION_UPDATE_OP = 'extension_update'
+
 /** システム管理者の画面から本番の端末へ送る op (自分 1 台宛てなら端末設定・開発用の鍵に関係なく受ける) */
-const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_PRUNE_OP, KIOSK_PAGE_UPDATE_OP, KIOSK_PRINT_DOC_OP, KIOSK_PRINTER_INFO_OP, KIOSK_SEAT_MANAGER_LOGOUT_OP, KIOSK_SEAT_MANAGER_INFO_OP, KIOSK_PAGE_RELOAD_OP, KIOSK_WINDOWS_LOG_OP])
+const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_PRUNE_OP, KIOSK_PAGE_UPDATE_OP, KIOSK_PRINT_DOC_OP, KIOSK_PRINTER_INFO_OP, KIOSK_SEAT_MANAGER_LOGOUT_OP, KIOSK_SEAT_MANAGER_INFO_OP, KIOSK_PAGE_RELOAD_OP, KIOSK_WINDOWS_LOG_OP, KIOSK_EXTENSION_UPDATE_OP])
 
 /** 拡張の `printer_info` の返事を待つ上限 (拡張がプリンターへ問い合わせる上限 15 秒より少し長く) */
 export const PRINTER_INFO_TIMEOUT_MS = 20_000
@@ -522,7 +528,7 @@ function resultError(result: unknown): string {
  * 形が外れた命令・自分宛てでない命令・端末の token が無いときは何もしない。自分宛てでも端末設定がオフ・開発用の鍵でない
  * (本番の端末に来た開発用の命令・知らない op) ときは実行せず `{error: 'not_accepted', app_version}` で断る (`*` 宛ては黙って捨てる)。
  * 返事の失敗は握る。
- * ただし `vein_study_check` と `vein_relearn_reset` と `vein_study_prune` と `page_update` と `print_doc` と `seat_manager_logout` と `seat_manager_info` と `page_reload` と `windows_log` と `log_upload` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
+ * ただし `vein_study_check` と `vein_relearn_reset` と `vein_study_prune` と `page_update` と `print_doc` と `seat_manager_logout` と `seat_manager_info` と `page_reload` と `windows_log` と `extension_update` と `log_upload` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
  * 実行してから返事を送り終えるまで (断るときも返事を送り終えるまで)、新しい版への載せ替えを止める (`holdReloadWhile`)。
  * `page_update` だけは、その止める前に gate で判定する (自分の止めを数えないため): 新しい版が waiting でなければ
  * その場で見に行って (`checkUpdate`) 判定し直し、それでも無ければ `{ok: false, error: 'no_update'}`、いま入れ替えると失うものがあれば `{ok: false, error: 'device_busy'}`、
@@ -637,7 +643,17 @@ export async function respondToKioskCommand(data: unknown, deps: {
     return
   }
   if (cmd.op === KIOSK_SEAT_MANAGER_INFO_OP) {
-    await reply(async () => ({ done: true, ok: true, op: cmd.op, result: { employee_id: storedSeatManagerId() } }))
+    await reply(async () => ({ done: true, ok: true, op: cmd.op, result: { employee_id: storedSeatManagerId(), extension_version: await readExtensionVersion() } }))
+    return
+  }
+  if (cmd.op === KIOSK_EXTENSION_UPDATE_OP) {
+    await reply(async () => {
+      const outcome = await startExtensionUpdate()
+      console.log(`[kiosk-remote] 拡張の更新 id=${cmd.id} outcome=${outcome}`)
+      return outcome === 'started'
+        ? { done: true, ok: true, op: cmd.op, result: { started: true } }
+        : { done: true, ok: false, op: cmd.op, error: outcome }
+    })
     return
   }
   if (cmd.op === KIOSK_SEAT_MANAGER_LOGOUT_OP) {
