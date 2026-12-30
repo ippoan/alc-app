@@ -136,6 +136,32 @@ describe("会社の一致", () => {
     expect(await blocked(device)).toBe(true);
   });
 
+  // JST の日曜 23:00 / 水曜 10:30
+  it.each([
+    ["時間帯なしのオン", { enabled: true }, { sunday: false, wednesday: false }],
+    ["欄が null のオン", { enabled: true, startHour: null, days: null }, { sunday: false, wednesday: false }],
+    ["オフ", { enabled: false }, { sunday: true, wednesday: true }],
+    ["時間帯ありのオン", { enabled: true, startHour: 8, startMin: 0, endHour: 17, endMin: 0, days: [1, 2, 3, 4, 5] }, { sunday: true, wednesday: false }],
+    ["一部の欄だけのオン (残りは平日 8〜17 時で埋める)", { enabled: true, endHour: 20 }, { sunday: true, wednesday: false }],
+  ])("★ set_schedule %s: 日曜の夜と水曜の昼に止めるか", async (_name, schedule, want) => {
+    const device = newDevice();
+    const { socket } = await watch(device);
+    // 前の設定 (オフ) が残っていても、新しく送った分に替わる
+    socket.send(JSON.stringify({ type: "set_schedule", schedule: OFF }));
+    socket.send(JSON.stringify({ type: "set_schedule", schedule }));
+    await sleep(50);
+    const at = async (iso: string) => {
+      vi.setSystemTime(new Date(iso));
+      return blocked(device);
+    };
+    try {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      expect({ sunday: await at("2027-01-03T14:00:00Z"), wednesday: await at("2027-01-06T01:30:00Z") }).toEqual(want);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("会社の付いていない古い時間帯は、新しく書くか消すまで読む", async () => {
     const device = newDevice();
     await runInDurableObject(registry(), (_i, state) => state.storage.put(`schedule:${device}`, OFF));

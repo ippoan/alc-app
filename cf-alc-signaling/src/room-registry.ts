@@ -11,6 +11,9 @@ interface CallSchedule {
   days: number[]; // 0=日, 1=月, ..., 6=土
 }
 
+/** `CallSchedule` のうち、時間帯を決める欄 */
+const SCHEDULE_FIELDS = ['startHour', 'startMin', 'endHour', 'endMin', 'days'] as const;
+
 /**
  * 部屋の登録値。旧形式は数値 (`Date.now()`) だけで、dev の属性を持たない —
  * デプロイをまたいで残っている部屋は dev でない部屋として読む (Refs ippoan/alc-app#387)。
@@ -385,7 +388,10 @@ export class RoomRegistry extends DurableObject<Env> {
       }
       if (data.type === 'set_schedule') {
         const deviceId = this.getDeviceId(ws);
-        const schedule: CallSchedule = {
+        // アプリは、時間帯を決めていない携帯では `{ enabled: true }` だけを送る = いつでも受ける (時間帯なし)
+        const anytime = !!data.schedule?.enabled
+          && SCHEDULE_FIELDS.every(key => (data.schedule[key] ?? null) === null);
+        const schedule: CallSchedule | null = anytime ? null : {
           enabled: !!data.schedule?.enabled,
           startHour: data.schedule?.startHour ?? 8,
           startMin: data.schedule?.startMin ?? 0,
