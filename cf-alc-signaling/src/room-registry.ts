@@ -25,6 +25,14 @@ function tenantOfEntry(entry: RoomEntry | undefined): string | undefined {
   return typeof entry === 'object' && entry !== null ? entry.tenant : undefined;
 }
 
+/**
+ * 受ける時間帯の行。書いた人のテナントと端末の組で持ち、購読のテナントが同じ組だけを読む — つながっていない端末の
+ * テナントは分からないので、別のテナントから書かれても効かないようにする。`null` は「時間帯なし」
+ */
+function scheduleKey(tenant: string, deviceId: string): string {
+  return `tenant-schedule:${tenant}:${deviceId}`;
+}
+
 /** 部屋の一覧を見る側 (dev の印以外)。tenant = 鍵のテナント、sysadmin = システム管理者の鍵か、seat = 名乗った席の端末 ID */
 interface Viewer {
   tenant: string | null;
@@ -183,6 +191,8 @@ export class RoomRegistry extends DurableObject<Env> {
     const scheduleMatch = url.pathname.match(/^\/schedule\/([^/]+)$/);
     if (request.method === 'PUT' && scheduleMatch) {
       const deviceId = scheduleMatch[1];
+      const tenant = tenantOf(request);
+      if (!tenant || this.isOtherTenantDevice(deviceId, tenant)) return new Response('Not Found', { status: 404 });
       try {
         const body = await request.json<CallSchedule>();
         const schedule: CallSchedule = {
@@ -193,7 +203,7 @@ export class RoomRegistry extends DurableObject<Env> {
           endMin: body.endMin ?? 0,
           days: Array.isArray(body.days) ? body.days : [1, 2, 3, 4, 5],
         };
-        await this.ctx.storage.put(`schedule:${deviceId}`, schedule);
+        await this.ctx.storage.put(scheduleKey(tenant, deviceId), schedule);
         console.log(`Schedule updated via HTTP for ${deviceId}: ${JSON.stringify(schedule)}`);
         return new Response(null, { status: 204 });
       } catch {
@@ -204,14 +214,17 @@ export class RoomRegistry extends DurableObject<Env> {
     // DELETE /schedule/:deviceId → スケジュール削除
     if (request.method === 'DELETE' && scheduleMatch) {
       const deviceId = scheduleMatch[1];
-      await this.ctx.storage.delete(`schedule:${deviceId}`);
+      const tenant = tenantOf(request);
+      if (!tenant || this.isOtherTenantDevice(deviceId, tenant)) return new Response('Not Found', { status: 404 });
+      // 行を消さずに「無し」と書く (消すと、会社の付いていない古い行をまた読んでしまう)
+      await this.ctx.storage.put(scheduleKey(tenant, deviceId), null);
       console.log(`Schedule deleted for ${deviceId}`);
       return new Response(null, { status: 204 });
     }
 
-    // GET /watchers → list connected watcher device_ids (debug)
+    // GET /watchers → つながっている端末 (鍵のテナントの分だけ)
     if (request.method === 'GET' && url.pathname === '/watchers') {
-      const allSockets = this.ctx.getWebSockets();
+      const allSockets = this.tenantSockets(tenantOf(request));
       const watchers = allSockets.map(ws => {
         const deviceId = this.getDeviceId(ws);
         return { deviceId: deviceId || '(no tag)' };
@@ -221,9 +234,9 @@ export class RoomRegistry extends DurableObject<Env> {
       });
     }
 
-    // POST /test-call-all → send test call to ALL connected devices respecting schedule
+    // POST /test-call-all → 鍵のテナントの、つながっている端末すべてへ (時間帯に従う)
     if (request.method === 'POST' && url.pathname === '/test-call-all') {
-      const allSockets = this.ctx.getWebSockets();
+      const allSockets = this.tenantSockets(tenantOf(request));
       if (allSockets.length === 0) {
         return new Response(JSON.stringify({ ok: true, results: [] }), {
           headers: { 'Content-Type': 'application/json' },
@@ -288,8 +301,8 @@ export class RoomRegistry extends DurableObject<Env> {
     const testCallMatch = url.pathname.match(/^\/test-call\/([^/]+)$/);
     if (request.method === 'POST' && testCallMatch) {
       const deviceId = testCallMatch[1];
-      // Find watcher WebSocket tagged with this device_id
-      const allSockets = this.ctx.getWebSockets(`device:${deviceId}`);
+      // その端末の購読のうち、鍵のテナントのもの。別のテナントの端末は、つながっていないのと同じ 404
+      const allSockets = this.tenantSockets(tenantOf(request), deviceId);
       if (allSockets.length === 0) {
         // 接続中の device_id を一覧して mismatch を診断可能にする (app が別 id で接続 or 全く未接続かを判別)
         const connected = this.ctx.getWebSockets()
@@ -380,9 +393,10 @@ export class RoomRegistry extends DurableObject<Env> {
           endMin: data.schedule?.endMin ?? 0,
           days: Array.isArray(data.schedule?.days) ? data.schedule.days : [1, 2, 3, 4, 5],
         };
-        if (deviceId) {
+        const { tenant } = this.watcherViewer(ws);
+        if (deviceId && tenant) {
           // Persist schedule in DO storage (survives hibernation)
-          await this.ctx.storage.put(`schedule:${deviceId}`, schedule);
+          await this.ctx.storage.put(scheduleKey(tenant, deviceId), schedule);
           console.log(`Schedule saved for ${deviceId}: ${JSON.stringify(schedule)}`);
         }
         ws.send(JSON.stringify({ type: 'schedule_saved', schedule }));
@@ -430,7 +444,21 @@ export class RoomRegistry extends DurableObject<Env> {
   private async getSchedule(ws: WebSocket): Promise<CallSchedule | null> {
     const deviceId = this.getDeviceId(ws);
     if (!deviceId) return null;
-    return await this.ctx.storage.get<CallSchedule>(`schedule:${deviceId}`) ?? null;
+    const { tenant } = this.watcherViewer(ws);
+    const own = tenant ? await this.ctx.storage.get<CallSchedule | null>(scheduleKey(tenant, deviceId)) : undefined;
+    // 会社の付いていない古い行は、新しい行が書かれるまで読む
+    return (own === undefined ? await this.ctx.storage.get<CallSchedule>(`schedule:${deviceId}`) : own) ?? null;
+  }
+
+  /** 鍵がそのテナントの購読。`deviceId` を渡せばその端末の分だけ */
+  private tenantSockets(tenant: string | null, deviceId?: string): WebSocket[] {
+    const sockets = this.ctx.getWebSockets(deviceId === undefined ? undefined : `device:${deviceId}`);
+    return sockets.filter(ws => tenant !== null && this.watcherViewer(ws).tenant === tenant);
+  }
+
+  /** つながっているのが別のテナントの端末だけか (つながっていなければ、テナントは分からないので false) */
+  private isOtherTenantDevice(deviceId: string, tenant: string): boolean {
+    return this.ctx.getWebSockets(`device:${deviceId}`).length > 0 && this.tenantSockets(tenant, deviceId).length === 0;
   }
 
   /**
@@ -522,7 +550,7 @@ export class RoomRegistry extends DurableObject<Env> {
     if (rooms.length > 0 && this.env.ALC_DEVICES) {
       console.log('[broadcast] FCM requesting to alc-devices');
       this.ctx.waitUntil(
-        this.devicesPost('fcm-notify-call', { room_ids: rooms, exclude_device_ids: [] })
+        this.devicesPost('fcm-notify-call', { rooms, exclude_device_ids: [] })
           .then(res => console.log(`[broadcast] FCM response: ${res.status}`))
           .catch(e => console.log(`[broadcast] FCM failed: ${e}`))
       );
@@ -532,16 +560,22 @@ export class RoomRegistry extends DurableObject<Env> {
   }
 
   /**
-   * FCM で知らせる部屋。FCM は全テナントの本番の端末へ届くので、dev の部屋と、見る側を絞っている部屋
-   * (画面共有の screen-sys-・テスト着信・携帯への電話)・端末からのテスト発信は渡さない。点呼の部屋は今までどおり。
+   * FCM で知らせる部屋とそのテナント。FCM は部屋と同じテナントの本番の端末すべてへ届くので、dev の部屋と、見る側を絞っている部屋
+   * (画面共有の screen-sys-・テスト着信・携帯への電話)・端末からのテスト発信は渡さない。
+   * テナントの無い古い部屋は、届ける相手が分からないので渡さずログに残す。
    */
-  private async fcmRooms(): Promise<string[]> {
+  private async fcmRooms(): Promise<{ room_id: string; tenant_id: string }[]> {
     const entries = await this.ctx.storage.list<RoomEntry>({ prefix: 'room:' });
     return [...entries]
       .map(([k, entry]) => [k.replace('room:', ''), entry] as const)
       .filter(([id, entry]) => !isDevRoom(entry) && !isSysAdminScreenRoom(id) && !isSeatTestRoom(id) && !isPhoneRoom(id)
         && !id.startsWith(DEVICE_TEST_ROOM_PREFIX))
-      .map(([id]) => id);
+      .flatMap(([id, entry]) => {
+        const tenant = tenantOfEntry(entry);
+        if (tenant) return [{ room_id: id, tenant_id: tenant }];
+        console.log(`[broadcast] FCM skipped room without tenant: ${id}`);
+        return [];
+      });
   }
 
   /**

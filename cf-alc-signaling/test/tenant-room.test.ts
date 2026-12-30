@@ -30,7 +30,7 @@ const join = (room: string, role: string, token?: string) => ws(`/room/${room}?r
 const list = async (token: string, headers: Record<string, string> = {}) =>
   (await (await SELF.fetch(`${BASE}/active-rooms?token=${token}`, { headers })).json<{ rooms: string[] }>()).rooms;
 const fcm = async () =>
-  (await env.ALC_DEVICES!.fetch("https://alc-devices/__spy/fcm")).json<Array<{ room_ids: string[] }>>();
+  (await env.ALC_DEVICES!.fetch("https://alc-devices/__spy/fcm")).json<Array<{ rooms: Array<{ room_id: string; tenant_id: string }> }>>();
 
 afterEach(async () => {
   for (const s of opened.splice(0)) s.close(1000, "done");
@@ -124,7 +124,7 @@ describe("会社 (テナント) の一致", () => {
   });
 });
 
-it("★ FCM は全社の端末へ届くので、電話と端末のテスト発信の部屋は載せない。点呼の部屋は今までどおり載る", async () => {
+it("★ FCM は会社の端末すべてへ届くので、電話と端末のテスト発信の部屋は載せない。点呼の部屋は今までどおり載る", async () => {
   const phone = newRoom("phone-");
   const tenko = newRoom("it-");
   await join(phone, "device", "kiosk-token");
@@ -132,7 +132,7 @@ it("★ FCM は全社の端末へ届くので、電話と端末のテスト発�
   await join(test, "device", "kiosk-token");
   await join(tenko, "device", "kiosk-token");
   await sleep(100);
-  const ids = (await fcm()).flatMap((c) => c.room_ids);
+  const ids = (await fcm()).flatMap((c) => c.rooms.map((r) => r.room_id));
   expect(ids).toContain(tenko);
   expect(ids).not.toContain(phone);
   expect(ids).not.toContain(test);

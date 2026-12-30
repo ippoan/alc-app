@@ -41,6 +41,14 @@ Cloudflare Durable Objects による WebRTC シグナリングサーバー。
 - dev の device が入った部屋に dev でない admin が入ろうとすると `403`。admin が先に居る
   部屋に dev の device が入ると、dev でない admin は close code `1008` で切られる。
 
+### 端末の管理の画面の口 (`token` 必須)
+
+`PUT` / `DELETE /device-schedule/:deviceId`・`GET /watchers`・`POST /test-call-all`・`POST /test-call/:deviceId` は、
+ログインした人の鍵 (`?token=`) だけを受ける (端末の鍵は `403`)。扱うのは鍵と同じテナントの端末だけで、つながっているのが
+別のテナントの端末だけなら `404`。時間帯はテナントと端末の組で持つので、別のテナントが書いた分は効かない。
+
+着信の FCM (`fcm-notify-call`) には、部屋とそのテナントを渡す。テナントの無い部屋は渡さない。
+
 ### メッセージプロトコル
 
 ```jsonc

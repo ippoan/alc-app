@@ -270,6 +270,18 @@ export function decideMemberAuth(result: IntrospectResult | null | undefined): 4
   return result.tenant_id || 403;
 }
 
+/**
+ * 呼び出しの試し・受ける時間帯・つながっている端末の一覧に使える鍵か (純粋関数)。ログインした人の鍵だけを通し、そのテナントを返す。
+ * 運行管理者の鍵も role は viewer なので、人の role では絞らない (同じ画面の `/api/devices` と同じ範囲)。
+ * 鍵が無い・検証に落ちた → 401、端末の鍵 (`device-…`)・role の無い鍵・テナントの無い鍵 → 403
+ */
+export function decideLoginAuth(result: IntrospectResult | null | undefined): 401 | 403 | string {
+  const tenant = decideMemberAuth(result);
+  if (typeof tenant !== "string") return tenant;
+  const role = result?.role;
+  return role && !role.startsWith("device-") ? tenant : 403;
+}
+
 /** 一覧を見る側がシステム管理者の鍵か ("1")。screen-sys- の部屋を見せるかに使う。TENANT_HEADER と同じく worker だけが書く */
 export const SYSADMIN_HEADER = "X-Alc-Signaling-Sysadmin";
 

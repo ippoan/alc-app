@@ -346,7 +346,7 @@ async function testCallAll() {
     testAllError.value = '呼び出しを送れませんでした'
     return
   }
-  if (!confirm('アプリを開いているすべての端末を鳴らします。ほかの営業所・会社の端末にも届くことがあります。よろしいですか?')) return
+  if (!confirm('アプリを開いているすべての端末を鳴らします。ほかの営業所の端末にも届きます。よろしいですか?')) return
   testingAll.value = true
   testAllError.value = ''
   testAllResults.value = []

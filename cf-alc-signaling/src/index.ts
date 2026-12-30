@@ -14,6 +14,7 @@ import {
   isSysAdminScreenRoom,
   decideSysScreenAuth,
   decideMemberAuth,
+  decideLoginAuth,
   SYSADMIN_HEADER,
   SYSADMIN_ROLE,
   SEAT_HEADER,
@@ -85,6 +86,22 @@ async function viewerHeaders(request: Request, url: URL, env: Env): Promise<Head
   const seat = url.searchParams.get('seat');
   if (seat) headers.set(SEAT_HEADER, seat);
   return headers;
+}
+
+/** 端末の管理の画面の口を、鍵のテナントを付けて RoomRegistry へ渡す。ログインした人の鍵でなければ断る */
+async function callRegistry(request: Request, url: URL, env: Env, path: string): Promise<Response> {
+  const resolved = await resolveToken(url, env);
+  if (resolved instanceof Response) return resolved;
+  const tenant = decideLoginAuth(resolved.result);
+  if (typeof tenant !== 'string') return new Response('Unauthorized', { status: tenant, headers: CORS_ORIGIN });
+  const stub = env.ROOM_REGISTRY.get(env.ROOM_REGISTRY.idFromName('registry'));
+  const res = await stub.fetch(`https://registry/${path}`, {
+    method: request.method,
+    headers: { [TENANT_HEADER]: tenant },
+    ...(request.method === 'PUT' ? { body: await request.text() } : {}),
+  });
+  const type = res.headers.get('Content-Type');
+  return new Response(res.body, { status: res.status, headers: { ...CORS_ORIGIN, ...(type ? { 'Content-Type': type } : {}) } });
 }
 
 /**
@@ -183,79 +200,19 @@ export default {
       });
     }
 
-    // PUT /device-schedule/:deviceId → update schedule in RoomRegistry DO
+    // 端末の管理の画面の口。ログインした人の鍵で、同じ会社の端末だけを扱う (絞るのは DO):
+    // - PUT / DELETE /device-schedule/:deviceId → 受ける時間帯の写しを変える
+    // - GET /watchers → つながっている端末
+    // - POST /test-call-all・/test-call/:deviceId → 呼び出しの試し
     const scheduleMatch = url.pathname.match(/^\/device-schedule\/([^/]+)$/);
-    if (request.method === 'PUT' && scheduleMatch) {
-      const deviceId = scheduleMatch[1];
-      const id = env.ROOM_REGISTRY.idFromName('registry');
-      const stub = env.ROOM_REGISTRY.get(id);
-      await stub.fetch(new Request(`https://registry/schedule/${deviceId}`, {
-        method: 'PUT',
-        body: await request.text(),
-        headers: { 'Content-Type': 'application/json' },
-      }));
-      return new Response(null, {
-        status: 204,
-        headers: { 'Access-Control-Allow-Origin': '*' },
-      });
+    if (scheduleMatch && (request.method === 'PUT' || request.method === 'DELETE')) {
+      return callRegistry(request, url, env, `schedule/${scheduleMatch[1]}`);
     }
-
-    // DELETE /device-schedule/:deviceId → delete schedule from RoomRegistry DO
-    if (request.method === 'DELETE' && scheduleMatch) {
-      const deviceId = scheduleMatch[1];
-      const id = env.ROOM_REGISTRY.idFromName('registry');
-      const stub = env.ROOM_REGISTRY.get(id);
-      await stub.fetch(new Request(`https://registry/schedule/${deviceId}`, {
-        method: 'DELETE',
-      }));
-      return new Response(null, {
-        status: 204,
-        headers: { 'Access-Control-Allow-Origin': '*' },
-      });
-    }
-
-    // GET /watchers → list connected watcher device_ids (debug)
     if (request.method === 'GET' && url.pathname === '/watchers') {
-      const id = env.ROOM_REGISTRY.idFromName('registry');
-      const stub = env.ROOM_REGISTRY.get(id);
-      const res = await stub.fetch('https://registry/watchers');
-      return new Response(res.body, {
-        status: res.status,
-        headers: {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
-        },
-      });
+      return callRegistry(request, url, env, 'watchers');
     }
-
-    // POST /test-call-all → send test call to all connected devices
-    if (request.method === 'POST' && url.pathname === '/test-call-all') {
-      const id = env.ROOM_REGISTRY.idFromName('registry');
-      const stub = env.ROOM_REGISTRY.get(id);
-      const res = await stub.fetch('https://registry/test-call-all', { method: 'POST' });
-      return new Response(res.body, {
-        status: res.status,
-        headers: {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
-        },
-      });
-    }
-
-    // POST /test-call/:deviceId → send test call notification to device
-    const testCallMatch = url.pathname.match(/^\/test-call\/([^/]+)$/);
-    if (request.method === 'POST' && testCallMatch) {
-      const deviceId = testCallMatch[1];
-      const id = env.ROOM_REGISTRY.idFromName('registry');
-      const stub = env.ROOM_REGISTRY.get(id);
-      const res = await stub.fetch(`https://registry/test-call/${deviceId}`, { method: 'POST' });
-      return new Response(res.body, {
-        status: res.status,
-        headers: {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
-        },
-      });
+    if (request.method === 'POST' && /^\/test-call(-all|\/[^/]+)$/.test(url.pathname)) {
+      return callRegistry(request, url, env, url.pathname.slice(1));
     }
 
     // DELETE /active-rooms/:roomId → manually remove stale room

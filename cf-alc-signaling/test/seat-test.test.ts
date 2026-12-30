@@ -64,7 +64,7 @@ function seenRoomIds(q: Queue): string[] {
 }
 
 const outbound = (path: string, init?: RequestInit) => env.ALC_DEVICES!.fetch(`https://alc-devices${path}`, init);
-const fcmCalls = async () => (await outbound("/__spy/fcm")).json<Array<{ room_ids: string[] }>>();
+const fcmCalls = async () => (await outbound("/__spy/fcm")).json<Array<{ rooms: Array<{ room_id: string }> }>>();
 
 afterEach(async () => {
   for (const s of opened.splice(0)) {
@@ -125,15 +125,16 @@ describe("seat-test- の部屋の見え方", () => {
     await vi.waitFor(() => expect(seenRoomIds(target.q!)).toContain(room));
     expect(seenRoomIds(other.q!)).not.toContain(room);
     expect(seenRoomIds(plain.q!)).not.toContain(room);
-    for (const call of (await fcmCalls()).slice(before)) expect(call.room_ids).not.toContain(room);
+    for (const call of (await fcmCalls()).slice(before)) expect(call.rooms.map((r) => r.room_id)).not.toContain(room);
   });
 
-  it("★ room_answered (端末が入った知らせ) も宛先の席にだけ届く", async () => {
+  it("★ room_answered (席が入った知らせ) も宛先の席にだけ届く", async () => {
     const room = newRoom(`seat-test-${SEAT}_`);
     const target = await watchRooms(`?seat=${SEAT}`);
     const plain = await watchRooms("");
     await sleep(50);
     await joinRoom(room, "device");
+    await joinRoom(room, "admin");
     await sleep(100);
     const answered = (q: Queue) => (q.all as Array<{ type?: string; roomId?: string }>).some(m => m.type === "room_answered" && m.roomId === room);
     expect(answered(target.q!)).toBe(true);
