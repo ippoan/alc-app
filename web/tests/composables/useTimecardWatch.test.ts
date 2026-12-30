@@ -440,6 +440,32 @@ describe('useTimecardWatch', () => {
     })
   })
 
+  describe('send (席の警報の合図。Refs ippoan/alc-app#1340)', () => {
+    it('★ つながっているときだけ送る。閉じている間の分は捨て、つながっても送り直さない', async () => {
+      const { watch } = make()
+      const frame = { type: 'seat_alarm', active: true }
+      watch.send(frame)
+      await watch.connect()
+      const first = lastWs()
+      watch.send(frame)
+      expect(first.sent).toEqual([])
+      first.open()
+      expect(first.sent).toEqual([])
+      watch.send(frame)
+      expect(first.sent).toEqual([JSON.stringify(frame)])
+      first.close()
+      watch.send(frame)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(lastWs()).not.toBe(first)
+      lastWs().open()
+      expect(first.sent).toHaveLength(1)
+      expect(lastWs().sent).toEqual([])
+      watch.stop()
+      watch.send(frame)
+      expect(lastWs().sent).toEqual([])
+    })
+  })
+
   // ---------- onChange 無し (打刻一覧を持たない TenkoKiosk) ----------
 
   describe('onChange を渡さない', () => {

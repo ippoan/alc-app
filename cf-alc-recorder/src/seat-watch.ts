@@ -8,10 +8,12 @@
  * - 返事には席の鍵が要るので、機械 (指静脈の機械など) が止まって鍵が切れた席も「返事なし」になる。画面が動いているかは
  *   購読の keep-alive の ping (鍵が切れても続く) の時刻で分かるので、「応答なし」のメールの文面だけをこれで分ける
  * - メールは状態が変わったときだけ (落ちて 1 通・戻って 1 通)。送れなかったら状態を進めず、次の周期で送り直す
+ * - 結果は出すたびに席の警報 (`seat-alarm.ts`) へも渡す。メールとは独立で、どちらが失敗してももう片方は止めない
  * - 宛先は crash_log と同じシステム管理者 (`NOTIFY_EMAIL_TO`)
  */
 import { hubStub } from "./hub-stub";
 import { type CrashEmailEnv, sendTextEmail } from "./measurements";
+import type { SeatAlarmSignal } from "./seat-alarm";
 
 export const SEAT_WATCH_CONFIG_KEY = "seat-watch/config.json";
 
@@ -100,6 +102,21 @@ function whatToDo(screenAlive: boolean): string[] {
       ];
 }
 
+/** 確かめた結果を席の警報へ渡す (要るときだけ携帯へ送るのは受け側)。失敗してもメールと状態の保存は止めない */
+async function reportSeatAlarm(env: SeatWatchEnv, seat: WatchedSeat, up: boolean, startedAt: number): Promise<void> {
+  try {
+    const signal: SeatAlarmSignal = { tenantId: seat.tenant_id, seatId: seat.device_id, active: !up, checkedAt: startedAt };
+    const res = await hubStub(env, seat.tenant_id).fetch("https://recorder-hub.internal/seat-alarm", {
+      method: "POST",
+      body: JSON.stringify(signal),
+    });
+    await res.body?.cancel();
+    if (!res.ok) throw new Error(`seat-alarm status=${res.status}`);
+  } catch (e) {
+    console.log(`[seat_watch] ${seat.label} alarm failed`, e);
+  }
+}
+
 async function checkSeat(env: SeatWatchEnv, seat: WatchedSeat, t: SeatWatchTiming): Promise<void> {
   // 返事が無い回の確かめは約 100 秒かかるので、動いている画面の ping (30 秒ごと) は必ずこの後に入る
   const startedAt = Date.now();
@@ -108,6 +125,11 @@ async function checkSeat(env: SeatWatchEnv, seat: WatchedSeat, t: SeatWatchTimin
     await sleep(t.retryAfterMs);
     up = await probe(env, seat, t);
   }
+  await Promise.all([reportSeatAlarm(env, seat, up, startedAt), mailAndSave(env, seat, up, startedAt)]);
+}
+
+/** 状態が変わっていればメールし、状態を保存する */
+async function mailAndSave(env: SeatWatchEnv, seat: WatchedSeat, up: boolean, startedAt: number): Promise<void> {
   const now = Date.now();
   const key = seatStateKey(seat);
   const before = await (await env.CRASH_LOGS.get(key))?.json<SeatState>();

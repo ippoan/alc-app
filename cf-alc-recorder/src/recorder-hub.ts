@@ -20,6 +20,7 @@ import {
   TIMECARD_KIND,
   type TimecardPunchInput,
 } from "./measurements";
+import { SeatAlarm } from "./seat-alarm";
 
 /**
  * RecorderHub — テナント単位の Durable Object (Hibernatable WebSockets)。
@@ -40,6 +41,10 @@ import {
  * 上り (ブラウザ → server、Refs ippoan/alc-app-s3#134):
  *   - `POST /timecard-punch` (worker の内部 HTTP API から) → 端末の WS 打刻と
  *     **同じ 1 か所**で ingest 転送 + 購読者への合図を行う。
+ *
+ * 上り (運行管理者席の購読 → server、Refs ippoan/alc-app#1340):
+ *   - `{ type: "seat_alarm", active }` → 席が止まった・直った。選んだ携帯の警報を鳴らす・止める (`seat-alarm.ts`)。
+ *       席の見張りの結果も `POST /seat-alarm` (worker の内部だけ) から同じ所へ入る。
  *
  * 下り (server → CoreS3、issue #106 設計レビュー決定):
  *   - `POST /command` (worker の内部 HTTP API から) → 接続中デバイスへ
@@ -96,7 +101,7 @@ interface WsAttachment {
   /** 鍵の証明が要る段なのに無い接続なら `true`。測定を ack しない (接続・下りは生かす)。 */
   machineMissing?: true;
   /**
-   * 運行管理者席の購読のみ: 席の鍵の ID (`alarm:<指紋>`)。`handleSeatPing` が席を見分けるためだけに使う。
+   * 運行管理者席の購読のみ: 席の鍵の ID (`alarm:<指紋>`)。`handleSeatPing` と席の警報 (`seat_alarm`) が席を見分けるのに使う。
    * `deviceId` とは別の欄なので「接続中デバイス」には出ない。
    */
   watcherDeviceId?: string;
@@ -144,6 +149,7 @@ interface InboundMessage {
   kind?: unknown;
   payload?: unknown;
   id?: unknown;
+  active?: unknown;
 }
 
 /** getWebSockets の device 絞り込み用 tag。 */
@@ -598,8 +604,12 @@ export class RecorderHub extends DurableObject<Env> {
    */
   private lastPunchSeq = 0;
 
+  /** 席の警報の状態と送信 (`seat-alarm.ts`)。 */
+  private readonly seatAlarm: SeatAlarm;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.seatAlarm = new SeatAlarm(ctx.storage, env, (atMs) => this.reserveAlarm(atMs));
     // keepalive ping は hibernation を起こさず runtime が応答する (文字列完全一致)。
     ctx.setWebSocketAutoResponse(
       new WebSocketRequestResponsePair(
@@ -675,6 +685,11 @@ export class RecorderHub extends DurableObject<Env> {
     if (url.pathname === "/seat-ping" && request.method === "GET") {
       return this.handleSeatPing(url.searchParams.get("device_id") ?? "");
     }
+    if (url.pathname === "/seat-alarm" && request.method === "POST") {
+      // 席の見張りの結果 (`seat-watch.ts` 専用。worker の外には出さない)
+      await this.seatAlarm.set(await request.json());
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === "/events" && request.method === "GET") {
       return this.handleEvents();
     }
@@ -688,15 +703,17 @@ export class RecorderHub extends DurableObject<Env> {
   // ── WS 受口 ────────────────────────────────────────────────────────────────
 
   /**
-   * 打刻更新の購読 WS (読み取り専用)。
+   * 打刻更新の購読 WS (上りは運行管理者席の `seat_alarm` だけ)。
    *
    * **attachment に `deviceId` を載せない。** `currentDeviceIds()` は全ソケットを
    * 走査して `attachment.deviceId` を拾うので、載せると**キオスクが「接続中
    * デバイス」一覧に現れ、SSE で管理画面に配信される**。
    *
    * その結果 `webSocketMessage` は (deviceId が無いので) この接続からの上りを
-   * 1011 で切る。**それが意図した挙動** — watcher は購読専用で、上りを受けると
-   * 「ブラウザから DO を叩く口」になる。keep-alive の ping は constructor の
+   * 1011 で切る。**それが意図した挙動** — 上りを受けると「ブラウザから DO を叩く口」になる。
+   * 例外は運行管理者席 (`watcherDeviceId` を持つ購読) の `seat_alarm` だけ (Refs ippoan/alc-app#1340) —
+   * 機械が止まった席は鍵を取り直せず HTTP では知らせられないので、張ってあるこの接続で受ける。
+   * どの席かは attachment から決め、frame の中身では決めない。keep-alive の ping は constructor の
    * `setWebSocketAutoResponse` が `webSocketMessage` を通さずに返すので成立する。
    */
   private handleWatch(request: Request): Response {
@@ -902,10 +919,19 @@ export class RecorderHub extends DurableObject<Env> {
     }
 
     const raw = ws.deserializeAttachment() as WsAttachment | null;
+    if (raw?.watcherDeviceId && msg?.type === "seat_alarm" && typeof msg.active === "boolean") {
+      await this.seatAlarm.set({
+        tenantId: raw.tenantId,
+        seatId: raw.watcherDeviceId,
+        active: msg.active,
+        dev: raw.dev === true,
+      });
+      return;
+    }
     if (!raw?.tenantId || !raw.deviceId) {
       // device 接続なら想定外 (accept 時に必ず載せている)。
       // **購読 (watcher) 接続はここに落ちるのが正しい** — deviceId を持たず、
-      // 上りを一切受け付けないため (Refs ippoan/alc-app-s3#134)。
+      // 上で受けた席の `seat_alarm` のほかは上りを受け付けないため (Refs ippoan/alc-app-s3#134)。
       ws.close(1011, "missing attachment");
       return;
     }
@@ -1336,16 +1362,22 @@ export class RecorderHub extends DurableObject<Env> {
     return json({ id, sent: sockets.length }, 202);
   }
 
-  /** 命令の控えと返事を `expiresAtMs` に消す予約をする。alarm は DO に 1 つなので、一番早い期限に合わせる */
+  /** alarm を予約する。alarm は DO に 1 つで、命令の期限切れと席の警報の送り直しが共用するので、早い方に合わせる */
+  private async reserveAlarm(atMs: number): Promise<void> {
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || current > atMs) await this.ctx.storage.setAlarm(atMs);
+  }
+
+  /** 命令の控えと返事を `expiresAtMs` に消す予約をする */
   private async expireCommandAt(id: string, expiresAtMs: number): Promise<void> {
     await this.ctx.storage.put(KIOSK_EXPIRE_PREFIX + id, { expires_at_ms: expiresAtMs });
-    const current = await this.ctx.storage.getAlarm();
-    if (current === null || current > expiresAtMs) await this.ctx.storage.setAlarm(expiresAtMs);
+    await this.reserveAlarm(expiresAtMs);
   }
 
   /**
    * 期限の来た命令の控えと返事を消し、残りがあれば次の期限に合わせ直す。見る側が受け取って (`take`) 先に消えていても
-   * 何も起きない。控えも消すので、期限の後に来た返事は `unknown_command` で弾かれ、残らない
+   * 何も起きない。控えも消すので、期限の後に来た返事は `unknown_command` で弾かれ、残らない。
+   * 席の警報の送り直しも同じ alarm で起きる。先に片方の次の予約を済ませ、もう片方が早ければ早める
    */
   async alarm(): Promise<void> {
     const now = Date.now();
@@ -1358,7 +1390,8 @@ export class RecorderHub extends DurableObject<Env> {
       else next = Math.min(next, expires_at_ms);
     }
     await this.deleteKeys(due);
-    if (next !== Infinity) await this.ctx.storage.setAlarm(next);
+    if (next !== Infinity) await this.reserveAlarm(next);
+    await this.seatAlarm.resume();
   }
 
   /**

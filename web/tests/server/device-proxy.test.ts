@@ -77,6 +77,7 @@ describe('createDeviceProxyHandler の送り先 (Refs ippoan/alc-app#1340)', () 
     ['PUT', '/api/devices/register-fcm-token'],
     ['PUT', '/api/devices/report-version'],
     ['PUT', '/api/devices/report-watchdog'],
+    ['PUT', '/api/devices/seat-alarm-receipt'],
     ['GET', '/api/devices/settings/dev-1'],
   ])('端末の鍵の %s %s は /device-data-proxy へ送る', async (method, path) => {
     const body = method === 'PUT' ? { device_id: 'dev-1' } : undefined
@@ -88,6 +89,13 @@ describe('createDeviceProxyHandler の送り先 (Refs ippoan/alc-app#1340)', () 
     expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${DEVICE_JWT}`)
     expect(init.body).toBe(body && JSON.stringify(body))
     expect(directFetch).not.toHaveBeenCalled()
+  })
+
+  it('警報が届いた知らせの route は seat-alarm-receipt へ中継する (Refs ippoan/alc-app#1340)', async () => {
+    const made = vi.fn()
+    vi.stubGlobal('createDeviceProxyHandler', made)
+    await import('../../server/api/devices/seat-alarm-receipt.put')
+    expect(made.mock.calls).toEqual([['/api/devices/seat-alarm-receipt']])
   })
 
   it('管理画面の鍵の trigger-update は /alc-proxy のまま', async () => {

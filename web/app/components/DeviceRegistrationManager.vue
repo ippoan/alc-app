@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import QRCode from 'qrcode'
-import type { Device, DeviceRegistrationRequest, CallSchedule } from '~/types'
+import type { Device, DeviceRegistrationRequest, CallSchedule, SeatAlarmDelivery } from '~/types'
 import {
   listDevices, listPendingDeviceRegistrations,
   createDeviceUrlToken, createPermanentQr, createDeviceOwnerToken,
   approveDevice, rejectDevice, disableDevice, enableDevice, deleteDevice,
   updateDeviceCallSettings, testFcmNotification, testFcmAll, triggerUpdate,
-  authorizeRepair,
+  authorizeRepair, testSeatAlarm, stopSeatAlarms, listSeatAlarmDeliveries,
 } from '~/utils/api'
 import type { TestFcmAllResult } from '~/utils/api'
+import { formatJst } from '~/utils/cam-clips'
 import { isDeveloperGoogleLogin } from '~/utils/alert-mail-developers'
 
 const { user, accessToken } = useAuth()
@@ -390,6 +391,71 @@ async function toggleCallEnabled(dev: Device) {
     console.error(`[CallSettings] toggleCallEnabled failed:`, e)
     error.value = e instanceof Error ? e.message : '着信設定の更新に失敗しました'
   }
+}
+
+// 席の警報 (Refs ippoan/alc-app#1340): 携帯ごとの入切・試し・鳴っている警報を止める
+/** 送っている間のボタン (携帯の id。「止める」は 'stop') */
+const seatAlarmBusy = ref<string | null>(null)
+/** 結果の文 (`target` は携帯の id か 'stop') */
+const seatAlarmResult = ref<{ target: string; ok: boolean; message: string } | null>(null)
+
+async function runSeatAlarm(target: string, action: () => Promise<{ ok: boolean; message: string }>) {
+  seatAlarmBusy.value = target
+  seatAlarmResult.value = null
+  try {
+    seatAlarmResult.value = { target, ...(await action()) }
+  } catch {
+    seatAlarmResult.value = { target, ok: false, message: '送れませんでした。もう一度押してください' }
+  } finally {
+    seatAlarmBusy.value = null
+  }
+}
+
+async function toggleSeatAlarm(dev: Device) {
+  try {
+    // 着信の設定は上書きされるので、今の値を一緒に送る
+    await updateDeviceCallSettings(dev.id, dev.call_enabled, dev.call_schedule, undefined, undefined, !dev.seat_alarm_enabled)
+    await refresh()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '席の警報の設定を変えられませんでした'
+  }
+}
+
+const trySeatAlarm = (dev: Device) => runSeatAlarm(dev.id, async () => {
+  const { success } = await testSeatAlarm(dev.id)
+  return success
+    ? { ok: true, message: '警報を送りました。携帯で「止める」を押してください' }
+    : { ok: false, message: '警報を送れませんでした。携帯の電源と通信を確かめてください' }
+})
+
+const stopAllSeatAlarms = () => runSeatAlarm('stop', async () => {
+  const { sent, errors } = await stopSeatAlarms()
+  if (errors > 0) return { ok: false, message: `${errors} 台に送れませんでした。鳴っている携帯で「止める」を押してください` }
+  return sent > 0 ? { ok: true, message: '止める合図を送りました' } : { ok: false, message: '送れる携帯がありません' }
+})
+
+// 警報の記録: 開いたときに 1 回読み、後は「読み直す」を押したときだけ (自動では読み直さない)
+const deliveries = ref<SeatAlarmDelivery[]>([])
+const deliveriesLoading = ref(false)
+const deliveriesError = ref('')
+
+async function loadDeliveries() {
+  deliveriesLoading.value = true
+  deliveriesError.value = ''
+  try {
+    deliveries.value = await listSeatAlarmDeliveries()
+  } catch {
+    deliveriesError.value = '警報の記録を読めませんでした。「読み直す」を押してください'
+  } finally {
+    deliveriesLoading.value = false
+  }
+}
+onMounted(loadDeliveries)
+
+/** 送ってから届くまでの秒 */
+function deliverySeconds(d: SeatAlarmDelivery): string {
+  if (!d.received_at) return '—'
+  return `${(Math.max(0, Date.parse(d.received_at) - Date.parse(d.sent_at)) / 1000).toFixed(1)} 秒`
 }
 
 async function saveCallSchedule(dev: Device) {
@@ -945,6 +1011,22 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
           <button class="text-xs text-blue-600 hover:underline" @click="refresh">更新</button>
         </div>
       </div>
+      <!-- 席の警報を止める -->
+      <div class="px-4 py-2 border-b flex items-center gap-2">
+        <button
+          class="px-3 py-1 text-xs rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+          data-testid="seat-alarm-stop"
+          :disabled="seatAlarmBusy === 'stop'"
+          @click="stopAllSeatAlarms"
+        >
+          {{ seatAlarmBusy === 'stop' ? '送信中...' : '鳴っている警報を止める' }}
+        </button>
+        <span
+          v-if="seatAlarmResult?.target === 'stop'"
+          class="text-xs"
+          :class="seatAlarmResult.ok ? 'text-green-700' : 'text-red-600'"
+        >{{ seatAlarmResult.message }}</span>
+      </div>
       <!-- 更新用QRコード -->
       <div v-if="updateQrDataUrl" class="px-4 py-3 bg-gray-50 border-b text-center">
         <p class="text-xs text-gray-600 mb-2">端末でスキャンして最新APKをダウンロード</p>
@@ -1140,6 +1222,33 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
               </button>
             </div>
           </div>
+          <!-- 席の警報 (警報は通知の届く携帯にだけ送れる) -->
+          <div v-if="dev.fcm_token || dev.seat_alarm_enabled" class="mt-2 flex items-center gap-2">
+            <button
+              class="px-2 py-1 text-xs rounded"
+              :class="dev.seat_alarm_enabled
+                ? 'bg-red-100 text-red-700 hover:bg-red-200'
+                : 'bg-gray-100 text-gray-500 hover:bg-gray-200'"
+              data-testid="seat-alarm-toggle"
+              @click="toggleSeatAlarm(dev)"
+            >
+              席の警報を受ける: {{ dev.seat_alarm_enabled ? 'ON' : 'OFF' }}
+            </button>
+            <button
+              v-if="dev.fcm_token"
+              class="px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50"
+              data-testid="seat-alarm-test"
+              :disabled="seatAlarmBusy === dev.id"
+              @click="trySeatAlarm(dev)"
+            >
+              {{ seatAlarmBusy === dev.id ? '送信中...' : '警報を試す' }}
+            </button>
+            <span
+              v-if="seatAlarmResult?.target === dev.id"
+              class="text-xs"
+              :class="seatAlarmResult.ok ? 'text-green-700' : 'text-red-600'"
+            >{{ seatAlarmResult.message }}</span>
+          </div>
           <!-- 着信テスト結果 -->
           <p
             v-if="testResult && testResult.deviceId === dev.id"
@@ -1197,6 +1306,45 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
             </template>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- 警報の記録 -->
+    <div class="bg-white rounded-xl shadow-sm overflow-hidden" data-testid="seat-alarm-deliveries">
+      <div class="px-4 py-3 bg-gray-50 border-b flex items-center justify-between">
+        <h3 class="text-sm font-medium text-gray-800">警報の記録</h3>
+        <button
+          class="text-xs text-blue-600 hover:underline disabled:opacity-50"
+          data-testid="seat-alarm-reload"
+          :disabled="deliveriesLoading"
+          @click="loadDeliveries"
+        >
+          {{ deliveriesLoading ? '読み込み中...' : '読み直す' }}
+        </button>
+      </div>
+      <p v-if="deliveriesError" class="p-4 text-sm text-red-600">{{ deliveriesError }}</p>
+      <p v-else-if="deliveries.length === 0" class="p-4 text-center text-sm text-gray-400">{{ deliveriesLoading ? '読み込み中...' : '記録なし' }}</p>
+      <div v-else class="overflow-x-auto">
+        <table class="w-full text-xs text-left whitespace-nowrap">
+          <thead class="text-gray-500 border-b">
+            <tr>
+              <th v-for="h in ['送った時刻', '携帯', '席', '種類', '届いた時刻', 'かかった時間', '止めた時刻']" :key="h" class="px-3 py-2 font-medium">{{ h }}</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100 text-gray-800">
+            <tr v-for="d in deliveries" :key="d.id">
+              <td class="px-3 py-2">{{ formatJst(d.sent_at) }}</td>
+              <td class="px-3 py-2">{{ d.device_name || d.device_id.slice(0, 8) }}</td>
+              <td class="px-3 py-2">{{ d.label || (d.seat_id === '*' ? 'すべて' : d.seat_id === 'test' ? '警報の試し' : d.seat_id) }}</td>
+              <td class="px-3 py-2">{{ d.action === 'start' ? '始まり' : '停止' }}</td>
+              <td class="px-3 py-2" :class="d.received_at ? '' : 'text-red-600'">
+                {{ d.received_at ? formatJst(d.received_at) : d.sent_ok === false ? '未着 (送れませんでした)' : '未着' }}
+              </td>
+              <td class="px-3 py-2">{{ deliverySeconds(d) }}</td>
+              <td class="px-3 py-2">{{ formatJst(d.stopped_at) }}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </div>
 

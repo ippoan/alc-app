@@ -221,6 +221,15 @@ export function useTimecardWatch(options: TimecardWatchOptions) {
     }
   }
 
+  /**
+   * 購読で 1 通送る。つながっていなければ捨てる (溜めない・送り直さない)。
+   * **recorder が受けるのは運行管理者席の鍵の購読の `seat_alarm` だけ**で、ほかは 1011 で切られる
+   * — 使うのは `useSeatAlarmReport` だけ (Refs ippoan/alc-app#1340)
+   */
+  function send(message: Record<string, unknown>): void {
+    if (ws && isConnected.value) ws.send(JSON.stringify(message))
+  }
+
   /** 購読を止める (再接続もポーリングもしない)。 */
   function stop() {
     stopped = true
@@ -243,6 +252,7 @@ export function useTimecardWatch(options: TimecardWatchOptions) {
     /** WS が繋がっているか (false のあいだはポーリングで拾っている)。 */
     isConnected: readonly(isConnected),
     connect,
+    send,
     stop,
   }
 }

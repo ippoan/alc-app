@@ -20,6 +20,8 @@
  * 見る側の合図 `legacy_alc_read` に、この PC で読んだ記録を返すため。つながったら、旧検知機の PC が在ることも知らせる
  * (`useLegacyAlcSourceReport`)。上の指静脈の合図・遠隔操作は今までどおり、
  * 運行管理者・点呼受付の役割 (`seat`) で Vein Base がつながったことのある間だけ扱う
+ *
+ * **席が止まった・直ったことも、この購読で知らせる** (`useSeatAlarmReport`、Refs ippoan/alc-app#1340)。選んだ携帯の警報が鳴る・止まる
  */
 import { reportKioskCommandResult } from '~/utils/api'
 import { hasPendingLegacyAlcRemoval, useLegacyAlcSourceReport } from '~/composables/useLegacyAlcSourceReport'
@@ -84,6 +86,7 @@ const seatWatch = useTimecardWatch({
 })
 
 useLegacyAlcSourceReport(seatWatch.isConnected)
+useSeatAlarmReport(seatWatch)
 
 let subscribed = false
 watch(() => veinSeen.value || hasLegacyAlcDir(legacyAlcDirs.value) || hasPendingLegacyAlcRemoval(), (wanted) => {

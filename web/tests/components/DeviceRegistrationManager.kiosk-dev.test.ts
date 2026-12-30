@@ -32,6 +32,7 @@ vi.mock('~/utils/api', () => ({
   testFcmAll: vi.fn(),
   triggerUpdate: vi.fn(),
   authorizeRepair: vi.fn(),
+  listSeatAlarmDeliveries: vi.fn(async () => []),
 }))
 
 vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn(async () => 'data:image/png;base64,') } }))

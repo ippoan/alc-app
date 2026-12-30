@@ -227,6 +227,61 @@ describe("seat-watch", () => {
     expect(await state()).toBeUndefined();
   });
 
+  describe("席の警報へ渡す (Refs ippoan/alc-app#1340)", () => {
+    /** hub への `/seat-alarm` を記録する (答えは `reply`)。ほかはそのまま通す */
+    function spyHub(reply: () => Response) {
+      const signals: Record<string, unknown>[] = [];
+      const hub = {
+        idFromName: (n: string) => env.RECORDER_HUB.idFromName(n),
+        get: (id: DurableObjectId) => ({
+          fetch: async (url: string, init?: RequestInit) => {
+            if (!url.endsWith("/seat-alarm")) return env.RECORDER_HUB.get(id).fetch(url, init);
+            signals.push(JSON.parse(init!.body as string) as Record<string, unknown>);
+            return reply();
+          },
+        }),
+      } as unknown as DurableObjectNamespace;
+      return { signals, hub };
+    }
+
+    it("★ 結果を出すたびに、確かめを始めた時刻を付けて渡す", async () => {
+      const { signals, hub } = spyHub(() => new Response(null, { status: 204 }));
+      const { seat, watchEnv } = await setup("seat-watch-signal", { RECORDER_HUB: hub });
+      const before = Date.now();
+      await runSeatWatchCron(watchEnv, { ...FAST, retryAfterMs: 200 });
+      const signal = { tenantId: seat.tenant_id, seatId: seat.device_id, checkedAt: expect.any(Number) };
+      expect(signals).toEqual([{ ...signal, active: true }]);
+      // 2 回目を試すまでの待ち (200 ms) より前の時刻
+      expect(signals[0]!.checkedAt).toBeGreaterThanOrEqual(before);
+      expect(signals[0]!.checkedAt).toBeLessThan(Date.now() - 150);
+      const ws = await openSeat(seat);
+      await runSeatWatchCron(watchEnv, FAST);
+      expect(signals[1]).toEqual({ ...signal, active: false });
+      ws.close(1000);
+    });
+
+    it.each([
+      ["500", () => new Response("x", { status: 500 })],
+      ["例外", () => { throw new Error("boom"); }],
+    ])("★ 警報が失敗しても (%s)、メールと状態の保存は止めない", async (name, reply) => {
+      const { hub } = spyHub(reply);
+      const { mails, watchEnv, state } = await setup(`seat-watch-alarm-fail-${name === "500" ? 1 : 2}`, { RECORDER_HUB: hub });
+      await runSeatWatchCron(watchEnv, FAST);
+      expect(mails).toHaveLength(1);
+      expect((await state())?.up).toBe(false);
+    });
+
+    it("★ メールが失敗しても、警報は渡す", async () => {
+      const { signals, hub } = spyHub(() => new Response(null, { status: 204 }));
+      const { watchEnv } = await setup("seat-watch-mail-fail-alarm", {
+        RECORDER_HUB: hub,
+        CRASH_EMAIL: { send: async () => { throw new Error("boom"); } } as unknown as SendEmail,
+      });
+      await runSeatWatchCron(watchEnv, FAST);
+      expect(signals).toHaveLength(1);
+    });
+  });
+
   it("時刻は日本時間で出す", () => {
     expect(jst(Date.UTC(2026, 11, 29, 15, 8))).toBe("12/30 00:08");
   });

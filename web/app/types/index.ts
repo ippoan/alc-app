@@ -1441,6 +1441,8 @@ export interface Device {
   is_device_owner: boolean
   is_dev_device: boolean
   always_on: boolean
+  /** 席の警報を受ける携帯か (Refs ippoan/alc-app#1340) */
+  seat_alarm_enabled?: boolean
   watchdog_running?: boolean | null
   created_at: string
   updated_at: string
@@ -1449,6 +1451,23 @@ export interface Device {
   last_re_pair_at?: string | null
   re_pair_count: number
   hardware_id?: string | null
+}
+
+/** 席の警報を携帯 1 台へ 1 回送った記録 (Refs ippoan/alc-app#1340)。時刻は RFC3339 */
+export interface SeatAlarmDelivery {
+  id: string
+  device_id: string
+  device_name?: string | null
+  seat_id: string
+  label?: string | null
+  action: 'start' | 'stop'
+  sent_at: string
+  /** 送れたか。結果が分からなければ null */
+  sent_ok?: boolean | null
+  /** 携帯に届いた時刻。まだなら null */
+  received_at?: string | null
+  /** 携帯で「止める」を押した時刻 */
+  stopped_at?: string | null
 }
 
 export interface DeviceSettingsResponse {
