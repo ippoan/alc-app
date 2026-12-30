@@ -6,7 +6,7 @@ import {
   createDeviceUrlToken, createPermanentQr, createDeviceOwnerToken,
   approveDevice, rejectDevice, disableDevice, enableDevice, deleteDevice,
   updateDeviceCallSettings, testFcmNotification, testFcmAll, triggerUpdate,
-  authorizeRepair,
+  authorizeRepair, testSeatAlarm, stopSeatAlarms,
 } from '~/utils/api'
 import type { TestFcmAllResult } from '~/utils/api'
 import { isDeveloperGoogleLogin } from '~/utils/alert-mail-developers'
@@ -391,6 +391,47 @@ async function toggleCallEnabled(dev: Device) {
     error.value = e instanceof Error ? e.message : '着信設定の更新に失敗しました'
   }
 }
+
+// 席の警報 (Refs ippoan/alc-app#1340): 携帯ごとの入切・試し・鳴っている警報を止める
+/** 送っている間のボタン (携帯の id。「止める」は 'stop') */
+const seatAlarmBusy = ref<string | null>(null)
+/** 結果の文 (`target` は携帯の id か 'stop') */
+const seatAlarmResult = ref<{ target: string; ok: boolean; message: string } | null>(null)
+
+async function runSeatAlarm(target: string, action: () => Promise<{ ok: boolean; message: string }>) {
+  seatAlarmBusy.value = target
+  seatAlarmResult.value = null
+  try {
+    seatAlarmResult.value = { target, ...(await action()) }
+  } catch {
+    seatAlarmResult.value = { target, ok: false, message: '送れませんでした。もう一度押してください' }
+  } finally {
+    seatAlarmBusy.value = null
+  }
+}
+
+async function toggleSeatAlarm(dev: Device) {
+  try {
+    // 着信の設定は上書きされるので、今の値を一緒に送る
+    await updateDeviceCallSettings(dev.id, dev.call_enabled, dev.call_schedule, undefined, undefined, !dev.seat_alarm_enabled)
+    await refresh()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '席の警報の設定を変えられませんでした'
+  }
+}
+
+const trySeatAlarm = (dev: Device) => runSeatAlarm(dev.id, async () => {
+  const { success } = await testSeatAlarm(dev.id)
+  return success
+    ? { ok: true, message: '警報を送りました。携帯で「止める」を押してください' }
+    : { ok: false, message: '警報を送れませんでした。携帯の電源と通信を確かめてください' }
+})
+
+const stopAllSeatAlarms = () => runSeatAlarm('stop', async () => {
+  const { sent, errors } = await stopSeatAlarms()
+  if (errors > 0) return { ok: false, message: `${errors} 台に送れませんでした。鳴っている携帯で「止める」を押してください` }
+  return sent > 0 ? { ok: true, message: '止める合図を送りました' } : { ok: false, message: '送れる携帯がありません' }
+})
 
 async function saveCallSchedule(dev: Device) {
   const schedule = editingSchedules.value[dev.id]
@@ -945,6 +986,22 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
           <button class="text-xs text-blue-600 hover:underline" @click="refresh">更新</button>
         </div>
       </div>
+      <!-- 席の警報を止める -->
+      <div class="px-4 py-2 border-b flex items-center gap-2">
+        <button
+          class="px-3 py-1 text-xs rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+          data-testid="seat-alarm-stop"
+          :disabled="seatAlarmBusy === 'stop'"
+          @click="stopAllSeatAlarms"
+        >
+          {{ seatAlarmBusy === 'stop' ? '送信中...' : '鳴っている警報を止める' }}
+        </button>
+        <span
+          v-if="seatAlarmResult?.target === 'stop'"
+          class="text-xs"
+          :class="seatAlarmResult.ok ? 'text-green-700' : 'text-red-600'"
+        >{{ seatAlarmResult.message }}</span>
+      </div>
       <!-- 更新用QRコード -->
       <div v-if="updateQrDataUrl" class="px-4 py-3 bg-gray-50 border-b text-center">
         <p class="text-xs text-gray-600 mb-2">端末でスキャンして最新APKをダウンロード</p>
@@ -1139,6 +1196,33 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
                 削除
               </button>
             </div>
+          </div>
+          <!-- 席の警報 (警報は通知の届く携帯にだけ送れる) -->
+          <div v-if="dev.fcm_token || dev.seat_alarm_enabled" class="mt-2 flex items-center gap-2">
+            <button
+              class="px-2 py-1 text-xs rounded"
+              :class="dev.seat_alarm_enabled
+                ? 'bg-red-100 text-red-700 hover:bg-red-200'
+                : 'bg-gray-100 text-gray-500 hover:bg-gray-200'"
+              data-testid="seat-alarm-toggle"
+              @click="toggleSeatAlarm(dev)"
+            >
+              席の警報を受ける: {{ dev.seat_alarm_enabled ? 'ON' : 'OFF' }}
+            </button>
+            <button
+              v-if="dev.fcm_token"
+              class="px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50"
+              data-testid="seat-alarm-test"
+              :disabled="seatAlarmBusy === dev.id"
+              @click="trySeatAlarm(dev)"
+            >
+              {{ seatAlarmBusy === dev.id ? '送信中...' : '警報を試す' }}
+            </button>
+            <span
+              v-if="seatAlarmResult?.target === dev.id"
+              class="text-xs"
+              :class="seatAlarmResult.ok ? 'text-green-700' : 'text-red-600'"
+            >{{ seatAlarmResult.message }}</span>
           </div>
           <!-- 着信テスト結果 -->
           <p

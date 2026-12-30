@@ -40,7 +40,7 @@ import {
   createDeviceUrlToken, createPermanentQr, createDeviceOwnerToken,
   approveDevice, approveDeviceByCode, rejectDevice, disableDevice, enableDevice, deleteDevice,
   getDeviceSettings, updateDeviceCallSettings, updateDeviceLastLogin,
-  testFcmNotification, testFcmAll, triggerUpdate,
+  testFcmNotification, testFcmAll, triggerUpdate, testSeatAlarm, stopSeatAlarms,
   authorizeRepair, rePairDevice,
   // Carrying items
   getCarryingItems, createCarryingItem, updateCarryingItem, deleteCarryingItem, submitCarryingItemChecks,
@@ -1732,6 +1732,26 @@ describe.skipIf(isLive)('api', () => {
         expect(body.call_schedule).toBeNull()
         expect(body).not.toHaveProperty('always_on')
         expect(body).not.toHaveProperty('bp_enabled')
+      })
+    })
+
+    it.skipIf(isLive)('席の警報: 入切は今の着信の設定と一緒に送り、試し・停止はそれぞれの口へ (Refs ippoan/alc-app#1340)', async () => {
+      const schedule = { enabled: true, startHour: 8, startMin: 0, endHour: 17, endMin: 0, days: [1] }
+      stubOk({})
+      await callApi(() => updateDeviceCallSettings(UUID7, true, schedule, undefined, undefined, true))
+      assertMock(() => {
+        expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ call_enabled: true, call_schedule: schedule, seat_alarm_enabled: true })
+      })
+      stubOk({ success: true })
+      const tried = await testSeatAlarm(UUID7)
+      stubOk({ sent: 2, errors: 0 })
+      const stopped = await stopSeatAlarms()
+      assertMock(() => {
+        expect(mockFetch.mock.calls.slice(-2).map((c: any) => [c[0], c[1].method])).toEqual([
+          [`https://api.example.com/api/devices/${UUID7}/seat-alarm-test`, 'POST'],
+          ['https://api.example.com/api/devices/seat-alarm-stop', 'POST'],
+        ])
+        expect([tried, stopped]).toEqual([{ success: true }, { sent: 2, errors: 0 }])
       })
     })
 

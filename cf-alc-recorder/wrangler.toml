@@ -67,6 +67,12 @@ entrypoint = "InternalEntrypoint"
 binding = "ALC_NOTIFY"
 service = "alc-notify"
 
+# 席が止まった・直ったことを、選んだ携帯の警報へ送る alc-devices の内部口
+# (/api/devices/seat-alarm-notify、X-Internal-Secret を照合。src/seat-alarm.ts)
+[[services]]
+binding = "ALC_DEVICES"
+service = "alc-devices"
+
 # /auth/introspect の consumer proof + /alc-internal-proxy の X-Alc-Proxy-Secret
 # (web/ の kiosk proxy と同じ CF Secrets Store entry を物理共有)。
 [[secrets_store_secrets]]
@@ -155,6 +161,10 @@ entrypoint = "InternalEntrypoint"
 [[env.staging.services]]
 binding = "ALC_NOTIFY"
 service = "alc-notify-staging"
+
+[[env.staging.services]]
+binding = "ALC_DEVICES"
+service = "alc-devices-staging"
 
 [[env.staging.secrets_store_secrets]]
 binding = "INTERNAL_SHARED_SECRET"

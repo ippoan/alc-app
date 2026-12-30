@@ -41,10 +41,13 @@ const serialOta = vi.hoisted(() => ({ run: vi.fn(async () => 'updated'), enqueue
 mockNuxtImport('useSerialOta', () => () => serialOta)
 
 const SEAT_JWT = `h.${btoa(JSON.stringify({ sub: 'alarm:0123456789abcdef', dev_device: true }))}.s`
-const managerToken = vi.hoisted(() => ({ getManagerJwt: vi.fn() }))
+const managerToken = vi.hoisted(() => ({ getManagerJwt: vi.fn(), managerJwtRecoveredCount: null as unknown as { value: number } }))
 mockNuxtImport('useManagerDeviceToken', () => () => managerToken)
 
-const watchHandle = vi.hoisted(() => ({ connect: vi.fn(async () => {}), stop: vi.fn(), isConnected: null as unknown as { value: boolean } }))
+const seatWarning = vi.hoisted(() => ({ warning: null as unknown as { value: string | null } }))
+mockNuxtImport('useSeatWarning', () => () => seatWarning)
+
+const watchHandle = vi.hoisted(() => ({ connect: vi.fn(async () => {}), send: vi.fn(), stop: vi.fn(), isConnected: null as unknown as { value: boolean } }))
 interface WatchOptions {
   getToken: () => unknown
   onKioskCommand: (data: unknown) => void
@@ -59,6 +62,8 @@ describe('ManagerSeatRemoteHost', () => {
     localStorage.setItem('alc-kiosk-remote', '1')
     vein.isConnected = ref(false)
     watchHandle.isConnected = ref(false)
+    seatWarning.warning = ref(null)
+    managerToken.managerJwtRecoveredCount = ref(0)
     timecardWatch.mockReturnValue(watchHandle)
     managerToken.getManagerJwt.mockResolvedValue(SEAT_JWT)
     reportKioskCommandResult.mockResolvedValue(undefined)
@@ -78,6 +83,14 @@ describe('ManagerSeatRemoteHost', () => {
       module_max: 100,
       app_version: 'dev',
     }, 'manager-device')
+  })
+
+  it('★ 席が止まったら、張ってある購読で 1 回だけ知らせる (Refs ippoan/alc-app#1340)', async () => {
+    const wrapper = await mountSuspended(ManagerSeatRemoteHost, { props: { seat: true } })
+    seatWarning.warning.value = 'device'
+    await flushPromises()
+    expect(watchHandle.send.mock.calls).toEqual([[{ type: 'seat_alarm', active: true }]])
+    wrapper.unmount()
   })
 
   it('描くものは無く、Vein Base が最初につながったときに席の鍵で 1 回だけ購読を張る。外したら止める', async () => {

@@ -160,6 +160,11 @@ export interface Env {
    * 「alc報告 <報告者名>」にも届ける (`bug-report.ts`)。無ければ送らない
    */
   ALC_NOTIFY?: Fetcher;
+  /**
+   * alc-devices (Service Binding)。席が止まった・直ったことを、選んだ携帯の警報へ送る
+   * (`seat-alarm.ts`、Refs ippoan/alc-app#1340)。無ければ送らない
+   */
+  ALC_DEVICES?: Fetcher;
 }
 
 function json(data: unknown, status = 200): Response {

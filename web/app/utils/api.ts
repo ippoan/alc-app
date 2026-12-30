@@ -4551,12 +4551,14 @@ export async function updateDeviceCallSettings(
   callSchedule?: CallSchedule | null,
   alwaysOn?: boolean,
   bpEnabled?: boolean,
+  seatAlarmEnabled?: boolean,
 ): Promise<void> {
-  // always_on / bp_enabled は省略すると backend 側の COALESCE で現在値が保たれる
+  // always_on / bp_enabled / seat_alarm_enabled は省略すると backend 側の COALESCE で現在値が保たれる
   // (rust-alc-api#642)。呼び元が触らない項目は渡さないこと。
   const body: Record<string, unknown> = { call_enabled: callEnabled, call_schedule: callSchedule }
   if (alwaysOn !== undefined) body.always_on = alwaysOn
   if (bpEnabled !== undefined) body.bp_enabled = bpEnabled
+  if (seatAlarmEnabled !== undefined) body.seat_alarm_enabled = seatAlarmEnabled
   return request<void>(`/api/devices/${id}/call-settings`, {
     method: 'PUT',
     body: JSON.stringify(body),
@@ -4579,6 +4581,16 @@ export async function testFcmNotification(id: string): Promise<{ success: boolea
   return request<{ success: boolean; error?: string }>(`/api/devices/${id}/test-fcm`, {
     method: 'POST',
   })
+}
+
+/** その 1 台だけで席の警報を鳴らす (Refs ippoan/alc-app#1340) */
+export async function testSeatAlarm(id: string): Promise<{ success: boolean; error?: string }> {
+  return request<{ success: boolean; error?: string }>(`/api/devices/${id}/seat-alarm-test`, { method: 'POST' })
+}
+
+/** テナントの携帯で鳴っている席の警報を全部止める */
+export async function stopSeatAlarms(): Promise<{ sent: number; errors: number }> {
+  return request<{ sent: number; errors: number }>('/api/devices/seat-alarm-stop', { method: 'POST' })
 }
 
 export interface TestFcmAllResult {

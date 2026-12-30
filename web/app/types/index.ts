@@ -1441,6 +1441,8 @@ export interface Device {
   is_device_owner: boolean
   is_dev_device: boolean
   always_on: boolean
+  /** 席の警報を受ける携帯か (Refs ippoan/alc-app#1340) */
+  seat_alarm_enabled?: boolean
   watchdog_running?: boolean | null
   created_at: string
   updated_at: string
