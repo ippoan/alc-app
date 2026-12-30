@@ -3,7 +3,7 @@
  *
  * 届け先はボタンごとに分かれる (form の `channel`):
  * - `mail` — recorder が R2 に残してシステム管理者へメールで知らせる。誰でも送れる (ログイン前・端末の画面も)。
- *   鍵は ログインの鍵 → この PC の端末の鍵 (`getShareKey`) の順に取り、あれば付ける (送り主がメールに出る)
+ *   画像のほかのファイル (ログ・表など) も付けられる。鍵は ログインの鍵 → この PC の端末の鍵 (`getShareKey`) の順に取り、あれば付ける (送り主がメールに出る)
  * - `lineworks` — R2 に残して報告者の LINE WORKS のグループ「alc報告 <報告者名>」に届ける。
  *   LINE WORKS でログインした人だけ (鍵はログインの鍵だけ)
  */
@@ -11,6 +11,36 @@ import { getShareKey } from '~/composables/useShareKeyResponder'
 
 /** 画像の枚数の上限 (recorder と同じ) */
 export const BUG_REPORT_MAX_IMAGES = 5
+/** 画像のほかのファイルの個数の上限 (recorder と同じ) */
+export const BUG_REPORT_MAX_FILES = 5
+/** 画像とファイルを合わせた合計の上限 (recorder と同じ) */
+export const BUG_REPORT_MAX_BYTES = 12 * 1024 * 1024
+
+/** 画像として付けるもの (拡張子 → 形式。recorder が受ける 4 種) */
+const IMAGE_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+}
+/** ファイルとして付けられる拡張子 (recorder と同じ) */
+const FILE_EXTENSIONS = ['txt', 'log', 'csv', 'tsv', 'json', 'xml', 'md', 'pdf', 'xlsx', 'xls', 'docx', 'doc', 'evtx', 'etl']
+
+function extension(name: string): string {
+  return /\.([^.]+)$/.exec(name.trim())?.[1]!.toLowerCase() ?? ''
+}
+
+/** 「報告 メール」に画像として付けるか、ファイルとして付けるか。付けられない種類は null */
+export function bugReportAttachmentKind(file: Pick<File, 'name' | 'type'>): 'image' | 'file' | null {
+  if (Object.values(IMAGE_TYPES).includes(file.type)) return 'image'
+  return FILE_EXTENSIONS.includes(extension(file.name)) ? 'file' : null
+}
+
+/** 名前しか分からないもの (画面共有で届いたファイル) の、画像の形式。画像でなければ空 */
+export function bugReportImageType(name: string): string {
+  return IMAGE_TYPES[extension(name)] ?? ''
+}
 
 /** 届け先 (ボタン) */
 export type BugReportChannel = 'mail' | 'lineworks'
@@ -27,9 +57,20 @@ export interface BugReportInput {
   text: string
   reporter: string
   images: Blob[]
+  /** 画像のほかのファイル (`mail` だけ) */
+  files?: File[]
   path: string
   version: string
   userAgent: string
+}
+
+/** 報告に添える、いまの画面・版・ブラウザ */
+export function bugReportPage(): Pick<BugReportInput, 'path' | 'version' | 'userAgent'> {
+  return {
+    path: `${location.pathname}${location.search}`,
+    version: String(useRuntimeConfig().public.appVersion),
+    userAgent: navigator.userAgent,
+  }
 }
 
 /** multipart/form-data の本文 */
@@ -42,6 +83,7 @@ export function bugReportForm(input: BugReportInput): FormData {
   f.append('version', input.version)
   f.append('user_agent', input.userAgent)
   input.images.slice(0, BUG_REPORT_MAX_IMAGES).forEach((img, i) => f.append('image', img, `image${i + 1}`))
+  input.files?.slice(0, BUG_REPORT_MAX_FILES).forEach(file => f.append('file', file, file.name))
   return f
 }
 
@@ -49,7 +91,8 @@ export type BugReportResult = { ok: true } | { ok: false, reason: string }
 
 const REASONS: Record<string, string> = {
   rate_limited: '続けて送りすぎです。1 分ほど待ってください',
-  images_too_large: '画像が大きすぎます。枚数を減らしてください',
+  images_too_large: '添付が大きすぎます',
+  invalid_file: 'このファイルは付けられません',
   empty_text: '内容を入力してください',
   lineworks_login_required: 'LINE WORKS でログインしてください',
 }

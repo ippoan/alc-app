@@ -498,7 +498,8 @@ async function handleDeviceScreenshotPost(request: Request, env: Env, url: URL, 
  * LINE WORKS でログインした人の報告は alc-notify へも渡す (応答は待たない。`lineworks` = 渡そうとしたか)。
  * 届け先は form の `channel` で分ける: `mail` = メールだけ / `lineworks` = alc-notify だけ (LINE WORKS のログインで
  * なければ 400 `lineworks_login_required`) / 無し = 両方 (古い版の画面)。`mailed` / `lineworks` は実際にやったこと。
- * 本文は multipart/form-data (`text` 必須・`image` 0〜5 枚・`path` / `version` / `user_agent` / `reporter`)
+ * 本文は multipart/form-data (`text` 必須・`image` 0〜5 枚・`file` 0〜5 個 (`mail` だけ。ほかは 400 `files_not_allowed`)・
+ * `path` / `version` / `user_agent` / `reporter`)
  */
 async function handleBugReportPost(request: Request, env: Env, url: URL, ctx?: ExecutionContext): Promise<Response> {
   const token = bearerToken(request.headers.get("Authorization"));

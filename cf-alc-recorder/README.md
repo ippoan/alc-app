@@ -29,6 +29,7 @@ CoreS3 →(WSS + device JWT)→ cf-alc-recorder →(AUTH_WORKER service binding)
 | `POST /tenants/:tenantId/devices/:deviceId/command` | 接続中デバイスへの下り push (`{ id?, payload }` → 202 `{ id, delivered }` / 未接続 404) |
 | `GET /tenants/:tenantId/devices` | 接続中デバイス一覧 (debug) |
 | `GET /tenants/:tenantId/commands/:id/result` | `command_result` の取得 (未着 404、保持 10 分) |
+| `POST /bug-report` | 不具合の報告 (multipart)。鍵は任意。`text` 必須、`image` 0〜5 枚。`file` (ログ・表など) 0〜5 個は `channel=mail` のときだけで、拡張子の許可リストで絞る。合計 12 MB まで。R2 の `alc-crash-logs/bug-report/` に残してメールで知らせ、添付つきで送れなければ添付なしで送り直す (`src/bug-report.ts`) |
 
 `/tenants/...` の endpoint は `Authorization: <INTERNAL_SHARED_SECRET>` (生の値、
 Bearer prefix なし) の server-to-server 認証 (auth-worker `/auth/introspect` と

@@ -152,8 +152,8 @@ describe('BugReportSender', () => {
     expect($('bug-report-dialog')).not.toBeNull()
   })
 
-  it('貼り付けた画像を足し、画像でなければ何もしない。5 枚を超えると断る', async () => {
-    await openDialog()
+  it('LINE WORKS: 貼り付けた画像を足し、画像でなければ何もしない。5 枚を超えると断る', async () => {
+    await openDialog('lineworks')
     const png = () => new File(['a'], 'a.png', { type: 'image/png' })
     expect(paste([new File(['a'], 'a.txt', { type: 'text/plain' })]).defaultPrevented).toBe(false)
     expect(paste([png(), png()]).defaultPrevented).toBe(true)
@@ -188,5 +188,79 @@ describe('BugReportSender', () => {
     await flushPromises()
     expect($('bug-report-dialog')).toBeNull()
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2)
+  })
+
+  describe('画像のほかのファイル', () => {
+    const file = (name: string, size = 2048, type = '') => new File([new Uint8Array(size)], name, { type })
+    const names = () => Array.from($$('bug-report-attachment')).map(e => e.textContent!.replace(/\s+/g, ' ').trim())
+    const drag = (type: string, types: string[], files: File[] = []) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(ev, 'dataTransfer', { value: { types, files } })
+      $('bug-report-dialog')!.dispatchEvent(ev)
+      return ev
+    }
+
+    it('★ 貼り付け: ファイルは名前と大きさを並べ、画像は画像の並びへ。文字だけの貼り付けは止めない', async () => {
+      await openDialog()
+      expect(paste([]).defaultPrevented).toBe(false)
+      const none = new Event('paste', { bubbles: true, cancelable: true })
+      $('bug-report-dialog')!.dispatchEvent(none)
+      expect(none.defaultPrevented).toBe(false)
+      expect(paste([file('a.log'), file('b.png', 10, 'image/png')]).defaultPrevented).toBe(true)
+      await flushPromises()
+      expect(names()).toEqual(['a.log2.0 KB ×'])
+      expect($$('bug-report-image')).toHaveLength(2)
+    })
+
+    it('★ 選択・ドロップで足し、× で外し、残りを送る', async () => {
+      await openDialog()
+      const input = $('bug-report-attachment-input') as HTMLInputElement
+      const click = vi.spyOn(input, 'click')
+      $('bug-report-add-attachment')!.click()
+      expect(click).toHaveBeenCalled()
+      Object.defineProperty(input, 'files', { value: [file('a.log')], configurable: true })
+      input.dispatchEvent(new Event('change'))
+      expect(drag('dragover', ['Files']).defaultPrevented).toBe(true)
+      expect(drag('drop', ['Files'], [file('b.csv')]).defaultPrevented).toBe(true)
+      // 選んだ文字のドラッグは入力欄に任せる
+      expect(drag('drop', ['text/plain']).defaultPrevented).toBe(false)
+      await flushPromises()
+      expect(names()).toEqual(['a.log2.0 KB ×', 'b.csv2.0 KB ×'])
+      ;($$('bug-report-attachment-remove')[0] as HTMLElement).click()
+      setText('x')
+      await flushPromises()
+      $('bug-report-send')!.click()
+      await flushPromises()
+      const [, , sent] = api.send.mock.calls[0] as unknown as [string, string, { files: File[], images: Blob[] }]
+      expect(sent.files.map(f => f.name)).toEqual(['b.csv'])
+      expect(sent.images).toHaveLength(1)
+    })
+
+    it('★ 付けられない種類・空・大きすぎ (画像と合わせて 12 MB)・6 個目は、足さずに理由を出す', async () => {
+      await openDialog()
+      const refused = async (f: File) => {
+        const before = [names().length, $$('bug-report-image').length]
+        paste([f])
+        await flushPromises()
+        expect([names().length, $$('bug-report-image').length]).toEqual(before)
+        return $('bug-report-error')!.textContent
+      }
+      expect(await refused(file('a.exe'))).toBe('この種類のファイルは付けられません')
+      expect(await refused(file('a.bmp', 10, 'image/bmp'))).toBe('この種類のファイルは付けられません')
+      expect(await refused(file('a.log', 0))).toBe('空のファイルは付けられません')
+      // 自動で撮った写し (1 バイト) と合わせて 12 MB を超える
+      expect(await refused(file('a.log', 12 * 1024 * 1024))).toBe('添付が大きすぎます')
+      paste([1, 2, 3, 4, 5].map(i => file(`${i}.log`)))
+      await flushPromises()
+      expect($('bug-report-error')).toBeNull()
+      expect($('bug-report-add-attachment')).toBeNull()
+      expect(await refused(file('6.log'))).toBe('ファイルは 5 個までです')
+    })
+
+    it('★ LINE WORKS には出さない (ドロップも受けない)', async () => {
+      await openDialog('lineworks')
+      expect($('bug-report-attachments')).toBeNull()
+      expect(drag('drop', ['Files'], [file('a.log')]).defaultPrevented).toBe(false)
+    })
   })
 })

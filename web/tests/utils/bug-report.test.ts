@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { bugReportForm, bugReportToken, imagesFromClipboard, sendBugReport, type BugReportInput } from '~/utils/bug-report'
+import { bugReportAttachmentKind, bugReportForm, bugReportImageType, bugReportToken, imagesFromClipboard, sendBugReport, type BugReportInput } from '~/utils/bug-report'
 
 // 不具合の報告の送り口。メールはログインの鍵 → 端末の鍵、LINE WORKS はログインの鍵だけ
 
@@ -60,6 +60,27 @@ describe('bugReportForm', () => {
     expect(f.get('version')).toBe('0.0.1')
     expect(f.get('user_agent')).toBe('UA')
     expect(f.getAll('image')).toHaveLength(5)
+    expect(f.getAll('file')).toHaveLength(0)
+  })
+
+  it('ファイルは元の名前で 5 個まで', () => {
+    const f = bugReportForm(input({ files: Array.from({ length: 6 }, (_, i) => new File(['a'], `${i}.log`)) }))
+    expect((f.getAll('file') as File[]).map(x => x.name)).toEqual(['0.log', '1.log', '2.log', '3.log', '4.log'])
+  })
+})
+
+describe('bugReportAttachmentKind / bugReportImageType', () => {
+  it('画像の 4 種は image、許可リストは file、ほかは null (大文字・二重の拡張子)', () => {
+    const kind = (name: string, type = '') => bugReportAttachmentKind({ name, type })
+    expect(kind('a', 'image/png')).toBe('image')
+    expect(kind('a.bmp', 'image/bmp')).toBeNull()
+    for (const name of ['a.txt', 'A.LOG', 'a.b.csv', 'a.evtx', 'a.etl', 'a.xlsx']) expect(kind(name), name).toBe('file')
+    for (const name of ['a.exe', 'a.txt.exe', 'a.zip', 'txt', 'a.', '']) expect(kind(name), name).toBeNull()
+  })
+
+  it('名前だけのときは、画像の形式を拡張子から決める', () => {
+    expect(bugReportImageType('a.JPG')).toBe('image/jpeg')
+    expect(bugReportImageType('a.log')).toBe('')
   })
 })
 
