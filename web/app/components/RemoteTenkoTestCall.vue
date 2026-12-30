@@ -86,6 +86,29 @@ async function takeWindowsLog() {
   windowsLogLoading.value = false
 }
 
+/** 結果の文の「コピー」の結果。文が変わったら (取り直し・席の選び直し) 戻す */
+const COPIED_MS = 2000
+const windowsLogCopy = ref<'copied' | 'failed' | null>(null)
+let copiedTimer: ReturnType<typeof setTimeout> | undefined
+function resetWindowsLogCopy() {
+  clearTimeout(copiedTimer)
+  windowsLogCopy.value = null
+}
+watch(windowsLogMessage, resetWindowsLogCopy)
+onUnmounted(resetWindowsLogCopy)
+
+async function copyWindowsLogMessage() {
+  resetWindowsLogCopy()
+  try {
+    await navigator.clipboard.writeText(windowsLogMessage.value!)
+    windowsLogCopy.value = 'copied'
+    copiedTimer = setTimeout(resetWindowsLogCopy, COPIED_MS)
+  }
+  catch {
+    windowsLogCopy.value = 'failed'
+  }
+}
+
 /** 「拡張を更新」の問い合わせ中か・結果の文言 */
 const extensionUpdating = ref(false)
 const extensionUpdateMessage = ref<string | null>(null)
@@ -372,7 +395,17 @@ onUnmounted(stop)
         >
           Windows のログを取る
         </button>
-        <span v-if="windowsLogMessage" class="text-gray-600" data-testid="test-call-windows-log-message">{{ windowsLogMessage }}</span>
+        <span v-if="windowsLogMessage" class="text-gray-600 select-text" data-testid="test-call-windows-log-message">{{ windowsLogMessage }}</span>
+        <button
+          v-if="windowsLogMessage && !windowsLogLoading"
+          type="button"
+          class="px-2 py-0.5 text-xs rounded bg-gray-100 hover:bg-gray-200 text-gray-700"
+          data-testid="test-call-windows-log-copy"
+          @click="copyWindowsLogMessage"
+        >
+          {{ windowsLogCopy === 'copied' ? 'コピーしました' : 'コピー' }}
+        </button>
+        <span v-if="windowsLogCopy === 'failed'" class="text-gray-600" data-testid="test-call-windows-log-copy-failed">コピーできませんでした</span>
       </div>
     </div>
 

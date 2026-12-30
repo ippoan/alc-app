@@ -185,12 +185,12 @@ function seatRequestErrorText(e: unknown, cannot: string): string {
 
 const SEAT_NO_REPLY = '相手の席から返事がありません。相手の画面が開いていないか、指静脈の機械がつながっていません'
 
-/** 管理者の側: 席の返事を文言に直す */
+/** 管理者の側: 席の返事を文言に直す。送れたときは、返事を受け取った今の時刻 (日本時間の `12/30 12:20`) を頭に付ける */
 export function windowsLogReplyText(payload: SeatReplyPayload): string {
   if (payload.ok) {
     const { count, truncated } = payload.result as unknown as { count: number, truncated: boolean }
     const records = count ? `Windows の記録 ${count} 件` : 'この期間に Windows の記録はありません'
-    return `報告メールで送りました (${records})${truncated ? '。古い方が入っていません。期間を短くしてください' : ''}`
+    return `${jst(Date.now()).slice(5, 16).replace('-', '/')} に報告メールで送りました (${records})${truncated ? '。古い方が入っていません。期間を短くしてください' : ''}`
   }
   switch (payload.error) {
     case 'extension_updating': return '相手の席の拡張が古いため、更新を始めました。少し待ってからもう一度押してください'

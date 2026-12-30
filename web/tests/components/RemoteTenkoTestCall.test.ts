@@ -269,6 +269,50 @@ describe('RemoteTenkoTestCall', () => {
     expect(find(w, 'test-call-windows-log-take').attributes('disabled')).toBeUndefined()
   })
 
+  it('★ Windows のログの結果をコピーできる: 出ている文をそのまま入れ、2 秒だけ「コピーしました」。断られたらその旨。待つ間・席を替えた後は出さない', async () => {
+    const writeText = vi.fn(async (_t: string) => {})
+    vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue({ writeText } as unknown as Clipboard)
+    let resolve!: (m: string) => void
+    winLog.run.mockImplementation(() => new Promise<string>((r) => { resolve = r }))
+    const w = await mountReady()
+    const copy = () => find(w, 'test-call-windows-log-copy')
+    const failed = () => find(w, 'test-call-windows-log-copy-failed')
+    await find(w, 'test-call-seat').setValue('alarm-fedcba9876543210')
+    await find(w, 'test-call-windows-log-take').trigger('click')
+    expect(copy().exists()).toBe(false)
+    const MESSAGE = '12/30 12:20 に報告メールで送りました (Windows の記録 2 件)'
+    resolve(MESSAGE)
+    await flushPromises()
+
+    vi.useFakeTimers()
+    try {
+      expect(copy().text()).toBe('コピー')
+      await copy().trigger('click')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(writeText).toHaveBeenCalledWith(MESSAGE)
+      expect(copy().text()).toBe('コピーしました')
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(copy().text()).toBe('コピーしました')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(copy().text()).toBe('コピー')
+
+      writeText.mockRejectedValueOnce(new Error('NotAllowedError'))
+      await copy().trigger('click')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(copy().text()).toBe('コピー')
+      expect(failed().text()).toBe('コピーできませんでした')
+      expect(find(w, 'test-call-windows-log-message').text()).toBe(MESSAGE)
+
+      await find(w, 'test-call-seat').setValue('alarm-0123456789abcdef')
+      expect([copy().exists(), failed().exists()]).toEqual([false, false])
+      w.unmount()
+    }
+    finally {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    }
+  })
+
   it('★ 拡張の版: 席を選ぶと出し、「確認し直す」で読み直す。分からなければその旨、返さない席では行を出さない。席を替えたら残さない', async () => {
     const version = () => find(w, 'test-call-extension-version')
     seatLogout.read.mockResolvedValueOnce({ manager: 'A', extensionVersion: '0.5.30' }).mockResolvedValueOnce({ manager: 'A', extensionVersion: '0.5.33' })
