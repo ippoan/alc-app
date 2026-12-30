@@ -65,6 +65,7 @@ describe('useSingleInstance', () => {
   afterEach(() => {
     vi.useRealTimers()
     delete (navigator as { locks?: unknown }).locks
+    delete (window as { Android?: unknown }).Android
     if (savedHistory) Object.defineProperty(window, 'history', savedHistory)
     else delete (window as { history?: unknown }).history
   })
@@ -181,6 +182,20 @@ describe('useSingleInstance', () => {
     installHistoryLength(1)
     const { request } = installLocks(() => false)
     const [result, app] = withSetup(() => useSingleInstance('admin'))
+    await flush()
+    await exhaustRetries()
+    expect(request).not.toHaveBeenCalled()
+    expect(result.duplicate.value).toBe(false)
+    expect(close).not.toHaveBeenCalled()
+    app.unmount()
+  })
+
+  it('Android のアプリ (window.Android の橋が在る) ではロックを取らず duplicate=false のまま (Refs #1340)', async () => {
+    ;(window as { Android?: unknown }).Android = { getAndroidId: () => 'device-001' }
+    installDisplayMode(true)
+    installHistoryLength(1)
+    const { request } = installLocks(() => false)
+    const [result, app] = withSetup(() => useSingleInstance('driver'))
     await flush()
     await exhaustRetries()
     expect(request).not.toHaveBeenCalled()
