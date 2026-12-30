@@ -48,7 +48,7 @@ vi.mock('~/utils/vein-module', async (importOriginal) => ({
 const serialOta = vi.hoisted(() => ({ run: vi.fn(async () => 'updated'), enqueue: vi.fn(), runQueued: vi.fn(async () => {}) }))
 mockNuxtImport('useSerialOta', () => () => serialOta)
 
-const deviceToken = vi.hoisted(() => ({ getDeviceJwt: vi.fn(async (): Promise<string> => 'kiosk-jwt') }))
+const deviceToken = vi.hoisted(() => ({ getDeviceJwt: vi.fn(async (): Promise<string | null> => 'kiosk-jwt') }))
 mockNuxtImport('useDeviceToken', () => () => deviceToken)
 
 /** 版の報告 (useVeinFirmwareReport。中身は tests/composables/useVeinFirmwareReport.test.ts) */
@@ -313,7 +313,7 @@ describe('VeinFleetHost', () => {
       watchOptions().onSerialOta('cores3')
       watchOptions().onSerialOta('unknown-target')
       await flushPromises()
-      deviceToken.getDeviceJwt.mockResolvedValue(null as unknown as string)
+      deviceToken.getDeviceJwt.mockResolvedValue(null)
       watchOptions().onSerialOta('timecard-station', OWN)
       await flushPromises()
       deviceToken.getDeviceJwt.mockRejectedValue(new Error('no key'))
@@ -340,6 +340,7 @@ describe('VeinFleetHost', () => {
       vein.isConnected = ref(true)
       vein.hasPendingRequest.mockReturnValue(false)
       vein.msSinceActivity.mockReturnValue(60_000)
+      deviceToken.getDeviceJwt.mockResolvedValue('kiosk-jwt')
     })
     afterEach(() => {
       vi.useRealTimers()
@@ -348,28 +349,72 @@ describe('VeinFleetHost', () => {
     it('★ シリアルが空いていれば 10 分ごとに同期し、unmount で止める', async () => {
       const wrapper = await mountSuspended(VeinFleetHost)
       expect(moduleSync.syncVeinModule).not.toHaveBeenCalled()
-      vi.advanceTimersByTime(TEN_MIN)
-      expect(moduleSync.syncVeinModule).toHaveBeenCalledWith(vein, { ifOlderThanMs: TEN_MIN / 2 })
-      vi.advanceTimersByTime(TEN_MIN)
+      await vi.advanceTimersByTimeAsync(TEN_MIN)
+      // キオスクの鍵が取れるので scope は渡さない
+      expect(moduleSync.syncVeinModule.mock.calls[0]).toEqual([vein, { ifOlderThanMs: TEN_MIN / 2 }])
+      await vi.advanceTimersByTimeAsync(TEN_MIN)
       expect(moduleSync.syncVeinModule).toHaveBeenCalledTimes(2)
       wrapper.unmount()
-      vi.advanceTimersByTime(TEN_MIN)
+      await vi.advanceTimersByTimeAsync(TEN_MIN)
       expect(moduleSync.syncVeinModule).toHaveBeenCalledTimes(2)
     })
 
     it('★ つながっていない・応答待ち・直前に使った・画面が機体を使用中は飛ばす', async () => {
       const wrapper = await mountSuspended(VeinFleetHost)
       vein.isConnected.value = false
-      vi.advanceTimersByTime(TEN_MIN)
+      await vi.advanceTimersByTimeAsync(TEN_MIN)
       vein.isConnected.value = true
       vein.hasPendingRequest.mockReturnValue(true)
-      vi.advanceTimersByTime(TEN_MIN)
+      await vi.advanceTimersByTimeAsync(TEN_MIN)
       vein.hasPendingRequest.mockReturnValue(false)
       vein.msSinceActivity.mockReturnValue(1_000)
-      vi.advanceTimersByTime(TEN_MIN)
+      await vi.advanceTimersByTimeAsync(TEN_MIN)
       vein.msSinceActivity.mockReturnValue(60_000)
       const declarer = await mountSuspended({ setup() { useKioskScreen().declareDeviceBusy(ref(true)); return () => null } })
-      vi.advanceTimersByTime(TEN_MIN)
+      await vi.advanceTimersByTimeAsync(TEN_MIN)
+      expect(moduleSync.syncVeinModule).not.toHaveBeenCalled()
+      declarer.unmount()
+      wrapper.unmount()
+    })
+
+    it.each([
+      ['null', () => deviceToken.getDeviceJwt.mockResolvedValue(null)],
+      ['取得の例外', () => deviceToken.getDeviceJwt.mockRejectedValue(new Error('no key'))],
+    ])('★ キオスクの鍵が取れない PC (運行管理者の席。%s) では席の鍵で同期する (Refs ippoan/alc-app#1324)', async (_, noKioskKey) => {
+      noKioskKey()
+      const wrapper = await mountSuspended(VeinFleetHost)
+      await vi.advanceTimersByTimeAsync(TEN_MIN)
+      expect(moduleSync.syncVeinModule.mock.calls).toEqual([[vein, { ifOlderThanMs: TEN_MIN / 2, scope: 'manager-device' }]])
+      wrapper.unmount()
+    })
+
+    it('★ 鍵を待つ間に照合が始まったら同期しない。鍵の署名でシリアルを使っただけなら同期する', async () => {
+      const wrapper = await mountSuspended(VeinFleetHost)
+      deviceToken.getDeviceJwt.mockImplementationOnce(async () => {
+        vein.hasPendingRequest.mockReturnValue(true)
+        return 'kiosk-jwt'
+      })
+      await vi.advanceTimersByTimeAsync(TEN_MIN)
+      expect(moduleSync.syncVeinModule).not.toHaveBeenCalled()
+      vein.hasPendingRequest.mockReturnValue(false)
+      deviceToken.getDeviceJwt.mockImplementationOnce(async () => {
+        vein.msSinceActivity.mockReturnValue(100)
+        return 'kiosk-jwt'
+      })
+      await vi.advanceTimersByTimeAsync(TEN_MIN)
+      expect(moduleSync.syncVeinModule).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    })
+
+    it('★ 鍵を待つ間に画面が機体を使い始めたら同期しない', async () => {
+      const busy = ref(false)
+      const declarer = await mountSuspended({ setup() { useKioskScreen().declareDeviceBusy(busy); return () => null } })
+      const wrapper = await mountSuspended(VeinFleetHost)
+      deviceToken.getDeviceJwt.mockImplementationOnce(async () => {
+        busy.value = true
+        return 'kiosk-jwt'
+      })
+      await vi.advanceTimersByTimeAsync(TEN_MIN)
       expect(moduleSync.syncVeinModule).not.toHaveBeenCalled()
       declarer.unmount()
       wrapper.unmount()
@@ -377,7 +422,7 @@ describe('VeinFleetHost', () => {
 
     it.each([{ demo: true }, { preview: true }])('★ デモ・画面確認のタブ (%o) では回さない', async (props) => {
       const wrapper = await mountSuspended(VeinFleetHost, { props })
-      vi.advanceTimersByTime(TEN_MIN)
+      await vi.advanceTimersByTimeAsync(TEN_MIN)
       expect(moduleSync.syncVeinModule).not.toHaveBeenCalled()
       wrapper.unmount()
     })
