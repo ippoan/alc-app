@@ -129,6 +129,11 @@ workers_dev = false
 preview_urls = false
 routes = []
 
+# [triggers] は env に継承される。空を明示しないと staging も本番の cron を回し、本番の席を「応答なし」と
+# 誤ってメールする (席は staging につながっていない。2026-12-30 に起きた)
+[env.staging.triggers]
+crons = []
+
 [env.staging.observability]
 enabled = true
 head_sampling_rate = 1
@@ -165,7 +170,7 @@ secret_name = "FIRMWARE_NOTIFY_TOKEN"
 binding = "CRASH_LOGS"
 bucket_name = "alc-crash-logs"
 
-# staging は cron ([triggers] は top-level のみ) を持たないが、binding 自体は
+# staging は cron を持たない ([env.staging.triggers]) が、binding 自体は
 # 手動 scheduled() 検証用に prod と同じバケットを共有する (tenant_id で衝突しない)。
 [[env.staging.r2_buckets]]
 binding = "BATTERY_HISTORY"
