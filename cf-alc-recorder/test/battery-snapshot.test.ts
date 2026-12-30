@@ -172,9 +172,9 @@ describe("fetchHubDevices", () => {
 
 describe("runBatterySnapshotCron", () => {
   it("queries the connected device, and stores the battery reading to R2", async () => {
-    const { ws, messages } = await connectAccepted("hub-token-tenant-cmd");
+    const { ws, messages } = await connectAccepted("hub-token-tenant-battery");
     openSockets.push(ws);
-    await setHubDevices([{ tenant_id: "tenant-cmd", device_id: "device-cmd" }]);
+    await setHubDevices([{ tenant_id: "tenant-battery", device_id: "device-battery" }]);
 
     const cronPromise = runBatterySnapshotCron(env, SHARED_SECRET, 999);
 
@@ -192,12 +192,12 @@ describe("runBatterySnapshotCron", () => {
 
     await cronPromise;
 
-    const obj = await env.BATTERY_HISTORY.get("tenant-cmd/device-cmd/999.json");
+    const obj = await env.BATTERY_HISTORY.get("tenant-battery/device-battery/999.json");
     expect(obj).not.toBeNull();
     const body = (await obj!.json()) as Record<string, unknown>;
     expect(body).toEqual({
-      tenant_id: "tenant-cmd",
-      device_id: "device-cmd",
+      tenant_id: "tenant-battery",
+      device_id: "device-battery",
       recorded_at_ms: 999,
       read: true,
       percent: 100,
@@ -208,9 +208,9 @@ describe("runBatterySnapshotCron", () => {
   });
 
   it("silently skips a device that isn't connected (no R2 object written)", async () => {
-    await setHubDevices([{ tenant_id: "tenant-cmd", device_id: "no-such-device" }]);
+    await setHubDevices([{ tenant_id: "tenant-battery", device_id: "no-such-device" }]);
     await runBatterySnapshotCron(env, SHARED_SECRET, 42);
-    const listed = await env.BATTERY_HISTORY.list({ prefix: "tenant-cmd/no-such-device/" });
+    const listed = await env.BATTERY_HISTORY.list({ prefix: "tenant-battery/no-such-device/" });
     expect(listed.objects).toHaveLength(0);
   });
 

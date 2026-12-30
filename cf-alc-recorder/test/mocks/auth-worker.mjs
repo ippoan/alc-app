@@ -43,6 +43,16 @@ const TOKENS = {
     email: "",
     exp: 9999999999,
   },
+  // battery-snapshot.test.ts 専用。DO は前のファイルから生き残り、次のファイルの最初の接続を落とすので、
+  // recorder.test.ts と同じテナントを使わない
+  "hub-token-tenant-battery": {
+    active: true,
+    tenant_id: "tenant-battery",
+    role: "device-hub",
+    sub: "device-battery",
+    email: "",
+    exp: 9999999999,
+  },
   "hub-token-tenant-sse": {
     active: true,
     tenant_id: "tenant-sse",
