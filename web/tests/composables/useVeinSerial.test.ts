@@ -391,6 +391,49 @@ describe('useVeinSerial', () => {
       expect(vein.nfcInitNgAt.value).toBeNull()
     })
 
+    // つながったまま行だけが来なくなる故障 (Refs ippoan/alc-app#1324)
+    it('isSilent: 定期の行を出すファームで 35 秒なにも来なければ true。別の種類の行でも来れば false', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      // 定期の行を 1 度も受けていない (古いファーム) あいだは判定しない
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(vein.isSilent()).toBe(false)
+
+      dev.emit('EVT NFC_ALIVE tick=1\n')
+      await vi.advanceTimersByTimeAsync(34_999)
+      expect(vein.isSilent()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(vein.isSilent()).toBe(true)
+
+      // NFC の行が止まっていても、ほかの行が来ていれば無音ではない
+      dev.emit('EVT HEAP free_int=1 min_int=1 free_psram=1\n')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vein.isSilent()).toBe(false)
+    })
+
+    it('isSilent: NFC が見つからない機体 (EVT NFC_INIT_NG だけ) も判定し、ファームの書き込み中は判定しない', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      dev.emit('EVT NFC_INIT_NG rc=-1\n')
+      await vi.advanceTimersByTimeAsync(35_000)
+      expect(vein.isSilent()).toBe(true)
+      vein.ota.begin()
+      expect(vein.isSilent()).toBe(false)
+      vein.ota.end()
+    })
+
+    it('dropSilent: ポートを手放して未接続になり、行がまた来れば掴み直してつながる', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      await vein.dropSilent()
+      expect(vein.isConnected.value).toBe(false)
+
+      dev.emit('DEVICE timecard VER=0.1.0\n')
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(vein.isConnected.value).toBe(true)
+      expect(vein.isSilent()).toBe(false)
+    })
+
     it('時間計測: EVT OMRON / EVT BP / EVT THERMO の行と、血圧・体温の JSON の type だけを devTiming へ渡す', async () => {
       const dev = createMockPort()
       await connectDevice(dev)
@@ -800,6 +843,19 @@ describe('useVeinSerial', () => {
     function hbWrites(dev: MockPortHandle): string[] {
       return dev.writes.filter(w => w.startsWith('HB '))
     }
+
+    it('書けなくなったポートは手放す (Refs ippoan/alc-app#1324)', async () => {
+      const dev = createMockPort()
+      await connectDevice(dev)
+      vein.alarm.start(() => 'HB OK')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vein.isConnected.value).toBe(true)
+
+      dev.port.writable.getWriter.mock.results[0]!.value.write.mockRejectedValueOnce(new Error('lost'))
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(vein.isConnected.value).toBe(false)
+      vein.alarm.stop(false)
+    })
 
     it('始めた時点で繋がっていれば即 1 本書き、以後 3 秒ごとに書く (行は渡された関数で作る)', async () => {
       const dev = createMockPort()

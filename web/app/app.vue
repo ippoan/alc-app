@@ -166,6 +166,8 @@ useHead({
 <template>
   <div class="min-h-screen flex flex-col bg-gray-50">
     <NuxtRouteAnnouncer />
+    <!-- 運行管理者の席の機体が止まったときの赤い警告。どの画面・どのタブでも出す (Refs ippoan/alc-app#1324) -->
+    <ManagerAlarmBar warning-only />
     <div v-if="duplicate" class="flex-1 flex items-center justify-center p-6">
       <div class="w-full max-w-md bg-white rounded-xl shadow p-8 text-center">
         <p class="text-xl font-bold text-gray-900">このアプリは既に開いています。</p>

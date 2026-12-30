@@ -17,8 +17,15 @@
  * そのときは Vein Base が繋がっていれば「接続」と出す。鳴動の状態 (鳴動中・停止済み) は
  * VoiceS3R だけが行で知らせるので、Vein Base では出さない。「接続」ボタンのポート選択は
  * 共通なので、そこで Vein Base を選べば拾われる
+ *
+ * `warning-only` では、バーの代わりに「席の機体が止まった」の大きな赤い警告だけを出す (Refs ippoan/alc-app#1324)。
+ * app.vue が全画面共通で 1 つ置き、どのタブでも・通話の全画面の上でも見える。いつ出すか・音は useAlarmWatch
  */
 import { splitRooms } from '~/utils/it-tenko'
+
+defineProps<{ warningOnly?: boolean }>()
+
+const { warning, soundMuted, muteSound } = useSeatWarning()
 
 const alarm = useAlarmDevice()
 const vein = useVeinSerial()
@@ -116,8 +123,38 @@ const alarmCardClass = computed(() => cardClasses[alarmVisual.value])
 
 <template>
   <ClientOnly>
+    <template v-if="warningOnly">
+      <!-- sticky: 画面の中身を下へ押し下げ、役割タブやメニューを隠さない。z は通話の全画面 (z-50〜70) より上 -->
+      <div
+        v-if="warning !== null"
+        class="sticky top-0 z-[80] w-full bg-red-600 text-white px-4 py-5 flex flex-wrap items-center justify-center gap-4 shadow-lg"
+        role="alert"
+        data-testid="seat-warning"
+      >
+        <div class="text-center">
+          <template v-if="warning === 'device'">
+            <p class="text-2xl font-bold">席の機械が応答していません</p>
+            <p class="mt-1 text-lg">指静脈の機械（警告デバイス）の USB を抜いて、挿し直してください</p>
+          </template>
+          <template v-else>
+            <p class="text-2xl font-bold">この席の確認ができません</p>
+            <p class="mt-1 text-lg">インターネットにつながっているか確かめてください。直らないときは管理者に連絡してください</p>
+          </template>
+        </div>
+        <button
+          v-if="!soundMuted"
+          type="button"
+          class="shrink-0 px-5 py-3 rounded-lg text-base font-bold bg-white text-red-700 hover:bg-red-50 transition-colors"
+          data-testid="seat-warning-mute"
+          @click="muteSound()"
+        >
+          音を止める
+        </button>
+      </div>
+    </template>
+
     <!-- 未設定 (既存の端末): バーの代わりに、この PC で使うかを問う -->
-    <div v-if="isSupported && enabled === null" class="w-full max-w-lg mx-auto px-4 mt-2">
+    <div v-else-if="isSupported && enabled === null" class="w-full max-w-lg mx-auto px-4 mt-2">
       <div
         class="bg-white rounded-2xl shadow-sm border border-gray-200 px-4 py-3 flex items-center gap-3"
         data-testid="manager-alarm-ask"

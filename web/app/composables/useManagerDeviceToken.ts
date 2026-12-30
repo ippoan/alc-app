@@ -108,6 +108,11 @@ const lastError = ref<string | null>(null)
 const lastFailureStage = ref<ManagerTokenFailureStage | null>(null)
 const lastFailureStatus = ref<number | null>(null)
 /**
+ * 直近に終わった取得が失敗だったか。`lastFailureStage` は取得を始めた時点で消えるので、
+ * 取り直しの最中も「まだ失敗のまま」と読めるように別に持つ ({@link useManagerDeviceToken} の `isKeyLapsed`)
+ */
+let lastMintFailed = false
+/**
  * トークンが**失敗の後に取れた**回数 (Refs ippoan/alc-app#387)。席の鍵で読む画面が、取れなかった
  * ときの表示を読み直す合図に watch する (`TenkoItAdminView` / `TenkoScheduleManager`)。
  *
@@ -157,6 +162,7 @@ export function useManagerDeviceToken() {
       lastError.value = 'VoiceS3R も Vein Base も USB で繋がっていません'
       lastFailureStage.value = 'no-alarm-device'
       lastFailureStatus.value = null
+      lastMintFailed = true
       warnFailure('no-alarm-device', null)
       return null
     }
@@ -211,6 +217,7 @@ export function useManagerDeviceToken() {
 
       const ttl = typeof tokenData.expires_in === 'number' ? tokenData.expires_in : DEFAULT_TTL_SECONDS
       cachedJwt.value = tokenData.access_token
+      lastMintFailed = false
       cachedExpMs = nowMs + ttl * 1000
       // 切断をまたいで返ってきたトークンが、切断による期限より長い期限を書き戻さないように
       clampToDisconnectDeadline()
@@ -222,6 +229,7 @@ export function useManagerDeviceToken() {
       lastError.value = e instanceof Error ? e.message : String(e)
       lastFailureStage.value = stage
       lastFailureStatus.value = status
+      lastMintFailed = true
       backoffUntil.value = nowMs + BACKOFF_MS
       warnFailure(stage, status)
       return null
@@ -280,9 +288,18 @@ export function useManagerDeviceToken() {
     disconnectDeadlineMs = null
   }
 
+  /**
+   * 席の鍵のトークンが切れていて、取り直しも失敗したままか (Refs ippoan/alc-app#1324)。
+   * 一度も取れていない席 (未登録など) と、切れただけで誰も取り直していない席では false
+   */
+  function isKeyLapsed(): boolean {
+    return lastMintFailed && cachedJwt.value !== null && Date.now() >= cachedExpMs
+  }
+
   return {
     getManagerJwt,
     prefetchManagerJwt,
+    isKeyLapsed,
     setDisconnectDeadline,
     clearDisconnectDeadline,
     /** 直近の失敗理由。成功 / 未試行なら null */

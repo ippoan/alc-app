@@ -22,10 +22,18 @@ mockNuxtImport('useVeinSerial', () => () => ({
   isConnected: readonly(veinConnected),
   connect: async () => false,
   request: vi.fn(),
+  isSilent: () => false,
   alarm: { start: () => {}, stop: () => {} },
 }))
 
-mockNuxtImport('useActiveRooms', () => () => ({ start: () => {}, stop: () => {} }))
+mockNuxtImport('useActiveRooms', () => () => ({
+  start: () => {},
+  stop: () => {},
+  isWatching: ref(true),
+  joinedRoomId: ref(null),
+  callingRooms: ref([]),
+}))
+vi.mock('~/utils/chime', () => ({ playWarning: vi.fn() }))
 
 const enabled = ref<boolean | null>(true)
 mockNuxtImport('useAlarmDeviceSetting', () => () => ({
@@ -43,6 +51,7 @@ mockNuxtImport('useManagerDeviceToken', () => () => ({
   },
   setDisconnectDeadline: (deadlineMs: number) => { calls.push(`set(${deadlineMs})`) },
   clearDisconnectDeadline: () => { calls.push('clear') },
+  isKeyLapsed: () => false,
 }))
 
 type Mod = typeof import('~/composables/useAlarmWatch')
@@ -149,7 +158,8 @@ describe('useAlarmWatch — 切断の猶予', () => {
     await nextTick()
     expect(calls).toEqual(['clear', 'prefetch'])
     expect(remainingSeconds.value).toBeNull()
-    expect(vi.getTimerCount()).toBe(0)
+    // 数えるタイマーは残らない (残るのは、つながっているあいだの席の確かめ 1 本)
+    expect(vi.getTimerCount()).toBe(1)
 
     // もう一度切れたら、そこから 2 分を数え直す
     calls.length = 0

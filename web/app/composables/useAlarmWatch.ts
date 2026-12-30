@@ -1,4 +1,6 @@
 import { isKioskTerminal } from '~/composables/useDeviceToken'
+import { isSerialOtaRunning } from '~/composables/useSerialOta'
+import { playWarning } from '~/utils/chime'
 /**
  * 据置警告デバイス (Atom VoiceS3R / USB) の見張りを、ロールタブに関わらずアプリで 1 本だけ動かす。
  *
@@ -63,6 +65,21 @@ import { isKioskTerminal } from '~/composables/useDeviceToken'
  * 猶予の 2 分が過ぎてから繋がり直すまでのあいだは `useSeatDisconnectGrace().expired` が true
  * (IT点呼 の受け画面が、開いている点呼を閉じて理由を出すのに読む)。設定を off にして自分で
  * 見張りをやめた席では true にしない (警告デバイスを使わない席と同じ表示のままにする)。
+ *
+ * ## つながったまま止まった席の警告 (Refs ippoan/alc-app#1324)
+ *
+ * つながっているあいだ `SEAT_CHECK_INTERVAL_MS` ごとに 2 つを見る (`isSerialOtaRunning` のあいだは見ない)。
+ * - **無音**: 席の鍵を Vein が持つ席 (VoiceS3R が無い) で、Vein から行が来なくなったらポートを手放す。
+ *   以後は上の「切断の猶予」と同じ (掴み直せれば何も起きず、2 分たてば `expired`)。スリープから戻った
+ *   直後は行がまだ来ていないだけなので、続けて 2 回無音だったときだけ手放す
+ * - **鍵の失効**: 席の鍵のトークンが切れて取り直しも失敗したままなら、自分でも取り直しながら数え、
+ *   `SEAT_KEY_LAPSED_MS` 続いたら警告する。1 回の失敗では警告しない。Vein がほかの要求 (指静脈の登録は
+ *   最長 4 分) に使われて署名できないあいだは数えない。`expired` は立てない — 通信が戻れば取り直せるので、
+ *   開いている点呼までは閉じない
+ *
+ * 警告 (`useSeatWarning().warning`) は `expired` か鍵の失効のあいだ。画面は `ManagerAlarmBar` の `warning-only`
+ * (app.vue が全画面共通で 1 つ置く)、音はここが PC から繰り返し鳴らす (機体は止まっているので頼らない)。
+ * 通話中・着信中と、利用者が「音を止める」を押した後は鳴らさない。直れば両方止まり、次の警告ではまた鳴る。
  */
 
 /** 警告デバイスが切れてから、運行管理者の鍵のトークンを使えなくするまでの猶予 (ms) */
@@ -77,6 +94,23 @@ export const SEAT_DISCONNECT_GRACE_MS = 120_000
  * 利用者が「更新」を押すより先に直る程度の短さに留める。
  */
 export const PREFETCH_RETRY_DELAY_MS = 15_000
+
+/** 無音と鍵の失効を見る間隔 (ms) */
+export const SEAT_CHECK_INTERVAL_MS = 10_000
+/** 鍵が切れて取り直しも失敗したまま、これだけ続いたら警告する (ms)。取り直しは 60 秒おきなので 2 回以上試している */
+export const SEAT_KEY_LAPSED_MS = SEAT_DISCONNECT_GRACE_MS
+/** 鍵の失効を数えるとき、1 回の確かめで足す上限 (ms)。スリープしていた時間を「失敗が続いた」と数えない */
+const MAX_CHECK_GAP_MS = 60_000
+/** 警告音を鳴らす間隔 (ms) */
+export const SEAT_WARNING_SOUND_INTERVAL_MS = 5000
+
+/** 警告の理由。`device` = 機体が応答しない・切れた / `network` = 機体は動いているが席の確認が通らない */
+export type SeatWarning = 'device' | 'network'
+
+/** 鍵の失効による警告。無ければ null (アプリ全体で 1 つ) */
+const keyWarning = ref<SeatWarning | null>(null)
+/** 利用者が「音を止める」を押したか。警告が消えたら戻す */
+const soundMuted = ref(false)
 
 /** 猶予の残り秒。数えていないときは null (アプリ全体で 1 つ) */
 const disconnectRemainingSeconds = ref<number | null>(null)
@@ -120,6 +154,22 @@ export function useSeatDisconnectGrace() {
   }
 }
 
+const seatWarning = computed<SeatWarning | null>(() => disconnectExpired.value ? 'device' : keyWarning.value)
+
+/**
+ * 席の警告の状態 (冒頭の「つながったまま止まった席の警告」)。
+ * - `warning`: 警告の理由。出していないときは null
+ * - `soundMuted`: 利用者が音を止めたか
+ * - `muteSound`: 音だけ止める (表示は直るまで残る)
+ */
+export function useSeatWarning() {
+  return {
+    warning: seatWarning,
+    soundMuted: readonly(soundMuted),
+    muteSound: () => { soundMuted.value = true },
+  }
+}
+
 /**
  * 見張りを始めたか (アプリ全体で 1 つ)。トップ画面の再 mount で二重に始めないため
  * module スコープで持つ — start() は参照カウント (対になる stop が無いと下がらない)、
@@ -153,6 +203,55 @@ export function useAlarmWatch(): void {
   const { enabled } = useAlarmDeviceSetting()
   const seat = useManagerDeviceToken()
 
+  /** つながっているあいだの確かめを始める。返り値で止める (数えたものと鍵の失効の警告も消す) */
+  function startSeatCheck(): () => void {
+    let silentChecks = 0
+    let lapsedMs = 0
+    let lastCheckAt = Date.now()
+
+    const checkSilent = (): void => {
+      // VoiceS3R がつながっていれば、席の鍵の機体は Vein ではない
+      silentChecks = !alarm.isConnected.value && vein.isSilent() ? silentChecks + 1 : 0
+      if (silentChecks >= 2) void vein.dropSilent()
+    }
+
+    const checkKey = (gapMs: number): void => {
+      if (!seat.isKeyLapsed()) {
+        lapsedMs = 0
+        keyWarning.value = null
+        return
+      }
+      if (vein.hasPendingRequest()) return
+      lapsedMs += Math.min(gapMs, MAX_CHECK_GAP_MS)
+      const stage = seat.lastFailureStage.value
+      if (lapsedMs >= SEAT_KEY_LAPSED_MS && stage !== null) {
+        keyWarning.value = stage === 'sign' || stage === 'no-alarm-device' ? 'device' : 'network'
+      }
+      // 失敗の直後 60 秒は通信せずに null が返る (`useManagerDeviceToken` の抑止)
+      void seat.getManagerJwt()
+    }
+
+    const timer = setInterval(() => {
+      const now = Date.now()
+      const gapMs = now - lastCheckAt
+      lastCheckAt = now
+      // ファームの書き込み中は、行も署名も止まるのが正常
+      if (isSerialOtaRunning()) return
+      checkSilent()
+      checkKey(gapMs)
+    }, SEAT_CHECK_INTERVAL_MS)
+    return () => {
+      clearInterval(timer)
+      keyWarning.value = null
+    }
+  }
+
+  /** 音を鳴らすか: 警告中で、止められておらず、通話中でも着信中でもない (購読が切れているあいだの古い一覧は着信と数えない) */
+  function shouldSound(): boolean {
+    return seatWarning.value !== null && !soundMuted.value && rooms.joinedRoomId.value === null
+      && !(rooms.isWatching.value && rooms.callingRooms.value.length > 0)
+  }
+
   function start(): void {
     if (started || kioskTerminal) return
     started = true
@@ -164,8 +263,9 @@ export function useAlarmWatch(): void {
     // トップ画面の unmount で止まらないよう、component から切り離した scope で見張る。
     // immediate: 始めた時点で既に繋がっていれば、そのとき 1 回
     const scope = effectScope(true)
-    scope.run(() => watch(() => alarm.isConnected.value || vein.isConnected.value, (connected, wasConnected) => {
+    scope.run(() => watch(() => alarm.isConnected.value || vein.isConnected.value, (connected, wasConnected, onCleanup) => {
       if (connected) {
+        onCleanup(startSeatCheck())
         // 繋がり直した: 猶予をやめる (期限を外してから取りに行く)
         seat.clearDisconnectDeadline()
         stopCountdown()
@@ -194,6 +294,17 @@ export function useAlarmWatch(): void {
       if (voiceS3R) vein.alarm.stop(true)
       else vein.alarm.start(alarm.heartbeatLine)
     }, { immediate: true }))
+    scope.run(() => {
+      watch(shouldSound, (sound, _, onCleanup) => {
+        if (!sound) return
+        playWarning()
+        const timer = setInterval(playWarning, SEAT_WARNING_SOUND_INTERVAL_MS)
+        onCleanup(() => clearInterval(timer))
+      })
+      watch(seatWarning, (warning) => {
+        if (warning === null) soundMuted.value = false
+      })
+    })
     stopPrefetchWatch = () => scope.stop()
   }
 
@@ -206,6 +317,7 @@ export function useAlarmWatch(): void {
     // 下の切断は見張りに届かない (ここで明示的に切る)
     stopCountdown()
     disconnectExpired.value = false
+    soundMuted.value = false
     seat.setDisconnectDeadline(Date.now())
     vein.alarm.stop(true)
     void alarm.disconnect()
