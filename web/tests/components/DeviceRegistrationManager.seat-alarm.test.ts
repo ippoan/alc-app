@@ -44,10 +44,11 @@ describe('DeviceRegistrationManager — 席の警報', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => ({}) })))
   })
 
-  it.each([[false, 'OFF'], [undefined, 'OFF'], [true, 'ON']])(
+  it.each([[false, 'オフ'], [undefined, 'オフ'], [true, 'オン']])(
     '★ 入切 (今 %s) は、着信の設定をそのまま一緒に送って読み直す', async (now, label) => {
       const { wrapper, click } = await mountWith(device({ seat_alarm_enabled: now }))
-      expect(wrapper.find('[data-testid="seat-alarm-toggle"]').text()).toBe(`席の警報を受ける: ${label}`)
+      expect(wrapper.text()).toContain('席の警報を受ける')
+      expect(wrapper.find('[data-testid="seat-alarm-toggle"]').text()).toBe(label)
       await click('seat-alarm-toggle')
       expect(api.updateDeviceCallSettings.mock.calls).toEqual([['d1', true, SCHEDULE, undefined, undefined, !now]])
       expect(api.listDevices).toHaveBeenCalledTimes(2)
@@ -57,15 +58,20 @@ describe('DeviceRegistrationManager — 席の警報', () => {
     api.updateDeviceCallSettings.mockRejectedValue('x')
     const { wrapper, click } = await mountWith(device({}))
     await click('seat-alarm-toggle')
-    expect(wrapper.text()).toContain('席の警報の設定を変えられませんでした')
+    expect(wrapper.text()).toContain('変えられませんでした。元の設定のままです')
+    expect(wrapper.find('[data-testid="seat-alarm-toggle"]').text()).toBe('オフ')
   })
 
-  it('★ 通知の届かない端末には出さない。ON のまま届かなくなった端末は OFF にだけできる', async () => {
+  it('★ 通知の届かない端末では押せず、理由を出す。オンのまま届かなくなった端末はオフにだけできる', async () => {
     const off = await mountWith(device({ fcm_token: null }))
-    expect(off.wrapper.find('[data-testid="seat-alarm-toggle"]').exists()).toBe(false)
+    expect(off.wrapper.find('[data-testid="seat-alarm-toggle"]').attributes('disabled')).toBeDefined()
+    expect(off.wrapper.find('[data-testid="seat-alarm-test"]').attributes('disabled')).toBeDefined()
+    expect(off.wrapper.text()).toContain('通知が届かない端末では使えません')
     const on = await mountWith(device({ fcm_token: null, seat_alarm_enabled: true }))
-    expect(on.wrapper.find('[data-testid="seat-alarm-toggle"]').exists()).toBe(true)
-    expect(on.wrapper.find('[data-testid="seat-alarm-test"]').exists()).toBe(false)
+    expect(on.wrapper.find('[data-testid="seat-alarm-toggle"]').attributes('disabled')).toBeUndefined()
+    expect(on.wrapper.find('[data-testid="seat-alarm-test"]').attributes('disabled')).toBeDefined()
+    await on.click('seat-alarm-toggle')
+    expect(api.updateDeviceCallSettings.mock.calls).toEqual([['d1', true, SCHEDULE, undefined, undefined, false]])
   })
 
   it.each([
