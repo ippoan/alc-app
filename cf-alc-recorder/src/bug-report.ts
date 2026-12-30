@@ -16,6 +16,9 @@
  *
  * 届け先は画面のボタンごとに分かれる (form の `channel`): `mail` = メールだけ、`lineworks` = LINE WORKS の
  * グループだけ (LINE WORKS のログインが要る)、無し = 両方 (ボタンが 1 つだった古い版の画面)。R2 にはどれも残す。
+ *
+ * 画像のほかのファイル (ログ・表など。form の `file`) は `channel=mail` のときだけ受ける。相手が付けた Content-Type は
+ * 信用せず、拡張子の許可リストで絞って `application/octet-stream` で置く・添付する。
  */
 import type { IntrospectResult } from "./auth";
 import type { CrashEmailEnv } from "./measurements";
@@ -30,17 +33,37 @@ export const BUG_REPORT_IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
 
 /** 画像の枚数の上限 */
 export const BUG_REPORT_MAX_IMAGES = 5;
-/** 画像の合計の上限 (バイト)。メールに添付するので、base64 で膨らんでも送れる大きさに抑える */
+/** 画像のほかのファイルの個数の上限 */
+export const BUG_REPORT_MAX_FILES = 5;
+/**
+ * 受け付けるファイルの拡張子 (画面の `web/app/utils/bug-report.ts` と同じ)。実行できるファイルや zip は、受け取る側の
+ * メールに丸ごと断られて報告そのものが届かなくなるので入れない
+ */
+export const BUG_REPORT_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "txt", "log", "csv", "tsv", "json", "xml", "md", "pdf", "xlsx", "xls", "docx", "doc", "evtx", "etl",
+]);
+/** 画像とファイルを合わせた合計の上限 (バイト)。メールに添付するので、base64 で膨らんでも送れる大きさに抑える */
 export const BUG_REPORT_MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 /** 本文の上限 (文字数) */
 export const BUG_REPORT_MAX_TEXT = 4000;
 /** 付帯の欄 (画面の path・版・UA・名乗り) の上限 (文字数) */
 const FIELD_MAX = 500;
+/** ファイルの元の名前の上限 (文字数。拡張子を含む) */
+const FILE_NAME_MAX = 100;
+const FILE_CONTENT_TYPE = "application/octet-stream";
 
 export interface BugReportImage {
   name: string;
   contentType: string;
   ext: string;
+  data: ArrayBuffer;
+}
+
+export interface BugReportFile {
+  /** R2 の key に使う名前 (`file1.log` の連番) */
+  name: string;
+  /** 元の名前 (無害化したもの) */
+  originalName: string;
   data: ArrayBuffer;
 }
 
@@ -55,6 +78,7 @@ export interface BugReport {
   userAgent: string;
   reporter: string;
   images: BugReportImage[];
+  files: BugReportFile[];
 }
 
 export type ParseBugReportResult =
@@ -62,7 +86,17 @@ export type ParseBugReportResult =
   | {
       ok: false;
       status: 400 | 413;
-      error: "invalid_form" | "invalid_channel" | "empty_text" | "text_too_long" | "too_many_images" | "invalid_image" | "images_too_large";
+      error:
+        | "invalid_form"
+        | "invalid_channel"
+        | "empty_text"
+        | "text_too_long"
+        | "too_many_images"
+        | "invalid_image"
+        | "images_too_large"
+        | "files_not_allowed"
+        | "too_many_files"
+        | "invalid_file";
     };
 
 function field(form: FormData, name: string): string {
@@ -70,7 +104,20 @@ function field(form: FormData, name: string): string {
   return typeof v === "string" ? v.trim().slice(0, FIELD_MAX) : "";
 }
 
-/** multipart/form-data の本文を検査する (`text` 必須、`image` は 0〜5 枚) */
+/**
+ * 相手が付けたファイル名から、パスの区切り・制御文字・文字の向きを変える文字・`"` を除き、長さを切る (拡張子は残す)。
+ * 許可した拡張子でなければ null
+ */
+export function safeBugReportFileName(name: string): { name: string; ext: string } | null {
+  const clean = name.replace(/[/\\"\p{Cc}\u202A-\u202E\u2066-\u2069]/gu, "").trim();
+  const dot = clean.lastIndexOf(".");
+  const ext = clean.slice(dot + 1).toLowerCase();
+  if (dot < 0 || !BUG_REPORT_FILE_EXTENSIONS.has(ext)) return null;
+  const stem = [...clean.slice(0, dot)].slice(0, FILE_NAME_MAX - ext.length - 1).join("").trim();
+  return { name: `${stem || "file"}${clean.slice(dot)}`, ext };
+}
+
+/** multipart/form-data の本文を検査する (`text` 必須、`image` は 0〜5 枚、`file` は `channel=mail` のときだけ 0〜5 個) */
 export async function parseBugReport(request: Request): Promise<ParseBugReportResult> {
   let form: FormData;
   try {
@@ -87,11 +134,14 @@ export async function parseBugReport(request: Request): Promise<ParseBugReportRe
   if (text.length > BUG_REPORT_MAX_TEXT) return { ok: false, status: 400, error: "text_too_long" };
 
   // workers-types は getAll を string[] と書くが、実物はファイルなら File を返す
-  const files = form.getAll("image") as unknown as (File | string)[];
-  if (files.length > BUG_REPORT_MAX_IMAGES) return { ok: false, status: 400, error: "too_many_images" };
+  const rawImages = form.getAll("image") as unknown as (File | string)[];
+  if (rawImages.length > BUG_REPORT_MAX_IMAGES) return { ok: false, status: 400, error: "too_many_images" };
+  const rawFiles = form.getAll("file") as unknown as (File | string)[];
+  if (rawFiles.length > 0 && channel !== "mail") return { ok: false, status: 400, error: "files_not_allowed" };
+  if (rawFiles.length > BUG_REPORT_MAX_FILES) return { ok: false, status: 400, error: "too_many_files" };
   const images: BugReportImage[] = [];
   let total = 0;
-  for (const f of files) {
+  for (const f of rawImages) {
     if (typeof f === "string") return { ok: false, status: 400, error: "invalid_image" };
     const contentType = f.type.split(";")[0]!.trim().toLowerCase();
     const ext = BUG_REPORT_IMAGE_TYPES.get(contentType);
@@ -99,6 +149,14 @@ export async function parseBugReport(request: Request): Promise<ParseBugReportRe
     total += f.size;
     if (total > BUG_REPORT_MAX_IMAGE_BYTES) return { ok: false, status: 413, error: "images_too_large" };
     images.push({ name: `${images.length + 1}.${ext}`, contentType, ext, data: await f.arrayBuffer() });
+  }
+  const files: BugReportFile[] = [];
+  for (const f of rawFiles) {
+    const safe = typeof f === "string" || f.size === 0 ? null : safeBugReportFileName(f.name);
+    if (typeof f === "string" || !safe) return { ok: false, status: 400, error: "invalid_file" };
+    total += f.size;
+    if (total > BUG_REPORT_MAX_IMAGE_BYTES) return { ok: false, status: 413, error: "images_too_large" };
+    files.push({ name: `file${files.length + 1}.${safe.ext}`, originalName: safe.name, data: await f.arrayBuffer() });
   }
   return {
     ok: true,
@@ -110,6 +168,7 @@ export async function parseBugReport(request: Request): Promise<ParseBugReportRe
       userAgent: field(form, "user_agent"),
       reporter: field(form, "reporter"),
       images,
+      files,
     },
   };
 }
@@ -143,7 +202,7 @@ export function bugReportPrefix(sender: BugReportSender, receivedAtMs: number): 
   return `bug-report/${sender.tenantId ?? "anonymous"}/${String(receivedAtMs).padStart(13, "0")}/`;
 }
 
-/** 本文 (report.json) と画像を R2 へ保存して prefix を返す */
+/** 本文 (report.json) と画像・ファイルを R2 へ保存して prefix を返す */
 export async function storeBugReport(
   bucket: R2Bucket,
   report: BugReport,
@@ -153,6 +212,9 @@ export async function storeBugReport(
   const prefix = bugReportPrefix(sender, receivedAtMs);
   for (const img of report.images) {
     await bucket.put(`${prefix}${img.name}`, img.data, { httpMetadata: { contentType: img.contentType } });
+  }
+  for (const file of report.files) {
+    await bucket.put(`${prefix}${file.name}`, file.data, { httpMetadata: { contentType: FILE_CONTENT_TYPE } });
   }
   const json = {
     received_at: new Date(receivedAtMs).toISOString(),
@@ -164,11 +226,12 @@ export async function storeBugReport(
     user_agent: report.userAgent,
     reporter: report.reporter,
     images: report.images.map((i) => i.name),
+    files: report.files.map((f) => ({ name: f.name, original_name: f.originalName, size: f.data.byteLength })),
   };
   await bucket.put(`${prefix}report.json`, JSON.stringify(json, null, 2), {
     httpMetadata: { contentType: "application/json" },
   });
-  console.log(`[bug_report] stored prefix=${prefix} images=${report.images.length}`);
+  console.log(`[bug_report] stored prefix=${prefix} images=${report.images.length} files=${report.files.length}`);
   return prefix;
 }
 
@@ -182,8 +245,15 @@ export function formatJst(ms: number): string {
   return new Date(ms + 9 * 3600_000).toISOString().replace("T", " ").slice(0, 19);
 }
 
-/** メールの本文 */
-export function bugReportMailBody(report: BugReport, sender: BugReportSender, prefix: string, receivedAtMs: number): string {
+/** メールの本文。`attached` = false は、添付つきで送れなかった後の送り直し */
+export function bugReportMailBody(
+  report: BugReport,
+  sender: BugReportSender,
+  prefix: string,
+  receivedAtMs: number,
+  attached = true,
+): string {
+  const mark = attached ? " (添付)" : "";
   return [
     `alc の画面から不具合の報告が届きました。`,
     ``,
@@ -194,8 +264,11 @@ export function bugReportMailBody(report: BugReport, sender: BugReportSender, pr
     `テナント: ${sender.tenantId ?? "(鍵なし)"}`,
     `鍵:       ${sender.role ?? "-"} ${sender.sub ?? ""} ${sender.email ?? ""}`.trimEnd(),
     `ブラウザ: ${report.userAgent || "?"}`,
-    `画像:     ${report.images.length} 枚 (添付)`,
+    `画像:     ${report.images.length} 枚${mark}`,
+    ...(report.files.length ? [`ファイル: ${report.files.length} 個${mark}`] : []),
+    ...report.files.map((f) => `  - ${f.originalName} (${f.data.byteLength.toLocaleString("en-US")} バイト)`),
     `R2:       alc-crash-logs/${prefix}`,
+    ...(attached ? [] : [``, `添付は付けられませんでした。R2 の alc-crash-logs/${prefix} にあります。`]),
     ``,
     `--- 内容 ---`,
     report.text,
@@ -212,9 +285,19 @@ export function toBase64(data: ArrayBuffer): string {
   return btoa(bin);
 }
 
+/** 添付の Content-Disposition。日本語の名前は RFC 2231 の `filename*` に入れ、読めない相手には連番の名前を見せる */
+export function attachmentDisposition(file: BugReportFile): string {
+  const encoded = encodeURIComponent(file.originalName).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${file.name}"; filename*=UTF-8''${encoded}`;
+}
+
 /**
  * システム管理者へメールで知らせる。R2 が正なので、送れなくても報告は受け付けたことにする
- * (binding / 宛先が無い環境は送らない)。送れたかを返す
+ * (binding / 宛先が無い環境は送らない)。添付つきで送れなければ、報告そのものを失わないよう添付なしでもう 1 度送る。
+ * 送れたかを返す
  */
 export async function notifyBugReportByEmail(
   env: CrashEmailEnv,
@@ -227,25 +310,39 @@ export async function notifyBugReportByEmail(
   const from = env.NOTIFY_EMAIL_FROM;
   const to = env.NOTIFY_EMAIL_TO;
   if (!binding || !from || !to) return false;
-  try {
-    const { EmailMessage } = await import("cloudflare:email");
-    const { createMimeMessage } = await import("mimetext");
-    const msg = createMimeMessage();
-    msg.setSender({ name: "alc 不具合報告", addr: from });
-    msg.setRecipient(to);
-    const head = report.text.split("\n")[0]!.slice(0, 40);
-    msg.setSubject(`[alc 不具合報告] ${head}`);
-    msg.addMessage({ contentType: "text/plain", data: bugReportMailBody(report, sender, prefix, receivedAtMs) });
-    for (const img of report.images) {
-      msg.addAttachment({ filename: img.name, contentType: img.contentType, data: toBase64(img.data) });
+  const send = async (attached: boolean): Promise<boolean> => {
+    try {
+      const { EmailMessage } = await import("cloudflare:email");
+      const { createMimeMessage } = await import("mimetext");
+      const msg = createMimeMessage();
+      msg.setSender({ name: "alc 不具合報告", addr: from });
+      msg.setRecipient(to);
+      const head = report.text.split("\n")[0]!.slice(0, 40);
+      msg.setSubject(`[alc 不具合報告] ${head}`);
+      msg.addMessage({
+        contentType: "text/plain",
+        data: bugReportMailBody(report, sender, prefix, receivedAtMs, attached),
+      });
+      if (attached) {
+        for (const img of report.images) {
+          msg.addAttachment({ filename: img.name, contentType: img.contentType, data: toBase64(img.data) });
+        }
+        for (const file of report.files) {
+          msg
+            .addAttachment({ filename: file.name, contentType: FILE_CONTENT_TYPE, data: toBase64(file.data) })
+            .setHeader("Content-Disposition", attachmentDisposition(file));
+        }
+      }
+      await binding.send(new EmailMessage(from, to, msg.asRaw()));
+      console.log(`[bug_report] email sent prefix=${prefix} attached=${attached}`);
+      return true;
+    } catch (e) {
+      console.log(`[bug_report] email notify failed prefix=${prefix} attached=${attached}`, e);
+      return false;
     }
-    await binding.send(new EmailMessage(from, to, msg.asRaw()));
-    console.log(`[bug_report] email sent prefix=${prefix}`);
-    return true;
-  } catch (e) {
-    console.log(`[bug_report] email notify failed prefix=${prefix}`, e);
-    return false;
-  }
+  };
+  if (await send(true)) return true;
+  return report.images.length + report.files.length > 0 && (await send(false));
 }
 
 /** alc-notify の内部口 (Service Binding 専用。auth-worker の振り分けには載っていない) */

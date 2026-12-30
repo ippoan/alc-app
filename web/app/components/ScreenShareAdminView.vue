@@ -16,7 +16,9 @@ import { formatShareTextTime, splitRooms, type ScreenShareTarget } from '~/utils
 import { shrinkImage } from '~/utils/share-image'
 import { containPos, createPointerSender, PHONE_INPUT_MAX, POINTER_GAP_MS, type PhoneButtonGroup } from '~/utils/remote-pointer'
 import { formatShotTime, PHONE_GUIDE, PHONE_LOCATION_TEXT } from '~/utils/phone-share'
-import { formatFileSize } from '~/utils/share-file'
+import { formatFileSize, type ShareFile } from '~/utils/share-file'
+import { bugReportAttachmentKind, bugReportImageType, bugReportPage, bugReportToken, sendBugReport } from '~/utils/bug-report'
+import { formatJst } from '~/utils/cam-clips'
 import { saveBytes } from '~/utils/tenko-forms'
 import { SHARE_APP_ORIGIN } from '~/composables/useRoleManifest'
 
@@ -218,6 +220,35 @@ function toggleFullscreen() {
   }
 }
 
+// --- 届いたファイルを「報告 メール」で送る (システム管理者向けだけ。入力の窓は出さない) ---
+/** 送った様子。`sending` / `done` のほかは、送れなかった理由の文 */
+const mailStates = reactive(new Map<ShareFile, string>())
+
+/** 画面に出す行。種類の判定と送った様子を付ける */
+const fileRows = computed(() => webRtc.receivedFiles.value.map((file) => {
+  const type = bugReportImageType(file.name)
+  return { file, type, kind: bugReportAttachmentKind({ name: file.name, type }), mail: mailStates.get(file) }
+}))
+
+async function mailFile({ file, type, kind }: typeof fileRows.value[number]) {
+  mailStates.set(file, 'sending')
+  const attachment = new File([file.bytes as Uint8Array<ArrayBuffer>], file.name, { type })
+  const result = await sendBugReport(String(config.public.recorderUrl), await bugReportToken('mail'), {
+    channel: 'mail',
+    text: [
+      '画面共有で受け取ったファイルです',
+      `相手: ${phone.value?.model || selectedRoomId.value}`,
+      `ファイル名: ${file.name}`,
+      `受け取った時刻: ${formatJst(new Date(file.at).toISOString())} (日本時間)`,
+    ].join('\n'),
+    reporter: useAuth().user.value?.name ?? '',
+    images: kind === 'image' ? [attachment] : [],
+    files: kind === 'file' ? [attachment] : [],
+    ...bugReportPage(),
+  })
+  mailStates.set(file, result.ok ? 'done' : `送れませんでした (${result.reason})`)
+}
+
 function onFullscreenChange() {
   isFullscreen.value = !!document.fullscreenElement
 }
@@ -243,6 +274,7 @@ function releaseView() {
   modalHidden.value = false
   isPeerAudioMuted.value = true
   sentTexts.value = []
+  mailStates.clear()
   textDraft.value = ''
   textError.value = null
   pointer.hide()
@@ -664,25 +696,37 @@ onUnmounted(() => {
             <div v-if="textError" class="text-xs text-red-600" data-testid="screen-text-error">{{ textError }}</div>
           </div>
 
-          <!-- 共有している側から届いたファイル (保存するだけ。中身はここに出さない) -->
+          <!-- 共有している側から届いたファイル (保存するか、報告メールで送る。中身はここに出さない) -->
           <div
             v-if="isSysAdmin && (webRtc.receivedFiles.value.length > 0 || webRtc.isFileStoreFull.value)"
             class="shrink-0 rounded-lg border border-gray-200 bg-white p-3 space-y-2"
             data-testid="screen-files"
           >
             <div class="text-xs font-semibold text-gray-600">相手から届いたファイル (視聴をやめると消えます)</div>
-            <div v-for="(f, i) in webRtc.receivedFiles.value" :key="i" class="flex items-center gap-2 text-sm text-gray-800" data-testid="screen-file">
-              <span class="text-xs text-gray-400">{{ formatShareTextTime(f.at) }}</span>
-              <span class="min-w-0 break-all">{{ f.name }}</span>
-              <span class="shrink-0 text-xs text-gray-500">{{ formatFileSize(f.bytes.byteLength) }}</span>
+            <div v-for="(row, i) in fileRows" :key="i" class="flex flex-wrap items-center gap-2 text-sm text-gray-800" data-testid="screen-file">
+              <span class="text-xs text-gray-400">{{ formatShareTextTime(row.file.at) }}</span>
+              <span class="min-w-0 break-all">{{ row.file.name }}</span>
+              <span class="shrink-0 text-xs text-gray-500">{{ formatFileSize(row.file.bytes.byteLength) }}</span>
               <button
                 type="button"
                 class="shrink-0 px-3 py-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
                 data-testid="screen-file-save"
-                @click="saveBytes(f.bytes, f.name, 'bin')"
+                @click="saveBytes(row.file.bytes, row.file.name, 'bin')"
               >
                 保存
               </button>
+              <button
+                type="button"
+                class="shrink-0 px-3 py-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                :disabled="!row.kind || row.mail === 'sending'"
+                data-testid="screen-file-mail"
+                @click="mailFile(row)"
+              >
+                {{ row.mail === 'sending' ? '送っています...' : '報告メールで送る' }}
+              </button>
+              <span v-if="!row.kind" class="text-xs text-gray-500" data-testid="screen-file-mail-note">この種類は報告メールに付けられません (保存はできます)</span>
+              <span v-else-if="row.mail === 'done'" class="text-xs text-green-700" data-testid="screen-file-mail-note">送りました</span>
+              <span v-else-if="row.mail && row.mail !== 'sending'" class="text-xs text-red-600" data-testid="screen-file-mail-note">{{ row.mail }}</span>
             </div>
             <div v-if="webRtc.isFileStoreFull.value" class="text-xs text-red-600" data-testid="screen-files-full">
               これ以上は受け取れません。必要なファイルを保存してから、視聴をやめてもう一度見始めてください

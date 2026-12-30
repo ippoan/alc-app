@@ -57,6 +57,12 @@ const receivedFilesRef = shallowRef<ShareFile[]>([])
 const isFileStoreFullRef = ref(false)
 const save = vi.hoisted(() => ({ bytes: vi.fn() }))
 vi.mock('~/utils/tenko-forms', async o => ({ ...await o<object>(), saveBytes: save.bytes }))
+const user = ref<{ name: string } | null>(null)
+mockNuxtImport('useAuth', () => () => ({ user }))
+const report = vi.hoisted(() => ({
+  send: vi.fn(async (..._args: unknown[]): Promise<{ ok: true } | { ok: false, reason: string }> => ({ ok: true })),
+}))
+vi.mock('~/utils/bug-report', async o => ({ ...await o<object>(), sendBugReport: report.send, bugReportToken: async (c: string) => `tok-${c}` }))
 // 画像の縮小 (canvas) は差し替える
 const shrink = vi.hoisted(() => ({ fn: vi.fn(async (_b: Blob): Promise<string | null> => 'data:image/jpeg;base64,SMALL') }))
 vi.mock('~/utils/share-image', () => ({ shrinkImage: shrink.fn }))
@@ -133,6 +139,8 @@ beforeEach(() => {
   peerDeviceIdRef.value = null
   receivedFilesRef.value = []
   isFileStoreFullRef.value = false
+  user.value = null
+  phoneInfoRef.value = null
   connectMock.mockImplementation(async () => {})
   reloadRoomsMock.mockImplementation(async () => true)
   // 既定: マイクは断られたことにする (視聴だけで続ける経路)
@@ -1039,6 +1047,67 @@ describe('ScreenShareAdminView — 届いたファイル', () => {
     isFileStoreFullRef.value = true
     await w.vm.$nextTick()
     expect(w.find('[data-testid="screen-files-full"]').text()).toContain('これ以上は受け取れません')
+    w.unmount()
+  })
+
+  /** 視聴を始めて、届いたファイルの行を出す */
+  async function viewingFiles(list: ShareFile[]) {
+    sysRoomsRef.value = ['screen-sys-a']
+    const w = await mountView({ target: 'sysadmin' })
+    await click(rooms(w)[0]!, w)
+    receivedFilesRef.value = list
+    await w.vm.$nextTick()
+    const row = (i: number) => w.findAll('[data-testid="screen-file"]')[i]!
+    return {
+      w,
+      button: (i: number) => row(i).find('[data-testid="screen-file-mail"]'),
+      note: (i: number) => row(i).find('[data-testid="screen-file-mail-note"]'),
+    }
+  }
+  type Sent = [string, string, { channel: string, text: string, reporter: string, images: File[], files: File[] }]
+
+  it('★ 「報告メールで送る」を 1 回押すと、そのファイルだけを相手・名前・日本時間を書いて送る', async () => {
+    user.value = { name: '管理者' }
+    const { w, button, note } = await viewingFiles([{ name: 'log.txt', bytes: new Uint8Array(3), at: Date.UTC(2026, 11, 29, 16, 5, 0) }])
+    expect(note(0).exists()).toBe(false)
+    let finish = (_r: { ok: true }) => {}
+    report.send.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    await click(button(0), w)
+    expect(button(0).attributes('disabled')).toBeDefined()
+    expect(button(0).text()).toBe('送っています...')
+    finish({ ok: true })
+    await flush()
+    expect(note(0).text()).toBe('送りました')
+    const [, token, input] = report.send.mock.calls[0] as unknown as Sent
+    expect(token).toBe('tok-mail')
+    expect(input).toMatchObject({ channel: 'mail', reporter: '管理者', images: [] })
+    expect(input.files.map(f => [f.name, f.size])).toEqual([['log.txt', 3]])
+    expect(input.text).toBe('画面共有で受け取ったファイルです\n相手: screen-sys-a\nファイル名: log.txt\n受け取った時刻: 2026-12-30 01:05:00 (日本時間)')
+    w.unmount()
+  })
+
+  it('★ 送れなければ理由をその行に出し、もう一度押せる。画像は画像として付け、携帯なら機種を書く', async () => {
+    phoneInfoRef.value = { model: 'TEST-1', buttons: [] }
+    const { w, button, note } = await viewingFiles([files[0]!, { name: 'a.png', bytes: new Uint8Array([1]), at: 0 }])
+    report.send.mockResolvedValueOnce({ ok: false, reason: '混雑' })
+    await click(button(1), w)
+    expect(note(1).text()).toBe('送れませんでした (混雑)')
+    expect(note(0).exists()).toBe(false)
+    expect(button(1).attributes('disabled')).toBeUndefined()
+    await click(button(1), w)
+    expect(note(1).text()).toBe('送りました')
+    const [, , input] = report.send.mock.calls[1] as unknown as Sent
+    expect(input.images.map(f => [f.name, f.type])).toEqual([['a.png', 'image/png']])
+    expect(input.files).toEqual([])
+    expect(input.text).toContain('相手: TEST-1')
+    w.unmount()
+  })
+
+  it('★ 付けられない種類は押せず、保存はできると書く', async () => {
+    const { w, button, note } = await viewingFiles(files)
+    expect(button(1).attributes('disabled')).toBeDefined()
+    expect(note(1).text()).toBe('この種類は報告メールに付けられません (保存はできます)')
+    expect(button(0).attributes('disabled')).toBeUndefined()
     w.unmount()
   })
 

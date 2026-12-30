@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { captureViewport } from '~/utils/device-screenshot'
-import { BUG_REPORT_MAX_IMAGES, bugReportToken, imagesFromClipboard, sendBugReport, type BugReportChannel } from '~/utils/bug-report'
+import {
+  BUG_REPORT_MAX_BYTES, BUG_REPORT_MAX_FILES, BUG_REPORT_MAX_IMAGES, bugReportAttachmentKind, bugReportPage, bugReportToken,
+  imagesFromClipboard, sendBugReport, type BugReportChannel,
+} from '~/utils/bug-report'
+import { formatFileSize } from '~/utils/share-file'
 
 /**
  * 全画面の右下の「報告 メール」「報告 LINE WORKS」(同じ部品を `channel` 違いで 2 回置く。`app.vue`)。
  * 押した瞬間の画面を自動で撮り、文字と一緒に送る (`utils/bug-report`。recorder が R2 に残し、
  * `mail` はシステム管理者へメールで、`lineworks` は報告者の LINE WORKS のグループ「alc報告 ○○」に届ける)。
- * 画像は貼り付け (Ctrl+V)・ファイル選択で足せる。
+ * 画像は貼り付け (Ctrl+V)・ファイル選択で足せる。「報告 メール」は、画像のほかのファイル (ログ・表など) も
+ * 貼り付け・選択・ドラッグ＆ドロップで足せる。
  * 「報告 メール」は全画面に、「報告 LINE WORKS」は LINE WORKS でログインした人にだけ出す
  */
 const props = defineProps<{ channel: BugReportChannel }>()
@@ -27,9 +32,13 @@ const text = ref('')
 const startLabel = computed(() => capturing.value ? '画面を撮っています...' : label.value.button)
 const reporter = ref('')
 const images = ref<{ blob: Blob, url: string }[]>([])
+/** 画像のほかのファイル (「報告 メール」だけ) */
+const files = shallowRef<File[]>([])
+const isMail = computed(() => props.channel === 'mail')
 const error = ref('')
 const done = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
+const attachmentInput = ref<HTMLInputElement | null>(null)
 
 function addImages(blobs: Blob[]) {
   for (const blob of blobs) {
@@ -41,19 +50,39 @@ function addImages(blobs: Blob[]) {
   }
 }
 
+/** 「報告 メール」に足す。画像は画像の並びへ、ほかはファイルの一覧へ。受け口が断るものは足さずに理由を出す */
+function addAttachments(list: File[]) {
+  error.value = ''
+  for (const file of list) {
+    const kind = bugReportAttachmentKind(file)
+    const total = [...images.value.map(i => i.blob), ...files.value].reduce((sum, b) => sum + b.size, file.size)
+    if (!kind) error.value = 'この種類のファイルは付けられません'
+    else if (file.size === 0) error.value = '空のファイルは付けられません'
+    else if (total > BUG_REPORT_MAX_BYTES) error.value = '添付が大きすぎます'
+    else if (kind === 'image') addImages([file])
+    else if (files.value.length >= BUG_REPORT_MAX_FILES) error.value = `ファイルは ${BUG_REPORT_MAX_FILES} 個までです`
+    else files.value = [...files.value, file]
+  }
+}
+
+function removeFile(i: number) {
+  files.value = files.value.filter((_, n) => n !== i)
+}
+
 function removeImage(i: number) {
   URL.revokeObjectURL(images.value.splice(i, 1)[0]!.url)
 }
 
-function clearImages() {
+function clearAttachments() {
   for (const img of images.value) URL.revokeObjectURL(img.url)
   images.value = []
+  files.value = []
 }
 
 async function start() {
   error.value = ''
   done.value = false
-  clearImages()
+  clearAttachments()
   capturing.value = true
   try {
     // 窓を開く前に撮る (窓が写らないように)
@@ -72,22 +101,31 @@ async function start() {
 
 function close() {
   open.value = false
-  clearImages()
+  clearAttachments()
   text.value = ''
   error.value = ''
 }
 
+const add = (list: File[]) => isMail.value ? addAttachments(list) : addImages(list)
+
 function onPaste(e: ClipboardEvent) {
-  const files = imagesFromClipboard(e.clipboardData)
-  if (files.length === 0) return
+  const pasted = isMail.value ? Array.from(e.clipboardData?.files ?? []) : imagesFromClipboard(e.clipboardData)
+  if (pasted.length === 0) return
   e.preventDefault()
-  addImages(files)
+  add(pasted)
 }
 
 function onFiles(e: Event) {
   const input = e.target as HTMLInputElement
-  addImages(Array.from(input.files ?? []))
+  add(Array.from(input.files ?? []))
   input.value = ''
+}
+
+/** ファイルのドラッグだけを受ける (選んだ文字のドラッグは、今までどおり入力欄に入る) */
+function onDrag(e: DragEvent) {
+  if (!isMail.value || !e.dataTransfer?.types.includes('Files')) return
+  e.preventDefault()
+  if (e.type === 'drop') addAttachments(Array.from(e.dataTransfer.files))
 }
 
 async function send() {
@@ -103,9 +141,8 @@ async function send() {
       text: text.value,
       reporter: reporter.value,
       images: images.value.map(i => i.blob),
-      path: `${location.pathname}${location.search}`,
-      version: String(useRuntimeConfig().public.appVersion),
-      userAgent: navigator.userAgent,
+      files: files.value,
+      ...bugReportPage(),
     })
     if (r.ok) {
       close()
@@ -158,6 +195,8 @@ async function send() {
         class="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"
         data-testid="bug-report-dialog"
         @paste="onPaste"
+        @dragover="onDrag"
+        @drop="onDrag"
       >
         <div class="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-white shadow-xl p-5 space-y-3">
           <h2 class="text-lg font-bold text-gray-900" data-testid="bug-report-title">{{ label.title }}</h2>
@@ -208,6 +247,32 @@ async function send() {
               </button>
               <input ref="fileInput" type="file" accept="image/*" multiple class="hidden" data-testid="bug-report-file" @change="onFiles">
             </div>
+          </div>
+          <div v-if="isMail" data-testid="bug-report-attachments">
+            <p class="text-sm text-gray-700">ファイル ({{ files.length }}/{{ BUG_REPORT_MAX_FILES }})<span class="text-xs text-gray-500"> — 貼り付け (Ctrl+V)・ドラッグでも足せます</span></p>
+            <div v-for="(file, i) in files" :key="i" class="mt-1 flex items-center gap-2 text-sm text-gray-800" data-testid="bug-report-attachment">
+              <span class="min-w-0 break-all">{{ file.name }}</span>
+              <span class="shrink-0 text-xs text-gray-500">{{ formatFileSize(file.size) }}</span>
+              <button
+                type="button"
+                class="shrink-0 w-6 h-6 rounded-full bg-gray-700 text-white text-xs"
+                aria-label="このファイルを外す"
+                data-testid="bug-report-attachment-remove"
+                @click="removeFile(i)"
+              >
+                ×
+              </button>
+            </div>
+            <button
+              v-if="files.length < BUG_REPORT_MAX_FILES"
+              type="button"
+              class="mt-1 px-3 py-2 rounded border-2 border-dashed border-gray-300 text-xs text-gray-500 hover:bg-gray-50"
+              data-testid="bug-report-add-attachment"
+              @click="attachmentInput?.click()"
+            >
+              ＋ ファイルを追加
+            </button>
+            <input ref="attachmentInput" type="file" multiple class="hidden" data-testid="bug-report-attachment-input" @change="onFiles">
           </div>
           <p v-if="error" class="text-sm text-red-600" data-testid="bug-report-error">{{ error }}</p>
           <div class="flex justify-end gap-2 pt-1">
