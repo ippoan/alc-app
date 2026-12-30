@@ -4593,7 +4593,7 @@ export async function stopSeatAlarms(): Promise<{ sent: number; errors: number }
   return request<{ sent: number; errors: number }>('/api/devices/seat-alarm-stop', { method: 'POST' })
 }
 
-/** 席の警報を送った記録 (新しい順に 50 件) */
+/** 席の警報と IT点呼の呼び出しを送った記録 (新しい順に、それぞれ 50 件まで) */
 export async function listSeatAlarmDeliveries(): Promise<SeatAlarmDelivery[]> {
   const { deliveries } = await request<{ deliveries: SeatAlarmDelivery[] }>('/api/devices/seat-alarm-deliveries?limit=50')
   return deliveries
