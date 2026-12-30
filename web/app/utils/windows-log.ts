@@ -16,11 +16,12 @@ import { askExtension, knownExtensionVersion, startExtensionUpdate } from '~/uti
 import { bugReportPage, bugReportToken, sendBugReport } from '~/utils/bug-report'
 import { formatJst, jstInputToIso } from '~/utils/cam-clips'
 import { awaitKioskReply } from '~/utils/kiosk-reply'
+import { readUsbPorts, sortUsbPorts, type UsbPort, type UsbPortsResult } from '~/utils/usb-ports'
 
 /** 拡張の返事を待つ上限 (拡張が host を待つ上限 20 秒より少し長く) */
 export const WINDOWS_LOG_EXTENSION_TIMEOUT_MS = 25_000
 
-/** 管理者の画面が返事を待つ間隔と回数 (合わせて 90 秒。拡張の待ちとメールの送信より長く) */
+/** 管理者の画面が返事を待つ間隔と回数 (合わせて 90 秒。拡張の待ち (ログ 25 秒 + つながっている機械 12 秒) とメールの送信より長く) */
 export const WINDOWS_LOG_POLL_MS = 2_000
 export const WINDOWS_LOG_POLL_MAX = 45
 
@@ -58,6 +59,50 @@ export function windowsLogText(events: WindowsLogEvent[]): string {
     .join('\n')
 }
 
+/**
+ * メールに書く機械の数と名前の長さの上限。★ 本文が 4000 字を超えると受け取り側 (cf-alc-recorder) が断り、
+ * ログのメールごと届かなくなる
+ */
+const MACHINES_MAX = 30
+const MACHINE_NAME_MAX = 60
+const MACHINE_ERROR_MAX = 100
+
+/** 1 台 = 1 行: `COM5 / 303A:1001 / Interface 00 / 正常 / <表示名>`。無い項目は飛ばす */
+function machineLine(p: UsbPort): string {
+  return [
+    p.port ?? 'COM なし',
+    p.vid === null ? null : `${p.vid}:${p.pid ?? '不明'}`,
+    p.interface === null ? null : `Interface ${p.interface}`,
+    p.problem === null ? '状態不明' : p.problem === 0 ? '正常' : `問題 ${p.problem}`,
+    oneLine(p.name).slice(0, MACHINE_NAME_MAX),
+  ].filter(Boolean).join(' / ')
+}
+
+/** 聞けなかった理由を言葉に直す */
+function machinesErrorText(error: string): string {
+  switch (error) {
+    case 'unknown':
+    case HOST_OUTDATED: return '拡張が古い'
+    case 'absent': return '拡張が見つからない'
+    case 'timeout':
+    case 'host から答えがありません': return '返事が無い'
+    default: return oneLine(error).slice(0, MACHINE_ERROR_MAX)
+  }
+}
+
+/** メールの「つながっている機械」の行 */
+function machineLines(result: UsbPortsResult): string[] {
+  if (!result.ok) return [`つながっている機械: 分かりません (${machinesErrorText(result.error)})`]
+  const { ports } = result
+  if (!ports.length) return ['つながっている機械: 0 台']
+  return [
+    `つながっている機械: ${ports.length} 台`,
+    'COM の付いた行で見てください (COM なしの行は「問題 28」でも正常なことがあります)',
+    ...sortUsbPorts(ports).slice(0, MACHINES_MAX).map(machineLine),
+    ...(ports.length > MACHINES_MAX ? [`ほか ${ports.length - MACHINES_MAX} 台`] : []),
+  ]
+}
+
 /** 席の返事 (この 2 つの形だけ)。`error` は決まった印 ({@link windowsLogReplyText}) か、拡張・送信の失敗の文 */
 export type WindowsLogReply =
   | { done: true, ok: true, result: { count: number, truncated: boolean } }
@@ -91,6 +136,8 @@ async function readAndMail(cmd: { id: string, device_id: string }, fromMs: numbe
   }
   const events = r.events as WindowsLogEvent[]
   const truncated = r.truncated === true
+  // 聞けなくてもログは送る
+  const machines = machineLines(await readUsbPorts())
   const mail = await sendBugReport(String(useRuntimeConfig().public.recorderUrl), await bugReportToken('mail'), {
     channel: 'mail',
     text: [
@@ -102,6 +149,8 @@ async function readAndMail(cmd: { id: string, device_id: string }, fromMs: numbe
       `拡張の版: ${knownExtensionVersion() ?? '不明'}`,
       `端末: ${cmd.device_id}`,
       `命令: ${cmd.id}`,
+      '',
+      ...machines,
     ].join('\n'),
     // ログイン中の席ではその人の鍵で送られ、端末が分からない。名乗りは固定し、端末は本文に書く
     reporter: '遠隔操作',
