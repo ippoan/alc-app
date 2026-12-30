@@ -87,6 +87,9 @@ npx wrangler r2 bucket lifecycle add alc-battery-history --expire-days 7
 同じ cron (30 分おき・本番だけ) で、決めた席の画面に `hello` を送り、返事が無ければ `NOTIFY_EMAIL_TO` へメールする
 (`src/seat-watch.ts`)。落ちて 1 通・戻って 1 通だけ。夜も止めない席だけを入れること (電源を切る席は毎晩届く)。
 
+返事には席の鍵が要るので、機械が止まって鍵が切れた席も「応答なし」になる。画面が動いているかは、`/watch-timecard` の購読の
+ping の時刻 (鍵が切れても続く。DO の内部の口 `/seat-ping`) で見分け、メールの「次にすること」を書き分ける。
+
 見張る席は R2 の `alc-crash-logs/seat-watch/config.json` に置く (ID を public repo に書かない)。足す・外すのはこの
 ファイルの書き換えだけで、deploy は要らない:
 

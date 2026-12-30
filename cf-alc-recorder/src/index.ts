@@ -82,6 +82,7 @@ import {
   RECORDER_MACHINE_MISSING_HEADER,
   RECORDER_RECORD_DEVICE_HEADER,
   RECORDER_VIA_DEVICE_HEADER,
+  RECORDER_WATCHER_DEVICE_HEADER,
   type RecordIdentity,
   resolveSecret,
 } from "./auth";
@@ -340,6 +341,7 @@ async function handleWatchTimecard(
     fwd.headers.set("X-Recorder-Tenant-Id", FIRMWARE_HUB);
     fwd.headers.delete("X-Recorder-Device-Id");
     fwd.headers.set("X-Recorder-Watcher-Kind", "firmware");
+    fwd.headers.delete(RECORDER_WATCHER_DEVICE_HEADER);
     setRecorderDev(fwd, false);
     return hubStub(env, FIRMWARE_HUB).fetch(fwd);
   }
@@ -352,6 +354,12 @@ async function handleWatchTimecard(
   // 元リクエストのヘッダーをコピーするので、クライアントが同名ヘッダーを付けて
   // いても **必ず上書きする** (X-Recorder-Tenant-Id と同じ不変条件、Refs #279)。
   fwd.headers.set("X-Recorder-Watcher-Kind", decision.watcherKind);
+  // 運行管理者席だけ、どの席の購読かを introspect の `sub` で渡す (席の見張りが ping の時刻を読む)
+  if (decision.watcherKind === "manager-seat" && result.sub) {
+    fwd.headers.set(RECORDER_WATCHER_DEVICE_HEADER, result.sub);
+  } else {
+    fwd.headers.delete(RECORDER_WATCHER_DEVICE_HEADER);
+  }
   // 購読者の dev も同じ — dev端末は dev の打刻の合図だけを受ける (Refs ippoan/alc-app#387)
   setRecorderDev(fwd, isDevIntrospect(result));
   return hubStub(env, decision.tenantId).fetch(fwd);

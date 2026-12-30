@@ -6,6 +6,7 @@ import {
   RECORDER_MACHINE_MISSING_HEADER,
   RECORDER_RECORD_DEVICE_HEADER,
   RECORDER_VIA_DEVICE_HEADER,
+  RECORDER_WATCHER_DEVICE_HEADER,
   resolveSecret,
 } from "./auth";
 import {
@@ -94,6 +95,11 @@ interface WsAttachment {
   viaDeviceId?: string;
   /** 鍵の証明が要る段なのに無い接続なら `true`。測定を ack しない (接続・下りは生かす)。 */
   machineMissing?: true;
+  /**
+   * 運行管理者席の購読のみ: 席の鍵の ID (`alarm:<指紋>`)。`handleSeatPing` が席を見分けるためだけに使う。
+   * `deviceId` とは別の欄なので「接続中デバイス」には出ない。
+   */
+  watcherDeviceId?: string;
 }
 
 /** device 接続だけが持つ記録の欄 (購読は持たない)。 */
@@ -666,6 +672,9 @@ export class RecorderHub extends DurableObject<Env> {
     if (url.pathname === "/devices" && request.method === "GET") {
       return this.handleDevices();
     }
+    if (url.pathname === "/seat-ping" && request.method === "GET") {
+      return this.handleSeatPing(url.searchParams.get("device_id") ?? "");
+    }
     if (url.pathname === "/events" && request.method === "GET") {
       return this.handleEvents();
     }
@@ -718,7 +727,11 @@ export class RecorderHub extends DurableObject<Env> {
             ? [watchTag, KIOSK_TAG]
             : [watchTag],
     );
-    pair[1].serializeAttachment(buildAttachment(tenantId, undefined, dev));
+    const watcherDeviceId = kind === "manager-seat" ? request.headers.get(RECORDER_WATCHER_DEVICE_HEADER) : null;
+    pair[1].serializeAttachment({
+      ...buildAttachment(tenantId, undefined, dev),
+      ...(watcherDeviceId ? { watcherDeviceId } : {}),
+    } satisfies WsAttachment);
     // サブプロトコルを 1 つも返さないとブラウザが即座に閉じる。
     // **トークン側を返してはいけない** (応答ヘッダーに秘密が乗る)
     return new Response(null, {
@@ -726,6 +739,22 @@ export class RecorderHub extends DurableObject<Env> {
       webSocket: pair[0],
       headers: { "Sec-WebSocket-Protocol": WATCH_SUBPROTOCOL },
     });
+  }
+
+  /**
+   * 席の画面が最後に keep-alive の ping を送った時刻 (席の見張り `seat-watch.ts` 専用。worker の外には出さない)。
+   * 購読の認証は張るときだけなので、席の鍵が切れて返事ができない画面でも ping は続く。
+   * `deviceId` は設定の書き方 (`alarm-<指紋>`)。つながっていない・ping がまだ無いなら null
+   */
+  private handleSeatPing(deviceId: string): Response {
+    let last: number | null = null;
+    for (const ws of this.ctx.getWebSockets(MANAGER_SEAT_TAG)) {
+      const attachment = ws.deserializeAttachment() as WsAttachment | null;
+      if (attachment?.watcherDeviceId?.replace(":", "-") !== deviceId) continue;
+      const at = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime();
+      if (at !== undefined && (last === null || at > last)) last = at;
+    }
+    return json({ last_ping_ms: last });
   }
 
   /**

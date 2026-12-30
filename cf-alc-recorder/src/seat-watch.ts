@@ -5,6 +5,8 @@
  *   `not_accepted` で断るが、断りの返事も「画面が動いている」証拠なので、中身は見ない
  * - 見張る席は R2 (`CRASH_LOGS`) の {@link SEAT_WATCH_CONFIG_KEY} に置く。repo は public なので、テナントと端末の
  *   ID をコードにも wrangler.toml にも書かない。無ければ何もしない
+ * - 返事には席の鍵が要るので、機械 (指静脈の機械など) が止まって鍵が切れた席も「返事なし」になる。画面が動いているかは
+ *   購読の keep-alive の ping (鍵が切れても続く) の時刻で分かるので、「応答なし」のメールの文面だけをこれで分ける
  * - メールは状態が変わったときだけ (落ちて 1 通・戻って 1 通)。送れなかったら状態を進めず、次の周期で送り直す
  * - 宛先は crash_log と同じシステム管理者 (`NOTIFY_EMAIL_TO`)
  */
@@ -71,7 +73,36 @@ async function probe(env: SeatWatchEnv, seat: WatchedSeat, t: SeatWatchTiming): 
   return false;
 }
 
+/** 確かめを始めた後に席の画面から ping が来ているか。読めなければ false (メールは止めない) */
+async function screenAliveSince(env: SeatWatchEnv, seat: WatchedSeat, startedAt: number): Promise<boolean> {
+  try {
+    const res = await hubStub(env, seat.tenant_id).fetch(
+      `https://recorder-hub.internal/seat-ping?device_id=${encodeURIComponent(seat.device_id)}`,
+    );
+    const { last_ping_ms: last } = (await res.json()) as { last_ping_ms?: number | null };
+    return typeof last === "number" && last > startedAt;
+  } catch (e) {
+    console.log(`[seat_watch] ${seat.label} ping unreadable`, e);
+    return false;
+  }
+}
+
+/** 「応答なし」のメールの、次にすること */
+function whatToDo(screenAlive: boolean): string[] {
+  return screenAlive
+    ? [
+        `席の画面は動いています。席の機械 (指静脈の機械など) との通信が止まっている見込みです。`,
+        `機械の USB を抜き差ししてください。それでも戻らなければ、画面を開き直してください。`,
+      ]
+    : [
+        `PC の電源・スリープ、点呼受付の画面が開いているか、ネットワークを確かめてください。`,
+        `PC が動いているのに戻らないときは、機械の USB を抜き差ししてください。`,
+      ];
+}
+
 async function checkSeat(env: SeatWatchEnv, seat: WatchedSeat, t: SeatWatchTiming): Promise<void> {
+  // 返事が無い回の確かめは約 100 秒かかるので、動いている画面の ping (30 秒ごと) は必ずこの後に入る
+  const startedAt = Date.now();
   let up = await probe(env, seat, t);
   if (!up) {
     await sleep(t.retryAfterMs);
@@ -95,7 +126,7 @@ async function checkSeat(env: SeatWatchEnv, seat: WatchedSeat, t: SeatWatchTimin
             `確認: ${jst(now)}`,
             `最後の返事: ${seen}`,
             ``,
-            `PC の電源・スリープ、点呼受付の画面が開いているか、ネットワークを確かめてください。`,
+            ...whatToDo(await screenAliveSince(env, seat, startedAt)),
             `戻ったら、もう 1 通お知らせします。`,
           ].join("\n"),
     );
