@@ -100,6 +100,9 @@ async function handleResolve(id: string) {
   }
 }
 
+// 説明の全文 (一覧では 1 行で切るので、押した行の下に開く)
+const detailId = ref<string | null>(null)
+
 // 変更履歴 (解決を記録するたびに変更前の行が残る)
 const historyId = ref<string | null>(null)
 const history = ref<EquipmentFailureHistory[]>([])
@@ -243,7 +246,15 @@ onMounted(() => fetchData())
             <tr class="hover:bg-gray-50">
               <td class="px-4 py-3 text-gray-700">{{ formatDate(f.detected_at) }}</td>
               <td class="px-4 py-3 text-gray-700">{{ failureTypeLabel(f.failure_type) }}</td>
-              <td class="px-4 py-3 text-gray-700 max-w-[300px] truncate">{{ f.description }}</td>
+              <td class="px-4 py-3 text-gray-700 max-w-[300px]">
+                <button
+                  type="button"
+                  class="block w-full truncate text-left underline decoration-dotted underline-offset-4 hover:text-blue-700"
+                  :aria-expanded="detailId === f.id"
+                  data-testid="failure-detail-toggle"
+                  @click="detailId = detailId === f.id ? null : f.id"
+                >{{ f.description }}</button>
+              </td>
               <td class="px-4 py-3 text-gray-500">{{ f.affected_device || '-' }}</td>
               <td class="px-4 py-3 text-center">
                 <span class="inline-block px-2 py-1 rounded-full text-xs font-medium"
@@ -266,6 +277,21 @@ onMounted(() => fetchData())
                 <div v-else class="text-xs text-gray-500">
                   <p>{{ formatDate(f.resolved_at) }}</p>
                   <p v-if="f.resolution_notes" class="text-gray-400 truncate max-w-[150px]">{{ f.resolution_notes }}</p>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="detailId === f.id" class="bg-gray-50" data-testid="failure-detail-row">
+              <td colspan="6" class="px-4 py-3 text-sm text-gray-700">
+                <!-- 表は横に流れるので、箱を左端に留めて幅を画面までに抑える (横にずらさずに全文が読める) -->
+                <div class="sticky left-4 max-w-[calc(100vw-4rem)] space-y-2">
+                  <div>
+                    <p class="text-xs text-gray-500">説明</p>
+                    <p class="whitespace-pre-wrap break-words" data-testid="failure-detail-description">{{ f.description }}</p>
+                  </div>
+                  <div v-if="f.resolved_at && f.resolution_notes">
+                    <p class="text-xs text-gray-500">解決の内容</p>
+                    <p class="whitespace-pre-wrap break-words" data-testid="failure-detail-notes">{{ f.resolution_notes }}</p>
+                  </div>
                 </div>
               </td>
             </tr>
