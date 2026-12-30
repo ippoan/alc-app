@@ -1,5 +1,10 @@
-import { describe, it, expect, vi } from 'vitest'
-import { buildAlcProxyForward } from '../../server/utils/device-proxy'
+import { IncomingMessage, ServerResponse } from 'node:http'
+import { Socket } from 'node:net'
+import {
+  createEvent, defineEventHandler, getHeader, getRequestURL, readBody, setHeader, setResponseStatus, type H3Event,
+} from 'h3'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { buildAlcProxyForward, createDeviceProxyHandler } from '../../server/utils/device-proxy'
 import { buildPairInternalForward, mintAndMergeCredential } from '../../server/utils/device-pairing'
 
 const SECRET = 'test-internal-shared-secret-32!!'
@@ -34,6 +39,69 @@ describe('buildAlcProxyForward (rust-alc-api#434 caller #5, device/admin JWT 経
     })
     expect(url).toBe('https://alc-proxy.internal/alc-proxy/api/devices/settings/dev-123')
     expect(init.body).toBeUndefined()
+  })
+})
+
+describe('createDeviceProxyHandler の送り先 (Refs ippoan/alc-app#1340)', () => {
+  /** 署名はダミー (振り分けは署名を見ない)。 */
+  const jwt = (payload: Record<string, unknown>) =>
+    ['{"alg":"HS256"}', JSON.stringify(payload), 'sig'].map((v) => Buffer.from(v).toString('base64url')).join('.')
+  const DEVICE_JWT = jwt({ sub: 'd1', tenant_id: 't1', role: 'device-uploader', aud: 'device' })
+  const BROWSER_JWT = jwt({ sub: 'u1', tenant_id: 't1', role: 'admin' })
+
+  const authFetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }))
+  const directFetch = vi.fn(async (_url: string, _init: RequestInit) => new Response('{"ok":true}', { status: 200 }))
+
+  beforeEach(() => {
+    authFetch.mockClear()
+    directFetch.mockClear()
+    for (const [name, fn] of Object.entries({ defineEventHandler, getHeader, getRequestURL, readBody, setHeader, setResponseStatus })) {
+      vi.stubGlobal(name, fn)
+    }
+    vi.stubGlobal('fetch', directFetch)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  function call(rustPath: string, method: string, token: string | null, body?: unknown) {
+    const req = new IncomingMessage(new Socket())
+    req.method = method
+    req.url = rustPath
+    req.headers = { host: 'alc.example', ...(token ? { authorization: `Bearer ${token}` } : {}) }
+    if (body) (req as IncomingMessage & { body?: unknown }).body = body
+    const event: H3Event = createEvent(req, new ServerResponse(req))
+    event.context.cloudflare = { env: { INTERNAL_SHARED_SECRET: SECRET, AUTH_WORKER: { fetch: authFetch } } }
+    return createDeviceProxyHandler(rustPath)(event)
+  }
+
+  it.each([
+    ['PUT', '/api/devices/register-fcm-token'],
+    ['PUT', '/api/devices/report-version'],
+    ['PUT', '/api/devices/report-watchdog'],
+    ['GET', '/api/devices/settings/dev-1'],
+  ])('端末の鍵の %s %s は /device-data-proxy へ送る', async (method, path) => {
+    const body = method === 'PUT' ? { device_id: 'dev-1' } : undefined
+    await call(path, method, DEVICE_JWT, body)
+    expect(authFetch).toHaveBeenCalledOnce()
+    const [url, init] = authFetch.mock.calls[0]!
+    expect(url).toBe(`https://alc-proxy.internal/device-data-proxy${path}`)
+    expect(init.method).toBe(method)
+    expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${DEVICE_JWT}`)
+    expect(init.body).toBe(body && JSON.stringify(body))
+    expect(directFetch).not.toHaveBeenCalled()
+  })
+
+  it('管理画面の鍵の trigger-update は /alc-proxy のまま', async () => {
+    await call('/api/devices/trigger-update', 'POST', BROWSER_JWT, { version_code: 1 })
+    expect(authFetch.mock.calls[0]![0]).toBe('https://alc-proxy.internal/alc-proxy/api/devices/trigger-update')
+    expect(directFetch).not.toHaveBeenCalled()
+  })
+
+  it('Bearer が無ければ auth-worker を通さず apiBase を叩く', async () => {
+    expect(await call('/api/devices/report-version', 'PUT', null, { device_id: 'dev-1' })).toEqual({ ok: true })
+    expect(authFetch).not.toHaveBeenCalled()
+    expect(directFetch).toHaveBeenCalledWith(`${useRuntimeConfig().public.apiBase}/api/devices/report-version`, {
+      method: 'PUT', body: '{"device_id":"dev-1"}', headers: { 'Content-Type': 'application/json' },
+    })
   })
 })
 
