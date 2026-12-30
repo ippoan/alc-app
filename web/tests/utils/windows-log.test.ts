@@ -188,11 +188,12 @@ describe('runWindowsLog (席の側)', () => {
 })
 
 describe('windowsLogReplyText', () => {
-  it('返事を文言に直す', () => {
+  it('返事を文言に直す。送れたときだけ、受け取った時刻 (日本時間・秒なし) を頭に付ける', () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-29T15:05:59Z') })
     const text = (p: object) => windowsLogReplyText({ done: true, ...p } as never)
-    expect(text({ ok: true, result: { count: 3, truncated: false } })).toBe('報告メールで送りました (Windows の記録 3 件)')
-    expect(text({ ok: true, result: { count: 0, truncated: false } })).toBe('報告メールで送りました (この期間に Windows の記録はありません)')
-    expect(text({ ok: true, result: { count: 500, truncated: true } })).toBe('報告メールで送りました (Windows の記録 500 件)。古い方が入っていません。期間を短くしてください')
+    expect(text({ ok: true, result: { count: 3, truncated: false } })).toBe('12/30 00:05 に報告メールで送りました (Windows の記録 3 件)')
+    expect(text({ ok: true, result: { count: 0, truncated: false } })).toBe('12/30 00:05 に報告メールで送りました (この期間に Windows の記録はありません)')
+    expect(text({ ok: true, result: { count: 500, truncated: true } })).toBe('12/30 00:05 に報告メールで送りました (Windows の記録 500 件)。古い方が入っていません。期間を短くしてください')
     expect(text({ ok: false, error: 'not_accepted', app_version: 'v0.0.1' })).toBe('相手の席の画面が古いため、取れません (画面 v0.0.1)。「相手の画面を更新」を先に押してください')
     expect(text({ ok: false, error: 'not_accepted' })).toContain('画面 不明')
     expect(text({ ok: false, error: 'absent' })).toContain('見つかりません')
@@ -207,11 +208,11 @@ describe('windowsLogReplyText', () => {
 
 describe('requestWindowsLogText (管理者の側)', () => {
   it('★ 「いつまで」を日本時間で読み、そこから前の幅で命令を出して、返事を文言で返す', async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ now: Date.parse('2026-12-30T12:20:00+09:00') - WINDOWS_LOG_POLL_MS })
     api.getVeinStudyCheck.mockResolvedValue({ payload: { done: true, ok: true, result: { count: 2, truncated: false } } })
     const p = requestWindowsLogText('alarm-x', '2026-01-02T00:30', 48)
     await vi.advanceTimersByTimeAsync(WINDOWS_LOG_POLL_MS)
-    expect(await p).toBe('報告メールで送りました (Windows の記録 2 件)')
+    expect(await p).toBe('12/30 12:20 に報告メールで送りました (Windows の記録 2 件)')
     expect(api.requestWindowsLog).toHaveBeenCalledWith('alarm-x', TO - 48 * HOUR, TO)
   })
 
