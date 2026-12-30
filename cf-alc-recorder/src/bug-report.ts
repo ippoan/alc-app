@@ -285,13 +285,60 @@ export function toBase64(data: ArrayBuffer): string {
   return btoa(bin);
 }
 
-/** 添付の Content-Disposition。日本語の名前は RFC 2231 の `filename*` に入れ、読めない相手には連番の名前を見せる */
-export function attachmentDisposition(file: BugReportFile): string {
-  const encoded = encodeURIComponent(file.originalName).replace(
-    /['()*]/g,
-    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-  return `attachment; filename="${file.name}"; filename*=UTF-8''${encoded}`;
+/** 1 行に入れる `filename*` の値の上限 (文字数)。メールの 1 行は 998 文字まで */
+const EXT_VALUE_MAX = 900;
+/** encoded-word 1 つに入れる UTF-8 のバイト数。`filename="…";` と合わせても 1 行 76 文字に収まる */
+const ENCODED_WORD_MAX_BYTES = 36;
+
+/** 文字の途中で切らずに、`size` の合計が `max` を超えないように分ける */
+function splitChars(text: string, max: number, size: (char: string) => number): string[] {
+  const parts: string[] = [];
+  let part = "";
+  let total = 0;
+  for (const char of text) {
+    const n = size(char);
+    if (part && total + n > max) {
+      parts.push(part);
+      part = "";
+      total = 0;
+    }
+    part += char;
+    total += n;
+  }
+  parts.push(part);
+  return parts;
+}
+
+const percentEncode = (text: string): string =>
+  encodeURIComponent(text).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+/**
+ * 添付の名前のヘッダー (Content-Disposition と Content-Type)。Gmail は Content-Type の `name` も見るので両方をそろえる。
+ * ASCII だけの名前はそのまま入れる。それ以外は RFC 2047 の encoded-word にし、`filename*` (RFC 2231) も付ける。
+ * `eol` は mimetext がヘッダーの改行に使うもの
+ */
+export function attachmentHeaders(originalName: string, eol: string): { disposition: string; contentType: string } {
+  const fold = `${eol} `;
+  // `=?` を含む名前は、そのまま入れると encoded-word と取り違えられる
+  if (/^[\x20-\x7e]*$/.test(originalName) && !originalName.includes("=?")) {
+    return {
+      disposition: `attachment;${fold}filename="${originalName}"`,
+      contentType: `${FILE_CONTENT_TYPE};${fold}name="${originalName}"`,
+    };
+  }
+  const utf8 = new TextEncoder();
+  const words = splitChars(originalName, ENCODED_WORD_MAX_BYTES, (c) => utf8.encode(c).length)
+    .map((part) => `=?UTF-8?B?${toBase64(utf8.encode(part).buffer as ArrayBuffer)}?=`)
+    .join(fold);
+  const values = splitChars(originalName, EXT_VALUE_MAX, (c) => percentEncode(c).length).map(percentEncode);
+  const ext =
+    values.length === 1
+      ? [`filename*=UTF-8''${values[0]}`]
+      : values.map((v, i) => `filename*${i}*=${i === 0 ? "UTF-8''" : ""}${v}`);
+  return {
+    disposition: ["attachment", `filename="${words}"`, ...ext].join(`;${fold}`),
+    contentType: `${FILE_CONTENT_TYPE};${fold}name="${words}"`,
+  };
 }
 
 /**
@@ -328,9 +375,10 @@ export async function notifyBugReportByEmail(
           msg.addAttachment({ filename: img.name, contentType: img.contentType, data: toBase64(img.data) });
         }
         for (const file of report.files) {
-          msg
-            .addAttachment({ filename: file.name, contentType: FILE_CONTENT_TYPE, data: toBase64(file.data) })
-            .setHeader("Content-Disposition", attachmentDisposition(file));
+          const part = msg.addAttachment({ filename: file.name, contentType: FILE_CONTENT_TYPE, data: toBase64(file.data) });
+          const headers = attachmentHeaders(file.originalName, msg.envctx.eol);
+          part.setHeader("Content-Disposition", headers.disposition);
+          part.setHeader("Content-Type", headers.contentType);
         }
       }
       await binding.send(new EmailMessage(from, to, msg.asRaw()));
