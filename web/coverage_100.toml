@@ -397,6 +397,10 @@ path = "app/utils/seat-manager-logout.ts"
 branches = true
 
 [[files]]
+path = "app/utils/windows-log.ts"
+branches = true
+
+[[files]]
 path = "app/utils/kiosk-reply.ts"
 branches = true
 

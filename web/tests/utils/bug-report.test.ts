@@ -96,6 +96,16 @@ describe('sendBugReport', () => {
     expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].headers).toEqual({})
   })
 
+  it('成功の mailed は真偽値のときだけ載せる (本文が JSON でなくても成功)', async () => {
+    const run = async (text: string) => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(text, { status: 200 })))
+      return sendBugReport('u', null, input())
+    }
+    expect(await run('{"mailed":true}')).toEqual({ ok: true, mailed: true })
+    expect(await run('{"mailed":false}')).toEqual({ ok: true, mailed: false })
+    for (const text of ['{"mailed":"no"}', 'null', 'x']) expect(await run(text), text).toEqual({ ok: true })
+  })
+
   it('断られたら理由を日本語に (知らない理由・本文なしはそのまま)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"rate_limited"}', { status: 429 })))
     expect(await sendBugReport('u', null, input())).toEqual({ ok: false, reason: '続けて送りすぎです。1 分ほど待ってください' })

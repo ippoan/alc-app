@@ -46,6 +46,7 @@ let pageUpdate: Handler
 let seatLogout: Handler
 let pageReload: Handler
 let seatInfo: Handler
+let windowsLog: Handler
 let routerParams: Record<string, string>
 
 let authWorkerFetch: ReturnType<typeof vi.fn>
@@ -78,6 +79,7 @@ beforeAll(async () => {
   relearnReset = (await import('../../server/api/vein-fleet/relearn-reset.post')).default as unknown as Handler
   studyPrune = (await import('../../server/api/vein-fleet/study-prune.post')).default as unknown as Handler
   seatInfo = (await import('../../server/api/vein-fleet/seat-manager-info.post')).default as unknown as Handler
+  windowsLog = (await import('../../server/api/vein-fleet/windows-log.post')).default as unknown as Handler
   pageReload = (await import('../../server/api/vein-fleet/page-reload.post')).default as unknown as Handler
   seatLogout = (await import('../../server/api/vein-fleet/seat-manager-logout.post')).default as unknown as Handler
   pageUpdate = (await import('../../server/api/vein-fleet/page-update.post')).default as unknown as Handler
@@ -602,6 +604,49 @@ describe('いまの運行管理者を聞く (seat-manager-info)', () => {
     await expect(seatInfo(infoEvent())).rejects.toMatchObject({ statusCode: 400 })
     readBodyFails = true
     await expect(seatInfo(infoEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: 'body がありません' })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('Windows のログを取る (windows-log。Refs ippoan/alc-app#1324)', () => {
+  const DEV = 'alarm-0123456789abcdef'
+  const HOUR = 60 * 60 * 1000
+  const logEvent = () => makeEvent('POST', '/api/vein-fleet/windows-log', { bearer: ADMIN_JWT })
+
+  it('admin 以外は 403、tenant の無い token は 401 (recorder へ送らない)', async () => {
+    introspect = { claims: KIOSK_CLAIMS, status: 200 }
+    body = { device_id: DEV, from_ms: 0, to_ms: HOUR }
+    await expect(windowsLog(logEvent())).rejects.toMatchObject({ statusCode: 403, statusMessage: 'Windows のログは管理者のみ取れます' })
+    introspect = { claims: { active: true, role: 'admin' }, status: 200 }
+    await expect(windowsLog(logEvent())).rejects.toMatchObject({ statusCode: 401 })
+    expect(recorderFetch).not.toHaveBeenCalled()
+  })
+
+  it('★ op は windows_log に固定・args は期間だけ、tenant は introspect から (body のほかの値は運ばない)', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    body = { device_id: DEV, from_ms: 0, to_ms: 48 * HOUR, op: 'vein_clear', tenant_id: 'evil', args: { id: 99 }, provider: 'x' }
+    recorderFetch.mockResolvedValueOnce(new Response('{"id":"cmd-10","sent":1}', { status: 202 }))
+    const event = logEvent()
+    expect(await windowsLog(event)).toBe('{"id":"cmd-10","sent":1}')
+    const f = forwarded()
+    expect(f.pathname).toBe('/tenants/t1/kiosk-command')
+    expect(JSON.parse(f.body!)).toEqual({ device_id: DEV, op: 'windows_log', args: { from_ms: 0, to_ms: 48 * HOUR } })
+    expect(getResponseStatus(event)).toBe(202)
+    expectNoStore(event)
+  })
+
+  it('★ 期間が整数でない・逆・48 時間より長い、全端末宛て (*)、body 無しは 400', async () => {
+    introspect = { claims: ADMIN_CLAIMS, status: 200 }
+    for (const range of [{}, { from_ms: 0 }, { from_ms: '0', to_ms: 1 }, { from_ms: 0.5, to_ms: 1 }, { from_ms: 0, to_ms: 1.5 }, { from_ms: 1, to_ms: 1 }, { from_ms: 2, to_ms: 1 }]) {
+      body = { device_id: DEV, ...range }
+      await expect(windowsLog(logEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: '期間を指定してください' })
+    }
+    body = { device_id: DEV, from_ms: 0, to_ms: 48 * HOUR + 1 }
+    await expect(windowsLog(logEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: '期間は 48 時間までです' })
+    body = { device_id: '*', from_ms: 0, to_ms: 1 }
+    await expect(windowsLog(logEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: '端末を 1 台選んでください' })
+    readBodyFails = true
+    await expect(windowsLog(logEvent())).rejects.toMatchObject({ statusCode: 400, statusMessage: 'body がありません' })
     expect(recorderFetch).not.toHaveBeenCalled()
   })
 })

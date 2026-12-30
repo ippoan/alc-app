@@ -31,6 +31,8 @@ const streamUtil = vi.hoisted(() => ({ stop: vi.fn(), stream: { id: 'sample' } }
 const pageUpdate = vi.hoisted(() => ({ run: vi.fn() }))
 const seatLogout = vi.hoisted(() => ({ run: vi.fn(), read: vi.fn(async (_id: string) => '運行 管理') }))
 vi.mock('~/utils/seat-manager-logout', () => ({ runSeatManagerLogout: seatLogout.run, readSeatManager: seatLogout.read }))
+const winLog = vi.hoisted(() => ({ run: vi.fn() }))
+vi.mock('~/utils/windows-log', () => ({ requestWindowsLogText: winLog.run }))
 vi.mock('~/utils/page-update', () => ({ runPageUpdate: pageUpdate.run }))
 
 vi.mock('~/utils/test-call-stream', () => ({
@@ -157,6 +159,7 @@ describe('RemoteTenkoTestCall', () => {
     await startCall(w, 'desk-0123456789abcdef')
     expect(rtc.connect.mock.calls[0]![1]).toBe('seat-test-desk-0123456789abcdef_r')
     expect(find(w, 'test-call-page-update').exists()).toBe(false)
+    expect(find(w, 'test-call-windows-log').exists()).toBe(false)
     w.unmount()
   })
 
@@ -235,6 +238,34 @@ describe('RemoteTenkoTestCall', () => {
     await find(w, 'test-call-logout').trigger('click')
     await flushPromises()
     expect(find(w, 'test-call-seat-manager').text()).toBe('なし (未登録)')
+  })
+
+  it('★ Windows のログを取る: 選んだ席へ期間つきで頼み、結果を出す。席を選ぶまで押せず、席を替えたら結果を消す', async () => {
+    let resolve!: (m: string) => void
+    winLog.run.mockReturnValue(new Promise<string>((r) => { resolve = r }))
+    const w = await mountReady()
+    expect(find(w, 'test-call-windows-log-take').attributes('disabled')).toBeDefined()
+    await find(w, 'test-call-seat').setValue('alarm-fedcba9876543210')
+    await find(w, 'test-call-windows-log-take').trigger('click')
+    expect(winLog.run).toHaveBeenLastCalledWith('alarm-fedcba9876543210', '', 24)
+    expect(find(w, 'test-call-windows-log-take').attributes('disabled')).toBeDefined()
+    expect(find(w, 'test-call-windows-log-message').text()).toBe('相手の席に頼んでいます…')
+    resolve('報告メールで送りました (3 件)')
+    await flushPromises()
+    expect(find(w, 'test-call-windows-log-message').text()).toBe('報告メールで送りました (3 件)')
+
+    await find(w, 'test-call-windows-log-until').setValue('2026-01-02T00:30')
+    await find(w, 'test-call-windows-log-hours').setValue('48')
+    winLog.run.mockReturnValue(new Promise<string>((r) => { resolve = r }))
+    await find(w, 'test-call-windows-log-take').trigger('click')
+    expect(winLog.run).toHaveBeenLastCalledWith('alarm-fedcba9876543210', '2026-01-02T00:30', 48)
+    // 待つ間に別の席を選んだら、前の席の結果は出さない
+    await find(w, 'test-call-seat').setValue('alarm-0123456789abcdef')
+    expect(find(w, 'test-call-windows-log-message').exists()).toBe(false)
+    resolve('報告メールで送りました (9 件)')
+    await flushPromises()
+    expect(find(w, 'test-call-windows-log-message').exists()).toBe(false)
+    expect(find(w, 'test-call-windows-log-take').attributes('disabled')).toBeUndefined()
   })
 
   it('★ 着信の種類で IT点呼 を選ぶと、IT点呼 のテスト着信の部屋に入る', async () => {

@@ -3289,6 +3289,20 @@ export async function requestSeatManagerInfo(deviceId: string): Promise<{ id: st
 }
 
 /**
+ * 1 台の運行管理者席へ「その PC の Windows のログを読んで、報告メールで送って」の命令を出す (Refs ippoan/alc-app#1324)。
+ * admin の token が要る。期間は UTC のミリ秒で 48 時間以内。返事は {@link getVeinStudyCheck} で読む
+ * (`result.{count, truncated}` か `error`。文言は `utils/windows-log`)
+ */
+export async function requestWindowsLog(deviceId: string, fromMs: number, toMs: number): Promise<{ id: string }> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return bearerRequest<{ id: string }>('/api/vein-fleet/windows-log', jwt, {
+    method: 'POST',
+    body: JSON.stringify({ device_id: deviceId, from_ms: fromMs, to_ms: toMs }),
+  })
+}
+
+/**
  * 1 台の運行管理者席へ「点呼受付の、いまの運行管理者をログアウトして」の命令を出す。admin の token が要る。
  * 返事は {@link getVeinStudyCheck} で読む (`result.cleared` か `error: device_busy | not_accepted`)
  */
