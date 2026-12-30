@@ -109,7 +109,7 @@ export const VEIN_PAGE_UPDATE_OP = 'page_update'
  */
 export const SEAT_MANAGER_LOGOUT_OP = 'seat_manager_logout'
 
-/** 管理者の画面が、席の点呼受付に登録されている運行管理者を聞く命令 (読むだけ。社員の id だけが返る)。**この 1 種類に固定する** */
+/** 管理者の画面が、席の点呼受付に登録されている運行管理者を聞く命令 (読むだけ。社員の id と拡張の版だけが返る)。**この 1 種類に固定する** */
 export const SEAT_MANAGER_INFO_OP = 'seat_manager_info'
 
 /**
@@ -123,6 +123,12 @@ export const PAGE_RELOAD_OP = 'page_reload'
  * ログ (読む送り元は拠点カメラ拡張が決める) を報告メールで送らせるだけで、中身は返事に載らない
  */
 export const WINDOWS_LOG_OP = 'windows_log'
+
+/**
+ * 管理者の「拡張を更新」で運行管理者席へ送る命令 (Refs ippoan/alc-app#1324)。**この 1 種類に固定する**。席の PC の拠点カメラ拡張に、
+ * 更新の確認を始めさせるだけ (入れる版は拡張が決める。ここから版や URL は渡さない)
+ */
+export const EXTENSION_UPDATE_OP = 'extension_update'
 
 /** Windows のログを 1 回に取れる幅の上限 (拡張と同じ 48 時間) */
 const WINDOWS_LOG_MAX_SPAN_MS = 48 * 60 * 60 * 1000
@@ -141,7 +147,7 @@ export function parseWindowsLogArgs(body: unknown): VeinCommandArgs {
 }
 
 /** 管理者の命令の op (body から op を読まないため、route ごとにどれかを固定で渡す) */
-type VeinFleetAdminOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP | typeof VEIN_STUDY_PRUNE_OP | typeof VEIN_PAGE_UPDATE_OP | typeof PRINTER_INFO_OP | typeof SEAT_MANAGER_LOGOUT_OP | typeof SEAT_MANAGER_INFO_OP | typeof PAGE_RELOAD_OP | typeof WINDOWS_LOG_OP
+type VeinFleetAdminOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP | typeof VEIN_STUDY_PRUNE_OP | typeof VEIN_PAGE_UPDATE_OP | typeof PRINTER_INFO_OP | typeof SEAT_MANAGER_LOGOUT_OP | typeof SEAT_MANAGER_INFO_OP | typeof PAGE_RELOAD_OP | typeof WINDOWS_LOG_OP | typeof EXTENSION_UPDATE_OP
 
 /** recorder `POST /tenants/:t/kiosk-command` への forward request (`{device_id, op, args}`)。プリンターの「機種を調べる」も使う */
 export function buildVeinAdminCommandForward(op: VeinFleetAdminOp, input: {

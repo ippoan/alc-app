@@ -7,7 +7,9 @@ import {
   isDesktopChrome,
   knownExtensionVersion,
   noteExtensionVersion,
+  readExtensionVersion,
   requestExtension,
+  startExtensionUpdate,
   swallowLastError,
 } from '~/utils/alc-cam-extension'
 
@@ -84,6 +86,39 @@ describe('alc-cam-extension', () => {
     const p = askExtension({}, 100)
     await vi.advanceTimersByTimeAsync(100)
     expect(await p).toEqual({ kind: 'timeout' })
+  })
+
+  it('★ readExtensionVersion: その場で聞いた版。拡張が無い・形が違うときは null', async () => {
+    const runtime = stubRuntime((_id, _msg, cb) => cb({ ok: true, status: { version: '0.5.33' } }))
+    expect(await readExtensionVersion()).toBe('0.5.33')
+    expect(runtime.sendMessage).toHaveBeenCalledWith(ALC_CAM_EXTENSION_ID, { type: 'cam_status' }, expect.any(Function))
+    for (const odd of [null, { ok: false }, { ok: true, status: null }, { ok: true, status: { version: 5 } }]) {
+      stubRuntime((_id, _msg, cb) => cb(odd))
+      expect(await readExtensionVersion()).toBeNull()
+    }
+    vi.stubGlobal('chrome', undefined)
+    expect(await readExtensionVersion()).toBeNull()
+  })
+
+  it('★ startExtensionUpdate: 「確認を始めました」の返事だけ started。host の起動中は not_started', async () => {
+    const run = (reply: unknown) => {
+      const runtime = stubRuntime((_id, _msg, cb) => cb(reply))
+      return startExtensionUpdate().then(outcome => ({ outcome, runtime }))
+    }
+    const first = await run({ ok: true, message: '確認を始めました (配信中の host: 事務所)' })
+    expect(first.outcome).toBe('started')
+    expect(first.runtime.sendMessage).toHaveBeenCalledWith(ALC_CAM_EXTENSION_ID, { type: 'cam_control', action: 'update_check' }, expect.any(Function))
+    expect((await run({ ok: true, message: 'host の起動中です。次の回 (6 時間ごと) か、少し待ってもう一度' })).outcome).toBe('not_started')
+    expect((await run({ ok: true })).outcome).toBe('not_started')
+    expect((await run({ ok: false, message: '確認を始めました' })).outcome).toBe('failed')
+    expect((await run(null)).outcome).toBe('failed')
+    vi.stubGlobal('chrome', undefined)
+    expect(await startExtensionUpdate()).toBe('absent')
+    vi.useFakeTimers()
+    stubRuntime(() => {})
+    const p = startExtensionUpdate()
+    await vi.advanceTimersByTimeAsync(EXTENSION_REPLY_TIMEOUT_MS)
+    expect(await p).toBe('timeout')
   })
 
   it('最後に分かった拡張の版を覚える', () => {

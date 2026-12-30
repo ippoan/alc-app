@@ -1,12 +1,13 @@
 // 離れた席の PC の Windows のログを、報告メールで受け取る (Refs ippoan/alc-app#1324)
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  EXTENSION_UPDATE_POLL_MAX, EXTENSION_UPDATE_POLL_MS, extensionUpdateReplyText, requestExtensionUpdateText,
   WINDOWS_LOG_EXTENSION_TIMEOUT_MS, WINDOWS_LOG_POLL_MAX, WINDOWS_LOG_POLL_MS, requestWindowsLogText, runWindowsLog, windowsLogReplyText, windowsLogText,
 } from '~/utils/windows-log'
 
-const api = vi.hoisted(() => ({ requestWindowsLog: vi.fn(), getVeinStudyCheck: vi.fn() }))
+const api = vi.hoisted(() => ({ requestWindowsLog: vi.fn(), requestExtensionUpdate: vi.fn(), getVeinStudyCheck: vi.fn() }))
 vi.mock('~/utils/api', () => api)
-const ext = vi.hoisted(() => ({ askExtension: vi.fn(), knownExtensionVersion: vi.fn((): string | null => '0.5.33') }))
+const ext = vi.hoisted(() => ({ askExtension: vi.fn(), knownExtensionVersion: vi.fn((): string | null => '0.5.33'), startExtensionUpdate: vi.fn() }))
 vi.mock('~/utils/alc-cam-extension', () => ext)
 const report = vi.hoisted(() => ({ bugReportToken: vi.fn(async (_c: string): Promise<string | null> => 'tok'), sendBugReport: vi.fn() }))
 vi.mock('~/utils/bug-report', () => ({ ...report, bugReportPage: () => ({ path: '/', version: 'dev', userAgent: 'UA' }) }))
@@ -23,7 +24,9 @@ beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
   api.requestWindowsLog.mockReset().mockResolvedValue({ id: 'cmd-1' })
   api.getVeinStudyCheck.mockReset()
+  api.requestExtensionUpdate.mockReset().mockResolvedValue({ id: 'cmd-2' })
   ext.askExtension.mockReset()
+  ext.startExtensionUpdate.mockReset().mockResolvedValue('started')
   report.sendBugReport.mockReset().mockResolvedValue({ ok: true, mailed: true })
 })
 afterEach(() => {
@@ -87,14 +90,29 @@ describe('runWindowsLog (席の側)', () => {
     expect(await error()).toBe('absent')
     ext.askExtension.mockResolvedValueOnce({ kind: 'timeout' })
     expect(await error()).toBe('timeout')
-    reply({ ok: false, error: 'unknown' })
-    expect(await error()).toBe('unknown')
     reply({ ok: false, error: 'host を更新してください' })
     expect(await error()).toBe('host を更新してください')
     for (const odd of [null, { ok: true }, { ok: false, error: '' }]) {
       reply(odd)
       expect(await error()).toBe('拡張の返事を読めませんでした')
     }
+    // 古いと分かったとき以外は、更新を頼まない
+    expect(ext.startExtensionUpdate).not.toHaveBeenCalled()
+    expect(report.sendBugReport).not.toHaveBeenCalled()
+  })
+
+  it('★ 拡張か host が古ければ、その場で更新を始めさせて extension_updating。始められなければ元の理由のまま', async () => {
+    const HOST = 'host が古いので使えません。host を更新してください'
+    for (const old of ['unknown', HOST]) {
+      reply({ ok: false, error: old })
+      expect(await runWindowsLog(cmd())).toEqual({ done: true, ok: false, error: 'extension_updating' })
+      for (const outcome of ['not_started', 'failed', 'absent', 'timeout']) {
+        ext.startExtensionUpdate.mockResolvedValueOnce(outcome)
+        reply({ ok: false, error: old })
+        expect(await runWindowsLog(cmd())).toEqual({ done: true, ok: false, error: old })
+      }
+    }
+    expect(ext.startExtensionUpdate).toHaveBeenCalledTimes(10)
     expect(report.sendBugReport).not.toHaveBeenCalled()
   })
 
@@ -126,7 +144,8 @@ describe('windowsLogReplyText', () => {
     expect(text({ ok: false, error: 'not_accepted' })).toContain('画面 不明')
     expect(text({ ok: false, error: 'absent' })).toContain('見つかりません')
     expect(text({ ok: false, error: 'timeout' })).toContain('返事がありません')
-    expect(text({ ok: false, error: 'unknown' })).toContain('拡張が古い')
+    expect(text({ ok: false, error: 'unknown' })).toBe('相手の席の拡張が古いため、取れません。拡張を更新してください')
+    expect(text({ ok: false, error: 'extension_updating' })).toBe('相手の席の拡張が古いため、更新を始めました。少し待ってからもう一度押してください')
     expect(text({ ok: false, error: 'not_mailed' })).toBe('記録は保存しましたが、メールは送れませんでした')
     expect(text({ ok: false, error: 'host を更新してください' })).toBe('取れませんでした (host を更新してください)')
     expect(text({ ok: false })).toBe('取れませんでした (理由不明)')
@@ -164,5 +183,39 @@ describe('requestWindowsLogText (管理者の側)', () => {
     expect(await requestWindowsLogText('a', '', 24)).toBe('ログインが必要です')
     api.requestWindowsLog.mockRejectedValueOnce(null)
     expect(await requestWindowsLogText('a', '', 24)).toBe('取れませんでした')
+  })
+})
+
+describe('拡張を更新 (管理者の側)', () => {
+  it('返事を文言に直す', () => {
+    const text = (p: object) => extensionUpdateReplyText({ done: true, ...p } as never)
+    expect(text({ ok: true, result: { started: true } })).toBe('相手の席で、拡張の更新の確認を始めました。少し待ってから「確認し直す」を押すと、版を確かめられます。版が変わらないときは、すでに最新のことがあります。カメラの映像を見ている人が居る間は、見終わってから入れ替わります')
+    expect(text({ ok: false, error: 'not_started' })).toBe('更新を始められませんでした。少し待ってからもう一度押してください')
+    expect(text({ ok: false, error: 'failed' })).toBe('相手の席の拡張が、更新を受け付けませんでした')
+    expect(text({ ok: false, error: 'not_accepted', app_version: 'v0.0.1' })).toBe('相手の席の画面が古いため、更新できません (画面 v0.0.1)。「相手の画面を更新」を先に押してください')
+    expect(text({ ok: false, error: 'absent' })).toContain('見つかりません')
+    expect(text({ ok: false, error: 'timeout' })).toContain('返事がありません')
+    expect(text({ ok: false, error: 'x' })).toBe('更新できませんでした (x)')
+    expect(text({ ok: false })).toBe('更新できませんでした (理由不明)')
+  })
+
+  it('★ 選んだ席へ命令を出し、返事を文言で返す。返事が無ければその旨 (メールの話は出さない)', async () => {
+    vi.useFakeTimers()
+    api.getVeinStudyCheck.mockResolvedValueOnce({ payload: { done: true, ok: true, result: { started: true } } })
+    const p = requestExtensionUpdateText('alarm-x')
+    await vi.advanceTimersByTimeAsync(EXTENSION_UPDATE_POLL_MS)
+    expect(await p).toContain('更新の確認を始めました')
+    expect(api.requestExtensionUpdate).toHaveBeenCalledWith('alarm-x')
+    api.getVeinStudyCheck.mockResolvedValue({ pending: true })
+    const none = requestExtensionUpdateText('alarm-x')
+    await vi.advanceTimersByTimeAsync(EXTENSION_UPDATE_POLL_MS * EXTENSION_UPDATE_POLL_MAX)
+    expect(await none).toBe('相手の席から返事がありません。相手の画面が開いていないか、指静脈の機械がつながっていません')
+  })
+
+  it('失敗は投げずに文言にする', async () => {
+    api.requestExtensionUpdate.mockRejectedValueOnce(Object.assign(new Error('x'), { status: 404 }))
+    expect(await requestExtensionUpdateText('a')).toBe('相手の席につながりません')
+    api.requestExtensionUpdate.mockRejectedValueOnce(null)
+    expect(await requestExtensionUpdateText('a')).toBe('更新できませんでした')
   })
 })

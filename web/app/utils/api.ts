@@ -3276,8 +3276,8 @@ export async function requestPageReload(deviceId: string): Promise<{ id: string 
 }
 
 /**
- * 1 台の運行管理者席に「点呼受付に登録されている運行管理者は誰か」を聞く命令を出す (読むだけ)。admin の token が要る。
- * 返事は {@link getVeinStudyCheck} で読む (`result.employee_id`。未登録は null)
+ * 1 台の運行管理者席に「点呼受付に登録されている運行管理者は誰か・拡張の版はいくつか」を聞く命令を出す (読むだけ)。admin の token が要る。
+ * 返事は {@link getVeinStudyCheck} で読む (`result.employee_id`。未登録は null。`result.extension_version` は拡張が無ければ null、古い画面は欄ごと無い)
  */
 export async function requestSeatManagerInfo(deviceId: string): Promise<{ id: string }> {
   const jwt = getAccessToken?.()
@@ -3299,6 +3299,19 @@ export async function requestWindowsLog(deviceId: string, fromMs: number, toMs: 
   return bearerRequest<{ id: string }>('/api/vein-fleet/windows-log', jwt, {
     method: 'POST',
     body: JSON.stringify({ device_id: deviceId, from_ms: fromMs, to_ms: toMs }),
+  })
+}
+
+/**
+ * 1 台の運行管理者席へ「その PC の拠点カメラ拡張に、更新の確認を始めさせて」の命令を出す (Refs ippoan/alc-app#1324)。admin の token が要る。
+ * 返事は {@link getVeinStudyCheck} で読む (`result.started` か `error`。文言は `utils/windows-log`)
+ */
+export async function requestExtensionUpdate(deviceId: string): Promise<{ id: string }> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return bearerRequest<{ id: string }>('/api/vein-fleet/extension-update', jwt, {
+    method: 'POST',
+    body: JSON.stringify({ device_id: deviceId }),
   })
 }
 

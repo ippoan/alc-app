@@ -29,10 +29,10 @@ const NO_COMPANY = { id: 'o-3', name: '北九州', company_name: null, device_id
 
 const streamUtil = vi.hoisted(() => ({ stop: vi.fn(), stream: { id: 'sample' } }))
 const pageUpdate = vi.hoisted(() => ({ run: vi.fn() }))
-const seatLogout = vi.hoisted(() => ({ run: vi.fn(), read: vi.fn(async (_id: string) => '運行 管理') }))
+const seatLogout = vi.hoisted(() => ({ run: vi.fn(), read: vi.fn(async (_id: string): Promise<{ manager: string, extensionVersion?: string | null }> => ({ manager: '運行 管理' })) }))
 vi.mock('~/utils/seat-manager-logout', () => ({ runSeatManagerLogout: seatLogout.run, readSeatManager: seatLogout.read }))
-const winLog = vi.hoisted(() => ({ run: vi.fn() }))
-vi.mock('~/utils/windows-log', () => ({ requestWindowsLogText: winLog.run }))
+const winLog = vi.hoisted(() => ({ run: vi.fn(), update: vi.fn() }))
+vi.mock('~/utils/windows-log', () => ({ requestWindowsLogText: winLog.run, requestExtensionUpdateText: winLog.update }))
 vi.mock('~/utils/page-update', () => ({ runPageUpdate: pageUpdate.run }))
 
 vi.mock('~/utils/test-call-stream', () => ({
@@ -160,6 +160,7 @@ describe('RemoteTenkoTestCall', () => {
     expect(rtc.connect.mock.calls[0]![1]).toBe('seat-test-desk-0123456789abcdef_r')
     expect(find(w, 'test-call-page-update').exists()).toBe(false)
     expect(find(w, 'test-call-windows-log').exists()).toBe(false)
+    expect(find(w, 'test-call-extension-update').exists()).toBe(false)
     w.unmount()
   })
 
@@ -225,16 +226,16 @@ describe('RemoteTenkoTestCall', () => {
   it('★ 席を選ぶと、いまの運行管理者を席に聞いて出す。待つ間に席を替えたら古い返事は捨て、ログアウトの後は聞き直す', async () => {
     const w = await mountReady()
     expect(find(w, 'test-call-seat-manager').exists()).toBe(false)
-    let first!: (m: string) => void
-    seatLogout.read.mockReturnValueOnce(new Promise<string>((r) => { first = r })).mockResolvedValueOnce('B さん')
+    let first!: (m: { manager: string }) => void
+    seatLogout.read.mockReturnValueOnce(new Promise((r) => { first = r })).mockResolvedValueOnce({ manager: 'B さん' })
     await find(w, 'test-call-seat').setValue('alarm-fedcba9876543210')
     expect(find(w, 'test-call-seat-manager').text()).toBe('確認中...')
     await find(w, 'test-call-seat').setValue('alarm-0123456789abcdef')
-    first('A さん')
+    first({ manager: 'A さん' })
     await flushPromises()
     expect(find(w, 'test-call-seat-manager').text()).toBe('B さん')
     seatLogout.run.mockResolvedValue('ログアウトしました')
-    seatLogout.read.mockResolvedValueOnce('なし (未登録)')
+    seatLogout.read.mockResolvedValueOnce({ manager: 'なし (未登録)' })
     await find(w, 'test-call-logout').trigger('click')
     await flushPromises()
     expect(find(w, 'test-call-seat-manager').text()).toBe('なし (未登録)')
@@ -266,6 +267,61 @@ describe('RemoteTenkoTestCall', () => {
     await flushPromises()
     expect(find(w, 'test-call-windows-log-message').exists()).toBe(false)
     expect(find(w, 'test-call-windows-log-take').attributes('disabled')).toBeUndefined()
+  })
+
+  it('★ 拡張の版: 席を選ぶと出し、「確認し直す」で読み直す。分からなければその旨、返さない席では行を出さない。席を替えたら残さない', async () => {
+    const version = () => find(w, 'test-call-extension-version')
+    seatLogout.read.mockResolvedValueOnce({ manager: 'A', extensionVersion: '0.5.30' }).mockResolvedValueOnce({ manager: 'A', extensionVersion: '0.5.33' })
+    const w = await mountReady()
+    expect(find(w, 'test-call-extension-update').exists()).toBe(false)
+    await find(w, 'test-call-seat').setValue('alarm-fedcba9876543210')
+    await flushPromises()
+    expect(version().text()).toBe('拡張の版: 0.5.30')
+    await find(w, 'test-call-seat-manager-reload').trigger('click')
+    await flushPromises()
+    expect(version().text()).toBe('拡張の版: 0.5.33')
+    let resolve!: (m: { manager: string, extensionVersion: null }) => void
+    seatLogout.read.mockReturnValueOnce(new Promise((r) => { resolve = r }))
+    await find(w, 'test-call-seat').setValue('alarm-0123456789abcdef')
+    expect(version().exists()).toBe(false)
+    resolve({ manager: 'B', extensionVersion: null })
+    await flushPromises()
+    expect(version().text()).toBe('拡張の版: 分かりません (拡張が無いか、返事がありません)')
+    // 版を返さない古い画面 (既定の返事)
+    await find(w, 'test-call-seat-manager-reload').trigger('click')
+    await flushPromises()
+    expect(version().exists()).toBe(false)
+    expect(find(w, 'test-call-extension-update').exists()).toBe(true)
+  })
+
+  it('★ 拡張を更新: 選んだ席へ頼み、結果を出す。待つ間はログも取れず (逆も)、席を替えたら結果を出さない', async () => {
+    const disabled = (id: string) => find(w, id).attributes('disabled') !== undefined
+    let resolve!: (m: string) => void
+    winLog.update.mockImplementation(() => new Promise<string>((r) => { resolve = r }))
+    const w = await mountReady()
+    await find(w, 'test-call-seat').setValue('alarm-fedcba9876543210')
+    await find(w, 'test-call-extension-update').trigger('click')
+    expect(winLog.update).toHaveBeenCalledWith('alarm-fedcba9876543210')
+    expect(find(w, 'test-call-extension-update-message').text()).toBe('相手の席に頼んでいます…')
+    expect([disabled('test-call-extension-update'), disabled('test-call-windows-log-take')]).toEqual([true, true])
+    resolve('始めました')
+    await flushPromises()
+    expect(find(w, 'test-call-extension-update-message').text()).toBe('始めました')
+    expect([disabled('test-call-extension-update'), disabled('test-call-windows-log-take')]).toEqual([false, false])
+
+    await find(w, 'test-call-extension-update').trigger('click')
+    await find(w, 'test-call-seat').setValue('alarm-0123456789abcdef')
+    resolve('前の席の結果')
+    await flushPromises()
+    expect(find(w, 'test-call-extension-update-message').exists()).toBe(false)
+
+    let logDone!: (m: string) => void
+    winLog.run.mockReturnValue(new Promise<string>((r) => { logDone = r }))
+    await find(w, 'test-call-windows-log-take').trigger('click')
+    expect(disabled('test-call-extension-update')).toBe(true)
+    logDone('送りました')
+    await flushPromises()
+    expect(disabled('test-call-extension-update')).toBe(false)
   })
 
   it('★ 着信の種類で IT点呼 を選ぶと、IT点呼 のテスト着信の部屋に入る', async () => {

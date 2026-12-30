@@ -110,6 +110,7 @@ import {
   requestPageReload,
   requestSeatManagerInfo,
   requestWindowsLog,
+  requestExtensionUpdate,
   getVeinStudyCheck,
   reportVeinFleet,
   reportKioskCommandResult,
@@ -4680,6 +4681,23 @@ describe.skipIf(isLive)('端末の指静脈の一覧 (#436)', () => {
     await expect(requestWindowsLog('d1', 1, 2)).rejects.toThrow('ログインが必要です')
     initApi(API_BASE)
     await expect(requestWindowsLog('d1', 1, 2)).rejects.toThrow('ログインが必要です')
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('requestExtensionUpdate: admin JWT を Bearer に載せ、端末だけを送る。無ければ fetch せずに throw (Refs ippoan/alc-app#1324)', async () => {
+    initApi(API_BASE, () => 'admin-jwt', () => 'tid')
+    mockFetch.mockResolvedValueOnce(okJson({ id: 'cmd-7' }))
+    expect(await requestExtensionUpdate('alarm-0123456789abcdef')).toEqual({ id: 'cmd-7' })
+    const [[url, init]] = mockFetch.mock.calls
+    expect(url).toBe('/api/vein-fleet/extension-update')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body)).toEqual({ device_id: 'alarm-0123456789abcdef' })
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer admin-jwt')
+    mockFetch.mockClear()
+    initApi(API_BASE, () => null, () => 'tid')
+    await expect(requestExtensionUpdate('d1')).rejects.toThrow('ログインが必要です')
+    initApi(API_BASE)
+    await expect(requestExtensionUpdate('d1')).rejects.toThrow('ログインが必要です')
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
