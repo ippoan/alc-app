@@ -99,7 +99,7 @@ function answeredRoomIds(q: Queue): string[] {
 
 // alc-devices-worker のテストダブル (ALC_DEVICES の binding) の観測用の口
 const outbound = (path: string, init?: RequestInit) => env.ALC_DEVICES!.fetch(`https://alc-devices${path}`, init);
-const fcmCalls = async () => (await outbound("/__spy/fcm")).json<Array<{ room_ids: string[]; _internal_secret: string | null }>>();
+const fcmCalls = async () => (await outbound("/__spy/fcm")).json<Array<{ rooms: Array<{ room_id: string; tenant_id: string }>; _internal_secret: string | null }>>();
 
 /** 部屋を全部消してから FCM の記録を空にする (dev でない部屋が 0 件の状態から始める)。 */
 async function cleanSlate(): Promise<void> {
@@ -153,7 +153,10 @@ describe("dev でない鍵の接続", () => {
     await sleep(100);
 
     await vi.waitFor(() => expect(seenRoomIds(prodWatcher)).toContain(roomId));
-    await vi.waitFor(() => expect(answeredRoomIds(prodWatcher)).toContain(roomId));
+    // かけた側が入っただけでは「誰かが出た」にしない (鳴り始めた着信が消えるため)
+    expect(answeredRoomIds(prodWatcher)).not.toContain(roomId);
+    expect((await joinRoom(roomId, "admin")).res.status).toBe(101);
+    await vi.waitFor(() => expect(answeredRoomIds(prodWatcher)).toEqual([roomId]));
     expect(seenRoomIds(devWatcher)).not.toContain(roomId);
 
     expect(await activeRooms()).toContain(roomId);
@@ -178,6 +181,16 @@ describe("dev でない鍵の接続", () => {
 
     // 同じ role の 2 本目は従来どおり 409
     expect((await joinRoom(roomId, "admin")).res.status).toBe(409);
+  });
+
+  it("受ける側が先に待っていた部屋は、かける側が入ったときに「誰かが出た」を知らせる", async () => {
+    const watcher = (await watch("w-prod-wait")).q!;
+    const roomId = newRoom("prod-wait");
+    await joinRoom(roomId, "admin");
+    await sleep(50);
+    expect(answeredRoomIds(watcher)).not.toContain(roomId);
+    await joinRoom(roomId, "device");
+    await vi.waitFor(() => expect(answeredRoomIds(watcher)).toEqual([roomId]));
   });
 
   it("dev でない部屋には dev の token の admin も入れる (参加条件は変えない)", async () => {
@@ -209,7 +222,13 @@ describe("dev の device が入った部屋", () => {
 
     // rooms_updated / room_answered
     await vi.waitFor(() => expect(seenRoomIds(devWatcher)).toContain(roomId));
-    await vi.waitFor(() => expect(answeredRoomIds(devWatcher)).toContain(roomId));
+    expect(answeredRoomIds(devWatcher)).not.toContain(roomId);
+    // 入れなかった admin では知らせない
+    expect((await joinRoom(roomId, "admin", { token: "seat-token" })).res.status).toBe(403);
+    await sleep(50);
+    expect(answeredRoomIds(devWatcher)).not.toContain(roomId);
+    expect((await joinRoom(roomId, "admin", { token: "dev-token" })).res.status).toBe(101);
+    await vi.waitFor(() => expect(answeredRoomIds(devWatcher)).toEqual([roomId]));
     expect(seenRoomIds(prodWatcher)).not.toContain(roomId);
 
     // GET /active-rooms
@@ -226,7 +245,7 @@ describe("dev の device が入った部屋", () => {
 
     // /test-call* の 2 本 (テスト着信は届くが、dev の部屋 id は混ざらない)
     for (const path of ["/test-call-all", "/test-call/w-prod-2"]) {
-      const res = await SELF.fetch(`${BASE}${path}`, { method: "POST" });
+      const res = await SELF.fetch(`${BASE}${path}?token=viewer-token`, { method: "POST" });
       expect(res.status).toBe(200);
       await res.text();
     }
@@ -260,7 +279,7 @@ describe("dev の device が入った部屋", () => {
     const devBefore = devWatcher.all.length;
 
     for (const path of ["/test-call-all", "/test-call/w-tc-dev", "/test-call/w-tc-prod"]) {
-      const res = await SELF.fetch(`${BASE}${path}`, { method: "POST" });
+      const res = await SELF.fetch(`${BASE}${path}?token=viewer-token`, { method: "POST" });
       expect(res.status).toBe(200);
       await res.text();
     }
@@ -368,7 +387,7 @@ describe("着信通知 (FCM)", () => {
     expect(await fcmCalls()).toEqual([]);
   });
 
-  it("dev と dev でない部屋が両方あるとき、room_ids に dev の部屋が入らない", async () => {
+  it("dev と dev でない部屋が両方あるとき、rooms に dev の部屋が入らない", async () => {
     await cleanSlate();
     const prodRoom = newRoom("prod-fcm");
     const devRoom = newRoom("dev-fcm");
@@ -379,7 +398,7 @@ describe("着信通知 (FCM)", () => {
     // 部屋が増えるたびに叩かれる (従来どおり): prod の登録で 1 回、dev の登録で 1 回
     expect(calls.length).toBe(2);
     for (const call of calls) {
-      expect(call.room_ids).toEqual([prodRoom]);
+      expect(call.rooms).toEqual([{ room_id: prodRoom, tenant_id: "tenant-1" }]);
       // alc-devices-worker の照合用に INTERNAL_SHARED_SECRET を載せる
       expect(call._internal_secret).toBe("test-shared-secret");
     }

@@ -122,10 +122,15 @@ export class SignalingRoom extends DurableObject<Env> {
       }
     }
 
-    // device が接続したら RoomRegistry に部屋のテナントごと登録 + 応答通知
-    if (role === 'device') {
-      await this.registryRequest('PUT', roomId, dev, tenant);
-      await this.registryAnswered(roomId, dev, tenant);
+    // device が接続したら RoomRegistry に部屋のテナントごと登録
+    if (role === 'device') await this.registryRequest('PUT', roomId, dev, tenant);
+
+    // かけた側 (device) と受ける側 (admin) がそろったら「誰かが出た」を知らせる (ほかの携帯の着信を止める)。
+    // device が入っただけでは知らせない — 鳴り始めた着信が消えてしまう。dev とテナントは部屋 (device) のもの
+    const [caller] = this.liveSockets('device');
+    if (caller && this.liveSockets('admin').length > 0) {
+      const room = this.getAttachment(caller);
+      await this.registryAnswered(roomId, room.dev, room.tenant ?? null);
     }
 
     // Notify the other peer that a new participant joined
@@ -298,7 +303,7 @@ export class SignalingRoom extends DurableObject<Env> {
     return stored ?? null;
   }
 
-  /** Notify RoomRegistry that a room has been answered (device connected) */
+  /** 部屋に受ける側 (admin) が入ったことを RoomRegistry へ知らせる */
   private async registryAnswered(roomId: string, dev: boolean, tenant: string | null): Promise<void> {
     if (!roomId) return;
     try {

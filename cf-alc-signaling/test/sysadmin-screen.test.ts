@@ -75,7 +75,7 @@ function seenRoomIds(q: Queue): string[] {
 }
 
 const outbound = (path: string, init?: RequestInit) => env.ALC_DEVICES!.fetch(`https://alc-devices${path}`, init);
-const fcmCalls = async () => (await outbound("/__spy/fcm")).json<Array<{ room_ids: string[] }>>();
+const fcmCalls = async () => (await outbound("/__spy/fcm")).json<Array<{ rooms: Array<{ room_id: string }> }>>();
 
 afterEach(async () => {
   for (const s of opened.splice(0)) {
@@ -152,7 +152,7 @@ describe("screen-sys- の部屋に入る (送る側)", () => {
     const room = newRoom("screen-sys-");
     await joinRoom(room, "device", "seat-token");
     await sleep(100);
-    for (const call of await fcmCalls()) expect(call.room_ids).not.toContain(room);
+    for (const call of await fcmCalls()) expect(call.rooms.map((r) => r.room_id)).not.toContain(room);
   });
 });
 
@@ -204,8 +204,9 @@ describe("開発用の端末の screen-sys- の部屋 (dev の区別をしない
     expect(await activeRooms("dev-token")).toContain(room);
     expect(await activeRooms("other-tenant-token")).not.toContain(room);
 
-    // 誰かが入ると room_answered が出る。それも両方に届く (もう一方の着信の知らせを止める)
+    // 見る側が入ると room_answered が出る。それも両方に届く (もう一方の着信の知らせを止める)
     const answered = (q: Queue) => (q.all as Array<{ type?: string; roomId?: string }>).some((m) => m.type === "room_answered" && m.roomId === room);
+    expect(answered(prod.q!)).toBe(false);
     expect((await joinRoom(room, "admin", "prod-token")).res.status).toBe(101);
     await sleep(100);
     expect(answered(prod.q!)).toBe(true);
@@ -272,7 +273,7 @@ describe("/watch-rooms", () => {
     await joinRoom(room, "device", "seat-token");
     const plain = await ws("/watch-rooms?device_id=");
     await sleep(50);
-    await SELF.fetch(`${BASE}/test-call-all`, { method: "POST" });
+    await SELF.fetch(`${BASE}/test-call-all?token=viewer-token`, { method: "POST" });
     await sleep(50);
     expect(seenRoomIds(plain.q!)).not.toContain(room);
   });
