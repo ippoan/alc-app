@@ -32,6 +32,7 @@
  * つなぎ直したときだけだったので、免許証で打刻する既定の画面にいる端末は、朝に 1 回同期したきり他の端末での撮り直しを
  * 取り込まず、同期の報告 (管理者の「人 x 端末」) も送らなかった。照合とぶつからないよう、シリアルが 10 秒空いていて
  * 画面が機体を使っていないときだけ回す。デモ・画面確認のタブでは回さない。
+ * キオスクの鍵が無い PC (運行管理者の席) では席の鍵で取る (`useVeinFirmwareReport` と同じ選び方。Refs ippoan/alc-app#1324)。
  *
  * **開発用の遠隔操作もここで受ける** (Refs ippoan/alc-app-s3#352)。端末設定でオンにしたキオスクだけが、
  * 自分宛て (か全キオスク宛て) の `kiosk_command` を実行して返事を送る (`utils/kiosk-remote`)。
@@ -111,17 +112,28 @@ watch(() => !props.demo && !props.preview, (live) => {
     : null
 }, { immediate: true })
 
+/** モジュールの同期を始めてよいか (実機のタブで、機体を画面も要求も使っていない) */
+function canSyncModule(): boolean {
+  return !props.demo && !props.preview && veinSerial.isConnected.value && !isDeviceBusy.value && !veinSerial.hasPendingRequest()
+}
+
 /** 10 分ごとのモジュールの同期 (照合の画面を開いていない端末でも、他の端末での撮り直しを取り込み、報告を送る) */
-function syncModuleIfIdle(): void {
-  if (props.demo || props.preview || !veinSerial.isConnected.value || isDeviceBusy.value) return
-  if (veinSerial.hasPendingRequest() || veinSerial.msSinceActivity() < VEIN_TEND_IDLE_MS) return
+async function syncModuleIfIdle(): Promise<void> {
+  if (!canSyncModule() || veinSerial.msSinceActivity() < VEIN_TEND_IDLE_MS) return
+  const kioskJwt = await useDeviceToken().getDeviceJwt().catch(() => null)
+  // 鍵を待つ間に照合が始まっていれば飛ばす。10 秒の空きは見直さない — 鍵の署名そのものがシリアルの活動に数えられ、
+  // 鍵を取り直した回が必ず飛ぶ
+  if (!canSyncModule()) return
   // 照合の画面が直前に同期していれば飛ばす。間隔と同じ値だと時刻のずれで 1 回おきに飛ぶので半分にする
-  void syncVeinModule(veinSerial, { ifOlderThanMs: VEIN_TEMPLATE_SYNC_INTERVAL_MS / 2 })
+  void syncVeinModule(veinSerial, {
+    ifOlderThanMs: VEIN_TEMPLATE_SYNC_INTERVAL_MS / 2,
+    ...(kioskJwt ? {} : { scope: 'manager-device' as const }),
+  })
 }
 let moduleSyncTimer: ReturnType<typeof setInterval> | undefined
 
 onMounted(() => {
-  moduleSyncTimer = setInterval(syncModuleIfIdle, VEIN_TEMPLATE_SYNC_INTERVAL_MS)
+  moduleSyncTimer = setInterval(() => { void syncModuleIfIdle() }, VEIN_TEMPLATE_SYNC_INTERVAL_MS)
   void veinSerial.connect()
   // デモのタブでも機体は本物なので報告する (版の報告は合図への応答ではない)
   veinFirmwareReport.start()
