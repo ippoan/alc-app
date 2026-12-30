@@ -24,7 +24,7 @@ const AT = Date.UTC(2026, 11, 29, 15, 8);
 const line = (seq: number, reset = "sw", cause = "usb_silence") =>
   `EVT BOOT_REPORT seq=${seq} reset=${reset} cause=${cause}`;
 
-/** 席の見張りの設定の中身。R2 はほかのテストのファイルと共有で並行に走るので、設定だけは R2 に書かない */
+/** 席の見張りの設定の中身。R2 はほかのテストのファイルと共有で中身が残るので、設定だけは R2 に書かない */
 let seatConfig: string | null = null;
 const bucket = {
   get: async (key: string) => {

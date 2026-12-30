@@ -20,6 +20,9 @@ export default defineWorkersConfig({
         // SQLite-backed DO の per-test 隔離ストレージは既知問題があるため無効化
         // (ui-preview と同判断)。テスト間の干渉は tenant 名の分離と後始末で避ける。
         isolatedStorage: false,
+        // これが無いと、テストのファイルが並列に走る。モックの worker は全ファイルで 1 つを共有するので、
+        // 片方の beforeEach の `/__spy/reset` が、もう片方の記録を途中で消して時々落ちる。
+        singleWorker: true,
         miniflare: {
           compatibilityDate: "2025-07-15",
           compatibilityFlags: ["nodejs_compat"],
