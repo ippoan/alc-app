@@ -10,6 +10,7 @@ mockNuxtImport('useManagerDeviceToken', () => () => managerToken)
 
 const OUTBOX = 'alc_serial_diag_outbox'
 const HISTORY = 'alc_serial_diag'
+const LAST_SEAT = 'alc_device_id_manager-device'
 
 /** 署名はダミー (sub を読むだけ) */
 function jwtWithSub(sub: unknown): string {
@@ -28,6 +29,7 @@ describe('useDiagUpload', () => {
   beforeEach(() => {
     localStorage.removeItem(OUTBOX)
     localStorage.removeItem(HISTORY)
+    localStorage.removeItem(LAST_SEAT)
     fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204 })
     vi.stubGlobal('fetch', fetchMock)
     deviceToken.getDeviceJwt.mockReset().mockResolvedValue(jwtWithSub('alarm:0123456789abcdef'))
@@ -39,6 +41,7 @@ describe('useDiagUpload', () => {
     vi.useRealTimers()
     localStorage.removeItem(OUTBOX)
     localStorage.removeItem(HISTORY)
+    localStorage.removeItem(LAST_SEAT)
   })
 
   it('送り待ちが空なら何も送らない', async () => {
@@ -64,24 +67,24 @@ describe('useDiagUpload', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('200 行ずつに分けて送る', async () => {
+  it('199 行ずつに分けて送る', async () => {
     localStorage.setItem(OUTBOX, JSON.stringify(Array.from({ length: 250 }, (_, i) => `dev ${i}`)))
     const { flushDiagOutbox } = await load()
     await flushDiagOutbox('http://localhost:8787')
     expect(fetchMock.mock.calls[0]![0]).toBe('http://localhost:8787/device-log')
-    expect(fetchMock.mock.calls.map(c => JSON.parse(c[1].body).lines.length)).toEqual([200, 50])
+    expect(fetchMock.mock.calls.map(c => JSON.parse(c[1].body).lines.length)).toEqual([199, 51])
   })
 
   it('送れなかった塊から後ろを送り待ちへ戻す (HTTP エラー / 例外)', async () => {
     localStorage.setItem(OUTBOX, JSON.stringify(Array.from({ length: 250 }, (_, i) => `dev ${i}`)))
     fetchMock.mockResolvedValueOnce({ ok: true, status: 204 }).mockResolvedValueOnce({ ok: false, status: 500 })
     const { flushDiagOutbox } = await load()
-    expect(await flushDiagOutbox('https://signal.example')).toEqual({ deviceId: 'alarm:0123456789abcdef', sent: 200, failed: true })
-    expect(JSON.parse(localStorage.getItem(OUTBOX)!)).toHaveLength(50)
+    expect(await flushDiagOutbox('https://signal.example')).toEqual({ deviceId: 'alarm:0123456789abcdef', sent: 199, failed: true })
+    expect(JSON.parse(localStorage.getItem(OUTBOX)!)).toHaveLength(51)
 
     fetchMock.mockRejectedValueOnce(new TypeError('offline'))
     await flushDiagOutbox('https://signal.example')
-    expect(JSON.parse(localStorage.getItem(OUTBOX)!)).toEqual(Array.from({ length: 50 }, (_, i) => `dev ${i + 200}`))
+    expect(JSON.parse(localStorage.getItem(OUTBOX)!)).toEqual(Array.from({ length: 51 }, (_, i) => `dev ${i + 199}`))
   })
 
   it('端末の鍵が無い・sub が文字列でない・取得が投げるときは (none) で名乗る', async () => {
@@ -95,7 +98,32 @@ describe('useDiagUpload', () => {
       localStorage.setItem(OUTBOX, JSON.stringify(['dev x']))
       await flushDiagOutbox('https://signal.example')
     }
-    expect(fetchMock.mock.calls.map(c => JSON.parse(c[1].body).device_id)).toEqual(['(none)', '(none)', '(none)'])
+    expect(fetchMock.mock.calls.map(c => JSON.parse(c[1].body))).toEqual(
+      Array.from({ length: 3 }, () => ({ device_id: '(none)', tag: 'pwa-diag', lines: ['dev x'] })),
+    )
+  })
+
+  it('★ 名乗れない回だけ、塊ごとの先頭に最後の席の鍵の ID を足す。戻す行・送れた数には入れない', async () => {
+    localStorage.setItem(LAST_SEAT, 'alarm:fedcba9876543210')
+    const { flushDiagOutbox } = await load()
+    // 送る行が無ければ、足す行だけを送ることはしない
+    expect(await flushDiagOutbox('https://signal.example')).toBeNull()
+    // 名乗れた回には足さない
+    localStorage.setItem(OUTBOX, JSON.stringify(['dev x']))
+    await flushDiagOutbox('https://signal.example')
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body).lines).toEqual(['dev x'])
+
+    fetchMock.mockClear()
+    deviceToken.getDeviceJwt.mockResolvedValue(null)
+    const lines = Array.from({ length: 250 }, (_, i) => `dev ${i}`)
+    localStorage.setItem(OUTBOX, JSON.stringify(lines))
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 204 }).mockResolvedValueOnce({ ok: false, status: 500 })
+    expect(await flushDiagOutbox('https://signal.example')).toEqual({ deviceId: '(none)', sent: 199, failed: true })
+    const head = '[diag] key=lapsed last=alarm:fedcba9876543210'
+    const bodies = fetchMock.mock.calls.map(c => JSON.parse(c[1].body))
+    expect(bodies.map(b => b.device_id)).toEqual(['(none)', '(none)'])
+    expect(bodies.map(b => b.lines)).toEqual([[head, ...lines.slice(0, 199)], [head, ...lines.slice(199)]])
+    expect(JSON.parse(localStorage.getItem(OUTBOX)!)).toEqual(lines.slice(199))
   })
 
   it('キオスクの鍵が無ければ運行管理者席の鍵で名乗る (キオスクの鍵があればそちら)', async () => {
@@ -130,11 +158,11 @@ describe('useDiagUpload', () => {
     expect(await flushDiagOutbox('https://signal.example', { withHistory: true })).toEqual({ deviceId: 'alarm:0123456789abcdef', sent: 0, failed: true })
     expect(JSON.parse(localStorage.getItem(OUTBOX)!)).toEqual(['dev a', 'dev b'])
 
-    localStorage.setItem(OUTBOX, JSON.stringify(Array.from({ length: 200 }, (_, i) => `dev ${i}`)))
-    // 履歴 201 + 送り待ち 200 = 200 / 200 / 1 の 3 回。3 回目 (送り待ちの最後の 1 行) で失敗
+    localStorage.setItem(OUTBOX, JSON.stringify(Array.from({ length: 198 }, (_, i) => `dev ${i}`)))
+    // 履歴 201 + 送り待ち 198 = 199 / 199 / 1 の 3 回。3 回目 (送り待ちの最後の 1 行) で失敗
     fetchMock.mockResolvedValueOnce({ ok: true, status: 204 }).mockResolvedValueOnce({ ok: true, status: 204 }).mockResolvedValueOnce({ ok: false, status: 500 })
-    expect(await flushDiagOutbox('https://signal.example', { withHistory: true })).toEqual({ deviceId: 'alarm:0123456789abcdef', sent: 400, failed: true })
-    expect(JSON.parse(localStorage.getItem(OUTBOX)!)).toEqual(['dev 199'])
+    expect(await flushDiagOutbox('https://signal.example', { withHistory: true })).toEqual({ deviceId: 'alarm:0123456789abcdef', sent: 398, failed: true })
+    expect(JSON.parse(localStorage.getItem(OUTBOX)!)).toEqual(['dev 197'])
     expect(JSON.parse(localStorage.getItem(HISTORY)!)).toHaveLength(201)
   })
 

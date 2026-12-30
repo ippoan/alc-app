@@ -8,16 +8,21 @@
  *
  * 端末は自分の鍵の token の `sub` で名乗る (取れなければ `(none)`)。`/device-log` は認証なしの
  * 診断用の口なので、名乗りは参考で、ここから何かを書き換えることはない。
+ * 名乗れない回は、この PC で最後に取れた席の鍵の ID を先頭の行 (`[diag] key=lapsed last=…`) に書き、
+ * 鍵が切れている間のログがどの席のものか分かるようにする (確かめた名乗りではないので device_id には入れない)。
  * 送れなかった行は送り待ちへ戻し、次の周期で送り直す。
  */
 import { decodeJwtPayloadFromToken } from '@ippoan/auth-client'
 import { readDiag, returnDiagOutbox, takeDiagOutbox } from '~/utils/serialDiagLog'
+import { lastDeviceId } from '~/utils/token-selection'
 
 /** 送る周期 */
 export const DIAG_UPLOAD_INTERVAL_MS = 60_000
-/** `/device-log` の 1 回の上限 (signaling が 200 行で切る) */
-const MAX_LINES_PER_POST = 200
+/** `/device-log` の 1 回の上限 (signaling が 200 行で切る)。先頭に席の行を足せるよう 1 行空ける */
+const MAX_LINES_PER_POST = 199
 const TAG = 'pwa-diag'
+/** 端末の鍵が取れず名乗れないときの device_id */
+const NO_DEVICE_ID = '(none)'
 
 let started = false
 
@@ -29,10 +34,10 @@ async function deviceIdOf(): Promise<string> {
   try {
     const token = (await useDeviceToken().getDeviceJwt()) ?? (await useManagerDeviceToken().getManagerJwt())
     const sub = token ? (decodeJwtPayloadFromToken(token) as { sub?: unknown } | null)?.sub : null
-    return typeof sub === 'string' ? sub : '(none)'
+    return typeof sub === 'string' ? sub : NO_DEVICE_ID
   }
   catch {
-    return '(none)'
+    return NO_DEVICE_ID
   }
 }
 
@@ -59,13 +64,16 @@ export async function flushDiagOutbox(signalingUrl: string, { withHistory = fals
   if (lines.length === 0) return null
   const url = `${signalingUrl.replace(/^wss/, 'https').replace(/^ws:/, 'http:').replace(/\/$/, '')}/device-log`
   const deviceId = await deviceIdOf()
+  const lastSeat = deviceId === NO_DEVICE_ID ? lastDeviceId('manager-device') : null
+  // lines には混ぜない (失敗したときに戻す行の位置と、送れた行の数がずれる)
+  const head = lastSeat ? [`[diag] key=lapsed last=${lastSeat}`] : []
   for (let i = 0; i < lines.length; i += MAX_LINES_PER_POST) {
     const chunk = lines.slice(i, i + MAX_LINES_PER_POST)
     try {
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ device_id: deviceId, tag: TAG, lines: chunk }),
+        body: JSON.stringify({ device_id: deviceId, tag: TAG, lines: [...head, ...chunk] }),
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
     }
