@@ -243,6 +243,8 @@ export function useBleGateway() {
 
   function sendWsCommand(cmd: Record<string, string>): void {
     if (ws?.readyState !== WebSocket.OPEN) return
+    // 前の失敗を消してから頼む (同じ失敗がもう一度届いても、画面が気づけるように)
+    error.value = null
     ws.send(JSON.stringify(cmd))
     console.log('[BLE-GW WS TX]', cmd)
   }

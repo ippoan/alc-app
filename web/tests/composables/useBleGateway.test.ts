@@ -509,6 +509,18 @@ describe('useBleGateway', () => {
         await gw.resetGateway()
         expect(JSON.parse(MockWebSocket.instances[0]!.sent[0]!)).toEqual({ command: 'reset' })
       })
+
+      it('頼むと前の失敗を消し、同じ失敗がもう一度届けばまた出す', async () => {
+        await gw.connect()
+        const ws = MockWebSocket.instances[0]!
+        ws.simulateOpen()
+        ws.simulateMessage({ type: 'error', message: 'x' })
+        expect(gw.error.value).toBe('x')
+        await gw.resetGateway()
+        expect(gw.error.value).toBeNull()
+        ws.simulateMessage({ type: 'error', message: 'x' })
+        expect(gw.error.value).toBe('x')
+      })
     })
 
     describe('disconnect (websocket)', () => {
