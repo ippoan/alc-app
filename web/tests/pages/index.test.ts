@@ -173,6 +173,13 @@ vi.mock('~/utils/api', async (importOriginal) => {
   }
 })
 
+// 溜めてある顔認証の送り直しは本体のテスト (face-event-outbox.test.ts) で見る。ここでは initApi の後に始めることだけ
+const startSeatMatchResend = vi.hoisted(() => vi.fn())
+vi.mock('~/utils/face-event-outbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/face-event-outbox')>()),
+  startSeatMatchResend,
+}))
+
 vi.mock('~/utils/face-approval', () => ({
   checkFaceApproval: vi.fn(() => null),
 }))
@@ -2894,6 +2901,14 @@ describe('pages/index — 「携帯で点呼」の電波を出す画面 (Refs ip
       await nextTick()
       expect(phoneRadio.wanted()).toBe(false)
     }
+  })
+
+  it('★ 溜めてある顔認証の送り直しを initApi の後に始める (Refs ippoan/alc-app#1324)', async () => {
+    startSeatMatchResend.mockClear()
+    initApiSpy.mockClear()
+    wrapper = await mountIndex('/?role=manager')
+    expect(startSeatMatchResend).toHaveBeenCalledTimes(1)
+    expect(initApiSpy.mock.invocationCallOrder[0]!).toBeLessThan(startSeatMatchResend.mock.invocationCallOrder[0]!)
   })
 
   it('★ デモでは出さない', async () => {

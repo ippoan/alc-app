@@ -835,6 +835,12 @@ describe('DeviceSettings — CoreS3 で動く端末に合わせた表示 (Refs #
   })
 })
 
+const clearKeptSeatMatches = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('~/utils/face-event-outbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/face-event-outbox')>()),
+  clearKeptSeatMatches,
+}))
+
 describe('DeviceSettings — 端末登録リセット', () => {
   it('2 タップ目で、IT点呼 の受け画面が席に覚えさせた運行管理者の id と、運行管理者の入口の控えも消す (Refs ippoan/alc-app#387, #1114)', async () => {
     localStorage.setItem('alc_it_tenko_manager_id', 'mgr-1')
@@ -848,11 +854,14 @@ describe('DeviceSettings — 端末登録リセット', () => {
     expect(resetButton().text()).toContain('本当にリセット')
     expect(localStorage.getItem('alc_it_tenko_manager_id')).toBe('mgr-1')
     expect(localStorage.getItem('alc_last_gate_manager_id')).toBe('mgr-2')
+    expect(clearKeptSeatMatches).not.toHaveBeenCalled()
 
     await resetButton().trigger('click')
     expect(localStorage.getItem('alc_it_tenko_manager_id')).toBeNull()
     expect(localStorage.getItem('alc_last_gate_manager_id')).toBeNull()
     expect(localStorage.getItem('alc-legacy-alc-present')).toBeNull()
+    // 溜めてある運行管理者席の顔認証の記録と写真も消す (Refs ippoan/alc-app#1324)
+    expect(clearKeptSeatMatches).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 })

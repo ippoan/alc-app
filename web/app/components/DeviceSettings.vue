@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { readVeinRotateEnabled, writeVeinRotateEnabled } from '~/utils/vein-rotate-setting'
 import { clearLegacyAlcPresence } from '~/composables/useLegacyAlcPresence'
+import { clearKeptSeatMatches } from '~/utils/face-event-outbox'
 import { clearLastGateManager } from '~/utils/last-gate-manager'
 import { readVeinEnrollLine, writeVeinEnrollLine, type VeinEnrollLine } from '~/utils/vein-enroll-line'
 import { readIdentityFaceSource, writeIdentityFaceSource, type IdentityFaceSource } from '~/utils/identity-face-setting'
@@ -389,7 +390,7 @@ onUnmounted(() => {
   if (resetConfirmTimer) clearTimeout(resetConfirmTimer)
 })
 
-function resetDeviceRegistration() {
+async function resetDeviceRegistration() {
   if (resetting.value) return
   // 1タップ目: 確認状態にして 4秒だけ「本当にリセット」ボタンを出す (window.confirm は
   // WebView で効かないため in-page 確認)。2タップ目で実行。
@@ -421,6 +422,8 @@ function resetDeviceRegistration() {
     // 自動再アクティベートするため、リセット直後は 1 回スキップして「未登録」を出し、
     // 実登録 (device_id を入れる) の導線を通す。
     sessionStorage.setItem('alc_skip_staging_bypass', '1')
+    // 送れずに溜めてある運行管理者席の顔認証の記録と写真 (同上)。消し終えてから画面を移る
+    await clearKeptSeatMatches()
     // 登録画面へ戻す
     window.location.href = '/'
   } finally {
