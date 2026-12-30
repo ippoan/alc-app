@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
-import { DEVICE_TEST_ROOM_PREFIX, isDevRequest, isPhoneRoom, isSeatTestRoom, isSysAdminRequest, isSysAdminScreenRoom, resolveSecret, seatOf, seatOfTestRoom, tenantOf } from './auth';
+import { DEVICE_TEST_ROOM_PREFIX, SCREEN_SHARE_ROOM_PREFIX, isDevRequest, isPhoneRoom, isSeatTestRoom, isSysAdminRequest, isSysAdminScreenRoom, resolveSecret, seatOf, seatOfTestRoom, tenantOf } from './auth';
 
 interface CallSchedule {
   enabled: boolean;
@@ -166,7 +166,7 @@ export class RoomRegistry extends DurableObject<Env> {
       const tenant = tenantOf(request);
       const entry: RoomEntry = { ts: Date.now(), dev: isDevRequest(request), ...(tenant ? { tenant } : {}) };
       await this.ctx.storage.put(`room:${roomId}`, entry);
-      await this.broadcastRooms();
+      await this.broadcastRooms(roomId);
       return new Response(null, { status: 204 });
     }
 
@@ -510,7 +510,11 @@ export class RoomRegistry extends DurableObject<Env> {
     console.log(`Broadcast room_answered: ${roomId}`);
   }
 
-  private async broadcastRooms() {
+  /**
+   * 見せてよい部屋の一覧を、購読者と FCM の両方へ送る。`registeredRoomId` は端末が入って登録した部屋
+   * (部屋が消えたときの送り直しでは渡さない)。
+   */
+  private async broadcastRooms(registeredRoomId?: string) {
     // 購読者ごとに、その購読者に見せてよい部屋だけを送る
     const viewerMsgs = new Map<string, string>();
     const messageFor = async (ws: WebSocket): Promise<string> => {
@@ -554,9 +558,11 @@ export class RoomRegistry extends DurableObject<Env> {
     // ws.send() can silently succeed on stale connections, so we cannot rely on
     // WS delivery to exclude devices from FCM.
     if (rooms.length > 0 && this.env.ALC_DEVICES) {
+      // 呼び出しの記録 (送った・届いた・結果) を残す部屋。FCM で知らせない部屋と画面共有では残さない
+      const newRoomId = rooms.find(r => r.room_id === registeredRoomId && !r.room_id.startsWith(SCREEN_SHARE_ROOM_PREFIX))?.room_id;
       console.log('[broadcast] FCM requesting to alc-devices');
       this.ctx.waitUntil(
-        this.devicesPost('fcm-notify-call', { rooms, exclude_device_ids: [] })
+        this.devicesPost('fcm-notify-call', { rooms, exclude_device_ids: [], ...(newRoomId ? { new_room_id: newRoomId } : {}) })
           .then(res => console.log(`[broadcast] FCM response: ${res.status}`))
           .catch(e => console.log(`[broadcast] FCM failed: ${e}`))
       );

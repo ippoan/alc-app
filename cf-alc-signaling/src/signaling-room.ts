@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { DEV_HEADER, DEVICE_SUB_HEADER, TENANT_HEADER, isDevRequest, isSysAdminScreenRoom, tenantOf } from './auth';
+import { DEV_HEADER, DEVICE_SUB_HEADER, SCREEN_SHARE_ROOM_PREFIX, TENANT_HEADER, isDevRequest, isSysAdminScreenRoom, tenantOf } from './auth';
 import { setKeepaliveAutoResponse } from './keepalive';
 
 type ClientRole = 'device' | 'admin';
@@ -47,12 +47,6 @@ interface PeerAttachment {
 
 /** dev の部屋から dev でない admin を切るときの close code (1008 = Policy Violation)。 */
 const CLOSE_DEV_ROOM = 1008;
-
-/**
- * 画面共有の部屋の id の接頭辞。web 側の定数 `SCREEN_SHARE_ROOM_PREFIX`
- * (`web/app/utils/it-tenko.ts`) と同じ値 — 別 package で import できないので、変えるときは両方。
- */
-const SCREEN_SHARE_ROOM_PREFIX = 'screen-';
 
 /** RoomRegistry へのヘッダ: dev の印と、部屋のテナント */
 function registryHeaders(dev: boolean, tenant: string | null): Record<string, string> {

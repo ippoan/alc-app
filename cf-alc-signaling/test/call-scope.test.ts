@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { SELF, env, runInDurableObject } from "cloudflare:test";
-import { decideLoginAuth } from "../src/auth";
+import { DEVICE_TEST_ROOM_PREFIX, decideLoginAuth } from "../src/auth";
 
 /**
  * 端末の管理の画面の口 (呼び出しの試し・受ける時間帯・つながっている端末) は、ログインした人の鍵だけを受け、
@@ -185,5 +185,45 @@ it("★ FCM には部屋の会社を付け、会社の分からない部屋は�
     });
     expect(calls.at(-1)).not.toHaveProperty("room_ids");
     expect(JSON.stringify(calls)).not.toContain(legacy);
+  });
+});
+
+describe("呼び出しの記録 (FCM に載せる new_room_id)", () => {
+  type Call = { rooms: Array<{ room_id: string }>; new_room_id?: string };
+  const spy = async () => (await env.ALC_DEVICES!.fetch("https://alc-devices/__spy/fcm")).json<Call[]>();
+  const enter = async (room: string, token = "kiosk-token") => (await ws(`/room/${room}?role=device&token=${token}`)).socket;
+  /** `act` で増えた送信 (`count` 回ぶん待つ) */
+  const during = async (count: number, act: () => Promise<unknown>) => {
+    const before = (await spy()).length;
+    await act();
+    await vi.waitFor(async () => expect((await spy()).length).toBe(before + count));
+    await sleep(100);
+    return (await spy()).slice(before);
+  };
+
+  it("★ 端末が部屋に入るたびに渡し (同じ部屋の 2 回目も)、部屋が消えたときの送り直しでは渡さない", async () => {
+    const [kept, room] = [`it-kept-${Date.now()}`, `it-again-${Date.now()}`];
+    const sockets: WebSocket[] = [];
+    expect((await during(1, () => enter(kept))).map((c) => c.new_room_id)).toEqual([kept]);
+    for (let i = 0; i < 2; i++) {
+      const entered = await during(1, async () => sockets.push(await enter(room)));
+      expect(entered.map((c) => c.new_room_id)).toEqual([room]);
+      const left = await during(1, async () => sockets.pop()!.close(1000, "done"));
+      expect(left[0].rooms.map((r) => r.room_id)).toContain(kept);
+      expect(left[0]).not.toHaveProperty("new_room_id");
+    }
+  });
+
+  it("★ 画面共有と、FCM で知らせない部屋 (dev・テスト発信) では渡さない", async () => {
+    await during(1, () => enter(`it-kept2-${Date.now()}`));
+    for (const [room, token] of [
+      [`screen-${Date.now()}`, "kiosk-token"],
+      [`screen-sys-${Date.now()}`, "seat-token"],
+      [`it-dev-${Date.now()}`, "dev-token"],
+      [`${DEVICE_TEST_ROOM_PREFIX}${Date.now()}`, "kiosk-token"],
+    ]) {
+      const [call] = await during(1, () => enter(room, token));
+      expect([room, call.new_room_id]).toEqual([room, undefined]);
+    }
   });
 });
