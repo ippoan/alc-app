@@ -50,6 +50,8 @@
  *       テナントに依らない部屋 1 つ。Refs ippoan/alc-app-s3#352)
  *   - POST /firmware-published                          … CI がファームの配信を知らせる (専用の鍵
  *       FIRMWARE_NOTIFY_TOKEN、body `{ target }`)
+ *   - POST /app-published                               … CI が AlcoholChecker の開発用のビルドを知らせる
+ *       (GitHub Actions の OIDC の token。`app-published.ts`)
  *   - POST /tenants/:tenantId/kiosk-command             … キオスクへ開発用の遠隔操作の命令
  *       (auth-worker の MCP から。実行は端末設定でオンにしたキオスクだけ。Refs ippoan/alc-app-s3#352)
  *   - POST /tenants/:tenantId/kiosk-command-result      … キオスクの返事 (alc-app の server route から。
@@ -109,6 +111,7 @@ import {
 import { DEVICE_SCREENSHOT_MAX_BYTES, parseScreenshotRequest, storeDeviceScreenshot } from "./device-screenshot";
 import { type AuthRpc, DEVICE_LOG_BUTTON_REASON, notifyDeviceUpload, scheduleNotify } from "./device-upload-notify";
 import { hubStub } from "./hub-stub";
+import { handleAppPublished } from "./app-published";
 import {
   isLineworksSender,
   bugReportDestinations,
@@ -162,7 +165,7 @@ export interface Env {
   ALC_NOTIFY?: Fetcher;
   /**
    * alc-devices (Service Binding)。席が止まった・直ったことを、選んだ携帯の警報へ送る
-   * (`seat-alarm.ts`、Refs ippoan/alc-app#1340)。無ければ送らない
+   * (`seat-alarm.ts`、Refs ippoan/alc-app#1340)。開発用の端末へアプリの更新も知らせる (`app-published.ts`)。無ければ送らない
    */
   ALC_DEVICES?: Fetcher;
 }
@@ -661,6 +664,9 @@ export default {
     }
     if (url.pathname === "/firmware-published" && request.method === "POST") {
       return handleFirmwarePublished(request, env);
+    }
+    if (url.pathname === "/app-published" && request.method === "POST") {
+      return handleAppPublished(request, env);
     }
 
     if (url.pathname === "/measurements" && request.method === "POST") {

@@ -68,7 +68,8 @@ binding = "ALC_NOTIFY"
 service = "alc-notify"
 
 # 席が止まった・直ったことを、選んだ携帯の警報へ送る alc-devices の内部口
-# (/api/devices/seat-alarm-notify、X-Internal-Secret を照合。src/seat-alarm.ts)
+# (/api/devices/seat-alarm-notify、X-Internal-Secret を照合。src/seat-alarm.ts)。
+# 開発用の端末へアプリの更新を知らせる口 (/api/devices/trigger-update-dev。src/app-published.ts) も呼ぶ
 [[services]]
 binding = "ALC_DEVICES"
 service = "alc-devices"
