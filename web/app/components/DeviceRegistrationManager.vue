@@ -10,6 +10,7 @@ import {
 import type { TestFcmAllResult } from '~/utils/api'
 import { formatJst } from '~/utils/cam-clips'
 import { isDeveloperGoogleLogin } from '~/utils/alert-mail-developers'
+import { signalingCallUrl } from '~/utils/signaling-call-url'
 
 const { user, accessToken } = useAuth()
 const isDeveloper = computed(() => isDeveloperGoogleLogin(user.value?.email))
@@ -277,13 +278,13 @@ async function toggleQr(code: string) {
 }
 
 const signalingUrl = useRuntimeConfig().public.signalingUrl as string || ''
-const connectedDeviceIds = ref<Set<string>>(new Set())
+/** アプリを開いている端末。聞けていない (ログインの無い席など) なら null */
+const connectedDeviceIds = ref<Set<string> | null>(null)
 
 async function fetchWatchers() {
   if (!signalingUrl) return
   try {
-    const url = signalingUrl.replace(/\/$/, '')
-    const res = await fetch(`${url}/watchers`)
+    const res = await fetch(signalingCallUrl(signalingUrl, '/watchers', accessToken.value))
     if (res.ok) {
       const data = await res.json() as { count: number; watchers: { deviceId: string }[] }
       connectedDeviceIds.value = new Set(data.watchers.map(w => w.deviceId).filter(id => id !== '(no tag)'))
@@ -351,8 +352,7 @@ async function testCallAll() {
   testAllError.value = ''
   testAllResults.value = []
   try {
-    const url = signalingUrl.replace(/\/$/, '')
-    const res = await fetch(`${url}/test-call-all`, { method: 'POST' })
+    const res = await fetch(signalingCallUrl(signalingUrl, '/test-call-all', accessToken.value), { method: 'POST' })
     if (res.ok) {
       const data = await res.json() as { ok: boolean; results: typeof testAllResults.value }
       testAllResults.value = data.results
@@ -781,7 +781,7 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
           v-for="dev in devices"
           :key="dev.id"
           :device="dev"
-          :connected="connectedDeviceIds.has(dev.id)"
+          :connected="connectedDeviceIds?.has(dev.id) ?? null"
           @changed="onDeviceChanged(dev.id, $event)"
         />
       </div>

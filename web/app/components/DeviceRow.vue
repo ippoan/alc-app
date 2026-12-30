@@ -8,16 +8,18 @@ import {
   testFcmNotification, testSeatAlarm, triggerUpdate, updateDeviceCallSettings,
 } from '~/utils/api'
 import { formatJst } from '~/utils/cam-clips'
+import { signalingCallUrl } from '~/utils/signaling-call-url'
 
 const props = defineProps<{
   device: Device
-  /** 端末が今アプリを開いている (呼び出しを待つ接続がある) か */
-  connected: boolean
+  /** 端末が今アプリを開いている (呼び出しを待つ接続がある) か。分からなければ null */
+  connected: boolean | null
 }>()
 /** 端末を変えた。`patch` は変わった項目 (一覧を読み直すまでの間に出す値) */
 const emit = defineEmits<{ changed: [patch: Partial<Device>] }>()
 
-const signalingUrl = (useRuntimeConfig().public.signalingUrl as string || '').replace(/\/$/, '')
+const signalingUrl = useRuntimeConfig().public.signalingUrl as string || ''
+const { accessToken } = useAuth()
 
 const moreOpen = ref(false)
 const canNotify = computed(() => !!props.device.fcm_token)
@@ -130,9 +132,10 @@ const deleteSchedule = () => run('schedule', 'call', '時間帯を消せませ�
 async function syncSchedule(schedule: CallSchedule | null) {
   if (!signalingUrl) return
   try {
-    await fetch(`${signalingUrl}/device-schedule/${props.device.id}`, schedule
+    const res = await fetch(signalingCallUrl(signalingUrl, `/device-schedule/${props.device.id}`, accessToken.value), schedule
       ? { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(schedule) }
       : { method: 'DELETE' })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
   } catch (e) {
     console.error(`[DeviceRow] syncSchedule failed device=${props.device.id}:`, e)
   }
@@ -159,7 +162,7 @@ async function tryCallByPush(): Promise<Result> {
 /** こちらの試しは、入切と時間帯の外なら鳴らさずに理由を返す */
 async function tryCallBySocket(): Promise<Result> {
   if (!signalingUrl) return { ok: false, message: CALL_FAILED }
-  const res = await fetch(`${signalingUrl}/test-call/${props.device.id}`, { method: 'POST' })
+  const res = await fetch(signalingCallUrl(signalingUrl, `/test-call/${props.device.id}`, accessToken.value), { method: 'POST' })
   if (res.status === 404) return { ok: false, message: '端末でアプリを開いていないので、届きませんでした' }
   if (!res.ok) return { ok: false, message: CALL_FAILED }
   const { blocked, reason } = await res.json() as { blocked: boolean; reason?: string }
@@ -218,7 +221,7 @@ const details = computed(() => {
   const isManager = dev.last_login_employee_role?.some(r => r === 'manager' || r === 'admin')
   const repaired = dev.last_re_pair_at ? ` (最後は ${formatJst(dev.last_re_pair_at).slice(0, 16)})` : ''
   return [
-    ['アプリ', props.connected ? '開いている' : '開いていない'],
+    ['アプリ', props.connected === null ? null : props.connected ? '開いている' : '開いていない'],
     ['種類', dev.device_type === 'kiosk' ? 'キオスク' : 'Android'],
     ['電話番号', dev.phone_number],
     ['登録した日', formatJst(dev.created_at).slice(0, 10)],
