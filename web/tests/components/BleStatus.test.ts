@@ -17,6 +17,7 @@ const hasMedicalData = ref(false)
 const startAutoConnectMock = vi.fn(async () => true)
 const clearReadingsMock = vi.fn()
 const resetGatewayMock = vi.fn()
+const transport = ref<'serial' | 'websocket' | null>(null)
 
 mockNuxtImport('useBleGateway', () => () => ({
   isConnected: readonly(isConnected),
@@ -26,7 +27,7 @@ mockNuxtImport('useBleGateway', () => () => ({
   latestTemperature: readonly(latestTemperature),
   latestBloodPressure: readonly(latestBloodPressure),
   hasMedicalData: readonly(hasMedicalData),
-  transport: ref(null),
+  transport: readonly(transport),
   connect: vi.fn(),
   startAutoConnect: startAutoConnectMock,
   clearReadings: clearReadingsMock,
@@ -1068,6 +1069,96 @@ describe('BleStatus — 体温が届かないときの赤い案内', () => {
     await wrapper.vm.$nextTick()
     await vi.advanceTimersByTimeAsync(NOTICE_MS)
     expect(wrapper.find(NOTICE).exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('BleStatus — 携帯のアプリの「体温計・血圧計を探す」(Refs ippoan/alc-app#1340)', () => {
+  const win = window as unknown as { Android?: { isDeviceOwner?: () => boolean } }
+
+  beforeEach(() => {
+    vi.resetModules()
+    isConnected.value = true
+    transport.value = 'websocket'
+    latestTemperature.value = null
+    latestBloodPressure.value = null
+    hasMedicalData.value = false
+    resetGatewayMock.mockReset()
+  })
+  afterEach(() => {
+    delete win.Android
+    transport.value = null
+    isConnected.value = false
+    hasMedicalData.value = false
+  })
+
+  async function mountStatus() {
+    const { default: BleStatus } = await import('~/components/BleStatus.vue')
+    return await mountSuspended(BleStatus)
+  }
+  const SEARCH = '[data-testid="ble-search"]'
+  const SEARCHING = '[data-testid="ble-searching"]'
+
+  it('★ 開いただけでは頼まず、押すごとに 1 回だけ頼む。押した後は探していると分かる', async () => {
+    win.Android = { isDeviceOwner: () => false }
+    const wrapper = await mountStatus()
+    expect(wrapper.get(SEARCH).text()).toBe('体温計・血圧計を探す')
+    expect(wrapper.find(SEARCHING).exists()).toBe(false)
+    expect(resetGatewayMock).not.toHaveBeenCalled()
+
+    await wrapper.get(SEARCH).trigger('click')
+    expect(resetGatewayMock).toHaveBeenCalledTimes(1)
+    expect(wrapper.get(SEARCHING).text()).toContain('探しています')
+
+    await wrapper.get(SEARCH).trigger('click')
+    expect(resetGatewayMock).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('測定値が届いたら消える', async () => {
+    win.Android = { isDeviceOwner: () => false }
+    const wrapper = await mountStatus()
+    await wrapper.get(SEARCH).trigger('click')
+    hasMedicalData.value = true
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find(SEARCH).exists()).toBe(false)
+    expect(wrapper.find(SEARCHING).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('アプリが裏へ回ったら、探している表示をやめる (アプリが探すのをやめるため)', async () => {
+    win.Android = { isDeviceOwner: () => false }
+    const wrapper = await mountStatus()
+    await wrapper.get(SEARCH).trigger('click')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find(SEARCHING).exists()).toBe(true)
+
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    hidden.mockRestore()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find(SEARCHING).exists()).toBe(false)
+    expect(wrapper.find(SEARCH).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('isDeviceOwner の無い古いアプリでは出す', async () => {
+    win.Android = {}
+    const wrapper = await mountStatus()
+    expect(wrapper.find(SEARCH).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['点呼端末 (Device Owner)', { isDeviceOwner: () => true }, 'websocket'],
+    ['アプリの外 (PC の WS ブリッジ)', undefined, 'websocket'],
+    ['USB の機体', { isDeviceOwner: () => false }, 'serial'],
+  ] as const)('%s では出さない', async (_name, android, via) => {
+    if (android) win.Android = android
+    transport.value = via
+    const wrapper = await mountStatus()
+    expect(wrapper.find(SEARCH).exists()).toBe(false)
     wrapper.unmount()
   })
 })
