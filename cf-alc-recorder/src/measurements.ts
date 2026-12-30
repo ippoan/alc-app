@@ -240,6 +240,33 @@ export interface CrashEmailEnv {
   NOTIFY_EMAIL_TO?: string;
 }
 
+/** 本文だけのメールをシステム管理者へ送る。送れたかを返す (binding / 宛先が無い環境と送信の失敗は false。投げない) */
+export async function sendTextEmail(
+  env: CrashEmailEnv,
+  subject: string,
+  body: string,
+  senderName = "ALC 見張り",
+): Promise<boolean> {
+  const binding = env.CRASH_EMAIL;
+  const from = env.NOTIFY_EMAIL_FROM;
+  const to = env.NOTIFY_EMAIL_TO;
+  if (!binding || !from || !to) return false;
+  try {
+    const { EmailMessage } = await import("cloudflare:email");
+    const { createMimeMessage } = await import("mimetext");
+    const msg = createMimeMessage();
+    msg.setSender({ name: senderName, addr: from });
+    msg.setRecipient(to);
+    msg.setSubject(subject);
+    msg.addMessage({ contentType: "text/plain", data: body });
+    await binding.send(new EmailMessage(from, to, msg.asRaw()));
+    return true;
+  } catch (e) {
+    console.log("[email] send failed", e);
+    return false;
+  }
+}
+
 /**
  * crash_log をメール通知する (best-effort、security-notification-app と同じ
  * Email Routing send_email binding + mimetext 方式)。
@@ -254,40 +281,24 @@ export async function notifyCrashByEmail(
   deviceId: string,
   item: ParsedMeasurement,
 ): Promise<void> {
-  const binding = env.CRASH_EMAIL;
-  const from = env.NOTIFY_EMAIL_FROM;
-  const to = env.NOTIFY_EMAIL_TO;
-  if (!binding || !from || !to) return;
-  try {
-    const p = item.payload;
-    const str = (v: unknown): string => (typeof v === "string" ? v : "?");
-    const reason = str(p.reset_reason);
-    const body = [
-      `CoreS3 が異常リセットから復帰しました (crash_log)。`,
-      ``,
-      `reset_reason: ${reason} (code=${typeof p.reset_code === "number" ? p.reset_code : "?"})`,
-      `device_id:    ${deviceId}`,
-      `tenant_id:    ${tenantId}`,
-      `seq:          ${item.seq}`,
-      `firmware:     ${str(p.version)} (${str(p.slot)})`,
-      `R2 object:    alc-crash-logs/${crashLogKey(tenantId, deviceId, item.seq)}`,
-      ``,
-      `--- panic 前ログ (末尾) ---`,
-      typeof p.log === "string" && p.log ? p.log : "(ログなし — RAM 未保持の可能性)",
-    ].join("\n");
-
-    const { EmailMessage } = await import("cloudflare:email");
-    const { createMimeMessage } = await import("mimetext");
-    const msg = createMimeMessage();
-    msg.setSender({ name: "ALC Crash Notifier", addr: from });
-    msg.setRecipient(to);
-    msg.setSubject(`[alc] CoreS3 crash: ${reason} (${deviceId})`);
-    msg.addMessage({ contentType: "text/plain", data: body });
-    await binding.send(new EmailMessage(from, to, msg.asRaw()));
-    console.log(`[crash_log] email sent device=${deviceId} reason=${reason}`);
-  } catch (e) {
-    console.log(`[crash_log] email notify failed tenant=${tenantId} device=${deviceId}`, e);
-  }
+  const p = item.payload;
+  const str = (v: unknown): string => (typeof v === "string" ? v : "?");
+  const reason = str(p.reset_reason);
+  const body = [
+    `CoreS3 が異常リセットから復帰しました (crash_log)。`,
+    ``,
+    `reset_reason: ${reason} (code=${typeof p.reset_code === "number" ? p.reset_code : "?"})`,
+    `device_id:    ${deviceId}`,
+    `tenant_id:    ${tenantId}`,
+    `seq:          ${item.seq}`,
+    `firmware:     ${str(p.version)} (${str(p.slot)})`,
+    `R2 object:    alc-crash-logs/${crashLogKey(tenantId, deviceId, item.seq)}`,
+    ``,
+    `--- panic 前ログ (末尾) ---`,
+    typeof p.log === "string" && p.log ? p.log : "(ログなし — RAM 未保持の可能性)",
+  ].join("\n");
+  const sent = await sendTextEmail(env, `[alc] CoreS3 crash: ${reason} (${deviceId})`, body, "ALC Crash Notifier");
+  if (sent) console.log(`[crash_log] email sent device=${deviceId} reason=${reason}`);
 }
 
 /**

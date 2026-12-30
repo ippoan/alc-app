@@ -62,7 +62,8 @@
  *      認証で、呼び手は alc-app の server route など Worker 間に限られる)
  *
  * cron (`*` / prod のみ、Refs #121): CoreS3 電源/バッテリー状態を 30 分おきに
- * 定期取得し R2 (`BATTERY_HISTORY`) へ保存する (battery-snapshot.ts)。
+ * 定期取得し R2 (`BATTERY_HISTORY`) へ保存する (battery-snapshot.ts)。同じ cron で点呼の席の PC が
+ * 生きているかを見て、落ちた・戻ったときにメールする (seat-watch.ts)。
  */
 import {
   bearerToken,
@@ -94,6 +95,7 @@ import {
   type ParsedMeasurement,
 } from "./measurements";
 import { runBatterySnapshotCron } from "./battery-snapshot";
+import { runSeatWatchCron } from "./seat-watch";
 import {
   DEVICE_LOG_ROLES,
   deviceLogCorsHeaders,
@@ -863,6 +865,8 @@ export default {
    * (server_error を返す先が無い cron なので log のみ)。
    */
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    // 点呼の席の見張り (seat-watch.ts)。バッテリーの取得とは独立に走らせる
+    ctx.waitUntil(runSeatWatchCron(env));
     ctx.waitUntil(
       (async () => {
         const sharedSecret = await resolveSecret(env.INTERNAL_SHARED_SECRET);
