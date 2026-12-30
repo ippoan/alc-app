@@ -26,6 +26,7 @@ const printSend = vi.hoisted(() => ({ attempt: vi.fn() }))
 vi.mock('~/utils/print-send', () => ({ attemptPrintDoc: printSend.attempt }))
 const ext = vi.hoisted(() => ({ ask: vi.fn() }))
 vi.mock('~/utils/alc-cam-extension', () => ({ askExtension: ext.ask }))
+const winLog = { run: vi.fn() }
 const db = vi.hoisted(() => ({ load: vi.fn(), remove: vi.fn(async (_employeeId: string) => {}) }))
 vi.mock('~/utils/vein-db', () => ({ loadVeinModuleEntries: db.load, deleteVeinModuleEntry: db.remove }))
 const add = vi.hoisted(() => ({ fn: vi.fn() }))
@@ -498,6 +499,7 @@ describe('respondToKioskCommand', () => {
     pageUpdate: vi.fn((_dry: boolean): AppUpdateApplyNowResult => 'no_update'),
     checkUpdate: vi.fn(async () => false),
     reload: vi.fn(),
+    windowsLog: winLog.run,
     ...over,
   })
 
@@ -910,6 +912,40 @@ describe('respondToKioskCommand', () => {
       expect(d.report).toHaveBeenCalledWith('c1', { done: true, ok: false, op: 'seat_manager_logout', error: 'device_busy' })
       expect(localStorage.getItem(KEY)).toBe(EMP)
       localStorage.removeItem(KEY)
+    })
+  })
+
+  describe('★ windows_log (管理者の「Windows のログを取る」) は本番の端末でも端末設定がオフでも受ける (Refs ippoan/alc-app#1324)', () => {
+    const PROD_JWT = jwt({ sub: 'alarm:0123456789abcdef' })
+    const OWN = 'alarm-0123456789abcdef'
+    const args = { from_ms: 1, to_ms: 2 }
+    const log = (deviceId: string) => ({ ...frame(deviceId, 'windows_log'), args })
+
+    beforeEach(() => {
+      resetReloadContext()
+      winLog.run.mockReset()
+    })
+
+    it('★ 自分宛てなら実行して結果をそのまま返す。返事まで画面の載せ替えを止める', async () => {
+      const reply = { done: true, ok: true, result: { count: 3, truncated: false } }
+      let blocked = 0
+      winLog.run.mockImplementationOnce(async () => {
+        blocked = readReloadContext().blocked
+        return reply
+      })
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(log(OWN), d)
+      expect(winLog.run).toHaveBeenCalledWith({ id: 'c1', device_id: OWN, op: 'windows_log', args })
+      expect(d.report).toHaveBeenCalledWith('c1', reply)
+      expect(blocked).toBe(1)
+    })
+
+    it('全端末宛て (*)・他の端末宛ては黙って捨てる', async () => {
+      const d = deps({ jwt: vi.fn(async () => PROD_JWT) })
+      await respondToKioskCommand(log('*'), d)
+      await respondToKioskCommand(log('alarm-ffffffffffffffff'), d)
+      expect(d.report).not.toHaveBeenCalled()
+      expect(winLog.run).not.toHaveBeenCalled()
     })
   })
 

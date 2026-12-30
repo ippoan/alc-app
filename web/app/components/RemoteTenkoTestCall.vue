@@ -14,12 +14,14 @@
  *   直した受け画面を試す前に、相手の席へ行かずに更新できる
  * - 「相手の運行管理者をログアウト」で、宛先の席の点呼受付の「いまの運行管理者」を未登録に戻す (席の「変更」と同じ)
  * - 席を選ぶと、その席の点呼受付の「いまの運行管理者」を席に聞いて出す (ログアウトの後にも聞き直す)
+ * - 「Windows のログを取る」で、宛先の席の PC の Windows のログを報告メールで受け取る (`utils/windows-log`)
  */
 import type { TenkoOffice } from '~/types'
 import { getTenkoOffices, listCamHostKeys } from '~/utils/api'
 import { kioskDeviceIdFromSub } from '~/utils/kiosk-remote'
 import { runPageUpdate } from '~/utils/page-update'
 import { readSeatManager, runSeatManagerLogout } from '~/utils/seat-manager-logout'
+import { requestWindowsLogText } from '~/utils/windows-log'
 import { createTestCallStream, seatTestRoomId, type TestCallKind, type TestCallSeat } from '~/utils/test-call-stream'
 
 const config = useRuntimeConfig()
@@ -67,9 +69,26 @@ async function logoutSeat() {
   }
   loggingOut.value = false
 }
+/** 「Windows のログを取る」の期間 (いつまで = 日本時間の日時。空なら今・そこから前の時間数)・問い合わせ中か・結果の文言 */
+const windowsLogUntil = ref('')
+const windowsLogHours = ref(24)
+const windowsLogLoading = ref(false)
+const windowsLogMessage = ref<string | null>(null)
+
+async function takeWindowsLog() {
+  windowsLogLoading.value = true
+  windowsLogMessage.value = '相手の席に頼んでいます…'
+  const target = seatId.value
+  const message = await requestWindowsLogText(target, windowsLogUntil.value, windowsLogHours.value)
+  // 待つ間に別の席を選んでいたら、その席の結果に見えないように出さない
+  if (seatId.value === target) windowsLogMessage.value = message
+  windowsLogLoading.value = false
+}
+
 // 別の席を選んだら、前の席の結果を残さない
 watch(seatId, () => {
   logoutMessage.value = null
+  windowsLogMessage.value = null
   void loadSeatManager()
 })
 
@@ -293,6 +312,32 @@ onUnmounted(stop)
         相手の画面を更新
       </button>
       <span v-if="pageUpdateMessage" class="text-sm text-gray-600" data-testid="test-call-page-update-message">{{ pageUpdateMessage }}</span>
+    </div>
+
+    <div v-if="!deskSelected" class="space-y-2 text-sm text-gray-700" data-testid="test-call-windows-log">
+      <p class="text-gray-500">相手の席の PC の Windows のログ (USB・電源・ネットワークなど) を、報告メールで受け取ります。</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="flex items-center gap-1">
+          いつまで (空なら今)
+          <input v-model="windowsLogUntil" type="datetime-local" class="rounded-lg border border-gray-300 px-2 py-1" data-testid="test-call-windows-log-until">
+        </label>
+        <label class="flex items-center gap-1">
+          そこから前の
+          <select v-model="windowsLogHours" class="rounded-lg border border-gray-300 px-2 py-1" data-testid="test-call-windows-log-hours">
+            <option :value="24">24 時間</option>
+            <option :value="48">48 時間</option>
+          </select>
+        </label>
+        <button
+          class="px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-50"
+          :disabled="!seatId || windowsLogLoading"
+          data-testid="test-call-windows-log-take"
+          @click="takeWindowsLog"
+        >
+          Windows のログを取る
+        </button>
+        <span v-if="windowsLogMessage" class="text-gray-600" data-testid="test-call-windows-log-message">{{ windowsLogMessage }}</span>
+      </div>
     </div>
 
     <div v-if="error" class="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800" data-testid="test-call-error">

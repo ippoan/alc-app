@@ -87,7 +87,8 @@ export function bugReportForm(input: BugReportInput): FormData {
   return f
 }
 
-export type BugReportResult = { ok: true } | { ok: false, reason: string }
+/** 結果。`mailed` は recorder が返したときだけ載る (`false` = 記録は残ったがメールは送れなかった) */
+export type BugReportResult = { ok: true, mailed?: boolean } | { ok: false, reason: string }
 
 const REASONS: Record<string, string> = {
   rate_limited: '続けて送りすぎです。1 分ほど待ってください',
@@ -106,9 +107,9 @@ export async function sendBugReport(recorderUrl: string, token: string | null, i
       headers,
       body: bugReportForm(input),
     })
-    if (res.ok) return { ok: true }
-    const body = (await res.json().catch(() => ({}))) as { error?: unknown }
-    const code = typeof body.error === 'string' ? body.error : `HTTP ${res.status}`
+    const body = (await res.json().catch(() => null)) as { error?: unknown, mailed?: unknown } | null
+    if (res.ok) return { ok: true, ...(typeof body?.mailed === 'boolean' ? { mailed: body.mailed } : {}) }
+    const code = typeof body?.error === 'string' ? body.error : `HTTP ${res.status}`
     return { ok: false, reason: REASONS[code] ?? code }
   }
   catch (e) {

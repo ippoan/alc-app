@@ -1,0 +1,141 @@
+/**
+ * 離れた席の PC の Windows のログを、システム管理者がボタンで取り、報告メールで受け取る (Refs ippoan/alc-app#1324)。
+ *
+ * - 席の側: 遠隔の命令 (`utils/kiosk-remote`) が {@link runWindowsLog} を呼ぶ。拠点カメラ拡張 (alc-cam 0.5.33〜) に
+ *   期間だけを渡して読ませ、テキストにして報告メールに付ける。画面には何も出さない
+ * - 管理者の側: {@link requestWindowsLogText} が命令を出し、結果を文言で返す (「テスト着信・席のログアウト」のタブ)
+ *
+ * ★ ログの中身は返事に載せない (返事は 64 KB まで、ログは 700 KB まで)。返すのは件数と、途中で切れたかだけ
+ * ★ 読む送り元 (USB・電源・ネットワーク等) は拡張が決める。範囲を広げる引数は作らない
+ */
+import { requestWindowsLog, type VeinStudyCheckReply } from '~/utils/api'
+import { askExtension, knownExtensionVersion } from '~/utils/alc-cam-extension'
+import { bugReportPage, bugReportToken, sendBugReport } from '~/utils/bug-report'
+import { formatJst, jstInputToIso } from '~/utils/cam-clips'
+import { awaitKioskReply } from '~/utils/kiosk-reply'
+
+/** 拡張の返事を待つ上限 (拡張が host を待つ上限 20 秒より少し長く) */
+export const WINDOWS_LOG_EXTENSION_TIMEOUT_MS = 25_000
+
+/** 管理者の画面が返事を待つ間隔と回数 (合わせて 90 秒。拡張の待ちとメールの送信より長く) */
+export const WINDOWS_LOG_POLL_MS = 2_000
+export const WINDOWS_LOG_POLL_MAX = 45
+
+/** Windows のログの 1 件 (拡張の `windows_log_read` の返事) */
+export interface WindowsLogEvent {
+  at_ms: number
+  provider: string
+  event_id: number
+  level: number
+  message: string
+}
+
+/** Windows の level の値 → 表示 */
+const LEVELS: Record<number, string> = { 0: '指定なし', 1: '重大', 2: 'エラー', 3: '警告', 4: '情報' }
+
+/** ミリ秒 → 日本時間の `YYYY-MM-DD HH:mm:ss`。時刻として読めなければ「—」 */
+function jst(ms: number): string {
+  const d = new Date(ms)
+  return formatJst(Number.isNaN(d.getTime()) ? null : d.toISOString())
+}
+
+const oneLine = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').trim()
+
+/** 1 件 = 1 行 (日本時間の時刻・送り元・番号・レベル・文をタブで区切る。文の改行は空白にする) */
+export function windowsLogText(events: WindowsLogEvent[]): string {
+  return events
+    .map(e => [jst(e.at_ms), oneLine(e.provider), e.event_id, LEVELS[e.level] ?? e.level, oneLine(e.message)].join('\t'))
+    .join('\n')
+}
+
+/** 席の返事 (この 2 つの形だけ)。`error` は決まった印 ({@link windowsLogReplyText}) か、拡張・送信の失敗の文 */
+export type WindowsLogReply =
+  | { done: true, ok: true, result: { count: number, truncated: boolean } }
+  | { done: true, ok: false, error: string }
+
+const fail = (error: string): WindowsLogReply => ({ done: true, ok: false, error })
+
+/** 席の側: ログを読んで報告メールで送り、返事の中身を返す。投げない */
+export async function runWindowsLog(cmd: { id: string, device_id: string, args: Record<string, unknown> }): Promise<WindowsLogReply> {
+  const { from_ms: fromMs, to_ms: toMs } = cmd.args
+  if (!Number.isInteger(fromMs) || !Number.isInteger(toMs)) return fail('bad_args')
+  try {
+    const reply = await readAndMail(cmd, fromMs as number, toMs as number)
+    console.log(`[kiosk-remote] Windows のログ id=${cmd.id} ${reply.ok ? `count=${reply.result.count} truncated=${reply.result.truncated}` : `error=${reply.error}`}`)
+    return reply
+  }
+  catch (e) {
+    return fail(e instanceof Error ? e.message : String(e))
+  }
+}
+
+async function readAndMail(cmd: { id: string, device_id: string }, fromMs: number, toMs: number): Promise<WindowsLogReply> {
+  const sent = await askExtension({ type: 'windows_log_read', from_ms: fromMs, to_ms: toMs }, WINDOWS_LOG_EXTENSION_TIMEOUT_MS)
+  // 拡張が無い (absent)・返事が無い (timeout)
+  if (sent.kind !== 'reply') return fail(sent.kind)
+  const r = sent.reply as { ok?: unknown, events?: unknown, truncated?: unknown, error?: unknown } | null
+  // 古い拡張は `unknown`。それ以外 (host が古いときも) は拡張の文をそのまま返す
+  if (r?.ok !== true || !Array.isArray(r.events)) return fail(typeof r?.error === 'string' && r.error ? r.error : '拡張の返事を読めませんでした')
+  const events = r.events as WindowsLogEvent[]
+  const truncated = r.truncated === true
+  const mail = await sendBugReport(String(useRuntimeConfig().public.recorderUrl), await bugReportToken('mail'), {
+    channel: 'mail',
+    text: [
+      '遠隔で取った Windows のログです',
+      `期間: ${jst(fromMs)} 〜 ${jst(toMs)} (日本時間)`,
+      `件数: ${events.length} 件`,
+      ...(events.length ? [] : ['USB の行が無くても、USB が止まっていないとは言えません']),
+      `途中で切れたか: ${truncated ? 'はい (古い方が入っていません)' : 'いいえ'}`,
+      `拡張の版: ${knownExtensionVersion() ?? '不明'}`,
+      `端末: ${cmd.device_id}`,
+      `命令: ${cmd.id}`,
+    ].join('\n'),
+    // ログイン中の席ではその人の鍵で送られ、端末が分からない。名乗りは固定し、端末は本文に書く
+    reporter: '遠隔操作',
+    images: [],
+    // 空のファイルは受け取り側が断るので、0 件なら付けない
+    files: events.length ? [new File([windowsLogText(events)], `windows-log-${jst(toMs).slice(0, 10)}.txt`, { type: 'text/plain' })] : [],
+    ...bugReportPage(),
+  })
+  if (!mail.ok) return fail(`報告メールを送れませんでした: ${mail.reason}`)
+  if (mail.mailed === false) return fail('not_mailed')
+  return { done: true, ok: true, result: { count: events.length, truncated } }
+}
+
+/** 管理者の側: 席の返事を文言に直す */
+export function windowsLogReplyText(payload: NonNullable<VeinStudyCheckReply['payload']>): string {
+  if (payload.ok) {
+    const { count, truncated } = payload.result as unknown as { count: number, truncated: boolean }
+    return `報告メールで送りました (${count} 件)${truncated ? '。古い方が入っていません。期間を短くしてください' : ''}`
+  }
+  switch (payload.error) {
+    // この命令を知らない古い画面
+    case 'not_accepted': return `相手の席の画面が古いため、取れません (画面 ${payload.app_version ?? '不明'})。「相手の画面を更新」を先に押してください`
+    case 'absent': return '相手の席の PC に、拠点カメラの拡張が見つかりません'
+    case 'timeout': return '相手の席の拡張から返事がありません。少し待ってからもう一度押してください'
+    case 'unknown': return '相手の席の拡張が古いため、取れません。拡張を更新してください'
+    case 'not_mailed': return '記録は保存しましたが、メールは送れませんでした'
+    default: return `取れませんでした (${payload.error ?? '理由不明'})`
+  }
+}
+
+/**
+ * 管理者の側: 1 台の席へ命令を出し、結果を文言で返す。投げない。
+ * `until` は「いつまで」の入力 (`datetime-local` の値を日本時間として読む。空なら今)、`hours` はそこから前の幅
+ */
+export async function requestWindowsLogText(deviceId: string, until: string, hours: number): Promise<string> {
+  const iso = until ? jstInputToIso(until) : new Date().toISOString()
+  if (!iso) return '「いつまで」の日時を入れ直してください'
+  const toMs = Date.parse(iso)
+  try {
+    const { id } = await requestWindowsLog(deviceId, toMs - hours * 60 * 60 * 1000, toMs)
+    const payload = await awaitKioskReply(id, WINDOWS_LOG_POLL_MS, WINDOWS_LOG_POLL_MAX)
+    return payload
+      ? windowsLogReplyText(payload)
+      : '相手の席から返事がありません。相手の画面が開いていないか、指静脈の機械がつながっていません。メールが届いていないかも確かめてください'
+  }
+  catch (e) {
+    if ((e as { status?: number } | null)?.status === 404) return '相手の席につながりません'
+    return e instanceof Error ? e.message : '取れませんでした'
+  }
+}

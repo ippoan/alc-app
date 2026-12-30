@@ -26,6 +26,8 @@
  *   拠点カメラ拡張へ送るだけ (画面には何も出さない・確認も求めない)。結果は段・宛先・理由で返す
  * ★ `printer_info` (管理者の「機種を調べる」。Refs ippoan/alc-app#1191) も同じ扱い (自分 1 台宛てだけ)。宛先は命令から運ばず、
  *   この端末の保存済みのプリンターを拠点カメラ拡張に問い合わせ、機種名と受ける形式を返すだけ
+ * ★ `windows_log` (管理者の「Windows のログを取る」。Refs ippoan/alc-app#1324) も同じ扱い (自分 1 台宛てだけ)。この PC の Windows のログを
+ *   拠点カメラ拡張に読ませて報告メールで送るだけ (画面には何も出さない・点呼や通話の途中でも受ける)。返事は件数だけ
  * ★ `log_upload` (溜めた行を今すぐ上げる) も、自分 1 台宛てなら本番の端末でも受ける。中身は 10 分ごとに自動で上げている
  *   ものと同じ (生体の中身は `redactVeinLine` で伏せてある)。`*` 宛ては今までどおり開発用の端末だけ
  * ★ `legacy_alc_read` (旧アルコール検知機の記録を読む。Refs ippoan/alc-app#1114) は、**フォルダを設定した運行管理者席だけ**が
@@ -50,6 +52,8 @@ import { holdReloadWhile, isForceReloadRefused, useKioskScreen } from '~/composa
 import type { AppUpdateApplyNowResult } from '~/utils/app-update-gate'
 import { LEGACY_ALC_READ_OP } from '~/utils/legacy-alc'
 import { logoutSeatManager, storedSeatManagerId } from '~/utils/seat-manager-logout'
+// 型だけ。実物を import すると、報告メールの鍵 (useShareKeyResponder) から端末の鍵 (useDeviceToken) へ戻る import の輪ができる
+import type { runWindowsLog } from '~/utils/windows-log'
 import { isOwnLegacyAlcRequest } from '~/utils/legacy-alc-request'
 import { answerLegacyAlcRead, hasLegacyAlcDir, type LegacyAlcDirs } from '~/utils/legacy-alc-source'
 
@@ -83,8 +87,11 @@ export const KIOSK_SEAT_MANAGER_LOGOUT_OP = 'seat_manager_logout'
 /** 本番の端末でも (端末設定に関係なく) 受ける、点呼受付の席の運行管理者 (社員の id) を返す op */
 export const KIOSK_SEAT_MANAGER_INFO_OP = 'seat_manager_info'
 
+/** 本番の端末でも (端末設定に関係なく) 受ける、この PC の Windows のログを報告メールで送る op (Refs ippoan/alc-app#1324) */
+export const KIOSK_WINDOWS_LOG_OP = 'windows_log'
+
 /** システム管理者の画面から本番の端末へ送る op (自分 1 台宛てなら端末設定・開発用の鍵に関係なく受ける) */
-const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_PRUNE_OP, KIOSK_PAGE_UPDATE_OP, KIOSK_PRINT_DOC_OP, KIOSK_PRINTER_INFO_OP, KIOSK_SEAT_MANAGER_LOGOUT_OP, KIOSK_SEAT_MANAGER_INFO_OP, KIOSK_PAGE_RELOAD_OP])
+const ADMIN_SLOT_OPS: ReadonlySet<string> = new Set([KIOSK_STUDY_CHECK_OP, KIOSK_RELEARN_RESET_OP, KIOSK_STUDY_PRUNE_OP, KIOSK_PAGE_UPDATE_OP, KIOSK_PRINT_DOC_OP, KIOSK_PRINTER_INFO_OP, KIOSK_SEAT_MANAGER_LOGOUT_OP, KIOSK_SEAT_MANAGER_INFO_OP, KIOSK_PAGE_RELOAD_OP, KIOSK_WINDOWS_LOG_OP])
 
 /** 拡張の `printer_info` の返事を待つ上限 (拡張がプリンターへ問い合わせる上限 15 秒より少し長く) */
 export const PRINTER_INFO_TIMEOUT_MS = 20_000
@@ -515,7 +522,7 @@ function resultError(result: unknown): string {
  * 形が外れた命令・自分宛てでない命令・端末の token が無いときは何もしない。自分宛てでも端末設定がオフ・開発用の鍵でない
  * (本番の端末に来た開発用の命令・知らない op) ときは実行せず `{error: 'not_accepted', app_version}` で断る (`*` 宛ては黙って捨てる)。
  * 返事の失敗は握る。
- * ただし `vein_study_check` と `vein_relearn_reset` と `vein_study_prune` と `page_update` と `print_doc` と `seat_manager_logout` と `seat_manager_info` と `page_reload` と `log_upload` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
+ * ただし `vein_study_check` と `vein_relearn_reset` と `vein_study_prune` と `page_update` と `print_doc` と `seat_manager_logout` と `seat_manager_info` と `page_reload` と `windows_log` と `log_upload` だけは端末設定と開発用の鍵の判定を飛ばし、**自分 1 台宛て**なら受ける (Refs ippoan/alc-app#813)。
  * 実行してから返事を送り終えるまで (断るときも返事を送り終えるまで)、新しい版への載せ替えを止める (`holdReloadWhile`)。
  * `page_update` だけは、その止める前に gate で判定する (自分の止めを数えないため): 新しい版が waiting でなければ
  * その場で見に行って (`checkUpdate`) 判定し直し、それでも無ければ `{ok: false, error: 'no_update'}`、いま入れ替えると失うものがあれば `{ok: false, error: 'device_busy'}`、
@@ -539,6 +546,8 @@ export async function respondToKioskCommand(data: unknown, deps: {
   pageUpdate: (dry: boolean) => AppUpdateApplyNowResult
   /** 新しい版をその場で見に行き、waiting になるのを待つ (`$appUpdate.checkForUpdate`)。`page_update` で新しい版がまだ無いときに使う */
   checkUpdate: () => Promise<boolean>
+  /** この PC の Windows のログを報告メールで送る (`utils/windows-log` の `runWindowsLog`)。`windows_log` で使う */
+  windowsLog: typeof runWindowsLog
   /** 画面を F5 と同じく開き直す (`$appUpdate.reloadNow`)。`page_reload` で使う */
   reload: () => void
   /** この PC の旧アルコール検知機のフォルダ (未設定は空)。運行管理者席だけが渡す */
@@ -647,6 +656,10 @@ export async function respondToKioskCommand(data: unknown, deps: {
   }
   if (cmd.op === KIOSK_PRINTER_INFO_OP) {
     await reply(() => runPrinterInfo(cmd))
+    return
+  }
+  if (cmd.op === KIOSK_WINDOWS_LOG_OP) {
+    await reply(async () => ({ ...await deps.windowsLog(cmd) }))
     return
   }
   await reply(() => runKioskCommand(cmd, {

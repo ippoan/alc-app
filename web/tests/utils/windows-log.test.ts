@@ -1,0 +1,168 @@
+// 離れた席の PC の Windows のログを、報告メールで受け取る (Refs ippoan/alc-app#1324)
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  WINDOWS_LOG_EXTENSION_TIMEOUT_MS, WINDOWS_LOG_POLL_MAX, WINDOWS_LOG_POLL_MS, requestWindowsLogText, runWindowsLog, windowsLogReplyText, windowsLogText,
+} from '~/utils/windows-log'
+
+const api = vi.hoisted(() => ({ requestWindowsLog: vi.fn(), getVeinStudyCheck: vi.fn() }))
+vi.mock('~/utils/api', () => api)
+const ext = vi.hoisted(() => ({ askExtension: vi.fn(), knownExtensionVersion: vi.fn((): string | null => '0.5.33') }))
+vi.mock('~/utils/alc-cam-extension', () => ext)
+const report = vi.hoisted(() => ({ bugReportToken: vi.fn(async (_c: string): Promise<string | null> => 'tok'), sendBugReport: vi.fn() }))
+vi.mock('~/utils/bug-report', () => ({ ...report, bugReportPage: () => ({ path: '/', version: 'dev', userAgent: 'UA' }) }))
+
+const HOUR = 60 * 60 * 1000
+const TO = Date.parse('2026-01-02T00:30:00+09:00')
+const FROM = TO - 24 * HOUR
+const EVENT = { at_ms: TO - 1000, provider: 'Example-Provider', event_id: 41, level: 1, message: '一行目\r\n  二行目' }
+const cmd = (args: Record<string, unknown> = { from_ms: FROM, to_ms: TO }) => ({ id: 'cmd-1', device_id: 'alarm-0123456789abcdef', args })
+const reply = (r: unknown) => ext.askExtension.mockResolvedValueOnce({ kind: 'reply', reply: r })
+const sent = () => report.sendBugReport.mock.calls[0]![2] as { channel: string, text: string, reporter: string, images: Blob[], files: File[] }
+
+beforeEach(() => {
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  api.requestWindowsLog.mockReset().mockResolvedValue({ id: 'cmd-1' })
+  api.getVeinStudyCheck.mockReset()
+  ext.askExtension.mockReset()
+  report.sendBugReport.mockReset().mockResolvedValue({ ok: true, mailed: true })
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('windowsLogText', () => {
+  it('1 件 1 行 (日本時間・送り元・番号・レベル・文)。文の改行は空白、読めない値は落とさない', () => {
+    expect(windowsLogText([
+      EVENT,
+      { ...EVENT, level: 9, at_ms: Number.NaN, message: null as unknown as string },
+    ])).toBe([
+      '2026-01-02 00:29:59\tExample-Provider\t41\t重大\t一行目 二行目',
+      '—\tExample-Provider\t41\t9\t',
+    ].join('\n'))
+  })
+})
+
+describe('runWindowsLog (席の側)', () => {
+  it('★ 拡張に期間だけを渡し、テキストを付けて報告メールで送る。返事は件数と切れた印だけ', async () => {
+    reply({ ok: true, events: [EVENT], truncated: false })
+    expect(await runWindowsLog(cmd({ from_ms: FROM, to_ms: TO, provider: 'x' }))).toEqual({ done: true, ok: true, result: { count: 1, truncated: false } })
+    expect(ext.askExtension).toHaveBeenCalledWith({ type: 'windows_log_read', from_ms: FROM, to_ms: TO }, WINDOWS_LOG_EXTENSION_TIMEOUT_MS)
+    expect(report.bugReportToken).toHaveBeenCalledWith('mail')
+    const input = sent()
+    expect(input).toMatchObject({ channel: 'mail', reporter: '遠隔操作', images: [], path: '/' })
+    expect(input.text.split('\n')).toEqual([
+      '遠隔で取った Windows のログです',
+      '期間: 2026-01-01 00:30:00 〜 2026-01-02 00:30:00 (日本時間)',
+      '件数: 1 件',
+      '途中で切れたか: いいえ',
+      '拡張の版: 0.5.33',
+      '端末: alarm-0123456789abcdef',
+      '命令: cmd-1',
+    ])
+    expect(input.files.map(f => f.name)).toEqual(['windows-log-2026-01-02.txt'])
+    expect(await input.files[0]!.text()).toBe(windowsLogText([EVENT]))
+  })
+
+  it('★ 0 件でもメールを送り、USB の注意を添える (空のファイルは付けない)。切れた印・版が不明も書く', async () => {
+    ext.knownExtensionVersion.mockReturnValueOnce(null)
+    reply({ ok: true, events: [], truncated: true })
+    expect(await runWindowsLog(cmd())).toEqual({ done: true, ok: true, result: { count: 0, truncated: true } })
+    expect(sent().files).toEqual([])
+    expect(sent().text).toContain('件数: 0 件\nUSB の行が無くても、USB が止まっていないとは言えません')
+    expect(sent().text).toContain('途中で切れたか: はい (古い方が入っていません)')
+    expect(sent().text).toContain('拡張の版: 不明')
+  })
+
+  it('期間が整数でなければ bad_args (拡張に聞かない)', async () => {
+    for (const args of [{}, { from_ms: FROM }, { from_ms: '1', to_ms: TO }, { from_ms: 1.5, to_ms: TO }]) {
+      expect(await runWindowsLog(cmd(args))).toEqual({ done: true, ok: false, error: 'bad_args' })
+    }
+    expect(ext.askExtension).not.toHaveBeenCalled()
+  })
+
+  it('★ 拡張が無い・返事が無い・古い・そのほかの失敗は理由を返し、メールは送らない', async () => {
+    const error = async () => (await runWindowsLog(cmd()) as { error: string }).error
+    ext.askExtension.mockResolvedValueOnce({ kind: 'absent' })
+    expect(await error()).toBe('absent')
+    ext.askExtension.mockResolvedValueOnce({ kind: 'timeout' })
+    expect(await error()).toBe('timeout')
+    reply({ ok: false, error: 'unknown' })
+    expect(await error()).toBe('unknown')
+    reply({ ok: false, error: 'host を更新してください' })
+    expect(await error()).toBe('host を更新してください')
+    for (const odd of [null, { ok: true }, { ok: false, error: '' }]) {
+      reply(odd)
+      expect(await error()).toBe('拡張の返事を読めませんでした')
+    }
+    expect(report.sendBugReport).not.toHaveBeenCalled()
+  })
+
+  it('★ メールの失敗: 送れない理由・記録だけ残った (mailed: false)。mailed の無い応答は成功', async () => {
+    const run = async (r: unknown) => {
+      report.sendBugReport.mockResolvedValueOnce(r)
+      reply({ ok: true, events: [EVENT], truncated: false })
+      return runWindowsLog(cmd())
+    }
+    expect(await run({ ok: false, reason: 'offline' })).toEqual({ done: true, ok: false, error: '報告メールを送れませんでした: offline' })
+    expect(await run({ ok: true, mailed: false })).toEqual({ done: true, ok: false, error: 'not_mailed' })
+    expect(await run({ ok: true })).toMatchObject({ ok: true })
+  })
+
+  it('投げない', async () => {
+    ext.askExtension.mockRejectedValueOnce(new Error('boom'))
+    expect(await runWindowsLog(cmd())).toEqual({ done: true, ok: false, error: 'boom' })
+    ext.askExtension.mockRejectedValueOnce('raw')
+    expect(await runWindowsLog(cmd())).toEqual({ done: true, ok: false, error: 'raw' })
+  })
+})
+
+describe('windowsLogReplyText', () => {
+  it('返事を文言に直す', () => {
+    const text = (p: object) => windowsLogReplyText({ done: true, ...p } as never)
+    expect(text({ ok: true, result: { count: 3, truncated: false } })).toBe('報告メールで送りました (3 件)')
+    expect(text({ ok: true, result: { count: 500, truncated: true } })).toBe('報告メールで送りました (500 件)。古い方が入っていません。期間を短くしてください')
+    expect(text({ ok: false, error: 'not_accepted', app_version: 'v0.0.1' })).toBe('相手の席の画面が古いため、取れません (画面 v0.0.1)。「相手の画面を更新」を先に押してください')
+    expect(text({ ok: false, error: 'not_accepted' })).toContain('画面 不明')
+    expect(text({ ok: false, error: 'absent' })).toContain('見つかりません')
+    expect(text({ ok: false, error: 'timeout' })).toContain('返事がありません')
+    expect(text({ ok: false, error: 'unknown' })).toContain('拡張が古い')
+    expect(text({ ok: false, error: 'not_mailed' })).toBe('記録は保存しましたが、メールは送れませんでした')
+    expect(text({ ok: false, error: 'host を更新してください' })).toBe('取れませんでした (host を更新してください)')
+    expect(text({ ok: false })).toBe('取れませんでした (理由不明)')
+  })
+})
+
+describe('requestWindowsLogText (管理者の側)', () => {
+  it('★ 「いつまで」を日本時間で読み、そこから前の幅で命令を出して、返事を文言で返す', async () => {
+    vi.useFakeTimers()
+    api.getVeinStudyCheck.mockResolvedValue({ payload: { done: true, ok: true, result: { count: 2, truncated: false } } })
+    const p = requestWindowsLogText('alarm-x', '2026-01-02T00:30', 48)
+    await vi.advanceTimersByTimeAsync(WINDOWS_LOG_POLL_MS)
+    expect(await p).toBe('報告メールで送りました (2 件)')
+    expect(api.requestWindowsLog).toHaveBeenCalledWith('alarm-x', TO - 48 * HOUR, TO)
+  })
+
+  it('空なら今まで。返事が来なければ、その旨を返す', async () => {
+    vi.useFakeTimers({ now: TO })
+    api.getVeinStudyCheck.mockResolvedValue({ pending: true })
+    const p = requestWindowsLogText('alarm-x', '', 24)
+    await vi.advanceTimersByTimeAsync(WINDOWS_LOG_POLL_MS * WINDOWS_LOG_POLL_MAX)
+    expect(await p).toContain('メールが届いていないかも確かめてください')
+    expect(api.requestWindowsLog).toHaveBeenCalledWith('alarm-x', FROM, TO)
+  })
+
+  it('日時が読めなければ命令を出さない', async () => {
+    expect(await requestWindowsLogText('alarm-x', 'x', 24)).toBe('「いつまで」の日時を入れ直してください')
+    expect(api.requestWindowsLog).not.toHaveBeenCalled()
+  })
+
+  it('失敗は投げずに文言にする (席がつながっていなければ 404)', async () => {
+    api.requestWindowsLog.mockRejectedValueOnce(Object.assign(new Error('x'), { status: 404 }))
+    expect(await requestWindowsLogText('a', '', 24)).toBe('相手の席につながりません')
+    api.requestWindowsLog.mockRejectedValueOnce(new Error('ログインが必要です'))
+    expect(await requestWindowsLogText('a', '', 24)).toBe('ログインが必要です')
+    api.requestWindowsLog.mockRejectedValueOnce(null)
+    expect(await requestWindowsLogText('a', '', 24)).toBe('取れませんでした')
+  })
+})

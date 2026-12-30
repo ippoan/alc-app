@@ -118,8 +118,30 @@ export const SEAT_MANAGER_INFO_OP = 'seat_manager_info'
  */
 export const PAGE_RELOAD_OP = 'page_reload'
 
+/**
+ * 管理者の「Windows のログを取る」で運行管理者席へ送る命令 (Refs ippoan/alc-app#1324)。**この 1 種類に固定する**。席の PC の Windows の
+ * ログ (読む送り元は拠点カメラ拡張が決める) を報告メールで送らせるだけで、中身は返事に載らない
+ */
+export const WINDOWS_LOG_OP = 'windows_log'
+
+/** Windows のログを 1 回に取れる幅の上限 (拡張と同じ 48 時間) */
+const WINDOWS_LOG_MAX_SPAN_MS = 48 * 60 * 60 * 1000
+
+/** 命令の args を body から読んだ結果 */
+export type VeinCommandArgs = { ok: true, args: Record<string, unknown> } | { ok: false, message: string }
+
+/** `POST /api/vein-fleet/windows-log` の body の期間を読む (pure)。`from_ms`・`to_ms` は UTC のミリ秒の整数。ほかの値は運ばない */
+export function parseWindowsLogArgs(body: unknown): VeinCommandArgs {
+  const { from_ms: from, to_ms: to } = body as Record<string, unknown>
+  if (typeof from !== 'number' || typeof to !== 'number' || !Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from >= to) {
+    return { ok: false, message: '期間を指定してください' }
+  }
+  if (to - from > WINDOWS_LOG_MAX_SPAN_MS) return { ok: false, message: '期間は 48 時間までです' }
+  return { ok: true, args: { from_ms: from, to_ms: to } }
+}
+
 /** 管理者の命令の op (body から op を読まないため、route ごとにどれかを固定で渡す) */
-type VeinFleetAdminOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP | typeof VEIN_STUDY_PRUNE_OP | typeof VEIN_PAGE_UPDATE_OP | typeof PRINTER_INFO_OP | typeof SEAT_MANAGER_LOGOUT_OP | typeof SEAT_MANAGER_INFO_OP | typeof PAGE_RELOAD_OP
+type VeinFleetAdminOp = typeof VEIN_STUDY_CHECK_OP | typeof VEIN_RELEARN_RESET_OP | typeof VEIN_STUDY_PRUNE_OP | typeof VEIN_PAGE_UPDATE_OP | typeof PRINTER_INFO_OP | typeof SEAT_MANAGER_LOGOUT_OP | typeof SEAT_MANAGER_INFO_OP | typeof PAGE_RELOAD_OP | typeof WINDOWS_LOG_OP
 
 /** recorder `POST /tenants/:t/kiosk-command` への forward request (`{device_id, op, args}`)。プリンターの「機種を調べる」も使う */
 export function buildVeinAdminCommandForward(op: VeinFleetAdminOp, input: {
