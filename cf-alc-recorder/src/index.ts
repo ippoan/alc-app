@@ -96,6 +96,7 @@ import {
 } from "./measurements";
 import { runBatterySnapshotCron } from "./battery-snapshot";
 import { runSeatWatchCron } from "./seat-watch";
+import { notifyReboots } from "./reboot-notify";
 import {
   DEVICE_LOG_ROLES,
   deviceLogCorsHeaders,
@@ -412,6 +413,7 @@ async function handleDeviceLogPost(request: Request, env: Env, url: URL, ctx?: E
   }
   const parsed = parseDeviceLogBody(raw);
   if (!parsed.ok) return json({ error: parsed.error }, 400);
+  const receivedAt = Date.now();
   try {
     const key = await storeDeviceLog(
       env.CRASH_LOGS,
@@ -419,8 +421,12 @@ async function handleDeviceLogPost(request: Request, env: Env, url: URL, ctx?: E
       result.sub,
       isDevIntrospect(result),
       parsed.body,
-      Date.now(),
+      receivedAt,
     );
+    // 機械が自分で再起動した記録があればメールする (開発用の端末は知らせない。Refs ippoan/alc-app#1324)
+    if (parsed.body.source === "vein-station" && !isDevIntrospect(result)) {
+      await scheduleNotify(ctx, notifyReboots(env, result.tenant_id, result.sub, parsed.body.text, receivedAt));
+    }
     // 画面下の「ログ送信」で上げた分だけ知らせる (10 分ごと・出来事・遠隔の指示の分は知らせない)
     if (parsed.body.reason === DEVICE_LOG_BUTTON_REASON) {
       await scheduleNotify(

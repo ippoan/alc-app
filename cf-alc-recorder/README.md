@@ -93,6 +93,15 @@ npx wrangler r2 bucket lifecycle add alc-battery-history --expire-days 7
 { "seats": [{ "tenant_id": "<uuid>", "device_id": "alarm-<指紋>", "label": "<メールに出す名前>" }] }
 ```
 
+## 指静脈の機械の自動再起動のメール
+
+`POST /device-log` (source `vein-station`) の本文に `EVT BOOT_REPORT seq=<n> reset=<name> cause=<cause>` があり、機械が
+自分の判断で再起動したか異常で落ちていれば、`NOTIFY_EMAIL_TO` へメールする (`src/reboot-notify.ts`)。電源の入れ直し・
+更新・操作による再起動と、開発用の端末は知らせない。画面は約 10 分ごとに上げるので、届くまでそのぶん遅れる。
+
+同じ起動で 2 通送らないよう、見終えた番号を R2 の `alc-crash-logs/reboot-notify/<tenant>/<device>.json` に持つ。端末の
+名前は、上の席の見張りの設定に在れば `label` を使う。
+
 ## 開発
 
 ```sh
