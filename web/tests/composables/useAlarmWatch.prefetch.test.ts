@@ -22,10 +22,19 @@ mockNuxtImport('useVeinSerial', () => () => ({
   isConnected: readonly(veinConnected),
   connect: async () => false,
   request: vi.fn(),
+  isSilent: () => false,
+  hasPendingRequest: () => false,
   alarm: { start: () => {}, stop: () => {} },
 }))
 
-mockNuxtImport('useActiveRooms', () => () => ({ start: () => {}, stop: () => {} }))
+mockNuxtImport('useActiveRooms', () => () => ({
+  start: () => {},
+  stop: () => {},
+  isWatching: ref(true),
+  joinedRoomId: ref(null),
+  callingRooms: ref([]),
+}))
+vi.mock('~/utils/chime', () => ({ playWarning: vi.fn() }))
 
 const enabled = ref<boolean | null>(true)
 mockNuxtImport('useAlarmDeviceSetting', () => () => ({
@@ -41,6 +50,7 @@ mockNuxtImport('useManagerDeviceToken', () => () => ({
   prefetchManagerJwt,
   setDisconnectDeadline: vi.fn(),
   clearDisconnectDeadline: vi.fn(),
+  isKeyLapsed: () => false,
 }))
 
 let useAlarmWatch: typeof import('~/composables/useAlarmWatch').useAlarmWatch

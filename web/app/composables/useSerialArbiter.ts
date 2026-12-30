@@ -110,6 +110,11 @@ const PROBE_TIMEOUT = 8000
 const PASS_OVER_COOLDOWN = 60000
 /** これが '1' の端末だけ候補ごとの `[SERIAL]` ログを出す */
 const DEBUG_KEY = 'alc_debug_serial'
+/**
+ * 手放すポートの後始末 (`reader.cancel` → `close`) を待つ上限。応答しなくなった機体のポートでは
+ * どちらも終わらないことがあり、待ち続けると利用側が「切れた」と知らないままになる (Refs ippoan/alc-app#1324)
+ */
+const CLOSE_TIMEOUT = 3000
 
 /** page load からの経過 ms (診断ログ用。再接続に何秒かかったかを読むため) */
 export function msSinceLoad(): number {
@@ -477,13 +482,25 @@ export function useSerialArbiter() {
     sessions.delete(s)
     log(`close ${owner ? `port of ${owner.name}` : 'probed port'}: ${reason}`)
     try { s.writer.releaseLock() } catch {}
-    try { await s.reader.cancel() } catch {}
-    try { s.reader.releaseLock() } catch {}
-    try { await closePortQuietly(s.port) }
-    catch (e) {
-      // 失敗するとポートが管理外に残りうる (掴み直さない症状の有力候補)。直す前にまず記録する
-      log(`close failed name=${errorName(e)}`)
-    }
+    const cleanup = (async () => {
+      try { await s.reader.cancel() } catch {}
+      try { s.reader.releaseLock() } catch {}
+      try { await closePortQuietly(s.port) }
+      catch (e) {
+        // 失敗するとポートが管理外に残りうる (掴み直さない症状の有力候補)。直す前にまず記録する
+        log(`close failed name=${errorName(e)}`)
+      }
+    })()
+    // 待つのは CLOSE_TIMEOUT まで。後始末は裏で続ける — USB を抜けば cancel が終わって close まで進み、
+    // 挿し直したポートを開ける (途中でやめると「開いたまま」が残り、二度と開けない)
+    let timer!: ReturnType<typeof setTimeout>
+    await Promise.race([cleanup, new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        log('close still pending')
+        resolve()
+      }, CLOSE_TIMEOUT)
+    })])
+    clearTimeout(timer)
     if (owner) owner.claimant.onClose()
   }
 

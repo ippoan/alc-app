@@ -639,6 +639,35 @@ describe('useSerialArbiter', () => {
       expect(seen.closed).toBe(1)
     })
 
+    // 応答しなくなった機体のポートでは cancel も close も終わらないことがある (Refs ippoan/alc-app#1324)
+    it('後始末が終わらないポートでも 3 秒で onClose を呼び、USB を抜いて終わったら close まで進めて掴み直す', async () => {
+      const dev = createMockPort()
+      dev.emit('DEVICE alarm state=idle\n')
+      installSerialMock({ getPorts: vi.fn(async () => [dev.port]) })
+      await load()
+
+      const { claimant, seen } = createClaimant()
+      arbiter.register('alarm', claimant)
+      await vi.advanceTimersByTimeAsync(0)
+
+      let unplug!: () => void
+      const reader = dev.port.readable.getReader.mock.results[0]!.value
+      reader.cancel.mockImplementationOnce(() => new Promise<void>((resolve) => { unplug = resolve }))
+      const released = arbiter.release('alarm')
+      await vi.advanceTimersByTimeAsync(2999)
+      expect(seen.closed).toBe(0)
+      await vi.advanceTimersByTimeAsync(1)
+      await released
+      expect(seen.closed).toBe(1)
+      expect(dev.port.close).not.toHaveBeenCalled()
+
+      unplug()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dev.port.close).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(dev.port.open).toHaveBeenCalledTimes(2)
+    })
+
     it('預かっていない名前の release は何もしない', async () => {
       installSerialMock({ getPorts: vi.fn(async () => []) })
       await load()

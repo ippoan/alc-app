@@ -66,6 +66,63 @@ mockNuxtImport('useSeatDisconnectGrace', () => () => ({
   remainingSeconds: readonly(graceState.remainingSeconds),
 }))
 
+// 席の警告 (いつ出すか・音は useAlarmWatch。ここは読んで出すだけ)
+const warningState = { warning: ref<'device' | 'network' | null>(null), soundMuted: ref(false) }
+const muteSound = vi.fn(() => { warningState.soundMuted.value = true })
+mockNuxtImport('useSeatWarning', () => () => ({
+  warning: warningState.warning,
+  soundMuted: readonly(warningState.soundMuted),
+  muteSound,
+}))
+
+describe('ManagerAlarmBar warning-only (席の機体が止まったときの赤い警告。Refs ippoan/alc-app#1324)', () => {
+  beforeEach(() => {
+    warningState.warning.value = null
+    warningState.soundMuted.value = false
+  })
+
+  it('警告が無いあいだは何も出さない (バーも問いかけも出さない)', async () => {
+    const wrapper = await mountSuspended(ManagerAlarmBar, { props: { warningOnly: true } })
+    expect(wrapper.find('[data-testid="seat-warning"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="manager-alarm-bar"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="manager-alarm-ask"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('機体が応答しない: USB の挿し直しを案内し、「音を止める」を押しても表示は残る', async () => {
+    const wrapper = await mountSuspended(ManagerAlarmBar, { props: { warningOnly: true } })
+    warningState.warning.value = 'device'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="seat-warning"]').text()).toContain('USB を抜いて、挿し直してください')
+
+    await wrapper.get('[data-testid="seat-warning-mute"]').trigger('click')
+    expect(muteSound).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="seat-warning-mute"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="seat-warning"]').exists()).toBe(true)
+
+    warningState.warning.value = null
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="seat-warning"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('席の確認が通らない: 通信の確かめを案内し、USB の話はしない', async () => {
+    warningState.warning.value = 'network'
+    const wrapper = await mountSuspended(ManagerAlarmBar, { props: { warningOnly: true } })
+    const text = wrapper.get('[data-testid="seat-warning"]').text()
+    expect(text).toContain('インターネットにつながっているか')
+    expect(text).not.toContain('USB')
+    wrapper.unmount()
+  })
+
+  it('ふつうのバー (warning-only なし) には赤い警告を重ねて出さない', async () => {
+    warningState.warning.value = 'device'
+    const wrapper = await mountSuspended(ManagerAlarmBar)
+    expect(wrapper.find('[data-testid="seat-warning"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
 describe('ManagerAlarmBar', () => {
   beforeEach(() => {
     graceState.remainingSeconds.value = null

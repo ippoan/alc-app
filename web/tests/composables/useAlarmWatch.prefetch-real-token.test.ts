@@ -22,10 +22,19 @@ mockNuxtImport('useVeinSerial', () => () => ({
   isConnected: readonly(veinConnected),
   connect: async () => false,
   request: vi.fn(),
+  isSilent: () => false,
+  hasPendingRequest: () => false,
   alarm: { start: () => {}, stop: () => {} },
 }))
 
-mockNuxtImport('useActiveRooms', () => () => ({ start: () => {}, stop: () => {} }))
+mockNuxtImport('useActiveRooms', () => () => ({
+  start: () => {},
+  stop: () => {},
+  isWatching: ref(true),
+  joinedRoomId: ref(null),
+  callingRooms: ref([]),
+}))
+vi.mock('~/utils/chime', () => ({ playWarning: vi.fn() }))
 mockNuxtImport('useAlarmDeviceSetting', () => () => ({ enabled: ref(true), setEnabled: vi.fn() }))
 
 const signAlarmDeviceNonceMock = vi.hoisted(() => vi.fn())

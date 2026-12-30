@@ -746,3 +746,57 @@ describe('useManagerDeviceToken — 切断による期限 (#387)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })
+
+// 席の鍵が切れて取り直しも失敗したままか (Refs ippoan/alc-app#1324)。警告するかは useAlarmWatch が決める
+describe('useManagerDeviceToken — isKeyLapsed (#1324)', () => {
+  const T0 = Date.UTC(2026, 0, 1, 0, 0, 0)
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('一度も取れていない席は、失敗しても false', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401 }))
+    const t = (await load())()
+    expect(await t.getManagerJwt()).toBeNull()
+    expect(t.isKeyLapsed()).toBe(false)
+  })
+
+  it('期限が残っているうちの失敗・切れただけで誰も取り直していない席は false。切れて失敗すれば true、取り直しの最中も true、取れたら false', async () => {
+    stubHappyPath()
+    const t = (await load())()
+    expect(await t.getManagerJwt()).toBe(TOKEN)
+
+    vi.setSystemTime(T0 + 900_000)
+    expect(t.isKeyLapsed()).toBe(false)
+
+    // 期限の手前 (60 秒前から取り直す) で失敗
+    vi.setSystemTime(T0 + 850_000)
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+    expect(await t.getManagerJwt()).toBeNull()
+    expect(t.isKeyLapsed()).toBe(false)
+    vi.setSystemTime(T0 + 900_000)
+    expect(t.isKeyLapsed()).toBe(true)
+
+    vi.setSystemTime(T0 + 910_000)
+    stubHappyPath()
+    const minting = t.getManagerJwt()
+    expect(t.lastFailureStage.value).toBeNull()
+    expect(t.isKeyLapsed()).toBe(true)
+    expect(await minting).toBe(TOKEN)
+    expect(t.isKeyLapsed()).toBe(false)
+  })
+
+  it('機体がつながっていなくて取り直せないときも true', async () => {
+    stubHappyPath()
+    const t = (await load())()
+    await t.getManagerJwt()
+    vi.setSystemTime(T0 + 900_000)
+    alarmMock.isConnected.value = false
+    expect(await t.getManagerJwt()).toBeNull()
+    expect(t.isKeyLapsed()).toBe(true)
+  })
+})

@@ -42,6 +42,12 @@
  * 機体は初回の `HB OK` で武装し、途切れたら自分で鳴る。始める・止めるのは useAlarmWatch だけ。
  * ファームの書き込み (錠) の前には `HB OK grace=<OTA_GRACE_SEC>` を 1 行書いて見張りを休ませ、
  * 錠の間は送らない (useAlarmDevice の `ota.rest` と同じ理由)。
+ *
+ * ## つながったまま無音になる故障 (Refs ippoan/alc-app#1324)
+ *
+ * ポートは閉じず読み取りも終わらないまま、行だけが来なくなることがある。`isConnected` はポートを
+ * 失うまで true なので、席の見張り (useAlarmWatch) が `isSilent()` を見て `dropSilent()` で手放す。
+ * heartbeat を書けなかったときも手放す (CoreS3・VoiceS3R と同じ)。どちらも席だけで、運行者端末では動かない。
  */
 
 import { bleDiagJson, isBleDiagEvent } from '~/utils/ble-diag'
@@ -53,6 +59,7 @@ import { OTA_LOCKED_MESSAGE } from '~/composables/useCoreS3Serial'
 import { TIMECARD_DEVICE_KIND, writeLine } from '~/composables/useSerialArbiter'
 import { HEARTBEAT_INTERVAL, OTA_GRACE_SEC, RELOAD_GRACE_SEC } from '~/composables/useAlarmDevice'
 import { requestWhenFree } from '~/utils/serial-request-when-free'
+import { nfcAliveState } from '~/utils/nfc-alive'
 import { createLineDispatch } from '~/utils/serial-line-dispatch'
 import { devTiming } from '~/utils/dev-timing'
 import { findDeviceLine, hasHceCap } from '~/utils/device-line'
@@ -336,6 +343,8 @@ const omronBp = ref<boolean | null>(null)
 const nfcAliveAt = ref<number | null>(null)
 /** 最後に `EVT NFC_INIT_NG` (NFC ユニットが見つからない) を受けた時刻 (ms)。一度も来ていなければ null */
 const nfcInitNgAt = ref<number | null>(null)
+/** 最後に行 (種類は問わない) を受けた時刻 (ms)。つながったときにも入れる */
+let lastLineAt = 0
 /** 直近の指静脈の照合結果 (成功は SCORE 等つき)。画面の挙動には使わない、記録用 */
 const lastMatch = ref<VeinMatchResult | null>(null)
 /** 素の照合 (`identify`) の間に届いた `VEIN MATCHLOG` の覚えの位置 ({@link parseMatchLogStudyIndex})。照合を送る前に null に戻す */
@@ -443,8 +452,12 @@ function startAlarmTimer(): void {
   const w = held
   const line = alarmLine
   if (!w || !line || otaLocked) return
-  void writeLine(w, line())
-  alarmTimer = setInterval(() => { void writeLine(w, line()) }, HEARTBEAT_INTERVAL)
+  const beat = async (): Promise<void> => {
+    // 書けないポートは手放して掴み直しへ (握り直した後に古い書き口の失敗が返っても、新しいポートは手放さない)
+    if (!await writeLine(w, line()) && held === w) await useSerialArbiter().release(CLAIMANT_NAME, 'write_failed')
+  }
+  void beat()
+  alarmTimer = setInterval(() => { void beat() }, HEARTBEAT_INTERVAL)
 }
 
 function stopAlarmTimer(): void {
@@ -618,6 +631,7 @@ export function useVeinSerial() {
       held = writer
       // 利用側が配られた行の cb から読めるように、配る前に入れる (useCoreS3Serial と同じ)
       deviceInfo.value = findDeviceLine(lines)
+      lastLineAt = Date.now()
       // つなぎ直した機体はファームが替わっているかもしれない: 覚えの読み出しをもう一度試す
       syncReadStudyUnsupported = false
       syncWriteStudyUnsupported = false
@@ -639,6 +653,7 @@ export function useVeinSerial() {
     onLine(line) {
       // 全部の行を時刻付きで溜める (recorder へ上げる診断ログ。useVeinLogUpload、Refs ippoan/alc-app-s3#352)
       recordVeinLine(line)
+      lastLineAt = Date.now()
       if (line.startsWith('EVT NFC_ALIVE')) nfcAliveAt.value = Date.now()
       else if (line.startsWith('EVT NFC_INIT_NG')) nfcInitNgAt.value = Date.now()
       if (line.includes('EVT VEIN FINGER')) lastActivityAt = Date.now()
@@ -1204,6 +1219,23 @@ export function useVeinSerial() {
     startAlarmTimer()
   }
 
+  // --- つながったまま無音になる故障 (冒頭の節。使うのは useAlarmWatch だけ) ---
+
+  /**
+   * つながっているのに、行が 1 つも来なくなったか。どの種類の行でもよい — NFC だけが止まった機体は
+   * ほかの行 (`EVT HEAP` 等) が来るので無音ではない。定期の行を出すと分かったファーム
+   * (`EVT NFC_ALIVE` か `EVT NFC_INIT_NG` を 1 度受けた) だけ判定する。書き込み中 (錠) は判定しない
+   */
+  function isSilent(): boolean {
+    if (otaLocked || (nfcAliveAt.value === null && nfcInitNgAt.value === null)) return false
+    return nfcAliveState(lastLineAt, Date.now()) === 'stale'
+  }
+
+  /** 無音の機体のポートを手放す (以後 10 秒ごとに掴み直す) */
+  function dropSilent(): Promise<void> {
+    return arbiter.release(CLAIMANT_NAME, 'silent')
+  }
+
   // --- 警告デバイスを兼ねる席の heartbeat (冒頭の「警告デバイスを兼ねる」節。使うのは useAlarmWatch だけ) ---
 
   /** `line()` の heartbeat を始める。未接続なら握ったときに始まる */
@@ -1405,6 +1437,8 @@ export function useVeinSerial() {
     omronBp: readonly(omronBp),
     nfcAliveAt: readonly(nfcAliveAt),
     nfcInitNgAt: readonly(nfcInitNgAt),
+    isSilent,
+    dropSilent,
     noteOmronBp,
     setOmronBp,
     startPairing,

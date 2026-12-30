@@ -7,7 +7,12 @@ const h = vi.hoisted(() => ({ kiosk: vi.fn(), manager: vi.fn(), bp: vi.fn(), ref
 const accessToken = ref<string | null>(null)
 const isBpStation = ref(false)
 mockNuxtImport('useAuth', () => () => ({ accessToken, refreshAccessToken: h.refresh }))
-mockNuxtImport('useDeviceToken', () => () => ({ getDeviceJwt: h.kiosk }))
+// mockNuxtImport は元の module を読み込んでから差し替える。useDeviceToken → … → useActiveRooms → useSignalingToken
+// と import が一周しているので、読み込み順によっては useSignalingToken が差し替え前の本物をつかむ。元を読まずに置き換える
+vi.mock('~/composables/useDeviceToken', () => ({
+  useDeviceToken: () => ({ getDeviceJwt: h.kiosk }),
+  isKioskTerminal: () => false,
+}))
 mockNuxtImport('useManagerDeviceToken', () => () => ({ getManagerJwt: h.manager }))
 mockNuxtImport('useBpStationDeviceToken', () => () => ({ getBpStationJwt: h.bp }))
 mockNuxtImport('useBpStationMode', () => () => ({ isBpStation }))
