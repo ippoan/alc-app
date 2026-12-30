@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import QRCode from 'qrcode'
-import type { Device, DeviceRegistrationRequest, CallSchedule, SeatAlarmDelivery } from '~/types'
+import type { Device, DeviceRegistrationRequest, SeatAlarmDelivery } from '~/types'
 import {
   listDevices, listPendingDeviceRegistrations,
   createDeviceUrlToken, createPermanentQr, createDeviceOwnerToken,
-  approveDevice, rejectDevice, disableDevice, enableDevice, deleteDevice,
-  updateDeviceCallSettings, testFcmNotification, testFcmAll, triggerUpdate,
-  authorizeRepair, testSeatAlarm, stopSeatAlarms, listSeatAlarmDeliveries,
+  approveDevice, rejectDevice, testFcmAll, triggerUpdate,
+  stopSeatAlarms, listSeatAlarmDeliveries,
 } from '~/utils/api'
 import type { TestFcmAllResult } from '~/utils/api'
 import { formatJst } from '~/utils/cam-clips'
@@ -109,19 +108,29 @@ onMounted(async () => {
   } catch { /* ignore */ }
 })
 
+/** 後から始めた読み直しだけを一覧に入れる (先に始めた分は、行で変えた設定より古いことがある) */
+let refreshSeq = 0
 async function refresh() {
+  const seq = ++refreshSeq
   loading.value = true
   error.value = ''
   try {
     const [d, p] = await Promise.all([listDevices('tenko-monitor'), listPendingDeviceRegistrations('tenko-monitor')])
+    if (seq !== refreshSeq) return
     devices.value = d
     pending.value = p
     fetchWatchers()
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'データの取得に失敗しました'
   } finally {
-    loading.value = false
+    if (seq === refreshSeq) loading.value = false
   }
+}
+
+/** 行で変えた設定を先に一覧へ入れてから読み直す */
+function onDeviceChanged(id: string, patch: Partial<Device>) {
+  devices.value = devices.value.map(d => d.id === id ? { ...d, ...patch } : d)
+  return refresh()
 }
 
 function deviceFlags() {
@@ -254,59 +263,6 @@ async function handleReject(id: string) {
   }
 }
 
-async function handleDisable(id: string) {
-  try {
-    await disableDevice(id)
-    await refresh()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '無効化に失敗しました'
-  }
-}
-
-async function handleEnable(id: string) {
-  try {
-    await enableDevice(id)
-    await refresh()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '有効化に失敗しました'
-  }
-}
-
-async function handleDelete(id: string) {
-  if (!confirm('このデバイスを削除しますか?')) return
-  try {
-    await deleteDevice(id)
-    await refresh()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '削除に失敗しました'
-  }
-}
-
-// 再認証 window を開ける (Refs rust-alc-api#495)。端末が起動時 auto-retry や
-// 「再認証」ボタンで credential を再取得できるようになる (既定 15 分間)。
-const repairAuthorizing = ref<Set<string>>(new Set())
-async function handleAuthorizeRepair(id: string) {
-  repairAuthorizing.value = new Set([...repairAuthorizing.value, id])
-  try {
-    await authorizeRepair(id)
-    await refresh()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '再認証許可に失敗しました'
-  } finally {
-    const next = new Set(repairAuthorizing.value)
-    next.delete(id)
-    repairAuthorizing.value = next
-  }
-}
-
-/** 再認証 window の残り時間を「N分」表示用に算出する (期限切れ/未設定は null)。 */
-function repairWindowRemaining(authorizedUntil?: string | null): string | null {
-  if (!authorizedUntil) return null
-  const remainingMs = new Date(authorizedUntil).getTime() - Date.now()
-  if (remainingMs <= 0) return null
-  return `残り${Math.ceil(remainingMs / 60000)}分`
-}
-
 // 生成済みトークンのQR再表示用
 const tokenQrUrls = ref<Record<string, string>>({})
 
@@ -320,9 +276,6 @@ async function toggleQr(code: string) {
   tokenQrUrls.value[code] = await QRCode.toDataURL(claimUrl, { width: 400, margin: 2 })
 }
 
-// 着信設定
-const expandedCallSettings = ref<Set<string>>(new Set())
-const editingSchedules = ref<Record<string, CallSchedule>>({})
 const signalingUrl = useRuntimeConfig().public.signalingUrl as string || ''
 const connectedDeviceIds = ref<Set<string>>(new Set())
 
@@ -338,101 +291,24 @@ async function fetchWatchers() {
   } catch { /* ignore */ }
 }
 
-const defaultSchedule: CallSchedule = {
-  enabled: false,
-  startHour: 8,
-  startMin: 0,
-  endHour: 17,
-  endMin: 0,
-  days: [1, 2, 3, 4, 5],
-}
+// 鳴っている席の警報を全部止める (Refs ippoan/alc-app#1340)。携帯ごとの入切・試しは DeviceRow
+const seatAlarmStopping = ref(false)
+const seatAlarmStopResult = ref<{ ok: boolean; message: string } | null>(null)
 
-function toggleCallSettings(dev: Device) {
-  const id = dev.id
-  if (expandedCallSettings.value.has(id)) {
-    expandedCallSettings.value.delete(id)
-    expandedCallSettings.value = new Set(expandedCallSettings.value)
-  } else {
-    editingSchedules.value[id] = dev.call_schedule
-      ? { ...dev.call_schedule }
-      : { ...defaultSchedule }
-    expandedCallSettings.value.add(id)
-    expandedCallSettings.value = new Set(expandedCallSettings.value)
-  }
-}
-
-function updateScheduleForDevice(deviceId: string, schedule: CallSchedule) {
-  editingSchedules.value[deviceId] = schedule
-}
-
-async function toggleAlwaysOn(dev: Device) {
-  const newValue = !dev.always_on
+async function stopAllSeatAlarms() {
+  seatAlarmStopping.value = true
+  seatAlarmStopResult.value = null
   try {
-    await updateDeviceCallSettings(dev.id, dev.call_enabled, dev.call_schedule, newValue)
-    await refresh()
-  } catch (e) {
-    console.error(`[CallSettings] toggleAlwaysOn failed:`, e)
-    error.value = e instanceof Error ? e.message : '常時起動設定の更新に失敗しました'
-  }
-}
-
-async function toggleCallEnabled(dev: Device) {
-  const newEnabled = !dev.call_enabled
-  console.log(`[CallSettings] toggleCallEnabled device=${dev.id} name=${dev.device_name} ${dev.call_enabled}→${newEnabled} schedule=${dev.call_schedule ? 'set' : 'null'}`)
-  try {
-    await updateDeviceCallSettings(dev.id, newEnabled, dev.call_schedule)
-    if (dev.call_schedule) {
-      await syncScheduleToDO(dev.id, { ...dev.call_schedule, enabled: newEnabled })
-    } else {
-      await deleteScheduleFromDO(dev.id)
-    }
-    await refresh()
-  } catch (e) {
-    console.error(`[CallSettings] toggleCallEnabled failed:`, e)
-    error.value = e instanceof Error ? e.message : '着信設定の更新に失敗しました'
-  }
-}
-
-// 席の警報 (Refs ippoan/alc-app#1340): 携帯ごとの入切・試し・鳴っている警報を止める
-/** 送っている間のボタン (携帯の id。「止める」は 'stop') */
-const seatAlarmBusy = ref<string | null>(null)
-/** 結果の文 (`target` は携帯の id か 'stop') */
-const seatAlarmResult = ref<{ target: string; ok: boolean; message: string } | null>(null)
-
-async function runSeatAlarm(target: string, action: () => Promise<{ ok: boolean; message: string }>) {
-  seatAlarmBusy.value = target
-  seatAlarmResult.value = null
-  try {
-    seatAlarmResult.value = { target, ...(await action()) }
+    const { sent, errors } = await stopSeatAlarms()
+    seatAlarmStopResult.value = errors > 0
+      ? { ok: false, message: `${errors} 台に送れませんでした。鳴っている携帯で「止める」を押してください` }
+      : sent > 0 ? { ok: true, message: '止める合図を送りました' } : { ok: false, message: '送れる携帯がありません' }
   } catch {
-    seatAlarmResult.value = { target, ok: false, message: '送れませんでした。もう一度押してください' }
+    seatAlarmStopResult.value = { ok: false, message: '送れませんでした。もう一度押してください' }
   } finally {
-    seatAlarmBusy.value = null
+    seatAlarmStopping.value = false
   }
 }
-
-async function toggleSeatAlarm(dev: Device) {
-  try {
-    // 着信の設定は上書きされるので、今の値を一緒に送る
-    await updateDeviceCallSettings(dev.id, dev.call_enabled, dev.call_schedule, undefined, undefined, !dev.seat_alarm_enabled)
-    await refresh()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '席の警報の設定を変えられませんでした'
-  }
-}
-
-const trySeatAlarm = (dev: Device) => runSeatAlarm(dev.id, async () => {
-  const { success } = await testSeatAlarm(dev.id)
-  return success
-    ? { ok: true, message: '警報を送りました。携帯で「止める」を押してください' }
-    : { ok: false, message: '警報を送れませんでした。携帯の電源と通信を確かめてください' }
-})
-
-const stopAllSeatAlarms = () => runSeatAlarm('stop', async () => {
-  const { sent, errors } = await stopSeatAlarms()
-  if (errors > 0) return { ok: false, message: `${errors} 台に送れませんでした。鳴っている携帯で「止める」を押してください` }
-  return sent > 0 ? { ok: true, message: '止める合図を送りました' } : { ok: false, message: '送れる携帯がありません' }
-})
 
 // 警報の記録: 開いたときに 1 回読み、後は「読み直す」を押したときだけ (自動では読み直さない)
 const deliveries = ref<SeatAlarmDelivery[]>([])
@@ -458,49 +334,21 @@ function deliverySeconds(d: SeatAlarmDelivery): string {
   return `${(Math.max(0, Date.parse(d.received_at) - Date.parse(d.sent_at)) / 1000).toFixed(1)} 秒`
 }
 
-async function saveCallSchedule(dev: Device) {
-  const schedule = editingSchedules.value[dev.id]
-  if (!schedule) return
-  console.log(`[CallSettings] saveSchedule device=${dev.id} name=${dev.device_name}`, JSON.stringify(schedule))
-  try {
-    await updateDeviceCallSettings(dev.id, dev.call_enabled, schedule)
-    await syncScheduleToDO(dev.id, { ...schedule, enabled: dev.call_enabled })
-    await refresh()
-  } catch (e) {
-    console.error(`[CallSettings] saveSchedule failed:`, e)
-    error.value = e instanceof Error ? e.message : 'スケジュール保存に失敗しました'
-  }
-}
+/** 全部に送る試しの失敗。押したボタンのそばに出す */
+const testAllError = ref('')
 
-async function deleteCallSchedule(dev: Device) {
-  console.log(`[CallSettings] deleteSchedule device=${dev.id} name=${dev.device_name}`)
-  try {
-    await updateDeviceCallSettings(dev.id, dev.call_enabled, null)
-    await deleteScheduleFromDO(dev.id)
-    delete editingSchedules.value[dev.id]
-    expandedCallSettings.value.delete(dev.id)
-    expandedCallSettings.value = new Set(expandedCallSettings.value)
-    await refresh()
-  } catch (e) {
-    console.error(`[CallSettings] deleteSchedule failed:`, e)
-    error.value = e instanceof Error ? e.message : 'スケジュール削除に失敗しました'
-  }
-}
-
-// 着信テスト
-const testingDevice = ref<string | null>(null)
-const testResult = ref<{ deviceId: string; success: boolean; message: string } | null>(null)
-
-// 一斉テスト
+// すべての端末の呼び出しを試す (アプリを開いている端末)
 const testingAll = ref(false)
 const testAllResults = ref<{ device_id: string; sent: boolean; blocked: boolean; reason: string }[]>([])
 
 async function testCallAll() {
   if (!signalingUrl) {
-    error.value = 'シグナリングURLが設定されていません'
+    testAllError.value = '呼び出しを送れませんでした'
     return
   }
+  if (!confirm('アプリを開いているすべての端末を鳴らします。ほかの営業所・会社の端末にも届くことがあります。よろしいですか?')) return
   testingAll.value = true
+  testAllError.value = ''
   testAllResults.value = []
   try {
     const url = signalingUrl.replace(/\/$/, '')
@@ -510,80 +358,30 @@ async function testCallAll() {
       testAllResults.value = data.results
       setTimeout(() => { testAllResults.value = [] }, 5000)
     } else {
-      error.value = '一斉テストの送信に失敗しました'
+      testAllError.value = '呼び出しを送れませんでした'
     }
   } catch {
-    error.value = '一斉テストの送信に失敗しました'
+    testAllError.value = '呼び出しを送れませんでした'
   } finally {
     testingAll.value = false
   }
 }
 
-async function testCall(deviceId: string) {
-  if (!signalingUrl) {
-    error.value = 'シグナリングURLが設定されていません'
-    return
-  }
-  testingDevice.value = deviceId
-  testResult.value = null
-  try {
-    const url = signalingUrl.replace(/\/$/, '')
-    const res = await fetch(`${url}/test-call/${deviceId}`, { method: 'POST' })
-    if (res.status === 404) {
-      testResult.value = { deviceId, success: false, message: 'デバイスが接続されていません' }
-    } else if (res.ok) {
-      const data = await res.json() as { ok: boolean; sent: number; blocked: boolean; reason: string }
-      if (!data.blocked) {
-        testResult.value = { deviceId, success: true, message: 'テスト着信を送信しました' }
-      } else {
-        testResult.value = { deviceId, success: false, message: `ブロックされました: ${data.reason}` }
-      }
-    } else {
-      testResult.value = { deviceId, success: false, message: 'テスト着信の送信に失敗しました' }
-    }
-  } catch {
-    testResult.value = { deviceId, success: false, message: 'テスト着信の送信に失敗しました' }
-  } finally {
-    testingDevice.value = null
-    setTimeout(() => { testResult.value = null }, 3000)
-  }
-}
-
-// FCM テスト
-const fcmTestingDevice = ref<string | null>(null)
-const fcmTestResult = ref<{ deviceId: string; success: boolean; message: string } | null>(null)
-
-async function testFcm(deviceId: string) {
-  fcmTestingDevice.value = deviceId
-  fcmTestResult.value = null
-  try {
-    const res = await testFcmNotification(deviceId)
-    if (res.success) {
-      fcmTestResult.value = { deviceId, success: true, message: 'FCM テスト送信しました' }
-    } else {
-      fcmTestResult.value = { deviceId, success: false, message: res.error || 'FCM 送信に失敗しました' }
-    }
-  } catch {
-    fcmTestResult.value = { deviceId, success: false, message: 'FCM 送信に失敗しました' }
-  } finally {
-    fcmTestingDevice.value = null
-    setTimeout(() => { fcmTestResult.value = null }, 3000)
-  }
-}
-
-// FCM 一括テスト
+// すべての端末の呼び出しを試す (通知の届く端末)
 const fcmTestingAll = ref(false)
 const fcmTestAllResults = ref<TestFcmAllResult[]>([])
 
 async function testFcmCallAll() {
+  if (!confirm('通知が届くすべての端末を鳴らします。ほかの営業所の端末にも届きます。よろしいですか?')) return
   fcmTestingAll.value = true
+  testAllError.value = ''
   fcmTestAllResults.value = []
   try {
     const res = await testFcmAll()
     fcmTestAllResults.value = res.results
     setTimeout(() => { fcmTestAllResults.value = [] }, 5000)
   } catch {
-    error.value = 'FCM一括テストの送信に失敗しました'
+    testAllError.value = '呼び出しを送れませんでした'
   } finally {
     fcmTestingAll.value = false
   }
@@ -607,31 +405,6 @@ async function triggerOtaUpdate() {
   }
 }
 
-// 個別デバイス OTA アップデート
-const otaUpdatingDevice = ref<string | null>(null)
-const otaDeviceResult = ref<{ deviceId: string; success: boolean; message: string } | null>(null)
-
-async function triggerDeviceUpdate(deviceId: string) {
-  otaUpdatingDevice.value = deviceId
-  otaDeviceResult.value = null
-  try {
-    const res = await triggerUpdate({ device_ids: [deviceId] })
-    const r = res.results[0]
-    if (r) {
-      otaDeviceResult.value = {
-        deviceId,
-        success: r.success,
-        message: r.success ? (r.error === 'already up-to-date' ? '最新版です' : '送信済') : (r.error || '失敗'),
-      }
-    }
-    setTimeout(() => { otaDeviceResult.value = null }, 5000)
-  } catch {
-    otaDeviceResult.value = { deviceId, success: false, message: '送信に失敗しました' }
-  } finally {
-    otaUpdatingDevice.value = null
-  }
-}
-
 // 更新用 QR コード
 const updateQrDataUrl = ref('')
 const apkLatestUrl = 'https://github.com/ippoan/AlcoholChecker/releases/latest/download/app-release.apk'
@@ -649,32 +422,6 @@ const appDownloadQrDataUrl = ref('')
 onMounted(async () => {
   appDownloadQrDataUrl.value = await QRCode.toDataURL(apkDownloadUrl, { width: 300, margin: 2 })
 })
-
-async function syncScheduleToDO(deviceId: string, schedule: CallSchedule) {
-  if (!signalingUrl) return
-  try {
-    const url = signalingUrl.replace(/\/$/, '')
-    const res = await fetch(`${url}/device-schedule/${deviceId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(schedule),
-    })
-    console.log(`[CallSettings] syncToDO device=${deviceId} status=${res.status}`, JSON.stringify(schedule))
-  } catch (e) {
-    console.error(`[CallSettings] syncToDO failed device=${deviceId}:`, e)
-  }
-}
-
-async function deleteScheduleFromDO(deviceId: string) {
-  if (!signalingUrl) return
-  try {
-    const url = signalingUrl.replace(/\/$/, '')
-    const res = await fetch(`${url}/device-schedule/${deviceId}`, { method: 'DELETE' })
-    console.log(`[CallSettings] deleteFromDO device=${deviceId} status=${res.status}`)
-  } catch (e) {
-    console.error(`[CallSettings] deleteFromDO failed device=${deviceId}:`, e)
-  }
-}
 
 onMounted(() => refresh())
 </script>
@@ -965,30 +712,9 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
 
     <!-- デバイス一覧 -->
     <div class="bg-white rounded-xl shadow-sm overflow-hidden">
-      <div class="px-4 py-3 bg-gray-50 border-b flex items-center justify-between">
+      <div class="px-4 py-3 bg-gray-50 border-b flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-sm font-medium text-gray-800">登録済みデバイス ({{ devices.length }})</h3>
         <div class="flex gap-2 items-center">
-          <button
-            class="px-3 py-1 text-xs rounded"
-            :class="testingAll
-              ? 'bg-yellow-100 text-yellow-700'
-              : 'bg-orange-500 text-white hover:bg-orange-600'"
-            :disabled="testingAll"
-            @click="testCallAll"
-          >
-            {{ testingAll ? '送信中...' : '一斉テスト' }}
-          </button>
-          <span class="text-[10px] text-gray-400">WS接続中のみ</span>
-          <button
-            class="px-3 py-1 text-xs rounded"
-            :class="fcmTestingAll
-              ? 'bg-yellow-100 text-yellow-700'
-              : 'bg-purple-500 text-white hover:bg-purple-600'"
-            :disabled="fcmTestingAll"
-            @click="testFcmCallAll"
-          >
-            {{ fcmTestingAll ? '送信中...' : 'FCM一括テスト' }}
-          </button>
           <button
             class="px-3 py-1 text-xs rounded"
             :class="otaUpdating
@@ -1016,50 +742,22 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
         <button
           class="px-3 py-1 text-xs rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
           data-testid="seat-alarm-stop"
-          :disabled="seatAlarmBusy === 'stop'"
+          :disabled="seatAlarmStopping"
           @click="stopAllSeatAlarms"
         >
-          {{ seatAlarmBusy === 'stop' ? '送信中...' : '鳴っている警報を止める' }}
+          {{ seatAlarmStopping ? '送信中...' : '鳴っている警報を止める' }}
         </button>
         <span
-          v-if="seatAlarmResult?.target === 'stop'"
+          v-if="seatAlarmStopResult"
           class="text-xs"
-          :class="seatAlarmResult.ok ? 'text-green-700' : 'text-red-600'"
-        >{{ seatAlarmResult.message }}</span>
+          :class="seatAlarmStopResult.ok ? 'text-green-700' : 'text-red-600'"
+        >{{ seatAlarmStopResult.message }}</span>
       </div>
       <!-- 更新用QRコード -->
       <div v-if="updateQrDataUrl" class="px-4 py-3 bg-gray-50 border-b text-center">
         <p class="text-xs text-gray-600 mb-2">端末でスキャンして最新APKをダウンロード</p>
         <img :src="updateQrDataUrl" alt="更新用QR" class="mx-auto w-48 h-48" />
         <p class="text-[10px] text-gray-400 mt-1 break-all">{{ apkLatestUrl }}</p>
-      </div>
-      <!-- 一斉テスト結果 -->
-      <div v-if="testAllResults.length > 0" class="px-4 py-2 bg-gray-50 border-b">
-        <p class="text-xs font-medium text-gray-600 mb-1">一斉テスト結果</p>
-        <div class="flex flex-wrap gap-2">
-          <span
-            v-for="r in testAllResults" :key="r.device_id"
-            class="inline-flex items-center px-2 py-0.5 rounded text-xs"
-            :class="r.sent ? 'bg-green-100 text-green-700' : r.blocked ? 'bg-yellow-100 text-yellow-700' : 'bg-gray-100 text-gray-500'"
-          >
-            {{ devices.find(d => d.id === r.device_id)?.device_name || r.device_id.slice(0, 8) }}:
-            {{ r.sent ? '送信済' : r.reason || '失敗' }}
-          </span>
-        </div>
-      </div>
-      <!-- FCM一括テスト結果 -->
-      <div v-if="fcmTestAllResults.length > 0" class="px-4 py-2 bg-purple-50 border-b">
-        <p class="text-xs font-medium text-purple-600 mb-1">FCM一括テスト結果</p>
-        <div class="flex flex-wrap gap-2">
-          <span
-            v-for="r in fcmTestAllResults" :key="r.device_id"
-            class="inline-flex items-center px-2 py-0.5 rounded text-xs"
-            :class="r.success ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'"
-          >
-            {{ r.device_name || r.device_id.slice(0, 8) }}:
-            {{ r.success ? '送信済' : r.error || '失敗' }}
-          </span>
-        </div>
       </div>
       <!-- OTAアップデート結果 -->
       <div v-if="otaUpdateResults.length > 0" class="px-4 py-2 bg-orange-50 border-b">
@@ -1075,235 +773,67 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
           </span>
         </div>
       </div>
-      <div v-if="loading" class="p-4 text-center text-sm text-gray-500">読み込み中...</div>
+      <!-- 読み直す間も行を残す (行の「その他」や結果の文が消えないように) -->
+      <div v-if="loading && devices.length === 0" class="p-4 text-center text-sm text-gray-500">読み込み中...</div>
       <div v-else-if="devices.length === 0" class="p-4 text-center text-sm text-gray-400">デバイスなし</div>
       <div v-else class="divide-y divide-gray-100">
-        <div v-for="dev in devices" :key="dev.id" class="px-4 py-3">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full" :class="dev.status === 'active' ? 'bg-green-500' : 'bg-gray-300'" />
-              <div>
-                <p class="text-sm text-gray-800">
-                  {{ dev.device_name || dev.id.slice(0, 8) }}
-                  <span v-if="dev.is_dev_device" class="ml-1 px-1 rounded text-[10px] font-medium bg-indigo-100 text-indigo-700">開発者</span>
-                  <span v-if="dev.is_device_owner" class="ml-1 px-1 rounded text-[10px] font-medium bg-amber-100 text-amber-700">owner</span>
-                </p>
-                <p class="text-xs text-gray-500">
-                  {{ dev.device_type }}
-                  <span v-if="dev.phone_number"> / {{ dev.phone_number }}</span>
-                  <span class="ml-1 text-gray-400">{{ dev.created_at?.slice(0, 10) }}</span>
-                  <span
-                    class="ml-1 px-1 rounded text-[10px] font-medium"
-                    :class="connectedDeviceIds.has(dev.id) ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-400'"
-                  >{{ connectedDeviceIds.has(dev.id) ? 'WS接続中' : 'WS未接続' }}</span>
-                  <span
-                    class="ml-1 px-1 rounded text-[10px] font-medium"
-                    :class="dev.fcm_token ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-400'"
-                  >{{ dev.fcm_token ? 'FCM' : 'FCM未' }}</span>
-                  <span
-                    class="ml-1 px-1 rounded text-[10px] font-medium"
-                    :class="dev.always_on ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-400'"
-                  >常時起動</span>
-                  <span
-                    v-if="dev.app_version_name"
-                    class="ml-1 px-1 rounded text-[10px] font-medium bg-gray-100 text-gray-600"
-                  >v{{ dev.app_version_name }}</span>
-                </p>
-                <p v-if="dev.last_login_employee_name" class="text-xs text-gray-400">
-                  最終ログイン: {{ dev.last_login_employee_name }}
-                  <span
-                    v-if="dev.last_login_employee_role?.some((r: string) => r === 'manager' || r === 'admin')"
-                    class="text-green-600"
-                  >(管理者)</span>
-                </p>
-                <p v-if="dev.re_pair_count > 0 || dev.re_pair_authorized_until" class="text-xs text-gray-400">
-                  再認証: {{ dev.re_pair_count }}回
-                  <span v-if="dev.last_re_pair_at">(最終 {{ dev.last_re_pair_at.slice(0, 16).replace('T', ' ') }})</span>
-                  <span v-if="repairWindowRemaining(dev.re_pair_authorized_until)" class="text-yellow-600">
-                    / window {{ repairWindowRemaining(dev.re_pair_authorized_until) }}
-                  </span>
-                </p>
-              </div>
-            </div>
-            <div class="flex gap-1">
-              <!-- 常時起動ON/OFF -->
-              <button
-                class="px-2 py-1 text-xs rounded"
-                :class="dev.always_on
-                  ? 'bg-green-100 text-green-700 hover:bg-green-200'
-                  : 'bg-gray-100 text-gray-500 hover:bg-gray-200'"
-                @click="toggleAlwaysOn(dev)"
-              >
-                常時起動{{ dev.always_on ? 'ON' : 'OFF' }}
-              </button>
-              <!-- 着信ON/OFF -->
-              <button
-                class="px-2 py-1 text-xs rounded"
-                :class="dev.call_enabled
-                  ? 'bg-blue-100 text-blue-700 hover:bg-blue-200'
-                  : 'bg-gray-100 text-gray-500 hover:bg-gray-200'"
-                @click="toggleCallEnabled(dev)"
-              >
-                着信{{ dev.call_enabled ? 'ON' : 'OFF' }}
-              </button>
-              <!-- 着信テスト -->
-              <button
-                class="px-2 py-1 text-xs rounded"
-                :class="testingDevice === dev.id
-                  ? 'bg-yellow-100 text-yellow-700'
-                  : 'bg-orange-100 text-orange-700 hover:bg-orange-200'"
-                :disabled="testingDevice === dev.id"
-                @click="testCall(dev.id)"
-              >
-                {{ testingDevice === dev.id ? '送信中...' : 'テスト' }}
-              </button>
-              <!-- FCMテスト -->
-              <button
-                v-if="dev.fcm_token"
-                class="px-2 py-1 text-xs rounded"
-                :class="fcmTestingDevice === dev.id
-                  ? 'bg-yellow-100 text-yellow-700'
-                  : 'bg-green-100 text-green-700 hover:bg-green-200'"
-                :disabled="fcmTestingDevice === dev.id"
-                @click="testFcm(dev.id)"
-              >
-                {{ fcmTestingDevice === dev.id ? '送信中...' : 'FCM' }}
-              </button>
-              <!-- OTA更新 -->
-              <button
-                v-if="dev.fcm_token"
-                class="px-2 py-1 text-xs rounded"
-                :class="otaUpdatingDevice === dev.id
-                  ? 'bg-yellow-100 text-yellow-700'
-                  : 'bg-orange-100 text-orange-700 hover:bg-orange-200'"
-                :disabled="otaUpdatingDevice === dev.id"
-                @click="triggerDeviceUpdate(dev.id)"
-              >
-                {{ otaUpdatingDevice === dev.id ? '送信中...' : '更新' }}
-              </button>
-              <!-- 再認証を許可 (Refs rust-alc-api#495) -->
-              <button
-                v-if="dev.status === 'active'"
-                class="px-2 py-1 text-xs rounded"
-                :class="repairWindowRemaining(dev.re_pair_authorized_until)
-                  ? 'bg-yellow-100 text-yellow-700'
-                  : 'bg-purple-100 text-purple-700 hover:bg-purple-200'"
-                :disabled="repairAuthorizing.has(dev.id)"
-                @click="handleAuthorizeRepair(dev.id)"
-              >
-                {{ repairAuthorizing.has(dev.id) ? '許可中...' : repairWindowRemaining(dev.re_pair_authorized_until) || '再認証を許可' }}
-              </button>
-              <!-- スケジュール展開 -->
-              <button
-                class="px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50"
-                @click="toggleCallSettings(dev)"
-              >
-                {{ expandedCallSettings.has(dev.id) ? '閉じる' : '時間帯' }}
-              </button>
-              <button
-                v-if="dev.status === 'active'"
-                class="px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50"
-                @click="handleDisable(dev.id)"
-              >
-                無効化
-              </button>
-              <button
-                v-else
-                class="px-2 py-1 text-xs border border-green-300 text-green-600 rounded hover:bg-green-50"
-                @click="handleEnable(dev.id)"
-              >
-                有効化
-              </button>
-              <button
-                class="px-2 py-1 text-xs text-red-600 border border-red-300 rounded hover:bg-red-50"
-                @click="handleDelete(dev.id)"
-              >
-                削除
-              </button>
-            </div>
-          </div>
-          <!-- 席の警報 (警報は通知の届く携帯にだけ送れる) -->
-          <div v-if="dev.fcm_token || dev.seat_alarm_enabled" class="mt-2 flex items-center gap-2">
-            <button
-              class="px-2 py-1 text-xs rounded"
-              :class="dev.seat_alarm_enabled
-                ? 'bg-red-100 text-red-700 hover:bg-red-200'
-                : 'bg-gray-100 text-gray-500 hover:bg-gray-200'"
-              data-testid="seat-alarm-toggle"
-              @click="toggleSeatAlarm(dev)"
-            >
-              席の警報を受ける: {{ dev.seat_alarm_enabled ? 'ON' : 'OFF' }}
-            </button>
-            <button
-              v-if="dev.fcm_token"
-              class="px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50"
-              data-testid="seat-alarm-test"
-              :disabled="seatAlarmBusy === dev.id"
-              @click="trySeatAlarm(dev)"
-            >
-              {{ seatAlarmBusy === dev.id ? '送信中...' : '警報を試す' }}
-            </button>
+        <DeviceRow
+          v-for="dev in devices"
+          :key="dev.id"
+          :device="dev"
+          :connected="connectedDeviceIds.has(dev.id)"
+          @changed="onDeviceChanged(dev.id, $event)"
+        />
+      </div>
+      <!-- 全部の端末に送る試し (押し間違えないように一覧の下に置き、確認を出す) -->
+      <div v-if="devices.length > 0" class="border-t bg-gray-50 px-4 py-3" data-testid="call-test-all">
+        <p class="text-sm text-gray-700">すべての端末の呼び出しを試す</p>
+        <p class="mt-0.5 text-xs text-gray-500">1 台だけ試すときは、上の一覧の「試す」を押してください。</p>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <button
+            class="px-3 py-1.5 text-xs border border-gray-300 rounded bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+            data-testid="call-test-all-push"
+            :disabled="fcmTestingAll"
+            @click="testFcmCallAll"
+          >
+            {{ fcmTestingAll ? '送信中...' : '通知が届くすべての端末を鳴らす' }}
+          </button>
+          <button
+            class="px-3 py-1.5 text-xs border border-gray-300 rounded bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+            data-testid="call-test-all-open"
+            :disabled="testingAll"
+            @click="testCallAll"
+          >
+            {{ testingAll ? '送信中...' : 'アプリを開いているすべての端末を鳴らす' }}
+          </button>
+        </div>
+        <p v-if="testAllError" class="mt-2 text-xs text-red-600">{{ testAllError }}</p>
+        <!-- 送った結果 (アプリを開いている端末) -->
+        <div v-if="testAllResults.length > 0" class="mt-2">
+          <p class="text-xs font-medium text-gray-600 mb-1">送った結果 (アプリを開いている端末)</p>
+          <div class="flex flex-wrap gap-2">
             <span
-              v-if="seatAlarmResult?.target === dev.id"
-              class="text-xs"
-              :class="seatAlarmResult.ok ? 'text-green-700' : 'text-red-600'"
-            >{{ seatAlarmResult.message }}</span>
+              v-for="r in testAllResults" :key="r.device_id"
+              class="inline-flex items-center px-2 py-0.5 rounded text-xs"
+              :class="r.sent ? 'bg-green-100 text-green-700' : r.blocked ? 'bg-yellow-100 text-yellow-700' : 'bg-gray-100 text-gray-500'"
+            >
+              {{ devices.find(d => d.id === r.device_id)?.device_name || r.device_id.slice(0, 8) }}:
+              {{ r.sent ? '送りました' : r.reason || '送れませんでした' }}
+            </span>
           </div>
-          <!-- 着信テスト結果 -->
-          <p
-            v-if="testResult && testResult.deviceId === dev.id"
-            class="mt-1 text-xs"
-            :class="testResult.success ? 'text-green-600' : 'text-red-600'"
-          >
-            {{ testResult.message }}
-          </p>
-          <!-- FCMテスト結果 -->
-          <p
-            v-if="fcmTestResult && fcmTestResult.deviceId === dev.id"
-            class="mt-1 text-xs"
-            :class="fcmTestResult.success ? 'text-green-600' : 'text-red-600'"
-          >
-            {{ fcmTestResult.message }}
-          </p>
-          <!-- OTA更新結果 -->
-          <p
-            v-if="otaDeviceResult && otaDeviceResult.deviceId === dev.id"
-            class="mt-1 text-xs"
-            :class="otaDeviceResult.success ? 'text-green-600' : 'text-red-600'"
-          >
-            {{ otaDeviceResult.message }}
-          </p>
-          <!-- 着信スケジュール設定 (展開時) -->
-          <div v-if="expandedCallSettings.has(dev.id)" class="mt-3 ml-4 border-l-2 border-blue-200 pl-3">
-            <template v-if="editingSchedules[dev.id]">
-              <CallScheduleSettings
-                :model-value="editingSchedules[dev.id]!"
-                @update:model-value="updateScheduleForDevice(dev.id, $event)"
-              />
-              <div class="mt-2 flex gap-2">
-                <button
-                  class="px-3 py-1 bg-blue-600 text-white rounded text-xs hover:bg-blue-700"
-                  @click="saveCallSchedule(dev)"
-                >
-                  保存
-                </button>
-                <button
-                  class="px-3 py-1 border border-red-300 text-red-600 rounded text-xs hover:bg-red-50"
-                  @click="deleteCallSchedule(dev)"
-                >
-                  削除
-                </button>
-              </div>
-            </template>
-            <template v-else>
-              <p class="text-xs text-gray-500 mb-2">スケジュール未設定</p>
-              <button
-                class="px-3 py-1 bg-blue-600 text-white rounded text-xs hover:bg-blue-700"
-                @click="editingSchedules[dev.id] = { ...defaultSchedule }"
-              >
-                スケジュールを設定
-              </button>
-            </template>
+        </div>
+        <!-- 送った結果 (通知) -->
+        <div v-if="fcmTestAllResults.length > 0" class="mt-2">
+          <p class="text-xs font-medium text-gray-600 mb-1">送った結果 (通知)</p>
+          <div class="flex flex-wrap gap-2">
+            <span
+              v-for="r in fcmTestAllResults" :key="r.device_id"
+              class="inline-flex items-center px-2 py-0.5 rounded text-xs"
+              :class="r.success ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'"
+            >
+              {{ r.device_name || r.device_id.slice(0, 8) }}:
+              {{ r.success ? '送りました' : '送れませんでした' }}
+            </span>
           </div>
         </div>
       </div>
