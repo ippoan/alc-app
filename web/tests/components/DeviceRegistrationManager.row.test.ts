@@ -21,13 +21,14 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('~/utils/api', async importOriginal => ({ ...(await importOriginal<typeof import('~/utils/api')>()), ...api }))
 vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn(async () => 'data:image/png;base64,') } }))
-mockNuxtImport('useAuth', () => () => ({ user: ref(null), accessToken: ref('jwt') }))
+mockNuxtImport('useAuth', () => () => ({ user: ref(null), accessToken }))
 mockNuxtImport('useDeviceToken', () => () => ({ hasKioskCredential: ref(false), setupAsKiosk: vi.fn() }))
 mockNuxtImport('useRuntimeConfig', original => (...args: Parameters<typeof original>) => {
   const config = original(...args)
   return { ...config, public: { ...config.public, signalingUrl: 'https://signaling.test/' } }
 })
 
+const accessToken = ref<string | null>('jwt')
 const SCHEDULE = { enabled: true, startHour: 8, startMin: 0, endHour: 17, endMin: 0, days: [1, 2] }
 const device = (over: Record<string, unknown> = {}) => ({
   id: 'd1', device_name: '携帯 1', device_type: 'android', status: 'active', call_enabled: true,
@@ -61,6 +62,7 @@ const confirmMock = vi.fn()
 
 beforeEach(() => {
   vi.clearAllMocks()
+  accessToken.value = 'jwt'
   for (const f of [api.updateDeviceCallSettings, api.authorizeRepair, api.disableDevice, api.enableDevice, api.deleteDevice]) f.mockResolvedValue(undefined)
   signaling = { '/watchers': { body: { count: 0, watchers: [] } }, '/device-schedule/': {} }
   confirmMock.mockReturnValue(true)
@@ -100,6 +102,20 @@ describe('DeviceRow — 見えるもの', () => {
     expect(get('device-update').exists()).toBe(false)
     expect(get('device-more-panel').text()).toContain('開いていない')
   })
+
+  it('★ アプリを開いているかを聞けなければ、「開いていない」と言わない', async () => {
+    signaling['/watchers'] = { status: 401 }
+    const { get, click } = await mountWith(device())
+    expect(sent('/watchers')).toEqual([['https://signaling.test/watchers?token=jwt']])
+    await click('device-more')
+    expect(get('device-more-panel').text()).not.toMatch(/アプリ\s*開いて/)
+  })
+
+  it('ログインの無い席では、鍵を付けずに聞く', async () => {
+    accessToken.value = null
+    await mountWith(device())
+    expect(sent('/watchers')).toEqual([['https://signaling.test/watchers']])
+  })
 })
 
 describe('DeviceRow — スイッチ', () => {
@@ -111,7 +127,7 @@ describe('DeviceRow — スイッチ', () => {
     expect(api.updateDeviceCallSettings.mock.calls).toEqual([['d1', false, { ...SCHEDULE, enabled: false }]])
     const [[url, init]] = sent('/device-schedule/') as [[string, RequestInit]]
     expect([url, init.method, JSON.parse(init.body as string)]).toEqual([
-      'https://signaling.test/device-schedule/d1', 'PUT', { ...SCHEDULE, enabled: false }])
+      'https://signaling.test/device-schedule/d1?token=jwt', 'PUT', { ...SCHEDULE, enabled: false }])
     expect(get('call-toggle').text()).toBe('オフ')
     expect(get('call-toggle').attributes('aria-checked')).toBe('false')
     expect(row()).toContain('オフにしました。IT点呼の呼び出しでは鳴りません')
@@ -246,7 +262,7 @@ describe('DeviceRow — 呼び出しを試す', () => {
     signaling['/test-call/d1'] = reply
     const { click, row } = await mountWith(device({ fcm_token: null }))
     await click('call-test')
-    expect(sent('/test-call')).toEqual([['https://signaling.test/test-call/d1', { method: 'POST' }]])
+    expect(sent('/test-call')).toEqual([['https://signaling.test/test-call/d1?token=jwt', { method: 'POST' }]])
     expect(api.testFcmNotification).not.toHaveBeenCalled()
     expect(row()).toContain(text)
   })
@@ -331,6 +347,7 @@ describe('すべての端末の呼び出しを試す', () => {
     expect(push).toMatch(/携帯 2:\s*送れませんでした/)
     expect(push).not.toContain('UNREGISTERED')
     await click('call-test-all-open')
+    expect(sent('/test-call-all')).toEqual([['https://signaling.test/test-call-all?token=jwt', { method: 'POST' }]])
     expect(get('call-test-all').text()).toMatch(/携帯 1:\s*着信OFFです/)
   })
 
