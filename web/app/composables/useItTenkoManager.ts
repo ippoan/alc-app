@@ -1,6 +1,7 @@
 import type { ApiEmployee, SeatManagerMethod } from '~/types'
 import { MANAGER_DEVICE_AUTH_FAILED_MESSAGE, getEmployeeByCode, getEmployeeById, lookupEmployeeByCard, recordSeatManagerChange } from '~/utils/api'
 import { PHONE_NFC_FAILED_MESSAGE } from '~/utils/phone-nfc'
+import { failureText } from '~/utils/face-event-outbox'
 import { employeeNotFoundByCode } from '~/utils/employee-lookup-messages'
 import { rememberVerifiedManager } from '~/utils/last-gate-manager'
 
@@ -154,8 +155,10 @@ export function useItTenkoManager() {
     manager.value = { id: emp.id, name: emp.name }
     writeStored(emp.id)
     if (method !== 'code') rememberVerifiedManager(emp)
-    // 交代の記録 (待たない・失敗は捨てる)
-    recordSeatManagerChange(emp.id, method).catch(() => {})
+    // 交代の記録 (待たない・失敗は診断ログに残すだけ。口が時刻を受けず「今」で書くので、後から送り直さない)
+    recordSeatManagerChange(emp.id, method).catch((e) => {
+      console.warn(`[seat-confirm] 交代の記録を送れませんでした emp=${emp.id.slice(0, 8)} method=${method} ${failureText(e)}`)
+    })
     return { ok: true }
   }
 

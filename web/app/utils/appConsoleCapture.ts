@@ -38,6 +38,8 @@ export const APP_LOG_TAGS = [
   // 待ち受けなのに「点呼か通話の途中」と断った原因を後から追う (社員は id の先頭 8 文字だけ)
   '[seat-confirm]',
   '[remote-confirm]',
+  // 顔認証・顔の登録の記録を送れなかった・後から送り直した。履歴に無い回の原因を後から追う (Refs #1324)
+  '[face-event]',
   // 旧アルコール検知機の記録を拡張に読ませた結果。拡張が黙った理由を後から追う (フォルダの場所・氏名・コードは出さない。Refs #1114)
   '[legacy-alc]',
   '[useLegacyAlcSourceReport]',

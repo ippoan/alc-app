@@ -2,6 +2,7 @@
 import type { PunchCardKind } from '~/utils/card-kind'
 import type { PhoneNfcScreen } from '~/composables/useHubTimecardPunch'
 import { initApi, setBpStationJwtGetter } from '~/utils/api'
+import { startSeatMatchResend } from '~/utils/face-event-outbox'
 import { useStepLog } from '~/utils/page-log'
 import { DEV_DEVICE_MARK_EVENT, isDevDevice } from '~/utils/token-selection'
 import { parseBtPairQr } from '~/utils/bt-login'
@@ -69,6 +70,9 @@ initApi(
   // (下の watch、Refs ippoan/alc-app#368)。既存 URL の経路はここで完結させて変えない
   isBpStationUrl ? bpStationJwtGetter : undefined,
 )
+
+// 運行管理者席で送れずに溜めてある、通った顔認証の記録を送り直す (Refs ippoan/alc-app#1324)
+startSeatMatchResend({ ...useManagerDeviceToken(), getAdminToken: () => accessToken.value })
 
 /** 測定台の device JWT を取る (`initApi` へ渡す分と後入れする分で同じ 1 本) */
 function bpStationJwtGetter(): Promise<string | null> {

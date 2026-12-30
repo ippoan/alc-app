@@ -3,9 +3,11 @@
  * 照合は `FaceAuth` (mode="verify") が回の終わりに 1 回、登録は `useFaceRegisterSave` と社員一覧の登録が保存の後に送る。
  *
  * **待たない・投げない** — 本人確認の流れを止めない。失敗はコンソールに残すだけで画面には出さない
- * (指静脈の `reportVeinMatchEvent` と同じ流儀)。
+ * (指静脈の `reportVeinMatchEvent` と同じ流儀)。運行管理者席の通った顔認証だけは、送れなければ溜めて後から送る
+ * (`face-event-outbox.ts`。Refs ippoan/alc-app#1324)。
  */
 import { postFaceEvent, uploadFacePhoto, type FaceEvent, type RequestTokenScope } from '~/utils/api'
+import { failureText, isSeatMatch, sendOrKeepSeatMatch } from '~/utils/face-event-outbox'
 
 /** 送る側が決める項目 (時刻・URL・写真の URL はここで付ける) */
 export type FaceEventInput = Omit<FaceEvent, 'captured_at' | 'page_url' | 'photo_url'>
@@ -47,12 +49,13 @@ export function reportFaceEvent(input: FaceEventInput, scope: RequestTokenScope 
   void (async () => {
     try {
       const event: FaceEvent = { ...input, page_url: pageUrl, captured_at: capturedAt }
+      if (isSeatMatch(event, scope)) return await sendOrKeepSeatMatch(event, photo)
       const photoUrl = await uploadEventPhoto(photo, scope, 'face-event')
       if (photoUrl) event.photo_url = photoUrl
       await postFaceEvent(event, scope)
     }
     catch (e) {
-      console.warn('[face-event] 送れませんでした', e)
+      console.warn(`[face-event] 送れませんでした kind=${input.kind} result=${input.result} ${failureText(e)}`)
     }
   })()
 }
