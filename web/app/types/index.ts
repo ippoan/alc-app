@@ -1453,6 +1453,23 @@ export interface Device {
   hardware_id?: string | null
 }
 
+/** 席の警報を携帯 1 台へ 1 回送った記録 (Refs ippoan/alc-app#1340)。時刻は RFC3339 */
+export interface SeatAlarmDelivery {
+  id: string
+  device_id: string
+  device_name?: string | null
+  seat_id: string
+  label?: string | null
+  action: 'start' | 'stop'
+  sent_at: string
+  /** 送れたか。結果が分からなければ null */
+  sent_ok?: boolean | null
+  /** 携帯に届いた時刻。まだなら null */
+  received_at?: string | null
+  /** 携帯で「止める」を押した時刻 */
+  stopped_at?: string | null
+}
+
 export interface DeviceSettingsResponse {
   call_enabled: boolean
   call_schedule?: CallSchedule | null

@@ -18,7 +18,7 @@ import type {
   // Device Registration
   Device, DeviceRegistrationRequest, CreateRegistrationResponse, RegistrationStatusResponse,
   ClaimRegistrationRequest, ClaimRegistrationResponse, CreateTokenResponse, CreatePermanentQrResponse, ApproveDeviceResponse,
-  DeviceSettingsResponse, CallSchedule,
+  DeviceSettingsResponse, CallSchedule, SeatAlarmDelivery,
   AuthorizeRepairResponse, RePairRequest, RePairResponse,
   DailyHealthResponse, VehicleCategories, CarInspectionLookupResponse,
   GuidanceRecord, CreateGuidanceRecord, GuidanceRecordsResponse, GuidanceRecordAttachment,
@@ -4591,6 +4591,12 @@ export async function testSeatAlarm(id: string): Promise<{ success: boolean; err
 /** テナントの携帯で鳴っている席の警報を全部止める */
 export async function stopSeatAlarms(): Promise<{ sent: number; errors: number }> {
   return request<{ sent: number; errors: number }>('/api/devices/seat-alarm-stop', { method: 'POST' })
+}
+
+/** 席の警報を送った記録 (新しい順に 50 件) */
+export async function listSeatAlarmDeliveries(): Promise<SeatAlarmDelivery[]> {
+  const { deliveries } = await request<{ deliveries: SeatAlarmDelivery[] }>('/api/devices/seat-alarm-deliveries?limit=50')
+  return deliveries
 }
 
 export interface TestFcmAllResult {

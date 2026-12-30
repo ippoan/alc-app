@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   updateDeviceCallSettings: vi.fn(),
   testSeatAlarm: vi.fn(),
   stopSeatAlarms: vi.fn(),
+  listSeatAlarmDeliveries: vi.fn(),
 }))
 vi.mock('~/utils/api', async importOriginal => ({ ...(await importOriginal<typeof import('~/utils/api')>()), ...api }))
 vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn(async () => 'data:image/png;base64,') } }))
@@ -39,6 +40,7 @@ describe('DeviceRegistrationManager — 席の警報', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     api.updateDeviceCallSettings.mockResolvedValue(undefined)
+    api.listSeatAlarmDeliveries.mockResolvedValue([])
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => ({}) })))
   })
 
@@ -90,5 +92,50 @@ describe('DeviceRegistrationManager — 席の警報', () => {
     await click('seat-alarm-stop')
     expect(api.stopSeatAlarms).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain(text)
+  })
+
+  describe('警報の記録', () => {
+    const delivery = (over: Record<string, unknown>) => ({
+      id: 'r1', device_id: 'd1234567890', device_name: '携帯 1', seat_id: 'seat', label: '本社', action: 'start',
+      sent_at: '2026-12-30T15:00:00.000Z', sent_ok: true, received_at: null, stopped_at: null, ...over,
+    })
+    async function rows(...list: ReturnType<typeof delivery>[]) {
+      api.listSeatAlarmDeliveries.mockResolvedValue(list)
+      const { wrapper } = await mountWith()
+      return wrapper.findAll('[data-testid="seat-alarm-deliveries"] tbody tr').map(r => r.findAll('td').map(c => c.text()))
+    }
+
+    it('★ 送った・届いた・止めた時刻を日本時間で、かかった秒も出す', async () => {
+      expect(await rows(delivery({ received_at: '2026-12-30T15:00:02.340Z', stopped_at: '2026-12-30T15:01:00Z' }))).toEqual([
+        ['2026-12-31 00:00:00', '携帯 1', '本社', '始まり', '2026-12-31 00:00:02', '2.3 秒', '2026-12-31 00:01:00'],
+      ])
+    })
+
+    it('★ 届いていなければ「未着」。停止・試し・全部止める・名前の無い携帯も出す', async () => {
+      expect(await rows(
+        delivery({}),
+        delivery({ id: 'r2', sent_ok: false, seat_id: 'test', label: null, device_name: null }),
+        delivery({ id: 'r3', action: 'stop', seat_id: '*', label: null, received_at: '2026-12-30T14:59:59.900Z' }),
+      )).toEqual([
+        ['2026-12-31 00:00:00', '携帯 1', '本社', '始まり', '未着', '—', '—'],
+        ['2026-12-31 00:00:00', 'd1234567', '警報の試し', '始まり', '未着 (送れませんでした)', '—', '—'],
+        ['2026-12-31 00:00:00', '携帯 1', 'すべて', '停止', '2026-12-30 23:59:59', '0.0 秒', '—'],
+      ])
+    })
+
+    it('★ 開いたときに 1 回だけ読み、試した後も自動では読み直さない。「読み直す」で読む', async () => {
+      api.testSeatAlarm.mockResolvedValue({ success: true })
+      const { wrapper, click } = await mountWith(device({}))
+      expect(wrapper.text()).toContain('記録なし')
+      await click('seat-alarm-test')
+      expect(api.listSeatAlarmDeliveries).toHaveBeenCalledTimes(1)
+      api.listSeatAlarmDeliveries.mockRejectedValueOnce(new Error('500'))
+      await click('seat-alarm-reload')
+      expect(wrapper.text()).toContain('警報の記録を読めませんでした')
+      api.listSeatAlarmDeliveries.mockResolvedValue([delivery({})])
+      await click('seat-alarm-reload')
+      expect(wrapper.text()).not.toContain('警報の記録を読めませんでした')
+      expect(wrapper.findAll('[data-testid="seat-alarm-deliveries"] tbody tr')).toHaveLength(1)
+    })
   })
 })

@@ -40,7 +40,7 @@ import {
   createDeviceUrlToken, createPermanentQr, createDeviceOwnerToken,
   approveDevice, approveDeviceByCode, rejectDevice, disableDevice, enableDevice, deleteDevice,
   getDeviceSettings, updateDeviceCallSettings, updateDeviceLastLogin,
-  testFcmNotification, testFcmAll, triggerUpdate, testSeatAlarm, stopSeatAlarms,
+  testFcmNotification, testFcmAll, triggerUpdate, testSeatAlarm, stopSeatAlarms, listSeatAlarmDeliveries,
   authorizeRepair, rePairDevice,
   // Carrying items
   getCarryingItems, createCarryingItem, updateCarryingItem, deleteCarryingItem, submitCarryingItemChecks,
@@ -1752,6 +1752,12 @@ describe.skipIf(isLive)('api', () => {
           ['https://api.example.com/api/devices/seat-alarm-stop', 'POST'],
         ])
         expect([tried, stopped]).toEqual([{ success: true }, { sent: 2, errors: 0 }])
+      })
+      stubOk({ deliveries: [{ id: 'r1' }] })
+      const deliveries = await listSeatAlarmDeliveries()
+      assertMock(() => {
+        expect(mockFetch.mock.calls.at(-1)![0]).toBe('https://api.example.com/api/devices/seat-alarm-deliveries?limit=50')
+        expect(deliveries).toEqual([{ id: 'r1' }])
       })
     })
 

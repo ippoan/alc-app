@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import QRCode from 'qrcode'
-import type { Device, DeviceRegistrationRequest, CallSchedule } from '~/types'
+import type { Device, DeviceRegistrationRequest, CallSchedule, SeatAlarmDelivery } from '~/types'
 import {
   listDevices, listPendingDeviceRegistrations,
   createDeviceUrlToken, createPermanentQr, createDeviceOwnerToken,
   approveDevice, rejectDevice, disableDevice, enableDevice, deleteDevice,
   updateDeviceCallSettings, testFcmNotification, testFcmAll, triggerUpdate,
-  authorizeRepair, testSeatAlarm, stopSeatAlarms,
+  authorizeRepair, testSeatAlarm, stopSeatAlarms, listSeatAlarmDeliveries,
 } from '~/utils/api'
 import type { TestFcmAllResult } from '~/utils/api'
+import { formatJst } from '~/utils/cam-clips'
 import { isDeveloperGoogleLogin } from '~/utils/alert-mail-developers'
 
 const { user, accessToken } = useAuth()
@@ -432,6 +433,30 @@ const stopAllSeatAlarms = () => runSeatAlarm('stop', async () => {
   if (errors > 0) return { ok: false, message: `${errors} 台に送れませんでした。鳴っている携帯で「止める」を押してください` }
   return sent > 0 ? { ok: true, message: '止める合図を送りました' } : { ok: false, message: '送れる携帯がありません' }
 })
+
+// 警報の記録: 開いたときに 1 回読み、後は「読み直す」を押したときだけ (自動では読み直さない)
+const deliveries = ref<SeatAlarmDelivery[]>([])
+const deliveriesLoading = ref(false)
+const deliveriesError = ref('')
+
+async function loadDeliveries() {
+  deliveriesLoading.value = true
+  deliveriesError.value = ''
+  try {
+    deliveries.value = await listSeatAlarmDeliveries()
+  } catch {
+    deliveriesError.value = '警報の記録を読めませんでした。「読み直す」を押してください'
+  } finally {
+    deliveriesLoading.value = false
+  }
+}
+onMounted(loadDeliveries)
+
+/** 送ってから届くまでの秒 */
+function deliverySeconds(d: SeatAlarmDelivery): string {
+  if (!d.received_at) return '—'
+  return `${(Math.max(0, Date.parse(d.received_at) - Date.parse(d.sent_at)) / 1000).toFixed(1)} 秒`
+}
 
 async function saveCallSchedule(dev: Device) {
   const schedule = editingSchedules.value[dev.id]
@@ -1281,6 +1306,45 @@ Latest Release: {{ latestApkVersion || '取得中...' }}</pre>
             </template>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- 警報の記録 -->
+    <div class="bg-white rounded-xl shadow-sm overflow-hidden" data-testid="seat-alarm-deliveries">
+      <div class="px-4 py-3 bg-gray-50 border-b flex items-center justify-between">
+        <h3 class="text-sm font-medium text-gray-800">警報の記録</h3>
+        <button
+          class="text-xs text-blue-600 hover:underline disabled:opacity-50"
+          data-testid="seat-alarm-reload"
+          :disabled="deliveriesLoading"
+          @click="loadDeliveries"
+        >
+          {{ deliveriesLoading ? '読み込み中...' : '読み直す' }}
+        </button>
+      </div>
+      <p v-if="deliveriesError" class="p-4 text-sm text-red-600">{{ deliveriesError }}</p>
+      <p v-else-if="deliveries.length === 0" class="p-4 text-center text-sm text-gray-400">{{ deliveriesLoading ? '読み込み中...' : '記録なし' }}</p>
+      <div v-else class="overflow-x-auto">
+        <table class="w-full text-xs text-left whitespace-nowrap">
+          <thead class="text-gray-500 border-b">
+            <tr>
+              <th v-for="h in ['送った時刻', '携帯', '席', '種類', '届いた時刻', 'かかった時間', '止めた時刻']" :key="h" class="px-3 py-2 font-medium">{{ h }}</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100 text-gray-800">
+            <tr v-for="d in deliveries" :key="d.id">
+              <td class="px-3 py-2">{{ formatJst(d.sent_at) }}</td>
+              <td class="px-3 py-2">{{ d.device_name || d.device_id.slice(0, 8) }}</td>
+              <td class="px-3 py-2">{{ d.label || (d.seat_id === '*' ? 'すべて' : d.seat_id === 'test' ? '警報の試し' : d.seat_id) }}</td>
+              <td class="px-3 py-2">{{ d.action === 'start' ? '始まり' : '停止' }}</td>
+              <td class="px-3 py-2" :class="d.received_at ? '' : 'text-red-600'">
+                {{ d.received_at ? formatJst(d.received_at) : d.sent_ok === false ? '未着 (送れませんでした)' : '未着' }}
+              </td>
+              <td class="px-3 py-2">{{ deliverySeconds(d) }}</td>
+              <td class="px-3 py-2">{{ formatJst(d.stopped_at) }}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </div>
 
