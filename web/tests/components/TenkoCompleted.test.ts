@@ -67,6 +67,17 @@ describe('TenkoCompleted — 遠隔点呼の判定待ち (Refs ippoan/rust-alc-a
     expect(w.find('[data-testid="judgment-pending"]').exists()).toBe(false)
   })
 
+  it('★ 取り消された点呼は「点呼完了」を出さず取消の知らせを出し、ボタンで戻れる', async () => {
+    const w = await mountSuspended(TenkoCompleted, {
+      props: { session: session('cancelled'), employeeName: '点呼 太郎', autoResetSeconds: 30, cancelledNotice: '運行管理者が点呼を取り消しました' },
+    })
+    expect(w.find('h3').text()).toBe('運行管理者が点呼を取り消しました')
+    expect(w.text()).not.toContain('点呼完了')
+    expect(w.find('[data-testid="auto-reset-countdown"]').exists()).toBe(true)
+    await w.find('button').trigger('click')
+    expect(w.emitted('reset')).toHaveLength(1)
+  })
+
   it('判定で閉じた点呼は運行管理者の判定 (NG は理由も) と、次の点呼へ移るまでの残り秒数を出す', async () => {
     const ok = await mountSuspended(TenkoCompleted, {
       props: { session: { ...session('completed'), manager_judgment: 'ok' }, employeeName: '点呼 太郎', autoResetSeconds: 12 },

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest'
 import { ref } from 'vue'
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { flushPromises } from '@vue/test-utils'
@@ -946,6 +946,70 @@ describe('TenkoKiosk — 遠隔点呼の判定待ち', () => {
       wrapper.unmount()
       step.value = 'nfc'
     }
+  })
+
+  describe('判定待ちの間の取消', () => {
+    const IN_PERSON = {
+      id: 'sess-1', status: 'judgment_pending', schedule_id: 's-1', tenko_type: 'pre_operation', tenko_method: '通常点呼',
+      remote_escalation_reason: '血圧の記録が 10 日分に満たない (いま 3 日分) ため対面点呼',
+    }
+    const REMOTE = { id: 'sess-1', status: 'judgment_pending', tenko_method: '遠隔点呼' }
+    const NOTICE = '運行管理者が点呼を取り消しました'
+
+    async function pollOnce(pending: Record<string, unknown>, remote: boolean, latest: Record<string, unknown>) {
+      vi.useFakeTimers()
+      isRemote.value = remote
+      session.value = pending as never
+      const { getTenkoSession } = await import('~/utils/api')
+      vi.mocked(getTenkoSession).mockResolvedValue({ ...pending, ...latest } as never)
+      step.value = 'completed'
+      const wrapper = await mountKiosk()
+      onTestFinished(() => {
+        wrapper.unmount()
+        step.value = 'nfc'
+      })
+      await vi.advanceTimersByTimeAsync(5_000)
+      return { wrapper, getTenkoSession, done: () => wrapper.findComponent({ name: 'TenkoCompleted' }) }
+    }
+
+    it.each([
+      ['対面点呼', IN_PERSON, false, '取り違え'],
+      ['対面点呼 (理由なし)', IN_PERSON, false, null],
+      ['遠隔点呼', REMOTE, true, ''],
+      ['遠隔でない判定待ち (数えている途中)', { id: 'sess-1', status: 'judgment_pending' }, false, '取り違え'],
+    ] as const)('★ %s: 取消の知らせを出し、取り直しを止めて、30 秒で最初の画面へ戻る', async (_name, pending, remote, reason) => {
+      const { getTenkoSession, done } = await pollOnce(pending, remote, { status: 'cancelled', cancel_reason: reason })
+
+      expect(done().props('cancelledNotice')).toBe(NOTICE)
+      expect(done().props('autoResetSeconds')).toBe(30)
+      expect(webRtcDisconnectMock).toHaveBeenCalledTimes(remote ? 1 : 0)
+      await vi.advanceTimersByTimeAsync(29_000)
+      expect(getTenkoSession).toHaveBeenCalledTimes(1)
+      expect(resetMock).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(resetMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('ボタンを押せば待たずに戻る', async () => {
+      const { done } = await pollOnce(IN_PERSON, false, { status: 'cancelled', cancel_reason: null })
+      done().vm.$emit('reset')
+      expect(resetMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('乗務員が自分でやめた取消を取り直しが先に拾っても「運行管理者が」とは出さない', async () => {
+      const { done } = await pollOnce(REMOTE, true, { status: 'cancelled', cancel_reason: '運行管理者が通話に出なかったため乗務員が中止' })
+      expect(done().props('cancelledNotice')).toBe('点呼を取り消しました')
+    })
+
+    it.each([
+      ['判定待ち', {}],
+      ['判定 OK', { status: 'completed', manager_judgment: 'ok' }],
+      ['判定 NG', { status: 'completed', manager_judgment: 'ng' }],
+      ['中止', { status: 'cancelled', cancel_reason: 'アルコール検知' }],
+    ])('%s では取消の知らせを出さない', async (_name, latest) => {
+      const { done } = await pollOnce(REMOTE, true, latest)
+      expect(done().props('cancelledNotice')).toBeNull()
+    })
   })
 
   it('遠隔でない点呼の完了の画面は数えない', async () => {
