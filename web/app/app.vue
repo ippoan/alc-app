@@ -192,10 +192,11 @@ useHead({
     <ClientOnly>
       <div v-if="!isShareApp && !duplicate" ref="corner" class="corner-buttons fixed z-50 bottom-6 right-2 flex flex-col items-end gap-1" data-testid="sysadmin-corner">
         <!-- 指静脈の機体がつながっている PC: USB でつないだ会社の携帯の画面を映して操作する -->
-        <PhoneShare />
-        <BugReportSender channel="mail" />
-        <BugReportSender v-if="isLineworksLogin" channel="lineworks" />
-        <ScreenShareSender v-if="canDisplayShare" to="sysadmin" />
+        <PhoneShare class="corner-item" />
+        <BugReportSender class="corner-item" channel="mail" />
+        <BugReportSender v-if="isLineworksLogin" class="corner-item" channel="lineworks" />
+        <ScreenShareSender v-if="canDisplayShare" class="corner-item" to="sysadmin" />
+        <CornerToggle />
       </div>
     </ClientOnly>
     <!-- 開発用の端末だけ: 指静脈の置いた指と登録の平面 (Refs ippoan/alc-app-s3#352) -->
@@ -229,5 +230,9 @@ body:has(.face-auth-checks) .corner-buttons {
 }
 body:has(.face-auth-checks) .corner-keep {
   visibility: visible;
+}
+/* 右下のボタンを畳んでいる間 (`CornerToggle`)。画面を共有中の枠があるものは残す */
+.corner-min .corner-item:not(:has(.corner-keep)) {
+  display: none;
 }
 </style>
