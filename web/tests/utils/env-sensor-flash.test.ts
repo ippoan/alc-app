@@ -1,6 +1,6 @@
 // USB で最初のファームを書く手順。esptool-js は差し替え、「何を確かめてから・何を書くか」を固定する
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flashEnvSensor, latestEnvVersion, loadEnvFirmware } from '~/utils/env-sensor-flash'
+import { confirmEnvFlash, flashEnvSensor, latestEnvVersion, loadEnvFirmware } from '~/utils/env-sensor-flash'
 
 const loader = {
   main: vi.fn(), detectFlashSize: vi.fn(), writeFlash: vi.fn(), after: vi.fn(),
@@ -96,6 +96,17 @@ describe('flashEnvSensor', () => {
     await vi.advanceTimersByTimeAsync(20_000)
     await failed
   })
+})
+
+it('★ 書く前に、いま何として動いている端末かを見せて確かめる', () => {
+  const ask = vi.fn((_: string) => false)
+  vi.stubGlobal('confirm', ask)
+  expect(confirmEnvFlash('aabb', 'timecard-vein-gps')).toBe(false)
+  expect(ask).toHaveBeenLastCalledWith(expect.stringMatching(/aabb[^]*timecard-vein-gps[^]*使えなくなります/))
+  confirmEnvFlash('aabb', null)
+  expect(ask).toHaveBeenLastCalledWith(expect.stringContaining('新品'))
+  confirmEnvFlash('aabb', 'env')
+  expect(ask).toHaveBeenLastCalledWith(expect.stringContaining('書き直します'))
 })
 
 describe('loadEnvFirmware', () => {

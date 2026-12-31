@@ -3,14 +3,9 @@
  * 環境センサー端末を USB でこの PC につなぐ (`useEnvSensorSerial`)。管理画面「環境センサー」の中と、
  * 管理画面を開かない拠点の PC 用にデバイス設定にも置く。新しい端末へのファームの書き込みもここ
  */
-const { enabled, mac, error, flashing, connect, disconnect, flash } = useEnvSensorSerial()
+import { confirmEnvFlash } from '~/utils/env-sensor-flash'
 
-function confirmFlash(target: string, running: string | null): boolean {
-  const now = running === null
-    ? 'いまのファームは分かりません (新品か、書き込みモードです)。'
-    : running === 'env' ? '環境センサーのファームを書き直します。' : `いまは「${running}」として動いています。書くと、その機能は使えなくなります。`
-  return confirm(`端末 ${target} に環境センサーのファームを書き込みます。\n${now}\nよろしいですか？`)
-}
+const { enabled, mac, error, flashing, connect, disconnect, flash } = useEnvSensorSerial()
 </script>
 
 <template>
@@ -22,10 +17,10 @@ function confirmFlash(target: string, running: string | null): boolean {
       <button v-if="!mac && flashing === null" class="shrink-0 px-3 py-1.5 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700" data-testid="env-sensor-connect" @click="connect()">
         端末をつなぐ
       </button>
-      <button v-if="flashing === null" class="shrink-0 px-3 py-1.5 border border-gray-300 rounded-lg text-sm hover:bg-gray-50" data-testid="env-sensor-flash" @click="flash(confirmFlash)">
+      <button v-if="flashing === null" class="shrink-0 px-3 py-1.5 border border-gray-300 rounded-lg text-sm hover:bg-gray-50" data-testid="env-sensor-flash" @click="flash(confirmEnvFlash)">
         ファームを書き込む
       </button>
-      <button v-if="enabled && flashing === null" class="shrink-0 text-sm text-gray-600 underline" data-testid="env-sensor-disconnect" @click="disconnect()">
+      <button v-if="enabled && flashing === null" class="shrink-0 px-3 py-1.5 border border-gray-300 rounded-lg text-sm hover:bg-gray-50" data-testid="env-sensor-disconnect" @click="disconnect()">
         この PC では使わない
       </button>
     </div>

@@ -9,7 +9,7 @@
  */
 import type { EnvSensorDevice, EnvWifiNetwork } from '~/types/env-sensor'
 import { listEnvSensors, setEnvSensorWifi, updateEnvSensor } from '~/utils/api'
-import { latestEnvVersion } from '~/utils/env-sensor-flash'
+import { confirmEnvFlash, latestEnvVersion } from '~/utils/env-sensor-flash'
 
 const REFRESH_MS = 30_000
 /** 更新中は、進み具合が見えるように短くする */
@@ -21,7 +21,7 @@ const STATE_TEXT = {
   expired: '7 日のあいだ渡せなかったので取り消しました',
 } as const
 
-const { mac, hasToken, reported, scanWifi, sendWifi, register } = useEnvSensorSerial()
+const { mac, hasToken, reported, flashing, scanWifi, sendWifi, register, flash } = useEnvSensorSerial()
 /** 配布中の版。取れなければ null (更新のボタンを出さない) */
 const latest = ref<string | null>(null)
 const devices = ref<EnvSensorDevice[] | null>(null)
@@ -134,6 +134,8 @@ async function onRegister(): Promise<void> {
 }
 // つないだら、そのまま Wi-Fi を入れられるように開く
 watch(mac, (id) => { if (id) edit(id) }, { immediate: true })
+// つないだままファームが新しくなったら、古い版のときの「一覧を出せません」を残さず探し直す
+watch(() => known.value?.version, (now, before) => { if (now && before && editing.value === mac.value) void scan() })
 // 端末が結果を返したら読み直す
 watch(reported, () => void load())
 
@@ -178,19 +180,22 @@ onUnmounted(() => {
         <span>{{ value(d.temperature_c, '℃') }}</span>
         <span>{{ value(d.humidity_pct, '%') }}</span>
         <span>{{ value(d.pressure_hpa, 'hPa') }}</span>
-        <button class="ml-auto text-sm text-blue-700 underline" data-testid="env-sensor-edit" @click="edit(editing === d.id ? null : d.id)">
+        <button class="ml-auto px-3 py-1.5 border border-gray-300 rounded-lg text-sm hover:bg-gray-50" data-testid="env-sensor-edit" @click="edit(editing === d.id ? null : d.id)">
           {{ editing === d.id ? 'やめる' : 'Wi-Fi を入れる' }}
         </button>
       </div>
       <p class="text-xs text-gray-500">
         測定 {{ time(d.recorded_at) }} / {{ d.id }} / 版 {{ d.version ?? '—' }}
-        <button v-if="outdated.includes(d)" :disabled="saving" class="ml-2 text-sm text-blue-700 underline disabled:opacity-50" data-testid="env-sensor-update" @click="update([d.id])">
+        <button v-if="outdated.includes(d)" :disabled="saving" class="ml-2 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm hover:bg-blue-700 disabled:opacity-50" data-testid="env-sensor-update" @click="update([d.id])">
           新しい版に更新
         </button>
-        <span v-else-if="latest !== null && d.version === latest" class="ml-2 text-green-700">最新</span>
+        <button v-if="mac === d.id && latest !== null && d.version !== latest && flashing === null" class="ml-2 px-3 py-1.5 border border-gray-300 rounded-lg text-sm hover:bg-gray-50" data-testid="env-sensor-flash-row" @click="flash(confirmEnvFlash)">
+          USB で新しい版を書き込む
+        </button>
+        <span v-if="latest !== null && d.version === latest" class="ml-2 text-green-700">最新</span>
       </p>
       <p v-if="d.update" class="text-xs" :class="d.update === 'failed' ? 'text-red-700' : 'text-gray-600'" data-testid="env-sensor-update-state">
-        {{ d.update === 'failed' ? '更新できず、前の版のまま動いています' : d.ota_percent === null ? '更新の指示を出しました。端末が受け取るのを待っています' : `更新しています… ${d.ota_percent}% (電源を切らないでください)` }}
+        {{ d.update === 'failed' ? '更新できず、前の版のまま動いています' : d.ota_percent === null ? d.ota_offers > 0 ? '端末が更新を受け取りました。進み具合を待っています (古い版の端末は送ってきません)' : '更新の指示を出しました。端末が受け取るのを待っています (1 分以内)' : `更新しています… ${d.ota_percent}% (電源を切らないでください)` }}
         <span v-if="d.ota_error">(直前の失敗: {{ d.ota_error }})</span>
       </p>
       <progress v-if="d.update === 'sending' && d.ota_percent !== null" :value="d.ota_percent" max="100" class="w-full max-w-sm h-2" data-testid="env-sensor-update-progress" />
@@ -200,7 +205,7 @@ onUnmounted(() => {
       <div v-if="editing === d.id && mac === d.id" class="space-y-1" data-testid="env-sensor-networks">
         <div class="flex items-center gap-3 text-sm text-gray-700">
           <span>{{ scanning ? '端末から見える Wi-Fi を探しています…' : `端末から見える Wi-Fi (${networks.length} 件)` }}</span>
-          <button v-if="!scanning" type="button" class="text-blue-700 underline" data-testid="env-sensor-rescan" @click="scan()">探し直す</button>
+          <button v-if="!scanning" type="button" class="px-3 py-1.5 border border-gray-300 rounded-lg text-sm hover:bg-gray-50" data-testid="env-sensor-rescan" @click="scan()">探し直す</button>
         </div>
         <p v-if="scanError" class="text-sm text-red-700" data-testid="env-sensor-scan-error">{{ scanError }}</p>
         <div class="flex flex-wrap gap-2">
