@@ -52,6 +52,13 @@
 			// 本番だけ (staging は持たない → route は 503)。
 			"binding": "EGOV",
 			"service": "egov-prod"
+		},
+		{
+			// 環境センサー端末の一覧と Wi-Fi の入れ替え (server/api/env-sensor/*)。公開の口ではなく
+			// RPC (`Alc`) を呼ぶ。本番だけ (staging は持たない → route は 503)
+			"binding": "ENV_SENSOR",
+			"service": "env-sensor",
+			"entrypoint": "Alc"
 		}
 	],
 	"secrets_store_secrets": [

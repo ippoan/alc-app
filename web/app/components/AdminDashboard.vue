@@ -48,6 +48,7 @@ const TABS = [
   { key: 'timecard', label: 'タイムカード' },
   { key: 'devices', label: 'デバイス管理' },
   { key: 'printers', label: 'プリンター' },
+  { key: 'env_sensor', label: '環境センサー' },
   { key: 'tenko', label: '点呼' },
   { key: 'hub_measurements', label: 'ハブ測定値' },
   { key: 'vein_fleet', label: '端末の指静脈' },
@@ -212,6 +213,10 @@ onUnmounted(() => stopWatchingRooms())
       <!-- 点呼端末ごとのプリンター (通常点呼の画面の日報・ETC の印刷。Refs ippoan/alc-app#1191) -->
       <div v-if="activeTab === 'printers'">
         <DevicePrinterManager />
+      </div>
+
+      <div v-if="activeTab === 'env_sensor'">
+        <EnvSensorManager />
       </div>
 
       <!-- 点呼だけ (打刻を除く)。打刻は 1 タップ 1 行で数が多く、混ぜると

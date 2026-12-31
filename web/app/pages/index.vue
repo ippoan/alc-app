@@ -115,6 +115,8 @@ useFaceSync({ seat: () => (activeRole.value === 'manager' || activeRole.value ==
 useAlarmWatch()
 // 携帯の橋渡し (ESP32) の接続・着信・音声。どの画面を開いていても受けられるようここで持ち、受ける画面は PhoneCallReception を置く
 usePhoneBridgeRelay()
+// USB の環境センサー端末へ管理画面の Wi-Fi を渡す (デバイス設定でオンにした PC だけ動く)
+useEnvSensorSerial()
 // 携帯への電話の着信を、どの画面を開いていても着信履歴に残す (一覧は点呼受付の PhoneCallHistory)
 usePhoneCallRecorder()
 // Vein Station の行を recorder へ上げる (診断ログ。Refs ippoan/alc-app-s3#352)

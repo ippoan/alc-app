@@ -1,0 +1,106 @@
+// `/api/env-sensor/*` が誰を通し、worker の RPC へ何を渡すかを固定する。
+// ★ パスワードが返る `usb` は端末の token だけ、`devices` / `wifi` は管理者だけ。tenant は introspect の値だけ
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { IncomingMessage, ServerResponse } from 'node:http'
+import { Socket } from 'node:net'
+import { createError, createEvent, defineEventHandler, getHeader, getRequestURL, getResponseHeader, setResponseHeader, type H3Event } from 'h3'
+
+const jwt = (p: object) => ['{}', JSON.stringify(p), 's'].map(v => Buffer.from(v).toString('base64url')).join('.')
+const ADMIN = { active: true, tenant_id: 't1', role: 'admin' }
+const KIOSK = { active: true, tenant_id: 't1', role: 'device-kiosk', sub: 'k1' }
+const MAC = '0123456789ab'
+type Handler = (event: H3Event) => Promise<unknown>
+const routes = {} as Record<'devices' | 'wifi' | 'usb', Handler>
+const rpc = { devices: vi.fn(), setWifi: vi.fn(), usb: vi.fn() }
+let body: unknown
+let claims: unknown
+
+beforeAll(async () => {
+  for (const [k, v] of Object.entries({ defineEventHandler, createError, getHeader, getRequestURL, setResponseHeader })) vi.stubGlobal(k, v)
+  vi.stubGlobal('readBody', async () => {
+    if (body === undefined) throw new Error('invalid json')
+    return body
+  })
+  routes.devices = (await import('../../server/api/env-sensor/devices.get')).default as unknown as Handler
+  routes.wifi = (await import('../../server/api/env-sensor/wifi.post')).default as unknown as Handler
+  routes.usb = (await import('../../server/api/env-sensor/usb.post')).default as unknown as Handler
+})
+afterAll(() => vi.unstubAllGlobals())
+beforeEach(() => {
+  rpc.devices.mockReset().mockResolvedValue([{ id: MAC }])
+  rpc.setWifi.mockReset().mockResolvedValue(true)
+  rpc.usb.mockReset().mockResolvedValue(null)
+})
+
+function call(route: keyof typeof routes, opts: { token?: string, binding?: boolean } = {}) {
+  const req = new IncomingMessage(new Socket())
+  Object.assign(req, { method: 'POST', url: '/api/env-sensor' })
+  Object.assign(req.headers, { host: 'alc.example.test', authorization: `Bearer ${opts.token ?? jwt({})}` })
+  const event = createEvent(req, new ServerResponse(req))
+  event.context.cloudflare = { env: {
+    INTERNAL_SHARED_SECRET: 's',
+    AUTH_WORKER: { fetch: async () => new Response(JSON.stringify(claims)) },
+    RECORDER: { fetch: vi.fn() },
+    ...(opts.binding === false ? {} : { ENV_SENSOR: rpc }),
+  } }
+  return { event, done: routes[route](event) }
+}
+const status = (route: keyof typeof routes, opts = {}) => call(route, opts).done.then(() => 200, e => e.statusCode)
+
+describe('env-sensor routes', () => {
+  it('★ 役割ごとに通す口が違う', async () => {
+    body = { id: MAC, mac: MAC, ssid: 'AP', password: '' }
+    claims = ADMIN
+    expect([await status('devices'), await status('wifi'), await status('usb')]).toEqual([200, 200, 403])
+    for (const role of ['device-kiosk', 'device-tenko-manager']) {
+      claims = { ...KIOSK, role }
+      expect([await status('devices'), await status('wifi'), await status('usb')]).toEqual([403, 403, 200])
+    }
+    claims = { ...ADMIN, role: 'member' }
+    expect([await status('devices'), await status('usb')]).toEqual([403, 403])
+    claims = { active: false }
+    expect([await status('devices'), await status('usb')]).toEqual([401, 401])
+    claims = ADMIN
+    expect(await status('wifi', { token: jwt({ token_kind: 'dev' }) })).toBe(403)
+    expect(await status('devices', { binding: false })).toBe(503)
+  })
+
+  it('一覧は自分のテナントだけ。キャッシュさせない', async () => {
+    claims = ADMIN
+    const { event, done } = call('devices')
+    expect(await done).toEqual({ devices: [{ id: MAC }] })
+    expect(rpc.devices).toHaveBeenCalledWith('t1')
+    expect(getResponseHeader(event, 'Cache-Control')).toBe('no-store')
+  })
+
+  it('Wi-Fi は形を確かめて渡す。body の tenant は見ない', async () => {
+    claims = ADMIN
+    body = { id: MAC, ssid: '店 の AP', password: 'p w 12345', tenant_id: 't2' }
+    expect(await call('wifi').done).toEqual({ ok: true })
+    expect(rpc.setWifi).toHaveBeenCalledWith('t1', MAC, '店 の AP', 'p w 12345')
+    rpc.setWifi.mockResolvedValue(false)
+    expect(await status('wifi')).toBe(404)
+    for (const bad of [
+      undefined, [], {}, { id: 'x', ssid: 'a', password: '' }, { id: MAC, ssid: '', password: '' },
+      { id: MAC, ssid: 'あ'.repeat(11), password: '' }, { id: MAC, ssid: 'a', password: 'short' },
+      { id: MAC, ssid: 'a', password: 'ぱすわーどぱす' }, { id: MAC, ssid: 'a' },
+    ]) {
+      body = bad
+      expect(await status('wifi'), JSON.stringify(bad)).toBe(400)
+    }
+  })
+
+  it('USB の PC は結果を渡し、次の Wi-Fi を受け取る', async () => {
+    claims = KIOSK
+    const offer = { rev: 2, wifi: { ssid: 'a', password: '' } }
+    rpc.usb.mockResolvedValue(offer)
+    body = { mac: MAC, result: { rev: 1, ok: true } }
+    expect(await call('usb').done).toEqual({ offer })
+    expect(rpc.usb).toHaveBeenLastCalledWith('t1', MAC, { rev: 1, ok: true })
+    body = { mac: MAC }
+    await call('usb').done
+    expect(rpc.usb).toHaveBeenLastCalledWith('t1', MAC, null)
+    body = { mac: 'AA' }
+    expect(await status('usb')).toBe(400)
+  })
+})
