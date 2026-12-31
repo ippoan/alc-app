@@ -229,5 +229,6 @@ onUnmounted(() => {
       </form>
     </div>
   </div>
+  <EnvSensorHistory v-if="devices?.length" :devices="devices" />
   </div>
 </template>

@@ -10,8 +10,8 @@ const ADMIN = { active: true, tenant_id: 't1', role: 'admin' }
 const KIOSK = { active: true, tenant_id: 't1', role: 'device-kiosk', sub: 'k1' }
 const MAC = '0123456789ab'
 type Handler = (event: H3Event) => Promise<unknown>
-const routes = {} as Record<'devices' | 'wifi' | 'usb' | 'register' | 'update', Handler>
-const rpc = { devices: vi.fn(), setWifi: vi.fn(), usb: vi.fn(), register: vi.fn(), update: vi.fn() }
+const routes = {} as Record<'devices' | 'wifi' | 'usb' | 'register' | 'update' | 'history', Handler>
+const rpc = { devices: vi.fn(), setWifi: vi.fn(), usb: vi.fn(), register: vi.fn(), update: vi.fn(), history: vi.fn() }
 let body: unknown
 let claims: unknown
 
@@ -25,6 +25,7 @@ beforeAll(async () => {
   routes.wifi = (await import('../../server/api/env-sensor/wifi.post')).default as unknown as Handler
   routes.update = (await import('../../server/api/env-sensor/update.post')).default as unknown as Handler
   routes.register = (await import('../../server/api/env-sensor/register.post')).default as unknown as Handler
+  routes.history = (await import('../../server/api/env-sensor/history.get')).default as unknown as Handler
   routes.usb = (await import('../../server/api/env-sensor/usb.post')).default as unknown as Handler
 })
 afterAll(() => vi.unstubAllGlobals())
@@ -34,9 +35,9 @@ beforeEach(() => {
   rpc.usb.mockReset().mockResolvedValue(null)
 })
 
-function call(route: keyof typeof routes, opts: { token?: string, binding?: boolean } = {}) {
+function call(route: keyof typeof routes, opts: { token?: string, binding?: boolean, query?: string } = {}) {
   const req = new IncomingMessage(new Socket())
-  Object.assign(req, { method: 'POST', url: '/api/env-sensor' })
+  Object.assign(req, { method: 'POST', url: `/api/env-sensor${opts.query ?? ''}` })
   Object.assign(req.headers, { host: 'alc.example.test', authorization: `Bearer ${opts.token ?? jwt({})}` })
   const event = createEvent(req, new ServerResponse(req))
   event.context.cloudflare = { env: {
@@ -91,6 +92,22 @@ describe('env-sensor routes', () => {
       body = bad
       expect(await status('wifi'), JSON.stringify(bad)).toBe(400)
     }
+  })
+
+  it('履歴は管理者だけ。期間は 31 日まで、端末が無ければ 404', async () => {
+    claims = ADMIN
+    const query = (over = {}) => ({ query: `?${new URLSearchParams({ id: MAC, from: '1000', to: '2000', step: '0', ...over })}` })
+    rpc.history.mockResolvedValue([[1000, 20, 50, null]])
+    expect(await call('history', query()).done).toEqual({ rows: [[1000, 20, 50, null]] })
+    expect(rpc.history).toHaveBeenCalledWith('t1', MAC, 1000, 2000, 0)
+    for (const bad of [{ id: 'x' }, { from: '2000' }, { from: '-1' }, { to: '' }, { step: '1.5' }, { to: String(1001 + 31 * 86_400_000) }]) {
+      expect(await status('history', query(bad)), JSON.stringify(bad)).toBe(400)
+    }
+    expect(await status('history')).toBe(400)
+    rpc.history.mockResolvedValue(null)
+    expect(await status('history', query())).toBe(404)
+    claims = KIOSK
+    expect(await status('history', query())).toBe(403)
   })
 
   it('更新は管理者だけ。取り込めなければ 502、端末が無ければ 404', async () => {

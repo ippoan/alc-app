@@ -21,6 +21,9 @@ export interface EnvSensorDevice {
   pressure_hpa: number | null
 }
 
+/** 履歴の 1 点: 時刻 (epoch ms)・温度・湿度・気圧 (校正済み) */
+export type EnvHistoryRow = [number, number | null, number | null, number | null]
+
 /** 端末へ渡す次の Wi-Fi (USB の `ENV WIFI` にそのまま渡す形) */
 export interface EnvWifiOffer {
   rev: number

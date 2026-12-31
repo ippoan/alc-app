@@ -34,7 +34,7 @@ import type {
   DtakoVehicleLog,
   DtakoCurrentVehicle,
 } from '~/types'
-import type { EnvSensorDevice, EnvWifiOffer, EnvWifiResult } from '~/types/env-sensor'
+import type { EnvHistoryRow, EnvSensorDevice, EnvWifiOffer, EnvWifiResult } from '~/types/env-sensor'
 import type {
   CamClipsCameraList, CamClipsCameraSummaryList, CamClipsCamera, CamClipsCreateBody, CamClipsPatchBody, CamClipsDeviceCandidate, CamClipsClip, CamClipsEvent, CamClipsAutoRun, CamHostKey,
   TenkoIdentityClips,
@@ -3406,6 +3406,13 @@ export async function listEnvSensors(): Promise<EnvSensorDevice[]> {
   const jwt = getAccessToken?.()
   if (!jwt) throw new Error('ログインが必要です')
   return (await bearerRequest<{ devices: EnvSensorDevice[] }>('/api/env-sensor/devices', jwt, { method: 'GET' })).devices
+}
+
+/** 環境センサー端末 1 台の `from` 以上 `to` 未満 (epoch ms) の測定。`stepMs` ごとの平均、0 なら測定そのまま。admin の token が要る */
+export async function envSensorHistory(id: string, from: number, to: number, stepMs: number): Promise<EnvHistoryRow[]> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return (await bearerRequest<{ rows: EnvHistoryRow[] }>(`/api/env-sensor/history?id=${id}&from=${from}&to=${to}&step=${stepMs}`, jwt, { method: 'GET' })).rows
 }
 
 /** USB でつないだ環境センサー端末を登録する (`token` は端末にも入れる鍵)。admin の token が要る */

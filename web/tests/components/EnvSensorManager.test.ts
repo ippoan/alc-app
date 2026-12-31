@@ -9,6 +9,7 @@ const save = vi.fn()
 vi.mock('~/utils/api', async original => ({
   ...await original<typeof import('~/utils/api')>(),
   listEnvSensors: () => list(),
+  envSensorHistory: async () => [],
   updateEnvSensor: (...a: unknown[]) => updateOne(...a),
   setEnvSensorWifi: (...a: unknown[]) => save(...a),
 }))
