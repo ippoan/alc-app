@@ -14,7 +14,7 @@
  * `ENV WIFI` で渡す。端末は送信できるまで試してから `EVT ENV_WIFI rev=<番号> ok=<0|1>` を出すので、
  * 結果を同じ口で返す。★ Wi-Fi の中身はログにも画面にも出さない
  */
-import type { EnvWifiOffer, EnvWifiResult } from '~/types/env-sensor'
+import type { EnvWifiNetwork, EnvWifiOffer, EnvWifiResult } from '~/types/env-sensor'
 import { ARBITRATED_VID, ENV_SENSOR_DEVICE_KIND, isClaimedPort } from '~/composables/useSerialArbiter'
 import { holdReloadWhile } from '~/composables/useKioskScreen'
 import { exchangeEnvSensorWifi, registerEnvSensor } from '~/utils/api'
@@ -24,6 +24,8 @@ import { requestWhenFree } from '~/utils/serial-request-when-free'
 const STORAGE_KEY = 'alc-env-sensor'
 export const ENV_POLL_MS = 30_000
 const REPLY_TIMEOUT_MS = 5_000
+/** 一覧は、端末が接続を試している間 (最長 8 秒) 待たされてから探し始める */
+const SCAN_TIMEOUT_MS = 20_000
 
 const enabled = ref(false)
 /** つながっている端末の MAC。未接続・まだ聞けていないときは null */
@@ -52,13 +54,26 @@ export function parseEnvWifiResult(line: string): EnvWifiResult | null {
 }
 
 /** 1 行送って応答を待つ。ほかの応答待ちと重なったら空くまで待つ */
-function ask(line: string, prefix: string): Promise<string> {
-  return requestWhenFree(() => useSerialArbiter().request(ENV_SENSOR_DEVICE_KIND, line, prefix, REPLY_TIMEOUT_MS), { intervalMs: 500, maxRetries: 12 })
+function ask(line: string, prefix: string, timeoutMs = REPLY_TIMEOUT_MS): Promise<string> {
+  return requestWhenFree(() => useSerialArbiter().request(ENV_SENSOR_DEVICE_KIND, line, prefix, timeoutMs), { intervalMs: 500, maxRetries: 12 })
 }
 
 /** 次の Wi-Fi を端末に渡す。試した結果は後から `EVT ENV_WIFI` で届く */
 async function sendWifi(offer: EnvWifiOffer): Promise<void> {
   await ask(`ENV WIFI ${JSON.stringify(offer)}`, 'OK ENV')
+}
+
+/** 端末から見える Wi-Fi の一覧 (強い順) */
+async function scanWifi(): Promise<EnvWifiNetwork[]> {
+  try {
+    const line = await ask('WIFI SCAN', 'WIFI SCAN ', SCAN_TIMEOUT_MS)
+    return JSON.parse(line.slice('WIFI SCAN '.length)) as EnvWifiNetwork[]
+  }
+  catch (e) {
+    // 命令を知らない版は `ERR WIFI: TEST が必要です` と答える
+    if ((e as Error).message.includes('ERR WIFI:')) throw new Error('端末のファームが古いので一覧を出せません。「ファームを書き込む」で新しくできます')
+    throw new Error(`Wi-Fi の一覧を取れませんでした: ${(e as Error).message}`)
+  }
 }
 
 async function poll(): Promise<void> {
@@ -183,5 +198,5 @@ export function useEnvSensorSerial() {
     await useSerialArbiter().unregister(ENV_SENSOR_DEVICE_KIND)
   }
 
-  return { enabled: readonly(enabled), mac: readonly(mac), error: readonly(error), reported: readonly(reported), hasToken: readonly(hasToken), flashing: readonly(flashing), connect, disconnect, sendWifi, register, flash }
+  return { enabled: readonly(enabled), mac: readonly(mac), error: readonly(error), reported: readonly(reported), hasToken: readonly(hasToken), flashing: readonly(flashing), connect, disconnect, scanWifi, sendWifi, register, flash }
 }

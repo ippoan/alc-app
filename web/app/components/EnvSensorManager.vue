@@ -6,7 +6,7 @@
  * 離れた端末には、いまの Wi-Fi につながっていれば 1 分以内に、いなければ USB でつないだ拠点の PC から渡る。
  * 端末は送信できたときだけ切り替え、だめなら元の Wi-Fi に戻る
  */
-import type { EnvSensorDevice } from '~/types/env-sensor'
+import type { EnvSensorDevice, EnvWifiNetwork } from '~/types/env-sensor'
 import { listEnvSensors, setEnvSensorWifi } from '~/utils/api'
 
 const REFRESH_MS = 30_000
@@ -17,7 +17,7 @@ const STATE_TEXT = {
   expired: '7 日のあいだ渡せなかったので取り消しました',
 } as const
 
-const { mac, hasToken, reported, sendWifi, register } = useEnvSensorSerial()
+const { mac, hasToken, reported, scanWifi, sendWifi, register } = useEnvSensorSerial()
 const devices = ref<EnvSensorDevice[] | null>(null)
 const error = ref<string | null>(null)
 /** Wi-Fi を入れている端末の id */
@@ -25,6 +25,10 @@ const editing = ref<string | null>(null)
 const ssid = ref('')
 const password = ref('')
 const saving = ref(false)
+/** この PC につないだ端末から見える Wi-Fi */
+const networks = ref<EnvWifiNetwork[]>([])
+const scanning = ref(false)
+const scanError = ref<string | null>(null)
 
 async function load(): Promise<void> {
   try {
@@ -40,7 +44,29 @@ function edit(id: string | null): void {
   editing.value = id
   ssid.value = ''
   password.value = ''
+  networks.value = []
+  scanError.value = null
+  if (id !== null && id === mac.value) void scan()
 }
+
+/** 端末に周りの Wi-Fi を探させる (この PC につないだ端末だけ) */
+async function scan(): Promise<void> {
+  scanning.value = true
+  scanError.value = null
+  try {
+    networks.value = await scanWifi()
+  }
+  catch (e) {
+    networks.value = []
+    scanError.value = (e as Error).message
+  }
+  finally {
+    scanning.value = false
+  }
+}
+
+/** 電波の強さの目安 */
+const signal = (rssi: number) => rssi >= -60 ? '強い' : rssi >= -72 ? '普通' : '弱い'
 
 async function save(id: string): Promise<void> {
   saving.value = true
@@ -121,6 +147,26 @@ onUnmounted(() => clearInterval(timer))
       <p v-if="d.wifi_state" class="text-xs" :class="d.wifi_state === 'failed' ? 'text-red-700' : 'text-gray-600'" data-testid="env-sensor-wifi-state">
         Wi-Fi「{{ d.wifi_ssid }}」: {{ STATE_TEXT[d.wifi_state] }} ({{ time(d.wifi_at) }})
       </p>
+      <div v-if="editing === d.id && mac === d.id" class="space-y-1" data-testid="env-sensor-networks">
+        <div class="flex items-center gap-3 text-sm text-gray-700">
+          <span>{{ scanning ? '端末から見える Wi-Fi を探しています…' : `端末から見える Wi-Fi (${networks.length} 件)` }}</span>
+          <button v-if="!scanning" type="button" class="text-blue-700 underline" data-testid="env-sensor-rescan" @click="scan()">探し直す</button>
+        </div>
+        <p v-if="scanError" class="text-sm text-red-700" data-testid="env-sensor-scan-error">{{ scanError }}</p>
+        <div class="flex flex-wrap gap-2">
+          <button
+            v-for="n in networks"
+            :key="n.ssid"
+            type="button"
+            class="px-3 py-1.5 border rounded-lg text-sm"
+            :class="ssid === n.ssid ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-gray-300 hover:bg-gray-50'"
+            data-testid="env-sensor-network"
+            @click="ssid = n.ssid"
+          >
+            {{ n.ssid }} <span class="text-xs text-gray-500">{{ signal(n.rssi) }}{{ n.auth ? '' : '・鍵なし' }}</span>
+          </button>
+        </div>
+      </div>
       <form v-if="editing === d.id" class="flex flex-wrap items-center gap-2" @submit.prevent="save(d.id)">
         <input v-model="ssid" required maxlength="32" placeholder="Wi-Fi の名前 (2.4GHz)" autocomplete="off" class="border rounded px-2 py-1.5 text-sm" data-testid="env-sensor-ssid">
         <input v-model="password" type="password" maxlength="63" placeholder="パスワード" autocomplete="new-password" class="border rounded px-2 py-1.5 text-sm" data-testid="env-sensor-password">

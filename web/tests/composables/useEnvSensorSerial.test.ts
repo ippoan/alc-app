@@ -66,6 +66,18 @@ describe('useEnvSensorSerial', () => {
     expect(arbiter.request).toHaveBeenLastCalledWith('env', `ENV WIFI ${JSON.stringify(OFFER)}`, 'OK ENV', expect.any(Number))
   })
 
+  it('Wi-Fi の一覧を取る。古いファームには更新を案内する', async () => {
+    const s = await open()
+    const list = [{ ssid: '店 の "AP"', rssi: -50, auth: true }]
+    arbiter.request.mockResolvedValueOnce(`WIFI SCAN ${JSON.stringify(list)}`)
+    expect(await s.scanWifi()).toEqual(list)
+    expect(arbiter.request).toHaveBeenLastCalledWith('env', 'WIFI SCAN', 'WIFI SCAN ', 20_000)
+    arbiter.request.mockRejectedValueOnce(new Error('ERR WIFI: TEST が必要です'))
+    await expect(s.scanWifi()).rejects.toThrow('ファームが古い')
+    arbiter.request.mockRejectedValueOnce(new Error('ERR WIFI SCAN: x'))
+    await expect(s.scanWifi()).rejects.toThrow('取れませんでした: ERR WIFI SCAN: x')
+  })
+
   it('登録: 鍵を作って、サーバーと端末の両方に同じものを入れる', async () => {
     arbiter.request.mockImplementation(async (_: string, line: string) => line === 'STATUS' ? `STATUS TOKEN=0 MAC=${MAC}` : 'OK ENV')
     const s = await open()
