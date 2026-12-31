@@ -1265,6 +1265,9 @@ describe('useBleGateway', () => {
     })
 
     it('★ 時計が 10 分遅れたニプロをオムロンと一緒に使っても、今測った値を前の値にしない', async () => {
+      // 秒が 00 の血圧計の時刻は 1 分の余裕を見る (bp-clock.ts) ので、下のどの時刻も 00 秒に当たらない固定の時刻から始める
+      // (実時計のままだと、40 秒に始まった回だけ、遅れて届いた値が 00 秒になって落ちる)
+      vi.setSystemTime(new Date('2026-09-15T13:23:30Z'))
       const keys = ['bp-clock-gaps:omron', 'bp-clock-gaps:other']
       for (const k of keys) localStorage.removeItem(k)
       const dev = createMockPort()
