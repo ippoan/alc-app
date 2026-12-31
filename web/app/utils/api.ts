@@ -3408,20 +3408,20 @@ export async function listEnvSensors(): Promise<EnvSensorDevice[]> {
   return (await bearerRequest<{ devices: EnvSensorDevice[] }>('/api/env-sensor/devices', jwt, { method: 'GET' })).devices
 }
 
-/** 環境センサー端末 1 台に次の Wi-Fi を入れる。admin の token が要る */
-export async function setEnvSensorWifi(id: string, ssid: string, password: string): Promise<void> {
+/** 環境センサー端末 1 台に次の Wi-Fi を入れ、その番号を返す。admin の token が要る */
+export async function setEnvSensorWifi(id: string, ssid: string, password: string): Promise<number> {
   const jwt = getAccessToken?.()
   if (!jwt) throw new Error('ログインが必要です')
-  await bearerRequest<unknown>('/api/env-sensor/wifi', jwt, { method: 'POST', body: JSON.stringify({ id, ssid, password }) })
+  return (await bearerRequest<{ rev: number }>('/api/env-sensor/wifi', jwt, { method: 'POST', body: JSON.stringify({ id, ssid, password }) })).rev
 }
 
 /**
- * USB でつないだ環境センサー端末の結果を伝え、渡す Wi-Fi があれば受け取る。**端末の token だけで送る** —
- * キオスクの鍵、無ければ運行管理者席の鍵 (`useVeinFirmwareReport` と同じ選び方)
+ * USB でつないだ環境センサー端末の結果を伝え、渡す Wi-Fi があれば受け取る。キオスクの鍵、無ければ運行管理者席の
+ * 鍵 (`useVeinFirmwareReport` と同じ選び方)。どちらも無い PC は管理者の鍵で結果だけを伝える (Wi-Fi は返らない)
  */
 export async function exchangeEnvSensorWifi(mac: string, result: EnvWifiResult | null): Promise<EnvWifiOffer | null> {
-  const jwt = await getKioskDeviceJwt?.() ?? await getManagerDeviceJwt?.()
-  if (!jwt) throw new Error('端末の登録が必要です')
+  const jwt = await getKioskDeviceJwt?.() ?? await getManagerDeviceJwt?.() ?? getAccessToken?.()
+  if (!jwt) throw new Error('ログインか端末の登録が必要です')
   return (await bearerRequest<{ offer: EnvWifiOffer | null }>('/api/env-sensor/usb', jwt, { method: 'POST', body: JSON.stringify({ mac, result }) })).offer
 }
 
