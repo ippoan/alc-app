@@ -10,8 +10,8 @@ const ADMIN = { active: true, tenant_id: 't1', role: 'admin' }
 const KIOSK = { active: true, tenant_id: 't1', role: 'device-kiosk', sub: 'k1' }
 const MAC = '0123456789ab'
 type Handler = (event: H3Event) => Promise<unknown>
-const routes = {} as Record<'devices' | 'wifi' | 'usb', Handler>
-const rpc = { devices: vi.fn(), setWifi: vi.fn(), usb: vi.fn() }
+const routes = {} as Record<'devices' | 'wifi' | 'usb' | 'register', Handler>
+const rpc = { devices: vi.fn(), setWifi: vi.fn(), usb: vi.fn(), register: vi.fn() }
 let body: unknown
 let claims: unknown
 
@@ -23,6 +23,7 @@ beforeAll(async () => {
   })
   routes.devices = (await import('../../server/api/env-sensor/devices.get')).default as unknown as Handler
   routes.wifi = (await import('../../server/api/env-sensor/wifi.post')).default as unknown as Handler
+  routes.register = (await import('../../server/api/env-sensor/register.post')).default as unknown as Handler
   routes.usb = (await import('../../server/api/env-sensor/usb.post')).default as unknown as Handler
 })
 afterAll(() => vi.unstubAllGlobals())
@@ -89,6 +90,23 @@ describe('env-sensor routes', () => {
       body = bad
       expect(await status('wifi'), JSON.stringify(bad)).toBe(400)
     }
+  })
+
+  it('登録は管理者だけ。名前と鍵の形を確かめ、ほかのテナントの端末は 409', async () => {
+    const token = 'ab'.repeat(32)
+    claims = ADMIN
+    rpc.register.mockResolvedValue(true)
+    body = { mac: MAC, name: ' 釧路 ', token }
+    expect(await call('register').done).toEqual({ ok: true })
+    expect(rpc.register).toHaveBeenCalledWith('t1', MAC, '釧路', token)
+    rpc.register.mockResolvedValue(false)
+    expect(await status('register')).toBe(409)
+    for (const bad of [{ mac: 'x', name: 'a', token }, { mac: MAC, name: ' ', token }, { mac: MAC, name: 'a'.repeat(41), token }, { mac: MAC, name: 'a', token: 'AB' }, { mac: MAC, token }]) {
+      body = bad
+      expect(await status('register'), JSON.stringify(bad)).toBe(400)
+    }
+    claims = KIOSK
+    expect(await status('register')).toBe(403)
   })
 
   it('USB の PC は結果を渡し、次の Wi-Fi を受け取る', async () => {

@@ -14,6 +14,7 @@ import { isDevLoginToken } from './print-relay'
 /** worker `env-sensor` の `Alc` (ippoan の env-sensor `src/index.ts`) */
 interface EnvSensorRpc {
   devices(tenantId: string): Promise<EnvSensorDevice[]>
+  register(tenantId: string, mac: string, name: string, token: string): Promise<boolean>
   setWifi(tenantId: string, id: string, ssid: string, password: string): Promise<number | null>
   usb(tenantId: string, mac: string, result: unknown): Promise<EnvWifiOffer | null>
 }

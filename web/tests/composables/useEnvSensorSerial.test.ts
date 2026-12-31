@@ -4,8 +4,13 @@ import type { SerialClaimant } from '~/composables/useSerialArbiter'
 
 const arbiter = { register: vi.fn(), unregister: vi.fn(async () => {}), request: vi.fn(), requestPort: vi.fn(), start: vi.fn() }
 const exchange = vi.fn()
-vi.mock('~/composables/useSerialArbiter', async original => ({ ...await original<object>(), useSerialArbiter: () => arbiter }))
-vi.mock('~/utils/api', async original => ({ ...await original<object>(), exchangeEnvSensorWifi: (...a: unknown[]) => exchange(...a) }))
+const isClaimed = vi.fn()
+const flashEnv = vi.fn()
+const loadFw = vi.fn()
+const reg = vi.fn()
+vi.mock('~/composables/useSerialArbiter', async original => ({ ...await original<object>(), useSerialArbiter: () => arbiter, isClaimedPort: (p: unknown) => isClaimed(p) }))
+vi.mock('~/utils/env-sensor-flash', () => ({ loadEnvFirmware: () => loadFw(), flashEnvSensor: (...a: unknown[]) => flashEnv(...a) }))
+vi.mock('~/utils/api', async original => ({ ...await original<object>(), exchangeEnvSensorWifi: (...a: unknown[]) => exchange(...a), registerEnvSensor: (...a: unknown[]) => reg(...a) }))
 
 const MAC = '0123456789ab'
 const OFFER = { rev: 3, wifi: { ssid: '店 の AP', password: 'p w' } }
@@ -18,7 +23,7 @@ beforeEach(async () => {
   vi.resetModules()
   vi.clearAllMocks()
   localStorage.clear()
-  arbiter.request.mockImplementation(async (_: string, line: string) => line === 'STATUS' ? `STATUS WIFI=0 MAC=${MAC} VER=x` : 'OK ENV')
+  arbiter.request.mockImplementation(async (_: string, line: string) => line === 'STATUS' ? `STATUS WIFI=0 TOKEN=1 MAC=${MAC} VER=x` : 'OK ENV')
   exchange.mockResolvedValue(null)
   mod = await import('~/composables/useEnvSensorSerial')
 })
@@ -59,6 +64,81 @@ describe('useEnvSensorSerial', () => {
     await vi.advanceTimersByTimeAsync(500)
     await sent
     expect(arbiter.request).toHaveBeenLastCalledWith('env', `ENV WIFI ${JSON.stringify(OFFER)}`, 'OK ENV', expect.any(Number))
+  })
+
+  it('登録: 鍵を作って、サーバーと端末の両方に同じものを入れる', async () => {
+    arbiter.request.mockImplementation(async (_: string, line: string) => line === 'STATUS' ? `STATUS TOKEN=0 MAC=${MAC}` : 'OK ENV')
+    const s = await open()
+    expect(s.hasToken.value).toBe(false)
+    await s.register('釧路')
+    const token = reg.mock.calls[0]![2] as string
+    expect(token).toMatch(/^[0-9a-f]{64}$/)
+    expect(reg).toHaveBeenCalledWith(MAC, '釧路', token)
+    expect(arbiter.request).toHaveBeenLastCalledWith('env', `ENV TOKEN ${token}`, 'OK ENV', expect.any(Number))
+    expect(s.hasToken.value).toBe(true)
+    claimant().onClose()
+    await expect(s.register('x')).rejects.toThrow('つながっていません')
+  })
+
+  describe('flash', () => {
+    const port = {} as SerialPort
+    const requestPort = vi.fn()
+    const confirm = () => true
+    beforeEach(() => {
+      vi.stubGlobal('navigator', { serial: { requestPort } })
+      requestPort.mockResolvedValue(port)
+      isClaimed.mockReturnValue(false)
+      loadFw.mockResolvedValue('fw')
+      flashEnv.mockReset().mockResolvedValue(MAC)
+    })
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('書いたら、そのままつなぐ。書いている間は重ねない', async () => {
+      const s = mod.useEnvSensorSerial()
+      let finish!: () => void
+      flashEnv.mockImplementationOnce((_p, _f, _c, progress) => {
+        progress(42)
+        return new Promise<void>((r) => { finish = r })
+      })
+      const done = s.flash(confirm)
+      await flush()
+      expect(s.flashing.value).toBe(42)
+      await s.flash(confirm)
+      expect(requestPort).toHaveBeenCalledTimes(1)
+      finish()
+      await done
+      expect(flashEnv).toHaveBeenCalledWith(port, 'fw', confirm, expect.any(Function))
+      expect(s.flashing.value).toBeNull()
+      expect(s.enabled.value).toBe(true)
+      expect(arbiter.start).toHaveBeenCalledWith(0)
+    })
+
+    it('★ ほかの機能が使っている端末には書かない。自分がつないでいる端末は放してから書く', async () => {
+      isClaimed.mockReturnValue(true)
+      const s = mod.useEnvSensorSerial()
+      await s.flash(confirm)
+      expect(flashEnv).not.toHaveBeenCalled()
+      expect(s.error.value).toContain('ほかの機能')
+      await s.connect()
+      arbiter.requestPort.mockResolvedValueOnce(true)
+      await s.connect()
+      claimant().onOpen(port, null as never, null as never, [])
+      await flush()
+      await s.flash(confirm)
+      expect(arbiter.unregister).toHaveBeenCalledWith('env')
+      expect(flashEnv).toHaveBeenCalledTimes(1)
+    })
+
+    it('選ばずに閉じたら何もしない。失敗したら理由を出し、つなぎに行かない', async () => {
+      const s = mod.useEnvSensorSerial()
+      requestPort.mockRejectedValueOnce(new Error('NotFoundError'))
+      await s.flash(confirm)
+      expect(s.error.value).toBeNull()
+      loadFw.mockRejectedValueOnce(new Error('404'))
+      await s.flash(confirm)
+      expect(s.error.value).toBe('書き込めませんでした: 404')
+      expect(s.enabled.value).toBe(false)
+    })
   })
 
   it('Wi-Fi があれば渡し、端末の結果を次の問い合わせで返す', async () => {

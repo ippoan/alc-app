@@ -29,6 +29,7 @@
     "@yume-chan/scrcpy": "^2.3.0",
     "@yume-chan/scrcpy-decoder-webcodecs": "^2.5.3",
     "@yume-chan/stream-extra": "^2.6.1",
+    "esptool-js": "^0.8.1",
     "fc1200-wasm": "file:../fc1200-wasm/pkg",
     "fflate": "^0.8.2",
     "html2canvas": "^1.4.1",
