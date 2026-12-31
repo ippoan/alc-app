@@ -77,6 +77,9 @@ export const BP_STATION_DEVICE_KIND = 'bp-station'
  */
 export const TIMECARD_DEVICE_KIND = 'timecard'
 
+/** 環境センサー端末が名乗る kind (`DEVICE env`、alc-app-s3 `crates/atoms3-env`)。`useEnvSensorSerial` が登録する名前 */
+export const ENV_SENSOR_DEVICE_KIND = 'env'
+
 const SERIAL_OPTIONS: SerialOptions = {
   baudRate: 115200,
   dataBits: 8,
@@ -261,6 +264,8 @@ const arbitratedDeviceKind = computed<ArbitratedDeviceKind | null>(() =>
  * `DEVICE <kind>` を読んだ時点と、`legacyClaim` で決着した時点で呼ぶ。
  */
 function noteDeviceKind(kind: string): void {
+  // 環境センサー端末はどの PC にも挿しうるので、「この PC は何か」の材料にしない (測定台の PC に挿しても測定台のまま)
+  if (kind === ENV_SENSOR_DEVICE_KIND) return
   if (kind === BP_STATION_DEVICE_KIND) sawBpStationKind.value = true
   else sawOtherDeviceKind.value = true
 }

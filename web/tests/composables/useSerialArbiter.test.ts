@@ -1634,6 +1634,21 @@ describe('useSerialArbiter 診断ログ', () => {
       expect(arbiter.arbitratedDeviceKind.value).toBe(BP_STATION)
     })
 
+    it('★ 環境センサー端末の名乗りは数えない — 測定台の PC に挿しても測定台のまま', async () => {
+      const env = createMockPort()
+      env.emit('DEVICE env VER=0.0.0+test FLAVOR=env\n')
+      const station = createMockPort()
+      station.emit('DEVICE bp-station VER=0.0.0+test\n')
+      installSerialMock({ getPorts: vi.fn(async () => [env.port, station.port]) })
+      await load()
+      const { claimant, seen } = createClaimant()
+      arbiter.register('env', claimant)
+      arbiter.register('alarm', createClaimant().claimant)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen.opened).toBe(1)
+      expect(arbiter.arbitratedDeviceKind.value).toBe(BP_STATION)
+    })
+
     it('測定台の利用側が預かった場合も bp-station', async () => {
       const station = createMockPort()
       station.emit('DEVICE bp-station VER=0.0.0+test\n')

@@ -34,6 +34,7 @@ import type {
   DtakoVehicleLog,
   DtakoCurrentVehicle,
 } from '~/types'
+import type { EnvSensorDevice, EnvWifiOffer, EnvWifiResult } from '~/types/env-sensor'
 import type {
   CamClipsCameraList, CamClipsCameraSummaryList, CamClipsCamera, CamClipsCreateBody, CamClipsPatchBody, CamClipsDeviceCandidate, CamClipsClip, CamClipsEvent, CamClipsAutoRun, CamHostKey,
   TenkoIdentityClips,
@@ -3398,6 +3399,30 @@ export async function reportKioskCommandResult(
     method: 'POST',
     body: JSON.stringify({ id, payload }),
   })
+}
+
+/** 管理画面「環境センサー」の一覧。admin の token が要る */
+export async function listEnvSensors(): Promise<EnvSensorDevice[]> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  return (await bearerRequest<{ devices: EnvSensorDevice[] }>('/api/env-sensor/devices', jwt, { method: 'GET' })).devices
+}
+
+/** 環境センサー端末 1 台に次の Wi-Fi を入れる。admin の token が要る */
+export async function setEnvSensorWifi(id: string, ssid: string, password: string): Promise<void> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  await bearerRequest<unknown>('/api/env-sensor/wifi', jwt, { method: 'POST', body: JSON.stringify({ id, ssid, password }) })
+}
+
+/**
+ * USB でつないだ環境センサー端末の結果を伝え、渡す Wi-Fi があれば受け取る。**端末の token だけで送る** —
+ * キオスクの鍵、無ければ運行管理者席の鍵 (`useVeinFirmwareReport` と同じ選び方)
+ */
+export async function exchangeEnvSensorWifi(mac: string, result: EnvWifiResult | null): Promise<EnvWifiOffer | null> {
+  const jwt = await getKioskDeviceJwt?.() ?? await getManagerDeviceJwt?.()
+  if (!jwt) throw new Error('端末の登録が必要です')
+  return (await bearerRequest<{ offer: EnvWifiOffer | null }>('/api/env-sensor/usb', jwt, { method: 'POST', body: JSON.stringify({ mac, result }) })).offer
 }
 
 /** 旧アルコール検知機の口 (`server/api/legacy-alc`)・地図の鍵の口 (`server/api/map-key`)・運行の取り込みの口 (`server/api/dtako`) に付ける token: 管理者ログインがあればその鍵、無ければ運行管理者席の鍵 */
