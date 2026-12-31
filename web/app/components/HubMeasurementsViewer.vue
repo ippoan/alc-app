@@ -1085,13 +1085,14 @@ defineExpose({ refresh: load })
       </div>
 
       <div v-else class="overflow-x-auto">
+        <!-- 携帯の幅 (sm 未満) では、区分までが横に動かさず見えるように、日時と社員番号を折り返して余白を詰める -->
         <table class="w-full text-sm">
           <thead class="bg-gray-50">
             <tr>
-              <th class="px-2 py-2 text-left text-gray-500">受信日時</th>
-              <th class="px-2 py-2 text-left text-gray-500">端末</th>
-              <th class="px-2 py-2 text-left text-gray-500">乗務員</th>
-              <th v-if="scope !== 'timecard'" class="px-2 py-2 text-left text-gray-500">区分</th>
+              <th class="px-2 max-sm:px-1 py-2 text-left text-gray-500">受信日時</th>
+              <th class="px-2 max-sm:px-1 py-2 text-left text-gray-500">端末</th>
+              <th class="px-2 max-sm:px-1 py-2 text-left text-gray-500">乗務員</th>
+              <th v-if="scope !== 'timecard'" class="px-2 max-sm:px-1 py-2 text-left text-gray-500">区分</th>
               <th v-if="scope === 'tenko'" class="px-2 py-2 text-left text-gray-500">点呼者</th>
               <th v-if="scope !== 'timecard'" class="px-2 py-2 text-left text-gray-500">実施場所</th>
               <th v-if="scope === 'tenko'" class="px-2 py-2 text-left text-gray-500">車番</th>
@@ -1109,28 +1110,28 @@ defineExpose({ refresh: load })
             <!-- 1 行 = 1 点呼 (同じ session_id)。session_id が無い測定は 1 件で 1 行。 -->
             <template v-for="row in sessions" :key="row.key">
               <tr class="border-t border-gray-100">
-                <td class="px-2 py-2 text-gray-700 whitespace-nowrap">{{ formatDateTime(row.createdAt) }}</td>
-                <td class="px-2 py-2 text-gray-700" :title="row.machineId" data-testid="hub-device">{{ deviceLabel(row) }}</td>
-                <td class="px-2 py-2 whitespace-nowrap" data-testid="hub-employee">
+                <td class="px-2 max-sm:px-1 py-2 text-gray-700 sm:whitespace-nowrap">{{ formatDateTime(row.createdAt) }}</td>
+                <td class="px-2 max-sm:px-1 py-2 text-gray-700" :title="row.machineId" data-testid="hub-device">{{ deviceLabel(row) }}</td>
+                <td class="px-2 max-sm:px-1 py-2 sm:whitespace-nowrap max-sm:min-w-[5rem]" data-testid="hub-employee">
                   <span v-if="employeeOf(row)" class="text-gray-700">
                     {{ employeeOf(row)?.name }}
-                    <span class="text-gray-400 text-xs">({{ employeeOf(row)?.code || '社員番号なし' }})</span>
+                    <span class="text-gray-400 text-xs max-sm:block">({{ employeeOf(row)?.code || '社員番号なし' }})</span>
                   </span>
                   <span v-else-if="row.license && !row.employeeId" class="px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800">未登録</span>
                   <span v-else class="text-gray-400">—</span>
                 </td>
-                <td v-if="scope !== 'timecard'" class="px-2 py-2 text-gray-700" data-testid="hub-tenko-method">
+                <td v-if="scope !== 'timecard'" class="px-2 max-sm:px-1 py-2 text-gray-700" data-testid="hub-tenko-method">
                   <template v-if="incompleteReason(row)">
                     <span class="px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 whitespace-nowrap">未完了</span>
                     <div class="mt-1 text-xs text-red-700" data-testid="hub-tenko-incomplete-reason">{{ incompleteReason(row) }}</div>
                   </template>
-                  <span v-else-if="row.abortedLabel" class="px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap bg-gray-100 text-gray-600" data-testid="hub-measurement-aborted">{{ row.abortedLabel }}</span>
+                  <span v-else-if="row.abortedLabel" class="px-2 py-0.5 rounded text-xs font-medium sm:whitespace-nowrap max-sm:inline-block bg-gray-100 text-gray-600" data-testid="hub-measurement-aborted">{{ row.abortedLabel }}</span>
                   <template v-else>
                     <span class="whitespace-nowrap">{{ row.tenkoMethod ?? '—' }}</span>
-                    <span v-if="row.tenkoType === 'pre_operation' || row.tenkoType === 'post_operation'" class="ml-1 text-xs text-gray-500 whitespace-nowrap" data-testid="hub-tenko-type">{{ tenkoTypeLabel(row.tenkoType) }}</span>
+                    <span v-if="row.tenkoType === 'pre_operation' || row.tenkoType === 'post_operation'" class="sm:ml-1 text-xs text-gray-500 whitespace-nowrap" data-testid="hub-tenko-type">{{ tenkoTypeLabel(row.tenkoType) }}</span>
                   </template>
                   <template v-if="stoppedLabel(row)">
-                    <span class="ml-1 px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap" :class="stoppedTone(row)" data-testid="hub-tenko-stopped">{{ stoppedLabel(row) }}</span>
+                    <span class="sm:ml-1 px-2 py-0.5 rounded text-xs font-medium sm:whitespace-nowrap max-sm:inline-block" :class="stoppedTone(row)" data-testid="hub-tenko-stopped">{{ stoppedLabel(row) }}</span>
                     <div v-if="row.tenkoCancelReason" class="mt-1 text-xs text-orange-700" data-testid="hub-tenko-stop-reason">理由: {{ row.tenkoCancelReason }}</div>
                   </template>
                 </td>
