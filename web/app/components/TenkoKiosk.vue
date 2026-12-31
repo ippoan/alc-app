@@ -10,6 +10,7 @@ import { employeeNotFoundByNfc, employeeNotFoundByCode, employeeLookupFailureMes
 import { tenkoTypeLabel, isBpInPersonSession } from '~/utils/tenko-type'
 import { PREVIEW_MEDICAL } from '~/utils/tenko-preview'
 import { tenkoPhase, isTenkoPhaseCancellable } from '~/utils/tenko-phase'
+import { isTenkoAborted } from '~/utils/tenko-status'
 import type { LicenseExpiryStatus } from '~/utils/license'
 import { VEIN_NO_MATCH_MESSAGE, VEIN_TEMPLATE_SYNC_INTERVAL_MS } from '~/utils/vein-identify'
 import { reportApiFailure, reportFailure } from '~/utils/equipment-failure-report'
@@ -433,6 +434,18 @@ watch([step, () => session.value?.status], ([s, status]) => {
   if (s === 'cancelled' || (s === 'completed' && status !== 'judgment_pending')) stopRemoteStreams()
 })
 
+const NO_MANAGER_CANCEL_REASON = '運行管理者が通話に出なかったため乗務員が中止'
+/**
+ * 判定待ちの間に取り消された点呼の知らせ (対面点呼・遠隔点呼とも)。段は `completed` のまま status だけが変わる。
+ * 中止 (アルコール検知など) は対象にしない。乗務員が「点呼をやめる」で送った取消を取り直しが先に拾うことがあるので、
+ * 理由で見分けて「運行管理者が」とは出さない
+ */
+const cancelledNotice = computed(() => {
+  const s = session.value
+  if (step.value !== 'completed' || s?.status !== 'cancelled' || isTenkoAborted(s.status, s.cancel_reason)) return null
+  return s.cancel_reason === NO_MANAGER_CANCEL_REASON ? '点呼を取り消しました' : '運行管理者が点呼を取り消しました'
+})
+
 /** 遠隔点呼の完了の画面から次の点呼へ自動で移るまでの秒数 */
 const REMOTE_COMPLETED_RESET_S = 30
 /** 次の点呼へ移るまでの残り秒数。数えていなければ null */
@@ -450,12 +463,15 @@ function stopAutoReset(): void {
  * ただし血圧の記録不足で対面点呼にした点呼は移らない (運行管理者に会って確認を受けるまで画面に指示を出し続ける)。
  * ただし運行管理者が通話に出ている間は数えない (数えると通話を切ってしまう)。
  * 遠隔点呼の判定待ちは数えない — 運行管理者が通話に出るまで点呼受付の着信の一覧に残す必要があるため。待てないときは「運行管理者が出ないので点呼をやめる」で抜ける (Refs ippoan/alc-app#676)
+ * 取り消された点呼は対面点呼・遠隔点呼とも数える
  */
 const remoteClosed = computed(() => step.value === 'completed' && (
-  (isRemote.value && session.value?.status === 'completed')
+  cancelledNotice.value !== null
+  || (isRemote.value && session.value?.status === 'completed')
   || (!isRemote.value && awaitingJudgment.value && !webRtc.isPeerConnected.value && !(session.value && isBpInPersonSession(session.value)))
 ))
-watch(remoteClosed, (closed) => {
+// 数えている途中で取り消されたら、知らせを読めるよう 30 秒から数え直す
+watch([remoteClosed, cancelledNotice], ([closed]) => {
   stopAutoReset()
   if (!closed) return
   autoResetLeft.value = REMOTE_COMPLETED_RESET_S
@@ -470,7 +486,6 @@ watch(remoteClosed, (closed) => {
  * (取り消しの理由を残して最初の画面へ)。運行管理者が通話に入っている間は出さない
  */
 const canCancelForNoManager = computed(() => isRemote.value && awaitingJudgment.value && !webRtc.isPeerConnected.value)
-const NO_MANAGER_CANCEL_REASON = '運行管理者が通話に出なかったため乗務員が中止'
 const RESTART_CANCEL_REASON = '乗務員が最初からやり直した'
 const cancellingSession = ref(false)
 /** この点呼を理由つきで取り消して最初の画面へ。取り消せなかったら画面は戻さず文言を出す (二重押しは 1 回だけ送る) */
@@ -1669,6 +1684,7 @@ onUnmounted(() => {
             :employee-name="employeeName"
             :auto-reset-seconds="autoResetLeft"
             :awaiting-manager="isRemote"
+            :cancelled-notice="cancelledNotice"
             @reset="handleReset"
           />
           <!-- 運行管理者を呼んでいる間 (遠隔点呼の判定待ち)。出ないときは乗務員がやめられる -->

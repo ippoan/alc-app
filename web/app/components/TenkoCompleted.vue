@@ -12,6 +12,8 @@ const props = defineProps<{
    * (Refs ippoan/alc-app#676)
    */
   awaitingManager?: boolean
+  /** 判定待ちの間に取り消された点呼の知らせ。渡したときは「点呼完了」の代わりに取消の表示にする */
+  cancelledNotice?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -36,7 +38,11 @@ function formatTime(iso: string | null): string {
 <template>
   <div class="flex flex-col items-center gap-2">
     <!-- 完了アイコンと見出しを 1 行に (縦に積むと場所を取りすぎる) -->
-    <div class="flex items-center gap-2">
+    <div v-if="cancelledNotice" class="flex items-center gap-2">
+      <h3 class="text-lg font-bold text-amber-800" data-testid="tenko-cancelled">{{ cancelledNotice }}</h3>
+      <span class="text-gray-500 text-sm">{{ employeeName }}</span>
+    </div>
+    <div v-else class="flex items-center gap-2">
       <div class="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center shrink-0">
         <svg class="w-5 h-5 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
           <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
