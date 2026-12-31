@@ -185,7 +185,7 @@ onUnmounted(() => {
         </button>
       </div>
       <p class="text-xs text-gray-500">
-        測定 {{ time(d.recorded_at) }} / {{ d.id }} / 版 {{ d.version ?? '—' }}
+        測定 {{ time(d.recorded_at) }} / {{ d.id }} / 版 {{ d.version ?? '—' }}<template v-if="d.sensor_id"> / センサー {{ d.sensor_id }}</template>
         <button v-if="outdated.includes(d)" :disabled="saving" class="ml-2 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm hover:bg-blue-700 disabled:opacity-50" data-testid="env-sensor-update" @click="update([d.id])">
           新しい版に更新
         </button>
@@ -193,6 +193,9 @@ onUnmounted(() => {
           USB で新しい版を書き込む
         </button>
         <span v-if="latest !== null && d.version === latest" class="ml-2 text-green-700">最新</span>
+      </p>
+      <p v-if="d.recorded_at !== null && d.calibrated_at === null" class="text-xs text-amber-700" data-testid="env-sensor-uncalibrated">
+        このセンサーは校正していません (新しいか、差し替わりました)。値は補正なしです
       </p>
       <p v-if="d.update" class="text-xs" :class="d.update === 'failed' ? 'text-red-700' : 'text-gray-600'" data-testid="env-sensor-update-state">
         {{ d.update === 'failed' ? '更新できず、前の版のまま動いています' : d.ota_percent === null ? d.ota_offers > 0 ? '端末が更新を受け取りました。進み具合を待っています (古い版の端末は送ってきません)' : '更新の指示を出しました。端末が受け取るのを待っています (1 分以内)' : `更新しています… ${d.ota_percent}% (電源を切らないでください)` }}

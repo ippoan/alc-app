@@ -21,7 +21,7 @@ const usb = { enabled: ref(false), mac: ref<string | null>(null), error: ref(nul
 mockNuxtImport('useEnvSensorSerial', () => () => usb)
 const DEVICE = {
   id: '0123456789ab', name: '釧路', version: '0.1.0', update: null, ota_offers: 0, ota_percent: null, ota_error: null, last_seen_at: 1, wifi_ssid: null, wifi_state: null, wifi_at: null,
-  recorded_at: null, temperature_c: 19.12, humidity_pct: 0, pressure_hpa: null,
+  recorded_at: null, temperature_c: 19.12, humidity_pct: 0, pressure_hpa: null, sensor_id: null, calibrated_at: null,
 }
 afterEach(() => {
   vi.clearAllMocks()
@@ -82,6 +82,19 @@ describe('EnvSensorManager', () => {
     await w.get('[data-testid=env-sensor-register]').trigger('submit')
     await flushPromises()
     expect(usb.register).toHaveBeenCalledWith('帯広')
+    w.unmount()
+  })
+
+  it('★ 校正していないセンサーを知らせる。まだ測っていない端末と、校正済みの端末には出さない', async () => {
+    list.mockResolvedValue([
+      DEVICE,
+      { ...DEVICE, id: 'a', recorded_at: 1, sensor_id: 'sht30-0123abcd' },
+      { ...DEVICE, id: 'b', recorded_at: 1, sensor_id: 'sht30-0123abce', calibrated_at: 1 },
+    ])
+    const w = await mountSuspended(EnvSensorManager)
+    await flushPromises()
+    expect(w.findAll('[data-testid=env-sensor-row]').map(r => r.find('[data-testid=env-sensor-uncalibrated]').exists())).toEqual([false, true, false])
+    expect(w.text()).toContain('センサー sht30-0123abcd')
     w.unmount()
   })
 

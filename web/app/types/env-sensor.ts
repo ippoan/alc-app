@@ -19,6 +19,10 @@ export interface EnvSensorDevice {
   temperature_c: number | null
   humidity_pct: number | null
   pressure_hpa: number | null
+  /** いま付いているセンサー (ENV III) の個体。古い版の端末は null */
+  sensor_id: string | null
+  /** そのセンサーを校正した時刻。まだなら null (差し替えた・新しい端末) */
+  calibrated_at: number | null
 }
 
 /** 履歴の 1 点: 時刻 (epoch ms)・温度・湿度・気圧 (校正済み) */
