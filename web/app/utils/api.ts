@@ -3415,6 +3415,13 @@ export async function registerEnvSensor(mac: string, name: string, token: string
   await bearerRequest<unknown>('/api/env-sensor/register', jwt, { method: 'POST', body: JSON.stringify({ mac, name, token }) })
 }
 
+/** 環境センサー端末 1 台を、配布中の最新のファームへ Wi-Fi で更新させる。admin の token が要る */
+export async function updateEnvSensor(id: string): Promise<void> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  await bearerRequest<unknown>('/api/env-sensor/update', jwt, { method: 'POST', body: JSON.stringify({ id }) })
+}
+
 /** 環境センサー端末 1 台に次の Wi-Fi を入れ、その番号を返す。admin の token が要る */
 export async function setEnvSensorWifi(id: string, ssid: string, password: string): Promise<number> {
   const jwt = getAccessToken?.()

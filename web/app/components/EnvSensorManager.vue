@@ -4,12 +4,16 @@
  *
  * 端末をこの PC に USB でつなぐ・新しい端末にファームを書いて登録するのもここ。つなぐとその端末の Wi-Fi の入力が開き、送るとその場で渡る。
  * 離れた端末には、いまの Wi-Fi につながっていれば 1 分以内に、いなければ USB でつないだ拠点の PC から渡る。
- * 端末は送信できたときだけ切り替え、だめなら元の Wi-Fi に戻る
+ * 端末は送信できたときだけ切り替え、だめなら元の Wi-Fi に戻る。
+ * 新しいファームが配布されていれば「更新」を出す。Wi-Fi で届くので USB は要らない
  */
 import type { EnvSensorDevice, EnvWifiNetwork } from '~/types/env-sensor'
-import { listEnvSensors, setEnvSensorWifi } from '~/utils/api'
+import { listEnvSensors, setEnvSensorWifi, updateEnvSensor } from '~/utils/api'
+import { latestEnvVersion } from '~/utils/env-sensor-flash'
 
 const REFRESH_MS = 30_000
+/** 更新中は、進み具合が見えるように短くする */
+const REFRESH_UPDATING_MS = 5_000
 const STATE_TEXT = {
   pending: '端末に渡すのを待っています',
   ok: '切り替わりました',
@@ -18,6 +22,8 @@ const STATE_TEXT = {
 } as const
 
 const { mac, hasToken, reported, scanWifi, sendWifi, register } = useEnvSensorSerial()
+/** 配布中の版。取れなければ null (更新のボタンを出さない) */
+const latest = ref<string | null>(null)
 const devices = ref<EnvSensorDevice[] | null>(null)
 const error = ref<string | null>(null)
 /** Wi-Fi を入れている端末の id */
@@ -47,6 +53,25 @@ function edit(id: string | null): void {
   networks.value = []
   scanError.value = null
   if (id !== null && id === mac.value) void scan()
+}
+
+/** 新しい版にできる端末 (指示して待っている間は除く。一度も送ってきていない端末は対象外) */
+const outdated = computed(() => (devices.value ?? []).filter(d => latest.value !== null && d.version !== null && d.version !== latest.value && d.update !== 'sending'))
+
+/** Wi-Fi で更新させる */
+async function update(ids: string[]): Promise<void> {
+  saving.value = true
+  try {
+    for (const id of ids) await updateEnvSensor(id)
+    clearTimeout(timer)
+    await refresh()
+  }
+  catch (e) {
+    error.value = (e as Error).message
+  }
+  finally {
+    saving.value = false
+  }
 }
 
 /** 端末に周りの Wi-Fi を探させる (この PC につないだ端末だけ) */
@@ -112,19 +137,33 @@ watch(mac, (id) => { if (id) edit(id) }, { immediate: true })
 // 端末が結果を返したら読み直す
 watch(reported, () => void load())
 
-let timer: ReturnType<typeof setInterval> | undefined
+let timer: ReturnType<typeof setTimeout> | undefined
+let stopped = false
+async function refresh(): Promise<void> {
+  await load()
+  if (stopped) return
+  timer = setTimeout(() => void refresh(), devices.value?.some(d => d.update === 'sending') ? REFRESH_UPDATING_MS : REFRESH_MS)
+}
 onMounted(() => {
-  void load()
-  timer = setInterval(() => void load(), REFRESH_MS)
+  void refresh()
+  latestEnvVersion().then((v) => { latest.value = v }, (e: Error) => console.warn('[env-sensor] 配布中の版を取れません:', e.message))
 })
-onUnmounted(() => clearInterval(timer))
+onUnmounted(() => {
+  stopped = true
+  clearTimeout(timer)
+})
 </script>
 
 <template>
   <div class="space-y-4" data-testid="env-sensor-manager">
   <EnvSensorSettings />
   <div class="bg-white rounded-xl p-4 shadow-sm space-y-3">
-    <h2 class="text-sm font-medium text-gray-800">環境センサー</h2>
+    <div class="flex items-center gap-3">
+      <h2 class="text-sm font-medium text-gray-800">環境センサー</h2>
+      <button v-if="outdated.length > 1" :disabled="saving" class="ml-auto px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm disabled:opacity-50" data-testid="env-sensor-update-all" @click="update(outdated.map(d => d.id))">
+        {{ outdated.length }} 台とも更新
+      </button>
+    </div>
     <p v-if="error" class="text-sm text-red-700" data-testid="env-sensor-manager-error">{{ error }}</p>
     <p v-if="devices?.length === 0" class="text-sm text-gray-500">登録された端末がありません</p>
     <form v-if="needsRegister" class="flex flex-wrap items-center gap-2 border rounded-lg p-3 bg-amber-50" data-testid="env-sensor-register" @submit.prevent="onRegister()">
@@ -143,7 +182,18 @@ onUnmounted(() => clearInterval(timer))
           {{ editing === d.id ? 'やめる' : 'Wi-Fi を入れる' }}
         </button>
       </div>
-      <p class="text-xs text-gray-500">測定 {{ time(d.recorded_at) }} / {{ d.id }} / 版 {{ d.version ?? '—' }}</p>
+      <p class="text-xs text-gray-500">
+        測定 {{ time(d.recorded_at) }} / {{ d.id }} / 版 {{ d.version ?? '—' }}
+        <button v-if="outdated.includes(d)" :disabled="saving" class="ml-2 text-sm text-blue-700 underline disabled:opacity-50" data-testid="env-sensor-update" @click="update([d.id])">
+          新しい版に更新
+        </button>
+        <span v-else-if="latest !== null && d.version === latest" class="ml-2 text-green-700">最新</span>
+      </p>
+      <p v-if="d.update" class="text-xs" :class="d.update === 'failed' ? 'text-red-700' : 'text-gray-600'" data-testid="env-sensor-update-state">
+        {{ d.update === 'failed' ? '更新できず、前の版のまま動いています' : d.ota_percent === null ? '更新の指示を出しました。端末が受け取るのを待っています' : `更新しています… ${d.ota_percent}% (電源を切らないでください)` }}
+        <span v-if="d.ota_error">(直前の失敗: {{ d.ota_error }})</span>
+      </p>
+      <progress v-if="d.update === 'sending' && d.ota_percent !== null" :value="d.ota_percent" max="100" class="w-full max-w-sm h-2" data-testid="env-sensor-update-progress" />
       <p v-if="d.wifi_state" class="text-xs" :class="d.wifi_state === 'failed' ? 'text-red-700' : 'text-gray-600'" data-testid="env-sensor-wifi-state">
         Wi-Fi「{{ d.wifi_ssid }}」: {{ STATE_TEXT[d.wifi_state] }} ({{ time(d.wifi_at) }})
       </p>

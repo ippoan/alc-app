@@ -1,6 +1,6 @@
 // USB で最初のファームを書く手順。esptool-js は差し替え、「何を確かめてから・何を書くか」を固定する
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flashEnvSensor, loadEnvFirmware } from '~/utils/env-sensor-flash'
+import { flashEnvSensor, latestEnvVersion, loadEnvFirmware } from '~/utils/env-sensor-flash'
 
 const loader = {
   main: vi.fn(), detectFlashSize: vi.fn(), writeFlash: vi.fn(), after: vi.fn(),
@@ -105,6 +105,7 @@ describe('loadEnvFirmware', () => {
 
   it('配布元から取り、位置を付けて返す', async () => {
     serve([0xE9, 2])
+    expect(await latestEnvVersion()).toBe('0.1.0+x')
     expect(await loadEnvFirmware()).toEqual({
       version: '0.1.0+x',
       parts: [{ data: new Uint8Array([0xE9, 2]), address: 0 }, { data: new Uint8Array([1]), address: 65536 }],

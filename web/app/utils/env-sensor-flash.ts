@@ -23,14 +23,24 @@ export interface EnvFirmware {
   parts: { data: Uint8Array, address: number }[]
 }
 
+async function get(path: string): Promise<Response> {
+  const res = await fetch(new URL(path, FIRMWARE_BASE), { cache: 'no-store' })
+  if (!res.ok) throw new Error(`ファームを取得できません (${res.status})`)
+  return res
+}
+
+async function loadManifest() {
+  return await (await get('manifest-env.json')).json() as { version: string, builds: { parts: { path: string, offset: number }[] }[] }
+}
+
+/** 配布中の版 */
+export async function latestEnvVersion(): Promise<string> {
+  return (await loadManifest()).version
+}
+
 /** 配布中のイメージを取る。読めない・ESP のイメージでないときは投げる */
 export async function loadEnvFirmware(): Promise<EnvFirmware> {
-  const get = async (path: string) => {
-    const res = await fetch(new URL(path, FIRMWARE_BASE), { cache: 'no-store' })
-    if (!res.ok) throw new Error(`ファームを取得できません (${res.status})`)
-    return res
-  }
-  const manifest = await (await get('manifest-env.json')).json() as { version: string, builds: { parts: { path: string, offset: number }[] }[] }
+  const manifest = await loadManifest()
   const parts = await Promise.all(manifest.builds[0]!.parts.map(async p => ({
     data: new Uint8Array(await (await get(p.path)).arrayBuffer()),
     address: p.offset,
