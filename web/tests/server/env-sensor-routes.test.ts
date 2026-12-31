@@ -1,5 +1,5 @@
 // `/api/env-sensor/*` が誰を通し、worker の RPC へ何を渡すかを固定する。
-// ★ パスワードが返る `usb` は端末の token だけ、`devices` / `wifi` は管理者だけ。tenant は introspect の値だけ
+// ★ `usb` でパスワードが返るのは端末の token だけ、`devices` / `wifi` は管理者だけ。tenant は introspect の値だけ
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IncomingMessage, ServerResponse } from 'node:http'
 import { Socket } from 'node:net'
@@ -28,7 +28,7 @@ beforeAll(async () => {
 afterAll(() => vi.unstubAllGlobals())
 beforeEach(() => {
   rpc.devices.mockReset().mockResolvedValue([{ id: MAC }])
-  rpc.setWifi.mockReset().mockResolvedValue(true)
+  rpc.setWifi.mockReset().mockResolvedValue(4)
   rpc.usb.mockReset().mockResolvedValue(null)
 })
 
@@ -51,7 +51,7 @@ describe('env-sensor routes', () => {
   it('★ 役割ごとに通す口が違う', async () => {
     body = { id: MAC, mac: MAC, ssid: 'AP', password: '' }
     claims = ADMIN
-    expect([await status('devices'), await status('wifi'), await status('usb')]).toEqual([200, 200, 403])
+    expect([await status('devices'), await status('wifi'), await status('usb')]).toEqual([200, 200, 200])
     for (const role of ['device-kiosk', 'device-tenko-manager']) {
       claims = { ...KIOSK, role }
       expect([await status('devices'), await status('wifi'), await status('usb')]).toEqual([403, 403, 200])
@@ -61,7 +61,8 @@ describe('env-sensor routes', () => {
     claims = { active: false }
     expect([await status('devices'), await status('usb')]).toEqual([401, 401])
     claims = ADMIN
-    expect(await status('wifi', { token: jwt({ token_kind: 'dev' }) })).toBe(403)
+    const dev = { token: jwt({ token_kind: 'dev' }) }
+    expect([await status('wifi', dev), await status('usb', dev)]).toEqual([403, 403])
     expect(await status('devices', { binding: false })).toBe(503)
   })
 
@@ -76,9 +77,9 @@ describe('env-sensor routes', () => {
   it('Wi-Fi は形を確かめて渡す。body の tenant は見ない', async () => {
     claims = ADMIN
     body = { id: MAC, ssid: '店 の AP', password: 'p w 12345', tenant_id: 't2' }
-    expect(await call('wifi').done).toEqual({ ok: true })
+    expect(await call('wifi').done).toEqual({ rev: 4 })
     expect(rpc.setWifi).toHaveBeenCalledWith('t1', MAC, '店 の AP', 'p w 12345')
-    rpc.setWifi.mockResolvedValue(false)
+    rpc.setWifi.mockResolvedValue(null)
     expect(await status('wifi')).toBe(404)
     for (const bad of [
       undefined, [], {}, { id: 'x', ssid: 'a', password: '' }, { id: MAC, ssid: '', password: '' },
@@ -99,6 +100,10 @@ describe('env-sensor routes', () => {
     expect(rpc.usb).toHaveBeenLastCalledWith('t1', MAC, { rev: 1, ok: true })
     body = { mac: MAC }
     await call('usb').done
+    expect(rpc.usb).toHaveBeenLastCalledWith('t1', MAC, null)
+    // ★ 管理者は結果を伝えられるだけで、パスワードは受け取れない
+    claims = ADMIN
+    expect(await call('usb').done).toEqual({ offer: null })
     expect(rpc.usb).toHaveBeenLastCalledWith('t1', MAC, null)
     body = { mac: 'AA' }
     expect(await status('usb')).toBe(400)

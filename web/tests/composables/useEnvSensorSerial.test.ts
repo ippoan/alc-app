@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SerialClaimant } from '~/composables/useSerialArbiter'
 
-const arbiter = { register: vi.fn(), unregister: vi.fn(async () => {}), request: vi.fn(), requestPort: vi.fn() }
+const arbiter = { register: vi.fn(), unregister: vi.fn(async () => {}), request: vi.fn(), requestPort: vi.fn(), start: vi.fn() }
 const exchange = vi.fn()
 vi.mock('~/composables/useSerialArbiter', async original => ({ ...await original<object>(), useSerialArbiter: () => arbiter }))
 vi.mock('~/utils/api', async original => ({ ...await original<object>(), exchangeEnvSensorWifi: (...a: unknown[]) => exchange(...a) }))
@@ -33,20 +33,32 @@ async function open() {
 }
 
 describe('useEnvSensorSerial', () => {
-  it('★ オンにしていない PC では登録しない (arbiter が探し続けるのを防ぐ)', async () => {
+  it('★ つないでいない PC では登録しない (arbiter が探し続けるのを防ぐ)。選んだらすぐ探す', async () => {
     const s = mod.useEnvSensorSerial()
+    arbiter.requestPort.mockResolvedValueOnce(false)
+    await s.connect()
     expect(arbiter.register).not.toHaveBeenCalled()
-    await s.setEnabled(true)
+    expect(s.enabled.value).toBe(false)
+    arbiter.requestPort.mockResolvedValueOnce(true)
+    await s.connect()
     expect(arbiter.register).toHaveBeenCalledWith('env', expect.anything())
+    expect(arbiter.start).toHaveBeenCalledWith(0)
+    expect(localStorage.getItem('alc-env-sensor')).toBe('on')
     // 別の画面から呼んでも状態は 1 つ
     expect(mod.useEnvSensorSerial().enabled.value).toBe(true)
     expect(arbiter.register).toHaveBeenCalledTimes(1)
-    expect(localStorage.getItem('alc-env-sensor')).toBe('on')
-    await s.setEnabled(false)
+    await s.disconnect()
     expect(arbiter.unregister).toHaveBeenCalledWith('env')
     expect(localStorage.getItem('alc-env-sensor')).toBe('off')
-    s.requestPort()
-    expect(arbiter.requestPort).toHaveBeenCalled()
+  })
+
+  it('入れたその場で渡せる。ほかの応答待ちと重なったら空くまで待つ', async () => {
+    const s = await open()
+    arbiter.request.mockRejectedValueOnce(new Error('request(env): 既に応答待ちです'))
+    const sent = s.sendWifi(OFFER)
+    await vi.advanceTimersByTimeAsync(500)
+    await sent
+    expect(arbiter.request).toHaveBeenLastCalledWith('env', `ENV WIFI ${JSON.stringify(OFFER)}`, 'OK ENV', expect.any(Number))
   })
 
   it('Wi-Fi があれば渡し、端末の結果を次の問い合わせで返す', async () => {
@@ -60,6 +72,7 @@ describe('useEnvSensorSerial', () => {
     claimant().onLine('EVT ENV_WIFI rev=3 ok=1')
     await flush()
     expect(exchange).toHaveBeenLastCalledWith(MAC, { rev: 3, ok: true })
+    expect(s.reported.value).toBe(1)
     await vi.advanceTimersByTimeAsync(mod.ENV_POLL_MS)
     expect(exchange).toHaveBeenLastCalledWith(MAC, null)
     // MAC は 1 回だけ聞く

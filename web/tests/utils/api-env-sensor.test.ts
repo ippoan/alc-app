@@ -1,4 +1,4 @@
-// api.ts — 環境センサーの口。一覧と Wi-Fi は管理者の JWT、USB の受け渡しは端末の鍵だけで送る
+// api.ts — 環境センサーの口。一覧と Wi-Fi は管理者の JWT、USB の受け渡しは端末の鍵を先に使う
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { exchangeEnvSensorWifi, initApi, listEnvSensors, setEnvSensorWifi } from '~/utils/api'
 import { browserJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
@@ -25,8 +25,8 @@ describe('環境センサー', () => {
     reply({ devices: [{ id: 'a' }] })
     expect(await listEnvSensors()).toEqual([{ id: 'a' }])
     expect(sent()).toMatchObject({ url: '/api/env-sensor/devices', bearer: `Bearer ${ADMIN}` })
-    reply({ ok: true })
-    await setEnvSensorWifi('a', 'AP', 'pw')
+    reply({ rev: 2 })
+    expect(await setEnvSensorWifi('a', 'AP', 'pw')).toBe(2)
     expect(sent()).toEqual({ url: '/api/env-sensor/wifi', bearer: `Bearer ${ADMIN}`, body: { id: 'a', ssid: 'AP', password: 'pw' } })
     for (const token of [() => null, undefined]) {
       initApi('https://api.example.test', token, () => 't', undefined, async () => KIOSK)
@@ -36,7 +36,7 @@ describe('環境センサー', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
-  it('★ USB の受け渡しは管理者ログインがあっても端末の鍵だけ。キオスクの鍵が無ければ席の鍵', async () => {
+  it('★ USB の受け渡しは管理者ログインがあっても端末の鍵が先。キオスク → 席 → 管理者の順', async () => {
     const offer = { rev: 1, wifi: { ssid: 'AP', password: '' } }
     initApi('https://api.example.test', () => ADMIN, () => 't', undefined, async () => KIOSK, async () => SEAT)
     reply({ offer })
@@ -49,6 +49,10 @@ describe('環境センサー', () => {
       expect(sent().bearer).toBe(`Bearer ${SEAT}`)
     }
     initApi('https://api.example.test', () => ADMIN, () => 't')
-    await expect(exchangeEnvSensorWifi('0123456789ab', null)).rejects.toThrow('端末の登録が必要です')
+    reply({ offer: null })
+    await exchangeEnvSensorWifi('0123456789ab', null)
+    expect(sent().bearer).toBe(`Bearer ${ADMIN}`)
+    initApi('https://api.example.test')
+    await expect(exchangeEnvSensorWifi('0123456789ab', null)).rejects.toThrow('ログインか端末の登録が必要です')
   })
 })

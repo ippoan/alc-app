@@ -14,29 +14,33 @@ import { isDevLoginToken } from './print-relay'
 /** worker `env-sensor` の `Alc` (ippoan の env-sensor `src/index.ts`) */
 interface EnvSensorRpc {
   devices(tenantId: string): Promise<EnvSensorDevice[]>
-  setWifi(tenantId: string, id: string, ssid: string, password: string): Promise<boolean>
+  setWifi(tenantId: string, id: string, ssid: string, password: string): Promise<number | null>
   usb(tenantId: string, mac: string, result: unknown): Promise<EnvWifiOffer | null>
 }
 
 /**
  * 呼び元を確かめて RPC と tenant を返す。
  * - `admin` … 利用者の管理者だけ (dev ログインの token は不可)
- * - `device` … USB で端末をつかんでいる PC の端末の token だけ (キオスク・運行管理者席)
+ * - `usb` … USB で端末をつかんでいる PC。端末の token (キオスク・運行管理者席) か、`admin` と同じ管理者
+ *
+ * `isDevice` は端末の token か
  */
-export async function envSensorCaller(event: H3Event, who: 'admin' | 'device'): Promise<{ rpc: EnvSensorRpc, tenantId: string }> {
+export async function envSensorCaller(event: H3Event, who: 'admin' | 'usb'): Promise<{ rpc: EnvSensorRpc, tenantId: string, isDevice: boolean }> {
   setResponseHeader(event, 'Cache-Control', 'no-store')
   const { token, claims } = await introspectCaller(event)
-  const access = who === 'admin' ? decideFirmwareAdminAccess(claims) : decideFirmwareReportAccess(claims, VEIN_FIRMWARE_REPORT_ROLES)
+  const device = decideFirmwareReportAccess(claims, VEIN_FIRMWARE_REPORT_ROLES)
+  const isDevice = who === 'usb' && device.ok
+  const access = isDevice ? device : decideFirmwareAdminAccess(claims)
   if (!access.ok) {
     throw createError({ statusCode: access.status, statusMessage: access.status === 401 ? access.message : '環境センサーを操作できる鍵ではありません' })
   }
-  if (who === 'admin' && isDevLoginToken(token)) {
+  if (!isDevice && isDevLoginToken(token)) {
     throw createError({ statusCode: 403, statusMessage: 'dev_token_write_forbidden' })
   }
   const env = (event.context.cloudflare as { env: Record<string, unknown> }).env
   const rpc = env.ENV_SENSOR as EnvSensorRpc | undefined
   if (!rpc) throw createError({ statusCode: 503, statusMessage: 'binding が未設定です' })
-  return { rpc, tenantId: access.tenantId }
+  return { rpc, tenantId: access.tenantId, isDevice }
 }
 
 /** 本文の JSON の object。形が違えば 400 */
