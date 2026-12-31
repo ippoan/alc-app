@@ -235,6 +235,54 @@ describe('useItTenkoCall', () => {
     expect(call.judgment.value).toBeNull()
   })
 
+  it.each([['通話に出られなかった'], [''], [null]])('★ 待っている間に運行管理者が取り消したら (理由 %j)、通話と引き直しをやめる', async (cancelReason) => {
+    const call = setup()
+    await call.start('session-1')
+    const audio = (rtcStartStreaming.mock.calls[0]![0] as FakeMediaStream).getAudioTracks()[0]!
+    rtcDisconnect.mockClear()
+    cameraStop.mockClear()
+    callRecStop.mockClear()
+
+    getTenkoSessionMock.mockResolvedValue({ ...session(), status: 'cancelled', cancel_reason: cancelReason })
+    await tick()
+
+    expect(call.state.value).toBe('cancelled')
+    expect(call.judgment.value).toBeNull()
+    expect(rtcDisconnect).toHaveBeenCalledTimes(1)
+    expect(cameraStop).toHaveBeenCalledTimes(1)
+    expect(callRecStop).toHaveBeenCalledTimes(1)
+    expect(audio.stop).toHaveBeenCalledTimes(1)
+    expect(call.localStream.value).toBeNull()
+
+    // 引き直さず、取り消された点呼へは繋ぎ直さない
+    await tick()
+    await call.reconnect()
+    expect(getTenkoSessionMock).toHaveBeenCalledTimes(1)
+    expect(rtcConnect).toHaveBeenCalledTimes(1)
+    expect(call.state.value).toBe('cancelled')
+
+    // 戻った (stop) あとは次の点呼を始められる
+    call.stop()
+    expect(call.state.value).toBe('idle')
+    await call.start('session-2')
+    expect(call.state.value).toBe('calling')
+  })
+
+  it('★ 中止 (アルコール検知) では待ち続け、後から付いた判定を出す', async () => {
+    const aborted = { status: 'cancelled', cancel_reason: 'アルコール検知' }
+    getTenkoSessionMock.mockResolvedValue({ ...session(), ...aborted })
+    const call = setup()
+    await call.start('session-1')
+
+    await tick()
+    expect(call.state.value).toBe('calling')
+
+    getTenkoSessionMock.mockResolvedValue({ ...session('ng', '検知あり'), ...aborted })
+    await tick()
+    expect(call.state.value).toBe('judged')
+    expect(call.judgment.value).toEqual({ judgment: 'ng', reason: '検知あり' })
+  })
+
   it('引き直しが一時的に失敗しても判定待ちをやめない', async () => {
     const call = setup()
     await call.start('session-1')

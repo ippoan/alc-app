@@ -95,7 +95,7 @@ mockNuxtImport('useCoreS3Stage', () => () => ({ syncStep: vi.fn(), sendResult: v
 mockNuxtImport('useCoreS3Serial', () => () => ({ isConnected: ref(false), onEvent: () => () => {} }))
 
 // IT点呼 の通話。**生成されたか**と、渡された点呼の記録の id を見る
-type CallState = 'idle' | 'connecting' | 'calling' | 'judged' | 'unavailable'
+type CallState = 'idle' | 'connecting' | 'calling' | 'judged' | 'cancelled' | 'unavailable'
 const itCall = {
   state: ref<CallState>('idle'),
   judgment: ref<{ judgment: 'ok' | 'ng', reason: string | null } | null>(null),
@@ -903,6 +903,40 @@ describe('NormalMeasurement — itSelectable: 「IT点呼」', () => {
     expect(itCall.stop).toHaveBeenCalledTimes(1)
     expect(wrapper.findComponent(NfcStatusStub).exists()).toBe(true)
     expect(wrapper.find('[data-testid="it-judged-countdown"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('★ 運行管理者が取り消したら知らせを出し、「次の測定へ」か 30 秒で最初の画面へ戻れる', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const wrapper = await mountNm({ itSelectable: true })
+    const cancelled = async () => {
+      await runToResult(wrapper)
+      await itButton(wrapper).trigger('click')
+      await flush(wrapper)
+      expect(wrapper.find('[data-testid="it-call-cancelled"]').exists()).toBe(false)
+      // 「未完了のまま終了」の確認を開いている間に取り消されても、確認は閉じる
+      await wrapper.find('[data-testid="it-call-end"]').trigger('click')
+      itCall.state.value = 'cancelled'
+      await flush(wrapper)
+    }
+
+    await cancelled()
+    expect(wrapper.find('[data-testid="it-call-panel"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="it-call-end-confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="it-judgment"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="it-call-cancelled"]').text()).toBe('運行管理者が点呼を取り消しました')
+    expect(wrapper.find('[data-testid="it-judged-countdown"]').text()).toBe('あと 30 秒で最初の画面に戻ります')
+    await nextButton(wrapper)!.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(itCall.stop).toHaveBeenCalledTimes(1)
+    expect(wrapper.findComponent(NfcStatusStub).exists()).toBe(true)
+
+    await cancelled()
+    vi.advanceTimersByTime(30_000)
+    await wrapper.vm.$nextTick()
+    expect(itCall.stop).toHaveBeenCalledTimes(2)
+    expect(wrapper.findComponent(NfcStatusStub).exists()).toBe(true)
     wrapper.unmount()
   })
 

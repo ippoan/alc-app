@@ -77,7 +77,7 @@ mockNuxtImport('useCoreS3Stage', () => () => ({ syncStep: vi.fn(), sendResult: v
 mockNuxtImport('useCoreS3Serial', () => () => ({ isConnected: ref(false), onEvent: () => () => {} }))
 
 // IT点呼 の通話。**生成されたか**と、渡された点呼の記録の id を見る
-type CallState = 'idle' | 'connecting' | 'calling' | 'judged' | 'unavailable'
+type CallState = 'idle' | 'connecting' | 'calling' | 'judged' | 'cancelled' | 'unavailable'
 const itCall = {
   state: ref<CallState>('idle'),
   judgment: ref<{ judgment: 'ok' | 'ng', reason: string | null } | null>(null),

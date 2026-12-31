@@ -6,7 +6,8 @@
  *
  *   1. カメラとマイクを取り、`it-<点呼の記録の id>` を部屋の id にして signaling に繋ぐ
  *      (接頭辞は `~/utils/it-tenko`。運行管理者側が部屋の一覧を接頭辞で振り分ける)
- *   2. 3 秒ごとに点呼の記録を引き、`manager_judgment` が付いたら通話を切って判定を出す
+ *   2. 3 秒ごとに点呼の記録を引き、`manager_judgment` が付いたら通話を切って判定を出す。
+ *      判定の前に運行管理者が取り消していたら、通話を切って待つのをやめる
  *
  * **`NormalMeasurement` が `itMode` のときだけ生成する。** 通常点呼の画面では生成しない
  * (`useWebRtc` / `useCamera` の `onUnmounted` も増えない)。
@@ -21,6 +22,7 @@
 
 import { getTenkoSession } from '~/utils/api'
 import { itTenkoRoomId } from '~/utils/it-tenko'
+import { isTenkoAborted } from '~/utils/tenko-status'
 
 /** 判定を引き直す間隔。運行管理者側 (`TenkoRemoteAdminView.vue`) と同じ */
 export const IT_TENKO_POLL_INTERVAL_MS = 3000
@@ -30,9 +32,10 @@ export const IT_TENKO_POLL_INTERVAL_MS = 3000
  * - `connecting`: カメラ・マイク・signaling を開いている途中
  * - `calling`: 繋いだ。運行管理者の判定を待っている
  * - `judged`: 判定が付いた (通話は切ってある)
+ * - `cancelled`: 待っている間に運行管理者が点呼を取り消した (通話は切ってある)
  * - `unavailable`: 通話を始められなかった (カメラが取れない / signaling に繋げない)
  */
-export type ItTenkoCallState = 'idle' | 'connecting' | 'calling' | 'judged' | 'unavailable'
+export type ItTenkoCallState = 'idle' | 'connecting' | 'calling' | 'judged' | 'cancelled' | 'unavailable'
 
 export interface ItTenkoJudgment {
   judgment: 'ok' | 'ng'
@@ -95,7 +98,14 @@ export function useItTenkoCall() {
       const session = await getTenkoSession(id)
       if (gen !== generation) return
       const j = session.manager_judgment
-      if (j !== 'ok' && j !== 'ng') return
+      if (j !== 'ok' && j !== 'ng') {
+        // 中止 (アルコール検知など) も status は cancelled だが、判定は後から付くので待ち続ける
+        if (session.status !== 'cancelled' || isTenkoAborted(session.status, session.cancel_reason)) return
+        generation += 1
+        release()
+        state.value = 'cancelled'
+        return
+      }
       generation += 1
       release()
       judgment.value = { judgment: j, reason: session.manager_judgment_reason }
@@ -164,7 +174,7 @@ export function useItTenkoCall() {
 
   /** 同じ記録の通話を繋ぎ直す (切れたとき・始められなかったとき)。開いている途中は何もしない */
   async function reconnect() {
-    if (!sessionId || state.value === 'connecting' || state.value === 'judged') return
+    if (!sessionId || state.value === 'connecting' || state.value === 'judged' || state.value === 'cancelled') return
     await open(sessionId)
   }
 
