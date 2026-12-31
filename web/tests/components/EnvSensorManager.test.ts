@@ -11,7 +11,7 @@ vi.mock('~/utils/api', async original => ({
   listEnvSensors: () => list(),
   setEnvSensorWifi: (...a: unknown[]) => save(...a),
 }))
-const usb = { enabled: ref(false), mac: ref<string | null>(null), error: ref(null), reported: ref(0), hasToken: ref(true), flashing: ref<number | null>(null), connect: vi.fn(), disconnect: vi.fn(), sendWifi: vi.fn(), register: vi.fn(), flash: vi.fn() }
+const usb = { enabled: ref(false), mac: ref<string | null>(null), error: ref(null), reported: ref(0), hasToken: ref(true), flashing: ref<number | null>(null), connect: vi.fn(), disconnect: vi.fn(), scanWifi: vi.fn(), sendWifi: vi.fn(), register: vi.fn(), flash: vi.fn() }
 mockNuxtImport('useEnvSensorSerial', () => () => usb)
 const DEVICE = {
   id: '0123456789ab', name: '釧路', version: '0.1.0', last_seen_at: 1, wifi_ssid: null, wifi_state: null, wifi_at: null,
@@ -45,6 +45,7 @@ describe('EnvSensorManager', () => {
   it('★ この画面だけで済む: つなぐと入力が開き、送るとその場で端末に渡り、結果が出たら読み直す', async () => {
     list.mockResolvedValue([DEVICE])
     save.mockResolvedValueOnce(7)
+    usb.scanWifi.mockRejectedValueOnce(new Error('古い')).mockResolvedValueOnce([{ ssid: 'AP', rssi: -50, auth: true }, { ssid: 'free', rssi: -80, auth: false }])
     const w = await mountSuspended(EnvSensorManager)
     await flushPromises()
     await w.get('[data-testid=env-sensor-connect]').trigger('click')
@@ -52,7 +53,14 @@ describe('EnvSensorManager', () => {
     usb.mac.value = DEVICE.id
     await flushPromises()
     expect(w.text()).toContain('この PC につながっています')
-    await w.get('[data-testid=env-sensor-ssid]').setValue('AP')
+    // つなぐと自動で探す。だめなら理由を出し、探し直せる
+    expect(w.get('[data-testid=env-sensor-scan-error]').text()).toBe('古い')
+    await w.get('[data-testid=env-sensor-rescan]').trigger('click')
+    await flushPromises()
+    const found = w.findAll('[data-testid=env-sensor-network]')
+    expect(found.map(b => b.text().replace(/\s+/g, ' '))).toEqual(['AP 強い', 'free 弱い・鍵なし'])
+    await found[0]!.trigger('click')
+    expect((w.get('[data-testid=env-sensor-ssid]').element as HTMLInputElement).value).toBe('AP')
     await w.get('[data-testid=env-sensor-password]').setValue('secret123')
     await w.get('form').trigger('submit')
     await flushPromises()

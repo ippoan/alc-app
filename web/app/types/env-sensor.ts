@@ -20,6 +20,13 @@ export interface EnvWifiOffer {
   wifi: { ssid: string, password: string }
 }
 
+/** 端末から見える Wi-Fi 1 つ (`WIFI SCAN`。2.4GHz だけ・強い順) */
+export interface EnvWifiNetwork {
+  ssid: string
+  rssi: number
+  auth: boolean
+}
+
 /** 端末が試した結果 (`EVT ENV_WIFI rev=<番号> ok=<0|1>`) */
 export interface EnvWifiResult {
   rev: number
