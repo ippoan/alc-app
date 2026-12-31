@@ -11,7 +11,7 @@ vi.mock('~/utils/api', async original => ({
   listEnvSensors: () => list(),
   setEnvSensorWifi: (...a: unknown[]) => save(...a),
 }))
-const usb = { enabled: ref(false), mac: ref<string | null>(null), error: ref(null), reported: ref(0), connect: vi.fn(), disconnect: vi.fn(), sendWifi: vi.fn() }
+const usb = { enabled: ref(false), mac: ref<string | null>(null), error: ref(null), reported: ref(0), hasToken: ref(true), flashing: ref<number | null>(null), connect: vi.fn(), disconnect: vi.fn(), sendWifi: vi.fn(), register: vi.fn(), flash: vi.fn() }
 mockNuxtImport('useEnvSensorSerial', () => () => usb)
 const DEVICE = {
   id: '0123456789ab', name: '釧路', version: '0.1.0', last_seen_at: 1, wifi_ssid: null, wifi_state: null, wifi_at: null,
@@ -63,7 +63,33 @@ describe('EnvSensorManager', () => {
     expect(w.get('[data-testid=env-sensor-wifi-state]').text()).toContain('切り替わりました')
     usb.mac.value = 'ffffffffffff'
     await flushPromises()
-    expect(w.get('[data-testid=env-sensor-unknown]').text()).toContain('ffffffffffff')
+    // 登録の無い端末は、その場で名前を付けて登録する
+    await w.get('[data-testid=env-sensor-name]').setValue('帯広')
+    await w.get('[data-testid=env-sensor-register]').trigger('submit')
+    await flushPromises()
+    expect(usb.register).toHaveBeenCalledWith('帯広')
+    w.unmount()
+  })
+
+  it('★ 書く前に、いま何として動いている端末かを見せて確かめる', async () => {
+    list.mockResolvedValue([])
+    const ask = vi.fn(() => false)
+    vi.stubGlobal('confirm', ask)
+    const w = await mountSuspended(EnvSensorManager)
+    await w.get('[data-testid=env-sensor-flash]').trigger('click')
+    const confirmFlash = usb.flash.mock.calls[0]![0] as (mac: string, running: string | null) => boolean
+    expect(confirmFlash('aabb', 'timecard-vein-gps')).toBe(false)
+    expect(ask).toHaveBeenLastCalledWith(expect.stringMatching(/aabb[^]*timecard-vein-gps[^]*使えなくなります/))
+    confirmFlash('aabb', null)
+    expect(ask).toHaveBeenLastCalledWith(expect.stringContaining('新品'))
+    confirmFlash('aabb', 'env')
+    expect(ask).toHaveBeenLastCalledWith(expect.stringContaining('書き直します'))
+    usb.flashing.value = 30
+    await flushPromises()
+    expect(w.get('[data-testid=env-sensor-state]').text()).toContain('30%')
+    expect(w.find('[data-testid=env-sensor-flash]').exists()).toBe(false)
+    usb.flashing.value = null
+    vi.unstubAllGlobals()
     w.unmount()
   })
 

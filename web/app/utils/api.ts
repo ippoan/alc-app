@@ -3408,6 +3408,13 @@ export async function listEnvSensors(): Promise<EnvSensorDevice[]> {
   return (await bearerRequest<{ devices: EnvSensorDevice[] }>('/api/env-sensor/devices', jwt, { method: 'GET' })).devices
 }
 
+/** USB でつないだ環境センサー端末を登録する (`token` は端末にも入れる鍵)。admin の token が要る */
+export async function registerEnvSensor(mac: string, name: string, token: string): Promise<void> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  await bearerRequest<unknown>('/api/env-sensor/register', jwt, { method: 'POST', body: JSON.stringify({ mac, name, token }) })
+}
+
 /** 環境センサー端末 1 台に次の Wi-Fi を入れ、その番号を返す。admin の token が要る */
 export async function setEnvSensorWifi(id: string, ssid: string, password: string): Promise<number> {
   const jwt = getAccessToken?.()

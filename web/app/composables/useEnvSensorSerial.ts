@@ -15,8 +15,10 @@
  * 結果を同じ口で返す。★ Wi-Fi の中身はログにも画面にも出さない
  */
 import type { EnvWifiOffer, EnvWifiResult } from '~/types/env-sensor'
-import { ENV_SENSOR_DEVICE_KIND } from '~/composables/useSerialArbiter'
-import { exchangeEnvSensorWifi } from '~/utils/api'
+import { ARBITRATED_VID, ENV_SENSOR_DEVICE_KIND, isClaimedPort } from '~/composables/useSerialArbiter'
+import { holdReloadWhile } from '~/composables/useKioskScreen'
+import { exchangeEnvSensorWifi, registerEnvSensor } from '~/utils/api'
+import { flashEnvSensor, loadEnvFirmware } from '~/utils/env-sensor-flash'
 import { requestWhenFree } from '~/utils/serial-request-when-free'
 
 const STORAGE_KEY = 'alc-env-sensor'
@@ -26,12 +28,18 @@ const REPLY_TIMEOUT_MS = 5_000
 const enabled = ref(false)
 /** つながっている端末の MAC。未接続・まだ聞けていないときは null */
 const mac = ref<string | null>(null)
+/** 端末に鍵が入っているか (登録済みか)。未接続なら false */
+const hasToken = ref(false)
 const error = ref<string | null>(null)
+/** ファームの書き込みの進み (0〜100)。書いていなければ null */
+const flashing = ref<number | null>(null)
 /** 端末の結果をサーバーに伝えた回数 (画面が一覧を読み直すきっかけ) */
 const reported = ref(0)
 
 let initialized = false
 let connected = false
+/** 預かっているポート */
+let heldPort: SerialPort | null = null
 let timer: ReturnType<typeof setInterval> | undefined
 let polling = false
 /** まだサーバーに伝えていない結果 */
@@ -57,7 +65,11 @@ async function poll(): Promise<void> {
   if (polling || !connected) return
   polling = true
   try {
-    mac.value ??= /\bMAC=([0-9a-f]{12})\b/.exec(await ask('STATUS', 'STATUS '))?.[1] ?? null
+    if (!mac.value) {
+      const status = await ask('STATUS', 'STATUS ')
+      hasToken.value = /\bTOKEN=1\b/.test(status)
+      mac.value = /\bMAC=([0-9a-f]{12})\b/.exec(status)?.[1] ?? null
+    }
     if (mac.value) {
       const sent = result
       const offer = await exchangeEnvSensorWifi(mac.value, sent)
@@ -77,7 +89,8 @@ async function poll(): Promise<void> {
 
 function start(): void {
   useSerialArbiter().register(ENV_SENSOR_DEVICE_KIND, {
-    onOpen() {
+    onOpen(port) {
+      heldPort = port
       connected = true
       timer = setInterval(() => void poll(), ENV_POLL_MS)
       void poll()
@@ -90,6 +103,8 @@ function start(): void {
     },
     onClose() {
       connected = false
+      heldPort = null
+      hasToken.value = false
       clearInterval(timer)
       mac.value = null
       result = null
@@ -106,12 +121,59 @@ export function useEnvSensorSerial() {
 
   /** ポートを選んでもらい、この PC でつなぐ。選ばずに閉じたら何も変えない */
   async function connect(): Promise<void> {
-    const arbiter = useSerialArbiter()
-    if (!await arbiter.requestPort()) return
+    if (await useSerialArbiter().requestPort()) enable()
+  }
+
+  function enable(): void {
     enabled.value = true
     localStorage.setItem(STORAGE_KEY, 'on')
     start()
-    arbiter.start(0)
+    useSerialArbiter().start(0)
+  }
+
+  /** つないだ端末に新しい鍵を入れて登録する */
+  async function register(name: string): Promise<void> {
+    if (!mac.value) throw new Error('端末がつながっていません')
+    const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('')
+    await registerEnvSensor(mac.value, name, token)
+    await ask(`ENV TOKEN ${token}`, 'OK ENV')
+    hasToken.value = true
+  }
+
+  /**
+   * ポートを選んでもらい、ファームを書いて、そのままつなぐ。`confirm` は書く直前の確かめ
+   * (MAC と、いま動いているファームの名乗り)
+   */
+  async function flash(confirm: (mac: string, running: string | null) => boolean): Promise<void> {
+    if (flashing.value !== null) return
+    let port: SerialPort
+    try {
+      port = await navigator.serial.requestPort({ filters: [{ usbVendorId: ARBITRATED_VID }] })
+    }
+    catch {
+      return // 選ばずに閉じた
+    }
+    error.value = null
+    if (isClaimedPort(port) && port !== heldPort) {
+      error.value = 'その端末はほかの機能 (指静脈・警告デバイスなど) が使っています。環境センサーの端末を選んでください'
+      return
+    }
+    flashing.value = 0
+    try {
+      // 新しい版への自動の読み込み直しで、書き込みの途中を切らない
+      await holdReloadWhile(async () => {
+        const firmware = await loadEnvFirmware()
+        await useSerialArbiter().unregister(ENV_SENSOR_DEVICE_KIND)
+        await flashEnvSensor(port, firmware, confirm, (p) => { flashing.value = p })
+      })
+    }
+    catch (e) {
+      error.value = `書き込めませんでした: ${(e as Error).message}`
+    }
+    finally {
+      flashing.value = null
+    }
+    if (!error.value) enable()
   }
 
   /** この PC ではつながない */
@@ -121,5 +183,5 @@ export function useEnvSensorSerial() {
     await useSerialArbiter().unregister(ENV_SENSOR_DEVICE_KIND)
   }
 
-  return { enabled: readonly(enabled), mac: readonly(mac), error: readonly(error), reported: readonly(reported), connect, disconnect, sendWifi }
+  return { enabled: readonly(enabled), mac: readonly(mac), error: readonly(error), reported: readonly(reported), hasToken: readonly(hasToken), flashing: readonly(flashing), connect, disconnect, sendWifi, register, flash }
 }
