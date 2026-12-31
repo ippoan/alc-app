@@ -9,12 +9,16 @@ const save = vi.fn()
 vi.mock('~/utils/api', async original => ({
   ...await original<typeof import('~/utils/api')>(),
   listEnvSensors: () => list(),
+  updateEnvSensor: (...a: unknown[]) => updateOne(...a),
   setEnvSensorWifi: (...a: unknown[]) => save(...a),
 }))
+const updateOne = vi.fn()
+const latest = vi.fn(async () => '0.1.0')
+vi.mock('~/utils/env-sensor-flash', () => ({ latestEnvVersion: () => latest() }))
 const usb = { enabled: ref(false), mac: ref<string | null>(null), error: ref(null), reported: ref(0), hasToken: ref(true), flashing: ref<number | null>(null), connect: vi.fn(), disconnect: vi.fn(), scanWifi: vi.fn(), sendWifi: vi.fn(), register: vi.fn(), flash: vi.fn() }
 mockNuxtImport('useEnvSensorSerial', () => () => usb)
 const DEVICE = {
-  id: '0123456789ab', name: '釧路', version: '0.1.0', last_seen_at: 1, wifi_ssid: null, wifi_state: null, wifi_at: null,
+  id: '0123456789ab', name: '釧路', version: '0.1.0', update: null, ota_percent: null, ota_error: null, last_seen_at: 1, wifi_ssid: null, wifi_state: null, wifi_at: null,
   recorded_at: null, temperature_c: 19.12, humidity_pct: 0, pressure_hpa: null,
 }
 afterEach(() => {
@@ -98,6 +102,59 @@ describe('EnvSensorManager', () => {
     expect(w.find('[data-testid=env-sensor-flash]').exists()).toBe(false)
     usb.flashing.value = null
     vi.unstubAllGlobals()
+    w.unmount()
+  })
+
+  it('★ 新しい版があれば更新を出し、1 台ずつでも全部でも送れる。更新中・最新・未接続の端末には出さない', async () => {
+    latest.mockResolvedValueOnce('0.2.0')
+    const row = (id: string, over = {}) => ({ ...DEVICE, id, name: id, ...over })
+    list.mockResolvedValue([row('a'), row('b', { update: 'failed', ota_error: 'HTTP 500' }), row('c', { update: 'sending' }), row('d', { version: '0.2.0' }), row('e', { version: null })])
+    const w = await mountSuspended(EnvSensorManager)
+    await flushPromises()
+    const rows = w.findAll('[data-testid=env-sensor-row]')
+    expect(rows.map(r => r.find('[data-testid=env-sensor-update]').exists())).toEqual([true, true, false, false, false])
+    expect(rows[1]!.text()).toMatch(/前の版のまま[^]*HTTP 500/)
+    expect(rows[2]!.text()).toContain('待っています')
+    expect(rows[3]!.text()).toContain('最新')
+    await rows[1]!.get('[data-testid=env-sensor-update]').trigger('click')
+    await flushPromises()
+    expect(updateOne.mock.calls).toEqual([['b']])
+    await w.get('[data-testid=env-sensor-update-all]').trigger('click')
+    await flushPromises()
+    expect(updateOne.mock.calls).toEqual([['b'], ['a'], ['b']])
+    updateOne.mockRejectedValueOnce(new Error('502'))
+    await rows[0]!.get('[data-testid=env-sensor-update]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-testid=env-sensor-manager-error]').text()).toBe('502')
+    w.unmount()
+  })
+
+  it('★ 更新中は % を出し、短い間隔で読み直す', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    list.mockResolvedValueOnce([{ ...DEVICE, update: 'sending', ota_percent: 42 }]).mockResolvedValue([DEVICE])
+    const w = await mountSuspended(EnvSensorManager)
+    await flushPromises()
+    expect(w.get('[data-testid=env-sensor-update-state]').text()).toContain('42%')
+    expect(w.get('[data-testid=env-sensor-update-progress]').attributes('value')).toBe('42')
+    await vi.advanceTimersByTimeAsync(5_000)
+    await flushPromises()
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(w.find('[data-testid=env-sensor-update-state]').exists()).toBe(false)
+    // 終わったら元の間隔
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(list).toHaveBeenCalledTimes(2)
+    w.unmount()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(list).toHaveBeenCalledTimes(2)
+    vi.useRealTimers()
+  })
+
+  it('配布中の版が取れなければ、更新は出さない', async () => {
+    latest.mockRejectedValueOnce(new Error('offline'))
+    list.mockResolvedValue([DEVICE])
+    const w = await mountSuspended(EnvSensorManager)
+    await flushPromises()
+    expect(w.find('[data-testid=env-sensor-update]').exists()).toBe(false)
     w.unmount()
   })
 

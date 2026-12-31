@@ -10,8 +10,8 @@ const ADMIN = { active: true, tenant_id: 't1', role: 'admin' }
 const KIOSK = { active: true, tenant_id: 't1', role: 'device-kiosk', sub: 'k1' }
 const MAC = '0123456789ab'
 type Handler = (event: H3Event) => Promise<unknown>
-const routes = {} as Record<'devices' | 'wifi' | 'usb' | 'register', Handler>
-const rpc = { devices: vi.fn(), setWifi: vi.fn(), usb: vi.fn(), register: vi.fn() }
+const routes = {} as Record<'devices' | 'wifi' | 'usb' | 'register' | 'update', Handler>
+const rpc = { devices: vi.fn(), setWifi: vi.fn(), usb: vi.fn(), register: vi.fn(), update: vi.fn() }
 let body: unknown
 let claims: unknown
 
@@ -23,6 +23,7 @@ beforeAll(async () => {
   })
   routes.devices = (await import('../../server/api/env-sensor/devices.get')).default as unknown as Handler
   routes.wifi = (await import('../../server/api/env-sensor/wifi.post')).default as unknown as Handler
+  routes.update = (await import('../../server/api/env-sensor/update.post')).default as unknown as Handler
   routes.register = (await import('../../server/api/env-sensor/register.post')).default as unknown as Handler
   routes.usb = (await import('../../server/api/env-sensor/usb.post')).default as unknown as Handler
 })
@@ -90,6 +91,22 @@ describe('env-sensor routes', () => {
       body = bad
       expect(await status('wifi'), JSON.stringify(bad)).toBe(400)
     }
+  })
+
+  it('更新は管理者だけ。取り込めなければ 502、端末が無ければ 404', async () => {
+    claims = ADMIN
+    body = { id: MAC }
+    rpc.update.mockResolvedValueOnce('0.2.0')
+    expect(await call('update').done).toEqual({ version: '0.2.0' })
+    expect(rpc.update).toHaveBeenCalledWith('t1', MAC)
+    rpc.update.mockResolvedValueOnce(null)
+    expect(await status('update')).toBe(404)
+    rpc.update.mockRejectedValueOnce(new Error('release_broken'))
+    expect(await status('update')).toBe(502)
+    body = { id: 'x' }
+    expect(await status('update')).toBe(400)
+    claims = KIOSK
+    expect(await status('update')).toBe(403)
   })
 
   it('登録は管理者だけ。名前と鍵の形を確かめ、ほかのテナントの端末は 409', async () => {
