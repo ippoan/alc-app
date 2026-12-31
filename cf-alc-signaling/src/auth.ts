@@ -204,6 +204,12 @@ async function cameraListHasRoom(
 export const DEVICE_SUB_HEADER = "X-Alc-Signaling-Device-Sub";
 
 /**
+ * 画面共有の部屋の id の接頭辞。web 側の定数 `SCREEN_SHARE_ROOM_PREFIX`
+ * (`web/app/utils/it-tenko.ts`) と同じ値 — 別 package で import できないので、変えるときは両方。
+ */
+export const SCREEN_SHARE_ROOM_PREFIX = 'screen-';
+
+/**
  * システム管理者に見せる画面共有の部屋の id の接頭辞。web の `SYSADMIN_SCREEN_SHARE_ROOM_PREFIX`
  * (`web/app/utils/it-tenko.ts`) と同じ値 — 別 package で import できないので、変えるときは両方。
  *
