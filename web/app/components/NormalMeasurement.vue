@@ -174,11 +174,11 @@ async function chooseIt() {
 onUnmounted(stopItOfferTimer)
 
 /**
- * IT点呼 で運行管理者の判定が入った後、最初の画面へ自動で戻るまでの秒数。遠隔点呼の完了画面
+ * IT点呼 で運行管理者の判定が入った後・取り消された後、最初の画面へ自動で戻るまでの秒数。遠隔点呼の完了画面
  * (`TenkoKiosk` の `REMOTE_COMPLETED_RESET_S`) と同じ 30 秒。押せば待たずに戻る (「次の測定へ」)
  */
 const IT_JUDGED_RESET_S = 30
-/** 判定の後、最初の画面へ戻るまでの残り秒数 (数えていなければ null) */
+/** 判定・取消の後、最初の画面へ戻るまでの残り秒数 (数えていなければ null) */
 const itJudgedResetLeft = ref<number | null>(null)
 let itJudgedResetTimer: ReturnType<typeof setInterval> | null = null
 function stopItJudgedReset() {
@@ -186,9 +186,11 @@ function stopItJudgedReset() {
   itJudgedResetTimer = null
   itJudgedResetLeft.value = null
 }
-watch(() => itCall?.state.value === 'judged', (judged) => {
+/** 運行管理者とのやり取りが終わったか (判定が付いた / 運行管理者が点呼を取り消した) */
+const itSettled = computed(() => itCallState.value === 'judged' || itCallState.value === 'cancelled')
+watch(itSettled, (settled) => {
   stopItJudgedReset()
-  if (!judged) return
+  if (!settled) return
   itJudgedResetLeft.value = IT_JUDGED_RESET_S
   itJudgedResetTimer = setInterval(() => {
     itJudgedResetLeft.value = (itJudgedResetLeft.value ?? 1) - 1
@@ -1022,7 +1024,7 @@ async function onMeasurementResult(result: MeasurementResult) {
  * あの中の「次の測定へ」は「点呼が済んだ」と読める。判定前に出る口は、未完了であることを
  * 明示した「未完了のまま終了」と、通話のつなぎ直しだけにする。
  *
- * **IT点呼 に進むと決まった時点から判定が付くまでずっと** (保存中・通話を開いている途中・
+ * **IT点呼 に進むと決まった時点から判定が付く (か取り消される) までずっと** (保存中・通話を開いている途中・
  * 通話中・通話を開けなかった `unavailable` のどれでも)。以前は `connecting` / `calling` と
  * 保存中だけを見ていたため、それ以外の瞬間に「次の測定へ」が出うる形だった
  * (判定待ちのまま残った IT点呼 の調査。Refs ippoan/alc-app-s3#352)。
@@ -1030,7 +1032,7 @@ async function onMeasurementResult(result: MeasurementResult) {
  * (オフライン・保存失敗の測定は通常点呼として記録される)。
  */
 const itAwaitingJudgment = computed(() => itActive.value
-  && itCallState.value !== 'judged'
+  && !itSettled.value
   && !itCallNotStarted.value)
 /**
  * 「未完了のまま終了」の確認を出しているか。判定待ちの画面のボタンはこれ 1 つだけなので、
@@ -1078,7 +1080,7 @@ const showCancel = computed(() => step.value !== 'nfc' && step.value !== 'result
  * - `next`: 結果の画面の「次の測定へ」 / `finish`: 「IT点呼 / 終了」の「終了」 /
  *   `cancel`: 測定途中の「キャンセル」 — **ボタン由来**。IT点呼 の通話中は受けない
  * - `phone-mismatch`: 携帯で始めた直後に、別の人のカードが重なっていたと分かった
- * - `it-call-end`: 判定待ちの画面の「未完了のまま終了」 / `it-judged-timeout`: 判定の後の自動戻り
+ * - `it-call-end`: 判定待ちの画面の「未完了のまま終了」 / `it-judged-timeout`: 判定・取消の後の自動戻り
  */
 type ResetBy = 'phone-mismatch' | 'next' | 'finish' | 'cancel' | 'it-call-end' | 'it-judged-timeout'
 const RESET_BLOCKED_DURING_IT_CALL: ReadonlySet<ResetBy> = new Set(['next', 'finish', 'cancel'])
@@ -1661,6 +1663,14 @@ const currentStepIndex = computed(() => stepKeys.value.indexOf(step.value === 'c
           :class="['w-full border rounded-xl px-4 py-2 text-center text-sm', EXPIRY_TONE_CLASS.banner[itJudgment.judgment === 'ok' ? 'green' : 'red']]"
         >
           運行管理者の判定: {{ itJudgment.judgment === 'ok' ? 'OK' : 'NG' }}<template v-if="itJudgment.reason"> ({{ itJudgment.reason }})</template>
+        </div>
+        <!-- IT点呼: 待っている間に運行管理者が取り消した -->
+        <div
+          v-if="itCallState === 'cancelled'"
+          data-testid="it-call-cancelled"
+          :class="['w-full border rounded-xl px-4 py-2 text-center text-sm', EXPIRY_TONE_CLASS.banner.yellow]"
+        >
+          運行管理者が点呼を取り消しました
         </div>
         <p v-if="itJudgedResetLeft !== null" data-testid="it-judged-countdown" class="text-sm text-gray-500 text-center">
           あと {{ itJudgedResetLeft }} 秒で最初の画面に戻ります

@@ -1021,7 +1021,8 @@ defineExpose({ refresh: load })
             class="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
         </label>
-        <div class="flex gap-2">
+        <!-- 携帯の幅 (sm 未満) では折り返す。折り返さないとボタンの文字が縦に並ぶ -->
+        <div class="flex gap-2 max-sm:flex-wrap max-sm:whitespace-nowrap">
           <button
             class="px-4 py-2 border border-transparent bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 transition-colors disabled:opacity-50"
             :disabled="isLoading"
@@ -1069,7 +1070,7 @@ defineExpose({ refresh: load })
       >
         <summary class="cursor-pointer font-medium text-gray-700">中断・中止・取消の違い</summary>
         <dl class="mt-2 space-y-1">
-          <div v-for="item in TENKO_STATUS_LEGEND" :key="item.term" class="flex gap-2" data-testid="tenko-status-legend-item">
+          <div v-for="item in TENKO_STATUS_LEGEND" :key="item.term" class="flex gap-2 max-sm:flex-col max-sm:gap-0" data-testid="tenko-status-legend-item">
             <dt class="font-semibold whitespace-nowrap text-gray-700">{{ item.term }}</dt>
             <dd>{{ item.text }}</dd>
           </div>
@@ -1201,7 +1202,7 @@ defineExpose({ refresh: load })
                     :class="kindClass(item.kind)"
                   >{{ item.kind }}</span>
                 </td>
-                <td class="px-2 py-2">
+                <td class="px-2 py-2 max-sm:whitespace-nowrap">
                   <div class="flex flex-col items-start gap-1">
                     <button v-if="!row.abortedLabel" class="text-blue-600 hover:underline text-xs" @click="toggle(row.key)">
                       {{ expanded.has(row.key) ? '閉じる' : row.session ? `詳細・JSON を表示 (${row.items.length})` : `JSON を表示 (${row.items.length})` }}
@@ -1220,7 +1221,7 @@ defineExpose({ refresh: load })
                     >{{ measurementLookup.get(row.key)?.error }}</span>
                   </div>
                 </td>
-                <td v-if="showActions" class="px-2 py-2" data-testid="hub-tenko-actions">
+                <td v-if="showActions" class="px-2 py-2 max-sm:whitespace-nowrap" data-testid="hub-tenko-actions">
                   <TenkoSessionActions
                     v-if="row.tenkoSessionId && row.tenkoSessionStatus"
                     :session-id="row.tenkoSessionId"
