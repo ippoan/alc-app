@@ -14,11 +14,12 @@ vi.mock('~/utils/api', async original => ({
 }))
 const updateOne = vi.fn()
 const latest = vi.fn(async () => '0.1.0')
-vi.mock('~/utils/env-sensor-flash', () => ({ latestEnvVersion: () => latest() }))
+const { confirmFlash } = vi.hoisted(() => ({ confirmFlash: () => true }))
+vi.mock('~/utils/env-sensor-flash', () => ({ confirmEnvFlash: confirmFlash, latestEnvVersion: () => latest() }))
 const usb = { enabled: ref(false), mac: ref<string | null>(null), error: ref(null), reported: ref(0), hasToken: ref(true), flashing: ref<number | null>(null), connect: vi.fn(), disconnect: vi.fn(), scanWifi: vi.fn(), sendWifi: vi.fn(), register: vi.fn(), flash: vi.fn() }
 mockNuxtImport('useEnvSensorSerial', () => () => usb)
 const DEVICE = {
-  id: '0123456789ab', name: '釧路', version: '0.1.0', update: null, ota_percent: null, ota_error: null, last_seen_at: 1, wifi_ssid: null, wifi_state: null, wifi_at: null,
+  id: '0123456789ab', name: '釧路', version: '0.1.0', update: null, ota_offers: 0, ota_percent: null, ota_error: null, last_seen_at: 1, wifi_ssid: null, wifi_state: null, wifi_at: null,
   recorded_at: null, temperature_c: 19.12, humidity_pct: 0, pressure_hpa: null,
 }
 afterEach(() => {
@@ -83,25 +84,23 @@ describe('EnvSensorManager', () => {
     w.unmount()
   })
 
-  it('★ 書く前に、いま何として動いている端末かを見せて確かめる', async () => {
-    list.mockResolvedValue([])
-    const ask = vi.fn(() => false)
-    vi.stubGlobal('confirm', ask)
+  it('書き込み中は % を出し、ボタンを隠す。古い版の端末をつないでいれば、その行からも USB で書ける', async () => {
+    latest.mockResolvedValueOnce('0.2.0')
+    list.mockResolvedValue([{ ...DEVICE, update: 'sending', ota_offers: 1 }])
+    usb.scanWifi.mockResolvedValueOnce([])
+    usb.mac.value = DEVICE.id
     const w = await mountSuspended(EnvSensorManager)
+    await flushPromises()
+    expect(w.get('[data-testid=env-sensor-update-state]').text()).toContain('受け取りました')
+    await w.get('[data-testid=env-sensor-flash-row]').trigger('click')
     await w.get('[data-testid=env-sensor-flash]').trigger('click')
-    const confirmFlash = usb.flash.mock.calls[0]![0] as (mac: string, running: string | null) => boolean
-    expect(confirmFlash('aabb', 'timecard-vein-gps')).toBe(false)
-    expect(ask).toHaveBeenLastCalledWith(expect.stringMatching(/aabb[^]*timecard-vein-gps[^]*使えなくなります/))
-    confirmFlash('aabb', null)
-    expect(ask).toHaveBeenLastCalledWith(expect.stringContaining('新品'))
-    confirmFlash('aabb', 'env')
-    expect(ask).toHaveBeenLastCalledWith(expect.stringContaining('書き直します'))
+    expect(usb.flash.mock.calls).toEqual([[confirmFlash], [confirmFlash]])
     usb.flashing.value = 30
     await flushPromises()
     expect(w.get('[data-testid=env-sensor-state]').text()).toContain('30%')
     expect(w.find('[data-testid=env-sensor-flash]').exists()).toBe(false)
+    expect(w.find('[data-testid=env-sensor-flash-row]').exists()).toBe(false)
     usb.flashing.value = null
-    vi.unstubAllGlobals()
     w.unmount()
   })
 
@@ -147,6 +146,20 @@ describe('EnvSensorManager', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(list).toHaveBeenCalledTimes(2)
     vi.useRealTimers()
+  })
+
+  it('つないだままファームが新しくなったら、Wi-Fi を探し直す', async () => {
+    list.mockResolvedValueOnce([DEVICE]).mockResolvedValue([{ ...DEVICE, version: '0.2.0' }])
+    usb.scanWifi.mockRejectedValueOnce(new Error('古い')).mockResolvedValueOnce([{ ssid: 'AP', rssi: -50, auth: true }])
+    usb.mac.value = DEVICE.id
+    const w = await mountSuspended(EnvSensorManager)
+    await flushPromises()
+    expect(w.find('[data-testid=env-sensor-scan-error]').exists()).toBe(true)
+    usb.reported.value++
+    await flushPromises()
+    expect(w.find('[data-testid=env-sensor-scan-error]').exists()).toBe(false)
+    expect(w.findAll('[data-testid=env-sensor-network]')).toHaveLength(1)
+    w.unmount()
   })
 
   it('配布中の版が取れなければ、更新は出さない', async () => {

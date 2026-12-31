@@ -140,3 +140,11 @@ export async function flashEnvSensor(
     await transport.disconnect()
   }
 }
+
+/** 書く直前の確かめ。いま何として動いている端末かを見せる */
+export function confirmEnvFlash(target: string, running: string | null): boolean {
+  const now = running === null
+    ? 'いまのファームは分かりません (新品か、書き込みモードです)。'
+    : running === 'env' ? '環境センサーのファームを書き直します。' : `いまは「${running}」として動いています。書くと、その機能は使えなくなります。`
+  return confirm(`端末 ${target} に環境センサーのファームを書き込みます。\n${now}\nよろしいですか？`)
+}

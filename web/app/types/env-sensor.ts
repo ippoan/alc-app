@@ -5,6 +5,8 @@ export interface EnvSensorDevice {
   version: string | null
   /** Wi-Fi での更新: 指示して待っている / 3 回配っても新しい版にならなかった / 指示なし・済み */
   update: 'sending' | 'failed' | null
+  /** 更新を配った回数 (3 回まで) */
+  ota_offers: number
   /** 更新中の % (端末が報告したときだけ) と、直近の失敗の理由 */
   ota_percent: number | null
   ota_error: string | null
