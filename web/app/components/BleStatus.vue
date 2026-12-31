@@ -72,6 +72,7 @@ const {
   startAutoConnect,
   clearReadings,
   resetGateway,
+  sendCommand,
 } = useBleGateway()
 
 /**
@@ -250,25 +251,31 @@ function handleRescan() {
 }
 
 /**
- * Android のアプリのうち、開いただけでは体温計・血圧計を探さない端末か (Refs ippoan/alc-app#1340)。
- * 点呼端末 (Device Owner) はアプリが自動で探すので、押す口を出さない
+ * Android のアプリのうち、画面が頼んだときだけ体温計・血圧計を探す端末か (Refs ippoan/alc-app#1340)。
+ * 点呼端末 (Device Owner) はアプリが自動で探すので、何も頼まない
  */
 const android = (window as unknown as { Android?: { isDeviceOwner?: () => boolean } }).Android
-const searchesOnPress = Boolean(android) && android?.isDeviceOwner?.() !== true
-/** 測定値がまだ無いあいだ「体温計・血圧計を探す」を出すか */
-const showSearch = computed(() => searchesOnPress && transport.value === 'websocket' && !hasMedicalData.value)
-/** 探すように頼んだ後か。アプリは裏へ回ると探すのをやめるので、そのとき戻す */
-const searching = ref(false)
-function handleSearch() {
-  searching.value = true
-  resetGateway()
+const searchesOnRequest = Boolean(android) && android?.isDeviceOwner?.() !== true
+/** アプリに頼めるか */
+const canRequest = computed(() => searchesOnRequest && transport.value === 'websocket')
+/** 画面が見えているか。アプリは裏へ回ると機器を放すので、戻ったら頼み直す */
+const pageVisible = ref(!document.hidden)
+function readPageVisible() {
+  pageVisible.value = !document.hidden
 }
-function stopSearchingWhenHidden() {
-  if (document.hidden) searching.value = false
-}
-watch(showSearch, () => { searching.value = false })
-onMounted(() => document.addEventListener('visibilitychange', stopSearchingWhenHidden))
-onUnmounted(() => document.removeEventListener('visibilitychange', stopSearchingWhenHidden))
+onMounted(() => document.addEventListener('visibilitychange', readPageVisible))
+onUnmounted(() => document.removeEventListener('visibilitychange', readPageVisible))
+
+/** 必要な値がそろうまで探す。体温だけ届いた後も、血圧を待つ間は探し続ける */
+const needsSearch = computed(() => canRequest.value && pageVisible.value && !autoNextReady.value)
+watch(needsSearch, (needed) => {
+  // つないだ機器を切らないよう、自動で頼むのは reset でなく scan
+  if (needed) sendCommand({ command: 'scan' })
+}, { immediate: true })
+// 測定の画面を離れたら、近くの点呼端末が使えるように放す
+onBeforeUnmount(() => {
+  if (canRequest.value) sendCommand({ command: 'stop' })
+})
 </script>
 
 <template>
@@ -441,17 +448,17 @@ onUnmounted(() => document.removeEventListener('visibilitychange', stopSearching
       </div>
 
       <template v-if="gatewayConnected">
-        <!-- 携帯のアプリは、押したときだけ体温計・血圧計を探す -->
-        <div v-if="showSearch" class="flex flex-col items-center gap-2">
-          <p v-if="searching" role="status" data-testid="ble-searching" class="text-sm text-blue-600">
+        <!-- 携帯のアプリは、この画面が見えている間だけ体温計・血圧計を探す -->
+        <div v-if="needsSearch" class="flex flex-col items-center gap-2">
+          <p v-if="!error" role="status" data-testid="ble-searching" class="text-sm text-blue-600">
             探しています。体温計・血圧計で測ってください
           </p>
           <button
             data-testid="ble-search"
             class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 transition-colors"
-            @click="handleSearch"
+            @click="resetGateway"
           >
-            {{ searching ? 'もう一度探す' : '体温計・血圧計を探す' }}
+            もう一度探す
           </button>
         </div>
 

@@ -17,11 +17,13 @@ const hasMedicalData = ref(false)
 const startAutoConnectMock = vi.fn(async () => true)
 const clearReadingsMock = vi.fn()
 const resetGatewayMock = vi.fn()
+const sendCommandMock = vi.fn()
+const gatewayError = ref<string | null>(null)
 const transport = ref<'serial' | 'websocket' | null>(null)
 
 mockNuxtImport('useBleGateway', () => () => ({
   isConnected: readonly(isConnected),
-  error: ref<string | null>(null),
+  error: readonly(gatewayError),
   thermometerConnected: readonly(thermometerConnected),
   bloodPressureConnected: readonly(bloodPressureConnected),
   latestTemperature: readonly(latestTemperature),
@@ -32,6 +34,7 @@ mockNuxtImport('useBleGateway', () => () => ({
   startAutoConnect: startAutoConnectMock,
   clearReadings: clearReadingsMock,
   resetGateway: resetGatewayMock,
+  sendCommand: sendCommandMock,
 }))
 
 // 体温計をつなぐ Vein Station (Refs ippoan/alc-app#436)。CoreS3 は本物 (未接続のまま)
@@ -1073,92 +1076,157 @@ describe('BleStatus — 体温が届かないときの赤い案内', () => {
   })
 })
 
-describe('BleStatus — 携帯のアプリの「体温計・血圧計を探す」(Refs ippoan/alc-app#1340)', () => {
+describe('BleStatus — 携帯のアプリは、この画面が見えている間だけ機器を探す (Refs ippoan/alc-app#1340)', () => {
   const win = window as unknown as { Android?: { isDeviceOwner?: () => boolean } }
+  const PHONE = { isDeviceOwner: () => false }
+  const SEARCH = '[data-testid="ble-search"]'
+  const SEARCHING = '[data-testid="ble-searching"]'
 
   beforeEach(() => {
     vi.resetModules()
+    bpUiState.value = 'unused'
     isConnected.value = true
     transport.value = 'websocket'
     latestTemperature.value = null
     latestBloodPressure.value = null
     hasMedicalData.value = false
+    gatewayError.value = null
+    clearReadingsMock.mockReset()
     resetGatewayMock.mockReset()
+    sendCommandMock.mockReset()
+    win.Android = PHONE
   })
   afterEach(() => {
+    vi.restoreAllMocks()
     delete win.Android
+    bpUiState.value = 'unused'
     transport.value = null
     isConnected.value = false
+    latestTemperature.value = null
+    latestBloodPressure.value = null
     hasMedicalData.value = false
+    gatewayError.value = null
   })
 
   async function mountStatus() {
     const { default: BleStatus } = await import('~/components/BleStatus.vue')
     return await mountSuspended(BleStatus)
   }
-  const SEARCH = '[data-testid="ble-search"]'
-  const SEARCHING = '[data-testid="ble-searching"]'
-
-  it('★ 開いただけでは頼まず、押すごとに 1 回だけ頼む。押した後は探していると分かる', async () => {
-    win.Android = { isDeviceOwner: () => false }
-    const wrapper = await mountStatus()
-    expect(wrapper.get(SEARCH).text()).toBe('体温計・血圧計を探す')
-    expect(wrapper.find(SEARCHING).exists()).toBe(false)
-    expect(resetGatewayMock).not.toHaveBeenCalled()
-
-    await wrapper.get(SEARCH).trigger('click')
-    expect(resetGatewayMock).toHaveBeenCalledTimes(1)
-    expect(wrapper.get(SEARCHING).text()).toContain('探しています')
-
-    await wrapper.get(SEARCH).trigger('click')
-    expect(resetGatewayMock).toHaveBeenCalledTimes(2)
-    wrapper.unmount()
-  })
-
-  it('測定値が届いたら消える', async () => {
-    win.Android = { isDeviceOwner: () => false }
-    const wrapper = await mountStatus()
-    await wrapper.get(SEARCH).trigger('click')
-    hasMedicalData.value = true
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find(SEARCH).exists()).toBe(false)
-    expect(wrapper.find(SEARCHING).exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('アプリが裏へ回ったら、探している表示をやめる (アプリが探すのをやめるため)', async () => {
-    win.Android = { isDeviceOwner: () => false }
-    const wrapper = await mountStatus()
-    await wrapper.get(SEARCH).trigger('click')
+  /** アプリへ送った合図 (送った順) */
+  const sent = () => sendCommandMock.mock.calls.map(([cmd]) => cmd.command)
+  function setHidden(hidden: boolean) {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden)
     document.dispatchEvent(new Event('visibilitychange'))
+  }
+
+  it('★ つながっている状態で開くと 1 回探し、離れると放す。つなぎ直し (reset) は送らない', async () => {
+    const wrapper = await mountStatus()
+    expect(sent()).toEqual(['scan'])
+    expect(wrapper.get(SEARCHING).text()).toContain('探しています')
+    expect(wrapper.get(SEARCH).text()).toBe('もう一度探す')
+    wrapper.unmount()
+    expect(sent()).toEqual(['scan', 'stop'])
+    expect(resetGatewayMock).not.toHaveBeenCalled()
+  })
+
+  it('★ つながる前に開いたら、つながったときに 1 回探す。つながらないまま離れたら何も送らない', async () => {
+    isConnected.value = false
+    transport.value = null
+    const early = await mountStatus()
+    early.unmount()
+    expect(sent()).toEqual([])
+
+    const wrapper = await mountStatus()
+    isConnected.value = true
+    transport.value = 'websocket'
+    await wrapper.vm.$nextTick()
+    expect(sent()).toEqual(['scan'])
+    wrapper.unmount()
+  })
+
+  it('★ 裏へ回ると探している表示を消し、戻るともう 1 回探す', async () => {
+    const wrapper = await mountStatus()
+    setHidden(true)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find(SEARCHING).exists()).toBe(false)
+    expect(sent()).toEqual(['scan'])
+    setHidden(false)
     await wrapper.vm.$nextTick()
     expect(wrapper.find(SEARCHING).exists()).toBe(true)
-
-    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
-    document.dispatchEvent(new Event('visibilitychange'))
-    hidden.mockRestore()
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find(SEARCHING).exists()).toBe(false)
-    expect(wrapper.find(SEARCH).exists()).toBe(true)
+    expect(sent()).toEqual(['scan', 'scan'])
     wrapper.unmount()
   })
 
-  it('isDeviceOwner の無い古いアプリでは出す', async () => {
+  it('★ 体温だけ届いた後も血圧を探せて、届いた体温は消えない。そろったら、裏から戻っても探さない', async () => {
+    bpUiState.value = 'show'
+    const wrapper = await mountStatus()
+    clearReadingsMock.mockClear()
+    latestTemperature.value = { value: 36.5 }
+    hasMedicalData.value = true
+    await wrapper.vm.$nextTick()
+    await wrapper.get(SEARCH).trigger('click')
+    setHidden(true)
+    await wrapper.vm.$nextTick()
+    setHidden(false)
+    await wrapper.vm.$nextTick()
+    expect(resetGatewayMock).toHaveBeenCalledTimes(1)
+    expect(sent()).toEqual(['scan', 'scan'])
+    expect(clearReadingsMock).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="temperature-tile"]').text()).toContain('36.5')
+
+    latestBloodPressure.value = { systolic: 120, diastolic: 80 }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find(SEARCH).exists()).toBe(false)
+    setHidden(true)
+    await wrapper.vm.$nextTick()
+    setHidden(false)
+    await wrapper.vm.$nextTick()
+    expect(sent()).toEqual(['scan', 'scan'])
+    wrapper.unmount()
+  })
+
+  it('血圧を使わない携帯は、体温が届いたら探し終わる', async () => {
+    const wrapper = await mountStatus()
+    latestTemperature.value = { value: 36.5 }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find(SEARCH).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('★ 許可を断られた等の失敗が届いたら「探しています」を消し、もう一度探せる', async () => {
+    const wrapper = await mountStatus()
+    gatewayError.value = '許可がありません'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find(SEARCHING).exists()).toBe(false)
+    expect(wrapper.text()).toContain('許可がありません')
+    await wrapper.get(SEARCH).trigger('click')
+    expect(resetGatewayMock).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('isDeviceOwner の無い古いアプリでも探す', async () => {
     win.Android = {}
     const wrapper = await mountStatus()
-    expect(wrapper.find(SEARCH).exists()).toBe(true)
+    expect(sent()).toEqual(['scan'])
     wrapper.unmount()
   })
 
   it.each([
     ['点呼端末 (Device Owner)', { isDeviceOwner: () => true }, 'websocket'],
     ['アプリの外 (PC の WS ブリッジ)', undefined, 'websocket'],
-    ['USB の機体', { isDeviceOwner: () => false }, 'serial'],
-  ] as const)('%s では出さない', async (_name, android, via) => {
+    ['USB の機体', PHONE, 'serial'],
+  ] as const)('★ %s では、開いても戻っても離れても何も送らず、口も出さない', async (_name, android, via) => {
+    delete win.Android
     if (android) win.Android = android
     transport.value = via
     const wrapper = await mountStatus()
+    setHidden(true)
+    await wrapper.vm.$nextTick()
+    setHidden(false)
+    await wrapper.vm.$nextTick()
     expect(wrapper.find(SEARCH).exists()).toBe(false)
     wrapper.unmount()
+    expect(sendCommandMock).not.toHaveBeenCalled()
+    expect(resetGatewayMock).not.toHaveBeenCalled()
   })
 })
