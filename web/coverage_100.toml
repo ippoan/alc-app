@@ -277,6 +277,10 @@ path = "app/utils/alc-cam-extension.ts"
 branches = true
 
 [[files]]
+path = "app/utils/env-history-chart.ts"
+branches = true
+
+[[files]]
 path = "app/utils/env-sensor-flash.ts"
 branches = true
 

@@ -6,7 +6,7 @@
  * ★ binding の無い環境 (staging・手元) は 503
  */
 import type { H3Event } from 'h3'
-import type { EnvSensorDevice, EnvWifiOffer } from '../../app/types/env-sensor'
+import type { EnvHistoryRow, EnvSensorDevice, EnvWifiOffer } from '../../app/types/env-sensor'
 import { decideFirmwareAdminAccess, decideFirmwareReportAccess, VEIN_FIRMWARE_REPORT_ROLES } from './firmware-relay'
 import { introspectCaller } from './introspect-route'
 import { isDevLoginToken } from './print-relay'
@@ -14,6 +14,7 @@ import { isDevLoginToken } from './print-relay'
 /** worker `env-sensor` の `Alc` (ippoan の env-sensor `src/index.ts`) */
 interface EnvSensorRpc {
   devices(tenantId: string): Promise<EnvSensorDevice[]>
+  history(tenantId: string, id: string, from: number, to: number, stepMs: number): Promise<EnvHistoryRow[] | null>
   update(tenantId: string, id: string): Promise<string | null>
   register(tenantId: string, mac: string, name: string, token: string): Promise<boolean>
   setWifi(tenantId: string, id: string, ssid: string, password: string): Promise<number | null>
