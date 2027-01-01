@@ -3422,6 +3422,13 @@ export async function registerEnvSensor(mac: string, name: string, token: string
   await bearerRequest<unknown>('/api/env-sensor/register', jwt, { method: 'POST', body: JSON.stringify({ mac, name, token }) })
 }
 
+/** 環境センサー端末 1 台の名前を変える。admin の token が要る */
+export async function renameEnvSensor(id: string, name: string): Promise<void> {
+  const jwt = getAccessToken?.()
+  if (!jwt) throw new Error('ログインが必要です')
+  await bearerRequest<unknown>('/api/env-sensor/rename', jwt, { method: 'POST', body: JSON.stringify({ id, name }) })
+}
+
 /** 環境センサー端末 1 台を、配布中の最新のファームへ Wi-Fi で更新させる。admin の token が要る */
 export async function updateEnvSensor(id: string): Promise<void> {
   const jwt = getAccessToken?.()

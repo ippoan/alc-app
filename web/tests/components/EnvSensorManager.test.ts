@@ -10,10 +10,12 @@ vi.mock('~/utils/api', async original => ({
   ...await original<typeof import('~/utils/api')>(),
   listEnvSensors: () => list(),
   envSensorHistory: async () => [],
+  renameEnvSensor: (...a: unknown[]) => renameOne(...a),
   updateEnvSensor: (...a: unknown[]) => updateOne(...a),
   setEnvSensorWifi: (...a: unknown[]) => save(...a),
 }))
 const updateOne = vi.fn()
+const renameOne = vi.fn()
 const latest = vi.fn(async () => '0.1.0')
 const { confirmFlash } = vi.hoisted(() => ({ confirmFlash: () => true }))
 vi.mock('~/utils/env-sensor-flash', () => ({ confirmEnvFlash: confirmFlash, latestEnvVersion: () => latest() }))
@@ -82,6 +84,30 @@ describe('EnvSensorManager', () => {
     await w.get('[data-testid=env-sensor-register]').trigger('submit')
     await flushPromises()
     expect(usb.register).toHaveBeenCalledWith('帯広')
+    w.unmount()
+  })
+
+  it('名前を変えられる。失敗したら入力を残して理由を出し、やめれば元のまま', async () => {
+    list.mockResolvedValueOnce([DEVICE]).mockResolvedValue([{ ...DEVICE, name: '帯広' }])
+    const w = await mountSuspended(EnvSensorManager)
+    await flushPromises()
+    await w.get('[data-testid=env-sensor-rename]').trigger('click')
+    await w.get('[data-testid=env-sensor-rename-cancel]').trigger('click')
+    expect(w.find('[data-testid=env-sensor-rename-form]').exists()).toBe(false)
+    await w.get('[data-testid=env-sensor-rename]').trigger('click')
+    const input = () => w.get('[data-testid=env-sensor-rename-input]').element as HTMLInputElement
+    expect(input().value).toBe('釧路')
+    await w.get('[data-testid=env-sensor-rename-input]').setValue('帯広')
+    renameOne.mockRejectedValueOnce(new Error('だめ')).mockResolvedValueOnce(undefined)
+    await w.get('[data-testid=env-sensor-rename-form]').trigger('submit')
+    await flushPromises()
+    expect(w.get('[data-testid=env-sensor-manager-error]').text()).toBe('だめ')
+    expect(input().value).toBe('帯広')
+    await w.get('[data-testid=env-sensor-rename-form]').trigger('submit')
+    await flushPromises()
+    expect(renameOne).toHaveBeenLastCalledWith(DEVICE.id, '帯広')
+    expect(w.find('[data-testid=env-sensor-rename-form]').exists()).toBe(false)
+    expect(w.get('[data-testid=env-sensor-row]').text()).toContain('帯広')
     w.unmount()
   })
 

@@ -17,6 +17,7 @@ interface EnvSensorRpc {
   history(tenantId: string, id: string, from: number, to: number, stepMs: number): Promise<EnvHistoryRow[] | null>
   update(tenantId: string, id: string): Promise<string | null>
   register(tenantId: string, mac: string, name: string, token: string): Promise<boolean>
+  rename(tenantId: string, id: string, name: string): Promise<boolean>
   setWifi(tenantId: string, id: string, ssid: string, password: string): Promise<number | null>
   usb(tenantId: string, mac: string, result: unknown): Promise<EnvWifiOffer | null>
 }
@@ -58,6 +59,12 @@ export async function envSensorBody(event: H3Event): Promise<Record<string, unkn
 /** 端末の MAC (小文字 hex 12 桁。端末の id も同じ値) */
 export function isEnvSensorMac(v: unknown): v is string {
   return typeof v === 'string' && /^[0-9a-f]{12}$/.test(v)
+}
+
+/** 端末の名前 (前後の空白を除いて 1〜40 文字)。形が違えば null */
+export function envSensorName(v: unknown): string | null {
+  const name = typeof v === 'string' ? v.trim() : ''
+  return name && name.length <= 40 ? name : null
 }
 
 /** 端末に入る Wi-Fi か (SSID 1〜32 バイト、パスワードは無しか 8〜63 文字の ASCII) */

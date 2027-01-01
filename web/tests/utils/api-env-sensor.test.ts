@@ -1,6 +1,6 @@
 // api.ts — 環境センサーの口。一覧と Wi-Fi は管理者の JWT、USB の受け渡しは端末の鍵を先に使う
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { envSensorHistory, exchangeEnvSensorWifi, initApi, listEnvSensors, registerEnvSensor, setEnvSensorWifi, updateEnvSensor } from '~/utils/api'
+import { envSensorHistory, exchangeEnvSensorWifi, initApi, listEnvSensors, registerEnvSensor, renameEnvSensor, setEnvSensorWifi, updateEnvSensor } from '~/utils/api'
 import { browserJwt, plainDeviceJwt } from '../helpers/dummy-jwt'
 
 const ADMIN = browserJwt()
@@ -34,6 +34,9 @@ describe('環境センサー', () => {
     reply({ version: '1' })
     await updateEnvSensor('a')
     expect(sent()).toEqual({ url: '/api/env-sensor/update', bearer: `Bearer ${ADMIN}`, body: { id: 'a' } })
+    reply({ ok: true })
+    await renameEnvSensor('a', '帯広')
+    expect(sent()).toEqual({ url: '/api/env-sensor/rename', bearer: `Bearer ${ADMIN}`, body: { id: 'a', name: '帯広' } })
     reply({ rows: [[1, 20, 50, null]] })
     expect(await envSensorHistory('a', 1, 2, 0)).toEqual([[1, 20, 50, null]])
     expect(sent()).toMatchObject({ url: '/api/env-sensor/history?id=a&from=1&to=2&step=0', bearer: `Bearer ${ADMIN}` })
@@ -42,10 +45,11 @@ describe('環境センサー', () => {
       await expect(listEnvSensors()).rejects.toThrow('ログインが必要です')
       await expect(envSensorHistory('a', 1, 2, 0)).rejects.toThrow('ログインが必要です')
       await expect(updateEnvSensor('a')).rejects.toThrow('ログインが必要です')
+      await expect(renameEnvSensor('a', 'b')).rejects.toThrow('ログインが必要です')
       await expect(registerEnvSensor('a', 'b', 'c')).rejects.toThrow('ログインが必要です')
       await expect(setEnvSensorWifi('a', 'AP', 'pw')).rejects.toThrow('ログインが必要です')
     }
-    expect(fetchMock).toHaveBeenCalledTimes(5)
+    expect(fetchMock).toHaveBeenCalledTimes(6)
   })
 
   it('★ USB の受け渡しは管理者ログインがあっても端末の鍵が先。キオスク → 席 → 管理者の順', async () => {
