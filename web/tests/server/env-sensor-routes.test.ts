@@ -10,8 +10,8 @@ const ADMIN = { active: true, tenant_id: 't1', role: 'admin' }
 const KIOSK = { active: true, tenant_id: 't1', role: 'device-kiosk', sub: 'k1' }
 const MAC = '0123456789ab'
 type Handler = (event: H3Event) => Promise<unknown>
-const routes = {} as Record<'devices' | 'wifi' | 'usb' | 'register' | 'update' | 'history', Handler>
-const rpc = { devices: vi.fn(), setWifi: vi.fn(), usb: vi.fn(), register: vi.fn(), update: vi.fn(), history: vi.fn() }
+const routes = {} as Record<'devices' | 'wifi' | 'usb' | 'register' | 'update' | 'history' | 'rename', Handler>
+const rpc = { devices: vi.fn(), setWifi: vi.fn(), usb: vi.fn(), register: vi.fn(), update: vi.fn(), history: vi.fn(), rename: vi.fn() }
 let body: unknown
 let claims: unknown
 
@@ -26,6 +26,7 @@ beforeAll(async () => {
   routes.update = (await import('../../server/api/env-sensor/update.post')).default as unknown as Handler
   routes.register = (await import('../../server/api/env-sensor/register.post')).default as unknown as Handler
   routes.history = (await import('../../server/api/env-sensor/history.get')).default as unknown as Handler
+  routes.rename = (await import('../../server/api/env-sensor/rename.post')).default as unknown as Handler
   routes.usb = (await import('../../server/api/env-sensor/usb.post')).default as unknown as Handler
 })
 afterAll(() => vi.unstubAllGlobals())
@@ -141,6 +142,21 @@ describe('env-sensor routes', () => {
     }
     claims = KIOSK
     expect(await status('register')).toBe(403)
+  })
+
+  it('名前の変更は管理者だけ。前後の空白を落として渡し、端末が無ければ 404', async () => {
+    claims = ADMIN
+    rpc.rename.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    body = { id: MAC, name: ' 釧路 事務所 ', tenant_id: 't2' }
+    expect(await call('rename').done).toEqual({ ok: true })
+    expect(rpc.rename).toHaveBeenCalledWith('t1', MAC, '釧路 事務所')
+    expect(await status('rename')).toBe(404)
+    for (const bad of [{ id: 'x', name: 'a' }, { id: MAC }, { id: MAC, name: ' ' }, { id: MAC, name: 'a'.repeat(41) }]) {
+      body = bad
+      expect(await status('rename'), JSON.stringify(bad)).toBe(400)
+    }
+    claims = KIOSK
+    expect(await status('rename')).toBe(403)
   })
 
   it('USB の PC は結果を渡し、次の Wi-Fi を受け取る', async () => {

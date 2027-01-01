@@ -8,7 +8,7 @@
  * 新しいファームが配布されていれば「更新」を出す。Wi-Fi で届くので USB は要らない
  */
 import type { EnvSensorDevice, EnvWifiNetwork } from '~/types/env-sensor'
-import { listEnvSensors, setEnvSensorWifi, updateEnvSensor } from '~/utils/api'
+import { listEnvSensors, renameEnvSensor, setEnvSensorWifi, updateEnvSensor } from '~/utils/api'
 import { confirmEnvFlash, latestEnvVersion } from '~/utils/env-sensor-flash'
 
 const REFRESH_MS = 30_000
@@ -87,6 +87,30 @@ async function scan(): Promise<void> {
   }
   finally {
     scanning.value = false
+  }
+}
+
+/** 名前を変えている端末の id と、入力中の名前 */
+const renaming = ref<string | null>(null)
+const label = ref('')
+
+function startRename(d: EnvSensorDevice): void {
+  renaming.value = d.id
+  label.value = d.name
+}
+
+async function rename(id: string): Promise<void> {
+  saving.value = true
+  try {
+    await renameEnvSensor(id, label.value)
+    renaming.value = null
+    await load()
+  }
+  catch (e) {
+    error.value = (e as Error).message
+  }
+  finally {
+    saving.value = false
   }
 }
 
@@ -175,7 +199,15 @@ onUnmounted(() => {
     </form>
     <div v-for="d in devices ?? []" :key="d.id" class="border rounded-lg p-3 space-y-2" data-testid="env-sensor-row">
       <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <span class="font-medium text-gray-800">{{ d.name }}</span>
+        <form v-if="renaming === d.id" class="flex items-center gap-2" data-testid="env-sensor-rename-form" @submit.prevent="rename(d.id)">
+          <input v-model="label" required maxlength="40" aria-label="端末の名前" class="border rounded px-2 py-1.5 text-sm" data-testid="env-sensor-rename-input">
+          <button type="submit" :disabled="saving || !label.trim()" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm disabled:opacity-50">保存</button>
+          <button type="button" class="px-3 py-1.5 border border-gray-300 rounded-lg text-sm hover:bg-gray-50" data-testid="env-sensor-rename-cancel" @click="renaming = null">やめる</button>
+        </form>
+        <template v-else>
+          <span class="font-medium text-gray-800">{{ d.name }}</span>
+          <button class="px-3 py-1.5 border border-gray-300 rounded-lg text-sm hover:bg-gray-50" data-testid="env-sensor-rename" @click="startRename(d)">名前を変える</button>
+        </template>
         <span v-if="mac === d.id" class="px-2 py-0.5 rounded-full bg-green-100 text-green-800 text-xs">この PC につながっています</span>
         <span>{{ value(d.temperature_c, '℃') }}</span>
         <span>{{ value(d.humidity_pct, '%') }}</span>
